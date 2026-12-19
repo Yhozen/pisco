@@ -1,0 +1,5 @@
+cbs: 50000 constant buffers made (10720 KiB): 10000 to be written, 10000 immutable, the others never written
+cbs: 12 frames of 3072 draws: 18048 writes with Map (DISCARD) and 18048 with UpdateSubresource, to 10000 buffers
+cbs: gpu cells: 3072 of 3072 right
+cbs: gpu frame 320x240 checksum 0e9e1b81
+cbs: done

@@ -13,7 +13,7 @@
 import { GPU } from './cmd.gen.js';
 import { Ring, words } from './ring.js';
 import { memWrite, memFill, memCopy, memWait } from './memops.js';
-import { shadows } from './shadow.js';
+import { sentBook, rangesWith, rangesWithout, rangesPart, word4, WRITE_ONLY } from './sent.js';
 import { startExplicit } from './explicit.js';
 import { isExplicit } from './records.js';
 import { translate, isDxbc, withoutClipDistances } from './dxbc2wgsl.js';
@@ -48,16 +48,6 @@ const STORAGE_TIER1 = new Set(['r8unorm', 'r8snorm', 'r8uint', 'r8sint', 'rg8uno
 const STORAGE_RW = new Set(['r32float', 'r32uint', 'r32sint']);
 const STORAGE_RW_TIER2 = new Set(['r8unorm', 'r8uint', 'r8sint', 'rgba8unorm', 'rgba8uint', 'rgba8sint', 'r16uint', 'r16sint', 'r16float', 'rgba16uint', 'rgba16sint', 'rgba16float',
   'rgba32uint', 'rgba32sint', 'rgba32float']);
-// ranges [a, e) of a buffer's bytes, sorted and apart: with one more, without one, and the parts of one that are in
-// the list (inside) or in none of it
-const rangesWith = (l, a, e) => { const out = []; for (const [x, y] of l) { if (y < a || x > e) out.push([x, y]); else { a = Math.min(a, x); e = Math.max(e, y); } } out.push([a, e]); return out.sort((p, q) => p[0] - q[0]); };
-const rangesWithout = (l, a, e) => { const out = []; for (const [x, y] of l) { if (y <= a || x >= e) out.push([x, y]); else { if (x < a) out.push([x, a]); if (y > e) out.push([e, y]); } } return out; };
-const rangesPart = (l, a, e, inside) => {
-  const out = [];
-  for (const [x, y] of l) { if (y <= a) continue; if (x >= e) break; if (inside) out.push([Math.max(a, x), Math.min(e, y)]); else if (x > a) out.push([a, x]); a = Math.max(a, y); }
-  if (!inside && a < e) out.push([a, e]);
-  return out;
-};
 const RGB32 = { 6: 12, 7: 12, 8: 12 };   // (the texel bytes of formats WebGPU has no texture of: a SPIR-V texel buffer's)
 const SRGB = { rgba8unorm: 'rgba8unorm-srgb', 'rgba8unorm-srgb': 'rgba8unorm', bgra8unorm: 'bgra8unorm-srgb', 'bgra8unorm-srgb': 'bgra8unorm' };
 const BLEND = [null, 'zero', 'one', 'src', 'one-minus-src', 'src-alpha', 'one-minus-src-alpha', 'dst-alpha', 'one-minus-dst-alpha', 'dst', 'one-minus-dst', 'src-alpha-saturated', null, null, 'constant', 'one-minus-constant', 'src1', 'one-minus-src1', 'src1-alpha', 'one-minus-src1-alpha'];
@@ -138,11 +128,14 @@ export function titleLayout(r) {
 //   displaySize  (frame width, height) -> the canvas's size in the display's pixels, or null: the frame's own. The
 //                frame is then drawn into the canvas by area (present), not stretched by the page
 // and a switch: `before` (SW_GPU_DRAWS=before) draws an explicit record and reads the ring as before this work
-// (explicit.js drawBefore, ring.js runBefore), to tell a fault or a slowdown of the new path from one of the rest
-export async function startBackend({ memory, ring: ringAddr, wide = false, device, canvas, dir, log = console.log, onFrame = null, keepAll = false, onShot = null, onPresent = null, fetchFile = fetch, passProbe = null, scale = 1, aniso = 0, displaySize = null, before = false }) {
+// (explicit.js drawBefore, ring.js runBefore), to tell a fault or a slowdown of the new path from one of the rest;
+// `verify` (SW_GPU_VERIFY): what was sent of a buffer is checked against guest memory at each use (sent.js)
+export async function startBackend({ memory, ring: ringAddr, wide = false, device, canvas, dir, log = console.log, onFrame = null, keepAll = false, onShot = null, onPresent = null, fetchFile = fetch, passProbe = null, scale = 1, aniso = 0, displaySize = null, before = false, verify = false }) {
   scale = Math.max(1, Math.min(4, Math.floor(+scale || 1))); aniso = Math.max(0, Math.min(16, Math.floor(+aniso || 0)));
   const ring = new Ring(memory, ringAddr, wide), g = ring.g;
-  const copies = shadows(memory, wide, log);   // what was sent of large mapped buffers (`changed`)
+  // what is sent of buffers in guest memory, and the account of all that is sent (sent.js); copies: what was sent of
+  // large buffers compared page by page
+  const book = sentBook({ memory, wide, g, log, verify, write: (r, off, b) => writeBuf(r.gpu, off, b) }), copies = book.copies;
   const res = new Map(), rootsigs = new Map(), psos = new Map(), shaders = new Map(), queryHeaps = new Map();
   const clipDistances = device.features.has('clip-distances');   // (SV_ClipDistance; requested by the page)
   // the formats this device can have a storage texture of, and of those the ones a shader may read and write
@@ -154,7 +147,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   const vas = []; // buffers by address: [va, end, r]
   // (resEpoch: counts resources made, destroyed and renamed, so what was worked out from them can tell it is old;
   // rec: while a draw's binding is worked out, what it did that a draw must do again, bindGroups)
-  let resEpoch = 0, rec = null, submits = 0;   // (submits: GPU_R_SUBMIT records seen, `changed`)
+  let resEpoch = 0, rec = null;
   const errors = { count: 0 };
   const probe = passProbe ? makePassProbe(passProbe, { device, log }) : null, viewOf = new WeakMap(); // (?passprobe: probe.js)
   // (the first 20, then each other first line once: a later kind of error is not hidden behind an early one's repeats)
@@ -176,7 +169,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // says the app ended: an app that ends at a frame, SW_EXIT_FRAMES, would lose its last one)
   const inflight = new Set();
   const stats = { executes: 0, draws: 0, presents: 0, segments: 0, readbacks: 0, errors, skipped: {}, settled: () => Promise.all([...inflight]), scale, aniso,
-    scaled: { targets: 0, depthAlts: 0, writes: 0, reads: 0 } };   // (the render scale: targets drawn larger, and what was done for them)
+    scaled: { targets: 0, depthAlts: 0, writes: 0, reads: 0 },   // (the render scale: targets drawn larger, and what was done for them)
+    sent: book.stats, sentLine: () => book.line() };   // (what was sent to the GPU, sent.js)
   // bind groups: each pipeline's layouts kept, and a group of the same objects made once (a draw each made one, at
   // hundreds of draws a frame). Kept across segments and frames: a group is keyed by its objects, and a destroyed
   // resource's are never bound again (a new resource has new ones); the groups not asked for in 64 presents are dropped
@@ -265,6 +259,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       // Direct3D 9's buffers are their own size. Only the real size is ever uploaded.
       r.gpu = device.createBuffer({ size: Math.ceil(r.size / 4) * 4 + (flags & 0x80000000 ? 65536 : 0), usage });
       const at = vas.findIndex((e) => e[0] > r.va); vas.splice(at < 0 ? vas.length : at, 0, [r.va, r.va + r.size, r]);
+      book.created(r);
     } else {
       let f = r.format;
       if (!f) { log(`gpu: texture ${id}: DXGI format ${fmt} has no WebGPU format; using rgba8unorm`); f = 'rgba8unorm'; }
@@ -317,14 +312,15 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const h = hashGuest(r.backing, r.app.size); if (h === r.hash) return;
     r.hash = h;
     for (const s of r.app.subs) {
-      const src = guestBytes(r.backing + s.offset, s.pitch * s.rows * s.depth), dst = { texture: r.gpu, mipLevel: s.mip, origin: { x: 0, y: 0, z: r.dim === 3 ? 0 : s.layer } };
+      const src = guestBytes(r.backing + s.offset, s.pitch * s.rows * s.depth); book.count('textures', src.length);
+      const dst = { texture: r.gpu, mipLevel: s.mip, origin: { x: 0, y: 0, z: r.dim === 3 ? 0 : s.layer } };
       const layout = { bytesPerRow: s.pitch, rowsPerImage: s.rows }, size = { width: s.width, height: s.height, depthOrArrayLayers: s.depth };
       if (writeShared) { try { device.queue.writeTexture(dst, src, layout, size); continue; } catch (e) { writeShared = false; } }
       device.queue.writeTexture(dst, src.slice(), layout, size);
     }
   };
 
-  const explicit = startExplicit({ device, g, res, view, writeBuf, log, stats, renamed: () => resEpoch++, tables: { FORMATS, VERTEX_FORMATS, BLEND, BLEND_OP, COMPARE, TOPOLOGY, ADDRESS }, texelBytes, aniso, before });
+  const explicit = startExplicit({ device, g, res, view, writeBuf, log, stats, sent: book.count, renamed: () => resEpoch++, tables: { FORMATS, VERTEX_FORMATS, BLEND, BLEND_OP, COMPARE, TOPOLOGY, ADDRESS }, texelBytes, aniso, before });
 
   // ---- shaders and pipelines ----
   // (bytes: the container, which the pipeline state carries; a DXBC one without files is translated here)
@@ -635,52 +631,27 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // (r.held, ranges): there the GPU's bytes are the truth and the backing's are old, so an upload leaves them out
     // (Asteroids copies each object's data into such a buffer on the GPU; uploaded over, no ship or rock was drawn),
     // until the app writes them again (GPU_L_BUFFER_HOME, or a memory operation at their address).
-    const wrote = (r, off = 0, size) => { if (rec) rec.push(1, r, off, size); if (!r || !r.backing || r.dim !== 0) return; r.cmpAt = 0; const m = r.flags & 0x40000000 ? holding : written, l = m.get(r) || []; l.push([off, size ?? r.size - off]); m.set(r, l); };
-    const word4 = (r, off, n) => [Math.floor(off / 4) * 4, Math.min(Math.ceil(r.size / 4) * 4, Math.ceil((off + n) / 4) * 4)];
-    // A Vulkan buffer in memory the app cannot map (a resource id from 0x60000000, rt/windows-x64/vulkan.c) changes in
-    // guest memory only by the queue's work: memory operations at its address, which home it. So what was uploaded
-    // of it stays current on the GPU (r.sent) until then, and is not sent again. vkQuake's world is copied into such
-    // buffers through guest memory once, at load, and was uploaded again in every segment that drew it: 2.5 MB a
-    // frame. (Direct3D's resources keep the rule above: their bytes are sent each segment that reads them.)
-    const sends = (r) => (r.flags & 0x40000000) && r.id >= 0x60000000;
-    const upload = (r, a, e) => {
-      for (const [x, y] of r.held?.length ? rangesPart(r.held, a, e, false) : [[a, e]])
-        for (const [u, v] of r.sent?.length ? rangesPart(r.sent, x, y, false) : [[x, y]]) (v - u >= 65536 && compares(r) ? changed : send)(r, u, v);
-      if (sends(r)) r.sent = rangesWith(r.sent || [], a, e);
-    };
+    const wrote = (r, off = 0, size) => { if (rec) rec.push(1, r, off, size); if (!r || !r.backing || r.dim !== 0) return; r.cmpAt = 0; if (r.flags & WRITE_ONLY) book.gpuWrote(r); const m = r.flags & WRITE_ONLY ? holding : written, l = m.get(r) || []; l.push([off, size ?? r.size - off]); m.set(r, l); };
+    // What was uploaded of a buffer whose every write is reported stays current on the GPU (r.sentMap) until a report,
+    // and is not sent again (sent.js): a Vulkan buffer in memory the app cannot map (a resource id from 0x60000000,
+    // rt/windows-x64/vulkan.c), which changes in guest memory only by the queue's work, memory operations at its
+    // address; a Direct3D 11 buffer (GPU_RESOURCE_REPORTED), reported at Unmap and UpdateSubresource. vkQuake's world
+    // is copied into such buffers through guest memory once, at load, and was uploaded again in every segment that
+    // drew it: 2.5 MB a frame. (Direct3D 12's resources keep the rule above: their bytes are sent each segment that
+    // reads them.)
     // A Vulkan buffer the app maps, sent in large ranges: vkQuake binds a 1 MiB storage buffer whole in each draw and
     // changes a few 4 KiB pages of it a frame. A copy of what the GPU has of it (r.shadow, web/gpu/shadow.js: compared
-    // there with SIMD) is compared page by page with guest memory, and only the pages that differ are sent. The copy is
-    // kept equal to the GPU's bytes: once the buffer is first sent in a large range, whatever is sent of it is sent
-    // from the copy (the app's thread may store meanwhile: what the GPU gets is what the copy holds), the first time all
-    // of it (the GPU may have bytes sent before in smaller ranges), and what its work writes goes into the copy as it is
-    // read back. So a page whose guest bytes equal the copy's is on the GPU.
-    const sendRaw = (r, u, v) => writeBuf(r.gpu, u, guestBytes(r.backing + u, v - u));
-    const sendKept = (r, a, e) => { copies.keep(r.shadow, g.gp(r.backing), a, e); writeBuf(r.gpu, a, copies.bytes(r.shadow, a, e)); };
-    const send = (r, u, v) => (r.shadow ? sendKept(r, ...word4(r, u, v - u)) : sendRaw(r, u, v));
-    const compares = (r) => !(r.flags & 0x40000000) && r.id >= 0x60000000 && r.backing % 4 === 0 && r.size % 4 === 0;
-    // A range compared since the submission began (GPU_R_SUBMIT; an app that sends none: every time) is not compared
-    // again while nothing here wrote the buffer: what the app writes after a submit is not for its lists. vkQuake's
-    // one submit a frame has three lists, and compared its 1 MiB buffer in the first and the third.
-    const changed = (r, u, v) => {
-      g.refresh();
-      if (!r.shadow) { r.shadow = copies.alloc(r.size); sendKept(r, 0, r.size); r.cmpAt = submits; r.cmpU = 0; r.cmpV = r.size; return; }
-      [u, v] = word4(r, u, v - u);
-      if (submits && r.cmpAt === submits && r.cmpU <= u && v <= r.cmpV) return;
-      const sh = r.shadow, ga = g.gp(r.backing);
-      for (let p = u; p < v;) {   // each run of pages that differ, found in the module (shadow.js scan)
-        const a = copies.scan(sh, ga, p, v, true); if (a >= v) break;
-        p = copies.scan(sh, ga, a, v, false); sendKept(r, a, p);
-      }
-      if (r.cmpAt === submits && u <= r.cmpV && r.cmpU <= v) { r.cmpU = Math.min(r.cmpU, u); r.cmpV = Math.max(r.cmpV, v); }
-      else { r.cmpAt = submits; r.cmpU = u; r.cmpV = v; }
-    };
-    // guest bytes of a buffer written here, not on the GPU: its GPU copy is older
-    const stale = (r, off, n) => { r.cmpAt = 0; if (r.sent?.length) { const [a, e] = word4(r, off, n); r.sent = rangesWithout(r.sent, a, e); } };
+    // there with SIMD) is compared page by page with guest memory, and only the pages that differ are sent (book.changed).
+    // The copy is kept equal to the GPU's bytes: once the buffer is first sent in a large range, whatever is sent of it
+    // is sent from the copy (the app's thread may store meanwhile: what the GPU gets is what the copy holds), the first
+    // time all of it (the GPU may have bytes sent before in smaller ranges), and what its work writes goes into the copy
+    // as it is read back. So a page whose guest bytes equal the copy's is on the GPU. A Direct3D 11 buffer the app has
+    // written is compared so too (a dynamic one, bound from an offset to its end, is written a few bytes at a time).
+    const upload = book.upload, compares = book.compares, stale = book.stale;
     // [off, off + n) of a buffer is the backing's again; keep: with what the GPU wrote of it read back first
     const home = async (r, off, n, keep) => {
       if (holding.has(r)) await flush();   // (the segment's writes are held, or not, before this)
-      stale(r, off, n);
+      book.reported(r, off, n);
       if (!r.held?.length) return;
       const [a, e] = word4(r, off, n), parts = keep ? rangesPart(r.held, a, e, true) : [];
       if (parts.length) {
@@ -696,12 +667,12 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       }
       r.held = rangesWithout(r.held, a, e);
     };
-    const homeAt = async (va, n) => { const f = findVA(va); if (f && (f.r.held?.length || f.r.sent?.length || holding.has(f.r))) await home(f.r, f.offset, n, 0); };
+    const homeAt = async (va, n) => { const f = findVA(va); if (f && (f.r.held?.length || f.r.sentMap || holding.has(f.r))) await home(f.r, f.offset, n, 0); };
     // bytes of guest memory no resource holds (an index buffer at an app address): a buffer for this segment
     const guestBuffer = (va, size) => {
       if (rec) rec.no = true;
       const n4 = Math.max(4, Math.ceil(size / 4) * 4), b = device.createBuffer({ size: n4, usage: GPUBufferUsage.INDEX | GPUBufferUsage.VERTEX | GPUBufferUsage.UNIFORM | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
-      writeBuf(b, 0, guestBytes(va, n4)); temps.push(b); return { r: { gpu: b, size: n4 }, offset: 0 };
+      writeBuf(b, 0, guestBytes(va, n4)); book.count('guest', n4); temps.push(b); return { r: { gpu: b, size: n4 }, offset: 0 };
     };
     // an indirect call's arguments: read by the GPU where they are (uploaded from guest memory first, as any buffer a
     // segment reads; a compute shader's writes before it in the segment land after that upload). A first instance
@@ -1211,7 +1182,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // the segment so far goes to the GPU; what it wrote of guest memory comes back before this returns
     const flush = async () => {
       endPass(); flushClears();
-      if (uniforms) for (let b = 0; b * UNIFORMS < cTop; b++) device.queue.writeBuffer(uniformBuffer(b), 0, cWords, b * UNIFORMS * 64, Math.min(UNIFORMS, cTop - b * UNIFORMS) * 64);
+      if (uniforms) for (let b = 0; b * UNIFORMS < cTop; b++) { const n = Math.min(UNIFORMS, cTop - b * UNIFORMS) * 64; device.queue.writeBuffer(uniformBuffer(b), 0, cWords, b * UNIFORMS * 64, n); book.count('constants', 4 * n); }
       // each buffer's ranges merged first: they all read guest memory now, so overlaps carry the same bytes (a root
       // CBV has no size and reads 64 KiB from its offset; one draw each into a constant ring made that 48 MB a frame)
       for (const [r, list] of uploads) {
@@ -1373,7 +1344,11 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         case GPU.L_MEM_WRITE: await flush(); memWrite(g, a); await homeAt(u64(a[0], a[1]), a[4]); break;
         case GPU.L_MEM_FILL: await flush(); memFill(g, a); await homeAt(u64(a[0], a[1]), u64(a[2], a[3])); break;
         case GPU.L_MEM_COPY: await flush(); memCopy(g, a); await homeAt(u64(a[0], a[1]), u64(a[4], a[5])); break;
-        case GPU.L_BUFFER_HOME: { const r = res.get(a[0]); if (r) await home(r, u64(a[1], a[2]), u64(a[3], a[4]), a[5]); break; }
+        case GPU.L_BUFFER_HOME: {   // (a report of a write with nothing held: no promise, at thousands a frame)
+          const r = res.get(a[0]); if (!r) break;
+          if (holding.has(r) || r.held?.length) await home(r, u64(a[1], a[2]), u64(a[3], a[4]), a[5]); else book.reported(r, u64(a[1], a[2]), u64(a[3], a[4]));
+          break;
+        }
         case GPU.L_MEM_WAIT: await flush(); await memWait(g, a, log); break;
         default: break;
         }
@@ -1552,7 +1527,7 @@ ${body}  let sum = ${taps.join('\n    + ')};
         inflight.add(read);
       }
     }
-    presents++; stats.presents = presents; probe?.present(presents);
+    presents++; stats.presents = presents; probe?.present(presents); book.present();
     if (onPresent && r && r.dim !== 0) onPresent({ index: presents - 1, width: r.width, height: r.height, scale: r.scale || 1 });   // (the page's first-frame and size: the app's own pixels)
     // (the count this frame had, not the page's when the GPU is done: the page is ahead by then, about 6 presents in
     // vkQuake, and rt/gpu_ring.c's three frames in flight were about 7 against the GPU)
@@ -1578,11 +1553,11 @@ ${body}  let sum = ${taps.join('\n    + ')};
   const record = async (op, at, n) => {
     switch (op) {
     case GPU.R_RESOURCE: createResource(words(g, at, Math.min(n >> 2, 15))); break;
-    case GPU.R_DESTROY: { const r = res.get(g.u32[at / 4]); if (r) { res.delete(r.id); resEpoch++; if (r.shadow) { copies.free(r.shadow); r.shadow = null; } const k = vas.findIndex((e) => e[2] === r); if (k >= 0) vas.splice(k, 1); const gpu = r.gpu; if (!explicit.retire(r)) device.queue.onSubmittedWorkDone().then(() => gpu.destroy()); } break; }
+    case GPU.R_DESTROY: { const r = res.get(g.u32[at / 4]); if (r) { res.delete(r.id); resEpoch++; book.destroyed(r); const k = vas.findIndex((e) => e[2] === r); if (k >= 0) vas.splice(k, 1); const gpu = r.gpu; if (!explicit.retire(r)) device.queue.onSubmittedWorkDone().then(() => gpu.destroy()); } break; }
     case GPU.R_ROOTSIG: { const id = g.u32[at / 4], len = g.u32[at / 4 + 1]; rootsigs.set(id, parseRootSignature(g.copy(at + 8, len))); break; }
     case GPU.R_PSO: createPSO(at, n); { const p = psos.get(g.u32[at / 4]); if (p && !rootsigs.get(p.rootId) && p.vsBlob && !p.spirv) { p.rootId = -p.id; rootsigs.set(p.rootId, parseRootSignature(p.vsBlob)); } } break;
     case GPU.R_EXECUTE: await execute(at + 4, n - 4); break;
-    case GPU.R_SUBMIT: submits++; break;
+    case GPU.R_SUBMIT: book.submit(); break;
     case GPU.R_SIGNAL: {
       const fence = g.addr(g.u32[at / 4], g.u32[at / 4 + 3]), v = BigInt(g.u32[at / 4 + 1]) | BigInt(g.u32[at / 4 + 2]) << 32n, wait = pending; pending = [];
       const done = device.queue.onSubmittedWorkDone(), set = () => { g.refresh(); g.dv.setBigUint64(fence + GPU.FENCE_VALUE, v, true); ring.bump(); };

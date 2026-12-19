@@ -13,7 +13,7 @@
 import { GPU } from './cmd.gen.js';
 import { readShader, readSampler, readPipeline, readPass, readViewport, readDraw } from './records.js';
 
-export function startExplicit({ device, g, res, view, writeBuf, log, stats, tables, texelBytes, renamed = () => {}, aniso = 0, before = false }) {
+export function startExplicit({ device, g, res, view, writeBuf, log, stats, sent = () => {}, tables, texelBytes, renamed = () => {}, aniso = 0, before = false }) {
   const { FORMATS, VERTEX_FORMATS, BLEND, BLEND_OP, COMPARE, TOPOLOGY, ADDRESS } = tables;
   const shaders = new Map(), samplers = new Map(), pipelines = new Map(), layouts = new Map();
   const align = device.limits.minUniformBufferOffsetAlignment;
@@ -156,7 +156,7 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, tabl
   function flush() {
     endPass();
     if (!enc) return;
-    if (arena.used) device.queue.writeBuffer(arena.gpu, 0, arena.cpu, 0, Math.ceil(arena.used / 4) * 4);
+    if (arena.used) { device.queue.writeBuffer(arena.gpu, 0, arena.cpu, 0, Math.ceil(arena.used / 4) * 4); sent('constants', Math.ceil(arena.used / 4) * 4); }
     device.queue.submit([enc.finish()]); n.submits++;
     enc = null; arena.used = 0; used.clear(); current = null; flushes++;
     if (retired.length) { const list = retired; retired = []; device.queue.onSubmittedWorkDone().then(() => { for (const b of list) b.destroy(); }); }
@@ -170,7 +170,7 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, tabl
       if (mode === GPU.WRITE_DISCARD) { retired.push(r.gpu); r.gpu = device.createBuffer({ size: r.gpu.size, usage: r.gpu.usage }); used.delete(r); n.renames++; renamed(); }
       else if (mode === GPU.WRITE_ORDERED) { flush(); n.orderedFlushes++; }
     }
-    writeBuf(r.gpu, offset, new Uint8Array(g.buf, at + 16, bytes)); n.bufferWrites++;
+    writeBuf(r.gpu, offset, new Uint8Array(g.buf, at + 16, bytes)); n.bufferWrites++; sent('records', bytes);
   }
   let shared = true;
   function writeTexture(at) {
@@ -180,7 +180,7 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, tabl
     if ((r.scale || 1) > 1) return writeScaled(r, w[i + 2], w[i + 3], width, height, pitch, new Uint8Array(g.buf, at + 36, pitch * height));
     if (used.has(r)) { flush(); n.orderedFlushes++; }
     const dst = { texture: r.gpu, mipLevel: w[i + 1], origin: { x: w[i + 2], y: w[i + 3], z: w[i + 4] } }, layout = { bytesPerRow: pitch, rowsPerImage: height }, size = { width, height, depthOrArrayLayers: depth };
-    const src = new Uint8Array(g.buf, at + 36, pitch * height * depth); n.textureWrites++;
+    const src = new Uint8Array(g.buf, at + 36, pitch * height * depth); n.textureWrites++; sent('textures', src.length);
     if (shared) { try { device.queue.writeTexture(dst, src, layout, size); return; } catch { shared = false; } }
     device.queue.writeTexture(dst, src.slice(), layout, size);
   }
@@ -209,7 +209,7 @@ struct S { origin: vec2f, scale: f32, pad: f32 };
   function writeScaled(r, x, y, width, height, pitch, src) {
     if (r.format.startsWith('depth')) return skip('a write to a depth buffer drawn larger');
     const k = r.scale, st = device.createTexture({ size: { width, height }, format: r.format, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
-    const dst = { texture: st }, layout = { bytesPerRow: pitch, rowsPerImage: height }, size = { width, height }; n.textureWrites++;
+    const dst = { texture: st }, layout = { bytesPerRow: pitch, rowsPerImage: height }, size = { width, height }; n.textureWrites++; sent('textures', src.length);
     if (shared) { try { device.queue.writeTexture(dst, src, layout, size); } catch { shared = false; } }
     if (!shared) device.queue.writeTexture(dst, src.slice(), layout, size);
     endPass(); enc ??= device.createCommandEncoder();

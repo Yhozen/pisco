@@ -71,6 +71,7 @@ const SW = {
   SW_D3D9_FRAMES: ['debug', 'Direct3D 9\'s calls of every frame'],
   SW_D3D9_SHADERS: ['debug', 'each Direct3D 9 shader bytecode\'s length and hash'],
   SW_D3D9_STATS: ['debug', 'Direct3D 9\'s calls between checkpoints'],
+  SW_D3D11_STATS: ['debug', '`1`: what Direct3D 11\'s buffers take of guest memory (their own, the slabs of constant buffers\' slots) and how often the context waited for the GPU, at the end and each 1,000 frames'],
   SW_DEBUG_READ: ['debug', 'Node: every file read that finds nothing or less than asked'],
   SW_DUMP_RAW: ['debug', 'Node: every presented frame as packed RGBA, to this file'],
   SW_FILES: ['debug', 'every file the app opens'],
@@ -79,6 +80,7 @@ const SW = {
   SW_GPU_DRAWS: ['debug', '`before`: Direct3D 9\'s and OpenGL\'s draws and the GPU ring\'s reader as they were before their rework, in the page and in Node ([rendering.md](../rendering.md#the-switch))'],
   SW_GPU_TRACE: ['debug', 'the null GPU back end: every record'],
   SW_GPU_TRACE_FRAME: ['debug', 'the null GPU back end: the records of this frame'],
+  SW_GPU_VERIFY: ['debug', '`1`: what a GPU back end keeps of a buffer on the GPU is compared with guest memory at each use, and a write no record reported is said (`web/gpu/sent.js`), in the page and in Node'],
   SW_HLSL_CAPTURE: ['debug', 'D3DCompile logs each source it has no shader for (pisco\'s warm-up uses it)'],
   SW_SPIRV_CAPTURE: ['debug', 'vkCreateShaderModule logs each SPIR-V module once (pisco\'s warm-up uses it)'],
   SW_SHOT_EVERY: ['debug', 'the page saves every nth flip'],
@@ -219,6 +221,14 @@ host that does so scales a pass's viewport and scissor, replicates what a write 
 record takes. A host may ignore the flag (Node's null back end does). A front end sets it only where nothing its
 shaders do depends on a target's size in texels: Direct3D 9's and OpenGL's targets have it; Direct3D 11's, Direct3D
 12's and Vulkan's do not.
+
+A buffer's record may carry \`GPU_RESOURCE_REPORTED\`: every write of guest memory to its bytes is reported before work
+reads them, a write of the CPU's by \`GPU_L_BUFFER_HOME\` after it (keep 0), one by the GPU's work by that work. A host
+may then keep what it sent of the buffer on the GPU and send only what a report names again; without the flag a host
+takes a buffer's bytes from guest memory each time work reads them, as Direct3D 12's (an app maps and writes them with
+no call). Direct3D 11's buffers have it but staging ones (\`rt/windows/d3d11.c\`: at \`Unmap\` and
+\`UpdateSubresource\`); a dynamic one is not \`GPU_RESOURCE_WRITE_ONLY\` (the GPU never writes it). A host that keeps
+bytes may check the reports (\`SW_GPU_VERIFY\`).
 
 Two DXGI formats WebGPU does not have as they are, and what a host does:
 
