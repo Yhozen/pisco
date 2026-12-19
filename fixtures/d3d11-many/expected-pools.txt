@@ -1,0 +1,16 @@
+pools: a pool of 65536 squares (4096 KiB of vertices, 1536 KiB of indices) made once, one of 1024 written a square a frame, a dynamic buffer of 256 KiB
+pools: 12 frames of 3072 draws (2816 from the pool, 128 from the DEFAULT one, 127 from the dynamic buffer: mapped 1 times with DISCARD and 1523 with NO_OVERWRITE)
+pools: mapped without waiting: DXGI_ERROR_WAS_STILL_DRAWING while the copy was not back; the last frame's measurement read
+pools: gpu measurements: all right
+pools: gpu frame 320x240 checksum 14ffc285
+pools: gpu cell 0: 0,0,48,255 corner 0,0,48,255
+pools: gpu cell 1: 4,0,53,255 corner 4,0,53,255
+pools: gpu cell 3: 12,0,87,255 corner 0,0,0,255
+pools: gpu cell 64: 0,5,72,255 corner 0,5,72,255
+pools: gpu cell 2815: 252,215,155,255 corner 252,215,155,255
+pools: gpu cell 2816: 0,220,168,255 corner 0,0,0,255
+pools: gpu cell 2817: 4,220,181,255 corner 0,0,0,255
+pools: gpu cell 2944: 0,230,80,255 corner 0,230,80,255
+pools: gpu cell 2945: 4,230,93,255 corner 0,0,0,255
+pools: gpu cell 3071: 252,235,123,255 corner 0,0,0,255
+pools: done
