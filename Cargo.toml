@@ -2,4 +2,4 @@
 [workspace]
 resolver = "2"
 members = ["crates/lifter", "crates/shaders", "crates/pisco"]
-exclude = ["fixtures"]
+exclude = ["fixtures", "crates/third_party"]

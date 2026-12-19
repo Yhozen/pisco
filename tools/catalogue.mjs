@@ -48,6 +48,8 @@ function entry(r, source, ns, dir) {
     sha256: i.pin.sha256 ?? null, unpinned: i.pin.unpinned ?? null, url: i.url, size: i.size ?? null, where: i.where ?? null,
     // the Steam app that ships it ([input.steam]): pisco finds it in the person's Steam libraries
     steam: i.steam ? { app: i.steam.app, depot: i.steam.depot ?? null, manifest: i.steam.manifest ?? null, path: i.steam.path } : null,
+    // the files it reads beside it ([[input.beside]]): an installer's .bin files
+    beside: (i.beside ?? []).map((b) => ({ file: b.file, size: b.size, sha256: b.sha256 })),
   }));
   let needs, install, image = null;
   if (builtBy && !ns && !unpublished[r.name]) { needs = 'pull'; image = `${images}/${r.name}:${version}`; install = `pisco install ${name}`; }
