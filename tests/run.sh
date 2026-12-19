@@ -239,6 +239,9 @@
 #   shadow   tests/shadow.mjs: web/gpu/shadow.js, the copies of large mapped Vulkan buffers and their compare with guest
 #            memory (wasm SIMD, and the JS loop it falls back to), with 32- and 64-bit memories; skipped without wasm
 #            multi-memory and Memory64 (Node 24 has both)
+#   sent     tests/sent.mjs: web/gpu/sent.js, what a GPU back end sends of buffers in guest memory: a reported buffer
+#            once and then what reports name, by blocks, a buffer not reported each time; held bytes never sent over;
+#            the account by kind and frame; SW_GPU_VERIFY says a write with no report, and not one reported late
 #   folded   tests/folded.mjs: every record in docs/folded.md names its full text at a commit (found there when the
 #            commit is in this clone), every link to a record finds one, and no Markdown link points to a missing page
 #   chrome   hello, threads and cxx again in headless Chrome (WebGPU on SwiftShader), the 32-bit apps and linux-hello
@@ -378,6 +381,21 @@
 #            program: three swap chains of a command queue, which the same file serves (expected-swap12.txt)
 #   d3d11manygfx  the same in headless Chrome (WebGPU): the frame read back (its checksum, 52 pixels) is
 #            expected.txt's for both, their shots are the same byte for byte. Not a default step
+#   d3d11pools tests/gfx/d3d11-pools.sh: what the back ends send of Direct3D 11's buffers (web/gpu/sent.js), on
+#            fixtures/d3d11-many/pools.c: 3,072 draws a frame from an immutable pool of 5.5 MiB, a default buffer
+#            written a square a frame, a dynamic ring, constant buffers written each draw, and a staging texture
+#            mapped without waiting each frame. Both widths, strict in Node with SW_GPU_VERIFY=1: expected-pools.txt's
+#            lines, DXGI_ERROR_WAS_STILL_DRAWING answered, no write not reported, the pools sent in the first frame
+#            only (the null back end counts what the page's would send); and --late, a write with no Map, said
+#   d3d11poolsgfx  the same in headless Chrome (WebGPU): the frame read back (its checksum, 10 cells) and the
+#            measurements are expected-pools.txt's for both. Not a default step
+#   d3d11cbs tests/gfx/d3d11-cbs.sh: what Direct3D 11's constant buffers cost, on fixtures/d3d11-many/cbs.c: 50,000
+#            constant buffers made, a fifth of them written (3,072 writes a frame, two buffers 32 times a frame each),
+#            immutable ones and one never written drawn with. Both widths, strict in Node with SW_GPU_VERIFY=1 and
+#            SW_D3D11_STATS=1: expected-cbs.txt's lines, no write not reported, the buffers' guest memory and the GPU
+#            buffers the page would make at most 24 MiB each, no wait for the GPU in a frame
+#   d3d11cbsgfx  the same in headless Chrome (WebGPU): every cell of the frame read back right, its checksum. Not a
+#            default step
 #   d3d11formats  tests/gfx/d3d11-formats.sh: what a Direct3D 11 game needed between presenting frames and its
 #            menu being drawn in a page, on fixtures/d3d11-formats: a 32-bit program of our own, marked
 #            large-address-aware and run from a folder. It reserves memory until a region is above 2 GiB, starts a
@@ -476,7 +494,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard build layout gen pagebuild spec store bigapp relay node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench win32 win32api win64 seh32 seh32dll ucrt wasapi winaudio rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow folded d3d11many d3d11formats d3d11draws"
+default="guard build layout gen pagebuild spec store bigapp relay node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench win32 win32api win64 seh32 seh32dll ucrt wasapi winaudio rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools d3d11cbs d3d11formats d3d11draws"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -1069,6 +1087,7 @@ for s in ${*:-$default}; do case $s in
   proofs) if [ -d "${PROOFS_TOOLS:-$HOME/tools/proofs}" ]; then LINES_SHOWN=8 step proofs tools/proofs/run.sh; else echo "skip  proofs: no provers in ${PROOFS_TOOLS:-$HOME/tools/proofs} (tools/proofs/setup.sh)"; fi ;;
   spirv)  LINES_SHOWN=2 step spirv node tests/spirv.mjs ;;
   shadow) step shadow node tests/shadow.mjs ;;
+  sent) step sent node tests/sent.mjs ;;
   folded) step folded node tests/folded.mjs ;;
   d3dx)   if [ -f "$D3DX_DLL" ]; then step d3dx d3dx; else echo "skip  d3dx: no d3dx9_35.dll in D3DX_DLL=$D3DX_DLL (Tag's installer has one)"; fi ;;
   ndgfx)  if [ -f "$ND/Narbacular Drop.exe" ]; then LINES_SHOWN=16 ND=$ND step ndgfx tests/gfx/nd.sh; else echo "skip  ndgfx: the game is not installed (ND=$ND)"; fi ;;
@@ -1117,6 +1136,14 @@ for s in ${*:-$default}; do case $s in
           else MINGW=$MINGW D3D11DRAWS_PARTS=chrome LINES_SHOWN=4 step d3d11drawsgfx tests/gfx/d3d11-draws.sh; fi ;;
   d3d11manygfx) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11manygfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW D3D11MANY_PARTS=chrome LINES_SHOWN=5 step d3d11manygfx tests/gfx/d3d11-many.sh; fi ;;
+  d3d11pools) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11pools: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11POOLS_PARTS=node LINES_SHOWN=5 step d3d11pools tests/gfx/d3d11-pools.sh; fi ;;
+  d3d11poolsgfx) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11poolsgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11POOLS_PARTS=chrome LINES_SHOWN=5 step d3d11poolsgfx tests/gfx/d3d11-pools.sh; fi ;;
+  d3d11cbs) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11cbs: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11CBS_PARTS=node LINES_SHOWN=5 step d3d11cbs tests/gfx/d3d11-cbs.sh; fi ;;
+  d3d11cbsgfx) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11cbsgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11CBS_PARTS=chrome LINES_SHOWN=5 step d3d11cbsgfx tests/gfx/d3d11-cbs.sh; fi ;;
   vulkan) if ! command -v glslangValidator > /dev/null; then echo "skip  vulkan: no glslangValidator (glslang)"
           elif [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  vulkan: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW LINES_SHOWN=2 step vulkan tests/gfx/vulkan.sh; fi ;;
