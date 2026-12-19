@@ -29,6 +29,9 @@ FORMS = []   # (group, name, assembly, spec statements)
 # Where Unicorn 2.1 is wrong or lacks the instruction, emu.c compares the lifted C with the specification (which the
 # prover checks it against) in its place
 UNICORN_WRONG = set()
+# forms that need Unicorn's exclusive monitor armed first: the word of an exclusive load of the same address (x4) into
+# x9 (and x10), which emu.c runs before the form and whose registers it puts back
+ARM = {}
 
 
 def form(group, name, asm, spec):
@@ -415,17 +418,22 @@ for w, size in ((64, 8), (32, 4)):
         form('atomic', f'lse_{op}{w}', f'{op} {r(3, w)}, {r(6, w)}, [x4]',
              f'{{uint64_t a_=a_aligned(s,{g(4, 64)},{2 * size});{put(3, w, f"a_load(s,a_,{size})")}{put(6, w, f"a_load(s,a_+{size},{size})")}}}')
 # The exclusive stores in the lifter's one-thread model, not the Arm ARM's: a store always happens and its status is 0.
-# On hardware, and in Unicorn's monitor, a store with no exclusive load before it fails (status 1, nothing stored), so
-# the statement stands in for Unicorn here (UNICORN_WRONG) and nothing independent checks the store's data; the
-# prover checks the lifted C against the statement as for any form.
+# That is the Arm ARM's store after an exclusive load of the same address with nothing between, so emu.c runs one
+# first in Unicorn (ARM: LDXR, LDXRB, LDXRH or LDXP into x9 and x10, put back after), and Unicorn's monitor checks the
+# store's data and status. A store with no exclusive load before it fails on hardware (status 1, nothing stored):
+# the lifter does not model that, and nothing here checks it.
+def ldxr(size):   # LDXR{B,H} x9/w9, [x4]: size 31:30, 001000 0 L=1 0 Rs=11111 o0=0 Rt2=11111 Rn Rt
+    return {1: 0, 2: 1, 4: 2, 8: 3}[size] << 30 | 0x085F7C00 | 4 << 5 | 9
+def ldxp(size):   # LDXP x9, x10, [x4] (w9, w10 for 4): 1 sz 001000 0 L=1 1 Rs=11111 o0=0 Rt2 Rn Rt
+    return 1 << 31 | (size == 8) << 30 | 0x087F0000 | 10 << 10 | 4 << 5 | 9
 for op, size, w in (('stxr', 8, 64), ('stlxr', 4, 32), ('stxrb', 1, 32), ('stlxrb', 1, 32), ('stxrh', 2, 32), ('stlxrh', 2, 32)):
     form('atomic', f'lse_{op}{w}', f'{op} w5, {r(3, w)}, [x4]',
          f'{{uint64_t a_=a_aligned(s,{g(4, 64)},{size});a_store(s,a_,{size},{g(3, w)}&{u(2 ** (8 * size) - 1)});{put(5, 32, "0")}}}')
-    UNICORN_WRONG.add(f'lse_{op}{w}')
+    ARM[f'lse_{op}{w}'] = ldxr(size)
 for op, size, w in (('stxp', 8, 64), ('stlxp', 4, 32)):
     form('atomic', f'lse_{op}{w}', f'{op} w5, {r(3, w)}, {r(6, w)}, [x4]',
          f'{{uint64_t a_=a_aligned(s,{g(4, 64)},{2 * size});a_store(s,a_,{size},{g(3, w)});a_store(s,a_+{size},{size},{g(6, w)});{put(5, 32, "0")}}}')
-    UNICORN_WRONG.add(f'lse_{op}{w}')
+    ARM[f'lse_{op}{w}'] = ldxp(size)
 for c, poly in (('', 0xedb88320), ('c', 0x82f63b78)):
     for sfx, n, w in (('b', 1, 32), ('h', 2, 32), ('w', 4, 32), ('x', 8, 64)):
         form('crc', f'crc32{c}{sfx}', f'crc32{c}{sfx} w3, w4, {r(5, w)}',
@@ -582,9 +590,9 @@ def glue(binfile, onefile, path):
             out.append(f'static u64 lifted_{name}(void){{ {c} return 1; }}')
         out.append(f'static void spec_{name}(A64*s){{s->next=s->pc+4;{spec}}}')
     out.append('#ifdef FORM_TABLE')
-    out.append('static const struct Form { const char *group, *name, *text; u32 word; u64 addr; u64 (*lifted)(void); void (*spec)(A64 *); int unicorn_wrong; } forms[] = {')
+    out.append('static const struct Form { const char *group, *name, *text; u32 word; u64 addr; u64 (*lifted)(void); void (*spec)(A64 *); int unicorn_wrong; u32 arm; } forms[] = {')
     for k, (group, name, text, spec) in enumerate(FORMS):
-        out.append(f'  {{"{group}","{name}","{text}",0x{ws[k]:08x},0x{addr(k):x},lifted_{name},spec_{name},{int(name in UNICORN_WRONG)}}},')
+        out.append(f'  {{"{group}","{name}","{text}",0x{ws[k]:08x},0x{addr(k):x},lifted_{name},spec_{name},{int(name in UNICORN_WRONG)},0x{ARM.get(name, 0):08x}}},')
     out.append('};')
     out.append('#endif')
     out += [f'#define addr_{f[1]} 0x{addr(k):x}ull' for k, f in enumerate(FORMS)]
