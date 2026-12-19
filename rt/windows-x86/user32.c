@@ -474,6 +474,14 @@ IMP(user32, EnableWindow) {
   RET(was);
 }
 IMP(user32, IsWindowVisible) { Window *w = window_of(ARG(0)); RET(w && w->visible); }
+// Menus are not made here (no CreateMenu, no LoadMenu), so no window has one and no handle is a menu's: a window
+// that drops its menu to go full screen (SetMenu(hwnd, 0)) is told it worked
+IMP(user32, GetMenu) { RET(0); }
+IMP(user32, SetMenu) {
+  if (!window_of(ARG(0))) { SET_LAST_ERROR(1400); RET(0); return; }   // ERROR_INVALID_WINDOW_HANDLE
+  if (ARG(1)) { SET_LAST_ERROR(1401); RET(0); return; }                // ERROR_INVALID_MENU_HANDLE
+  RET(1);
+}
 IMP(user32, IsZoomed) { Window *w = window_of(ARG(0)); RET(w && (w->style & 0x01000000) != 0); }   // WS_MAXIMIZE
 IMP(user32, GetDlgCtrlID) { Window *w = window_of(ARG(0)); RET(w ? w->id : 0); }
 IMP(user32, GetWindowThreadProcessId) { if (ARG(1)) M32(ARG(1)) = 4; RET(window_of(ARG(0)) ? 1 : 0); }   // the first thread of process 4 (rt/process.c's TEB)

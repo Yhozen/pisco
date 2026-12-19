@@ -566,6 +566,15 @@ static u64 new_teb(Thread *t) {
   return teb;
 }
 
+// every thread there has been, by its id (OpenThread): a Thread and its object are never freed
+static Thread **all_threads; static unsigned all_thread_count;
+Object *rt_thread_object(u32 id) {
+  Object *o = 0;
+  pthread_mutex_lock(&rt_wait_lock);
+  for (unsigned i = 0; i < all_thread_count; i++) if (all_threads[i]->id == id) { o = all_threads[i]->handle; break; }
+  pthread_mutex_unlock(&rt_wait_lock);
+  return o;
+}
 Thread *rt_thread_new(u64 stack_size) {
   Thread *t = aligned_alloc(64, sizeof(Thread));
   memset(t, 0, sizeof *t);
@@ -585,6 +594,10 @@ Thread *rt_thread_new(u64 stack_size) {
   t->cpu.mxcsr = 0x1F80;
   t->handle = rt_object_new(OBJ_THREAD);
   t->handle->thread = t;
+  pthread_mutex_lock(&rt_wait_lock);
+  if (all_thread_count % 16 == 0) all_threads = realloc(all_threads, (all_thread_count + 16) * sizeof *all_threads);
+  all_threads[all_thread_count++] = t;
+  pthread_mutex_unlock(&rt_wait_lock);
   return t;
 }
 

@@ -53,12 +53,16 @@ W32(u32) GetSysColor(int); W32(void *) GetSysColorBrush(int); W32(int) SystemPar
 W32(void *) BeginPaint(void *, void *); W32(int) EndPaint(void *, const void *); W32(int) GetUpdateRect(void *, s32 *, int); W32(int) ShowWindow(void *, int);
 W32(void *) CreateDialogParamA(void *, const char *, void *, void *, s32);
 W32(void) InitCommonControls(void); W32(int) _TrackMouseEvent(void *);
+W32(void *) GetMenu(void *); W32(int) SetMenu(void *, void *);
 // gdi32
 W32(void *) CreateDIBitmap(void *, const void *, u32, const void *, const void *, u32); W32(int) GetObjectA(void *, int, void *); W32(int) DeleteObject(void *);
 W32(void *) CreateFontW(int, int, int, int, int, u32, u32, u32, u32, u32, u32, u32, u32, const u16 *);
 // XInput 1.3, DirectInput 8
 W32(u32) XInputGetState(u32, void *); W32(u32) XInputSetState(u32, void *);
 W32(s32) DirectInput8Create(void *, u32, const u8 *, void **, void *);
+W32(void *) OpenThread(u32, int, u32); W32(u32) GetCurrentThreadId(void); W32(u32) GetThreadId(void *); W32(int) CloseHandle(void *);
+// DirectSound 8, by ordinal 11
+W32(s32) DirectSoundCreate8(const u8 *, void **, void *);
 // winmm
 W32(u32) waveOutGetNumDevs(void); W32(u32) waveInGetNumDevs(void);
 // the Universal C runtime's start-up tables (cdecl)
@@ -195,6 +199,8 @@ static void windows(void) {
   P("SystemParametersInfoW: the work area starts at %d,%d and is the screen %d; %u lines a wheel notch\n", area[0], area[1], area[2] >= 640 && area[3] >= 480, lines);
   SetLastError(0); void *dlg = CreateDialogParamA((void *)0x400000, (const char *)119, 0, 0, 0); P("CreateDialogParamA: %u error %u\n", (u32)dlg, GetLastError());
   InitCommonControls(); u32 tme[4] = {16, 2, (u32)w, 0}; P("_TrackMouseEvent %d\n", _TrackMouseEvent(tme));
+  SetLastError(0); int menu = SetMenu(w, (void *)0x1234); u32 menu_error = GetLastError();
+  P("GetMenu: %u; SetMenu to none %d, to a handle that is no menu %d error %u\n", (u32)GetMenu(w), SetMenu(w, 0), menu, menu_error);
   P("DestroyWindow %d, then FindWindowExW %u\n", DestroyWindow(w), (u32)FindWindowExW(0, 0, L"Win32ApiWindow", 0));
 }
 
@@ -228,6 +234,29 @@ static void input(void) {
   if (dev) { void **dv = *(void ***)dev; o = 0; qw = ((QI)dv[0])(dev, dev_w, &o); if (o) ((Rel)dv[2])(o);
     P("its QueryInterface for IDirectInputDevice8W: 0x%08x, itself %d; Release %u\n", (u32)qw, o == dev, ((Rel)dv[2])(dev)); }
   P("Release %u\n", ((Rel)vt[2])(di));
+}
+
+// ---- a handle of its own to a thread, by the thread's id (Bink asks for its own thread's) ----
+static void threads(void) {
+  u32 me = GetCurrentThreadId(); void *h = OpenThread(0x1F03FF, 0, me);
+  P("OpenThread (this thread): a handle %d, its thread this one %d, closed %d\n", h != 0 && h != (void *)-2, GetThreadId(h) == me, CloseHandle(h));
+  SetLastError(0); h = OpenThread(0x1F03FF, 0, 0x7FFFFFF0); P("OpenThread (no such thread): %u error %u\n", (u32)h, GetLastError());
+}
+
+// ---- DirectSound 8: the device an app hands to its video or sound library ----
+static void sound(void) {
+  static const u8 iid_ds[16] = {0x83, 0xFA, 0x9A, 0x27, 0x81, 0x49, 0xCE, 0x11, 0xA5, 0x21, 0x00, 0x20, 0xAF, 0x0B, 0xE5, 0x60};
+  static const u8 iid_ds8[16] = {0x93, 0x7E, 0x0A, 0xC5, 0x95, 0xF3, 0x34, 0x48, 0x9E, 0xF6, 0x7F, 0xA9, 0x9D, 0xE5, 0x09, 0x66};
+  typedef s32 (__stdcall *QI)(void *, const u8 *, void **); typedef u32 (__stdcall *Rel)(void *);
+  typedef s32 (__stdcall *Coop)(void *, void *, u32); typedef s32 (__stdcall *Verify)(void *, u32 *);
+  void *ds = 0; s32 hr = DirectSoundCreate8(0, &ds, 0); P("DirectSoundCreate8: 0x%08x, an object %d\n", (u32)hr, ds != 0);
+  if (!ds) return;
+  void **vt = *(void ***)ds; void *a = 0, *b = 0;
+  s32 q8 = ((QI)vt[0])(ds, iid_ds8, &a), q1 = ((QI)vt[0])(ds, iid_ds, &b); if (a) ((Rel)vt[2])(a); if (b) ((Rel)vt[2])(b);
+  P("its QueryInterface for IDirectSound8: 0x%08x, itself %d; for IDirectSound: 0x%08x, itself %d\n", (u32)q8, a == ds, (u32)q1, b == ds);
+  u32 certified = 99; hr = ((Verify)vt[11])(ds, &certified);
+  P("SetCooperativeLevel (normal): 0x%08x; VerifyCertification: 0x%08x, %u\n", (u32)((Coop)vt[6])(ds, 0, 1), (u32)hr, certified);
+  P("Release %u\n", ((Rel)vt[2])(ds));
 }
 
 // ---- the Universal C runtime's tables: 4-byte entries in a 32-bit program ----
@@ -283,6 +312,6 @@ static void galaxy(void) {
 }
 
 void start(void) {
-  version(); strings(); times_and_names(); windows(); bitmaps(); input(); ucrt(); galaxy();
+  version(); strings(); times_and_names(); windows(); bitmaps(); input(); threads(); sound(); ucrt(); galaxy();
   ExitProcess(0);
 }

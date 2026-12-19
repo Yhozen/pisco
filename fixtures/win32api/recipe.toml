@@ -4,7 +4,7 @@
 schema = 1
 name = "win32api"
 from = "base/windows-x86:1"
-libraries = ["dinput8", "galaxy"]
+libraries = ["dinput8", "dsound", "galaxy"]
 
 [about]
 display_name = "win32api"

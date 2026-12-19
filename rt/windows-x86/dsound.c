@@ -22,6 +22,7 @@
 #define CLASS_E_NOAGGREGATION 0x80040110u
 #define IID_IUnknown_text "00000000-0000-0000-c000-000000000046"
 #define IID_IDirectSound_text "279afa83-4981-11ce-a521-0020af0be560"
+#define IID_IDirectSound8_text "c50a7e93-f395-4834-9ef6-7fa99de50966"
 #define IID_IDirectSoundBuffer_text "279afa85-4981-11ce-a521-0020af0be560"
 enum { DSBCAPS_PRIMARYBUFFER = 1, DSBCAPS_STATIC = 2, DSBCAPS_LOCSOFTWARE = 8, DSBCAPS_CTRLFREQUENCY = 0x20, DSBCAPS_CTRLPAN = 0x40, DSBCAPS_CTRLVOLUME = 0x80 };
 enum { DSBPLAY_LOOPING = 1, DSBSTATUS_PLAYING = 1, DSBSTATUS_LOOPING = 4, DSBLOCK_FROMWRITECURSOR = 1, DSBLOCK_ENTIREBUFFER = 2 };
@@ -69,17 +70,24 @@ static void mix(Cpu *c, float *out, u32 frames, void *ctx) {
 }
 static void start_output(void) { static int started; if (!started) { started = 1; mixer_add_source(mix, 0); mixer_start(); } }
 
-// ---- DirectSoundCreate, DirectSoundEnumerateA ----
-IMP(dsound, DirectSoundCreate) { // (device GUID or 0, IDirectSound **, outer)
+// ---- DirectSoundCreate, DirectSoundCreate8, DirectSoundEnumerateA ----
+// IDirectSound8 is IDirectSound with one method more (VerifyCertification), so one object is both: its table has
+// the twelve, and a caller that asked for IDirectSound never reaches the last
+static const ComMethod IDirectSound8_methods[] = {{"QueryInterface", 12}, {"AddRef", 4}, {"Release", 4}, {"CreateSoundBuffer", 16}, {"GetCaps", 8}, {"DuplicateSoundBuffer", 12}, {"SetCooperativeLevel", 12}, {"Compact", 4}, {"GetSpeakerConfig", 8}, {"SetSpeakerConfig", 8}, {"Initialize", 8}, {"VerifyCertification", 8}};
+static const ComInterface IDirectSound8_interface = {"IDirectSound", "", IDirectSound8_methods, 12};
+IMP(dsound, DirectSoundCreate) { // (device GUID or 0, IDirectSound **, outer); DirectSoundCreate8's arguments are the same
   u64 out = ARG(1);
   if (!out) { RET(DSERR_INVALIDPARAM); return; }
   M32(out) = 0;
   if (ARG(2)) { RET(CLASS_E_NOAGGREGATION); return; }
-  Device *d = (Device *)GP(com_new("dsound", &IDirectSound_interface, sizeof(Device)));
+  Device *d = (Device *)GP(com_new("dsound", &IDirectSound8_interface, sizeof(Device)));
   d->refs = 1; M32(out) = (u32)(uptr)d;
   start_output();
   RET(DS_OK);
 }
+ALIAS(dsound, "DirectSoundCreate8", DirectSoundCreate, 12);
+ALIAS(dsound, "#1", DirectSoundCreate, 12);    // dsound.dll's ordinals: an app's import may have no name
+ALIAS(dsound, "#11", DirectSoundCreate, 12);
 // (callback, context): the primary sound driver (no GUID), then the one device. Callback: BOOL (GUID *, description, module, context)
 IMP(dsound, DirectSoundEnumerateA) {
   static u64 strings;
@@ -93,13 +101,14 @@ IMP(dsound, DirectSoundEnumerateA) {
 #define DEV ((Device *)GP(ARG(0)))
 IMP(dsound, IDirectSound_QueryInterface) {
   if (!ARG(2)) { RET(E_POINTER); return; }
-  if (com_is_iid(ARG(1), IID_IDirectSound_text) || com_is_iid(ARG(1), IID_IUnknown_text)) { DEV->refs++; M32(ARG(2)) = (u32)ARG(0); RET(DS_OK); return; }
+  if (com_is_iid(ARG(1), IID_IDirectSound_text) || com_is_iid(ARG(1), IID_IDirectSound8_text) || com_is_iid(ARG(1), IID_IUnknown_text)) { DEV->refs++; M32(ARG(2)) = (u32)ARG(0); RET(DS_OK); return; }
   M32(ARG(2)) = 0; RET(E_NOINTERFACE);
 }
 IMP(dsound, IDirectSound_AddRef) { RET(++DEV->refs); }
 IMP(dsound, IDirectSound_Release) { Device *d = DEV; u32 n = (u32)--d->refs; if (!n) { d->vtable = 0; free(d); } RET(n); }
 IMP(dsound, IDirectSound_SetCooperativeLevel) { DEV->hwnd = (u32)ARG(1); DEV->coop = (u32)ARG(2); RET(DS_OK); }
 IMP(dsound, IDirectSound_Compact) { RET(DS_OK); }
+IMP(dsound, IDirectSound_VerifyCertification) { if (!ARG(1)) { RET(DSERR_INVALIDPARAM); return; } M32(ARG(1)) = 1; RET(DS_OK); }   // DS_UNCERTIFIED: no driver here is certified by anyone
 IMP(dsound, IDirectSound_Initialize) { RET(DS_OK); }
 IMP(dsound, IDirectSound_GetSpeakerConfig) { if (ARG(1)) M32(ARG(1)) = 4 | (5u << 16); RET(DS_OK); }   // DSSPEAKER_STEREO, the wide geometry (20 degrees)
 IMP(dsound, IDirectSound_SetSpeakerConfig) { RET(DS_OK); }
