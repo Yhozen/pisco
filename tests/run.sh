@@ -453,6 +453,16 @@
 #   d3d11formatsgfx  the same in headless Chrome (WebGPU): all the lines (six pixels of the frame read back), no
 #            WebGPU error, the large file read by pieces (fewer than 200 requests). GPU=host: on the machine's GPU.
 #            Not a default step
+#   d3d11draws  tests/gfx/d3d11-draws.sh: draws of a Direct3D 11 game's first level that WebGPU refused as the back
+#            end gave them, and their neighbours, on fixtures/d3d11-draws (a 32-bit program of our own): depth drawn
+#            with a target bound and no pixel shader, pixel shaders with fewer or more outputs than targets, a write
+#            mask of 0, targets of mixed formats; comparisons against R32_FLOAT, R16_UNORM and depth textures through
+#            float views (point, linear, sample_c, sample_c_lz, and read without comparison in the same frame);
+#            blending into R32_FLOAT, R16_FLOAT, R32G32_FLOAT and R32G32B32A32_FLOAT targets. Strict in Node:
+#            fixtures/d3d11-draws/expected.txt's lines but the GPU's, 17 shaders translated, no record inconsistent
+#   d3d11drawsgfx  the same in headless Chrome (WebGPU): all the lines (its targets read back), no WebGPU error, no
+#            draw skipped; then again without float32-blendable (the page's without=). GPU=host: on the machine's
+#            GPU. Not a default step
 #   d3d11pipes  tests/gfx/d3d11-pipes.sh: a Direct3D 11 program that keeps meeting new pipeline states, as a game does
 #            while it plays (docs/rendering.md#pipelines), on fixtures/d3d11-pipes, for both widths: 400 pipelines
 #            of WebGPU, 20 new a frame. Strict in Node: fixtures/d3d11-pipes/expected.txt's lines but the GPU's, its
@@ -546,7 +556,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard build layout gen pagebuild spec store bigapp relay node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic win32 win32api win64 seh32 seh32dll ucrt wasapi winaudio rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats pipelines d3d11pipes d3d11pipesgfx"
+default="guard build layout gen pagebuild spec store bigapp relay node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic win32 win32api win64 seh32 seh32dll ucrt wasapi winaudio rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats d3d11draws pipelines d3d11pipes d3d11pipesgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -1194,6 +1204,10 @@ for s in ${*:-$default}; do case $s in
           else MINGW=$MINGW D3D11FORMATS_PARTS=node LINES_SHOWN=3 step d3d11formats tests/gfx/d3d11-formats.sh; fi ;;
   d3d11formatsgfx) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11formatsgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW D3D11FORMATS_PARTS=chrome LINES_SHOWN=3 step d3d11formatsgfx tests/gfx/d3d11-formats.sh; fi ;;
+  d3d11draws) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11draws: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11DRAWS_PARTS=node LINES_SHOWN=3 step d3d11draws tests/gfx/d3d11-draws.sh; fi ;;
+  d3d11drawsgfx) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11drawsgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11DRAWS_PARTS=chrome LINES_SHOWN=4 step d3d11drawsgfx tests/gfx/d3d11-draws.sh; fi ;;
   d3d11manygfx) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11manygfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW D3D11MANY_PARTS=chrome LINES_SHOWN=5 step d3d11manygfx tests/gfx/d3d11-many.sh; fi ;;
   d3d11pools) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11pools: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"

@@ -176,6 +176,7 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, sent
   function writeTexture(at) {
     const w = g.u32, i = at / 4, r = res.get(w[i]);
     if (!r || r.dim === 0) return skip('a write to a texture that does not exist');
+    r.gen = (r.gen ?? 0) + 1;   // (its writes counted: backend.js makes a copy of it in another format again after one)
     const width = w[i + 5], height = w[i + 6], depth = w[i + 7], pitch = w[i + 8];
     if ((r.scale || 1) > 1) return writeScaled(r, w[i + 2], w[i + 3], width, height, pitch, new Uint8Array(g.buf, at + 36, pitch * height));
     if (used.has(r)) { flush(); n.orderedFlushes++; }
