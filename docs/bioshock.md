@@ -366,12 +366,13 @@ Seen, on the M1's GPU and the same on SwiftShader:
   "Press W, S, A and D to MOVE". The fire, the plane's tail and the lighthouse of that scene are not drawn. 86
   draws a frame in the film, 160 to 190 under water, 340 to 390 at the surface; 60 to 70 frames a second at the
   surface. No key was pressed there yet.
-- **WebGPU refuses three things in the level**, 21,000 errors in 140 s: a pipeline without colour targets used in
-  a pass that has one (`RG11B10Ufloat` and a depth buffer), a texture of `R32Float` bound where the shader samples
-  a depth texture, and blending into `R32Float`. The draws they belong to are lost: what is missing of the scene.
+- **WebGPU refused three things in the level** ([below](#the-levels-draws)), 21,000 errors in 140 s, and the
+  draws they belonged to were lost. It refuses none of them now.
 - **Back at the menu.** In four of six runs in Chrome the game left the level about when the surface was reached: a
   loading screen, then its main menu, which answered the keys. The player had drowned:
-  [the opening and long frames](#the-opening-and-long-frames).
+  [the opening and long frames](#the-opening-and-long-frames). Four more runs, one without the draws' fixes below
+  and three with them, left it the same way: the sea from below with the fire's orange light on its surface, a
+  white picture for about a second, the loading screen, the menu.
 - **Where the page's thread goes** (a trace of 8 s over the loading screen and the menu that followed, 44 frames a
   second): busy 77 % of the time; 34 % of its samples are in `writeBuffer`, 11 % in `writeTexture` (the film), 12 %
   in the back end's own code. The GPU process's main thread is busy 19 % of the time.
@@ -385,6 +386,42 @@ their draws were skipped. They are translated now (#369); the menu's picture was
 
 `fixtures/d3d11-formats` is a program of our own with the same four faults in it (`tests/run.sh d3d11formats`,
 `d3d11formatsgfx`).
+
+### The level's draws
+
+WebGPU refused three kinds of the level's draws. Each is now in `fixtures/d3d11-draws`, a program of our own,
+with its neighbours (`tests/run.sh d3d11draws`, `d3d11drawsgfx`): what each pixel it reads back must be, and why,
+is written in it.
+
+- **Depth with a target bound and no pixel shader.** The game draws depth with no pixel shader and its scene's
+  target (`R11G11B10_FLOAT`) still bound. WebGPU draws a pipeline only in a pass whose targets are the pipeline's,
+  and the back end made one without a fragment stage, so with none. Such a pipeline now has an empty fragment
+  stage with the pass's targets, each with a write mask of 0. A target that a pixel shader has no output for gets
+  a write mask of 0 too (WebGPU refuses it otherwise): the translator lists a pixel shader's outputs.
+- **Comparisons against a float texture.** The game's shadow map is a 1024x1024 `R32_FLOAT` target, compared
+  against with `sample_c`; WebGPU compares only against a depth format. The back end binds a `depth32float` copy of
+  it, made by a render pass from the texture, again when the texture was written since (drawn into, copied into or
+  written from the CPU). The fixture compares against an `R16_UNORM` target and depth buffers' float views too.
+- **Blending into `R32_FLOAT`.** WebGPU blends into 32-bit float targets only with the device's
+  `float32-blendable`, which the page did not ask for; the pipeline (shaders d90daf48ab3c6d2935bd91263b01d32f and
+  83657d8f0c7f546486aaef01e8f0c2d1) was not made and its draws were skipped. The page asks for it now (the M1 and
+  SwiftShader have it). Without it such a target is written without blending, said once
+  (`&without=float32-blendable` makes such a device).
+
+The same session before and after (NEW GAME, no key, the M1's GPU, the host's clock: the films, the swim under
+water, the menu again; 1.2 to 1.4 million draws a run):
+
+| | before | after (three runs) |
+|---|---|---|
+| WebGPU errors | 7,045 | 0 |
+| a pipeline without targets in a pass with one | 3,332 | 0 |
+| an `R32Float` texture where a depth one is sampled | 5 | 0 |
+| invalid command buffers and bind groups after them | 3,708 | 0 |
+| pipelines not made (blending into `R32Float`) | 1 | 0 |
+| draws skipped: no pipeline | 85 | 0 |
+
+The surface, with the fire, the plane's tail and the lighthouse, was not reached in these runs (back at the menu,
+above), so what the three kinds of draws add to it has not been seen yet.
 
 ### The task threads
 
@@ -533,9 +570,9 @@ Memory and frames in the level are in [the constant buffers](#the-constant-buffe
 - **Dynamic vertex and index buffers that cost what the app asked for** ([the constant
   buffers](#the-constant-buffers)): 81 MiB of them take 1,246 MiB of the module's memory and as much on the GPU.
   The first level fits, with 579 MiB to spare.
-- **The level**: the three things WebGPU refuses there, then the lighthouse and the bathysphere; pipelines made
-  before their draws, so that a first run has no frames of 0.2 s in which the sound stops
-  ([above](#pipelines-waiting-or-leaving-draws-out)); the sound listened to by a person.
+- **The level**: the lighthouse and the bathysphere; pipelines made before their draws, so that a first run has
+  no frames of 0.2 s in which the sound stops ([above](#pipelines-waiting-or-leaving-draws-out)); the sound
+  listened to by a person.
 - **CPU faults as exceptions.** Exceptions of 32-bit code work now (`tests/run.sh seh32`): the `fs:[0]` chain,
   `RaiseException`, `RtlUnwind`, C++ exceptions through the lifted `msvcr110.dll`, `__try`. None was thrown up to
   the level but those that name a thread. An access violation, a division by zero or an illegal instruction is not

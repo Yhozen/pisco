@@ -418,6 +418,7 @@ static void heap_fresh(void *p, u64 from, u64 to) {
 // beside the heap, by address (open addressing; a freed entry becomes a tombstone), so blocks stay as malloc
 // lays them out.
 static struct { uptr *key; u64 *size; u32 cap, used; } asked;
+static u64 asked_now, asked_most, asked_blocks;   // (rt_memory_census) the bytes asked for of blocks not freed, the most, the blocks
 static pthread_mutex_t asked_lock = PTHREAD_MUTEX_INITIALIZER;
 #define ASKED_GONE ((uptr)1)
 static u32 asked_slot(uptr p) { u64 h = (u64)p * 0x9E3779B97F4A7C15ull; return (u32)(h >> 32) & (asked.cap - 1); }
@@ -430,15 +431,16 @@ static void asked_put_locked(uptr p, u64 n) {
   }
   u32 j = asked_slot(p), tomb = ~0u;
   for (; asked.key[j]; j = (j + 1) & (asked.cap - 1)) {
-    if (asked.key[j] == p) { asked.size[j] = n; return; }
+    if (asked.key[j] == p) { asked_now += n - asked.size[j]; if (asked_now > asked_most) asked_most = asked_now; asked.size[j] = n; return; }
     if (asked.key[j] == ASKED_GONE && tomb == ~0u) tomb = j;
   }
   if (tomb != ~0u) j = tomb; else asked.used++;
   asked.key[j] = p; asked.size[j] = n;
+  asked_now += n; asked_blocks++; if (asked_now > asked_most) asked_most = asked_now;
 }
 static void asked_drop_locked(uptr p) {
   if (!asked.cap || !p) return;
-  for (u32 j = asked_slot(p); asked.key[j]; j = (j + 1) & (asked.cap - 1)) if (asked.key[j] == p) { asked.key[j] = ASKED_GONE; return; }
+  for (u32 j = asked_slot(p); asked.key[j]; j = (j + 1) & (asked.cap - 1)) if (asked.key[j] == p) { asked.key[j] = ASKED_GONE; asked_now -= asked.size[j]; asked_blocks--; return; }
 }
 static void asked_put(void *p, u64 n) { if (!p) return; pthread_mutex_lock(&asked_lock); asked_put_locked((uptr)p, n); pthread_mutex_unlock(&asked_lock); }
 static void asked_drop(void *p) { pthread_mutex_lock(&asked_lock); asked_drop_locked((uptr)p); pthread_mutex_unlock(&asked_lock); }
@@ -478,6 +480,7 @@ IMP(kernel32, LocalFree) { free((void *)GP(ARG(0))); RET(0); }
 // file mappings without files: shared memory inside the process
 // (file or INVALID_HANDLE_VALUE, security, protection, size high, size low, name). A file's mapping is a copy of its
 // bytes, made now: what readers of a mapped file see (writes through the view do not reach the file).
+static u64 mapped_now, mappings_now;   // (rt_memory_census) the file mappings' bytes, the mappings
 static void create_mapping(Cpu *c, const char *name) {
   u64 fh = ARG(0), size = (ARG(3) << 32) | (u32)ARG(4);
   VFile *vf = 0;
@@ -490,6 +493,7 @@ static void create_mapping(Cpu *c, const char *name) {
   int ex; Object *o = named(OBJ_MAPPING, name, &ex);
   if (!ex) {
     o->size = size; o->view = rt_valloc(o->size, 65536);
+    if (o->view) { pthread_mutex_lock(&rt_wait_lock); mapped_now += size; mappings_now++; pthread_mutex_unlock(&rt_wait_lock); }
     if (vf && o->view) { u64 *pos = vfs_pos(vf), keep = *pos; *pos = 0; u64 n = vfs_size(vf); vfs_read(vf, (void *)GP(o->view), n < size ? n : size); *pos = keep; }
   }
   SET_LAST_ERROR(ex ? 183 : 0);
@@ -507,7 +511,18 @@ IMP(kernel32, OpenFileMappingA) {
 // bytes were never freed, it grew by about 100 KB a frame and failed at 2 GiB after five minutes of play.)
 typedef struct View { u64 at; Object *o; struct View *next; } View;
 static View *views;   // under rt_wait_lock
-void rt_mapping_free(Object *o) { if (o->view) rt_vfree(o->view); free(o); }
+void rt_mapping_free(Object *o) { if (o->view) { rt_vfree(o->view); mapped_now -= o->size; mappings_now--; } free(o); }
+void rt_memory_census(RtMemCensus *m) {
+  memset(m, 0, sizeof *m);
+  pthread_mutex_lock(&asked_lock); m->heap = asked_now; m->heap_most = asked_most; m->heap_blocks = asked_blocks; pthread_mutex_unlock(&asked_lock);
+  pthread_mutex_lock(&region_lock);
+  for (Region *r = regions; r; r = r->next) {
+    m->regions++; m->reserved += r->size;
+    for (u64 i = 0, n = r->size >> 12; i < n; i++) if (PAGE_BIT(r->committed, i)) m->committed += 4096;
+  }
+  pthread_mutex_unlock(&region_lock);
+  pthread_mutex_lock(&rt_wait_lock); m->mappings = mappings_now; m->mapped = mapped_now; pthread_mutex_unlock(&rt_wait_lock);
+}
 static void map_view(Cpu *c) {
   Object *o = rt_handle_get(ARG(0));
   if (!o || o->type != OBJ_MAPPING) { RET(0); return; }

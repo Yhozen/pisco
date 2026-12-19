@@ -646,9 +646,10 @@ export function translate(bytes, { clipDistances = true } = {}) {
       for (const e of user) info.varyings.push({ semantic: e.name, index: e.index, location: r, interpolation: mode });
     }
     if (usedSpecial.has(35)) { ins.push('@builtin(sample_mask) cov: u32'); copyIn.push('vCoverage = cov;'); }
+    info.outputs = [];   // (the targets it writes: a target it has no output for is not written, WebGPU's writeMask 0)
     for (const [r, es] of outRegs) {
       const e = es[0];
-      if (e.sysval === 64 || e.sysval === 0) { outs.push(`@location(${r}) t${r}: ${vt(e.type, 4)}`); copyOut.push(`o.t${r} = ${e.type === 'u' ? O(r) : `bitcast<${vt(e.type, 4)}>(${O(r)})`};`); }
+      if (e.sysval === 64 || e.sysval === 0) { outs.push(`@location(${r}) t${r}: ${vt(e.type, 4)}`); copyOut.push(`o.t${r} = ${e.type === 'u' ? O(r) : `bitcast<${vt(e.type, 4)}>(${O(r)})`};`); info.outputs.push({ semantic: e.name, index: e.index, location: r }); }
     }
     if (usedSpecial.has(12) || usedSpecial.has(38) || usedSpecial.has(39)) { outs.push('@builtin(frag_depth) depth: f32'); copyOut.push('o.depth = bitcast<f32>(oDepth);'); }
     if (usedSpecial.has(15)) { outs.push('@builtin(sample_mask) mask: u32'); copyOut.push('o.mask = oMask;'); }

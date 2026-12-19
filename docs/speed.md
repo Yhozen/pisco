@@ -354,6 +354,41 @@ virtual calls. `tests/run.sh a64bench` checks the lifted checksums against the h
 <lifter> <lifter>` times two lifters' code in Node beside the same C compiled straight to wasm (`direct.wasm`, the
 most the lifted code could be). A change to the C the AArch64 front end writes says its numbers from there.
 
+wasm has no fused multiply-add, and Arm's FMLA and FMADD round once, so by default each lane calls libm's `fmaf` or
+`fma`, in software (UIKit's and Core Graphics' CGFloat is a double). Built with `-msimd128 -mrelaxed-simd
+-DA64_WASM_RELAXED_FMA` (`CFLAGS` to `ab.sh`), `rt/linux-a64/a64.h` uses the engine's relaxed multiply-add instead,
+which is the host's fused one where it has one (x86 with FMA3, every arm64) and not where it has not, so a page
+loads that build only after it has checked (`tests/a64fma/probe.mjs`), and the default one otherwise; Safari has no
+relaxed SIMD and gets the default. `tests/run.sh a64fma` checks both builds against this machine's `fmaf` and `fma`
+on 2 million cases each. The float workload, Node 24 on x86 with FMA3, the median of 7: 280 ms by default, 155
+relaxed (`direct.wasm` 55); the other six the same.
+
+Big copies and fills: libsystem_platform's memmove and memset move 64 bytes a turn through q registers, which the
+lifted code does lane by lane. `LIFTER_A64_HLE=<file>` (lines of an address and memcpy, memmove, memset or bzero)
+leaves such a routine to the host (`rt/linux-a64/a64.h`'s `A_HLE_*`), which in wasm built with `-mbulk-memory` is
+one `memory.copy` or `memory.fill`. `fixtures/a64copy`, 300 rounds of 1 MB copies and 4 KB fills, Node 24, the median
+of 7: 62.6 ms lifted, 42.1 lifted with `-msimd128`, 30.5 with both routines by the host (and 152.8 without
+`-mbulk-memory`, where `memmove` is a byte loop: the option wants it). `tests/run.sh a64hle` checks the checksums.
+
+The condition flags: the lifted code keeps N, Z, C and V in globals, which the C compiler must store at every compare.
+`LIFTER_A64_FLAGS=abi` keeps them in each chunk's locals instead, which the AAPCS64 allows (no function may count on
+them after a call or at its entry); a chunk writes them back only where a branch leaves it, since a guest function
+can span chunks (`fixtures/a64flags`). `fixtures/a64bench` for this machine (x86, the median of 7): fib 27 to 24 ms,
+objc 177 to 163, virt 257 to 209, the rest the same. In Node 24 it is mixed (the median of 11: fib 35.8 to 31.6 ms,
+virt 424 to 405, sort 578 to 597, and with `LIFTER_A64_TARGETS` and `-flto` objc 155 to 187), so it is off unless
+asked for. `tests/run.sh a64flags` checks it.
+
+The registers: the lifted code keeps x0-x30 in one array, `X[32]`, so the C compiler may take a store to one element
+for a store to any other only where it can see both indexes. `LIFTER_A64_XREGS=scalar` makes them 32 globals of their
+own, `X_0` to `X_31` (`rt/linux-a64/a64.h`'s `A_XREGS_SCALAR`); the runtime still reads `X`, so `a_run` and the
+lifted calls into `a_jit` and `SVC80` copy the 32 across. In Node 24 (`fixtures/a64bench`, `-msimd128
+-mbulk-memory`, the median of 9) fib goes from 35.7 to 31.4 ms and the rest stay within 5%; with `LIFTER_A64_TARGETS`
+and `-flto`, fib 30.4 to 25.7 ms, and sort and objc move by up to 10% either way between builds that differ only in
+where `X_0` to `X_31` are defined and whether `a_run` copies them (how LTO inlines the entry), so read those as noise.
+For this machine it is slower (fib 26.5 to 32.2 ms: in a position-independent binary each global is a load of its
+address first), so it is off unless asked for, and meant for wasm. `tests/run.sh a64xregs` checks it, with the
+platform call, the host's `memcpy` and the JIT's mix.
+
 ## How to measure
 
 ```sh
