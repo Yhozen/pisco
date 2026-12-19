@@ -1,0 +1,1 @@
+{"schema": 1, "app": "formats", "about": "a shot after three frames, for SW_GPU_CAPTURE_AT, and three frames more", "steps": [{"wait": 50}, {"shot": "here"}, {"wait": 50}]}
