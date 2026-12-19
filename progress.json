@@ -5,7 +5,7 @@
   353
  ],
  "imports": [
-  1237,
+  1238,
   1269
  ],
  "xcl": [
@@ -83,7 +83,7 @@
   {
    "name": "Medal of Honor: Allied Assault's demo",
    "runtime": "Windows x86",
-   "done": 305,
+   "done": 306,
    "total": 310,
    "shipped": 0
   },
