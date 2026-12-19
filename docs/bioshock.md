@@ -326,8 +326,10 @@ Seen, on the M1's GPU and the same on SwiftShader:
   virtual clock the loading screen was drawn for 3,700 frames. On the host's clock it is drawn for about 20 s, then
   no frame is presented any more, in Node as in Chrome; the page's process ended some 100 s later. Not found out
   yet: what the game waits for.
-- The game takes the largest mode the DXGI output lists, 1920x1200, whatever the recipe's `display` says: its films
-  are 1920x1080 and are shown with black bars above and below.
+- **The size.** At its first start the game takes the largest mode the DXGI output offers. That was 1920x1200,
+  whatever the recipe's `display` said: its films, 1920x1080, had black bars above and below. The output now offers
+  the modes that fit the recipe's display ([spec](spec/platforms/windows.md)), and the game makes its swap chain at
+  1280x720: the films fill it.
 
 Two pixel shaders of the menu's frames are not translated (`dcl_indexRange`, below): their draws are skipped, and
 what they would add to the picture is not known.

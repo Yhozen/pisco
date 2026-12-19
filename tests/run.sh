@@ -384,7 +384,8 @@
 #            thread that sleeps, waits and reads files there (one of WINDOWS/system32 below the folder, one of
 #            65 MiB), draws into a render target of signed bytes and shows it and a texture of alpha only. Strict in
 #            Node: fixtures/d3d11-formats/expected.txt's lines but the GPU's, 4 shaders translated, no record
-#            inconsistent
+#            inconsistent. And built with a recipe that names a display of 1300x760: the sizes its DXGI output offers
+#            are the listed ones that fit it and its own
 #   d3d11formatsgfx  the same in headless Chrome (WebGPU): all the lines (six pixels of the frame read back), no
 #            WebGPU error, the large file read by pieces (fewer than 200 requests). GPU=host: on the machine's GPU.
 #            Not a default step

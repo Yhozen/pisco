@@ -10,6 +10,8 @@
 # tools/build-app.sh lifts it on base/windows-x86. Each part is said as PASS or FAIL:
 # node    strict in Node (the null GPU back end): exit 0, the lines of fixtures/d3d11-formats/expected.txt without
 #         those of the GPU (" gpu "), its four shaders translated at run time, no record inconsistent.
+#         And built with fixtures/d3d11-formats/display/recipe.toml, which names a display of 1300x760: the DXGI
+#         output offers the listed sizes that fit it and its own last, and nothing else it prints differs.
 # chrome  in headless Chrome (WebGPU): all of expected.txt's lines (the six pixels read back), no WebGPU error, no
 #         exception in the page, and the large file read by pieces, not a request a read: fewer than 200 requests
 #         in all (NET=1; the program reads it 1,004 times).
@@ -42,6 +44,16 @@ if has node; then
   elif [ "$t" != 4 ] || grep -q 'no translation' $o; then result node formats FAIL "$t of its 4 shaders translated at run time: $o"
   elif ! grep -q '^pisco: gpu (null back end): .* 8 presents; 0 of the records were inconsistent$' $o; then result node formats FAIL "$(grep '^pisco: gpu (null' $o | head -1)"
   else result node formats PASS "$(lines $o | grep -vc ' gpu ') lines: memory above 2 GiB, a thread there, files read into it; 4 shaders translated, 8 presents, all records consistent"; fi
+  # the same program where the recipe names a display
+  app2=$d/app-display/app.wasm; o=$d/node-display.txt; sizes='formats: display: 4 sizes: 640x480 800x600 1280x720 1300x760; the closest to 1920x1200 is 1300x760'
+  if [ ! -f $app2 ] || [ ! $app2 -nt $d/formats.exe ] || [ ! $app2 -nt fixtures/d3d11-formats/display/recipe.toml ] || [ -n "$(find rt bases/windows-x86 tools/build-app.sh target/release/lifter target/release/pisco -newer $app2 -print 2>/dev/null | head -1)" ]; then
+    env JOBS=${JOBS:-2} RECIPE=fixtures/d3d11-formats/display/recipe.toml tools/build-app.sh $d/formats.exe $d/app-display > $d/build-display.log 2>&1 || { tail -5 $d/build-display.log; echo "formats.exe did not lift or compile with its recipe ($d/build-display.log)"; echo FAIL; exit 1; }
+  fi
+  SW_STRICT=1 SW_CLOCK=16667 timeout 300 node web/run-node.mjs $app2 $d/formats.exe > $o 2>&1; rc=$?
+  if [ $rc != 0 ]; then result node display FAIL "exit $rc: $o"
+  elif [ "$(lines $o | grep ' display: ')" != "$sizes" ]; then result node display FAIL "$(lines $o | grep ' display: ') ($o)"
+  elif ! cmp -s <(lines $o | grep -v -e ' gpu ' -e ' display: ') <(grep -v -e ' gpu ' -e ' display: ' $want); then result node display FAIL "its other lines differ from $want: $o"
+  else result node display PASS "on a display of 1300x760: $(lines $o | sed -n 's/^formats: display: //p')"; fi
   ran=1
 fi
 
