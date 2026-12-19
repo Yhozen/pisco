@@ -10,7 +10,11 @@ index.json                an image index with one manifest; its annotation org.o
 blobs/sha256/<digest>     the manifest, the config and the layers, each named by its sha256
 ```
 
-A host must check every blob it reads against its digest.
+A host must check every blob it reads against its digest. One exception: a file layer of more than 1 GiB in a
+folder on the host's own disk, written there by a builder or by a pull that checked it, a host may read without
+reading it through first, by the offsets of the files the app asks for (an app of 22 GB starts at once). A host that
+serves such a layer's files to a page still gives each one's sha256 in `drive.json`, and the page checks them
+([An image over HTTP](#an-image-over-http)).
 
 ## Media types
 

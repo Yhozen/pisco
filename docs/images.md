@@ -51,7 +51,8 @@ checks one). What is `pisco`'s own:
 file keeps its layer's mtime (a zip's files have theirs, every other file 0); the hosts answer the runtime's
 `host_mtime` with it, and `rt/vfs.c` gives it to GetFileAttributesExW, FindFirstFile, GetFileInformationByHandle and
 `_stat64` (a file with none gets the fixed time it always had).
-`web/run-node.mjs <image>` reads the blobs from the folder (checking every digest); in the browser the page
+`web/run-node.mjs <image>` reads the blobs from the folder (checking every digest, but a file layer's of more than
+1 GiB: [Large apps](#large-apps)); in the browser the page
 (`web/browser/main.js`, `?image=<url>`) fetches and checks the documents and the module, and the workers read the
 drive from `tools/serve.mjs`, which serves an image's drive below `<image>/c/`. The runtime's file system
 (`rt/vfs.c`) sees the drive under its writable overlay: the title's folder as before (`C:\title`, relative paths),
@@ -478,7 +479,9 @@ manifest digest is the last line on stdout):
    ([spec/image.md](spec/image.md#files)), and a zip's extraction made before pisco kept them is made again. With
    `--files-only` the build stops here: the app's files are checked against the recipe's lock, and nothing is
    compiled (no compiler is fetched). `copy` step's files are copied into the
-   extraction, whose folder then ends in `-add-<key>`, the key being their names and sha256s;
+   extraction, whose folder then ends in `-add-<key>`, the key being their names and sha256s. A `folder` step's
+   extraction is hard links to the folder's files, and an extraction of more than 2 GiB does not stay in the cache
+   ([Large apps](#large-apps));
 3. **lifting**: the lifter and clang on the lifted C, once per **lift key**: the sha256 of the images the lifter
    reads (the exe and every shipped DLL that is not `builtin`), the lifter (its version and a hash of its sources
    and `Cargo.lock`; `pisco` builds it first), the runtime's headers the lifted C reads (`rt/cpu.h`, `rt/modules.h` and
@@ -499,6 +502,8 @@ manifest digest is the last line on stdout):
    (`pisco gen imports`, which `tools/build-app.sh` uses too) and the CPU features are compiled once per content;
 5. **the link**, once per set of objects (`<cache>/link/<key>.wasm`);
 6. **the image**: the layers, the module, the config, the manifest and the index, into `out/images/<name>` (`--out`).
+   A file layer is written to its blob as its tar is made, or taken from the image it replaces when the same files
+   made it before ([Large apps](#large-apps)).
 
 The C a module is built with besides the runtime is made inside `pisco` (`crates/pisco/src/gen.rs`), the bytes three
 scripts used to make (`tests/run.sh gen` compares them): `pisco gen imports <guest bits> <lifted dir> <out.c>
@@ -520,8 +525,59 @@ own path otherwise), and two checkouts in different places give the same bytes. 
 `app.wasm` in a folder of its own: wasm-ld writes the output file's name into the module's name section, and the
 first version of `pisco`, linking to a temporary name, made the second clean build differ by those two bytes.
 
+### Large apps
+
+An app of gigabytes (BioShock Remastered: 22.3 GB in 764 files, the largest 417 MB) is built and run without its
+files being held in memory, and a build needs the disk for one more copy of them: the image.
+
+- **The build reads each file a MiB at a time.** The tree digest hashes the files as they are read; a file reached
+  twice (a folder's file, and its extraction's link to it) is hashed once. Each file layer's tar is written to its
+  blob as it is made, hashed on the way (`oci.rs` `Tree::write_tar`, `Layout::put_tree`), so the bytes are those a
+  tar made in memory had (the same digests as before). A file whose size or time changed after it was hashed is
+  refused (`changed while the build ran`). A file of 8 GiB or more is refused: the tar's size field holds less.
+- **A folder's extraction is links.** `extract = "folder"` hard-links the folder's files into the cache, so it takes
+  no disk where the cache is on the folder's disk (elsewhere they are copied, and the log says how many). A later
+  build uses it only while its links are still the folder's files (the same device and inode), else extracts again.
+  A `copy` step's file replaces a link; it never writes through it into the user's folder.
+- **A large extraction goes into its layer.** When an extraction's own files hold more than 2 GiB
+  (`build.rs` `KEEP_EXTRACTION`), each file is removed from the cache once it is in the `app` layer, and the folder
+  after the image is made. A `.consumed` file in the folder says a build began to; a later build then extracts again.
+  So an installer's 22 GB is on the disk once while the build runs (the extraction shrinks as the layer grows), not
+  twice; the cost is that a build of the same installer extracts it again. `--files-only` removes it too. `[files]`
+  and a cabinet's files stay.
+- **A layer made before is taken, not written.** `<cache>/layers/tree-<key>.json` names the blob a tree's tar was,
+  by a key of each entry's path, kind, mode, time and sha256 (`Tree::layer_key`). When the image being replaced
+  (`--out`) or the store holds that blob, it is linked into the new image: a build after a change of the runtime or
+  of the recipe's settings writes no 22 GB. When an `app` layer of more than 2 GiB must be written anew, the image at
+  `--out` is removed first, so the old one is not on the disk beside it. The cache links to no blob: an image removed
+  frees its disk.
+- **Where each file is.** `<cache>/layers/<digest>.json` keeps, for each file of a layer the build wrote, its offset
+  in the blob, its sha256 and, above 64 MiB, its pieces' hashes. `pisco open` makes `drive.json` from it, reading the
+  tar's headers only; for a layer it has no record of (built elsewhere, pulled, the cache emptied) it reads the files
+  once for their hashes and keeps the record.
+- **The hosts read a file when the app asks for it, by ranges.** Node (`web/image.mjs` `CHECK_LAYER`) and
+  `pisco open` (`web.rs`) check a file layer of up to 1 GiB against its digest when they start, and only read a
+  larger one's headers: the builder hashed it as it wrote it, `pisco install` as it pulled it
+  ([spec/image.md](spec/image.md)). `pisco inspect` reads the headers only. `tools/serve.mjs` sends a file from its
+  layer as a stream. The page checks each file against `drive.json`: one of up to 64 MiB is fetched whole and hashed
+  in JavaScript, a larger one by its 1 MiB pieces as the app reads them. A worker keeps the files it fetched up to
+  256 MiB (`worker.js` `HELD`), the one read longest ago going first; one read again after that is fetched again (from
+  the browser's cache) and checked again.
+- **What it does not change.** A file the app opens to write is copied whole into the app's memory (`rt/vfs.c`'s
+  overlay), and so is a file it maps (`CreateFileMapping`): fine for saves and settings, not for a 400 MB pack.
+  `tools/web-export.mjs` stores each file once more below `files/sha256/` (it reads them a MiB at a time): exporting
+  a 22 GB app needs 22 GB more disk. A zip of 4 GiB or more (zip64) is refused; a zip is read by its entries, one
+  in memory at a time; a Wise installer is read whole.
+- **Measured** (`tests/run.sh bigapp`, an app made on the fly; and BioShock Remastered's folder): see the numbers
+  below.
+
 ## Tests
 
 `tests/run.sh images` (tests/images.sh): hello32, hello64, Doom and Narbacular Drop (one app of each base) built twice
 each with empty caches (the same manifest digests), their shared base layer, a registry-only rebuild, then `pisco run` of the menu-to-level session in
 Node, with the checkpoints `tests/run.sh nd` checks, and the image's registry read by advapi32.
+
+`tests/run.sh bigapp` (tests/bigapp.sh): an app of 3 GiB made on the fly outside the repository (`BIGAPP_MB`), built
+three times (its tree digest; built again with a file changed, the builder's peak memory and disk; unchanged, its
+layer taken from the image), then read back by `fixtures/bigread` in Node and in Chrome, whole and by ranges, with
+`config.ini` written and read back ([Large apps](#large-apps)).
