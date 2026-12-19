@@ -389,11 +389,13 @@
 #            only (the null back end counts what the page's would send); and --late, a write with no Map, said
 #   d3d11poolsgfx  the same in headless Chrome (WebGPU): the frame read back (its checksum, 10 cells) and the
 #            measurements are expected-pools.txt's for both. Not a default step
-#   d3d11cbs tests/gfx/d3d11-cbs.sh: what Direct3D 11's constant buffers cost, on fixtures/d3d11-many/cbs.c: 50,000
-#            constant buffers made, a fifth of them written (3,072 writes a frame, two buffers 32 times a frame each),
-#            immutable ones and one never written drawn with. Both widths, strict in Node with SW_GPU_VERIFY=1 and
-#            SW_D3D11_STATS=1: expected-cbs.txt's lines, no write not reported, the buffers' guest memory and the GPU
-#            buffers the page would make at most 24 MiB each, no wait for the GPU in a frame
+#   d3d11cbs tests/gfx/d3d11-cbs.sh: what Direct3D 11's buffers with slots from the slabs cost, on
+#            fixtures/d3d11-many/cbs.c (50,000 constant buffers made, a fifth of them written: 3,072 writes a frame,
+#            two buffers 32 times a frame each; immutable ones and one never written drawn with) and dyn.c (1,400
+#            dynamic vertex and index buffers, 83 MiB, written once; 64 written twice a frame with DISCARD, one a
+#            square at a time with NO_OVERWRITE). Both widths, strict in Node with SW_GPU_VERIFY=1 and
+#            SW_D3D11_STATS=1: expected-<program>.txt's lines, no write not reported, the buffers' guest memory and the
+#            GPU buffers the page would make at most 24 MiB each for cbs, 128 for dyn, no wait for the GPU in a frame
 #   d3d11cbsgfx  the same in headless Chrome (WebGPU): every cell of the frame read back right, its checksum. Not a
 #            default step
 #   d3d11formats  tests/gfx/d3d11-formats.sh: what a Direct3D 11 game needed between presenting frames and its

@@ -172,8 +172,9 @@ what the page's would send), and a `sent` line at each present of Node's trace (
 writes (Direct3D 9's) are counted as `records` and `textures`, its uniform blocks as `constants`; nothing else of
 those draws changed. Direct3D 11's buffers are sent once and then where a write was reported, and `SW_GPU_VERIFY=1`
 checks that no write went unreported ([ezengine.md](ezengine.md#what-a-frame-sends-of-direct3d-11s-buffers)). The
-line ends with the GPU buffers the page makes for buffers, now and at most: Direct3D 11's constant buffers share slabs
-of 4 MiB, one GPU buffer each ([ezengine.md](ezengine.md#what-direct3d-11s-constant-buffers-cost)).
+line ends with the GPU buffers the page makes for buffers, now and at most: Direct3D 11's constant buffers and dynamic
+vertex and index buffers share slabs of 4 MiB, one GPU buffer each
+([ezengine.md](ezengine.md#what-direct3d-11s-dynamic-buffers-cost)).
 
 ## Measured
 
