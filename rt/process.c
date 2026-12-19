@@ -566,6 +566,18 @@ static u64 new_teb(Thread *t) {
   return teb;
 }
 
+// every thread there has been, by its id (OpenThread): a Thread and its object are never freed. The first 64 are
+// listed in the runtime's own data: a block for the list, made with the main thread, moved every block of a 32-bit
+// app after it (Tag's recorded trace differed, docs/speed.md)
+static Thread *first_threads[64], **more_threads; static unsigned all_thread_count;
+static Thread *thread_at(unsigned i) { return i < 64 ? first_threads[i] : more_threads[i - 64]; }
+Object *rt_thread_object(u32 id) {
+  Object *o = 0;
+  pthread_mutex_lock(&rt_wait_lock);
+  for (unsigned i = 0; i < all_thread_count; i++) if (thread_at(i)->id == id) { o = thread_at(i)->handle; break; }
+  pthread_mutex_unlock(&rt_wait_lock);
+  return o;
+}
 Thread *rt_thread_new(u64 stack_size) {
   Thread *t = aligned_alloc(64, sizeof(Thread));
   memset(t, 0, sizeof *t);
@@ -585,6 +597,14 @@ Thread *rt_thread_new(u64 stack_size) {
   t->cpu.mxcsr = 0x1F80;
   t->handle = rt_object_new(OBJ_THREAD);
   t->handle->thread = t;
+  pthread_mutex_lock(&rt_wait_lock);
+  if (all_thread_count < 64) first_threads[all_thread_count] = t;
+  else {
+    if (all_thread_count % 64 == 0) more_threads = realloc(more_threads, all_thread_count * sizeof *more_threads);   // (64 more than are in it)
+    more_threads[all_thread_count - 64] = t;
+  }
+  all_thread_count++;
+  pthread_mutex_unlock(&rt_wait_lock);
   return t;
 }
 
@@ -877,6 +897,12 @@ int main(int argc, char **argv) {
   }
   rt_crt_init(); // before the imports are bound: data imports point into it
   load_modules();
+#if GUEST_BITS == 32
+  { // an exe marked IMAGE_FILE_LARGE_ADDRESS_AWARE takes addresses above 2 GiB, as it does on 64-bit Windows
+    extern u64 rt_valloc_limit;   // core.c
+    u32 pe = M32(image_base + 0x3C);
+    if (pe && pe < 0x1000 && M32(image_base + pe) == 0x4550 && (M16(image_base + pe + 22) & 0x20)) rt_valloc_limit = 0x100000000ull; }
+#endif
   rt_peb = rt_valloc(0x1000, 4096);
   MP(rt_peb + PEB_IMAGE_BASE) = image_base;
   Thread *t = rt_main_thread = rt_thread_new(image_stack_reserve);

@@ -53,12 +53,16 @@ W32(u32) GetSysColor(int); W32(void *) GetSysColorBrush(int); W32(int) SystemPar
 W32(void *) BeginPaint(void *, void *); W32(int) EndPaint(void *, const void *); W32(int) GetUpdateRect(void *, s32 *, int); W32(int) ShowWindow(void *, int);
 W32(void *) CreateDialogParamA(void *, const char *, void *, void *, s32);
 W32(void) InitCommonControls(void); W32(int) _TrackMouseEvent(void *);
+W32(void *) GetMenu(void *); W32(int) SetMenu(void *, void *);
 // gdi32
 W32(void *) CreateDIBitmap(void *, const void *, u32, const void *, const void *, u32); W32(int) GetObjectA(void *, int, void *); W32(int) DeleteObject(void *);
 W32(void *) CreateFontW(int, int, int, int, int, u32, u32, u32, u32, u32, u32, u32, u32, const u16 *);
 // XInput 1.3, DirectInput 8
 W32(u32) XInputGetState(u32, void *); W32(u32) XInputSetState(u32, void *);
 W32(s32) DirectInput8Create(void *, u32, const u8 *, void **, void *);
+W32(void *) VirtualAlloc(void *, u32, u32, u32); W32(int) VirtualFree(void *, u32, u32);
+W32(void *) CreateThread(void *, u32, u32 (__stdcall *)(void *), void *, u32, u32 *); W32(u32) WaitForSingleObject(void *, u32);
+W32(void *) OpenThread(u32, int, u32); W32(u32) GetCurrentThreadId(void); W32(u32) GetThreadId(void *); W32(int) CloseHandle(void *);
 // winmm
 W32(u32) waveOutGetNumDevs(void); W32(u32) waveInGetNumDevs(void);
 // the Universal C runtime's start-up tables (cdecl)
@@ -195,6 +199,8 @@ static void windows(void) {
   P("SystemParametersInfoW: the work area starts at %d,%d and is the screen %d; %u lines a wheel notch\n", area[0], area[1], area[2] >= 640 && area[3] >= 480, lines);
   SetLastError(0); void *dlg = CreateDialogParamA((void *)0x400000, (const char *)119, 0, 0, 0); P("CreateDialogParamA: %u error %u\n", (u32)dlg, GetLastError());
   InitCommonControls(); u32 tme[4] = {16, 2, (u32)w, 0}; P("_TrackMouseEvent %d\n", _TrackMouseEvent(tme));
+  SetLastError(0); int menu = SetMenu(w, (void *)0x1234); u32 menu_error = GetLastError();
+  P("GetMenu: %u; SetMenu to none %d, to a handle that is no menu %d error %u\n", (u32)GetMenu(w), SetMenu(w, 0), menu, menu_error);
   P("DestroyWindow %d, then FindWindowExW %u\n", DestroyWindow(w), (u32)FindWindowExW(0, 0, L"Win32ApiWindow", 0));
 }
 
@@ -228,6 +234,33 @@ static void input(void) {
   if (dev) { void **dv = *(void ***)dev; o = 0; qw = ((QI)dv[0])(dev, dev_w, &o); if (o) ((Rel)dv[2])(o);
     P("its QueryInterface for IDirectInputDevice8W: 0x%08x, itself %d; Release %u\n", (u32)qw, o == dev, ((Rel)dv[2])(dev)); }
   P("Release %u\n", ((Rel)vt[2])(di));
+}
+
+// ---- address space: 2 GiB for a 32-bit program, 4 GiB when its exe is large-address-aware (build.sh links this
+// source both ways) ----
+static void regions(void) {
+  void *b[7]; int n = 0, above = 0;
+  for (; n < 7; n++) {   // reserved only: nothing is written
+    b[n] = VirtualAlloc(0, 512u << 20, 0x2000, 4); if (!b[n]) break;
+    if ((u32)b[n] + ((512u << 20) - 1) >= 0x80000000u) above = 1;
+  }
+  for (int i = 0; i < n; i++) VirtualFree(b[i], 0, 0x8000);
+  P("VirtualAlloc, 512 MiB reserved at a time: four or more %d, one of them above 2 GiB %d\n", n >= 4, above);
+}
+
+// ---- a handle of its own to a thread, by the thread's id (Bink asks for its own thread's) ----
+static u32 __stdcall thread_body(void *p) { return (u32)p; }
+static void threads(void) {
+  u32 me = GetCurrentThreadId(); void *h = OpenThread(0x1F03FF, 0, me);
+  P("OpenThread (this thread): a handle %d, its thread this one %d, closed %d\n", h != 0 && h != (void *)-2, GetThreadId(h) == me, CloseHandle(h));
+  SetLastError(0); h = OpenThread(0x1F03FF, 0, 0x7FFFFFF0); P("OpenThread (no such thread): %u error %u\n", (u32)h, GetLastError());
+  // more threads than the runtime lists in its own data (64): the last is found by its id as the first is
+  void *t[70]; u32 id[70]; int made = 0, waited = 0;
+  for (int i = 0; i < 70; i++) { t[i] = CreateThread(0, 0, thread_body, (void *)i, 0, &id[i]); made += t[i] != 0; }
+  for (int i = 0; i < 70; i++) waited += WaitForSingleObject(t[i], 10000) == 0;
+  void *first = OpenThread(0x1F03FF, 0, id[0]), *last = OpenThread(0x1F03FF, 0, id[69]);
+  P("70 threads: made %d, ended %d; OpenThread finds the first %d and the last %d\n", made, waited, first && GetThreadId(first) == id[0], last && GetThreadId(last) == id[69]);
+  CloseHandle(first); CloseHandle(last); for (int i = 0; i < 70; i++) CloseHandle(t[i]);
 }
 
 // ---- the Universal C runtime's tables: 4-byte entries in a 32-bit program ----
@@ -283,6 +316,6 @@ static void galaxy(void) {
 }
 
 void start(void) {
-  version(); strings(); times_and_names(); windows(); bitmaps(); input(); ucrt(); galaxy();
+  version(); strings(); times_and_names(); windows(); bitmaps(); input(); regions(); threads(); ucrt(); galaxy();
   ExitProcess(0);
 }

@@ -313,7 +313,7 @@ IMP(kernel32, VirtualAlloc) {
     if (rt_trace) rt_log("VirtualAlloc at a fixed address 0x%llx (+0x%llx): placed elsewhere", addr, size);
   }
   u64 p = rt_valloc(size, 65536);
-  if (!p) { SET_LAST_ERROR(8); RET(0); return; }
+  if (!p) { if (rt_trace) rt_log("VirtualAlloc: %llu bytes refused, with %llu MiB of memory (called from 0x%llx)", (unsigned long long)size, (unsigned long long)__builtin_wasm_memory_size(0) / 16, (unsigned long long)MP(R[RSP])); SET_LAST_ERROR(8); RET(0); return; }
   u64 pages = (size + 4095) >> 12;
   Region *r = malloc(sizeof *r); r->base = p; r->size = pages << 12; r->protect = r->cprotect = prot;
   r->committed = calloc(1, (pages + 7) >> 3); r->dirty = calloc(1, (pages + 7) >> 3);

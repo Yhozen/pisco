@@ -7,6 +7,15 @@
 #include "../rt.h"
 #include "../vfs.h"
 
+// OpenThread(access, inherit, thread id): a handle of its own to a thread that runs, or that has ended and still has a
+// handle. (The 64-bit runtime refuses it: rt/windows-x64/desktop.c)
+IMP(kernel32, OpenThread) {
+  extern Object *rt_thread_object(u32 id);   // process.c
+  Object *o = rt_thread_object((u32)ARG(2));
+  if (!o || (o->signaled && !o->refs)) { SET_LAST_ERROR(87); RET(0); return; }   // ERROR_INVALID_PARAMETER: no such thread
+  RET(rt_handle_new(o));
+}
+
 // ---- the version of Windows ----
 // The one the registry names, as on Windows itself, where HKLM\Software\Microsoft\Windows NT\CurrentVersion and
 // GetVersionEx describe the same system: CurrentVersion ("5.1"), CurrentBuildNumber ("2600") and CSDVersion
