@@ -70,6 +70,33 @@ for (const verify of [false, true]) {
   check(gpuIs(dyn, 0, 1 << 20), `${name}: the dynamic buffer's bytes are on the GPU after its report`);
   check(book.stats.frame.dynamic - sentBefore <= 2 * 4096, `${name}: two pages written of 256: ${book.stats.frame.dynamic - sentBefore} bytes sent`);
 
+  // a dynamic buffer streamed (Map with NO_OVERWRITE a vertex at a time, each Unmap reported whole, each draw reading
+  // from its vertex to the end) and written and read at random: what is read is on the GPU, and the count of current
+  // blocks kept for each group of 64 (r.full, which lets a report or a read pass a group at once) is right
+  const stream = make(book, 0x40000007, 1 << 20, REPORTED, 14 << 20); fill(stream, 0, 1 << 20, 13);
+  book.upload(stream, 0, 1 << 20);
+  let streamOk = true;
+  for (let v = 0; v < 512; v++) {
+    fill(stream, v * 96, v * 96 + 96, 14 + v); book.reported(stream, 0, 1 << 20);
+    book.upload(stream, v * 96, 1 << 20); if (!gpuIs(stream, v * 96, v * 96 + 96)) streamOk = false;
+  }
+  check(streamOk && gpuIs(stream, 0, 512 * 96), `${name}: a buffer streamed a vertex at a time: each vertex on the GPU when drawn`);
+  // (a buffer the GPU wrote is not compared page by page: every read goes by the blocks; ranges often at a group's
+  // start, some one block long, some many groups long)
+  const blocks = make(book, 0x40000008, 1 << 20, REPORTED | WRITE_ONLY, 2 << 20); fill(blocks, 0, 1 << 20, 15); book.gpuWrote(blocks);
+  let seed = 1; const rnd = (n) => { seed = (seed * 1103515245 + 12345) >>> 0; return (seed >>> 8) % n; };
+  let randomOk = true;
+  for (let k = 0; k < 6000; k++) {
+    const a = rnd(64) * 16384 + (rnd(2) ? 0 : rnd(64) * 256 + (rnd(4) ? 0 : rnd(64) * 4));
+    const e = Math.min(1 << 20, a + [4, 256, 16384, rnd(1 << 18) + 4][rnd(4)]) & ~3;
+    if (rnd(2)) { fill(blocks, a, e, 100 + k); book.reported(blocks, a, e - a); }
+    else { book.upload(blocks, a, e); if (!gpuIs(blocks, a, e)) randomOk = false; }
+  }
+  const m = blocks.sentMap; let fullOk = !!blocks.full;
+  for (let gi = 0; fullOk && gi < blocks.full.length; gi++) { let n = 0; for (let b = gi * 64; b < Math.min(m.length, gi * 64 + 64); b++) n += m[b]; if (n !== blocks.full[gi]) fullOk = false; }
+  check(randomOk, `${name}: written and read at random 6,000 times: what is read is on the GPU`);
+  check(fullOk && blocks.unsent === m.length - m.reduce((x, y) => x + y, 0), `${name}: and the counts of current blocks are right`);
+
   // the account
   const f = book.stats.frame; book.present();
   check(book.stats.frames === 1 && book.stats.first === f && f.mapped === 8192 && f.static > 0 && f.dynamic > 0 && f.writes === writes.length, `${name}: the first frame's account (${JSON.stringify(f)})`);

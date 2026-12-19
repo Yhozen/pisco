@@ -94,7 +94,9 @@ A game's frame can be captured and drawn again by each back end, to measure it w
 The memory row below was ours too, for a while: BioShock Remastered, a 32-bit game, makes 50,176 constant buffers, and
 each had up to 1 MiB of its own in the 4 GiB and 64 KiB more on the GPU, so the module was full after 3,685 of them.
 Constant buffers now share slabs of slots, each the buffer's size, taken when it is first written or bound
-([ezengine.md](ezengine.md#what-direct3d-11s-constant-buffers-cost)).
+([ezengine.md](ezengine.md#what-direct3d-11s-constant-buffers-cost)). Its 1,363 dynamic vertex and index buffers,
+81 MiB, had 1,245 MiB of rings and as much on the GPU; they take slots from the slabs too, and the module's memory at
+the level is 2,370 MiB where it was 3,677 ([ezengine.md](ezengine.md#what-direct3d-11s-dynamic-buffers-cost)).
 
 ## What in the browser is a real limit
 

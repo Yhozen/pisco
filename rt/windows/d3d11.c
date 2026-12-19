@@ -10,11 +10,11 @@
 //   visibility. A draw whose stage's bindings changed writes that stage's table into an arena of guest memory.
 // - Buffers live in guest memory (the back end uploads what a submission reads and reads back what it writes). A
 //   buffer the CPU writes again while the GPU may still read it (Map with DISCARD, UpdateSubresource) moves to its
-//   next slot: dynamic buffers have several, each at a 256-byte boundary. A constant buffer has one slot at a time,
-//   cut from a slab shared by all of them, and a new one at each such write ("constant buffers' slots"). Every write
-//   of the CPU to a buffer but a staging one is reported to the back end (GPU_RESOURCE_REPORTED: Unmap,
-//   UpdateSubresource), which keeps what it sent of a buffer on the GPU until then. A buffer made without data has no
-//   memory until it is first written or bound.
+//   next slot: other buffers have several, each at a 256-byte boundary. A constant buffer, and a dynamic vertex or
+//   index buffer, has one slot at a time, cut from a slab shared by such buffers, and a new one at each such write
+//   ("slots from the slabs"). Every write of the CPU to a buffer but a staging one is reported to the back end
+//   (GPU_RESOURCE_REPORTED: Unmap, UpdateSubresource), which keeps what it sent of a buffer on the GPU until then. A
+//   buffer made without data has no memory until it is first written or bound.
 // - Textures live on the GPU only: initial data, UpdateSubresource and a mapped dynamic texture's Unmap are
 //   GPU_R_WRITE_TEXTURE records; a staging texture mapped for reading is read back by GPU_R_READ_TEXTURE.
 // - The context holds a reference to everything bound, as Direct3D 11 does; an object whose last reference goes
@@ -57,14 +57,28 @@ typedef struct Res {
   u8 wmapped;                                              // a buffer: mapped for writing, which Unmap reports
   u8 polled;                                               // a texture: mapped without waiting, so a copy into it asks for its read back
   u32 asked, quality;                                      // the sample count and quality the app asked for (samples: WebGPU's, 1 or 4)
-  u8 pooled; u32 slab; u8 *init;                           // a constant buffer: its slot is a slab's (mem: the slot); init: its initial data until it has one
+  u8 pooled; u32 slab; u8 *init;                           // a buffer whose slot is a slab's (mem: the slot); init: its initial data until it has one
+  u32 writes;                                              // (SW_D3D11_STATS) a dynamic vertex or index buffer: the times it was mapped to write
 } Res;
 typedef struct { D11 o; Res *res; u32 w[8]; u32 format, dim; u64 first, count; } View; // w: the descriptor's words (rt/d3d12_cmd.h)
 typedef struct { D11 o; u8 *code; u32 size, pso, n_t, n_s; } Shader; // pso: a compute shader's pipeline state, once made; n_t, n_s: its highest t and s register + 1
-typedef struct { D11 o; u8 *elems; u32 n; } Layout;                                   // D3D11_INPUT_ELEMENT_DESCs, names copied
+typedef struct { D11 o; u8 *elems; u32 n, bytes; } Layout;                            // D3D11_INPUT_ELEMENT_DESCs, names copied (bytes: theirs)
 typedef struct { D11 o; u8 desc[328]; } State;                                       // the D3D12 form of a blend, rasterizer or depth state; a sampler's descriptor
 typedef struct Query { D11 o; u32 type, misc, done; u64 t; struct Res *buf; } Query; // done: the batch of its End; t: a timestamp's time; buf: an occlusion count's
 
+// (SW_D3D11_STATS) guest memory by kind, now: buffers' own by usage (default, immutable, dynamic, staging) and their
+// slots' bytes, constant buffers' initial data kept until their first slot, shaders' bytecode, input layouts,
+// textures' memory for Map (staging ones'; the others'); and the textures' bytes on the GPU (none in guest memory)
+static struct { u64 own[4], n_own[4], used[4], init, shaders, n_shaders, layouts, maps[2], tex, n_tex; } mem;
+// (SW_D3D11_STATS) dynamic vertex and index buffers: made, written more than once, their writes (with DISCARD, with
+// NO_OVERWRITE); the writes when the frame began, the most in a frame, when the last 1,000 frames began
+static struct { u64 made, again, maps[2], at, most, window_at; } dvb;
+static void dvb_write(Res *r, u32 type) { if (r->usage == 2 && r->bind & 3) { dvb.maps[type == 5]++; if (++r->writes == 2) dvb.again++; } }
+static void mem_add(u64 *c, s64 n) { __atomic_fetch_add(c, (u64)n, __ATOMIC_RELAXED); }
+static void own_count(Res *r, s64 sign) {   // a buffer's own memory made (1) or let go (-1)
+  u32 u = r->usage & 3; mem_add(&mem.own[u], sign * (s64)r->slot_bytes * r->slots); mem_add(&mem.n_own[u], sign); mem_add(&mem.used[u], sign * (s64)r->bytes);
+}
+static u64 maps_bytes(Res *r); static u64 tex_bytes(Res *r); static u32 subs_of(Res *r);
 static u32 next_id = 0x40000000u; // apart from Direct3D 12's ids
 static u32 new_id(void) { return __atomic_fetch_add(&next_id, 1, __ATOMIC_RELAXED); }
 static pthread_mutex_t d11_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -133,7 +147,7 @@ typedef struct {
 typedef struct { D11 o; u32 flags; Rec rec; } CmdList;
 typedef struct {
   D11 o;
-  Words words; u32 batch; u32 batch_head[4096];
+  Words words; u32 batch, done; u32 batch_head[4096];   // done: the last batch known run
   Stage st[STAGES], cs; View *cs_uav[64]; u32 n_cs_uav;
   D11 *gs;   // the geometry shader bound: its draws are not drawn (prepare_draw)
   struct { Res *buf; u32 stride, offset; } vb[32]; u32 n_vb; Res *ib; u32 ib_format, ib_offset;
@@ -150,12 +164,19 @@ typedef struct {
 static Dev11 *the_device; static Ctx *the_ctx;
 #define ARENA_BYTES (4u << 20)
 
-// slots of the GPU's view: a batch is the words between two flushes
+// the back end has read the ring up to `at` (where its head was when something was sent). Positions are u32 and wrap;
+// what it has not read is at most the ring's size ahead of its tail, so any other position is behind it. (A signed
+// difference said "not yet" of a position more than 2 GiB behind: textures go through the ring, BioShock Remastered
+// sends 4 GB of them in its first 1,400 frames, and from then on no slot let go came back.)
+static int ring_passed(u32 at) { return at - __atomic_load_n(&ring[GPU_H_TAIL], __ATOMIC_ACQUIRE) - 1u >= GPU_RING_BYTES; }
+// slots of the GPU's view: a batch is the words between two flushes. Batches run in order: one known run, the
+// batches before it too (`done`, kept at each flush, so that no position is compared once 4 GiB of the ring are past)
 static int batch_busy(Ctx *x, u32 b) {
   if (!b || !x) return 0;
   if (b == x->batch) return 1;
-  if (x->batch - b >= 4096) return 0;
-  return (s32)(__atomic_load_n(&ring[GPU_H_TAIL], __ATOMIC_ACQUIRE) - x->batch_head[b & 4095]) < 0;
+  if (x->batch - b >= 4096 || (s32)(b - x->done) <= 0) return 0;
+  if (!ring_passed(x->batch_head[b & 4095])) return 1;
+  x->done = b; return 0;
 }
 static void ctx_flush(Ctx *x) {
   if (!x || !x->words.n) return;
@@ -163,6 +184,8 @@ static void ctx_flush(Ctx *x) {
   x->batch_head[x->batch & 4095] = __atomic_load_n(&ring[GPU_H_HEAD], __ATOMIC_ACQUIRE);
   __atomic_fetch_add(&ring[GPU_H_SUBMITTED], 1, __ATOMIC_RELAXED);
   x->batch++; x->words.n = 0; x->fresh = 1;
+  while (x->batch - x->done > 4096) x->done = x->batch - 4096;
+  while (x->done + 1 < x->batch && ring_passed(x->batch_head[(x->done + 1) & 4095])) x->done++;
 }
 // everything sent so far has run (and what it wrote of guest memory is there)
 static u64 waits, write_waits;   // (SW_D3D11_STATS) the context waited for the GPU; to write a buffer
@@ -198,13 +221,14 @@ static void destroy(D11 *o) {
   if (o->kind >= K_BUFFER && o->kind <= K_TEX3D) {
     Res *r = (Res *)o; u32 id = o->id;
     if (r->dim || (!r->pooled && r->mem)) rec_words(GPU_R_DESTROY, &id, 1);   // (a buffer with no memory yet is not on the ring)
-    if (r->pooled) slot_gone(r); else if (r->mem) { bury((void *)(uptr)r->mem); own_less((u64)r->slot_bytes * r->slots); }
-    if (r->init) bury(r->init);
-    if (r->maps) { for (u32 i = 0; i < r->mips * (r->dim == 3 ? 1 : r->depth); i++) if (r->maps[i]) bury((void *)(uptr)r->maps[i]); bury(r->maps); }
+    if (r->pooled) slot_gone(r); else if (r->mem) { bury((void *)(uptr)r->mem); own_less((u64)r->slot_bytes * r->slots); own_count(r, -1); }
+    if (r->init) { bury(r->init); mem_add(&mem.init, -(s64)r->bytes); }
+    if (r->dim) { mem_add(&mem.tex, -(s64)tex_bytes(r)); mem_add(&mem.n_tex, -1); }
+    if (r->maps) { mem_add(&mem.maps[r->usage == 3 ? 0 : 1], -(s64)maps_bytes(r)); for (u32 i = 0; i < r->mips * (r->dim == 3 ? 1 : r->depth); i++) if (r->maps[i]) bury((void *)(uptr)r->maps[i]); bury(r->maps); }
     bury(r->busy); bury(r->held); bury(r->reads);
   } else if (o->kind >= K_SRV && o->kind <= K_UAV) unref(&((View *)o)->res->o);
-  else if (o->kind >= K_VS && o->kind <= K_CS) bury(((Shader *)o)->code);
-  else if (o->kind == K_IL) bury(((Layout *)o)->elems);
+  else if (o->kind >= K_VS && o->kind <= K_CS) { bury(((Shader *)o)->code); mem_add(&mem.shaders, -(s64)((Shader *)o)->size); mem_add(&mem.n_shaders, -1); }
+  else if (o->kind == K_IL) { bury(((Layout *)o)->elems); mem_add(&mem.layouts, -(s64)((Layout *)o)->bytes); }
   else if (o->kind == K_QUERY && ((Query *)o)->buf) {
     Ctx *x = the_ctx; for (u32 i = 0; i < x->n_counting; i++) if (x->counting[i] == (Query *)o) { x->counting[i] = x->counting[--x->n_counting]; break; }
     unref(&((Query *)o)->buf->o);
@@ -380,26 +404,31 @@ static void res_record(Res *r) {
 static void res_ready(Res *r);
 static u64 slot_va(Res *r) { if (!r->mem) res_ready(r); return r->mem + (u64)r->cur * r->slot_bytes; }
 
-// ---- constant buffers' slots ----
-// A constant buffer of up to 64 KiB has no memory of its own: its slot is cut from a slab, 4 MiB of guest memory that
-// is one buffer to the back end (with the 64 KiB a constant buffer view may read past a slot), shared by the constant
-// buffers of a kind (0: the GPU's writes stay on the GPU, GPU_RESOURCE_WRITE_ONLY: default and immutable ones; 1:
-// dynamic ones). It gets a slot when it is first written or bound, and a new one when the CPU writes all of it while
-// the GPU may still read the one it has (Map with DISCARD; UpdateSubresource): the old one is let go, and given to a
-// constant buffer of its size again once the batch that last used it has run. A buffer then costs its size while it
-// is used, the CPU does not wait for the GPU to write one, and the back end has a few large buffers rather than one a
-// constant buffer: BioShock Remastered makes 50,176 constant buffers and writes 9,728 of them, up to 56 times a frame
-// (before, each had up to 1,024 slots of its own, up to 1 MiB, and 64 KiB more on the GPU: the 32-bit game ran out of
-// memory at its 3,685th). A slot taken again is reported whole before it is read (buffer_home).
+// ---- slots from the slabs: constant buffers', dynamic vertex and index buffers' ----
+// A constant buffer of up to 64 KiB, and a dynamic vertex or index buffer of up to 4 MiB with no view, has no memory
+// of its own: its slot is cut from a slab, 4 MiB of guest memory that is one buffer to the back end (with the 64 KiB
+// a constant buffer view may read past a slot), shared by the buffers of a kind (0: the GPU's writes stay on the GPU,
+// GPU_RESOURCE_WRITE_ONLY: default and immutable constant buffers; 1: dynamic buffers). It gets a slot when it is
+// first written or bound, and a new one when the CPU writes all of it while the GPU may still read the one it has
+// (Map with DISCARD; UpdateSubresource): the old one is let go, and given to a buffer of its size again once the batch
+// that last used it has run. A buffer then costs its size while it is used, the CPU does not wait for the GPU to write
+// one, and the back end has a few large buffers rather than one a buffer: BioShock Remastered makes 50,176 constant
+// buffers and writes 9,728 of them, up to 56 times a frame, and 1,363 dynamic vertex and index buffers, 81 MiB (before,
+// each had up to 1,024 slots of its own, up to 1 MiB, and a constant buffer 64 KiB more on the GPU: the 32-bit game ran
+// out of memory at its 3,685th constant buffer, and its dynamic buffers took 1,245 MiB). A slot taken again is
+// reported whole before it is read (buffer_home).
 #define SLAB_BYTES (4u << 20)
-#define SLOT_MAX 65536u
+#define SLOT_MAX 65536u                                   // slots of 256-byte multiples up to here (classes 0 to 255)
+#define POOL_MAX SLAB_BYTES                               // then of 16 KiB multiples, up to a slab (classes 256 to 507)
+#define N_CLS (SLOT_MAX / 256 + (POOL_MAX - SLOT_MAX) / 16384)
+static u32 pool_cls(u32 bytes) { return bytes <= SLOT_MAX ? bytes / 256 - 1 : SLOT_MAX / 256 + (bytes - SLOT_MAX) / 16384 - 1; }
 typedef struct { u64 va; u32 slab; } Slot;
 static struct {
   struct { u32 id; u64 mem; } *slab; u32 n_slab, cap_slab; u64 bytes;
-  u32 cut[2]; u64 at[2];                                   // each kind's slab being cut, and where (0: none)
-  Slot *free[2][SLOT_MAX / 256]; u32 n_free[2][SLOT_MAX / 256], cap_free[2][SLOT_MAX / 256];
+  u32 cut[2][2]; u64 at[2][2];                             // each kind's slab being cut for slots of up to 64 KiB and for larger ones, and where (0: none)
+  Slot *free[2][N_CLS]; u32 n_free[2][N_CLS], cap_free[2][N_CLS];
   struct { Slot s; u32 batch; u16 cls; u8 kind; } *gone; u32 g0, gn, gcap;   // slots let go while the GPU may read them, oldest first
-  u32 in_use, made, slotted;                               // slots held now; constant buffers made, given a slot
+  u32 in_use, made, made_dyn, slotted;                     // slots held now; buffers made with slots from the slabs (dynamic vertex and index buffers among them), given a slot
   pthread_mutex_t lock;
 } pool = {.lock = PTHREAD_MUTEX_INITIALIZER};
 static u32 pool_kind(Res *r) { return write_only(r) ? 0 : 1; }
@@ -414,25 +443,25 @@ static void pool_retire(Ctx *x) {
     pool.g0 = (pool.g0 + 1) % pool.gcap; pool.gn--;
   }
 }
-// (the context's thread) a slot of `bytes` (a multiple of 256) for a constant buffer of `kind`
+// (the context's thread) a slot of `bytes` (a multiple of 256; above 64 KiB, of 16 KiB) for a buffer of `kind`
 static Slot pool_take(Ctx *x, u32 kind, u32 bytes) {
-  u32 cls = bytes / 256 - 1; Slot s;
+  u32 cls = pool_cls(bytes), big = bytes > SLOT_MAX; Slot s;
   pthread_mutex_lock(&pool.lock);
   pool_retire(x);
   if (pool.n_free[kind][cls]) s = pool.free[kind][cls][--pool.n_free[kind][cls]];
   else {
-    if (!pool.at[kind] || pool.at[kind] + bytes > pool.slab[pool.cut[kind]].mem + SLAB_BYTES) {
+    if (!pool.at[kind][big] || pool.at[kind][big] + bytes > pool.slab[pool.cut[kind][big]].mem + SLAB_BYTES) {
       void *m = aligned_alloc(256, SLAB_BYTES);
-      if (!m) rt_fatal("d3d11: out of memory for constant buffers (%llu MiB in slabs)", (unsigned long long)(pool.bytes >> 20));
+      if (!m) rt_fatal("d3d11: out of memory for buffers' slots (%llu MiB in slabs)", (unsigned long long)(pool.bytes >> 20));
       memset(m, 0, SLAB_BYTES);
       if (pool.n_slab == pool.cap_slab) { pool.cap_slab = pool.cap_slab ? 2 * pool.cap_slab : 16; pool.slab = realloc(pool.slab, pool.cap_slab * sizeof *pool.slab); }
       u32 id = new_id(), flags = GPU_RESOURCE_CBV_TAIL | GPU_RESOURCE_REPORTED | (kind == 0 ? GPU_RESOURCE_WRITE_ONLY : 0); u64 a = (uptr)m;
-      pool.slab[pool.n_slab].id = id; pool.slab[pool.n_slab].mem = a; pool.cut[kind] = pool.n_slab++; pool.at[kind] = a; pool.bytes += SLAB_BYTES;
+      pool.slab[pool.n_slab].id = id; pool.slab[pool.n_slab].mem = a; pool.cut[kind][big] = pool.n_slab++; pool.at[kind][big] = a; pool.bytes += SLAB_BYTES;
       u32 w[15] = {id, 0, 0, SLAB_BYTES, 0, 1, 1, 1, 1, flags, 2, (u32)a, (u32)a, (u32)(a >> 32), (u32)(a >> 32)};
       rec_words(GPU_R_RESOURCE, w, 15);
-      if (rt_trace) rt_log("d3d11: slab %u of constant buffers' slots (kind %u), %u in all", id, kind, pool.n_slab);
+      if (rt_trace) rt_log("d3d11: slab %u of slots (kind %u), %u in all", id, kind, pool.n_slab);
     }
-    s.va = pool.at[kind]; s.slab = pool.cut[kind]; pool.at[kind] += bytes;
+    s.va = pool.at[kind][big]; s.slab = pool.cut[kind][big]; pool.at[kind][big] += bytes;
   }
   pool.in_use++;
   pthread_mutex_unlock(&pool.lock);
@@ -440,7 +469,7 @@ static Slot pool_take(Ctx *x, u32 kind, u32 bytes) {
 }
 // a slot let go: free now if no batch the GPU may still run used it (`here`: on the context's thread, which can tell)
 static void pool_give(Res *r, int here) {
-  u32 kind = pool_kind(r), cls = r->slot_bytes / 256 - 1, b = r->busy[0];
+  u32 kind = pool_kind(r), cls = pool_cls(r->slot_bytes), b = r->busy[0];
   pthread_mutex_lock(&pool.lock);
   pool.in_use--;
   Slot s = {r->mem, r->slab};
@@ -461,12 +490,12 @@ static void own_less(u64 n) { pthread_mutex_lock(&pool.lock); own_bytes -= n; pt
 static u64 slot_off(Res *r) { u64 va = slot_va(r); return va - (r->pooled ? pool.slab[r->slab].mem : r->mem); }
 static u32 gpu_id(Res *r) { return r->pooled ? pool.slab[r->slab].id : r->o.id; }
 static void buffer_home(Ctx *x, Res *r, u32 lo, u32 hi, int keep);
-// the buffer gets its memory: a constant buffer its first slot (its initial data, or zeros, reported); another its
+// the buffer gets its memory: one with slots from the slabs its first slot (its initial data, or zeros, reported); another its
 // slots, and the back end the resource (GPU_R_RESOURCE)
 static void res_ready(Res *r) {
   if (r->pooled) {
     Slot s = pool_take(the_ctx, pool_kind(r), r->slot_bytes); r->mem = s.va; r->slab = s.slab; r->busy[0] = 0; r->held[0] = 0; pool.slotted++;
-    if (r->init) { memcpy((void *)GP(s.va), r->init, r->bytes); free(r->init); r->init = 0; } else memset((void *)GP(s.va), 0, r->bytes);
+    if (r->init) { memcpy((void *)GP(s.va), r->init, r->bytes); free(r->init); r->init = 0; mem_add(&mem.init, -(s64)r->bytes); } else memset((void *)GP(s.va), 0, r->bytes);
     buffer_home(the_ctx, r, 0, r->bytes, 0);
     return;
   }
@@ -475,7 +504,7 @@ static void res_ready(Res *r) {
     size_t n = (size_t)r->slot_bytes * r->slots; void *m = aligned_alloc(256, n);
     if (!m) rt_fatal("d3d11: out of memory for a buffer of %u bytes (%u slots)", r->bytes, r->slots);
     memset(m, 0, n); own_bytes += n; if (own_bytes > own_most) own_most = own_bytes;
-    r->mem = (uptr)m; res_record(r);
+    r->mem = (uptr)m; own_count(r, 1); res_record(r);
   }
   pthread_mutex_unlock(&pool.lock);
 }
@@ -490,10 +519,15 @@ IMP(d3d11, Device_CreateBuffer) { // (desc, initial data, &buffer)
   r->slot_bytes = (r->bytes + 255) & ~255u;
   if ((r->misc & 0x40) && r->stride) while (r->slot_bytes % r->stride) r->slot_bytes += 256; // a structured buffer's slots: whole elements
   int data = init && MP(init);
-  r->pooled = r->bind == 4 && !r->misc && r->usage != 3 && r->slot_bytes <= SLOT_MAX;   // a constant buffer: slots from the slabs
+  // slots from the slabs: a constant buffer's; a dynamic vertex or index buffer's (no view, up to 4 MiB: in slots of
+  // 16 KiB multiples above 64 KiB)
+  int dyn = r->usage == 2 && !(r->bind & ~7u) && r->bytes <= POOL_MAX;
+  if (r->usage == 2 && r->bind & 3) __atomic_fetch_add(&dvb.made, 1, __ATOMIC_RELAXED);
+  r->pooled = !r->misc && r->usage != 3 && ((r->bind == 4 && r->slot_bytes <= SLOT_MAX) || dyn);
   if (r->pooled) {
-    r->slots = 1; r->busy = calloc(1, 4); r->held = calloc(1, 1); __atomic_fetch_add(&pool.made, 1, __ATOMIC_RELAXED);
-    if (data) { r->init = malloc(r->bytes); memcpy(r->init, (void *)GP(MP(init)), r->bytes); }
+    if (r->slot_bytes > SLOT_MAX) r->slot_bytes = (r->bytes + 16383) & ~16383u;
+    r->slots = 1; r->busy = calloc(1, 4); r->held = calloc(1, 1); __atomic_fetch_add(&pool.made, 1, __ATOMIC_RELAXED); if (r->bind & 3) __atomic_fetch_add(&pool.made_dyn, 1, __ATOMIC_RELAXED);
+    if (data) { r->init = malloc(r->bytes); memcpy(r->init, (void *)GP(MP(init)), r->bytes); mem_add(&mem.init, r->bytes); }
   } else {
     // the CPU writes it again while the GPU reads it: dynamic buffers by Map, a constant buffer of its own by UpdateSubresource
     u32 many = r->usage == 2 || (r->usage == 0 && (r->bind & 4)) ? (1u << 20) / r->slot_bytes : 1;
@@ -504,7 +538,7 @@ IMP(d3d11, Device_CreateBuffer) { // (desc, initial data, &buffer)
       r->mem = (uptr)aligned_alloc(256, n);
       if (!r->mem) { free(r->busy); free(r->held); free(r); RET(E_OUTOFMEMORY); return; }
       memset((void *)GP(r->mem), 0, n);
-      pthread_mutex_lock(&pool.lock); own_bytes += n; if (own_bytes > own_most) own_most = own_bytes; pthread_mutex_unlock(&pool.lock);
+      pthread_mutex_lock(&pool.lock); own_bytes += n; if (own_bytes > own_most) own_most = own_bytes; pthread_mutex_unlock(&pool.lock); own_count(r, 1);
       if (data) memcpy((void *)GP(r->mem), (void *)GP(MP(init)), r->bytes);
       res_record(r);
     }
@@ -553,6 +587,7 @@ static void create_texture(Cpu *c, int dim) {
   u32 subs = r->mips * (dim == 3 ? 1 : r->depth);
   r->maps = calloc(subs, 8);
   res_record(r);
+  mem_add(&mem.tex, tex_bytes(r)); mem_add(&mem.n_tex, 1);
   if (rt_trace) rt_log("d3d11: texture %u %ud %ux%ux%u format %u mips %u bind 0x%x usage %u", r->o.id, dim, r->width, r->height, r->depth, r->format, r->mips, r->bind, r->usage);
   if (init) for (u32 s = 0; s < subs; s++) { // D3D11_SUBRESOURCE_DATA {data, row pitch, slice pitch} for each subresource, mips first
     u64 sd = init + (u64)(PTR_SIZE + 8) * s; u32 mip = s % r->mips, layer = s / r->mips;
@@ -569,7 +604,7 @@ IMP(d3d11, Device_CreateTexture3D1) { create_texture(c, 3); }
 u64 rt_d3d11_backbuffer(u32 w, u32 h, u32 format) {
   Res *r = obj_new(K_TEX2D, sizeof(Res)); r->dim = 2; r->width = w; r->height = h; r->depth = r->mips = r->samples = 1; r->format = format;
   r->bind = 0x28; r->maps = calloc(1, 8);
-  res_record(r);
+  res_record(r); mem_add(&mem.tex, tex_bytes(r)); mem_add(&mem.n_tex, 1);
   return (uptr)r;
 }
 u32 rt_d3d11_id(u64 p) { D11 *o = obj(p); return o ? o->id : 0; }
@@ -724,7 +759,7 @@ static void shader_regs(Shader *s) {
 static void create_shader(Cpu *c, int k, u64 code, u64 size, u64 out) {
   if (!code || !size) { RET(E_INVALIDARG); return; }
   if (!out) { RET(S_FALSE); return; }
-  Shader *s = obj_new(k, sizeof(Shader)); s->size = (u32)size; s->code = malloc(size); memcpy(s->code, (void *)GP(code), size);
+  Shader *s = obj_new(k, sizeof(Shader)); s->size = (u32)size; s->code = malloc(size); memcpy(s->code, (void *)GP(code), size); mem_add(&mem.shaders, size); mem_add(&mem.n_shaders, 1);
   shader_regs(s);
   // the back end is told of a vertex or pixel shader as soon as it is made, to compile it ahead of its first draw
   // (GPU_R_SHADER_MADE: the game's loading screen makes them, its level's first frames draw with them)
@@ -760,6 +795,7 @@ IMP(d3d11, Device_CreateInputLayout) {
   if (!ARG(5)) { RET(S_FALSE); return; }
   Layout *l = obj_new(K_IL, sizeof(Layout)); l->n = n;
   size_t names = 0; for (u32 i = 0; i < n; i++) names += strlen(GSTR(MP(e + IL_ELEM * i))) + 1;
+  l->bytes = (u32)(32ull * n + names + 1); mem_add(&mem.layouts, l->bytes);
   l->elems = malloc(32ull * n + names + 1); char *at = (char *)l->elems + 32ull * n;
   for (u32 i = 0; i < n; i++) {
     u64 g = e + IL_ELEM * i;
@@ -831,7 +867,7 @@ IMP(d3d11, SamplerState_GetDesc) { State *s = (State *)obj(ARG(0)); memcpy((void
 static Res *small_buffer(u32 bytes) {
   Res *r = obj_new(K_BUFFER, sizeof(Res)); r->bytes = r->width = bytes; r->height = r->depth = r->mips = r->samples = 1;
   r->slot_bytes = (bytes + 255) & ~255u; r->slots = 1; r->mem = (uptr)aligned_alloc(256, r->slot_bytes); memset((void *)GP(r->mem), 0, r->slot_bytes);
-  pthread_mutex_lock(&pool.lock); own_bytes += r->slot_bytes; if (own_bytes > own_most) own_most = own_bytes; pthread_mutex_unlock(&pool.lock);
+  pthread_mutex_lock(&pool.lock); own_bytes += r->slot_bytes; if (own_bytes > own_most) own_most = own_bytes; pthread_mutex_unlock(&pool.lock); own_count(r, 1);
   r->busy = calloc(1, 4); res_record(r);
   return r;
 }
@@ -1323,7 +1359,7 @@ static void buffer_home(Ctx *x, Res *r, u32 lo, u32 hi, int keep) {
   if (keep && held) wait_write(x);
   if (held && (keep || (!lo && hi >= r->bytes))) r->held[r->cur] = 0;
 }
-// the buffer's next slot, free of the GPU; `keep`: with the current slot's bytes. A constant buffer's: a slot from the
+// the buffer's next slot, free of the GPU; `keep`: with the current slot's bytes. One with slots from the slabs: a slot from the
 // slabs, which is not waited for (one it has not had is reported whole: here with `keep`, else by the write that follows)
 static u64 rename_buffer(Ctx *x, Res *r, int keep) {
   if (r->pooled) {
@@ -1331,7 +1367,7 @@ static u64 rename_buffer(Ctx *x, Res *r, int keep) {
     if (keep && (old.va || r->init)) memcpy((void *)GP(s.va), old.va ? (void *)GP(old.va) : r->init, r->bytes);   // (no slot before: its initial data)
     else if (keep) memset((void *)GP(s.va), 0, r->bytes);
     if (old.va) pool_give(r, 1); else pool.slotted++;
-    if (r->init) { free(r->init); r->init = 0; }
+    if (r->init) { free(r->init); r->init = 0; mem_add(&mem.init, -(s64)r->bytes); }
     r->mem = s.va; r->slab = s.slab; r->busy[0] = 0; r->held[0] = 0;
     return r->mem;
   }
@@ -1467,8 +1503,20 @@ static Sub sub_of(Res *r, u32 sub) {
   s.mip = sub % r->mips; s.layer = sub / r->mips;
   s.w = mip_size(r->width, s.mip); s.h = mip_size(r->height, s.mip); s.d = r->dim == 3 ? mip_size(r->depth, s.mip) : 1;
   s.pitch = ((s.w + s.block - 1) / s.block * bpe + 15) & ~15u; s.rows = (s.h + s.block - 1) / s.block;
-  if (!r->maps[sub]) { size_t n = (size_t)s.pitch * s.rows * s.d; r->maps[sub] = (uptr)aligned_alloc(256, n); memset((void *)(uptr)r->maps[sub], 0, n); }
+  if (!r->maps[sub]) { size_t n = (size_t)s.pitch * s.rows * s.d; r->maps[sub] = (uptr)aligned_alloc(256, n); memset((void *)(uptr)r->maps[sub], 0, n); mem_add(&mem.maps[r->usage == 3 ? 0 : 1], n); }
   return s;
+}
+static u64 maps_bytes(Res *r) {   // (SW_D3D11_STATS) a texture's memory for Map
+  u64 n = 0;
+  for (u32 i = 0; i < subs_of(r); i++) if (r->maps[i]) { u32 block, bpe = fmt_bytes(r->format, &block), mip = i % r->mips, w = mip_size(r->width, mip), h = mip_size(r->height, mip);
+    n += (u64)(((w + block - 1) / block * bpe + 15) & ~15u) * ((h + block - 1) / block) * (r->dim == 3 ? mip_size(r->depth, mip) : 1); }
+  return n;
+}
+static u64 tex_bytes(Res *r) {   // (SW_D3D11_STATS) a texture's texels on the GPU, all its subresources
+  u32 block, bpe = fmt_bytes(r->format, &block); u64 n = 0;
+  for (u32 m = 0; m < r->mips; m++) { u32 w = mip_size(r->width, m), h = mip_size(r->height, m);
+    n += (u64)((w + block - 1) / block) * bpe * ((h + block - 1) / block) * (r->dim == 3 ? mip_size(r->depth, m) : r->depth); }
+  return n * (r->samples ? r->samples : 1);
 }
 static u32 subs_of(Res *r) { return r->mips * (r->dim == 3 ? 1 : r->depth); }
 // A subresource read back into its memory (GPU_R_READ_TEXTURE: a 2D one of uncompressed texels), after the work
@@ -1490,7 +1538,7 @@ static int texture_read(Ctx *x, Res *r, u32 sub, int no_wait) {
   u32 *rd = r->reads ? r->reads + 3 * sub : 0;
   if (!rd || !rd[2] || (s32)(r->last - rd[1]) >= 0) { ask_read(x, r, sub); rd = r->reads + 3 * sub; }
   if (no_wait) r->polled = 1;
-  if ((s32)(__atomic_load_n(&ring[GPU_H_TAIL], __ATOMIC_ACQUIRE) - rd[0]) >= 0) return 0;
+  if (ring_passed(rd[0])) return 0;
   if (no_wait) { rt_clock_host_busy(); return 1; }
   rt_gpu_drain(); waits++;
   return 0;
@@ -1506,7 +1554,7 @@ IMP(d3d11, Context_Map) {
   if (!r) { RET(E_INVALIDARG); return; }
   if (r->dim == 0) {
     u64 at;
-    // DISCARD: another slot; a constant buffer's where it is when no batch the GPU may still run used it
+    // DISCARD: another slot; one from the slabs where it is when no batch the GPU may still run used it
     if (type == 4 && r->pooled) at = r->mem && !batch_busy(x, r->busy[0]) ? r->mem : rename_buffer(x, r, 0);
     else if (type == 4 && r->slots > 1) at = rename_buffer(x, r, 0);
     else {
@@ -1519,6 +1567,7 @@ IMP(d3d11, Context_Map) {
       }
     }
     if (type != 1) r->wmapped = 1;   // (what it writes is reported at Unmap, once it is written)
+    if (type >= 4) dvb_write(r, type);
     if (out) { MP(out) = at; M32(out + PTR_SIZE) = r->bytes; M32(out + PTR_SIZE + 4) = r->bytes; }
     RET(S_OK); return;
   }
@@ -1593,12 +1642,30 @@ void rt_d3d11_present(void) { if (the_ctx) ctx_flush(the_ctx); frames++; free_bu
 static int stats_on; static u64 waits_at; static u64 most_waits; static void (*stats_next)(void);
 static void stats_line(void) {
   pthread_mutex_lock(&pool.lock);
-  u32 nfree = 0; for (u32 k = 0; k < 2; k++) for (u32 c = 0; c < SLOT_MAX / 256; c++) nfree += pool.n_free[k][c];
-  rt_log("d3d11: memory: %.1f MiB; buffers: %.1f MiB of guest memory of their own (%.1f at most); constant buffers: %u made, %u given a slot, "
+  u32 nfree = 0; for (u32 k = 0; k < 2; k++) for (u32 c = 0; c < N_CLS; c++) nfree += pool.n_free[k][c];
+  rt_log("d3d11: memory: %.1f MiB; buffers: %.1f MiB of guest memory of their own (%.1f at most); buffers in slabs: %u made (%u dynamic vertex and index buffers), %u given a slot, "
          "%u slots held, %u free, %u let go: %.1f MiB in %u slabs; tables: %u arenas of 4 MiB; waits for the GPU: %llu (%llu to write a buffer) in %u frames, %llu in the most",
-         (double)__builtin_wasm_memory_size(0) / 16.0, own_bytes / 1048576.0, own_most / 1048576.0, pool.made, pool.slotted, pool.in_use, nfree, pool.gn, pool.bytes / 1048576.0, pool.n_slab, the_ctx ? the_ctx->n_arenas : 0,
+         (double)__builtin_wasm_memory_size(0) / 16.0, own_bytes / 1048576.0, own_most / 1048576.0, pool.made, pool.made_dyn, pool.slotted, pool.in_use, nfree, pool.gn, pool.bytes / 1048576.0, pool.n_slab, the_ctx ? the_ctx->n_arenas : 0,
          (unsigned long long)waits, (unsigned long long)write_waits, frames, (unsigned long long)most_waits);
   pthread_mutex_unlock(&pool.lock);
+  // where the program's memory is: the heap functions', VirtualAlloc's and the file mappings' (kernel32.c), and Direct3D
+  // 11's own by kind (buffers by usage: their slots' bytes for the bytes the app asked for, the buffers)
+  RtMemCensus m; rt_memory_census(&m);
+  const double M = 1048576.0; static const char *const use[4] = {"default", "immutable", "dynamic", "staging"};
+  char own[400]; int k = 0;
+  for (u32 u = 0; u < 4; u++) k += snprintf(own + k, sizeof own - k, "%s%s %.1f for %.1f (%llu)", u ? ", " : "", use[u], mem.own[u] / M, mem.used[u] / M, (unsigned long long)mem.n_own[u]);
+  rt_log("d3d11: guest memory: heap blocks %.1f MiB in %llu (%.1f at most); VirtualAlloc %.1f MiB reserved in %llu regions, %.1f committed; "
+         "file mappings %.1f MiB in %llu; Direct3D 11's: buffers' own MiB %s; slabs %.1f, constant buffers' initial data kept %.1f; tables %.1f; "
+         "shaders' bytecode %.1f MiB in %llu; input layouts %.1f KiB; textures' memory for Map %.1f MiB (staging), %.1f (the others); "
+         "on the GPU only: textures %.1f MiB in %llu",
+         m.heap / M, (unsigned long long)m.heap_blocks, m.heap_most / M, m.reserved / M, (unsigned long long)m.regions, m.committed / M,
+         m.mapped / M, (unsigned long long)m.mappings, own, pool.bytes / M, mem.init / M, (the_ctx ? the_ctx->n_arenas : 0) * 4.0,
+         mem.shaders / M, (unsigned long long)mem.n_shaders, mem.layouts / 1024.0, mem.maps[0] / M, mem.maps[1] / M, mem.tex / M, (unsigned long long)mem.n_tex);
+  u64 w = dvb.maps[0] + dvb.maps[1]; u32 window = frames % 1000 ? frames % 1000 : frames ? 1000 : 0;
+  rt_log("d3d11: dynamic vertex and index buffers: %llu, %llu of them written more than once; written %llu times (%llu with DISCARD, %llu with NO_OVERWRITE), "
+         "%.1f a frame in the last %u frames, %llu in the most", (unsigned long long)dvb.made, (unsigned long long)dvb.again, (unsigned long long)w,
+         (unsigned long long)dvb.maps[0], (unsigned long long)dvb.maps[1], window ? (double)(w - dvb.window_at) / window : 0.0, window, (unsigned long long)dvb.most);
+  if (frames % 1000 == 0) dvb.window_at = w;
 }
 static void stats_exit(void) { stats_line(); if (stats_next) stats_next(); }
 static void stats_start(void) {
@@ -1609,6 +1676,7 @@ static void stats_frame(void) {
   if (!stats_on) return;
   if (waits - waits_at > most_waits) most_waits = waits - waits_at;
   waits_at = waits;
+  u64 w = dvb.maps[0] + dvb.maps[1]; if (w - dvb.at > dvb.most) dvb.most = w - dvb.at; dvb.at = w;
   if (frames % 1000 == 0) stats_line();
 }
 

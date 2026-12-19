@@ -175,7 +175,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_CMDLINE` | config | the machine: the kernel's command line, from `run.cmdline` |
 | `SW_CONSOLE` | run | the machine: `tty` when someone may type into its console |
 | `SW_CWD` | process | the working folder of the program an execve starts |
-| `SW_D3D11_STATS` | debug | `1`: what Direct3D 11's buffers take of guest memory (their own, the slabs of constant buffers' slots) and how often the context waited for the GPU, at the end and each 1,000 frames |
+| `SW_D3D11_STATS` | debug | `1`: what Direct3D 11's buffers take of guest memory (their own, the slabs of slots) and where the rest of guest memory is, how often dynamic vertex and index buffers are written and how often the context waited for the GPU, at the end and each 1,000 frames |
 | `SW_D3D9_FRAMES` | debug | Direct3D 9's calls of every frame |
 | `SW_D3D9_SHADERS` | debug | each Direct3D 9 shader bytecode's length and hash |
 | `SW_D3D9_STATS` | debug | Direct3D 9's calls between checkpoints |

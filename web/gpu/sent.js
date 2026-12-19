@@ -8,9 +8,12 @@
 // operation at its address): a buffer of a Vulkan app's that the app cannot map, and Direct3D 11's buffers but
 // staging ones (GPU_RESOURCE_REPORTED, rt/windows/d3d11.c). Others' bytes are sent again in each segment that reads
 // them (Direct3D 12's, which an app maps and writes with no call). What is current is kept by blocks of 256 bytes
-// (r.sentMap, one byte a block; r.unsent, the blocks that are not): a range read is widened to whole blocks, a report
-// makes the blocks it touches not current, so either costs the blocks it covers and no more (a list of ranges, cut by
-// each of a frame's 6,000 reports of a constant buffer, cost the page 40 ms a frame). A large range of a buffer that
+// (r.sentMap, one byte a block; r.unsent, the blocks that are not; r.full, how many are current in each group of 64
+// blocks, 16 KiB): a range read is widened to whole blocks, a report makes the blocks it touches not current, so
+// either costs the blocks it covers and no more (a list of ranges, cut by each of a frame's 6,000 reports of a
+// constant buffer, cost the page 40 ms a frame), and a group all current, or with none, is passed at once (a dynamic
+// buffer of 1 MiB is reported whole at each Unmap and read from a draw's offset to its end: block by block, that was
+// 11 % of the page's thread in BioShock Remastered's first level). A large range of a buffer that
 // changes in a few pages is compared page by page with a copy of what the GPU has (r.shadow, shadow.js), and only the
 // pages that differ are sent.
 //
@@ -46,7 +49,19 @@ export const rangesPart = (l, a, e, inside) => {
 };
 export const word4 = (r, off, n) => [Math.floor(off / 4) * 4, Math.min(Math.ceil(r.size / 4) * 4, Math.ceil((off + n) / 4) * 4)];
 const KINDS = ['static', 'dynamic', 'mapped', 'guest', 'constants', 'textures', 'records'];
-const LAG = 6, BLOCK = 256, GAP = 16;   // (GAP: unsent runs this many blocks apart, or less, go in one write)
+const LAG = 6, BLOCK = 256, GAP = 16, GROUP = 64;   // (GAP: unsent runs this many blocks apart, or less, go in one write)
+
+// blocks [s, t) of r made current (v 1) or not (v 0): r.sentMap, r.unsent and r.full kept; a group wholly in the range
+// is set at once (a typed array's fill), one already so is passed
+const setBlocks = (r, s, t, v) => {
+  const m = r.sentMap, full = r.full;
+  for (let k = s; k < t;) {
+    const gi = k / GROUP | 0, ge = Math.min(m.length, (gi + 1) * GROUP), end = Math.min(t, ge), n = full[gi];
+    if (n === (v ? ge - gi * GROUP : 0)) { k = end; continue; }   // (the group is so already)
+    if (k === gi * GROUP && end === ge) { m.fill(v, k, end); r.unsent += v ? n - (ge - k) : n; full[gi] = v ? ge - k : 0; k = end; continue; }
+    for (; k < end; k++) if (m[k] !== v) { m[k] = v; if (v) { r.unsent--; full[gi]++; } else { r.unsent++; full[gi]--; } }
+  }
+};
 
 // g: the guest's memory (ring.js); write(r, offset, bytes): to the GPU (none: only counted)
 export function sentBook({ memory, wide, g, log, write = null, verify = false }) {
@@ -137,10 +152,11 @@ export function sentBook({ memory, wide, g, log, write = null, verify = false })
     upload(r, a, e) {
       const go = (u, v) => (v - u >= 65536 && compares(r) ? changed : send)(r, u, v);
       if (!sends(r)) { for (const [x, y] of r.held?.length ? rangesPart(r.held, a, e, false) : [[a, e]]) go(x, y); return; }
-      const m = r.sentMap ??= (r.unsent = Math.ceil(r.size / BLOCK), new Uint8Array(r.unsent)), size4 = Math.ceil(r.size / 4) * 4;
+      const m = r.sentMap ??= (r.unsent = Math.ceil(r.size / BLOCK), r.full = new Uint16Array(Math.ceil(r.unsent / GROUP)), new Uint8Array(r.unsent));
+      const size4 = Math.ceil(r.size / 4) * 4, full = r.full, fast = !(verify && r.shadow);   // (fast: no current run to check)
       if (!r.unsent && !r.held?.length && !verify) return;   // (all of it current: a static buffer after its first frame)
       const A = a - a % BLOCK, E = Math.min(size4, Math.ceil(e / BLOCK) * BLOCK);
-      const mark = (s, t) => { for (let k = s; k < t; k++) if (!m[k]) { m[k] = 1; r.unsent--; } };
+      const mark = (s, t) => setBlocks(r, s, t, 1);
       for (const [x, y] of r.held?.length ? rangesPart(r.held, A, E, false) : [[A, E]]) {
         // the blocks wholly in [x, y) (the last block: to the buffer's end); a part of one beside held bytes is sent as it is
         const b0 = Math.ceil(x / BLOCK), b1 = y >= size4 ? m.length : Math.floor(y / BLOCK);
@@ -149,10 +165,14 @@ export function sentBook({ memory, wide, g, log, write = null, verify = false })
         if (b1 < m.length && b1 * BLOCK < y) go(b1 * BLOCK, y);
         let run = -1, last = -1, cur = -1;   // (the run of blocks to send: its first and its last not current; cur: a run of current ones, checked)
         for (let k = b0; k < b1; k++) {
-          if (m[k]) { if (verify && r.shadow && cur < 0) cur = k; continue; }
+          // (a whole group all current is passed; one with none current is a run's 64 blocks at once)
+          const whole = fast && k % GROUP === 0 && k + GROUP <= b1 ? full[k / GROUP] : -1;
+          if (whole === GROUP) { k += GROUP - 1; continue; }
+          if (m[k]) { if (!fast && cur < 0) cur = k; continue; }
           if (cur >= 0) { check(r, cur * BLOCK, Math.min(size4, k * BLOCK)); cur = -1; }
           if (run >= 0 && k - last > GAP) { go(run * BLOCK, Math.min(size4, (last + 1) * BLOCK)); mark(run, last + 1); run = k; } else if (run < 0) run = k;
           last = k;
+          if (whole === 0) { k += GROUP - 1; last = k; }
         }
         if (cur >= 0) check(r, cur * BLOCK, Math.min(size4, b1 * BLOCK));
         if (run >= 0) { go(run * BLOCK, Math.min(size4, (last + 1) * BLOCK)); mark(run, last + 1); }
@@ -162,7 +182,7 @@ export function sentBook({ memory, wide, g, log, write = null, verify = false })
     stale(r, off, n) {
       r.cmpAt = 0;
       const [a, e] = word4(r, off, n), m = r.sentMap;
-      if (m) for (let k = Math.floor(a / BLOCK), ke = Math.min(m.length, Math.ceil(e / BLOCK)); k < ke; k++) if (m[k]) { m[k] = 0; r.unsent++; }
+      if (m) setBlocks(r, Math.floor(a / BLOCK), Math.min(m.length, Math.ceil(e / BLOCK)), 0);
       if (r.pend) for (const page of r.pend.keys()) if (page < e && page + 4096 > a) r.pend.delete(page);
       if (r.said) for (const page of r.said) if (page < e && page + 4096 > a) r.said.delete(page);
     },
