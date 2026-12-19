@@ -164,6 +164,7 @@ Five lines of pull requests, each off `main`, each with its own gate. Only the E
 | | DX1 | Direct3D 11's device and immediate context on the GPU ring, as D3D12's records (shaders by digest, bindings by register); DXGI's swap chain for it | the first three fixtures equal Wine's in Chrome | SH0 |
 | | DX2 | compute, UAVs, structured buffers, texture arrays and cubes, multisampling, queries, deferred contexts if a sample asks | the compute fixture's numbers; MeshRenderSample's and Asteroids' calls all answered | |
 | | DX4 | indirect draws and dispatches with their arguments on the GPU; every `ID3D11*` method ezEngine's renderer calls answered or refused on purpose; the null back end's check of texture writes by the format's blocks | `fixtures/d3d11/indirect` Wine's picture and numbers in Chrome (done: [below](#indirect-draws-and-the-renderers-calls-dx4)) | DX2 |
+| | DX5 | the same Direct3D 11 and DXGI for a 32-bit program (`base/windows-x86`'s library `d3d11`), from one source; the display as a DXGI output, full screen | `fixtures/d3d11-many` built for both widths: the same lines, the same GPU trace, the same shot in Chrome (done: [below](#direct3d-11-for-a-32-bit-program-dx5)) | |
 | **SH** | SH0 | DXBC (shader model 4 and 5) to WGSL in `tools/shader-prep.mjs`, on the contract below | all 234 cached shaders validate in naga; DX0's shaders translated | |
 | | SH1 | shaders found in an app's files at build time (the release's cache), and those compiled at run time kept by `[warmup]` | the images carry their shaders; TextureSample's one compiled shader | |
 | **MEM** | MEM0 | `fixtures/memory64`: a mingw x86-64 program that writes and verifies 3.9, 4, 4.1, 5, 8 and 12 GiB, patterns across the 4 GiB line, SIMD and atomics above it, several threads | Wine's output, and ours in Node built as wasm64 (done: [memory.md](memory.md#memory-past-4-gib-mem0-2026-12-06)) | |
@@ -232,7 +233,7 @@ them, runs them under Wine and compares; the pictures stay in `out/oracle/d3d11/
 
 ## Direct3D 11 on the GPU ring (DX1)
 
-`rt/windows-x64/d3d11.c` is `d3d11.dll`: the device, the immediate context, buffers, 1D, 2D and 3D textures, the
+`rt/windows/d3d11.c` is `d3d11.dll`: the device, the immediate context, buffers, 1D, 2D and 3D textures, the
 four kinds of views, the state objects, input layouts, shaders, queries, `Map` and `UnmapSubresource`, copies and
 draws. Its COM vtables are made from mingw-w64's headers (`tools/gen-d3d11-layout.py` writes
 `d3d11_layout.gen.h`: each class's newest interface and the IIDs it answers). DXGI's swap chain
@@ -372,6 +373,120 @@ Measured, Chrome (SwiftShader) against Wine (llvmpipe):
 The anti-aliased edges are there in both: the resolved frame has 28 colours under Wine and 30 in Chrome, where a
 single sample would give only the background's and the three triangles' 4.
 
+## Direct3D 11 for a 32-bit program (DX5)
+
+A 32-bit game of the 2010s draws with Direct3D 11 as a 64-bit one does. `base/windows-x86` now has it as the
+library `d3d11` (`d3d11.dll`, `dxgi.dll`), from the files `base/windows-x64` links: one source, compiled for each
+guest.
+
+### Where the files are
+
+- `rt/windows/d3d11.c`, `rt/windows/dxgi_swapchain.c` (were in `rt/windows-x64/`): `rt/windows/` holds the desktop
+  DLLs both Windows runtimes share (plan rule 1: a base lists files, and these two bases list this folder).
+- `rt/dxgi.c`, `rt/dxgi.h` (were in `rt/gdk/`): DXGI's device and adapter, in the core, because three runtimes use
+  them (Windows x64, Windows x86, Xbox Series) and the 32-bit base does not list `rt/gdk/`. On the 32-bit base the
+  three files are the library's, so an app that does not ask for `d3d11` links none of them.
+- `rt/gdk/mfplat.c`: Media Foundation's device manager, which shared a file with DXGI's device; the 64-bit
+  runtimes' only.
+
+### What a guest's width changes
+
+- **Objects and vtables.** An object starts with a pointer of the guest's size, and a vtable's slots are that
+  size. A 32-bit method is stdcall: it removes its arguments. `tools/gen-d3d11-layout.py` writes, for every method of
+  every interface, the bytes a 32-bit caller pushes: it compiles each as a stdcall function with the header's own
+  parameters (llvm-mingw's i686 clang) and reads the number from the name the function gets. 421 slots of Direct3D
+  11 and 131 of DXGI have their size that way, the ones the runtime does not implement too, so a call it does not
+  answer still leaves the stack right.
+- **Structures with a pointer** are laid out by the guest's width: `D3D11_SUBRESOURCE_DATA`,
+  `D3D11_INPUT_ELEMENT_DESC` (32 bytes or 28), `D3D11_MAPPED_SUBRESOURCE`, `DXGI_SWAP_CHAIN_DESC` (its window at 48
+  or 44), `DXGI_ADAPTER_DESC`, `DXGI_OUTPUT_DESC`.
+- **A 64-bit argument by value** takes two slots of a 32-bit caller's stack (`CreateFence`'s value,
+  `EnumAdapterByLuid`'s LUID), so what follows it is one slot later.
+- **What only one base has** is asked for by a weak function: Direct3D 12 (a swap chain for a command queue) is
+  the 64-bit runtimes'; a display with modes and a window that goes full screen are the 32-bit runtime's.
+
+What the runtime keeps inside (a pipeline state, a table of bindings, the records on the GPU ring) is the same for
+both, so the GPU back end sees no difference.
+
+### DXGI, as a game goes through it
+
+`D3D11CreateDevice` with a list of feature levels; `QueryInterface` for `IDXGIDevice` and `IDXGIDevice1`;
+`GetAdapter`; `GetParent` for the factory as `IDXGIFactory`, `IDXGIFactory1` and `IDXGIFactory2`; `EnumOutputs`,
+`GetDisplayModeList` and `FindClosestMatchingMode`; `CreateSwapChain` and `CreateSwapChainForHwnd`; `Present` and
+`Present1`; `ResizeBuffers`; `ResizeTarget`; `SetFullscreenState` and `GetFullscreenState`; `GetDesc`, `GetDesc1`,
+`GetFullscreenDesc`, `GetHwnd`; `MakeWindowAssociation`. And `dxgi.dll` loaded by name with `CreateDXGIFactory1`
+found by `GetProcAddress`, as a game's look at the machine does.
+
+On the 32-bit base the desktop is one output with 16 modes (640x480 to 1920x1200, 60 Hz), `ResizeTarget` sizes the
+window and sends `WM_SIZE`, and `SetFullscreenState` makes the window fill the screen at the swap chain's size and
+puts it back. The 64-bit base's window is the page's canvas: it has no output, and its swap chains stay windowed,
+as before.
+
+For a 64-bit app these answers changed, each toward what DXGI does:
+
+- `GetDesc` and `GetDesc1` of a Direct3D 11 swap chain give the usage, the swap effect and the window it was made
+  with (they gave fixed values and no window); `GetDesc` of a Direct3D 12 queue's gives its window.
+- `ResizeBuffers` of a Direct3D 11 swap chain with a size of 0 takes the window's client area (it kept the old
+  size), and its flags become the swap chain's.
+- `Present` with `DXGI_PRESENT_TEST` shows nothing and leaves the current back buffer as it is (it presented).
+- `IDXGIDevice1::GetMaximumFrameLatency` gives what `SetMaximumFrameLatency` set.
+- `GetHwnd`, `GetFullscreenDesc`, the swap chain's `GetParent` and `GetWindowAssociation` are answered (they were
+  `E_NOTIMPL`).
+
+Everything else is as it was. Checked against `main`'s runtime, the same programs lifted on both: the seven
+fixtures of `fixtures/d3d11` (with stand-in bytes for their shaders, in Node) and `fixtures/d3d12/copy.c` print the
+same lines, log the same and write the same GPU trace (2,165 lines in all, addresses apart); a Direct3D 12 program
+with three swap chains (`swap12.c`, below) prints 63 of its 81 lines the same, and the other 18 are the answers
+listed here.
+
+### The fixture
+
+`fixtures/d3d11-many` is one C program built for both widths (llvm-mingw). It needs no shader compiler: `sm4.h`
+writes shader model 4 bytecode and its container, with DXBC's checksum (checked against 200 containers Microsoft's
+compiler made: all 200 the same). It starts as above, makes 309 different shaders at run time (7 vertex, 302
+pixel), and draws 365 times a frame: 300 cells, each with its own pixel shader, with constant buffers, ten textures
+and ten samplers in one shader, a texture's levels from `GenerateMips`, `discard`, blend, depth, cull and scissor
+states, a dynamic vertex buffer mapped with `NO_OVERWRITE` and `DISCARD`, `UpdateSubresource`, two occlusion
+queries and an event query, a 4-sample target resolved, `CopyResource`, and `ResizeBuffers` twice.
+
+`swap12.c`, beside it, is a 64-bit Direct3D 12 program without shaders: the swap chain's file serves a command
+queue's swap chains too, and nothing else in the default tests makes one. It makes three (by
+`CreateSwapChainForHwnd` with a size and with 0 x 0, and by the older `CreateSwapChain`), reads their descriptions
+and buffers, presents, resizes, and asks for full screen.
+
+### Measured
+
+`tests/run.sh d3d11many` (Node, a default step) and `d3d11manygfx` (headless Chrome), 60 frames each:
+
+| | 64-bit, `base/windows-x64` | 32-bit, `base/windows-x86` |
+|---|---|---|
+| Node, strict: the lines of `expected.txt` Node can print | 12 of 12 | 12 of 12 |
+| Shaders translated at run time | 309 | 309 |
+| Presents; records the null back end finds inconsistent | 60; 0 | 60; 0 |
+| The GPU trace: 303 pipelines, 21,900 draws each with all its state, 722 clears, copies, resolves and queries | | the same |
+| Chrome (SwiftShader): the frame read back, 52 pixels and its checksum | `expected.txt`'s | `expected.txt`'s |
+| Chrome: the shot | | the same, byte for byte |
+| Chrome on an Apple M1's GPU (`GPU=host`): the lines, the shot | the same as SwiftShader's | the same as SwiftShader's |
+| The display's lines (`--display`: the output, its modes, `ResizeTarget`, full screen and back) | | 6 of 6, in Node and Chrome |
+| `swap12`, Node, strict: the lines of `expected-swap12.txt` | 81 of 81 | |
+
+The traces are compared without their addresses (a 32-bit guest's memory is elsewhere). Where a batch of commands
+ends depends on how far the host has read, and the context says all its state again after it, so the streams are
+not compared line by line: each draw is compared with the whole state it is drawn with. An occlusion query's answer is compared as "samples passed or
+not": WebGPU does not count them, and the M1's GPU answers 1 where SwiftShader answers 64.
+
+On the M1's GPU the 60 frames ran at about 30 a second for either width (365 draws a frame, the virtual clock, so
+as fast as it goes); that is one run, not a benchmark.
+
+### Not yet
+
+- **Deferred contexts.** `CreateDeferredContext` still answers `E_NOTIMPL` and gives no context.
+- **The seven fixtures of `fixtures/d3d11` as 32-bit programs** (`tests/run.sh d3d11x86`, `D3D11_ARCH=i686`) have
+  not run against Wine: the machine this was written on has neither Wine nor `d3dcompiler_47.dll`. Built for i686
+  with stand-in bytes for their shaders, all seven run in Node on `base/windows-x86` and print the 21 lines of
+  `fixtures/d3d11/expected.txt` that Node can print.
+- **Speed with thousands of shaders**: each is translated when the app makes it; nothing was measured beyond the 309.
+
 ## The shaders (SH)
 
 ### SH0: DXBC to WGSL
@@ -509,7 +624,7 @@ shaders take 1.05 s in all, a median of 0.55 ms and at most 97 ms for one.
 
 ## Working in parallel
 
-The lines touch different files: DX `rt/windows-x64/d3d11.c`, `dxgi_swapchain.c` and `web/gpu/`, SH `tools/`, MEM `fixtures/memory64` and
+The lines touch different files: DX `rt/windows/d3d11.c`, `dxgi_swapchain.c` and `web/gpu/`, SH `tools/`, MEM `fixtures/memory64` and
 the hosts' memory set-up, AU `rt/gdk/`'s audio, LF `crates/lifter`. They meet in `rt/kernel32.c` (EZ1 and MEM2),
 the base's `provides` list and the docs each pull request edits. The machine this was planned on has 4 cores and 8
 GB, so only one large lift and compile runs at a time; the fixtures are small.
@@ -803,7 +918,7 @@ jumps before and after, and LF3 found none of them a switch.
 ## Asteroids' first frame on the GPU (DX3)
 
 Asteroids as wasm64 ran in headless Chrome and drew black. Its frame needed six things of the back end
-(`web/gpu/backend.js`) and two of `rt/windows-x64/d3d11.c`. Measured on SwiftShader, the WebGPU CI and these runs
+(`web/gpu/backend.js`) and two of `rt/windows/d3d11.c`. Measured on SwiftShader, the WebGPU CI and these runs
 use.
 
 - **A depth buffer read as a float texture.** ezEngine reads its 1280x720 depth (`D24_UNORM_S8_UINT`) through an
@@ -1151,7 +1266,7 @@ checkpoints:
 | no read back of buffers the app cannot read | 29.5 | then 33 % in `rt_call` and 20 % in an import thunk; the page's thread 55 % in the browser's own code |
 | LF6, direct calls between the images | 29.7 | `rt_call` 4.5 %; 22 % and 8 % waiting for the page again; the page's thread 83 % busy |
 
-- **`Present`'s pacing** (`rt/windows-x64/dxgi_swapchain.c`) took a frame that came later than its time as a new
+- **`Present`'s pacing** (`rt/windows/dxgi_swapchain.c`) took a frame that came later than its time as a new
   start and then waited a whole period: an app slower than the display waited 16.7 ms after every frame. A late
   frame now goes on at once.
 - **Read backs.** Every Direct3D 11 buffer has its bytes in guest memory, and the back end read back each one the GPU

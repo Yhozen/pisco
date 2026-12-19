@@ -10,8 +10,8 @@
 #   CABEXTRACT       cabextract (default: the one on PATH, else ~/tools/cabextract/bin/cabextract)
 #   JOBS             compilers at once (default 4); the build takes 15 CPU-minutes and 500 MB the first time
 # Passes when the start gets as far as docs/bioshock.md#progress says: Galaxy's sign-in fails as it does without a
-# client, the game makes its window, and the run stops at the first function nothing answers,
-# d3d11.dll!D3D11CreateDevice. When Direct3D 11 for 32-bit apps is there, this step's last check moves on.
+# client, the game makes its window, its Direct3D 11 device and its swap chain, and the run stops where it stops
+# today (the last check below, which moves on with the game).
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd); cd "$root"
 game=${BIOSHOCK_DIR:-$HOME/games/bioshock-remastered}; redist=${BIOSHOCK_REDIST:-$game/__redist}; out=out/bioshock; stage=$root/$out/stage
@@ -63,9 +63,12 @@ need 'thread [0-9]* is named "Main Game Thread"' "the engine's main thread"
 need 'class BioshockUnrealWLog ' "the log window"
 need 'Direct3DCreate9' "the display adapter's query (Direct3D 9)"
 need 'class BioshockUnrealWWindowsViewportWindow ' "the game's window"
-stop=$(grep 'import not implemented: \|indirect call or jump\|pisco: fatal\|unhandled' $out/start.log | head -1)
+need 'dxgi: swap chain [0-9x]* format 28, 1 buffers, for Direct3D 11' "the Direct3D 11 device and its swap chain"
+# where it stops today: the game makes 50,176 small dynamic constant buffers, and the runtime keeps up to 1 MiB of
+# the module's memory for each, so its 4 GiB are full after 3,715 of them (docs/bioshock.md#progress)
+stop=$(grep 'import not implemented: \|indirect call or jump\|HeapAlloc: .* refused\|is not lifted yet' $out/start.log | head -1)
 case $stop in
-  *'import not implemented: d3d11.dll!D3D11CreateDevice'*) ;;
-  *) echo "the start stopped somewhere else (exit code $code): $stop"; grep -v '^pisco:   \|CreateFile .*error [23]$\|GetProcAddress: ' $out/start.log | tail -4 | cut -c1-300; exit 1 ;;
+  *'HeapAlloc: '*' refused, with 4096 MiB of memory'*) ;;
+  *) echo "the start stopped somewhere else (exit code $code): $stop"; grep -v '^pisco:   \|CreateFile .*error [23]$\|GetProcAddress: \|d3d11: buffer ' $out/start.log | tail -4 | cut -c1-300; exit 1 ;;
 esac
-echo "started in $(( $(date +%s) - start )) s, strict: Galaxy says nobody is signed in, the log and game windows are made, and it stops at d3d11.dll!D3D11CreateDevice (not implemented for 32-bit apps yet)"
+echo "started in $(( $(date +%s) - start )) s, strict: Galaxy says nobody is signed in, the log and game windows are made, the Direct3D 11 device and its swap chain too, and it stops with the memory full after $(grep -c 'd3d11: buffer ' $out/start.log) of the game's constant buffers"

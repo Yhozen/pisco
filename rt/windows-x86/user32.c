@@ -23,6 +23,7 @@ typedef struct Window {
   int visible, alive, has_frame, disabled;
   int needs_paint;         // its client area has not been painted since it was shown: WM_PAINT is due until someone validates it
   int wide;                // made by CreateWindowExW (IsWindowUnicode)
+  int full, back_frame; s32 back_x, back_y, back_w, back_h, back_sw, back_sh;   // full screen (rt_window_fullscreen): what to put back
   char title[128]; WndClass *cls;
   Prop props[8];           // SetProp's named values
   u32 extra[10];           // the class's extra window bytes (cbWndExtra, to 40): SetWindowLong's indexes from 0
@@ -164,6 +165,32 @@ static void moved_or_sized(Cpu *c, Window *w, s32 x, s32 y, s32 cx, s32 cy, u32 
   if (sized) send(c, w, WM_SIZE, 0, (u32)(cw & 0xFFFF) | (u32)(ch & 0xFFFF) << 16);
   if (moved) send(c, w, WM_MOVE, 0, (u32)((w->x + (w->has_frame ? FRAME : 0)) & 0xFFFF) | (u32)((w->y + (w->has_frame ? FRAME + CAPTION : 0)) & 0xFFFF) << 16);
   free((void *)GP(wp));
+}
+// ---- for DXGI's swap chains (rt/windows/dxgi_swapchain.c): a window's client area, the display's mode, full screen ----
+void rt_window_size(u64 hwnd, u32 *w, u32 *h) { s32 cw = SCREEN_W, ch = SCREEN_H; Window *x = window_of(hwnd); if (x) client_size(x, &cw, &ch); *w = (u32)cw; *h = (u32)ch; }
+void rt_screen_size(u32 *w, u32 *h) { *w = (u32)SCREEN_W; *h = (u32)SCREEN_H; }
+// the client area made w x h where the window is (IDXGISwapChain::ResizeTarget in a window), with the messages
+// SetWindowPos sends (SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE)
+int rt_window_resize(Cpu *c, u64 hwnd, u32 w, u32 h) {
+  Window *x = window_of(hwnd); if (!x) return 0;
+  moved_or_sized(c, x, x->x, x->y, (s32)w + (x->has_frame ? 2 * FRAME : 0), (s32)h + (x->has_frame ? 2 * FRAME + CAPTION : 0), 0x16);
+  return 1;
+}
+// full screen (IDXGISwapChain::SetFullscreenState, and ResizeTarget while it is on): the display's mode becomes w x h
+// and the window covers it without its frame; off: the mode and the window's place and frame as they were before
+int rt_window_fullscreen(Cpu *c, u64 hwnd, int on, u32 w, u32 h) {
+  Window *x = window_of(hwnd); if (!x) return 0;
+  if (on) {
+    if (!x->full) { x->full = 1; x->back_x = x->x; x->back_y = x->y; x->back_w = x->w; x->back_h = x->h; x->back_frame = x->has_frame; x->back_sw = SCREEN_W; x->back_sh = SCREEN_H; }
+    SCREEN_W = (s32)w; SCREEN_H = (s32)h; x->has_frame = 0;
+    if (rt_trace) rt_log("display mode %dx%d (full screen, window 0x%x)", SCREEN_W, SCREEN_H, x->hwnd);
+    moved_or_sized(c, x, 0, 0, (s32)w, (s32)h, 0x14);
+  } else if (x->full) {
+    x->full = 0; SCREEN_W = x->back_sw; SCREEN_H = x->back_sh; x->has_frame = x->back_frame;
+    if (rt_trace) rt_log("display mode %dx%d (out of full screen, window 0x%x)", SCREEN_W, SCREEN_H, x->hwnd);
+    moved_or_sized(c, x, x->back_x, x->back_y, x->back_w, x->back_h, 0x14);
+  }
+  return 1;
 }
 static void show(Cpu *c, Window *w, int visible) {
   if (w->visible == visible) return;

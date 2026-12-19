@@ -101,6 +101,6 @@ void vk_free(void *p);
 s32 vk_bind_image(VImage *im, VMemory *m);
 // the window's surfaces and swap chains, and VK_EXT_debug_utils' messengers (kinds apart from the enum above's)
 enum { VO_SURFACE = 0x100, VO_SWAPCHAIN, VO_MESSENGER };
-// rt/windows-x64/dxgi_swapchain.c: a desktop app's frame shown (rt_gpu_present, SW_EXIT_FRAMES, input, the session,
+// rt/windows/dxgi_swapchain.c: a desktop app's frame shown (rt_gpu_present, SW_EXIT_FRAMES, input, the session,
 // the frame's time)
 void rt_desktop_present(u32 resource, u64 frame, u32 interval);

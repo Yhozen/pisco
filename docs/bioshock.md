@@ -6,8 +6,9 @@ what it is made of, what it asks of Windows, the choices made for each library, 
 time. The game's files, Microsoft's DLLs, lifted code, logs and pictures stay outside the repository: this page
 holds names, counts, sizes and hashes only.
 
-Where it stands: its code builds from an installed folder, and it starts in Node in strict mode as far as
-`D3D11CreateDevice`, which nothing answers for a 32-bit app yet. The recipe names the installer and its steps, but `pisco build` has not
+Where it stands: its code builds from an installed folder, and it starts in Node in strict mode as far as its
+Direct3D 11 device and swap chain. Then the module's memory is full: the game makes 50,176 constant buffers, and the
+runtime keeps up to 1 MiB for each ([below](#the-constant-buffers)). The recipe names the installer and its steps, but `pisco build` has not
 made its image: 22 GB is more than it can hold yet.
 
 ## The files
@@ -93,7 +94,7 @@ The exe's image ends at `0x12016000` and the DLLs are placed above it, to `0x12c
 nothing answers: 235 before this work, 120 after it. Of the 120: KERNEL32 44 (timer queues, the console's input,
 pipes, `CreateProcessW`, the heap's checks: most of them the C runtimes' own), USER32 35 (menus, `DrawText`,
 `DrawEdge`, MDI windows), `dbghelp` 11, GDI32 10 (`BitBlt`, `TextOutW`, pens and lines), `MSACM32` 6, `WSOCK32` 3
-(the asynchronous forms), `COMDLG32` 2, SHELL32 2, and one each of `d3d11` (`D3D11CreateDevice`), `DSOUND`
+(the asynchronous forms), `COMDLG32` 2, SHELL32 2, and one each of `d3d11` (`D3D11CreateDevice`, answered since by the library `d3d11`: 119 now), `DSOUND`
 (`DirectSoundCreate8`), `MSIMG32`, `ole32`, `ADVAPI32`, `msvcrt` and the Universal C runtime. Most will never be
 called; `SW_STRICT=1` names the ones that are.
 
@@ -228,12 +229,13 @@ RECIPE=recipes/bioshock-remastered/recipe.toml SPLIT=32 JOBS=4 OPT="-O2 -mllvm -
 SW_STRICT=1 SW_TRACE=1 SW_CLOCK=16667 node web/run-node.mjs out/bioshock/wasm/app.wasm stage/BioshockHD.exe -nointro
 ```
 
-The build takes 365 s with four compilers at once, and the start 38 s to reach `D3D11CreateDevice` (an M1,
-Node 24; with tracing of every call it is minutes).
+The build takes 365 s with four compilers at once, and the start 39 s to where it stops (an M1, Node 24;
+with tracing of every call it is minutes).
 
 ## Progress
 
-How far the start gets in Node with `SW_STRICT=1`, after each fix. No C++ exception was thrown on the way.
+How far the start gets in Node with `SW_STRICT=1`, after each fix. No C++ exception was thrown on the way to the
+device.
 
 | # | Fixed | Then the start stops at |
 |---|---|---|
@@ -246,7 +248,24 @@ How far the start gets in Node with `SW_STRICT=1`, after each fix. No C++ except
 | 6 | `COMCTL32` | `GetSysColor`, then `SetPropA`, `GlobalAddAtomW` (the log windows), then a call through the null `IDirectInput8W` |
 | 7 | the system's colours, window properties, atoms, `CreateFontW`, DirectInput's Unicode interface, the wave device counts | past the two log windows, the "File Streaming" and "Flash Update" threads and FMOD's start: the game's own window is not made, its class was the 33rd to register and there was room for 32 (it registers 46) |
 | 8 | 64 window classes; `GetFocus`, `SetActiveWindow`, `AttachThreadInput`, `SetKeyboardState` | `ImmAssociateContext` |
-| 9 | `IMM32` | **`D3D11CreateDevice`**: the game's window is made (1030x800, a client area of 1024x768), AMD's and NVIDIA's libraries are looked for, and the device is asked for. Nothing answers for Direct3D 11 in a 32-bit app yet |
+| 9 | `IMM32` | `D3D11CreateDevice`: the game's window is made (1030x800, a client area of 1024x768), AMD's and NVIDIA's libraries are looked for, and the device is asked for. Nothing answered for Direct3D 11 in a 32-bit app |
+| 10 | Direct3D 11 and DXGI for 32-bit apps (the library `d3d11`) | **the memory is full.** The device is made (feature level 11_0), then a swap chain of 1920x1200 through `CreateSwapChainForHwnd`, and deferred contexts are asked for and refused. Then the game makes its pools of constant buffers. `HeapAlloc` refuses 2,067 bytes with the module's 4 GiB in use, `operator new` throws `std::bad_alloc`, and nothing catches it |
+
+### The constant buffers
+
+After the device the game makes 50,176 dynamic constant buffers (`D3D11_USAGE_DYNAMIC`, `D3D11_BIND_CONSTANT_BUFFER`):
+7,168 each of 64, 320, 576, 832, 1,088, 1,344 and 1,600 bytes, 49 MB in all, and seven dynamic vertex buffers of
+1 MiB. They are pools: 512 buffers of each size, fourteen times over. On Windows that costs the 49 MB.
+
+The runtime keeps a ring of copies for a buffer the app writes again while the GPU still reads it: up to 1,024
+copies, 1 MiB at most, in the module's memory (`rt/windows/d3d11.c`), and the back end makes a GPU buffer of the
+same size with 64 KiB after it. So each of these buffers takes about 1 MiB. The module's 4 GiB are full after 3,715
+of them; all of them would take 50 GiB, and as much again on the GPU.
+
+Tried, not kept: with rings of 16 KiB the start goes on. The game makes its render targets (1920x1200, its
+halves and quarters, squares of 1,024, 256 and 128), sets the display mode, and stops at `SetMenu` (the window loses its menu
+when it goes full screen). That costs a wait for the GPU whenever a small ring is used up, so it is not the fix. A
+fix has to make a buffer cost what it is used for. How many of the 50,176 the game ever writes is not measured.
 
 ### Windows functions on the way to the device
 
@@ -300,9 +319,8 @@ imports): `fixtures/win32api` calls each one and `tests/run.sh win32api` checks 
 
 ## What it needs next
 
-- **Direct3D 11 and DXGI for 32-bit apps.** The start stops at `D3D11CreateDevice`. Before it the game calls
-  `Direct3DCreate9` (the runtime's Direct3D 9 answers) and loads `dxgi.dll` by name: `LoadLibrary` answers with a
-  module handle for it in a 32-bit app too, but `GetProcAddress` then finds nothing there.
+- **Buffers that cost what the app asked for** ([the constant buffers](#the-constant-buffers)): the stop today.
+- **Menus** (`SetMenu` when the window goes full screen) and whatever of USER32 follows: seen with smaller rings.
 - **Exceptions in 32-bit code.** No C++ exception was thrown up to the device, and no structured one but the three
   that name a thread (above), which must go on returning to the code after `RaiseException`. The exe imports
   `_CxxThrowException` and `__CxxFrameHandler3` from `msvcr110.dll`, which is lifted, so a throw will run
@@ -318,6 +336,6 @@ imports): `fixtures/win32api` calls each one and `tests/run.sh win32api` checks 
 |---|---|---|
 | BS0 | the census: this page | done |
 | BS1 | builds: the recipe, its code lifted and compiled | from an installed folder (`tests/run.sh bioshock`); the recipe's image not yet made by `pisco build` |
-| BS2 | starts in Node, strict | as far as `D3D11CreateDevice` |
-| BS3 | the first frame in Node (the null GPU), then in Chrome | not started: needs Direct3D 11 for 32-bit apps |
+| BS2 | starts in Node, strict | as far as the Direct3D 11 device and swap chain; then the memory is full |
+| BS3 | the first frame in Node (the null GPU), then in Chrome | not started: needs buffers that cost less memory |
 | BS4 | the menu, sound, a level | not started |

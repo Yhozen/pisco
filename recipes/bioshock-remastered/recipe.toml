@@ -8,8 +8,9 @@
 schema = 1
 name = "bioshock-remastered"
 from = "base/windows-x86:1"
-# d3d9: the exe imports Direct3DCreate9 beside D3D11CreateDevice. galaxy: answers for Galaxy.dll, below
-libraries = ["d3d9", "dinput8", "dsound", "galaxy"]
+# d3d11: Direct3D 11 and DXGI. d3d9: the exe imports Direct3DCreate9 beside D3D11CreateDevice, to ask about the
+# display. galaxy: answers for Galaxy.dll, below
+libraries = ["d3d9", "d3d11", "dinput8", "dsound", "galaxy"]
 
 [about]
 display_name = "BioShock Remastered"

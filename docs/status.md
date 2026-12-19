@@ -158,7 +158,7 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   functions the base does not answer, `D3D11CreateDevice` among them; under Wine on llvmpipe the samples draw on
   Direct3D 11 from the release's precompiled shaders. Direct3D 11's fixtures of our own (DX0, `fixtures/d3d11`) run
   under Wine with real shader model 5.0 bytecode; what they print is recorded. Direct3D 11 itself (DX1,
-  `rt/windows-x64/d3d11.c`) draws three of them in Chrome within 2 levels of Wine's pictures but for edge pixels,
+  `rt/windows/d3d11.c`) draws three of them in Chrome within 2 levels of Wine's pictures but for edge pixels,
   and runs the compute one with Wine's numbers (DX2). DX2's second part adds `GenerateMips`, cleared unordered access
   views, slices of arrays and cubes as targets, 4-sample multisampling with a real resolve, queries that do not wait
   (occlusion counted), and the context's `Get` methods: two fixtures more, both within 2 levels of Wine's pictures.
@@ -323,6 +323,12 @@ loads itself and Miles Sound System 6.1c beside it ([mohaa.md](mohaa.md)). What 
   formats and `SwapBuffers` in gdi32. Not yet: lighting, texture coordinate generation, stencil, display lists,
   `glCopyTexSubImage2D`.
 - **DirectSound** (`[libraries.dsound]`): software buffers on the runtime's mixer (no hardware buffers, no 3D).
+- **Direct3D 11 and DXGI** (`[libraries.d3d11]`): the 64-bit base's, from the same sources
+  (`rt/windows/d3d11.c`, `rt/windows/dxgi_swapchain.c`, `rt/dxgi.c`), with the display as one DXGI output, its
+  modes, `ResizeTarget` and full screen. A program of our own (`fixtures/d3d11-many`: 309 shaders made at run
+  time, 365 draws a frame) built for both widths prints the same lines, and its GPU traces show the same draws, each
+  with the same state (`tests/run.sh d3d11many`); in Chrome the two shots are the same bytes (`d3d11manygfx`). Deferred contexts
+  answer `E_NOTIMPL` ([ezengine.md](ezengine.md#direct3d-11-for-a-32-bit-program-dx5)).
 
 | # | Milestone | State |
 |---|---|---|
@@ -337,8 +343,9 @@ loads itself and Miles Sound System 6.1c beside it ([mohaa.md](mohaa.md)). What 
 A 32-bit Unreal Engine 2.5 game on Direct3D 11, GOG's build: 22 GB installed, with Havok, FMOD Ex, Bink and a Flash
 interface ([bioshock.md](bioshock.md) has the census, the choices and the start's progress). Its code builds: ten
 images lifted together (the exe, the game's DLLs, Microsoft's C++ runtimes of 2012 and 2017 and its HLSL compiler),
-4.7 million instructions, a module of 93 MB. It starts in Node, strict, as far as `D3D11CreateDevice`, which nothing
-answers for a 32-bit app yet. GOG Galaxy is answered as on a PC without the Galaxy client: nobody is signed in.
+4.7 million instructions, a module of 93 MB. It starts in Node, strict, as far as its Direct3D 11 device and
+swap chain; then the module's memory is full, because the game makes 50,176 constant buffers and the runtime keeps up
+to 1 MiB for each. GOG Galaxy is answered as on a PC without the Galaxy client: nobody is signed in.
 
 What it brought to the runtime so far:
 
@@ -356,8 +363,8 @@ What it brought to the runtime so far:
 |---|---|---|
 | BS0 | census, the choices for each library | **done** (2026-12-18) |
 | BS1 | builds | its code, from an installed folder (`tests/run.sh bioshock`); the recipe names the installer and its steps, and `pisco build` has yet to make its 22 GB image |
-| BS2 | starts in Node, strict | as far as `D3D11CreateDevice` (2026-12-18) |
-| BS3 | the first frame, in Node and then Chrome | not started: needs Direct3D 11 for 32-bit apps |
+| BS2 | starts in Node, strict | as far as the Direct3D 11 device and swap chain (2026-12-18); then the memory is full |
+| BS3 | the first frame, in Node and then Chrome | not started: needs Direct3D 11 buffers that cost less memory ([bioshock.md](bioshock.md#the-constant-buffers)) |
 | BS4 | the menu, sound, a level | not started |
 
 ## Linux x64
