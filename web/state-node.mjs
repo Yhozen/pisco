@@ -19,6 +19,7 @@ import fs from 'node:fs'; import path from 'node:path'; import zlib from 'node:z
 import { createHash } from 'node:crypto';
 import { snapshotter, restoreMemory, saveSnapshot, pruneSnapshots, loadSnapshot, noteRestore, readJSON, useBuffer, useGzip, useSha256, CHUNK, readSaves, writeSave, removeSave, settled } from './state.mjs';
 import { createP9Server, shareRoot } from './p9.mjs';
+import { leave } from './leave.mjs';
 
 const npm = process.env.PISCO_NPM || new URL('../out/npm/node_modules/', import.meta.url).href;
 const STORE = 'pisco-store';   // (a BroadcastChannel: an app thread saved a file, the main thread writes it into the file)
@@ -45,7 +46,7 @@ export async function startState({ env, say, image, module, memory, store, saves
   // the file whole, its log written into it (one file to copy), before the run ends; bounded: it can wait on a reader
   // that never comes, and the file is whole without it (its log is beside it)
   const checkpoint = () => Promise.race([afs.getDatabase().prepare('PRAGMA wal_checkpoint(TRUNCATE)').all().catch((e) => say(`state: ${e.message}`)), new Promise((r) => setTimeout(r, 3000))]);
-  const end = (code) => saving.then(() => settled(afs)).then(checkpoint).then(() => process.exit(code));
+  const end = (code) => saving.then(() => settled(afs)).then(checkpoint).then(() => leave(code));
 
   // an app's saves in the file instead of SW_SAVES: read now, written as the app saves (its thread waits until each
   // is in the file, so that what an app saves as it quits is kept)
@@ -96,7 +97,7 @@ export async function startState({ env, say, image, module, memory, store, saves
       parent = await saveSnapshot(afs, { ...s, parent, host, image: image ? { digest: image.digest, name: image.config.name } : null }, { log: s.auto ? quiet : say, bases });
       if (s.auto) await pruneSnapshots(afs, { keep: autoKeep, log: quiet });
     } catch (e) { say(`snapshot: ${e.message}`); if (e.base) Atomics.store(snapFull, 0, 1); }
-    if (Atomics.load(stopAfter, 0)) { if (process.stdin.isTTY) process.stdin.setRawMode(false); say(`the machine's state is in ${file}: SW_STATE=${file} goes on from it`); await checkpoint(); process.exit(0); }
+    if (Atomics.load(stopAfter, 0)) { if (process.stdin.isTTY) process.stdin.setRawMode(false); say(`the machine's state is in ${file}: SW_STATE=${file} goes on from it`); await checkpoint(); leave(0); }
   };
   if (autosave > 0) setInterval(() => { if (!wantedBy && !pending && !Atomics.load(stopAfter, 0)) take(false, 'auto'); }, autosave * 1000).unref();
   return {

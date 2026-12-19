@@ -9,7 +9,8 @@
 #         trace: the window's lines the same as the live run's (addresses and all), but for the `sent` lines (what a
 #         back end compares of a buffer the app's thread is writing meanwhile is not the same twice). pools32.exe
 #         captured after present 8 and replayed: 3 frames, 9,216 draws, nothing inconsistent. A capture folder
-#         outside out/ is refused.
+#         outside out/ is refused. And tests/replay.mjs: a replay whose back end stops says where it stands. A replay
+#         takes a few seconds; one still there after 150 s is ended, and what it said last is in its FAIL line.
 # chrome  the same two captured in headless Chrome (the page's back end), the frame the window ends on saved as
 #         gpu-capture.png, and replayed in Chrome: the replay's last frame (gpu-replay.png) the same bytes. And
 #         many64.exe's capture from Node replayed in Chrome: the same picture as the page's.
@@ -24,6 +25,7 @@ parts=${GPU_REPLAY_PARTS:-node,chrome}
 has() { case ",$parts," in *",$1,"*) return 0;; esac; return 1; }
 for x in ${parts//,/ }; do case $x in node|chrome) ;; *) echo "GPU_REPLAY_PARTS: no part $x (node, chrome)"; echo FAIL; exit 1;; esac; done
 result() { printf '%-6s %-22s %s%s\n' "$1" "$2" "$3" "${4:+ ($4)}"; [ "$3" = PASS ] || fail=1; }
+last() { grep -v '^$' "$1" | tail -1 | cut -c1-300; }   # the last thing a run said
 mkdir -p $d $o
 fixtures/d3d11-many/build.sh $d > $d.fixture.log 2>&1 || { tail -5 $d.fixture.log; echo "the fixture did not build ($d.fixture.log)"; echo FAIL; exit 1; }
 for a in app64:many64:windows-x64 pools32:pools32:windows-x86; do
@@ -39,19 +41,21 @@ if has node; then
   ran=1
   rm -rf $o/many64-node $o/pools32-node
   SW_STRICT=1 SW_CLOCK=16667 SW_GPU_TRACE=$o/many64-live.trace SW_GPU_CAPTURE=$o/many64-node SW_GPU_CAPTURE_FROM=30 SW_GPU_CAPTURE_FRAMES=3 timeout 600 node web/run-node.mjs $d/app64/app.wasm $d/many64.exe --frames 60 > $o/many64-node.txt 2>&1; rc=$?
-  SW_GPU_TRACE=$o/many64-replay.trace timeout 600 node tools/gpu-replay.mjs $o/many64-node > $o/many64-replay.txt 2>&1; rr=$?
+  SW_GPU_TRACE=$o/many64-replay.trace timeout 150 node tools/gpu-replay.mjs $o/many64-node > $o/many64-replay.txt 2>&1; rr=$?
   live=$(window $o/many64-live.trace 30 33 | wc -l | tr -d ' ')
   if [ $rc != 0 ] || [ ! -f $o/many64-node/gpu.cap ]; then result node "many64 capture" FAIL "exit $rc, no capture: $o/many64-node.txt"
-  elif [ $rr != 0 ] || ! grep -q '^replay: 3 frames.* 1095 draws; 0 records inconsistent' $o/many64-replay.txt; then result node "many64 replay" FAIL "exit $rr: $o/many64-replay.txt"
+  elif [ $rr != 0 ] || ! grep -q '^replay: 3 frames.* 1095 draws; 0 records inconsistent' $o/many64-replay.txt; then result node "many64 replay" FAIL "exit $rr: $o/many64-replay.txt: $(last $o/many64-replay.txt)"
   elif ! cmp -s <(window $o/many64-live.trace 30 33) <(window $o/many64-replay.trace 0 3 | tail -n "$live"); then result node "many64 replay" FAIL "its trace is not the live run's: diff <(window $o/many64-live.trace 30 33) <(window $o/many64-replay.trace 0 3)"
   else result node "many64 replay" PASS "frames 31 to 33: the same $live lines of the trace as the live run's, $(sed -n 's/.*the window begins after present 30: \([0-9]*\) records kept.*/\1/p' $o/many64-node.txt) records of the prologue kept"; fi
   SW_STRICT=1 SW_CLOCK=16667 SW_GPU_CAPTURE=$o/pools32-node SW_GPU_CAPTURE_FROM=8 SW_GPU_CAPTURE_FRAMES=3 timeout 600 node web/run-node.mjs $d/pools32/app.wasm $d/pools32.exe --frames 12 > $o/pools32-node.txt 2>&1; rc=$?
-  timeout 600 node tools/gpu-replay.mjs $o/pools32-node > $o/pools32-replay.txt 2>&1; rr=$?
-  if [ $rc != 0 ] || [ $rr != 0 ] || ! grep -q '^replay: 3 frames.* 9216 draws; 0 records inconsistent' $o/pools32-replay.txt; then result node "pools32 replay" FAIL "exit $rc, $rr: $o/pools32-node.txt, $o/pools32-replay.txt"
+  timeout 150 node tools/gpu-replay.mjs $o/pools32-node > $o/pools32-replay.txt 2>&1; rr=$?
+  if [ $rc != 0 ] || [ $rr != 0 ] || ! grep -q '^replay: 3 frames.* 9216 draws; 0 records inconsistent' $o/pools32-replay.txt; then result node "pools32 replay" FAIL "exit $rc, $rr: $o/pools32-node.txt, $o/pools32-replay.txt: $(last $o/pools32-replay.txt)"
   else result node "pools32 replay" PASS "$(grep -m1 '^replay: 3 frames, ' $o/pools32-replay.txt | sed 's/^replay: //; s/; no picture.*//')"; fi
   SW_GPU_CAPTURE=/tmp/pisco-gpu-capture timeout 60 node web/run-node.mjs $d/app64/app.wasm $d/many64.exe --frames 1 > $o/outside.txt 2>&1; rc=$?
   if [ $rc = 2 ] && grep -q 'is not inside out/' $o/outside.txt && [ ! -e /tmp/pisco-gpu-capture ]; then result node "a folder outside out/" PASS "refused"
   else result node "a folder outside out/" FAIL "exit $rc: $o/outside.txt"; fi
+  if timeout 60 node tests/replay.mjs > $o/replay-test.txt 2>&1; then result node "a replay that stops" PASS "says the record, the tail and the head"
+  else result node "a replay that stops" FAIL "$o/replay-test.txt: $(grep FAIL $o/replay-test.txt | head -1)"; fi
 fi
 
 if has chrome; then

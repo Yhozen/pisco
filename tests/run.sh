@@ -484,7 +484,8 @@
 #   gpureplay tests/gfx/gpu-replay.sh: GPU captures (SW_GPU_CAPTURE, web/gpu/capture.js) of 3 frames of
 #            fixtures/d3d11-many's many64.exe and pools32.exe, after 30 and 8, replayed by the null back end
 #            (tools/gpu-replay.mjs): many64.exe's window has the live run's trace, line for line but for what was sent;
-#            pools32.exe's 9,216 draws, nothing inconsistent; a capture folder outside out/ refused
+#            pools32.exe's 9,216 draws, nothing inconsistent; a capture folder outside out/ refused; a replay whose
+#            back end stops says where it stands (tests/replay.mjs)
 #   gpureplaygfx  the same captured in headless Chrome and replayed there (tools/gpu-replay.mjs --chrome): the
 #            replay's last frame is the live run's, byte for byte; and the Node capture draws the page's. Not a
 #            default step

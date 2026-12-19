@@ -4,6 +4,7 @@
 // headers, and the SW_* variables with what kind of setting each is. With --check it writes nothing and fails when the
 // page is not what the sources give, or when a SW_* variable of the sources has no row below (tests/run.sh spec).
 import fs from 'node:fs'; import path from 'node:path';
+import { leave } from '../web/leave.mjs';
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const rel = (p) => path.relative(root, p);
 const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]);
@@ -262,4 +263,4 @@ if (process.argv.includes('--check')) {
   if (have !== page) { console.log('docs/spec/host.md is not what the sources give: node tools/gen-host-spec.mjs'); bad = 1; }
   else if (!bad) console.log(`docs/spec/host.md is current: ${byName.size} host functions, ${wasi.length} WASI functions, ${Object.keys(SW).length - 2} SW_* variables, each with its kind`);
 } else { fs.writeFileSync(out, page); console.log(`wrote ${rel(out)}`); }
-process.exit(bad);
+leave(bad);

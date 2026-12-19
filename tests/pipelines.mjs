@@ -14,6 +14,7 @@
 //     index format, targets, depth bias), a draw replayed as state only not counted
 const P = await import(new URL('../web/gpu/pipelines.js', import.meta.url));
 const { GPU } = await import(new URL('../web/gpu/cmd.gen.js', import.meta.url));
+const { leave } = await import(new URL('../web/leave.mjs', import.meta.url));
 let fails = 0, checks = 0;
 const check = (ok, what) => { checks++; if (!ok) { fails++; if (fails <= 20) console.log(`FAIL ${what}`); } };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -130,4 +131,4 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
 }
 
 console.log(`${fails ? 'FAIL' : 'PASS'} pipelines: ${checks - fails} of ${checks} checks`);
-process.exit(fails ? 1 : 0);
+leave(fails ? 1 : 0);

@@ -14,6 +14,7 @@
 import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import crypto from 'node:crypto'; import zlib from 'node:zlib'; import { execFileSync } from 'node:child_process';
 import { readParts, appParts } from './parts.mjs'; import { readListing, needsGpu, touchOption, levels as readLevels } from './listing.mjs';
 import { inTab, readRecipeToml } from './in-tab.mjs';
+import { leave } from '../web/leave.mjs';
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const opt = (k) => { const i = process.argv.indexOf(k); return i < 0 ? null : process.argv[i + 1]; };
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -198,4 +199,4 @@ if (out) {
   fs.writeFileSync(path.join(out, 'index.html'), page);
   console.log(`${out}: ${apps.length} apps (${Object.keys(NEEDS).map((k) => `${apps.filter((a) => a.needs === k).length} ${NEEDS[k]}`).join(', ')})`);
 } else for (const a of apps) console.log(`${a.name.padEnd(28)} ${NEEDS[a.needs].padEnd(26)} ${a.base.padEnd(24)} ${a.level ?? ''}`);
-process.exit(errors.length ? 1 : 0);
+leave(errors.length ? 1 : 0);
