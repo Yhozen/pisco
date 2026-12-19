@@ -28,6 +28,7 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | narbacular-drop | windows-x86 | plays | Wine | `nd`, `ndgfx`, `ndplay`, `images` |
 | tag | windows-x86 | plays (into level 2) | Wine | `tag`, `tagplay` |
 | mohaa | windows-x86 | plays (menus and the level) | Wine | `mohaa`, `mohaagfx` |
+| bioshock-remastered | windows-x86 | builds (its code, from an installed folder; its image not yet made by `pisco build`) | none yet | `bioshock` |
 | hello64 | windows-x64 | starts | Wine | `images` |
 | simple-triangle-desktop | windows-x64 | starts | Wine | `st` |
 | simple-pbr | windows-x64 | starts | Wine | `pbr` |
@@ -232,6 +233,16 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   FMOD Studio and miniaudio, which ezEngine's samples play through. `fixtures/wasapi` (two tones, polled and
   event-driven) prints Wine's 73 lines in Node, strict, on the virtual and the host's clock, and its sound is the
   same samples on every run (`tests/run.sh wasapi`).
+- **Sound on 32-bit Windows through FMOD Ex lifted** (for BioShock Remastered, whose 65 sound banks are FSB5 files
+  of Vorbis that only FMOD's own DLL decodes): winmm's wave output (the four kinds of callback, loops, pause, reset,
+  the position), DirectSound 8 (`IDirectSound8`, `IDirectSoundBuffer8`, position notifications, dsound.dll's
+  ordinals, COM's class), msacm32 as a system without codecs, no capture device. `fixtures/winaudio` prints 67
+  lines in Node on both clocks and its recording holds its 11 tones, the same samples twice (`tests/run.sh
+  winaudio`). `fixtures/fmodex` drives the game's own `fmodex.dll` (FMOD Ex 4.44.53) lifted with it (`tests/run.sh
+  fmodex`, with the game): through DirectSound and through WinMM its 2D sine, 0.8 s of a bank's Vorbis music and a
+  sine through FMOD's reverb are the samples FMOD's own WAV writer output writes, 92 ms (DirectSound) and 71 ms
+  (WinMM) behind the program's clock; its WASAPI output finds no Core Audio, as on Windows XP. FMOD picks
+  DirectSound itself. Its SSE resampler needed `cvtpi2ps` from memory in the lifter (#365).
 - **Memory past 4 GiB** ([memory.md](memory.md#memory-past-4-gib-mem0-2026-12-06)): a 64-bit app can be built as
   wasm64 (`WIDTH=wasm64`); `fixtures/memory64` checks up to 12 GiB in Node and Chrome and prints what it prints under Wine
   (MEM0, MEM1); `VirtualAlloc` reserves, commits and decommits by the page, and a 12 GiB reservation committed in
@@ -339,6 +350,35 @@ loads itself and Miles Sound System 6.1c beside it ([mohaa.md](mohaa.md)). What 
 | M2 | OpenGL's pixels in Chrome | **done** (2026-11-27): the menu within 0.4 of 255 of Wine's screenshot on average, the menus and the briefing within 0.1 |
 | M3 | Sound: Miles on DirectSound | **done** (2026-11-27): the level session's sound within 0.3 dB of Wine's recording on average, the same course (correlation 0.93) |
 | M4 | Played by hand | under way: how to play it is in [mohaa.md](mohaa.md#play-it); by hand on a real GPU still to do |
+
+### BioShock Remastered (2016), the first Direct3D 11 game
+
+A 32-bit Unreal Engine 2.5 game on Direct3D 11, GOG's build: 22 GB installed, with Havok, FMOD Ex, Bink and a Flash
+interface ([bioshock.md](bioshock.md) has the census, the choices and the start's progress). Its code builds: ten
+images lifted together (the exe, the game's DLLs, Microsoft's C++ runtimes of 2012 and 2017 and its HLSL compiler),
+4.7 million instructions, a module of 93 MB. It starts in Node, strict, as far as its Direct3D 11 device and
+swap chain; then the module's memory is full, because the game makes 50,176 constant buffers and the runtime keeps up
+to 1 MiB for each. GOG Galaxy is answered as on a PC without the Galaxy client: nobody is signed in.
+
+What it brought to the runtime so far:
+
+- **The process**: a DLL starts after the DLLs it imports from; the Universal C runtime's start-up tables read at
+  the guest's pointer size; an image placed high (the exe sits at `0x10900000`) gets the initial memory it needs.
+- **The version of Windows** an app is told is the registry's
+  ([spec](spec/platforms/windows.md#the-version-of-windows)); the recipe says Windows 7 SP1.
+- **user32**: the wide forms of the window functions, 64 window classes, class and window data, properties, the
+  system's colours, posted messages, the focus and the parent functions; dialogs answer that they are not made.
+- **Others**: the user's folders (`SHGetFolderPath`), `CreateDIBitmap`, global atoms, `lstrlen` and `lstrcmp`,
+  XInput 1.3 (no pad), DirectInput's Unicode interfaces, `COMCTL32`, `IMM32` and `ole32`'s small functions for
+  32-bit apps too (`rt/windows/`), a library `galaxy`. `fixtures/win32api` calls them (`tests/run.sh win32api`).
+
+| # | Milestone | State |
+|---|---|---|
+| BS0 | census, the choices for each library | **done** (2026-12-18) |
+| BS1 | builds | its code, from an installed folder (`tests/run.sh bioshock`); the recipe names the installer and its steps, and `pisco build` has yet to make its 22 GB image |
+| BS2 | starts in Node, strict | as far as the Direct3D 11 device and swap chain (2026-12-18); then the memory is full |
+| BS3 | the first frame, in Node and then Chrome | frames in Node (the null GPU) only with the buffers' rings cut to 16 KiB by hand, 74,517 of them in a run (2026-12-18); the code as it is fills the memory first. Needs Direct3D 11 buffers that cost what they are used for ([bioshock.md](bioshock.md#the-constant-buffers)) |
+| BS4 | the menu, sound, a level | not started |
 
 ## Linux x64
 

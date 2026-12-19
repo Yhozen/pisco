@@ -1,0 +1,10 @@
+LIBRARY Galaxy.dll
+EXPORTS
+?Init@api@galaxy@@YAXABUInitOptions@12@@Z
+?Shutdown@api@galaxy@@YAXXZ
+?ProcessData@api@galaxy@@YAXXZ
+?User@api@galaxy@@YAPAVIUser@12@XZ
+?Friends@api@galaxy@@YAPAVIFriends@12@XZ
+?Stats@api@galaxy@@YAPAVIStats@12@XZ
+?Apps@api@galaxy@@YAPAVIApps@12@XZ
+?ListenerRegistrar@api@galaxy@@YAPAVIListenerRegistrar@12@XZ

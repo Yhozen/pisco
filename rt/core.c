@@ -91,6 +91,9 @@ static int span_release(u64 at) {   // 1 when `at` starts a region rt_span_alloc
   pthread_mutex_unlock(&mem_lock); return 0;
 }
 #endif
+#if GUEST_BITS == 32
+u64 rt_valloc_limit = 0x80000000ull;   // where a 32-bit program's regions end: 4 GiB for a large-address-aware exe (process.c)
+#endif
 u64 rt_valloc(u64 size, u64 align) {
   if (align < 4096) align = 4096;
   size = (size + 4095) & ~4095ull;
@@ -103,8 +106,8 @@ u64 rt_valloc(u64 size, u64 align) {
   pthread_mutex_unlock(&mem_lock);
   if (!p) return 0;
 #if GUEST_BITS == 32
-  // a 32-bit program that is not large-address-aware expects every pointer below 2 GiB
-  if ((u64)(uptr)p + size > 0x80000000ull) { free(p); return 0; }
+  // a 32-bit program expects every pointer below 2 GiB, unless its exe says it is large-address-aware
+  if ((u64)(uptr)p + size > rt_valloc_limit) { free(p); return 0; }
 #endif
   rt_zero_pages((u64)(uptr)p, size);   // (a big block fresh from sbrk is zero, and stays unwritten)
   return (u64)(uptr)p;

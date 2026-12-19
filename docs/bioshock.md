@@ -1,0 +1,308 @@
+# BioShock Remastered (2026-12-18)
+
+A 32-bit Windows game of 2016 on Direct3D 11: Unreal Engine 2.5 with Havok, a Flash user interface, Bink movies and
+FMOD Ex. This page is its census (milestone BS0), how its code is built (BS1) and how far it starts in Node (BS2):
+what it is made of, what it asks of Windows, the choices made for each library, and the start's progress one fix at a
+time. The game's files, Microsoft's DLLs, lifted code, logs and pictures stay outside the repository: this page
+holds names, counts, sizes and hashes only.
+
+Where it stands: its code builds from an installed folder, and it starts in Node in strict mode as far as its
+Direct3D 11 device and swap chain. Then the module's memory is full: the game makes 50,176 constant buffers, and the
+runtime keeps up to 1 MiB for each ([below](#the-constant-buffers)). The recipe names the installer and its steps, but `pisco build` has not
+made its image: 22 GB is more than it can hold yet.
+
+## The files
+
+GOG's offline installer, version 1.0.122872 (build 25715): Inno Setup 5.6.2 in GOG's Galaxy format, an `.exe` of
+1,095,008 bytes (sha256 `6a88a9663dfeac1e310fcfdd8c864affc9bd845f45ce1972227f62fa82eed274`) with four `.bin` files
+beside it, 15.7 GB in all. Installed, the game is 749 files and 22.26 GB: `Build\Final` (230 MB) and
+`ContentBaked\pc` (the rest: 74 Bink movies, 5.95 GB; FMOD sound banks, 2.2 GB; 46 Flash files; the packages).
+
+| File | Size | sha256 | What |
+|---|---|---|---|
+| `Build\Final\BioshockHD.exe` | 21,700,512 | `f508a3d568be683b3a3af68b59c4dce4f161362ea10ad6701f132f9706c69d2a` | PE32, linked 2018-10-09 with Visual C++ 2012, image `0x10900000`–`0x12016000` with relocations, TLS, subsystem version 6.0 (Windows Vista and later), large-address-aware; plain sections, no wrapper |
+| `common.dll` | 25,600 | `039f7000853d6efac07ad0bd9fddc11eaf2bfed3aa96b2b68b63d1133e957018` | GOG's stand-in for Steam's API ([below](#galaxy)), built with Visual C++ 2017 |
+| `Galaxy.dll` | 10,480,128 | `33f90c63b20e7c38c3246e32e45ec96a432a6007447099a76633100434975564` | GOG Galaxy's SDK 1.131.1 |
+| `fmodex.dll` | 1,263,616 | `43e4ca76aed0aef796a9707c6e9348b053c93e5a28cb812aaba317584fc52160` | FMOD Ex, not packed |
+| `bink2w32.dll` | 318,464 | `947893364f72432a8ea0052d41dd982a3369a47505cedd933e469f291b5d67a6` | Bink 2 |
+| `amd_ags_x86.dll` | 94,208 | `446f8726d66190fe5f4229e9354be4ec0b9c65e93b20cf1966c7bfda865f30b6` | AMD's GPU services |
+| `ShaderCache.pcs11` | 88 MB | | 20,419 compiled shaders ([below](#the-shader-cache)) |
+| `BakedScripts\pc\*.U`, `*.ini`, `steam_appid.txt` | | | the engine's scripts and settings; `Startup.ini` names `..\..\ContentBaked\PC`, so the working folder must be `Build\Final` |
+
+There is no launcher and no `steam_api.dll`.
+
+Microsoft's DLLs the game needs are not installed by the installer's files; they are in the redistributables it
+carries (`__redist`) and would be installed by their own set-ups. Here they are taken out and lifted with the game:
+
+| DLL | Size | sha256 | From |
+|---|---|---|---|
+| `msvcr110.dll` | 875,472 | `b30160e759115e24425b9bcdf606ef6ebce4657487525ede7f1ac40b90ff7e49` | `MSVC2012\vcredist_x86.exe` (6,554,576 bytes, sha256 `b924ad8062eaf4e70437c8be50fa612162795ff0839479546ce907ffa8d6e386`), a WiX Burn bundle |
+| `msvcp110.dll` | 535,008 | `c8d5572ca8d7624871188f0acabc3ae60d4c5a4f6782d952b9038de3bc28b39a` | the same |
+| `vcruntime140.dll` | 87,360 | `f7ab3e530de4233c09ba669875d9d8f577582d01cb2c6b24f04a2309c88573c4` | `MSVC2017\vcredist_x86.exe` (14,611,496 bytes, sha256 `eb5f74215e4308d8f2b1d458e78f33050a779b9be19baaa2174de1be9be1b830`), a Burn bundle |
+| `msvcp140.dll` | 462,120 | `742605a79dc9eddbdca5224d3e26c321eab5f48290dbefdb6f11ebdadcf717b6` | the same |
+| `D3DCompiler_43.dll` | 2,106,216 | `2f23182ec6f4889397ac4bf03d62536136c5bdba825c7d2c4ef08c827f3a8a1c` | `DirectX\Jun2010_D3DCompiler_43_x86.cab` (931,471 bytes, sha256 `417eebd5b19f45c67c94c2d2ba8b774c0fc6d958b896d7b1ac12cf5a0ea06e0e`) |
+
+## What the code imports
+
+`BioshockHD.exe` imports 760 functions from 26 DLLs:
+
+| DLL | Count | |
+|---|---|---|
+| `MSVCR110`, `MSVCP110` | 167, 113 | the C and C++ runtime of Visual C++ 2012 |
+| `USER32`, `KERNEL32`, `GDI32` | 156, 142, 24 | windows of both kinds (ANSI and wide), menus, dialogs: the engine's own window library |
+| `fmodex` | 61 | by C++ name: `System`, `Sound`, `Channel`, `ChannelGroup`, `DSP`, `Geometry` |
+| `WSOCK32` | 21 | |
+| `bink2w32` | 16 | |
+| `dbghelp` | 11 | `StackWalk64`, the `Sym*` functions, `MiniDumpWriteDump` |
+| `ADVAPI32`, `common`, `IMM32`, `ole32`, `SHELL32` | 7, 7, 6, 5, 4 | |
+| `D3DCOMPILER_43` | 3 | `D3DCompile`, `D3DPreprocess`, `D3DReflect` |
+| `COMCTL32`, `COMDLG32`, `amd_ags_x86`, `OLEAUT32`, `WINMM`, `XINPUT1_3` | 2 each | `InitCommonControls` and both XInput functions by ordinal |
+| `d3d11`, `d3d9`, `DINPUT8`, `DSOUND`, `MSIMG32` | 1 each | `D3D11CreateDevice`, `Direct3DCreate9`, `DirectInput8Create`, `DirectSoundCreate8` (ordinal 11), `TransparentBlt` |
+
+It does not import `dxgi.dll`: it loads it by name at start.
+
+The other images: `fmodex.dll` imports KERNEL32 102, WINMM 22, WSOCK32 18, MSACM32 6, ole32 6, ADVAPI32 5,
+USER32 2. `bink2w32.dll` imports KERNEL32 47, WINMM 12, USER32 8, ole32 2, and 19 from `mss32.dll` as delay imports
+([below](#bink-and-mss32dll)). `amd_ags_x86.dll` imports KERNEL32 67, GDI32 3, USER32 1. `msvcr110.dll` imports
+176 from KERNEL32 alone; `msvcp110.dll` 170 from `msvcr110.dll` and 37 from KERNEL32. `D3DCompiler_43.dll` imports
+msvcrt 64, KERNEL32 41, GDI32 1. `common.dll` imports 8 from `Galaxy.dll`, KERNEL32 22, VCRUNTIME140 12, MSVCP140 1,
+ADVAPI32 1 and 15 from the Universal C runtime's API sets. `Galaxy.dll`, which is not lifted, imports KERNEL32 173,
+WS2_32 38, bcrypt 21, ADVAPI32 16, CRYPT32 12, USER32 8, GDI32 5, IPHLPAPI 2, MSWSOCK 2, SHELL32 1.
+
+## The lifter
+
+Ten images lifted together (the exe, `D3DCompiler_43`, `fmodex`, `amd_ags_x86`, `msvcr110`, `msvcp110`, `common`,
+`vcruntime140`, `msvcp140`, `bink2w32`), with `Galaxy.dll` answered by the runtime:
+
+| | |
+|---|---|
+| Functions | 161,166: 28,513 hard entries, 132,653 soft |
+| Instructions | 4,712,103 distinct (the exe 3,499,179; `D3DCompiler_43` 472,233; `fmodex` 290,672; `msvcr110` 181,940; `msvcp110` 81,627; `msvcp140` 81,298; `bink2w32` 63,917; `amd_ags_x86` 20,193; `vcruntime140` 17,884; `common` 3,160) |
+| Jump tables | 1,455 recovered; 89 indirect jumps left unresolved |
+| Not lifted | 1,108 instructions (0.02 %), all in code only a soft entry reaches: port I/O (`Outsd` 215, `Outsb` 185, `Insb` 82, `Insd` 63, `In` 39), `Arpl` 154, 127 `Mov` forms, `Bound` 52, BCD arithmetic, 15 `Cvtpi2ps`, 10 3DNow. Each stops the app if it is reached; none was on the way to `D3D11CreateDevice` |
+| Imports | 1,821, of them 570 between the images |
+| Time | the lift 45 s; the C compiled in 862 CPU-seconds, 4 min 37 s with four compilers at once (0.18 ms an instruction) |
+| Output | 32 C files; `app.wasm` 93 MB (wasm32); the build's folder 570 MB |
+
+The exe's image ends at `0x12016000` and the DLLs are placed above it, to `0x12c58000` (300 MiB). A module's first
+64 MiB of memory was not enough to hold that: the link now declares what the images need (the end of the images and
+64 MiB more, when that is more than the default), and the hosts give a module the initial memory it declares
+(`tools/build-app.sh`, `crates/pisco/src/build.rs`, `web/memory64.mjs`, `web/browser/main.js`).
+
+`pisco census`'s "not implemented" count is too high when system DLLs are lifted from another folder
+(`--dll-dir`): it counts their functions as missing. At its start the runtime says how many of the 1,821 imports
+nothing answers: 235 before this work, 120 after it. Of the 120: KERNEL32 44 (timer queues, the console's input,
+pipes, `CreateProcessW`, the heap's checks: most of them the C runtimes' own), USER32 35 (menus, `DrawText`,
+`DrawEdge`, MDI windows), `dbghelp` 11, GDI32 10 (`BitBlt`, `TextOutW`, pens and lines), `MSACM32` 6, `WSOCK32` 3
+(the asynchronous forms), `COMDLG32` 2, SHELL32 2, and one each of `d3d11` (`D3D11CreateDevice`, answered since by the library `d3d11`: 119 now), `DSOUND`
+(`DirectSoundCreate8`), `MSIMG32`, `ole32`, `ADVAPI32`, `msvcrt` and the Universal C runtime. Most will never be
+called; `SW_STRICT=1` names the ones that are.
+
+## The shader cache
+
+`ShaderCache.pcs11` holds 20,419 DXBC containers, 18,460 distinct: 508 `vs_4_0` and 17,952 `ps_4_0`, with the chunks
+RDEF, ISGN, OSGN, SHDR and STAT; the largest is 11,204 bytes; 50 distinct opcodes; no geometry, hull, domain or
+compute shader. At most 10 textures, 10 samplers and 1 constant buffer a shader. `web/gpu/dxbc2wgsl.js` translated
+18,408 of them (3.8 s for all, 149 MB of WGSL) and naga 30.0.2 accepted every one; the other 52 stopped at
+`dcl_indexRange`, and 398 carry the note that clip and cull distances are dropped.
+
+## The choices
+
+### The C and C++ runtime
+
+Microsoft's own DLLs are lifted, as Tag's D3DX is: `msvcr110.dll` and `msvcp110.dll` for the exe, `vcruntime140.dll`
+and `msvcp140.dll` for `common.dll`. They import only from KERNEL32 (and each other), and of `common.dll`'s 15
+Universal C runtime functions the base lacked one (`_ismbblead`, not called at start). The Universal C runtime
+itself (`ucrtbase.dll`) stays the runtime's, as for 64-bit apps.
+
+This is the first 32-bit app here with a lifted DLL built on the Universal C runtime, and two things were wrong for
+it ([progress](#progress)): `_initterm_e` and the `_onexit` table functions walked their tables in 8-byte steps, and
+DLLs were started in the reverse of the order the lifter found them, so `msvcp110.dll` started before the
+`msvcr110.dll` it calls into.
+
+### D3DCompiler_43
+
+Lifted from the cabinet, 472,233 instructions. Of its 64 imports from `msvcrt.dll` the base lacks one
+(`_mbstrlen`). Its start-up runs; none of its three functions the exe imports was called before
+`D3D11CreateDevice`.
+
+### Galaxy
+
+`common.dll` is GOG's replacement for Steam's API (its debug path names it `SteamWrapper_GA`): seven exports with
+Steam's names (`SteamAPI_Init`, `SteamAPI_RunCallbacks`, `SteamUser`, `SteamUserStats`, `SteamApps`, `SteamFriends`,
+`SteamUtils`) over classes named `NoDRM_SteamApps`, `NoDRM_SteamUser` and so on. It is the game's own code and is
+lifted. What it does, read from its code:
+
+- `SteamAPI_Init` always answers that it worked. It calls `galaxy::api::Init` with its client id, registers a
+  listener for sign-in results and one for statistics, asks for a sign-in through the Galaxy client, and then calls
+  `ProcessData` every 100 ms, at most 100 times, until its listener has an answer.
+- Only when the sign-in succeeded does it ask for the user's id, their name, and their statistics and achievements.
+  Every statistics call is guarded by that.
+- Without a sign-in, the name it gives the game is Windows' user name (`GetUserNameA`).
+- `SteamApps()->GetCurrentGameLanguage` asks Galaxy's `IApps` whatever the sign-in's result.
+- `SteamAPI_RunCallbacks` calls `ProcessData` on every 10,000th call.
+
+So the game is made to run without a Galaxy client, and the choice was between lifting `Galaxy.dll` and answering
+for it. `Galaxy.dll` is 10.5 MB with its own networking and cryptography (it imports WS2_32, bcrypt, CRYPT32), about
+2.2 million instructions more, to reach the one answer it can give here. The runtime answers instead
+(`rt/windows-x86/galaxy.c`, the library `galaxy` of `base/windows-x86`, chosen by `[dll] "galaxy.dll" = "builtin"`),
+as the SDK answers on a PC where the Galaxy client is not installed:
+
+- The eight functions `common.dll` imports: `Init`, `Shutdown`, `ProcessData`, and the accessors `User`, `Friends`,
+  `Stats`, `Apps`, `ListenerRegistrar`, which answer NULL before `Init` and after `Shutdown`.
+- `IUser::SignedIn` is false. A sign-in is answered from the next `ProcessData`, once, with
+  `OnAuthFailure(FAILURE_REASON_GALAXY_SERVICE_NOT_AVAILABLE)` to the listener it was given and to every registered
+  one. `IUser::GetGalaxyID` is 0. `IApps::GetCurrentGameLanguage` is `"english"`, the SDK's own default.
+- Every other method of the five interfaces (25, 39, 35, 4 and 3 slots) is a named slot that stops the run if it is
+  called. None was.
+- It never says anyone is signed in, owns anything or has an achievement. There is no code for those answers.
+
+Measured in the start: one `Init`, one sign-in, one `ProcessData`, the failure delivered, and the game goes on (the
+log's lines `galaxy: Init` and `galaxy: OnAuthFailure`). Not done: the SDK reads the installed language from
+`goggame-<id>.info` beside the game; here the answer is always `"english"`, which is this install's language.
+
+### FMOD
+
+The game's `fmodex.dll` is lifted. The runtime's own FMOD Ex (`rt/windows-x86/fmodex.c`, written for Tag) has 23
+functions; the game imports 61, among them `DSP`, `ChannelGroup` and `Geometry` methods, `getSubSound` and
+`getOpenState`, and reads sound banks. In the start FMOD asks for the wave devices (`waveOutGetNumDevs`:
+one, since #366; `waveInGetNumDevs`: none) and loads `dsound.dll`. The exe itself imports `DirectSoundCreate8` (ordinal 11), which
+the runtime's DirectSound answers since #366. With it FMOD makes a DirectSound buffer in its start (98,304 bytes,
+48 kHz, 16 bits, stereo), and Bink one for its film. Whether the game's sound is then heard is not measured yet.
+
+### Bink and `mss32.dll`
+
+`bink2w32.dll`'s 19 imports from `mss32.dll` (Miles, which the game does not ship) are delay imports: Windows'
+loader does nothing about them when the DLL loads, and they are looked up when first called. Nothing is needed at
+load here either, and `LoadLibrary` of a DLL that is not there already answers 0 with error 126, as Windows does.
+`-nointro` is given in every run on this page; no movie was played yet.
+
+### Input
+
+- `XINPUT1_3.dll` (ordinals 2 and 3, `XInputGetState` and `XInputSetState`): no pad is connected
+  (`ERROR_DEVICE_NOT_CONNECTED`), as the 64-bit runtime answers. The start asked three times.
+- `DINPUT8.dll`: the game asks for the Unicode interface (`IDirectInput8W`), which the runtime refused; the game
+  did not check and called through a null pointer. The Unicode interfaces are now served by the same objects as
+  the ANSI ones: they differ only in methods that carry text, none of which is implemented for either.
+- `IMM32.dll`: no input method editor, as the 64-bit runtime answers (its file is now shared).
+
+### The version of Windows
+
+The exe needs Windows Vista or later. The base is Windows XP SP3 and its version was fixed in the code. The 32-bit
+runtime now reads it from the registry key Windows keeps it in
+(`HKLM\Software\Microsoft\Windows NT\CurrentVersion`: `CurrentVersion`, `CurrentBuildNumber`, `CSDVersion`), which
+a recipe's `[registry]` can set ([spec](spec/platforms/windows.md#the-version-of-windows)); no new recipe key. The
+recipe says Windows 7 SP1 (6.1.7601). The game's start reads `CurrentBuildNumber` from that key itself as well.
+
+### The rest
+
+- `dbghelp.dll`: not answered for 32-bit apps. Havok's stack tracer loads it by name, is told it is not there, and
+  says so in the debug output; the exe's 11 imports from it were not called.
+- `COMCTL32.dll`: `InitCommonControls` does nothing (the common controls are not here), `_TrackMouseEvent` accepts.
+- `COMDLG32.dll`, `MSIMG32.dll`, `MSACM32.dll`, the menu and drawing functions of USER32 and GDI32: not called in
+  the start, not answered.
+- Dialogs are not made: `CreateDialogParam` answers as for a template that is not found. The game asks for its
+  splash window that way, checks the answer and goes on without one.
+- `amd_ags_x86.dll` is lifted. The game also looks for `atiadlxx.dll`, `atiadlxy.dll` and `nvapi.dll` by name, which
+  are not there, as on a PC without those drivers.
+- The registry: one key asked for that is not there, `HKCU\SOFTWARE\PersonalAudio\MyEars` (FMOD's).
+- The user's folders are Windows XP's, under the base's `C:\Documents and Settings\player`: settings in
+  `Application Data\BioshockHD\Bioshock`, saves under `My Documents\BioshockHD\Bioshock`.
+- Memory and CPU features: nothing was needed beyond the base's defaults so far.
+
+## Build and run from a folder
+
+The recipe's steps read the installer (`tests/run.sh galaxy` measures them: 916 files, 22.4 GB, 139 s), but
+`pisco build` cannot yet make an image that size, so the game is built from an installed copy. `tests/gfx/bioshock.sh` does all
+of it and checks the start (`BIOSHOCK_DIR=<game folder> tests/run.sh bioshock`). By hand:
+
+```sh
+# a folder the module runs from: Build\Final as C:\title, ContentBaked beside it (the host keeps `..` inside the
+# folder), and Microsoft's DLLs in WINDOWS\system32
+mkdir -p stage/WINDOWS/system32
+ln -s "<game folder>"/Build/Final/* stage/; ln -s "<game folder>/ContentBaked" stage/ContentBaked
+cabextract -F D3DCompiler_43.dll -d stage/WINDOWS/system32 "<game folder>/__redist/DirectX/Jun2010_D3DCompiler_43_x86.cab"
+# msvcr110.dll, msvcp110.dll, vcruntime140.dll, msvcp140.dll: out of the two vcredist_x86.exe (tests/gfx/bioshock.sh)
+
+RECIPE=recipes/bioshock-remastered/recipe.toml SPLIT=32 JOBS=4 OPT="-O2 -mllvm -enable-gvn-memdep=false" \
+  DLL_DIR=stage/WINDOWS/system32 tools/build-app.sh stage/BioshockHD.exe out/bioshock/wasm
+SW_STRICT=1 SW_TRACE=1 SW_CLOCK=16667 node web/run-node.mjs out/bioshock/wasm/app.wasm stage/BioshockHD.exe -nointro
+```
+
+The build takes 365 s with four compilers at once, and the start 39 s to where it stops (an M1, Node 24;
+with tracing of every call it is minutes).
+
+## Progress
+
+How far the start gets in Node with `SW_STRICT=1`, after each fix. No C++ exception was thrown on the way to the
+device.
+
+| # | Fixed | Then the start stops at |
+|---|---|---|
+| 0 | (the first build) | the link: 327,691,632 bytes of memory needed at start, 64 MiB given |
+| 1 | a module declares the initial memory its images need; the hosts give it | `msvcp140.dll`'s start: a call to address 0 from `_initterm_e` |
+| 2 | the Universal C runtime's tables hold 4-byte entries in a 32-bit app (`_initterm_e`, `_initialize_onexit_table`, `_register_onexit_function`, `_execute_onexit_table`, and the pointers of `__p___argv`, `__p__environ`, `strtof`, `_wsplitpath_s`, `_wmakepath_s`) | `msvcp110.dll`'s start, which calls into a `msvcr110.dll` that has not started: a call through a pointer not yet decoded |
+| 3 | a DLL is started after the DLLs it imports from, as Windows' loader does | the exe's own code: `SystemParametersInfoW` |
+| 4 | `lstrlen`, `lstrcmp`, `SystemParametersInfoW`, `FindWindowEx`, `SHGetFolderPath`, the other functions of the first list below, and Galaxy | past Galaxy's sign-in, the main thread's name, the settings files, Havok's start: `CreateDIBitmap` (the splash picture) |
+| 5 | `CreateDIBitmap`; dialogs answer that they are not made | past `Direct3DCreate9` and loading `dxgi.dll`: `InitCommonControls` |
+| 6 | `COMCTL32` | `GetSysColor`, then `SetPropA`, `GlobalAddAtomW` (the log windows), then a call through the null `IDirectInput8W` |
+| 7 | the system's colours, window properties, atoms, `CreateFontW`, DirectInput's Unicode interface, the wave device counts | past the two log windows, the "File Streaming" and "Flash Update" threads and FMOD's start: the game's own window is not made, its class was the 33rd to register and there was room for 32 (it registers 46) |
+| 8 | 64 window classes; `GetFocus`, `SetActiveWindow`, `AttachThreadInput`, `SetKeyboardState` | `ImmAssociateContext` |
+| 9 | `IMM32` | `D3D11CreateDevice`: the game's window is made (1030x800, a client area of 1024x768), AMD's and NVIDIA's libraries are looked for, and the device is asked for. Nothing answered for Direct3D 11 in a 32-bit app |
+| 10 | Direct3D 11 and DXGI for 32-bit apps (the library `d3d11`) | **the memory is full.** The device is made (feature level 11_0), then a swap chain of 1920x1200 through `CreateSwapChainForHwnd`, and deferred contexts are asked for and refused. Then the game makes its pools of constant buffers. `HeapAlloc` refuses 2,067 bytes with the module's 4 GiB in use, `operator new` throws `std::bad_alloc`, and nothing catches it |
+
+Past that stop, with the rings of the buffers cut to 16 KiB, a trial that is not in the code ([the constant
+buffers](#the-constant-buffers)):
+
+| # | Fixed | Then the start stops at |
+|---|---|---|
+| 11 | (the trial) | `SetMenu`: the window loses its menu when it goes full screen. Before it the game makes its render targets (1920x1200, its halves and quarters, squares of 1,024, 256 and 128) and sets the display mode |
+| 12 | `SetMenu`, `GetMenu` (a window has no menu here) | `DSOUND.dll` ordinal 11, `DirectSoundCreate8`: the exe makes the device for Bink, then `SetCooperativeLevel` |
+| 13 | `DirectSoundCreate8` (#366) | `OpenThread`: Bink opens its first film, makes a sound buffer of 106,496 bytes (44.1 kHz, 16 bits, stereo) and asks for a handle to its own thread |
+| 14 | `OpenThread` | a call to address 0 at 0x10deabcf. The "Renderer" thread starts, pipeline states are made, and the exe compiles the Flash interface's vertex shader from source (`D3DCompile`, `vs_4_0`). The lifted compiler answers `E_OUTOFMEMORY` and the exe uses the blob it did not get. The runtime gave regions (`VirtualAlloc`) below 2 GiB only, to every 32-bit app |
+| 15 | a large-address-aware exe (this one is) is given regions up to 4 GiB | **nothing: the game shows frames.** 74,517 frames presented in the 6 minutes 45 s the run was left on, each the same work: 383 buffer writes, Bink decoding on the game's thread, the picture's texture written, draws. What the picture is has not been seen: the run has the null GPU |
+
+Two pixel shaders of those frames are not translated by the host: `dcl_indexRange` (hashes
+069c35f6948d6f69fb52cdb1a819c698 and 6f3c7c4038ba963e49396f47d98ee6df).
+
+### The constant buffers
+
+After the device the game makes 50,176 dynamic constant buffers (`D3D11_USAGE_DYNAMIC`, `D3D11_BIND_CONSTANT_BUFFER`):
+7,168 each of 64, 320, 576, 832, 1,088, 1,344 and 1,600 bytes, 49 MB in all, and seven dynamic vertex buffers of
+1 MiB. They are pools: 512 buffers of each size, fourteen times over. On Windows that costs the 49 MB.
+
+The runtime keeps a ring of copies for a buffer the app writes again while the GPU still reads it: up to 1,024
+copies, 1 MiB at most, in the module's memory (`rt/windows/d3d11.c`), and the back end makes a GPU buffer of the
+same size with 64 KiB after it. So each of these buffers takes about 1 MiB. The module's 4 GiB are full after 3,685
+of them; all of them would take 50 GiB, and as much again on the GPU.
+
+Tried, not kept: with rings of 16 KiB the start goes on to its frames (the table above). Counted in that run, over
+74,517 frames: the game writes 9,728 of the 50,176 constant buffers (as many as 19 of its 98 pools of 512), all of them within
+its first 4,074 frames, and 15 other buffers. A frame has 383 buffer writes, 258 of them to constant buffers, so a
+constant buffer is written once in 38 frames on average; the buffer written most is written 56 times a frame. With rings of
+16 KiB the runtime waited for the GPU 12 times a frame, so small rings for every buffer are not the fix. A fix has
+to make a buffer cost what it is used for: nothing until it is written, and copies as the writes ask for them. The
+same holds for the back end's GPU buffers, 64 KiB longer than the ring each.
+
+## What it needs next
+
+- **Buffers that cost what the app asked for** ([the constant buffers](#the-constant-buffers)): the stop today.
+- **Two pixel shaders** with `dcl_indexRange`, which the host does not translate.
+- **A picture**: what the frames show, in Chrome. With the null GPU the game presents frames and nothing is seen.
+- **Exceptions in 32-bit code.** No C++ exception was thrown up to the frames, and no structured one but those
+  that name a thread (above; a fourth names the "Renderer" thread), which must go on returning to the code after `RaiseException`. The exe imports
+  `_CxxThrowException` and `__CxxFrameHandler3` from `msvcr110.dll`, which is lifted, so a throw will run
+  Microsoft's own unwinder over the lifted frames.
+- **`pisco build` of the recipe**: an image of 22 GB. The recipe has not been built that way yet; its lift from
+  the image's own files should be the one measured here, since the files are the same by sha256.
+- Not looked at yet: whether sound is heard, the Flash interface, input in the game, saves, and Chrome.
+
+## Milestones
+
+| # | Milestone | State |
+|---|---|---|
+| BS0 | the census: this page | done |
+| BS1 | builds: the recipe, its code lifted and compiled | from an installed folder (`tests/run.sh bioshock`); the recipe's image not yet made by `pisco build` |
+| BS2 | starts in Node, strict | as far as the Direct3D 11 device and swap chain; then the memory is full |
+| BS3 | the first frame in Node (the null GPU), then in Chrome | frames in Node with the buffers' rings cut to 16 KiB by hand; in the code as it is, the memory is full first. Chrome not tried |
+| BS4 | the menu, sound, a level | not started |
