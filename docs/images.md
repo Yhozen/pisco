@@ -575,8 +575,27 @@ files being held in memory, and a build needs the disk for one more copy of them
   `tools/web-export.mjs` stores each file once more below `files/sha256/` (it reads them a MiB at a time): exporting
   a 22 GB app needs 22 GB more disk. A zip of 4 GiB or more (zip64) is refused; a zip is read by its entries, one
   in memory at a time; a Wise installer is read whole.
-- **Measured** (`tests/run.sh bigapp`, an app made on the fly; and BioShock Remastered's folder): see the numbers
-  below.
+- **Measured** on a 16 GB M1 Mac (2026-12-18). An app made on the fly (`tests/bigapp.mjs`: 178 files, 3.22 GB, the
+  largest 403 MB), built before and after this change to the same manifest digest:
+
+  | | before | after |
+  |---|---|---|
+  | `pisco build` | 62 s, 2,590 MB of memory at most | 35 s, 53 MB |
+  | Node starts it (`bigread ini`) | 2.8 s: the layer read through to be checked | 0.08 s |
+  | Node reads every file | 4.6 s, 221 MB | 2.7 s, 257 MB |
+  | `pisco open` | 3,080 MB held by the server, the page up after about 25 s | 7 MB, the page up at once |
+  | Chrome reads every file (619 requests, 3.23 GB) | the page's process grows to 3.4 GB: every file kept | it stays between 1.9 and 2.3 GB: what a worker lets go waits for a garbage collection |
+  | `tools/web-export.mjs` | 8.1 s, 1,607 MB | 4.8 s, 144 MB |
+
+  BioShock Remastered's folder (913 files, 22.39 GB, the largest 417 MB) with `fixtures/bigread` added, through a
+  recipe kept outside the repository: `--files-only` 92 s and 8 MB; the build 237 s, 32 MB of memory at most, the
+  disk 21.7 GB fuller (its 22.39 GB layer; the extraction was links); built again unchanged 85 s, its layer linked.
+  Node: started and read three ranges of the largest file in 0.08 s; read every file back, the same bytes as the
+  folder's, in 16.6 s with 176 MB. `pisco open`: `drive.json` in 0.12 s from the build's record (974 entries, 50 with
+  pieces), and the page read the ranges in 4 s (168 requests, 9.7 MB). From GOG's installer instead (the `.exe` and
+  its four `.bin` parts): 538 s (the parts hashed, 141 s to extract, the layer written as the extraction went), 53 MB
+  of memory at most, and the disk at most 22.5 GiB fuller (`df` of the whole disk, which other work moved too: the
+  extraction's 20.9 GiB, then the layer growing as it shrank).
 
 ## Tests
 
