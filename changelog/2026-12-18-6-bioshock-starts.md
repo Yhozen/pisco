@@ -18,5 +18,5 @@ where it asks for a Direct3D 11 device, which nothing answers for a 32-bit app y
   say Windows 7; an image placed high gets the memory it needs. About 130 Windows functions are new or were only
   placeholders (wide windows, class and window data, the system's colours, properties, atoms, the user's folders,
   XInput 1.3, DirectInput's Unicode interface), checked by a program of our own (`tests/run.sh win32api`).
-- `pisco build` cannot make the image from the installer yet; the recipe is marked provisional and the game is
-  built from an installed folder (`tests/run.sh bioshock`).
+- The recipe names GOG's installer and takes Microsoft's DLLs out of the redistributables it carries. `pisco build`
+  has not made its 22 GB image yet: the game is built from an installed folder (`tests/run.sh bioshock`).

@@ -7,7 +7,8 @@ time. The game's files, Microsoft's DLLs, lifted code, logs and pictures stay ou
 holds names, counts, sizes and hashes only.
 
 Where it stands: its code builds from an installed folder, and it starts in Node in strict mode as far as
-`D3D11CreateDevice`, which nothing answers for a 32-bit app yet. `pisco build` cannot read its installer yet.
+`D3D11CreateDevice`, which nothing answers for a 32-bit app yet. The recipe names the installer and its steps, but `pisco build` has not
+made its image: 22 GB is more than it can hold yet.
 
 ## The files
 
@@ -210,7 +211,8 @@ recipe says Windows 7 SP1 (6.1.7601). The game's start reads `CurrentBuildNumber
 
 ## Build and run from a folder
 
-Until `pisco build` reads the installer, the game is built from an installed copy. `tests/gfx/bioshock.sh` does all
+The recipe's steps read the installer (`tests/run.sh galaxy` measures them: 916 files, 22.4 GB, 139 s), but
+`pisco build` cannot yet make an image that size, so the game is built from an installed copy. `tests/gfx/bioshock.sh` does all
 of it and checks the start (`BIOSHOCK_DIR=<game folder> tests/run.sh bioshock`). By hand:
 
 ```sh
@@ -226,7 +228,8 @@ RECIPE=recipes/bioshock-remastered/recipe.toml SPLIT=32 JOBS=4 OPT="-O2 -mllvm -
 SW_STRICT=1 SW_TRACE=1 SW_CLOCK=16667 node web/run-node.mjs out/bioshock/wasm/app.wasm stage/BioshockHD.exe -nointro
 ```
 
-The start takes about three minutes of CPU to reach `D3D11CreateDevice`.
+The build takes 365 s with four compilers at once, and the start 38 s to reach `D3D11CreateDevice` (an M1,
+Node 24; with tracing of every call it is minutes).
 
 ## Progress
 
@@ -304,8 +307,8 @@ imports): `fixtures/win32api` calls each one and `tests/run.sh win32api` checks 
   that name a thread (above), which must go on returning to the code after `RaiseException`. The exe imports
   `_CxxThrowException` and `__CxxFrameHandler3` from `msvcr110.dll`, which is lifted, so a throw will run
   Microsoft's own unwinder over the lifted frames.
-- **`pisco build` from the installer**: the four `.bin` files as part of the input, the C++ runtimes out of their
-  bundles, and an image of 22 GB.
+- **`pisco build` of the recipe**: an image of 22 GB. The recipe has not been built that way yet; its lift from
+  the image's own files should be the one measured here, since the files are the same by sha256.
 - Not looked at yet: sound (does the lifted FMOD play through the runtime's DirectSound), Bink, the Flash
   interface, input in the game, saves, and Chrome.
 
@@ -314,7 +317,7 @@ imports): `fixtures/win32api` calls each one and `tests/run.sh win32api` checks 
 | # | Milestone | State |
 |---|---|---|
 | BS0 | the census: this page | done |
-| BS1 | builds: the recipe, its code lifted and compiled | from an installed folder (`tests/run.sh bioshock`); not yet from the installer |
+| BS1 | builds: the recipe, its code lifted and compiled | from an installed folder (`tests/run.sh bioshock`); the recipe's image not yet made by `pisco build` |
 | BS2 | starts in Node, strict | as far as `D3D11CreateDevice` |
 | BS3 | the first frame in Node (the null GPU), then in Chrome | not started: needs Direct3D 11 for 32-bit apps |
 | BS4 | the menu, sound, a level | not started |

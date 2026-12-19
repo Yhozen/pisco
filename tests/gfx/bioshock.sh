@@ -27,7 +27,7 @@ if [ ! -f "$stage/.done" ]; then
   rm -rf "$stage" "$tmp"; mkdir -p "$sys" "$tmp"
   for f in "$game"/Build/Final/*; do ln -s "$f" "$stage/"; done
   ln -s "$game/ContentBaked" "$stage/ContentBaked"
-  "$cab" -q -F D3DCompiler_43.dll -d "$sys" "$redist/DirectX/Jun2010_D3DCompiler_43_x86.cab" || exit 1
+  "$cab" -q -F D3DCompiler_43.dll -d "$sys" "$redist/DirectX/Jun2010_D3DCompiler_43_x86.cab" 2> /dev/null   # (it warns of the cabinet's signature; the sha256 below is the check)
   # a Visual C++ redistributable is a WiX Burn bundle: cabinets (a0, a1...) inside one cabinet at the exe's end
   for v in 2012 2017; do "$cab" -q -d "$tmp/$v" "$redist/MSVC$v/vcredist_x86.exe" > /dev/null 2>&1; done
   for c in "$tmp"/2012/a*; do "$cab" -q -F 'F_CENTRAL_msvc?110_x86' -d "$tmp/2012x" "$c" > /dev/null 2>&1; done

@@ -2,11 +2,9 @@
 # The recipe for BioShock Remastered (2016, 2K; Unreal Engine 2.5, Direct3D 11), GOG's build 1.0.122872. What is
 # known of the game on PISCO, and how to build and run it from an unpacked folder meanwhile: docs/bioshock.md.
 #
-# PROVISIONAL (milestone BS1): `pisco build` cannot make this image yet. GOG's installer keeps the game in four
-# `.bin` files beside the `.exe`, each file in parts, Microsoft's C++ runtimes are in WiX Burn bundles, and the
-# image is 22 GB: reading those is other pull requests' work. The input and the steps below are written with
-# today's keys, so the recipe reads and its code can be censused; the `.bin` files get named here when an input can
-# name them. Until then the game is built from an installed folder (docs/bioshock.md#build-and-run-from-a-folder).
+# `pisco build` reads the installer (its four .bin files, Microsoft's DLLs out of the redistributables it carries),
+# but an image of 22 GB is more than it can make yet, so the game is still built from an installed folder
+# (docs/bioshock.md#build-and-run-from-a-folder). Level: builds, its code only.
 schema = 1
 name = "bioshock-remastered"
 from = "base/windows-x86:1"
@@ -20,40 +18,64 @@ revision = 1
 notes = "GOG's DRM-free build. It runs as on a PC without the GOG Galaxy client: nobody is signed in, no achievements."
 
 [[input]]
-# the user's own installer from GOG: never stored in the repository, nor in any image that leaves the machine.
-# PROVISIONAL: its four .bin files (15.7 GB) lie beside it and are not named here yet
+# the user's own installer from GOG: never stored in the repository, nor in any image that leaves the machine
 id = "installer"
 file = "setup_bioshock_remastered_1.0.122872_(25715).exe"
 sha256 = "6a88a9663dfeac1e310fcfdd8c864affc9bd845f45ce1972227f62fa82eed274"
 size = 1095008
-where = "GOG's offline installer of BioShock Remastered (the game's page in the buyer's GOG library, 'Offline backup game installers'): the .exe and its four .bin files, in one folder"
+where = "GOG.com: BioShock Remastered's offline installer for Windows (1.0.122872, 25715): the .exe and its four .bin files, in one folder"
+
+[[input.beside]]
+file = "setup_bioshock_remastered_1.0.122872_(25715)-1.bin"
+size = 4293879294
+sha256 = "01cd9edff1450c787cc5ff5946b2ae5b6c1a67c16dd60f624ea6461ef04bd440"
+
+[[input.beside]]
+file = "setup_bioshock_remastered_1.0.122872_(25715)-2.bin"
+size = 4294967294
+sha256 = "65707f3c37ef63de99ef1d69a2edbebe0539c9a4f60fdac35a5e8bdd167f8fbf"
+
+[[input.beside]]
+file = "setup_bioshock_remastered_1.0.122872_(25715)-3.bin"
+size = 4294967294
+sha256 = "6d2ed8224e084fd251c31a0fd87566479265c0c551905357f2d9aa2938e008db"
+
+[[input.beside]]
+file = "setup_bioshock_remastered_1.0.122872_(25715)-4.bin"
+size = 2864762216
+sha256 = "ce8f5e5ca3bb7065f0f4930c27bf8b3b98bb6e01517bf206669a43780273b278"
 
 [[extract]]
 kind = "innosetup"
 input = "installer"
+# the game's files and the installer's redistributables (__redist) go below it
 app = 'C:\GOG Games\BioShock Remastered'
+# GOG's uninstall.dll: not placed
+map = { commonappdata = '-' }
 
-[[extract]]
-kind = "cab"
-# Microsoft's HLSL compiler, which the installer leaves to DXSETUP: taken out of its cabinet into system32. The
-# exe imports D3DCompile, D3DPreprocess and D3DReflect from it
-from = 'C:\GOG Games\BioShock Remastered\__redist\DirectX\Jun2010_D3DCompiler_43_x86.cab'
-files = ["D3DCompiler_43.dll"]
-to = 'C:\WINDOWS\system32'
-
-# PROVISIONAL (a `cab` step does not read a WiX Burn bundle yet): the exe's C and C++ runtime, and common.dll's,
-# out of the Visual C++ redistributables the installer carries, into system32. They are lifted with the game
+# Microsoft's DLLs the installer leaves to their own set-ups: taken out of the redistributables into system32 and
+# lifted with the game. The exe's C and C++ runtime (Visual C++ 2012):
 [[extract]]
 kind = "cab"
 from = 'C:\GOG Games\BioShock Remastered\__redist\MSVC2012\vcredist_x86.exe'
 files = ["msvcr110.dll", "msvcp110.dll"]
 to = 'C:\WINDOWS\system32'
 
+# common.dll's (Visual C++ 2017)
 [[extract]]
 kind = "cab"
 from = 'C:\GOG Games\BioShock Remastered\__redist\MSVC2017\vcredist_x86.exe'
-files = ["vcruntime140.dll", "msvcp140.dll"]
+files = ["msvcp140.dll", "vcruntime140.dll"]
 to = 'C:\WINDOWS\system32'
+
+# the HLSL compiler: the exe imports D3DCompile, D3DPreprocess and D3DReflect from it
+[[extract]]
+kind = "cab"
+from = 'C:\GOG Games\BioShock Remastered\__redist\DirectX\Jun2010_D3DCompiler_43_x86.cab'
+files = ["D3DCompiler_43.dll"]
+to = 'C:\WINDOWS\system32'
+
+# (xinput1_3.dll is not taken out of its cabinet: the base answers for it, with no pad connected)
 
 [run]
 # the working directory is the exe's folder (Startup.ini's paths are ..\..\ContentBaked\PC from there)

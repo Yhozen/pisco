@@ -28,7 +28,7 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | narbacular-drop | windows-x86 | plays | Wine | `nd`, `ndgfx`, `ndplay`, `images` |
 | tag | windows-x86 | plays (into level 2) | Wine | `tag`, `tagplay` |
 | mohaa | windows-x86 | plays (menus and the level) | Wine | `mohaa`, `mohaagfx` |
-| bioshock-remastered | windows-x86 | builds (its code, from an installed folder; not yet by `pisco build`) | none yet | `bioshock` |
+| bioshock-remastered | windows-x86 | builds (its code, from an installed folder; its image not yet made by `pisco build`) | none yet | `bioshock` |
 | hello64 | windows-x64 | starts | Wine | `images` |
 | simple-triangle-desktop | windows-x64 | starts | Wine | `st` |
 | simple-pbr | windows-x64 | starts | Wine | `pbr` |
@@ -355,7 +355,7 @@ What it brought to the runtime so far:
 | # | Milestone | State |
 |---|---|---|
 | BS0 | census, the choices for each library | **done** (2026-12-18) |
-| BS1 | builds | its code, from an installed folder (`tests/run.sh bioshock`); the recipe is provisional until `pisco build` reads the installer's `.bin` files and makes a 22 GB image |
+| BS1 | builds | its code, from an installed folder (`tests/run.sh bioshock`); the recipe names the installer and its steps, and `pisco build` has yet to make its 22 GB image |
 | BS2 | starts in Node, strict | as far as `D3D11CreateDevice` (2026-12-18) |
 | BS3 | the first frame, in Node and then Chrome | not started: needs Direct3D 11 for 32-bit apps |
 | BS4 | the menu, sound, a level | not started |
