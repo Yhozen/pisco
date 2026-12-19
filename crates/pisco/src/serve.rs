@@ -604,7 +604,7 @@ impl Server {
     /// An image ready to be served (its drive.json, its files' places), made once per manifest
     fn served(&self, img: &oci::Image) -> R<Arc<crate::web::Served>> {
         if let Some(s) = self.served.lock().unwrap().get(&img.manifest_digest) { return Ok(s.clone()); }
-        let s = Arc::new(crate::web::serve_image(img)?);
+        let s = Arc::new(crate::web::serve_image(img, &kit::cache(&self.root))?);
         self.files.lock().unwrap().extend(s.files.iter().map(|(k, v)| (k.clone(), v.clone())));
         self.served.lock().unwrap().insert(img.manifest_digest.clone(), s.clone());
         Ok(s)

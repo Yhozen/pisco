@@ -1,6 +1,16 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # tests/run.sh [step...]: the one entry point. Builds the test apps from their sources, then runs the checks.
+#   guard    tools/guard.mjs: nothing of an app and nothing private in the repository (docs/plan.md, rule 4). The
+#            tracked files, and with a base (GUARD_BASE: CI gives the pull request's; else where HEAD left origin/main)
+#            the blobs the commits since it added and their messages, so a file added and removed again is found:
+#            an app's binaries and data by their bytes (PE, DXBC, Bink, FMOD's banks, Unreal packages, Inno Setup,
+#            cabinets, ELF, Mach-O, wasm, archives, pictures, sound, video, fonts, any file with a zero byte), files
+#            over 1 MiB, lifted output and build products, force-added ignored files, home folders and e-mail
+#            addresses. What the repository holds on purpose is listed in guard.toml, each with its reason. With
+#            patterns of your own (git config pisco.private, .git/pisco-private), those too: tools/pre-push-guard.sh
+#            is a hook to copy into .git/hooks. First tests/guard.mjs: the check's cases in temporary repositories.
+#            A few seconds
 #   build    pisco's unit tests; hello, threads, bench (cargo) and cxx, dll, switch (llvm-mingw), where tests/regress.sh looks for them;
 #            the 32-bit apps: hello again for i686, and fixtures/x87; fixtures/crt64 (64-bit, its C from msvcrt.dll alone)
 #   layout   tests/layout.sh: the runtime's files are listed only by the bases, and every one is in some base
@@ -24,6 +34,10 @@
 #   spec     tests/spec.sh: the specification (docs/spec/) lists what pisco knows, and pisco refuses what it does not
 #   store    tests/store.sh: hello32 installed by name into a store of its own, run from another folder, a base's
 #            layer shared by two apps, and removed without what the other uses
+#   bigapp   tests/bigapp.sh: an app of gigabytes (docs/images.md#large-apps; BIGAPP_MB, 3072 MiB), made on the fly in
+#            $TMPDIR and removed: built (its tree digest, the builder's peak memory and disk, its layer taken again
+#            unchanged), read back whole and by ranges by fixtures/bigread in Node and, with Chrome, in pisco open's page
+#            and web-export's; config.ini written and read back. Skipped without llvm-mingw or 3 times its size free
 #   relay    tests/relay.mjs: the relay a page's machine makes its network through, in tools/serve.mjs and `pisco serve`
 #            (a WebSocket to a TCP echo server and back, another origin refused, names looked up)
 #   node     tests/regress.sh: every app in Node (XCL's app and Stockfish too when their files are there)
@@ -414,7 +428,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="build layout gen pagebuild spec store relay node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench win32 win64 seh32 seh32dll ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog spirv shadow folded d3d11many"
+default="guard build layout gen pagebuild spec store bigapp relay node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench win32 win64 seh32 seh32dll ucrt wasapi rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog spirv shadow folded d3d11many"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -453,6 +467,12 @@ build() {
   # the MSVC-ABI exceptions app, when clang-cl is there (tests/gfx/st.sh runs it)
   local msvc=""; if command -v clang-cl > /dev/null && command -v lld-link > /dev/null; then fixtures/msvc/build.sh || return 1; msvc=", msvc's eh"; fi
   echo "built hello threads bench cxx dll switch crt64$msvc, and hello, dll, x87 and crt32 as 32-bit programs"
+}
+guard() { # the check's own cases, then the check on this checkout (and the commits since GUARD_BASE)
+  local ok=0
+  node tests/guard.mjs || ok=1
+  node tools/guard.mjs --personal || ok=1
+  return $ok
 }
 win64() {
   tools/build-app.sh out/crt64/crt64.exe out/crt64/wasm > out/crt64.build.log 2>&1 || { echo "crt64: build failed (out/crt64.build.log)"; return 1; }
@@ -909,12 +929,14 @@ PS5_ZIP=${PS5_ZIP:-out/ps5-raymarch/raymarch-techdemo-1.4.zip}
 DAGGER=${DAGGER:-$HOME/games/daggerfall/DAGGER}
 VC110=${VC110:-$HOME/games/vc110}
 for s in ${*:-$default}; do case $s in
+  guard)  LINES_SHOWN=2 step guard guard ;;
   build)  step build build ;;
   layout) step layout tests/layout.sh ;;
   gen)    step gen tests/gen.sh ;;
   pagebuild) if rustup target list --installed 2> /dev/null | grep -qx wasm32-wasip1; then LINES_SHOWN=7 step pagebuild pagebuild; else echo "skip  pagebuild: no wasm32-wasip1 target (tools/setup-toolchain.sh rust)"; fi ;;
   spec) step spec tests/spec.sh ;;
   store) step store tests/store.sh ;;
+  bigapp) LINES_SHOWN=3 step bigapp tests/bigapp.sh ;;
   relay) step relay node tests/relay.mjs ;;
   node)   LINES_SHOWN=8 step node tests/regress.sh ;;
   bench)  step bench bench ;;

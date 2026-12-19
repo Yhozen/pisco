@@ -2,10 +2,12 @@
 // A 32-bit app for MMX, as the games of 2000 to 2005 used it (Quake III's engines, Miles' mixer): every
 // operation on 64-bit registers, with values that reach the edges (wrap-around, saturation, sign), the moves
 // between MMX, general registers and memory, EMMS before x87 code again, and the SSE instructions that work on
-// MMX registers (pshufw, pinsrw, pextrw, pmovmskb, pavgb, pminub, pmaxsw, psadbw, pmulhuw). Written in
+// MMX registers (pshufw, pinsrw, pextrw, pmovmskb, pavgb, pminub, pmaxsw, psadbw, pmulhuw, cvtpi2ps). Written in
 // assembly: a compiler of today turns MMX's intrinsics into SSE2. It prints one line
 // per check; expected.txt is what the same program prints under Wine on a real CPU:
 //   tools/oracle-wine/oracle.sh run fixtures out/mmx/mmx.exe > fixtures/mmx/expected.txt
+// (but its two cvtpi2ps lines, added later on a machine without Wine: they are Intel's conversion of the inputs,
+// rounded to nearest, as Python's struct makes them; the line for memory is the instruction FMOD Ex's resamplers use)
 typedef unsigned int u32; typedef unsigned long long u64;
 __declspec(dllimport) void *__stdcall GetStdHandle(u32);
 __declspec(dllimport) int __stdcall WriteFile(void *, const void *, u32, u32 *, void *);
@@ -39,6 +41,10 @@ static u32 pextrw3(u64 a) { u32 r; __asm__ volatile("movq %1, %%mm0\n\tpextrw $3
 static u32 pmovmskb(u64 a) { u32 r; __asm__ volatile("movq %1, %%mm0\n\tpmovmskb %%mm0, %0" : "=r"(r) : "m"(a) : "mm0"); return r; }
 static u32 movd_out(u64 a) { u32 r; __asm__ volatile("movq %1, %%mm0\n\tmovd %%mm0, %0" : "=r"(r) : "m"(a) : "mm0"); return r; }
 static u64 movd_in(u32 v) { u64 r; __asm__ volatile("pcmpeqb %%mm0, %%mm0\n\tmovd %1, %%mm0\n\tmovq %%mm0, %0" : "=m"(r) : "r"(v) : "mm0"); return r; }
+// cvtpi2ps: the two 32-bit integers of an MMX register or of memory to the two low floats of an XMM register (round
+// to nearest: 0x89abcdef and 0x80ff7f01 are rounded), its high half left as it was
+static u64 cvtpi2ps_mm(u64 a) { u64 r; __asm__ volatile("movq %1, %%mm1\n\tcvtpi2ps %%mm1, %%xmm0\n\tmovlps %%xmm0, %0" : "=m"(r) : "m"(a) : "mm1"); return r; }
+static u64 cvtpi2ps_mem(u64 a) { u64 r; __asm__ volatile("cvtpi2ps %1, %%xmm0\n\tmovlps %%xmm0, %0" : "=m"(r) : "m"(a)); return r; }
 static void emms(void) { __asm__ volatile("emms"); }
 
 void start(void) {
@@ -62,6 +68,7 @@ void start(void) {
   show("movd out", movd_out(c)); show("movd in", movd_in(0x89abcdefu));
   show("pshufw", pshufw1b(c)); show("pinsrw", pinsrw2(c, 0xbeef)); show("pextrw", pextrw3(c)); show("pmovmskb", pmovmskb(a));
   show("pavgb", pavgb(a, b)); show("pminub", pminub(a, b)); show("pmaxsw", pmaxsw(a, b)); show("psadbw", psadbw(a, b)); show("pmulhuw", pmulhuw(a, c));
+  show("cvtpi2ps mm", cvtpi2ps_mm(c)); show("cvtpi2ps mem", cvtpi2ps_mem(a));
   emms();
   // the x87 after EMMS: its registers are its own again
   volatile double x = 1.5, y = 2.25; double z = x * y + 0.125;

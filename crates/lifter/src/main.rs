@@ -2103,7 +2103,8 @@ fn mmx(i: &Instruction) -> Option<String> {
     use Mnemonic as M;
     let m = i.mnemonic();
     let is_mm = |n: u32| n < i.op_count() && i.op_kind(n) == OpKind::Register && i.op_register(n).is_mm();
-    if !(0..i.op_count()).any(is_mm) && !matches!(m, M::Emms | M::Femms) { return None; }
+    // (cvtpi2ps from memory has no MMX register, but is the same conversion: FMOD Ex's SSE resamplers use it)
+    if !(0..i.op_count()).any(is_mm) && !matches!(m, M::Emms | M::Femms | M::Cvtpi2ps) { return None; }
     if i.encoding() == iced_x86::EncodingKind::D3NOW { return None; }   // 3DNow!: not reported by the virtual CPU
     let reg = |n: u32| i.op_register(n).number();
     // an operand as 64 bits: an MMX or XMM register's (low) bits, memory, or a general register
