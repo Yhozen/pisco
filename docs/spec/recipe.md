@@ -97,7 +97,7 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 | `extract.files` | list of strings | `cab`; no for `zip` | `cab`: the files taken out of it (of a bundle: by the names its packages install them as). `zip`: only these files and folders of the archive (paths below `root`, `/` between names; a folder takes everything below it), each where the archive has it; one that is not in the archive is an error |
 | `extract.to` | string | `cab`, `copy` | the folder the files go to |
 | `run.exe` | string | windows, linux | the program the app starts with |
-| `run.display` | string | no | windows: the screen, `<width>x<height>` or `<width>x<height>@<hz>`: its size, and its refresh rate in Hz (1 to 1000; 60 when not said), which a forced vertical sync waits for ([quirks](#quirks)) |
+| `run.display` | string | no | windows: the screen, `<width>x<height>` or `<width>x<height>@<hz>`: its size, and its refresh rate in Hz (1 to 1000; 60 when not said), which a forced vertical sync waits for ([quirks](#quirks)). Its size is the largest mode a DXGI output offers ([Windows](platforms/windows.md)) |
 | `run.args` | list of strings | no | its arguments (a host's own arguments replace them, as a container's command does) |
 | `run.kernel` | string | microvm | the kernel the machine boots ([platforms/microvm-x64.md](platforms/microvm-x64.md)) |
 | `run.initrd` | string | no | microvm: the kernel's initramfs |

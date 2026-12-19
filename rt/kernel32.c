@@ -93,7 +93,9 @@ IMP(kernel32, GetLastError) { RET(M32(THREAD(c)->teb + TEB_LAST_ERROR)); }
 IMP(kernel32, SetLastError) { SET_LAST_ERROR((u32)ARG(0)); }
 IMP(kernel32, FormatMessageA) { SET_LAST_ERROR(317); RET(0); }
 IMP(kernel32, FormatMessageW) { SET_LAST_ERROR(317); RET(0); }
-IMP(kernel32, SetUnhandledExceptionFilter) { RET(0); }
+// the filter asked when no frame takes an exception: kept, and called by a 32-bit app's dispatch (rt/windows-x86/seh32.c)
+u64 rt_top_filter;
+IMP(kernel32, SetUnhandledExceptionFilter) { u64 old = rt_top_filter; rt_top_filter = ARG(0); RET(old); }
 IMP(kernel32, OutputDebugStringA) { rt_log("debug: %s", GSTR(ARG(0))); }
 IMP(kernel32, OutputDebugStringW) { char *s = rt_narrow(GWSTR(ARG(0))); rt_log("debug: %s", s); free(s); }
 IMP(kernel32, IsDebuggerPresent) { RET(0); }
@@ -354,6 +356,30 @@ static void put_mbi(u64 out, u64 base, u64 alloc, u32 aprot, u64 size, u32 state
   M64(out) = base; M64(out + 8) = alloc; M32(out + 16) = aprot; M64(out + 24) = size; M32(out + 32) = state; M32(out + 36) = prot; M32(out + 40) = 0x20000;
 #endif
 }
+#if GUEST_BITS == 32
+// A page of a lifted image, for a 32-bit app: MEM_IMAGE, the image's base, and the protection its section's flags
+// give (the headers: read-only). Microsoft's C runtime asks before it trusts a __try's scope table
+// (_ValidateEH3RN, in _except_handler3): the table must be in an image, in a section that is not writable.
+// A 64-bit app is still told "private, read-write": no title was measured with another answer.
+static int image_query(u64 a, u64 out) {
+  const ModuleDef *m = rt_module_of(a);
+  if (!m) return 0;
+  u32 base = (u32)m->base, page = (u32)a & ~4095u, lo = base, hi = base + 0x1000, prot = 2, pe = M32(base + 0x3C);
+  if (M16(base) == 0x5A4D && pe < 0xF00 && M32(base + pe) == 0x4550) {
+    u32 n = M16(base + pe + 6), s = base + pe + 24 + M16(base + pe + 20);
+    for (u32 i = 0; i < n && s + 40 * i + 40 <= base + 0x1000; i++) {
+      u32 h = s + 40 * i, va = base + M32(h + 12), size = M32(h + 8) > M32(h + 16) ? M32(h + 8) : M32(h + 16), flags = M32(h + 36);
+      if (page < va || page >= va + ((size + 4095) & ~4095u)) continue;
+      lo = va; hi = va + ((size + 4095) & ~4095u);
+      prot = flags & 0x80000000u ? (flags & 0x20000000u ? 0x40 : 4) : flags & 0x20000000u ? 0x20 : 2;
+    }
+  }
+  if (page < lo || page >= hi) { lo = page; hi = page + 4096; }
+  memset((void *)GP(out), 0, 28);
+  M32(out) = page; M32(out + 4) = base; M32(out + 8) = 0x80; M32(out + 12) = hi - page; M32(out + 16) = 0x1000; M32(out + 20) = prot; M32(out + 24) = 0x1000000;
+  return 1;
+}
+#endif
 static void virtual_query(Cpu *c, u64 a, u64 out) {
   u32 n = GUEST_BITS == 32 ? 28 : 48;
   pthread_mutex_lock(&region_lock);
@@ -365,6 +391,9 @@ static void virtual_query(Cpu *c, u64 a, u64 out) {
     pthread_mutex_unlock(&region_lock); RET(n); return;
   }
   pthread_mutex_unlock(&region_lock);
+#if GUEST_BITS == 32
+  if (image_query(a, out)) { RET(n); return; }
+#endif
   put_mbi(out, a & ~4095ull, a & ~4095ull, 4, 4096, 0x1000, 4);
   RET(n);
 }
