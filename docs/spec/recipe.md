@@ -114,7 +114,9 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 | `code.load` | list of strings | no | DLLs the app loads itself (LoadLibrary), from its folder or below it |
 | `warmup.frames` | integer | `warmup` | the app is run until it has shown this many frames; what it compiles (shaders) may be kept |
 | `warmup.session` | string | no | the session it is run with (a file of the recipe) |
-| `shaders.translate` | list of strings | `shaders` | places on the drive (`'C:\...'`) of the app's own shader bytecode: a file, or every file below a folder; [translated](#shaders) when the image is built |
+| `shaders.translate` | list of strings | no | places on the drive (`'C:\...'`) of the app's own shader bytecode: a file, or every file below a folder; [translated](#shaders) when the image is built |
+| `shaders.pipelines` | string | no | a file of the recipe: a [record of the pipelines](shaders.md#the-pipelines-record) a run of the app drew with, shipped in the image as `shaders/pipelines.txt`; the page makes them when the app starts ([below](#shaders)) |
+| `shaders.pipeline_wait` | integer | no | milliseconds, 0 to 1000: how long a frame may take, from the last one shown, while the page waits for pipelines its draws need; past it, a draw whose pipeline is not made is not drawn until it is (0: never waited for). The image's config has it as `run.pipeline_wait`; the page's `&pipelines=` overrides it ([below](#shaders)) |
 | `hints` | table | no | `[hints.<builder>]`: one builder's own options; others ignore them |
 <!-- /keys -->
 
@@ -417,6 +419,25 @@ the SHA-256 of its bytes, in hex), in `shaders/` in the folder of the app's exe.
 app's files is an error; a container of a stage WebGPU does not have (a geometry, hull or domain shader) is left out.
 `pisco` translates with `tools/shader-prep.mjs` (docs/ezengine.md#the-shaders-sh), and keeps the result by the
 files' sha256 and the tools'. What a DXBC shader's translation is: [shaders.md](shaders.md).
+
+`[shaders] pipelines` names a file of the recipe's folder: a [record of the pipelines](shaders.md#the-pipelines-record)
+a run of the app drew with (`node tools/run-chrome.mjs` with `PIPELINES=<file>` writes one; the page keeps one of
+each app's runs in its own storage). It goes into the same layer as `shaders/pipelines.txt`, beside the
+translations. It holds shader digests and pipeline state only. A host may make its pipelines when the app starts,
+before the app asks for them; one whose shaders are not in the image is passed over.
+
+`[shaders] pipeline_wait` is how long a frame may take, in milliseconds from the last frame shown, while the page
+waits for the pipelines its draws need. Past it, a draw whose pipeline is not made yet is not drawn: that frame
+misses it, and the pipeline is drawn with once it is made. 0: a frame never waits for one. Without the key a frame
+waits for all of them, as long as they take. It is for an app that must keep its frames short more than whole; it
+goes into the image's config (`run.pipeline_wait`), and a host may take another policy when its user asks for one
+(the page's `&pipelines=`, docs/player.md).
+
+```toml
+[shaders]
+pipelines = "pipelines.txt"   # written by a run: PIPELINES=pipelines.txt node tools/run-chrome.mjs <image>
+pipeline_wait = 30            # a frame waits for pipelines until 30 ms after the last one, then draws without them
+```
 
 A shader with no translation in the image (one the app compiles at run time) is not an error. A host translates a
 DXBC one itself, from the bytes the pipeline state record carries ([host.md](host.md#rings)); the result must be what

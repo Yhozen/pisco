@@ -73,7 +73,10 @@ export function settings(config) {
   // (Hermes without its concurrent collector), and 32 workers starting beside it on 4 cores put its first frame
   // 0.45 s later in Chrome)
   const pool = config.os === 'react-native' ? 2 : undefined;
-  return { name: config.name, text: linux && !android, draws, exe, folder, exeName: exe.slice(folder.length ? folder.length + 1 : 0), args: config.run.args || [], display: config.run.display || null, env, pool };
+  // (pipelines: the recipe's [shaders] pipeline_wait, the GPU back end's policy unless the page's &pipelines= says
+  // another: web/gpu/pipelines.js)
+  const pipelines = config.run.pipeline_wait == null ? null : String(config.run.pipeline_wait);
+  return { name: config.name, text: linux && !android, draws, exe, folder, exeName: exe.slice(folder.length ? folder.length + 1 : 0), args: config.run.args || [], display: config.run.display || null, env, pool, pipelines };
 }
 // A name the runtime asks its host for (rt/vfs.c): "c:/<path>" is on the drive, anything else is in the app's folder
 export function driveName(name, folder) {

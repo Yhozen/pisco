@@ -1219,7 +1219,7 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
         "about": { "display_name": r.display_name, "version": r.version, "revision": r.revision },
         "architecture": base.architecture, "os": base.os, "base": base.reference(),
         "tree": { "digest": format!("sha256:{tree}"), "files": tree_files },
-        "run": { "exe": r.exe, "display": r.display, "args": r.args, "initrd": r.initrd, "cmdline": r.cmdline },
+        "run": { "exe": r.exe, "display": r.display, "args": r.args, "initrd": r.initrd, "cmdline": r.cmdline, "pipeline_wait": r.pipeline_wait },
         "guest": { "bits": lifted.bits, "image": [format!("0x{:x}", lifted.low), format!("0x{:x}", lifted.high)] },
         "cpu": { "features": features },
         "dll": r.dll, "libraries": r.libraries,
@@ -1257,7 +1257,12 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
     Ok(man.digest.clone())
     };
     let folder = exe_guest.rsplit_once('/').map(|x| x.0.to_string()).unwrap_or_default();
-    let translated = translated.map(|d| shader_tree(&d, &folder)).transpose()?;
+    let mut translated = translated.map(|d| shader_tree(&d, &folder)).transpose()?;
+    // [shaders] pipelines: the record shipped beside the translations, `shaders/pipelines.txt` (web/gpu/pipelines.js)
+    if let Some(p) = &r.pipelines {
+        let t = translated.get_or_insert_with(|| shader_tree(Path::new(""), &folder).unwrap_or_default());
+        t.host_file(&if folder.is_empty() { "shaders/pipelines.txt".to_string() } else { format!("{folder}/shaders/pipelines.txt") }, &r.dir.join(p), false, 0)?;
+    }
     let digest = match &r.shaders {
         None => { let d = write(translated.as_ref())?; pack.done(); d }
         Some(sh) => {

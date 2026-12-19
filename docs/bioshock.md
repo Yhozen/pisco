@@ -112,6 +112,14 @@ compute shader. At most 10 textures, 10 samplers and 1 constant buffer a shader.
 18,408 of them (3.8 s for all, 149 MB of WGSL) and naga 30.0.2 accepted every one; the other 52 stopped at
 `dcl_indexRange`, and 398 carry the note that clip and cull distances are dropped.
 
+The recipe translates it when the image is built (`[shaders] translate`): on 2026-12-19, `tools/shader-prep.mjs`
+translated all 18,460 (none stopped at `dcl_indexRange` any more) and naga accepted every one, in 225 s on an M1;
+the image's shaders layer gains 36,920 files, 173 MiB (20 MiB gzipped), against 22 GB of the game. A draw then
+finds its shader's translation in the image instead of translating it, and a record of pipelines shipped with the
+recipe can be made at a first run's start ([rendering.md](rendering.md#pipelines)). From a folder, the same
+translation goes beside the exe: `node tools/shader-prep.mjs "<game folder>/Build/Final/ShaderCache.pcs11" --out
+stage/shaders`.
+
 ## The choices
 
 ### The C and C++ runtime

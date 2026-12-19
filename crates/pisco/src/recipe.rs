@@ -107,6 +107,14 @@ pub struct Recipe {
     /// [shaders] translate: the app's own shader bytecode (an engine's shader cache), by its place on the drive: each
     /// file, or every file below each folder, translated to WGSL when the image is built (docs/spec/recipe.md#shaders)
     pub translate: Vec<String>,
+    /// [shaders] pipelines: a file of the recipe, a record of the pipelines a run of the app drew with (shader digests
+    /// and pipeline state, web/gpu/pipelines.js), shipped as `shaders/pipelines.txt`: the page makes them at the start
+    /// (docs/spec/recipe.md#shaders)
+    pub pipelines: Option<String>,
+    /// [shaders] pipeline_wait: how long a frame may take, in ms from the last one shown, while the page waits for the
+    /// pipelines its draws need; past it, a draw whose pipeline is not made is not drawn (0: never waited for). The
+    /// image's default for the page's &pipelines= (web/gpu/pipelines.js); none: a frame waits for all of them
+    pub pipeline_wait: Option<u32>,
 }
 /// [warmup]: the HLSL an app compiles at run time (D3DCompile), compiled when the image is built: the image is run
 /// once in Node for `frames` frames (with the `session`, if one is given), the sources it logged are compiled with
@@ -186,7 +194,7 @@ pub const KEYS: &[&str] = &["schema", "name", "from", "libraries",
     "extract.kind", "extract.input", "extract.app", "extract.map", "extract.language", "extract.root", "extract.groups", "extract.from", "extract.files", "extract.to",
     "run.exe", "run.display", "run.args", "run.kernel", "run.initrd", "run.cmdline", "run.memory",
     "cpu.features", "cpu.processors", "dll", "registry", "files", "quirks",
-    "code.entries", "code.base", "code.load", "warmup.frames", "warmup.session", "shaders.translate", "permissions.network", "hints"];
+    "code.entries", "code.base", "code.load", "warmup.frames", "warmup.session", "shaders.translate", "shaders.pipelines", "shaders.pipeline_wait", "permissions.network", "hints"];
 /// [hints.pisco] opt as clang's arguments: its level (-O0 to -O3, -Os, -Oz), then any of LLVM's own options, each as
 /// `-mllvm -<name>` or `-mllvm -<name>=<value>` (ezEngine's recipes turn off GVN's memory dependence, which is most
 /// of their build's time: docs/ezengine.md). Nothing else: a recipe does not choose clang's other arguments.
@@ -481,12 +489,25 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
             Some(sh) => Some(Shaders { frames: sh.get("frames").and_then(|v| v.as_integer()).filter(|n| *n > 0).ok_or(format!("{at}: [warmup] frames = <frames to run for>"))? as u64, session: s(sh, "session") }),
         },
         translate: match table(&t, "shaders")? {
-            None => vec![],
-            Some(sh) => {
+            Some(sh) if sh.contains_key("translate") => {
                 let v = strs(sh, "translate")?.filter(|v| !v.is_empty()).ok_or(format!("{at}: [shaders] translate = [<a folder or file of the app's>, ...]"))?;
                 for p in &v { drive_path(p).map_err(|e| format!("{at}: shaders.translate: {e}"))?; }
                 v
             }
+            _ => vec![],
+        },
+        pipelines: match table(&t, "shaders")?.and_then(|sh| sh.get("pipelines")) {
+            None => None,
+            Some(v) => {
+                let f = v.as_str().filter(|f| !f.is_empty() && !f.starts_with('/') && !f.split(['/', '\\']).any(|x| x == "..")).ok_or(format!("{at}: [shaders] pipelines = \"<a file of the recipe's folder>\""))?;
+                let text = std::fs::read_to_string(dir.join(f)).map_err(|e| format!("{at}: shaders.pipelines: {f}: {e}"))?;
+                if text.lines().next() != Some("pisco pipelines 1") { return Err(format!("{at}: shaders.pipelines: {f} is not a record of pipelines (its first line is not `pisco pipelines 1`)")); }
+                Some(f.to_string())
+            }
+        },
+        pipeline_wait: match table(&t, "shaders")?.and_then(|sh| sh.get("pipeline_wait")) {
+            None => None,
+            Some(v) => Some(v.as_integer().filter(|n| (0..=1000).contains(n)).ok_or(format!("{at}: shaders.pipeline_wait: milliseconds, 0 to 1000"))? as u32),
         },
         primary, inputs, source, exe, platform, name, from, dir,
     })
