@@ -69,8 +69,16 @@ function run(d, stateLib = null) {
       Atomics.wait(sleeper, 0, 0, Number(ns) / 1e6); setP(nevents, 0); return 0;
     },
   };
-  // the app's files, fetched on first use (a synchronous request: workers may block)
-  const files = new Map();
+  // the app's files, fetched on first use (a synchronous request: workers may block) and kept while they fit in HELD
+  // bytes, the file read longest ago going first: a game of 22 GB reads gigabytes of them in a session, and a worker
+  // that kept them all ran out of memory (docs/images.md#large-apps). One read again after it went is fetched again
+  // (the browser's HTTP cache has it: its URL never changes) and checked again. A missing file is kept as null
+  const files = new Map(), HELD = 256 << 20; let held = 0;
+  const kept = (name) => { const f = files.get(name); if (f !== undefined) { files.delete(name); files.set(name, f); } return f; };
+  const keep = (name, data) => {
+    held += data ? data.length : 0; files.set(name, data);
+    for (const [k, v] of files) { if (held <= HELD || k === name) break; files.delete(k); held -= v ? v.length : 0; }
+  };
   const LARGE = 64 << 20;   // (bytes: a file larger is read by ranges)
   const enc_ = (p) => p.split('/').map(encodeURIComponent).join('/');
   // a name the runtime asks for: in the app's folder, or "c:/..." on the drive (only an app image has one)
@@ -88,14 +96,14 @@ function run(d, stateLib = null) {
       let data = null;
       if (u) {
         const x = new XMLHttpRequest(); x.open('GET', u, false); x.responseType = 'arraybuffer';
-        if (!sent(x, h)) { files.set(name, null); return null; }
+        if (!sent(x, h)) { keep(name, null); return null; }
         if (x.status === 200) { data = new Uint8Array(x.response); bus.postMessage({ fetched: data.length }); }
         // a file named by its hash is checked against it (docs/spec/image.md#an-image-over-http)
         if (data && h && sha256(data) !== h) { bus.postMessage({ out: `pisco: ${u} does not have that sha256: not read\n` }); data = null; }
       }
-      files.set(name, data);
+      keep(name, data);
     }
-    return files.get(name);
+    return kept(name);
   };
   // piece i of a large file (drive.json's `pieces`, docs/spec/image.md#an-image-over-http) by a Range request, checked
   // against its hash; the last few kept (the guest reads a disk 64 KB at a time, so 16 times from each piece)
