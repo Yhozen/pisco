@@ -93,6 +93,17 @@ processors = 4
 # where the GOG Galaxy client is not installed (rt/windows-x86/galaxy.c): the game's supported DRM-free way to run
 "galaxy.dll" = "builtin"
 
+[shaders]
+# The game's shader cache: 20,419 DXBC containers, 18,460 different, all translated and checked by naga (225 s on an
+# M1, once; then cached by the file's sha256), 36,920 files of 173 MiB in the image's shaders layer. The game makes
+# its shaders from these bytes, so a draw finds its translation; and a pipelines' record shipped with the recipe
+# (`pipelines`, docs/rendering.md#pipelines) can be made before the first run's draws ask for it, which needs them
+translate = ['C:\GOG Games\BioShock Remastered\Build\Final\ShaderCache.pcs11']
+# The game counts at most about 67 ms of its own time a frame while its opening's camera runs on the real clock, and
+# drowns the player when frames are longer (docs/bioshock.md): a frame waits for new pipelines only until 40 ms after
+# the last, and draws without the rest until they are made (docs/rendering.md#pipelines)
+pipeline_wait = 40
+
 [hints.pisco]
 # 4.7 million instructions lifted: the C in 32 files of about 11.5 MB
 split = 32

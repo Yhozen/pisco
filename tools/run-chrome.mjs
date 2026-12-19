@@ -35,6 +35,8 @@
 //   SW_GPU_CAPTURE=<folder under out/>: the page's GPU capture (web/gpu/capture.js) written there, with the frame it
 //   ends on as <shots>/gpu-capture.png (SW_GPU_CAPTURE_FROM, SW_GPU_CAPTURE_FRAMES: which frames)
 //   NET=1: what the page and its workers fetched, said at the end ("network: <requests> requests, <bytes> bytes")
+//   PIPELINES=<file>: the GPU back end's pipelines' record (web/gpu/pipelines.js: this run's pipeline keys, with those of
+//   the runs before it in the profile's OPFS) written there when the app ends: what a recipe's `[shaders] pipelines` ships
 //   CHROME_ARGS=<flags> more for Chrome (`--disable-extensions`: a browser whose installed extensions get in the way of
 //   the workers' synchronous requests, which then fail with a NetworkError); CHROME_LOG=1 Chrome's own log on stderr
 import { spawn } from 'node:child_process'; import path from 'node:path'; import fs from 'node:fs'; import os from 'node:os'; import net from 'node:net';
@@ -96,7 +98,7 @@ for (let i = 0; i < 100 && !targets; i++) { await new Promise((r) => setTimeout(
 const page = targets.find((t) => t.type === 'page');
 const ws = new WebSocket(page.webSocketDebuggerUrl);
 let traceFd = 0, traceN = 0;
-let id = 0, url = '', shotId = 0, exitCode = 0; const timed = new Map(); const send = (method, params = {}) => ws.send(JSON.stringify({ id: ++id, method, params }));
+let id = 0, url = '', shotId = 0, exitCode = 0, pipelinesAsked = false; const timed = new Map(); const send = (method, params = {}) => ws.send(JSON.stringify({ id: ++id, method, params }));
 const replies = new Map(); const ask = (method, params = {}) => new Promise((resolve) => { replies.set(id + 1, resolve); send(method, params); });   // (a call whose answer is wanted)
 const workers = [], profiled = new Map(), fetched = { requests: 0, bytes: 0 };
 ws.onmessage = (e) => {
@@ -126,6 +128,7 @@ ws.onmessage = (e) => {
   if (m.method === 'Runtime.consoleAPICalled') {
     const s = m.params.args.map((a) => a.value ?? a.description ?? '').join(' ');
     const x = s.match(/^pisco exit (-?\d+)$/);
+    if (x && process.env.PIPELINES && !pipelinesAsked) { pipelinesAsked = true; ask('Runtime.evaluate', { expression: 'window.swPipelines ? window.swPipelines() : ""', returnByValue: true }).then((r) => { const t = r.result?.result?.value || ''; fs.writeFileSync(process.env.PIPELINES, t); console.log(`pipelines: ${Math.max(0, t.split("\n").length - 2)} in ${process.env.PIPELINES}`); ws.onmessage({ data: e.data }); }); return; }
     if (x && process.env.SCREENSHOT) { shotId = ++id; exitCode = +x[1]; ws.send(JSON.stringify({ id: shotId, method: 'Page.captureScreenshot', params: { format: 'png', captureBeyondViewport: true } })); }
     else if (x) done(+x[1]); else console.log(s);
     if (inputAfter && inputAfter.test(s)) { inputAfter = null; playInput(); }

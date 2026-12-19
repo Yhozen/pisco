@@ -25,6 +25,7 @@ import { memWrite, memFill, memCopy, memWait } from './memops.js';
 import { isExplicit, readShader, readSampler, readPipeline, readPass, readDraw, shaderInterface } from './records.js';
 import { translate, isDxbc } from './dxbc2wgsl.js';
 import { isSpirv, shaderDigest, psoTrailer } from './spirv.js';
+import { nullPipelines } from './pipelines.js';
 import { sentBook, rangesWith, rangesWithout, word4, WRITE_ONLY } from './sent.js';
 import { parseRootSignature } from './backend.js';
 import { dxgiBlock } from './capture.js';
@@ -62,8 +63,9 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
     while (lo < hi) { const m = (lo + hi) >> 1; if (vas[m][0] <= va) lo = m + 1; else hi = m; }
     const e = vas[lo - 1]; return e && va < e[1] ? { r: e[2], offset: va - e[0] } : null;
   };
+  const pipes = nullPipelines(GPU);   // (the pipelines the page's back end would make for the lists' draws, pipelines.js)
   async function execute(w) {
-    let replay = 0;
+    let replay = 0; pipes.begin();
     // a segment's reads of buffers and the GPU's writes of those the app cannot read (held from then on), as the page's
     const uploads = new Map(), holding = new Map();
     const use = (r, off = 0, size) => { if (!r?.backing || r.dim !== 0 || off >= r.size) return; const l = uploads.get(r) || []; l.push([off, size ?? r.size - off]); uploads.set(r, l); };
@@ -109,6 +111,7 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
     };
     for (let i = 1; i < w.length;) {
       const op = w[i] & 0xFFFF, len = w[i] >>> 16, a = w.subarray(i + 1, i + 1 + len), work = replay <= 0;
+      pipes.word(op, a, work);
       trace(`  ${L[op] || op} ${Array.from(a.subarray(0, Math.min(len, 12))).join(' ')}${len > 12 ? ' …' : ''}`);
       replay -= 1 + len; i += 1 + len;
       if (op === GPU.L_REPLAY) { replay = a[0]; continue; }
@@ -233,7 +236,7 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
     switch (op) {
     case GPU.R_RESOURCE: {
       const r = { id: w[0], dim: w[1], format: w[2], size: u64(w[3], w[4]), width: w[3], height: w[5], depth: w[6], mips: w[7], flags: w[9], backing: g.addr(w[11], w[14] ?? 0), va: u64(w[12], w[13]) };
-      res.set(w[0], r);
+      res.set(w[0], r); pipes.resource(w[0], w[2], w[8]);
       if (r.dim === 0) { const k = vas.findIndex((e) => e[0] > r.va); vas.splice(k < 0 ? vas.length : k, 0, [r.va, r.va + r.size, r]); book.created(r); }
       trace(`resource ${w[0]} dim ${w[1]} format ${w[2]} ${w[3]}x${w[5]}x${w[6]} mips ${w[7]} flags ${w[9]} heap ${w[10]}${res.get(w[0]).backing ? ` backing 0x${res.get(w[0]).backing.toString(16)}` : ''}`); break;
     }
@@ -242,6 +245,7 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
     case GPU.R_SUBMIT: book.submit(); trace(`record SUBMIT (${n} bytes)`); break;
     case GPU.R_PSO: {
       const kind = w[2], base = at + 16, shaders = []; psos++;
+      pipes.pso(w[0], Array.from({ length: kind === 1 ? 0 : w[3] }, (_, i) => g.u32[(at + 16 + 656 + 32 * i + 16) / 4]), kind);
       const stages = kind === 1 ? [[8, 'cs']] : [[8, 'vs'], [24, 'ps'], [40, 'ds'], [56, 'hs'], [72, 'gs']];
       let trailer;
       for (const [o, name] of stages) {
@@ -288,7 +292,7 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
     }
   };
   ring.run(capture ? capture.wrap(handle) : handle, process.env.SW_GPU_DRAWS === 'before');
-  return { get presents() { return presents; }, get missing() { return missing; }, get errors() { return count.errors; },
+  return { get presents() { return presents; }, get missing() { return missing; }, get errors() { return count.errors; }, pipes: pipes.stats,
     // (for a replay, tools/gpu-replay.mjs: what was sent, frame by frame; the pipelines made, as the page counts them: a
     // pipeline state or an explicit pipeline each; the draws)
     sentStats: book.stats, get pipelines() { return psos + count.pipelines; }, get draws() { return count.draws + listDraws; },
@@ -296,5 +300,7 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
     sent: () => (book.stats.frames ? book.line() : ''), get verifyMissed() { return book.stats.verify?.missed ?? 0; },
     // one line about the explicit records, or '' if there were none
     summary: () => (count.records ? `gpu (null back end): ${count.shaders} shaders, ${count.pipelines} pipelines, ${count.samplers} samplers, ${count.passes} passes, ${count.draws} draws (${count.indices} vertices), `
-      + `${count.bufferWrites} buffer and ${count.textureWrites} texture writes (${count.bytes} bytes), ${presents} presents; ${count.errors} of the records were inconsistent` : '') };
+      + `${count.bufferWrites} buffer and ${count.textureWrites} texture writes (${count.bytes} bytes), ${presents} presents; ${count.errors} of the records were inconsistent` : ''),
+    // one line about the pipelines the lists' draws need (pipelines.js nullPipelines), or '' if there were none
+    pipelinesLine: () => (pipes.stats.made ? `gpu pipelines (null back end): ${pipes.stats.made} different pipelines drawn with` : '') };
 }
