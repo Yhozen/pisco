@@ -1,0 +1,81 @@
+swap12: the window's client area 640x360
+swap12: D3D12CreateDevice: 00000000
+swap12: CreateCommandQueue: 00000000
+swap12: CreateDXGIFactory2 as IDXGIFactory5: 00000000
+swap12: EnumAdapters1(0): 00000000
+swap12: adapter: 00000000 vendor 0 device 0 flags 0, video memory none, a name yes
+swap12: EnumOutputs(0): 887a0002
+swap12: CheckInterfaceSupport(IDXGIDevice): 887a0004
+swap12: the adapter's parent: 00000000, a factory
+swap12: EnumAdapters1(1): 887a0002
+swap12: tearing: 00000000 0
+swap12: MakeWindowAssociation: 00000000
+swap12: GetWindowAssociation: 00000000 ours
+swap12: 800x450, 2 buffers: CreateSwapChainForHwnd 00000000
+swap12: 800x450, 2 buffers: as IDXGISwapChain3 00000000
+swap12: 800x450, 2 buffers: as IDXGISwapChain4 00000000
+swap12: 800x450, 2 buffers: GetDesc1 00000000: 800x450 format 28 stereo 0 samples 1/0 usage 20 buffers 2 scaling 0 effect 3 alpha 0 flags 2
+swap12: 800x450, 2 buffers: GetDesc 00000000: 800x450 refresh 60/1 format 28 order 0 scaling 0 samples 1/0 usage 20 buffers 2 window set windowed 1 effect 3 flags 2
+swap12: 800x450, 2 buffers: buffer 0: 800x450 format 28 dim 3 flags 1
+swap12: 800x450, 2 buffers: buffer 1: 800x450 format 28 dim 3 flags 1
+swap12: 800x450, 2 buffers: GetHwnd 00000000 ours
+swap12: 800x450, 2 buffers: GetFullscreenDesc 00000000 refresh 60/1 order 0 scaling 0 windowed 1
+swap12: 800x450, 2 buffers: GetFullscreenState 00000000 0 no output
+swap12: 800x450, 2 buffers: GetParent 00000000 a factory
+swap12: 800x450, 2 buffers: GetDevice as a queue 80004002 none
+swap12: 800x450, 2 buffers: back buffer index 0 (00000000) 1 (00000000) 0 (00000000) 1 (00000000) 0 (00000000) 0 (00000000) 1 (00000000) Present1 00000000, then 1
+swap12: 800x450, 2 buffers: GetLastPresentCount 00000000 7
+swap12: 800x450, 2 buffers: GetMaximumFrameLatency 00000000 2
+swap12: 800x450, 2 buffers: SetMaximumFrameLatency(3) 00000000, then 2
+swap12: 800x450, 2 buffers: CheckColorSpaceSupport 00000000 1; SetColorSpace1 00000000
+swap12: 800x450, 2 buffers: ResizeBuffers(0, 1024x576, UNKNOWN) 00000000, index 0
+swap12: 800x450, 2 buffers: GetDesc1 00000000: 1024x576 format 28 stereo 0 samples 1/0 usage 20 buffers 2 scaling 0 effect 3 alpha 0 flags 2
+swap12: 800x450, 2 buffers: GetDesc 00000000: 1024x576 refresh 60/1 format 28 order 0 scaling 0 samples 1/0 usage 20 buffers 2 window set windowed 1 effect 3 flags 2
+swap12: 800x450, 2 buffers: buffer 0: 1024x576 format 28 dim 3 flags 1
+swap12: 800x450, 2 buffers: buffer 1: 1024x576 format 28 dim 3 flags 1
+swap12: 800x450, 2 buffers: ResizeBuffers(2, 0x0, R8G8B8A8) 00000000, index 0
+swap12: 800x450, 2 buffers: GetDesc1 00000000: 1024x576 format 28 stereo 0 samples 1/0 usage 20 buffers 2 scaling 0 effect 3 alpha 0 flags 2
+swap12: 800x450, 2 buffers: GetDesc 00000000: 1024x576 refresh 60/1 format 28 order 0 scaling 0 samples 1/0 usage 20 buffers 2 window set windowed 1 effect 3 flags 2
+swap12: 800x450, 2 buffers: buffer 0: 1024x576 format 28 dim 3 flags 1
+swap12: 800x450, 2 buffers: buffer 1: 1024x576 format 28 dim 3 flags 1
+swap12: 800x450, 2 buffers: SetFullscreenState(TRUE) 00000000, then 00000000 0 no output
+swap12: 800x450, 2 buffers: SetFullscreenState(FALSE) 00000000
+swap12: 800x450, 2 buffers: released: 1 then 0
+swap12: sized 0x0, 3 buffers: CreateSwapChainForHwnd 00000000
+swap12: sized 0x0, 3 buffers: as IDXGISwapChain3 00000000
+swap12: sized 0x0, 3 buffers: as IDXGISwapChain4 00000000
+swap12: sized 0x0, 3 buffers: GetDesc1 00000000: 1920x1080 format 87 stereo 0 samples 1/0 usage 20 buffers 3 scaling 0 effect 3 alpha 0 flags 800
+swap12: sized 0x0, 3 buffers: GetDesc 00000000: 1920x1080 refresh 60/1 format 87 order 0 scaling 0 samples 1/0 usage 20 buffers 3 window set windowed 1 effect 3 flags 800
+swap12: sized 0x0, 3 buffers: buffer 0: 1920x1080 format 87 dim 3 flags 1
+swap12: sized 0x0, 3 buffers: buffer 1: 1920x1080 format 87 dim 3 flags 1
+swap12: sized 0x0, 3 buffers: buffer 2: 1920x1080 format 87 dim 3 flags 1
+swap12: sized 0x0, 3 buffers: GetHwnd 00000000 ours
+swap12: sized 0x0, 3 buffers: GetFullscreenDesc 00000000 refresh 60/1 order 0 scaling 0 windowed 1
+swap12: sized 0x0, 3 buffers: GetFullscreenState 00000000 0 no output
+swap12: sized 0x0, 3 buffers: GetParent 00000000 a factory
+swap12: sized 0x0, 3 buffers: GetDevice as a queue 80004002 none
+swap12: sized 0x0, 3 buffers: back buffer index 0 (00000000) 1 (00000000) 2 (00000000) 0 (00000000) 1 (00000000) 1 (00000000) 2 (00000000) Present1 00000000, then 1
+swap12: sized 0x0, 3 buffers: GetLastPresentCount 00000000 7
+swap12: sized 0x0, 3 buffers: GetMaximumFrameLatency 00000000 2
+swap12: sized 0x0, 3 buffers: SetMaximumFrameLatency(3) 00000000, then 2
+swap12: sized 0x0, 3 buffers: CheckColorSpaceSupport 00000000 1; SetColorSpace1 00000000
+swap12: sized 0x0, 3 buffers: ResizeBuffers(0, 1024x576, UNKNOWN) 00000000, index 0
+swap12: sized 0x0, 3 buffers: GetDesc1 00000000: 1024x576 format 87 stereo 0 samples 1/0 usage 20 buffers 3 scaling 0 effect 3 alpha 0 flags 800
+swap12: sized 0x0, 3 buffers: GetDesc 00000000: 1024x576 refresh 60/1 format 87 order 0 scaling 0 samples 1/0 usage 20 buffers 3 window set windowed 1 effect 3 flags 800
+swap12: sized 0x0, 3 buffers: buffer 0: 1024x576 format 87 dim 3 flags 1
+swap12: sized 0x0, 3 buffers: buffer 1: 1024x576 format 87 dim 3 flags 1
+swap12: sized 0x0, 3 buffers: buffer 2: 1024x576 format 87 dim 3 flags 1
+swap12: sized 0x0, 3 buffers: ResizeBuffers(2, 0x0, R8G8B8A8) 00000000, index 0
+swap12: sized 0x0, 3 buffers: GetDesc1 00000000: 1024x576 format 28 stereo 0 samples 1/0 usage 20 buffers 2 scaling 0 effect 3 alpha 0 flags 800
+swap12: sized 0x0, 3 buffers: GetDesc 00000000: 1024x576 refresh 60/1 format 28 order 0 scaling 0 samples 1/0 usage 20 buffers 2 window set windowed 1 effect 3 flags 800
+swap12: sized 0x0, 3 buffers: buffer 0: 1024x576 format 28 dim 3 flags 1
+swap12: sized 0x0, 3 buffers: buffer 1: 1024x576 format 28 dim 3 flags 1
+swap12: sized 0x0, 3 buffers: SetFullscreenState(TRUE) 00000000, then 00000000 0 no output
+swap12: sized 0x0, 3 buffers: SetFullscreenState(FALSE) 00000000
+swap12: sized 0x0, 3 buffers: released: 1 then 0
+swap12: CreateSwapChain with the queue: 00000000
+swap12: the older way: GetDesc1 00000000: 640x360 format 28 stereo 0 samples 1/0 usage 20 buffers 2 scaling 0 effect 3 alpha 0 flags 0
+swap12: the older way: GetDesc 00000000: 640x360 refresh 60/1 format 28 order 0 scaling 0 samples 1/0 usage 20 buffers 2 window set windowed 1 effect 3 flags 0
+swap12: the older way: buffer 0: 640x360 format 28 dim 3 flags 1
+swap12: the older way: buffer 1: 640x360 format 28 dim 3 flags 1
+swap12: done

@@ -1,51 +1,84 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-# gen-d3d11-layout.py <include dir> > rt/windows-x64/d3d11_layout.gen.h
-# The vtables of Direct3D 11's interfaces, read from mingw-w64's widl-made headers (d3d11.h, d3d11_1.h ... d3d11_4.h,
-# from Wine's .idl files): for each class of rt/windows-x64/d3d11.c, the methods of its newest interface in vtable
-# order, and the IIDs it answers QueryInterface for (the interface, its ancestors, IUnknown).
-#   python3 tools/gen-d3d11-layout.py $MINGW/x86_64-w64-mingw32/include > rt/windows-x64/d3d11_layout.gen.h
-import re, sys, os
+# gen-d3d11-layout.py <llvm-mingw folder> d3d11 > rt/windows/d3d11_layout.gen.h
+# gen-d3d11-layout.py <llvm-mingw folder> dxgi  > rt/dxgi_layout.gen.h
+# The vtables of Direct3D 11's and DXGI's interfaces, read from mingw-w64's widl-made headers (d3d11.h ... d3d11_4.h,
+# dxgi.h ... dxgi1_6.h, from Wine's .idl files): for each class of rt/windows/d3d11.c, rt/dxgi.c and
+# rt/windows/dxgi_swapchain.c, the methods of its newest interface in vtable order, the bytes of arguments a 32-bit
+# stdcall caller pushes for each (`this` included; a 64-bit integer or an LUID by value takes 8), and the IIDs it
+# answers QueryInterface for (the interface, its ancestors, IUnknown).
+# The bytes are the compiler's: each method is written out as a stdcall function with the header's own parameters,
+# compiled by llvm-mingw's i686 clang, and read from the name it gets (`_name@bytes`), so no type is sized by hand.
+#   python3 tools/gen-d3d11-layout.py $MINGW d3d11 > rt/windows/d3d11_layout.gen.h
+import re, sys, os, subprocess, tempfile
 
-inc = sys.argv[1]
+mingw, which = sys.argv[1], sys.argv[2]
+inc = os.path.join(mingw, 'i686-w64-mingw32', 'include')
+SETS = {
+    'd3d11': (['d3d11.h', 'd3d11_1.h', 'd3d11_2.h', 'd3d11_3.h', 'd3d11_4.h'], 'd3d11.h ... d3d11_4.h', 'd3d11_layouts', [
+        # class -> its newest interface (the vtable we build); the order is rt/windows/d3d11.c's enum
+        ('Device', 'ID3D11Device5'), ('Context', 'ID3D11DeviceContext4'), ('Buffer', 'ID3D11Buffer'), ('Texture1D', 'ID3D11Texture1D'),
+        ('Texture2D', 'ID3D11Texture2D1'), ('Texture3D', 'ID3D11Texture3D1'), ('SRV', 'ID3D11ShaderResourceView1'), ('RTV', 'ID3D11RenderTargetView1'),
+        ('DSV', 'ID3D11DepthStencilView'), ('UAV', 'ID3D11UnorderedAccessView1'), ('VertexShader', 'ID3D11VertexShader'), ('PixelShader', 'ID3D11PixelShader'),
+        ('GeometryShader', 'ID3D11GeometryShader'), ('HullShader', 'ID3D11HullShader'), ('DomainShader', 'ID3D11DomainShader'), ('ComputeShader', 'ID3D11ComputeShader'),
+        ('InputLayout', 'ID3D11InputLayout'), ('BlendState', 'ID3D11BlendState1'), ('RasterizerState', 'ID3D11RasterizerState2'),
+        ('DepthStencilState', 'ID3D11DepthStencilState'), ('SamplerState', 'ID3D11SamplerState'), ('Query', 'ID3D11Query1'), ('ClassLinkage', 'ID3D11ClassLinkage'),
+        ('CommandList', 'ID3D11CommandList'), ('Annotation', 'ID3DUserDefinedAnnotation')]),
+    'dxgi': (['dxgi.h', 'dxgi1_2.h', 'dxgi1_3.h', 'dxgi1_4.h', 'dxgi1_5.h', 'dxgi1_6.h'], 'dxgi.h ... dxgi1_6.h', 'dxgi_layouts', [
+        # the order is rt/dxgi.h's enum
+        ('Device', 'IDXGIDevice4'), ('Adapter', 'IDXGIAdapter4'), ('Factory', 'IDXGIFactory7'), ('SwapChain', 'IDXGISwapChain4'), ('Output', 'IDXGIOutput')]),
+}
+headers, said, table_name, classes = SETS[which]
 src = ''
-for h in ['d3d11.h', 'd3d11_1.h', 'd3d11_2.h', 'd3d11_3.h', 'd3d11_4.h']:
+for h in headers:
     src += open(os.path.join(inc, h), encoding='utf-8', errors='replace').read()
 vtbls, guids, parents = {}, {}, {}
 for m in re.finditer(r'typedef struct (\w+)Vtbl \{(.*?)\} \1Vtbl;', src, re.S):
-    vtbls[m.group(1)] = re.findall(r'\(STDMETHODCALLTYPE \*(\w+)\)', m.group(2))
+    # (return type, name, parameters) of each slot, as the header writes them
+    vtbls[m.group(1)] = [(' '.join(r.split()), n, ' '.join(p.split())) for r, n, p in re.findall(r'([\w \*]+?)\s*\(STDMETHODCALLTYPE \*(\w+)\)\(\s*(.*?)\);', m.group(2), re.S)]
 for m in re.finditer(r'DEFINE_GUID\(IID_(\w+),\s*0x(\w+),\s*0x(\w+),\s*0x(\w+),\s*0x(\w\w),\s*0x(\w\w),\s*0x(\w\w),\s*0x(\w\w),\s*0x(\w\w),\s*0x(\w\w),\s*0x(\w\w),\s*0x(\w\w)\)', src):
     g = m.groups()
     guids[g[0]] = f'{int(g[1], 16):08x}-{int(g[2], 16):04x}-{int(g[3], 16):04x}-{g[4]}{g[5]}-' + ''.join(g[6:])
 for m in re.finditer(r'MIDL_INTERFACE\("[^"]*"\)\s*(\w+)\s*:\s*public\s+(\w+)', src):
     parents[m.group(1)] = m.group(2)
 guids['IUnknown'] = '00000000-0000-0000-c000-000000000046'
-# class -> its newest interface (the vtable we build)
-classes = [('Device', 'ID3D11Device5'), ('Context', 'ID3D11DeviceContext4'), ('Buffer', 'ID3D11Buffer'), ('Texture1D', 'ID3D11Texture1D'),
-           ('Texture2D', 'ID3D11Texture2D1'), ('Texture3D', 'ID3D11Texture3D1'), ('SRV', 'ID3D11ShaderResourceView1'), ('RTV', 'ID3D11RenderTargetView1'),
-           ('DSV', 'ID3D11DepthStencilView'), ('UAV', 'ID3D11UnorderedAccessView1'), ('VertexShader', 'ID3D11VertexShader'), ('PixelShader', 'ID3D11PixelShader'),
-           ('GeometryShader', 'ID3D11GeometryShader'), ('HullShader', 'ID3D11HullShader'), ('DomainShader', 'ID3D11DomainShader'), ('ComputeShader', 'ID3D11ComputeShader'),
-           ('InputLayout', 'ID3D11InputLayout'), ('BlendState', 'ID3D11BlendState1'), ('RasterizerState', 'ID3D11RasterizerState2'),
-           ('DepthStencilState', 'ID3D11DepthStencilState'), ('SamplerState', 'ID3D11SamplerState'), ('Query', 'ID3D11Query1'), ('ClassLinkage', 'ID3D11ClassLinkage'),
-           ('CommandList', 'ID3D11CommandList')]
-print('// SPDX-License-' + 'Identifier: LGPL-2.1-or-later')
-print('// @generated by tools/gen-d3d11-layout.py from d3d11.h ... d3d11_4.h (mingw-w64, made by widl from Wine\'s .idl files). Do not edit.')
-print('#pragma once')
-print('typedef struct { const char *cls, *iface; unsigned count; const char *const *methods; unsigned iid_count; const char *const *iids; } D3d11Layout;')
-table = []
+
+# the bytes: every slot as a function of its own, compiled for i686, and its decorated name read back
+c = '#define COBJMACROS\n#define CINTERFACE\n#include <windows.h>\n' + ''.join(f'#include <{h}>\n' for h in headers)
 for cls, iface in classes:
     if iface not in vtbls: sys.exit(f'gen-d3d11-layout.py: no vtable for {iface}')
+    for i, (ret, name, params) in enumerate(vtbls[iface]):
+        c += f'{ret} __stdcall L_{cls}_{i}({params}) {{ for (;;); }}\n'
+with tempfile.TemporaryDirectory() as tmp:
+    open(os.path.join(tmp, 'l.c'), 'w').write(c)
+    subprocess.run([os.path.join(mingw, 'bin', 'i686-w64-mingw32-clang'), '-w', '-O0', '-c', os.path.join(tmp, 'l.c'), '-o', os.path.join(tmp, 'l.o')], check=True)
+    nm = subprocess.run([os.path.join(mingw, 'bin', 'llvm-nm'), os.path.join(tmp, 'l.o')], check=True, capture_output=True, text=True).stdout
+bytes_of = {(m.group(1), int(m.group(2))): int(m.group(3)) for m in re.finditer(r' T _L_(\w+?)_(\d+)@(\d+)$', nm, re.M)}
+
+print('// SPDX-License-' + 'Identifier: LGPL-2.1-or-later')
+print(f'// @generated by tools/gen-d3d11-layout.py from {said} (mingw-w64, made by widl from Wine\'s .idl files). Do not edit.')
+print('// Each class\'s methods in vtable order, the bytes a 32-bit stdcall caller has pushed for each (`this` included), its IIDs.')
+print('#pragma once')
+print('#include "dxgi.h"' if which == 'dxgi' else '#include "../dxgi.h"')
+table = []
+for cls, iface in classes:
     chain, i = [], iface
     while i:
         chain.append(i); i = parents.get(i) if i != 'IUnknown' else None
         if i == 'IUnknown': chain.append(i); break
     # an ancestor's own ancestors that the headers name through another file (ID3D11Device5 -> ... -> ID3D11Device)
-    missing = [c for c in chain if c not in guids]
+    missing = [x for x in chain if x not in guids]
     if missing: sys.exit(f'gen-d3d11-layout.py: no IID for {missing}')
     m = vtbls[iface]
-    print(f'static const char *const {cls}_methods[] = {{' + ', '.join(f'"{x}"' for x in m) + '};')
-    print(f'static const char *const {cls}_iids[] = {{' + ', '.join(f'"{guids[c]}"' for c in chain) + '};')
-    table.append(f'  {{"{cls}", "{iface}", {len(m)}, {cls}_methods, {len(chain)}, {cls}_iids}},')
-print('static const D3d11Layout d3d11_layouts[] = {')
+    b = []
+    for i in range(len(m)):
+        if (cls, i) not in bytes_of: sys.exit(f'gen-d3d11-layout.py: no size for {iface}::{m[i][1]}')
+        b.append(bytes_of[(cls, i)])
+    p = which + '_' + cls
+    print(f'static const char *const {p}_methods[] = {{' + ', '.join(f'"{x[1]}"' for x in m) + '};')
+    print(f'static const unsigned char {p}_bytes[] = {{' + ', '.join(str(x) for x in b) + '};')
+    print(f'static const char *const {p}_iids[] = {{' + ', '.join(f'"{guids[x]}"' for x in chain) + '};')
+    table.append(f'  {{"{cls}", "{iface}", {len(m)}, {p}_methods, {p}_bytes, {len(chain)}, {p}_iids}},')
+print(f'static const ComLayout {table_name}[] = {{')
 print('\n'.join(table))
 print('};')
