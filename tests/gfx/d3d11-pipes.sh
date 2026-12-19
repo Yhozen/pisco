@@ -24,7 +24,9 @@
 #           says `pipeline_wait = 5`: the page reads both from the image. The record's pipelines are passed over (the
 #           image has no translations of the shaders: the program makes them at run time), draws whose pipeline is
 #           not made 5 ms after the last frame are skipped (the count is said), and the program ends as it should
-#           (the picture is not compared: what is skipped depends on timing).
+#           (the picture is not compared: what is skipped depends on timing). With --queries: an occlusion query
+#           around each frame's last draw, whose pipeline is new: none may see nothing, as a skipped draw counts as
+#           seen (a game that reads 0 stops drawing the thing itself).
 #         With GPU=host the machine's own GPU draws; the numbers (waits, the longest gap between frames) are said,
 #         not checked.
 # D3D11PIPES_PARTS=node,chrome chooses the parts (default both). A run where no part ran is a FAIL.
@@ -61,7 +63,7 @@ if has node; then
     if [ $rc != 0 ]; then result node pipes$n FAIL "exit $rc: $o"
     elif ! cmp -s <(lines $o | grep -v ' gpu ') <(grep -v ' gpu ' $want); then result node pipes$n FAIL "prints otherwise than $want: $o"; diff <(lines $o | grep -v ' gpu ') <(grep -v ' gpu ' $want) | head -4
     elif [ "$t" != 104 ] || grep -q 'no translation' $o; then result node pipes$n FAIL "$t of its 104 shaders translated at run time: $o"
-    elif ! grep -q '^pisco: gpu pipelines (null back end): 400 different pipelines drawn with; 4 vertex and 100 pixel shaders made before their pipelines$' $o; then result node pipes$n FAIL "the null back end's count: $(grep 'gpu pipelines' $o | head -1) ($o)"
+    elif ! grep -q '^pisco: gpu pipelines (null back end): 400 different pipelines drawn with; 4 vertex and 100 pixel shaders and 1 input layouts made before their pipelines$' $o; then result node pipes$n FAIL "the null back end's count: $(grep 'gpu pipelines' $o | head -1) ($o)"
     else result node pipes$n PASS "$(lines $o | grep -vc ' gpu ') lines, 104 shaders translated at run time, 400 different pipelines drawn with, 104 shaders told of when made"; fi
   done
   ran=1
@@ -102,13 +104,14 @@ if has chrome; then
     printf '# written by tests/gfx/d3d11-pipes.sh\nschema = 1\nname = "pipes"\nfrom = "base/windows-x64:1"\n[[input]]\nid = "app"\nkind = "folder"\nfile = "../image-app"\nbuilt_by = "fixtures/d3d11-pipes"\n[[extract]]\nkind = "folder"\ninput = "app"\napp = '"'"'C:\\pipes'"'"'\n[run]\nexe = '"'"'C:\\pipes\\pipes64.exe'"'"'\ndisplay = "320x240"\n[shaders]\npipelines = "pipelines.txt"\npipeline_wait = 5\n' > $ir/recipe.toml
     if ! target/release/pisco build $ir --out $d/image > $d/image-build.log 2>&1; then result chrome image FAIL "pisco build: $(tail -1 $d/image-build.log) ($d/image-build.log)"
     else
-      env CHROME="$chrome" SW_STRICT=1 SW_CLOCK=16667 TIMEOUT=240 CHROME_PROFILE=$d/profile2 PORT=$((port + 1)) timeout 300 node tools/run-chrome.mjs $d/image "${args[@]}" > $o 2>&1; rc=$?
+      env CHROME="$chrome" SW_STRICT=1 SW_CLOCK=16667 TIMEOUT=240 CHROME_PROFILE=$d/profile2 PORT=$((port + 1)) timeout 300 node tools/run-chrome.mjs $d/image "${args[@]}" --queries > $o 2>&1; rc=$?
       skipped=$(count $o 'draws skipped'); passed=$(sed -n "s/^gpu: warm-up: .* of the record's \([0-9]*\) pipelines.* \([0-9]*\) without their shaders.*/\2 of \1/p" $o)
       if [ $rc != 0 ] || ! grep -q '^pipes: done' $o; then result chrome image FAIL "exit $rc: $o"
       elif [ -n "$(refused $o)" ]; then result chrome image FAIL "WebGPU refused something: $(refused $o)"
       elif ! grep -q '^gpu: a draw whose pipeline is not made is waited for until 5 ms after the last frame' $o || [ -z "$skipped" ]; then result chrome image FAIL "the image's pipeline_wait not used, or no count of skipped draws ($o)"
+      elif ! grep -q '^pipes: gpu 0 of 30 occlusion queries saw nothing' $o; then result chrome image FAIL "a skipped draw in an occlusion query must count as seen: $(grep 'occlusion queries' $o | head -1) ($o)"
       elif [ -z "$passed" ] || [ "${passed##* of }" != 400 ]; then result chrome image FAIL "the image's record not read: $(grep '^gpu: warm-up' $o | head -1) ($o)"
-      else result chrome image PASS "its record read (${passed} pipelines passed over: their shaders are made at run time), pipeline_wait 5: $skipped of 6900 draws skipped"; fi
+      else result chrome image PASS "its record read (${passed} pipelines passed over: their shaders are made at run time), pipeline_wait 5: $skipped of 6900 draws skipped, none of its 30 occlusion queries saw nothing"; fi
     fi
     rm -rf $d/profile2 $d/image-app
     rm -rf $prof

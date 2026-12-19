@@ -55,6 +55,7 @@ export const GPU = {
   R_SUBMIT: 19,
   R_SHADER_MADE: 20,
   SHADER_STAGES_APART: 1,
+  R_LAYOUT_MADE: 21,
   L_CLEAR_RTV: 1,
   L_CLEAR_DSV: 2,
   L_SET_RTS: 3,

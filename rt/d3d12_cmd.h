@@ -171,6 +171,11 @@
 // the shader's pipeline states have root signatures that give the vertex and the pixel stage parameters of their own
 // (Direct3D 11's)
 #define GPU_SHADER_STAGES_APART 1
+// count, 0, the container's place in the record, its bytes, then count D3D12_INPUT_ELEMENT_DESCs (32 bytes each, the
+// name's place in the record, as GPU_R_PSO's), the names and the container: an app made an input layout (Direct3D 11's
+// CreateInputLayout) for vertex shaders with the container's input signature. Nothing is drawn with it until a pipeline
+// state carries it; a back end may use it to compile those shaders ahead, or pass over the record
+#define GPU_R_LAYOUT_MADE 21
 
 // ---- command list words: [u16 op | u16 words of payload << 16][payload] ----
 #define GPU_L_CLEAR_RTV 1

@@ -38,11 +38,12 @@ export function pipelinePolicy(v) {
 // made by it and then used by a draw (hit), and how long it took (ms)
 // foresight: the shaders the app made (GPU_R_SHADER_MADE: vertex, pixel), the pipelines guessed for them (asked;
 // made: of pixel shaders, vertexMade: of vertex ones; failed), those passed over (made again, drawn with or in a
-// record before their turn, without a translation, or with too many textures), those then drawn with (hit), and the
-// milliseconds from the first asked to the last made
+// record before their turn, without a translation, or with too many textures), the vertex shaders held as no input
+// layout made is for them (held), those then drawn with (hit), the input layouts made (layouts), and the milliseconds
+// from the first asked to the last made
 export const pipelineStats = (policy = 'wait') => ({ policy, made: 0, compute: 0, failed: 0, asked: 0, scouted: 0, waits: 0, waited: 0, longest: 0, skipped: 0, modules: 0, translated: 0, stored: 0,
   warm: { records: 0, asked: 0, made: 0, before: 0, failed: 0, noShader: 0, hit: 0, ms: 0 },
-  foresight: { vertex: 0, pixel: 0, asked: 0, made: 0, vertexMade: 0, failed: 0, passed: 0, hit: 0, ms: 0 } });
+  foresight: { vertex: 0, pixel: 0, layouts: 0, asked: 0, made: 0, vertexMade: 0, failed: 0, passed: 0, held: 0, hit: 0, ms: 0 } });
 export const statsLine = (s) => `${s.made} made (${s.asked} at a draw, ${s.scouted} ahead of their draws, ${s.compute} compute${s.failed ? `, ${s.failed} failed` : ''}), `
   + `${s.waits} waits of ${Math.round(s.waited)} ms in all (the longest ${Math.round(s.longest)} ms), ${s.skipped} draws skipped (${s.policy}), ${s.modules} shader modules (${s.translated} shaders translated here, ${s.stored} from the page's store); `
   + `warm-up: ${s.warm.made} of ${s.warm.records} recorded made (${s.warm.hit} then used by a draw), ${s.warm.before} drawn with before${s.warm.failed ? `, ${s.warm.failed} failed` : ''}${s.warm.noShader ? `, ${s.warm.noShader} without their shaders` : ''}`
@@ -135,8 +136,9 @@ export function warmUp(record, { make, concurrency = 6, max = 8192, stats, log =
 // Most of a pipeline's first cost is its shaders' first compilation, whatever the rest of its state
 // (docs/rendering.md#pipelines): one pipeline of a shader, made while the app loads, leaves its later pipelines a few
 // milliseconds each. The guess for a pixel shader: a vertex shader made to give exactly what it takes, and the state
-// most drawn with in the records; for a vertex shader: a vertex buffer for its inputs and a depth buffer, no pixel
-// stage.
+// most drawn with in the records; for a vertex shader: the vertex buffers of the first input layout made for its
+// signature (GPU_R_LAYOUT_MADE) and a depth buffer, no pixel stage. Metal compiles how vertices are fetched into the
+// vertex shader: other buffers than its draws' leave most of its cost.
 //
 // What a translation's pixel entry takes and gives (dxbc2wgsl.js's PsIn and PsOut): its inputs at locations (their
 // interpolation and type), its outputs (location, type), whether it writes depth
@@ -146,13 +148,45 @@ export function pixelIo(wgsl) {
   const out = body('PsOut');
   return { inputs: fields(body('PsIn')), outputs: fields(out), depth: /@builtin\(frag_depth\)/.test(out) };
 }
-// a translation's vertex inputs (dxbc2wgsl.js's VsIn): location and type
-export const vertexInputs = (wgsl) => Array.from((/struct VsIn \{([^}]*)\}/.exec(wgsl)?.[1] ?? '').matchAll(/@location\((\d+)\)\s*\w+\s*:\s*([\w<>]+)/g), (m) => ({ location: +m[1], type: m[2] }));
-// a guessed pipeline's descriptor for a vertex shader of these inputs: one vertex buffer, an attribute of the input's
-// kind for each, 16 bytes apart; a depth buffer, no pixel stage. vertex.module is left for the caller
-export const guessVertexDescriptor = (inputs) => ({
+// a pipeline's vertex buffers: an input layout's elements ({name, index, format, slot, offset, instance}) matched to
+// the shader's inputs (its translation's: semantic, index, location) by semantic. `format(f)`: a DXGI format's WebGPU
+// name and bytes. strides[i]: how far apart element i's buffer's vertices are, as the draw bound it; without strides
+// (a guess) a slot's vertices are as far apart as its elements end
+export function vertexBuffers(elements, inputs, format, strides = null) {
+  const buffers = [], running = {}, ends = {};
+  for (let i = 0; i < elements.length; i++) {
+    const e = elements[i], loc = inputs.find((x) => x.semantic.toUpperCase() === e.name.toUpperCase() && x.index === e.index);
+    const [f, size] = format(e.format), off = e.offset === 0xFFFFFFFF ? (running[e.slot] ?? 0) : e.offset;
+    running[e.slot] = off + size; ends[e.slot] = Math.max(ends[e.slot] ?? 0, off + size);
+    if (!loc) continue;
+    buffers[e.slot] ??= { arrayStride: strides ? strides[i] : 0, stepMode: e.instance ? 'instance' : 'vertex', attributes: [] };
+    buffers[e.slot].attributes.push({ shaderLocation: loc.location, offset: off, format: f });
+  }
+  for (let i = 0; i < buffers.length; i++) buffers[i] ??= { arrayStride: 0, attributes: [] };
+  if (!strides) buffers.forEach((b, slot) => { if (b.attributes.length) b.arrayStride = Math.ceil(ends[slot] / 4) * 4; });
+  return buffers;
+}
+// a DXBC container's input signature as a string: each input's semantic and index, in order ('' without one). An
+// input layout fits the vertex shaders whose signature is its container's (GPU_R_LAYOUT_MADE)
+export function inputSignature(bytes) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), u = (o) => (o + 4 <= dv.byteLength ? dv.getUint32(o, true) : 0), out = [];
+  for (let i = 0; i < u(28); i++) {
+    const at = u(32 + 4 * i), tag = u(at); if (tag !== 0x4E475349 && tag !== 0x31475349) continue;   // ISGN, ISG1
+    const from = at + 8, v1 = tag === 0x31475349, step = v1 ? 32 : 24;
+    for (let k = 0; k < u(from); k++) {
+      const e = from + 8 + step * k + (v1 ? 4 : 0); let name = '';
+      for (let o = from + u(e); o < bytes.length && bytes[o]; o++) name += String.fromCharCode(bytes[o]);
+      out.push(`${name.toUpperCase()}${u(e + 4)}`);
+    }
+    break;
+  }
+  return out.join(',');
+}
+// a guessed pipeline's descriptor for a vertex shader with those vertex buffers: a depth buffer, no pixel stage.
+// vertex.module is left for the caller
+export const guessVertexDescriptor = (buffers) => ({
   layout: 'auto',
-  vertex: { entryPoint: 'main', buffers: inputs.length ? [{ arrayStride: 16 * inputs.length, attributes: inputs.map((a, i) => ({ shaderLocation: a.location, offset: 16 * i, format: `${typeKind(a.type) === 'float' ? 'float' : typeKind(a.type)}32x4` })) }] : [] },
+  vertex: { entryPoint: 'main', buffers },
   primitive: { topology: 'triangle-list' },
   depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less' },
 });

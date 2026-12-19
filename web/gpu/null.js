@@ -244,6 +244,7 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
     case GPU.R_ROOTSIG: rootsigs.set(w[0], parseRootSignature(g.copy(at + 8, w[1]))); trace(`root signature ${w[0]} (${w[1]} bytes)`); break;
     case GPU.R_SUBMIT: book.submit(); trace(`record SUBMIT (${n} bytes)`); break;
     case GPU.R_SHADER_MADE: pipes.stats.foresight[w[0] === 1 ? 'pixel' : 'vertex']++; trace(`shader made: ${w[0] === 1 ? 'pixel' : 'vertex'} ${digestOf(g, at + 12, w[2])}`); break;
+    case GPU.R_LAYOUT_MADE: pipes.stats.foresight.layouts++; trace(`input layout made: ${w[0]} elements, for the signature of ${digestOf(g, at + w[2], w[3])}`); break;
     case GPU.R_PSO: {
       const kind = w[2], base = at + 16, shaders = []; psos++;
       pipes.pso(w[0], Array.from({ length: kind === 1 ? 0 : w[3] }, (_, i) => g.u32[(at + 16 + 656 + 32 * i + 16) / 4]), kind);
@@ -303,5 +304,5 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
     summary: () => (count.records ? `gpu (null back end): ${count.shaders} shaders, ${count.pipelines} pipelines, ${count.samplers} samplers, ${count.passes} passes, ${count.draws} draws (${count.indices} vertices), `
       + `${count.bufferWrites} buffer and ${count.textureWrites} texture writes (${count.bytes} bytes), ${presents} presents; ${count.errors} of the records were inconsistent` : ''),
     // one line about the pipelines the lists' draws need (pipelines.js nullPipelines), or '' if there were none
-    pipelinesLine: () => (pipes.stats.made ? `gpu pipelines (null back end): ${pipes.stats.made} different pipelines drawn with${pipes.stats.foresight.pixel + pipes.stats.foresight.vertex ? `; ${pipes.stats.foresight.vertex} vertex and ${pipes.stats.foresight.pixel} pixel shaders made before their pipelines` : ''}` : '') };
+    pipelinesLine: () => (pipes.stats.made ? `gpu pipelines (null back end): ${pipes.stats.made} different pipelines drawn with${pipes.stats.foresight.pixel + pipes.stats.foresight.vertex ? `; ${pipes.stats.foresight.vertex} vertex and ${pipes.stats.foresight.pixel} pixel shaders and ${pipes.stats.foresight.layouts} input layouts made before their pipelines` : ''}` : '') };
 }

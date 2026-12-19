@@ -207,7 +207,10 @@ shader's clip distances when its device has no \`clip-distances\`: [shaders.md](
 A shader record (\`GPU_R_SHADER_MADE\`) says that the app made a vertex or a pixel shader, with its container, before
 any pipeline state carries it (Direct3D 11's front end sends one at each \`CreateVertexShader\` and
 \`CreatePixelShader\`). A host may compile the shader ahead of its first draw, on a pipeline it guesses; it draws
-nothing with it, and may pass over the record.
+nothing with it, and may pass over the record. An input layout record (\`GPU_R_LAYOUT_MADE\`) says that the app made an
+input layout (\`CreateInputLayout\`): its elements, as a pipeline state record carries them, and the container whose
+input signature it was made for. A host may use it to guess the vertex buffers of the vertex shaders of that signature,
+and may pass over it.
 
 A shader of a pipeline state may be a SPIR-V module (Vulkan's), whose translation is named by the first 16 bytes of the
 SHA-256 of its bytes ([recipe.md](recipe.md#shaders); \`web/gpu/spirv.js\`). Its record has a trailer, which the
