@@ -16,6 +16,20 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>BioShock Remastered's first pictures in Chrome: its logos and its main menu <span class="d">2026-12-19</span><span class="tag">PR #374</span></h3>
+<p>With the buffers' rings still cut by hand (the fix for the game's 50,176 constant buffers is another pull request's),
+the game was run in headless Chrome on an Apple M1's GPU and on SwiftShader. It plays its logos' films and draws its
+main menu over a film; the menu answers the keyboard and the mouse; a new game gets to its loading screen
+(<code>docs/bioshock.md</code>). Four faults stood in the way, each now in a program of our own (<code>fixtures/d3d11-formats</code>,
+<code>tests/run.sh d3d11formats</code>):</p>
+<ul>
+<li><b>The page runs an app from a folder as Node does.</b> A name on <code>c:/</code> is read below the folder (a DLL lifted from <code>WINDOWS/system32</code> was not found). A file of more than 64 MiB is read by pieces of 1 MiB, as an image's is: the game's start made 141,353 requests and took 200 s; it makes 1,066 and takes 41 s.</li>
+<li><b>A 32-bit app with more than 2 GiB runs in the page.</b> An address above 2 GiB reached the page's WASI and file functions as a negative number; the first wait of a thread whose stack was up there threw.</li>
+<li><b>A render target of signed bytes</b> (<code>R8G8B8A8_SNORM</code>) is drawn into as it is where the device can (<code>texture-formats-tier1</code>, which the M1 has), and is made of 16-bit floats elsewhere. WebGPU refused it before.</li>
+<li><b>A texture of alpha only</b> (<code>A8_UNORM</code>) reads as (0, 0, 0, alpha), through a swizzled view. It read as red, and the game's interface text was filled rectangles.</li>
+<li><code>tools/run-chrome.mjs</code> says when the page's process ends, and stops, where it waited for its time-out.</li>
+</ul>
+
 <h3>Direct3D 11 shaders checked against a reference <span class="d">2026-12-18</span><span class="tag">PR #369</span></h3>
 <p>The DXBC translator (<code>web/gpu/dxbc2wgsl.js</code>) is now checked for what its WGSL computes, not only for WGSL that
 compiles. <code>tools/dxbc-wgsl/dxbc-ref.mjs</code> interprets the bytecode as the Direct3D 11 specification says, with how far a
