@@ -245,3 +245,173 @@ level 1.386 ms a frame before, 1.375 after (-0.8 %), its tutorial +1.4 % (limit 
   be a key in the spec.
 - **Anything that guesses.** No temporal filter, no sharpening, no upscaler: each trades the app's pixels for
   invented ones. More samples and an exact filter do not.
+
+## Pipelines
+
+(2026-12-19.) A Direct3D 11 or 12 game makes its pipeline states as it meets them, and WebGPU makes a pipeline from
+each, once for each topology, vertex stride and set of targets it is drawn with: Metal compiles its shaders then.
+BioShock Remastered ships 18,460 shaders (`docs/bioshock.md`). Counted in Node (`SW_TRACE=1`): its start and menu
+make 9 pipeline states, a new game and its loading screen 15, the intro film none, the first 32 s of its first level
+583 (326 of them in the first 10 s; 204 shaders translated at run time), 90 s on the surface after that 14. Where the
+583 came, a run in Chrome on an M1 showed 41 frames in 11.3 s. A burst of some 300 new states in 10 s is the case.
+This part is `web/gpu/backend.js` and
+`web/gpu/pipelines.js` (Direct3D 11 and 12, Vulkan); Direct3D 9's and OpenGL's explicit records are not touched.
+
+### What a pipeline costs
+
+On an Apple M1 (Metal), Chrome 159, a pipeline made from each of 300 of the game's pixel shaders (a vertex shader made
+for each to feed it, blending, a depth target), with shaders no cache had compiled before:
+
+| | each |
+|---|---|
+| `createRenderPipelineAsync`, one at a time | 103 ms (median 138, the longest 272) |
+| `createRenderPipeline` (synchronous), one at a time | 111 ms |
+| 8 asked at once | 29 ms (a batch of 8 waits 200 ms, median) |
+| 30 asked at once | 18.8 ms (a batch waits 597 ms) |
+| all 300 at once | 20.5 to 26.9 ms |
+| the same 300 in a second run, the same browser profile | 0.5 ms (median 0.4) |
+| the same 300, a new browser profile | 2.3 to 3.2 ms |
+
+Two caches are behind the last two rows. Chrome keeps each pipeline Dawn compiled in the profile
+(`Default/DawnWebGPUCache`: 6.0 MB for 60 of these, about 100 KB each; it is the browser's, not the page's, and we
+cannot fill or empty it). macOS keeps Metal's compiled shaders for each app (`$(getconf
+DARWIN_USER_CACHE_DIR)/com.google.Chrome.helper/com.apple.metal`) across profiles. So a second run of a game in the
+same browser costs about 0.5 ms a pipeline whatever we do; the first run is what this part is about. A measurement of
+a first run needs shaders compiled nowhere before: `fixtures/d3d11-pipes` takes `--seed` for that.
+
+### Where the time goes: the pixel shader's first pipeline
+
+The same page, 200 of the game's pixel shaders no cache had compiled, each with a vertex shader made to feed it, 8
+pipelines asked for at once (three runs of different shaders):
+
+| | each |
+|---|---|
+| a shader module (WGSL parsed and checked: `getCompilationInfo` awaited), 600 of them at once | 0.4 to 0.5 ms |
+| the first pipeline of each pixel shader | 28 to 36 ms |
+| another of each: no blending, a strip, other strides, another depth test | 3.9 to 4.2 ms |
+| another of each, another vertex shader | 1.8 ms |
+| the same, the vertex shader with a constant buffer, the targets 16-bit floats, the pixel shader's bindings moved up | 5.4 ms |
+
+So the time is the pixel shader's first compilation, once, in whatever pipeline it first comes: not the module, and
+not the pipeline's state. Making modules earlier gains about nothing. A pipeline made of each pixel shader as soon
+as the app makes the shader (BioShock Remastered makes its shaders on its loading screen, long before its draws)
+would leave each later pipeline of it 2 to 5 ms. The page does not see a shader until a pipeline state carries it
+([host.md](spec/host.md#rings)): that would take a record of its own from the runtime, not done.
+
+### What the back end did
+
+A draw whose pipeline was not made waited for it: the ring stopped there, and the next new pipeline was asked for
+only then. A frame meeting 30 new pipelines waited for 30 compilations one after another. Each new shader cost two
+fetches (`.wgsl`, `.json`); each shader's WGSL was kept for the run, its module made when its pipeline state came (a
+Direct3D 11 pixel shader's twice: as it is, and with its bindings moved up); every pipeline state's record had its two
+containers copied, the vertex shader's kept; nothing was ever let go.
+
+### What it does now
+
+- **The rest of the list is asked for with the first.** When a draw meets a pipeline that is not made, the back end
+  reads the rest of the list (the frame, for Direct3D 11) with a copy of the state a pipeline depends on (pipeline
+  state, topology, vertex buffers' strides, index format, targets, depth bias) and asks for every pipeline its draws
+  will need that is not made or being made, all at once. Then it waits for the draw's. The draws after it find theirs
+  made or nearly. The picture is the same: every draw is drawn, in its order. A draw whose pipeline depends on the
+  views bound (a pixel shader with more textures than a stage takes, a SPIR-V one's texel buffers) is left to its
+  own time.
+- **Holding only the draws that need a missing pipeline was not done.** The draws after one share its pass, its
+  targets and its blending order; drawing them first changes the picture, and keeping them back until the pipeline
+  comes is waiting with more code. A frame's time and skipping are the options below.
+- **`&pipelines=`** (the page's query; `PAGE=pipelines=skip` with `tools/run-chrome.mjs`): `wait`, the default;
+  `skip`: a draw whose pipeline is not made is not drawn (the pipeline is made meanwhile, and drawn with when it is
+  there); `<ms>`: a frame waits for pipelines only until that many milliseconds after the last frame was shown (its
+  own work counts), then skips. Skipping changes the picture: what a skipped draw would have drawn is missing from
+  that frame, and from what later passes read of it (a shadow map, a G-buffer). It is off by default for that.
+- **A recipe's default**: `[shaders] pipeline_wait = <ms>` ([spec](spec/recipe.md#shaders)) goes into the image's
+  config (`run.pipeline_wait`), and the page takes it as `&pipelines=<ms>` unless the query says another. An app
+  that must keep its frames short (a game that counts its own time a frame, below) says so in its recipe.
+- **The counters**, in both back ends' stats: `stats.pipes` in the page (`made`, `asked` at a draw, `scouted` ahead
+  of their draws, `compute`, `failed`, `waits`, `waited` ms, `longest`, `skipped`, shader `modules`, `translated`
+  here, `stored`, and the warm-up's), and `stats.frameGaps` (the longest time between two presents, how many over 50
+  and 250 ms). The page says them in a line when the app ends:
+  ```
+  gpu pipelines: 400 made (20 at a draw, 380 ahead of their draws, 0 compute), 146 waits of 12472 ms in all (the
+  longest 697 ms), 0 draws skipped (wait), 104 shader modules (104 shaders translated here, 0 from the page's store);
+  warm-up: 0 of 0 recorded made (0 then used by a draw), 0 drawn with before; frames: the longest gap 710 ms, ...
+  ```
+  Node's null back end counts the different pipelines the lists' draws need, as the page keys them
+  (`pisco: gpu pipelines (null back end): 400 different pipelines drawn with`).
+- **The record and the warm-up.** The page records every pipeline drawn with (its key: the WebGPU descriptor with
+  each module named by its shader's digest; [the format](spec/shaders.md#the-pipelines-record)) and how many frames
+  used it. It keeps the record in its own storage, OPFS (`pisco-pipelines/<app>.txt.gz`, gzipped: 16,384 pipelines
+  are about 10 MB of text and 150 KB stored), every 30 s while new pipelines come and when the app ends; it is sent
+  nowhere. When the next run's first pipeline state comes, the page makes the record's pipelines in the background,
+  most used first, six at a time, the first frame not waiting: a draw that meets one finds it made. Only the shaders
+  the record names are fetched and only their modules made. `&warmup=0`: neither read nor kept (a run as the first).
+  A recipe can ship a record as `[shaders] pipelines` ([spec](spec/recipe.md#shaders)); `PIPELINES=<file> node
+  tools/run-chrome.mjs ...` writes one out at the end of a run.
+- **The shaders the page translates are kept.** A DXBC shader the image has no translation of is translated by the
+  page; its translation now goes into the Cache API (`pisco-shaders-<the translator's digest>`, at most 32,768, the
+  browser may drop them), so a later run neither fetches nor translates it again, and the warm-up can make its
+  pipelines. A shader the image has is fetched as before (two files; the browser's HTTP cache serves them again).
+- **Memory.** A shader's module is made when a pipeline first needs it, not when its pipeline state comes; a pixel
+  shader whose root signature gives the stages parameters of their own always takes its bindings moved up (one
+  module, whatever vertex shader it is drawn with, where it had two). Its WGSL is let go once its module is made and
+  fetched again if another form of it is needed (one translated here is kept unless the store has it). A pipeline
+  state's containers are read where the record has them; a shader's bytes are copied only the first time its digest
+  is met, and the vertex shader's are not kept.
+
+### Measured
+
+`fixtures/d3d11-pipes` (`tests/run.sh d3d11pipes d3d11pipesgfx`): 3,000 pipelines of WebGPU (1,500 pipeline states,
+750 pixel shaders), new ones in every frame, on the M1 (Metal, Chrome 159), each run with shaders no cache had
+compiled (`--seed`). Its shaders are cheaper to compile than the game's: about 4 ms a pipeline one at a time, 2.2 ms
+asked together (about 100 ms and 19 ms for the game's, above).
+
+30 new pipelines a frame, the app not held to 60 Hz (`SW_CLOCK`), 110 frames:
+
+| | the run | a frame, median | the longest |
+|---|---|---|---|
+| before | 14.3 to 18.2 s | 139 to 187 ms | 167 to 245 ms |
+| asked together (`wait`) | 6.6 to 7.4 s | 66 to 74 ms | 76 to 146 ms |
+| the same, a second run in the same profile (the record warmed up, the shaders from the store) | 0.6 to 1.4 s | 6 to 13 ms | 15 to 28 ms |
+
+6 new pipelines a frame, presents held to 60 Hz (`--vsync`, no virtual clock), 510 frames (8.5 s at 60 Hz), the
+shaders in files beside the app as an image's are:
+
+| | the run | a frame, median | the longest | draws skipped |
+|---|---|---|---|---|
+| before | 15.8 s | 32 ms | 56 ms | 0 |
+| asked together (`wait`) | 9.7 s | 19.4 ms | 37 ms | 0 |
+| `wait`, with a record shipped (its 3,000 pipelines, made from the start) | 8.8 s | 16.8 ms | 36 ms | 0 |
+| `pipelines=skip` | 8.5 s | 16.3 ms | 38 ms | 8,643 |
+
+The same, the shaders translated by the page (none beside the app), two runs each, alternated:
+
+| | the run | a frame, median | the longest | draws skipped |
+|---|---|---|---|---|
+| `wait` | 11.2 to 11.5 s | 22.1 to 22.2 ms | 38 to 47 ms | 0 |
+| `pipelines=20` (a frame waits until 20 ms after the last) | 10.7 to 10.9 s | 21.1 to 21.4 ms | 32 to 33 ms | 2,328 to 2,544 |
+| `pipelines=skip` | 8.5 s | 15.9 ms | 33 ms | 5,720 to 5,805 |
+
+With `pipelines=20` no wait was longer than 23 ms; a frame took up to 13 ms more than its 20 for its own draws.
+
+With the record the ring waited 1.1 s in all, against 8.5 s without. Memory, 3,000 pipelines (the app not held):
+the GPU process's largest RSS 1,081 MiB before, 724 MiB after (759 shader modules made, where there were 1,509). The
+page's own process: 913 and 949 MiB, most of it the app's memory.
+
+The machine was shared with other work while these ran; runs of the same build varied by up to a quarter, so the
+ranges are of three to six runs where there are ranges.
+
+### Not done
+
+- **The game with this change.** Its counts are above; its first level's frames with the pipelines asked for
+  together, with a record, or with `pipelines=skip` were not measured here. From the table of the game's shaders:
+  a frame meeting 8 new pipelines waited for 8 one after another (about 0.8 s) and now waits for 8 at once (about
+  0.2 s); a record made in an earlier run, or Chrome's cache, takes most of it away. That is an estimate.
+- **One fetch a shader** for the image's translations: they stay two files. One file would change every image's
+  `shaders` layer and the spec of the translation; the browser's HTTP cache serves the second run.
+- **Pipeline states by digest.** A Direct3D 11 pipeline state record still carries its two containers
+  ([host.md](spec/host.md#rings)); the back end no longer copies or keeps them. Naming them by digest needs a
+  change to the host interface and to the captures of `SW_GPU_CAPTURE`; not done.
+- **Letting pipelines and modules go.** None is dropped while the run goes on. Whether the GPU process frees a
+  module while pipelines made from it live was not measured; dropping pipelines makes a later draw wait again (0.5
+  ms a pipeline from Chrome's cache). The modules made only when needed were the measured saving (above).
+- **The warm-up on a real game.** It runs six at a time whatever the device; on SwiftShader it competes with the
+  app's own pipelines (a second run of the fixture there waited about as long as the first).
