@@ -26,7 +26,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <d3d11.h>
-#include <dxgi1_2.h>
+#include <dxgi1_4.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -254,6 +254,14 @@ int main(int argc, char **argv) {
   printf("many: IDXGIDevice and IDXGIDevice1 (frame latency %u), the device back from it %s; its adapter %s by GetAdapter and GetParent, %s a name and %s video memory; the adapter's factory as IDXGIFactory, 1 and 2\n",
          latency, again == dev ? "the same" : "another", adapter == adapter1 ? "the same" : "another", ad.Description[0] && ad.Description[0] != 0xEEEE ? "with" : "without",
          ad.DedicatedVideoMemory || ad.SharedSystemMemory ? "some" : "no");
+  // the card's own memory, as a game takes it for its texture budget: 1 GiB or more, not negative as a signed number of
+  // the program's width, and what IDXGIAdapter3 gives as the budget
+  IDXGIAdapter3 *adapter3; DXGI_QUERY_VIDEO_MEMORY_INFO vm; memset(&vm, 0xEE, sizeof vm);
+  check(IDXGIAdapter_QueryInterface(adapter, &IID_IDXGIAdapter3, (void **)&adapter3), "QueryInterface (IDXGIAdapter3)");
+  check(IDXGIAdapter3_QueryVideoMemoryInfo(adapter3, 0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &vm), "QueryVideoMemoryInfo");
+  printf("many: the adapter's own video memory: %s, its budget %s\n", (SSIZE_T)ad.DedicatedVideoMemory >= (SSIZE_T)1 << 30 ? "1 GiB or more" : ad.DedicatedVideoMemory ? "too little, or negative" : "none",
+         vm.Budget == ad.DedicatedVideoMemory ? "the same" : "another");
+  IDXGIAdapter3_Release(adapter3);
   ID3D11Device_Release(again); IDXGIAdapter_Release(adapter1);
   if (display) {
     IDXGIOutput *output, *none = 0; DXGI_OUTPUT_DESC od; UINT n = 0, n2;

@@ -3,7 +3,7 @@ swap12: D3D12CreateDevice: 00000000
 swap12: CreateCommandQueue: 00000000
 swap12: CreateDXGIFactory2 as IDXGIFactory5: 00000000
 swap12: EnumAdapters1(0): 00000000
-swap12: adapter: 00000000 vendor 0 device 0 flags 0, video memory none, a name yes
+swap12: adapter: 00000000 vendor 0 device 0 flags 0, video memory some, a name yes
 swap12: EnumOutputs(0): 887a0002
 swap12: CheckInterfaceSupport(IDXGIDevice): 887a0004
 swap12: the adapter's parent: 00000000, a factory
