@@ -235,6 +235,41 @@ reading it first.</p>
 <li>With no option the frames are the same bytes as before. A Direct3D 9 program of our own checks all of it (<code>tests/run.sh picture</code>). Measured on a software GPU only: no frame rate of a real GPU yet.</li>
 </ul>
 
+<h3>AArch64: pisco as a faster tier above a JIT, in the same wasm process <span class="d">2026-12-16</span><span class="tag">PR #355</span></h3>
+<p>A JIT that compiles AArch64 to wasm as it runs profiles itself; pisco lifts only the hot code in the background,
+loads it into the running program, lifts again what keeps going back to the JIT, keeps the module for the next start
+and shares a framework's module between apps. Measured in Node on a 4-core x86-64 VM, on the repo's test programs
+(not iOS), median ms a frame:</p>
+<ul>
+<li><b><code>fixtures/a64mega</code>'s frames:</b> 6.2 to 6.7 with the JIT alone, 1.4 to 2.3 lifted.</li>
+<li><b>Message sends to 512 classes:</b> 5.2 with the JIT alone, 2.5 lifted, 0.9 with <code>IC=1</code> (an inline cache at each send site; C straight to wasm: 0.8 to 1.2).</li>
+<li><b>The first lift</b>, from the profile to a loaded module, took 0.16 to 0.6 s on the frame workloads and 1.9 to 7.6 s for 512 to 2,048 classes, while the JIT kept running.</li>
+</ul>
+<p><code>tools/aotjit</code> adds <code>a2w.py</code> (a simple AArch64-to-wasm JIT), <code>live.sh</code>, <code>live.mjs</code> and <code>live-lift.sh</code>. The lifter's
+new <code>LIFTER_A64_*</code> options are each off by default, and its output without them is what it was. New test steps:
+<code>a64live</code>, <code>a64ic</code>, <code>a64a2w</code>, <code>a64hyb</code>, <code>a64xregs</code>, <code>a64flags</code>, <code>a64hle</code>, <code>a64fma</code>. <code>docs/research/ios-aot-jit.md</code>
+has the measurements and how to run it.</p>
+
+<h3>AArch64 lifter: a return in bit 0, the call lookup inline, a JIT's call targets <span class="d">2026-12-16</span><span class="tag">PR #354</span></h3>
+<p>Lifted AArch64 code paid a global store and load on every return, an out-of-line call to find an indirect call's
+target, and an indirect call for every message send and virtual call. In wasm (<code>tools/perf/a64/ab.sh</code>, Node 24,
+median of 7): message sends 350 to 321 ms, virtual calls 556 to 414 ms, and 199 and 272 ms with a JIT's call targets.</p>
+<ul>
+<li><b><code>ret</code></b> returns the address with bit 0 set, and <code>a_finish</code> loops while it is clear; <code>A_RET</code> is gone.</li>
+<li><b><code>a_chunk</code>'s cache hit</b> is inline in the header.</li>
+<li><b><code>LIFTER_A64_TARGETS=&lt;file&gt;</code></b> (a JIT's profile): <code>blr</code> and <code>br</code> at a listed site call the targets' functions directly when the register holds one. Any other address goes the usual way.</li>
+<li><b><code>LIFTER_A64_JIT=1</code></b> hands untranslated code to an emulator's <code>a_jit</code> instead of trapping, and <b><code>LIFTER_A64_ONLY=&lt;file&gt;</code></b> lifts only the listed functions. <code>tools/aotjit/run.sh</code> runs that mix natively with Unicorn as the JIT: 4 to 18 times faster than the JIT alone, every checksum the host's.</li>
+</ul>
+
+<h3>AArch64: a benchmark of seven workloads, a checksum test and a timing script <span class="d">2026-12-16</span><span class="tag">PR #353</span></h3>
+<p>Nothing measured or checked the AArch64 front end's code as a whole program before; <code>a64insn</code> lifts one word at a
+time.</p>
+<ul>
+<li><b><code>fixtures/a64bench</code>:</b> fib, FNV over 64 MB, a heapsort, a float transform clang turns into NEON, random loads, Objective-C-shaped message sends through a dyld-style stub, and C++-shaped virtual calls.</li>
+<li><b><code>tests/run.sh a64bench</code></b> (a default step, about 5 s) builds it for aarch64 Linux, lifts it, runs it natively and checks each checksum against the same C built for the host.</li>
+<li><b><code>tools/perf/a64/ab.sh &lt;lifter&gt; &lt;lifter&gt;</code></b> times two lifters' code in Node beside the same C compiled straight to wasm. It needs only clang's wasm32 target, not wasi-sdk. <code>docs/speed.md</code> has an AArch64 section.</li>
+</ul>
+
 <h3>AArch64 lifter: a call that comes back elsewhere returns from its chunk <span class="d">2026-12-16</span><span class="tag">PR #357</span></h3>
 <p>A call's check that it came back to the instruction after it (it did not after a <code>longjmp</code>) jumped to the chunk's
 dispatch switch. In a function with 2,000 calls that is 2,000 edges into one block, and clang took minutes on it for
