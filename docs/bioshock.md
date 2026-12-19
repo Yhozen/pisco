@@ -1,15 +1,18 @@
-# BioShock Remastered (2026-12-18)
+# BioShock Remastered (2026-12-19)
 
 A 32-bit Windows game of 2016 on Direct3D 11: Unreal Engine 2.5 with Havok, a Flash user interface, Bink movies and
-FMOD Ex. This page is its census (milestone BS0), how its code is built (BS1) and how far it starts in Node (BS2):
-what it is made of, what it asks of Windows, the choices made for each library, and the start's progress one fix at a
-time. The game's files, Microsoft's DLLs, lifted code, logs and pictures stay outside the repository: this page
+FMOD Ex. This page is its census (milestone BS0), how its code is built (BS1), how far it starts in Node (BS2) and
+what it draws in Chrome (BS3): what it is made of, what it asks of Windows, the choices made for each library, and
+the start's progress one fix at a time. The game's files, Microsoft's DLLs, lifted code, logs and pictures stay outside the repository: this page
 holds names, counts, sizes and hashes only.
 
 Where it stands: its code builds from an installed folder, and it starts in Node in strict mode as far as its
 Direct3D 11 device and swap chain. Then the module's memory is full: the game makes 50,176 constant buffers, and the
-runtime keeps up to 1 MiB for each ([below](#the-constant-buffers)). The recipe names the installer and its steps, but `pisco build` has not
-made its image: 22 GB is more than it can hold yet.
+runtime keeps up to 1 MiB for each ([below](#the-constant-buffers)). With the buffers' rings cut to 16 KiB by hand, a
+trial that is not in the code, it goes on, and in Chrome on an Apple M1's GPU **it plays its logos' films and draws
+its main menu, which answers the keyboard and the mouse** ([In Chrome](#in-chrome)). A new game gets to its loading
+screen and stops presenting frames there. The recipe names the installer and its steps, but `pisco build` has not
+made its image yet.
 
 ## The files
 
@@ -232,6 +235,13 @@ SW_STRICT=1 SW_TRACE=1 SW_CLOCK=16667 node web/run-node.mjs out/bioshock/wasm/ap
 The build takes 365 s with four compilers at once, and the start 39 s to where it stops (an M1, Node 24;
 with tracing of every call it is minutes).
 
+In Chrome, from the same folder (`GPU=host`: the machine's own GPU, not SwiftShader; a session's shots go to
+`out/bioshock/wasm/shots/`, which is not the repository's):
+
+```sh
+GPU=host SW_CLOCK=16667 SW_SESSION=<session.json> node tools/run-chrome.mjs out/bioshock/wasm/app.wasm stage/BioshockHD.exe -nointro
+```
+
 ## Progress
 
 How far the start gets in Node with `SW_STRICT=1`, after each fix. No C++ exception was thrown on the way to the
@@ -284,18 +294,59 @@ constant buffer is written once in 38 frames on average; the buffer written most
 to make a buffer cost what it is used for: nothing until it is written, and copies as the writes ask for them. The
 same holds for the back end's GPU buffers, 64 KiB longer than the ring each.
 
+## In Chrome
+
+All of this is with the buffers' rings cut to 16 KiB by hand, from a folder, in headless Chrome 159 on an Apple M1
+(`GPU=host`: WebGPU on Metal) and on SwiftShader. Pictures are described, not kept.
+
+What stopped it between "frames are presented" in Node and a picture, in order:
+
+| # | Fixed | Then |
+|---|---|---|
+| 16 | (the first run in the page) | `D3DCompiler_43.dll` is not found: the page read no `c:/` name for an app run from a folder; Node reads them below the folder |
+| 17 | the page reads `c:/` names below the folder | an exception in the first wait of a thread whose stack is above 2 GiB: the page's WASI functions took the address as a negative number |
+| 18 | the page takes every address as unsigned | WebGPU refuses a texture: the game draws into one of signed bytes (`R8G8B8A8_SNORM`, the size of the screen), which WebGPU draws into only with `texture-formats-tier1` (the M1 has it, SwiftShader does not) |
+| 19 | such a target is drawn into where the device can, else made of 16-bit floats | **the first picture: the main menu**, over a film of a lighthouse at night. Its eight entries and the version are filled rectangles |
+| 20 | a texture of alpha only (`A8_UNORM`: the interface's text) reads as (0, 0, 0, alpha), not as red | the menu is drawn as it should be: NEW GAME, LOAD GAME, CREDITS, DIRECTOR'S COMMENTARY, MUSEUM, ADDITIONAL CONTENT, OPTIONS, EXIT, and "VERSION 1.0.122872" |
+
+The start took 200 s in the page, 39 s in Node. The page read a folder's file of more than 64 MiB with one request a
+read, and the game reads its shader cache (88 MB) a few bytes at a time: 141,353 requests. Read by pieces of 1 MiB,
+as an image's large files are, it is 1,066 requests and 41 s to the first frame.
+
+Seen, on the M1's GPU and the same on SwiftShader:
+
+- **Without `-nointro`**: 2K's logo, a film of a gramophone, the logos of 2K Australia and 2K Marin, "Powered by
+  Unreal Technology", two pages of legal text, then the menu. All Bink films, drawn whole.
+- **The menu** over its film. Down three times moves the highlight to DIRECTOR'S COMMENTARY. The mouse moves the
+  game's own cursor (by 1.6 pixels for each pixel of motion, the game's doing), and a click on ADDITIONAL CONTENT
+  opens the Challenge Rooms' page with its BACK and CONTINUE buttons, then the list of three rooms with a tool tip.
+  Esc goes back, and Esc at the menu asks "Exit to Windows?" with YES and NO.
+- **NEW GAME**: the brightness page (a picture, a slider, two buttons), "Select A Difficulty" with its four
+  choices, then the loading screen: a green frame, pictures of the game that change, a quotation under each. On a
+  virtual clock the loading screen was drawn for 3,700 frames. On the host's clock it is drawn for about 20 s, then
+  no frame is presented any more, in Node as in Chrome; the page's process ended some 100 s later. Not found out
+  yet: what the game waits for.
+- The game takes the largest mode the DXGI output lists, 1920x1200, whatever the recipe's `display` says: its films
+  are 1920x1080 and are shown with black bars above and below.
+
+Two pixel shaders of the menu's frames are not translated (`dcl_indexRange`, below): their draws are skipped, and
+what they would add to the picture is not known.
+
+`fixtures/d3d11-formats` is a program of our own with the same four faults in it (`tests/run.sh d3d11formats`,
+`d3d11formatsgfx`).
+
 ## What it needs next
 
 - **Buffers that cost what the app asked for** ([the constant buffers](#the-constant-buffers)): the stop today.
 - **Two pixel shaders** with `dcl_indexRange`, which the host does not translate.
-- **A picture**: what the frames show, in Chrome. With the null GPU the game presents frames and nothing is seen.
+- **The level**: what stops the frames after the loading screen.
 - **Exceptions in 32-bit code.** No C++ exception was thrown up to the frames, and no structured one but those
   that name a thread (above; a fourth names the "Renderer" thread), which must go on returning to the code after `RaiseException`. The exe imports
   `_CxxThrowException` and `__CxxFrameHandler3` from `msvcr110.dll`, which is lifted, so a throw will run
   Microsoft's own unwinder over the lifted frames.
 - **`pisco build` of the recipe**: an image of 22 GB. The recipe has not been built that way yet; its lift from
   the image's own files should be the one measured here, since the files are the same by sha256.
-- Not looked at yet: whether sound is heard, the Flash interface, input in the game, saves, and Chrome.
+- Not looked at yet: whether sound is heard, input in the game, saves, and how fast it is.
 
 ## Milestones
 
@@ -304,5 +355,5 @@ same holds for the back end's GPU buffers, 64 KiB longer than the ring each.
 | BS0 | the census: this page | done |
 | BS1 | builds: the recipe, its code lifted and compiled | from an installed folder (`tests/run.sh bioshock`); the recipe's image not yet made by `pisco build` |
 | BS2 | starts in Node, strict | as far as the Direct3D 11 device and swap chain; then the memory is full |
-| BS3 | the first frame in Node (the null GPU), then in Chrome | frames in Node with the buffers' rings cut to 16 KiB by hand; in the code as it is, the memory is full first. Chrome not tried |
-| BS4 | the menu, sound, a level | not started |
+| BS3 | the first frame in Node (the null GPU), then in Chrome | with the buffers' rings cut to 16 KiB by hand: frames in Node, and in Chrome the logos' films and the menu, drawn as they should be. In the code as it is, the memory is full first |
+| BS4 | the menu, sound, a level | the menu answers the keyboard and the mouse (with the same trial); a new game stops presenting frames after its loading screen. Sound not listened to |
