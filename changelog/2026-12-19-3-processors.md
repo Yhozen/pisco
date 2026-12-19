@@ -11,6 +11,7 @@ time-out. Every app was told of one processor.
   nothing, as before; never the host's own count, so an app does the same on every host. It changes what the app is
   told, not how its threads run.
 - **BioShock Remastered's recipe says four.** Its first level loads and its opening plays in Chrome on an Apple M1's
-  GPU: the film in the plane, the title, the sea from under water (`docs/bioshock.md`). 100 s into the level the game
-  is at its menu again, which is not explained yet.
+  GPU: the film in the plane, the title, the sea from under water, then the surface with the hint "Press W, S, A
+  and D to MOVE" at 60 to 70 frames a second (`docs/bioshock.md`). Much of that last scene is not drawn: WebGPU
+  refuses three things there.
 - `fixtures/win32api` prints what the five functions say; its second recipe says four (`tests/run.sh win32api`).

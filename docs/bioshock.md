@@ -11,9 +11,9 @@ Direct3D 11 device and swap chain. Then the module's memory is full: the game ma
 runtime keeps up to 1 MiB for each ([below](#the-constant-buffers)). With the buffers' rings cut to 16 KiB by hand, a
 trial that is not in the code, it goes on, and in Chrome on an Apple M1's GPU **it plays its logos' films and draws
 its main menu, which answers the keyboard and the mouse** ([In Chrome](#in-chrome)). A new game loads its first
-level and plays its opening: the film in the plane, the title, the sea seen from under water. Some 100 s after the
-level starts the game is at its main menu again, and why is not known. The recipe names the installer and its steps,
-but `pisco build` has not made its image yet.
+level, plays its opening (the film in the plane, the title, the sea seen from under water) and gives the player the
+game: at the surface, "Press W, S, A and D to MOVE". Much of that scene is not drawn yet. The recipe names the
+installer and its steps, but `pisco build` has not made its image yet.
 
 ## The files
 
@@ -328,14 +328,16 @@ Seen, on the M1's GPU and the same on SwiftShader:
   choices, then the loading screen: a green frame, pictures of the game that change, a quotation under each, for
   30 s.
 - **The first level** (M1's GPU, the host's clock): a film of the plane's cabin, a hand with a cigarette; the title;
-  then the game's own picture, the sea from under water with bubbles and a wreck going down, then grey smoke at
-  the surface. 86 draws a frame in the film and 106 to 172 in the sea; 80 to 170 frames a second, and 4 a second for
-  the 11 s in which the sea's pipelines are made. 197 s after the page opened the game is at its main menu again,
-  with the menu drawn. In Node, where no picture is drawn, the same run makes no new thread and opens no film at
-  that time. Not found out: why.
-- **WebGPU refuses three things in the level**, 6,153 errors in the run: a pipeline without colour targets used in
+  then the game's own picture, the sea from under water with bubbles and a wreck going down; then the surface at
+  night, where the game is the player's: black water with orange and white glints, orange smoke, and the hint
+  "Press W, S, A and D to MOVE". The fire, the plane's tail and the lighthouse of that scene are not drawn. 86
+  draws a frame in the film, 160 to 190 under water, 340 to 390 at the surface; 60 to 70 frames a second at the
+  surface. No key was pressed there yet.
+- **WebGPU refuses three things in the level**, 21,000 errors in 140 s: a pipeline without colour targets used in
   a pass that has one (`RG11B10Ufloat` and a depth buffer), a texture of `R32Float` bound where the shader samples
-  a depth texture, and blending into `R32Float`. The draws they belong to are lost.
+  a depth texture, and blending into `R32Float`. The draws they belong to are lost: what is missing of the scene.
+- With two processors, a trial before the recipe said four, one run was at the main menu again 100 s into the
+  level. With four it was not, in the one run made.
 - **The size.** At its first start the game takes the largest mode the DXGI output offers. That was 1920x1200,
   whatever the recipe's `display` said: its films, 1920x1080, had black bars above and below. The output now offers
   the modes that fit the recipe's display ([spec](spec/platforms/windows.md)), and the game makes its swap chain at
@@ -366,8 +368,7 @@ functions say, with a recipe that says nothing and with one that says four (`tes
 
 - **Buffers that cost what the app asked for** ([the constant buffers](#the-constant-buffers)): the stop today.
 - **Two pixel shaders** with `dcl_indexRange`, which the host does not translate.
-- **The level**: why the game is at its menu again 100 s into its first level in Chrome, and the three things
-  WebGPU refuses there.
+- **The level**: the three things WebGPU refuses there, and playing it: moving, the lighthouse, the bathysphere.
 - **Exceptions in 32-bit code.** No C++ exception was thrown up to the frames, and no structured one but those
   that name a thread (above; a fourth names the "Renderer" thread), which must go on returning to the code after `RaiseException`. The exe imports
   `_CxxThrowException` and `__CxxFrameHandler3` from `msvcr110.dll`, which is lifted, so a throw will run
@@ -384,4 +385,4 @@ functions say, with a recipe that says nothing and with one that says four (`tes
 | BS1 | builds: the recipe, its code lifted and compiled | from an installed folder (`tests/run.sh bioshock`); the recipe's image not yet made by `pisco build` |
 | BS2 | starts in Node, strict | as far as the Direct3D 11 device and swap chain; then the memory is full |
 | BS3 | the first frame in Node (the null GPU), then in Chrome | with the buffers' rings cut to 16 KiB by hand: frames in Node, and in Chrome the logos' films and the menu, drawn as they should be. In the code as it is, the memory is full first |
-| BS4 | the menu, sound, a level | the menu answers the keyboard and the mouse (with the same trial); a new game loads its first level and plays its opening, then is at the menu again. Sound not listened to |
+| BS4 | the menu, sound, a level | the menu answers the keyboard and the mouse (with the same trial); a new game loads its first level, plays its opening and shows the hint to move, with much of the scene not drawn. Sound not listened to |
