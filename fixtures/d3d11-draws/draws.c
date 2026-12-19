@@ -41,6 +41,11 @@
 // 3. Blending. WebGPU blends into 32-bit float targets only with its feature float32-blendable; Direct3D 11 always.
 //    R32_FLOAT, R16_FLOAT, R32G32_FLOAT and R32G32B32A32_FLOAT targets are cleared to (0.25, 0.5, 0.75, 1) and
 //    (0.5, 0.25, 0.125, 0.5) is added (ONE + ONE): (0.75, 0.75, 0.875, 1.5), as many channels as the format has.
+// 4. Another thread. Direct3D 11's objects may be let go on any thread; the immediate context's words are the drawing
+//    thread's. While a second thread makes a buffer and lets go of it, over and over, 2,000 draws each add 1 to a
+//    1 x 1 R16_FLOAT target (ONE + ONE: every sum to 2,048 is exact in 16 bits), each with another pipeline state
+//    than the one before (two pixel shaders that write 1, in turn): 2000.0. (The runtime flushed the context from
+//    the thread that let go: a draw being said then lost its pipeline state to the batch before, and was skipped)
 // --frames N (default 4).
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
@@ -65,6 +70,14 @@ static LRESULT CALLBACK window_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
 }
 static void pump(void) { MSG m; while (PeekMessageA(&m, 0, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageA(&m); } }
 static ID3D11Device *dev; static ID3D11DeviceContext *ctx;
+// 4.'s other thread: buffers made and let go of until `stop`
+static volatile LONG stop, let_go;
+static DWORD WINAPI letting_go(LPVOID unused) {
+  (void)unused;
+  D3D11_BUFFER_DESC d = {0}; d.ByteWidth = 256; d.BindFlags = D3D11_BIND_VERTEX_BUFFER; d.Usage = D3D11_USAGE_DEFAULT;
+  while (!stop) { ID3D11Buffer *b = 0; if (SUCCEEDED(ID3D11Device_CreateBuffer(dev, &d, 0, &b))) { ID3D11Buffer_Release(b); InterlockedIncrement(&let_go); } }
+  return 0;
+}
 
 // ---- the shaders ----
 static const Sig vs_in[] = {{"POSITION", 0, 0, 0, 7, 7}, {"TEXCOORD", 0, 0, 1, 3, 3}};
@@ -297,6 +310,11 @@ int main(int argc, char **argv) {
   add.RenderTarget[0].SrcBlendAlpha = add.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE; add.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD; add.RenderTarget[0].RenderTargetWriteMask = 15;
   ID3D11BlendState *adding; check(ID3D11Device_CreateBlendState(dev, &add, &adding), "CreateBlendState (add)");
   ID3D11PixelShader *ps_added = ps_colour(0.5f, 0.25f, 0.125f, 0.5f);
+
+  // ---- 4. another thread: a 1 x 1 target ----
+  enum { THREAD_DRAWS = 2000 };
+  ID3D11Texture2D *summed = texture(1, 1, DXGI_FORMAT_R16_FLOAT, D3D11_BIND_RENDER_TARGET); ID3D11RenderTargetView *summed_rtv = rtv_of(summed, DXGI_FORMAT_R16_FLOAT);
+  ID3D11PixelShader *ones[2] = {ps_colour(1, 1, 1, 1), ps_colour(1, 1, 1, 1)};
   printf("draws: %d pixel shaders made; targets of R11G11B10_FLOAT, R32_FLOAT, R16_FLOAT, R16G16_FLOAT, R32G32_FLOAT, R32G32B32A32_FLOAT, R16_UNORM; depth buffers of R24G8_TYPELESS, R32_TYPELESS, R16_TYPELESS\n", pixel_shaders);
   fflush(stdout);
 
@@ -344,6 +362,14 @@ int main(int argc, char **argv) {
       ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &blended_rtv[b], 0);
       ID3D11DeviceContext_ClearRenderTargetView(ctx, blended_rtv[b], k11); draw(Q_ALL);
     }
+    // 4.
+    viewport_at(0, 0, 1, 1);
+    { static const float none[4] = {0, 0, 0, 0};
+      ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &summed_rtv, 0); ID3D11DeviceContext_ClearRenderTargetView(ctx, summed_rtv, none);
+      stop = 0; HANDLE t = CreateThread(0, 0, letting_go, 0, 0, 0); if (!t) check(E_FAIL, "CreateThread");
+      while (!let_go) Sleep(0);   // (its first buffer let go of: it runs)
+      for (int i = 0; i < THREAD_DRAWS; i++) { ID3D11DeviceContext_PSSetShader(ctx, ones[i & 1], 0, 0); draw(Q_ALL); }
+      stop = 1; WaitForSingleObject(t, INFINITE); CloseHandle(t); let_go = 0; }
     ID3D11DeviceContext_OMSetBlendState(ctx, 0, 0, 0xFFFFFFFFu);
     ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &back_rtv, 0); ID3D11DeviceContext_ClearRenderTargetView(ctx, back_rtv, black);
     if (!last) check(IDXGISwapChain1_Present(swap, 1, 0), "Present");
@@ -378,6 +404,7 @@ int main(int argc, char **argv) {
     for (unsigned i = 0; i < blend_channels[b]; i++) printf(" %.3f", v[i]);
     printf("\n");
   }
+  { unsigned short h = 0; read_texel(summed, 0, 0, &h, 2); printf("draws: gpu %d draws while another thread lets go of buffers: %.1f\n", THREAD_DRAWS, half(h)); }
   check(IDXGISwapChain1_Present(swap, 1, 0), "Present");
   printf("draws: %d frames\n", frames);
   fflush(stdout);

@@ -63,9 +63,11 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
     while (lo < hi) { const m = (lo + hi) >> 1; if (vas[m][0] <= va) lo = m + 1; else hi = m; }
     const e = vas[lo - 1]; return e && va < e[1] ? { r: e[2], offset: va - e[0] } : null;
   };
+  // (a draw or dispatch with no pipeline state said before it in its list: the page's back end skips it)
+  const DRAWS = new Set([GPU.L_DRAW, GPU.L_DRAW_INDEXED, GPU.L_DRAW_INDEXED_X, GPU.L_DRAW_INDIRECT, GPU.L_DRAW_INDEXED_INDIRECT, GPU.L_DISPATCH, GPU.L_DISPATCH_INDIRECT]);
   const pipes = nullPipelines(GPU);   // (the pipelines the page's back end would make for the lists' draws, pipelines.js)
   async function execute(w) {
-    let replay = 0; pipes.begin();
+    let replay = 0, pso = false; pipes.begin();
     // a segment's reads of buffers and the GPU's writes of those the app cannot read (held from then on), as the page's
     const uploads = new Map(), holding = new Map();
     const use = (r, off = 0, size) => { if (!r?.backing || r.dim !== 0 || off >= r.size) return; const l = uploads.get(r) || []; l.push([off, size ?? r.size - off]); uploads.set(r, l); };
@@ -116,6 +118,7 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
       replay -= 1 + len; i += 1 + len;
       if (op === GPU.L_REPLAY) { replay = a[0]; continue; }
       switch (op) {   // (state, which a replay sets too)
+      case GPU.L_PSO: pso = true; continue;
       case GPU.L_ROOTSIG: rs[a[0]] = rootsigs.get(a[1]) ?? null; args[a[0]] = []; continue;
       case GPU.L_TABLE: args[a[0]][a[1]] = { table: u64(a[2], a[3]) }; continue;
       case GPU.L_ROOT_VIEW: args[a[0]][a[1]] = { va: u64(a[3], a[4]) }; continue;
@@ -124,6 +127,7 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
       default: break;
       }
       if (!work) continue;
+      if (!pso && DRAWS.has(op)) wrong(`a ${L[op]} with no pipeline state before it in its command list`);
       switch (op) {
       case GPU.L_DRAW: listDraws++; reads(0, 1); break;
       case GPU.L_DRAW_INDEXED: listDraws++; reads(0, 2); break;
