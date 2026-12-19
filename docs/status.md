@@ -384,8 +384,8 @@ What it brought to the runtime so far:
 | BS0 | census, the choices for each library | **done** (2026-12-18) |
 | BS1 | builds | its code, from an installed folder (`tests/run.sh bioshock`); the recipe names the installer and its steps, and `pisco build` has yet to make its 22 GB image |
 | BS2 | starts in Node, strict | as far as the Direct3D 11 device and swap chain (2026-12-18); then the memory is full |
-| BS3 | the first frame, in Node and then Chrome | frames in Node (the null GPU) only with the buffers' rings cut to 16 KiB by hand, 74,517 of them in a run (2026-12-18); the code as it is fills the memory first. Needs Direct3D 11 buffers that cost what they are used for ([bioshock.md](bioshock.md#the-constant-buffers)) |
-| BS4 | the menu, sound, a level | not started |
+| BS3 | the first frame, in Node and then Chrome | only with the buffers' rings cut to 16 KiB by hand: frames in Node (74,517 in a run, 2026-12-18), and in Chrome on an M1's GPU the logos' films and the main menu, drawn as they should be (2026-12-19; [bioshock.md](bioshock.md#in-chrome)). The code as it is fills the memory first: it needs Direct3D 11 buffers that cost what they are used for ([bioshock.md](bioshock.md#the-constant-buffers)) |
+| BS4 | the menu, sound, a level | with the same trial the menu answers the keyboard and the mouse; a new game shows its loading screen, then presents no more frames |
 
 ## Linux x64
 
