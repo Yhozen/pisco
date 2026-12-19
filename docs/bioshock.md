@@ -392,6 +392,16 @@ water, the menu again; 1.2 to 1.4 million draws a run):
 The surface, with the fire, the plane's tail and the lighthouse, was not reached in these runs (back at the menu,
 above), so what the three kinds of draws add to it has not been seen yet.
 
+One of four later runs skipped 3 draws for "no graphics pipeline state", in the frames in which the game leaves the
+level. A run with a trial log showed the cause at the same moment: the game let go of a buffer on another thread,
+and the runtime flushed the immediate context's words from that thread, in the middle of a draw being said on the
+drawing thread (its pipeline state and tables went with the batch before). A resource's end now waits for the
+context's next flush on its own thread. `fixtures/d3d11-draws` draws 2,000 times while another thread makes
+buffers and lets go of them: before, 757 of its draws were skipped; the null back end (Node) now counts such a draw
+as inconsistent. With main of 2026-12-19 (the constant buffers' slabs, four processors) and this, three runs of
+the same session in one Chrome profile made 3.3 million draws each: no WebGPU error, no draw skipped. All three left
+the level at the end of the swim (the machine busy with other builds: a load of 7 to 24).
+
 ### The task threads
 
 The game has a task manager with four threads (`TaskManagerThread`), made the first time a task is handed over, and
