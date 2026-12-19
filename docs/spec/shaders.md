@@ -1,0 +1,120 @@
+# Shaders
+
+What a Direct3D shader of shader model 4.0 to 5.0 (a DXBC container with an `SHDR` or `SHEX` part) becomes in WGSL,
+and what that WGSL promises. A builder translates the shaders an app ships ([recipe.md](recipe.md#shaders)); a host
+translates the ones the app makes at run time from the bytes a pipeline state record carries
+([host.md](host.md#rings)); both must give the same translation. `pisco`'s translator is `web/gpu/dxbc2wgsl.js`, the
+same file in the builder, the page and Node. DXIL and SPIR-V are translated by other tools (recipe.md) and are not
+this page's.
+
+## The module
+
+- One entry point, `main`, of the shader's stage (vertex, fragment or compute). Geometry, hull and domain shaders
+  are not translated: WebGPU has no such stages.
+- Bindings by register: constant buffer `cb<n>` at `@group(0) @binding(n)`, shader resource `t<n>` at group 1,
+  sampler `s<n>` at group 2, unordered access view `u<n>` at group 3.
+- A vertex shader's inputs are at their register as `@location`. A vertex shader's outputs and a pixel shader's
+  inputs are at their register too, one `vec4` each: `f32`, or `u32` or `i32` and `@interpolate(flat)` when an
+  element of the register is an integer.
+- Its JSON (`<digest>.json`) has `stage`, `resources` (each one's `kind`, `space`, `register`, `count`,
+  `resourceKind`, `group`, `binding`), `inputs`, a vertex shader's `outputs`, a pixel shader's `varyings` (with
+  their `interpolation`), a compute shader's `workgroup`, `clipDistances` (below) and `notes`: what was approximated,
+  in words.
+
+## Inputs and outputs addressed by a register
+
+A range of inputs or outputs that an instruction indexes with a register (`dcl_indexRange`, as in `v[r0.x + 1]`) is
+an array of `vec4<u32>` in the WGSL (`vreg`, `oreg`), filled from the stage's inputs and copied to its outputs. Each
+register keeps its own `@location`, so the other stage links as it would without the range.
+
+## Clip and cull distances
+
+- **`SV_ClipDistance`** in a vertex shader is WGSL's `@builtin(clip_distances)` (WebGPU's feature `clip-distances`),
+  an array of up to 8, in the order of the elements' semantic index, then register and component. Such a module
+  begins with `enable clip_distances;` and its JSON says how many (`"clipDistances": 2`).
+- A builder translates as if the device had the feature. A host whose device does not have it takes the builtin
+  out of the module (`withoutClipDistances` in `dxbc2wgsl.js`) and says so once: the shader then draws as if no
+  distance were negative. `pisco`'s page asks the adapter for `clip-distances` when it has it.
+- The register of a clip distance is a varying too, at its `@location`, so a pixel shader that reads
+  `SV_ClipDistance` as an input (Direct3D lets it) links with the vertex shader.
+- **`SV_CullDistance`** is dropped, with a note. WebGPU has no cull distances, and a clip distance cannot stand in
+  for one: it would cut away part of a primitive that a cull distance keeps whole. A primitive that Direct3D would
+  cull is drawn. None of BioShock Remastered's 18,460 shaders writes one.
+
+## The values
+
+The WGSL gives Direct3D 11's results (the Direct3D 11.3 functional specification) wherever WGSL lets it say so:
+
+- Registers are `vec4<u32>`, as the bytecode is typeless; `mov`, `movc` and `swapc` copy bits, except that a source
+  with a modifier (`-r0`, `|r0|`) is a float, as Direct3D's compiler means it.
+- `min` and `max` of a NaN and a number give the number; `saturate` of a NaN gives 0. NaN is told by its bits,
+  because a compiler that takes floats to be numbers may drop `v != v`.
+- `ftoi` and `ftou` give 0 for a NaN and the type's ends past them. `udiv` by 0 gives all ones. `ibfe` of width
+  0 gives 0.
+- A literal that WGSL would evaluate while compiling and refuse (1/0, the root or logarithm of a negative, a result
+  past the float range) goes through a function (`_bf`, `_bu`), so it is computed when the shader runs.
+- `resinfo` of a level past the last gives zero sizes and the level count. `ld` takes its level from the address's
+  `w` for every kind of texture. `sample_l` on a depth texture takes the nearest level.
+- A texel offset on a 1D texture is added to the coordinate (WGSL has no offset there for 1D), in texels of level 0.
+- A pixel shader's `SV_Position.w` is clip space's `w` (WebGPU gives `1/w`); `SV_IsFrontFace` is all ones.
+
+What WebGPU does not promise, and the WGSL does not either: results to the last bit (WGSL states each function's
+accuracy); NaN, infinities and denormals through arithmetic (a GPU may flush a denormal, or give an infinity where
+Direct3D gives a NaN); a comparison with a NaN; `sin` and `cos` far past π; which pair of a quad a coarse derivative
+takes; how a level of detail half way between two levels is rounded.
+
+## The check
+
+`tools/dxbc-wgsl/diffcheck.mjs` runs each translation in headless Chrome and compares what it computes with a
+reference: `tools/dxbc-wgsl/dxbc-ref.mjs`, an interpreter of the bytecode written from the functional specification,
+that carries with each value how far a GPU may be from it (WGSL's accuracy) and the events that make it unknowable (a
+NaN, an infinity, a denormal, a division by zero, the root of a negative, an index out of range, a value from 2^96
+up, where a GPU that reorders float operations may overflow and the instructions in their order do not...).
+
+- Inputs, constant buffers, textures and samplers are random (from a seed), and the inputs include 0, -0,
+  infinities, NaN and denormals. An integer that a loop compares is kept between -1 and 7, so that no loop runs for
+  minutes. A vertex shader runs in a compute pass. A pixel shader is drawn twice: a triangle over 8 x 8 pixels (whole
+  quads, for derivatives) and 64 points; the fragment records what it read, so the reference runs on the inputs the
+  GPU interpolated, and whether it was discarded is read from the target.
+- A value agrees when it is equal, or, where the reference has a bound, within twice the bound and two units in the
+  last place: a GPU's compiler may fuse and reorder float operations across instructions, as a Direct3D driver may.
+  A value after one of the events is counted apart ("differ only after a NaN, an infinity, a denormal or the like");
+  `min`, `max`, `saturate`, `ftoi` and `ftou` of a NaN are not such events, as the WGSL promises Direct3D's results
+  there. Any other difference, a discard one side made and not the other, or a pixel not drawn, fails the check.
+- A shader whose run gives no answer in two minutes is a failure, and Chrome is started again (a GPU that runs a
+  shader forever stops answering).
+- `tests/run.sh dxbcdiff`: our shaders (`fixtures/dxbc/diff.asm`, written by hand in the assembly of
+  `tools/dxbc-wgsl/dxbc-asm.mjs`: an indexed blur, clip distances in both stages, shadow taps with offsets, every
+  texture kind, the edge values, flow control, derivatives) and 300 random ones (`tools/dxbc-wgsl/dxbc-gen.mjs`), on
+  SwiftShader. `tests/run.sh dxbcgame`: a game's own shaders (`DXBC_GAME`), on the machine's GPU.
+
+Measured on 2026-12-18 (Chrome 159; "after an event" is "differ only after a NaN, an infinity, a denormal or the
+like"):
+
+- Ours, 8 written by hand and 300 random: all translated, naga validates all; on SwiftShader 262 agree on every
+  value and 46 differ only after an event. With 1,000 random on an Apple GPU (Metal), 994 agree and 12 differ only
+  after an event; 2 differ otherwise, both the GPU's (below: the division, and 4 units in the last place).
+- BioShock Remastered's `ShaderCache.pcs11` (20,419 containers, 18,460 different: 508 vertex and 17,952 pixel
+  shaders): all translated, in 2.3 s in Node (a shader's median 0.11 ms, the longest 9.5 ms), to WGSL and JSON of
+  9,849 bytes a shader on average (its DXBC 4,522); naga validates all. On an Apple GPU, 17,834 agree on every value
+  (7.6 million compared) and 626 differ only after an event; none otherwise, none failed.
+
+What the check found that is the GPU's, not the translator's (Chrome 159 on an Apple GPU under Metal; SwiftShader
+does as Direct3D does in the first three):
+
+- **Texel offsets** (`sample_aoffimmi`, `sample_c_lz_aoffimmi`) are ignored when the sampler's address mode is
+  repeat or mirror-repeat; with clamp they are right. The check samples with clamp on Metal where a shader uses an
+  offset. 20 instructions of BioShock Remastered have an offset; which address mode the game gives them is set when
+  it runs.
+- **Unsigned division** of a constant from `0xfffffff0` up by a value known only when the shader runs gives a wrong
+  quotient and remainder (`0xfffffffcu / b` with b = 3 gives 3579139454); `0xffffff00` and below are right. None of
+  BioShock Remastered's shaders divides integers.
+- **`extractBits`** of a signed value with a count of 0 gives the sign of the bit below the offset instead of 0. The
+  translator selects 0 itself.
+- **The level of detail** of 1.513 still takes level 1, and 1.516 level 2, with nearest mip filtering; the reference
+  leaves a level within 1/32 of a half unknown.
+- **Float operations are reordered** across instructions: `(0 * x) * 3e38` gives a NaN, as `0 * (x * 3e38)` would, and
+  a sum after a cancellation differs by up to 4 units in the last place depending on how the shader around it is
+  compiled.
+- A coarse derivative may be taken from either row or column of the quad, and an input's derivative from its plane:
+  the reference allows both.

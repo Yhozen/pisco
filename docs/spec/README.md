@@ -27,6 +27,7 @@ The idea is winepak's (a packaged program that just works), with what Lutris, Bo
 | [local.md](local.md) | PISCO on a person's computer: the local server's address, its API (`/v1/`), and the events of a build a page follows |
 | [catalogue.md](catalogue.md) | the catalogue (`index.json`, its JSON Schema) and `parts.toml`: what the official images hold, under which licences, from which sources |
 | [host.md](host.md) | what a host gives an app's module: version 0, not stable (generated from the sources) |
+| [shaders.md](shaders.md) | the WGSL a Direct3D shader (DXBC) becomes: its bindings, its clip distances, the values it promises, and the check that measures them |
 | [platforms/](platforms/) | each platform's `[run]`, its drive, and what is particular to it: [windows](platforms/windows.md) (`windows-x86`, `windows-x64`, `xbox-series`), [linux-x64](platforms/linux-x64.md), [linux-a64 and linux-rv64](platforms/linux-a64-rv64.md), [microvm-x64](platforms/microvm-x64.md), [android-x64](platforms/android-x64.md), [ps5](platforms/ps5.md), [dos](platforms/dos.md), [atari-2600](platforms/atari-2600.md), [atari-800xl](platforms/atari-800xl.md), [react-native](platforms/react-native.md) |
 
 ## The words
