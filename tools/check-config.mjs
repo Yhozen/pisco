@@ -3,6 +3,7 @@
 // subset the schema uses: type (one or a list), const, enum, pattern, minimum, required, properties,
 // additionalProperties (false or a schema), items. Prints one line per image; exit status 1 if one does not conform.
 import fs from 'node:fs'; import path from 'node:path';
+import { leave } from '../web/leave.mjs';
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const schema = JSON.parse(fs.readFileSync(path.join(root, 'docs/spec/config.schema.json'), 'utf8'));
 const typeOf = (v) => v === null ? 'null' : Array.isArray(v) ? 'array' : Number.isInteger(v) ? 'integer' : typeof v;
@@ -34,4 +35,4 @@ for (const dir of process.argv.slice(2)) {
   if (errs.length) { bad++; console.log(`${dir}: ${errs.length} differences from the schema:\n  ${errs.slice(0, 12).join('\n  ')}`); }
   else console.log(`${dir}: the config conforms (schema ${config.schema}, ${config.platform}, tree ${config.tree.digest.slice(0, 19)}...)`);
 }
-process.exit(bad ? 1 : 0);
+leave(bad ? 1 : 0);

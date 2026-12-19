@@ -16,6 +16,7 @@
 // Environment: CHROME (default google-chrome; Chrome's app on macOS)
 import { assemble, assembleAll } from './dxbc-asm.mjs'; import { generate } from './dxbc-gen.mjs';
 import { spawn } from 'node:child_process'; import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os';
+import { leave } from '../../web/leave.mjs';
 
 const argv = process.argv.slice(2), opt = { gpu: 'swiftshader', seed: 1, limit: Infinity, json: null }, inputs = [];
 for (let i = 0; i < argv.length; i++) {
@@ -66,7 +67,7 @@ if (opt.wgsl) {
   console.log(`diffcheck: ${list.length - bad} of ${list.length} shaders translated to ${opt.wgsl}`);
   console.log(`  ${(ms.reduce((a, b) => a + b, 0) / 1000).toFixed(1)} s of translation: a shader's median ${q(0.5)} ms, 99th percentile ${q(0.99)} ms, ` +
     `longest ${q(1)} ms; its WGSL and JSON ${Math.round(size / n)} bytes on average (its DXBC ${Math.round(bytes / n)})`);
-  process.exit(bad ? 1 : 0);
+  leave(bad ? 1 : 0);
 }
 
 // ---- the page ----
@@ -144,7 +145,7 @@ async function launch() {
   return { evaluate, close: () => { ws.close(); return close(); } };
 }
 let C = await launch();
-const end = async (code) => { server.close(); if (C) await C.close(); process.exit(code); };
+const end = async (code) => { server.close(); if (C) await C.close(); leave(code); };
 if (!C) { console.log('diffcheck: Chrome did not start'); await end(1); }
 
 // ---- the run, in batches ----

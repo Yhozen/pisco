@@ -14,6 +14,7 @@ import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'
 import { translate } from './dxbc-wgsl/dxbc2wgsl.mjs';
 import { findSpirv, spirvDigest } from '../web/gpu/spirv.js';
 import { freeze, rewrite, finish, needsSplit } from '../web/gpu/spirv-prep.js';
+import { leave } from '../web/leave.mjs';
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const argv = process.argv.slice(2); let out = null; const files = [];
 for (let i = 0; i < argv.length; i++) if (argv[i] === '--out') out = argv[++i]; else files.push(argv[i]);
@@ -94,7 +95,7 @@ fs.rmSync(tmp, { recursive: true, force: true });
 if (count.spirv) console.log(`shader-prep: ${count.spirv} SPIR-V modules (${Object.entries(spirvStages).map(([s, n]) => `${n} ${s}`).join(', ')})`);
 const byStage = Object.entries(stages).map(([s, n]) => `${n} ${s}`).join(', ');
 console.log(`shader-prep: ${count.dxil} DXIL and ${count.dxbc} DXBC shaders${byStage ? ` (${byStage})` : ''}, ${digests.size} different: ${made} translated now${count.dxbc && !hasNaga ? ' (no naga: not validated)' : ''}, ${skipped} not translatable, ${failed} failed -> ${out}`);
-process.exit(failed ? 1 : 0);
+leave(failed ? 1 : 0);
 
 // one SPIR-V module to WGSL and its JSON: spec constants frozen where naga needs it (all of them, when naga refused the
 // module with the others kept), spirv-opt, the rewrite, naga, the WGSL finished and validated by naga

@@ -12,6 +12,7 @@
 //     nor one the front end may still report (the app ahead of the back end by a few frames)
 const { sentBook, rangesWith, REPORTED, WRITE_ONLY } = await import(new URL('../web/gpu/sent.js', import.meta.url));
 const { sameModule } = await import(new URL('../web/gpu/shadow.js', import.meta.url));
+const { leave } = await import(new URL('../web/leave.mjs', import.meta.url));
 if (!WebAssembly.validate(sameModule(false))) { console.log(`skip  sent: Node ${process.version} lacks wasm multi-memory (24 has it)`); process.exit(0); }
 let fails = 0, checks = 0;
 const check = (ok, what) => { checks++; if (!ok) { fails++; if (fails <= 20) console.log(`FAIL ${what}`); } };
@@ -122,4 +123,4 @@ for (const verify of [false, true]) {
 }
 console.log(`${checks - fails} of ${checks} checks`);
 console.log(fails ? 'FAIL' : 'PASS');
-process.exit(fails ? 1 : 0);
+leave(fails ? 1 : 0);

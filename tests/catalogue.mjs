@@ -13,6 +13,7 @@
 import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import crypto from 'node:crypto'; import { execFileSync } from 'node:child_process';
 import { root, readParts, appProblems, partProblems, annotate, spdxOk, licenceOf } from '../tools/parts.mjs';
 import { parseToml } from '../tools/toml.mjs'; import { readListing } from '../tools/listing.mjs'; import { download } from '../tools/measure.mjs';
+import { leave } from '../web/leave.mjs';
 const errors = []; const fail = (m) => errors.push(m);
 const all = readParts(); const { parts, apps } = all;
 
@@ -240,4 +241,4 @@ let catalogueApps = 0;
 
 for (const e of errors) console.error(e);
 if (!errors.length) console.log(`parts.toml: ${Object.keys(parts).length} parts, ${Object.keys(apps).length} apps (the ${published.length} published among them), ${scanned} build scripts read; an image annotated and measured; the catalogue's ${catalogueApps} apps are its schema's, and pisco search reads it`);
-process.exit(errors.length ? 1 : 0);
+leave(errors.length ? 1 : 0);
