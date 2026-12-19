@@ -5,11 +5,12 @@
 # depth with a target bound and no pixel shader, with pixel shaders that write fewer or more targets than are bound,
 # with a write mask of 0 and with targets of mixed formats; compares against R32_FLOAT, R16_UNORM and depth textures
 # read through float views (point and linear, sample_c and sample_c_lz, and the same textures read without
-# comparison); and blends into R32_FLOAT, R16_FLOAT, R32G32_FLOAT and R32G32B32A32_FLOAT targets. Then it reads its
-# targets back. No game file, no shader compiler: fixtures/d3d11-draws/build.sh builds it, tools/build-app.sh lifts it
-# on base/windows-x86. Each part is said as PASS or FAIL:
+# comparison); blends into R32_FLOAT, R16_FLOAT, R32G32_FLOAT and R32G32B32A32_FLOAT targets; and draws while another
+# thread makes buffers and lets go of them. Then it reads its targets back. No game file, no shader compiler:
+# fixtures/d3d11-draws/build.sh builds it, tools/build-app.sh lifts it on base/windows-x86. Each part is said as PASS
+# or FAIL:
 # node    strict in Node (the null GPU back end): exit 0, the lines of fixtures/d3d11-draws/expected.txt without
-#         those of the GPU (" gpu "), its 17 shaders translated at run time, no record inconsistent.
+#         those of the GPU (" gpu "), its 18 shaders translated at run time, no record inconsistent.
 # chrome  in headless Chrome (WebGPU): all of expected.txt's lines, no WebGPU error, no draw skipped, no exception in
 #         the page. Then again without float32-blendable (the page's without=): the same, but the three 32-bit float
 #         targets are written without blending (said once), as the back end does on a device without the feature.
@@ -38,9 +39,9 @@ if has node; then
   t=$(grep -c 'translated at run time' $o)
   if [ $rc != 0 ]; then result node draws FAIL "exit $rc: $o"
   elif ! cmp -s <(lines $o | grep -v ' gpu ') <(grep -v ' gpu ' $want); then result node draws FAIL "prints otherwise than $want: $o"; diff <(lines $o | grep -v ' gpu ') <(grep -v ' gpu ' $want) | head -4
-  elif [ "$t" != 17 ] || grep -q 'no translation' $o; then result node draws FAIL "$t of its 17 shaders translated at run time: $o"
+  elif [ "$t" != 18 ] || grep -q 'no translation' $o; then result node draws FAIL "$t of its 18 shaders translated at run time: $o"
   elif ! grep -q '^pisco: gpu (null back end): .* 4 presents; 0 of the records were inconsistent$' $o; then result node draws FAIL "$(grep '^pisco: gpu (null' $o | head -1)"
-  else result node draws PASS "17 shaders translated, 4 presents, all records consistent"; fi
+  else result node draws PASS "18 shaders translated, 4 presents, all records consistent"; fi
   ran=1
 fi
 
