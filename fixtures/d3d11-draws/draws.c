@@ -1,0 +1,385 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// fixtures/d3d11-draws/draws.c: the draws of a Direct3D 11 game of 2016 (its first level) that WebGPU refused as the
+// back end first gave them, and their neighbours, as a 32-bit Windows program of our own. Its shaders are written
+// here (../d3d11-many/sm4.h): no shader compiler, no game file. Each part draws into small targets of its own every
+// frame; after the last frame they are read back and printed (the lines with " gpu ": Node's null back end draws
+// nothing). expected.txt has what Direct3D 11 makes of them, and below is why.
+//
+// 1. Targets and depth. WebGPU draws a pipeline only in a pass with the same colour targets, and a target the
+//    fragment shader has no output for must have a write mask of 0. Each case has a colour target cleared to K and a
+//    depth buffer cleared to 1; it draws over the left half at depth 0.5, then a probe draws green over the whole
+//    target at depth 0.6 with the default depth test (less). So the left half shows what the case wrote into the
+//    colour target, and whether it wrote the depth (where it did, the probe fails); the right half is green.
+//    - no pixel shader, an R11G11B10_FLOAT target bound (the game's: a depth pass over its scene's target): left K
+//    - no pixel shader, an R8G8B8A8_UNORM target bound: left K
+//    - no pixel shader and no target (a depth-only pass): left K
+//    - a pixel shader with no output: left K
+//    - a pixel shader that writes red, under a blend state whose write mask is 0: left K
+//    - two targets, a pixel shader that writes the first only (red): the first left red, the second K. (A target the
+//      shader has no output for keeps its texels: what the hardware does. Direct3D 11's specification leaves them
+//      undefined)
+//    - one target, a pixel shader that writes two (red, blue): left red (the second output goes nowhere)
+//    - three targets of three formats (R8G8B8A8_UNORM, R32_FLOAT, R16G16_FLOAT), three outputs: each its own
+//    - targets 0 and 2 bound and 1 empty, three outputs (red, yellow, blue): left red and blue
+//    - target 0 empty, a depth buffer, a pixel shader that writes red: no colour, the depth only: left K
+// 2. Comparisons. WebGPU compares only against a texture of a depth format; Direct3D 11 also against R32_FLOAT and
+//    R16_UNORM. A shadow map of 2 x 1 texels, 0.25 and 0.75, is compared with 0.5 (less-equal: a texel passes when
+//    0.5 <= it), at v = 0.5 and:
+//    - u = 0.25, point: the left texel fails, 0
+//    - u = 0.75, point: the right texel passes, 1
+//    - u = 0.5, linear (PCF): half of each, 0.5
+//    - u = 0.375, linear: three quarters of the left texel and a quarter of the right, 0.25
+//    - u = 0.5, linear, sample_c_lz (level 0): 0.5
+//    - u = 0.75 sampled without comparison by another shader in the same frame: the texel itself, 0.75
+//    From seven maps: an R32_FLOAT target and an R32_TYPELESS one drawn through R32_FLOAT views (the game's is a
+//    1024 x 1024 R32_FLOAT target), an R32_FLOAT texture written by UpdateSubresource, an R16_UNORM target, and
+//    three depth buffers drawn by a depth-only pass and read through float views: R24G8_TYPELESS
+//    (R24_UNORM_X8_TYPELESS), R32_TYPELESS (R32_FLOAT) and R16_TYPELESS (R16_UNORM). Every frame but the last writes
+//    the two texels the other way round, so a copy kept from an earlier frame gives other numbers.
+//    The R16_UNORM target is read without comparison by `ld` (the texel at x = 1), not sampled: WebGPU cannot filter
+//    its r16unorm (an R16_UNORM texture sampled through a filtering sampler is not drawn yet).
+// 3. Blending. WebGPU blends into 32-bit float targets only with its feature float32-blendable; Direct3D 11 always.
+//    R32_FLOAT, R16_FLOAT, R32G32_FLOAT and R32G32B32A32_FLOAT targets are cleared to (0.25, 0.5, 0.75, 1) and
+//    (0.5, 0.25, 0.125, 0.5) is added (ONE + ONE): (0.75, 0.75, 0.875, 1.5), as many channels as the format has.
+// --frames N (default 4).
+#define COBJMACROS
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <d3d11.h>
+#include <dxgi1_2.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include "../d3d11-many/sm4.h"
+
+enum { OP_LD = 45, OP_SAMPLE_C = 70, OP_SAMPLE_C_LZ = 71 };
+#define MODE_COMPARISON (1u << 11)   // dcl_sampler's mode
+#define W 64
+#define H 64
+static void check(HRESULT hr, const char *what) {
+  if (FAILED(hr)) { printf("draws: %s failed: 0x%08lx\n", what, (unsigned long)hr); fflush(stdout); ExitProcess(1); }
+}
+static LRESULT CALLBACK window_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
+  if (m == WM_DESTROY) { PostQuitMessage(0); return 0; }
+  return DefWindowProcA(w, m, wp, lp);
+}
+static void pump(void) { MSG m; while (PeekMessageA(&m, 0, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageA(&m); } }
+static ID3D11Device *dev; static ID3D11DeviceContext *ctx;
+
+// ---- the shaders ----
+static const Sig vs_in[] = {{"POSITION", 0, 0, 0, 7, 7}, {"TEXCOORD", 0, 0, 1, 3, 3}};
+static const Sig vs_out[] = {{"SV_Position", 0, 1, 0, 15, 15}, {"TEXCOORD", 0, 0, 1, 3, 3}};
+static const Sig ps_in[] = {{"SV_Position", 0, 1, 0, 15, 0}, {"TEXCOORD", 0, 0, 1, 3, 0}};
+static const Sig ps_out[] = {{"SV_Target", 0, 0, 0, 15, 15}, {"SV_Target", 1, 0, 1, 15, 15}, {"SV_Target", 2, 0, 2, 15, 15}};
+static unsigned char vs_code[2048];
+static unsigned vs_size;
+// the vertex's position (x, y, depth), its texture coordinate
+static ID3D11VertexShader *make_vs(void) {
+  Sm4 s; sm4_begin(&s, 1);
+  sm4_dcl_input(&s, 0, 7); sm4_dcl_input(&s, 1, 3);
+  sm4_dcl_position(&s, 0); sm4_dcl_output(&s, 1, 3);
+  sm4_op(&s, OP_MOV); sm4_dst(&s, T_OUT, 0, 7); sm4_src(&s, T_IN, 0, SWZ(0, 1, 2, 2));
+  sm4_op(&s, OP_MOV); sm4_dst(&s, T_OUT, 0, 8); sm4_imm4(&s, 0, 0, 0, 1);
+  sm4_op(&s, OP_MOV); sm4_dst(&s, T_OUT, 1, 3); sm4_src(&s, T_IN, 1, XYXX);
+  sm4_op(&s, OP_RET); sm4_end(&s);
+  vs_size = dxbc_build(vs_code, vs_in, 2, vs_out, 2, &s);
+  ID3D11VertexShader *v; check(ID3D11Device_CreateVertexShader(dev, vs_code, vs_size, 0, &v), "CreateVertexShader");
+  return v;
+}
+static int pixel_shaders;
+static ID3D11PixelShader *pixel_shader(const Sm4 *s, unsigned outputs) {
+  static unsigned char code[4096]; unsigned n = dxbc_build(code, ps_in, 2, ps_out, outputs, s);
+  ID3D11PixelShader *p; check(ID3D11Device_CreatePixelShader(dev, code, n, 0, &p), "CreatePixelShader");
+  pixel_shaders++;
+  return p;
+}
+// n outputs (0 to 3), each a colour
+static ID3D11PixelShader *ps_colours(unsigned n, const float (*c)[4]) {
+  Sm4 s; sm4_begin(&s, 0);
+  for (unsigned i = 0; i < n; i++) sm4_dcl_output(&s, i, 15);
+  for (unsigned i = 0; i < n; i++) { sm4_op(&s, OP_MOV); sm4_dst(&s, T_OUT, i, 15); sm4_imm4(&s, c[i][0], c[i][1], c[i][2], c[i][3]); }
+  sm4_op(&s, OP_RET); sm4_end(&s);
+  return pixel_shader(&s, n);
+}
+static ID3D11PixelShader *ps_colour(float r, float g, float b, float a) { const float c[1][4] = {{r, g, b, a}}; return ps_colours(1, c); }
+// t0 through s0 at (u, 0.5): compared with 0.5 (op: sample_c or sample_c_lz, s0 a comparison sampler), or sampled
+// (op: sample); the result in all four channels
+static ID3D11PixelShader *ps_sample(unsigned op, float u) {
+  Sm4 s; sm4_begin(&s, 0);
+  sm4_op(&s, DCL_SAMPLER | (op == OP_SAMPLE ? 0 : MODE_COMPARISON)); sm4_reg(&s, T_SAMPLER, 0);
+  sm4_dcl_texture2d(&s, 0); sm4_dcl_output(&s, 0, 15); sm4_dcl_temps(&s, 1);
+  sm4_op(&s, op); sm4_dst(&s, T_TEMP, 0, 1); sm4_imm4(&s, u, 0.5f, 0, 0); sm4_src(&s, T_TEXTURE, 0, SWZ(0, 0, 0, 0)); sm4_reg(&s, T_SAMPLER, 0);
+  if (op != OP_SAMPLE) sm4_imm1(&s, 0.5f);
+  sm4_op(&s, OP_MOV); sm4_dst(&s, T_OUT, 0, 15); sm4_src(&s, T_TEMP, 0, SWZ(0, 0, 0, 0));
+  sm4_op(&s, OP_RET); sm4_end(&s);
+  return pixel_shader(&s, 1);
+}
+// t0's texel (1, 0) of level 0 (ld), in all four channels
+static ID3D11PixelShader *ps_load(void) {
+  Sm4 s; sm4_begin(&s, 0);
+  sm4_dcl_texture2d(&s, 0); sm4_dcl_output(&s, 0, 15); sm4_dcl_temps(&s, 1);
+  sm4_op(&s, OP_LD); sm4_dst(&s, T_TEMP, 0, 1); sm4_word(&s, 0x00004002u); sm4_word(&s, 1); sm4_word(&s, 0); sm4_word(&s, 0); sm4_word(&s, 0); sm4_src(&s, T_TEXTURE, 0, SWZ(0, 0, 0, 0));
+  sm4_op(&s, OP_MOV); sm4_dst(&s, T_OUT, 0, 15); sm4_src(&s, T_TEMP, 0, SWZ(0, 0, 0, 0));
+  sm4_op(&s, OP_RET); sm4_end(&s);
+  return pixel_shader(&s, 1);
+}
+
+// ---- what is drawn with ----
+// quads as strips of four vertices: (x, y, depth, u, v)
+enum { Q_CASE, Q_PROBE, Q_RIGHT_HI, Q_RIGHT_LO, Q_ALL, QUADS };
+static float quads[QUADS][4][5];
+static void quad(int q, float x0, float x1, float z) {
+  const float c[4][2] = {{x0, 1}, {x1, 1}, {x0, -1}, {x1, -1}};
+  for (int i = 0; i < 4; i++) { quads[q][i][0] = c[i][0]; quads[q][i][1] = c[i][1]; quads[q][i][2] = z; quads[q][i][3] = (c[i][0] + 1) / 2; quads[q][i][4] = (1 - c[i][1]) / 2; }
+}
+static void draw(int q) { ID3D11DeviceContext_Draw(ctx, 4, 4 * q); }
+static void viewport_at(float x, float y, float w, float h) { D3D11_VIEWPORT v = {x, y, w, h, 0, 1}; ID3D11DeviceContext_RSSetViewports(ctx, 1, &v); }
+static ID3D11Texture2D *texture(UINT w, UINT h, DXGI_FORMAT format, UINT bind) {
+  D3D11_TEXTURE2D_DESC d = {0}; d.Width = w; d.Height = h; d.MipLevels = 1; d.ArraySize = 1; d.Format = format; d.SampleDesc.Count = 1; d.BindFlags = bind;
+  ID3D11Texture2D *t; check(ID3D11Device_CreateTexture2D(dev, &d, 0, &t), "CreateTexture2D");
+  return t;
+}
+static ID3D11RenderTargetView *rtv_of(ID3D11Texture2D *t, DXGI_FORMAT f) {
+  D3D11_RENDER_TARGET_VIEW_DESC d = {0}; d.Format = f; d.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+  ID3D11RenderTargetView *v; check(ID3D11Device_CreateRenderTargetView(dev, (ID3D11Resource *)t, &d, &v), "CreateRenderTargetView");
+  return v;
+}
+static ID3D11DepthStencilView *dsv_of(ID3D11Texture2D *t, DXGI_FORMAT f) {
+  D3D11_DEPTH_STENCIL_VIEW_DESC d = {0}; d.Format = f; d.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+  ID3D11DepthStencilView *v; check(ID3D11Device_CreateDepthStencilView(dev, (ID3D11Resource *)t, &d, &v), "CreateDepthStencilView");
+  return v;
+}
+static ID3D11ShaderResourceView *srv_of(ID3D11Texture2D *t, DXGI_FORMAT f) {
+  D3D11_SHADER_RESOURCE_VIEW_DESC d = {0}; d.Format = f; d.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; d.Texture2D.MipLevels = 1;
+  ID3D11ShaderResourceView *v; check(ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)t, &d, &v), "CreateShaderResourceView");
+  return v;
+}
+static ID3D11SamplerState *sampler(D3D11_FILTER filter) {
+  D3D11_SAMPLER_DESC d = {0}; d.Filter = filter; d.AddressU = d.AddressV = d.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP; d.ComparisonFunc = D3D11_COMPARISON_LESS_EQUAL; d.MaxLOD = D3D11_FLOAT32_MAX;
+  ID3D11SamplerState *s; check(ID3D11Device_CreateSamplerState(dev, &d, &s), "CreateSamplerState");
+  return s;
+}
+// texel (x, y) of a texture's first level, `bytes` long
+static void read_texel(ID3D11Texture2D *t, UINT x, UINT y, void *out, UINT bytes) {
+  D3D11_TEXTURE2D_DESC d; ID3D11Texture2D *s; D3D11_MAPPED_SUBRESOURCE m;
+  ID3D11Texture2D_GetDesc(t, &d); d.Usage = D3D11_USAGE_STAGING; d.BindFlags = 0; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ; d.MiscFlags = 0;
+  check(ID3D11Device_CreateTexture2D(dev, &d, 0, &s), "CreateTexture2D (staging)");
+  ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)s, (ID3D11Resource *)t);
+  check(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)s, 0, D3D11_MAP_READ, 0, &m), "Map (staging)");
+  memcpy(out, (const unsigned char *)m.pData + y * m.RowPitch + x * bytes, bytes);
+  ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)s, 0); ID3D11Texture2D_Release(s);
+}
+static float half(unsigned short h) {
+  unsigned e = h >> 10 & 31, m = h & 1023; float v = e ? (float)(1024 + m) / 1024 * (float)(1 << e) / 32768 : (float)m / 1024 / 16384;
+  return h & 0x8000 ? -v : v;
+}
+// a float of `mb` mantissa bits and 5 exponent bits, no sign (R11G11B10_FLOAT's channels)
+static float small_float(unsigned bits, unsigned mb) {
+  unsigned e = bits >> mb & 31, m = bits & ((1u << mb) - 1);
+  return e ? (1 + (float)m / (float)(1u << mb)) * (float)(1 << e) / 32768 : (float)m / (float)(1u << mb) / 16384;
+}
+
+// ---- 1. targets and depth ----
+typedef struct { const char *what; ID3D11Texture2D *t[3]; ID3D11RenderTargetView *rtv[3]; UINT n; int with_rtv[3]; ID3D11PixelShader *ps; ID3D11BlendState *blend; } Case;
+static ID3D11PixelShader *green;
+static ID3D11DepthStencilView *depth4;
+static void draw_case(const Case *c, const float k[4]) {
+  ID3D11RenderTargetView *rtvs[3] = {0};
+  for (UINT i = 0; i < 3; i++) if (c->rtv[i]) ID3D11DeviceContext_ClearRenderTargetView(ctx, c->rtv[i], k);
+  ID3D11DeviceContext_ClearDepthStencilView(ctx, depth4, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1, 0);
+  for (UINT i = 0; i < c->n; i++) rtvs[i] = c->with_rtv[i] ? c->rtv[i] : 0;
+  ID3D11DeviceContext_OMSetRenderTargets(ctx, c->n, c->n ? rtvs : 0, depth4);
+  if (c->blend) ID3D11DeviceContext_OMSetBlendState(ctx, c->blend, 0, 0xFFFFFFFFu);
+  ID3D11DeviceContext_PSSetShader(ctx, c->ps, 0, 0); draw(Q_CASE);
+  ID3D11DeviceContext_OMSetBlendState(ctx, 0, 0, 0xFFFFFFFFu);
+  // the probe, into the first target
+  ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &c->rtv[0], depth4);
+  ID3D11DeviceContext_PSSetShader(ctx, green, 0, 0); draw(Q_PROBE);
+}
+
+int main(int argc, char **argv) {
+  int frames = 4;
+  for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "--frames") && i + 1 < argc) frames = atoi(argv[i + 1]);
+
+  // ---- the device ----
+  WNDCLASSA wc = {0}; wc.lpfnWndProc = window_proc; wc.hInstance = GetModuleHandleA(0); wc.lpszClassName = "d3d11draws";
+  RegisterClassA(&wc);
+  RECT r = {0, 0, W, H}; AdjustWindowRect(&r, WS_POPUP, FALSE);
+  HWND hwnd = CreateWindowExA(0, "d3d11draws", "draws", WS_POPUP | WS_VISIBLE, 0, 0, r.right - r.left, r.bottom - r.top, 0, 0, wc.hInstance, 0);
+  static const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0};
+  D3D_FEATURE_LEVEL level = 0;
+  check(D3D11CreateDevice(0, D3D_DRIVER_TYPE_HARDWARE, 0, 0, levels, 1, D3D11_SDK_VERSION, &dev, &level, &ctx), "D3D11CreateDevice");
+  IDXGIDevice *xdev; IDXGIAdapter *adapter; IDXGIFactory2 *factory; IDXGISwapChain1 *swap;
+  check(ID3D11Device_QueryInterface(dev, &IID_IDXGIDevice, (void **)&xdev), "QueryInterface (IDXGIDevice)");
+  check(IDXGIDevice_GetAdapter(xdev, &adapter), "GetAdapter");
+  check(IDXGIAdapter_GetParent(adapter, &IID_IDXGIFactory2, (void **)&factory), "GetParent (IDXGIFactory2)");
+  DXGI_SWAP_CHAIN_DESC1 sd = {0}; sd.Width = W; sd.Height = H; sd.Format = DXGI_FORMAT_R8G8B8A8_UNORM; sd.SampleDesc.Count = 1; sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT; sd.BufferCount = 1;
+  check(IDXGIFactory2_CreateSwapChainForHwnd(factory, (IUnknown *)dev, hwnd, &sd, 0, 0, &swap), "CreateSwapChainForHwnd");
+  ID3D11Texture2D *back; ID3D11RenderTargetView *back_rtv;
+  check(IDXGISwapChain1_GetBuffer(swap, 0, &IID_ID3D11Texture2D, (void **)&back), "GetBuffer");
+  check(ID3D11Device_CreateRenderTargetView(dev, (ID3D11Resource *)back, 0, &back_rtv), "CreateRenderTargetView (the back buffer)");
+
+  // ---- what every part draws with ----
+  ID3D11VertexShader *vs = make_vs(); ID3D11InputLayout *layout;
+  static const D3D11_INPUT_ELEMENT_DESC elems[] = {{"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0}, {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0}};
+  check(ID3D11Device_CreateInputLayout(dev, elems, 2, vs_code, vs_size, &layout), "CreateInputLayout");
+  quad(Q_CASE, -1, 0, 0.5f); quad(Q_PROBE, -1, 1, 0.6f); quad(Q_RIGHT_HI, 0, 1, 0.75f); quad(Q_RIGHT_LO, 0, 1, 0.25f); quad(Q_ALL, -1, 1, 0);
+  D3D11_BUFFER_DESC bd = {0}; bd.ByteWidth = sizeof quads; bd.BindFlags = D3D11_BIND_VERTEX_BUFFER; bd.Usage = D3D11_USAGE_IMMUTABLE;
+  D3D11_SUBRESOURCE_DATA init = {quads, 0, 0}; ID3D11Buffer *vb;
+  check(ID3D11Device_CreateBuffer(dev, &bd, &init, &vb), "CreateBuffer");
+  green = ps_colour(0, 1, 0, 1);
+
+  // ---- 1. targets and depth: 4 x 4 targets ----
+  const DXGI_FORMAT RGBA8 = DXGI_FORMAT_R8G8B8A8_UNORM;
+  ID3D11Texture2D *ds = texture(4, 4, DXGI_FORMAT_D24_UNORM_S8_UINT, D3D11_BIND_DEPTH_STENCIL); depth4 = dsv_of(ds, DXGI_FORMAT_D24_UNORM_S8_UINT);
+  D3D11_BLEND_DESC bdesc = {0}; bdesc.RenderTarget[0].RenderTargetWriteMask = 0; ID3D11BlendState *mask0;
+  check(ID3D11Device_CreateBlendState(dev, &bdesc, &mask0), "CreateBlendState (write mask 0)");
+  static const float k[4] = {0.2f, 0.4f, 0.6f, 1}, k11[4] = {0.25f, 0.5f, 0.75f, 1};
+  static const float two[2][4] = {{1, 0, 0, 1}, {0, 0, 1, 1}}, three[3][4] = {{1, 0, 0, 1}, {0.75f, 0.5f, 0.25f, 1}, {0.5f, 0.25f, 0.125f, 1}}, rgb[3][4] = {{1, 0, 0, 1}, {1, 1, 0, 1}, {0, 0, 1, 1}};
+  ID3D11PixelShader *ps_red = ps_colour(1, 0, 0, 1), *ps_none = ps_colours(0, 0), *ps_two = ps_colours(2, two), *ps_three = ps_colours(3, three), *ps_rgb = ps_colours(3, rgb);
+  enum { C_NO_PS_R11, C_NO_PS, C_DEPTH_ONLY, C_NO_OUTPUT, C_MASK0, C_FEWER, C_MORE, C_MIXED, C_GAP, C_EMPTY0, CASES };
+  Case cases[CASES] = {
+    [C_NO_PS_R11] = {"no pixel shader, an R11G11B10_FLOAT target bound", .n = 1, .with_rtv = {1}},
+    [C_NO_PS] = {"no pixel shader, an R8G8B8A8_UNORM target bound", .n = 1, .with_rtv = {1}},
+    [C_DEPTH_ONLY] = {"no pixel shader and no target", .n = 0},
+    [C_NO_OUTPUT] = {"a pixel shader with no output", .n = 1, .with_rtv = {1}, .ps = ps_none},
+    [C_MASK0] = {"a pixel shader that writes red, write mask 0", .n = 1, .with_rtv = {1}, .ps = ps_red, .blend = mask0},
+    [C_FEWER] = {"two targets, a pixel shader that writes the first", .n = 2, .with_rtv = {1, 1}, .ps = ps_red},
+    [C_MORE] = {"one target, a pixel shader that writes two", .n = 1, .with_rtv = {1}, .ps = ps_two},
+    [C_MIXED] = {"three targets of three formats", .n = 3, .with_rtv = {1, 1, 1}, .ps = ps_three},
+    [C_GAP] = {"targets 0 and 2, 1 empty", .n = 3, .with_rtv = {1, 0, 1}, .ps = ps_rgb},
+    [C_EMPTY0] = {"target 0 empty, a pixel shader that writes red", .n = 1, .with_rtv = {0}, .ps = ps_red},
+  };
+  for (int c = 0; c < CASES; c++) {
+    UINT n = c == C_FEWER ? 2 : c == C_MIXED || c == C_GAP ? 3 : 1;
+    for (UINT i = 0; i < n; i++) {
+      DXGI_FORMAT f = c == C_NO_PS_R11 ? DXGI_FORMAT_R11G11B10_FLOAT : c == C_MIXED && i == 1 ? DXGI_FORMAT_R32_FLOAT : c == C_MIXED && i == 2 ? DXGI_FORMAT_R16G16_FLOAT : RGBA8;
+      cases[c].t[i] = texture(4, 4, f, D3D11_BIND_RENDER_TARGET); cases[c].rtv[i] = rtv_of(cases[c].t[i], f);
+    }
+  }
+
+  // ---- 2. comparisons: six maps of 2 x 1 ----
+  enum { M_R32F, M_R32_TYPELESS, M_R16, M_R32F_WRITTEN, M_D24, M_D32, M_D16, MAPS };   // (the first three drawn into)
+  static const char *const map_name[MAPS] = {"R32_FLOAT target", "R32_TYPELESS target", "R16_UNORM target", "R32_FLOAT written", "R24G8_TYPELESS depth", "R32_TYPELESS depth", "R16_TYPELESS depth"};
+  ID3D11Texture2D *maps[MAPS]; ID3D11ShaderResourceView *map_srv[MAPS]; ID3D11RenderTargetView *map_rtv[3]; ID3D11DepthStencilView *map_dsv[3];
+  maps[M_R32F] = texture(2, 1, DXGI_FORMAT_R32_FLOAT, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE);
+  maps[M_R32_TYPELESS] = texture(2, 1, DXGI_FORMAT_R32_TYPELESS, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE);
+  maps[M_R16] = texture(2, 1, DXGI_FORMAT_R16_UNORM, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE);
+  maps[M_R32F_WRITTEN] = texture(2, 1, DXGI_FORMAT_R32_FLOAT, D3D11_BIND_SHADER_RESOURCE);
+  maps[M_D24] = texture(2, 1, DXGI_FORMAT_R24G8_TYPELESS, D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE);
+  maps[M_D32] = texture(2, 1, DXGI_FORMAT_R32_TYPELESS, D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE);
+  maps[M_D16] = texture(2, 1, DXGI_FORMAT_R16_TYPELESS, D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE);
+  static const DXGI_FORMAT srv_format[MAPS] = {DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R16_UNORM, DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R24_UNORM_X8_TYPELESS, DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R16_UNORM};
+  static const DXGI_FORMAT dsv_format[3] = {DXGI_FORMAT_D24_UNORM_S8_UINT, DXGI_FORMAT_D32_FLOAT, DXGI_FORMAT_D16_UNORM};
+  for (int m = 0; m < MAPS; m++) map_srv[m] = srv_of(maps[m], srv_format[m]);
+  for (int m = 0; m < 3; m++) map_rtv[m] = rtv_of(maps[m], m == M_R16 ? DXGI_FORMAT_R16_UNORM : DXGI_FORMAT_R32_FLOAT);
+  for (int m = 0; m < 3; m++) map_dsv[m] = dsv_of(maps[M_D24 + m], dsv_format[m]);
+  D3D11_DEPTH_STENCIL_DESC dd = {0}; dd.DepthEnable = TRUE; dd.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL; dd.DepthFunc = D3D11_COMPARISON_ALWAYS; ID3D11DepthStencilState *always;
+  check(ID3D11Device_CreateDepthStencilState(dev, &dd, &always), "CreateDepthStencilState (always)");
+  ID3D11PixelShader *ps_lo = ps_colour(0.25f, 0.25f, 0.25f, 0.25f), *ps_hi = ps_colour(0.75f, 0.75f, 0.75f, 0.75f);
+  ID3D11SamplerState *cmp_point = sampler(D3D11_FILTER_COMPARISON_MIN_MAG_MIP_POINT), *cmp_linear = sampler(D3D11_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT), *point = sampler(D3D11_FILTER_MIN_MAG_MIP_POINT);
+  enum { QUERIES = 6 };
+  static const struct { unsigned op; float u; int linear; float want; } query[QUERIES] = {
+    {OP_SAMPLE_C, 0.25f, 0, 0}, {OP_SAMPLE_C, 0.75f, 0, 1}, {OP_SAMPLE_C, 0.5f, 1, 0.5f}, {OP_SAMPLE_C, 0.375f, 1, 0.25f}, {OP_SAMPLE_C_LZ, 0.5f, 1, 0.5f}, {OP_SAMPLE, 0.75f, 0, 0.75f}};
+  ID3D11PixelShader *query_ps[QUERIES], *load_ps = ps_load();
+  for (int q = 0; q < QUERIES; q++) query_ps[q] = ps_sample(query[q].op, query[q].u);
+  // the answers: a query a texel, a map a row
+  ID3D11Texture2D *answers = texture(QUERIES, MAPS, DXGI_FORMAT_R32_FLOAT, D3D11_BIND_RENDER_TARGET); ID3D11RenderTargetView *answers_rtv = rtv_of(answers, DXGI_FORMAT_R32_FLOAT);
+
+  // ---- 3. blending: 4 x 4 targets ----
+  enum { BLENDS = 4 };
+  static const DXGI_FORMAT blend_format[BLENDS] = {DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R16_FLOAT, DXGI_FORMAT_R32G32_FLOAT, DXGI_FORMAT_R32G32B32A32_FLOAT};
+  static const char *const blend_name[BLENDS] = {"R32_FLOAT", "R16_FLOAT", "R32G32_FLOAT", "R32G32B32A32_FLOAT"};
+  static const unsigned blend_channels[BLENDS] = {1, 1, 2, 4};
+  ID3D11Texture2D *blended[BLENDS]; ID3D11RenderTargetView *blended_rtv[BLENDS];
+  for (int b = 0; b < BLENDS; b++) { blended[b] = texture(4, 4, blend_format[b], D3D11_BIND_RENDER_TARGET); blended_rtv[b] = rtv_of(blended[b], blend_format[b]); }
+  D3D11_BLEND_DESC add = {0}; add.RenderTarget[0].BlendEnable = TRUE; add.RenderTarget[0].SrcBlend = add.RenderTarget[0].DestBlend = D3D11_BLEND_ONE; add.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+  add.RenderTarget[0].SrcBlendAlpha = add.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE; add.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD; add.RenderTarget[0].RenderTargetWriteMask = 15;
+  ID3D11BlendState *adding; check(ID3D11Device_CreateBlendState(dev, &add, &adding), "CreateBlendState (add)");
+  ID3D11PixelShader *ps_added = ps_colour(0.5f, 0.25f, 0.125f, 0.5f);
+  printf("draws: %d pixel shaders made; targets of R11G11B10_FLOAT, R32_FLOAT, R16_FLOAT, R16G16_FLOAT, R32G32_FLOAT, R32G32B32A32_FLOAT, R16_UNORM; depth buffers of R24G8_TYPELESS, R32_TYPELESS, R16_TYPELESS\n", pixel_shaders);
+  fflush(stdout);
+
+  // ---- the frames ----
+  static const float black[4] = {0, 0, 0, 1}; UINT stride = 20, zero = 0; ID3D11ShaderResourceView *no_srv = 0;
+  for (int f = 0; f < frames; f++) {
+    pump();
+    int last = f + 1 == frames;   // (the frames before write the maps' two texels the other way round)
+    ID3D11DeviceContext_IASetInputLayout(ctx, layout); ID3D11DeviceContext_IASetPrimitiveTopology(ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+    ID3D11DeviceContext_IASetVertexBuffers(ctx, 0, 1, &vb, &stride, &zero); ID3D11DeviceContext_VSSetShader(ctx, vs, 0, 0);
+    // 1.
+    viewport_at(0, 0, 4, 4);
+    for (int c = 0; c < CASES; c++) draw_case(&cases[c], c == C_NO_PS_R11 ? k11 : k);
+    // 2. the maps, then the queries
+    viewport_at(0, 0, 2, 1);
+    for (int m = M_R32F; m <= M_R16; m++) {
+      static const float lo[4] = {0.25f, 0.25f, 0.25f, 0.25f}, hi[4] = {0.75f, 0.75f, 0.75f, 0.75f};
+      ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &map_rtv[m], 0);
+      ID3D11DeviceContext_ClearRenderTargetView(ctx, map_rtv[m], last ? lo : hi);
+      ID3D11DeviceContext_PSSetShader(ctx, last ? ps_hi : ps_lo, 0, 0); draw(Q_RIGHT_HI);
+    }
+    { const float texels[2] = {last ? 0.25f : 0.75f, last ? 0.75f : 0.25f};
+      ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)maps[M_R32F_WRITTEN], 0, 0, texels, 8, 0); }
+    ID3D11DeviceContext_OMSetDepthStencilState(ctx, always, 0); ID3D11DeviceContext_PSSetShader(ctx, 0, 0, 0);
+    for (int m = 0; m < 3; m++) {
+      ID3D11DeviceContext_OMSetRenderTargets(ctx, 0, 0, map_dsv[m]);
+      ID3D11DeviceContext_ClearDepthStencilView(ctx, map_dsv[m], D3D11_CLEAR_DEPTH, last ? 0.25f : 0.75f, 0);
+      draw(last ? Q_RIGHT_HI : Q_RIGHT_LO);
+    }
+    ID3D11DeviceContext_OMSetDepthStencilState(ctx, 0, 0);
+    ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &answers_rtv, 0);
+    for (int m = 0; m < MAPS; m++) {
+      ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &map_srv[m]);
+      for (int q = 0; q < QUERIES; q++) {
+        viewport_at((float)q, (float)m, 1, 1);
+        ID3D11DeviceContext_PSSetSamplers(ctx, 0, 1, query[q].op == OP_SAMPLE ? &point : query[q].linear ? &cmp_linear : &cmp_point);
+        ID3D11DeviceContext_PSSetShader(ctx, m == M_R16 && query[q].op == OP_SAMPLE ? load_ps : query_ps[q], 0, 0); draw(Q_ALL);
+      }
+    }
+    ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &no_srv);
+    // 3.
+    viewport_at(0, 0, 4, 4);
+    ID3D11DeviceContext_OMSetBlendState(ctx, adding, 0, 0xFFFFFFFFu); ID3D11DeviceContext_PSSetShader(ctx, ps_added, 0, 0);
+    for (int b = 0; b < BLENDS; b++) {
+      ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &blended_rtv[b], 0);
+      ID3D11DeviceContext_ClearRenderTargetView(ctx, blended_rtv[b], k11); draw(Q_ALL);
+    }
+    ID3D11DeviceContext_OMSetBlendState(ctx, 0, 0, 0xFFFFFFFFu);
+    ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &back_rtv, 0); ID3D11DeviceContext_ClearRenderTargetView(ctx, back_rtv, black);
+    if (!last) check(IDXGISwapChain1_Present(swap, 1, 0), "Present");
+  }
+
+  // ---- the last frame read back ----
+  for (int c = 0; c < CASES; c++) {
+    const Case *x = &cases[c]; char line[400]; int o = snprintf(line, sizeof line, "draws: gpu targets: %s:", x->what);
+    UINT n = c == C_FEWER ? 2 : c == C_MIXED || c == C_GAP ? 3 : 1;
+    for (UINT i = 0; i < n; i++) {
+      if (c == C_GAP && i == 1) continue;
+      for (int side = 0; side < 2; side++) {
+        unsigned char b[4]; float v[4] = {0}; UINT px = side ? 3 : 0;
+        if (c == C_MIXED && i == 1) { read_texel(x->t[i], px, 1, v, 4); o += snprintf(line + o, sizeof line - o, " %.3f", v[0]); }
+        else if (c == C_MIXED && i == 2) { unsigned short h[2]; read_texel(x->t[i], px, 1, h, 4); o += snprintf(line + o, sizeof line - o, " %.3f %.3f", half(h[0]), half(h[1])); }
+        else if (c == C_NO_PS_R11) { unsigned u; read_texel(x->t[i], px, 1, &u, 4); o += snprintf(line + o, sizeof line - o, " %.3f %.3f %.3f", small_float(u & 2047, 6), small_float(u >> 11 & 2047, 6), small_float(u >> 22, 5)); }
+        else { read_texel(x->t[i], px, 1, b, 4); o += snprintf(line + o, sizeof line - o, " %u %u %u %u", b[0], b[1], b[2], b[3]); }
+        o += snprintf(line + o, sizeof line - o, side ? (i + 1 < n ? ";" : "") : ",");
+      }
+    }
+    printf("%s\n", line);
+  }
+  for (int m = 0; m < MAPS; m++) {
+    char line[300]; int o = snprintf(line, sizeof line, "draws: gpu compared: %s:", map_name[m]);
+    for (int q = 0; q < QUERIES; q++) { float v; read_texel(answers, q, m, &v, 4); o += snprintf(line + o, sizeof line - o, " %.3f", v); }
+    printf("%s\n", line);
+  }
+  for (int b = 0; b < BLENDS; b++) {
+    float v[4] = {0}; unsigned short h = 0;
+    if (b == 1) { read_texel(blended[b], 1, 1, &h, 2); v[0] = half(h); } else read_texel(blended[b], 1, 1, v, 4 * blend_channels[b]);
+    printf("draws: gpu blended: %s:", blend_name[b]);
+    for (unsigned i = 0; i < blend_channels[b]; i++) printf(" %.3f", v[i]);
+    printf("\n");
+  }
+  check(IDXGISwapChain1_Present(swap, 1, 0), "Present");
+  printf("draws: %d frames\n", frames);
+  fflush(stdout);
+  return 0;
+}
