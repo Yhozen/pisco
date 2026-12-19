@@ -27,6 +27,7 @@ import { translate, isDxbc } from './dxbc2wgsl.js';
 import { isSpirv, shaderDigest, psoTrailer } from './spirv.js';
 import { sentBook, rangesWith, rangesWithout, word4, WRITE_ONLY } from './sent.js';
 import { parseRootSignature } from './backend.js';
+import { dxgiBlock } from './capture.js';
 
 const R = Object.fromEntries(Object.entries(GPU).filter(([k]) => k.startsWith('R_')).map(([k, v]) => [v, k.slice(2)]));
 const L = Object.fromEntries(Object.entries(GPU).filter(([k]) => k.startsWith('L_')).map(([k, v]) => [v, k.slice(2)]));
@@ -36,19 +37,17 @@ export function digestOf(g, at, size) {
   if (size && head[0] === 0x03 && head[1] === 0x02 && head[2] === 0x23 && head[3] === 0x07) return shaderDigest(g.copy(at, size));
   return Buffer.from(g.bytes(at + 4, 16)).toString('hex');
 }
-// a DXGI format's texel block: its side (4 for the block-compressed formats BC1 to BC7) and its bytes. Before, every
-// texel was taken as 4 bytes, so each write of BC1, BC4, an 8- or 16-bit format, and each level of a compressed
-// texture smaller than 4 x 4, was counted as inconsistent (Testing Chambers counted 952 of its 1,526 while it loads)
-export function dxgiBlock(f) {
-  if ((f >= 70 && f <= 84) || (f >= 94 && f <= 99)) return [4, f <= 72 || (f >= 79 && f <= 81) ? 8 : 16];
-  return [1, f >= 1 && f <= 4 ? 16 : f >= 5 && f <= 8 ? 12 : f >= 9 && f <= 22 ? 8 : (f >= 48 && f <= 59) || f === 85 || f === 86 || f === 115 ? 2 : f >= 60 && f <= 65 ? 1 : 4];
-}
+// a DXGI format's texel block (capture.js): its side (4 for the block-compressed formats BC1 to BC7) and its bytes.
+// Before, every texel was taken as 4 bytes, so each write of BC1, BC4, an 8- or 16-bit format, and each level of a
+// compressed texture smaller than 4 x 4, was counted as inconsistent (Testing Chambers counted 952 of its 1,526 while it loads)
+export { dxgiBlock };
 
-export function startNull(memory, addr, { dir, log, wide = false }) {
+// capture: a GPU capture (capture.js) that sees each record before it is handled
+export function startNull(memory, addr, { dir, log, wide = false, capture = null }) {
   const ring = new Ring(memory, addr, wide), g = ring.g;
   const tracePath = process.env.SW_GPU_TRACE, onlyFrame = process.env.SW_GPU_TRACE_FRAME;
   const out = tracePath ? fs.openSync(tracePath, 'w') : -1;
-  let presents = 0, missing = 0;
+  let presents = 0, missing = 0, psos = 0, listDraws = 0;
   const atRunTime = new Map();   // digest -> translated at run time (true) or not translatable (false)
   const said = new Set();       // what is logged once
   const trace = (s) => { if (out >= 0 && (onlyFrame === undefined || +onlyFrame === presents)) fs.writeSync(out, s + '\n'); };
@@ -123,10 +122,10 @@ export function startNull(memory, addr, { dir, log, wide = false }) {
       }
       if (!work) continue;
       switch (op) {
-      case GPU.L_DRAW: reads(0, 1); break;
-      case GPU.L_DRAW_INDEXED: reads(0, 2); break;
-      case GPU.L_DRAW_INDEXED_X: { reads(0, 1); const n = a[3] * (a[2] === 57 ? 2 : 4); useVA(u64(a[0], a[1]), n); break; }
-      case GPU.L_DRAW_INDIRECT: case GPU.L_DRAW_INDEXED_INDIRECT: reads(0, op === GPU.L_DRAW_INDIRECT ? 1 : 2); use(res.get(a[0]), u64(a[1], a[2]), op === GPU.L_DRAW_INDIRECT ? 16 : 20); break;
+      case GPU.L_DRAW: listDraws++; reads(0, 1); break;
+      case GPU.L_DRAW_INDEXED: listDraws++; reads(0, 2); break;
+      case GPU.L_DRAW_INDEXED_X: { listDraws++; reads(0, 1); const n = a[3] * (a[2] === 57 ? 2 : 4); useVA(u64(a[0], a[1]), n); break; }
+      case GPU.L_DRAW_INDIRECT: case GPU.L_DRAW_INDEXED_INDIRECT: listDraws++; reads(0, op === GPU.L_DRAW_INDIRECT ? 1 : 2); use(res.get(a[0]), u64(a[1], a[2]), op === GPU.L_DRAW_INDIRECT ? 16 : 20); break;
       case GPU.L_DISPATCH: reads(1, 0); break;
       case GPU.L_DISPATCH_INDIRECT: reads(1, 0); use(res.get(a[0]), u64(a[1], a[2]), 12); break;
       case GPU.L_COPY_BUFFER: { const d = res.get(a[0]), s = res.get(a[3]), n = u64(a[6], a[7]); use(s, u64(a[4], a[5]), n); copy(d, u64(a[1], a[2]), s, u64(a[4], a[5]), n); wrote(d, u64(a[1], a[2]), n); break; }
@@ -229,7 +228,7 @@ export function startNull(memory, addr, { dir, log, wide = false }) {
     }
   }
   // (SW_GPU_DRAWS=before: the ring read as before, ring.js runBefore; docs/rendering.md#the-switch)
-  ring.run(async (op, at, n) => {
+  const handle = async (op, at, n) => {
     const w = words(g, at, isExplicit(op) ? Math.min(n >> 2, 16) : n >> 2);   // an explicit record's first words: its bytes (a texture's) are not copied
     switch (op) {
     case GPU.R_RESOURCE: {
@@ -242,7 +241,7 @@ export function startNull(memory, addr, { dir, log, wide = false }) {
     case GPU.R_ROOTSIG: rootsigs.set(w[0], parseRootSignature(g.copy(at + 8, w[1]))); trace(`root signature ${w[0]} (${w[1]} bytes)`); break;
     case GPU.R_SUBMIT: book.submit(); trace(`record SUBMIT (${n} bytes)`); break;
     case GPU.R_PSO: {
-      const kind = w[2], base = at + 16, shaders = [];
+      const kind = w[2], base = at + 16, shaders = []; psos++;
       const stages = kind === 1 ? [[8, 'cs']] : [[8, 'vs'], [24, 'ps'], [40, 'ds'], [56, 'hs'], [72, 'gs']];
       let trailer;
       for (const [o, name] of stages) {
@@ -287,8 +286,12 @@ export function startNull(memory, addr, { dir, log, wide = false }) {
     }
     default: if (isExplicit(op)) explicit(op, at, w); else trace(`record ${R[op] || op} (${n} bytes)`);
     }
-  }, process.env.SW_GPU_DRAWS === 'before');
+  };
+  ring.run(capture ? capture.wrap(handle) : handle, process.env.SW_GPU_DRAWS === 'before');
   return { get presents() { return presents; }, get missing() { return missing; }, get errors() { return count.errors; },
+    // (for a replay, tools/gpu-replay.mjs: what was sent, frame by frame; the pipelines made, as the page counts them: a
+    // pipeline state or an explicit pipeline each; the draws)
+    sentStats: book.stats, get pipelines() { return psos + count.pipelines; }, get draws() { return count.draws + listDraws; },
     // what the page's back end would have sent, in a line (sent.js), once a frame was presented
     sent: () => (book.stats.frames ? book.line() : ''), get verifyMissed() { return book.stats.verify?.missed ?? 0; },
     // one line about the explicit records, or '' if there were none

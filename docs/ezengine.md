@@ -554,6 +554,10 @@ Not done either: the copy of a whole slot when `UpdateSubresource` writes part o
 (three times a frame here). `tests/run.sh d3d11pools` (Node, a default step) and `d3d11poolsgfx` (Chrome) check it;
 `tests/run.sh sent` checks `sent.js` alone.
 
+A frame of a game can be captured and drawn again without the game (`SW_GPU_CAPTURE`, `tools/gpu-replay.mjs`:
+[rendering.md](rendering.md#a-frame-captured-and-drawn-again)), in Node and in the page, to measure what it costs each
+back end. A capture holds the game's data: it stays in `out/`.
+
 ## The shaders (SH)
 
 ### SH0: DXBC to WGSL

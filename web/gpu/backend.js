@@ -125,8 +125,9 @@ export function titleLayout(r) {
 //                frame is then drawn into the canvas by area (present), not stretched by the page
 // and a switch: `before` (SW_GPU_DRAWS=before) draws an explicit record and reads the ring as before this work
 // (explicit.js drawBefore, ring.js runBefore), to tell a fault or a slowdown of the new path from one of the rest;
-// `verify` (SW_GPU_VERIFY): what was sent of a buffer is checked against guest memory at each use (sent.js)
-export async function startBackend({ memory, ring: ringAddr, wide = false, device, canvas, dir, log = console.log, onFrame = null, keepAll = false, onShot = null, onPresent = null, fetchFile = fetch, passProbe = null, scale = 1, aniso = 0, displaySize = null, before = false, verify = false }) {
+// `verify` (SW_GPU_VERIFY): what was sent of a buffer is checked against guest memory at each use (sent.js);
+// `capture`: a GPU capture (capture.js, SW_GPU_CAPTURE) that sees each record before it is handled
+export async function startBackend({ memory, ring: ringAddr, wide = false, device, canvas, dir, log = console.log, onFrame = null, keepAll = false, onShot = null, onPresent = null, fetchFile = fetch, passProbe = null, scale = 1, aniso = 0, displaySize = null, before = false, verify = false, capture = null }) {
   scale = Math.max(1, Math.min(4, Math.floor(+scale || 1))); aniso = Math.max(0, Math.min(16, Math.floor(+aniso || 0)));
   const ring = new Ring(memory, ringAddr, wide), g = ring.g;
   // what is sent of buffers in guest memory, and the account of all that is sent (sent.js); copies: what was sent of
@@ -162,7 +163,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   const inflight = new Set();
   const stats = { executes: 0, draws: 0, presents: 0, segments: 0, readbacks: 0, errors, skipped: {}, settled: () => Promise.all([...inflight]), scale, aniso,
     scaled: { targets: 0, depthAlts: 0, writes: 0, reads: 0 },   // (the render scale: targets drawn larger, and what was done for them)
-    sent: book.stats, sentLine: () => book.line() };   // (what was sent to the GPU, sent.js)
+    sent: book.stats, sentLine: () => book.line(),   // (what was sent to the GPU, sent.js)
+    pipelines: 0, shot: (name) => mark(`shot ${name}`) };   // (pipelines made; the frame presented last, to onShot)
   // bind groups: each pipeline's layouts kept, and a group of the same objects made once (a draw each made one, at
   // hundreds of draws a frame). Kept across segments and frames: a group is keyed by its objects, and a destroyed
   // resource's are never bound again (a new resource has new ones); the groups not asked for in 64 presents are dropped
@@ -455,6 +457,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     if (pl !== undefined) return pl;
     let cs = p.cs ? await p.cs : null; if (!cs) { pipelineCache.set(key, null); return null; }
     if (formats) cs = storageAs(cs, formats);
+    stats.pipelines++;
     try { pl = await device.createComputePipelineAsync({ layout: 'auto', compute: programmable(p, cs, 0, 'compute', -1, texels) }); } catch (e) { log(`gpu: compute pipeline ${p.id}: ${e.message}`); pl = null; }
     pl && (pl.stages = [cs], pl.visibility = [0]);
     pipelineCache.set(key, pl);
@@ -557,6 +560,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       // RSSetDepthBiasX overrides the pipeline's own bias; WebGPU's constant bias is an integer
       if (topology.startsWith('triangle')) Object.assign(desc.depthStencil, st.bias ? { depthBias: Math.round(st.bias[0]), depthBiasClamp: st.bias[1], depthBiasSlopeScale: st.bias[2] } : { depthBias: p.raster.bias, depthBiasSlopeScale: p.raster.slope, depthBiasClamp: p.raster.biasClamp });
     }
+    stats.pipelines++;
     try { pl = await device.createRenderPipelineAsync(desc); } catch (e) { log(`gpu: pipeline ${p.id} (shaders ${vs.digest}${ps ? ' ' + ps.digest : ''}): ${e.message}`); pl = null; }
     pl && (pl.stages = ps ? [vs, ps] : [vs], pl.visibility = ps ? [1, 5] : [1], pl.vertexBuffers = buffers.length);   // (D3D12_SHADER_VISIBILITY: vertex, pixel)
     pipelineCache.set(key, pl);
@@ -1555,6 +1559,7 @@ ${body}  let sum = ${taps.join('\n    + ')};
   // before the next, so a draw costs no promise)
   if (before) log('gpu: the draws and the ring\'s reader as before (SW_GPU_DRAWS=before)');
   const handle = (op, at, n) => (isExplicit(op) ? explicit.handle(op, at) : record(op, at, n));
-  ring.run(before ? async (op, at, n) => { await handle(op, at, n); } : handle, before);
+  const handler = before ? async (op, at, n) => { await handle(op, at, n); } : handle;
+  ring.run(capture ? capture.wrap(handler) : handler, before);
   return stats;
 }
