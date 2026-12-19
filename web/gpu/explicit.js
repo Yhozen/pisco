@@ -180,8 +180,11 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, sent
     const width = w[i + 5], height = w[i + 6], depth = w[i + 7], pitch = w[i + 8];
     if ((r.scale || 1) > 1) return writeScaled(r, w[i + 2], w[i + 3], width, height, pitch, new Uint8Array(g.buf, at + 36, pitch * height));
     if (used.has(r)) { flush(); n.orderedFlushes++; }
-    const dst = { texture: r.gpu, mipLevel: w[i + 1], origin: { x: w[i + 2], y: w[i + 3], z: w[i + 4] } }, layout = { bytesPerRow: pitch, rowsPerImage: height }, size = { width, height, depthOrArrayLayers: depth };
-    const src = new Uint8Array(g.buf, at + 36, pitch * height * depth); n.textureWrites++; sent('textures', src.length);
+    // (a block-compressed format's rows are rows of blocks: the record holds a quarter of pitch * height, and four
+    // times that can reach past the ring and the memory's end)
+    const rows = r.format.startsWith('bc') ? Math.ceil(height / 4) : height;
+    const dst = { texture: r.gpu, mipLevel: w[i + 1], origin: { x: w[i + 2], y: w[i + 3], z: w[i + 4] } }, layout = { bytesPerRow: pitch, rowsPerImage: rows }, size = { width, height, depthOrArrayLayers: depth };
+    const src = new Uint8Array(g.buf, at + 36, pitch * rows * depth); n.textureWrites++; sent('textures', src.length);
     if (shared) { try { device.queue.writeTexture(dst, src, layout, size); return; } catch { shared = false; } }
     device.queue.writeTexture(dst, src.slice(), layout, size);
   }

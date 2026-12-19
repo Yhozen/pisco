@@ -13,6 +13,8 @@
 //     then shown in the left half of the back buffer as value / 2 + 1/2
 //   - a texture of alpha only (A8_UNORM), four texels, shown in the right half added to a colour: a pixel shader
 //     reads it as (0, 0, 0, alpha)
+//   - a block-compressed texture (BC3_UNORM) of 2048 x 4096, 8 MiB from initial data (two records of the GPU ring),
+//     shown in the top left corner added to the same colour: its rows are rows of blocks, a quarter of its height
 // The back buffer is read back and six of its pixels are printed (" gpu ": Node's null back end draws nothing).
 // The display: the sizes the DXGI output offers. Built with display/recipe.toml, which names a display of 1300x760,
 // they are the listed sizes that fit it and its own (" display:").
@@ -182,6 +184,19 @@ int main(int argc, char **argv) {
   check(ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)alpha_tex, 0, &alpha_srv), "CreateShaderResourceView (A8_UNORM)");
   D3D11_TEXTURE2D_DESC got; ID3D11Texture2D_GetDesc(signed_tex, &got);
   printf("formats: a render target of R8G8B8A8_SNORM (format %u) and a texture of A8_UNORM are made\n", (unsigned)got.Format);
+  // the block-compressed texture: 512 x 1024 blocks of 16 bytes {alpha 0, alpha 1, 6 bytes of indices, colour 0, colour 1
+  // (5:6:5), 4 bytes of indices}, each of one colour and one alpha: red left and blue right, alpha 200 above and 100 below
+  unsigned char *blocks = calloc(512 * 1024, 16);
+  if (!blocks) { printf("formats: no memory for the blocks\n"); return 1; }
+  for (int y = 0; y < 1024; y++) for (int x = 0; x < 512; x++) {
+    unsigned char *b = blocks + ((size_t)y * 512 + x) * 16;
+    b[0] = y < 512 ? 200 : 100; b[8] = x < 256 ? 0x00 : 0x1F; b[9] = x < 256 ? 0xF8 : 0x00;
+  }
+  ID3D11Texture2D *bc_tex = texture(2048, 4096, DXGI_FORMAT_BC3_UNORM, D3D11_BIND_SHADER_RESOURCE, blocks, 512 * 16);
+  ID3D11ShaderResourceView *bc_srv;
+  check(ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)bc_tex, 0, &bc_srv), "CreateShaderResourceView (BC3_UNORM)");
+  free(blocks); ID3D11Texture2D_GetDesc(bc_tex, &got);
+  printf("formats: a block-compressed texture of %ux%u (BC3_UNORM, format %u) is made from 8 MiB\n", got.Width, got.Height, (unsigned)got.Format);
   // numbers a signed byte holds exactly (k / 127), whose shown values (k / 254 + 1/2) are not near a half of a 255th
   static const float cleared[4] = {-96 / 127.0f, 64 / 127.0f, -1, 1}, drawn[4] = {-64 / 127.0f, 96 / 127.0f, -96 / 127.0f, -1};
   static const float half[4] = {0.5f, 0.5f, 0.5f, 0.5f}, colour[4] = {0.2f, 0.4f, 0.6f, 0};
@@ -194,8 +209,10 @@ int main(int argc, char **argv) {
   n = make_ps_colour(code_ps, drawn); check(ID3D11Device_CreatePixelShader(dev, code_ps, n, 0, &ps_drawn), "CreatePixelShader (a colour)");
   n = make_ps_texture(code_ps, 0.5f, half); check(ID3D11Device_CreatePixelShader(dev, code_ps, n, 0, &ps_signed), "CreatePixelShader (the signed target)");
   n = make_ps_texture(code_ps, 1, colour); check(ID3D11Device_CreatePixelShader(dev, code_ps, n, 0, &ps_alpha), "CreatePixelShader (the alpha)");
-  // two quads as strips: the left half of the target and the right half, each with the whole of a texture
-  static const float quads[2][4][4] = {{{-1, 1, 0, 0}, {0, 1, 1, 0}, {-1, -1, 0, 1}, {0, -1, 1, 1}}, {{0, 1, 0, 0}, {1, 1, 1, 0}, {0, -1, 0, 1}, {1, -1, 1, 1}}};
+  // three quads as strips: the left half of the target, the right half, and its top left corner (a quarter of its
+  // side), each with the whole of a texture
+  static const float quads[3][4][4] = {{{-1, 1, 0, 0}, {0, 1, 1, 0}, {-1, -1, 0, 1}, {0, -1, 1, 1}}, {{0, 1, 0, 0}, {1, 1, 1, 0}, {0, -1, 0, 1}, {1, -1, 1, 1}},
+                                       {{-1, 1, 0, 0}, {-0.5f, 1, 1, 0}, {-1, 0.5f, 0, 1}, {-0.5f, 0.5f, 1, 1}}};
   D3D11_BUFFER_DESC bd = {0}; bd.ByteWidth = sizeof quads; bd.BindFlags = D3D11_BIND_VERTEX_BUFFER; bd.Usage = D3D11_USAGE_IMMUTABLE;
   D3D11_SUBRESOURCE_DATA init = {quads, 0, 0}; ID3D11Buffer *vb;
   check(ID3D11Device_CreateBuffer(dev, &bd, &init, &vb), "CreateBuffer");
@@ -213,11 +230,12 @@ int main(int argc, char **argv) {
     ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &signed_rtv, 0); viewport(8, 8);
     ID3D11DeviceContext_ClearRenderTargetView(ctx, signed_rtv, cleared);
     ID3D11DeviceContext_PSSetShader(ctx, ps_drawn, 0, 0); ID3D11DeviceContext_Draw(ctx, 4, 0);
-    // the back buffer: the signed target in its left half, the alpha in its right half
+    // the back buffer: the signed target in its left half, the alpha in its right half, the blocks in its corner
     ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &back_rtv, 0); viewport(W, H);
     ID3D11DeviceContext_ClearRenderTargetView(ctx, back_rtv, black);
     ID3D11DeviceContext_PSSetShader(ctx, ps_signed, 0, 0); ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &signed_srv); ID3D11DeviceContext_Draw(ctx, 4, 0);
     ID3D11DeviceContext_PSSetShader(ctx, ps_alpha, 0, 0); ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &alpha_srv); ID3D11DeviceContext_Draw(ctx, 4, 4);
+    ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &bc_srv); ID3D11DeviceContext_Draw(ctx, 4, 8);
     ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &no_srv);
     if (f + 1 < frames) check(IDXGISwapChain1_Present(swap, 1, 0), "Present");
   }
@@ -232,6 +250,8 @@ int main(int argc, char **argv) {
   printf("formats: gpu the signed target: drawn %u %u %u %u (63 224 31 0), cleared %u %u %u %u (31 192 0 255)\n", a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3]);
   printf("formats: gpu the alpha-only texture over 51 102 153:");
   for (int i = 0; i < 4; i++) { const unsigned char *p = PX(40 + 16 * (i & 1), 16 + 32 * (i >> 1)); printf(" %u %u %u %u%s", p[0], p[1], p[2], p[3], i < 3 ? "," : "\n"); }
+  printf("formats: gpu the block-compressed texture over 51 102 153:");
+  for (int i = 0; i < 4; i++) { const unsigned char *p = PX(4 + 8 * (i & 1), 4 + 8 * (i >> 1)); printf(" %u %u %u %u%s", p[0], p[1], p[2], p[3], i < 3 ? "," : "\n"); }
   ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)staging, 0);
   check(IDXGISwapChain1_Present(swap, 1, 0), "Present");
   printf("formats: %d frames\n", frames);

@@ -33,7 +33,7 @@
 //   sampler), each into <prefix>-<n>.cpuprofile (Chrome's DevTools opens it), and the functions with the most samples
 //   printed (where a machine's worker spends its time)
 //   SW_GPU_CAPTURE=<folder under out/>: the page's GPU capture (web/gpu/capture.js) written there, with the frame it
-//   ends on as <shots>/gpu-capture.png (SW_GPU_CAPTURE_FROM, SW_GPU_CAPTURE_FRAMES: which frames)
+//   ends on as <shots>/gpu-capture.png (SW_GPU_CAPTURE_FROM or SW_GPU_CAPTURE_AT, SW_GPU_CAPTURE_FRAMES: which frames)
 //   NET=1: what the page and its workers fetched, said at the end ("network: <requests> requests, <bytes> bytes")
 //   PIPELINES=<file>: the GPU back end's pipelines' record (web/gpu/pipelines.js: this run's pipeline keys, with those of
 //   the runs before it in the profile's OPFS) written there when the app ends: what a recipe's `[shaders] pipelines` ships
