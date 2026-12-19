@@ -7,6 +7,9 @@
 // Resuming at a context: a lifted function that holds landing pads registers a landing (setjmp) with its
 // entry stack pointer; rt_restore_context finds the frame's landing, loads the registers and longjmps there.
 // The wasm frames in between are dropped by the unwind, as the guest frames are by the new RSP.
+//
+// A 32-bit app has no unwind tables: its RaiseException, RtlRaiseException and RtlUnwind go to
+// rt/windows-x86/seh32.c, which walks the registrations at fs:[0].
 #include <setjmp.h>
 #include "rt.h"
 
@@ -228,7 +231,7 @@ static void dispatch(Cpu *c, u64 rec, u64 orig) {
 
 // MS_VC_EXCEPTION, 0x406D1388: Visual C++'s way to name a thread for a debugger. The code that raises it catches it
 // itself (`__try { RaiseException(...) } __except (EXCEPTION_EXECUTE_HANDLER) {}`) and goes on; with no debugger
-// that is the same as RaiseException returning, which is what happens here (a 32-bit app has no SEH dispatch yet).
+// that is the same as RaiseException returning, which is what happens here.
 // The information: 0x1000, the name, the thread id (-1: the caller), flags.
 static int thread_name(Cpu *c) {
   if ((u32)ARG(0) != 0x406D1388u || (u32)ARG(2) < 3 || !ARG(3)) return 0;
@@ -236,8 +239,16 @@ static int thread_name(Cpu *c) {
   if (rt_trace) rt_log("thread %u is named \"%.60s\"", THREAD(c)->id, name ? GSTR(name) : "");
   return 1;
 }
+// A 32-bit app has no unwind tables: what it raises goes to the registrations at fs:[0] (rt/windows-x86/seh32.c)
+#if GUEST_BITS == 32
+void rt_raise32(Cpu *c); void rt_rtl_raise32(Cpu *c); void rt_unwind32(Cpu *c);
+#define FOR_32_BITS(f) f(c); return;
+#else
+#define FOR_32_BITS(f)
+#endif
 IMP(kernel32, RaiseException) {
   if (thread_name(c)) return;
+  FOR_32_BITS(rt_raise32)
   u64 rec = (uptr)calloc(1, ER_SIZE), ctx = (uptr)aligned_alloc(16, CX_SIZE);
   M32(rec + ER_CODE) = (u32)ARG(0); M32(rec + ER_FLAGS) = (u32)ARG(1) & EH_NONCONTINUABLE;
   u32 n = (u32)ARG(2); if (n > 15) n = 15;
@@ -249,6 +260,7 @@ IMP(kernel32, RaiseException) {
   dispatch(c, rec, ctx);
 }
 IMP(kernel32, RtlRaiseException) {
+  FOR_32_BITS(rt_rtl_raise32)
   u64 rec = ARG(0), ctx = (uptr)aligned_alloc(16, CX_SIZE);
   capture(c, ctx);
   if (!M64(rec + ER_ADDRESS)) M64(rec + ER_ADDRESS) = M64(ctx + CX_RIP);
@@ -302,7 +314,7 @@ static void unwind_to(Cpu *c, u64 target, u64 target_ip, u64 rec, u64 retval, u6
   rt_fatal("RtlUnwindEx: no end");
 }
 IMP(kernel32, RtlUnwindEx) { unwind_to(c, ARG(0), ARG(1), ARG(2), ARG(3), ARG(4)); }
-IMP(kernel32, RtlUnwind) { unwind_to(c, ARG(0), ARG(1), ARG(2), ARG(3), 0); }
+IMP(kernel32, RtlUnwind) { FOR_32_BITS(rt_unwind32) unwind_to(c, ARG(0), ARG(1), ARG(2), ARG(3), 0); }
 IMP(kernel32, RtlRestoreContext) { restore(c, ARG(0)); }
 
 // ---- resuming ----

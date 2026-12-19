@@ -550,9 +550,69 @@ What a frame costs the page now, on the M1's GPU, is the bind groups: `bindGroup
 of the 11.9, because each draw's constant buffers are at another slot, so each draw's group is a new one. Dynamic
 offsets for constant buffers (one group a buffer, the offset given at `setBindGroup`) would take that away; not done.
 Not done either: the copy of a whole slot when `UpdateSubresource` writes part of a buffer the GPU is still reading
-(it is then sent whole, compared page by page), and the wait when a constant ring's 1,024 slots are all in flight
-(three times a frame here). `tests/run.sh d3d11pools` (Node, a default step) and `d3d11poolsgfx` (Chrome) check it;
-`tests/run.sh sent` checks `sent.js` alone.
+(it is then sent whole, compared page by page). The wait when a constant ring's 1,024 slots were all in flight (three
+times a frame here) is gone: constant buffers' slots come from slabs now ([below](#what-direct3d-11s-constant-buffers-cost)).
+`tests/run.sh d3d11pools` (Node, a default step) and `d3d11poolsgfx` (Chrome) check it; `tests/run.sh sent` checks
+`sent.js` alone.
+
+## What Direct3D 11's constant buffers cost
+
+BioShock Remastered ([bioshock.md](bioshock.md)) got its Direct3D 11 device and swap chain, then ran out of memory
+at its 3,685th of 50,176 constant buffers. A buffer had its memory from `CreateBuffer`: a dynamic one, or a constant
+buffer (which `UpdateSubresource` writes), a ring of up to 1,024 slots and up to 1 MiB, so that the CPU could write it
+again while the GPU read the slot before; and the back end made a GPU buffer of the ring and 64 KiB more (a constant
+buffer view may read 64 KiB from where it begins). The game writes 9,728 of its constant buffers, its most written 56
+times a frame (the bring-up track's count over 74,517 frames, with rings cut to 16 KiB: 12 waits for the GPU a frame,
+and about 4 GiB of GPU buffers on a real GPU). Now (`rt/windows/d3d11.c`, "constant buffers' slots"):
+
+- **Slabs.** A constant buffer of up to 64 KiB has no memory of its own. Its one slot is cut from a slab: 4 MiB of
+  guest memory, one buffer to the back end, with the 64 KiB past its end. Default and immutable constant buffers share
+  slabs (`GPU_RESOURCE_WRITE_ONLY`: a copy's writes stay on the GPU), dynamic ones share others. A slot is its
+  buffer's size, rounded up to 256 bytes.
+- **A slot when first used.** A constant buffer gets its slot when it is first written or bound: its initial data
+  (kept until then) or zeros, reported whole (`GPU_L_BUFFER_HOME`), since the slot may have been another's.
+- **A new slot at a write the GPU may still read.** `Map` with `DISCARD`, or `UpdateSubresource`, on a slot that a
+  batch not yet run used takes another slot of its size and lets the old one go; it is free again once that batch has
+  run. The CPU does not wait. A slot no such batch used is written where it is.
+- **Other buffers' memory when first used.** A default or dynamic buffer made without data gets its memory, and the
+  back end its resource, when it is first written, bound or given a view. Only buffers that hold constant buffers get
+  the 64 KiB past their end on the GPU.
+- **Arenas of tables.** A draw that binds a constant buffer at another slot writes its stage's table into an arena of
+  4 MiB; a full arena waited for the GPU (a draw a slot: 3,072 draws filled one in three frames). The context now goes
+  on in another arena the GPU is done with, or a new one, up to 8.
+- **The account.** `SW_D3D11_STATS=1` (a debug variable) says at the end of a run and each 1,000 frames: the module's
+  memory, the buffers' own memory (now, at most), the constant buffers made and given a slot, the slots held, free and
+  let go, the slabs and arenas, and the waits for the GPU (all, to write a buffer, the most in a frame). Both back
+  ends' `gpu sent:` line ends with the GPU buffers the page makes (now, at most), in Node too.
+
+Measured on `fixtures/d3d11-many/cbs.c`, a program of our own: 50,000 constant buffers (32 bytes, every 8th 1 KiB,
+every 64th 4 KiB), a fifth of them written before their draws (Map with `DISCARD` and `UpdateSubresource`, 2,944 a
+frame, all 10,000 in 12 frames), two of them 32 times a frame each, the immutable ones of a row drawn with their
+initial data, one never written drawn with (zeros):
+
+| `cbs.c`, 12 frames, in Node | before | after |
+|---|---|---|
+| 32-bit | `CreateBuffer` fails at buffer 14,086 (`E_OUTOFMEMORY`) | all made; the module's memory 66 MiB, 12 MiB of it in 3 slabs and 12 in 3 arenas |
+| 64-bit | fails at buffer 13,422 | the same; the module's memory 258 MiB (the base's own is most of it) |
+| GPU buffers (the page's) | not reached: a ring and 64 KiB each | 4, 12.2 MiB |
+| waits for the GPU | | none |
+| the frame read back in Chrome, both widths | | every cell right, checksum `0e9e1b81` |
+
+`pools.c` (above), 32-bit, 60 frames: 15.0 MiB of GPU buffers; 1,489 KiB sent a frame in 7.5 writes (1,454 in 14
+before); 29 waits for the GPU, all at the default pool written a square a frame (two slots of its own: the slot it
+moves to was read the frame before), at most one a frame. Its frame read back is the same (`14ffc285`), and so are
+`many.c`'s; the two widths' traces of `many.c` are the same draw for draw, with each table's place counted from its
+arena's beginning. `tests/run.sh d3d11cbs` (Node, a default step) and `d3d11cbsgfx` (Chrome) check it.
+
+The game itself, built from its folder (`tests/gfx/bioshock.sh`'s build) and run in Node, strict, on the virtual clock,
+with `SW_D3D11_STATS=1`: it makes its 50,176 constant buffers and goes on to its frames, 31,000 in the 3.5 minutes it
+was left on. 9,728 constant buffers were given a slot, all in one slab of 4 MiB; the buffers' own memory is 32.7 MiB
+(its seven dynamic vertex buffers of 1 MiB, two slots each, and the rest); the module's memory 1,312 MiB; no wait for
+the GPU.
+
+Not done: a buffer that is not a constant buffer keeps a ring of its own (up to 1 MiB, at least two slots), and a
+write that comes back to a slot the GPU may still read waits, as `pools.c`'s default pool does. Its ring could grow
+with the writes it sees, as a constant buffer's slots do now.
 
 A frame of a game can be captured and drawn again without the game (`SW_GPU_CAPTURE`, `tools/gpu-replay.mjs`:
 [rendering.md](rendering.md#a-frame-captured-and-drawn-again)), in Node and in the page, to measure what it costs each

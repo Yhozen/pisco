@@ -37,7 +37,7 @@ function run(d, stateLib = null) {
   const getP = (a) => (wide ? Number(dv().getBigUint64(a, true)) : dv().getUint32(a, true));
   const setP = (a, v) => (wide ? dv().setBigUint64(a, BigInt(v), true) : dv().setUint32(a, v, true));
   const dec = new TextDecoder(), enc = new TextEncoder();
-  const text = (p, n) => dec.decode(new Uint8Array(memory.buffer, p, n).slice());
+  const text = (p, n) => dec.decode(new Uint8Array(memory.buffer, A(p), A(n)).slice());
   // (crash: what went wrong, when the host ended the app rather than the app itself)
   const exit = (code, crash) => { bus.postMessage({ exit: code, ...(crash ? { crash } : {}) }); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0); };
   const argv = ['app.wasm', ...args], envv = Object.entries(env).map(([k, v]) => `${k}=${v}`);
@@ -58,7 +58,7 @@ function run(d, stateLib = null) {
     fd_fdstat_get: (fd, p) => { if (fd > 2) return 8; u8().fill(0, p, p + 24); dv().setUint8(p, 2); return 0; },
     fd_fdstat_set_flags: () => 0, fd_filestat_get: () => 8,
     fd_prestat_get: () => 8, fd_prestat_dir_name: () => 8, path_open: () => 44, path_filestat_get: () => 44,
-    proc_exit: (code) => exit(code),
+    proc_exit: (code) => exit(code | 0),
     clock_time_get: (id, prec, out) => { const ns = id === 0 ? BigInt(Date.now()) * 1000000n : BigInt(Math.round(clock() * 1e6)); dv().setBigUint64(out, ns, true); return 0; },
     clock_res_get: (id, out) => { dv().setBigUint64(out, 1000n, true); return 0; },
     random_get: (p, n) => { const t = new Uint8Array(n); crypto.getRandomValues(t); u8().set(t, p); return 0; },
@@ -69,6 +69,9 @@ function run(d, stateLib = null) {
       Atomics.wait(sleeper, 0, 0, Number(ns) / 1e6); setP(nevents, 0); return 0;
     },
   };
+  // (a 32-bit app with more than 2 GiB of memory: its addresses come as negative i32s; as unsigned, each argument
+  // that is a number, as in Node. A wasm64 build's come as BigInts, which the functions above take)
+  if (!wide) for (const [k, f] of Object.entries(wasi)) wasi[k] = (...a) => f(...a.map((x) => (typeof x === 'number' ? x >>> 0 : x)));
   // the app's files, fetched on first use (a synchronous request: workers may block) and kept while they fit in HELD
   // bytes, the file read longest ago going first: a game of 22 GB reads gigabytes of them in a session, and a worker
   // that kept them all ran out of memory (docs/images.md#large-apps). One read again after it went is fetched again
@@ -81,8 +84,10 @@ function run(d, stateLib = null) {
   };
   const LARGE = 64 << 20;   // (bytes: a file larger is read by ranges)
   const enc_ = (p) => p.split('/').map(encodeURIComponent).join('/');
-  // a name the runtime asks for: in the app's folder, or "c:/..." on the drive (only an app image has one)
-  const urlOf = (name) => (drive ? drive + enc_(driveName(name, folder)) : /^c:(\/|$)/i.test(name) ? null : dir + enc_(name));
+  // a name the runtime asks for: in the app's folder, or "c:/..." on the drive. An app run from a folder has no
+  // drive: the folder stands for it, as in Node (web/run-node.mjs), so a DLL lifted from WINDOWS/system32 below the
+  // folder is read from there
+  const urlOf = (name) => (drive ? drive + enc_(driveName(name, folder)) : dir + enc_(name.replace(/^c:(\/|$)/i, '')));
   let index = null; const indexed = () => (index ??= Drive.fromIndex(driveIndex));   // (made when first asked: most pooled workers never are)
   // a request sent; false when it could not be made. A blob URL of an OPFS file (?from=opfs) stops working once the
   // file is changed or removed while the app runs: the request throws instead of answering 404, and the file is then
@@ -112,10 +117,10 @@ function run(d, stateLib = null) {
     const key = `${u} ${i}`; if (pieces.has(key)) return pieces.get(key);
     const a = i * PIECE, b = Math.min(size, a + PIECE) - 1;
     const x = new XMLHttpRequest(); x.open('GET', u, false); x.responseType = 'arraybuffer'; x.setRequestHeader('Range', `bytes=${a}-${b}`);
-    if (!sent(x, hashes[i])) return null;
+    if (!sent(x, hashes?.[i])) return null;
     let data = x.status === 206 ? new Uint8Array(x.response) : x.status === 200 ? new Uint8Array(x.response).slice(a, b + 1) : null;
     if (data) bus.postMessage({ fetched: data.length });
-    if (data && sha256(data) !== hashes[i]) { bus.postMessage({ out: `pisco: ${u}: its piece ${i} does not have its sha256: not read\n` }); data = null; }
+    if (data && hashes && sha256(data) !== hashes[i]) { bus.postMessage({ out: `pisco: ${u}: its piece ${i} does not have its sha256: not read\n` }); data = null; }
     if (!data) return null;
     pieces.set(key, data); if (pieces.size > 8) pieces.delete(pieces.keys().next().value);
     return data;
@@ -159,14 +164,18 @@ function run(d, stateLib = null) {
         }
         return k;
       }
-      // a large file (a machine's disk, read 64 KB at a time as the guest uses it): only the bytes asked for, by a
-      // Range request, not the whole file
-      if (!driveIndex && !files.has(n) && +(ask(n, 'stat') ?? 0) > LARGE) {
-        const u = urlOf(n); if (!u || !l) return 0;
-        const x = new XMLHttpRequest(); x.open('GET', u, false); x.responseType = 'arraybuffer'; x.setRequestHeader('Range', `bytes=${o}-${o + l - 1}`); x.send();
-        if (x.status !== 206 && x.status !== 200) return 0;
-        let b = new Uint8Array(x.response); if (x.status === 200) b = b.subarray(o, o + l);
-        bus.postMessage({ fetched: b.length }); u8().set(b, Number(dst)); return b.length;
+      // a large file of a folder (a machine's disk, read 64 KB at a time as the guest uses it; a game's archive, read
+      // a few bytes at a time): by the same pieces, unchecked, not the whole file and not a request a read (a game
+      // that reads its shader cache of 88 MB made 141,000 requests in its start)
+      const large = !driveIndex && !files.has(n) ? +(ask(n, 'stat') ?? 0) : 0;
+      if (large > LARGE) {
+        const u = urlOf(n), end = Math.min(o + l, large); let k = 0; if (!u) return 0;
+        for (let at = o; at < end;) {
+          const b = piece(u, Math.floor(at / PIECE), null, large); if (!b) return k;
+          const from = at % PIECE, m = Math.min(b.length - from, end - at); if (m <= 0) break;
+          u8().set(b.subarray(from, from + m), Number(dst) + k); k += m; at += m;
+        }
+        return k;
       }
       const f = file(n); if (!f) return 0;
       const src = f.subarray(o, o + l); u8().set(src, Number(dst)); return src.length;
@@ -175,17 +184,17 @@ function run(d, stateLib = null) {
     // a file's time, seconds since 1970 (0: none; a server that does not answer ?mtime gives none)
     mtime: (name, nlen) => { const r = ask(text(name, nlen), 'mtime'); return r === null ? -1n : /^\d+$/.test(r) ? BigInt(r) : 0n; },
     // a Linux drive's links and executable bits (tools/serve.mjs answers ?link and ?exec)
-    link: (name, nlen, buf, cap) => { const r = ask(text(name, nlen), 'link'); if (r === null) return -1; const b = enc.encode(r); if (b.length > cap) return -1; u8().set(b, buf); return b.length; },
+    link: (name, nlen, buf, cap) => { const r = ask(text(name, nlen), 'link'); if (r === null) return -1; const b = enc.encode(r); if (b.length > cap) return -1; u8().set(b, A(buf)); return b.length; },
     exec: (name, nlen) => { const r = ask(text(name, nlen), 'exec'); return r === null ? -1 : +r; },
     list: (name, nlen, buf, cap) => {
       const r = ask(text(name, nlen), 'list'); if (r === null) return 0;
-      const b = enc.encode(r); if (buf && cap >= b.length) u8().set(b, buf); return b.length;
+      const b = enc.encode(r); if (buf && A(cap) >= b.length) u8().set(b, A(buf)); return b.length;
     },
     log: (p, n) => bus.postMessage({ out: `pisco: ${text(p, n)}\n` }),
     // the app's persistent storage: the page loaded it from OPFS before the app started, and saves changes there
-    store_info: (i, name, cap) => { const f = store[i]; if (!f) return -1n; const b = enc.encode(f.name + '\0'); if (b.length <= cap) u8().set(b, name); return BigInt(f.data.length); },
-    store_read: (i, dst) => { u8().set(store[i].data, dst); },
-    store_save: (name, len, data, n) => bus.postMessage({ save: { name: text(name, len), data: new Uint8Array(memory.buffer, data, n).slice() } }),
+    store_info: (i, name, cap) => { const f = store[i]; if (!f) return -1n; const b = enc.encode(f.name + '\0'); if (b.length <= cap) u8().set(b, A(name)); return BigInt(f.data.length); },
+    store_read: (i, dst) => { u8().set(store[i].data, A(dst)); },
+    store_save: (name, len, data, n) => bus.postMessage({ save: { name: text(name, len), data: new Uint8Array(memory.buffer, A(data), A(n)).slice() } }),
     store_remove: (name, len) => bus.postMessage({ remove: text(name, len) }),
     gpu_open: (ring) => bus.postMessage({ gpu: A(ring) }),     // the page runs the GPU back end on this ring
     audio_open: (ring) => bus.postMessage({ audio: A(ring) }), // and plays this one

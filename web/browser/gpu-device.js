@@ -2,7 +2,7 @@
 // The WebGPU device the page's back end draws with (main.js; replay.js the same): the features it can use where the
 // adapter has them, and as many bindings a stage as the adapter has (a Direct3D 11 shader may use 128 textures and 16
 // samplers, and WebGPU's defaults, 16 sampled textures a stage, are below what Asteroids' shaders use: 17)
-export const WANT = ['texture-compression-bc', 'rg11b10ufloat-renderable', 'float32-filterable', 'depth32float-stencil8', 'bgra8unorm-storage', 'indirect-first-instance', 'texture-formats-tier1', 'texture-formats-tier2', 'clip-distances'];
+export const WANT = ['texture-compression-bc', 'rg11b10ufloat-renderable', 'float32-filterable', 'depth32float-stencil8', 'bgra8unorm-storage', 'indirect-first-instance', 'texture-formats-tier1', 'texture-formats-tier2', 'texture-component-swizzle', 'clip-distances'];
 export async function openDevice(adapter) {
   const want = WANT.filter((f) => adapter.features.has(f)), limits = {};
   for (const k of ['maxSampledTexturesPerShaderStage', 'maxSamplersPerShaderStage', 'maxStorageBuffersPerShaderStage', 'maxStorageTexturesPerShaderStage', 'maxUniformBuffersPerShaderStage', 'maxBindingsPerBindGroup']) if (adapter.limits[k] !== undefined) limits[k] = adapter.limits[k];

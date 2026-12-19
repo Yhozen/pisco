@@ -91,6 +91,11 @@ again: a bind group made for each draw, as its constant buffers move from slot t
 A game's frame can be captured and drawn again by each back end, to measure it without the game
 ([rendering.md](rendering.md#a-frame-captured-and-drawn-again)).
 
+The memory row below was ours too, for a while: BioShock Remastered, a 32-bit game, makes 50,176 constant buffers, and
+each had up to 1 MiB of its own in the 4 GiB and 64 KiB more on the GPU, so the module was full after 3,685 of them.
+Constant buffers now share slabs of slots, each the buffer's size, taken when it is first written or bound
+([ezengine.md](ezengine.md#what-direct3d-11s-constant-buffers-cost)).
+
 ## What in the browser is a real limit
 
 | Limit | What it costs | Who it hits |
