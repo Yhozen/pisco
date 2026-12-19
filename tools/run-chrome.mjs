@@ -130,6 +130,8 @@ ws.onmessage = (e) => {
   if (shotId && m.id === shotId) { if (m.result?.data) fs.writeFileSync(process.env.SCREENSHOT, Buffer.from(m.result.data, 'base64')); done(exitCode); }
   if (m.method === 'Tracing.dataCollected') for (const ev of m.params.value) { fs.writeSync(traceFd, (traceN++ ? ',\n' : '') + JSON.stringify(ev)); }
   if (m.method === 'Tracing.tracingComplete') { fs.writeSync(traceFd, ']}\n'); fs.closeSync(traceFd); console.log(`trace: ${traceN} events in ${process.env.TRACE}`); }
+  // the page's process is gone (out of memory, most often): said, and the run ends, rather than wait for TIMEOUT
+  if (m.method === 'Inspector.targetCrashed') { console.error('the page crashed (its process ended: out of memory?)'); done(133); }
   if (m.method === 'Runtime.exceptionThrown') console.error('page exception:', m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
 };
 // INPUT: each command at its time
@@ -139,7 +141,7 @@ const playInput = () => { for (const [t, method, params] of JSON.parse(process.e
   send(method, params);
 }, t * 1000); };
 ws.onopen = () => {
-  send('Runtime.enable');
+  send('Runtime.enable'); send('Inspector.enable');
   if (process.env.NET) { send('Network.enable'); send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }); }
   if (process.env.INIT_SCRIPT) { send('Page.enable'); send('Page.addScriptToEvaluateOnNewDocument', { source: process.env.INIT_SCRIPT }); }
   if (process.env.CPU_PROFILE) {
