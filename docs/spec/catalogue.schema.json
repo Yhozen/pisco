@@ -613,7 +613,8 @@
         "url",
         "size",
         "where",
-        "steam"
+        "steam",
+        "beside"
       ],
       "additionalProperties": false,
       "properties": {
@@ -705,6 +706,32 @@
             },
             "path": {
               "type": "string"
+            }
+          }
+        },
+        "beside": {
+          "type": "array",
+          "description": "added: the files it reads beside it ([[input.beside]], spec/recipe.md#files-beside-an-input): an installer's .bin files, each by its name, size and sha256; empty when it reads none",
+          "items": {
+            "type": "object",
+            "required": [
+              "file",
+              "size",
+              "sha256"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "file": {
+                "type": "string"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              }
             }
           }
         }

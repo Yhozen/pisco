@@ -1,0 +1,47 @@
+# The inno crate 0.7.6 (https://github.com/russellbanks/inno, its commit 28093a68, folder core/), as crates.io has it,
+# with one change: a file entry keeps its condition (src/entry/file/mod.rs, src/entry/condition.rs), which pisco reads
+# to rejoin a GOG Galaxy installer's file parts (THIRD_PARTY.md, crates/pisco/src/installers.rs). Its tests and their
+# dev-dependencies are left out. Licence: MIT OR Apache-2.0 (LICENSE-MIT.md, LICENSE-APACHE.md).
+[package]
+edition = "2024"
+rust-version = "1.93"
+name = "inno"
+version = "0.7.6"
+build = false
+autolib = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+description = "Library for reading Inno Setup executables"
+readme = "README.md"
+keywords = ["innosetup", "installer"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/russellbanks/inno"
+
+[features]
+chrono = ["dep:chrono", "nt-time/chrono"]
+extract = ["dep:sha2", "dep:md5", "dep:sha1", "dep:simd-adler32"]
+jiff = ["dep:jiff", "nt-time/jiff"]
+
+[lib]
+name = "inno"
+path = "src/lib.rs"
+
+[dependencies]
+bitflags = { version = "2", default-features = false }
+chrono = { version = "0.4", optional = true, default-features = false }
+codepage = { version = "0.1", default-features = false }
+crc32fast = { version = "1.3", default-features = false }
+encoding_rs = { version = "0.8.29", features = ["alloc"], default-features = false }
+flate2 = { version = "1.0.13" }
+itertools = { version = "0.15", default-features = false }
+jiff = { version = "0.2", optional = true, default-features = false }
+lzma-rust2 = { version = "0.25", features = ["std"], default-features = false }
+md5 = { version = "0.11", optional = true, default-features = false, package = "md-5" }
+nt-time = { version = "0.15", features = ["dos-date-time", "std"], default-features = false }
+sha1 = { version = "0.11", optional = true, default-features = false }
+sha2 = { version = "0.11", optional = true, default-features = false }
+simd-adler32 = { version = "0.3", features = ["std"], optional = true, default-features = false }
+thiserror = { version = "2", default-features = false }
+zerocopy = { version = "0.8.27", features = ["derive", "std"], default-features = false }

@@ -85,14 +85,16 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 | `input.size` | integer | no | a file input pinned by `sha256`: its size in bytes, as its publisher's server says it |
 | `input.where` | string | no | for a person: where the input comes from |
 | `input.steam` | table | no | the Steam app that ships the input, where a builder may find it on the person's computer ([below](#steam)) |
+| `input.beside` | list of tables | no | a file input pinned by `sha256`: the files it reads beside it (an installer's `.bin` files), each `{ file, size, sha256 }` ([below](#files-beside-an-input)) |
 | `extract.kind` | string | yes | what the step does: one of the [extract kinds](#extract-kinds) |
 | `extract.input` | string | some kinds | the input it reads, by `id` |
 | `extract.app` | string | no | where the installer's `{app}` goes (default: the folder of `run.exe`) |
-| `extract.map` | table of strings | no | `innosetup`: where the installer's other folders go (`commonappdata = 'C:\...'`) |
+| `extract.map` | table of strings | no | `innosetup`: where the installer's other folders go (`commonappdata = 'C:\...'`; `'-'`: not placed) |
+| `extract.language` | string | no | `innosetup`: which language's files a GOG Galaxy installer gives, as it names them (default `en-US`; [below](#gog-galaxy-installers)) |
 | `extract.root` | string | no | `zip`: only the files under this folder of the archive, without it |
 | `extract.groups` | table of strings | `installshield` | where each file group goes, below `{app}` (`''` the folder itself, `'-'` not installed) |
-| `extract.from` | string | `cab` | the cabinet, a file an earlier step placed |
-| `extract.files` | list of strings | `cab`; no for `zip` | `cab`: the files taken out of it. `zip`: only these files and folders of the archive (paths below `root`, `/` between names; a folder takes everything below it), each where the archive has it; one that is not in the archive is an error |
+| `extract.from` | string | `cab` | the cabinet, or a [WiX Burn bundle](#a-burn-bundles-files), a file an earlier step placed |
+| `extract.files` | list of strings | `cab`; no for `zip` | `cab`: the files taken out of it (of a bundle: by the names its packages install them as). `zip`: only these files and folders of the archive (paths below `root`, `/` between names; a folder takes everything below it), each where the archive has it; one that is not in the archive is an error |
 | `extract.to` | string | `cab`, `copy` | the folder the files go to |
 | `run.exe` | string | windows, linux | the program the app starts with |
 | `run.display` | string | no | windows: the screen, `<width>x<height>` or `<width>x<height>@<hz>`: its size, and its refresh rate in Hz (1 to 1000; 60 when not said), which a forced vertical sync waits for ([quirks](#quirks)) |
@@ -159,6 +161,40 @@ A builder that fetches an input:
 - must check the sha256 before it keeps the file, and keep nothing of a file with another one;
 - says, when no URL gives the file, why each did not, and the input's `where`.
 
+### Files beside an input
+
+An installer may keep its data in files beside it: Inno Setup's `.bin` files (`setup_x.exe` with `setup_x-1.bin`,
+`setup_x-2.bin`, ...), which a GOG offline installer of more than a few GB has. A file input pinned by `sha256` names
+each in `[[input.beside]]`, as its publisher names it, with its size and its sha256:
+
+```toml
+[[input]]
+id = "installer"
+file = "setup_game_1.0_(123).exe"
+sha256 = "..."
+size = 1095008
+where = "GOG.com: the game's offline installer, the .exe and its .bin files"
+
+[[input.beside]]
+file = "setup_game_1.0_(123)-1.bin"
+size = 4293879294
+sha256 = "..."
+```
+
+<!-- beside -->
+| Key | Type | Required | Means |
+|---|---|---|---|
+| `file` | string | yes | its name in the input's folder (a name, not a path) |
+| `size` | integer | yes | its size in bytes |
+| `sha256` | string | yes | its sha256 (one) |
+<!-- /beside -->
+
+A builder finds each in the folder the input is in, by its name without regard to case (`pisco` then looks in the
+store's inputs by its sha256, where `pisco install` keeps each one as it keeps the input). It checks each one's size,
+then its sha256, before it reads any of them, and stops when one is missing, of another size (a download that did
+not finish), or of another sha256, saying which. The step that reads the input finds them beside it under the names
+the recipe gives, with the input under its `file` name: Inno Setup looks for `<its name without .exe>-<n>.bin`.
+
 How the builder finds an input is otherwise not the recipe's business. `pisco` looks for it where the command line
 says (`pisco build <recipe> --input <id>=<path>`; `--source <path>` names the input the first step reads; `--with
 <ID>=<folder>` and the environment variable `<ID>`, upper-case, name a folder input), then for `file` beside the
@@ -212,19 +248,84 @@ steps placed. What the steps place, with `[files]` after them, is the app's file
 <!-- extract-kinds -->
 | Kind | Reads | Places |
 |---|---|---|
-| `innosetup` | an Inno Setup installer | its files as innoextract 1.9 gives them with `--extract`: every file the installer carries data for, of every language and component, but its temporary ones (`deleteafterinstall`), and the folders of its `[Dirs]`; `{app}` at `app`, its other folders where `map` says. Every folder it has must be placed |
+| `innosetup` | an Inno Setup installer (and its `.bin` files: [`beside`](#files-beside-an-input)) | its files as innoextract 1.9 gives them with `--extract`: every file the installer carries data for, of every language and component, but its temporary ones (`deleteafterinstall`), and the folders of its `[Dirs]`; a [GOG Galaxy](#gog-galaxy-installers) installer's files rejoined, of one `language`; `{app}` at `app`, its other folders where `map` says (`'-'`: not placed). Every folder but `{app}` must be in `map` |
 | `zip` | a zip archive (stored or deflated) | its files at `app` (with `root`: those under that folder; with `files`: only those), each with its time ([image.md](image.md#files)). A name that leaves the folder is refused |
 | `wise` | a Wise installer, or a zip holding one `.exe` that is one | its files under `%MAINDIR%`, at `app` |
 | `installshield` | the InstallShield 5 or 6 setup a `wise` step just unpacked (`data1.hdr`, `data<N>.cab`) | instead of those files, its file groups, each where `groups` says. Every group must be placed |
 | `file` | a file | the file, as `run.exe` (or `run.kernel`) |
 | `folder` | a folder | its files, as they are, at `app` (`app = "/"`: the drive's root) |
-| `cab` | a cabinet placed by an earlier step | `files` of it, in `to` |
+| `cab` | a cabinet placed by an earlier step, or a [WiX Burn bundle](#a-burn-bundles-files) (a Visual C++ redistributable since 2012, `vcredist_x86.exe`) | `files` of it, in `to` |
 | `copy` | a folder input | its `files`, in `to` |
 <!-- /extract-kinds -->
 
 The first step is the one that unpacks the app (`innosetup`, `zip`, `wise`, `file` or `folder`), and there is one
 such step. `pisco` also needs `installshield`, when there is one, to come straight after `wise`, and a `copy` to
 place its files in the app's folder or below it (the lifter takes the DLLs it finds beside the exe).
+
+### GOG Galaxy installers
+
+GOG's offline installers of the Galaxy kind (innoextract reads them since 1.7, in its `cli/goggalaxy.cpp`) keep each
+of the game's files as parts (most of 10 MiB), each part a zlib stream and a file entry of its own installed to
+`{tmp}\xx\yy\<its MD5>`. The installer's code rejoins them, as the entries' calls of
+it say:
+
+- on a file's first part, `BeforeInstall` is `before_install('<the file's MD5>', '<its path>', <parts>)`, or
+  `before_install_dependency(...)` for one of the installer's dependencies (its `__redist` folder: DirectX, the
+  Visual C++ runtimes);
+- on each part, `AfterInstall` is `after_install('<the part's MD5>', <its bytes in the installer>, <inflated>)`, or
+  `after_install_dependency(...)`;
+- `Check` is `check_if_install('<languages, each ended by #>', '<32#64#>', '<OS>')` on a game file, and
+  `check_if_install_dependency('<id>', False)` on a dependency.
+
+An installer whose publisher names `GOG.com`, or whose publisher's, support or updates link names `www.gog.com`,
+is read so (innoextract's rule). A builder:
+
+- joins each file's parts in order, inflating each, and checks each part's sizes against its `after_install` and the
+  whole file's MD5 against its `before_install`. A part missing, out of order, of another size, or a file of another
+  MD5 is an error, and nothing of the installer is placed;
+- places each file at its path below `{app}`, `app/<path>`, the dependencies too (`app/__redist/...`).
+  innoextract writes them at the top of its output, without `app/`; the installer installs them below `{app}`. A path
+  that would leave the folder (`..`, a drive, one from the root) is an error;
+- places a file whose `Check` names languages only when `language` is one of them (default `en-US`), as innoextract's
+  `--language` does. A `language` the installer's files do not name is an error that lists the ones they do.
+  The architecture and the OS that `Check` names are not read: every such file is placed, and two for one path with
+  different bytes are an error, as for any installer;
+- places the rest of the installer's files as any `innosetup` step does: its temporary helpers (`{tmp}`, its
+  `deleteafterinstall` pictures and DLLs) are left out, and one in another folder (`{commonappdata}`: GOG's
+  `uninstall.dll`) goes where `map` says, `'-'` when it is not wanted.
+
+### A Burn bundle's files
+
+A `cab` step's `from` may be a bundle made by WiX's Burn: the Visual C++ redistributables since 2012
+(`vcredist_x86.exe`, `vc_redist.x64.exe`), which installers carry for their games (a GOG installer in
+`__redist\MSVC2012\`). Such a file is an exe, Burn's engine, with cabinets after it. Its `files` are the files its
+Windows Installer packages install, each named as it installs, and they go into `to` under those names:
+
+```toml
+[[extract]]
+kind = "cab"
+from = 'C:\Games\X\__redist\MSVC2012\vcredist_x86.exe'
+files = ["msvcr110.dll", "msvcp110.dll"]
+to = 'C:\WINDOWS\system32'
+```
+
+A builder reads it as Burn does (WiX's `burn/engine/section.cpp`):
+
+- The engine's `.wixburn` section says where its containers are. The first, the UX container, comes right after the
+  engine's stub. The others come after the whole engine: up to the end of the engine's signature when the header
+  names one, else up to the file's own signature, else after the UX container.
+- The UX container's file `0` is the bundle's manifest. Each `<Payload>` with a `Container` is in that container
+  (its `AttachedIndex`) under its `SourcePath` (`a0`, `a1`, ...), and is the file at its `FilePath` in the bundle.
+- For each package (a payload ending in `.msi`), its `File` table gives each file's name (`short|long`: the long
+  one), its size and its `Sequence`. Its `Media` table gives the cabinet that holds that sequence: the first row whose
+  `LastSequence` is not less. The cabinet is a payload beside the `.msi`, or a stream of the `.msi` when its name
+  starts with `#`. In that cabinet the file is named by its `File` key.
+- A file's size must be its `File` table's. A name two packages install with different bytes is an error. A name the
+  packages do not install is an error, as one a cabinet does not hold is.
+
+The `.msi` is read as Windows Installer writes it: a compound file ([MS-CFB](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-cfb/)); its tables are streams named as
+Windows Installer encodes them, written column by column (`_Columns` gives each column's type), their strings in
+`_StringPool` and `_StringData`.
 
 ## CPU features
 
