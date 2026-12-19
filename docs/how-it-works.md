@@ -118,8 +118,8 @@ Imports of a Windows or console app that nothing implements become stubs that lo
     `rt_land32` with an address inside the frame to resume in: ESP as the jumping code set it, or what the
     `__except` block is about to load into ESP. `rt_land32` takes the innermost landing entered at or above that
     address and longjmps to it; a function that does not hold the pad passes it to the next landing out.
-  - *Cost.* Only functions with a pad change: 33 of Tag's 7,429 lifted functions, and every other one is the same C
-    as before. A landing costs under 1 ns a call in Node (20 million calls: 99 to 104 ms without, 105 to 110 with).
+  - *Cost.* Only functions with a pad change. Of Tag's 7,364 lifted functions 33 get a landing, the 33 entries that
+    stood at the pads' addresses become stubs, and the other 7,298 are the same C as before. A landing costs under 1 ns a call in Node (20 million calls: 99 to 104 ms without, 105 to 110 with).
   - *MinGW.* A 32-bit llvm-mingw program unwinds by DWARF with its own libunwind, which runs as lifted code and
     ends with a jump to the landing pad. GCC's own unwinder returns to the pad with a `ret`, which a lifted function
     cannot follow; that is not done.
