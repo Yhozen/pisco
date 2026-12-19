@@ -235,7 +235,7 @@ __attribute__((weak)) void rt_cpuid(Cpu *c) {
 #if GUEST_BITS == 32
 u64 rt_rdtsc(void) { return rt_uptime_us() * 3000; } // a 3 GHz counter on the app's clock
 #else
-__attribute__((weak)) u64 rt_rdtsc(void) { return (u64)(host_now_us() * 3000.0); }
+__attribute__((weak)) u64 rt_rdtsc(void) { return rt_clock_held() ? rt_uptime_us() * 3000 : (u64)(host_now_us() * 3000.0); }
 #endif
 
 // ---- the end of the process ----
