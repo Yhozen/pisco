@@ -217,7 +217,7 @@ const BITS: &[(&str, u32)] = &[("fpu", 1), ("tsc", 2), ("cx8", 4), ("cmov", 8), 
     ("sse4.1", 0x400), ("sse4.2", 0x800), ("popcnt", 0x1000), ("cx16", 0x2000), ("pclmul", 0x4000)];
 /// recipe.gen.c: what an app's recipe says, for the runtime (rt/rt.h has the types): cpu.features (the virtual CPU;
 /// without it, every feature the lifter supports), the registry (key, name, type, value), quirks.heap_fill,
-/// run.display's refresh and quirks.vsync. `from` names the recipe's file in the first line; without a recipe, the
+/// run.display's size and refresh and quirks.vsync. `from` names the recipe's file in the first line; without a recipe, the
 /// defaults
 pub fn recipe_c(recipe: Option<&Value>, from: Option<&str>) -> R<String> {
     let null = Value::Null;
@@ -258,8 +258,11 @@ pub fn recipe_c(recipe: Option<&Value>, from: Option<&str>) -> R<String> {
     // vsync = "forced": every present waits for the display's next vertical blank (rt/clock.c rt_clock_vblank_wait)
     let display = r["run"]["display"].as_str().unwrap_or("");
     let hz: i64 = match display.split('@').nth(1) { Some(h) => h.trim().parse().map_err(|_| format!("pisco gen recipe: run.display {display:?}: its refresh is not a number"))?, None => 60 };
+    // run.display's size: the display's largest mode (0 x 0 when the recipe names no display)
+    let (dw, dh) = if display.is_empty() { (0, 0) } else { let (w, h, _) = crate::recipe::display_mode(display).map_err(|e| format!("pisco gen recipe: run.display {e}"))?; (w, h) };
     let vsync = match &r["quirks"]["vsync"] { Value::Null => false, Value::String(s) if s == "forced" => true, v => return Err(format!("pisco gen recipe: quirks.vsync is \"forced\", not {v}")) };
     c.push_str(&format!("const int rt_display_hz = {hz};\nconst int rt_vsync_forced = {};\n", vsync as i32));
+    c.push_str(&format!("const int rt_display_w = {dw}, rt_display_h = {dh};\n"));
     Ok(c)
 }
 fn py_list(v: &[&str]) -> String { format!("[{}]", v.iter().map(|s| format!("'{s}'")).collect::<Vec<_>>().join(", ")) }
@@ -322,5 +325,15 @@ mod tests {
     fn recipe_defaults() {
         let c = recipe_c(None, None).unwrap();
         assert!(c.contains("rt_cpu_features = 0x7fff;") && c.contains("rt_registry[] = {\n\n  {0, 0, 0, 0}};") && c.contains("rt_display_hz = 60;"), "{c}");
+        assert!(c.contains("rt_display_w = 0, rt_display_h = 0;"), "{c}");
+    }
+    #[test]
+    fn recipe_display() {
+        let r = serde_json::json!({ "run": { "display": "1280x720@75" } });
+        let c = recipe_c(Some(&r), None).unwrap();
+        assert!(c.contains("rt_display_hz = 75;") && c.contains("rt_display_w = 1280, rt_display_h = 720;"), "{c}");
+        let r = serde_json::json!({ "run": { "display": "640x480" } });
+        let c = recipe_c(Some(&r), None).unwrap();
+        assert!(c.contains("rt_display_hz = 60;") && c.contains("rt_display_w = 640, rt_display_h = 480;"), "{c}");
     }
 }
