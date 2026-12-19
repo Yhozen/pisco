@@ -566,6 +566,18 @@ static u64 new_teb(Thread *t) {
   return teb;
 }
 
+// every thread there has been, by its id (OpenThread): a Thread and its object are never freed. The first 64 are
+// listed in the runtime's own data: a block for the list, made with the main thread, moved every block of a 32-bit
+// app after it (Tag's recorded trace differed, docs/speed.md)
+static Thread *first_threads[64], **more_threads; static unsigned all_thread_count;
+static Thread *thread_at(unsigned i) { return i < 64 ? first_threads[i] : more_threads[i - 64]; }
+Object *rt_thread_object(u32 id) {
+  Object *o = 0;
+  pthread_mutex_lock(&rt_wait_lock);
+  for (unsigned i = 0; i < all_thread_count; i++) if (thread_at(i)->id == id) { o = thread_at(i)->handle; break; }
+  pthread_mutex_unlock(&rt_wait_lock);
+  return o;
+}
 Thread *rt_thread_new(u64 stack_size) {
   Thread *t = aligned_alloc(64, sizeof(Thread));
   memset(t, 0, sizeof *t);
@@ -585,6 +597,14 @@ Thread *rt_thread_new(u64 stack_size) {
   t->cpu.mxcsr = 0x1F80;
   t->handle = rt_object_new(OBJ_THREAD);
   t->handle->thread = t;
+  pthread_mutex_lock(&rt_wait_lock);
+  if (all_thread_count < 64) first_threads[all_thread_count] = t;
+  else {
+    if (all_thread_count % 64 == 0) more_threads = realloc(more_threads, all_thread_count * sizeof *more_threads);   // (64 more than are in it)
+    more_threads[all_thread_count - 64] = t;
+  }
+  all_thread_count++;
+  pthread_mutex_unlock(&rt_wait_lock);
   return t;
 }
 
@@ -603,10 +623,37 @@ static void attach_module(Thread *t, const ModuleDef *m, int reason) {
   if (m->tls_dir) for (u64 cbs = MP(m->tls_dir + 3 * PTR_SIZE); cbs && MP(cbs); cbs += PTR_SIZE) rt_guest_call(&t->cpu, MP(cbs), m->base, (u64)reason, 0, 0);
   if (m->is_dll && m->entry && m->entry != m->base) rt_guest_call(&t->cpu, m->entry, m->base, (u64)reason, 0, 0);
 }
+// The order the modules start in: the DLLs from the last image to the first, each after the DLLs it imports from
+// (as Windows' loader starts a DLL's imports before it: msvcp110.dll's start calls into msvcr110.dll, which the
+// lifter found first), then the exe. Made once, when the first thread attaches.
+static unsigned char attach_order[256]; static unsigned attach_count;
+static void attach_after_imports(unsigned k, unsigned char *seen) {
+  if (seen[k]) return;
+  seen[k] = 1;
+  const ModuleDef *m = &rt_modules[k];
+  for (unsigned i = m->first_import; i < m->first_import + m->import_count; i++) {
+    if (!import_targets[i]) continue;   // answered by the runtime
+    const ModuleDef *d = rt_module_of(import_targets[i]);
+    if (d && d != m) attach_after_imports((unsigned)(d - rt_modules), seen);
+  }
+  attach_order[attach_count++] = (unsigned char)k;
+}
+static void attach_order_make(void) {
+  unsigned char seen[256] = {1};   // (the exe: last)
+  for (unsigned k = rt_module_count; k-- > 1;) attach_after_imports(k, seen);
+  attach_order[attach_count++] = 0;
+}
 void rt_thread_attach(Thread *t, int reason) {
-  if (reason == 0 || reason == 3) { for (unsigned k = 0; k < rt_module_count; k++) attach_module(t, &rt_modules[k], reason); return; }
-  for (unsigned k = rt_module_count; k-- > 1;) attach_module(t, &rt_modules[k], reason);
-  attach_module(t, &rt_modules[0], reason);
+  if (rt_module_count > 256) {   // (more images than the order's table holds: the last first, as they are listed)
+    if (reason == 0 || reason == 3) { for (unsigned k = 0; k < rt_module_count; k++) attach_module(t, &rt_modules[k], reason); return; }
+    for (unsigned k = rt_module_count; k-- > 1;) attach_module(t, &rt_modules[k], reason);
+    attach_module(t, &rt_modules[0], reason);
+    return;
+  }
+  static pthread_once_t once = PTHREAD_ONCE_INIT;
+  pthread_once(&once, attach_order_make);
+  if (reason == 0 || reason == 3) { for (unsigned k = attach_count; k-- > 0;) attach_module(t, &rt_modules[attach_order[k]], reason); return; }
+  for (unsigned k = 0; k < attach_count; k++) attach_module(t, &rt_modules[attach_order[k]], reason);
 }
 
 void rt_thread_exit(Cpu *c, u32 code) {
@@ -850,6 +897,12 @@ int main(int argc, char **argv) {
   }
   rt_crt_init(); // before the imports are bound: data imports point into it
   load_modules();
+#if GUEST_BITS == 32
+  { // an exe marked IMAGE_FILE_LARGE_ADDRESS_AWARE takes addresses above 2 GiB, as it does on 64-bit Windows
+    extern u64 rt_valloc_limit;   // core.c
+    u32 pe = M32(image_base + 0x3C);
+    if (pe && pe < 0x1000 && M32(image_base + pe) == 0x4550 && (M16(image_base + pe + 22) & 0x20)) rt_valloc_limit = 0x100000000ull; }
+#endif
   rt_peb = rt_valloc(0x1000, 4096);
   MP(rt_peb + PEB_IMAGE_BASE) = image_base;
   Thread *t = rt_main_thread = rt_thread_new(image_stack_reserve);
