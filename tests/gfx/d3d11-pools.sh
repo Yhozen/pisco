@@ -13,9 +13,14 @@
 #         of the GPU (" gpu "), a Map without waiting answered DXGI_ERROR_WAS_STILL_DRAWING, no write the front end did
 #         not report, and the account: the first frame sends the pools (at least 5.5 MiB), the frames after it less
 #         than 2 MiB each (Direct3D 11's buffers sent each time a segment read them: 21 MiB a frame). Then pools32.exe
-#         --late, which writes a vertex of the buffer mapped once with no Map: SW_GPU_VERIFY must say it.
+#         --late, which writes a vertex of the buffer mapped once with no Map: SW_GPU_VERIFY must say it. Then both
+#         with --deferred (the squares recorded on a deferred context by a second thread, a command list a frame that
+#         the immediate context executes): the lines of expected-pools.txt without the GPU's and the one that counts
+#         the ring's maps, no write not reported.
 # chrome  both in headless Chrome (WebGPU), 12 frames, SW_GPU_VERIFY=1: all of expected-pools.txt's lines (the
-#         frame's checksum and 10 cells, the measurements all right), no WebGPU error, no write not reported.
+#         frame's checksum and 10 cells, the measurements all right), no WebGPU error, no write not reported; and
+#         both with --deferred: the same frame (its checksum and cells), as the lines without the ring's count say.
+# (The lines with " deferred:" are printed with --deferred only.)
 # D3D11POOLS_PARTS=node,chrome chooses the parts (default both). A run where no part ran is a FAIL.
 # Environment: MINGW (see build.sh), JOBS (compiles, default 2), CHROME.
 set -uo pipefail
@@ -48,7 +53,7 @@ if has node; then
     SW_STRICT=1 SW_CLOCK=16667 SW_GPU_VERIFY=1 timeout 600 node web/run-node.mjs $d/pools$n/app.wasm $d/pools$n.exe --frames 12 > $o 2>&1; rc=$?
     f=$(first $o); t=$(then_ $o); m=$(missed $o)
     if [ $rc != 0 ]; then result node pools$n FAIL "exit $rc: $o"
-    elif ! same $o ' gpu '; then result node pools$n FAIL "prints otherwise than $want: $o"; differ $o ' gpu '
+    elif ! same $o ' gpu ' ' deferred:'; then result node pools$n FAIL "prints otherwise than $want: $o"; differ $o ' gpu ' ' deferred:'
     elif [ "$m" != 0 ]; then result node pools$n FAIL "SW_GPU_VERIFY found ${m:-no account of} writes not reported: $(grep -m1 'SW_GPU_VERIFY:' $o | cut -c1-200) ($o)"
     elif [ -z "$f" ] || [ -z "$t" ] || ! awk -v f="$f" -v t="$t" 'BEGIN { exit !(f >= 5632 && t < 2048) }'; then result node pools$n FAIL "sent ${f:-?} KiB the first frame and ${t:-?} KiB a frame after it, not the pools once ($o)"
     else result node pools$n PASS "the pools sent once: $f KiB the first frame, $t KiB a frame after it; $(lines $o | grep -c .) lines, DO_NOT_WAIT answered DXGI_ERROR_WAS_STILL_DRAWING, no write not reported"; fi
@@ -59,6 +64,15 @@ if has node; then
   if [ $rc != 0 ]; then result node "pools32 --late" FAIL "exit $rc: $o"
   elif [ "${m:-0}" = 0 ] || ! grep -q 'SW_GPU_VERIFY: buffer [0-9]* (dynamic), byte [0-9]*: .* no write of it reported (Unmap)' $o; then result node "pools32 --late" FAIL "SW_GPU_VERIFY did not say the write made with no Map ($o)"
   else result node "pools32 --late" PASS "SW_GPU_VERIFY said it: $(grep -m1 -o 'buffer [0-9]* (dynamic), byte [0-9]*: [0-9]* in guest memory, [0-9]* on the GPU' $o)"; fi
+  for n in 64 32; do
+    o=$d/node-pools$n-deferred.txt
+    SW_STRICT=1 SW_CLOCK=16667 SW_GPU_VERIFY=1 timeout 600 node web/run-node.mjs $d/pools$n/app.wasm $d/pools$n.exe --frames 12 --deferred > $o 2>&1; rc=$?
+    m=$(missed $o)
+    if [ $rc != 0 ]; then result node "pools$n --deferred" FAIL "exit $rc: $o"
+    elif ! same $o ' gpu ' ' frames of '; then result node "pools$n --deferred" FAIL "prints otherwise than $want: $o"; differ $o ' gpu ' ' frames of '
+    elif [ "$m" != 0 ]; then result node "pools$n --deferred" FAIL "SW_GPU_VERIFY found ${m:-no account of} writes not reported ($o)"
+    else result node "pools$n --deferred" PASS "12 lists from a second thread executed, the states kept and cleared as asked; sent $(first $o) KiB the first frame, $(then_ $o) KiB a frame after it, no write not reported"; fi
+  done
   ran=1
 fi
 
@@ -72,9 +86,17 @@ if has chrome; then
       m=$(missed $o)
       if [ $rc != 0 ]; then result chrome pools$n FAIL "exit $rc: $o"
       elif grep -q -e '^gpu: WebGPU error' -e 'no translation' -e '^gpu: pipeline ' -e '^page exception' $o; then result chrome pools$n FAIL "WebGPU refused something: $(grep -e '^gpu: WebGPU' -e 'no translation' -e '^gpu: pipeline' -e '^page exception' $o | head -1 | cut -c1-200)"
-      elif ! same $o; then result chrome pools$n FAIL "prints otherwise than $want: $o"; differ $o
+      elif ! same $o ' deferred:'; then result chrome pools$n FAIL "prints otherwise than $want: $o"; differ $o ' deferred:'
       elif [ "$m" != 0 ]; then result chrome pools$n FAIL "SW_GPU_VERIFY found ${m:-no account of} writes not reported ($o)"
       else result chrome pools$n PASS "$(lines $o | sed -n 's/^pools: gpu frame \(.*\)/the frame read back: \1/p'), the measurements all right; sent $(first $o) KiB the first frame, $(then_ $o) KiB a frame after it"; fi
+      o=$d/chrome-pools$n-deferred.txt
+      CHROME="$chrome" SW_STRICT=1 SW_CLOCK=16667 SW_GPU_VERIFY=1 TIMEOUT=540 timeout 600 node tools/run-chrome.mjs $d/pools$n/app.wasm $d/pools$n.exe --frames 12 --deferred > $o 2>&1; rc=$?
+      m=$(missed $o)
+      if [ $rc != 0 ]; then result chrome "pools$n --deferred" FAIL "exit $rc: $o"
+      elif grep -q -e '^gpu: WebGPU error' -e 'no translation' -e '^gpu: pipeline ' -e '^page exception' $o; then result chrome "pools$n --deferred" FAIL "WebGPU refused something ($o)"
+      elif ! same $o ' frames of '; then result chrome "pools$n --deferred" FAIL "prints otherwise than $want: $o"; differ $o ' frames of '
+      elif [ "$m" != 0 ]; then result chrome "pools$n --deferred" FAIL "SW_GPU_VERIFY found ${m:-no account of} writes not reported ($o)"
+      else result chrome "pools$n --deferred" PASS "drawn from command lists: $(lines $o | sed -n 's/^pools: gpu frame \(.*\)/the frame read back: \1/p'), the same as drawn on the immediate context"; fi
     done
     ran=1
   fi

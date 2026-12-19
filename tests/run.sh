@@ -359,9 +359,12 @@
 #            written a square a frame, a dynamic ring, constant buffers written each draw, and a staging texture
 #            mapped without waiting each frame. Both widths, strict in Node with SW_GPU_VERIFY=1: expected-pools.txt's
 #            lines, DXGI_ERROR_WAS_STILL_DRAWING answered, no write not reported, the pools sent in the first frame
-#            only (the null back end counts what the page's would send); and --late, a write with no Map, said
+#            only (the null back end counts what the page's would send); and --late, a write with no Map, said;
+#            and --deferred: the squares recorded on a deferred context by a second thread, executed by the immediate
+#            context (the lists' state kept and cleared as asked)
 #   d3d11poolsgfx  the same in headless Chrome (WebGPU): the frame read back (its checksum, 10 cells) and the
-#            measurements are expected-pools.txt's for both. Not a default step
+#            measurements are expected-pools.txt's for both, drawn on the immediate context and from deferred
+#            contexts' lists. Not a default step
 #   gpureplay tests/gfx/gpu-replay.sh: GPU captures (SW_GPU_CAPTURE, web/gpu/capture.js) of 3 frames of
 #            fixtures/d3d11-many's many64.exe and pools32.exe, after 30 and 8, replayed by the null back end
 #            (tools/gpu-replay.mjs): many64.exe's window has the live run's trace, line for line but for what was sent;
