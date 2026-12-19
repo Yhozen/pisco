@@ -49,7 +49,12 @@ A new runtime is a new folder and a new base; a new app of an existing runtime i
    oracle, `tools/oracle-wine/`); console behaviour follows XCL's findings; a Linux app is compared with itself,
    run on the Linux that builds it, for everything that does not depend on the machine.
 4. **Nothing of an app in the repository.** No game files, installers, Microsoft DLLs, lifted output, shader dumps
-   or screenshots: `out/` is ignored, and a recipe names a file by its sha256.
+   or screenshots: `out/` is ignored, and a recipe names a file by its sha256. Nothing private either, as the
+   repository is public: no home folder or address of a person. `tests/run.sh guard` checks both on every pull
+   request (`tools/guard.mjs`), in the tree and in each of its commits, so a file added and removed again is still
+   found: an app's binaries by their bytes, files over 1 MiB, lifted output and build products, force-added ignored
+   files, home folders and addresses. What the repository holds on purpose (its fonts, its pictures) is listed once in
+   `guard.toml`, each with its reason.
 5. **Licences checked.** Our own code is GPL-2.0-or-later with SPDX headers; `reuse lint` passes; code from others
    keeps its licence and has a row in `THIRD_PARTY.md`.
 6. **One pull request per milestone, none straight to `main`;** the docs (this file, `status.md`, `journey.md`, the
