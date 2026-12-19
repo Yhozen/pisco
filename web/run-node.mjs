@@ -15,6 +15,7 @@ import path from 'node:path';
 import { Worker, isMainThread, workerData, parentPort } from 'node:worker_threads';
 import module from 'node:module';
 import { startVideo, startAudio } from './video-node.mjs';
+import { captureFolder, fileSink } from './gpu/capture-node.mjs';
 
 // an RGBA picture as a PNG file (SW_SHOT)
 function writePng(file, rgba, w, h) {
@@ -73,10 +74,13 @@ if (isMainThread) {
   if (saves) walk(saves, '', 'pls');
   // the null GPU back end's account of the explicit records (Direct3D 9): a run in which any was inconsistent fails
   let gpu = null, state = null; const say = (s) => fs.writeSync(2, `pisco: ${s}\n`);
+  // SW_GPU_CAPTURE=<folder under out/>: the GPU ring's records of some frames and the bytes they read (web/gpu/capture.js)
+  let capDir = null, cap = null;
+  if (process.env.SW_GPU_CAPTURE) { try { capDir = captureFolder(process.env.SW_GPU_CAPTURE); } catch (e) { say(e.message); process.exit(2); } }
   // an exit from any of the app's threads: a flag in shared memory ([0] set, [1] the code) that this thread waits on.
   // (Not a BroadcastChannel: with one open in a blocked worker, Node took about 50 ms more to end the process.)
   const exitFlag = new Int32Array(new SharedArrayBuffer(8));
-  Atomics.waitAsync(exitFlag, 0, 0).value.then(() => { const s = gpu?.summary(); if (s) say(s); const t = gpu?.sent?.(); if (t) say(t); const pl = gpu?.pipelinesLine?.(); if (pl) say(pl); const code = exitFlag[1] || (gpu?.errors ? 119 : 0); if (state) state.end(code); else process.exit(code); });
+  Atomics.waitAsync(exitFlag, 0, 0).value.then(() => { cap?.end(); const s = gpu?.summary(); if (s) say(s); const t = gpu?.sent?.(); if (t) say(t); const pl = gpu?.pipelinesLine?.(); if (pl) say(pl); const code = exitFlag[1] || (gpu?.errors ? 119 : 0); if (state) state.end(code); else process.exit(code); });
   // SW_SESSION=<session.json>: the runtime's session player gets its steps (rt/windows-x86/input.c)
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('SW_')));
   // the image's settings for the runtime (its registry values: SW_REGISTRY), with the environment's after them
@@ -91,7 +95,12 @@ if (isMainThread) {
   if (process.env.SW_SESSION) { const s = JSON.parse(fs.readFileSync(process.env.SW_SESSION, 'utf8')); env.SW_SESSION_STEPS = sessionSteps(s); for (const [k, v] of Object.entries(sessionEnv(s))) if (!(k in env)) env[k] = v; }
   GPU_OPEN.onmessage = async (e) => {
     const { startNull } = await import('./gpu/null.js');
-    gpu = startNull(memory, e.data, { dir, log: say, wide });
+    if (capDir && !cap) {
+      const { startCapture } = await import('./gpu/capture.js');
+      cap = startCapture({ memory, wide, from: +(process.env.SW_GPU_CAPTURE_FROM || 0), frames: +(process.env.SW_GPU_CAPTURE_FRAMES || 1), sink: fileSink(capDir), log: say, host: 'node',
+        onEnd: () => say(`gpu capture: written to ${path.relative(process.cwd(), capDir) || '.'} (node tools/gpu-replay.mjs ${path.relative(process.cwd(), capDir)})`) });
+    }
+    gpu = startNull(memory, e.data, { dir, log: say, wide, capture: cap });
   };
   const compiled = new Map();
   const moduleOf = (where) => {

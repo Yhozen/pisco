@@ -1,4 +1,6 @@
 pools: a pool of 65536 squares (4096 KiB of vertices, 1536 KiB of indices) made once, one of 1024 written a square a frame, a dynamic buffer of 256 KiB
+pools: deferred: 12 lists recorded on a second thread (a deferred context), executed: the immediate context's state kept 6 of 6 times asked, cleared 6 of 6 times; the deferred context's state there while it recorded 12 times, cleared by FinishCommandList 12 times; released (0 left)
+pools: deferred: the driver makes no command lists
 pools: 12 frames of 3072 draws (2816 from the pool, 128 from the DEFAULT one, 127 from the dynamic buffer: mapped 1 times with DISCARD and 1523 with NO_OVERWRITE)
 pools: mapped without waiting: DXGI_ERROR_WAS_STILL_DRAWING while the copy was not back; the last frame's measurement read
 pools: gpu measurements: all right

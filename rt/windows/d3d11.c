@@ -118,6 +118,19 @@ static u32 *words_emit(Words *l, u32 op, u32 n) {
 }
 // ... sent whole as one list executed on queue 0 (GPU_R_EXECUTE, as rt/gdk/d3d12.c's ExecuteCommandLists)
 static void words_send(const u32 *w, u32 n) { u8 *p = rec_begin(GPU_R_EXECUTE, 4 + 4 * n); *(u32 *)p = 0; memcpy(p + 4, w, 4ull * n); rec_end(); }
+// What a deferred context records (docs/ezengine.md#deferred-contexts): its calls, each with its arguments as the
+// method read them and copies of what they point at, which ExecuteCommandList makes again on the immediate context.
+// kind: a call; a write (Map with DISCARD: a[0] the resource, a[1] its subresource, a[2] the bytes, a[3] their
+// size); the state a list begins with (a[0]: a Ctx holding it, after FinishCommandList kept the context's state).
+// spec: the arguments after `this`, a letter each (defer).
+enum { CALL_RUN, CALL_WRITE, CALL_STATE };
+typedef struct { ImportFn fn; const char *spec; u32 kind; u64 a[10]; } Call;
+typedef struct {
+  Call *calls; u32 n, cap;
+  D11 **objs; u32 n_objs, cap_objs;     // a reference to each object a call names, for as long as the list lives
+  u8 **chunks; u32 n_chunks, cap_chunks; u8 *at; u32 left;   // the copies
+} Rec;
+typedef struct { D11 o; u32 flags; Rec rec; } CmdList;
 typedef struct {
   D11 o;
   Words words; u32 batch; u32 batch_head[4096];
@@ -131,6 +144,8 @@ typedef struct {
   int fresh; u32 tables_sent, pso, topo_sent; int vb_dirty, ib_dirty, vp_dirty, rt_dirty, om_dirty; u64 vb_va[32]; u64 ib_va;
   u64 arena, arena_used; u64 arenas[8]; u32 arena_last[8], n_arenas, arena_at;   // the arena tables are written into, of up to 8 (the last batch that read each)
   struct Query *counting[16]; u32 n_counting;   // occlusion queries begun and not ended: each batch begins them again
+  // a deferred context: what it records, and the memory its Map with DISCARD gave each subresource in this list
+  u8 deferred; u32 flags; Rec rec; struct { Res *r; u32 sub; void *p; } *maps; u32 n_maps, cap_maps;
 } Ctx;
 static Dev11 *the_device; static Ctx *the_ctx;
 #define ARENA_BYTES (4u << 20)
@@ -194,8 +209,10 @@ static s32 unref(D11 *o) {
   if (r == 0) destroy(o);
   return r < 0 ? 0 : r;
 }
+static void let_go(D11 *o);   // a command list's or a deferred context's (below)
 static void slot_gone(struct Res *r); static void own_less(u64 n);
 static void destroy(D11 *o) {
+  if (o->kind == K_CMDLIST || (o->kind == K_CONTEXT && ((Ctx *)o)->deferred)) { o->magic = 0; let_go(o); bury(o); return; }   // (no words use them)
   if (o->kind == K_DEVICE || o->kind == K_CONTEXT) { o->refs = 1; return; } // kept: one device for the process
   o->magic = 0;
   if (o->kind >= K_BUFFER && o->kind <= K_TEX3D) {
@@ -312,16 +329,13 @@ IMP(d3d11, Device_GetImmediateContext) { give_context(ARG(1)); }
 IMP(d3d11, Device_GetImmediateContext1) { give_context(ARG(1)); }
 IMP(d3d11, Device_GetImmediateContext2) { give_context(ARG(1)); }
 IMP(d3d11, Device_GetImmediateContext3) { give_context(ARG(1)); }
-// (flags, &context): deferred contexts are not made yet; refused, as a driver out of memory for one would
-static void no_deferred(Cpu *c) {
-  static int told; if (!told++) rt_log("d3d11: CreateDeferredContext: E_NOTIMPL (no deferred contexts yet: draw on the immediate one)");
-  if (ARG(2)) MP(ARG(2)) = 0;
-  RET(0x80004001u);
-}
-IMP(d3d11, Device_CreateDeferredContext) { no_deferred(c); }
-IMP(d3d11, Device_CreateDeferredContext1) { no_deferred(c); }
-IMP(d3d11, Device_CreateDeferredContext2) { no_deferred(c); }
-IMP(d3d11, Device_CreateDeferredContext3) { no_deferred(c); }
+// (flags, &context): a deferred context, which any thread may record on (below)
+static Ctx *make_deferred(u32 flags);
+static void create_deferred(Cpu *c) { if (!ARG(2)) { RET(E_INVALIDARG); return; } MP(ARG(2)) = (uptr)make_deferred((u32)ARG(1)); RET(S_OK); }
+IMP(d3d11, Device_CreateDeferredContext) { create_deferred(c); }
+IMP(d3d11, Device_CreateDeferredContext1) { create_deferred(c); }
+IMP(d3d11, Device_CreateDeferredContext2) { create_deferred(c); }
+IMP(d3d11, Device_CreateDeferredContext3) { create_deferred(c); }
 // (format, &support): every usage of every format, as a GPU of feature level 11.1 has for the common ones
 IMP(d3d11, Device_CheckFormatSupport) { u32 f = (u32)ARG(1); if (!ARG(2)) { RET(E_INVALIDARG); return; } M32(ARG(2)) = f ? 0x0FFFFFFFu : 0; RET(f ? S_OK : E_INVALIDARG); }
 // (format, samples, &levels): one level for 1 and 4 samples (WebGPU's), none for others or a compressed format
@@ -362,7 +376,7 @@ IMP(d3d11, Device_CreateFence) { refuse(c, "CreateFence", ARG(PTR_SIZE == 4 ? 5 
 IMP(d3d11, Device_CreateDeviceContextState) { refuse(c, "CreateDeviceContextState", ARG(7)); } // (flags, levels, count, SDK, riid, &level, &state)
 IMP(d3d11, ClassLinkage_GetClassInstance) { refuse(c, "GetClassInstance", ARG(3)); }       // (name, index, &instance)
 IMP(d3d11, ClassLinkage_CreateClassInstance) { refuse(c, "CreateClassInstance", ARG(6)); } // (type, 4 offsets, &instance)
-IMP(d3d11, CommandList_GetContextFlags) { RET(0); }
+IMP(d3d11, CommandList_GetContextFlags) { CmdList *l = (CmdList *)obj(ARG(0)); RET(l && l->o.kind == K_CMDLIST ? l->flags : 0); }
 
 // ---- resources ----
 // A buffer whose writes the CPU makes are all reported (GPU_RESOURCE_REPORTED): all but a staging one (usage 3),
@@ -882,9 +896,9 @@ IMP(d3d11, Context_SetMarkerInt) {}
 IMP(d3d11, Context_BeginEventInt) {}
 IMP(d3d11, Context_EndEvent) {}
 IMP(d3d11, Context_IsAnnotationEnabled) { RET(0); }
-// the immediate context records no command list (DXGI_ERROR_INVALID_CALL), and no deferred context makes one to execute
+// the immediate context records no command list (DXGI_ERROR_INVALID_CALL); ExecuteCommandList is with the deferred
+// contexts, at the end
 IMP(d3d11, Context_FinishCommandList) { if (ARG(2)) MP(ARG(2)) = 0; RET(0x887A0001u); }
-IMP(d3d11, Context_ExecuteCommandList) {}
 IMP(d3d11, Context_GetHardwareProtectionState) { if (ARG(1)) M32(ARG(1)) = 0; }
 IMP(d3d11, Context_SetHardwareProtectionState) {}
 
@@ -1218,8 +1232,9 @@ IMP(d3d11, Context_ClearDepthStencilView) { // (view, flags, depth (xmm2... the 
   CTX; View *v = (View *)obj(ARG(1)); if (!v) return;
   u32 *p = emit(x, GPU_L_CLEAR_DSV, 11); memcpy(p, v->w, 32); p[8] = (u32)ARG(2); { float z = FA(3); memcpy(p + 9, &z, 4); } p[10] = (u8)ARG(4); use_buffer(x, v->res);
 }
-IMP(d3d11, Context_ClearState) {
-  CTX;
+static void clear_state(Ctx *x);
+IMP(d3d11, Context_ClearState) { CTX; clear_state(x); }
+static void clear_state(Ctx *x) {
   for (int s = 0; s < STAGES; s++) { Stage *st = &x->st[s]; hold(&st->shader, 0); set_many(st->cb, 14, 0, 14, 0, 0, 0); set_many(st->srv, 128, 0, 128, 0, &st->n_srv, 0); set_many(st->smp, 16, 0, 16, 0, &st->n_smp, 0); set_many(st->uav, 8, 0, 8, 0, 0, 0); st->dirty = st->smp_dirty = 1; }
   hold(&x->gs, 0);
   hold(&x->cs.shader, 0); set_many(x->cs.cb, 14, 0, 14, 0, 0, 0); set_many(x->cs.srv, 128, 0, 128, 0, &x->cs.n_srv, 0); set_many(x->cs.smp, 16, 0, 16, 0, &x->cs.n_smp, 0); set_many(x->cs_uav, 64, 0, 64, 0, &x->n_cs_uav, 0);
@@ -1646,3 +1661,289 @@ IMP(d3d11, Context_DispatchIndirect) {
   u32 *p = emit(x, GPU_L_DISPATCH_INDIRECT, 3); p[0] = gpu_id(r); p[1] = (u32)at; p[2] = (u32)(at >> 32);
   use_buffer(x, r);
 }
+
+// ---- deferred contexts ----
+// A deferred context records on any thread: each method that draws, copies or sets state is written down with its
+// arguments and copies of the memory they point at (defer), holding each object it names; a setter also changes the
+// context's own state, which its Get methods answer. Map with DISCARD gives memory of the list's own, NO_OVERWRITE
+// after it in the same list the same memory; what is in it when the list is executed is written, as a Map with
+// DISCARD of the immediate context would. FinishCommandList hands the calls over in a command list; ExecuteCommandList
+// makes them on the immediate context, as Direct3D 11's runtime does when the driver makes no command lists (what
+// CheckFeatureSupport says): the state cleared before and after, or kept when asked.
+u64 rt_method_import(const char *dll, const char *name);   // process.c: an IMP by name, 0 when the runtime has none
+void rt_import_set_pop(u64 addr, int bytes);               // process.c: the bytes a 32-bit guest's call of it removes
+static Call *rec_call(Rec *r, u32 kind) {
+  if (r->n == r->cap) { r->cap = r->cap ? 2 * r->cap : 256; r->calls = realloc(r->calls, sizeof(Call) * r->cap); }
+  Call *e = &r->calls[r->n++]; memset(e, 0, sizeof *e); e->kind = kind; return e;
+}
+static void rec_hold(Rec *r, D11 *o) {
+  if (!o) return;
+  if (r->n_objs == r->cap_objs) { r->cap_objs = r->cap_objs ? 2 * r->cap_objs : 256; r->objs = realloc(r->objs, sizeof(D11 *) * r->cap_objs); }
+  ref(o); r->objs[r->n_objs++] = o;
+}
+// n bytes of the list's own (16-byte aligned), a copy of src unless it is null (then zeros)
+static void *rec_copy(Rec *r, const void *src, size_t n) {
+  size_t m = (n + 15) & ~(size_t)15; u8 *p;
+  if (r->n_chunks == r->cap_chunks) { r->cap_chunks = r->cap_chunks ? 2 * r->cap_chunks : 16; r->chunks = realloc(r->chunks, sizeof(u8 *) * r->cap_chunks); }
+  if (m > 16384) { p = aligned_alloc(16, m); r->chunks[r->n_chunks++] = p; }
+  else {
+    if (m > r->left) { r->at = aligned_alloc(16, 65536); r->left = 65536; r->chunks[r->n_chunks++] = r->at; }
+    p = r->at; r->at += m; r->left -= (u32)m;
+  }
+  if (src) memcpy(p, src, n); else memset(p, 0, n);
+  return p;
+}
+static void rec_free(Rec *r) {
+  for (u32 i = 0; i < r->n; i++) if (r->calls[i].kind == CALL_STATE) { Ctx *s = (Ctx *)(uptr)r->calls[i].a[0]; clear_state(s); free(s); }
+  for (u32 i = 0; i < r->n_objs; i++) unref(r->objs[i]);
+  for (u32 i = 0; i < r->n_chunks; i++) bury(r->chunks[i]);   // (two presents later)
+  free(r->calls); free(r->objs); free(r->chunks); memset(r, 0, sizeof *r);
+}
+static void let_go(D11 *o) {
+  if (o->kind == K_CMDLIST) { rec_free(&((CmdList *)o)->rec); return; }
+  Ctx *x = (Ctx *)o; clear_state(x); rec_free(&x->rec); free(x->maps);
+}
+// d's bound state made s's (each object with a reference), all of it to be said again
+static void copy_state(Ctx *d, Ctx *s) {
+  for (int k = 0; k <= STAGES; k++) {
+    Stage *a = k < STAGES ? &d->st[k] : &d->cs, *b = k < STAGES ? &s->st[k] : &s->cs;
+    hold(&a->shader, b->shader);
+    for (int i = 0; i < 14; i++) { hold(&a->cb[i], b->cb[i]); a->cb_first[i] = b->cb_first[i]; a->cb_count[i] = b->cb_count[i]; }
+    for (int i = 0; i < 128; i++) hold(&a->srv[i], b->srv[i]);
+    for (int i = 0; i < 16; i++) hold(&a->smp[i], b->smp[i]);
+    for (int i = 0; i < 8; i++) hold(&a->uav[i], b->uav[i]);
+    a->n_srv = b->n_srv; a->n_smp = b->n_smp; a->dirty = a->smp_dirty = 1;
+  }
+  hold(&d->gs, s->gs);
+  for (int i = 0; i < 64; i++) hold(&d->cs_uav[i], s->cs_uav[i]);
+  d->n_cs_uav = s->n_cs_uav;
+  for (int i = 0; i < 32; i++) { hold(&d->vb[i].buf, s->vb[i].buf); d->vb[i].stride = s->vb[i].stride; d->vb[i].offset = s->vb[i].offset; }
+  d->n_vb = s->n_vb; hold(&d->ib, s->ib); d->ib_format = s->ib_format; d->ib_offset = s->ib_offset; hold(&d->il, s->il); d->topology = s->topology;
+  hold(&d->blend, s->blend); hold(&d->rast, s->rast); hold(&d->depth, s->depth);
+  memcpy(d->blend_factor, s->blend_factor, 16); d->sample_mask = s->sample_mask; d->stencil_ref = s->stencil_ref;
+  for (int i = 0; i < 8; i++) hold(&d->rtv[i], s->rtv[i]);
+  hold(&d->dsv, s->dsv); d->n_rtv = s->n_rtv;
+  memcpy(d->vp, s->vp, sizeof d->vp); d->n_vp = s->n_vp; memcpy(d->sc, s->sc, sizeof d->sc); d->n_sc = s->n_sc;
+  d->vb_dirty = d->ib_dirty = d->vp_dirty = d->rt_dirty = d->om_dirty = 1;
+}
+// the vtable of deferred contexts: "Deferred_<method>" where there is one, else the immediate context's
+static gptr deferred_vtable(void) {
+  static gptr vt;
+  pthread_mutex_lock(&d11_lock);
+  if (!vt) {
+    const ComLayout *l = &d3d11_layouts[K_CONTEXT]; u64 base = vtable(K_CONTEXT); void *t = calloc(l->count, PTR_SIZE);
+    for (unsigned i = 0; i < l->count; i++) {
+      char n[96]; snprintf(n, sizeof n, "Deferred_%s", l->methods[i]);
+      u64 a = rt_method_import("d3d11", n);
+      if (a) { if (PTR_SIZE == 4) rt_import_set_pop(a, l->bytes[i]); }
+      else a = MP(base + PTR_SIZE * i);
+      MP((uptr)t + PTR_SIZE * i) = a;
+    }
+    vt = (gptr)(uptr)t;
+  }
+  pthread_mutex_unlock(&d11_lock);
+  return vt;
+}
+static Ctx *make_deferred(u32 flags) {
+  Ctx *x = obj_new(K_CONTEXT, sizeof(Ctx));
+  x->o.vtbl = deferred_vtable(); x->deferred = 1; x->flags = flags; x->sample_mask = 0xFFFFFFFFu;
+  for (int i = 0; i < 4; i++) x->blend_factor[i] = 1;
+  static int told; if (!told++) rt_log("d3d11: CreateDeferredContext: a deferred context (its command lists are made on the immediate context)");
+  return x;
+}
+// UpdateSubresource's (resource, subresource, box, data, row pitch, depth pitch): a copy of the bytes it reads. With a
+// box, from data moved by the box's place, as Direct3D 11's runtime reads it when the driver makes no command lists
+// (UpdateSubresource's documented workaround moves data back by as much)
+static u64 update_source(Cpu *c, Rec *rc) {
+  Res *r = res_of(ARG(1)); u64 box = ARG(3), src = ARG(4); u32 rp = (u32)ARG(5), dp = (u32)ARG(6), b[6] = {0, 0, 0, 0, 0, 0};
+  if (!r || !src) return 0;
+  if (box) memcpy(b, (void *)GP(box), 24);
+  if (r->dim == 0) { u32 lo = box ? b[0] : 0, hi = box ? b[3] : r->bytes; if (hi > r->bytes) hi = r->bytes; return lo < hi ? (uptr)rec_copy(rc, (void *)GP(src + lo), hi - lo) : 0; }
+  u32 sub = (u32)ARG(2); if (sub >= subs_of(r)) return 0;
+  u32 block, bpe = fmt_bytes(r->format, &block), mip = sub % r->mips;
+  u32 w = box ? b[3] - b[0] : mip_size(r->width, mip), h = box ? b[4] - b[1] : mip_size(r->height, mip), d = box ? b[5] - b[2] : r->dim == 3 ? mip_size(r->depth, mip) : 1;
+  if (!w || !h || !d || w > 16384 || h > 16384 || d > 2048) return 0;
+  u64 off = box ? (u64)b[2] * dp + (u64)(b[1] / block) * rp + (u64)(b[0] / block) * bpe : 0;
+  size_t n = (size_t)(d - 1) * dp + (size_t)((h + block - 1) / block - 1) * rp + (w + block - 1) / block * bpe;
+  return (uptr)rec_copy(rc, (void *)GP(src + off), n);
+}
+// A call of a deferred context written down. spec, a letter for each argument after `this`: i a value; o an object;
+// f a float; x a pointer not read (passed as null); 4 16 bytes (a colour); B a box (24); D UpdateSubresource's data;
+// O, U, V, R an array of objects, of 32-bit values, of viewports (24 bytes), of rectangles (16), as many as the
+// argument whose number follows says. state: a setter, which changes the context's own state too.
+static void defer(Cpu *c, ImportFn fn, const char *spec, int state) {
+  Ctx *x = (Ctx *)obj(ARG(0)); if (!x || !x->deferred) return;
+  Rec *rc = &x->rec; u64 a[10] = {0}; int k = 1;
+  for (const char *p = spec; *p; p++, k++) {
+    u64 v = ARG(k); char t = *p;
+    if (t == 'o') rec_hold(rc, obj(v));
+    else if (t == 'x') v = 0;
+    else if (t == 'f') { if (PTR_SIZE == 8) { float f = X[k].ps[0]; u32 bits; memcpy(&bits, &f, 4); v = bits; } }
+    else if (t == '4') { if (v) v = (uptr)rec_copy(rc, (void *)GP(v), 16); }
+    else if (t == 'B') { if (v) v = (uptr)rec_copy(rc, (void *)GP(v), 24); }
+    else if (t == 'D') v = update_source(c, rc);
+    else if (t == 'O' || t == 'U' || t == 'V' || t == 'R') {
+      int at = *++p - '0'; u32 n = (u32)ARG(at), each = t == 'O' ? PTR_SIZE : t == 'U' ? 4 : t == 'V' ? 24 : 16;   // (ARG reads its argument more than once)
+      if (v && n && n != 0xFFFFFFFFu) {   // (D3D11_KEEP_*: the array is not read)
+        if (n > 128) { static int told; if (!told++) rt_log("d3d11: a deferred context's call with %u elements: not recorded", n); return; }
+        v = (uptr)rec_copy(rc, (void *)GP(v), (size_t)each * n);
+        if (t == 'O') for (u32 i = 0; i < n; i++) rec_hold(rc, obj(MP(v + PTR_SIZE * i)));
+      }
+    }
+    a[k - 1] = v;
+  }
+  Call *e = rec_call(rc, CALL_RUN); e->fn = fn; e->spec = spec; memcpy(e->a, a, sizeof a);
+  if (state) fn(c);
+  RET(0);
+}
+// fn called as the guest would, on x with arguments a: in registers and in frame, a stack of the caller's
+static void invoke(Cpu *c, Ctx *x, ImportFn fn, const char *spec, const u64 *a, u64 *frame) {
+  int k = 1;
+#if PTR_SIZE == 8
+  R[RCX] = (uptr)x;
+  for (const char *p = spec; *p; p++, k++) {
+    if (*p == 'O' || *p == 'U' || *p == 'V' || *p == 'R') p++;
+    u64 v = a[k - 1];
+    if (k == 1) R[RDX] = v; else if (k == 2) R[8] = v; else if (k == 3) R[9] = v; else frame[1 + k] = v;
+    if (*p == 'f' && k < 4) { u32 bits = (u32)v; float f; memcpy(&f, &bits, 4); X[k].ps[0] = f; }
+  }
+#else
+  u32 *s = (u32 *)frame; s[1] = (u32)(uptr)x;
+  for (const char *p = spec; *p; p++, k++) { if (*p == 'O' || *p == 'U' || *p == 'V' || *p == 'R') p++; s[1 + k] = (u32)a[k - 1]; }
+#endif
+  R[RSP] = (uptr)frame;
+  fn(c);
+}
+// a list's calls made on x (the immediate context), the caller's registers kept
+static void run_rec(Cpu *c, Ctx *x, Rec *rc) {
+  u64 regs[16]; V xmm[4]; memcpy(regs, R, sizeof regs); memcpy(xmm, X, sizeof xmm);
+  u64 frame[16] __attribute__((aligned(16)));
+  for (u32 i = 0; i < rc->n; i++) {
+    Call *e = &rc->calls[i];
+    if (e->kind == CALL_STATE) copy_state(x, (Ctx *)(uptr)e->a[0]);
+    else if (e->kind == CALL_RUN) invoke(c, x, e->fn, e->spec, e->a, frame);
+    else {   // Map with DISCARD, the bytes, Unmap
+      u64 mapped[2] = {0, 0}, m[5] = {e->a[0], e->a[1], 4, 0, (uptr)mapped}, u[2] = {e->a[0], e->a[1]};
+      invoke(c, x, imp_d3d11_Context_Map, "oiiii", m, frame);
+      u64 p = MP((uptr)mapped); if (p) memcpy((void *)GP(p), (void *)(uptr)e->a[2], (size_t)e->a[3]);
+      invoke(c, x, imp_d3d11_Context_Unmap, "oi", u, frame);
+    }
+  }
+  memcpy(R, regs, sizeof regs); memcpy(X, xmm, sizeof xmm);
+}
+// (command list, restore the context's state)
+IMP(d3d11, Context_ExecuteCommandList) {
+  CTX; CmdList *l = (CmdList *)obj(ARG(1)); int keep = (u32)ARG(2) != 0;
+  if (!l || l->o.kind != K_CMDLIST) return;
+  Ctx *saved = 0; if (keep) { saved = calloc(1, sizeof(Ctx)); copy_state(saved, x); }
+  clear_state(x);
+  run_rec(c, x, &l->rec);
+  if (saved) { copy_state(x, saved); clear_state(saved); free(saved); } else clear_state(x);
+}
+// (restore the context's state, &list): the calls so far become a list; the next one begins with the context's state
+// (kept), or with none (cleared)
+IMP(d3d11, Deferred_FinishCommandList) {
+  Ctx *x = (Ctx *)obj(ARG(0)); u64 pp = ARG(2);
+  if (!x || !pp) { RET(E_INVALIDARG); return; }
+  CmdList *l = obj_new(K_CMDLIST, sizeof(CmdList)); l->flags = x->flags; l->rec = x->rec; memset(&x->rec, 0, sizeof x->rec); x->n_maps = 0;
+  if ((u32)ARG(1)) { Ctx *s = calloc(1, sizeof(Ctx)); copy_state(s, x); rec_call(&x->rec, CALL_STATE)->a[0] = (uptr)s; }
+  else clear_state(x);
+  MP(pp) = (uptr)l; RET(S_OK);
+}
+IMP(d3d11, Deferred_ExecuteCommandList) {   // a list in a list: the context's state after it as on the immediate one
+  defer(c, imp_d3d11_Context_ExecuteCommandList, "oi", 0);
+  Ctx *x = (Ctx *)obj(ARG(0)); if (x && !(u32)ARG(2)) clear_state(x);
+}
+// (resource, subresource, type, flags, &mapped): WRITE_DISCARD (4), memory of the list's own for the subresource; or
+// WRITE_NO_OVERWRITE (5) after one in the same list, the same memory. Nothing else maps on a deferred context.
+IMP(d3d11, Deferred_Map) {
+  Ctx *x = (Ctx *)obj(ARG(0)); Res *r = res_of(ARG(1)); u32 sub = (u32)ARG(2), type = (u32)ARG(3); u64 out = ARG(5);
+  if (out) { MP(out) = 0; M32(out + PTR_SIZE) = M32(out + PTR_SIZE + 4) = 0; }
+  if (!x || !r || (type != 4 && type != 5) || (r->dim && sub >= subs_of(r))) { RET(E_INVALIDARG); return; }
+  u32 pitch = r->bytes, slice = r->bytes; size_t n = r->bytes;
+  if (r->dim) {
+    u32 block, bpe = fmt_bytes(r->format, &block), mip = sub % r->mips, w = mip_size(r->width, mip), h = mip_size(r->height, mip), d = r->dim == 3 ? mip_size(r->depth, mip) : 1;
+    pitch = ((w + block - 1) / block * bpe + 15) & ~15u; slice = pitch * ((h + block - 1) / block); n = (size_t)slice * d;   // (sub_of's)
+  }
+  u32 i = 0; while (i < x->n_maps && !(x->maps[i].r == r && x->maps[i].sub == sub)) i++;
+  void *p;
+  if (type == 5) {
+    if (i == x->n_maps) { static int told; if (!told++) rt_log("d3d11: Map with NO_OVERWRITE on a deferred context before one with DISCARD in the list: E_INVALIDARG"); RET(E_INVALIDARG); return; }
+    p = x->maps[i].p;
+  } else {
+    p = rec_copy(&x->rec, 0, n); rec_hold(&x->rec, &r->o);
+    Call *e = rec_call(&x->rec, CALL_WRITE); e->a[0] = (uptr)r; e->a[1] = sub; e->a[2] = (uptr)p; e->a[3] = n;
+    if (i == x->n_maps) {
+      if (x->n_maps == x->cap_maps) { x->cap_maps = x->cap_maps ? 2 * x->cap_maps : 16; x->maps = realloc(x->maps, sizeof *x->maps * x->cap_maps); }
+      x->n_maps++;
+    }
+    x->maps[i].r = r; x->maps[i].sub = sub; x->maps[i].p = p;
+  }
+  if (out) { MP(out) = (uptr)p; M32(out + PTR_SIZE) = pitch; M32(out + PTR_SIZE + 4) = slice; }
+  RET(S_OK);
+}
+IMP(d3d11, Deferred_Unmap) {}   // (what the memory holds is read when the list is executed)
+IMP(d3d11, Deferred_GetData) { RET(0x887A0001u); }   // DXGI_ERROR_INVALID_CALL: not a deferred context's
+IMP(d3d11, Deferred_Flush) {}
+IMP(d3d11, Deferred_Flush1) {}
+IMP(d3d11, Deferred_QueryInterface) {   // itself as a context; anything else as the immediate context answers
+  if (ARG(2) && has_iid(K_CONTEXT, ARG(1))) { ref(obj(ARG(0))); MP(ARG(2)) = ARG(0); RET(S_OK); return; }
+  imp_d3d11_Context_QueryInterface(c);
+}
+IMP(d3d11, Deferred_AddRef) { D11 *o = obj(ARG(0)); if (o) ref(o); RET(o ? o->refs : 0); }
+IMP(d3d11, Deferred_Release) { RET(unref(obj(ARG(0)))); }
+IMP(d3d11, Deferred_GetType) { RET(1); }   // D3D11_DEVICE_CONTEXT_DEFERRED
+IMP(d3d11, Deferred_GetContextFlags) { Ctx *x = (Ctx *)obj(ARG(0)); RET(x ? x->flags : 0); }
+// the setters: written down, and the context's own state
+IMP(d3d11, Deferred_VSSetConstantBuffers) { defer(c, imp_d3d11_Context_VSSetConstantBuffers, "iiO2", 1); }
+IMP(d3d11, Deferred_PSSetConstantBuffers) { defer(c, imp_d3d11_Context_PSSetConstantBuffers, "iiO2", 1); }
+IMP(d3d11, Deferred_CSSetConstantBuffers) { defer(c, imp_d3d11_Context_CSSetConstantBuffers, "iiO2", 1); }
+IMP(d3d11, Deferred_VSSetConstantBuffers1) { defer(c, imp_d3d11_Context_VSSetConstantBuffers1, "iiO2U2U2", 1); }
+IMP(d3d11, Deferred_PSSetConstantBuffers1) { defer(c, imp_d3d11_Context_PSSetConstantBuffers1, "iiO2U2U2", 1); }
+IMP(d3d11, Deferred_CSSetConstantBuffers1) { defer(c, imp_d3d11_Context_CSSetConstantBuffers1, "iiO2U2U2", 1); }
+IMP(d3d11, Deferred_VSSetShaderResources) { defer(c, imp_d3d11_Context_VSSetShaderResources, "iiO2", 1); }
+IMP(d3d11, Deferred_PSSetShaderResources) { defer(c, imp_d3d11_Context_PSSetShaderResources, "iiO2", 1); }
+IMP(d3d11, Deferred_CSSetShaderResources) { defer(c, imp_d3d11_Context_CSSetShaderResources, "iiO2", 1); }
+IMP(d3d11, Deferred_VSSetSamplers) { defer(c, imp_d3d11_Context_VSSetSamplers, "iiO2", 1); }
+IMP(d3d11, Deferred_PSSetSamplers) { defer(c, imp_d3d11_Context_PSSetSamplers, "iiO2", 1); }
+IMP(d3d11, Deferred_CSSetSamplers) { defer(c, imp_d3d11_Context_CSSetSamplers, "iiO2", 1); }
+IMP(d3d11, Deferred_VSSetShader) { defer(c, imp_d3d11_Context_VSSetShader, "oxi", 1); }
+IMP(d3d11, Deferred_PSSetShader) { defer(c, imp_d3d11_Context_PSSetShader, "oxi", 1); }
+IMP(d3d11, Deferred_CSSetShader) { defer(c, imp_d3d11_Context_CSSetShader, "oxi", 1); }
+IMP(d3d11, Deferred_GSSetShader) { defer(c, imp_d3d11_Context_GSSetShader, "oxi", 1); }
+IMP(d3d11, Deferred_CSSetUnorderedAccessViews) { defer(c, imp_d3d11_Context_CSSetUnorderedAccessViews, "iiO2U2", 1); }
+IMP(d3d11, Deferred_IASetInputLayout) { defer(c, imp_d3d11_Context_IASetInputLayout, "o", 1); }
+IMP(d3d11, Deferred_IASetPrimitiveTopology) { defer(c, imp_d3d11_Context_IASetPrimitiveTopology, "i", 1); }
+IMP(d3d11, Deferred_IASetVertexBuffers) { defer(c, imp_d3d11_Context_IASetVertexBuffers, "iiO2U2U2", 1); }
+IMP(d3d11, Deferred_IASetIndexBuffer) { defer(c, imp_d3d11_Context_IASetIndexBuffer, "oii", 1); }
+IMP(d3d11, Deferred_OMSetBlendState) { defer(c, imp_d3d11_Context_OMSetBlendState, "o4i", 1); }
+IMP(d3d11, Deferred_OMSetDepthStencilState) { defer(c, imp_d3d11_Context_OMSetDepthStencilState, "oi", 1); }
+IMP(d3d11, Deferred_RSSetState) { defer(c, imp_d3d11_Context_RSSetState, "o", 1); }
+IMP(d3d11, Deferred_RSSetViewports) { defer(c, imp_d3d11_Context_RSSetViewports, "iV1", 1); }
+IMP(d3d11, Deferred_RSSetScissorRects) { defer(c, imp_d3d11_Context_RSSetScissorRects, "iR1", 1); }
+IMP(d3d11, Deferred_OMSetRenderTargets) { defer(c, imp_d3d11_Context_OMSetRenderTargets, "iO1o", 1); }
+IMP(d3d11, Deferred_OMSetRenderTargetsAndUnorderedAccessViews) { defer(c, imp_d3d11_Context_OMSetRenderTargetsAndUnorderedAccessViews, "iO1oiiO5U5", 1); }
+IMP(d3d11, Deferred_ClearState) { defer(c, imp_d3d11_Context_ClearState, "", 1); }
+// the work: written down
+IMP(d3d11, Deferred_Draw) { defer(c, imp_d3d11_Context_Draw, "ii", 0); }
+IMP(d3d11, Deferred_DrawIndexed) { defer(c, imp_d3d11_Context_DrawIndexed, "iii", 0); }
+IMP(d3d11, Deferred_DrawInstanced) { defer(c, imp_d3d11_Context_DrawInstanced, "iiii", 0); }
+IMP(d3d11, Deferred_DrawIndexedInstanced) { defer(c, imp_d3d11_Context_DrawIndexedInstanced, "iiiii", 0); }
+IMP(d3d11, Deferred_DrawInstancedIndirect) { defer(c, imp_d3d11_Context_DrawInstancedIndirect, "oi", 0); }
+IMP(d3d11, Deferred_DrawIndexedInstancedIndirect) { defer(c, imp_d3d11_Context_DrawIndexedInstancedIndirect, "oi", 0); }
+IMP(d3d11, Deferred_Dispatch) { defer(c, imp_d3d11_Context_Dispatch, "iii", 0); }
+IMP(d3d11, Deferred_DispatchIndirect) { defer(c, imp_d3d11_Context_DispatchIndirect, "oi", 0); }
+IMP(d3d11, Deferred_Begin) { defer(c, imp_d3d11_Context_Begin, "o", 0); }
+IMP(d3d11, Deferred_End) { defer(c, imp_d3d11_Context_End, "o", 0); }
+IMP(d3d11, Deferred_CopyResource) { defer(c, imp_d3d11_Context_CopyResource, "oo", 0); }
+IMP(d3d11, Deferred_CopySubresourceRegion) { defer(c, imp_d3d11_Context_CopySubresourceRegion, "oiiiioiB", 0); }
+IMP(d3d11, Deferred_CopySubresourceRegion1) { defer(c, imp_d3d11_Context_CopySubresourceRegion1, "oiiiioiBi", 0); }
+IMP(d3d11, Deferred_UpdateSubresource) { defer(c, imp_d3d11_Context_UpdateSubresource, "oiBDii", 0); }
+IMP(d3d11, Deferred_UpdateSubresource1) { defer(c, imp_d3d11_Context_UpdateSubresource1, "oiBDiii", 0); }
+IMP(d3d11, Deferred_ClearRenderTargetView) { defer(c, imp_d3d11_Context_ClearRenderTargetView, "o4", 0); }
+IMP(d3d11, Deferred_ClearDepthStencilView) { defer(c, imp_d3d11_Context_ClearDepthStencilView, "oifi", 0); }
+IMP(d3d11, Deferred_ClearUnorderedAccessViewUint) { defer(c, imp_d3d11_Context_ClearUnorderedAccessViewUint, "o4", 0); }
+IMP(d3d11, Deferred_ClearUnorderedAccessViewFloat) { defer(c, imp_d3d11_Context_ClearUnorderedAccessViewFloat, "o4", 0); }
+IMP(d3d11, Deferred_ClearView) { defer(c, imp_d3d11_Context_ClearView, "o4R4i", 0); }
+IMP(d3d11, Deferred_GenerateMips) { defer(c, imp_d3d11_Context_GenerateMips, "o", 0); }
+IMP(d3d11, Deferred_ResolveSubresource) { defer(c, imp_d3d11_Context_ResolveSubresource, "oioii", 0); }
