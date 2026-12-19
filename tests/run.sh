@@ -412,7 +412,8 @@
 #            strict in Node on the host's clock. Built without a recipe every clock moves by all of each. Built with
 #            a recipe that says 50 ms, the frame in which the frame thread waits (no time-out) for a thread that
 #            sleeps 300 ms is 50 ms on the four clocks and for that thread; what the frame thread sleeps, waits out
-#            or reads the clock through passes in full; no clock goes back. On a virtual clock the quirk does nothing
+#            or reads the clock through passes in full; no clock goes back. The same as a 64-bit program. On a
+#            virtual clock the quirk does nothing
 #   d3d11w64 the same, the seven built as wasm64 with the high heap (D3D11_WIDTH=wasm64): their resources, the GPU ring
 #            and the fences above 4 GiB. Needs the wasm64 C library (tools/setup-toolchain.sh wasm64). Not a default step
 #   vulkan   tests/gfx/vulkan.sh: the Vulkan fixtures (fixtures/vulkan: buffer copies, fills and updates, fences, an

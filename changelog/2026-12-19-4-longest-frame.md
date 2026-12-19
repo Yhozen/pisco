@@ -17,5 +17,6 @@ which pipelines are made.
 - **BioShock Remastered's recipe says 50.** In Node, with every present after the plane's film slowed by a local
   trial: at 80, 143 and 275 ms a frame for 30 s the game left the level 37 s after the film without the quirk, and
   stays in it with it (`docs/bioshock.md`).
-- `fixtures/longest-frame` presents frames and reads four clocks around five long ones, with the quirk and without
+- `fixtures/longest-frame` presents frames and reads four clocks around five long ones, with the quirk and without,
+  as a 32-bit program and a 64-bit one
   (`tests/run.sh longestframe`).
