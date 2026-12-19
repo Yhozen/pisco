@@ -16,6 +16,17 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>BioShock Remastered past its device: what stops it next, and the three causes fixed <span class="d">2026-12-18</span><span class="tag">PR #371</span></h3>
+<p>The game still stops where it did, with the memory full of its 50,176 constant buffers. With the buffers' rings cut
+to 16 KiB by hand, a trial that is not in the code, its start was followed to the end: it shows frames, 74,517 of
+them in a run in Node (<code>docs/bioshock.md</code>).</p>
+<ul>
+<li><b>A large-address-aware exe is given regions up to 4 GiB.</b> Every 32-bit app's <code>VirtualAlloc</code> ended at 2 GiB. BioShock's exe is marked <code>IMAGE_FILE_LARGE_ADDRESS_AWARE</code>; the HLSL compiler it carries answered "out of memory" for the first shader compiled from source, and the game used the blob it did not get. Other exes keep 2 GiB.</li>
+<li><b><code>OpenThread</code></b>: a handle to a thread by its id (Bink asks for its own). <b><code>SetMenu</code></b> and <b><code>GetMenu</code></b>: a window has no menu here, and giving it none succeeds.</li>
+<li><b>Counted</b>, for whoever makes the buffers cost less: the game writes 9,728 of its 50,176 constant buffers and 15 other buffers, 383 writes a frame; with rings of 16 KiB the runtime waits for the GPU 12 times a frame.</li>
+<li>The list of threads <code>OpenThread</code> looks in takes no block of the app's heap for its first 64: a block there moved Tag's recorded trace, as the registry's values did in the pull request before.</li>
+</ul>
+
 <h3>FMOD Ex's own DLL plays through the runtime's sound <span class="d">2026-12-18</span><span class="tag">PR #366</span></h3>
 <p>BioShock Remastered keeps its sound in 65 FSB5 banks (36 hours, 10,882 sounds), all Vorbis with the codec's setup
 headers left out: only FMOD Ex's own <code>fmodex.dll</code> can decode them. That DLL is now lifted with the game and plays
