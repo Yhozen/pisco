@@ -395,7 +395,8 @@ containers copied, the vertex shader's kept; nothing was ever let go.
   is drawn once and kept (a texture the app renders into a single time) stays without it, and no counter says so
   later. A draw skipped inside an occlusion query counts as one sample seen: left at 0, the query told the app that
   the thing was hidden, and the app itself left it out of the frames after (the fixture's image part: 25 of 30
-  queries saw nothing, now none).
+  queries saw nothing, now none). BioShock Remastered makes 14,000 to 42,000 such queries in its level's first half
+  minute.
 - **A recipe's default**: `[shaders] pipeline_wait = <ms>` ([spec](spec/recipe.md#shaders)) goes into the image's
   config (`run.pipeline_wait`), and the page takes it as `&pipelines=<ms>` unless the query says another. An app
   that must keep its frames short (a game that counts its own time a frame, below) says so in its recipe.

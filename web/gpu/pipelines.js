@@ -32,7 +32,7 @@ export function pipelinePolicy(v) {
 // ones drawn with), of them compute, and failed; asked: made at a draw's request; scouted: asked for ahead of their
 // draws, from the rest of a list; waits and waited: the times the ring waited for pipelines (or their shaders) and
 // the milliseconds in all, longest the longest; skipped: draws not drawn as their pipeline was not made (a policy but
-// wait); modules: shader modules made; translated: shaders translated here (no translation in the image or the
+// wait), skippedSeen of them inside an occlusion query, which counts them as seen; modules: shader modules made; translated: shaders translated here (no translation in the image or the
 // page's store); stored: shaders read from the page's store. warm: the warm-up's: the pipelines in the records (records), asked for, made,
 // asked for by a draw before the warm-up came to them (before), failed, without their shaders in the image (noShader),
 // made by it and then used by a draw (hit), and how long it took (ms)
@@ -41,7 +41,7 @@ export function pipelinePolicy(v) {
 // record before their turn, without a translation, or with too many textures), the vertex shaders held as no input
 // layout made is for them (held), those then drawn with (hit), the input layouts made (layouts), and the milliseconds
 // from the first asked to the last made
-export const pipelineStats = (policy = 'wait') => ({ policy, made: 0, compute: 0, failed: 0, asked: 0, scouted: 0, waits: 0, waited: 0, longest: 0, skipped: 0, modules: 0, translated: 0, stored: 0,
+export const pipelineStats = (policy = 'wait') => ({ policy, made: 0, compute: 0, failed: 0, asked: 0, scouted: 0, waits: 0, waited: 0, longest: 0, skipped: 0, skippedSeen: 0, modules: 0, translated: 0, stored: 0,
   warm: { records: 0, asked: 0, made: 0, before: 0, failed: 0, noShader: 0, hit: 0, ms: 0 },
   foresight: { vertex: 0, pixel: 0, layouts: 0, asked: 0, made: 0, vertexMade: 0, failed: 0, passed: 0, held: 0, hit: 0, ms: 0 } });
 export const statsLine = (s) => `${s.made} made (${s.asked} at a draw, ${s.scouted} ahead of their draws, ${s.compute} compute${s.failed ? `, ${s.failed} failed` : ''}), `

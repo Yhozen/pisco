@@ -1245,7 +1245,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // then the ring waits for it, or, past the frame's time for waiting (&pipelines=), the draw is skipped
     // (inside an occlusion query it counts as one sample seen: a query of 0 tells the game that the thing is hidden,
     // and the game itself would leave it out of the frames after)
-    const notReady = () => { pipeStats.skipped++; if (st.active.size) drawQueries.push([-1, [...st.active]]); return skip('its pipeline not made yet'); };
+    const notReady = () => { pipeStats.skipped++; if (st.active.size) { pipeStats.skippedSeen++; drawQueries.push([-1, [...st.active]]); } return skip('its pipeline not made yet'); };
     const drawWaiting = async (p, indexed, args, ib, indirect) => {
       const k = drawKeys(p, st), from = cursor;
       if (!p.shaders) {
