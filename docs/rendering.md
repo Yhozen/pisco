@@ -279,6 +279,25 @@ DARWIN_USER_CACHE_DIR)/com.google.Chrome.helper/com.apple.metal`) across profile
 same browser costs about 0.5 ms a pipeline whatever we do; the first run is what this part is about. A measurement of
 a first run needs shaders compiled nowhere before: `fixtures/d3d11-pipes` takes `--seed` for that.
 
+### Where the time goes: the pixel shader's first pipeline
+
+The same page, 200 of the game's pixel shaders no cache had compiled, each with a vertex shader made to feed it, 8
+pipelines asked for at once (three runs of different shaders):
+
+| | each |
+|---|---|
+| a shader module (WGSL parsed and checked: `getCompilationInfo` awaited), 600 of them at once | 0.4 to 0.5 ms |
+| the first pipeline of each pixel shader | 28 to 36 ms |
+| another of each: no blending, a strip, other strides, another depth test | 3.9 to 4.2 ms |
+| another of each, another vertex shader | 1.8 ms |
+| the same, the vertex shader with a constant buffer, the targets 16-bit floats, the pixel shader's bindings moved up | 5.4 ms |
+
+So the time is the pixel shader's first compilation, once, in whatever pipeline it first comes: not the module, and
+not the pipeline's state. Making modules earlier gains about nothing. A pipeline made of each pixel shader as soon
+as the app makes the shader (BioShock Remastered makes its shaders on its loading screen, long before its draws)
+would leave each later pipeline of it 2 to 5 ms. The page does not see a shader until a pipeline state carries it
+([host.md](spec/host.md#rings)): that would take a record of its own from the runtime, not done.
+
 ### What the back end did
 
 A draw whose pipeline was not made waited for it: the ring stopped there, and the next new pipeline was asked for
