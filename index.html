@@ -39,6 +39,18 @@ belonged to were lost. Each is now in a program of our own, <code>fixtures/d3d11
 <li>The page's <code>&amp;stats=1</code> says the WebGPU errors by kind.</li>
 </ul>
 
+<h3>A recipe can hold the clock between two frames; BioShock Remastered's player no longer drowns <span class="d">2026-12-19</span><span class="tag">PR #379</span></h3>
+<p>In four of six runs in Chrome, BioShock Remastered left its first level for the main menu about when its opening
+reached the surface. The player had drowned, as players report of this release on some Windows PCs. The game counts
+no more than about 67 ms of its own time for a frame, while its opening's camera follows the real clock: after
+frames longer than that, the player has not risen as far as the picture. In Chrome the long frames were those in
+which pipelines are made.</p>
+<ul>
+<li><b><code>[quirks] longest_frame = &lt;ms&gt;</code></b> in a recipe, 1 to 1000, for the two Windows bases: on the host's clock no more than that passes for the app between two presented frames. What a frame took beyond it did not pass, on any clock the app reads (<code>QueryPerformanceCounter</code>, <code>GetTickCount</code>, <code>timeGetTime</code>, <code>GetSystemTimeAsFileTime</code>, <code>rdtsc</code> and what reads them), which move together and never go back. The sound is mixed by the same clock, so a film's picture stays with its sound; while the clock stands the sound stops. What the frame thread sleeps or waits out by its own time-out still passes. Without the quirk nothing changes, and on a virtual clock it does nothing (<code>docs/spec/platforms/windows.md</code>).</li>
+<li><b>BioShock Remastered's recipe says 50.</b> In Node, with every present after the plane's film slowed by a local trial: at 80, 143 and 275 ms a frame for 30 s the game left the level 37 s after the film without the quirk, and stays in it with it (<code>docs/bioshock.md</code>).</li>
+<li><code>fixtures/longest-frame</code> presents frames and reads four clocks around five long ones, with the quirk and without, as a 32-bit program and a 64-bit one (<code>tests/run.sh longestframe</code>).</li>
+</ul>
+
 <h3>Direct3D 11's constant buffers cost what they are used for <span class="d">2026-12-19</span><span class="tag">PR #373</span></h3>
 <p>A Direct3D 11 game can now make tens of thousands of constant buffers. BioShock Remastered makes 50,176 and ran out of
 memory at its 3,685th: each one had up to 1 MiB of its own from the start, and 64 KiB more on the GPU.</p>
