@@ -30,7 +30,11 @@
 //          page stretches it: the default without one, as before; the pass by area is not measured on a real GPU
 //          yet, and costs a software one 9 to 22 ms a frame); &SW_GPU_DRAWS=before: Direct3D 9's and OpenGL's
 //          draws and the GPU ring's reader as they were before that work (docs/rendering.md#the-switch)
+//          Pipelines (docs/rendering.md#pipelines): &pipelines=skip (a draw whose pipeline is not made yet is not drawn,
+//          rather than the frame waiting for it), &pipelines=<ms> (a frame waits that long in all, then skips),
+//          &pipelines=wait (the default); &warmup=0 (the pipelines of earlier runs, kept in OPFS, not made at the start)
 import { startBackend } from '../gpu/backend.js';
+import { statsLine } from '../gpu/pipelines.js';
 import { readImage, httpSource, opfsSource, fileUrl, Drive, driveName } from '../image.mjs';
 import { createKernel } from '../kernel.mjs';
 import { memoryImport, appMemory, checkMemory } from '../memory64.mjs';
@@ -368,6 +372,20 @@ function persist(m) {
   }).catch((e) => log(`storage: ${e.message}`));
 }
 
+// ---- the pipelines' record (docs/rendering.md#pipelines): the GPU back end's pipeline keys of the runs so far, kept
+// in this origin's OPFS (pisco-pipelines/<the app's storage key>.txt), never sent anywhere; its pipelines are made at
+// the next start, in the background. &warmup=0: not read (a run as the first), and not kept either ----
+let pipelinesFile = null, pipelinesText = Promise.resolve('');
+function pipelinesOf(key) {
+  if (q.get('warmup') === '0') return;
+  pipelinesText = (async () => {
+    const top = await (await navigator.storage.getDirectory()).getDirectoryHandle('pisco-pipelines', { create: true });
+    pipelinesFile = await top.getFileHandle(`${encodeURIComponent(key)}.txt`, { create: true });
+    return (await pipelinesFile.getFile()).text();
+  })().catch((e) => { log(`gpu: the pipelines' record: ${e.message}`); return ''; });
+}
+const savePipelines = async (text) => { if (!pipelinesFile) return; const w = await pipelinesFile.createWritable(); await w.write(text); await w.close(); };
+
 // ---- the player: what it tells the page around it, and takes from it (docs/player.md). Messages go to the parent
 // frame of the same origin (and as a `pisco` event on this window), each { player: 1, type, ... }; with &state=,
 // version 2: version 1's and the state's ----
@@ -477,8 +495,9 @@ bus.onmessage = (e) => {
     drawn = true;
     startBackend({ memory, ring: m.gpu, wide, device, canvas, dir, log, passProbe: q.get('passprobe'), onFrame: capture || hashFrames || probe !== null ? onFrame : null, keepAll: hashFrames || probe !== null, onShot,
       scale: q.get('scale') || 1, aniso: q.get('aniso') || 0, displaySize: (q.get('present') || (+q.get('scale') > 1 ? 'display' : 'frame')) === 'display' ? displaySize : null, before: q.get('SW_GPU_DRAWS') === 'before',
+      pipelines: q.get('pipelines') || 'wait', records: pipelinesText.then((t) => [t]), warm: q.get('warmup') !== '0', savePipelines: q.get('warmup') === '0' ? null : savePipelines,
       fetchFile, onPresent: (f) => { const size = `${f.width}x${f.height}`; if (canvas.dataset.frame !== size) canvas.dataset.frame = size; screenSize(f.width, f.height); firstFrame({}); } }).then((s) => {
-      window.swGpu = s;
+      window.swGpu = s; window.swPipelines = s.pipelineRecord;
       if (q.get('stats') === '1') setInterval(() => console.log(`gpu stats: ${JSON.stringify({ ...s, errors: s.errors.count })}`), 3000);
     });
   }
@@ -499,6 +518,8 @@ bus.onmessage = (e) => {
     // the picture's options, when one is not the default (docs/rendering.md): what the back end did with them
     { const s = window.swGpu, p = s?.present;
       if (s && (s.scale > 1 || s.aniso > 1 || p)) console.log(`gpu picture: scale ${s.scale} (${s.scaled.targets} targets drawn larger, ${s.scaled.writes} writes and ${s.scaled.reads} read-backs in the app's pixels, ${s.scaled.depthAlts} depth textures added), anisotropy ${s.aniso || 'the app\'s'}, ${p ? `the frame ${p.frame.join('x')} into ${p.canvas.join('x')} by area (${p.samples.join('x')} samples a pixel${p.light ? ', as light' : ''})` : 'the frame as it is'}`); }
+    // the pipelines a Direct3D 11 or 12 app's draws needed: made, waited for, skipped, warmed up (web/gpu/pipelines.js)
+    if (window.swGpu?.pipes?.made || window.swGpu?.pipes?.warm.records) console.log(`gpu pipelines: ${statsLine(window.swGpu.pipes)}; frames: the longest gap ${Math.round(window.swGpu.frameGaps.longest)} ms, ${window.swGpu.frameGaps.over50} over 50 ms`);
     // an app drawn through the explicit records (Direct3D 9): what the back end made of them, in one line
     if (window.swGpu?.explicit?.draws) console.log(`gpu explicit records: ${JSON.stringify(window.swGpu.explicit)}, ${window.swGpu.presents} presents, ${window.swGpu.errors.count} WebGPU errors`);
     // what the app stored last is written to OPFS first (an app that saves as it quits: Narbacular Drop's system.opt)
@@ -649,6 +670,7 @@ async function run(image) {
   if (env.SW_CONSOLE === undefined) env.SW_CONSOLE = 'tty';   // a machine's console: someone may type (rt/microvm-x64)
   if (q.get('state')) pageState = await (await import('./state.js')).openState({ q, image, module, app: image ? image.settings.name : q.get('exe'), log, tell, print });
   let store = [];
+  pipelinesOf(image ? `image:${image.settings.name}` : new URL(q.get('exe'), location.href).pathname);
   try { store = pageState?.saves ? await pageState.readSaves() : await openStore(image ? `image:${image.settings.name}` : new URL(q.get('exe'), location.href).pathname); if (store.length) console.log(`storage: ${store.length} file(s) from earlier sessions`); } catch (e) { log(`storage: ${e.message} (saves will not survive a reload)`); }
   // a Linux app: its processes (web/kernel.mjs), each a worker this page starts (the first, a fork's, an execve's)
   const kernel = WebAssembly.Module.exports(module).some((e) => e.name === 'rt_fork_resume') ? createKernel() : null, programs = image?.config.programs || null;
