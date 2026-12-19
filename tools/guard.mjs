@@ -29,7 +29,7 @@
 //            inside .git, never committed). Case is ignored; file names are searched too; lines of copyright and
 //            authorship are not (the name a commit is signed with is public anyway)
 // guard.toml lists what the repository holds on purpose, each once with its reason; an entry that matches nothing
-// is refused too. What is shown of a home folder's name, an address or a private match is masked (g***).
+// is refused too. What is shown of a home folder's name, an address or a private match is masked (n***).
 // Exit status: 0 nothing found, 1 something refused, 2 it could not run (no guard.toml, a base not in this clone).
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
