@@ -22,6 +22,20 @@ integers read from memory. FMOD Ex 4.44's resamplers use the memory form (15 pla
 <code>fmodex.dll</code>), so a sound at another rate than the output's stopped the app. Both forms are now lifted;
 <code>fixtures/mmx</code> prints each (<code>tests/run.sh win32</code>).</p>
 
+<h3>A check for what must not be in the repository <span class="d">2026-12-18</span><span class="tag">PR #367</span></h3>
+<p>The repository is public, and agents commit to it on machines where a game's files sit on the same disk. Plan rule 4
+said nothing of an app goes in; now <code>tests/run.sh guard</code> checks it on every pull request, in the tree and in each of
+the pull request's commits, so a file added and removed again is still found.</p>
+<ul>
+<li><b>An app's bytes, whatever the file's name</b>: Windows and DOS programs, DXBC shaders, Bink video, FMOD's sound banks, Unreal packages, Inno Setup's slices, cabinets, MSI files, ELF, Mach-O and wasm modules, archives, pictures, sound, video and fonts. The app kinds are found inside other files too (a program in an installer, shaders in a cache), and as base64 or hex in a text file. Any other file with a zero byte is refused as well.</li>
+<li><b>Files over 1 MiB.</b> On <code>main</code>, half the 1,915 files are under 3 KB and the largest text file is 964,212 bytes (LLVM's test vectors); one file is over, a video of the store's mocks.</li>
+<li><b>Lifted output and build products</b>: the lifter's C by its first lines and by its names, a shader dxbc2wgsl wrote, <code>*.wasm</code>, <code>*.exe</code>, <code>out/</code>, <code>node_modules/</code> and the like, and files <code>.gitignore</code> ignores that were added with <code>git add -f</code>.</li>
+<li><b>Private text</b>, in files and in commit messages: home folders (<code>/Users/&lt;name&gt;</code>, <code>/home/&lt;name&gt;</code>, <code>C:\Users\&lt;name&gt;</code>) and e-mail addresses other than on copyright and authorship lines.</li>
+<li><b>What the repository holds on purpose is listed once</b>, in <code>guard.toml</code>, each entry with its reason: 11 of them (gdi32's two fonts, the docs' pictures, the store's mocks and their video, three example home folders, one lock file). A new binary needs a line there, which a reviewer sees.</li>
+<li><b>Patterns of your own</b> (a name, a folder) cannot be written in a public repository: <code>tools/pre-push-guard.sh</code> is a pre-push hook to copy into <code>.git/hooks</code>, which adds them from <code>git config pisco.private</code> or a file inside <code>.git</code>.</li>
+<li>About a second for the tree (31.5 MB). Its own tests build repositories with one file of each kind (<code>tests/guard.mjs</code>). Over all 1,121 commits of <code>main</code> (<code>node tools/guard.mjs --history</code>, 7 s) it finds no app file, no file over the limit and no address outside an authorship line; one home folder, a development sandbox's, in two old versions of <code>docs/journey.md</code>.</li>
+</ul>
+
 <h3>Direct3D 11 for 32-bit Windows programs <span class="d">2026-12-18</span><span class="tag">PR #362</span></h3>
 <p>A 32-bit Windows program now gets Direct3D 11 and DXGI: <code>base/windows-x86</code> has them as the library <code>d3d11</code>
 (<code>libraries = ["d3d11"]</code> in a recipe), from the same sources the 64-bit base links.</p>
