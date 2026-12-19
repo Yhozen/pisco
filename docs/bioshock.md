@@ -251,6 +251,20 @@ device.
 | 9 | `IMM32` | `D3D11CreateDevice`: the game's window is made (1030x800, a client area of 1024x768), AMD's and NVIDIA's libraries are looked for, and the device is asked for. Nothing answered for Direct3D 11 in a 32-bit app |
 | 10 | Direct3D 11 and DXGI for 32-bit apps (the library `d3d11`) | **the memory is full.** The device is made (feature level 11_0), then a swap chain of 1920x1200 through `CreateSwapChainForHwnd`, and deferred contexts are asked for and refused. Then the game makes its pools of constant buffers. `HeapAlloc` refuses 2,067 bytes with the module's 4 GiB in use, `operator new` throws `std::bad_alloc`, and nothing catches it |
 
+Past that stop, with the rings of the buffers cut to 16 KiB, a trial that is not in the code ([the constant
+buffers](#the-constant-buffers)):
+
+| # | Fixed | Then the start stops at |
+|---|---|---|
+| 11 | (the trial) | `SetMenu`: the window loses its menu when it goes full screen. Before it the game makes its render targets (1920x1200, its halves and quarters, squares of 1,024, 256 and 128) and sets the display mode |
+| 12 | `SetMenu`, `GetMenu` (a window has no menu here) | `DSOUND.dll` ordinal 11, `DirectSoundCreate8`: the exe makes the device for Bink, then `SetCooperativeLevel`. #366 answers it |
+| 13 | (`DirectSoundCreate8`, as #366 has it) | `OpenThread`: Bink opens its first film, makes a sound buffer of 106,496 bytes (44.1 kHz, 16 bits, stereo) and asks for a handle to its own thread |
+| 14 | `OpenThread` | a call to address 0 at 0x10deabcf. The "Renderer" thread starts, pipeline states are made, and the exe compiles the Flash interface's vertex shader from source (`D3DCompile`, `vs_4_0`). The lifted compiler answers `E_OUTOFMEMORY` and the exe uses the blob it did not get. The runtime gave regions (`VirtualAlloc`) below 2 GiB only, to every 32-bit app |
+| 15 | a large-address-aware exe (this one is) is given regions up to 4 GiB | **nothing: the game shows frames.** 74,517 frames presented in the 6 minutes 45 s the run was left on, each the same work: 383 buffer writes, Bink decoding on the game's thread, the picture's texture written, draws. What the picture is has not been seen: the run has the null GPU |
+
+Two pixel shaders of those frames are not translated by the host: `dcl_indexRange` (hashes
+069c35f6948d6f69fb52cdb1a819c698 and 6f3c7c4038ba963e49396f47d98ee6df).
+
 ### The constant buffers
 
 After the device the game makes 50,176 dynamic constant buffers (`D3D11_USAGE_DYNAMIC`, `D3D11_BIND_CONSTANT_BUFFER`):
@@ -262,73 +276,28 @@ copies, 1 MiB at most, in the module's memory (`rt/windows/d3d11.c`), and the ba
 same size with 64 KiB after it. So each of these buffers takes about 1 MiB. The module's 4 GiB are full after 3,715
 of them; all of them would take 50 GiB, and as much again on the GPU.
 
-Tried, not kept: with rings of 16 KiB the start goes on. The game makes its render targets (1920x1200, its
-halves and quarters, squares of 1,024, 256 and 128), sets the display mode, and stops at `SetMenu` (the window loses its menu
-when it goes full screen). That costs a wait for the GPU whenever a small ring is used up, so it is not the fix. A
-fix has to make a buffer cost what it is used for. How many of the 50,176 the game ever writes is not measured.
-
-### Windows functions on the way to the device
-
-Counted in one start, from the process's beginning to `D3D11CreateDevice`. The engine's window code has an ANSI and
-a wide path and takes the ANSI one in this exe (its switch at `0x11bf14cc` is only ever read), so windows are made
-with the `A` functions; both forms are imported.
-
-**USER32** (answered: each does what Windows does for the one window the host shows, or says what is not there):
-`RegisterClassExA` 46, `GetClassInfoExA` 29, `LoadIconA` 34, `LoadCursorA` 8, `CreateWindowExA` 5, `DefWindowProcA`
-20, `CallWindowProcA` 2, `SendMessageA` 7, `ShowWindow` 3, `UpdateWindow` 3, `SetWindowPos` 2, `GetWindowLongA` 5,
-`GetWindowRect` 2, `GetClientRect` 2, `AdjustWindowRect` 1, `ClientToScreen` 3, `MapWindowPoints` 1, `SetRect` 1,
-`IsWindow` 7, `GetDesktopWindow` 3, `GetForegroundWindow` 2, `SetForegroundWindow` 2, `SetActiveWindow` 2,
-`SetFocus` 1, `GetFocus` 2, `SetCapture` 1, `ClipCursor` 1, `SetCursor` 1, `SetCursorPos` 1, `GetCursorPos` 3,
-`ShowCursor` 2, `GetKeyState` 508, `GetSystemMetrics` 4, `GetSysColor` 8, `GetSysColorBrush` 10, `GetDC` 5,
-`ReleaseDC` 3, `SetPropA` 1, `FindWindowExA` 1, `RegisterWindowMessageA` 4, `RegisterWindowMessageW` 1,
-`SystemParametersInfoA` 2, `SystemParametersInfoW` 6, `GetWindowThreadProcessId` 4.
-
-Answered with less than Windows does, each for a reason:
-
-| Function | Answer | Why |
-|---|---|---|
-| `CreateDialogParamA` (1) | no window, `ERROR_RESOURCE_NAME_NOT_FOUND` | dialogs, their templates and the system's control classes are not here; the game checks and skips its splash window |
-| `AttachThreadInput` (4) | TRUE | the threads of the one process share one input state already |
-| `SetKeyboardState` (2) | TRUE, nothing kept | the keys are the host's; an app cannot press or release them |
-| `SetCursor` (1) | the cursor before | the cursor's shape is not drawn: the page shows its own pointer, or none under Pointer Lock |
-| `ClipCursor` (1), `SetCapture` (1) | accepted | one window has the pointer |
-| `LoadIconA`, `LoadCursorA` | a handle from the resource's number | icons and cursors are not drawn |
-
-**GDI32**: `CreateSolidBrush` 15, `GetDeviceCaps` 7, `CreateFontW` 4, `GetStockObject` 2, `CreateDIBitmap` 1 (a
-32-bit bitmap from an uncompressed DIB).
-
-**KERNEL32**: 100 functions, 14.2 million calls. The most called: `EnterCriticalSection` and
-`LeaveCriticalSection` 3,304,727 each, `HeapAlloc` 1,615,377, `GetLastError` 1,375,271, `HeapFree` 1,216,474,
-`HeapSize` 1,183,191, `SetLastError` 1,145,950, `HeapReAlloc` 591,441, `ReadFile` 174,340, `WideCharToMultiByte`
-118,462, `lstrlenW` 118,450, `GetFileAttributesA` 96,872, `MultiByteToWideChar` 19,968, `lstrlenA` 19,948,
-`GetFullPathNameA` 15,593, `CreateFileA` 4,059. New for this game: `lstrlenA`, `lstrlenW`, `lstrcmpA`, `lstrcmpW`,
-`GlobalAddAtomW` (4), `InterlockedExchangeAdd`, `SetThreadIdealProcessor` (1, answered 0: threads are not placed on
-processors), `GetFileAttributesExA` (12), `RemoveDirectoryA` (1), `GetSystemDirectoryW` (4), and the version
-functions with the registry's version (`GetVersionExA` 1, `GetVersion` 1). `RaiseException` was called three times,
-each to name a thread for a debugger (code `0x406D1388`: "Main Game Thread", "File Streaming", "Flash Update"),
-which the runtime notes and returns from.
-
-**Others**: `SHGetFolderPathW` 2, `GetUserNameA` 1, `RegOpenKeyExA` 1, `CoInitialize` 1, `CoCreateInstance` 1 (no
-class registered), `Direct3DCreate9` 1, `DirectInput8Create` 1, `InitCommonControls` 1, `ImmAssociateContext` 2,
-`XInputGetState` 3, `waveOutGetNumDevs` 3, `waveInGetNumDevs` 3, `timeBeginPeriod` 1, `timeGetTime` 3, and Galaxy's
-`Init`, `User`, `Apps`, `ListenerRegistrar` (4) and `ProcessData`.
-
-More of the same families were added while there (the wide window functions, `PostMessage`, class longs,
-`BeginPaint`, `GetAsyncKeyState`, `GetComputerName`, `SystemTimeToFileTime`, `CLSIDFromString` and others the game
-imports): `fixtures/win32api` calls each one and `tests/run.sh win32api` checks what they answer.
+Tried, not kept: with rings of 16 KiB the start goes on to its frames (the table above). Counted in that run, over
+74,517 frames: the game writes 9,728 of the 50,176 constant buffers (as many as 19 of its 98 pools of 512), all of them within
+its first 4,074 frames, and 15 other buffers. A frame has 383 buffer writes, 258 of them to constant buffers, so a
+constant buffer is written once in 38 frames on average; the buffer written most is written 56 times a frame. With rings of
+16 KiB the runtime waited for the GPU 12 times a frame, so small rings for every buffer are not the fix. A fix has
+to make a buffer cost what it is used for: nothing until it is written, and copies as the writes ask for them. The
+same holds for the back end's GPU buffers, 64 KiB longer than the ring each.
 
 ## What it needs next
 
 - **Buffers that cost what the app asked for** ([the constant buffers](#the-constant-buffers)): the stop today.
-- **Menus** (`SetMenu` when the window goes full screen) and whatever of USER32 follows: seen with smaller rings.
-- **Exceptions in 32-bit code.** No C++ exception was thrown up to the device, and no structured one but the three
-  that name a thread (above), which must go on returning to the code after `RaiseException`. The exe imports
+- **Sound**: #366 (`DirectSoundCreate8` for Bink, wave output for FMOD). Without it the start stops there once the
+  buffers are fixed.
+- **Two pixel shaders** with `dcl_indexRange`, which the host does not translate.
+- **A picture**: what the frames show, in Chrome. With the null GPU the game presents frames and nothing is seen.
+- **Exceptions in 32-bit code.** No C++ exception was thrown up to the frames, and no structured one but those
+  that name a thread (above; a fourth names the "Renderer" thread), which must go on returning to the code after `RaiseException`. The exe imports
   `_CxxThrowException` and `__CxxFrameHandler3` from `msvcr110.dll`, which is lifted, so a throw will run
   Microsoft's own unwinder over the lifted frames.
 - **`pisco build` of the recipe**: an image of 22 GB. The recipe has not been built that way yet; its lift from
   the image's own files should be the one measured here, since the files are the same by sha256.
-- Not looked at yet: sound (does the lifted FMOD play through the runtime's DirectSound), Bink, the Flash
-  interface, input in the game, saves, and Chrome.
+- Not looked at yet: whether sound is heard, the Flash interface, input in the game, saves, and Chrome.
 
 ## Milestones
 
@@ -337,5 +306,5 @@ imports): `fixtures/win32api` calls each one and `tests/run.sh win32api` checks 
 | BS0 | the census: this page | done |
 | BS1 | builds: the recipe, its code lifted and compiled | from an installed folder (`tests/run.sh bioshock`); the recipe's image not yet made by `pisco build` |
 | BS2 | starts in Node, strict | as far as the Direct3D 11 device and swap chain; then the memory is full |
-| BS3 | the first frame in Node (the null GPU), then in Chrome | not started: needs buffers that cost less memory |
+| BS3 | the first frame in Node (the null GPU), then in Chrome | frames in Node with the buffers' rings cut to 16 KiB by hand; in the code as it is, the memory is full first. Chrome not tried |
 | BS4 | the menu, sound, a level | not started |
