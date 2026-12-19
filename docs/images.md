@@ -115,11 +115,18 @@ an outside tool, on every machine a release is made for:
 - `innosetup`: read with the [inno](https://crates.io/crates/inno) crate, as innoextract 1.9 gives it with
   `--extract`: each `{constant}` a folder of its name (`{app}` is `app`), every language and component, the
   installer's temporary files left out, the folders of its `[Dirs]` made. Every folder other than `{app}` must have
-  a place in `map`. Two files for one path with different bytes are refused (innoextract chooses by their versions
-  and times, which `pisco` does not). Tag's and Narbacular Drop's extractions are innoextract's, byte for byte.
+  a place in `map` (`'-'`: not placed). Two files for one path with different bytes are refused (innoextract chooses
+  by their versions and times, which `pisco` does not). Tag's and Narbacular Drop's extractions are innoextract's,
+  byte for byte. A GOG Galaxy installer's files are rejoined from their zlib parts, each checked by its MD5, below
+  `{app}`, of one `language` ([spec/recipe.md](spec/recipe.md#gog-galaxy-installers)); its `.bin` files are named in
+  the input's `[[input.beside]]`. Each file is streamed to disk: BioShock Remastered's 22 GB installer, 916 files,
+  in 145 s with 18 MB of memory at most (`tests/run.sh galaxy`). The crate is carried in `crates/third_party/inno`
+  with one change: a file entry keeps its condition, which tells a Galaxy installer's parts.
 - `zip`: stored or deflated; `wise` and `installshield`: read from their formats.
 - `cab`: read with the [cab](https://crates.io/crates/cab) crate (stored, MSZIP and LZX), as `cabextract -F`
-  gives the named files.
+  gives the named files. Its `from` may be a WiX Burn bundle (the Visual C++ redistributables since 2012): the files
+  its Windows Installer packages install, by those names, read from its containers, packages and cabinets
+  ([spec/recipe.md](spec/recipe.md#a-burn-bundles-files); `crates/pisco/src/msi.rs` reads the `.msi`).
 - `copy`: from a folder input (`--input <id>=<folder>`, or the environment variable `<ID>`), into the app's folder
   or below it, where the lifter finds the DLLs beside the exe.
 - `[warmup]`: the image is run in Node until `frames` presents (SW_EXIT_FRAMES), D3DCompile logging each source
@@ -470,10 +477,10 @@ build.
 manifest digest is the last line on stdout):
 
 1. **the source**: its sha256 against the recipe's;
-2. **extraction** (read inside `pisco`, [Recipes](#recipes)): into `<cache>/extract/<sha256>-innosetup`, once per installer. `--compare <folder>`
+2. **extraction** (read inside `pisco`, [Recipes](#recipes)): into `<cache>/extract/<sha256>-innosetup-<language>`, once per installer and language. `--compare <folder>`
    sets the extracted `{app}` against another installation (a Wine prefix's) and prints the differences. Each
    `cab` step is taken out of its cabinet once per cabinet and list of files, into
-   `<cache>/extract/<sha256>-innosetup-cab-<key>`. A zip goes to `<cache>/extract/<sha256>-zip`, its files' times
+   `<cache>/extract/<sha256>-innosetup-<language>-cab-<key>`. A zip goes to `<cache>/extract/<sha256>-zip`, its files' times
    in `.times` beside them (one `<seconds>\t<path>` a line): they become the `app` layer's mtimes
    ([spec/image.md](spec/image.md#files)), and a zip's extraction made before pisco kept them is made again. With
    `--files-only` the build stops here: the app's files are checked against the recipe's lock, and nothing is

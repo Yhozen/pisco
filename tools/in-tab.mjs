@@ -22,6 +22,7 @@ export function whyNot(recipe) {
     else if (!i.sha256) why.push(`${i.id}: not pinned`);
     if ((i.kind ?? 'file') !== 'file') why.push(`${i.id}: a ${i.kind}`);
     if (i.steam && ![i.url ?? []].flat().length) why.push(`${i.id}: only from Steam`);
+    if ((i.beside ?? []).length) why.push(`${i.id}: files beside it (beside)`);
   }
   if (recipe.warmup) why.push('[warmup]');
   if ((recipe.shaders?.translate ?? []).length) why.push('[shaders] translate');

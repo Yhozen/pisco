@@ -28,8 +28,8 @@ SPDX-FileCopyrightText = "2015-2026 The Khronos Group Inc."
 SPDX-License-Identifier = "MIT"
 
 [[annotations]]
-path = ["rt/windows-x86/d3d9_layout.gen.h", "rt/windows-x86/dinput8_layout.gen.h", "rt/windows-x64/d3d11_layout.gen.h"]
-SPDX-FileCopyrightText = "Wine contributors (the d3d9.h, dinput.h and d3d11*.h of mingw-w64 are Wine's)"
+path = ["rt/windows-x86/d3d9_layout.gen.h", "rt/windows-x86/dinput8_layout.gen.h", "rt/windows/d3d11_layout.gen.h", "rt/dxgi_layout.gen.h"]
+SPDX-FileCopyrightText = "Wine contributors (the d3d9.h, dinput.h, d3d11*.h and dxgi*.h of mingw-w64 are Wine's)"
 SPDX-License-Identifier = "LGPL-2.1-or-later"
 
 [[annotations]]
@@ -85,6 +85,12 @@ path = "tools/hermes/wasi.patch"
 precedence = "override"
 SPDX-FileCopyrightText = ["Meta Platforms, Inc. and affiliates", "2026 PISCO contributors"]
 SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "crates/third_party/inno/**"
+precedence = "override"
+SPDX-FileCopyrightText = "the inno crate's contributors (https://github.com/russellbanks/inno)"
+SPDX-License-Identifier = "MIT OR Apache-2.0"
 
 [[annotations]]
 path = "web/third_party/browser_wasi_shim/**"
