@@ -167,7 +167,8 @@ The game's `fmodex.dll` is lifted. The runtime's own FMOD Ex (`rt/windows-x86/fm
 functions; the game imports 61, among them `DSP`, `ChannelGroup` and `Geometry` methods, `getSubSound` and
 `getOpenState`, and reads sound banks. In the start FMOD asks for the wave devices (`waveOutGetNumDevs`:
 one, since #366; `waveInGetNumDevs`: none) and loads `dsound.dll`. The exe itself imports `DirectSoundCreate8` (ordinal 11), which
-the runtime's DirectSound answers since #366. Whether the game's sound is then heard is not measured yet.
+the runtime's DirectSound answers since #366. With it FMOD makes a DirectSound buffer in its start (98,304 bytes,
+48 kHz, 16 bits, stereo), and Bink one for its film. Whether the game's sound is then heard is not measured yet.
 
 ### Bink and `mss32.dll`
 
@@ -256,8 +257,8 @@ buffers](#the-constant-buffers)):
 | # | Fixed | Then the start stops at |
 |---|---|---|
 | 11 | (the trial) | `SetMenu`: the window loses its menu when it goes full screen. Before it the game makes its render targets (1920x1200, its halves and quarters, squares of 1,024, 256 and 128) and sets the display mode |
-| 12 | `SetMenu`, `GetMenu` (a window has no menu here) | `DSOUND.dll` ordinal 11, `DirectSoundCreate8`: the exe makes the device for Bink, then `SetCooperativeLevel`. #366 answers it |
-| 13 | (`DirectSoundCreate8`, as #366 has it) | `OpenThread`: Bink opens its first film, makes a sound buffer of 106,496 bytes (44.1 kHz, 16 bits, stereo) and asks for a handle to its own thread |
+| 12 | `SetMenu`, `GetMenu` (a window has no menu here) | `DSOUND.dll` ordinal 11, `DirectSoundCreate8`: the exe makes the device for Bink, then `SetCooperativeLevel` |
+| 13 | `DirectSoundCreate8` (#366) | `OpenThread`: Bink opens its first film, makes a sound buffer of 106,496 bytes (44.1 kHz, 16 bits, stereo) and asks for a handle to its own thread |
 | 14 | `OpenThread` | a call to address 0 at 0x10deabcf. The "Renderer" thread starts, pipeline states are made, and the exe compiles the Flash interface's vertex shader from source (`D3DCompile`, `vs_4_0`). The lifted compiler answers `E_OUTOFMEMORY` and the exe uses the blob it did not get. The runtime gave regions (`VirtualAlloc`) below 2 GiB only, to every 32-bit app |
 | 15 | a large-address-aware exe (this one is) is given regions up to 4 GiB | **nothing: the game shows frames.** 74,517 frames presented in the 6 minutes 45 s the run was left on, each the same work: 383 buffer writes, Bink decoding on the game's thread, the picture's texture written, draws. What the picture is has not been seen: the run has the null GPU |
 
@@ -286,8 +287,6 @@ same holds for the back end's GPU buffers, 64 KiB longer than the ring each.
 ## What it needs next
 
 - **Buffers that cost what the app asked for** ([the constant buffers](#the-constant-buffers)): the stop today.
-- **Sound**: #366 (`DirectSoundCreate8` for Bink, wave output for FMOD). Without it the start stops there once the
-  buffers are fixed.
 - **Two pixel shaders** with `dcl_indexRange`, which the host does not translate.
 - **A picture**: what the frames show, in Chrome. With the null GPU the game presents frames and nothing is seen.
 - **Exceptions in 32-bit code.** No C++ exception was thrown up to the frames, and no structured one but those
