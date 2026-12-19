@@ -403,7 +403,9 @@ containers copied, the vertex shader's kept; nothing was ever let go.
   that frame, and from what later passes read of it (a shadow map, a G-buffer). It is off by default for that.
 - **A recipe's default**: `[shaders] pipeline_wait = <ms>` ([spec](spec/recipe.md#shaders)) goes into the image's
   config (`run.pipeline_wait`), and the page takes it as `&pipelines=<ms>` unless the query says another. An app
-  that must keep its frames short (a game that counts its own time a frame, below) says so in its recipe.
+  that must keep its frames short says so in its recipe. An app that only counts its own time a frame need not: a
+  recipe can hold its clock instead (`[quirks] longest_frame`), and then waiting costs it nothing but the wait.
+  BioShock Remastered's recipe does that, and waits ([bioshock.md](bioshock.md#pipelines-waiting-or-leaving-draws-out)).
 - **The counters**, in both back ends' stats: `stats.pipes` in the page (`made`, `asked` at a draw, `scouted` ahead
   of their draws, `compute`, `failed`, `waits`, `waited` ms, `longest`, `skipped`, shader `modules`, `translated`
   here, `stored`, and the warm-up's), and `stats.frameGaps` (the longest time between two presents, how many over 50
