@@ -27,6 +27,18 @@ memory was 3,677 MiB; it is 2,370 MiB now.</p>
 <li><b><code>SW_D3D11_STATS=1</code></b> also says where the program's memory is (the heap, <code>VirtualAlloc</code>, file mappings, Direct3D 11's own by kind) and how often dynamic vertex and index buffers are written: in the game, 26 of the 1,363 more than once, 339 writes a frame in the level.</li>
 </ul>
 
+<h3>Draws WebGPU refused in BioShock Remastered's first level <span class="d">2026-12-19</span><span class="tag">PR #378</span></h3>
+<p>In the game's first level WebGPU refused three kinds of draws, about 21,000 errors in 140 s, and the draws they
+belonged to were lost. Each is now in a program of our own, <code>fixtures/d3d11-draws</code> (<code>tests/run.sh d3d11draws</code>,
+<code>d3d11drawsgfx</code>), with its neighbours, and the level runs with no WebGPU error and no draw skipped
+(<code>docs/bioshock.md</code>):</p>
+<ul>
+<li><b>Depth drawn with a target bound and no pixel shader.</b> WebGPU draws a pipeline only in a pass whose targets are the pipeline's. Such a pipeline now has an empty fragment stage with the pass's targets, none written. A target that a pixel shader has no output for is not written either (WebGPU refused it): the translator lists a pixel shader's outputs.</li>
+<li><b>Comparisons against a float texture.</b> Direct3D 11 compares against an <code>R32_FLOAT</code> or <code>R16_UNORM</code> texture (the game's shadow map is a 1024x1024 <code>R32_FLOAT</code> target); WebGPU only against a depth format. The back end binds a <code>depth32float</code> copy of it, made again after the texture is written.</li>
+<li><b>Blending into 32-bit float targets.</b> The page asks for <code>float32-blendable</code> (the M1 and SwiftShader have it). Without it, such a target is written without blending, said once; <code>&amp;without=&lt;feature&gt;</code> makes a device without a feature the adapter has.</li>
+<li>The page's <code>&amp;stats=1</code> says the WebGPU errors by kind.</li>
+</ul>
+
 <h3>Direct3D 11's constant buffers cost what they are used for <span class="d">2026-12-19</span><span class="tag">PR #373</span></h3>
 <p>A Direct3D 11 game can now make tens of thousands of constant buffers. BioShock Remastered makes 50,176 and ran out of
 memory at its 3,685th: each one had up to 1 MiB of its own from the start, and 64 KiB more on the GPU.</p>
