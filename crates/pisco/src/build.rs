@@ -176,6 +176,30 @@ fn keep_input(src: &Path, sha: &str) -> R<()> {
     if std::fs::hard_link(src, &tmp).is_err() { io(std::fs::copy(src, &tmp), &tmp)?; }
     io(std::fs::rename(&tmp, &dst), &dst)
 }
+/// [[input.beside]]: the files an input reads beside it (an installer's .bin slices: docs/spec/recipe.md#files-beside-an-input),
+/// each found in the input's folder by its name (without regard to case), else in the store's inputs by its sha256; its
+/// size checked, then its sha256 (and kept in the store's inputs with `keep`). Each one's name (the recipe's) and place
+fn beside_files(i: &recipe::Input, src: &Path, keep: bool) -> R<Vec<(String, PathBuf)>> {
+    if i.beside.is_empty() { return Ok(Vec::new()); }
+    let dir = src.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let here: Vec<std::fs::DirEntry> = io(std::fs::read_dir(dir), dir)?.filter_map(|e| e.ok()).collect();
+    let names = i.beside.iter().map(|b| b.file.as_str()).collect::<Vec<_>>().join(", ");
+    let mut out = Vec::new();
+    for b in &i.beside {
+        let p = here.iter().find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(&b.file)).map(|e| e.path())
+            .or_else(|| Some(input_cache().join(&b.sha256)).filter(|p| p.is_file()))
+            .ok_or(format!("input {}: {} is not beside {} (in {}), nor in the store's inputs: it reads its data from the files beside it ({names}); put them in its folder",
+                i.id, b.file, src.display(), dir.display()))?;
+        let size = io(std::fs::metadata(&p), &p)?.len();
+        if size != b.size { return Err(format!("input {}: {}: {size} bytes, the recipe says {}: {}", i.id, p.display(), b.size, if size < b.size { "cut short (a download that did not finish?)" } else { "not the file the recipe is for" })); }
+        let sha = crate::toolchain::sha256_file(&p)?;
+        if sha != b.sha256 { return Err(format!("input {}: {}: sha256 {sha}, the recipe wants {}: not the file the recipe is for", i.id, p.display(), b.sha256)); }
+        if keep { keep_input(&p, &sha)?; }
+        out.push((b.file.clone(), p));
+    }
+    say(&format!("input {}: the files beside it ({names}) have the recipe's sizes and sha256s", i.id));
+    Ok(out)
+}
 /// Whether the app's drive has modes and links (a Linux drive: docs/spec/image.md#files)
 fn modes(r: &Recipe) -> bool { matches!(r.platform.as_str(), "linux-x64" | "microvm-x64" | "android-x64" | "ps5") }
 fn bound<'a>(with: &'a [(String, PathBuf)], id: &str) -> Option<&'a PathBuf> { with.iter().find(|(n, _)| n.eq_ignore_ascii_case(id)).map(|x| &x.1) }
@@ -390,7 +414,7 @@ fn added(r: &Recipe, with: &[(String, PathBuf)]) -> R<(Vec<(String, PathBuf)>, S
     }
     Ok((out, key))
 }
-fn extract(r: &Recipe, src: &Path, sha: &str, cache: &Path, with: &[(String, PathBuf)]) -> R<Extracted> {
+fn extract(r: &Recipe, src: &Path, beside: &[(String, PathBuf)], sha: &str, cache: &Path, with: &[(String, PathBuf)]) -> R<Extracted> {
     let exe_guest = recipe::drive_path(&r.exe)?;
     let app_guest = match &r.source.app { Some(a) => recipe::drive_path(a)?, None => exe_guest.rsplit_once('/').map(|x| x.0.to_string()).unwrap_or_default() };
     // added files go into the extraction (the lifter takes the DLLs it finds beside the exe): its key says which
@@ -398,7 +422,10 @@ fn extract(r: &Recipe, src: &Path, sha: &str, cache: &Path, with: &[(String, Pat
     let suffix = if adds.is_empty() { String::new() } else { format!("-add-{}", &oci::sha256(add_key.as_bytes())[..16]) };
     // a zip step's root and files choose what is taken: they are in the folder's name, as the added files are
     let only = if r.source.only.is_empty() { String::new() } else { format!("-only-{}", &oci::sha256(format!("{:?}\n{}", r.source.root, r.source.only.join("\n")).as_bytes())[..16]) };
-    let dir = cache.join("extract").join(format!("{sha}-{}{only}{suffix}", r.source.extract));
+    // an innosetup step's language chooses a GOG Galaxy installer's files: it is in the folder's name too
+    let language = r.source.language.as_deref().unwrap_or(crate::installers::LANGUAGE);
+    let lang = if r.source.extract == "innosetup" { format!("-{language}") } else { String::new() };
+    let dir = cache.join("extract").join(format!("{sha}-{}{lang}{only}{suffix}", r.source.extract));
     let t = Instant::now();
     let step = crate::events::step("unpack", json!({ "kind": r.source.extract }));
     // a zip's files' times are kept beside them, in TIMES ("<seconds>\t<path>" a line); an extraction made before
@@ -410,7 +437,7 @@ fn extract(r: &Recipe, src: &Path, sha: &str, cache: &Path, with: &[(String, Pat
         let mut times = Vec::new();
         match r.source.extract.as_str() {
             // read inside pisco, as innoextract 1.9 gives it (crates/pisco/src/installers.rs): no outside tool
-            "innosetup" => { crate::installers::innosetup(src, &tmp).map_err(|e| format!("{}: {e}", src.display()))?; }
+            "innosetup" => { crate::installers::innosetup(src, &r.primary.file, beside, &tmp, language).map_err(|e| format!("{}: {e}", src.display()))?; }
             "file" => {
                 let name = exe_guest.rsplit('/').next().unwrap();
                 io(std::fs::create_dir_all(tmp.join("app")), &tmp)?;
@@ -454,7 +481,7 @@ fn extract(r: &Recipe, src: &Path, sha: &str, cache: &Path, with: &[(String, Pat
         let top = e.file_name().to_string_lossy().into_owned();
         if top == TIMES { continue; }
         let guest = if top == "app" { app_guest.clone() } else {
-            match r.source.map.get(&top) { Some(p) => recipe::drive_path(p)?, None => return Err(format!("the installer has files in {{{top}}}: say where they go in the first step's map = {{ {top} = 'C:\\...' }}")) }
+            match r.source.map.get(&top) { Some(p) if p == "-" => continue, Some(p) => recipe::drive_path(p)?, None => return Err(format!("the installer has files in {{{top}}}: say where they go in the first step's map = {{ {top} = 'C:\\...' }}")) }
         };
         let (mut fs, mut ds) = (Vec::new(), Vec::new());
         walk_as(&e.path(), "", &mut fs, &mut ds, modes(r))?;
@@ -865,9 +892,10 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
         folder_digest(&src, r.primary.files.as_deref(), modes(&r))?
     } else { crate::toolchain::sha256_file(&src)? };
     check_pin(&r.primary.pin, &sha, &format!("{} ({})", src.display(), r.primary.id))?;
+    let beside = beside_files(&r.primary, &src, o.keep_inputs)?;
     check.done();
     if o.keep_inputs && !r.primary.folder && matches!(r.primary.pin, Pin::Sha256(_)) { keep_input(&src, &sha)?; }
-    let mut ex = extract(&r, &src, &sha, &cache, &o.with)?;
+    let mut ex = extract(&r, &src, &beside, &sha, &cache, &o.with)?;
     if let Some(c) = &o.compare { compare(&ex, c)?; }
     // [files]: settings a setup step would write, put in the app's files (a file the installer has is replaced)
     for (place, text) in &r.files {

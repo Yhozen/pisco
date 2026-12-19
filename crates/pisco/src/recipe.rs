@@ -27,7 +27,13 @@ pub struct Input { pub id: String, pub folder: bool, pub file: String, pub files
     pub where_: Option<String>,
     /// [input.steam]: the Steam app that ships it, where a builder may find it on the person's computer
     /// (docs/spec/recipe.md#steam)
-    pub steam: Option<SteamRef> }
+    pub steam: Option<SteamRef>,
+    /// [[input.beside]]: the files the input reads beside it (an installer's .bin slices), each pinned
+    /// (docs/spec/recipe.md#files-beside-an-input)
+    pub beside: Vec<Beside> }
+/// [[input.beside]]: a file an input reads beside it, by its name there, its size and its sha256
+#[derive(Clone, Debug)]
+pub struct Beside { pub file: String, pub size: u64, pub sha256: String }
 /// [input.steam]: the input as a Steam app ships it. A builder may look for it in the person's Steam libraries; what it
 /// finds there is checked as any input is
 #[derive(Clone, Debug)]
@@ -42,7 +48,11 @@ pub struct SteamRef {
     pub path: String }
 /// The recipe's steps as pisco runs them: the first ([[extract]] innosetup, zip, wise, file or folder) with what
 /// follows it (installshield, cab, copy)
-pub struct Source { pub extract: String, pub app: Option<String>, pub map: BTreeMap<String, String>, pub cabs: Vec<Cab>,
+pub struct Source { pub extract: String, pub app: Option<String>,
+    /// innosetup: where the installer's other folders go ('-': not placed)
+    pub map: BTreeMap<String, String>, pub cabs: Vec<Cab>,
+    /// innosetup: the language of a GOG Galaxy installer's files that differ by language (None: en-US)
+    pub language: Option<String>,
     pub root: Option<String>, pub adds: Vec<Add>,
     /// zip: only these files and folders of the archive (below `root`), with the archive's layout below them
     pub only: Vec<String>,
@@ -168,8 +178,8 @@ pub fn drive_path(p: &str) -> R<String> {
 /// Every key a recipe of schema 1 may have, "table.key" (docs/spec/recipe.md has the same list: tests/run.sh spec)
 pub const KEYS: &[&str] = &["schema", "name", "from", "libraries",
     "about.display_name", "about.version", "about.revision", "about.notes",
-    "input.id", "input.kind", "input.file", "input.files", "input.sha256", "input.built_by", "input.unpinned", "input.url", "input.size", "input.where", "input.steam",
-    "extract.kind", "extract.input", "extract.app", "extract.map", "extract.root", "extract.groups", "extract.from", "extract.files", "extract.to",
+    "input.id", "input.kind", "input.file", "input.files", "input.sha256", "input.built_by", "input.unpinned", "input.url", "input.size", "input.where", "input.steam", "input.beside",
+    "extract.kind", "extract.input", "extract.app", "extract.map", "extract.language", "extract.root", "extract.groups", "extract.from", "extract.files", "extract.to",
     "run.exe", "run.display", "run.args", "run.kernel", "run.initrd", "run.cmdline", "run.memory",
     "cpu.features", "dll", "registry", "files", "quirks",
     "code.entries", "code.base", "code.load", "warmup.frames", "warmup.session", "shaders.translate", "permissions.network", "hints"];
@@ -200,6 +210,8 @@ pub fn display_mode(d: &str) -> R<(u32, u32, u32)> {
 pub const HINTS: &[&str] = &["split", "opt", "programs", "modules", "lifted", "width"];
 /// The keys of [input.steam] (docs/spec/recipe.md#steam)
 pub const STEAM_KEYS: &[&str] = &["app", "depot", "manifest", "path"];
+/// The keys of [[input.beside]] (docs/spec/recipe.md#files-beside-an-input)
+pub const BESIDE_KEYS: &[&str] = &["file", "size", "sha256"];
 pub const EXTRACT_KINDS: &[&str] = &["innosetup", "zip", "wise", "installshield", "file", "folder", "cab", "copy"];
 pub const DLL_CHOICES: &[&str] = &["native", "builtin"];
 pub const QUIRKS: &[&str] = &["heap_fill", "vsync"];
@@ -240,6 +252,23 @@ fn steam_ref(v: &Value, what: &str) -> R<SteamRef> {
     let path = match t.get("path") { None => String::new(), Some(Value::String(p)) => p.clone(), Some(_) => return Err(format!("{what}: path: a string")) };
     if path.starts_with('/') || path.contains('\\') || path.split('/').any(|c| c == "..") { return Err(format!("{what}: path = \"{path}\": below the app's folder, names with / between them")); }
     Ok(SteamRef { app, depot, manifest, path: path.trim_end_matches('/').to_string() })
+}
+/// [[input.beside]]: { file, size, sha256 }, each required: a file by its name beside the input (no folder), its size in
+/// bytes and its one sha256
+fn beside(v: &Value, what: &str) -> R<Vec<Beside>> {
+    let list = v.as_array().ok_or(format!("{what}: a list of tables, [[input.beside]] ({})", BESIDE_KEYS.join(", ")))?;
+    let mut out: Vec<Beside> = Vec::new();
+    for b in list {
+        let t = b.as_table().ok_or(format!("{what}: tables, each {{ {} }}", BESIDE_KEYS.join(", ")))?;
+        if let Some(k) = t.keys().find(|k| !BESIDE_KEYS.contains(&k.as_str())) { return Err(format!("{what}: {k} is not a key of it ({})", BESIDE_KEYS.join(", "))); }
+        let file = match t.get("file") { Some(Value::String(f)) => f.clone(), _ => return Err(format!("{what}: file, the file's name beside the input, is required")) };
+        if file.is_empty() || file.contains(['/', '\\', ':']) || file == "." || file == ".." { return Err(format!("{what}: file = \"{file}\": a name in the input's folder, not a path")); }
+        let size = match t.get("size") { Some(Value::Integer(n)) if *n > 0 => *n as u64, _ => return Err(format!("{what}: {file}: size, its size in bytes, is required")) };
+        let sha256 = match t.get("sha256") { Some(Value::String(_)) => sha_list(&t["sha256"], &format!("{what}: {file}: sha256"))?.remove(0), _ => return Err(format!("{what}: {file}: sha256, one sha256 (64 hex digits), is required")) };
+        if out.iter().any(|o| o.file.eq_ignore_ascii_case(&file)) { return Err(format!("{what}: {file} is named twice")); }
+        out.push(Beside { file, size, sha256 });
+    }
+    Ok(out)
 }
 /// A machine's platform (rt/microvm-x64): its own, and the Android runtime's on it (base/android-x64)
 pub fn is_machine(platform: &str) -> bool { matches!(platform, "microvm-x64" | "android-x64") }
@@ -304,7 +333,9 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
         if size.is_some() && (!matches!(pin, Pin::Sha256(_)) || kind != "file") { return Err(format!("{at}: input {id}: size is for a file input pinned by its sha256")); }
         let steam = match i.get("steam") { None => None, Some(v) => Some(steam_ref(v, &format!("{at}: input {id}: steam"))?) };
         if steam.is_some() && matches!(pin, Pin::BuiltBy(_)) { return Err(format!("{at}: input {id}: steam is for an input the person has, not one built here")); }
-        inputs.push(Input { id: id.clone(), folder: kind == "folder", file: s(i, "file").ok_or(format!("{at}: input {id}: no file"))?, files, pin, urls, size, where_: s(i, "where"), steam });
+        let beside = match i.get("beside") { None => vec![], Some(v) => beside(v, &format!("{at}: input {id}: beside"))? };
+        if !beside.is_empty() && (!matches!(pin, Pin::Sha256(_)) || kind != "file") { return Err(format!("{at}: input {id}: beside is for a file input pinned by its sha256")); }
+        inputs.push(Input { id: id.clone(), folder: kind == "folder", file: s(i, "file").ok_or(format!("{at}: input {id}: no file"))?, files, pin, urls, size, where_: s(i, "where"), steam, beside });
     }
     let input = |id: &Option<String>, step: &str| -> R<Input> {
         let id = id.as_ref().ok_or(format!("{at}: [[extract]] {step}: no input"))?;
@@ -321,7 +352,7 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
         let kind = s(e, "kind").ok_or(format!("{at}: an [[extract]] step without kind"))?;
         if !EXTRACT_KINDS.contains(&kind.as_str()) { return Err(format!("{at}: [[extract]] kind = \"{kind}\": one of {}", EXTRACT_KINDS.join(", "))); }
         let allowed: &[&str] = match kind.as_str() {
-            "innosetup" => &["kind", "input", "app", "map"], "zip" => &["kind", "input", "app", "root", "files"], "wise" | "folder" => &["kind", "input", "app"], "file" => &["kind", "input"],
+            "innosetup" => &["kind", "input", "app", "map", "language"], "zip" => &["kind", "input", "app", "root", "files"], "wise" | "folder" => &["kind", "input", "app"], "file" => &["kind", "input"],
             "installshield" => &["kind", "groups"], "cab" => &["kind", "from", "files", "to"], _ => &["kind", "input", "to"],
         };
         if let Some(k) = e.keys().find(|k| !allowed.contains(&k.as_str())) { return Err(format!("{at}: [[extract]] {kind}: {k} is not one of its keys ({})", allowed.join(", "))); }
@@ -333,7 +364,12 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
                 if (kind == "folder") != i.folder { return Err(format!("{at}: [[extract]] {kind} reads input {}, a {}", i.id, if i.folder { "folder" } else { "file" })); }
                 let mut map = BTreeMap::new();
                 for (k, v) in table(e, "map")?.into_iter().flatten() { map.insert(k.clone(), v.as_str().ok_or(format!("{at}: [[extract]] map: strings"))?.to_string()); }
-                source = Some(Source { extract: kind.clone(), app: s(e, "app"), map, cabs: vec![],
+                let language = match e.get("language") {
+                    None => None,
+                    Some(Value::String(l)) if !l.is_empty() && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') => Some(l.clone()),
+                    Some(_) => return Err(format!("{at}: [[extract]] innosetup: language: a language as the installer names it (\"en-US\")")),
+                };
+                source = Some(Source { extract: kind.clone(), app: s(e, "app"), map, cabs: vec![], language,
                     root: s(e, "root").map(|r| r.trim_matches('/').to_string()), adds: vec![], installshield: None,
                     only: strs(e, "files")?.unwrap_or_default().into_iter().map(|f| f.replace('\\', "/").trim_matches('/').to_string()).collect() });
                 if kind == "zip" { if let Some(f) = source.as_ref().unwrap().only.iter().find(|f| f.is_empty() || f.split('/').any(|p| p == ".." || p == ".")) { return Err(format!("{at}: [[extract]] zip: files: \"{f}\" is not a path below the archive's root")); } }

@@ -32,6 +32,7 @@ mod events;
 mod gen;
 mod installers;
 mod kit;
+mod msi;
 mod native;
 mod oci;
 mod page;
@@ -294,6 +295,7 @@ fn recipe_cmd(a: &Args) -> R<()> {
         for k in recipe::DLL_CHOICES { println!("dll-choice {k}"); }
         for k in recipe::QUIRKS { println!("quirk {k}"); }
         for k in recipe::STEAM_KEYS { println!("steam-key {k}"); }
+        for k in recipe::BESIDE_KEYS { println!("beside-key {k}"); }
         for k in recipe::BASE_KEYS { println!("base-key {k}"); }
         return Ok(());
     }
@@ -303,7 +305,8 @@ fn recipe_cmd(a: &Args) -> R<()> {
     let j = json!({
         "schema": 1, "name": r.name, "from": r.from, "platform": r.platform, "libraries": r.libraries,
         "about": { "display_name": r.display_name, "version": r.version, "revision": r.revision },
-        "inputs": r.inputs.iter().map(|i| json!({ "id": i.id, "kind": if i.folder { "folder" } else { "file" }, "file": i.file, "files": i.files, "pin": pin(&i.pin), "url": i.urls, "size": i.size, "where": i.where_, "steam": i.steam.as_ref().map(|x| json!({ "app": x.app, "depot": x.depot, "manifest": x.manifest, "path": x.path })) })).collect::<Vec<_>>(),
+        "inputs": r.inputs.iter().map(|i| json!({ "id": i.id, "kind": if i.folder { "folder" } else { "file" }, "file": i.file, "files": i.files, "pin": pin(&i.pin), "url": i.urls, "size": i.size, "where": i.where_, "steam": i.steam.as_ref().map(|x| json!({ "app": x.app, "depot": x.depot, "manifest": x.manifest, "path": x.path })),
+            "beside": i.beside.iter().map(|b| json!({ "file": b.file, "size": b.size, "sha256": b.sha256 })).collect::<Vec<_>>() })).collect::<Vec<_>>(),
         "run": { "exe": r.exe, "display": r.display, "args": r.args, "initrd": r.initrd, "cmdline": r.cmdline },
         "cpu": { "features": r.cpu }, "dll": r.dll, "files": r.files, "quirks": { "heap_fill": r.heap_fill, "vsync": r.vsync_forced.then_some("forced") }, "permissions": { "network": r.network },
         "registry": r.registry.iter().map(|v| match &v.data {
