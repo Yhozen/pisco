@@ -218,7 +218,7 @@ export function guessDescriptor(io, common) {
   const targets = Array.from({ length: n }, (_, i) => {
     const o = io.outputs.find((x) => x.location === i); if (!o) return null;
     const have = t.targets?.[i], kind = typeKind(o.type);
-    if (have && formatKind(have.format) === kind) return have;
+    if (have && formatKind(have.format) === kind) return { ...have, writeMask: 15 };   // (written: the whole shader compiled)
     plain = true;
     return { format: kind === 'uint' ? 'rgba32uint' : kind === 'sint' ? 'rgba32sint' : 'rgba16float', writeMask: 15 };
   });

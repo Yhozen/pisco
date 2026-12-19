@@ -38,7 +38,7 @@ event on its own window (for a page that opens it in a window of its own); it ta
 | `foresight=0` | experimental ([rendering.md](rendering.md#pipelines)): no pipeline is guessed for a Direct3D 11 vertex or pixel shader when the app makes it (by default one is, in the background, so that the shader is compiled before its first draw) |
 | `warmup=0` | a run as the first ([rendering.md](rendering.md#pipelines)): the pipelines of earlier runs (kept in this origin's OPFS) are not made at the start, the shaders translated in earlier runs (its Cache API) not read, and neither is kept |
 
-The developer's options (`pace`, `hash`, `probe`, `capture`, `SW_*`) are in the header of `web/browser/main.js`.
+The developer's options (`pace`, `hash`, `probe`, `capture`, `stats`, `without`, `SW_*`) are in the header of `web/browser/main.js`.
 
 ## What the player says
 
