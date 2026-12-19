@@ -107,7 +107,8 @@ records, at their ends: a record without one has 0 there).
 A pipeline state record (`GPU_R_PSO`) carries each of its shaders' whole containers, at offsets in the record. A host
 finds a shader's WGSL in the image by the container's digest ([recipe.md](recipe.md#shaders)); when the image has none
 and the container is DXBC (an `SHDR` or `SHEX` part), the host translates it from those bytes, as `pisco` does when it
-builds (`web/gpu/dxbc2wgsl.js` in the page and in Node).
+builds (`web/gpu/dxbc2wgsl.js` in the page and in Node). What a translation is, and what a host does with a vertex
+shader's clip distances when its device has no `clip-distances`: [shaders.md](shaders.md).
 
 A shader of a pipeline state may be a SPIR-V module (Vulkan's), whose translation is named by the first 16 bytes of the
 SHA-256 of its bytes ([recipe.md](recipe.md#shaders); `web/gpu/spirv.js`). Its record has a trailer, which the

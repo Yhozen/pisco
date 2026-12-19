@@ -290,6 +290,13 @@
 #            234 cached shaders, translated and validated by naga; then made into pipelines by Chrome's WebGPU, and
 #            fixtures/dxbc/cs_ops.hlsl run there: its results must be Direct3D 11's under Wine (cs_ops.expected).
 #            Skipped without the release's zip (EZ_ZIP, default ~/games/ezEngine.Release.26.9.0.zip)
+#   dxbcdiff tests/dxbcdiff.sh: the DXBC translator against a reference interpreter of the bytecode (docs/spec/shaders.md):
+#            fixtures/dxbc/diff.asm and 300 random shaders (DXBCDIFF_RANDOM) translated, validated by naga, run in
+#            headless Chrome (SwiftShader) on random inputs, and every value compared with the reference's. Without
+#            Chrome (CHROME), the translation and naga only
+#   dxbcgame tests/dxbcgame.sh: the same with a game's own shaders (DXBC_GAME: files that hold DXBC containers, such as
+#            BioShock Remastered's ShaderCache.pcs11), on the machine's GPU (DXBCDIFF_GPU=swiftshader for SwiftShader;
+#            minutes to hours). Skipped without DXBC_GAME
 #   d3dreflect  tests/d3dreflect.c: D3DReflect's reading of DXBC (rt/windows-x64/dxbc_reflect.h), built natively: a
 #            container made by the test read back; with the release's zip (EZ_ZIP), its 234 cached shaders, whose
 #            reflection as ezShaderCompilerHLSL kept it from Microsoft's D3DReflect must be what the same steps make
@@ -445,7 +452,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard build layout gen pagebuild spec store bigapp relay node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench win32 win32api win64 ucrt wasapi winaudio rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog spirv shadow folded d3d11many d3d11formats"
+default="guard build layout gen pagebuild spec store bigapp relay node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench win32 win32api win64 ucrt wasapi winaudio rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow folded d3d11many d3d11formats"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -988,6 +995,8 @@ for s in ${*:-$default}; do case $s in
           elif ! command -v naga > /dev/null; then echo "skip  dxbc: naga is not installed (tools/setup-toolchain.sh naga)"
           elif [ ! -x "${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  dxbc: no llvm-mingw (tools/setup-toolchain.sh mingw)"
           else LINES_SHOWN=5 step dxbc tests/dxbc.sh; fi ;;
+  dxbcdiff) LINES_SHOWN=2 step dxbcdiff tests/dxbcdiff.sh ;;
+  dxbcgame) if [ -n "${DXBC_GAME:-}" ] && [ -e "$DXBC_GAME" ]; then LINES_SHOWN=2 step dxbcgame tests/dxbcgame.sh "$DXBC_GAME"; else echo "skip  dxbcgame: no game shaders at DXBC_GAME=${DXBC_GAME:-}"; fi ;;
   sm)     if command -v naga > /dev/null; then step sm tests/gfx/d3d9-sm.sh ${SM_CAPTURED:+$SM_CAPTURED/*}; else echo "skip  sm: naga is not installed (tools/setup-toolchain.sh naga)"; fi ;;
   gdi)    LINES_SHOWN=5 step gdi gdi ;;
   d3dreflect) step d3dreflect d3dreflect ;;
