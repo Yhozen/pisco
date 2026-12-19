@@ -51,9 +51,9 @@ FIXTURE=big BIG=1500 MIN=100 OUT="$o/w" "$R/tools/aotjit/live.sh" 12 10 > "$o/wi
 grep -q '^  tier-up: ' "$o/wide" || { cat "$o/wide"; echo "a64live: bigprog.py's program did not tier up"; exit 1; }
 grep -q '^  lifter: analysed the program' "$o/wide" ||
   { cat "$o/wide"; echo "a64live: the lifter did not analyse the program at the start, before the tier-up"; exit 1; }
-# a function that makes 2,000 calls (bigprog.py's wide frame), lifted as live-lift.sh does (LIFTER_A64_JIT=1: a call that
-# comes back elsewhere returns from the chunk, where the default lift jumps to its switch from each of 2,000 calls): its
-# chunk compiled for wasm in a minute at most
+# a function that makes 2,000 calls (bigprog.py's wide frame), lifted as live-lift.sh does (LIFTER_A64_JIT=1; a call that
+# comes back elsewhere returns from the chunk rather than jump to its switch from each of 2,000 calls): its chunk
+# compiled for wasm in a minute at most
 mkdir "$o/bf" && python3 "$R/tools/aotjit/bigprog.py" 2000 wide > "$o/bf/big.c"
 A="-target aarch64-linux-gnu -O2 -ffreestanding -fno-builtin -fno-stack-protector -fno-pic -mno-outline-atomics -march=armv8-a"
 clang $A -c "$o/bf/big.c" -o "$o/bf/big.o" && clang $A -c "$R/fixtures/a64bench/msgsend.S" -o "$o/bf/msgsend.o" &&

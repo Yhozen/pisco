@@ -134,6 +134,11 @@
 #            checksum must be the host's, also lifted with LIFTER_A64_LOCALS=1. Then, with Unicorn, tools/aotjit/run.sh: a JIT's profile, the mix of JIT
 #            and lifted code, the lift with the call targets the JIT saw; the same checksums. About 40 s, 5 without
 #            Unicorn. Skipped without clang's AArch64 target or ld.lld. Their times in wasm: tools/perf/a64/ab.sh
+#   a64calls tests/a64calls/run.sh: a function that makes 2,000 calls, lifted without options: its checksums the host's,
+#            each call's check returns from the chunk when the call comes back elsewhere (not a jump to its dispatch
+#            switch), its chunk compiled for wasm32 within a minute; with capstone for python3, tools/multiisa/a2c/a2c.py
+#            writes the lifter's C for it and for fixtures/a64bench. About 20 s. Skipped without clang's AArch64 and
+#            wasm32 targets or ld.lld
 #   a64hle   tests/a64hle/run.sh: fixtures/a64copy (copies and fills through ldp/stp loops of q registers) lifted as
 #            it is and with LIFTER_A64_HLE (its two routines done by the host as memcpy and memset), compiled for this
 #            machine; both checksums must be the host's. About 1 s. Skipped like a64bench
@@ -539,7 +544,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard build layout gen pagebuild spec store bigapp relay node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic win32 win32api win64 seh32 seh32dll ucrt wasapi winaudio rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats pipelines d3d11pipes d3d11pipesgfx"
+default="guard build layout gen pagebuild spec store bigapp relay node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic win32 win32api win64 seh32 seh32dll ucrt wasapi winaudio rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats pipelines d3d11pipes d3d11pipesgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -1081,6 +1086,7 @@ for s in ${*:-$default}; do case $s in
   a64insn) if why=$(tools/proofs/a64/check.sh can); then step a64insn tools/proofs/a64/check.sh test out/a64insn; else echo "skip  a64insn: $why"; fi ;;
   a64svc) if command -v clang > /dev/null; then LINES_SHOWN=2 step a64svc tests/a64svc/run.sh; else echo "skip  a64svc: no clang"; fi ;;
   a64bench) if clang -print-targets 2> /dev/null | grep -q aarch64 && command -v ld.lld > /dev/null; then step a64bench tests/a64bench/run.sh; else echo "skip  a64bench: no clang with its AArch64 target, or no ld.lld"; fi ;;
+  a64calls) if clang -print-targets 2> /dev/null | grep -q aarch64 && clang -print-targets 2> /dev/null | grep -q wasm32 && command -v ld.lld > /dev/null; then step a64calls tests/a64calls/run.sh; else echo "skip  a64calls: no clang with its AArch64 and wasm32 targets, or no ld.lld"; fi ;;
   a64hle) if clang -print-targets 2> /dev/null | grep -q aarch64 && command -v ld.lld > /dev/null; then step a64hle tests/a64hle/run.sh; else echo "skip  a64hle: no clang with its AArch64 target, or no ld.lld"; fi ;;
   a64flags) if clang -print-targets 2> /dev/null | grep -q aarch64 && command -v ld.lld > /dev/null; then step a64flags tests/a64flags/run.sh; else echo "skip  a64flags: no clang with its AArch64 target, or no ld.lld"; fi ;;
   a64fma) if clang -print-targets 2> /dev/null | grep -q wasm32 && command -v wasm-ld > /dev/null && command -v "${NODE:-node}" > /dev/null; then step a64fma tests/a64fma/run.sh; else echo "skip  a64fma: no clang with its wasm32 target, no wasm-ld or no node"; fi ;;
