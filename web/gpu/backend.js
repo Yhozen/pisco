@@ -68,7 +68,11 @@ const TOPOLOGY = { 1: 'point-list', 2: 'line-list', 3: 'line-strip', 4: 'triangl
 const ADDRESS = [null, 'repeat', 'mirror-repeat', 'clamp-to-edge', 'clamp-to-edge', 'clamp-to-edge'];
 const isDepth = (f) => f && f.startsWith('depth');
 // colour formats WebGPU can render to without optional features
-const renderable = (f) => f && !isDepth(f) && !/snorm|^bc|rg11b10|rgb9e5|16unorm/.test(f);
+const renderableAlways = (f) => f && !isDepth(f) && !/snorm|^bc|rg11b10|rgb9e5|16unorm/.test(f);
+// a render target of a signed or 16-bit normalized format, where the device cannot draw into those: the float
+// format with the same channels, which holds every value of it (not clamped to the format's range)
+const DRAWN_AS = { rgba8snorm: 'rgba16float', rg8snorm: 'rg16float', r8snorm: 'r16float', rgba16snorm: 'rgba16float', rg16snorm: 'rg16float', r16snorm: 'r16float',
+  rgba16unorm: 'rgba16float', rg16unorm: 'rg16float', r16unorm: 'r16float' };
 const blockOf = (f) => (f && f.startsWith('bc') ? 4 : 1);
 const L_CONSTANTS = GPU.L_CONSTANTS, L_DRAW = GPU.L_DRAW, L_DRAW_INDEXED = GPU.L_DRAW_INDEXED, L_SCISSORS = GPU.L_SCISSORS, L_VIEWPORTS = GPU.L_VIEWPORTS;
 const L_TABLE = GPU.L_TABLE, L_BLEND_FACTOR = GPU.L_BLEND_FACTOR, L_STENCIL_REF = GPU.L_STENCIL_REF;
@@ -142,6 +146,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   const res = new Map(), rootsigs = new Map(), psos = new Map(), shaders = new Map(), queryHeaps = new Map();
   // the formats this device can have a storage texture of, and of those the ones a shader may read and write
   const storable = (f) => STORAGE.has(f) || (f === 'bgra8unorm' && device.features.has('bgra8unorm-storage')) || (STORAGE_TIER1.has(f) && device.features.has('texture-formats-tier1'));
+  // the colour formats this device can draw into: texture-formats-tier1 adds the signed and the 16-bit normalized ones
+  const tier1 = device.features.has('texture-formats-tier1');
+  const renderable = (f) => renderableAlways(f) || (tier1 && f && !isDepth(f) && /snorm|16unorm/.test(f));
   const readWritable = (f) => STORAGE_RW.has(f) || (STORAGE_RW_TIER2.has(f) && device.features.has('texture-formats-tier2'));
   const vas = []; // buffers by address: [va, end, r]
   // (resEpoch: counts resources made, destroyed and renamed, so what was worked out from them can tell it is old;
@@ -261,6 +268,10 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       let f = r.format;
       if (!f) { log(`gpu: texture ${id}: DXGI format ${fmt} has no WebGPU format; using rgba8unorm`); f = 'rgba8unorm'; }
       if ((flags & 2) && !isDepth(f)) f = fmt === 39 || fmt === 41 ? 'depth32float' : 'depth24plus-stencil8';
+      if ((flags & 1) && DRAWN_AS[f] && !renderable(f)) {
+        if (!warned.drawnAs) { warned.drawnAs = true; log(`gpu: a render target of ${f}, which this device cannot draw into: made as ${DRAWN_AS[f]}`); }
+        f = DRAWN_AS[f];
+      }
       r.format = f;
       let usage = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC;
       // render targets, multisampled textures, and unordered access views (cleared in a render pass, GPU_L_CLEAR_UAV)
@@ -285,6 +296,12 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       else if (aspect === 'stencil-only' && format.includes('stencil8')) format = 'stencil8';
       const d = { format, dimension: dim, baseMipLevel: mip, mipLevelCount: mips, baseArrayLayer: slice, arrayLayerCount: dim === '3d' ? 1 : slices, aspect };
       if (dim === 'cube') d.arrayLayerCount = 6;
+      // DXGI_FORMAT_A8_UNORM reads as (0, 0, 0, a). WebGPU has no such format: the texture is r8unorm, and a view of
+      // it gives its red as alpha where the device can (texture-component-swizzle). Without that it reads as red
+      if (r.dxgi === 65 && !(r.gpu.usage & GPUTextureUsage.RENDER_ATTACHMENT)) {
+        if (device.features.has('texture-component-swizzle')) d.swizzle = '000r';
+        else if (!warned.a8) { warned.a8 = true; log('gpu: a texture of alpha only (A8_UNORM) on a device without texture-component-swizzle: it reads as red'); }
+      }
       v = r.gpu.createView(d); r.views.set(key, v); viewOf.set(v, { r, mip, slice });
     }
     return v;

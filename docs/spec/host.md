@@ -24,6 +24,15 @@ a WASI `iovec` is two u64s (address, length), `args_get`'s and `environ_get`'s a
 WASI function writes back (`args_sizes_get`, `fd_write`'s count, `poll_oneoff`'s) is a u64; `wasi_thread_start`
 takes its start argument as an i64. The other arguments are as listed below.
 
+A 32-bit module may have more than 2 GiB (a large-address-aware Windows exe is given 4 GiB). An address or a size
+above 2 GiB reaches a JavaScript host as a negative number: a host takes every pointer and size of the WASI
+functions and the `host` functions as unsigned.
+
+A file's name (`read_file`, `stat`, `mtime`, `list`) is a path in the app's folder, or `c:/...`: a path on the
+image's C: drive. An app run from a folder, with no image, has no drive: a host reads `c:/...` below that folder
+(`c:/WINDOWS/system32/x.dll` is `WINDOWS/system32/x.dll` there), the page as Node. A file larger than 64 MiB is read by
+pieces of 1 MiB, an image's and a folder's alike: a host must not make a request for each read.
+
 ## `host` functions
 
 49 functions, by the runtime that imports them (a module imports only its base's).
@@ -120,6 +129,16 @@ host that does so scales a pass's viewport and scissor, replicates what a write 
 record takes. A host may ignore the flag (Node's null back end does). A front end sets it only where nothing its
 shaders do depends on a target's size in texels: Direct3D 9's and OpenGL's targets have it; Direct3D 11's, Direct3D
 12's and Vulkan's do not.
+
+Two DXGI formats WebGPU does not have as they are, and what a host does:
+
+- `DXGI_FORMAT_A8_UNORM` (65), alpha only: a shader reads it as (0, 0, 0, alpha). The texture is `r8unorm`, and a
+  view of it that is sampled gives red as alpha and zeros elsewhere (WebGPU's `texture-component-swizzle`, which the
+  page asks for). On a device without it the texture reads as red, and the host says so once.
+- A render target of signed bytes or of 16-bit normalized numbers (`R8G8B8A8_SNORM`, `R16G16B16A16_UNORM` and their
+  kin with fewer channels): drawn into as it is where the device can (`texture-formats-tier1`), else made as the
+  16-bit float format with the same channels, which holds every value of it but does not clamp to its range. The
+  host says so once. A pipeline's target format is the view's, so the app's shaders draw into either.
 
 ## `SW_*` variables
 

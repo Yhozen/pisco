@@ -370,6 +370,16 @@
 #            program: three swap chains of a command queue, which the same file serves (expected-swap12.txt)
 #   d3d11manygfx  the same in headless Chrome (WebGPU): the frame read back (its checksum, 52 pixels) is
 #            expected.txt's for both, their shots are the same byte for byte. Not a default step
+#   d3d11formats  tests/gfx/d3d11-formats.sh: what a Direct3D 11 game needed between presenting frames and its
+#            menu being drawn in a page, on fixtures/d3d11-formats: a 32-bit program of our own, marked
+#            large-address-aware and run from a folder. It reserves memory until a region is above 2 GiB, starts a
+#            thread that sleeps, waits and reads files there (one of WINDOWS/system32 below the folder, one of
+#            65 MiB), draws into a render target of signed bytes and shows it and a texture of alpha only. Strict in
+#            Node: fixtures/d3d11-formats/expected.txt's lines but the GPU's, 4 shaders translated, no record
+#            inconsistent
+#   d3d11formatsgfx  the same in headless Chrome (WebGPU): all the lines (six pixels of the frame read back), no
+#            WebGPU error, the large file read by pieces (fewer than 200 requests). GPU=host: on the machine's GPU.
+#            Not a default step
 #   d3d11w64 the same, the seven built as wasm64 with the high heap (D3D11_WIDTH=wasm64): their resources, the GPU ring
 #            and the fences above 4 GiB. Needs the wasm64 C library (tools/setup-toolchain.sh wasm64). Not a default step
 #   vulkan   tests/gfx/vulkan.sh: the Vulkan fixtures (fixtures/vulkan: buffer copies, fills and updates, fences, an
@@ -435,7 +445,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard build layout gen pagebuild spec store bigapp relay node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench win32 win32api win64 ucrt wasapi winaudio rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog spirv shadow folded d3d11many"
+default="guard build layout gen pagebuild spec store bigapp relay node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench win32 win32api win64 ucrt wasapi winaudio rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm gdi d3dreflect changelog spirv shadow folded d3d11many d3d11formats"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -1023,6 +1033,10 @@ for s in ${*:-$default}; do case $s in
           else export D3DCOMPILER; D3D11_ARCH=i686 LINES_SHOWN=4 step d3d11x86 tests/gfx/d3d11.sh; fi ;;
   d3d11many) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11many: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW D3D11MANY_PARTS=node LINES_SHOWN=5 step d3d11many tests/gfx/d3d11-many.sh; fi ;;
+  d3d11formats) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11formats: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11FORMATS_PARTS=node LINES_SHOWN=3 step d3d11formats tests/gfx/d3d11-formats.sh; fi ;;
+  d3d11formatsgfx) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11formatsgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11FORMATS_PARTS=chrome LINES_SHOWN=3 step d3d11formatsgfx tests/gfx/d3d11-formats.sh; fi ;;
   d3d11manygfx) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11manygfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW D3D11MANY_PARTS=chrome LINES_SHOWN=5 step d3d11manygfx tests/gfx/d3d11-many.sh; fi ;;
   vulkan) if ! command -v glslangValidator > /dev/null; then echo "skip  vulkan: no glslangValidator (glslang)"
