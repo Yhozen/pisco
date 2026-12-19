@@ -20,6 +20,7 @@ runtime (rt/, C on wasi-libc, linked into the same module) ◄──────
   ucrt.c      the UCRT (api-ms-win-crt-*), falling back to msvcrt.c where the semantics match
   oleaut32.c  BSTRs and VARIANTs
   seh.c       x64 exception handling over the images' .pdata / .xdata: RaiseException, RtlUnwindEx, vectored handlers
+              (a 32-bit app's: windows-x86/seh32.c)
   vfs.c       the app's file system: console drives, the app's folder read-only, an in-memory overlay;
               an image's file layers make C:, and what a desktop app writes in its folder is kept by the host
   files.c     kernel32 / ntdll file functions over vfs.c
@@ -36,8 +37,9 @@ runtime (rt/, C on wasi-libc, linked into the same module) ◄──────
               methods, XG, DirectStorage
   windows-x64/ DXGI's factory and swap chains, the PC GDK's QueryApiImpl objects
   windows-x86/ user32, gdi32 (text drawn: font.c, stb_truetype, Liberation Sans), the registry, DirectInput 8,
-              FMOD 3 (fmod3.c, audio_decode.c), and Direct3D 9 (d3d9*.c: the device; d3d9_ffp.c: its
-              fixed-function pipeline as WGSL; d3d9_gpu.c: its draws)
+              FMOD 3 (fmod3.c, audio_decode.c), Direct3D 9 (d3d9*.c: the device; d3d9_ffp.c: its
+              fixed-function pipeline as WGSL; d3d9_gpu.c: its draws), and 32-bit exception handling (seh32.c:
+              the chain at fs:[0], RaiseException, RtlUnwind, and msvcrt.dll's own handlers for __try and C++)
   linux-x64/  Linux at its system calls (syscall.c): the start of a process, memory, files and a generated /proc,
               fork / exec / pipes with a worker per process. It links none of the Windows core
   ps5/        the PS5's system libraries a homebrew app calls: libkernel, the C library, VideoOut, Pad, AudioOut.
@@ -96,6 +98,31 @@ Imports of a Windows or console app that nothing implements become stubs that lo
   ([neofetch.md](neofetch.md)).
 - **Exceptions**: a lifted function with landing pads registers a `setjmp` landing; restoring a context
   longjmps to the frame's landing and jumps to the pad's label.
+- **Exceptions in 32-bit code** (`rt/windows-x86/seh32.c`, `crates/lifter/src/eh32.rs`). A 32-bit image has no
+  unwind table. A function that handles exceptions links a registration (next, handler) into the chain at `fs:[0]`,
+  and that chain is all the system knows.
+  - *The system's part* is done as ntdll does it. `RaiseException` puts the record and the context on the guest
+    stack and calls each registration's handler until one answers "continue". `RtlUnwind` calls the handlers up to a
+    target frame with the unwinding flag, unlinks them and returns to its caller. Each handler runs behind a
+    registration of the dispatcher's own, which answers "nested exception" or "collided unwind": the C runtimes
+    count on finding it at `fs:[0]`.
+  - *The handlers* are the app's. With Microsoft's C runtime lifted beside the app (`msvcr110.dll`), they are its
+    code: `_except_handler3` and `4`, `__CxxFrameHandler3`, `_CxxThrowException`, `_setjmp3`, `longjmp`. For an app
+    on the runtime's own `msvcrt.dll`, `seh32.c` has them natively.
+  - *Leaving the host's stack.* A handler that catches ends with a jump into the catching function, several guest
+    frames up: to an `__except` block, to the address a catch block returned, to where a `setjmp` returned, or to a
+    DWARF landing pad. The lifter finds these places in the image's tables: MSVC's FuncInfo (by its magic number;
+    the continuation is the address a catch block loads into EAX before its `ret`), the scope tables of `__try`,
+    the calls of a `setjmp`, and `.eh_frame`'s call-site tables in a MinGW image. A function that holds one
+    registers a landing each time it is entered. The pad's own entry in the table of functions is a stub that calls
+    `rt_land32` with an address inside the frame to resume in: ESP as the jumping code set it, or what the
+    `__except` block is about to load into ESP. `rt_land32` takes the innermost landing entered at or above that
+    address and longjmps to it; a function that does not hold the pad passes it to the next landing out.
+  - *Cost.* Only functions with a pad change. Of Tag's 7,364 lifted functions 33 get a landing, the 33 entries that
+    stood at the pads' addresses become stubs, and the other 7,298 are the same C as before. A landing costs under 1 ns a call in Node (20 million calls: 99 to 104 ms without, 105 to 110 with).
+  - *MinGW.* A 32-bit llvm-mingw program unwinds by DWARF with its own libunwind, which runs as lifted code and
+    ends with a jump to the landing pad. GCC's own unwinder returns to the pad with a `ret`, which a lifted function
+    cannot follow; that is not done.
 
 ## Building and running
 
@@ -149,7 +176,8 @@ What each runtime runs and what comes next is in [status.md](status.md); this is
 | `fixtures/hello` (Rust, no_std) | recursion, switch, pointers, SSE loop, f64 | 7/7 | 7/7 |
 | `fixtures/threads` (Rust, no_std) | 4 threads, `lock xadd`, critical sections, events, semaphores, TLS, ExitThread, timeouts | 9/9 | 9/9 |
 | `fixtures/cxx` (C++, llvm-mingw, libc++ + libunwind) | throw through frames with destructors, `catch (...)`, `std::exception`, rethrow, throw in catch, in a thread | 7/7 | 7/7 |
-| `fixtures/dll` (C++, llvm-mingw: an exe and the DLL it ships) | static and dynamic imports, DllMain on process and thread attach, `thread_local` in the DLL, an exception crossing from the DLL | 7/7 | – |
+| `fixtures/dll` (C++, llvm-mingw: an exe and the DLL it ships) | static and dynamic imports, DllMain on process and thread attach, `thread_local` in the DLL, an exception crossing from the DLL | 7/7 (also as 32-bit programs, and `fixtures/cxx` too: `tests/run.sh win32`) | – |
+| `fixtures/seh32` (C and C++, clang for `i686-pc-windows-msvc`, no C runtime of its own) | `seh.exe`: registrations at `fs:[0]` by hand, a raise inside a handler, `__try` with `__except` and `__finally`, `setjmp` and `longjmp`, 60,000 exceptions and jumps in a row. `eh.exe`: MSVC's C++ exceptions by value, by reference and by base class (a second base, a virtual base), `throw;`, destructors over several frames, a throw and a try block inside a catch block, an exception through `qsort`, `std::exception`, a thread, 20,000 throws. The ways to end: no handler, an uncaught C++ exception | 43 and 76 lines, the same on the runtime's `msvcrt.dll` (`tests/run.sh seh32`) and on Microsoft's `msvcr110.dll` lifted beside them, with `msvcp110.dll` (`seh32dll`), and what the exe files print on Windows | – |
 | `fixtures/switch` (C and assembly, llvm-mingw, no C runtime) | MSVC's x64 switches written as it emits them: an index table of bytes or of words, the image base as the address's index, a function in two chunks, a cold chunk chained to its function, a bound through a copy far above, a compare of another path above the index table, two switches with a `lea` of the image base each, a compare on a path decoded after the jump, the sum in the base register (the C runtime's `memset`); chunks that read their function's flags; a loop across three chunks, a million turns; and every table it lifts read again from the file (`tools/check-tables.py`) | 15/15 | – |
 | `hello` again as a 32-bit program (i686), and `fixtures/x87` (C, llvm-mingw, no SSE) | the lifter's 32-bit mode and the runtime for a 32-bit guest: stdcall, the x87 with its control word (rounding, 24-bit precision), the direction flag, EFLAGS.ID, a jump table as Visual C++ writes them. Expected output: what the same programs print under Wine | 7/7; 27 of 27 lines | 7/7; 27 of 27 |
 | **Narbacular Drop** (2005; the user's own copy, built with `recipes/narbacular-drop/recipe.toml`) | a real 32-bit Windows game from its entry point into its first level: its C runtime, files, window, Direct3D 9 (fixed-function, drawn through shaders the runtime writes), D3DX, DirectInput, FMOD 3 (sound from its MP3, Ogg and WAV files), scripted sessions on a virtual clock, the keyboard and Pointer Lock mouse from the page, files it writes kept between runs | the same calls as under Wine up to `Direct3DCreate9` (81 steps, repeats folded); the session's 13 checkpoints over 6,256 frames, the same log on every run, each frame making the Direct3D calls it makes under Wine, text draws included (strict mode); its 539,750 draws reach the null GPU back end as consistent records; a second session places both portals and walks out of the cage, its sound the same on every run, its FMOD calls Wine's up to the game's first random choice of a sound; `system.opt`, written on Quit, read by the next run | the session drawn with WebGPU, a PNG at each checkpoint: the 8 still screens within one level in 255 of Wine's (with D3DX's plain code, as here), the menu and the level within what two runs of Wine differ by, the level's title and hint drawn by GDI where Wine draws them; 12 to 20 frames a second on SwiftShader (`tests/run.sh ndgfx`); the portal session's level views within 1 to 2 levels of Wine's on average, `system.opt` kept across a reload in OPFS (`tests/run.sh ndplay`); a recording with sound (`recipes/narbacular-drop/video.sh`); built from the installer as an image, the same results (`tests/run.sh images`). **Played by hand in Chrome on an M1 MacBook Pro**: 294 to 355 frames a second in lighter views, 103 to 174 in the heaviest, no WebGPU error over 4.4 M draws |

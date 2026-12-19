@@ -1,0 +1,43 @@
+1 a handler by hand
+  handler 1: code e0000001 flags 0, 2 parameters (11, 22), context of the caller
+  after the raise (1)
+  handler 2: not mine
+  handler 1: code e0000002 flags 0, 2 parameters (33, 44), context of the caller
+  after the raise (2)
+2 a raise inside a handler
+  handler 4: code e0000003 flags 0
+  handler 4: code e0000004 flags 10
+  handler 3: code e0000004 flags 0
+  handler 4: the second raise returned
+  handler 3: code e0000003 flags 0
+  after the raise
+3 __try and __except
+  except: code e0000010
+  filter: code e0000011 (e0000011), 2 parameters, answers 1
+  except
+  the raise returned (1)
+  filter: code e0000013 (e0000013), 2 parameters, answers 0
+  the outer except
+  except, and raises
+  the outer except: code e0000015
+4 __finally
+  finally, no exception (abnormal 0)
+  11
+  filter
+  finally 0 (abnormal 1)
+  finally 1 (abnormal 1)
+  finally 2 (abnormal 1)
+  finally of the function that catches
+  except
+5 setjmp and longjmp
+  setjmp returns 0
+  setjmp returns 7
+  setjmp returns 1
+  setjmp returns 1
+  finally, run by longjmp
+  setjmp returns 9
+  setjmp returns 11
+  handler 5: unwinding
+  the chain is as it was
+6 many: 80000
+done

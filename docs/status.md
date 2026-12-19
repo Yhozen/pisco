@@ -378,7 +378,7 @@ What it brought to the runtime so far:
 | BS1 | builds | its code, from an installed folder (`tests/run.sh bioshock`); the recipe names the installer and its steps, and `pisco build` has yet to make its 22 GB image |
 | BS2 | starts in Node, strict | as far as the Direct3D 11 device and swap chain (2026-12-18); then the memory is full |
 | BS3 | the first frame, in Node and then Chrome | only with the buffers' rings cut to 16 KiB by hand: frames in Node (74,517 in a run, 2026-12-18), and in Chrome on an M1's GPU the logos' films and the main menu, drawn as they should be (2026-12-19; [bioshock.md](bioshock.md#in-chrome)). The code as it is fills the memory first: it needs Direct3D 11 buffers that cost what they are used for ([bioshock.md](bioshock.md#the-constant-buffers)) |
-| BS4 | the menu, sound, a level | with the same trial the menu answers the keyboard and the mouse; a new game shows its loading screen, then presents no more frames |
+| BS4 | the menu, sound, a level | with the same trial the menu answers the keyboard and the mouse; a new game loads its first level and plays its opening (the film in the plane, the title, the sea from under water), once the recipe says four processors: on one the game waits for ever for task threads it did not start ([bioshock.md](bioshock.md#the-task-threads)). At the surface it shows the hint to move; much of that scene is not drawn yet |
 
 ## Linux x64
 
@@ -494,8 +494,18 @@ reasoning and the measurements that chose it: [folded](folded.md#kernel-as-an-ap
 
 - 64-bit exceptions resume at the landing pads the lifter finds: GCC / LLVM LSDA, C scope tables, MSVC FH3 catch
   and cleanup funclets and catch continuations, and FH4's compressed tables (handlers named by a local
-  `__GSHandlerCheck_EH4` too). 32-bit apps have no exception
-  dispatch yet.
+  `__GSHandlerCheck_EH4` too).
+- 32-bit exceptions ([how-it-works.md](how-it-works.md), "Exceptions in 32-bit code"; `tests/run.sh seh32 seh32dll`):
+  - A fault of the CPU (an access violation, a division by zero, an illegal instruction) is not raised as an
+    exception: it stops the app, as before. Only what the app raises itself is dispatched (`RaiseException`, `throw`).
+  - A handler that continues at another address than the raise's can only continue at a landing pad.
+  - A `longjmp` of the lifted C runtime finds its function by the stack pointer and the place to resume at. If a
+    function calls itself and the inner call was entered above the `setjmp`'s stack pointer (after the caller dropped
+    a call's arguments), the inner one is taken. Not seen; the fixtures do not build such a case.
+  - The runtime's own `msvcrt.dll` has no `_except_handler4_common` (an exe built by Visual C++ 2005 or later calls
+    it): such an app takes Microsoft's C runtime DLL, lifted.
+  - A program built by GCC's MinGW (its unwinder returns to the landing pad) does not unwind. llvm-mingw's does.
+  - Vectored handlers are not called for a 32-bit app.
 - 32-bit apps: 3DNow is not lifted (the virtual CPU does not report it, so apps take other paths). Direct3D 9 has no
   device loss and no `Reset`, and `CreateQuery` answers `D3DERR_NOTAVAILABLE`. It draws without the stencil test and
   user clip planes, table fog as vertex fog, and a `Clear` of part of a target clears all of it; its fixed-function
