@@ -541,7 +541,10 @@ plane on (the shots themselves make a frame long once a second).
 | The picture 9 to 19 s after the film | the cloud of the crash, chains of bubbles, in one run the luggage that sinks | the wreck's outline on plain green water: no cloud, few bubbles, no luggage |
 
 With 40 ms the scene under water is poorer for about ten seconds in both runs, also in seconds in which the count
-of draws left out does not move; why it stays so after the pipelines are made was not found. Waiting costs frames
+of draws left out does not move; why it stays so after the pipelines are made was not found. One way it can
+happen, found by reading the back end and not shown in the game: a draw left out adds no samples to the occlusion
+query around it, so a query whose draws were all left out answers 0, and a game that asks whether an object is
+seen that way hides it. Waiting costs frames
 of up to 0.2 s while the level's first pipelines are made, in which the game's time stands and the sound stops;
 the picture is whole and the player rises as far as the camera. **The recipe has no `pipeline_wait` now: the page
 waits.** In one of the waiting runs, rectangles darker than the rest lay over the picture under water for 12 s;
