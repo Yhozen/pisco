@@ -512,6 +512,28 @@ never counted in #197, and a jump into another function's entry had been taken f
 [speed.md](speed.md) has the choices measured and dropped on the way, the numbers, and what is left (calls).
 
 
+### 3.42 The picture, and a pass that was measured late (2026-12-18)
+
+Asked to make the old games look better, the host got three options that leave the app alone
+([rendering.md](rendering.md)): a render scale for Direct3D 9's and OpenGL's targets, anisotropy where the app
+filters linearly, and the frame drawn by area into the screen's own pixels. The app still sees 640x480 and reads
+back the pixels it expects; a frame at twice the scale, averaged, is the old frame but for its edges.
+
+The pass that draws the frame onto the canvas was written first and measured second. Its first version, with loops
+and a `pow` a texel, made Narbacular Drop's session 2.4 times slower on the software GPU the tests run on. Rewritten
+as an exact box filter from bilinear samples, then with its loops unrolled, it still cost 9 to 22 ms a frame there.
+So the old 1:1 copy stays the default until the pass is measured on a real GPU, and the tests' frames and times are
+what they were. The profile of the
+draw path, taken before anything was changed, said the opposite of what was expected: the software GPU, not our
+code, is the limit on that machine. The page thread's share was halved all the same, since a real GPU leaves it as
+the cost; that it helps there is not measured.
+The speed gate on that busy machine failed once and passed once, within its noise (on GitHub's runner it passed:
+-0.8 % in Narbacular Drop's level), and the new draw and ring reader were merged behind a switch: `SW_GPU_DRAWS=before` takes the old ones, and the fixture checks both give the same
+pixels.
+
+A fixture found a fault in a checker: the null back end compared a depth buffer with level 0 of a texture when the
+pass draws into level 1.
+
 ## 4. Roadblocks
 
 ### Resolved

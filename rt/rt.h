@@ -237,6 +237,8 @@ enum { CPU_FPU = 1, CPU_TSC = 2, CPU_CX8 = 4, CPU_CMOV = 8, CPU_MMX = 0x10, CPU_
 extern const unsigned rt_cpu_features;
 extern const int rt_heap_fill;   // [quirks] heap_fill, or -1
 extern const int rt_display_hz, rt_vsync_forced;   // run.display's refresh (60 when not said); [quirks] vsync = "forced": 1
+extern const int rt_processors;                      // cpu.processors: the processors the system reports (1 when not said)
+extern const int rt_display_w, rt_display_h;       // run.display's size: the display's largest mode (0 x 0 when not said)
 // registry values: `key` is the full key path ("HKEY_LOCAL_MACHINE\\Software\\..."), a number (REG_DWORD) or a string (REG_SZ)
 typedef struct { const char *key, *name, *string; unsigned number; } RegistryValue;
 extern const RegistryValue rt_registry[]; extern const unsigned rt_registry_count;

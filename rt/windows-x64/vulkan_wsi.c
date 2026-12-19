@@ -9,7 +9,7 @@
 // - vkAcquireNextImageKHR hands out the images in turn and never waits (rt_gpu_present keeps at most three frames in
 //   flight; the next frame's writes to an image come after the present that reads it, on the one queue). Its semaphore is nothing (one queue, in order); its fence is signalled by the queue (GPU_R_SIGNAL after
 //   the work submitted so far).
-// - vkQueuePresentKHR is DXGI's Present (rt/windows-x64/dxgi_swapchain.c rt_desktop_present): the image's texture
+// - vkQueuePresentKHR is DXGI's Present (rt/windows/dxgi_swapchain.c rt_desktop_present): the image's texture
 //   presented, then SW_EXIT_FRAMES, the page's input, the session's steps (SW_SESSION's shots), the frame's time.
 //   Its semaphores are nothing: the present comes after the work submitted before it on the one ring.
 // - VK_EXT_debug_utils: object names (logged with SW_TRACE), tags and labels are taken and dropped; a messenger is

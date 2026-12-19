@@ -3,6 +3,9 @@
 //   or an app image: node tools/run-chrome.mjs <image> [args...] (web/image.mjs; its shots go to <image>-shots/)
 //   or an app of a tree tools/web-export.mjs wrote: node tools/run-chrome.mjs <tree> <app> [args...], the tree served
 //   as it is, as any web server would (/play/<version>/?app=<app>; VERSION=<v> when it has several)
+//   or a page another server serves: URL=<address> node tools/run-chrome.mjs (`pisco open --no-browser`'s address)
+//   or a GPU capture drawn again (web/gpu/capture.js; tools/gpu-replay.mjs --chrome): node tools/run-chrome.mjs <capture
+//   folder>, the page web/browser/replay.html, its last frame saved as <capture folder>/shots/gpu-replay.png
 // Starts tools/serve.mjs and Chrome, follows the page console through the DevTools protocol. WebGPU runs on
 // SwiftShader (Chrome's CPU Vulkan), as in Horizon's WEB.md, so no GPU is needed.
 // Environment: CHROME (its binary; by default google-chrome, or Chrome's app on macOS), TIMEOUT (s, default 600), PAGE ('pace=off&hash=1': more page options), and the runtime's own SW_*
@@ -29,15 +32,24 @@
 //   CPU_PROFILE=<prefix> CPU_PROFILE_AT=<from>,<to> (s): the page's workers profiled between those times (V8's
 //   sampler), each into <prefix>-<n>.cpuprofile (Chrome's DevTools opens it), and the functions with the most samples
 //   printed (where a machine's worker spends its time)
+//   SW_GPU_CAPTURE=<folder under out/>: the page's GPU capture (web/gpu/capture.js) written there, with the frame it
+//   ends on as <shots>/gpu-capture.png (SW_GPU_CAPTURE_FROM, SW_GPU_CAPTURE_FRAMES: which frames)
+//   NET=1: what the page and its workers fetched, said at the end ("network: <requests> requests, <bytes> bytes")
+//   PIPELINES=<file>: the GPU back end's pipelines' record (web/gpu/pipelines.js: this run's pipeline keys, with those of
+//   the runs before it in the profile's OPFS) written there when the app ends: what a recipe's `[shaders] pipelines` ships
 //   CHROME_ARGS=<flags> more for Chrome (`--disable-extensions`: a browser whose installed extensions get in the way of
 //   the workers' synchronous requests, which then fail with a NetworkError); CHROME_LOG=1 Chrome's own log on stderr
 import { spawn } from 'node:child_process'; import path from 'node:path'; import fs from 'node:fs'; import os from 'node:os'; import net from 'node:net';
 import { sessionEnv, sessionSteps } from '../web/session.mjs';
 import { isImageDir } from '../web/image.mjs';
-const argv = process.argv.slice(2), image = (await isImageDir(argv[0])) ? path.resolve(argv[0]) : null;
-const tree = !image && fs.existsSync(path.join(argv[0], 'play')) ? path.resolve(argv[0]) : null;
+import { captureFolder } from '../web/gpu/capture-node.mjs';
+const given = process.env.URL, argv = process.argv.slice(2), image = !given && (await isImageDir(argv[0])) ? path.resolve(argv[0]) : null;
+const tree = !given && !image && fs.existsSync(path.join(argv[0], 'play')) ? path.resolve(argv[0]) : null;
+const replayDir = !given && !image && !tree && argv[0] && fs.existsSync(path.join(argv[0], 'capture.json')) ? path.resolve(argv[0]) : null;
+let gpuCapture = null;
+try { gpuCapture = process.env.SW_GPU_CAPTURE ? captureFolder(process.env.SW_GPU_CAPTURE) : null; } catch (e) { console.error(e.message); process.exit(2); }
 const version = tree && (process.env.VERSION || fs.readdirSync(path.join(tree, 'play'))[0]), app = tree && argv[1];
-const [wasm, exe, ...args] = image ? [null, null, ...argv.slice(1)] : tree ? [null, null, ...argv.slice(2)] : argv;
+const [wasm, exe, ...args] = image || replayDir ? [null, null, ...argv.slice(1)] : tree ? [null, null, ...argv.slice(2)] : argv;
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 // the server's port and Chrome's debugging port (1000 above it): the first pair from 8000 to 8999, from a random one on,
 // where both are free (a server still holding a port answered with its own app)
@@ -47,9 +59,9 @@ for (let i = 0, at = Math.floor(Math.random() * 1000); !port && i < 1000; i++) {
 if (!port) { console.error('run-chrome: no free port pair from 8000 to 8999 (and 1000 above)'); process.exit(1); }
 const dbg = port + 1000;
 const capture = process.env.CAPTURE ? path.resolve(process.env.CAPTURE) : null;
-const dirs = image ? [image] : tree ? [] : [path.dirname(path.resolve(wasm)), path.dirname(path.resolve(exe))];
-const shots = image ? `${image}-shots` : tree ? path.join(tree, `${app}-shots`) : path.join(path.dirname(path.resolve(wasm)), 'shots');
-const server = spawn(process.execPath, [path.join(root, 'tools/serve.mjs'), port, tree || path.join(root, 'web'), ...dirs, ...(capture ? ['--capture', capture] : []),
+const dirs = given ? [] : image ? [image] : replayDir ? [replayDir] : tree ? [] : [path.dirname(path.resolve(wasm)), path.dirname(path.resolve(exe))];
+const shots = given ? null : image ? `${image}-shots` : replayDir ? path.join(replayDir, 'shots') : tree ? path.join(tree, `${app}-shots`) : path.join(path.dirname(path.resolve(wasm)), 'shots');
+const server = given ? null : spawn(process.execPath, [path.join(root, 'tools/serve.mjs'), port, tree || path.join(root, 'web'), ...dirs, ...(capture ? ['--capture', capture] : []), ...(gpuCapture ? ['--gpu-capture', gpuCapture] : []),
   '--shots', shots, '--parent', String(process.pid)], { stdio: 'inherit' });
 // the runtime's settings for the page: every SW_* of the environment (SW_TRACE has its own, older, page option), the session as its steps
 const settings = Object.entries(process.env).filter(([k]) => k.startsWith('SW_') && k !== 'SW_TRACE' && k !== 'SW_SESSION');
@@ -70,8 +82,9 @@ const chrome = spawn(chromeBin, ['--headless=new', `--remote-debugging-port=${db
 let ending = false;
 const done = async (code) => {
   if (ending) return; ending = true;
+  if (process.env.NET) console.log(`network: ${fetched.requests} requests, ${fetched.bytes} bytes`);
   if (capture) { try { console.log(await (await fetch(`http://127.0.0.1:${port}/capture/end`, { method: 'POST' })).text()); } catch (e) { console.error(`capture: ${e.message}`); } }
-  chrome.kill(); server.kill();
+  chrome.kill(); server?.kill();
   if (keepProfile) await new Promise((r) => (chrome.exitCode !== null ? r() : chrome.on('exit', r)));   // the profile is written when Chrome ends
   else try { fs.rmSync(profile, { recursive: true, force: true }); } catch {}
   process.exit(code);
@@ -85,11 +98,19 @@ for (let i = 0; i < 100 && !targets; i++) { await new Promise((r) => setTimeout(
 const page = targets.find((t) => t.type === 'page');
 const ws = new WebSocket(page.webSocketDebuggerUrl);
 let traceFd = 0, traceN = 0;
-let id = 0, url = '', shotId = 0, exitCode = 0; const timed = new Map(); const send = (method, params = {}) => ws.send(JSON.stringify({ id: ++id, method, params }));
+let id = 0, url = '', shotId = 0, exitCode = 0, pipelinesAsked = false; const timed = new Map(); const send = (method, params = {}) => ws.send(JSON.stringify({ id: ++id, method, params }));
 const replies = new Map(); const ask = (method, params = {}) => new Promise((resolve) => { replies.set(id + 1, resolve); send(method, params); });   // (a call whose answer is wanted)
-const workers = [], profiled = new Map();
+const workers = [], profiled = new Map(), fetched = { requests: 0, bytes: 0 };
 ws.onmessage = (e) => {
   const m = JSON.parse(e.data);
+  // NET: each worker's requests too (a worker the page's worker starts as well: attached in turn)
+  if (m.method === 'Target.attachedToTarget' && process.env.NET) {
+    const sid = m.params.sessionId;
+    ws.send(JSON.stringify({ id: ++id, sessionId: sid, method: 'Network.enable' }));
+    ws.send(JSON.stringify({ id: ++id, sessionId: sid, method: 'Target.setAutoAttach', params: { autoAttach: true, waitForDebuggerOnStart: false, flatten: true } }));
+  }
+  if (m.method === 'Network.requestWillBeSent') fetched.requests++;
+  if (m.method === 'Network.loadingFinished') fetched.bytes += m.params.encodedDataLength || 0;
   // CPU_PROFILE: each worker as it starts, then its profile
   if (m.method === 'Target.attachedToTarget' && process.env.CPU_PROFILE) {
     const sid = m.params.sessionId; workers.push(sid);
@@ -107,6 +128,7 @@ ws.onmessage = (e) => {
   if (m.method === 'Runtime.consoleAPICalled') {
     const s = m.params.args.map((a) => a.value ?? a.description ?? '').join(' ');
     const x = s.match(/^pisco exit (-?\d+)$/);
+    if (x && process.env.PIPELINES && !pipelinesAsked) { pipelinesAsked = true; ask('Runtime.evaluate', { expression: 'window.swPipelines ? window.swPipelines() : ""', returnByValue: true }).then((r) => { const t = r.result?.result?.value || ''; fs.writeFileSync(process.env.PIPELINES, t); console.log(`pipelines: ${Math.max(0, t.split("\n").length - 2)} in ${process.env.PIPELINES}`); ws.onmessage({ data: e.data }); }); return; }
     if (x && process.env.SCREENSHOT) { shotId = ++id; exitCode = +x[1]; ws.send(JSON.stringify({ id: shotId, method: 'Page.captureScreenshot', params: { format: 'png', captureBeyondViewport: true } })); }
     else if (x) done(+x[1]); else console.log(s);
     if (inputAfter && inputAfter.test(s)) { inputAfter = null; playInput(); }
@@ -116,6 +138,8 @@ ws.onmessage = (e) => {
   if (shotId && m.id === shotId) { if (m.result?.data) fs.writeFileSync(process.env.SCREENSHOT, Buffer.from(m.result.data, 'base64')); done(exitCode); }
   if (m.method === 'Tracing.dataCollected') for (const ev of m.params.value) { fs.writeSync(traceFd, (traceN++ ? ',\n' : '') + JSON.stringify(ev)); }
   if (m.method === 'Tracing.tracingComplete') { fs.writeSync(traceFd, ']}\n'); fs.closeSync(traceFd); console.log(`trace: ${traceN} events in ${process.env.TRACE}`); }
+  // the page's process is gone (out of memory, most often): said, and the run ends, rather than wait for TIMEOUT
+  if (m.method === 'Inspector.targetCrashed') { console.error('the page crashed (its process ended: out of memory?)'); done(133); }
   if (m.method === 'Runtime.exceptionThrown') console.error('page exception:', m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
 };
 // INPUT: each command at its time
@@ -125,7 +149,8 @@ const playInput = () => { for (const [t, method, params] of JSON.parse(process.e
   send(method, params);
 }, t * 1000); };
 ws.onopen = () => {
-  send('Runtime.enable');
+  send('Runtime.enable'); send('Inspector.enable');
+  if (process.env.NET) { send('Network.enable'); send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }); }
   if (process.env.INIT_SCRIPT) { send('Page.enable'); send('Page.addScriptToEvaluateOnNewDocument', { source: process.env.INIT_SCRIPT }); }
   if (process.env.CPU_PROFILE) {
     send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
@@ -133,7 +158,7 @@ ws.onopen = () => {
     setTimeout(() => { for (const sid of workers) ws.send(JSON.stringify({ id: ++id, sessionId: sid, method: 'Profiler.start' })); console.log(`profiling ${workers.length} workers`); }, from * 1000);
     setTimeout(() => { workers.forEach((sid, n) => { profiled.set(++id, n); ws.send(JSON.stringify({ id, sessionId: sid, method: 'Profiler.stop' })); }); }, to * 1000);
   }
-  url = `http://127.0.0.1:${port}/${tree ? `play/${version}/` : 'browser/index.html'}?${tree ? `app=${encodeURIComponent(app)}&autostart=1` : image ? 'image=/files/0/' : `wasm=/files/0/${path.basename(wasm)}&exe=/files/1/${path.basename(exe)}`}&args=${encodeURIComponent(args.join(' '))}${process.env.SW_TRACE ? `&trace=${process.env.SW_TRACE}` : ''}${capture ? '&capture=1' : ''}${settings.map(([k, v]) => `&${k}=${encodeURIComponent(v)}`).join('')}${process.env.PAGE ? '&' + process.env.PAGE : ''}`;
+  url = given || replayDir && `http://127.0.0.1:${port}/browser/replay.html?cap=/files/0/${settings.map(([k, v]) => `&${k}=${encodeURIComponent(v)}`).join('')}${process.env.PAGE ? '&' + process.env.PAGE : ''}` || `http://127.0.0.1:${port}/${tree ? `play/${version}/` : 'browser/index.html'}?${tree ? `app=${encodeURIComponent(app)}&autostart=1` : image ? 'image=/files/0/' : `wasm=/files/0/${path.basename(wasm)}&exe=/files/1/${path.basename(exe)}`}&args=${encodeURIComponent(args.join(' '))}${process.env.SW_TRACE ? `&trace=${process.env.SW_TRACE}` : ''}${capture ? '&capture=1' : ''}${settings.map(([k, v]) => `&${k}=${encodeURIComponent(v)}`).join('')}${process.env.PAGE ? '&' + process.env.PAGE : ''}`;
   send('Page.navigate', { url });
   if (process.env.TRACE) {
     const [at, len] = (process.env.TRACE_AT || '30,10').split(',').map(Number);
@@ -148,7 +173,7 @@ ws.onopen = () => {
   for (const tap of (process.env.TAPS || '').split(';').filter(Boolean)) {
     const [t, xy] = tap.split(':'), [x, y] = xy.split(',').map(Number);
     setTimeout(async () => {
-      const r = await ask('Runtime.evaluate', { expression: `(() => { const c = document.getElementById('screen'), r = c.getBoundingClientRect(); return JSON.stringify([r.left + ${x} * r.width / c.width, r.top + ${y} * r.height / c.height]); })()`, returnByValue: true });
+      const r = await ask('Runtime.evaluate', { expression: `(() => { const c = document.getElementById('screen'), r = c.getBoundingClientRect(), [fw, fh] = (c.dataset.frame || c.width + 'x' + c.height).split('x').map(Number); return JSON.stringify([r.left + ${x} * r.width / fw, r.top + ${y} * r.height / fh]); })()`, returnByValue: true });
       const [cx, cy] = JSON.parse(r.result.result.value);
       for (const type of ['mousePressed', 'mouseReleased']) await ask('Input.dispatchMouseEvent', { type, x: cx, y: cy, button: 'left', clickCount: 1 });
     }, +t * 1000);

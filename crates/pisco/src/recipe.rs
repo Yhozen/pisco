@@ -27,7 +27,13 @@ pub struct Input { pub id: String, pub folder: bool, pub file: String, pub files
     pub where_: Option<String>,
     /// [input.steam]: the Steam app that ships it, where a builder may find it on the person's computer
     /// (docs/spec/recipe.md#steam)
-    pub steam: Option<SteamRef> }
+    pub steam: Option<SteamRef>,
+    /// [[input.beside]]: the files the input reads beside it (an installer's .bin slices), each pinned
+    /// (docs/spec/recipe.md#files-beside-an-input)
+    pub beside: Vec<Beside> }
+/// [[input.beside]]: a file an input reads beside it, by its name there, its size and its sha256
+#[derive(Clone, Debug)]
+pub struct Beside { pub file: String, pub size: u64, pub sha256: String }
 /// [input.steam]: the input as a Steam app ships it. A builder may look for it in the person's Steam libraries; what it
 /// finds there is checked as any input is
 #[derive(Clone, Debug)]
@@ -42,7 +48,11 @@ pub struct SteamRef {
     pub path: String }
 /// The recipe's steps as pisco runs them: the first ([[extract]] innosetup, zip, wise, file or folder) with what
 /// follows it (installshield, cab, copy)
-pub struct Source { pub extract: String, pub app: Option<String>, pub map: BTreeMap<String, String>, pub cabs: Vec<Cab>,
+pub struct Source { pub extract: String, pub app: Option<String>,
+    /// innosetup: where the installer's other folders go ('-': not placed)
+    pub map: BTreeMap<String, String>, pub cabs: Vec<Cab>,
+    /// innosetup: the language of a GOG Galaxy installer's files that differ by language (None: en-US)
+    pub language: Option<String>,
     pub root: Option<String>, pub adds: Vec<Add>,
     /// zip: only these files and folders of the archive (below `root`), with the archive's layout below them
     pub only: Vec<String>,
@@ -75,6 +85,7 @@ pub struct Recipe {
     /// named in the config's `lifted` by that sha256, which is how the page finds one when it first runs
     pub lifted: Option<String>,
     pub cpu: Option<Vec<String>>, pub dll: BTreeMap<String, String>, pub registry: Vec<RegValue>,
+    pub processors: Option<u32>, // cpu.processors: the processors Windows reports to the app (one when not said)
     pub split: usize, pub entries: Vec<u64>, pub base_address: Option<u64>, pub opt: String,
     /// [hints.pisco] width: the module's memory, "wasm32" (the default: at most 4 GiB) or "wasm64" (Memory64, up to
     /// 16 GiB: a 64-bit Windows app on base/windows-x64; docs/memory.md)
@@ -93,6 +104,14 @@ pub struct Recipe {
     /// [shaders] translate: the app's own shader bytecode (an engine's shader cache), by its place on the drive: each
     /// file, or every file below each folder, translated to WGSL when the image is built (docs/spec/recipe.md#shaders)
     pub translate: Vec<String>,
+    /// [shaders] pipelines: a file of the recipe, a record of the pipelines a run of the app drew with (shader digests
+    /// and pipeline state, web/gpu/pipelines.js), shipped as `shaders/pipelines.txt`: the page makes them at the start
+    /// (docs/spec/recipe.md#shaders)
+    pub pipelines: Option<String>,
+    /// [shaders] pipeline_wait: how long a frame may take, in ms from the last one shown, while the page waits for the
+    /// pipelines its draws need; past it, a draw whose pipeline is not made is not drawn (0: never waited for). The
+    /// image's default for the page's &pipelines= (web/gpu/pipelines.js); none: a frame waits for all of them
+    pub pipeline_wait: Option<u32>,
 }
 /// [warmup]: the HLSL an app compiles at run time (D3DCompile), compiled when the image is built: the image is run
 /// once in Node for `frames` frames (with the `session`, if one is given), the sources it logged are compiled with
@@ -168,11 +187,11 @@ pub fn drive_path(p: &str) -> R<String> {
 /// Every key a recipe of schema 1 may have, "table.key" (docs/spec/recipe.md has the same list: tests/run.sh spec)
 pub const KEYS: &[&str] = &["schema", "name", "from", "libraries",
     "about.display_name", "about.version", "about.revision", "about.notes",
-    "input.id", "input.kind", "input.file", "input.files", "input.sha256", "input.built_by", "input.unpinned", "input.url", "input.size", "input.where", "input.steam",
-    "extract.kind", "extract.input", "extract.app", "extract.map", "extract.root", "extract.groups", "extract.from", "extract.files", "extract.to",
+    "input.id", "input.kind", "input.file", "input.files", "input.sha256", "input.built_by", "input.unpinned", "input.url", "input.size", "input.where", "input.steam", "input.beside",
+    "extract.kind", "extract.input", "extract.app", "extract.map", "extract.language", "extract.root", "extract.groups", "extract.from", "extract.files", "extract.to",
     "run.exe", "run.display", "run.args", "run.kernel", "run.initrd", "run.cmdline", "run.memory",
-    "cpu.features", "dll", "registry", "files", "quirks",
-    "code.entries", "code.base", "code.load", "warmup.frames", "warmup.session", "shaders.translate", "permissions.network", "hints"];
+    "cpu.features", "cpu.processors", "dll", "registry", "files", "quirks",
+    "code.entries", "code.base", "code.load", "warmup.frames", "warmup.session", "shaders.translate", "shaders.pipelines", "shaders.pipeline_wait", "permissions.network", "hints"];
 /// [hints.pisco] opt as clang's arguments: its level (-O0 to -O3, -Os, -Oz), then any of LLVM's own options, each as
 /// `-mllvm -<name>` or `-mllvm -<name>=<value>` (ezEngine's recipes turn off GVN's memory dependence, which is most
 /// of their build's time: docs/ezengine.md). Nothing else: a recipe does not choose clang's other arguments.
@@ -200,6 +219,8 @@ pub fn display_mode(d: &str) -> R<(u32, u32, u32)> {
 pub const HINTS: &[&str] = &["split", "opt", "programs", "modules", "lifted", "width"];
 /// The keys of [input.steam] (docs/spec/recipe.md#steam)
 pub const STEAM_KEYS: &[&str] = &["app", "depot", "manifest", "path"];
+/// The keys of [[input.beside]] (docs/spec/recipe.md#files-beside-an-input)
+pub const BESIDE_KEYS: &[&str] = &["file", "size", "sha256"];
 pub const EXTRACT_KINDS: &[&str] = &["innosetup", "zip", "wise", "installshield", "file", "folder", "cab", "copy"];
 pub const DLL_CHOICES: &[&str] = &["native", "builtin"];
 pub const QUIRKS: &[&str] = &["heap_fill", "vsync"];
@@ -240,6 +261,23 @@ fn steam_ref(v: &Value, what: &str) -> R<SteamRef> {
     let path = match t.get("path") { None => String::new(), Some(Value::String(p)) => p.clone(), Some(_) => return Err(format!("{what}: path: a string")) };
     if path.starts_with('/') || path.contains('\\') || path.split('/').any(|c| c == "..") { return Err(format!("{what}: path = \"{path}\": below the app's folder, names with / between them")); }
     Ok(SteamRef { app, depot, manifest, path: path.trim_end_matches('/').to_string() })
+}
+/// [[input.beside]]: { file, size, sha256 }, each required: a file by its name beside the input (no folder), its size in
+/// bytes and its one sha256
+fn beside(v: &Value, what: &str) -> R<Vec<Beside>> {
+    let list = v.as_array().ok_or(format!("{what}: a list of tables, [[input.beside]] ({})", BESIDE_KEYS.join(", ")))?;
+    let mut out: Vec<Beside> = Vec::new();
+    for b in list {
+        let t = b.as_table().ok_or(format!("{what}: tables, each {{ {} }}", BESIDE_KEYS.join(", ")))?;
+        if let Some(k) = t.keys().find(|k| !BESIDE_KEYS.contains(&k.as_str())) { return Err(format!("{what}: {k} is not a key of it ({})", BESIDE_KEYS.join(", "))); }
+        let file = match t.get("file") { Some(Value::String(f)) => f.clone(), _ => return Err(format!("{what}: file, the file's name beside the input, is required")) };
+        if file.is_empty() || file.contains(['/', '\\', ':']) || file == "." || file == ".." { return Err(format!("{what}: file = \"{file}\": a name in the input's folder, not a path")); }
+        let size = match t.get("size") { Some(Value::Integer(n)) if *n > 0 => *n as u64, _ => return Err(format!("{what}: {file}: size, its size in bytes, is required")) };
+        let sha256 = match t.get("sha256") { Some(Value::String(_)) => sha_list(&t["sha256"], &format!("{what}: {file}: sha256"))?.remove(0), _ => return Err(format!("{what}: {file}: sha256, one sha256 (64 hex digits), is required")) };
+        if out.iter().any(|o| o.file.eq_ignore_ascii_case(&file)) { return Err(format!("{what}: {file} is named twice")); }
+        out.push(Beside { file, size, sha256 });
+    }
+    Ok(out)
 }
 /// A machine's platform (rt/microvm-x64): its own, and the Android runtime's on it (base/android-x64)
 pub fn is_machine(platform: &str) -> bool { matches!(platform, "microvm-x64" | "android-x64") }
@@ -304,7 +342,9 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
         if size.is_some() && (!matches!(pin, Pin::Sha256(_)) || kind != "file") { return Err(format!("{at}: input {id}: size is for a file input pinned by its sha256")); }
         let steam = match i.get("steam") { None => None, Some(v) => Some(steam_ref(v, &format!("{at}: input {id}: steam"))?) };
         if steam.is_some() && matches!(pin, Pin::BuiltBy(_)) { return Err(format!("{at}: input {id}: steam is for an input the person has, not one built here")); }
-        inputs.push(Input { id: id.clone(), folder: kind == "folder", file: s(i, "file").ok_or(format!("{at}: input {id}: no file"))?, files, pin, urls, size, where_: s(i, "where"), steam });
+        let beside = match i.get("beside") { None => vec![], Some(v) => beside(v, &format!("{at}: input {id}: beside"))? };
+        if !beside.is_empty() && (!matches!(pin, Pin::Sha256(_)) || kind != "file") { return Err(format!("{at}: input {id}: beside is for a file input pinned by its sha256")); }
+        inputs.push(Input { id: id.clone(), folder: kind == "folder", file: s(i, "file").ok_or(format!("{at}: input {id}: no file"))?, files, pin, urls, size, where_: s(i, "where"), steam, beside });
     }
     let input = |id: &Option<String>, step: &str| -> R<Input> {
         let id = id.as_ref().ok_or(format!("{at}: [[extract]] {step}: no input"))?;
@@ -321,7 +361,7 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
         let kind = s(e, "kind").ok_or(format!("{at}: an [[extract]] step without kind"))?;
         if !EXTRACT_KINDS.contains(&kind.as_str()) { return Err(format!("{at}: [[extract]] kind = \"{kind}\": one of {}", EXTRACT_KINDS.join(", "))); }
         let allowed: &[&str] = match kind.as_str() {
-            "innosetup" => &["kind", "input", "app", "map"], "zip" => &["kind", "input", "app", "root", "files"], "wise" | "folder" => &["kind", "input", "app"], "file" => &["kind", "input"],
+            "innosetup" => &["kind", "input", "app", "map", "language"], "zip" => &["kind", "input", "app", "root", "files"], "wise" | "folder" => &["kind", "input", "app"], "file" => &["kind", "input"],
             "installshield" => &["kind", "groups"], "cab" => &["kind", "from", "files", "to"], _ => &["kind", "input", "to"],
         };
         if let Some(k) = e.keys().find(|k| !allowed.contains(&k.as_str())) { return Err(format!("{at}: [[extract]] {kind}: {k} is not one of its keys ({})", allowed.join(", "))); }
@@ -333,7 +373,12 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
                 if (kind == "folder") != i.folder { return Err(format!("{at}: [[extract]] {kind} reads input {}, a {}", i.id, if i.folder { "folder" } else { "file" })); }
                 let mut map = BTreeMap::new();
                 for (k, v) in table(e, "map")?.into_iter().flatten() { map.insert(k.clone(), v.as_str().ok_or(format!("{at}: [[extract]] map: strings"))?.to_string()); }
-                source = Some(Source { extract: kind.clone(), app: s(e, "app"), map, cabs: vec![],
+                let language = match e.get("language") {
+                    None => None,
+                    Some(Value::String(l)) if !l.is_empty() && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') => Some(l.clone()),
+                    Some(_) => return Err(format!("{at}: [[extract]] innosetup: language: a language as the installer names it (\"en-US\")")),
+                };
+                source = Some(Source { extract: kind.clone(), app: s(e, "app"), map, cabs: vec![], language,
                     root: s(e, "root").map(|r| r.trim_matches('/').to_string()), adds: vec![], installshield: None,
                     only: strs(e, "files")?.unwrap_or_default().into_iter().map(|f| f.replace('\\', "/").trim_matches('/').to_string()).collect() });
                 if kind == "zip" { if let Some(f) = source.as_ref().unwrap().only.iter().find(|f| f.is_empty() || f.split('/').any(|p| p == ".." || p == ".")) { return Err(format!("{at}: [[extract]] zip: files: \"{f}\" is not a path below the archive's root")); } }
@@ -371,6 +416,11 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
         if how == "builtin" { dll.insert(k.to_ascii_lowercase(), how.to_string()); }   // native: what a shipped DLL gets anyway
     }
     let cpu = match table(&t, "cpu")? { Some(c) => strs(c, "features")?, None => None };
+    let processors = match table(&t, "cpu")?.and_then(|c| c.get("processors")) {
+        None => None,
+        Some(_) if !platform.starts_with("windows-") => return Err(format!("{at}: cpu.processors: for a Windows app (base/windows-x86, base/windows-x64)")),
+        Some(v) => Some(v.as_integer().filter(|n| (1..=32).contains(n)).ok_or(format!("{at}: cpu.processors: a number, 1 to 32"))? as u32),
+    };
     if let Some(f) = cpu.iter().flatten().find(|f| !CPU_FEATURES.contains(&f.as_str())) { return Err(format!("{at}: cpu.features: {f} is not one of {}", CPU_FEATURES.join(" "))); }
     let quirks = table(&t, "quirks")?.cloned().unwrap_or_default();
     if let Some(k) = quirks.keys().find(|k| !QUIRKS.contains(&k.as_str())) { return Err(format!("{at}: [quirks] {k}: not a quirk ({})", QUIRKS.join(", "))); }
@@ -396,7 +446,7 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
         memory: run.get("memory").map(|v| v.as_integer().filter(|n| (32..=3072).contains(n)).ok_or(format!("{at}: run.memory: the machine's RAM in MiB, 32 to 3072"))).transpose()?,
         programs: micro("programs")?, modules: micro("modules")?,
         lifted: { let v = s(&ours, "lifted"); if v.is_some() && !is_machine(&platform) { return Err(format!("{at}: [hints.pisco] lifted: for a machine's app (base/microvm-x64)")); } v },
-        cpu, dll, files,
+        cpu, processors, dll, files,
         registry: registry(table(&t, "registry")?)?,
         split: ours.get("split").map(|v| v.as_integer().filter(|n| *n >= 1).ok_or(format!("{at}: hints.pisco.split: a number from 1"))).transpose()?.unwrap_or(8) as usize,
         entries: match code.get("entries") { Some(Value::Array(a)) => a.iter().map(|v| int(v, "code.entries")).collect::<R<_>>()?, Some(_) => return Err(format!("{at}: code.entries: a list")), None => vec![] },
@@ -429,12 +479,25 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
             Some(sh) => Some(Shaders { frames: sh.get("frames").and_then(|v| v.as_integer()).filter(|n| *n > 0).ok_or(format!("{at}: [warmup] frames = <frames to run for>"))? as u64, session: s(sh, "session") }),
         },
         translate: match table(&t, "shaders")? {
-            None => vec![],
-            Some(sh) => {
+            Some(sh) if sh.contains_key("translate") => {
                 let v = strs(sh, "translate")?.filter(|v| !v.is_empty()).ok_or(format!("{at}: [shaders] translate = [<a folder or file of the app's>, ...]"))?;
                 for p in &v { drive_path(p).map_err(|e| format!("{at}: shaders.translate: {e}"))?; }
                 v
             }
+            _ => vec![],
+        },
+        pipelines: match table(&t, "shaders")?.and_then(|sh| sh.get("pipelines")) {
+            None => None,
+            Some(v) => {
+                let f = v.as_str().filter(|f| !f.is_empty() && !f.starts_with('/') && !f.split(['/', '\\']).any(|x| x == "..")).ok_or(format!("{at}: [shaders] pipelines = \"<a file of the recipe's folder>\""))?;
+                let text = std::fs::read_to_string(dir.join(f)).map_err(|e| format!("{at}: shaders.pipelines: {f}: {e}"))?;
+                if text.lines().next() != Some("pisco pipelines 1") { return Err(format!("{at}: shaders.pipelines: {f} is not a record of pipelines (its first line is not `pisco pipelines 1`)")); }
+                Some(f.to_string())
+            }
+        },
+        pipeline_wait: match table(&t, "shaders")?.and_then(|sh| sh.get("pipeline_wait")) {
+            None => None,
+            Some(v) => Some(v.as_integer().filter(|n| (0..=1000).contains(n)).ok_or(format!("{at}: shaders.pipeline_wait: milliseconds, 0 to 1000"))? as u32),
         },
         primary, inputs, source, exe, platform, name, from, dir,
     })

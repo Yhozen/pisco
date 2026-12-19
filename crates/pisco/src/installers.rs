@@ -229,57 +229,323 @@ pub fn inno_path(p: &str) -> String {
     parts.join("/")
 }
 
+/// The language of a GOG Galaxy installer's files that differ by language, when the recipe does not say one
+pub const LANGUAGE: &str = "en-US";
+
 /// extract = "innosetup": the installer's files and folders into `to`, as innoextract 1.9 gives them with
 /// `--extract` (its cli/extract.cpp): every file with data in the installer, all languages and components, its
 /// temporary files (deleteafterinstall) left out, and the folders of its [Dirs] made, empty or not. Two files for one
 /// path (without regard to case) with different bytes are refused: innoextract chooses between them by their
-/// versions and times, which is not done here. Data in .bin slices beside the installer is found there
-pub fn innosetup(src: &std::path::Path, to: &std::path::Path) -> R<usize> {
+/// versions and times, which is not done here. A GOG Galaxy installer's files are rejoined from their parts (galaxy
+/// below), those of one `language`. Each file is streamed to disk, never held whole.
+///
+/// Its data is in the installer, or in .bin slices beside it. `beside` names those (the recipe's names, and where they
+/// were found): the installer and they are then read through links in a folder of their own, under the recipe's
+/// names (`name` the installer's), so that it finds them as its own wherever they are (the store keeps them by sha256)
+pub fn innosetup(src: &std::path::Path, name: &str, beside: &[(String, std::path::PathBuf)], to: &std::path::Path, language: &str) -> R<usize> {
+    if beside.is_empty() { return innosetup_from(src, to, language); }
+    let mut at = to.as_os_str().to_owned(); at.push(".stage");
+    let stage = std::path::PathBuf::from(at);
+    let r = (|| {
+        let io = |e: std::io::Error, p: &std::path::Path| format!("{}: {e}", p.display());
+        let _ = std::fs::remove_dir_all(&stage);
+        std::fs::create_dir_all(&stage).map_err(|e| io(e, &stage))?;
+        let link = |from: &std::path::Path, n: &str| -> R<()> {
+            let abs = from.canonicalize().map_err(|e| io(e, from))?;
+            crate::build::symlink(&abs.to_string_lossy(), &stage.join(n)).map_err(|e| format!("{}: a link to {} (the files beside an installer are read through links): {e}", stage.join(n).display(), abs.display()))
+        };
+        let exe = std::path::Path::new(name).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| name.to_string());
+        link(src, &exe)?;
+        for (n, p) in beside { link(p, n)?; }
+        innosetup_from(&stage.join(&exe), to, language)
+    })();
+    let _ = std::fs::remove_dir_all(&stage);
+    r
+}
+
+/// What one file entry of the installer gives: a file of its own at this path, or a part of a Galaxy file
+enum Use { File(String), Part { file: usize, part: usize } }
+
+fn innosetup_from(src: &std::path::Path, to: &std::path::Path, language: &str) -> R<usize> {
     let mut setup = inno::Inno::open(src).map_err(|e| format!("not an Inno Setup installer that can be read: {e}"))?;
     // [Dirs]: made even when empty (DirectoryFlags::DELETE_AFTER_INSTALL is 1 << 1)
     let mut dirs: Vec<String> = setup.directories().iter().filter(|d| d.flags().bits() & 2 == 0).filter_map(|d| d.name().map(inno_path)).filter(|p| !p.is_empty()).collect();
-    // the files: FileFlags::DELETE_AFTER_INSTALL is 1 << 3
-    let files = setup.files().filter_map(|f| {
-        let (e, data) = match f { Ok(x) => x, Err(e) => return Some(Err(format!("a file of the installer: {e}"))) };
-        let file = e.file();
-        if file.flags().bits() & (1 << 3) != 0 { return None; }
-        file.destination().map(inno_path).filter(|p| !p.is_empty()).map(|p| Ok((p, data.to_vec())))
-    });
     dirs.sort();
-    inno_write(files, &dirs, to)
-}
-/// An Inno Setup installer's files (each where it installs it), then its [Dirs], written into `to`. Two files whose
-/// paths differ only in case: with the same bytes the later one's name is kept, as innoextract keeps it; with others
-/// it is refused. Folders whose names differ only in case stay two folders, as on Linux (and in the page's memory),
-/// where names are told apart by case; on macOS they would be one (docs/folded.md#bp1-pisco-in-phases)
-fn inno_write(files: impl Iterator<Item = R<(String, Vec<u8>)>>, dirs: &[String], to: &std::path::Path) -> R<usize> {
-    let io = |e: std::io::Error, p: &std::path::Path| format!("{}: {e}", p.display());
-    let mut written: BTreeMap<String, (String, [u8; 32])> = BTreeMap::new();
-    let mut n = 0;
-    for f in files {
-        let (path, data) = f?;
-        use sha2::Digest;
-        let digest: [u8; 32] = sha2::Sha256::digest(&data).into();
-        let key = path.to_lowercase();
-        if let Some((old, d)) = written.get(&key) {
-            if *d != digest { return Err(format!("two of its files go to {path} ({old}), with different bytes: which one innoextract would keep is not decided here")); }
-            // the same bytes: the later one's name is kept, as innoextract keeps it
-            let _ = std::fs::remove_file(to.join(old));
-        }
-        let dst = to.join(&path);
-        if let Some(p) = dst.parent() { std::fs::create_dir_all(p).map_err(|e| io(e, p))?; }
-        std::fs::write(&dst, &data).map_err(|e| io(e, &dst))?;
-        written.insert(key, (path, digest));
-        n += 1;
+    // a GOG Galaxy installer, told as innoextract tells one (its publisher, or one of its links): its files rejoined
+    let h = setup.header();
+    let has = |v: Option<&str>, w: &str| v.is_some_and(|v| v.contains(w));
+    let gog = has(h.app_publisher(), "GOG.com") || [h.app_publisher_url(), h.app_support_url(), h.app_updates_url()].into_iter().any(|u| has(u, "www.gog.com"));
+    let locations = setup.file_locations();
+    let entries = setup.file_entries();
+    let galaxy = if !gog { Vec::new() } else {
+        let cond = |e: &inno::entry::File, f: fn(&inno::entry::Condition) -> Option<&str>| e.condition().and_then(f).unwrap_or("").to_string();
+        let list: Vec<(String, String, String, Option<u64>)> = entries.iter().map(|e| (cond(e, inno::entry::Condition::before_install), cond(e, inno::entry::Condition::after_install), cond(e, inno::entry::Condition::check),
+            locations.get(e.location() as usize).map(|l| l.file().size()))).collect();
+        galaxy_files(&list.iter().map(|(b, a, c, p)| GalaxyEntry { before: b, after: a, check: c, packed: *p }).collect::<Vec<_>>())?
+    };
+    let mut plan: BTreeMap<usize, Use> = BTreeMap::new();
+    let parts: std::collections::BTreeSet<usize> = galaxy.iter().flat_map(|f| f.parts.iter().map(|p| p.entry)).collect();
+    let chosen = galaxy_chosen(&galaxy, language)?;
+    for &k in &chosen { for (n, p) in galaxy[k].parts.iter().enumerate() { plan.insert(p.entry, Use::Part { file: k, part: n }); } }
+    let paths: Vec<String> = galaxy.iter().map(|f| galaxy_path(&f.path)).collect::<R<_>>()?;
+    for (i, e) in entries.iter().enumerate() {
+        // FileFlags::DELETE_AFTER_INSTALL is 1 << 3; an entry with no data (an external file) is not extracted
+        if parts.contains(&i) || e.flags().bits() & (1 << 3) != 0 || locations.get(e.location() as usize).is_none() { continue; }
+        if let Some(p) = e.destination().map(inno_path).filter(|p| !p.is_empty()) { plan.insert(i, Use::File(p)); }
     }
-    for d in dirs { let p = to.join(d); std::fs::create_dir_all(&p).map_err(|e| io(e, &p))?; }
-    Ok(n)
+    let mut out = Out { to: to.to_path_buf(), written: BTreeMap::new(), n: 0 };
+    let mut joining: Option<(OutFile, md5::Md5, u64)> = None;
+    let mut st = setup.streaming_files(|e| plan.contains_key(&e.index()));
+    while let Some(x) = st.next() {
+        let (e, mut rd) = x.map_err(|e| format!("a file of the installer: {e}"))?;
+        match &plan[&e.index()] {
+            Use::File(path) => {
+                let mut f = out.create(path)?;
+                std::io::copy(&mut rd, &mut f.w).map_err(|e| format!("{path}: {e}"))?;
+                out.finish(f)?;
+            }
+            &Use::Part { file, part } => {
+                let g = &galaxy[file];
+                let what = format!("{} (GOG Galaxy part {} of {})", g.path, part + 1, g.parts.len());
+                if part == 0 { if let Some((f, ..)) = &joining { return Err(format!("{}: not whole when {what} starts", f.path)); } joining = Some((out.create(&paths[file])?, md5::Md5::default(), 0)); }
+                let Some((f, sum, size)) = joining.as_mut().filter(|(f, ..)| f.path == paths[file]) else { return Err(format!("{what}: its earlier parts were not read")) };
+                *size += join_part(&mut rd, &mut f.w, sum, &g.parts[part], &what)?;
+                if part + 1 == g.parts.len() {
+                    let (f, sum, size) = joining.take().unwrap();
+                    if let Err(e) = galaxy_whole(g, sum, size) { let _ = std::fs::remove_file(&f.at); return Err(e); }
+                    out.finish(f)?;
+                }
+            }
+        }
+    }
+    drop(st);
+    if let Some((f, ..)) = joining { return Err(format!("{}: its last parts are not in the installer", f.path)); }
+    if !galaxy.is_empty() {
+        let deps = chosen.iter().filter(|&&k| galaxy[k].dependency).count();
+        crate::build::say(&format!("innosetup: a GOG Galaxy installer: {} files ({deps} of them its dependencies) rejoined from {} parts, each file checked by its MD5; language {language}", chosen.len(), chosen.iter().map(|&k| galaxy[k].parts.len()).sum::<usize>()));
+    }
+    let io = |e: std::io::Error, p: &std::path::Path| format!("{}: {e}", p.display());
+    for d in &dirs { let p = to.join(d); std::fs::create_dir_all(&p).map_err(|e| io(e, &p))?; }
+    Ok(out.n)
+}
+fn hex(b: &[u8]) -> String { b.iter().map(|x| format!("{x:02x}")).collect() }
+
+/// Where an Inno Setup installer's files are written, each at its path below `to`. Two files whose paths differ only
+/// in case: the second is written beside the first, then compared with it; with the same bytes the later one's name is
+/// kept, as innoextract keeps it; with others it is refused. Folders whose names differ only in case stay two folders,
+/// as on Linux (and in the page's memory), where names are told apart by case; on macOS they would be one
+/// (docs/folded.md#bp1-pisco-in-phases)
+struct Out { to: std::path::PathBuf, written: BTreeMap<String, String>, n: usize }
+/// A file being written: its path, and where it is written (its place, or beside the file already there)
+struct OutFile { path: String, at: std::path::PathBuf, w: std::io::BufWriter<std::fs::File> }
+impl Out {
+    fn create(&self, path: &str) -> R<OutFile> {
+        let io = |e: std::io::Error, p: &std::path::Path| format!("{}: {e}", p.display());
+        let dst = self.to.join(path);
+        if let Some(p) = dst.parent() { std::fs::create_dir_all(p).map_err(|e| io(e, p))?; }
+        let at = if self.written.contains_key(&path.to_lowercase()) { self.to.join(format!(".second-{}", self.n)) } else { dst };
+        let f = std::fs::File::create(&at).map_err(|e| io(e, &at))?;
+        Ok(OutFile { path: path.to_string(), at, w: std::io::BufWriter::with_capacity(1 << 20, f) })
+    }
+    fn finish(&mut self, f: OutFile) -> R<()> {
+        let io = |e: std::io::Error, p: &std::path::Path| format!("{}: {e}", p.display());
+        let OutFile { path, at, w } = f;
+        w.into_inner().map_err(|e| io(e.into_error(), &at))?;
+        let key = path.to_lowercase();
+        if let Some(old) = self.written.get(&key) {
+            let first = self.to.join(old);
+            if !same_bytes(&first, &at)? { let _ = std::fs::remove_file(&at); return Err(format!("two of its files go to {path} ({old}), with different bytes: which one innoextract would keep is not decided here")); }
+            // the same bytes: the later one's name is kept, as innoextract keeps it
+            std::fs::remove_file(&first).map_err(|e| io(e, &first))?;
+            let dst = self.to.join(&path);
+            std::fs::rename(&at, &dst).map_err(|e| io(e, &dst))?;
+        }
+        self.written.insert(key, path);
+        self.n += 1;
+        Ok(())
+    }
+}
+/// Whether two files hold the same bytes
+fn same_bytes(a: &std::path::Path, b: &std::path::Path) -> R<bool> {
+    use std::io::Read;
+    let io = |e: std::io::Error, p: &std::path::Path| format!("{}: {e}", p.display());
+    let (fa, fb) = (std::fs::File::open(a).map_err(|e| io(e, a))?, std::fs::File::open(b).map_err(|e| io(e, b))?);
+    if fa.metadata().map_err(|e| io(e, a))?.len() != fb.metadata().map_err(|e| io(e, b))?.len() { return Ok(false); }
+    let (mut ra, mut rb) = (std::io::BufReader::with_capacity(1 << 20, fa), std::io::BufReader::with_capacity(1 << 20, fb));
+    let (mut x, mut y) = (vec![0u8; 1 << 16], vec![0u8; 1 << 16]);
+    loop {
+        let n = ra.read(&mut x).map_err(|e| io(e, a))?;
+        if n == 0 { return Ok(true); }
+        rb.read_exact(&mut y[..n]).map_err(|e| io(e, b))?;
+        if x[..n] != y[..n] { return Ok(false); }
+    }
+}
+
+// ---- GOG Galaxy installers: each file in parts, each part deflated on its own ----
+// GOG's installers of the Galaxy kind (innoextract reads them since 1.7: its cli/goggalaxy.cpp, which this follows) keep each file of
+// the game as parts (most of 10 MiB), each a zlib stream, each a file entry of its own whose destination is
+// {tmp}\xx\yy\<its MD5>. The installer's Pascal code rejoins them, told by the entries' own calls of it:
+//   BeforeInstall  before_install('<MD5 of the file>', '<its path below {app}>', <parts>)   (on the first part)
+//   AfterInstall   after_install('<MD5 of the part>', <bytes in the installer>, <bytes inflated>)   (on every part)
+//   Check          check_if_install('<languages, each ended by #>', '<32#64#>', '<OS>')
+// and the same with _dependency for the installer's dependencies (its __redist folder), whose Check is
+// check_if_install_dependency('<id>', False). The parts of one file are consecutive entries.
+
+/// The arguments of a call of `name` in an installer's Pascal code, read as innoextract reads Galaxy's (its
+/// parse_function_call): `name(arg, 'text', ...)`, a quote in text doubled, an optional `;` after it. None when the
+/// code is not a call of `name`; an error when it is one that cannot be read
+pub fn galaxy_call(code: &str, name: &str) -> R<Option<Vec<String>>> {
+    let ws = |c: char| matches!(c, ' ' | '\t' | '\r' | '\n');
+    let sep = |c: char| ws(c) || matches!(c, '(' | ')' | ',' | '\'');
+    let c = code.trim_start_matches(ws);
+    let Some(end) = c.find(sep) else { return Ok(None) };
+    let rest = c[end..].trim_start_matches(ws);
+    if &c[..end] != name || !rest.starts_with('(') { return Ok(None); }
+    let bad = || format!("{code}: a call of {name} that cannot be read");
+    let chars: Vec<char> = rest[1..].chars().collect();
+    let (mut p, mut args) = (0usize, Vec::new());
+    let skip = |p: &mut usize| while *p < chars.len() && ws(chars[*p]) { *p += 1; };
+    loop {
+        skip(&mut p);
+        let Some(&c0) = chars.get(p) else { return Err(bad()) };
+        let mut arg = String::new();
+        if c0 == '\'' {
+            p += 1;
+            loop {
+                let Some(&c) = chars.get(p) else { return Err(bad()) };
+                p += 1;
+                if c != '\'' { arg.push(c); continue; }
+                if chars.get(p) == Some(&'\'') { arg.push('\''); p += 1; } else { break; }
+            }
+        } else {
+            while p < chars.len() && !sep(chars[p]) { arg.push(chars[p]); p += 1; }
+            if p == chars.len() { return Err(bad()); }
+        }
+        args.push(arg);
+        skip(&mut p);
+        match chars.get(p) { Some(')') => break, Some(',') => p += 1, _ => return Err(bad()) }
+    }
+    let tail: String = chars[p + 1..].iter().collect();
+    let tail = tail.trim_matches(ws);
+    if !(tail.is_empty() || tail == ";") { return Err(bad()); }
+    Ok(Some(args))
+}
+/// One file entry as galaxy_files reads it: its BeforeInstall, AfterInstall and Check, and how many bytes of the
+/// installer its data takes (None: it has none)
+pub struct GalaxyEntry<'a> { pub before: &'a str, pub after: &'a str, pub check: &'a str, pub packed: Option<u64> }
+/// A part: its file entry, its bytes in the installer (a zlib stream) and inflated
+#[derive(Debug)]
+pub struct GalaxyPart { pub entry: usize, pub packed: u64, pub size: u64 }
+/// A Galaxy file: its path below {app} (as the installer writes it), its MD5, its parts in order, the languages its
+/// Check names (`!` before one: all but it), and whether it is one of the installer's dependencies
+#[derive(Debug)]
+pub struct GalaxyFile { pub path: String, pub md5: [u8; 16], pub parts: Vec<GalaxyPart>, pub languages: Vec<String>, pub dependency: bool }
+/// The Galaxy files of an installer's file entries (none: not a Galaxy installer). A file whose parts are not all
+/// there, in order, or whose sizes are not the installer's, is an error: such an installer is not read
+pub fn galaxy_files(entries: &[GalaxyEntry]) -> R<Vec<GalaxyFile>> {
+    let mut files: Vec<GalaxyFile> = Vec::new();
+    let mut left = 0usize;
+    let short = |f: &GalaxyFile, left: usize| format!("{}: {} of its {} GOG Galaxy parts are in the installer", f.path, f.parts.len(), f.parts.len() + left);
+    for (i, e) in entries.iter().enumerate() {
+        let start = match galaxy_call(e.before, "before_install")? { Some(a) => Some((a, false)), None => galaxy_call(e.before, "before_install_dependency")?.map(|a| (a, true)) };
+        let part = match galaxy_call(e.after, "after_install")? { Some(a) => Some(a), None => galaxy_call(e.after, "after_install_dependency")? };
+        let starts = start.is_some();
+        if let Some((a, dependency)) = start {
+            if left != 0 { return Err(short(files.last().unwrap(), left)); }
+            let [md5, path, count, ..] = a.as_slice() else { return Err(format!("file entry {i}: {}: the file's MD5, its path and its count of parts expected", e.before)) };
+            let md5 = md5_of(md5).ok_or(format!("{path}: MD5 \"{md5}\": 32 hex digits expected"))?;
+            let n: usize = count.trim().parse().ok().filter(|n| *n >= 1).ok_or(format!("{path}: \"{count}\" parts"))?;
+            let languages = match galaxy_call(e.check, "check_if_install")? {
+                Some(c) => c.first().map(|l| l.split('#').map(|x| x.trim().to_string()).filter(|x| !x.is_empty() && x != "!").collect()).unwrap_or_default(),
+                None => Vec::new(),
+            };
+            files.push(GalaxyFile { path: path.clone(), md5, parts: Vec::new(), languages, dependency });
+            left = n;
+        }
+        match part {
+            Some(a) => {
+                let Some(f) = files.last_mut().filter(|_| left > 0) else { return Err(format!("file entry {i}: a GOG Galaxy part ({}) of no file", e.after)) };
+                let n = f.parts.len() + 1;
+                let num = |x: Option<&String>| x.and_then(|x| x.trim().parse::<u64>().ok());
+                let (Some(packed), Some(size)) = (num(a.get(1)), num(a.get(2))) else { return Err(format!("{}: part {n}: {}: its sizes expected", f.path, e.after)) };
+                match e.packed {
+                    None => return Err(format!("{}: part {n} has no data in the installer", f.path)),
+                    Some(p) if p != packed => return Err(format!("{}: part {n} is {p} bytes in the installer, its after_install says {packed}", f.path)),
+                    _ => {}
+                }
+                f.parts.push(GalaxyPart { entry: i, packed, size });
+                left -= 1;
+            }
+            None if starts => return Err(format!("{}: its first part has no after_install", files.last().unwrap().path)),
+            None if left != 0 => return Err(short(files.last().unwrap(), left)),
+            None => {}
+        }
+    }
+    if left != 0 { return Err(short(files.last().unwrap(), left)); }
+    Ok(files)
+}
+fn md5_of(s: &str) -> Option<[u8; 16]> {
+    if s.len() != 32 || !s.is_ascii() { return None; }
+    let mut m = [0u8; 16];
+    for (k, b) in m.iter_mut().enumerate() { *b = u8::from_str_radix(&s[2 * k..2 * k + 2], 16).ok()?; }
+    Some(m)
+}
+/// Which Galaxy files are placed for `language`, by their index: a file whose Check names languages is placed when
+/// `language` is one of them (and not one named with `!`); the others always. An error when the installer's files name
+/// languages and `language` is none of them
+pub fn galaxy_chosen(files: &[GalaxyFile], language: &str) -> R<Vec<usize>> {
+    let all: std::collections::BTreeSet<&str> = files.iter().flat_map(|f| f.languages.iter().map(|l| l.trim_start_matches('!'))).collect();
+    if !all.is_empty() && !all.contains(language) {
+        return Err(format!("language = \"{language}\": the installer's languages are {}: say one in the innosetup step (language = \"...\")", all.into_iter().collect::<Vec<_>>().join(", ")));
+    }
+    Ok((0..files.len()).filter(|&k| {
+        let l = &files[k].languages;
+        let (not, yes): (Vec<&String>, Vec<&String>) = l.iter().partition(|x| x.starts_with('!'));
+        (yes.is_empty() || yes.iter().any(|x| *x == language)) && !not.iter().any(|x| &x[1..] == language)
+    }).collect())
+}
+/// Where a Galaxy file goes in the extraction: `app/` and its path (`\` or `/` between names), which must stay inside
+/// it (no `..`, no drive, not from the root). innoextract writes it at the top of its output, without `app/`: the
+/// installer installs it below {app}, and so does pisco. Characters a Windows name may not have become `$`, as
+/// innoextract writes them
+pub fn galaxy_path(p: &str) -> R<String> {
+    let names: Vec<&str> = p.split(['\\', '/']).collect();
+    if p.starts_with(['\\', '/']) || names.iter().any(|n| *n == ".." || n.contains(':')) { return Err(format!("{p}: a GOG Galaxy file whose path leaves the game's folder")); }
+    let rel: Vec<String> = names.iter().filter(|n| !n.is_empty() && **n != ".").map(|n| n.chars().map(|c| if (c as u32) < 32 || "<>\"|?*".contains(c) { '$' } else { c }).collect()).collect();
+    if rel.is_empty() { return Err(format!("\"{p}\": a GOG Galaxy file without a path")); }
+    Ok(format!("app/{}", rel.join("/")))
+}
+/// A Galaxy file rejoined: its MD5 and size checked against what its entries say
+fn galaxy_whole(g: &GalaxyFile, sum: md5::Md5, size: u64) -> R<()> {
+    let got = md5::Digest::finalize(sum);
+    if got.as_slice() != g.md5 { return Err(format!("{}: MD5 {}, its before_install says {}: not the file the installer has", g.path, hex(got.as_slice()), hex(&g.md5))); }
+    let want: u64 = g.parts.iter().map(|p| p.size).sum();
+    if size != want { return Err(format!("{}: {size} bytes, its parts say {want}", g.path)); }
+    Ok(())
+}
+/// One part, inflated onto the end of `w` and into `sum`; checked against its sizes. It is read to its end, where
+/// the installer's own checksum of its bytes is checked (the inno crate's reader). Returns the bytes it gave
+fn join_part(r: &mut impl std::io::Read, w: &mut impl std::io::Write, sum: &mut md5::Md5, part: &GalaxyPart, what: &str) -> R<u64> {
+    struct Tee<'a, W> { w: &'a mut W, sum: &'a mut md5::Md5, n: u64 }
+    impl<W: std::io::Write> std::io::Write for Tee<'_, W> {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> { let k = self.w.write(b)?; md5::Digest::update(self.sum, &b[..k]); self.n += k as u64; Ok(k) }
+        fn flush(&mut self) -> std::io::Result<()> { self.w.flush() }
+    }
+    let mut z = flate2::bufread::ZlibDecoder::new(std::io::BufReader::with_capacity(1 << 16, r));
+    let mut tee = Tee { w, sum, n: 0 };
+    std::io::copy(&mut z, &mut tee).map_err(|e| format!("{what}: {e}"))?;
+    let (packed, size) = (z.total_in(), tee.n);
+    let rest = std::io::copy(&mut z.into_inner(), &mut std::io::sink()).map_err(|e| format!("{what}: {e}"))?;
+    if packed != part.packed || rest != 0 { return Err(format!("{what}: its zlib stream is {packed} of its {} bytes", part.packed)); }
+    if size != part.size { return Err(format!("{what}: {size} bytes inflated, its after_install says {}", part.size)); }
+    Ok(size)
 }
 
 /// [[extract]] cab: the named files of a Microsoft cabinet (MSZIP, LZX or stored) into `to`, each found without
-/// regard to case, as cabextract -F gives them. Returns how many
+/// regard to case, as cabextract -F gives them; or of a WiX Burn bundle's packages (burn, below). Returns how many
 pub fn cab(src: &std::path::Path, files: &[String], to: &std::path::Path) -> R<usize> {
     let io = |e: std::io::Error, p: &std::path::Path| format!("{}: {e}", p.display());
+    if let Some(n) = burn(src, files, to)? { return Ok(n); }
     let f = std::fs::File::open(src).map_err(|e| io(e, src))?;
     let mut c = cab::Cabinet::new(std::io::BufReader::new(f)).map_err(|e| format!("{}: not a cabinet that can be read: {e}", src.display()))?;
     let names: Vec<String> = c.folder_entries().flat_map(|f| f.file_entries().map(|e| e.name().to_string()).collect::<Vec<_>>()).collect();
@@ -298,6 +564,415 @@ pub fn cab(src: &std::path::Path, files: &[String], to: &std::path::Path) -> R<u
         n += 1;
     }
     Ok(n)
+}
+
+// ---- WiX Burn bundles: an exe with cabinets after it, holding Windows Installer packages ----
+// A bundle made by WiX's Burn (the Visual C++ redistributables since 2012, vcredist_x86.exe) is its engine, a PE
+// whose .wixburn section says where its containers are, each a cabinet: the first (the UX container) holds the
+// bundle's manifest as its file `0`; the attached ones hold its payloads, each named by the manifest's SourcePath
+// (a0, a1, ...). A payload may be a Windows Installer package (.msi), whose File table names each file it installs
+// (FileName: `short|long`) and its Sequence, and whose Media table says which cabinet holds that sequence (a payload
+// beside the .msi, or a stream in it, `#name`); in the cabinet the file is named by its File key. Written from WiX's
+// burn/engine/section.cpp (the header and where the containers start) and from the bundles as they are found.
+
+/// A part of a file, read as a file of its own
+struct Window<F> { f: F, start: u64, len: u64, pos: u64 }
+impl<F: std::io::Read + std::io::Seek> std::io::Read for Window<F> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.pos >= self.len { return Ok(0); }
+        let n = buf.len().min((self.len - self.pos) as usize);
+        self.f.seek(std::io::SeekFrom::Start(self.start + self.pos))?;
+        let k = self.f.read(&mut buf[..n])?;
+        self.pos += k as u64;
+        Ok(k)
+    }
+}
+impl<F> std::io::Seek for Window<F> {
+    fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+        let p = match to { std::io::SeekFrom::Start(p) => p as i128, std::io::SeekFrom::End(d) => self.len as i128 + d as i128, std::io::SeekFrom::Current(d) => self.pos as i128 + d as i128 };
+        if p < 0 { return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "before the start")); }
+        self.pos = p as u64;
+        Ok(self.pos)
+    }
+}
+
+/// Where a bundle's containers are in its file (offset, size), the UX container first: None when the file is not a
+/// Burn bundle (a PE with a .wixburn section)
+pub fn burn_containers(head: &[u8], file_len: u64) -> R<Option<Vec<(u64, u64)>>> {
+    let u16_at = |o: usize| head.get(o..o + 2).map(|x| u16::from_le_bytes([x[0], x[1]]) as usize);
+    let u32_at = |o: usize| head.get(o..o + 4).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]) as u64);
+    if !head.starts_with(b"MZ") { return Ok(None); }
+    let Some(pe) = u32_at(0x3C).map(|x| x as usize) else { return Ok(None) };
+    if head.get(pe..pe + 4) != Some(b"PE\0\0") { return Ok(None); }
+    let (Some(sections), Some(opt)) = (u16_at(pe + 6), u16_at(pe + 20)) else { return Ok(None) };
+    // the certificate table (data directory 4): where a signature added after the bundle was made starts
+    let dirs = pe + 24 + match u16_at(pe + 24) { Some(0x20B) => 112, _ => 96 };
+    let signed = if opt >= dirs - pe - 24 + 40 { u32_at(dirs + 32).unwrap_or(0) } else { 0 };
+    let Some(wixburn) = (0..sections).map(|k| pe + 24 + opt + 40 * k).find(|&s| head.get(s..s + 8) == Some(b".wixburn")) else { return Ok(None) };
+    let raw = u32_at(wixburn + 20).ok_or("a .wixburn section past the end of the file's start")? as usize;
+    let bad = |why: &str| format!("a WiX Burn bundle that cannot be read: {why}");
+    let h = |o: usize| u32_at(raw + o).ok_or(bad("its .wixburn section is past the end of the file's start"));
+    if h(0)? != 0x00F1_4300 { return Err(bad("its .wixburn section does not start with Burn's mark")); }
+    if h(4)? != 2 { return Err(bad(&format!("its .wixburn section is version {}, 2 is read", h(4)?))); }
+    let (stub, original_sig, original_sig_size, format, count) = (h(24)?, h(32)?, h(36)?, h(40)?, h(44)?);
+    if format != 1 { return Err(bad(&format!("its containers are of format {format}, not cabinets (1)"))); }
+    if count == 0 || count > 64 { return Err(bad(&format!("{count} containers"))); }
+    let sizes: Vec<u64> = (0..count as usize).map(|k| h(48 + 4 * k)).collect::<R<_>>()?;
+    // the UX container right after the engine's stub; the others after the whole engine: up to its first signature,
+    // or the one it has now, or (unsigned) its UX container (section.cpp)
+    let engine = if original_sig != 0 { original_sig + original_sig_size } else if signed != 0 { signed } else { stub + sizes[0] };
+    let mut at = vec![(stub, sizes[0])];
+    let mut o = engine;
+    for &s in &sizes[1..] { at.push((o, s)); o += s; }
+    if at.iter().any(|&(o, s)| o + s > file_len) { return Err(bad("a container past the end of the file")); }
+    Ok(Some(at))
+}
+
+/// An element's attributes in XML: each `name="value"` (or '...') of every `<tag ...>`, entities replaced
+fn xml_elements(xml: &str, tag: &str) -> Vec<BTreeMap<String, String>> {
+    let mut out = Vec::new();
+    let open = format!("<{tag}");
+    let mut rest = xml;
+    while let Some(i) = rest.find(&open) {
+        rest = &rest[i + open.len()..];
+        if !rest.starts_with(|c: char| c.is_whitespace() || c == '>' || c == '/') { continue; }
+        let end = rest.find('>').unwrap_or(rest.len());
+        let (mut a, mut attrs) = (&rest[..end], BTreeMap::new());
+        while let Some(eq) = a.find('=') {
+            let name = a[..eq].trim().to_string();
+            let v = a[eq + 1..].trim_start();
+            let Some(q) = v.chars().next().filter(|q| *q == '"' || *q == '\'') else { break };
+            let Some(close) = v[1..].find(q) else { break };
+            let value = v[1..1 + close].replace("&quot;", "\"").replace("&apos;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&");
+            attrs.insert(name, value);
+            a = &v[close + 2..];
+        }
+        out.push(attrs);
+        rest = &rest[end..];
+    }
+    out
+}
+
+/// A file of a cabinet, by its name (without regard to case), read whole
+fn cab_file<F: std::io::Read + std::io::Seek>(c: &mut cab::Cabinet<F>, name: &str) -> R<Option<Vec<u8>>> {
+    let names: Vec<String> = c.folder_entries().flat_map(|f| f.file_entries().map(|e| e.name().to_string()).collect::<Vec<_>>()).collect();
+    let Some(n) = names.iter().find(|x| x.eq_ignore_ascii_case(name)) else { return Ok(None) };
+    let mut data = Vec::new();
+    std::io::Read::read_to_end(&mut c.read_file(n).map_err(|e| format!("{n}: {e}"))?, &mut data).map_err(|e| format!("{n}: {e}"))?;
+    Ok(Some(data))
+}
+
+/// [[extract]] cab of a WiX Burn bundle: the named files of its Windows Installer packages, each found by the name it
+/// installs as (without regard to case), into `to` under that name. A name two packages install with different
+/// bytes is refused. None when `src` is not a bundle
+fn burn(src: &std::path::Path, files: &[String], to: &std::path::Path) -> R<Option<usize>> {
+    use std::io::Read;
+    let io = |e: std::io::Error, p: &std::path::Path| format!("{}: {e}", p.display());
+    let mut f = std::fs::File::open(src).map_err(|e| io(e, src))?;
+    let len = f.metadata().map_err(|e| io(e, src))?.len();
+    let mut head = vec![0u8; len.min(1 << 20) as usize];
+    f.read_exact(&mut head).map_err(|e| io(e, src))?;
+    let Some(containers) = burn_containers(&head, len)? else { return Ok(None) };
+    let open = |k: usize| -> R<cab::Cabinet<std::io::BufReader<Window<std::fs::File>>>> {
+        let (start, len) = containers[k];
+        let f = std::fs::File::try_clone(&f).map_err(|e| io(e, src))?;
+        cab::Cabinet::new(std::io::BufReader::new(Window { f, start, len, pos: 0 })).map_err(|e| format!("container {k} of the bundle is not a cabinet that can be read: {e}"))
+    };
+    let manifest = cab_file(&mut open(0)?, "0")?.ok_or("its UX container has no manifest (0)")?;
+    let manifest = String::from_utf8_lossy(&manifest);
+    let index: BTreeMap<String, usize> = xml_elements(&manifest, "Container").into_iter()
+        .filter_map(|c| Some((c.get("Id")?.clone(), c.get("AttachedIndex")?.parse().ok()?))).collect();
+    // each payload in an attached container: its path in the bundle, its container and its name there
+    let payloads: Vec<(String, usize, String)> = xml_elements(&manifest, "Payload").into_iter().filter_map(|p| {
+        let k = *index.get(p.get("Container")?)?;
+        Some((p.get("FilePath")?.replace('/', "\\"), k, p.get("SourcePath")?.clone()))
+    }).collect();
+    let mut cabs: BTreeMap<usize, cab::Cabinet<std::io::BufReader<Window<std::fs::File>>>> = BTreeMap::new();
+    let mut payload = |path: &str| -> R<Vec<u8>> {
+        let (p, k, name) = payloads.iter().find(|(p, ..)| p.eq_ignore_ascii_case(path)).ok_or(format!("{path}: not among the bundle's payloads"))?;
+        if *k >= containers.len() { return Err(format!("{p}: in container {k}, which the bundle does not have")); }
+        if let std::collections::btree_map::Entry::Vacant(e) = cabs.entry(*k) { e.insert(open(*k)?); }
+        cab_file(cabs.get_mut(k).unwrap(), name)?.ok_or(format!("{p}: {name} is not in container {k}"))
+    };
+    // each file asked for, as each package installs it
+    struct Found { msi: String, long: String, key: String, size: i32, cabinet: String }
+    let mut found: BTreeMap<String, Vec<Found>> = BTreeMap::new();
+    let msis: Vec<String> = payloads.iter().filter(|(p, ..)| p.to_ascii_lowercase().ends_with(".msi")).map(|(p, ..)| p.clone()).collect();
+    let mut dbs = BTreeMap::new();
+    for m in &msis {
+        let db = crate::msi::Msi::read(payload(m)?).map_err(|e| format!("{m}: {e}"))?;
+        let (ft, mt) = (db.table("File").map_err(|e| format!("{m}: {e}"))?, db.table("Media").map_err(|e| format!("{m}: {e}"))?);
+        let mut media: Vec<(i32, String)> = mt.rows.iter().filter_map(|r| Some((mt.int(r, "LastSequence")?, mt.str(r, "Cabinet")?.to_string()))).collect();
+        media.sort();
+        for r in &ft.rows {
+            let (Some(key), Some(name), Some(size), Some(seq)) = (ft.str(r, "File"), ft.str(r, "FileName"), ft.int(r, "FileSize"), ft.int(r, "Sequence")) else { continue };
+            let long = name.rsplit('|').next().unwrap_or(name);
+            let Some(want) = files.iter().find(|w| w.eq_ignore_ascii_case(long)) else { continue };
+            let cabinet = media.iter().find(|(last, _)| *last >= seq).map(|x| x.1.clone()).ok_or(format!("{m}: {long}: no cabinet in its Media table holds sequence {seq}"))?;
+            found.entry(want.to_lowercase()).or_default().push(Found { msi: m.clone(), long: long.to_string(), key: key.to_string(), size, cabinet });
+        }
+        dbs.insert(m.clone(), db);
+    }
+    let mut n = 0;
+    for (want, at) in &found {
+        let mut first: Option<(Vec<u8>, String)> = None;
+        for Found { msi: m, long, key, size, cabinet } in at {
+            let cab_bytes = if let Some(stream) = cabinet.strip_prefix('#') {
+                dbs[m].cfb.stream(stream).ok_or(format!("{m}: its cabinet {stream} is not a stream in it"))??
+            } else {
+                payload(&format!("{}{cabinet}", m.rfind('\\').map(|i| &m[..=i]).unwrap_or("")))?
+            };
+            let mut c = cab::Cabinet::new(std::io::Cursor::new(cab_bytes)).map_err(|e| format!("{m}: {cabinet}: not a cabinet that can be read: {e}"))?;
+            let data = cab_file(&mut c, key)?.ok_or(format!("{m}: {long}: {key} is not in {cabinet}"))?;
+            if data.len() as i64 != *size as i64 { return Err(format!("{m}: {long}: {} bytes in {cabinet}, its File table says {size}", data.len())); }
+            match &first {
+                Some((d, other)) if *d != data => return Err(format!("{want}: two of the bundle's packages install it with different bytes ({other}, {m}): which one is not decided here")),
+                Some(_) => {}
+                None => first = Some((data, m.clone())),
+            }
+        }
+        let (data, _) = first.unwrap();
+        let name = &at[0].long;
+        if name.contains(['/', '\\']) || name == ".." || name == "." { return Err(format!("{name}: a name that leaves the folder")); }
+        let dst = to.join(name);
+        std::fs::write(&dst, data).map_err(|e| io(e, &dst))?;
+        n += 1;
+    }
+    Ok(Some(n))
+}
+
+#[cfg(test)]
+mod burn_tests {
+    use super::*;
+    use crate::msi::tests::{msi, I2, I4, S, SN};
+    use crate::msi::Cell;
+    /// A cabinet holding these files, stored
+    fn cabinet(files: &[(&str, Vec<u8>)]) -> Vec<u8> {
+        let mut b = cab::CabinetBuilder::new();
+        let folder = b.add_folder(cab::CompressionType::None);
+        for (n, _) in files { folder.add_file(*n); }
+        let mut w = b.build(std::io::Cursor::new(Vec::new())).unwrap();
+        while let Some(mut f) = w.next_file().unwrap() {
+            let data = &files.iter().find(|(n, _)| *n == f.file_name()).unwrap().1;
+            std::io::Write::write_all(&mut f, data).unwrap();
+        }
+        w.finish().unwrap().into_inner()
+    }
+    /// A PE of no code with a .wixburn section, its two containers after it: unsigned, or with the engine's
+    /// signature (`signature` bytes) between them, as the header says when the engine was signed before they were put
+    fn bundle(ux: &[u8], attached: &[u8], signature: usize) -> Vec<u8> {
+        let mut b = vec![0u8; 0x400];
+        b[..2].copy_from_slice(b"MZ");
+        b[0x3C..0x40].copy_from_slice(&0x40u32.to_le_bytes());
+        b[0x40..0x44].copy_from_slice(b"PE\0\0");
+        b[0x44..0x46].copy_from_slice(&0x14Cu16.to_le_bytes());
+        b[0x46..0x48].copy_from_slice(&1u16.to_le_bytes());
+        b[0x54..0x56].copy_from_slice(&224u16.to_le_bytes());
+        b[0x58..0x5A].copy_from_slice(&0x10Bu16.to_le_bytes());
+        let sig_at = if signature > 0 { (0x400 + ux.len()) as u32 } else { 0 };
+        let sec = 0x58 + 224;
+        b[sec..sec + 8].copy_from_slice(b".wixburn");
+        b[sec + 16..sec + 20].copy_from_slice(&0x200u32.to_le_bytes());
+        b[sec + 20..sec + 24].copy_from_slice(&0x200u32.to_le_bytes());
+        let mut h = Vec::new();
+        for x in [0x00F1_4300u32, 2, 0, 0, 0, 0, 0x400, 0, sig_at, signature as u32, 1, 2, ux.len() as u32, attached.len() as u32] { h.extend(x.to_le_bytes()); }
+        b[0x200..0x200 + h.len()].copy_from_slice(&h);
+        b.extend(ux);
+        b.extend(vec![0xEEu8; signature]);
+        b.extend(attached);
+        b
+    }
+    fn two_files() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+        let (x, y) = (b"the x DLL".to_vec(), b"the y DLL, from a cabinet in the package".to_vec());
+        let file = vec![("File", S), ("Component_", S), ("FileName", S), ("FileSize", I4), ("Sequence", I2)];
+        let rows = vec![
+            vec![Cell::Str("F_CENTRAL_x".into()), Cell::Str("C".into()), Cell::Str("X~1.DLL|x.dll".into()), Cell::Int(x.len() as i32), Cell::Int(1)],
+            vec![Cell::Str("F_y".into()), Cell::Str("C".into()), Cell::Str("y.dll".into()), Cell::Int(y.len() as i32), Cell::Int(2)],
+        ];
+        let media = vec![("DiskId", I2), ("LastSequence", I4), ("Cabinet", SN)];
+        let mrows = vec![vec![Cell::Int(1), Cell::Int(1), Cell::Str("cab1.cab".into())], vec![Cell::Int(2), Cell::Int(2), Cell::Str("#inner.cab".into())]];
+        let package = msi(&[("File", file, rows), ("Media", media, mrows)], false, &[("inner.cab", cabinet(&[("F_y", y.clone())]))]);
+        let manifest = r#"<?xml version="1.0"?><BurnManifest><Container Id="WixAttachedContainer" Attached="yes" AttachedIndex="1" />
+            <Payload Id="ux" FilePath="wixstdba.dll" Packaging="embedded" SourcePath="u0" />
+            <Payload Id="pkg" FilePath="packages\pkg\pkg.msi" Packaging="embedded" SourcePath="a0" Container="WixAttachedContainer" />
+            <Payload Id="cab" FilePath="packages\pkg\cab1.cab" Packaging="embedded" SourcePath="a1" Container="WixAttachedContainer" /></BurnManifest>"#;
+        let ux = cabinet(&[("0", manifest.as_bytes().to_vec()), ("u0", b"MZ".to_vec())]);
+        let attached = cabinet(&[("a0", package), ("a1", cabinet(&[("F_CENTRAL_x", x.clone())]))]);
+        (ux, attached, [x, y].concat())
+    }
+    #[test]
+    fn a_bundles_files_by_the_names_they_install_as() {
+        let (ux, attached, xy) = two_files();
+        let d = std::env::temp_dir().join(format!("pisco-test-burn-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("out")).unwrap();
+        // unsigned, and signed before its containers were put after it
+        for signature in [0, 100] {
+            let b = bundle(&ux, &attached, signature);
+            let c = burn_containers(&b, b.len() as u64).unwrap().unwrap();
+            assert_eq!(c, [(0x400, ux.len() as u64), ((0x400 + ux.len() + signature) as u64, attached.len() as u64)]);
+            std::fs::write(d.join("vcredist_x86.exe"), &b).unwrap();
+            let n = cab(&d.join("vcredist_x86.exe"), &["X.DLL".into(), "y.dll".into(), "z.dll".into()], &d.join("out")).unwrap();
+            assert_eq!(n, 2);
+            assert_eq!([std::fs::read(d.join("out/x.dll")).unwrap(), std::fs::read(d.join("out/y.dll")).unwrap()].concat(), xy);
+        }
+        // a cabinet is still read as one; an exe that is not a bundle is not one
+        std::fs::write(d.join("plain.cab"), &ux).unwrap();
+        assert_eq!(cab(&d.join("plain.cab"), &["0".into()], &d.join("out")).unwrap(), 1);
+        let mut pe = bundle(&ux, &attached, 0);
+        pe[0x58 + 224..0x58 + 232].copy_from_slice(b".text\0\0\0");
+        assert_eq!(burn_containers(&pe, pe.len() as u64).unwrap(), None);
+        // a bundle cut short
+        let b = bundle(&ux, &attached, 0);
+        assert!(burn_containers(&b[..b.len() - 1], b.len() as u64 - 1).unwrap_err().contains("past the end"));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    /// tests/galaxy.sh: the named files (PISCO_BURN_FILES, `,` between) of a bundle (PISCO_BURN) into PISCO_BURN_OUT
+    #[test]
+    #[ignore = "tests/galaxy.sh runs it, with a bundle"]
+    fn burn_bundle() {
+        let src = std::path::PathBuf::from(std::env::var("PISCO_BURN").expect("PISCO_BURN"));
+        let to = std::path::PathBuf::from(std::env::var("PISCO_BURN_OUT").expect("PISCO_BURN_OUT"));
+        let files: Vec<String> = std::env::var("PISCO_BURN_FILES").expect("PISCO_BURN_FILES").split(',').map(String::from).collect();
+        std::fs::create_dir_all(&to).unwrap();
+        assert_eq!(cab(&src, &files, &to).unwrap(), files.len());
+    }
+    #[test]
+    fn manifest_elements() {
+        let e = xml_elements(r#"<a><Payload Id="1" FilePath='p\x &amp; y.msi'/><PayloadGroup Id="no"/><Payload
+            Id="2" SourcePath="a1">"#, "Payload");
+        assert_eq!(e.len(), 2);
+        assert_eq!((e[0]["FilePath"].as_str(), e[1]["Id"].as_str(), e[1]["SourcePath"].as_str()), ("p\\x & y.msi", "2", "a1"));
+    }
+}
+
+#[cfg(test)]
+mod galaxy_tests {
+    use super::*;
+    fn zlib(b: &[u8]) -> Vec<u8> { miniz_oxide::deflate::compress_to_vec_zlib(b, 6) }
+    fn md5(b: &[u8]) -> String { hex(md5::Digest::finalize(<md5::Md5 as md5::Digest>::new_with_prefix(b)).as_slice()) }
+    fn entry<'a>(before: &'a str, after: &'a str, check: &'a str, packed: u64) -> GalaxyEntry<'a> { GalaxyEntry { before, after, check, packed: Some(packed) } }
+    #[test]
+    fn calls_as_innoextract_reads_them() {
+        assert_eq!(galaxy_call("before_install('ab', 'Build\\Final\\a.exe', 2)", "before_install").unwrap(), Some(vec!["ab".into(), "Build\\Final\\a.exe".into(), "2".into()]));
+        assert_eq!(galaxy_call("  after_install ( 'x''y' ,12,\t34 ) ; ", "after_install").unwrap(), Some(vec!["x'y".into(), "12".into(), "34".into()]));
+        assert_eq!(galaxy_call("check_if_install_dependency('cd40', False)", "check_if_install_dependency").unwrap(), Some(vec!["cd40".into(), "False".into()]));
+        // another function, or not a call: not one
+        assert_eq!(galaxy_call("before_install_dependency('a', 'b', 1)", "before_install").unwrap(), None);
+        assert_eq!(galaxy_call("not isWinXP", "check_if_install").unwrap(), None);
+        assert_eq!(galaxy_call("", "after_install").unwrap(), None);
+        // one that cannot be read
+        assert!(galaxy_call("after_install('x', 1, 2", "after_install").is_err());
+        assert!(galaxy_call("after_install('x, 1, 2)", "after_install").is_err());
+        assert!(galaxy_call("after_install('x' 1)", "after_install").is_err());
+        assert!(galaxy_call("after_install('x'); other()", "after_install").is_err());
+    }
+    /// Two files: a game file in two parts (one language), a dependency in one part, and an entry of the installer's
+    /// own between them
+    fn two_files(a: &[u8], b: &[u8], c: &[u8]) -> (Vec<Vec<u8>>, Vec<String>) {
+        let parts = vec![zlib(a), zlib(b), zlib(c)];
+        let ab = [a, b].concat();
+        let text = vec![
+            format!("before_install('{}', 'Build\\Final\\Game.exe', 2)", md5(&ab)), format!("after_install('{}', {}, {})", md5(a), parts[0].len(), a.len()),
+            format!("after_install('{}', {}, {})", md5(b), parts[1].len(), b.len()),
+            format!("before_install_dependency('{}', '__redist/MSVC2012/vcredist_x86.exe', 1)", md5(c)), format!("after_install_dependency('{}', {}, {})", md5(c), parts[2].len(), c.len()),
+        ];
+        (parts, text)
+    }
+    #[test]
+    fn files_from_their_parts() {
+        let (parts, t) = two_files(b"hello ", b"world", b"redist");
+        let en = "check_if_install('en-US#fr-FR#','32#64#','')";
+        let es = vec![entry(&t[0], &t[1], en, parts[0].len() as u64), entry("", &t[2], en, parts[1].len() as u64), GalaxyEntry { before: "", after: "", check: "", packed: Some(5) },
+            entry(&t[3], &t[4], "check_if_install_dependency('cd40', False)", parts[2].len() as u64)];
+        let f = galaxy_files(&es).unwrap();
+        assert_eq!(f.len(), 2);
+        assert_eq!((f[0].path.as_str(), f[0].parts.len(), f[0].parts[1].entry, f[0].dependency), ("Build\\Final\\Game.exe", 2, 1, false));
+        assert_eq!(f[0].languages, ["en-US", "fr-FR"]);
+        assert_eq!((f[1].path.as_str(), f[1].parts[0].entry, f[1].dependency), ("__redist/MSVC2012/vcredist_x86.exe", 3, true));
+        assert_eq!(galaxy_path(&f[0].path).unwrap(), "app/Build/Final/Game.exe");
+        assert_eq!(galaxy_path(&f[1].path).unwrap(), "app/__redist/MSVC2012/vcredist_x86.exe");
+        // rejoined, inflated, checked by MD5 and size
+        let (mut w, mut sum, mut n) = (Vec::new(), md5::Md5::default(), 0);
+        for (k, p) in f[0].parts.iter().enumerate() { n += join_part(&mut &parts[k][..], &mut w, &mut sum, p, "part").unwrap(); }
+        assert_eq!(w, b"hello world");
+        galaxy_whole(&f[0], sum, n).unwrap();
+    }
+    #[test]
+    fn a_wrong_md5_or_part_is_refused() {
+        let (parts, t) = two_files(b"hello ", b"world", b"redist");
+        let p = |k: usize| parts[k].len() as u64;
+        // a wrong MD5 of the whole file
+        let bad = t[0].replace(&md5(b"hello world"), &md5(b"hello there"));
+        let f = galaxy_files(&[entry(&bad, &t[1], "", p(0)), entry("", &t[2], "", p(1))]).unwrap();
+        let (mut w, mut sum, mut n) = (Vec::new(), md5::Md5::default(), 0);
+        for (k, x) in f[0].parts.iter().enumerate() { n += join_part(&mut &parts[k][..], &mut w, &mut sum, x, "part").unwrap(); }
+        assert!(galaxy_whole(&f[0], sum, n).unwrap_err().contains("MD5"));
+        // a part missing: the file says 2, one is there
+        assert!(galaxy_files(&[entry(&t[0], &t[1], "", p(0))]).unwrap_err().contains("1 of its 2"));
+        assert!(galaxy_files(&[entry(&t[0], &t[1], "", p(0)), entry(&t[3], &t[4], "", p(2))]).unwrap_err().contains("1 of its 2"));
+        // more parts than the file says: one of no file
+        let one = t[0].replace(", 2)", ", 1)");
+        assert!(galaxy_files(&[entry(&one, &t[1], "", p(0)), entry("", &t[2], "", p(1))]).unwrap_err().contains("of no file"));
+        // a part whose bytes in the installer are not its after_install's, or that has none
+        assert!(galaxy_files(&[entry(&t[0], &t[1], "", p(0) + 1), entry("", &t[2], "", p(1))]).unwrap_err().contains("bytes in the installer"));
+        assert!(galaxy_files(&[entry(&t[0], &t[1], "", p(0)), GalaxyEntry { before: "", after: &t[2], check: "", packed: None }]).unwrap_err().contains("no data"));
+        // a first part without after_install, a count that is not one
+        assert!(galaxy_files(&[entry(&t[0], "", "", p(0))]).unwrap_err().contains("no after_install"));
+        assert!(galaxy_files(&[entry(&t[0].replace(", 2)", ", 0)"), &t[1], "", p(0))]).is_err());
+        // a part that inflates to another size, is cut short, or has bytes after its stream
+        let mut part = GalaxyPart { entry: 0, packed: p(0), size: 7 };
+        assert!(join_part(&mut &parts[0][..], &mut Vec::new(), &mut md5::Md5::default(), &part, "part").unwrap_err().contains("inflated"));
+        part.size = 6;
+        assert!(join_part(&mut &parts[0][..parts[0].len() - 3], &mut Vec::new(), &mut md5::Md5::default(), &part, "part").is_err());
+        let longer = [&parts[0][..], b"xyz"].concat();
+        assert!(join_part(&mut &longer[..], &mut Vec::new(), &mut md5::Md5::default(), &part, "part").unwrap_err().contains("zlib stream"));
+    }
+    #[test]
+    fn paths_that_leave_are_refused() {
+        for p in ["..\\evil.dll", "Build/../../evil.dll", "C:\\Windows\\evil.dll", "\\Windows\\evil.dll", "/etc/x", "a:b", "", "."] { assert!(galaxy_path(p).is_err(), "{p}"); }
+        assert_eq!(galaxy_path("Build\\.\\Final//a?.ini").unwrap(), "app/Build/Final/a$.ini");
+    }
+    /// tests/galaxy.sh: a whole GOG Galaxy installer (PISCO_GALAXY_SETUP; its .bin files beside it, as a recipe's
+    /// [[input.beside]] names them) read into PISCO_GALAXY_OUT, for PISCO_GALAXY_LANGUAGE (default en-US)
+    #[test]
+    #[ignore = "tests/galaxy.sh runs it, with an installer"]
+    fn galaxy_installer() {
+        let setup = std::path::PathBuf::from(std::env::var("PISCO_GALAXY_SETUP").expect("PISCO_GALAXY_SETUP"));
+        let out = std::path::PathBuf::from(std::env::var("PISCO_GALAXY_OUT").expect("PISCO_GALAXY_OUT"));
+        let name = setup.file_name().unwrap().to_string_lossy().into_owned();
+        let stem = setup.file_stem().unwrap().to_string_lossy().into_owned();
+        let mut beside: Vec<(String, std::path::PathBuf)> = std::fs::read_dir(setup.parent().unwrap()).unwrap().filter_map(|e| e.ok())
+            .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path())).filter(|(n, _)| n.starts_with(&format!("{stem}-")) && n.ends_with(".bin")).collect();
+        beside.sort();
+        let language = std::env::var("PISCO_GALAXY_LANGUAGE").unwrap_or(LANGUAGE.into());
+        let n = innosetup(&setup, &name, &beside, &out, &language).unwrap();
+        println!("innosetup: {n} files written, from {name} and the {} files beside it", beside.len());
+    }
+    #[test]
+    fn one_language_is_placed() {
+        let f = |path: &str, langs: &[&str]| GalaxyFile { path: path.into(), md5: [0; 16], parts: vec![], languages: langs.iter().map(|x| x.to_string()).collect(), dependency: false };
+        let files = [f("goggame.info", &["en-US"]), f("goggame.info", &["fr-FR"]), f("all.dat", &["en-US", "fr-FR"]), f("redist.exe", &[]), f("not-fr.dat", &["!fr-FR"])];
+        assert_eq!(galaxy_chosen(&files, "en-US").unwrap(), [0, 2, 3, 4]);
+        assert_eq!(galaxy_chosen(&files, "fr-FR").unwrap(), [1, 2, 3]);
+        assert!(galaxy_chosen(&files, "de-DE").unwrap_err().contains("en-US, fr-FR"));
+        // an installer whose files name no language: any
+        assert_eq!(galaxy_chosen(&files[3..4], "de-DE").unwrap(), [0]);
+    }
+}
+
+/// The files (each where it goes) and then the folders, written into `to` as innosetup writes them
+#[cfg(test)]
+fn inno_write(files: impl Iterator<Item = R<(String, Vec<u8>)>>, dirs: &[String], to: &std::path::Path) -> R<usize> {
+    let mut out = Out { to: to.to_path_buf(), written: BTreeMap::new(), n: 0 };
+    for f in files {
+        let (path, data) = f?;
+        let mut o = out.create(&path)?;
+        std::io::Write::write_all(&mut o.w, &data).map_err(|e| e.to_string())?;
+        out.finish(o)?;
+    }
+    for d in dirs { std::fs::create_dir_all(to.join(d)).map_err(|e| e.to_string())?; }
+    Ok(out.n)
 }
 
 #[cfg(test)]

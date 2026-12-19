@@ -9,7 +9,7 @@ stability = "stable"
 architecture = "386"     # as OCI names it: 32-bit x86
 os = "windows"
 # the DLLs this base answers for without a library (docs/spec/base.md): tests/run.sh layout checks the list
-provides = ["advapi32.dll", "ddraw.dll", "gdi32.dll", "kernel32.dll", "msvcrt.dll", "ntdll.dll", "ole32.dll", "oleaut32.dll", "shell32.dll", "ucrtbase.dll", "user32.dll", "winmm.dll", "ws2_32.dll"]
+provides = ["advapi32.dll", "comctl32.dll", "ddraw.dll", "gdi32.dll", "imm32.dll", "kernel32.dll", "msacm32.dll", "msvcrt.dll", "ntdll.dll", "ole32.dll", "oleaut32.dll", "shell32.dll", "ucrtbase.dll", "user32.dll", "winmm.dll", "ws2_32.dll", "xinput1_3.dll"]
 
 [cpu]
 # what a recipe without [cpu] gets: every feature the lifter supports
@@ -57,9 +57,17 @@ provides = ["fmodex.dll"]
 description = "OpenGL 1.1 (with GL_ARB_multitexture, GL_EXT_compiled_vertex_array, GL_EXT_texture_env_add) on the GPU ring's explicit records (WebGPU): the fixed-function stages as WGSL from gl_ffp.c"
 provides = ["opengl32.dll"]
 
+[libraries.d3d11]
+description = "Direct3D 11 and DXGI on the GPU ring's Direct3D 12 records (WebGPU): the 64-bit base's, built for a 32-bit guest; DXBC shaders translated to WGSL ahead of time or by the host at run time"
+provides = ["d3d11.dll", "dxgi.dll"]
+
 [libraries.dsound]
-description = "DirectSound: buffers in guest memory mixed in software into the runtime's mixer (no hardware buffers, no 3D)"
+description = "DirectSound 8: buffers in guest memory mixed in software into the runtime's mixer, with position notifications (no hardware buffers, no 3D, no capture)"
 provides = ["dsound.dll"]
+
+[libraries.galaxy]
+description = "GOG Galaxy's SDK (Galaxy.dll) as it answers where the GOG Galaxy client is not installed: nobody is signed in, and a sign-in fails"
+provides = ["galaxy.dll"]
 
 # ---- pisco's: each library's sources (they leave the core's)
 [impl.libraries.d3d9]
@@ -72,5 +80,9 @@ sources = ["rt/windows-x86/fmod3.c", "rt/windows-x86/audio_decode.c"]
 sources = ["rt/windows-x86/fmodex.c", "rt/windows-x86/audio_decode.c"]
 [impl.libraries.opengl32]
 sources = ["rt/windows-x86/opengl32.c", "rt/windows-x86/gl_ffp.c"]
+[impl.libraries.d3d11]
+sources = ["rt/dxgi.c", "rt/windows/d3d11.c", "rt/windows/dxgi_swapchain.c"]
 [impl.libraries.dsound]
 sources = ["rt/windows-x86/dsound.c"]
+[impl.libraries.galaxy]
+sources = ["rt/windows-x86/galaxy.c"]

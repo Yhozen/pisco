@@ -8,6 +8,9 @@
 # The caches: a pull request's own caches are read by no other pull request, and main's are read by all. So only main
 # saves (the toolchains, and cargo's target/ and registry after `tests/run.sh build`); pull requests only restore.
 # On main the job only builds, to fill the caches: the pull request's run tested the merge already.
+#
+# The checkout is the whole history: tests/run.sh guard reads the pull request's commits, from the merge's first
+# parent (GUARD_BASE) to the merge, so a file added and removed again within them is still found.
 name: tests
 on:
   pull_request:
@@ -26,6 +29,7 @@ jobs:
       SAVE: ${{ github.ref == 'refs/heads/main' }}
     steps:
       - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }   # the pull request's commits, for tests/run.sh guard
       - uses: actions/setup-node@v4
         with: { node-version: 24 }
       - name: toolchains (cached)
@@ -39,9 +43,6 @@ jobs:
       - name: setup
         run: |
           sudo apt-get install -y -q lld   # lld-link: the Rust fixtures' linker
-          # the AArch64 steps a64a2w, a64hyb, a64live (python3's capstone) and a64ic, a64hyb (llvm-nm, llvm-objdump)
-          sudo apt-get install -y -q llvm
-          python3 -m pip install -q --user --break-system-packages capstone==5.0.6
           tools/setup-toolchain.sh wasi mingw rust naga reuse musl
       - name: toolchains saved (main)
         if: env.SAVE == 'true' && steps.toolchain.outputs.cache-hit != 'true'
@@ -74,6 +75,9 @@ jobs:
           fi
       - name: tests/run.sh (the default steps)
         if: github.event_name != 'push'
+        env:
+          # guard's base: the merge's first parent, main as the pull request found it (run by hand: origin/main)
+          GUARD_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
         run: tests/run.sh
       - name: tests/run.sh build (main, for the caches)
         if: github.event_name == 'push'

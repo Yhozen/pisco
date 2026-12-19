@@ -164,6 +164,7 @@ Five lines of pull requests, each off `main`, each with its own gate. Only the E
 | | DX1 | Direct3D 11's device and immediate context on the GPU ring, as D3D12's records (shaders by digest, bindings by register); DXGI's swap chain for it | the first three fixtures equal Wine's in Chrome | SH0 |
 | | DX2 | compute, UAVs, structured buffers, texture arrays and cubes, multisampling, queries, deferred contexts if a sample asks | the compute fixture's numbers; MeshRenderSample's and Asteroids' calls all answered | |
 | | DX4 | indirect draws and dispatches with their arguments on the GPU; every `ID3D11*` method ezEngine's renderer calls answered or refused on purpose; the null back end's check of texture writes by the format's blocks | `fixtures/d3d11/indirect` Wine's picture and numbers in Chrome (done: [below](#indirect-draws-and-the-renderers-calls-dx4)) | DX2 |
+| | DX5 | the same Direct3D 11 and DXGI for a 32-bit program (`base/windows-x86`'s library `d3d11`), from one source; the display as a DXGI output, full screen | `fixtures/d3d11-many` built for both widths: the same lines, the same GPU trace, the same shot in Chrome (done: [below](#direct3d-11-for-a-32-bit-program-dx5)) | |
 | **SH** | SH0 | DXBC (shader model 4 and 5) to WGSL in `tools/shader-prep.mjs`, on the contract below | all 234 cached shaders validate in naga; DX0's shaders translated | |
 | | SH1 | shaders found in an app's files at build time (the release's cache), and those compiled at run time kept by `[warmup]` | the images carry their shaders; TextureSample's one compiled shader | |
 | **MEM** | MEM0 | `fixtures/memory64`: a mingw x86-64 program that writes and verifies 3.9, 4, 4.1, 5, 8 and 12 GiB, patterns across the 4 GiB line, SIMD and atomics above it, several threads | Wine's output, and ours in Node built as wasm64 (done: [memory.md](memory.md#memory-past-4-gib-mem0-2026-12-06)) | |
@@ -232,7 +233,7 @@ them, runs them under Wine and compares; the pictures stay in `out/oracle/d3d11/
 
 ## Direct3D 11 on the GPU ring (DX1)
 
-`rt/windows-x64/d3d11.c` is `d3d11.dll`: the device, the immediate context, buffers, 1D, 2D and 3D textures, the
+`rt/windows/d3d11.c` is `d3d11.dll`: the device, the immediate context, buffers, 1D, 2D and 3D textures, the
 four kinds of views, the state objects, input layouts, shaders, queries, `Map` and `UnmapSubresource`, copies and
 draws. Its COM vtables are made from mingw-w64's headers (`tools/gen-d3d11-layout.py` writes
 `d3d11_layout.gen.h`: each class's newest interface and the IIDs it answers). DXGI's swap chain
@@ -255,9 +256,13 @@ Direct3D 11 shader's register bindings would have to be worked out in the runtim
   are written into a 4 MiB arena in guest memory when a stage's bindings change.
 - **Buffers.** In guest memory. A dynamic or constant buffer has several copies (slots; up to 1 MiB in all):
   `Map` with `DISCARD` and `UpdateSubresource` move to a slot the GPU is not reading (known from the ring's tail
-  against each batch), so they do not wait. `NO_OVERWRITE` writes in place; `READ` waits for the GPU.
+  against each batch), so they do not wait. `NO_OVERWRITE` writes in place; `READ` waits for the GPU. Every write
+  of the CPU's to a buffer but a staging one is reported (`GPU_RESOURCE_REPORTED`: `Unmap`, `UpdateSubresource`),
+  and the back end keeps what it sent of the buffer until a report
+  ([below](#what-a-frame-sends-of-direct3d-11s-buffers)).
 - **Textures.** On the GPU only: `R_WRITE_TEXTURE` for initial data, `UpdateSubresource` and a written `Map`;
-  `R_READ_TEXTURE` for a staging texture's `Map` with `READ`.
+  `R_READ_TEXTURE` for a staging texture's `Map` with `READ`, which with `D3D11_MAP_FLAG_DO_NOT_WAIT` answers
+  `DXGI_ERROR_WAS_STILL_DRAWING` until the bytes are there.
 - **Batches.** The context sends its words at `Present`, at a `Map` that waits, at `Flush`, and when its buffer
   fills. The back end starts each batch afresh, so each batch begins with the root signature and all state.
 - **Lifetimes.** The context holds every object bound to it; a released object's memory is freed two presents
@@ -294,7 +299,7 @@ The WGSL came from the SH line's translator, which is not on `main` yet; until i
 The hull, domain and geometry stages, stream output, deferred contexts, `GenerateMips`, multisampling
 (`ResolveSubresource` is a plain copy for now), texture arrays and cubes as render targets: DX2 and later. Queries
 are answered by waiting for the GPU. (DX2's second part, below, did all but the stages, stream output and deferred
-contexts.)
+contexts; deferred contexts came on 2026-12-18, [below](#deferred-contexts).)
 
 ## Compute and structured buffers (DX2, first part)
 
@@ -351,8 +356,7 @@ there are zeros and are not compared.
 - **Refused.** `CreateGeometryShaderWithStreamOutput`, `CreateHullShader` and `CreateDomainShader` answer
   `E_NOTIMPL` (WebGPU has no such stages). `CreateGeometryShader` makes the shader since 2026-12-08, and a draw with
   one bound is skipped ([below](#the-geometry-shaders); ezEngine's cache has 2).
-  `CreateDeferredContext` answers `E_NOTIMPL` too: replaying a recorded list needs buffer renaming, texture writes
-  and the ring kept in the list's order from other threads, not done yet.
+  `CreateDeferredContext` answered `E_NOTIMPL` too, until 2026-12-18 ([deferred contexts](#deferred-contexts)).
 
 Two fixtures more (`tests/run.sh d3d11`):
 
@@ -371,6 +375,289 @@ Measured, Chrome (SwiftShader) against Wine (llvmpipe):
 
 The anti-aliased edges are there in both: the resolved frame has 28 colours under Wine and 30 in Chrome, where a
 single sample would give only the background's and the three triangles' 4.
+
+## Direct3D 11 for a 32-bit program (DX5)
+
+A 32-bit game of the 2010s draws with Direct3D 11 as a 64-bit one does. `base/windows-x86` now has it as the
+library `d3d11` (`d3d11.dll`, `dxgi.dll`), from the files `base/windows-x64` links: one source, compiled for each
+guest.
+
+### Where the files are
+
+- `rt/windows/d3d11.c`, `rt/windows/dxgi_swapchain.c` (were in `rt/windows-x64/`): `rt/windows/` holds the desktop
+  DLLs both Windows runtimes share (plan rule 1: a base lists files, and these two bases list this folder).
+- `rt/dxgi.c`, `rt/dxgi.h` (were in `rt/gdk/`): DXGI's device and adapter, in the core, because three runtimes use
+  them (Windows x64, Windows x86, Xbox Series) and the 32-bit base does not list `rt/gdk/`. On the 32-bit base the
+  three files are the library's, so an app that does not ask for `d3d11` links none of them.
+- `rt/gdk/mfplat.c`: Media Foundation's device manager, which shared a file with DXGI's device; the 64-bit
+  runtimes' only.
+
+### What a guest's width changes
+
+- **Objects and vtables.** An object starts with a pointer of the guest's size, and a vtable's slots are that
+  size. A 32-bit method is stdcall: it removes its arguments. `tools/gen-d3d11-layout.py` writes, for every method of
+  every interface, the bytes a 32-bit caller pushes: it compiles each as a stdcall function with the header's own
+  parameters (llvm-mingw's i686 clang) and reads the number from the name the function gets. 421 slots of Direct3D
+  11 and 131 of DXGI have their size that way, the ones the runtime does not implement too, so a call it does not
+  answer still leaves the stack right.
+- **Structures with a pointer** are laid out by the guest's width: `D3D11_SUBRESOURCE_DATA`,
+  `D3D11_INPUT_ELEMENT_DESC` (32 bytes or 28), `D3D11_MAPPED_SUBRESOURCE`, `DXGI_SWAP_CHAIN_DESC` (its window at 48
+  or 44), `DXGI_ADAPTER_DESC`, `DXGI_OUTPUT_DESC`.
+- **A 64-bit argument by value** takes two slots of a 32-bit caller's stack (`CreateFence`'s value,
+  `EnumAdapterByLuid`'s LUID), so what follows it is one slot later.
+- **What only one base has** is asked for by a weak function: Direct3D 12 (a swap chain for a command queue) is
+  the 64-bit runtimes'; a display with modes and a window that goes full screen are the 32-bit runtime's.
+
+What the runtime keeps inside (a pipeline state, a table of bindings, the records on the GPU ring) is the same for
+both, so the GPU back end sees no difference.
+
+### DXGI, as a game goes through it
+
+`D3D11CreateDevice` with a list of feature levels; `QueryInterface` for `IDXGIDevice` and `IDXGIDevice1`;
+`GetAdapter`; `GetParent` for the factory as `IDXGIFactory`, `IDXGIFactory1` and `IDXGIFactory2`; `EnumOutputs`,
+`GetDisplayModeList` and `FindClosestMatchingMode`; `CreateSwapChain` and `CreateSwapChainForHwnd`; `Present` and
+`Present1`; `ResizeBuffers`; `ResizeTarget`; `SetFullscreenState` and `GetFullscreenState`; `GetDesc`, `GetDesc1`,
+`GetFullscreenDesc`, `GetHwnd`; `MakeWindowAssociation`. And `dxgi.dll` loaded by name with `CreateDXGIFactory1`
+found by `GetProcAddress`, as a game's look at the machine does.
+
+On the 32-bit base the desktop is one output with 16 modes (640x480 to 1920x1200, 60 Hz), `ResizeTarget` sizes the
+window and sends `WM_SIZE`, and `SetFullscreenState` makes the window fill the screen at the swap chain's size and
+puts it back. The 64-bit base's window is the page's canvas: it has no output, and its swap chains stay windowed,
+as before.
+
+For a 64-bit app these answers changed, each toward what DXGI does:
+
+- `GetDesc` and `GetDesc1` of a Direct3D 11 swap chain give the usage, the swap effect and the window it was made
+  with (they gave fixed values and no window); `GetDesc` of a Direct3D 12 queue's gives its window.
+- `ResizeBuffers` of a Direct3D 11 swap chain with a size of 0 takes the window's client area (it kept the old
+  size), and its flags become the swap chain's.
+- `Present` with `DXGI_PRESENT_TEST` shows nothing and leaves the current back buffer as it is (it presented).
+- `IDXGIDevice1::GetMaximumFrameLatency` gives what `SetMaximumFrameLatency` set.
+- `GetHwnd`, `GetFullscreenDesc`, the swap chain's `GetParent` and `GetWindowAssociation` are answered (they were
+  `E_NOTIMPL`).
+
+Everything else is as it was. Checked against `main`'s runtime, the same programs lifted on both: the seven
+fixtures of `fixtures/d3d11` (with stand-in bytes for their shaders, in Node) and `fixtures/d3d12/copy.c` print the
+same lines, log the same and write the same GPU trace (2,165 lines in all, addresses apart); a Direct3D 12 program
+with three swap chains (`swap12.c`, below) prints 63 of its 81 lines the same, and the other 18 are the answers
+listed here.
+
+### The fixture
+
+`fixtures/d3d11-many` is one C program built for both widths (llvm-mingw). It needs no shader compiler: `sm4.h`
+writes shader model 4 bytecode and its container, with DXBC's checksum (checked against 200 containers Microsoft's
+compiler made: all 200 the same). It starts as above, makes 309 different shaders at run time (7 vertex, 302
+pixel), and draws 365 times a frame: 300 cells, each with its own pixel shader, with constant buffers, ten textures
+and ten samplers in one shader, a texture's levels from `GenerateMips`, `discard`, blend, depth, cull and scissor
+states, a dynamic vertex buffer mapped with `NO_OVERWRITE` and `DISCARD`, `UpdateSubresource`, two occlusion
+queries and an event query, a 4-sample target resolved, `CopyResource`, and `ResizeBuffers` twice.
+
+`swap12.c`, beside it, is a 64-bit Direct3D 12 program without shaders: the swap chain's file serves a command
+queue's swap chains too, and nothing else in the default tests makes one. It makes three (by
+`CreateSwapChainForHwnd` with a size and with 0 x 0, and by the older `CreateSwapChain`), reads their descriptions
+and buffers, presents, resizes, and asks for full screen.
+
+### Measured
+
+`tests/run.sh d3d11many` (Node, a default step) and `d3d11manygfx` (headless Chrome), 60 frames each:
+
+| | 64-bit, `base/windows-x64` | 32-bit, `base/windows-x86` |
+|---|---|---|
+| Node, strict: the lines of `expected.txt` Node can print | 12 of 12 | 12 of 12 |
+| Shaders translated at run time | 309 | 309 |
+| Presents; records the null back end finds inconsistent | 60; 0 | 60; 0 |
+| The GPU trace: 303 pipelines, 21,900 draws each with all its state, 722 clears, copies, resolves and queries | | the same |
+| Chrome (SwiftShader): the frame read back, 52 pixels and its checksum | `expected.txt`'s | `expected.txt`'s |
+| Chrome: the shot | | the same, byte for byte |
+| Chrome on an Apple M1's GPU (`GPU=host`): the lines, the shot | the same as SwiftShader's | the same as SwiftShader's |
+| The display's lines (`--display`: the output, its modes, `ResizeTarget`, full screen and back) | | 6 of 6, in Node and Chrome |
+| `swap12`, Node, strict: the lines of `expected-swap12.txt` | 81 of 81 | |
+
+The traces are compared without their addresses (a 32-bit guest's memory is elsewhere). Where a batch of commands
+ends depends on how far the host has read, and the context says all its state again after it, so the streams are
+not compared line by line: each draw is compared with the whole state it is drawn with. An occlusion query's answer is compared as "samples passed or
+not": WebGPU does not count them, and the M1's GPU answers 1 where SwiftShader answers 64.
+
+On the M1's GPU the 60 frames ran at about 30 a second for either width (365 draws a frame, the virtual clock, so
+as fast as it goes); that is one run, not a benchmark.
+
+### Not yet
+
+- **The seven fixtures of `fixtures/d3d11` as 32-bit programs** (`tests/run.sh d3d11x86`, `D3D11_ARCH=i686`) have
+  not run against Wine: the machine this was written on has neither Wine nor `d3dcompiler_47.dll`. Built for i686
+  with stand-in bytes for their shaders, all seven run in Node on `base/windows-x86` and print the 21 lines of
+  `fixtures/d3d11/expected.txt` that Node can print.
+- **Speed with thousands of shaders**: each is translated when the app makes it; nothing was measured beyond the 309.
+
+## What a frame sends of Direct3D 11's buffers
+
+A game draws a level from a few large buffers made once, with a constant buffer or two written for each draw and
+some vertices written each frame. The back end took a Direct3D 11 buffer's bytes from guest memory in every segment
+that read them, from the vertex buffer's offset to its end: the whole pool, each segment. Measured on
+`fixtures/d3d11-many/pools.c`, a program of our own that draws so (3,072 draws a frame: 2,816 from an immutable pool
+of 65,536 squares, 4 MiB of vertices and 1.5 MiB of indices; 128 from a default buffer of 1,024 squares, one
+rewritten a frame by `UpdateSubresource`; 127 from a dynamic ring mapped with `NO_OVERWRITE` and `DISCARD`; one from a
+dynamic buffer mapped once; each draw's vertex shader constants by `Map` with `DISCARD`, its pixel shader's by
+`UpdateSubresource`), 32-bit, 12 frames:
+
+- **Reported writes.** `d3d11.c` marks every buffer but a staging one `GPU_RESOURCE_REPORTED` (`rt/d3d12_cmd.h`) and
+  reports each write of the CPU's with `GPU_L_BUFFER_HOME` after it: at `Unmap` of a buffer mapped for writing (all
+  of the slot: which bytes the app wrote is not known), and after `UpdateSubresource` (its box; all of the new slot
+  when the buffer moved to it with the old one's bytes). A dynamic buffer is no longer `GPU_RESOURCE_WRITE_ONLY`: the
+  GPU never writes one, so its bytes may be compared.
+- **What the back end keeps** (`web/gpu/sent.js`, for both back ends): what it sent of such a buffer is current until
+  a report touches it, by blocks of 256 bytes (a byte each). A range read is widened to whole blocks; the blocks not
+  current are sent, runs of them up to 4 KiB apart in one write. A buffer the app has written is compared page by page
+  with a copy of what the GPU has (`shadow.js`, as vkQuake's mapped buffers were), so a dynamic ring bound from an
+  offset to its end sends the pages written. Bytes the GPU wrote stay held, as before. Direct3D 12's buffers, which an
+  app writes with no call, are sent each time as before; Vulkan's kept ones are kept by the same blocks now.
+- **The account.** Both back ends count what they send, a frame each, by kind (static, dynamic, mapped, guest memory,
+  root constants, textures, explicit records' writes): `stats.sent` in the page (`&stats=1`), a `gpu sent:` line at
+  the end of a run in the page and in Node, and a `sent` line at each present of Node's trace. Node's null back end
+  counts what the page's would send: each segment's vertex and index buffers, the constant buffers and buffer views of
+  its tables, root views, indirect arguments, copies' sources.
+- **`SW_GPU_VERIFY=1`** (a debug variable): every kept buffer gets its copy at creation, all it is sent goes through
+  the copy, and at each use the blocks counted as current are compared with guest memory. A page that differs is said
+  once it is still different and unreported 6 presents later (the app may be up to three frames ahead, writing bytes a
+  later report covers): the buffer, its kind, the byte and its two values, the call that should have reported it, and
+  the buffer's last report. `pools.c --late` writes a vertex of the buffer mapped once with no `Map`; it is said.
+- **`DO_NOT_WAIT` on a staging texture.** `Map` for reading waited for the GPU in every case. Now a read back is asked
+  for (`GPU_R_READ_TEXTURE`) and the place in the ring after it kept; without waiting, `Map` answers
+  `DXGI_ERROR_WAS_STILL_DRAWING` until the back end has passed it. A texture mapped so once has its read back asked for
+  at each copy into it, so a game that copies a frame's measurement and maps it a frame later finds it there; one that
+  maps it right after the copy waits, as on Windows.
+
+| `pools32.exe`, 12 frames | before (`main`) | after |
+|---|---|---|
+| sent, the first frame (Node's count; the page counts the same) | 17,616 KiB | 7,842 KiB (6,502 with `SW_GPU_VERIFY`) |
+| sent, each frame after it | 21,491 KiB in 6,155 writes | 1,454 KiB in 14 writes (673 static: the pixel constants' ring; 781 dynamic) |
+| the page's thread, working, a frame: SwiftShader | 14.5 ms (6.5 frames a second) | 10.7 ms (6.9) |
+| the same on an M1's GPU (`GPU=host`) | 15.5 ms (49 frames a second) | 11.9 ms (58) |
+| of that, `writeBuffer` (`GPU=host`, 12 s) | 2,198 ms | 373 ms |
+| the frame read back in Chrome, its 10 cells | checksum `14ffc285` | the same |
+| a `Map` without waiting | always the bytes, after a wait | `DXGI_ERROR_WAS_STILL_DRAWING` until they are there; 9 of 11 there when first asked for in Node |
+
+The page's times are one 12 s trace each (`TRACE=<file> node tools/run-chrome.mjs ...`, `tools/trace-top.mjs`: the
+page's main thread less its idle samples, over the presents counted in that window), on a machine other builds kept
+busy. `fixtures/d3d11-many`'s `many64.exe` sends 131 KiB a frame in 5 writes where it sent 44 KiB in 438: more bytes
+(whole blocks and pages), far fewer calls. Its GPU trace is the same as before, each of its 21,900 draws with all its
+state; so is `pools32.exe`'s, all 36,864 draws, once the tables' places in the arena and the order of the read backs
+are left out (both follow when the GPU was done).
+
+What a frame costs the page now, on the M1's GPU, is the bind groups: `bindGroups` and `createBindGroup` are 4.6 ms
+of the 11.9, because each draw's constant buffers are at another slot, so each draw's group is a new one. Dynamic
+offsets for constant buffers (one group a buffer, the offset given at `setBindGroup`) would take that away; not done.
+Not done either: the copy of a whole slot when `UpdateSubresource` writes part of a buffer the GPU is still reading
+(it is then sent whole, compared page by page). The wait when a constant ring's 1,024 slots were all in flight (three
+times a frame here) is gone: constant buffers' slots come from slabs now ([below](#what-direct3d-11s-constant-buffers-cost)).
+`tests/run.sh d3d11pools` (Node, a default step) and `d3d11poolsgfx` (Chrome) check it; `tests/run.sh sent` checks
+`sent.js` alone.
+
+## What Direct3D 11's constant buffers cost
+
+BioShock Remastered ([bioshock.md](bioshock.md)) got its Direct3D 11 device and swap chain, then ran out of memory
+at its 3,685th of 50,176 constant buffers. A buffer had its memory from `CreateBuffer`: a dynamic one, or a constant
+buffer (which `UpdateSubresource` writes), a ring of up to 1,024 slots and up to 1 MiB, so that the CPU could write it
+again while the GPU read the slot before; and the back end made a GPU buffer of the ring and 64 KiB more (a constant
+buffer view may read 64 KiB from where it begins). The game writes 9,728 of its constant buffers, its most written 56
+times a frame (the bring-up track's count over 74,517 frames, with rings cut to 16 KiB: 12 waits for the GPU a frame,
+and about 4 GiB of GPU buffers on a real GPU). Now (`rt/windows/d3d11.c`, "constant buffers' slots"):
+
+- **Slabs.** A constant buffer of up to 64 KiB has no memory of its own. Its one slot is cut from a slab: 4 MiB of
+  guest memory, one buffer to the back end, with the 64 KiB past its end. Default and immutable constant buffers share
+  slabs (`GPU_RESOURCE_WRITE_ONLY`: a copy's writes stay on the GPU), dynamic ones share others. A slot is its
+  buffer's size, rounded up to 256 bytes.
+- **A slot when first used.** A constant buffer gets its slot when it is first written or bound: its initial data
+  (kept until then) or zeros, reported whole (`GPU_L_BUFFER_HOME`), since the slot may have been another's.
+- **A new slot at a write the GPU may still read.** `Map` with `DISCARD`, or `UpdateSubresource`, on a slot that a
+  batch not yet run used takes another slot of its size and lets the old one go; it is free again once that batch has
+  run. The CPU does not wait. A slot no such batch used is written where it is.
+- **Other buffers' memory when first used.** A default or dynamic buffer made without data gets its memory, and the
+  back end its resource, when it is first written, bound or given a view. Only buffers that hold constant buffers get
+  the 64 KiB past their end on the GPU.
+- **Arenas of tables.** A draw that binds a constant buffer at another slot writes its stage's table into an arena of
+  4 MiB; a full arena waited for the GPU (a draw a slot: 3,072 draws filled one in three frames). The context now goes
+  on in another arena the GPU is done with, or a new one, up to 8.
+- **The account.** `SW_D3D11_STATS=1` (a debug variable) says at the end of a run and each 1,000 frames: the module's
+  memory, the buffers' own memory (now, at most), the constant buffers made and given a slot, the slots held, free and
+  let go, the slabs and arenas, and the waits for the GPU (all, to write a buffer, the most in a frame). Both back
+  ends' `gpu sent:` line ends with the GPU buffers the page makes (now, at most), in Node too.
+
+Measured on `fixtures/d3d11-many/cbs.c`, a program of our own: 50,000 constant buffers (32 bytes, every 8th 1 KiB,
+every 64th 4 KiB), a fifth of them written before their draws (Map with `DISCARD` and `UpdateSubresource`, 2,944 a
+frame, all 10,000 in 12 frames), two of them 32 times a frame each, the immutable ones of a row drawn with their
+initial data, one never written drawn with (zeros):
+
+| `cbs.c`, 12 frames, in Node | before | after |
+|---|---|---|
+| 32-bit | `CreateBuffer` fails at buffer 14,086 (`E_OUTOFMEMORY`) | all made; the module's memory 66 MiB, 12 MiB of it in 3 slabs and 12 in 3 arenas |
+| 64-bit | fails at buffer 13,422 | the same; the module's memory 258 MiB (the base's own is most of it) |
+| GPU buffers (the page's) | not reached: a ring and 64 KiB each | 4, 12.2 MiB |
+| waits for the GPU | | none |
+| the frame read back in Chrome, both widths | | every cell right, checksum `0e9e1b81` |
+
+`pools.c` (above), 32-bit, 60 frames: 15.0 MiB of GPU buffers; 1,489 KiB sent a frame in 7.5 writes (1,454 in 14
+before); 29 waits for the GPU, all at the default pool written a square a frame (two slots of its own: the slot it
+moves to was read the frame before), at most one a frame. Its frame read back is the same (`14ffc285`), and so are
+`many.c`'s; the two widths' traces of `many.c` are the same draw for draw, with each table's place counted from its
+arena's beginning. `tests/run.sh d3d11cbs` (Node, a default step) and `d3d11cbsgfx` (Chrome) check it.
+
+The game itself, built from its folder (`tests/gfx/bioshock.sh`'s build) and run in Node, strict, on the virtual clock,
+with `SW_D3D11_STATS=1`: it makes its 50,176 constant buffers and goes on to its frames, 31,000 in the 3.5 minutes it
+was left on. 9,728 constant buffers were given a slot, all in one slab of 4 MiB; the buffers' own memory is 32.7 MiB
+(its seven dynamic vertex buffers of 1 MiB, two slots each, and the rest); the module's memory 1,312 MiB; no wait for
+the GPU.
+
+Not done: a buffer that is not a constant buffer keeps a ring of its own (up to 1 MiB, at least two slots), and a
+write that comes back to a slot the GPU may still read waits, as `pools.c`'s default pool does. Its ring could grow
+with the writes it sees, as a constant buffer's slots do now.
+
+A frame of a game can be captured and drawn again without the game (`SW_GPU_CAPTURE`, `tools/gpu-replay.mjs`:
+[rendering.md](rendering.md#a-frame-captured-and-drawn-again)), in Node and in the page, to measure what it costs each
+back end. A capture holds the game's data: it stays in `out/`.
+
+## Deferred contexts
+
+`CreateDeferredContext` (and `CreateDeferredContext1` to `3`) makes a deferred context since 2026-12-18, where it
+answered `E_NOTIMPL`. Any thread may record on one. Nothing it records reaches the GPU ring until the immediate
+context executes the list (`rt/windows/d3d11.c`, at the end).
+
+- **Recording.** Each method that draws, dispatches, copies, clears, updates, begins or ends a query, or sets state is
+  written down with its arguments as the method reads them, and copies of the memory they point at: the arrays of
+  buffers, views and samplers, viewports, rectangles, colours, boxes and `UpdateSubresource`'s bytes. Each object a
+  call names is held until the list is released. A setter also changes the deferred context's own state, which its
+  `Get` methods answer. A deferred context has a vtable of its own: `Deferred_<method>` where there is one, else the
+  immediate context's method. The immediate context's methods are the same as before.
+- **Map.** `Map` with `WRITE_DISCARD` gives memory of the list's own, and `WRITE_NO_OVERWRITE` after it in the same
+  list gives the same memory. When the list is executed, what that memory holds is written as a `Map` with `DISCARD`
+  and an `Unmap` of the immediate context would write it, so a buffer's write is reported as before
+  ([above](#what-a-frame-sends-of-direct3d-11s-buffers)). `NO_OVERWRITE` with no `DISCARD` before it in the list, and
+  any other map, answer `E_INVALIDARG`. `GetData` answers `DXGI_ERROR_INVALID_CALL`.
+- **`FinishCommandList`** hands the calls over in a command list. With `RestoreDeferredContextState` the next list
+  begins with the deferred context's state; without it, the state is cleared.
+- **`ExecuteCommandList`** makes the list's calls on the immediate context, through the same methods, on the thread
+  that calls it. The immediate context's state is cleared before and after, or kept when `RestoreContextState` asks.
+  A list executed on a deferred context is written down like any other call.
+- **A driver without command lists.** `CheckFeatureSupport(D3D11_FEATURE_THREADING)` still says `DriverCommandLists`
+  false: the lists are made again on the immediate context, as Direct3D 11's runtime does for such a driver. So
+  `UpdateSubresource` with a box, on a deferred context, reads its data moved by the box's place, as that runtime
+  does. Its documentation tells apps to move the pointer back by as much; `pools.c` does.
+
+The fixture is `pools.c --deferred` (`tests/run.sh d3d11pools`, `d3d11poolsgfx`). A second thread records each
+frame's 3,072 squares on a deferred context, one list a frame, while the immediate context executes the frame
+before. The ring is mapped with `DISCARD` first in each list. The immediate context's state is kept on odd frames
+and cleared on even ones. Measured:
+
+| | Immediate | Deferred |
+|---|---|---|
+| The frame read back in Chrome (SwiftShader), both widths | `14ffc285` | `14ffc285` |
+| Sent the first frame, then a frame (`SW_GPU_VERIFY=1`, 0 writes missed) | 6,502 KiB, then 1,453.7 KiB | 6,498 KiB, then 1,443.5 KiB |
+| Node, null back end, 60 frames of `pools32.exe`, two runs | 35.2 and 36.3 ms a frame | 36.1 and 36.4 ms a frame |
+
+Not done: the calls are made again one by one on the thread that executes the list, as a runtime without driver
+command lists does, so recording on other threads saves the immediate thread only the app's own work.
+`ClearView` with rectangles, the hull, domain and stream output stages, and tiled resources do what the immediate
+context does with them (nothing, or a line in the log).
 
 ## The shaders (SH)
 
@@ -398,7 +685,8 @@ page. vkd3d's disassembler (`vkd3d-compiler -b d3d-asm`) was kept as a reference
 
 - Registers (`r`, `v`, `o`, `x`, `icb`) are `vec4<u32>`, as the bytecode is typeless; each instruction reads its
   operands as `f32`, `i32` or `u32` by `bitcast`. Float immediates are literals; a NaN or an infinity is
-  `_bf(<bits>)`, a function call, because Tint refuses a constant expression that is not finite.
+  `_bf(<bits>)`, a function call, because Tint refuses a constant expression that is not finite, and so are the
+  literals of an instruction WGSL would evaluate while compiling (1/0, the root of a negative).
 - The body is `fn run()`; `main` copies the stage's inputs into registers, calls it and builds the outputs.
 - Vertex inputs are at their signature register as location. A vertex shader's outputs and a pixel shader's inputs
   are at their register too, one `vec4` each: `u32` or `i32` and `flat` if an element of the register is an integer.
@@ -411,14 +699,17 @@ page. vkd3d's disassembler (`vkd3d-compiler -b d3d-asm`) was kept as a reference
 - Structured and raw buffers are `array<u32>`, `array<atomic<u32>>` when an atomic touches them; signed minimum and
   maximum and compare-exchange are loops of `atomicCompareExchangeWeak`. Thread group memory the same.
 - `ftoi` and `ftou` give Direct3D's results (NaN to 0, out of range to the ends; WGSL's stop at the last float
-  inside the range). `udiv` by 0 gives all ones, as Direct3D does.
+  inside the range). `udiv` by 0 gives all ones, as Direct3D does. `min`, `max` and `saturate` of a NaN are
+  Direct3D's too. The values the WGSL promises, and the check that measures them against a reference interpreter
+  of the bytecode, are [docs/spec/shaders.md](spec/shaders.md).
 
 Not translated (the translator says why): geometry, hull and domain shaders (WebGPU has none of those stages),
-subroutines, UAV counters (`Append`, `Consume`, `IncrementCounter`), indexed inputs and outputs (`dcl_indexRange`),
-shader model 5.1, doubles, `lod`, 1D texture arrays. None of them is in ezEngine's cache but the geometry shaders.
-Approximated, and named in the JSON's `notes`: `EvaluateAttributeAtSample` and `EvaluateAttributeAtCentroid` read the
-attribute as interpolated (WGSL has no such functions), `SV_PrimitiveID` reads 0, a multisampled 2D array is read
-as its first layer, `SV_ClipDistance` and `SV_CullDistance` are dropped.
+subroutines, UAV counters (`Append`, `Consume`, `IncrementCounter`), shader model 5.1, doubles, `lod`, 1D texture
+arrays. None of them is in ezEngine's cache but the geometry shaders. Indexed inputs and outputs (`dcl_indexRange`)
+are arrays, and `SV_ClipDistance` is WGSL's `clip_distances` (docs/spec/shaders.md). Approximated, and named in the
+JSON's `notes`: `EvaluateAttributeAtSample` and `EvaluateAttributeAtCentroid` read the attribute as interpolated
+(WGSL has no such functions), `SV_PrimitiveID` reads 0, a multisampled 2D array is read as its first layer,
+`SV_CullDistance` is dropped, and so is `SV_ClipDistance` on a device without `clip-distances`.
 
 **ezEngine's cache** (`tests/run.sh dxbc`):
 
@@ -509,7 +800,7 @@ shaders take 1.05 s in all, a median of 0.55 ms and at most 97 ms for one.
 
 ## Working in parallel
 
-The lines touch different files: DX `rt/windows-x64/d3d11.c`, `dxgi_swapchain.c` and `web/gpu/`, SH `tools/`, MEM `fixtures/memory64` and
+The lines touch different files: DX `rt/windows/d3d11.c`, `dxgi_swapchain.c` and `web/gpu/`, SH `tools/`, MEM `fixtures/memory64` and
 the hosts' memory set-up, AU `rt/gdk/`'s audio, LF `crates/lifter`. They meet in `rt/kernel32.c` (EZ1 and MEM2),
 the base's `provides` list and the docs each pull request edits. The machine this was planned on has 4 cores and 8
 GB, so only one large lift and compile runs at a time; the fixtures are small.
@@ -803,7 +1094,7 @@ jumps before and after, and LF3 found none of them a switch.
 ## Asteroids' first frame on the GPU (DX3)
 
 Asteroids as wasm64 ran in headless Chrome and drew black. Its frame needed six things of the back end
-(`web/gpu/backend.js`) and two of `rt/windows-x64/d3d11.c`. Measured on SwiftShader, the WebGPU CI and these runs
+(`web/gpu/backend.js`) and two of `rt/windows/d3d11.c`. Measured on SwiftShader, the WebGPU CI and these runs
 use.
 
 - **A depth buffer read as a float texture.** ezEngine reads its 1280x720 depth (`D24_UNORM_S8_UINT`) through an
@@ -1151,7 +1442,7 @@ checkpoints:
 | no read back of buffers the app cannot read | 29.5 | then 33 % in `rt_call` and 20 % in an import thunk; the page's thread 55 % in the browser's own code |
 | LF6, direct calls between the images | 29.7 | `rt_call` 4.5 %; 22 % and 8 % waiting for the page again; the page's thread 83 % busy |
 
-- **`Present`'s pacing** (`rt/windows-x64/dxgi_swapchain.c`) took a frame that came later than its time as a new
+- **`Present`'s pacing** (`rt/windows/dxgi_swapchain.c`) took a frame that came later than its time as a new
   start and then waited a whole period: an app slower than the display waited 16.7 ms after every frame. A late
   frame now goes on at once.
 - **Read backs.** Every Direct3D 11 buffer has its bytes in guest memory, and the back end read back each one the GPU

@@ -28,6 +28,7 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | narbacular-drop | windows-x86 | plays | Wine | `nd`, `ndgfx`, `ndplay`, `images` |
 | tag | windows-x86 | plays (into level 2) | Wine | `tag`, `tagplay` |
 | mohaa | windows-x86 | plays (menus and the level) | Wine | `mohaa`, `mohaagfx` |
+| bioshock-remastered | windows-x86 | builds (its code, from an installed folder; its image not yet made by `pisco build`) | none yet | `bioshock` |
 | hello64 | windows-x64 | starts | Wine | `images` |
 | simple-triangle-desktop | windows-x64 | starts | Wine | `st` |
 | simple-pbr | windows-x64 | starts | Wine | `pbr` |
@@ -78,6 +79,14 @@ are locked with `pisco build --lock` from the user's own copies; desire's C++ ru
   (headless Chrome on Linux decodes no HEVC). The page's modules: nearly all lifted whole, since the page's runs take
   paths no training run took, 1,442 MB (`tools/android/page-lift.mjs`); there its login screen's username field is
   tapped and typed into (AR4).
+- **The picture** ([rendering.md](rendering.md), experimental options of the player): `scale=<1..4>` draws a
+  Direct3D 9 or OpenGL app's targets with that many texels a pixel while the app keeps the size it asked for;
+  `aniso=<2..16>` filters anisotropically where the app filters linearly; `present=display` draws the frame by area
+  into the screen's own pixels (the default only with a scale: the pass costs a software GPU 9 to 22 ms a frame and
+  is not measured on a real one). With no option Narbacular Drop's 13 shots are the same bytes as before; at `scale=2` they are
+  1280x960 and, averaged, the plain ones within 2 of 255. A draw on the explicit records costs the page's thread half
+  of what it did (2,000 draws a frame: 13.2 ms to 6.5 ms); `SW_GPU_DRAWS=before` takes the old draw and ring reader. Checked by `tests/run.sh picture` on a Direct3D 9 program
+  of our own. Measured on SwiftShader only: no frame rate of a real GPU; OpenGL and Tag not run with a scale.
 - **App images**: `pisco build` makes an image FROM one base per runtime (`bases/`), the only list of the
   runtime's files; one app of each base is built twice with empty caches to equal digests (`tests/run.sh images`).
 
@@ -149,14 +158,18 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   functions the base does not answer, `D3D11CreateDevice` among them; under Wine on llvmpipe the samples draw on
   Direct3D 11 from the release's precompiled shaders. Direct3D 11's fixtures of our own (DX0, `fixtures/d3d11`) run
   under Wine with real shader model 5.0 bytecode; what they print is recorded. Direct3D 11 itself (DX1,
-  `rt/windows-x64/d3d11.c`) draws three of them in Chrome within 2 levels of Wine's pictures but for edge pixels,
+  `rt/windows/d3d11.c`) draws three of them in Chrome within 2 levels of Wine's pictures but for edge pixels,
   and runs the compute one with Wine's numbers (DX2). DX2's second part adds `GenerateMips`, cleared unordered access
   views, slices of arrays and cubes as targets, 4-sample multisampling with a real resolve, queries that do not wait
   (occlusion counted), and the context's `Get` methods: two fixtures more, both within 2 levels of Wine's pictures.
-  Deferred contexts answer `E_NOTIMPL`; a geometry shader is made and a draw with one bound is skipped. Its shaders translate to WGSL (SH0): 183 of the 185
+  Deferred contexts record on any thread and are executed on the immediate context (since 2026-12-18); a geometry
+  shader is made and a draw with one bound is skipped. Its shaders translate to WGSL (SH0): 183 of the 185
   different ones, the other two geometry shaders. The image carries them, translated at build time from a recipe's
   `[shaders] translate` (SH1). A DXBC shader the app compiles at run time is translated by the GPU back end, in the
-  page and in Node, when it is first used (SH2). EZ1: MeshRenderSample runs in Node, strict, through Tracy's start
+  page and in Node, when it is first used (SH2). What the WGSL computes is checked against a reference interpreter
+  of the bytecode on random inputs (`tests/run.sh dxbcdiff`, docs/spec/shaders.md); BioShock Remastered's shader
+  cache: all 18,460 different shaders translate, naga validates them, and on an Apple GPU 17,834 agree on every value
+  and 626 differ only after a NaN, an infinity or the like. EZ1: MeshRenderSample runs in Node, strict, through Tracy's start
   and ezFoundation's first lines, to its reservation of the address space below 4 GiB, which a wasm32 build cannot
   give it; it is built as wasm64. EZ2: as wasm64 it draws its first frames in headless Chrome, the torus and sphere
   of Wine's picture, its own two shaders compiled by Microsoft's `d3dcompiler_47.dll` lifted with it and translated
@@ -221,6 +234,16 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   FMOD Studio and miniaudio, which ezEngine's samples play through. `fixtures/wasapi` (two tones, polled and
   event-driven) prints Wine's 73 lines in Node, strict, on the virtual and the host's clock, and its sound is the
   same samples on every run (`tests/run.sh wasapi`).
+- **Sound on 32-bit Windows through FMOD Ex lifted** (for BioShock Remastered, whose 65 sound banks are FSB5 files
+  of Vorbis that only FMOD's own DLL decodes): winmm's wave output (the four kinds of callback, loops, pause, reset,
+  the position), DirectSound 8 (`IDirectSound8`, `IDirectSoundBuffer8`, position notifications, dsound.dll's
+  ordinals, COM's class), msacm32 as a system without codecs, no capture device. `fixtures/winaudio` prints 67
+  lines in Node on both clocks and its recording holds its 11 tones, the same samples twice (`tests/run.sh
+  winaudio`). `fixtures/fmodex` drives the game's own `fmodex.dll` (FMOD Ex 4.44.53) lifted with it (`tests/run.sh
+  fmodex`, with the game): through DirectSound and through WinMM its 2D sine, 0.8 s of a bank's Vorbis music and a
+  sine through FMOD's reverb are the samples FMOD's own WAV writer output writes, 92 ms (DirectSound) and 71 ms
+  (WinMM) behind the program's clock; its WASAPI output finds no Core Audio, as on Windows XP. FMOD picks
+  DirectSound itself. Its SSE resampler needed `cvtpi2ps` from memory in the lifter (#365).
 - **Memory past 4 GiB** ([memory.md](memory.md#memory-past-4-gib-mem0-2026-12-06)): a 64-bit app can be built as
   wasm64 (`WIDTH=wasm64`); `fixtures/memory64` checks up to 12 GiB in Node and Chrome and prints what it prints under Wine
   (MEM0, MEM1); `VirtualAlloc` reserves, commits and decommits by the page, and a 12 GiB reservation committed in
@@ -298,7 +321,7 @@ The first OpenGL game, on id Tech 3 (Ritual's version of the Quake III engine), 
 loads itself and Miles Sound System 6.1c beside it ([mohaa.md](mohaa.md)). What it brought to the runtime:
 
 - **The lifter**: MMX (eight registers of their own, `c->mm[]`; each operation the SSE2 one on the low half, the
-  high unpacks and the packs arranged to agree; `fixtures/mmx` prints Wine's 63 lines), `push`/`pop` of DS, ES and SS
+  high unpacks and the packs arranged to agree; `fixtures/mmx` prints Wine's 63 lines, and two of `cvtpi2ps` added later), `push`/`pop` of DS, ES and SS
   in a flat address space, and Miles' hand-written mixer found as code (balanced segment saves are not data).
 - **Images**: a `wise` extract step (a Wise installer and the InstallShield 5 / 6 cabinets inside it, read without
   running either), `[code] load` (DLLs an app loads itself from its folder or below it, lifted with it), `[files]`
@@ -314,6 +337,23 @@ loads itself and Miles Sound System 6.1c beside it ([mohaa.md](mohaa.md)). What 
   formats and `SwapBuffers` in gdi32. Not yet: lighting, texture coordinate generation, stencil, display lists,
   `glCopyTexSubImage2D`.
 - **DirectSound** (`[libraries.dsound]`): software buffers on the runtime's mixer (no hardware buffers, no 3D).
+- **Direct3D 11 and DXGI** (`[libraries.d3d11]`): the 64-bit base's, from the same sources
+  (`rt/windows/d3d11.c`, `rt/windows/dxgi_swapchain.c`, `rt/dxgi.c`), with the display as one DXGI output, its
+  modes, `ResizeTarget` and full screen. A program of our own (`fixtures/d3d11-many`: 309 shaders made at run
+  time, 365 draws a frame) built for both widths prints the same lines, and its GPU traces show the same draws, each
+  with the same state (`tests/run.sh d3d11many`); in Chrome the two shots are the same bytes (`d3d11manygfx`). Deferred contexts
+  record on any thread: 3,072 squares a frame recorded by a second thread and executed by the immediate context
+  give the same picture ([ezengine.md](ezengine.md#deferred-contexts)). A buffer is sent to the GPU
+  once and then where a reported write changed it (`GPU_RESOURCE_REPORTED`; `SW_GPU_VERIFY=1` checks the reports):
+  3,072 draws a frame from a 5.5 MiB pool send 1.4 MiB a frame, where they sent 21 MiB; `Map` with `DO_NOT_WAIT` on a
+  staging texture answers `DXGI_ERROR_WAS_STILL_DRAWING` (`tests/run.sh d3d11pools`;
+  [ezengine.md](ezengine.md#what-a-frame-sends-of-direct3d-11s-buffers)). A constant buffer has no memory until first
+  written or bound, then one slot of its size from slabs shared by all, a new one at each write the GPU may still
+  read, without waiting: 50,000 constant buffers, a fifth of them written, take 12 MiB where the 32-bit program ran out
+  of memory at the 14,087th (`tests/run.sh d3d11cbs`; [ezengine.md](ezengine.md#what-direct3d-11s-constant-buffers-cost)).
+  Some frames of an app can be captured in Node or the page and drawn again by either back end (`SW_GPU_CAPTURE`,
+  `tools/gpu-replay.mjs`: the fixture's replayed frame is the live one, byte for byte;
+  [rendering.md](rendering.md#a-frame-captured-and-drawn-again)).
 
 | # | Milestone | State |
 |---|---|---|
@@ -322,6 +362,40 @@ loads itself and Miles Sound System 6.1c beside it ([mohaa.md](mohaa.md)). What 
 | M2 | OpenGL's pixels in Chrome | **done** (2026-11-27): the menu within 0.4 of 255 of Wine's screenshot on average, the menus and the briefing within 0.1 |
 | M3 | Sound: Miles on DirectSound | **done** (2026-11-27): the level session's sound within 0.3 dB of Wine's recording on average, the same course (correlation 0.93) |
 | M4 | Played by hand | under way: how to play it is in [mohaa.md](mohaa.md#play-it); by hand on a real GPU still to do |
+
+### BioShock Remastered (2016), the first Direct3D 11 game
+
+A 32-bit Unreal Engine 2.5 game on Direct3D 11, GOG's build: 22 GB installed, with Havok, FMOD Ex, Bink and a Flash
+interface ([bioshock.md](bioshock.md) has the census, the choices and the start's progress). Its code builds: ten
+images lifted together (the exe, the game's DLLs, Microsoft's C++ runtimes of 2012 and 2017 and its HLSL compiler),
+4.7 million instructions, a module of 93 MB. It starts in Node, strict, as far as its Direct3D 11 device and
+swap chain; then the module's memory is full, because the game makes 50,176 constant buffers and the runtime keeps up
+to 1 MiB for each. GOG Galaxy is answered as on a PC without the Galaxy client: nobody is signed in.
+
+What it brought to the runtime so far:
+
+- **The process**: a DLL starts after the DLLs it imports from; the Universal C runtime's start-up tables read at
+  the guest's pointer size; an image placed high (the exe sits at `0x10900000`) gets the initial memory it needs.
+- **The version of Windows** an app is told is the registry's
+  ([spec](spec/platforms/windows.md#the-version-of-windows)); the recipe says Windows 7 SP1.
+- **user32**: the wide forms of the window functions, 64 window classes, class and window data, properties, the
+  system's colours, posted messages, the focus and the parent functions; dialogs answer that they are not made.
+- **Others**: the user's folders (`SHGetFolderPath`), `CreateDIBitmap`, global atoms, `lstrlen` and `lstrcmp`,
+  XInput 1.3 (no pad), DirectInput's Unicode interfaces, `COMCTL32`, `IMM32` and `ole32`'s small functions for
+  32-bit apps too (`rt/windows/`), a library `galaxy`. `fixtures/win32api` calls them (`tests/run.sh win32api`).
+- **Pipelines as a game meets them** ([rendering.md](rendering.md#pipelines)): the page asks for the rest of a
+  frame's new pipelines with the first one missing and waits for them together (one of the game's shaders took
+  103 ms to compile on an M1, one after another before); it keeps a record of the pipelines a run drew with and makes
+  them in the background at the next start, or from a recipe's `[shaders] pipelines`; `&pipelines=skip` draws on
+  without them. Measured on `fixtures/d3d11-pipes` (`tests/run.sh d3d11pipes d3d11pipesgfx`), not yet on the game.
+
+| # | Milestone | State |
+|---|---|---|
+| BS0 | census, the choices for each library | **done** (2026-12-18) |
+| BS1 | builds | its code, from an installed folder (`tests/run.sh bioshock`); the recipe names the installer and its steps, and `pisco build` has yet to make its 22 GB image |
+| BS2 | starts in Node, strict | as far as the Direct3D 11 device and swap chain (2026-12-18); then the memory is full |
+| BS3 | the first frame, in Node and then Chrome | only with the buffers' rings cut to 16 KiB by hand: frames in Node (74,517 in a run, 2026-12-18), and in Chrome on an M1's GPU the logos' films and the main menu, drawn as they should be (2026-12-19; [bioshock.md](bioshock.md#in-chrome)). The code as it is fills the memory first: it needs Direct3D 11 buffers that cost what they are used for ([bioshock.md](bioshock.md#the-constant-buffers)) |
+| BS4 | the menu, sound, a level | with the same trial the menu answers the keyboard and the mouse; a new game loads its first level and plays its opening (the film in the plane, the title, the sea from under water), once the recipe says four processors: on one the game waits for ever for task threads it did not start ([bioshock.md](bioshock.md#the-task-threads)). At the surface it shows the hint to move; much of that scene is not drawn yet |
 
 ## Linux x64
 
@@ -437,8 +511,18 @@ reasoning and the measurements that chose it: [folded](folded.md#kernel-as-an-ap
 
 - 64-bit exceptions resume at the landing pads the lifter finds: GCC / LLVM LSDA, C scope tables, MSVC FH3 catch
   and cleanup funclets and catch continuations, and FH4's compressed tables (handlers named by a local
-  `__GSHandlerCheck_EH4` too). 32-bit apps have no exception
-  dispatch yet.
+  `__GSHandlerCheck_EH4` too).
+- 32-bit exceptions ([how-it-works.md](how-it-works.md), "Exceptions in 32-bit code"; `tests/run.sh seh32 seh32dll`):
+  - A fault of the CPU (an access violation, a division by zero, an illegal instruction) is not raised as an
+    exception: it stops the app, as before. Only what the app raises itself is dispatched (`RaiseException`, `throw`).
+  - A handler that continues at another address than the raise's can only continue at a landing pad.
+  - A `longjmp` of the lifted C runtime finds its function by the stack pointer and the place to resume at. If a
+    function calls itself and the inner call was entered above the `setjmp`'s stack pointer (after the caller dropped
+    a call's arguments), the inner one is taken. Not seen; the fixtures do not build such a case.
+  - The runtime's own `msvcrt.dll` has no `_except_handler4_common` (an exe built by Visual C++ 2005 or later calls
+    it): such an app takes Microsoft's C runtime DLL, lifted.
+  - A program built by GCC's MinGW (its unwinder returns to the landing pad) does not unwind. llvm-mingw's does.
+  - Vectored handlers are not called for a 32-bit app.
 - 32-bit apps: 3DNow is not lifted (the virtual CPU does not report it, so apps take other paths). Direct3D 9 has no
   device loss and no `Reset`, and `CreateQuery` answers `D3DERR_NOTAVAILABLE`. It draws without the stencil test and
   user clip planes, table fog as vertex fog, and a `Clear` of part of a target clears all of it; its fixed-function

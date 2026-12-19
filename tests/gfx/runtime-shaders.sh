@@ -34,7 +34,7 @@ for (const [name, c] of Object.entries(got)) { fs.writeFileSync(path.join(cso, `
 fs.writeFileSync(out, h);
 EOF
 "$MINGW/bin/x86_64-w64-mingw32-clang" -O2 -I$d/gen fixtures/d3d11-runtime/runtime.c -o $d/game/runtime.exe -ld3d11 -ldxgi -ldxguid -luuid -luser32 -lgdi32 || { echo "runtime.c did not build"; exit 1; }
-if ! { [ $d/app/app.wasm -nt $d/game/runtime.exe ] && [ $d/app/app.wasm -nt rt/windows-x64/d3d11.c ]; }; then
+if ! { [ $d/app/app.wasm -nt $d/game/runtime.exe ] && [ $d/app/app.wasm -nt rt/windows/d3d11.c ]; }; then
   JOBS=${JOBS:-1} BASE=windows-x64 tools/build-app.sh $d/game/runtime.exe $d/app > $d/build.log 2>&1 || { echo "runtime.exe did not lift or compile ($d/build.log)"; exit 1; }
 fi
 want="runtime: 10 frames"

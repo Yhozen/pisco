@@ -1,0 +1,10 @@
+LIBRARY kernel32.dll
+EXPORTS
+RaiseException@16
+RtlUnwind@16
+SetUnhandledExceptionFilter@4
+GetCommandLineA@0
+CreateThread@24
+WaitForSingleObject@8
+CloseHandle@4
+ExitProcess@4

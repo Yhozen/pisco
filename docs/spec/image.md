@@ -10,7 +10,11 @@ index.json                an image index with one manifest; its annotation org.o
 blobs/sha256/<digest>     the manifest, the config and the layers, each named by its sha256
 ```
 
-A host must check every blob it reads against its digest.
+A host must check every blob it reads against its digest. One exception: a file layer of more than 1 GiB in a
+folder on the host's own disk, written there by a builder or by a pull that checked it, a host may read without
+reading it through first, by the offsets of the files the app asks for (an app of 22 GB starts at once). A host that
+serves such a layer's files to a page still gives each one's sha256 in `drive.json`, and the page checks them
+([An image over HTTP](#an-image-over-http)).
 
 ## Media types
 
@@ -56,7 +60,7 @@ Each layer has the annotation `org.pisco.layer.role`, and `org.opencontainers.im
 | `base` | layer | the base's drive ([base.md](base.md)): its folders, files and the placeholders of the DLLs it answers for | by every app FROM the base |
 | `library` | layer | one per library the recipe names: a placeholder for each DLL it answers for | by every app that names it |
 | `app` | layer | the app's files: what the recipe's extract steps and `[files]` placed | never (below) |
-| `shaders` | layer | what the warm-up compiled ([recipe.md](recipe.md#warm-up)) and the shaders translated from the app's own files ([recipe.md](recipe.md#shaders)), in `shaders/` in the folder of the app's exe | never (below) |
+| `shaders` | layer | what the warm-up compiled ([recipe.md](recipe.md#warm-up)), the shaders translated from the app's own files and the record of pipelines a recipe ships ([recipe.md](recipe.md#shaders)), in `shaders/` in the folder of the app's exe | never (below) |
 | `module` | module | the module a host starts the app in | never (below) |
 | `program` | module | a module of one more program (a Linux app's, a machine's), named in the config | never (below) |
 <!-- /roles -->
@@ -128,7 +132,7 @@ A JSON document, written with sorted keys and no white space, that depends only 
 | `architecture` | OCI's name of the CPU: `386`, `amd64`, `6502` (not OCI's: the Atari 2600's and 800XL's CPU), `wasm` (a React Native app: its code is no machine's) |
 | `os` | the system the base imitates: `windows`, `linux`, `microvm`, `ps5`, `dos`, `atari2600`, `atari800xl`, `react-native` |
 | `abi` | the host interface the modules are built for: `pisco.host/0` ([host.md](host.md)) |
-| `run` | `exe` (for the machine: the kernel), `args`, and the platform's own: `display`; `initrd`, `cmdline` |
+| `run` | `exe` (for the machine: the kernel), `args`, and the platform's own: `display`; `initrd`, `cmdline`; `pipeline_wait`, the recipe's `[shaders] pipeline_wait` (null without it) |
 | `libraries` | the libraries the recipe names |
 | `dll` | the recipe's `builtin` DLLs |
 | `registry` | the registry the app sees: the base's and the recipe's, as `{ key, name, type: dword \| sz, value }`, sorted |

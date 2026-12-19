@@ -47,7 +47,7 @@ Each app:
 | `image` | for `pull`: the image's reference; null otherwise |
 | `unpublished` | why an app whose inputs are all `built_by` is not published (`packaging/registry.toml`), or null |
 | `level` | how far it is checked ([status.md](../status.md#levels)), or null |
-| `inputs` | each input: `id`, `kind` (`file`, `folder`), `file`, `how` (`built`, `publisher`, `yours`), `sha256` (a list, or null), `unpinned`, `url` (a list), `size`, `where`, and (added) `steam`: the recipe's [`[input.steam]`](recipe.md#steam), `{ app, depot, manifest, path }` (`depot` and `manifest` null when it has none), or null |
+| `inputs` | each input: `id`, `kind` (`file`, `folder`), `file`, `how` (`built`, `publisher`, `yours`), `sha256` (a list, or null), `unpinned`, `url` (a list), `size`, `where`, (added) `steam`: the recipe's [`[input.steam]`](recipe.md#steam), `{ app, depot, manifest, path }` (`depot` and `manifest` null when it has none), or null, and (added) `beside`: the recipe's [`[[input.beside]]`](recipe.md#files-beside-an-input), each `{ file, size, sha256 }` (empty when it has none) |
 | `install` | the command that installs it, or null. An input the person gives is an `--input` in it, unless Steam ships it: `pisco` finds that one in the person's Steam libraries |
 | `parts` | added: what its image holds, for an app made from this repository's sources ([below](#parts)) |
 | `licences` | added: its parts' licences as one SPDX expression |

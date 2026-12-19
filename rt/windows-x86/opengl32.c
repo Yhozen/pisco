@@ -52,7 +52,9 @@ enum {
 // ---- the GPU side: ids and records ----
 static u32 next_id = 0x40000000u;   // apart from the other front ends' ids
 static void rec(u32 op, const u32 *w, u32 n) { u8 *p = rt_gpu_rec_begin(op, 4 * n); memcpy(p, w, 4 * n); rt_gpu_rec_end_quiet(); }
+// (the window's two buffers, flags 1 and 2, are GPU_RESOURCE_SCALABLE: the host may draw them larger, rt/d3d12_cmd.h)
 static u32 resource(u32 dim, u32 format, u32 width, u32 height, u32 mips, u32 flags) {
+  if (flags & 3) flags |= GPU_RESOURCE_SCALABLE;
   u32 w[14] = {next_id++, dim, format, width, 0, height, 1, mips, 1, flags, 1, 0, 0, 0};
   rec(GPU_R_RESOURCE, w, 14); return w[0];
 }

@@ -41,17 +41,21 @@ IMP(kernel32, GetExitCodeThread) {
 IMP(kernel32, GetThreadPriority) { RET(0); }
 IMP(kernel32, SetThreadPriority) { RET(1); }
 IMP(kernel32, SetThreadGroupAffinity) { if (ARG(2)) memset((void *)GP(ARG(2)), 0, 16); RET(1); }
-IMP(kernel32, GetProcessAffinityMask) { u64 m = (1ull << sysconf(_SC_NPROCESSORS_ONLN)) - 1; if (ARG(1)) MP(ARG(1)) = m; if (ARG(2)) MP(ARG(2)) = m; RET(1); }
+// The processors Windows reports are the recipe's (cpu.processors; one when it says nothing), whatever the host has:
+// an app's threads run where the host puts them. BioShock Remastered starts its task threads only on more than one,
+// and waits for them for ever on one.
+#define PROCESSORS ((u32)rt_processors)
+IMP(kernel32, GetProcessAffinityMask) { u64 m = (1ull << PROCESSORS) - 1; if (ARG(1)) MP(ARG(1)) = m; if (ARG(2)) MP(ARG(2)) = m; RET(1); }
 IMP(kernel32, SetProcessAffinityMask) { RET(1); }
 // (thread, mask): the mask before, which is the process's (threads run where the host puts them); a mask with no
 // processor of the process's is ERROR_INVALID_PARAMETER
 IMP(kernel32, SetThreadAffinityMask) {
-  u64 m = (1ull << sysconf(_SC_NPROCESSORS_ONLN)) - 1;
+  u64 m = (1ull << PROCESSORS) - 1;
   if (!(ARG(1) & m)) { SET_LAST_ERROR(87); RET(0); return; }
   RET(m);
 }
 IMP(kernel32, GetProcessGroupAffinity) { u64 n = ARG(1); if (n && M16(n) >= 1) { M16(n) = 1; if (ARG(2)) M16(ARG(2)) = 0; RET(1); } else { if (n) M16(n) = 1; SET_LAST_ERROR(122); RET(0); } }
-IMP(kernel32, GetActiveProcessorCount) { RET(sysconf(_SC_NPROCESSORS_ONLN)); }
+IMP(kernel32, GetActiveProcessorCount) { RET(PROCESSORS); }
 IMP(kernel32, GetActiveProcessorGroupCount) { RET(1); }
 IMP(kernel32, GetLogicalProcessorInformationEx) { SET_LAST_ERROR(50); RET(0); }
 IMP(kernel32, GetNumaProcessorNodeEx) { if (ARG(1)) M16(ARG(1)) = 0; RET(1); }
@@ -68,7 +72,7 @@ IMP(kernel32, SleepEx) { imp_kernel32_Sleep(c); RET(0); }
 // SYSTEM_INFO: 48 bytes for a 64-bit guest, 36 for a 32-bit one (whose pointers and mask are 4 bytes: writing the
 // 64-bit layout into a 32-bit caller's frame overwrote its saved EBP)
 IMP(kernel32, GetSystemInfo) {
-  u64 p = ARG(0); u32 cpus = (u32)sysconf(_SC_NPROCESSORS_ONLN);
+  u64 p = ARG(0); u32 cpus = PROCESSORS;
 #if GUEST_BITS == 32
   memset((void *)GP(p), 0, 36);
   M16(p) = 0; M32(p + 4) = 4096; M32(p + 8) = 0x10000; M32(p + 12) = 0x7FFEFFFF;   // PROCESSOR_ARCHITECTURE_INTEL
@@ -93,7 +97,9 @@ IMP(kernel32, GetLastError) { RET(M32(THREAD(c)->teb + TEB_LAST_ERROR)); }
 IMP(kernel32, SetLastError) { SET_LAST_ERROR((u32)ARG(0)); }
 IMP(kernel32, FormatMessageA) { SET_LAST_ERROR(317); RET(0); }
 IMP(kernel32, FormatMessageW) { SET_LAST_ERROR(317); RET(0); }
-IMP(kernel32, SetUnhandledExceptionFilter) { RET(0); }
+// the filter asked when no frame takes an exception: kept, and called by a 32-bit app's dispatch (rt/windows-x86/seh32.c)
+u64 rt_top_filter;
+IMP(kernel32, SetUnhandledExceptionFilter) { u64 old = rt_top_filter; rt_top_filter = ARG(0); RET(old); }
 IMP(kernel32, OutputDebugStringA) { rt_log("debug: %s", GSTR(ARG(0))); }
 IMP(kernel32, OutputDebugStringW) { char *s = rt_narrow(GWSTR(ARG(0))); rt_log("debug: %s", s); free(s); }
 IMP(kernel32, IsDebuggerPresent) { RET(0); }
@@ -313,7 +319,7 @@ IMP(kernel32, VirtualAlloc) {
     if (rt_trace) rt_log("VirtualAlloc at a fixed address 0x%llx (+0x%llx): placed elsewhere", addr, size);
   }
   u64 p = rt_valloc(size, 65536);
-  if (!p) { SET_LAST_ERROR(8); RET(0); return; }
+  if (!p) { if (rt_trace) rt_log("VirtualAlloc: %llu bytes refused, with %llu MiB of memory (called from 0x%llx)", (unsigned long long)size, (unsigned long long)__builtin_wasm_memory_size(0) / 16, (unsigned long long)MP(R[RSP])); SET_LAST_ERROR(8); RET(0); return; }
   u64 pages = (size + 4095) >> 12;
   Region *r = malloc(sizeof *r); r->base = p; r->size = pages << 12; r->protect = r->cprotect = prot;
   r->committed = calloc(1, (pages + 7) >> 3); r->dirty = calloc(1, (pages + 7) >> 3);
@@ -354,6 +360,30 @@ static void put_mbi(u64 out, u64 base, u64 alloc, u32 aprot, u64 size, u32 state
   M64(out) = base; M64(out + 8) = alloc; M32(out + 16) = aprot; M64(out + 24) = size; M32(out + 32) = state; M32(out + 36) = prot; M32(out + 40) = 0x20000;
 #endif
 }
+#if GUEST_BITS == 32
+// A page of a lifted image, for a 32-bit app: MEM_IMAGE, the image's base, and the protection its section's flags
+// give (the headers: read-only). Microsoft's C runtime asks before it trusts a __try's scope table
+// (_ValidateEH3RN, in _except_handler3): the table must be in an image, in a section that is not writable.
+// A 64-bit app is still told "private, read-write": no title was measured with another answer.
+static int image_query(u64 a, u64 out) {
+  const ModuleDef *m = rt_module_of(a);
+  if (!m) return 0;
+  u32 base = (u32)m->base, page = (u32)a & ~4095u, lo = base, hi = base + 0x1000, prot = 2, pe = M32(base + 0x3C);
+  if (M16(base) == 0x5A4D && pe < 0xF00 && M32(base + pe) == 0x4550) {
+    u32 n = M16(base + pe + 6), s = base + pe + 24 + M16(base + pe + 20);
+    for (u32 i = 0; i < n && s + 40 * i + 40 <= base + 0x1000; i++) {
+      u32 h = s + 40 * i, va = base + M32(h + 12), size = M32(h + 8) > M32(h + 16) ? M32(h + 8) : M32(h + 16), flags = M32(h + 36);
+      if (page < va || page >= va + ((size + 4095) & ~4095u)) continue;
+      lo = va; hi = va + ((size + 4095) & ~4095u);
+      prot = flags & 0x80000000u ? (flags & 0x20000000u ? 0x40 : 4) : flags & 0x20000000u ? 0x20 : 2;
+    }
+  }
+  if (page < lo || page >= hi) { lo = page; hi = page + 4096; }
+  memset((void *)GP(out), 0, 28);
+  M32(out) = page; M32(out + 4) = base; M32(out + 8) = 0x80; M32(out + 12) = hi - page; M32(out + 16) = 0x1000; M32(out + 20) = prot; M32(out + 24) = 0x1000000;
+  return 1;
+}
+#endif
 static void virtual_query(Cpu *c, u64 a, u64 out) {
   u32 n = GUEST_BITS == 32 ? 28 : 48;
   pthread_mutex_lock(&region_lock);
@@ -365,6 +395,9 @@ static void virtual_query(Cpu *c, u64 a, u64 out) {
     pthread_mutex_unlock(&region_lock); RET(n); return;
   }
   pthread_mutex_unlock(&region_lock);
+#if GUEST_BITS == 32
+  if (image_query(a, out)) { RET(n); return; }
+#endif
   put_mbi(out, a & ~4095ull, a & ~4095ull, 4, 4096, 0x1000, 4);
   RET(n);
 }
@@ -415,7 +448,12 @@ static u64 asked_size(void *p) {   // a block the heap functions did not hand ou
   pthread_mutex_unlock(&asked_lock);
   return n;
 }
-IMP(kernel32, HeapAlloc) { u64 n = ARG(2); void *p = (ARG(1) & 8) ? calloc(1, n ? n : 1) : malloc(n ? n : 1); if (!(ARG(1) & 8)) heap_fresh(p, 0, n); asked_put(p, n); RET((uptr)p); }
+IMP(kernel32, HeapAlloc) { u64 n = ARG(2); void *p = (ARG(1) & 8) ? calloc(1, n ? n : 1) : malloc(n ? n : 1);
+  if (!p) {   // said: an app's own "out of memory" comes far from its cause
+    rt_log("HeapAlloc: %llu bytes refused, with %llu MiB of memory (called from 0x%llx)", (unsigned long long)n, (unsigned long long)__builtin_wasm_memory_size(0) / 16, (unsigned long long)MP(R[RSP]));
+    SET_LAST_ERROR(8); RET(0); return;   // ERROR_NOT_ENOUGH_MEMORY
+  }
+  if (!(ARG(1) & 8)) heap_fresh(p, 0, n); asked_put(p, n); RET((uptr)p); }
 // The global heap of 16-bit Windows: a handle is the block itself (GMEM_MOVEABLE blocks never move), locked or not
 IMP(kernel32, GlobalAlloc) { u64 n = ARG(1); void *p = (ARG(0) & 0x40) ? calloc(1, n ? n : 1) : malloc(n ? n : 1); if (!(ARG(0) & 0x40)) heap_fresh(p, 0, n); asked_put(p, n); RET((uptr)p); }
 IMP(kernel32, GlobalFree) { void *p = (void *)GP(ARG(0)); asked_drop(p); free(p); RET(0); }

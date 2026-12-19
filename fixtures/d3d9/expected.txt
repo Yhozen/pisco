@@ -1,0 +1,4 @@
+d3d9scene: fill 32x32 checksum 30d56705 (1,1)=204060 (5,7)=c08040 (10,10)=00ff00
+d3d9scene: level 16x16 checksum 363ec9c5 (2,2)=c04020 (12,2)=20c040 (12,12)=2040c0
+d3d9scene: target 64x64 inside (20,20)=ff8000 outside (60,60)=102040
+d3d9scene: 60 frames

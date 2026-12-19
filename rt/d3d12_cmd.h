@@ -45,6 +45,18 @@
 // to read): what the GPU writes to it is not read back into its backing. The back end holds those bytes: it does not
 // take them from the backing again until the app writes them (GPU_L_BUFFER_HOME, or a GPU_L_MEM_ operation there)
 #define GPU_RESOURCE_WRITE_ONLY 0x40000000u
+// a 2D render target or depth buffer (one level, one layer) the back end may make larger than it is told: the host's
+// render scale (docs/rendering.md) draws it with that many texels a pixel each way. Every record still names its
+// pixels in the size the resource was created with (a pass's viewport and scissor, a write's rectangle, a read-back's
+// rows), and a draw reads it only through normalized coordinates. Direct3D 9's and OpenGL's targets have it; a front
+// end whose shaders read a target by its pixels (Direct3D 11 and 12, Vulkan) does not set it
+#define GPU_RESOURCE_SCALABLE 0x20000000u
+// a buffer with backing whose every write in guest memory the front end reports, before work that reads the bytes:
+// a write by the CPU with GPU_L_BUFFER_HOME (its bytes), a write by the GPU's work by that work. What the back end has
+// sent of it is then current until a report, and is not sent again. Direct3D 11's buffers but staging ones (whose
+// writes Map and Unmap, UpdateSubresource and the copies report: rt/windows/d3d11.c). Without it a buffer's bytes are
+// sent in each submission that reads them (Direct3D 12's, which an app maps and writes with no call)
+#define GPU_RESOURCE_REPORTED 0x10000000u
 // id
 #define GPU_R_DESTROY 2
 // id, bytes, the serialized root signature (RTS0 part or a whole container holding one)
@@ -220,9 +232,10 @@
 // a dispatch whose group counts the GPU reads from a buffer (DispatchIndirect): buffer resource id, offset lo, hi;
 // there: x, y, z (WebGPU's dispatchWorkgroupsIndirect)
 #define GPU_L_DISPATCH_INDIRECT 38
-// the app writes bytes of a GPU_RESOURCE_WRITE_ONLY buffer: buffer resource id, offset lo, hi, bytes lo, hi, keep.
-// They are the backing's again. keep 1: the app writes only some of them, so what the GPU wrote of them is read back
-// into the backing first, and the front end waits for that
+// the app writes bytes of a GPU_RESOURCE_WRITE_ONLY or GPU_RESOURCE_REPORTED buffer: buffer resource id, offset lo,
+// hi, bytes lo, hi, keep. They are the backing's again: what the back end sent or held of them is old. keep 1: the app
+// writes only some of them, so what the GPU wrote of them is read back into the backing first, and the front end waits
+// for that. A report of a write already made (keep 0) comes after the write and before the work that reads the bytes
 #define GPU_L_BUFFER_HOME 39
 // a region of a texture drawn into a region of another, scaled (Vulkan's vkCmdBlitImage): destination id, subresource,
 // x0, y0, x1, y1, source id, subresource, x0, y0, x1, y1 (signed; x1 < x0 or y1 < y0 mirrors), filter (0 nearest, 1

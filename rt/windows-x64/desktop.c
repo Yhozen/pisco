@@ -720,14 +720,9 @@ IMP(kernel32, GetSystemTimes) {
   if (ARG(2)) M64(ARG(2)) = ft;
   RET(1);
 }
-// (frames to skip, frames, buffer, hash): the lifted code keeps no frames to walk: none captured
-IMP(kernel32, RtlCaptureStackBackTrace) { if (ARG(3)) M32(ARG(3)) = 0; RET(0); }
 IMP(kernel32, SetConsoleTextAttribute) { RET(1); }
 IMP(kernel32, SetConsoleCtrlHandler) { RET(1); }
 IMP(kernel32, AttachConsole) { SET_LAST_ERROR(6); RET(0); }   // there is no parent console
-// (buffer, &size): the machine's name, "PISCO"; the size without the zero
-IMP(kernel32, GetComputerNameA) { u32 n = M32(ARG(1)); if (n < 6) { M32(ARG(1)) = 6; SET_LAST_ERROR(111); RET(0); return; } strcpy(GSTR(ARG(0)), "PISCO"); M32(ARG(1)) = 5; RET(1); }
-IMP(kernel32, GetComputerNameW) { u32 n = M32(ARG(1)); if (n < 6) { M32(ARG(1)) = 6; SET_LAST_ERROR(111); RET(0); return; } put_wide(ARG(0), "PISCO", 6); M32(ARG(1)) = 5; RET(1); }
 // (buffer, &size): the user, "player" (the base's C:\Users\player); the size with the zero
 IMP(advapi32, GetUserNameA) { u32 n = M32(ARG(1)); M32(ARG(1)) = 7; if (n < 7) { SET_LAST_ERROR(122); RET(0); return; } strcpy(GSTR(ARG(0)), "player"); RET(1); }
 IMP(advapi32, GetUserNameW) { u32 n = M32(ARG(1)); M32(ARG(1)) = 7; if (n < 7) { SET_LAST_ERROR(122); RET(0); return; } put_wide(ARG(0), "player", 7); RET(1); }
@@ -785,23 +780,6 @@ IMP(shell32, SHGetFolderPathW) {
   if ((u32)ARG(1) & 0x8000) { char p[260]; for (const char *s = f; (s = strchr(s + 1, '\\'));) { snprintf(p, sizeof p, "%.*s", (int)(s - f), f); if (strlen(p) > 2) vfs_mkdir(p); } vfs_mkdir(f); }
   put_wide(ARG(4), f, 260); RET(0);
 }
-IMP(ole32, CoTaskMemFree) { free((void *)GP(ARG(0))); }
-IMP(ole32, CoTaskMemAlloc) { RET((uptr)malloc(ARG(0) ? ARG(0) : 1)); }
-// (GUID *): version 4, from the runtime's random numbers
-IMP(ole32, CoCreateGuid) {
-  u64 g = ARG(0); for (int i = 0; i < 16; i++) M8(g + i) = (u8)rand();
-  M8(g + 7) = (M8(g + 7) & 0x0F) | 0x40; M8(g + 8) = (M8(g + 8) & 0x3F) | 0x80;
-  RET(0);
-}
-// (PROPVARIANT *): its type at 0, its value at 8; a string or a blob is the callee's CoTaskMemAlloc, freed here (as
-// wasapi.c's weak one does: this one is linked when both are, and a device's name read by FMOD was left allocated)
-IMP(ole32, PropVariantClear) {
-  u64 v = ARG(0); if (!v) { RET(0); return; }
-  u16 vt = M16(v);
-  if (vt == 31 || vt == 30) free((void *)GP(MP(v + 8)));             // VT_LPWSTR, VT_LPSTR
-  if (vt == 65) free((void *)GP(MP(v + 8 + PTR_SIZE)));               // VT_BLOB: size, then the bytes
-  memset((void *)GP(v), 0, 16 + PTR_SIZE); RET(0);
-}
 IMP(rpcrt4, UuidCreate) { // a random (version 4) UUID, as CoCreateGuid's: RPC_S_OK
   u64 g = ARG(0); for (int i = 0; i < 16; i++) M8(g + i) = (u8)rand();
   M8(g + 7) = (M8(g + 7) & 0x0F) | 0x40; M8(g + 8) = (M8(g + 8) & 0x3F) | 0x80;
@@ -811,25 +789,6 @@ IMP(rpcrt4, UuidCreate) { // a random (version 4) UUID, as CoCreateGuid's: RPC_S
 void imp_ole32_CoInitialize(Cpu *c); void imp_ole32_CoUninitialize(Cpu *c);
 IMP(ole32, OleInitialize) { imp_ole32_CoInitialize(c); }   // (reserved): S_OK, or S_FALSE when it was already
 IMP(ole32, OleUninitialize) { imp_ole32_CoUninitialize(c); }
-// (text, &CLSID): "{xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}" read; no text is CLSID_NULL. Anything else would be a
-// ProgID, which the registry here does not list: CO_E_CLASSSTRING, as Windows answers for one it does not know
-IMP(ole32, CLSIDFromString) {
-  u64 s = ARG(0), g = ARG(1); u8 b[16] = {0}; int ok = 1;
-  if (!g) { RET(E_INVALIDARG); return; }
-  if (s && M16(s)) {
-    static const u8 at[16] = {1, 3, 5, 7, 10, 12, 15, 17, 20, 22, 25, 27, 29, 31, 33, 35};   // each byte's two digits, as text
-    ok = M16(s) == '{' && M16(s + 2 * 37) == '}' && M16(s + 2 * 38) == 0;
-    for (int i = 0; ok && i < 37; i++) {
-      u16 ch = M16(s + 2 * i); int dash = i == 9 || i == 14 || i == 19 || i == 24;
-      if (i && (dash ? ch != '-' : !(ch < 128 && isxdigit(ch)))) ok = 0;
-    }
-    for (int i = 0; ok && i < 16; i++) { char h[3] = {(char)M16(s + 2 * at[i]), (char)M16(s + 2 * at[i] + 2), 0}; b[i] = (u8)strtoul(h, 0, 16); }
-    // Data1, Data2 and Data3 are little-endian numbers; the last eight bytes are as written
-    u8 o[16] = {b[3], b[2], b[1], b[0], b[5], b[4], b[7], b[6]}; memcpy(o + 8, b + 8, 8); memcpy(b, o, 16);
-  }
-  if (!ok) { memset((void *)GP(g), 0, 16); RET(0x800401F3u); return; }   // CO_E_CLASSSTRING
-  memcpy((void *)GP(g), b, 16); RET(0);
-}
 
 // ---- shlwapi #12, SHCreateMemStream(bytes, size): an IStream on a copy of the bytes, growing as it is written ----
 typedef struct { u64 vtbl; u32 magic, refs; u8 *data; u64 size, cap, pos; } MemStream;
@@ -900,26 +859,11 @@ IMP(kernel32, SetInformationJobObject) { SET_LAST_ERROR(6); RET(0); }
 IMP(kernel32, TerminateJobObject) { SET_LAST_ERROR(6); RET(0); }
 
 // ---- times and the environment ----
-// SYSTEMTIME (year, month, weekday, day, hour, minute, second, ms; 16-bit each) to a FILETIME (100 ns since 1601)
-IMP(kernel32, SystemTimeToFileTime) {
-  u64 st = ARG(0); s64 y = M16(st), m = M16(st + 2), d = M16(st + 6);
-  if (m < 1 || m > 12 || d < 1 || d > 31 || M16(st + 8) > 23 || M16(st + 10) > 59 || M16(st + 12) > 59 || M16(st + 14) > 999 || y < 1601) { SET_LAST_ERROR(87); RET(0); return; }
-  y -= m <= 2; s64 era = y / 400, yoe = y - era * 400, doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1, doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-  s64 days = era * 146097 + doe - 719468;   // days since 1970-01-01
-  s64 s = days * 86400 + M16(st + 8) * 3600 + M16(st + 10) * 60 + M16(st + 12);
-  M64(ARG(1)) = (u64)(s * 10000000 + (s64)M16(st + 14) * 10000 + 116444736000000000ll); RET(1);
-}
 // The environment is empty (GetEnvironmentVariableW finds nothing): its block is the two zeros that end it
 IMP(kernel32, GetEnvironmentStringsW) { RET((uptr)calloc(1, 4)); }
 IMP(kernel32, FreeEnvironmentStringsW) { free((void *)GP(ARG(0))); RET(1); }
 IMP(kernel32, SetEnvironmentVariableW) { RET(1); }   // accepted, not kept
 IMP(kernel32, SetHandleInformation) { RET(1); }
-// (root): DRIVE_FIXED (3) for C: (the current drive, when there is no root) and any other drive the app's file system
-// has (S: for saves), DRIVE_NO_ROOT_DIR (1) for the others
-IMP(kernel32, GetDriveTypeW) {
-  u16 d = ARG(0) && M16(ARG(0)) ? M16(ARG(0)) : 'C'; char root[4] = {(char)(d < 128 ? d : '?'), ':', '\\', 0};
-  RET(d == 'C' || d == 'c' || vfs_stat(root, 0) == 2 ? 3 : 1);
-}
 IMP(kernel32, ReadConsoleW) { SET_LAST_ERROR(6); RET(0); }   // there is no console to read
 IMP(kernel32, FreeLibraryAndExitThread) { rt_thread_exit(c, (u32)ARG(1)); }   // the library stays
 

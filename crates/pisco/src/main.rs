@@ -32,6 +32,7 @@ mod events;
 mod gen;
 mod installers;
 mod kit;
+mod msi;
 mod native;
 mod oci;
 mod page;
@@ -294,6 +295,7 @@ fn recipe_cmd(a: &Args) -> R<()> {
         for k in recipe::DLL_CHOICES { println!("dll-choice {k}"); }
         for k in recipe::QUIRKS { println!("quirk {k}"); }
         for k in recipe::STEAM_KEYS { println!("steam-key {k}"); }
+        for k in recipe::BESIDE_KEYS { println!("beside-key {k}"); }
         for k in recipe::BASE_KEYS { println!("base-key {k}"); }
         return Ok(());
     }
@@ -303,9 +305,10 @@ fn recipe_cmd(a: &Args) -> R<()> {
     let j = json!({
         "schema": 1, "name": r.name, "from": r.from, "platform": r.platform, "libraries": r.libraries,
         "about": { "display_name": r.display_name, "version": r.version, "revision": r.revision },
-        "inputs": r.inputs.iter().map(|i| json!({ "id": i.id, "kind": if i.folder { "folder" } else { "file" }, "file": i.file, "files": i.files, "pin": pin(&i.pin), "url": i.urls, "size": i.size, "where": i.where_, "steam": i.steam.as_ref().map(|x| json!({ "app": x.app, "depot": x.depot, "manifest": x.manifest, "path": x.path })) })).collect::<Vec<_>>(),
-        "run": { "exe": r.exe, "display": r.display, "args": r.args, "initrd": r.initrd, "cmdline": r.cmdline },
-        "cpu": { "features": r.cpu }, "dll": r.dll, "files": r.files, "quirks": { "heap_fill": r.heap_fill, "vsync": r.vsync_forced.then_some("forced") }, "permissions": { "network": r.network },
+        "inputs": r.inputs.iter().map(|i| json!({ "id": i.id, "kind": if i.folder { "folder" } else { "file" }, "file": i.file, "files": i.files, "pin": pin(&i.pin), "url": i.urls, "size": i.size, "where": i.where_, "steam": i.steam.as_ref().map(|x| json!({ "app": x.app, "depot": x.depot, "manifest": x.manifest, "path": x.path })),
+            "beside": i.beside.iter().map(|b| json!({ "file": b.file, "size": b.size, "sha256": b.sha256 })).collect::<Vec<_>>() })).collect::<Vec<_>>(),
+        "run": { "exe": r.exe, "display": r.display, "args": r.args, "initrd": r.initrd, "cmdline": r.cmdline, "pipeline_wait": r.pipeline_wait },
+        "cpu": { "features": r.cpu, "processors": r.processors }, "dll": r.dll, "files": r.files, "quirks": { "heap_fill": r.heap_fill, "vsync": r.vsync_forced.then_some("forced") }, "permissions": { "network": r.network },
         "registry": r.registry.iter().map(|v| match &v.data {
             recipe::RegData::Dword(n) => json!({ "key": v.key, "name": v.name, "type": "dword", "value": n }),
             recipe::RegData::Sz(s) => json!({ "key": v.key, "name": v.name, "type": "sz", "value": s }) }).collect::<Vec<_>>(),
@@ -496,10 +499,10 @@ fn inspect(a: &Args) -> R<()> {
         let role = l["annotations"][oci::ROLE].as_str().unwrap_or("");
         let mut extra = String::new();
         if l["mediaType"] == oci::LAYER {
-            let data = oci::blob(&img.dir, d)?;
-            let list = oci::tar_list(&data);
-            extra = format!(", {} files", list.iter().filter(|e| !e.3).count());
-            if a.flag("files") { for (n, _, size, dir) in &list { if !dir { extra.push_str(&format!("\n      {size:>10}  {n}")); } } }
+            // (its headers only: a layer of gigabytes is listed without reading its files)
+            let list = crate::web::parse_tar_file(&oci::blob_file(&img.dir, d, crate::web::CHECK_LAYER)?)?;
+            extra = format!(", {} files", list.iter().filter(|e| !e.dir).count());
+            if a.flag("files") { for e in &list { if !e.dir { extra.push_str(&format!("\n      {:>10}  {}", e.size, e.name)); } } }
         }
         println!("  {role:7} {d} {:>10} bytes  {}{extra}", l["size"], l["annotations"][oci::TITLE].as_str().unwrap_or(""));
     }

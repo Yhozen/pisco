@@ -82,8 +82,11 @@ static u32 dxgi_of(u32 format) {
   default: return 0;
   }
 }
-// GPU_R_RESOURCE: dimension 0 a buffer, 2 a 2D texture, 3 a volume; flags 1 a render target, 2 a depth buffer
+// GPU_R_RESOURCE: dimension 0 a buffer, 2 a 2D texture, 3 a volume; flags 1 a render target, 2 a depth buffer.
+// A target is GPU_RESOURCE_SCALABLE: nothing here reads one by its pixels (positions move by half a pixel of the
+// app's size, uniforms(); textures are read through normalized coordinates), so the host may draw it larger
 static u32 resource(u32 dim, u32 format, u32 width, u32 height, u32 depth, u32 mips, u32 flags) {
+  if (flags & 3) flags |= GPU_RESOURCE_SCALABLE;
   u32 w[14] = {next_id++, dim, format, width, 0, height, depth, mips, 1, flags, 1, 0, 0, 0};
   rec(GPU_R_RESOURCE, w, 14);
   return w[0];

@@ -1,0 +1,76 @@
+1 an int
+  caught int 42
+  caught "text"
+2 a class
+  Value 1 made
+  Value 101 copied from 1
+  caught by value: 101
+  Value 101 destroyed
+  Value 1 destroyed
+  Value 2 made
+  caught by reference: 2
+  Value 3 destroyed
+  Value 4 made
+  caught by const reference: 4
+  Value 4 destroyed
+3 base classes
+  caught Other&: 2
+  caught Base&: Derived 1
+  caught Base: Base 1
+  caught Other*: 2, adjusted
+  caught Root&: 7
+  caught Right: 9 8
+4 catch (...) and throw;
+  Value 5 made
+  caught by catch (...), thrown again
+  caught again: 5
+  Value 5 destroyed
+  caught again: 7
+5 several frames
+  + in the try block
+  + a
+  + b
+  + c
+  - c
+  - b
+  - a
+  - in the try block
+  caught int 7
+6 in a catch block
+  Value 10 made
+  + in the catch block
+  caught int 11 in the catch block
+  Value 20 made
+  caught 20 in the catch block
+  caught 20 again in the catch block
+  Value 20 destroyed
+  the catch block goes on: 10
+  - in the catch block
+  Value 10 destroyed
+  Value 30 made
+  + in the catch block
+  caught 30, throws an int
+  Value 30 destroyed
+  - in the catch block
+  caught int 31
+7 through qsort
+  + around qsort
+  Value 40 made
+  - around qsort
+  caught 40 after 3 calls
+  Value 40 destroyed
+8 std::exception
+  caught std::exception&: my error
+  caught MyError&: worse 99
+  caught std::exception: Unknown exception
+  caught std::exception&: a text
+  caught MyError&: 6
+9 where it goes on
+  0 42
+  sum 520 caught 25
+10 a thread
+  + in the thread
+  - in the thread
+  the thread is done, the first thread caught int 51
+11 many: 20000 caught, 20000 destroyed
+done
