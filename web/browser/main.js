@@ -35,7 +35,7 @@
 //          draws and the GPU ring's reader as they were before that work (docs/rendering.md#the-switch);
 //          &SW_GPU_VERIFY=1: what was sent of a buffer checked against guest memory at each use (web/gpu/sent.js);
 //          &SW_GPU_CAPTURE=<folder>: the GPU ring's records of some frames and the bytes they read (web/gpu/capture.js;
-//          SW_GPU_CAPTURE_FROM, SW_GPU_CAPTURE_FRAMES), sent to the server, which writes them into its --gpu-capture
+//          SW_GPU_CAPTURE_FROM or SW_GPU_CAPTURE_AT, SW_GPU_CAPTURE_FRAMES), sent to the server, which writes them into its --gpu-capture
 //          folder (tools/run-chrome.mjs: SW_GPU_CAPTURE=<folder under out/>), with the last frame as the shot gpu-capture
 //          Pipelines (docs/rendering.md#pipelines): &pipelines=skip (a draw whose pipeline is not made yet is not drawn,
 //          rather than the frame waiting for it), &pipelines=<ms> (a frame waits until <ms> after the last, then skips),
@@ -204,7 +204,7 @@ function startGpuCapture() {
   };
   const sink = { write(b) { parts.push(b); size += b.length; if (size >= 16 << 20) send(); },
     end(meta) { send(); chain = chain.then(() => fetch('/gpu-capture/end', { method: 'POST', body: JSON.stringify(meta, null, 1) })).then((r) => r.text()).then((t) => console.log(`gpu capture: ${t}`)); return chain; } };
-  const cap = startCapture({ memory, wide, from: +(q.get('SW_GPU_CAPTURE_FROM') || 0), frames: +(q.get('SW_GPU_CAPTURE_FRAMES') || 1), sink, log, host: 'page', onEnd: () => window.swGpu?.shot('gpu-capture') });
+  const cap = startCapture({ memory, wide, from: +(q.get('SW_GPU_CAPTURE_FROM') || 0), frames: +(q.get('SW_GPU_CAPTURE_FRAMES') || 1), shot: q.get('SW_GPU_CAPTURE_AT') || null, sink, log, host: 'page', onEnd: () => window.swGpu?.shot('gpu-capture') });
   return Object.assign(cap, { sent: () => chain });
 }
 // a session's checkpoint: the frame it names, to the server; and how fast frames came since the one before

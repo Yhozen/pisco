@@ -30,7 +30,7 @@
 //
 // SW_GPU_VERIFY=1: every buffer whose sent bytes are kept (sends) gets its copy from its creation, all it is sent goes
 // through that copy, and each time work reads a range of it the bytes counted as on the GPU (sent, not since
-// reported, not written by the GPU) are compared with guest memory. A page that differs is noted; once it is still
+// reported, not written by the GPU) are compared with guest memory. A block (256 bytes) that differs is noted; once it is still
 // different and still unreported 6 presents later (the front end may be 3 frames ahead, writing what a later report
 // covers), it is said: the buffer, the byte, its two values, and the last report of the buffer. Its count is in the
 // account's line.
@@ -99,30 +99,36 @@ export function sentBook({ memory, wide, g, log, write = null, verify = false })
   };
 
   // ---- SW_GPU_VERIFY ----
-  const noted = new Set();   // buffers with pages that differed: r.pend, page -> the frame it was noted
+  // buffers with blocks that differed: r.pend, a block's first byte -> the frame it was noted. (By the block, as writes
+  // are reported: by the 4 KiB page, a slot of a slab (d3d11.c) written each frame took back what was noted of its
+  // neighbours', and a write of theirs with no report was never said)
+  const noted = new Set();
   let told = 0;
   const check = (r, a, e) => {
     g.refresh(); const ga = g.gp(r.backing); stats.verify.compared += e - a;
     for (let p = a; p < e;) {
       p = copies.scan(r.shadow, ga, p, e, true); if (p >= e) break;
-      const page = p - p % 4096;
-      if (!r.said?.has(page)) { (r.pend ??= new Map()); if (!r.pend.has(page)) r.pend.set(page, stats.frames); noted.add(r); }
+      const page = p - p % 4096, end = Math.min(e, page + 4096), now = new Uint8Array(g.buf, ga, r.size), was = copies.bytes(r.shadow, 0, r.size);
+      for (let b = p - p % BLOCK; b < end; b += BLOCK) {
+        if (r.said?.has(b) || r.pend?.has(b)) continue;
+        let k = Math.max(b, p); const q = Math.min(end, b + BLOCK); while (k < q && now[k] === was[k]) k++;
+        if (k < q) { (r.pend ??= new Map()).set(b, stats.frames); noted.add(r); }
+      }
       p = page + 4096;
     }
   };
   const look = () => {
     for (const r of noted) {
-      for (const [page, at] of r.pend) {
+      for (const [b, at] of r.pend) {
         if (stats.frames - at < LAG) continue;
-        r.pend.delete(page);
-        const [a, e] = word4(r, page, 4096); g.refresh();
+        r.pend.delete(b);
+        if (!r.sentMap?.[b / BLOCK]) continue;   // (to be sent again)
+        const [x0, y0] = word4(r, b, BLOCK); g.refresh();
         const now = new Uint8Array(g.buf, g.gp(r.backing), r.size), was = copies.bytes(r.shadow, 0, r.size);
-        const m = r.sentMap, current = [];   // (the page's blocks still current, but what the GPU wrote)
-        for (let b = a / BLOCK; b < Math.ceil(e / BLOCK); b++) if (m?.[b]) current.push([b * BLOCK, Math.min(e, (b + 1) * BLOCK)]);
-        for (const [x, y] of current) for (const [p, q] of r.held?.length ? rangesPart(r.held, x, y, false) : [[x, y]]) {
+        for (const [p, q] of r.held?.length ? rangesPart(r.held, x0, y0, false) : [[x0, y0]]) {
           let k = p; while (k < q && now[k] === was[k]) k++;
           if (k >= q) continue;
-          stats.verify.missed++; (r.said ??= new Set()).add(page);   // (said once, until a report of it)
+          stats.verify.missed++; (r.said ??= new Set()).add(b);   // (said once, until a report of it)
           if (told++ < 20) {
             const last = r.lastReport ? `frame ${r.lastReport[0]}, bytes ${r.lastReport[1]} to ${r.lastReport[1] + r.lastReport[2]}` : 'none';
             const who = r.flags & REPORTED ? (r.flags & WRITE_ONLY ? 'UpdateSubresource or a copy' : 'Unmap') : 'a memory operation';
@@ -183,8 +189,8 @@ export function sentBook({ memory, wide, g, log, write = null, verify = false })
       r.cmpAt = 0;
       const [a, e] = word4(r, off, n), m = r.sentMap;
       if (m) setBlocks(r, Math.floor(a / BLOCK), Math.min(m.length, Math.ceil(e / BLOCK)), 0);
-      if (r.pend) for (const page of r.pend.keys()) if (page < e && page + 4096 > a) r.pend.delete(page);
-      if (r.said) for (const page of r.said) if (page < e && page + 4096 > a) r.said.delete(page);
+      if (r.pend) for (const b of r.pend.keys()) if (b < e && b + BLOCK > a) r.pend.delete(b);
+      if (r.said) for (const b of r.said) if (b < e && b + BLOCK > a) r.said.delete(b);
     },
     // the front end reports a write of the app's (GPU_L_BUFFER_HOME)
     reported(r, off, n) { if (r.flags & REPORTED) r.reported = true; r.lastReport = [stats.frames, off, n]; this.stale(r, off, n); },
