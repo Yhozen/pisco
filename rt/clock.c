@@ -45,7 +45,7 @@ u64 rt_clock_virtual_us(void) { return __atomic_load_n(&clock_virtual, __ATOMIC_
 // A present that waits for the display's vertical blank (a recipe's [quirks] vsync = "forced"): the blanks are every
 // 1/hz s of the host's clock from the first wait. A frame that comes later than its blank is shown at once and the
 // grid starts again from it, so a slow app does not wait a whole period more after every frame (as DXGI's Present,
-// rt/windows-x64/dxgi_swapchain.c). On a virtual clock a frame is its time already, and SW_PACE=off waits for nothing.
+// rt/windows/dxgi_swapchain.c). On a virtual clock a frame is its time already, and SW_PACE=off waits for nothing.
 void rt_clock_vblank_wait(u32 hz) {
   static int off = -1; if (off < 0) { const char *e = getenv("SW_PACE"); off = e && !strcmp(e, "off"); }
   if (rt_clock_virtual() || off || !hz) return;

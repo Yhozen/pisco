@@ -13,7 +13,7 @@
 // A step starts when the one before it ends; `ms` 0 means the oracle's player's own default (150 ms for a click,
 // 120 ms for a key, 30 ms for every 12 pixels of a move). `shot` writes "checkpoint <name> frame <n>" with the
 // Direct3D calls made since the checkpoint before, and marks the frame just presented for the host to save
-// (rt_session_shot: Direct3D 9's d3d9_gpu_shot, DXGI's in rt/windows-x64/dxgi_swapchain.c): where the oracle saves a
+// (rt_session_shot: Direct3D 9's d3d9_gpu_shot, DXGI's in rt/windows/dxgi_swapchain.c): where the oracle saves a
 // screenshot.
 #include "input.h"
 

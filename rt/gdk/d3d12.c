@@ -604,7 +604,7 @@ IMP(d3d12, CommandQueue_PresentX) { // (plane count, planes, parameters); a plan
   u64 planes = ARG(2);
   if (!ARG(1) || !planes || !M32(planes + 8)) { RET(S_OK); return; }
   rt_gpu_present(d3d12_id_of(M64(M64(planes + 0x10))), M64(planes), 1);
-  // as DXGI's Present (rt/windows-x64/dxgi_swapchain.c): a session plays on (rt/input.c); on a virtual clock
+  // as DXGI's Present (rt/windows/dxgi_swapchain.c): a session plays on (rt/input.c); on a virtual clock
   // (SW_CLOCK) a frame is its time
   static u32 presents;
   input_poll();
