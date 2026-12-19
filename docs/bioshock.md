@@ -349,6 +349,12 @@ Seen, on the M1's GPU and the same on SwiftShader:
   the recipe said four) and no key pressed; the other four, and W held from under water. The third, with four and
   no key, stayed at the hint for the 2 min it was watched. In Node, where nothing is drawn, three runs of the same
   sessions never left the level. Not explained.
+- **New pipelines, a first run.** The game makes 1,388 pixel and 651 vertex shaders (about 430 and 120 different) on
+  its loading screen, and 5 input layouts before them; the 31 s after the plane's film meet most of the 389
+  pipelines of a run. With every draw waiting for its pipeline (`pipelines=wait`), the longest frame there was 2.3 to
+  2.8 s when no cache had compiled the shaders. The page now compiles the 550 shaders ahead, two at a time, on the
+  loading screen and during the film, at the loading screen's 24 to 25 frames a second. The numbers, and what a
+  shipped record would do: [rendering.md](rendering.md#pipelines).
 - **Where the page's thread goes** (a trace of 8 s over the loading screen and the menu that followed, 44 frames a
   second): busy 77 % of the time; 34 % of its samples are in `writeBuffer`, 11 % in `writeTexture` (the film), 12 %
   in the back end's own code. The GPU process's main thread is busy 19 % of the time.

@@ -351,6 +351,22 @@ not the pipeline's state. Making modules earlier gains about nothing. A pipeline
 as the app makes the shader (BioShock Remastered makes its shaders on its loading screen, long before its draws)
 leaves each later pipeline of it 2 to 5 ms: foresight, below.
 
+What carries over from a guess to the pipeline a draw asks for, with the game's own pairs of shaders, states and
+vertex buffers (50 to 60 pixel shaders and the 25 or 26 vertex shaders of their most used pipelines, no cache had
+compiled them, one pipeline at a time, the machine busy, which makes all of them slower than above):
+
+| compiled before | the first real pipeline of a pixel shader | with a vertex shader not met before |
+|---|---|---|
+| nothing (3 runs) | 257 to 307 ms | 291 to 328 ms |
+| each pixel shader, plain targets or the game's (7 runs) | 50 to 87 ms | 85 to 143 ms |
+| the same, and each vertex shader with guessed vertex buffers, or its own with another stride (8 runs) | 45 to 71 ms | 77 to 116 ms |
+| the same, and each vertex shader with the vertex buffers it is drawn with, no pixel stage or a plain one (2 runs) | 30 to 33 ms | 31 to 38 ms |
+| each pixel shader with its own vertex shader, another target (1 run) | 14 ms | 13 ms |
+
+So the targets' format does not matter, and the vertex buffers do, down to the stride: Metal compiles the fetching
+of vertices into the vertex shader. In the game's record every slot's vertices are as far apart as its elements end
+(180 of 180), so the stride can be guessed from the input layout.
+
 ### What the back end did
 
 A draw whose pipeline was not made waited for it: the ring stopped there, and the next new pipeline was asked for
@@ -375,7 +391,11 @@ containers copied, the vertex shader's kept; nothing was ever let go.
   `skip`: a draw whose pipeline is not made is not drawn (the pipeline is made meanwhile, and drawn with when it is
   there); `<ms>`: a frame waits for pipelines only until that many milliseconds after the last frame was shown (its
   own work counts), then skips. Skipping changes the picture: what a skipped draw would have drawn is missing from
-  that frame, and from what later passes read of it (a shadow map, a G-buffer). It is off by default for that.
+  that frame, and from what later passes read of it (a shadow map, a G-buffer). It is off by default for that. What
+  is drawn once and kept (a texture the app renders into a single time) stays without it, and no counter says so
+  later. A draw skipped inside an occlusion query counts as one sample seen: left at 0, the query told the app that
+  the thing was hidden, and the app itself left it out of the frames after (the fixture's image part: 25 of 30
+  queries saw nothing, now none).
 - **A recipe's default**: `[shaders] pipeline_wait = <ms>` ([spec](spec/recipe.md#shaders)) goes into the image's
   config (`run.pipeline_wait`), and the page takes it as `&pipelines=<ms>` unless the query says another. An app
   that must keep its frames short (a game that counts its own time a frame, below) says so in its recipe.
@@ -383,24 +403,26 @@ containers copied, the vertex shader's kept; nothing was ever let go.
   (`GPU_R_SHADER_MADE`, [host.md](spec/host.md#rings)), with its bytes. The page compiles each new one once, in the
   background, on a pipeline it guesses. A pixel shader's: a vertex shader made to give exactly what it takes, and
   the targets, depth and primitive most drawn with in the records (a plain target of the output's kind where none
-  fits). A vertex shader's: a vertex buffer for its inputs, a depth buffer, no pixel stage. In the order the shaders
-  were made, two at a time, none while draws have four or more pipelines being made; no draw waits for one. A shader
+  fits). A vertex shader's: the vertex buffers of the first input layout the app made for its
+  signature (`GPU_R_LAYOUT_MADE`; a slot's vertices as far apart as its elements end), a depth buffer, no pixel
+  stage; until there is such a layout it is held. In the order the shaders were made, two at a time, none while draws have four or more pipelines being made; no draw waits for one. A shader
   made again, one already drawn with, or one a record has a pipeline of (the warm-up makes that one) is passed over.
-  Metal keeps what it compiled of the shader, so the first pipeline a draw then asks for costs less (the game,
-  below). `&foresight=0` turns it off.
+  Metal keeps what it compiled of the shader, so the first pipeline a draw then asks for costs less (what carries
+  over, and the game, below). `&foresight=0` turns it off.
 - **The counters**, in both back ends' stats: `stats.pipes` in the page (`made`, `asked` at a draw, `scouted` ahead
   of their draws, `compute`, `failed`, `waits`, `waited` ms, `longest`, `skipped`, shader `modules`, `translated`
   here, `stored`, and the warm-up's), and `stats.frameGaps` (the longest time between two presents, how many over 50
   and 250 ms). The page says them in a line when the app ends:
   ```
-  gpu pipelines: 400 made (20 at a draw, 380 ahead of their draws, 0 compute), 146 waits of 12472 ms in all (the
-  longest 697 ms), 0 draws skipped (wait), 104 shader modules (104 shaders translated here, 0 from the page's store);
-  warm-up: 0 of 0 recorded made (0 then used by a draw), 0 drawn with before; foresight: 40 of 100 pixel shaders
-  compiled ahead (12 then drawn with), 60 passed over; frames: the longest gap 710 ms, ...
+  gpu pipelines: 400 made (20 at a draw, 380 ahead of their draws, 0 compute), 142 waits of 75607 ms in all (the
+  longest 6673 ms), 0 draws skipped (wait), 104 shader modules (104 shaders translated here, 0 from the page's store);
+  warm-up: 0 of 0 recorded made (0 then used by a draw), 0 drawn with before; foresight: 37 of 100 pixel and 2 of 4
+  vertex shaders compiled ahead (2 then drawn with), 65 passed over; frames: the longest gap 6755 ms, ...
   ```
-  Node's null back end counts the different pipelines the lists' draws need, as the page keys them, and the shaders
-  it was told of (`pisco: gpu pipelines (null back end): 400 different pipelines drawn with; 4 vertex and 100 pixel
-  shaders made before their pipelines`).
+  (the fixture on SwiftShader, on a machine busy with other builds.) Node's null back end counts the different
+  pipelines the lists' draws need, as the page keys them, and the shaders and layouts it was told of (`pisco: gpu
+  pipelines (null back end): 400 different pipelines drawn with; 4 vertex and 100 pixel shaders and 1 input layouts
+  made before their pipelines`).
 - **The record and the warm-up.** The page records every pipeline drawn with (its key: the WebGPU descriptor with
   each module named by its shader's digest; [the format](spec/shaders.md#the-pipelines-record)) and how many frames
   used it. It keeps the record in its own storage, OPFS (`pisco-pipelines/<app>.txt.gz`, gzipped: 16,384 pipelines
@@ -464,12 +486,46 @@ page's own process: 913 and 949 MiB, most of it the app's memory.
 The machine was shared with other work while these ran; runs of the same build varied by up to a quarter, so the
 ranges are of three to six runs where there are ranges.
 
+#### BioShock Remastered
+
+Its first level on the M1 (Metal, Chrome 159, the real clock): the 31 s after the plane's film, where the game meets
+most of its pipelines. Frames over 67 ms count because the game itself loses time on them.
+
+With Metal's cache warm from runs before, the page's own storage empty (a first run in a new profile) or kept (a
+second one):
+
+| | frames over 67 ms | time past 67 ms | the longest | draws skipped |
+|---|---|---|---|---|
+| `wait`, first run (2 runs) | 5, 6 | 254, 659 ms | 289 ms (the first) | 0 |
+| `wait`, second run | 2 | 74 ms | 107 ms | 0 |
+| `pipelines=40`, first run (2 runs) | 1, 1 | 5, 4 ms | | 406, 645 |
+| `pipelines=40`, second run | 0 | 0 | | 69 |
+
+That is not a first run on another machine: macOS keeps Metal's compiled shaders for each app, whatever the
+profile, and the folder is the person's own Chrome's too, so a test must not empty it. For a cold run every shader
+module the page made was given a branch no run takes, with a constant of that run's own: no cache had compiled it.
+
+| every shader compiled nowhere before | frames over 67 ms | time past 67 ms | the longest | waited by its end | draws skipped |
+|---|---|---|---|---|---|
+| `wait`, `foresight=0` (3 runs) | 31 to 32 | 10.6 to 13.7 s | 2.3 to 2.8 s | 13.5 to 17.0 s | 0 |
+| `wait`, foresight, vertex buffers guessed without the input layout (2 runs) | 22 to 23 | 5.7 to 6.3 s | 1.6 s | 8.6 to 8.8 s | 0 |
+| `wait`, the shaders' translations and a record of 389 pipelines shipped (1 run) | 1 | 155 ms | 222 ms | 1.2 s | 0 |
+| `pipelines=40`, `foresight=0` (2 runs) | 3 to 4 | 26 to 39 ms | 83 ms | 6.3 to 6.9 s | 2,155 to 2,350 |
+| `pipelines=40`, foresight, as above (1 run) | 4 | 43 ms | 86 ms | 4.6 s | 1,584 |
+| `pipelines=40`, translations and record shipped (1 run) | 0 | 0 | 54 ms | 0.45 s | 1,209 |
+
+The loading screen kept 24.0 to 24.9 frames a second with foresight and without. The game makes its shaders in about
+3 s when it starts; foresight compiled the 550 different ones in about 29 s, before the film. A shipped record is by
+far the better first run: the warm-up makes the very pipelines the draws ask for, where foresight makes their shaders.
+
 ### Not done
 
-- **The game with this change.** Its counts are above; its first level's frames with the pipelines asked for
-  together, with a record, or with `pipelines=skip` were not measured here. From the table of the game's shaders:
-  a frame meeting 8 new pipelines waited for 8 one after another (about 0.8 s) and now waits for 8 at once (about
-  0.2 s); a record made in an earlier run, or Chrome's cache, takes most of it away. That is an estimate.
+- **A record shipped with BioShock Remastered.** It is the best first run measured above. A record names the shaders
+  of the states one player met; how much of the game one covers was not measured.
+- **A guess with the vertex shader the draws use.** A pixel shader compiled with its own vertex shader left its first
+  real pipeline 14 ms, against 30 with a made-up one. Direct3D 11 does not say which two belong together before a
+  draw binds them.
+- **A wait told from a slow machine.** The waits in the tables include the work of everything else the machine did.
 - **One fetch a shader** for the image's translations: they stay two files. One file would change every image's
   `shaders` layer and the spec of the translation; the browser's HTTP cache serves the second run.
 - **Pipeline states by digest.** A Direct3D 11 pipeline state record still carries its two containers
