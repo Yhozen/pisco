@@ -1,0 +1,5 @@
+dyn: 1400 dynamic buffers made (85120 KiB): 1050 vertex buffers, 350 index buffers, each written once; 66 written again each frame
+dyn: 12 frames of 3072 draws: 2960 writes with Map (DISCARD) and 1524 with NO_OVERWRITE
+dyn: gpu cells: 3072 of 3072 right
+dyn: gpu frame 320x240 checksum 79af9645
+dyn: done

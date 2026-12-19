@@ -608,9 +608,87 @@ was left on. 9,728 constant buffers were given a slot, all in one slab of 4 MiB;
 (its seven dynamic vertex buffers of 1 MiB, two slots each, and the rest); the module's memory 1,312 MiB; no wait for
 the GPU.
 
-Not done: a buffer that is not a constant buffer keeps a ring of its own (up to 1 MiB, at least two slots), and a
-write that comes back to a slot the GPU may still read waits, as `pools.c`'s default pool does. Its ring could grow
-with the writes it sees, as a constant buffer's slots do now.
+Not done: a default buffer keeps a ring of its own (at least two slots), and a write that comes back to a slot the
+GPU may still read waits, as `pools.c`'s default pool does. Dynamic vertex and index buffers take their slots from the
+slabs now ([below](#what-direct3d-11s-dynamic-buffers-cost)).
+
+## What Direct3D 11's dynamic buffers cost
+
+When a new game starts, BioShock Remastered makes 1,348 more dynamic vertex and index buffers, 1,363 in all, 81 MiB
+by their sizes. Each had a ring of 1 MiB divided by its size, at least two slots: 1,245 MiB of the module's memory,
+and as much again in GPU buffers. The module's memory reached 3,677 MiB of the 4,096 a 32-bit program has. Now (`rt/windows/d3d11.c`, "slots from the slabs"):
+
+- **Dynamic buffers in the slabs.** A dynamic buffer of up to 4 MiB that is a vertex, index or constant buffer (no
+  view, no misc flag) takes its slots from the slabs of dynamic buffers, as a dynamic constant buffer does: slots of
+  256-byte multiples up to 64 KiB, of 16 KiB multiples above. It has one slot at a time; `Map` with `DISCARD` on a
+  slot a batch not yet run used takes another, and the old one is reused once that batch has run. `NO_OVERWRITE`
+  writes where it is. Larger slots are cut from slabs of their own, so that small ones do not wait behind them.
+- **The batches the GPU has run.** Whether the back end had passed a batch was a signed difference of two positions
+  in the ring, which are 32-bit and wrap. Textures go through the ring: the game sends 4 GB of them in its first 1,400
+  frames, and a batch more than 2 GiB behind the tail looked not yet run, so no slot let go came back. On `main`, the
+  game held 550,132 constant buffers' slots it no longer used (140 MiB of slabs) until the positions came round; with
+  its dynamic buffers in the slabs too, it ran out of memory at frame 1,380. Now a position is behind the tail when it
+  is not within the ring's size (16 MiB) ahead of it, and the context keeps the last batch known run, so a batch once
+  seen run stays so. A staging texture's read back is checked the same way.
+- **What is current, a group of blocks at a time** (`web/gpu/sent.js`). A dynamic buffer is reported whole at each
+  `Unmap` (which bytes the app wrote is not known) and a draw reads it from its offset to its end, so each report
+  made every block of 256 bytes of it not current, one at a time, and each draw made them current again: in a Chrome
+  trace of the game's first level, `stale` alone was 11 % of the page's thread. The back end now also counts the
+  current blocks of each group of 64 (16 KiB): a group wholly in a range is set at once, and one already so is
+  passed. On a bench of that pattern (four dynamic buffers of 1 MiB, 120 reports and 360 reads a frame, Node, four
+  runs each) the account took 4.6 to 6.7 ms a frame where it took 7.6 to 11.9, `stale` 0.20 to 0.24 ms where it took
+  0.50 to 0.72. What is left there is the comparison, page by page, of the range a draw reads after each report.
+- **The account.** `SW_D3D11_STATS=1` now also says where the program's memory is: the heap functions' blocks (now,
+  at most), `VirtualAlloc`'s regions, file mappings, and Direct3D 11's own by kind (buffers by usage, the bytes of
+  their slots for the bytes asked for; slabs; constant buffers' initial data; tables; shaders' bytecode; input
+  layouts; textures' memory for `Map`; textures, which are on the GPU only); and the dynamic vertex and index buffers:
+  how many, how many written more than once, their writes (with `DISCARD`, with `NO_OVERWRITE`), a frame and in the
+  most.
+
+Measured on `fixtures/d3d11-many/dyn.c`, a program of our own: 1,400 dynamic buffers, 83 MiB (1,050 vertex buffers:
+every 25th 1 MiB, every 5th 96 KiB, the others 24 KiB; 350 index buffers of 8 KiB), each written once when made; a
+frame draws 2,560 squares from them, 384 from 64 vertex buffers written twice a frame with `DISCARD` (the second
+time while the GPU may still read the first) and an index buffer written once a frame, and 128 from a buffer of 1
+MiB written a square at a time with `NO_OVERWRITE`. 12 frames, in Node:
+
+| `dyn.c`, 12 frames | before (`main`) | after |
+|---|---|---|
+| the module's memory, 32-bit (64-bit) | 1,449 MiB (1,641) | 140 MiB (333) |
+| the buffers' guest memory | 1,416 MiB of their own, at most | none of their own; 108 MiB in 27 slabs |
+| GPU buffers (the page's), at most | 1,416 MiB | 27, 110 MiB |
+| waits for the GPU in a frame | 4, to write a buffer: the 1 MiB one, two slots | none |
+| sent, the first frame | 24,504 KiB | 7,264 KiB |
+| sent, each frame after it | 3,092 KiB in 66 writes | 1,231 to 1,463 KiB in 129 writes (Chrome's count, Node's) |
+| the frame read back in Chrome, both widths | every cell right, checksum `79af9645` | the same |
+
+The slabs hold 25 MiB more than the buffers ask for: the slots let go while the GPU may still read them (3 MiB a
+frame of the 64 buffers written twice, 1 MiB of the streamed one), and the end of a slab where the next large slot
+did not fit. `cbs.c`'s numbers are the same as before (12 MiB in 3 slabs), and so are `pools.c`'s frame (`14ffc285`)
+and `many.c`'s traces; `pools.c` sends 1,541 KiB a frame where it sent 1,482 (its ring of 256 KiB moves from slab
+slot to slab slot).
+
+The game, built from its folder (`tests/gfx/bioshock.sh`'s build) and run in Node, strict, on the virtual clock,
+with `SW_D3D11_STATS=1`, on a session of our own: 3 seconds, Enter four times (a new game), then 20 minutes. The menu
+is frame 3,000, before the new game loads; the level's surface is the end of the run:
+
+| BioShock Remastered | before (`main`) | after |
+|---|---|---|
+| the module's memory at the menu | 1,852 MiB | 1,714 MiB |
+| the module's memory at the surface | 3,677 MiB | 2,370 MiB |
+| of it, the game's heap blocks (at most) | 1,697 MiB (1,869) | 1,697 MiB (1,869) |
+| dynamic vertex and index buffers' own memory | 1,245 MiB for 81.3 MiB asked (1,363 buffers) | none |
+| slabs | 144 MiB (constant buffers' slots, 550,132 of them unused) | 116 MiB in 29 (constant and dynamic buffers') |
+| GPU buffers (the page's) at the end | 3,399, 1,392 MiB | 2,029, 118 MiB |
+| waits for the GPU | none | none |
+| sent a frame | 1,112 KiB in 123 writes | 1,108 KiB in 162 writes |
+
+Of the 1,363 dynamic vertex and index buffers, 26 are written more than once; the others once. They were written
+13.6 million times in 49,001 frames: 481,862 with `DISCARD`, 13.1 million with `NO_OVERWRITE`; 339 times a frame at
+the surface, 1,481 in the frame with the most. What the 2,370 MiB are besides: the game's heap blocks 1,697 MiB;
+Direct3D 11's 130 (116 of slabs, 8 of tables, 5.6 of shaders' bytecode); no `VirtualAlloc` region or file mapping;
+textures, 155 MiB, are on the GPU only. The other 540 MiB (the images, thread stacks, the runtime's own allocations,
+and the heap's free space: its blocks were 172 MiB more at most) are not counted yet.
+`tests/run.sh d3d11cbs` (Node, a default step) and `d3d11cbsgfx` (Chrome) check `dyn.c` as they check `cbs.c`.
 
 A frame of a game can be captured and drawn again without the game (`SW_GPU_CAPTURE`, `tools/gpu-replay.mjs`:
 [rendering.md](rendering.md#a-frame-captured-and-drawn-again)), in Node and in the page, to measure what it costs each

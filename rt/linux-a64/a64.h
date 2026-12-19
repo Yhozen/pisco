@@ -15,7 +15,15 @@ typedef u8 u8_ua __attribute__((aligned(1))); typedef u16 u16_ua __attribute__((
 typedef u32 u32_ua __attribute__((aligned(1))); typedef u64 u64_ua __attribute__((aligned(1)));
 typedef i8 i8_ua __attribute__((aligned(1))); typedef i16 i16_ua __attribute__((aligned(1)));
 typedef i32 i32_ua __attribute__((aligned(1))); typedef i64 i64_ua __attribute__((aligned(1)));
+// A_FIXED: the guest's memory at a fixed address, not a symbol: a lifted module loaded into a running JIT that
+// already keeps it there (tools/aotjit/live.sh). Its registers stay symbols of its own, copied in from the JIT's and
+// back at each crossing: at a fixed address too, clang could not tell a guest store from a register's and the lifted
+// code ran a quarter to a third slower
+#ifdef A_FIXED
+#define G ((u8 *)A_FIXED_G)
+#else
 extern u8 G[];
+#endif
 #define LD(t, a) (*(t##_ua *)(G + (u32)(a)))
 #define ST(t, a, v) (*(t##_ua *)(G + (u32)(a)) = (t)(v))
 // LSE atomics: the memory at a as a t; a read-modify-write of it (o gets the old value; e, of o, is the new one), a
@@ -36,16 +44,56 @@ extern u64 PSX;
 void SVC80(u64 pc);
 u64 SYS(u64 n, u64 a0, u64 a1, u64 a2, u64 a3, u64 a4, u64 a5);
 _Noreturn void trap(u64 pc, const char *why);
+// LIFTER_A64_XREGS=scalar (crates/lifter/src/a64.rs): the lifted code keeps x0-x30 and xzr's slot in 32 globals, X_0 to
+// X_31, instead of the array X, so the C compiler need not count on a store to one register leaving the others as they
+// were. On wasm each becomes a global of its own, which the engine keeps out of linear memory (fixtures/a64bench:
+// docs/speed.md). X stays what the runtime reads: a_run loads the 32 from it and stores them back, and so does the
+// lifted code round a_jit and SVC80, which read and write X
+#define A_X32(m) m(0) m(1) m(2) m(3) m(4) m(5) m(6) m(7) m(8) m(9) m(10) m(11) m(12) m(13) m(14) m(15) m(16) m(17) m(18) m(19) m(20) m(21) m(22) m(23) m(24) m(25) m(26) m(27) m(28) m(29) m(30) m(31)
+#ifdef A_XREGS_SCALAR
+#define A_XR(n) X_##n
+#define A_XDECL(n) extern u64 X_##n;
+#define A_XDEF(n) u64 X_##n;
+#define A_XSAVE1(n) X[n] = X_##n;
+#define A_XLOAD1(n) X_##n = X[n];
+A_X32(A_XDECL)
+static inline void a_xsave(void) { A_X32(A_XSAVE1) }
+static inline void a_xload(void) { A_X32(A_XLOAD1) }
+#define SVC80(pc) (a_xsave(), SVC80(pc), a_xload())
+#else
+#define A_XR(n) X[n]
+#endif
+#ifndef A_FLAGS_ABI
 static inline u64 ADDC64(u64 a, u64 b, u32 cin) { u64 r = a + b + cin; u128 w = (u128)a + b + cin; N = r >> 63; Z = r == 0; C = (u32)(w >> 64); V = (((a ^ r) & (b ^ r)) >> 63) & 1; return r; }
 static inline u32 ADDC32(u32 a, u32 b, u32 cin) { u32 r = a + b + cin; u64 w = (u64)a + b + cin; N = r >> 31; Z = r == 0; C = (u32)(w >> 32); V = (((a ^ r) & (b ^ r)) >> 31) & 1; return r; }
+#else
+// LIFTER_A64_FLAGS=abi (crates/lifter/src/a64.rs) keeps the flags in each function's own copies (A_FLAGS_LOCAL), which the
+// AAPCS64 allows: NZCV are not kept across a call, and no function may count on them at its entry. Such a function
+// writes them back (A_FLAGS_OUT) when a branch leaves it for another chunk, which may be the same guest function's next
+// part. The flags are then set by macros, which write whichever N, Z, C and V are in scope
+static inline u32 a_gN(void) { return N; } static inline u32 a_gZ(void) { return Z; }
+static inline u32 a_gC(void) { return C; } static inline u32 a_gV(void) { return V; }
+#define A_FLAGS_LOCAL u32 N = a_gN(), Z = a_gZ(), C = a_gC(), V = a_gV(); (void)N; (void)Z; (void)C; (void)V
+static inline void a_sF(u32 n, u32 z, u32 c, u32 v) { N = n; Z = z; C = c; V = v; }
+#define A_FLAGS_OUT a_sF(N, Z, C, V)
+#define ADDC64(x_, y_, c_) ({ u64 F_a = (x_), F_b = (y_); u32 F_c = (c_); u64 F_r = F_a + F_b + F_c; u128 F_w = (u128)F_a + F_b + F_c; N = F_r >> 63; Z = F_r == 0; C = (u32)(F_w >> 64); V = (((F_a ^ F_r) & (F_b ^ F_r)) >> 63) & 1; F_r; })
+#define ADDC32(x_, y_, c_) ({ u32 F_a = (x_), F_b = (y_); u32 F_c = (c_); u32 F_r = F_a + F_b + F_c; u64 F_w = (u64)F_a + F_b + F_c; N = F_r >> 31; Z = F_r == 0; C = (u32)(F_w >> 32); V = (((F_a ^ F_r) & (F_b ^ F_r)) >> 31) & 1; F_r; })
+#endif
 #define ADDS64(a, b) ADDC64((a), (b), 0)
 #define ADDS32(a, b) ADDC32((a), (b), 0)
 #define SUBS64(a, b) ADDC64((a), ~(u64)(b), 1)
 #define SUBS32(a, b) ADDC32((a), ~(u32)(b), 1)
+#ifndef A_FLAGS_ABI
 static inline u64 LOG64(u64 r) { N = r >> 63; Z = r == 0; C = 0; V = 0; return r; }
 static inline u32 LOG32(u32 r) { N = r >> 31; Z = r == 0; C = 0; V = 0; return r; }
 static inline void NZCVI(u32 f) { N = (f >> 3) & 1; Z = (f >> 2) & 1; C = (f >> 1) & 1; V = f & 1; }
 static inline void FCMP(double a, double b) { if (a != a || b != b) NZCVI(3); else if (a == b) NZCVI(6); else if (a < b) NZCVI(8); else NZCVI(2); }
+#else
+#define LOG64(x_) ({ u64 F_r = (x_); N = F_r >> 63; Z = F_r == 0; C = 0; V = 0; F_r; })
+#define LOG32(x_) ({ u32 F_r = (x_); N = F_r >> 31; Z = F_r == 0; C = 0; V = 0; F_r; })
+#define NZCVI(x_) do { u32 F_f = (x_); N = (F_f >> 3) & 1; Z = (F_f >> 2) & 1; C = (F_f >> 1) & 1; V = F_f & 1; } while (0)
+#define FCMP(x_, y_) do { double F_x = (x_), F_y = (y_); if (F_x != F_x || F_y != F_y) NZCVI(3); else if (F_x == F_y) NZCVI(6); else if (F_x < F_y) NZCVI(8); else NZCVI(2); } while (0)
+#endif
 #define C_EQ (Z) 
 #define C_NE (!Z)
 #define C_HS (C)
@@ -101,13 +149,29 @@ static inline double FOP1D(double r, double a) { return r == r ? r : NAND(1, a, 
 static inline float FOPS(float r, float a, float b) { return r == r ? r : NANS(2, a, b, b); }
 static inline double FOPD(double r, double a, double b) { return r == r ? r : NAND(2, a, b, b); }
 // FPMulAdd(addend, op1, op2): its NaNs in that order; a quiet NaN addend with an infinity times a zero is the default NaN
+// A64_WASM_RELAXED_FMA (wasm built with -mrelaxed-simd): the engine's relaxed multiply-add, which is the host's
+// fused one where it has one (x86 with FMA3, every arm64) and a multiply and an add where not, so a page loads that
+// build only once it has checked (tests/a64fma/probe.mjs; else the default build). wasm has no fma of its own: the
+// default calls libm's fmaf and fma, in software (the float workload of fixtures/a64bench: 282 ms default, 157
+// relaxed); FMAS and FMAD, the FMLA and FMADD forms of single and double precision
+#if defined(A64_WASM_RELAXED_FMA) && defined(__wasm_relaxed_simd__)
+typedef float a_v4f __attribute__((vector_size(16)));
+typedef double a_v2d __attribute__((vector_size(16)));
+static inline float A_FMAF(float n, float m, float a) { a_v4f N = {n}, M = {m}, A = {a}; return __builtin_wasm_relaxed_madd_f32x4(N, M, A)[0]; }
+static inline double A_FMA(double n, double m, double a) { a_v2d N = {n}, M = {m}, A = {a}; return __builtin_wasm_relaxed_madd_f64x2(N, M, A)[0]; }
+#elif defined(A64_WASM_RELAXED_FMA)
+#error "A64_WASM_RELAXED_FMA needs wasm with relaxed SIMD (-msimd128 -mrelaxed-simd)"
+#else
+#define A_FMAF __builtin_fmaf
+#define A_FMA __builtin_fma
+#endif
 static inline float FMAS(float a, float n, float m) {
-  float r = __builtin_fmaf(n, m, a); if (r == r) return r;
+  float r = A_FMAF(n, m, a); if (r == r) return r;
   if (a != a && (FB32(a) & 0x400000u) && ((__builtin_isinf(n) && m == 0) || (n == 0 && __builtin_isinf(m)))) return BF32(0x7fc00000u);
   return NANS(3, a, n, m);
 }
 static inline double FMAD(double a, double n, double m) {
-  double r = __builtin_fma(n, m, a); if (r == r) return r;
+  double r = A_FMA(n, m, a); if (r == r) return r;
   if (a != a && (FB64(a) & 0x8000000000000ULL) && ((__builtin_isinf(n) && m == 0) || (n == 0 && __builtin_isinf(m)))) return BF64(0x7ff8000000000000ULL);
   return NAND(3, a, n, m);
 }
@@ -115,6 +179,13 @@ static inline double FMAD(double a, double n, double m) {
 static inline double FCVTDS(float f) { u32 a = FB32(f); if ((a & 0x7fffffffu) > 0x7f800000u) return BF64((u64)(a >> 31) << 63 | 0x7ff8000000000000ULL | (u64)(a & 0x3fffffu) << 29); return (double)f; }
 static inline float FCVTSD(double d) { u64 a = FB64(d); if ((a & 0x7fffffffffffffffULL) > 0x7ff0000000000000ULL) return BF32((u32)(a >> 63) << 31 | 0x7fc00000u | (u32)(a >> 29 & 0x3fffffu)); return (float)d; }
 static inline u32 FCVTZS32(double d) { if (d != d) return 0; if (d >= 2147483647.0) return 0x7fffffff; if (d <= -2147483648.0) return 0x80000000u; return (u32)(i32)d; }
+// LIFTER_A64_HLE: guest library routines the host does (crates/lifter/src/a64.rs): x0, x1, x2 as the AAPCS64 passes
+// them; x0 is left as it came, the routines' result. On wasm, -mbulk-memory makes these memory.copy and memory.fill
+// (fixtures/a64copy, 1 MB copies: 62.6 ms lifted, 30.5 with these; docs/speed.md)
+static inline void A_HLE_memmove(void) { __builtin_memmove(G + (u32)A_XR(0), G + (u32)A_XR(1), A_XR(2)); }
+static inline void A_HLE_memcpy(void) { A_HLE_memmove(); }
+static inline void A_HLE_memset(void) { memset(G + (u32)A_XR(0), (int)(u8)A_XR(1), A_XR(2)); }
+static inline void A_HLE_bzero(void) { memset(G + (u32)A_XR(0), 0, A_XR(1)); }
 // CNTVCT_EL0, the virtual counter, at Apple's 24 MHz (CNTFRQ_EL0), from the host's monotonic clock
 static inline u64 CNTVCT(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (u64)t.tv_sec * 24000000ULL + (u64)t.tv_nsec * 3 / 125; }
 // PACGA with the key 0 (kwemu runs with the pointer authentication keys off): ComputePAC, QARMA-64, as the Arm ARM
