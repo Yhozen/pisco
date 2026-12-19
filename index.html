@@ -16,6 +16,16 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Direct3D 11's constant buffers cost what they are used for <span class="d">2026-12-19</span><span class="tag">PR #373</span></h3>
+<p>A Direct3D 11 game can now make tens of thousands of constant buffers. BioShock Remastered makes 50,176 and ran out of
+memory at its 3,685th: each one had up to 1 MiB of its own from the start, and 64 KiB more on the GPU.</p>
+<ul>
+<li><b>Slots from shared slabs.</b> A constant buffer has no memory until it is first written or bound. Then it gets one slot of its size, cut from a slab of 4 MiB that is one GPU buffer for many. Each time the game writes it again while the GPU may still read it, it gets another slot and the old one is reused once the GPU is done with it, so the game's thread does not wait. On a program of our own that makes 50,000 constant buffers and writes a fifth of them 3,072 times a frame (<code>fixtures/d3d11-many/cbs.c</code>), the buffers take 12 MiB in 3 slabs and the page makes 12.2 MiB of GPU buffers; before, the program ran out of memory at its 14,087th buffer. Every cell of its frame is right. BioShock Remastered goes on to its frames in Node: its 9,728 written constant buffers fit in one slab.</li>
+<li><b>Other buffers made without data</b> get their memory when first used, and only buffers that hold constant buffers get the 64 KiB past their end on the GPU.</li>
+<li><b>No wait for a full arena of tables.</b> The tables a draw writes went into one arena of 4 MiB, and a full one waited for the GPU; the context now goes on in another.</li>
+<li><b><code>SW_D3D11_STATS=1</code></b> says the memory buffers take and how often the context waited for the GPU, and both back ends' <code>gpu sent:</code> line now ends with the GPU buffers the page makes.</li>
+</ul>
+
 <h3>A recipe says how many processors Windows reports; BioShock Remastered's first level starts <span class="d">2026-12-19</span><span class="tag">PR #376</span></h3>
 <p>A new game in BioShock Remastered drew its loading screen for 20 s, then presented nothing more: all of its threads
 were waiting. The game starts its four task threads only when Windows reports more than one processor, but the first
@@ -114,6 +124,16 @@ the runtime keeps up to 1 MiB for (<code>docs/bioshock.md</code>).</p>
 <li><b>The start</b>, in Node with every missing function a stop: the C++ runtimes and Galaxy start, the engine reads its settings, makes its 46 window classes, its log windows and its own window, starts FMOD and DirectInput, and makes its Direct3D 11 device and a swap chain of 1920x1200. Nine causes were fixed on the way; the page lists them.</li>
 <li><b>For every 32-bit app:</b> a DLL starts after the DLLs it imports from; the Universal C runtime's start-up tables are read at the app's pointer size; the version of Windows an app is told is the registry's, so a recipe can say Windows 7 (read without a block of the app's heap: Tag's recorded trace moved until it was); an image placed high gets the memory it needs. About 130 Windows functions are new or were only placeholders (wide windows, class and window data, the system's colours, properties, atoms, the user's folders, XInput 1.3, DirectInput's Unicode interface), checked by a program of our own (<code>tests/run.sh win32api</code>).</li>
 <li>The recipe names GOG's installer and takes Microsoft's DLLs out of the redistributables it carries. <code>pisco build</code> has not made its 22 GB image yet: the game is built from an installed folder (<code>tests/run.sh bioshock</code>).</li>
+</ul>
+
+<h3>Direct3D 11's buffers stay on the GPU <span class="d">2026-12-18</span><span class="tag">PR #373</span></h3>
+<p>A Direct3D 11 game's buffers are now sent to the GPU once, and then only where the game wrote them. Before, each
+part of a frame sent again every buffer it read, a vertex buffer from its offset to its end.</p>
+<ul>
+<li><b>The front end reports each write.</b> <code>Unmap</code> and <code>UpdateSubresource</code> say which bytes of a buffer changed (<code>GPU_RESOURCE_REPORTED</code>), and the back end keeps the rest. On a program of our own that draws 3,072 times a frame from a pool of 5.5 MiB (<code>fixtures/d3d11-many/pools.c</code>), a frame sends 1.4 MiB in 14 writes, where it sent 21 MiB in 6,155. The page's thread works 11.9 ms a frame instead of 15.5 on an Apple M1's GPU (58 frames a second for 49), 10.7 instead of 14.5 on a software one. The frame read back is the same (its checksum and 10 cells).</li>
+<li><b>Both back ends count what they send</b>, by kind and frame: a <code>gpu sent:</code> line at the end of a run, in the page and in Node, so a test can hold a number without a GPU.</li>
+<li><b><code>SW_GPU_VERIFY=1</code> checks the reports</b>: what the back end keeps is compared with the game's memory at each use, and a write nobody reported is said, with the buffer, the byte and the call that should have reported it.</li>
+<li><b><code>Map</code> with <code>D3D11_MAP_FLAG_DO_NOT_WAIT</code></b> on a staging texture answers <code>DXGI_ERROR_WAS_STILL_DRAWING</code> until the GPU's bytes are there, instead of waiting for them.</li>
 </ul>
 
 <h3>A check for what must not be in the repository <span class="d">2026-12-18</span><span class="tag">PR #367</span></h3>
