@@ -513,7 +513,8 @@ page. vkd3d's disassembler (`vkd3d-compiler -b d3d-asm`) was kept as a reference
 
 - Registers (`r`, `v`, `o`, `x`, `icb`) are `vec4<u32>`, as the bytecode is typeless; each instruction reads its
   operands as `f32`, `i32` or `u32` by `bitcast`. Float immediates are literals; a NaN or an infinity is
-  `_bf(<bits>)`, a function call, because Tint refuses a constant expression that is not finite.
+  `_bf(<bits>)`, a function call, because Tint refuses a constant expression that is not finite, and so are the
+  literals of an instruction WGSL would evaluate while compiling (1/0, the root of a negative).
 - The body is `fn run()`; `main` copies the stage's inputs into registers, calls it and builds the outputs.
 - Vertex inputs are at their signature register as location. A vertex shader's outputs and a pixel shader's inputs
   are at their register too, one `vec4` each: `u32` or `i32` and `flat` if an element of the register is an integer.
@@ -526,14 +527,17 @@ page. vkd3d's disassembler (`vkd3d-compiler -b d3d-asm`) was kept as a reference
 - Structured and raw buffers are `array<u32>`, `array<atomic<u32>>` when an atomic touches them; signed minimum and
   maximum and compare-exchange are loops of `atomicCompareExchangeWeak`. Thread group memory the same.
 - `ftoi` and `ftou` give Direct3D's results (NaN to 0, out of range to the ends; WGSL's stop at the last float
-  inside the range). `udiv` by 0 gives all ones, as Direct3D does.
+  inside the range). `udiv` by 0 gives all ones, as Direct3D does. `min`, `max` and `saturate` of a NaN are
+  Direct3D's too. The values the WGSL promises, and the check that measures them against a reference interpreter
+  of the bytecode, are [docs/spec/shaders.md](spec/shaders.md).
 
 Not translated (the translator says why): geometry, hull and domain shaders (WebGPU has none of those stages),
-subroutines, UAV counters (`Append`, `Consume`, `IncrementCounter`), indexed inputs and outputs (`dcl_indexRange`),
-shader model 5.1, doubles, `lod`, 1D texture arrays. None of them is in ezEngine's cache but the geometry shaders.
-Approximated, and named in the JSON's `notes`: `EvaluateAttributeAtSample` and `EvaluateAttributeAtCentroid` read the
-attribute as interpolated (WGSL has no such functions), `SV_PrimitiveID` reads 0, a multisampled 2D array is read
-as its first layer, `SV_ClipDistance` and `SV_CullDistance` are dropped.
+subroutines, UAV counters (`Append`, `Consume`, `IncrementCounter`), shader model 5.1, doubles, `lod`, 1D texture
+arrays. None of them is in ezEngine's cache but the geometry shaders. Indexed inputs and outputs (`dcl_indexRange`)
+are arrays, and `SV_ClipDistance` is WGSL's `clip_distances` (docs/spec/shaders.md). Approximated, and named in the
+JSON's `notes`: `EvaluateAttributeAtSample` and `EvaluateAttributeAtCentroid` read the attribute as interpolated
+(WGSL has no such functions), `SV_PrimitiveID` reads 0, a multisampled 2D array is read as its first layer,
+`SV_CullDistance` is dropped, and so is `SV_ClipDistance` on a device without `clip-distances`.
 
 **ezEngine's cache** (`tests/run.sh dxbc`):
 
