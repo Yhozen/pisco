@@ -10,6 +10,7 @@ memory at its 3,685th: each one had up to 1 MiB of its own from the start, and 6
   game's thread does not wait. On a program of our own that makes 50,000 constant buffers and writes a fifth of them
   3,072 times a frame (`fixtures/d3d11-many/cbs.c`), the buffers take 12 MiB in 3 slabs and the page makes 12.2 MiB
   of GPU buffers; before, the program ran out of memory at its 14,087th buffer. Every cell of its frame is right.
+  BioShock Remastered goes on to its frames in Node: its 9,728 written constant buffers fit in one slab.
 - **Other buffers made without data** get their memory when first used, and only buffers that hold constant buffers
   get the 64 KiB past their end on the GPU.
 - **No wait for a full arena of tables.** The tables a draw writes went into one arena of 4 MiB, and a full one waited

@@ -604,6 +604,12 @@ moves to was read the frame before), at most one a frame. Its frame read back is
 `many.c`'s; the two widths' traces of `many.c` are the same draw for draw, with each table's place counted from its
 arena's beginning. `tests/run.sh d3d11cbs` (Node, a default step) and `d3d11cbsgfx` (Chrome) check it.
 
+The game itself, built from its folder (`tests/gfx/bioshock.sh`'s build) and run in Node, strict, on the virtual clock,
+with `SW_D3D11_STATS=1`: it makes its 50,176 constant buffers and goes on to its frames, 31,000 in the 3.5 minutes it
+was left on. 9,728 constant buffers were given a slot, all in one slab of 4 MiB; the buffers' own memory is 32.7 MiB
+(its seven dynamic vertex buffers of 1 MiB, two slots each, and the rest); the module's memory 1,312 MiB; no wait for
+the GPU.
+
 Not done: a buffer that is not a constant buffer keeps a ring of its own (up to 1 MiB, at least two slots), and a
 write that comes back to a slot the GPU may still read waits, as `pools.c`'s default pool does. Its ring could grow
 with the writes it sees, as a constant buffer's slots do now.
