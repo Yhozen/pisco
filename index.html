@@ -16,6 +16,17 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>A Windows game's saves are kept <span class="d">2026-12-19</span><span class="tag">PR #389</span></h3>
+<p>A Windows program keeps its saves and settings under its user's folders: application data, documents, saved games.
+Until now PISCO kept only what a program wrote in its own folder and on <code>S:\</code>, so such a game lost its saves when
+its run ended: BioShock Remastered wrote its autosave, listed it, and had none after a reload.</p>
+<ul>
+<li><b>Kept now</b>, for 32-bit and 64-bit Windows apps: the files written below <code>C:\Documents and Settings\</code>, <code>C:\Users\</code> and <code>C:\ProgramData\</code>, in the browser's storage (OPFS) and in Node's <code>SW_SAVES</code> folder (under <code>@c</code>). Temporary files are not kept.</li>
+<li><b>Whole or not at all</b>: a run stopped while a file is stored leaves the file of before. Node now writes beside the file and renames it; the page's stream already replaced the file only when closed.</li>
+<li><b>The contract</b> is in the specification: <a href="https://github.com/Yhozen/pisco/blob/main/docs/spec/platforms/windows.md#what-is-kept">what is kept</a>.</li>
+<li><b>The test</b> (<code>tests/run.sh userfolders userfoldersgfx</code>) is a program of our own that runs three times, in Node and in headless Chrome, as a 32-bit and as a 64-bit program: each run finds the counts, the save of 300,000 bytes and the open file of the run before, and no temporary file.</li>
+</ul>
+
 <h3>Windows programs see video memory, and BioShock's flames are sharp <span class="d">2026-12-19</span><span class="tag">PR #387</span></h3>
 <p>DXGI told every program that the graphics card has no memory of its own, which is right for a console only. A game may
 size its texture streaming by that figure: BioShock Remastered takes three quarters of it, so its budget was 0 and
