@@ -16,6 +16,13 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>A draw says where its constants are <span class="d">2026-12-20</span><span class="tag">PR #403</span></h3>
+<p>A Direct3D 11 game writes the constants of nearly every draw to a new place in memory. The page made a WebGPU object for
+each place; now it makes one for all of them and gives the place with the draw. A draw whose constant buffer is too small
+is left out alone, where before all the draws sent with it were lost.</p>
+<p>In the first hall of BioShock Remastered the frames go from 49 to 70 a second (an M1, Chrome), and a frame is no later on
+the screen for it. Direct3D 9, Direct3D 12, OpenGL and Vulkan games draw as before.</p>
+
 <h3>The GPU begins before a long list is encoded <span class="d">2026-12-20</span><span class="tag">PR #402</span></h3>
 <p>A long list of a Direct3D 11 game's draws goes to the GPU in parts now, so the GPU begins while the page still works on
 the rest. While the game waits for what the GPU counted, the page lets such an answer in every two milliseconds.</p>
