@@ -733,11 +733,13 @@ made 82 MB of textures and let go of 81.
 **Seen on both pages and not explained:** two of these eleven runs came almost to a stop. With the new page one stood
 still for about 15 s, 97 s after the level arrived; with the old page one fell to 7 frames a second from its first
 minute in the level to its end, 10 minutes later, with gaps of up to 10 s. The reads are not it: they waited 0.3 s in
-all in the first. Memory is tight in every run: the tab had 3.2 to 5.6 GB resident at most, as the level arrived (the
-module's own memory is 2.3 GB), on a Mac of 16 GB. It was recorded in three of the runs. In the two good ones, with the
-new page, the system compressed 4 to 5 GB, hardly swapped, and stayed at its lowest pressure level; in the bad one,
-with the old page, it was at the next level and swapped out up to 4,500 pages a second, from 30 s after the level's
-arrival, with 128 MiB of textures held. In both bad runs the computer's screen had come on and gone off again by itself
+all in the first. Memory is tight: 40 s after the level arrived the tab owned 4.6 GB (the module's own memory is 2.3 of
+it) and Chrome's GPU process 2.4 GB, of the Mac's 16, measured with nothing added to the page. The pages of these
+eleven runs also carried a recorder of the reads, which held up to 1.5 GB more, the old page and the new one alike. The
+Mac's memory was recorded in three of the runs. In the two good ones, with the new page, the system compressed 4 to 5
+GB, hardly swapped, and stayed at its lowest pressure level; in the bad one, with the old page, it was at the next
+level and swapped out up to 4,500 pages a second, from 30 s after the level's arrival, with 128 MiB of textures held.
+In both bad runs the computer's screen had come on and gone off again by itself
 within the minute before, which it did in none of the nine others; that is a coincidence in time, and its part was not
 tested. There was other work on the computer. The same scene with the new page, twice more, once with 8 minutes of
 standing (46 frames a second) before the walk (80 to 87): one gap over 0.25 s about 6 s after the first texture, as in
@@ -899,8 +901,8 @@ That found the way in two sessions of 25 minutes. A save is the better start for
   screen. Everything here was seen in headless Chrome. Pipelines made before their draws, so that a first run has
   no frames of 0.2 s in which the sound stops ([above](#pipelines-waiting-or-leaving-draws-out)).
 - **Beyond the dock**: nothing after Atlas's first words has been played.
-- **The tab's memory when a level arrives**: up to 5.6 GB resident, more than twice the module's own
-  ([above](#the-textures-arrive)). What fills it has not been looked at.
+- **The browser's memory in a level**: 4.6 GB in the tab and 2.4 GB in its GPU process, three times the module's own
+  2.3 GB ([above](#the-textures-arrive)). Not worked on.
 - **Kept files in the page**: the page still reads every kept file from OPFS at the start and holds it, outside
   the module's memory ([Saves](#saves)). Reading a file from OPFS when it is first asked for is not done.
 - **CPU faults as exceptions.** Exceptions of 32-bit code work now (`tests/run.sh seh32`): the `fs:[0]` chain,
