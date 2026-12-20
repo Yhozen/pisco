@@ -461,8 +461,6 @@ void rt_handle_close(u64 h) {
   if (i < 65536 && handles[i]) { Object *o = handles[i]; handles[i] = 0; if (--o->refs == 0 && o->type != OBJ_THREAD) { if (o->type == OBJ_FILE) { extern void rt_file_closed(Object *); rt_file_closed(o); } if (o->type == OBJ_MAPPING) rt_mapping_free(o); else free(o); } }
   pthread_mutex_unlock(&rt_wait_lock);
 }
-void rt_signal(void) { rt_clock_release(&rt_wait_cond); pthread_cond_broadcast(&rt_wait_cond); }
-
 static int ready(Object *o, Thread *me) {
   switch (o->type) {
   case OBJ_EVENT: case OBJ_THREAD: case OBJ_PROCESS: return o->signaled;
@@ -486,6 +484,28 @@ static int take_ready(Object *const *os, u32 n, int all, Thread *me) {
   for (u32 i = 0; i < n; i++) if (ready(os[i], me)) { take(os[i], me); return (int)i; }
   return -1;
 }
+// The waits, in the order they began (rt_wait_lock). As on Windows, whoever signals satisfies them: rt_signal takes the
+// objects for each wait that can now end, before the signal's call returns. So a ResetEvent right after a SetEvent
+// takes nothing back from a thread that waits (BioShock Remastered's main thread signals its file reader so), an
+// auto-reset event goes to a thread that waited and not to a later one, and only the threads that go on are woken.
+// On a virtual clock all are, on rt_wait_cond: the clock counts who waits by it (rt_clock_release).
+typedef struct Waiter {
+  struct Waiter *next, **link;      // the list; what points at this one
+  Object *const *os; u32 n; int all; Thread *me;
+  int got;                          // what rt_signal took for it (take_ready), or -1
+  pthread_cond_t cv;
+} Waiter;
+static Waiter *wait_first, **wait_end = &wait_first;
+static void wait_leave(Waiter *w) { *w->link = w->next; if (w->next) w->next->link = w->link; else wait_end = w->link; }
+void rt_signal(void) {
+  int virt = rt_clock_virtual();
+  for (Waiter *w = wait_first, *next; w; w = next) {
+    next = w->next;
+    if ((w->got = take_ready(w->os, w->n, w->all, w->me)) < 0) continue;
+    wait_leave(w); if (!virt) pthread_cond_signal(&w->cv);
+  }
+  if (virt) { rt_clock_release(&rt_wait_cond); pthread_cond_broadcast(&rt_wait_cond); }
+}
 // WAIT_OBJECT_0 + i, WAIT_TIMEOUT (0x102) or WAIT_FAILED
 // A virtual clock: the wait counts as one (rt_clock_wait). After the first frame a time-out is the clock's: the
 // wait ends when the clock gets there, on any thread. Before it, the host's, as on the host's clock.
@@ -502,38 +522,36 @@ u32 rt_wait(Cpu *c, u32 n, const u64 *hs, int all, u32 ms) {
   struct timespec until; int timed = ms != 0xFFFFFFFF, virt = rt_clock_virtual();
   u64 wake = CLOCK_NEVER; int clock_timed = timed && ms && rt_clock_threads();
   if (clock_timed) wake = rt_clock_virtual_us() + 1000ull * ms;
-  else if (timed) { clock_gettime(CLOCK_REALTIME, &until); until.tv_sec += ms / 1000; until.tv_nsec += (long)(ms % 1000) * 1000000; if (until.tv_nsec >= 1000000000) { until.tv_sec++; until.tv_nsec -= 1000000000; } }
-  ClockWait cw = {0};
+  else if (timed && ms) { clock_gettime(CLOCK_REALTIME, &until); until.tv_sec += ms / 1000; until.tv_nsec += (long)(ms % 1000) * 1000000; if (until.tv_nsec >= 1000000000) { until.tv_sec++; until.tv_nsec -= 1000000000; } }
   pthread_mutex_lock(&rt_wait_lock);
-  for (;;) {
-    int got = take_ready(os, n, all, me);
-    if (got >= 0) { rt_clock_wait_end(&cw); pthread_mutex_unlock(&rt_wait_lock); return (u32)got; }
+  int got = take_ready(os, n, all, me);
+  if (got >= 0 || !ms) { pthread_mutex_unlock(&rt_wait_lock); return got >= 0 ? (u32)got : 0x102; }
+  Waiter w = {.link = wait_end, .os = os, .n = n, .all = all, .me = me, .got = -1, .cv = PTHREAD_COND_INITIALIZER};
+  *wait_end = &w; wait_end = &w.next;
+  ClockWait cw = {0}; int slept = 0;
+  while (w.got < 0) {
     // a virtual clock: a wait on a sound device's event lasts until the device's next period (wasapi.c). Before the
     // first frame, and on the frame thread, that time passes at once, as a Sleep's does; on another thread the
     // wait ends when the clock gets there
     u64 due = wake;
-    if (ms && rt_wait_device && virt) {
+    if (rt_wait_device && virt) {
       pthread_mutex_unlock(&rt_wait_lock); u64 us = rt_wait_device(os, n), now = rt_clock_virtual_us();
       if (us && !rt_clock_other_thread()) { rt_clock_advance(us); pthread_mutex_lock(&rt_wait_lock); continue; }
       pthread_mutex_lock(&rt_wait_lock);
       if (us && now + us < due) due = now + us;
-      // a signal while the lock was let go
-      if ((got = take_ready(os, n, all, me)) >= 0) { rt_clock_wait_end(&cw); pthread_mutex_unlock(&rt_wait_lock); return (u32)got; }
+      if (w.got >= 0) break;   // a signal while the lock was let go
     }
-    if (clock_timed && rt_clock_virtual_us() >= wake) {
-      int any = 0; for (u32 i = 0; i < n && !any; i++) any = ready(os[i], me);
-      if (!any || all) { rt_clock_wait_end(&cw); pthread_mutex_unlock(&rt_wait_lock); return 0x102; }
-      continue;
-    }
+    if (clock_timed && rt_clock_virtual_us() >= wake) break;
     if (timed && !clock_timed) {
-      if (ms == 0 || pthread_cond_timedwait(&rt_wait_cond, &rt_wait_lock, &until) == ETIMEDOUT) {
-        // a last look after the timeout
-        int any = 0; for (u32 i = 0; i < n && !any; i++) any = ready(os[i], me);
-        if (!any || all) { pthread_mutex_unlock(&rt_wait_lock); if (ms) rt_clock_slept(1000ull * ms); return 0x102; }   // (a held clock: the frame thread's time-out passes)
-      }
+      if (pthread_cond_timedwait(virt ? &rt_wait_cond : &w.cv, &rt_wait_lock, &until) == ETIMEDOUT) { slept = w.got < 0; break; }
     } else if (virt) rt_clock_wait(&cw, &rt_wait_lock, &rt_wait_cond, &rt_wait_cond, due);
-    else pthread_cond_wait(&rt_wait_cond, &rt_wait_lock);
+    else pthread_cond_wait(&w.cv, &rt_wait_lock);
   }
+  if ((got = w.got) < 0) wait_leave(&w);   // it gave up: a signal from now on is another wait's
+  rt_clock_wait_end(&cw);
+  pthread_mutex_unlock(&rt_wait_lock);
+  if (slept) rt_clock_slept(1000ull * ms);   // (a held clock: the frame thread's time-out passes)
+  return got >= 0 ? (u32)got : 0x102;
 }
 
 // ---- threads ----

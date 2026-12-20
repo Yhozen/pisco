@@ -78,6 +78,7 @@ an app that needs a later Windows sets the key in its `[registry]`. Without the 
 The functions take no memory from the app's heap: a C runtime asks for the version before its first block.
 
 `base/windows-x64` and `base/xbox-series` do not read the key for this: their functions answer Windows 10.
+
 ## The processors
 
 An app is told it runs on the processors its recipe says, `cpu.processors`, one when the recipe says nothing; never
@@ -89,6 +90,24 @@ how it runs: each thread of the app is a thread of the host, on whatever process
 An app made for several processors may not work on one. BioShock Remastered starts its four task threads only when
 it is told of more than one, hands a task to them all the same when its first level starts, and waits for that task
 for ever: its recipe says four.
+
+## Waits
+
+A signal satisfies the waits it can before its call returns, as on Windows. That holds for events, semaphores,
+mutexes and threads' ends, for `WaitForSingleObject` and for `WaitForMultipleObjects`, on every base here:
+
+- A thread that waits when `SetEvent` is called goes on, also when `ResetEvent` follows at once: one thread for an
+  auto-reset event, every one for a manual-reset event. `PulseEvent` does the same in one call. An event nobody
+  waits for stays set until a wait takes it or `ResetEvent` clears it.
+- What a wait was given no other thread gets: an auto-reset event that released a thread is not set afterwards, and
+  a semaphore released by two while four threads wait releases two and is left at 0.
+- A wait for all of several objects takes none of them until it can take them all. Here it ends too when the last
+  one is set and reset at once; on Windows Server 2025 it did so 1 or 2 times of 10, so no program can count on it.
+- A wait whose time limit ends as the signal comes either has the signal or leaves it for the next wait.
+- Of several threads that wait, the one that began first is taken first. Windows promises no order.
+
+`fixtures/waits` checks it at 32 and 64 bits, on the host's clock and on a virtual one (`tests/run.sh waits`), and
+prints the same on Windows (`.github/workflows/waits-windows.yml`).
 
 ## The time between two frames
 
