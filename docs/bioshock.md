@@ -627,8 +627,48 @@ without it:
 | all textures and buffers on the GPU | 284 MiB | 319 MiB |
 | the module's memory | 2,388 MiB | 2,372 MiB |
 
-The flames have their edges and tongues then. The larger mips come slowly: 23 files opened in 200 s, about one in
-6 s in the level, so the first flames the player sees at the surface are still soft. Why is not known.
+The flames have their edges and tongues then. The larger mips came slowly all the same: 23 files opened in 200 s,
+about one in 6 s in the level. That was [a signal that got lost](#the-file-readers-signal).
+
+### The file reader's signal
+
+The game reads its larger mips on a thread of its own (`0x10dad1e0`). When a file is read, the thread asks for the
+texture and waits, with no time-out, for an auto-reset event. Once a frame the main thread makes the textures asked
+for, and calls `SetEvent` and then at once `ResetEvent` on that event (`0x10bd0820`); nothing else ever sets it. On
+Windows the thread that waits is released by `SetEvent`, and the `ResetEvent` changes nothing. Our thread was woken
+and looked at the event after it had been cleared, so it waited for the next frame, and the next, until by chance it
+was quicker. It holds its queue's critical section meanwhile, and the thread that chooses the textures waits for
+that.
+
+A signal now ends the waits it can before its call returns ([spec](spec/platforms/windows.md#waits)). Measured on the
+same scene, NEW GAME up to the surface and standing there, 235 s in Chrome, one run each:
+
+| | before | after |
+|---|---|---|
+| waits of the file reader that ended | 17 | 111 |
+| in the level | one in 6.6 s | 1.1 a second |
+| waited in all | 84.6 s | 0.9 s |
+| the longest | 15.1 s | 0.04 s |
+
+### A save by hand
+
+SAVE in the pause menu, New Save, used to freeze the picture. Before it writes, the game asks the thread that chooses
+the textures to stand still, and waits for its answer in a loop: the signal above, `Sleep(4)`, again (`0x10bd03e0`).
+That thread waits for the critical section, and the file reader holds it until a signal reaches it. So the loop went
+on until one did by chance.
+
+Saved at the same spot, the bathysphere at the dock, in Chrome, on two builds that differ in the waits only:
+
+| | before | after |
+|---|---|---|
+| saves by hand | 1 | 3 |
+| the longest time without a frame | 68.1 s | 3.9 s |
+| the file reader's longest wait for its signal | 56.5 s, about 10,000 signals | 0.12 s |
+
+Before, the save was stored within 2 s of the end of that wait. After, each was stored about 5 s after the key. The
+first of the three was made from the level's autosave, with the radio taken; a new run listed it (1.06 MB, under
+`My Documents`) and loaded it: the same place, the hatch open, the radio gone, and the player walks. The file reader
+still keeps the section for 5 s and more while it reads one file after another, and a save waits for that.
 
 ### Inside the flames
 
@@ -661,7 +701,8 @@ So it is taken as the game's own look. There was no picture from a Windows PC to
   instruction after a `cpuid` probe. It was not reached.
 - **`pisco build` of the recipe**: an image of 22 GB. The recipe has not been built that way yet; its lift from
   the image's own files should be the one measured here, since the files are the same by sha256.
-- Not looked at yet: saves.
+- Saves: made and loaded at the bathysphere only ([above](#a-save-by-hand)); not yet in a later level, nor with a
+  save of a Windows PC.
 
 ## Milestones
 
