@@ -492,11 +492,11 @@
 #   d3d11drawsgfx  the same in headless Chrome (WebGPU): all the lines (its targets read back), no WebGPU error, no
 #            draw skipped; then again without float32-blendable (the page's without=). GPU=host: on the machine's
 #            GPU. Not a default step
-#   d3d11queries  tests/gfx/d3d11-queries.sh: the answers of Direct3D 11's queries, on fixtures/d3d11-queries (a program
-#            of our own), for both widths: a query over several batches, begun again or let go before its answer, 40
-#            batches of them at once, events and timestamps after one, a read back and a ResizeBuffers while answers are
-#            due. Strict in Node, the null back end answering 0, 5 and 40 ms after each list (SW_GPU_COUNTS): the lines of
-#            fixtures/d3d11-queries/expected.txt
+#   d3d11queries  tests/gfx/d3d11-queries.sh: the answers of Direct3D 11's queries, which the back end writes while it
+#            reads on, on fixtures/d3d11-queries (a program of our own), for both widths: a query over several batches,
+#            begun again or let go before its answer, 40 batches of them at once, events and timestamps after one, a read
+#            back and a ResizeBuffers while answers are due. Strict in Node, the null back end answering 0, 5 and 40 ms
+#            late (SW_GPU_COUNTS): the lines of fixtures/d3d11-queries/expected.txt, at most 16 answers owed at once
 #   d3d11queriesgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host), and with the device lost
 #   d3d11pipes  tests/gfx/d3d11-pipes.sh: a Direct3D 11 program that keeps meeting new pipeline states, as a game does
 #            while it plays (docs/rendering.md#pipelines), on fixtures/d3d11-pipes, for both widths: 400 pipelines

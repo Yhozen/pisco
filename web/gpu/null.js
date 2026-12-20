@@ -19,7 +19,7 @@
 //   SW_GPU_TRACE=<file>   one line per record and command;  SW_GPU_TRACE_FRAME=<n>: only between presents n and n+1
 //   SW_GPU_VERIFY=1       what is counted as on the GPU of a buffer is compared with guest memory at each use (sent.js)
 //   SW_GPU_COUNTS=<ms>    an occlusion query is answered, with one sample a draw inside it, that long after its list ran
-//                         (every third list three times as long); without it nothing is written (0)
+//                         (every third list three times as long: they do not come in order); without it nothing is written (0)
 import fs from 'node:fs'; import path from 'node:path';
 import { GPU } from './cmd.gen.js';
 import { Ring, words } from './ring.js';
@@ -28,7 +28,7 @@ import { isExplicit, readShader, readSampler, readPipeline, readPass, readDraw, 
 import { translate, isDxbc } from './dxbc2wgsl.js';
 import { isSpirv, shaderDigest, psoTrailer } from './spirv.js';
 import { nullPipelines } from './pipelines.js';
-import { Counts } from './counts.js';
+import { Counts, EXECUTE_LATE } from './counts.js';
 import { sentBook, rangesWith, rangesWithout, word4, WRITE_ONLY } from './sent.js';
 import { parseRootSignature } from './backend.js';
 import { dxgiBlock } from './capture.js';
@@ -62,7 +62,7 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
   const book = sentBook({ memory, wide, g, log, verify: !!process.env.SW_GPU_VERIFY && process.env.SW_GPU_VERIFY !== '0' });
   const vas = [], rootsigs = new Map();   // buffers by address: [va, end, r]
   const countsAfter = process.env.SW_GPU_COUNTS === undefined ? -1 : +process.env.SW_GPU_COUNTS; let asks = 0;
-  const counts = new Counts(g, (id) => res.get(id), (r, offset, n) => book.stale(r, offset, n));
+  const counts = new Counts(ring, (id) => res.get(id), (r, offset, n) => book.stale(r, offset, n));
   const findVA = (va) => {
     let lo = 0, hi = vas.length;
     while (lo < hi) { const m = (lo + hi) >> 1; if (vas[m][0] <= va) lo = m + 1; else hi = m; }
@@ -161,7 +161,8 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
     const asked = counts.take();
     if (asked.length) {
       const read = new Promise((r) => { setTimeout(r, countsAfter * (asks++ % 3 ? 1 : 3), new BigUint64Array(counted).fill(1n)); });
-      counts.write(asked, await read);
+      if (w[0] >= EXECUTE_LATE) { const full = counts.later(asked, read); if (full) await full; }
+      else { if (counts.due) await counts.last; counts.write(asked, await read); }
     }
   }
   const writeFence = (fence, v) => { g.refresh(); g.dv.setBigUint64(fence + GPU.FENCE_VALUE, v, true); ring.bump(); };
@@ -299,7 +300,7 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
       trace(`pipeline ${w[0]} ${kind ? 'compute' : 'graphics'} root ${w[1]}: ${shaders.join(', ')}`); break;
     }
     case GPU.R_EXECUTE: {
-      trace(`execute queue ${w[0]}`);
+      trace(`execute queue ${w[0] % EXECUTE_LATE}`);
       await execute(w);
       break;
     }
@@ -324,5 +325,6 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
     summary: () => (count.records ? `gpu (null back end): ${count.shaders} shaders, ${count.pipelines} pipelines, ${count.samplers} samplers, ${count.passes} passes, ${count.draws} draws (${count.indices} vertices), `
       + `${count.bufferWrites} buffer and ${count.textureWrites} texture writes (${count.bytes} bytes), ${presents} presents; ${count.errors} of the records were inconsistent` : ''),
     // one line about the pipelines the lists' draws need (pipelines.js nullPipelines), or '' if there were none
+    queriesLine: () => counts.line(),   // (with SW_GPU_COUNTS)
     pipelinesLine: () => (pipes.stats.made ? `gpu pipelines (null back end): ${pipes.stats.made} different pipelines drawn with${pipes.stats.foresight.pixel + pipes.stats.foresight.vertex ? `; ${pipes.stats.foresight.vertex} vertex and ${pipes.stats.foresight.pixel} pixel shaders made before their pipelines` : ''}` : '') };
 }

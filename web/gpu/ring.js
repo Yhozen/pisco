@@ -29,12 +29,26 @@ export class Ring {
   constructor(memory, addr, wide = false) {
     this.g = new Guest(memory, wide); this.addr = addr; this.h = addr / 4;
     this.data = addr + 4 * GPU.H_WORDS; this.size = GPU.RING_BYTES;
+    this.at = this.word(GPU.H_TAIL); this.owed = [];   // at: where the record being run begins; owed: [its place, a promise] for what is still to be written
+    this.set(GPU.H_SETTLED, this.at); this.set(GPU.H_SETTLES, 1);
   }
   word(i) { this.g.refresh(); return Atomics.load(this.g.i32, this.h + i) >>> 0; }
   set(i, v) { this.g.refresh(); Atomics.store(this.g.i32, this.h + i, v | 0); Atomics.notify(this.g.i32, this.h + i); }
   // the epoch wakes every thread that waits on a fence or a present
   bump() { this.g.refresh(); Atomics.add(this.g.i32, this.h + GPU.H_EPOCH, 1); Atomics.notify(this.g.i32, this.h + GPU.H_EPOCH); }
   async waitEpoch(ms = 50) { const e = Atomics.load(this.g.i32, this.h + GPU.H_EPOCH); const r = Atomics.waitAsync(this.g.i32, this.h + GPU.H_EPOCH, e, ms); if (r.async) await r.value; }
+  // The record being run owes guest memory something that is written later, when `p` resolves (counts.js): what is asked
+  // first must be written first. Until then the app is told that memory is written up to this record only.
+  owe(p) {
+    const o = [this.at, p]; this.owed.push(o);
+    const done = () => { this.owed.splice(this.owed.indexOf(o), 1); this.settle(); };
+    p.then(done, (e) => { done(); throw e; });   // (the app does not wait for ever)
+  }
+  settle() { this.set(GPU.H_SETTLED, this.owed.length ? this.owed[0][0] : this.word(GPU.H_TAIL)); }
+  // the oldest of what is owed is written
+  paid() { return this.owed[0]?.[1].then(() => {}, () => {}); }
+  // before the record of `bytes` at `tail`: what is owed is at most the ring's size behind it
+  behind(tail, bytes) { return this.owed.length && ((tail + bytes - this.owed[0][0]) >>> 0) > this.size; }
   // `handle` gives a promise only for a record that must finish before the next (a present, a read-back, a shader):
   // the others cost no promise. The tail moves after each record; the writer is woken (it waits on the tail for room,
   // or for the ring to be empty: rt/gpu_ring.c, 50 ms at most each time) when the ring is empty, when an eighth of it
@@ -42,7 +56,7 @@ export class Ring {
   // `before` (SW_GPU_DRAWS=before, docs/rendering.md#the-switch): the reader as it was, runBefore.
   async run(handle, before = false) {
     if (before) return this.runBefore(handle);
-    const tailAt = this.h + GPU.H_TAIL, headAt = this.h + GPU.H_HEAD, chunk = this.size >> 3;
+    const tailAt = this.h + GPU.H_TAIL, settledAt = this.h + GPU.H_SETTLED, headAt = this.h + GPU.H_HEAD, chunk = this.size >> 3;
     let quiet = 0;   // bytes read since the writer was last woken
     for (;;) {
       this.g.refresh();
@@ -50,13 +64,16 @@ export class Ring {
       if (head === tail) { const r = Atomics.waitAsync(i32, headAt, head | 0, 1000); if (r.async) await r.value; continue; }
       const pos = tail % this.size, at = this.data + pos;
       const op = this.g.u32[at / 4], bytes = this.g.u32[at / 4 + 1];
+      this.at = tail;
+      while (this.behind(tail, bytes)) await this.paid();
       if (op !== GPU.R_WRAP) {
         const r = handle(op, at + 8, bytes - 8);
-        if (r) { if (quiet) { Atomics.notify(i32, tailAt); quiet = 0; } await r; }
+        if (r) { if (quiet) { Atomics.notify(i32, tailAt); Atomics.notify(i32, settledAt); quiet = 0; } await r; }
       }
       tail = (tail + bytes) >>> 0; quiet += bytes;
       this.g.refresh(); Atomics.store(this.g.i32, tailAt, tail | 0);
-      if (quiet >= chunk || (Atomics.load(this.g.i32, headAt) >>> 0) === tail) { Atomics.notify(this.g.i32, tailAt); quiet = 0; }
+      if (!this.owed.length) Atomics.store(this.g.i32, settledAt, tail | 0);
+      if (quiet >= chunk || (Atomics.load(this.g.i32, headAt) >>> 0) === tail) { Atomics.notify(this.g.i32, tailAt); Atomics.notify(this.g.i32, settledAt); quiet = 0; }
     }
   }
   // the reader before: it waits on every record's `handle` and wakes the writer after each one
@@ -67,9 +84,10 @@ export class Ring {
       const pos = tail % this.size, at = this.data + pos;
       this.g.refresh();
       const op = this.g.u32[at / 4], bytes = this.g.u32[at / 4 + 1];
-      if (op !== GPU.R_WRAP) await handle(op, at + 8, bytes - 8);
+      this.at = tail;
+      if (op !== GPU.R_WRAP) { await handle(op, at + 8, bytes - 8); while (this.owed.length) await this.paid(); }
       tail = (tail + bytes) >>> 0;
-      this.set(GPU.H_TAIL, tail);
+      this.set(GPU.H_TAIL, tail); this.settle();
     }
   }
 }

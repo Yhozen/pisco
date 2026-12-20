@@ -131,7 +131,7 @@ static u32 *words_emit(Words *l, u32 op, u32 n) {
   return p + 1;
 }
 // ... sent whole as one list executed on queue 0 (GPU_R_EXECUTE, as rt/gdk/d3d12.c's ExecuteCommandLists)
-static void words_send(const u32 *w, u32 n) { u8 *p = rec_begin(GPU_R_EXECUTE, 4 + 4 * n); *(u32 *)p = 0; memcpy(p + 4, w, 4ull * n); rec_end(); }
+static void words_send(const u32 *w, u32 n) { u8 *p = rec_begin(GPU_R_EXECUTE, 4 + 4 * n); *(u32 *)p = GPU_EXECUTE_LATE; memcpy(p + 4, w, 4ull * n); rec_end(); }
 // What a deferred context records (docs/ezengine.md#deferred-contexts): its calls, each with its arguments as the
 // method read them and copies of what they point at, which ExecuteCommandList makes again on the immediate context.
 // kind: a call; a write (Map with DISCARD: a[0] the resource, a[1] its subresource, a[2] the bytes, a[3] their
@@ -147,7 +147,7 @@ typedef struct {
 typedef struct { D11 o; u32 flags; Rec rec; } CmdList;
 typedef struct {
   D11 o;
-  Words words; u32 batch, done; u32 batch_head[4096];   // done: the last batch known run
+  Words words; u32 batch, done, settled; u32 batch_head[4096];   // done: the last batch known run; settled: the last whose counts are known written
   Stage st[STAGES], cs; View *cs_uav[64]; u32 n_cs_uav;
   D11 *gs;   // the geometry shader bound: its draws are not drawn (prepare_draw)
   struct { Res *buf; u32 stride, offset; } vb[32]; u32 n_vb; Res *ib; u32 ib_format, ib_offset;
@@ -169,6 +169,8 @@ static Dev11 *the_device; static Ctx *the_ctx;
 // difference said "not yet" of a position more than 2 GiB behind: textures go through the ring, BioShock Remastered
 // sends 4 GB of them in its first 1,400 frames, and from then on no slot let go came back.)
 static int ring_passed(u32 at) { return at - __atomic_load_n(&ring[GPU_H_TAIL], __ATOMIC_ACQUIRE) - 1u >= GPU_RING_BYTES; }
+// and what the records up to `at` ask of guest memory is there (at most the ring's size behind the tail)
+static int ring_settled(u32 at) { return at - rt_gpu_settled() - 1u >= 2u * GPU_RING_BYTES; }
 // slots of the GPU's view: a batch is the words between two flushes. Batches run in order: one known run, the
 // batches before it too (`done`, kept at each flush, so that no position is compared once 4 GiB of the ring are past)
 static int batch_busy(Ctx *x, u32 b) {
@@ -178,6 +180,15 @@ static int batch_busy(Ctx *x, u32 b) {
   if (!ring_passed(x->batch_head[b & 4095])) return 1;
   x->done = b; return 0;
 }
+// A query's answer is there when the batch of its End and all before it are settled: counts are read back from the GPU
+// after the batch has run. Every kind of query waits for that, so none is answered before one that ended earlier
+static int answer_due(Ctx *x, u32 b) {
+  if (!b || !x) return 0;
+  if (b == x->batch) return 1;
+  if ((s32)(b - x->settled) <= 0) return 0;
+  if (!ring_settled(x->batch_head[b & 4095])) return 1;
+  x->settled = b; return 0;
+}
 static void send_ended(void);
 static void ctx_flush(Ctx *x) {
   if (x && x->words.n) {
@@ -185,7 +196,8 @@ static void ctx_flush(Ctx *x) {
     x->batch_head[x->batch & 4095] = __atomic_load_n(&ring[GPU_H_HEAD], __ATOMIC_ACQUIRE);
     __atomic_fetch_add(&ring[GPU_H_SUBMITTED], 1, __ATOMIC_RELAXED);
     x->batch++; x->words.n = 0; x->fresh = 1;
-    while (x->batch - x->done > 4096) x->done = x->batch - 4096;
+    while (x->settled + 1 < x->batch && ring_settled(x->batch_head[(x->settled + 1) & 4095])) x->settled++;
+    if (x->batch - x->settled >= 4096) { rt_gpu_drain(); x->settled = x->done = x->batch - 1; }   // (where the heads of batches still to run are kept is full)
     while (x->done + 1 < x->batch && ring_passed(x->batch_head[(x->done + 1) & 4095])) x->done++;
   }
   send_ended();
@@ -1637,7 +1649,7 @@ IMP(d3d11, Context_GetData) { // (query, data, size, flags): D3D11_ASYNC_GETDATA
   CTX; Query *q = (Query *)obj(ARG(1)); u64 d = ARG(2); u32 n = (u32)ARG(3);
   if (!q) { RET(E_INVALIDARG); return; }
   // not done: on a virtual clock the thread that asks again in a loop waits for the host, not for time (process.c)
-  if (batch_busy(x, q->done)) { if (q->done == x->batch && !(ARG(4) & 1)) ctx_flush(x); rt_clock_host_busy(); RET(S_FALSE); return; }
+  if (answer_due(x, q->done)) { if (q->done == x->batch && !(ARG(4) & 1)) ctx_flush(x); rt_clock_host_busy(); RET(S_FALSE); return; }
   if (d && n) {
     memset((void *)GP(d), 0, n);
     u64 count = q->buf ? *(u64 *)(uptr)q->buf->mem : 0;

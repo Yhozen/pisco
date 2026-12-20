@@ -27,6 +27,14 @@
 #define GPU_H_CONSUMED 5
 #define GPU_H_PRESENTS 6
 #define GPU_H_INFLIGHT 7
+// How far guest memory is written. The tail says which records were read (their room in the ring is free again); what
+// a GPU_EXECUTE_LATE list reads back may come after that. SETTLES: 1, set by a back end before it reads the first record:
+// it keeps SETTLED, a position like the tail and never past it, up to which everything the records ask of guest memory
+// is there. It stays at most GPU_RING_BYTES behind the tail, and at most GPU_ANSWERS_DUE segments of lists are owed at a
+// time: the back end waits before it reads on. A back end without it (SETTLES 0) has written it all when the tail moves.
+#define GPU_H_SETTLES 8
+#define GPU_H_SETTLED 9
+#define GPU_ANSWERS_DUE 16
 #define GPU_H_WORDS 16
 
 // ---- ring records ----
@@ -86,8 +94,10 @@
 #define GPU_PSO_STAGE_WORDS 4
 #define GPU_PUSH_SPACE 9
 #define GPU_PUSH_BINDING 900
-// queue id, then list words (GPU_L_ ops) up to the record's end
+// queue id, then list words (GPU_L_ ops) up to the record's end. The id with GPU_EXECUTE_LATE: the app waits for the
+// counts its queries resolve by GPU_H_SETTLED, so the back end may read on before they are there
 #define GPU_R_EXECUTE 5
+#define GPU_EXECUTE_LATE 0x80000000u
 // fence guest address lo, value lo, value hi, fence address hi: write it once all work before is done
 #define GPU_R_SIGNAL 6
 // fence guest address lo, value lo, value hi, fence address hi: later records wait for it

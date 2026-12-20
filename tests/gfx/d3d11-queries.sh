@@ -1,16 +1,17 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# tests/gfx/d3d11-queries.sh: the answers of Direct3D 11's queries (docs/ezengine.md, "Queries, without waiting"), on
-# fixtures/d3d11-queries: a program of our own for both widths, with shaders it writes itself (no game file, no shader
-# compiler, no Wine). Its lines are fixtures/d3d11-queries/expected.txt: a query over three batches, begun again before
-# its answer, in the same batch too, let go before it, 40 batches of them at once, events and timestamps ended after one,
-# GetData with and without D3D11_ASYNC_GETDATA_DONOTFLUSH, a predicate, a read back and a ResizeBuffers while answers are
-# due, and frames that ask for an answer two frames later.
+# tests/gfx/d3d11-queries.sh: the answers of Direct3D 11's queries, which the back end writes while it reads on
+# (docs/ezengine.md, "Queries, without waiting"), on fixtures/d3d11-queries: a program of our own for both widths, with
+# shaders it writes itself (no game file, no shader compiler, no Wine). Its lines are fixtures/d3d11-queries/expected.txt:
+# a query over three batches, begun again before its answer, in the same batch too, let go before it, 40 batches of them
+# at once, events and timestamps ended after one, GetData with and without D3D11_ASYNC_GETDATA_DONOTFLUSH, a predicate, a read
+# back and a ResizeBuffers while answers are due, and frames that ask for an answer two frames later.
 # fixtures/d3d11-queries/build.sh builds it, tools/build-app.sh lifts it on base/windows-x64 and base/windows-x86.
 # node    both, strict, in Node: the null back end gives a query one sample a draw (each draws one pixel) 0, 5 and 40 ms
-#         after its list ran (SW_GPU_COUNTS): the lines without " gpu ". Then --leave, which ends the program with 6 answers due: exit 0.
-# chrome  both in headless Chrome (WebGPU): all the lines, no WebGPU error; --leave; and --frames with the device lost at
-#         its 20th read back: the program gets its answers and ends.
+#         after its list ran (SW_GPU_COUNTS): the lines without " gpu ", and at most 16 answers owed at once, reached.
+#         Then --leave, which ends the program with 6 answers due: exit 0.
+# chrome  both in headless Chrome (WebGPU): all the lines, no WebGPU error, at most 16 answers owed at once; --leave; and
+#         --frames with the device lost at its 20th read back: the program gets its answers and ends.
 #         With GPU=host the machine's own GPU draws.
 # D3D11QUERIES_PARTS=node,chrome chooses the parts (default both). A run where no part ran is a FAIL.
 # Environment: MINGW (see build.sh), JOBS (compiles, default 2), CHROME, GPU.
@@ -31,12 +32,14 @@ for w in 64:windows-x64 32:windows-x86; do
   fi
 done
 lines() { grep '^queries: ' "$1" | tr -d '\r'; }
+most() { sed -n 's/.*gpu queries: the answers of [0-9]* lists written after the ring was read on, \([0-9]*\) owed at once.*/\1/p' "$1" | head -1; }
 # what a run should be: its exit code, its lines (filter: a grep -v for those not asked of it), its answers owed
 judge() { # part, name, exit code, output, filter
   if [ $3 != 0 ]; then result $1 "$2" FAIL "exit $3: $4"
   elif [ -n "$(grep -e '^gpu: WebGPU error' -e '^page exception' "$4" | head -1)" ]; then result $1 "$2" FAIL "$(grep -e '^gpu: WebGPU error' -e '^page exception' "$4" | head -1 | cut -c1-200)"
   elif ! cmp -s <(lines "$4" | grep -v "$5") <(grep -v "$5" $want); then result $1 "$2" FAIL "prints otherwise than $want: $4"; diff <(lines "$4" | grep -v "$5") <(grep -v "$5" $want) | head -6
-  else result $1 "$2" PASS "$(lines "$4" | grep -vc "$5") lines"; fi
+  elif [ "$(most "$4")" != 16 ]; then result $1 "$2" FAIL "answers owed at once at most: \"$(most "$4")\", not 16: $4"
+  else result $1 "$2" PASS "$(lines "$4" | grep -vc "$5") lines; 16 answers owed at once at most"; fi
 }
 left() { # part, name, exit code, output
   if [ $3 != 0 ] || ! grep -q '^queries: done, 6 answers due' "$4" || grep -q -e '^gpu: WebGPU error' -e '^page exception' "$4"; then result $1 "$2" FAIL "exit $3: $4"; else result $1 "$2" PASS "ended with 6 answers due"; fi

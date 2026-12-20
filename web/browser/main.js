@@ -589,6 +589,7 @@ bus.onmessage = (e) => {
     if (window.swGpu?.explicit?.draws) console.log(`gpu explicit records: ${JSON.stringify(window.swGpu.explicit)}, ${window.swGpu.presents} presents, ${window.swGpu.errors.count} WebGPU errors`);
     // what was sent to the GPU, a frame (web/gpu/sent.js)
     if (window.swGpu?.sent?.frames) console.log(window.swGpu.sentLine());
+    if (window.swGpu?.queriesLine?.()) console.log(window.swGpu.queriesLine());
     // what the app stored last is written to OPFS first (an app that saves as it quits: Narbacular Drop's system.opt)
     // (and the frames still being read back are given to the page first: hash=1, capture=1)
     storeQueue.then(() => pageState?.settled()).then(() => window.swGpu?.settled?.()).then(() => { gpuCapture?.end(); return gpuCapture?.sent(); }).catch(() => {}).then(() => { ended(m.exit, m.crash); console.log(`pisco exit ${m.exit}`); bus.postMessage({ stop: true }); });

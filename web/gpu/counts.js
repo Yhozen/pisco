@@ -1,15 +1,21 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The samples of occlusion queries, for the page's back end and the null one: what a segment of a list asks of them
 // (L_QUERY_BEGIN, the draws inside, L_QUERY_RESOLVE), in order, and the answers written to guest memory once the GPU's
-// counts are read back. A query may count across submissions, be begun again in the list that asked for its answer, and
-// its buffer be gone by then.
+// counts are read back. A query may count across submissions, be begun again before its answer, and its
+// buffer be gone by then.
+import { GPU } from './cmd.gen.js';
+
+export const EXECUTE_LATE = 0x80000000;   // (GPU_EXECUTE_LATE, rt/d3d12_cmd.h)
 
 export class Counts {
-  // g: guest memory (ring.js); find(id): a resource; wrote(r, offset, bytes)
-  constructor(g, find, wrote) {
-    Object.assign(this, { g, find, wrote }); this.sums = new Map();   // query -> samples since its begin
+  // ring: the reader (ring.js), which says how far guest memory is written; find(id): a resource; wrote(r, offset, bytes)
+  constructor(ring, find, wrote) {
+    Object.assign(this, { ring, g: ring.g, find, wrote }); this.sums = new Map();   // query -> samples since its begin
+    this.last = Promise.resolve();   // the answers are written one after another, as they were asked
+    this.due = 0; this.late = 0; this.most = 0;   // (owed now; how many came after the page had read on; the most owed at once)
     this.ops = [];
   }
+  line() { return this.late ? `gpu queries: the answers of ${this.late} lists written after the ring was read on, ${this.most} owed at once at most` : ''; }
   // what the list asks, in its order. A draw's count is the k-th of its segment; -1: a draw that was skipped, which
   // counts as one sample seen (a count of 0 tells an app that the thing is hidden)
   begin(heap, index, goOn) { if (!goOn) this.ops.push([0, `${heap}/${index}`]); }
@@ -31,5 +37,14 @@ export class Counts {
         this.wrote(r, offset, 8 * count);
       }
     }
+  }
+  // Written when `read` (a promise of the counts, or null) is there and every answer before it is: the ring says meanwhile
+  // that guest memory is not written past the record being run (GPU_H_SETTLED). At most GPU_ANSWERS_DUE at a time: the
+  // promise returned is for the caller to wait for, if there is one
+  later(ops, read) {
+    this.late++; this.due++; if (this.due > this.most) this.most = this.due;
+    this.last = Promise.all([read, this.last]).then(([seen]) => this.write(ops, seen), () => this.write(ops, null)).finally(() => { this.due--; });
+    this.ring.owe(this.last);
+    return this.due >= GPU.ANSWERS_DUE ? this.ring.paid() : undefined;
   }
 }

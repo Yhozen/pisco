@@ -13,7 +13,7 @@
 import { GPU } from './cmd.gen.js';
 import { Ring, words } from './ring.js';
 import { memWrite, memFill, memCopy, memWait } from './memops.js';
-import { Counts } from './counts.js';
+import { Counts, EXECUTE_LATE } from './counts.js';
 import { sentBook, rangesWith, rangesWithout, rangesPart, word4, WRITE_ONLY } from './sent.js';
 import { startExplicit } from './explicit.js';
 import { isExplicit } from './records.js';
@@ -176,13 +176,14 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   try { ctx.configure({ device, format: canvasFormat, alphaMode: 'opaque', viewFormats: canvasLight ? [canvasLight] : [] }); }
   catch (e) { if (!canvasLight) throw e; canvasLight = null; ctx.configure({ device, format: canvasFormat, alphaMode: 'opaque' }); }
   let samplerCache = new Map(), pipelineCache = new Map(), presents = 0, lastPresent = 0;
-  const counts = new Counts(g, (id) => res.get(id), (r, offset, n) => book.stale(r, offset, n));   // (occlusion queries)
+  const counts = new Counts(ring, (id) => res.get(id), (r, offset, n) => book.stale(r, offset, n));   // (occlusion queries)
   // settled(): when the frames read back for onFrame so far have been given to it (the page waits for it before it
   // says the app ended: an app that ends at a frame, SW_EXIT_FRAMES, would lose its last one)
   const inflight = new Set();
   const stats = { executes: 0, draws: 0, presents: 0, segments: 0, readbacks: 0, errors, skipped: {}, settled: () => Promise.all([...inflight, saveRecord(true)]), scale, aniso, frameGaps: { longest: 0, over50: 0, over250: 0 },
     scaled: { targets: 0, depthAlts: 0, writes: 0, reads: 0 },   // (the render scale: targets drawn larger, and what was done for them)
     sent: book.stats, sentLine: () => book.line(),   // (what was sent to the GPU, sent.js)
+    queriesLine: () => counts.line(),   // (counts.js)
     get pipelines() { return this.pipes?.made ?? 0; }, shot: (name) => mark(`shot ${name}`) };   // (pipelines made, pipelines.js; the frame presented last, to onShot)
   // bind groups: each pipeline's layouts kept, and a group of the same objects made once (a draw each made one, at
   // hundreds of draws a frame). Kept across segments and frames: a group is keyed by its objects, and a destroyed
@@ -851,7 +852,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   async function execute(at, n) {
     // (a view of the ring, not a copy: the ring's room is reused only once the record is handled, after execute; no
     // record keeps a view of its words past itself. The copy was 4.6 % of vkdraws' page)
-    g.refresh(); const w = g.u32.subarray(at / 4, at / 4 + (n >> 2));
+    g.refresh(); const w = g.u32.subarray(at / 4, at / 4 + (n >> 2)), late = g.u32[at / 4 - 1] >= EXECUTE_LATE;   // (late: the app waits for its queries' counts by GPU_H_SETTLED)
     const st = { pso: null, root: [null, null], rs: [undefined, undefined], args: [[], []], rts: [], dsv: null, vp: null, sc: null, topo: 4, vbs: [], ib: null, blend: [1, 1, 1, 1], stencil: 0, bias: null, active: new Set() };
     const clears = new Map(), clearAt = new Map(); // a clear's values and its view, by the key of its target
     cTop = 1; cWords.fill(0, 0, 64);
@@ -1529,6 +1530,16 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (probe) await probe.flushed();
       const tmp = temps; if (tmp.length) device.queue.onSubmittedWorkDone().then(() => { for (const b of tmp) b.destroy(); });
       const asked = counts.take(), n = qn;
+      if (late && asked.length && (staging ? qAt >= 0 && back.length === 1 : counts.due)) {
+        // nothing but counts to read back, which the app waits for by GPU_H_SETTLED: the page reads on meanwhile. (It
+        // waited here: at BioShock Remastered's dock 8.8 of a frame's 22.5 ms, the GPU idle while the page encoded and
+        // the page while the GPU drew)
+        const s = staging, read = s && s.mapAsync(GPUMapMode.READ).then(() => { stats.readbacks++; const c = new BigUint64Array(s.getMappedRange().slice(0)); s.unmap(); s.destroy(); return c; });
+        begin();
+        const full = counts.later(asked, read); if (full) await full;
+        return;
+      }
+      if (asked.length && counts.due) await counts.last;
       // (a device that is lost gives nothing back: guest memory stays as it is, and the ring is read on)
       if (staging && await staging.mapAsync(GPUMapMode.READ).then(() => true, () => false)) {
         stats.readbacks++;

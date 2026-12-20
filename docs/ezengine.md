@@ -341,13 +341,17 @@ there are zeros and are not compared.
   source as its attachment and the destination as its resolve target, through a texture of its own when the
   destination cannot be rendered to. Direct3D 12's `ResolveSubresource` writes it too (it was a copy). A
   multisampled swap chain is not made.
-- **Queries, without waiting.** `GetData` answers `S_FALSE` until the batch with the query's `End` has run (it
-  flushes the batch unless `D3D11_ASYNC_GETDATA_DONOTFLUSH`), then the data. An event is done then. A timestamp is
-  the CPU's time at `End` in nanoseconds; the disjoint query's frequency is 10^9 and it is never disjoint: ezEngine's
-  GPU timers get times that grow, not the GPU's own (WebGPU's timestamps are an optional feature). An occlusion query
-  or predicate counts for real: `Begin` and `End` are Direct3D 12's `L_QUERY_BEGIN` / `L_QUERY_END` around the draws,
-  and `End` resolves the count into a 16-byte buffer of the query's in guest memory. The back end keeps the counts
-  across submissions now (a fourth word on `L_QUERY_BEGIN` says "go on counting": a query still open when a batch is
+- **Queries, without waiting.** `GetData` answers `S_FALSE` until the batch with the query's `End` has run and the
+  counts asked for up to it are in guest memory (it flushes the batch unless `D3D11_ASYNC_GETDATA_DONOTFLUSH`), then the
+  data; so no query is answered before one that ended earlier. The back end reads on while counts are on their way
+  ([spec/host.md](spec/host.md#rings), `GPU_H_SETTLED`; `web/gpu/counts.js`): until 2026-12-20 it waited for them before
+  the next record, and the page and the GPU worked in turns
+  ([bioshock.md](bioshock.md#the-frame-rate-at-the-dock)). An event is done then too. A timestamp is the CPU's
+  time at `End` in nanoseconds; the disjoint query's frequency is 10^9 and it is never disjoint: ezEngine's GPU timers get
+  times that grow, not the GPU's own (WebGPU's timestamps are an optional feature). An occlusion query or predicate
+  counts for real: `Begin` and `End` are Direct3D 12's `L_QUERY_BEGIN` / `L_QUERY_END` around the draws, and `End`
+  resolves the count into a 16-byte buffer of the query's in guest memory. The back end keeps the counts across
+  submissions now (a fourth word on `L_QUERY_BEGIN` says "go on counting": a query still open when a batch is
   sent begins again in the next), and follows a list's begins, draws and resolves in their order (`web/gpu/counts.js`): a
   query used twice in one batch answered with the sum of both until 2026-12-20. When the device is lost, every draw in a
   query counts as one sample seen and the program goes on. `tests/run.sh d3d11queries d3d11queriesgfx`. Pipeline
