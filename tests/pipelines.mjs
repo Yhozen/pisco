@@ -10,6 +10,10 @@
 //     and what was done to its translation
 //   - the warm-up: the record's pipelines asked for most used first, at most `concurrency` at once, at most `max` of
 //     them; the counters of those made, failed, drawn with before and without their shaders
+//   - the record's count of keys new since it was last saved
+//   - foresight: a translation's pixel inputs and outputs read from its WGSL, a vertex shader that gives those inputs,
+//     the state most drawn with in a record, and a guessed descriptor: the common state's targets where an output's
+//     kind fits, plain ones where not (and one sample), a depth buffer where the shader writes depth or has no target
 //   - the null back end's count: a pipeline each different (state, topology, strides of the slots read, a strip's
 //     index format, targets, depth bias), a draw replayed as state only not counted
 const P = await import(new URL('../web/gpu/pipelines.js', import.meta.url));
@@ -128,6 +132,40 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   check(n.stats.made === 5, 'another pipeline state; a compute one draws nothing');
   n.word(GPU.L_PSO, u(2)); n.word(GPU.L_DEPTH_BIAS, new Uint32Array(new Float32Array([1, 0, 2]).buffer)); draw();
   check(n.stats.made === 6, 'a depth bias: another');
+}
+
+// ---- the record's fresh keys ----
+{
+  const r = new P.PipelineRecord(); r.use('{"a":1}', 0); r.use('{"a":1}', 1); r.use('{"b":2}', 1);
+  check(r.fresh === 2, 'fresh: the keys new, not the uses'); r.fresh = 0; r.use('{"a":1}', 2);
+  check(r.fresh === 0, 'fresh: none new since it was reset');
+}
+
+// ---- foresight ----
+{
+  const ps = 'struct PsIn {\n  @builtin(position) pos: vec4<f32>,\n  @location(1) @interpolate(linear, centroid) l1: vec4<f32>,\n  @location(3) @interpolate(flat) l3: vec4<u32>,\n}\n'
+    + 'struct PsOut {\n  @location(0) t0: vec4<f32>,\n  @location(1) t1: vec4<u32>,\n  @builtin(frag_depth) depth: f32,\n}\n@fragment\nfn main(i: PsIn) -> PsOut {\n  var o: PsOut;\n  return o;\n}\n';
+  const io = P.pixelIo(ps);
+  check(same(io.inputs, [{ location: 1, interpolation: 'linear, centroid', type: 'vec4<f32>' }, { location: 3, interpolation: 'flat', type: 'vec4<u32>' }]), 'pixelIo: the inputs at their locations, a builtin not');
+  check(same(io.outputs.map((o) => [o.location, o.type]), [[0, 'vec4<f32>'], [1, 'vec4<u32>']]) && io.depth, 'pixelIo: the outputs, and depth written');
+  const vs = P.vertexFor(io);
+  check(vs.includes('@location(1) @interpolate(linear, centroid) l1: vec4<f32>') && vs.includes('@location(3) @interpolate(flat) l3: vec4<u32>') && vs.includes('@builtin(position)') && vs.includes('@vertex'), 'vertexFor: what the pixel shader takes, as it takes it');
+  check(same(P.pixelIo('').inputs, []) && !P.pixelIo('').depth, 'pixelIo: nothing in another kind of WGSL');
+  const key = (fmt, depth, frames) => [frames, JSON.stringify({ layout: 'auto', vertex: { module: 'v' }, primitive: { topology: 'triangle-list', cullMode: 'back', frontFace: 'cw' }, multisample: { count: 1, mask: 4294967295, alphaToCoverageEnabled: false },
+    fragment: { module: 'p|s', targets: [{ format: fmt, writeMask: 15 }] }, ...(depth ? { depthStencil: { format: depth, depthWriteEnabled: true, depthCompare: 'less' } } : {}) })];
+  const rec = P.PipelineRecord.parse(['pisco pipelines 1', ...[key('bgra8unorm', null, 5), key('rg11b10ufloat', 'depth24plus-stencil8', 3), key('rg11b10ufloat', 'depth24plus-stencil8', 4), '7 0 {"layout":"auto","vertex":{"module":"v"}}'].map(([f, k]) => `${f} 0 ${k}`)].join('\n'));
+  const c = P.commonState(rec);
+  check(c.targets[0].format === 'rg11b10ufloat' && c.depthStencil.format === 'depth24plus-stencil8' && c.primitive.cullMode === 'back', 'commonState: the state of the most frames (7 against 5; a pipeline without a pixel stage not counted)');
+  check(P.commonState(new P.PipelineRecord()) === null, 'commonState: none in an empty record');
+  const d = P.guessDescriptor(io, c);
+  check(d.fragment.targets[0].format === 'rg11b10ufloat' && d.fragment.targets[1].format === 'rgba32uint' && d.multisample.count === 1, 'guessDescriptor: the common target where the kind fits, a plain uint one where not');
+  check(d.depthStencil.format === 'depth24plus-stencil8' && d.primitive.cullMode === 'back' && d.primitive.topology === 'triangle-list', 'guessDescriptor: the common depth and primitive');
+  const plain = P.guessDescriptor(io, null);
+  check(plain.fragment.targets[0].format === 'rgba16float' && plain.depthStencil?.format === 'depth32float' && plain.depthStencil.depthWriteEnabled === true, 'guessDescriptor without a common state: plain targets, a depth buffer for the depth written');
+  const none = P.guessDescriptor({ inputs: [], outputs: [], depth: false }, null);
+  check(none.fragment.targets.length === 0 && none.depthStencil?.format === 'depth32float', 'guessDescriptor: no output, a depth buffer to draw into');
+  const gap = P.guessDescriptor({ inputs: [], outputs: [{ location: 2, type: 'vec4<f32>' }], depth: false }, null);
+  check(same(gap.fragment.targets.map((t) => t && t.format), [null, null, 'rgba16float']) && !gap.depthStencil, 'guessDescriptor: no target where there is no output');
 }
 
 console.log(`${fails ? 'FAIL' : 'PASS'} pipelines: ${checks - fails} of ${checks} checks`);

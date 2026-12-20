@@ -1,0 +1,12 @@
+folders: run 1
+folders: application data is C:\Documents and Settings\player\Application Data: its runs.txt said 0
+folders: local application data is C:\Documents and Settings\player\Local Settings\Application Data: its runs.txt said 0
+folders: documents is C:\Documents and Settings\player\My Documents: its runs.txt said 0
+folders: common application data is C:\Documents and Settings\All Users\Application Data: its runs.txt said 0
+folders: the profile's own folder is C:\Documents and Settings\player\Settings Test: its runs.txt said 0
+folders: slot.sav: not there
+folders: slot.tmp: not there
+folders: the run before's note: not there; the one before that: not there
+folders: the file in the folder for temporary files: not there
+folders: the file in the profile's Temp: not there
+folders: open.txt, left open by the run before: 0

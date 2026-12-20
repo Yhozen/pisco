@@ -380,6 +380,12 @@ Seen, on the M1's GPU and the same on SwiftShader:
   [the opening and long frames](#the-opening-and-long-frames). Four more runs, one without the draws' fixes below
   and three with them, left it the same way: the sea from below with the fire's orange light on its surface, a
   white picture for about a second, the loading screen, the menu.
+- **New pipelines, a first run.** The game makes 1,388 pixel and 651 vertex shaders (about 430 and 120 different) on
+  its loading screen; the 31 s after the plane's film meet most of the 389 pipelines of a run. With every draw waiting
+  for its pipeline (`pipelines=wait`), the longest frame there was 2.3 to 2.8 s when no cache had compiled the
+  shaders. The page now compiles the 430 pixel shaders ahead, two at a time, on the loading screen and during the
+  film, at the loading screen's 24 to 25 frames a second. The numbers, and what a shipped record would do:
+  [rendering.md](rendering.md#pipelines).
 - **Where the page's thread goes** (a trace of 8 s over the loading screen and the menu that followed, 44 frames a
   second): busy 77 % of the time; 34 % of its samples are in `writeBuffer`, 11 % in `writeTexture` (the film), 12 %
   in the back end's own code. The GPU process's main thread is busy 19 % of the time.
@@ -546,15 +552,15 @@ plane on (the shots themselves make a frame long once a second).
 | Waits for pipelines in the whole run | 343 of 3.7 s in all and 354 of 6.3 s; the longest 190 and 205 ms | 265 of 3.3 s and 287 of 2.8 s; the longest 72 and 111 ms |
 | The picture 9 to 19 s after the film | the cloud of the crash, chains of bubbles, in one run the luggage that sinks | the wreck's outline on plain green water: no cloud, few bubbles, no luggage |
 
-With 40 ms the scene under water is poorer for about ten seconds in both runs, also in seconds in which the count
-of draws left out does not move; why it stays so after the pipelines are made was not found. One way it can
-happen, found by reading the back end and not shown in the game: a draw left out adds no samples to the occlusion
-query around it, so a query whose draws were all left out answers 0, and a game that asks whether an object is
-seen that way hides it. Waiting costs frames
-of up to 0.2 s while the level's first pipelines are made, in which the game's time stands and the sound stops;
-the picture is whole and the player rises as far as the camera. **The recipe has no `pipeline_wait` now: the page
-waits.** In one of the waiting runs, rectangles darker than the rest lay over the picture under water for 12 s;
-that is one of the scene's faults, not looked into.
+With 40 ms the scene under water is poorer for about ten seconds in both runs, also in seconds in which the count of
+draws left out does not move; why it stays so after the pipelines are made was not found. One way it could happen,
+found by reading the back end: a draw left out added no samples to the occlusion query around it, so a query whose
+draws were all left out answered 0, and a game that asks whether an object is seen that way hides it. The game does
+ask, 14,000 to 42,000 times in the level's first half minute. A draw left out now counts as one sample; the picture
+with 40 ms was not looked at again. Waiting costs frames of up to 0.2 s while the level's first pipelines are made, in
+which the game's time stands and the sound stops; the picture is whole and the player rises as far as the camera.
+**The recipe has no `pipeline_wait` now: the page waits.** In one of the waiting runs, rectangles darker than the rest
+lay over the picture under water for 12 s; that is one of the scene's faults, not looked into.
 
 ### In the level
 

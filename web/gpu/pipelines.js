@@ -32,15 +32,21 @@ export function pipelinePolicy(v) {
 // ones drawn with), of them compute, and failed; asked: made at a draw's request; scouted: asked for ahead of their
 // draws, from the rest of a list; waits and waited: the times the ring waited for pipelines (or their shaders) and
 // the milliseconds in all, longest the longest; skipped: draws not drawn as their pipeline was not made (a policy but
-// wait); modules: shader modules made; translated: shaders translated here (no translation in the image or the
+// wait), skippedSeen of them inside an occlusion query, which counts them as seen; modules: shader modules made; translated: shaders translated here (no translation in the image or the
 // page's store); stored: shaders read from the page's store. warm: the warm-up's: the pipelines in the records (records), asked for, made,
 // asked for by a draw before the warm-up came to them (before), failed, without their shaders in the image (noShader),
 // made by it and then used by a draw (hit), and how long it took (ms)
-export const pipelineStats = (policy = 'wait') => ({ policy, made: 0, compute: 0, failed: 0, asked: 0, scouted: 0, waits: 0, waited: 0, longest: 0, skipped: 0, modules: 0, translated: 0, stored: 0,
-  warm: { records: 0, asked: 0, made: 0, before: 0, failed: 0, noShader: 0, hit: 0, ms: 0 } });
+// foresight: the shaders the app made (GPU_R_SHADER_MADE: vertex, pixel), the pipelines guessed for the pixel ones
+// (asked, made, failed), those passed over (made again, drawn with or in a record before their turn, without a
+// translation, or with too many textures), those then drawn with (hit), and the milliseconds from the first asked to
+// the last made
+export const pipelineStats = (policy = 'wait') => ({ policy, made: 0, compute: 0, failed: 0, asked: 0, scouted: 0, waits: 0, waited: 0, longest: 0, skipped: 0, skippedSeen: 0, modules: 0, translated: 0, stored: 0,
+  warm: { records: 0, asked: 0, made: 0, before: 0, failed: 0, noShader: 0, hit: 0, ms: 0 },
+  foresight: { vertex: 0, pixel: 0, asked: 0, made: 0, failed: 0, passed: 0, hit: 0, ms: 0 } });
 export const statsLine = (s) => `${s.made} made (${s.asked} at a draw, ${s.scouted} ahead of their draws, ${s.compute} compute${s.failed ? `, ${s.failed} failed` : ''}), `
   + `${s.waits} waits of ${Math.round(s.waited)} ms in all (the longest ${Math.round(s.longest)} ms), ${s.skipped} draws skipped (${s.policy}), ${s.modules} shader modules (${s.translated} shaders translated here, ${s.stored} from the page's store); `
-  + `warm-up: ${s.warm.made} of ${s.warm.records} recorded made (${s.warm.hit} then used by a draw), ${s.warm.before} drawn with before${s.warm.failed ? `, ${s.warm.failed} failed` : ''}${s.warm.noShader ? `, ${s.warm.noShader} without their shaders` : ''}`;
+  + `warm-up: ${s.warm.made} of ${s.warm.records} recorded made (${s.warm.hit} then used by a draw), ${s.warm.before} drawn with before${s.warm.failed ? `, ${s.warm.failed} failed` : ''}${s.warm.noShader ? `, ${s.warm.noShader} without their shaders` : ''}`
+  + (s.foresight.pixel + s.foresight.vertex ? `; foresight: ${s.foresight.made} of ${s.foresight.pixel} pixel shaders compiled ahead (${s.foresight.hit} then drawn with), ${s.foresight.passed} passed over${s.foresight.failed ? `, ${s.foresight.failed} failed` : ''}` : '');
 
 // a key from a descriptor whose stages' modules are names (strings); the descriptor with the modules put back
 export const keyOf = (desc) => JSON.stringify(desc);
@@ -60,10 +66,10 @@ export function parseName(name) {
 
 // The record of a run: key -> { frames, first }. use(key, frame): a pipeline drawn with in that frame
 export class PipelineRecord {
-  constructor() { this.map = new Map(); this.changed = false; }
+  constructor() { this.map = new Map(); this.changed = false; this.fresh = 0; }   // (fresh: keys new since the owner last reset it)
   use(key, frame) {
     let e = this.map.get(key);
-    if (!e) { this.map.set(key, e = { frames: 0, first: frame, last: -1 }); this.changed = true; }
+    if (!e) { this.map.set(key, e = { frames: 0, first: frame, last: -1 }); this.changed = true; this.fresh++; }
     if (e.last !== frame) { e.last = frame; e.frames++; }
     return e;
   }
@@ -123,6 +129,65 @@ export function warmUp(record, { make, concurrency = 6, max = 8192, stats, log =
     if (list.length) log(`gpu: warm-up: ${stats.made} of the record's ${list.length} pipelines made in ${(stats.ms / 1000).toFixed(1)} s${stats.before ? `, ${stats.before} drawn with before` : ''}${stats.noShader ? `, ${stats.noShader} without their shaders` : ''}${stats.failed ? `, ${stats.failed} failed` : ''}`);
   });
   return done;
+}
+
+// ---- foresight: a pipeline guessed for a shader as soon as the app makes it (GPU_R_SHADER_MADE) ----
+// Most of a pipeline's first cost is its shaders' first compilation, whatever the rest of its state
+// (docs/rendering.md#pipelines): one pipeline of a shader, made while the app loads, leaves its later pipelines a few
+// milliseconds each. The guess for a pixel shader: a vertex shader made to give exactly what it takes, and the state
+// most drawn with in the records. None for a vertex shader: Metal compiles how vertices are fetched into it, so a
+// guess with other vertex buffers than its draws' leaves most of its cost.
+//
+// What a translation's pixel entry takes and gives (dxbc2wgsl.js's PsIn and PsOut): its inputs at locations (their
+// interpolation and type), its outputs (location, type), whether it writes depth
+export function pixelIo(wgsl) {
+  const body = (name) => new RegExp(`struct ${name} \\{([^}]*)\\}`).exec(wgsl)?.[1] ?? '';
+  const fields = (b) => Array.from(b.matchAll(/@location\((\d+)\)\s*(?:@interpolate\(([^)]*)\)\s*)?\w+\s*:\s*([\w<>]+)/g), (m) => ({ location: +m[1], interpolation: m[2] ?? '', type: m[3] }));
+  const out = body('PsOut');
+  return { inputs: fields(body('PsIn')), outputs: fields(out), depth: /@builtin\(frag_depth\)/.test(out) };
+}
+// a vertex shader's WGSL that gives those inputs (zeros) and a position: nothing is drawn with it
+export const vertexFor = (io) => `struct VsOut {\n  @builtin(position) pos: vec4<f32>,\n${io.inputs.map((v) => `  @location(${v.location}) ${v.interpolation ? `@interpolate(${v.interpolation}) ` : ''}l${v.location}: ${v.type},\n`).join('')}}\n`
+  + '@vertex\nfn main() -> VsOut {\n  var o: VsOut;\n  return o;\n}\n';
+// the state most drawn with: of the record's pipelines with a pixel stage, the targets, depth, samples and primitive
+// that most frames drew with (the record's `max` most used pipelines; null when none has a pixel stage)
+export function commonState(record, max = 2048) {
+  const count = new Map();
+  for (const [key, v] of record.sorted(max)) {
+    if (!key.includes('"fragment"')) continue;
+    let d; try { d = JSON.parse(key); } catch { continue; }
+    const st = JSON.stringify({ targets: d.fragment?.targets ?? [], depthStencil: d.depthStencil, multisample: d.multisample, primitive: d.primitive });
+    count.set(st, (count.get(st) ?? 0) + v.frames);
+  }
+  let best = null, n = -1; for (const [st, c] of count) if (c > n) { best = st; n = c; }
+  return best && JSON.parse(best);
+}
+const formatKind = (f) => (f.endsWith('uint') ? 'uint' : f.endsWith('sint') ? 'sint' : 'float');
+const typeKind = (t) => (t.includes('u32') ? 'uint' : t.includes('i32') ? 'sint' : 'float');
+// A guessed pipeline's descriptor for a pixel shader of these inputs and outputs, from the common state (null: a plain
+// one). Each output gets a target: the common state's at its location when its kind fits (float, uint, sint), else
+// a plain one of the output's kind; the state's depth, or a plain depth buffer where the shader writes depth or has no
+// target. Modules are left for the caller: vertex.module, fragment.module
+export function guessDescriptor(io, common) {
+  const t = common ?? {}, n = io.outputs.reduce((m, o) => Math.max(m, o.location + 1), 0);
+  let plain = false;
+  const targets = Array.from({ length: n }, (_, i) => {
+    const o = io.outputs.find((x) => x.location === i); if (!o) return null;
+    const have = t.targets?.[i], kind = typeKind(o.type);
+    if (have && formatKind(have.format) === kind) return { ...have, writeMask: 15 };   // (written: the whole shader compiled)
+    plain = true;
+    return { format: kind === 'uint' ? 'rgba32uint' : kind === 'sint' ? 'rgba32sint' : 'rgba16float', writeMask: 15 };
+  });
+  const desc = {
+    layout: 'auto',
+    vertex: { entryPoint: 'main', buffers: [] },
+    primitive: { topology: 'triangle-list', cullMode: t.primitive?.cullMode ?? 'none', frontFace: t.primitive?.frontFace ?? 'ccw' },
+    multisample: { count: plain ? 1 : t.multisample?.count ?? 1, mask: t.multisample?.mask ?? 0xFFFFFFFF, alphaToCoverageEnabled: false },
+    fragment: { entryPoint: 'main', targets },
+  };
+  if (t.depthStencil) desc.depthStencil = t.depthStencil;
+  else if (io.depth || !targets.some(Boolean)) desc.depthStencil = { format: 'depth32float', depthWriteEnabled: io.depth, depthCompare: 'always' };
+  return desc;
 }
 
 // The null back end's count (Node, null.js): the different pipelines the draws of Direct3D 11's and 12's lists need,
