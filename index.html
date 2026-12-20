@@ -26,6 +26,16 @@ but the first it found its own settings older than the defaults and asked, twice
 <li><code>tests/run.sh userfolders userfoldersgfx</code>: a file's time is the one it had when the run before closed it, and later than the program's own file, for 32 and 64 bits, in Node and in Chrome. It failed on all four before.</li>
 </ul>
 
+<h3>The browser keeps no copy of an app served from a folder <span class="d">2026-12-19</span><span class="tag">PR #391</span></h3>
+<p><code>tools/serve.mjs</code> serves the page and an app's folders from this machine, for development and for playing a game
+that has no image yet. It told the browser to check each file again (<code>no-cache</code>) but sent nothing to check it by, so
+the browser asked for every file again and kept a copy all the same.</p>
+<ul>
+<li><b>Measured</b> with BioShock Remastered in Chrome, a new profile: 987 MiB of browser cache after 19 minutes of play, 726 MiB after 6.5 minutes: a second copy of what the game had read, on the same disk, never used.</li>
+<li><b>Now</b> a file of a folder given on the command line (<code>/files/&lt;n&gt;/</code>) is sent with <code>no-store</code>, whole or as a <code>Range</code>. Files named by their hash are still kept for good, and the page's own files are still checked each time.</li>
+<li><code>tests/run.sh servecache</code> checks the three kinds.</li>
+</ul>
+
 <h3>A signal ends the waits itself: a SetEvent with a ResetEvent right after it is no longer lost <span class="d">2026-12-19</span><span class="tag">PR #390</span></h3>
 <p>On Windows <code>SetEvent</code> releases a thread that waits before it returns. Ours set a flag and woke the threads, which
 looked at the flag when they ran again: a <code>ResetEvent</code> right after had cleared it, and the thread waited on. BioShock
