@@ -11,12 +11,15 @@ const text = fs.readFileSync(file, 'utf8'), j = JSON.parse(text), evs = Array.is
 const names = new Map(), profiles = new Map(), tasks = new Map();
 for (const e of evs) {
   if (e.ph === 'M' && e.name === 'thread_name') names.set(`${e.pid}/${e.tid}`, e.args.name);
-  if (e.name === 'Profile') profiles.set(e.id, { thread: `${e.pid}/${e.tid}`, nodes: new Map(), parents: new Map(), self: new Map(), total: 0 });
+  if (e.name === 'Profile') profiles.set(e.id, { thread: `${e.pid}/${e.tid}`, nodes: new Map(), parents: new Map(), self: new Map(), total: 0, begun: false });
   if (e.name === 'ProfileChunk') {
     const p = profiles.get(e.id); if (!p) continue;
     const c = e.args.data.cpuProfile || {};
     for (const n of c.nodes || []) { p.nodes.set(n.id, n.callFrame); p.parents.set(n.id, n.parent); }
     const s = c.samples || [], d = e.args.data.timeDeltas || [];
+    // (a profile's first delta is from its start to its first sample, the profiler's own start, 1.0 to 1.5 s a thread in one trace: no
+    // function's time)
+    if (!p.begun && s.length) { p.begun = true; d[0] = 0; }
     for (let i = 0; i < s.length; i++) { p.self.set(s[i], (p.self.get(s[i]) || 0) + (d[i] || 0)); p.total += d[i] || 0; }
   }
   if (e.ph === 'X' && e.dur > 0 && e.cat && e.cat.includes('devtools.timeline')) {
