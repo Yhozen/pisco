@@ -14,6 +14,10 @@
 //   - foresight: a translation's pixel inputs and outputs read from its WGSL, a vertex shader that gives those inputs,
 //     the state most drawn with in a record, and a guessed descriptor: the common state's targets where an output's
 //     kind fits, plain ones where not (and one sample), a depth buffer where the shader writes depth or has no target
+//   - a Direct3D 11 pipeline's own layout (web/gpu/layouts.js): whose pipelines get one, by the pipeline state's id; the
+//     entry of each kind of binding, the constant buffers at dynamic offsets; the textures read through a sampler;
+//     what both stages read; and when WebGPU's own is taken (no constants, more than the device allows, a binding of
+//     another kind, constants in a group with something else)
 //   - the null back end's count: a pipeline each different (state, topology, strides of the slots read, a strip's
 //     index format, targets, depth bias), a draw replayed as state only not counted
 const P = await import(new URL('../web/gpu/pipelines.js', import.meta.url));
@@ -166,6 +170,48 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   check(none.fragment.targets.length === 0 && none.depthStencil?.format === 'depth32float', 'guessDescriptor: no output, a depth buffer to draw into');
   const gap = P.guessDescriptor({ inputs: [], outputs: [{ location: 2, type: 'vec4<f32>' }], depth: false }, null);
   check(same(gap.fragment.targets.map((t) => t && t.format), [null, null, 'rgba16float']) && !gap.depthStencil, 'guessDescriptor: no target where there is no output');
+}
+
+// ---- a layout of our own (layouts.js) ----
+{
+  const L = await import(new URL('../web/gpu/layouts.js', import.meta.url));
+  check(same([1, 0x3FFFFFFF, 0x40000000, 0x5FFFFFFF, 0x60000000, 0xFFFFFFFF].map(L.ofDirect3D11), [false, false, true, true, false, false]), "a layout of our own: Direct3D 11's ids only, not those below nor Vulkan's");
+  const wgsl = `@group(1) @binding(0) var t0: texture_2d<f32>;
+@group(1) @binding(1) var t1: texture_2d<f32>;
+@group(1) @binding(2) var t2: texture_cube<f32>;
+@group(1) @binding(3) var t3: texture_depth_2d;
+@group(1) @binding(14) var t14: texture_2d<f32>;
+  x = textureSample(t0, s0, v); y = textureLoad(t1, p, 0); z = textureGather(1, t2, s0, v); w = textureSampleCompareLevel( t3, s1, v.xy, v.z); q = textureLoad(t14, p, 0);`;
+  check(same([...L.sampledIn(wgsl)].sort(), ['1/0', '1/2', '1/3']), 'sampledIn: sampled, gathered and compared, not loaded');
+  const b = (kind, group, binding) => ({ kind, group, binding }), entry = (kind, type, sampled = false) => L.entryOf(b(kind, 0, 3), type, sampled);
+  check(same(entry('cbv', 'array<vec4<u32>, 17>'), { binding: 3, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 272 } }), 'entryOf: a constant buffer, as large as declared');
+  check(entry('cbv', 'CB0') === null && entry('uav', 'array<u32>') === null && entry('srv', 'ptr<storage>') === null, 'entryOf: a struct, a UAV, another type: none');
+  check(same(entry('sampler', 'sampler').sampler, { type: 'filtering' }) && same(entry('sampler', 'sampler_comparison').sampler, { type: 'comparison' }), 'entryOf: samplers');
+  check(same(entry('srv', 'array<u32>').buffer, { type: 'read-only-storage' }), 'entryOf: a buffer read');
+  const texture = (t, s) => { const e = entry('srv', t, s).texture; return [e.sampleType, e.viewDimension, e.multisampled]; };
+  check(same(texture('texture_2d<f32>', true), ['float', '2d', false]) && same(texture('texture_2d<f32>'), ['unfilterable-float', '2d', false]), 'entryOf: a float texture, sampled and only loaded');
+  check(same(texture('texture_cube_array<f32>', true), ['float', 'cube-array', false]) && same(texture('texture_2d_array<u32>'), ['uint', '2d-array', false]) && same(texture('texture_3d<i32>'), ['sint', '3d', false])
+    && same(texture('texture_depth_2d', true), ['depth', '2d', false]) && same(texture('texture_multisampled_2d<f32>'), ['unfilterable-float', '2d', true]), 'entryOf: dimensions, whole numbers, depth, samples');
+  // (a vertex shader with a constant buffer and a texture, a pixel shader with constant buffers, a texture and its sampler)
+  const stage = (through, ...l) => ({ through: new Set(through), types: Object.fromEntries(l.map(([x, t]) => [`${x.group}/${x.binding}`, t])), info: { resources: l.map(([x]) => x) } });
+  const vs = stage([], [b('cbv', 0, 0), 'array<vec4<u32>, 4>'], [b('srv', 1, 0), 'texture_2d<f32>']);
+  const ps = stage(['1/64'], [b('cbv', 0, 65), 'array<vec4<u32>, 2>'], [b('cbv', 0, 64), 'array<vec4<u32>, 9>'], [b('srv', 1, 64), 'texture_2d<f32>'], [b('sampler', 3, 64), 'sampler']);
+  const g = L.groupsOf([vs, ps], 8);
+  check(same(g[0].map((e) => [e.binding, e.visibility, e.buffer.minBindingSize]), [[0, 1, 64], [64, 2, 144], [65, 2, 32]]), 'groupsOf: the constant buffers by their binding, the order of their places');
+  check(g[1][0].texture.sampleType === 'unfilterable-float' && g[1][1].texture.sampleType === 'float' && g[2] === undefined && g[3][0].visibility === 2, 'groupsOf: the textures and samplers, a group nothing is in');
+  check(L.groupsOf([vs, ps], 3) !== null && L.groupsOf([vs, ps], 2) === null, "groupsOf: 3 constant buffers on a device that allows 3, and 2 (WebGPU's layout)");
+  check(L.groupsOf([stage([], [b('srv', 1, 0), 'texture_2d<f32>'])], 8) === null, "groupsOf: no constant buffer: WebGPU's");
+  check(L.groupsOf([vs, stage([], [b('uav', 2, 64), 'array<u32>'])], 8) === null, "groupsOf: a binding of another kind: WebGPU's");
+  check(L.groupsOf([stage([], [b('cbv', 0, 0), 'array<vec4<u32>, 1>'], [b('sampler', 0, 1), 'sampler'])], 8) === null, "groupsOf: constants in a group with a sampler: WebGPU's");
+  const both = L.groupsOf([stage(['1/0'], [b('cbv', 0, 0), 'array<vec4<u32>, 4>'], [b('srv', 1, 0), 'texture_2d<f32>']), stage([], [b('cbv', 0, 0), 'array<vec4<u32>, 6>'], [b('srv', 1, 0), 'texture_2d<f32>'])], 1);
+  check(both && same([both[0].length, both[0][0].visibility, both[0][0].buffer.minBindingSize, both[1][0].texture.sampleType, both[1][0].visibility], [1, 3, 96, 'float', 3]), 'groupsOf: read by both stages: once, the larger size, filtered if one filters');
+  check(L.groupsOf([stage([], [b('cbv', 0, 0), 'array<vec4<u32>, 1>'], [b('srv', 1, 0), 'texture_2d<f32>']), stage([], [b('srv', 1, 0), 'texture_2d<u32>'])], 8) === null, "groupsOf: one binding, two types: WebGPU's");
+  // the device's: each layout made once
+  let made = { group: 0, pipeline: 0 }; const device = { limits: { maxDynamicUniformBuffersPerPipelineLayout: 8 }, createBindGroupLayout: (d) => (made.group++, d), createPipelineLayout: (d) => (made.pipeline++, d) };
+  const all = L.pipelineLayouts(device), one = all.of([vs, ps]);
+  check(all.of([vs, ps]) === one && made.pipeline === 1 && made.group === 4 && one.sizes.get('0/64') === 144 && one.sizes.size === 3, 'pipelineLayouts: the same stages, the same layout');
+  check(all.of([stage([], [b('srv', 1, 0), 'texture_2d<f32>'])]) === null && same([all.stats.own, all.stats.auto], [2, 1]) && all.line().startsWith('gpu constants: 2 pipelines with a layout of their own, at most 8 constant buffers each, 1 with'), 'pipelineLayouts: the counts and the line');
+  check(L.pipelineLayouts(device).line() === '', 'pipelineLayouts: no line for an app without such pipelines');
 }
 
 console.log(`${fails ? 'FAIL' : 'PASS'} pipelines: ${checks - fails} of ${checks} checks`);

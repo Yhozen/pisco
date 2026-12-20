@@ -119,6 +119,14 @@ empty, by that word. These were added after version 0's words, and either side w
 not know the bit has written the counts when the tail moves, and leaves `GPU_H_SETTLES` at 0, by which the runtime goes by
 the tail; a module built before never sets the bit, and its counts are written before the tail moves.
 
+The ids in the GPU ring's records (resources, root signatures, pipeline states) are given by the front end that makes
+them, and say which one it is: Direct3D 12's and Direct3D 9's begin at 1, Direct3D 11's at `GPU_ID_D3D11` (0x40000000),
+Vulkan's at `GPU_ID_VULKAN` (0x60000000). A host may go by that, and the page does: a pipeline state in Direct3D 11's range,
+from the first number up to the second, gets a pipeline layout of the page's own ([rendering.md](../rendering.md#constants)),
+and a Vulkan buffer in memory the app cannot map is not sent again. So the ranges are part of version 0: a front end's ids
+stay inside its own. Nothing stops a counter at the end of its range; a program would have to make a billion objects (536
+million with Direct3D 11) to reach it.
+
 A pipeline state record (`GPU_R_PSO`) carries each of its shaders' whole containers, at offsets in the record. A host
 finds a shader's WGSL in the image by the container's digest ([recipe.md](recipe.md#shaders)); when the image has none
 and the container is DXBC (an `SHDR` or `SHEX` part), the host translates it from those bytes, as `pisco` does when it

@@ -160,6 +160,14 @@ int main(int argc, char **argv) {
   int there = (ask(q, &v, 8, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK) + (ask(other, &before, 8, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK);
   printf("queries: a texture mapped to be read in the batch of a query: %d of 2 answers there after it, %llu and %llu\n", there, before, v);
   printf("queries: gpu the pixel read back: %u,%u,%u,%u\n", px[0], px[1], px[2], px[3]);
+  // a buffer copied to one the program reads, before a batch as long as one the page sends in parts: it is sent whole,
+  // and the read back waited for once
+  ID3D11Buffer *copy; D3D11_BUFFER_DESC sb = {0}; sb.ByteWidth = sizeof all; sb.Usage = D3D11_USAGE_STAGING; sb.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+  check(ID3D11Device_CreateBuffer(dev, &sb, 0, &copy), "CreateBuffer"); ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)copy, (ID3D11Resource *)vb);
+  begin(q); draw(250); ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &rt2, 0); draw(260); ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &back, 0); draw(20); end(q);
+  v = wait_count(q); check(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)copy, 0, D3D11_MAP_READ, 0, &m), "Map");
+  printf("queries: a buffer copied to be read, then 250, 260 and 20 draws in its batch: %llu; the copy %s\n", v, memcmp(m.pData, all, sizeof all) ? "differs" : "is the same");
+  ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)copy, 0);
 
   // let go before the answer: their memory is the program's again two presents later, and no count is written there then
   for (int i = 0; i < MANY; i++) ID3D11Query_Release(many[i]);

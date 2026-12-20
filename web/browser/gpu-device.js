@@ -6,6 +6,6 @@
 export const WANT = ['texture-compression-bc', 'rg11b10ufloat-renderable', 'float32-filterable', 'float32-blendable', 'depth32float-stencil8', 'bgra8unorm-storage', 'indirect-first-instance', 'texture-formats-tier1', 'texture-formats-tier2', 'texture-component-swizzle', 'clip-distances'];
 export async function openDevice(adapter, without = []) {
   const want = WANT.filter((f) => adapter.features.has(f) && !without.includes(f)), limits = {};
-  for (const k of ['maxSampledTexturesPerShaderStage', 'maxSamplersPerShaderStage', 'maxStorageBuffersPerShaderStage', 'maxStorageTexturesPerShaderStage', 'maxUniformBuffersPerShaderStage', 'maxBindingsPerBindGroup']) if (adapter.limits[k] !== undefined) limits[k] = adapter.limits[k];
+  for (const k of ['maxSampledTexturesPerShaderStage', 'maxSamplersPerShaderStage', 'maxStorageBuffersPerShaderStage', 'maxStorageTexturesPerShaderStage', 'maxUniformBuffersPerShaderStage', 'maxBindingsPerBindGroup', 'maxDynamicUniformBuffersPerPipelineLayout']) if (adapter.limits[k] !== undefined) limits[k] = adapter.limits[k];
   return { device: await adapter.requestDevice({ requiredFeatures: want, requiredLimits: limits }), features: want };
 }

@@ -176,6 +176,42 @@ line ends with the GPU buffers the page makes for buffers, now and at most: Dire
 vertex and index buffers share slabs of 4 MiB, one GPU buffer each
 ([ezengine.md](ezengine.md#what-direct3d-11s-dynamic-buffers-cost)).
 
+### Constants
+
+A Direct3D 11 game writes a draw's constants to a new place nearly every time: a buffer written while the GPU may still
+read it moves to another slot of its slab ([ezengine.md](ezengine.md#what-direct3d-11s-constant-buffers-cost)). With a
+pipeline layout made by WebGPU (`'auto'`) the place is a part of the bind group, so each such draw had a group of its
+own: at the dock of BioShock Remastered, 1,310 draws a frame, 1.78 million groups in a run, and the garbage of as many
+JavaScript objects.
+
+WebGPU can take the place with the draw instead: a dynamic offset. `'auto'` has none, so `web/gpu/layouts.js` makes the
+layout. It works out each entry from the shader's WGSL, as `'auto'` does: the constant buffers as large as the shader
+declares them, at dynamic offsets; a texture's kind, filterable when the shader reads it through a sampler. Draws with
+their constants in the same slabs then have one group, and the page keeps no other account of it. Read at the draw:
+where the slot is, whether the shader's declared size from there fits the buffer, and whether anything differs from what
+the pass has.
+
+- **Whose pipelines.** Direct3D 11's, by the id of the pipeline state ([spec/host.md](spec/host.md#rings)). Those of
+  Direct3D 12 stay as they were, whatever kind their shaders are: one with DXBC shaders could have such a layout too,
+  but no such program is here to test it with. Vulkan's and DXIL's shaders declare structs, which this does not read.
+  Direct3D 9 and OpenGL draws always had one group and an offset. Compute pipelines are as they were.
+- **The limit.** A device allows a number of such buffers in one pipeline: 8 at least, 10 on an M1. A pipeline with
+  more has WebGPU's layout, and a group a draw, as before. One with a storage buffer or texture the pixel shader
+  writes has it too.
+- **The pipelines kept from earlier runs** ([below](#pipelines)) stay good: a pipeline's key does not name its layout,
+  which follows from the shaders. The GPU's own cache of compiled shaders is not asked for anything new either: a first
+  start with the new page after one with the old waited as long for its pipelines as a second start with the old (40
+  times, 48 ms in all, against 38 times, 39 ms).
+- **A buffer that is too small.** A constant buffer has 64 KiB behind it on the GPU, so what a shader declares always
+  fits, unless the app binds a buffer it made for something else. WebGPU refused such a group, and the whole list of
+  draws with it. Now that draw alone is left out, and the page says how many (`gpu skipped:`).
+
+The page says it at the end of a run; seven minutes of BioShock Remastered, with a save loaded: `gpu constants: 1712
+pipelines with a layout of their own, at most 10 constant buffers each, 8 with WebGPU's; 1631 bind groups of constants
+made for 25227020 draws`. `tests/run.sh d3d11cbsgfx` checks it on a program of our own (`fixtures/d3d11-many/offs.c`),
+`tests/run.sh pipelines` the layouts without a GPU. What it gives in a game:
+[bioshock.md](bioshock.md#the-frame-rate-at-the-dock).
+
 ### A frame captured and drawn again
 
 A game's frame can be measured and looked at without running the game: the host writes what the GPU ring carried

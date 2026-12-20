@@ -86,8 +86,9 @@ that read them, a vertex buffer's from its offset to its end: a program of our o
 from a pool of 5.5 MiB sent 21 MiB a frame in 6,155 `writeBuffer`s, 2.2 s of the page's 12 on an M1's GPU. **Fixed in
 `rt/windows/d3d11.c` and `web/gpu/sent.js`**: the front end reports each write of the CPU's, and the back end keeps
 what it sent until then (1.4 MiB a frame in 14 writes; the page's thread 11.9 ms a frame for 15.5, 58 frames a
-second for 49: [ezengine.md](ezengine.md#what-a-frame-sends-of-direct3d-11s-buffers)). What is left there is ours
-again: a bind group made for each draw, as its constant buffers move from slot to slot (4.6 ms of the 11.9).
+second for 49: [ezengine.md](ezengine.md#what-a-frame-sends-of-direct3d-11s-buffers)). What was left there was ours
+again: a bind group made for each draw, as its constant buffers move from slot to slot (4.6 ms of the 11.9). The draw
+gives the slot now, and the group stays ([rendering.md](rendering.md#constants)).
 A game's frame can be captured and drawn again by each back end, to measure it without the game
 ([rendering.md](rendering.md#a-frame-captured-and-drawn-again)).
 
