@@ -384,8 +384,13 @@ async function openStore(key) {
   const root = await navigator.storage.getDirectory();
   const top = await root.getDirectoryHandle('pisco', { create: true });
   storeDir = await top.getDirectoryHandle(encodeURIComponent(key), { create: true });
+  // (the bytes in shared memory: every thread of the app is handed the list, and reads a kept file from it part by
+  // part, worker.js store_read_at; shared, they are in the page once and not once a thread)
   const files = [];
-  for await (const [name, h] of storeDir.entries()) if (h.kind === 'file') { const f = await h.getFile(); files.push({ name: decodeURIComponent(name), data: new Uint8Array(await f.arrayBuffer()), time: f.lastModified }); }
+  for await (const [name, h] of storeDir.entries()) if (h.kind === 'file') {
+    const f = await h.getFile(), data = new Uint8Array(new SharedArrayBuffer(f.size)); data.set(new Uint8Array(await f.arrayBuffer()));
+    files.push({ name: decodeURIComponent(name), data, time: f.lastModified });
+  }
   return files;
 }
 function persist(m) {

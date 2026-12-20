@@ -342,11 +342,13 @@ if (isMainThread) {
     // (a kept file of SW_SAVES stays in its folder: `file`, read as the app reads it, and opened for each read, since a
     // file held open could not be replaced on Windows; SW_STATE's are handed over as bytes: `data`)
     store_info: (i, name, cap) => { const f = store[i]; if (!f) return -1n; const b = Buffer.from(f.name + '\0'); if (b.length <= cap) u8().set(b, name); return BigInt(f.data ? f.data.length : f.size); },
-    store_read: (i, dst) => { const f = store[i]; u8().set(f.data || fs.readFileSync(f.file), dst); },
+    // A file that is gone from the folder meanwhile, or shorter, reads as far as it goes.
+    store_read: (i, dst) => { const f = store[i]; let b = f.data; if (!b) { try { b = fs.readFileSync(f.file).subarray(0, f.size); } catch { return; } } u8().set(b, dst); },
     store_read_at: (i, off, len, dst) => {
       const f = store[i], at = Number(off);
       if (f.data) { const b = f.data.subarray(at, at + len); u8().set(b, dst); return b.length; }
-      const b = Buffer.alloc(len), fd = fs.openSync(f.file, 'r'); let n = 0;
+      const b = Buffer.alloc(len); let n = 0, fd;
+      try { fd = fs.openSync(f.file, 'r'); } catch { return 0; }
       try { for (let got; n < len && (got = fs.readSync(fd, b, n, len - n, at + n)) > 0;) n += got; } finally { fs.closeSync(fd); }
       u8().set(b.subarray(0, n), dst); return n;
     },

@@ -10,5 +10,6 @@ has 4 GiB for everything, and BioShock Remastered's saves grow with the levels v
   writing without emptying it, or renames it.
 - **Measured** with the game in Node and 200 MiB of kept files it never opens: 1,249 MiB of the module's memory at
   the start before, 1,048 MiB now.
-- Node reads from the `SW_SAVES` folder. The page still holds the bytes itself, outside the app's memory.
+- Node reads from the `SW_SAVES` folder. The page still holds the bytes itself, outside the app's memory, and now
+  once: they were copied to each of the app's threads.
 - `tests/run.sh userfolders`: a fourth, traced run copies only the one file it opens for writing.
