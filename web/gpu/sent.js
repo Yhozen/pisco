@@ -35,6 +35,7 @@
 // covers), it is said: the buffer, the byte, its two values, and the last report of the buffer. Its count is in the
 // account's line.
 import { shadows } from './shadow.js';
+import { GPU } from './cmd.gen.js';
 
 export const WRITE_ONLY = 0x40000000, REPORTED = 0x10000000, CBV_TAIL = 0x80000000;
 // ranges [a, e) of a buffer's bytes, sorted and apart: with one more, without one, and the parts of one that are in
@@ -73,11 +74,11 @@ export function sentBook({ memory, wide, g, log, write = null, verify = false })
   const count = (kind, n) => { const f = stats.frame; f.bytes += n; f.writes++; f[kind] += n; };
   const kindOf = (r) => (r.flags & REPORTED ? (r.flags & WRITE_ONLY ? 'static' : 'dynamic') : 'mapped');
   // what was sent of it stays current until a report: a reported buffer, a Vulkan buffer the app cannot map
-  const sends = (r) => !!(r.flags & REPORTED) || (!!(r.flags & WRITE_ONLY) && r.id >= 0x60000000);
+  const sends = (r) => !!(r.flags & REPORTED) || (!!(r.flags & WRITE_ONLY) && r.id >= GPU.ID_VULKAN);
   // compared page by page in a large range: a mapped Vulkan buffer; a reported one the app has written (r.reported)
   // and the GPU has not (its copy would not have the GPU's bytes: held ones are not read back)
   const compares = (r) => r.backing % 4 === 0 && r.size % 4 === 0
-    && (r.flags & WRITE_ONLY ? !!(r.flags & REPORTED) && r.reported && !r.gpuWrote : r.id >= 0x60000000 || !!(r.flags & REPORTED));
+    && (r.flags & WRITE_ONLY ? !!(r.flags & REPORTED) && r.reported && !r.gpuWrote : r.id >= GPU.ID_VULKAN || !!(r.flags & REPORTED));
   const sendRaw = (r, u, v) => { count(kindOf(r), v - u); if (write) { g.refresh(); write(r, u, new Uint8Array(g.buf, g.gp(r.backing + u), v - u)); } };
   const sendKept = (r, a, e) => { g.refresh(); copies.keep(r.shadow, g.gp(r.backing), a, e); count(kindOf(r), e - a); if (write) write(r, a, copies.bytes(r.shadow, a, e)); };
   const send = (r, u, v) => (r.shadow ? sendKept(r, ...word4(r, u, v - u)) : sendRaw(r, u, v));

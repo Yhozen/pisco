@@ -79,7 +79,7 @@ static void own_count(Res *r, s64 sign) {   // a buffer's own memory made (1) or
   u32 u = r->usage & 3; mem_add(&mem.own[u], sign * (s64)r->slot_bytes * r->slots); mem_add(&mem.n_own[u], sign); mem_add(&mem.used[u], sign * (s64)r->bytes);
 }
 static u64 maps_bytes(Res *r); static u64 tex_bytes(Res *r); static u32 subs_of(Res *r);
-static u32 next_id = 0x40000000u; // apart from Direct3D 12's ids
+static u32 next_id = GPU_ID_D3D11;
 static u32 new_id(void) { return __atomic_fetch_add(&next_id, 1, __ATOMIC_RELAXED); }
 static pthread_mutex_t d11_lock = PTHREAD_MUTEX_INITIALIZER;
 

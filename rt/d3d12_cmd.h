@@ -37,6 +37,15 @@
 #define GPU_ANSWERS_DUE 16
 #define GPU_H_WORDS 16
 
+// The ids in the records (resources, root signatures, pipeline states) are the front end's that makes them, each front
+// end's in a range of its own, so that a back end can tell whose a record is (web/gpu/backend.js gives a Direct3D 11
+// pipeline state a layout of its own, web/gpu/sent.js tells a Vulkan buffer): Direct3D 12's and 9's from 1, Direct3D
+// 11's from GPU_ID_D3D11 up to GPU_ID_VULKAN, Vulkan's from there. A part of the contract (docs/spec/host.md): a
+// front end's ids stay inside its range. Nothing stops a counter at its range's end: each is used for one object and
+// never again, and a program would have to make a billion objects (536 million with Direct3D 11) to reach it.
+#define GPU_ID_D3D11 0x40000000u
+#define GPU_ID_VULKAN 0x60000000u
+
 // ---- ring records ----
 #define GPU_R_WRAP 0
 // id, dimension (0 buffer, 2 tex2d, 3 tex3d, 1 tex1d), format, width lo, width hi, height, depth or array size,

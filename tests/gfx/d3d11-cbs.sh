@@ -1,12 +1,15 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# tests/gfx/d3d11-cbs.sh: what Direct3D 11's buffers with slots from the slabs cost, on two programs of our own:
+# tests/gfx/d3d11-cbs.sh: what Direct3D 11's buffers with slots from the slabs cost, and where a draw's constants
+# are in them, on three programs of our own:
 # - fixtures/d3d11-many/cbs.c makes 50,000 constant buffers (as BioShock Remastered makes 50,176), writes a fifth of
 #   them (Map with DISCARD, UpdateSubresource) 3,072 times a frame, two of them 32 times a frame each, and draws with
 #   immutable ones never written and one never written at all (MIB_MAX 24)
 # - fixtures/d3d11-many/dyn.c makes 1,400 dynamic vertex and index buffers, 83 MiB (as the game makes 1,363, 81 MiB,
 #   when a new game starts), each written once when made, and writes 64 of them twice a frame with DISCARD, an index
 #   buffer once, and a buffer of 1 MiB a square at a time with NO_OVERWRITE (MIB_MAX 128)
+# - fixtures/d3d11-many/offs.c draws with the same constant buffers at other places draw by draw, with up to 13 of them,
+#   turned round, left empty, in pieces, across two targets, and with one that is too small (MIB_MAX 24)
 # fixtures/d3d11-many/build.sh builds them for both widths, tools/build-app.sh lifts the 64-bit ones on
 # base/windows-x64 and the 32-bit ones on base/windows-x86. Then, each said as PASS or FAIL:
 # node    each, strict, in Node (the null GPU back end, which counts what the page's would make and send:
@@ -18,20 +21,23 @@
 #         buffer had up to 1 MiB of slots of its own, and a constant buffer 64 KiB more on the GPU: the 32-bit cbs ran
 #         out of memory at its 4,096th buffer, and dyn's buffers took 1,416 MiB.)
 # chrome  each in headless Chrome (WebGPU), 12 frames, SW_GPU_VERIFY=1: all of expected-<program>.txt's lines (every
-#         cell of the frame read back right, its checksum), no WebGPU error, no write not reported.
-# D3D11CBS_PARTS=node,chrome chooses the parts (default both); D3D11CBS_PROGRAMS=cbs,dyn the programs (default both). A
+#         cell of the frame read back right, its checksum), no WebGPU error, no write not reported. For offs also the
+#         page's counts (web/gpu/layouts.js): the pipelines with a layout of their own are those with no more constant
+#         buffers than the device allows, at most 4 bind groups more than those are made, and the draws with the buffer
+#         that is too small are left out and counted.
+# D3D11CBS_PARTS=node,chrome chooses the parts (default both); D3D11CBS_PROGRAMS=cbs,dyn,offs the programs (default all). A
 # run where no part ran is a FAIL.
 # Environment: MINGW (see build.sh), JOBS (compiles, default 2), CHROME.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd); cd "$root"
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; fi
 d=out/d3d11-many; fail=0; ran=0
-programs=${D3D11CBS_PROGRAMS:-cbs,dyn}
-mib_max() { case $1 in cbs) echo 24;; dyn) echo 128;; esac; }
+programs=${D3D11CBS_PROGRAMS:-cbs,dyn,offs}
+mib_max() { case $1 in cbs|offs) echo 24;; dyn) echo 128;; esac; }
 parts=${D3D11CBS_PARTS:-node,chrome}
 has() { case ",$parts," in *",$1,"*) return 0;; esac; return 1; }
 for x in ${parts//,/ }; do case $x in node|chrome) ;; *) echo "D3D11CBS_PARTS: no part $x (node, chrome)"; echo FAIL; exit 1;; esac; done
-for x in ${programs//,/ }; do case $x in cbs|dyn) ;; *) echo "D3D11CBS_PROGRAMS: no program $x (cbs, dyn)"; echo FAIL; exit 1;; esac; done
+for x in ${programs//,/ }; do case $x in cbs|dyn|offs) ;; *) echo "D3D11CBS_PROGRAMS: no program $x (cbs, dyn, offs)"; echo FAIL; exit 1;; esac; done
 result() { printf '%-6s %-6s %s%s\n' "$1" "$2" "$3" "${4:+ ($4)}"; [ "$3" = PASS ] || fail=1; }
 mkdir -p $d
 fixtures/d3d11-many/build.sh $d > $d.fixture.log 2>&1 || { tail -5 $d.fixture.log; echo "the fixture did not build ($d.fixture.log)"; echo FAIL; exit 1; }
@@ -53,6 +59,17 @@ own() { stat "$1" '(\([0-9.]*\) at most)'; }
 slabs() { stat "$1" ': \([0-9.]*\) MiB in [0-9]* slabs'; }
 wwaits() { stat "$1" '(\([0-9]*\) to write a buffer)'; }
 fwaits() { stat "$1" ' frames, \([0-9]*\) in the most'; }
+# the page's line: "gpu constants: <own> pipelines with a layout of their own, at most <most> constant buffers each,
+# <auto> with WebGPU's; <made> bind groups of constants made for <set> draws"; offs has 15 pipelines: 13 with 1 to 13
+# constant buffers, one with 2 and one with 3. ('': as they should be)
+places() {
+  local l; l=$(sed -n 's/^gpu constants: \([0-9]*\) .* at most \([0-9]*\) .*, \([0-9]*\) with .*; \([0-9]*\) bind groups .* for \([0-9]*\) draws.*/\1 \2 \3 \4 \5/p' "$1" | head -1)
+  set -- "$1" $l; [ $# = 6 ] || { echo "no account of the constants"; return; }
+  local own=$(( ($3 < 13 ? $3 : 13) + 2 ))
+  [ $2 = $own ] && [ $4 = $((15 - own)) ] || { echo "$2 pipelines with a layout of their own and $4 without, not $own and $((15 - own))"; return; }
+  [ $5 -le $((own + 4)) ] && [ $6 -ge 1400 ] || { echo "$5 bind groups made for $6 draws"; return; }
+  grep -q '^gpu skipped: {"its constants run past their buffer":96}' "$1" || echo "not 96 draws left out: $(grep '^gpu skipped' "$1")"
+}
 gpumib() { sed -n 's/.*GPU buffers: [0-9]*, [0-9.]* MiB (at most \([0-9.]*\)).*/\1/p' "$1" | head -1; }
 
 if has node; then
@@ -82,7 +99,8 @@ if has chrome; then
       elif grep -q -e '^gpu: WebGPU error' -e 'no translation' -e '^gpu: pipeline ' -e '^page exception' $o; then result chrome $prog$n FAIL "WebGPU refused something: $(grep -e '^gpu: WebGPU' -e 'no translation' -e '^gpu: pipeline' -e '^page exception' $o | head -1 | cut -c1-200)"
       elif ! same $o; then result chrome $prog$n FAIL "prints otherwise than $want: $o"; differ $o
       elif [ "$m" != 0 ]; then result chrome $prog$n FAIL "SW_GPU_VERIFY found ${m:-no account of} writes not reported ($o)"
-      else result chrome $prog$n PASS "$(lines $o | sed -n "s/^$prog: gpu cells: \\(.*\\)/cells \\1/p"), $(lines $o | sed -n "s/^$prog: gpu frame \\(.*\\)/the frame \\1/p"); $(gpumib $o) MiB of GPU buffers"; fi
+      elif [ $prog = offs ] && [ -n "$(places $o)" ]; then result chrome $prog$n FAIL "$(places $o) ($o)"
+      else result chrome $prog$n PASS "$(lines $o | sed -n "s/^$prog: gpu cells: \\(.*\\)/cells \\1/p"), $(lines $o | sed -n "s/^$prog: gpu frame \\(.*\\)/the frame \\1/p")$([ $prog = offs ] && sed -n 's/^gpu constants: \(.*\)/\1/p' $o); $(gpumib $o) MiB of GPU buffers"; fi
     done; done
     ran=1
   fi

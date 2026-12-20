@@ -41,7 +41,7 @@ static void *vnew(u32 kind, size_t size) {
 static void vfree(void *p) { if (p) { ((VHdr *)p)->magic = 0; free(p); } }
 void *vk_new(u32 kind, size_t size) { return vnew(kind, size); }   // (for vulkan_wsi.c)
 void vk_free(void *p) { vfree(p); }
-static u32 next_id = 0x60000000u;   // apart from Direct3D 12's (from 1) and Direct3D 11's (from 0x40000000)
+static u32 next_id = GPU_ID_VULKAN;
 u32 vk_new_id(void) { return __atomic_fetch_add(&next_id, 1, __ATOMIC_RELAXED); }
 static int traced(void) { return rt_trace; }
 // the next structure of a pNext chain of this type, or 0

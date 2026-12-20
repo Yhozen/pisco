@@ -15,6 +15,7 @@ import { Ring, words } from './ring.js';
 import { memWrite, memFill, memCopy, memWait } from './memops.js';
 import { Counts, EXECUTE_LATE } from './counts.js';
 import { sentBook, rangesWith, rangesWithout, rangesPart, word4, WRITE_ONLY } from './sent.js';
+import { pipelineLayouts, sampledIn, ofDirect3D11 } from './layouts.js';
 import { startExplicit } from './explicit.js';
 import { isExplicit } from './records.js';
 import { translate, isDxbc, withoutClipDistances } from './dxbc2wgsl.js';
@@ -208,19 +209,22 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // descriptor and texture dimension it takes, and whether some stage may write it (a UAV; a SPIR-V storage buffer
   // every stage reads only is not read back). groups: [group, its bindings' indices in list], in order
   const bindingsOf = (pl) => pl.bindings ??= (() => {
-    const list = [], groups = [], seen = new Set();
+    const list = [], groups = [], seen = new Set(), own = pl.own, cbs = own ? [] : null;
     for (let si = 0; si < pl.stages.length; si++) for (const b of pl.stages[si].info.resources) {
       const stg = pl.stages[si], gkey = `${b.group}/${b.binding}`;
       if (seen.has(gkey)) continue;
       seen.add(gkey);
+      const vis = pl.visibility?.[si] ?? 0;
+      if (own && b.kind === 'cbv') { cbs.push({ b, vis, need: own.sizes.get(gkey) }); continue; }
       const writes = b.kind === 'uav' && !pl.stages.every((s2) => { const o = s2.info.resources.find((q) => q.group === b.group && q.binding === b.binding); return !o || o.readonly; });
       const type = stg.types[gkey] || '', isBuffer = type.startsWith('array') || type.startsWith('ptr') || !!stg.buffers?.has(gkey);
       const dimension = type.startsWith('texture_cube_array') ? 'cube-array' : type.startsWith('texture_cube') || type.startsWith('texture_depth_cube') ? 'cube' : type.includes('2d_array') ? '2d-array' : type.startsWith('texture_3d') || type.includes('storage_3d') ? '3d' : type.startsWith('texture_1d') || type.includes('storage_1d') ? '1d' : '2d';
       const descKind = { srv: GPU.D_SRV, uav: GPU.D_UAV, sampler: GPU.D_SAMPLER, cbv: GPU.D_CBV }[b.kind];
       (groups[b.group] ??= [b.group, []])[1].push(list.length);
-      list.push({ b, stg, type, isBuffer, writes, vis: pl.visibility?.[si] ?? 0, descKind, dimension, prefix: `|${b.binding}:` });
+      list.push({ b, stg, type, isBuffer, writes, vis, descKind, dimension, prefix: `|${b.binding}:` });
     }
-    return { list, groups: groups.filter(Boolean), layouts: [] };
+    cbs?.sort((x, y) => x.b.binding - y.b.binding);   // (the order of the offsets a group is set with)
+    return { list, groups: groups.filter(Boolean), layouts: own ? own.groups.slice() : [], cbs: cbs && { list: cbs, group: cbs[0].b.group, rs: null, at: null, from: new Array(cbs.length).fill(null), epoch: -1, bufs: new Array(cbs.length).fill(null), off: new Uint32Array(cbs.length), leaf: null } };
   })();
   // what a binding of a kind takes of a root signature: [root parameter type, descriptor range type]
   const WANT = { cbv: [2, 2], srv: [3, 0], uav: [4, 1], sampler: [-1, 3] };
@@ -248,11 +252,13 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   };
   const warned = {};   // what is said once a run
 
-  const findVA = (va) => {
+  // the resource an address is in, as vas keeps it: [its first address, the one past its last, the resource] (null: none)
+  const vaEntry = (va) => {
     let lo = 0, hi = vas.length;
     while (lo < hi) { const m = (lo + hi) >> 1; if (vas[m][0] <= va) lo = m + 1; else hi = m; }
-    const e = vas[lo - 1]; return e && va < e[1] ? { r: e[2], offset: va - e[0] } : null;
+    const e = vas[lo - 1]; return e && va < e[1] ? e : null;
   };
+  const findVA = (va) => { const e = vaEntry(va); return e ? { r: e[2], offset: va - e[0] } : null; };
   // an address in guest memory (untagged, or in the console's GPU-visible region), not a PC GPU-only buffer's
   // (rt/gdk/d3d12.c va_next: from 8 GiB in wasm32, from 1 TiB in wasm64, whose memory goes to 16 GiB)
   const isGuest = (va) => { if (wide) return va < 2 ** 40; const hi = Math.floor(va / 4294967296); return hi === 0 || (hi >= 4 && hi < 8); };
@@ -375,7 +381,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // (a SPIR-V translation's buffers are structs: which bindings are buffers is said by their address space)
     const buffers = new Set();
     for (const m of code.matchAll(/@group\((\d+)\) @binding\((\d+)\)\s*var(<[^>]*>)?\s+\w+\s*:\s*([^;]+);/g)) { types[`${m[1]}/${m[2]}`] = m[4].trim(); if (info.spirv && /^<(storage|uniform)/.test(m[3] || '')) buffers.add(`${m[1]}/${m[2]}`); }
-    const sh = { digest, name: digest, info, types, code, buffers, again };
+    const sh = { digest, name: digest, info, types, code, buffers, again, through: info.spirv ? null : sampledIn(code) };
     sh.aliases = (sh.sampled = sampledTextures(sh)).length > device.limits.maxSampledTexturesPerShaderStage;
     return withModule(sh, () => sh.code);
   };
@@ -418,6 +424,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   const shifted = (sh) => sh.shifted ??= withModule({
     digest: sh.digest, name: `${sh.name}|s`, buffers: sh.buffers, info: { ...sh.info, resources: sh.info.resources.map((b) => ({ ...b, binding: b.binding + STAGE_SHIFT })) },
     types: Object.fromEntries(Object.entries(sh.types).map(([k, v]) => { const [g, b] = k.split('/'); return [`${g}/${+b + STAGE_SHIFT}`, v]; })),
+    through: sh.through && new Set([...sh.through].map((k) => { const [g, b] = k.split('/'); return `${g}/${+b + STAGE_SHIFT}`; })),
   }, () => sh.code.replace(/@binding\((\d+)\)/g, (m, b) => `@binding(${+b + STAGE_SHIFT})`), sh);
   // A shader that declares more sampled textures than the stage may have (WebGPU's 16, SwiftShader's and many GPUs':
   // an ezEngine forward pixel shader declares and reads 17) is made again, per draw, with the registers bound to the
@@ -429,7 +436,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const code = sh.code.replace(/^@group\(1\) @binding\((\d+)\) var t\d+:[^;]*;\n?/gm, (x, b) => (to.has(+b) ? '' : x))
         .replace(/\bt(\d+)\b/g, (x, r) => (to.has(+r) ? `t${to.get(+r)}` : x));
       const gone = (b) => b.group === 1 && to.has(b.binding);
-      v = withModule({ digest: sh.digest, name: `${sh.name}|a=${alias}`, code, buffers: sh.buffers, aliases: true, info: { ...sh.info, resources: sh.info.resources.filter((b) => !gone(b)) },
+      v = withModule({ digest: sh.digest, name: `${sh.name}|a=${alias}`, code, buffers: sh.buffers, through: sh.through && sampledIn(code), aliases: true, info: { ...sh.info, resources: sh.info.resources.filter((b) => !gone(b)) },
         types: Object.fromEntries(Object.entries(sh.types).filter(([k]) => { const [g, b] = k.split('/'); return !gone({ group: +g, binding: +b }); })) }, () => code);
       m.set(alias, v);
       if (m.size <= 4) log(`gpu: shader ${sh.digest}: ${[...to].map(([x, y]) => `t${x} as t${y}`).join(', ')} (bound to the same view; the stage's textures are too many)`);
@@ -576,7 +583,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     return pl;
   };
   function createPSO(at, n) {
-    g.refresh(); startWarm();
+    g.refresh(); if (!warming) warmEleven = ofDirect3D11(g.u32[at / 4]); startWarm();
     const w = g.u32, h = at / 4, id = w[h], rootId = w[h + 1], kind = w[h + 2], ne = w[h + 3];
     const d = at + 16, dv = new DataView(g.buf), r32 = (o) => dv.getUint32(d + o, true), f32 = (o) => dv.getFloat32(d + o, true);
     // (a container where the record has it, not copied: a shader met before is known by its digest, and only a new
@@ -638,13 +645,22 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   const used = new PipelineRecord();   // (this run's: each pipeline drawn with, and the frames it was drawn in)
   // a pipeline asked of the device. desc: its descriptor, each stage's module by name; stages: the shaders. Its entry
   // has the pipeline (pl) once it is made, null if it failed
-  const makeKeyed = (key, desc, stages, warm) => {
+  // eleven: for Direct3D 11's front end. Its pipelines get a layout of our own where their shaders have constant buffers
+  // (layouts.js); every other front end's keep 'auto', whatever their shaders are: Direct3D 12's could have one too with
+  // DXBC shaders, but no such program is here to test it. The key says 'auto' for both, as the layout follows from the
+  // stages: a record of earlier runs stays good. byKey keeps the two apart, for an app that draws with both
+  const ownLayouts = pipelineLayouts(device); stats.layouts = ownLayouts.stats; stats.constantsLine = ownLayouts.line;
+  const keyFor = (eleven, key) => (eleven ? `11${key}` : key);
+  let warmEleven = false;   // (the warm-up's: whose the first pipeline state is)
+  const makeKeyed = (key, desc, stages, warm, eleven) => {
     const e = { promise: null, pl: undefined, warm, hit: false };
-    byKey.set(key, e);
+    byKey.set(keyFor(eleven, key), e);
     desc.vertex.module = stages[0].module; if (desc.fragment) desc.fragment.module = stages[1].module;
     pipeStats.made++;
     if (!warm) for (const st of stages) if (foreMade.delete(st.digest)) pipeStats.foresight.hit++;
+    const own = eleven ? ownLayouts.of(stages) : null; if (own) desc.layout = own.pipeline;
     e.promise = device.createRenderPipelineAsync(desc).then((pl) => {
+      pl.own = own;
       pl.stages = stages; pl.visibility = stages.length > 1 ? [1, 5] : [1]; pl.vertexBuffers = desc.vertex.buffers.length;   // (D3D12_SHADER_VISIBILITY: vertex, pixel)
       pl.key = key; pl.frame = -1;
       return (e.pl = pl);
@@ -717,9 +733,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (topology.startsWith('triangle')) Object.assign(desc.depthStencil, k.bias ? { depthBias: Math.round(k.bias[0]), depthBiasClamp: k.bias[1], depthBiasSlopeScale: k.bias[2] } : { depthBias: p.raster.bias, depthBiasSlopeScale: p.raster.slope, depthBiasClamp: p.raster.biasClamp });
     }
     const pk = keyOf(desc);
-    let e = byKey.get(pk);
+    const eleven = ofDirect3D11(p.id); let e = byKey.get(keyFor(eleven, pk));
     if (e) { if (e.warm && !e.hit) { e.hit = true; pipeStats.warm.hit++; } }
-    else { e = makeKeyed(pk, desc, ps ? [vs, ps] : desc.fragment ? [vs, noOutput()] : [vs], false); if (ahead) pipeStats.scouted++; else pipeStats.asked++; }
+    else { e = makeKeyed(pk, desc, ps ? [vs, ps] : desc.fragment ? [vs, noOutput()] : [vs], false, eleven); if (ahead) pipeStats.scouted++; else pipeStats.asked++; }
     return e;
   }
   // A draw's pipeline: the pipeline when it is made (null: none can be), else a promise of it (undefined when it was
@@ -749,7 +765,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // The warm-up: a pipeline of the record, made from its key (null: a shader of it is not in the image)
   // (true: it was there already, asked for by a draw; null: a shader of it is not in the image)
   const warmPipeline = async (key) => {
-    if (byKey.has(key)) return true;
+    const eleven = warmEleven; if (byKey.has(keyFor(eleven, key))) return true;
     const stages = [];
     for (const n of stageNames(key)) {
       if (n === NO_OUTPUT) { stages.push(noOutput()); continue; }
@@ -760,8 +776,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (sh.name !== n) return undefined;   // (a name this back end would not make)
       stages.push(sh);
     }
-    if (byKey.has(key)) return true;
-    return makeKeyed(key, JSON.parse(key), stages, true).promise;
+    if (byKey.has(keyFor(eleven, key))) return true;
+    return makeKeyed(key, JSON.parse(key), stages, true, eleven).promise;
   };
   // The policy for a draw whose pipeline is not made, and each frame's budget for waiting (pipelines.js)
   const policy = pipelinePolicy(pipelines), budget = new FrameBudget(policy, pipeStats); pipeStats.policy = policy.name;
@@ -883,7 +899,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // until the app writes them again (GPU_L_BUFFER_HOME, or a memory operation at their address).
     const wrote = (r, off = 0, size) => { if (rec) rec.push(1, r, off, size); if (!r || !r.backing || r.dim !== 0) return; r.cmpAt = 0; if (r.flags & WRITE_ONLY) book.gpuWrote(r); const m = r.flags & WRITE_ONLY ? holding : written, l = m.get(r) || []; l.push([off, size ?? r.size - off]); m.set(r, l); };
     // What was uploaded of a buffer whose every write is reported stays current on the GPU (r.sentMap) until a report,
-    // and is not sent again (sent.js): a Vulkan buffer in memory the app cannot map (a resource id from 0x60000000,
+    // and is not sent again (sent.js): a Vulkan buffer in memory the app cannot map (a resource id from GPU_ID_VULKAN,
     // rt/windows-x64/vulkan.c), which changes in guest memory only by the queue's work, memory operations at its
     // address; a Direct3D 11 buffer (GPU_RESOURCE_REPORTED), reported at Unmap and UpdateSubresource. vkQuake's world
     // is copied into such buffers through guest memory once, at load, and was uploaded again in every segment that
@@ -1040,6 +1056,46 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     };
     // (a block is its own slot: the segment uploads the list's blocks so far, cTop of them, when a draw has one)
     const constantsSlot = (block) => { uniforms = true; return uniformSlot(block); };
+    // A pipeline's constant buffers, where its layout is our own (layouts.js; c: bindingsOf's cbs): their group, c.leaf,
+    // made once for the buffers they are in, and their places in those, c.off, which the draw sets the group with: no
+    // object is made for a draw whose constants are at a new place, and in BioShock Remastered that is nearly each
+    // (docs/rendering.md#constants). Direct3D 11's, so each is in a table. false: the draw can not be made (lack: why)
+    let lack = '';
+    const constants = (c, layout, bp) => {
+      const rs = st.rs[bp]; if (!rs) return false;
+      if (c.rs !== rs) { c.at = c.list.map(({ b, vis }) => locate(rs, 'cbv', b.space, b.register, vis)); c.rs = rs; }
+      if (c.epoch !== resEpoch) { c.from.fill(null); c.epoch = resEpoch; }
+      const u = g.u32, args = st.args[bp]; let same = c.leaf !== null;
+      for (let j = 0; j < c.list.length; j++) {
+        const w = c.at[j], a = w && w.table !== undefined ? args[w.i] : null; if (!a) return false;
+        const i = g.gp(a.handle + GPU.DESC_BYTES * w.table) / 4;
+        let gpu, off = 0;
+        if (u[i] !== GPU.D_CBV) gpu = nullResource('cbv', '').buffer;   // (an empty slot reads zeros)
+        else {
+          const va = u64(u[i + 2], u[i + 3]); let e = c.from[j];
+          if (e === null || va < e[0] || va >= e[1]) { e = c.from[j] = vaEntry(va); if (e === null) return false; }
+          gpu = e[2].gpu; off = va - e[0]; useBuffer(e[2], off, u[i + 4] || 65536);
+        }
+        // WebGPU wants all a shader declares inside the buffer, and the place a multiple of 256: Direct3D 11's front
+        // end keeps both (a constant buffer has 64 KiB behind it, GPU_RESOURCE_CBV_TAIL) unless the app binds a buffer
+        // made for something else. A draw set otherwise would lose the whole list
+        if (off % 256 !== 0 || off + c.list[j].need > gpu.size) { lack = 'its constants run past their buffer'; return false; }
+        if (c.bufs[j] !== gpu) { c.bufs[j] = gpu; same = false; }
+        c.off[j] = off;
+      }
+      stats.groups.asked++; stats.layouts.set++;
+      if (same) stats.groups.again++;
+      else {
+        let node = groupStep(groupTree, layout); for (let j = 0; j < c.bufs.length; j++) node = groupStep(node, c.bufs[j]);
+        c.leaf = node.get(GROUP) ?? null;
+        if (c.leaf === null) {
+          const entries = c.list.map((x, j) => ({ binding: x.b.binding, resource: { buffer: c.bufs[j], offset: 0, size: x.need } }));
+          stats.groups.made++; stats.layouts.made++; if (++groupLeaves > 65536) sweepGroups(true);
+          node.set(GROUP, c.leaf = { bg: device.createBindGroup({ layout, entries }), used: groupFrame });
+        }
+      }
+      c.leaf.used = groupFrame; return true;
+    };
     const bindGroups = (pl, bp) => {
       const plan = bindingsOf(pl), list = plan.list, got = new Array(list.length);
       const rs = st.rs[bp];
@@ -1049,6 +1105,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         else { const locs = plan.locs ??= new Map(); at = locs.get(rs); if (!at) { at = list.map(({ b, vis }) => locate(rs, b.kind, b.space, b.register, vis)); locs.set(rs, at); } plan.atRs = rs; plan.atOf = at; }
       }
       const memo = plan.memo ??= []; rec = null;
+      lack = 'a binding is missing'; if (plan.cbs && !constants(plan.cbs, plan.layouts[plan.cbs.group], bp)) return null;
       for (let k = 0; k < list.length; k++) {
         const w = at ? at[k] : null, m = memo[k];
         // root constants: their values' slot (no more to work out, and nothing to keep: they change draw to draw)
@@ -1158,7 +1215,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         last[gi] = { got: ks.map((k) => got[k]), bg, bySlot: bySlot ?? undefined };
         out.push([i, bg]);
       }
-      if (probe) { out.groups = []; list.forEach(({ b }, k) => (out.groups[b.group] ??= new Map()).set(b.binding, got[k])); }
+      out.cbs = plan.cbs;
+      if (probe) { out.groups = []; plan.cbs?.list.forEach((x, j) => (out.groups[x.b.group] ??= new Map()).set(x.b.binding, { buffer: plan.cbs.bufs[j], offset: plan.cbs.off[j], size: x.need })); list.forEach(({ b }, k) => (out.groups[b.group] ??= new Map()).set(b.binding, got[k])); }
       return out;
     };
     // a pixel shader with more sampled textures than the stage may have: the registers bound to the same view as an
@@ -1208,7 +1266,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // (indirect: [buffer resource, offset]: the arguments are the GPU's, at that offset; args is then unused)
     // What the pass has set (WebGPU keeps it for the pass): a draw sets only what differs from it. vkQuake's frame is
     // about 110 draws, and each set its pipeline, groups, vertex buffers, viewport and scissor again.
-    let bound = { pass: null };
+    let bound = { pass: null }; const setOff = new Uint32Array(64);   // (setOff: drawWith's)
     const boundOf = () => (bound.pass === pass ? bound : (bound = { pass, pl: null, bg: [], vb: [], ib: null, vp: null, sc: null }));
     const same = (a, b) => { if (!a || a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; };
     const passState = stats.passState ??= { set: 0, kept: 0 };
@@ -1297,12 +1355,18 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       return n;
     };
     const drawWith = (p, pl, indexed, args, ib, indirect) => {
-      const bgs = bindGroups(pl, 0); if (!bgs) return skip('a binding is missing');
+      const bgs = bindGroups(pl, 0); if (!bgs) return skip(lack);
       if (pl.frame !== presents) { pl.frame = presents; used.use(pl.key, presents); }   // (this run's record: the frames it was drawn in)
       if (!pass) beginPass(); // (awaiting the pipeline never ends a pass; kept for safety)
       const bd = boundOf();
       if (kept(bd.pl !== pl)) { pass.setPipeline(pl); bd.pl = pl; }
       // (an indexed loop: for-of with a destructured pair was 1.9 % of vkdraws' page)
+      const c = bgs.cbs;
+      if (c) {   // (their group is set again when it, or a place in it, is not the one the pass has: setOff)
+        const n = c.list.length, off = c.off, bg = c.leaf.bg; let moved = bd.bg[c.group] !== bg;
+        for (let j = 0; j < n; j++) if (setOff[j] !== off[j]) { setOff[j] = off[j]; moved = true; }
+        if (kept(moved)) { pass.setBindGroup(c.group, bg, off, 0, n); bd.bg[c.group] = bg; }
+      }
       for (let j = 0; j < bgs.length; j++) { const e = bgs[j], i = e[0], bg = e[1]; if (kept(bd.bg[i] !== bg)) { pass.setBindGroup(i, bg); bd.bg[i] = bg; } }
       // (a slot of the pipeline's nothing is bound to reads zeros: Direct3D 11's rule; one the shader reads nothing
       // from, below one it does, is still a slot WebGPU wants set)
@@ -1362,7 +1426,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (indirect && !argsBuffer(indirect, 12)) return skip('an indirect dispatch without its buffer');
       const pl = await computePipeline(p, await storageFormats(p), p.spirv ? await texelFormats(p, 1) : ''); if (!pl) return skip('no compute pipeline', await missing(p));
       endPass(); flushClears();
-      const bgs = bindGroups(pl, 1); if (!bgs) return skip('a binding is missing');
+      const bgs = bindGroups(pl, 1); if (!bgs) return skip(lack);
       const cp = enc.beginComputePass(); cp.setPipeline(pl);
       for (let j = 0; j < bgs.length; j++) cp.setBindGroup(bgs[j][0], bgs[j][1]);
       if (indirect) cp.dispatchWorkgroupsIndirect(indirect[0].gpu, indirect[1]); else cp.dispatchWorkgroups(a[0], a[1], a[2]);
