@@ -825,8 +825,11 @@ screen, the arrival, the scene at the dock, the bars.
 - **A save by hand** is a file of its own beside the autosave, named by its date (`12_20_2026_2_44_20.bsb`,
   1,065,550 bytes). LOAD GAME lists the newest first, and CONTINUE loads the newest.
 - **Size.** A save holds one part for each level visited (231 KB for the lighthouse; `Default.ini` allows 2 MiB a
-  level), so a late save is some MiB to tens of MiB, and every kept file is in the module's memory from the start.
-  Twenty late saves would be 80 MiB or more of a 32-bit program's memory.
+  level), so a late save is some MiB to tens of MiB. Every kept file used to be copied into the module's memory at
+  the start: twenty late saves would have been 80 MiB or more of a 32-bit program's memory. A kept file is now
+  read from the host as the game reads it, and copied only when the game writes into it
+  ([spec](spec/platforms/windows.md#what-is-kept)). The game's start in Node with 200 MiB of kept files it never
+  opens: 1,249 MiB of the module's memory before, 1,048 MiB after, as with none.
 
 ### Steering a live game
 
@@ -849,8 +852,8 @@ That found the way in two sessions of 25 minutes. A save is the better start for
   screen. Everything here was seen in headless Chrome. Pipelines made before their draws, so that a first run has
   no frames of 0.2 s in which the sound stops ([above](#pipelines-waiting-or-leaving-draws-out)).
 - **Beyond the dock**: nothing after Atlas's first words has been played.
-- **Kept files read when they are opened**: every kept file is in the module's memory from the start
-  ([Saves](#saves)).
+- **Kept files in the page**: the page still reads every kept file from OPFS at the start and holds it, outside
+  the module's memory ([Saves](#saves)). Reading a file from OPFS when it is first asked for is not done.
 - **CPU faults as exceptions.** Exceptions of 32-bit code work now (`tests/run.sh seh32`): the `fs:[0]` chain,
   `RaiseException`, `RtlUnwind`, C++ exceptions through the lifted `msvcr110.dll`, `__try`. None was thrown up to
   the level but those that name a thread. An access violation, a division by zero or an illegal instruction is not
