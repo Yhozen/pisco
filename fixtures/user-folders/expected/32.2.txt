@@ -5,9 +5,11 @@ folders: documents is C:\Documents and Settings\player\My Documents: its runs.tx
 folders: common application data is C:\Documents and Settings\All Users\Application Data: its runs.txt said 1
 folders: the profile's own folder is C:\Documents and Settings\player\Settings Test: its runs.txt said 1
 folders: slot.sav: 300000 bytes, 300000 read, 0 of them not run 1's
+folders: slot.sav in pieces: read to byte 300000 in 91 reads, 0 bytes not run 1's
 folders: slot.tmp: not there
 folders: the run before's note: found and deleted; the one before that: not there
 folders: the file in the folder for temporary files: not there
 folders: the file in the profile's Temp: not there
 folders: stamp.txt's time: as the run before left it, and later than the program's own file
+folders: log.txt: 2 lines, 2 of them as the runs wrote them
 folders: open.txt, left open by the run before: 1

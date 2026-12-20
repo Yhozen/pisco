@@ -5,12 +5,15 @@
 # counts its runs in the folders the shell names (application data, documents, saved games, the profile), writes a
 # save of 300,000 bytes beside the last one and renames it over it, deletes a note, leaves a file open as it quits,
 # reads the time of a file the run before wrote (it must be the time it had then, and later than the program's own),
+# adds a line to a file it opens for writing without emptying it,
 # and writes into the folder for temporary files and the profile's Temp. No game file: fixtures/user-folders/build.sh
 # builds it for both widths, tools/build-app.sh lifts it on base/windows-x86 and base/windows-x64. It runs three
 # times in a row with one store; each run must print fixtures/user-folders/expected/<bits>.<run>.txt: the second and
 # third find what the run before wrote, whole, and never a temporary file. Each part is said as PASS or FAIL:
 # node    strict in Node with SW_SAVES=<folder>: the three runs' lines, and the folder holds the files of the user's
 #         folders under @c/ and no temporary file
+#         then a fourth run with SW_TRACE=1: the only kept file copied into the app's memory is the one opened for
+#         writing (rt/vfs.c reads the others from the host as the app reads them)
 # chrome  in headless Chrome, one browser profile and one port for the three runs (OPFS belongs to the origin): the
 #         three runs' lines
 # USERFOLDERS_PARTS=node,chrome chooses the parts (default both). A run where no part ran is a FAIL.
@@ -53,9 +56,17 @@ if has node; then
     if three node $b "" node_run; then
       kept=$(cd $s && find . -type f | sort | tr '\n' ' ')
       if echo "$kept" | grep -q -i -e 'temp' -e 'slot.tmp' -e 'note-[12]\.txt'; then result node $b FAIL "the folder holds a file that is not to be kept: $kept"
-      elif [ "$(cd $s && find . -type f -path './@c/*' | wc -l | tr -d ' ')" != 10 ] || [ "$(cd $s && find . -type f | wc -l | tr -d ' ')" != 10 ]; then result node $b FAIL "the folder does not hold 10 files under @c: $kept"
+      elif [ "$(cd $s && find . -type f -path './@c/*' | wc -l | tr -d ' ')" != 11 ] || [ "$(cd $s && find . -type f | wc -l | tr -d ' ')" != 11 ]; then result node $b FAIL "the folder does not hold 11 files under @c: $kept"
       elif [ "$(cat "$(find $s -name slot.sav)" | wc -c | tr -d ' ')" != 300000 ]; then result node $b FAIL "slot.sav is not 300,000 bytes in $s"
-      else result node $b PASS "three runs: each found the run before's counts in five folders, its save of 300,000 bytes whole, its open file; a file's time as it was; the note deleted and no temporary file kept; 10 files in the folder"; fi
+      else
+        # a fourth run, traced: of the kept files only log.txt, opened for writing and not emptied, is copied into the
+        # app's memory; the save of 300,000 bytes is read from the host and replaced, never copied
+        copied=$(SW_TRACE=1 SW_SAVES=$s SW_STRICT=1 timeout 120 node web/run-node.mjs $d/app$b/app.wasm $d/$exe 2>&1 | grep -a 'is copied into memory' | sed 's/.*vfs: //' | tr '\n' ';')
+        case "$copied" in
+          *"log.txt is copied into memory (18 bytes);") [ "$(echo "$copied" | tr ';' '\n' | grep -c .)" = 1 ] && result node $b PASS "three runs: each found the run before's counts in five folders, its save of 300,000 bytes whole, its open file; a file's time as it was; the note deleted and no temporary file kept; 11 files in the folder; in a fourth run only log.txt was copied into the app's memory" || result node $b FAIL "more than log.txt was copied into the app's memory: $copied";;
+          *) result node $b FAIL "log.txt was not the kept file copied into the app's memory: ${copied:-none}";;
+        esac
+      fi
     fi
   done
 fi

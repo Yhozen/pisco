@@ -71,7 +71,7 @@ if (isMainThread) {
   const saves = process.env.SW_SAVES ? path.resolve(process.env.SW_SAVES) : null, store = [];
   const walk = (d, rel, mount) => { let es = []; try { es = fs.readdirSync(d, { withFileTypes: true }); } catch {} for (const e of es) {
     const p = path.join(d, e.name), r = rel ? `${rel}/${e.name}` : e.name;
-    if (e.isDirectory() && !rel && e.name.startsWith('@')) walk(p, '', e.name.slice(1)); else if (e.isDirectory()) walk(p, r, mount); else if (!e.name.endsWith('.pisco-part')) store.push({ name: `${mount}/${r}`, data: fs.readFileSync(p), time: fs.statSync(p).mtimeMs }); } };
+    if (e.isDirectory() && !rel && e.name.startsWith('@')) walk(p, '', e.name.slice(1)); else if (e.isDirectory()) walk(p, r, mount); else if (!e.name.endsWith('.pisco-part')) { const st = fs.statSync(p); store.push({ name: `${mount}/${r}`, file: p, size: st.size, time: st.mtimeMs }); } } };
   if (saves) walk(saves, '', 'pls');
   // the null GPU back end's account of the explicit records (Direct3D 9): a run in which any was inconsistent fails
   let gpu = null, state = null; const say = (s) => fs.writeSync(2, `pisco: ${s}\n`);
@@ -339,8 +339,19 @@ if (isMainThread) {
       fs.writeSync(wav.fd, new Uint8Array(memory.buffer, p, 8 * n), 0, 8 * n, at);
       const size = Buffer.alloc(4); size.writeUInt32LE(36 + bytes); fs.writeSync(wav.fd, size, 0, 4, 4); size.writeUInt32LE(bytes); fs.writeSync(wav.fd, size, 0, 4, 40);
     },
-    store_info: (i, name, cap) => { const f = store[i]; if (!f) return -1n; const b = Buffer.from(f.name + '\0'); if (b.length <= cap) u8().set(b, name); return BigInt(f.data.length); },
-    store_read: (i, dst) => { u8().set(store[i].data, dst); },
+    // (a kept file of SW_SAVES stays in its folder: `file`, read as the app reads it, and opened for each read, since a
+    // file held open could not be replaced on Windows; SW_STATE's are handed over as bytes: `data`)
+    store_info: (i, name, cap) => { const f = store[i]; if (!f) return -1n; const b = Buffer.from(f.name + '\0'); if (b.length <= cap) u8().set(b, name); return BigInt(f.data ? f.data.length : f.size); },
+    // A file that is gone from the folder meanwhile, or shorter, reads as far as it goes.
+    store_read: (i, dst) => { const f = store[i]; let b = f.data; if (!b) { try { b = fs.readFileSync(f.file).subarray(0, f.size); } catch { return; } } u8().set(b, dst); },
+    store_read_at: (i, off, len, dst) => {
+      const f = store[i], at = Number(off);
+      if (f.data) { const b = f.data.subarray(at, at + len); u8().set(b, dst); return b.length; }
+      const b = Buffer.alloc(len); let n = 0, fd;
+      try { fd = fs.openSync(f.file, 'r'); } catch { return 0; }
+      try { for (let got; n < len && (got = fs.readSync(fd, b, n, len - n, at + n)) > 0;) n += got; } finally { fs.closeSync(fd); }
+      u8().set(b.subarray(0, n), dst); return n;
+    },
     store_time: (i) => BigInt(Math.floor(store[i]?.time || 0)),   // (SW_SAVES: the file's own time in the folder; SW_STATE: not known)
     // (written beside the file and renamed over it: a run that is stopped while it saves leaves the file of before, whole)
     store_save: (name, len, data, n) => { if (!saves) return; const p = savedPath(text(name, len)); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(`${p}.pisco-part`, new Uint8Array(memory.buffer, U(data), n)); fs.renameSync(`${p}.pisco-part`, p); },

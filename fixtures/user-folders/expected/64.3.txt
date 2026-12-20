@@ -5,9 +5,11 @@ folders: documents is C:\Users\player\Documents: its runs.txt said 2
 folders: common application data is C:\ProgramData: its runs.txt said 2
 folders: saved games is C:\Users\player\Saved Games: its runs.txt said 2
 folders: slot.sav: 300000 bytes, 300000 read, 0 of them not run 2's
+folders: slot.sav in pieces: read to byte 300000 in 91 reads, 0 bytes not run 2's
 folders: slot.tmp: not there
 folders: the run before's note: found and deleted; the one before that: not there
 folders: the file in the folder for temporary files: not there
 folders: the file in the profile's Temp: not there
 folders: stamp.txt's time: as the run before left it, and later than the program's own file
+folders: log.txt: 3 lines, 3 of them as the runs wrote them
 folders: open.txt, left open by the run before: 2

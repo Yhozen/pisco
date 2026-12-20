@@ -194,6 +194,8 @@ function run(d, stateLib = null) {
     // the app's persistent storage: the page loaded it from OPFS before the app started, and saves changes there
     store_info: (i, name, cap) => { const f = store[i]; if (!f) return -1n; const b = enc.encode(f.name + '\0'); if (b.length <= cap) u8().set(b, A(name)); return BigInt(f.data.length); },
     store_read: (i, dst) => { u8().set(store[i].data, A(dst)); },
+    // (the page holds a kept file's bytes itself, in memory its threads share; the app's module gets the part it reads)
+    store_read_at: (i, off, len, dst) => { const at = Number(off), b = store[i].data.subarray(at, at + (len >>> 0)); u8().set(b, A(dst)); return b.length; },
     store_time: (i) => BigInt(Math.floor(store[i]?.time || 0)),   // (OPFS: when the page wrote the file; &state=: not known)
     store_save: (name, len, data, n) => bus.postMessage({ save: { name: text(name, len), data: new Uint8Array(memory.buffer, A(data), A(n)).slice() } }),
     store_remove: (name, len) => bus.postMessage({ remove: text(name, len) }),

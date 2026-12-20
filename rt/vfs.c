@@ -21,15 +21,22 @@ HOST("stat") s64 host_stat(const char *name, u32 len);                        //
 HOST("mtime") s64 host_mtime(const char *name, u32 len);                      // a file's time, seconds since 1970: 0 none (a folder, a file of no zip), -1 missing
 HOST("list") u32 host_list(const char *name, u32 len, char *buf, u32 cap);   // "name\n" lines, directories end in '/'
 // persistent local storage (S:\, mount "pls") and the rest of what persists (above) survive the app: the host
-// keeps the files (OPFS in the browser, a folder in Node). It hands them over at the start; every change is sent
-// back: a file whole when it is closed or renamed, and at the process's end the ones still open.
+// keeps the files (OPFS in the browser, a folder in Node). It names them at the start, with their sizes; a kept
+// file's bytes stay with the host and are read from it as the app reads them (store_read_at), and are copied into
+// the app's memory only when the app opens the file for writing or renames it (store_read): a game's twenty saves
+// are not in a 32-bit program's memory because they are listed. Every change is sent back: a file whole when it is
+// closed or renamed, and at the process's end the ones still open.
 HOST("store_info") s64 host_store_info(u32 index, char *name, u32 cap);          // size of stored file `index` and its path, -1 after the last
 HOST("store_read") void host_store_read(u32 index, void *dst);
+HOST("store_read_at") u32 host_store_read_at(u32 index, u64 offset, u32 len, void *dst);   // `len` bytes of stored file `index` from `offset`; how many there were
 HOST("store_time") s64 host_store_time(u32 index);                               // when the host stored file `index`, milliseconds since 1970; 0 when it does not know
 HOST("store_save") void host_store_save(const char *name, u32 len, const void *data, u32 n);
 HOST("store_remove") void host_store_remove(const char *name, u32 len);
 
-typedef struct Node { char *path; int dir, gone; u8 *data; u64 size, cap; u64 mtime; struct Node *next; } Node;
+// kept: 1 + the index of the host's kept file whose bytes this file still is: they are with the host, not in `data`
+// (`kept` is last, in the 4 bytes a 32-bit Node ended with unused: the runtime's blocks lie among a 32-bit app's, so a
+// larger one moves the app's, and Tag's recorded trace depends on where its blocks are: rt/process.c)
+typedef struct Node { char *path; int dir, gone; u8 *data; u64 size, cap; u64 mtime; struct Node *next; u32 kept; } Node;
 #define BUCKETS 4096
 static Node *nodes[BUCKETS];
 static pthread_mutex_t vfs_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -58,13 +65,20 @@ static void store_load(void) {
     if (size < 0) break;
     if (!persistent(name)) continue;
     for (char *sl = strchr(strchr(name, '/') + 1, '/'); sl; sl = strchr(sl + 1, '/')) { *sl = 0; Node *d = node_new(name); d->dir = 1; d->gone = 0; *sl = '/'; }
-    Node *n = node_new(name); n->dir = 0; n->gone = 0; n->size = (u64)size; n->cap = (u64)size + 1; n->data = malloc((size_t)size + 1);
+    Node *n = node_new(name); n->dir = 0; n->gone = 0; n->size = (u64)size; n->kept = i + 1;
     // its time: when the host stored it, which is when the app closed or renamed it (a game compares its settings
     // file's time with its defaults' and calls an older one out of date); a host that does not know gives the time of a
     // file of no time
     s64 ms = host_store_time(i); n->mtime = ms > 0 ? (u64)ms * 10000ull + 116444736000000000ull : 132000000000000000ull;
-    if (size) host_store_read(i, n->data);
   }
+}
+// a kept file's bytes, copied into the app's memory: it is about to be written or renamed
+static void in_memory(Node *n) {
+  if (!n->kept) return;
+  if (rt_trace) rt_log("vfs: %s is copied into memory (%llu bytes)", n->path, n->size);
+  n->data = malloc((size_t)n->size + 1); n->cap = n->size + 1;
+  if (n->size) host_store_read(n->kept - 1, n->data);
+  n->kept = 0;
 }
 static Node *node(const char *p) { store_load(); return node_raw(p); }
 static Node *node_new(const char *p) { Node *n = node_raw(p); if (n) return n; n = calloc(1, sizeof *n); n->path = strdup(p); u32 h = hash(p); n->next = nodes[h]; nodes[h] = n; return n; }
@@ -164,7 +178,7 @@ static int parent_exists(const char *p) {
 // the overlay copy of a file, made from the folder's file on first write
 static Node *writable(const char *p) {
   Node *n = node(p);
-  if (n && !n->gone && !n->dir) return n;
+  if (n && !n->gone && !n->dir) { in_memory(n); return n; }
   u64 size = 0; int k = n && n->gone ? 0 : kind(p, &size);
   n = node_new(p); n->gone = 0; n->dir = 0; n->mtime = now_ft();
   if (k == 1) {
@@ -177,7 +191,12 @@ static Node *writable(const char *p) {
 }
 
 // ---- files ----
-struct VFile { char path[1024]; int write; u64 pos; VFile *next_open, *prev_open; };
+// ahead: the part of a kept file last asked from the host for this handle (kept_read): `len` bytes from `at`. The
+// pointer is where a 32-bit VFile had 4 bytes unused, for the reason a Node's `kept` is last
+#define KEPT_AHEAD 65536u
+typedef struct { u64 at; u32 len; u8 bytes[KEPT_AHEAD]; } Ahead;
+struct VFile { char path[1024]; int write; Ahead *ahead; u64 pos; VFile *next_open, *prev_open; };
+_Static_assert(sizeof(void *) != 4 || (sizeof(Node) == 48 && sizeof(VFile) == 1048), "a 32-bit app's blocks would move");
 // the files open for writing: the process's end saves them as their closing would (Windows writes what was written)
 static VFile *open_writes;
 VFile *vfs_open(const char *guest, u32 access, u32 disposition, u32 *err) {
@@ -193,6 +212,7 @@ VFile *vfs_open(const char *guest, u32 access, u32 disposition, u32 *err) {
   if (!k && !parent_exists(p)) { *err = 3; pthread_mutex_unlock(&vfs_lock); return 0; }
   if (k == 1 && (disposition == 2 || disposition == 4)) *err = 183; // ERROR_ALREADY_EXISTS (success)
   if (!k || disposition == 2 || disposition == 5 || (write && k == 1)) {
+    if (disposition == 2 || disposition == 5) { Node *was = node(p); if (was && was->kept) { was->kept = 0; was->size = 0; } }   // (emptied: its kept bytes are not read)
     Node *n = writable(p);
     if (disposition == 2 || disposition == 5) { n->size = 0; n->mtime = now_ft(); }
   }
@@ -210,7 +230,7 @@ void vfs_close(VFile *f) {
     Node *n = persistent(f->path) ? node(f->path) : 0; if (n && !n->gone && !n->dir) host_store_save(f->path, (u32)strlen(f->path), n->data, (u32)n->size);
     pthread_mutex_unlock(&vfs_lock);
   }
-  free(f);
+  free(f->ahead); free(f);
 }
 // at the process's end (rt/core.c): what is still open for writing is saved
 void vfs_sync_open(void) {
@@ -218,10 +238,41 @@ void vfs_sync_open(void) {
   for (VFile *f = open_writes; f; f = f->next_open) { Node *n = persistent(f->path) ? node(f->path) : 0; if (n && !n->gone && !n->dir) host_store_save(f->path, (u32)strlen(f->path), n->data, (u32)n->size); }
   pthread_mutex_unlock(&vfs_lock);
 }
+// `want` bytes of a kept file at the handle's place (they are there: the caller has cut `want` to the file's size).
+// A program that reads a file a few bytes at a time would ask the host for each piece: the host is asked for 64 KiB
+// at once, kept with the handle until it is closed, and small reads are copied from that. A kept file's bytes do
+// not change while it is kept, so what was read ahead stays true. How many bytes there were.
+static u64 kept_read(VFile *f, Node *nd, u8 *dst, u64 want) {
+  u64 at = 0;
+  while (at < want) {
+    u64 pos = f->pos + at, left = want - at;
+    Ahead *h = f->ahead;
+    if (h && pos >= h->at && pos < h->at + h->len) {
+      u64 k = h->at + h->len - pos; if (k > left) k = left;
+      memcpy(dst + at, h->bytes + (pos - h->at), (size_t)k); at += k; continue;
+    }
+    if (left >= KEPT_AHEAD) {   // a large read goes straight to where it is wanted
+      u32 ask = left > 0x40000000u ? 0x40000000u : (u32)left, had = host_store_read_at(nd->kept - 1, pos, ask, dst + at);
+      at += had; if (had < ask) break;
+      continue;
+    }
+    if (!h) h = f->ahead = malloc(sizeof *h);
+    u64 rest = nd->size - pos;
+    h->at = pos; h->len = host_store_read_at(nd->kept - 1, pos, rest > KEPT_AHEAD ? KEPT_AHEAD : (u32)rest, h->bytes);
+    if (!h->len) break;   // (the host has less of the file than it said)
+  }
+  return at;
+}
 s64 vfs_read(VFile *f, void *dst, u64 n) {
   pthread_mutex_lock(&vfs_lock);
   Node *nd = node(f->path); s64 got = 0;
-  if (nd && !nd->gone) { if (f->pos < nd->size) { got = (s64)((nd->size - f->pos) < n ? nd->size - f->pos : n); memcpy(dst, nd->data + f->pos, (size_t)got); } }
+  if (nd && !nd->gone) {
+    if (f->pos < nd->size) {
+      got = (s64)((nd->size - f->pos) < n ? nd->size - f->pos : n);
+      if (!nd->kept) memcpy(dst, nd->data + f->pos, (size_t)got);
+      else got = (s64)kept_read(f, nd, dst, (u64)got);
+    }
+  }
   else { char gb[1100]; const char *g = game_rel(f->path, gb, sizeof gb); if (g) got = host_read_file(g, (u32)strlen(g), f->pos, n, (u64)(uptr)dst); }
   pthread_mutex_unlock(&vfs_lock);
   if ((u64)got < n && rt_trace) rt_log("vfs: read of %llu at %llu from %s gave %lld (%s)", n, f->pos, f->path, got, nd ? "overlay" : "host");
@@ -285,7 +336,7 @@ u32 vfs_remove(const char *guest, int dir) {
   pthread_mutex_lock(&vfs_lock);
   int k = kind(p, 0); u32 e = 0;
   if (!k) e = 2; else if ((k == 2) != dir) e = dir ? 267 : 5;
-  else { Node *n = node_new(p); n->gone = 1; n->size = 0; if (persistent(p) && !dir) host_store_remove(p, (u32)strlen(p)); }
+  else { Node *n = node_new(p); n->gone = 1; n->size = 0; n->kept = 0; if (persistent(p) && !dir) host_store_remove(p, (u32)strlen(p)); }
   pthread_mutex_unlock(&vfs_lock);
   return e;
 }
@@ -297,7 +348,7 @@ u32 vfs_rename(const char *from_g, const char *to_g, int replace) {
   else if (ka == 2) { Node *n = node_new(b); n->gone = 0; n->dir = 1; Node *o = node_new(a); o->gone = 1; }
   else {
     Node *src = writable(a);
-    Node *dst = node_new(b); free(dst->data);
+    Node *dst = node_new(b); free(dst->data); dst->kept = 0;
     dst->data = src->data; dst->size = src->size; dst->cap = src->cap; dst->dir = 0; dst->gone = 0; dst->mtime = src->mtime;
     src->data = 0; src->size = src->cap = 0; src->gone = 1;
     if (persistent(a)) host_store_remove(a, (u32)strlen(a));

@@ -5,9 +5,10 @@
 //     common) and documents by SHGetFolderPathW; a 64-bit build its saved games by SHGetKnownFolderPath, a 32-bit
 //     build the profile the environment names (USERPROFILE);
 //   - writes a save of 300,000 bytes the way games do, as slot.tmp renamed over Saves\slot.sav, after checking
-//     every byte of the one the run before left;
+//     every byte of the one the run before left, read at once and then again in pieces of 4,099 bytes;
 //   - deletes the run before's note and writes its own; leaves open.txt open as it quits;
 //   - reads the time of stamp.txt, which must be the time it had when the run before closed it, and writes it again;
+//   - adds a line to log.txt, opened for writing without emptying it, and reads back all the lines of the runs so far;
 //   - writes a file in the folder for temporary files (GetTempPathW) and in the profile's own Temp folder, which the
 //     run after must not find.
 // What it prints says what it found, so two runs in a row print fixtures/user-folders/expected/<bits>.<run>.txt.
@@ -85,6 +86,17 @@ int main(void) {
     DWORD got = 0, size = GetFileSize(h, 0); ReadFile(h, b, SAVE_BYTES, &got, 0); CloseHandle(h);
     unsigned bad = 0; for (unsigned i = 0; i < got; i++) bad += b[i] != save_byte(n - 1, i);
     printf("folders: slot.sav: %lu bytes, %lu read, %u of them not run %u's\n", size, got, bad, n - 1);
+    // the same in pieces of 4,099 bytes, as a program that parses a file reads it, with one step back on the way
+    h = CreateFileW(f, GENERIC_READ, 0, 0, OPEN_EXISTING, 0, 0);
+    DWORD all = 0, pieces = 0; bad = 0; int back = 0;
+    for (;;) {
+      unsigned char p[4099]; DWORD k = 0; if (!ReadFile(h, p, sizeof p, &k, 0) || !k) break;
+      for (DWORD i = 0; i < k; i++) bad += p[i] != save_byte(n - 1, all + i);
+      all += k; pieces++;
+      if (!back && all > 200000) { back = 1; all -= 70000; SetFilePointer(h, (LONG)all, 0, FILE_BEGIN); }
+    }
+    CloseHandle(h);
+    printf("folders: slot.sav in pieces: read to byte %lu in %lu reads, %u bytes not run %u's\n", all, pieces, bad, n - 1);
   }
   printf("folders: slot.tmp: %s\n", there(g) ? "there" : "not there");
   for (unsigned i = 0; i < SAVE_BYTES; i++) b[i] = save_byte(n, i);
@@ -126,6 +138,18 @@ int main(void) {
   }
   CloseHandle(put(f, n));
   { char t[32]; int len = snprintf(t, sizeof t, "%llu\n", filetime(f)); h = CreateFileW(g, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0); DWORD w = 0; WriteFile(h, t, (DWORD)len, &w, 0); CloseHandle(h); }
+
+  // a kept file opened for writing and not emptied: every run adds a line, and all of them are there
+  swprintf(f, 480, L"%ls\\log.txt", dir);
+  h = CreateFileW(f, GENERIC_READ | GENERIC_WRITE, 0, 0, OPEN_ALWAYS, 0, 0);
+  if (h == INVALID_HANDLE_VALUE) printf("folders: log.txt: cannot be opened (error %lu)\n", GetLastError());
+  else {
+    char line[32], all[512] = {0}; DWORD moved = 0, got = 0; int len = snprintf(line, sizeof line, "run %u\n", n);
+    SetFilePointer(h, 0, 0, FILE_END); WriteFile(h, line, (DWORD)len, &moved, 0);
+    SetFilePointer(h, 0, 0, FILE_BEGIN); ReadFile(h, all, sizeof all - 1, &got, 0); CloseHandle(h);
+    unsigned lines = 0, good = 0, k = 1; for (char *q = all, *e; (e = strchr(q, '\n')); q = e + 1, k++) { char want[32]; int wl = snprintf(want, sizeof want, "run %u", k); lines++; if (e - q == wl && !memcmp(q, want, (size_t)wl)) good++; }
+    printf("folders: log.txt: %u lines, %u of them as the runs wrote them\n", lines, good);
+  }
 
   swprintf(f, 480, L"%ls\\open.txt", dir);
   printf("folders: open.txt, left open by the run before: %u\n", count(f));

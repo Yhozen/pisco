@@ -10,4 +10,5 @@ folders: the run before's note: not there; the one before that: not there
 folders: the file in the folder for temporary files: not there
 folders: the file in the profile's Temp: not there
 folders: stamp.txt: not there
+folders: log.txt: 1 lines, 1 of them as the runs wrote them
 folders: open.txt, left open by the run before: 0

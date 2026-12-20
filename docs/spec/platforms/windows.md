@@ -47,8 +47,13 @@ folder `GetTempPath` and the environment (`TEMP`, `TMP`) name is outside the use
   never was. The page writes a file to OPFS through a writable stream, which replaces the file when it is closed;
   Node writes beside the file and renames. Two files of one save are not stored together: the one may be new and
   the other old.
-- **At the start** the host hands the kept files to the app's module, every one of them: their bytes are in the
-  app's memory from then on, whether it opens them or not.
+- **At the start** the host names the kept files, with their sizes and times. A kept file's bytes stay with the
+  host: the app's reads are answered from there ([host.md](../host.md): `store_read_at`; small reads from 64 KiB asked
+  at once for the open file), and the
+  file is copied into the app's memory only when the app opens it for writing without emptying it, or renames it
+  (`store_read`). So a game's many saves cost a 32-bit program no memory for being listed. Node reads from the
+  `SW_SAVES` folder, as the file is then: nothing else should write there while the app runs. The page holds the
+  bytes itself, once, outside the app's memory.
 - **Its time.** A kept file has the time the host stored it, which is when the app closed or renamed it ([host.md](../host.md):
   `store_time`): in the page the time of its file in OPFS, in Node the time of its file in the `SW_SAVES` folder. A
   game compares its settings' time with its defaults' and calls an older one out of date. A host that keeps no time
