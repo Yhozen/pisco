@@ -385,7 +385,7 @@ async function openStore(key) {
   const top = await root.getDirectoryHandle('pisco', { create: true });
   storeDir = await top.getDirectoryHandle(encodeURIComponent(key), { create: true });
   const files = [];
-  for await (const [name, h] of storeDir.entries()) if (h.kind === 'file') files.push({ name: decodeURIComponent(name), data: new Uint8Array(await (await h.getFile()).arrayBuffer()) });
+  for await (const [name, h] of storeDir.entries()) if (h.kind === 'file') { const f = await h.getFile(); files.push({ name: decodeURIComponent(name), data: new Uint8Array(await f.arrayBuffer()), time: f.lastModified }); }
   return files;
 }
 function persist(m) {

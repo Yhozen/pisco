@@ -9,4 +9,5 @@ folders: slot.tmp: not there
 folders: the run before's note: found and deleted; the one before that: not there
 folders: the file in the folder for temporary files: not there
 folders: the file in the profile's Temp: not there
+folders: stamp.txt's time: as the run before left it, and later than the program's own file
 folders: open.txt, left open by the run before: 2

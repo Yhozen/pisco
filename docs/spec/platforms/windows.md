@@ -49,9 +49,13 @@ folder `GetTempPath` and the environment (`TEMP`, `TMP`) name is outside the use
   the other old.
 - **At the start** the host hands the kept files to the app's module, every one of them: their bytes are in the
   app's memory from then on, whether it opens them or not.
-- **What is not kept:** a folder by itself (a kept file's folders are there, an empty folder the app made is not), a
-  file's time (a kept file has the time the runtime gives a file of no time), and the deletion of a file of the
-  image (it is there again in the next run).
+- **Its time.** A kept file has the time the host stored it, which is when the app closed or renamed it ([host.md](../host.md):
+  `store_time`): in the page the time of its file in OPFS, in Node the time of its file in the `SW_SAVES` folder. A
+  game compares its settings' time with its defaults' and calls an older one out of date. A host that keeps no time
+  (`SW_STATE`, `&state=`) answers 0, and the file has the time the runtime gives a file of no time. A time the app
+  sets itself is not kept.
+- **What is not kept:** a folder by itself (a kept file's folders are there, an empty folder the app made is not),
+  and the deletion of a file of the image (it is there again in the next run).
 
 ## Text
 
