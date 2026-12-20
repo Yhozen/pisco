@@ -16,6 +16,20 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>BioShock Remastered reaches Rapture <span class="d">2026-12-19</span><span class="tag">PR #393</span></h3>
+<p>BioShock Remastered (2016, Direct3D 11, 32 bits) was played by hand in Chrome on an Apple M1's GPU from its first
+frame to its second level, with no WebGPU error: the lighthouse, the bathysphere, the ride with its film, the load
+of Welcome to Rapture and the scene at the dock.</p>
+<ul>
+<li><b>Speed</b>: 70 to 180 frames a second in the lighthouse, 29 to 37 at the dock's busiest view (1,200 to 1,280 draws a frame); 72 on average over a walk of 142 s at the dock.</li>
+<li><b>Memory</b>: 2,115 MiB of the module's 4 GiB in the first level, 2,410 MiB in the second.</li>
+<li><b>Saves</b> are kept: the level's autosave (1.03 MB) and a save by hand (1.07 MB) are listed in the main menu of a new run, and load.</li>
+<li><b>Loading</b>: 35 s for a new game, 24 s for the second level, 44 s for a save from the main menu.</li>
+<li><b>In a person's Chrome</b>: from the unpacked game, with the plain server on a fixed port and one address, and no flag. The menu comes 34 s after the page is opened; sound starts with the first key or click.</li>
+<li>Still open: the sound has not been listened to and no window on a screen was tested; nothing beyond the dock was played; the recipe's image of 22 GB is not built yet.</li>
+</ul>
+<p>The page is <a href="https://github.com/Yhozen/pisco/blob/main/docs/bioshock.md">docs/bioshock.md</a>.</p>
+
 <h3>A kept file keeps its time <span class="d">2026-12-19</span><span class="tag">PR #392</span></h3>
 <p>A file a Windows program wrote and the host kept came back in the next run with a fixed time in 2019. BioShock
 Remastered compares the time of its settings files with the time of the defaults they were made from: at every start
