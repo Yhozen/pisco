@@ -64,11 +64,14 @@ mutexes and threads' ends, for `WaitForSingleObject` and for `WaitForMultipleObj
   waits for stays set until a wait takes it or `ResetEvent` clears it.
 - What a wait was given no other thread gets: an auto-reset event that released a thread is not set afterwards, and
   a semaphore released by two while four threads wait releases two and is left at 0.
-- A wait for all of several objects takes none of them until it can take them all.
+- A wait for all of several objects takes none of them until it can take them all. Here it ends too when the last
+  one is set and reset at once; Windows looks at the objects again on the waiting thread, and lets that happen
+  sometimes (1 or 2 times of 10).
 - A wait whose time limit ends as the signal comes either has the signal or leaves it for the next wait.
 - Of several threads that wait, the one that began first is taken first. Windows promises no order.
 
-`fixtures/waits` checks it at 32 and 64 bits, on the host's clock and on a virtual one (`tests/run.sh waits`).
+`fixtures/waits` checks it at 32 and 64 bits, on the host's clock and on a virtual one (`tests/run.sh waits`), and
+prints the same on Windows (`.github/workflows/waits-windows.yml`).
 
 ## The time between two frames
 

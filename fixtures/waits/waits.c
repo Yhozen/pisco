@@ -5,9 +5,10 @@
 // other gets. BioShock Remastered lives on that: its file reader waits on an auto-reset event that the main thread
 // only ever sets and resets in two calls, one right after the other.
 // Each line is what Windows' documentation says of SetEvent, ResetEvent, PulseEvent, ReleaseSemaphore, ReleaseMutex
-// and the wait functions, worked out by hand; .github/workflows/waits-windows.yml runs the program on Windows. Which
-// thread of several is released is not documented, so no line depends on it. "waits speed" instead prints how long
-// signals and waits take.
+// and the wait functions, worked out by hand; .github/workflows/waits-windows.yml runs the program on Windows. No line
+// depends on what is not documented: which thread of several is released, and whether a wait for all of several objects
+// ends when the last is set and reset at once (on Windows Server 2025 it did 1 or 2 times of 10; here it does).
+// "waits speed" instead prints how long signals and waits take.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <stdio.h>
@@ -137,11 +138,11 @@ int main(int argc, char **argv) {
     Job j = {{a, b}, 2, TRUE, INFINITE, 0, -1};
     start(&j, 1); SetEvent(a); settle(); apart += !released; kept += taken(a);   // it waits for both, and has not taken the one
     SetEvent(b); settle(); apart += !released;
-    set_reset(a); both += until(&released, 1, 200); none += !taken(a) && !taken(b);
+    SetEvent(a); both += until(&released, 1, 200); none += !taken(a) && !taken(b);
     SetEvent(a); SetEvent(b); end(1); ResetEvent(a); ResetEvent(b);
   }
   printf("any of two events: the second set and reset ends the wait as the second %s\n", of(any));
-  printf("all of two events: one alone does not end the wait %s, and is still there for another thread %s; the other set and reset then ends it %s, both taken %s\n", of(apart / 2), of(kept), of(both), of(none)); fflush(stdout);
+  printf("all of two events: one alone does not end the wait %s, and is still there for another thread %s; the other set too ends it %s, both taken %s\n", of(apart / 2), of(kept), of(both), of(none)); fflush(stdout);
 
   // a semaphore: as many go on as it is released by, and nothing is left over
   HANDLE s = CreateSemaphoreA(0, 0, 100, 0); int two = 0, over = 0, rest = 0;
