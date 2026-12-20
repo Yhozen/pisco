@@ -16,6 +16,16 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>A kept file keeps its time <span class="d">2026-12-19</span><span class="tag">PR #392</span></h3>
+<p>A file a Windows program wrote and the host kept came back in the next run with a fixed time in 2019. BioShock
+Remastered compares the time of its settings files with the time of the defaults they were made from: at every start
+but the first it found its own settings older than the defaults and asked, twice, whether to put the options back.</p>
+<ul>
+<li><b>Now</b> a kept file has the time the host stored it, which is when the program closed or renamed it: the time of its file in the browser's storage (OPFS), or in Node's <code>SW_SAVES</code> folder. A new host function, <code>store_time</code>, says it.</li>
+<li>The game's two questions are gone.</li>
+<li><code>tests/run.sh userfolders userfoldersgfx</code>: a file's time is the one it had when the run before closed it, and later than the program's own file, for 32 and 64 bits, in Node and in Chrome. It failed on all four before.</li>
+</ul>
+
 <h3>A signal ends the waits itself: a SetEvent with a ResetEvent right after it is no longer lost <span class="d">2026-12-19</span><span class="tag">PR #390</span></h3>
 <p>On Windows <code>SetEvent</code> releases a thread that waits before it returns. Ours set a flag and woke the threads, which
 looked at the flag when they ran again: a <code>ResetEvent</code> right after had cleared it, and the thread waited on. BioShock
