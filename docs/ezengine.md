@@ -178,7 +178,7 @@ Five lines of pull requests, each off `main`, each with its own gate. Only the E
 | | LF3 | the lifter: a switch whose sum lands in the base register (`add r9,rax; jmp r9`, the C runtime's `memset` in FMOD's DLLs) | `fixtures/switch`; no switch left among the 914 `jmp reg` of Testing Chambers' 41 modules (done: [below](#fmods-memset-lf3)) | |
 | | LF4 | the lifter: the flags a jump leaves for a chunk entered from another lifted function (`cmp; jne chunk` ... `chunk: jbe`, ezFoundation's `ReplaceSubString`) | `fixtures/switch`'s three flag checks in Node; in the 41 modules only the entries that read them and the jumps there change (done: [below](#flags-into-a-chunk-lf4)) | |
 | | LF5 | the lifter: a function MSVC split into chunks (an exception-table entry and the ones chained to it) lifted as one, so a loop across its chunks does not grow the host's stack (ezCore's bounding box, Testing Chambers in Chrome) | `fixtures/switch`'s `lp1`, a million turns, in Node; in the 41 modules the same switches and `jmp reg`, 0 wrong cases (done: [below](#a-loop-across-chunks-lf5)) | |
-| | LF6 | the lifter: a call or a thunk's jump through an import slot bound to another image lifted with it names the function | `fixtures/dll`'s import and thunk; Testing Chambers' `rt_call` from 53 % of its thread to 4.5 % | LF5 |
+| | LF6 | the lifter: a call or a thunk's jump through an import slot bound to another image lifted with it names the function (64-bit code; 32-bit code since 2026-12-20, [bioshock.md](bioshock.md#calls-by-address)) | `fixtures/dll`'s import and thunk; Testing Chambers' `rt_call` from 53 % of its thread to 4.5 % | LF5 |
 
 Later, not planned in detail yet: Monster Attack (a separate repository with a 51 MB release zip, MIT), PacMan
 and RTS, and Skyrim Special Edition from the user's own copy: `tools/census.sh` on its exe answers its imports, size
@@ -346,14 +346,16 @@ there are zeros and are not compared.
   data; so no query is answered before one that ended earlier. The back end reads on while counts are on their way
   ([spec/host.md](spec/host.md#rings), `GPU_H_SETTLED`; `web/gpu/counts.js`): until 2026-12-20 it waited for them before
   the next record, and the page and the GPU worked in turns
-  ([bioshock.md](bioshock.md#the-frame-rate-at-the-dock)). `tests/run.sh d3d11queries d3d11queriesgfx`, on
-  `fixtures/d3d11-queries`. An event is done then too. A timestamp is
-  the CPU's time at `End` in nanoseconds; the disjoint query's frequency is 10^9 and it is never disjoint: ezEngine's
-  GPU timers get times that grow, not the GPU's own (WebGPU's timestamps are an optional feature). An occlusion query
-  or predicate counts for real: `Begin` and `End` are Direct3D 12's `L_QUERY_BEGIN` / `L_QUERY_END` around the draws,
-  and `End` resolves the count into a 16-byte buffer of the query's in guest memory. The back end keeps the counts
-  across submissions now (a fourth word on `L_QUERY_BEGIN` says "go on counting": a query still open when a batch is
-  sent begins again in the next). Pipeline statistics answer zeros. `SetPredication` is still ignored.
+  ([bioshock.md](bioshock.md#the-frame-rate-at-the-dock)). An event is done then too. A timestamp is the CPU's
+  time at `End` in nanoseconds; the disjoint query's frequency is 10^9 and it is never disjoint: ezEngine's GPU timers get
+  times that grow, not the GPU's own (WebGPU's timestamps are an optional feature). An occlusion query or predicate
+  counts for real: `Begin` and `End` are Direct3D 12's `L_QUERY_BEGIN` / `L_QUERY_END` around the draws, and `End`
+  resolves the count into a 16-byte buffer of the query's in guest memory. The back end keeps the counts across
+  submissions now (a fourth word on `L_QUERY_BEGIN` says "go on counting": a query still open when a batch is
+  sent begins again in the next), and follows a list's begins, draws and resolves in their order (`web/gpu/counts.js`): a
+  query used twice in one batch answered with the sum of both until 2026-12-20. When the device is lost, every draw in a
+  query counts as one sample seen and the program goes on. `tests/run.sh d3d11queries d3d11queriesgfx`. Pipeline
+  statistics answer zeros. `SetPredication` is still ignored.
 - **The state read back.** The `Get` methods of the context (`IAGetInputLayout`, `IAGetVertexBuffers`,
   `OMGetRenderTargets`, `RSGetViewports`, `PSGetShaderResources` and the rest, for the vertex, pixel and compute
   stages) answer what is bound, each object with a reference; the geometry, hull and domain stages answer nothing

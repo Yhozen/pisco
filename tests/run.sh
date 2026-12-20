@@ -180,6 +180,9 @@
 #            go on; and fixtures/a64interp's bytecode interpreter (a switch's jump table). Its limits on a lift's
 #            time are in this machine's time to compile a function of 2,000 calls. About 2.5 min. Skipped as a64a2w
 #            is, or where clang has no [[clang::noinline]] on a statement or wasm-ld no --table-base
+#   calls    fixtures/calls (llvm-mingw, 64-bit and 32-bit): 3,000 functions called by address from four threads, each
+#            the right one (the runtime's table of the targets found last, rt/rt.h), then a wrong pointer of each kind,
+#            which must end the app with the address it called
 #   win32    the 32-bit apps in Node: hello, and the x87 and crt32 apps against what they printed under Wine
 #            (fixtures/*/expected.txt; tools/oracle-wine/oracle.sh run makes them again); the exe with its DLL and
 #            fixtures/cxx as 32-bit llvm-mingw programs, C++ exceptions through their DWARF unwinder included
@@ -597,7 +600,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard build layout gen pagebuild spec store bigapp relay servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic win32 win32api win64 seh32 seh32dll ucrt wasapi winaudio rawinput steer clockthreads waits dos atari2600 atari800xl linux microvm avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe d3d11draws pipelines d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx userfolders userfoldersgfx"
+default="guard build layout gen pagebuild spec store bigapp relay servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls win32 win32api win64 seh32 seh32dll ucrt wasapi winaudio rawinput steer clockthreads waits dos atari2600 atari800xl linux microvm avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe d3d11draws pipelines d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx userfolders userfoldersgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -610,23 +613,25 @@ step() { # name, command...: one line, the log's tail on failure
   if "$@" > "$log" 2>&1; then echo "ok    $name: $(grep -v '^ *$' "$log" | tail -${LINES_SHOWN:-1} | tr '\n' ';' | sed 's/;$//; s/;/; /g')"
   else echo "FAIL  $name (see $log)"; tail -6 "$log" | sed 's/^/        /'; fail=1; fi
 }
+dllfixture() { # compiler, folder: fixtures/dll's exe, the DLL it ships, a plugin it loads itself, a DLL only the plugin imports, one linked with --delayload
+  mkdir -p "$2"
+  "$1" -O2 -static -shared fixtures/dll/lib.cpp -o "$2/gamelib.dll" -Wl,--out-implib,"$2/libgamelib.a" || return 1
+  "$1" -O2 -static -shared fixtures/dll/helper.cpp -o "$2/helper.dll" -Wl,--out-implib,"$2/libhelper.a" || return 1
+  "$1" -O2 -static -shared fixtures/dll/plugin.cpp -o "$2/plugin.dll" -L"$2" -lhelper || return 1
+  "$1" -O2 -static -shared fixtures/dll/later.cpp -o "$2/later.dll" -Wl,--out-implib,"$2/liblater.a" || return 1
+  "$1" -O2 -static fixtures/dll/main.cpp -o "$2/title.exe" -L"$2" -lgamelib -llater -ldelayimp -Wl,--delayload=later.dll || return 1
+}
 build() {
   cargo build -q --release -p pisco-lifter -p pisco-shaders -p pisco || return 1
   cargo test -q --release -p pisco > out/test-pisco-unit.log 2>&1 || { tail -20 out/test-pisco-unit.log; return 1; }   # pisco's own (the zip reader)
   for t in hello threads bench bench-native; do (cd "fixtures/$t" && cargo build -q --release) || return 1; done
   # one C++ runtime inside each image (-static): nothing but the app's own DLL is shipped beside it
   "$CXX" -O2 -static fixtures/cxx/eh.cpp -o fixtures/cxx/eh.exe || return 1
-  mkdir -p fixtures/dll/game
-  "$CXX" -O2 -static -shared fixtures/dll/lib.cpp -o fixtures/dll/game/gamelib.dll -Wl,--out-implib,fixtures/dll/game/libgamelib.a || return 1
-  "$CXX" -O2 -static fixtures/dll/main.cpp -o fixtures/dll/game/title.exe -Lfixtures/dll/game -lgamelib || return 1
-  # (a plugin the title loads itself, and a DLL only the plugin imports)
-  "$CXX" -O2 -static -shared fixtures/dll/helper.cpp -o fixtures/dll/game/helper.dll -Wl,--out-implib,fixtures/dll/game/libhelper.a || return 1
-  "$CXX" -O2 -static -shared fixtures/dll/plugin.cpp -o fixtures/dll/game/plugin.dll -Lfixtures/dll/game -lhelper || return 1
+  dllfixture "$CXX" fixtures/dll/game || return 1
   (cd fixtures/hello && cargo build -q --release --target i686-pc-windows-msvc) || return 1
   # the exe and its DLL again as 32-bit programs (several 32-bit images lifted together)
-  local CXX32=$MINGW/bin/i686-w64-mingw32-clang++; mkdir -p fixtures/dll/game32
-  "$CXX32" -O2 -static -shared fixtures/dll/lib.cpp -o fixtures/dll/game32/gamelib.dll -Wl,--out-implib,fixtures/dll/game32/libgamelib.a || return 1
-  "$CXX32" -O2 -static fixtures/dll/main.cpp -o fixtures/dll/game32/title.exe -Lfixtures/dll/game32 -lgamelib || return 1
+  local CXX32=$MINGW/bin/i686-w64-mingw32-clang++
+  dllfixture "$CXX32" fixtures/dll/game32 || return 1
   mkdir -p out/cxx32; "$CXX32" -O2 -static fixtures/cxx/eh.cpp -o out/cxx32/eh.exe || return 1   # (C++ exceptions with DWARF unwinding)
   fixtures/x87/build.sh out/x87 > /dev/null || return 1
   fixtures/crt32/build.sh out/crt32 > /dev/null || return 1
@@ -669,9 +674,12 @@ win32() {
   # the 32-bit exe and its DLL, the last check a C++ exception thrown in the DLL and caught in the exe: llvm-mingw's
   # DWARF unwinder (libunwind, linked into each image) runs as lifted code and jumps to the landing pad, which the
   # lifter found in .eh_frame (crates/lifter/src/eh32.rs). Then fixtures/cxx as a 32-bit program, the same way
-  tools/build-app.sh fixtures/dll/game32/title.exe out/dll32 > out/dll32.build.log 2>&1 || { echo "dll32: build failed (out/dll32.build.log)"; return 1; }
+  LOAD="fixtures/dll/game32/plugin.dll=plugin.dll fixtures/dll/game32/later.dll=later.dll" tools/build-app.sh fixtures/dll/game32/title.exe out/dll32 > out/dll32.build.log 2>&1 || { echo "dll32: build failed (out/dll32.build.log)"; return 1; }
   out=$(SW_STRICT=1 timeout 120 node web/run-node.mjs out/dll32/app.wasm fixtures/dll/game32/title.exe 2>&1); pass=$(grep -c '^\[PASS\]' <<<"$out")
-  echo "dll32: $pass passed, the last an exception thrown in the DLL and caught in the exe (DWARF unwinding)"; [ "$pass" = 7 ] || { tail -3 <<<"$out"; ok=1; }
+  # (a call or a thunk's jump through a slot bound to the DLL names its function: gamelib's six, and the plugin's one)
+  local named; named=$(cat out/dll32/app*.c | grep -o 'f_[0-9a-f]*(c);\(return;\)\?}\?\(else \)\?rt_call(c,t)' | wc -l | tr -d ' ')
+  echo "dll32: $pass passed (slots the app changes, ordinals, a plugin freed and loaded again, --delayload), $named calls through a slot name the DLL's function; the last an exception thrown in the DLL and caught in the exe (DWARF unwinding)"
+  { [ "$pass" = 20 ] && [ "$named" -ge 10 ]; } || { tail -3 <<<"$out"; ok=1; }
   tools/build-app.sh out/cxx32/eh.exe out/cxx32/wasm > out/cxx32.build.log 2>&1 || { echo "cxx32: build failed (out/cxx32.build.log)"; return 1; }
   out=$(SW_STRICT=1 timeout 120 node web/run-node.mjs out/cxx32/wasm/app.wasm out/cxx32/eh.exe 2>&1); pass=$(grep -c '^\[PASS\]' <<<"$out")
   echo "cxx32: $pass passed (C++ exceptions of a 32-bit llvm-mingw program)"; [ "$pass" = 7 ] || { tail -3 <<<"$out"; ok=1; }
@@ -683,6 +691,21 @@ win32() {
   SW_STRICT=1 node web/run-node.mjs out/crt32/wasm/app.wasm out/crt32/crt32.exe > out/crt32/got.txt 2>&1
   if cmp -s out/crt32/got.txt fixtures/crt32/expected.txt; then echo "crt32: $(wc -l < fixtures/crt32/expected.txt) lines (msvcrt.dll maths and printf, SList) equal what it prints under Wine"
   else echo "crt32: differs from what it prints under Wine (< ours, > Wine):"; diff out/crt32/got.txt fixtures/crt32/expected.txt | head -12; ok=1; fi
+  return $ok
+}
+calls() { # fixtures/calls in both widths: the table of targets under four threads, then a wrong pointer of each kind
+  local d=out/calls w b exe got bad ok=0; mkdir -p $d
+  for w in x86_64 i686; do
+    b=windows-x64; [ $w = i686 ] && b=windows-x86; exe=$d/calls-$w.exe
+    "$MINGW/bin/$w-w64-mingw32-clang++" -O2 -std=c++17 -static fixtures/calls/calls.cpp -o $exe || return 1
+    BASE=$b tools/build-app.sh $exe $d/$w > $d/$w.build.log 2>&1 || { echo "calls: $w build failed ($d/$w.build.log)"; return 1; }
+    got=$(SW_STRICT=1 timeout 120 node web/run-node.mjs $d/$w/app.wasm $exe 2>&1); [ "$(grep -c '^\[PASS\]' <<<"$got")" = 2 ] || { echo "$w:"; tail -3 <<<"$got"; ok=1; }
+    for bad in null inside data $([ $w = x86_64 ] && echo high); do   # (high: the right address and 4 GiB)
+      got=$(SW_STRICT=1 timeout 120 node web/run-node.mjs $d/$w/app.wasm $exe $bad 2>&1) && ok=1
+      { grep -q 'indirect call or jump to 0x[0-9a-f]*, which is no lifted function' <<<"$got" && ! grep -q '^\[FAIL\]' <<<"$got"; } || { echo "$w $bad: not refused:"; tail -3 <<<"$got"; ok=1; }
+    done
+  done
+  [ $ok = 0 ] && echo "calls: 64-bit and 32-bit: 10 million calls to 3,000 functions, each the right one, with four threads; a null pointer, one inside a function, one to data and (64-bit) one 4 GiB too high are said as no lifted function"
   return $ok
 }
 win32api() {
@@ -1166,6 +1189,7 @@ for s in ${*:-$default}; do case $s in
   a64live) if clang -print-targets 2> /dev/null | grep -q aarch64 && clang -print-targets 2> /dev/null | grep -q wasm32 && command -v ld.lld > /dev/null && command -v wasm-ld > /dev/null && command -v "${NODE:-node}" > /dev/null && python3 -c 'import capstone' 2> /dev/null; then
     if why=$(tests/a64live/run.sh can); then step a64live tests/a64live/run.sh; else echo "skip  a64live: $why"; fi
   else echo "skip  a64live: no clang with its AArch64 and wasm32 targets, ld.lld, wasm-ld, node or python3's capstone"; fi ;;
+  calls)  if [ -x "$MINGW/bin/i686-w64-mingw32-clang++" ]; then step calls calls; else echo "skip  calls: no llvm-mingw in MINGW=$MINGW"; fi ;;
   win32)  LINES_SHOWN=6 step win32 win32 ;;
   win32api) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then LINES_SHOWN=3 step win32api win32api; else echo "skip  win32api: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   win64)  step win64 win64 ;;

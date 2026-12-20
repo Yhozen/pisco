@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The samples of occlusion queries, for the page's back end and the null one: what a segment of a list asks of them
 // (L_QUERY_BEGIN, the draws inside, L_QUERY_RESOLVE), in order, and the answers written to guest memory once the GPU's
-// counts are read back. A query may count across submissions, be begun again before its answer, and be gone by then.
+// counts are read back. A query may count across submissions, be begun again before its answer, and its
+// buffer be gone by then.
 import { GPU } from './cmd.gen.js';
 
 export const EXECUTE_LATE = 0x80000000;   // (GPU_EXECUTE_LATE, rt/d3d12_cmd.h)

@@ -3,9 +3,9 @@
 # tests/gfx/d3d11-queries.sh: the answers of Direct3D 11's queries, which the back end writes while it reads on
 # (docs/ezengine.md, "Queries, without waiting"), on fixtures/d3d11-queries: a program of our own for both widths, with
 # shaders it writes itself (no game file, no shader compiler, no Wine). Its lines are fixtures/d3d11-queries/expected.txt:
-# a query over three batches, begun again before its answer, let go before it, 40 batches of them at once, events and
-# timestamps ended after one, GetData with and without D3D11_ASYNC_GETDATA_DONOTFLUSH, a predicate, a read back and a
-# ResizeBuffers while answers are due, and frames that ask for an answer two frames later.
+# a query over three batches, begun again before its answer, in the same batch too, let go before it, 40 batches of them
+# at once, events and timestamps ended after one, GetData with and without D3D11_ASYNC_GETDATA_DONOTFLUSH, a predicate, a read
+# back and a ResizeBuffers while answers are due, and frames that ask for an answer two frames later.
 # fixtures/d3d11-queries/build.sh builds it, tools/build-app.sh lifts it on base/windows-x64 and base/windows-x86.
 # node    both, strict, in Node: the null back end gives a query one sample a draw (each draws one pixel) 0, 5 and 40 ms
 #         after its list ran (SW_GPU_COUNTS): the lines without " gpu ", and at most 16 answers owed at once, reached.

@@ -4,7 +4,8 @@
 // answer, with and without D3D11_ASYNC_GETDATA_DONOTFLUSH, beside events, timestamps, a read back and a ResizeBuffers.
 // Its shaders are written here (../d3d11-many/sm4.h). Each draw covers one pixel, so an occlusion query counts its draws,
 // on any GPU; Node's null back end counts them so too (SW_GPU_COUNTS). The line with " gpu " is a pixel read back.
-// --leave: the program ends with answers still due. --frames: its 60 frames only (a test loses the device meanwhile).
+// --leave: the program ends with answers still due. --frames: its 60 frames only (a test loses the device meanwhile);
+// --frames <n> <draws>: n of them, with that many draws more in each, and how long they took (a measurement).
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -74,6 +75,7 @@ static void present(void) { check(IDXGISwapChain_Present(swap, 0, 0), "Present")
 #define MANY 40
 int main(int argc, char **argv) {
   int leave = argc > 1 && !strcmp(argv[1], "--leave"), frames_only = argc > 1 && !strcmp(argv[1], "--frames");
+  int frames = frames_only && argc > 3 ? atoi(argv[2]) : 60, more = frames_only && argc > 3 ? atoi(argv[3]) : 20; LARGE_INTEGER from, to, hz;
   WNDCLASSA wc = {0}; wc.lpfnWndProc = window_proc; wc.hInstance = GetModuleHandleA(0); wc.lpszClassName = "d3d11queries"; RegisterClassA(&wc);
   HWND hwnd = CreateWindowExA(0, "d3d11queries", "queries", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 200, 200, 0, 0, wc.hInstance, 0);
   DXGI_SWAP_CHAIN_DESC sd = {0}; sd.BufferDesc.Width = W; sd.BufferDesc.Height = H; sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM; sd.SampleDesc.Count = 1;
@@ -175,8 +177,11 @@ int main(int argc, char **argv) {
 
   // frames as a game draws them: a frame's answer asked for two frames later
 frames:
-  right = 0; for (int f = 0; f < 60; f++) { if (f > 1) right += wait_count(over[f % 2]) == (UINT64)(1 + (f - 2) % 9); counted(over[f % 2], 1 + f % 9); draw(20); present(); }
-  printf("queries: 60 frames, each answer asked for two frames later: %d of 58 right\n", right);
+  QueryPerformanceFrequency(&hz); QueryPerformanceCounter(&from);
+  right = 0; for (int f = 0; f < frames; f++) { if (f > 1) right += wait_count(over[f % 2]) == (UINT64)(1 + (f - 2) % 9); counted(over[f % 2], 1 + f % 9); draw(more); present(); }
+  QueryPerformanceCounter(&to);
+  printf("queries: %d frames, each answer asked for two frames later: %d of %d right\n", frames, right, frames - 2);
+  if (frames != 60) printf("queries: time %.0f ms, %.1f frames a second\n", 1000.0 * (to.QuadPart - from.QuadPart) / hz.QuadPart, (double)frames * hz.QuadPart / (to.QuadPart - from.QuadPart));
   if (leave) for (int i = 0; i < 6; i++) { counted(over[i], 2); flush(); }
   printf("queries: done%s\n", leave ? ", 6 answers due" : "");
   fflush(stdout);

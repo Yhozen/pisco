@@ -745,6 +745,47 @@ tested. There was other work on the computer. The same scene with the new page, 
 standing (46 frames a second) before the walk (80 to 87): one gap over 0.25 s about 6 s after the first texture, as in
 the other runs, and none after it.
 
+### Calls by address
+
+Most of the start, and of a load, is one thread that unpacks pictures. They are not the level's: they are inside the
+menus' Flash files (`sharedlibrary.swf`, `pausePC.swf` and others), 86 pictures in the start (133 MB packed, 332 MB
+unpacked) and 41 in the load (120 and 278 MB). `pausePC.swf` is packed as a whole too, and the game reads 125 MB of
+that file of 32.5 MB, so it goes back to its beginning almost four times. The game hands its zlib one packed byte at a
+time. Each byte is a call of `inflate`, a callback for the byte, four virtual calls in it (the position, the length,
+the read, the position again) and two `memcpy`, through seven pointers in all.
+
+Counted in a build made for it, the game's main thread:
+
+| | the start, to the swap chain | the menu and the load | 35 s in the level |
+|---|---|---|---|
+| calls through a pointer | 876 million | 1,100 million | 320 million |
+| to the same place as the last call from there | 98.9 % | 92 to 99.9 % | 97 % |
+| to an import | 1.9 % | 0.3 to 3.5 % | 85 %, over half of them asking whether the GPU is done |
+| of the others, not among the 1,024 targets found last | 0.016 % | 0.06 % at most | 2.0 % |
+
+So a memory at each call would find no more than the one table, and the time was in the way there: `rt_call`, which
+looked whether the target is an import, then `rt_dispatch`, with the table, the function's number and its pointer. Now
+`rt_call` looks in the table first, and the table holds the function itself (`rt/rt.h`, `rt_call_found`). Two of the
+seven calls go through an import slot to the lifted `msvcr110.dll`: the lifter now writes such a call as a call of that
+function, for as long as the slot holds its address, as it did in 64-bit code (LF6).
+
+The whole game built by both, the save in Welcome to Rapture, in headless Chrome, two runs each (an M1):
+
+| | before | after |
+|---|---|---|
+| from the page's opening to the first frame | 30.0, 30.0 s | 25.2, 25.3 s |
+| from the first frame through the menu to the arrival (13 s of it the menu's) | 51.1, 50.8 s | 45.1, 45.3 s |
+| frames a second, 10 to 30 s after the arrival | 44.4, 44.4 | 44.1, 44.5 |
+| the module | 93.55 MB | 93.91 MB |
+| the build, four compilers at once | 231 s, 743 s of processor | 231 s, 750 s of processor |
+
+Tried and left out, by the same two times: the table's entry as a number that fits in 32 bits (27.9 and 28.1 s, 48.1
+and 48.1 s, without the named calls), and the look at the table written out at each of the 84,000 calls (24.6 and 24.7
+s, 44.7 and 44.2 s, in the six files of 32 that hold that loop), which would make the module about 5.6 MB larger. What
+is left of the start is the game's way of reading a byte; the frame rate in the level does not depend on these calls.
+Stockfish, a 64-bit program with no DLL of its own: the module is 935 bytes larger (34.2 MB), the build took 441 s before and
+443 after, and its benchmark is the same (549,800 and 550,300 nodes a second, the mean of eight runs each).
+
 ### A save by hand
 
 SAVE in the pause menu, New Save, used to freeze the picture. Before it writes, the game asks the thread that chooses
@@ -842,6 +883,38 @@ With that mended (#390), the run of [Play it in Chrome](#play-it-in-chrome), wit
 | frames a second over the walk of 142 s at the dock | 72 on average (10,341 frames); 64 the median of windows of 3 s |
 | the longest time without a frame in that walk | 0.54 s; 4 of over 0.25 s |
 | the module's memory | 1,069 MiB at the menu, 2,115 in the lighthouse, 2,409 on arrival in Welcome to Rapture, 2,424 after the save, 2,315 with the save loaded in a new page |
+
+### The frame rate at the dock
+
+The dock of Welcome to Rapture, seen from the bathysphere, is the slowest place met: 1,310 draws a frame, 44 frames a
+second on the M1 (2026-12-20). What a frame of 22.5 ms consisted of, measured over 20 s of standing there:
+
+- The game's own work, 7.6 ms; then 15 ms of asking for an answer. The game draws with occlusion queries and asks for
+  the answers with `GetData` in a loop.
+- The page, 13 ms of encoding the frame's draws and 8.8 ms of waiting for the counts: 2.5 ms until the GPU began, 6.0
+  while it drew, 0.3 to copy them. It read no further record in that time, so the page and the GPU took turns.
+- The GPU was busy 6.1 ms of the 22.5.
+
+Since then the page reads on while counts are on their way, and the ring says how far guest memory is written
+([spec/host.md](spec/host.md#rings), `GPU_H_SETTLED`). Two runs of each, the same save, the same session, 20 s standing;
+the lighthouse is a new game from the surface to its steps, 49 s:
+
+| | before | after |
+|---|---|---|
+| the dock: frames a second | 44.0, 44.1 | 53.1, 52.8 |
+| the dock: a frame, median | 21.8 ms | 19.1, 19.3 ms |
+| the dock: the game waits for answers, a frame | 15.1, 15.0 ms | 11.0 ms |
+| the dock: frames the game is ahead of the GPU at a present | 3.0 | 1.75 |
+| the dock: from a present to its frame drawn, median | 48.6, 48.8 ms | 28.3, 28.4 ms |
+| the lighthouse: frames a second | 85.8, 86.2 | 122.7, 122.6 |
+| the lighthouse: from a present to its frame drawn, median | 19.6, 19.7 ms | 10.1, 10.2 ms |
+
+A module built before works with the page of after, and the other way round; both run as before (44.0 and 44.0, 44.2 and
+44.5 frames a second at the dock): the gain needs the two.
+
+The pictures are the same: six frames captured while the camera turns fast, drawn again by both pages
+(`tools/gpu-replay.mjs --chrome`), have the same pixels, and the 610 counts written, 169 of them 0, are the same numbers.
+What is left at the dock is the page's 13 ms of encoding.
 
 ### Saves
 

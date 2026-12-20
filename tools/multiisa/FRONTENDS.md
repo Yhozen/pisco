@@ -76,7 +76,7 @@ What *is* shared already, and what a front end would reuse:
 | splitting big bodies into parts, `--split` files (`split_body`, `PIECE`) | backend.rs | no |
 | registers as locals (`local_regs_fn`) | backend.rs | only "16 registers in `c->r`" |
 | a machine's stores as calls (`machine_stores`) | backend.rs | no |
-| dispatch: sorted address table + 4096-slot cache (`rt_dispatch`, `rt_fn_index`) | rt/core.c | no |
+| dispatch: the targets found last (`rt_call_found`), then a sorted address table + 4096-slot cache (`rt_dispatch`, `rt_fn_index`) | rt/rt.h, rt/core.c | no |
 | host imports (read_file, stat, log, exit, clock), files, vfs | rt/files.c, rt/vfs.c, kwwasi's pisco host | no |
 | ELF segment loading from `SW_EXE` | rt/linux-x64/start.c | partly (stack/auxv layout) |
 
