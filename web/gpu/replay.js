@@ -28,7 +28,9 @@ export async function replay({ memory, ring: at, data, onWindow = async () => {}
   let head = 0;
   const tail = () => { g.refresh(); return Atomics.load(g.i32, H + GPU.H_TAIL) >>> 0; };
   const waitTail = async (t) => { const r = Atomics.waitAsync(g.i32, H + GPU.H_TAIL, t | 0, 20); if (r.async) await r.value; };
-  const drain = async () => { for (let t; (t = tail()) !== head;) await waitTail(t); };
+  // (empty: every record read, and what it asks of the memory written, or a count could come over bytes put there later)
+  const settled = () => { g.refresh(); return Atomics.load(g.i32, H + GPU.H_SETTLED) >>> 0; };
+  const drain = async () => { for (let t; (t = settled()) !== head;) { const r = Atomics.waitAsync(g.i32, H + GPU.H_SETTLED, t | 0, 20); if (r.async) await r.value; } };
   const put = async (op, body) => {
     const n = 8 + Math.ceil(body.length / 4) * 4, pos = head % SIZE, skip = pos + n > SIZE ? SIZE - pos : 0;
     for (let t; head + skip + n - (t = tail()) > SIZE;) await waitTail(t);

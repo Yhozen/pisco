@@ -108,6 +108,17 @@ end [web/gpu/](../../web/gpu/)), the mixer's ring ([rt/mixer.h](../../rt/mixer.h
 `GP()` does: in a 32-bit memory the low 32 bits, in a 64-bit one all of it (the high words were added after version 0's
 records, at their ends: a record without one has 0 there).
 
+The GPU ring's header says two things about its reader. `GPU_H_TAIL` is how far the records were read: their room in the
+ring is free, and what they ask of guest memory is written, but for one case: an execute record whose queue id has
+`GPU_EXECUTE_LATE` (Direct3D 11's front end sets it) lets the host read on while the counts its occlusion queries resolve
+are still on the GPU. `GPU_H_SETTLED` is how far those are written too. A host that does this sets `GPU_H_SETTLES` to 1
+before it reads the first record and then keeps `GPU_H_SETTLED`: never past the tail, at most `GPU_RING_BYTES` behind it,
+with at most `GPU_ANSWERS_DUE` (16) segments of lists owed at once; at either bound it waits before it reads on. Counts are
+written in the order they were asked for. The runtime answers every Direct3D 11 query, and every wait for the ring to be
+empty, by that word. These were added after version 0's words, and either side works with an older one: a host that does
+not know the bit has written the counts when the tail moves, and leaves `GPU_H_SETTLES` at 0, by which the runtime goes by
+the tail; a module built before never sets the bit, and its counts are written before the tail moves.
+
 A pipeline state record (`GPU_R_PSO`) carries each of its shaders' whole containers, at offsets in the record. A host
 finds a shader's WGSL in the image by the container's digest ([recipe.md](recipe.md#shaders)); when the image has none
 and the container is DXBC (an `SHDR` or `SHEX` part), the host translates it from those bytes, as `pisco` does when it
@@ -203,6 +214,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_GPU_CAPTURE_AT` | debug | with `SW_GPU_CAPTURE`: the frames after a session's `shot` of this name are captured, in place of `SW_GPU_CAPTURE_FROM`: a moment of a run whose count of presents is not the same twice (the host's clock) |
 | `SW_GPU_CAPTURE_FRAMES` | debug | with `SW_GPU_CAPTURE`: the frames captured (default 1) |
 | `SW_GPU_CAPTURE_FROM` | debug | with `SW_GPU_CAPTURE`: the presents before them (default 0); what makes and fills objects before is kept |
+| `SW_GPU_COUNTS` | debug | the null GPU back end answers occlusion queries, with one sample a draw inside them, this many milliseconds after their list ran (every third list three times as many); without it they answer 0 |
 | `SW_GPU_DRAWS` | debug | `before`: Direct3D 9's and OpenGL's draws and the GPU ring's reader as they were before their rework, in the page and in Node ([rendering.md](../rendering.md#the-switch)) |
 | `SW_GPU_TRACE` | debug | the null GPU back end: every record |
 | `SW_GPU_TRACE_FRAME` | debug | the null GPU back end: the records of this frame |
