@@ -24,7 +24,7 @@ const char **linux_env = first_env;
 u64 linux_mem_used(void) { return (u64)__builtin_wasm_memory_size(0) * 65536; }
 
 // A Linux app has no imports: an indirect call or jump goes to lifted code.
-void rt_call(Cpu *c, u64 t) { rt_dispatch(c, t); }
+void rt_call(Cpu *c, u64 t) { if (!rt_call_found(c, t)) rt_dispatch(c, t); }
 
 enum { AT_NULL = 0, AT_PHDR = 3, AT_PHENT = 4, AT_PHNUM = 5, AT_PAGESZ = 6, AT_BASE = 7, AT_FLAGS = 8, AT_ENTRY = 9, AT_UID = 11, AT_EUID = 12, AT_GID = 13,
        AT_EGID = 14, AT_PLATFORM = 15, AT_HWCAP = 16, AT_CLKTCK = 17, AT_SECURE = 23, AT_RANDOM = 25, AT_EXECFN = 31 };

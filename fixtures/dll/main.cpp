@@ -14,12 +14,28 @@ extern "C" __declspec(dllimport) int lib_add(int, int);
 extern "C" __declspec(dllimport) int lib_attach_count();
 extern "C" __declspec(dllimport) int lib_tls_bump();
 extern "C" __declspec(dllimport) void lib_throw(int);
+extern "C" __declspec(dllimport) int later_value();
+extern "C" __declspec(dllimport) int __stdcall VirtualProtect(void *, size_t, unsigned long, unsigned long *);
+// The two forms of a call through an import slot, written by hand so that each call reads the slot: `call [slot]`, and
+// MSVC's import thunk, `jmp [slot]`, which mingw does not make for a dllimport. The lifter makes both a call of the
+// function the slot is bound to, while the slot holds its address (LF6)
 #ifdef __x86_64__
-// MSVC's import thunk, which mingw does not make for a dllimport: `jmp [__imp_lib_add]`. The lifter makes the jump
-// through a slot it bound itself a jump to the function (LF6, as the calls above)
-__asm__(".text\n.globl thunk_add\nthunk_add:\n jmpq *__imp_lib_add(%rip)\n");
-extern "C" int thunk_add(int, int);
+#define SLOT(f) "__imp_" #f "(%rip)"
+#define THROUGH(name, f) __asm__(".text\n.globl call_" #name "\ncall_" #name ":\n subq $40,%rsp\n callq *" SLOT(f) "\n addq $40,%rsp\n ret\n" \
+  ".globl thunk_" #name "\nthunk_" #name ":\n jmpq *" SLOT(f) "\n" ".globl slot_" #name "\nslot_" #name ":\n leaq " SLOT(f) ",%rax\n ret\n")
+#else
+#define SLOT(f) "__imp__" #f
+#define THROUGH(name, f) __asm__(".text\n.globl _call_" #name "\n_call_" #name ":\n pushl 8(%esp)\n pushl 8(%esp)\n calll *" SLOT(f) "\n addl $8,%esp\n ret\n" \
+  ".globl _thunk_" #name "\n_thunk_" #name ":\n jmpl *" SLOT(f) "\n" ".globl _slot_" #name "\n_slot_" #name ":\n movl $" SLOT(f) ",%eax\n ret\n")
 #endif
+THROUGH(add, lib_add); THROUGH(mul, lib_mul); THROUGH(sub, lib_sub); THROUGH(numbered, lib_numbered);
+typedef int Two(int, int);
+extern "C" Two call_add, thunk_add, call_mul, thunk_mul, call_sub, thunk_sub, call_numbered, thunk_numbered;
+extern "C" Two **slot_mul(), **slot_sub();
+static int mine(int a, int b) { return 1000 * a + b; }   // what the app puts in a slot
+static Two *patch(Two **slot, Two *to) {   // as a hook does it: the page made writable, the pointer changed
+  unsigned long old; VirtualProtect(slot, sizeof *slot, 4, &old); Two *was = *slot; *slot = to; VirtualProtect(slot, sizeof *slot, old, &old); return was;
+}
 static void out(const char *s) { unsigned long w; WriteFile(GetStdHandle((unsigned long)-11), s, (unsigned long)strlen(s), &w, nullptr); }
 static int fails;
 static void check(const char *name, bool ok) { out(ok ? "[PASS] " : "[FAIL] "); out(name); out("\n"); fails += !ok; }
@@ -27,22 +43,28 @@ static int thread_tls;
 static unsigned long __stdcall worker(void *) { thread_tls = lib_tls_bump() * 1000 + lib_tls_bump(); return 0; }
 int main() {
   check("a static import from the game's DLL (DllMain ran first)", lib_add(2, 3) == 6);
-#ifdef __x86_64__
-  check("an import thunk (a jump through the import slot) into the DLL", thunk_add(20, 1) == 22);
-#endif
+  check("a call through the slot, and an import thunk (a jump through it) into the DLL", call_add(30, 1) == 32 && thunk_add(20, 1) == 22);
+  Two *was = patch(slot_mul(), mine);
+  check("a slot the app changes before its first call calls what it holds", call_mul(6, 7) == 6007 && thunk_mul(6, 7) == 6007);
+  patch(slot_mul(), was);
+  check("the slot given its first value back calls the DLL", call_mul(6, 7) == 42 && thunk_mul(6, 7) == 42);
+  int n = 0; for (int i = 0; i < 5000; i++) n += call_sub(i, 1) + thunk_sub(1, i);
+  was = patch(slot_sub(), mine);
+  check("a slot changed after 10,000 calls calls what it holds from the next one on", n == 0 && call_sub(6, 7) == 6007 && thunk_sub(6, 7) == 6007);
+  patch(slot_sub(), was);
+  check("and the DLL again once it is changed back", call_sub(6, 7) == -1 && thunk_sub(6, 7) == -1);
+  check("a function imported by its ordinal", call_numbered(1, 0) == 78 && thunk_numbered(2, 0) == 79);
   void *h = LoadLibraryA("gamelib.dll");
   check("LoadLibrary returns the module that is already loaded", h && h == GetModuleHandleA("gamelib"));
   auto add = (int (*)(int, int))GetProcAddress(h, "lib_add");
   check("GetProcAddress finds the export", add && add(40, 1) == 42);
+  auto numbered = (int (*)(int))GetProcAddress(h, (const char *)77);
+  check("GetProcAddress finds an export by its ordinal", numbered && numbered(3) == 80);
   check("thread_local in the DLL, main thread", lib_tls_bump() == 101 && lib_tls_bump() == 102);
   void *t = CreateThread(nullptr, 0, worker, nullptr, 0, nullptr);
   WaitForSingleObject(t, 0xFFFFFFFF);
   check("thread_local in the DLL, new thread starts from the template", thread_tls == 101102);
   check("DllMain got DLL_THREAD_ATTACH", lib_attach_count() == 11);
-  const char *what = "";
-  try { lib_throw(7); } catch (const std::exception &e) { what = e.what(); }
-  check("an exception thrown in the DLL, caught in the exe", strcmp(what, "seven") == 0);
-#ifdef __x86_64__
   // a plugin loaded on demand, and the DLL only it imports (helper.dll): each importer holds a reference to what it
   // imports, so the plugin's last FreeLibrary frees both, as Windows' loader does
   void *p = LoadLibraryA("plugin.dll");
@@ -52,6 +74,15 @@ int main() {
   check("FreeLibrary of one of two references keeps the plugin and its DLL", GetModuleHandleA("plugin.dll") && GetModuleHandleA("helper.dll"));
   FreeLibrary(p);
   check("the plugin's last FreeLibrary frees it and the DLL only it imported", !GetModuleHandleA("plugin.dll") && !GetModuleHandleA("helper.dll"));
-#endif
+  p = LoadLibraryA("plugin.dll"); value = p ? (int (*)())GetProcAddress(p, "plugin_value") : nullptr;
+  auto count = p ? (int (*)())GetProcAddress(p, "plugin_count") : nullptr;
+  check("the plugin loaded again calls the DLL it imports", value && value() == 42);
+  bool fresh = count && count() == 1 && count() == 2; FreeLibrary(p);
+  p = LoadLibraryA("plugin.dll"); count = p ? (int (*)())GetProcAddress(p, "plugin_count") : nullptr;
+  check("and has its data from its file each time", fresh && count && count() == 1);
+  check("a DLL loaded by its first call (--delayload)", !GetModuleHandleA("later.dll") && later_value() == 501 && GetModuleHandleA("later.dll") && later_value() == 502);
+  const char *what = "";
+  try { lib_throw(7); } catch (const std::exception &e) { what = e.what(); }
+  check("an exception thrown in the DLL, caught in the exe", strcmp(what, "seven") == 0);
   return fails;
 }

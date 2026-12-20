@@ -99,6 +99,21 @@ u64 rt_guest_call(Cpu *c, u64 fn, u64 a0, u64 a1, u64 a2, u64 a3);
 void (*rt_lifted_at(u64 fn))(Cpu *);
 u64 rt_guest_call_at(Cpu *c, u64 fn, void (*at)(Cpu *), u64 a0, u64 a1, u64 a2, u64 a3);
 int rt_fn_index(u64 t);   // core.c: the index of the lifted function at t in fn_addrs, or -1
+// The targets of indirect calls found last, 1,024 of them by a hash of the address, looked up before anything else: a
+// call that goes where one went before is one load and one compare. An entry is one 64-bit word, read and written
+// whole, as the threads share the table: the target's address below, and above it the lifted function, which in
+// WebAssembly is an index into the module's table. Nothing of an address is dropped: one at 4 GiB or above is never
+// stored nor looked up, rt_dispatch searches for it. Only rt_dispatch stores, and only functions it found: an import,
+// a bad pointer or code the lifter never saw is not here. What is found is true for good: the lifted functions are
+// fixed when the app is built, those of a DLL it loads and frees too.
+extern u64 rt_calls[1024];
+#define RT_CALL_ENTRY(t) (&rt_calls[((u32)(t) * 0x9e3779b1u) >> 22])
+static inline int rt_call_found(Cpu *c, u64 t) {   // calls the function at t and returns 1, or returns 0
+  u64 e = __atomic_load_n(RT_CALL_ENTRY(t), __ATOMIC_RELAXED);
+  if (__builtin_expect((u32)e != (u32)t || !(e >> 32) || t >> 32, 0)) return 0;
+  ((void (*)(Cpu *))(uptr)(e >> 32))(c);
+  return 1;
+}
 
 // ---- logging ----
 void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));

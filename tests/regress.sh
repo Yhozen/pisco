@@ -12,7 +12,7 @@ SF=${SF:-$HOME/untrusted/stockfish19/stockfish/stockfish-windows-x86-64-universa
 declare -A EXE=( [hello]=fixtures/hello/target/x86_64-pc-windows-msvc/release/hello.exe [threads]=fixtures/threads/target/x86_64-pc-windows-msvc/release/threads.exe
   [cxx]=fixtures/cxx/eh.exe [dll]=fixtures/dll/game/title.exe [switch]=fixtures/switch/switch.exe [xcl]=out/xcltitle-game/xcl_testtitle.exe [sf]=$SF )
 declare -A ARGS=( [xcl]=--hello [sf]=bench )
-declare -A LOADS=( [dll]=fixtures/dll/game/plugin.dll=plugin.dll )   # DLLs the app loads itself (tools/build-app.sh LOAD)
+declare -A LOADS=( [dll]="fixtures/dll/game/plugin.dll=plugin.dll fixtures/dll/game/later.dll=later.dll" )   # DLLs the app loads itself (tools/build-app.sh LOAD)
 declare -A BASES=( [xcl]=xbox-series )   # the others are Windows x64 programs (the default base for 64-bit)
 names=${*:-hello threads cxx dll switch xcl sf}; fail=0
 for n in $names; do
