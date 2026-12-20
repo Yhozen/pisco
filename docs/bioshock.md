@@ -769,6 +769,23 @@ looked whether the target is an import, then `rt_dispatch`, with the table, the 
 seven calls go through an import slot to the lifted `msvcr110.dll`: the lifter now writes such a call as a call of that
 function, for as long as the slot holds its address, as it did in 64-bit code (LF6).
 
+The whole game built by both, the save in Welcome to Rapture, in headless Chrome, two runs each (an M1):
+
+| | before | after |
+|---|---|---|
+| from the page's opening to the first frame | 30.0, 30.0 s | 25.2, 25.3 s |
+| from the first frame through the menu to the arrival (13 s of it the menu's) | 51.1, 50.8 s | 45.1, 45.3 s |
+| frames a second, 10 to 30 s after the arrival | 44.4, 44.4 | 44.1, 44.5 |
+| the module | 93.55 MB | 93.91 MB |
+| the build, four compilers at once | 231 s, 743 s of processor | 231 s, 750 s of processor |
+
+Tried and left out, by the same two times: the table's entry as a number that fits in 32 bits (27.9 and 28.1 s, 48.1
+and 48.1 s, without the named calls), and the look at the table written out at each of the 84,000 calls (24.6 and 24.7
+s, 44.7 and 44.2 s, in the six files of 32 that hold that loop), which would make the module about 5.6 MB larger. What
+is left of the start is the game's way of reading a byte; the frame rate in the level does not depend on these calls.
+A 64-bit program, Stockfish, whose calls were named already: the module 935 bytes larger (34.2 MB), the build 441 s before
+and 443 after.
+
 ### A save by hand
 
 SAVE in the pause menu, New Save, used to freeze the picture. Before it writes, the game asks the thread that chooses
