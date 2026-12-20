@@ -2,3 +2,5 @@ the image at 0x10900000
 48 regions of 8 MiB: 48 given, 48 of zeros, 48 right; 24 or more below the image 1, some above it 1, on it 0
 heap blocks in two threads: refused 0, wrong 0, on the image 0, some below it 1
 48 regions of 8 MiB: 48 given, 48 of zeros, 48 right; 24 or more below the image 1, some above it 1, on it 0
+blocks grown in one thread and taken in two others: sizes wrong 0
+6 blocks asked to grow to 3 GiB: 12 of 12 checks right (refused, the size and bytes as before; then 100 bytes more)
