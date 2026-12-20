@@ -348,7 +348,10 @@ there are zeros and are not compared.
   or predicate counts for real: `Begin` and `End` are Direct3D 12's `L_QUERY_BEGIN` / `L_QUERY_END` around the draws,
   and `End` resolves the count into a 16-byte buffer of the query's in guest memory. The back end keeps the counts
   across submissions now (a fourth word on `L_QUERY_BEGIN` says "go on counting": a query still open when a batch is
-  sent begins again in the next). Pipeline statistics answer zeros. `SetPredication` is still ignored.
+  sent begins again in the next), and follows a list's begins, draws and resolves in their order (`web/gpu/counts.js`): a
+  query used twice in one batch answered with the sum of both until 2026-12-20. When the device is lost, every draw in a
+  query counts as one sample seen and the program goes on. `tests/run.sh d3d11queries d3d11queriesgfx`. Pipeline
+  statistics answer zeros. `SetPredication` is still ignored.
 - **The state read back.** The `Get` methods of the context (`IAGetInputLayout`, `IAGetVertexBuffers`,
   `OMGetRenderTargets`, `RSGetViewports`, `PSGetShaderResources` and the rest, for the vertex, pixel and compute
   stages) answer what is bound, each object with a reference; the geometry, hull and domain stages answer nothing

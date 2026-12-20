@@ -78,6 +78,7 @@ const SW = {
   SW_FILES: ['debug', 'every file the app opens'],
   SW_FMOD_TRACE: ['debug', 'every FMOD call, to set against Wine\'s +snoop'],
   SW_GL_STATS: ['debug', 'OpenGL\'s calls between checkpoints'],
+  SW_GPU_COUNTS: ['debug', 'the null GPU back end answers occlusion queries, with one sample a draw inside them, this many milliseconds after their list ran (every third list three times as many); without it they answer 0'],
   SW_GPU_DRAWS: ['debug', '`before`: Direct3D 9\'s and OpenGL\'s draws and the GPU ring\'s reader as they were before their rework, in the page and in Node ([rendering.md](../rendering.md#the-switch))'],
   SW_GPU_CAPTURE: ['debug', 'a folder under `out/`: the GPU ring\'s records of some frames and the guest bytes they read are written there, for `tools/gpu-replay.mjs` (`web/gpu/capture.js`), in Node and in the page (`tools/run-chrome.mjs`). It holds the app\'s data: never committed'],
   SW_GPU_CAPTURE_AT: ['debug', 'with `SW_GPU_CAPTURE`: the frames after a session\'s `shot` of this name are captured, in place of `SW_GPU_CAPTURE_FROM`: a moment of a run whose count of presents is not the same twice (the host\'s clock)'],

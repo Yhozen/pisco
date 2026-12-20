@@ -1,0 +1,189 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// fixtures/d3d11-queries/queries.c: a Direct3D 11 program of our own that asks for the answers of queries in the ways a
+// game may, for 32-bit and 64-bit Windows: while later work is drawn, across batches, begun again or let go before the
+// answer, with and without D3D11_ASYNC_GETDATA_DONOTFLUSH, beside events, timestamps, a read back and a ResizeBuffers.
+// Its shaders are written here (../d3d11-many/sm4.h). Each draw covers one pixel, so an occlusion query counts its draws,
+// on any GPU; Node's null back end counts them so too (SW_GPU_COUNTS). The line with " gpu " is a pixel read back.
+// --leave: the program ends with answers still due. --frames: its 60 frames only (a test loses the device meanwhile);
+// --frames <n> <draws>: n of them, with that many draws more in each, and how long they took (a measurement).
+#define COBJMACROS
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <d3d11.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include "../d3d11-many/sm4.h"
+
+#define W 64
+#define H 64
+
+static void check(HRESULT hr, const char *what) {
+  if (FAILED(hr)) { printf("queries: %s failed: 0x%08lx\n", what, (unsigned long)hr); fflush(stdout); ExitProcess(1); }
+}
+static LRESULT CALLBACK window_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) { return DefWindowProcA(w, m, wp, lp); }
+
+static const Sig vs_in[] = {{"POSITION", 0, 0, 0, 3, 3}};
+static const Sig vs_out[] = {{"SV_Position", 0, 1, 0, 15, 15}};
+static const Sig ps_in[] = {{"SV_Position", 0, 1, 0, 15, 0}};
+static const Sig ps_out[] = {{"SV_Target", 0, 0, 0, 15, 15}};
+static unsigned make_vs(unsigned char *out) {
+  Sm4 s; sm4_begin(&s, 1);
+  sm4_dcl_input(&s, 0, 3); sm4_dcl_position(&s, 0);
+  sm4_op(&s, OP_MOV); sm4_dst(&s, T_OUT, 0, 3); sm4_src(&s, T_IN, 0, XYXX);
+  sm4_op(&s, OP_MOV); sm4_dst(&s, T_OUT, 0, 12); sm4_imm4(&s, 0, 0, 0.5f, 1);
+  sm4_op(&s, OP_RET); sm4_end(&s);
+  return dxbc_build(out, vs_in, 1, vs_out, 1, &s);
+}
+static unsigned make_ps(unsigned char *out) {
+  Sm4 s; sm4_begin(&s, 0);
+  sm4_dcl_output(&s, 0, 15);
+  sm4_op(&s, OP_MOV); sm4_dst(&s, T_OUT, 0, 15); sm4_imm4(&s, 1, 128 / 255.0f, 64 / 255.0f, 1);
+  sm4_op(&s, OP_RET); sm4_end(&s);
+  return dxbc_build(out, ps_in, 1, ps_out, 1, &s);
+}
+
+static ID3D11Device *dev; static ID3D11DeviceContext *ctx; static IDXGISwapChain *swap; static ID3D11Texture2D *bb; static ID3D11RenderTargetView *back;
+static ID3D11VertexShader *vs; static ID3D11PixelShader *ps; static ID3D11InputLayout *layout; static ID3D11Buffer *vb; static ID3D11RasterizerState *rs;
+static void targets(void) {
+  check(IDXGISwapChain_GetBuffer(swap, 0, &IID_ID3D11Texture2D, (void **)&bb), "GetBuffer");
+  check(ID3D11Device_CreateRenderTargetView(dev, (ID3D11Resource *)bb, 0, &back), "CreateRenderTargetView");
+}
+static void state(void) {
+  UINT stride = 8, zero = 0;
+  ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &back, 0); ID3D11DeviceContext_RSSetState(ctx, rs);
+  ID3D11DeviceContext_IASetInputLayout(ctx, layout); ID3D11DeviceContext_IASetVertexBuffers(ctx, 0, 1, &vb, &stride, &zero);
+  ID3D11DeviceContext_IASetPrimitiveTopology(ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+  ID3D11DeviceContext_VSSetShader(ctx, vs, 0, 0); ID3D11DeviceContext_PSSetShader(ctx, ps, 0, 0);
+}
+// n draws, each of one pixel (a viewport of 1 x 1)
+static void draw(int n) {
+  for (int i = 0; i < n; i++) {
+    D3D11_VIEWPORT vp = {(float)(i % W), (float)(i / W % H), 1, 1, 0, 1};
+    ID3D11DeviceContext_RSSetViewports(ctx, 1, &vp); ID3D11DeviceContext_Draw(ctx, 3, 0);
+  }
+}
+static ID3D11Query *make(D3D11_QUERY type) { D3D11_QUERY_DESC d = {type, 0}; ID3D11Query *q; check(ID3D11Device_CreateQuery(dev, &d, &q), "CreateQuery"); return q; }
+static void begin(ID3D11Query *q) { ID3D11DeviceContext_Begin(ctx, (ID3D11Asynchronous *)q); }
+static void end(ID3D11Query *q) { ID3D11DeviceContext_End(ctx, (ID3D11Asynchronous *)q); }
+static void counted(ID3D11Query *q, int n) { begin(q); draw(n); end(q); }
+static HRESULT ask(ID3D11Query *q, void *v, UINT n, UINT flags) { memset(v, 0xEE, n); return ID3D11DeviceContext_GetData(ctx, (ID3D11Asynchronous *)q, v, n, flags); }
+static UINT64 wait_count(ID3D11Query *q) { UINT64 v; HRESULT hr; while ((hr = ask(q, &v, 8, 0)) == S_FALSE) Sleep(0); check(hr, "GetData"); return v; }
+static void flush(void) { ID3D11DeviceContext_Flush(ctx); }
+static void present(void) { check(IDXGISwapChain_Present(swap, 0, 0), "Present"); state(); }
+
+#define MANY 40
+int main(int argc, char **argv) {
+  int leave = argc > 1 && !strcmp(argv[1], "--leave"), frames_only = argc > 1 && !strcmp(argv[1], "--frames");
+  int frames = frames_only && argc > 3 ? atoi(argv[2]) : 60, more = frames_only && argc > 3 ? atoi(argv[3]) : 20; LARGE_INTEGER from, to, hz;
+  WNDCLASSA wc = {0}; wc.lpfnWndProc = window_proc; wc.hInstance = GetModuleHandleA(0); wc.lpszClassName = "d3d11queries"; RegisterClassA(&wc);
+  HWND hwnd = CreateWindowExA(0, "d3d11queries", "queries", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 200, 200, 0, 0, wc.hInstance, 0);
+  DXGI_SWAP_CHAIN_DESC sd = {0}; sd.BufferDesc.Width = W; sd.BufferDesc.Height = H; sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM; sd.SampleDesc.Count = 1;
+  sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT; sd.BufferCount = 1; sd.OutputWindow = hwnd; sd.Windowed = TRUE;
+  static const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0};
+  check(D3D11CreateDeviceAndSwapChain(0, D3D_DRIVER_TYPE_HARDWARE, 0, 0, levels, 1, D3D11_SDK_VERSION, &sd, &swap, &dev, 0, &ctx), "D3D11CreateDeviceAndSwapChain");
+  targets();
+  static unsigned char code[4096]; unsigned size = make_vs(code);
+  static const D3D11_INPUT_ELEMENT_DESC elems[] = {{"POSITION", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0}};
+  check(ID3D11Device_CreateVertexShader(dev, code, size, 0, &vs), "CreateVertexShader"); check(ID3D11Device_CreateInputLayout(dev, elems, 1, code, size, &layout), "CreateInputLayout");
+  size = make_ps(code); check(ID3D11Device_CreatePixelShader(dev, code, size, 0, &ps), "CreatePixelShader");
+  static const float all[6] = {-1, -1, -1, 3, 3, -1};   // (one triangle over the whole viewport)
+  D3D11_BUFFER_DESC bd = {0}; bd.ByteWidth = sizeof all; bd.BindFlags = D3D11_BIND_VERTEX_BUFFER; D3D11_SUBRESOURCE_DATA init = {all, 0, 0};
+  check(ID3D11Device_CreateBuffer(dev, &bd, &init, &vb), "CreateBuffer");
+  D3D11_RASTERIZER_DESC rd = {0}; rd.FillMode = D3D11_FILL_SOLID; rd.CullMode = D3D11_CULL_NONE; rd.DepthClipEnable = TRUE; check(ID3D11Device_CreateRasterizerState(dev, &rd, &rs), "CreateRasterizerState");
+  state();
+
+  ID3D11Query *q = make(D3D11_QUERY_OCCLUSION), *other = make(D3D11_QUERY_OCCLUSION), *event = make(D3D11_QUERY_EVENT), *time = make(D3D11_QUERY_TIMESTAMP), *disjoint = make(D3D11_QUERY_TIMESTAMP_DISJOINT);
+  UINT64 v, t[2]; HRESULT hr; int right = 0, late = 0; static ID3D11Query *over[8];
+  if (frames_only) { for (int i = 0; i < 2; i++) over[i] = make(D3D11_QUERY_OCCLUSION); goto frames; }
+
+  begin(q); draw(2); flush(); draw(3); flush(); flush(); draw(1); end(q);
+  printf("queries: over three batches, 2, 3 and 1 draws: %llu\n", wait_count(q));
+  counted(q, 1); flush(); counted(q, 4);
+  printf("queries: 1 draw, sent, then begun again before its answer with 4: %llu\n", wait_count(q));
+  counted(q, 1); counted(other, 2); counted(q, 5);
+  v = wait_count(q); printf("queries: 1 draw, then begun again in the same batch with 5: %llu; another between them: %llu\n", v, wait_count(other));
+
+  // more answers due at once than the back end lets wait, the newest asked for first: the older ones are there then
+  static ID3D11Query *many[MANY];
+  for (int i = 0; i < MANY; i++) many[i] = make(D3D11_QUERY_OCCLUSION);
+  for (int round = 0; round < 3; round++) {
+    for (int i = 0; i < MANY; i++) { counted(many[i], 1 + (i * 7 + round) % 11); flush(); }
+    for (int i = MANY - 1; i >= 0; i--) {
+      if (i == MANY - 1) v = wait_count(many[i]); else if ((hr = ask(many[i], &v, 8, D3D11_ASYNC_GETDATA_DONOTFLUSH)) != S_OK) { late++; v = wait_count(many[i]); }
+      right += v == (UINT64)(1 + (i * 7 + round) % 11);
+    }
+  }
+  printf("queries: %d in batches of their own, 3 times: %d of %d right; %d not answered when a later one was\n", MANY, right, 3 * MANY, late);
+
+  // an event, a timestamp and a disjoint one that ended after an occlusion query are not answered before it
+  int early = 0, wrong = 0, back_in_time = 0; t[0] = 0;
+  for (int i = 0; i < 30; i++) {
+    ID3D11Query *after = i % 3 == 0 ? event : i % 3 == 1 ? time : disjoint; D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj; UINT n = i % 3 == 0 ? sizeof(BOOL) : i % 3 == 1 ? 8 : sizeof dj;
+    if (after == disjoint) begin(disjoint);
+    counted(q, 3 + i); end(after); flush();
+    if (i % 2) draw(5);
+    while ((hr = ask(after, &dj, n, D3D11_ASYNC_GETDATA_DONOTFLUSH)) == S_FALSE) Sleep(0);
+    check(hr, "GetData (event, timestamp, disjoint)");
+    if (after == event) wrong += *(BOOL *)&dj != TRUE; else if (after == disjoint) wrong += !dj.Frequency || dj.Disjoint; else { memcpy(&t[1], &dj, 8); back_in_time += t[1] < t[0]; t[0] = t[1]; }
+    early += ask(q, &v, 8, D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK; wrong += wait_count(q) != (UINT64)(3 + i);
+  }
+  printf("queries: 30 events, timestamps and disjoint ones ended after an occlusion query: %d answered before it, %d wrong, %d timestamps behind the one before\n", early, wrong, back_in_time);
+
+  // D3D11_ASYNC_GETDATA_DONOTFLUSH: never answered while its batch is not sent; without it asking sends the batch
+  int answered = 0; counted(q, 6); for (int i = 0; i < 1000000; i++) answered += ask(q, &v, 8, D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_FALSE;
+  flush(); while (ask(q, &v, 8, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_FALSE) Sleep(0);
+  printf("queries: not sent, asked a million times with DONOTFLUSH: answered %d times; once sent: %llu", answered, v);
+  counted(q, 7); printf("; asked without it: %llu\n", wait_count(q));
+
+  D3D11_QUERY_DESC pd = {D3D11_QUERY_OCCLUSION_PREDICATE, 0}; ID3D11Predicate *seen, *unseen; BOOL b[2];
+  check(ID3D11Device_CreatePredicate(dev, &pd, &seen), "CreatePredicate"); check(ID3D11Device_CreatePredicate(dev, &pd, &unseen), "CreatePredicate");
+  counted((ID3D11Query *)seen, 3); counted((ID3D11Query *)unseen, 0); flush(); draw(4); flush();
+  while (ask((ID3D11Query *)seen, &b[0], 4, 0) == S_FALSE) Sleep(0);
+  while (ask((ID3D11Query *)unseen, &b[1], 4, 0) == S_FALSE) Sleep(0);
+  printf("queries: a predicate around 3 draws: %d, around none: %d\n", b[0], b[1]);
+
+  // a read back in the batch of a query, with the answer of a batch before it still due
+  ID3D11Texture2D *staging; D3D11_TEXTURE2D_DESC td; D3D11_MAPPED_SUBRESOURCE m; UINT64 before;
+  ID3D11Texture2D_GetDesc(bb, &td); td.Usage = D3D11_USAGE_STAGING; td.BindFlags = 0; td.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+  check(ID3D11Device_CreateTexture2D(dev, &td, 0, &staging), "CreateTexture2D");
+  counted(other, 9); flush(); counted(q, 8); ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)staging, (ID3D11Resource *)bb);
+  check(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)staging, 0, D3D11_MAP_READ, 0, &m), "Map");
+  unsigned char px[4]; memcpy(px, m.pData, 4); ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)staging, 0);
+  int there = (ask(q, &v, 8, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK) + (ask(other, &before, 8, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK);
+  printf("queries: a texture mapped to be read in the batch of a query: %d of 2 answers there after it, %llu and %llu\n", there, before, v);
+  printf("queries: gpu the pixel read back: %u,%u,%u,%u\n", px[0], px[1], px[2], px[3]);
+
+  // let go before the answer: their memory is the program's again two presents later, and no count is written there then
+  for (int i = 0; i < MANY; i++) ID3D11Query_Release(many[i]);
+  static ID3D11Query *gone[200]; static unsigned char *block[4000]; int changed = 0;
+  for (int i = 0; i < 200; i++) gone[i] = make(D3D11_QUERY_OCCLUSION);
+  for (int round = 0; round < 10; round++) {
+    for (int i = 20 * round; i < 20 * round + 20; i++) { counted(gone[i], 1 + i % 5); if (i % 4 == 3) flush(); ID3D11Query_Release(gone[i]); }
+    for (int i = 0; i < 3; i++) present();
+    for (int i = 400 * round; i < 400 * round + 400; i++) { block[i] = malloc(256); memset(block[i], 0xA5, 256); }
+  }
+  Sleep(60); counted(q, 2); v = wait_count(q);
+  for (int i = 0; i < 4000; i++) for (int k = 0; k < 256; k++) if (block[i][k] != 0xA5) { changed++; break; }
+  printf("queries: 200 let go before their answers: %d of 4000 blocks of memory taken since changed; the next query: %llu\n", changed, v);
+
+  // the swap chain's buffers made anew while answers are due
+  right = 0;
+  for (int i = 0; i < 8; i++) { over[i] = make(D3D11_QUERY_OCCLUSION); counted(over[i], i + 1); flush(); }
+  ID3D11DeviceContext_OMSetRenderTargets(ctx, 0, 0, 0); ID3D11RenderTargetView_Release(back); ID3D11Texture2D_Release(bb);
+  check(IDXGISwapChain_ResizeBuffers(swap, 1, 2 * W, H, DXGI_FORMAT_R8G8B8A8_UNORM, 0), "ResizeBuffers"); targets(); state();
+  counted(q, 3); for (int i = 0; i < 8; i++) right += wait_count(over[i]) == (UINT64)(i + 1);
+  printf("queries: ResizeBuffers with 8 answers due: %d of 8 right; the next query: %llu\n", right, wait_count(q));
+
+  // frames as a game draws them: a frame's answer asked for two frames later
+frames:
+  QueryPerformanceFrequency(&hz); QueryPerformanceCounter(&from);
+  right = 0; for (int f = 0; f < frames; f++) { if (f > 1) right += wait_count(over[f % 2]) == (UINT64)(1 + (f - 2) % 9); counted(over[f % 2], 1 + f % 9); draw(more); present(); }
+  QueryPerformanceCounter(&to);
+  printf("queries: %d frames, each answer asked for two frames later: %d of %d right\n", frames, right, frames - 2);
+  if (frames != 60) printf("queries: time %.0f ms, %.1f frames a second\n", 1000.0 * (to.QuadPart - from.QuadPart) / hz.QuadPart, (double)frames * hz.QuadPart / (to.QuadPart - from.QuadPart));
+  if (leave) for (int i = 0; i < 6; i++) { counted(over[i], 2); flush(); }
+  printf("queries: done%s\n", leave ? ", 6 answers due" : "");
+  fflush(stdout);
+  return 0;
+}
