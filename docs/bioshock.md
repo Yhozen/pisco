@@ -891,26 +891,29 @@ second on the M1 (2026-12-20). What a frame of 22.5 ms consisted of, measured ov
 
 - The game's own work, 7.6 ms; then 15 ms of asking for an answer. The game draws with occlusion queries and asks for
   the answers with `GetData` in a loop.
-- The page, 13 ms of encoding the frame's draws and 8.8 ms of waiting for the counts: 2.5 ms until the GPU began, 6.0
-  while it drew, 0.3 to copy them. It read no further record in that time, so the page and the GPU took turns.
+- The page, 13 ms of encoding the frame's draws and 8.8 ms of waiting for the counts: about 2.5 ms until the
+  GPU began, 6.0 while it drew, 0.7 until the page saw them. It read no further record in that time, so the page and the
+  GPU took turns.
 - The GPU was busy 6.1 ms of the 22.5.
 
 Since then the page reads on while counts are on their way, and the ring says how far guest memory is written
-([spec/host.md](spec/host.md#rings), `GPU_H_SETTLED`). Two runs of each, the same save, the same session, 20 s standing;
-the lighthouse is a new game from the surface to its steps, 49 s:
+([spec/host.md](spec/host.md#rings), `GPU_H_SETTLED`). Two runs of each with the same session, from a save at
+the dock and from a new game in the lighthouse, headless Chrome on the M1's GPU, no WebGPU error:
 
 | | before | after |
 |---|---|---|
 | the dock: frames a second | 44.0, 44.1 | 53.1, 52.8 |
 | the dock: a frame, median | 21.8 ms | 19.1, 19.3 ms |
 | the dock: the game waits for answers, a frame | 15.1, 15.0 ms | 11.0 ms |
-| the dock: frames the game is ahead of the GPU at a present | 3.0 | 1.75 |
+| the dock: presents the GPU has not finished, at a present | 3.0 | 1.75 |
 | the dock: from a present to its frame drawn, median | 48.6, 48.8 ms | 28.3, 28.4 ms |
-| the lighthouse: frames a second | 85.8, 86.2 | 122.7, 122.6 |
-| the lighthouse: from a present to its frame drawn, median | 19.6, 19.7 ms | 10.1, 10.2 ms |
+| the water among the flames, 49 s: frames a second | 85.8, 86.2 | 122.7, 122.6 |
+| from the water up the steps into the hall, 41 s: frames a second | 82.5, 82.9 | 118.5, 117.9 |
+| the same: from a present to its frame drawn, median | 22.1 ms | 11.8 ms |
+| standing in the hall close to a wall, 25 s: frames a second | 155.1, 155.3 | 236.9, 237.1 |
 
-A module built before works with the page of after, and the other way round; both run as before (44.0 and 44.0, 44.2 and
-44.5 frames a second at the dock): the gain needs the two.
+A module built before works with the page of after (44.0, 44.0 frames a second at the dock), and a module of after with
+the page of before (44.2, 44.5): the gain needs the two.
 
 The pictures are the same: six frames captured while the camera turns fast, drawn again by both pages
 (`tools/gpu-replay.mjs --chrome`), have the same pixels, and the 610 counts written, 169 of them 0, are the same numbers.
