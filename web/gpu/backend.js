@@ -13,6 +13,7 @@
 import { GPU } from './cmd.gen.js';
 import { Ring, words } from './ring.js';
 import { memWrite, memFill, memCopy, memWait } from './memops.js';
+import { Counts, EXECUTE_LATE } from './counts.js';
 import { sentBook, rangesWith, rangesWithout, rangesPart, word4, WRITE_ONLY } from './sent.js';
 import { startExplicit } from './explicit.js';
 import { isExplicit } from './records.js';
@@ -175,13 +176,14 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   try { ctx.configure({ device, format: canvasFormat, alphaMode: 'opaque', viewFormats: canvasLight ? [canvasLight] : [] }); }
   catch (e) { if (!canvasLight) throw e; canvasLight = null; ctx.configure({ device, format: canvasFormat, alphaMode: 'opaque' }); }
   let samplerCache = new Map(), pipelineCache = new Map(), presents = 0, lastPresent = 0;
-  const sums = new Map(); // occlusion: query key -> samples since its begin (a query may count across submissions)
+  const counts = new Counts(ring, (id) => res.get(id), (r, offset, n) => book.stale(r, offset, n));   // (occlusion queries)
   // settled(): when the frames read back for onFrame so far have been given to it (the page waits for it before it
   // says the app ended: an app that ends at a frame, SW_EXIT_FRAMES, would lose its last one)
   const inflight = new Set();
   const stats = { executes: 0, draws: 0, presents: 0, segments: 0, readbacks: 0, errors, skipped: {}, settled: () => Promise.all([...inflight, saveRecord(true)]), scale, aniso, frameGaps: { longest: 0, over50: 0, over250: 0 },
     scaled: { targets: 0, depthAlts: 0, writes: 0, reads: 0 },   // (the render scale: targets drawn larger, and what was done for them)
     sent: book.stats, sentLine: () => book.line(),   // (what was sent to the GPU, sent.js)
+    queriesLine: () => counts.line(),   // (counts.js)
     get pipelines() { return this.pipes?.made ?? 0; }, shot: (name) => mark(`shot ${name}`) };   // (pipelines made, pipelines.js; the frame presented last, to onShot)
   // bind groups: each pipeline's layouts kept, and a group of the same objects made once (a draw each made one, at
   // hundreds of draws a frame). Kept across segments and frames: a group is keyed by its objects, and a destroyed
@@ -850,17 +852,17 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   async function execute(at, n) {
     // (a view of the ring, not a copy: the ring's room is reused only once the record is handled, after execute; no
     // record keeps a view of its words past itself. The copy was 4.6 % of vkdraws' page)
-    g.refresh(); const w = g.u32.subarray(at / 4, at / 4 + (n >> 2));
+    g.refresh(); const w = g.u32.subarray(at / 4, at / 4 + (n >> 2)), late = g.u32[at / 4 - 1] >= EXECUTE_LATE;   // (late: the app waits for its queries' counts by GPU_H_SETTLED)
     const st = { pso: null, root: [null, null], rs: [undefined, undefined], args: [[], []], rts: [], dsv: null, vp: null, sc: null, topo: 4, vbs: [], ib: null, blend: [1, 1, 1, 1], stencil: 0, bias: null, active: new Set() };
     const clears = new Map(), clearAt = new Map(); // a clear's values and its view, by the key of its target
     cTop = 1; cWords.fill(0, 0, 64);
     // (uniformAt: where in uniformBuffers this segment put a root constants' block; a draw that changed none since the
     // one before reads the same, so its groups can be the same)
     let useR = null, useOff = 0, useSize = 0;   // (useBuffer's last range)
-    let enc, uniforms, uniformAt, uploads, written, holding, temps, pass, passKey, passSize, passFormats, passDepth, passSamples, qs, qn, drawQueries, resolves;
+    let enc, uniforms, uniformAt, uploads, written, holding, temps, pass, passKey, passSize, passFormats, passDepth, passSamples, qs, qn;
     const begin = () => {
       enc = device.createCommandEncoder(); uniforms = false; uploads = new Map(); useR = null; written = new Map(); holding = new Map(); temps = [];
-      pass = null; passKey = ''; passSize = null; passFormats = null; passDepth = null; passSamples = 1; qs = null; qn = 0; drawQueries = []; resolves = [];
+      pass = null; passKey = ''; passSize = null; passFormats = null; passDepth = null; passSamples = 1; qs = null; qn = 0;
     };
     begin();
     const endPass = () => { if (pass) { pass.end(); pass = null; passKey = ''; } };
@@ -1230,7 +1232,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // then the ring waits for it, or, past the frame's time for waiting (&pipelines=), the draw is skipped
     // (inside an occlusion query it counts as one sample seen: a query of 0 tells the game that the thing is hidden,
     // and the game itself would leave it out of the frames after)
-    const notReady = () => { pipeStats.skipped++; if (st.active.size) { pipeStats.skippedSeen++; drawQueries.push([-1, [...st.active]]); } return skip('its pipeline not made yet'); };
+    const notReady = () => { pipeStats.skipped++; if (st.active.size) { pipeStats.skippedSeen++; counts.draw(-1, st.active); } return skip('its pipeline not made yet'); };
     const drawWaiting = async (p, indexed, args, ib, indirect) => {
       const k = drawKeys(p, st), from = cursor;
       if (!p.shaders) {
@@ -1331,7 +1333,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (passDepth && ((p.depth.enable && p.depth.write) || (p.depth.stencil && p.depth.writeMask))) wroteTexture(res.get(st.dsv[1]));
       // occlusion queries: each draw inside any gets its own WebGPU query (D3D12 nests them, WebGPU does not)
       const q = st.active.size && qs && qn < 4096 ? qn++ : -1;
-      if (q >= 0) { pass.beginOcclusionQuery(q); drawQueries.push([q, [...st.active]]); }
+      if (q >= 0) { pass.beginOcclusionQuery(q); counts.draw(q, st.active); }
       if (indexed) {
         const ix = [ib.at.r.gpu, ib.format, ib.at.offset, Math.min(ib.size, ib.at.r.gpu.size - ib.at.offset)];
         if (kept(!same(bd.ib, ix))) { pass.setIndexBuffer(...ix); bd.ib = ix; }
@@ -1521,26 +1523,31 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       }
       let qAt = -1;
       if (qn) { const qb = device.createBuffer({ size: 8 * qn, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }); enc.resolveQuerySet(qs, 0, qn, qb, 0); temps.push(qb); qAt = total; total += 8 * qn; back.push([{ gpu: qb }, 0, 8 * qn, qAt]); }
-      let staging = null, counts = null;
+      let staging = null, seen = null;
       if (total) { staging = device.createBuffer({ size: total, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }); for (const [r, a, s, to] of back) enc.copyBufferToBuffer(r.gpu, a, staging, to, s); }
       device.queue.submit([enc.finish()]);
       stats.segments++;
       if (probe) await probe.flushed();
       const tmp = temps; if (tmp.length) device.queue.onSubmittedWorkDone().then(() => { for (const b of tmp) b.destroy(); });
+      const asked = counts.take(), n = qn;
+      if (late && asked.length && (staging ? qAt >= 0 && back.length === 1 : counts.due)) {
+        // nothing but counts to read back, which the app waits for by GPU_H_SETTLED: the page reads on meanwhile. (It
+        // waited here: at BioShock Remastered's dock 8.8 of a frame's 22.5 ms, the GPU idle while the page encoded and
+        // the page while the GPU drew)
+        const s = staging, read = s && s.mapAsync(GPUMapMode.READ).then(() => { stats.readbacks++; const c = new BigUint64Array(s.getMappedRange().slice(0)); s.unmap(); s.destroy(); return c; });
+        begin();
+        const full = counts.later(asked, read); if (full) await full;
+        return;
+      }
+      if (asked.length && counts.due) await counts.last;
       if (staging) {
         await staging.mapAsync(GPUMapMode.READ); stats.readbacks++;
         const src = new Uint8Array(staging.getMappedRange()); g.refresh();
         for (const [r, a, s, to] of back) if (r.backing) { new Uint8Array(g.buf, r.backing + a, s).set(src.subarray(to, to + s)); if (r.shadow) copies.put(r.shadow, a, src.subarray(to, to + s)); }
-        if (qAt >= 0) counts = new BigUint64Array(src.buffer.slice(qAt, qAt + 8 * qn));
+        if (qAt >= 0) seen = new BigUint64Array(src.buffer.slice(qAt, qAt + 8 * n));
         staging.unmap(); staging.destroy();
       }
-      for (const [q, keys] of drawQueries) for (const k of keys) sums.set(k, (sums.get(k) ?? 0n) + (q < 0 ? 1n : counts[q]));   // (-1: a draw skipped)
-      // ResolveQueryData: the sums so far, into the destination's guest memory
-      for (const v of resolves) {
-        const r = res.get(v.dst); if (!r?.backing) continue; g.refresh();
-        for (let i = 0; i < v.count; i++) { let x = sums.get(`${v.heap}/${v.first + i}`) ?? 0n; if (v.type === 1 && x) x = 1n; g.dv.setBigUint64(r.backing + v.offset + 8 * i, x, true); }
-        stale(r, v.offset, 8 * v.count);
-      }
+      if (asked.length) counts.write(asked, seen);
       begin();
     };
     let replay = 0; // words still to replay as state only (KickoffX ran them)
@@ -1597,7 +1604,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         const nrt = a[0]; st.rts = []; for (let k = 0; k < nrt; k++) { const d = a.slice(1 + 8 * k, 9 + 8 * k); st.rts.push(d[0] ? d : null); }
         const ds = a.slice(1 + 8 * nrt, 9 + 8 * nrt); st.dsv = ds[0] ? ds : null; break;
       }
-      case GPU.L_QUERY_BEGIN: if (a[1] <= 1) { const k = `${a[0]}/${a[2]}`; st.active.add(k); if (len < 4 || a[3] !== 1) sums.delete(k); } break;
+      case GPU.L_QUERY_BEGIN: if (a[1] <= 1) { st.active.add(`${a[0]}/${a[2]}`); counts.begin(a[0], a[2], len >= 4 && a[3] === 1); } break;
       case GPU.L_QUERY_END: st.active.delete(`${a[0]}/${a[2]}`); break;
       default: if (!work) break;
         switch (op) {
@@ -1646,7 +1653,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
           else { syncTitleTexture(s); for (let m = 0; m < Math.min(s.mips, d.mips); m++) enc.copyTextureToTexture({ texture: s.gpu, mipLevel: m }, { texture: d.gpu, mipLevel: m }, { width: Math.max(1, s.width >> m), height: Math.max(1, s.height >> m), depthOrArrayLayers: s.dim === 3 ? Math.max(1, s.depth >> m) : s.depth }); }
           break;
         }
-        case GPU.L_QUERY_RESOLVE: resolves.push({ heap: a[0], type: a[1], first: a[2], count: a[3], dst: a[4], offset: u64(a[5], a[6]) }); break;
+        case GPU.L_QUERY_RESOLVE: counts.resolve(a[0], a[1], a[2], a[3], a[4], u64(a[5], a[6])); break;
         case GPU.L_MEM_WRITE: await flush(); memWrite(g, a); await homeAt(u64(a[0], a[1]), a[4]); break;
         case GPU.L_MEM_FILL: await flush(); memFill(g, a); await homeAt(u64(a[0], a[1]), u64(a[2], a[3])); break;
         case GPU.L_MEM_COPY: await flush(); memCopy(g, a); await homeAt(u64(a[0], a[1]), u64(a[4], a[5])); break;

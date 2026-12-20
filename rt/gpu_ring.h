@@ -19,4 +19,6 @@ void rt_gpu_kick(void);
 void rt_gpu_rec_words(u32 op, const u32 *w, u32 n);
 // GPU_R_PRESENT, then waits while more than two frames are in flight
 void rt_gpu_present(u32 resource, u64 token, u32 interval);
-void rt_gpu_drain(void);                    // returns once the back end has consumed every record (nothing if the ring was never opened)
+// returns once the back end has consumed every record and written what they ask of guest memory (nothing if the ring was never opened)
+void rt_gpu_drain(void);
+u32 rt_gpu_settled(void);                   // the position in the ring up to which it has (GPU_H_SETTLED)

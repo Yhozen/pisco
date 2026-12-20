@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// The samples of occlusion queries, for the page's back end and the null one: what a segment of a list asks of them
+// (L_QUERY_BEGIN, the draws inside, L_QUERY_RESOLVE), in order, and the answers written to guest memory once the GPU's
+// counts are read back. A query may count across submissions, be begun again before its answer, and be gone by then.
+import { GPU } from './cmd.gen.js';
+
+export const EXECUTE_LATE = 0x80000000;   // (GPU_EXECUTE_LATE, rt/d3d12_cmd.h)
+
+export class Counts {
+  // ring: the reader (ring.js), which says how far guest memory is written; find(id): a resource; wrote(r, offset, bytes)
+  constructor(ring, find, wrote) {
+    Object.assign(this, { ring, g: ring.g, find, wrote }); this.sums = new Map();   // query -> samples since its begin
+    this.last = Promise.resolve();   // the answers are written one after another, as they were asked
+    this.due = 0; this.late = 0; this.most = 0;   // (owed now; how many came after the page had read on; the most owed at once)
+    this.ops = [];
+  }
+  line() { return this.late ? `gpu queries: the answers of ${this.late} lists written after the ring was read on, ${this.most} owed at once at most` : ''; }
+  // what the list asks, in its order. A draw's count is the k-th of its segment; -1: a draw that was skipped, which
+  // counts as one sample seen (a count of 0 tells an app that the thing is hidden)
+  begin(heap, index, goOn) { if (!goOn) this.ops.push([0, `${heap}/${index}`]); }
+  draw(k, active) { this.ops.push([1, k, [...active]]); }
+  resolve(heap, type, first, count, dst, offset) { this.ops.push([2, heap, type, first, count, dst, this.find(dst), offset]); }
+  // the segment's, which is about to be sent
+  take() { const ops = this.ops; this.ops = []; return ops; }
+  // seen: the segment's counts (BigUint64Array); null: there are none to be had (the device was lost), each draw counts as seen
+  write(ops, seen) {
+    this.g.refresh();
+    for (const o of ops) {
+      if (o[0] === 0) this.sums.delete(o[1]);
+      else if (o[0] === 1) { const n = o[1] < 0 || !seen ? 1n : seen[o[1]]; for (const q of o[2]) this.sums.set(q, (this.sums.get(q) ?? 0n) + n); }
+      else {
+        const [, heap, type, first, count, dst, r, offset] = o;
+        // (a buffer that has ended since: its memory may be another's by now)
+        if (!r?.backing || this.find(dst) !== r) continue;
+        for (let i = 0; i < count; i++) { const n = this.sums.get(`${heap}/${first + i}`) ?? 0n; this.g.dv.setBigUint64(r.backing + offset + 8 * i, type === 1 && n ? 1n : n, true); }
+        this.wrote(r, offset, 8 * count);
+      }
+    }
+  }
+  // Written when `read` (a promise of the counts, or null) is there and every answer before it is: the ring says meanwhile
+  // that guest memory is not written past the record being run (GPU_H_SETTLED). At most GPU_ANSWERS_DUE at a time: the
+  // promise returned is for the caller to wait for, if there is one
+  later(ops, read) {
+    this.late++; this.due++; if (this.due > this.most) this.most = this.due;
+    this.last = Promise.all([read, this.last]).then(([seen]) => this.write(ops, seen), () => this.write(ops, null)).finally(() => { this.due--; });
+    this.ring.owe(this.last);
+    return this.due >= GPU.ANSWERS_DUE ? this.ring.paid() : undefined;
+  }
+}

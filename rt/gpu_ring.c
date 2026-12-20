@@ -72,12 +72,20 @@ void rt_gpu_present(u32 resource, u64 token, u32 interval) { // D3D12's PresentX
     __builtin_wasm_memory_atomic_wait32((int *)&ring[GPU_H_EPOCH], (int)e, 100000000);
   }
 }
+// the word that says how far guest memory is written: a back end that keeps none has written it all when the tail moves.
+// (*at: the position. The tail is read first: a back end that starts in between has read nothing up to it)
+static u32 *settled_word(u32 *at) {
+  *at = __atomic_load_n(&ring[GPU_H_TAIL], __ATOMIC_ACQUIRE);
+  if (!__atomic_load_n(&ring[GPU_H_SETTLES], __ATOMIC_ACQUIRE)) return &ring[GPU_H_TAIL];
+  *at = __atomic_load_n(&ring[GPU_H_SETTLED], __ATOMIC_ACQUIRE); return &ring[GPU_H_SETTLED];
+}
+u32 rt_gpu_settled(void) { u32 at = 0; if (ring) settled_word(&at); return at; }
 void rt_gpu_drain(void) {
   if (!ring) return;
   for (;;) {
-    u32 tail = __atomic_load_n(&ring[GPU_H_TAIL], __ATOMIC_ACQUIRE);
-    if (tail == __atomic_load_n(&ring[GPU_H_HEAD], __ATOMIC_ACQUIRE)) return;
+    u32 at, *word = settled_word(&at);
+    if (at == __atomic_load_n(&ring[GPU_H_HEAD], __ATOMIC_ACQUIRE)) return;
     __builtin_wasm_memory_atomic_notify((int *)&ring[GPU_H_HEAD], 4);
-    __builtin_wasm_memory_atomic_wait32((int *)&ring[GPU_H_TAIL], (int)tail, 50000000);
+    __builtin_wasm_memory_atomic_wait32((int *)word, (int)at, 50000000);
   }
 }
