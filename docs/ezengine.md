@@ -552,9 +552,9 @@ busy. `fixtures/d3d11-many`'s `many64.exe` sends 131 KiB a frame in 5 writes whe
 state; so is `pools32.exe`'s, all 36,864 draws, once the tables' places in the arena and the order of the read backs
 are left out (both follow when the GPU was done).
 
-What a frame costs the page now, on the M1's GPU, is the bind groups: `bindGroups` and `createBindGroup` are 4.6 ms
-of the 11.9, because each draw's constant buffers are at another slot, so each draw's group is a new one. Dynamic
-offsets for constant buffers (one group a buffer, the offset given at `setBindGroup`) would take that away; not done.
+What a frame cost the page then, on the M1's GPU, was the bind groups: `bindGroups` and `createBindGroup` were 4.6 ms
+of the 11.9, because each draw's constant buffers are at another slot, so each draw's group was a new one. Now the draw
+gives their places and the group stays ([rendering.md](rendering.md#constants)).
 Not done either: the copy of a whole slot when `UpdateSubresource` writes part of a buffer the GPU is still reading
 (it is then sent whole, compared page by page). The wait when a constant ring's 1,024 slots were all in flight (three
 times a frame here) is gone: constant buffers' slots come from slabs now ([below](#what-direct3d-11s-constant-buffers-cost)).
@@ -603,6 +603,12 @@ initial data, one never written drawn with (zeros):
 | GPU buffers (the page's) | not reached: a ring and 64 KiB each | 4, 12.2 MiB |
 | waits for the GPU | | none |
 | the frame read back in Chrome, both widths | | every cell right, checksum `0e9e1b81` |
+
+In Chrome the same program takes 2 slabs or 3, 8.1 or 12.2 MiB of GPU buffers, by how far the page is behind. A slot
+let go is free again once the page has read the batch that used it, and a program is at most three frames ahead of the
+page (`rt_gpu_present`, as DXGI's frame latency). The third slab is made when three frames of slots wait at once: 4,811
+of them, 1,604 a frame, beside the 10,066 the buffers hold. A run of 12 frames meets that or does not; with 600 frames
+(three runs) and 4,000 all runs had the third slab, by frame 279 at the latest, and none a fourth.
 
 `pools.c` (above), 32-bit, 60 frames: 15.0 MiB of GPU buffers; 1,489 KiB sent a frame in 7.5 writes (1,454 in 14
 before); 29 waits for the GPU, all at the default pool written a square a frame (two slots of its own: the slot it

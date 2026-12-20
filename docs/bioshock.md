@@ -938,12 +938,39 @@ It is the parts that can make some frames late to the screen, not the letting go
 draws do, 150 and 200 do not. On the way from the water into the lighthouse's hall: 123.0 and 122.5 frames a second (118.5
 and 117.9 without). A list of fewer than 200 draws is sent whole, and nothing is waited for: in the hall, 144 draws a
 frame, 237.3 and 236.0 frames a second (236.9 and 237.1); `fixtures/d3d11-queries --frames 6000` with 10, 40 and 100
-draws a frame, four runs each, 3,041, 2,957 and 2,789 (3,063, 2,980 and 2,779). What is left at the dock is the page's
+draws a frame, four runs each, 3,041, 2,957 and 2,789 (3,063, 2,980 and 2,779). What was left at the dock was the page's
 encoding, about 13.6 ms a frame.
 
 The pictures: six frames of a fast turn drawn again with and without have the same 602 counts, and five of the six the same
 pixels every time. The first is not the same from one run to the next, without the parts either: in 1 of 12 runs 13 of its
 2.8 million colour values were one step of 255 off, with the parts in 11 of 14 runs 1 to 3 of them. Why is not found.
+
+Half of that encoding was bind groups: one for each draw, since each draw's constants are at a new place. Now the draw
+gives the place and the group stays ([rendering.md](rendering.md#constants)): 646 groups in a run, where it was 1.78
+million (counted with this page's first version).
+At the dock, four runs of each in turn, the same module:
+
+| | before | after |
+|---|---|---|
+| frames a second | 48.0, 49.4, 48.7, 48.5 | 69.8, 69.3, 69.7, 69.5 |
+| a frame, the slowest 1 % | 50 to 55 ms | 22.3 to 23.3 ms |
+| the page in the frame's lists | 17.5 to 18.1 ms | 11.3 to 11.5 ms |
+| the game waits for answers, a frame | 9.2 to 9.4 ms | 4.7 to 4.8 ms |
+| presents the GPU has not finished, at a present | 2.0 to 2.1 | 1.7 |
+| from a present to its frame drawn: median | 26.7 to 27.8 ms | 16.9, 23.5, 17.0, 17.0 ms |
+| the same, the slowest 5 % | 45.3 to 50.0 ms | 21.7, 29.4, 22.7, 22.4 ms |
+
+(The computer was slower that morning than in the night before, when the same page of before gave 57.6 and 57.9 and the
+first version of this one 77.8 and 78.2: a gain of 35 % then, 43 % here.) By a profile of the page's thread the encoding is
+8.1 ms a frame now: 40 % the uploads, 21 % the bindings, 22 % the draws. The garbage is 335 MB a second where it was 384,
+4.3 MB a frame for 6.6, and the page's heap holds about 250 MB where it held 750. What makes the rest of the garbage is
+not looked into.
+
+Five minutes of walking about at the dock, 42,900 and 47,200 frames: the slabs of the constant and dynamic buffers are
+164 MiB from the arrival to the end on both pages, so the program does not get further ahead of the page for it.
+
+The captured frames drawn again by both pages, four runs each: the same 602 counts, five of six frames the same pixels, and
+the first one of the same two pictures, in runs of both.
 
 ### Saves
 

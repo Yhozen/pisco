@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // fixtures/d3d11-many/offs.c: where a draw's constants are, for the back end that gives a pipeline's constant buffers
-// their places with the draw and not with a bind group of its own (docs/rendering.md, "The constants of a draw"). One
-// program for 32-bit and 64-bit Windows, its shaders written here (sm4.h).
+// their places with the draw and not with a bind group of its own (docs/rendering.md#constants). One program for 32-bit
+// and 64-bit Windows, its shaders written here (sm4.h).
 // A frame of 160 x 80 is a grid of 16 x 8 cells of 10 x 10 pixels, a draw of a square each, with its own vertex shader
 // constants (where the cell is, its colour), written with DISCARD. The pixel shaders add theirs to the colour:
 // - row 0: one buffer written before each draw: the same buffers in all, at other places
