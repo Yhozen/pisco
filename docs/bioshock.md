@@ -745,6 +745,30 @@ tested. There was other work on the computer. The same scene with the new page, 
 standing (46 frames a second) before the walk (80 to 87): one gap over 0.25 s about 6 s after the first texture, as in
 the other runs, and none after it.
 
+### Calls by address
+
+Most of the start, and of a load, is one thread that unpacks pictures. They are not the level's: they are inside the
+menus' Flash files (`sharedlibrary.swf`, `pausePC.swf` and others), 86 pictures in the start (133 MB packed, 332 MB
+unpacked) and 41 in the load (120 and 278 MB). `pausePC.swf` is packed as a whole too, and the game reads 125 MB of
+that file of 32.5 MB, so it goes back to its beginning almost four times. The game hands its zlib one packed byte at a
+time. Each byte is a call of `inflate`, a callback for the byte, four virtual calls in it (the position, the length,
+the read, the position again) and two `memcpy`, through seven pointers in all.
+
+Counted in a build made for it, the game's main thread:
+
+| | the start, to the swap chain | the menu and the load | 35 s in the level |
+|---|---|---|---|
+| calls through a pointer | 876 million | 1,100 million | 320 million |
+| to the same place as the last call from there | 98.9 % | 92 to 99.9 % | 97 % |
+| to an import | 1.9 % | 0.3 to 3.5 % | 85 %, over half of them asking whether the GPU is done |
+| of the others, not among the 1,024 targets found last | 0.016 % | 0.06 % at most | 2.0 % |
+
+So a memory at each call would find no more than the one table, and the time was in the way there: `rt_call`, which
+looked whether the target is an import, then `rt_dispatch`, with the table, the function's number and its pointer. Now
+`rt_call` looks in the table first, and the table holds the function itself (`rt/rt.h`, `rt_call_found`). Two of the
+seven calls go through an import slot to the lifted `msvcr110.dll`: the lifter now writes such a call as a call of that
+function, for as long as the slot holds its address, as it did in 64-bit code (LF6).
+
 ### A save by hand
 
 SAVE in the pause menu, New Save, used to freeze the picture. Before it writes, the game asks the thread that chooses

@@ -401,6 +401,13 @@ fn tail_jump(t: u64, dos: bool, pass: bool) -> String {
         format!("{save_flags}f_{t:x}(c);return;")
     }
 }
+/// The import slot a `call [slot]` or `jmp [slot]` goes through: its address from the instruction pointer in 64-bit
+/// code, the address itself in 32-bit code.
+fn import_slot(i: &Instruction) -> Option<u64> {
+    if i.op0_kind() != OpKind::Memory { return None; }
+    if i.is_ip_rel_memory_operand() { return Some(i.ip_rel_memory_address()); }
+    (i.code_size() == CodeSize::Code32 && i.memory_base() == Register::None && i.memory_index() == Register::None && i.segment_prefix() == Register::None).then(|| i.memory_displacement64())
+}
 /// A near branch or call with its target in the instruction (far ones exist in 32-bit code).
 fn is_near(i: &Instruction) -> bool {
     matches!(i.op_kind(0), OpKind::NearBranch16 | OpKind::NearBranch32 | OpKind::NearBranch64)
@@ -2703,6 +2710,11 @@ impl Emit<'_> {
                     dos_unwound(format!("PUSH32(0x{next:x}u);rt_call(c,0x{t:x}u);"), next)
                 }
             }
+            // a call through an import slot bound to a function of another image lifted with this one (LF6), as in 64-bit code
+            M::Call if import_slot(i).and_then(|a| self.bound.get(&a)).is_some_and(|t| entries.contains(t)) => {
+                let t = self.bound[&import_slot(i).unwrap()];
+                format!("{{u32 t={};PUSH32(0x{next:x}u);if(__builtin_expect(t==0x{t:x}u,1))f_{t:x}(c);else rt_call(c,t);}}", rd(i, 0))
+            }
             M::Call => dos_unwound(format!("{{u32 t={};PUSH32(0x{next:x}u);rt_call(c,t);}}", rd(i, 0)), next),
             // a DOS program's: the flags go back to the caller (DOS extender helpers and hand-written routines
             // return a result in CF), and a return to an `int n; ret` stub runs it (Watcom's int386x pushes one)
@@ -2724,6 +2736,10 @@ impl Emit<'_> {
                     write!(s, "/*unresolved jmp at 0x{ip:x}*/").unwrap();
                 } else {
                     self.pointer_jumps.insert(ip); // a tail call through an import slot, a vtable, a function pointer
+                    // (an import thunk to a function of another image lifted with this one: LF6, as a call's)
+                    if let Some(t) = import_slot(i).and_then(|a| self.bound.get(&a)).filter(|t| entries.contains(t)) {
+                        write!(s, "if(__builtin_expect(t==0x{t:x}u,1)){{{}}}", goto(*t)).unwrap();
+                    }
                 }
                 s.push_str(if self.img.machine && musttail_indirect() { "{void(*fn_)(Cpu*)=rt_resolve(c,t);__attribute__((musttail)) return fn_(c);}}" } else { "rt_call(c,t);return;}" });
                 s

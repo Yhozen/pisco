@@ -218,7 +218,7 @@ void rt_call_stats_print(const char *title, const char *dlls) { // dlls: "d3d12.
   }
   rt_log("%s: %s", title, n ? out : "(no calls)"); free(out);
 }
-void rt_call(Cpu *c, u64 t) {
+static __attribute__((noinline)) void call_other(Cpu *c, u64 t) {   // an import, or a function rt_calls does not hold
   if (t >= import_base && t < import_base + 8ull * import_total) {
     u32 i = (u32)((t - import_base) / 8);
 #if GUEST_BITS == 32
@@ -257,6 +257,10 @@ void rt_call(Cpu *c, u64 t) {
   }
   rt_dispatch(c, t);
 }
+// An indirect call or jump. Nearly all go where one went before: of the 876 million BioShock Remastered makes before
+// its first frame, 98 % are found in rt_calls and the rest are imports. So it is looked at first, and here, not one
+// function further on
+void rt_call(Cpu *c, u64 t) { if (!rt_call_found(c, t)) call_other(c, t); }
 
 // ---- threads on a virtual clock (docs/spec/sessions.md, Time) ----
 // The frame thread is the last thread that presented a frame, and the app's first thread until one has. Its Sleep
@@ -828,11 +832,18 @@ static unsigned module_deps(const ModuleDef *m, const ModuleDef **out) {
   }
   return n;
 }
+// The import slots of a module, written once its sections are read: they hold names in the file
+static void bind_imports(const ModuleDef *m) {
+  for (unsigned i = m->first_import; i < m->first_import + m->import_count; i++) {
+    u64 at = import_targets[i] ? import_targets[i] : rt_data_import(import_names[i]);   // a DLL we lifted, or a variable
+    MP(import_slots[i]) = at ? at : import_base + 8ull * i;
+  }
+}
 u64 rt_module_load(Cpu *c, const ModuleDef *m) {
   unsigned k = (unsigned)(m - rt_modules);
   if (!(m->flags & MODULE_ON_DEMAND) || k >= 256) return m->base;
   if (module_refs[k]++) return m->base;
-  if (module_was_loaded[k]) map_module(k);   // loaded before and freed since: its data as the file has it
+  if (module_was_loaded[k]) { map_module(k); bind_imports(m); }   // loaded before and freed since: its data as the file has it
   module_was_loaded[k] = 1;
   // the on-demand DLLs it imports first, as Windows' loader does: one reference each
   const ModuleDef *d[256]; unsigned nd = module_deps(m, d);
@@ -858,14 +869,12 @@ static void load_modules(void) {
   if (import_count > IMPORT_MAX) rt_fatal("the image has %u imports; the runtime has room for %u", import_count, IMPORT_MAX);
   for (unsigned i = 0; i < import_count; i++) {
     import_name_of[i] = import_names[i];
-    if (import_targets[i]) { MP(import_slots[i]) = import_targets[i]; continue; } // a DLL we lifted
-    u64 data = rt_data_import(import_names[i]);
-    if (data) { MP(import_slots[i]) = data; continue; }
+    if (import_targets[i] || rt_data_import(import_names[i])) continue;
     import_fn[i] = find_import(import_names[i]);
     import_pop[i] = (short)stdcall_bytes(import_names[i]);
     if (!import_fn[i]) missing++;
-    MP(import_slots[i]) = import_base + 8ull * i;
   }
+  for (unsigned k = 0; k < rt_module_count; k++) bind_imports(&rt_modules[k]);
   import_total = import_count;
   { const char *e = getenv("SW_CALL_STATS"); if (e && *e == '1') call_counts = calloc(IMPORT_MAX, 4); }
   if (missing && rt_trace) {
