@@ -35,7 +35,7 @@ pieces of 1 MiB, an image's and a folder's alike: a host must not make a request
 
 ## `host` functions
 
-50 functions, by the runtime that imports them (a module imports only its base's).
+51 functions, by the runtime that imports them (a module imports only its base's).
 
 | Function | Signature (C) | Imported by | Means |
 |---|---|---|---|
@@ -81,6 +81,7 @@ pieces of 1 MiB, an image's and a folder's alike: a host must not make a request
 | `stat` | `s64 host_stat(const char *name, u32 len)` | linux-x64, microvm-x64, react-native, core | size, -1 missing, -2 directory |
 | `store_info` | `s64 host_store_info(u32 index, char *name, u32 cap)` | core | size of stored file `index` and its path, -1 after the last |
 | `store_read` | `void host_store_read(u32 index, void *dst)` | core | the bytes of stored file `index` |
+| `store_read_at` | `u32 host_store_read_at(u32 index, u64 offset, u32 len, void *dst)` | core | `len` bytes of stored file `index` from `offset`; how many there were |
 | `store_remove` | `void host_store_remove(const char *name, u32 len)` | core | what the app wrote at a path is gone |
 | `store_save` | `void host_store_save(const char *name, u32 len, const void *data, u32 n)` | core | what the app wrote at a path: kept by the host, apart from the image |
 | `store_time` | `s64 host_store_time(u32 index)` | core | when the host stored file `index`, milliseconds since 1970; 0 when it does not know |

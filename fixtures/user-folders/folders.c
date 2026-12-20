@@ -8,6 +8,7 @@
 //     every byte of the one the run before left;
 //   - deletes the run before's note and writes its own; leaves open.txt open as it quits;
 //   - reads the time of stamp.txt, which must be the time it had when the run before closed it, and writes it again;
+//   - adds a line to log.txt, opened for writing without emptying it, and reads back all the lines of the runs so far;
 //   - writes a file in the folder for temporary files (GetTempPathW) and in the profile's own Temp folder, which the
 //     run after must not find.
 // What it prints says what it found, so two runs in a row print fixtures/user-folders/expected/<bits>.<run>.txt.
@@ -126,6 +127,18 @@ int main(void) {
   }
   CloseHandle(put(f, n));
   { char t[32]; int len = snprintf(t, sizeof t, "%llu\n", filetime(f)); h = CreateFileW(g, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0); DWORD w = 0; WriteFile(h, t, (DWORD)len, &w, 0); CloseHandle(h); }
+
+  // a kept file opened for writing and not emptied: every run adds a line, and all of them are there
+  swprintf(f, 480, L"%ls\\log.txt", dir);
+  h = CreateFileW(f, GENERIC_READ | GENERIC_WRITE, 0, 0, OPEN_ALWAYS, 0, 0);
+  if (h == INVALID_HANDLE_VALUE) printf("folders: log.txt: cannot be opened (error %lu)\n", GetLastError());
+  else {
+    char line[32], all[512] = {0}; DWORD moved = 0, got = 0; int len = snprintf(line, sizeof line, "run %u\n", n);
+    SetFilePointer(h, 0, 0, FILE_END); WriteFile(h, line, (DWORD)len, &moved, 0);
+    SetFilePointer(h, 0, 0, FILE_BEGIN); ReadFile(h, all, sizeof all - 1, &got, 0); CloseHandle(h);
+    unsigned lines = 0, good = 0, k = 1; for (char *q = all, *e; (e = strchr(q, '\n')); q = e + 1, k++) { char want[32]; int wl = snprintf(want, sizeof want, "run %u", k); lines++; if (e - q == wl && !memcmp(q, want, (size_t)wl)) good++; }
+    printf("folders: log.txt: %u lines, %u of them as the runs wrote them\n", lines, good);
+  }
 
   swprintf(f, 480, L"%ls\\open.txt", dir);
   printf("folders: open.txt, left open by the run before: %u\n", count(f));

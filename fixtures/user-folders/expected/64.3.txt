@@ -10,4 +10,5 @@ folders: the run before's note: found and deleted; the one before that: not ther
 folders: the file in the folder for temporary files: not there
 folders: the file in the profile's Temp: not there
 folders: stamp.txt's time: as the run before left it, and later than the program's own file
+folders: log.txt: 3 lines, 3 of them as the runs wrote them
 folders: open.txt, left open by the run before: 2
