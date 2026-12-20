@@ -1,0 +1,12 @@
+folders: run 1
+folders: application data is C:\Users\player\AppData\Roaming: its runs.txt said 0
+folders: local application data is C:\Users\player\AppData\Local: its runs.txt said 0
+folders: documents is C:\Users\player\Documents: its runs.txt said 0
+folders: common application data is C:\ProgramData: its runs.txt said 0
+folders: saved games is C:\Users\player\Saved Games: its runs.txt said 0
+folders: slot.sav: not there
+folders: slot.tmp: not there
+folders: the run before's note: not there; the one before that: not there
+folders: the file in the folder for temporary files: not there
+folders: the file in the profile's Temp: not there
+folders: open.txt, left open by the run before: 0

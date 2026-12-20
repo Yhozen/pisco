@@ -8,7 +8,9 @@
 // listings merge the overlay with the folder. Nothing in the app's folder is ever changed.
 // What persists (the host keeps it between runs, below): S:\ for every app; for a Windows desktop app
 // (the desktop runtimes' glue.c set vfs_writable_game) also what it writes in its own folder, the top layer over its files
-// (Narbacular Drop's system.opt): the files it changed or made there, whole (files it deletes there are not recorded).
+// (Narbacular Drop's system.opt), and under its user's folders, where a game keeps its saves and settings
+// (user_folder below; not their Temp): the files it changed or made there, whole. A file it deletes there is gone from
+// what is kept; a file of the image it deletes is not recorded, and is there again in the next run.
 #include <ctype.h>
 #include <time.h>
 #include "rt.h"
@@ -18,8 +20,9 @@ static const char *static_mount(const char *d);
 HOST("stat") s64 host_stat(const char *name, u32 len);                        // size, -1 missing, -2 directory
 HOST("mtime") s64 host_mtime(const char *name, u32 len);                      // a file's time, seconds since 1970: 0 none (a folder, a file of no zip), -1 missing
 HOST("list") u32 host_list(const char *name, u32 len, char *buf, u32 cap);   // "name\n" lines, directories end in '/'
-// persistent local storage (S:\, mount "pls") survives the app: the host keeps its files (OPFS in the browser,
-// a folder in Node). It hands them over at the start; every change is sent back.
+// persistent local storage (S:\, mount "pls") and the rest of what persists (above) survive the app: the host
+// keeps the files (OPFS in the browser, a folder in Node). It hands them over at the start; every change is sent
+// back: a file whole when it is closed or renamed, and at the process's end the ones still open.
 HOST("store_info") s64 host_store_info(u32 index, char *name, u32 cap);          // size of stored file `index` and its path, -1 after the last
 HOST("store_read") void host_store_read(u32 index, void *dst);
 HOST("store_save") void host_store_save(const char *name, u32 len, const void *data, u32 n);
@@ -33,7 +36,17 @@ static u32 hash(const char *s) { u32 h = 2166136261u; while (*s) h = (h ^ (u8)*s
 static Node *node_raw(const char *p) { for (Node *n = nodes[hash(p)]; n; n = n->next) if (!strcmp(n->path, p)) return n; return 0; }
 static Node *node_new(const char *p);
 __attribute__((weak)) const int vfs_writable_game = 0;   // rt/windows-x86/glue.c and rt/windows-x64/glue.c: 1
-static int persistent(const char *p) { return !strncmp(p, "pls/", 4) || (vfs_writable_game && !strncmp(p, "game/", 5)); }
+// A Windows program's folders for its user, as the shell and the environment name them: C:\Documents and Settings
+// (player, All Users) on base/windows-x86 (rt/windows-x86/shell32.c, kernel32_desktop.c), C:\Users and C:\ProgramData
+// on base/windows-x64 (rt/windows-x64/desktop.c). A profile's Temp folder is not one: what is written there is for
+// one run. (p is vfs_path's: lower case.)
+static int user_folder(const char *p) {
+  static const char *const roots[] = {"c/documents and settings/", "c/users/", "c/programdata/"};
+  for (size_t i = 0; i < sizeof roots / sizeof roots[0]; i++)
+    if (!strncmp(p, roots[i], strlen(roots[i]))) return !strstr(p, "/local settings/temp/") && !strstr(p, "/appdata/local/temp/");
+  return 0;
+}
+static int persistent(const char *p) { return !strncmp(p, "pls/", 4) || (vfs_writable_game && (!strncmp(p, "game/", 5) || user_folder(p))); }
 static int store_loaded;
 static void store_load(void) {
   if (store_loaded) return;
