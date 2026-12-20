@@ -14,8 +14,13 @@ module's memory until a constant buffer cost nothing before it is written
 level, plays its opening (the film in the plane, the title, the sea seen from under water) and gives the player the
 game: at the surface, "Press W, S, A and D to MOVE", with the fire, the plane's tail, the lighthouse and the moon. In four of six runs in
 Chrome the player drowned before it, as on some Windows PCs: the game's own fault when frames are long, which the
-recipe's `longest_frame` keeps from it ([The opening and long frames](#the-opening-and-long-frames)). The recipe
-names the installer and its steps, but `pisco build` has not made its image yet.
+recipe's `longest_frame` keeps from it ([The opening and long frames](#the-opening-and-long-frames)). From there
+one game was played by hand: into the lighthouse, down to the bathysphere, the ride with its film, the next
+level's load and its first scene, with no WebGPU error ([The lighthouse and Rapture](#the-lighthouse-and-rapture)).
+The game's saves are kept: the level's autosave and a save by hand are listed in the main menu of a new run and
+load ([Saves](#saves)). A person can play it in their own Chrome from the unpacked folder, with no flag
+([Play it in Chrome](#play-it-in-chrome)). The recipe names the installer and its steps, but `pisco build` has not
+made its image yet.
 
 ## The files
 
@@ -252,6 +257,49 @@ In Chrome, from the same folder (`GPU=host`: the machine's own GPU, not SwiftSha
 ```sh
 GPU=host SW_CLOCK=16667 SW_SESSION=<session.json> node tools/run-chrome.mjs out/bioshock/wasm/app.wasm stage/BioshockHD.exe -nointro
 ```
+
+### Play it in Chrome
+
+For a person, in their own Chrome, from the same two folders: the plain server on a port that stays the same, and
+one address. Nothing of the game is copied: the stage is links, the module is 89 MiB.
+
+```sh
+node tools/serve.mjs 7480 web out/bioshock/wasm stage     # this machine only (127.0.0.1); Ctrl+C ends it
+# http://127.0.0.1:7480/browser/index.html?wasm=/files/0/app.wasm&exe=/files/1/BioshockHD.exe&args=-nointro&embed=1
+```
+
+- `embed=1`: the picture fills the window. Without it the developer's page shows it small above its log.
+- **Saves belong to the address**: the browser keeps them by the port and by the exe's path in the address. Another
+  port, or `localhost` for `127.0.0.1`, starts without them.
+- The first click on the picture gives the game the mouse and is not passed on; sound starts with the first key or
+  click, the browser's rule; Esc gives the mouse back and the page sends the game an Escape, so its pause menu
+  opens.
+- The game draws 1280x720 and the page scales it. The page has no button for full screen; Chrome's own works.
+- A tab is closed, the game is not ended, so `Running.ini` stays, and at the next start the game asks whether to
+  put its options back. `MessageBox` shows nothing here and answers 1, neither yes nor no; the options stay.
+- Each start shows about 35 s of black before the menu.
+
+Tested in headless Chrome 159 with the flags Chrome has by itself (the runner's `--enable-unsafe-webgpu` and its
+autoplay flag left out) and a new profile, the module built from main with #390, #391 and #392 in it, 22 minutes,
+no WebGPU error:
+
+- The main menu 34 s after the page is opened, 33 s of them before the Direct3D device.
+- A new game by a scripted session to the lighthouse's hall, by hand to the lever, the ride, Welcome to Rapture and
+  its autosave; the radio taken, then SAVE, New Save in the pause menu. The page closed.
+- The address opened again: 9 kept files, CONTINUE in the main menu, LOAD GAME lists the save by hand above the
+  autosave. The save by hand loaded: the same place, the radio gone; a walk of 142 s over the dock and through its
+  hall. Closed and opened once more: CONTINUE loads the same save.
+- The WebGPU features found are those the unsafe flag gives (among them `texture-formats-tier1`, which the game's
+  signed-byte target is drawn into), so nothing is done without. In an earlier run of the same kind the page's
+  audio context was `suspended` until one key was pressed, and `running` a second after.
+- Not tested: a window on a screen.
+
+The numbers are in [The lighthouse and Rapture](#the-lighthouse-and-rapture).
+
+Chrome keeps no copy of what the page reads of the folders: `tools/serve.mjs` tells it to store nothing of a folder
+it is given (#391). Its cache was 23 MiB after those 22 minutes, and the whole profile 230 MiB. Before, the cache
+was 726 MiB after 6.5 minutes and 987 MiB after 19 minutes over two levels: copies Chrome could never use again,
+since the server gave them no validator.
 
 ## Progress
 
@@ -689,11 +737,120 @@ not kept:
 
 So it is taken as the game's own look. There was no picture from a Windows PC to compare with.
 
+### The lighthouse and Rapture
+
+One game was steered by hand from outside the page ([below](#steering-a-live-game)), in Chrome on the M1's GPU on
+the host's clock: 25 minutes, 97,266 frames, no WebGPU error (2026-12-19, before #385 and #390).
+
+- **The lighthouse.** Up its steps from the water and through its door, which shuts behind the player; the lights
+  come on in the hall: the bust, the banner "No Gods or Kings. Only Man.". Through the doorway between the fluted
+  pilasters, down one flight to a landing with a relief of two hands and a sun, then the flight that starts beside
+  the relief, down to a landing at a rail over a domed room. Either of the two flights from there reaches the
+  room's floor. Round the platform to the bathysphere's open hatch; inside, on the left, "Bathysphere Lever",
+  "[E] Pull".
+- **The ride.** The hatch shuts, the bathysphere goes down, the film "From the Desk of Ryan" plays on its screen
+  and the city passes the window. Then the loading screen "WELCOME TO RAPTURE", "Game Saved.", and the scene at
+  the dock seen from inside. The player's two bars appear, the hint "Pick up the RADIO" (E), Atlas speaks, and the
+  player walks out.
+- **The menus.** The main menu gains CONTINUE once there is a save. The pause menu (Esc): RESUME, SAVE, LOAD,
+  OPTIONS, QUIT TO MAIN MENU, QUIT TO WINDOWS; SAVE is grey while a scene plays: at the dock until the radio is
+  taken and Atlas has finished speaking, about 35 s later. In both the game draws its own
+  cursor, which follows the mouse one to one; the entry under it lights up and a click presses it. The game takes
+  the mouse as relative motion (`rt/windows-x86/user32.c` adds it to the cursor); the page sends nothing else, and
+  only while it holds the pointer.
+
+Frames a second in that run, the machine otherwise quiet:
+
+| Where | Frames a second |
+|---|---|
+| the hall | 70 to 160 |
+| the stairs and the domed room | 72 to 180 |
+| at and in the bathysphere | 80 to 135 |
+| the film | 97 to 122 |
+| the city through the window | 50 to 114 |
+| the dock, seen from the bathysphere (1,200 to 1,280 draws a frame) | 29 to 37 |
+| at its windows | 70 to 86 |
+
+The longest time without a frame was the level's load, under the loading screen. The module's memory, with the
+heap below the exe used first (#385): 1,069 MiB at the main menu, 2,115 MiB in the lighthouse, 2,410 MiB in
+Welcome to Rapture reached from it, and 2,317 MiB there when the level is loaded from the menu. Before #385 the
+three were 1,488, 2,372 and 2,675 MiB.
+
+Seen and not followed: a round lamp outside the bathysphere at the dock is a plain yellow-white disc; the dock is
+very dark. In that run textures stayed soft for a while after a level's start, and a save by hand (SAVE, "New
+Save") did not return: both were [the file reader's signal](#the-file-readers-signal).
+
+With that mended (#390), the run of [Play it in Chrome](#play-it-in-chrome), with a person's flags:
+
+| | |
+|---|---|
+| the flames at the surface | sharp from the first frame there (four pictures over 10 s) |
+| the loading screen of a new game | 35 s |
+| the loading screen of Welcome to Rapture, reached by the bathysphere | 24 s |
+| the save by hand, loaded from the main menu | 44 s |
+| a save by hand, from Enter to the file stored | 6 s, 4.3 s of them without a new frame |
+| frames a second in the lighthouse, at the session's checkpoints | 46 to 86 |
+| frames a second over the walk of 142 s at the dock | 72 on average (10,341 frames); 64 the median of windows of 3 s |
+| the longest time without a frame in that walk | 0.54 s; 4 of over 0.25 s |
+| the module's memory | 1,069 MiB at the menu, 2,115 in the lighthouse, 2,409 on arrival in Welcome to Rapture, 2,424 after the save, 2,315 with the save loaded in a new page |
+
+### Saves
+
+The game writes below two of its user's folders, `Application Data\BioshockHD\Bioshock` and
+`My Documents\BioshockHD\Bioshock`:
+
+| File | Bytes | When |
+|---|---|---|
+| `Bioshock.ini`, `User.ini` (application data) | 25,587 and 96,992 | at the start, and when options change |
+| `DoNotDelete.ini`, `Running.ini` (application data) | 0 | at the start; `Running.ini` is removed when the game ends |
+| `Memory\CurrentGame\<level>.bsg` (application data) | 230,924 for the lighthouse | when a level is left |
+| `SaveGames\<save>\mainsave.bsg`, `<level>.bsg`, `dlcontentinfo.pkg` (application data) | 699,661, one a level, 428 | while a save is made or loaded, then removed |
+| `SaveGames\<save>.bsb` (my documents) | 1,033,769 for the autosave of the second level; 1,057,465 for a save by hand there | a save: the parts above packed into one file |
+| `DeveloperFilms.txt` (my documents) | 243 | at the menu |
+
+None of it survived a run until a Windows program's user folders were kept (#389,
+[spec](spec/platforms/windows.md#what-is-kept)): the level's autosave was listed in the pause menu, and the main
+menu of the next run had no save. With it, two runs in Chrome with one browser profile and one port: the first
+stores 16 files and removes 4 again; the second starts with 7 files of 1.39 MB, its main menu has CONTINUE, LOAD
+GAME lists "Welcome to Rapture (AutoSave)" with the date and time of the first run, and Enter loads it: the loading
+screen, the arrival, the scene at the dock, the bars.
+
+- **The date** in the list is the one written inside the save. It is shown in UTC: a program here has no time
+  zone.
+- **A kept file's time** is the time it was stored at (#392,
+  [spec](spec/platforms/windows.md#what-is-kept)). Before, every kept file had one fixed time, in 2019. The game
+  compares the time of its two settings files with that of `Default.ini` in its folder, and found them older at
+  every start but the first: two message boxes, "BioShock Settings are out of date", which nobody sees here and
+  which were answered 1. In three starts with the change there was none.
+- **A save by hand** is a file of its own beside the autosave, named by its date (`12_20_2026_2_44_20.bsb`,
+  1,065,550 bytes). LOAD GAME lists the newest first, and CONTINUE loads the newest.
+- **Size.** A save holds one part for each level visited (231 KB for the lighthouse; `Default.ini` allows 2 MiB a
+  level), so a late save is some MiB to tens of MiB, and every kept file is in the module's memory from the start.
+  Twenty late saves would be 80 MiB or more of a 32-bit program's memory.
+
+### Steering a live game
+
+A scripted session (`SW_SESSION`) replays keys and mouse by the clock from NEW GAME; where the game's own timing
+differs from run to run it drifts. The lighthouse's door was reached in three of five such runs. So one game was
+kept open in headless Chrome and steered step by step, each step followed by a picture:
+
+- `tools/run-chrome.mjs` starts Chrome with a DevTools port, the page's port plus 1000. A second program sends
+  `Input.dispatchKeyEvent` for keys; the page takes them as a person's.
+- The page passes the mouse on only while it holds the pointer, and headless Chrome grants no pointer lock. The
+  page's `document.pointerLockElement` is made to answer the canvas, and motion is sent as the page's own
+  `mousemove` events with `movementX` and `movementY`. About 5,300 pixels are a full turn in this game.
+- A picture is the frame the back end presents next (`swGpu.shot`), or a screenshot of the page.
+
+That found the way in two sessions of 25 minutes. A save is the better start for a test since saves are kept.
+
 ## What it needs next
 
-- **The level**: the lighthouse and the bathysphere; pipelines made before their draws, so that a first run has
-  no frames of 0.2 s in which the sound stops ([above](#pipelines-waiting-or-leaving-draws-out)); the sound
-  listened to by a person.
+- **Played by a person**, in a window on a screen: the sound listened to, the mouse under a real pointer lock, full
+  screen. Everything here was seen in headless Chrome. Pipelines made before their draws, so that a first run has
+  no frames of 0.2 s in which the sound stops ([above](#pipelines-waiting-or-leaving-draws-out)).
+- **Beyond the dock**: nothing after Atlas's first words has been played.
+- **Kept files read when they are opened**: every kept file is in the module's memory from the start
+  ([Saves](#saves)).
 - **CPU faults as exceptions.** Exceptions of 32-bit code work now (`tests/run.sh seh32`): the `fs:[0]` chain,
   `RaiseException`, `RtlUnwind`, C++ exceptions through the lifted `msvcr110.dll`, `__try`. None was thrown up to
   the level but those that name a thread. An access violation, a division by zero or an illegal instruction is not
@@ -703,6 +860,8 @@ So it is taken as the game's own look. There was no picture from a Windows PC to
   the image's own files should be the one measured here, since the files are the same by sha256.
 - Saves: made and loaded at the bathysphere only ([above](#a-save-by-hand)); not yet in a later level, nor with a
   save of a Windows PC.
+- **A save takes 5 to 6 s**, 4 of them without a frame: the file reader keeps its queue's lock for 5 s and more
+  while it reads one file after another, and a save waits for it ([above](#a-save-by-hand)).
 
 ## Milestones
 
@@ -712,4 +871,4 @@ So it is taken as the game's own look. There was no picture from a Windows PC to
 | BS1 | builds: the recipe, its code lifted and compiled | from an installed folder (`tests/run.sh bioshock`); the recipe's image not yet made by `pisco build` |
 | BS2 | starts in Node, strict | as far as the Direct3D 11 device and swap chain; then the memory is full |
 | BS3 | the first frame in Node (the null GPU), then in Chrome | frames in Node, and in Chrome the logos' films and the menu, drawn as they should be: first with the buffers' rings cut to 16 KiB by hand, and with the code as it is since #373 |
-| BS4 | the menu, sound, a level | the menu answers the keyboard and the mouse; a new game loads its first level, plays its opening and shows the hint to move, with the fire, the plane's tail, the lighthouse and the sky drawn; the recipe holds the clock at 50 ms a frame, without which the game drowns its player after long frames. Sound not listened to |
+| BS4 | the menu, sound, a level | the menu answers the keyboard and the mouse; a new game loads its first level, plays its opening and shows the hint to move, with the fire, the plane's tail, the lighthouse and the sky drawn; the recipe holds the clock at 50 ms a frame, without which the game drowns its player after long frames. The first level played by hand to its end and the second begun; saves kept and loaded in a new run; playable in a person's Chrome from the folder. Sound not listened to |
