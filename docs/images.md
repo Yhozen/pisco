@@ -568,9 +568,13 @@ files being held in memory, and a build needs the disk for one more copy of them
   larger one's headers: the builder hashed it as it wrote it, `pisco install` as it pulled it
   ([spec/image.md](spec/image.md)). `pisco inspect` reads the headers only. `tools/serve.mjs` sends a file from its
   layer as a stream. The page checks each file against `drive.json`: one of up to 64 MiB is fetched whole and hashed
-  in JavaScript, a larger one by its 1 MiB pieces as the app reads them. A worker keeps the files it fetched up to
-  256 MiB (`worker.js` `HELD`), the one read longest ago going first; one read again after that is fetched again (from
-  the browser's cache) and checked again.
+  in JavaScript, a larger one by its 1 MiB pieces as the app reads them. A worker keeps what it fetched up to
+  256 MiB (`worker.js` `HELD`), at most 64 of them pieces (`PIECES`), what was read longest ago going first; what is
+  read again after that is fetched again (from the browser's cache) and checked again. Below `<image>/c/`
+  (`tools/serve.mjs`) and in an app run from a folder nothing has a hash to check, and each file above 1 MiB is read by
+  pieces. An exported image's files of 1 to 64 MiB could be too if `drive.json` had their pieces' hashes: not done, and
+  a game that reads a little out of many such files would gain from it
+  ([BioShock's textures](bioshock.md#the-textures-arrive)).
 - **What it does not change.** A file the app opens to write is copied whole into the app's memory (`rt/vfs.c`'s
   overlay), and so is a file it maps (`CreateFileMapping`): fine for saves and settings, not for a 400 MB pack.
   `tools/web-export.mjs` stores each file once more below `files/sha256/` (it reads them a MiB at a time): exporting

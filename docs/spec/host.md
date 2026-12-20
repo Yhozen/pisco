@@ -30,8 +30,10 @@ functions and the `host` functions as unsigned.
 
 A file's name (`read_file`, `stat`, `mtime`, `list`) is a path in the app's folder, or `c:/...`: a path on the
 image's C: drive. An app run from a folder, with no image, has no drive: a host reads `c:/...` below that folder
-(`c:/WINDOWS/system32/x.dll` is `WINDOWS/system32/x.dll` there), the page as Node. A file larger than 64 MiB is read by
-pieces of 1 MiB, an image's and a folder's alike: a host must not make a request for each read.
+(`c:/WINDOWS/system32/x.dll` is `WINDOWS/system32/x.dll` there), the page as Node. A host that reads them
+from a web server asks for a file larger than 1 MiB by pieces of 1 MiB, with a Range, as the app reads them: not the
+whole file for a read of a part of it, and not a request for each read. (A file of a drive that has a `drive.json`
+has hashes by piece above 64 MiB only, [image.md](image.md#an-image-over-http): up to that size it is fetched whole.)
 
 ## `host` functions
 

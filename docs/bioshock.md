@@ -698,6 +698,51 @@ same scene, NEW GAME up to the surface and standing there, 235 s in Chrome, one 
 | waited in all | 84.6 s | 0.9 s |
 | the longest | 15.1 s | 0.04 s |
 
+### The textures arrive
+
+Played by a person in their own Chrome, the game's one fault was that its sharp textures came late. With the signal
+mended the file reader waited for the page, not for the game. 156 of the 201 `BulkChunk` files are of 32 to 64 MiB,
+and the page fetched a file of up to 64 MiB whole, for a texture of 0.7 MB. The server compressed each one first:
+0.65 to 1.0 s to its first byte, for a transfer inside one machine. 106 textures, 171 MB, were 4.2 GB fetched.
+
+Now a file above 1 MiB is read by pieces of 1 MiB as the app asks for them, neighbours in one request
+([spec](spec/host.md)), and `tools/serve.mjs` sends a given folder's files as they are. Measured from the save in
+Welcome to Rapture (CONTINUE, then standing still), in headless Chrome with a person's flags, the same module:
+
+| | before | after |
+|---|---|---|
+| a texture's wait for its file, median / nine of ten under | 1,061 / 1,564 ms | 8 / 18 ms |
+| textures read 5, 10, 20 s after the first | 6, 12, 22 | 130, 185, 358 |
+| the 483 textures of the place (803 MB) all read | 114 of them in 115 s; 480 in 8.6 minutes, in the one run left that long, disturbed as said below | 28 to 30 s |
+| the panels next to the player, in pictures at fixed times | soft at 10 s, sharp at 20 s | sharp at 5 s |
+| a save by hand, from Enter to the file stored (two each) | 4.1 and 4.3 s | 1.6 and 1.6 s |
+| the longest time without a frame round it | 3.6 s | 1.0 s |
+| frames a second, 10 to 30 s after the first texture | 45 | 42 and 43 |
+| a new game, from the last Enter to the opening's frames (one each) | 36 s | 30 s |
+| CONTINUE to the first texture | 37.3 s | 37.1 to 37.6 s |
+| kept by the threads that read files, all together, by the page's rules | 486 MiB | 146 MiB |
+| the server's processor time in 200 s | 91 s | 7 s |
+
+What is left of the 28 s is the game's: it asks for one texture at a time and waits for a frame between two, about
+20 ms. The loading screens and the 30 s before the menu are hardly in the reads (1.5 s of CONTINUE's 37 s).
+
+The game stops at its budget, 768 MiB (three quarters of the 1 GiB the adapter says): after those 483 it holds 762 MiB
+of streamed textures, 889 MiB of all kinds. It makes room as the player moves: in a walk and a turn round the dock it
+made 82 MB of textures and let go of 81.
+
+**Seen on both pages and not explained:** two of these eleven runs came almost to a stop. With the new page one stood
+still for about 15 s, 97 s after the level arrived; with the old page one fell to 7 frames a second from its first
+minute in the level to its end, 10 minutes later, with gaps of up to 10 s. The reads are not it: they waited 0.3 s in
+all in the first. Memory is tight in every run: the tab had 3.2 to 5.6 GB resident at most, as the level arrived (the
+module's own memory is 2.3 GB), on a Mac of 16 GB. It was recorded in three of the runs. In the two good ones, with the
+new page, the system compressed 4 to 5 GB, hardly swapped, and stayed at its lowest pressure level; in the bad one,
+with the old page, it was at the next level and swapped out up to 4,500 pages a second, from 30 s after the level's
+arrival, with 128 MiB of textures held. In both bad runs the computer's screen had come on and gone off again by itself
+within the minute before, which it did in none of the nine others; that is a coincidence in time, and its part was not
+tested. There was other work on the computer. The same scene with the new page, twice more, once with 8 minutes of
+standing (46 frames a second) before the walk (80 to 87): one gap over 0.25 s about 6 s after the first texture, as in
+the other runs, and none after it.
+
 ### A save by hand
 
 SAVE in the pause menu, New Save, used to freeze the picture. Before it writes, the game asks the thread that chooses
@@ -716,7 +761,8 @@ Saved at the same spot, the bathysphere at the dock, in Chrome, on two builds th
 Before, the save was stored within 2 s of the end of that wait. After, each was stored about 5 s after the key. The
 first of the three was made from the level's autosave, with the radio taken; a new run listed it (1.06 MB, under
 `My Documents`) and loaded it: the same place, the hatch open, the radio gone, and the player walks. The file reader
-still keeps the section for 5 s and more while it reads one file after another, and a save waits for that.
+kept the section for 5 s and more while it read one file after another, and a save waited for that. Since the files
+are read by pieces a save is stored 1.6 s after the key ([above](#the-textures-arrive)).
 
 ### Inside the flames
 
@@ -778,7 +824,8 @@ three were 1,488, 2,372 and 2,675 MiB.
 
 Seen and not followed: a round lamp outside the bathysphere at the dock is a plain yellow-white disc; the dock is
 very dark. In that run textures stayed soft for a while after a level's start, and a save by hand (SAVE, "New
-Save") did not return: both were [the file reader's signal](#the-file-readers-signal).
+Save") did not return: both were [the file reader's signal](#the-file-readers-signal), and the first also
+[the page's reads](#the-textures-arrive).
 
 With that mended (#390), the run of [Play it in Chrome](#play-it-in-chrome), with a person's flags:
 
@@ -852,6 +899,8 @@ That found the way in two sessions of 25 minutes. A save is the better start for
   screen. Everything here was seen in headless Chrome. Pipelines made before their draws, so that a first run has
   no frames of 0.2 s in which the sound stops ([above](#pipelines-waiting-or-leaving-draws-out)).
 - **Beyond the dock**: nothing after Atlas's first words has been played.
+- **The tab's memory when a level arrives**: up to 5.6 GB resident, more than twice the module's own
+  ([above](#the-textures-arrive)). What fills it has not been looked at.
 - **Kept files in the page**: the page still reads every kept file from OPFS at the start and holds it, outside
   the module's memory ([Saves](#saves)). Reading a file from OPFS when it is first asked for is not done.
 - **CPU faults as exceptions.** Exceptions of 32-bit code work now (`tests/run.sh seh32`): the `fs:[0]` chain,
@@ -863,8 +912,6 @@ That found the way in two sessions of 25 minutes. A save is the better start for
   the image's own files should be the one measured here, since the files are the same by sha256.
 - Saves: made and loaded at the bathysphere only ([above](#a-save-by-hand)); not yet in a later level, nor with a
   save of a Windows PC.
-- **A save takes 5 to 6 s**, 4 of them without a frame: the file reader keeps its queue's lock for 5 s and more
-  while it reads one file after another, and a save waits for it ([above](#a-save-by-hand)).
 
 ## Milestones
 
