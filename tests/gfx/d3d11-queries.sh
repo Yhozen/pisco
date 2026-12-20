@@ -10,7 +10,8 @@
 # node    both, strict, in Node: the null back end gives a query one sample a draw (each draws one pixel) 0, 5 and 40 ms
 #         after its list ran (SW_GPU_COUNTS): the lines without " gpu ", and at most 16 answers owed at once, reached.
 #         Then --leave, which ends the program with 6 answers due: exit 0.
-# chrome  both in headless Chrome (WebGPU): all the lines, no WebGPU error, at most 16 answers owed at once; and --leave.
+# chrome  both in headless Chrome (WebGPU): all the lines, no WebGPU error, at most 16 answers owed at once; --leave; and
+#         --frames with the device lost at its 20th read back: the program gets its answers and ends.
 #         With GPU=host the machine's own GPU draws.
 # D3D11QUERIES_PARTS=node,chrome chooses the parts (default both). A run where no part ran is a FAIL.
 # Environment: MINGW (see build.sh), JOBS (compiles, default 2), CHROME, GPU.
@@ -61,6 +62,13 @@ if has chrome; then
       o=$d/chrome$n$a.txt; env CHROME="$chrome" SW_STRICT=1 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $d/app$n/app.wasm $d/queries$n.exe $a > $o 2>&1; rc=$?
       if [ -z "$a" ]; then judge chrome queries$n $rc $o ' no such line '; else left chrome "queries$n --leave" $rc $o; fi
     done; done
+    # (a page script that ends the device at the 20th time a buffer is mapped to be read)
+    lose='const ask = GPUAdapter.prototype.requestDevice, map = GPUBuffer.prototype.mapAsync; let n = 0, dev; GPUAdapter.prototype.requestDevice = async function (d) { return dev = await ask.call(this, d); }; GPUBuffer.prototype.mapAsync = function (...a) { const p = map.apply(this, a); if (++n === 20) dev.destroy(); return p; };'
+    for n in 64 32; do
+      o=$d/chrome$n-lost.txt; env CHROME="$chrome" INIT_SCRIPT="$lose" TIMEOUT=60 timeout 90 node tools/run-chrome.mjs $d/app$n/app.wasm $d/queries$n.exe --frames > $o 2>&1; rc=$?
+      if [ $rc != 0 ] || ! grep -q 'gpu: device lost' $o || ! grep -q '^queries: 60 frames, each answer asked for two frames later: 58 of 58 right' $o || ! grep -q '^queries: done' $o; then result chrome "queries$n, lost" FAIL "exit $rc: $o"
+      else result chrome "queries$n, lost" PASS "the device lost, every answer given"; fi
+    done
     ran=1
   fi
 fi

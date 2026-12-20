@@ -4,7 +4,7 @@
 // answer, with and without D3D11_ASYNC_GETDATA_DONOTFLUSH, beside events, timestamps, a read back and a ResizeBuffers.
 // Its shaders are written here (../d3d11-many/sm4.h). Each draw covers one pixel, so an occlusion query counts its draws,
 // on any GPU; Node's null back end counts them so too (SW_GPU_COUNTS). The line with " gpu " is a pixel read back.
-// --leave: the program ends with answers still due.
+// --leave: the program ends with answers still due. --frames: its 60 frames only (a test loses the device meanwhile).
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -73,7 +73,7 @@ static void present(void) { check(IDXGISwapChain_Present(swap, 0, 0), "Present")
 
 #define MANY 40
 int main(int argc, char **argv) {
-  int leave = argc > 1 && !strcmp(argv[1], "--leave");
+  int leave = argc > 1 && !strcmp(argv[1], "--leave"), frames_only = argc > 1 && !strcmp(argv[1], "--frames");
   WNDCLASSA wc = {0}; wc.lpfnWndProc = window_proc; wc.hInstance = GetModuleHandleA(0); wc.lpszClassName = "d3d11queries"; RegisterClassA(&wc);
   HWND hwnd = CreateWindowExA(0, "d3d11queries", "queries", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 200, 200, 0, 0, wc.hInstance, 0);
   DXGI_SWAP_CHAIN_DESC sd = {0}; sd.BufferDesc.Width = W; sd.BufferDesc.Height = H; sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM; sd.SampleDesc.Count = 1;
@@ -92,7 +92,8 @@ int main(int argc, char **argv) {
   state();
 
   ID3D11Query *q = make(D3D11_QUERY_OCCLUSION), *other = make(D3D11_QUERY_OCCLUSION), *event = make(D3D11_QUERY_EVENT), *time = make(D3D11_QUERY_TIMESTAMP), *disjoint = make(D3D11_QUERY_TIMESTAMP_DISJOINT);
-  UINT64 v, t[2]; HRESULT hr;
+  UINT64 v, t[2]; HRESULT hr; int right = 0, late = 0; static ID3D11Query *over[8];
+  if (frames_only) { for (int i = 0; i < 2; i++) over[i] = make(D3D11_QUERY_OCCLUSION); goto frames; }
 
   begin(q); draw(2); flush(); draw(3); flush(); flush(); draw(1); end(q);
   printf("queries: over three batches, 2, 3 and 1 draws: %llu\n", wait_count(q));
@@ -102,7 +103,7 @@ int main(int argc, char **argv) {
   v = wait_count(q); printf("queries: 1 draw, then begun again in the same batch with 5: %llu; another between them: %llu\n", v, wait_count(other));
 
   // more answers due at once than the back end lets wait, the newest asked for first: the older ones are there then
-  static ID3D11Query *many[MANY]; int right = 0, late = 0;
+  static ID3D11Query *many[MANY];
   for (int i = 0; i < MANY; i++) many[i] = make(D3D11_QUERY_OCCLUSION);
   for (int round = 0; round < 3; round++) {
     for (int i = 0; i < MANY; i++) { counted(many[i], 1 + (i * 7 + round) % 11); flush(); }
@@ -165,7 +166,7 @@ int main(int argc, char **argv) {
   printf("queries: 200 let go before their answers: %d of 4000 blocks of memory taken since changed; the next query: %llu\n", changed, v);
 
   // the swap chain's buffers made anew while answers are due
-  static ID3D11Query *over[8]; right = 0;
+  right = 0;
   for (int i = 0; i < 8; i++) { over[i] = make(D3D11_QUERY_OCCLUSION); counted(over[i], i + 1); flush(); }
   ID3D11DeviceContext_OMSetRenderTargets(ctx, 0, 0, 0); ID3D11RenderTargetView_Release(back); ID3D11Texture2D_Release(bb);
   check(IDXGISwapChain_ResizeBuffers(swap, 1, 2 * W, H, DXGI_FORMAT_R8G8B8A8_UNORM, 0), "ResizeBuffers"); targets(); state();
@@ -173,6 +174,7 @@ int main(int argc, char **argv) {
   printf("queries: ResizeBuffers with 8 answers due: %d of 8 right; the next query: %llu\n", right, wait_count(q));
 
   // frames as a game draws them: a frame's answer asked for two frames later
+frames:
   right = 0; for (int f = 0; f < 60; f++) { if (f > 1) right += wait_count(over[f % 2]) == (UINT64)(1 + (f - 2) % 9); counted(over[f % 2], 1 + f % 9); draw(20); present(); }
   printf("queries: 60 frames, each answer asked for two frames later: %d of 58 right\n", right);
   if (leave) for (int i = 0; i < 6; i++) { counted(over[i], 2); flush(); }

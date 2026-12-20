@@ -1540,8 +1540,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         return;
       }
       if (asked.length && counts.due) await counts.last;
-      if (staging) {
-        await staging.mapAsync(GPUMapMode.READ); stats.readbacks++;
+      // (a device that is lost gives nothing back: guest memory stays as it is, and the ring is read on)
+      if (staging && await staging.mapAsync(GPUMapMode.READ).then(() => true, () => false)) {
+        stats.readbacks++;
         const src = new Uint8Array(staging.getMappedRange()); g.refresh();
         for (const [r, a, s, to] of back) if (r.backing) { new Uint8Array(g.buf, r.backing + a, s).set(src.subarray(to, to + s)); if (r.shadow) copies.put(r.shadow, a, src.subarray(to, to + s)); }
         if (qAt >= 0) seen = new BigUint64Array(src.buffer.slice(qAt, qAt + 8 * n));
