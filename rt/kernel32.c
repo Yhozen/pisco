@@ -472,9 +472,15 @@ IMP(kernel32, HeapFree) { void *p = (void *)GP(ARG(2)); asked_drop(p); free(p); 
 IMP(kernel32, HeapReAlloc) { // (heap, flags, block, size): a grown block's new bytes are zero with HEAP_ZERO_MEMORY (8)
   void *old = (void *)GP(ARG(2)); u64 n = ARG(3), had = asked_size(old), room = old ? malloc_usable_size(old) : 0;
   if (ARG(1) & 0x10) { if (n > room) { RET(0); return; } }   // HEAP_REALLOC_IN_PLACE_ONLY: it fits in the block or fails
+  // The notes' lock is held over realloc. Once that has given the old block back, another thread can be handed its
+  // address, and must not note a size there before the old one is forgotten, or it is that thread's that is forgotten.
+  // (Not forgotten first, as HeapFree does: a block that grows in its place keeps its note where it is, and a refused
+  // one its old size)
+  pthread_mutex_lock(&asked_lock);
   u8 *p = (ARG(1) & 0x10) ? old : realloc(old, n ? n : 1);
+  if (p) { if (p != (u8 *)old) asked_drop_locked((uptr)old); asked_put_locked((uptr)p, n); }
+  pthread_mutex_unlock(&asked_lock);
   if (p && n > had) { if (ARG(1) & 8) memset(p + had, 0, n - had); else heap_fresh(p, had, n); }
-  if (p) { pthread_mutex_lock(&asked_lock); if (p != (u8 *)old) asked_drop_locked((uptr)old); asked_put_locked((uptr)p, n); pthread_mutex_unlock(&asked_lock); }
   RET((uptr)p);
 }
 IMP(kernel32, HeapSize) { RET(asked_size((void *)GP(ARG(2)))); }
