@@ -104,6 +104,13 @@ int main(int argc, char **argv) {
   counted(q, 1); counted(other, 2); counted(q, 5);
   v = wait_count(q); printf("queries: 1 draw, then begun again in the same batch with 5: %llu; another between them: %llu\n", v, wait_count(other));
 
+  // a batch long enough for the page to send it to the GPU in parts, as it does where the targets change
+  ID3D11Texture2D *tex2; ID3D11RenderTargetView *rt2; D3D11_TEXTURE2D_DESC desc2 = {0}; desc2.Width = W; desc2.Height = H; desc2.MipLevels = desc2.ArraySize = 1; desc2.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+  desc2.SampleDesc.Count = 1; desc2.BindFlags = D3D11_BIND_RENDER_TARGET;
+  check(ID3D11Device_CreateTexture2D(dev, &desc2, 0, &tex2), "CreateTexture2D"); check(ID3D11Device_CreateRenderTargetView(dev, (ID3D11Resource *)tex2, 0, &rt2), "CreateRenderTargetView");
+  begin(q); draw(350); ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &rt2, 0); counted(other, 400); ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &back, 0); draw(320); end(q);
+  v = wait_count(q); printf("queries: 350, 400 and 320 draws in one batch, the target changed between: %llu; the second ones: %llu\n", v, wait_count(other));
+
   // more answers due at once than the back end lets wait, the newest asked for first: the older ones are there then
   static ID3D11Query *many[MANY];
   for (int i = 0; i < MANY; i++) many[i] = make(D3D11_QUERY_OCCLUSION);
