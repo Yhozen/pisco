@@ -783,8 +783,8 @@ Tried and left out, by the same two times: the table's entry as a number that fi
 and 48.1 s, without the named calls), and the look at the table written out at each of the 84,000 calls (24.6 and 24.7
 s, 44.7 and 44.2 s, in the six files of 32 that hold that loop), which would make the module about 5.6 MB larger. What
 is left of the start is the game's way of reading a byte; the frame rate in the level does not depend on these calls.
-A 64-bit program, Stockfish, whose calls were named already: the module 935 bytes larger (34.2 MB), the build 441 s before
-and 443 after.
+Stockfish, a 64-bit program with no DLL of its own: the module is 935 bytes larger (34.2 MB), the build took 441 s before and
+443 after, and its benchmark is the same (549,800 and 550,300 nodes a second, the mean of eight runs each).
 
 ### A save by hand
 
