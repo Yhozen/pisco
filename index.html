@@ -16,6 +16,17 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>BioShock Remastered's sharp textures arrive in half a minute, not minutes <span class="d">2026-12-20</span><span class="tag">PR #396</span></h3>
+<p>The game's large textures are 700 KB pieces of files of 50 MB. For each one the page fetched the whole file, and the
+server compressed it first: a second a texture, with hundreds in the queue when a level starts.</p>
+<ul>
+<li><b>The page reads what an app asks for.</b> A file of more than 1 MiB, of an app run from a folder, is fetched a MiB at a time as the app reads it; one read of many MB is one request for each 16 MiB. It was so above 64 MiB only.</li>
+<li><b>The local server sends such a folder's files as they are</b>, not compressed: they go no further than the machine.</li>
+<li>Standing at Welcome to Rapture's start, a texture waits 8 ms for its file instead of 1 second, and a save by hand is stored in 1.6 s instead of 4.</li>
+</ul>
+<p><code>tests/run.sh pagereads</code> checks it with a program of our own, also against a server that does not answer ranges and
+with files cut short or removed while the app runs.</p>
+
 <h3>An app that is open in Chrome can be steered step by step <span class="d">2026-12-20</span><span class="tag">PR #395</span></h3>
 <p>A scripted session plays its keys and mouse by the clock from the start. Where an app's own timing differs from run
 to run it drifts, and finding the way through a game took a session edited and played again for each step.</p>
