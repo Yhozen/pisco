@@ -177,16 +177,16 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   catch (e) { if (!canvasLight) throw e; canvasLight = null; ctx.configure({ device, format: canvasFormat, alphaMode: 'opaque' }); }
   let samplerCache = new Map(), pipelineCache = new Map(), presents = 0, lastPresent = 0;
   // (a turn of the thread's loop: what waits to run, as a count read back, runs before it comes back)
-  const PART_DRAWS = 300, PART_MS = 2, bell = new MessageChannel(); let rung = null; bell.port1.onmessage = () => rung();
+  const PART_DRAWS = 200, PART_MS = 2, bell = new MessageChannel(); let rung = null; bell.port1.onmessage = () => rung();
   const turn = () => new Promise((r) => { rung = r; bell.port2.postMessage(0); });
   const counts = new Counts(ring, (id) => res.get(id), (r, offset, n) => book.stale(r, offset, n));   // (occlusion queries)
   // settled(): when the frames read back for onFrame so far have been given to it (the page waits for it before it
   // says the app ended: an app that ends at a frame, SW_EXIT_FRAMES, would lose its last one)
   const inflight = new Set();
-  const stats = { executes: 0, draws: 0, presents: 0, segments: 0, parts: 0, readbacks: 0, errors, skipped: {}, settled: () => Promise.all([...inflight, saveRecord(true)]), scale, aniso, frameGaps: { longest: 0, over50: 0, over250: 0 },
+  const stats = { executes: 0, draws: 0, presents: 0, segments: 0, parts: 0, turns: 0, readbacks: 0, errors, skipped: {}, settled: () => Promise.all([...inflight, saveRecord(true)]), scale, aniso, frameGaps: { longest: 0, over50: 0, over250: 0 },
     scaled: { targets: 0, depthAlts: 0, writes: 0, reads: 0 },   // (the render scale: targets drawn larger, and what was done for them)
     sent: book.stats, sentLine: () => book.line(),   // (what was sent to the GPU, sent.js)
-    queriesLine: () => counts.line() && `${counts.line()}; ${stats.parts} parts of lists sent before the list's end`,   // (counts.js)
+    queriesLine: () => counts.line() && `${counts.line()}; ${stats.parts} parts of lists sent before the list's end, the thread let go ${stats.turns} times in a list`,   // (counts.js)
     get pipelines() { return this.pipes?.made ?? 0; }, shot: (name) => mark(`shot ${name}`) };   // (pipelines made, pipelines.js; the frame presented last, to onShot)
   // bind groups: each pipeline's layouts kept, and a group of the same objects made once (a draw each made one, at
   // hundreds of draws a frame). Kept across segments and frames: a group is keyed by its objects, and a destroyed
@@ -1555,13 +1555,16 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       begin();
     };
     // Between two sets of targets, in a list whose app waits for its counts by GPU_H_SETTLED: the draws so far are sent
-    // once they are PART_DRAWS, so that the GPU begins while the page encodes the rest; and while counts are owed the
-    // thread is let go each PART_MS, so that they are written when they come and not after the list
-    // (docs/bioshock.md#the-frame-rate-at-the-dock)
+    // once they are PART_DRAWS, so that the GPU begins while the page encodes the rest (of 300 draws, more frames came
+    // late to the screen; of 500, fewer frames a second); and while counts are owed the thread is let go each PART_MS,
+    // so that they are written when they come and not after the list (docs/bioshock.md#the-frame-rate-at-the-dock).
+    // Nothing to do, as in a list of few draws: nothing is waited for
     let sentAt = stats.draws, letGo = performance.now();
-    const between = async () => {
+    const letGoNow = () => counts.due && performance.now() - letGo >= PART_MS;
+    const between = () => (stats.draws - sentAt >= PART_DRAWS || letGoNow() ? sendPart() : null);
+    const sendPart = async () => {
       if (stats.draws - sentAt >= PART_DRAWS) { await flush(); sentAt = stats.draws; stats.parts++; }
-      if (counts.due && performance.now() - letGo >= PART_MS) { await turn(); letGo = performance.now(); }
+      if (letGoNow()) { await turn(); letGo = performance.now(); stats.turns++; }
     };
     let replay = 0; // words still to replay as state only (KickoffX ran them)
     let cursor = 0; // (the word after the record being run: where a scout starts)
@@ -1614,7 +1617,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       case GPU.L_SCISSORS: if (a[0]) st.sc = Array.from(new Int32Array(a.buffer, a.byteOffset + 4, 4)); break;
       case GPU.L_DEPTH_BIAS: { const f = Array.from(new Float32Array(a.buffer, a.byteOffset, 3)); st.bias = f.some((x) => x !== 0) ? f : null; break; }
       case GPU.L_SET_RTS: {
-        if (work && late) await between();
+        if (work && late) { const t = between(); if (t) await t; }
         const nrt = a[0]; st.rts = []; for (let k = 0; k < nrt; k++) { const d = a.slice(1 + 8 * k, 9 + 8 * k); st.rts.push(d[0] ? d : null); }
         const ds = a.slice(1 + 8 * nrt, 9 + 8 * nrt); st.dsv = ds[0] ? ds : null; break;
       }
