@@ -16,6 +16,15 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>A query used twice before it is answered, and a lost GPU device <span class="d">2026-12-20</span><span class="tag">PR #399</span></h3>
+<p>Games ask the GPU how much of a thing can be seen (an occlusion query) and leave out what is hidden. Two mistakes in the
+answers are mended, for Direct3D 11 and 12 and Vulkan:</p>
+<ul>
+<li>A query begun a second time in the same batch of work got the sum of both counts. Each use now has its own.</li>
+<li>When the browser's GPU device was lost while an answer was on its way, the page stopped reading the app's work and the app waited for ever. It now gets its answers, every draw counted as seen.</li>
+</ul>
+<p><code>tests/run.sh d3d11queries d3d11queriesgfx</code>, on a program of our own that asks in a dozen ways.</p>
+
 <h3>A heap block keeps its size when another thread grows one <span class="d">2026-12-20</span><span class="tag">PR #398</span></h3>
 <p>Windows tells a program how large a heap block is (<code>HeapSize</code>), so the runtime notes the size each was asked for. When
 <code>HeapReAlloc</code> moved a block, it gave the old place back first and forgot its note after. Another thread could be given
