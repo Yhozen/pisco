@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The oracle of fixtures/waits (what a signal does to the threads that wait). Its program, built on Linux for 32 and for
+# 64 bits as `tests/run.sh waits` builds it, is run on Windows itself, and what it prints there must be
+# fixtures/waits/expected.txt, which our own runs are compared with. Runs when the fixture or this file changes; no game
+# file, no SDK.
+name: waits on Windows
+on:
+  pull_request:
+    paths: ['fixtures/waits/**', '.github/workflows/waits-windows.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: { group: "waits-windows-${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: llvm-mingw (packaging/toolchain.lock's, fetched; this runs only when the fixture changes)
+        run: tools/setup-toolchain.sh mingw
+      - name: fixtures/waits/build.sh
+        run: fixtures/waits/build.sh out/waits
+      - uses: actions/upload-artifact@v4
+        with: { name: waits-exe, path: "out/waits/*.exe", retention-days: 7 }
+  windows:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run: { shell: bash }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: waits-exe, path: exe }
+      - name: waits.exe and waits64.exe on Windows against fixtures/waits/expected.txt
+        run: |
+          fail=0
+          for e in waits waits64; do
+            ./exe/$e.exe | tr -d '\r' > $e.got.txt; echo "$e.exe: exit status ${PIPESTATUS[0]}, $(wc -l < $e.got.txt) lines"
+            # (the checkout may have given the expected file Windows' line ends)
+            if tr -d '\r' < fixtures/waits/expected.txt | diff $e.got.txt -; then echo "ok    $e.exe prints fixtures/waits/expected.txt on Windows"
+            else echo "FAIL  $e.exe: Windows (<) against fixtures/waits/expected.txt (>)"; fail=1; fi
+            ./exe/$e.exe speed
+          done
+          exit $fail

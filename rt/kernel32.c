@@ -180,6 +180,10 @@ IMP(kernel32, ResetEvent) {
   Object *o = rt_handle_get(ARG(0)); if (!o) { RET(0); return; }
   pthread_mutex_lock(&rt_wait_lock); o->signaled = 0; pthread_mutex_unlock(&rt_wait_lock); RET(1);
 }
+IMP(kernel32, PulseEvent) {   // the threads that wait now, and nobody after them
+  Object *o = rt_handle_get(ARG(0)); if (!o) { RET(0); return; }
+  pthread_mutex_lock(&rt_wait_lock); o->signaled = 1; rt_signal(); o->signaled = 0; pthread_mutex_unlock(&rt_wait_lock); RET(1);
+}
 static void create_semaphore(Cpu *c, const char *name) {
   int ex; Object *o = named(OBJ_SEMAPHORE, name, &ex);
   if (!ex) { o->count = (s32)ARG(1); o->max = (s32)ARG(2); }
