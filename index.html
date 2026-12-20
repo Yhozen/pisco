@@ -27,6 +27,17 @@ to run it drifts, and finding the way through a game took a session edited and p
 <p>Both work for any app the page runs. <code>tests/run.sh steer</code> checks them on a program of our own that prints every
 input message it gets.</p>
 
+<h3>Kept files are read from the host, not held in memory <span class="d">2026-12-19</span><span class="tag">PR #394</span></h3>
+<p>Every file the host kept for an app was copied into the app's memory when it started, opened or not. A 32-bit game
+has 4 GiB for everything, and BioShock Remastered's saves grow with the levels visited: twenty late ones would be
+80 MiB or more, taken before the menu.</p>
+<ul>
+<li><b>Now</b> the host names the kept files and their sizes, and the app's reads are answered from the host part by part (a new host function, <code>store_read_at</code>; 64 KiB at a time when the app reads in small pieces). A file is copied into the app's memory only when the app opens it for writing without emptying it, or renames it.</li>
+<li><b>Measured</b> with the game in Node and 200 MiB of kept files it never opens: 1,249 MiB of the module's memory at the start before, 1,048 MiB now.</li>
+<li>Node reads from the <code>SW_SAVES</code> folder. The page still holds the bytes itself, outside the app's memory, and now once: they were copied to each of the app's threads.</li>
+<li><code>tests/run.sh userfolders</code>: a fourth, traced run copies only the one file it opens for writing.</li>
+</ul>
+
 <h3>BioShock Remastered reaches Rapture <span class="d">2026-12-19</span><span class="tag">PR #393</span></h3>
 <p>BioShock Remastered (2016, Direct3D 11, 32 bits) was played by hand in Chrome on an Apple M1's GPU from its first
 frame to its second level, with no WebGPU error: the lighthouse, the bathysphere, the ride with its film, the load
