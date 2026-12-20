@@ -40,7 +40,8 @@
 //          Pipelines (docs/rendering.md#pipelines): &pipelines=skip (a draw whose pipeline is not made yet is not drawn,
 //          rather than the frame waiting for it), &pipelines=<ms> (a frame waits until <ms> after the last, then skips),
 //          &pipelines=wait (the default, or the image's: its recipe's [shaders] pipeline_wait); &warmup=0 (a run as the first: the pipelines of earlier runs, kept in OPFS,
-//          not made at the start, and the shaders translated in earlier runs, in the Cache API, not read; none kept)
+//          not made at the start, and the shaders translated in earlier runs, in the Cache API, not read; none kept);
+//          &foresight=0 (no pipeline guessed for a pixel shader as the app makes it, to compile it ahead)
 import { startBackend } from '../gpu/backend.js';
 import { startCapture } from '../gpu/capture.js';
 import { openDevice } from './gpu-device.js';
@@ -547,7 +548,7 @@ bus.onmessage = (e) => {
     if (q.get('SW_GPU_CAPTURE')) gpuCapture = startGpuCapture();
     startBackend({ memory, ring: m.gpu, wide, device, canvas, dir, log, capture: gpuCapture, passProbe: q.get('passprobe'), onFrame: capture || hashFrames || probe !== null ? onFrame : null, keepAll: hashFrames || probe !== null, onShot,
       scale: q.get('scale') || 1, aniso: q.get('aniso') || 0, displaySize: (q.get('present') || (+q.get('scale') > 1 ? 'display' : 'frame')) === 'display' ? displaySize : null, before: q.get('SW_GPU_DRAWS') === 'before',
-      pipelines: q.get('pipelines') || imagePipelines || 'wait', records: pipelinesText.then((t) => [t]), warm: q.get('warmup') !== '0', savePipelines: q.get('warmup') === '0' ? null : savePipelines, shaderStore,
+      pipelines: q.get('pipelines') || imagePipelines || 'wait', records: pipelinesText.then((t) => [t]), warm: q.get('warmup') !== '0', foresight: q.get('foresight') !== '0', savePipelines: q.get('warmup') === '0' ? null : savePipelines, shaderStore,
       verify: !!q.get('SW_GPU_VERIFY') && q.get('SW_GPU_VERIFY') !== '0', fetchFile, onPresent: (f) => { const size = `${f.width}x${f.height}`; if (canvas.dataset.frame !== size) canvas.dataset.frame = size; screenSize(f.width, f.height); firstFrame({}); } }).then((s) => {
       window.swGpu = s; window.swPipelines = s.pipelineRecord;
       // (and the WebGPU errors by kind, when there are new ones)

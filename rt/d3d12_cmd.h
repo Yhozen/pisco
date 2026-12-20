@@ -164,6 +164,13 @@
 // wrote before it: a write after it is not for them (Vulkan's host writes are made visible by the submit). The back
 // end compares a large mapped buffer with its copy once in a submission, not once in each of its lists.
 #define GPU_R_SUBMIT 19
+// stage (the desc's shader field: 0 vertex, 1 pixel), flags (GPU_SHADER_*), bytes, then the container (padded to 4):
+// an app made a shader (Direct3D 11's CreateVertexShader, CreatePixelShader). Nothing is drawn with it until a pipeline
+// state carries it (GPU_R_PSO, which carries its bytes again); a back end may compile it ahead, or pass over the record
+#define GPU_R_SHADER_MADE 20
+// the shader's pipeline states have root signatures that give the vertex and the pixel stage parameters of their own
+// (Direct3D 11's)
+#define GPU_SHADER_STAGES_APART 1
 
 // ---- command list words: [u16 op | u16 words of payload << 16][payload] ----
 #define GPU_L_CLEAR_RTV 1

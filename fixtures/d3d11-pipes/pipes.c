@@ -14,7 +14,9 @@
 // its checksum and some cells. The lines with " gpu " are what the GPU made (Node's null back end draws nothing).
 // --seed S (default 0) changes the pixel shaders' constants but not the picture: other shaders, which no cache of the
 // browser's or the system's has compiled before (a measurement of the first run). --vsync: each present waits for the
-// display's next frame (an interval of 1), as a game's does, rather than none.
+// display's next frame (an interval of 1), as a game's does, rather than none. --queries: an occlusion query around
+// each frame's last draw, whose pipeline is new, and at the end how many of them saw nothing: none, also when a draw
+// is skipped as its pipeline is not made (a game takes a count of 0 for a hidden thing, and stops drawing it).
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -97,8 +99,8 @@ static ID3D11Buffer *buffer(UINT bytes, UINT bind, int dynamic, const void *data
 }
 
 int main(int argc, char **argv) {
-  int n = 3000, per = 30, tail = 10, vsync = 0;
-  for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "--vsync")) vsync = 1;
+  int n = 3000, per = 30, tail = 10, vsync = 0, queries = 0;
+  for (int i = 1; i < argc; i++) { if (!strcmp(argv[i], "--vsync")) vsync = 1; if (!strcmp(argv[i], "--queries")) queries = 1; }
   for (int i = 1; i + 1 < argc; i++) {
     if (!strcmp(argv[i], "--pipelines")) n = atoi(argv[i + 1]);
     if (!strcmp(argv[i], "--new")) per = atoi(argv[i + 1]);
@@ -164,6 +166,8 @@ int main(int argc, char **argv) {
   // ---- the frames ----
   static const float clear[4] = {16 / 255.0f, 32 / 255.0f, 48 / 255.0f, 1};
   UINT zero = 0, s16 = 16, s32 = 32; int draws = 0;
+  ID3D11Query **seen = queries ? calloc((size_t)frames, sizeof *seen) : 0; static const D3D11_QUERY_DESC qd = {D3D11_QUERY_OCCLUSION, 0};
+  if (queries) for (int f = 0; f < frames; f++) check(ID3D11Device_CreateQuery(dev, &qd, &seen[f]), "CreateQuery");
   for (int f = 0; f < frames; f++) {
     pump();
     int hi = (f + 1) * per; if (hi > n) hi = n;
@@ -185,12 +189,23 @@ int main(int argc, char **argv) {
       ID3D11DeviceContext_IASetPrimitiveTopology(ctx, strip ? D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP : D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
       ID3D11DeviceContext_OMSetBlendState(ctx, bs[j % 2], 0, 0xFFFFFFFFu);
       ID3D11DeviceContext_VSSetShader(ctx, vs[i % N_VS], 0, 0); ID3D11DeviceContext_PSSetShader(ctx, ps[i], 0, 0);
+      if (queries && j == hi - 1) ID3D11DeviceContext_Begin(ctx, (ID3D11Asynchronous *)seen[f]);
       if (strip) ID3D11DeviceContext_Draw(ctx, 4, 0); else ID3D11DeviceContext_DrawIndexed(ctx, 6, 0, 0);
+      if (queries && j == hi - 1) ID3D11DeviceContext_End(ctx, (ID3D11Asynchronous *)seen[f]);
       draws++;
     }
     check(IDXGISwapChain1_Present(swap, (UINT)vsync, 0), "Present");
   }
   printf("pipes: %d pipelines (%d pipeline states of Direct3D 11) met over %d frames, %d new a frame; %d draws\n", n, n / 2, frames, per, draws);
+  if (queries) {
+    int none = 0;
+    for (int f = 0; f < frames; f++) {
+      UINT64 count = 0; HRESULT hr;
+      while ((hr = ID3D11DeviceContext_GetData(ctx, (ID3D11Asynchronous *)seen[f], &count, sizeof count, 0)) == S_FALSE) Sleep(1);
+      check(hr, "GetData"); none += !count;
+    }
+    printf("pipes: gpu %d of %d occlusion queries saw nothing\n", none, frames);
+  }
 
   // ---- the last frame, read back ----
   ID3D11Texture2D *staging; D3D11_TEXTURE2D_DESC td; D3D11_MAPPED_SUBRESOURCE m;

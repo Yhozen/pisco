@@ -19,7 +19,7 @@ import { isExplicit } from './records.js';
 import { translate, isDxbc, withoutClipDistances } from './dxbc2wgsl.js';
 import { isSpirv, shaderDigest, psoTrailer, specValue } from './spirv.js';
 import { passProbe as makePassProbe } from './probe.js';
-import { pipelinePolicy, pipelineStats, keyOf, stageNames, parseName, PipelineRecord, FrameBudget, warmUp } from './pipelines.js';
+import { pipelinePolicy, pipelineStats, keyOf, stageNames, parseName, PipelineRecord, FrameBudget, warmUp, pixelIo, vertexFor, commonState, guessDescriptor } from './pipelines.js';
 // (the name of the fragment stage that has no output: no shader's digest)
 const NO_OUTPUT = 'none';
 
@@ -136,11 +136,12 @@ export function titleLayout(r) {
 // `capture`: a GPU capture (capture.js, SW_GPU_CAPTURE) that sees each record before it is handled
 // Pipelines (pipelines.js, docs/rendering.md#pipelines): `pipelines` the policy for a draw whose pipeline is not made
 // (wait, skip, or a frame's time in ms: pipelines.js); `records` texts (or a promise of them) of pipeline records whose pipelines are made at the start, in
-// the background (with the image's shaders/pipelines.txt, unless `warm` is false); `savePipelines(text)`, called now
+// the background (with the image's shaders/pipelines.txt, unless `warm` is false); `foresight` false: no pipeline
+// guessed for a pixel shader when the app makes it (GPU_R_SHADER_MADE); `savePipelines(text)`, called now
 // and then with this run's record, the given records' pipelines with it (the page keeps it in its own storage);
 // `shaderStore` { get(digest), put(digest, { code, info }) }: where the shaders translated here are kept for later runs
 export async function startBackend({ memory, ring: ringAddr, wide = false, device, canvas, dir, log = console.log, onFrame = null, keepAll = false, onShot = null, onPresent = null, fetchFile = fetch, passProbe = null, scale = 1, aniso = 0, displaySize = null, before = false, verify = false, capture = null,
-  pipelines = 'wait', records = [], warm = true, savePipelines = null, shaderStore = null }) {
+  pipelines = 'wait', records = [], warm = true, foresight = true, savePipelines = null, shaderStore = null }) {
   scale = Math.max(1, Math.min(4, Math.floor(+scale || 1))); aniso = Math.max(0, Math.min(16, Math.floor(+aniso || 0)));
   const ring = new Ring(memory, ringAddr, wide), g = ring.g;
   // what is sent of buffers in guest memory, and the account of all that is sent (sent.js); copies: what was sent of
@@ -637,6 +638,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     byKey.set(key, e);
     desc.vertex.module = stages[0].module; if (desc.fragment) desc.fragment.module = stages[1].module;
     pipeStats.made++;
+    if (!warm) for (const st of stages) if (foreMade.delete(st.digest)) pipeStats.foresight.hit++;
     e.promise = device.createRenderPipelineAsync(desc).then((pl) => {
       pl.stages = stages; pl.visibility = stages.length > 1 ? [1, 5] : [1]; pl.vertexBuffers = desc.vertex.buffers.length;   // (D3D12_SHADER_VISIBILITY: vertex, pixel)
       pl.key = key; pl.frame = -1;
@@ -764,21 +766,66 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // (shaders/pipelines.txt, a recipe's `[shaders] pipelines`), made in the background from the start, most used first
   const given = new PipelineRecord();
   // (begun at the first pipeline state: an app drawn through the explicit records, Direct3D 9's, never has one)
-  let warming = null;
-  const startWarm = () => (warming ??= !warm ? Promise.resolve() : (async () => {
+  let read = null, warming = null;
+  const readRecords = () => (read ??= (async () => {
     const shipped = await fileAt('shaders/pipelines.txt').then((r) => (r.ok ? r.text() : ''), () => '');
     for (const t of [...await records, shipped]) given.add(PipelineRecord.parse(t));
-    if (given.size) await warmUp(given, { make: warmPipeline, stats: pipeStats.warm, log });
   })());
+  const startWarm = () => (warming ??= !warm ? Promise.resolve() : readRecords().then(() => given.size && warmUp(given, { make: warmPipeline, stats: pipeStats.warm, log })));
   stats.pipelineRecord = () => new PipelineRecord().add(given).add(used).text(); stats.saveRecord = () => saveRecord(true);
   // This run's record, with the given records' pipelines: handed to savePipelines when it has new pipelines, at most
-  // every 30 s (its text, 16,384 pipelines at most, takes the page about 30 ms), and when the page asks (settled, and
-  // stats.saveRecord when it is closed)
+  // every 30 s (its text, 16,384 pipelines at most, takes the page about 30 ms), every 5 s while they come fast (16 or
+  // more new since it was last handed: a run that ends without closing its page keeps them), and when the page asks
+  // (settled, and stats.saveRecord when it is closed)
   let savedAt = performance.now();
   const saveRecord = (now = false) => {
-    if (!savePipelines || !used.changed || (!now && performance.now() - savedAt < 30000)) return;
-    used.changed = false; savedAt = performance.now();
+    if (!savePipelines || !used.changed || (!now && performance.now() - savedAt < (used.fresh >= 16 ? 5000 : 30000))) return;
+    used.changed = false; used.fresh = 0; savedAt = performance.now();
     return Promise.resolve(savePipelines(new PipelineRecord().add(given).add(used).text())).catch((e) => log(`gpu: the pipelines' record was not kept: ${e.message}`));
+  };
+  // Foresight (pipelines.js): each pixel shader the app makes (GPU_R_SHADER_MADE) compiled once, on a guessed pipeline,
+  // in the background: in the order made, FORESIGHT at a time and none while draws have 4 or more pipelines being made,
+  // so that a loading screen's frames go on and a draw's own pipeline is not held behind them. Not with foresight false
+  // (&foresight=0). A shader a record has a pipeline of is the warm-up's; one drawn with is passed over. A vertex
+  // shader is only counted: Metal compiles it again for other vertex buffers than the guess's (docs/rendering.md)
+  const FORESIGHT = 2, fore = pipeStats.foresight, foreQueue = [], foreQueued = new Set(), foreMade = new Set(), foreVertex = new Map();
+  let foreBusy = 0, foreT0 = 0, foreSaid = 0, recorded = null, common = null, commonAt = -1;
+  const shaderMade = (at) => {
+    const h = at / 4, stage = g.u32[h], flags = g.u32[h + 1], size = g.u32[h + 2];
+    if (stage === 0) fore.vertex++; else if (stage === 1) fore.pixel++;
+    if (stage !== 1 || !foresight) return;
+    const bytes = g.bytes(at + 12, size), digest = shaderDigest(bytes);
+    if (shaders.has(digest) || foreQueued.has(digest)) { fore.passed++; return; }   // (met before)
+    foreQueued.add(digest);
+    foreQueue.push({ digest, bytes: bytes.slice(), apart: !!(flags & GPU.SHADER_STAGES_APART) });
+    readRecords(); foresee();
+  };
+  const guess = async ({ digest, bytes, apart }) => {
+    await readRecords();
+    recorded ??= new Set(Array.from(given.map.keys(), (k) => stageNames(k).map((n) => parseName(n)[0])).flat());
+    let sh = await (shaders.get(digest) ?? shader(digest, bytes));
+    if (!sh || recorded.has(digest) || sh.made || sh.shifted?.made || sh.aliases || (sh.code == null && !(await reload(sh)))) { fore.passed++; return; }
+    const io = pixelIo(sh.code);
+    if (apart && sh.info.resources.every((b) => b.binding < STAGE_SHIFT)) sh = shifted(sh);
+    const n = given.size + used.size;   // (the common state again when the records have grown much, or had none)
+    if (commonAt < 0 || (n !== commonAt && (!common || n >= 2 * commonAt))) { common = commonState(new PipelineRecord().add(given).add(used)); commonAt = n; }
+    const desc = guessDescriptor(io, common), vs = vertexFor(io);
+    let vm = foreVertex.get(vs); if (!vm) foreVertex.set(vs, vm = device.createShaderModule({ code: vs }));
+    desc.vertex.module = vm; desc.fragment.module = sh.module;
+    fore.asked++;
+    try { await device.createRenderPipelineAsync(desc); fore.made++; foreMade.add(digest); }
+    catch (e) { fore.failed++; if (fore.failed <= 3) log(`gpu: foresight: a pipeline for pixel shader ${digest}: ${e.message}`); }
+  };
+  const foresee = () => {
+    while (foreBusy < FORESIGHT && foreQueue.length && making.size < 4) {
+      foreBusy++; foreT0 ||= performance.now();
+      guess(foreQueue.shift()).catch((e) => { fore.failed++; log(`gpu: foresight: ${e.message}`); }).finally(() => {
+        foreBusy--; foresee();
+        if (foreBusy || foreQueue.length) return;
+        fore.ms = performance.now() - foreT0;
+        if (fore.made - foreSaid >= 8) { foreSaid = fore.made; log(`gpu: foresight: ${fore.made} pixel shaders compiled ahead in ${(fore.ms / 1000).toFixed(1)} s (${fore.passed} passed over${fore.failed ? `, ${fore.failed} failed` : ''})`); }
+      });
+    }
   };
   const sampler = (s) => {
     const key = `${s.filter}|${s.u}|${s.v}|${s.w}|${s.aniso}|${s.compare}`;
@@ -1181,7 +1228,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     };
     // A draw whose pipeline is not made: it is asked for, and so are the pipelines the rest of the list needs (scout);
     // then the ring waits for it, or, past the frame's time for waiting (&pipelines=), the draw is skipped
-    const notReady = () => { pipeStats.skipped++; return skip('its pipeline not made yet'); };
+    // (inside an occlusion query it counts as one sample seen: a query of 0 tells the game that the thing is hidden,
+    // and the game itself would leave it out of the frames after)
+    const notReady = () => { pipeStats.skipped++; if (st.active.size) { pipeStats.skippedSeen++; drawQueries.push([-1, [...st.active]]); } return skip('its pipeline not made yet'); };
     const drawWaiting = async (p, indexed, args, ib, indirect) => {
       const k = drawKeys(p, st), from = cursor;
       if (!p.shaders) {
@@ -1472,7 +1521,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       }
       let qAt = -1;
       if (qn) { const qb = device.createBuffer({ size: 8 * qn, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }); enc.resolveQuerySet(qs, 0, qn, qb, 0); temps.push(qb); qAt = total; total += 8 * qn; back.push([{ gpu: qb }, 0, 8 * qn, qAt]); }
-      let staging = null;
+      let staging = null, counts = null;
       if (total) { staging = device.createBuffer({ size: total, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }); for (const [r, a, s, to] of back) enc.copyBufferToBuffer(r.gpu, a, staging, to, s); }
       device.queue.submit([enc.finish()]);
       stats.segments++;
@@ -1482,12 +1531,10 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         await staging.mapAsync(GPUMapMode.READ); stats.readbacks++;
         const src = new Uint8Array(staging.getMappedRange()); g.refresh();
         for (const [r, a, s, to] of back) if (r.backing) { new Uint8Array(g.buf, r.backing + a, s).set(src.subarray(to, to + s)); if (r.shadow) copies.put(r.shadow, a, src.subarray(to, to + s)); }
-        if (qAt >= 0) {
-          const counts = new BigUint64Array(src.buffer.slice(qAt, qAt + 8 * qn));
-          for (const [q, keys] of drawQueries) for (const k of keys) sums.set(k, (sums.get(k) ?? 0n) + counts[q]);
-        }
+        if (qAt >= 0) counts = new BigUint64Array(src.buffer.slice(qAt, qAt + 8 * qn));
         staging.unmap(); staging.destroy();
       }
+      for (const [q, keys] of drawQueries) for (const k of keys) sums.set(k, (sums.get(k) ?? 0n) + (q < 0 ? 1n : counts[q]));   // (-1: a draw skipped)
       // ResolveQueryData: the sums so far, into the destination's guest memory
       for (const v of resolves) {
         const r = res.get(v.dst); if (!r?.backing) continue; g.refresh();
@@ -1790,7 +1837,7 @@ ${body}  let sum = ${taps.join('\n    + ')};
     // (the time between presents, as the page sees it: how long a frame stalled while its pipelines were made)
     { const t = performance.now(), gap = lastPresent ? t - lastPresent : 0; lastPresent = t; const fg = stats.frameGaps;
       if (gap > fg.longest) fg.longest = gap; if (gap > 50) fg.over50++; if (gap > 250) fg.over250++; }
-    budget.present(); saveRecord();
+    budget.present(); saveRecord(); foresee();
     if (onPresent && r && r.dim !== 0) onPresent({ index: presents - 1, width: r.width, height: r.height, scale: r.scale || 1 });   // (the page's first-frame and size: the app's own pixels)
     // (the count this frame had, not the page's when the GPU is done: the page is ahead by then, about 6 presents in
     // vkQuake, and rt/gpu_ring.c's three frames in flight were about 7 against the GPU)
@@ -1821,6 +1868,7 @@ ${body}  let sum = ${taps.join('\n    + ')};
     case GPU.R_PSO: createPSO(at, n); { const p = psos.get(g.u32[at / 4]); if (p && !rootsigs.get(p.rootId) && p.vsBytes && !p.spirv) { p.rootId = -p.id; rootsigs.set(p.rootId, parseRootSignature(p.vsBytes)); } if (p) delete p.vsBytes; } break;
     case GPU.R_EXECUTE: await execute(at + 4, n - 4); break;
     case GPU.R_SUBMIT: book.submit(); break;
+    case GPU.R_SHADER_MADE: shaderMade(at); break;
     case GPU.R_SIGNAL: {
       const fence = g.addr(g.u32[at / 4], g.u32[at / 4 + 3]), v = BigInt(g.u32[at / 4 + 1]) | BigInt(g.u32[at / 4 + 2]) << 32n, wait = pending; pending = [];
       const done = device.queue.onSubmittedWorkDone(), set = () => { g.refresh(); g.dv.setBigUint64(fence + GPU.FENCE_VALUE, v, true); ring.bump(); };

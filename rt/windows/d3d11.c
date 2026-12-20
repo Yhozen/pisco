@@ -781,6 +781,13 @@ static void create_shader(Cpu *c, int k, u64 code, u64 size, u64 out) {
   if (!out) { RET(S_FALSE); return; }
   Shader *s = obj_new(k, sizeof(Shader)); s->size = (u32)size; s->code = malloc(size); memcpy(s->code, (void *)GP(code), size); mem_add(&mem.shaders, size); mem_add(&mem.n_shaders, 1);
   shader_regs(s);
+  // the back end is told of a vertex or pixel shader as soon as it is made, to compile it ahead of its first draw
+  // (GPU_R_SHADER_MADE: the game's loading screen makes them, its level's first frames draw with them)
+  if (k == K_VS || k == K_PS) {
+    u32 *p = (u32 *)rec_begin(GPU_R_SHADER_MADE, 12 + (((u32)size + 3) & ~3u));
+    p[0] = k == K_PS; p[1] = GPU_SHADER_STAGES_APART; p[2] = (u32)size; memcpy(p + 3, s->code, size);
+    rec_end();
+  }
   MP(out) = (uptr)s; RET(S_OK);
 }
 IMP(d3d11, Device_CreateVertexShader) { create_shader(c, K_VS, ARG(1), ARG(2), ARG(4)); }   // (code, size, class linkage, &shader)
