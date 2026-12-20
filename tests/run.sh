@@ -40,6 +40,8 @@
 #            and web-export's; config.ini written and read back. Skipped without llvm-mingw or 3 times its size free
 #   relay    tests/relay.mjs: the relay a page's machine makes its network through, in tools/serve.mjs and `pisco serve`
 #            (a WebSocket to a TCP echo server and back, another origin refused, names looked up)
+#   servecache  tests/serve-cache.mjs: what tools/serve.mjs tells the browser to keep: nothing of a folder given to it
+#            (no-store, whole and by Range), a file named by its hash for good, the page checked each time
 #   node     tests/regress.sh: every app in Node (XCL's app and Stockfish too when their files are there)
 #   bench    the benchmark app's checksums against the same work built natively; its five times said with the load
 #            average, and kept in out/bench.txt
@@ -554,6 +556,11 @@
 #            sleeps and signals the main thread, one that spins on Sleep(0), while the main thread presents 120
 #            frames) in Node, strict, on the virtual clock: the times it prints are the frames times 16.667 ms plus
 #            what the main thread waited and slept (fixtures/clockthreads/expected.txt), twice
+#   waits    tests/waits.sh: what a signal does to the threads that wait, on fixtures/waits (a program of our own, at 32
+#            and 64 bits), strict in Node on the host's clock and a virtual one: a thread that waits goes on when
+#            SetEvent is followed at once by ResetEvent, one of four for an auto-reset event and all four for a
+#            manual-reset one; the same for PulseEvent; waits for any and all of two events; a semaphore released by
+#            two; 1,500 signals against waits of 1 ms, none lost; a mutex. Each run prints fixtures/waits/expected.txt
 #   memory64 tests/memory64/run.sh: guest memory past 4 GiB (docs/memory.md): lifted code alone at 5 GiB, then
 #            fixtures/memory64 built as wasm64 (tools/build-app.sh WIDTH=wasm64), in Node, at 3.9 to 12 GiB touched
 #            sparsely: what it prints must be what it prints under Wine (fixtures/memory64/expected.txt). Skipped
@@ -576,7 +583,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard build layout gen pagebuild spec store bigapp relay node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic win32 win32api win64 seh32 seh32dll ucrt wasapi winaudio rawinput clockthreads dos atari2600 atari800xl linux microvm avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe d3d11draws pipelines d3d11pipes d3d11pipesgfx userfolders userfoldersgfx"
+default="guard build layout gen pagebuild spec store bigapp relay servecache node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic win32 win32api win64 seh32 seh32dll ucrt wasapi winaudio rawinput clockthreads waits dos atari2600 atari800xl linux microvm avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe d3d11draws pipelines d3d11pipes d3d11pipesgfx userfolders userfoldersgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -1118,6 +1125,7 @@ for s in ${*:-$default}; do case $s in
   store) step store tests/store.sh ;;
   bigapp) LINES_SHOWN=3 step bigapp tests/bigapp.sh ;;
   relay) step relay node tests/relay.mjs ;;
+  servecache) step servecache node tests/serve-cache.mjs ;;
   node)   LINES_SHOWN=8 step node tests/regress.sh ;;
   bench)  step bench bench ;;
   loops)  LINES_SHOWN=2 step loops loops ;;
@@ -1279,6 +1287,8 @@ for s in ${*:-$default}; do case $s in
           else LINES_SHOWN=4 MINGW=$MINGW FMODEX_DLL=$FMODEX_DLL step fmodex tests/audio/fmodex.sh; fi ;;
   rawinput) step rawinput tests/rawinput.sh ;;
   clockthreads) step clockthreads tests/clockthreads.sh ;;
+  waits)  if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  waits: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW step waits tests/waits.sh; fi ;;
   userfolders) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  userfolders: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW USERFOLDERS_PARTS=node LINES_SHOWN=3 step userfolders tests/user-folders.sh; fi ;;
   userfoldersgfx) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  userfoldersgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"

@@ -71,7 +71,7 @@ if (isMainThread) {
   const saves = process.env.SW_SAVES ? path.resolve(process.env.SW_SAVES) : null, store = [];
   const walk = (d, rel, mount) => { let es = []; try { es = fs.readdirSync(d, { withFileTypes: true }); } catch {} for (const e of es) {
     const p = path.join(d, e.name), r = rel ? `${rel}/${e.name}` : e.name;
-    if (e.isDirectory() && !rel && e.name.startsWith('@')) walk(p, '', e.name.slice(1)); else if (e.isDirectory()) walk(p, r, mount); else if (!e.name.endsWith('.pisco-part')) store.push({ name: `${mount}/${r}`, data: fs.readFileSync(p) }); } };
+    if (e.isDirectory() && !rel && e.name.startsWith('@')) walk(p, '', e.name.slice(1)); else if (e.isDirectory()) walk(p, r, mount); else if (!e.name.endsWith('.pisco-part')) store.push({ name: `${mount}/${r}`, data: fs.readFileSync(p), time: fs.statSync(p).mtimeMs }); } };
   if (saves) walk(saves, '', 'pls');
   // the null GPU back end's account of the explicit records (Direct3D 9): a run in which any was inconsistent fails
   let gpu = null, state = null; const say = (s) => fs.writeSync(2, `pisco: ${s}\n`);
@@ -341,6 +341,7 @@ if (isMainThread) {
     },
     store_info: (i, name, cap) => { const f = store[i]; if (!f) return -1n; const b = Buffer.from(f.name + '\0'); if (b.length <= cap) u8().set(b, name); return BigInt(f.data.length); },
     store_read: (i, dst) => { u8().set(store[i].data, dst); },
+    store_time: (i) => BigInt(Math.floor(store[i]?.time || 0)),   // (SW_SAVES: the file's own time in the folder; SW_STATE: not known)
     // (written beside the file and renamed over it: a run that is stopped while it saves leaves the file of before, whole)
     store_save: (name, len, data, n) => { if (!saves) return; const p = savedPath(text(name, len)); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(`${p}.pisco-part`, new Uint8Array(memory.buffer, U(data), n)); fs.renameSync(`${p}.pisco-part`, p); },
     store_remove: (name, len) => { if (saves) fs.rmSync(savedPath(text(name, len)), { force: true }); },

@@ -35,7 +35,7 @@ pieces of 1 MiB, an image's and a folder's alike: a host must not make a request
 
 ## `host` functions
 
-49 functions, by the runtime that imports them (a module imports only its base's).
+50 functions, by the runtime that imports them (a module imports only its base's).
 
 | Function | Signature (C) | Imported by | Means |
 |---|---|---|---|
@@ -83,6 +83,7 @@ pieces of 1 MiB, an image's and a folder's alike: a host must not make a request
 | `store_read` | `void host_store_read(u32 index, void *dst)` | core | the bytes of stored file `index` |
 | `store_remove` | `void host_store_remove(const char *name, u32 len)` | core | what the app wrote at a path is gone |
 | `store_save` | `void host_store_save(const char *name, u32 len, const void *data, u32 n)` | core | what the app wrote at a path: kept by the host, apart from the image |
+| `store_time` | `s64 host_store_time(u32 index)` | core | when the host stored file `index`, milliseconds since 1970; 0 when it does not know |
 | `video_close` | `void host_video_close(u32 id)` | android-x64 |  |
 | `video_flush` | `void host_video_flush(u32 id)` | android-x64 |  |
 | `video_open` | `void host_video_open(u32 id, u32 mime, u32 mime_len, u32 width, u32 height, u32 ring)` | android-x64 | the host's decoders (web/run-node.mjs: ffmpeg): it writes each decoded frame into the decoder's ring |

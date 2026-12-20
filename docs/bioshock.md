@@ -17,8 +17,8 @@ Chrome the player drowned before it, as on some Windows PCs: the game's own faul
 recipe's `longest_frame` keeps from it ([The opening and long frames](#the-opening-and-long-frames)). From there
 one game was played by hand: into the lighthouse, down to the bathysphere, the ride with its film, the next
 level's load and its first scene, with no WebGPU error ([The lighthouse and Rapture](#the-lighthouse-and-rapture)).
-The game's saves are kept: the level's autosave is listed in the main menu of a new run and loads
-([Saves](#saves)). A person can play it in their own Chrome from the unpacked folder, with no flag
+The game's saves are kept: the level's autosave and a save by hand are listed in the main menu of a new run and
+load ([Saves](#saves)). A person can play it in their own Chrome from the unpacked folder, with no flag
 ([Play it in Chrome](#play-it-in-chrome)). The recipe names the installer and its steps, but `pisco build` has not
 made its image yet.
 
@@ -277,20 +277,29 @@ node tools/serve.mjs 7480 web out/bioshock/wasm stage     # this machine only (1
 - The game draws 1280x720 and the page scales it. The page has no button for full screen; Chrome's own works.
 - A tab is closed, the game is not ended, so `Running.ini` stays, and at the next start the game asks whether to
   put its options back. `MessageBox` shows nothing here and answers 1, neither yes nor no; the options stay.
+- Each start shows about 35 s of black before the menu.
 
-Tested in headless Chrome 159, a new profile each time:
+Tested in headless Chrome 159 with the flags Chrome has by itself (the runner's `--enable-unsafe-webgpu` and its
+autoplay flag left out) and a new profile, the module built from main with #390, #391 and #392 in it, 22 minutes,
+no WebGPU error:
 
-- With the flags Chrome has by itself (the runner's `--enable-unsafe-webgpu` and its autoplay flag left out): the
-  main menu 45 s after the page is opened, 33 s of them before the Direct3D device; a new game up to the
-  lighthouse's hall at 45 to 80 frames a second, no WebGPU error. The WebGPU features found are those the unsafe
-  flag gives (among them `texture-formats-tier1`, which the game's signed-byte target is drawn into), so nothing
-  is done without. The page's audio context is `suspended` until one key is pressed, and `running` a second after.
-- With the runner's flags, 19 minutes: a new game to the next level's autosave; the page opened again, the save
-  listed in the main menu and loaded; two minutes in the level.
+- The main menu 34 s after the page is opened, 33 s of them before the Direct3D device.
+- A new game by a scripted session to the lighthouse's hall, by hand to the lever, the ride, Welcome to Rapture and
+  its autosave; the radio taken, then SAVE, New Save in the pause menu. The page closed.
+- The address opened again: 9 kept files, CONTINUE in the main menu, LOAD GAME lists the save by hand above the
+  autosave. The save by hand loaded: the same place, the radio gone; a walk of 142 s over the dock and through its
+  hall. Closed and opened once more: CONTINUE loads the same save.
+- The WebGPU features found are those the unsafe flag gives (among them `texture-formats-tier1`, which the game's
+  signed-byte target is drawn into), so nothing is done without. In an earlier run of the same kind the page's
+  audio context was `suspended` until one key was pressed, and `running` a second after.
 - Not tested: a window on a screen.
 
-Chrome keeps what the page reads of the folders in its cache, although each read is asked from the server again:
-726 MiB after 6.5 minutes, 987 MiB after 19 minutes over two levels.
+The numbers are in [The lighthouse and Rapture](#the-lighthouse-and-rapture).
+
+Chrome keeps no copy of what the page reads of the folders: `tools/serve.mjs` tells it to store nothing of a folder
+it is given (#391). Its cache was 23 MiB after those 22 minutes, and the whole profile 230 MiB. Before, the cache
+was 726 MiB after 6.5 minutes and 987 MiB after 19 minutes over two levels: copies Chrome could never use again,
+since the server gave them no validator.
 
 ## Progress
 
@@ -666,8 +675,48 @@ without it:
 | all textures and buffers on the GPU | 284 MiB | 319 MiB |
 | the module's memory | 2,388 MiB | 2,372 MiB |
 
-The flames have their edges and tongues then. The larger mips come slowly: 23 files opened in 200 s, about one in
-6 s in the level, so the first flames the player sees at the surface are still soft. Why is not known.
+The flames have their edges and tongues then. The larger mips came slowly all the same: 23 files opened in 200 s,
+about one in 6 s in the level. That was [a signal that got lost](#the-file-readers-signal).
+
+### The file reader's signal
+
+The game reads its larger mips on a thread of its own (`0x10dad1e0`). When a file is read, the thread asks for the
+texture and waits, with no time-out, for an auto-reset event. Once a frame the main thread makes the textures asked
+for, and calls `SetEvent` and then at once `ResetEvent` on that event (`0x10bd0820`); nothing else ever sets it. On
+Windows the thread that waits is released by `SetEvent`, and the `ResetEvent` changes nothing. Our thread was woken
+and looked at the event after it had been cleared, so it waited for the next frame, and the next, until by chance it
+was quicker. It holds its queue's critical section meanwhile, and the thread that chooses the textures waits for
+that.
+
+A signal now ends the waits it can before its call returns ([spec](spec/platforms/windows.md#waits)). Measured on the
+same scene, NEW GAME up to the surface and standing there, 235 s in Chrome, one run each:
+
+| | before | after |
+|---|---|---|
+| waits of the file reader that ended | 17 | 111 |
+| in the level | one in 6.6 s | 1.1 a second |
+| waited in all | 84.6 s | 0.9 s |
+| the longest | 15.1 s | 0.04 s |
+
+### A save by hand
+
+SAVE in the pause menu, New Save, used to freeze the picture. Before it writes, the game asks the thread that chooses
+the textures to stand still, and waits for its answer in a loop: the signal above, `Sleep(4)`, again (`0x10bd03e0`).
+That thread waits for the critical section, and the file reader holds it until a signal reaches it. So the loop went
+on until one did by chance.
+
+Saved at the same spot, the bathysphere at the dock, in Chrome, on two builds that differ in the waits only:
+
+| | before | after |
+|---|---|---|
+| saves by hand | 1 | 3 |
+| the longest time without a frame | 68.1 s | 3.9 s |
+| the file reader's longest wait for its signal | 56.5 s, about 10,000 signals | 0.12 s |
+
+Before, the save was stored within 2 s of the end of that wait. After, each was stored about 5 s after the key. The
+first of the three was made from the level's autosave, with the radio taken; a new run listed it (1.06 MB, under
+`My Documents`) and loaded it: the same place, the hatch open, the radio gone, and the player walks. The file reader
+still keeps the section for 5 s and more while it reads one file after another, and a save waits for that.
 
 ### Inside the flames
 
@@ -704,7 +753,8 @@ the host's clock: 25 minutes, 97,266 frames, no WebGPU error (2026-12-19, before
   the dock seen from inside. The player's two bars appear, the hint "Pick up the RADIO" (E), Atlas speaks, and the
   player walks out.
 - **The menus.** The main menu gains CONTINUE once there is a save. The pause menu (Esc): RESUME, SAVE, LOAD,
-  OPTIONS, QUIT TO MAIN MENU, QUIT TO WINDOWS; SAVE is grey until Atlas has spoken. In both the game draws its own
+  OPTIONS, QUIT TO MAIN MENU, QUIT TO WINDOWS; SAVE is grey while a scene plays: at the dock until the radio is
+  taken and Atlas has finished speaking, about 35 s later. In both the game draws its own
   cursor, which follows the mouse one to one; the entry under it lights up and a click presses it. The game takes
   the mouse as relative motion (`rt/windows-x86/user32.c` adds it to the cursor); the page sends nothing else, and
   only while it holds the pointer.
@@ -727,8 +777,22 @@ Welcome to Rapture reached from it, and 2,317 MiB there when the level is loaded
 three were 1,488, 2,372 and 2,675 MiB.
 
 Seen and not followed: a round lamp outside the bathysphere at the dock is a plain yellow-white disc; the dock is
-very dark; textures stay soft for a while after a level's start ([The textures' size](#the-textures-size)). A save by
-hand (SAVE, "New Save") did not return in that run: #390.
+very dark. In that run textures stayed soft for a while after a level's start, and a save by hand (SAVE, "New
+Save") did not return: both were [the file reader's signal](#the-file-readers-signal).
+
+With that mended (#390), the run of [Play it in Chrome](#play-it-in-chrome), with a person's flags:
+
+| | |
+|---|---|
+| the flames at the surface | sharp from the first frame there (four pictures over 10 s) |
+| the loading screen of a new game | 35 s |
+| the loading screen of Welcome to Rapture, reached by the bathysphere | 24 s |
+| the save by hand, loaded from the main menu | 44 s |
+| a save by hand, from Enter to the file stored | 6 s, 4.3 s of them without a new frame |
+| frames a second in the lighthouse, at the session's checkpoints | 46 to 86 |
+| frames a second over the walk of 142 s at the dock | 72 on average (10,341 frames); 64 the median of windows of 3 s |
+| the longest time without a frame in that walk | 0.54 s; 4 of over 0.25 s |
+| the module's memory | 1,069 MiB at the menu, 2,115 in the lighthouse, 2,409 on arrival in Welcome to Rapture, 2,424 after the save, 2,315 with the save loaded in a new page |
 
 ### Saves
 
@@ -751,8 +815,15 @@ stores 16 files and removes 4 again; the second starts with 7 files of 1.39 MB, 
 GAME lists "Welcome to Rapture (AutoSave)" with the date and time of the first run, and Enter loads it: the loading
 screen, the arrival, the scene at the dock, the bars.
 
-- **The date** in the list is the one written inside the save, so it is right although a kept file's own time is
-  not kept. It is shown in UTC: a program here has no time zone.
+- **The date** in the list is the one written inside the save. It is shown in UTC: a program here has no time
+  zone.
+- **A kept file's time** is the time it was stored at (#392,
+  [spec](spec/platforms/windows.md#what-is-kept)). Before, every kept file had one fixed time, in 2019. The game
+  compares the time of its two settings files with that of `Default.ini` in its folder, and found them older at
+  every start but the first: two message boxes, "BioShock Settings are out of date", which nobody sees here and
+  which were answered 1. In three starts with the change there was none.
+- **A save by hand** is a file of its own beside the autosave, named by its date (`12_20_2026_2_44_20.bsb`,
+  1,065,550 bytes). LOAD GAME lists the newest first, and CONTINUE loads the newest.
 - **Size.** A save holds one part for each level visited (231 KB for the lighthouse; `Default.ini` allows 2 MiB a
   level), so a late save is some MiB to tens of MiB, and every kept file is in the module's memory from the start.
   Twenty late saves would be 80 MiB or more of a 32-bit program's memory.
@@ -787,6 +858,10 @@ That found the way in two sessions of 25 minutes. A save is the better start for
   instruction after a `cpuid` probe. It was not reached.
 - **`pisco build` of the recipe**: an image of 22 GB. The recipe has not been built that way yet; its lift from
   the image's own files should be the one measured here, since the files are the same by sha256.
+- Saves: made and loaded at the bathysphere only ([above](#a-save-by-hand)); not yet in a later level, nor with a
+  save of a Windows PC.
+- **A save takes 5 to 6 s**, 4 of them without a frame: the file reader keeps its queue's lock for 5 s and more
+  while it reads one file after another, and a save waits for it ([above](#a-save-by-hand)).
 
 ## Milestones
 
