@@ -45,7 +45,7 @@ if (cmd === 'make') {
   fs.writeFileSync(path.join(dir, 'config.ini'), '[bigapp]\r\nname=bigapp\r\n');
   let left = mb * MiB;
   const big = Math.floor(left / 8) + 12345; bytes('big.bin', big); left -= big;
-  // many files of 1 to 48 MB (one of them more than 64 MiB would be: these are fetched whole by the page)
+  // many files of 1 to 48 MB (above 64 MiB they would have hashes by piece: from a drive.json these are fetched whole by the page)
   for (let i = 0; left > 64 * 1024; i++) { const s = Math.min(left, MiB + ((i * 7919) % 47) * MiB + i * 131); bytes(`data/${String(i % 16).padStart(2, '0')}/part-${String(i).padStart(4, '0')}.bin`, s); left -= s; }
   for (let i = 0; i < 64; i++) bytes(`small/s${i}.txt`, 1 + i * 61);
   fs.writeFileSync(path.join(dir, 'small/empty.dat'), '');

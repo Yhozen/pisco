@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // fixtures/bigread: a Windows program that reads its app's files back through the runtime's file system (rt/vfs.c:
-// the host's read_file, by ranges), for tests/run.sh bigapp, a generated app of gigabytes (docs/images.md#large-apps).
+// the host's read_file, by ranges), for tests/run.sh bigapp, a generated app of gigabytes (docs/images.md#large-apps),
+// and tests/run.sh pagereads, what a page asks a web server for.
 //   bigread [file...]                           each file, or every file below its folder when none is named:
 //                                               "file <path> <size> <hash>", then "files <count> <bytes>"
-//   bigread ranges <file> <offset> <length>...  those ranges of the file (SetFilePointerEx): "range <offset> <length> <hash>"
+//   bigread ranges <file> <offset> <length>...  those ranges of the file (SetFilePointerEx): "range <offset> <length> <hash>";
+//                                               "-- <file> <offset> <length>..." after them: of another file, "in <file>" first
+//   bigread once <file>                         the whole file with one ReadFile: "once <size> <hash>"
 //   bigread ini                                 config.ini in its folder: read, "run=<n>" added, read again: "ini <lines> <last line>"
 // <hash>: 32-bit FNV-1a over the bytes' 32-bit little-endian words, the last short word padded with zeros, in hex.
 #include <windows.h>
@@ -57,11 +60,23 @@ static void walk(const char *dir) {
 }
 
 int main(int argc, char **argv) {
-  if (argc > 1 && !strcmp(argv[1], "ranges")) {
+  if (argc == 3 && !strcmp(argv[1], "once")) {
+    HANDLE h = CreateFileA(argv[2], GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
+    if (h == INVALID_HANDLE_VALUE) fail("cannot open", argv[2]);
+    DWORD size = GetFileSize(h, 0), n = 0; unsigned char *all = malloc(size ? size : 1);
+    if (!all || !ReadFile(h, all, size, &n, 0)) fail("cannot read", argv[2]);
+    CloseHandle(h);
+    printf("once %lu %08x\n", n, fnv(2166136261u, all, n));
+  } else if (argc > 1 && !strcmp(argv[1], "ranges")) {
     if (argc < 5) { printf("bigread ranges <file> <offset> <length>...\n"); return 2; }
     HANDLE h = CreateFileA(argv[2], GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
     if (h == INVALID_HANDLE_VALUE) fail("cannot open", argv[2]);
     for (int i = 3; i + 1 < argc; i += 2) {
+      if (!strcmp(argv[i], "--")) {   // (another file: its name, then its first offset is at i + 2)
+        CloseHandle(h); h = CreateFileA(argv[i + 1], GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
+        if (h == INVALID_HANDLE_VALUE) fail("cannot open", argv[i + 1]);
+        printf("in %s\n", argv[i + 1]); continue;
+      }
       LARGE_INTEGER at; at.QuadPart = _strtoi64(argv[i], 0, 10); long long len = _strtoi64(argv[i + 1], 0, 10);
       if (!SetFilePointerEx(h, at, 0, FILE_BEGIN)) fail("cannot seek in", argv[2]);
       unsigned long long got; unsigned x = hash(h, argv[2], len, &got);

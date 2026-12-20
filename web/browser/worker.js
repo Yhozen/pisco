@@ -72,17 +72,18 @@ function run(d, stateLib = null) {
   // (a 32-bit app with more than 2 GiB of memory: its addresses come as negative i32s; as unsigned, each argument
   // that is a number, as in Node. A wasm64 build's come as BigInts, which the functions above take)
   if (!wide) for (const [k, f] of Object.entries(wasi)) wasi[k] = (...a) => f(...a.map((x) => (typeof x === 'number' ? x >>> 0 : x)));
-  // the app's files, fetched on first use (a synchronous request: workers may block) and kept while they fit in HELD
-  // bytes, the file read longest ago going first: a game of 22 GB reads gigabytes of them in a session, and a worker
-  // that kept them all ran out of memory (docs/images.md#large-apps). One read again after it went is fetched again
-  // (the browser's HTTP cache has it: its URL never changes) and checked again. A missing file is kept as null
-  const files = new Map(), HELD = 256 << 20; let held = 0;
+  // the app's files, fetched on first use (a synchronous request: workers may block). A file of at most PIECE bytes is
+  // fetched whole, and so is a file of a drive.json drive that has no hashes by piece, since it is checked against its
+  // hash; any other by pieces, as it is read (below). Both are kept while they fit in HELD bytes a thread, what was
+  // read longest ago going first, and the pieces in PIECES of those: a game of 22 GB reads gigabytes of files in a
+  // session, and a worker that kept them all ran out of memory (docs/images.md#large-apps). What went is fetched again
+  // (a file named by its hash is in the browser's HTTP cache: its URL never changes) and checked again. A missing file
+  // is kept as null
+  const PIECE = 1 << 20, HELD = 256 << 20, PIECES = 64 << 20;
+  const files = new Map(); let held = 0, heldPieces = 0;
   const kept = (name) => { const f = files.get(name); if (f !== undefined) { files.delete(name); files.set(name, f); } return f; };
-  const keep = (name, data) => {
-    held += data ? data.length : 0; files.set(name, data);
-    for (const [k, v] of files) { if (held <= HELD || k === name) break; files.delete(k); held -= v ? v.length : 0; }
-  };
-  const LARGE = 64 << 20;   // (bytes: a file larger is read by ranges)
+  const trim = (name) => { for (const [k, v] of files) { if (held + heldPieces <= HELD || k === name) break; files.delete(k); held -= v ? v.length : 0; } };
+  const keep = (name, data) => { held += data ? data.length : 0; files.set(name, data); trim(name); };
   const enc_ = (p) => p.split('/').map(encodeURIComponent).join('/');
   // a name the runtime asks for: in the app's folder, or "c:/..." on the drive. An app run from a folder has no
   // drive: the folder stands for it, as in Node (web/run-node.mjs), so a DLL lifted from WINDOWS/system32 below the
@@ -92,8 +93,9 @@ function run(d, stateLib = null) {
   // a request sent; false when it could not be made. A blob URL of an OPFS file (?from=opfs) stops working once the
   // file is changed or removed while the app runs: the request throws instead of answering 404, and the file is then
   // missing, as a 404 is
-  const sent = (x, h) => {
-    try { x.send(); return true; } catch (e) { bus.postMessage({ out: `pisco: ${h ?? 'a file'} changed or was removed while the app ran (${e.message}): not read\n` }); return false; }
+  const said = new Set(), say = (what, why) => { if (!said.has(what)) { said.add(what); bus.postMessage({ out: `pisco: ${what} ${why}\n` }); } };   // (once for each)
+  const sent = (x, what) => {
+    try { x.send(); return true; } catch (e) { say(what, `changed or was removed while the app ran (${e.message}): not read`); return false; }
   };
   const file = (name) => {
     if (!files.has(name)) {
@@ -101,7 +103,7 @@ function run(d, stateLib = null) {
       let data = null;
       if (u) {
         const x = new XMLHttpRequest(); x.open('GET', u, false); x.responseType = 'arraybuffer';
-        if (!sent(x, h)) { keep(name, null); return null; }
+        if (!sent(x, h ?? name)) { keep(name, null); return null; }
         if (x.status === 200) { data = new Uint8Array(x.response); bus.postMessage({ fetched: data.length }); }
         // a file named by its hash is checked against it (docs/spec/image.md#an-image-over-http)
         if (data && h && sha256(data) !== h) { bus.postMessage({ out: `pisco: ${u} does not have that sha256: not read\n` }); data = null; }
@@ -110,20 +112,38 @@ function run(d, stateLib = null) {
     }
     return kept(name);
   };
-  // piece i of a large file (drive.json's `pieces`, docs/spec/image.md#an-image-over-http) by a Range request, checked
-  // against its hash; the last few kept (the guest reads a disk 64 KB at a time, so 16 times from each piece)
-  const PIECE = 1 << 20, pieces = new Map();
-  const piece = (u, i, hashes, size) => {
-    const key = `${u} ${i}`; if (pieces.has(key)) return pieces.get(key);
-    const a = i * PIECE, b = Math.min(size, a + PIECE) - 1;
+  // piece i of a file read by pieces, with a Range request: a game reads a texture of 700 KB out of a file of 50 MB, or
+  // an archive of 88 MB a few bytes at a time, and needs neither the whole file nor a request a read. The pieces after it
+  // up to `last` that are not here are asked for with it, at most RUN together: one read of many MB is a few requests.
+  // Each is checked against its hash when there are hashes (drive.json's `pieces`, docs/spec/image.md#an-image-over-http).
+  // null when it is not to be had (a message says why), or when the server sent the whole file instead of the range: a
+  // folder's is then in `files`, kept as a small one is
+  const pieces = new Map(), RUN = 16;
+  const piece = (name, url, i, last, size, hashes) => {
+    const key = (k) => `${k} ${name}`, have = pieces.get(key(i));
+    if (have) { pieces.delete(key(i)); pieces.set(key(i), have); return have; }
+    let n = 1; while (n < RUN && i + n <= last && !pieces.has(key(i + n))) n++;
+    const a = i * PIECE, b = Math.min(size, a + n * PIECE) - 1, u = url();
     const x = new XMLHttpRequest(); x.open('GET', u, false); x.responseType = 'arraybuffer'; x.setRequestHeader('Range', `bytes=${a}-${b}`);
-    if (!sent(x, hashes?.[i])) return null;
-    let data = x.status === 206 ? new Uint8Array(x.response) : x.status === 200 ? new Uint8Array(x.response).slice(a, b + 1) : null;
-    if (data) bus.postMessage({ fetched: data.length });
-    if (data && hashes && sha256(data) !== hashes[i]) { bus.postMessage({ out: `pisco: ${u}: its piece ${i} does not have its sha256: not read\n` }); data = null; }
-    if (!data) return null;
-    pieces.set(key, data); if (pieces.size > 8) pieces.delete(pieces.keys().next().value);
-    return data;
+    if (!sent(x, hashes?.[i] ?? name)) return null;
+    // (a folder's file that has another size now: the app reads what is there, as it would of a disk)
+    const now = hashes ? NaN : parseInt(x.getResponseHeader('Content-Range')?.split('/')[1]);
+    if (now >= 0 && now !== size) say(name, `changed while the app ran (${size} bytes before, ${now} now)`);
+    let data = x.status === 206 || x.status === 200 ? new Uint8Array(x.response) : null;
+    if (!data) { say(name, `could not be read (HTTP ${x.status}) while the app ran`); return null; }
+    bus.postMessage({ fetched: data.length });
+    if (x.status === 200) { if (!hashes) { keep(name, data); return null; } data = data.subarray(a, b + 1); }
+    let first = null;
+    for (let k = 0; k < n && k * PIECE < data.length; k++) {
+      // (a copy of its own, unless it is all there is: a piece kept must not keep the others' memory)
+      const part = data.length === data.buffer.byteLength && data.length <= PIECE ? data : data.slice(k * PIECE, (k + 1) * PIECE);
+      if (hashes && sha256(part) !== hashes[i + k]) { bus.postMessage({ out: `pisco: ${u}: its piece ${i + k} does not have its sha256: not read\n` }); break; }
+      if (k === 0) first = part;
+      if (part.length === Math.min(PIECE, size - (i + k) * PIECE)) { pieces.set(key(i + k), part); heldPieces += part.length; }   // (not one cut short)
+    }
+    for (const [k, v] of pieces) { if (heldPieces <= PIECES) break; pieces.delete(k); heldPieces -= v.length; }
+    trim(null);
+    return first;
   };
   // a file's size or kind, or a folder's listing, asked once: the server's files never change while the app runs (its
   // writes stay in rt/vfs.c's overlay), and each request blocks the app's thread for a round trip (Tag reopens its
@@ -152,33 +172,23 @@ function run(d, stateLib = null) {
     adec_flush: (id) => bus.postMessage({ media: { audio: { flush: { id } } } }),
     adec_close: (id) => bus.postMessage({ media: { audio: { close: { id } } } }),
     read_file: (name, nlen, off, len, dst) => {
-      const n = text(name, nlen), o = Number(off), l = Number(len);
-      // a large file on a drive.json drive: the pieces that hold the bytes asked for, each checked against its hash
-      const ps = driveIndex && !files.has(n) ? indexed().pieces(driveName(n, folder)) : null;
-      if (ps) {
-        const p = driveName(n, folder), size = indexed().stat(p), end = Math.min(o + l, size); let k = 0;
-        for (let at = o; at < end;) {
-          const b = piece(fileUrl(filesAt, indexed().sha256(p)), Math.floor(at / PIECE), ps, size); if (!b) return k;
-          const from = at % PIECE, m = Math.min(b.length - from, end - at); if (m <= 0) break;
-          u8().set(b.subarray(from, from + m), Number(dst) + k); k += m; at += m;
+      const n = text(name, nlen), o = Number(off), l = Number(len), to = Number(dst);
+      if (!files.has(n)) {
+        const p = driveIndex ? driveName(n, folder) : null, hashes = p === null ? null : indexed().pieces(p);
+        const size = p === null ? +(ask(n, 'stat') ?? 0) : hashes ? indexed().stat(p) : 0;
+        if (size > PIECE) {
+          const url = p === null ? () => urlOf(n) : () => fileUrl(filesAt, indexed().sha256(p)), end = Math.min(o + l, size); let k = 0;
+          for (let at = o; at < end && !files.has(n);) {
+            const i = Math.floor(at / PIECE), b = piece(n, url, i, Math.floor((end - 1) / PIECE), size, hashes), from = at - i * PIECE;
+            if (!b) { if (files.has(n)) break; return k; }   // (files.has: the server sent the whole file)
+            const m = Math.min(b.length - from, end - at); if (m <= 0) return k;
+            u8().set(b.subarray(from, from + m), to + k); k += m; at += m;
+          }
+          if (!files.has(n)) return k;
         }
-        return k;
-      }
-      // a large file of a folder (a machine's disk, read 64 KB at a time as the guest uses it; a game's archive, read
-      // a few bytes at a time): by the same pieces, unchecked, not the whole file and not a request a read (a game
-      // that reads its shader cache of 88 MB made 141,000 requests in its start)
-      const large = !driveIndex && !files.has(n) ? +(ask(n, 'stat') ?? 0) : 0;
-      if (large > LARGE) {
-        const u = urlOf(n), end = Math.min(o + l, large); let k = 0; if (!u) return 0;
-        for (let at = o; at < end;) {
-          const b = piece(u, Math.floor(at / PIECE), null, large); if (!b) return k;
-          const from = at % PIECE, m = Math.min(b.length - from, end - at); if (m <= 0) break;
-          u8().set(b.subarray(from, from + m), Number(dst) + k); k += m; at += m;
-        }
-        return k;
       }
       const f = file(n); if (!f) return 0;
-      const src = f.subarray(o, o + l); u8().set(src, Number(dst)); return src.length;
+      const src = f.subarray(o, o + l); u8().set(src, to); return src.length;
     },
     stat: (name, nlen) => { const r = ask(text(name, nlen), 'stat'); return r === null ? -1n : BigInt(r); },
     // a file's time, seconds since 1970 (0: none; a server that does not answer ?mtime gives none)

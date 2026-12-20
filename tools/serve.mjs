@@ -10,8 +10,9 @@
 // An extra dir that is an app image (web/image.mjs) is served as it is (index.json, blobs/...), and its C: drive, the
 // file layers stacked, below /files/<n>/c/ (with ?stat, ?mtime and ?list as for a folder; a Range is read from the layer).
 // A plain file is sent with its type, answers a Range, and is compressed (br or gzip, as the browser asks) when that
-// makes it smaller; a folder's index.html is sent for the folder, and <name>.html for <name> when <name> is no file
-// (as the site's assets do: the store's pages). Files named by their hash (below blobs/sha256/ or
+// makes it smaller, but not a file of a folder given on the command line (/files/<n>/): it goes no further than this
+// machine, and compressing a game's file of 50 MB took 0.8 s before its first byte. A folder's index.html is sent for
+// the folder, and <name>.html for <name> when <name> is no file (as the site's assets do: the store's pages). Files named by their hash (below blobs/sha256/ or
 // files/sha256/: an image exported by tools/web-export.mjs) are said never to change; the rest are checked each time,
 // but a file of a folder given on the command line (/files/<n>/) is not kept by the browser at all (`no-store`):
 // it is on this machine's disk already (tests/serve-cache.mjs).
@@ -62,7 +63,7 @@ async function sniff(file, st) {
 }
 // `given`: a file of a folder given on the command line (/files/<n>/), an app's own files on this machine's disk. The
 // browser is told not to keep it (`no-store`): with `no-cache` and no validator it asked for every file again and
-// kept a copy all the same, 987 MiB of a game's files in 19 minutes of play
+// kept a copy all the same, 987 MiB of a game's files in 19 minutes of play. It is sent as it is, not compressed
 async function sendFile(req, res, file, st, head, p, given) {
   const type = types[path.extname(file).toLowerCase()] || (immutable(p) ? await sniff(file, st) : 'application/octet-stream');
   const h = { ...head, 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': immutable(p) ? 'public, max-age=31536000, immutable' : given ? 'no-store' : 'no-cache', 'Vary': 'Accept-Encoding' };
@@ -70,12 +71,13 @@ async function sendFile(req, res, file, st, head, p, given) {
   if (range && (range[1] || range[2])) {
     let a = range[1] ? +range[1] : Math.max(0, st.size - +range[2]), b = range[1] && range[2] ? Math.min(+range[2], st.size - 1) : st.size - 1;
     if (a >= st.size || a > b) { res.writeHead(416, { ...h, 'Content-Range': `bytes */${st.size}` }).end(); return; }
+    res.sent = `${b - a + 1} of ${st.size}`;
     res.writeHead(206, { ...h, 'Content-Range': `bytes ${a}-${b}/${st.size}`, 'Content-Length': b - a + 1 });
     if (req.method === 'HEAD') res.end(); else fs.createReadStream(file, { start: a, end: b }).pipe(res);
     return;
   }
   const accept = req.headers['accept-encoding'] || '', enc = /\bbr\b/.test(accept) ? 'br' : /\bgzip\b/.test(accept) ? 'gzip' : null;
-  const z = enc && st.size >= 1024 && !packed.has(path.extname(file).toLowerCase()) ? await compressed(file, st, enc).catch(() => null) : null;
+  const z = enc && !given && st.size >= 1024 && !packed.has(path.extname(file).toLowerCase()) ? await compressed(file, st, enc).catch(() => null) : null;
   res.sent = z ? `${z.length} ${enc} (${st.size})` : `${st.size}`;
   if (z) { res.writeHead(200, { ...h, 'Content-Encoding': enc, 'Content-Length': z.length }).end(req.method === 'HEAD' ? undefined : z); return; }
   res.writeHead(200, { ...h, 'Content-Length': st.size });
