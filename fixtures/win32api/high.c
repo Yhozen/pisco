@@ -3,7 +3,8 @@
 // stack and the image. Windows gives a program blocks and regions there; so must the runtime (rt/process.c, sbrk).
 // It takes 48 regions of 8 MiB (more than the memory it starts with and that range hold together), then allocates,
 // grows and frees 400,000 heap blocks of 1 byte to 1 MiB in two threads, and checks every block's bytes and that no
-// block touches the image. expected-high.txt is what that should print; it was not run under Wine, whose own heap
+// block touches the image. Then blocks that grow while other threads take blocks, and some that cannot grow.
+// expected-high.txt is what that should print; it was not run under Wine, whose own heap
 // chooses other places. No C runtime of its own (build.sh).
 typedef unsigned int u32; typedef unsigned char u8;
 #define W32(ret) __declspec(dllimport) ret __stdcall
@@ -59,8 +60,41 @@ static void blocks(void) {
   for (u32 i = 0; i < 2; i++) for (u32 k = 0; k < SLOTS; k++) if (w[i].p[k]) { left += wrong(w[i].p[k], w[i].n[k], k); HeapFree(GetProcessHeap(), 0, w[i].p[k]); }
   P("heap blocks in two threads: refused %u, wrong %u, on the image %u, some below it %d\n", w[0].refused + w[1].refused, w[0].bad + w[1].bad + left, w[0].on + w[1].on, w[0].below + w[1].below > 0);
 }
+// One thread grows blocks of 40 bytes, so that each moves and gives its place back; two take blocks of that size,
+// ask for their size and give them back. A block given back by the growing one is another's at once, and its size
+// must be the other's
+static volatile int growing = 1;
+static u32 __stdcall takers(void *arg) {
+  void *h = GetProcessHeap(); u32 *bad = arg; u8 *p[8];
+  while (growing) {
+    for (u32 i = 0; i < 8; i++) p[i] = HeapAlloc(h, 0, 33 + i % 8);
+    for (u32 i = 0; i < 8; i++) { *bad += HeapSize(h, 0, p[i]) != 33 + i % 8; HeapFree(h, 0, p[i]); }
+  }
+  return 0;
+}
+static void grown(void) {
+  static u32 bad[3]; void *h = GetProcessHeap(), *t[2];
+  for (u32 i = 0; i < 2; i++) t[i] = CreateThread(0, 0, takers, &bad[i], 0, 0);
+  for (u32 i = 0; i < 300000; i++) {
+    u8 *p = HeapAlloc(h, 0, 40), *q = HeapReAlloc(h, 0, p, 200);
+    bad[2] += !q || HeapSize(h, 0, q) != 200; HeapFree(h, 0, q);
+  }
+  growing = 0; for (u32 i = 0; i < 2; i++) WaitForSingleObject(t[i], 0xFFFFFFFF);
+  P("blocks grown in one thread and taken in two others: sizes wrong %u\n", bad[0] + bad[1] + bad[2]);
+}
+// A block that cannot grow stays as it is: its address, its size, its bytes
+static void refused(void) {
+  void *h = GetProcessHeap(); u32 right = 0;
+  for (u32 n = 10; n <= 1000000; n *= 10) {
+    u8 *p = HeapAlloc(h, 0, n); fill(p, 0, n, 5);
+    void *q = HeapReAlloc(h, 0, p, 0xC0000000u);   // 3 GiB
+    right += !q && HeapSize(h, 0, p) == n && !wrong(p, n, 5);
+    p = HeapReAlloc(h, 0, p, n + 100); right += p && HeapSize(h, 0, p) == n + 100 && kept(p, n, 5); HeapFree(h, 0, p);
+  }
+  P("6 blocks asked to grow to 3 GiB: %u of 12 checks right (refused, the size and bytes as before; then 100 bytes more)\n", right);
+}
 void start(void) {
   P("the image at 0x%x\n", (u32)&__ImageBase);
-  regions(); blocks(); regions();
+  regions(); blocks(); regions(); grown(); refused();
   ExitProcess(0);
 }
