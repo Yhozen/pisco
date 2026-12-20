@@ -544,6 +544,7 @@ reasoning and the measurements that chose it: [folded](folded.md#kernel-as-an-ap
 - x87 is emulated with doubles (no 80-bit precision) for Windows and console apps, which run it at 53 bits; a
   Linux app's registers keep 64 bits (`rt/cpu.h` `fpx`), its transcendental instructions compute in doubles.
   `fbld`, `fbstp` and the x87 tag word are not lifted.
-- Memory protection, guard pages and write watches do not exist; the VFS keeps S:\ and (Windows desktop apps) what a
-  app writes in its own folder, not deletions of its own files.
+- Memory protection, guard pages and write watches do not exist; the VFS keeps S:\ and (Windows desktop apps) what an
+  app writes in its own folder and under its user's folders ([what is kept](spec/platforms/windows.md#what-is-kept)), not
+  deletions of the image's files, and not a kept file's time.
 - One wait list serves all waits (events, semaphores, mutexes, address waits): correct, not fast with many threads.

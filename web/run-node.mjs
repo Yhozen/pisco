@@ -66,11 +66,12 @@ if (isMainThread) {
   const memory = appMemory(mem), wide = !!mem?.memory64;
   const tids = new Int32Array(new SharedArrayBuffer(4)); tids[0] = 1;
   // SW_SAVES=<folder>: what the app keeps between runs (rt/vfs.c) lives there: its persistent storage (S:\) at the
-  // top, and a Windows desktop app's writes in its own folder (the top layer over it) in <folder>/@game
+  // top, a Windows desktop app's writes in its own folder (the top layer over it) in <folder>/@game, and what it
+  // writes under its user's folders (C:\Users\player, C:\Documents and Settings\player) in <folder>/@c
   const saves = process.env.SW_SAVES ? path.resolve(process.env.SW_SAVES) : null, store = [];
   const walk = (d, rel, mount) => { let es = []; try { es = fs.readdirSync(d, { withFileTypes: true }); } catch {} for (const e of es) {
     const p = path.join(d, e.name), r = rel ? `${rel}/${e.name}` : e.name;
-    if (e.isDirectory() && !rel && e.name.startsWith('@')) walk(p, '', e.name.slice(1)); else if (e.isDirectory()) walk(p, r, mount); else store.push({ name: `${mount}/${r}`, data: fs.readFileSync(p) }); } };
+    if (e.isDirectory() && !rel && e.name.startsWith('@')) walk(p, '', e.name.slice(1)); else if (e.isDirectory()) walk(p, r, mount); else if (!e.name.endsWith('.pisco-part')) store.push({ name: `${mount}/${r}`, data: fs.readFileSync(p) }); } };
   if (saves) walk(saves, '', 'pls');
   // the null GPU back end's account of the explicit records (Direct3D 9): a run in which any was inconsistent fails
   let gpu = null, state = null; const say = (s) => fs.writeSync(2, `pisco: ${s}\n`);
@@ -340,7 +341,8 @@ if (isMainThread) {
     },
     store_info: (i, name, cap) => { const f = store[i]; if (!f) return -1n; const b = Buffer.from(f.name + '\0'); if (b.length <= cap) u8().set(b, name); return BigInt(f.data.length); },
     store_read: (i, dst) => { u8().set(store[i].data, dst); },
-    store_save: (name, len, data, n) => { if (!saves) return; const p = savedPath(text(name, len)); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, new Uint8Array(memory.buffer, U(data), n)); },
+    // (written beside the file and renamed over it: a run that is stopped while it saves leaves the file of before, whole)
+    store_save: (name, len, data, n) => { if (!saves) return; const p = savedPath(text(name, len)); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(`${p}.pisco-part`, new Uint8Array(memory.buffer, U(data), n)); fs.renameSync(`${p}.pisco-part`, p); },
     store_remove: (name, len) => { if (saves) fs.rmSync(savedPath(text(name, len)), { force: true }); },
     frame_dump: (pixels, width, height, frame) => {
       // SW_SHOT=<file.png>: the last frame presented, as a PNG (written at most every half second)

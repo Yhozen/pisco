@@ -21,7 +21,37 @@ GDK's console build, whose kernel is a Windows one).
   user's folders; its own page in `bases/` lists them ([base.md](../base.md)).
 - The app's folder (`{app}`) is the folder of `run.exe` unless the first extract step says otherwise. Its working
   folder at start is that folder.
-- What the app writes is kept by the host, apart from the image, keyed by the app's `name`.
+- What the app writes is kept by the host, apart from the image, keyed by the app's `name`: [What is kept](#what-is-kept).
+
+## What is kept
+
+An app's drive is the image's, and what the app writes lies over it for one run. Of that, a host keeps these files
+for the next run, for an app of `base/windows-x86` or `base/windows-x64`:
+
+| Where | What is kept |
+|---|---|
+| the app's folder | the files the app made or changed there |
+| the user's folders | the files the app made or changed below `C:\Documents and Settings\` (`base/windows-x86`: the profile `player`, and `All Users`), below `C:\Users\` and below `C:\ProgramData\` (`base/windows-x64`). The shell's folders (`SHGetFolderPath`, `SHGetKnownFolderPath`: application data, local application data, documents, the desktop, saved games, the common application data) and the profile the environment names (`USERPROFILE`) are all there, so a game's saves and settings are kept wherever among them it puts them |
+| `S:\` | every file |
+
+Nothing else is: not the rest of `C:` (`C:\WINDOWS`, `C:\Program Files`), not `T:\`, and not a temporary file: the
+folder `GetTempPath` and the environment (`TEMP`, `TMP`) name is outside the user's folders, and a profile's own
+`Local Settings\Temp` and `AppData\Local\Temp` are left out of them.
+
+- **When.** A file is kept, whole, when the app closes it after opening it for writing, when the app renames it
+  (under its new name; the old name is kept no longer), and at the process's end when it is still open. A file the
+  app deletes is kept no longer. The app does not wait for the host: a host may store the file after the call
+  returns.
+- **Whole or not at all.** A host must not leave part of a file: when a run ends while a file is being stored (the
+  tab is closed, the process is stopped), the next run finds the file as it was kept before, or not at all if it
+  never was. The page writes a file to OPFS through a writable stream, which replaces the file when it is closed;
+  Node writes beside the file and renames. Two files of one save are not stored together: the one may be new and
+  the other old.
+- **At the start** the host hands the kept files to the app's module, every one of them: their bytes are in the
+  app's memory from then on, whether it opens them or not.
+- **What is not kept:** a folder by itself (a kept file's folders are there, an empty folder the app made is not), a
+  file's time (a kept file has the time the runtime gives a file of no time), and the deletion of a file of the
+  image (it is there again in the next run).
 
 ## Text
 
