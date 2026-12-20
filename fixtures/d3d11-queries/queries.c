@@ -128,9 +128,9 @@ int main(int argc, char **argv) {
   printf("queries: 30 events, timestamps and disjoint ones ended after an occlusion query: %d answered before it, %d wrong, %d timestamps behind the one before\n", early, wrong, back_in_time);
 
   // D3D11_ASYNC_GETDATA_DONOTFLUSH: never answered while its batch is not sent; without it asking sends the batch
-  int answered = 0; counted(q, 6); for (int i = 0; i < 200; i++) { answered += ask(q, &v, 8, D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_FALSE; if (i % 50 == 0) Sleep(1); }
+  int answered = 0; counted(q, 6); for (int i = 0; i < 1000000; i++) answered += ask(q, &v, 8, D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_FALSE;
   flush(); while (ask(q, &v, 8, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_FALSE) Sleep(0);
-  printf("queries: not sent, asked 200 times with DONOTFLUSH: answered %d times; once sent: %llu", answered, v);
+  printf("queries: not sent, asked a million times with DONOTFLUSH: answered %d times; once sent: %llu", answered, v);
   counted(q, 7); printf("; asked without it: %llu\n", wait_count(q));
 
   D3D11_QUERY_DESC pd = {D3D11_QUERY_OCCLUSION_PREDICATE, 0}; ID3D11Predicate *seen, *unseen; BOOL b[2];

@@ -1,0 +1,68 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# tests/gfx/d3d11-queries.sh: the answers of Direct3D 11's queries, which the back end writes while it reads on
+# (docs/ezengine.md, "Queries, without waiting"), on fixtures/d3d11-queries: a program of our own for both widths, with
+# shaders it writes itself (no game file, no shader compiler, no Wine). Its lines are fixtures/d3d11-queries/expected.txt:
+# a query over three batches, begun again before its answer, let go before it, 40 batches of them at once, events and
+# timestamps ended after one, GetData with and without D3D11_ASYNC_GETDATA_DONOTFLUSH, a predicate, a read back and a
+# ResizeBuffers while answers are due, and frames that ask for an answer two frames later.
+# fixtures/d3d11-queries/build.sh builds it, tools/build-app.sh lifts it on base/windows-x64 and base/windows-x86.
+# node    both, strict, in Node: the null back end gives a query one sample a draw (each draws one pixel) 0, 5 and 40 ms
+#         after its list ran (SW_GPU_COUNTS): the lines without " gpu ", and at most 16 answers owed at once, reached.
+#         Then --leave, which ends the program with 6 answers due: exit 0.
+# chrome  both in headless Chrome (WebGPU): all the lines, no WebGPU error, at most 16 answers owed at once; and --leave.
+#         With GPU=host the machine's own GPU draws.
+# D3D11QUERIES_PARTS=node,chrome chooses the parts (default both). A run where no part ran is a FAIL.
+# Environment: MINGW (see build.sh), JOBS (compiles, default 2), CHROME, GPU.
+set -uo pipefail
+root=$(cd "$(dirname "$0")/../.." && pwd); cd "$root"
+if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; fi
+d=out/d3d11-queries; fail=0; ran=0; want=fixtures/d3d11-queries/expected.txt
+parts=${D3D11QUERIES_PARTS:-node,chrome}
+has() { case ",$parts," in *",$1,"*) return 0;; esac; return 1; }
+for x in ${parts//,/ }; do case $x in node|chrome) ;; *) echo "D3D11QUERIES_PARTS: no part $x (node, chrome)"; echo FAIL; exit 1;; esac; done
+result() { printf '%-6s %-18s %s%s\n' "$1" "$2" "$3" "${4:+ ($4)}"; [ "$3" = PASS ] || fail=1; }
+mkdir -p $d
+fixtures/d3d11-queries/build.sh $d > $d.fixture.log 2>&1 || { tail -5 $d.fixture.log; echo "the fixture did not build ($d.fixture.log)"; echo FAIL; exit 1; }
+for w in 64:windows-x64 32:windows-x86; do
+  n=${w%%:*}; app=$d/app$n/app.wasm
+  if [ ! -f $app ] || [ ! $app -nt $d/queries$n.exe ] || [ -n "$(find rt bases/${w##*:} tools/build-app.sh target/release/lifter -newer $app -print 2>/dev/null | head -1)" ]; then
+    env JOBS=${JOBS:-2} BASE=${w##*:} tools/build-app.sh $d/queries$n.exe $d/app$n > $d/build$n.log 2>&1 || { tail -5 $d/build$n.log; echo "queries$n.exe did not lift or compile ($d/build$n.log)"; echo FAIL; exit 1; }
+  fi
+done
+lines() { grep '^queries: ' "$1" | tr -d '\r'; }
+most() { sed -n 's/.*gpu queries: the answers of [0-9]* lists written after the ring was read on, \([0-9]*\) owed at once.*/\1/p' "$1" | head -1; }
+# what a run should be: its exit code, its lines (filter: a grep -v for those not asked of it), its answers owed
+judge() { # part, name, exit code, output, filter
+  if [ $3 != 0 ]; then result $1 "$2" FAIL "exit $3: $4"
+  elif [ -n "$(grep -e '^gpu: WebGPU error' -e '^page exception' "$4" | head -1)" ]; then result $1 "$2" FAIL "$(grep -e '^gpu: WebGPU error' -e '^page exception' "$4" | head -1 | cut -c1-200)"
+  elif ! cmp -s <(lines "$4" | grep -v "$5") <(grep -v "$5" $want); then result $1 "$2" FAIL "prints otherwise than $want: $4"; diff <(lines "$4" | grep -v "$5") <(grep -v "$5" $want) | head -6
+  elif [ "$(most "$4")" != 16 ]; then result $1 "$2" FAIL "answers owed at once at most: \"$(most "$4")\", not 16: $4"
+  else result $1 "$2" PASS "$(lines "$4" | grep -vc "$5") lines; 16 answers owed at once at most"; fi
+}
+left() { # part, name, exit code, output
+  if [ $3 != 0 ] || ! grep -q '^queries: done, 6 answers due' "$4" || grep -q -e '^gpu: WebGPU error' -e '^page exception' "$4"; then result $1 "$2" FAIL "exit $3: $4"; else result $1 "$2" PASS "ended with 6 answers due"; fi
+}
+if has node; then
+  for n in 64 32; do
+    for ms in 0 5 40; do
+      o=$d/node$n-$ms.txt; SW_GPU_COUNTS=$ms SW_STRICT=1 SW_CLOCK=16667 timeout 120 node web/run-node.mjs $d/app$n/app.wasm $d/queries$n.exe > $o 2>&1
+      judge node "queries$n, $ms ms" $? $o ' gpu '
+    done
+    o=$d/node$n-leave.txt; SW_GPU_COUNTS=40 SW_STRICT=1 SW_CLOCK=16667 timeout 120 node web/run-node.mjs $d/app$n/app.wasm $d/queries$n.exe --leave > $o 2>&1; left node "queries$n --leave" $? $o
+  done
+  ran=1
+fi
+if has chrome; then
+  chrome=${CHROME:-}; [ -n "$chrome" ] || { [ "$(uname)" = Darwin ] && chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" || chrome=google-chrome; }
+  if [ ! -x "$chrome" ] && ! command -v "$chrome" > /dev/null; then echo "chrome: skipped (no $chrome)"
+  else
+    for n in 64 32; do for a in "" --leave; do
+      o=$d/chrome$n$a.txt; env CHROME="$chrome" SW_STRICT=1 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $d/app$n/app.wasm $d/queries$n.exe $a > $o 2>&1; rc=$?
+      if [ -z "$a" ]; then judge chrome queries$n $rc $o ' no such line '; else left chrome "queries$n --leave" $rc $o; fi
+    done; done
+    ran=1
+  fi
+fi
+[ $ran = 1 ] || fail=1
+[ $fail = 0 ] && echo PASS || { echo FAIL; exit 1; }
