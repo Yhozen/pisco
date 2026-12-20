@@ -621,8 +621,28 @@ without it:
 | all textures and buffers on the GPU | 284 MiB | 319 MiB |
 | the module's memory | 2,388 MiB | 2,372 MiB |
 
-The flames have their edges and tongues then. The larger mips come slowly: 23 files opened in 200 s, about one in
-6 s in the level, so the first flames the player sees at the surface are still soft. Why is not known.
+The flames have their edges and tongues then. The larger mips came slowly all the same: 23 files opened in 200 s,
+about one in 6 s in the level. That was [a signal that got lost](#the-file-readers-signal).
+
+### The file reader's signal
+
+The game reads its larger mips on a thread of its own (`0x10dad1e0`). When a file is read, the thread asks for the
+texture and waits, with no time-out, for an auto-reset event. Once a frame the main thread makes the textures asked
+for, and calls `SetEvent` and then at once `ResetEvent` on that event (`0x10bd0820`); nothing else ever sets it. On
+Windows the thread that waits is released by `SetEvent`, and the `ResetEvent` changes nothing. Our thread was woken
+and looked at the event after it had been cleared, so it waited for the next frame, and the next, until by chance it
+was quicker. It holds its queue's critical section meanwhile, and the thread that chooses the textures waits for
+that.
+
+A signal now ends the waits it can before its call returns ([spec](spec/platforms/windows.md#waits)). Measured on the
+same scene, NEW GAME up to the surface and standing there, 235 s in Chrome, one run each:
+
+| | before | after |
+|---|---|---|
+| waits of the file reader that ended | 17 | 111 |
+| in the level | one in 6.6 s | 1.1 a second |
+| waited in all | 84.6 s | 0.9 s |
+| the longest | 15.1 s | 0.04 s |
 
 ### Inside the flames
 

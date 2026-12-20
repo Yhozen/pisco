@@ -1,0 +1,13 @@
+SetEvent then ResetEvent, auto-reset: a thread that waits goes on every time; of four, exactly one every time, and all four after four of them every time; the event is set afterwards 0 times
+SetEvent then ResetEvent, manual-reset: a thread that waits goes on every time; of four, all four every time; the event is set afterwards 0 times
+PulseEvent, auto-reset: a thread that waits goes on every time; of four, exactly one every time, and all four after four of them every time; the event is set afterwards 0 times
+PulseEvent, manual-reset: a thread that waits goes on every time; of four, all four every time; the event is set afterwards 0 times
+nobody waits: an auto-reset event that is set gives one wait, 1 then 0; a manual-reset one every wait, 1 and 1
+nobody waits: set and reset, they give none, 0 and 0; nor after PulseEvent, 0 and 0
+any of two events: the second set and reset ends the wait as the second every time
+all of two events: one alone does not end the wait every time, and is still there for another thread every time; the other set and reset then ends it every time, both taken every time
+a semaphore released by two while four threads wait: two go on every time, the other two at the next every time; left for the thread that released it nothing
+an auto-reset event, waited for 1 ms at a time by 1: of 1500 signals none is lost to a wait that gave up (some did)
+a semaphore, waited for 1 ms at a time by 3: of 1500 signals none is lost to a wait that gave up (some did)
+a mutex: nobody passes while it is held, 0; four threads 2000 times each, 8000, two at once never; their ends end a wait for all four, 0
+done
