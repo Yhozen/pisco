@@ -8,6 +8,7 @@ queries: not sent, asked a million times with DONOTFLUSH: answered 0 times; once
 queries: a predicate around 3 draws: 1, around none: 0
 queries: a texture mapped to be read in the batch of a query: 2 of 2 answers there after it, 9 and 8
 queries: gpu the pixel read back: 255,128,64,255
+queries: a buffer copied to be read, then 250, 260 and 20 draws in its batch: 530; the copy is the same
 queries: 200 let go before their answers: 0 of 4000 blocks of memory taken since changed; the next query: 2
 queries: ResizeBuffers with 8 answers due: 8 of 8 right; the next query: 3
 queries: 60 frames, each answer asked for two frames later: 58 of 58 right

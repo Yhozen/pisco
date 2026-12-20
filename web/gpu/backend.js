@@ -1558,12 +1558,14 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // once they are PART_DRAWS, so that the GPU begins while the page encodes the rest (of 300 draws, more frames came
     // late to the screen; of 500, fewer frames a second); and while counts are owed the thread is let go each PART_MS,
     // so that they are written when they come and not after the list (docs/bioshock.md#the-frame-rate-at-the-dock).
-    // Nothing to do, as in a list of few draws: nothing is waited for
+    // Nothing to do, as in a list of few draws: nothing is waited for. Nor is a part sent while the segment has written
+    // something the app reads: a part would wait for the GPU in the middle of the list, the list waits once at its end
     let sentAt = stats.draws, letGo = performance.now();
     const letGoNow = () => counts.due && performance.now() - letGo >= PART_MS;
-    const between = () => (stats.draws - sentAt >= PART_DRAWS || letGoNow() ? sendPart() : null);
+    const partNow = () => stats.draws - sentAt >= PART_DRAWS && !written.size;
+    const between = () => (partNow() || letGoNow() ? sendPart() : null);
     const sendPart = async () => {
-      if (stats.draws - sentAt >= PART_DRAWS) { await flush(); sentAt = stats.draws; stats.parts++; }
+      if (partNow()) { await flush(); sentAt = stats.draws; stats.parts++; }
       if (letGoNow()) { await turn(); letGo = performance.now(); stats.turns++; }
     };
     let replay = 0; // words still to replay as state only (KickoffX ran them)
