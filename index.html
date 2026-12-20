@@ -16,6 +16,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>The GPU begins before a long list is encoded <span class="d">2026-12-20</span><span class="tag">PR #402</span></h3>
+<p>A long list of a Direct3D 11 game's draws goes to the GPU in parts now, so the GPU begins while the page still works on
+the rest. While the game waits for what the GPU counted, the page lets such an answer in every two milliseconds.</p>
+<p>BioShock Remastered at the dock of Rapture, on an M1 in Chrome: from 53 to 58 frames a second.</p>
+
 <h3>Games that ask the GPU what can be seen run faster <span class="d">2026-12-20</span><span class="tag">PR #401</span></h3>
 <p>Many Direct3D 11 games ask the GPU how much of a thing can be seen and leave out what is hidden. While such an answer was
 on its way, the page read no more of the game's work, so the page and the GPU took turns. Now the page reads on.</p>
