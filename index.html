@@ -16,6 +16,14 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>A heap block keeps its size when another thread grows one <span class="d">2026-12-20</span><span class="tag">PR #398</span></h3>
+<p>Windows tells a program how large a heap block is (<code>HeapSize</code>), so the runtime notes the size each was asked for. When
+<code>HeapReAlloc</code> moved a block, it gave the old place back first and forgot its note after. Another thread could be given
+that place in between, and then it was that thread's note that was lost: <code>HeapSize</code> answered a size rounded up. Every
+Windows app with more than one thread could meet it, in 32 and 64 bits.</p>
+<p>The notes are now locked while a block is moved. <code>tests/run.sh win32api</code> has one thread grow blocks while two others
+take some of the same size: several hundred wrong sizes in every run before, none after.</p>
+
 <h3>BioShock Remastered's sharp textures arrive in half a minute, not minutes <span class="d">2026-12-20</span><span class="tag">PR #396</span></h3>
 <p>The game's large textures are 700 KB pieces of files of 50 MB. For each one the page fetched the whole file, and the
 server compressed it first: a second a texture, with hundreds in the queue when a level starts.</p>
