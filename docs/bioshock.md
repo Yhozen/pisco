@@ -952,7 +952,7 @@ At the dock, four runs of each in turn, the same module:
 
 | | before | after |
 |---|---|---|
-| frames a second | 48.0, 49.4, 48.7, 48.5 | 69.8, 69.3, 69.7, 69.5 |
+| frames a second | 57.2, 56.5, 57.1, 56.5 | 77.8, 77.1, 76.9, 77.1 |
 | a frame, the slowest 1 % | 50 to 55 ms | 22.3 to 23.3 ms |
 | the page in the frame's lists | 17.5 to 18.1 ms | 11.3 to 11.5 ms |
 | the game waits for answers, a frame | 9.2 to 9.4 ms | 4.7 to 4.8 ms |
@@ -960,8 +960,8 @@ At the dock, four runs of each in turn, the same module:
 | from a present to its frame drawn: median | 26.7 to 27.8 ms | 16.9, 23.5, 17.0, 17.0 ms |
 | the same, the slowest 5 % | 45.3 to 50.0 ms | 21.7, 29.4, 22.7, 22.4 ms |
 
-(The computer was slower that morning than in the night before, when the same page of before gave 57.6 and 57.9 and the
-first version of this one 77.8 and 78.2: a gain of 35 % then, 43 % here.) By a profile of the page's thread the encoding is
+That is 36 % more. (These rates stood here first as 48 to 49 and 69 to 70: the runs ended 2 to 3 s before the 20 s they
+were counted over did. What is counted by the frame was right.) By a profile of the page's thread the encoding is
 8.1 ms a frame now: 40 % the uploads, 21 % the bindings, 22 % the draws. The garbage is 335 MB a second where it was 384,
 4.3 MB a frame for 6.6, and the page's heap holds about 250 MB where it held 750. What makes the rest of the garbage is
 not looked into.
