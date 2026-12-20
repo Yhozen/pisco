@@ -37,6 +37,8 @@
 //   NET=1: what the page and its workers fetched, said at the end ("network: <requests> requests, <bytes> bytes")
 //   PIPELINES=<file>: the GPU back end's pipelines' record (web/gpu/pipelines.js: this run's pipeline keys, with those of
 //   the runs before it in the profile's OPFS) written there when the app ends: what a recipe's `[shaders] pipelines` ships
+//   STEER=1: Chrome's DevTools port is printed when the page is there ("steer: DevTools port <n>"): tools/steer.mjs
+//   sends the open app keys and mouse and takes pictures step by step, tools/where.mjs samples its threads
 //   CHROME_ARGS=<flags> more for Chrome (`--disable-extensions`: a browser whose installed extensions get in the way of
 //   the workers' synchronous requests, which then fail with a NetworkError); CHROME_LOG=1 Chrome's own log on stderr
 import { spawn } from 'node:child_process'; import path from 'node:path'; import fs from 'node:fs'; import os from 'node:os'; import net from 'node:net';
@@ -97,6 +99,7 @@ if (process.env.DURATION) setTimeout(() => { console.log(`stopping after ${proce
 let targets;
 for (let i = 0; i < 100 && !targets; i++) { await new Promise((r) => setTimeout(r, 200)); try { targets = await (await fetch(`http://127.0.0.1:${dbg}/json`)).json(); } catch {} }
 const page = targets.find((t) => t.type === 'page');
+if (process.env.STEER) console.log(`steer: DevTools port ${dbg}`);   // (for tools/steer.mjs and tools/where.mjs)
 const ws = new WebSocket(page.webSocketDebuggerUrl);
 let traceFd = 0, traceN = 0;
 let id = 0, url = '', shotId = 0, exitCode = 0, pipelinesAsked = false; const timed = new Map(); const send = (method, params = {}) => ws.send(JSON.stringify({ id: ++id, method, params }));

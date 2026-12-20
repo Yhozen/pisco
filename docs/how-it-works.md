@@ -167,6 +167,12 @@ time virtual (it moves by that many microseconds when a frame is presented). For
 presented at each of its `shot` steps is saved as a PNG beside the wasm, in `shots/`), and `SW_D3D9_STATS=1` and
 `SW_D3D9_FRAMES=1` print what the app asked Direct3D 9 for and the shaders made for it.
 
+A session plays its steps by the clock from the start, and drifts where an app's own timing differs from run to
+run. To find the way in an app that is open, `STEER=1 node tools/run-chrome.mjs ...` prints Chrome's DevTools port;
+`node tools/steer.mjs <port> 'tap Enter ; wait 500 ; snap out/page'` sends it keys, mouse motion and buttons and
+takes pictures, step by step, and `node tools/where.mjs <port>` samples its threads and prints where each is (an
+app that stopped answering). The commands are at the head of each file.
+
 ## What the test apps check
 
 What each runtime runs and what comes next is in [status.md](status.md); this is the list by app.
