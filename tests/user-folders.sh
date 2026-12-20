@@ -4,6 +4,7 @@
 # (docs/spec/platforms/windows.md#what-is-kept, rt/vfs.c), on fixtures/user-folders: a program of our own that
 # counts its runs in the folders the shell names (application data, documents, saved games, the profile), writes a
 # save of 300,000 bytes beside the last one and renames it over it, deletes a note, leaves a file open as it quits,
+# reads the time of a file the run before wrote (it must be the time it had then, and later than the program's own),
 # and writes into the folder for temporary files and the profile's Temp. No game file: fixtures/user-folders/build.sh
 # builds it for both widths, tools/build-app.sh lifts it on base/windows-x86 and base/windows-x64. It runs three
 # times in a row with one store; each run must print fixtures/user-folders/expected/<bits>.<run>.txt: the second and
@@ -52,9 +53,9 @@ if has node; then
     if three node $b "" node_run; then
       kept=$(cd $s && find . -type f | sort | tr '\n' ' ')
       if echo "$kept" | grep -q -i -e 'temp' -e 'slot.tmp' -e 'note-[12]\.txt'; then result node $b FAIL "the folder holds a file that is not to be kept: $kept"
-      elif [ "$(cd $s && find . -type f -path './@c/*' | wc -l | tr -d ' ')" != 8 ] || [ "$(cd $s && find . -type f | wc -l | tr -d ' ')" != 8 ]; then result node $b FAIL "the folder does not hold 8 files under @c: $kept"
+      elif [ "$(cd $s && find . -type f -path './@c/*' | wc -l | tr -d ' ')" != 10 ] || [ "$(cd $s && find . -type f | wc -l | tr -d ' ')" != 10 ]; then result node $b FAIL "the folder does not hold 10 files under @c: $kept"
       elif [ "$(cat "$(find $s -name slot.sav)" | wc -c | tr -d ' ')" != 300000 ]; then result node $b FAIL "slot.sav is not 300,000 bytes in $s"
-      else result node $b PASS "three runs: each found the run before's counts in five folders, its save of 300,000 bytes whole, its open file; the note deleted and no temporary file kept; 8 files in the folder"; fi
+      else result node $b PASS "three runs: each found the run before's counts in five folders, its save of 300,000 bytes whole, its open file; a file's time as it was; the note deleted and no temporary file kept; 10 files in the folder"; fi
     fi
   done
 fi

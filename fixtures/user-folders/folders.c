@@ -7,6 +7,7 @@
 //   - writes a save of 300,000 bytes the way games do, as slot.tmp renamed over Saves\slot.sav, after checking
 //     every byte of the one the run before left;
 //   - deletes the run before's note and writes its own; leaves open.txt open as it quits;
+//   - reads the time of stamp.txt, which must be the time it had when the run before closed it, and writes it again;
 //   - writes a file in the folder for temporary files (GetTempPathW) and in the profile's own Temp folder, which the
 //     run after must not find.
 // What it prints says what it found, so two runs in a row print fixtures/user-folders/expected/<bits>.<run>.txt.
@@ -31,6 +32,12 @@ static HANDLE put(const wchar_t *path, unsigned n) {
   return h;
 }
 static int there(const wchar_t *path) { return GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES; }
+// a file's time of last writing, as a game asks for it (GetFileAttributesEx); 0 when it is not there
+static unsigned long long filetime(const wchar_t *path) {
+  WIN32_FILE_ATTRIBUTE_DATA d;
+  if (!GetFileAttributesExW(path, GetFileExInfoStandard, &d)) return 0;
+  return ((unsigned long long)d.ftLastWriteTime.dwHighDateTime << 32) | d.ftLastWriteTime.dwLowDateTime;
+}
 // <folder>\PISCO Test, made; the path in `out`
 static void ours(const wchar_t *folder, wchar_t *out) { swprintf(out, 400, L"%ls\\PISCO Test", folder); CreateDirectoryW(out, 0); }
 // a folder's count of runs: read, said, written
@@ -103,6 +110,22 @@ int main(void) {
   swprintf(f, 480, L"%ls\\Local Settings\\Temp", profile); CreateDirectoryW(f, 0); swprintf(f, 480, L"%ls\\Local Settings\\Temp\\pisco-test.tmp", profile);
 #endif
   printf("folders: the file in the profile's Temp: %s\n", there(f) ? "there" : "not there"); CloseHandle(put(f, n));
+
+  // a kept file's time: stamp.txt has the time it had when the run before closed it (kept as text in
+  // stamp-time.txt), and it is later than this program's own file, as a game's settings are later than its defaults
+  swprintf(f, 480, L"%ls\\stamp.txt", dir); swprintf(g, 480, L"%ls\\stamp-time.txt", dir);
+  unsigned long long was = 0, is = filetime(f), exe = 0;
+  h = CreateFileW(g, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
+  if (h != INVALID_HANDLE_VALUE) { char t[32] = {0}; DWORD got = 0; ReadFile(h, t, sizeof t - 1, &got, 0); CloseHandle(h); was = strtoull(t, 0, 10); }
+  wchar_t self[MAX_PATH]; if (GetModuleFileNameW(0, self, MAX_PATH)) exe = filetime(self);
+  if (!is) printf("folders: stamp.txt: not there\n");
+  else {
+    long long off = (long long)(is - was) / 10000000;
+    if (off < -30 || off > 30) printf("folders: stamp.txt's time: not as the run before left it (%lld s from it)\n", off);
+    else printf("folders: stamp.txt's time: as the run before left it, and %s than the program's own file\n", exe && is > exe ? "later" : "not later");
+  }
+  CloseHandle(put(f, n));
+  { char t[32]; int len = snprintf(t, sizeof t, "%llu\n", filetime(f)); h = CreateFileW(g, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0); DWORD w = 0; WriteFile(h, t, (DWORD)len, &w, 0); CloseHandle(h); }
 
   swprintf(f, 480, L"%ls\\open.txt", dir);
   printf("folders: open.txt, left open by the run before: %u\n", count(f));

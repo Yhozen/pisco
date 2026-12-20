@@ -25,6 +25,7 @@ HOST("list") u32 host_list(const char *name, u32 len, char *buf, u32 cap);   // 
 // back: a file whole when it is closed or renamed, and at the process's end the ones still open.
 HOST("store_info") s64 host_store_info(u32 index, char *name, u32 cap);          // size of stored file `index` and its path, -1 after the last
 HOST("store_read") void host_store_read(u32 index, void *dst);
+HOST("store_time") s64 host_store_time(u32 index);                               // when the host stored file `index`, milliseconds since 1970; 0 when it does not know
 HOST("store_save") void host_store_save(const char *name, u32 len, const void *data, u32 n);
 HOST("store_remove") void host_store_remove(const char *name, u32 len);
 
@@ -57,7 +58,11 @@ static void store_load(void) {
     if (size < 0) break;
     if (!persistent(name)) continue;
     for (char *sl = strchr(strchr(name, '/') + 1, '/'); sl; sl = strchr(sl + 1, '/')) { *sl = 0; Node *d = node_new(name); d->dir = 1; d->gone = 0; *sl = '/'; }
-    Node *n = node_new(name); n->dir = 0; n->gone = 0; n->size = (u64)size; n->cap = (u64)size + 1; n->data = malloc((size_t)size + 1); n->mtime = 132000000000000000ull;
+    Node *n = node_new(name); n->dir = 0; n->gone = 0; n->size = (u64)size; n->cap = (u64)size + 1; n->data = malloc((size_t)size + 1);
+    // its time: when the host stored it, which is when the app closed or renamed it (a game compares its settings
+    // file's time with its defaults' and calls an older one out of date); a host that does not know gives the time of a
+    // file of no time
+    s64 ms = host_store_time(i); n->mtime = ms > 0 ? (u64)ms * 10000ull + 116444736000000000ull : 132000000000000000ull;
     if (size) host_store_read(i, n->data);
   }
 }

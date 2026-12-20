@@ -9,4 +9,5 @@ folders: slot.tmp: not there
 folders: the run before's note: not there; the one before that: not there
 folders: the file in the folder for temporary files: not there
 folders: the file in the profile's Temp: not there
+folders: stamp.txt: not there
 folders: open.txt, left open by the run before: 0
