@@ -650,6 +650,26 @@ same scene, NEW GAME up to the surface and standing there, 235 s in Chrome, one 
 | waited in all | 84.6 s | 0.9 s |
 | the longest | 15.1 s | 0.04 s |
 
+### A save by hand
+
+SAVE in the pause menu, New Save, used to freeze the picture. Before it writes, the game asks the thread that chooses
+the textures to stand still, and waits for its answer in a loop: the signal above, `Sleep(4)`, again (`0x10bd03e0`).
+That thread waits for the critical section, and the file reader holds it until a signal reaches it. So the loop went
+on until one did by chance.
+
+Saved at the same spot, the bathysphere at the dock, in Chrome, on two builds that differ in the waits only:
+
+| | before | after |
+|---|---|---|
+| saves by hand | 1 | 3 |
+| the longest time without a frame | 68.1 s | 3.9 s |
+| the file reader's longest wait for its signal | 56.5 s, about 10,000 signals | 0.12 s |
+
+Before, the save was stored within 2 s of the end of that wait. After, each was stored about 5 s after the key. The
+first of the three was made from the level's autosave, with the radio taken; a new run listed it (1.06 MB, under
+`My Documents`) and loaded it: the same place, the hatch open, the radio gone, and the player walks. The file reader
+still keeps the section for 5 s and more while it reads one file after another, and a save waits for that.
+
 ### Inside the flames
 
 Straight on from where the player surfaces, the picture is almost all yellow and white. It is still so with the
@@ -681,7 +701,8 @@ So it is taken as the game's own look. There was no picture from a Windows PC to
   instruction after a `cpuid` probe. It was not reached.
 - **`pisco build` of the recipe**: an image of 22 GB. The recipe has not been built that way yet; its lift from
   the image's own files should be the one measured here, since the files are the same by sha256.
-- Not looked at yet: saves.
+- Saves: made and loaded at the bathysphere only ([above](#a-save-by-hand)); not yet in a later level, nor with a
+  save of a Windows PC.
 
 ## Milestones
 
