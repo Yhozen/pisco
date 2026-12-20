@@ -523,6 +523,69 @@ void rt_memory_census(RtMemCensus *m) {
   pthread_mutex_unlock(&region_lock);
   pthread_mutex_lock(&rt_wait_lock); m->mappings = mappings_now; m->mapped = mapped_now; pthread_mutex_unlock(&rt_wait_lock);
 }
+// What fills the module's memory (SW_D3D11_STATS): the space below the images, the images, the runtime's data, and
+// malloc's heap, read by walking its chunks (dlmalloc: a chunk's size and flags are the word before its block; 2: in
+// use): the app's blocks (the heap functions'), the runtime's own, the free ones, and the sizes that hold the most.
+// Nothing is counted between two reports. Other threads go on meanwhile, so a walk may stop early: it says so.
+// (A 32-bit app's only: a 64-bit one's regions come between the heap's parts, rt/core.c.)
+#if GUEST_BITS == 32
+typedef struct { u32 size, n; } SizeSum;
+static int by_bytes(const void *a, const void *b) { const SizeSum *x = a, *y = b; u64 p = (u64)x->size * x->n, q = (u64)y->size * y->n; return p < q ? 1 : p > q ? -1 : 0; }
+static void size_add(SizeSum *t, u32 cap, u32 *n, u32 size) {
+  for (u32 i = 0; i < *n; i++) if (t[i].size == size) { t[i].n++; return; }
+  if (*n < cap) t[(*n)++] = (SizeSum){size, 1};
+}
+static void sizes_text(char *out, u32 room, SizeSum *t, u32 n) {
+  qsort(t, n, sizeof *t, by_bytes); out[0] = 0;
+  for (u32 i = 0, k = 0; i < n && i < 12 && k < room - 40; i++) k += snprintf(out + k, room - k, "%s%u x %.0f KiB", i ? ", " : "", t[i].n, t[i].size / 1024.0);
+}
+enum { WALK_SIZES = 512 };
+static struct { u64 use[2][5], blocks[2][5], free, free_n, free_most; u32 nsum[2], stopped; SizeSum sums[2][WALK_SIZES]; } walk;   // [0]: the app's, [1]: the runtime's; by size (walk_limit)
+static const u32 walk_limit[5] = {256, 4096, 65536, 1048576, ~0u};
+static void walk_chunks(u32 at, u32 end) {   // the chunks from the start of malloc's range `at` (under asked_lock)
+  for (at = ((at + 23) & ~15u) - 8; at < end && end - at >= 16;) {
+    u32 head = *(volatile u32 *)(uptr)(at + 4), size = head & ~7u;
+    if (!size && (head & 3) == 3) { at += 4; if (!((at + 4) & 0xFFFF)) at += 12; continue; }   // the fence at a segment's end, and the next segment's first chunk
+    if (!size || size > end - at) { walk.stopped = 1; return; }
+    if (!(head & 2)) { walk.free += size; walk.free_n++; if (size > walk.free_most) walk.free_most = size; at += size; continue; }
+    int own = 1; uptr p = at + 8; u32 k = 0;
+    if (asked.cap) for (u32 j = asked_slot(p); asked.key[j]; j = (j + 1) & (asked.cap - 1)) if (asked.key[j] == p) { own = 0; break; }
+    while (size > walk_limit[k]) k++;
+    walk.use[own][k] += size; walk.blocks[own][k]++; if (size >= 16384) size_add(walk.sums[own], WALK_SIZES, &walk.nsum[own], size);
+    at += size;
+  }
+}
+void rt_memory_report(void) {
+  extern char __global_base, __stack_high, __heap_base; extern u32 rt_low_heap[3];
+  u64 low = ~0ull, high = 0; u32 stack = (u32)(uptr)&__stack_high, data = (u32)(uptr)&__global_base, heap = (u32)(uptr)&__heap_base;
+  for (unsigned k = 0; k < rt_module_count; k++) { const ModuleDef *d = &rt_modules[k]; if (d->base < low) low = d->base; if (d->base + d->size > high) high = d->base + d->size; }
+  pthread_mutex_lock(&asked_lock);
+  memset(&walk, 0, sizeof walk);
+  u32 end = (u32)((uptr)sbrk(0) - 1) + 1;
+  walk_chunks(rt_low_heap[0], rt_low_heap[1]); walk_chunks(heap, end ? end : ~0xFFFFu);
+  u32 cap = asked.cap, taken = asked.used; u64 live = asked_blocks;
+  pthread_mutex_unlock(&asked_lock);
+  const double M = 1048576.0; u64 sum[2] = {0}, n[2] = {0}; char text[2][400], sizes[2][400];
+  for (int o = 0; o < 2; o++) {
+    for (u32 k = 0, j = 0; k < 5; k++) {
+      static const char *const name[5] = {"to 256 bytes", "to 4 KiB", "to 64 KiB", "to 1 MiB", "above"};
+      sum[o] += walk.use[o][k]; n[o] += walk.blocks[o][k];
+      j += snprintf(text[o] + j, sizeof text[o] - j, "%s%s %.1f in %llu", k ? ", " : "", name[k], walk.use[o][k] / M, (unsigned long long)walk.blocks[o][k]);
+    }
+    sizes_text(sizes[o], sizeof sizes[o], walk.sums[o], walk.nsum[o]);
+  }
+  u32 used = rt_low_heap[1] - rt_low_heap[0];   // of the range below the images (process.c)
+  rt_log("memory: %.1f MiB: the runtime's stack %.1f, below the images %.1f (%.1f of it malloc's), images %.1f, the runtime's data %.1f, above it malloc's %.1f; "
+         "in malloc's: the app's blocks %.1f in %llu, the runtime's %.1f in %llu, free %.1f in %llu (the largest %.1f)%s; the table of the app's blocks: %u places, %u taken, %llu blocks",
+         (double)__builtin_wasm_memory_size(0) / 16, stack / M, low > stack && low < data ? (low - stack) / M : 0.0, used / M, (high - low) / M,
+         (heap - data) / M, (end - heap) / M, sum[0] / M, (unsigned long long)n[0], sum[1] / M, (unsigned long long)n[1],
+         walk.free / M, (unsigned long long)walk.free_n, walk.free_most / M, walk.stopped ? " (the walk stopped early)" : "", cap, taken, (unsigned long long)live);
+  rt_log("memory: the app's blocks by size, MiB: %s; the sizes that hold the most: %s", text[0], sizes[0]);
+  rt_log("memory: the runtime's blocks by size, MiB: %s; the sizes that hold the most: %s", text[1], sizes[1]);
+}
+#else
+void rt_memory_report(void) {}
+#endif
 static void map_view(Cpu *c) {
   Object *o = rt_handle_get(ARG(0));
   if (!o || o->type != OBJ_MAPPING) { RET(0); return; }

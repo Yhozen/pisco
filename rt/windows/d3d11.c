@@ -1674,6 +1674,7 @@ static void stats_line(void) {
          m.heap / M, (unsigned long long)m.heap_blocks, m.heap_most / M, m.reserved / M, (unsigned long long)m.regions, m.committed / M,
          m.mapped / M, (unsigned long long)m.mappings, own, pool.bytes / M, mem.init / M, (the_ctx ? the_ctx->n_arenas : 0) * 4.0,
          mem.shaders / M, (unsigned long long)mem.n_shaders, mem.layouts / 1024.0, mem.maps[0] / M, mem.maps[1] / M, mem.tex / M, (unsigned long long)mem.n_tex);
+  rt_memory_report();
   u64 w = dvb.maps[0] + dvb.maps[1]; u32 window = frames % 1000 ? frames % 1000 : frames ? 1000 : 0;
   rt_log("d3d11: dynamic vertex and index buffers: %llu, %llu of them written more than once; written %llu times (%llu with DISCARD, %llu with NO_OVERWRITE), "
          "%.1f a frame in the last %u frames, %llu in the most", (unsigned long long)dvb.made, (unsigned long long)dvb.again, (unsigned long long)w,

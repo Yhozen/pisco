@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# fixtures/win32api/build.sh [out dir, default out/win32api]: win32api.exe, a 32-bit Windows program with no C
-# runtime of its own. Three import libraries are made here from .def files: Galaxy.dll's (the SDK's C++ names), and
+# fixtures/win32api/build.sh [out dir, default out/win32api]: win32api.exe and high.exe, 32-bit Windows programs with
+# no C runtime of their own. Three import libraries are made here from .def files: Galaxy.dll's (the SDK's C++ names), and
 # XINPUT1_3.dll's and COMCTL32.dll's with the functions a game imports by ordinal imported that way.
 # Environment: MINGW.
 set -euo pipefail
@@ -15,4 +15,7 @@ for laa in "" -laa; do   # the same program twice: as it is, and marked large-ad
     "$here/win32api.c" -o "$out/win32api$laa.exe" -L"$out" -lgalaxy -lkernel32 -luser32 -lgdi32 -ladvapi32 -lshell32 -lole32 \
     -lcomctl -lwinmm -lxinput13 -ldinput8 -lucrtbase -lmsvcrt-os "$("$CC" -print-libgcc-file-name)"
 done
+# and one of its own, linked high: where its memory is (high.c)
+"$CC" -O1 -ffreestanding -fno-stack-protector -fno-builtin -nostdlib -Wl,--entry=_start -Wl,--subsystem,console -Wl,--large-address-aware -Wl,--image-base=0x10900000 \
+  "$here/high.c" -o "$out/high.exe" -lkernel32 -lmsvcrt-os "$("$CC" -print-libgcc-file-name)"
 echo "$out/win32api.exe"

@@ -641,9 +641,10 @@ and as much again in GPU buffers. The module's memory reached 3,677 MiB of the 4
 - **The account.** `SW_D3D11_STATS=1` now also says where the program's memory is: the heap functions' blocks (now,
   at most), `VirtualAlloc`'s regions, file mappings, and Direct3D 11's own by kind (buffers by usage, the bytes of
   their slots for the bytes asked for; slabs; constant buffers' initial data; tables; shaders' bytecode; input
-  layouts; textures' memory for `Map`; textures, which are on the GPU only); and the dynamic vertex and index buffers:
-  how many, how many written more than once, their writes (with `DISCARD`, with `NO_OVERWRITE`), a frame and in the
-  most.
+  layouts; textures' memory for `Map`; textures, which are on the GPU only); for a 32-bit app, what fills the module's
+  memory ([memory.md](memory.md#what-fills-it-bioshock-remastereds-first-level-2026-12-19)); and the dynamic vertex and
+  index buffers: how many, how many written more than once, their writes (with `DISCARD`, with `NO_OVERWRITE`), a
+  frame and in the most.
 
 Measured on `fixtures/d3d11-many/dyn.c`, a program of our own: 1,400 dynamic buffers, 83 MiB (1,050 vertex buffers:
 every 25th 1 MiB, every 5th 96 KiB, the others 24 KiB; 350 index buffers of 8 KiB), each written once when made; a
@@ -684,10 +685,10 @@ is frame 3,000, before the new game loads; the level's surface is the end of the
 
 Of the 1,363 dynamic vertex and index buffers, 26 are written more than once; the others once. They were written
 13.6 million times in 49,001 frames: 481,862 with `DISCARD`, 13.1 million with `NO_OVERWRITE`; 339 times a frame at
-the surface, 1,481 in the frame with the most. What the 2,370 MiB are besides: the game's heap blocks 1,697 MiB;
-Direct3D 11's 130 (116 of slabs, 8 of tables, 5.6 of shaders' bytecode); no `VirtualAlloc` region or file mapping;
-textures, 155 MiB, are on the GPU only. The other 540 MiB (the images, thread stacks, the runtime's own allocations,
-and the heap's free space: its blocks were 172 MiB more at most) are not counted yet.
+the surface, 1,481 in the frame with the most. What the 2,370 MiB are: the game's heap blocks 1,697 MiB; Direct3D
+11's 130 (116 of slabs, 8 of tables, 5.6 of shaders' bytecode); no `VirtualAlloc` region or file mapping; textures,
+155 MiB, are on the GPU only. The rest is in [memory.md](memory.md#what-fills-it-bioshock-remastereds-first-level-2026-12-19):
+257 MiB of it was a range of addresses nothing used, which the heap has now (2,113 MiB in the level).
 `tests/run.sh d3d11cbs` (Node, a default step) and `d3d11cbsgfx` (Chrome) check `dyn.c` as they check `cbs.c`.
 
 A frame of a game can be captured and drawn again without the game (`SW_GPU_CAPTURE`, `tools/gpu-replay.mjs`:
