@@ -48,7 +48,8 @@ folder `GetTempPath` and the environment (`TEMP`, `TMP`) name is outside the use
   Node writes beside the file and renames. Two files of one save are not stored together: the one may be new and
   the other old.
 - **At the start** the host names the kept files, with their sizes and times. A kept file's bytes stay with the
-  host: the app's reads are answered from there, part by part ([host.md](../host.md): `store_read_at`), and the
+  host: the app's reads are answered from there ([host.md](../host.md): `store_read_at`; small reads from 64 KiB asked
+  at once for the open file), and the
   file is copied into the app's memory only when the app opens it for writing without emptying it, or renames it
   (`store_read`). So a game's many saves cost a 32-bit program no memory for being listed. Node reads from the
   `SW_SAVES` folder, as the file is then: nothing else should write there while the app runs. The page holds the

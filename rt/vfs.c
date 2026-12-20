@@ -189,7 +189,8 @@ static Node *writable(const char *p) {
 }
 
 // ---- files ----
-struct VFile { char path[1024]; int write; u64 pos; VFile *next_open, *prev_open; };
+// ahead: the part of a kept file last asked from the host for this handle (kept_read), `ahead_len` bytes from `ahead_at`
+struct VFile { char path[1024]; int write; u64 pos; VFile *next_open, *prev_open; u8 *ahead; u64 ahead_at; u32 ahead_len; };
 // the files open for writing: the process's end saves them as their closing would (Windows writes what was written)
 static VFile *open_writes;
 VFile *vfs_open(const char *guest, u32 access, u32 disposition, u32 *err) {
@@ -223,13 +224,38 @@ void vfs_close(VFile *f) {
     Node *n = persistent(f->path) ? node(f->path) : 0; if (n && !n->gone && !n->dir) host_store_save(f->path, (u32)strlen(f->path), n->data, (u32)n->size);
     pthread_mutex_unlock(&vfs_lock);
   }
-  free(f);
+  free(f->ahead); free(f);
 }
 // at the process's end (rt/core.c): what is still open for writing is saved
 void vfs_sync_open(void) {
   pthread_mutex_lock(&vfs_lock);
   for (VFile *f = open_writes; f; f = f->next_open) { Node *n = persistent(f->path) ? node(f->path) : 0; if (n && !n->gone && !n->dir) host_store_save(f->path, (u32)strlen(f->path), n->data, (u32)n->size); }
   pthread_mutex_unlock(&vfs_lock);
+}
+// `want` bytes of a kept file at the handle's place (they are there: the caller has cut `want` to the file's size).
+// A program that reads a file a few bytes at a time would ask the host for each piece: the host is asked for 64 KiB
+// at once, kept with the handle until it is closed, and small reads are copied from that. A kept file's bytes do
+// not change while it is kept, so what was read ahead stays true. How many bytes there were.
+#define KEPT_AHEAD 65536u
+static u64 kept_read(VFile *f, Node *nd, u8 *dst, u64 want) {
+  u64 at = 0;
+  while (at < want) {
+    u64 pos = f->pos + at, left = want - at;
+    if (f->ahead && pos >= f->ahead_at && pos < f->ahead_at + f->ahead_len) {
+      u64 k = f->ahead_at + f->ahead_len - pos; if (k > left) k = left;
+      memcpy(dst + at, f->ahead + (pos - f->ahead_at), (size_t)k); at += k; continue;
+    }
+    if (left >= KEPT_AHEAD) {   // a large read goes straight to where it is wanted
+      u32 ask = left > 0x40000000u ? 0x40000000u : (u32)left, had = host_store_read_at(nd->kept - 1, pos, ask, dst + at);
+      at += had; if (had < ask) break;
+      continue;
+    }
+    if (!f->ahead) f->ahead = malloc(KEPT_AHEAD);
+    u64 rest = nd->size - pos;
+    f->ahead_at = pos; f->ahead_len = host_store_read_at(nd->kept - 1, pos, rest > KEPT_AHEAD ? KEPT_AHEAD : (u32)rest, f->ahead);
+    if (!f->ahead_len) break;   // (the host has less of the file than it said)
+  }
+  return at;
 }
 s64 vfs_read(VFile *f, void *dst, u64 n) {
   pthread_mutex_lock(&vfs_lock);
@@ -238,7 +264,7 @@ s64 vfs_read(VFile *f, void *dst, u64 n) {
     if (f->pos < nd->size) {
       got = (s64)((nd->size - f->pos) < n ? nd->size - f->pos : n);
       if (!nd->kept) memcpy(dst, nd->data + f->pos, (size_t)got);
-      else { u64 at = 0; while (at < (u64)got) { u32 want = (u64)got - at > 0x40000000u ? 0x40000000u : (u32)((u64)got - at), had = host_store_read_at(nd->kept - 1, f->pos + at, want, (u8 *)dst + at); at += had; if (had < want) break; } got = (s64)at; }
+      else got = (s64)kept_read(f, nd, dst, (u64)got);
     }
   }
   else { char gb[1100]; const char *g = game_rel(f->path, gb, sizeof gb); if (g) got = host_read_file(g, (u32)strlen(g), f->pos, n, (u64)(uptr)dst); }

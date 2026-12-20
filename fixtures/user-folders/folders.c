@@ -5,7 +5,7 @@
 //     common) and documents by SHGetFolderPathW; a 64-bit build its saved games by SHGetKnownFolderPath, a 32-bit
 //     build the profile the environment names (USERPROFILE);
 //   - writes a save of 300,000 bytes the way games do, as slot.tmp renamed over Saves\slot.sav, after checking
-//     every byte of the one the run before left;
+//     every byte of the one the run before left, read at once and then again in pieces of 4,099 bytes;
 //   - deletes the run before's note and writes its own; leaves open.txt open as it quits;
 //   - reads the time of stamp.txt, which must be the time it had when the run before closed it, and writes it again;
 //   - adds a line to log.txt, opened for writing without emptying it, and reads back all the lines of the runs so far;
@@ -86,6 +86,17 @@ int main(void) {
     DWORD got = 0, size = GetFileSize(h, 0); ReadFile(h, b, SAVE_BYTES, &got, 0); CloseHandle(h);
     unsigned bad = 0; for (unsigned i = 0; i < got; i++) bad += b[i] != save_byte(n - 1, i);
     printf("folders: slot.sav: %lu bytes, %lu read, %u of them not run %u's\n", size, got, bad, n - 1);
+    // the same in pieces of 4,099 bytes, as a program that parses a file reads it, with one step back on the way
+    h = CreateFileW(f, GENERIC_READ, 0, 0, OPEN_EXISTING, 0, 0);
+    DWORD all = 0, pieces = 0; bad = 0; int back = 0;
+    for (;;) {
+      unsigned char p[4099]; DWORD k = 0; if (!ReadFile(h, p, sizeof p, &k, 0) || !k) break;
+      for (DWORD i = 0; i < k; i++) bad += p[i] != save_byte(n - 1, all + i);
+      all += k; pieces++;
+      if (!back && all > 200000) { back = 1; all -= 70000; SetFilePointer(h, (LONG)all, 0, FILE_BEGIN); }
+    }
+    CloseHandle(h);
+    printf("folders: slot.sav in pieces: read to byte %lu in %lu reads, %u bytes not run %u's\n", all, pieces, bad, n - 1);
   }
   printf("folders: slot.tmp: %s\n", there(g) ? "there" : "not there");
   for (unsigned i = 0; i < SAVE_BYTES; i++) b[i] = save_byte(n, i);

@@ -6,7 +6,7 @@ has 4 GiB for everything, and BioShock Remastered's saves grow with the levels v
 80 MiB or more, taken before the menu.
 
 - **Now** the host names the kept files and their sizes, and the app's reads are answered from the host part by part
-  (a new host function, `store_read_at`). A file is copied into the app's memory only when the app opens it for
+  (a new host function, `store_read_at`; 64 KiB at a time when the app reads in small pieces). A file is copied into the app's memory only when the app opens it for
   writing without emptying it, or renames it.
 - **Measured** with the game in Node and 200 MiB of kept files it never opens: 1,249 MiB of the module's memory at
   the start before, 1,048 MiB now.
