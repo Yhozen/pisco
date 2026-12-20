@@ -34,7 +34,9 @@ HOST("store_save") void host_store_save(const char *name, u32 len, const void *d
 HOST("store_remove") void host_store_remove(const char *name, u32 len);
 
 // kept: 1 + the index of the host's kept file whose bytes this file still is: they are with the host, not in `data`
-typedef struct Node { char *path; int dir, gone; u32 kept; u8 *data; u64 size, cap; u64 mtime; struct Node *next; } Node;
+// (`kept` is last, in the 4 bytes a 32-bit Node ended with unused: the runtime's blocks lie among a 32-bit app's, so a
+// larger one moves the app's, and Tag's recorded trace depends on where its blocks are: rt/process.c)
+typedef struct Node { char *path; int dir, gone; u8 *data; u64 size, cap; u64 mtime; struct Node *next; u32 kept; } Node;
 #define BUCKETS 4096
 static Node *nodes[BUCKETS];
 static pthread_mutex_t vfs_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -189,8 +191,12 @@ static Node *writable(const char *p) {
 }
 
 // ---- files ----
-// ahead: the part of a kept file last asked from the host for this handle (kept_read), `ahead_len` bytes from `ahead_at`
-struct VFile { char path[1024]; int write; u64 pos; VFile *next_open, *prev_open; u8 *ahead; u64 ahead_at; u32 ahead_len; };
+// ahead: the part of a kept file last asked from the host for this handle (kept_read): `len` bytes from `at`. The
+// pointer is where a 32-bit VFile had 4 bytes unused, for the reason a Node's `kept` is last
+#define KEPT_AHEAD 65536u
+typedef struct { u64 at; u32 len; u8 bytes[KEPT_AHEAD]; } Ahead;
+struct VFile { char path[1024]; int write; Ahead *ahead; u64 pos; VFile *next_open, *prev_open; };
+_Static_assert(sizeof(void *) != 4 || (sizeof(Node) == 48 && sizeof(VFile) == 1048), "a 32-bit app's blocks would move");
 // the files open for writing: the process's end saves them as their closing would (Windows writes what was written)
 static VFile *open_writes;
 VFile *vfs_open(const char *guest, u32 access, u32 disposition, u32 *err) {
@@ -236,24 +242,24 @@ void vfs_sync_open(void) {
 // A program that reads a file a few bytes at a time would ask the host for each piece: the host is asked for 64 KiB
 // at once, kept with the handle until it is closed, and small reads are copied from that. A kept file's bytes do
 // not change while it is kept, so what was read ahead stays true. How many bytes there were.
-#define KEPT_AHEAD 65536u
 static u64 kept_read(VFile *f, Node *nd, u8 *dst, u64 want) {
   u64 at = 0;
   while (at < want) {
     u64 pos = f->pos + at, left = want - at;
-    if (f->ahead && pos >= f->ahead_at && pos < f->ahead_at + f->ahead_len) {
-      u64 k = f->ahead_at + f->ahead_len - pos; if (k > left) k = left;
-      memcpy(dst + at, f->ahead + (pos - f->ahead_at), (size_t)k); at += k; continue;
+    Ahead *h = f->ahead;
+    if (h && pos >= h->at && pos < h->at + h->len) {
+      u64 k = h->at + h->len - pos; if (k > left) k = left;
+      memcpy(dst + at, h->bytes + (pos - h->at), (size_t)k); at += k; continue;
     }
     if (left >= KEPT_AHEAD) {   // a large read goes straight to where it is wanted
       u32 ask = left > 0x40000000u ? 0x40000000u : (u32)left, had = host_store_read_at(nd->kept - 1, pos, ask, dst + at);
       at += had; if (had < ask) break;
       continue;
     }
-    if (!f->ahead) f->ahead = malloc(KEPT_AHEAD);
+    if (!h) h = f->ahead = malloc(sizeof *h);
     u64 rest = nd->size - pos;
-    f->ahead_at = pos; f->ahead_len = host_store_read_at(nd->kept - 1, pos, rest > KEPT_AHEAD ? KEPT_AHEAD : (u32)rest, f->ahead);
-    if (!f->ahead_len) break;   // (the host has less of the file than it said)
+    h->at = pos; h->len = host_store_read_at(nd->kept - 1, pos, rest > KEPT_AHEAD ? KEPT_AHEAD : (u32)rest, h->bytes);
+    if (!h->len) break;   // (the host has less of the file than it said)
   }
   return at;
 }
