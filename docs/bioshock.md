@@ -917,7 +917,23 @@ the page of before (44.2, 44.5): the gain needs the two.
 
 The pictures are the same: six frames captured while the camera turns fast, drawn again by both pages
 (`tools/gpu-replay.mjs --chrome`), have the same pixels, and the 610 counts written, 169 of them 0, are the same numbers.
-What is left at the dock is the page's 13 ms of encoding.
+
+Then two small steps in the page, each where a list's targets change (`between` in `web/gpu/backend.js`): the list so far
+is sent once it has 300 draws more, so that the GPU begins while the page encodes the rest; and while counts are owed the
+page's thread is let go each 2 ms, since a count that has come is written only when the thread is free. Each alone on a trial
+page, then both as they are now, two runs each at the dock:
+
+| | frames a second | presents ahead | from a present to its frame drawn, median |
+|---|---|---|---|
+| as above | 53.6, 52.8 | 1.76 | 27.8, 28.3 ms |
+| the thread let go | 54.5, 54.0 | 1.82 | 26.6, 26.8 ms |
+| parts of 300 draws | 55.3, 55.0 | 1.57 | 25.4, 25.5 ms |
+| parts of 150 draws | 54.4, 54.0 | 1.52 | 25.7, 25.7 ms |
+| both, 300 draws | 58.1, 58.2 | 1.98, 1.96 | 25.7, 25.6 ms |
+
+With both, the way from the water into the lighthouse's hall has 123.3 and 124.7 frames a second (118.5 and 117.9 without).
+Six frames of a fast turn, drawn again with and without, have the same pixels and the same 623 counts. What is left at the
+dock is the page's encoding, 13 to 14 ms a frame.
 
 ### Saves
 
