@@ -1,0 +1,4 @@
+a loop that only reads: 2000 rounds handed back and forth
+a loop that reads and pauses: 2000 rounds handed back and forth
+a loop that reads 64 bits: 2000 rounds handed back and forth
+done

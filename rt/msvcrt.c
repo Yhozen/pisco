@@ -506,6 +506,10 @@ IMP(msvcrt, strncmp) { RET((s64)strncmp(GSTR(ARG(0)), GSTR(ARG(1)), ARG(2))); }
 IMP(msvcrt, strcpy) { strcpy(GSTR(ARG(0)), GSTR(ARG(1))); RET(ARG(0)); }
 IMP(msvcrt, strncpy) { strncpy(GSTR(ARG(0)), GSTR(ARG(1)), ARG(2)); RET(ARG(0)); }
 IMP(msvcrt, strcat) { strcat(GSTR(ARG(0)), GSTR(ARG(1))); RET(ARG(0)); }
+// (string or NULL to go on, delimiters): the place it goes on from is the thread's, as in Microsoft's C runtime
+static __thread char *strtok_at;
+IMP(msvcrt, strtok) { RET((uptr)strtok_r(ARG(0) ? GSTR(ARG(0)) : 0, GSTR(ARG(1)), &strtok_at)); }
+IMP(msvcrt, strncat) { strncat(GSTR(ARG(0)), GSTR(ARG(1)), ARG(2)); RET(ARG(0)); }   // (dst, src, at most count characters, then a 0)
 IMP(msvcrt, _strlwr) { for (char *p = GSTR(ARG(0)); *p; p++) if (*p >= 'A' && *p <= 'Z') *p += 32; RET(ARG(0)); }   // the "C" locale's: ASCII only
 IMP(msvcrt, strstr) { RET((uptr)strstr(GSTR(ARG(0)), GSTR(ARG(1)))); }
 IMP(msvcrt, strcoll) { RET((s64)strcmp(GSTR(ARG(0)), GSTR(ARG(1)))); }
@@ -601,6 +605,7 @@ IMP(msvcrt, _close) {
   if (fd >= 0 && fd <= 2) { RET(0); return; }   // the host's standard descriptors stay open
   set_errno(c, 9); RET(-1);   // EBADF
 }
+int rt_fd_is_file(s64 fd) { return fd_file(fd) != 0; }   // (rt/windows-x64/desktop.c's _isatty)
 IMP(msvcrt, _fdopen) { // (descriptor, mode): a stream on it; closing the stream closes the descriptor
   s64 fd = (s32)ARG(0); VFile *f = fd_file(fd);
   u64 g = stream_new((int)fd); Stream *s = stream(g);

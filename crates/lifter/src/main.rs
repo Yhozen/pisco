@@ -3143,6 +3143,7 @@ impl Emit<'_> {
         // (a 32-bit program's direction flag is one of the function's flags too, and no instruction's list of flags
         // names it: its loops keep them all)
         let again_at = |t: u64| format!("{}(0x{t:x}ull,f_{entry:x});", if self.img.bits == 32 || flags_live_at(&f.insns, t) { "AGAIN_F" } else { "AGAIN" });
+        let polls = poll_loops(f, entry);
         for (&ip, i) in &f.insns {
             // a gap in the decoded code: the block before it must not run into this one
             if prev_next != 0 && prev_next != ip {
@@ -3154,6 +3155,7 @@ impl Emit<'_> {
                 self.lazy = None;   // (flags from elsewhere arrive at a label)
                 writeln!(s, "L_{ip:x}:;").unwrap();
                 if self.trace_pc { writeln!(s, "rt_pc(c,0x{ip:x}u);").unwrap(); }
+                if polls.contains(&ip) { writeln!(s, "REREAD();").unwrap(); }
             }
             if again.contains_key(&ip) { self.lazy = None; writeln!(s, "A_{ip:x}:;").unwrap(); }
             // a DOS program's code that it writes over (an immediate, a displacement: dos.rs): those fields from memory
@@ -3363,6 +3365,90 @@ fn count_loops(f: &Func, entry: u64, entries: &BTreeSet<u64>, cut: &BTreeSet<u64
                 work.push(here);
             }
         }
+    }
+    out
+}
+
+/// The most instructions of a loop that takes REREAD though its rounds may differ (poll_loops).
+const POLL_MAX: usize = 16;
+
+/// The loops that wait for another thread by reading memory (rt/cpu.h REREAD), by the instruction each starts at: a
+/// loop (what its start leads to up to the jump back) that reads memory at the same addresses each round (no register
+/// an address is made of is written in it) and writes none, with no call (Rise of the Tomb Raider's
+/// `L: mov rax,[rcx]; cmp rax,rsi; je L`, waiting while another thread fills a table). In C such a loop reads memory
+/// nothing in it writes, and the compiler may read it once, before the loop: this one became `loop br 0`, a wait for
+/// ever. Two kinds:
+/// - No register and no flag goes from one round into the next: every round does the same, so only a change of the
+///   memory ends the loop, and it is a wait. It takes REREAD at any length.
+/// - Something does (a count of the rounds). It may still be a wait, or arithmetic that reads its constants. Up to
+///   POLL_MAX instructions it takes REREAD; a longer one is left as it is.
+/// LIFTER_DEBUG=1 names each, the ones left too.
+fn poll_loops(f: &Func, entry: u64) -> BTreeSet<u64> {
+    let mut out = BTreeSet::new();
+    let mut info = InstructionInfoFactory::new();
+    let dbg = std::env::var_os("LIFTER_DEBUG").is_some();
+    for (&ip, i) in &f.insns {
+        if !matches!(i.flow_control(), FlowControl::ConditionalBranch | FlowControl::UnconditionalBranch) || !is_near(i) { continue; }
+        let t = i.near_branch_target();
+        if t > ip || !f.insns.contains_key(&t) || (!dbg && out.contains(&t)) { continue; }
+        // what each instruction finds already written in this round, on every path from the start (registers by name,
+        // flags by bit): the loop is the instructions this reaches. Given up at the first that rules the loop out
+        let mut at: BTreeMap<u64, (BTreeSet<Register>, u32)> = BTreeMap::from([(t, (BTreeSet::new(), 0))]);
+        let mut work = vec![t];
+        let (mut reads, mut other, mut closed) = (false, false, false);
+        let (mut addressed, mut written) = (BTreeSet::new(), BTreeSet::new());
+        while let (Some(p), false) = (work.pop(), other) {
+            let j = &f.insns[&p];
+            let fc = j.flow_control();
+            let jump = matches!(fc, FlowControl::ConditionalBranch | FlowControl::UnconditionalBranch);
+            // (a call, a return, a jump through a pointer: the loop is more than these instructions)
+            if j.has_lock_prefix() || !(fc == FlowControl::Next || jump && is_near(j)) { other = true; break; }
+            let ji = info.info(j);
+            for m in ji.used_memory() {
+                match m.access() {
+                    OpAccess::Read | OpAccess::CondRead => reads = true,
+                    OpAccess::NoMemAccess => {}
+                    _ => other = true,
+                }
+                for r in [m.base(), m.index()] { if r != Register::None && r != Register::RIP && r != Register::EIP { addressed.insert(r.full_register()); } }
+            }
+            let (mut regs, mut flags) = at[&p].clone();
+            for u in ji.used_registers() {
+                if matches!(u.access(), OpAccess::Write | OpAccess::CondWrite | OpAccess::ReadWrite | OpAccess::ReadCondWrite) { written.insert(u.register().full_register()); }
+                if u.access() == OpAccess::Write { regs.insert(u.register()); }
+            }
+            flags |= j.rflags_modified();
+            let mut next = Vec::new();
+            if fc != FlowControl::UnconditionalBranch { next.push(j.next_ip()); }
+            if jump { next.push(j.near_branch_target()); }
+            for n in next {
+                if n == t { closed |= p == ip; continue; }
+                if n < t || n > ip || !f.insns.contains_key(&n) { continue; }   // (a way out)
+                match at.get_mut(&n) {
+                    None => { at.insert(n, (regs.clone(), flags)); work.push(n); }
+                    Some((r, fl)) => {
+                        let (k, l) = (r.len(), *fl);
+                        r.retain(|x| regs.contains(x)); *fl &= flags;
+                        if r.len() != k || *fl != l { work.push(n); }
+                    }
+                }
+            }
+        }
+        // (the same addresses each round: a loop that walks memory, a string's bytes or a list, reads new ones)
+        if !closed || !reads || other || !addressed.is_disjoint(&written) { continue; }
+        // a register the loop writes, read where this round may not have written it yet: the round before's
+        let carried = at.iter().any(|(p, (regs, flags))| {
+            let j = &f.insns[p];
+            j.rflags_read() & !flags != 0 || info.info(j).used_registers().iter().any(|u| {
+                let (r, full) = (u.register(), u.register().full_register());
+                !matches!(u.access(), OpAccess::Write | OpAccess::None | OpAccess::NoMemAccess) && written.contains(&full)
+                    && !regs.iter().any(|w| *w == r || w.full_register() == full && w.size() >= 4 && w.size() >= r.size())
+            })
+        });
+        let n = at.len();
+        let takes = !carried || n <= POLL_MAX;
+        if dbg { eprintln!("a loop that only reads memory: 0x{t:x} to 0x{ip:x} in the function 0x{entry:x}, {n} instructions, {}{}", if carried { "a register goes round" } else { "each round the same" }, if takes { "" } else { ", left as it is" }); }
+        if takes { out.insert(t); }
     }
     out
 }
@@ -5254,6 +5340,15 @@ mod tests {
         assert_eq!(cases, BTreeSet::from([f + 0x31, f + 0x37, f + 0x3d, f + 0x43]));
     }
     fn hex(h: &str) -> Vec<u8> { (0..h.len()).step_by(2).map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap()).collect() }
+    /// A 64-bit PE of one section, at RVA 0x1000: `text`, `n` bytes long, its code the first `text_end` of them
+    fn image64(base: u64, text: Vec<u8>, n: u64, text_end: u64, pdata: BTreeMap<u64, u64>, unwind: BTreeMap<u64, u64>) -> Image {
+        let f = base + 0x1000;
+        Image { bits: 64, base, entry: f, sections: vec![(f, text, n)], raw: vec![0x400], dirs: vec![(0, 0); 16], stack_reserve: 1 << 20,
+            fixed: false, orig_base: base, text: vec![(f, f + text_end)], pdata, unwind, imports: Vec::new(), relocs: Vec::new(), size: 0x2000,
+            is_dll: false, exports: Vec::new(), ranges: vec![(base, base + 0x2000)], elf: false, seeds: Vec::new(), named: BTreeMap::new(),
+            patched: BTreeSet::new(), jumps: BTreeMap::new(), ps5: false, machine: false, reloc_values: Vec::new(), dos: false,
+            dos_fixups: Vec::new(), dos_stack: 0 }
+    }
     /// A function of two parts at RVA 0x1000, as MSVC splits one: `code` (at most 0x100 bytes), the first part up to
     /// 0x40 and the second, a chunk with an exception-table entry chained to the first's (UNW_FLAG_CHAININFO, LF5),
     /// from there to `end`; what follows it to `text_end` is data in the code section (a table). The table of the
@@ -5267,12 +5362,7 @@ mod tests {
         for v in [0x1000u32, 0x1040, 0x1100] { text.extend(v.to_le_bytes()); }
         let n = text.len() as u64;
         let f = base + 0x1000;
-        let img = Image { bits: 64, base, entry: f, sections: vec![(f, text, n)], raw: vec![0x400], dirs: vec![(0, 0); 16], stack_reserve: 1 << 20,
-            fixed: false, orig_base: base, text: vec![(f, f + text_end)], pdata: BTreeMap::from([(f, f + 0x40), (f + 0x40, f + end)]),
-            unwind: BTreeMap::from([(f, base + 0x1100), (f + 0x40, base + 0x1108)]), imports: Vec::new(), relocs: Vec::new(), size: 0x2000,
-            is_dll: false, exports: Vec::new(), ranges: vec![(base, base + 0x2000)], elf: false, seeds: Vec::new(), named: BTreeMap::new(),
-            patched: BTreeSet::new(), jumps: BTreeMap::new(), ps5: false, machine: false, reloc_values: Vec::new(), dos: false,
-            dos_fixups: Vec::new(), dos_stack: 0 };
+        let img = image64(base, text, n, text_end, BTreeMap::from([(f, f + 0x40), (f + 0x40, f + end)]), BTreeMap::from([(f, base + 0x1100), (f + 0x40, base + 0x1108)]));
         let (func, _, _) = decode_func(&img, f, &BTreeSet::from([f]));
         func.tables.get(&(f + jmp)).map(|t| t.iter().copied().collect())
     }
@@ -5325,6 +5415,32 @@ mod tests {
         text.extend(hex("401000001a10000021100000281000002f1000001a10000021100000281000002f10000040100000361000001a10000021100000281000002f10000036100000"));
         let cases: BTreeSet<u64> = [0x40u64, 0x1a, 0x21, 0x28, 0x2f, 0x36].iter().map(|o| f + o).collect();
         assert_eq!(two_part_table(base, text, 0x47, 0x48, 0x18), Some(cases));
+    }
+    /// A loop that waits for another thread by reading memory takes REREAD (fixtures/polls runs such loops): the offsets
+    /// poll_loops gives for a function of these bytes
+    #[test]
+    fn a_loop_that_only_reads_memory_reads_it_again() {
+        let polls = |code: &str| {
+            let base = 0x1_4500_0000;
+            let (text, f) = (hex(code), base + 0x1000);
+            let n = text.len() as u64;
+            let img = image64(base, text, n, n, BTreeMap::from([(f, f + n)]), BTreeMap::new());
+            poll_loops(&decode_func(&img, f, &BTreeSet::from([f])).0, f).into_iter().map(|a| a - f).collect::<Vec<_>>()
+        };
+        assert_eq!(polls("4831c0488b014839f074f8c3"), [3]);           // xor rax,rax; L: mov rax,[rcx]; cmp rax,rsi; je L
+        assert_eq!(polls("488b01f3904839f074f6c3"), [0]);             // with a pause
+        assert_eq!(polls("f3904839310f84f5ffffffc3"), [0]);           // L: pause; cmp [rcx],rsi; je L (a near jump)
+        assert_eq!(polls("8a0148ffc184c075f7c3"), []);                // a string's end looked for: a new address each round
+        assert_eq!(polls("488b014889024839f074f5c3"), []); // it writes memory too
+        assert_eq!(polls("488b01e8050000004839f074f3c3c3"), []);      // it calls
+        // each round the same: at any length (here 17 instructions)
+        assert_eq!(polls(&format!("488b01{}4839f074eac3", "90".repeat(14))), [0]);
+        // rounds counted, `L: mov rax,[rcx]; inc rdx; (nops); cmp rax,rsi; je L`: up to 16 instructions
+        let counts = |n: usize| format!("488b0148ffc2{}4839f074{:02x}c3", "90".repeat(n), 0xf5 - n);
+        assert_eq!(polls(&counts(12)), [0]);
+        assert_eq!(polls(&counts(13)), []);
+        // a jump back into code that does not come back to it (`jmp f; g: jmp out; f: mov rax,[rcx]; jmp g; out: ret`)
+        assert_eq!(polls("eb03eb0690488b01ebf8c3"), []);
     }
     /// A 32-bit switch whose compare and branch have x87 code between them (MSVC 6, MOHAA's 0x4e78a7..0x4e78fc, written
     /// again here by hand): `cmp eax,5; fild; fsubr; fstp; fld; ja; jmp [eax*4+T]`. The x87 instructions write C1,

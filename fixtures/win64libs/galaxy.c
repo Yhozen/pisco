@@ -91,6 +91,13 @@ void start(void) {
   int still = GalaxyGetError() == err; GalaxyUser();
   P("the same error: still there %d, on another thread %s; after the next call (User) %s\n", still, np(elsewhere), np(GalaxyGetError()));
 
+  // a user's name, the player's and another's: there is no user, so an empty name and the unauthorized error
+  typedef const char *(*Named)(void *, unsigned long long *);
+  P("IsLoggedOn %d; GetError %s\n", ((Bool0)SLOT(user, 25))(user) & 0xFF, np(GalaxyGetError()));
+  const char *name = ((Str)SLOT(friends, 5))(friends); void *e1 = GalaxyGetError();
+  unsigned long long someone = 1; const char *other_name = ((Named)SLOT(friends, 8))(friends, &someone); void *e2 = GalaxyGetError();
+  P("GetPersonaName \"%s\", GetError type %d; GetFriendPersonaName \"%s\", GetError type %d\n", name, e1 ? ((Int)SLOT(e1, 3))(e1) : -1, other_name, e2 ? ((Int)SLOT(e2, 3))(e2) : -1);
+
   // unregistered, the global listener hears of no later sign-in; a sign-in with no listener of its own fails quietly
   ((Reg)SLOT(reg, 2))(reg, LISTENER_AUTH, &global);
   ((SignIn)SLOT(user, 7))(user, 0, 15000, 0); GalaxyProcessData();
@@ -98,7 +105,7 @@ void start(void) {
 
   // `galaxy.exe unanswered`: a method the runtime does not answer, which must stop the run with its name
   const char *cl = GetCommandLineA(); int n = lstrlenA(cl);
-  if (n >= 10 && !lstrcmpA(cl + n - 10, "unanswered")) { ((Bool0)SLOT(friends, 5))(friends); P("IFriends' slot 5 returned\n"); ExitProcess(1); }
+  if (n >= 10 && !lstrcmpA(cl + n - 10, "unanswered")) { ((Bool0)SLOT(friends, 40))(friends); P("IFriends' slot 40 returned\n"); ExitProcess(1); }
 
   GalaxyShutdown();
   P("after Shutdown: User %s, ListenerRegistrar %s\n", np(GalaxyUser()), np(GalaxyListenerRegistrar()));

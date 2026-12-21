@@ -7,5 +7,7 @@ GetGalaxyID: 0x0, the result's own address back 1
 GetCurrentGameLanguage(0): "english"
 RequestUserStatsAndAchievements: GetError "UnauthorizedAccessError", "The user is not signed in", type 0
 the same error: still there 1, on another thread NULL; after the next call (User) NULL
+IsLoggedOn 0; GetError NULL
+GetPersonaName "", GetError type 0; GetFriendPersonaName "", GetError type 0
 unregistered, another sign-in: failures still 1 and 1
 after Shutdown: User NULL, ListenerRegistrar NULL
