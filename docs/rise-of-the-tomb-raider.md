@@ -387,8 +387,17 @@ downloads installed) is GOG's code, unchanged ([above](#the-stores)).
 | `WININET`, `IPHLPAPI` | answered: no connection | |
 | `xinput1_4` | the same answers as `xinput9_1_0` (no pad), and `XInputGetCapabilities` | |
 
-The recipe's registry would hold `EnableDX12 = 0`, `Tessellation = 0`, a plain ambient occlusion, `FirstRun = 0` and
-a window's size; its arguments would hold `-nolauncher`.
+The recipe's registry holds `EnableDX12 = 0`, `Tessellation = 0` and `FirstRun = 0`, and its arguments `-nolauncher`.
+Without `FirstRun` the game takes the start for its first and writes its own choice over all of `Graphics`,
+`Tessellation = 1` with it. Given the three it kept them and wrote the rest itself, the size of the screen the base
+shows among it (1920x1080, 60 Hz): so the recipe names no size. What a player changes wins over the recipe at the next
+start: tried with `Tessellation` 1, a size of 1280x720 and lower shadows in the kept registry, which two further starts
+left as they were (in Node, 2026-12-21).
+
+What a tab needs, as measured in Chrome on a Mac with 16 GB, at 1920x1080 without tessellation (footprints of the
+tab / of Chrome's GPU process, 2026-12-21): about 4.0 / 2.1 GB at the opening film, 5.8 / 3.7 GB after five minutes
+in the first level, still rising slowly. The module's memory is 3.8 to 3.9 GB of the tab's from the film on. A
+computer with less was not tried.
 
 ## The plan
 
@@ -488,7 +497,10 @@ shlwapi, iphlpapi, uxtheme and comdlg32. The functions the game loads by name ar
 
 ## The start (RT2, 2026-12-21)
 
-`tests/run.sh rottr` now also starts the build in Node: `SW_STRICT=1`, `SW_CLOCK=16667`, and the recipe's
+After a change to the runtime, `ROTTR_DIR=<the installed game> tests/run.sh rottr` builds the game and runs it in
+Node, strict, for `ROTTR_FRAMES` frames (default 900). What follows is how far it came at first, on 2026-12-21.
+
+`tests/run.sh rottr` then started the build in Node: `SW_STRICT=1`, `SW_CLOCK=16667`, and the recipe's
 `-nolauncher`, which skips the settings window. The game's folder is read in place, and nothing is written to it.
 On the M1, the run takes about a second from Node's start to the stop. In order:
 
@@ -528,7 +540,7 @@ What the start needed, each a pull request of its own with its test:
 
 ## Not found out
 
-- `EnableDX12`'s default, and what the game does on its first run without the registry's values.
+- `EnableDX12`'s default.
 - Whether `SteamAPI_Init` goes on because of `init_always_true` (likely, not traced to the byte).
 - Which output FMOD picks first.
 - Where the numbered saves (`save%d.dat`) go: Galaxy's storage, as `Inventory.json` does, or Documents.
