@@ -502,7 +502,8 @@
 #            games, the profile), writes a save of 300,000 bytes beside the last one and renames it over it, deletes
 #            a note, leaves a file open as it quits, and writes temporary files. Three runs in Node with one
 #            SW_SAVES folder: the second and third find what the run before wrote, whole, and no temporary file
-#   userfoldersgfx  the same in headless Chrome: three runs with one browser profile and one port (OPFS)
+#   userfoldersgfx  the same in headless Chrome: three runs with one browser profile and one port (OPFS); then a save
+#            the browser has no room for (tests/failed-store.mjs): the page says so over the picture, and stores it later
 #   registrykept  tests/registry-kept.sh: what a Windows program changes under HKEY_CURRENT_USER is there in its next
 #            run (docs/spec/platforms/windows.md#the-registry), on fixtures/registry-kept: a program of our own, 32-bit
 #            and 64-bit, that writes over a value it was given, deletes a value and a key, makes a key, by the A and
@@ -523,10 +524,10 @@
 #            mask of 0, targets of mixed formats; comparisons against R32_FLOAT, R16_UNORM and depth textures through
 #            float views (point, linear, sample_c, sample_c_lz, and read without comparison in the same frame);
 #            blending into R32_FLOAT, R16_FLOAT, R32G32_FLOAT and R32G32B32A32_FLOAT targets; draws while another
-#            thread lets go of buffers. Strict in Node: fixtures/d3d11-draws/expected.txt's lines but the GPU's, 18
+#            thread lets go of buffers; draws of patches, left out and counted. Strict in Node: fixtures/d3d11-draws/expected.txt's lines but the GPU's, 18
 #            shaders translated, no record inconsistent (a draw with no pipeline state in its list is one)
 #   d3d11drawsgfx  the same in headless Chrome (WebGPU): all the lines (its targets read back), no WebGPU error, no
-#            draw skipped; then again without float32-blendable (the page's without=). GPU=host: on the machine's
+#            draw skipped but those of patches; then again without float32-blendable (the page's without=). GPU=host: on the machine's
 #            GPU. Not a default step
 #   d3d11queries  tests/gfx/d3d11-queries.sh: the answers of Direct3D 11's queries, which the back end writes while it
 #            reads on, on fixtures/d3d11-queries (a program of our own), for both widths: a query over several batches,
@@ -814,23 +815,34 @@ win64api() {
   local row major build key='HKEY_LOCAL_MACHINE\Software\Microsoft\Windows NT\CurrentVersion'
   row=$(grep -F "'HKLM\\Software\\Microsoft\\Windows NT\\CurrentVersion'" bases/windows-x64/1/base.toml)
   major=$(echo "$row" | sed -n 's/.*CurrentMajorVersionNumber = \([0-9]*\).*/\1/p'); build=$(echo "$row" | sed -n 's/.*CurrentBuildNumber = "\([0-9]*\)".*/\1/p')
-  SW_REGISTRY="$key	CurrentMajorVersionNumber	dword	$major
-$key	CurrentBuildNumber	sz	$build" SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/win64api.exe > $d/got.txt 2>&1
-  if cmp -s $d/got.txt fixtures/win64api/expected.txt; then echo "win64api: $(wc -l < fixtures/win64api/expected.txt) lines (Windows 10.0.19045 everywhere it is told, random bytes, a pipe's server end, the system's other answers, the window's and the devices', what a window hears when it comes to the front, the screen as DXGI's output, a version resource through version.dll) as expected"
+  local -x SW_STRICT=1 SW_REGISTRY="$key	CurrentMajorVersionNumber	dword	$major
+$key	CurrentBuildNumber	sz	$build"
+  timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/win64api.exe > $d/got.txt 2>&1
+  # and on the virtual clock: a thread that waits in GetMessage does not hold the others up
+  SW_CLOCK=16667 timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/win64api.exe > $d/got-virtual.txt 2>&1
+  if ! cmp -s $d/got-virtual.txt fixtures/win64api/expected.txt; then echo "win64api: on the virtual clock differs from fixtures/win64api/expected.txt (< ours, > expected):"; diff $d/got-virtual.txt fixtures/win64api/expected.txt | head -12; return 1; fi
+  if cmp -s $d/got.txt fixtures/win64api/expected.txt; then echo "win64api: $(wc -l < fixtures/win64api/expected.txt) lines (Windows 10.0.19045 everywhere it is told, random bytes, a pipe's server end, the system's other answers, the window's and the devices', what a window hears when it comes to the front, whose messages a thread gets, the names of keys, the screen as DXGI's output, a version resource through version.dll) as expected, on both clocks"
   else echo "win64api: differs from fixtures/win64api/expected.txt (< ours, > expected):"; diff $d/got.txt fixtures/win64api/expected.txt | head -12; return 1; fi
 }
 win64libs() {
   local d=out/win64libs got
   fixtures/win64libs/build.sh $d > /dev/null || { echo "win64libs: does not compile"; return 1; }
   # each program: its recipe, its lines, and the import whose call must stop it
-  for t in "galaxy|recipe.toml|galaxy64.dll!IFriends_#40|nobody signed in, a sign-in that fails once to each listener, the unauthorized error on its thread" \
+  for t in "galaxy|recipe.toml|galaxy64.dll!IFriends_#40|nobody signed in, a sign-in that fails once to each listener, the unauthorized error on its thread, its storage's files found again by a second run" \
            "tobii|tobii/recipe.toml|stream_engine.dll!tobii_context_create|started, no tracker found, stopped"; do
     local n=${t%%|*} rest=${t#*|}; local recipe=${rest%%|*}; rest=${rest#*|}; local stop=${rest%%|*} what=${rest#*|}
     RECIPE=fixtures/win64libs/$recipe tools/build-app.sh $d/$n.exe $d/$n-wasm > out/win64libs-$n.build.log 2>&1 || { echo "win64libs: $n: build failed (out/win64libs-$n.build.log)"; return 1; }
-    SW_STRICT=1 timeout 120 node web/run-node.mjs $d/$n-wasm/app.wasm $d/$n.exe > $d/$n-got.txt 2>&1
+    rm -rf $d/$n-saves
+    SW_SAVES=$d/$n-saves SW_STRICT=1 timeout 120 node web/run-node.mjs $d/$n-wasm/app.wasm $d/$n.exe > $d/$n-got.txt 2>&1
     cmp -s $d/$n-got.txt fixtures/win64libs/$n.txt || { echo "win64libs: $n differs from fixtures/win64libs/$n.txt (< ours, > expected):"; diff $d/$n-got.txt fixtures/win64libs/$n.txt | head -12; return 1; }
     got=$(SW_STRICT=1 timeout 120 node web/run-node.mjs $d/$n-wasm/app.wasm $d/$n.exe unanswered 2>&1) && { echo "win64libs: $n unanswered: the run did not stop"; return 1; }
     grep -qF "import not implemented: $stop " <<<"$got" || { echo "win64libs: $n unanswered: not stopped by name:"; tail -3 <<<"$got"; return 1; }
+    if [ $n = galaxy ]; then   # its storage: a second run finds the files, which lie in the SDK's folder and nowhere else
+      SW_SAVES=$d/$n-saves SW_STRICT=1 timeout 120 node web/run-node.mjs $d/$n-wasm/app.wasm $d/$n.exe again > $d/$n-again.txt 2>&1
+      cmp -s $d/$n-again.txt fixtures/win64libs/$n-again.txt || { echo "win64libs: $n again differs from fixtures/win64libs/$n-again.txt (< ours, > expected):"; diff $d/$n-again.txt fixtures/win64libs/$n-again.txt | head -12; return 1; }
+      got=$(cd $d/$n-saves && find . -type f | sort | tr '\n' ' '); local at='./@c/users/player/appdata/local/gog.com/galaxy/applications/12345678901234567/storage/shared/files'
+      [ "$got" = "$at/kept.json $at/save.dat $at/slots/two.sav " ] || { echo "win64libs: $n: other files kept than its three: $got"; return 1; }
+    fi
     echo "win64libs: $n: $(wc -l < fixtures/win64libs/$n.txt | tr -d ' ') lines ($what) as expected; a call nothing answers stops the run by its name"
   done
 }

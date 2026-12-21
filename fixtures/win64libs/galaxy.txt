@@ -9,5 +9,18 @@ RequestUserStatsAndAchievements: GetError "UnauthorizedAccessError", "The user i
 the same error: still there 1, on another thread NULL; after the next call (User) NULL
 IsLoggedOn 0; GetError NULL
 GetPersonaName "", GetError type 0; GetFriendPersonaName "", GetError type 0
+IStats: 37 of 37 refused
+IFriends: 18 of 18 refused
+IMatchmaking: 24 of 24 refused
+IUser: 2 of 2 refused
+a statistic 0, an achievement unlocked 0 at 0, its name ""; StoreStatsAndAchievements: GetError type 0, listeners told 0 and 0
+an image 0 x 0 (error 1); the overlay's state 1, a web page in it (error 2)
+logged (none); the language's code "en-US"
 unregistered, another sign-in: failures still 1 and 1
+storage: 0 files (none); a missing one: exists 0 (none), read 0 (error 3), size 0 (error 3), time 0 (error 3), deleted (error 3)
+written (none): exists 1, size 10, time after 2000 1; read into 16: 10 "0123456789" (none); into 4: 4 "0123"
+written again: size 3; in a folder: 100000 read, equal 1; an empty one (none): exists 1, size 0
+3 files: "empty" "save.dat" "slots/two.sav"; copied, the last: "slots/two.sav" (none), into 4: "" (error 1); past the last: "" (error 1)
+deleted (none): exists 0, 2 files
+names refused: 15 of 15; no name (error 1); no data (error 1); 2 files
 after Shutdown: User NULL, ListenerRegistrar NULL

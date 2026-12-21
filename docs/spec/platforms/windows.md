@@ -42,6 +42,9 @@ folder `GetTempPath` and the environment (`TEMP`, `TMP`) name is outside the use
   (under its new name; the old name is kept no longer), and at the process's end when it is still open. A file the
   app deletes is kept no longer. The app does not wait for the host: a host may store the file after the call
   returns.
+- **When it cannot be kept** (the browser's storage is full), the app is not told: it has gone on. The page tells the
+  player, in a line over the picture that stays, in full screen too, until the file is stored. It tries again before
+  the next thing the app writes or removes, and once by itself 20 seconds later. The file kept before stays as it was.
 - **Whole or not at all.** A host must not leave part of a file: when a run ends while a file is being stored (the
   tab is closed, the process is stopped), the next run finds the file as it was kept before, or not at all if it
   never was. The page writes a file to OPFS through a writable stream, which replaces the file when it is closed;

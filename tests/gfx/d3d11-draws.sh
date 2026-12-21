@@ -6,12 +6,13 @@
 # with a write mask of 0 and with targets of mixed formats; compares against R32_FLOAT, R16_UNORM and depth textures
 # read through float views (point and linear, sample_c and sample_c_lz, and the same textures read without
 # comparison); blends into R32_FLOAT, R16_FLOAT, R32G32_FLOAT and R32G32B32A32_FLOAT targets; and draws while another
-# thread makes buffers and lets go of them. Then it reads its targets back. No game file, no shader compiler:
+# thread makes buffers and lets go of them; and draws patches, which are left out. Then it reads its targets back. No game file, no shader compiler:
 # fixtures/d3d11-draws/build.sh builds it, tools/build-app.sh lifts it on base/windows-x86. Each part is said as PASS
 # or FAIL:
 # node    strict in Node (the null GPU back end): exit 0, the lines of fixtures/d3d11-draws/expected.txt without
-#         those of the GPU (" gpu "), its 18 shaders translated at run time, no record inconsistent.
-# chrome  in headless Chrome (WebGPU): all of expected.txt's lines, no WebGPU error, no draw skipped, no exception in
+#         those of the GPU (" gpu "), its 18 shaders translated at run time, no record inconsistent, the 32 draws of
+#         patches said and counted.
+# chrome  in headless Chrome (WebGPU): all of expected.txt's lines, no WebGPU error, no draw skipped but the 32 of patches, no exception in
 #         the page. Then again without float32-blendable (the page's without=): the same, but the three 32-bit float
 #         targets are written without blending (said once), as the back end does on a device without the feature.
 #         With GPU=host the machine's own GPU draws (Metal on a Mac); the lines are the same.
@@ -41,6 +42,7 @@ if has node; then
   elif ! cmp -s <(lines $o | grep -v ' gpu ') <(grep -v ' gpu ' $want); then result node draws FAIL "prints otherwise than $want: $o"; diff <(lines $o | grep -v ' gpu ') <(grep -v ' gpu ' $want) | head -4
   elif [ "$t" != 18 ] || grep -q 'no translation' $o; then result node draws FAIL "$t of its 18 shaders translated at run time: $o"
   elif ! grep -q '^pisco: gpu (null back end): .* 4 presents; 0 of the records were inconsistent$' $o; then result node draws FAIL "$(grep '^pisco: gpu (null' $o | head -1)"
+  elif [ "$(grep -c 'd3d11: a draw of patches: skipped' $o)" != 1 ] || ! grep -q '; 32 draws of patches left out' $o; then result node draws FAIL "the draws of patches are not said once and counted as 32: $o"
   else result node draws PASS "18 shaders translated, 4 presents, all records consistent"; fi
   ran=1
 fi
@@ -59,7 +61,7 @@ if has chrome; then
       fi
       CHROME="$chrome" PAGE=$page SW_STRICT=1 SW_CLOCK=16667 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $app $d/draws.exe > $o 2>&1; rc=$?
       if [ $rc != 0 ]; then result chrome $run FAIL "exit $rc: $o"; grep -e '^pisco: [A-Za-z]*Error' -e '^pisco: fatal' $o | head -2 | cut -c1-200
-      elif grep -q -e '^gpu: WebGPU error' -e 'no translation' -e '^gpu: pipeline ' -e '^page exception' -e '^gpu skipped' $o; then result chrome $run FAIL "$(grep -e '^gpu: WebGPU' -e 'no translation' -e '^gpu: pipeline' -e '^page exception' -e '^gpu skipped' $o | head -1 | cut -c1-200)"
+      elif grep -q -e '^gpu: WebGPU error' -e 'no translation' -e '^gpu: pipeline ' -e '^page exception' $o || [ "$(grep '^gpu skipped' $o)" != 'gpu skipped: {"patches: WebGPU has no tessellation":32}' ]; then result chrome $run FAIL "$(grep -e '^gpu: WebGPU' -e 'no translation' -e '^gpu: pipeline' -e '^page exception' -e '^gpu skipped' $o | head -1 | cut -c1-200)"
       elif ! cmp -s <(lines $o) $exp; then result chrome $run FAIL "prints otherwise than $exp: $o"; diff <(lines $o) $exp | head -6
       elif [ $run = without ] && ! grep -q 'on a device without float32-blendable: written without blending' $o; then result chrome $run FAIL "blending into a 32-bit float target is not said to be dropped: $o"
       else result chrome $run PASS "$(lines $o | grep -c ' gpu ') lines read back as Direct3D 11 draws them$([ $run = without ] && echo ', the 32-bit float targets written without blending'); $(sed -n 's/^gpu: *\(.*\) features: .*/\1/p' $o | head -1)"; fi

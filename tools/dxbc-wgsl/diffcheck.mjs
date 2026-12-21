@@ -73,12 +73,12 @@ if (opt.wgsl) {
 
 // ---- the page ----
 const page = `<!doctype html><title>diffcheck</title><script type="module">
-import { check } from '/tools/dxbc-wgsl/diff-page.mjs';
+import { check } from '/tools/dxbc-wgsl/diff-page.mjs'; import { computeLimits } from '/web/gpu/compute-limits.js';
 let dev = null, lost = 0;
 async function device() {
   if (dev) return dev;
   const a = await navigator.gpu.requestAdapter(); if (!a) throw new Error('no WebGPU adapter');
-  const requiredFeatures = ['clip-distances', 'float32-filterable'].filter((f) => a.features.has(f)), requiredLimits = {};
+  const requiredFeatures = ['clip-distances', 'float32-filterable'].filter((f) => a.features.has(f)), requiredLimits = computeLimits(a.limits);
   for (const k of ['maxStorageBuffersPerShaderStage', 'maxSampledTexturesPerShaderStage', 'maxSamplersPerShaderStage', 'maxInterStageShaderVariables', 'maxBindingsPerBindGroup', 'maxUniformBuffersPerShaderStage', 'maxStorageBuffersInFragmentStage', 'maxStorageBuffersInVertexStage']) if (k in a.limits) requiredLimits[k] = a.limits[k];
   dev = await a.requestDevice({ requiredFeatures, requiredLimits });
   dev.lost.then(() => { dev = null; lost++; });
@@ -110,7 +110,7 @@ window.batch = async (from, to, seeds) => {
 };
 window.ready = true;
 </script>`;
-const serve = new Set(['tools/dxbc-wgsl/diff-page.mjs', 'tools/dxbc-wgsl/dxbc-ref.mjs', 'web/gpu/dxbc2wgsl.js']);
+const serve = new Set(['tools/dxbc-wgsl/diff-page.mjs', 'tools/dxbc-wgsl/dxbc-ref.mjs', 'web/gpu/dxbc2wgsl.js', 'web/gpu/compute-limits.js']);
 const server = http.createServer((q, s) => {
   const u = decodeURIComponent(new URL(q.url, 'http://x').pathname);
   if (u === '/' ) { s.writeHead(200, { 'content-type': 'text/html' }); s.end(page); return; }
