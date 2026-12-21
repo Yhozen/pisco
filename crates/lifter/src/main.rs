@@ -1790,6 +1790,7 @@ fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTree
                 let new: Vec<u64> = ts.iter().copied().filter(|t| !old.contains(t)).collect();
                 let plausible = |t: &u64| img.is_code(*t) && ranges.as_ref().map_or(true, |r| r.iter().any(|&(b, e)| *t >= b && *t < e));
                 if new.is_empty() || !new.iter().all(plausible) { continue; }
+                if std::env::var_os("LIFTER_DEBUG").is_some() { eprintln!("table read again: jmp at 0x{ip:x}, {} targets more than the {} read first", new.len(), old.len()); }
                 let mut all: Vec<u64> = old;
                 all.extend(new);
                 take_table!(ip, ins, all);
