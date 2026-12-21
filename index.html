@@ -57,6 +57,12 @@ a shader cannot see its sampler.</p>
 answers that nobody is signed in. Before, storing the statistics seemed to have begun and never ended, and a game could
 wait for it for ever.</p>
 
+<h3>The page says when a save could not be kept <span class="d">2026-12-21</span><span class="tag">PR #442</span></h3>
+<p>An app's saves are stored by the browser after the app has gone on, so when the browser had no room left, the save was
+lost and only the log said so. Now one line lies over the picture, in full screen too: "The last save could not be
+kept: the browser's storage is full." The page tries again before the next thing the app writes, and once by itself 20
+seconds later. When the file is stored after all, the line goes. The page around the player hears it as <code>save-failed</code>.</p>
+
 <h3>GetMessage waits, and a thread gets its own messages <span class="d">2026-12-21</span><span class="tag">PR #440</span></h3>
 <p>For a 64-bit Windows program <code>GetMessage</code> answered 0 when no message was there, which means "the program ends". Rise
 of the Tomb Raider reads its window's messages in a thread that ends at that 0, so its menu heard no key.</p>
