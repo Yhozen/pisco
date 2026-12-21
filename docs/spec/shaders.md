@@ -106,6 +106,14 @@ The WGSL gives Direct3D 11's results (the Direct3D 11.3 functional specification
   Against the level `textureSample` takes, 2D, no anisotropy: on an Apple GPU within 0.008 of a level where one
   derivative is 4 times the other and 0.118 where they are equal, on SwiftShader within 0.015; with 16 times
   anisotropy up to 2 levels coarser. A cube's differs by up to 1 level on both, whose own cubes are approximations.
+- `resinfo` of an unordered access view gives its size and one level; of a level but the first, zeros and one level.
+- `gather4_po` takes six bits of each offset, signed. WGSL's offsets are constants from -8 to 7: any other is added to
+  the coordinate, in texels.
+- `sample_info` gives the count of samples and three zeros. `sample_pos` gives where a sample lies from its pixel's
+  centre: Direct3D's standard places for 4 samples (WebGPU has 1 or 4), zeros for 1 and past the last. Both of a
+  texture only, not of the rasterizer.
+- A vertex shader without a position (one meant for a geometry or hull shader) gets (2, 2, 2, 1), outside the clip
+  volume, as WGSL asks for one. Nothing drawn with it is seen.
 - A texel offset on a 1D texture is added to the coordinate (WGSL has no offset there for 1D), in texels of level 0.
 - A pixel shader's `SV_Position.w` is clip space's `w` (WebGPU gives `1/w`); `SV_IsFrontFace` is all ones.
 
@@ -164,8 +172,8 @@ like"):
   as a branch's).
 
 These counts are from before 2026-12-21, when the check began to compare such exact values as bits (it had taken any
-two small integers for equal). Again with it: ours and 300 random on SwiftShader, none differs otherwise; 258 agree,
-44 differ only after an event, and of 13 nothing could be compared (they were counted as agreeing). BioShock
+two small integers for equal). Again with it: ours and 300 random on SwiftShader, none differs otherwise; 265 agree,
+43 differ only after an event, and of 10 nothing could be compared (they were counted as agreeing). BioShock
 Remastered's 18,460 on the Apple GPU: 17,865 agree, 595 differ only after an event, none otherwise, none failed. They
 were run in 10 parts, so their inputs were not those of the first run.
 
