@@ -273,9 +273,46 @@ static void acm(void) {
 }
 #endif
 
+// ---- a stream: a thread fills a looping buffer while it plays, 1.5 s ahead of the play position, with 3 seconds of
+// counted frames (1, 2, ... 30000, 1, ... on the left, the same below zero on the right), then with silence.
+// tests/audio/winaudio.sh finds the count in the recording ----
+static IDirectSoundBuffer8 *stream_buffer; static unsigned stream_written; static volatile LONG stream_done;
+static void stream_put(unsigned frames) {
+  void *p[2]; DWORD n[2];
+  if (IDirectSoundBuffer8_Lock(stream_buffer, stream_written % (2 * RATE) * 4, frames * 4, &p[0], &n[0], &p[1], &n[1], 0) != DS_OK) { printf("stream: Lock failed\n"); return; }
+  for (int k = 0; k < 2; k++) for (DWORD i = 0; p[k] && i < n[k] / 4; i++, stream_written++) {
+    short v = stream_written < 3 * RATE ? (short)(stream_written % 30000 + 1) : 0;
+    ((short *)p[k])[2 * i] = v; ((short *)p[k])[2 * i + 1] = (short)-v;
+  }
+  IDirectSoundBuffer8_Unlock(stream_buffer, p[0], n[0], p[1], n[1]);
+}
+static DWORD WINAPI stream_thread(void *arg) {
+  (void)arg; unsigned long long played = 0; DWORD last = 0;
+  while (played < 4ull * RATE) {   // (a second of the silence after it too)
+    DWORD play; IDirectSoundBuffer8_GetCurrentPosition(stream_buffer, &play, NULL);
+    play /= 4; played += (play + 2 * RATE - last) % (2 * RATE); last = play;
+    if (stream_written < played + 3 * RATE / 2) stream_put((unsigned)(played + 3 * RATE / 2 - stream_written));
+    Sleep(10);
+  }
+  InterlockedExchange(&stream_done, 1);
+  return 0;
+}
+static void stream(void) {
+  IDirectSound8 *ds; DirectSoundCreate8(NULL, &ds, NULL); IDirectSound8_SetCooperativeLevel(ds, GetDesktopWindow(), DSSCL_PRIORITY);
+  WAVEFORMATEX f = {WAVE_FORMAT_PCM, 2, RATE, RATE * 4, 4, 16, 0};
+  DSBUFFERDESC d = {0}; d.dwSize = sizeof d; d.dwFlags = DSBCAPS_GETCURRENTPOSITION2 | DSBCAPS_GLOBALFOCUS; d.dwBufferBytes = 2 * RATE * 4; d.lpwfxFormat = &f;
+  if (IDirectSound8_CreateSoundBuffer(ds, &d, (IDirectSoundBuffer **)&stream_buffer, NULL) != DS_OK) { printf("stream: no buffer\n"); return; }
+  stream_put(3 * RATE / 2);
+  IDirectSoundBuffer8_Play(stream_buffer, 0, 0, DSBPLAY_LOOPING);
+  CloseHandle(CreateThread(NULL, 0, stream_thread, NULL, 0, NULL));
+  while (!stream_done) Sleep(10);
+  IDirectSoundBuffer8_Stop(stream_buffer); IDirectSoundBuffer8_Release(stream_buffer); IDirectSound8_Release(ds);
+  printf("stream: %u frames written\n", stream_written > 3 * RATE ? 3 * RATE : stream_written);
+}
+
 int main(int argc, char **argv) {
-  (void)argc; (void)argv;
   setvbuf(stdout, NULL, _IONBF, 0);
+  if (argc > 1 && !strcmp(argv[1], "stream")) { stream(); return 0; }
   t0 = timeGetTime();
   devices();
   formats();

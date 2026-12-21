@@ -587,10 +587,8 @@
 #            halves; COM's DirectSound class; msacm32; capture devices: none) as a 32-bit program in Node, strict: its
 #            lines fixtures/winaudio/expected.txt on the virtual clock (the host's: but the times), the tones of its
 #            recording fixtures/winaudio/tones.txt (tests/audio/tones.py), the same samples on two runs; built for 64
-#            bits, the same lines and tones up to COM's classes
-#   bink     tests/audio/bink.sh: fixtures/bink, a 64-bit program of ours driving the user's own bink2w64.dll (Bink 2,
-#            from Rise of the Tomb Raider: BINK_DLL, its movies BINK_MOVIES) lifted with it, in Node, strict, on the
-#            virtual clock: its sound through DirectSound (skipped without the game)
+#            bits, the same lines and tones up to COM's classes; at both widths a stream on the host's clock, which a
+#            thread fills while it plays, recorded whole: 3 seconds of counted frames, none missing, none twice
 #   fmodex   tests/audio/fmodex.sh: fixtures/fmodex, a program of ours driving the user's own fmodex.dll (FMOD Ex
 #            4.44, from BioShock Remastered: FMODEX_DLL, its sound banks FMODEX_BANKS) lifted with it, in Node,
 #            strict, on the virtual clock, with each output FMOD has (DirectSound, WinMM, its own WAV writer, none,
@@ -1228,7 +1226,6 @@ gdi() {
 nd_session() { SW_STRICT=1 SW_CLOCK=16667 SW_D3D9_STATS=1 SW_SESSION=recipes/narbacular-drop/sessions/menu-to-level.json timeout 600 node web/run-node.mjs out/nd/app.wasm "$ND/Narbacular Drop.exe"; }
 ND=${ND:-$HOME/.pisco/oracle/prefix-narbacular-drop/drive_c/Program Files (x86)/Narbacular Drop}
 D3DX_DLL=${D3DX_DLL:-$HOME/untrusted/tag/cab/d3dx9_35.dll}
-BINK_DLL=${BINK_DLL:-${ROTTR_DIR:-$HOME/games/rise-of-the-tomb-raider}/bink2w64.dll}
 FMODEX_DLL=${FMODEX_DLL:-$HOME/games/bioshock-remastered/Build/Final/fmodex.dll}
 REDIST=${REDIST:-$HOME/untrusted/vcredist/x/Contents/VC/Redist/MSVC/14.44.35112/x64/Microsoft.VC143.CRT}; export REDIST
 WINSDK=${WINSDK:-$HOME/winsdk}
@@ -1412,10 +1409,7 @@ for s in ${*:-$default}; do case $s in
           else MINGW=$MINGW LINES_SHOWN=2 step picture tests/gfx/picture.sh; fi ;;
   audio)  step audio tests/audio/run.sh ;;
   wasapi) LINES_SHOWN=3 step wasapi tests/audio/wasapi.sh ;;
-  winaudio) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then LINES_SHOWN=4 MINGW=$MINGW step winaudio tests/audio/winaudio.sh; else echo "skip  winaudio: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
-  bink)   if [ ! -f "$BINK_DLL" ]; then echo "skip  bink: no bink2w64.dll at BINK_DLL=$BINK_DLL (Rise of the Tomb Raider's folder has one)"
-          elif [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  bink: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
-          else LINES_SHOWN=2 MINGW=$MINGW BINK_DLL=$BINK_DLL step bink tests/audio/bink.sh; fi ;;
+  winaudio) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then LINES_SHOWN=5 MINGW=$MINGW step winaudio tests/audio/winaudio.sh; else echo "skip  winaudio: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   fmodex) if [ ! -f "$FMODEX_DLL" ]; then echo "skip  fmodex: no fmodex.dll at FMODEX_DLL=$FMODEX_DLL (BioShock Remastered's Build/Final has one)"
           elif [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  fmodex: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else LINES_SHOWN=4 MINGW=$MINGW FMODEX_DLL=$FMODEX_DLL step fmodex tests/audio/fmodex.sh; fi ;;

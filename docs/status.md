@@ -530,6 +530,8 @@ reasoning and the measurements that chose it: [folded](folded.md#kernel-as-an-ap
 
 ## Known limits
 
+- A movie Bink 2 plays through DirectSound loses about a second of its sound on a virtual clock, at other places in
+  each run; on the host's clock it is whole. Cause not known ([spec/sessions.md](spec/sessions.md), Time).
 - 64-bit exceptions resume at the landing pads the lifter finds: GCC / LLVM LSDA, C scope tables, MSVC FH3 catch
   and cleanup funclets and catch continuations, and FH4's compressed tables (handlers named by a local
   `__GSHandlerCheck_EH4` too).
