@@ -163,6 +163,10 @@ IMP(kernel32, GetFileAttributesExA) { // (name, level, WIN32_FILE_ATTRIBUTE_DATA
 IMP(kernel32, SetFileAttributesW) { RET(1); }
 IMP(kernel32, SetFileAttributesA) { if (!vfs_stat(GSTR(ARG(0)), 0)) { SET_LAST_ERROR(2); RET(0); return; } RET(1); }
 static void result(Cpu *c, u32 e) { if (e && e != 183) { SET_LAST_ERROR(e); RET(0); } else if (e == 183) { SET_LAST_ERROR(183); RET(0); } else RET(1); }
+// LockFileEx(file, flags, reserved, bytes low, bytes high, OVERLAPPED *) and UnlockFileEx(file, reserved, low, high,
+// OVERLAPPED *): granted at once. The app is the only process here, so no lock is ever held by another
+IMP(kernel32, LockFileEx) { if (!rt_handle_get(ARG(0))) { SET_LAST_ERROR(6); RET(0); return; } RET(1); }
+IMP(kernel32, UnlockFileEx) { if (!rt_handle_get(ARG(0))) { SET_LAST_ERROR(6); RET(0); return; } RET(1); }
 IMP(kernel32, CreateDirectoryW) { char *n = name_w(ARG(0)); result(c, vfs_mkdir(n)); free(n); }
 IMP(kernel32, CreateDirectoryA) { result(c, vfs_mkdir(GSTR(ARG(0)))); }
 IMP(kernel32, RemoveDirectoryW) { char *n = name_w(ARG(0)); result(c, vfs_remove(n, 1)); free(n); }

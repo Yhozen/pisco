@@ -206,16 +206,24 @@ IMP(advapi32, RegQueryInfoKeyA) {
 }
 
 // Writes: kept in this run's registry (not on disk), so the app reads back what it wrote, as it would
-IMP(advapi32, RegCreateKeyA) { // (key, subkey, &out): the key is made if missing
+// (key, subkey, &out, &disposition or 0): the key is made if missing; the disposition REG_CREATED_NEW_KEY (1) or
+// REG_OPENED_EXISTING_KEY (2)
+static u32 create_key(u32 key, const char *sub, u64 out, u64 disposition) {
   pthread_mutex_lock(&reg_lock); load();
-  const char *base = key_path((u32)ARG(0));
-  if (!base) { pthread_mutex_unlock(&reg_lock); RET(6); return; }
-  const char *sub = ARG(1) ? GSTR(ARG(1)) : ""; while (*sub == '\\') sub++;
+  const char *base = key_path(key);
+  if (!base) { pthread_mutex_unlock(&reg_lock); return 6; }
+  while (*sub == '\\') sub++;
   char path[1024]; snprintf(path, sizeof path, *sub ? "%s\\%s" : "%s", base, sub);
-  if (!key_exists(path)) add(path, "", 0, 0);   // a key with its (default) value: it exists from now on
+  int had = key_exists(path);
+  if (!had) add(path, "", 0, 0);   // a key with its (default) value: it exists from now on
   pthread_mutex_unlock(&reg_lock);
-  RET(open_key((u32)ARG(0), sub, ARG(2)));
+  if (disposition) M32(disposition) = had ? 2 : 1;
+  return open_key(key, sub, out);
 }
+IMP(advapi32, RegCreateKeyA) { RET(create_key((u32)ARG(0), ARG(1) ? GSTR(ARG(1)) : "", ARG(2), 0)); }
+// RegCreateKeyExA(key, subkey, reserved, class, options, access, security, &out, &disposition): the class, options,
+// access and security change nothing here
+IMP(advapi32, RegCreateKeyExA) { RET(create_key((u32)ARG(0), ARG(1) ? GSTR(ARG(1)) : "", ARG(7), ARG(8))); }
 IMP(advapi32, RegSetValueExA) { // (key, name, reserved, type, data, size): REG_SZ 1, REG_EXPAND_SZ 2, REG_DWORD 4
   pthread_mutex_lock(&reg_lock); load();
   const char *path = key_path((u32)ARG(0)), *name = ARG(1) ? GSTR(ARG(1)) : ""; u32 type = (u32)ARG(3), err = 0;

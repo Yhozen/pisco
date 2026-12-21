@@ -12,6 +12,7 @@ IMP(dbghelp, SymCleanup) { RET(1); }
 IMP(dbghelp, SymSetOptions) { options = (u32)ARG(0); RET(options); }
 IMP(dbghelp, SymGetOptions) { RET(options); }
 IMP(dbghelp, SymSetSearchPathW) { RET(1); }
+IMP(dbghelp, SymSetSearchPath) { RET(1); }
 IMP(dbghelp, SymRefreshModuleList) { RET(1); }
 // lookups: ERROR_MOD_NOT_FOUND (126), and nothing written
 IMP(dbghelp, SymLoadModule64) { SET_LAST_ERROR(126); RET(0); }

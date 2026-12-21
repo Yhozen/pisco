@@ -168,6 +168,13 @@ IMP(kernel32, CreateEventExW) { // (attributes, name, flags: 1 manual reset, 2 i
 }
 IMP(kernel32, CreateEventExA) { u32 fl = (u32)ARG(2); int ex; Object *o = named(OBJ_EVENT, ARG(1) ? GSTR(ARG(1)) : 0, &ex); if (!ex) { o->manual = fl & 1; o->signaled = (fl & 2) != 0; } SET_LAST_ERROR(ex ? 183 : 0); RET(rt_handle_new(o)); }
 IMP(kernel32, GetLocaleInfoEx) { // (locale name, type, buffer, size): the invariant "C" answers the C++ runtime asks for
+  // LOCALE_RETURN_NUMBER of the user's nation (LOCALE_IGEOID: the United States, 244): a DWORD in the buffer, two characters
+  if (((u32)ARG(1) & 0x2000FFFFu) == 0x2000005Bu) {
+    u32 n = (u32)ARG(3);
+    if (!n) { RET(2); return; }
+    if (n < 2) { SET_LAST_ERROR(122); RET(0); return; }
+    M32(ARG(2)) = 244; RET(2); return;
+  }
   u32 type = (u32)ARG(1) & 0xFFFF, n = (u32)ARG(3); const char *v = type == 0x0E ? "." : type == 0x0F ? "," : type == 0x10 ? "3;0" : type == 0x1004 ? "1252" : type == 0x0B ? "1252" : "";
   size_t k = strlen(v) + 1; if (!n) { RET(k); return; } if (n < k) { SET_LAST_ERROR(122); RET(0); return; }
   for (size_t i = 0; i < k; i++) M16(ARG(2) + 2 * i) = (u8)v[i]; RET(k);
@@ -738,6 +745,19 @@ IMP(kernel32, GetModuleFileNameA) {
   if (!n || !p) { RET(0); return; }
   snprintf(GSTR(ARG(1)), n, "%s", p); RET(strlen(GSTR(ARG(1))));
 }
+// K32GetModuleFileNameExA(process, module, name, characters) and K32GetModuleBaseNameA (the name without its folder):
+// as GetModuleFileNameA, for the only process there is. The length copied; a name too long is cut and terminated, as
+// their documentation says; no room at all, ERROR_INSUFFICIENT_BUFFER
+static void module_name_ex(Cpu *c, int base) {
+  u32 n = (u32)ARG(3); const char *p = module_path_of(ARG(1));
+  if (!p) { SET_LAST_ERROR(126); RET(0); return; }   // ERROR_MOD_NOT_FOUND
+  if (base) { const char *s = strrchr(p, '\\'); if (s) p = s + 1; }
+  if (!n) { SET_LAST_ERROR(122); RET(0); return; }
+  u32 k = (u32)strlen(p); if (k > n - 1) k = n - 1;
+  memcpy(GSTR(ARG(2)), p, k); GSTR(ARG(2))[k] = 0; RET(k);
+}
+IMP(kernel32, K32GetModuleFileNameExA) { module_name_ex(c, 0); }
+IMP(kernel32, K32GetModuleBaseNameA) { module_name_ex(c, 1); }
 IMP(kernel32, GetModuleFileNameW) {
   u32 n = (u32)ARG(2), i = 0; const char *p = module_path_of(ARG(0));
   if (!n || !p) { RET(0); return; }
