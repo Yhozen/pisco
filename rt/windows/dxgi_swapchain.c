@@ -9,8 +9,9 @@
 //   also has a display with a mode (rt_screen_size), windows it can resize with their messages (rt_window_resize) and
 //   full screen (rt_window_fullscreen) defines those: rt/windows-x86/user32.c does. Then the adapter has one output
 //   with display modes, ResizeTarget and SetFullscreenState act, and a swap chain made with Windowed FALSE starts
-//   full screen. Without them (the 64-bit runtime, whose window is the page's canvas): no outputs, ResizeTarget is
-//   not implemented and SetFullscreenState only answers S_OK, as before.
+//   full screen. The 64-bit runtime, whose window is the page's canvas, has the display and its modes
+//   (rt/windows-x64/desktop.c) but not the other two: one output, ResizeTarget is not implemented and
+//   SetFullscreenState only answers S_OK.
 #include "input.h"
 #include "../gpu_ring.h"
 #include "../dxgi.h"
@@ -314,6 +315,7 @@ IMP(dxgi, Output_AddRef) { RET(++output_obj->refs); }
 IMP(dxgi, Output_Release) { RET(output_obj->refs > 1 ? --output_obj->refs : 1); }   // the display's own: kept
 IMP(dxgi, Output_GetParent) { if (!ARG(2)) { RET(E_POINTER); return; } MP(ARG(2)) = rt_dxgi_adapter(); RET(S_OK); }
 // DXGI_OUTPUT_DESC: the device's name (32 UTF-16 units), the desktop's rectangle, attached, rotation (1: none), the monitor
+// (the HMONITOR user32 gives for the one screen, rt/windows-x64/desktop.c)
 IMP(dxgi, Output_GetDesc) {
   u64 d = ARG(1); if (!d) { RET(E_INVALIDARG); return; }
   u32 w = 0, h = 0; rt_screen_size(&w, &h);

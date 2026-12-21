@@ -5,8 +5,9 @@
 // (RtlGenRandom, CryptGenRandom), a named pipe's server end and the security descriptors it is made with (as its
 // crash reporter serves one), what else its start asks of the system (its heap's settings, where the user is, file
 // locks, module names, folders, the registry, the debugger's search path), what its start asks of its window and the
-// devices (a window's placement, an icon, the cursor, raw input's device names, the timer's periods), and its own
-// version resource through version.dll, as the game reads its exe's at its start.
+// devices (a window's placement, an icon, the cursor, raw input's device names, the timer's periods), the screen as
+// DXGI's output and user32's monitor (one screen, by one handle), and its own version resource through version.dll, as
+// the game reads its exe's at its start.
 // It prints one line per check. expected.txt is what each function is documented to answer on Windows 10 22H2
 // (10.0.19045) for a program whose manifest names Windows 10, with the resource of win64api.rc; each line was checked
 // by hand against the documentation, and it was not run under Wine or Windows (there was neither on the machine it
@@ -15,6 +16,7 @@
 // test passes as an image of the base would (tests/run.sh win64api). No C runtime of its own (build.sh): msvcrt.dll's
 // sprintf.
 #define WIN32_LEAN_AND_MEAN
+#define COBJMACROS
 #include <windows.h>
 #include <winternl.h>
 #include <wincrypt.h>
@@ -24,6 +26,7 @@
 #include <dbghelp.h>
 #include <setupapi.h>
 #include <mmsystem.h>
+#include <dxgi.h>
 __declspec(dllimport) DWORD WINAPI K32GetModuleFileNameExA(HANDLE, HMODULE, LPSTR, DWORD);
 __declspec(dllimport) DWORD WINAPI K32GetModuleBaseNameA(HANDLE, HMODULE, LPSTR, DWORD);
 
@@ -236,6 +239,33 @@ static void start_window(void) {
   DestroyWindow(w);
 }
 
+// The screen as DXGI's adapter tells of it, and as user32 does: the game lists its monitors by DXGI's outputs, then
+// asks user32 of each by the HMONITOR the output names
+static void screen(void) {
+  IDXGIFactory1 *f = 0; IDXGIAdapter1 *a = 0; IDXGIOutput *o = 0, *none = 0; DXGI_OUTPUT_DESC d = {0};
+  HRESULT h1 = CreateDXGIFactory1(&IID_IDXGIFactory1, (void **)&f);
+  HRESULT h2 = f ? IDXGIFactory1_EnumAdapters1(f, 0, &a) : E_FAIL;
+  HRESULT h3 = a ? IDXGIAdapter1_EnumOutputs(a, 0, &o) : E_FAIL, h4 = a ? IDXGIAdapter1_EnumOutputs(a, 1, &none) : E_FAIL;
+  HRESULT h5 = o ? IDXGIOutput_GetDesc(o, &d) : E_FAIL;
+  char name[40]; narrow(name, d.DeviceName);
+  int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
+  RECT *r = &d.DesktopCoordinates;
+  sprintf(line, "DXGI: factory 0x%lx, adapter 0 0x%lx, output 0 0x%lx, output 1 0x%lx; output 0: 0x%lx, \"%s\", %s at %ld,%ld, %s\n",
+    (unsigned long)h1, (unsigned long)h2, (unsigned long)h3, (unsigned long)h4, (unsigned long)h5, name,
+    r->left == 0 && r->top == 0 && r->right == sw && r->bottom == sh ? "the screen's size (GetSystemMetrics)" : "another size", r->left, r->top, d.AttachedToDesktop ? "attached" : "not attached");
+  out(line);
+  POINT p0 = {0, 0}; MONITORINFOEXW mi; mi.cbSize = sizeof mi; char mname[40] = "";
+  BOOL got = GetMonitorInfoW(d.Monitor, (MONITORINFO *)&mi); if (got) narrow(mname, mi.szDevice);
+  sprintf(line, "its monitor: %s MonitorFromPoint(0,0)'s; GetMonitorInfoW of it: %d, \"%s\", %s, %s\n",
+    d.Monitor && d.Monitor == MonitorFromPoint(p0, MONITOR_DEFAULTTONULL) ? "the same as" : "other than", got, mname,
+    mi.rcMonitor.left == 0 && mi.rcMonitor.top == 0 && mi.rcMonitor.right == sw && mi.rcMonitor.bottom == sh ? "the screen" : "another rectangle",
+    mi.dwFlags & MONITORINFOF_PRIMARY ? "primary" : "not primary");
+  out(line);
+  if (o) IDXGIOutput_Release(o);
+  if (a) IDXGIAdapter1_Release(a);
+  if (f) IDXGIFactory1_Release(f);
+}
+
 static void resource(void) {
   WCHAR self[MAX_PATH]; GetModuleFileNameW(0, self, MAX_PATH);
   DWORD handle = 7, size = GetFileVersionInfoSizeW(self, &handle);
@@ -284,6 +314,7 @@ void start(void) {
   pipes();
   start_system();
   start_window();
+  screen();
   resource();
   ExitProcess(0);
 }
