@@ -399,6 +399,12 @@ for name, text, spec, regs in (
     ('popad', ['sub esp, 32', 'popad'], put('rsp', 32, f'x_sub(s,32,{SP},32,0)') + 'x_popad(s);', None),
     ('pushad_popad', ['pushad', 'mov dword ptr [esp+28], ecx', 'mov dword ptr [esp+12], 0', 'popad'],
      f'x_pushad(s);x_st((uint32_t)({SP}+28),32,{r32("rcx")});x_st((uint32_t)({SP}+12),32,0);x_popad(s);', None),
+    # with the operand-size prefix (66 60, 66 61: Prey's CPUID check): 16 bits each, the stack pointer's as it was
+    ('pushaw', ['.att_syntax', 'pushaw', '.intel_syntax noprefix', 'mov bx, word ptr [esp+6]', 'add esp, 16'],
+     'x_pushaw(s);' + put('rbx', 16, f'x_ld((uint32_t)({SP}+6),16)') + put('rsp', 32, f'x_add(s,32,{SP},16,0)'), None),
+    ('popaw', ['sub esp, 16', '.att_syntax', 'popaw', '.intel_syntax noprefix'], put('rsp', 32, f'x_sub(s,32,{SP},16,0)') + 'x_popaw(s);', None),
+    ('pushaw_popaw', ['.att_syntax', 'pushaw', '.intel_syntax noprefix', 'mov word ptr [esp+14], cx', 'mov word ptr [esp+6], 0', '.att_syntax', 'popaw', '.intel_syntax noprefix'],
+     f'x_pushaw(s);x_st((uint32_t)({SP}+14),16,{g("rcx", 16)});x_st((uint32_t)({SP}+6),16,0);x_popaw(s);', None),
     # a frame made and left: LEAVE gives ESP and EBP back
     ('leave', ['push ebp', 'mov ebp, esp', 'sub esp, 12', 'mov dword ptr [ebp-8], ecx', 'mov esi, ebp', 'leave'],
      f'x_push(s,32,{r32("rbp")});' + put('rbp', 32, SP) + put('rsp', 32, f'x_sub(s,32,{SP},12,0)')

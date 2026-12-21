@@ -2931,6 +2931,10 @@ impl Emit<'_> {
             }
             M::Pushad => "{u32 sp=(u32)R[RSP];PUSH32((u32)R[0]);PUSH32((u32)R[1]);PUSH32((u32)R[2]);PUSH32((u32)R[3]);PUSH32(sp);PUSH32((u32)R[5]);PUSH32((u32)R[6]);PUSH32((u32)R[7]);}".into(),
             M::Popad => "R[7]=POP32();R[6]=POP32();R[5]=POP32();R[RSP]=(u32)(R[RSP]+4);R[3]=POP32();R[2]=POP32();R[1]=POP32();R[0]=POP32();".into(),
+            // PUSHA / POPA with the operand-size prefix (66 60, 66 61): the low 16 bits of each, and POPA writes only
+            // those (Prey's CPUID check saves the registers so around CPUID)
+            M::Pusha => "{u16 sp=(u16)R[RSP];PUSH16((u16)R[0]);PUSH16((u16)R[1]);PUSH16((u16)R[2]);PUSH16((u16)R[3]);PUSH16(sp);PUSH16((u16)R[5]);PUSH16((u16)R[6]);PUSH16((u16)R[7]);}".into(),
+            M::Popa => "{u16 v;v=POP16();R[7]=(R[7]&~0xFFFFull)|v;v=POP16();R[6]=(R[6]&~0xFFFFull)|v;v=POP16();R[5]=(R[5]&~0xFFFFull)|v;R[RSP]=(u32)(R[RSP]+2);v=POP16();R[3]=(R[3]&~0xFFFFull)|v;v=POP16();R[2]=(R[2]&~0xFFFFull)|v;v=POP16();R[1]=(R[1]&~0xFFFFull)|v;v=POP16();R[0]=(R[0]&~0xFFFFull)|v;}".into(),
             // EFLAGS: the arithmetic flags and DF from the function's flags, AC and ID (CPU detection toggles them) from the CPU
             M::Pushfd => "{u32 t=eflags_get(c,&f);PUSH32(t);}".into(),
             M::Popfd => "{u32 t=POP32();eflags_set(c,&f,t);}".into(),
