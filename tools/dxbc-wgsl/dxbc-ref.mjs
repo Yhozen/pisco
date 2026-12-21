@@ -574,7 +574,7 @@ export function run(p, setup) {
     const o = i.ops, t = setup.tex[o[2].idx[0].imm], n = !t ? 0 : t.dim === 'tex1d' ? 1 : t.dim === 'tex3d' || t.dim === 'cube' ? 3 : 2;
     lanes(active, (l) => { fetchInto(o[1], l, 0); mods(o[1], 0, 'f'); for (let c = 0; c < 4; c++) { derivSrc[l * 4 + c] = sb[c]; derivErr[l * 4 + c] = se[c]; derivF[l * 4 + c] = sf[c]; } });
     lanes(active, (l) => {
-      const q = l & ~3, full = quads && ((active >>> q) & 15) === 15 && !lost[q] && !lost[q + 1] && !lost[q + 2] && !lost[q + 3];
+      const q = l & ~3, full = quads && ((active >> BigInt(q)) & 15n) === 15n && !lost[q] && !lost[q + 1] && !lost[q + 2] && !lost[q + 3];
       fillR(0);
       if (!full || !t) { fillR(UNKNOWN); store(o[0], l, 4, i.sat); return; }
       let f = 0; for (let k = 0; k < 4; k++) for (let c = 0; c < n; c++) f |= derivF[(q + k) * 4 + c] | fflags(asF(derivSrc[(q + k) * 4 + c]));
