@@ -81,6 +81,32 @@ static void more_strings(void) {
   printf("wcstoul:");
   for (int i = 0; i < 7; i++) { wchar_t *e = 0; errno = 0; unsigned long v = wcstoul(in[i], &e, base[i]); printf(" \"%ls\" base %d: %lu, %d read, errno %d%s", in[i], base[i], v, (int)(e - in[i]), errno, i < 6 ? ";" : "\n"); }
 }
+static void __cdecl ignored(const wchar_t *expression, const wchar_t *function, const wchar_t *file, unsigned line, uintptr_t reserved) {}
+static void number_texts(void) {
+  char t[70]; wchar_t w[70]; static const int v[] = {0, 255, 7, -255, -2147483647 - 1}; static const int base[] = {16, 10, 2, 36};
+  printf("_itoa_s in bases 16, 10, 2, 36:");
+  for (int i = 0; i < 5; i++) for (int k = 0; k < 4; k++) { errno_t e = _itoa_s(v[i], t, sizeof t, base[k]); printf(" %s%s", t, e ? "?" : ""); }
+  char hex[3]; strcpy(hex, "zz"); errno_t fits = _itoa_s(0xAB, hex, 3, 16); printf("\n_itoa_s, two digits in 3 bytes: %d \"%s\"", fits, hex);
+  // (Windows calls the invalid parameter handler for an error; a program that has its own goes on)
+  _set_invalid_parameter_handler(ignored);
+  strcpy(hex, "zz"); errno = 0; errno_t small = _itoa_s(0xABC, hex, 3, 16); printf(", three: %d \"%s\" errno %d", small, hex, errno);
+  strcpy(hex, "zz"); errno_t bad = _itoa_s(5, hex, 3, 1); printf(", base 1: %d \"%s\", no text: %d\n", bad, hex, _itoa_s(5, 0, 3, 10));
+  _ltoa_s(-9, t, 70, 10); printf("_ltoa_s %s", t); _ultoa_s(4294967295u, t, 70, 10); printf(", _ultoa_s %s", t);
+  _i64toa_s(-5000000000LL, t, 70, 10); printf(", _i64toa_s %s", t); _ui64toa_s(~0ull, t, 70, 10); printf(", _ui64toa_s %s", t);
+  _itow_s(-255, w, 70, 16); printf(", _itow_s %ls", w); _ui64tow_s(1ull << 63, w, 70, 16); printf(", _ui64tow_s %ls\n", w);
+  printf("_itoa, _i64toa: %s", _itoa(-12, t, 16)); printf(" %s", _itoa(-12, t, 10)); printf(" %s", _i64toa(-5000000000LL, t, 10)); printf(" %s", _i64toa(-1, t, 16));
+  printf("; _atoi64: %lld %lld %lld %lld\n", _atoi64("  -5000000000x"), _atoi64("9223372036854775808"), _atoi64("x"), _atoi64("+7"));
+  char list[] = ";one,;two;", *at = 0; const char *a = strtok_s(list, ",;", &at), *b = strtok_s(0, ",;", &at), *n = strtok_s(0, ",;", &at), *m = strtok_s(0, ",;", &at);
+  printf("strtok_s: \"%s\" \"%s\", then %s, %s\n", a, b, n ? n : "NULL", m ? m : "NULL");
+  wchar_t s[8] = L"xxxxxxx"; errno_t r1 = wcsncpy_s(s, 8, L"abcdef", 3); printf("wcsncpy_s: %d \"%ls\"", r1, s);
+  errno_t r2 = wcsncat_s(s, 8, L"ghijklmn", _TRUNCATE); printf("; wcsncat_s, what fits: %d \"%ls\"", r2, s);
+  errno_t r3 = wcsncat_s(s, 8, L"y", 1); printf(", no room: %d \"%ls\"\n", r3, s);
+  int (__cdecl *volatile cmp)(const wchar_t *, const wchar_t *) = wcscmp; int (__cdecl *volatile icmp)(const wchar_t *, const wchar_t *) = _wcsicmp;
+  wchar_t *(__cdecl *volatile copy)(wchar_t *, const wchar_t *, size_t) = wcsncpy; wchar_t *(__cdecl *volatile cat)(wchar_t *, const wchar_t *) = wcscat;
+  copy(s, L"ab", 7); cat(s, L"cd");
+  printf("wcscmp: %d %d; _wcsicmp: %d %d; wcsncpy and wcscat: \"%ls\"\n", cmp(L"a", L"b"), cmp(L"a", L"a"), icmp(L"Lara", L"lARA"), icmp(L"a", L"B") < 0, s);
+  SYSTEMTIME day = {2026, 12, 1, 21, 0, 0, 0, 0}; char date[16] = ""; int need = GetDateFormatA(LOCALE_USER_DEFAULT, DATE_SHORTDATE, &day, 0, date, 16); printf("GetDateFormatA: %d \"%s\"\n", need, date);
+}
 static void numbers(void) {
   volatile double v[] = {0.0, -1.5, 1e-310, HUGE_VAL, -HUGE_VAL * 0.0, -0.0};
   static const char *const name[] = {"0", "-1.5", "1e-310", "infinity", "a NaN", "-0"};
@@ -107,6 +133,7 @@ int main(void) {
   positional();
   strings();
   more_strings();
+  number_texts();
   numbers();
   threads();
   terminate_handler first = set_terminate(other), second = set_terminate(handler);

@@ -147,11 +147,19 @@ static int write_wide(Cpu *c, const char *t, u64 out, s32 cap) {
   for (s32 i = 0; i < need; i++) M16(out + 2 * i) = (u8)t[i];
   return need;
 }
+static int write_narrow(Cpu *c, const char *t, u64 out, s32 cap) {
+  s32 need = (s32)strlen(t) + 1;
+  if (cap && cap < need) { SET_LAST_ERROR(122); return 0; }
+  if (cap) memcpy(GSTR(out), t, (size_t)need);
+  return need;
+}
 static struct tm systemtime(u64 st) { // SYSTEMTIME: year, month, weekday, day, hour, minute, second, ms (16-bit each)
   struct tm t; memset(&t, 0, sizeof t);
   if (st) { t.tm_year = M16(st) - 1900; t.tm_mon = M16(st + 2) - 1; t.tm_wday = M16(st + 4); t.tm_mday = M16(st + 6); t.tm_hour = M16(st + 8); t.tm_min = M16(st + 10); t.tm_sec = M16(st + 12); }
   else { time_t v = (time_t)(rt_now_us() / 1000000); gmtime_r(&v, &t); }
   return t;
 }
-IMP(kernel32, GetDateFormatW) { struct tm t = systemtime(ARG(2)); char b[32]; snprintf(b, sizeof b, "%d/%d/%d", t.tm_mon + 1, t.tm_mday, t.tm_year + 1900); RET(write_wide(c, b, ARG(4), (s32)ARG(5))); }
+static const char *date_text(char b[32], struct tm t) { snprintf(b, 32, "%d/%d/%d", t.tm_mon + 1, t.tm_mday, t.tm_year + 1900); return b; }
+IMP(kernel32, GetDateFormatA) { char b[32]; RET(write_narrow(c, date_text(b, systemtime(ARG(2))), ARG(4), (s32)ARG(5))); }
+IMP(kernel32, GetDateFormatW) { char b[32]; date_text(b, systemtime(ARG(2))); RET(write_wide(c, b, ARG(4), (s32)ARG(5))); }
 IMP(kernel32, GetTimeFormatW) { struct tm t = systemtime(ARG(2)); char b[32]; snprintf(b, sizeof b, "%d:%02d:%02d %s", t.tm_hour % 12 ? t.tm_hour % 12 : 12, t.tm_min, t.tm_sec, t.tm_hour < 12 ? "AM" : "PM"); RET(write_wide(c, b, ARG(4), (s32)ARG(5))); }

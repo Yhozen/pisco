@@ -311,6 +311,83 @@ IMP(ucrtbase, _get_narrow_winmain_command_line) { // the same, narrow
   static u64 p; if (!p) { const char *s = rt_command_line; int q = 0; while (*s && (q || (*s != ' ' && *s != '\t'))) { if (*s == '"') q = !q; s++; } while (*s == ' ' || *s == '\t') s++; p = (uptr)strdup(s); }
   RET(p);
 }
+// ---- a number as text, in a base of 2 to 36: digits, then small letters; a minus sign in base 10 only. In another base
+// an int or a long is its 32 bits and an __int64 its 64. The _s forms (value, text, its size in characters, base)
+// return 0, EINVAL without a text, a size or such a base, ERANGE when it does not fit; the text is then empty. The
+// others (value, text, base) return the text ----
+static u32 number_text(char out[66], u64 v, u32 radix, int negative) {
+  char t[66]; u32 n = 0, k = 0;
+  if (radix < 2 || radix > 36) { out[0] = 0; return 0; }
+  if (negative) { v = 0 - v; out[k++] = '-'; }
+  do { t[n++] = "0123456789abcdefghijklmnopqrstuvwxyz"[v % radix]; v /= radix; } while (v);
+  while (n) out[k++] = t[--n];
+  out[k] = 0; return k;
+}
+static u32 crt_error(Cpu *c, u32 e) { if (e) M32(THREAD(c)->teb + TEB_ERRNO) = e; return e; }
+static void put_chars(u64 to, const char *t, u32 n, int wide) { for (u32 i = 0; i < n; i++) if (wide) M16(to + 2 * i) = (u8)t[i]; else M8(to + i) = (u8)t[i]; }
+static void number_to(Cpu *c, u64 v, int negative, int wide) {
+  char t[66]; u32 n = number_text(t, v, (u32)ARG(2), negative && (u32)ARG(2) == 10);
+  put_chars(ARG(1), t, n + 1, wide); if (!n) crt_error(c, 22); RET(ARG(1));
+}
+static void number_to_s(Cpu *c, u64 v, int negative, int wide) {
+  char t[66]; u64 to = ARG(1), size = ARG(2);
+  if (!to || !size) { RET(crt_error(c, 22)); return; }
+  u32 n = number_text(t, v, (u32)ARG(3), negative && (u32)ARG(3) == 10), e = !n ? 22 : n >= size ? 34 : 0;
+  put_chars(to, e ? "" : t, e ? 1 : n + 1, wide); RET(crt_error(c, e));
+}
+// (an int's bits in another base than 10: 32 of them)
+#define INT_ARG(radix) ((u32)(radix) == 10 ? (u64)(s64)(s32)ARG(0) : (u64)(u32)ARG(0)), (s32)ARG(0) < 0
+IMP(ucrtbase, _itoa) { number_to(c, INT_ARG(ARG(2)), 0); }
+IMP(ucrtbase, _itoa_s) { number_to_s(c, INT_ARG(ARG(3)), 0); }
+IMP(ucrtbase, _ltoa) { number_to(c, INT_ARG(ARG(2)), 0); }
+IMP(ucrtbase, _ltoa_s) { number_to_s(c, INT_ARG(ARG(3)), 0); }
+IMP(ucrtbase, _ultoa) { number_to(c, (u32)ARG(0), 0, 0); }
+IMP(ucrtbase, _ultoa_s) { number_to_s(c, (u32)ARG(0), 0, 0); }
+IMP(ucrtbase, _i64toa) { number_to(c, ARG(0), (s64)ARG(0) < 0, 0); }
+IMP(ucrtbase, _i64toa_s) { number_to_s(c, ARG(0), (s64)ARG(0) < 0, 0); }
+IMP(ucrtbase, _ui64toa) { number_to(c, ARG(0), 0, 0); }
+IMP(ucrtbase, _ui64toa_s) { number_to_s(c, ARG(0), 0, 0); }
+IMP(ucrtbase, _itow) { number_to(c, INT_ARG(ARG(2)), 1); }
+IMP(ucrtbase, _itow_s) { number_to_s(c, INT_ARG(ARG(3)), 1); }
+IMP(ucrtbase, _ltow) { number_to(c, INT_ARG(ARG(2)), 1); }
+IMP(ucrtbase, _ltow_s) { number_to_s(c, INT_ARG(ARG(3)), 1); }
+IMP(ucrtbase, _ultow) { number_to(c, (u32)ARG(0), 0, 1); }
+IMP(ucrtbase, _ultow_s) { number_to_s(c, (u32)ARG(0), 0, 1); }
+IMP(ucrtbase, _i64tow) { number_to(c, ARG(0), (s64)ARG(0) < 0, 1); }
+IMP(ucrtbase, _i64tow_s) { number_to_s(c, ARG(0), (s64)ARG(0) < 0, 1); }
+IMP(ucrtbase, _ui64tow) { number_to(c, ARG(0), 0, 1); }
+IMP(ucrtbase, _ui64tow_s) { number_to_s(c, ARG(0), 0, 1); }
+IMP(ucrtbase, _atoi64) { RET(strtoll(GSTR(ARG(0)), 0, 10)); }
+// (text or 0, separators, &where): strtok with its place in the caller's hands; without separators or a place, or with
+// neither a text nor a place to go on from, NULL and EINVAL
+IMP(ucrtbase, strtok_s) {
+  if (!ARG(2) || !ARG(1) || (!ARG(0) && !MP(ARG(2)))) { crt_error(c, 22); RET(0); return; }
+  char *p = ARG(0) ? GSTR(ARG(0)) : GSTR(MP(ARG(2))); const char *sep = GSTR(ARG(1));
+  p += strspn(p, sep); char *e = p + strcspn(p, sep);
+  u64 token = *p ? (u64)(uptr)p : 0;
+  if (*e) *e++ = 0;
+  MP(ARG(2)) = (gptr)(uptr)e; RET(token);
+}
+IMP(ucrtbase, wcscmp) { const wchar16 *a = GWSTR(ARG(0)), *b = GWSTR(ARG(1)); while (*a && *a == *b) { a++; b++; } RET(*a == *b ? 0 : *a < *b ? (u64)-1 : 1); }
+IMP(ucrtbase, wcscat) { wchar16 *d = GWSTR(ARG(0)), *s = GWSTR(ARG(1)); memmove(d + rt_wcslen(d), s, (rt_wcslen(s) + 1) * 2); RET(ARG(0)); }
+IMP(ucrtbase, wcsncpy) { wchar16 *d = GWSTR(ARG(0)), *s = GWSTR(ARG(1)); u64 n = ARG(2), i = 0; for (; i < n && s[i]; i++) d[i] = s[i]; for (; i < n; i++) d[i] = 0; RET(ARG(0)); }
+// (dst, its size, src, count) copied or put behind what is there: at most count characters and a zero; with _TRUNCATE
+// (~0) what fits, and STRUNCATE (80) when that was not all
+static void wide_n(Cpu *c, int append) {
+  u64 size = ARG(1), n = ARG(3); wchar16 *d = GWSTR(ARG(0)), *s = GWSTR(ARG(2));
+  if (!ARG(0) || !size) { RET(!n && !ARG(0) && !size ? 0 : crt_error(c, 22)); return; }
+  u64 at = 0; if (append) while (at < size && d[at]) at++;
+  if (at == size || (!ARG(2) && n)) { d[0] = 0; RET(crt_error(c, 22)); return; }
+  u64 l = 0; if (n) while (l < n && s[l] && at + l < size) l++;
+  if (at + l >= size) { if (n != ~0ull) { d[0] = 0; RET(crt_error(c, 34)); return; } l = size - 1 - at; memcpy(d + at, s, l * 2); d[at + l] = 0; RET(80); return; }
+  memcpy(d + at, s, l * 2); d[at + l] = 0; RET(0);
+}
+IMP(ucrtbase, wcsncpy_s) { wide_n(c, 0); }
+IMP(ucrtbase, wcsncat_s) { wide_n(c, 1); }
+static u32 lower_ascii(u32 x) { return x >= 'A' && x <= 'Z' ? x + 32 : x; }   // (the "C" locale's letters)
+static void wide_icmp(Cpu *c) { const wchar16 *a = GWSTR(ARG(0)), *b = GWSTR(ARG(1)); while (*a && lower_ascii(*a) == lower_ascii(*b)) { a++; b++; } RET((s64)lower_ascii(*a) - (s64)lower_ascii(*b)); }
+IMP(ucrtbase, _wcsicmp) { wide_icmp(c); }
+IMP(ucrtbase, _wcsicoll) { wide_icmp(c); }
 IMP(ucrtbase, wcscat_s) { // (dst, size, src)
   wchar16 *d = GWSTR(ARG(0)), *s = GWSTR(ARG(2)); u64 n = ARG(1), l = rt_wcslen(d), k = rt_wcslen(s);
   if (!ARG(0) || !ARG(2) || l + k + 1 > n) { if (ARG(0) && n) d[0] = 0; RET(34); return; } // ERANGE
