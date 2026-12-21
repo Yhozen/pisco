@@ -60,6 +60,15 @@ before the loop, and the loop never ended. V8's tick profile named the function:
 <li>What the lifted C tells the compiler about guest memory, and what is not covered, is in <a href="https://github.com/Yhozen/pisco/blob/main/docs/how-it-works.md">how-it-works.md</a>.</li>
 </ul>
 
+<h3>Direct3D 11 in the page: arrays of more than 256 layers, and copies of the smallest compressed levels <span class="d">2026-12-21</span><span class="tag">PR #434</span></h3>
+<p>Two limits of WebGPU that a Direct3D 11 game of 2016 meets as it draws its menu. Each left a texture or a frame's
+commands invalid.</p>
+<ul>
+<li><b>Array layers</b>: the page asks the device for as many layers as the adapter has (2,048 on an M1). WebGPU gives 256 unless asked. Rise of the Tomb Raider keeps its reflections in an array of 1,020. An adapter with fewer layers than a game asks for still refuses the texture, and what is drawn with it is lost.</li>
+<li><b>Copies of small levels</b>: a level of 2 x 2 or 1 x 1 of a block-compressed texture is copied as the whole block it is stored in, one level at a time or all at once.</li>
+<li><b><code>tests/run.sh d3d11formats d3d11formatsgfx</code></b> read four layers of an array of 1,020, and the four levels of a copied texture of 8 x 8, each a colour of its own.</li>
+</ul>
+
 <h3>The lifter reads a switch's table into its function's other chunks <span class="d">2026-12-21</span><span class="tag">PR #426</span></h3>
 <p>Rise of the Tomb Raider's strict run stopped at a case its lifted code did not have. The switch at 0x14039d09b is
 indexed by <code>and eax,0xf</code>: 16 entries. Entries 0 and 9 go to its default, which MSVC moved into a chained chunk of the
