@@ -687,9 +687,13 @@ static inline void fxtract(Cpu *c) {
   else { fpx m = FX_FREXP(v, &e); ST(0) = (fpx)(e - 1); fpush(c, m * 2); }
 }
 // the 28-byte environment and the 108-byte state of 32-bit protected mode. Which registers are empty is not
-// tracked: the tag word says none is. Instruction and operand pointers are zero.
+// tracked; the tag word says what the stack's top says of code that pushes and pops in pairs: the registers from the
+// top to the last are in use (00), the ones below it empty (11), and with the top at 0 all are empty (a stack of
+// eight values reads as an empty one). An engine checks its stack is empty by this word (id Tech 4, at the end of
+// each frame). Instruction and operand pointers are zero.
 static inline void fstenv_(Cpu *c, u64 a MCTX_P) {
-  MW32(a, 0xFFFF0000u | c->fcw); MW32(a + 4, 0xFFFF0000u | fstsw(c)); MW32(a + 8, 0xFFFF0000u);
+  u32 tags = c->ftop & 7 ? (1u << (2 * (c->ftop & 7))) - 1 : 0xFFFFu;
+  MW32(a, 0xFFFF0000u | c->fcw); MW32(a + 4, 0xFFFF0000u | fstsw(c)); MW32(a + 8, 0xFFFF0000u | tags);
   MW32(a + 12, 0); MW32(a + 16, 0); MW32(a + 20, 0); MW32(a + 24, 0xFFFF0000u);
 }
 static inline void fldenv_(Cpu *c, u64 a MCTX_P) { u16 sw = M16(a + 4); c->fcw = M16(a); c->fsw = sw & ~0x3800; c->ftop = (sw >> 11) & 7; }

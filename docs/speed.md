@@ -184,7 +184,7 @@ instructions per division. Narbacular Drop and Tag run well, so no change may ma
 anyone seeing it (rule 9 of [plan.md](plan.md)). Two checks see it:
 
 - **The cost table** (`tests/run.sh cost`, a default step, about a minute): `tools/perf/cost.py` lifts the forms of
-  `insn` (2,909, 64-bit) and `insn32` (2,097, 32-bit, as a Windows program), compiles them with an app's flags
+  `insn` (2,909, 64-bit) and `insn32` (2,100, 32-bit, as a Windows program), compiles them with an app's flags
   (`crates/pisco/src/build.rs` `cflags`; the 64-bit forms at `-O2`, the 32-bit ones at `-O1`, Narbacular Drop's
   level, and `-O2`), and reads `clang -S`. The 32-bit forms include 267 x87 ones and the memory forms: what the
   two games run (their recipes give the CPU only `fpu`, `tsc` and `cx8`), so the table covers the games'
