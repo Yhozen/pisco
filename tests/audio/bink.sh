@@ -3,7 +3,9 @@
 # tests/run.sh bink: Bink 2 as Rise of the Tomb Raider ships it (the user's own bink2w64.dll: BINK_DLL; its movies:
 # BINK_MOVIES, default movies/pc beside the DLL) lifted with fixtures/bink, a 64-bit program of ours, and run in Node,
 # strict, on the virtual clock: BinkOpenDirectSound loads dsound.dll, which the runtime answers; a movie with one
-# sound track plays its first 150 frames, each when it XX a movie with 14 tracks plays the two the game asks for (0 and 25).
+# sound track plays its first 150 frames, each when it is due, and its recording (SW_AUDIO_WAV) holds the same samples
+# on two runs (Bink's own thread fills the buffer, so the start may move by a few frames); a movie with 14 tracks plays
+# the two the game asks for (0 and 25).
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd); cd "$root"
 d=out/bink; mkdir -p $d
