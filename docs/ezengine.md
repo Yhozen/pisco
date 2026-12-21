@@ -346,8 +346,10 @@ there are zeros and are not compared.
   data; so no query is answered before one that ended earlier. The back end reads on while counts are on their way
   ([spec/host.md](spec/host.md#rings), `GPU_H_SETTLED`; `web/gpu/counts.js`): until 2026-12-20 it waited for them before
   the next record, and the page and the GPU worked in turns
-  ([bioshock.md](bioshock.md#the-frame-rate-at-the-dock)). A long list is sent to the GPU in parts, where its
-  targets change (2026-12-20). An event is done then too. A timestamp is the CPU's
+  ([bioshock.md](bioshock.md#the-frame-rate-at-the-dock)). At most `GPU_ANSWERS_DUE` (16) are owed at once: until
+  2026-12-21 an answer stopped counting a step before the ring stopped owing it, and a reader that read on in between
+  (the null back end, once it read Direct3D 9's records with no promise) owed 17. A long list is sent to the GPU in
+  parts, where its targets change (2026-12-20). An event is done then too. A timestamp is the CPU's
   time at `End` in nanoseconds; the disjoint query's frequency is 10^9 and it is never disjoint: ezEngine's GPU timers get
   times that grow, not the GPU's own (WebGPU's timestamps are an optional feature). An occlusion query or predicate
   counts for real: `Begin` and `End` are Direct3D 12's `L_QUERY_BEGIN` / `L_QUERY_END` around the draws, and `End`

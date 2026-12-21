@@ -195,7 +195,8 @@ export function guessDescriptor(io, common) {
 // reads, the index format of a strip, the targets' formats and samples, the depth bias), without shaders. The page's
 // back end makes one WebGPU pipeline for each, so `made` is what it would make (more, where a pixel shader's textures
 // are aliased per draw). records: the list's words one by one; pso: a pipeline state's id and the slots its
-// input layout reads; resource: a texture's DXGI format and samples. (A draw replayed as state only is not drawn.)
+// input layout reads; resource: a texture's DXGI format and samples, destroyed: forgotten. (A draw replayed as state
+// only is not drawn.)
 export function nullPipelines(GPU) {
   const stats = pipelineStats('none'), seen = new Set(), psos = new Map(), formats = new Map();
   let st = null;
@@ -203,6 +204,7 @@ export function nullPipelines(GPU) {
     stats,
     pso(id, slots, kind) { psos.set(id, { slots, kind }); },
     resource(id, format, samples) { formats.set(id, `${format}x${samples || 1}`); },
+    destroyed(id) { formats.delete(id); },   // (kept, the map grew by every resource ever made: six a frame in Narbacular Drop)
     begin() { st = { pso: 0, topo: 4, strides: [], ib: 0, targets: '', bias: '' }; },
     word(op, a, work = true) {
       switch (op) {

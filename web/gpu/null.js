@@ -54,20 +54,23 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
   let presents = 0, missing = 0, psos = 0, listDraws = 0;
   const atRunTime = new Map();   // digest -> translated at run time (true) or not translatable (false)
   const said = new Set();       // what is logged once
-  const trace = (s) => { if (out >= 0 && (onlyFrame === undefined || +onlyFrame === presents)) fs.writeSync(out, s + '\n'); };
+  // a trace line is made only when it is written: tracing() first. (Each line was made for every record, the trace off
+  // too: a third of this thread's time in Narbacular Drop's level, and half of V8's helper threads'; docs/speed.md)
+  const tracing = () => out >= 0 && (onlyFrame === undefined || +onlyFrame === presents);
+  const trace = (s) => fs.writeSync(out, s + '\n');
   const fences = new Map(), res = new Map();
   const u64 = (lo, hi) => hi * 4294967296 + lo;
   const copy = (d, doff, s, soff, n) => { if (!d?.backing || !s?.backing) return; g.refresh(); g.u8.copyWithin(d.backing + doff, s.backing + soff, s.backing + soff + n); };
   // ---- what the page's back end would send (sent.js) ----
   const book = sentBook({ memory, wide, g, log, verify: !!process.env.SW_GPU_VERIFY && process.env.SW_GPU_VERIFY !== '0' });
-  const vas = [], rootsigs = new Map();   // buffers by address: [va, end, r]
+  // buffers by their GPU address, sorted: [va, end, r]. Only those that have one: Direct3D 9's and OpenGL's have none
+  // (their records name a buffer by its id); they were kept here too, and each buffer made or destroyed was a walk
+  // over the list (Narbacular Drop makes and destroys six a frame)
+  const vas = [], rootsigs = new Map();
+  const vasPast = (va) => { let lo = 0, hi = vas.length; while (lo < hi) { const m = (lo + hi) >> 1; if (vas[m][0] <= va) lo = m + 1; else hi = m; } return lo; };   // (the first entry that starts past va)
   const countsAfter = process.env.SW_GPU_COUNTS === undefined ? -1 : +process.env.SW_GPU_COUNTS; let asks = 0;
   const counts = new Counts(ring, (id) => res.get(id), (r, offset, n) => book.stale(r, offset, n));
-  const findVA = (va) => {
-    let lo = 0, hi = vas.length;
-    while (lo < hi) { const m = (lo + hi) >> 1; if (vas[m][0] <= va) lo = m + 1; else hi = m; }
-    const e = vas[lo - 1]; return e && va < e[1] ? { r: e[2], offset: va - e[0] } : null;
-  };
+  const findVA = (va) => { const e = vas[vasPast(va) - 1]; return e && va < e[1] ? { r: e[2], offset: va - e[0] } : null; };
   // (a draw or dispatch with no pipeline state said before it in its list: the page's back end skips it)
   const DRAWS = new Set([GPU.L_DRAW, GPU.L_DRAW_INDEXED, GPU.L_DRAW_INDEXED_X, GPU.L_DRAW_INDIRECT, GPU.L_DRAW_INDEXED_INDIRECT, GPU.L_DISPATCH, GPU.L_DISPATCH_INDIRECT]);
   const pipes = nullPipelines(GPU);   // (the pipelines the page's back end would make for the lists' draws, pipelines.js)
@@ -120,7 +123,7 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
     for (let i = 1; i < w.length;) {
       const op = w[i] & 0xFFFF, len = w[i] >>> 16, a = w.subarray(i + 1, i + 1 + len), work = replay <= 0;
       pipes.word(op, a, work);
-      trace(`  ${L[op] || op} ${Array.from(a.subarray(0, Math.min(len, 12))).join(' ')}${len > 12 ? ' …' : ''}`);
+      if (tracing()) trace(`  ${L[op] || op} ${Array.from(a.subarray(0, Math.min(len, 12))).join(' ')}${len > 12 ? ' …' : ''}`);
       replay -= 1 + len; i += 1 + len;
       if (op === GPU.L_REPLAY) { replay = a[0]; continue; }
       switch (op) {   // (state, which a replay sets too)
@@ -178,12 +181,12 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
       const s = readShader(g, at), face = shaderInterface(s.code); count.shaders++;
       if (shaders.has(s.id)) wrong(`shader ${s.id} is made twice`);
       if (!s.code.trim() || (!face.vertex && !face.fragment)) wrong(`shader ${s.id} is empty or has no entry point "main"`);
-      shaders.set(s.id, face); trace(`shader ${s.id} (${s.code.length} bytes, ${face.vertex ? 'vertex' : 'fragment'})`); break;
+      shaders.set(s.id, face); if (tracing()) trace(`shader ${s.id} (${s.code.length} bytes, ${face.vertex ? 'vertex' : 'fragment'})`); break;
     }
-    case GPU.R_SAMPLER: { const s = readSampler(g, at); samplers.add(s.id); count.samplers++; trace(`sampler ${s.id} address ${s.u} ${s.v} ${s.w} filters ${s.mag} ${s.min} ${s.mip} anisotropy ${s.anisotropy}`); break; }
+    case GPU.R_SAMPLER: { const s = readSampler(g, at); samplers.add(s.id); count.samplers++; if (tracing()) trace(`sampler ${s.id} address ${s.u} ${s.v} ${s.w} filters ${s.mag} ${s.min} ${s.mip} anisotropy ${s.anisotropy}`); break; }
     case GPU.R_PIPELINE: {
       const p = readPipeline(g, at), vs = shaders.get(p.vs), fs = shaders.get(p.fs); count.pipelines++; pipelines.set(p.id, p);
-      trace(`pipeline ${p.id} vs ${p.vs} fs ${p.fs} topology ${p.topology} cull ${p.cull} colour ${p.colorFormat} depth ${p.depthFormat} bindings ${p.bindings.map((b) => `${b.binding}:${b.kind}`).join(' ')} attributes ${p.attributes.map((a) => `${a.location}@${a.buffer}+${a.offset}`).join(' ')}`);
+      if (tracing()) trace(`pipeline ${p.id} vs ${p.vs} fs ${p.fs} topology ${p.topology} cull ${p.cull} colour ${p.colorFormat} depth ${p.depthFormat} bindings ${p.bindings.map((b) => `${b.binding}:${b.kind}`).join(' ')} attributes ${p.attributes.map((a) => `${a.location}@${a.buffer}+${a.offset}`).join(' ')}`);
       if (!vs?.vertex || !fs?.fragment) { wrong(`pipeline ${p.id}: shader ${!vs?.vertex ? p.vs : p.fs} does not exist or is of the other stage`); break; }
       // the bind layout is what the two shaders declare, kind for kind
       const layout = new Map(p.bindings.map((b) => [b.binding, b.kind]));
@@ -201,7 +204,7 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
       break;
     }
     case GPU.R_WRITE_BUFFER: {
-      const r = res.get(w[0]); count.bufferWrites++; count.bytes += w[2]; book.count('records', w[2]); trace(`write buffer ${w[0]} +${w[1]} ${w[2]} bytes mode ${w[3]}`);
+      const r = res.get(w[0]); count.bufferWrites++; count.bytes += w[2]; book.count('records', w[2]); if (tracing()) trace(`write buffer ${w[0]} +${w[1]} ${w[2]} bytes mode ${w[3]}`);
       if (!r || r.dim !== 0) wrong(`a write to buffer ${w[0]}, which does not exist`);
       else if (w[1] % 4 || w[2] % 4 || w[1] + w[2] > Math.max(16, Math.ceil(r.size / 4) * 4)) wrong(`a write of ${w[2]} bytes at ${w[1]} to buffer ${w[0]} of ${r.size}`);
       break;
@@ -209,7 +212,7 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
     case GPU.R_WRITE_TEXTURE: {
       // (rows of a block-compressed format are rows of 4 x 4 blocks; a level smaller than a block is written as one
       // whole block, which WebGPU's writeTexture takes: its copy may fill the level's last blocks)
-      const r = res.get(w[0]), mip = w[1], [block, bytes] = dxgiBlock(r?.format); count.textureWrites++; count.bytes += w[8] * Math.ceil(w[6] / block) * w[7]; book.count('textures', w[8] * Math.ceil(w[6] / block) * w[7]); trace(`write texture ${w[0]} level ${mip} ${w[2]},${w[3]},${w[4]} ${w[5]}x${w[6]}x${w[7]}`);
+      const r = res.get(w[0]), mip = w[1], [block, bytes] = dxgiBlock(r?.format); count.textureWrites++; count.bytes += w[8] * Math.ceil(w[6] / block) * w[7]; book.count('textures', w[8] * Math.ceil(w[6] / block) * w[7]); if (tracing()) trace(`write texture ${w[0]} level ${mip} ${w[2]},${w[3]},${w[4]} ${w[5]}x${w[6]}x${w[7]}`);
       if (!r || r.dim === 0) { wrong(`a write to texture ${w[0]}, which does not exist`); break; }
       const side = (v) => Math.max(1, v >> mip), blocks = (v) => Math.ceil(side(v) / block) * block;
       if (mip >= r.mips || w[2] % block || w[3] % block || w[2] + w[5] > blocks(r.width) || w[3] + w[6] > blocks(r.height) || w[4] + w[7] > (r.dim === 3 ? side(r.depth) : r.depth || 1)) wrong(`a write to texture ${w[0]} level ${mip} outside it`);
@@ -217,23 +220,23 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
       break;
     }
     case GPU.R_READ_TEXTURE: {   // no pixels here: the guest's bytes stay as they are
-      const r = res.get(w[0]), mip = w[1], side = (v) => Math.max(1, v >> mip); count.readbacks = (count.readbacks || 0) + 1; trace(`read texture ${w[0]} level ${mip} layer ${w[2]} ${w[3]}x${w[4]}`);
+      const r = res.get(w[0]), mip = w[1], side = (v) => Math.max(1, v >> mip); count.readbacks = (count.readbacks || 0) + 1; if (tracing()) trace(`read texture ${w[0]} level ${mip} layer ${w[2]} ${w[3]}x${w[4]}`);
       if (!r || r.dim !== 2) { wrong(`a read of texture ${w[0]}, which is no 2D texture`); break; }
       if (mip >= r.mips || w[2] >= (r.depth || 1) || w[3] !== side(r.width) || w[4] !== side(r.height) || w[5] < w[3]) wrong(`a read of texture ${w[0]} that is not one whole level of it`);
       break;
     }
     case GPU.R_PASS: {
       const p = readPass(g, at), c = res.get(p.color), d = p.depth ? res.get(p.depth) : null; count.passes++; target = null;
-      trace(`pass colour ${p.color} level ${p.mip} depth ${p.depth}${p.clearColor ? ' clear colour' : ''}${p.clearDepth != null ? ' clear depth' : ''}`);
+      if (tracing()) trace(`pass colour ${p.color} level ${p.mip} depth ${p.depth}${p.clearColor ? ' clear colour' : ''}${p.clearDepth != null ? ' clear depth' : ''}`);
       if (!c || c.dim === 0 || !(c.flags & 1)) { wrong(`a pass on ${p.color}, which is no render target`); break; }
       // (the depth buffer has the size of the level drawn into: level 1 of a 32x32 texture takes a 16x16 one)
       if (p.depth && (!d || !(d.flags & 2) || d.width !== Math.max(1, c.width >> p.mip) || d.height !== Math.max(1, c.height >> p.mip))) { wrong(`a pass with depth buffer ${p.depth}, which is none or of another size`); break; }
       target = { color: c, depth: d, colorId: p.color }; break;
     }
-    case GPU.R_VIEWPORT: trace(`viewport ${Array.from(g.f32.subarray(at / 4, at / 4 + 6)).join(' ')}`); break;
+    case GPU.R_VIEWPORT: if (tracing()) trace(`viewport ${Array.from(g.f32.subarray(at / 4, at / 4 + 6)).join(' ')}`); break;
     case GPU.R_DRAW: {
       const d = readDraw(g, at), p = pipelines.get(d.pipeline); count.draws++; count.indices += d.count * d.instances;
-      trace(`draw pipeline ${d.pipeline} ${d.indexed ? 'indexed ' : ''}${d.count} x${d.instances} first ${d.first} base ${d.baseVertex} buffers ${d.vertexBuffers.map((b) => b.join('+')).join(' ')} bindings ${d.bindings.join(' ')} uniforms ${d.uniformBytes}`);
+      if (tracing()) trace(`draw pipeline ${d.pipeline} ${d.indexed ? 'indexed ' : ''}${d.count} x${d.instances} first ${d.first} base ${d.baseVertex} buffers ${d.vertexBuffers.map((b) => b.join('+')).join(' ')} bindings ${d.bindings.join(' ')} uniforms ${d.uniformBytes}`);
       if (!p) { wrong(`a draw with pipeline ${d.pipeline}, which does not exist`); break; }
       if (!target) { wrong('a draw outside a pass'); break; }
       if (p.colorFormat !== target.color.format || p.depthFormat !== (target.depth?.format ?? 0)) wrong(`a draw with pipeline ${d.pipeline} (formats ${p.colorFormat}, ${p.depthFormat}) in a pass of formats ${target.color.format}, ${target.depth?.format ?? 0}`);
@@ -253,19 +256,21 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
     }
   }
   // (SW_GPU_DRAWS=before: the ring read as before, ring.js runBefore; docs/rendering.md#the-switch)
-  const handle = async (op, at, n) => {
+  // a promise only for a record that must finish before the next (ring.js run): the others cost none, and the writer
+  // is not woken for each. (It was async, so every record gave one.)
+  const handle = (op, at, n) => {
     const w = words(g, at, isExplicit(op) ? Math.min(n >> 2, 16) : n >> 2);   // an explicit record's first words: its bytes (a texture's) are not copied
     switch (op) {
     case GPU.R_RESOURCE: {
       const r = { id: w[0], dim: w[1], format: w[2], size: u64(w[3], w[4]), width: w[3], height: w[5], depth: w[6], mips: w[7], flags: w[9], backing: g.addr(w[11], w[14] ?? 0), va: u64(w[12], w[13]) };
       res.set(w[0], r); pipes.resource(w[0], w[2], w[8]);
-      if (r.dim === 0) { const k = vas.findIndex((e) => e[0] > r.va); vas.splice(k < 0 ? vas.length : k, 0, [r.va, r.va + r.size, r]); book.created(r); }
-      trace(`resource ${w[0]} dim ${w[1]} format ${w[2]} ${w[3]}x${w[5]}x${w[6]} mips ${w[7]} flags ${w[9]} heap ${w[10]}${res.get(w[0]).backing ? ` backing 0x${res.get(w[0]).backing.toString(16)}` : ''}`); break;
+      if (r.dim === 0) { if (r.va) vas.splice(vasPast(r.va), 0, [r.va, r.va + r.size, r]); book.created(r); }
+      if (tracing()) trace(`resource ${w[0]} dim ${w[1]} format ${w[2]} ${w[3]}x${w[5]}x${w[6]} mips ${w[7]} flags ${w[9]} heap ${w[10]}${res.get(w[0]).backing ? ` backing 0x${res.get(w[0]).backing.toString(16)}` : ''}`); break;
     }
-    case GPU.R_DESTROY: { const r = res.get(w[0]); res.delete(w[0]); if (r) { book.destroyed(r); const k = vas.findIndex((e) => e[2] === r); if (k >= 0) vas.splice(k, 1); } trace(`destroy ${w[0]}`); break; }
-    case GPU.R_ROOTSIG: rootsigs.set(w[0], parseRootSignature(g.copy(at + 8, w[1]))); trace(`root signature ${w[0]} (${w[1]} bytes)`); break;
-    case GPU.R_SUBMIT: book.submit(); trace(`record SUBMIT (${n} bytes)`); break;
-    case GPU.R_SHADER_MADE: pipes.stats.foresight[w[0] === 1 ? 'pixel' : 'vertex']++; trace(`shader made: ${w[0] === 1 ? 'pixel' : 'vertex'} ${digestOf(g, at + 12, w[2])}`); break;
+    case GPU.R_DESTROY: { const r = res.get(w[0]); res.delete(w[0]); if (r) { book.destroyed(r); pipes.destroyed(r.id); if (r.va) for (let k = vasPast(r.va) - 1; k >= 0 && vas[k][0] === r.va; k--) if (vas[k][2] === r) { vas.splice(k, 1); break; } } if (tracing()) trace(`destroy ${w[0]}`); break; }
+    case GPU.R_ROOTSIG: rootsigs.set(w[0], parseRootSignature(g.copy(at + 8, w[1]))); if (tracing()) trace(`root signature ${w[0]} (${w[1]} bytes)`); break;
+    case GPU.R_SUBMIT: book.submit(); if (tracing()) trace(`record SUBMIT (${n} bytes)`); break;
+    case GPU.R_SHADER_MADE: pipes.stats.foresight[w[0] === 1 ? 'pixel' : 'vertex']++; if (tracing()) trace(`shader made: ${w[0] === 1 ? 'pixel' : 'vertex'} ${digestOf(g, at + 12, w[2])}`); break;
     case GPU.R_PSO: {
       const kind = w[2], base = at + 16, shaders = []; psos++;
       pipes.pso(w[0], Array.from({ length: kind === 1 ? 0 : w[3] }, (_, i) => g.u32[(at + 16 + 656 + 32 * i + 16) / 4]), kind);
@@ -297,21 +302,20 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
         }
         if (!atRunTime.get(d)) { missing++; log(`gpu: ${name} shader ${d} of pipeline ${w[0]} has no translation (run tools/shader-prep.mjs)`); }
       }
-      trace(`pipeline ${w[0]} ${kind ? 'compute' : 'graphics'} root ${w[1]}: ${shaders.join(', ')}`); break;
+      if (tracing()) trace(`pipeline ${w[0]} ${kind ? 'compute' : 'graphics'} root ${w[1]}: ${shaders.join(', ')}`); break;
     }
     case GPU.R_EXECUTE: {
-      trace(`execute queue ${w[0] % EXECUTE_LATE}`);
-      await execute(w);
-      break;
+      if (tracing()) trace(`execute queue ${w[0] % EXECUTE_LATE}`);
+      return execute(w);
     }
-    case GPU.R_SIGNAL: { const f = g.addr(w[0], w[3]), v = BigInt(w[1]) | BigInt(w[2]) << 32n; trace(`signal fence ${f.toString(16)} ${v}`); writeFence(f, v); fences.set(f, v); break; }
-    case GPU.R_WAIT: { const f = g.addr(w[0], w[3]), v = BigInt(w[1]) | BigInt(w[2]) << 32n; trace(`wait fence ${f.toString(16)} ${v}`); while (g.u64(f + GPU.FENCE_VALUE) < v) await ring.waitEpoch(); break; }
+    case GPU.R_SIGNAL: { const f = g.addr(w[0], w[3]), v = BigInt(w[1]) | BigInt(w[2]) << 32n; if (tracing()) trace(`signal fence ${f.toString(16)} ${v}`); writeFence(f, v); fences.set(f, v); break; }
+    case GPU.R_WAIT: { const f = g.addr(w[0], w[3]), v = BigInt(w[1]) | BigInt(w[2]) << 32n; if (tracing()) trace(`wait fence ${f.toString(16)} ${v}`); return g.u64(f + GPU.FENCE_VALUE) < v ? (async () => { while (g.u64(f + GPU.FENCE_VALUE) < v) await ring.waitEpoch(); })() : undefined; }
     case GPU.R_PRESENT: {
-      trace(`present ${w[0]} token ${w[1]}`); presents++; book.present();
-      const f = book.stats.last; trace(`sent ${f.bytes} bytes in ${f.writes} writes: ${Object.entries(f).filter(([k, v]) => v && k !== 'bytes' && k !== 'writes').map(([k, v]) => `${k} ${v}`).join(', ')}`);
+      if (tracing()) trace(`present ${w[0]} token ${w[1]}`); presents++; book.present();
+      if (tracing()) { const f = book.stats.last; trace(`sent ${f.bytes} bytes in ${f.writes} writes: ${Object.entries(f).filter(([k, v]) => v && k !== 'bytes' && k !== 'writes').map(([k, v]) => `${k} ${v}`).join(', ')}`); }
       ring.set(GPU.H_PRESENTS, presents); ring.bump(); break;
     }
-    default: if (isExplicit(op)) explicit(op, at, w); else trace(`record ${R[op] || op} (${n} bytes)`);
+    default: if (isExplicit(op)) explicit(op, at, w); else if (tracing()) trace(`record ${R[op] || op} (${n} bytes)`);
     }
   };
   ring.run(capture ? capture.wrap(handle) : handle, process.env.SW_GPU_DRAWS === 'before');

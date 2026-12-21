@@ -11,6 +11,8 @@
 //   - the warm-up: the record's pipelines asked for most used first, at most `concurrency` at once, at most `max` of
 //     them; the counters of those made, failed, drawn with before and without their shaders
 //   - the record's count of keys new since it was last saved
+//   - the null back end's count: one pipeline for each state drawn with; a resource destroyed is forgotten (its id as
+//     a target is unknown after), not kept for the run (six buffers made and destroyed a frame in Narbacular Drop)
 //   - foresight: a translation's pixel inputs and outputs read from its WGSL, a vertex shader that gives those inputs,
 //     the state most drawn with in a record, and a guessed descriptor: the common state's targets where an output's
 //     kind fits, plain ones where not (and one sample), a depth buffer where the shader writes depth or has no target
@@ -138,6 +140,8 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   check(n.stats.made === 5, 'another pipeline state; a compute one draws nothing');
   n.word(GPU.L_PSO, u(2)); n.word(GPU.L_DEPTH_BIAS, new Uint32Array(new Float32Array([1, 0, 2]).buffer)); draw();
   check(n.stats.made === 6, 'a depth bias: another');
+  n.destroyed(10); n.word(GPU.L_SET_RTS, rts(10, 11)); draw();
+  check(n.stats.made === 7, 'a target destroyed is forgotten: its id names no format after, so another pipeline');
 }
 
 // ---- the record's fresh keys ----

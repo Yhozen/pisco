@@ -295,7 +295,8 @@
 #            the account by kind and frame; SW_GPU_VERIFY says a write with no report, and not one reported late
 #   pipelines  tests/pipelines.mjs: web/gpu/pipelines.js without a GPU: the policies for a draw whose pipeline is not
 #            made (wait, skip, a budget a frame), a frame's budget, the pipelines' record (written, read back, added
-#            up, most used first), the warm-up's order, concurrency and counters, the null back end's count; and
+#            up, most used first), the warm-up's order, concurrency and counters, the null back end's count (a
+#            resource destroyed forgotten); and
 #            web/gpu/layouts.js: whose pipelines get a layout of our own, its entries, when WebGPU's own is taken
 #   folded   tests/folded.mjs: every record in docs/folded.md names its full text at a commit (found there when the
 #            commit is in this clone), every link to a record finds one, and no Markdown link points to a missing page
@@ -515,7 +516,8 @@
 #            fixtures/d3d11-many's many64.exe and pools32.exe, after 30 and 8, replayed by the null back end
 #            (tools/gpu-replay.mjs): many64.exe's window has the live run's trace, line for line but for what was sent;
 #            pools32.exe's 9,216 draws, nothing inconsistent; a capture folder outside out/ refused; a replay whose
-#            back end stops says where it stands (tests/replay.mjs)
+#            back end stops says where it stands, and the null back end wakes the ring's writer a few times for 3,000
+#            records that wait for nothing, its trace as it was (tests/replay.mjs)
 #   gpureplaygfx  the same captured in headless Chrome and replayed there (tools/gpu-replay.mjs --chrome): the
 #            replay's last frame is the live run's, byte for byte; and the Node capture draws the page's. Not a
 #            default step

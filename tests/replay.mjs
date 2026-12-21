@@ -5,8 +5,14 @@
 // - a back end that writes to memory later than it reads on (a query's count: Ring.owe): the capture's bytes come after
 // - a back end that stops at a record, and an onPresent that does not come back: the replay throws within its limit and
 //   says where it stands (the record, the tail and the head, the records written)
+// - the null back end (web/gpu/null.js, the one tools/gpu-replay.mjs replays with), on records that wait for nothing
+//   (Direct3D 9's: a buffer made and destroyed, a mark): it gives the ring's reader no promise for them (ring.js run),
+//   so the writer is woken a few times for 3,000 of them, not once a record; its trace (SW_GPU_TRACE) has the lines it
+//   had, and SW_GPU_TRACE_FRAME=1 only those between presents 1 and 2
 //   node tests/replay.mjs
+import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 import { replay, replayMemory } from '../web/gpu/replay.js';
+import { startNull } from '../web/gpu/null.js';
 import { Ring } from '../web/gpu/ring.js';
 import { GPU } from '../web/gpu/cmd.gen.js';
 import { KIND, MAGIC, VERSION, entry } from '../web/gpu/capture.js';
@@ -40,4 +46,30 @@ say(/stands still for 0.4 s: the back end is at a record MARK of 16 bytes; tail 
   'a back end that stops at the third record: the replay throws and names it', `${stop.error || 'no error'} (${stop.ms.toFixed(0)} ms)`);
 const call = await run({ onPresent: () => new Promise(() => {}) });
 say(/stands still for 0.4 s: in onPresent; .* 4 of the capture's records written, 1 presents handled/.test(call.error) && call.ms < 5000, 'an onPresent that does not come back: the same', `${call.error || 'no error'} (${call.ms.toFixed(0)} ms)`);
+
+// the null back end with `env` for its variables (none of the others); woken: the times the writer was woken (the
+// tail notified)
+const VARS = ['SW_GPU_TRACE', 'SW_GPU_TRACE_FRAME', 'SW_GPU_DRAWS', 'SW_GPU_VERIFY', 'SW_GPU_COUNTS'], outside = VARS.map((k) => process.env[k]);
+const setVars = (o) => VARS.forEach((k, i) => { const v = Array.isArray(o) ? o[i] : o[k]; if (v === undefined) delete process.env[k]; else process.env[k] = v; });
+async function nullRun(records, env = {}) {
+  const { memory, ring } = replayMemory({ memoryBytes: 65536 }), tailAt = ring / 4 + GPU.H_TAIL;
+  setVars(env); const gpu = startNull(memory, ring, { log: () => {} }); setVars(outside);
+  const notify = Atomics.notify; let woken = 0, error = '';
+  Atomics.notify = (a, i, n) => { if (i === tailAt) woken++; return notify(a, i, n); };
+  try { await replay({ memory, ring, data: Buffer.concat([header, ...records]), limit: 10 }); } catch (e) { error = e.message; } finally { Atomics.notify = notify; }
+  return { gpu, woken, error };
+}
+const rec = (op, ...w) => entry(KIND.RECORD, [op, ...w]);
+const buffer = (id) => rec(GPU.R_RESOURCE, id, 0, 0, 256, 0, 1, 1, 1, 1, 0, 1, 0, 0, 0);   // (Direct3D 9's: no GPU address, no backing)
+const many = []; for (let id = 1; id <= 1000; id++) many.push(buffer(id), rec(GPU.R_DESTROY, id), mark(`m${id}`));
+const quick = await nullRun([...many, rec(GPU.R_PRESENT, 0, 1)]);
+say(!quick.error && quick.gpu.presents === 1 && !quick.gpu.errors && quick.woken <= 10, 'the null back end: 3,000 records that wait for nothing wake the writer a few times, not once each',
+  `woken ${quick.woken} times; ${quick.gpu.presents} presents, ${quick.gpu.errors} inconsistent ${quick.error}`);
+const file = path.join(os.tmpdir(), `pisco-replay-${process.pid}.trace`), frames = [buffer(5), rec(GPU.R_DESTROY, 5), rec(GPU.R_PRESENT, 0, 1), mark('one'), rec(GPU.R_PRESENT, 0, 2)];
+const traced = async (env) => { const r = await nullRun(frames, { SW_GPU_TRACE: file, ...env }); const t = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean); fs.rmSync(file); return { ...r, t }; };
+const lines = (t, want) => t.length === want.length && want.every((re, k) => re.test(t[k]));
+const whole = await traced({}), one = await traced({ SW_GPU_TRACE_FRAME: '1' });
+say(!whole.error && lines(whole.t, [/^resource 5 dim 0 format 0 256x1x1 mips 1 flags 0 heap 1$/, /^destroy 5$/, /^present 0 token 1$/, /^sent 0 bytes in 0 writes: /, /^record MARK \(4 bytes\)$/, /^present 0 token 2$/, /^sent /]),
+  'its trace: a line a record, and what was sent at each present', `${whole.error} ${JSON.stringify(whole.t)}`);
+say(!one.error && lines(one.t, [/^sent /, /^record MARK \(4 bytes\)$/, /^present 0 token 2$/]), 'SW_GPU_TRACE_FRAME=1: the lines between presents 1 and 2', `${one.error} ${JSON.stringify(one.t)}`);
 leave(failed);
