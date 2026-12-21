@@ -11,7 +11,6 @@ const DOTS = new Map<string, string>([
   ["win32", "[--dot:var(--color-sys-win32)]"],
   ["win64", "[--dot:var(--color-sys-win64)]"],
   ["linux", "[--dot:var(--color-sys-linux)]"],
-  ["machine", "[--dot:var(--color-sys-machine)]"],
   ["dos", "[--dot:var(--color-sys-dos)]"],
   ["a2600", "[--dot:var(--color-sys-a2600)]"],
   ["a800", "[--dot:var(--color-sys-a800)]"],

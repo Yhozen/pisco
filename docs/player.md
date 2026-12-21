@@ -79,11 +79,9 @@ keeps growing after `running` if it reads more later.
 
 `isolation` (no shared memory: the page was served without COOP and COEP) is said at once. `webgpu` is said at once
 when the page around passed `needs=webgpu`; otherwise on start, once the config is read, if the app draws: only the
-three documents are fetched, never the modules or the files. An app draws unless it is a Linux app or the machine's
-(`os` `linux`, `microvm`: they print; an Android app on the machine, `base/android-x64`, draws) or a Windows
-program without `run.display` (a console program, hello32); the Atari's and the PS5's apps draw with no `display`
-of their own. `jspi` (WebAssembly's JS
-promise integration, for a machine's app: `base/microvm-x64`) likewise.
+three documents are fetched, never the modules or the files. An app draws unless it is a Linux app (`os` `linux`: they
+print) or a Windows program without `run.display` (a console program, hello32); the Atari's and the PS5's apps draw
+with no `display` of their own.
 
 ## What the player takes
 
@@ -150,69 +148,35 @@ until then.
 
 With `state=<name>` (or `state=1`: the app's own name) the player keeps the app's state in one file in OPFS,
 `pisco-<name>.db`: an AgentFS database, as `SW_STATE` keeps one in Node
-([linux.md](linux.md#what-it-took-k15-the-machines-state-in-a-file-node)). A machine's app (`base/microvm-x64`)
-keeps its snapshots there and goes on from the last one when the page loads again; any other app keeps its saves
+(`web/state.mjs`). The app keeps its saves
 there (`/saves/<app>/`) instead of the OPFS folder. Without `state=` the player loads nothing of it (checked by
 `tests/player.mjs`). The player's code for it (`web/browser/state.js`) needs AgentFS and Turso's wasm build, one
 module of 16 MB (`npm/agentfs-browser.js` beside `browser/`: `tools/setup-agentfs.sh page`, then
 `tools/web-export.mjs --state`, or `tools/serve.mjs`, which serves `out/npm` at `/npm/`). Where it is not served
 (`pisco serve`), the player says `no-state` and runs the app without a state file.
 
-More options, for a machine: `fresh=1` (it boots, whatever the file holds), `at=<id>` (it goes on from that
-snapshot), `autosave=<seconds>` (a snapshot that often, the newest `autosave_keep=<n>`, 30, kept),
-`snapshot_on=<text>` (a snapshot when the console prints it). `fresh` and `at` are taken once: the player drops
-them from its address, so that a reload goes on from the last snapshot.
-
 With `state=` every message the player says is `{ player: 2, type, ... }`, and it takes messages of version 1 and 2.
 It says, besides version 1's:
 
 | `type` | Fields | When |
 |---|---|---|
-| `snapshot` | `id`, `chunks` (the memory's chunks copied), `ms` (how long the machine waited), `auto` | a snapshot is written in the file |
-| `restored` | `id`, `ms` (from reading the file to the CPU going on) | the machine went on from a snapshot |
-| `snapshots` | `head` (the last snapshot), `list`: each `id`, `parent`, `created`, `host`, `auto` | asked |
-| `no-state` | `why`; `asked`, when it answers a message | there is no state file in this run (no bundle served, a machine built before snapshots, a file of another image), or what was asked does not apply (an app that is not a machine has no snapshots) |
+| `no-state` | `why`; `asked`, when it answers a message | there is no state file in this run (no bundle served), or a snapshot was asked for: no app has them |
 
 `save` says `where: 'state'` for a save kept in the file.
 
-It takes, besides version 1's (each `{ player: 2, type, ... }`):
-
-| `type` | Fields | Does |
-|---|---|---|
-| `snapshot` | | asks the machine for a snapshot: it is taken at the next point it can be (a few ms), and said as `snapshot` |
-| `snapshots` | | says `snapshots` |
-| `restore` | `id` (optional) | loads the page again, going on from that snapshot (`at=<id>`); without `id`, booting afresh (`fresh=1`). What was saved is written first |
-
-## The network
-
-A machine's app that may have a network (`permissions.network` in its config) gets one when the page is asked
-for it, `&SW_NET=1`, as `pisco run` gives one only with `SW_NET=1`. A page cannot open TCP connections, so the
-guest's frames go into the same user-mode network stack as in Node (unkernel's, `web/net-ring.mjs`) on the page's
-thread, and its connections and lookups go to the server the page came from (`web/net-ws.mjs`), which makes them
-from its computer:
-
-| Path | Is |
-|---|---|
-| `/net/tcp?host=<a.b.c.d>&port=<n>` | a WebSocket a connection: the server sends `open` once connected, then what it reads (binary), `end` when the other side has no more to send; the page sends what to write (binary), `end`, `pause` and `resume` (the guest's window full, then with room). A close of either closes the connection |
-| `/net/lookup?name=<name>` | the name's IPv4 addresses as a JSON list; `404` when there is no such name |
-
-`tools/serve.mjs` (`tools/net-relay.mjs`, its connections through `SW_NET_SOCKS` when given) and `pisco serve` /
-`pisco open` (crates/pisco/src/relay.rs) are such servers, on `127.0.0.1` only. They take a WebSocket only from a
-page of their own origin, which a browser always says: another site's page could otherwise reach this computer's
-network through a page's visitor. No server on the web relays (the hosted player has no network).
+It still takes `snapshot`, `snapshots` and `restore`, and answers each with `no-state`: they were for a machine's app,
+whose runtime was removed ([folded](folded.md#microvm-removed)).
 
 ## Checked by
 
-`tests/relay.mjs` (`tests/run.sh relay`): both servers' relays, to a TCP echo server and back, another origin
-refused, names looked up. `tests/player.mjs` (in `tests/run.sh web`): a page around the player (`tests/player/index.html`) drives it in
+`tests/player.mjs` (in `tests/run.sh web`): a page around the player (`tests/player/index.html`) drives it in
 headless Chrome through every state, and checks each message: without WebGPU (`unsupported`, and nothing of the
 image fetched), Doom from the click on the page around to its first picture, the keyboard, the sound, `stop`, Doom
 started again and quit from its menu (`exit` 0), a program's arguments, its exit and `restart`, a save and a crash
 (an image made by the test whose module saves a file, then traps), an app that is not there; that none of it
 fetched anything of the state, and `state=1` where the bundle is not served (`no-state`, the app runs as without).
-With `STATE_IMAGE=<a machine's image>` (and `STATE_MORE`, more options for it), a snapshot asked, listed and gone on
-from in the page loaded again. Not checked there:
-`isolation` (the test's server always sends the headers), full screen and the keyboard lock (headless Chrome), a
+With `out/npm/agentfs-browser.js` built, an app's save in its state file, and `no-state` for a snapshot. Not checked
+there: `isolation` (the test's server always sends the headers), full screen and the keyboard lock (headless Chrome), a
 gamepad.
 
 The picture's options (`scale`, `aniso`, `present`) are checked by `tests/gfx/picture.sh` (`tests/run.sh picture`), on a

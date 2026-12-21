@@ -20,7 +20,7 @@ M=${MUSL:-$HOME/tools/musl-1.2.5}/bin/musl-gcc
 "$M" -O1 -march=znver2 -static -no-pie '-D_andn_u64(a,b)=__andn_u64(a,b)' '-D_andn_u32(a,b)=__andn_u32(a,b)' \
   "$root/fixtures/avx/avx.c" -o "$out/corpus/avx" 2> /dev/null \
   || "$M" -O1 -march=znver2 -static -no-pie "$root/fixtures/avx/avx.c" -o "$out/corpus/avx"
-"$M" -O2 -static "$root/tools/tabc-poc/bench.c" -o "$out/corpus/bench"
+"$M" -O2 -static "$root/tools/x64/bench.c" -o "$out/corpus/bench"
 "$M" -O2 -static "$root/fixtures/linux-hello/hello.c" -o "$out/corpus/hello"
 "$M" -O2 -static "$root/fixtures/linux-proc/proc.c" -o "$out/corpus/proc"
 # (the reductions of what the corpus found, tools/x64/repro; and the AVX checks one by one, tools/x64/avx-each.sh)

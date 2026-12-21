@@ -172,7 +172,7 @@ let catalogueApps = 0;
     // kit does not carry as the recipe is here (stockfish, ps5-raymarch, the 800XL's Montezuma); hello32 is carried, and not dropped
     const tab = Object.fromEntries(index.apps.map((a) => [a.app, a.in_tab]));
     for (const [app, want] of Object.entries({ tag: true, 'narbacular-drop': true, mohaa: true, stockfish: false, 'ps5-raymarch': false, 'montezumas-revenge-2600': true, 'montezumas-revenge-800xl': false,
-      hello32: false, desire: false, 'ez-asteroids': false, daggerfall: false, doom: false, alpine: false, cowsay: false }))
+      hello32: false, desire: false, 'ez-asteroids': false, daggerfall: false, doom: false, cowsay: false }))
       if (tab[app] !== want) fail(`index.json: ${app}: in_tab is ${tab[app]}, ${want} expected`);
     catalogueApps = index.apps.length;
     const cow = index.apps.find((a) => a.app === 'cowsay');

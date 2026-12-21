@@ -91,5 +91,5 @@ What it means for an app to work, from the least to the most:
 | **plays** | a session's checkpoints are reached at their frames, and its screenshots are close to the oracle's (the thresholds are the app's, beside its sessions) | the app's sessions against the oracle's run |
 
 A recipe says how far it has been checked in [docs/status.md](../status.md#levels) (one row a recipe). An app's
-level is the platform's oracle's: Wine for the Windows platforms, QEMU for the machine, the same program run on the
+level is the platform's oracle's: Wine for the Windows platforms, the same program run on the
 Linux that built it for a Linux app.
