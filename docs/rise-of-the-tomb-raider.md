@@ -2,12 +2,14 @@
 
 A 64-bit Windows game of 2016 on Direct3D 11 or 12: Crystal Dynamics' engine (its paths say `cdc`), ported to the PC
 by Nixxes, with FMOD Ex and Scaleform linked into the exe, Bink 2 movies, and GOG's stand-in for Steam's API over
-GOG Galaxy. This page is its census (milestone RT0): what it is made of, what it asks of Windows, what PISCO lacks
-for it, and a plan. Nothing of it has been lifted or built yet. The game's files, Microsoft's DLLs, shader dumps and
+GOG Galaxy. This page is its census (milestone RT0): what it is made of, what it asks of Windows, what PISCO lacked
+for it, and a plan; then what was done: [its code builds](#the-first-lift-rt1-2026-12-21), [it
+starts](#the-start-rt2-2026-12-21), and [it shows frames](#the-first-frames-rt3-under-way), so far in Node with no
+GPU. The game's files, Microsoft's DLLs, shader dumps and
 disassembly stay outside the repository: this page holds names, counts, sizes and hashes only.
 
-Everything here was read from the installed files in place, with llvm-mingw's `llvm-readobj` and `llvm-objdump`,
-small Python scripts and `web/gpu/dxbc2wgsl.js`. Nothing was run.
+The census was read from the installed files in place, with llvm-mingw's `llvm-readobj` and `llvm-objdump`,
+small Python scripts and `web/gpu/dxbc2wgsl.js`; nothing was run for it.
 
 ## The files
 
@@ -497,10 +499,8 @@ shlwapi, iphlpapi, uxtheme and comdlg32. The functions the game loads by name ar
 
 ## The start (RT2, 2026-12-21)
 
-After a change to the runtime, `ROTTR_DIR=<the installed game> tests/run.sh rottr` builds the game and runs it in
-Node, strict, for `ROTTR_FRAMES` frames (default 900). What follows is how far it came at first, on 2026-12-21.
-
-`tests/run.sh rottr` then started the build in Node: `SW_STRICT=1`, `SW_CLOCK=16667`, and the recipe's
+This is how far it came at first; [the next section](#the-first-frames-rt3-under-way) is how far it comes now.
+`tests/run.sh rottr` started the build in Node: `SW_STRICT=1`, `SW_CLOCK=16667`, and the recipe's
 `-nolauncher`, which skips the settings window. The game's folder is read in place, and nothing is written to it.
 On the M1, the run takes about a second from Node's start to the stop. In order:
 
@@ -525,7 +525,7 @@ On the M1, the run takes about a second from Node's start to the stop. In order:
 
 Without `SW_STRICT`, the start goes past HID and SETUPAPI's device lists, `SetPriorityClass` and
 `WaitForMultipleObjectsEx`. Then it makes Direct3D 11 pipelines and translates 8 shaders at run time. It ran until a
-300-second timeout, its virtual clock idle at the end. What happens there is RT3's work.
+300-second timeout, its virtual clock idle at the end.
 
 What the start needed, each a pull request of its own with its test:
 - the version of Windows and `version.dll` (#414);
@@ -538,11 +538,33 @@ What the start needed, each a pull request of its own with its test:
 - the C runtime's (#421);
 - Galaxy (#422) and Tobii (#423).
 
+## The first frames (RT3, under way)
+
+**In Node: done** (2026-12-21). The command, to be run after a change to the runtime as well:
+
+```sh
+ROTTR_DIR=<the installed game> ROTTR_FRAMES=18000 tests/run.sh rottr      # 900 frames when ROTTR_FRAMES is not given
+```
+
+It builds the game with its recipe and runs it strict, on the virtual clock, with the back end that has no GPU. The
+first function nothing answers, code that is not lifted, or a GPU record that is not consistent fails it. The
+longest run: 18,000 frames, five minutes of the game's time, in 277 s on the M1.
+
+- 0 of the GPU's records inconsistent; 362 different pipelines drawn with; 755 vertex and 2,265 pixel shaders made.
+- 3.5 MB a frame sent to the GPU, 177 MiB of GPU buffers at most.
+- FMOD opened a WASAPI stream. DirectSound, which Bink's movies use, was not opened.
+- 126 of the 1,326 imports have no answer, and the run called none of them.
+
+The run gets no input, and Node draws nothing, so it does not say what was on the screen. The game saves through
+Galaxy's storage ([above](#the-stores)), and what it writes to its registry is kept with its saves.
+
+**In Chrome: open.** The milestone asks for pictures of the logos and the menu, from a commit of main, looked at by a
+person. They are not on this page yet, so RT3 is not done.
+
 ## Not found out
 
 - `EnableDX12`'s default.
 - Whether `SteamAPI_Init` goes on because of `init_always_true` (likely, not traced to the byte).
-- Which output FMOD picks first.
 - Where the numbered saves (`save%d.dat`) go: Galaxy's storage, as `Inventory.json` does, or Documents.
 - Whether the game makes hull and domain shaders when `Tessellation` is off.
 - What `lastauto.dat` in the install folder is for.
