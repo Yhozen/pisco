@@ -3,6 +3,11 @@ freopen of stderr: stderr, its descriptor 2; _write(2) 10; the file: "by fprintf
 _sprintf_p: "two one 3" (9); "[    42] 1.50" (13)
 _strlwr: "mixed case 123"
 swscanf: 2, VID 0x046d PID 0xc52b; 2, "Lara" (wide) "Croft" (narrow); %3c 1, "abc"; a literal that differs: 0
+strtok: "one" "two" "three", then NULL; strncat of 2 characters: "abcde", of 9: "abcdex"
+_isatty: of a file 0; of a descriptor not open 0 (errno 9)
+wcstoul: "  0x1Fg" base 16: 31, 6 read, errno 0; "077" base 0: 63, 3 read, errno 0; "4294967295" base 10: 4294967295, 10 read, errno 0; "4294967296" base 10: 4294967295, 10 read, errno 34; "-1" base 10: 4294967295, 2 read, errno 0; "xyz" base 10: 0, 0 read, errno 0; "12 3" base 10: 12, 2 read, errno 0
+a double's class, by _dtest, _finite, _isnan, _dsign: 0: 0 1 0 not; -1.5: -1 1 0 negative; 1e-310: -2 1 0 not; infinity: 1 0 0 not; a NaN: 2 0 1; -0: 0 1 0 negative
+abs: 7 7 2147483647
 _beginthread: a handle; the thread ran with its argument: yes
 set_terminate: none before, then the one it was given
 terminate(): the handler ran

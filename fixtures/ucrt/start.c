@@ -2,11 +2,14 @@
 // A 64-bit app that calls the C runtime functions Rise of the Tomb Raider's start needed and the base did not answer
 // (docs/rise-of-the-tomb-raider.md): descriptors that share a file (_dup2) and a standard stream reopened on a file
 // (freopen keeps its descriptor), printf's positional forms (_sprintf_p), _strlwr, a thread by _beginthread,
-// swscanf, and set_terminate with the terminate() that calls its handler. It prints one line per check;
+// swscanf, strtok, strncat, _isatty, wcstoul, the classes of a double (_dtest, _dsign, _finite, _isnan), abs, and
+// set_terminate with the terminate() that calls its handler. It prints one line per check;
 // start.txt is what each function is documented to do (Microsoft's C runtime reference), checked by hand: it was not
 // run under Wine or Windows (there was neither on the machine it was written on). Its files are made in the current
 // folder and removed again. The last check ends the program from the terminate handler.
 #include <io.h>
+#include <float.h>
+#include <math.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -63,6 +66,30 @@ static void strings(void) {
   printf("swscanf: %d, VID 0x%04x PID 0x%04x; %d, \"%ls\" (wide) \"%s\" (narrow); %%3c %d, \"%ls\"; a literal that differs: %d\n", n1, v, p, n2, w, a, n3, three, n4);
 }
 
+// (declared here, and called through the import: the compiler answers some of them itself from the headers' forms)
+__declspec(dllimport) short __cdecl _dtest(double *);
+__declspec(dllimport) int __cdecl _dsign(double);
+static void more_strings(void) {
+  char list[] = ",one,,two;three", left[8] = "abc"; const char *t1 = strtok(list, ","), *t2 = strtok(0, ",;"), *t3 = strtok(0, ","), *t4 = strtok(0, ",");
+  char *(__cdecl *volatile cat)(char *, const char *, size_t) = strncat;
+  printf("strtok: \"%s\" \"%s\" \"%s\", then %s; strncat of 2 characters: \"%s\"", t1, t2, t3, t4 ? t4 : "NULL", cat(left, "defgh", 2));
+  printf(", of 9: \"%s\"\n", cat(left, "x", 9));
+  FILE *f = fopen("start-tty.txt", "wb"); int t = _isatty(_fileno(f)); fclose(f); remove("start-tty.txt");
+  errno = 0; int none = _isatty(99);
+  printf("_isatty: of a file %d; of a descriptor not open %d (errno %d)\n", t, none, errno);
+  static const wchar_t *const in[] = {L"  0x1Fg", L"077", L"4294967295", L"4294967296", L"-1", L"xyz", L"12 3"}; static const int base[] = {16, 0, 10, 10, 10, 10, 10};
+  printf("wcstoul:");
+  for (int i = 0; i < 7; i++) { wchar_t *e = 0; errno = 0; unsigned long v = wcstoul(in[i], &e, base[i]); printf(" \"%ls\" base %d: %lu, %d read, errno %d%s", in[i], base[i], v, (int)(e - in[i]), errno, i < 6 ? ";" : "\n"); }
+}
+static void numbers(void) {
+  volatile double v[] = {0.0, -1.5, 1e-310, HUGE_VAL, -HUGE_VAL * 0.0, -0.0};
+  static const char *const name[] = {"0", "-1.5", "1e-310", "infinity", "a NaN", "-0"};
+  int (__cdecl *volatile finite)(double) = _finite; int (__cdecl *volatile nan)(double) = _isnan; int (__cdecl *volatile absolute)(int) = abs;
+  printf("a double's class, by _dtest, _finite, _isnan, _dsign:");
+  for (int i = 0; i < 6; i++) { double d = v[i]; printf(" %s: %d %d %d", name[i], _dtest(&d), finite(d) != 0, nan(d) != 0); if (i != 4) printf(" %s", _dsign(d) ? "negative" : "not"); printf(i < 5 ? ";" : "\n"); }
+  printf("abs: %d %d %d\n", absolute(-7), absolute(7), absolute(-2147483647));
+}
+
 static HANDLE ran;
 static void __cdecl thread(void *arg) { if (arg == (void *)ran) SetEvent(ran); _endthread(); }
 static void threads(void) {
@@ -79,6 +106,8 @@ int main(void) {
   descriptors();
   positional();
   strings();
+  more_strings();
+  numbers();
   threads();
   terminate_handler first = set_terminate(other), second = set_terminate(handler);
   printf("set_terminate: %s before, then the one it was given\n", !first && second == other ? "none" : "another");

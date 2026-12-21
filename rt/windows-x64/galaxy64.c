@@ -7,7 +7,7 @@
 // The functions are the thirteen that GOG's 64-bit Steam API wrapper (steam_api64.dll) imports. Of the interfaces
 // they return, only the methods that wrapper calls at a game's start with nobody signed in are answered
 // (docs/rise-of-the-tomb-raider.md). Every other method is a named slot that stops the run when it is called
-// ("galaxy64.dll!IFriends_#5"), since nothing here knows its arguments. fixtures/win64libs/galaxy.c calls them
+// ("galaxy64.dll!IFriends_#6"), since nothing here knows its arguments. fixtures/win64libs/galaxy.c calls them
 // (tests/run.sh win64libs).
 // From the SDK (1.152, Rise of the Tomb Raider's). The slot counts are those of the interfaces' own vtables in the
 // shipped DLL: IUser 38, IFriends 41, IMatchmaking 34, IStats 38, IUtils 10, IStorage 20, IApps 7, ILogger 7,
@@ -23,7 +23,11 @@
 //   FAILURE_REASON_GALAXY_SERVICE_NOT_AVAILABLE is 1: "Galaxy Service is not installed properly or fails to start".
 // - IUser: ~, SignedIn(), GetGalaxyID() (the GalaxyID through a pointer to the result, which comes back), ..., and
 //   slot 7 SignInGalaxy(bool requireOnline, uint32_t timeout, IAuthListener *): the wrapper calls it with these three.
-//   A sign-in answers later, from ProcessData, on the thread that calls it.
+//   A sign-in answers later, from ProcessData, on the thread that calls it. Slot 25 IsLoggedOn(): "a user that is not
+//   signed in is also not logged on".
+// - IFriends: ~, ..., slot 5 GetPersonaName(): the user's nickname; slot 8 GetFriendPersonaName(GalaxyID): another
+//   user's. There is no user, so both give an empty name and the unauthorized error. The SDK does not document what the
+//   call returns beside the error; an empty string is what a caller that does not look at the error can still read.
 // - Errors: a call that needs a signed-in user fails with an IUnauthorizedAccessError ("calling Galaxy interfaces while
 //   the user is not signed in"), which GetError() then answers on that thread until the next call. IError: ~,
 //   GetName(), GetMsg(), GetType() (UNAUTHORIZED_ACCESS is 0).
@@ -41,7 +45,7 @@ static int initialised, signing_in;
 static u64 sign_in_listener;                             // the listener a sign-in was given, besides the registered ones
 static struct { u32 type; u64 listener; } listeners[LISTENERS];
 static __thread u64 last_error;                         // GetError()'s, for this thread
-static u64 unauthorized_obj, error_name, error_msg, language;
+static u64 unauthorized_obj, error_name, error_msg, language, empty_name;
 static u64 user_obj, friends_obj, matchmaking_obj, stats_obj, utils_obj, storage_obj, apps_obj, logger_obj, registrar_obj;
 
 // An object of `iface` with `slots` methods: the named ones are the runtime's (IMP(galaxy64, <iface>_<name>)), the
@@ -54,7 +58,8 @@ static u64 object(const char *iface, unsigned slots, const char *const *names) {
 }
 static void objects(void) {
   if (user_obj) return;
-  static const char *const user[38] = {[1] = "SignedIn", [2] = "GetGalaxyID", [7] = "SignInGalaxy"};
+  static const char *const user[38] = {[1] = "SignedIn", [2] = "GetGalaxyID", [7] = "SignInGalaxy", [25] = "IsLoggedOn"};
+  static const char *const friends[41] = {[5] = "GetPersonaName", [8] = "GetFriendPersonaName"};
   static const char *const registrar[3] = {[1] = "Register", [2] = "Unregister"};
   static const char *const stats[38] = {[1] = "RequestUserStatsAndAchievements"};
   static const char *const error[4] = {[1] = "GetName", [2] = "GetMsg", [3] = "GetType"};
@@ -63,7 +68,8 @@ static void objects(void) {
   char *t = malloc(32); strcpy(t, "UnauthorizedAccessError"); error_name = (uptr)t;
   t = malloc(32); strcpy(t, "The user is not signed in"); error_msg = (uptr)t;
   t = malloc(8); strcpy(t, "english"); language = (uptr)t;
-  friends_obj = object("IFriends", 41, 0); matchmaking_obj = object("IMatchmaking", 34, 0); stats_obj = object("IStats", 38, stats);
+  t = malloc(1); t[0] = 0; empty_name = (uptr)t;
+  friends_obj = object("IFriends", 41, friends); matchmaking_obj = object("IMatchmaking", 34, 0); stats_obj = object("IStats", 38, stats);
   utils_obj = object("IUtils", 10, 0); storage_obj = object("IStorage", 20, 0); apps_obj = object("IApps", 7, apps);
   logger_obj = object("ILogger", 7, 0); registrar_obj = object("IListenerRegistrar", 3, registrar);
   user_obj = object("IUser", 38, user);
@@ -140,6 +146,7 @@ IMP(galaxy64, IListenerRegistrar_Unregister) {
 
 // ---- IUser ----
 IMP(galaxy64, IUser_SignedIn) { last_error = 0; RET(0); }
+IMP(galaxy64, IUser_IsLoggedOn) { last_error = 0; RET(0); }
 // (this, GalaxyID *result): the id of nobody, 0 (GalaxyID's IsValid() says false)
 IMP(galaxy64, IUser_GetGalaxyID) { last_error = 0; u64 out = ARG(1); M64(out) = 0; RET(out); }
 // (this, bool requireOnline, uint32_t timeout, IAuthListener *)
@@ -147,6 +154,10 @@ IMP(galaxy64, IUser_SignInGalaxy) {
   last_error = 0;
   pthread_mutex_lock(&lock); signing_in = 1; sign_in_listener = ARG(3); pthread_mutex_unlock(&lock);
 }
+
+// ---- IFriends: nobody is signed in, so there is no name to give ----
+IMP(galaxy64, IFriends_GetPersonaName) { last_error = unauthorized_obj; RET(empty_name); }
+IMP(galaxy64, IFriends_GetFriendPersonaName) { last_error = unauthorized_obj; RET(empty_name); }   // (this, GalaxyID: a pointer to a copy)
 
 // ---- IStats: nobody is signed in, so nobody's statistics are asked for ----
 IMP(galaxy64, IStats_RequestUserStatsAndAchievements) { last_error = unauthorized_obj; }
