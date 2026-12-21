@@ -102,6 +102,15 @@ const MAY_FAIL = new Set([0x00, 0x0e, 0x0f, 0x10, 0x11, 0x19, 0x2f, 0x32, 0x38, 
 const TWO_DST = new Set([0x4d, 0x4e, 0x26, 0x51, 0x84, 0x85, 0x8e]);   // sincos, udiv, imul, umul, uaddc, usubb, swapc
 const lit = (ty, bits, used) => ty === 'f' ? fmtF(bits, used) : ty === 'u' ? hex(bits) : `bitcast<i32>(${hex(bits)})`;
 
+// ---- a texture's texels as words ----
+// A texture a shader changes in a way WGSL has not (atomics; the bits of a 32-bit integer stored into a texture of
+// another format): the declarations of its texels as a buffer of words, at `binding`, and of its size (x, y, layers or
+// depth, and the words from a row to the next) at binding + 64, and where a texel is. One outside the texture is the
+// buffer's last word, which is no texel.
+export const texelWords = (name, binding, atomic) => [`@group(3) @binding(${binding}) var<storage, read_write> ${name}: array<${atomic ? 'atomic<u32>' : 'u32'}>;`, `@group(3) @binding(${64 + binding}) var<uniform> ${name}_size: vec4<u32>;`,
+  `fn ${name}_at(p: vec3<u32>) -> u32 { return select((p.z * ${name}_size.y + p.y) * ${name}_size.w + p.x, arrayLength(&${name}) - 1u, any(p >= ${name}_size.xyz)); }`];
+export const texelSize = (register) => ({ kind: 'uavsize', space: 0, register, count: 1, resourceKind: 0, group: 3, binding: 64 + register });
+
 // ---- typed buffers ----
 // What a typed buffer's view says, in the override tN_view or uN_view of the translation: its format (DXGI_FORMAT) in
 // the low 8 bits, then the bytes from the bound range's start to the view's first element (0 to 255: WebGPU binds at
@@ -282,12 +291,12 @@ export function translate(bytes, { clipDistances = true } = {}) {
       const atomic = atomicRes.has(`30/${r}`); d.atomic = atomic;
       head.push(`@group(3) @binding(${r}) var<storage, read_write> u${r}: array<${atomic ? 'atomic<u32>' : 'u32'}>;`);
     } else if (atomicRes.has(`30/${r}`)) {
-      // WGSL has no atomics on textures: the texels as a buffer (x fastest, then y, then the layer), and its size
+      // WGSL has no atomics on textures: the texels as a buffer, one word each, and its size (texelWords). The back end
+      // copies the texture there before the dispatch and back after it
       if (d.ty === 'f' || ![2, 3, 5, 8].includes(d.dim)) throw new Error(`u${r}: atomics on a float or ${d.dim}-dimension texture`);
       Object.assign(d, { atomic: true, texels: true });
-      head.push(`@group(3) @binding(${r}) var<storage, read_write> u${r}: array<atomic<u32>>;`, `@group(3) @binding(${64 + +r}) var<uniform> u${r}_size: vec4<u32>;`);
-      info.resources.push({ kind: 'uav', space: 0, register: +r, count: 1, resourceKind: KIND[d.dim], group: 3, binding: +r, texels: true },
-        { kind: 'uavsize', space: 0, register: +r, count: 1, resourceKind: 0, group: 3, binding: 64 + +r });
+      head.push(...texelWords(`u${r}`, +r, true));
+      info.resources.push({ kind: 'uav', space: 0, register: +r, count: 1, resourceKind: KIND[d.dim], group: 3, binding: +r, texels: true }, texelSize(+r));
       notes.add(`u${r}: a texture with atomics, bound as a buffer of its texels (one word each) and its size at binding ${64 + +r}`);
       continue;
     } else {
@@ -402,7 +411,7 @@ export function translate(bytes, { clipDistances = true } = {}) {
   const load = (b, a) => b.d.atomic ? `atomicLoad(&${b.name}[${a}])` : `${b.name}[${a}]`;
   const store = (b, a, v) => emit(b.d.atomic ? `atomicStore(&${b.name}[${a}], ${v});` : `${b.name}[${a}] = ${v};`);
   // the word an atomic works on
-  const texel = (n, a) => { const dim = decl.u[n].dim; return dim === 2 ? `(${a}).x` : dim === 3 ? `(${a}).y * u${n}_size.x + (${a}).x` : `((${a}).z * u${n}_size.y + (${a}).y) * u${n}_size.x + (${a}).x`; };
+  const texel = (n, a) => `u${n}_at(vec3<u32>(${{ 2: `(${a}).x, 0u, 0u`, 3: `(${a}).xy, 0u` }[decl.u[n].dim] ?? `(${a}).xyz`}))`;
   const atomicAddr = (b, op) => {
     if (b.d.texels) return texel(b.name.slice(1), rd(op, 'u'));
     if (b.d.stride) return addr(b.name, b.d, rd({ ...op, swz: [op.swz[0]] }, 'u', 1), rd({ ...op, swz: [op.swz[1]] }, 'u', 1));
