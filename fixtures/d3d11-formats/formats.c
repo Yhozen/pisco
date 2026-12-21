@@ -15,6 +15,10 @@
 //     reads it as (0, 0, 0, alpha)
 //   - a block-compressed texture (BC3_UNORM) of 2048 x 4096, 8 MiB from initial data (two records of the GPU ring),
 //     shown in the top left corner added to the same colour: its rows are rows of blocks, a quarter of its height
+// Then textures read one texel at a time, each into a small target read back (texel_of):
+//   - the last layer of an array of 1,020 (six faces of 170 cubes, what a game of 2016 has for its reflections)
+//   - a block-compressed texture's levels of 2 x 2 and 1 x 1, copied one level at a time (CopySubresourceRegion) and all at
+//     once (CopyResource): a copy of such a level is a whole block
 // The back buffer is read back and six of its pixels are printed (" gpu ": Node's null back end draws nothing).
 // The display: the sizes the DXGI output offers. Built with display/recipe.toml, which names a display of 1300x760,
 // they are the listed sizes that fit it and its own (" display:").
@@ -117,6 +121,17 @@ static unsigned make_ps_texture(unsigned char *out, float scale, const float add
   return dxbc_build(out, ps_in, 2, ps_out, 1, &s);
 }
 
+// one texel of t0, a texture or (layers) an array of them, through s0: the same for every pixel
+static unsigned make_ps_texel(unsigned char *out, int layers, float u, float v, float layer, float level, float scale, float add) {
+  Sm4 s; sm4_begin(&s, 0);
+  sm4_dcl_sampler(&s, 0); sm4_op(&s, DCL_TEXTURE | (layers ? 8 : 3) << 11); sm4_reg(&s, T_TEXTURE, 0); sm4_word(&s, 0x5555);
+  sm4_dcl_output(&s, 0, 15); sm4_dcl_temps(&s, 1);
+  sm4_op(&s, OP_SAMPLE_L); sm4_dst(&s, T_TEMP, 0, 15); sm4_imm4(&s, u, v, layer, 0); sm4_src(&s, T_TEXTURE, 0, XYZW); sm4_reg(&s, T_SAMPLER, 0); sm4_imm1(&s, level);
+  sm4_op(&s, OP_MAD); sm4_dst(&s, T_OUT, 0, 15); sm4_src(&s, T_TEMP, 0, XYZW); sm4_imm4(&s, scale, scale, scale, scale); sm4_imm4(&s, add, add, add, add);
+  sm4_op(&s, OP_RET); sm4_end(&s);
+  return dxbc_build(out, ps_in, 2, ps_out, 1, &s);
+}
+
 static ID3D11Device *dev; static ID3D11DeviceContext *ctx;
 static ID3D11Texture2D *texture(UINT w, UINT h, DXGI_FORMAT format, UINT bind, const void *data, UINT pitch) {
   D3D11_TEXTURE2D_DESC d = {0}; d.Width = w; d.Height = h; d.MipLevels = 1; d.ArraySize = 1; d.Format = format; d.SampleDesc.Count = 1; d.BindFlags = bind;
@@ -125,6 +140,63 @@ static ID3D11Texture2D *texture(UINT w, UINT h, DXGI_FORMAT format, UINT bind, c
   return t;
 }
 static void viewport(UINT w, UINT h) { D3D11_VIEWPORT v = {0, 0, (float)w, (float)h, 0, 1}; ID3D11DeviceContext_RSSetViewports(ctx, 1, &v); }
+
+// what a pixel shader gives for a view, drawn over a target of four bytes with the vertices bound, and read back
+static ID3D11Texture2D *small_tex, *small_staging; static ID3D11RenderTargetView *small_rtv;
+static const unsigned char *drawn_with(const unsigned char *code, unsigned n, ID3D11ShaderResourceView *srv) {
+  static unsigned char px[4]; ID3D11PixelShader *ps; D3D11_MAPPED_SUBRESOURCE m; ID3D11ShaderResourceView *none = 0;
+  if (!small_tex) {
+    small_tex = texture(4, 4, DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_BIND_RENDER_TARGET, 0, 0);
+    check(ID3D11Device_CreateRenderTargetView(dev, (ID3D11Resource *)small_tex, 0, &small_rtv), "CreateRenderTargetView (4 x 4)");
+    D3D11_TEXTURE2D_DESC d; ID3D11Texture2D_GetDesc(small_tex, &d); d.Usage = D3D11_USAGE_STAGING; d.BindFlags = 0; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    check(ID3D11Device_CreateTexture2D(dev, &d, 0, &small_staging), "CreateTexture2D (4 x 4, staging)");
+  }
+  check(ID3D11Device_CreatePixelShader(dev, code, n, 0, &ps), "CreatePixelShader (a texel)");
+  ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &small_rtv, 0); viewport(4, 4);
+  ID3D11DeviceContext_PSSetShader(ctx, ps, 0, 0); ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &srv);
+  ID3D11DeviceContext_Draw(ctx, 4, 0); ID3D11DeviceContext_Draw(ctx, 4, 4);
+  ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &none);
+  ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)small_staging, (ID3D11Resource *)small_tex);
+  check(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)small_staging, 0, D3D11_MAP_READ, 0, &m), "Map (4 x 4)");
+  memcpy(px, (const char *)m.pData + m.RowPitch + 4, 4); ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)small_staging, 0);
+  ID3D11PixelShader_Release(ps);
+  return px;
+}
+static unsigned char texel_code[2048];
+static const unsigned char *texel_of(ID3D11Texture2D *t, int layers, float u, float v, float layer, float level, float scale, float add) {
+  ID3D11ShaderResourceView *srv; check(ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)t, 0, &srv), "CreateShaderResourceView (a texel's)");
+  const unsigned char *px = drawn_with(texel_code, make_ps_texel(texel_code, layers, u, v, layer, level, scale, add), srv);
+  ID3D11ShaderResourceView_Release(srv); return px;
+}
+static ID3D11Texture2D *texture_of(D3D11_TEXTURE2D_DESC *d, const D3D11_SUBRESOURCE_DATA *init, const char *what) {
+  ID3D11Texture2D *t; d->SampleDesc.Count = 1; check(ID3D11Device_CreateTexture2D(dev, d, init, &t), what); return t;
+}
+// an array of 1,020 layers of 4 x 4, each of one colour: its number in red and green, blue 77
+static void many_layers(void) {
+  enum { N = 1020 }; static unsigned px[N][16]; static D3D11_SUBRESOURCE_DATA init[N];
+  for (unsigned l = 0; l < N; l++) { for (int k = 0; k < 16; k++) px[l][k] = 0xFF000000u | 77u << 16 | l; init[l].pSysMem = px[l]; init[l].SysMemPitch = 16; }
+  D3D11_TEXTURE2D_DESC d = {0}; d.Width = d.Height = 4; d.MipLevels = 1; d.ArraySize = N; d.Format = DXGI_FORMAT_R8G8B8A8_UNORM; d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+  ID3D11Texture2D *t = texture_of(&d, init, "CreateTexture2D (1,020 layers)");
+  printf("formats: gpu an array of 1,020 layers: layers 3, 255, 256 and 1019 are");
+  static const int at[4] = {3, 255, 256, 1019};
+  for (int i = 0; i < 4; i++) { const unsigned char *p = texel_of(t, 1, 0.5f, 0.5f, (float)at[i], 0, 1, 0); printf(" %u%s", p[2] == 77 ? p[0] | (unsigned)p[1] << 8 : 9999, i < 3 ? "," : "\n"); }
+  ID3D11Texture2D_Release(t);
+}
+// BC1, 8 x 8 and its three smaller levels, each of one colour: red, green, blue, white
+static void small_levels(void) {
+  static const unsigned short colour[4] = {0xF800, 0x07E0, 0x001F, 0xFFFF};
+  static unsigned short blocks[4][4][4]; D3D11_SUBRESOURCE_DATA init[4];
+  for (int m = 0; m < 4; m++) { for (int b = 0; b < 4; b++) blocks[m][b][0] = blocks[m][b][1] = colour[m]; init[m].pSysMem = blocks[m]; init[m].SysMemPitch = m ? 8 : 16; init[m].SysMemSlicePitch = 0; }
+  D3D11_TEXTURE2D_DESC d = {0}; d.Width = d.Height = 8; d.MipLevels = 4; d.ArraySize = 1; d.Format = DXGI_FORMAT_BC1_UNORM; d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+  ID3D11Texture2D *from = texture_of(&d, init, "CreateTexture2D (BC1)"), *one = texture_of(&d, 0, "CreateTexture2D (BC1)"), *all = texture_of(&d, 0, "CreateTexture2D (BC1)");
+  for (UINT m = 0; m < 4; m++) ID3D11DeviceContext_CopySubresourceRegion(ctx, (ID3D11Resource *)one, m, 0, 0, 0, (ID3D11Resource *)from, m, 0);
+  ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)all, (ID3D11Resource *)from);
+  for (int k = 0; k < 2; k++) {
+    printf("formats: gpu a block-compressed texture's levels of 8, 4, 2 and 1, copied %s:", k ? "at once" : "one by one");
+    for (int m = 0; m < 4; m++) { const unsigned char *p = texel_of(k ? all : one, 0, 0.5f, 0.5f, 0, (float)m, 1, 0); printf(" %u %u %u%s", p[0], p[1], p[2], m < 3 ? "," : "\n"); }
+  }
+  ID3D11Texture2D_Release(from); ID3D11Texture2D_Release(one); ID3D11Texture2D_Release(all);
+}
 
 int main(int argc, char **argv) {
   int frames = 8;
@@ -253,6 +325,9 @@ int main(int argc, char **argv) {
   printf("formats: gpu the block-compressed texture over 51 102 153:");
   for (int i = 0; i < 4; i++) { const unsigned char *p = PX(4 + 8 * (i & 1), 4 + 8 * (i >> 1)); printf(" %u %u %u %u%s", p[0], p[1], p[2], p[3], i < 3 ? "," : "\n"); }
   ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)staging, 0);
+  // ---- textures read a texel at a time ----
+  many_layers();
+  small_levels();
   check(IDXGISwapChain1_Present(swap, 1, 0), "Present");
   printf("formats: %d frames\n", frames);
   fflush(stdout);
