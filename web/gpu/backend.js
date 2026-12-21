@@ -558,6 +558,13 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // texel buffers' formats, "<slot>.<override>=<DXGI format>,...")
   const said = new Set();
   const once = (k, text) => { if (!said.has(k)) { said.add(k); log(text); } };
+  // DepthClipEnable off: a triangle nearer than the near plane, or past the far one, is drawn, its depth clamped to the
+  // viewport's range (a sun's shadow map: casters between the sun and the map's box). WebGPU's depth-clip-control
+  const unclipped = (raster) => {
+    if (raster.clip) return false;
+    if (device.features.has('depth-clip-control')) return true;
+    once('depth clip', 'gpu: a pipeline without depth clipping on a device without depth-clip-control: triangles past the near and far planes are cut'); return false;
+  };
   const programmable = (p, sh, slot, stage, ysign = -1, texels = '') => {
     const out = { module: sh.module, entryPoint: 'main' };
     if (!sh.info.spirv) return out;
@@ -729,7 +736,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const desc = {
       layout: 'auto',
       vertex: { ...programmable(p, named(vs), 0, 'vertex', k.ysign, texels), buffers },
-      primitive: { topology, cullMode: [null, 'none', 'front', 'back'][p.raster.cull] || 'none', frontFace: p.raster.ccw ? 'ccw' : 'cw', unclippedDepth: false },
+      primitive: { topology, cullMode: [null, 'none', 'front', 'back'][p.raster.cull] || 'none', frontFace: p.raster.ccw ? 'ccw' : 'cw', unclippedDepth: unclipped(p.raster) },
       multisample: { count: samples, mask: p.sampleMask >>> 0, alphaToCoverageEnabled: !!p.blend.a2c && (!outs || outs.has(0)) },
     };
     if (topology.endsWith('strip') && ibFormat) desc.primitive.stripIndexFormat = ibFormat;

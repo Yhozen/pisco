@@ -21,4 +21,8 @@ draws: gpu blended: R16_FLOAT: 0.750
 draws: gpu blended: R32G32_FLOAT: 0.750 0.750
 draws: gpu blended: R32G32B32A32_FLOAT: 0.750 0.750 0.875 1.500
 draws: gpu 2000 draws while another thread lets go of buffers: 2000.0
+draws: gpu a quad before the near plane, clipping off: 255 0 0 255, 0 255 0 255
+draws: gpu a quad before the near plane, clipping on: 0 255 0 255, 0 255 0 255
+draws: gpu a quad past the far plane, clipping off: 255 0 0 255, 51 102 153 255
+draws: gpu a quad past the far plane, clipping on: 51 102 153 255, 51 102 153 255
 draws: 4 frames

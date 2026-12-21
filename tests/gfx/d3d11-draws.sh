@@ -6,7 +6,7 @@
 # with a write mask of 0 and with targets of mixed formats; compares against R32_FLOAT, R16_UNORM and depth textures
 # read through float views (point and linear, sample_c and sample_c_lz, and the same textures read without
 # comparison); blends into R32_FLOAT, R16_FLOAT, R32G32_FLOAT and R32G32B32A32_FLOAT targets; and draws while another
-# thread makes buffers and lets go of them; and draws patches, which are left out. Then it reads its targets back. No game file, no shader compiler:
+# thread makes buffers and lets go of them; draws patches, which are left out; and draws with depth clipping off and on. Then it reads its targets back. No game file, no shader compiler:
 # fixtures/d3d11-draws/build.sh builds it, tools/build-app.sh lifts it on base/windows-x86. Each part is said as PASS
 # or FAIL:
 # node    strict in Node (the null GPU back end): exit 0, the lines of fixtures/d3d11-draws/expected.txt without

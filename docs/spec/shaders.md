@@ -97,6 +97,8 @@ The WGSL gives Direct3D 11's results (the Direct3D 11.3 functional specification
   volume, as WGSL asks for one. Nothing drawn with it is seen.
 - A draw of patches (topologies 33 to 64), which a hull and a domain shader make triangles of, is left out, as is one
   with a geometry shader. The log names its vertex shader once, and the statistics count such draws by themselves.
+- `DepthClipEnable` off is WebGPU's `unclippedDepth`, which needs the device's `depth-clip-control`. A device without it
+  cuts triangles at the near and far planes, and the log says so once.
 - A texel offset on a 1D texture is added to the coordinate (WGSL has no offset there for 1D), in texels of level 0.
 - A pixel shader's `SV_Position.w` is clip space's `w` (WebGPU gives `1/w`); `SV_IsFrontFace` is all ones.
 
