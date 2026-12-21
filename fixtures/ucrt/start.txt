@@ -1,0 +1,8 @@
+_dup2 of a stream's descriptor (3 or more): 0; _write to the copy 3; fclose 0; _write again 3, _close 0; then _write -1 (errno 9); _dup2 of a descriptor not open: -1 (errno 9); the file: "abcdef"
+freopen of stderr: stderr, its descriptor 2; _write(2) 10; the file: "by fprintf|by _write|"
+_sprintf_p: "two one 3" (9); "[    42] 1.50" (13)
+_strlwr: "mixed case 123"
+swscanf: 2, VID 0x046d PID 0xc52b; 2, "Lara" (wide) "Croft" (narrow); %3c 1, "abc"; a literal that differs: 0
+_beginthread: a handle; the thread ran with its argument: yes
+set_terminate: none before, then the one it was given
+terminate(): the handler ran
