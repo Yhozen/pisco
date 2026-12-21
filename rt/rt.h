@@ -192,17 +192,20 @@ typedef struct Object {
   int type, refs;
   int signaled;            // events, threads
   int manual;              // manual-reset event
-  s64 count, max;          // semaphores
-  Thread *owner; int recursion; // mutexes
+  // a waitable timer's three lie in a semaphore's and a mutex's places: an Object is one of malloc's blocks, which lie
+  // among a 32-bit app's, so a larger one moves the app's (Tag's recorded trace differed, docs/speed.md)
+  union { s64 count; u64 due; };    // semaphores | timers, while `armed`: when it is signalled next (process.c: timer_now_us)
+  union { s64 max; u64 period; };   // semaphores | timers: and again every period (us, or 0)
+  Thread *owner;           // mutexes
+  union { int recursion; int armed; };   // mutexes | timers
   int fd;                  // files: a host descriptor (standard handles), or
   struct VFile *vf;        // a file of the app's file system (vfs.c)
   int delete_on_close;
   u64 size, view;          // mappings
-  u64 due, period;         // waitable timers, while `armed`: when it is signalled next (process.c: timer_now_us), and again every period (us, or 0)
-  int armed;
   char name[64];
   Thread *thread;
 } Object;
+_Static_assert(sizeof(void *) != 4 || sizeof(Object) == 144, "a 32-bit app's blocks would move");
 u64 rt_handle_new(Object *o);
 Object *rt_handle_get(u64 h);
 Object *rt_object_new(int type);
