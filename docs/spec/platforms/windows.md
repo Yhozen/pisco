@@ -189,7 +189,7 @@ The display differs, as the bases' windows do:
 
 | | `base/windows-x86` | `base/windows-x64` |
 |---|---|---|
-| `IDXGIAdapter::EnumOutputs` | one output, `\\.\DISPLAY1`, whose desktop is the screen's mode: 1024x768 until the app changes it | none (`DXGI_ERROR_NOT_FOUND`) |
+| `IDXGIAdapter::EnumOutputs` | one output, `\\.\DISPLAY1`, whose desktop is the screen's mode: 1024x768 until the app changes it | one output, `\\.\DISPLAY1`, whose desktop is the screen user32 tells of (1920x1080); its `HMONITOR` is the one `MonitorFromWindow` and `GetMonitorInfo` take |
 | `GetDisplayModeList`, `FindClosestMatchingMode` | at 60 Hz, for the formats a display shows: of 16 sizes from 640x480 to 1920x1200, those that fit `run.display`, and `run.display`'s own size last when it is none of them; all 16 when the recipe names no display. An app that takes the largest mode it is offered draws at the recipe's size | |
 | `SetFullscreenState` | the window fills the screen at the swap chain's size, and goes back to its place | accepted; the state stays windowed |
 | `ResizeTarget` | the window's client area takes the size (`WM_SIZE`) | not answered (`E_NOTIMPL`) |

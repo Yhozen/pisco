@@ -432,8 +432,8 @@ found by `GetProcAddress`, as a game's look at the machine does.
 
 On the 32-bit base the desktop is one output with 16 modes (640x480 to 1920x1200, 60 Hz), `ResizeTarget` sizes the
 window and sends `WM_SIZE`, and `SetFullscreenState` makes the window fill the screen at the swap chain's size and
-puts it back. The 64-bit base's window is the page's canvas: it has no output, and its swap chains stay windowed,
-as before.
+puts it back. The 64-bit base's window is the page's canvas: it had no output then (since Rise of the Tomb Raider's
+start it has one, the screen user32 tells of), and its swap chains stay windowed, as before.
 
 For a 64-bit app these answers changed, each toward what DXGI does:
 

@@ -11,7 +11,9 @@
 #define E_NOTIMPL 0x80004001u
 #define E_INVALIDARG 0x80070057u
 
-enum { SCREEN_W = 1920, SCREEN_H = 1080, HMONITOR1 = 0x10010 };
+// HMONITOR1: the one screen's handle, the same that DXGI's output gives in its DXGI_OUTPUT_DESC
+// (rt/windows/dxgi_swapchain.c): a game matches its monitors to DXGI's outputs by it
+enum { SCREEN_W = 1920, SCREEN_H = 1080, HMONITOR1 = 0x00010001 };
 static void put_wide(u64 to, const char *s, u32 max) { u32 i = 0; for (; s[i] && i + 1 < max; i++) M16(to + 2 * i) = (u8)s[i]; M16(to + 2 * i) = 0; }
 
 // ---- the monitor ----
@@ -30,6 +32,10 @@ IMP(user32, GetSystemMetrics) {
 IMP(user32, GetSystemMetricsForDpi) { imp_user32_GetSystemMetrics(c); }
 // The screen, for rt/gdk/window.c: where a window is maximised, and the largest a framed window becomes
 void rt_window_screen(s32 *w, s32 *h) { *w = SCREEN_W; *h = SCREEN_H; }
+// and for DXGI (rt/windows/dxgi_swapchain.c): the screen user32 tells of is the adapter's one output, with its modes,
+// as on a PC with one monitor (a game that lists its monitors by DXGI's outputs finds the same one). Resizing a window
+// to a mode and full screen are not here, so ResizeTarget and SetFullscreenState still do what they did
+void rt_screen_size(u32 *w, u32 *h) { *w = SCREEN_W; *h = SCREEN_H; }
 // (hdc, clip rect, procedure, data): the procedure is called once, for the one monitor (its rectangle in guest memory)
 IMP(user32, EnumDisplayMonitors) {
   static u64 r; if (!r) { r = (uptr)calloc(1, 16); M32(r + 8) = SCREEN_W; M32(r + 12) = SCREEN_H; }

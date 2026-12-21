@@ -26,6 +26,8 @@ IntersectRect: 1, 5,5,10,10; inside one: 1, 2,2,3,3; of two that share nothing: 
 LoadImageW: IDI_APPLICATION a handle; a file that is not there NULL (error 2); GetPhysicalCursorPos: 1, the same as GetCursorPos's; PhysicalToLogicalPoint: 1, the same point
 GetRawInputDeviceInfoW, a mouse's RIDI_DEVICENAME: 82 characters needed, 82 given, the name 81 long and starting \\?\
 SetupDiGetClassDevsW, all classes: a set; SetupDiDestroyDeviceInfoList: 1; timeGetDevCaps: 0, periods 1 to 1000000 ms; with 4 bytes: 97
+DXGI: factory 0x0, adapter 0 0x0, output 0 0x0, output 1 0x887a0002; output 0: 0x0, "\\.\DISPLAY1", the screen's size (GetSystemMetrics) at 0,0, attached
+its monitor: the same as MonitorFromPoint(0,0)'s; GetMonitorInfoW of it: 1, "\\.\DISPLAY1", the screen, primary
 GetFileVersionInfoSizeW of its exe: 732, the handle 0; GetFileVersionInfoW: 1; the block's wLength 364 (size = 2 * wLength + 4: yes); after it "FE2X"
 VerQueryValueW \: 1, 52 bytes, signature 0xfeef04bd, file 1.2.3.4, product 5.6.7.8, type 1
 VerQueryValueW \VarFileInfo\Translation: 1, 4 bytes, language 0x0409, code page 1200
