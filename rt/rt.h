@@ -187,7 +187,7 @@ __attribute__((noreturn)) void rt_thread_exit(Cpu *c, u32 code);
 extern u64 rt_peb;
 
 // ---- handles ----
-enum ObjType { OBJ_NONE, OBJ_EVENT, OBJ_SEMAPHORE, OBJ_MUTEX, OBJ_THREAD, OBJ_FILE, OBJ_MAPPING, OBJ_PROCESS };
+enum ObjType { OBJ_NONE, OBJ_EVENT, OBJ_SEMAPHORE, OBJ_MUTEX, OBJ_THREAD, OBJ_FILE, OBJ_MAPPING, OBJ_PROCESS, OBJ_TIMER };
 typedef struct Object {
   int type, refs;
   int signaled;            // events, threads
@@ -198,6 +198,8 @@ typedef struct Object {
   struct VFile *vf;        // a file of the app's file system (vfs.c)
   int delete_on_close;
   u64 size, view;          // mappings
+  u64 due, period;         // waitable timers, while `armed`: when it is signalled next (process.c: timer_now_us), and again every period (us, or 0)
+  int armed;
   char name[64];
   Thread *thread;
 } Object;
@@ -218,6 +220,7 @@ extern pthread_mutex_t rt_wait_lock;
 extern pthread_cond_t rt_wait_cond;
 void rt_signal(void); // after a change that can satisfy a wait, with rt_wait_lock held
 u32 rt_wait(Cpu *c, u32 n, const u64 *handles, int all, u32 ms);
+void rt_timer_set(Object *o, int arm, u64 in, u64 period);   // a waitable timer: signalled `in` us from now, then every `period` us (0: once); arm 0: cancelled
 // Threads on a virtual clock (process.c; docs/spec/sessions.md, Time). A thread that blocks says so, so that the
 // clock can move to the next sleeper's time when every thread waits. Only with a virtual clock.
 typedef struct ClockWait {

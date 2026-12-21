@@ -233,6 +233,38 @@ IMP(kernel32, WaitForMultipleObjects) {
   RET(rt_wait(c, n, hs, ARG(2) != 0, (u32)ARG(3)));
 }
 
+// ---- waitable timers: an object no one signals, its time does (process.c: ready, rt_wait): the host's clock's, on a
+// virtual clock that one's ----
+static void create_timer(Cpu *c, const char *name, int manual) {   // (attributes, manual reset, name)
+  int ex; Object *o = named(OBJ_TIMER, name, &ex);
+  if (!ex) o->manual = manual;
+  SET_LAST_ERROR(ex ? 183 : 0);   // ERROR_ALREADY_EXISTS
+  RET(rt_handle_new(o));
+}
+IMP(kernel32, CreateWaitableTimerA) { create_timer(c, ARG(2) ? GSTR(ARG(2)) : 0, ARG(1) != 0); }
+IMP(kernel32, CreateWaitableTimerW) { char *n = ARG(2) ? rt_narrow(GWSTR(ARG(2))) : 0; create_timer(c, n, ARG(1) != 0); free(n); }
+// (timer, LARGE_INTEGER *due, period in ms, completion routine, its argument, resume): a due time below zero is from
+// now, in units of 100 ns; one of zero or more is a date (a FILETIME, UTC). The timer stops being signalled, and is
+// signalled at that time, then every period if there is one. A completion routine would run as an APC in an alertable
+// wait of this thread, which nothing here makes: it is not called, and said so once. `resume` wakes no computer here.
+IMP(kernel32, SetWaitableTimer) {
+  Object *o = rt_handle_get(ARG(0));
+  if (!o || o->type != OBJ_TIMER) { SET_LAST_ERROR(6); RET(0); return; }
+  if ((s32)ARG(2) < 0) { SET_LAST_ERROR(87); RET(0); return; }
+  if (ARG(3)) { static int told; if (!told++) rt_log("SetWaitableTimer: a completion routine is not called (no APCs here)"); }
+  s64 d = (s64)M64(ARG(1)); u64 in = 0;   // from now, in microseconds
+  if (d < 0) in = ((0 - (u64)d) + 9) / 10;
+  else { u64 date = (u64)d / 10, now = rt_now_us() + 11644473600000000ull; if (date > now) in = date - now; }
+  rt_timer_set(o, 1, in, 1000ull * (u32)ARG(2));
+  SET_LAST_ERROR(0); RET(1);
+}
+// (timer): it is no longer set; whether it is signalled does not change
+IMP(kernel32, CancelWaitableTimer) {
+  Object *o = rt_handle_get(ARG(0));
+  if (!o || o->type != OBJ_TIMER) { SET_LAST_ERROR(6); RET(0); return; }
+  rt_timer_set(o, 0, 0, 0); RET(1);
+}
+
 // ---- critical sections: a recursive pthread mutex behind the guest's structure (40 bytes in 64-bit code, 24 in
 // 32-bit), kept in its first pointer-sized field (DebugInfo), which needs no more than the pointer's alignment ----
 #if GUEST_BITS == 32
