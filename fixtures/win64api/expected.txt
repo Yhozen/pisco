@@ -1,0 +1,18 @@
+GetVersionExW, OSVERSIONINFOEXW (284 bytes): 1, 10.0.19045, platform 2, service pack "" 0.0, suites 0x100, product type 1
+GetVersionExW, OSVERSIONINFOW (276 bytes): 1, 10.0.19045, platform 2
+GetVersionExW with a size of 100: 0 (error 122)
+GetVersionExA, OSVERSIONINFOEXA (156 bytes): 1, 10.0.19045, platform 2, service pack "", suites 0x100, product type 1
+GetVersion: 0x4a65000a
+RtlGetVersion, RTL_OSVERSIONINFOEXW: 0x0, 10.0.19045, platform 2, suites 0x100, product type 1
+the PEB: 10.0.19045, platform 2
+VerifyVersionInfoW, 10.0 or later: 1
+VerifyVersionInfoW, build 19046 or later: 0 (error 1150)
+the registry: 0, CurrentMajorVersionNumber 10, CurrentBuildNumber "19045"
+GetFileVersionInfoSizeW of its exe: 732, the handle 0; GetFileVersionInfoW: 1; the block's wLength 364 (size = 2 * wLength + 4: yes); after it "FE2X"
+VerQueryValueW \: 1, 52 bytes, signature 0xfeef04bd, file 1.2.3.4, product 5.6.7.8, type 1
+VerQueryValueW \VarFileInfo\Translation: 1, 4 bytes, language 0x0409, code page 1200
+VerQueryValueW \StringFileInfo\040904b0\ProductName: 1, "win64api", 9 characters
+VerQueryValueW \stringfileinfo\040904B0\productname: 1, "win64api", 9 characters
+VerQueryValueW \StringFileInfo\040904b0\CompanyName: 1, "PISCO", 6 characters
+VerQueryValueW \StringFileInfo\040904b0\Nothing: 0
+GetFileVersionInfoSizeW of a file that is not there: 0 (error 2)

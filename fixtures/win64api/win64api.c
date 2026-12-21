@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// A 64-bit program that calls the Windows functions a 2016 game's start needed and the 64-bit runtime lacked (Rise
+// of the Tomb Raider, docs/rise-of-the-tomb-raider.md): the version of Windows everywhere it is told (GetVersionEx in
+// both forms and sizes, GetVersion, RtlGetVersion, the PEB's fields, VerifyVersionInfo, the registry), and its own
+// version resource through version.dll, as the game reads its exe's at its start.
+// It prints one line per check. expected.txt is what each function is documented to answer on Windows 10 22H2
+// (10.0.19045) for a program whose manifest names Windows 10, with the resource of win64api.rc; each line was checked
+// by hand against the documentation, and it was not run under Wine or Windows (there was neither on the machine it
+// was written on). The version block's size (twice the resource's and 4 bytes more) and the "FE2X" after it are not
+// documented: they are what Wine's version.dll does, after Windows. The registry's values are the base's, which the
+// test passes as an image of the base would (tests/run.sh win64api). No C runtime of its own (build.sh): msvcrt.dll's
+// sprintf.
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <winternl.h>
+
+__declspec(dllimport) int sprintf(char *, const char *, ...);
+NTSYSAPI NTSTATUS NTAPI RtlGetVersion(RTL_OSVERSIONINFOW *);
+
+static void out(const char *s) { DWORD n; WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), s, lstrlenA(s), &n, 0); }
+static char line[512];
+static void narrow(char *to, const WCHAR *from) { while ((*to++ = (char)*from++)) {} }
+
+static void versions(void) {
+  OSVERSIONINFOEXW x = {0}; x.dwOSVersionInfoSize = sizeof x;
+  BOOL ok = GetVersionExW((OSVERSIONINFOW *)&x);
+  sprintf(line, "GetVersionExW, OSVERSIONINFOEXW (%u bytes): %d, %lu.%lu.%lu, platform %lu, service pack \"%ls\" %u.%u, suites 0x%x, product type %u\n",
+    (unsigned)sizeof x, ok, x.dwMajorVersion, x.dwMinorVersion, x.dwBuildNumber, x.dwPlatformId, x.szCSDVersion, x.wServicePackMajor, x.wServicePackMinor, x.wSuiteMask, x.wProductType);
+  out(line);
+  OSVERSIONINFOW w = {0}; w.dwOSVersionInfoSize = sizeof w;
+  ok = GetVersionExW(&w);
+  sprintf(line, "GetVersionExW, OSVERSIONINFOW (%u bytes): %d, %lu.%lu.%lu, platform %lu\n", (unsigned)sizeof w, ok, w.dwMajorVersion, w.dwMinorVersion, w.dwBuildNumber, w.dwPlatformId);
+  out(line);
+  w.dwOSVersionInfoSize = 100; SetLastError(0);
+  ok = GetVersionExW(&w);
+  sprintf(line, "GetVersionExW with a size of 100: %d (error %lu)\n", ok, GetLastError());
+  out(line);
+  OSVERSIONINFOEXA a = {0}; a.dwOSVersionInfoSize = sizeof a;
+  ok = GetVersionExA((OSVERSIONINFOA *)&a);
+  sprintf(line, "GetVersionExA, OSVERSIONINFOEXA (%u bytes): %d, %lu.%lu.%lu, platform %lu, service pack \"%s\", suites 0x%x, product type %u\n",
+    (unsigned)sizeof a, ok, a.dwMajorVersion, a.dwMinorVersion, a.dwBuildNumber, a.dwPlatformId, a.szCSDVersion, a.wSuiteMask, a.wProductType);
+  out(line);
+  sprintf(line, "GetVersion: 0x%08lx\n", GetVersion());
+  out(line);
+  RTL_OSVERSIONINFOEXW r = {0}; r.dwOSVersionInfoSize = sizeof r;
+  NTSTATUS st = RtlGetVersion((RTL_OSVERSIONINFOW *)&r);
+  sprintf(line, "RtlGetVersion, RTL_OSVERSIONINFOEXW: 0x%lx, %lu.%lu.%lu, platform %lu, suites 0x%x, product type %u\n",
+    (unsigned long)st, r.dwMajorVersion, r.dwMinorVersion, r.dwBuildNumber, r.dwPlatformId, r.wSuiteMask, r.wProductType);
+  out(line);
+  // the PEB's OSMajorVersion (+0x118), OSMinorVersion (+0x11C), OSBuildNumber (+0x120), OSPlatformId (+0x124)
+  const BYTE *peb = (const BYTE *)NtCurrentTeb()->ProcessEnvironmentBlock;
+  sprintf(line, "the PEB: %lu.%lu.%u, platform %lu\n", *(const ULONG *)(peb + 0x118), *(const ULONG *)(peb + 0x11C), *(const USHORT *)(peb + 0x120), *(const ULONG *)(peb + 0x124));
+  out(line);
+  OSVERSIONINFOEXW want = {0}; want.dwOSVersionInfoSize = sizeof want; want.dwMajorVersion = 10; want.dwMinorVersion = 0;
+  ULONGLONG cm = VerSetConditionMask(VerSetConditionMask(0, VER_MAJORVERSION, VER_GREATER_EQUAL), VER_MINORVERSION, VER_GREATER_EQUAL);
+  ok = VerifyVersionInfoW(&want, VER_MAJORVERSION | VER_MINORVERSION, cm);
+  sprintf(line, "VerifyVersionInfoW, 10.0 or later: %d\n", ok);
+  out(line);
+  want.dwBuildNumber = 19046; SetLastError(0);
+  ok = VerifyVersionInfoW(&want, VER_BUILDNUMBER, VerSetConditionMask(0, VER_BUILDNUMBER, VER_GREATER_EQUAL));
+  sprintf(line, "VerifyVersionInfoW, build 19046 or later: %d (error %lu)\n", ok, GetLastError());
+  out(line);
+  HKEY k; DWORD major = 0, size = sizeof major; WCHAR build[16] = {0}; DWORD bsize = sizeof build; char b[16];
+  LONG e = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", 0, KEY_READ, &k);
+  if (!e) { e = RegQueryValueExW(k, L"CurrentMajorVersionNumber", 0, 0, (BYTE *)&major, &size); if (!e) e = RegQueryValueExW(k, L"CurrentBuildNumber", 0, 0, (BYTE *)build, &bsize); RegCloseKey(k); }
+  narrow(b, build);
+  sprintf(line, "the registry: %ld, CurrentMajorVersionNumber %lu, CurrentBuildNumber \"%s\"\n", e, major, b);
+  out(line);
+}
+
+static void resource(void) {
+  WCHAR self[MAX_PATH]; GetModuleFileNameW(0, self, MAX_PATH);
+  DWORD handle = 7, size = GetFileVersionInfoSizeW(self, &handle);
+  static BYTE block[4096];
+  BOOL ok = size && size <= sizeof block && GetFileVersionInfoW(self, 0, size, block);
+  WORD length = *(WORD *)block;
+  sprintf(line, "GetFileVersionInfoSizeW of its exe: %lu, the handle %lu; GetFileVersionInfoW: %d; the block's wLength %u (size = 2 * wLength + 4: %s); after it \"%.4s\"\n",
+    size, handle, ok, length, size == 2u * length + 4 ? "yes" : "no", (const char *)block + length);
+  out(line);
+  VS_FIXEDFILEINFO *f = 0; UINT n = 0;
+  ok = VerQueryValueW(block, L"\\", (void **)&f, &n);
+  sprintf(line, "VerQueryValueW \\: %d, %u bytes, signature 0x%08lx, file %lu.%lu.%lu.%lu, product %lu.%lu.%lu.%lu, type %lu\n", ok, n, f ? f->dwSignature : 0,
+    f ? HIWORD(f->dwFileVersionMS) : 0, f ? LOWORD(f->dwFileVersionMS) : 0, f ? HIWORD(f->dwFileVersionLS) : 0, f ? LOWORD(f->dwFileVersionLS) : 0,
+    f ? HIWORD(f->dwProductVersionMS) : 0, f ? LOWORD(f->dwProductVersionMS) : 0, f ? HIWORD(f->dwProductVersionLS) : 0, f ? LOWORD(f->dwProductVersionLS) : 0, f ? f->dwFileType : 0);
+  out(line);
+  WORD *t = 0; n = 0;
+  ok = VerQueryValueW(block, L"\\VarFileInfo\\Translation", (void **)&t, &n);
+  sprintf(line, "VerQueryValueW \\VarFileInfo\\Translation: %d, %u bytes, language 0x%04x, code page %u\n", ok, n, t ? t[0] : 0, t ? t[1] : 0);
+  out(line);
+  static const WCHAR *const names[] = {L"\\StringFileInfo\\040904b0\\ProductName", L"\\stringfileinfo\\040904B0\\productname", L"\\StringFileInfo\\040904b0\\CompanyName"};
+  for (int i = 0; i < 3; i++) {
+    WCHAR *v = 0; n = 0; char s[64] = "";
+    ok = VerQueryValueW(block, names[i], (void **)&v, &n);
+    char name[64]; narrow(name, names[i]);
+    if (v) narrow(s, v);
+    sprintf(line, "VerQueryValueW %s: %d, \"%s\", %u characters\n", name, ok, s, n);
+    out(line);
+  }
+  void *v = 0;
+  ok = VerQueryValueW(block, L"\\StringFileInfo\\040904b0\\Nothing", &v, &n);
+  sprintf(line, "VerQueryValueW \\StringFileInfo\\040904b0\\Nothing: %d\n", ok);
+  out(line);
+  // a file that is not there, beside the exe
+  WCHAR *slash = self; for (WCHAR *p = self; *p; p++) if (*p == '\\') slash = p + 1;
+  static const WCHAR other[] = L"nothing.dll";
+  for (int i = 0; i < 12; i++) slash[i] = other[i];
+  SetLastError(0);
+  size = GetFileVersionInfoSizeW(self, &handle);
+  sprintf(line, "GetFileVersionInfoSizeW of a file that is not there: %lu (error %lu)\n", size, GetLastError());
+  out(line);
+}
+
+void start(void) {
+  versions();
+  resource();
+  ExitProcess(0);
+}

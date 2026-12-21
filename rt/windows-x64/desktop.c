@@ -654,7 +654,10 @@ IMP(kernel32, EnumResourceNamesW) {
   RET(1);
 }
 
-// ---- the version of Windows: 10.0, build 19045 (the base's registry says the same), a workstation ----
+// ---- the version of Windows: 10.0, build 19045, a workstation. One version everywhere: GetVersion(Ex),
+// RtlGetVersion, VerifyVersionInfo, the PEB's fields (rt_peb_version) and the base's registry (CurrentMajorVersionNumber,
+// CurrentMinorVersionNumber, CurrentBuildNumber) ----
+enum { WIN_MAJOR = 10, WIN_MINOR = 0, WIN_BUILD = 19045 };
 // VerSetConditionMask(mask, type bit, condition): the condition in the type's three bits (the highest type given)
 IMP(kernel32, VerSetConditionMask) {
   u64 mask = ARG(0); u32 type = (u32)ARG(1); u64 cond = (u8)ARG(2) & 7;
@@ -675,7 +678,7 @@ static int version_holds(u64 have, u64 want, u32 cond) { // VER_EQUAL 1, GREATER
 IMP(kernel32, VerifyVersionInfoW) {
   u64 v = ARG(0), cm = ARG(2); u32 tm = (u32)ARG(1);
   if (!tm || !cm) { SET_LAST_ERROR(160); RET(0); return; }   // ERROR_BAD_ARGUMENTS
-  static const u32 have[8] = {0, 10, 19045, 2, 0, 0, 0x100, 1};   // minor, major, build, platform, SP minor, SP major, suite (VER_SUITE_SINGLEUSERTS), VER_NT_WORKSTATION
+  static const u32 have[8] = {WIN_MINOR, WIN_MAJOR, WIN_BUILD, 2, 0, 0, 0x100, 1};   // minor, major, build, platform, SP minor, SP major, suite (VER_SUITE_SINGLEUSERTS), VER_NT_WORKSTATION
   u64 want[8] = {M32(v + 8), M32(v + 4), M32(v + 12), M32(v + 16), M16(v + 278), M16(v + 276), M16(v + 280), M8(v + 282)};
   int ok = 1;
   static const int order[4] = {1, 0, 5, 4};   // major, minor, SP major, SP minor
@@ -692,6 +695,26 @@ IMP(kernel32, VerifyVersionInfoW) {
   if (!ok) SET_LAST_ERROR(1150);   // ERROR_OLD_WIN_VERSION
   RET(ok);
 }
+// GetVersionEx(OSVERSIONINFO *, or OSVERSIONINFOEX * by its size): the system as Windows 10 tells an app whose
+// manifest names it (one that does not is told 6.2, build 9200: not modelled). No service pack; the A form is 148 or
+// 156 bytes, the W form 276 or 284. RtlGetVersion (RTL_OSVERSIONINFOW or its EX form) tells every app the same
+static void version_ex(Cpu *c, u32 chars, int rtl) {
+  u64 p = ARG(0); u32 size = M32(p), small = 20 + chars, big = small + 8;
+  if (!rtl && size != small && size != big) { SET_LAST_ERROR(122); RET(0); return; }   // ERROR_INSUFFICIENT_BUFFER
+  if (rtl && size < small) { RET(0xC000000Du); return; }   // STATUS_INVALID_PARAMETER
+  memset((void *)GP(p + 4), 0, (size == big ? big : small) - 4);
+  M32(p + 4) = WIN_MAJOR; M32(p + 8) = WIN_MINOR; M32(p + 12) = WIN_BUILD; M32(p + 16) = 2;   // VER_PLATFORM_WIN32_NT
+  if (size == big) { M16(p + small + 4) = 0x100; M8(p + small + 6) = 1; }   // VER_SUITE_SINGLEUSERTS, VER_NT_WORKSTATION
+  RET(rtl ? 0 : 1);
+}
+IMP(kernel32, GetVersionExA) { version_ex(c, 128, 0); }
+IMP(kernel32, GetVersionExW) { version_ex(c, 256, 0); }
+IMP(ntdll, RtlGetVersion) { version_ex(c, 256, 1); }
+// the major and minor versions in the low word, the build in the high one
+IMP(kernel32, GetVersion) { RET(WIN_MAJOR | WIN_MINOR << 8 | (u32)WIN_BUILD << 16); }
+// the PEB's OSMajorVersion (+0x118), OSMinorVersion (+0x11C), OSBuildNumber (+0x120) and OSPlatformId (+0x124), which
+// some code reads instead of asking (rt/process.c calls it when it makes the PEB)
+void rt_peb_version(u64 peb) { M32(peb + 0x118) = WIN_MAJOR; M32(peb + 0x11C) = WIN_MINOR; M16(peb + 0x120) = WIN_BUILD; M32(peb + 0x124) = 2; }
 // SetErrorMode(SEM_* flags): the mode before; nothing here shows a critical-error box to turn off
 static u32 error_mode;
 IMP(kernel32, SetErrorMode) { u32 old = error_mode; error_mode = (u32)ARG(0); RET(old); }

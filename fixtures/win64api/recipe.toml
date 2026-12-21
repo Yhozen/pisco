@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What fixtures/win64api needs said for it: the 64-bit base, whose registry it reads (the version of Windows)
+schema = 1
+name = "win64api"
+from = "base/windows-x64:1"
+
+[about]
+display_name = "win64api"
+revision = 1
+
+[[input]]
+# built from source in this repository, so no sha256
+id = "program"
+file = "../../out/win64api/win64api.exe"
+built_by = "fixtures/win64api/build.sh"
+
+[[extract]]
+kind = "file"
+input = "program"
+
+[run]
+exe = 'C:\Program Files\win64api\win64api.exe'
