@@ -502,7 +502,8 @@
 #            games, the profile), writes a save of 300,000 bytes beside the last one and renames it over it, deletes
 #            a note, leaves a file open as it quits, and writes temporary files. Three runs in Node with one
 #            SW_SAVES folder: the second and third find what the run before wrote, whole, and no temporary file
-#   userfoldersgfx  the same in headless Chrome: three runs with one browser profile and one port (OPFS)
+#   userfoldersgfx  the same in headless Chrome: three runs with one browser profile and one port (OPFS); then a save
+#            the browser has no room for (tests/failed-store.mjs): the page says so over the picture, and stores it later
 #   longestframe  tests/longest-frame.sh: a recipe's [quirks] longest_frame, on fixtures/longest-frame: a 32-bit
 #            program of our own that presents frames with Direct3D 11 and reads four clocks around five long ones,
 #            strict in Node on the host's clock. Built without a recipe every clock moves by all of each. Built with
