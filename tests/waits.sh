@@ -20,5 +20,5 @@ for w in 32 64; do
     echo "FAIL: $w bits, SW_CLOCK=$clock, exit $rc: $o is not expected.txt (< ours, > expected):"; tr -d '\r' < $o | diff - $f/expected.txt | head -8 | cut -c1-300; fail=1
   done
 done
-[ $fail = 0 ] && echo "$(wc -l < $f/expected.txt | tr -d ' ') lines as expected, at 32 and 64 bits, on the host's clock and a virtual one: SetEvent and ResetEvent in two calls, PulseEvent, semaphores, mutexes, several objects, time limits"
+[ $fail = 0 ] && echo "$(wc -l < $f/expected.txt | tr -d ' ') lines as expected, at 32 and 64 bits, on the host's clock and a virtual one: SetEvent and ResetEvent in two calls, PulseEvent, semaphores, mutexes, waitable timers, several objects, time limits"
 exit $fail

@@ -607,7 +607,8 @@
 #            and 64 bits), strict in Node on the host's clock and a virtual one: a thread that waits goes on when
 #            SetEvent is followed at once by ResetEvent, one of four for an auto-reset event and all four for a
 #            manual-reset one; the same for PulseEvent; waits for any and all of two events; a semaphore released by
-#            two; 1,500 signals against waits of 1 ms, none lost; a mutex. Each run prints fixtures/waits/expected.txt
+#            two; 1,500 signals against waits of 1 ms, none lost; waitable timers (once and periodic, by date, cancelled,
+#            among other handles, a time limit before the timer's time); a mutex. Each run prints fixtures/waits/expected.txt
 #   polls    tests/polls.sh: loops that wait for another thread by reading memory and nothing else (rt/cpu.h REREAD), on
 #            fixtures/polls (a program of our own, at 32 and 64 bits), strict in Node on the host's clock and a
 #            virtual one: two threads hand a number back and forth 2,000 times in each of three such loops, one with
