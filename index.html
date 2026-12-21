@@ -16,6 +16,15 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>The 64-bit runtime: one version of Windows, and version.dll <span class="d">2026-12-21</span><span class="tag">PR #414</span></h3>
+<p>Rise of the Tomb Raider reads its own exe's version resource at its start, and stops when it cannot. The 64-bit
+runtime had no <code>version.dll</code>, and it answered <code>GetVersionEx</code> with a stub.</p>
+<ul>
+<li><b>One version everywhere</b>: <code>base/windows-x64</code> says Windows 10.0, build 19045, a workstation, wherever an app looks. That is <code>GetVersionEx</code> (both forms and both sizes), <code>GetVersion</code>, <code>RtlGetVersion</code> and <code>VerifyVersionInfo</code>, the PEB's version fields, and the base's registry. The numbers are kept in one place in <code>rt/windows-x64/desktop.c</code>.</li>
+<li><b><code>version.dll</code></b>: <code>GetFileVersionInfoSizeW</code>, <code>GetFileVersionInfoW</code> and <code>VerQueryValueW</code> read a file's version resource through the app's drive. The block's size and the "FE2X" after it are as Wine's are. Keys are matched without regard to case, and a string's length is given in characters.</li>
+<li><b><code>tests/run.sh win64api</code></b>: <code>fixtures/win64api</code> is a 64-bit program with a version resource of its own. In Node, strict, it prints 18 lines that must be Windows' documented answers, checked by hand.</li>
+</ul>
+
 <h3>Rise of the Tomb Raider: its code builds <span class="d">2026-12-21</span><span class="tag">PR #413</span></h3>
 <p>Rise of the Tomb Raider's code builds from the user's installed GOG game (RT1, <code>docs/rise-of-the-tomb-raider.md</code>).
 It is not run yet.</p>
