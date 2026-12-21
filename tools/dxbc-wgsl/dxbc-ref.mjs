@@ -229,7 +229,7 @@ export function run(p, setup) {
   const memOf = (o) => { const m = mem[`${{ 7: 't', 30: 'u', 31: 'g' }[o.type]}${o.idx[0].imm}`]; if (!m) throw new Error(`no memory for operand type ${o.type}`); return m; };
   const got = { b: 0, e: 0, f: 0 };
   function memRead(m, i, l) {
-    if (!(i >= 0 && i < m.b.length)) { got.b = 0; got.e = 0; got.f = m.typed && i === i ? 0 : UNKNOWN | LDOOB; return got; }   // (0 in a view, which only a typed buffer's load promises here)
+    if (!(i >= 0 && i < m.b.length)) { got.b = 0; got.e = 0; got.f = m.group || m.format || i !== i ? UNKNOWN | LDOOB : 0; return got; }   // (0 in a view; anything in thread group memory)
     got.b = m.b[i]; got.e = m.e[i]; got.f = m.f[i] | (m.written && (poison || m.lost || (m.we[i] === epoch && m.w[i] !== l + 1)) ? UNKNOWN : 0);
     m.r[i] = m.re[i] === epoch && m.r[i] !== l + 1 ? -1 : l + 1; m.re[i] = epoch;
     return got;

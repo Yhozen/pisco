@@ -505,3 +505,52 @@ store_uav_typed u0.xyzw, r2.yyyy, l(1, 2, 3, 4)
 atomic_iadd u2, r1.wwww, l(1)
 atomic_iadd u2, vThreadIDInGroupFlattened, l(1)
 ret
+
+// loads past the end: of a raw and a structured buffer, as a resource and as an unordered access view, a load of four
+// words that begins on the last one, and texels with atomics
+cs_5_0
+dcl_resource_raw t0
+dcl_resource_structured t1, 8
+dcl_uav_raw u0
+dcl_uav_structured u1, 8
+dcl_uav_structured u2, 32
+dcl_uav_typed_texture2d (uint,uint,uint,uint) u3
+dcl_input vThreadIDInGroupFlattened
+dcl_temps 5
+dcl_thread_group 8, 1, 1
+bufinfo r0.x, t0.xxxx
+bufinfo r0.y, t1.xxxx
+bufinfo r0.z, u0.xxxx
+bufinfo r0.w, u1.xxxx
+ishl r1.x, vThreadIDInGroupFlattened, l(2)
+iadd r1.y, r1.x, r0.x
+iadd r1.y, r1.y, l(-4)
+ld_raw r2.xyzw, r1.y, t0.wzyx
+iadd r1.y, r1.x, r0.z
+iadd r1.y, r1.y, l(-4)
+ld_raw r3.xyzw, r1.y, u0.xyzw
+iadd r1.y, vThreadIDInGroupFlattened, r0.y
+iadd r1.y, r1.y, l(-1)
+ld_structured r4.xy, r1.y, l(0), t1.yxxx
+iadd r1.y, vThreadIDInGroupFlattened, r0.w
+iadd r1.y, r1.y, l(-1)
+ld_structured r4.z, r1.y, l(4), u1.xxxx
+iadd r1.y, vThreadIDInGroupFlattened, l(0x80000000)
+ld_structured r4.w, r1.y, l(4), t1.xxxx
+store_structured u2.xyzw, vThreadIDInGroupFlattened, l(0), r2.xyzw
+store_structured u2.xyzw, vThreadIDInGroupFlattened, l(16), r3.xyzw
+iadd r1.x, vThreadIDInGroupFlattened, l(8)
+store_structured u2.xyzw, r1.x, l(0), r4.xyzw
+ld_raw r2.xy, l(0), t0.xyxx
+ld_structured r2.zw, l(0), l(0), t1.xxxy
+iadd r1.x, vThreadIDInGroupFlattened, l(16)
+store_structured u2.xyzw, r1.x, l(0), r2.xyzw
+iadd r1.x, vThreadIDInGroupFlattened, l(12)
+mov r1.yzw, l(0, 1, 0, 0)
+ld_uav_typed r2.xyzw, r1.xyzw, u3.xyzw
+iadd r1.x, vThreadIDInGroupFlattened, l(24)
+store_structured u2.xyzw, r1.x, l(0), r2.xyzw
+if_z vThreadIDInGroupFlattened
+atomic_iadd u3, l(0, 0, 0, 0), l(1)
+endif
+ret

@@ -405,6 +405,7 @@ export function translate(bytes, { clipDistances = true } = {}) {
   // take another word of the view, and Chrome takes the last. A structure's index is tested before it is multiplied, as
   // its word could come round to the first ones. (Thread group memory has a fixed size, and Direct3D promises nothing
   // past it: not tested)
+  const sizes = new Map();   // (views' sizes that the entry point reads: name, expression)
   const isView = (b) => b.name[0] !== 'g';
   const hasStruct = (b, i) => `${i} < arrayLength(&${b.name}) / ${b.d.stride >>> 2}u`;
   const hasTexel = (n, a) => { const dim = decl.u[n].dim, sz = `u${n}_size`; return dim === 2 ? `(${a}).x < ${sz}.x` : dim === 3 ? `all((${a}).xy < ${sz}.xy)` : `all((${a}).xyz < ${sz}.xyz)`; };
@@ -615,9 +616,19 @@ export function translate(bytes, { clipDistances = true } = {}) {
       // buffers and thread group memory
       case 0xa7: case 0xa5: { // ld_structured (index, offset, res) / ld_raw (offset, res)
         const st = opc === 0xa7, r = ops[st ? 3 : 2], b = bufOf(r), t = `q${tmp++}`;
+        const m = maskOf(ops[0]), on = [0, 1, 2, 3].filter((i) => m & (1 << i)), last = Math.max(...on.map((i) => r.swz[i]));
+        const four = (word) => `vec4<u32>(${[0, 1, 2, 3].map((i) => (on.includes(i) ? word(`${t} + ${r.swz[i]}u`) : '0u')).join(', ')})`, all = four((a) => load(b, a));
         emit(`{ let ${t} = ${st ? addr(b.name, b.d, U(1, 1), U(2, 1)) : `${U(1, 1)} >> 2u`};`); depth++;
-        const m = maskOf(ops[0]), parts = [0, 1, 2, 3].map((i) => (m & (1 << i)) ? load(b, `${t} + ${r.swz[i]}u`) : '0u');
-        wr(ops[0], `vec4<u32>(${parts.join(', ')})`, 'u', false); depth--; emit('}'); break;
+        // (0 past the view's end, by one test. None where every view has the word: the first structure, and a raw buffer's
+        // first word. An empty slot's view is zeros)
+        if (!isView(b) || (ops[1].type === 4 && ops[1].imm.every((x) => x === 0) && (st || last === 0))) wr(ops[0], all, 'u', false);
+        else {
+          const n = `${b.name}_n`; sizes.set(n, st ? `arrayLength(&${b.name}) / ${b.d.stride >>> 2}u` : `arrayLength(&${b.name})`);
+          emit(`var ${t}v: vec4<u32>; if (${st ? U(1, 1) : `${t} + ${last}u`} < ${n}) { ${t}v = ${all}; }`);
+          if (!st && on.some((i) => r.swz[i] !== last)) emit(`else { ${t}v = ${four((a) => `select(0u, ${load(b, a)}, ${a} < ${n})`)}; }`);
+          wr(ops[0], `${t}v`, 'u', false);
+        }
+        depth--; emit('}'); break;
       }
       case 0xa8: case 0xa6: { // store_structured (dst, index, offset, value) / store_raw (dst, offset, value)
         const st = opc === 0xa8, b = bufOf(ops[0]), t = `q${tmp++}`, view = isView(b);
@@ -633,7 +644,7 @@ export function translate(bytes, { clipDistances = true } = {}) {
       case 0xa3: { // ld_uav_typed
         const r = ops[2], n = r.idx[0].imm, d = decl.u[n];
         if (d.dim === 1) { W(resSwz(`u${n}_load(${rd(ops[1], 'u', 1)})`, r), 'u'); break; }
-        if (d.texels) { W(resSwz(`vec4<u32>(${load({ name: `u${n}`, d }, texel(n, rd(ops[1], 'u')))}, 0u, 0u, 1u)`, r), 'u'); break; }   // (one component a texel: the others are 0, 0 and 1)
+        if (d.texels) { W(resSwz(`vec4<u32>(select(0u, ${load({ name: `u${n}`, d }, texel(n, rd(ops[1], 'u')))}, ${hasTexel(n, rd(ops[1], 'u'))}), 0u, 0u, 1u)`, r), 'u'); break; }   // (one component a texel: the others are 0, 0 and 1)
         const a = rd(ops[1], 'i'), e = d.dim === 8 ? `textureLoad(u${n}, (${a}).xy, (${a}).z)` : d.dim === 5 ? `textureLoad(u${n}, (${a}).xyz)` : d.dim === 2 ? `textureLoad(u${n}, (${a}).x)` : `textureLoad(u${n}, (${a}).xy)`;
         W(resSwz(e, r), d.ty); break;
       }
@@ -721,7 +732,8 @@ export function translate(bytes, { clipDistances = true } = {}) {
         'fn _mulhi_i(a: vec4<i32>, b: vec4<i32>) -> vec4<i32> { return vec4<i32>(_mulhi1_i(a.x, b.x), _mulhi1_i(a.y, b.y), _mulhi1_i(a.z, b.z), _mulhi1_i(a.w, b.w)); }');
     }
   }
-  out.push('', 'fn run() {');
+  for (const n of sizes.keys()) out.push(`var<private> ${n}: u32;`);
+  out.push('', 'fn run() {', ...[...sizes].map(([n, e]) => `  ${n} = ${e};`));
   for (const [x, n] of Object.entries(decl.x)) out.push(`  var x${x}: array<vec4<u32>, ${n}>;`);
   out.push(...body, '}', '');
 

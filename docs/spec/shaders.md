@@ -92,6 +92,12 @@ instead, and Chrome takes the last one. So a translation tests each store and at
 known when a shader is translated, so a constant index is tested too. Thread group memory is not tested: Direct3D
 promises nothing past its end.
 
+A load past the end of a view, of a shader resource's too, gives 0 in Direct3D, and in a translation by one test a load
+against the view's size, which the entry point reads once (`t<n>_n`: a structured buffer's structures, a raw one's
+words). A raw load that begins in the view and ends past it is tested word by word. One is not tested: the first
+structure, or a raw buffer's first word, named by a constant, which every view has. An empty slot's view reads as
+zeros.
+
 ## The values
 
 The WGSL gives Direct3D 11's results (the Direct3D 11.3 functional specification) wherever WGSL lets it say so:
