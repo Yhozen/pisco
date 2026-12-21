@@ -145,8 +145,8 @@ like"):
   as a branch's).
 
 These counts are from before 2026-12-21, when the check began to compare such exact values as bits (it had taken any
-two small integers for equal). Again with it: ours and 300 random on SwiftShader, none differs otherwise; 257 agree,
-43 differ only after an event, and of 13 nothing could be compared (they were counted as agreeing). BioShock
+two small integers for equal). Again with it: ours and 300 random on SwiftShader, none differs otherwise; 258 agree,
+44 differ only after an event, and of 13 nothing could be compared (they were counted as agreeing). BioShock
 Remastered's 18,460 on the Apple GPU: 17,865 agree, 595 differ only after an event, none otherwise, none failed. They
 were run in 10 parts, so their inputs were not those of the first run.
 
