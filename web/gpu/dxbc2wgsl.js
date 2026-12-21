@@ -164,6 +164,40 @@ function typedFunctions({ name, cls, atomic }, body, used) {
   return out;
 }
 
+// Barriers inside control flow. WGSL lets a barrier be only where it can see that every invocation of the workgroup
+// comes, and it sees nothing in a register (a private variable) or in shared memory; Direct3D's compiler has checked
+// it (a group sync in varying flow is its error X3663). So each condition that decides whether, or how often, a group
+// sync is reached is taken from the group's first invocation and read back with workgroupUniformLoad (_same), which
+// WGSL knows to be the same for all. `same` has those instructions: the conditions of the constructs around a sync, of
+// what leaves them or the program before it (break, continue, ret), and of what is around those.
+// A barrier for memory alone (sync without its threads) may be in varying flow in Direct3D, and WGSL has none that does
+// not wait for the group: `dropped` has those inside control flow.
+function groupConditions(insts) {
+  const at = [], open = [], syncs = [], dropped = new Set(); let left = false;   // (left: a thread may have returned)
+  insts.forEach((ins, i) => {
+    const { opc } = ins;
+    if (opc === 0x15 || opc === 0x16 || opc === 0x17) open.pop().end = i;
+    at[i] = { around: [...open] };
+    const loop = opc === 0x07 || opc === 0x08;
+    if (loop || opc === 0x02 || opc === 0x03) (open.findLast((c) => c.opc === 0x30 || (!loop && c.opc === 0x4c)).exits ??= []).push(i);
+    if (opc === 0x3f || (opc === 0x3e && open.length)) left = true;
+    if (opc === 0xbe) { if ((ins.t >> 11) & 1) syncs.push(i); else if (open.length || left) dropped.add(ins); }
+    if (opc === 0x1f || opc === 0x30 || opc === 0x4c) { const c = { opc, i }; at[i].self = c; open.push(c); }
+  });
+  const same = new Set(), todo = [...syncs], seen = new Set(todo);
+  const reach = (i) => { if (!seen.has(i)) { seen.add(i); todo.push(i); } };   // (every invocation must come to instruction i together)
+  while (todo.length) {
+    const i = todo.pop(), { around, self } = at[i], { opc } = insts[i];
+    if (opc === 0x1f || opc === 0x4c || opc === 0x03 || opc === 0x08 || opc === 0x3f) same.add(insts[i]);
+    for (const c of around) reach(c.i);
+    // a loop's turns: all that leaves it or goes to its next turn; a switch: what leaves it
+    if (self?.exits) for (const e of self.exits) reach(e);
+    const loop = around.find((c) => c.opc === 0x30);
+    insts.forEach((x, k) => { if ((x.opc === 0x3e || x.opc === 0x3f) && (x.opc === 0x3f || at[k].around.length) && (k < i || (loop && at[k].around.includes(loop)))) reach(k); });
+  }
+  return { same, dropped };
+}
+
 export function translate(bytes, { clipDistances = true } = {}) {
   const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   const c = chunks(b), code = c.SHEX || c.SHDR;
@@ -209,7 +243,7 @@ export function translate(bytes, { clipDistances = true } = {}) {
     if (opc >= 0xa9 && opc <= 0xbd) { const r = ops[opc >= 0xb4 ? 1 : 0]; atomicRes.add(`${r.type}/${r.idx[0].imm}`); }
     if (opc === 0xa3) uavRead.add(ops[2].idx[0].imm);
     if ([0x46, 0x47, 0x7e, 0x80].includes(opc)) { const r = ops[opc === 0x80 ? 3 : 2], s = ops[opc === 0x80 ? 4 : 3]; cmpTex.add(r.idx[0].imm); cmpSamp.add(s.idx[0].imm); }
-    if ([0x45, 0x48, 0x49, 0x4a, 0x6d, 0x7f, 0x6c].includes(opc)) { const r = ops[opc === 0x7f ? 3 : 2], s = ops[opc === 0x7f ? 4 : 3]; plainTex.add(r.idx[0].imm); plainSamp.add(s.idx[0].imm); }
+    if ([0x45, 0x48, 0x49, 0x4a, 0x6d, 0x7f].includes(opc)) { const r = ops[opc === 0x7f ? 3 : 2], s = ops[opc === 0x7f ? 4 : 3]; plainTex.add(r.idx[0].imm); plainSamp.add(s.idx[0].imm); }
   }
   for (const s of cmpSamp) if (plainSamp.has(s)) throw new Error(`sampler s${s} is used both for comparison and plain sampling`);
 
@@ -334,7 +368,10 @@ export function translate(bytes, { clipDistances = true } = {}) {
   }
   const sat = (ins) => !!(ins.t & (1 << 13));
   const nz = (ins) => !!(ins.t & (1 << 18));
-  const cond = (ins, op) => `${rd(op, 'u', 1)} ${nz(ins) ? '!=' : '=='} 0u`;
+  const { same, dropped } = stage === 'compute' ? groupConditions(prog.insts) : { same: new Set(), dropped: null };
+  // a condition (or a switch's value): the group's first invocation's where a group sync depends on it
+  const ofGroup = (ins, v) => { if (!same.has(ins)) return v; used.same = true; usedSpecial.add(36); return `_same(${v})`; };
+  const cond = (ins, op) => `${ofGroup(ins, rd(op, 'u', 1))} ${nz(ins) ? '!=' : '=='} 0u`;
   const ONES = 'vec4<u32>(0xffffffffu)', ZEROS = 'vec4<u32>(0u)';
 
   // ---- resources in instructions ----
@@ -499,7 +536,7 @@ export function translate(bytes, { clipDistances = true } = {}) {
       case 0x3e: emit('return;'); break;
       case 0x3f: emit(`if (${cond(ins, ops[0])}) { return; }`); break;
       case 0x0d: if (stage !== 'pixel') throw new Error('discard outside a pixel shader'); emit(`if (${cond(ins, ops[0])}) { discard; }`); break;
-      case 0x4c: emit(`switch (${I(0, 1)}) {`); depth++; sw.push({ labels: [], open: false, def: false }); break;
+      case 0x4c: emit(`switch (${same.has(ins) ? `bitcast<i32>(${ofGroup(ins, U(0, 1))})` : I(0, 1)}) {`); depth++; sw.push({ labels: [], open: false, def: false }); break;
       case 0x06: case 0x0a: {
         const s = top; if (!s) throw new Error('case outside a switch');
         if (s.open) { depth--; emit('}'); s.open = false; }
@@ -543,6 +580,18 @@ export function translate(bytes, { clipDistances = true } = {}) {
         else if (d.dim === 5) e = `textureLoad(${tn}, ${add(`(${a}).xyz`)}, (${a}).w)`;
         else throw new Error(`ld from a texture of dimension ${d.dim}`);
         W(resSwz(toVec4(e, ty, d), r), d.depth ? 'f' : ty); break;
+      }
+      case 0x6c: { // lod: the level sample would take, clamped to the texture's levels and not (WGSL has no such function)
+        const r = ops[2], d = tex(r), tn = `t${r.idx[0].imm}`, n = coordN[d.dim], t = `q${tmp++}`;
+        if (stage !== 'pixel') throw new Error('lod outside a pixel shader');
+        if (d.dim === 1 || d.dim === 4 || d.dim === 9 || n === undefined) throw new Error(`lod of a texture of dimension ${d.dim}`);
+        // the derivatives of the coordinates in texels of level 0 (a cube's: on the face they point at)
+        used.lod = true; if (n === 3 && d.dim !== 5) used.cubed = true;
+        emit(`{ let ${t} = ${F(1, n)}; let ${t}s = vec3<f32>(${n === 1 ? `f32(textureDimensions(${tn}, 0)), 0.0f, 0.0f` : d.dim === 5 ? `textureDimensions(${tn}, 0)` : `vec2<f32>(textureDimensions(${tn}, 0)), 0.0f`});`); depth++;
+        const dd = (f) => (d.dim === 6 || d.dim === 10 ? `_cubed(${t}, ${f}(${t}))` : n === 1 ? `vec3<f32>(${f}(${t}), 0.0f, 0.0f)` : n === 2 ? `vec3<f32>(${f}(${t}), 0.0f)` : `${f}(${t})`);
+        W(resSwz(`_lod(${dd('dpdxCoarse')} * ${t}s, ${dd('dpdyCoarse')} * ${t}s, textureNumLevels(${tn}))`, r), 'f'); depth--; emit('}');
+        notes.add('a level of detail (lod) is computed as an isotropic sampler without a bias or limits of its own takes it');
+        break;
       }
       case 0x3d: { // resinfo: mip, resource
         const r = ops[2], d = tex(r), tn = `t${r.idx[0].imm}`, mode = (ins.t >> 11) & 3, t = `q${tmp++}`, ms = d.dim === 4 || d.dim === 9;
@@ -591,6 +640,7 @@ export function translate(bytes, { clipDistances = true } = {}) {
       }
       case 0xbe: { // sync
         const f = (ins.t >> 11) & 0xff;
+        if (!dropped || dropped.has(ins)) { notes.add(`a memory barrier ${dropped ? 'inside control flow' : 'in a pixel shader'} is dropped: WGSL has none there`); break; }
         // 1: the threads of the group, 2: their shared memory, 4 and 8: UAVs (the group's, everyone's)
         if (f & 0xc) emit('storageBarrier();');
         if (f & 0x3) emit('workgroupBarrier();');
@@ -638,6 +688,7 @@ export function translate(bytes, { clipDistances = true } = {}) {
   for (const p of privs) out.push(`var<private> ${p}: vec4<u32>;`);
   for (const sp of usedSpecial) out.push(`var<private> ${special[sp]}: ${scalarReg.has(sp) ? 'u32' : 'vec4<u32>'};`);
   out.push(...typed.flatMap((x) => typedFunctions(x, body, used)));
+  if (used.same) out.push('var<workgroup> _first: u32;', 'fn _same(v: u32) -> u32 { if (vThreadIDInGroupFlattened == 0u) { _first = v; } return workgroupUniformLoad(&_first); }');
   if (used.bf) out.push('fn _bf(b: u32) -> f32 { return bitcast<f32>(b); }');
   if (used.bu) out.push('fn _bu(b: u32) -> u32 { return b; }');
   // Direct3D's conversions: NaN to 0, out of range to the ends (WGSL's stop at the last float below them)
@@ -652,6 +703,11 @@ export function translate(bytes, { clipDistances = true } = {}) {
     'fn _max(a: vec4<f32>, b: vec4<f32>) -> vec4<f32> { return select(select(max(a, b), a, _nan(b)), b, _nan(a)); }');
   if (used.f32tof16) out.push('fn _f32tof16(v: vec4<f32>) -> vec4<u32> { return vec4<u32>(pack2x16float(vec2<f32>(v.x, 0.0f)), pack2x16float(vec2<f32>(v.y, 0.0f)), pack2x16float(vec2<f32>(v.z, 0.0f)), pack2x16float(vec2<f32>(v.w, 0.0f))); }');
   if (used.f16tof32) out.push('fn _f16tof32(v: vec4<u32>) -> vec4<f32> { return vec4<f32>(unpack2x16float(v.x & 0xffffu).x, unpack2x16float(v.y & 0xffffu).x, unpack2x16float(v.z & 0xffffu).x, unpack2x16float(v.w & 0xffffu).x); }');
+  // Direct3D's level of detail (the 11.3 functional specification, 7.18.11: isotropic): the log2 of the longer of the
+  // two derivatives, in texels. (a derivative of zero has no logarithm: -63 stands for it)
+  if (used.lod) out.push('fn _lod(x: vec3<f32>, y: vec3<f32>, n: u32) -> vec4<f32> { let l = 0.5f * log2(max(max(dot(x, x), dot(y, y)), 1.17549435e-38f)); return vec4<f32>(clamp(l, 0.0f, f32(n) - 1.0f), l, 0.0f, 0.0f); }');
+  // (a cube's derivative d at c, on the face c points at, whose side is 2 long)
+  if (used.cubed) out.push('fn _cubed(c: vec3<f32>, d: vec3<f32>) -> vec3<f32> { let a = abs(c); var p = c; var q = d; if (a.z < a.x || a.z < a.y) { if (a.y >= a.x) { p = c.xzy; q = d.xzy; } else { p = c.zyx; q = d.zyx; } } return vec3<f32>(0.5f * (p.z * q.xy - p.xy * q.z) / (p.z * p.z), 0.0f); }');
   for (const s of ['u', 'i']) if (used[`mulhi_${s}`]) {
     // the high 32 bits of a 32 x 32 multiplication, from 16-bit halves
     if (s === 'u') out.push('fn _mulhi1_u(a: u32, b: u32) -> u32 { let al = a & 0xffffu; let ah = a >> 16u; let bl = b & 0xffffu; let bh = b >> 16u; let m = al * bh + ((al * bl) >> 16u); let n = ah * bl + (m & 0xffffu); return ah * bh + (m >> 16u) + (n >> 16u); }',
