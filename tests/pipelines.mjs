@@ -18,6 +18,8 @@
 //     entry of each kind of binding, the constant buffers at dynamic offsets; the textures read through a sampler;
 //     what both stages read; and when WebGPU's own is taken (no constants, more than the device allows, a binding of
 //     another kind, constants in a group with something else)
+//   - a vertex buffer's slot (web/gpu/backend.js, vertexSlot): one told what it has stays the same object, with the
+//     place found for it; another address, size or stride alone makes a new one
 //   - the null back end's count: a pipeline each different (state, topology, strides of the slots read, a strip's
 //     index format, targets, depth bias), a draw replayed as state only not counted
 const P = await import(new URL('../web/gpu/pipelines.js', import.meta.url));
@@ -212,6 +214,20 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   check(all.of([vs, ps]) === one && made.pipeline === 1 && made.group === 4 && one.sizes.get('0/64') === 144 && one.sizes.size === 3, 'pipelineLayouts: the same stages, the same layout');
   check(all.of([stage([], [b('srv', 1, 0), 'texture_2d<f32>'])]) === null && same([all.stats.own, all.stats.auto], [2, 1]) && all.line().startsWith('gpu constants: 2 pipelines with a layout of their own, at most 8 constant buffers each, 1 with'), 'pipelineLayouts: the counts and the line');
   check(L.pipelineLayouts(device).line() === '', 'pipelineLayouts: no line for an app without such pipelines');
+}
+
+// ---- a vertex buffer's slot (backend.js vertexSlot) ----
+{
+  const { vertexSlot } = await import(new URL('../web/gpu/backend.js', import.meta.url));
+  const vb = vertexSlot(undefined, 0x12340000, 4096, 32); vb.f = 'its place'; vb.epoch = 7;
+  check(same(vertexSlot(undefined, 1, 2, 3), { va: 1, size: 2, stride: 3, epoch: -1, f: null }), 'a vertex slot: what a list says, and no place yet');
+  check(vertexSlot(vb, 0x12340000, 4096, 32) === vb && vb.f === 'its place', 'a vertex slot told what it has: the same object, its place kept');
+  for (const [what, va, size, stride] of [['address', 0x12340100, 4096, 32], ['size', 0x12340000, 2048, 32], ['size, larger', 0x12340000, 8192, 32], ['stride', 0x12340000, 4096, 16]]) {
+    const other = vertexSlot(vb, va, size, stride);
+    check(other !== vb && same(other, { va, size, stride, epoch: -1, f: null }), `a vertex slot told another ${what}: a new object, no place kept`);
+  }
+  check(vertexSlot(vb, 0x12340000, 0, 32) === null && vertexSlot(vb, 0, 0, 0) === null, 'a vertex slot told it has nothing');
+  check(same(vertexSlot(null, 5, 6, 7), { va: 5, size: 6, stride: 7, epoch: -1, f: null }), 'a vertex slot that had nothing');
 }
 
 console.log(`${fails ? 'FAIL' : 'PASS'} pipelines: ${checks - fails} of ${checks} checks`);

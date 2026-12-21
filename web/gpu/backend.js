@@ -72,6 +72,10 @@ const blockOf = (f) => (f && f.startsWith('bc') ? 4 : 1);
 const L_CONSTANTS = GPU.L_CONSTANTS, L_DRAW = GPU.L_DRAW, L_DRAW_INDEXED = GPU.L_DRAW_INDEXED, L_SCISSORS = GPU.L_SCISSORS, L_VIEWPORTS = GPU.L_VIEWPORTS;
 const L_TABLE = GPU.L_TABLE, L_BLEND_FACTOR = GPU.L_BLEND_FACTOR, L_STENCIL_REF = GPU.L_STENCIL_REF;
 const u64 = (lo, hi) => hi * 4294967296 + lo; // GPU addresses fit a double
+// A vertex buffer's slot when a list says what is in it (was: what it had; a size of 0: nothing): one told what it has
+// stays the same object, with the place a draw found for it (f, good for the resources of epoch). BioShock Remastered
+// sets its 7 slots at each draw, 79 % of them to what they had (docs/bioshock.md#the-frame-rate-at-the-dock)
+export const vertexSlot = (was, va, size, stride) => (!size ? null : was && was.va === va && was.size === size && was.stride === stride ? was : { va, size, stride, epoch: -1, f: null });
 
 // ---- root signatures (RTS0, versions 1.0 and 1.1) ----
 function findPart(b, fourcc) {
@@ -1371,9 +1375,10 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       // (a slot of the pipeline's nothing is bound to reads zeros: Direct3D 11's rule; one the shader reads nothing
       // from, below one it does, is still a slot WebGPU wants set)
       const vbSet = [];
-      // (a vertex buffer's place found once while no resource is made, destroyed or renamed: L_VB makes a new vb)
+      // (a vertex buffer's place found once while no resource is made, destroyed or renamed, and its slot is told the same;
+      // its range is asked for at each draw: it may have been written since, or be the first of a new segment)
       for (let s = 0; s < st.vbs.length; s++) { const vb = st.vbs[s]; if (!vb) continue; let f;
-        if (vb.epoch === resEpoch && vb.f) { f = vb.f; useBuffer(f.r, f.offset, vb.size); } else { f = bufferAt(vb.va, vb.size); vb.f = f && findVA(vb.va) ? f : null; vb.epoch = resEpoch; } if (f) { setVertex(bd, s, f.r.gpu, f.offset, Math.min(vb.size, f.r.gpu.size - f.offset)); vbSet[s] = true; } }
+        if (vb.epoch === resEpoch && vb.f) { f = vb.f; useBuffer(f.r, f.offset, vb.size); } else { f = bufferAt(vb.va, vb.size); vb.f = f && vaEntry(vb.va) ? f : null; vb.epoch = resEpoch; } if (f) { setVertex(bd, s, f.r.gpu, f.offset, Math.min(vb.size, f.r.gpu.size - f.offset)); vbSet[s] = true; } }
       for (let s = 0; s < pl.vertexBuffers; s++) if (!vbSet[s]) setVertex(bd, s, nullResource('vertex', '').buffer, 0, undefined);
       // (the viewport and scissor worked out again only when the records gave new ones: st.vp and st.sc are new arrays
       // at each, and the pass's size is the same for its draws. vkdraws: the viewport's 7 % of the page's samples)
@@ -1677,7 +1682,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       // (the root signature's object too: no R_ROOTSIG is handled while a list is)
       case GPU.L_ROOTSIG: st.root[a[0]] = a[1]; st.rs[a[0]] = rootsigs.get(a[1]); st.args[a[0]] = []; break;
       case GPU.L_ROOT_VIEW: st.args[a[0]][a[1]] = { va: u64(a[3], a[4]) }; break;
-      case GPU.L_VB: for (let k = 0; k < a[1]; k++) { const o = 2 + 4 * k; st.vbs[a[0] + k] = a[o + 2] ? { va: u64(a[o], a[o + 1]), size: a[o + 2], stride: a[o + 3] } : null; } break;
+      case GPU.L_VB: for (let k = 0; k < a[1]; k++) { const o = 2 + 4 * k, s = a[0] + k; st.vbs[s] = vertexSlot(st.vbs[s], u64(a[o], a[o + 1]), a[o + 2], a[o + 3]); } break;
       case GPU.L_IB: st.ib = a[2] ? { va: u64(a[0], a[1]), size: a[2], format: a[3] === 57 ? 'uint16' : 'uint32' } : null; break;
       case GPU.L_VIEWPORTS: if (a[0]) st.vp = Array.from(new Float32Array(a.buffer, a.byteOffset + 4, 6)); break;
       case GPU.L_SCISSORS: if (a[0]) st.sc = Array.from(new Int32Array(a.buffer, a.byteOffset + 4, 4)); break;
