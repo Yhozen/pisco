@@ -291,8 +291,8 @@ IMP(ucrtbase, _dclass) { RET((u16)fp_class(fpclassify(DA(0)))); }
 IMP(ucrtbase, _ldclass) { RET((u16)fp_class(fpclassify(DA(0)))); }
 IMP(ucrtbase, _fdclass) { RET((u16)fp_class(fpclassify(FA(0)))); }
 
-// ---- rand_s: the app's random numbers never come from the host, so that a run can be repeated and set against
-// Wine's. SW_RANDOM gives the first values (hex, separated by commas: the ones Wine's log shows an app got,
+// ---- rand_s, and advapi32's random bytes (rt/windows/crypt.c): the app's random numbers never come from the host,
+// so that a run can be repeated and set against Wine's (docs/spec/platforms/windows.md: not for secrets). SW_RANDOM gives the first values (hex, separated by commas: the ones Wine's log shows an app got,
 // docs/desire.md); after them, a generator seeded by SW_SEED (decimal or 0x hex, default 1). ----
 static pthread_mutex_t rand_lock = PTHREAD_MUTEX_INITIALIZER;
 u32 rt_random32(void) {
