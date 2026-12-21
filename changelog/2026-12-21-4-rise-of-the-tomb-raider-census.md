@@ -10,7 +10,7 @@ place and not yet lifted (`docs/rise-of-the-tomb-raider.md`).
 - **What it asks of Windows**: 784 functions from 35 DLLs. Of the 601 that are not its own DLLs', the 64-bit base
   answers 421; most of the rest belong to the launcher's dialog, the crash reporter and devices it can do without.
 - **The shaders**: 113,373 distinct DXBC programs in its archives and 900 in the exe, none DXIL. The translator
-  takes all but the hull and domain shaders (tessellation), the exe's 66 geometry shaders and 342 that use `lod`.
+  takes all but the hull and domain shaders (tessellation), the exe's 66 geometry shaders and 342 that use `lod` (341 in the archives, 1 in the exe).
 - **The plan**: Direct3D 11 rather than 12, wasm64 (the engine reserves 3 GiB at its start), six images lifted, and
   milestones to the first level, with the three problems most likely to stop it: tessellation and geometry
   shaders, the number of shaders and pipelines, and memory on a 16 GB Mac.

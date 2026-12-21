@@ -203,10 +203,10 @@ PISCO's Direct3D 11 front end has these interfaces, but it refuses to make hull 
 and leaves out the draws that use a geometry shader. The DXGI front end answers `IDXGIFactory5`'s
 `CheckFeatureSupport` (no tearing) and `IDXGISwapChain1` to `4`. What it lacks for this game is in the shaders.
 
-The Direct3D 12 path is not the one to take. PISCO's Direct3D 12 front end carries only vertex, pixel and compute
-shaders in a pipeline state and has never run DXBC through a root signature. It has no Direct3D 12 game to test, and
-the game would also need `D3DCompile` for real (the base's `d3dcompiler_47` only finds shaders compiled before the
-run).
+The Direct3D 12 path is not the one to take first. PISCO's Direct3D 12 front end carries only vertex, pixel and
+compute shaders in a pipeline state and has never run DXBC through a root signature. It has no Direct3D 12 game to
+test, and the game would also need `D3DCompile` for real (the base's `d3dcompiler_47` only finds shaders compiled
+before the run). It is the plan's last milestone, RT7.
 
 ## The shaders
 
@@ -359,8 +359,8 @@ downloads installed) is GOG's code, unchanged ([above](#the-stores)).
 | `steam_api64` | lifted, run as shipped | GOG's code: it, not the runtime, answers what the game asks of Steam |
 | `Galaxy64` | answered by the runtime: nobody signed in | as `rt/windows-x86/galaxy.c` does for BioShock, for the 64-bit SDK 1.152 and its 13 functions; 4.65 million instructions and a network stack are not lifted for one answer |
 | `stream_engine` | answered: no eye tracker | 9 functions; `tobii_enumerate_local_device_urls` finds none |
-| `d3d11`, `dxgi` | the base's | the path to take: `EnableDX12 = 0` in the recipe's registry |
-| `d3d12`, `d3dcompiler_47` | not used | the game's own fallback would then never be needed |
+| `d3d11`, `dxgi` | the base's | the path taken first: `EnableDX12 = 0` in the recipe's registry |
+| `d3d12`, `d3dcompiler_47` | not used until RT7 | the base's; Direct3D 11 is the path taken first, not the only one ([the plan](#the-plan)) |
 | HBAO+ for Direct3D 11 | not at first | it is one ambient occlusion choice of several, and has a geometry shader of its own; lifting it later costs 190,000 instructions |
 | VXGI, DLSS, `nvapi64`, AMD's ADL, Razer's | absent | they belong to a vendor's driver or GPU; the game checks for them |
 | `openvr_api`, `EOSSDK` | absent | never loaded |
@@ -385,6 +385,7 @@ a window's size; its arguments would hold `-nolauncher`.
 | RT4 | the menu | keyboard and mouse through raw input; FMOD's sound through WASAPI or DirectSound, listened to; the settings kept in the registry | a person moves through the menu in Chrome |
 | RT5 | in the first level | the archives read by ranges in the page; tessellation off, or answered; pipelines made fast enough; the module's memory and Chrome's measured | the first level's opening in headless Chrome without a WebGPU error; the memory of the tab and of the GPU process written down |
 | RT6 | played | saves kept and loaded; the frame rate on the M1 measured | a person plays the first level in their own Chrome |
+| RT7 | the Direct3D 12 path (`EnableDX12 = 1`) | DXBC through root signatures in PISCO's Direct3D 12 front end (pipeline states with every stage the game uses), the 193 MB `pipe_cache.bin` read as the game reads it, `D3DCompile` for the shaders the game compiles itself, asynchronous compute | as RT3 to RT5: the logos and the menu, then the first level, in headless Chrome without a WebGPU error |
 
 ### The three hardest problems
 
