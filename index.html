@@ -16,6 +16,16 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Rise of the Tomb Raider: the census <span class="d">2026-12-21</span><span class="tag">PR #411</span></h3>
+<p>A 64-bit Windows game of 2016 (Crystal Dynamics' engine, ported to the PC by Nixxes), from GOG's build, read in
+place and not yet lifted (<code>docs/rise-of-the-tomb-raider.md</code>).</p>
+<ul>
+<li><b>What it is made of</b>: an exe of 27.5 MB with FMOD Ex and Scaleform inside, Bink 2, Microsoft's C++ runtime of 2019, GOG's stand-in for Steam's API over Galaxy's SDK 1.152, and NVIDIA's and Tobii's optional libraries. No wrapper and no copy protection.</li>
+<li><b>What it asks of Windows</b>: 784 functions from 35 DLLs. Of the 601 that are not its own DLLs', the 64-bit base answers 421; most of the rest belong to the launcher's dialog, the crash reporter and devices it can do without.</li>
+<li><b>The shaders</b>: 113,373 distinct DXBC programs in its archives and 900 in the exe, none DXIL. The translator takes all but the hull and domain shaders (tessellation), the exe's 66 geometry shaders and 342 that use <code>lod</code> (341 in the archives, 1 in the exe).</li>
+<li><b>The plan</b>: Direct3D 11 rather than 12, wasm64 (the engine reserves 3 GiB at its start), six images lifted, and milestones to the first level, with the three problems most likely to stop it: tessellation and geometry shaders, the number of shaders and pipelines, and memory on a 16 GB Mac.</li>
+</ul>
+
 <h3>BioShock Remastered reaches its second level <span class="d">2026-12-21</span><span class="tag">PR #409</span></h3>
 <p>BioShock Remastered was played in Chrome on an M1 from the theatre through the Metro's alarm into the Medical
 Pavilion, its second level: the change of level takes about 20 s, the tab's memory stays under 3.6 GB, and there was
