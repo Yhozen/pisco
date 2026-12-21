@@ -607,8 +607,16 @@
 #            and 64 bits), strict in Node on the host's clock and a virtual one: a thread that waits goes on when
 #            SetEvent is followed at once by ResetEvent, one of four for an auto-reset event and all four for a
 #            manual-reset one; the same for PulseEvent; waits for any and all of two events; a semaphore released by
+<<<<<<< HEAD
 #            two; 1,500 signals against waits of 1 ms, none lost; waitable timers (once and periodic, by date, cancelled,
 #            among other handles, a time limit before the timer's time); a mutex. Each run prints fixtures/waits/expected.txt
+=======
+#            two; 1,500 signals against waits of 1 ms, none lost; a mutex. Each run prints fixtures/waits/expected.txt
+#   polls    tests/polls.sh: loops that wait for another thread by reading memory and nothing else (rt/cpu.h REREAD), on
+#            fixtures/polls (a program of our own, at 32 and 64 bits), strict in Node on the host's clock and a
+#            virtual one: two threads hand a number back and forth 2,000 times in each of three such loops, one with
+#            `pause`. A run that takes 15 s has a loop that waits for ever, and fails
+>>>>>>> origin/main
 #   memory64 tests/memory64/run.sh: guest memory past 4 GiB (docs/memory.md): lifted code alone at 5 GiB, then
 #            fixtures/memory64 built as wasm64 (tools/build-app.sh WIDTH=wasm64), in Node, at 3.9 to 12 GiB touched
 #            sparsely: what it prints must be what it prints under Wine (fixtures/memory64/expected.txt). Skipped
@@ -631,7 +639,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard build layout gen pagebuild spec store bigapp relay servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls win32 win32api win64 win64api win64libs seh32 seh32dll ucrt wasapi winaudio rawinput steer clockthreads waits dos atari2600 atari800xl linux microvm avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe d3d11draws pipelines d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx userfolders userfoldersgfx"
+default="guard build layout gen pagebuild spec store bigapp relay servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls win32 win32api win64 win64api win64libs seh32 seh32dll ucrt wasapi winaudio rawinput steer clockthreads waits polls dos atari2600 atari800xl linux microvm avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe d3d11draws pipelines d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx userfolders userfoldersgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -1401,6 +1409,8 @@ for s in ${*:-$default}; do case $s in
   clockthreads) step clockthreads tests/clockthreads.sh ;;
   waits)  if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  waits: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW step waits tests/waits.sh; fi ;;
+  polls)  if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  polls: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW step polls tests/polls.sh; fi ;;
   userfolders) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  userfolders: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW USERFOLDERS_PARTS=node LINES_SHOWN=3 step userfolders tests/user-folders.sh; fi ;;
   userfoldersgfx) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  userfoldersgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"

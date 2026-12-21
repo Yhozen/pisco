@@ -74,7 +74,9 @@ Imports of a Windows or console app that nothing implements become stubs that lo
   still without a bound may be bounded by a compare against a register the function keeps a constant in: a register
   a call keeps, set by `mov reg,imm` and holding the same constant on every path to the compare (a forward
   propagation over the function and its chunks; any other write leaves it unknown). Its entries must then all be
-  code in the function's ranges; `LIFTER_DEBUG=1` names each such table. A lifted
+  code in the function's ranges; `LIFTER_DEBUG=1` names each such table. A table bounded only by what its index
+  can hold (`and eax,0xf`, a byte) is read while its entries are code of the function, its chained chunks included
+  (MSVC moves a switch's default into one). A lifted
   function's flags are a local; where a function's code may read them before it writes them (an entry jumped to
   after a compare it reads), they come from the Cpu (`c->jf`), and every jump there from another function stores them
   first. A `jmp reg` left
@@ -87,6 +89,35 @@ Imports of a Windows or console app that nothing implements become stubs that lo
   FMA and BMI are lifted all the same (`avx.rs`, `rt/avx.h`; masked moves and gathers too), for apps built for a
   CPU that has them, as PS5 ones are; what `avx.rs` does not handle becomes a trap (AVX-512, FMA4, XOP).
 - **Registers** live in a `Cpu` struct passed as `restrict`, so clang keeps them in wasm locals between calls.
+- **What the lifted C tells the compiler about guest memory.** An access is a plain load or store from one object
+  (`rt_gm_base`, `rt/cpu.h`) that the `Cpu` is not in. A `lock` instruction and an `xchg` with memory are atomic
+  operations of C. So for a plain access clang may assume that no other thread writes that memory: between two calls
+  the compiler cannot see into, atomic operations, and stores that may be to the same address, it may read a value
+  once and keep it. x86 code counts on more: each `mov` reads memory again.
+  - *Loops that wait by reading.* `L: mov rax,[rcx]; cmp rax,rsi; je L` became one load and `loop br 0`, a wait for
+    ever. The lifter finds the loops that read memory at the same addresses each round, write none and call nothing
+    (`poll_loops`; a `pause` changes nothing), and puts `REREAD()` at their start: an empty `asm` that says memory may
+    have changed. It makes no instruction of its own; the loop's loads stay in the loop.
+  - *Which take it.* A loop where no register and no flag goes from one round into the next does the same each round,
+    so only a change of the memory ends it: it is a wait, and takes `REREAD` at any length. A loop where something does
+    may be a wait that counts its rounds, or arithmetic that reads its constants: it takes `REREAD` up to 16
+    instructions (`POLL_MAX`). Loops found, by length:
+
+    | program | each round the same: up to 16, up to 64, any | a register goes round: up to 16, up to 64, any | loops that only read, at a new address each round: none takes it |
+    |---|---|---|---|
+    | Rise of the Tomb Raider, 64-bit | 6, 6, 6 | 12, 14, 15 | 8,784 |
+    | BioShock Remastered, 32-bit | 6, 6, 6 | 3, 9, 9 | 4,368 |
+    | Tag, 32-bit | 0, 0, 0 | 0, 0, 0 | 426 |
+    | Narbacular Drop, 32-bit | 0, 0, 0 | 3, 3, 3 | 479 |
+    | vkQuake, 64-bit | 3, 4, 4 | 10, 22, 22 | 2,044 |
+
+    The last column is where the hot loops are (a string's end, a checksum, a list walked). The longer
+    loops whose rounds differ were read in the two games: all are arithmetic that ends by a count or a comparison of
+    its own (FMOD's roots).
+  - *What it does not cover.* A longer loop whose rounds differ, and a loop that also writes memory where clang can
+    prove the written address is another one (two globals, two places of one stack frame): such a loop may still read
+    once. How to see one: [hosts.md](hosts.md#a-thread-that-never-ends-its-wait). `fixtures/polls` runs three waits
+    (`tests/run.sh polls`).
 - **32-bit apps**: the same lifter in a 32-bit mode. Without an exception table, functions come from the
   entry point and call targets, then from code addresses in data and immediates; `jmp [reg*4+table]`
   switches are recovered; x87 keeps its control word (rounding, 24-bit precision). The runtime is built for
