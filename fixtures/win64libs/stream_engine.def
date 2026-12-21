@@ -1,0 +1,11 @@
+LIBRARY stream_engine.dll
+EXPORTS
+tobii_context_create
+tobii_context_destroy
+tobii_enumerate_local_device_urls
+tobii_gaze_point_subscribe
+tobii_head_pose_subscribe
+tobii_initialize
+tobii_process_callbacks
+tobii_terminate
+tobii_user_presence_subscribe

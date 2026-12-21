@@ -359,7 +359,7 @@ downloads installed) is GOG's code, unchanged ([above](#the-stores)).
 | `bink2w64` | lifted | 70,000 instructions; 10 imports to add |
 | `steam_api64` | lifted, run as shipped | GOG's code: it, not the runtime, answers what the game asks of Steam |
 | `Galaxy64` | answered by the runtime: nobody signed in | as `rt/windows-x86/galaxy.c` does for BioShock, for the 64-bit SDK 1.152 and its 13 functions; 4.65 million instructions and a network stack are not lifted for one answer |
-| `stream_engine` | answered: no eye tracker | 9 functions; `tobii_enumerate_local_device_urls` finds none |
+| `stream_engine` | answered: no eye tracker | 9 functions; `tobii_enumerate_local_device_urls` finds none (the library `tobii` of `base/windows-x64`, `rt/windows-x64/tobii.c`) |
 | `d3d11`, `dxgi` | the base's | the path taken first: `EnableDX12 = 0` in the recipe's registry |
 | `d3d12`, `d3dcompiler_47` | not used until RT7 | the base's; Direct3D 11 is the path taken first, not the only one ([the plan](#the-plan)) |
 | HBAO+ for Direct3D 11 | not at first | it is one ambient occlusion choice of several, and has a geometry shader of its own; lifting it later costs 190,000 instructions |

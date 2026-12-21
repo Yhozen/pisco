@@ -205,7 +205,9 @@
 #            asks for: galaxy.exe, GOG Galaxy's SDK (Galaxy64.dll) as GOG's Steam API wrapper calls it, with no client:
 #            nobody signed in, a sign-in that fails to each listener once, the unauthorized error on its thread. What
 #            it prints in Node, strict, must be fixtures/win64libs/galaxy.txt (the SDK's documented answers, checked by
-#            hand), and with the argument `unanswered` a method nothing answers must stop the run with its name
+#            hand), and with the argument `unanswered` a method nothing answers must stop the run with its name.
+#            And tobii.exe, Tobii's Stream Engine as the game's exe calls it, with no eye tracker: it starts, finds
+#            none, and stops (fixtures/win64libs/tobii.txt); with `unanswered`, a device's context stops the run
 #   ucrt     fixtures/ucrt, a 64-bit program (llvm-mingw) that calls the Universal C runtime's API sets: the wide file
 #            functions, fgetwc / fputwc, _Getdays, _Gettnames, _Strftime, _Wcsftime and their kin; what it prints in
 #            Node, strict, must be what it prints under Wine (fixtures/ucrt/expected.txt)
@@ -797,12 +799,17 @@ $key	CurrentBuildNumber	sz	$build" SW_STRICT=1 timeout 120 node web/run-node.mjs
 win64libs() {
   local d=out/win64libs got
   fixtures/win64libs/build.sh $d > /dev/null || { echo "win64libs: does not compile"; return 1; }
-  RECIPE=fixtures/win64libs/recipe.toml tools/build-app.sh $d/galaxy.exe $d/galaxy-wasm > out/win64libs-galaxy.build.log 2>&1 || { echo "win64libs: galaxy: build failed (out/win64libs-galaxy.build.log)"; return 1; }
-  SW_STRICT=1 timeout 120 node web/run-node.mjs $d/galaxy-wasm/app.wasm $d/galaxy.exe > $d/galaxy-got.txt 2>&1
-  cmp -s $d/galaxy-got.txt fixtures/win64libs/galaxy.txt || { echo "win64libs: galaxy differs from fixtures/win64libs/galaxy.txt (< ours, > expected):"; diff $d/galaxy-got.txt fixtures/win64libs/galaxy.txt | head -12; return 1; }
-  got=$(SW_STRICT=1 timeout 120 node web/run-node.mjs $d/galaxy-wasm/app.wasm $d/galaxy.exe unanswered 2>&1) && { echo "win64libs: galaxy unanswered: the run did not stop"; return 1; }
-  grep -q 'import not implemented: galaxy64.dll!IFriends_#5 ' <<<"$got" || { echo "win64libs: galaxy unanswered: not stopped by name:"; tail -3 <<<"$got"; return 1; }
-  echo "win64libs: galaxy: $(wc -l < fixtures/win64libs/galaxy.txt) lines (nobody signed in, a sign-in that fails once to each listener, the unauthorized error on its thread) as expected; a method nothing answers stops the run by its name"
+  # each program: its recipe, its lines, and the import whose call must stop it
+  for t in "galaxy|recipe.toml|galaxy64.dll!IFriends_#5|nobody signed in, a sign-in that fails once to each listener, the unauthorized error on its thread" \
+           "tobii|tobii/recipe.toml|stream_engine.dll!tobii_context_create|started, no tracker found, stopped"; do
+    local n=${t%%|*} rest=${t#*|}; local recipe=${rest%%|*}; rest=${rest#*|}; local stop=${rest%%|*} what=${rest#*|}
+    RECIPE=fixtures/win64libs/$recipe tools/build-app.sh $d/$n.exe $d/$n-wasm > out/win64libs-$n.build.log 2>&1 || { echo "win64libs: $n: build failed (out/win64libs-$n.build.log)"; return 1; }
+    SW_STRICT=1 timeout 120 node web/run-node.mjs $d/$n-wasm/app.wasm $d/$n.exe > $d/$n-got.txt 2>&1
+    cmp -s $d/$n-got.txt fixtures/win64libs/$n.txt || { echo "win64libs: $n differs from fixtures/win64libs/$n.txt (< ours, > expected):"; diff $d/$n-got.txt fixtures/win64libs/$n.txt | head -12; return 1; }
+    got=$(SW_STRICT=1 timeout 120 node web/run-node.mjs $d/$n-wasm/app.wasm $d/$n.exe unanswered 2>&1) && { echo "win64libs: $n unanswered: the run did not stop"; return 1; }
+    grep -qF "import not implemented: $stop " <<<"$got" || { echo "win64libs: $n unanswered: not stopped by name:"; tail -3 <<<"$got"; return 1; }
+    echo "win64libs: $n: $(wc -l < fixtures/win64libs/$n.txt | tr -d ' ') lines ($what) as expected; a call nothing answers stops the run by its name"
+  done
 }
 ucrt() {
   local d=out/ucrt
