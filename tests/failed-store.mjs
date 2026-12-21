@@ -4,7 +4,8 @@
 //   1. kept.js's order and its retries by themselves, on a store that fails when told to
 //   2. fixtures/user-folders in headless Chrome, whose storage for this origin has room for 100,000 bytes (DevTools'
 //      Storage.overrideQuotaForOrigin), so that its save of 300,000 is refused as on a full disk: the line is over the
-//      picture, also once the picture is in full screen; with room again, the page stores the file by itself and the
+//      picture, also once the picture is in full screen (or, where headless Chrome refuses that, below another element
+//      of the top layer, as an element in full screen is); with room again, the page stores the file by itself and the
 //      line goes; and the next run, a new page, finds every file the first one wrote
 // Exit 0 when it holds; the last line says what was seen. CHROME: Chrome's program. SHOT=<out.png>: the page with the line.
 import { spawn } from 'node:child_process'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import net from 'node:net';
@@ -63,10 +64,20 @@ ok(await run(), 'the app runs to its end with a save refused');
 ok(lines.some((l) => /slot\.sav \(300000 bytes\) is not kept: the browser's storage is full/.test(l)) && lines.some((l) => /^storage: saved /.test(l)), 'its save of 300,000 bytes is refused, smaller files are kept');
 const first = await seen(); ok(first === no, `the line over the picture: ${first}`);
 if (process.env.SHOT) fs.writeFileSync(process.env.SHOT, Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).result.data, 'base64'));
-const full = await page(`(async () => { document.body.classList.remove('text'); const c = document.getElementById('screen'); await c.requestFullscreen(); await new Promise((r) => setTimeout(r, 300)); return document.fullscreenElement === c; })()`);
-const inFull = await seen(); ok(full && inFull === no, `the picture in full screen ${full}: the line over it: ${inFull}`);
+// (full screen asks for a person's click: the mouse's, through DevTools)
+await page(`(() => { document.body.classList.remove('text'); const c = document.getElementById('screen'); window.full = new Promise((r) => document.addEventListener('mousedown', () => c.requestFullscreen().then(() => setTimeout(() => r(document.fullscreenElement === c), 300), (e) => r(String(e))), { once: true, capture: true })); })()`);
+for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x: 300, y: 300, button: 'left', clickCount: 1 });
+const full = await page('Promise.race([window.full, new Promise((r) => setTimeout(() => r("no click"), 5000))])');
+let how = 'in full screen';
+if (full !== true) {   // (headless Chrome on macOS refuses it to every page: "not granted")
+  how = `in place of full screen, which Chrome refused (${full}), under another element of the top layer, then told of a change of full screen`;
+  await page(`(() => { const o = document.createElement('div'); o.id = 'over'; o.popover = 'manual'; o.style = 'inset:0;width:100vw;height:100vh;margin:0;border:0;padding:0;background:#024'; document.body.append(o); o.showPopover(); })()`);
+  ok(await seen() === 'covered', 'an element that enters the top layer later lies over the line');
+  await page('document.dispatchEvent(new Event("fullscreenchange"))');
+}
+const inFull = await seen(); ok(inFull === no, `${how}: the line over it: ${inFull}`);
 if (process.env.SHOT) fs.writeFileSync(process.env.SHOT.replace(/\.png$/, '-full.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).result.data, 'base64'));
-await page('document.exitFullscreen()');
+await page('document.fullscreenElement ? document.exitFullscreen() : document.getElementById("over")?.remove()');
 await send('Storage.overrideQuotaForOrigin', { origin }); const t = Date.now();
 ok(await until(async () => await seen() === '', 30), `with room again the line goes by itself (after ${((Date.now() - t) / 1000).toFixed(0)} s)`);
 ok(lines.some((l) => /^storage: saved .*slot\.sav \(300000 bytes\)/.test(l)), 'and the save is stored');
@@ -74,5 +85,5 @@ ok(await run() && await seen() === '', 'the next run ends with no line');
 const got = lines.filter((l) => l.startsWith('folders: ')).map((l) => l.replace(/\r$/, '')).join('\n'), want = fs.readFileSync(second, 'utf8').trim();
 if (!ok(got === want, 'it finds what the first run wrote, the save of 300,000 bytes whole')) console.log(got);
 const bad = lines.find((l) => /^page exception|^in the page/.test(l)); if (bad) ok(false, bad);
-if (!failed) console.log('a save with no room in the browser: said over the picture, in full screen too; stored by itself when there is room; the next run finds it');
+if (!failed) console.log(`a save with no room in the browser: said over the picture, ${full === true ? 'in full screen too' : 'and over what enters the top layer after it (Chrome refused full screen here)'}; stored by itself when there is room; the next run finds it`);
 end(failed ? 1 : 0);
