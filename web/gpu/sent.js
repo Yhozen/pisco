@@ -79,8 +79,10 @@ export function sentBook({ memory, wide, g, log, write = null, verify = false })
   // and the GPU has not (its copy would not have the GPU's bytes: held ones are not read back)
   const compares = (r) => r.backing % 4 === 0 && r.size % 4 === 0
     && (r.flags & WRITE_ONLY ? !!(r.flags & REPORTED) && r.reported && !r.gpuWrote : r.id >= GPU.ID_VULKAN || !!(r.flags & REPORTED));
-  const sendRaw = (r, u, v) => { count(kindOf(r), v - u); if (write) { g.refresh(); write(r, u, new Uint8Array(g.buf, g.gp(r.backing + u), v - u)); } };
-  const sendKept = (r, a, e) => { g.refresh(); copies.keep(r.shadow, g.gp(r.backing), a, e); count(kindOf(r), e - a); if (write) write(r, a, copies.bytes(r.shadow, a, e)); };
+  // (copies of parts of a buffer made on the GPU, backend.js uniformCopy: those that what is sent now makes old)
+  const ages = (r, a, e) => { if (r.asUniform) for (const c of r.asUniform.values()) if (a < c.end && e > c.from) c.old = true; };
+  const sendRaw = (r, u, v) => { ages(r, u, v); count(kindOf(r), v - u); if (write) { g.refresh(); write(r, u, new Uint8Array(g.buf, g.gp(r.backing + u), v - u)); } };
+  const sendKept = (r, a, e) => { ages(r, a, e); g.refresh(); copies.keep(r.shadow, g.gp(r.backing), a, e); count(kindOf(r), e - a); if (write) write(r, a, copies.bytes(r.shadow, a, e)); };
   const send = (r, u, v) => (r.shadow ? sendKept(r, ...word4(r, u, v - u)) : sendRaw(r, u, v));
   // A range compared since the submission began (GPU_R_SUBMIT; an app that sends none: every time) is not compared
   // again while nothing here wrote the buffer: what the app writes after a submit is not for its lists. vkQuake's
@@ -184,6 +186,13 @@ export function sentBook({ memory, wide, g, log, write = null, verify = false })
         if (cur >= 0) check(r, cur * BLOCK, Math.min(size4, b1 * BLOCK));
         if (run >= 0) { go(run * BLOCK, Math.min(size4, (last + 1) * BLOCK)); mark(run, last + 1); }
       }
+    },
+    // whether an upload of [off, off + n) would send nothing: every block of it was sent and not written since
+    current(r, off, n) {
+      if (!sends(r) || !r.sentMap) return false;
+      if (!r.unsent) return true;
+      const [a, e] = word4(r, off, n); for (let k = Math.floor(a / BLOCK); k * BLOCK < e; k++) if (!r.sentMap[k]) return false;
+      return true;
     },
     // guest bytes of a buffer written here, not on the GPU: its GPU copy is older
     stale(r, off, n) {
