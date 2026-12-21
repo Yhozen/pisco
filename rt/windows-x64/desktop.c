@@ -715,6 +715,45 @@ IMP(kernel32, GetVersion) { RET(WIN_MAJOR | WIN_MINOR << 8 | (u32)WIN_BUILD << 1
 // the PEB's OSMajorVersion (+0x118), OSMinorVersion (+0x11C), OSBuildNumber (+0x120) and OSPlatformId (+0x124), which
 // some code reads instead of asking (rt/process.c calls it when it makes the PEB)
 void rt_peb_version(u64 peb) { M32(peb + 0x118) = WIN_MAJOR; M32(peb + 0x11C) = WIN_MINOR; M16(peb + 0x120) = WIN_BUILD; M32(peb + 0x124) = 2; }
+// ---- what a C runtime of the 2010s asks at its start (Bink's, statically linked): a heap's settings, and the
+// count of handles, which Windows NT does not limit ----
+// HeapSetInformation(heap, class, info, bytes): TRUE. The classes (the low-fragmentation heap, ending the process
+// on a corrupted heap) change nothing here
+IMP(kernel32, HeapSetInformation) { RET(1); }
+// SetHandleCount(count): the count asked for, as Windows NT answers
+IMP(kernel32, SetHandleCount) { RET(ARG(0)); }
+
+// ---- where the user is: the United States (GEOID 244), as the locale (en-US) says ----
+// GetUserGeoID(GEOCLASS_NATION 16 or GEOCLASS_REGION 14): the nation is 244; a region is not set (GEOID_NOT_AVAILABLE)
+IMP(kernel32, GetUserGeoID) { RET((u32)ARG(0) == 16 ? 244 : 0xFFFFFFFFu); }
+// GetGeoInfo(location, GEOTYPE, data, characters, language): the location's text of that type, with its terminator,
+// or the characters it needs when `characters` is 0. Only 244 is known (ERROR_INVALID_PARAMETER for another); a type
+// not kept here is ERROR_INVALID_FLAGS
+static const char *geo_info(u32 type) {
+  switch (type) {
+  case 1: return "244";                        // GEO_NATION
+  case 4: return "US";                         // GEO_ISO2
+  case 5: return "USA";                        // GEO_ISO3
+  case 6: return "en-US";                      // GEO_RFC1766
+  case 7: return "1033";                       // GEO_LCID
+  case 8: return "United States";              // GEO_FRIENDLYNAME
+  case 9: return "United States of America";   // GEO_OFFICIALNAME
+  case 12: return "840";                       // GEO_ISO_UN_NUMBER
+  default: return 0;
+  }
+}
+static void geo(Cpu *c, int wide) {
+  const char *v = geo_info((u32)ARG(1)); u32 n = (u32)ARG(3);
+  if ((u32)ARG(0) != 244) { SET_LAST_ERROR(87); RET(0); return; }
+  if (!v) { SET_LAST_ERROR(1004); RET(0); return; }
+  u32 need = (u32)strlen(v) + 1;
+  if (!n) { RET(need); return; }
+  if (n < need) { SET_LAST_ERROR(122); RET(0); return; }
+  for (u32 i = 0; i < need; i++) { if (wide) M16(ARG(2) + 2 * i) = (u8)v[i]; else M8(ARG(2) + i) = (u8)v[i]; }
+  RET(need);
+}
+IMP(kernel32, GetGeoInfoA) { geo(c, 0); }
+IMP(kernel32, GetGeoInfoW) { geo(c, 1); }
 // SetErrorMode(SEM_* flags): the mode before; nothing here shows a critical-error box to turn off
 static u32 error_mode;
 IMP(kernel32, SetErrorMode) { u32 old = error_mode; error_mode = (u32)ARG(0); RET(old); }
@@ -728,6 +767,13 @@ IMP(kernel32, SetThreadExecutionState) {
 }
 
 // ---- the machine ----
+// The system's folder (GetSystemDirectoryW(buffer, size in characters)): the base's C:\WINDOWS\System32, as Windows
+// writes it. Its length, or the size it needs with its terminator when the buffer is too small
+IMP(kernel32, GetSystemDirectoryW) {
+  static const char dir[] = "C:\\WINDOWS\\system32"; u32 n = sizeof dir - 1;
+  if (!ARG(0) || (u32)ARG(1) < n + 1) { RET(n + 1); return; }
+  put_wide(ARG(0), dir, n + 1); RET(n);
+}
 // MEMORYSTATUSEX: 8 GB, most of it free; the 128 TB address space of 64-bit Windows
 IMP(kernel32, GlobalMemoryStatusEx) {
   u64 p = ARG(0); if (M32(p) != 64) { SET_LAST_ERROR(87); RET(0); return; }
@@ -810,6 +856,21 @@ static const char *known_folder(u32 id) {
   case 0x62AB5D82: return "C:\\ProgramData";                       // FOLDERID_ProgramData
   default: return 0;
   }
+}
+// SHCreateDirectoryExW(window, path, security): the folder, and the folders above it that are missing. 0;
+// ERROR_ALREADY_EXISTS (183) when the folder was there; ERROR_BAD_PATHNAME (161) for a path that is not a full one;
+// or the error a folder gave
+IMP(shell32, SHCreateDirectoryExW) {
+  char *p = rt_narrow(GWSTR(ARG(1))); u32 e = 0;
+  for (char *q = p; *q; q++) if (*q == '/') *q = '\\';
+  if (!(isalpha((u8)p[0]) && p[1] == ':' && p[2] == '\\')) { free(p); SET_LAST_ERROR(161); RET(161); return; }
+  for (char *q = p + 3;; q++) {
+    if (*q && *q != '\\') continue;
+    char ch = *q; *q = 0;
+    if (q[-1] != '\\') { e = vfs_mkdir(p); if (e && e != 183) { *q = ch; break; } }
+    *q = ch; if (!ch) break;
+  }
+  free(p); SET_LAST_ERROR(e); RET(e);
 }
 // (folder id, flags, token, &path): the path in memory CoTaskMemFree gives back
 IMP(shell32, SHGetKnownFolderPath) {

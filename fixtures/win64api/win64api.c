@@ -3,8 +3,9 @@
 // of the Tomb Raider, docs/rise-of-the-tomb-raider.md): the version of Windows everywhere it is told (GetVersionEx in
 // both forms and sizes, GetVersion, RtlGetVersion, the PEB's fields, VerifyVersionInfo, the registry), random bytes
 // (RtlGenRandom, CryptGenRandom), a named pipe's server end and the security descriptors it is made with (as its
-// crash reporter serves one), and its own version resource through version.dll, as the game reads its exe's at its
-// start.
+// crash reporter serves one), what else its start asks of the system (its heap's settings, where the user is, file
+// locks, module names, folders, the registry, the debugger's search path), and its own version resource through
+// version.dll, as the game reads its exe's at its start.
 // It prints one line per check. expected.txt is what each function is documented to answer on Windows 10 22H2
 // (10.0.19045) for a program whose manifest names Windows 10, with the resource of win64api.rc; each line was checked
 // by hand against the documentation, and it was not run under Wine or Windows (there was neither on the machine it
@@ -18,6 +19,10 @@
 #include <wincrypt.h>
 #include <sddl.h>
 #include <aclapi.h>
+#include <shlobj.h>
+#include <dbghelp.h>
+__declspec(dllimport) DWORD WINAPI K32GetModuleFileNameExA(HANDLE, HMODULE, LPSTR, DWORD);
+__declspec(dllimport) DWORD WINAPI K32GetModuleBaseNameA(HANDLE, HMODULE, LPSTR, DWORD);
 
 __declspec(dllimport) int sprintf(char *, const char *, ...);
 NTSYSAPI NTSTATUS NTAPI RtlGetVersion(RTL_OSVERSIONINFOW *);
@@ -137,6 +142,54 @@ static void pipes(void) {
   CloseHandle(q); CloseHandle(ov.hEvent); CloseHandle(p);
 }
 
+// What else the game's start asks of the system, each as its documentation answers
+static void start_system(void) {
+  BOOL h1 = HeapSetInformation(GetProcessHeap(), HeapEnableTerminationOnCorruption, 0, 0);
+  ULONG lfh = 2; BOOL h2 = HeapSetInformation(GetProcessHeap(), HeapCompatibilityInformation, &lfh, sizeof lfh);
+  sprintf(line, "HeapSetInformation, terminate on corruption: %d; the low-fragmentation heap: %d; SetHandleCount(100): %u\n", h1, h2, SetHandleCount(100));
+  out(line);
+  WCHAR w[64]; char a[64], b[64]; DWORD geo = 0;
+  GEOID nation = GetUserGeoID(GEOCLASS_NATION);
+  int n1 = GetGeoInfoW(nation, GEO_ISO2, w, 64, 0); narrow(a, w);
+  int n0 = GetGeoInfoW(nation, GEO_FRIENDLYNAME, 0, 0, 0);
+  int n2 = GetGeoInfoW(nation, GEO_FRIENDLYNAME, w, 64, 0); narrow(b, w);
+  SetLastError(0); int n3 = GetGeoInfoW(nation, GEO_FRIENDLYNAME, w, 4, 0); DWORD e3 = GetLastError();
+  int n4 = GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_IGEOID | LOCALE_RETURN_NUMBER, (WCHAR *)&geo, sizeof geo / sizeof(WCHAR));
+  sprintf(line, "GetUserGeoID(GEOCLASS_NATION): %ld; GetGeoInfoW: GEO_ISO2 \"%s\" (%d), GEO_FRIENDLYNAME needs %d, \"%s\" (%d), in 4 characters %d (error %lu); GetLocaleInfoEx LOCALE_IGEOID as a number: %lu (%d)\n",
+    nation, a, n1, n0, b, n2, n3, e3, geo, n4);
+  out(line);
+  WCHAR dir[MAX_PATH]; UINT d1 = GetSystemDirectoryW(dir, MAX_PATH); narrow(a, dir);
+  UINT d2 = GetSystemDirectoryW(dir, 5);
+  sprintf(line, "GetSystemDirectoryW: \"%s\" (%u); in 5 characters: %u\n", a, d1, d2);
+  out(line);
+  char path[MAX_PATH], self[MAX_PATH], base[MAX_PATH];
+  DWORD m1 = K32GetModuleFileNameExA(GetCurrentProcess(), 0, path, MAX_PATH), m0 = GetModuleFileNameA(0, self, MAX_PATH);
+  DWORD m2 = K32GetModuleBaseNameA(GetCurrentProcess(), 0, base, MAX_PATH), m3 = K32GetModuleBaseNameA(GetCurrentProcess(), 0, b, 4);
+  sprintf(line, "K32GetModuleFileNameExA: %s GetModuleFileNameA's; K32GetModuleBaseNameA: \"%s\" (%lu), in 4 characters \"%s\" (%lu)\n",
+    m1 == m0 && !lstrcmpA(path, self) ? "the same as" : "other than", base, m2, b, m3);
+  out(line);
+  int s1 = SHCreateDirectoryExW(0, L"C:\\WINDOWS\\Temp\\win64api\\a\\b", 0), s2 = SHCreateDirectoryExW(0, L"C:\\WINDOWS\\Temp\\win64api\\a\\b", 0);
+  int s3 = SHCreateDirectoryExW(0, L"win64api\\c", 0);
+  HANDLE f = CreateFileW(L"C:\\WINDOWS\\Temp\\win64api\\a\\b\\lock.txt", GENERIC_READ | GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0);
+  OVERLAPPED ov = {0};
+  BOOL l1 = LockFileEx(f, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 16, 0, &ov), l2 = UnlockFileEx(f, 0, 16, 0, &ov);
+  SetLastError(0); BOOL l3 = LockFileEx((HANDLE)(ULONG_PTR)0x123456, LOCKFILE_EXCLUSIVE_LOCK, 0, 16, 0, &ov); DWORD e4 = GetLastError();
+  CloseHandle(f);
+  BOOL r1 = DeleteFileW(L"C:\\WINDOWS\\Temp\\win64api\\a\\b\\lock.txt") && RemoveDirectoryW(L"C:\\WINDOWS\\Temp\\win64api\\a\\b")
+         && RemoveDirectoryW(L"C:\\WINDOWS\\Temp\\win64api\\a") && RemoveDirectoryW(L"C:\\WINDOWS\\Temp\\win64api");
+  sprintf(line, "SHCreateDirectoryExW: %d, again %d, a relative path %d; a file there: LockFileEx %d, UnlockFileEx %d, of no file %d (error %lu); all removed: %d\n", s1, s2, s3, l1, l2, l3, e4, r1);
+  out(line);
+  HKEY k = 0, k2 = 0; DWORD c1 = 0, c2 = 0;
+  LONG e5 = RegCreateKeyExA(HKEY_CURRENT_USER, "Software\\PISCO\\win64api", 0, 0, 0, KEY_ALL_ACCESS, 0, &k, &c1);
+  LONG e6 = RegCreateKeyExA(HKEY_CURRENT_USER, "Software\\PISCO\\win64api", 0, 0, 0, KEY_ALL_ACCESS, 0, &k2, &c2);
+  sprintf(line, "RegCreateKeyExA: %ld, disposition %lu; again: %ld, disposition %lu\n", e5, c1, e6, c2);
+  out(line);
+  RegCloseKey(k); RegCloseKey(k2);
+  BOOL y1 = SymInitialize(GetCurrentProcess(), 0, FALSE), y2 = SymSetSearchPath(GetCurrentProcess(), "C:\\symbols"), y3 = SymCleanup(GetCurrentProcess());
+  sprintf(line, "SymInitialize %d, SymSetSearchPath %d, SymCleanup %d\n", y1, y2, y3);
+  out(line);
+}
+
 static void resource(void) {
   WCHAR self[MAX_PATH]; GetModuleFileNameW(0, self, MAX_PATH);
   DWORD handle = 7, size = GetFileVersionInfoSizeW(self, &handle);
@@ -183,6 +236,7 @@ void start(void) {
   versions();
   randomness();
   pipes();
+  start_system();
   resource();
   ExitProcess(0);
 }

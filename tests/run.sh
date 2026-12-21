@@ -198,8 +198,10 @@
 #            Raider's start needed (docs/rise-of-the-tomb-raider.md): the version of Windows wherever it is told
 #            (GetVersionEx, GetVersion, RtlGetVersion, the PEB, VerifyVersionInfo, and the registry values the base
 #            gives an image), random bytes (RtlGenRandom, CryptGenRandom: written, and other ones each time), a named
-#            pipe's server end with no client and the security descriptors it is made with, and its own version
-#            resource read through version.dll. What it prints in Node, strict,
+#            pipe's server end with no client and the security descriptors it is made with, what else the game's start
+#            asks of the system (heap settings, the user's nation, the system's folder, module names, folders made
+#            with their parents, file locks, the registry's dispositions, the debugger's search path), and its own
+#            version resource read through version.dll. What it prints in Node, strict,
 #            must be fixtures/win64api/expected.txt (Windows' documented answers, checked by hand; not run under Wine)
 #   win64    the 64-bit crt64 app in Node against what it printed under Wine (fixtures/crt64/expected.txt): msvcrt.dll's
 #            printf family with its arguments in the call, more than four and doubles among them, and its qsort
@@ -788,7 +790,7 @@ win64api() {
   major=$(echo "$row" | sed -n 's/.*CurrentMajorVersionNumber = \([0-9]*\).*/\1/p'); build=$(echo "$row" | sed -n 's/.*CurrentBuildNumber = "\([0-9]*\)".*/\1/p')
   SW_REGISTRY="$key	CurrentMajorVersionNumber	dword	$major
 $key	CurrentBuildNumber	sz	$build" SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/win64api.exe > $d/got.txt 2>&1
-  if cmp -s $d/got.txt fixtures/win64api/expected.txt; then echo "win64api: $(wc -l < fixtures/win64api/expected.txt) lines (Windows 10.0.19045 everywhere it is told, random bytes, a pipe's server end, a version resource through version.dll) as expected"
+  if cmp -s $d/got.txt fixtures/win64api/expected.txt; then echo "win64api: $(wc -l < fixtures/win64api/expected.txt) lines (Windows 10.0.19045 everywhere it is told, random bytes, a pipe's server end, the system's other answers, a version resource through version.dll) as expected"
   else echo "win64api: differs from fixtures/win64api/expected.txt (< ours, > expected):"; diff $d/got.txt fixtures/win64api/expected.txt | head -12; return 1; fi
 }
 ucrt() {
