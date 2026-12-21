@@ -56,6 +56,16 @@ runtime for a few things more:</p>
 <li><code>tests/run.sh win64api</code> and <code>ucrt</code> have nine lines more on them.</li>
 </ul>
 
+<h3>A 64-bit program's window is told when it comes to the front <span class="d">2026-12-21</span><span class="tag">PR #435</span></h3>
+<p>The runtime of 64-bit programs showed a window without a word that the program was now the active one. Rise of the
+Tomb Raider took itself for a program in the background: its menu stood still 0.3 seconds after it appeared.</p>
+<ul>
+<li><b>What is sent</b>: when a window is shown, or placed by <code>SetWindowPos</code>, without "do not activate", it hears <code>WM_ACTIVATEAPP</code>, <code>WM_NCACTIVATE</code>, <code>WM_ACTIVATE</code> and <code>WM_SETFOCUS</code>, once. When another window of the program comes to the front, the one before hears that it no longer is, and <code>GetForegroundWindow</code>, <code>GetActiveWindow</code> and <code>GetFocus</code> name the new one. Child windows and windows shown with <code>SW_SHOWNA</code> or <code>SW_SHOWNOACTIVATE</code> hear nothing.</li>
+<li><b>A window created visible</b> hears it when the program first asks for a message.</li>
+<li>The console's titles use the same window and hear the same.</li>
+<li><b><code>tests/run.sh win64api</code></b> checks the order and the arguments.</li>
+</ul>
+
 <h3>Waitable timers <span class="d">2026-12-21</span><span class="tag">PR #428</span></h3>
 <p>FMOD, inside Rise of the Tomb Raider's exe, paces its mixer with a waitable timer. The Windows runtimes, 32-bit and
 64-bit, now have <code>CreateWaitableTimerA</code> and <code>W</code>, <code>SetWaitableTimer</code> and <code>CancelWaitableTimer</code>:</p>
