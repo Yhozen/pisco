@@ -81,7 +81,7 @@ When a base gets a new version, the old one stays (its folder in `bases/`) until
 
 | Base | Platform | Stability | Imitates |
 |---|---|---|---|
-| `base/windows-x86:1` | `windows-x86` | stable | 32-bit Windows XP SP3 desktop: Win32, GDI, Direct3D 9, OpenGL 1.1, DirectInput, DirectSound 8, winmm's wave output, FMOD; Direct3D 11 with DXGI as a library (`d3d11`: later than XP, for a 32-bit program of the 2010s) |
+| `base/windows-x86:1` | `windows-x86` | stable | 32-bit Windows XP SP3 desktop: Win32, GDI, Direct3D 9, OpenGL 1.1 with the extensions id Tech 3 and id Tech 4 draw with (ARB vertex and fragment programs among them), DirectInput, DirectSound 8, winmm's wave output, FMOD; Direct3D 11 with DXGI as a library (`d3d11`: later than XP, for a 32-bit program of the 2010s) |
 | `base/windows-x64:1` | `windows-x64` | stable | 64-bit Windows 10 desktop: DXGI, Direct3D 11 and 12, the PC GDK, the MSVC runtimes, WASAPI |
 | `base/xbox-series:1` | `xbox-series` | stable | the GDK's console build: kernelx, XMem, D3D12.X, DirectStorage, XAudio2 |
 | `base/linux-x64:1` | `linux-x64` | stable | Linux at its system calls, for statically linked x86-64 programs |

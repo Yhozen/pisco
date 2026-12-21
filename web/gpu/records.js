@@ -26,6 +26,9 @@ export function readPipeline(g, at) {
   for (let n = w[i + 20]; n > 0; n--, k += 3) p.bindings.push({ binding: w[k], kind: w[k + 1], size: w[k + 2] });
   for (let n = w[i + 21]; n > 0; n--, k += 2) p.buffers.push({ stride: w[k], step: w[k + 1] });
   for (let n = w[i + 22]; n > 0; n--, k += 4) p.attributes.push({ location: w[k], buffer: w[k + 1], offset: w[k + 2], format: w[k + 3] });
+  // the stencil test, when the record goes on (its bytes are the word before it): GPU_PIPELINE_STENCIL_WORDS
+  const face = (j) => ({ compare: w[j], fail: w[j + 1], depthFail: w[j + 2], pass: w[j + 3] });
+  p.stencil = k + GPU.PIPELINE_STENCIL_WORDS <= i - 2 + (w[i - 1] >> 2) && w[k] ? { ref: w[k + 1], readMask: w[k + 2], writeMask: w[k + 3], front: face(k + 4), back: face(k + 8) } : null;
   return p;
 }
 export function readPass(g, at) {

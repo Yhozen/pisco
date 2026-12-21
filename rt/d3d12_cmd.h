@@ -35,6 +35,11 @@
 #define GPU_H_SETTLES 8
 #define GPU_H_SETTLED 9
 #define GPU_ANSWERS_DUE 16
+// What the back end's device can do, set before it reads the first record (so it is there once any record was read:
+// rt_gpu_drain); 0 from a back end that does not say
+#define GPU_H_FEATURES 10
+// textures of the block-compressed formats, BC1 to BC7 (WebGPU's texture-compression-bc)
+#define GPU_FEATURE_BC 1
 #define GPU_H_WORDS 16
 
 // The ids in the records (resources, root signatures, pipeline states) are the front end's that makes them, each front
@@ -137,8 +142,15 @@
 //   a vertex buffer: stride, step (0 a vertex, 1 an instance)
 //   an attribute: shader location, vertex buffer, offset, format (DXGI)
 // The bind layout is exactly these bindings: a draw gives one resource for each, in this order.
+// The record may go on with the stencil test (GPU_PIPELINE_STENCIL_WORDS words; without them there is none):
+//   1 (0: no test), the reference, the read mask, the write mask, then for the front faces and for the back faces:
+//   the comparison, and what is done when the stencil test fails, when the depth test fails, when both pass
+//   (Direct3D's numbers: 1 keep, 2 zero, 3 replace, 4 increment, 5 decrement, 6 invert, 7 increment and wrap,
+//   8 decrement and wrap). The reference is set with the pipeline; a back end shares what it makes for records that
+//   differ in it only.
 #define GPU_R_PIPELINE 12
 #define GPU_PIPELINE_WORDS 24
+#define GPU_PIPELINE_STENCIL_WORDS 12
 #define GPU_BIND_UNIFORM 1
 #define GPU_BIND_TEXTURE_2D 2
 #define GPU_BIND_TEXTURE_3D 3

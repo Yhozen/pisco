@@ -54,7 +54,7 @@ description = "FMOD Ex (fmodex.dll's System, Sound and Channel methods) on the r
 provides = ["fmodex.dll"]
 
 [libraries.opengl32]
-description = "OpenGL 1.1 (with GL_ARB_multitexture, GL_EXT_compiled_vertex_array, GL_EXT_texture_env_add) on the GPU ring's explicit records (WebGPU): the fixed-function stages as WGSL from gl_ffp.c"
+description = "OpenGL 1.1 and the extensions id Tech 3 and id Tech 4 draw with (multitexture, the combine environment, cube maps, S3TC, buffer objects, ARB vertex and fragment programs, the two-sided stencil test) on the GPU ring's explicit records (WebGPU): the fixed-function stages as WGSL from gl_ffp.c, the programs from gl_arb.c"
 provides = ["opengl32.dll"]
 
 [libraries.d3d11]
@@ -79,7 +79,7 @@ sources = ["rt/windows-x86/fmod3.c", "rt/windows-x86/audio_decode.c"]
 [impl.libraries.fmodex]
 sources = ["rt/windows-x86/fmodex.c", "rt/windows-x86/audio_decode.c"]
 [impl.libraries.opengl32]
-sources = ["rt/windows-x86/opengl32.c", "rt/windows-x86/gl_ffp.c"]
+sources = ["rt/windows-x86/opengl32.c", "rt/windows-x86/gl_ffp.c", "rt/windows-x86/gl_arb.c"]
 [impl.libraries.d3d11]
 sources = ["rt/dxgi.c", "rt/windows/d3d11.c", "rt/windows/dxgi_swapchain.c"]
 [impl.libraries.dsound]

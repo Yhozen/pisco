@@ -9,10 +9,15 @@
 //   (Direct3D 9's: a buffer made and destroyed, a mark): it gives the ring's reader no promise for them (ring.js run),
 //   so the writer is woken a few times for 3,000 of them, not once a record; its trace (SW_GPU_TRACE) has the lines it
 //   had, and SW_GPU_TRACE_FRAME=1 only those between presents 1 and 2
+// - a pipeline record that goes on with the stencil test: the null back end takes it with no trace asked for, and finds
+//   one whose depth format has no stencil; the page's (web/gpu/explicit.js, on a device that only notes what it is
+//   asked) makes one GPU pipeline for records that differ in the stencil reference only, and sets a pipeline and a
+//   reference in a pass when they change
 //   node tests/replay.mjs
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 import { replay, replayMemory } from '../web/gpu/replay.js';
 import { startNull } from '../web/gpu/null.js';
+import { startExplicit } from '../web/gpu/explicit.js';
 import { Ring } from '../web/gpu/ring.js';
 import { GPU } from '../web/gpu/cmd.gen.js';
 import { KIND, MAGIC, VERSION, entry } from '../web/gpu/capture.js';
@@ -72,4 +77,35 @@ const whole = await traced({}), one = await traced({ SW_GPU_TRACE_FRAME: '1' });
 say(!whole.error && lines(whole.t, [/^resource 5 dim 0 format 0 256x1x1 mips 1 flags 0 heap 1$/, /^destroy 5$/, /^present 0 token 1$/, /^sent 0 bytes in 0 writes: /, /^record MARK \(4 bytes\)$/, /^present 0 token 2$/, /^sent /]),
   'its trace: a line a record, and what was sent at each present', `${whole.error} ${JSON.stringify(whole.t)}`);
 say(!one.error && lines(one.t, [/^sent /, /^record MARK \(4 bytes\)$/, /^present 0 token 2$/]), 'SW_GPU_TRACE_FRAME=1: the lines between presents 1 and 2', `${one.error} ${JSON.stringify(one.t)}`);
+
+// ---- pipelines with a stencil test ----
+const shader = (id, text) => { const b = new TextEncoder().encode(text); return entry(KIND.RECORD, [GPU.R_SHADER, id, b.length], b); };
+const stages = [shader(1, '@vertex fn main() -> @builtin(position) vec4f { return vec4f(0); }'), shader(2, '@fragment fn main() -> @location(0) vec4f { return vec4f(0); }')];
+// (a triangle list into BGRA8 and the depth format, a uniform block, no vertex buffer; the stencil: its reference, what a pass does)
+const pipeline = (id, depth, ref = -1, pass = 1) => rec(GPU.R_PIPELINE, id, 1, 2, 4, 0, 0, 87, 15, 0, 0, 0, 0, 0, 0, 0, depth, 8, 0, 0, 0, 1, 0, 0, 0, 0, GPU.BIND_UNIFORM, 16,
+  ...(ref < 0 ? [] : [1, ref, 255, 255, 3, 1, 1, pass, 3, 1, 1, pass]));
+const D24S8 = 45, D32 = 40, end = rec(GPU.R_PRESENT, 0, 1);
+const right = await nullRun([...stages, pipeline(3, D24S8), pipeline(4, D24S8, 128), end]), none = await nullRun([...stages, pipeline(3, D32), pipeline(4, D32, 128), end]);
+say(!right.error && right.gpu.pipelines === 2 && !right.gpu.errors, 'the null back end: a pipeline with a stencil test, no trace asked for', `${right.gpu.pipelines} pipelines, ${right.gpu.errors} inconsistent ${right.error}`);
+say(!none.error && none.gpu.errors === 1, 'the null back end: a stencil test with a depth format that has none is inconsistent', `${none.gpu.errors} inconsistent ${none.error}`);
+
+async function explicitRun(records) {
+  const calls = [], { memory, ring } = replayMemory({ memoryBytes: 65536 }), r = new Ring(memory, ring); let made = 0, error = '';
+  const pass = new Proxy({}, { get: (_, name) => (...a) => { if (/^(setPipeline|setStencilReference|draw)$/.test(name)) calls.push(name === 'draw' ? 'draw' : `${name === 'setPipeline' ? 'pipeline' : 'reference'} ${a[0]}`); } });
+  const device = new Proxy({ limits: { minUniformBufferOffsetAlignment: 256 }, queue: { writeBuffer() {}, submit() {} },
+    createShaderModule: () => ({ getCompilationInfo: async () => ({ messages: [] }) }), createRenderPipelineAsync: async () => ++made,
+    createCommandEncoder: () => ({ beginRenderPass: () => { calls.push('pass'); return pass; }, finish() {} }) }, { get: (o, name) => o[name] ?? (() => ({})) });
+  Object.assign(globalThis, { GPUShaderStage: {}, GPUBufferUsage: {}, GPUTextureUsage: {} });
+  const res = new Map([[8, { id: 8, dim: 2, format: 'bgra8unorm', width: 64, height: 64, mips: 1 }], [9, { id: 9, dim: 2, format: 'depth24plus-stencil8', width: 64, height: 64, mips: 1 }]]);
+  const e = startExplicit({ device, g: r.g, res, view: () => ({}), writeBuf() {}, log: (t) => { error += t; }, stats: {}, texelBytes: () => 4,
+    tables: { FORMATS: { 87: 'bgra8unorm', [D24S8]: 'depth24plus-stencil8' }, VERTEX_FORMATS: {}, BLEND: [], BLEND_OP: [], COMPARE: [], TOPOLOGY: {}, ADDRESS: [] } });
+  r.run((op, at) => e.handle(op, at));
+  try { await replay({ memory, ring, data: Buffer.concat([header, ...records]), limit: 10 }); } catch (x) { error += x.message; }
+  return { calls: calls.join(', '), made, error };
+}
+const begin = rec(GPU.R_PASS, 8, 0, 9, 0, 0, 0, 0, 0, 0, 0), draw = (id) => rec(GPU.R_DRAW, id, 0, 3, 1, 0, 0, 0, 0, 0, 0, 1, 16, 0, 1, 2, 3, 4);
+// 3: no stencil test; 4 and 5: the same test with 128 and 1; 6: another operation, with 1
+const shared = await explicitRun([...stages, pipeline(3, D24S8), pipeline(4, D24S8, 128), pipeline(5, D24S8, 1), pipeline(6, D24S8, 1, 3), begin, ...[4, 4, 3, 4, 5, 6].map(draw), begin, draw(6)]);
+say(!shared.error && shared.made === 3 && shared.calls === 'pass, pipeline 2, reference 128, draw, draw, pipeline 1, draw, pipeline 2, draw, reference 1, draw, pipeline 3, draw, pass, pipeline 3, reference 1, draw',
+  'the page\'s back end: one GPU pipeline whatever the reference, set with the reference when they change', `${shared.made} made; ${shared.calls} ${shared.error}`);
 leave(failed);

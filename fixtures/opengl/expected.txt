@@ -1,0 +1,44 @@
+opengl: flat ff8000 204080
+opengl: combine a05028 f4140a
+opengl: cube 14ff64 8c8764
+opengl: texgen fa0a0a 0a0afa
+opengl: s3tc ff0000 0000ff aa0055 5500aa
+opengl: program 654b64 204080
+opengl: stencil 00ff00 204080, cut ff00ff 00ff00, two sides ff0000 0000ff 204080
+opengl: buffer ff0000 00ff00, mapped 00ff00 0000ff, again 0 0502, unmapped 1
+opengl: indices ff0033 33ff00 0033ff
+opengl: normal c9ffc9
+opengl: alpha 0500 204080 00ffff
+opengl: masked ff4080, depth 00ff00 ffffff 00ff00, stencil ff00ff
+opengl: large ff8000 204080
+opengl: arb position 0302ffff, ABS 66663399, ADD cc99ffff, CMP 333399ff, COS 99999999, DP3 70707070
+opengl: arb DP4 70707070, DPH 8f8f8f8f, DST ff1499ff, EX2 66666666, FLR 00ff00ff, FRC 9966cc99
+opengl: arb KIL 336699cc, KIL 204080ff, LG2 99999999, LIT ff6640ff, LIT ff0000ff, LIT ff66ffff
+opengl: arb LRP ebada3ff, MAD 527ad6ff, MAX 996699ff, MIN 333366cc, MOV 00660033, MOV 339966ff
+opengl: arb MUL 1f143dcc, POW cccccccc, RCP cccccccc, RSQ 66666666, _SAT 9966cccc, SCS 99cc99cc
+opengl: arb SGE ff00ffff, SIN cccccccc, SLT 00ff0000, SUB 66000033, SWZ 9966ff00, XPD 330a00cc
+opengl: arb TEX 0afa0aff, TXP 0a0afaff, TXB 0000ffff, TEX ff0000ff, CUBE 786400ff, parameters 999999ff
+opengl: arb constants ff6699cc, EXP 666690ff, LOG cc9984ff, ARL 336699cc, ARL ff0000ff, array 66330033
+opengl: arb back 336699cc, own 336699cc, clamped 66666666, alpha ffffffff, fog 14c23dcc, exp 1fa35ccc
+opengl: arb exp2 278976cc, fogcoord 990000ff, fogcoord 99000000, fogcoord 14c23dcc, clip 204080ff, clip 204080ff
+opengl: arb clip 204080ff, clip 204080ff, clip 336699cc, clip 336699cc
+opengl: arb limits enough
+opengl: part c86432 0a141e, refused 0501 0a141e, in a copy c86432 204080, given again 010203
+opengl: dxt3 5500aa aa0055, alpha 555555 aaaaaa, dxt5 f0f0f0 d2d2d2 b4b4b4 3c3c3c, 141414 3c3c3c 000000 ffffff
+opengl: dxt1 420084 6300a5 000000, alpha ffffff 000000, without 000000 ffffff, 6x5 ff0000 00ff00 0000ff ffffff, short 0501, cube 00ff00
+opengl: dxt part ff0000 00ff00, refused 0502 0502, pixels c86432 ff0000 00ff00, level 0000ff, 6x5 00ff00 0000ff, black ff0000 000000 alpha ffffff
+opengl: levels ff0000 00ff00 ff0000, a copy into them 204080 00ff00, two of four 090909, asked for 090000 000009
+opengl: order ff0000 00ff00 0000ff ffff00 0000ff, with levels ff0000 0000ff 00ff00
+opengl: formats luminance c8c8c8 ff, and alpha c8c8c8 19, intensity c8c8c8 c8, alpha ffffff 19, rgb c86432 ff, rgba2 c86432 19
+opengl: names 090909 090900, a texture 1, then 0 0
+opengl: asked 256 83f1 1 32768, no level 0, enabled 1 0
+opengl: edges ff0000 00ff00, 00ff00, ff0000 00ff00, 0a141e
+opengl: functions 379bcd a05028 fb8c6e f71900 953c00 7d7d7d
+opengl: alpha 505050 979797 2f2f2f 313131 e0e0e0 999999
+opengl: two units d27850
+opengl: eye fa0a0a 0afa0a fafa0a
+opengl: at the reference 204080 00ff00
+opengl: operations ff0000 ff0000, 00ff00, 0000ff
+opengl: masks ff0000 204080, 00ff00 204080, 0000ff 0000ff
+opengl: copy ff0000 0000ff 204080, into a part ff0000 0a141e
+opengl: done
