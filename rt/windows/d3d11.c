@@ -61,7 +61,7 @@ typedef struct Res {
   u32 writes;                                              // (SW_D3D11_STATS) a dynamic vertex or index buffer: the times it was mapped to write
 } Res;
 typedef struct { D11 o; Res *res; u32 w[8]; u32 format, dim; u64 first, count; } View; // w: the descriptor's words (rt/d3d12_cmd.h)
-typedef struct { D11 o; u8 *code; u32 size, pso, n_t, n_s, told; } Shader; // pso: a compute shader's pipeline state, once made; told: the calls a geometry shader's skipped draw was said for; n_t, n_s: its highest t and s register + 1
+typedef struct { D11 o; u8 *code; u32 size, pso, n_t, n_s, told; } Shader; // pso: a compute shader's pipeline state, once made; told: the calls a skipped draw with it was said for (a geometry shader, a vertex shader of patches); n_t, n_s: its highest t and s register + 1
 typedef struct { D11 o; u8 *elems; u32 n, bytes; } Layout;                            // D3D11_INPUT_ELEMENT_DESCs, names copied (bytes: theirs)
 typedef struct { D11 o; u8 desc[328]; } State;                                       // the D3D12 form of a blend, rasterizer or depth state; a sampler's descriptor
 typedef struct Query { D11 o; u32 type, misc, done; u64 t; struct Res *buf; } Query; // done: the batch of its End; t: a timestamp's time; buf: an occlusion count's
@@ -1193,17 +1193,24 @@ static void batch_start(Ctx *x) {
 // what a draw needs said before it: the pipeline state, root signature, tables, buffers, targets, viewports
 // (n, inst, first: of the call, for a line; an indirect call's are the GPU's, 0 here)
 enum { DRAW, DRAW_INSTANCED, DRAW_INDEXED, DRAW_INDEXED_INSTANCED, DRAW_INDIRECT, DRAW_INDEXED_INDIRECT };
-static void no_geometry(Ctx *x, int call, u32 n, u32 inst, u32 first) { // once a shader and call: which one, and what was drawn with it
+static void not_drawn(Ctx *x, Shader *s, const char *what, int call, u32 n, u32 inst, u32 first) { // once a shader and call: which one, and what was drawn with it
   static const char *const name[] = {"Draw", "DrawInstanced", "DrawIndexed", "DrawIndexedInstanced", "DrawInstancedIndirect", "DrawIndexedInstancedIndirect"};
-  Shader *s = (Shader *)x->gs; if (s->told >> call & 1) return;
+  if (s->told >> call & 1) return;
   s->told |= 1u << call;
   char d[33] = ""; for (u32 i = 0; i < 16 && s->size >= 20; i++) snprintf(d + 2 * i, 3, "%02x", s->code[4 + i]);
-  rt_log("d3d11: a draw with a geometry shader: skipped (WebGPU has no geometry stage): shader %s, %s, topology %u, %u vertices or indices, %u instances, first %u", d, name[call], x->topology, n, inst, first);
+  rt_log("d3d11: a draw %s: shader %s, %s, topology %u, %u vertices or indices, %u instances, first %u", what, d, name[call], x->topology, n, inst, first);
 }
 static int prepare_draw(Ctx *x, int call, u32 n, u32 inst, u32 first) {
   Stage *vs = &x->st[0], *ps = &x->st[1];
   if (!vs->shader) { static int told; if (!told++) rt_log("d3d11: a draw without a vertex shader: skipped"); return 0; }
-  if (x->gs) { no_geometry(x, call, n, inst, first); return 0; }
+  if (x->topology >= 33 && x->topology <= 64) { // a list of patches of 1 to 32 control points: for a hull and a domain shader, never as triangles
+    not_drawn(x, (Shader *)vs->shader, "of patches: skipped (WebGPU has no tessellation; this is its vertex shader)", call, n, inst, first);
+    batch_start(x);
+    // (the back end counts it: a draw of no vertices, so that an older one draws nothing either)
+    if (x->topology != x->topo_sent) { emit(x, GPU_L_TOPOLOGY, 1)[0] = x->topology; x->topo_sent = x->topology; }
+    memset(emit(x, GPU_L_DRAW, 4), 0, 16); return 0;
+  }
+  if (x->gs) { not_drawn(x, (Shader *)x->gs, "with a geometry shader: skipped (WebGPU has no geometry stage)", call, n, inst, first); return 0; }
   arena_room(x);
   batch_start(x);
   if (!(x->tables_sent & SENT_ROOT)) { x->tables_sent |= SENT_ROOT; u32 *p = emit(x, GPU_L_ROOTSIG, 2); p[0] = 0; p[1] = root_signature(0); }
