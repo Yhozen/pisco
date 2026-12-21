@@ -60,12 +60,14 @@ IMP(kernel32, CreateFile2) { // (name, access, share, disposition, CREATEFILE2_E
 }
 IMP(kernel32, ReadFile) {
   Object *o = file_of(c, ARG(0)); if (!o) { RET(0); return; }
+  if (!o->vf && o->fd == -3) { if (ARG(3)) M32(ARG(3)) = 0; SET_LAST_ERROR(536); RET(0); return; }   // a pipe with no client (rt/windows-x64/desktop.c): ERROR_PIPE_LISTENING
   s64 n = o->vf ? vfs_read(o->vf, (void *)GP(ARG(1)), (u32)ARG(2)) : rt_file_read(o->fd, (void *)GP(ARG(1)), (u32)ARG(2));
   if (ARG(3)) M32(ARG(3)) = n < 0 ? 0 : (u32)n;
   RET(n >= 0);
 }
 IMP(kernel32, WriteFile) {
   Object *o = file_of(c, ARG(0)); if (!o) { RET(0); return; }
+  if (!o->vf && o->fd == -3) { if (ARG(3)) M32(ARG(3)) = 0; SET_LAST_ERROR(536); RET(0); return; }   // a pipe with no client (rt/windows-x64/desktop.c): ERROR_PIPE_LISTENING
   s64 n = o->vf ? vfs_write(o->vf, (void *)GP(ARG(1)), (u32)ARG(2)) : rt_file_write(o->fd, (void *)GP(ARG(1)), (u32)ARG(2));
   if (ARG(3)) M32(ARG(3)) = n < 0 ? 0 : (u32)n;
   RET(n >= 0);

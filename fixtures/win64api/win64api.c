@@ -2,8 +2,9 @@
 // A 64-bit program that calls the Windows functions a 2016 game's start needed and the 64-bit runtime lacked (Rise
 // of the Tomb Raider, docs/rise-of-the-tomb-raider.md): the version of Windows everywhere it is told (GetVersionEx in
 // both forms and sizes, GetVersion, RtlGetVersion, the PEB's fields, VerifyVersionInfo, the registry), random bytes
-// (RtlGenRandom, CryptGenRandom), and its own version resource through version.dll, as the game reads its exe's at
-// its start.
+// (RtlGenRandom, CryptGenRandom), a named pipe's server end and the security descriptors it is made with (as its
+// crash reporter serves one), and its own version resource through version.dll, as the game reads its exe's at its
+// start.
 // It prints one line per check. expected.txt is what each function is documented to answer on Windows 10 22H2
 // (10.0.19045) for a program whose manifest names Windows 10, with the resource of win64api.rc; each line was checked
 // by hand against the documentation, and it was not run under Wine or Windows (there was neither on the machine it
@@ -15,6 +16,8 @@
 #include <windows.h>
 #include <winternl.h>
 #include <wincrypt.h>
+#include <sddl.h>
+#include <aclapi.h>
 
 __declspec(dllimport) int sprintf(char *, const char *, ...);
 NTSYSAPI NTSTATUS NTAPI RtlGetVersion(RTL_OSVERSIONINFOW *);
@@ -96,6 +99,44 @@ static void randomness(void) {
   CryptReleaseContext(p, 0);
 }
 
+// A named pipe's server end, and the security descriptors it is made with, as a crash reporter serves one (the game's
+// Crashpad). No client ever comes here: what is checked is what Windows answers before one does
+static const char *relative(const void *sd) { return sd && (*(const WORD *)((const BYTE *)sd + 2) & SE_SELF_RELATIVE) ? "self-relative" : "not self-relative"; }
+static void pipes(void) {
+  PSECURITY_DESCRIPTOR sd = 0, other = 0; ULONG size = 0;
+  BOOL ok = ConvertStringSecurityDescriptorToSecurityDescriptorW(L"S:(ML;;NW;;;LW)", SDDL_REVISION_1, &sd, &size);
+  SetLastError(0);
+  BOOL ok2 = ConvertStringSecurityDescriptorToSecurityDescriptorW(L"S:(ML;;NW;;;LW)", 2, &other, 0);
+  sprintf(line, "ConvertStringSecurityDescriptorToSecurityDescriptorW: %d, revision %u, %s, a size %s; revision 2: %d (error %lu)\n",
+    ok, sd ? *(const BYTE *)sd : 0, relative(sd), size ? "given" : "not given", ok2, GetLastError());
+  out(line);
+  static WCHAR user[] = L"CURRENT_USER"; EXPLICIT_ACCESS_W ea;
+  for (unsigned i = 0; i < sizeof ea; i++) ((BYTE *)&ea)[i] = 0xEE;
+  BuildExplicitAccessWithNameW(&ea, user, GENERIC_ALL, GRANT_ACCESS, NO_INHERITANCE);
+  sprintf(line, "BuildExplicitAccessWithNameW: access 0x%lx, mode %d, inheritance %lu; trustee: form %d, type %d, %s, multiple %s (%d)\n",
+    ea.grfAccessPermissions, ea.grfAccessMode, ea.grfInheritance, ea.Trustee.TrusteeForm, ea.Trustee.TrusteeType,
+    ea.Trustee.ptstrName == user ? "the name given" : "another name", ea.Trustee.pMultipleTrustee ? "some" : "none", ea.Trustee.MultipleTrusteeOperation);
+  out(line);
+  PSECURITY_DESCRIPTOR made = 0; ULONG made_size = 0;
+  DWORD e = BuildSecurityDescriptorW(0, 0, 1, &ea, 0, 0, sd, &made_size, &made);
+  sprintf(line, "BuildSecurityDescriptorW: %lu, %s, a size %s; LocalFree of both: %s\n", e, relative(made), made_size ? "given" : "not given",
+    !LocalFree(made) && !LocalFree(sd) ? "NULL" : "not NULL");
+  out(line);
+  SECURITY_ATTRIBUTES sa = {sizeof sa, 0, FALSE};
+  HANDLE p = CreateNamedPipeW(L"\\\\.\\pipe\\win64api", PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED, PIPE_TYPE_BYTE | PIPE_WAIT, 1, 4096, 4096, 0, &sa);
+  OVERLAPPED ov = {0}; ov.hEvent = CreateEventW(0, TRUE, FALSE, 0);
+  SetLastError(0);
+  BOOL connected = ConnectNamedPipe(p, &ov); DWORD ce = GetLastError();
+  HANDLE q = CreateNamedPipeW(L"\\\\.\\pipe\\win64api-sync", PIPE_ACCESS_DUPLEX, PIPE_TYPE_BYTE | PIPE_WAIT, 1, 4096, 4096, 0, 0);
+  char buf[4]; DWORD n = 7, m = 7;
+  BOOL r = ReadFile(q, buf, sizeof buf, &n, 0); DWORD re = GetLastError();
+  BOOL w = WriteFile(q, "x", 1, &m, 0); DWORD we = GetLastError();
+  sprintf(line, "CreateNamedPipeW: %s, %s; ConnectNamedPipe, overlapped: %d (error %lu); with no client: ReadFile %d (error %lu, %lu read), WriteFile %d (error %lu, %lu written)\n",
+    p != INVALID_HANDLE_VALUE ? "a handle" : "INVALID_HANDLE_VALUE", q != INVALID_HANDLE_VALUE ? "a handle" : "INVALID_HANDLE_VALUE", connected, ce, r, re, n, w, we, m);
+  out(line);
+  CloseHandle(q); CloseHandle(ov.hEvent); CloseHandle(p);
+}
+
 static void resource(void) {
   WCHAR self[MAX_PATH]; GetModuleFileNameW(0, self, MAX_PATH);
   DWORD handle = 7, size = GetFileVersionInfoSizeW(self, &handle);
@@ -141,6 +182,7 @@ static void resource(void) {
 void start(void) {
   versions();
   randomness();
+  pipes();
   resource();
   ExitProcess(0);
 }
