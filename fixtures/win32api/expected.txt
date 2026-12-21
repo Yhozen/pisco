@@ -122,6 +122,12 @@ CreateDIBitmap: 1; GetObject 24: 3x2, 32 bits a pixel
 CreateDIBitmap of an RLE DIB: 0
 DeleteObject 1
 CreateFontW: 1; GetObject 60: height -13 weight 700 face "Tahoma"
+WMI's locator: 0x00000000
+ConnectServer: 0x00000000, CoSetProxyBlanket 0x00000000
+CreateInstanceEnum(Win32_VideoController): 0x00000000, Next 0x00000000, 1
+AdapterRAM: 0x00000000, VT_I4 1, over 64 MB 1
+a property it has not: 0x80041002; the next adapter: 0x00000001, 0; a class there is not: 0x80041010
+references left: 0
 XInputGetState: pad 0 1167, pad 3 1167, pad 4 160; XInputSetState pad 0 1167
 DirectInput8Create (IDirectInput8W): 0x00000000, an object 1
 its QueryInterface for IDirectInput8W: 0x00000000, itself 1

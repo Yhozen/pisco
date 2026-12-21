@@ -14,7 +14,7 @@ MINGW=${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}; CC=$MI
 "$MINGW/bin/llvm-dlltool" -m i386 -k -d "$here/comctl32.def" -l "$out/libcomctl.a"
 for laa in "" -laa; do   # the same program twice: as it is, and marked large-address-aware
   "$CC" -O1 -ffreestanding -fno-stack-protector -fno-builtin -nostdlib -Wl,--entry=_start -Wl,--subsystem,console ${laa:+-Wl,--large-address-aware} \
-    "$here/win32api.c" "$out/win32api.res.o" -o "$out/win32api$laa.exe" -L"$out" -lgalaxy -lkernel32 -luser32 -lgdi32 -ladvapi32 -lshell32 -lole32 \
+    "$here/win32api.c" "$out/win32api.res.o" -o "$out/win32api$laa.exe" -L"$out" -lgalaxy -lkernel32 -luser32 -lgdi32 -ladvapi32 -lshell32 -lole32 -loleaut32 \
     -lcomctl -lwsock32 -liphlpapi -lversion -lwinmm -lxinput13 -ldinput8 -ldinput -lucrtbase -lmsvcrt-os "$("$CC" -print-libgcc-file-name)"
 done
 # and one of its own, linked high: where its memory is (high.c)

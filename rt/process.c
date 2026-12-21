@@ -163,6 +163,19 @@ u64 rt_stub_import(const char *full) {
   pthread_mutex_unlock(&import_lock);
   return import_base + 8ull * i;
 }
+// The same with a name that stays where it is (a constant), for a function (0: a stub) and the bytes it removes: nothing
+// is taken from the app's heap, so an app's blocks lie as they would without it (rt/windows-x86/wmi.c)
+u64 rt_kept_import(ImportFn fn, const char *full, int bytes) {
+  pthread_mutex_lock(&import_lock);
+  unsigned i = 0;
+  while (i < import_total && !(fn ? import_fn[i] == fn : !import_fn[i] && import_name_of[i] && !strcmp(import_name_of[i], full))) i++;
+  if (i == import_total) {
+    if (import_total >= IMPORT_MAX) rt_fatal("more than %u imports", IMPORT_MAX);
+    import_fn[i] = fn; import_name_of[i] = (char *)full; import_pop[i] = (short)bytes; import_total++;
+  }
+  pthread_mutex_unlock(&import_lock);
+  return import_base + 8ull * i;
+}
 // The same for whoever builds a vtable and gives a missing method a named stub: nothing to report (rt/windows/com.c)
 u64 rt_method_import(const char *dll, const char *name) { dynamic_quiet = 1; u64 a = rt_dynamic_import(dll, name); dynamic_quiet = 0; return a; }
 // A COM method's argument bytes are known to whoever builds its vtable, not to an import library (rt/windows/com.c)

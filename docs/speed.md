@@ -220,8 +220,11 @@ anyone seeing it (rule 9 of [plan.md](plan.md)). Two checks see it:
     variables, the trace is the same. It moved once more with the same cause (#364): `GetVersion` read the
     version from the registry, whose values are malloc's blocks, so they were made at the C runtime's first call
     and not at D3DX's first registry call, later. The version is now read without loading the registry
-    (`rt/windows/registry.c`), and the trace is the recorded one. A moved Tag trace now says the app did other work, or that the data and the
-    environment crossed the next 1 MiB boundary ([memory.md](memory.md#32-bit-apps-an-image-that-must-load-low): the
+    (`rt/windows/registry.c`), and the trace is the recorded one. And a third time (#463): Tag has the DirectX SDK's
+    code that asks Windows Management for the video memory, and the first answer to it left some 70 small blocks in
+    the heap (tables, objects, the names of their methods). They are now in the runtime's data
+    (`rt/windows-x86/wmi.c`), and the trace is the recorded one. A moved Tag trace now says the app did other work,
+    or that the data and the environment crossed the next 1 MiB boundary ([memory.md](memory.md#32-bit-apps-an-image-that-must-load-low): the
     runtime's `HeapSize` table depends on absolute addresses), and stops a fix until that is understood.
     In CI the gate runs (`.github/workflows/proofs.yml`, the `speed` jobs) on a pull request that touches any file
     the two games are built from, not only `rt/cpu.h`, `rt/avx.h` and the lifter: #278 changed `rt/process.c`, which

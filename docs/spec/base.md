@@ -106,5 +106,7 @@ streaming by it.
 | `base/windows-x64` | 4 GiB | 4 GiB |
 | `base/xbox-series` | 0: the console's memory is shared | 4 GiB |
 
-`SharedSystemMemory` is the console's 13.5 GiB on all three (a 32-bit program gets 4 GiB less one byte). Direct3D 9's
-`GetAvailableTextureMem` is not part of this: it answers what the Direct3D 9 oracle's machine answered (4 GiB less one byte).
+`SharedSystemMemory` is the console's 13.5 GiB on all three (a 32-bit program gets 4 GiB less one byte). On
+`base/windows-x86` Windows Management (WMI) gives the same 1 GiB as `AdapterRAM` of the one `Win32_VideoController`, the
+only class and property it has there. Direct3D 9's `GetAvailableTextureMem` is not part of this: it answers what the
+Direct3D 9 oracle's machine answered (4 GiB less one byte), and DirectDraw's `GetAvailableVidMem` says a card of 256 MB.

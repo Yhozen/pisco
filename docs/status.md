@@ -403,7 +403,8 @@ What it brought to the runtime so far:
   system's colours, posted messages, the focus and the parent functions; dialogs answer that they are not made.
 - **Others**: the user's folders (`SHGetFolderPath`), `CreateDIBitmap`, global atoms, `lstrlen` and `lstrcmp`,
   XInput 1.3 (no pad), DirectInput's Unicode interfaces, `COMCTL32`, `IMM32` and `ole32`'s small functions for
-  32-bit apps too (`rt/windows/`), a library `galaxy`. `fixtures/win32api` calls them (`tests/run.sh win32api`).
+  32-bit apps too (`rt/windows/`), a library `galaxy`; the video adapter's memory through Windows Management
+  (`rt/windows-x86/wmi.c`). `fixtures/win32api` calls them (`tests/run.sh win32api`).
 - **Pipelines as a game meets them** ([rendering.md](rendering.md#pipelines)): the page asks for the rest of a
   frame's new pipelines with the first one missing and waits for them together (one of the game's shaders took
   103 ms to compile on an M1, one after another before); it keeps a record of the pipelines a run drew with and makes

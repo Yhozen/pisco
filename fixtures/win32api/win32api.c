@@ -6,9 +6,11 @@
 // tables with 4-byte entries, and GOG Galaxy's SDK as it answers with no client installed. Since: what Prey's demo
 // (docs/prey-demo.md) needed of the same kind, DirectInput 7 and the local and global heaps' ReAlloc, and the full
 // game's (docs/prey.md) Windows Sockets calls by wsock32's ordinals (that line was also printed by a program of
-// its own under Wine 10.0, the same), whole path names, version.dll's ANSI functions on its own resource, and clipboard
-// formats. This program printed those last lines, the heaps' and dinput.dll's under Wine 11.22 too (with a stand-in for
-// Galaxy.dll), the same but for one: GetAdaptersInfo with a size is 111 there, on a machine that has an adapter.
+// its own under Wine 10.0, the same), whole path names, version.dll's ANSI functions on its own resource, clipboard
+// formats, and the video adapter's memory through Windows Management.
+// This program printed those last lines, the heaps' and dinput.dll's under Wine 11.22 too (with a stand-in for
+// Galaxy.dll), the same but for two: GetAdaptersInfo with a size is 111 there, on a machine that has an adapter, and
+// CreateInstanceEnum of a class there is not succeeds (Windows documents WBEM_E_INVALID_CLASS).
 // It prints one line per check. expected.txt is what each function is documented to answer on Windows for the
 // machine the runtime describes (Windows XP SP3 unless a recipe's registry says another; the user "player", the
 // computer "PISCO", a classic frame of 3 pixels and a caption of 26); each line was checked by hand against the
@@ -290,6 +292,32 @@ static void bitmaps(void) {
   n = GetObjectA(f, 60, lf); P("CreateFontW: %d; GetObject %d: height %d weight %d face \"%s\"\n", f != 0, n, *(s32 *)lf, *(s32 *)(lf + 16), (char *)lf + 28); DeleteObject(f);
 }
 
+// how much memory the video adapter has, as id Tech 4 asks at its first start
+W32(s32) CoInitialize(void *); W32(void) CoUninitialize(void); W32(s32) CoCreateInstance(const void *, void *, u32, const void *, void **);
+W32(s32) CoSetProxyBlanket(void *, u32, u32, u16 *, u32, u32, void *, u32); W32(u16 *) SysAllocString(const u16 *); W32(void) SysFreeString(u16 *); W32(s32) VariantClear(void *);
+static void video_memory(void) {
+  static const u8 clsid[16] = {0x11, 0xF8, 0x90, 0x45, 0x3A, 0x1D, 0xD0, 0x11, 0x89, 0x1F, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24};
+  static const u8 iid[16] = {0x87, 0xA6, 0x12, 0xDC, 0x7F, 0x73, 0xCF, 0x11, 0x88, 0x4D, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24};
+  typedef u32 (__stdcall *Rel)(void *); typedef s32 (__stdcall *Connect)(void *, u16 *, u16 *, u16 *, u16 *, s32, u16 *, void *, void **);
+  typedef s32 (__stdcall *Enum)(void *, u16 *, s32, void *, void **); typedef s32 (__stdcall *Next)(void *, s32, u32, void **, u32 *);
+  typedef s32 (__stdcall *Get)(void *, const u16 *, s32, void *, s32 *, s32 *);
+#define VT(o, n) ((*(void ***)(o))[n])
+  void *loc = 0, *srv = 0, *list = 0, *card = 0, *more = 0; u32 n = 9; struct { u16 vt, pad[3]; s32 v, high; } v; zero(&v, sizeof v);
+  CoInitialize(0);
+  s32 a = CoCreateInstance(clsid, 0, 5, iid, &loc); P("WMI's locator: 0x%08x\n", a); if (!loc) return;
+  u16 *ns = SysAllocString(L"\\\\.\\root\\CIMV2"), *cls = SysAllocString(L"Win32_VideoController"), *no = SysAllocString(L"Win32_NoSuchClass");
+  a = ((Connect)VT(loc, 3))(loc, ns, 0, 0, 0, 0, 0, 0, &srv); P("ConnectServer: 0x%08x", a); if (!srv) return;
+  P(", CoSetProxyBlanket 0x%08x\n", CoSetProxyBlanket(srv, 10, 0, 0, 3, 3, 0, 0));
+  a = ((Enum)VT(srv, 18))(srv, cls, 1, 0, &list); P("CreateInstanceEnum(Win32_VideoController): 0x%08x", a); if (!list) return;
+  a = ((Next)VT(list, 4))(list, 10000, 1, &card, &n); P(", Next 0x%08x, %u\n", a, n); if (!card) return;
+  a = ((Get)VT(card, 4))(card, L"AdapterRAM", 0, &v, 0, 0); P("AdapterRAM: 0x%08x, VT_I4 %d, over 64 MB %d\n", a, v.vt == 3, v.v >> 20 > 64); VariantClear(&v);
+  a = ((Get)VT(card, 4))(card, L"NoSuchProperty", 0, &v, 0, 0); P("a property it has not: 0x%08x", a);
+  a = ((Next)VT(list, 4))(list, 10000, 1, &more, &n); P("; the next adapter: 0x%08x, %u", a, n);
+  a = ((Enum)VT(srv, 18))(srv, no, 1, 0, &more); P("; a class there is not: 0x%08x\n", a);
+  u32 left = ((Rel)VT(card, 2))(card); left += ((Rel)VT(list, 2))(list); left += ((Rel)VT(srv, 2))(srv); left += ((Rel)VT(loc, 2))(loc); P("references left: %u\n", left);
+  SysFreeString(ns); SysFreeString(cls); SysFreeString(no); CoUninitialize();
+}
+
 static void input(void) {
   u8 state[16]; u16 vib[2] = {0, 0};
   P("XInputGetState: pad 0 %u, pad 3 %u, pad 4 %u; XInputSetState pad 0 %u\n", XInputGetState(0, state), XInputGetState(3, state), XInputGetState(4, state), XInputSetState(0, vib));
@@ -423,6 +451,6 @@ static void galaxy(void) {
 }
 
 void start(void) {
-  version(); strings(); times_and_names(); paths(); resource(); windows(); bitmaps(); input(); heaps(); regions(); threads(); ucrt(); galaxy();
+  version(); strings(); times_and_names(); paths(); resource(); windows(); bitmaps(); video_memory(); input(); heaps(); regions(); threads(); ucrt(); galaxy();
   ExitProcess(0);
 }
