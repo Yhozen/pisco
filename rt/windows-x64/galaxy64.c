@@ -246,7 +246,11 @@ IMP(galaxy64, IStorage_FileWrite) {
   pthread_mutex_lock(&files_lock);
   folders_of(full); folders_of(PART);
   VFile *f = vfs_open(PART, 0x40000000u, 2, &e);
-  if (f) { if (size) vfs_write(f, GP(ARG(2)), size); vfs_close(f); e = vfs_rename(PART, full, 1); if (e) vfs_remove(PART, 0); }
+  if (f) {
+    s64 wrote = size ? vfs_write(f, GP(ARG(2)), size) : 0; vfs_close(f);
+    e = wrote == (s64)size ? vfs_rename(PART, full, 1) : 112;   // (ERROR_DISK_FULL: the file there was stays)
+    if (e) vfs_remove(PART, 0);
+  }
   pthread_mutex_unlock(&files_lock);
   if (!f || e) last_error = runtime_error_obj;
   if (rt_trace) rt_log("galaxy64: IStorage::FileWrite %s, %u bytes: %s", GSTR(ARG(1)), size, last_error ? "not written" : "written");
