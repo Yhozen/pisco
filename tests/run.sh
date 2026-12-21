@@ -430,7 +430,9 @@
 #            (BIOSHOCK_DIR) and its redistributables, built from a folder and started in Node, strict: Galaxy's
 #            sign-in fails as without a client, its windows are made, and it stops at D3D11CreateDevice (15 minutes)
 #   rottr    tests/gfx/rottr.sh: Rise of the Tomb Raider (Windows x64, Direct3D 11) from the user's installed game
-#            (ROTTR_DIR): its code, six images, lifted and compiled for wasm64 with its recipe's choices; not run (2 minutes)
+#            (ROTTR_DIR): its code, six images, lifted and compiled for wasm64 with its recipe's choices, then started
+#            in Node, strict: Galaxy's sign-in fails as without a client, Tobii finds no tracker, the Direct3D 11
+#            device and its swap chain are made, and it stops at the first function nothing answers (5 minutes)
 #   mohaagfx tests/gfx/mohaa-chrome.sh: the menu and level sessions in headless Chrome, the still screens against the
 #            oracle's screenshots (needs out/img-mohaa: the mohaa step; about an hour)
 #   glffp    tests/gfx/gl-ffp.sh: OpenGL's fixed-function shader generator, every key validated by naga
