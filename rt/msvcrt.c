@@ -605,14 +605,7 @@ IMP(msvcrt, _close) {
   if (fd >= 0 && fd <= 2) { RET(0); return; }   // the host's standard descriptors stay open
   set_errno(c, 9); RET(-1);   // EBADF
 }
-// (descriptor): a character device's is not 0 (FDEV, 0x40). The standard ones are, unless _dup2 made one a file, as
-// GetFileType says of their handles; a file's is 0; a descriptor that is not open is 0 and EBADF
-IMP(msvcrt, _isatty) {
-  s64 fd = (s32)ARG(0);
-  if (fd_file(fd)) { RET(0); return; }
-  if (fd >= 0 && fd <= 2) { RET(0x40); return; }
-  set_errno(c, 9); RET(0);
-}
+int rt_fd_is_file(s64 fd) { return fd_file(fd) != 0; }   // (rt/windows-x64/desktop.c's _isatty)
 IMP(msvcrt, _fdopen) { // (descriptor, mode): a stream on it; closing the stream closes the descriptor
   s64 fd = (s32)ARG(0); VFile *f = fd_file(fd);
   u64 g = stream_new((int)fd); Stream *s = stream(g);

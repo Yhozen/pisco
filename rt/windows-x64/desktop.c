@@ -1081,3 +1081,14 @@ IMP(kernel32, CopyContext) { SET_LAST_ERROR(50); RET(0); }
 IMP(kernel32, Thread32First) { SET_LAST_ERROR(18); RET(0); }   // ERROR_NO_MORE_FILES
 IMP(kernel32, Thread32Next) { SET_LAST_ERROR(18); RET(0); }
 IMP(kernel32, K32GetProcessImageFileNameA) { SET_LAST_ERROR(50); RET(0); }
+
+// ---- the C runtime's _isatty, for 64-bit programs (a 32-bit one is told that no descriptor is a console: rt/windows-x86/msvcrt32.c) ----
+// (descriptor): a character device's is not 0 (FDEV, 0x40). The standard ones are, unless _dup2 made one a file, as
+// GetFileType says of their handles; a file's is 0; a descriptor that is not open is 0 and EBADF
+int rt_fd_is_file(s64 fd);   // msvcrt.c
+IMP(msvcrt, _isatty) {
+  s64 fd = (s32)ARG(0);
+  if (rt_fd_is_file(fd)) { RET(0); return; }
+  if (fd >= 0 && fd <= 2) { RET(0x40); return; }
+  M32(THREAD(c)->teb + TEB_ERRNO) = 9; RET(0);
+}
