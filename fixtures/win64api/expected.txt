@@ -10,6 +10,10 @@ VerifyVersionInfoW, build 19046 or later: 0 (error 1150)
 the registry: 0, CurrentMajorVersionNumber 10, CurrentBuildNumber "19045"
 RtlGenRandom (SystemFunction036) of 37 bytes: 1, 1; the bytes written, the 3 after them untouched; again: other bytes
 CryptAcquireContextW (PROV_RSA_FULL, CRYPT_VERIFYCONTEXT): 1; CryptGenRandom of 37 bytes: 1, 1; the bytes written, the 3 after them untouched; again: other bytes; of none: 1
+ConvertStringSecurityDescriptorToSecurityDescriptorW: 1, revision 1, self-relative, a size given; revision 2: 0 (error 1305)
+BuildExplicitAccessWithNameW: access 0x10000000, mode 1, inheritance 0; trustee: form 1, type 0, the name given, multiple none (0)
+BuildSecurityDescriptorW: 0, self-relative, a size given; LocalFree of both: NULL
+CreateNamedPipeW: a handle, a handle; ConnectNamedPipe, overlapped: 0 (error 997); with no client: ReadFile 0 (error 536, 0 read), WriteFile 0 (error 536, 0 written)
 GetFileVersionInfoSizeW of its exe: 732, the handle 0; GetFileVersionInfoW: 1; the block's wLength 364 (size = 2 * wLength + 4: yes); after it "FE2X"
 VerQueryValueW \: 1, 52 bytes, signature 0xfeef04bd, file 1.2.3.4, product 5.6.7.8, type 1
 VerQueryValueW \VarFileInfo\Translation: 1, 4 bytes, language 0x0409, code page 1200

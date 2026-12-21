@@ -749,6 +749,33 @@ IMP(kernel32, AttachConsole) { SET_LAST_ERROR(6); RET(0); }   // there is no par
 // (buffer, &size): the user, "player" (the base's C:\Users\player); the size with the zero
 IMP(advapi32, GetUserNameA) { u32 n = M32(ARG(1)); M32(ARG(1)) = 7; if (n < 7) { SET_LAST_ERROR(122); RET(0); return; } strcpy(GSTR(ARG(0)), "player"); RET(1); }
 IMP(advapi32, GetUserNameW) { u32 n = M32(ARG(1)); M32(ARG(1)) = 7; if (n < 7) { SET_LAST_ERROR(122); RET(0); return; } put_wide(ARG(0), "player", 7); RET(1); }
+// ---- security descriptors, as a program makes them for a pipe it serves (Crashpad's) ----
+// ConvertStringSecurityDescriptorToSecurityDescriptorW(SDDL, revision 1, &descriptor, &size or 0): a self-relative
+// descriptor in memory LocalFree gives back, with no owner, no group and no lists: this machine checks no access, so a
+// list in the text would change nothing here. Another revision: ERROR_UNKNOWN_REVISION, as Wine answers
+IMP(advapi32, ConvertStringSecurityDescriptorToSecurityDescriptorW) {
+  if (!ARG(0) || !ARG(2)) { SET_LAST_ERROR(87); RET(0); return; }
+  if ((u32)ARG(1) != 1) { SET_LAST_ERROR(1305); RET(0); return; }
+  u8 *d = calloc(1, 20); d[0] = 1; d[3] = 0x80;   // SECURITY_DESCRIPTOR_RELATIVE: revision 1, SE_SELF_RELATIVE (0x8000)
+  MP(ARG(2)) = (uptr)d; if (ARG(3)) M32(ARG(3)) = 20; RET(1);
+}
+// BuildExplicitAccessWithNameW(EXPLICIT_ACCESS_W *, trustee's name, access, ACCESS_MODE, inheritance): the structure
+// filled in (48 bytes: the three numbers, then a TRUSTEE_W: no multiple trustee (+16, +24), TRUSTEE_IS_NAME (+28),
+// TRUSTEE_IS_UNKNOWN (+32), the name (+40))
+IMP(advapi32, BuildExplicitAccessWithNameW) {
+  u64 e = ARG(0); if (!e) return;
+  M32(e) = (u32)ARG(2); M32(e + 4) = (u32)ARG(3); M32(e + 8) = (u32)ARG(4); M32(e + 12) = 0;
+  M64(e + 16) = 0; M32(e + 24) = 0; M32(e + 28) = 1; M32(e + 32) = 0; M32(e + 36) = 0; M64(e + 40) = ARG(1);
+}
+// BuildSecurityDescriptorW(owner, group, access entries' count and list, audit entries' count and list, old
+// descriptor, &size, &descriptor): ERROR_SUCCESS and a descriptor as ConvertStringSecurityDescriptor's above, for the
+// same reason; the size or the descriptor missing: ERROR_INVALID_PARAMETER
+IMP(advapi32, BuildSecurityDescriptorW) {
+  u64 size = ARG(7), out = ARG(8);
+  if (!size || !out) { RET(87); return; }
+  u8 *d = calloc(1, 20); d[0] = 1; d[3] = 0x80;
+  MP(out) = (uptr)d; M32(size) = 20; RET(0);
+}
 // Privileges: the process's token can't be opened (ERROR_ACCESS_DENIED); a caller goes on without large pages
 IMP(advapi32, OpenProcessToken) { SET_LAST_ERROR(5); RET(0); }
 IMP(advapi32, LookupPrivilegeValueW) { SET_LAST_ERROR(1313); RET(0); }   // ERROR_NO_SUCH_PRIVILEGE
@@ -900,9 +927,26 @@ IMP(kernel32, InitializeProcThreadAttributeList) { if (ARG(3)) MP(ARG(3)) = 64; 
 IMP(kernel32, UpdateProcThreadAttribute) { SET_LAST_ERROR(50); RET(0); }
 IMP(kernel32, DeleteProcThreadAttributeList) {}
 IMP(kernel32, CreatePipe) { SET_LAST_ERROR(50); RET(0); }
-IMP(kernel32, PeekNamedPipe) { SET_LAST_ERROR(6); RET(0); }   // no pipe is ever made, so no handle is one
-IMP(kernel32, CreateNamedPipeW) { SET_LAST_ERROR(50); RET(~0ull); }   // INVALID_HANDLE_VALUE
-IMP(kernel32, ConnectNamedPipe) { SET_LAST_ERROR(6); RET(0); }
+// A named pipe's server end can be made: the handle of a pipe that no client ever opens, since no other process
+// runs (Crashpad's client makes one for the handler it starts, and stops the app when it cannot). Waiting for a client
+// on it does not end: an overlapped ConnectNamedPipe stays pending, a synchronous one fails at once
+// (ERROR_NOT_SUPPORTED) rather than block the thread for ever; reads and writes find no client (ERROR_PIPE_LISTENING)
+enum { PIPE_FD = -3 };
+IMP(kernel32, CreateNamedPipeW) {   // (name, open mode, pipe mode, instances, out size, in size, timeout, security)
+  Object *o = rt_object_new(OBJ_FILE); o->fd = PIPE_FD;
+  char *n = rt_narrow(GWSTR(ARG(0))); snprintf(o->name, sizeof o->name, "%s", n); free(n);
+  RET(rt_handle_new(o));
+}
+IMP(kernel32, ConnectNamedPipe) {   // (pipe, OVERLAPPED *)
+  Object *o = rt_handle_get(ARG(0)); if (!o || o->type != OBJ_FILE || o->fd != PIPE_FD) { SET_LAST_ERROR(6); RET(0); return; }
+  SET_LAST_ERROR(ARG(1) ? 997 : 50); RET(0);   // ERROR_IO_PENDING, ERROR_NOT_SUPPORTED
+}
+// (pipe, buffer, size, &read, &available, &left): a named pipe with no client, ERROR_BAD_PIPE (Wine's answer for a
+// pipe still listening); any other handle is no pipe (anonymous ones are never made: CreatePipe above)
+IMP(kernel32, PeekNamedPipe) {
+  Object *o = rt_handle_get(ARG(0)); int named = o && o->type == OBJ_FILE && o->fd == PIPE_FD;
+  SET_LAST_ERROR(named ? 230 : 6); RET(0);
+}
 IMP(kernel32, CreateIoCompletionPort) { SET_LAST_ERROR(50); RET(0); }
 IMP(kernel32, GetQueuedCompletionStatus) { SET_LAST_ERROR(6); RET(0); }
 IMP(kernel32, PostQueuedCompletionStatus) { SET_LAST_ERROR(6); RET(0); }
