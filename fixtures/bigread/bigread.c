@@ -7,6 +7,9 @@
 //   bigread ranges <file> <offset> <length>...  those ranges of the file (SetFilePointerEx): "range <offset> <length> <hash>";
 //                                               "-- <file> <offset> <length>..." after them: of another file, "in <file>" first
 //   bigread once <file>                         the whole file with one ReadFile: "once <size> <hash>"
+//   bigread stream <file> <offset> <length> <ms> that range as a video's player reads it, 64 KB and then <ms> of sleep:
+//                                               "stream <offset> <length> <hash>", then "waits <ms>...", the reads that
+//                                               took longer than 60 ms, in order
 //   bigread ini                                 config.ini in its folder: read, "run=<n>" added, read again: "ini <lines> <last line>"
 // <hash>: 32-bit FNV-1a over the bytes' 32-bit little-endian words, the last short word padded with zeros, in hex.
 #include <windows.h>
@@ -83,6 +86,24 @@ int main(int argc, char **argv) {
       printf("range %lld %llu %08x\n", at.QuadPart, got, x);
     }
     CloseHandle(h);
+  } else if (argc == 6 && !strcmp(argv[1], "stream")) {
+    HANDLE h = CreateFileA(argv[2], GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
+    if (h == INVALID_HANDLE_VALUE) fail("cannot open", argv[2]);
+    LARGE_INTEGER at, f, a, b; at.QuadPart = _strtoi64(argv[3], 0, 10); long long len = _strtoi64(argv[4], 0, 10), got = 0;
+    if (!SetFilePointerEx(h, at, 0, FILE_BEGIN)) fail("cannot seek in", argv[2]);
+    static int waits[1000]; int nwaits = 0; unsigned x = 2166136261u; QueryPerformanceFrequency(&f);
+    while (got < len) {
+      DWORD n = 0, want = len - got < 65536 ? (DWORD)(len - got) : 65536;
+      QueryPerformanceCounter(&a);
+      if (!ReadFile(h, buf, want, &n, 0)) fail("cannot read", argv[2]);
+      QueryPerformanceCounter(&b);
+      int ms = (int)((b.QuadPart - a.QuadPart) * 1000 / f.QuadPart); if (ms > 60 && nwaits < 1000) waits[nwaits++] = ms;
+      if (!n) break;
+      x = fnv(x, buf, n); got += n; Sleep((DWORD)atoi(argv[5]));
+    }
+    CloseHandle(h); printf("stream %lld %lld %08x\nwaits", at.QuadPart, got, x);
+    for (int i = 0; i < nwaits; i++) printf(" %d", waits[i]);
+    printf("\n");
   } else if (argc > 1 && !strcmp(argv[1], "ini")) {
     HANDLE h = CreateFileA("config.ini", GENERIC_READ | GENERIC_WRITE, 0, 0, OPEN_EXISTING, 0, 0);
     if (h == INVALID_HANDLE_VALUE) fail("cannot open", "config.ini");

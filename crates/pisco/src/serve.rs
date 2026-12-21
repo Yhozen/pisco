@@ -741,7 +741,11 @@ impl Server {
     fn ranged(&self, req: &Req, w: &mut TcpStream, f: &Path, offset: u64, size: u64, ctype: &str, cache: &str) -> std::io::Result<()> {
         use std::io::{Seek, SeekFrom};
         let mut h: Vec<(&str, String)> = vec![("Content-Type", ctype.into()), ("Cache-Control", cache.into()), ("Accept-Ranges", "bytes".into())];
-        let (status, from, len) = match req.header("range").and_then(|r| range(r, size)) {
+        // a file named by its hash: the hash as its validator. Without one a browser keeps no range it was sent
+        let tag = cache.ends_with("immutable").then(|| format!("\"{}\"", req.path.rsplit('/').next().unwrap_or("")));
+        if let Some(t) = &tag { h.push(("ETag", t.clone())); }
+        let same = req.header("if-range").is_none_or(|t| Some(t) == tag.as_deref());   // (a range only of the body it names)
+        let (status, from, len) = match req.header("range").filter(|_| same).and_then(|r| range(r, size)) {
             Some(Ok((a, b))) => { h.push(("Content-Range", format!("bytes {a}-{b}/{size}"))); (206, a, b - a + 1) }
             Some(Err(())) => { h.push(("Content-Range", format!("bytes */{size}"))); return respond(w, 416, &h, b""); }
             None => (200, 0, size),

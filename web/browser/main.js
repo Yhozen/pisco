@@ -50,6 +50,7 @@ import { readImage, httpSource, opfsSource, fileUrl, Drive, driveName } from '..
 import { createKernel } from '../kernel.mjs';
 import { memoryImport, appMemory, checkMemory } from '../memory64.mjs';
 import { startVideo as mediaVideo, startAudio as mediaAudio } from './media.js';
+import { fetchAhead } from './ahead.js';
 import { startNetRing } from '../net-ring.mjs';
 import { wsBackend } from '../net-ws.mjs';
 const q = new URLSearchParams(location.search);
@@ -148,7 +149,8 @@ function render() {
   });
 }
 const log = (s) => { console.log(s); print(s + '\n'); player.recent.push(s); };   // (the page's own lines: in a crash's report too)
-const startPooled = (slot) => { const w = new Worker(new URL('worker.js', import.meta.url), { type: 'module' }); workers.push(w); w.postMessage({ ...boot, pool: { ctl, slot } }); };
+const readAhead = fetchAhead(counted);   // the pieces a worker is about to read
+const startPooled = (slot) => { const w = new Worker(new URL('worker.js', import.meta.url), { type: 'module' }); workers.push(w); w.onmessage = (e) => { if (e.data.ahead) readAhead(e.data.ahead); }; w.postMessage({ ...boot, pool: { ctl, slot } }); };
 const capture = q.get('capture') === '1', hashFrames = q.get('hash') === '1', clockStep = +(q.get('SW_CLOCK') || 0), probe = q.get('probe');
 const post = (path, body, headers = {}) => fetch(path, { method: 'POST', body, headers }).catch(() => {});
 
@@ -751,6 +753,7 @@ async function run(image) {
     const w = new Worker(new URL('worker.js', import.meta.url), { type: 'module' }); workers.push(w);
     let taken = false, left; const leaving = new Promise((r) => { left = r; });   // (its memory taken by its execve's program)
     w.onmessage = async (e) => {
+      if (e.data.ahead) { readAhead(e.data.ahead); return; }
       const m = e.data, one = () => new Int32Array(new SharedArrayBuffer(4)).fill(1);
       pageState?.message?.(m);
       // a fork or an execve: the process waits (worker.js) until its new memory is made, or could not be (the browser
