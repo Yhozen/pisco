@@ -874,6 +874,13 @@ defines, 8 KiB of memory, the control word, TOP and the condition codes, and eve
 <li>vkQuake, <code>GPU=host</code> on an M1, frames 600 to 4,200, runs interleaved on a loaded machine: 93.7 and 108.4 frames a second before, 224.4 and 245.1 after. Shots match as two runs of one build do. <code>tests/gfx/vulkan.sh</code>: 16 of 16.</li>
 </ul>
 
+<h3>AArch64 tests: the exclusive stores against Unicorn <span class="d">2026-12-12</span><span class="tag">PR #296</span></h3>
+<p>Tests only: nothing in <code>rt/</code> or the lifters changes.</p>
+<ul>
+<li><b>Exclusive stores:</b> <code>stxr</code>, <code>stlxr</code>, <code>stxrb</code>, <code>stlxrb</code>, <code>stxrh</code>, <code>stlxrh</code>, <code>stxp</code> and <code>stlxp</code> were checked only against their own statement, since Unicorn's monitor fails a store with no exclusive load before it. <code>emu.c</code> now runs the matching exclusive load (<code>ldxr</code>, <code>ldxrb</code>, <code>ldxrh</code> or <code>ldxp</code> of the same address, into x9 and x10, put back after) before each, so Unicorn checks the store's data and status as for any form. The 8 forms leave <code>UNICORN_WRONG</code>: 55 forms take the statement in place of Unicorn, from 63. <code>check.sh test</code>: 0 differ.</li>
+<li>A store with no exclusive load before it still fails on hardware and succeeds in the lifter's one-thread model; nothing checks that path.</li>
+</ul>
+
 <h3>Vulkan fixture: copies through a compute shader's storage buffer <span class="d">2026-12-12</span><span class="tag">PR #297</span></h3>
 <ul>
 <li><code>fixtures/vulkan/vkcompute.c</code> now goes on, in another submit, to read and write its device-local storage buffer with copies that may go through the buffer's bytes in memory: bytes copied out and in at offsets that are not multiples of 4, a fill, an image filled from rows of 7 bytes, and the image's rows copied back 6 bytes apart. Each result is read through host-visible memory and printed as bytes.</li>
