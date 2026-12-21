@@ -16,6 +16,19 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>The 64-bit runtime: what else a 2016 game's start asks of the system <span class="d">2026-12-21</span><span class="tag">PR #418</span></h3>
+<p>Rise of the Tomb Raider's start, and the libraries linked into its exe, ask the system for a few more things that
+<code>base/windows-x64</code> did not answer. Each now gets the answer its documentation gives:</p>
+<ul>
+<li><b>A C runtime of the 2010s</b> (Bink's, linked statically): <code>HeapSetInformation</code> gives <code>TRUE</code>, and <code>SetHandleCount</code> gives back the count asked for, as Windows NT does.</li>
+<li><b>Where the user is</b>: the United States, as the locale (en-US) says. <code>GetUserGeoID</code> gives nation 244. <code>GetGeoInfoA</code> and <code>GetGeoInfoW</code> give its codes and names. <code>GetLocaleInfoEx</code> gives <code>LOCALE_IGEOID</code> as a number.</li>
+<li><b>The system's folder</b>: <code>GetSystemDirectoryW</code> gives <code>C:\WINDOWS\system32</code>, the base's folder.</li>
+<li><b>Module names</b>: <code>K32GetModuleFileNameExA</code> and <code>K32GetModuleBaseNameA</code>, for the one process there is. A name too long for the buffer is cut, and still terminated.</li>
+<li><b>Folders and files</b>: <code>SHCreateDirectoryExW</code> makes a folder and the missing folders above it. <code>LockFileEx</code> and <code>UnlockFileEx</code> grant their lock at once, since no other process is there to hold one.</li>
+<li><b>The registry and the debugger</b>: <code>RegCreateKeyExA</code> says whether it made the key or opened one that was there. dbghelp's <code>SymSetSearchPath</code> gives <code>TRUE</code>.</li>
+<li><b><code>tests/run.sh win64api</code></b> checks them in 7 more lines (31 in all), each against the documentation.</li>
+</ul>
+
 <h3>A named pipe's server end, for a crash reporter that serves one <span class="d">2026-12-21</span><span class="tag">PR #417</span></h3>
 <p>Rise of the Tomb Raider links Crashpad into its exe. At the start, Crashpad's client makes a named pipe for the
 handler process it means to start, with a security descriptor of its own. It stops the game when the pipe cannot be
