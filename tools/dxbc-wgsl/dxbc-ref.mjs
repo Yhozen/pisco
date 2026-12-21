@@ -6,7 +6,8 @@
 // compared: tools/dxbc-wgsl/diff-page.mjs runs a shader's WGSL on a GPU and this on the same inputs.
 //   import { load, run } from './dxbc-ref.mjs'; const prog = load(bytes); const out = run(prog, setup);
 // Plain JavaScript with no Node module, so that a page runs it too. Not a renderer: textures are sampled with nearest
-// filtering only, and an implicit level of detail only on textures of one level (the check makes its textures so).
+// filtering only, and an implicit level of detail only on textures of one level (the check makes its textures so; lod is
+// computed on textures of any number of levels).
 //
 // Every 32-bit component carries its bits, an error bound and flags. The bound is how far any implementation that
 // keeps Direct3D's and WGSL's precision rules may be from the exact result (a float operation adds its own error to
@@ -134,8 +135,8 @@ export function load(bytes) {
     else if (op === 0x15 || op === 0x16 || op === 0x17) { const s = st.pop(); p.insts[s].end = i; ins.start = s; }
     if (op === 0x30) loops++; else if (op === 0x16) loops--;
     else if (op === 0x06 || op === 0x0a) (p.insts[st[st.length - 1]].cases ??= []).push(i);
-    if ([0x0b, 0x0c, 0x7a, 0x7b, 0x7c, 0x7d].includes(op)) p.deriv = true;
-    if ([0x45, 0x46, 0x4a, 0x49, 0x6c].includes(op)) p.implicit.add(ins.ops[2].idx[0].imm);
+    if ([0x0b, 0x0c, 0x7a, 0x7b, 0x7c, 0x7d, 0x6c].includes(op)) p.deriv = true;
+    if ([0x45, 0x46, 0x4a, 0x49].includes(op)) p.implicit.add(ins.ops[2].idx[0].imm);
     if ([0x48, 0x47].includes(op)) p.explicit.add(ins.ops[2].idx[0].imm);
     if (op === 0x2d || op === 0x3d) p.loads.add(ins.ops[2].idx[0].imm);
     // how constant buffers and inputs are read: as floats or integers (what the inputs to make should look like)
@@ -166,7 +167,7 @@ const TYPES = {
   0x31: T(1, 'f'), 0x32: T(1, 'f'), 0x33: T(1, 'f'), 0x34: T(1, 'f'), 0x36: T(1, 'f'), 0x37: T(1, 'uf'), 0x38: T(1, 'f'), 0x39: T(1, 'f'), 0x3b: T(1, 'u'), 0x3c: T(1, 'u'), 0x3d: T(1, 'u'),
   0x3f: T(0, 'u'), 0x40: T(1, 'f'), 0x41: T(1, 'f'), 0x42: T(1, 'f'), 0x43: T(1, 'f'), 0x44: T(1, 'f'), 0x45: T(1, 'f'), 0x46: T(1, 'f'), 0x47: T(1, 'f'), 0x48: T(1, 'f'), 0x49: T(1, 'f'),
   0x4a: T(1, 'f'), 0x4b: T(1, 'f'), 0x4c: T(0, 'i'), 0x4d: T(2, 'f'), 0x4e: T(2, 'u'), 0x4f: T(1, 'u'), 0x50: T(1, 'u'), 0x51: T(2, 'u'), 0x52: T(1, 'u'), 0x53: T(1, 'u'), 0x54: T(1, 'u'),
-  0x55: T(1, 'u'), 0x56: T(1, 'u'), 0x57: T(1, 'u'), 0x6d: T(1, 'f'), 0x7a: T(1, 'f'), 0x7b: T(1, 'f'), 0x7c: T(1, 'f'), 0x7d: T(1, 'f'), 0x81: T(1, 'f'), 0x82: T(1, 'f'), 0x83: T(1, 'u'),
+  0x55: T(1, 'u'), 0x56: T(1, 'u'), 0x57: T(1, 'u'), 0x6c: T(1, 'f'), 0x6d: T(1, 'f'), 0x7a: T(1, 'f'), 0x7b: T(1, 'f'), 0x7c: T(1, 'f'), 0x7d: T(1, 'f'), 0x81: T(1, 'f'), 0x82: T(1, 'f'), 0x83: T(1, 'u'),
   0x84: T(2, 'u'), 0x85: T(2, 'u'), 0x86: T(1, 'u'), 0x87: T(1, 'u'), 0x88: T(1, 'u'), 0x89: T(1, 'i'), 0x8a: T(1, 'u'), 0x8b: T(1, 'ui'), 0x8c: T(1, 'u'), 0x8d: T(1, 'u'), 0x8e: T(2, 'uf'),
 };
 
@@ -450,6 +451,7 @@ export function run(p, setup) {
     const op = i.op, o = i.ops, ty = TYPES[op] || { d: 1, s: 'f' };
     // derivatives first: they read the other lanes of the quad
     if (op === 0x0b || op === 0x0c || (op >= 0x7a && op <= 0x7d)) { deriv(i); return; }
+    if (op === 0x6c) { lod(i); return; }
     lanes(active, (l) => {
       const ns = o.length - ty.d;
       for (let k = 0; k < ns; k++) { const x = o[ty.d + k]; if (x.type === 6 || x.type === 7) continue; fetchInto(x, l, k); mods(x, k, ty.s[Math.min(k, ty.s.length - 1)]); }
@@ -476,6 +478,42 @@ export function run(p, setup) {
         setF(c, r, err + ulp(fr(r)), f);
       }
       store(o[0], l, 4, i.sat);
+    });
+  }
+
+  // lod: the level of detail a sample would take (the specification's 7.18.11, isotropic: log2 of the longer derivative
+  // in texels of level 0), clamped to the texture's levels, and not clamped. The derivatives are coarse ones: of either
+  // row and either column of the quad
+  function lod(i) {
+    const o = i.ops, t = setup.tex[o[2].idx[0].imm], n = !t ? 0 : t.dim === 'tex1d' ? 1 : t.dim === 'tex3d' || t.dim === 'cube' ? 3 : 2;
+    lanes(active, (l) => { fetchInto(o[1], l, 0); mods(o[1], 0, 'f'); for (let c = 0; c < 4; c++) { derivSrc[l * 4 + c] = sb[c]; derivErr[l * 4 + c] = se[c]; derivF[l * 4 + c] = sf[c]; } });
+    lanes(active, (l) => {
+      const q = l & ~3, full = quads && ((active >>> q) & 15) === 15 && !lost[q] && !lost[q + 1] && !lost[q + 2] && !lost[q + 3];
+      fillR(0);
+      if (!full || !t) { fillR(UNKNOWN); store(o[0], l, 4, i.sat); return; }
+      let f = 0; for (let k = 0; k < 4; k++) for (let c = 0; c < n; c++) f |= derivF[(q + k) * 4 + c] | fflags(asF(derivSrc[(q + k) * 4 + c]));
+      const v = (k, c) => asF(derivSrc[(q + k) * 4 + c]), er = (k, c) => derivErr[(q + k) * 4 + c] + 2 * ulp(fr(v(k, c)));
+      const size = [t.levels[0].w, t.levels[0].h, t.levels[0].d];
+      // the length in texels of the coordinates' difference between pixels a and b, and its error, seen from this pixel
+      const len = (a, b) => {
+        let d = [0, 1, 2].map((c) => (c < n ? v(b, c) - v(a, c) : 0)), e = [0, 1, 2].map((c) => (c < n ? er(a, c) + er(b, c) : 0));
+        if (t.dim === 'cube') { // on the face the coordinates point at (z before y before x), 2 long
+          const c = [v(l & 3, 0), v(l & 3, 1), v(l & 3, 2)], ce = Math.max(er(l & 3, 0), er(l & 3, 1), er(l & 3, 2)), a3 = c.map(Math.abs);
+          const m = a3[2] >= a3[0] && a3[2] >= a3[1] ? 2 : a3[1] >= a3[0] ? 1 : 0, [s2, t2] = [0, 1, 2].filter((k) => k !== m), top = a3[m], next = Math.max(a3[s2], a3[t2]);
+          if (top - next <= 4 * ce || !(top > 0)) f |= UNKNOWN;
+          const on = (k) => (d[k] * c[m] - c[k] * d[m]) / (top * top) / 2, oe = (k) => ((Math.abs(d[k]) + Math.abs(d[m])) * 2 * ce + (e[k] + e[m]) * top + 2 ** -21 * top * (Math.abs(d[k]) + Math.abs(d[m]))) / (top * top) / 2 * 2;
+          d = [on(s2), on(t2), 0]; e = [oe(s2), oe(t2), 0];
+        }
+        return [Math.hypot(d[0] * size[0], d[1] * size[1], n === 3 && t.dim !== 'cube' ? d[2] * size[2] : 0), Math.hypot(e[0] * size[0], e[1] * size[1], n === 3 && t.dim !== 'cube' ? e[2] * size[2] : 0)];
+      };
+      let lo = Infinity, hi = -Infinity;
+      for (const x of [len(0, 1), len(2, 3)]) for (const y of [len(0, 2), len(1, 3)]) { lo = Math.min(lo, Math.max(x[0] - x[1], y[0] - y[1])); hi = Math.max(hi, Math.max(x[0] + x[1], y[0] + y[1])); }
+      const top = t.levels.length - 1, a = Math.log2(Math.max(lo, 0)), b = Math.log2(hi), cl = (x) => Math.max(0, Math.min(top, x));
+      if (!(hi < Infinity)) f |= UNKNOWN;
+      setF(0, (cl(a) + cl(b)) / 2, (cl(b) - cl(a)) / 2 + (b > 0 && top ? 2 ** -19 : 0), f);
+      // (no difference: no logarithm. Direct3D does not say what it gives)
+      setF(1, a > -Infinity ? (a + b) / 2 : 0, (b - a) / 2 + 2 ** -19 * (1 + Math.abs(b)), f | (a > -Infinity ? 0 : UNKNOWN));
+      rswz(o[2]); store(o[0], l, 4, i.sat);
     });
   }
 

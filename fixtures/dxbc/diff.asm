@@ -240,3 +240,49 @@ deriv_rtx_fine r1.z, r0.z
 deriv_rty_fine r1.w, r0.w
 mov o1.xyzw, r1.xyzw
 ret
+
+// levels of detail: clamped and not, of every kind of texture that has one, and levels taken by them (an alpha test's)
+ps_5_0
+in  v0.xyzw TEXCOORD 0
+out o0.xyzw SV_Target 0
+out o1.xyzw SV_Target 1
+dcl_sampler s0, mode_default
+dcl_resource_texture2d (float,float,float,float) t0
+dcl_resource_texture3d (float,float,float,float) t1
+dcl_resource_texturecube (float,float,float,float) t2
+dcl_resource_texture1d (float,float,float,float) t3
+dcl_resource_texture2darray (float,float,float,float) t4
+dcl_input_ps linear v0.xyzw
+dcl_output o0.xyzw
+dcl_output o1.xyzw
+dcl_temps 4
+mul r0.xyzw, v0.xyzw, l(3.0, 0.75, 1.5, 0.01)
+lod r1.xyzw, r0.xyxx, t0.xyzw, s0
+lod r2.x, v0.yzwy, t1.yyyy, s0
+lod r2.y, v0.xyzx, t2.xyzw, s0
+lod r2.z, v0.x, t3.xyyy, s0
+lod r2.w, r0.wwzw, t4.yyyy, s0
+lod_sat r3.xy, -|v0.wzww|, t0.yxxx, s0
+mov o0.xy, r1.xyxx
+mov o0.zw, r3.xxxy
+mov o1.xyzw, r2.xyzw
+ret
+
+ps_4_1
+in  v0.xyzw TEXCOORD 0
+out o0.xyzw SV_Target 0
+dcl_constantbuffer cb0[1], immediateIndexed
+dcl_sampler s0, mode_default
+dcl_resource_texture2d (float,float,float,float) t0
+dcl_input_ps linear v0.xyzw
+dcl_output o0.xyzw
+dcl_temps 2
+lod r0.z, v0.xyxx, t0.yyyy, s0
+mul r0.z, r0.z, cb0[0].x
+lod r0.w, v0.zwzz, t0.xxxx, s0
+sample_l r1.xyzw, v0.xyxx, t0.wxyz, s0, r0.z
+mov o0.x, r1.x
+mov o0.yzw, r0.zzwz
+lt r1.y, r0.w, l(-1.0)
+discard_nz r1.y
+ret
