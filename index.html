@@ -16,6 +16,16 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>The 64-bit runtime: what a 2016 game's start asks of its window and the devices <span class="d">2026-12-21</span><span class="tag">PR #419</span></h3>
+<p>Rise of the Tomb Raider makes its window, sets it up and looks at the devices before its swap chain. Several of the
+functions it calls on the way had no answer in <code>base/windows-x64</code>. Each now gets the answer its documentation gives:</p>
+<ul>
+<li><b>The window</b>: <code>SetWindowPlacement</code> moves the window to its normal rectangle and applies the show command, as <code>ShowWindow</code> does. For a maximised window, the rectangle is where it will be restored to. <code>GetSystemMenu</code> gives no menu: a window drawn in a page has no title bar to open one from.</li>
+<li><b>Rectangles, icons and the cursor</b>: <code>IntersectRect</code>. <code>LoadImageW</code> gives an icon or a cursor as a handle that nothing draws, as <code>LoadIcon</code> does; from a file, only when the file is there. <code>GetPhysicalCursorPos</code> and <code>PhysicalToLogicalPoint</code> treat physical and logical points as the same, since the process sees the screen at 96 DPI.</li>
+<li><b>Devices</b>: <code>GetRawInputDeviceInfoW</code> gives a device's name in wide characters. <code>SetupDiGetClassDevsW</code> gives the same empty set as its narrow form. <code>timeGetDevCaps</code> gives the timer's periods, 1 ms to 1,000,000 ms, as Windows 10 does.</li>
+<li><b><code>tests/run.sh win64api</code></b> checks them in 5 more lines (36 in all), with a window of its own.</li>
+</ul>
+
 <h3>The 64-bit runtime: what else a 2016 game's start asks of the system <span class="d">2026-12-21</span><span class="tag">PR #418</span></h3>
 <p>Rise of the Tomb Raider's start, and the libraries linked into its exe, ask the system for a few more things that
 <code>base/windows-x64</code> did not answer. Each now gets the answer its documentation gives:</p>
