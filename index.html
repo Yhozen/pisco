@@ -16,6 +16,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Galaxy for 64-bit programs: nobody is logged on, and nobody has a name <span class="d">2026-12-21</span><span class="tag">PR #433</span></h3>
+<p>Past its swap chain, Rise of the Tomb Raider asks GOG's Steam wrapper whether the player is logged on and what they are
+called, and the wrapper asks Galaxy's SDK. <code>IUser::IsLoggedOn</code> says no. <code>IFriends::GetPersonaName</code> and
+<code>GetFriendPersonaName</code> give an empty name and the SDK's error for a user who is not signed in.</p>
+
 <h3>The 64-bit runtime: what a 2016 game asks after its swap chain <span class="d">2026-12-21</span><span class="tag">PR #429</span></h3>
 <p>Between its swap chain and its first 300 seconds of frames in Node, Rise of the Tomb Raider asked the system and the C
 runtime for a few things more:</p>
