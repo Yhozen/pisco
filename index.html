@@ -16,6 +16,15 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Random bytes from advapi32, from the base's repeatable generator <span class="d">2026-12-21</span><span class="tag">PR #416</span></h3>
+<p>Rise of the Tomb Raider's crash reporter asks <code>RtlGenRandom</code> for random bytes at its start, and stops when it gets
+none. Neither Windows base answered it, nor <code>CryptGenRandom</code>.</p>
+<ul>
+<li><b><code>RtlGenRandom</code> (<code>SystemFunction036</code>) and <code>CryptGenRandom</code></b> give their bytes from the generator <code>rand_s</code> already uses: <code>SW_RANDOM</code>'s values first, then a generator seeded by <code>SW_SEED</code>. They never take the host's random numbers. So a run can be repeated, and set against Wine's. Both return <code>TRUE</code>. <code>CryptGenRandom</code> fails with <code>NTE_BAD_UID</code> for a provider that <code>CryptAcquireContext</code> did not give.</li>
+<li><b>The spec says so</b>: docs/spec/platforms/windows.md has a section on random numbers. They are repeatable by design and not for secrets.</li>
+<li><b><code>tests/run.sh win64api</code></b> checks both functions. Each returns <code>TRUE</code>, writes the bytes asked for and none after them, and gives other bytes on the next call.</li>
+</ul>
+
 <h3>The lifter reads 64-bit jump tables again once their function is decoded <span class="d">2026-12-21</span><span class="tag">PR #415</span></h3>
 <p>The lifter reads a 64-bit program's jump table when it decodes the <code>jmp</code>. It may get there before the branch that
 holds the table's bound. GOG's <code>steam_api64</code> (a JSON lexer, MSVC's two-level switch) is reached that way through a
