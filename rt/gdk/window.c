@@ -156,8 +156,7 @@ IMP(user32, UpdateWindow) { RET(1); }
 //   set, WM_STYLECHANGED. A style changes no size here (there is no frame); full screen is the app's SetWindowPos
 //   to the monitor's rectangle after it.
 // The windows have no order among themselves: of SetWindowPos's z order only HWND_TOPMOST and HWND_NOTOPMOST do
-// something (WS_EX_TOPMOST). No activation messages: the window is always the active one. No WM_NCCALCSIZE: the
-// client area is the window. SW_TRACE logs each message sent. ----
+// something (WS_EX_TOPMOST). No WM_NCCALCSIZE: the client area is the window. SW_TRACE logs each message sent. ----
 enum { WM_MOVE = 3, WM_SIZE = 5, WM_ACTIVATE = 6, WM_SETFOCUS = 7, WM_KILLFOCUS = 8, WM_ACTIVATEAPP = 0x1C, WM_NCACTIVATE = 0x86,
        WM_SHOWWINDOW = 0x18, WM_GETMINMAXINFO = 0x24, WM_WINDOWPOSCHANGING = 0x46,
        WM_WINDOWPOSCHANGED = 0x47, WM_STYLECHANGING = 0x7C, WM_STYLECHANGED = 0x7D };
@@ -218,11 +217,12 @@ static void min_max(Cpu *c, u64 h, s32 out[8]) {
 // that never hears it takes itself for one in the background: it stands still and reads no keys. The host shows one
 // program, so WM_ACTIVATEAPP comes once, and never says the opposite.
 static void activate(Cpu *c, u64 h) {
+  static int told;   // the program was told that it is the active one
   Window *w = window(h); u64 was = active;
   if (!w || w->style & WS_CHILD || was == h) return;
   main_window = active = h;
   if (was) { tell(c, was, WM_NCACTIVATE, 0, 0); tell(c, was, WM_ACTIVATE, 0, h); }
-  else tell(c, h, WM_ACTIVATEAPP, 1, 0);
+  else if (!told) { told = 1; tell(c, h, WM_ACTIVATEAPP, 1, 0); }
   tell(c, h, WM_NCACTIVATE, 1, 0); tell(c, h, WM_ACTIVATE, 1, was);
   if (was) tell(c, was, WM_KILLFOCUS, h, 0);
   tell(c, h, WM_SETFOCUS, was, 0);
@@ -364,7 +364,8 @@ IMP(user32, GetWindowLongW) { RET((u32)get_long(ARG(0), (s32)ARG(1))); }
 IMP(user32, SetWindowLongW) { RET((u32)set_long(c, ARG(0), (s32)ARG(1), (u32)ARG(2))); }
 IMP(user32, GetWindowLongPtrW) { RET(get_long(ARG(0), (s32)ARG(1))); }
 IMP(user32, SetWindowLongPtrW) { RET(set_long(c, ARG(0), (s32)ARG(1), ARG(2))); }
-// Focus, activation and capture: the title's window has them all, always; each returns the window that had it
+// Focus, activation and capture: the window in front has the first two; asking for them changes nothing (only showing
+// a window does). Each returns the window that had it
 IMP(user32, SetForegroundWindow) { RET(1); }
 IMP(user32, SetFocus) { RET(main_window); }
 IMP(user32, GetFocus) { RET(main_window); }

@@ -225,6 +225,9 @@ static void activation(void) {
   SetWindowPos(front[1], HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE); heard_after("SetWindowPos(2, HWND_TOP)");
   for (int i = 3; i >= 0; i--) DestroyWindow(front[i]);
   heard[0] = 0;
+  front[0] = CreateWindowExW(0, L"hears", L"hears", WS_POPUP, 0, 0, 64, 48, 0, 0, wc.hInstance, 0);
+  ShowWindow(front[0], SW_SHOW); heard_after("all destroyed, a new window 1 shown");
+  DestroyWindow(front[0]); heard[0] = 0;
 }
 
 // What the game's start asks of its window and the devices, each as its documentation answers
