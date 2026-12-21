@@ -6,6 +6,7 @@
 enum { HDEVINFO0 = 0x5E700000 };
 // (class GUID or 0, enumerator, window, DIGCF_* flags): an empty set
 IMP(setupapi, SetupDiGetClassDevsA) { RET(HDEVINFO0); }
+IMP(setupapi, SetupDiGetClassDevsW) { RET(HDEVINFO0); }
 // (set, index, SP_DEVINFO_DATA *): there is no device at any index
 IMP(setupapi, SetupDiEnumDeviceInfo) {
   if (ARG(0) != HDEVINFO0) { SET_LAST_ERROR(6); RET(0); return; }   // ERROR_INVALID_HANDLE

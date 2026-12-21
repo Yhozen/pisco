@@ -8,6 +8,9 @@
 IMP(winmm, timeGetTime) { if (rt_clock_virtual()) rt_clock_polled(); RET((u32)(rt_uptime_us() / 1000)); }   // milliseconds since the system started (an app that waits by reading it moves a virtual clock on)
 IMP(winmm, timeBeginPeriod) { RET(0); }   // TIMERR_NOERROR: the clock is as fine as it gets
 IMP(winmm, timeEndPeriod) { RET(0); }
+// (TIMECAPS *, its size): the periods timeBeginPeriod takes, 1 ms to 1,000,000 ms as Windows 10 says; TIMERR_NOCANDO
+// (97) for no structure or one too small
+IMP(winmm, timeGetDevCaps) { if (!ARG(0) || (u32)ARG(1) < 8) { RET(97); return; } M32(ARG(0)) = 1; M32(ARG(0) + 4) = 1000000; RET(0); }
 enum { MMSYSERR_NOERROR = 0, MMSYSERR_BADDEVICEID = 2, MMSYSERR_INVALHANDLE = 5, MMSYSERR_NODRIVER = 6, JOYERR_UNPLUGGED = 167 };
 IMP(winmm, joyGetNumDevs) { RET(0); }
 IMP(winmm, joyGetDevCapsA) { RET(MMSYSERR_NODRIVER); }

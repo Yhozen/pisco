@@ -21,6 +21,11 @@ K32GetModuleFileNameExA: the same as GetModuleFileNameA's; K32GetModuleBaseNameA
 SHCreateDirectoryExW: 0, again 183, a relative path 161; a file there: LockFileEx 1, UnlockFileEx 1, of no file 0 (error 6); all removed: 1
 RegCreateKeyExA: 0, disposition 1; again: 0, disposition 2
 SymInitialize 1, SymSetSearchPath 1, SymCleanup 1
+SetWindowPlacement, shown normal at 10,20 400x300: 1; the window at 10,20 400x300, visible; GetSystemMenu of a window without WS_SYSMENU: NULL
+IntersectRect: 1, 5,5,10,10; inside one: 1, 2,2,3,3; of two that share nothing: 0, 0,0,0,0
+LoadImageW: IDI_APPLICATION a handle; a file that is not there NULL (error 2); GetPhysicalCursorPos: 1, the same as GetCursorPos's; PhysicalToLogicalPoint: 1, the same point
+GetRawInputDeviceInfoW, a mouse's RIDI_DEVICENAME: 82 characters needed, 82 given, the name 81 long and starting \\?\
+SetupDiGetClassDevsW, all classes: a set; SetupDiDestroyDeviceInfoList: 1; timeGetDevCaps: 0, periods 1 to 1000000 ms; with 4 bytes: 97
 GetFileVersionInfoSizeW of its exe: 732, the handle 0; GetFileVersionInfoW: 1; the block's wLength 364 (size = 2 * wLength + 4: yes); after it "FE2X"
 VerQueryValueW \: 1, 52 bytes, signature 0xfeef04bd, file 1.2.3.4, product 5.6.7.8, type 1
 VerQueryValueW \VarFileInfo\Translation: 1, 4 bytes, language 0x0409, code page 1200

@@ -4,8 +4,9 @@
 // both forms and sizes, GetVersion, RtlGetVersion, the PEB's fields, VerifyVersionInfo, the registry), random bytes
 // (RtlGenRandom, CryptGenRandom), a named pipe's server end and the security descriptors it is made with (as its
 // crash reporter serves one), what else its start asks of the system (its heap's settings, where the user is, file
-// locks, module names, folders, the registry, the debugger's search path), and its own version resource through
-// version.dll, as the game reads its exe's at its start.
+// locks, module names, folders, the registry, the debugger's search path), what its start asks of its window and the
+// devices (a window's placement, an icon, the cursor, raw input's device names, the timer's periods), and its own
+// version resource through version.dll, as the game reads its exe's at its start.
 // It prints one line per check. expected.txt is what each function is documented to answer on Windows 10 22H2
 // (10.0.19045) for a program whose manifest names Windows 10, with the resource of win64api.rc; each line was checked
 // by hand against the documentation, and it was not run under Wine or Windows (there was neither on the machine it
@@ -21,6 +22,8 @@
 #include <aclapi.h>
 #include <shlobj.h>
 #include <dbghelp.h>
+#include <setupapi.h>
+#include <mmsystem.h>
 __declspec(dllimport) DWORD WINAPI K32GetModuleFileNameExA(HANDLE, HMODULE, LPSTR, DWORD);
 __declspec(dllimport) DWORD WINAPI K32GetModuleBaseNameA(HANDLE, HMODULE, LPSTR, DWORD);
 
@@ -190,6 +193,49 @@ static void start_system(void) {
   out(line);
 }
 
+// What the game's start asks of its window and the devices, each as its documentation answers
+static void start_window(void) {
+  WNDCLASSW wc = {0}; wc.lpfnWndProc = DefWindowProcW; wc.hInstance = GetModuleHandleW(0); wc.lpszClassName = L"win64api";
+  RegisterClassW(&wc);
+  HWND w = CreateWindowExW(0, L"win64api", L"win64api", WS_POPUP, 0, 0, 640, 480, 0, 0, wc.hInstance, 0);
+  WINDOWPLACEMENT wp = {sizeof wp}; wp.showCmd = SW_SHOWNORMAL; wp.ptMinPosition.x = wp.ptMinPosition.y = -1; wp.ptMaxPosition.x = wp.ptMaxPosition.y = -1;
+  wp.rcNormalPosition.left = 10; wp.rcNormalPosition.top = 20; wp.rcNormalPosition.right = 410; wp.rcNormalPosition.bottom = 320;
+  BOOL p1 = SetWindowPlacement(w, &wp); RECT r; GetWindowRect(w, &r);
+  sprintf(line, "SetWindowPlacement, shown normal at 10,20 400x300: %d; the window at %ld,%ld %ldx%ld, %s; GetSystemMenu of a window without WS_SYSMENU: %s\n",
+    p1, r.left, r.top, r.right - r.left, r.bottom - r.top, IsWindowVisible(w) ? "visible" : "hidden", GetSystemMenu(w, FALSE) ? "a menu" : "NULL");
+  out(line);
+  RECT a = {0, 0, 10, 10}, b = {5, 5, 20, 20}, c = {2, 2, 3, 3}, o;
+  BOOL i1 = IntersectRect(&o, &a, &b); RECT o1 = o;
+  BOOL i2 = IntersectRect(&o, &a, &c); RECT o2 = o;
+  BOOL i3 = IntersectRect(&o, &b, &c);
+  sprintf(line, "IntersectRect: %d, %ld,%ld,%ld,%ld; inside one: %d, %ld,%ld,%ld,%ld; of two that share nothing: %d, %ld,%ld,%ld,%ld\n",
+    i1, o1.left, o1.top, o1.right, o1.bottom, i2, o2.left, o2.top, o2.right, o2.bottom, i3, o.left, o.top, o.right, o.bottom);
+  out(line);
+  HANDLE icon = LoadImageW(0, MAKEINTRESOURCEW(32512), IMAGE_ICON, 0, 0, LR_SHARED | LR_DEFAULTSIZE);
+  SetLastError(0); HANDLE none = LoadImageW(0, L"C:\\WINDOWS\\Temp\\nothing.ico", IMAGE_ICON, 0, 0, LR_LOADFROMFILE); DWORD le = GetLastError();
+  POINT pc, pp, pl; GetCursorPos(&pc); BOOL c1 = GetPhysicalCursorPos(&pp); pl = pp; BOOL c2 = PhysicalToLogicalPoint(w, &pl);
+  sprintf(line, "LoadImageW: IDI_APPLICATION %s; a file that is not there %s (error %lu); GetPhysicalCursorPos: %d, %s GetCursorPos's; PhysicalToLogicalPoint: %d, %s\n",
+    icon ? "a handle" : "NULL", none ? "a handle" : "NULL", le, c1, pc.x == pp.x && pc.y == pp.y ? "the same as" : "other than", c2, pl.x == pp.x && pl.y == pp.y ? "the same point" : "another point");
+  out(line);
+  RAWINPUTDEVICELIST list[8]; UINT count = 8, size = 0, got = 0; WCHAR name[256] = {0};
+  UINT devices = GetRawInputDeviceList(list, &count, sizeof list[0]);
+  for (UINT i = 0; i < devices && i < 8; i++) if (list[i].dwType == RIM_TYPEMOUSE) {
+    GetRawInputDeviceInfoW(list[i].hDevice, RIDI_DEVICENAME, 0, &size);
+    UINT room = 256; got = GetRawInputDeviceInfoW(list[i].hDevice, RIDI_DEVICENAME, name, &room);
+    break;
+  }
+  UINT len = 0; while (name[len]) len++;
+  sprintf(line, "GetRawInputDeviceInfoW, a mouse's RIDI_DEVICENAME: %u characters needed, %u given, the name %u long and %s\n",
+    size, got, len, name[0] == '\\' && name[1] == '\\' && name[2] == '?' && name[3] == '\\' ? "starting \\\\?\\" : "starting otherwise");
+  out(line);
+  HDEVINFO set = SetupDiGetClassDevsW(0, 0, 0, DIGCF_ALLCLASSES | DIGCF_PRESENT);
+  TIMECAPS tc = {0}; MMRESULT t1 = timeGetDevCaps(&tc, sizeof tc), t2 = timeGetDevCaps(&tc, 4);
+  sprintf(line, "SetupDiGetClassDevsW, all classes: %s; SetupDiDestroyDeviceInfoList: %d; timeGetDevCaps: %u, periods %u to %u ms; with 4 bytes: %u\n",
+    set != INVALID_HANDLE_VALUE ? "a set" : "INVALID_HANDLE_VALUE", SetupDiDestroyDeviceInfoList(set), t1, tc.wPeriodMin, tc.wPeriodMax, t2);
+  out(line);
+  DestroyWindow(w);
+}
+
 static void resource(void) {
   WCHAR self[MAX_PATH]; GetModuleFileNameW(0, self, MAX_PATH);
   DWORD handle = 7, size = GetFileVersionInfoSizeW(self, &handle);
@@ -237,6 +283,7 @@ void start(void) {
   randomness();
   pipes();
   start_system();
+  start_window();
   resource();
   ExitProcess(0);
 }
