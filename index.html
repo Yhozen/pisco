@@ -21,6 +21,15 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 called, and the wrapper asks Galaxy's SDK. <code>IUser::IsLoggedOn</code> says no. <code>IFriends::GetPersonaName</code> and
 <code>GetFriendPersonaName</code> give an empty name and the SDK's error for a user who is not signed in.</p>
 
+<h3>The 64-bit runtime: no HID device, no connection <span class="d">2026-12-21</span><span class="tag">PR #430</span></h3>
+<p>Rise of the Tomb Raider looks for Sony's pads through <code>hid.dll</code> and <code>setupapi.dll</code>, and asks <code>wininet.dll</code> and
+<code>iphlpapi.dll</code> whether there is a network. The 64-bit base now has these DLLs, each answering as Windows does on a
+machine without such a thing:</p>
+<ul>
+<li><b>HID</b>: the interface class's GUID, and no device of it in the list. What reads a device is not answered: nothing can reach it.</li>
+<li><b>The network</b>: a WinINet session opens, no address is found, no connection is reported, and there are no routes.</li>
+</ul>
+
 <h3>The 64-bit runtime: what a 2016 game asks after its swap chain <span class="d">2026-12-21</span><span class="tag">PR #429</span></h3>
 <p>Between its swap chain and its first 300 seconds of frames in Node, Rise of the Tomb Raider asked the system and the C
 runtime for a few things more:</p>
