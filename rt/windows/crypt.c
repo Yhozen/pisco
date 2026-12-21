@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // advapi32's CryptoAPI hashes, for both Windows runtimes: MD5, SHA-1 and SHA-256 (Microsoft's d3dcompiler_47.dll
-// hashes with them). A provider is a token; a hash is a slot in a table, its handle 0x5000 + 4 * slot. Keys,
-// encryption and signatures are not answered (NTE_BAD_ALGID for another algorithm).
+// hashes with them), and its random bytes. A provider is a token; a hash is a slot in a table, its handle 0x5000 + 4 *
+// slot. Keys, encryption and signatures are not answered (NTE_BAD_ALGID for another algorithm).
 #include "../rt.h"
 
 typedef struct { u32 alg, used; u64 len; u32 h[8]; u8 buf[64]; int done; u8 out[32]; } Hash;
@@ -86,6 +86,16 @@ static void acquire(Cpu *c) { if (ARG(0)) MP(ARG(0)) = 0x4F00; RET(1); }
 IMP(advapi32, CryptAcquireContextW) { acquire(c); }
 IMP(advapi32, CryptAcquireContextA) { acquire(c); }
 IMP(advapi32, CryptReleaseContext) { RET(1); }
+// Random bytes, from the base's one generator (rt/ucrt.c's rand_s), never the host's: repeatable by design, so a run
+// can be repeated, and not for secrets (docs/spec/platforms/windows.md). RtlGenRandom (SystemFunction036: buffer,
+// length) and CryptGenRandom(provider, length, buffer): TRUE; a provider CryptAcquireContext did not give, NTE_BAD_UID
+u32 rt_random32(void);
+static void random_bytes(u8 *p, u32 n) { for (u32 i = 0; i < n; i += 4) { u32 v = rt_random32(); memcpy(p + i, &v, n - i < 4 ? n - i : 4); } }
+IMP(advapi32, SystemFunction036) { random_bytes((u8 *)GP(ARG(0)), (u32)ARG(1)); RET(1); }
+IMP(advapi32, CryptGenRandom) {
+  if (ARG(0) != 0x4F00) { SET_LAST_ERROR(0x80090001u); RET(0); return; }
+  random_bytes((u8 *)GP(ARG(2)), (u32)ARG(1)); RET(1);
+}
 // (provider, algorithm, key, flags, &hash)
 IMP(advapi32, CryptCreateHash) {
   u32 alg = (u32)ARG(1);

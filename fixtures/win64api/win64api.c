@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // A 64-bit program that calls the Windows functions a 2016 game's start needed and the 64-bit runtime lacked (Rise
 // of the Tomb Raider, docs/rise-of-the-tomb-raider.md): the version of Windows everywhere it is told (GetVersionEx in
-// both forms and sizes, GetVersion, RtlGetVersion, the PEB's fields, VerifyVersionInfo, the registry), and its own
-// version resource through version.dll, as the game reads its exe's at its start.
+// both forms and sizes, GetVersion, RtlGetVersion, the PEB's fields, VerifyVersionInfo, the registry), random bytes
+// (RtlGenRandom, CryptGenRandom), and its own version resource through version.dll, as the game reads its exe's at
+// its start.
 // It prints one line per check. expected.txt is what each function is documented to answer on Windows 10 22H2
 // (10.0.19045) for a program whose manifest names Windows 10, with the resource of win64api.rc; each line was checked
 // by hand against the documentation, and it was not run under Wine or Windows (there was neither on the machine it
@@ -13,9 +14,11 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <winternl.h>
+#include <wincrypt.h>
 
 __declspec(dllimport) int sprintf(char *, const char *, ...);
 NTSYSAPI NTSTATUS NTAPI RtlGetVersion(RTL_OSVERSIONINFOW *);
+__declspec(dllimport) BOOLEAN WINAPI SystemFunction036(void *, ULONG);   // RtlGenRandom
 
 static void out(const char *s) { DWORD n; WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), s, lstrlenA(s), &n, 0); }
 static char line[512];
@@ -68,6 +71,31 @@ static void versions(void) {
   out(line);
 }
 
+// Random bytes: RtlGenRandom (advapi32's SystemFunction036) and CryptGenRandom. The base's are its repeatable
+// generator's (docs/spec/platforms/windows.md), so what is checked is what Windows promises: TRUE, the bytes asked for
+// written and none after them, and other bytes the next time.
+static const char *filled(const BYTE *a, const BYTE *b, DWORD n) {
+  DWORD changed = 0, after = 0, same = 1;
+  for (DWORD i = 0; i < n; i++) { changed += a[i] != 0xEE; same &= a[i] == b[i]; }
+  for (DWORD i = n; i < n + 3; i++) after += a[i] != 0xEE || b[i] != 0xEE;
+  return !changed ? "nothing written" : after ? "bytes written after them" : same ? "the same bytes again" : "the bytes written, the 3 after them untouched; again: other bytes";
+}
+static void unwritten(BYTE *a, BYTE *b) { for (int i = 0; i < 40; i++) a[i] = b[i] = 0xEE; }
+static void randomness(void) {
+  BYTE a[40], b[40];
+  unwritten(a, b);
+  BOOLEAN r1 = SystemFunction036(a, 37), r2 = SystemFunction036(b, 37);
+  sprintf(line, "RtlGenRandom (SystemFunction036) of 37 bytes: %d, %d; %s\n", r1, r2, filled(a, b, 37));
+  out(line);
+  HCRYPTPROV p = 0;
+  BOOL ok = CryptAcquireContextW(&p, 0, 0, PROV_RSA_FULL, CRYPT_VERIFYCONTEXT);
+  unwritten(a, b);
+  BOOL g1 = CryptGenRandom(p, 37, a), g2 = CryptGenRandom(p, 37, b), g0 = CryptGenRandom(p, 0, a);
+  sprintf(line, "CryptAcquireContextW (PROV_RSA_FULL, CRYPT_VERIFYCONTEXT): %d; CryptGenRandom of 37 bytes: %d, %d; %s; of none: %d\n", ok, g1, g2, filled(a, b, 37), g0);
+  out(line);
+  CryptReleaseContext(p, 0);
+}
+
 static void resource(void) {
   WCHAR self[MAX_PATH]; GetModuleFileNameW(0, self, MAX_PATH);
   DWORD handle = 7, size = GetFileVersionInfoSizeW(self, &handle);
@@ -112,6 +140,7 @@ static void resource(void) {
 
 void start(void) {
   versions();
+  randomness();
   resource();
   ExitProcess(0);
 }

@@ -86,6 +86,16 @@ The functions take no memory from the app's heap: a C runtime asks for the versi
 an app whose manifest names Windows 10; one that does not would be told 6.2, build 9200 there. That case is not
 modelled. Its `version.dll` reads a file's version resource from the app's drive.
 
+## Random numbers
+
+An app's random numbers come from one generator of the base, never from the host: the C runtime's `rand_s`, and
+advapi32's `RtlGenRandom` (`SystemFunction036`) and `CryptGenRandom`, in both Windows bases. It answers `SW_RANDOM`'s
+values first (a session's `random`), then those of a generator seeded by `SW_SEED` (default 1). So a run can be
+repeated, and set against Wine's. They are repeatable by design and not for secrets: a key, a token or an id an app
+makes from them is the same in each run with the same seed. The functions answer as Windows does otherwise: `TRUE`,
+and the bytes asked for written; `CryptGenRandom` with a provider `CryptAcquireContext` did not give fails
+(`NTE_BAD_UID`).
+
 ## The processors
 
 An app is told it runs on the processors its recipe says, `cpu.processors`, one when the recipe says nothing; never
