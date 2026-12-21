@@ -16,6 +16,16 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Tobii's Stream Engine, with no eye tracker <span class="d">2026-12-21</span><span class="tag">PR #423</span></h3>
+<p><code>base/windows-x64</code> has a library <code>tobii</code>. It answers for <code>stream_engine.dll</code>, the client library of Tobii's eye
+trackers, as it answers on a PC with no tracker. Rise of the Tomb Raider's exe imports nine of its functions. At
+its start it calls three: <code>tobii_initialize</code> with no allocator and no log of its own, then
+<code>tobii_enumerate_local_device_urls</code>, which finds no tracker, and <code>tobii_terminate</code>. Each gives
+<code>TOBII_ERROR_NO_ERROR</code>. The game makes a device's context only when a tracker was found. <code>tobii_context_create</code>
+and the five functions that take a context are not answered, so they stop the run.</p>
+<p><code>tests/run.sh win64libs</code> runs a second program, <code>fixtures/win64libs/tobii.c</code>, which calls the library as the game
+does: 3 lines. With the argument <code>unanswered</code> it calls <code>tobii_context_create</code>, and the run must stop with that name.</p>
+
 <h3>GOG Galaxy's SDK for 64-bit programs, with nobody signed in <span class="d">2026-12-21</span><span class="tag">PR #422</span></h3>
 <p><code>base/windows-x64</code> has a library <code>galaxy</code>. It answers for <code>Galaxy64.dll</code> as the SDK answers on a PC where the GOG
 Galaxy client is not installed, as the 32-bit one does for BioShock Remastered. Rise of the Tomb Raider ships GOG's
