@@ -11,7 +11,8 @@
 #   2. pisco run (Node): bigread reads every file, and ranges of big.bin, and each is what tests/bigapp.mjs reads from
 #      the folder; config.ini written, and read back on the next run (--saves). Node's peak memory under BIGAPP_RSS_MB.
 #   3. with Chrome (CHROME, or the system's): pisco open's page, and tools/web-export.mjs's tree (when the disk has room
-#      for its copy) served by tools/serve.mjs: bigread reads big.bin's ranges, some files whole, and config.ini.
+#      for its copy) served by tools/serve.mjs: bigread reads big.bin's ranges, some files whole, and config.ini. Each
+#      page has BIGAPP_PAGE_SECONDS (600) to end.
 # Skipped, with a line that says why, without llvm-mingw or with less free disk than three times the app.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
@@ -108,16 +109,21 @@ if [ -z "$chrome" ] || [ ! -x "$chrome" ]; then echo "skip  the page: no Chrome 
 export CHROME=$chrome
 smalls=(small/s3.txt data/00/part-0000.bin small/empty.dat)
 grep -E "^file ($(IFS='|'; echo "${smalls[*]}")) " "$T/expect.txt" | sort > "$T/page-want.txt"; cat "$T/ranges-want.txt" >> "$T/page-want.txt"; echo "ini 3 run=1" >> "$T/page-want.txt"
+SECONDS_A_PAGE=${BIGAPP_PAGE_SECONDS:-600}
 page() { # name, then run-chrome's arguments, for each of bigread's three runs; with URL=<address> pisco open's
-  local name=$1; shift; : > "$T/$name.txt"
+  local name=$1 st n=0; shift; : > "$T/$name.txt"
   for args in "${smalls[*]}" "ranges big.bin ${ranges[*]}" "ini"; do
     if [ "$name" = open ]; then
       local port; port=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
       $P open "$T/image" --no-browser --port "$port" -- $args > "$T/open.out" 2>&1 & local op=$!; pids+=($op)
       local url=""; for _ in $(seq 100); do url=$(grep -o 'http://[^ ]*' "$T/open.out" | head -1); [ -n "$url" ] && break; sleep 0.2; done
       [ -n "$url" ] || fail "pisco open printed no address: $(tail -3 "$T/open.out")"
-      URL=$url TIMEOUT=600 node tools/run-chrome.mjs >> "$T/$name.log" 2>&1; kill $op 2> /dev/null; wait $op 2> /dev/null
-    else TIMEOUT=600 node tools/run-chrome.mjs "$@" $args >> "$T/$name.log" 2>&1; fi
+      URL=$url TIMEOUT=$SECONDS_A_PAGE node tools/run-chrome.mjs > "$T/$name.run" 2>&1; st=$?; kill $op 2> /dev/null; wait $op 2> /dev/null
+    else TIMEOUT=$SECONDS_A_PAGE node tools/run-chrome.mjs "$@" $args > "$T/$name.run" 2>&1; st=$?; fi
+    cat "$T/$name.run" >> "$T/$name.log"; n=$((n + 1))
+    # (a page that hangs has read nothing wrong: said as what it is, with the last lines it printed)
+    [ $st != 124 ] || fail "$name: page $n of 3 (bigread $args) did not end in $SECONDS_A_PAGE s; its last lines: $(tail -5 "$T/$name.run")"
+    [ $st = 0 ] || fail "$name: page $n of 3 (bigread $args) ended with exit code $st; its last lines: $(tail -5 "$T/$name.run")"
   done
   grep -E '^(file|range|ini) ' "$T/$name.log" | tr -d '\r' > "$T/$name.got"
   sort <(grep '^file ' "$T/$name.got") > "$T/$name.txt"; grep -v '^file ' "$T/$name.got" >> "$T/$name.txt"
