@@ -2,7 +2,8 @@
 // fixtures/d3d11-views/views.c: textures seen through views, in Direct3D 11. A Windows program of our own that writes
 // its shaders itself (../d3d11-many/sm4.h): no shader compiler, no game file.
 //   - a pixel shader writes a texture through an unordered access view (RWTexture2D<float4>), in formats the shader
-//     does not name: the view has them. Each draw covers a target of 16 x 4 pixels, and writes the texture's 64 texels
+//     does not name: the view has them. Each draw covers a target of 16 x 4 pixels, and writes the texture's 64 texels.
+//     The same shader reads a constant buffer, and another texture through a filter
 // The textures are read back and compared with what this program works out by itself. A line a format (" gpu ": Node's
 // null back end runs no shader).
 #define COBJMACROS
@@ -36,17 +37,20 @@ static ID3D11VertexShader *vertex_shader(void) {
   check(ID3D11Device_CreateInputLayout(dev, &e, 1, code, n, &l), "CreateInputLayout"); ID3D11DeviceContext_IASetInputLayout(ctx, l);
   return v;
 }
-// u1[pixel] = the pixel's place * (1/16, 1/4) - (1/32, 1/8), then 1/2 and 1; the target gets 1/4 (version 5.0)
+// u1[pixel] = the pixel's place * (1/16, 1/4) - (1/32, 1/8), then 1/2 and 1; the target gets t0's middle through s0,
+// a filter, times cb0[0] (version 5.0)
 static ID3D11PixelShader *pixel_shader(void) {
   static unsigned char code[2048]; Sm4 s; ID3D11PixelShader *p;
   memset(&s, 0, sizeof s); sm4_begin(&s, 0); s.w[0] = 0x50;
+  sm4_dcl_cb(&s, 0, 1); sm4_dcl_sampler(&s, 0); sm4_dcl_texture2d(&s, 0);
   sm4_op(&s, DCL_UAV_TYPED | 3 << 11); sm4_reg(&s, T_UAV, 1); sm4_word(&s, 0x5555);
   sm4_op(&s, DCL_INPUT_PS_SIV | 4 << 11); sm4_dst(&s, T_IN, 0, 3); sm4_word(&s, 1);
   sm4_dcl_output(&s, 0, 15); sm4_dcl_temps(&s, 2);
   sm4_op(&s, OP_FTOI); sm4_dst(&s, T_TEMP, 0, 15); sm4_src(&s, T_IN, 0, SWZ(0, 1, 1, 1));
   sm4_op(&s, OP_MAD); sm4_dst(&s, T_TEMP, 1, 15); sm4_src(&s, T_IN, 0, SWZ(0, 1, 1, 1)); sm4_imm4(&s, 0.0625f, 0.25f, 0, 0); sm4_imm4(&s, -0.03125f, -0.125f, 0.5f, 1);
   sm4_op(&s, OP_STORE_UAV); sm4_dst(&s, T_UAV, 1, 15); sm4_src(&s, T_TEMP, 0, XYZW); sm4_src(&s, T_TEMP, 1, XYZW);
-  sm4_op(&s, OP_MOV); sm4_dst(&s, T_OUT, 0, 15); sm4_imm4(&s, 0.25f, 0.25f, 0.25f, 0.25f);
+  sm4_op(&s, OP_SAMPLE); sm4_dst(&s, T_TEMP, 0, 15); sm4_imm4(&s, 0.5f, 0.5f, 0, 0); sm4_src(&s, T_TEXTURE, 0, XYZW); sm4_reg(&s, T_SAMPLER, 0);
+  sm4_op(&s, OP_MUL); sm4_dst(&s, T_OUT, 0, 15); sm4_src(&s, T_TEMP, 0, XYZW); sm4_cb(&s, 0, 0, XYZW);
   sm4_op(&s, OP_RET); sm4_end(&s);
   unsigned n = dxbc_build(code, ps_in, 1, ps_out, 1, &s);
   check(ID3D11Device_CreatePixelShader(dev, code, n, 0, &p), "CreatePixelShader");
@@ -93,6 +97,14 @@ int main(void) {
   check(ID3D11Device_CreateRasterizerState(dev, &rd, &rs), "CreateRasterizerState");
   ID3D11Texture2D *target = texture(DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET); ID3D11RenderTargetView *rtv;
   check(ID3D11Device_CreateRenderTargetView(dev, (ID3D11Resource *)target, 0, &rtv), "CreateRenderTargetView");
+  // t0: four texels, 64 and 192 by turns: 128 in the middle with a linear filter; cb0: a half
+  static const unsigned char four[16] = {64, 64, 64, 64, 192, 192, 192, 192, 192, 192, 192, 192, 64, 64, 64, 64}; static const float halves[4] = {0.5f, 0.5f, 0.5f, 0.5f};
+  D3D11_TEXTURE2D_DESC td = {2, 2, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0}, D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, 0}; D3D11_SUBRESOURCE_DATA ti = {four, 8, 0}, ci = {halves, 0, 0};
+  ID3D11Texture2D *small; ID3D11ShaderResourceView *srv; ID3D11SamplerState *sampler; ID3D11Buffer *cb; D3D11_BUFFER_DESC cd = {sizeof halves, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0};
+  D3D11_SAMPLER_DESC sd = {0}; sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR; sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP; sd.ComparisonFunc = D3D11_COMPARISON_NEVER; sd.MaxAnisotropy = 1; sd.MaxLOD = D3D11_FLOAT32_MAX;
+  check(ID3D11Device_CreateTexture2D(dev, &td, &ti, &small), "CreateTexture2D"); check(ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)small, 0, &srv), "CreateShaderResourceView");
+  check(ID3D11Device_CreateSamplerState(dev, &sd, &sampler), "CreateSamplerState"); check(ID3D11Device_CreateBuffer(dev, &cd, &ci, &cb), "CreateBuffer");
+  ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &srv); ID3D11DeviceContext_PSSetSamplers(ctx, 0, 1, &sampler); ID3D11DeviceContext_PSSetConstantBuffers(ctx, 0, 1, &cb);
   UINT stride = 16, zero = 0; D3D11_VIEWPORT vp = {0, 0, W, H, 0, 1};
   ID3D11DeviceContext_VSSetShader(ctx, vertex_shader(), 0, 0); ID3D11DeviceContext_PSSetShader(ctx, pixel_shader(), 0, 0);
   ID3D11DeviceContext_IASetVertexBuffers(ctx, 0, 1, &vb, &stride, &zero); ID3D11DeviceContext_IASetPrimitiveTopology(ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);

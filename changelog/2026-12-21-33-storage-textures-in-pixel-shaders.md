@@ -10,4 +10,4 @@ it. Rise of the Tomb Raider's hair does this twice a frame.
   ([docs/spec/shaders.md](https://github.com/Yhozen/pisco/blob/main/docs/spec/shaders.md#storage-textures)).
 - **A format the device cannot store into**: the draw is left out, and the log's count of skipped draws names both formats.
 - **`tests/run.sh d3d11views d3d11viewsgfx`**: a program of our own writes five formats from a pixel shader and compares
-  each texel. A second start makes the recorded pipelines ahead of their draws.
+  each texel. A second start makes the pipelines the first one recorded.

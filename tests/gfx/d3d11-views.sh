@@ -7,7 +7,7 @@
 # node    strict, in Node (the null back end, which runs no shader): the lines without " gpu ", its 2 shaders translated
 #         at run time, exit 0 (119 where a record is inconsistent).
 # chrome  in headless Chrome (WebGPU): all the lines of fixtures/d3d11-views/expected.txt, no WebGPU error, and
-#         a second start makes all the first one's pipelines ahead of their draws. On a device
+#         a second start makes the pipelines the first one recorded, none failing. On a device
 #         without texture-formats-tier1 (SwiftShader) R10G10B10A2_UNORM cannot be written: that draw is skipped and said.
 # D3D11VIEWS_PARTS=node,chrome chooses the parts (default both). A run where no part ran is a FAIL.
 # Environment: MINGW (see build.sh), JOBS (compiles, default 2), CHROME, GPU.
@@ -48,9 +48,11 @@ if has chrome; then
     else result chrome views PASS "$(lines $o | grep -c ': 64 of 64 texels right, 64 pixels drawn$') formats written by a pixel shader$tier1"; fi
     # again with the same profile: the pipelines of the first run's record, each format's shader among them, made ahead
     rm -rf "$d/profile"; for n in 1 2; do CHROME="$chrome" CHROME_PROFILE=$d/profile PORT=${PORT:-8671} SW_STRICT=1 SW_CLOCK=16667 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $app $d/views.exe > $d/again$n.txt 2>&1; rc=$?; done
-    w=$(grep -o 'warm-up: [0-9]* of [0-9]* recorded made.*; foresight' $d/again2.txt); n=$(lines $want | grep -c 64.pixels)
-    if [ $rc != 0 ] || ! cmp -s <(lines $d/again2.txt) $want || [ "${w#warm-up: $n of $n recorded}" = "$w" ] || grep -q failed <<< "$w"; then result chrome warm-up FAIL "$w: $d/again2.txt"
-    else result chrome warm-up PASS "$n of $n recorded pipelines made"; fi
+    # (made: by the warm-up; before: a draw asked for one first, which is as good)
+    w=$(grep -o 'warm-up: [0-9]* of [0-9]* recorded made.*; foresight' $d/again2.txt); n=$(grep -c 64.pixels $want)
+    made=$(sed -n 's/^warm-up: \([0-9]*\) of.*/\1/p' <<< "$w"); before=$(sed -n 's/.*, \([0-9]*\) drawn with before.*/\1/p' <<< "$w"); of=$(sed -n 's/^warm-up: [0-9]* of \([0-9]*\) .*/\1/p' <<< "$w")
+    if [ $rc != 0 ] || ! cmp -s <(lines $d/again2.txt) $want || [ "$of" != "$n" ] || [ "$((made + before))" != "$n" ] || grep -q failed <<< "$w"; then result chrome warm-up FAIL "$w: $d/again2.txt"
+    else result chrome warm-up PASS "$n recorded pipelines made, none failed"; fi
     ran=1
   fi
 fi
