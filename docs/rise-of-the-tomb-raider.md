@@ -422,19 +422,53 @@ Galaxy's `IStorage`, the 64-bit Galaxy answer needs a storage that keeps files, 
   `d3d11-many`, `d3d11-pipes`, `d3d11-queries`, `d3d11-formats`, `dxbc`, `memory64` (the reservation),
   `wasapi`, `rawinput`, `saves`, `user-folders`, `threads`, `waits`, `bigread`, `sse41`.
 
-## A first lift
+## The first lift (RT1, 2026-12-21)
 
-The next step would be RT1, on the heavy lock. Measured on other games, 64-bit code is 16 to 18 bytes of wasm and
-0.3 to 0.45 ms of clang an instruction ([ezengine.md](ezengine.md)). About 4.4 million instructions (the exe 3.3
-million, `steam_api64` 0.9 million, the rest 0.2 million) would then give:
+`tests/run.sh rottr` builds the six images from the installed folder with the recipe's choices (wasm64, 32 C files,
+`-O2`). It checks the images' hashes first and skips without the game (`ROTTR_DIR`). Measured on the M1 with four
+jobs:
 
-- a wasm64 module of 70 to 80 MB;
-- 22 to 33 CPU-minutes of clang, 6 to 9 minutes on four cores with about 8 GB of memory;
-- a build folder of about 1 GB;
-- a lift of about a minute (BioShock's 4.7 million took 45 s).
+| | |
+|---|---|
+| functions | 67,095 in 6 images, 3,867,215 instructions |
+| imports | 1,326, of which 196 are between the images |
+| jump tables | 958 recovered; 109 `jmp reg` left as indirect calls |
+| AVX instructions lifted as traps | none |
+| not lifted | 77 instructions (0.002 %) |
+| the lift | 10.4 s, 0.88 GB at most |
+| the build | 124 s (435 CPU-seconds), its largest process 1.02 GB, no swapping |
+| C | 230 MB in 32 files |
+| `app.wasm` | 67 MB (17.3 bytes an instruction); Node compiles it in 120 ms |
+| a build again, its C unchanged | 15 s |
 
-Its first results would be the count of instructions not lifted, the jump tables left unresolved, and the imports
-nothing answers.
+The census had guessed 4.4 million instructions and 6 to 9 minutes. The real count is lower because the lifter
+decodes only the code that can be reached. Clang took 0.11 ms an instruction, a third of what ezEngine's code took.
+
+The 77 instructions not lifted, by kind:
+
+| kind | count | where |
+|---|---|---|
+| `loop` | 38 | data decoded as code, mostly in two runs in the exe |
+| `in` | 14 | data decoded as code (the exe, `bink2w64`) |
+| `out` | 8 | the same |
+| `rcr` | 6 | `steam_api64`'s static C runtime, its math: real code, two of them `rcr edx,1` |
+| `sal` | 5 | data decoded as code |
+| `pushfq`, `popfq` | 3 and 1 | Crashpad's `CaptureContext` (a crash's path), and data |
+| `sti`, `xlatb` | 1 each | data |
+
+Each of them is lifted as a trap that names its address. Only Crashpad's and `steam_api64`'s are real code. The
+first runs in Node did not reach any of them.
+
+212 of the 1,130 imports that go to the runtime have no answer:
+- the census's 180;
+- 10 more from `bink2w64` (its C runtime's start: `HeapSetInformation`, `SetHandleCount`, the environment);
+- `galaxy64`'s 13 and `stream_engine`'s 9, which the recipe marks as the runtime's to answer.
+
+By DLL: user32 50, kernel32 38, the C runtime 35, galaxy64 13, hid 12, gdi32 11, stream_engine 9, crypt32 7,
+advapi32 6, winmm 6, msacm32 6, setupapi 4, wininet 4, shell32 3, ws2_32 2, and one each from dbghelp, faultrep,
+shlwapi, iphlpapi, uxtheme and comdlg32. The functions the game loads by name are the census's: XInput 1.4,
+`version.dll`, `wintrust.dll`, `dsound.dll`, two of IMM's, two of the kernel's display functions and
+`EnumDisplayDevicesA`.
 
 ## Not found out
 

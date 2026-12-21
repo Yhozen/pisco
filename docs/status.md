@@ -33,6 +33,7 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | simple-triangle-desktop | windows-x64 | starts | Wine | `st` |
 | simple-pbr | windows-x64 | starts | Wine | `pbr` |
 | desire | windows-x64 | plays | Wine | `desireplay`, `desire` |
+| rise-of-the-tomb-raider | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`) | none yet | `rottr` |
 | ez-mesh-render | windows-x64 | builds | Wine | none yet |
 | ez-asteroids | windows-x64 | builds | Wine | none yet |
 | ez-testing-chambers | windows-x64 | builds | Wine | none yet |
@@ -261,12 +262,14 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   modules translate; the other 10 need features the device does not report): about 110 frames a second on the
   Mac's GPU.
 - **Rise of the Tomb Raider** ([rise-of-the-tomb-raider.md](rise-of-the-tomb-raider.md)), GOG's build: census
-  done (RT0), nothing lifted yet. A 64-bit game on Direct3D 11 or 12 with FMOD Ex and Scaleform in its exe, GOG's
+  done (RT0), and its code builds from an installed folder (RT1): `tests/run.sh rottr` lifts its six images (3.87
+  million instructions, 77 not lifted, 958 jump tables) and compiles a wasm64 module of 67 MB in about 2 minutes on
+  the M1. A 64-bit game on Direct3D 11 or 12 with FMOD Ex and Scaleform in its exe, GOG's
   stand-in for Steam's API over Galaxy, and no copy protection. The base answers 421 of the 601 imports that are
   not the game's own DLLs. The 113,373 shaders of its archives are DXBC; `dxbc2wgsl.js` translates all but the 88
   hull and 146 domain shaders and 341 that use `lod`, and of the exe's 900 all but its 66 geometry shaders and 7
   others. The engine reserves 3 GiB at start, so it is a wasm64 app. Direct3D 11 first; its Direct3D 12 path is the
-  last milestone (RT7). Next: its code built from an installed folder (RT1).
+  last milestone (RT7). Next: its start in Node, strict (RT2).
 - **Files' times**: a zip step's files keep their times in the image (the `app` layer's tar mtimes, not in the tree
   digest), and the runtime reports them (`host_mtime`; GetFileAttributesExW, FindFirstFile,
   GetFileInformationByHandle, `_stat64`). MeshRenderSample's shader cache stores its sources' times: with every

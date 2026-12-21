@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The recipe for Rise of the Tomb Raider: 20 Year Celebration (2016, Crystal Dynamics and Nixxes; Direct3D 11 and 12),
+# GOG's build 1.0.1.2, from the person's installed game. What is known of the game on PISCO: docs/rise-of-the-tomb-raider.md.
+#
+# Level: builds, its code only (RT1). `pisco build` has not made its 27 GB image yet: the code is built from the
+# installed folder by tests/gfx/rottr.sh (`tests/run.sh rottr`).
+schema = 1
+name = "rise-of-the-tomb-raider"
+from = "base/windows-x64:1"
+
+[about]
+display_name = "Rise of the Tomb Raider"
+version = "1.0.1.2"
+revision = 1
+notes = "GOG's DRM-free build, ported unmodified. GOG's stand-in for Steam's API runs as shipped; the runtime answers GOG Galaxy as on a PC without its client: nobody is signed in."
+
+[[input]]
+id = "game"
+kind = "folder"
+file = "ROTTR"
+# the tree digest of GOG's installed game, 150 files (27 GB): build 59049891220887773 in English
+sha256 = "sha256:56c24f09e74b38651a7540f16db7b185cb5eca48241025d67c9c55fe1ce1cd28"
+where = "your own copy from GOG, installed: the folder that holds ROTTR.exe (pisco build --input game=<folder>, or the environment variable ROTTR)"
+
+[[extract]]
+kind = "folder"
+input = "game"
+app = 'C:\GOG Games\Rise of the Tomb Raider'
+
+[run]
+exe = 'C:\GOG Games\Rise of the Tomb Raider\ROTTR.exe'
+display = "1280x720"
+# the settings window Nixxes' code shows before the game unless told not to (docs/rise-of-the-tomb-raider.md)
+args = ["-nolauncher"]
+
+[dll]
+# GOG Galaxy's SDK 1.152, which steam_api64.dll (GOG's stand-in for Steam's API, lifted and run as shipped) imports.
+# The runtime is to answer as the SDK does where the Galaxy client is not installed: nobody is signed in. Not lifted:
+# 4.65 million instructions with a network stack of their own, for that one answer. The 64-bit answer is not in the
+# base yet, so its 13 functions are unanswered imports for now
+"galaxy64.dll" = "builtin"
+# Tobii's eye tracker client: to be answered as no tracker found (not in the base yet either)
+"stream_engine.dll" = "builtin"
+
+[registry]
+# Direct3D 11 first: with EnableDX12 at 0 the game makes no Direct3D 12 device (docs/rise-of-the-tomb-raider.md).
+# Its type and the other settings are checked by the start (RT2)
+'HKCU\Software\Crystal Dynamics\Rise of the Tomb Raider\Graphics' = { EnableDX12 = 0 }
+
+[hints.pisco]
+# the engine reserves 3 GiB of address space at its start: more than a wasm32 module's 4 GiB can hold beside the rest
+width = "wasm64"
+# about 4.4 million instructions: the C in 32 files
+split = 32
+# without GVN's search for the store a load depends on, as BioShock and ezEngine (docs/ezengine.md, With main's lifter)
+opt = "-O2 -mllvm -enable-gvn-memdep=false"
