@@ -5,8 +5,8 @@
 # 35 formats are read through a view whose first element is the 3rd, 23 written so, one added to; the buffers are read
 # back and compared with what the program works out. fixtures/d3d11-typed/build.sh builds it, tools/build-app.sh lifts
 # it on base/windows-x64.
-# node    strict, in Node (the null back end, which runs no shader): the lines without " gpu ", its shaders translated at
-#         run time, all records consistent; and its WGSL validated by naga where that is installed.
+# node    strict, in Node (the null back end, which runs no shader): the lines without " gpu ", its 8 shaders translated
+#         at run time, exit 0 (119 where a record is inconsistent).
 # chrome  in headless Chrome (WebGPU): all the lines of fixtures/d3d11-typed/expected.txt, no WebGPU error, and the log
 #         names the one view that is not written (R16_FLOAT, 2 bytes an element), once.
 # D3D11TYPED_PARTS=node,chrome chooses the parts (default both). A run where no part ran is a FAIL.
@@ -31,8 +31,7 @@ if has node; then
   t=$(grep -c 'translated at run time' $o)
   if [ $rc != 0 ]; then result node typed FAIL "exit $rc: $o"
   elif ! cmp -s <(lines $o | grep -v ' gpu ') <(grep -v ' gpu ' $want); then result node typed FAIL "prints otherwise than $want: $o"; diff <(lines $o | grep -v ' gpu ') <(grep -v ' gpu ' $want) | head -4
-  elif [ "$t" = 0 ] || grep -q 'no translation' $o; then result node typed FAIL "$t shaders translated at run time: $o"
-  elif ! grep -q '^pisco: gpu (null back end): .*; 0 of the records were inconsistent$' $o; then result node typed FAIL "$(grep '^pisco: gpu (null' $o | head -1)"
+  elif [ "$t" != 8 ] || grep -q 'no translation' $o; then result node typed FAIL "$t of its 8 shaders translated at run time: $o"
   else result node typed PASS "$t shaders translated, all records consistent"; fi
   ran=1
 fi
