@@ -149,7 +149,9 @@ share, which is what a real GPU would leave as the cost:
 - The pipeline, a vertex buffer at its offset and the index buffer are set only when they differ from what the pass
   has. The dynamic offset goes in a `Uint32Array`, not a new array.
 - A record that finishes at once costs no promise (`ring.js`: it awaited every record). The writer is woken when the
-  ring is empty, when an eighth of it was read, and before a record that takes its time: not once a record.
+  ring is empty, when an eighth of it was read, and before a record that takes its time: not once a record. (The
+  null back end in Node gave a promise for every record all the same until 2026-12-21: its `handle` was `async`;
+  [speed.md](speed.md#narbacular-drops-drift-since-040-2026-12-21).)
 
 Left as it is: the uniform blocks' upload, 256 bytes a draw (WebGPU's alignment for a dynamic offset), 230 ms of the
 1,033.

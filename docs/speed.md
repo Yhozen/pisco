@@ -393,9 +393,68 @@ deleted):
   profile of the whole session each (`node --cpu-prof`): Node's main thread busy 1,611 ms at the baseline and
   1,726 ms at `main`, the app's thread 7,502 and 7,812 ms; one run each, not a measure.
 
-Not known: where the 5 % go on GitHub's runners. Not done: #373 split into its `web/` and `rt/` parts, each against
-its parent on the runners, several runs each. `tools/perf/baseline` is not moved, so the nightly fails this job
-until it is, or until the cost is found; #406 stays open.
+**Where it goes, by thread** (measured after, on 2026-12-21). `tools/perf/frames.mjs` was made to write each
+thread's CPU time (`/proc/<pid>/task/<tid>/schedstat`) at each checkpoint, in a workflow of a branch made for this
+(runs 50819973116, 50822323968 and 50824273040; the branch is deleted). Six rounds a job, on GitHub's runners (4
+vCPUs: AMD EPYC 7763, 9V45 and 9V74, Intel Xeon 6973P-C and 6975P-C). The window is `level-title` to `level-hint`
+(390 frames) and not the gate's `level`: that one ends where the session does, and the app's threads are often gone
+when it is read. A side's number is the median of its runs (base and base again together), in CPU ms a frame.
+`main` (9abdce2) against the baseline, four jobs:
+
+| Thread | baseline | `main` | |
+| --- | --- | --- | --- |
+| Node's main thread: the null back end | 0.20 to 0.25 | 0.26 to 0.30 | +20 to +31 % |
+| V8's own threads (`V8Worker`: the garbage collector's helpers, the compiler) | 0.24 to 0.26 | 0.29 to 0.33 | +21 to +25 % |
+| the app's thread: the lifted code | 0.74 to 1.00 | 0.75 to 1.02 | +1.0 to +2.3 % |
+| all | 1.19 to 1.50 | 1.31 to 1.62 | +7.3 to +10 % |
+
+Two jobs of `main` against itself: each thread within 3.2 %, all within 1 %.
+
+- **Not the lifted code.** The app's thread is 1 to 2 % slower. #373's runtime part leaves Narbacular Drop's
+  `app.wasm` the same bytes (8,901,575 at its parent and at it); #373 against its parent, two jobs: Node's main
+  thread +14 and +16 %, the app's and V8's threads within 2 %. Its parent with only #373's `web/`: the main thread
+  +7 and +11 %.
+- **Node's main thread and V8's threads, 40 % of what the gate counts, grew by a fifth to a third.** With the null
+  back end's account turned off (a patch made for this: no count of writes, no list by address, no account at each
+  present), `main` against `main`, three jobs: the level -2.4, -3.8 and -3.4 % in the gate, the main thread -9 to
+  -27 %, V8's threads -13 to -17 %.
+- **Profiles** (`node --cpu-prof`, a sample each 100 µs, and `--trace-gc`; two jobs on EPYC 9V74): the main thread
+  busy 0.27 and 0.35 ms a frame at the baseline, 0.37 and 0.42 at `main`; of that the garbage collector 0.032 and
+  0.035, then 0.069 and 0.061. Scavenges 0.110 and 0.108 a frame, then 0.117 and 0.122, each longer (0.23 ms, then
+  0.31); at `main` two full collections in the session, at the baseline none.
+
+What the null back end did for each of Direct3D 9's records (in this window 167 draws a frame, six vertex buffers
+made and six destroyed, fifteen locks), and did not need to:
+
+- **a trace line's text made for every record, the trace off too** (`trace()` checked after it was given the
+  text). Before 0.4.0 already. Without it V8's threads take half the time: it made most of the garbage.
+- **a promise for every record**, so the ring's reader woke the writer at every record: `null.js`'s `handle` was
+  `async`. Since #358, whose reader wants a promise only from a record that must finish before the next
+  ([rendering.md](rendering.md#what-a-draw-costs-the-back-end)); the page's back end gave none for the others.
+- **a walk over the list of buffers by address, at each buffer made and destroyed** (#373). Direct3D 9's buffers
+  have no address, and were in the list all the same.
+- **the format of every resource ever made, kept** (#377): a map that only grew, six entries a frame.
+
+None of the four is the account of what the page would send, which stays. Since the fix (2026-12-21) the null
+back end does the four no more: `tracing()` before a line is made, `handle` returns a promise only for a wait that
+has not come and for a list's execute, only buffers with an address go in the list (found by halving it), and a
+resource destroyed is forgotten. The same workflow, six rounds a job, three jobs a row (the level and the tutorial
+as the gate says them; the threads in `level-title` to `level-hint`):
+
+| | level (gate) | tutorial (gate) | all threads | main thread | V8's threads | app's thread |
+| --- | --- | --- | --- | --- | --- | --- |
+| the fix against `main` | -18.6, -18.9, -16.4 % | -2.9, -6.7, -2.6 % | -20 to -22 % | -51 to -52 % | -46 to -49 % | -3 to -4 % |
+| the fix against the baseline | -11.0, -16.7, -14.9 % | +8.3, +7.0, -1.3 % | -13 to -18 % | -38 to -47 % | -35 to -40 % | -2 to -3 % |
+
+Each part alone against `main`, two jobs each, the level in the gate: the trace's text -12.3 and -12.9 % (the main
+thread -28 and -35 %, V8's threads -47 and -50 %); the promise -6.0 and -3.3 % (the main thread -13 and -20 %); the
+list by address -1.4 and -3.0 %, and the map of formats -0.1 and +3.7 %, both inside the noise. The wall time a frame
+moved -2 to -4 % against `main`, -1 to -4 % against the baseline. Every run's trace was the recorded one.
+
+Still not known: the tutorial. It is 0.07 to 0.12 ms a frame, four fifths of it the app's thread; at `main` it was
++2.4 to +7.6 % against the baseline (four jobs), and the fix takes 3 to 7 % off that, not all of it. What is left
+was not split further. `tools/perf/baseline` is not moved: with the fix the level is 11 to 17 % under it, which is
+room the nightly would let a new drift take before it says so.
 
 ### AArch64
 

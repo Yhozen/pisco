@@ -9,8 +9,10 @@
 #         trace: the window's lines the same as the live run's (addresses and all), but for the `sent` lines (what a
 #         back end compares of a buffer the app's thread is writing meanwhile is not the same twice). pools32.exe
 #         captured after present 8 and replayed: 3 frames, 9,216 draws, nothing inconsistent. A capture folder
-#         outside out/ is refused. And tests/replay.mjs: a replay whose back end stops says where it stands. A replay
-#         takes a few seconds; one still there after 150 s is ended, and what it said last is in its FAIL line.
+#         outside out/ is refused. And tests/replay.mjs: a replay whose back end stops says where it stands; the null
+#         back end wakes the ring's writer a few times for 3,000 records that wait for nothing, not once each, and
+#         writes its trace as it did. A replay takes a few seconds; one still there after 150 s is ended, and what it
+#         said last is in its FAIL line.
 # chrome  the same two captured in headless Chrome (the page's back end), the frame the window ends on saved as
 #         gpu-capture.png, and replayed in Chrome: the replay's last frame (gpu-replay.png) the same bytes. And
 #         many64.exe's capture from Node replayed in Chrome: the same picture as the page's.
@@ -54,8 +56,8 @@ if has node; then
   SW_GPU_CAPTURE=/tmp/pisco-gpu-capture timeout 60 node web/run-node.mjs $d/app64/app.wasm $d/many64.exe --frames 1 > $o/outside.txt 2>&1; rc=$?
   if [ $rc = 2 ] && grep -q 'is not inside out/' $o/outside.txt && [ ! -e /tmp/pisco-gpu-capture ]; then result node "a folder outside out/" PASS "refused"
   else result node "a folder outside out/" FAIL "exit $rc: $o/outside.txt"; fi
-  if timeout 60 node tests/replay.mjs > $o/replay-test.txt 2>&1; then result node "a replay that stops" PASS "says the record, the tail and the head"
-  else result node "a replay that stops" FAIL "$o/replay-test.txt: $(grep FAIL $o/replay-test.txt | head -1)"; fi
+  if timeout 60 node tests/replay.mjs > $o/replay-test.txt 2>&1; then result node "tests/replay.mjs" PASS "a replay that stops says the record, the tail and the head; the null back end's reader and trace"
+  else result node "tests/replay.mjs" FAIL "$o/replay-test.txt: $(grep FAIL $o/replay-test.txt | head -1)"; fi
 fi
 
 if has chrome; then
