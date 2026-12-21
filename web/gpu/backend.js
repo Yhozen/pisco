@@ -192,8 +192,12 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   const inflight = new Set();
   const stats = { executes: 0, draws: 0, presents: 0, segments: 0, parts: 0, turns: 0, readbacks: 0, errors, skipped: {}, settled: () => Promise.all([...inflight, saveRecord(true)]), scale, aniso, frameGaps: { longest: 0, over50: 0, over250: 0 },
     scaled: { targets: 0, depthAlts: 0, writes: 0, reads: 0 },   // (the render scale: targets drawn larger, and what was done for them)
-    // (textures copied for shaders that read or write them as WebGPU does not: texelsOf)
-    copiesLine: () => { const c = stats.texelCopies, n = Math.max(1, stats.presents); return c ? `gpu copies: texels as words for compute shaders ${c.copies} (${(c.copies / n).toFixed(1)} a frame, ${(c.bytes / n / 1048576).toFixed(1)} MiB)` : ''; },
+    // (textures copied for shaders that read or write them as WebGPU does not: texelsOf, bitsAs, numbersAs)
+    copies: { texels: { copies: 0, bytes: 0 }, bits: { copies: 0, bytes: 0 }, numbers: { copies: 0, bytes: 0 } },
+    copiesLine: () => {
+      const n = Math.max(1, stats.presents), of = ([k, what]) => { const c = stats.copies[k]; return c.copies ? [`${what} ${c.copies} (${(c.copies / n).toFixed(2)} a frame, ${(c.bytes / n / 1048576).toFixed(2)} MiB)`] : []; };
+      const parts = Object.entries({ texels: 'texels as words for compute shaders', bits: "bits read in a view's format", numbers: 'numbers in a format with a filter, or a stencil' }).flatMap(of); return parts.length ? `gpu copies: ${parts.join('; ')}` : '';
+    },
     sent: book.stats, sentLine: () => book.line(),   // (what was sent to the GPU, sent.js)
     queriesLine: () => counts.line() && `${counts.line()}; ${stats.parts} parts of lists sent before the list's end, the thread let go ${stats.turns} times in a list`,   // (counts.js)
     get pipelines() { return this.pipes?.made ?? 0; }, shot: (name) => mark(`shot ${name}`) };   // (pipelines made, pipelines.js; the frame presented last, to onShot)
@@ -229,7 +233,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const dimension = type.startsWith('texture_cube_array') ? 'cube-array' : type.startsWith('texture_cube') || type.startsWith('texture_depth_cube') ? 'cube' : type.includes('2d_array') ? '2d-array' : type.startsWith('texture_3d') || type.includes('storage_3d') ? '3d' : type.startsWith('texture_1d') || type.includes('storage_1d') ? '1d' : '2d';
       const descKind = { srv: GPU.D_SRV, uav: GPU.D_UAV, uavsize: GPU.D_UAV, sampler: GPU.D_SAMPLER, cbv: GPU.D_CBV }[b.kind];
       (groups[b.group] ??= [b.group, []])[1].push(list.length);
-      list.push({ b, stg, type, isBuffer, writes, vis, descKind, dimension, prefix: `|${b.binding}:` });
+      list.push({ b, stg, type, isBuffer, writes, vis, descKind, dimension, filtered: !!stg.through?.has(gkey), prefix: `|${b.binding}:` });
     }
     cbs?.sort((x, y) => x.b.binding - y.b.binding);   // (the order of the offsets a group is set with)
     return { list, groups: groups.filter(Boolean), layouts: own ? own.groups.slice() : [], cbs: cbs && { list: cbs, group: cbs[0].b.group, rs: null, at: null, from: new Array(cbs.length).fill(null), epoch: -1, bufs: new Array(cbs.length).fill(null), off: new Uint32Array(cbs.length), leaf: null } };
@@ -536,6 +540,84 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     }
     c.gen = r.gen ?? 0; stats.depthCopies++;
     return c;
+  };
+  // ---- a texture read through a view as WebGPU cannot read it ----
+  // Direct3D 11 reads a typeless texture's bits in the view's format, whatever another view wrote them as: an
+  // R16G16_TYPELESS one as R16G16_UNORM, R16G16_FLOAT, R16G16_UINT, R32_UINT and more. WebGPU's texture has one format,
+  // and views in that and its sRGB twin. A view of another format of the same size is read through a texture of its
+  // own with the same bits (bitsAs). '' where the texture itself can be read; null: no copy does it either
+  const otherBits = (r, dxgi) => {
+    const f = FORMATS[dxgi];
+    if (!f || f === r.format || SRGB[r.format] === f || FORMATS[r.dxgi] === f || isDepth(r.format)) return '';
+    if (isDepth(f) || blockOf(f) !== 1 || blockOf(r.format) !== 1 || texelBytes(f) !== texelBytes(r.format) || (r.samples || 1) > 1 || (/16[us]norm$/.test(f) && !tier1)) return null;
+    return f;
+  };
+  // (the copies are kept with the texture, by what they are, and made again when it was written since: r.gen)
+  const copied = (what, bytes) => { const c = stats.copies[what]; c.copies++; c.bytes += bytes; };
+  const bitsAs = (r, format, enc, before) => {
+    if (rec) rec.no = true;
+    const copies = r.copies ??= new Map(), key = `bits ${format}`; let c = copies.get(key);
+    const at = (m) => ({ width: Math.max(1, r.gpu.width >> m), height: Math.max(1, r.gpu.height >> m), depthOrArrayLayers: r.dim === 3 ? Math.max(1, r.gpu.depthOrArrayLayers >> m) : r.gpu.depthOrArrayLayers }), pitch = (w) => Math.ceil(w * texelBytes(format) / 256) * 256;
+    if (!c) {
+      const z = at(0);
+      copies.set(key, c = { gpu: device.createTexture({ size: z, format, dimension: r.gpu.dimension, mipLevelCount: r.mips, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }), views: new Map(), format, dim: r.dim, depth: r.depth, mips: r.mips, gen: -1,
+        words: device.createBuffer({ size: pitch(z.width) * z.height * z.depthOrArrayLayers, usage: GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST }) });
+      once(`bits|${r.dxgi}|${format}`, `gpu: a texture of ${r.format} (DXGI format ${r.dxgi}) read as ${format}: through a copy of its bits`);
+    }
+    if (c.gen === (r.gen ?? 0)) return c;
+    before();
+    for (let m = 0; m < r.mips; m++) {
+      const z = at(m), b = { buffer: c.words, bytesPerRow: pitch(z.width), rowsPerImage: z.height };
+      enc.copyTextureToBuffer({ texture: r.gpu, mipLevel: m }, b, z); enc.copyBufferToTexture(b, { texture: c.gpu, mipLevel: m }, z);
+      copied('bits', 2 * b.bytesPerRow * z.height * z.depthOrArrayLayers);
+    }
+    c.gen = r.gen ?? 0;
+    return c;
+  };
+  // Direct3D 11 filters the 16-bit normalized formats; WebGPU binds them only as unfilterable floats. One that a shader
+  // reads through a sampler is read through a copy in 32-bit floats, which hold each of its values, 0 and 1 exactly
+  // (16-bit ones, rounded, on a device that does not filter 32-bit ones): the filter works on the numbers.
+  // Direct3D 11 reads a depth buffer's stencil through an X24_TYPELESS_G8_UINT or X32_TYPELESS_G8X24_UINT view as a
+  // Texture2D<uint2>, the stencil in its green. WebGPU's view of the stencil has it in its red: a copy of two bytes, 0
+  // and the stencil. Each is made by a render pass
+  const numberPipes = new Map(), STENCIL_VIEW = new Set([22, 47]), wideFloat = device.features.has('float32-filterable') ? '32float' : '16float';
+  const filterable = (f) => (/^(r|rg|rgba)16[us]norm$/.test(f) ? f.replace(/16[us]norm$/, wideFloat) : '');
+  const numbersAs = (r, format, enc, before) => {
+    if (rec) rec.no = true;
+    const stencil = isDepth(r.format), copies = r.copies ??= new Map(); let c = copies.get(format);
+    if (!c) copies.set(format, c = { gpu: device.createTexture({ size: { width: r.gpu.width, height: r.gpu.height, depthOrArrayLayers: r.depth }, format, mipLevelCount: r.mips, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT }), views: new Map(), format, gen: -1 });
+    if (c.gen === (r.gen ?? 0)) return c;
+    before();
+    let pl = numberPipes.get(format);
+    if (!pl) {
+      const module = device.createShaderModule({ code: `
+@group(0) @binding(0) var t: texture_2d<${stencil ? 'u32' : 'f32'}>;
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)); return vec4f(p * vec2f(2, -2) + vec2f(-1, 1), 0, 1); }
+@fragment fn fs(@builtin(position) p: vec4f) -> @location(0) ${stencil ? 'vec4u { return vec4u(0u, textureLoad(t, vec2i(p.xy), 0).r, 0u, 1u); }' : 'vec4f { return textureLoad(t, vec2i(p.xy), 0); }'}` });
+      const layout = device.createPipelineLayout({ bindGroupLayouts: [device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: stencil ? 'uint' : 'unfilterable-float' } }] })] });
+      numberPipes.set(format, pl = device.createRenderPipeline({ layout, vertex: { module, entryPoint: 'vs' }, fragment: { module, entryPoint: 'fs', targets: [{ format }] }, primitive: { topology: 'triangle-list' } }));
+    }
+    for (let layer = 0; layer < r.depth; layer++) for (let m = 0; m < r.mips; m++) {
+      const p = enc.beginRenderPass({ colorAttachments: [{ view: view(c, { format, dim: '2d', mip: m, slice: layer }), loadOp: 'clear', clearValue: [0, 0, 0, 0], storeOp: 'store' }] });
+      p.setPipeline(pl);
+      p.setBindGroup(0, device.createBindGroup({ layout: pl.getBindGroupLayout(0), entries: [{ binding: 0, resource: view(r, { format: r.format, dim: '2d', mip: m, slice: layer, aspect: stencil ? 'stencil-only' : 'all' }) }] }));
+      p.draw(3); p.end();
+      copied('numbers', Math.max(1, r.gpu.width >> m) * Math.max(1, r.gpu.height >> m) * texelBytes(format));
+    }
+    c.gen = r.gen ?? 0;
+    return c;
+  };
+  // the copy a shader resource view is read through (null: none is needed, or there is none; the pair is then said)
+  const readAs = (r, dxgi, type, filtered, enc, before) => {
+    if ((r.samples || 1) > 1) return null;
+    if (isDepth(r.format)) {
+      if (!type.includes('<u32>')) return null;
+      if (/stencil8/.test(r.format) && STENCIL_VIEW.has(dxgi)) return numbersAs(r, 'rg8uint', enc, before);
+    }
+    const bits = isDepth(r.format) ? null : otherBits(r, dxgi);
+    if (bits === null) { once(`view|${r.dxgi}|${dxgi}`, `gpu: a texture of ${r.format} (DXGI format ${r.dxgi}) has a view of DXGI format ${dxgi} (${FORMATS[dxgi]}): read as ${r.format}, no copy of it is made`); return null; }
+    const own = bits ? bitsAs(r, bits, enc, before) : null, wide = filtered && r.dim === 2 && type.includes('<f32>') ? filterable(bits || r.format) : '';
+    return wide ? numbersAs(own ?? r, wide, enc, before) : own;
   };
   // a texture's writes are counted (r.gen): a copy of it in another format (above) is made again after one. A pass
   // counts as a write of each of its targets, and a binding a shader may write it through as one
@@ -1152,7 +1234,6 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       return t;
     };
     let texelUse = [];   // (what the last bindGroups took from texelsOf)
-    const copiedTexels = (t) => { stats.texelCopies ??= { copies: 0, bytes: 0 }; stats.texelCopies.copies++; stats.texelCopies.bytes += t.last; };
     const bindGroups = (pl, bp) => {
       texelUse = [];
       const plan = bindingsOf(pl), list = plan.list, got = new Array(list.length);
@@ -1186,7 +1267,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
             if (mm && mm.epoch === resEpoch && mm.rs === rs && mm.bp === bp && sameSource(mm, w, bp)) { if (mm !== slot) ((plan.descSlots ??= [])[k] ??= new Array(8192))[hk & 8191] = mm; again(mm.fx); got[k] = mm.resource; memo[k] = mm; stats.bindings.again++; continue; }
           }
         }
-        const { b, stg, type, isBuffer, writes, vis, descKind, dimension } = list[k], kind = b.kind;
+        const { b, stg, type, isBuffer, writes, vis, descKind, dimension, filtered } = list[k], kind = b.kind;
         rec = []; stats.bindings.worked++;
         let rr = fetch(w, bp);
         const src = sourceOf(w, bp, rr);
@@ -1227,8 +1308,10 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
             if (writes) { wroteTexture(r); rec.push(3, r, 0, 0); }
             // a depth texture read as a float one, or (r.dim 2) a float one compared against as a depth one: through a
             // copy (a pass of its own: the draw's pass ends, and begins again after it, loading)
-            if (kind === 'srv' && (r.samples || 1) <= 1 && !type.startsWith('texture_multisampled') && isDepth(r.format) !== type.startsWith('texture_depth') && (isDepth(r.format) || r.dim === 2)) {
-              const c = (isDepth(r.format) ? depthAsFloat : floatAsDepth)(r, enc, () => { endPass(); flushClears(); });
+            // (a view WebGPU's texture cannot be read through, or not with a filter: readAs)
+            const before = () => { endPass(); flushClears(); }, as = kind === 'srv' ? readAs(r, d[2], type, filtered, enc, before) : null;
+            if (as || kind === 'srv' && (r.samples || 1) <= 1 && !type.startsWith('texture_multisampled') && isDepth(r.format) !== type.startsWith('texture_depth') && (isDepth(r.format) || r.dim === 2)) {
+              const c = as ?? (isDepth(r.format) ? depthAsFloat : floatAsDepth)(r, enc, before);
               resource = view(c, { format: c.format, dim: dimension, mip: d[4], mips: Math.min(d[5] === 0xFFFFFFFF || !d[5] ? r.mips - d[4] : d[5], r.mips - d[4]), slice: d[6], slices: dimension === '2d' || dimension === '3d' ? 1 : Math.max(1, Math.min(d[7] || r.depth, r.depth - d[6])) });
             } else resource = view(r, { format: f, dim: dimension, mip: d[4], mips: kind === 'uav' ? 1 : Math.min(d[5] === 0xFFFFFFFF || !d[5] ? r.mips - d[4] : d[5], r.mips - d[4]), slice: d[6], slices: dimension === '2d' || dimension === '3d' ? 1 : Math.max(1, Math.min(d[7] || r.depth, r.depth - d[6])), aspect: isDepth(r.format) ? 'depth-only' : 'all' });
           } else if (r) { useBuffer(r); if (writes) wrote(r); resource = { buffer: r.gpu }; }
@@ -1518,14 +1601,14 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const bgs = bindGroups(pl, 1); if (!bgs) return skip(lack);
       const texels = texelUse;
       for (const t of texels) {
-        if (t.gen !== (t.r.gen ?? 0)) { enc.copyTextureToBuffer(t.texture, t.rows, t.extent); copiedTexels(t); }
+        if (t.gen !== (t.r.gen ?? 0)) { enc.copyTextureToBuffer(t.texture, t.rows, t.extent); copied('texels', t.last); }
         enc.clearBuffer(t.words.buffer, t.last, 4);   // (what is outside the texture reads as 0)
       }
       const cp = enc.beginComputePass(); cp.setPipeline(pl);
       for (let j = 0; j < bgs.length; j++) cp.setBindGroup(bgs[j][0], bgs[j][1]);
       if (indirect) cp.dispatchWorkgroupsIndirect(indirect[0].gpu, indirect[1]); else cp.dispatchWorkgroups(a[0], a[1], a[2]);
       cp.end(); stats.dispatches = (stats.dispatches || 0) + 1;
-      for (const t of texels) { enc.copyBufferToTexture(t.rows, t.texture, t.extent); wroteTexture(t.r); t.gen = t.r.gen; copiedTexels(t); }
+      for (const t of texels) { enc.copyBufferToTexture(t.rows, t.texture, t.extent); wroteTexture(t.r); t.gen = t.r.gen; copied('texels', t.last); }
     };
     const subOf = (r, x) => ({ mip: x % r.mips, layer: Math.floor(x / r.mips) });
     // ResolveSubresource: a render pass with the multisampled texture as its attachment and the destination as its
@@ -2048,7 +2131,7 @@ ${body}  let sum = ${taps.join('\n    + ')};
   const record = async (op, at, n) => {
     switch (op) {
     case GPU.R_RESOURCE: createResource(words(g, at, Math.min(n >> 2, 15))); break;
-    case GPU.R_DESTROY: { const r = res.get(g.u32[at / 4]); if (r) { res.delete(r.id); resEpoch++; book.destroyed(r); const k = vas.findIndex((e) => e[2] === r); if (k >= 0) vas.splice(k, 1); const gpu = r.gpu; if (!explicit.retire(r)) device.queue.onSubmittedWorkDone().then(() => { gpu.destroy(); for (const t of r.texelBuffers?.values() ?? []) { t.words.buffer.destroy(); t.size.buffer.destroy(); } }); } break; }
+    case GPU.R_DESTROY: { const r = res.get(g.u32[at / 4]); if (r) { res.delete(r.id); resEpoch++; book.destroyed(r); const k = vas.findIndex((e) => e[2] === r); if (k >= 0) vas.splice(k, 1); const gpu = r.gpu; if (!explicit.retire(r)) device.queue.onSubmittedWorkDone().then(() => { gpu.destroy(); for (const t of r.texelBuffers?.values() ?? []) { t.words.buffer.destroy(); t.size.buffer.destroy(); } for (const c of r.copies?.values() ?? []) { c.gpu.destroy(); c.words?.destroy(); for (const w of c.copies?.values() ?? []) w.gpu.destroy(); } }); } break; }
     case GPU.R_ROOTSIG: { const id = g.u32[at / 4], len = g.u32[at / 4 + 1]; rootsigs.set(id, parseRootSignature(g.copy(at + 8, len))); break; }
     case GPU.R_PSO: createPSO(at, n); { const p = psos.get(g.u32[at / 4]); if (p && !rootsigs.get(p.rootId) && p.vsBytes && !p.spirv) { p.rootId = -p.id; rootsigs.set(p.rootId, parseRootSignature(p.vsBytes)); } if (p) delete p.vsBytes; } break;
     case GPU.R_EXECUTE: await execute(at + 4, n - 4); break;
