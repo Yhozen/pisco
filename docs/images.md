@@ -83,8 +83,8 @@ id = "installer"
 file = "narbacular_drop_setup.exe"          # looked for beside the recipe unless `pisco build --input installer=<path>`
 sha256 = "0966948f..."                      # (or built_by = "<script>": made here; or unpinned = "why")
 
-[[extract]]                                 # in order: innosetup, zip, wise, file or folder first; then
-kind = "innosetup"                          # installshield (after wise), cab and copy
+[[extract]]                                 # in order: innosetup, zip, wise, installshield-setup, file or folder
+kind = "innosetup"                          # first; then installshield (after wise or installshield-setup), cab, copy
 input = "installer"
 
 [run]
@@ -123,9 +123,12 @@ an outside tool, on every machine a release is made for:
   the input's `[[input.beside]]`. Each file is streamed to disk: BioShock Remastered's 22 GB installer, 916 files,
   in 145 s with 18 MB of memory at most (`tests/run.sh galaxy`). The crate is carried in `crates/third_party/inno`
   with one change: a file entry keeps its condition, which tells a Galaxy installer's parts.
-- `zip`: stored or deflated; `wise` and `installshield`: read from their formats.
+- `zip`: stored or deflated; `wise`, `installshield-setup` and `installshield`: read from their formats. An
+  InstallShield setup program is held in memory once and its cabinets' files are written as they are inflated: the
+  demo of Prey, 471 MB, with 476 MB of memory at most.
 - `cab`: read with the [cab](https://crates.io/crates/cab) crate (stored, MSZIP and LZX), as `cabextract -F`
-  gives the named files. Its `from` may be a WiX Burn bundle (the Visual C++ redistributables since 2012): the files
+  gives the named files. Its `from` may be a zip archive (an id Tech pack, `.pk4`), read as the `zip` step reads one,
+  or a WiX Burn bundle (the Visual C++ redistributables since 2012): the files
   its Windows Installer packages install, by those names, read from its containers, packages and cabinets
   ([spec/recipe.md](spec/recipe.md#a-burn-bundles-files); `crates/pisco/src/msi.rs` reads the `.msi`).
 - `copy`: from a folder input (`--input <id>=<folder>`, or the environment variable `<ID>`), into the app's folder
@@ -487,7 +490,9 @@ manifest digest is the last line on stdout):
    `--files-only` the build stops here: the app's files are checked against the recipe's lock, and nothing is
    compiled (no compiler is fetched). `copy` step's files are copied into the
    extraction, whose folder then ends in `-add-<key>`, the key being their names and sha256s. A `folder` step's
-   extraction is hard links to the folder's files, and an extraction of more than 2 GiB does not stay in the cache
+   extraction is hard links to the folder's files, under the names the recipe's `files` give them. What chooses an
+   extraction's files is in its folder's name: `-only-<key>` for `files` (a folder input's, a `zip` step's),
+   `-groups-<key>` for an `installshield` step's `groups`. An extraction of more than 2 GiB does not stay in the cache
    ([Large apps](#large-apps));
 3. **lifting**: the lifter and clang on the lifted C, once per **lift key**: the sha256 of the images the lifter
    reads (the exe and every shipped DLL that is not `builtin`), the lifter (its version and a hash of its sources

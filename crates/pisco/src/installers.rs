@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Two installer formats of the 2000s read without running them: a Wise installer (the setup stub followed by the
-// files, each a raw deflate stream with its CRC-32 after it, and a script that names them), and the InstallShield 5
-// and 6 cabinets it often carries (data1.hdr: the file table; data<N>.cab: each file in chunks, each chunk a deflate
-// stream of its own). Written from the formats as they are found in the files themselves and as unshield (MIT)
+// Installer formats of the 2000s read without running them: a Wise installer (the setup stub followed by the files,
+// each a raw deflate stream with its CRC-32 after it, and a script that names them), an InstallShield setup program
+// (the same with the files stored), and the InstallShield cabinets either carries (data1.hdr: the file table;
+// data<N>.cab: each file in chunks, each chunk a deflate stream of its own). Written from the formats as they are found in the files themselves and as unshield (MIT)
 // documents InstallShield's; nothing of either program is run, and no code of unshield's is used.
 #![deny(clippy::disallowed_methods)]
 use crate::recipe::R;
@@ -106,18 +106,46 @@ pub fn wise(exe: &[u8]) -> R<Vec<(String, Vec<u8>)>> {
     Ok(files.into_values().map(|(rel, ix)| (rel, streams[ix].clone())).collect())
 }
 
-/// One file of an InstallShield cabinet set
-pub struct IsFile { pub name: String, pub dir: String, pub group: String, pub data: Vec<u8> }
+/// The files an InstallShield setup program carries (its "Setup Player", one `setup.exe` with the Disk1 folder after
+/// its image: read so far, one of version 11), by their path as the program has them (`Disk1/data1.hdr`): where each
+/// is in `exe`. After the image's last section, each file is four strings, each ended by a zero byte (its name, its path,
+/// its version, its size in decimal), then its bytes, stored; the last ends where the program ends.
+pub fn installshield_setup(exe: &[u8]) -> R<Vec<(String, std::ops::Range<usize>)>> {
+    let mut p = pe_end(exe)?;
+    let mut out = Vec::new();
+    let field = |p: &mut usize, n: usize, what: &str| -> R<String> {
+        let s = cstr(exe, *p).map_err(|e| format!("InstallShield setup: file {n} at {p:#x}: its {what}: {e}"))?;
+        if s.is_empty() || s.len() > 260 { return Err(format!("InstallShield setup: file {n} at {p:#x}: no {what} (not an InstallShield setup program?)")); }
+        *p += s.len() + 1; Ok(s)
+    };
+    while p < exe.len() {
+        let at = p;
+        let n = out.len();
+        let (_name, path, _version, size) = (field(&mut p, n, "name")?, field(&mut p, n, "path")?, field(&mut p, n, "version")?, field(&mut p, n, "size")?);
+        let size: usize = size.parse().map_err(|_| format!("InstallShield setup: file {} at {at:#x}: its size is \"{size}\" (not an InstallShield setup program?)", out.len()))?;
+        // (checked: a size near 2^64 would lead back to a record already read)
+        let end = p.checked_add(size).filter(|&e| e <= exe.len()).ok_or_else(|| format!("InstallShield setup: {path}: {size} bytes, past the end of the program"))?;
+        out.push((rel_path(&path)?, p..end));
+        p = end;
+    }
+    if out.is_empty() { return Err("InstallShield setup: no files after the program's image".into()); }
+    Ok(out)
+}
 
-/// The files of an InstallShield 5 or 6 cabinet set: `hdr` is data1.hdr, `volume(n)` gives data<n>.cab. Each file
-/// with its folder (relative, as the file table has it) and the file group it belongs to. A file the table marks as
-/// neither compressed nor in a cabinet is one the setup copies from beside itself: `loose(name, size)` gives it.
-/// Only the files of the groups `want` says yes to are read.
-pub fn installshield(hdr: &[u8], volume: &dyn Fn(u16) -> R<Vec<u8>>, loose: &dyn Fn(&str, usize) -> R<Vec<u8>>, want: &dyn Fn(&str) -> bool) -> R<Vec<IsFile>> {
+/// One file of an InstallShield cabinet set: its folder (relative, as the file table has it), and the file group it
+/// belongs to
+pub struct IsFile { pub name: String, pub dir: String, pub group: String }
+
+/// The files of an InstallShield cabinet set whose header says 5 to 9 (one layout from 6 on, as unshield reads them;
+/// InstallShield 11 writes 9): `hdr` is data1.hdr, `volume(n)` gives data<n>.cab. A file the table marks as neither
+/// compressed nor in a cabinet is one the setup copies from beside itself: `loose(name, size)` gives it. `place` says
+/// where each file is written (None: it is not read), and a file is written chunk by chunk as it is inflated: a pack
+/// is most of an installer of hundreds of MB.
+pub fn installshield<'a>(hdr: &[u8], volume: &dyn Fn(u16) -> R<&'a [u8]>, loose: &dyn Fn(&str, usize) -> R<&'a [u8]>, place: &mut dyn FnMut(&IsFile) -> R<Option<std::fs::File>>) -> R<()> {
     if u32at(hdr, 0)? != 0x2863_5349 { return Err("data1.hdr: not an InstallShield header (no ISc( signature)".into()); }
     let ver = u32at(hdr, 4)?;
     let major = if ver >> 24 == 1 { (ver >> 12) & 0xf } else { (ver & 0xffff) / 100 };
-    if !(5..=6).contains(&major) { return Err(format!("data1.hdr: InstallShield {major} (version {ver:#x}); 5 and 6 are read")); }
+    if !(5..=9).contains(&major) { return Err(format!("data1.hdr: InstallShield header version {major} ({ver:#x}); 5 to 9 are read")); }
     let c = u32at(hdr, 12)? as usize;   // the cabinet descriptor
     let ft = c + u32at(hdr, c + 0x0c)? as usize;   // the file table
     let dirs = u32at(hdr, c + 0x1c)? as usize;
@@ -137,8 +165,6 @@ pub fn installshield(hdr: &[u8], volume: &dyn Fn(u16) -> R<Vec<u8>>, loose: &dyn
             off = next;
         }
     }
-    let mut vols: BTreeMap<u16, Vec<u8>> = BTreeMap::new();
-    let mut out = Vec::new();
     for i in 0..count {
         let o = ft + ft2 + i * 0x57;
         let flags = u16at(hdr, o)?;
@@ -150,37 +176,33 @@ pub fn installshield(hdr: &[u8], volume: &dyn Fn(u16) -> R<Vec<u8>>, loose: &dyn
         let name = cstr(hdr, ft + name_off)?;
         if name.is_empty() { continue; }
         let group = groups.iter().find(|(a, b, _)| (*a..=*b).contains(&i)).map(|g| g.2.clone()).unwrap_or_default();
-        if !want(&group) { continue; }
+        let dir = if di < dir_names.len() { dir_names[di].clone() } else { String::new() };
+        let f = IsFile { name, dir, group };
+        let Some(mut to) = place(&f)? else { continue };
+        let name = &f.name;
         if flags & 1 != 0 { return Err(format!("{name}: split across cabinets, which is not read yet")); }
         if flags & 2 != 0 { return Err(format!("{name}: obfuscated, which is not read yet")); }
-        let dir = if di < dir_names.len() { dir_names[di].clone() } else { String::new() };
-        if flags & 4 == 0 && at == 0 {
-            let data = loose(&name, size)?;
-            out.push(IsFile { name, dir, group, data });
-            continue;
-        }
-        if !vols.contains_key(&vol) { vols.insert(vol, volume(vol)?); }
-        let v = &vols[&vol];
-        let raw = v.get(at..at + csize).ok_or(format!("{name}: beyond the end of data{vol}.cab"))?;
-        let data = if flags & 4 == 0 { raw.to_vec() } else {
-            let mut d = Vec::with_capacity(size);
+        let mut written = 0;
+        let mut write = |b: &[u8]| -> R<()> { written += b.len(); std::io::Write::write_all(&mut to, b).map_err(|e| format!("{name}: {e}")) };
+        // (a file from beside the setup: its size there, which is not always the table's)
+        if flags & 4 == 0 && at == 0 { write(loose(name, size)?)?; continue; }
+        let raw = volume(vol)?.get(at..at.saturating_add(csize)).ok_or(format!("{name}: beyond the end of data{vol}.cab"))?;
+        if flags & 4 == 0 { write(raw)?; } else {
             let mut p = 0;
             while p < raw.len() {
                 let n = u16at(raw, p)? as usize; p += 2;
                 let chunk = raw.get(p..p + n).ok_or(format!("{name}: a chunk cut short"))?;
                 let (b, _) = inflate(chunk, 1 << 20).ok_or(format!("{name}: a chunk that does not inflate"))?;
-                d.extend_from_slice(&b); p += n;
+                write(&b)?; p += n;
             }
-            d
-        };
-        if data.len() != size { return Err(format!("{name}: {} bytes, the file table says {size}", data.len())); }
-        out.push(IsFile { name, dir, group, data });
+        }
+        if written != size { return Err(format!("{name}: {written} bytes, the file table says {size}")); }
     }
-    Ok(out)
+    Ok(())
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     #[test]
     fn crc32_check_value() { assert_eq!(crc32(b"123456789"), 0xCBF4_3926); }
@@ -193,6 +215,56 @@ mod tests {
     }
     #[test]
     fn paths_stay_inside() { assert!(rel_path("..\\x").is_err()); assert_eq!(rel_path("redist\\directx8\\a.cab").unwrap(), "redist/directx8/a.cab"); }
+    /// a setup program of two files: a PE image of one section, then each file's four strings and its bytes
+    pub(crate) fn setup_program(files: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut b = vec![0u8; 0x200];
+        b[..2].copy_from_slice(b"MZ"); b[0x3c] = 0x40; b[0x40..0x44].copy_from_slice(b"PE\0\0");
+        b[0x46] = 1; b[0x54] = 0;   // one section, no optional header
+        let s = 0x40 + 24; b[s + 16..s + 20].copy_from_slice(&0x100u32.to_le_bytes()); b[s + 20..s + 24].copy_from_slice(&0x100u32.to_le_bytes());
+        for (name, data) in files {
+            for f in [name.to_string(), format!("Disk1\\{name}"), "0.0.0.0".into(), data.len().to_string()] { b.extend_from_slice(f.as_bytes()); b.push(0); }
+            b.extend_from_slice(data);
+        }
+        b
+    }
+    /// data1.hdr and data1.cab of InstallShield 11's layout: (file group, name, bytes), each file a group of its own
+    pub(crate) fn cabinet_set(files: &[(&str, &str, &[u8])]) -> (Vec<u8>, Vec<u8>) {
+        const D: usize = 0x57;   // a file's record
+        fn put(b: &mut [u8], at: usize, v: usize, n: usize) { b[at..at + n].copy_from_slice(&(v as u64).to_le_bytes()[..n]); }
+        fn text(b: &mut Vec<u8>, s: &str) -> usize { let at = b.len(); b.extend_from_slice(s.as_bytes()); b.push(0); at }
+        // the descriptor with its 71 lists of groups; the file table: one folder's name, then the records; the cabinet
+        let (mut c, mut t, mut cab) = (vec![0u8; 0x3e + 4 * 71], vec![0u8; 4 + D * files.len()], vec![0u8; 0x40]);
+        let root = text(&mut t, ""); put(&mut t, 0, root, 4);
+        for (i, (group, name, data)) in files.iter().enumerate() {
+            let node = c.len(); c.resize(node + 12 + 0x1e, 0);
+            let (g, n) = (node + 12, text(&mut c, group));
+            for (at, v) in [(0x3e + 4 * i, node), (node + 4, g), (g, n), (g + 0x16, i), (g + 0x1a, i)] { put(&mut c, at, v, 4); }
+            let at = cab.len();
+            for part in data.chunks(0x8000) { let z = miniz_oxide::deflate::compress_to_vec(part, 6); cab.extend((z.len() as u16).to_le_bytes()); cab.extend(z); }
+            let (o, n) = (4 + D * i, text(&mut t, name));
+            for (f, v, w) in [(0, 4, 2), (2, data.len(), 8), (0x0a, cab.len() - at, 8), (0x12, at, 8), (0x3a, n, 4), (0x55, 1, 2)] { put(&mut t, o + f, v, w); }
+        }
+        let ft = c.len();
+        for (at, v) in [(0x0c, ft), (0x1c, 1), (0x28, files.len()), (0x2c, 4)] { put(&mut c, at, v, 4); }
+        let mut hdr = b"ISc(".to_vec(); hdr.extend(0x0100_9500u32.to_le_bytes()); hdr.extend([0, 0, 0, 0, 0x20, 0, 0, 0]); hdr.resize(0x20, 0);
+        hdr.extend(c); hdr.extend(t);
+        (hdr, cab)
+    }
+    #[test]
+    fn installshield_setup_files() {
+        let exe = setup_program(&[("data1.hdr", b"ISc(header"), ("setup.ini", b"[Startup]\r\n")]);
+        let f = installshield_setup(&exe).unwrap();
+        assert_eq!(f.iter().map(|(p, r)| (p.as_str(), &exe[r.clone()])).collect::<Vec<_>>(), [("Disk1/data1.hdr", &b"ISc(header"[..]), ("Disk1/setup.ini", &b"[Startup]\r\n"[..])]);
+        let mut cut = exe.clone(); cut.truncate(exe.len() - 1);
+        assert!(installshield_setup(&cut).is_err());
+        let mut odd = setup_program(&[]); odd.extend_from_slice(b"x\0y\0z\0ten\0");
+        assert!(installshield_setup(&odd).is_err());
+        // a size that leads back to its own record (2^64 less the record's 33 bytes), and a path out of the folder
+        let mut back = setup_program(&[]); back.extend_from_slice(b"a\0Disk1\\a\0v\018446744073709551583\0");
+        assert!(installshield_setup(&back).unwrap_err().contains("past the end"));
+        let mut out = setup_program(&[]); out.extend_from_slice(b"a\0Disk1\\..\\..\\a\0v\00\0");
+        assert!(installshield_setup(&out).unwrap_err().contains("leaves its folder"));
+    }
 }
 
 // ---- Inno Setup and cabinets: read by maintained crates (inno, cab), so that no extractor is left to the person ----
