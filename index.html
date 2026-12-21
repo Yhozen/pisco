@@ -30,6 +30,23 @@ Rise of the Tomb Raider's 113,373, and one in its exe. It is now worked out from
 texture's size. An anisotropic sampler, and one with a bias or limits of its own, is taken as a plain trilinear one, as
 a shader cannot see its sampler.</p>
 
+<h3>GOG Galaxy for 64-bit games: what needs a signed-in user is refused, not left unanswered <span class="d">2026-12-21</span><span class="tag">PR #438</span></h3>
+<p>Statistics, achievements, friends, rich presence and lobbies: every method GOG's Steam API wrapper can call now
+answers that nobody is signed in. Before, storing the statistics seemed to have begun and never ended, and a game could
+wait for it for ever.</p>
+
+<h3>GetMessage waits, and a thread gets its own messages <span class="d">2026-12-21</span><span class="tag">PR #440</span></h3>
+<p>For a 64-bit Windows program <code>GetMessage</code> answered 0 when no message was there, which means "the program ends". Rise
+of the Tomb Raider reads its window's messages in a thread that ends at that 0, so its menu heard no key.</p>
+<ul>
+<li><b><code>GetMessage</code> waits</b> until there is a message, and answers 0 for <code>WM_QUIT</code> only.</li>
+<li><b>Whose messages</b>: a thread gets those of the windows it created and those posted to it (<code>PostThreadMessage</code>, now there, and <code>PostQuitMessage</code>). <code>PeekMessage</code> and <code>MsgWaitForMultipleObjects</code> follow the same rule.</li>
+<li><b>The names of keys</b>: <code>GetKeyNameText</code> gives them as the US keyboard has them ("Space", "Right Ctrl"). It gave nothing, and the game's hints read "Press and hold []".</li>
+<li><code>SHRegGetUSValue</code> no longer passes over the user's key when the upper half of its flag's stack slot is not zero.</li>
+<li>The console's titles keep the answer they had: they cannot be run here.</li>
+<li><b><code>tests/run.sh win64api</code></b> checks these, on the host's clock and on the virtual one.</li>
+</ul>
+
 <h3>Direct3D 11 compute shaders with a group sync inside control flow <span class="d">2026-12-21</span><span class="tag">PR #432</span></h3>
 <p>WebGPU's language takes a barrier only where it can see that the whole thread group comes to it. The translator keeps
 a shader's registers where it cannot see that, so Chrome refused a compute shader with a group sync in an <code>if</code> or a
