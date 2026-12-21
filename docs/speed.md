@@ -248,7 +248,7 @@ anyone seeing it (rule 9 of [plan.md](plan.md)). Two checks see it:
   - `tests/run.sh perf` compares with `PERF_REF` (default: the commit where `HEAD` left `origin/main`) and runs
     `PERF_WHAT` (default: all four). `tools/perf/baseline` holds a pinned commit, `tools/perf/ab.sh baseline` uses
     it: the nightly compares with it, so small steps cannot add up unseen; it moves in a pull request of its own,
-    when a cost has been measured and accepted (one it found, not moved: [Narbacular Drop's
+    when a cost has been measured and accepted (one it found, and the move after its fix: [Narbacular Drop's
     drift](#narbacular-drops-drift-since-040-2026-12-21)). Exit status 1 when a workload fails or a check does not
     hold, 2 when it cannot run.
   - Time: the first run builds each game on both sides (Narbacular Drop about 4 minutes a side, Tag 11 to 22), then
@@ -453,8 +453,13 @@ moved -2 to -4 % against `main`, -1 to -4 % against the baseline. Every run's tr
 
 Still not known: the tutorial. It is 0.07 to 0.12 ms a frame, four fifths of it the app's thread; at `main` it was
 +2.4 to +7.6 % against the baseline (four jobs), and the fix takes 3 to 7 % off that, not all of it. What is left
-was not split further. `tools/perf/baseline` is not moved: with the fix the level is 11 to 17 % under it, which is
-room the nightly would let a new drift take before it says so.
+was not split further.
+
+`tools/perf/baseline` moved from 0.4.0 (70046a5c) to the merge of that fix (031c09be, #410) on 2026-12-21. With the
+fix the level was 11 to 17 % under 0.4.0: room the nightly would have let a new drift take before it said so. What
+the move accepts: the account of what the page would send (#373), which stays, and what was left of the tutorial
+against 0.4.0 (+8.3, +7.0, -1.3 %), which was not split further. Tag's change since 0.4.0 was under its floor in
+every nightly and was not measured apart.
 
 ### AArch64
 

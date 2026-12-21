@@ -1,5 +1,8 @@
-70046a5c3efbbddcca08fd6403f0197389f5b9c6 pisco 0.4.0 (#256): the lifted code the speed gate was added against
+031c09bef9da5dbffa9a2197f791eed3faa6429f the merge of #410: the null back end does only what a record needs
 # SPDX-License-Identifier: GPL-2.0-or-later
 # tools/perf/baseline: the commit the nightly speed run compares with (tools/perf/ab.sh baseline), so that small
 # steps cannot add up unseen. Its first line: the commit, then why. Moved forward in a pull request of its own, when a
 # change's cost has been measured and accepted (docs/plan.md rule 9; docs/speed.md#the-speed-gate).
+# 2026-12-21, from 70046a5c (pisco 0.4.0, #256). Accepted with the move: the account of what the page would send
+# (#373), and what was left of Narbacular Drop's tutorial against 0.4.0 (+8.3, +7.0, -1.3 %, three runner jobs, not
+# split further): docs/speed.md#narbacular-drops-drift-since-040-2026-12-21.
