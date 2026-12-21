@@ -11,8 +11,9 @@
 // procedure; a queue holds posted messages (WM_QUIT), which PeekMessageW / GetMessageW hand out and DispatchMessageW
 // passes to the procedure. Nothing is sent at creation: the titles seen hand every message but WM_CLOSE to
 // DefWindowProc. Changing the window's place, size, visibility or style sends what Windows sends (below). ----
-// (normal: the rectangle a maximised window is restored to; born: created visible, so nothing need show it)
-typedef struct { u32 magic; u32 style, exstyle; u64 proc; s32 w, h; char *title; u64 user, id; s32 x, y; s32 normal[4]; int born; } Window;
+// (normal: the rectangle a maximised window is restored to; born: created visible, so nothing need show it;
+// thread: the id of the one that created it, which reads its messages)
+typedef struct { u32 magic; u32 style, exstyle; u64 proc; s32 w, h; char *title; u64 user, id; s32 x, y; s32 normal[4]; int born; u32 thread; } Window;
 typedef struct { u16 atom; char name[64]; u64 proc; } WinClass;
 static WinClass classes[32]; static int nclasses;
 static pthread_mutex_t win_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -44,6 +45,7 @@ static u64 make_window(Cpu *c, int wide) { // (exstyle, class, title, style, x, 
   w->w = cw > 0 && cw != (s32)0x80000000 ? cw : 1920; w->h = ch > 0 && cw != (s32)0x80000000 ? ch : 1080;
   if (ARG(2)) w->title = wide ? rt_narrow(GWSTR(ARG(2))) : strdup(GSTR(ARG(2)));
   if (ARG(3) || ARG(0)) { w->style = (u32)ARG(3); w->exstyle = (u32)ARG(0); }
+  w->thread = THREAD(c)->id;
   w->born = (w->style & 0x10000000u) != 0;
   if (!main_window) main_window = (uptr)w;
   return (uptr)w;
@@ -52,15 +54,18 @@ static Window *window(u64 h) { Window *w = (Window *)GP(h); return h && w->magic
 void rt_window_size(u64 h, u32 *w, u32 *ht) { Window *x = window(h); *w = x ? (u32)x->w : 1920; *ht = x ? (u32)x->h : 1080; } // a swap chain's size when its description says 0
 IMP(user32, CreateWindowExW) { RET(make_window(c, 1)); }
 IMP(user32, CreateWindowExA) { RET(make_window(c, 0)); }
-// ---- the message queue: posted messages, for every window of the title ----
+// ---- the message queue: posted messages, for every window of the title. On the desktop a thread sees only what is
+// for it: the messages of the windows it created, and those posted to the thread itself (PostThreadMessage,
+// PostQuitMessage). On the console any thread reads them all, as its titles have been run. ----
 // A key message also carries the character TranslateMessage makes of it (ch), worked out when the key went down.
-typedef struct { u64 hwnd; u32 msg; u64 wp, lp; u32 ch; } Msg;
+typedef struct { u64 hwnd; u32 msg; u64 wp, lp; u32 ch, thread; } Msg;   // thread: whose it is, 0 for whoever reads first
 static Msg queue[256], last; static u32 q_head, q_tail;   // last: the message taken last
-void rt_window_post_key(u64 hwnd, u32 msg, u64 wp, u64 lp, u32 ch) {
+static void post(u32 thread, u64 hwnd, u32 msg, u64 wp, u64 lp, u32 ch) {
   pthread_mutex_lock(&win_lock);
-  if (q_tail - q_head < 256) queue[q_tail++ % 256] = (Msg){hwnd, msg, wp, lp, ch};
+  if (q_tail - q_head < 256) queue[q_tail++ % 256] = (Msg){hwnd, msg, wp, lp, ch, thread};
   pthread_mutex_unlock(&win_lock);
 }
+void rt_window_post_key(u64 hwnd, u32 msg, u64 wp, u64 lp, u32 ch) { Window *w = window(hwnd); post(w ? w->thread : 0, hwnd, msg, wp, lp, ch); }
 void rt_window_post(u64 hwnd, u32 msg, u64 wp, u64 lp) { rt_window_post_key(hwnd, msg, wp, lp, 0); }
 // The desktop's keyboard and mouse (rt/windows-x64/desktop.c): what the host's devices did since the last look,
 // posted to the window as Windows posts it (raw input's WM_INPUT, WM_KEYDOWN, WM_MOUSEMOVE...) before the queue is
@@ -70,12 +75,16 @@ void rt_window_origin(u64 h, s32 *x, s32 *y) { Window *w = window(h); *x = w ? w
 static u64 active;   // the window that was told it is active
 static void activate(Cpu *c, u64 h);
 static int take(Cpu *c, u64 out, int remove) { // MSG: hwnd, message, wParam (+16), lParam (+24), time (+32), pt (+36)
-  if (!active && main_window && window(main_window)->born) activate(c, main_window);   // created visible, and never shown
+  u32 me = THREAD(c)->id;
+  if (!active && main_window && window(main_window)->born && window(main_window)->thread == me) activate(c, main_window);   // created visible, and never shown
   if (rt_window_input) rt_window_input(main_window);
   pthread_mutex_lock(&win_lock);
-  int got = q_head != q_tail;
+  u32 at = q_head;
+  if (rt_window_input) while (at != q_tail && queue[at % 256].thread && queue[at % 256].thread != me) at++;
+  int got = at != q_tail;
   if (got) {
-    Msg m = queue[q_head % 256]; if (remove) q_head++;
+    Msg m = queue[at % 256];
+    if (remove) { for (; at != q_head; at--) queue[at % 256] = queue[(at - 1) % 256]; q_head++; }   // the others' stay in order
     last = m;
     memset((void *)GP(out), 0, 48); M64(out) = m.hwnd; M32(out + 8) = m.msg; M64(out + 16) = m.wp; M64(out + 24) = m.lp;
     M32(out + 32) = (u32)(rt_uptime_us() / 1000);
@@ -85,7 +94,16 @@ static int take(Cpu *c, u64 out, int remove) { // MSG: hwnd, message, wParam (+1
 }
 IMP(user32, PeekMessageW) { RET(take(c, ARG(0), (u32)ARG(4) & 1)); } // (msg, hwnd, min, max, PM_REMOVE 1)
 IMP(user32, PeekMessageA) { RET(take(c, ARG(0), (u32)ARG(4) & 1)); }
-IMP(user32, GetMessageW) { RET(take(c, ARG(0), 1) && M32(ARG(0) + 8) != 0x12); } // nothing queued: 0, as for WM_QUIT (a title would wait for ever)
+// GetMessage waits for a message of the thread's, and answers 0 for WM_QUIT. A game's thread that reads the window's
+// messages ends at that 0, and with it the keys and the mouse. The queue and the devices are looked at every
+// millisecond, as MsgWaitForMultipleObjects does. On the console an empty queue is answered 0 as well, at once.
+static void a_millisecond(void) { if (rt_clock_virtual()) rt_clock_sleep(1000); else nanosleep(&(struct timespec){0, 1000000}, 0); }
+static u64 get_message(Cpu *c, u64 out) {
+  int got; while (!(got = take(c, out, 1)) && rt_window_input) a_millisecond();
+  return got && M32(out + 8) != 0x12;
+}
+IMP(user32, GetMessageW) { RET(get_message(c, ARG(0))); }
+IMP(user32, GetMessageA) { RET(get_message(c, ARG(0))); }
 // TranslateMessage: WM_KEYDOWN that makes a character posts WM_CHAR (WM_SYSKEYDOWN, WM_SYSCHAR) to its window, with
 // the character in wParam and the key's lParam. It goes first in the queue: posted messages come before the input
 // still waiting, so the character comes right after its key. The character is the one worked out when the key went
@@ -99,7 +117,7 @@ IMP(user32, TranslateMessage) {
     u32 ch;
     if (last.hwnd == hwnd && last.msg == msg && last.wp == wp && last.lp == lp) ch = last.ch;
     else { const u8 *k = input_keys(); ch = input_char_of((lp >> 16 & 0x7F) | (lp & 1u << 24 ? 0x80 : 0), k[0x2A] || k[0x36], k[0x1D] || k[0x9D]); }
-    if (ch && q_tail - q_head < 256) { q_head--; queue[q_head % 256] = (Msg){hwnd, msg == 0x104 ? 0x106u : 0x102u, ch, lp, 0}; }
+    if (ch && q_tail - q_head < 256) { q_head--; queue[q_head % 256] = (Msg){hwnd, msg == 0x104 ? 0x106u : 0x102u, ch, lp, 0, THREAD(c)->id}; }
     pthread_mutex_unlock(&win_lock);
   }
   RET(1);
@@ -107,8 +125,16 @@ IMP(user32, TranslateMessage) {
 static u64 send(Cpu *c, u64 hwnd, u32 msg, u64 wp, u64 lp) { Window *w = window(hwnd); return w && w->proc ? rt_guest_call(c, w->proc, hwnd, msg, wp, lp) : 0; }
 IMP(user32, DispatchMessageW) { u64 m = ARG(0); RET(M32(m + 8) == 0x12 ? 0 : send(c, M64(m), M32(m + 8), M64(m + 16), M64(m + 24))); }
 IMP(user32, DispatchMessageA) { u64 m = ARG(0); RET(M32(m + 8) == 0x12 ? 0 : send(c, M64(m), M32(m + 8), M64(m + 16), M64(m + 24))); }
-IMP(user32, PostQuitMessage) { rt_window_post(0, 0x12, (u32)ARG(0), 0); } // WM_QUIT
-IMP(user32, PostMessageW) { rt_window_post(ARG(0), (u32)ARG(1), ARG(2), ARG(3)); RET(1); }
+IMP(user32, PostQuitMessage) { post(THREAD(c)->id, 0, 0x12, (u32)ARG(0), 0, 0); } // WM_QUIT
+// (thread id, message, wParam, lParam): a message with no window. ERROR_INVALID_THREAD_ID for no thread
+Object *rt_thread_object(u32 id);   // rt/process.c
+static u64 post_thread(Cpu *c) {
+  if (!rt_thread_object((u32)ARG(0))) { SET_LAST_ERROR(1444); return 0; }
+  post((u32)ARG(0), 0, (u32)ARG(1), ARG(2), ARG(3), 0); return 1;
+}
+IMP(user32, PostThreadMessageW) { RET(post_thread(c)); }
+IMP(user32, PostThreadMessageA) { RET(post_thread(c)); }
+IMP(user32, PostMessageW) { if (ARG(0)) rt_window_post(ARG(0), (u32)ARG(1), ARG(2), ARG(3)); else post(THREAD(c)->id, 0, (u32)ARG(1), ARG(2), ARG(3), 0); RET(1); }
 IMP(user32, SendMessageW) { RET(send(c, ARG(0), (u32)ARG(1), ARG(2), ARG(3))); }
 IMP(user32, DestroyWindow) { u64 h = ARG(0); send(c, h, 0x2, 0, 0); if (h == active) active = 0; if (h == main_window) main_window = 0; RET(1); } // WM_DESTROY
 IMP(user32, UpdateWindow) { RET(1); }
