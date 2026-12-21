@@ -301,12 +301,13 @@ export function run(p, setup) {
     for (let c = 0; c < 4; c++) { const s = o.n === 1 ? 0 : o.swz[c], i = base + (o.type === 12 || o.type === 38 || o.type === 39 ? 0 : s); sb[at + c] = F.b[i]; se[at + c] = F.e[i]; sf[at + c] = F.f[i]; }
   }
   const fill = (at, f) => { for (let c = 0; c < 4; c++) { sb[at + c] = 0; se[at + c] = 0; sf[at + c] = f; } };
-  // the modifiers of source k as floats or integers
+  // the modifiers of source k as floats or integers. Of a float they are float operations: WGSL promises neither the
+  // bits of a NaN after one (SwiftShader on x86 drops its sign, on ARM it does not) nor that a denormal is kept
   function mods(o, k, ty) {
     if (!o.mod) return;
     for (let c = 0; c < 4; c++) {
       const i = k * 4 + c;
-      if (ty === 'f') { if (o.mod & 2) sb[i] &= 0x7fffffff; if (o.mod & 1) sb[i] ^= 0x80000000; }
+      if (ty === 'f') { const x = asF(sb[i]); if (x !== x) sf[i] |= NAN; else if (isDen(x)) sf[i] |= DEN; if (o.mod & 2) sb[i] &= 0x7fffffff; if (o.mod & 1) sb[i] ^= 0x80000000; }
       else { let v = sb[i] | 0; if (o.mod & 2) v = Math.abs(v) | 0; if (o.mod & 1) v = -v | 0; sb[i] = v >>> 0; if (se[i]) { sf[i] |= UNKNOWN; } }
     }
   }

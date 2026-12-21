@@ -113,6 +113,8 @@ up, where a GPU that reorders float operations may overflow and the instructions
   last place: a GPU's compiler may fuse and reorder float operations across instructions, as a Direct3D driver may.
   A value that no float operation rounded, and that met none of the events, must be the same bits, but for a zero's
   sign (and a denormal in an `f32` output, which may become 0).
+  A source's `-` or `| |` is a float operation too: SwiftShader on x86 drops the sign of a NaN there, on ARM it does
+  not.
   A value after one of the events is counted apart ("differ only after a NaN, an infinity, a denormal or the like");
   `min`, `max`, `saturate`, `ftoi` and `ftou` of a NaN are not such events, as the WGSL promises Direct3D's results
   there. A discard one side made and not the other is counted the same way, by the events its condition came
