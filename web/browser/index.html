@@ -11,6 +11,8 @@ body.text #screen{display:none}body.text #out{max-height:none;line-height:1.2;wh
 #poster[data-why]::after{content:attr(data-why);position:relative;max-width:32em;padding:1em;text-align:center}
 #start{position:relative;font:inherit;font-size:1.2em;padding:.6em 1.4em;border-radius:2em;border:0;background:#eee;color:#111;cursor:pointer}
 #start:focus-visible{outline:3px solid #6af;outline-offset:3px}
+/* a save that is not kept, said over the picture (kept.js) */
+#notice{position:fixed;inset:auto;top:.8em;left:50%;transform:translateX(-50%);margin:0;max-width:min(40em,92vw);box-sizing:border-box;padding:.5em 1em;border:0;border-radius:.5em;background:#000d;color:#fff;font:15px/1.4 system-ui,sans-serif;text-align:center;pointer-events:none}
 /* &embed=1: the screen, or the terminal, filling the frame; nothing else */
 body.embed{margin:0;background:#000;overflow:hidden;height:100vh}body.embed #status{display:none}
 body.embed #stage{height:100vh}body.embed #screen{width:100vw;height:100vh;margin:0;object-fit:contain}

@@ -15,7 +15,7 @@
 #         then a fourth run with SW_TRACE=1: the only kept file copied into the app's memory is the one opened for
 #         writing (rt/vfs.c reads the others from the host as the app reads them)
 # chrome  in headless Chrome, one browser profile and one port for the three runs (OPFS belongs to the origin): the
-#         three runs' lines
+#         three runs' lines; then tests/failed-store.mjs: a save that the browser has no room for is told to the player
 # USERFOLDERS_PARTS=node,chrome chooses the parts (default both). A run where no part ran is a FAIL.
 # Environment: MINGW (see build.sh), JOBS (compiles, default 2), CHROME.
 set -uo pipefail
@@ -85,6 +85,8 @@ if has chrome; then
       fi
       rm -rf $prof
     done
+    CHROME="$chrome" timeout 240 node tests/failed-store.mjs $d/app32/app.wasm $d/folders.exe $f/expected/32.2.txt > $d/failed-store.txt 2>&1 \
+      && result chrome 32 PASS "$(tail -1 $d/failed-store.txt)" || result chrome 32 FAIL "a save with no room: $(grep -m1 FAIL $d/failed-store.txt): $d/failed-store.txt"
   fi
 fi
 [ $ran = 1 ] || { echo "no part ran"; fail=1; }
