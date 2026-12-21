@@ -40,6 +40,14 @@ IMP(kernel32, GetExitCodeThread) {
 }
 IMP(kernel32, GetThreadPriority) { RET(0); }
 IMP(kernel32, SetThreadPriority) { RET(1); }
+// (process, class): the class is taken and changes nothing, as a thread's priority (the host schedules the threads);
+// a value that is not one of the six classes nor a background mode is ERROR_INVALID_PARAMETER
+IMP(kernel32, SetPriorityClass) {
+  switch ((u32)ARG(1)) {
+  case 0x20: case 0x40: case 0x80: case 0x100: case 0x4000: case 0x8000: case 0x100000: case 0x200000: RET(1); return;
+  default: SET_LAST_ERROR(87); RET(0);
+  }
+}
 IMP(kernel32, SetThreadGroupAffinity) { if (ARG(2)) memset((void *)GP(ARG(2)), 0, 16); RET(1); }
 // The processors Windows reports are the recipe's (cpu.processors; one when it says nothing), whatever the host has:
 // an app's threads run where the host puts them. BioShock Remastered starts its task threads only on more than one,
@@ -227,6 +235,10 @@ IMP(kernel32, ReleaseMutex) {
 }
 IMP(kernel32, WaitForSingleObject) { u64 h = ARG(0); RET(rt_wait(c, 1, &h, 0, (u32)ARG(1))); }
 IMP(kernel32, WaitForSingleObjectEx) { u64 h = ARG(0); RET(rt_wait(c, 1, &h, 0, (u32)ARG(1))); }
+// (count, handles, all, ms, alertable): an alertable wait ends early only for an APC or a completion routine queued
+// to the thread, and nothing here queues one, so it is the plain wait (as WaitForSingleObjectEx and SleepEx are)
+void imp_kernel32_WaitForMultipleObjects(Cpu *c);
+IMP(kernel32, WaitForMultipleObjectsEx) { imp_kernel32_WaitForMultipleObjects(c); }
 IMP(kernel32, WaitForMultipleObjects) {
   u32 n = (u32)ARG(0); u64 hs[64];
   for (u32 i = 0; i < n && i < 64; i++) hs[i] = MP(ARG(1) + PTR_SIZE * i);

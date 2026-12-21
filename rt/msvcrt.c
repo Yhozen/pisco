@@ -506,6 +506,10 @@ IMP(msvcrt, strncmp) { RET((s64)strncmp(GSTR(ARG(0)), GSTR(ARG(1)), ARG(2))); }
 IMP(msvcrt, strcpy) { strcpy(GSTR(ARG(0)), GSTR(ARG(1))); RET(ARG(0)); }
 IMP(msvcrt, strncpy) { strncpy(GSTR(ARG(0)), GSTR(ARG(1)), ARG(2)); RET(ARG(0)); }
 IMP(msvcrt, strcat) { strcat(GSTR(ARG(0)), GSTR(ARG(1))); RET(ARG(0)); }
+// (string or NULL to go on, delimiters): the place it goes on from is the thread's, as in Microsoft's C runtime
+static __thread char *strtok_at;
+IMP(msvcrt, strtok) { RET((uptr)strtok_r(ARG(0) ? GSTR(ARG(0)) : 0, GSTR(ARG(1)), &strtok_at)); }
+IMP(msvcrt, strncat) { strncat(GSTR(ARG(0)), GSTR(ARG(1)), ARG(2)); RET(ARG(0)); }   // (dst, src, at most count characters, then a 0)
 IMP(msvcrt, _strlwr) { for (char *p = GSTR(ARG(0)); *p; p++) if (*p >= 'A' && *p <= 'Z') *p += 32; RET(ARG(0)); }   // the "C" locale's: ASCII only
 IMP(msvcrt, strstr) { RET((uptr)strstr(GSTR(ARG(0)), GSTR(ARG(1)))); }
 IMP(msvcrt, strcoll) { RET((s64)strcmp(GSTR(ARG(0)), GSTR(ARG(1)))); }
@@ -600,6 +604,14 @@ IMP(msvcrt, _close) {
   if (f) { vf_release(f); RET(0); return; }
   if (fd >= 0 && fd <= 2) { RET(0); return; }   // the host's standard descriptors stay open
   set_errno(c, 9); RET(-1);   // EBADF
+}
+// (descriptor): a character device's is not 0 (FDEV, 0x40). The standard ones are, unless _dup2 made one a file, as
+// GetFileType says of their handles; a file's is 0; a descriptor that is not open is 0 and EBADF
+IMP(msvcrt, _isatty) {
+  s64 fd = (s32)ARG(0);
+  if (fd_file(fd)) { RET(0); return; }
+  if (fd >= 0 && fd <= 2) { RET(0x40); return; }
+  set_errno(c, 9); RET(0);
 }
 IMP(msvcrt, _fdopen) { // (descriptor, mode): a stream on it; closing the stream closes the descriptor
   s64 fd = (s32)ARG(0); VFile *f = fd_file(fd);

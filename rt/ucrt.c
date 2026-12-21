@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // ucrtbase.dll (the api-ms-win-crt-* API sets resolve here). Functions with msvcrt's semantics are found in
 // msvcrt.c: the import lookup falls back to it (see find_import in process.c).
+#include <errno.h>
 #include <math.h>
 #include <wchar.h>
 #include "rt.h"
@@ -74,6 +75,22 @@ IMP(ucrtbase, wcsnlen) { const wchar16 *s = GWSTR(ARG(0)); u64 n = 0; while (n <
 IMP(ucrtbase, mbrtowc) { if (!ARG(1)) { RET(0); return; } u8 ch = M8(ARG(1)); if (ARG(0)) M16(ARG(0)) = ch; RET(ch ? 1 : 0); }
 IMP(ucrtbase, wcrtomb) { if (!ARG(0)) { RET(1); return; } u16 w = (u16)ARG(1); M8(ARG(0)) = w < 128 ? (u8)w : '?'; RET(1); }
 IMP(ucrtbase, _errno) { RET(THREAD(c)->teb + TEB_ERRNO); }
+// (string, end or 0, base): the "C" locale's. Leading white space, a sign, then digits, all ASCII; the first other
+// character ends the number. Windows' unsigned long is 32 bits: a value above it is ULONG_MAX with ERANGE, and a minus
+// sign negates the value (in 32 bits). No digits: 0, and the end is the string's start.
+IMP(ucrtbase, wcstoul) {
+  const wchar16 *w = GWSTR(ARG(0)); char buf[128]; size_t n = 0;
+  while (n < sizeof buf - 1 && w[n] && w[n] < 128) { buf[n] = (char)w[n]; n++; }
+  buf[n] = 0;
+  char *p = buf; while (*p == ' ' || (*p >= '\t' && *p <= '\r')) p++;
+  int neg = *p == '-'; if (*p == '+' || *p == '-') p++;
+  char *e = p; unsigned long long v = 0;
+  if (*p != '+' && *p != '-' && *p != ' ' && !(*p >= '\t' && *p <= '\r')) { errno = 0; v = strtoull(p, &e, (int)ARG(2)); }
+  if (e == p) { if (ARG(1)) MP(ARG(1)) = ARG(0); RET(0); return; }
+  if (ARG(1)) MP(ARG(1)) = ARG(0) + 2 * (u64)(e - buf);
+  if (errno == ERANGE || v > 0xFFFFFFFFull) { M32(THREAD(c)->teb + TEB_ERRNO) = 34; RET(0xFFFFFFFFu); return; }
+  RET(neg ? (u32)-(u32)v : (u32)v);
+}
 
 // printf family: __stdio_common_v*printf(options, ..., format, locale, va_list)
 // The options word is 64 bits wide: in a 32-bit call it takes two stack slots, so the arguments after it are one
@@ -332,6 +349,13 @@ static s16 fp_class(int k) { return k == FP_INFINITE ? 1 : k == FP_NAN ? 2 : k =
 IMP(ucrtbase, _dclass) { RET((u16)fp_class(fpclassify(DA(0)))); }
 IMP(ucrtbase, _ldclass) { RET((u16)fp_class(fpclassify(DA(0)))); }
 IMP(ucrtbase, _fdclass) { RET((u16)fp_class(fpclassify(FA(0)))); }
+// _dtest(double *): the same classes, of the double it points to
+IMP(ucrtbase, _dtest) { double v; memcpy(&v, (void *)GP(ARG(0)), 8); RET((u16)fp_class(fpclassify(v))); }
+// _dsign(x): nonzero (the sign bit in the top word, 0x8000) when x is negative, -0 and negative NaNs too
+IMP(ucrtbase, _dsign) { RET(signbit(DA(0)) ? 0x8000 : 0); }
+IMP(ucrtbase, _finite) { RET(isfinite(DA(0)) ? 1 : 0); }
+IMP(ucrtbase, _isnan) { RET(isnan(DA(0)) ? 1 : 0); }
+IMP(ucrtbase, abs) { RET((u32)((s32)ARG(0) < 0 ? -(u32)ARG(0) : (u32)ARG(0))); }
 
 // ---- rand_s, and advapi32's random bytes (rt/windows/crypt.c): the app's random numbers never come from the host,
 // so that a run can be repeated and set against Wine's (docs/spec/platforms/windows.md: not for secrets). SW_RANDOM gives the first values (hex, separated by commas: the ones Wine's log shows an app got,
