@@ -1166,22 +1166,27 @@ fn jump_table_nth(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruc
     // a target may be in another part of the function (GCC's .cold): any code will do
     let inside = |t: u64| img.is_code(t) && t >= lo && t < hi && starts.as_ref().map_or(true, |s| s.contains(&t));
     let mut out = Vec::new();
-    let in_func = |t: u64| range.is_some_and(|(a, b)| t >= a && t < b);
     // A bound the index's type gives (a byte: 256) is only how far the table may go, read while its entries are code.
     // Past the table's real end the next tables' entries, taken against this base, land in other functions, some
     // mid-instruction (busybox's cmdtxt: 81 entries read for about 25, one inside a `cmp` of expand_one_var, decoded
     // as a far jump). Such a read stops at the first entry outside the function or not where an instruction starts
-    // in a sweep of it.
-    let spec_starts: Option<BTreeSet<u64>> = (bit_index && !unbounded).then_some(range).flatten().map(|(a, b)| {
-        let mut set = BTreeSet::new();
-        if let Some(by) = img.bytes(a) {
-            let by = &by[..by.len().min(b.saturating_sub(a).min(1 << 20) as usize)];
-            let mut d = Decoder::with_ip(img.bits, by, a, DecoderOptions::NONE);
-            let mut i = Instruction::default();
-            while d.can_decode() { d.decode_out(&mut i); if i.is_invalid() { break; } set.insert(i.ip()); }
+    // in a sweep of it. The function is its chained chunks too (LF5): MSVC moves a switch's rare cases, often its
+    // default, into one.
+    let spec = bit_index && !unbounded && range.is_some();
+    let parts: Vec<(u64, u64)> = match range {
+        Some((a, b)) if spec || extend => {
+            let mut v = vec![(a, b)];
+            if !img.elf && img.bits == 64 {
+                if let Some(f) = img.pdata.range(..=a).next_back().filter(|(_, &e)| a < e).and_then(|(&c, _)| func_ranges(img, chunk_root(img, c).unwrap_or(c))) {
+                    v.extend(f.into_iter().filter(|p| *p != (a, b)));
+                }
+            }
+            v
         }
-        set
-    });
+        _ => Vec::new(),
+    };
+    let in_func = |t: u64| parts.iter().any(|&(a, b)| t >= a && t < b);
+    let spec_code = |t: u64| parts.iter().any(|&(a, b)| t >= a && t < b && sweep_starts(img, a, b).contains(&t));
     let limit = if extend { bound.unwrap_or(0).max(256) } else { bound.unwrap_or(1024) };
     for k in 0..limit.min(4096) {
         let width = if load.memory_index_scale() == 8 { 8 } else { 4 };
@@ -1201,7 +1206,7 @@ fn jump_table_nth(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruc
             let Some(e) = img.u32(table + k * 4) else { break };
             if load.mnemonic() == Mnemonic::Movsxd { rebase.wrapping_add(e as i32 as i64 as u64) } else { rebase.wrapping_add(u64::from(e)) }
         };
-        if out.len() >= 2 && spec_starts.as_ref().is_some_and(|s| !in_func(t) || !s.contains(&t)) { break; }
+        if out.len() >= 2 && spec && !spec_code(t) { break; }
         if !inside(t) {
             // a table of absolute addresses bounded by a mask (`and eax,0x7f`) may be shorter than the mask says
             // (Lua's 83 opcodes in 128): its entries up to the first that is not code
@@ -1226,6 +1231,23 @@ fn jump_table_nth(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruc
     let sure = !unbounded && !bit_index;
     if sure && !out.is_empty() && !img.elf { bounded_tables(|m| m.insert(jmp.ip(), out.clone())); }
     (!out.is_empty()).then_some((out, sure))
+}
+
+/// Where the instructions of the code from `a` to `b` (at most 1 MiB) start in a sweep of it, up to the first bytes that
+/// are none. Kept: a function's tables, and a function decoded again, ask for the same code.
+fn sweep_starts(img: &Image, a: u64, b: u64) -> std::sync::Arc<BTreeSet<u64>> {
+    static KEPT: std::sync::Mutex<BTreeMap<(u64, u64), std::sync::Arc<BTreeSet<u64>>>> = std::sync::Mutex::new(BTreeMap::new());
+    if let Some(s) = KEPT.lock().unwrap().get(&(a, b)) { return s.clone(); }
+    let mut set = BTreeSet::new();
+    if let Some(by) = img.bytes(a) {
+        let by = &by[..by.len().min(b.saturating_sub(a).min(1 << 20) as usize)];
+        let mut d = Decoder::with_ip(img.bits, by, a, DecoderOptions::NONE);
+        let mut i = Instruction::default();
+        while d.can_decode() { d.decode_out(&mut i); if i.is_invalid() { break; } set.insert(i.ip()); }
+    }
+    let set = std::sync::Arc::new(set);
+    KEPT.lock().unwrap().insert((a, b), set.clone());
+    set
 }
 
 /// Where a value is while it is followed backwards through a function (registers as full registers).
@@ -5286,6 +5308,23 @@ mod tests {
     #[test]
     fn a_kept_register_with_two_constants_bounds_nothing() {
         assert_eq!(chunked_switch(0x1_4300_0000, "56be070000008b0185c07434be09000000eb2dccccccccccccccccccccccccccccccccccb80a0000005ec3b80b0000005ec3b80c0000005ec3b80d0000005ec3"), None);
+    }
+    /// A table indexed by `and eax,0xf`, two of whose 16 entries go to the function's default in a chained chunk (MSVC
+    /// moves a switch's rare cases, often its default, into one; Rise of the Tomb Raider's 0x14039d09b). A bound the
+    /// index's type gives is read while the entries are code of the function, which is its chunks too: the read
+    /// stopped at the second entry in the chunk, and the case only the entries after it name was not lifted. The
+    /// first part: `push rsi; mov eax,[rcx]; and eax,0xf; lea r8,[base]; mov ecx,[r8+rax*4+T]; add rcx,r8; jmp rcx`
+    /// and five cases `mov eax,N; pop rsi; ret`. The chunk, at 0x40: `mov eax,-1; pop rsi; ret`; then the table
+    #[test]
+    fn a_table_read_into_a_chained_chunk_of_its_function() {
+        let base = 0x1_4400_0000;
+        let f = base + 0x1000;
+        let mut text = hex("568b0183e00f4c8d05f3efffff418b8c80481000004c01c1ffe1b8010000005ec3b8020000005ec3b8030000005ec3b8040000005ec3b8050000005ec3cccccc");
+        text.extend(hex("b8ffffffff5ec3cc"));
+        // dflt, c1, c2, c3, c4, c1, c2, c3, c4, dflt, c5, c1, c2, c3, c4, c5
+        text.extend(hex("401000001a10000021100000281000002f1000001a10000021100000281000002f10000040100000361000001a10000021100000281000002f10000036100000"));
+        let cases: BTreeSet<u64> = [0x40u64, 0x1a, 0x21, 0x28, 0x2f, 0x36].iter().map(|o| f + o).collect();
+        assert_eq!(two_part_table(base, text, 0x47, 0x48, 0x18), Some(cases));
     }
     /// A 32-bit switch whose compare and branch have x87 code between them (MSVC 6, MOHAA's 0x4e78a7..0x4e78fc, written
     /// again here by hand): `cmp eax,5; fild; fsubr; fstp; fld; ja; jmp [eax*4+T]`. The x87 instructions write C1,
