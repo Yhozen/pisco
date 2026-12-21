@@ -76,6 +76,9 @@ The WGSL gives Direct3D 11's results (the Direct3D 11.3 functional specification
   not. The shader cannot see its sampler, so a bias and least and greatest levels are not in it, and an anisotropic
   sampler, which takes a finer level than the longer derivative gives, is taken as a trilinear one. With no
   derivative the second component is -63 (Direct3D's is not defined).
+  Against the level `textureSample` takes, 2D, no anisotropy: on an Apple GPU within 0.008 of a level where one
+  derivative is 4 times the other and 0.118 where they are equal, on SwiftShader within 0.015; with 16 times
+  anisotropy up to 2 levels coarser. A cube's differs by up to 1 level on both, whose own cubes are approximations.
 - A texel offset on a 1D texture is added to the coordinate (WGSL has no offset there for 1D), in texels of level 0.
 - A pixel shader's `SV_Position.w` is clip space's `w` (WebGPU gives `1/w`); `SV_IsFrontFace` is all ones.
 
