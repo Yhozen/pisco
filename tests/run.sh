@@ -517,7 +517,8 @@
 #            mask of 0, targets of mixed formats; comparisons against R32_FLOAT, R16_UNORM and depth textures through
 #            float views (point, linear, sample_c, sample_c_lz, and read without comparison in the same frame);
 #            blending into R32_FLOAT, R16_FLOAT, R32G32_FLOAT and R32G32B32A32_FLOAT targets; draws while another
-#            thread lets go of buffers; draws of patches, left out and counted. Strict in Node: fixtures/d3d11-draws/expected.txt's lines but the GPU's, 18
+#            thread lets go of buffers; draws of patches, left out and counted; an R11G11B10_FLOAT target drawn and blended into, its levels made,
+#            one resolved, one cleared through an unordered access view. Strict in Node: fixtures/d3d11-draws/expected.txt's lines but the GPU's, 20
 #            shaders translated, no record inconsistent (a draw with no pipeline state in its list is one)
 #   d3d11drawsgfx  the same in headless Chrome (WebGPU): all the lines (its targets read back), no WebGPU error, no
 #            draw skipped but those of patches; then again without float32-blendable (the page's without=). GPU=host: on the machine's
