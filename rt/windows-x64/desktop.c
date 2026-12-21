@@ -804,6 +804,11 @@ IMP(kernel32, GlobalMemoryStatusEx) {
   M64(p + 40) = 0x7FFFFFFE0000ull; M64(p + 48) = 0x7FFF00000000ull; M64(p + 56) = 0;
   RET(1);
 }
+// (&kilobytes): the memory the firmware says is installed, the same 8 GB as GlobalMemoryStatusEx's total
+IMP(kernel32, GetPhysicallyInstalledSystemMemory) {
+  if (!ARG(0)) { SET_LAST_ERROR(87); RET(0); return; }
+  M64(ARG(0)) = 8ull << 20; RET(1);
+}
 // (idle, kernel, user FILETIMEs): the time since the start as the user's, nothing idle or in the kernel
 IMP(kernel32, GetSystemTimes) {
   u64 ft = rt_uptime_us() * 10;
@@ -923,6 +928,26 @@ IMP(rpcrt4, UuidCreate) { // a random (version 4) UUID, as CoCreateGuid's: RPC_S
 void imp_ole32_CoInitialize(Cpu *c); void imp_ole32_CoUninitialize(Cpu *c);
 IMP(ole32, OleInitialize) { imp_ole32_CoInitialize(c); }   // (reserved): S_OK, or S_FALSE when it was already
 IMP(ole32, OleUninitialize) { imp_ole32_CoUninitialize(c); }
+
+// ---- shlwapi's SHRegGetUSValueA(subkey, name, type*, data*, size*, ignore HKCU, default data, its size): the value in
+// HKEY_CURRENT_USER's subkey (unless told to ignore it), else in HKEY_LOCAL_MACHINE's (registry.c). If neither key is
+// there, the error; if one is but not the value, the default data (as much as fits) when some is given, else the
+// error (as Wine's shlwapi answers) ----
+u32 rt_registry_query(const char *path, const char *name, u64 type, u64 data, u64 size, int *key_found);
+IMP(shlwapi, SHRegGetUSValueA) {
+  const char *sub = ARG(0) ? GSTR(ARG(0)) : "", *name = ARG(1) ? GSTR(ARG(1)) : "";
+  u32 err = 2; int keys = 0;
+  for (int i = ARG(5) ? 1 : 0; i < 2 && err; i++) {
+    char path[1024]; int found; snprintf(path, sizeof path, "%s\\%s", i ? "HKEY_LOCAL_MACHINE" : "HKEY_CURRENT_USER", sub);
+    err = rt_registry_query(path, name, ARG(2), ARG(3), ARG(4), &found); keys |= found;
+  }
+  u64 def = ARG(6); u32 def_size = (u32)ARG(7);
+  if (err == 2 && keys && def && def_size && ARG(3) && ARG(4)) {
+    u32 n = M32(ARG(4)) < def_size ? M32(ARG(4)) : def_size;
+    memcpy((void *)GP(ARG(3)), (void *)GP(def), n); M32(ARG(4)) = n; err = 0;
+  }
+  RET(err);
+}
 
 // ---- shlwapi #12, SHCreateMemStream(bytes, size): an IStream on a copy of the bytes, growing as it is written ----
 typedef struct { u64 vtbl; u32 magic, refs; u8 *data; u64 size, cap, pos; } MemStream;
@@ -1056,3 +1081,14 @@ IMP(kernel32, CopyContext) { SET_LAST_ERROR(50); RET(0); }
 IMP(kernel32, Thread32First) { SET_LAST_ERROR(18); RET(0); }   // ERROR_NO_MORE_FILES
 IMP(kernel32, Thread32Next) { SET_LAST_ERROR(18); RET(0); }
 IMP(kernel32, K32GetProcessImageFileNameA) { SET_LAST_ERROR(50); RET(0); }
+
+// ---- the C runtime's _isatty, for 64-bit programs (a 32-bit one is told that no descriptor is a console: rt/windows-x86/msvcrt32.c) ----
+// (descriptor): a character device's is not 0 (FDEV, 0x40). The standard ones are, unless _dup2 made one a file, as
+// GetFileType says of their handles; a file's is 0; a descriptor that is not open is 0 and EBADF
+int rt_fd_is_file(s64 fd);   // msvcrt.c
+IMP(msvcrt, _isatty) {
+  s64 fd = (s32)ARG(0);
+  if (rt_fd_is_file(fd)) { RET(0); return; }
+  if (fd >= 0 && fd <= 2) { RET(0x40); return; }
+  M32(THREAD(c)->teb + TEB_ERRNO) = 9; RET(0);
+}
