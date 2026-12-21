@@ -248,8 +248,9 @@ anyone seeing it (rule 9 of [plan.md](plan.md)). Two checks see it:
   - `tests/run.sh perf` compares with `PERF_REF` (default: the commit where `HEAD` left `origin/main`) and runs
     `PERF_WHAT` (default: all four). `tools/perf/baseline` holds a pinned commit, `tools/perf/ab.sh baseline` uses
     it: the nightly compares with it, so small steps cannot add up unseen; it moves in a pull request of its own,
-    when a cost has been measured and accepted. Exit status 1 when a workload fails or a check does not hold, 2
-    when it cannot run.
+    when a cost has been measured and accepted (one it found, not moved: [Narbacular Drop's
+    drift](#narbacular-drops-drift-since-040-2026-12-21)). Exit status 1 when a workload fails or a check does not
+    hold, 2 when it cannot run.
   - Time: the first run builds each game on both sides (Narbacular Drop about 4 minutes a side, Tag 11 to 22), then
     a round takes about 30 s for Narbacular Drop (a session of 10 s), 4 minutes for Tag (76 s), 12 s for `perf32`.
 
@@ -344,6 +345,57 @@ time for the games):
   virtual clock's rules changed between), and from `level2-gun` to `erase` it makes 1,352,825 Direct3D calls
   against 1,322,640 (2.3 % more) in other scenes. Its +9.8 % is not the lifted code alone: the second comparison is the one for
   the fixes.
+
+### Narbacular Drop's drift since 0.4.0 (2026-12-21)
+
+The nightly of 2026-12-21 failed its Narbacular Drop job (#406): on 118b555, the level was +5.3 % in CPU time a
+frame against `tools/perf/baseline` (0.4.0), above the 5 % floor, with base again at -1.4 %. The wall time a frame
+did not move (-1.3 % in the job run again). Measured since, all `tools/perf/ab.sh <baseline> nd` on GitHub's runners,
+seven rounds, in a workflow of a branch made for this (runs 50781309956, 50785269558, 50787069365; the branch is
+deleted):
+
+- **It is not noise.** 118b555, six runs: the level +5.3, +5.1, +5.5, +6.0, +3.1, +4.8 %, the tutorial +8.5,
+  +10.3, +7.6, +10.2, +11.9, +10.2 %. `main` at 935b873 (#404 since, a Direct3D 11 change): the level +5.9, +2.2,
+  +4.8 %. The runners were AMD EPYC 7763, 9V74 and 9V45 and Intel Xeon 6975P-C and Platinum 8370C; aefd5da was
+  +5.6 % on a Xeon 6975P-C, so it is not one maker's.
+- **One run is not a measure of a commit.** 62c4297 was +5.0 % once, then +0.4, +0.8 and -0.5 %. A commit's runs
+  were up to 5.5 points apart while base again stayed under 2 %: `base again` is the noise inside a run, not
+  between two machines. The nightly's level before: -1.1 % on 12-18, +3.3 % on 12-20 (4868e6b).
+- **It came in steps, over several pull requests.** The level against the baseline, the mean of each commit's runs,
+  in `main`'s order:
+
+  | `main` at | the change it merged | runs | level, mean |
+  | --- | --- | --- | --- |
+  | f4fb365 | #361 bsr/seh32 | 4 | -1.9 % |
+  | bc6476a | #375 bsr/picture-modes | 2 | -1.5 % |
+  | 5ff7c25 | #376 bsr/picture-processors | 2 | -0.3 % |
+  | 94b9c97 | #373 bsr/gpu-sync-lazy | 2 | +2.9 % |
+  | 64b2d9c | #377 bsr/pipelines | 2 | +3.6 % |
+  | 452a5ce | #372 bsr/gpu-sync-deferred | 3 | +3.9 % |
+  | ac5b14c | #381 bsr/gpu-sync-memory | 2 | +4.2 % |
+  | aefd5da | #379 bsr/picture-longest-frame | 3 | +6.0 % |
+  | 118b555 | the nightly's, 23 merges later | 6 | +5.0 % |
+
+  Each of these pull requests passed its own gate, head against its base: #373 +2.1, +1.7, +3.5, +4.8, +3.3 %
+  (five runs, all slower); #372 +0.2, +2.2, +1.1, +3.7, +2.0 %; #377 +1.1, +2.6 %; #379 +2.1, +1.1, +0.8 %; #381
+  +1.0, -1.6 %. No one of them is over the floor; together they are. This is what the baseline is for.
+- **None of them changes what Narbacular Drop runs each frame, that we found.** #379's clock (`rt/clock.c`,
+  `[quirks] longest_frame`) returns early on a virtual clock, and Narbacular Drop's recipe has no such quirk. #373's
+  runtime part is `rt/windows/d3d11.c`, a library Narbacular Drop's image does not load, and in `rt/d3d12_cmd.h`
+  (which Direct3D 9's front end includes) a flag's `#define` and comments; its Node part is the null back end's
+  account of what the page would send (`web/gpu/null.js`, `sent.js`), which runs on Node's main thread beside the
+  app's: a count for each buffer and texture write, an account and a trace line built at each present, and a list of
+  buffers by address kept on each create and destroy.
+- **On another machine it is not there.** On a 4-core Intel Xeon at 2.5 GHz (a cloud VM), `main` (935b873) against
+  the baseline: the level +0.8 % (base again -0.8 %), the tutorial +0.0 %. On that machine, the same image with the
+  null back end's account for Direct3D 9's records turned off (a switch made for this, not kept): the level's CPU
+  ms a frame, five runs each, taken in turns, 2.533 at least both ways (means 2.62 with it and 2.57 without). One
+  profile of the whole session each (`node --cpu-prof`): Node's main thread busy 1,611 ms at the baseline and
+  1,726 ms at `main`, the app's thread 7,502 and 7,812 ms; one run each, not a measure.
+
+Not known: where the 5 % go on GitHub's runners. Not done: #373 split into its `web/` and `rt/` parts, each against
+its parent on the runners, several runs each. `tools/perf/baseline` is not moved, so the nightly fails this job
+until it is, or until the cost is found; #406 stays open.
 
 ### AArch64
 
