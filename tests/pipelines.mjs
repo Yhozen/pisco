@@ -16,6 +16,8 @@
 //   - foresight: a translation's pixel inputs and outputs read from its WGSL, a vertex shader that gives those inputs,
 //     the state most drawn with in a record, and a guessed descriptor: the common state's targets where an output's
 //     kind fits, plain ones where not (and one sample), a depth buffer where the shader writes depth or has no target
+//   - what a device is asked for a compute shader's thread group, and which limit a shader is over
+//     (web/gpu/compute-limits.js)
 //   - a Direct3D 11 pipeline's own layout (web/gpu/layouts.js): whose pipelines get one, by the pipeline state's id; the
 //     entry of each kind of binding, the constant buffers at dynamic offsets; the textures read through a sampler;
 //     what both stages read; and when WebGPU's own is taken (no constants, more than the device allows, a binding of
@@ -176,6 +178,18 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   check(none.fragment.targets.length === 0 && none.depthStencil?.format === 'depth32float', 'guessDescriptor: no output, a depth buffer to draw into');
   const gap = P.guessDescriptor({ inputs: [], outputs: [{ location: 2, type: 'vec4<f32>' }], depth: false }, null);
   check(same(gap.fragment.targets.map((t) => t && t.format), [null, null, 'rgba16float']) && !gap.depthStencil, 'guessDescriptor: no target where there is no output');
+}
+
+// ---- a compute shader's thread group (compute-limits.js) ----
+{
+  const C = await import(new URL('../web/gpu/compute-limits.js', import.meta.url)), least = { maxComputeWorkgroupSizeX: 256, maxComputeWorkgroupSizeY: 256, maxComputeWorkgroupSizeZ: 64, maxComputeInvocationsPerWorkgroup: 256, maxComputeWorkgroupStorageSize: 16384 };
+  check(same(C.computeLimits(least), least), 'computeLimits: never more than the adapter has');
+  check(same(C.computeLimits({ ...C.COMPUTE_LIMITS, maxComputeInvocationsPerWorkgroup: 4096, maxComputeWorkgroupStorageSize: 65536 }), C.COMPUTE_LIMITS), "computeLimits: no more than Direct3D 11's");
+  check(same(C.computeLimits({ maxComputeWorkgroupSizeX: 512 }), { maxComputeWorkgroupSizeX: 512 }), 'computeLimits: a limit the adapter does not name is not asked for');
+  check(C.overComputeLimits(C.COMPUTE_LIMITS, [1024, 1, 1], 'var<workgroup> g0: array<u32, 8192>;\n') === '' && C.overComputeLimits(least, [16, 16, 1], '') === '' && C.overComputeLimits(least, undefined, null) === '', "overComputeLimits: Direct3D 11's largest group on a device with its limits; a small one on any");
+  check(C.overComputeLimits(least, [1024, 1, 1], '') === 'maxComputeWorkgroupSizeX is 256 here, it needs 1024, maxComputeInvocationsPerWorkgroup is 256 here, it needs 1024', 'overComputeLimits: 1,024 threads in a row');
+  check(C.overComputeLimits(least, [32, 32, 1], '') === 'maxComputeInvocationsPerWorkgroup is 256 here, it needs 1024', 'overComputeLimits: 1,024 threads in a square');
+  check(C.overComputeLimits(least, [8, 8, 1], 'var<workgroup> g0: array<u32, 4096>;\nvar<workgroup> g1: array<atomic<u32>, 1>;\n') === 'maxComputeWorkgroupStorageSize is 16384 here, it needs 16400', "overComputeLimits: a group's memory, each variable in whole 16 bytes");
 }
 
 // ---- a layout of our own (layouts.js) ----
