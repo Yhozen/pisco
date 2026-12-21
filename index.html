@@ -30,6 +30,16 @@ runtime for a few things more:</p>
 <li><code>tests/run.sh win64api</code> and <code>ucrt</code> have nine lines more on them.</li>
 </ul>
 
+<h3>Waitable timers <span class="d">2026-12-21</span><span class="tag">PR #428</span></h3>
+<p>FMOD, inside Rise of the Tomb Raider's exe, paces its mixer with a waitable timer. The Windows runtimes, 32-bit and
+64-bit, now have <code>CreateWaitableTimerA</code> and <code>W</code>, <code>SetWaitableTimer</code> and <code>CancelWaitableTimer</code>:</p>
+<ul>
+<li><b>Signalled by its time</b>, at a date or from now, once or every period, manual or auto reset, alone or among other handles. On a virtual clock (<code>SW_CLOCK</code>) the time is that clock's.</li>
+<li><b>A wait with no timer among its handles</b> does what it did.</li>
+<li><b>A completion routine is not called</b>; the log says so once.</li>
+<li><code>tests/run.sh waits</code> has eight lines more on them, the same on Windows itself.</li>
+</ul>
+
 <h3>A loop that waits by reading memory reads it each round <span class="d">2026-12-21</span><span class="tag">PR #427</span></h3>
 <p>A thread of Rise of the Tomb Raider stood in a loop of three instructions, <code>L: mov rax,[rcx]; cmp rax,rsi; je L</code>, until
 another thread wrote the value. The lifted C read plain memory that nothing in the loop writes, so clang read it once,
