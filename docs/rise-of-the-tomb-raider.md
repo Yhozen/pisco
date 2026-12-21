@@ -167,6 +167,19 @@ So the answers about ownership come from GOG's code, not from Galaxy: a PC witho
 ones. The runtime answers for Galaxy as it does for BioShock: nobody signed in (the library `galaxy` of
 `base/windows-x64`, `rt/windows-x64/galaxy64.c`; `tests/run.sh win64libs` calls it as the wrapper does).
 
+**Saves through the wrapper.** GOG's page on the wrapper says its storage works on the local file system with no
+client and nobody signed in, so `IStorage`'s file methods keep files here; only the shared files' methods, which need
+GOG's servers, are not answered. They are ordinary files in
+`%LocalAppData%\GOG.com\Galaxy\Applications\<client id>\Storage\Shared\Files`, kept between runs with the rest of
+the user's folders ([windows.md](spec/platforms/windows.md#what-is-kept)). The client id is the one the wrapper gives
+`Init`; the secret beside it is not read. Nothing goes to GOG's cloud. What GOG's documents leave open, and what is
+done here:
+- Which error a missing file or a bad name gives: a runtime error, and an invalid argument. `FileExists` of a missing
+  file is false with no error.
+- What a buffer too short for a name gets: an empty name and an invalid argument.
+- A name that is not a relative path of portable parts (`..`, an absolute path, a backslash, `nul.txt`) is refused.
+- `GetFileNameByIndex` gives names in lower case: PISCO's file system keeps no other. A name finds its file in any case.
+
 **`Galaxy64.dll`** is the SDK 1.152.10 (BioShock's was 1.131.1), 4.65 million instructions with its own networking
 and cryptography (WS2_32, bcrypt, CRYPT32; AVX-512, AES-NI and SHA instructions). The wrapper asks for 13 of its
 functions: `Init`, `Shutdown`, `ProcessData`, `GetError`, and the accessors `User`, `Friends`, `Matchmaking`, `Utils`,
@@ -335,9 +348,12 @@ by ranges, which BioShock's 22 GB already does.
 - **Network**: WS2_32, WININET's `InternetGetConnectedState` and `InternetOpenUrlA`, Crashpad's uploads (CRYPT32,
   through `crashpad_handler.exe` and named pipes). Nothing the game needs to run.
 - **Saves**: `profile.dat`, `save%d.dat`, `lastauto.dat`, `lastbackup.dat`, `lastcamp.dat`, `replay.dat`,
-  `croftmanor.dat`, `colddarkness.dat`, written by a `SaveFileHelper` under a folder from
-  `SHGetFolderPathW(CSIDL_PERSONAL)` (0x1408c3562), so under Documents; the subfolder was not traced. `CSIDL_APPDATA`
-  is also asked (0x140c96680).
+  `croftmanor.dat`, `colddarkness.dat`, named by a `SaveFileHelper`. The exe has a call for the Documents folder
+  (`SHGetFolderPathW(CSIDL_PERSONAL)`, 0x1408c3562), and this page first said that the saves go there. That was a guess
+  from the code. Run in Node, the game saves through the wrapper and Galaxy's storage ([above](#the-stores)):
+  `Inventory.json` (24 bytes) is written there at the first start, and a second start reads it before it writes
+  anything. No file was made under Documents in 7,200 frames. No `.dat` save was made either: the run does not get as
+  far as a game, so where those go is not seen yet. `CSIDL_APPDATA` is also asked (0x140c96680): Crashpad's settings.
 - **Settings**: the registry key above, with the subkeys `Graphics`, `Input` and `Eyetracking`; among the values
   `Fullscreen`, `ExclusiveFullscreen`, `VSync`, `Tessellation`, `AmbientOcclusionQuality`, `DOFQuality`, `TressFX`,
   `EnableDX12`, `AsyncCompute`, `MaxMultiGPUCount` and `FirstRun`.
@@ -409,8 +425,8 @@ a window's size; its arguments would hold `-nolauncher`.
    (BioShock's measure). **I would stop** if the first level needs more than about 10 GB in Chrome's processes even
    with the lowest texture setting, since the Mac would then page and the frame rate would mean nothing.
 
-Not among the three, but to watch: Galaxy's storage. If the game saves through `ISteamRemoteStorage` and so through
-Galaxy's `IStorage`, the 64-bit Galaxy answer needs a storage that keeps files, which BioShock did not need.
+Not among the three, and done since: Galaxy's storage. The game saves through `ISteamRemoteStorage` and so through
+Galaxy's `IStorage`, which BioShock did not need; the 64-bit Galaxy answer keeps its files ([above](#the-stores)).
 
 ### What already covers parts
 
@@ -516,6 +532,6 @@ What the start needed, each a pull request of its own with its test:
 - `EnableDX12`'s default, and what the game does on its first run without the registry's values.
 - Whether `SteamAPI_Init` goes on because of `init_always_true` (likely, not traced to the byte).
 - Which output FMOD picks first.
-- The saves' folder under Documents.
+- Where the numbered saves (`save%d.dat`) go: Galaxy's storage, as `Inventory.json` does, or Documents.
 - Whether the game makes hull and domain shaders when `Tessellation` is off.
 - What `lastauto.dat` in the install folder is for.
