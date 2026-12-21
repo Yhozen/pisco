@@ -16,6 +16,16 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>The lifter reads 64-bit jump tables again once their function is decoded <span class="d">2026-12-21</span><span class="tag">PR #415</span></h3>
+<p>The lifter reads a 64-bit program's jump table when it decodes the <code>jmp</code>. It may get there before the branch that
+holds the table's bound. GOG's <code>steam_api64</code> (a JSON lexer, MSVC's two-level switch) is reached that way through a
+<code>jmp</code> past its <code>cmp ecx,0xf5; ja</code>. The first read took its bound from an older compare of another value, and kept 11
+of 44 cases. Rise of the Tomb Raider's start then jumped to a case that had not been lifted.</p>
+<ul>
+<li><b>The second read</b>: once a function is decoded, each table read when its <code>jmp</code> was decoded is read again. Its new targets are added only when the read is sure and every one of them is code of the function's own ranges. Tables only grow. The table kept for a split function's other chunks stays the first read's unless it grows.</li>
+<li><b>What it changes</b>: in Rise of the Tomb Raider's six images, two tables (the exe's 4 to 7 cases, <code>steam_api64</code>'s 11 to 44) and two new functions. 32 other 64-bit programs lift to the same bytes as before: the 64-bit fixtures, vkQuake, three of ezEngine's samples and <code>d3dcompiler_47</code>. 32-bit programs do not take this path.</li>
+</ul>
+
 <h3>The 64-bit runtime: one version of Windows, and version.dll <span class="d">2026-12-21</span><span class="tag">PR #414</span></h3>
 <p>Rise of the Tomb Raider reads its own exe's version resource at its start, and stops when it cannot. The 64-bit
 runtime had no <code>version.dll</code>, and it answered <code>GetVersionEx</code> with a stub.</p>
