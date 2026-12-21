@@ -134,7 +134,10 @@ function multisampled(dev, scalar, r, made) {
   return { tex, ref: { dim: 'tex2dms', kind, layers: 1, samples, levels: [{ w, h, d: 1, data: words }] } };
 }
 // the samplers used with texel offsets
-const withOffsets = (prog) => new Set(prog.insts.filter((i) => i.op >= 0x45 && i.op <= 0x4a && i.ext.some((e) => (e & 63) === 1 && (e >>> 9) & 0xfff)).map((i) => i.ops[3].idx[0].imm));
+const withOffsets = (prog) => { // (gather4_po's: a constant from -8 to 7 is one too)
+  const po = (i) => (i.op === 0x7f || i.op === 0x80) && i.ops[2].type === 4, ext = (i) => ((i.op >= 0x45 && i.op <= 0x4a) || i.op === 0x6d || i.op === 0x7e) && i.ext.some((e) => (e & 63) === 1 && (e >>> 9) & 0xfff);
+  return new Set(prog.insts.filter((i) => po(i) || ext(i)).map((i) => i.ops[po(i) ? 4 : 3].idx[0].imm));
+};
 // a half float: mostly between -2 and 2, some exact small values, rarely an infinity or a NaN
 function half(r) {
   const x = r();

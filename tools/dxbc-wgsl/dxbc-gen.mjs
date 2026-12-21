@@ -3,7 +3,7 @@
 // arithmetic of every kind the translator knows on inputs, constants and literals (modifiers and saturation
 // included), comparisons and their masks, integer and bit operations, conversions, branches, loops with counters,
 // switches, discards, register-indexed constants, inputs and outputs (dcl_indexRange), an immediate constant buffer,
-// sampling of 2D, 3D, cube and array textures (with offsets, levels, comparisons), ld, resinfo and derivatives.
+// sampling of 2D, 3D, cube and array textures (with offsets, levels, comparisons), lod, ld, resinfo and derivatives.
 // generate(seed) -> { text, stage }: the same seed, the same shader.
 
 function rng(seed) { let s = (seed >>> 0) || 1; return () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; }
@@ -117,6 +117,7 @@ export function generate(seed) {
     }
     if (k < 0.25) { const m = pick(['', '_uint', '_rcpFloat']); body.push(`resinfo${m} ${m === '_uint' ? 'r4' : `r${int(0, 3)}`}${mask()}, l(${int(0, 2)}), t${t.reg}.${pick(['xyzw', 'xyxx', 'wzyx'])}`); return; }
     if (t.cmp) { body.push(`${stage === 'ps' && chance(0.5) ? 'sample_c' : 'sample_c_lz'}${t.dim === 'texturecube' ? '' : off} ${ret.replace(/\..*/, '.' + pick(C))}, ${c}, t${t.reg}.xxxx, s${t.samp}, ${src(false).replace(/^l\(([^,]*),.*\)$/, 'l($1)')}`); return; }
+    if (k > 0.94 && stage === 'ps') { body.push(`lod r${int(0, 3)}${mask()}, ${c}, t${t.reg}.${pick(['xyzw', 'yyyy', 'xxxx', 'yxzw'])}, s${t.samp}`); return; }
     const variants = stage === 'ps' ? ['sample', 'sample_l', 'sample_b', 'sample_d'] : ['sample_l'];
     const v = t.dim === 'texture1d' ? (stage === 'ps' ? 'sample' : null) : pick(variants);   // (WGSL samples 1D textures only plainly)
     if (!v) return arith();

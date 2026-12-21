@@ -505,3 +505,142 @@ store_uav_typed u0.xyzw, r2.yyyy, l(1, 2, 3, 4)
 atomic_iadd u2, r1.wwww, l(1)
 atomic_iadd u2, vThreadIDInGroupFlattened, l(1)
 ret
+
+// levels of detail: clamped and not, of every kind of texture that has one, and levels taken by them (an alpha test's)
+ps_5_0
+in  v0.xyzw TEXCOORD 0
+out o0.xyzw SV_Target 0
+out o1.xyzw SV_Target 1
+dcl_sampler s0, mode_default
+dcl_resource_texture2d (float,float,float,float) t0
+dcl_resource_texture3d (float,float,float,float) t1
+dcl_resource_texturecube (float,float,float,float) t2
+dcl_resource_texture1d (float,float,float,float) t3
+dcl_resource_texture2darray (float,float,float,float) t4
+dcl_input_ps linear v0.xyzw
+dcl_output o0.xyzw
+dcl_output o1.xyzw
+dcl_temps 4
+mul r0.xyzw, v0.xyzw, l(3.0, 0.75, 1.5, 0.01)
+lod r1.xyzw, r0.xyxx, t0.xyzw, s0
+lod r2.x, v0.yzwy, t1.yyyy, s0
+lod r2.y, v0.xyzx, t2.xyzw, s0
+lod r2.z, v0.x, t3.xyyy, s0
+lod r2.w, r0.wwzw, t4.yyyy, s0
+lod_sat r3.xy, -|v0.wzww|, t0.yxxx, s0
+mov o0.xy, r1.xyxx
+mov o0.zw, r3.xxxy
+mov o1.xyzw, r2.xyzw
+ret
+
+ps_4_1
+in  v0.xyzw TEXCOORD 0
+out o0.xyzw SV_Target 0
+dcl_constantbuffer cb0[1], immediateIndexed
+dcl_sampler s0, mode_default
+dcl_resource_texture2d (float,float,float,float) t0
+dcl_input_ps linear v0.xyzw
+dcl_output o0.xyzw
+dcl_temps 2
+lod r0.z, v0.xyxx, t0.yyyy, s0
+mul r0.z, r0.z, cb0[0].x
+lod r0.w, v0.zwzz, t0.xxxx, s0
+sample_l r1.xyzw, v0.xyxx, t0.wxyz, s0, r0.z
+mov o0.x, r1.x
+mov o0.yzw, r0.zzwz
+lt r1.y, r0.w, l(-1.0)
+discard_nz r1.y
+ret
+
+// gather4: a component of the four texels, with offsets in the instruction, constant and not (six bits of each count),
+// and compared
+ps_5_0
+in  v0.xyzw TEXCOORD 0
+out o0.xyzw SV_Target 0
+out o1.xyzw SV_Target 1
+out o2.xyzw SV_Target 2
+out o3.xyzw SV_Target 3
+dcl_constantbuffer cb0[2], immediateIndexed
+dcl_sampler s0, mode_default
+dcl_sampler s1, mode_comparison
+dcl_sampler s2, mode_default
+dcl_resource_texture2d (float,float,float,float) t0
+dcl_resource_texture2d (float,float,float,float) t1
+dcl_resource_texture2darray (uint,uint,uint,uint) t2
+dcl_input_ps linear v0.xyzw
+dcl_output o0.xyzw
+dcl_output o1.xyzw
+dcl_output o2.xyzw
+dcl_output o3.xyzw
+dcl_temps 4
+gather4 r0.xyzw, v0.xyxx, t0.xyzw, s0.x
+gather4_aoffimmi(-3,2,0) r1.xyzw, v0.zwzz, t0.wzyx, s0.w
+add o0.xyzw, r0.xyzw, r1.xyzw
+gather4_po r0.xyzw, v0.xyxx, l(-3, 5, 0, 0), t0.xyzw, s0.y
+gather4_po r1.xyzw, v0.zwzz, l(12, -20, 0, 0), t0.yxwz, s2.z
+add o1.xyzw, r0.xyzw, r1.xyzw
+ftoi r2.xy, v0.zwzz
+iadd r2.xy, r2.xyxx, l(94, -7, 0, 0)
+gather4_po r0.xyzw, v0.xyxx, r2.xyxx, t0.xyzw, s2.x
+gather4_po r3.xyzw, v0.yxyy, cb0[1].xyxx, t0.xyzw, s2.y
+add o2.xyzw, r0.xyzw, r3.xyzw
+gather4_c r0.xyzw, v0.xyxx, t1.xyzw, s1.x, v0.z
+gather4_po_c r1.xyzw, v0.zwzz, r2.yxyy, t1.xyzw, s1.x, l(0.5)
+gather4 r3.xyzw, v0.xyzx, t2.xyzw, s0.z
+utof r3.xyzw, r3.xyzw
+mad r0.xyzw, r1.xyzw, l(2.0, 2.0, 2.0, 2.0), r0.xyzw
+add o3.xyzw, r0.xyzw, r3.xyzw
+ret
+
+// the sizes of unordered access views (which have one level), and what a multisampled texture says of its samples
+cs_5_0
+dcl_uav_typed_texture1d (float,float,float,float) u0
+dcl_uav_typed_texture2d (float,float,float,float) u1
+dcl_uav_typed_texture2darray (uint,uint,uint,uint) u2
+dcl_uav_typed_texture3d (float,float,float,float) u3
+dcl_uav_typed_texture3d (uint,uint,uint,uint) u4
+dcl_uav_structured u5, 16
+dcl_resource_texture2dms (float,float,float,float) t0
+dcl_resource_texture2d (float,float,float,float) t1
+dcl_input vThreadIDInGroupFlattened
+dcl_temps 3
+dcl_thread_group 8, 1, 1
+ushr r0.x, vThreadIDInGroupFlattened, l(2)
+ishl r0.y, vThreadIDInGroupFlattened, l(4)
+resinfo_uint r1.xyzw, r0.x, u0.xyzw
+store_structured u5.xyzw, r0.y, l(0), r1.xyzw
+iadd r0.y, r0.y, l(1)
+resinfo_uint r1.xyzw, r0.x, u1.wzyx
+store_structured u5.xyzw, r0.y, l(0), r1.xyzw
+iadd r0.y, r0.y, l(1)
+resinfo r1.xyzw, r0.x, u2.xyzw
+store_structured u5.xyzw, r0.y, l(0), r1.xyzw
+iadd r0.y, r0.y, l(1)
+resinfo_rcpFloat r1.xyzw, l(0), u3.xyzw
+store_structured u5.xyzw, r0.y, l(0), r1.xyzw
+iadd r0.y, r0.y, l(1)
+resinfo_uint r1.xyzw, r0.x, u4.xyzw
+store_structured u5.xyzw, r0.y, l(0), r1.xyzw
+iadd r0.y, r0.y, l(1)
+sample_pos r1.xyzw, t0.yxzw, vThreadIDInGroupFlattened
+store_structured u5.xyzw, r0.y, l(0), r1.xyzw
+iadd r0.y, r0.y, l(1)
+sample_info r1.xyzw, t0.xyzw
+store_structured u5.xyzw, r0.y, l(0), r1.xyzw
+iadd r0.y, r0.y, l(1)
+sample_info_uint r1.xyzw, t0.yxxz
+store_structured u5.xyzw, r0.y, l(0), r1.xyzw
+iadd r0.y, r0.y, l(1)
+resinfo_uint r1.xyzw, l(0), t1.xyzw
+store_structured u5.xyzw, r0.y, l(0), r1.xyzw
+atomic_iadd u4, l(0, 0, 0, 0), l(1)
+ret
+
+// a vertex shader that gives no position, as one before a geometry shader may
+vs_4_0
+in  v0.xyzw POSITION 0
+out o0.xyzw TEXCOORD 0
+dcl_input v0.xyzw
+dcl_output o0.xyzw
+mul o0.xyzw, v0.xyzw, l(2.0, 3.0, 4.0, 5.0)
+ret

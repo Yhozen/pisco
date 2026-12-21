@@ -6,7 +6,8 @@
 // compared: tools/dxbc-wgsl/diff-page.mjs runs a shader's WGSL on a GPU and this on the same inputs.
 //   import { load, run } from './dxbc-ref.mjs'; const prog = load(bytes); const out = run(prog, setup);
 // Plain JavaScript with no Node module, so that a page runs it too. Not a renderer: textures are sampled with nearest
-// filtering only, and an implicit level of detail only on textures of one level (the check makes its textures so).
+// filtering only, and an implicit level of detail only on textures of one level (the check makes its textures so; lod is
+// computed on textures of any number of levels).
 //
 // Every 32-bit component carries its bits, an error bound and flags. The bound is how far any implementation that
 // keeps Direct3D's and WGSL's precision rules may be from the exact result (a float operation adds its own error to
@@ -143,8 +144,8 @@ export function load(bytes) {
     else if (op === 0x15 || op === 0x16 || op === 0x17) { const s = st.pop(); p.insts[s].end = i; ins.start = s; }
     if (op === 0x30) loops++; else if (op === 0x16) loops--;
     else if (op === 0x06 || op === 0x0a) (p.insts[st[st.length - 1]].cases ??= []).push(i);
-    if ([0x0b, 0x0c, 0x7a, 0x7b, 0x7c, 0x7d].includes(op)) p.deriv = true;
-    if ([0x45, 0x46, 0x4a, 0x49, 0x6c].includes(op)) p.implicit.add(ins.ops[2].idx[0].imm);
+    if ([0x0b, 0x0c, 0x7a, 0x7b, 0x7c, 0x7d, 0x6c].includes(op)) p.deriv = true;
+    if ([0x45, 0x46, 0x4a, 0x49].includes(op)) p.implicit.add(ins.ops[2].idx[0].imm);
     if ([0x48, 0x47].includes(op)) p.explicit.add(ins.ops[2].idx[0].imm);
     if (op === 0x2d || op === 0x2e || op === 0x3d) p.loads.add(ins.ops[2].idx[0].imm);
     // how constant buffers and inputs are read: as floats or integers (what the inputs to make should look like)
@@ -175,7 +176,7 @@ const TYPES = {
   0x31: T(1, 'f'), 0x32: T(1, 'f'), 0x33: T(1, 'f'), 0x34: T(1, 'f'), 0x36: T(1, 'f'), 0x37: T(1, 'uf'), 0x38: T(1, 'f'), 0x39: T(1, 'f'), 0x3b: T(1, 'u'), 0x3c: T(1, 'u'), 0x3d: T(1, 'u'),
   0x3f: T(0, 'u'), 0x40: T(1, 'f'), 0x41: T(1, 'f'), 0x42: T(1, 'f'), 0x43: T(1, 'f'), 0x44: T(1, 'f'), 0x45: T(1, 'f'), 0x46: T(1, 'f'), 0x47: T(1, 'f'), 0x48: T(1, 'f'), 0x49: T(1, 'f'),
   0x4a: T(1, 'f'), 0x4b: T(1, 'f'), 0x4c: T(0, 'i'), 0x4d: T(2, 'f'), 0x4e: T(2, 'u'), 0x4f: T(1, 'u'), 0x50: T(1, 'u'), 0x51: T(2, 'u'), 0x52: T(1, 'u'), 0x53: T(1, 'u'), 0x54: T(1, 'u'),
-  0x55: T(1, 'u'), 0x56: T(1, 'u'), 0x57: T(1, 'u'), 0x6d: T(1, 'f'), 0x7a: T(1, 'f'), 0x7b: T(1, 'f'), 0x7c: T(1, 'f'), 0x7d: T(1, 'f'), 0x81: T(1, 'f'), 0x82: T(1, 'f'), 0x83: T(1, 'u'),
+  0x55: T(1, 'u'), 0x56: T(1, 'u'), 0x57: T(1, 'u'), 0x6c: T(1, 'f'), 0x6d: T(1, 'f'), 0x6e: T(1, 'fi'), 0x6f: T(1, 'f'), 0x7e: T(1, 'f'), 0x7f: T(1, 'fi'), 0x80: T(1, 'fifff'), 0x7a: T(1, 'f'), 0x7b: T(1, 'f'), 0x7c: T(1, 'f'), 0x7d: T(1, 'f'), 0x81: T(1, 'f'), 0x82: T(1, 'f'), 0x83: T(1, 'u'),
   0x84: T(2, 'u'), 0x85: T(2, 'u'), 0x86: T(1, 'u'), 0x87: T(1, 'u'), 0x88: T(1, 'u'), 0x89: T(1, 'i'), 0x8a: T(1, 'u'), 0x8b: T(1, 'ui'), 0x8c: T(1, 'u'), 0x8d: T(1, 'u'), 0x8e: T(2, 'uf'),
   0x79: T(1, 'u'), 0xa3: T(1, 'i'), 0xa4: T(1, 'if'), 0xa5: T(1, 'i'), 0xa6: T(1, 'if'), 0xa7: T(1, 'i'), 0xa8: T(1, 'iif'),
 };
@@ -301,12 +302,13 @@ export function run(p, setup) {
     for (let c = 0; c < 4; c++) { const s = o.n === 1 ? 0 : o.swz[c], i = base + (o.type === 12 || o.type === 38 || o.type === 39 ? 0 : s); sb[at + c] = F.b[i]; se[at + c] = F.e[i]; sf[at + c] = F.f[i]; }
   }
   const fill = (at, f) => { for (let c = 0; c < 4; c++) { sb[at + c] = 0; se[at + c] = 0; sf[at + c] = f; } };
-  // the modifiers of source k as floats or integers
+  // the modifiers of source k as floats or integers. Of a float they are float operations: WGSL promises neither the
+  // bits of a NaN after one (SwiftShader on x86 drops its sign, on ARM it does not) nor that a denormal is kept
   function mods(o, k, ty) {
     if (!o.mod) return;
     for (let c = 0; c < 4; c++) {
       const i = k * 4 + c;
-      if (ty === 'f') { if (o.mod & 2) sb[i] &= 0x7fffffff; if (o.mod & 1) sb[i] ^= 0x80000000; }
+      if (ty === 'f') { const x = asF(sb[i]); if (x !== x) sf[i] |= NAN; else if (isDen(x)) sf[i] |= DEN; if (o.mod & 2) sb[i] &= 0x7fffffff; if (o.mod & 1) sb[i] ^= 0x80000000; }
       else { let v = sb[i] | 0; if (o.mod & 2) v = Math.abs(v) | 0; if (o.mod & 1) v = -v | 0; sb[i] = v >>> 0; if (se[i]) { sf[i] |= UNKNOWN; } }
     }
   }
@@ -373,9 +375,11 @@ export function run(p, setup) {
   const ADDR = { wrap: (i, n) => ((i % n) + n) % n, clamp: (i, n) => Math.max(0, Math.min(n - 1, i)), mirror: (i, n) => { const m = ((i % (2 * n)) + 2 * n) % (2 * n); return m < n ? m : 2 * n - 1 - m; } };
   // the texel coordinate along one axis of n texels (nearest), or -1 when it is near a texel's edge
   function axis(u, eu, n, off, mode) {
-    if (u !== u || !isFinite(u)) return -2;
+    const no = mode === 'none' ? null : -1;   // ('none': the texel before the address mode)
+    if (u !== u || !isFinite(u)) return no;
     const x = u * n, d = Math.abs(x - Math.round(x));
-    if (Math.abs(x) > 4096 || d <= 2 * n * eu + Math.abs(x) * 2 ** -20 + 2 ** -8) return -1;
+    if (Math.abs(x) > 4096 || d <= 2 * n * eu + Math.abs(x) * 2 ** -20 + 2 ** -8) return no;
+    if (mode === 'none') return Math.floor(x);
     return ADDR[mode](Math.floor(x) + off, n);
   }
   const COMPARE = { never: () => false, less: (a, b) => a < b, equal: (a, b) => a === b, 'less-equal': (a, b) => a <= b, greater: (a, b) => a > b, 'not-equal': (a, b) => a !== b, 'greater-equal': (a, b) => a >= b, always: () => true };
@@ -414,6 +418,23 @@ export function run(p, setup) {
     if (t.dim === 'tex2darray') { z = arrayIndex(co(2), ce(2), t.layers); if (z < 0) return UNKNOWN | f | ARR; }
     if (x < 0 || y < 0 || z < 0) return UNKNOWN | f;
     return texel(t, m, x, y, z) | f;
+  }
+  // the four texels bilinear filtering would take, one component of each (gather4): lower left, lower right, upper
+  // right, upper left. offs: whole texels; ref: a comparison's reference, its error and flags. Of a cube: not known here
+  function gather(t, s, k, offs, comp, cmp) {
+    const lv = t.levels[0], am = s.address; let f = gv(k, 0) | gv(k, 1);
+    if (t.dim === 'cube' || t.dim === 'tex2dms') return UNKNOWN | f;
+    const near = (c, n) => axis(fx(k, c) - 0.5 / n, fe(k, c) + 2 ** -24, n, 0, 'none'), i0 = near(0, lv.w), j0 = near(1, lv.h);
+    if (i0 === null || j0 === null) return UNKNOWN | f;
+    let z = 0; if (t.dim === 'tex2darray') { f |= gv(k, 2); z = arrayIndex(fx(k, 2), fe(k, 2), t.layers); if (z < 0) return UNKNOWN | f | ARR; }
+    const out = [[0, 1], [1, 1], [1, 0], [0, 0]].map(([a, b]) => {
+      texel(t, 0, ADDR[am[0]](i0 + a + offs[0], lv.w), ADDR[am[1]](j0 + b + offs[1], lv.h), z);
+      if (!cmp) return rb[comp];
+      const d = asF(rb[0]); f |= cmp.f; if (Math.abs(cmp.ref - d) <= 2 * cmp.e + 2 ** -16 || cmp.ref !== cmp.ref) f |= UNKNOWN;
+      return COMPARE[s.compare || 'never'](cmp.ref, d) ? 0x3f800000 : 0;
+    });
+    for (let c = 0; c < 4; c++) { rb[c] = out[c]; re[c] = 0; rf[c] = 0; }
+    return f;
   }
   // an array index: rounded to nearest even and clamped (unknown near a half)
   function arrayIndex(u, e, n) {
@@ -516,6 +537,7 @@ export function run(p, setup) {
     const op = i.op, o = i.ops, ty = TYPES[op] || { d: 1, s: 'f' };
     // derivatives first: they read the other lanes of the quad
     if (op === 0x0b || op === 0x0c || (op >= 0x7a && op <= 0x7d)) { deriv(i); return; }
+    if (op === 0x6c) { lod(i); return; }
     if (op >= 0xa9 && op <= 0xbd) { atomic(i); return; }
     lanes(active, (l) => {
       const ns = o.length - ty.d;
@@ -543,6 +565,42 @@ export function run(p, setup) {
         setF(c, r, err + ulp(fr(r)), f);
       }
       store(o[0], l, 4, i.sat);
+    });
+  }
+
+  // lod: the level of detail a sample would take (the specification's 7.18.11, isotropic: log2 of the longer derivative
+  // in texels of level 0), clamped to the texture's levels, and not clamped. The derivatives are coarse ones: of either
+  // row and either column of the quad
+  function lod(i) {
+    const o = i.ops, t = setup.tex[o[2].idx[0].imm], n = !t ? 0 : t.dim === 'tex1d' ? 1 : t.dim === 'tex3d' || t.dim === 'cube' ? 3 : 2;
+    lanes(active, (l) => { fetchInto(o[1], l, 0); mods(o[1], 0, 'f'); for (let c = 0; c < 4; c++) { derivSrc[l * 4 + c] = sb[c]; derivErr[l * 4 + c] = se[c]; derivF[l * 4 + c] = sf[c]; } });
+    lanes(active, (l) => {
+      const q = l & ~3, full = quads && ((active >> BigInt(q)) & 15n) === 15n && !lost[q] && !lost[q + 1] && !lost[q + 2] && !lost[q + 3];
+      fillR(0);
+      if (!full || !t) { fillR(UNKNOWN); store(o[0], l, 4, i.sat); return; }
+      let f = 0; for (let k = 0; k < 4; k++) for (let c = 0; c < n; c++) f |= derivF[(q + k) * 4 + c] | fflags(asF(derivSrc[(q + k) * 4 + c]));
+      const v = (k, c) => asF(derivSrc[(q + k) * 4 + c]), er = (k, c) => derivErr[(q + k) * 4 + c] + 2 * ulp(fr(v(k, c)));
+      const size = [t.levels[0].w, t.levels[0].h, t.levels[0].d];
+      // the length in texels of the coordinates' difference between pixels a and b, and its error, seen from this pixel
+      const len = (a, b) => {
+        let d = [0, 1, 2].map((c) => (c < n ? v(b, c) - v(a, c) : 0)), e = [0, 1, 2].map((c) => (c < n ? er(a, c) + er(b, c) : 0));
+        if (t.dim === 'cube') { // on the face the coordinates point at (z before y before x), 2 long
+          const c = [v(l & 3, 0), v(l & 3, 1), v(l & 3, 2)], ce = Math.max(er(l & 3, 0), er(l & 3, 1), er(l & 3, 2)), a3 = c.map(Math.abs);
+          const m = a3[2] >= a3[0] && a3[2] >= a3[1] ? 2 : a3[1] >= a3[0] ? 1 : 0, [s2, t2] = [0, 1, 2].filter((k) => k !== m), top = a3[m], next = Math.max(a3[s2], a3[t2]);
+          if (top - next <= 4 * ce || !(top > 0)) f |= UNKNOWN;
+          const on = (k) => (d[k] * c[m] - c[k] * d[m]) / (top * top) / 2, oe = (k) => ((Math.abs(d[k]) + Math.abs(d[m])) * 2 * ce + (e[k] + e[m]) * top + 2 ** -21 * top * (Math.abs(d[k]) + Math.abs(d[m]))) / (top * top) / 2 * 2;
+          d = [on(s2), on(t2), 0]; e = [oe(s2), oe(t2), 0];
+        }
+        return [Math.hypot(d[0] * size[0], d[1] * size[1], n === 3 && t.dim !== 'cube' ? d[2] * size[2] : 0), Math.hypot(e[0] * size[0], e[1] * size[1], n === 3 && t.dim !== 'cube' ? e[2] * size[2] : 0)];
+      };
+      let lo = Infinity, hi = -Infinity;
+      for (const x of [len(0, 1), len(2, 3)]) for (const y of [len(0, 2), len(1, 3)]) { lo = Math.min(lo, Math.max(x[0] - x[1], y[0] - y[1])); hi = Math.max(hi, Math.max(x[0] + x[1], y[0] + y[1])); }
+      const top = t.levels.length - 1, a = Math.log2(Math.max(lo, 0)), b = Math.log2(hi), cl = (x) => Math.max(0, Math.min(top, x));
+      if (!(hi < Infinity)) f |= UNKNOWN;
+      setF(0, (cl(a) + cl(b)) / 2, (cl(b) - cl(a)) / 2 + (b > 0 && top ? 2 ** -19 : 0), f);
+      // (no difference: no logarithm. Direct3D does not say what it gives)
+      setF(1, a > -Infinity ? (a + b) / 2 : 0, (b - a) / 2 + 2 ** -19 * (1 + Math.abs(b)), f | (a > -Infinity ? 0 : UNKNOWN));
+      rswz(o[2]); store(o[0], l, 4, i.sat);
     });
   }
 
@@ -735,6 +793,21 @@ export function run(p, setup) {
         for (let c = 0; c < 4; c++) rf[c] |= f;
         rswz(r); break;
       }
+      case 0x6d: case 0x7e: case 0x7f: case 0x80: { // gather4, _c, _po, _po_c
+        const po = op === 0x7f || op === 0x80, c = op === 0x7e || op === 0x80, at = po ? 3 : 2, r = o[at], t = setup.tex[r.idx[0].imm], s = setup.samp[o[at + 1].idx[0].imm];
+        if (!t || !s) { fillR(UNKNOWN); break; }
+        const by = po ? [0, 1].map((k) => (sb[4 + k] << 26) >> 26) : offsets(i), k = po ? 4 : 3;
+        const f = gather(t, s, 0, by, o[at + 1].swz[0], c ? { ref: fx(k, 0), e: fe(k, 0), f: gv(k, 0) } : null) | (po ? intF(1, 0) | intF(1, 1) : 0);
+        if (f & UNKNOWN) { fillR(f); break; }
+        for (let j = 0; j < 4; j++) rf[j] |= f;
+        rswz(r); break;
+      }
+      case 0x6e: { // sample_pos (texture, sample): from the pixel's centre, in the standard pattern
+        const t = setup.tex[o[1].idx[0].imm], at = t?.samples === 4 ? [[-2, -6], [6, -2], [-6, 2], [2, 6]][sb[4]] : null, f = t ? intF(1, 0) : UNKNOWN;
+        for (let c = 0; c < 4; c++) setF(c, at && c < 2 ? at[c] / 16 : 0, 0, f);
+        rswz(o[1]); break;
+      }
+      case 0x6f: { const t = setup.tex[o[1].idx[0].imm], uint = (i.t >>> 11) & 3; for (let c = 0; c < 4; c++) { const v = c ? 0 : t.samples; if (uint) setU(c, v, 0); else setF(c, v, 0, 0); } rswz(o[1]); break; }   // sample_info: the count
       case 0x2d: { // ld: integer coordinates, the level in the last
         const r = o[2], t = setup.tex[r.idx[0].imm];
         if (p.tex[r.idx[0].imm]?.dim === 1) { // (a typed buffer: as many words as its view's format has; 0 and, for the fourth, 1 in place of the others)
@@ -759,13 +832,14 @@ export function run(p, setup) {
         rswz(r); break;
       }
       case 0x3d: { // resinfo: width, height, depth or layers, levels at level src0
-        const r = o[2], t = setup.tex[r.idx[0].imm]; if (!t) { fillR(UNKNOWN); break; }
-        const m = sb[0], mode = (i.t >>> 11) & 3, f = intF(0, 0); const lv = t.levels[m];
+        // (an unordered access view has one level, and gives 0 past it, as WGSL's test there does)
+        const r = o[2], u = r.type === 30 ? memOf(r) : null, t = u ? { dim: { '1d': 'tex1d', '2d': 'tex2d', '3d': 'tex3d', '2d_array': 'tex2darray' }[u.image], layers: u.d0, levels: [{ w: u.w0, h: u.h0, d: u.d0 }] } : setup.tex[r.idx[0].imm]; if (!t) { fillR(UNKNOWN); break; }
+        const m = sb[0], mode = (i.t >>> 11) & 3, f = intF(0, 0); const lv = t.levels[t.samples ? 0 : m];
         const n = t.levels.length;
         let v;
         if (!lv) v = [0, 0, 0, n];
         else v = t.dim === 'tex1d' ? [lv.w, 0, 0, n] : t.dim === 'tex3d' ? [lv.w, lv.h, lv.d, n] : t.dim === 'tex2darray' ? [lv.w, lv.h, t.layers, n] : t.dim === 'cube' ? [lv.w, lv.h, t.layers > 6 ? t.layers / 6 : 0, n] : [lv.w, lv.h, 0, n];
-        const g = f | (lv ? 0 : RESOOB | UNKNOWN);
+        const g = f | (lv || (u && mode !== 1) ? 0 : RESOOB | UNKNOWN);
         for (let c = 0; c < 4; c++) {
           if (mode === 2) setU(c, v[c], g);
           else if (mode === 1) setF(c, c < 3 ? fr(1 / v[c]) : v[c], c < 3 ? ulp(fr(1 / v[c])) * 2.5 : 0, g);
