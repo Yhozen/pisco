@@ -553,7 +553,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     return f;
   };
   // (the copies are kept with the texture, by what they are, and made again when it was written since: r.gen)
-  const copied = (what, bytes) => { const c = stats.copies[what]; c.copies++; c.bytes += bytes; };
+  const countCopy = (what, bytes) => { const c = stats.copies[what]; c.copies++; c.bytes += bytes; };
   const bitsAs = (r, format, enc, before) => {
     if (rec) rec.no = true;
     const copies = r.copies ??= new Map(), key = `bits ${format}`; let c = copies.get(key);
@@ -569,7 +569,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     for (let m = 0; m < r.mips; m++) {
       const z = at(m), b = { buffer: c.words, bytesPerRow: pitch(z.width), rowsPerImage: z.height };
       enc.copyTextureToBuffer({ texture: r.gpu, mipLevel: m }, b, z); enc.copyBufferToTexture(b, { texture: c.gpu, mipLevel: m }, z);
-      copied('bits', 2 * b.bytesPerRow * z.height * z.depthOrArrayLayers);
+      countCopy('bits', 2 * b.bytesPerRow * z.height * z.depthOrArrayLayers);
     }
     c.gen = r.gen ?? 0;
     return c;
@@ -602,7 +602,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       p.setPipeline(pl);
       p.setBindGroup(0, device.createBindGroup({ layout: pl.getBindGroupLayout(0), entries: [{ binding: 0, resource: view(r, { format: r.format, dim: '2d', mip: m, slice: layer, aspect: stencil ? 'stencil-only' : 'all' }) }] }));
       p.draw(3); p.end();
-      copied('numbers', Math.max(1, r.gpu.width >> m) * Math.max(1, r.gpu.height >> m) * texelBytes(format));
+      countCopy('numbers', Math.max(1, r.gpu.width >> m) * Math.max(1, r.gpu.height >> m) * texelBytes(format));
     }
     c.gen = r.gen ?? 0;
     return c;
@@ -1601,14 +1601,14 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const bgs = bindGroups(pl, 1); if (!bgs) return skip(lack);
       const texels = texelUse;
       for (const t of texels) {
-        if (t.gen !== (t.r.gen ?? 0)) { enc.copyTextureToBuffer(t.texture, t.rows, t.extent); copied('texels', t.last); }
+        if (t.gen !== (t.r.gen ?? 0)) { enc.copyTextureToBuffer(t.texture, t.rows, t.extent); countCopy('texels', t.last); }
         enc.clearBuffer(t.words.buffer, t.last, 4);   // (what is outside the texture reads as 0)
       }
       const cp = enc.beginComputePass(); cp.setPipeline(pl);
       for (let j = 0; j < bgs.length; j++) cp.setBindGroup(bgs[j][0], bgs[j][1]);
       if (indirect) cp.dispatchWorkgroupsIndirect(indirect[0].gpu, indirect[1]); else cp.dispatchWorkgroups(a[0], a[1], a[2]);
       cp.end(); stats.dispatches = (stats.dispatches || 0) + 1;
-      for (const t of texels) { enc.copyBufferToTexture(t.rows, t.texture, t.extent); wroteTexture(t.r); t.gen = t.r.gen; copied('texels', t.last); }
+      for (const t of texels) { enc.copyBufferToTexture(t.rows, t.texture, t.extent); wroteTexture(t.r); t.gen = t.r.gen; countCopy('texels', t.last); }
     };
     const subOf = (r, x) => ({ mip: x % r.mips, layer: Math.floor(x / r.mips) });
     // ResolveSubresource: a render pass with the multisampled texture as its attachment and the destination as its
