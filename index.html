@@ -979,6 +979,11 @@ and nothing else. Two cases are listed in <code>tests/spirv-known.txt</code>: to
 Today <code>rt/windows-x64/vulkan_cmd.c</code> copies one layer or one box, so the Chrome part of <code>tests/gfx/vulkan.sh</code> prints
 "no" there until the fix that follows; the Node part leaves the line out, as it does every line with checksums.</p>
 
+<h3>The speed gate shows how a game's trace differs <span class="d">2026-12-12</span><span class="tag">PR #284</span></h3>
+<p>When a run of Narbacular Drop or Tag does not reach its checkpoints as recorded, <code>tools/perf/ab.sh</code> now prints the
+difference from the recorded trace (and the first lines the run printed besides its checkpoints) in its own output,
+so the CI log says what changed without downloading the job's files.</p>
+
 <h3>setjmp and longjmp for 64-bit Windows programs <span class="d">2026-12-12</span><span class="tag">PR #283</span></h3>
 <p>A 64-bit program's <code>longjmp</code> now resumes after its <code>setjmp</code>, as a 32-bit program's already did. Before, <code>setjmp</code>
 only ever returned once and <code>longjmp</code> stopped the program.</p>
