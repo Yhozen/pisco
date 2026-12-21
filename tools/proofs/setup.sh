@@ -4,7 +4,7 @@
 # the repository. Linux on x86-64. A step whose result exists is skipped; each archive is checked by its sha256.
 #   cbmc   CBMC 6.11.0: its Ubuntu 22.04 package, unpacked (no root; it runs on glibc 2.34)      run.sh x86
 #   tla    the TLA+ tools 1.7.4 (tla2tools.jar; TLC needs Java 11 or later)                      run.sh tla
-#   lean   Lean 4.36.0, through elan                                                             run.sh lean
+#   lean   Lean 4.36.0, through elan 4.5.0                                                       run.sh lean
 #   rocq   Rocq 9.3.0 with its standard library, built by opam 2.6.1 on OCaml 4.14.2: 10 minutes on 4 cores.
 #          Needs gcc, make, m4, patch, unzip, bzip2 and GMP's headers (gmp-devel, libgmp-dev)    run.sh rocq
 #   smt    Z3 5.5.0 (PyPI's wheel: its release zip wants glibc 2.43) and cvc5 1.4.2               run.sh smt
@@ -38,8 +38,12 @@ tla() {
 
 lean() {
   [ -x "$T/elan/bin/lean" ] && return 0
-  fetch https://elan.lean-lang.org/elan-init.sh a620ff1641616222c8d37c54845492004bb84d6877cdbc944dd65c1aa685bf53 "$T/elan-init.sh"
-  ELAN_HOME=$T/elan sh "$T/elan-init.sh" -y --no-modify-path --default-toolchain leanprover/lean4:v4.36.0
+  # elan's release, not elan.lean-lang.org/elan-init.sh: that script is the master branch's (it changed under its
+  # sha256 on 2026-12-20, issue #400) and downloads the latest elan whatever its own sha256.
+  fetch https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz \
+    797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4 "$T/elan.tar.gz"
+  tar xzf "$T/elan.tar.gz" -C "$T" elan-init
+  ELAN_HOME=$T/elan "$T/elan-init" -y --no-modify-path --default-toolchain leanprover/lean4:v4.36.0
   ELAN_HOME=$T/elan "$T/elan/bin/lean" --version
 }
 
