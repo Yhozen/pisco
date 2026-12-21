@@ -16,6 +16,12 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Direct3D 11: draws of patches are left out, and counted <span class="d">2026-12-21</span><span class="tag">PR #449</span></h3>
+<p>A draw of a list of patches is for a hull and a domain shader, which WebGPU does not have. It went to WebGPU as a list
+of triangles, with a vertex shader that was never meant to stand before the pixel shader: most such pipelines were
+refused, and one that was not would have drawn the control points. It is now left out. The log names its vertex shader
+and the call, and the statistics count such draws by themselves (<code>patches: WebGPU has no tessellation</code>).</p>
+
 <h3>A semaphore Windows would refuse is refused <span class="d">2026-12-21</span><span class="tag">PR #443</span></h3>
 <p>Rise of the Tomb Raider stopped for good some seconds into its first level, and in its benchmark. It asks for a
 semaphore whose maximum is -1. Windows makes none for that, so the game's wait on no handle fails at once and it looks
