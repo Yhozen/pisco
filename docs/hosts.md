@@ -99,6 +99,26 @@ Constant buffers now share slabs of slots, each the buffer's size, taken when it
 81 MiB, had 1,245 MiB of rings and as much on the GPU; they take slots from the slabs too, and the module's memory at
 the level is 2,370 MiB where it was 3,677 ([ezengine.md](ezengine.md#what-direct3d-11s-dynamic-buffers-cost)).
 
+## A thread that never ends its wait
+
+A run whose picture stops while one thread is busy may be a loop compiled to read memory once
+([how-it-works.md](how-it-works.md), "What the lifted C tells the compiler about guest memory"). V8's tick profile names the
+function, with a line per thread (an isolate each):
+
+```sh
+cd /tmp/prof && SW_CLOCK=16667 timeout -s INT 60 node --prof <pisco>/web/run-node.mjs <pisco>/out/<app>/app.wasm <exe>
+for f in isolate-*-v8.log; do node --prof-process $f > ${f%.log}.txt; done   # up to 30 MB a log, a minute each
+grep -m1 'JS: .*f_' *.txt                      # the lifted function with the most ticks of each thread
+LIFTER_DEBUG=1 target/release/lifter <exe> /tmp/x/app.c 2>&1 | grep 'only reads memory'   # such loops, by address and length
+~/tools/wasi-sdk-*/bin/llvm-objdump -d out/<app>/app.wasm | less   # that function: `loop`, `br 0`, `end`, with no load in it
+```
+
+The sign is one lifted function at the top of a thread's list with all the thread's time from some moment on, and the
+rest of the lifted code next to nothing. In Rise of the Tomb Raider one thread had 37,339 ticks: 29,959 in one
+function, whose loop is three instructions, one tick in each other lifted function, and the rest waits. A loop the
+lifter's list gives as "left as it is" is the first suspect (it is longer than `POLL_MAX`, in `crates/lifter`); the next
+is a loop that also writes memory, which the list does not hold.
+
 ## What in the browser is a real limit
 
 | Limit | What it costs | Who it hits |

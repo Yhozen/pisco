@@ -94,6 +94,10 @@ void rt_again(struct Cpu *c, void (*fn)(struct Cpu *));   // rt/core.c: fn(c), w
 #define AGAIN_F(t, fn) AGAIN_(t, fn, 1)
 #define AGAIN_TICK() ((void)--again_)      // (a round of a loop inside one that counts)
 #define AGAIN_NO(t, fn) ((void)0)          // (a body the lifter cut into parts)
+// ---- a loop that waits for another thread by reading memory (the lifter's poll_loops) ----
+// It reads memory nothing in it writes, so the compiler may read it once, before the loop, and loop forever. At the
+// loop's start the memory is anyone's again: each round reads it anew.
+#define REREAD() __asm__ volatile("" ::: "memory")
 
 extern volatile u32 rt_last_pc;   // an app lifted with --trace-pc: the guest address of the block last entered
 struct Cpu; void rt_pc(struct Cpu *c, u32 pc);   // --trace-pc: each block calls it (rt_last_pc, a ring of the last blocks, SW_BREAK)

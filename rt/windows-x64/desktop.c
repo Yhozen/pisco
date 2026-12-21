@@ -377,8 +377,34 @@ IMP(user32, GetRawInputBuffer) {
   if (!count && first) { M32(size) = first; SET_LAST_ERROR(122); RET(~0u); return; }   // ERROR_INSUFFICIENT_BUFFER
   RET(count);
 }
-// (lParam's scan code, buffer, size): the key's name, from its scan code: not known, an empty name
-IMP(user32, GetKeyNameTextW) { if (ARG(2)) M16(ARG(1)) = 0; RET(0); }
+// (lParam: the scan code in bits 16 to 23, extended in 24, 25: left or right does not matter; buffer, its size): the
+// key's name as the US layout has it (kbdus.dll): a character's key by that character, the others by these. The
+// length, 0 for a key without a name. A game shows it where it tells the player what to press
+static const char *key_name(u32 lp, char one[2]) {
+  static const char *const plain[128] = {
+    [0x01] = "Esc", [0x0E] = "Backspace", [0x0F] = "Tab", [0x1C] = "Enter", [0x1D] = "Ctrl", [0x2A] = "Shift", [0x36] = "Right Shift", [0x37] = "Num *", [0x38] = "Alt", [0x39] = "Space",
+    [0x3A] = "Caps Lock", [0x3B] = "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "Pause", "Scroll Lock", "Num 7", "Num 8", "Num 9", "Num -", "Num 4", "Num 5", "Num 6", "Num +", "Num 1", "Num 2", "Num 3", "Num 0", "Num Del", "Sys Req",
+    [0x57] = "F11", "F12"};
+  static const char *const extended[128] = {
+    [0x1C] = "Num Enter", "Right Ctrl", [0x35] = "Num /", [0x37] = "Prnt Scrn", "Right Alt", [0x45] = "Num Lock", "Break", "Home", "Up", "Page Up", [0x4B] = "Left", [0x4D] = "Right", [0x4F] = "End", "Down", "Page Down", "Insert", "Delete",
+    [0x5B] = "Left Windows", "Right Windows", "Application"};
+  u32 scan = lp >> 16 & 0xFF, ext = lp >> 24 & 1; if (scan > 0x7F) return 0;
+  if ((lp >> 25 & 1) && scan == 0x36) scan = 0x2A;
+  if ((lp >> 25 & 1) && (scan == 0x1D || scan == 0x38)) ext = 0;
+  if (ext ? extended[scan] != 0 : plain[scan] != 0) return ext ? extended[scan] : plain[scan];
+  u32 ch = ext ? 0 : input_char_of(scan, 0, 0); if (ch <= ' ' || ch > '~') return 0;
+  one[0] = (char)(ch >= 'a' && ch <= 'z' ? ch - 32 : ch); one[1] = 0; return one;
+}
+static u64 key_name_text(Cpu *c, int wide) {
+  char one[2]; const char *n = key_name((u32)ARG(0), one); u64 to = ARG(1); s32 room = (s32)ARG(2);
+  if (!to || room <= 0) return 0;
+  u32 len = n ? (u32)strlen(n) : 0; if (len > (u32)room - 1) len = (u32)room - 1;
+  for (u32 i = 0; i <= len; i++) { u8 ch = i < len ? (u8)n[i] : 0; if (wide) M16(to + 2 * i) = ch; else M8(to + i) = ch; }
+  if (!n) SET_LAST_ERROR(87);
+  return len;
+}
+IMP(user32, GetKeyNameTextW) { RET(key_name_text(c, 1)); }
+IMP(user32, GetKeyNameTextA) { RET(key_name_text(c, 0)); }
 // The keyboard layout: one, US English (HKL 0x04090409), whose keys are rt/input.c's
 IMP(user32, GetKeyboardLayout) { RET(0x04090409); }
 // (BYTE[256]): each virtual key's state, 0x80 when it is down (the toggles' low bits are not kept)
@@ -804,6 +830,11 @@ IMP(kernel32, GlobalMemoryStatusEx) {
   M64(p + 40) = 0x7FFFFFFE0000ull; M64(p + 48) = 0x7FFF00000000ull; M64(p + 56) = 0;
   RET(1);
 }
+// (&kilobytes): the memory the firmware says is installed, the same 8 GB as GlobalMemoryStatusEx's total
+IMP(kernel32, GetPhysicallyInstalledSystemMemory) {
+  if (!ARG(0)) { SET_LAST_ERROR(87); RET(0); return; }
+  M64(ARG(0)) = 8ull << 20; RET(1);
+}
 // (idle, kernel, user FILETIMEs): the time since the start as the user's, nothing idle or in the kernel
 IMP(kernel32, GetSystemTimes) {
   u64 ft = rt_uptime_us() * 10;
@@ -923,6 +954,26 @@ IMP(rpcrt4, UuidCreate) { // a random (version 4) UUID, as CoCreateGuid's: RPC_S
 void imp_ole32_CoInitialize(Cpu *c); void imp_ole32_CoUninitialize(Cpu *c);
 IMP(ole32, OleInitialize) { imp_ole32_CoInitialize(c); }   // (reserved): S_OK, or S_FALSE when it was already
 IMP(ole32, OleUninitialize) { imp_ole32_CoUninitialize(c); }
+
+// ---- shlwapi's SHRegGetUSValueA(subkey, name, type*, data*, size*, ignore HKCU, default data, its size): the value in
+// HKEY_CURRENT_USER's subkey (unless told to ignore it), else in HKEY_LOCAL_MACHINE's (registry.c). If neither key is
+// there, the error; if one is but not the value, the default data (as much as fits) when some is given, else the
+// error (as Wine's shlwapi answers) ----
+u32 rt_registry_query(const char *path, const char *name, u64 type, u64 data, u64 size, int *key_found);
+IMP(shlwapi, SHRegGetUSValueA) {
+  const char *sub = ARG(0) ? GSTR(ARG(0)) : "", *name = ARG(1) ? GSTR(ARG(1)) : "";
+  u32 err = 2; int keys = 0;
+  for (int i = (u32)ARG(5) ? 1 : 0; i < 2 && err; i++) {
+    char path[1024]; int found; snprintf(path, sizeof path, "%s\\%s", i ? "HKEY_LOCAL_MACHINE" : "HKEY_CURRENT_USER", sub);
+    err = rt_registry_query(path, name, ARG(2), ARG(3), ARG(4), &found); keys |= found;
+  }
+  u64 def = ARG(6); u32 def_size = (u32)ARG(7);
+  if (err == 2 && keys && def && def_size && ARG(3) && ARG(4)) {
+    u32 n = M32(ARG(4)) < def_size ? M32(ARG(4)) : def_size;
+    memcpy((void *)GP(ARG(3)), (void *)GP(def), n); M32(ARG(4)) = n; err = 0;
+  }
+  RET(err);
+}
 
 // ---- shlwapi #12, SHCreateMemStream(bytes, size): an IStream on a copy of the bytes, growing as it is written ----
 typedef struct { u64 vtbl; u32 magic, refs; u8 *data; u64 size, cap, pos; } MemStream;
@@ -1056,3 +1107,14 @@ IMP(kernel32, CopyContext) { SET_LAST_ERROR(50); RET(0); }
 IMP(kernel32, Thread32First) { SET_LAST_ERROR(18); RET(0); }   // ERROR_NO_MORE_FILES
 IMP(kernel32, Thread32Next) { SET_LAST_ERROR(18); RET(0); }
 IMP(kernel32, K32GetProcessImageFileNameA) { SET_LAST_ERROR(50); RET(0); }
+
+// ---- the C runtime's _isatty, for 64-bit programs (a 32-bit one is told that no descriptor is a console: rt/windows-x86/msvcrt32.c) ----
+// (descriptor): a character device's is not 0 (FDEV, 0x40). The standard ones are, unless _dup2 made one a file, as
+// GetFileType says of their handles; a file's is 0; a descriptor that is not open is 0 and EBADF
+int rt_fd_is_file(s64 fd);   // msvcrt.c
+IMP(msvcrt, _isatty) {
+  s64 fd = (s32)ARG(0);
+  if (rt_fd_is_file(fd)) { RET(0); return; }
+  if (fd >= 0 && fd <= 2) { RET(0x40); return; }
+  M32(THREAD(c)->teb + TEB_ERRNO) = 9; RET(0);
+}

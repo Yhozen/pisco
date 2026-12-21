@@ -4,7 +4,7 @@
 // both forms and sizes, GetVersion, RtlGetVersion, the PEB's fields, VerifyVersionInfo, the registry), random bytes
 // (RtlGenRandom, CryptGenRandom), a named pipe's server end and the security descriptors it is made with (as its
 // crash reporter serves one), what else its start asks of the system (its heap's settings, where the user is, file
-// locks, module names, folders, the registry, the debugger's search path), what its start asks of its window and the
+// locks, module names, folders, the registry, the debugger's search path, its priority, the memory installed), what its start asks of its window and the
 // devices (a window's placement, an icon, the cursor, raw input's device names, the timer's periods), the screen as
 // DXGI's output and user32's monitor (one screen, by one handle), and its own version resource through version.dll, as
 // the game reads its exe's at its start.
@@ -23,6 +23,7 @@
 #include <sddl.h>
 #include <aclapi.h>
 #include <shlobj.h>
+#include <shlwapi.h>
 #include <dbghelp.h>
 #include <setupapi.h>
 #include <mmsystem.h>
@@ -261,6 +262,38 @@ static void messages(void) {
   DestroyWindow(mine);
 }
 
+// The names of keys, as a game shows them to the player: by the scan code in lParam, extended keys apart
+static void key_names(void) {
+  static const LONG keys[] = {0x12 << 16, 0x2A << 16, 0x36 << 16, 0x36 << 16 | 1 << 25, 0x1D << 16, 0x11D << 16, 0x39 << 16, 0x48 << 16, 0x148 << 16, 0x1C << 16, 0x11C << 16, 0x33 << 16, 0x3B << 16, 0x7F << 16};
+  sprintf(line, "GetKeyNameTextW:");
+  for (int i = 0; i < 14; i++) { WCHAR w[32]; int n = GetKeyNameTextW(keys[i], w, 32); sprintf(line + lstrlenA(line), "%s \"%ls\" %d", i ? "," : "", w, n); }
+  WCHAR w[4]; int n = GetKeyNameTextW(0x39 << 16, w, 4); sprintf(line + lstrlenA(line), "; Space in 4 characters: \"%ls\" %d\n", w, n); out(line);
+}
+
+// What came after its swap chain
+static void after_start(void) {
+  SetLastError(0); BOOL p1 = SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS), p2 = SetPriorityClass(GetCurrentProcess(), 3);
+  sprintf(line, "SetPriorityClass: %d; of a class there is not: %d (error %lu)\n", p1, p2, GetLastError());
+  out(line);
+  HANDLE two[2] = {CreateEventW(0, TRUE, FALSE, 0), CreateEventW(0, TRUE, TRUE, 0)};
+  DWORD any = WaitForMultipleObjectsEx(2, two, FALSE, 1000, TRUE), all = WaitForMultipleObjectsEx(2, two, TRUE, 0, FALSE);
+  sprintf(line, "WaitForMultipleObjectsEx of two events, the second set: any %lu, all %lu\n", any, all);
+  out(line);
+  CloseHandle(two[0]); CloseHandle(two[1]);
+  ULONGLONG kb = 0; MEMORYSTATUSEX ms = {sizeof ms}; GlobalMemoryStatusEx(&ms); BOOL g1 = GetPhysicallyInstalledSystemMemory(&kb);
+  SetLastError(0); BOOL g2 = GetPhysicallyInstalledSystemMemory(0);
+  sprintf(line, "GetPhysicallyInstalledSystemMemory: %d, not less than GlobalMemoryStatusEx's total: %s; to nowhere: %d (error %lu)\n", g1, kb * 1024 >= ms.ullTotalPhys ? "yes" : "no", g2, GetLastError());
+  out(line);
+  // a value of the user's key, else the machine's, else the default given if one of the two keys is there
+  static const char us[] = "Software\\PISCO\\us";
+  HKEY k = 0; RegCreateKeyExA(HKEY_CURRENT_USER, us, 0, 0, 0, KEY_ALL_ACCESS, 0, &k, 0); DWORD seven = 7; RegSetValueExA(k, "Seven", 0, REG_DWORD, (BYTE *)&seven, 4); RegCloseKey(k);
+  DWORD v1 = 0, v2 = 0, v3 = 0, type = 0, nine = 9, n1 = 4, n2 = 4, n3 = 4;
+  LONG u1 = SHRegGetUSValueA(us, "Seven", &type, &v1, &n1, FALSE, 0, 0);
+  LONG u2 = SHRegGetUSValueA(us, "Nothing", 0, &v2, &n2, FALSE, &nine, 4), u3 = SHRegGetUSValueA("Software\\PISCO\\none", "Seven", 0, &v3, &n3, FALSE, 0, 0);
+  sprintf(line, "SHRegGetUSValueA: %ld, type %lu, %lu; a value not there, a default given: %ld, %lu; a key not there: %ld\n", u1, type, v1, u2, v2, u3);
+  out(line);
+}
+
 // What the game's start asks of its window and the devices, each as its documentation answers
 static void start_window(void) {
   WNDCLASSW wc = {0}; wc.lpfnWndProc = DefWindowProcW; wc.hInstance = GetModuleHandleW(0); wc.lpszClassName = L"win64api";
@@ -380,6 +413,8 @@ void start(void) {
   start_system();
   activation();
   messages();
+  key_names();
+  after_start();
   start_window();
   screen();
   resource();

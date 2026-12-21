@@ -113,9 +113,15 @@ IMP(advapi32, RegOpenKeyExA) { RET(open_key((u32)ARG(0), ARG(1) ? GSTR(ARG(1)) :
 IMP(advapi32, RegOpenKeyExW) { char *n = ARG(1) ? rt_narrow(GWSTR(ARG(1))) : 0; RET(open_key((u32)ARG(0), n, ARG(4))); free(n); }
 // RegQueryValueExA(key, name, reserved, type*, data*, size*): REG_SZ 1, REG_DWORD 4; ERROR_MORE_DATA 234
 // (the W form: the name and a string's data in UTF-16, its size in bytes with the terminator)
+static u32 query_path(const char *path, const char *name, u64 type, u64 data, u64 size, int wide);
 static u32 query_value(u32 key, const char *name, u64 type, u64 data, u64 size, int wide) {
   pthread_mutex_lock(&reg_lock); load();
-  const char *path = key_path(key); u32 err = 2;
+  u32 err = query_path(key_path(key), name, type, data, size, wide);
+  pthread_mutex_unlock(&reg_lock);
+  return err;
+}
+static u32 query_path(const char *path, const char *name, u64 type, u64 data, u64 size, int wide) {   // (reg_lock held)
+  u32 err = 2;
   Value *v = 0;
   for (u32 i = 0; path && i < nvalues && !v; i++) if (ieq(values[i].key, path) && ieq(values[i].name, name)) v = &values[i];
   if (!path) err = 6;
@@ -131,10 +137,19 @@ static u32 query_value(u32 key, const char *name, u64 type, u64 data, u64 size, 
     if (size) M32(size) = n;
     if (rt_trace) { if (v->string) rt_log("registry: %s\\%s = \"%s\"", path, name, v->string); else rt_log("registry: %s\\%s = %u", path, name, v->number); }
   } else if (rt_trace) rt_log("registry: no value %s\\%s", path, name);
-  pthread_mutex_unlock(&reg_lock);
   return err;
 }
 IMP(advapi32, RegQueryValueExA) { RET(query_value((u32)ARG(0), ARG(1) ? GSTR(ARG(1)) : "", ARG(3), ARG(4), ARG(5), 0)); }
+// a value by its key's full path, for shlwapi's functions (rt/windows-x64/desktop.c): as RegQueryValueExA answers,
+// and ERROR_FILE_NOT_FOUND with *key_found 0 when the key is not there
+u32 rt_registry_query(const char *path, const char *name, u64 type, u64 data, u64 size, int *key_found) {
+  pthread_mutex_lock(&reg_lock); load();
+  u32 err = 2; *key_found = key_exists(path);
+  if (*key_found) err = query_path(path, name, type, data, size, 0);
+  else if (rt_trace) rt_log("registry: no key %s", path);
+  pthread_mutex_unlock(&reg_lock);
+  return err;
+}
 IMP(advapi32, RegQueryValueExW) { char *n = ARG(1) ? rt_narrow(GWSTR(ARG(1))) : strdup(""); RET(query_value((u32)ARG(0), n, ARG(3), ARG(4), ARG(5), 1)); free(n); }
 IMP(advapi32, RegCloseKey) {
   u32 h = (u32)ARG(0);
