@@ -7,6 +7,7 @@
 //   - each format of 4 bytes and more written, at 16 indices of such a view: what is before and after it stays
 //   - a view of R16_FLOAT written: not done by the page (docs/spec/shaders.md); its line says what is there
 //   - RWBuffer<uint> with an atomic addition at 16 indices of a view of 8, then read by the same shader's kind
+//   - a store with no view bound, then a load with none: zeros
 // The buffers are read back and compared with what this program works out by itself. A line a format (" gpu ": Node's
 // null back end runs no shader).
 #define COBJMACROS
@@ -231,6 +232,10 @@ int main(void) {
   run(read_uav, 0, raw, v); read_back(out, got); right = 0;
   for (u32 j = 0; j < 16; j++) { u32 a[4]; memcpy(a, got + 16 * j, 16); right += a[0] == (j < 8 ? (j + 5) * 7 + 1000 + j : 0) && !a[1] && !a[2] && a[3] == 1; }
   printf("typed: gpu R32_UINT read as a UAV: %d of 16 right\n", right);
+  // ---- no view: what is written is dropped, and an empty slot reads as zeros after it ----
+  run(writes[1], 0, 0, 0); run(reads[1], 0, raw, 0); read_back(out, got); right = 0;
+  for (u32 j = 0; j < 16; j++) { u32 a[4]; memcpy(a, got + 16 * j, 16); right += !a[0] && !a[1] && !a[2]; }
+  printf("typed: gpu an empty slot after a store with no view: %d of 16 zeros\n", right);
   printf("typed: done\n"); fflush(stdout);
   return 0;
 }

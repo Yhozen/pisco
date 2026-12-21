@@ -450,11 +450,13 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   const sampledTextures = (sh) => sh.info.resources.filter((b) => b.kind === 'srv' && (sh.types[`${b.group}/${b.binding}`] || '').startsWith('texture_'));
   // ---- what a null view reads: zeros, of the binding's WGSL type (WebGPU's resources start as zeros) ----
   const nulls = new Map();
-  const nullResource = (kind, type) => {
-    const key = kind === 'cbv' || kind === 'vertex' ? kind : type.startsWith('array') || type.startsWith('ptr') ? 'buffer' : type;
+  // (a null unordered access view's buffer is its own: a store to it must not be seen through an empty shader resource.
+  // A DXBC translation tests its stores against the size: one word leaves only the first to write)
+  const nullResource = (kind, type, dxbc = false) => {
+    const buffer = kind !== 'cbv' && kind !== 'vertex' && (type.startsWith('array') || type.startsWith('ptr')), key = kind === 'cbv' || kind === 'vertex' ? kind : buffer ? (kind === 'uav' ? `uav buffer${dxbc ? ' of a word' : ''}` : 'buffer') : type;
     if (nulls.has(key)) return nulls.get(key);
     let v = null;
-    if (key === 'cbv' || key === 'buffer' || key === 'vertex') v = { buffer: device.createBuffer({ size: 65536, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX }) };
+    if (key === 'cbv' || buffer || key === 'vertex') v = { buffer: device.createBuffer({ size: key === 'uav buffer of a word' ? 4 : 65536, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX }) };
     else if (type.startsWith('texture_') && !type.startsWith('texture_storage')) {
       const m = /^texture_(depth_)?(multisampled_)?(1d|2d_array|2d|3d|cube_array|cube)(?:<(\w+)>)?/.exec(type);
       if (m) {
@@ -1181,10 +1183,10 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
           }
         } else if (rr?.va) { const f = bufferAt(rr.va); if (f) { if (writes) wrote(f.r); resource = { buffer: f.r.gpu, offset: f.offset }; } }
         // a null view (a slot Direct3D 11 left empty, a null descriptor) reads zeros: a texture or buffer of zeros
-        if (!resource && kind !== 'sampler' && rr && (rr.desc ? !rr.desc[0] : !rr.va)) resource = nullResource(kind, isBuffer ? 'array' : type);
+        if (!resource && kind !== 'sampler' && rr && (rr.desc ? !rr.desc[0] : !rr.va)) resource = nullResource(kind, isBuffer ? 'array' : type, !stg.info.spirv);
         // a buffer's view where the shader reads a texture, or the other way round: what an empty slot reads
         if (resource && (kind === 'srv' || kind === 'uav') && isBuffer !== !!resource.buffer) {
-          resource = nullResource(kind, isBuffer ? 'array' : type);
+          resource = nullResource(kind, isBuffer ? 'array' : type, !stg.info.spirv);
         }
         got[k] = resource;
         const fx = rec; rec = null;
