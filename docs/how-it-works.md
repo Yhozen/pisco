@@ -70,7 +70,13 @@ Imports of a Windows or console app that nothing implements become stubs that lo
   across them, is a `goto`; a chunk's start is an entry of its own only if something else names it. A table is
   read against the code of its own chunk; the chunk with the `jmp` may not hold the compare, so a table found under a
   bound is kept by its jump's address, and a jump left without one is tried again once the rest of its function is
-  decoded, then with the code of all the chunks (a cold chunk entered by a `jmp` after the compare). A lifted
+  decoded, then with the code of all the chunks (a cold chunk entered by a `jmp` after the compare). A 64-bit table
+  still without a bound may be bounded by a compare against a register the function keeps a constant in: a register
+  a call keeps, set by `mov reg,imm` and holding the same constant on every path to the compare (a forward
+  propagation over the function and its chunks; any other write leaves it unknown). Its entries must then all be
+  code in the function's ranges; `LIFTER_DEBUG=1` names each such table. A table bounded only by what its index
+  can hold (`and eax,0xf`, a byte) is read while its entries are code of the function, its chained chunks included
+  (MSVC moves a switch's default into one). A lifted
   function's flags are a local; where a function's code may read them before it writes them (an entry jumped to
   after a compare it reads), they come from the Cpu (`c->jf`), and every jump there from another function stores them
   first. A `jmp reg` left
