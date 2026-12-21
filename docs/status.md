@@ -269,7 +269,12 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   not the game's own DLLs. The 113,373 shaders of its archives are DXBC; `dxbc2wgsl.js` translates all but the 88
   hull and 146 domain shaders and 341 that use `lod`, and of the exe's 900 all but its 66 geometry shaders and 7
   others. The engine reserves 3 GiB at start, so it is a wasm64 app. Direct3D 11 first; its Direct3D 12 path is the
-  last milestone (RT7). Next: its start in Node, strict (RT2).
+  last milestone (RT7). Its start in Node, strict (RT2), with `-nolauncher` and Direct3D 11:
+  - Galaxy's sign-in fails as without a client, and Tobii finds no tracker.
+  - The game makes its Direct3D 11 device and a 1920x1080 swap chain.
+  - It stops at the first function nothing answers, `hid.dll!HidD_GetHidGuid`.
+
+  Next: its first frames (RT3).
 - **Files' times**: a zip step's files keep their times in the image (the `app` layer's tar mtimes, not in the tree
   digest), and the runtime reports them (`host_mtime`; GetFileAttributesExW, FindFirstFile,
   GetFileInformationByHandle, `_stat64`). MeshRenderSample's shader cache stores its sources' times: with every

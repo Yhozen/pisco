@@ -381,7 +381,7 @@ a window's size; its arguments would hold `-nolauncher`.
 |---|---|---|---|
 | RT0 | the census: this page | | |
 | RT1 | its code builds | the exe, `msvcp140`, `vcruntime140`, `vcruntime140_1`, `bink2w64` and `steam_api64` lifted together for wasm64 from the installed folder; the count of instructions not lifted and jump tables left | `tests/run.sh rottr`, skipped without the game, as `bioshock` is |
-| RT2 | starts in Node, strict | Galaxy for 64-bit; the imports the strict run names, one at a time; the recipe's registry; the archives opened; the file reader thread; HID, SETUPAPI, WININET and `stream_engine` answered as absent | `SW_STRICT=1 node web/run-node.mjs` reaches `D3D11CreateDevice` and the swap chain; the log's `galaxy: OnAuthFailure` |
+| RT2 | starts in Node, strict (done: [below](#the-start-rt2-2026-12-21)) | Galaxy for 64-bit; the imports the strict run names, one at a time; the recipe's registry; the archives opened; the file reader thread; HID, SETUPAPI, WININET and `stream_engine` answered as absent | `SW_STRICT=1 node web/run-node.mjs` reaches `D3D11CreateDevice` and the swap chain; the log's `galaxy: OnAuthFailure` |
 | RT3 | the first frames, in Node and then Chrome | the logos' Bink movies (the movie's picture first, its sound when DirectSound is there); Scaleform's menu; the exe's 66 point-to-quad geometry shaders, or their draws left out; `lod`, `sample_pos`, `gather4_po` with a varying offset | frames counted in Node with the null GPU; in headless Chrome on the M1, pictures of the logos and the menu looked at by a person |
 | RT4 | the menu | keyboard and mouse through raw input; FMOD's sound through WASAPI or DirectSound, listened to; the settings kept in the registry | a person moves through the menu in Chrome |
 | RT5 | in the first level | the archives read by ranges in the page; tessellation off, or answered; pipelines made fast enough; the module's memory and Chrome's measured | the first level's opening in headless Chrome without a WebGPU error; the memory of the tab and of the GPU process written down |
@@ -470,6 +470,46 @@ advapi32 6, winmm 6, msacm32 6, setupapi 4, wininet 4, shell32 3, ws2_32 2, and 
 shlwapi, iphlpapi, uxtheme and comdlg32. The functions the game loads by name are the census's: XInput 1.4,
 `version.dll`, `wintrust.dll`, `dsound.dll`, two of IMM's, two of the kernel's display functions and
 `EnumDisplayDevicesA`.
+
+## The start (RT2, 2026-12-21)
+
+`tests/run.sh rottr` now also starts the build in Node: `SW_STRICT=1`, `SW_CLOCK=16667`, and the recipe's
+`-nolauncher`, which skips the settings window. The game's folder is read in place, and nothing is written to it.
+On the M1, the run takes about a second from Node's start to the stop. In order:
+
+- The C runtime's start, then Crashpad's. It asks `RtlGenRandom` for bytes and makes the server end of its named
+  pipe. Then it fails at `OpenProcess` (error 5, access denied) and the game goes on without it.
+- Tobii's client starts and finds no tracker. The game makes no device context.
+- `steam_api64.dll` reads `GalaxyConfig.json` and calls Galaxy's `Init` and a sign-in. The sign-in fails at the
+  next `ProcessData` (`GALAXY_SERVICE_NOT_AVAILABLE`). The wrapper logs "Authentication failed." and the game goes
+  on.
+- A DXGI factory, then a Direct3D 11 device at feature level 11_0. It looks for `nvngx_dlss.dll` (DLSS) and does
+  not find it.
+- 19 archive indexes (`.nfo`) are read; `PATCH1.000.tiger` is looked for and not found. 12 threads start, among them
+  `NxInternalRenderThread`, `MessageThread`, `MSFileSource Read Helper` and `cdcMulticore` at three priorities.
+- 62 settings are written under `HKCU\Software\Crystal Dynamics\Rise of the Tomb Raider`: the languages, then the
+  `Graphics` key. `EnableDX12` is among them. Whether the game read the recipe's 0 or would choose Direct3D 11
+  anyway was not traced.
+- The window: a popup, 1920x1080 at 0,0. Raw input for the keyboard and the mouse. XInput 1.4 and 9.1.0 are not
+  found, so there is no pad.
+- The swap chain: 1920x1080, format 29 (`R8G8B8A8_UNORM_SRGB`), 1 buffer. Then a 1280x720 texture of format 26
+  (`R11G11B10_FLOAT`), a render target that shaders read.
+- The stop: `hid.dll!HidD_GetHidGuid`, called from a thread of the exe that lists the HID devices.
+
+Without `SW_STRICT`, the start goes past HID and SETUPAPI's device lists, `SetPriorityClass` and
+`WaitForMultipleObjectsEx`. Then it makes Direct3D 11 pipelines and translates 8 shaders at run time. It ran until a
+300-second timeout, its virtual clock idle at the end. What happens there is RT3's work.
+
+What the start needed, each a pull request of its own with its test:
+- the version of Windows and `version.dll` (#414);
+- random bytes from the base's repeatable generator (#416);
+- a named pipe's server end and the security descriptors it is made with (#417);
+- the system's other answers (#418);
+- the window's and the devices' (#419);
+- the 64-bit screen as DXGI's output, without which the engine made its device with no adapter and called a null
+  pointer (#420);
+- the C runtime's (#421);
+- Galaxy (#422) and Tobii (#423).
 
 ## Not found out
 

@@ -1,12 +1,16 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # tests/gfx/rottr.sh: Rise of the Tomb Raider (Windows x64, Direct3D 11 and 12; docs/rise-of-the-tomb-raider.md)
-# from the person's installed game: its code lifted and built for wasm64 with its recipe's choices (RT1). Not run.
+# from the person's installed game: its code lifted and built for wasm64 with its recipe's choices (RT1), and started
+# in Node, strict, on the virtual clock, with the recipe's argument -nolauncher (RT2).
 #   ROTTR_DIR  the installed game (default ~/games/rise-of-the-tomb-raider): ROTTR.exe and the DLLs beside it, read
 #              in place and never changed
 #   JOBS       compilers at once (default 4); the first build takes 2 minutes on an M1 (7 CPU-minutes) and 400 MB
 # Passes when the six images the recipe lifts (the exe, Microsoft's C++ runtime's three DLLs, Bink 2 and GOG's
-# stand-in for Steam's API; Galaxy's SDK and Tobii's client are the base's) are lifted and compiled into app.wasm.
+# stand-in for Steam's API; Galaxy's SDK and Tobii's client are the base's libraries) are lifted and compiled into
+# app.wasm, and the start gets as far as docs/rise-of-the-tomb-raider.md#progress says: Galaxy's sign-in fails as it
+# does without a client, the game makes its Direct3D 11 device and its swap chain, and the run stops where it stops
+# today (the last check below, which moves on with the game). The game's folder is read in place, never written.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd); cd "$root"
 game=${ROTTR_DIR:-$HOME/games/rise-of-the-tomb-raider}; out=out/rottr; mkdir -p $out
@@ -31,3 +35,19 @@ RECIPE=recipes/rise-of-the-tomb-raider/recipe.toml WIDTH=wasm64 SPLIT=32 JOBS=${
 lifted=$(grep -o 'lifted [0-9]* functions .*' $out/build.log | head -1)
 case $lifted in *' in 6 images, '*) ;; *) echo "the lift is not the six images the recipe names: $lifted"; exit 1 ;; esac
 echo "built in $(( $(date +%s) - start )) s: $(echo "$lifted" | sed 's/ (.*) in / in /'), $(grep -o '[0-9]* instructions ([0-9.]* %)' $out/build.log | head -1) not lifted, app.wasm $(( $(wc -c < $out/wasm/app.wasm) / 1000000 )) MB (wasm64)"
+
+# ---- the start ----
+start=$(date +%s)
+SW_STRICT=1 SW_TRACE=1 SW_CLOCK=16667 timeout 900 node web/run-node.mjs $out/wasm/app.wasm "$game/ROTTR.exe" -nolauncher > $out/start.log 2>&1; code=$?
+need() { grep -q "$1" $out/start.log || { echo "the start did not get to: $2"; grep -v '^pisco:   \|CreateFile .*error [23]$\|GetProcAddress: ' $out/start.log | tail -4 | cut -c1-300; exit 1; }; }
+need 'galaxy64: Init' "Galaxy's Init"
+need 'galaxy64: OnAuthFailure(GALAXY_SERVICE_NOT_AVAILABLE)' "the sign-in's failure"
+need 'tobii: initialised' "Tobii's client"
+need 'dxgi: swap chain 1920x1080 format 29, 1 buffers, for Direct3D 11' "the Direct3D 11 device and its swap chain"
+# where it stops today: the first function nothing answers after the swap chain (docs/rise-of-the-tomb-raider.md#progress)
+stop=$(grep 'import not implemented: \|indirect call or jump\|is not lifted yet' $out/start.log | head -1)
+case $stop in
+  *'import not implemented: hid.dll!HidD_GetHidGuid '*) ;;
+  *) echo "the start stopped somewhere else (exit code $code): $stop"; grep -v '^pisco:   \|CreateFile .*error [23]$\|GetProcAddress: ' $out/start.log | tail -4 | cut -c1-300; exit 1 ;;
+esac
+echo "started in $(( $(date +%s) - start )) s, strict: Galaxy says nobody is signed in, Tobii finds no tracker, the Direct3D 11 device and its 1920x1080 swap chain are made, and it stops at HidD_GetHidGuid"
