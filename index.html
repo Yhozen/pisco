@@ -16,6 +16,15 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>The 64-bit runtime: what a 2016 game asks after its swap chain <span class="d">2026-12-21</span><span class="tag">PR #429</span></h3>
+<p>Between its swap chain and its first 300 seconds of frames in Node, Rise of the Tomb Raider asked the system and the C
+runtime for a few things more:</p>
+<ul>
+<li><b>The system:</b> <code>SetPriorityClass</code> (taken, it changes nothing: the host schedules the threads), <code>WaitForMultipleObjectsEx</code>, <code>GetPhysicallyInstalledSystemMemory</code> (8 GB, as <code>GlobalMemoryStatusEx</code> says) and shlwapi's <code>SHRegGetUSValueA</code> (the user's key, else the machine's, else the default).</li>
+<li><b>The C runtime:</b> <code>strtok</code>, <code>strncat</code>, <code>_isatty</code>, <code>wcstoul</code>, <code>abs</code>, and a double's classes (<code>_dtest</code>, <code>_dsign</code>, <code>_finite</code>, <code>_isnan</code>).</li>
+<li><code>tests/run.sh win64api</code> and <code>ucrt</code> have nine lines more on them.</li>
+</ul>
+
 <h3>A loop that waits by reading memory reads it each round <span class="d">2026-12-21</span><span class="tag">PR #427</span></h3>
 <p>A thread of Rise of the Tomb Raider stood in a loop of three instructions, <code>L: mov rax,[rcx]; cmp rax,rsi; je L</code>, until
 another thread wrote the value. The lifted C read plain memory that nothing in the loop writes, so clang read it once,
