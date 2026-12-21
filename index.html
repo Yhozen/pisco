@@ -16,6 +16,16 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>A named pipe's server end, for a crash reporter that serves one <span class="d">2026-12-21</span><span class="tag">PR #417</span></h3>
+<p>Rise of the Tomb Raider links Crashpad into its exe. At the start, Crashpad's client makes a named pipe for the
+handler process it means to start, with a security descriptor of its own. It stops the game when the pipe cannot be
+made. The 64-bit runtime refused <code>CreateNamedPipeW</code>, and had none of the descriptor functions.</p>
+<ul>
+<li><b>A pipe's server end</b>: <code>CreateNamedPipeW</code> gives a handle. No other process runs here, so no client ever opens the pipe. An overlapped <code>ConnectNamedPipe</code> stays pending (<code>ERROR_IO_PENDING</code>). A synchronous one fails at once (<code>ERROR_NOT_SUPPORTED</code>) rather than block its thread for ever. <code>ReadFile</code> and <code>WriteFile</code> find no client (<code>ERROR_PIPE_LISTENING</code>), and <code>PeekNamedPipe</code> answers <code>ERROR_BAD_PIPE</code>, as Wine does for a pipe still listening.</li>
+<li><b>Security descriptors</b>: <code>ConvertStringSecurityDescriptorToSecurityDescriptorW</code> and <code>BuildSecurityDescriptorW</code> give a self-relative descriptor that <code>LocalFree</code> frees, with no owner, group or lists. This machine checks no access, so the lists would change nothing. <code>BuildExplicitAccessWithNameW</code> fills its structure as Windows does.</li>
+<li><b><code>tests/run.sh win64api</code></b> checks the descriptors and both kinds of pipe in 4 more lines. Crashpad now gets as far as starting its handler, which fails (<code>OpenProcess</code>: access denied), and the game goes on without it.</li>
+</ul>
+
 <h3>Random bytes from advapi32, from the base's repeatable generator <span class="d">2026-12-21</span><span class="tag">PR #416</span></h3>
 <p>Rise of the Tomb Raider's crash reporter asks <code>RtlGenRandom</code> for random bytes at its start, and stops when it gets
 none. Neither Windows base answered it, nor <code>CryptGenRandom</code>.</p>
