@@ -229,6 +229,8 @@ static void activation(void) {
   front[0] = CreateWindowExW(0, L"hears", L"hears", WS_POPUP, 0, 0, 64, 48, 0, 0, wc.hInstance, 0);
   ShowWindow(front[0], SW_SHOW); heard_after("all destroyed, a new window 1 shown");
   DestroyWindow(front[0]); heard[0] = 0;
+}
+
 // What came after its swap chain
 static void after_start(void) {
   SetLastError(0); BOOL p1 = SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS), p2 = SetPriorityClass(GetCurrentProcess(), 3);
