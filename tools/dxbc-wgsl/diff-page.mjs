@@ -141,9 +141,13 @@ function half(r) {
 
 // ---- comparing one component ----
 // 'ok', 'unknown' or 'bad'
-function compare(gpu, bits, err, flg) {
+export function compare(gpu, bits, err, flg, asFloat) {
   if (flg & UNKNOWN) return 'unknown';
   if (gpu === bits) return 'ok';
+  // (a value no float operation rounded, and that met no NaN, denormal or the like on its way, is the same bits: as
+  // floats, any two small integers are denormals and any two small negative ones NaNs. But for a zero's sign, and, of an
+  // output that is an f32, a denormal that became 0)
+  if (!err && !(flg & ~UNKNOWN)) return (gpu | bits) << 1 === 0 || (asFloat && gpu << 1 === 0 && (bits & 0x7f800000) === 0) ? 'ok' : 'bad';
   const g = asF(gpu), v = asF(bits), tiny = 2 ** -125;
   if (v !== v) return g !== g ? 'ok' : 'bad';
   if (g !== g) return err === Infinity ? 'unknown' : 'bad';
@@ -268,13 +272,13 @@ ${body.map((s) => '  ' + s).join('\n')}
   const got = await readBack(dev, rec, NVERT * Math.max(1, outWords) * 4, made);
   self.phase = 'vertex: reference';
   // the reference, 32 vertices at a time
-  const where = []; // each recorded word: [register, component] of the output it is
+  const where = []; // each recorded word: [register, component] of the output it is, and whether that is an f32
   const posReg = prog.osg.find((e) => e.sysval === 1)?.register;
   const clipAt = []; for (const e of [...prog.osg].filter((e) => e.sysval === 2).sort((a, b) => a.index - b.index)) for (let c = 0; c < 4; c++) if (e.mask & (1 << c)) clipAt.push([e.register, c]);
   for (const f of outs) {
-    if (f.name === 'pos') for (let c = 0; c < 4; c++) where.push([posReg, c]);
-    else if (f.name === 'clip') for (let k = 0; k < f.words; k++) where.push(clipAt[k]);
-    else { const reg = +/@location\((\d+)\)/.exec(f.attrs)[1]; for (let c = 0; c < 4; c++) where.push([reg, c]); }
+    if (f.name === 'pos') for (let c = 0; c < 4; c++) where.push([posReg, c, true]);
+    else if (f.name === 'clip') for (let k = 0; k < f.words; k++) where.push([...clipAt[k], true]);
+    else { const reg = +/@location\((\d+)\)/.exec(f.attrs)[1]; for (let c = 0; c < 4; c++) where.push([reg, c, f.scalar === 'f32']); }
   }
   const masks = {}; for (const e of prog.osg) if (e.register !== 0xffffffff) masks[e.register] = (masks[e.register] || 0) | e.mask;
   for (let n0 = 0; n0 < NVERT; n0 += 32) {
@@ -291,16 +295,16 @@ ${body.map((s) => '  ' + s).join('\n')}
     if (out.runaway) { res.note = 'a loop did not end on these inputs'; return; }
     for (let l = 0; l < 32; l++) {
       const lane = out.lanes[l], n = n0 + l;
-      where.forEach(([reg, c], k) => {
+      where.forEach(([reg, c, isF], k) => {
         if (reg === undefined || !(masks[reg] & (1 << c))) return;
         const o = lane.o[reg]; if (!o) return;
-        tally(res, 'vertex', n, reg, c, got[n * outWords + k], o.bits[c], o.err[c], lane.unknown ? UNKNOWN : o.flg[c] | lane.flow);
+        tally(res, 'vertex', n, reg, c, got[n * outWords + k], o.bits[c], o.err[c], lane.unknown ? UNKNOWN : o.flg[c] | lane.flow, isF);
       });
     }
   }
 }
-function tally(res, draw, n, reg, c, gpu, bits, err, flg) {
-  const v = compare(gpu, bits, err, flg);
+function tally(res, draw, n, reg, c, gpu, bits, err, flg, asFloat = false) {
+  const v = compare(gpu, bits, err, flg, asFloat);
   if (v === 'unknown') { res.unknown++; return; }
   res.checked++;
   if (v === 'ok') return;
@@ -476,7 +480,7 @@ ${temps.map((t, k) => [0, 1, 2, 3].map((c) => `  h_rec[h_b + ${tempAt + 4 * k + 
     if (lane.discard) return;
     for (const e of outRegs) {
       const o = lane.o[e.register], f = outs.find((x) => x.name === `t${e.register}`); if (!o || !f) continue;
-      for (let c = 0; c < 4; c++) if (e.mask & (1 << c)) tally(res, draw, n, e.register, c, got[base + outAt[f.name] + c], o.bits[c], o.err[c], o.flg[c] | lane.flow);
+      for (let c = 0; c < 4; c++) if (e.mask & (1 << c)) tally(res, draw, n, e.register, c, got[base + outAt[f.name] + c], o.bits[c], o.err[c], o.flg[c] | lane.flow, f.scalar === 'f32');
     }
     if (depthOut) tally(res, draw, n, 'depth', 0, got[base + outAt.depth], lane.depth.bits, lane.depth.err, lane.depth.flg);
   };

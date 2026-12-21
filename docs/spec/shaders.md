@@ -97,6 +97,8 @@ up, where a GPU that reorders float operations may overflow and the instructions
   so the reference runs on the inputs the GPU interpolated, and whether it was discarded is read from the target.
 - A value agrees when it is equal, or, where the reference has a bound, within twice the bound and two units in the
   last place: a GPU's compiler may fuse and reorder float operations across instructions, as a Direct3D driver may.
+  A value that no float operation rounded, and that met none of the events, must be the same bits, but for a zero's
+  sign (and a denormal in an `f32` output, which may become 0).
   A value after one of the events is counted apart ("differ only after a NaN, an infinity, a denormal or the like");
   `min`, `max`, `saturate`, `ftoi` and `ftou` of a NaN are not such events, as the WGSL promises Direct3D's results
   there. A discard one side made and not the other is counted the same way, by the events its condition came
@@ -122,6 +124,10 @@ like"):
   SwiftShader, 16,876 agree and 1,584 differ only after an event; none otherwise (107 minutes; one of them is a
   discard whose condition came after a NaN, which the check counted as a failure until it took a discard's events
   as a branch's).
+
+These counts are from before 2026-12-21, when the check began to compare such exact values as bits (it had taken any
+two small integers for equal). Again with it: ours and 300 random on SwiftShader, none differs otherwise; 257 agree,
+43 differ only after an event, and of 13 nothing could be compared (they were counted as agreeing).
 
 What the check found that is the GPU's, not the translator's (Chrome 159 on an Apple GPU under Metal; SwiftShader
 does as Direct3D does in the first three):
