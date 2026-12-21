@@ -4,7 +4,8 @@
 // both forms and sizes, GetVersion, RtlGetVersion, the PEB's fields, VerifyVersionInfo, the registry), random bytes
 // (RtlGenRandom, CryptGenRandom), a named pipe's server end and the security descriptors it is made with (as its
 // crash reporter serves one), what else its start asks of the system (its heap's settings, where the user is, file
-// locks, module names, folders, the registry, the debugger's search path, its priority, the memory installed), what its start asks of its window and the
+// locks, module names, folders, the registry, the debugger's search path, its priority, the memory installed), devices and
+// a network that are not there (HID, WinINet, the IP helper), what its start asks of its window and the
 // devices (a window's placement, an icon, the cursor, raw input's device names, the timer's periods), the screen as
 // DXGI's output and user32's monitor (one screen, by one handle), and its own version resource through version.dll, as
 // the game reads its exe's at its start.
@@ -26,6 +27,9 @@
 #include <shlwapi.h>
 #include <dbghelp.h>
 #include <setupapi.h>
+#include <hidsdi.h>
+#include <wininet.h>
+#include <iphlpapi.h>
 #include <mmsystem.h>
 #include <dxgi.h>
 __declspec(dllimport) DWORD WINAPI K32GetModuleFileNameExA(HANDLE, HMODULE, LPSTR, DWORD);
@@ -221,6 +225,28 @@ static void after_start(void) {
   out(line);
 }
 
+// The HID devices, found as a program looks for pads: none is listed; and a network with no connection
+static void nothing_there(void) {
+  static const GUID hid = {0x4D1E55B2, 0xF16F, 0x11CF, {0x88, 0xCB, 0x00, 0x11, 0x11, 0x00, 0x00, 0x30}};
+  GUID g = {0}; HidD_GetHidGuid(&g); BOOL same = IsEqualGUID(&g, &hid);
+  HDEVINFO set = SetupDiGetClassDevsW(&g, 0, 0, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
+  SP_DEVICE_INTERFACE_DATA d = {sizeof d}; SetLastError(0); BOOL e1 = SetupDiEnumDeviceInterfaces(set, 0, &g, 0, &d); DWORD le1 = GetLastError();
+  sprintf(line, "HidD_GetHidGuid: %s; its devices: %s; SetupDiEnumDeviceInterfaces, the first: %d (error %lu); the set destroyed: %d\n",
+    same ? "GUID_DEVINTERFACE_HID" : "another", set != INVALID_HANDLE_VALUE ? "a set" : "no set", e1, le1, SetupDiDestroyDeviceInfoList(set));
+  out(line);
+  DWORD flags = 0xFF; BOOL c1 = InternetGetConnectedState(&flags, 0);
+  HINTERNET s = InternetOpenA("win64api", INTERNET_OPEN_TYPE_PRECONFIG, 0, 0, 0);
+  SetLastError(0); HINTERNET u = InternetOpenUrlA(s, "http://example.org/", 0, 0, 0, 0); DWORD le2 = GetLastError();
+  BOOL x1 = InternetCloseHandle(s); SetLastError(0); BOOL x2 = InternetCloseHandle(s); DWORD le3 = GetLastError();
+  sprintf(line, "InternetGetConnectedState: %d, flags 0x%lx; InternetOpenA: %s; InternetOpenUrlA: %s (error %lu); InternetCloseHandle: %d, again %d (error %lu)\n",
+    c1, flags, s ? "a session" : "NULL", u ? "a handle" : "NULL", le2, x1, x2, le3);
+  out(line);
+  static BYTE table[4096]; ULONG size = sizeof table;
+  DWORD r1 = GetIpForwardTable((MIB_IPFORWARDTABLE *)table, &size, FALSE), r2 = GetIpForwardTable((MIB_IPFORWARDTABLE *)table, 0, FALSE);
+  sprintf(line, "GetIpForwardTable: %lu; with no size: %lu\n", r1, r2);
+  out(line);
+}
+
 // What the game's start asks of its window and the devices, each as its documentation answers
 static void start_window(void) {
   WNDCLASSW wc = {0}; wc.lpfnWndProc = DefWindowProcW; wc.hInstance = GetModuleHandleW(0); wc.lpszClassName = L"win64api";
@@ -339,6 +365,7 @@ void start(void) {
   pipes();
   start_system();
   after_start();
+  nothing_there();
   start_window();
   screen();
   resource();
