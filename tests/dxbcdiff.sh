@@ -11,6 +11,7 @@ set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
 out=out/dxbcdiff; rm -rf "$out"; mkdir -p "$out"
 n=${DXBCDIFF_RANDOM:-300}
+node tests/dxbccompare.mjs || exit 1
 node tools/dxbc-wgsl/diffcheck.mjs --wgsl "$out/wgsl" --random "$n" fixtures/dxbc/diff.asm 2> /dev/null || exit 1
 if command -v naga > /dev/null; then
   bad=0; for f in "$out"/wgsl/*.wgsl; do naga "$f" > /dev/null 2> "$out/naga.err" || { echo "naga refuses $f:"; head -5 "$out/naga.err"; bad=1; }; done

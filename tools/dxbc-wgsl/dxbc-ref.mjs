@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// dxbc-ref.mjs: a reference interpreter of Direct3D's shader bytecode (DXBC, shader models 4.0 to 5.0; vertex and pixel
-// shaders), written from Microsoft's documentation of the instructions (the Direct3D 11.3 functional specification's
+// dxbc-ref.mjs: a reference interpreter of Direct3D's shader bytecode (DXBC, shader models 4.0 to 5.0; vertex, pixel
+// and compute shaders), written from Microsoft's documentation of the instructions (the Direct3D 11.3 functional specification's
 // rules: NaN in min and max, ftoi's ends, saturate of NaN, rsq and log of 0 and of negatives, udiv by 0, out of range
 // constant buffer reads as 0) and sharing no code with the translator (web/gpu/dxbc2wgsl.js), so that the two can be
 // compared: tools/dxbc-wgsl/diff-page.mjs runs a shader's WGSL on a GPU and this on the same inputs.
@@ -83,15 +83,15 @@ function opnd(w, p) {
   }
   return [o, p];
 }
-const DCL = new Set([0x58, 0x59, 0x5a, 0x5b, 0x5f, 0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6a, 0x35]);
+const DCL = new Set([0x58, 0x59, 0x5a, 0x5b, 0x5f, 0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6a, 0x35, 0x9b, 0x9c, 0x9d, 0x9e, 0x9f, 0xa0, 0xa1, 0xa2]);
 
 export function load(bytes) {
   const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes), c = chunks(b), code = c.SHDR || c.SHEX;
   if (!code) throw new Error('no SHDR or SHEX chunk');
   const w = new Uint32Array(code.buffer.slice(code.byteOffset, code.byteOffset + (code.byteLength & ~3)));
   const p = { stage: ST[w[0] >>> 16], major: (w[0] >>> 4) & 15, minor: w[0] & 15, isg: sig(c.ISGN || c.ISG1, c.ISGN ? 24 : 32), osg: sig(c.OSGN || c.OSG1 || c.OSG5, c.OSGN ? 24 : c.OSG5 ? 28 : 32),
-    insts: [], temps: 0, x: {}, cb: {}, tex: {}, samp: {}, icb: null, psIn: {}, uses: { cb: {}, v: {} }, deriv: false, implicit: new Set(), explicit: new Set(), loads: new Set(), maxIn: -1, maxOut: -1 };
-  if (p.stage !== 'vertex' && p.stage !== 'pixel') throw new Error(`a ${p.stage} shader: the reference runs vertex and pixel shaders`);
+    insts: [], temps: 0, x: {}, cb: {}, tex: {}, samp: {}, srv: {}, uav: {}, g: {}, group: [1, 1, 1], icb: null, psIn: {}, uses: { cb: {}, v: {} }, deriv: false, implicit: new Set(), explicit: new Set(), loads: new Set(), maxIn: -1, maxOut: -1 };
+  if (!['vertex', 'pixel', 'compute'].includes(p.stage)) throw new Error(`a ${p.stage} shader: the reference runs vertex, pixel and compute shaders`);
   const end = Math.min(w[1], w.length);
   for (let at = 2; at < end;) {
     const t = w[at], op = t & 0x7ff, len = op === 0x35 ? w[at + 1] : (t >>> 24) & 0x7f;
@@ -108,9 +108,18 @@ export function load(bytes) {
         case 0x59: { const [o] = opnd(w, q); p.cb[o.idx[0].imm] = o.idx[1].imm; break; }
         case 0x5a: { const [o] = opnd(w, q); p.samp[o.idx[0].imm] = { cmp: ((t >>> 11) & 15) === 1 }; break; }
         case 0x58: { const [o, q2] = opnd(w, q); p.tex[o.idx[0].imm] = { dim: (t >>> 11) & 31, ret: [null, 'unorm', 'snorm', 'sint', 'uint', 'float'][w[q2] & 15] || 'float', samples: (t >>> 16) & 127 }; break; }
+        case 0x9b: p.group = [w[q], w[q + 1], w[q + 2]]; break;
+        case 0x9c: { const [o] = opnd(w, q); p.uav[o.idx[0].imm] = { dim: (t >>> 11) & 31 }; break; }
+        case 0x9d: { const [o] = opnd(w, q); p.uav[o.idx[0].imm] = { raw: true }; break; }
+        case 0x9e: { const [o, q2] = opnd(w, q); p.uav[o.idx[0].imm] = { stride: w[q2] }; break; }
+        case 0x9f: { const [o, q2] = opnd(w, q); p.g[o.idx[0].imm] = { words: w[q2] >>> 2 }; break; }
+        case 0xa0: { const [o, q2] = opnd(w, q); p.g[o.idx[0].imm] = { stride: w[q2], words: (w[q2] >>> 2) * w[q2 + 1] }; break; }
+        case 0xa1: { const [o] = opnd(w, q); p.srv[o.idx[0].imm] = { raw: true }; break; }
+        case 0xa2: { const [o, q2] = opnd(w, q); p.srv[o.idx[0].imm] = { stride: w[q2] }; break; }
         case 0x5b: break;   // (an index range: any register of the file may be addressed here)
         default: { // inputs and outputs: the register, and for a pixel shader's inputs the interpolation
-          const [o] = opnd(w, q), r = o.idx[o.idx.length - 1].imm;
+          const [o] = opnd(w, q); if (!o.idx.length) break;   // (vThreadID, oDepth: no register)
+          const r = o.idx[o.idx.length - 1].imm;
           if (o.type === 1) p.maxIn = Math.max(p.maxIn, r);
           if (o.type === 2) p.maxOut = Math.max(p.maxOut, r);
           if (op >= 0x62 && op <= 0x64 && o.type === 1) p.psIn[r] = (t >>> 11) & 15;
@@ -137,7 +146,7 @@ export function load(bytes) {
     if ([0x0b, 0x0c, 0x7a, 0x7b, 0x7c, 0x7d].includes(op)) p.deriv = true;
     if ([0x45, 0x46, 0x4a, 0x49, 0x6c].includes(op)) p.implicit.add(ins.ops[2].idx[0].imm);
     if ([0x48, 0x47].includes(op)) p.explicit.add(ins.ops[2].idx[0].imm);
-    if (op === 0x2d || op === 0x3d) p.loads.add(ins.ops[2].idx[0].imm);
+    if (op === 0x2d || op === 0x2e || op === 0x3d) p.loads.add(ins.ops[2].idx[0].imm);
     // how constant buffers and inputs are read: as floats or integers (what the inputs to make should look like)
     const ty = TYPES[op];
     if (ty) ins.ops.forEach((o, k) => {
@@ -162,27 +171,34 @@ const T = (d, s) => ({ d, s });
 const TYPES = {
   0x00: T(1, 'f'), 0x01: T(1, 'u'), 0x03: T(0, 'u'), 0x08: T(0, 'u'), 0x0b: T(1, 'f'), 0x0c: T(1, 'f'), 0x0d: T(0, 'u'), 0x0e: T(1, 'f'), 0x0f: T(1, 'f'), 0x10: T(1, 'f'), 0x11: T(1, 'f'),
   0x18: T(1, 'f'), 0x19: T(1, 'f'), 0x1a: T(1, 'f'), 0x1b: T(1, 'f'), 0x1c: T(1, 'f'), 0x1d: T(1, 'f'), 0x1e: T(1, 'i'), 0x1f: T(0, 'u'), 0x20: T(1, 'i'), 0x21: T(1, 'i'), 0x22: T(1, 'i'),
-  0x23: T(1, 'i'), 0x24: T(1, 'i'), 0x25: T(1, 'i'), 0x26: T(2, 'i'), 0x27: T(1, 'i'), 0x28: T(1, 'i'), 0x29: T(1, 'iu'), 0x2a: T(1, 'iu'), 0x2b: T(1, 'i'), 0x2d: T(1, 'i'), 0x2f: T(1, 'f'),
+  0x23: T(1, 'i'), 0x24: T(1, 'i'), 0x25: T(1, 'i'), 0x26: T(2, 'i'), 0x27: T(1, 'i'), 0x28: T(1, 'i'), 0x29: T(1, 'iu'), 0x2a: T(1, 'iu'), 0x2b: T(1, 'i'), 0x2d: T(1, 'i'), 0x2e: T(1, 'i'), 0x2f: T(1, 'f'),
   0x31: T(1, 'f'), 0x32: T(1, 'f'), 0x33: T(1, 'f'), 0x34: T(1, 'f'), 0x36: T(1, 'f'), 0x37: T(1, 'uf'), 0x38: T(1, 'f'), 0x39: T(1, 'f'), 0x3b: T(1, 'u'), 0x3c: T(1, 'u'), 0x3d: T(1, 'u'),
   0x3f: T(0, 'u'), 0x40: T(1, 'f'), 0x41: T(1, 'f'), 0x42: T(1, 'f'), 0x43: T(1, 'f'), 0x44: T(1, 'f'), 0x45: T(1, 'f'), 0x46: T(1, 'f'), 0x47: T(1, 'f'), 0x48: T(1, 'f'), 0x49: T(1, 'f'),
   0x4a: T(1, 'f'), 0x4b: T(1, 'f'), 0x4c: T(0, 'i'), 0x4d: T(2, 'f'), 0x4e: T(2, 'u'), 0x4f: T(1, 'u'), 0x50: T(1, 'u'), 0x51: T(2, 'u'), 0x52: T(1, 'u'), 0x53: T(1, 'u'), 0x54: T(1, 'u'),
   0x55: T(1, 'u'), 0x56: T(1, 'u'), 0x57: T(1, 'u'), 0x6d: T(1, 'f'), 0x7a: T(1, 'f'), 0x7b: T(1, 'f'), 0x7c: T(1, 'f'), 0x7d: T(1, 'f'), 0x81: T(1, 'f'), 0x82: T(1, 'f'), 0x83: T(1, 'u'),
   0x84: T(2, 'u'), 0x85: T(2, 'u'), 0x86: T(1, 'u'), 0x87: T(1, 'u'), 0x88: T(1, 'u'), 0x89: T(1, 'i'), 0x8a: T(1, 'u'), 0x8b: T(1, 'ui'), 0x8c: T(1, 'u'), 0x8d: T(1, 'u'), 0x8e: T(2, 'uf'),
+  0x79: T(1, 'u'), 0xa3: T(1, 'i'), 0xa4: T(1, 'if'), 0xa5: T(1, 'i'), 0xa6: T(1, 'if'), 0xa7: T(1, 'i'), 0xa8: T(1, 'iif'),
 };
+for (let op = 0xa9; op <= 0xbd; op++) TYPES[op] = T(op < 0xb4 ? 1 : 2, 'i');
 
 // ---- running ----
 // setup: { lanes, quads (pixel shaders: lanes 4q..4q+3 are a 2x2 quad: top left, top right, bottom left, bottom right),
 //   input(lane, register) -> [4 words] (a pixel shader's SV_Position and the like included, as Direct3D gives them),
 //   inputErr(lane, register, component) -> bound (optional), cb: { register: Uint32Array }, tex: { register: texture },
-//   samp: { register: sampler }, maxIter (a loop's turns before the lane is given up) }
-// A texture: { dim: 'tex1d' | 'tex2d' | 'tex2darray' | 'tex3d' | 'cube', kind: 'float' | 'uint' | 'sint' | 'depth',
+//   samp: { register: sampler }, maxIter (a loop's turns before the lane is given up), maxSteps
+//   (all the instructions before the run is),
+//   mem: { t0 | u0: { words, stride (a structure's bytes), typed (a typed buffer's words an element), image ('1d' | '2d' |
+//   '3d' | '2d_array': a storage texture, with w0, h0, d0 and comps, the words a texel), unknown (what it holds is) } }, sys(lane, operand type) ->
+//   [4 words] (a compute shader's vThreadID and the like: its lanes are the threads of one group, in step) }
+// A texture: { dim: 'tex1d' | 'tex2d' | 'tex2darray' | 'tex3d' | 'cube' | 'tex2dms' (with samples: one level, sample by sample), kind: 'float' | 'uint' | 'sint' | 'depth',
 //   layers, levels: [{ w, h, d, data: Uint32Array of 4 words a texel (depth: 1) }] }
 // A sampler: { address: ['clamp' | 'wrap' | 'mirror', x3], compare: null | 'never' | 'less' | 'equal' | 'less-equal' |
 //   'greater' | 'not-equal' | 'greater-equal' | 'always' }
 // Returns for each lane { o: { register: { bits, err, flg } }, depth, discard (true, false or UNKNOWN), unknown (its flow
-// is), runaway } and { runaway } when a loop did not end.
+// is), runaway }, mem (each buffer's { b, e, f } after it) and note (why nothing can be compared: a race, a sync in
+// varying flow); { runaway } when a loop did not end.
 export function run(p, setup) {
-  const L = setup.lanes, quads = !!setup.quads, maxIter = setup.maxIter ?? 4096;
+  const L = setup.lanes, quads = !!setup.quads, maxIter = setup.maxIter ?? 4096, maxSteps = setup.maxSteps ?? 4e6;
   const nIn = p.maxIn + 1, nOut = p.maxOut + 1;
   const file = (n) => ({ n, b: new Uint32Array(L * n * 4), e: new Float64Array(L * n * 4), f: new Uint32Array(L * n * 4) });
   const R = file(p.temps), V = file(nIn), O = file(nOut), D = file(1), X = {};
@@ -197,7 +213,51 @@ export function run(p, setup) {
   const done = new Uint8Array(L), disc = new Uint8Array(L), discU = new Uint8Array(L), lost = new Uint8Array(L);
   // per lane: the events of the conditions its flow went by (a NaN compared, ...): they are its outputs' too
   const flow = new Uint32Array(L);
-  let runaway = false;
+  let runaway = false, note = null;
+  // a lane whose flow is not known: what it may have written is not either
+  const lose = (l) => { lost[l] = 1; poison = true; };
+
+  // ---- memory: buffers, thread group memory and storage textures ----
+  // Each word (of a texture: each component) keeps who wrote and read it since the last group sync (`epoch`): a read of
+  // what another lane wrote, or two lanes' writes that depend on their order, are unknown; a value another lane had read
+  // or been given before is a race, and nothing is compared.
+  let epoch = 1, poison = false;
+  const mem = {};
+  const newMem = (words, more) => ({ b: words, e: new Float64Array(words.length), f: new Uint32Array(words.length), w: new Int32Array(words.length), we: new Uint32Array(words.length), wk: new Uint8Array(words.length), r: new Int32Array(words.length), re: new Uint32Array(words.length), g: new Int32Array(words.length), ge: new Uint32Array(words.length), lost: false, ...more });
+  for (const [k, m] of Object.entries(setup.mem || {})) { mem[k] = newMem(m.words.slice(), { stride: 0, typed: 0, ...m, written: k[0] !== 't' }); if (m.unknown) mem[k].f.fill(UNKNOWN); }
+  for (const [k, g] of Object.entries(p.g)) mem[`g${k}`] = newMem(new Uint32Array(g.words), { stride: g.stride || 0, typed: 0, written: true });
+  const memOf = (o) => { const m = mem[`${{ 7: 't', 30: 'u', 31: 'g' }[o.type]}${o.idx[0].imm}`]; if (!m) throw new Error(`no memory for operand type ${o.type}`); return m; };
+  const got = { b: 0, e: 0, f: 0 };
+  function memRead(m, i, l) {
+    if (!(i >= 0 && i < m.b.length)) { got.b = 0; got.e = 0; got.f = UNKNOWN | LDOOB; return got; }
+    got.b = m.b[i]; got.e = m.e[i]; got.f = m.f[i] | (m.written && (poison || m.lost || (m.we[i] === epoch && m.w[i] !== l + 1)) ? UNKNOWN : 0);
+    m.r[i] = m.re[i] === epoch && m.r[i] !== l + 1 ? -1 : l + 1; m.re[i] = epoch;
+    return got;
+  }
+  // kind: 1 a store or an exchange, 2 and up an atomic whose order does not matter
+  function memWrite(m, i, l, b, e, f, kind = 1) {
+    if (!(i >= 0 && i < m.b.length)) { // Direct3D drops it; WGSL may write another word (the last ones, where a GPU clamps)
+      if (!m.image) for (let k = Math.max(0, m.b.length - Math.max(4, m.stride >>> 2)); k < m.b.length; k++) m.f[k] |= UNKNOWN;
+      return;
+    }
+    if ((m.re[i] === epoch && m.r[i] !== l + 1) || (m.ge[i] === epoch && m.g[i] !== l + 1)) note = 'threads race for a word on these inputs';
+    const other = m.we[i] === epoch && m.w[i] !== l + 1;
+    const u = other && (m.wk[i] !== kind || (kind === 1 && (m.b[i] !== b >>> 0 || e || m.e[i]))) ? UNKNOWN : 0;
+    m.f[i] = f | u | (other ? m.f[i] & UNKNOWN : 0); m.b[i] = b; m.e[i] = e;
+    m.w[i] = other ? -1 : l + 1; m.we[i] = epoch; m.wk[i] = kind;
+  }
+  // the word an access to m begins at, from source k (and k + 1: a structure's index, then the offset in it); NaN: unknown
+  function wordAt(m, k) {
+    if ((intF(k, 0) | (m.stride ? intF(k + 1, 0) : 0)) & UNKNOWN) return NaN;
+    return m.typed ? sb[k * 4] * m.typed : m.stride ? sb[k * 4] * (m.stride >>> 2) + (sb[(k + 1) * 4] >>> 2) : sb[k * 4] >>> 2;
+  }
+  // a storage texture's texel, from the integer coordinates in source k: its first word; -1 outside
+  function texelAt(m, k) {
+    const n = { '1d': 1, '2d': 2, '3d': 3, '2d_array': 3 }[m.image], v = [0, 0, 0];
+    for (let c = 0; c < n; c++) { if (intF(k, c) & UNKNOWN) return NaN; v[c] = sb[k * 4 + c]; }
+    return v[0] < m.w0 && v[1] < m.h0 && v[2] < m.d0 ? ((v[2] * m.h0 + v[1]) * m.w0 + v[0]) * m.comps : -1;
+  }
+  const placeOf = (m, k) => (m.image ? texelAt(m, k) : wordAt(m, k));
   // scratch: up to 5 sources a lane, 4 components each, and a sixth slot for relative indices
   const sb = new Uint32Array(24), se = new Float64Array(24), sf = new Uint32Array(24);
   const rb = new Uint32Array(8), re = new Float64Array(8), rf = new Uint32Array(8);   // results (two destinations)
@@ -234,17 +294,19 @@ export function run(p, setup) {
       }
       case 9: { const r = idxOf(o.idx[0], l); for (let c = 0; c < 4; c++) { const s = o.swz[c], i = r * 4 + s, out = r < 0 || !icb || i >= icb.length; sb[at + c] = out ? 0 : icb[i] >>> 0; se[at + c] = 0; sf[at + c] = out ? UNKNOWN | IDX : 0; } return; }
       case 12: case 38: case 39: F = D; base = l * 4; break;
+      case 32: case 33: case 34: case 36: { const v = setup.sys(l, o.type); for (let c = 0; c < 4; c++) { sb[at + c] = v[o.n === 4 ? o.swz[c] : 0]; se[at + c] = 0; sf[at + c] = 0; } return; }
       default: throw new Error(`operand type ${o.type} is not run`);
     }
     for (let c = 0; c < 4; c++) { const s = o.n === 1 ? 0 : o.swz[c], i = base + (o.type === 12 || o.type === 38 || o.type === 39 ? 0 : s); sb[at + c] = F.b[i]; se[at + c] = F.e[i]; sf[at + c] = F.f[i]; }
   }
   const fill = (at, f) => { for (let c = 0; c < 4; c++) { sb[at + c] = 0; se[at + c] = 0; sf[at + c] = f; } };
-  // the modifiers of source k as floats or integers
+  // the modifiers of source k as floats or integers. Of a float they are float operations: WGSL promises neither the
+  // bits of a NaN after one (SwiftShader on x86 drops its sign, on ARM it does not) nor that a denormal is kept
   function mods(o, k, ty) {
     if (!o.mod) return;
     for (let c = 0; c < 4; c++) {
       const i = k * 4 + c;
-      if (ty === 'f') { if (o.mod & 2) sb[i] &= 0x7fffffff; if (o.mod & 1) sb[i] ^= 0x80000000; }
+      if (ty === 'f') { const x = asF(sb[i]); if (x !== x) sf[i] |= NAN; else if (isDen(x)) sf[i] |= DEN; if (o.mod & 2) sb[i] &= 0x7fffffff; if (o.mod & 1) sb[i] ^= 0x80000000; }
       else { let v = sb[i] | 0; if (o.mod & 2) v = Math.abs(v) | 0; if (o.mod & 1) v = -v | 0; sb[i] = v >>> 0; if (se[i]) { sf[i] |= UNKNOWN; } }
     }
   }
@@ -256,8 +318,8 @@ export function run(p, setup) {
     let F, base;
     switch (o.type) {
       case 0: F = R; base = (l * R.n + o.idx[0].imm) * 4; break;
-      case 2: { why = 0; const r = idxOf(o.idx[0], l); if (r < 0 || r >= nOut) { lost[l] = 1; return; } F = O; base = (l * nOut + r) * 4; break; }
-      case 3: { why = 0; const x = X[o.idx[0].imm], r = idxOf(o.idx[1], l); if (r < 0 || r >= x.n) { lost[l] = 1; return; } F = x; base = (l * x.n + r) * 4; break; }
+      case 2: { why = 0; const r = idxOf(o.idx[0], l); if (r < 0 || r >= nOut) { lose(l); return; } F = O; base = (l * nOut + r) * 4; break; }
+      case 3: { why = 0; const x = X[o.idx[0].imm], r = idxOf(o.idx[1], l); if (r < 0 || r >= x.n) { lose(l); return; } F = x; base = (l * x.n + r) * 4; break; }
       case 12: case 38: case 39: F = D; base = l * 4; break;
       default: throw new Error(`destination type ${o.type} is not run`);
     }
@@ -377,15 +439,16 @@ export function run(p, setup) {
   const derivSrc = new Uint32Array(4 * 32), derivErr = new Float64Array(4 * 32), derivF = new Uint32Array(4 * 32);
 
   // ---- the program ----
-  const ins = p.insts, all = L >= 32 ? 0xffffffff : (1 << L) - 1;
-  let active = all >>> 0, pc = 0;
+  // (a mask of lanes is a BigInt: a compute shader's group may have more than 32)
+  const ins = p.insts, all = (1n << BigInt(L)) - 1n, BIT = Array.from({ length: L }, (_, l) => 1n << BigInt(l));
+  let active = all, pc = 0;
   const stack = [];
-  const lanes = (m, fn) => { for (let l = 0; l < L; l++) if (m & (1 << l)) fn(l); };
+  const lanes = (m, fn) => { for (let at = 0; m; at += 32, m >>= 32n) { const w = Number(m & 0xffffffffn); for (let k = 0; k < 32; k++) if (w & (1 << k)) fn(at + k); } };
   // the lanes of mask m whose condition (source 0's first component, tested for not zero) holds; unknown ones are lost
   const test = (o, m, nz) => {
-    let r = 0;
-    lanes(m, (l) => { fetchInto(o, l, 0); const b = sb[0], f = sf[0] | (se[0] && Math.abs(asF(b)) <= 2 * se[0] ? UNKNOWN : 0); if (f & UNKNOWN) lost[l] = 1; flow[l] |= f; if ((b !== 0) === nz) r |= 1 << l; });
-    return r >>> 0;
+    let r = 0n;
+    lanes(m, (l) => { fetchInto(o, l, 0); const b = sb[0], f = sf[0] | (se[0] && Math.abs(asF(b)) <= 2 * se[0] ? UNKNOWN : 0); if (f & UNKNOWN) lose(l); flow[l] |= f; if ((b !== 0) === nz) r |= BIT[l]; });
+    return r;
   };
   // lanes that leave the frames above frame i (a break, a continue or a return): gone from each of them
   const leave = (m, upTo) => { for (let j = stack.length - 1; j > upTo; j--) stack[j].gone |= m; };
@@ -394,50 +457,53 @@ export function run(p, setup) {
   let steps = 0;
   while (pc < ins.length) {
     const i = ins[pc], op = i.op;
-    if (++steps > 4e6) { runaway = true; break; }
+    if (++steps > maxSteps) { runaway = true; break; }
     switch (op) {
       case 0x1f: { // if
         const c = test(i.ops[0], active, i.nz);
-        stack.push({ kind: 'if', at: pc, saved: active, other: (active & ~c) >>> 0, gone: 0 });
-        active = (active & c) >>> 0;
+        stack.push({ kind: 'if', at: pc, saved: active, other: (active & ~c), gone: 0n });
+        active = (active & c);
         if (!active) { pc = i.else !== undefined ? i.else : i.end; continue; }
         break;
       }
-      case 0x12: { const f = stack[stack.length - 1]; active = (f.other & ~f.gone) >>> 0; if (!active) { pc = ins[f.at].end; continue; } break; }
-      case 0x15: { const f = stack.pop(); active = (f.saved & ~f.gone) >>> 0; break; }
-      case 0x30: stack.push({ kind: 'loop', saved: active, brk: 0, cnt: 0, gone: 0, turns: 0, start: pc }); if (!active) { pc = i.end; continue; } break;
+      case 0x12: { const f = stack[stack.length - 1]; active = (f.other & ~f.gone); if (!active) { pc = ins[f.at].end; continue; } break; }
+      case 0x15: { const f = stack.pop(); active = (f.saved & ~f.gone); break; }
+      case 0x30: stack.push({ kind: 'loop', saved: active, brk: 0n, cnt: 0n, gone: 0n, turns: 0, start: pc }); if (!active) { pc = i.end; continue; } break;
       case 0x16: { // endloop
-        const f = stack[stack.length - 1], next = (f.saved & ~f.brk & ~f.gone) >>> 0;
-        if (next && ++f.turns <= maxIter) { f.cnt = 0; active = next; pc = f.start + 1; continue; }
-        if (next) { runaway = true; lanes(next, (l) => { lost[l] = 1; }); }
-        stack.pop(); active = (f.saved & ~f.gone) >>> 0;
+        const f = stack[stack.length - 1], next = (f.saved & ~f.brk & ~f.gone);
+        if (next && ++f.turns <= maxIter) { f.cnt = 0n; active = next; pc = f.start + 1; continue; }
+        if (next) { runaway = true; lanes(next, (l) => { lose(l); }); }
+        stack.pop(); active = (f.saved & ~f.gone);
         break;
       }
       case 0x02: case 0x03: { // break, breakc
         const m = op === 0x02 ? active : test(i.ops[0], active, i.nz), j = breakable();
-        stack[j].brk |= m; leave(m, j); active = (active & ~m) >>> 0; break;
+        stack[j].brk |= m; leave(m, j); active = (active & ~m); break;
       }
-      case 0x07: case 0x08: { const m = op === 0x07 ? active : test(i.ops[0], active, i.nz), j = loopAt(); stack[j].cnt |= m; leave(m, j); active = (active & ~m) >>> 0; break; }
-      case 0x3e: case 0x3f: { const m = op === 0x3e ? active : test(i.ops[0], active, i.nz); lanes(m, (l) => { done[l] = 1; }); leave(m, -1); active = (active & ~m) >>> 0; break; }
+      case 0x07: case 0x08: { const m = op === 0x07 ? active : test(i.ops[0], active, i.nz), j = loopAt(); stack[j].cnt |= m; leave(m, j); active = (active & ~m); break; }
+      case 0x3e: case 0x3f: { const m = op === 0x3e ? active : test(i.ops[0], active, i.nz); lanes(m, (l) => { done[l] = 1; }); leave(m, -1); active = (active & ~m); break; }
       case 0x0d: { // discard: the lane goes on as a helper (as WGSL's demote), its outputs dropped
         // (the events its condition came after are the lane's, as a branch's are)
         lanes(active, (l) => { fetchInto(i.ops[0], l, 0); const b = sb[0], u = sf[0] & UNKNOWN || (se[0] && Math.abs(asF(b)) <= 2 * se[0]); flow[l] |= sf[0] & ~UNKNOWN; if (u) discU[l] = 1; else if ((b !== 0) === i.nz) disc[l] = 1; });
         break;
       }
       case 0x4c: { // switch: each lane to its case
-        const sw = { kind: 'switch', saved: active, brk: 0, gone: 0, to: new Map() };
+        const sw = { kind: 'switch', saved: active, brk: 0n, gone: 0n, to: new Map() };
         lanes(active, (l) => {
-          fetchInto(i.ops[0], l, 0); if (sf[0] & UNKNOWN || se[0]) { lost[l] = 1; } flow[l] |= sf[0];
+          fetchInto(i.ops[0], l, 0); if (sf[0] & UNKNOWN || se[0]) { lose(l); } flow[l] |= sf[0];
           const v = sb[0] | 0; let to = -1;
           for (const k of i.cases || []) if (ins[k].op === 0x06 && (ins[k].ops[0].imm[0] | 0) === v) { to = k; break; }
           if (to < 0) for (const k of i.cases || []) if (ins[k].op === 0x0a) to = k;
           sw.to.set(l, to);
         });
-        stack.push(sw); active = 0; break;
+        stack.push(sw); active = 0n; break;
       }
-      case 0x06: case 0x0a: { const sw = stack[stack.length - 1]; for (const [l, to] of sw.to) if (to === pc && !((sw.brk | sw.gone) & (1 << l))) active |= 1 << l; active >>>= 0; break; }
-      case 0x17: { const f = stack.pop(); active = (f.saved & ~f.gone) >>> 0; break; }
+      case 0x06: case 0x0a: { const sw = stack[stack.length - 1]; for (const [l, to] of sw.to) if (to === pc && !((sw.brk | sw.gone) & BIT[l])) active |= BIT[l]; break; }
+      case 0x17: { const f = stack.pop(); active = (f.saved & ~f.gone); break; }
       case 0x3a: break;
+      case 0xbe: // sync: with the group's threads, all of them must be here, or none
+        if ((i.t >>> 11) & 1 && active) { if (active !== all) note = 'a group sync in varying flow on these inputs'; epoch++; }
+        break;
       default:
         if (active) alu(i);
     }
@@ -450,9 +516,10 @@ export function run(p, setup) {
     const op = i.op, o = i.ops, ty = TYPES[op] || { d: 1, s: 'f' };
     // derivatives first: they read the other lanes of the quad
     if (op === 0x0b || op === 0x0c || (op >= 0x7a && op <= 0x7d)) { deriv(i); return; }
+    if (op >= 0xa9 && op <= 0xbd) { atomic(i); return; }
     lanes(active, (l) => {
       const ns = o.length - ty.d;
-      for (let k = 0; k < ns; k++) { const x = o[ty.d + k]; if (x.type === 6 || x.type === 7) continue; fetchInto(x, l, k); mods(x, k, ty.s[Math.min(k, ty.s.length - 1)]); }
+      for (let k = 0; k < ns; k++) { const x = o[ty.d + k]; if (x.type === 6 || x.type === 7 || x.type === 30 || x.type === 31) continue; fetchInto(x, l, k); mods(x, k, ty.s[Math.min(k, ty.s.length - 1)]); }
       exec(i, l);
       if (setup.trace && l === setup.trace.lane) setup.trace.log(i, Array.from(sb.slice(0, 16)), traceOut(i.ops[0], l));
     });
@@ -461,7 +528,7 @@ export function run(p, setup) {
     const o = i.ops, x = i.op === 0x0b || i.op === 0x7a || i.op === 0x7b, fine = i.op === 0x7b || i.op === 0x7d;
     lanes(active, (l) => { fetchInto(o[1], l, 0); mods(o[1], 0, 'f'); for (let c = 0; c < 4; c++) { derivSrc[l * 4 + c] = sb[c]; derivErr[l * 4 + c] = se[c]; derivF[l * 4 + c] = sf[c]; } });
     lanes(active, (l) => {
-      const q = l & ~3, full = quads && ((active >>> q) & 15) === 15 && !lost[q] && !lost[q + 1] && !lost[q + 2] && !lost[q + 3];
+      const q = l & ~3, full = quads && ((active >> BigInt(q)) & 15n) === 15n && !lost[q] && !lost[q + 1] && !lost[q + 2] && !lost[q + 3];
       for (let c = 0; c < 4; c++) {
         if (!full) { rb[c] = 0; re[c] = 0; rf[c] = UNKNOWN; continue; }
         const v = (k) => asF(derivSrc[(q + k) * 4 + c]), e = (k) => derivErr[(q + k) * 4 + c], g = (k) => derivF[(q + k) * 4 + c];
@@ -476,6 +543,30 @@ export function run(p, setup) {
         setF(c, r, err + ulp(fr(r)), f);
       }
       store(o[0], l, 4, i.sat);
+    });
+  }
+
+  // atomics: every lane's at once, as what a lane is given back depends on the order they come in
+  function atomic(i) {
+    const o = i.ops, imm = i.op >= 0xb4, m = memOf(o[imm ? 1 : 0]), a0 = imm ? 2 : 1;
+    const kind = imm ? ['iadd', 'and', 'or', 'xor', 'exch', 'cmp', 'imax', 'imin', 'umax', 'umin'][i.op - 0xb4] : ['and', 'or', 'xor', 'cmp', 'iadd', 'imax', 'imin', 'umax', 'umin'][i.op - 0xa9];
+    const K = { exch: 1, cmp: 2, iadd: 3, and: 4, or: 5, xor: 6, imax: 7, imin: 8, umax: 9, umin: 10 }[kind];
+    const uses = new Map(), v = [];
+    lanes(active, (l) => {
+      for (let k = 0; a0 + k < o.length; k++) { const slot = k ? k + 1 : 0; fetchInto(o[a0 + k], l, slot); mods(o[a0 + k], slot, 'i'); }
+      if (!m.image) { sb[4] = sb[1]; se[4] = se[1]; sf[4] = sf[1]; }   // (a structure's index and offset are the address's x and y)
+      const w = placeOf(m, 0);
+      v[l] = [w, sb[8], sb[12], intF(2, 0) | (o.length > a0 + 2 ? intF(3, 0) : 0)];
+      uses.set(w, (uses.get(w) || 0) + 1);
+    });
+    lanes(active, (l) => {
+      const [w, a, b, f] = v[l];
+      if (!(w >= 0 && w < m.b.length)) { if (w !== w) m.lost = true; else memWrite(m, w, l, 0, 0, 0); if (imm) { fillR(UNKNOWN); store(o[0], l, 1, false); } return; }
+      const old = m.b[w], so = old | 0, sa = a | 0, alone = uses.get(w) === 1 && !(m.we[w] === epoch && m.w[w] !== l + 1);
+      const now = { iadd: () => old + a, and: () => old & a, or: () => old | a, xor: () => old ^ a, exch: () => a, cmp: () => (old === a ? b : old), imax: () => Math.max(so, sa), imin: () => Math.min(so, sa), umax: () => Math.max(old, a), umin: () => Math.min(old, a) }[kind]() >>> 0;
+      const g = f | m.f[w] | (m.e[w] ? UNKNOWN : 0) | (kind === 'cmp' && !alone ? UNKNOWN : 0);
+      memWrite(m, w, l, now, 0, g, K);
+      if (imm) { if (alone) { m.g[w] = l + 1; m.ge[w] = epoch; } setU(0, old, g | (alone && !poison && !m.lost ? 0 : UNKNOWN)); store(o[0], l, 1, false); }
     });
   }
 
@@ -645,7 +736,12 @@ export function run(p, setup) {
         rswz(r); break;
       }
       case 0x2d: { // ld: integer coordinates, the level in the last
-        const r = o[2], t = setup.tex[r.idx[0].imm]; if (!t) { fillR(UNKNOWN); break; }
+        const r = o[2], t = setup.tex[r.idx[0].imm];
+        if (p.tex[r.idx[0].imm]?.dim === 1) { // (a typed buffer: an element's four words)
+          const m = memOf(r), w = wordAt(m, 0); for (let c = 0; c < 4; c++) { const x = memRead(m, w + c, l); rb[c] = x.b; re[c] = x.e; rf[c] = x.f; }
+          rswz(r); break;
+        }
+        if (!t) { fillR(UNKNOWN); break; }
         let f = gv(0, 0) | gv(0, 1) | gv(0, 2) | gv(0, 3) | (se[0] || se[1] || se[2] || se[3] ? UNKNOWN : 0);
         const off = offsets(i), x = (sb[0] | 0) + off[0], y = (sb[1] | 0) + off[1];
         const a3 = t.dim === 'tex3d' || t.dim === 'tex2darray', z = a3 ? (sb[2] | 0) + (t.dim === 'tex3d' ? off[2] : 0) : 0, m = sb[3] | 0;
@@ -653,6 +749,13 @@ export function run(p, setup) {
         const yy = t.dim === 'tex1d' ? 0 : y;
         if (!lv || x < 0 || yy < 0 || z < 0 || x >= lv.w || yy >= lv.h || z >= (t.dim === 'tex2darray' ? t.layers : lv.d)) { fillR(f | LDOOB | UNKNOWN); break; }
         texel(t, m, x, yy, z); for (let c = 0; c < 4; c++) rf[c] |= f;
+        rswz(r); break;
+      }
+      case 0x2e: { // ld_ms: integer coordinates, the sample
+        const r = o[2], t = setup.tex[r.idx[0].imm]; if (!t) { fillR(UNKNOWN); break; }
+        const f = intF(0, 0) | intF(0, 1) | intF(2, 0), off = offsets(i), x = (sb[0] | 0) + off[0], y = (sb[1] | 0) + off[1], n = sb[8], lv = t.levels[0];
+        if (x < 0 || y < 0 || x >= lv.w || y >= lv.h || n >= t.samples) { fillR(f | LDOOB | UNKNOWN); break; }
+        texel(t, 0, x, y, n); for (let c = 0; c < 4; c++) rf[c] |= f;
         rswz(r); break;
       }
       case 0x3d: { // resinfo: width, height, depth or layers, levels at level src0
@@ -670,6 +773,32 @@ export function run(p, setup) {
         }
         rswz(r); break;
       }
+      // ---- buffers, thread group memory, storage textures ----
+      case 0xa5: case 0xa7: { // ld_raw (offset, buffer), ld_structured (index, offset, buffer)
+        const r = o[op === 0xa7 ? 3 : 2], m = memOf(r), w = wordAt(m, 0);
+        if (w !== w) { fillR(UNKNOWN); break; }
+        for (let c = 0; c < 4; c++) if (o[0].mask & (1 << c)) { const x = memRead(m, w + r.swz[c], l); rb[c] = x.b; re[c] = x.e; rf[c] = x.f; }
+        break;
+      }
+      case 0xa6: case 0xa8: { // store_raw (offset, value), store_structured (index, offset, value)
+        const m = memOf(o[0]), w = wordAt(m, 0), v = op === 0xa8 ? 2 : 1;
+        if (w !== w) { m.lost = true; return; }
+        let k = 0; for (let c = 0; c < 4; c++) if (o[0].mask & (1 << c)) memWrite(m, w + k++, l, sb[v * 4 + c], se[v * 4 + c], sf[v * 4 + c]);
+        return;
+      }
+      case 0xa3: { // ld_uav_typed (coordinates, view); the components a view of one has not are its format's
+        const m = memOf(o[2]), w = placeOf(m, 0), n = m.image ? m.comps : 1;
+        for (let c = 0; c < 4; c++) { if (c < n) { const x = memRead(m, w, l); rb[c] = m.b[w + c]; re[c] = m.e[w + c]; rf[c] = c ? m.f[w + c] | x.f : x.f; } else { rb[c] = 0; re[c] = 0; rf[c] = UNKNOWN; } }
+        rswz(o[2]); break;
+      }
+      case 0xa4: { // store_uav_typed (coordinates, value)
+        const m = memOf(o[0]), w = placeOf(m, 0);
+        if (w !== w) { m.lost = true; return; }
+        if (m.image && w < 0) return;
+        for (let c = 0; c < (m.image ? m.comps : 1); c++) memWrite(m, w + c, l, sb[4 + c], se[4 + c], sf[4 + c]);
+        return;
+      }
+      case 0x79: { const m = memOf(o[1]); setU(0, m.typed ? m.b.length / m.typed : m.stride ? m.b.length / (m.stride >>> 2) : m.b.length * 4, 0); store(o[0], l, 1, false); return; }   // bufinfo: bytes of a raw buffer, else elements
       default: throw new Error(`opcode 0x${op.toString(16)} is not run`);
     }
     store(o[0], l, 4, i.sat);
@@ -682,7 +811,8 @@ export function run(p, setup) {
     for (let r = 0; r < nOut; r++) { const k = (l * nOut + r) * 4; regs[r] = { bits: O.b.slice(k, k + 4), err: O.e.slice(k, k + 4), flg: O.f.slice(k, k + 4) }; }
     out.push({ o: regs, depth: { bits: D.b[l * 4], err: D.e[l * 4], flg: D.f[l * 4] | flow[l] }, discard: discU[l] ? UNKNOWN : !!disc[l], unknown: !!lost[l], flow: flow[l] & ~UNKNOWN });
   }
-  return { lanes: out, runaway: false };
+  for (const m of Object.values(mem)) if (m.written && (poison || m.lost)) for (let i = 0; i < m.f.length; i++) m.f[i] |= UNKNOWN;
+  return { lanes: out, mem, runaway: false, note };
 }
 
 // half floats (f32tof16: round to nearest even; f16tof32)
