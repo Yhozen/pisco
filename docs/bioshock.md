@@ -1045,12 +1045,46 @@ kept open in headless Chrome and steered step by step, each step followed by a p
 
 That found the way in two sessions of 25 minutes. A save is the better start for a test since saves are kept.
 
+### Past the first door
+
+Played on 2026-12-21 in headless Chrome on the M1, steered as [above](#steering-a-live-game), with the module and
+page of that day (main `222b5fa4`), from saves made by hand, in runs of 25 minutes: the debris broken with the
+wrench, the first splicer killed and searched, a first aid kit used, the stairs, the lift, the Kashmir Restaurant
+and the balcony of the theatre behind it, where a Little Sister is seen from above. The player died twice and came
+back in a Vita-Chamber both times. The map opens and gives its hint.
+
+| run | time | presents | draws | WebGPU errors, draws left out | longest gap between frames | gaps over 250 ms |
+|---|---|---|---|---|---|---|
+| to the first splicer | 1,478 s | 141,596 | 95 million | 0, 0 | 2.17 s | 16 |
+| through Kashmir | 1,479 s | 192,008 | 76 million | 0, 0 | 1.66 s | 14 |
+
+The long gaps are at loads and saves. Saves were made by hand on the way, about 1.1 MB each; each one that was loaded,
+and one of the day before, loaded right, in the same run and in a browser started again.
+
+Memory, sampled each 10 s: the tab between 1.2 and 3.2 GB, falling with each collection, with no growth over a run.
+Chrome's GPU process had 1.3 to 2.1 GB in the first minute after a load and 130 to 550 MB after that.
+
+The game's own vertical sync is off by default, and the page does not hold presents to the display: these places
+ran at 90 to 230 presents a second. With it on, the runtime's 60 Hz grid held them at 61.
+
+**The theatre is not passed yet.** On the lighting rig over the stage the steering walked straight into a hanging
+weight, three times, and the scene went no further: the weapon stays put away there and the game does not save.
+It is not the frame rate (the same at 61 presents a second) and no
+thread waits on the host (`tools/where.mjs`). The level's own package says why: the weights are plain meshes where
+the level puts them, and the way across the rig turns left at the first one, between walls that are not drawn. So
+it is most likely the steering and not a fault. A run that takes the turn has not been made.
+
 ## What it needs next
 
-- **Played by a person**, in a window on a screen: the sound listened to, the mouse under a real pointer lock, full
-  screen. Everything here was seen in headless Chrome. Pipelines made before their draws, so that a first run has
+- **Played by a person** further: one person has played it in a window from the start to the lighthouse's hall and
+  found it playable, the sharp textures slow to come (since made faster, [above](#the-textures-arrive)). Not yet
+  judged by a person: the sound, full screen, a controller. Pipelines made before their draws, so that a first run has
   no frames of 0.2 s in which the sound stops ([above](#pipelines-waiting-or-leaving-draws-out)).
-- **Beyond the dock**: nothing after Atlas's first words has been played.
+- **Beyond the theatre**: played as far as its balcony ([above](#past-the-first-door)). Next: the turn on the
+  lighting rig, the scene below it, and the change to the second level, where memory and the reading of packages are
+  tried for the first time.
+- **A loading message**: the page is black for 25 s at the start. And the instructions should say to keep DevTools
+  closed: with it open Chrome runs the module's code unoptimised, and the game is very slow.
 - **The browser's memory in a level**: 4.6 GB in the tab and 2.4 GB in its GPU process, three times the module's own
   2.3 GB ([above](#the-textures-arrive)). Not worked on.
 - **Kept files in the page**: the page still reads every kept file from OPFS at the start and holds it, outside
