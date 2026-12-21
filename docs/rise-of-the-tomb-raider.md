@@ -164,7 +164,8 @@ code, as BioShock's `common.dll` is. What it answers, read from its code:
   `IsCloudEnabledForApp` return 0.
 
 So the answers about ownership come from GOG's code, not from Galaxy: a PC without the Galaxy client gets the same
-ones. The runtime would answer for Galaxy as it does for BioShock: nobody signed in.
+ones. The runtime answers for Galaxy as it does for BioShock: nobody signed in (the library `galaxy` of
+`base/windows-x64`, `rt/windows-x64/galaxy64.c`; `tests/run.sh win64libs` calls it as the wrapper does).
 
 **`Galaxy64.dll`** is the SDK 1.152.10 (BioShock's was 1.131.1), 4.65 million instructions with its own networking
 and cryptography (WS2_32, bcrypt, CRYPT32; AVX-512, AES-NI and SHA instructions). The wrapper asks for 13 of its

@@ -1,0 +1,15 @@
+LIBRARY Galaxy64.dll
+EXPORTS
+?Apps@api@galaxy@@YAPEAVIApps@12@XZ
+?Friends@api@galaxy@@YAPEAVIFriends@12@XZ
+?GetError@api@galaxy@@YAPEBVIError@12@XZ
+?Init@api@galaxy@@YAXAEBUInitOptions@12@@Z
+?ListenerRegistrar@api@galaxy@@YAPEAVIListenerRegistrar@12@XZ
+?Logger@api@galaxy@@YAPEAVILogger@12@XZ
+?Matchmaking@api@galaxy@@YAPEAVIMatchmaking@12@XZ
+?ProcessData@api@galaxy@@YAXXZ
+?Shutdown@api@galaxy@@YAXXZ
+?Stats@api@galaxy@@YAPEAVIStats@12@XZ
+?Storage@api@galaxy@@YAPEAVIStorage@12@XZ
+?User@api@galaxy@@YAPEAVIUser@12@XZ
+?Utils@api@galaxy@@YAPEAVIUtils@12@XZ

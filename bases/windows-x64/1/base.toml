@@ -29,3 +29,12 @@ opt = "-O2"
 dir = "files"
 dirs = ['WINDOWS\Temp', 'WINDOWS\System32', 'Users\player', 'Program Files\Common Files']
 system32 = 'WINDOWS\System32'
+
+# ---- libraries: a recipe names the ones its app needs (`libraries = [...]`); the build checks the choice against
+# the app's imports. `sources` leave the core; the DLLs a library answers for are the IMP(dll, ...) in them.
+[libraries.galaxy]
+description = "GOG Galaxy's SDK for 64-bit programs (Galaxy64.dll) as it answers where the GOG Galaxy client is not installed: nobody is signed in, and a sign-in fails"
+provides = ["galaxy64.dll"]
+
+[impl.libraries.galaxy]
+sources = ["rt/windows-x64/galaxy64.c"]

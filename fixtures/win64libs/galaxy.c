@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// A 64-bit program that calls GOG Galaxy's SDK (Galaxy64.dll) as GOG's Steam API wrapper does at a game's start (Rise
+// of the Tomb Raider's steam_api64.dll, docs/rise-of-the-tomb-raider.md), on a PC where the GOG Galaxy client is not
+// installed: the runtime's library `galaxy` answers (rt/windows-x64/galaxy64.c), and nobody is signed in.
+// It prints one line per check; with the argument `unanswered` it calls a method nothing answers, which must stop the
+// run with that method's name (tests/run.sh win64libs). galaxy.txt is what the SDK's headers (1.152) document for each call when no user is
+// signed in, checked by hand; there is no Galaxy client and no Windows here to run it against.
+// The SDK's functions are its C++ names (galaxy64.def); an interface's methods take `this` in RCX and the arguments
+// after it, so a plain C function pointer calls them. No C runtime of its own (build.sh): msvcrt.dll's sprintf.
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
+__declspec(dllimport) int sprintf(char *, const char *, ...);
+__declspec(dllimport) void GalaxyInit(const void *) __asm__("?Init@api@galaxy@@YAXAEBUInitOptions@12@@Z");
+__declspec(dllimport) void GalaxyShutdown(void) __asm__("?Shutdown@api@galaxy@@YAXXZ");
+__declspec(dllimport) void GalaxyProcessData(void) __asm__("?ProcessData@api@galaxy@@YAXXZ");
+__declspec(dllimport) void *GalaxyGetError(void) __asm__("?GetError@api@galaxy@@YAPEBVIError@12@XZ");
+__declspec(dllimport) void *GalaxyUser(void) __asm__("?User@api@galaxy@@YAPEAVIUser@12@XZ");
+__declspec(dllimport) void *GalaxyFriends(void) __asm__("?Friends@api@galaxy@@YAPEAVIFriends@12@XZ");
+__declspec(dllimport) void *GalaxyMatchmaking(void) __asm__("?Matchmaking@api@galaxy@@YAPEAVIMatchmaking@12@XZ");
+__declspec(dllimport) void *GalaxyStats(void) __asm__("?Stats@api@galaxy@@YAPEAVIStats@12@XZ");
+__declspec(dllimport) void *GalaxyUtils(void) __asm__("?Utils@api@galaxy@@YAPEAVIUtils@12@XZ");
+__declspec(dllimport) void *GalaxyStorage(void) __asm__("?Storage@api@galaxy@@YAPEAVIStorage@12@XZ");
+__declspec(dllimport) void *GalaxyApps(void) __asm__("?Apps@api@galaxy@@YAPEAVIApps@12@XZ");
+__declspec(dllimport) void *GalaxyLogger(void) __asm__("?Logger@api@galaxy@@YAPEAVILogger@12@XZ");
+__declspec(dllimport) void *GalaxyListenerRegistrar(void) __asm__("?ListenerRegistrar@api@galaxy@@YAPEAVIListenerRegistrar@12@XZ");
+
+static void out(const char *s) { DWORD n; WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), s, lstrlenA(s), &n, 0); }
+static char line[512];
+#define P(...) (sprintf(line, __VA_ARGS__), out(line))
+#define SLOT(obj, i) ((*(void ***)(obj))[i])
+
+enum { LISTENER_AUTH = 7, ANOTHER_TYPE = 12 };   // (ListenerType)
+static const char *np(const void *p) { return p ? "an object" : "NULL"; }
+
+// listeners: a vtable whose slot 0 is the destructor. IAuthListener: OnAuthSuccess (1), OnAuthFailure(reason) (2),
+// OnAuthLost (3). Each object counts what it was told
+typedef struct { void **vt; int successes, failures, reason, lost, other; } Listener;
+static void dtor(Listener *l) { (void)l; }
+static void on_success(Listener *l) { l->successes++; }
+static void on_failure(Listener *l, int reason) { l->failures++; l->reason = reason; }
+static void on_lost(Listener *l) { l->lost++; }
+static void on_other(Listener *l) { l->other++; }
+static void *auth_vtable[] = {dtor, on_success, on_failure, on_lost};
+static void *other_vtable[] = {dtor, on_other, on_other, on_other};
+
+static DWORD WINAPI other_thread(void *p) { *(void **)p = GalaxyGetError(); return 0; }
+
+void start(void) {
+  P("before Init: User %s, Apps %s, ListenerRegistrar %s\n", np(GalaxyUser()), np(GalaxyApps()), np(GalaxyListenerRegistrar()));
+  // InitOptions: clientID, clientSecret, configFilePath, storagePath, allocator, thread factory, host, port
+  struct { const char *client_id, *client_secret, *config_path, *storage_path; void *allocator, *thread_factory; const char *host; unsigned short port; } options = {
+    "12345678901234567", "not a secret", ".", 0, 0, 0, 0, 0};
+  GalaxyInit(&options);
+  void *user = GalaxyUser(), *friends = GalaxyFriends(), *matchmaking = GalaxyMatchmaking(), *stats = GalaxyStats(), *utils = GalaxyUtils(),
+       *storage = GalaxyStorage(), *apps = GalaxyApps(), *logger = GalaxyLogger(), *reg = GalaxyListenerRegistrar();
+  P("after Init: nine interfaces %d; GetError %s\n", user && friends && matchmaking && stats && utils && storage && apps && logger && reg, np(GalaxyGetError()));
+
+  // the wrapper's order: a global AUTH listener registered, then the sign-in through the client with a listener of its own
+  typedef void (*Reg)(void *, int, void *);
+  typedef int (*Bool0)(void *);
+  typedef void (*SignIn)(void *, int, unsigned, void *);
+  Listener global = {auth_vtable}, given = {auth_vtable}, other = {other_vtable};
+  ((Reg)SLOT(reg, 1))(reg, LISTENER_AUTH, &global);
+  ((Reg)SLOT(reg, 1))(reg, ANOTHER_TYPE, &other);
+  ((SignIn)SLOT(user, 7))(user, 0, 15000, &given);
+  P("SignInGalaxy: answered at once %d; SignedIn %d\n", global.failures + given.failures + global.successes + given.successes, ((Bool0)SLOT(user, 1))(user) & 0xFF);
+  GalaxyProcessData();
+  P("ProcessData: the sign-in's listener: %d failure (reason %d), %d success; the registered one: %d failure (reason %d), %d success; another kind of listener: %d calls\n",
+    given.failures, given.reason, given.successes, global.failures, global.reason, global.successes, other.other);
+  GalaxyProcessData();
+  P("ProcessData again: failures %d and %d; SignedIn %d; GetError %s\n", given.failures, global.failures, ((Bool0)SLOT(user, 1))(user) & 0xFF, np(GalaxyGetError()));
+
+  // GetGalaxyID returns a GalaxyID: through a pointer to the result, which comes back
+  typedef unsigned long long *(*GetID)(void *, unsigned long long *);
+  unsigned long long id = 0x1111111111111111ull; unsigned long long *back = ((GetID)SLOT(user, 2))(user, &id);
+  P("GetGalaxyID: 0x%llx, the result's own address back %d\n", id, back == &id);
+
+  typedef const char *(*Lang)(void *, unsigned long long);
+  P("GetCurrentGameLanguage(0): \"%s\"\n", ((Lang)SLOT(apps, 3))(apps, 0));
+
+  // statistics need a signed-in user: the call fails with an IUnauthorizedAccessError, on this thread only
+  typedef void (*Request)(void *, unsigned long long *, void *);
+  unsigned long long nobody = 0;
+  ((Request)SLOT(stats, 1))(stats, &nobody, 0);
+  void *err = GalaxyGetError(), *elsewhere = (void *)1;
+  typedef const char *(*Str)(void *); typedef int (*Int)(void *);
+  if (err) P("RequestUserStatsAndAchievements: GetError \"%s\", \"%s\", type %d\n", ((Str)SLOT(err, 1))(err), ((Str)SLOT(err, 2))(err), ((Int)SLOT(err, 3))(err));
+  else P("RequestUserStatsAndAchievements: no error\n");
+  HANDLE t = CreateThread(0, 0, other_thread, &elsewhere, 0, 0); WaitForSingleObject(t, INFINITE); CloseHandle(t);
+  int still = GalaxyGetError() == err; GalaxyUser();
+  P("the same error: still there %d, on another thread %s; after the next call (User) %s\n", still, np(elsewhere), np(GalaxyGetError()));
+
+  // unregistered, the global listener hears of no later sign-in; a sign-in with no listener of its own fails quietly
+  ((Reg)SLOT(reg, 2))(reg, LISTENER_AUTH, &global);
+  ((SignIn)SLOT(user, 7))(user, 0, 15000, 0); GalaxyProcessData();
+  P("unregistered, another sign-in: failures still %d and %d\n", given.failures, global.failures);
+
+  // `galaxy.exe unanswered`: a method the runtime does not answer, which must stop the run with its name
+  const char *cl = GetCommandLineA(); int n = lstrlenA(cl);
+  if (n >= 10 && !lstrcmpA(cl + n - 10, "unanswered")) { ((Bool0)SLOT(friends, 5))(friends); P("IFriends' slot 5 returned\n"); ExitProcess(1); }
+
+  GalaxyShutdown();
+  P("after Shutdown: User %s, ListenerRegistrar %s\n", np(GalaxyUser()), np(GalaxyListenerRegistrar()));
+  ExitProcess(0);
+}
