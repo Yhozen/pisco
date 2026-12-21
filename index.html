@@ -16,6 +16,17 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>A loop that waits by reading memory reads it each round <span class="d">2026-12-21</span><span class="tag">PR #427</span></h3>
+<p>A thread of Rise of the Tomb Raider stood in a loop of three instructions, <code>L: mov rax,[rcx]; cmp rax,rsi; je L</code>, until
+another thread wrote the value. The lifted C read plain memory that nothing in the loop writes, so clang read it once,
+before the loop, and the loop never ended. V8's tick profile named the function: 29,959 of the thread's 37,339 ticks.</p>
+<ul>
+<li><b><code>REREAD()</code></b>: the lifter finds the loops that only read memory, at the same addresses each round, and puts a compiler barrier at their start. A loop whose rounds are all the same takes it at any length, another one up to 16 instructions.</li>
+<li><b>How many</b>: 17 loops in Rise of the Tomb Raider, 9 in BioShock Remastered, none in Tag, 3 in Narbacular Drop. No loop that walks memory (a string's end, a checksum) takes it: 8,784 of those in Rise of the Tomb Raider.</li>
+<li><b><code>tests/run.sh polls</code></b>: two threads hand a number back and forth through three such loops, at 32 and 64 bits.</li>
+<li>What the lifted C tells the compiler about guest memory, and what is not covered, is in <a href="https://github.com/Yhozen/pisco/blob/main/docs/how-it-works.md">how-it-works.md</a>.</li>
+</ul>
+
 <h3>The lifter reads a switch's table into its function's other chunks <span class="d">2026-12-21</span><span class="tag">PR #426</span></h3>
 <p>Rise of the Tomb Raider's strict run stopped at a case its lifted code did not have. The switch at 0x14039d09b is
 indexed by <code>and eax,0xf</code>: 16 entries. Entries 0 and 9 go to its default, which MSVC moved into a chained chunk of the
