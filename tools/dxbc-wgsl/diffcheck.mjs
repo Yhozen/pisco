@@ -109,7 +109,7 @@ window.batch = async (from, to, seeds) => {
 };
 window.ready = true;
 </script>`;
-const serve = new Set(['tools/dxbc-wgsl/diff-page.mjs', 'tools/dxbc-wgsl/dxbc-ref.mjs', 'web/gpu/dxbc2wgsl.js']);
+const serve = new Set(['tools/dxbc-wgsl/diff-page.mjs', 'tools/dxbc-wgsl/dxbc-ref.mjs', 'web/gpu/dxbc2wgsl.js', 'web/gpu/compute-limits.js']);
 const server = http.createServer((q, s) => {
   const u = decodeURIComponent(new URL(q.url, 'http://x').pathname);
   if (u === '/' ) { s.writeHead(200, { 'content-type': 'text/html' }); s.end(page); return; }
