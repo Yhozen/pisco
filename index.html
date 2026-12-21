@@ -16,6 +16,23 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>GOG Galaxy's SDK for 64-bit programs, with nobody signed in <span class="d">2026-12-21</span><span class="tag">PR #422</span></h3>
+<p><code>base/windows-x64</code> has a library <code>galaxy</code>. It answers for <code>Galaxy64.dll</code> as the SDK answers on a PC where the GOG
+Galaxy client is not installed, as the 32-bit one does for BioShock Remastered. Rise of the Tomb Raider ships GOG's
+Steam API wrapper (<code>steam_api64.dll</code>), which is the game's own code and is lifted. The wrapper imports 13 functions
+from Galaxy64.dll, and those are answered here:</p>
+<ul>
+<li><code>Init</code>, <code>Shutdown</code> and <code>ProcessData</code>. The accessors of the nine interfaces give NULL before <code>Init</code> and after <code>Shutdown</code>.</li>
+<li>A sign-in through the client (<code>IUser::SignInGalaxy</code>) fails at the next <code>ProcessData</code>. Its listener and every registered AUTH listener get <code>OnAuthFailure(GALAXY_SERVICE_NOT_AVAILABLE)</code> once. <code>SignedIn</code> is false, and the user's id is the invalid one, 0.</li>
+<li>A call that needs a user (<code>IStats::RequestUserStatsAndAchievements</code>) fails with the unauthorized error. <code>GetError</code> gives it on that thread only, until the next call.</li>
+<li><code>IApps::GetCurrentGameLanguage</code> is "english".</li>
+</ul>
+<p>Every other method is a named slot that stops the run. Nothing here says that anyone is signed in, owns anything
+or has an achievement.</p>
+<p><code>tests/run.sh win64libs</code> runs a program of ours, <code>fixtures/win64libs/galaxy.c</code>, that calls the SDK as the wrapper
+does. Its 11 lines must be the SDK's documented answers. With the argument <code>unanswered</code>, it calls a method that
+nothing answers, and the run must stop with that method's name.</p>
+
 <h3>The 64-bit runtime: what a 2016 game's start asks of its window and the devices <span class="d">2026-12-21</span><span class="tag">PR #419</span></h3>
 <p>Rise of the Tomb Raider makes its window, sets it up and looks at the devices before its swap chain. Several of the
 functions it calls on the way had no answer in <code>base/windows-x64</code>. Each now gets the answer its documentation gives:</p>
