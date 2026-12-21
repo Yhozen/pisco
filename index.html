@@ -43,6 +43,18 @@ or has an achievement.</p>
 does. Its 11 lines must be the SDK's documented answers. With the argument <code>unanswered</code>, it calls a method that
 nothing answers, and the run must stop with that method's name.</p>
 
+<h3>The C runtime: what a 2016 game's start needs <span class="d">2026-12-21</span><span class="tag">PR #421</span></h3>
+<p>Rise of the Tomb Raider's exe calls the Universal C runtime through its API sets. Its start reaches functions the
+runtime did not answer, or answered only in part:</p>
+<ul>
+<li><b>Descriptors that share a file</b>: <code>_dup2</code> makes one descriptor name another's file. A file is closed only when no descriptor and no stream holds it any more. <code>freopen</code> of a standard stream keeps its descriptor, so after <code>freopen(..., stderr)</code>, <code>_write(2, ...)</code> goes to the file, as on Windows. <code>_write</code> and <code>_read</code> give <code>EBADF</code> for a descriptor that is not open.</li>
+<li><b>Positional printf</b>: <code>__stdio_common_vsprintf_p</code> (<code>_sprintf_p</code> and its kin) takes <code>%2$s</code>, and widths and precisions from numbered arguments (<code>%1$*2$d</code>).</li>
+<li><b><code>swscanf</code></b> (<code>__stdio_common_vswscanf</code>) reads through the narrow scanner. A literal is matched against the wide character itself, and <code>%s</code>, <code>%c</code> and <code>%[</code> store wide strings, as the wide forms do.</li>
+<li><b>Threads and the end</b>: <code>_beginthread</code> and <code>_endthread</code>. <code>set_terminate</code> keeps a handler per thread, and <code>terminate()</code> calls it before the run stops.</li>
+<li><b><code>_strlwr</code></b>, for the "C" locale.</li>
+<li><b><code>tests/run.sh ucrt</code></b> runs a second program, <code>fixtures/ucrt/start.c</code>. Its 8 lines are what the documentation says, checked by hand.</li>
+</ul>
+
 <h3>The 64-bit runtime: what a 2016 game's start asks of its window and the devices <span class="d">2026-12-21</span><span class="tag">PR #419</span></h3>
 <p>Rise of the Tomb Raider makes its window, sets it up and looks at the devices before its swap chain. Several of the
 functions it calls on the way had no answer in <code>base/windows-x64</code>. Each now gets the answer its documentation gives:</p>
