@@ -166,6 +166,33 @@ void start(void) {
   unsigned long long someone = 1; const char *other_name = ((Named)SLOT(friends, 8))(friends, &someone); void *e2 = GalaxyGetError();
   P("GetPersonaName \"%s\", GetError type %d; GetFriendPersonaName \"%s\", GetError type %d\n", name, e1 ? ((Int)SLOT(e1, 3))(e1) : -1, other_name, e2 ? ((Int)SLOT(e2, 3))(e2) : -1);
 
+  // what a game asks of a signed-in user (achievements, statistics, friends, rich presence, lobbies, tickets), each with
+  // places for whatever it writes: every one refused with the unauthorized error, and nothing given. A store that is
+  // refused is told so by that error alone: no listener hears of it, neither its own nor a registered one
+  {
+    typedef unsigned long long (*Any)(void *, void *, void *, void *, void *, void *, void *, void *);
+    static const unsigned char of_friends[] = {3, 4, 5, 7, 8, 10, 13, 17, 18, 19, 27, 29, 30, 31, 33, 34, 37, 38}, of_lobbies[] = {1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 16, 18, 19, 21, 22, 23, 24, 25, 27, 31, 32, 33}, of_user[] = {26, 27};
+    static unsigned char of_stats[37]; for (int i = 0; i < 37; i++) of_stats[i] = (unsigned char)(i + 1);
+    struct { const char *name; void *obj; const unsigned char *slots; int n; } all[] = {{"IStats", stats, of_stats, 37}, {"IFriends", friends, of_friends, sizeof of_friends}, {"IMatchmaking", matchmaking, of_lobbies, sizeof of_lobbies}, {"IUser", user, of_user, 2}};
+    for (int k = 0; k < 4; k++) {
+      int refused = 0; for (int i = 0; i < all[k].n; i++) {
+        unsigned long long place[7][2] = {{0}}; ((Any)SLOT(all[k].obj, all[k].slots[i]))(all[k].obj, place[0], place[1], place[2], place[3], place[4], place[5], place[6]);
+        void *e = GalaxyGetError(); refused += e && ((Int)SLOT(e, 3))(e) == 0;
+      }
+      P("%s: %d of %d refused\n", all[k].name, refused, all[k].n);
+    }
+    Listener mine = {other_vtable}, everyones = {other_vtable}; ((Reg)SLOT(reg, 1))(reg, 12, &everyones);   // STATS_AND_ACHIEVEMENTS_STORE
+    unsigned char unlocked = 1; unsigned when = 77; char text[8] = "before"; float f = ((float (*)(void *, const char *, void *))SLOT(stats, 3))(stats, "METERS", &nobody);
+    ((void (*)(void *, const char *, unsigned char *, unsigned *, void *))SLOT(stats, 10))(stats, "ACH_01", &unlocked, &when, &nobody);
+    ((void (*)(void *, const char *, char *, unsigned))SLOT(stats, 16))(stats, "ACH_01", text, 8);
+    ((void (*)(void *, void *))SLOT(stats, 13))(stats, &mine); void *e = GalaxyGetError(); int type = e ? ((Int)SLOT(e, 3))(e) : -1; GalaxyProcessData();
+    P("a statistic %d, an achievement unlocked %d at %u, its name \"%s\"; StoreStatsAndAchievements: GetError type %d, listeners told %d and %d\n", (int)f, unlocked, when, text, type, mine.other, everyones.other);
+    int w = 5, h = 5; ((void (*)(void *, unsigned, int *, int *))SLOT(utils, 1))(utils, 1, &w, &h); const char *e3 = err_text();
+    int state = ((Int)SLOT(utils, 7))(utils); ((void (*)(void *, const char *))SLOT(utils, 5))(utils, "https://example.com");
+    P("an image %d x %d (%s); the overlay's state %d, a web page in it (%s)\n", w, h, e3, state, err_text());
+    ((void (*)(void *, const char *, ...))SLOT(logger, 5))(logger, "%s", "a line of the app's log"); P("logged (%s); the language's code \"%s\"\n", err_text(), ((Lang)SLOT(apps, 5))(apps, 0));
+  }
+
   // unregistered, the global listener hears of no later sign-in; a sign-in with no listener of its own fails quietly
   ((Reg)SLOT(reg, 2))(reg, LISTENER_AUTH, &global);
   ((SignIn)SLOT(user, 7))(user, 0, 15000, 0); GalaxyProcessData();
