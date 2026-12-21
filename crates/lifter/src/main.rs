@@ -1785,7 +1785,13 @@ fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTree
             let mut grew = false;
             for ip in early.clone() {
                 let ins = f.insns[&ip];
-                let Some((ts, true)) = jump_table_any(img, &in_piece(&f.insns, own_piece(ip)), &ins, piece(ip), false) else { continue };
+                // (a sure read is kept for the other chunks of a function MSVC split, bounded_tables: this one leaves
+                // what the first read kept, unless its targets are added below. In d3dcompiler_47 a second read that
+                // found fewer targets replaced the first's there, and a chunk lifted later lost cases)
+                let kept = bounded_tables(|m| m.get(&ip).cloned());
+                let read = jump_table_any(img, &in_piece(&f.insns, own_piece(ip)), &ins, piece(ip), false);
+                bounded_tables(|m| match &kept { Some(t) => { m.insert(ip, t.clone()); } None => { m.remove(&ip); } });
+                let Some((ts, true)) = read else { continue };
                 let old = f.tables.get(&ip).cloned().unwrap_or_default();
                 let new: Vec<u64> = ts.iter().copied().filter(|t| !old.contains(t)).collect();
                 let plausible = |t: &u64| img.is_code(*t) && ranges.as_ref().map_or(true, |r| r.iter().any(|&(b, e)| *t >= b && *t < e));
@@ -1793,6 +1799,7 @@ fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTree
                 if std::env::var_os("LIFTER_DEBUG").is_some() { eprintln!("table read again: jmp at 0x{ip:x}, {} targets more than the {} read first", new.len(), old.len()); }
                 let mut all: Vec<u64> = old;
                 all.extend(new);
+                if kept.is_some() { bounded_tables(|m| m.insert(ip, all.clone())); }
                 take_table!(ip, ins, all);
                 grew = true;
             }
