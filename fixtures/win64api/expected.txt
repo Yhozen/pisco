@@ -29,6 +29,9 @@ ShowWindow(3, a child, SW_SHOW): nothing; in front 1, active 1, focus 1
 SetWindowPos(2, SWP_NOACTIVATE): nothing; in front 1, active 1, focus 1
 SetWindowPos(2, HWND_TOP): 1:NCACTIVATE(0) 1:ACTIVATE(0, window 2) 2:NCACTIVATE(1) 2:ACTIVATE(1, window 1) 1:KILLFOCUS(window 2) 2:SETFOCUS(window 1); in front 2, active 2, focus 2
 all destroyed, a new window 1 shown: 1:NCACTIVATE(1) 1:ACTIVATE(1, window 0) 1:SETFOCUS(window 0); in front 1, active 1, focus 1
+a thread in GetMessageW: waited, 0x8000(2) for its window, 0x8001(5) for the thread, 0x12(6) ends it; ended
+PeekMessageW on the first thread: 0x8000(1) 0x8000(3) 0x8000(4) of the thread; PostThreadMessageW to no thread: 0 (error 1444); after PostQuitMessage(7) GetMessageW: 0, 0x12(7)
+GetKeyNameTextW: "E" 1, "Shift" 5, "Right Shift" 11, "Shift" 5, "Ctrl" 4, "Right Ctrl" 10, "Space" 5, "Num 8" 5, "Up" 2, "Enter" 5, "Num Enter" 9, "," 1, "F1" 2, "" 0; Space in 4 characters: "Spa" 3
 SetPriorityClass: 1; of a class there is not: 0 (error 87)
 WaitForMultipleObjectsEx of two events, the second set: any 1, all 258
 GetPhysicallyInstalledSystemMemory: 1, not less than GlobalMemoryStatusEx's total: yes; to nowhere: 0 (error 87)

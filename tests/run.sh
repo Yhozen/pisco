@@ -807,9 +807,13 @@ win64api() {
   local row major build key='HKEY_LOCAL_MACHINE\Software\Microsoft\Windows NT\CurrentVersion'
   row=$(grep -F "'HKLM\\Software\\Microsoft\\Windows NT\\CurrentVersion'" bases/windows-x64/1/base.toml)
   major=$(echo "$row" | sed -n 's/.*CurrentMajorVersionNumber = \([0-9]*\).*/\1/p'); build=$(echo "$row" | sed -n 's/.*CurrentBuildNumber = "\([0-9]*\)".*/\1/p')
-  SW_REGISTRY="$key	CurrentMajorVersionNumber	dword	$major
-$key	CurrentBuildNumber	sz	$build" SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/win64api.exe > $d/got.txt 2>&1
-  if cmp -s $d/got.txt fixtures/win64api/expected.txt; then echo "win64api: $(wc -l < fixtures/win64api/expected.txt) lines (Windows 10.0.19045 everywhere it is told, random bytes, a pipe's server end, the system's other answers, the window's and the devices', what a window hears when it comes to the front, the screen as DXGI's output, a version resource through version.dll) as expected"
+  local -x SW_STRICT=1 SW_REGISTRY="$key	CurrentMajorVersionNumber	dword	$major
+$key	CurrentBuildNumber	sz	$build"
+  timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/win64api.exe > $d/got.txt 2>&1
+  # and on the virtual clock: a thread that waits in GetMessage does not hold the others up
+  SW_CLOCK=16667 timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/win64api.exe > $d/got-virtual.txt 2>&1
+  if ! cmp -s $d/got-virtual.txt fixtures/win64api/expected.txt; then echo "win64api: on the virtual clock differs from fixtures/win64api/expected.txt (< ours, > expected):"; diff $d/got-virtual.txt fixtures/win64api/expected.txt | head -12; return 1; fi
+  if cmp -s $d/got.txt fixtures/win64api/expected.txt; then echo "win64api: $(wc -l < fixtures/win64api/expected.txt) lines (Windows 10.0.19045 everywhere it is told, random bytes, a pipe's server end, the system's other answers, the window's and the devices', what a window hears when it comes to the front, whose messages a thread gets, the names of keys, the screen as DXGI's output, a version resource through version.dll) as expected, on both clocks"
   else echo "win64api: differs from fixtures/win64api/expected.txt (< ours, > expected):"; diff $d/got.txt fixtures/win64api/expected.txt | head -12; return 1; fi
 }
 win64libs() {

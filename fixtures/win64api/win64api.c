@@ -235,6 +235,45 @@ static void activation(void) {
   DestroyWindow(front[0]); heard[0] = 0;
 }
 
+// Whose messages a thread gets: those of the windows it created and those posted to it, in order. GetMessage waits
+// for them, and answers 0 for WM_QUIT only
+static HWND mine, theirs; static HANDLE begun; static char worker[300];
+static DWORD WINAPI reads(void *p) {
+  theirs = CreateWindowExW(0, L"hears", L"theirs", WS_POPUP, 0, 0, 64, 48, 0, 0, GetModuleHandleW(0), 0);
+  DWORD t0 = GetTickCount(); MSG m;
+  SetEvent(begun);
+  int n = 0;
+  while (GetMessageW(&m, 0, 0, 0)) {
+    if (!n++) sprintf(worker, "%s", GetTickCount() - t0 >= 25 ? " waited," : " did not wait,");
+    sprintf(worker + lstrlenA(worker), " 0x%x(%d) for %s,", m.message, (int)m.wParam, m.hwnd == theirs ? "its window" : m.hwnd ? "another's window" : "the thread");
+  }
+  sprintf(worker + lstrlenA(worker), " 0x%x(%d) ends it", m.message, (int)m.wParam);
+  return 0;
+}
+static void messages(void) {
+  mine = CreateWindowExW(0, L"hears", L"mine", WS_POPUP, 0, 0, 64, 48, 0, 0, GetModuleHandleW(0), 0);
+  begun = CreateEventW(0, 0, 0, 0); DWORD id; HANDLE t = CreateThread(0, 0, reads, 0, 0, &id);
+  WaitForSingleObject(begun, INFINITE); Sleep(50);
+  PostMessageW(mine, WM_APP, 1, 0); PostMessageW(theirs, WM_APP, 2, 0); PostMessageW(mine, WM_APP, 3, 0); PostMessageW(0, WM_APP, 4, 0);
+  PostThreadMessageW(id, WM_APP + 1, 5, 0); PostThreadMessageW(id, WM_QUIT, 6, 0);
+  DWORD ended = WaitForSingleObject(t, 5000);
+  sprintf(line, "a thread in GetMessageW:%s; %s\n", worker, ended ? "still running" : "ended"); out(line);
+  MSG m; line[0] = 0; while (PeekMessageW(&m, 0, 0, 0, PM_REMOVE)) if (m.message >= WM_APP) sprintf(line + lstrlenA(line), " 0x%x(%d)%s", m.message, (int)m.wParam, m.hwnd == mine ? "" : m.hwnd ? " of another's" : " of the thread");
+  char seen[200]; sprintf(seen, "%s", line);
+  SetLastError(0); BOOL none = PostThreadMessageW(0x7ffffff0, WM_APP, 0, 0); DWORD e = GetLastError();
+  PostQuitMessage(7); BOOL g = GetMessageW(&m, 0, 0, 0);
+  sprintf(line, "PeekMessageW on the first thread:%s; PostThreadMessageW to no thread: %d (error %lu); after PostQuitMessage(7) GetMessageW: %d, 0x%x(%d)\n", seen, none, e, g, m.message, (int)m.wParam); out(line);
+  DestroyWindow(mine);
+}
+
+// The names of keys, as a game shows them to the player: by the scan code in lParam, extended keys apart
+static void key_names(void) {
+  static const LONG keys[] = {0x12 << 16, 0x2A << 16, 0x36 << 16, 0x36 << 16 | 1 << 25, 0x1D << 16, 0x11D << 16, 0x39 << 16, 0x48 << 16, 0x148 << 16, 0x1C << 16, 0x11C << 16, 0x33 << 16, 0x3B << 16, 0x7F << 16};
+  sprintf(line, "GetKeyNameTextW:");
+  for (int i = 0; i < 14; i++) { WCHAR w[32]; int n = GetKeyNameTextW(keys[i], w, 32); sprintf(line + lstrlenA(line), "%s \"%ls\" %d", i ? "," : "", w, n); }
+  WCHAR w[4]; int n = GetKeyNameTextW(0x39 << 16, w, 4); sprintf(line + lstrlenA(line), "; Space in 4 characters: \"%ls\" %d\n", w, n); out(line);
+}
+
 // What came after its swap chain
 static void after_start(void) {
   SetLastError(0); BOOL p1 = SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS), p2 = SetPriorityClass(GetCurrentProcess(), 3);
@@ -399,6 +438,8 @@ void start(void) {
   pipes();
   start_system();
   activation();
+  messages();
+  key_names();
   after_start();
   nothing_there();
   start_window();
