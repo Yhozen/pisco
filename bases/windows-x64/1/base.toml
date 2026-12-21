@@ -38,3 +38,10 @@ provides = ["galaxy64.dll"]
 
 [impl.libraries.galaxy]
 sources = ["rt/windows-x64/galaxy64.c"]
+
+[libraries.tobii]
+description = "Tobii's Stream Engine (stream_engine.dll), an eye tracker's client library, on a PC with no eye tracker: it starts, and finds no device"
+provides = ["stream_engine.dll"]
+
+[impl.libraries.tobii]
+sources = ["rt/windows-x64/tobii.c"]

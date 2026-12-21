@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What fixtures/win64libs/tobii.c needs said for it: the runtime answers for stream_engine.dll (there is no such file
+# beside the program), with the 64-bit base's library `tobii`. (fixtures/win64libs/recipe.toml is galaxy.c's.)
+schema = 1
+name = "tobii"
+from = "base/windows-x64:1"
+libraries = ["tobii"]
+
+[about]
+display_name = "tobii"
+revision = 1
+
+[[input]]
+# built from source in this repository, so no sha256
+id = "program"
+file = "../../../out/win64libs/tobii.exe"
+built_by = "fixtures/win64libs/build.sh"
+
+[[extract]]
+kind = "file"
+input = "program"
+
+[run]
+exe = 'C:\Program Files\tobii\tobii.exe'
+
+[dll]
+"stream_engine.dll" = "builtin"
