@@ -196,6 +196,37 @@ static void start_system(void) {
   out(line);
 }
 
+// What a window hears when it comes to the front: the order, wParam and lParam, as Windows sends them; a window shown
+// without being activated, and a child, hear nothing of it. A game that hears nothing takes itself for one in the
+// background and stands still
+static HWND front[4]; static char heard[400];
+static int place(HWND w) { for (int i = 0; i < 4; i++) if (w && w == front[i]) return i + 1; return 0; }
+static LRESULT CALLBACK hears(HWND w, UINT m, WPARAM wp, LPARAM lp) {
+  const char *n = m == WM_ACTIVATEAPP ? "ACTIVATEAPP" : m == WM_NCACTIVATE ? "NCACTIVATE" : m == WM_ACTIVATE ? "ACTIVATE" : m == WM_SETFOCUS ? "SETFOCUS" : m == WM_KILLFOCUS ? "KILLFOCUS" : 0;
+  if (n && m >= WM_SETFOCUS && m <= WM_KILLFOCUS) sprintf(heard + lstrlenA(heard), " %d:%s(window %d)", place(w), n, place((HWND)wp));
+  else if (n && m == WM_ACTIVATE) sprintf(heard + lstrlenA(heard), " %d:%s(%d, window %d)", place(w), n, (int)wp, place((HWND)lp));
+  else if (n) sprintf(heard + lstrlenA(heard), " %d:%s(%d)", place(w), n, (int)wp);
+  return DefWindowProcW(w, m, wp, lp);
+}
+static void heard_after(const char *what) {
+  sprintf(line, "%s:%s; in front %d, active %d, focus %d\n", what, heard[0] ? heard : " nothing", place(GetForegroundWindow()), place(GetActiveWindow()), place(GetFocus()));
+  out(line); heard[0] = 0;
+}
+static void activation(void) {
+  WNDCLASSW wc = {0}; wc.lpfnWndProc = hears; wc.hInstance = GetModuleHandleW(0); wc.lpszClassName = L"hears";
+  RegisterClassW(&wc);
+  for (int i = 0; i < 4; i++) front[i] = CreateWindowExW(0, L"hears", L"hears", i == 2 ? WS_CHILD : WS_POPUP, 0, 0, 64, 48, i == 2 ? front[0] : 0, 0, wc.hInstance, 0);
+  ShowWindow(front[0], SW_SHOW); heard_after("ShowWindow(1, SW_SHOW)");
+  ShowWindow(front[0], SW_SHOW); heard_after("the same again");
+  ShowWindow(front[1], SW_SHOWNOACTIVATE); heard_after("ShowWindow(2, SW_SHOWNOACTIVATE)");
+  ShowWindow(front[3], SW_SHOWNA); heard_after("ShowWindow(4, SW_SHOWNA)");
+  ShowWindow(front[2], SW_SHOW); heard_after("ShowWindow(3, a child, SW_SHOW)");
+  SetWindowPos(front[1], 0, 0, 0, 80, 60, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE); heard_after("SetWindowPos(2, SWP_NOACTIVATE)");
+  SetWindowPos(front[1], HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE); heard_after("SetWindowPos(2, HWND_TOP)");
+  for (int i = 3; i >= 0; i--) DestroyWindow(front[i]);
+  heard[0] = 0;
+}
+
 // What the game's start asks of its window and the devices, each as its documentation answers
 static void start_window(void) {
   WNDCLASSW wc = {0}; wc.lpfnWndProc = DefWindowProcW; wc.hInstance = GetModuleHandleW(0); wc.lpszClassName = L"win64api";
@@ -313,6 +344,7 @@ void start(void) {
   randomness();
   pipes();
   start_system();
+  activation();
   start_window();
   screen();
   resource();

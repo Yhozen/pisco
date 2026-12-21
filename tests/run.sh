@@ -804,7 +804,7 @@ win64api() {
   major=$(echo "$row" | sed -n 's/.*CurrentMajorVersionNumber = \([0-9]*\).*/\1/p'); build=$(echo "$row" | sed -n 's/.*CurrentBuildNumber = "\([0-9]*\)".*/\1/p')
   SW_REGISTRY="$key	CurrentMajorVersionNumber	dword	$major
 $key	CurrentBuildNumber	sz	$build" SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/win64api.exe > $d/got.txt 2>&1
-  if cmp -s $d/got.txt fixtures/win64api/expected.txt; then echo "win64api: $(wc -l < fixtures/win64api/expected.txt) lines (Windows 10.0.19045 everywhere it is told, random bytes, a pipe's server end, the system's other answers, the window's and the devices', the screen as DXGI's output, a version resource through version.dll) as expected"
+  if cmp -s $d/got.txt fixtures/win64api/expected.txt; then echo "win64api: $(wc -l < fixtures/win64api/expected.txt) lines (Windows 10.0.19045 everywhere it is told, random bytes, a pipe's server end, the system's other answers, the window's and the devices', what a window hears when it comes to the front, the screen as DXGI's output, a version resource through version.dll) as expected"
   else echo "win64api: differs from fixtures/win64api/expected.txt (< ours, > expected):"; diff $d/got.txt fixtures/win64api/expected.txt | head -12; return 1; fi
 }
 win64libs() {

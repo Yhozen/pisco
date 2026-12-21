@@ -21,6 +21,13 @@ K32GetModuleFileNameExA: the same as GetModuleFileNameA's; K32GetModuleBaseNameA
 SHCreateDirectoryExW: 0, again 183, a relative path 161; a file there: LockFileEx 1, UnlockFileEx 1, of no file 0 (error 6); all removed: 1
 RegCreateKeyExA: 0, disposition 1; again: 0, disposition 2
 SymInitialize 1, SymSetSearchPath 1, SymCleanup 1
+ShowWindow(1, SW_SHOW): 1:ACTIVATEAPP(1) 1:NCACTIVATE(1) 1:ACTIVATE(1, window 0) 1:SETFOCUS(window 0); in front 1, active 1, focus 1
+the same again: nothing; in front 1, active 1, focus 1
+ShowWindow(2, SW_SHOWNOACTIVATE): nothing; in front 1, active 1, focus 1
+ShowWindow(4, SW_SHOWNA): nothing; in front 1, active 1, focus 1
+ShowWindow(3, a child, SW_SHOW): nothing; in front 1, active 1, focus 1
+SetWindowPos(2, SWP_NOACTIVATE): nothing; in front 1, active 1, focus 1
+SetWindowPos(2, HWND_TOP): 1:NCACTIVATE(0) 1:ACTIVATE(0, window 2) 2:NCACTIVATE(1) 2:ACTIVATE(1, window 1) 1:KILLFOCUS(window 2) 2:SETFOCUS(window 1); in front 2, active 2, focus 2
 SetWindowPlacement, shown normal at 10,20 400x300: 1; the window at 10,20 400x300, visible; GetSystemMenu of a window without WS_SYSMENU: NULL
 IntersectRect: 1, 5,5,10,10; inside one: 1, 2,2,3,3; of two that share nothing: 0, 0,0,0,0
 LoadImageW: IDI_APPLICATION a handle; a file that is not there NULL (error 2); GetPhysicalCursorPos: 1, the same as GetCursorPos's; PhysicalToLogicalPoint: 1, the same point
