@@ -16,6 +16,12 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>The nightly speed check compares with a newer commit <span class="d">2026-12-21</span><span class="tag">PR #412</span></h3>
+<p>The nightly's speed check compared with pisco 0.4.0. After the null GPU back end's fix, Narbacular Drop's level ran
+11 to 17 % under that, so a new slowdown of that size would have passed unseen. It now compares with the commit that
+merged the fix. What was left of the tutorial's drift against 0.4.0 (two of three runs at +7 to +8 %, under its 10 %
+floor, not explained) is accepted with the move (<code>docs/speed.md</code>).</p>
+
 <h3>Rise of the Tomb Raider: the census <span class="d">2026-12-21</span><span class="tag">PR #411</span></h3>
 <p>A 64-bit Windows game of 2016 (Crystal Dynamics' engine, ported to the PC by Nixxes), from GOG's build, read in
 place and not yet lifted (<code>docs/rise-of-the-tomb-raider.md</code>).</p>
