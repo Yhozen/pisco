@@ -106,7 +106,7 @@ function resources(dev, code, prog, r, views, opts) {
       const st = /^texture_storage_(1d|2d|2d_array|3d)<(\w+), (\w+)>$/.exec(type), dim = st ? st[1] : { 2: '1d', 3: '2d', 5: '3d', 8: '2d_array' }[prog.uav[reg]?.dim];
       if (!st && !dim) { buffer(3, reg, name, prog.uav[reg] || {}, GPUBufferUsage.STORAGE); continue; }
       const w0 = 16, h0 = dim === '1d' ? 1 : 12, d0 = dim === '3d' || dim === '2d_array' ? 4 : 1, comps = st && st[2].startsWith('rgba') ? 4 : 1, words = new Uint32Array(w0 * h0 * d0 * comps);
-      ref.mem[name] = { words, image: dim, w0, h0, d0, comps, format: st?.[2] };
+      ref.mem[name] = { words, image: dim, w0, h0, d0, comps, format: st?.[2], one: st?.[2].endsWith('float') ? 0x3f800000 : 1 };
       if (st) {
         const tex = dev.createTexture({ size: [w0, h0, d0], format: st[2], dimension: dim.slice(0, 2), usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC }); made.push(tex); bufs[name] = tex;
         bind[3].push({ binding: reg, resource: tex.createView({ dimension: dim.replace('_', '-') }) });

@@ -461,6 +461,22 @@ atomic_iadd u2, r1.xyzw, l(1)
 atomic_iadd u0, r0.z, l(1)
 ret
 
+// a texture with atomics read back: its texel, 0, 0 and 1
+cs_5_0
+dcl_uav_typed_texture2d (uint,uint,uint,uint) u0
+dcl_uav_structured u1, 16
+dcl_input vThreadIDInGroupFlattened
+dcl_temps 2
+dcl_thread_group 4, 1, 1
+mov r0.x, vThreadIDInGroupFlattened
+mov r0.yzw, l(0, 3, 0, 0)
+iadd r1.x, r0.x, l(5)
+atomic_iadd u0, r0.xyzw, r1.x
+sync_uglobal_g_t
+ld_uav_typed r1.xyzw, r0.xyzw, u0.xyzw
+store_structured u1.xyzw, vThreadIDInGroupFlattened, l(0), r1.xyzw
+ret
+
 // typed buffers: a load, a store and an atomic past the end (an index whose word would come round to the first too)
 cs_5_0
 dcl_resource_buffer (float,float,float,float) t0

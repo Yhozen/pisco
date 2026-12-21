@@ -633,7 +633,7 @@ export function translate(bytes, { clipDistances = true } = {}) {
       case 0xa3: { // ld_uav_typed
         const r = ops[2], n = r.idx[0].imm, d = decl.u[n];
         if (d.dim === 1) { W(resSwz(`u${n}_load(${rd(ops[1], 'u', 1)})`, r), 'u'); break; }
-        if (d.texels) { W(resSwz(`vec4<u32>(${load({ name: `u${n}`, d }, texel(n, rd(ops[1], 'u')))})`, r), 'u'); break; }
+        if (d.texels) { W(resSwz(`vec4<u32>(${load({ name: `u${n}`, d }, texel(n, rd(ops[1], 'u')))}, 0u, 0u, 1u)`, r), 'u'); break; }   // (one component a texel: the others are 0, 0 and 1)
         const a = rd(ops[1], 'i'), e = d.dim === 8 ? `textureLoad(u${n}, (${a}).xy, (${a}).z)` : d.dim === 5 ? `textureLoad(u${n}, (${a}).xyz)` : d.dim === 2 ? `textureLoad(u${n}, (${a}).x)` : `textureLoad(u${n}, (${a}).xy)`;
         W(resSwz(e, r), d.ty); break;
       }
