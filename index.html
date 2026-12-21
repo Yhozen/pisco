@@ -16,11 +16,16 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>A vertex buffer slot set to what it has <span class="d">2026-12-21</span><span class="tag">PR #404</span></h3>
+<p>BioShock Remastered sets its seven vertex buffer slots again at each draw, most of them to what they had. The page made
+new objects for each and looked up their place twice; now it keeps the slot as it was. At the dock 3 % more frames a
+second, and the slowest frames 1 ms shorter.</p>
+
 <h3>A draw says where its constants are <span class="d">2026-12-20</span><span class="tag">PR #403</span></h3>
 <p>A Direct3D 11 game writes the constants of nearly every draw to a new place in memory. The page made a WebGPU object for
 each place; now it makes one for all of them and gives the place with the draw. A draw whose constant buffer is too small
 is left out alone, where before all the draws sent with it were lost.</p>
-<p>In the first hall of BioShock Remastered the frames go from 49 to 70 a second (an M1, Chrome), and a frame is no later on
+<p>In the first hall of BioShock Remastered the frames go from 57 to 77 a second (an M1, Chrome), and a frame is no later on
 the screen for it. Direct3D 9, Direct3D 12, OpenGL and Vulkan games draw as before.</p>
 
 <h3>The GPU begins before a long list is encoded <span class="d">2026-12-20</span><span class="tag">PR #402</span></h3>
