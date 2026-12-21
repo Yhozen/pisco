@@ -7,7 +7,7 @@ writes the lights of each tile through a view of `R10G10B10A2_UINT`, three light
 the first number was kept, so its menu's room had no lamp.
 
 - **A view's format, first element and count** reach the shader as an override of its pipeline
-  ([docs/spec/shaders.md](../docs/spec/shaders.md#typed-buffers)). 43 formats are read. Those of 4 bytes an element
+  ([docs/spec/shaders.md](https://github.com/Yhozen/pisco/blob/main/docs/spec/shaders.md#typed-buffers)). 43 formats are read. Those of 4 bytes an element
   and more are written. Reading or writing past the view's end does what Direct3D says.
 - **Not done**: stores to elements of 1 and 2 bytes. The log says so once for a shader and a format.
 - **`tests/run.sh d3d11typed d3d11typedgfx`**: a program of our own reads 35 formats and writes 23 through views that
