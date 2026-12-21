@@ -458,8 +458,8 @@ was not split further.
 `tools/perf/baseline` moved from 0.4.0 (70046a5c) to the merge of that fix (031c09be, #410) on 2026-12-21. With the
 fix the level was 11 to 17 % under 0.4.0: room the nightly would have let a new drift take before it said so. What
 the move accepts: the account of what the page would send (#373), which stays, and what was left of the tutorial
-against 0.4.0 (+8.3, +7.0, -1.3 %), which was not split further. Tag's change since 0.4.0 was under its floor in
-every nightly and was not measured apart.
+against 0.4.0 (+8.3, +7.0, -1.3 %), which was not split further. Tag passed the nightly's check against 0.4.0 in each of the
+seven nightlies to 2026-12-21; its change since 0.4.0 was not measured apart.
 
 ### AArch64
 
