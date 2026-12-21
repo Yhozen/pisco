@@ -260,6 +260,12 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   demos in Node, strict, windowed or full screen. In Chrome it shows the first demo's world (67 of its 77 SPIR-V
   modules translate; the other 10 need features the device does not report): about 110 frames a second on the
   Mac's GPU.
+- **Rise of the Tomb Raider** ([rise-of-the-tomb-raider.md](rise-of-the-tomb-raider.md)), GOG's build: census
+  done (RT0), nothing lifted yet. A 64-bit game on Direct3D 11 or 12 with FMOD Ex and Scaleform in its exe, GOG's
+  stand-in for Steam's API over Galaxy, and no copy protection. The base answers 421 of the 601 imports that are
+  not the game's own DLLs. Its 113,373 shaders are DXBC; `dxbc2wgsl.js` translates all but the 88 hull and 146
+  domain shaders and 341 that use `lod`, and the exe's 66 geometry shaders. The engine reserves 3 GiB at start,
+  so it is a wasm64 app. Next: its code built from an installed folder (RT1).
 - **Files' times**: a zip step's files keep their times in the image (the `app` layer's tar mtimes, not in the tree
   digest), and the runtime reports them (`host_mtime`; GetFileAttributesExW, FindFirstFile,
   GetFileInformationByHandle, `_stat64`). MeshRenderSample's shader cache stores its sources' times: with every
