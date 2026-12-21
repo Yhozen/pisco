@@ -5,7 +5,9 @@
 // upside down shows. Then the same pipeline into a second image with a viewport of negative height (Vulkan 1.1,
 // VK_KHR_maintenance1): the triangle at the bottom left, in a render pass made, begun and ended with the commands of
 // VK_KHR_create_renderpass2 (found by vkGetDeviceProcAddr). Both pictures read back, their checksums and five pixels
-// printed. Every colour is k/255 and every edge misses every pixel's centre, so the pictures are exact.
+// printed. Last, a vertex buffer drawn with, written in the same command buffer (vkCmdUpdateBuffer) and bound the same
+// way again: the second draw has the corners written (a back end that keeps what a slot had must still send what was
+// written). Every colour is k/255 and every edge misses every pixel's centre, so the pictures are exact.
 #include "common.h"
 #include "triangle_vert.h"
 #include "triangle_frag.h"
@@ -99,7 +101,29 @@ int main(int argc, char **argv) {
   print_picture("", p, W, H);
   print_picture("negative viewport height: ", q, W, H);
   if (save) write_png("vktriangle.png", p, W, H);
+  // the same triangle, then turned by half a turn: its corners at (320,240), (80,240), (320,60), its long edge 3x + 4y =
+  // 1200. The buffer is the GPU's own: what is in it changes by the command buffer's work only
+  const float turned[3][6] = {{1.0f, 1.0f, 0.2f, 0.0f, 0.2f, 1.0f}, {-0.5f, 1.0f, 0.2f, 0.0f, 0.2f, 1.0f}, {1.0f, -0.5f, 0.2f, 0.0f, 0.2f, 1.0f}};
+  Buf own = make_buffer(sizeof verts, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, 0);
+  VkCommandBuffer twice = cmd_alloc(); cmd_begin(twice, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT);
+  for (int i = 0; i < 2; i++) {
+    memory_barrier(twice, VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+    vkCmdUpdateBuffer(twice, own.buf, 0, sizeof verts, i ? turned : verts);
+    memory_barrier(twice, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_VERTEX_INPUT_BIT);
+    VkRenderPassBeginInfo bi = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, 0, rp, fb[0], {{0, 0}, {W, H}}, 1, &clear};
+    vkCmdBeginRenderPass(twice, &bi, VK_SUBPASS_CONTENTS_INLINE);
+    vkCmdBindPipeline(twice, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+    VkViewport view = {0, 0, W, H, 0, 1}; vkCmdSetViewport(twice, 0, 1, &view);
+    VkRect2D sc = {{0, 0}, {W, H}}; vkCmdSetScissor(twice, 0, 1, &sc);
+    VkDeviceSize off = 0; vkCmdBindVertexBuffers(twice, 0, 1, &own.buf, &off);
+    vkCmdPushConstants(twice, layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, 16, tint[0]);
+    vkCmdDraw(twice, 3, 1, 0, 0);
+    vkCmdEndRenderPass(twice);
+  }
+  cmd_run(twice);
+  unsigned char *t = read_image(&pic, 0);
+  print_picture("the vertices written between two draws: ", t, W, H);
   printf("vktriangle: %d frames\n", frames);
-  free(p); free(q);
+  free(p); free(q); free(t);
   return 0;
 }

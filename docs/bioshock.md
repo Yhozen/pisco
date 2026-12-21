@@ -963,8 +963,29 @@ At the dock, four runs of each in turn, the same module:
 That is 36 % more. (These rates stood here first as 48 to 49 and 69 to 70: the runs ended 2 to 3 s before the 20 s they
 were counted over did. What is counted by the frame was right.) By a profile of the page's thread the encoding is
 8.1 ms a frame now: 40 % the uploads, 21 % the bindings, 22 % the draws. The garbage is 335 MB a second where it was 384,
-4.3 MB a frame for 6.6, and the page's heap holds about 250 MB where it held 750. What makes the rest of the garbage is
-not looked into.
+4.3 MB a frame for 6.6, and the page's heap holds about 250 MB where it held 750.
+
+The rest of the garbage, by what makes it: a profile of 15 s at the dock with V8's inlining turned off (with it, a
+function's garbage is counted under the one it is inlined into), 3,846 bytes a draw. The game sets its 7 vertex buffer
+slots at each draw, in the captured frames 79 % of them to what they had, and the page made an object for each, found
+its place twice and listed its range for the upload:
+
+| bytes a draw | what |
+|---|---|
+| 336 | a slot's object, at each record that sets it |
+| 429 | finding the slot's place in the buffers, twice a draw |
+| 199 | its range listed for the upload |
+| 123 | the slots a draw set, and what the pass has set |
+| 373 | the bind groups' working out (not looked into) |
+| 377 | sorting and sending the uploads |
+| 248 | views of the list's words |
+| 1,961 | many smaller ones |
+
+Now a slot told what it has stays as it is, with its place, and the place is found once (`vertexSlot` in
+`web/gpu/backend.js`); its range is still listed at each draw. Six frames of a fast turn drawn again make the same
+51,250 calls of `useBuffer` and `setVertexBuffer` in the same order as before. At the dock, four runs each in turn: 77.1,
+76.4, 77.0, 77.1 frames a second before, 79.4, 78.8, 79.4, 79.1 after (3 %), the slowest 1 % of frames 22.6 to 23.9 ms
+before and 21.3 to 22.5 after.
 
 Five minutes of walking about at the dock, 42,900 and 47,200 frames: the slabs of the constant and dynamic buffers are
 164 MiB from the arrival to the end on both pages, so the program does not get further ahead of the page for it.
