@@ -41,6 +41,12 @@ loop: 9 of the 196 in Rise of the Tomb Raider's exe, light culling among them, w
 <li><b>The check compares integers as bits.</b> It took any two small integers for equal, as both are denormals when read as floats. With the exact comparison no result of our own shaders changed.</li>
 </ul>
 
+<h3>Galaxy for 64-bit programs: an app's saves are kept on this machine <span class="d">2026-12-21</span><span class="tag">PR #436</span></h3>
+<p>A game built on GOG's Steam wrapper saves through Galaxy's <code>IStorage</code>, which GOG documents as working on the local file
+system with no client and nobody signed in. The 64-bit base now keeps those files, in the folder the SDK documents
+below the user's local application data, so they are there in the next run like the rest of the user's folders. A file
+is written whole or not at all, and a name that would leave the folder is refused. Nothing goes to GOG's cloud.</p>
+
 <h3>Galaxy for 64-bit programs: nobody is logged on, and nobody has a name <span class="d">2026-12-21</span><span class="tag">PR #433</span></h3>
 <p>Past its swap chain, Rise of the Tomb Raider asks GOG's Steam wrapper whether the player is logged on and what they are
 called, and the wrapper asks Galaxy's SDK. <code>IUser::IsLoggedOn</code> says no. <code>IFriends::GetPersonaName</code> and
