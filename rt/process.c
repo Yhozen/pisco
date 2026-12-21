@@ -465,16 +465,31 @@ void rt_handle_close(u64 h) {
   if (i < 65536 && handles[i]) { Object *o = handles[i]; handles[i] = 0; if (--o->refs == 0 && o->type != OBJ_THREAD) { if (o->type == OBJ_FILE) { extern void rt_file_closed(Object *); rt_file_closed(o); } if (o->type == OBJ_MAPPING) rt_mapping_free(o); else free(o); } }
   pthread_mutex_unlock(&rt_wait_lock);
 }
+// The clock of the waitable timers: the virtual one, else the host's, as a Sleep's and a time-out's (a recipe's
+// longest_frame does not hold it: a thread that waits for a timer goes on while the frames' clock stands)
+static u64 timer_now_us(void) {
+  if (rt_clock_virtual()) return rt_now_us();
+  struct timespec t; clock_gettime(CLOCK_REALTIME, &t); return (u64)t.tv_sec * 1000000 + (u64)t.tv_nsec / 1000;
+}
+// a waitable timer whose time has come is signalled, and set again for its next period if it has one (the periods
+// it missed are not counted: it is signalled once)
+static void timer_due(Object *o) {
+  u64 now = timer_now_us();
+  if (!o->armed || now < o->due) return;
+  o->signaled = 1;
+  if (o->period) o->due += ((now - o->due) / o->period + 1) * o->period; else o->armed = 0;
+}
 static int ready(Object *o, Thread *me) {
   switch (o->type) {
   case OBJ_EVENT: case OBJ_THREAD: case OBJ_PROCESS: return o->signaled;
+  case OBJ_TIMER: timer_due(o); return o->signaled;
   case OBJ_SEMAPHORE: return o->count > 0;
   case OBJ_MUTEX: return !o->owner || o->owner == me;
   default: return 1;
   }
 }
 static void take(Object *o, Thread *me) {
-  if (o->type == OBJ_EVENT && !o->manual) o->signaled = 0;
+  if ((o->type == OBJ_EVENT || o->type == OBJ_TIMER) && !o->manual) o->signaled = 0;
   else if (o->type == OBJ_SEMAPHORE) o->count--;
   else if (o->type == OBJ_MUTEX) { o->owner = me; o->recursion++; }
 }
@@ -510,6 +525,23 @@ void rt_signal(void) {
   }
   if (virt) { rt_clock_release(&rt_wait_cond); pthread_cond_broadcast(&rt_wait_cond); }
 }
+// the microseconds until the first of these timers that is set is due (at least 1), or 0 if none is (rt_wait_lock held)
+static u64 timer_wait_us(Object *const *os, u32 n) {
+  u64 now = timer_now_us(), us = 0;
+  for (u32 i = 0; i < n; i++) if (os[i]->type == OBJ_TIMER && os[i]->armed) { u64 d = os[i]->due > now ? os[i]->due - now : 1; if (!us || d < us) us = d; }
+  return us;
+}
+// a waitable timer set (signalled `in` us from now, then every `period` us if that is not 0) or cancelled (it stays
+// signalled if its time had come): the waits on it look at it again
+void rt_timer_set(Object *o, int arm, u64 in, u64 period) {
+  pthread_mutex_lock(&rt_wait_lock);
+  if (arm) { o->signaled = 0; o->armed = 1; o->due = timer_now_us() + in; o->period = period; } else { timer_due(o); o->armed = 0; }
+  int virt = rt_clock_virtual();
+  for (Waiter *w = wait_first; w && !virt; w = w->next)
+    for (u32 i = 0; i < w->n; i++) if (w->os[i] == o) { pthread_cond_signal(&w->cv); break; }
+  if (virt) { rt_clock_release(&rt_wait_cond); pthread_cond_broadcast(&rt_wait_cond); }
+  pthread_mutex_unlock(&rt_wait_lock);
+}
 // WAIT_OBJECT_0 + i, WAIT_TIMEOUT (0x102) or WAIT_FAILED
 // A virtual clock: the wait counts as one (rt_clock_wait). After the first frame a time-out is the clock's: the
 // wait ends when the clock gets there, on any thread. Before it, the host's, as on the host's clock.
@@ -532,8 +564,23 @@ u32 rt_wait(Cpu *c, u32 n, const u64 *hs, int all, u32 ms) {
   if (got >= 0 || !ms) { pthread_mutex_unlock(&rt_wait_lock); return got >= 0 ? (u32)got : 0x102; }
   Waiter w = {.link = wait_end, .os = os, .n = n, .all = all, .me = me, .got = -1, .cv = PTHREAD_COND_INITIALIZER};
   *wait_end = &w; wait_end = &w.next;
-  ClockWait cw = {0}; int slept = 0;
+  ClockWait cw = {0}; int slept = 0, timers = 0;
+  for (u32 i = 0; i < n; i++) if (os[i]->type == OBJ_TIMER) timers = 1;
+  u64 began = timers ? timer_now_us() : 0;
+  u64 limit = timers && timed && virt ? rt_clock_virtual_us() + 1000ull * ms : CLOCK_NEVER;   // the time-out, where the wait passes a timer's time itself
   while (w.got < 0) {
+    // a waitable timer: no one signals it, its time does. A wait on one looks at it each time it wakes, and wakes when
+    // the first set timer is due: on a virtual clock that time passes at once before the first frame and on the frame
+    // thread, as a Sleep's does, and another thread waits for the clock to get there
+    u64 tus = 0;
+    if (timers) {
+      if ((w.got = take_ready(os, n, all, me)) >= 0) { wait_leave(&w); break; }
+      if ((tus = timer_wait_us(os, n)) && virt && !rt_clock_other_thread()) {
+        u64 now = rt_clock_virtual_us(), left = limit > now ? limit - now : 0;
+        if (!left) break;   // the time-out is before the timer
+        pthread_mutex_unlock(&rt_wait_lock); rt_clock_advance(tus < left ? tus : left); pthread_mutex_lock(&rt_wait_lock); continue;
+      }
+    }
     // a virtual clock: a wait on a sound device's event lasts until the device's next period (wasapi.c). Before the
     // first frame, and on the frame thread, that time passes at once, as a Sleep's does; on another thread the
     // wait ends when the clock gets there
@@ -546,7 +593,12 @@ u32 rt_wait(Cpu *c, u32 n, const u64 *hs, int all, u32 ms) {
       if (w.got >= 0) break;   // a signal while the lock was let go
     }
     if (clock_timed && rt_clock_virtual_us() >= wake) break;
-    if (timed && !clock_timed) {
+    if (tus && virt) { u64 t = rt_clock_virtual_us() + tus; if (t < due) due = t; }
+    if (tus && !virt) {   // (the host's clock)
+      struct timespec at; clock_gettime(CLOCK_REALTIME, &at); at.tv_sec += tus / 1000000; at.tv_nsec += (long)(tus % 1000000) * 1000; if (at.tv_nsec >= 1000000000) { at.tv_sec++; at.tv_nsec -= 1000000000; }
+      int mine = !timed || at.tv_sec < until.tv_sec || (at.tv_sec == until.tv_sec && at.tv_nsec < until.tv_nsec);
+      if (pthread_cond_timedwait(&w.cv, &rt_wait_lock, mine ? &at : &until) == ETIMEDOUT && !mine) { slept = w.got < 0; break; }
+    } else if (timed && !clock_timed) {
       if (pthread_cond_timedwait(virt ? &rt_wait_cond : &w.cv, &rt_wait_lock, &until) == ETIMEDOUT) { slept = w.got < 0; break; }
     } else if (virt) rt_clock_wait(&cw, &rt_wait_lock, &rt_wait_cond, &rt_wait_cond, due);
     else pthread_cond_wait(&w.cv, &rt_wait_lock);
@@ -555,6 +607,7 @@ u32 rt_wait(Cpu *c, u32 n, const u64 *hs, int all, u32 ms) {
   rt_clock_wait_end(&cw);
   pthread_mutex_unlock(&rt_wait_lock);
   if (slept) rt_clock_slept(1000ull * ms);   // (a held clock: the frame thread's time-out passes)
+  else if (timers && got >= 0 && !all && os[got]->type == OBJ_TIMER) rt_clock_slept(timer_now_us() - began);   // (and so does its wait for a timer)
   return got >= 0 ? (u32)got : 0x102;
 }
 

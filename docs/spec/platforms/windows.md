@@ -123,6 +123,12 @@ mutexes and threads' ends, for `WaitForSingleObject` and for `WaitForMultipleObj
 - A wait whose time limit ends as the signal comes either has the signal or leaves it for the next wait.
 - Of several threads that wait, the one that began first is taken first. Windows promises no order.
 
+A waitable timer (`CreateWaitableTimerA`, `W`) is signalled by its time: at a date or a time from now, once or every
+period. Periods that pass with no wait are not counted: it is signalled once. Setting it again clears its signal;
+cancelling it does not. A completion routine is not called (nothing here makes an alertable wait's calls), and the log
+says so. Its time is the host's, as a `Sleep`'s, also where `longest_frame` holds the clock; on a virtual clock it is
+that clock's, and passes as a `Sleep`'s does ([sessions.md](../sessions.md)).
+
 `fixtures/waits` checks it at 32 and 64 bits, on the host's clock and on a virtual one (`tests/run.sh waits`), and
 prints the same on Windows (`.github/workflows/waits-windows.yml`).
 
@@ -142,11 +148,11 @@ holds the clock instead:
 - The sound is mixed up to this clock. While it stands nothing more is mixed: the host plays what it has (50 ms),
   then silence, and the sound goes on from where it was. So what an app times by its sound's position (a film's
   picture) stays in step with what it times by the clock.
-- Time the frame thread asks for passes: its `Sleep`, and a wait of its own that ends by its time-out, add their
-  time to what may pass in that frame. An app that shows a picture and sleeps two seconds gets its two seconds.
+- Time the frame thread asks for passes: its `Sleep`, and a wait of its own that ends by its time-out or by a
+  waitable timer, add their time to what may pass in that frame. An app that shows a picture and sleeps two seconds gets its two seconds.
 - An app that waits for time by reading the clock: once the frame thread has read the standing clock 16,384 times
   in a frame, the time between its reads passes (a millisecond a read at most).
-- Sleeps and time-outs are the host's, on every thread: a thread that sleeps 10 ms while the clock stands wakes
+- Sleeps, time-outs and waitable timers are the host's, on every thread: a thread that sleeps 10 ms while the clock stands wakes
   10 ms later and reads that no time passed.
 - Before the first frame, and from the frame thread's end until another thread presents, the clock is not held: it
   is the host's less what did not pass so far.

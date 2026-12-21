@@ -492,7 +492,7 @@
 #            GPU's, 4 shaders translated, no record inconsistent; and a capture that a session's shot starts
 #            (SW_GPU_CAPTURE_AT) drawn again by the null back end. And built with a recipe that names a display of 1300x760: the sizes its DXGI output offers
 #            are the listed ones that fit it and its own
-#   d3d11formatsgfx  the same in headless Chrome (WebGPU): all the lines (ten pixels of the frame read back), no
+#   d3d11formatsgfx  the same in headless Chrome (WebGPU): all the lines (22 pixels read back), no
 #            WebGPU error, the large file read by pieces (fewer than 200 requests); and two frames captured there
 #            (SW_GPU_CAPTURE) drawn again in Chrome: no exception, the same picture. GPU=host: on the machine's GPU.
 #            Not a default step
@@ -613,7 +613,8 @@
 #            and 64 bits), strict in Node on the host's clock and a virtual one: a thread that waits goes on when
 #            SetEvent is followed at once by ResetEvent, one of four for an auto-reset event and all four for a
 #            manual-reset one; the same for PulseEvent; waits for any and all of two events; a semaphore released by
-#            two; 1,500 signals against waits of 1 ms, none lost; a mutex. Each run prints fixtures/waits/expected.txt
+#            two; 1,500 signals against waits of 1 ms, none lost; waitable timers (once and periodic, by date, cancelled,
+#            among other handles, a time limit before the timer's time); a mutex. Each run prints fixtures/waits/expected.txt
 #   polls    tests/polls.sh: loops that wait for another thread by reading memory and nothing else (rt/cpu.h REREAD), on
 #            fixtures/polls (a program of our own, at 32 and 64 bits), strict in Node on the host's clock and a
 #            virtual one: two threads hand a number back and forth 2,000 times in each of three such loops, one with

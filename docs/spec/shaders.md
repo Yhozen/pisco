@@ -44,18 +44,6 @@ register keeps its own `@location`, so the other stage links as it would without
   for one: it would cut away part of a primitive that a cull distance keeps whole. A primitive that Direct3D would
   cull is drawn. None of BioShock Remastered's 18,460 shaders writes one.
 
-## Barriers
-
-- **A group sync** (`sync` with the group's threads) is `workgroupBarrier()`, after `storageBarrier()` when it is for
-  unordered access views too. WGSL takes one only where it can see that every invocation of the workgroup comes, and
-  it sees nothing in a register or in shared memory; Direct3D's compiler has checked the same. So each condition that
-  decides whether, or how often, a group sync is reached is taken from the group's first invocation, and every
-  invocation reads that (`_same`, over `workgroupUniformLoad`): the conditions of the `if`, `switch` and `loop` around
-  a sync, and of each `break`, `continue` and `ret` that could go past it. No other condition is changed, and a shader
-  whose syncs are all outside control flow is not either.
-- **A memory barrier alone** (`sync` without the threads) is the same function outside control flow. Inside it,
-  where Direct3D lets the threads differ, and in a pixel shader, WGSL has none: it is dropped, with a note.
-
 ## Typed buffers
 
 A typed buffer (`Buffer<float>`, `RWBuffer<uint4>`) says in the shader only whether its elements are floats or
@@ -91,6 +79,18 @@ instead, and Chrome takes the last one. So a translation tests each store and at
 (its word could come round to the first structures), a texture's with atomics by each coordinate. A view's size is not
 known when a shader is translated, so a constant index is tested too. Thread group memory is not tested: Direct3D
 promises nothing past its end.
+
+## Barriers
+
+- **A group sync** (`sync` with the group's threads) is `workgroupBarrier()`, after `storageBarrier()` when it is for
+  unordered access views too. WGSL takes one only where it can see that every invocation of the workgroup comes, and
+  it sees nothing in a register or in shared memory; Direct3D's compiler has checked the same. So each condition that
+  decides whether, or how often, a group sync is reached is taken from the group's first invocation, and every
+  invocation reads that (`_same`, over `workgroupUniformLoad`): the conditions of the `if`, `switch` and `loop` around
+  a sync, and of each `break`, `continue` and `ret` that could go past it. No other condition is changed, and a shader
+  whose syncs are all outside control flow is not either.
+- **A memory barrier alone** (`sync` without the threads) is the same function outside control flow. Inside it,
+  where Direct3D lets the threads differ, and in a pixel shader, WGSL has none: it is dropped, with a note.
 
 ## The values
 

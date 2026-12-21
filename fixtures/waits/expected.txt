@@ -9,5 +9,13 @@ all of two events: one alone does not end the wait every time, and is still ther
 a semaphore released by two while four threads wait: two go on every time, the other two at the next every time; left for the thread that released it nothing
 an auto-reset event, waited for 1 ms at a time by 1: of 1500 signals none is lost to a wait that gave up (some did)
 a semaphore, waited for 1 ms at a time by 3: of 1500 signals none is lost to a wait that gave up (some did)
+a waitable timer, manual reset, 20 ms from now: not signalled before it is set, 258; a wait ends at its time, 0, not before 15 ms yes; still signalled after, 0
+a waitable timer, auto reset, 20 ms from now: a wait ends at its time, 0; the wait took the signal, 258
+a periodic timer, every 10 ms: 5 waits end, 5, not before 40 ms yes; cancelled, no signal in 100 ms, 258
+half a second from now: a wait of 10 ms gives up, 258; the next one ends at the timer's time, 0
+set again, a timer is no longer signalled, 258; cancelled before its time, no signal in 100 ms, 258
+a date a second ago: signalled at once, 0
+among other handles: any of an event nobody sets and a timer ends as the timer, 1; all of a set event and a timer not before the timer, 258, then with it, 0
+a period below zero: fails, 0, error 87
 a mutex: nobody passes while it is held, 0; four threads 2000 times each, 8000, two at once never; their ends end a wait for all four, 0
 done

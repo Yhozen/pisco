@@ -102,40 +102,6 @@ const MAY_FAIL = new Set([0x00, 0x0e, 0x0f, 0x10, 0x11, 0x19, 0x2f, 0x32, 0x38, 
 const TWO_DST = new Set([0x4d, 0x4e, 0x26, 0x51, 0x84, 0x85, 0x8e]);   // sincos, udiv, imul, umul, uaddc, usubb, swapc
 const lit = (ty, bits, used) => ty === 'f' ? fmtF(bits, used) : ty === 'u' ? hex(bits) : `bitcast<i32>(${hex(bits)})`;
 
-// Barriers inside control flow. WGSL lets a barrier be only where it can see that every invocation of the workgroup
-// comes, and it sees nothing in a register (a private variable) or in shared memory; Direct3D's compiler has checked
-// it (a group sync in varying flow is its error X3663). So each condition that decides whether, or how often, a group
-// sync is reached is taken from the group's first invocation and read back with workgroupUniformLoad (_same), which
-// WGSL knows to be the same for all. `same` has those instructions: the conditions of the constructs around a sync, of
-// what leaves them or the program before it (break, continue, ret), and of what is around those.
-// A barrier for memory alone (sync without its threads) may be in varying flow in Direct3D, and WGSL has none that does
-// not wait for the group: `dropped` has those inside control flow.
-function groupConditions(insts) {
-  const at = [], open = [], syncs = [], dropped = new Set(); let left = false;   // (left: a thread may have returned)
-  insts.forEach((ins, i) => {
-    const { opc } = ins;
-    if (opc === 0x15 || opc === 0x16 || opc === 0x17) open.pop().end = i;
-    at[i] = { around: [...open] };
-    const loop = opc === 0x07 || opc === 0x08;
-    if (loop || opc === 0x02 || opc === 0x03) (open.findLast((c) => c.opc === 0x30 || (!loop && c.opc === 0x4c)).exits ??= []).push(i);
-    if (opc === 0x3f || (opc === 0x3e && open.length)) left = true;
-    if (opc === 0xbe) { if ((ins.t >> 11) & 1) syncs.push(i); else if (open.length || left) dropped.add(ins); }
-    if (opc === 0x1f || opc === 0x30 || opc === 0x4c) { const c = { opc, i }; at[i].self = c; open.push(c); }
-  });
-  const same = new Set(), todo = [...syncs], seen = new Set(todo);
-  const reach = (i) => { if (!seen.has(i)) { seen.add(i); todo.push(i); } };   // (every invocation must come to instruction i together)
-  while (todo.length) {
-    const i = todo.pop(), { around, self } = at[i], { opc } = insts[i];
-    if (opc === 0x1f || opc === 0x4c || opc === 0x03 || opc === 0x08 || opc === 0x3f) same.add(insts[i]);
-    for (const c of around) reach(c.i);
-    // a loop's turns: all that leaves it or goes to its next turn; a switch: what leaves it
-    if (self?.exits) for (const e of self.exits) reach(e);
-    const loop = around.find((c) => c.opc === 0x30);
-    insts.forEach((x, k) => { if ((x.opc === 0x3e || x.opc === 0x3f) && (x.opc === 0x3f || at[k].around.length) && (k < i || (loop && at[k].around.includes(loop)))) reach(k); });
-  }
-  return { same, dropped };
-}
-
 // ---- typed buffers ----
 // What a typed buffer's view says, in the override tN_view or uN_view of the translation: its format (DXGI_FORMAT) in
 // the low 8 bits, then the bytes from the bound range's start to the view's first element (0 to 255: WebGPU binds at
@@ -196,6 +162,40 @@ function typedFunctions({ name, cls, atomic }, body, used) {
     out.push(`fn ${name}_store(i: u32, v: vec4<u32>) {`, `  if (i >= ${name}_len()) { return; }`, `  let o = (${name}_view >> 10u) & 0x3fu;`, `  switch ${name}_view & 0xffu {`, ...lines, '    default: {}', '  }', '}');
   }
   return out;
+}
+
+// Barriers inside control flow. WGSL lets a barrier be only where it can see that every invocation of the workgroup
+// comes, and it sees nothing in a register (a private variable) or in shared memory; Direct3D's compiler has checked
+// it (a group sync in varying flow is its error X3663). So each condition that decides whether, or how often, a group
+// sync is reached is taken from the group's first invocation and read back with workgroupUniformLoad (_same), which
+// WGSL knows to be the same for all. `same` has those instructions: the conditions of the constructs around a sync, of
+// what leaves them or the program before it (break, continue, ret), and of what is around those.
+// A barrier for memory alone (sync without its threads) may be in varying flow in Direct3D, and WGSL has none that does
+// not wait for the group: `dropped` has those inside control flow.
+function groupConditions(insts) {
+  const at = [], open = [], syncs = [], dropped = new Set(); let left = false;   // (left: a thread may have returned)
+  insts.forEach((ins, i) => {
+    const { opc } = ins;
+    if (opc === 0x15 || opc === 0x16 || opc === 0x17) open.pop().end = i;
+    at[i] = { around: [...open] };
+    const loop = opc === 0x07 || opc === 0x08;
+    if (loop || opc === 0x02 || opc === 0x03) (open.findLast((c) => c.opc === 0x30 || (!loop && c.opc === 0x4c)).exits ??= []).push(i);
+    if (opc === 0x3f || (opc === 0x3e && open.length)) left = true;
+    if (opc === 0xbe) { if ((ins.t >> 11) & 1) syncs.push(i); else if (open.length || left) dropped.add(ins); }
+    if (opc === 0x1f || opc === 0x30 || opc === 0x4c) { const c = { opc, i }; at[i].self = c; open.push(c); }
+  });
+  const same = new Set(), todo = [...syncs], seen = new Set(todo);
+  const reach = (i) => { if (!seen.has(i)) { seen.add(i); todo.push(i); } };   // (every invocation must come to instruction i together)
+  while (todo.length) {
+    const i = todo.pop(), { around, self } = at[i], { opc } = insts[i];
+    if (opc === 0x1f || opc === 0x4c || opc === 0x03 || opc === 0x08 || opc === 0x3f) same.add(insts[i]);
+    for (const c of around) reach(c.i);
+    // a loop's turns: all that leaves it or goes to its next turn; a switch: what leaves it
+    if (self?.exits) for (const e of self.exits) reach(e);
+    const loop = around.find((c) => c.opc === 0x30);
+    insts.forEach((x, k) => { if ((x.opc === 0x3e || x.opc === 0x3f) && (x.opc === 0x3f || at[k].around.length) && (k < i || (loop && at[k].around.includes(loop)))) reach(k); });
+  }
+  return { same, dropped };
 }
 
 export function translate(bytes, { clipDistances = true } = {}) {
@@ -731,8 +731,8 @@ export function translate(bytes, { clipDistances = true } = {}) {
   }
   for (const p of privs) out.push(`var<private> ${p}: vec4<u32>;`);
   for (const sp of usedSpecial) out.push(`var<private> ${special[sp]}: ${scalarReg.has(sp) ? 'u32' : 'vec4<u32>'};`);
-  if (used.same) out.push('var<workgroup> _first: u32;', 'fn _same(v: u32) -> u32 { if (vThreadIDInGroupFlattened == 0u) { _first = v; } return workgroupUniformLoad(&_first); }');
   out.push(...typed.flatMap((x) => typedFunctions(x, body, used)));
+  if (used.same) out.push('var<workgroup> _first: u32;', 'fn _same(v: u32) -> u32 { if (vThreadIDInGroupFlattened == 0u) { _first = v; } return workgroupUniformLoad(&_first); }');
   if (used.bf) out.push('fn _bf(b: u32) -> f32 { return bitcast<f32>(b); }');
   if (used.bu) out.push('fn _bu(b: u32) -> u32 { return b; }');
   // Direct3D's conversions: NaN to 0, out of range to the ends (WGSL's stop at the last float below them)
