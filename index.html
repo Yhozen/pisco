@@ -57,6 +57,10 @@ a shader cannot see its sampler.</p>
 answers that nobody is signed in. Before, storing the statistics seemed to have begun and never ended, and a game could
 wait for it for ever.</p>
 
+<h3>DirectSound for 64-bit Windows programs <span class="d">2026-12-21</span><span class="tag">PR #455</span></h3>
+<p><code>base/windows-x64</code> has the library <code>dsound</code>: the 32-bit base's DirectSound 8, now one source for both. Rise of the
+Tomb Raider's movies use it: the game asks Bink 2 to play its sound through DirectSound.</p>
+
 <h3>The page says when a save could not be kept <span class="d">2026-12-21</span><span class="tag">PR #442</span></h3>
 <p>An app's saves are stored by the browser after the app has gone on, so when the browser had no room left, the save was
 lost and only the log said so. Now one line lies over the picture, in full screen too: "The last save could not be
