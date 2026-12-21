@@ -16,6 +16,17 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>The lifter reads a switch's table into its function's other chunks <span class="d">2026-12-21</span><span class="tag">PR #426</span></h3>
+<p>Rise of the Tomb Raider's strict run stopped at a case its lifted code did not have. The switch at 0x14039d09b is
+indexed by <code>and eax,0xf</code>: 16 entries. Entries 0 and 9 go to its default, which MSVC moved into a chained chunk of the
+function. A table bounded only by what its index can hold is read while its entries are code of the function. The
+lifter took the function to be the chunk that holds the <code>jmp</code>. It stopped at entry 9, and four cases named only by
+the entries after it were not lifted.</p>
+<ul>
+<li><b>The function's code</b>: on a 64-bit PE, such a read now takes the function as all its chunks (the exception table's chained entries), both for where an entry may land and for where an instruction starts.</li>
+<li><b>What it changes</b>: two switches of the game. This one has 11 targets where 7 were read. The one in the function at 0x14039f950 has 6 where 1 was read: its first four entries go to its default, in a chunk. The other programs compared lift to the same code.</li>
+</ul>
+
 <h3>The lifter bounds a switch by a register its function keeps a constant in <span class="d">2026-12-21</span><span class="tag">PR #425</span></h3>
 <p>Rise of the Tomb Raider's bit reader (0x140bcc900) keeps a switch's bound in ESI. It sets <code>mov esi,7</code> at its entry and
 again after the blocks that use ESI for something else. The compare, <code>cmp eax,esi; ja default</code>, is in a chained chunk
