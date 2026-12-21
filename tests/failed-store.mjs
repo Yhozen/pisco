@@ -54,8 +54,16 @@ const send = (method, params = {}) => new Promise((r) => { waiting.set(++id, r);
 const page = async (expression) => { const m = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true }); if (m.result?.exceptionDetails) lines.push(`in the page: ${m.result.exceptionDetails.exception?.description}`); return m.result?.result?.value; };
 const until = async (what, s) => { for (let i = 0; i < s * 10; i++) { if (await what()) return true; await sleep(100); } return false; };
 const run = async () => { lines = []; await send('Page.navigate', { url: `${origin}/browser/index.html?wasm=/files/0/${path.basename(wasm)}&exe=/files/1/${path.basename(exe)}&SW_STRICT=1&SW_CLOCK=16667` }); return until(() => lines.some((l) => /^pisco exit 0/.test(l)), 60); };
-// the line's text, if it is shown and nothing is above it (it takes no pointer, so it is asked with that lifted)
-const seen = () => page(`(() => { const n = document.getElementById('notice'); if (!n || !n.matches(':popover-open')) return ''; const b = n.getBoundingClientRect(); n.style.pointerEvents = 'auto'; const top = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2) === n; n.style.pointerEvents = ''; return top ? n.textContent : 'covered'; })()`);
+// the line's text, if a person sees it: its place in a picture of the page is another one without it. (Not asked of
+// document.elementFromPoint: in full screen everything outside the element that fills it is inert, seen and not hit.)
+const seen = async () => {
+  const box = await page(`(() => { const n = document.getElementById('notice'); if (!n || !n.matches(':popover-open')) return null; const b = n.getBoundingClientRect(); return { x: b.x, y: b.y, width: b.width, height: b.height, text: n.textContent }; })()`);
+  if (!box) return '';
+  const { text, ...at } = box, picture = async () => (await send('Page.captureScreenshot', { format: 'png', clip: { ...at, scale: 1 } })).result.data;
+  const visible = (v) => page(`new Promise((r) => { document.getElementById('notice').style.visibility = '${v}'; requestAnimationFrame(() => requestAnimationFrame(() => r(1))); })`);
+  const shown = await picture(); await visible('hidden'); const hidden = await picture(); await visible('');
+  return shown === hidden ? 'covered' : text;
+};
 const no = 'The last save could not be kept: the browser\'s storage is full.';
 await send('Runtime.enable'); await send('Page.enable');
 await send('Page.navigate', { url: `${origin}/browser/index.html?autostart=0` }); await sleep(500);
