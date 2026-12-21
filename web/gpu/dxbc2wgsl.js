@@ -106,33 +106,34 @@ const lit = (ty, bits, used) => ty === 'f' ? fmtF(bits, used) : ty === 'u' ? hex
 // comes, and it sees nothing in a register (a private variable) or in shared memory; Direct3D's compiler has checked
 // it (a group sync in varying flow is its error X3663). So each condition that decides whether, or how often, a group
 // sync is reached is taken from the group's first invocation and read back with workgroupUniformLoad (_same), which
-// WGSL knows to be the same for all. Returns those instructions: the conditions of the constructs around a sync, of
+// WGSL knows to be the same for all. `same` has those instructions: the conditions of the constructs around a sync, of
 // what leaves them or the program before it (break, continue, ret), and of what is around those.
+// A barrier for memory alone (sync without its threads) may be in varying flow in Direct3D, and WGSL has none that does
+// not wait for the group: `dropped` has those inside control flow.
 function groupConditions(insts) {
-  const at = [], open = [], syncs = [];   // each instruction: the constructs around it (the innermost last) and, of an exit, what it leaves
+  const at = [], open = [], syncs = [], dropped = new Set(); let left = false;   // (left: a thread may have returned)
   insts.forEach((ins, i) => {
     const { opc } = ins;
     if (opc === 0x15 || opc === 0x16 || opc === 0x17) open.pop().end = i;
     at[i] = { around: [...open] };
     const loop = opc === 0x07 || opc === 0x08;
-    if (loop || opc === 0x02 || opc === 0x03) { const to = open.findLast((c) => c.opc === 0x30 || (!loop && c.opc === 0x4c)); (to.exits ??= []).push(i); at[i].to = to; }
-    if (opc === 0x3e || opc === 0x3f) at[i].to = null;
-    if (opc === 0xbe && (ins.t >> 11) & 1) syncs.push(i);
+    if (loop || opc === 0x02 || opc === 0x03) (open.findLast((c) => c.opc === 0x30 || (!loop && c.opc === 0x4c)).exits ??= []).push(i);
+    if (opc === 0x3f || (opc === 0x3e && open.length)) left = true;
+    if (opc === 0xbe) { if ((ins.t >> 11) & 1) syncs.push(i); else if (open.length || left) dropped.add(ins); }
     if (opc === 0x1f || opc === 0x30 || opc === 0x4c) { const c = { opc, i }; at[i].self = c; open.push(c); }
   });
   const same = new Set(), todo = [...syncs], seen = new Set(todo);
-  if (!syncs.some((i) => at[i].around.length || insts.some((x, k) => k < i && (x.opc === 0x3f || (x.opc === 0x3e && at[k].around.length))))) return same;
   const reach = (i) => { if (!seen.has(i)) { seen.add(i); todo.push(i); } };   // (every invocation must come to instruction i together)
   while (todo.length) {
-    const i = todo.pop(), { around, self, to } = at[i], { opc } = insts[i];
-    if (opc === 0x1f || opc === 0x4c || opc === 0x03 || opc === 0x08 || opc === 0x3f) same.add(i);
+    const i = todo.pop(), { around, self } = at[i], { opc } = insts[i];
+    if (opc === 0x1f || opc === 0x4c || opc === 0x03 || opc === 0x08 || opc === 0x3f) same.add(insts[i]);
     for (const c of around) reach(c.i);
     // a loop's turns: all that leaves it or goes to its next turn; a switch: what leaves it
-    if (self?.exits && !(to === null)) for (const e of self.exits) reach(e);
+    if (self?.exits) for (const e of self.exits) reach(e);
     const loop = around.find((c) => c.opc === 0x30);
     insts.forEach((x, k) => { if ((x.opc === 0x3e || x.opc === 0x3f) && (x.opc === 0x3f || at[k].around.length) && (k < i || (loop && at[k].around.includes(loop)))) reach(k); });
   }
-  return new Set([...same].map((i) => insts[i]));
+  return { same, dropped };
 }
 
 export function translate(bytes, { clipDistances = true } = {}) {
@@ -296,7 +297,7 @@ export function translate(bytes, { clipDistances = true } = {}) {
   }
   const sat = (ins) => !!(ins.t & (1 << 13));
   const nz = (ins) => !!(ins.t & (1 << 18));
-  const same = stage === 'compute' ? groupConditions(prog.insts) : new Set();
+  const { same, dropped } = stage === 'compute' ? groupConditions(prog.insts) : { same: new Set(), dropped: null };
   // a condition (or a switch's value): the group's first invocation's where a group sync depends on it
   const ofGroup = (ins, v) => { if (!same.has(ins)) return v; used.same = true; usedSpecial.add(36); return `_same(${v})`; };
   const cond = (ins, op) => `${ofGroup(ins, rd(op, 'u', 1))} ${nz(ins) ? '!=' : '=='} 0u`;
@@ -554,6 +555,7 @@ export function translate(bytes, { clipDistances = true } = {}) {
       }
       case 0xbe: { // sync
         const f = (ins.t >> 11) & 0xff;
+        if (!dropped || dropped.has(ins)) { notes.add(`a memory barrier ${dropped ? 'inside control flow' : 'in a pixel shader'} is dropped: WGSL has none there`); break; }
         // 1: the threads of the group, 2: their shared memory, 4 and 8: UAVs (the group's, everyone's)
         if (f & 0xc) emit('storageBarrier();');
         if (f & 0x3) emit('workgroupBarrier();');

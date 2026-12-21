@@ -16,6 +16,8 @@ this page's.
 - A vertex shader's inputs are at their register as `@location`. A vertex shader's outputs and a pixel shader's
   inputs are at their register too, one `vec4` each: `f32`, or `u32` or `i32` and `@interpolate(flat)` when an
   element of the register is an integer.
+- A translation is named by its shader only, so an image keeps the WGSL of the translator that built it until it is
+  built again.
 - Its JSON (`<digest>.json`) has `stage`, `resources` (each one's `kind`, `space`, `register`, `count`,
   `resourceKind`, `group`, `binding`), `inputs`, `outputs` (a vertex shader's; a pixel shader's are the targets it
   writes, each its `location`: a target it has none for is not written), a pixel shader's `varyings` (with their
@@ -41,6 +43,18 @@ register keeps its own `@location`, so the other stage links as it would without
 - **`SV_CullDistance`** is dropped, with a note. WebGPU has no cull distances, and a clip distance cannot stand in
   for one: it would cut away part of a primitive that a cull distance keeps whole. A primitive that Direct3D would
   cull is drawn. None of BioShock Remastered's 18,460 shaders writes one.
+
+## Barriers
+
+- **A group sync** (`sync` with the group's threads) is `workgroupBarrier()`, after `storageBarrier()` when it is for
+  unordered access views too. WGSL takes one only where it can see that every invocation of the workgroup comes, and
+  it sees nothing in a register or in shared memory; Direct3D's compiler has checked the same. So each condition that
+  decides whether, or how often, a group sync is reached is taken from the group's first invocation, and every
+  invocation reads that (`_same`, over `workgroupUniformLoad`): the conditions of the `if`, `switch` and `loop` around
+  a sync, and of each `break`, `continue` and `ret` that could go past it. No other condition is changed, and a shader
+  whose syncs are all outside control flow is not either.
+- **A memory barrier alone** (`sync` without the threads) is the same function outside control flow. Inside it,
+  where Direct3D lets the threads differ, and in a pixel shader, WGSL has none: it is dropped, with a note.
 
 ## The values
 
@@ -72,11 +86,15 @@ that carries with each value how far a GPU may be from it (WGSL's accuracy) and 
 NaN, an infinity, a denormal, a division by zero, the root of a negative, an index out of range, a value from 2^96
 up, where a GPU that reorders float operations may overflow and the instructions in their order do not...).
 
-- Inputs, constant buffers, textures and samplers are random (from a seed), and the inputs include 0, -0,
-  infinities, NaN and denormals. An integer that a loop compares is kept between -1 and 7, so that no loop runs for
-  minutes. A vertex shader runs in a compute pass. A pixel shader is drawn twice: a triangle over 8 x 8 pixels (whole
-  quads, for derivatives) and 64 points; the fragment records what it read, so the reference runs on the inputs the
-  GPU interpolated, and whether it was discarded is read from the target.
+- Inputs, constant buffers, textures and samplers are random (from a seed), and the inputs include 0, -0, infinities,
+  NaN and denormals. An integer that a loop compares is kept between -1 and 7, so that no loop runs for minutes. A
+  vertex shader runs in a compute pass. A compute shader runs one group, at a random place, and every word of its
+  unordered access views is compared; the reference runs the group's threads in step, first, and does not know a word
+  that depends on the order threads come in (what an atomic gives back, a list they append to). Such words are only
+  looked for anywhere in the view (the JSON's `sets`). Typed buffers are bound as four words an element to read and
+  one word to write: other view formats are not covered. Multisampled textures have 4 samples. A pixel shader is drawn
+  twice: a triangle over 8 x 8 pixels (whole quads, for derivatives) and 64 points; the fragment records what it read,
+  so the reference runs on the inputs the GPU interpolated, and whether it was discarded is read from the target.
 - A value agrees when it is equal, or, where the reference has a bound, within twice the bound and two units in the
   last place: a GPU's compiler may fuse and reorder float operations across instructions, as a Direct3D driver may.
   A value after one of the events is counted apart ("differ only after a NaN, an infinity, a denormal or the like");
@@ -87,8 +105,9 @@ up, where a GPU that reorders float operations may overflow and the instructions
   shader forever stops answering).
 - `tests/run.sh dxbcdiff`: our shaders (`fixtures/dxbc/diff.asm`, written by hand in the assembly of
   `tools/dxbc-wgsl/dxbc-asm.mjs`: an indexed blur, clip distances in both stages, shadow taps with offsets, every
-  texture kind, the edge values, flow control, derivatives) and 300 random ones (`tools/dxbc-wgsl/dxbc-gen.mjs`), on
-  SwiftShader. `tests/run.sh dxbcgame`: a game's own shaders (`DXBC_GAME`), on the machine's GPU.
+  texture kind, the edge values, flow control, derivatives, syncs in control flow) and 300 random ones
+  (`tools/dxbc-wgsl/dxbc-gen.mjs`), on SwiftShader. `tests/run.sh dxbcgame`: a game's own shaders (`DXBC_GAME`), on
+  the machine's GPU.
 
 Measured on 2026-12-18 (Chrome 159; "after an event" is "differ only after a NaN, an infinity, a denormal or the
 like"):

@@ -5,10 +5,13 @@
 //     its inputs from a buffer and writes its outputs to one. A pixel shader's `main` is called from a fragment shader
 //     that writes, for its pixel, the inputs it got and the outputs `main` gave (nothing when it discarded), drawn
 //     twice: one triangle over 8 x 8 pixels whose inputs are planes (so derivatives have something to measure), and
-//     64 points of one pixel, each with inputs of its own (NaN, infinities, denormals and zeros among them);
-//   - its bytecode in the reference interpreter (dxbc-ref.mjs), from the inputs the GPU recorded.
-// Every output component the reference knows is compared: bit for bit where it is exact (integers, moves), within
-// twice its error bound where it is a float the GPU may round differently (dxbc-ref.mjs says how the bound is kept).
+//     64 points of one pixel, each with inputs of its own (NaN, infinities, denormals and zeros among them). A compute
+//     shader's `main` is called from one group of threads;
+//   - its bytecode in the reference interpreter (dxbc-ref.mjs), from the inputs the GPU recorded (a compute shader's
+//     first, which tells of a loop that would not end).
+// Every output component (a compute shader's: every word of its unordered access views) the reference knows is compared:
+// bit for bit where it is exact (integers, moves), within twice its error bound where it is a float the GPU may round
+// differently (dxbc-ref.mjs says how the bound is kept).
 // The inputs: constant buffers filled by how the shader reads each component (as a float: values between -2 and 2,
 // some larger, some exactly 0 or 1; as an integer: -1 to 7 mostly, any 32 bits sometimes, but always -1 to 7 where a
 // loop compares it, which keeps loop counts small), textures of
@@ -43,7 +46,14 @@ const fromWords = (ws, f) => f.words === 1 ? (f.scalar === 'u32' ? ws[0] : `bitc
 // ---- resources: what the WGSL declares, made and filled; the same for the reference ----
 const TEXDIM = { '1d': 'tex1d', '2d': 'tex2d', '2d_array': 'tex2darray', '3d': 'tex3d', cube: 'cube' };
 function resources(dev, code, prog, r, opts) {
-  const bind = { 0: [], 1: [], 2: [], 3: [] }, ref = { cb: {}, tex: {}, samp: {} }, made = [];
+  const bind = { 0: [], 1: [], 2: [], 3: [] }, ref = { cb: {}, tex: {}, samp: {}, mem: {} }, made = [], bufs = {};
+  // a buffer view's words, and how the shader's declaration says it is addressed
+  const buffer = (g, reg, name, d, usage) => {
+    const how = d.stride ? { stride: d.stride } : d.raw ? {} : { typed: g === 1 ? 4 : 1 }, words = new Uint32Array(d.stride ? (g === 3 ? 512 : 32) * (d.stride >>> 2) : g === 3 ? 4096 : 256);
+    for (let i = 0; i < words.length; i++) words[i] = r() < 0.6 ? asU(floatOf(r, false)) : Math.floor(r() * 9) - 1 >>> 0;
+    const buf = dev.createBuffer({ size: words.byteLength, usage: usage | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC }); dev.queue.writeBuffer(buf, 0, words); made.push(buf);
+    bind[g].push({ binding: reg, resource: { buffer: buf } }); ref.mem[name] = { words, ...how }; bufs[name] = buf;
+  };
   for (const m of code.matchAll(/^@group\((\d)\) @binding\((\d+)\) var(<[^>]*>)? (\w+): ([^;]+);$/gm)) {
     const [, g, b, space, name, type] = m, reg = +b;
     if (+g === 0) { // a constant buffer: by how each component is read
@@ -60,8 +70,10 @@ function resources(dev, code, prog, r, opts) {
       if (cmp) d.compare = fns[1 + Math.floor(r() * 6)];
       bind[2].push({ binding: reg, resource: dev.createSampler(d) });
       ref.samp[reg] = { address: [d.addressModeU, d.addressModeV, d.addressModeW].map((a) => ({ 'clamp-to-edge': 'clamp', repeat: 'wrap', 'mirror-repeat': 'mirror' }[a])), compare: d.compare || null };
-    } else if (+g === 1) {
+    } else if (+g === 1 && type === 'array<u32>') buffer(1, reg, name, prog.srv[reg] || {}, GPUBufferUsage.STORAGE);
+    else if (+g === 1) {
       const t = /^texture_(depth_)?(multisampled_)?(1d|2d_array|2d|3d|cube_array|cube)(?:<(\w+)>)?/.exec(type);
+      if (t && t[2] && !t[1]) { const m = multisampled(dev, t[4], r, made); bind[1].push({ binding: reg, resource: m.tex.createView() }); ref.tex[reg] = m.ref; continue; }
       if (!t || t[2] || t[3] === 'cube_array' || (t[1] && t[3] !== '2d' && t[3] !== 'cube' && t[3] !== '2d_array')) throw new Error(`t${reg}: ${type} is not made by the check`);
       const depth = !!t[1], dim = t[3], kind = depth ? 'depth' : { f32: 'float', u32: 'uint', i32: 'sint' }[t[4]];
       const levels = prog.implicit.has(reg) ? 1 : 3, w0 = dim === 'cube' ? 4 : 7, h0 = dim === '1d' ? 1 : dim === 'cube' ? 4 : 5, layers = dim === 'cube' ? 6 : dim === '2d_array' ? 3 : 1, d0 = dim === '3d' ? 3 : 1;
@@ -85,9 +97,37 @@ function resources(dev, code, prog, r, opts) {
       }
       bind[1].push({ binding: reg, resource: tex.createView({ dimension: { '2d_array': '2d-array', cube: 'cube' }[dim] || dim }) });
       ref.tex[reg] = { dim: TEXDIM[dim], kind, layers, levels: rl };
-    } else if (+g === 3) throw new Error('unordered access views are not made by the check');
+    } else if (+g === 3) { // unordered access views: buffers, storage textures, and textures with atomics (a buffer of texels)
+      if (name.endsWith('_size')) continue;   // (made with its texels)
+      const st = /^texture_storage_(1d|2d|2d_array|3d)<(\w+), (\w+)>$/.exec(type), dim = st ? st[1] : { 2: '1d', 3: '2d', 5: '3d', 8: '2d_array' }[prog.uav[reg]?.dim];
+      if (!st && !dim) { buffer(3, reg, name, prog.uav[reg] || {}, GPUBufferUsage.STORAGE); continue; }
+      const w0 = 16, h0 = dim === '1d' ? 1 : 12, d0 = dim === '3d' || dim === '2d_array' ? 4 : 1, comps = st && st[2].startsWith('rgba') ? 4 : 1, words = new Uint32Array(w0 * h0 * d0 * comps);
+      ref.mem[name] = { words, image: dim, w0, h0, d0, comps, format: st?.[2] };
+      if (st) {
+        const tex = dev.createTexture({ size: [w0, h0, d0], format: st[2], dimension: dim.slice(0, 2), usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC }); made.push(tex); bufs[name] = tex;
+        bind[3].push({ binding: reg, resource: tex.createView({ dimension: dim.replace('_', '-') }) });
+      } else {
+        const buf = storage(dev, words, made), size = dev.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }); made.push(size); dev.queue.writeBuffer(size, 0, new Uint32Array([w0, h0, d0, 0]));
+        bufs[name] = buf; bind[3].push({ binding: reg, resource: { buffer: buf } }, { binding: 64 + reg, resource: { buffer: size } });
+      }
+    }
   }
-  return { bind, ref, made };
+  return { bind, ref, made, bufs };
+}
+// a texture of 4 samples (WebGPU's only other count): drawn a sample at a time from a buffer, as nothing copies into one
+function multisampled(dev, scalar, r, made) {
+  const w = 7, h = 5, samples = 4, n = w * h * samples, words = new Uint32Array(n * 4), kind = { f32: 'float', u32: 'uint', i32: 'sint' }[scalar];
+  for (let i = 0; i < n * 4; i++) words[i] = kind === 'float' ? asU(unf16(0x2000 + Math.floor(r() * 0x2000) | (r() < 0.5 ? 0x8000 : 0))) : (Math.floor(r() * 9) - (kind === 'sint' ? 1 : 0)) >>> 0;
+  const format = { float: 'rgba16float', uint: 'rgba16uint', sint: 'rgba16sint' }[kind];
+  const tex = dev.createTexture({ size: [w, h], format, sampleCount: samples, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT }); made.push(tex);
+  const module = dev.createShaderModule({ code: `@group(0) @binding(0) var<storage, read> h_w: array<vec4<u32>>;
+@vertex fn vs(@builtin(vertex_index) n: u32) -> @builtin(position) vec4<f32> { return vec4<f32>(f32(n & 1u) * 4.0 - 1.0, f32(n >> 1u) * 4.0 - 1.0, 0.0, 1.0); }
+@fragment fn fs(@builtin(position) p: vec4<f32>, @builtin(sample_index) s: u32) -> @location(0) vec4<${scalar}> { return bitcast<vec4<${scalar}>>(h_w[(s * ${h}u + u32(p.y)) * ${w}u + u32(p.x)]); }` });
+  const pl = dev.createRenderPipeline({ layout: 'auto', vertex: { module }, fragment: { module, targets: [{ format }] }, multisample: { count: samples } });
+  const enc = dev.createCommandEncoder(), pass = enc.beginRenderPass({ colorAttachments: [{ view: tex.createView(), loadOp: 'clear', storeOp: 'store' }] });
+  pass.setPipeline(pl); pass.setBindGroup(0, dev.createBindGroup({ layout: pl.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: storage(dev, words, made) } }] }));
+  pass.draw(3); pass.end(); dev.queue.submit([enc.finish()]);
+  return { tex, ref: { dim: 'tex2dms', kind, layers: 1, samples, levels: [{ w, h, d: 1, data: words }] } };
 }
 // the samplers used with texel offsets
 const withOffsets = (prog) => new Set(prog.insts.filter((i) => i.op >= 0x45 && i.op <= 0x4a && i.ext.some((e) => (e & 63) === 1 && (e >>> 9) & 0xfff)).map((i) => i.ops[3].idx[0].imm));
@@ -132,7 +172,7 @@ export async function check(dev, bytes, opts = {}) {
     const rs = resources(dev, wgsl, prog, r, opts); made.push(...rs.made);
     if (info.stage === 'vertex') await vertex(dev, wgsl, info, prog, rs, r, res, made, opts);
     else if (info.stage === 'pixel') await pixel(dev, wgsl, info, prog, rs, r, res, made, opts);
-    else res.note = `a ${info.stage} shader is not checked`;
+    else await compute(dev, wgsl, prog, rs, r, res, made);
   } finally {
     const e = await dev.popErrorScope();
     if (e) res.gpuError = e.message.slice(0, 300);
@@ -162,16 +202,18 @@ function layoutOf(dev, code, compute) {
   for (const m of code.matchAll(/^@group\((\d)\) @binding\((\d+)\) var(<[^>]*>)? \w+: ([^;]+);$/gm)) {
     const g = +m[1], binding = +m[2], space = m[3] || '', type = m[4];
     let e;
-    if (space.startsWith('<uniform')) e = { buffer: { type: 'uniform' } };
+    const st = /^texture_storage_(\w+)<(\w+), (\w+)>$/.exec(type);
+    if (st) e = { storageTexture: { access: { write: 'write-only', read_write: 'read-write', read: 'read-only' }[st[3]], format: st[2], viewDimension: st[1].replace('_', '-') } };
+    else if (space.startsWith('<uniform')) e = { buffer: { type: 'uniform' } };
     else if (space.startsWith('<storage')) e = { buffer: { type: space.includes('read_write') ? 'storage' : 'read-only-storage' } };
     else if (type === 'sampler') e = { sampler: { type: 'non-filtering' } };   // (all nearest; also next to a depth texture)
     else if (type === 'sampler_comparison') e = { sampler: { type: 'comparison' } };
     else {
       const t = /^texture_(depth_)?(multisampled_)?(1d|2d_array|2d|3d|cube_array|cube)(?:<(\w+)>)?/.exec(type);
-      e = { texture: { sampleType: t[1] ? 'depth' : { f32: 'float', u32: 'uint', i32: 'sint' }[t[4]], viewDimension: t[3].replace('_', '-'), multisampled: !!t[2] } };
+      e = { texture: { sampleType: t[1] ? 'depth' : { f32: t[2] ? 'unfilterable-float' : 'float', u32: 'uint', i32: 'sint' }[t[4]], viewDimension: t[3].replace('_', '-'), multisampled: !!t[2] } };
     }
     // (the check's own: its record is written by the fragment shader, its vertices read by the vertex one)
-    const visibility = compute ? C : binding === 900 ? F : binding === 901 && g === 3 ? V : all;
+    const visibility = compute ? C : binding === 900 ? F : binding === 901 && g === 3 ? V : g === 3 ? F : all;
     groups[g].push({ binding, visibility, ...e });
   }
   const bgl = groups.map((entries) => dev.createBindGroupLayout({ entries }));
@@ -244,7 +286,7 @@ ${body.map((s) => '  ' + s).join('\n')}
       res.gpuTemps = temps.map((t, k) => Array.from(got.subarray(opts.trace.n * outWords + tempAt + 4 * k, opts.trace.n * outWords + tempAt + 4 * k + 4)).map((u) => +asF(u).toPrecision(6)));
       trace = { lane: tl, log: (i, src, dst) => res.trace.push([i.op.toString(16), src.map((u) => +asF(u).toPrecision(6)).join(' '), dst && dst.map((x) => +x.toPrecision(6)).join(' ')]) };
     }
-    const out = run(prog, { lanes: 32, trace, input, cb: rs.ref.cb, tex: rs.ref.tex, samp: rs.ref.samp });
+    const out = run(prog, { lanes: 32, trace, input, cb: rs.ref.cb, tex: rs.ref.tex, samp: rs.ref.samp, mem: rs.ref.mem });
     if (trace) res.refTemps = Array.from({ length: trace.temps.length / 4 }, (_, k) => trace.temps.slice(4 * k, 4 * k + 4).map((u) => +asF(u).toPrecision(6)));
     if (out.runaway) { res.note = 'a loop did not end on these inputs'; return; }
     for (let l = 0; l < 32; l++) {
@@ -268,8 +310,64 @@ function tally(res, draw, n, reg, c, gpu, bits, err, flg) {
   res.classes[key]++;
 }
 
+// ---- a compute shader: one group of it, at a place of its own ----
+// The reference runs first: a loop that does not end on these inputs would keep the GPU busy for minutes. What is
+// compared is every word of every unordered access view after it.
+async function compute(dev, wgsl, prog, rs, r, res, made) {
+  const [gx, gy, gz] = prog.group, G = [0, 1, 2].map(() => Math.floor(r() * 2)), lanes = gx * gy * gz;
+  const sys = (l, type) => { const at = [l % gx, Math.floor(l / gx) % gy, Math.floor(l / (gx * gy))]; return type === 36 ? [l, 0, 0, 0] : type === 33 ? [...G, 0] : type === 34 ? [...at, 0] : [at[0] + G[0] * gx, at[1] + G[1] * gy, at[2] + G[2] * gz, 0]; };
+  self.phase = 'compute: reference';
+  const reference = () => run(prog, { lanes, sys, cb: rs.ref.cb, tex: rs.ref.tex, samp: rs.ref.samp, mem: rs.ref.mem, maxIter: 1024, maxSteps: 4e6 / lanes });
+  let out = reference();
+  if (out.runaway) { // once more with small integers in every buffer
+    for (const [k, m] of Object.entries(rs.ref.mem)) if (!m.image) { for (let i = 0; i < m.words.length; i++) m.words[i] = Math.floor(r() * 5); dev.queue.writeBuffer(rs.bufs[k], 0, m.words); }
+    out = reference();
+  }
+  if (out.note) { res.note = out.note; return; }
+  const params = /^fn main\(([^)]*(?:\([^)]*\)[^)]*)*)\) \{$/m.exec(wgsl)[1], names = [...params.matchAll(/b(\d\d): /g)].map((m) => +m[1]), size = `vec3<u32>(${gx}u, ${gy}u, ${gz}u)`, at = `vec3<u32>(${G.map((x) => `${x}u`).join(', ')})`;
+  const args = names.map((n) => ({ 32: `h_l + ${at} * ${size}`, 33: at, 34: 'h_l', 36: 'h_x' }[n]));
+  const code = wgsl.replace(/^@compute @workgroup_size\([^)]*\)\nfn main\(.*\) \{$/m, () => `fn main(${params.replace(/@builtin\(\w+\) /g, '')}) {`) + `
+@compute @workgroup_size(${gx}, ${gy}, ${gz}) fn h_main(@builtin(local_invocation_id) h_l: vec3<u32>, @builtin(local_invocation_index) h_x: u32) { main(${args.join(', ')}); }
+`;
+  self.phase = 'compute: pipeline';
+  const pl = await scoped(dev, async () => {
+    const module = dev.createShaderModule({ code });
+    const msgs = (await module.getCompilationInfo()).messages.filter((m) => m.type === 'error');
+    if (msgs.length) throw new Error(`WGSL: ${msgs.map((m) => `${m.lineNum}: ${m.message}`).join(' | ')}`);
+    const lay = layoutOf(dev, code, true);
+    return Object.assign(await dev.createComputePipelineAsync({ layout: lay.layout, compute: { module, entryPoint: 'h_main' } }), { lay });
+  });
+  const enc = dev.createCommandEncoder(), pass = enc.beginComputePass(); pass.setPipeline(pl);
+  for (const [g, bg] of bindGroups(dev, pl.lay, rs, [])) pass.setBindGroup(g, bg);
+  pass.dispatchWorkgroups(1); pass.end();
+  // (a storage texture to a buffer first: rows of 256 bytes)
+  const back = [];
+  for (const [k, m] of Object.entries(rs.ref.mem)) if (k[0] === 'u') {
+    if (!m.format) { back.push([k, m, rs.bufs[k], m.words.byteLength]); continue; }
+    const tb = dev.createBuffer({ size: 256 * m.h0 * m.d0, usage: GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST }); made.push(tb);
+    enc.copyTextureToBuffer({ texture: rs.bufs[k] }, { buffer: tb, bytesPerRow: 256, rowsPerImage: m.h0 }, [m.w0, m.h0, m.d0]); back.push([k, m, tb, 256 * m.h0 * m.d0]);
+  }
+  dev.queue.submit([enc.finish()]);
+  self.phase = 'compute: run';
+  for (const [k, m, buf, bytes] of back) {
+    const got = await readBack(dev, buf, bytes, made), o = out.mem[k], raw = new DataView(got.buffer);
+    // (words that depend on the order the threads came in, as a list each appends to: the reference took one order, and
+    // how many words are not among its own is said apart, in the JSON's `sets`: no proof, but a list lost or doubled shows)
+    if (!m.format && o.f.some((f) => f & UNKNOWN)) { const n = new Map(); for (let i = 0; i < o.b.length; i++) { n.set(got[i], (n.get(got[i]) || 0) + 1); n.set(o.b[i], (n.get(o.b[i]) || 0) - 1); } (res.sets ??= {})[k] = [...n.values()].reduce((t, x) => t + Math.max(0, x), 0); }
+    for (let i = 0; i < o.b.length; i++) {
+      if (!m.format) { tally(res, 'group', i, k, 0, got[i], o.b[i], o.e[i], o.f[i]); continue; }
+      const t = Math.floor(i / m.comps), c = i % m.comps, row = Math.floor(t / m.w0) * 256, x = t % m.w0, v = asF(o.b[i]);
+      if (m.format.includes('32')) { tally(res, 'group', t, k, c, raw.getUint32(row + (x * m.comps + c) * 4, true), o.b[i], o.e[i], o.f[i]); continue; }
+      // (what the format keeps of the value)
+      const [g, want, err] = m.format === 'rgba8unorm' ? [raw.getUint8(row + x * 4 + c) / 255, Math.max(0, Math.min(1, v)), 1 / 255] : [unf16(raw.getUint16(row + (x * 4 + c) * 2, true)), v, Math.abs(v) * 2 ** -10 + 2 ** -24];
+      tally(res, 'group', t, k, c, asU(g), asU(want), o.e[i] + err, o.f[i] | (v !== v || Math.abs(v) > 65000 ? UNKNOWN : 0));
+    }
+  }
+}
+
 // ---- a pixel shader: its main called from a fragment shader that records ----
 async function pixel(dev, wgsl, info, prog, rs, r, res, made, opts) {
+  for (const [k, m] of Object.entries(rs.ref.mem)) if (k[0] === 'u') m.unknown = true;   // (every pixel writes there: nothing read back is known)
   const ins = (fields(wgsl, 'PsIn') || []).map(field), outs = (fields(wgsl, 'PsOut') || []).map(field);
   const locs = ins.filter((f) => f.attrs.startsWith('@location'));
   const hasPos = ins.some((f) => f.name === 'pos');
@@ -399,7 +497,7 @@ ${temps.map((t, k) => [0, 1, 2, 3].map((c) => `  h_rec[h_b + ${tempAt + 4 * k + 
     }
     const tl = opts.trace && opts.trace.draw === 'triangle' ? pix.findIndex(([x, y]) => y * W + x === opts.trace.n) : -1;
     const trace = tl >= 0 ? traceOf(tl, (reg) => inputsOf(recOf(...pix[tl]), pix[tl][0], pix[tl][1], 1)(reg), recOf(...pix[tl])) : null;
-    const out = run(prog, { lanes: 32, quads, trace, input: (l, reg) => inputsOf(recOf(...pix[l]), pix[l][0], pix[l][1], 1)(reg), cb: rs.ref.cb, tex: rs.ref.tex, samp: rs.ref.samp });
+    const out = run(prog, { lanes: 32, quads, trace, input: (l, reg) => inputsOf(recOf(...pix[l]), pix[l][0], pix[l][1], 1)(reg), cb: rs.ref.cb, tex: rs.ref.tex, samp: rs.ref.samp, mem: rs.ref.mem });
     if (out.runaway) { res.note = 'a loop did not end on these inputs'; return; }
     out.lanes.forEach((lane, l) => compareLane(lane, recOf(...pix[l]), 'triangle', pix[l][1] * W + pix[l][0]));
     if (trace) res.refTemps = Array.from({ length: trace.temps.length / 4 }, (_, k) => trace.temps.slice(4 * k, 4 * k + 4).map((u) => +asF(u).toPrecision(6)));
@@ -417,7 +515,7 @@ ${temps.map((t, k) => [0, 1, 2, 3].map((c) => `  h_rec[h_b + ${tempAt + 4 * k + 
     const trace = tl >= 0 ? traceOf(tl, (reg) => inputsOf(lanes[tl].base, W + lanes[tl].px, lanes[tl].py, pointW[lanes[tl].k])(reg), lanes[tl].base) : null;
     // (SV_Position.w: Direct3D's is the vertex's w, WebGPU gives 1 / w, the translation 1 / (1 / w): two roundings)
     const inputErr = (l, reg, c) => (reg === posReg && c === 3 ? 2 * 2 ** (Math.floor(Math.log2(pointW[lanes[l].k])) - 23) : 0);
-    const out = run(prog, { lanes: lanes.length, quads, trace, inputErr, input: (l, reg) => inputsOf(lanes[l].base, W + lanes[l].px, lanes[l].py, pointW[lanes[l].k])(reg), cb: rs.ref.cb, tex: rs.ref.tex, samp: rs.ref.samp });
+    const out = run(prog, { lanes: lanes.length, quads, trace, inputErr, input: (l, reg) => inputsOf(lanes[l].base, W + lanes[l].px, lanes[l].py, pointW[lanes[l].k])(reg), cb: rs.ref.cb, tex: rs.ref.tex, samp: rs.ref.samp, mem: rs.ref.mem });
     if (out.runaway) { res.note = 'a loop did not end on these inputs'; return; }
     out.lanes.forEach((lane, l) => { if (lanes[l].real) compareLane(lane, lanes[l].base, 'points', lanes[l].k); });
     if (trace) res.refTemps = Array.from({ length: trace.temps.length / 4 }, (_, k) => trace.temps.slice(4 * k, 4 * k + 4).map((u) => +asF(u).toPrecision(6)));
