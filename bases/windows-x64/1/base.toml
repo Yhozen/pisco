@@ -39,6 +39,13 @@ provides = ["galaxy64.dll"]
 [impl.libraries.galaxy]
 sources = ["rt/windows-x64/galaxy64.c"]
 
+[libraries.dsound]
+description = "DirectSound 8: buffers in guest memory mixed in software into the runtime's mixer, with position notifications (no hardware buffers, no 3D, no capture)"
+provides = ["dsound.dll"]
+
+[impl.libraries.dsound]
+sources = ["rt/windows/dsound.c"]
+
 [libraries.tobii]
 description = "Tobii's Stream Engine (stream_engine.dll), an eye tracker's client library, on a PC with no eye tracker: it starts, and finds no device"
 provides = ["stream_engine.dll"]

@@ -351,7 +351,8 @@ loads itself and Miles Sound System 6.1c beside it ([mohaa.md](mohaa.md)). What 
   `tests/gfx/gl-ffp.sh`), alpha test, fog, polygon offset, one clip plane, `glDrawPixels`, `glReadPixels`, pixel
   formats and `SwapBuffers` in gdi32. Not yet: lighting, texture coordinate generation, stencil, display lists,
   `glCopyTexSubImage2D`.
-- **DirectSound** (`[libraries.dsound]`): software buffers on the runtime's mixer (no hardware buffers, no 3D).
+- **DirectSound** (`[libraries.dsound]`): software buffers on the runtime's mixer (no hardware buffers, no 3D). One
+  source for both widths (`rt/windows/dsound.c`); `base/windows-x64` has the library too.
 - **Direct3D 11 and DXGI** (`[libraries.d3d11]`): the 64-bit base's, from the same sources
   (`rt/windows/d3d11.c`, `rt/windows/dxgi_swapchain.c`, `rt/dxgi.c`), with the display as one DXGI output, its
   modes, `ResizeTarget` and full screen. A program of our own (`fixtures/d3d11-many`: 309 shaders made at run

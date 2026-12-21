@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// fixtures/winaudio: the sound devices a 32-bit Windows program finds, as FMOD Ex, Miles and Bink drive them
-// (tests/run.sh winaudio). Each line it prints is a fact that does not depend on the machine's speed; a line that
+// fixtures/winaudio: the sound devices a Windows program finds, as FMOD Ex, Miles and Bink drive them
+// (tests/run.sh winaudio). Built for 32 and 64 bits; the 64-bit one leaves out COM's classes and msacm32, which its
+// base does not answer. Each line it prints is a fact that does not depend on the machine's speed; a line that
 // starts with "time:" is one on the app's clock, the same on every run on a virtual clock (SW_CLOCK), which
 // tests/audio/winaudio.sh checks apart. What it plays, in this order (each tone a quarter of full scale):
 //   winmm: 4 x 100 ms at 440 Hz (CALLBACK_FUNCTION), 3 x 100 ms at 550 Hz (CALLBACK_EVENT), 2 x 100 ms at 660 Hz
@@ -246,6 +247,7 @@ static void directsound(void) {
   IDirectSoundBuffer_Release(primary);
   printf("last Release of the device: %lu\n", IDirectSound8_Release(ds));
 }
+#ifndef _WIN64
 // COM's classes: DirectSound's device (initialised by the app), and Core Audio's device enumerator
 static void classes(void) {
   CoInitialize(NULL);
@@ -269,6 +271,7 @@ static void acm(void) {
   printf("acmStreamOpen(IMA ADPCM to PCM): %u%s\n", r, r ? (s ? ", a handle" : ", no handle") : "");
   if (!r) acmStreamClose(s, 0);
 }
+#endif
 
 int main(int argc, char **argv) {
   (void)argc; (void)argv;
@@ -288,8 +291,10 @@ int main(int argc, char **argv) {
   pause_reset();
   unsigned a = now(); Sleep(50); printf("time: Sleep(50) took %u ms of timeGetTime\n", now() - a);
   directsound();
+#ifndef _WIN64
   classes();
   acm();
+#endif
   printf("time: the end at %u ms\n", now());
   return 0;
 }

@@ -1,0 +1,11 @@
+LIBRARY bink2w64.dll
+EXPORTS
+BinkOpenDirectSound
+BinkSetSoundSystem
+BinkSetSoundTrack
+BinkOpen
+BinkGetError
+BinkDoFrame
+BinkNextFrame
+BinkWait
+BinkClose

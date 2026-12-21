@@ -5,7 +5,9 @@
 #   - on the virtual clock (SW_CLOCK), what it prints is fixtures/winaudio/expected.txt, its "time:" lines included,
 #     and the tones of its recording (SW_AUDIO_WAV, read by tests/audio/tones.py: when each starts and ends, its
 #     frequency and level, the largest jump in it) fixtures/winaudio/tones.txt; a second run gives the same samples;
-#   - on the host's clock, the same lines but the "time:" ones.
+#   - on the host's clock, the same lines but the "time:" ones;
+#   - built for 64 bits (base/windows-x64, whose DirectSound is the same source), on the virtual clock: the same lines
+#     up to COM's classes, which that build leaves out with msacm32, and the same tones.
 # The expected lines are our runtime's: they have not been compared with Wine yet (the machine they were made on had
 # none). Where Windows XP and Wine are known to answer otherwise, ours is a system without a capture device, without
 # Core Audio (CoCreateInstance of CLSID_MMDeviceEnumerator: REGDB_E_CLASSNOTREG) and without ACM codecs (IMA ADPCM:
@@ -30,3 +32,10 @@ echo "virtual clock: $(wc -l < fixtures/winaudio/expected.txt | tr -d ' ') lines
 run > $d/got-host.txt 2>&1 || fail "the host's clock: exit $? ($d/got-host.txt)"
 diff <(grep -v '^time:' $d/got-host.txt) <(grep -v '^time:' fixtures/winaudio/expected.txt) > $d/host.diff || { echo "the host's clock: the lines differ (< ours, > expected):"; head -12 $d/host.diff; exit 1; }
 echo "host's clock: the same lines but the times ($(grep '^time: the end' $d/got-host.txt))"
+BASE=windows-x64 tools/build-app.sh $d/winaudio64.exe $d/wasm64 > $d/lift64.log 2>&1 || fail "fixtures/winaudio did not build for 64 bits ($d/lift64.log)"
+SW_STRICT=1 SW_CLOCK=16667 SW_AUDIO_WAV=$d/sound64.wav timeout 120 node web/run-node.mjs $d/wasm64/app.wasm $d/winaudio64.exe > $d/got64.txt 2>&1 || fail "64 bits: exit $? ($d/got64.txt)"
+grep -v '^CoCreateInstance\|^Initialize\|^acm' fixtures/winaudio/expected.txt > $d/expected64.txt
+diff $d/got64.txt $d/expected64.txt > $d/64.diff || { echo "64 bits: the lines differ (< ours, > the 32-bit program's):"; head -12 $d/64.diff; exit 1; }
+python3 -I tests/audio/tones.py $d/sound64.wav > $d/tones64.txt
+diff $d/tones64.txt fixtures/winaudio/tones.txt > $d/64.diff || { echo "64 bits: the tones differ (< ours, > the 32-bit program's):"; head -12 $d/64.diff; exit 1; }
+echo "64 bits: $(wc -l < $d/expected64.txt | tr -d ' ') lines and the tones as the 32-bit program's"
