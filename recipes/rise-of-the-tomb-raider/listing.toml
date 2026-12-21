@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "game"
+title = "Rise of the Tomb Raider"
+subtitle = "20 Year Celebration"
+year = 2016
+maker = "Crystal Dynamics; ported to the PC by Nixxes"
+publisher = "Square Enix"
+blurb = "Lara Croft in Siberia, a 64-bit Windows game of 2016. Its code is built here; it does not start yet."
+about = """
+An action-adventure game of 2016 in its edition with every download, a 64-bit Windows game on Direct3D 11 and 12.
+
+PISCO builds its code from your own installed copy. Starting it, and playing it, are not there yet.
+
+We may not give it to you. If you own it on GOG, PISCO checks your installed game on your computer and builds it
+there. The files never leave your computer, and PISCO never says you are signed in to GOG Galaxy: the game runs as
+it does on a PC without the Galaxy client.
+"""
+devices = ["keyboard", "mouse"]
+
+[get.game]
+how = "Your own copy from GOG, installed: the folder that holds ROTTR.exe (build 1.0.1.2, in English)."
+page = "https://www.gog.com/game/rise_of_the_tomb_raider_20_year_celebration"
+
+# How the launcher draws its title card (docs/spec/catalogue.md#card): a gradient, the title's ink and type, a motif.
+[card]
+colours = ["#1d2b36", "#0a1016"]
+ink = "#e6dcc6"
+motif = "stripes"
+face = "wide"
