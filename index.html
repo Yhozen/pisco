@@ -1082,6 +1082,14 @@ them only on this machine before, and only the floating-point forms as wasm.</p>
 <li><b>Found:</b> the LSE <code>cas</code>, <code>swp</code>, <code>ldsmax</code>, <code>ldsmin</code>, <code>ldumax</code> and <code>ldumin</code> do not link. clang takes the alignment of <code>G</code> (1) for the address <code>MP</code> gives in <code>rt/linux-a64/a64.h</code>, and calls <code>__atomic_compare_exchange</code>, <code>__atomic_load</code> and <code>__atomic_exchange</code>, which wasm has not got. Listed in <code>tools/proofs/a64/known.txt</code> (its <code>intlink</code> line) until the fix.</li>
 </ul>
 
+<h3>Research: registers across calls, memory costs, and the GPU on a Mac <span class="d">2026-12-11</span><span class="tag">PR #269</span></h3>
+<p>Three research notes with the experiments behind them. Nothing in the lifter, the runtime or the GPU back end changes.</p>
+<ul>
+<li><b>Registers across calls</b> (<a href="https://github.com/Yhozen/pisco/blob/main/docs/research/register-summaries.md">register-summaries.md</a>, <code>tests/regsum</code>): passing only the registers a function needs, with multivalue returns, made calls 2 to 2.7 times faster; measured on an older commit.</li>
+<li><b>Memory</b> (<a href="https://github.com/Yhozen/pisco/blob/main/docs/research/memory-costs.md">memory-costs.md</a>, <code>tests/memcost</code>, <code>tests/spinwait</code>): a software page table costs 25 to 70 % on code that touches memory; a lifted spin-wait never returns, and <code>tests/spinwait/run.sh</code> shows it.</li>
+<li><b>The GPU on a Mac</b> (<a href="https://github.com/Yhozen/pisco/blob/main/docs/research/gpu-paths.md">gpu-paths.md</a>, <code>tests/gpucost</code>): on an M1 a draw through Chrome costs 0.85 microseconds and an upload 0.24 ms a MiB; the back end uploads every buffer a draw uses on every submission.</li>
+</ul>
+
 <h3>AArch64: arm64e pointer authentication, RCpc, FJCVTZS, LSE atomics, CRC32, FlagM and Darwin's system registers <span class="d">2026-12-10</span><span class="tag">PR #268</span></h3>
 <p>The AArch64 front end (<code>crates/lifter/src/a64.rs</code>, and <code>tools/multiisa/a2c/a2c.py</code> with it) now lifts what an
 arm64e program has beyond the HINT space, run as kwemu runs one: with the pointer authentication keys off. Before
