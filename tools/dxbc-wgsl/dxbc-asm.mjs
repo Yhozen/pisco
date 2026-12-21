@@ -11,9 +11,10 @@
 //   dcl_temps 1
 //   mul_sat r0.xy, -|v0.xyxx|, l(0.5, 2.0, 0, 0)
 //   ...
-// Operands: r0 v0 o0 x0[i] cb0[i] icb[i] t0 s0 l(...) oDepth null, an index as [r0.x + 2]; a source's components a
+// Operands: r0 v0 o0 x0[i] cb0[i] icb[i] t0 s0 u0 g0 l(...) oDepth null vThreadID and its kin, an index as [r0.x + 2]; a source's components a
 // swizzle (.x is .xxxx), a destination's a mask. A literal with a point, an exponent, inf or nan is a float, else an
-// integer, and 0x... its bits. Opcode suffixes: _sat, _z/_nz, _aoffimmi(u,v,w), resinfo's _uint/_rcpFloat.
+// integer, and 0x... its bits. Opcode suffixes: _sat, _z/_nz, _aoffimmi(u,v,w), resinfo's _uint/_rcpFloat,
+// sync's _uglobal, _ugroup, _g and _t.
 // Returns the container's bytes; assemble() throws with the line on anything it does not know.
 
 const OPS = {
@@ -30,7 +31,13 @@ const OPS = {
   deriv_rtx_coarse: 0x7a, deriv_rtx_fine: 0x7b, deriv_rty_coarse: 0x7c, deriv_rty_fine: 0x7d, gather4_c: 0x7e, gather4_po: 0x7f, gather4_po_c: 0x80,
   rcp: 0x81, f32tof16: 0x82, f16tof32: 0x83, uaddc: 0x84, usubb: 0x85, countbits: 0x86, firstbit_hi: 0x87, firstbit_lo: 0x88, firstbit_shi: 0x89,
   ubfe: 0x8a, ibfe: 0x8b, bfi: 0x8c, bfrev: 0x8d, swapc: 0x8e,
+  bufinfo: 0x79, dcl_thread_group: 0x9b, dcl_uav_raw: 0x9d, dcl_uav_structured: 0x9e, dcl_tgsm_raw: 0x9f, dcl_tgsm_structured: 0xa0, dcl_resource_raw: 0xa1, dcl_resource_structured: 0xa2,
+  ld_uav_typed: 0xa3, store_uav_typed: 0xa4, ld_raw: 0xa5, store_raw: 0xa6, ld_structured: 0xa7, store_structured: 0xa8, sync: 0xbe,
 };
+['and', 'or', 'xor', 'cmp_store', 'iadd', 'imax', 'imin', 'umax', 'umin'].forEach((n, k) => { OPS[`atomic_${n}`] = 0xa9 + k; });
+['iadd', 'and', 'or', 'xor', 'exch', 'cmp_exch', 'imax', 'imin', 'umax', 'umin'].forEach((n, k) => { OPS[`imm_atomic_${n}`] = 0xb4 + k; });
+// a compute shader's inputs: their operand types
+const THREAD = { vThreadID: 32, vThreadGroupID: 33, vThreadIDInGroup: 34, vThreadIDInGroupFlattened: 36 };
 const STAGES = { ps: 0, vs: 1, gs: 2, hs: 3, ds: 4, cs: 5 };
 // system values: signature names (D3D_NAME) and dcl_*_siv/sgv names (D3D10_SB_NAME)
 const SV = { sv_position: 1, sv_clipdistance: 2, sv_culldistance: 3, sv_rendertargetarrayindex: 4, sv_viewportarrayindex: 5, sv_vertexid: 6, sv_primitiveid: 7,
@@ -74,10 +81,15 @@ function operand(text, kind) {
   }
   if (s === 'null') return [(13 << 12) >>> 0];
   if (s === 'oDepth') return [(1 | (12 << 12)) >>> 0];
-  const m = /^(cb|icb|x|r|v|o|t|s)(\d*)((?:\[[^\]]*\])*)(?:\.([xyzwrgba]+))?$/.exec(s);
+  const th = /^(vThread\w+)(?:\.([xyzw]+))?$/.exec(s);
+  if (th) {
+    const c = [...(th[2] || 'xyzw')].map((ch) => XYZW[ch]); while (c.length < 4) c.push(c[c.length - 1]);
+    return [(THREAD[th[1]] === 36 ? 1 : kind === 'decl' ? 2 | ([...th[2]].reduce((m, ch) => m | 1 << XYZW[ch], 0) << 4) : 2 | (1 << 2) | (c[0] << 4) | (c[1] << 6) | (c[2] << 8) | (c[3] << 10)) | (THREAD[th[1]] << 12)].map((x) => x >>> 0);
+  }
+  const m = /^(cb|icb|x|r|v|o|t|s|u|g)(\d*)((?:\[[^\]]*\])*)(?:\.([xyzwrgba]+))?$/.exec(s);
   if (!m) throw new Error(`operand ${text}`);
   const [, kindName, num, brackets, sw] = m;
-  type = { r: 0, v: 1, o: 2, x: 3, s: 6, t: 7, cb: 8, icb: 9 }[kindName];
+  type = { r: 0, v: 1, o: 2, x: 3, s: 6, t: 7, cb: 8, icb: 9, u: 30, g: 31 }[kindName];
   const br = [...brackets.matchAll(/\[([^\]]*)\]/g)].map((b) => b[1]);
   if (num !== '') idx.push({ imm: +num });
   for (const b of br) {
@@ -90,7 +102,7 @@ function operand(text, kind) {
   let tok;
   if (type === 6) tok = 0;
   else if (kind === 'rel') tok = 2 | (2 << 2) | (XYZW[comps] << 4);
-  else if (kind === 'src' || type === 7) {
+  else if (kind === 'src' || type === 7 || ((type === 30 || type === 31) && kind === 'decl')) {
     const c = (comps || 'xyzw').split('').map((ch) => XYZW[ch]);
     while (c.length < 4) c.push(c[c.length - 1]);
     tok = 2 | (1 << 2) | (c[0] << 4) | (c[1] << 6) | (c[2] << 8) | (c[3] << 10);
@@ -164,14 +176,17 @@ export function assemble(text) {
       code.push(0x35 | (3 << 11), vals.length + 2, ...vals);
       return;
     }
-    if (name.startsWith('dcl_resource_')) {
-      const r = /^\(([^)]*)\)\s+(t\d+)$/.exec(rest), dim = DIMS[name.slice(13)];
-      if (!r || !dim) throw new Error('dcl_resource_<dimension> (<type>,<type>,<type>,<type>) t<n>');
+    const typed = /^dcl_(?:resource|uav_typed)_(\w+)$/.exec(name);
+    if (typed && DIMS[typed[1]]) {
+      const r = /^\(([^)]*)\)\s+([tu]\d+)$/.exec(rest), dim = DIMS[typed[1]];
+      if (!r) throw new Error('dcl_resource_<dimension> (<type>,<type>,<type>,<type>) t<n>');
       const rt = r[1].split(',').map((x) => RET[x.trim()]);
       ctl |= dim << 11;
       body.push(...operand(r[2], 'src'), rt[0] | (rt[1] << 4) | (rt[2] << 8) | (rt[3] << 12));
-      emit(OPS.dcl_resource, ctl, body); return;
+      emit(name.startsWith('dcl_uav') ? 0x9c : OPS.dcl_resource, ctl, body); return;
     }
+    const sync = /^sync((?:_uglobal|_ugroup|_g|_t)+)$/.exec(name);
+    if (sync) { for (const f of sync[1].slice(1).split('_')) ctl |= { t: 1, g: 2, ugroup: 4, uglobal: 8 }[f] << 11; name = 'sync'; }
     const op = OPS[name];
     if (op === undefined) throw new Error(`opcode ${name}`);
     const args = split(rest);
@@ -182,6 +197,8 @@ export function assemble(text) {
       case 0x59: if ((args[1] || 'immediateIndexed').toLowerCase() === 'dynamicindexed') ctl |= 1 << 11; body.push(...operand(args[0], 'src')); break;
       case 0x5a: if ((args[1] || '').toLowerCase() === 'mode_comparison') ctl |= 1 << 11; body.push(...operand(args[0], 'src')); break;
       case 0x5b: body.push(...operand(args[0], 'decl'), +args[1]); break;
+      case 0x9b: body.push(...args.map(Number)); break;
+      case 0x9d: case 0x9e: case 0x9f: case 0xa0: case 0xa1: case 0xa2: body.push(...operand(args[0], 'decl'), ...args.slice(1).map(Number)); break;   // (then a structure's bytes, and how many)
       case 0x5f: case 0x65: body.push(...operand(args[0], 'decl')); break;
       case 0x60: case 0x61: case 0x66: case 0x67: body.push(...operand(args[0], 'decl'), SIV[args[1]]); break;
       case 0x62: case 0x63: case 0x64: {
@@ -195,7 +212,7 @@ export function assemble(text) {
       }
       default: {
         // destinations, then sources
-        const nDst = { 0x26: 2, 0x51: 2, 0x4e: 2, 0x4d: 2, 0x84: 2, 0x85: 2, 0x8e: 2 }[op] ?? (args.length && ![0x03, 0x08, 0x0d, 0x1f, 0x3f, 0x4c, 0x06].includes(op) ? 1 : 0);
+        const nDst = { 0x26: 2, 0x51: 2, 0x4e: 2, 0x4d: 2, 0x84: 2, 0x85: 2, ...Object.fromEntries([0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((k) => [0xb4 + k, 2])), 0x8e: 2, 0xbe: 0 }[op] ?? (args.length && ![0x03, 0x08, 0x0d, 0x1f, 0x3f, 0x4c, 0x06].includes(op) ? 1 : 0);
         args.forEach((a, k) => body.push(...operand(a, k < nDst ? 'dst' : 'src')));
       }
     }

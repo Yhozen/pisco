@@ -597,7 +597,10 @@ fn table_bound_by_jump(insns: &BTreeMap<u64, Instruction>, load: &Instruction, i
 /// its branch went bound R. d3dcompiler_47's switches split by a binary search (`mov eax,r8d; cmp r8d,0x151; jbe X`
 /// ... `X: je; cmp eax,0xd4; ja default; movzx eax,byte [r10+r8+itab]`), its compare against a register set to a
 /// constant (`mov esi,8` ... `cmp ecx,esi; ja`).
-fn path_bound(insns: &BTreeMap<u64, Instruction>, at: &Instruction, index: Register) -> Option<u64> {
+///
+/// `kept`: the constant a register that is not written on that path holds at an address on every path there, if it
+/// does (kept_const); None: such a compare bounds nothing.
+fn path_bound(insns: &BTreeMap<u64, Instruction>, at: &Instruction, index: Register, kept: Option<&dyn Fn(Register, u64) -> Option<u64>>) -> Option<u64> {
     let mut path: Vec<&Instruction> = Vec::new();
     let mut cur = at.ip();
     for _ in 0..256 {
@@ -619,7 +622,8 @@ fn path_bound(insns: &BTreeMap<u64, Instruction>, at: &Instruction, index: Regis
     for (k, i) in path.iter().enumerate() {
         if i.mnemonic() == Mnemonic::Cmp && i.op_kind(0) == OpKind::Register && k + 2 < path.len() + 1 {
             let n = if is_imm(i.op_kind(1)) { Some(i.immediate(1) & 0xFFFF_FFFF) } else if i.op_kind(1) == OpKind::Register {
-                class.get(&i.op_register(1).full_register()).and_then(|c| konst.get(c)).copied() } else { None };
+                let r = i.op_register(1).full_register();
+                match (class.get(&r), kept) { (Some(c), _) => konst.get(c).copied(), (None, Some(k)) => k(r, i.ip()), (None, None) => None } } else { None };
             let (Some(j), Some(n)) = (path.get(k + 1), n) else { continue };
             let after = path.get(k + 2).map_or(at.ip(), |a| a.ip());
             if j.flow_control() != FlowControl::ConditionalBranch || j.near_branch_target() == j.next_ip() { continue; }
@@ -660,6 +664,100 @@ fn path_bound(insns: &BTreeMap<u64, Instruction>, at: &Instruction, index: Regis
     }
     let b = class.get(&index).and_then(|c| bound.get(c)).copied()?;
     (b < 4096).then_some(b + 1)
+}
+/// The constant a register a call does not change (RBX, RBP, RSI, RDI, R12 to R15) holds at `at` in a 64-bit PE
+/// function, if it holds the same one on every path from the entry: a forward propagation of that one register over
+/// the code of the function and its chained chunks (`code`, decoded from `entry` and swept over each of its ranges,
+/// `ranges`). A `mov` of a constant into its 32 or 64 bits sets it; any other write of it or of a part of it (a
+/// `pop`, `xchg`, `lea`, arithmetic, a `setcc` of its low byte, a string instruction) leaves it unknown; a call keeps
+/// it (the registers taken are the ones a call keeps). The entry starts unknown (the caller's value), and so does an
+/// address something outside the function may enter by (outside_entries: an export, a pointer the relocations name,
+/// a direct call's target, another function's start).
+/// Assumed, and optimistic there: code no branch of the function is seen to reach (a case of a table not resolved
+/// yet, or bytes the sweep decoded that are no instructions) starts from what the register holds at the function's
+/// jumps through a register or memory, as if nothing outside the function jumped into it. A write anywhere in that
+/// code still counts. MSVC keeps a switch's bound so (Rise of the Tomb Raider's bit reader at 0x140bcc900: `mov
+/// esi,7` at the entry and again after the blocks that use ESI otherwise, `cmp eax,esi; ja default` in a chained
+/// chunk after a join, where no single path leads back to a `mov`).
+fn kept_const(img: &Image, code: &BTreeMap<u64, Instruction>, entry: u64, ranges: &[(u64, u64)], r: Register, at: u64) -> Option<u64> {
+    if !matches!(r, Register::RBX | Register::RBP | Register::RSI | Register::RDI | Register::R12 | Register::R13 | Register::R14 | Register::R15) { return None; }
+    #[derive(Clone, Copy, PartialEq)]
+    enum V { Unreached, K(u64), Unknown }
+    let join = |a: V, b: V| match (a, b) { (V::Unreached, x) | (x, V::Unreached) => x, (V::K(x), V::K(y)) if x == y => V::K(x), _ => V::Unknown };
+    let mut info = InstructionInfoFactory::new();
+    // what each instruction makes of the register: None keeps it, Some(v) sets it to v
+    let mut sets: BTreeMap<u64, Option<V>> = BTreeMap::new();
+    let mut succ: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
+    let mut has_pred: BTreeSet<u64> = BTreeSet::new();
+    let mut indirect: Vec<u64> = Vec::new();
+    for i in code.values() {
+        let writes = info.info(i).used_registers().iter().any(|u| u.register().full_register() == r
+            && matches!(u.access(), OpAccess::Write | OpAccess::CondWrite | OpAccess::ReadWrite | OpAccess::ReadCondWrite));
+        let set = if !writes { None }
+            else if i.mnemonic() == Mnemonic::Mov && i.op_kind(0) == OpKind::Register && is_imm(i.op_kind(1)) && i.op0_register().size() >= 4 {
+                Some(V::K(if i.op0_register().size() == 4 { i.immediate(1) & 0xFFFF_FFFF } else { i.immediate(1) }))
+            } else { Some(V::Unknown) };
+        sets.insert(i.ip(), set);
+        let mut next = Vec::new();
+        match i.flow_control() {
+            FlowControl::Next | FlowControl::Call | FlowControl::IndirectCall => next.push(i.next_ip()),
+            FlowControl::ConditionalBranch => { next.push(i.next_ip()); if is_near(i) { next.push(i.near_branch_target()); } }
+            FlowControl::UnconditionalBranch if is_near(i) => next.push(i.near_branch_target()),
+            FlowControl::IndirectBranch => indirect.push(i.ip()),
+            _ => {}
+        }
+        next.retain(|t| code.contains_key(t));
+        for &t in &next { has_pred.insert(t); }
+        succ.insert(i.ip(), next);
+    }
+    let out = |a: u64, v: V| sets[&a].unwrap_or(v);
+    let outside = outside_entries(img);
+    let own_start = |a: u64| ranges.iter().any(|&(b, _)| b == a);
+    let orphans: Vec<u64> = code.keys().copied().filter(|a| *a != entry && !has_pred.contains(a)).collect();
+    let mut inn: BTreeMap<u64, V> = code.keys().map(|&a| (a, if a == entry || (outside.contains(&a) && !own_start(a)) { V::Unknown } else { V::Unreached })).collect();
+    let mut work: Vec<u64> = inn.iter().filter(|(_, v)| **v == V::Unknown).map(|(a, _)| *a).collect();
+    let mut steps = 0u32;
+    loop {
+        while let Some(a) = work.pop() {
+            steps += 1;
+            if steps > 1 << 22 { return None; }
+            let o = out(a, inn[&a]);
+            for &t in &succ[&a] { let n = join(inn[&t], o); if n != inn[&t] { inn.insert(t, n); work.push(t); } }
+        }
+        let ind = indirect.iter().fold(V::Unreached, |v, &a| join(v, out(a, inn[&a])));
+        for &a in &orphans { let n = join(inn[&a], ind); if n != inn[&a] { inn.insert(a, n); work.push(a); } }
+        if work.is_empty() { break; }
+    }
+    match inn.get(&at) { Some(V::K(k)) => Some(*k), _ => None }
+}
+/// The addresses of an image's code that something may enter from elsewhere: its exports, the pointers its
+/// relocations name, the targets of its direct calls (a linear sweep), its exception table's function starts. Found
+/// once per image.
+fn outside_entries(img: &Image) -> std::sync::Arc<BTreeSet<u64>> {
+    static CACHE: std::sync::Mutex<Vec<(u64, std::sync::Arc<BTreeSet<u64>>)>> = std::sync::Mutex::new(Vec::new());
+    let key = img.text.first().map_or(0, |t| t.0);
+    let mut c = CACHE.lock().unwrap();
+    if let Some((_, r)) = c.iter().find(|(k, _)| *k == key) { return r.clone(); }
+    let mut out: BTreeSet<u64> = img.pdata.keys().copied().collect();
+    out.extend(img.exports.iter().map(|e| e.2));
+    for &a in &img.relocs {
+        let Some(b) = img.bytes(a) else { continue };
+        let v = if img.bits == 64 { if b.len() < 8 { continue } u64::from_le_bytes(b[..8].try_into().unwrap()) } else { if b.len() < 4 { continue } u64::from(u32::from_le_bytes(b[..4].try_into().unwrap())) };
+        if img.is_code(v) { out.insert(v); }
+    }
+    for &(lo, hi) in &img.text {
+        let Some(b) = img.bytes(lo) else { continue };
+        let b = &b[..b.len().min((hi - lo) as usize)];
+        let mut d = Decoder::with_ip(img.bits, b, lo, DecoderOptions::NONE);
+        let mut i = Instruction::default();
+        while d.can_decode() {
+            d.decode_out(&mut i);
+            if i.flow_control() == FlowControl::Call && is_near(&i) { out.insert(i.near_branch_target()); }
+        }
+    }
+    let r = std::sync::Arc::new(out);
+    c.push((key, r.clone()));
+    r
 }
 /// The bound of a table whose index was copied through memory the compare does not name (GCC at -O2 with the index
 /// spilt twice: `cmp dword [rsp-0x1c],5; ja default; mov r10,[rsp-8]; movsxd r10,[rbx+r10*4]`): the `cmp X,N` and
@@ -965,9 +1063,9 @@ fn jump_table_nth(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruc
                 let blk: Vec<&Instruction> = prev_block.iter().copied().filter(|i| i.ip() <= m.ip()).collect();
                 if blk.iter().any(|i| i.ip() == m.ip()) { table_bound(&blk, m.ip(), j) } else { None }
             };
-            let nj = path_bound(insns, m, j).or_else(|| sim_at(m.ip(), j)).or_else(|| table_bound(&prev, m.ip(), j))
+            let nj = path_bound(insns, m, j, None).or_else(|| sim_at(m.ip(), j)).or_else(|| table_bound(&prev, m.ip(), j))
                 .or_else(|| own(m)).or_else(|| table_bound_by_jump(insns, m, j, chunk));
-            if dbg { eprintln!("  index table's bound: path {:?} own {:?} by jump {:?} sim {:?} order {:?}", path_bound(insns, m, j), own(m), table_bound_by_jump(insns, m, j, chunk), sim_at(m.ip(), j), table_bound(&prev, m.ip(), j)); }
+            if dbg { eprintln!("  index table's bound: path {:?} own {:?} by jump {:?} sim {:?} order {:?}", path_bound(insns, m, j, None), own(m), table_bound_by_jump(insns, m, j, chunk), sim_at(m.ip(), j), table_bound(&prev, m.ip(), j)); }
             if let Some(nj) = nj.filter(|&n| n <= 1 << 16) {
                 let itab = tv.wrapping_add(m.memory_displacement64());
                 let max = (0..nj).filter_map(|k| if word { img.bytes(itab + 2 * k).filter(|b| b.len() >= 2).map(|b| u64::from(u16::from_le_bytes([b[0], b[1]]))) } else { img.u8(itab + k).map(u64::from) }).max();
@@ -992,10 +1090,22 @@ fn jump_table_nth(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruc
     let in_block = prev_block.iter().any(|i| i.ip() == load.ip());
     if dbg { eprintln!("  bounds: index table {bound:?} block {:?} provable {provable:?} by branch {:?} sim {:?} order {:?} guard {:?}", if in_block { table_bound(&prev_block, load.ip(), index) } else { None },
         table_bound_by_branch(insns, &load, index), sim_at(load.ip(), index), table_bound(&prev, load.ip(), index), guard_bound(&prev, load.ip())); }
-    let bound = bound.or_else(|| if chunk { path_bound(insns, &load, index) } else { None });
+    let bound = bound.or_else(|| if chunk { path_bound(insns, &load, index, None) } else { None });
     let bound = bound.or_else(|| if in_block { table_bound(&prev_block, load.ip(), index) } else { None }).or(provable).or_else(|| table_bound_by_jump(insns, &load, index, chunk))
         .or_else(|| sim_at(load.ip(), index)).or_else(|| table_bound(&prev, load.ip(), index))
-        .or_else(|| guard_bound(&prev, load.ip())).or_else(|| path_bound(insns, &load, index));
+        .or_else(|| guard_bound(&prev, load.ip())).or_else(|| path_bound(insns, &load, index, None));
+    // last, and only where nothing else bounds the table and no range lets it be read without a bound (so only a
+    // table that was left unresolved): a compare against a register the function keeps a constant in (kept_const), on
+    // a 64-bit PE whose exception table says where the function starts. Its targets must then be code inside the
+    // function's ranges (its exception-table entry's and its chained chunks'), as a table read again must be
+    let family = if bound.is_none() && range.is_none() && !img.elf && img.bits == 64 {
+        img.pdata.range(..=jmp.ip()).next_back().filter(|(_, &e)| jmp.ip() < e).and_then(|(&chunk, _)| {
+            let root = chunk_root(img, chunk).unwrap_or(chunk);
+            Some((func_ranges(img, root)?, family_code(img, root)?, root))
+        })
+    } else { None };
+    let bound = bound.or_else(|| family.as_ref().and_then(|(ranges, code, root)| path_bound(insns, &load, index, Some(&|r, at| kept_const(img, code, *root, ranges, r, at)))));
+    let kept_ranges = family.as_ref().filter(|_| bound.is_some()).map(|(r, _, _)| r.clone());
     // an index that is a bit's number (`bsf` of a mask, bionic's string functions): at most the register's width,
     // and the table may be shorter (its entries up to the first that is not code)
     let by_provable = provable.is_some_and(|p| bound == Some(p));
@@ -1056,22 +1166,27 @@ fn jump_table_nth(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruc
     // a target may be in another part of the function (GCC's .cold): any code will do
     let inside = |t: u64| img.is_code(t) && t >= lo && t < hi && starts.as_ref().map_or(true, |s| s.contains(&t));
     let mut out = Vec::new();
-    let in_func = |t: u64| range.is_some_and(|(a, b)| t >= a && t < b);
     // A bound the index's type gives (a byte: 256) is only how far the table may go, read while its entries are code.
     // Past the table's real end the next tables' entries, taken against this base, land in other functions, some
     // mid-instruction (busybox's cmdtxt: 81 entries read for about 25, one inside a `cmp` of expand_one_var, decoded
     // as a far jump). Such a read stops at the first entry outside the function or not where an instruction starts
-    // in a sweep of it.
-    let spec_starts: Option<BTreeSet<u64>> = (bit_index && !unbounded).then_some(range).flatten().map(|(a, b)| {
-        let mut set = BTreeSet::new();
-        if let Some(by) = img.bytes(a) {
-            let by = &by[..by.len().min(b.saturating_sub(a).min(1 << 20) as usize)];
-            let mut d = Decoder::with_ip(img.bits, by, a, DecoderOptions::NONE);
-            let mut i = Instruction::default();
-            while d.can_decode() { d.decode_out(&mut i); if i.is_invalid() { break; } set.insert(i.ip()); }
+    // in a sweep of it. The function is its chained chunks too (LF5): MSVC moves a switch's rare cases, often its
+    // default, into one.
+    let spec = bit_index && !unbounded && range.is_some();
+    let parts: Vec<(u64, u64)> = match range {
+        Some((a, b)) if spec || extend => {
+            let mut v = vec![(a, b)];
+            if !img.elf && img.bits == 64 {
+                if let Some(f) = img.pdata.range(..=a).next_back().filter(|(_, &e)| a < e).and_then(|(&c, _)| func_ranges(img, chunk_root(img, c).unwrap_or(c))) {
+                    v.extend(f.into_iter().filter(|p| *p != (a, b)));
+                }
+            }
+            v
         }
-        set
-    });
+        _ => Vec::new(),
+    };
+    let in_func = |t: u64| parts.iter().any(|&(a, b)| t >= a && t < b);
+    let spec_code = |t: u64| parts.iter().any(|&(a, b)| t >= a && t < b && sweep_starts(img, a, b).contains(&t));
     let limit = if extend { bound.unwrap_or(0).max(256) } else { bound.unwrap_or(1024) };
     for k in 0..limit.min(4096) {
         let width = if load.memory_index_scale() == 8 { 8 } else { 4 };
@@ -1091,7 +1206,7 @@ fn jump_table_nth(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruc
             let Some(e) = img.u32(table + k * 4) else { break };
             if load.mnemonic() == Mnemonic::Movsxd { rebase.wrapping_add(e as i32 as i64 as u64) } else { rebase.wrapping_add(u64::from(e)) }
         };
-        if out.len() >= 2 && spec_starts.as_ref().is_some_and(|s| !in_func(t) || !s.contains(&t)) { break; }
+        if out.len() >= 2 && spec && !spec_code(t) { break; }
         if !inside(t) {
             // a table of absolute addresses bounded by a mask (`and eax,0x7f`) may be shorter than the mask says
             // (Lua's 83 opcodes in 128): its entries up to the first that is not code
@@ -1104,10 +1219,35 @@ fn jump_table_nth(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruc
         out.push(t);
     }
     if unbounded && out.len() < 2 { return None; }
+    if let Some(r) = &kept_ranges {
+        // (every entry up to the bound: a read cut short by the next object the code names is no table either)
+        if out.len() as u64 != bound.unwrap_or(0) || !out.iter().all(|&t| img.is_code(t) && r.iter().any(|&(b, e)| t >= b && t < e)) {
+            if dbg { eprintln!("  an entry short of the bound or outside the function's ranges: no table"); }
+            return None;
+        }
+        if std::env::var_os("LIFTER_DEBUG").is_some() { eprintln!("table bounded by a register the function keeps a constant in: jmp at 0x{:x}, table 0x{table:x}, {} entries", jmp.ip(), out.len()); }
+    }
     if unbounded && std::env::var_os("LIFTER_DEBUG").is_some() { eprintln!("table read without bound: jmp at 0x{:x}, table 0x{table:x}, function 0x{lo:x}..0x{hi:x}: {:x?}", jmp.ip(), out); }
     let sure = !unbounded && !bit_index;
     if sure && !out.is_empty() && !img.elf { bounded_tables(|m| m.insert(jmp.ip(), out.clone())); }
     (!out.is_empty()).then_some((out, sure))
+}
+
+/// Where the instructions of the code from `a` to `b` (at most 1 MiB) start in a sweep of it, up to the first bytes that
+/// are none. Kept: a function's tables, and a function decoded again, ask for the same code.
+fn sweep_starts(img: &Image, a: u64, b: u64) -> std::sync::Arc<BTreeSet<u64>> {
+    static KEPT: std::sync::Mutex<BTreeMap<(u64, u64), std::sync::Arc<BTreeSet<u64>>>> = std::sync::Mutex::new(BTreeMap::new());
+    if let Some(s) = KEPT.lock().unwrap().get(&(a, b)) { return s.clone(); }
+    let mut set = BTreeSet::new();
+    if let Some(by) = img.bytes(a) {
+        let by = &by[..by.len().min(b.saturating_sub(a).min(1 << 20) as usize)];
+        let mut d = Decoder::with_ip(img.bits, by, a, DecoderOptions::NONE);
+        let mut i = Instruction::default();
+        while d.can_decode() { d.decode_out(&mut i); if i.is_invalid() { break; } set.insert(i.ip()); }
+    }
+    let set = std::sync::Arc::new(set);
+    KEPT.lock().unwrap().insert((a, b), set.clone());
+    set
 }
 
 /// Where a value is while it is followed backwards through a function (registers as full registers).
@@ -4907,8 +5047,8 @@ fn chain_root(img: &Image, entry: u64) -> Option<u64> {
 /// lift's one merged image (a static: the lifter reads one).
 type Families = (BTreeMap<u64, u64>, BTreeMap<u64, Vec<(u64, u64)>>);   // chunk -> root; root -> its ranges
 fn families(img: &Image) -> &'static Families {
-    static FAMILIES: std::sync::OnceLock<Families> = std::sync::OnceLock::new();
-    FAMILIES.get_or_init(|| {
+    static FAMILIES: std::sync::OnceLock<(u64, Families)> = std::sync::OnceLock::new();
+    let find = || {
         let mut roots = BTreeMap::new();
         let mut ranges: BTreeMap<u64, Vec<(u64, u64)>> = BTreeMap::new();
         for (&b, &e) in &img.pdata {
@@ -4919,7 +5059,12 @@ fn families(img: &Image) -> &'static Families {
         }
         for (r, v) in ranges.iter_mut() { v.insert(0, (*r, img.pdata[r])); }
         (roots, ranges)
-    })
+    };
+    let key = img.text.first().map_or(0, |t| t.0);
+    let f = FAMILIES.get_or_init(|| (key, find()));
+    if f.0 == key { return &f.1; }
+    // another image than the first one asked for: a unit test's (each its own); not kept
+    Box::leak(Box::new(find()))
 }
 /// A chained chunk's root (LF5): the chunk is no function of its own, its code is the root's.
 fn chunk_root(img: &Image, b: u64) -> Option<u64> {
@@ -4938,13 +5083,17 @@ fn func_ranges(img: &Image, entry: u64) -> Option<Vec<(u64, u64)>> {
     }
 }
 fn chunk_context(img: &Image, ip: u64) -> Option<std::sync::Arc<BTreeMap<u64, Instruction>>> {
-    static CTX: std::sync::Mutex<BTreeMap<u64, std::sync::Arc<BTreeMap<u64, Instruction>>>> = std::sync::Mutex::new(BTreeMap::new());
-    let (roots, ranges) = families(img);
+    let (roots, _) = families(img);
     let (&chunk, &end) = img.pdata.range(..=ip).next_back()?;
     if ip >= end { return None; }
-    let root = *roots.get(&chunk)?;
+    family_code(img, *roots.get(&chunk)?)
+}
+/// The code of the function whose exception-table entry starts at `root` and of its chained chunks: decoded from the
+/// root through its branches, then swept over each range
+fn family_code(img: &Image, root: u64) -> Option<std::sync::Arc<BTreeMap<u64, Instruction>>> {
+    static CTX: std::sync::Mutex<BTreeMap<u64, std::sync::Arc<BTreeMap<u64, Instruction>>>> = std::sync::Mutex::new(BTreeMap::new());
     if let Some(c) = CTX.lock().unwrap().get(&root) { return Some(c.clone()); }
-    let family = ranges.get(&root)?;
+    let family = &func_ranges(img, root)?;
     let inside = |t: u64| family.iter().any(|&(b, e)| t >= b && t < e);
     let mut insns = BTreeMap::new();
     let mut work = vec![root];
@@ -5103,6 +5252,79 @@ mod tests {
         let (func, _, _) = decode_func(&img, f, &BTreeSet::from([f]));
         let cases: BTreeSet<u64> = func.tables.get(&(f + 0x2f)).expect("the jump's table").iter().copied().collect();
         assert_eq!(cases, BTreeSet::from([f + 0x31, f + 0x37, f + 0x3d, f + 0x43]));
+    }
+    fn hex(h: &str) -> Vec<u8> { (0..h.len()).step_by(2).map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap()).collect() }
+    /// A function of two parts at RVA 0x1000, as MSVC splits one: `code` (at most 0x100 bytes), the first part up to
+    /// 0x40 and the second, a chunk with an exception-table entry chained to the first's (UNW_FLAG_CHAININFO, LF5),
+    /// from there to `end`; what follows it to `text_end` is data in the code section (a table). The table of the
+    /// `jmp` at `jmp`, if the function has one
+    fn two_part_table(base: u64, mut text: Vec<u8>, end: u64, text_end: u64, jmp: u64) -> Option<BTreeSet<u64>> {
+        assert!(text.len() <= 0x100);
+        text.resize(0x100, 0xcc);
+        // the unwind information, at RVA 0x1100: the first part's (version 1, no codes), and at 0x1108 the chunk's,
+        // chained to the first part's exception-table entry
+        text.extend([1, 0, 0, 0, 0, 0, 0, 0, 0x21, 0, 0, 0]);
+        for v in [0x1000u32, 0x1040, 0x1100] { text.extend(v.to_le_bytes()); }
+        let n = text.len() as u64;
+        let f = base + 0x1000;
+        let img = Image { bits: 64, base, entry: f, sections: vec![(f, text, n)], raw: vec![0x400], dirs: vec![(0, 0); 16], stack_reserve: 1 << 20,
+            fixed: false, orig_base: base, text: vec![(f, f + text_end)], pdata: BTreeMap::from([(f, f + 0x40), (f + 0x40, f + end)]),
+            unwind: BTreeMap::from([(f, base + 0x1100), (f + 0x40, base + 0x1108)]), imports: Vec::new(), relocs: Vec::new(), size: 0x2000,
+            is_dll: false, exports: Vec::new(), ranges: vec![(base, base + 0x2000)], elf: false, seeds: Vec::new(), named: BTreeMap::new(),
+            patched: BTreeSet::new(), jumps: BTreeMap::new(), ps5: false, machine: false, reloc_values: Vec::new(), dos: false,
+            dos_fixups: Vec::new(), dos_stack: 0 };
+        let (func, _, _) = decode_func(&img, f, &BTreeSet::from([f]));
+        func.tables.get(&(f + jmp)).map(|t| t.iter().copied().collect())
+    }
+    /// A switch in the second part of a function and its cases in the first (assembled from a file by hand). The
+    /// first, `root`: `push rsi; mov esi,7; mov eax,[rcx]; test eax,eax; je chunk`, a second way into the chunk, and at
+    /// 0x24 four cases, each `mov eax,N; pop rsi; ret`. The chunk, at 0x40: `test edx,edx; jne J; add eax,1; J: cmp
+    /// eax,esi; ja default; lea r8,[base]; mov ecx,[r8+rax*4+T]; add rcx,r8; jmp rcx; default: xor eax,eax; pop rsi;
+    /// ret`, and the table's eight entries after it
+    fn chunked_switch(base: u64, root: &str) -> Option<BTreeSet<u64>> {
+        let mut text = hex(root);
+        assert_eq!(text.len(), 0x40);
+        text.extend(hex("85d2750383c00139f077144c8d05aeefffff418b8c80641000004c01c1ffe131c05ec3cc"));
+        text.extend(hex("241000002b1000003210000039100000241000002b1000003210000039100000"));   // at RVA 0x1064
+        two_part_table(base, text, 0x63, 0x64, 0x5d)
+    }
+    /// The bound in a register the function keeps a constant in, as in Rise of the Tomb Raider's bit reader
+    /// (0x140bcc900): ESI is 7 at the entry, another path writes it otherwise and sets 7 again before it joins
+    /// (`or esi,-1; shl esi,cl; mov [rdx],esi; mov esi,7; jmp chunk`). The compare is after a join in the chunk, where
+    /// no single path leads back to a `mov`, and the cases are in the other part: the switch was left unresolved
+    #[test]
+    fn a_table_bounded_by_a_register_the_function_keeps_a_constant_in() {
+        let base = 0x1_4100_0000;
+        let f = base + 0x1000;
+        assert_eq!(chunked_switch(base, "56be070000008b0185c0743483ceffd3e68932be07000000eb26ccccccccccccccccccccb80a0000005ec3b80b0000005ec3b80c0000005ec3b80d0000005ec3"),
+            Some(BTreeSet::from([f + 0x24, f + 0x2b, f + 0x32, f + 0x39])));
+    }
+    /// The same, but the other path reaches the chunk with what `or esi,-1; shl esi,cl` left: no bound, no table
+    #[test]
+    fn a_kept_register_another_path_changes_bounds_nothing() {
+        assert_eq!(chunked_switch(0x1_4200_0000, "56be070000008b0185c0743483ceffd3e68932eb2bccccccccccccccccccccccccccccccb80a0000005ec3b80b0000005ec3b80c0000005ec3b80d0000005ec3"), None);
+    }
+    /// The same, but the other path sets ESI to 9: two constants, no bound, no table
+    #[test]
+    fn a_kept_register_with_two_constants_bounds_nothing() {
+        assert_eq!(chunked_switch(0x1_4300_0000, "56be070000008b0185c07434be09000000eb2dccccccccccccccccccccccccccccccccccb80a0000005ec3b80b0000005ec3b80c0000005ec3b80d0000005ec3"), None);
+    }
+    /// A table indexed by `and eax,0xf`, two of whose 16 entries go to the function's default in a chained chunk (MSVC
+    /// moves a switch's rare cases, often its default, into one; Rise of the Tomb Raider's 0x14039d09b). A bound the
+    /// index's type gives is read while the entries are code of the function, which is its chunks too: the read
+    /// stopped at the second entry in the chunk, and the case only the entries after it name was not lifted. The
+    /// first part: `push rsi; mov eax,[rcx]; and eax,0xf; lea r8,[base]; mov ecx,[r8+rax*4+T]; add rcx,r8; jmp rcx`
+    /// and five cases `mov eax,N; pop rsi; ret`. The chunk, at 0x40: `mov eax,-1; pop rsi; ret`; then the table
+    #[test]
+    fn a_table_read_into_a_chained_chunk_of_its_function() {
+        let base = 0x1_4400_0000;
+        let f = base + 0x1000;
+        let mut text = hex("568b0183e00f4c8d05f3efffff418b8c80481000004c01c1ffe1b8010000005ec3b8020000005ec3b8030000005ec3b8040000005ec3b8050000005ec3cccccc");
+        text.extend(hex("b8ffffffff5ec3cc"));
+        // dflt, c1, c2, c3, c4, c1, c2, c3, c4, dflt, c5, c1, c2, c3, c4, c5
+        text.extend(hex("401000001a10000021100000281000002f1000001a10000021100000281000002f10000040100000361000001a10000021100000281000002f10000036100000"));
+        let cases: BTreeSet<u64> = [0x40u64, 0x1a, 0x21, 0x28, 0x2f, 0x36].iter().map(|o| f + o).collect();
+        assert_eq!(two_part_table(base, text, 0x47, 0x48, 0x18), Some(cases));
     }
     /// A 32-bit switch whose compare and branch have x87 code between them (MSVC 6, MOHAA's 0x4e78a7..0x4e78fc, written
     /// again here by hand): `cmp eax,5; fild; fsubr; fstp; fld; ja; jmp [eax*4+T]`. The x87 instructions write C1,
