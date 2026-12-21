@@ -20,7 +20,7 @@ export async function openState({ q, app, log, tell }) {
   const db = await lib.connect(file); await db.exec('PRAGMA cache_size=-65536').catch(() => {});   // (a 64 MiB page cache)
   const afs = await lib.AgentFS.openWith(db);
   const say = (s) => log(`state: ${s}`);
-  // the saves: read now, written as the app saves (main.js's persist, in order)
+  // the saves: read now, written as the app saves (main.js's storeFile, in order)
   return {
     file,
     readSaves: async () => { const s = await readSaves(afs, app); if (s.length) say(`${s.length} file(s) of ${app} from ${file}`); return s; },

@@ -15,13 +15,14 @@ import { Ring, words } from './ring.js';
 import { memWrite, memFill, memCopy, memWait } from './memops.js';
 import { Counts, EXECUTE_LATE } from './counts.js';
 import { sentBook, rangesWith, rangesWithout, rangesPart, word4, WRITE_ONLY } from './sent.js';
+import { overComputeLimits } from './compute-limits.js';
 import { pipelineLayouts, sampledIn, ofDirect3D11 } from './layouts.js';
 import { startExplicit } from './explicit.js';
 import { isExplicit } from './records.js';
 import { translate, isDxbc, withoutClipDistances } from './dxbc2wgsl.js';
 import { isSpirv, shaderDigest, psoTrailer, specValue } from './spirv.js';
 import { passProbe as makePassProbe } from './probe.js';
-import { pipelinePolicy, pipelineStats, keyOf, stageNames, parseName, PipelineRecord, FrameBudget, warmUp, pixelIo, vertexFor, commonState, guessDescriptor } from './pipelines.js';
+import { pipelinePolicy, pipelineStats, keyOf, stageNames, parseName, PipelineRecord, FrameBudget, warmUp, pixelIo, vertexFor, commonState, guessDescriptor, isPatches } from './pipelines.js';
 // (the name of the fragment stage that has no output: no shader's digest)
 const NO_OUTPUT = 'none';
 
@@ -69,6 +70,8 @@ const renderableAlways = (f) => f && !isDepth(f) && !/snorm|^bc|rg11b10|rgb9e5|1
 const DRAWN_AS = { rgba8snorm: 'rgba16float', rg8snorm: 'rg16float', r8snorm: 'r16float', rgba16snorm: 'rgba16float', rg16snorm: 'rg16float', r16snorm: 'r16float',
   rgba16unorm: 'rgba16float', rg16unorm: 'rg16float', r16unorm: 'r16float' };
 const blockOf = (f) => (f && f.startsWith('bc') ? 4 : 1);
+// a level's width or height as a copy takes it: whole blocks (a 2 x 2 level of a block-compressed texture is one of 4 x 4)
+const inBlocks = (n, f) => Math.ceil(n / blockOf(f)) * blockOf(f);
 const L_CONSTANTS = GPU.L_CONSTANTS, L_DRAW = GPU.L_DRAW, L_DRAW_INDEXED = GPU.L_DRAW_INDEXED, L_SCISSORS = GPU.L_SCISSORS, L_VIEWPORTS = GPU.L_VIEWPORTS;
 const L_TABLE = GPU.L_TABLE, L_BLEND_FACTOR = GPU.L_BLEND_FACTOR, L_STENCIL_REF = GPU.L_STENCIL_REF;
 const u64 = (lo, hi) => hi * 4294967296 + lo; // GPU addresses fit a double
@@ -581,7 +584,10 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     if (formats && !cs.storage?.get(formats) && !(await reload(cs))) { pipelineCache.set(key, null); return null; }
     if (formats) cs = storageAs(cs, formats);
     pipeStats.made++; pipeStats.compute++;
-    try { pl = await device.createComputePipelineAsync({ layout: 'auto', compute: programmable(p, cs, 0, 'compute', -1, texels) }); } catch (e) { pipeStats.failed++; log(`gpu: compute pipeline ${p.id}: ${e.message}`); pl = null; }
+    try { pl = await device.createComputePipelineAsync({ layout: 'auto', compute: programmable(p, cs, 0, 'compute', -1, texels) }); } catch (e) {
+      const over = overComputeLimits(device.limits, cs.info.workgroup, await reload(cs) ? cs.code : '');
+      pipeStats.failed++; log(`gpu: compute pipeline ${p.id}, shader ${cs.digest}: ${over ? `not run, over this device's limits: ${over}` : e.message}`); pl = null;
+    }
     pl && (pl.stages = [cs], pl.visibility = [0]);
     pipelineCache.set(key, pl);
     return pl;
@@ -1279,6 +1285,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // A draw returns nothing when it is done, or a promise when it had to wait (the first draws of a pipeline: its
     // shaders and the pipeline are made). A frame of thousands of draws spent much of the page's time in the awaits.
     const draw = (indexed, args, ibOverride, indirect) => {
+      // (inside an occlusion query it counts as one sample seen, as a draw whose pipeline is not made: notReady)
+      if (isPatches(st.topo)) { if (st.active.size) counts.draw(-1, st.active); return skip('patches: WebGPU has no tessellation'); }
       const p = psos.get(st.pso); if (!p || p.kind !== 0) return skip('no graphics pipeline state');
       if (indirect && !argsBuffer(indirect, indexed ? 20 : 16)) return skip('an indirect draw without its buffer');
       if (st.active.size && !qs) { endPass(); qs = device.createQuerySet({ type: 'occlusion', count: 4096 }); temps.push(qs); } // passes need it from their start
@@ -1343,7 +1351,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
           const ds = w.slice(a + 1 + 8 * nrt, a + 9 + 8 * nrt); s.dsv = ds[0] ? ds : null; targets = undefined; break;
         }
         case GPU.L_DRAW: case GPU.L_DRAW_INDEXED: case GPU.L_DRAW_INDIRECT: case GPU.L_DRAW_INDEXED_INDIRECT: case GPU.L_DRAW_INDEXED_X: {
-          if (!work) break;
+          if (!work || isPatches(s.topo)) break;
           const p = psos.get(s.pso); if (!p || p.kind !== 0 || (p.shaders && needsViews(p))) break;
           if (targets === undefined) {
             const colors = s.rts.map(rtView), depth = s.dsv && s.dsv[0] ? dsView(s.dsv) : null, any = colors.find(Boolean) || depth;
@@ -1729,7 +1737,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
             const wd = Math.max(1, s.width >> ms.mipLevel), ht = Math.max(1, s.height >> ms.mipLevel);
             // (an array's slice is its subresource's; a 3D texture's depth is the box's)
             const dep = s.dim === 3 ? (box ? box[5] - box[2] : Math.max(1, s.depth >> ms.mipLevel)) : 1;
-            enc.copyTextureToTexture({ texture: s.gpu, mipLevel: ms.mipLevel, origin: { x: box ? box[0] : 0, y: box ? box[1] : 0, z: s.dim === 3 ? (box ? box[2] : 0) : ms.layer } }, { texture: d.gpu, mipLevel: md.mipLevel, origin: { x: a[10], y: a[11], z: d.dim === 3 ? a[12] : md.layer } }, { width: box ? box[3] - box[0] : wd, height: box ? box[4] - box[1] : ht, depthOrArrayLayers: dep });
+            enc.copyTextureToTexture({ texture: s.gpu, mipLevel: ms.mipLevel, origin: { x: box ? box[0] : 0, y: box ? box[1] : 0, z: s.dim === 3 ? (box ? box[2] : 0) : ms.layer } }, { texture: d.gpu, mipLevel: md.mipLevel, origin: { x: a[10], y: a[11], z: d.dim === 3 ? a[12] : md.layer } }, { width: inBlocks(box ? box[3] - box[0] : wd, s.format), height: inBlocks(box ? box[4] - box[1] : ht, s.format), depthOrArrayLayers: dep });
           }
           break;
         }
@@ -1738,7 +1746,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
           const d = res.get(a[0]), s = res.get(a[1]); if (!d || !s) break;
           wroteTexture(d);
           if (d.dim === 0) { useBuffer(s); const n4 = Math.min(s.gpu.size, d.gpu.size); enc.copyBufferToBuffer(s.gpu, 0, d.gpu, 0, n4); wrote(d, 0, n4); }
-          else { syncTitleTexture(s); for (let m = 0; m < Math.min(s.mips, d.mips); m++) enc.copyTextureToTexture({ texture: s.gpu, mipLevel: m }, { texture: d.gpu, mipLevel: m }, { width: Math.max(1, s.width >> m), height: Math.max(1, s.height >> m), depthOrArrayLayers: s.dim === 3 ? Math.max(1, s.depth >> m) : s.depth }); }
+          else { syncTitleTexture(s); for (let m = 0; m < Math.min(s.mips, d.mips); m++) enc.copyTextureToTexture({ texture: s.gpu, mipLevel: m }, { texture: d.gpu, mipLevel: m }, { width: inBlocks(Math.max(1, s.width >> m), s.format), height: inBlocks(Math.max(1, s.height >> m), s.format), depthOrArrayLayers: s.dim === 3 ? Math.max(1, s.depth >> m) : s.depth }); }
           break;
         }
         case GPU.L_QUERY_RESOLVE: counts.resolve(a[0], a[1], a[2], a[3], a[4], u64(a[5], a[6])); break;

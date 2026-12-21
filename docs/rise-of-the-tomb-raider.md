@@ -167,6 +167,19 @@ So the answers about ownership come from GOG's code, not from Galaxy: a PC witho
 ones. The runtime answers for Galaxy as it does for BioShock: nobody signed in (the library `galaxy` of
 `base/windows-x64`, `rt/windows-x64/galaxy64.c`; `tests/run.sh win64libs` calls it as the wrapper does).
 
+**Saves through the wrapper.** GOG's page on the wrapper says its storage works on the local file system with no
+client and nobody signed in, so `IStorage`'s file methods keep files here; only the shared files' methods, which need
+GOG's servers, are not answered. They are ordinary files in
+`%LocalAppData%\GOG.com\Galaxy\Applications\<client id>\Storage\Shared\Files`, kept between runs with the rest of
+the user's folders ([windows.md](spec/platforms/windows.md#what-is-kept)). The client id is the one the wrapper gives
+`Init`; the secret beside it is not read. Nothing goes to GOG's cloud. What GOG's documents leave open, and what is
+done here:
+- Which error a missing file or a bad name gives: a runtime error, and an invalid argument. `FileExists` of a missing
+  file is false with no error.
+- What a buffer too short for a name gets: an empty name and an invalid argument.
+- A name that is not a relative path of portable parts (`..`, an absolute path, a backslash, `nul.txt`) is refused.
+- `GetFileNameByIndex` gives names in lower case: PISCO's file system keeps no other. A name finds its file in any case.
+
 **`Galaxy64.dll`** is the SDK 1.152.10 (BioShock's was 1.131.1), 4.65 million instructions with its own networking
 and cryptography (WS2_32, bcrypt, CRYPT32; AVX-512, AES-NI and SHA instructions). The wrapper asks for 13 of its
 functions: `Init`, `Shutdown`, `ProcessData`, `GetError`, and the accessors `User`, `Friends`, `Matchmaking`, `Utils`,
@@ -201,7 +214,7 @@ Its class names (RTTI) show deferred contexts and command lists on Direct3D 11 (
 resources.
 
 PISCO's Direct3D 11 front end has these interfaces, but it refuses to make hull and domain shaders (`E_NOTIMPL`)
-and leaves out the draws that use a geometry shader. The DXGI front end answers `IDXGIFactory5`'s
+and leaves out the draws of patches and the draws that use a geometry shader. The DXGI front end answers `IDXGIFactory5`'s
 `CheckFeatureSupport` (no tearing) and `IDXGISwapChain1` to `4`. What it lacks for this game is in the shaders.
 
 The Direct3D 12 path is not the one to take first. PISCO's Direct3D 12 front end carries only vertex, pixel and
@@ -224,27 +237,26 @@ descriptions (its string: "game pipeline cache"), used only on that path.
 
 What the shaders ask:
 
-- **Geometry shaders**: the exe's 66 all take points and emit one triangle strip of 4, 6, 8, 10 or 18 vertices, with
-  only `SV_Position` among their outputs: points made into quads and small fans (likely the depth of field's bokeh
-  and sprites). HBAO+ has one more.
+- **Geometry shaders**: the exe's 66 all take points and emit one triangle strip of 4, 6, 8, 10 or 18 vertices, without
+  a cut; 64 give a position and one more register (likely the depth of field's bokeh and sprites). They read 1 to 7
+  constant buffers, and 32 of them a texture. HBAO+ has one more.
 - **Tessellation**: 88 hull and 146 domain shaders, and 4,643 vertex shaders in the archives (2 in the exe) without
   `SV_Position`, which feed control points to them. The game has a `Tessellation` setting.
 - **Textures**: 26,922 pixel shaders bind more than 16 textures, up to 41; the highest register is `t59` in a pixel
   shader and `t120` in a vertex shader. Pixel shaders use up to 5 samplers and 8 constant buffers, vertex shaders up
   to 9. Six pixel shaders write unordered access views; 18 write `SV_Depth`.
 
-`web/gpu/dxbc2wgsl.js`, as it is, translated:
+`web/gpu/dxbc2wgsl.js` translates (2026-12-21):
 
-- of the exe's 900: 827. It refused the 66 geometry shaders, one `ps_4_1` for the `lod` instruction (opcode 0x6c),
-  one compute shader for `sample_pos` (0x6e), two for `gather4_po` with an offset that is not a constant, and three
-  that read a `t#` register they do not declare.
-- of the archives' 113,373: 112,798, in 28 s in Node on the M1. It refused 341 pixel shaders for `lod`, and the 88
-  hull and 146 domain shaders. The WGSL is 2.53 GB.
-- naga 30.0.2 accepted 287 of 298 translations sampled across the archives. The 11 it refused are all control-point
-  vertex shaders: "Vertex shaders must return `@builtin(position)`".
+- of the exe's 900: all 834 that are not geometry shaders. It was 827: `lod`, `sample_pos`, `gather4_po` with an offset
+  that varies and the size of an unordered access view were missing. 32 more compute shaders that ask for such a
+  size had been given another texture's.
+- of the archives' 113,373: 113,139, all but the 88 hull and 146 domain shaders, in 30 s in Node on the M1. It was
+  112,798, without the 341 pixel shaders with `lod`. The WGSL is 2.57 GB.
+- naga 30.0.2 accepts every one of the exe's 44 that are new or changed, the 341, and 554 sampled of the archives'
+  new or changed ones. It had refused the 4,643 vertex shaders without a position; these now draw nothing.
 
-So the translator lacks two instructions (`lod`, `sample_pos`), a varying `gather4_po` offset and one
-undeclared-register case. The large gaps are tessellation and geometry shaders, which WebGPU does not have.
+The large gaps are tessellation and geometry shaders, which WebGPU does not have.
 
 On WebGPU, 41 textures a stage is over the default of 16 but under the 48 that Chrome gives on the M1's GPU
 ([ezengine.md](ezengine.md#on-a-macs-gpu)); on an adapter of 16 the back end must fold them as it does for
@@ -335,9 +347,12 @@ by ranges, which BioShock's 22 GB already does.
 - **Network**: WS2_32, WININET's `InternetGetConnectedState` and `InternetOpenUrlA`, Crashpad's uploads (CRYPT32,
   through `crashpad_handler.exe` and named pipes). Nothing the game needs to run.
 - **Saves**: `profile.dat`, `save%d.dat`, `lastauto.dat`, `lastbackup.dat`, `lastcamp.dat`, `replay.dat`,
-  `croftmanor.dat`, `colddarkness.dat`, written by a `SaveFileHelper` under a folder from
-  `SHGetFolderPathW(CSIDL_PERSONAL)` (0x1408c3562), so under Documents; the subfolder was not traced. `CSIDL_APPDATA`
-  is also asked (0x140c96680).
+  `croftmanor.dat`, `colddarkness.dat`, named by a `SaveFileHelper`. The exe has a call for the Documents folder
+  (`SHGetFolderPathW(CSIDL_PERSONAL)`, 0x1408c3562), and this page first said that the saves go there. That was a guess
+  from the code. Run in Node, the game saves through the wrapper and Galaxy's storage ([above](#the-stores)):
+  `Inventory.json` (24 bytes) is written there at the first start, and a second start reads it before it writes
+  anything. No file was made under Documents in 7,200 frames. No `.dat` save was made either: the run does not get as
+  far as a game, so where those go is not seen yet. `CSIDL_APPDATA` is also asked (0x140c96680): Crashpad's settings.
 - **Settings**: the registry key above, with the subkeys `Graphics`, `Input` and `Eyetracking`; among the values
   `Fullscreen`, `ExclusiveFullscreen`, `VSync`, `Tessellation`, `AmbientOcclusionQuality`, `DOFQuality`, `TressFX`,
   `EnableDX12`, `AsyncCompute`, `MaxMultiGPUCount` and `FirstRun`.
@@ -391,7 +406,7 @@ a window's size; its arguments would hold `-nolauncher`.
 ### The three hardest problems
 
 1. **Tessellation and geometry shaders.** WebGPU has neither. The exe's 66 geometry shaders all turn a point into one
-   strip of at most 18 vertices with only a position, so each can become a vertex shader that reads its point from a
+   strip of at most 18 vertices, so each can become a vertex shader that reads its point from a
    buffer and makes `vertex_index / n` the point: work of days. Tessellation is harder. The game has 88 hull and
    146 domain shaders and 4,643 vertex shaders that feed them, and only a compute pass that tessellates into a
    vertex buffer could draw them. The first try is the `Tessellation` setting off. **I would stop** if, with it off,
@@ -409,8 +424,8 @@ a window's size; its arguments would hold `-nolauncher`.
    (BioShock's measure). **I would stop** if the first level needs more than about 10 GB in Chrome's processes even
    with the lowest texture setting, since the Mac would then page and the frame rate would mean nothing.
 
-Not among the three, but to watch: Galaxy's storage. If the game saves through `ISteamRemoteStorage` and so through
-Galaxy's `IStorage`, the 64-bit Galaxy answer needs a storage that keeps files, which BioShock did not need.
+Not among the three, and done since: Galaxy's storage. The game saves through `ISteamRemoteStorage` and so through
+Galaxy's `IStorage`, which BioShock did not need; the 64-bit Galaxy answer keeps its files ([above](#the-stores)).
 
 ### What already covers parts
 
@@ -516,6 +531,6 @@ What the start needed, each a pull request of its own with its test:
 - `EnableDX12`'s default, and what the game does on its first run without the registry's values.
 - Whether `SteamAPI_Init` goes on because of `init_always_true` (likely, not traced to the byte).
 - Which output FMOD picks first.
-- The saves' folder under Documents.
+- Where the numbered saves (`save%d.dat`) go: Galaxy's storage, as `Inventory.json` does, or Documents.
 - Whether the game makes hull and domain shaders when `Tessellation` is off.
 - What `lastauto.dat` in the install folder is for.

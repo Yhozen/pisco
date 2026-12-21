@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // node tools/dxbc-wgsl/diffcheck.mjs [options] <file or folder>...: the differential check of the DXBC translator
 // (diff-page.mjs) on every DXBC container found in the files (by its magic, as tools/shader-prep.mjs finds them; one a
-// digest; a .asm file is assembled by dxbc-asm.mjs), in headless Chrome: each vertex and pixel shader's WGSL run on the
-// GPU and its bytecode in the reference interpreter (dxbc-ref.mjs) on the same random inputs, every output compared.
+// digest; a .asm file is assembled by dxbc-asm.mjs), in headless Chrome: each shader's WGSL run on the GPU and its
+// bytecode in the reference interpreter (dxbc-ref.mjs) on the same random inputs, every output compared (a compute
+// shader's: what it leaves in its unordered access views).
 //   --gpu host|swiftshader   the machine's GPU or Chrome's software one (default swiftshader; CI has only that)
 //   --seed <n>               the inputs' seed (default 1); --limit <n> the first n shaders; --json <file> every result
 //   --random <n>             n shaders of dxbc-gen.mjs too (from the seed)
@@ -72,12 +73,12 @@ if (opt.wgsl) {
 
 // ---- the page ----
 const page = `<!doctype html><title>diffcheck</title><script type="module">
-import { check } from '/tools/dxbc-wgsl/diff-page.mjs';
+import { check } from '/tools/dxbc-wgsl/diff-page.mjs'; import { computeLimits } from '/web/gpu/compute-limits.js';
 let dev = null, lost = 0;
 async function device() {
   if (dev) return dev;
   const a = await navigator.gpu.requestAdapter(); if (!a) throw new Error('no WebGPU adapter');
-  const requiredFeatures = ['clip-distances', 'float32-filterable'].filter((f) => a.features.has(f)), requiredLimits = {};
+  const requiredFeatures = ['clip-distances', 'float32-filterable'].filter((f) => a.features.has(f)), requiredLimits = computeLimits(a.limits);
   for (const k of ['maxStorageBuffersPerShaderStage', 'maxSampledTexturesPerShaderStage', 'maxSamplersPerShaderStage', 'maxInterStageShaderVariables', 'maxBindingsPerBindGroup', 'maxUniformBuffersPerShaderStage', 'maxStorageBuffersInFragmentStage', 'maxStorageBuffersInVertexStage']) if (k in a.limits) requiredLimits[k] = a.limits[k];
   dev = await a.requestDevice({ requiredFeatures, requiredLimits });
   dev.lost.then(() => { dev = null; lost++; });
@@ -109,7 +110,7 @@ window.batch = async (from, to, seeds) => {
 };
 window.ready = true;
 </script>`;
-const serve = new Set(['tools/dxbc-wgsl/diff-page.mjs', 'tools/dxbc-wgsl/dxbc-ref.mjs', 'web/gpu/dxbc2wgsl.js']);
+const serve = new Set(['tools/dxbc-wgsl/diff-page.mjs', 'tools/dxbc-wgsl/dxbc-ref.mjs', 'web/gpu/dxbc2wgsl.js', 'web/gpu/compute-limits.js']);
 const server = http.createServer((q, s) => {
   const u = decodeURIComponent(new URL(q.url, 'http://x').pathname);
   if (u === '/' ) { s.writeHead(200, { 'content-type': 'text/html' }); s.end(page); return; }
@@ -180,6 +181,7 @@ if (opt.json) fs.writeFileSync(opt.json, JSON.stringify(results, null, 1));
 
 // ---- the report ----
 const by = {}, classes = {}, errors = {}, notes = {};
+const sets = [0, 0];
 let plain = 0, explained = 0, agree = 0, notRun = 0;
 // (a class explains a difference when one of its events is what WebGPU does not promise to do as Direct3D does: a NaN,
 // an infinity, a denormal... The translator itself gives Direct3D's min, max, saturate, ftoi and ftou of a NaN or past
@@ -195,14 +197,18 @@ for (const r of results) {
   if (r.error) { const k = r.error.replace(/\b[0-9a-f]{32}\b/g, '<digest>').replace(/\d+/g, 'N'); (errors[k] ??= []).push(r.from || r.digest); continue; }
   const s = by[r.stage] ??= { n: 0, bad: 0, checked: 0, unknown: 0, notRun: 0 };
   s.n++; s.checked += r.checked; s.unknown += r.unknown;
+  if (r.sets) { sets[0]++; if (Object.values(r.sets).every((x) => !x)) sets[1]++; }
+  // (a run after which the reference knew nothing it could compare is not one that agrees)
+  if (!r.note && !r.bad && !r.checked && r.unknown) r.note = 'every value depends on what the reference cannot know (the order threads come in, a value near a boundary)';
   if (r.note) { s.notRun++; notRun++; (notes[r.note] ??= []).push(r.from || r.digest); } else if (!r.bad) agree++;
   if (r.bad) { s.bad++; for (const [k, n] of Object.entries(r.classes)) { const c = classes[`${r.stage}: ${k}`] ??= { shaders: 0, values: 0, example: r.from || r.digest, m: r.mismatches.find((m) => m.events === k) }; c.shaders++; c.values += n; } if (Object.keys(r.classes).some(unexplained)) plain++; else explained++; }
 }
 console.log(`diffcheck: ${list.length} shaders on ${info || opt.gpu}, ${((Date.now() - t0) / 1000).toFixed(0)} s, seed ${opt.seed}${lost ? `, the device was lost ${lost} times` : ''}${restarts ? `, Chrome started again ${restarts} times` : ''}`);
-for (const [st, s] of Object.entries(by)) console.log(`  ${st}: ${s.n} shaders, ${s.n - s.bad - s.notRun} agree on all ${s.checked} values compared (${s.unknown} not compared: the reference cannot know them), ${s.bad} differ${s.notRun ? `, ${s.notRun} not run` : ''}`);
+for (const [st, s] of Object.entries(by)) console.log(`  ${st}: ${s.n} shaders, ${s.n - s.bad - s.notRun} agree on all ${s.checked} values compared (${s.unknown} not compared: the reference cannot know them), ${s.bad} differ${s.notRun ? `, ${s.notRun} not compared` : ''}`);
 for (const [k, c] of Object.entries(classes).sort((a, b) => b[1].shaders - a[1].shaders)) console.log(`  differ, ${k}: ${c.shaders} shaders, ${c.values} values (${c.example}: ${JSON.stringify(c.m)})`);
-for (const [k, d] of Object.entries(notes)) console.log(`  not run, ${k}: ${d.length} (${d.slice(0, 3).join(' ')})`);
+if (sets[0]) console.log(`  ${sets[0]} compute shaders write words that depend on the order of threads: in ${sets[1]} they are the same words as in one order the reference took, in any place`);
+for (const [k, d] of Object.entries(notes)) console.log(`  not compared, ${k}: ${d.length} (${d.slice(0, 3).join(' ')})`);
 for (const [k, d] of Object.entries(errors)) console.log(`  failed, ${k}: ${d.length} (${d.slice(0, 3).join(' ')})`);
 const failed = Object.values(errors).reduce((n, d) => n + d.length, 0);
-console.log(`diffcheck: ${list.length} shaders: ${agree} agree, ${explained} differ only after a NaN, an infinity, a denormal or the like, ${plain} differ otherwise, ${notRun} not run, ${failed} failed`);
+console.log(`diffcheck: ${list.length} shaders: ${agree} agree, ${explained} differ only after a NaN, an infinity, a denormal or the like, ${plain} differ otherwise, ${notRun} not compared, ${failed} failed`);
 end(plain || failed ? 1 : 0);

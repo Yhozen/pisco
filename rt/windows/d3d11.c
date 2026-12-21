@@ -61,7 +61,7 @@ typedef struct Res {
   u32 writes;                                              // (SW_D3D11_STATS) a dynamic vertex or index buffer: the times it was mapped to write
 } Res;
 typedef struct { D11 o; Res *res; u32 w[8]; u32 format, dim; u64 first, count; } View; // w: the descriptor's words (rt/d3d12_cmd.h)
-typedef struct { D11 o; u8 *code; u32 size, pso, n_t, n_s; } Shader; // pso: a compute shader's pipeline state, once made; n_t, n_s: its highest t and s register + 1
+typedef struct { D11 o; u8 *code; u32 size, pso, n_t, n_s, told; } Shader; // pso: a compute shader's pipeline state, once made; told: the calls a skipped draw with it was said for (a geometry shader, a vertex shader of patches); n_t, n_s: its highest t and s register + 1
 typedef struct { D11 o; u8 *elems; u32 n, bytes; } Layout;                            // D3D11_INPUT_ELEMENT_DESCs, names copied (bytes: theirs)
 typedef struct { D11 o; u8 desc[328]; } State;                                       // the D3D12 form of a blend, rasterizer or depth state; a sampler's descriptor
 typedef struct Query { D11 o; u32 type, misc, done; u64 t; struct Res *buf; } Query; // done: the batch of its End; t: a timestamp's time; buf: an occlusion count's
@@ -1191,10 +1191,26 @@ static void batch_start(Ctx *x) {
   for (u32 i = 0; i < x->n_counting; i++) { u32 *p = emit(x, GPU_L_QUERY_BEGIN, 4); p[0] = x->counting[i]->o.id; p[1] = 0; p[2] = 0; p[3] = 1; }
 }
 // what a draw needs said before it: the pipeline state, root signature, tables, buffers, targets, viewports
-static int prepare_draw(Ctx *x) {
+// (n, inst, first: of the call, for a line; an indirect call's are the GPU's, 0 here)
+enum { DRAW, DRAW_INSTANCED, DRAW_INDEXED, DRAW_INDEXED_INSTANCED, DRAW_INDIRECT, DRAW_INDEXED_INDIRECT };
+static void not_drawn(Ctx *x, Shader *s, const char *what, int call, u32 n, u32 inst, u32 first) { // once a shader and call: which one, and what was drawn with it
+  static const char *const name[] = {"Draw", "DrawInstanced", "DrawIndexed", "DrawIndexedInstanced", "DrawInstancedIndirect", "DrawIndexedInstancedIndirect"};
+  if (s->told >> call & 1) return;
+  s->told |= 1u << call;
+  char d[33] = ""; for (u32 i = 0; i < 16 && s->size >= 20; i++) snprintf(d + 2 * i, 3, "%02x", s->code[4 + i]);
+  rt_log("d3d11: a draw %s: shader %s, %s, topology %u, %u vertices or indices, %u instances, first %u", what, d, name[call], x->topology, n, inst, first);
+}
+static int prepare_draw(Ctx *x, int call, u32 n, u32 inst, u32 first) {
   Stage *vs = &x->st[0], *ps = &x->st[1];
   if (!vs->shader) { static int told; if (!told++) rt_log("d3d11: a draw without a vertex shader: skipped"); return 0; }
-  if (x->gs) { static int told; if (!told++) rt_log("d3d11: a draw with a geometry shader: skipped (WebGPU has no geometry stage)"); return 0; }
+  if (x->topology >= 33 && x->topology <= 64) { // a list of patches of 1 to 32 control points: for a hull and a domain shader, never as triangles
+    not_drawn(x, (Shader *)vs->shader, "of patches: skipped (WebGPU has no tessellation; this is its vertex shader)", call, n, inst, first);
+    batch_start(x);
+    // (the back end counts it: a draw of no vertices, so that an older one draws nothing either)
+    if (x->topology != x->topo_sent) { emit(x, GPU_L_TOPOLOGY, 1)[0] = x->topology; x->topo_sent = x->topology; }
+    memset(emit(x, GPU_L_DRAW, 4), 0, 16); return 0;
+  }
+  if (x->gs) { not_drawn(x, (Shader *)x->gs, "with a geometry shader: skipped (WebGPU has no geometry stage)", call, n, inst, first); return 0; }
   arena_room(x);
   batch_start(x);
   if (!(x->tables_sent & SENT_ROOT)) { x->tables_sent |= SENT_ROOT; u32 *p = emit(x, GPU_L_ROOTSIG, 2); p[0] = 0; p[1] = root_signature(0); }
@@ -1259,10 +1275,10 @@ static int prepare_draw(Ctx *x) {
   }
   return 1;
 }
-IMP(d3d11, Context_Draw) { CTX; if (!prepare_draw(x)) return; u32 *p = emit(x, GPU_L_DRAW, 4); p[0] = (u32)ARG(1); p[1] = 1; p[2] = (u32)ARG(2); p[3] = 0; } // (vertices, first)
-IMP(d3d11, Context_DrawInstanced) { CTX; if (!prepare_draw(x)) return; u32 *p = emit(x, GPU_L_DRAW, 4); p[0] = (u32)ARG(1); p[1] = (u32)ARG(2); p[2] = (u32)ARG(3); p[3] = (u32)ARG(4); }
-IMP(d3d11, Context_DrawIndexed) { CTX; if (!prepare_draw(x)) return; u32 *p = emit(x, GPU_L_DRAW_INDEXED, 5); p[0] = (u32)ARG(1); p[1] = 1; p[2] = (u32)ARG(2); p[3] = (u32)ARG(3); p[4] = 0; } // (indices, first, base vertex)
-IMP(d3d11, Context_DrawIndexedInstanced) { CTX; if (!prepare_draw(x)) return; u32 *p = emit(x, GPU_L_DRAW_INDEXED, 5); p[0] = (u32)ARG(1); p[1] = (u32)ARG(2); p[2] = (u32)ARG(3); p[3] = (u32)ARG(4); p[4] = (u32)ARG(5); }
+IMP(d3d11, Context_Draw) { CTX; if (!prepare_draw(x, DRAW, (u32)ARG(1), 1, (u32)ARG(2))) return; u32 *p = emit(x, GPU_L_DRAW, 4); p[0] = (u32)ARG(1); p[1] = 1; p[2] = (u32)ARG(2); p[3] = 0; } // (vertices, first)
+IMP(d3d11, Context_DrawInstanced) { CTX; if (!prepare_draw(x, DRAW_INSTANCED, (u32)ARG(1), (u32)ARG(2), (u32)ARG(3))) return; u32 *p = emit(x, GPU_L_DRAW, 4); p[0] = (u32)ARG(1); p[1] = (u32)ARG(2); p[2] = (u32)ARG(3); p[3] = (u32)ARG(4); }
+IMP(d3d11, Context_DrawIndexed) { CTX; if (!prepare_draw(x, DRAW_INDEXED, (u32)ARG(1), 1, (u32)ARG(2))) return; u32 *p = emit(x, GPU_L_DRAW_INDEXED, 5); p[0] = (u32)ARG(1); p[1] = 1; p[2] = (u32)ARG(2); p[3] = (u32)ARG(3); p[4] = 0; } // (indices, first, base vertex)
+IMP(d3d11, Context_DrawIndexedInstanced) { CTX; if (!prepare_draw(x, DRAW_INDEXED_INSTANCED, (u32)ARG(1), (u32)ARG(2), (u32)ARG(3))) return; u32 *p = emit(x, GPU_L_DRAW_INDEXED, 5); p[0] = (u32)ARG(1); p[1] = (u32)ARG(2); p[2] = (u32)ARG(3); p[3] = (u32)ARG(4); p[4] = (u32)ARG(5); }
 // the arguments of an indirect draw or dispatch stay on the GPU (a compute shader may have written them): the words
 // name the buffer and the offset into it, from the slot it is at now. `bytes`: the arguments' size. An offset that is
 // not a multiple of 4 or runs past the buffer is a call Direct3D 11's debug layer refuses: dropped, said once
@@ -1272,7 +1288,7 @@ static int indirect_at(Res *r, u32 off, u32 bytes, u64 *at) {
 }
 static void draw_indirect(Ctx *x, u32 op, u64 buf, u32 off, u32 bytes) { // (buffer, offset)
   Res *r = res_of(buf); u64 at;
-  if (!indirect_at(r, off, bytes, &at) || !prepare_draw(x)) return;
+  if (!indirect_at(r, off, bytes, &at) || !prepare_draw(x, op == GPU_L_DRAW_INDIRECT ? DRAW_INDIRECT : DRAW_INDEXED_INDIRECT, 0, 0, 0)) return;
   at = slot_off(r) + off;   // (prepare_draw may have waited for the GPU; the slot is the same)
   u32 *p = emit(x, op, 3); p[0] = gpu_id(r); p[1] = (u32)at; p[2] = (u32)(at >> 32);
   use_buffer(x, r);

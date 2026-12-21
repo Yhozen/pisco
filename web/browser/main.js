@@ -49,6 +49,7 @@ import { statsLine } from '../gpu/pipelines.js';
 import { readImage, httpSource, opfsSource, fileUrl, Drive, driveName } from '../image.mjs';
 import { createKernel } from '../kernel.mjs';
 import { memoryImport, appMemory, checkMemory } from '../memory64.mjs';
+import { keeper, noticeLine } from './kept.js';
 const q = new URLSearchParams(location.search);
 const status = document.getElementById('status'), out = document.getElementById('out'), canvas = document.getElementById('screen');
 // the workers' messages to this page: on a channel of its own (two players on one origin do not hear each other)
@@ -361,7 +362,7 @@ let scripted = null, playKeys = null, playWin32 = null;
 window.swKeys = (list) => { scripted = list; if (playKeys) playKeys(list); if (playWin32) playWin32(list); };
 
 // ---- the app's persistent storage (S:\): OPFS, one folder per app ----
-let storeDir = null, storeQueue = Promise.resolve(), pageState = null;   // (pageState: &state=, web/browser/state.js)
+let storeDir = null, pageState = null;   // (pageState: &state=, web/browser/state.js)
 async function openStore(key) {
   const root = await navigator.storage.getDirectory();
   const top = await root.getDirectoryHandle('pisco', { create: true });
@@ -375,14 +376,15 @@ async function openStore(key) {
   }
   return files;
 }
-function persist(m) {
-  if (pageState) { storeQueue = storeQueue.then(() => pageState.persist(m)).catch((e) => log(`state: ${e.message}`)); return; }
-  storeQueue = storeQueue.then(async () => {
-    if (!storeDir) return;
-    if (m.save) { const h = await storeDir.getFileHandle(encodeURIComponent(m.save.name), { create: true }); const w = await h.createWritable(); await w.write(m.save.data); await w.close(); console.log(`storage: saved ${m.save.name} (${m.save.data.length} bytes)`); tell('save', { name: m.save.name, bytes: m.save.data.length, where: 'opfs' }); }
-    else { await storeDir.removeEntry(encodeURIComponent(m.remove)).catch(() => {}); console.log(`storage: removed ${m.remove}`); }
-  }).catch((e) => log(`storage: ${e.message}`));
+async function storeFile(m) {
+  if (pageState) return pageState.persist(m);
+  if (!storeDir) throw new Error('this browser gives the page no storage');
+  if (m.save) { const h = await storeDir.getFileHandle(encodeURIComponent(m.save.name), { create: true }); const w = await h.createWritable(); await w.write(m.save.data); await w.close(); console.log(`storage: saved ${m.save.name} (${m.save.data.length} bytes)`); tell('save', { name: m.save.name, bytes: m.save.data.length, where: 'opfs' }); }
+  else { await storeDir.removeEntry(encodeURIComponent(m.remove)).catch(() => {}); console.log(`storage: removed ${m.remove}`); }
 }
+// in the order they come; a save that is not kept is said over the picture, and as `save-failed` to the page around
+const sayOver = noticeLine(document);
+const kept = keeper({ store: storeFile, log, notice: (text) => { sayOver(text); tell('save-failed', { message: text }); } });
 
 // ---- the pipelines' record (docs/rendering.md#pipelines): the GPU back end's pipeline keys of the runs so far, kept
 // in this origin's OPFS (pisco-pipelines/<the app's storage key>.txt.gz, gzipped: 16,384 pipelines are about 10 MB
@@ -497,7 +499,7 @@ const soundState = () => tell('sound', { state: audioCtx.state, muted, volume })
 function again(start, args) {
   const p = new URLSearchParams(location.search); p.set('autostart', start ? '1' : '0');
   if (args !== undefined) p.set('args', args);
-  storeQueue.then(() => location.replace(`${location.pathname}?${p}`));
+  kept.settled().then(() => location.replace(`${location.pathname}?${p}`));
 }
 let nextArgs = null;
 addEventListener('message', (e) => {
@@ -545,7 +547,7 @@ bus.onmessage = (e) => {
     });
   }
   if (m.audio !== undefined) startAudio(m.audio);
-  if (m.save !== undefined || m.remove !== undefined) persist(m);
+  if (m.save !== undefined || m.remove !== undefined) kept.put(m);
   if (m.input !== undefined) startInput(m.input);
   if (m.win32input !== undefined) startWin32Input(m.win32input);
   if (m.androidInput !== undefined) startAndroidInput(m.androidInput);
@@ -567,7 +569,7 @@ bus.onmessage = (e) => {
     if (window.swGpu?.constantsLine?.()) console.log(window.swGpu.constantsLine());   // (a Direct3D 11 app's: web/gpu/layouts.js)
     // what the app stored last is written to OPFS first (an app that saves as it quits: Narbacular Drop's system.opt)
     // (and the frames still being read back are given to the page first: hash=1, capture=1)
-    storeQueue.then(() => pageState?.settled()).then(() => window.swGpu?.settled?.()).then(() => { gpuCapture?.end(); return gpuCapture?.sent(); }).catch(() => {}).then(() => { ended(m.exit, m.crash); console.log(`pisco exit ${m.exit}`); bus.postMessage({ stop: true }); });
+    kept.settled().then(() => pageState?.settled()).then(() => window.swGpu?.settled?.()).then(() => { gpuCapture?.end(); return gpuCapture?.sent(); }).catch(() => {}).then(() => { ended(m.exit, m.crash); console.log(`pisco exit ${m.exit}`); bus.postMessage({ stop: true }); });
   }
 };
 
