@@ -489,7 +489,7 @@ dcl_uav_typed_texture2darray (uint,uint,uint,uint) u2
 dcl_uav_typed_texture3d (float,float,float,float) u3
 dcl_uav_typed_texture3d (uint,uint,uint,uint) u4
 dcl_uav_structured u5, 16
-dcl_resource_texture2dms(4) (float,float,float,float) t0
+dcl_resource_texture2dms (float,float,float,float) t0
 dcl_resource_texture2d (float,float,float,float) t1
 dcl_input vThreadIDInGroupFlattened
 dcl_temps 3
