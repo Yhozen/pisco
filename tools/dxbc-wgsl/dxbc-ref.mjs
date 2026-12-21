@@ -176,7 +176,7 @@ const TYPES = {
   0x31: T(1, 'f'), 0x32: T(1, 'f'), 0x33: T(1, 'f'), 0x34: T(1, 'f'), 0x36: T(1, 'f'), 0x37: T(1, 'uf'), 0x38: T(1, 'f'), 0x39: T(1, 'f'), 0x3b: T(1, 'u'), 0x3c: T(1, 'u'), 0x3d: T(1, 'u'),
   0x3f: T(0, 'u'), 0x40: T(1, 'f'), 0x41: T(1, 'f'), 0x42: T(1, 'f'), 0x43: T(1, 'f'), 0x44: T(1, 'f'), 0x45: T(1, 'f'), 0x46: T(1, 'f'), 0x47: T(1, 'f'), 0x48: T(1, 'f'), 0x49: T(1, 'f'),
   0x4a: T(1, 'f'), 0x4b: T(1, 'f'), 0x4c: T(0, 'i'), 0x4d: T(2, 'f'), 0x4e: T(2, 'u'), 0x4f: T(1, 'u'), 0x50: T(1, 'u'), 0x51: T(2, 'u'), 0x52: T(1, 'u'), 0x53: T(1, 'u'), 0x54: T(1, 'u'),
-  0x55: T(1, 'u'), 0x56: T(1, 'u'), 0x57: T(1, 'u'), 0x6c: T(1, 'f'), 0x6d: T(1, 'f'), 0x7a: T(1, 'f'), 0x7b: T(1, 'f'), 0x7c: T(1, 'f'), 0x7d: T(1, 'f'), 0x81: T(1, 'f'), 0x82: T(1, 'f'), 0x83: T(1, 'u'),
+  0x55: T(1, 'u'), 0x56: T(1, 'u'), 0x57: T(1, 'u'), 0x6c: T(1, 'f'), 0x6d: T(1, 'f'), 0x6e: T(1, 'fi'), 0x6f: T(1, 'f'), 0x7e: T(1, 'f'), 0x7f: T(1, 'fi'), 0x80: T(1, 'fifff'), 0x7a: T(1, 'f'), 0x7b: T(1, 'f'), 0x7c: T(1, 'f'), 0x7d: T(1, 'f'), 0x81: T(1, 'f'), 0x82: T(1, 'f'), 0x83: T(1, 'u'),
   0x84: T(2, 'u'), 0x85: T(2, 'u'), 0x86: T(1, 'u'), 0x87: T(1, 'u'), 0x88: T(1, 'u'), 0x89: T(1, 'i'), 0x8a: T(1, 'u'), 0x8b: T(1, 'ui'), 0x8c: T(1, 'u'), 0x8d: T(1, 'u'), 0x8e: T(2, 'uf'),
   0x79: T(1, 'u'), 0xa3: T(1, 'i'), 0xa4: T(1, 'if'), 0xa5: T(1, 'i'), 0xa6: T(1, 'if'), 0xa7: T(1, 'i'), 0xa8: T(1, 'iif'),
 };
@@ -373,9 +373,11 @@ export function run(p, setup) {
   const ADDR = { wrap: (i, n) => ((i % n) + n) % n, clamp: (i, n) => Math.max(0, Math.min(n - 1, i)), mirror: (i, n) => { const m = ((i % (2 * n)) + 2 * n) % (2 * n); return m < n ? m : 2 * n - 1 - m; } };
   // the texel coordinate along one axis of n texels (nearest), or -1 when it is near a texel's edge
   function axis(u, eu, n, off, mode) {
-    if (u !== u || !isFinite(u)) return -2;
+    const no = mode === 'none' ? null : -1;   // ('none': the texel before the address mode)
+    if (u !== u || !isFinite(u)) return no;
     const x = u * n, d = Math.abs(x - Math.round(x));
-    if (Math.abs(x) > 4096 || d <= 2 * n * eu + Math.abs(x) * 2 ** -20 + 2 ** -8) return -1;
+    if (Math.abs(x) > 4096 || d <= 2 * n * eu + Math.abs(x) * 2 ** -20 + 2 ** -8) return no;
+    if (mode === 'none') return Math.floor(x);
     return ADDR[mode](Math.floor(x) + off, n);
   }
   const COMPARE = { never: () => false, less: (a, b) => a < b, equal: (a, b) => a === b, 'less-equal': (a, b) => a <= b, greater: (a, b) => a > b, 'not-equal': (a, b) => a !== b, 'greater-equal': (a, b) => a >= b, always: () => true };
@@ -414,6 +416,23 @@ export function run(p, setup) {
     if (t.dim === 'tex2darray') { z = arrayIndex(co(2), ce(2), t.layers); if (z < 0) return UNKNOWN | f | ARR; }
     if (x < 0 || y < 0 || z < 0) return UNKNOWN | f;
     return texel(t, m, x, y, z) | f;
+  }
+  // the four texels bilinear filtering would take, one component of each (gather4): lower left, lower right, upper
+  // right, upper left. offs: whole texels; ref: a comparison's reference, its error and flags. Of a cube: not known here
+  function gather(t, s, k, offs, comp, cmp) {
+    const lv = t.levels[0], am = s.address; let f = gv(k, 0) | gv(k, 1);
+    if (t.dim === 'cube' || t.dim === 'tex2dms') return UNKNOWN | f;
+    const near = (c, n) => axis(fx(k, c) - 0.5 / n, fe(k, c) + 2 ** -24, n, 0, 'none'), i0 = near(0, lv.w), j0 = near(1, lv.h);
+    if (i0 === null || j0 === null) return UNKNOWN | f;
+    let z = 0; if (t.dim === 'tex2darray') { f |= gv(k, 2); z = arrayIndex(fx(k, 2), fe(k, 2), t.layers); if (z < 0) return UNKNOWN | f | ARR; }
+    const out = [[0, 1], [1, 1], [1, 0], [0, 0]].map(([a, b]) => {
+      texel(t, 0, ADDR[am[0]](i0 + a + offs[0], lv.w), ADDR[am[1]](j0 + b + offs[1], lv.h), z);
+      if (!cmp) return rb[comp];
+      const d = asF(rb[0]); f |= cmp.f; if (Math.abs(cmp.ref - d) <= 2 * cmp.e + 2 ** -16 || cmp.ref !== cmp.ref) f |= UNKNOWN;
+      return COMPARE[s.compare || 'never'](cmp.ref, d) ? 0x3f800000 : 0;
+    });
+    for (let c = 0; c < 4; c++) { rb[c] = out[c]; re[c] = 0; rf[c] = 0; }
+    return f;
   }
   // an array index: rounded to nearest even and clamped (unknown near a half)
   function arrayIndex(u, e, n) {
@@ -772,6 +791,21 @@ export function run(p, setup) {
         for (let c = 0; c < 4; c++) rf[c] |= f;
         rswz(r); break;
       }
+      case 0x6d: case 0x7e: case 0x7f: case 0x80: { // gather4, _c, _po, _po_c
+        const po = op === 0x7f || op === 0x80, c = op === 0x7e || op === 0x80, at = po ? 3 : 2, r = o[at], t = setup.tex[r.idx[0].imm], s = setup.samp[o[at + 1].idx[0].imm];
+        if (!t || !s) { fillR(UNKNOWN); break; }
+        const by = po ? [0, 1].map((k) => (sb[4 + k] << 26) >> 26) : offsets(i), k = po ? 4 : 3;
+        const f = gather(t, s, 0, by, o[at + 1].swz[0], c ? { ref: fx(k, 0), e: fe(k, 0), f: gv(k, 0) } : null) | (po ? intF(1, 0) | intF(1, 1) : 0);
+        if (f & UNKNOWN) { fillR(f); break; }
+        for (let j = 0; j < 4; j++) rf[j] |= f;
+        rswz(r); break;
+      }
+      case 0x6e: { // sample_pos (texture, sample): from the pixel's centre, in the standard pattern
+        const t = setup.tex[o[1].idx[0].imm], at = t?.samples === 4 ? [[-2, -6], [6, -2], [-6, 2], [2, 6]][sb[4]] : null, f = t ? intF(1, 0) : UNKNOWN;
+        for (let c = 0; c < 4; c++) setF(c, at && c < 2 ? at[c] / 16 : 0, 0, f);
+        rswz(o[1]); break;
+      }
+      case 0x6f: { const t = setup.tex[o[1].idx[0].imm], uint = (i.t >>> 11) & 3; for (let c = 0; c < 4; c++) { const v = c ? 0 : t.samples; if (uint) setU(c, v, 0); else setF(c, v, 0, 0); } rswz(o[1]); break; }   // sample_info: the count
       case 0x2d: { // ld: integer coordinates, the level in the last
         const r = o[2], t = setup.tex[r.idx[0].imm];
         if (p.tex[r.idx[0].imm]?.dim === 1) { // (a typed buffer: an element's four words)
@@ -796,13 +830,14 @@ export function run(p, setup) {
         rswz(r); break;
       }
       case 0x3d: { // resinfo: width, height, depth or layers, levels at level src0
-        const r = o[2], t = setup.tex[r.idx[0].imm]; if (!t) { fillR(UNKNOWN); break; }
-        const m = sb[0], mode = (i.t >>> 11) & 3, f = intF(0, 0); const lv = t.levels[m];
+        // (an unordered access view has one level, and gives 0 past it, as WGSL's test there does)
+        const r = o[2], u = r.type === 30 ? memOf(r) : null, t = u ? { dim: { '1d': 'tex1d', '2d': 'tex2d', '3d': 'tex3d', '2d_array': 'tex2darray' }[u.image], layers: u.d0, levels: [{ w: u.w0, h: u.h0, d: u.d0 }] } : setup.tex[r.idx[0].imm]; if (!t) { fillR(UNKNOWN); break; }
+        const m = sb[0], mode = (i.t >>> 11) & 3, f = intF(0, 0); const lv = t.levels[t.samples ? 0 : m];
         const n = t.levels.length;
         let v;
         if (!lv) v = [0, 0, 0, n];
         else v = t.dim === 'tex1d' ? [lv.w, 0, 0, n] : t.dim === 'tex3d' ? [lv.w, lv.h, lv.d, n] : t.dim === 'tex2darray' ? [lv.w, lv.h, t.layers, n] : t.dim === 'cube' ? [lv.w, lv.h, t.layers > 6 ? t.layers / 6 : 0, n] : [lv.w, lv.h, 0, n];
-        const g = f | (lv ? 0 : RESOOB | UNKNOWN);
+        const g = f | (lv || (u && mode !== 1) ? 0 : RESOOB | UNKNOWN);
         for (let c = 0; c < 4; c++) {
           if (mode === 2) setU(c, v[c], g);
           else if (mode === 1) setF(c, c < 3 ? fr(1 / v[c]) : v[c], c < 3 ? ulp(fr(1 / v[c])) * 2.5 : 0, g);

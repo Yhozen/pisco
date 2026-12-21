@@ -76,6 +76,14 @@ The WGSL gives Direct3D 11's results (the Direct3D 11.3 functional specification
   not. The shader cannot see its sampler, so a bias and least and greatest levels are not in it, and an anisotropic
   sampler, which takes a finer level than the longer derivative gives, is taken as a trilinear one. With no
   derivative the second component is -63 (Direct3D's is not defined).
+- `resinfo` of an unordered access view gives its size and one level; of a level but the first, zeros and one level.
+- `gather4_po` takes six bits of each offset, signed. WGSL's offsets are constants from -8 to 7: any other is added to
+  the coordinate, in texels.
+- `sample_info` gives the count of samples and three zeros. `sample_pos` gives where a sample lies from its pixel's
+  centre: Direct3D's standard places for 4 samples (WebGPU has 1 or 4), zeros for 1 and past the last. Both of a
+  texture only, not of the rasterizer.
+- A vertex shader without a position (one meant for a geometry or hull shader) gets (2, 2, 2, 1), outside the clip
+  volume, as WGSL asks for one. Nothing drawn with it is seen.
 - A texel offset on a 1D texture is added to the coordinate (WGSL has no offset there for 1D), in texels of level 0.
 - A pixel shader's `SV_Position.w` is clip space's `w` (WebGPU gives `1/w`); `SV_IsFrontFace` is all ones.
 

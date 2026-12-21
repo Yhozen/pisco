@@ -491,9 +491,17 @@ export function translate(bytes, { clipDistances = true } = {}) {
         W(resSwz(toVec4(e, 'f', d), r), 'f'); break;
       }
       case 0x6d: case 0x7e: case 0x7f: case 0x80: { // gather4 (_c, _po, _po_c)
-        const po = opc === 0x7f || opc === 0x80, r = ops[po ? 3 : 2], s = ops[po ? 4 : 3], d = tex(r), tn = `t${r.idx[0].imm}`, sn = `s${s.idx[0].imm}`, c = coords(ops[1], d.dim);
-        let o = offs(ins, d.dim);
-        if (po) { if (ops[2].type !== 4) throw new Error('gather4_po with an offset not known when translating'); o = `, vec2<i32>(${ops[2].imm[ops[2].swz[0]] | 0}, ${ops[2].imm[ops[2].swz[1]] | 0})`; }
+        const po = opc === 0x7f || opc === 0x80, r = ops[po ? 3 : 2], s = ops[po ? 4 : 3], d = tex(r), tn = `t${r.idx[0].imm}`, sn = `s${s.idx[0].imm}`;
+        let o = offs(ins, d.dim), c = coords(ops[1], d.dim);
+        if (po) { // (6 bits of each offset, signed; WGSL's are constants from -8 to 7, so any other moves the coordinate by its texels)
+          const k = ops[2].type === 4 ? [0, 1].map((i) => (ops[2].imm[ops[2].imm.length === 1 ? 0 : ops[2].swz[i]] << 26) >> 26) : null;
+          if (k && k.every((x) => x >= -8 && x < 8)) o = k[0] || k[1] ? `, vec2<i32>(${k[0]}, ${k[1]})` : '';
+          else {
+            const a = F(1), by = k ? `vec2<f32>(${k[0]}.0f, ${k[1]}.0f)` : `vec2<f32>(extractBits((${I(2)}).xy, 0u, 6u))`;
+            c = `(${a}).xy + ${by} / vec2<f32>(textureDimensions(${tn}, 0))${arrayed(d.dim) ? `, i32(round((${a}).z))` : ''}`;
+            notes.add('gather4 with an offset that is not a constant from -8 to 7: the coordinate is moved by it');
+          }
+        }
         const e = opc === 0x6d || opc === 0x7f ? (d.depth ? `textureGather(${tn}, ${sn}, ${c}${o})` : `textureGather(${s.swz[0]}, ${tn}, ${sn}, ${c}${o})`) : `textureGatherCompare(${tn}, ${sn}, ${c}, ${F(po ? 5 : 4, 1)}${o})`;
         W(resSwz(e, r), d.ty === 'u' ? 'u' : d.ty === 'i' ? 'i' : 'f'); break;
       }
@@ -523,7 +531,19 @@ export function translate(bytes, { clipDistances = true } = {}) {
         break;
       }
       case 0x3d: { // resinfo: mip, resource
-        const r = ops[2], d = tex(r), tn = `t${r.idx[0].imm}`, mode = (ins.t >> 11) & 3, t = `q${tmp++}`, ms = d.dim === 4 || d.dim === 9;
+        const r = ops[2], uav = r.type === 30, d = uav ? decl.u[r.idx[0].imm] : tex(r), tn = `${uav ? 'u' : 't'}${r.idx[0].imm}`, mode = (ins.t >> 11) & 3, t = `q${tmp++}`, ms = d.dim === 4 || d.dim === 9;
+        const put = (v) => {
+          if (mode === 2) wr(ops[0], resSwz(v, r), 'u', sat(ins));
+          else if (mode === 1) wr(ops[0], resSwz(`vec4<f32>(1.0f / vec3<f32>(${v}.xyz), f32(${v}.w))`, r), 'f', sat(ins));
+          else wr(ops[0], resSwz(`vec4<f32>(${v})`, r), 'f', sat(ins));
+        };
+        if (uav) { // (an unordered access view has one level; a texture with atomics, its size beside it: width, height, depth or layers)
+          const n = { 2: 1, 5: 3 }[d.dim] ?? 2, dims = d.texels ? `${tn}_size` : `textureDimensions(${tn})`, size = [0, 1, 2].slice(0, n).map((i) => (n === 1 && !d.texels ? `${dims}` : `${dims}.${SWZ[i]}`));
+          if (d.dim === 8) size.push(d.texels ? `${dims}.z` : `textureNumLayers(${tn})`);
+          while (size.length < 3) size.push('0u');
+          emit(`{ let ${t} = select(vec4<u32>(0u, 0u, 0u, 1u), vec4<u32>(${size.join(', ')}, 1u), ${U(1, 1)} == 0u);`); depth++;
+          put(t); depth--; emit('}'); break;
+        }
         // (a level past the last: Direct3D's sizes are 0, WGSL's are not known; the levels are counted either way)
         const lv = ms ? '' : `, min(${t}l, ${t}n - 1u)`, n = { 2: 1, 7: 1 }[d.dim] ?? (d.dim === 5 ? 3 : 2);
         emit(ms ? `{` : `{ let ${t}l = ${U(1, 1)}; let ${t}n = textureNumLevels(${tn});`); depth++;
@@ -532,12 +552,16 @@ export function translate(bytes, { clipDistances = true } = {}) {
         while (size.length < 3) size.push('0u');
         size.push(ms ? '1u' : `${t}n`);
         const v = ms ? `vec4<u32>(${size.join(', ')})` : `select(vec4<u32>(0u, 0u, 0u, ${t}n), vec4<u32>(${size.join(', ')}), ${t}l < ${t}n)`;
-        if (mode === 2) wr(ops[0], resSwz(v, r), 'u', sat(ins));
-        else if (mode === 1) wr(ops[0], resSwz(`vec4<f32>(1.0f / vec3<f32>(${v}.xyz), f32(${v}.w))`, r), 'f', sat(ins));
-        else wr(ops[0], resSwz(`vec4<f32>(${v})`, r), 'f', sat(ins));
-        depth--; emit('}'); break;
+        put(v); depth--; emit('}'); break;
       }
-      case 0x6f: { const r = ops[1], tn = `t${r.idx[0].imm}`, uint = (ins.t >> 11) & 3; const v = `textureNumSamples(${tn})`; W(uint ? v : `f32(${v})`, uint ? 'u' : 'f', 1); break; }
+      case 0x6e: { // sample_pos: where a sample lies from its pixel's centre (WebGPU has 1 or 4 samples, at Direct3D's standard places)
+        const r = ops[1]; if (r.type !== 7) throw new Error('sample_pos of the rasterizer');
+        used.spos = true; W(resSwz(`_spos(textureNumSamples(t${r.idx[0].imm}), ${U(2, 1)})`, r), 'f'); break;
+      }
+      case 0x6f: { // sample_info: the count, then zeros
+        const r = ops[1], uint = (ins.t >> 11) & 3; if (r.type !== 7) throw new Error('sample_info of the rasterizer');
+        const v = `textureNumSamples(t${r.idx[0].imm})`; W(resSwz(uint ? `vec4<u32>(${v}, 0u, 0u, 0u)` : `vec4<f32>(f32(${v}), 0.0f, 0.0f, 0.0f)`, r), uint ? 'u' : 'f'); break;
+      }
       case 0x79: { const b = bufOf(ops[1]), len = `arrayLength(&${b.name})`; W(b.d.stride ? `${len} / ${b.d.stride >>> 2}u` : b.d.dim === 11 ? `${len} * 4u` : b.d.dim === 1 && b.name[0] === 't' ? `${len} / 4u` : len, 'u', 1); break; }
       // buffers and thread group memory
       case 0xa7: case 0xa5: { // ld_structured (index, offset, res) / ld_raw (offset, res)
@@ -628,6 +652,7 @@ export function translate(bytes, { clipDistances = true } = {}) {
   if (used.f16tof32) out.push('fn _f16tof32(v: vec4<u32>) -> vec4<f32> { return vec4<f32>(unpack2x16float(v.x & 0xffffu).x, unpack2x16float(v.y & 0xffffu).x, unpack2x16float(v.z & 0xffffu).x, unpack2x16float(v.w & 0xffffu).x); }');
   // Direct3D's level of detail (the 11.3 functional specification, 7.18.11: isotropic): the log2 of the longer of the
   // two derivatives, in texels. (a derivative of zero has no logarithm: -63 stands for it)
+  if (used.spos) out.push('fn _spos(n: u32, i: u32) -> vec4<f32> { if (n != 4u || i > 3u) { return vec4<f32>(); } return vec4<f32>(array<vec2<f32>, 4>(vec2<f32>(-0.125f, -0.375f), vec2<f32>(0.375f, -0.125f), vec2<f32>(-0.375f, 0.125f), vec2<f32>(0.125f, 0.375f))[i], 0.0f, 0.0f); }');
   if (used.lod) out.push('fn _lod(x: vec3<f32>, y: vec3<f32>, n: u32) -> vec4<f32> { let l = 0.5f * log2(max(max(dot(x, x), dot(y, y)), 1.17549435e-38f)); return vec4<f32>(clamp(l, 0.0f, f32(n) - 1.0f), l, 0.0f, 0.0f); }');
   // (a cube's derivative d at c, on the face c points at, whose side is 2 long)
   if (used.cubed) out.push('fn _cubed(c: vec3<f32>, d: vec3<f32>) -> vec3<f32> { let a = abs(c); var p = c; var q = d; if (a.z < a.x || a.z < a.y) { if (a.y >= a.x) { p = c.xzy; q = d.xzy; } else { p = c.zyx; q = d.zyx; } } return vec3<f32>(0.5f * (p.z * q.xy - p.xy * q.z) / (p.z * p.z), 0.0f); }');
@@ -679,6 +704,10 @@ export function translate(bytes, { clipDistances = true } = {}) {
       // (each on a line of its own, which withoutClipDistances takes out)
       if (clipDistances) { outs.push(`@builtin(clip_distances) clip: array<f32, ${clips.length}>`); copyOut.push(`o.clip = array<f32, ${clips.length}>(${clips.map((c) => `bitcast<f32>(${c.at})`).join(', ')});`); }
       else notes.add(CLIP_DROPPED);
+    }
+    if (!outs.some((x) => x.startsWith('@builtin(position)'))) { // (WGSL asks for one: Direct3D rasterizes nothing, and this is outside the clip volume)
+      outs.unshift('@builtin(position) pos: vec4<f32>'); copyOut.push('o.pos = vec4<f32>(2.0f, 2.0f, 2.0f, 1.0f);');
+      notes.add('a vertex shader without a position (for a geometry or hull shader): nothing it draws is seen');
     }
   } else if (stage === 'pixel') {
     info.varyings = [];
