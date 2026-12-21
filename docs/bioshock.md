@@ -1068,12 +1068,33 @@ and 190 to 770 MB after that (five runs).
 The game's own vertical sync is off by default, and the page does not hold presents to the display: these places
 ran at 90 to 230 presents a second. With it on, the runtime's 60 Hz grid held them at 61.
 
-**The theatre is not passed yet.** On the lighting rig over the stage the steering walked straight into a hanging
-weight, three times, and the scene went no further: the weapon stays put away there and the game does not save.
-It is not the frame rate (the same at 61 presents a second) and no
-thread waits on the host (`tools/where.mjs`). The level's own package says why: the weights are plain meshes where
-the level puts them, and the way across the rig turns left at the first one, between walls that are not drawn. So
-it is most likely the steering and not a fault. A run that takes the turn has not been made.
+**The theatre, and the change to the second level.** On the lighting rig over the stage the steering first walked
+straight into a hanging weight, three times, and the scene went no further: the weapon stays put away there and the
+game does not save. It was not the frame rate (the same at 61 presents a second) and no thread waited on the host
+(`tools/where.mjs`). The level's own package said why: the weights are plain meshes where the level puts them, and
+the way across the rig turns left at the first one, between walls that are not drawn. It was the steering. A run
+that reads the player's position from the module's memory and walks the level's own path crossed the rig, and went
+on (one run of 2,052 s, the game's vertical sync on):
+
+- the scene below plays: the splicer, the Big Daddy that kills it, the wrench back in the hand, saving allowed
+  again; the revolver taken from the body, the padlock shot open;
+- the Metro's hall: the alarm with its turrets and splicers, the gate to the Medical Pavilion open three minutes
+  later as the level's script has it; the player died three times there and came back each time;
+- the film with the gate shut behind, the door of the room where the game loads, and **the Medical Pavilion**: its
+  loading screen, then its first room. From that door to the new level's first picture 20 to 22 s; the game
+  autosaves on the way (2.1 MB), and shaders the page had not met are translated as they come (431 in the run).
+
+| | the tab | Chrome's GPU process |
+|---|---|---|
+| before the change | 2.7 GB | 0.44 GB |
+| while it loads | 3.6 GB at most, for one sample of 10 s | 0.47 to 0.62 GB |
+| in the Medical Pavilion | 2.2 to 2.7 GB | 0.43 to 0.55 GB |
+
+The module's own memory was 2,399 MiB before the change. The run: 117,001 presents, 64 million draws, no WebGPU
+error, no draw left out; the longest gap between frames 2.9 s, at the load of the save it began from, 27 gaps over
+250 ms (loads, saves, deaths). Four saves were made by hand, the last in the Medical Pavilion (2.1 MB; it holds
+the first level's state too). Not done: these four loaded again, the autosave loaded, and anything past the
+Medical Pavilion's first room.
 
 ## What it needs next
 
@@ -1081,9 +1102,9 @@ it is most likely the steering and not a fault. A run that takes the turn has no
   found it playable, the sharp textures slow to come (since made faster, [above](#the-textures-arrive)). Not yet
   judged by a person: the sound, full screen, a controller. Pipelines made before their draws, so that a first run has
   no frames of 0.2 s in which the sound stops ([above](#pipelines-waiting-or-leaving-draws-out)).
-- **Beyond the theatre**: played as far as its balcony ([above](#past-the-first-door)). Next: the turn on the
-  lighting rig, the scene below it, and the change to the second level, where memory and the reading of packages are
-  tried for the first time.
+- **Beyond the Medical Pavilion's first room**: played from the start to there ([above](#past-the-first-door)),
+  the change of level with it. Next: the second level played, its saves and the autosave loaded again, a level
+  left and come back to.
 - **A loading message**: the page is black for 25 s at the start. And the instructions should say to keep DevTools
   closed: with it open Chrome runs the module's code unoptimised, and the game is very slow.
 - **The browser's memory in a level**: 4.6 GB in the tab and 2.4 GB in its GPU process, three times the module's own
@@ -1097,8 +1118,8 @@ it is most likely the steering and not a fault. A run that takes the turn has no
   instruction after a `cpuid` probe. It was not reached.
 - **`pisco build` of the recipe**: an image of 22 GB. The recipe has not been built that way yet; its lift from
   the image's own files should be the one measured here, since the files are the same by sha256.
-- Saves: made and loaded at the bathysphere only ([above](#a-save-by-hand)); not yet in a later level, nor with a
-  save of a Windows PC.
+- Saves: made and loaded as far as the Kashmir Restaurant, made in the second level
+  ([above](#past-the-first-door)); not yet loaded there, nor with a save of a Windows PC.
 
 ## Milestones
 
