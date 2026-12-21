@@ -93,7 +93,8 @@ __attribute__((weak)) void rt_clock_threads_moved(void);   // the clock moved: t
 __attribute__((weak)) void rt_clock_threads_frame(void);   // this thread presented a frame
 __attribute__((weak)) int rt_clock_threads_read(void);     // a read of the clock by a thread other than the frame thread: 1
 static u32 clock_polls;   // reads of the clock since it last moved for another reason than being read
-static void clock_moved(void) { if (mixer_clock_moved) mixer_clock_moved(); if (rt_clock_threads_moved) rt_clock_threads_moved(); }
+__attribute__((weak)) void rt_registry_clock_moved(void);  // rt/windows/registry.c: what the app changed there is kept a second later
+static void clock_moved(void) { if (mixer_clock_moved) mixer_clock_moved(); if (rt_clock_threads_moved) rt_clock_threads_moved(); if (rt_registry_clock_moved) rt_registry_clock_moved(); }
 void rt_clock_advance(u64 us) { if (rt_clock_virtual()) { __atomic_store_n(&clock_polls, 0, __ATOMIC_RELAXED); if (!us) return; __atomic_add_fetch(&clock_virtual, us, __ATOMIC_SEQ_CST); clock_moved(); } }
 // to `us` since the clock started, unless it is there already (two threads may ask for the same time)
 void rt_clock_advance_to(u64 us) {

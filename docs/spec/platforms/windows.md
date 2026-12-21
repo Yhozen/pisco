@@ -69,6 +69,35 @@ matched without regard to case. A key exists when a value is in it or below it, 
 the values below it, listed by name; every other key is missing. `base/windows-x86` and `base/windows-x64` read the
 same registry.
 
+## The registry
+
+What an app changes under `HKEY_CURRENT_USER` is there in its next run, in both bases: many programs keep their
+options there.
+
+- **What is kept:** how `HKEY_CURRENT_USER` differs from what the app is given: a value the app wrote, a key it made, a
+  value or a key it deleted. A value written as the app was given it is no difference and is not kept: a later image
+  that gives another value then shows its own. What the app writes under another root (`HKEY_LOCAL_MACHINE`) is there
+  for the run only.
+- **Types:** `REG_DWORD`, `REG_SZ`, and `REG_EXPAND_SZ`, which is read back as `REG_SZ`. A value of another type is not
+  taken at all, for the run either: the call succeeds and `SW_TRACE` logs `not kept`.
+- **The order at the start:** the base's values, the recipe's (`SW_REGISTRY`), then what was kept, which wins. What
+  was deleted stays deleted.
+- **When.** One second after the app's last change, ten after its first one that is not yet kept at the latest; in
+  `RegFlushKey`; and at the process's end. On a virtual clock the seconds are that clock's. As with a file, a host
+  may store it after the call returns. A run stopped from outside (a closed tab) loses what it changed after that.
+- **Where.** With the app's other kept files and by the same calls ([host.md](../host.md): `store_save`), as one file,
+  `registry/current-user.txt`: in Node `@registry/current-user.txt` in the `SW_SAVES` folder. So it is stored whole or
+  not at all, a store that fails is handled as a file's is ([what is kept](#what-is-kept)), and it goes when the
+  app's saves are removed. No path of the app's leads to it. A host that keeps nothing (Node without `SW_SAVES`)
+  leaves every run as the first.
+- **Its text**, a line each after the line `pisco registry 1`, with tabs between the fields: `set`, key, name, `dword`
+  or `sz`, value; or `deleted`, key, name. A tab, a line end, a carriage return and a backslash in a
+  field are written `\t`, `\n`, `\r` and `\\`. A key that was made and holds nothing has its default value (an empty
+  name), `dword` 0. A file that begins otherwise is left out, with a line in the log.
+- `RegDeleteKey` deletes a key with its values, and refuses one that has subkeys (`ERROR_ACCESS_DENIED`).
+
+`fixtures/registry-kept` checks it at 32 and 64 bits (`tests/run.sh registrykept registrykeptgfx`).
+
 ## The version of Windows
 
 `base/windows-x86` tells an app the version of Windows that the registry key
