@@ -116,7 +116,7 @@ static void messages(HWND hwnd, const char *name) {
     while (PeekMessageA(&m, NULL, MM_WOM_OPEN, MM_WOM_DONE, PM_REMOVE)) {
       int mine = m.hwnd == hwnd && (HWAVEOUT)m.wParam == w;
       if (m.message == MM_WOM_OPEN) strcat(seen, mine ? " OPEN" : " OPEN?");
-      if (m.message == MM_WOM_DONE) { char t[16]; snprintf(t, sizeof t, " DONE(%lu)", mine ? ((WAVEHDR *)m.lParam)->dwUser : 99); strcat(seen, t); dones++; }
+      if (m.message == MM_WOM_DONE) { char t[16]; snprintf(t, sizeof t, " DONE(%lu)", mine ? (DWORD)((WAVEHDR *)m.lParam)->dwUser : 99); strcat(seen, t); dones++; }
       if (m.message == MM_WOM_CLOSE) { strcat(seen, mine ? " CLOSE" : " CLOSE?"); closed = 1; }
     }
     if (dones == 2 && !closed) { for (int i = 0; i < 2; i++) waveOutUnprepareHeader(w, &h[i], sizeof h[i]); waveOutClose(w); dones = 3; continue; }

@@ -25,9 +25,7 @@ int main(int argc, char **argv) {
   if (argc < 2) { printf("bink.exe <movie> [frames] [track id ...]\n"); return 2; }
   unsigned want = argc > 2 ? (unsigned)atoi(argv[2]) : 150, ids[8], n = 0;
   for (int i = 3; i < argc && n < 8; i++) ids[n++] = (unsigned)atoi(argv[i]);
-  printf("dsound.dll before: %s\n", GetModuleHandleA("dsound.dll") ? "loaded" : "not loaded");
   printf("BinkSetSoundSystem: %d\n", BinkSetSoundSystem(BinkOpenDirectSound, NULL));
-  printf("dsound.dll after: %s\n", GetModuleHandleA("dsound.dll") ? "loaded" : "not loaded");
   if (n) BinkSetSoundTrack(n, ids);
   Bink *b = BinkOpen(argv[1], n ? BINKSNDTRACK : 0);
   if (!b) { printf("BinkOpen: %s\n", BinkGetError()); return 1; }

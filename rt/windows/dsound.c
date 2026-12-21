@@ -160,8 +160,9 @@ static void enumerate(Cpu *c, int wide) {
     for (int k = 0; k < 3; k++) for (int i = 0; text[k][i]; i++) { if (wide) M16(s + 64 * k + 2 * i) = (u8)text[k][i]; else M8(s + 64 * k + i) = (u8)text[k][i]; }
     M32(s + 192) = 0x5C150000u; M32(s + 196) = 0x0001;   // the device's GUID
   }
-  if (!ARG(0)) { RET(DSERR_INVALIDPARAM); return; }
-  if (rt_guest_call(c, ARG(0), 0, s, s + 160, ARG(1)) & 1) rt_guest_call(c, ARG(0), s + 192, s + 64, s + 128, ARG(1));
+  u64 fn = ARG(0), context = ARG(1);   // (a 64-bit guest's registers are the callback's after it)
+  if (!fn) { RET(DSERR_INVALIDPARAM); return; }
+  if (rt_guest_call(c, fn, 0, s, s + 160, context) & 1) rt_guest_call(c, fn, s + 192, s + 64, s + 128, context);
   RET(DS_OK);
 }
 IMP(dsound, DirectSoundEnumerateA) { enumerate(c, 0); }

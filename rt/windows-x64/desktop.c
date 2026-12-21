@@ -30,6 +30,24 @@ IMP(user32, GetSystemMetrics) {
   }
 }
 IMP(user32, GetSystemMetricsForDpi) { imp_user32_GetSystemMetrics(c); }
+
+// ---- which windows there are: Bink looks for its program's window this way before it opens DirectSound ----
+// The app's window is the top one, and no other lies next to it. The desktop's own is a handle that is no window here
+void imp_user32_GetForegroundWindow(Cpu *c); void imp_user32_IsWindow(Cpu *c); void imp_user32_GetWindowLongPtrW(Cpu *c);
+IMP(user32, GetDesktopWindow) { RET(0x10010); }
+IMP(user32, GetTopWindow) { if (ARG(0)) { RET(0); return; } imp_user32_GetForegroundWindow(c); }
+IMP(user32, GetWindow) { RET(0); }
+// (hwnd, DWORD *process): the window's thread is taken to be the program's first, since window.c does not note which
+// thread made it; the process is GetCurrentProcessId's
+IMP(user32, GetWindowThreadProcessId) {
+  u64 out = ARG(1); imp_user32_IsWindow(c);
+  if (!R[RAX]) { SET_LAST_ERROR(1400); return; }   // ERROR_INVALID_WINDOW_HANDLE
+  if (out) M32(out) = 4;
+  RET(rt_main_thread->id);
+}
+IMP(user32, GetWindowLongPtrA) { imp_user32_GetWindowLongPtrW(c); }
+IMP(user32, GetWindowLongA) { imp_user32_GetWindowLongPtrW(c); R[RAX] = (u32)R[RAX]; }
+
 // The screen, for rt/gdk/window.c: where a window is maximised, and the largest a framed window becomes
 void rt_window_screen(s32 *w, s32 *h) { *w = SCREEN_W; *h = SCREEN_H; }
 // and for DXGI (rt/windows/dxgi_swapchain.c): the screen user32 tells of is the adapter's one output, with its modes,
@@ -1021,6 +1039,8 @@ IMP(kernel32, TerminateJobObject) { SET_LAST_ERROR(6); RET(0); }
 // The environment is empty (GetEnvironmentVariableW finds nothing): its block is the two zeros that end it
 IMP(kernel32, GetEnvironmentStringsW) { RET((uptr)calloc(1, 4)); }
 IMP(kernel32, FreeEnvironmentStringsW) { free((void *)GP(ARG(0))); RET(1); }
+IMP(kernel32, GetEnvironmentStrings) { RET((uptr)calloc(1, 4)); }
+IMP(kernel32, FreeEnvironmentStringsA) { free((void *)GP(ARG(0))); RET(1); }
 IMP(kernel32, SetEnvironmentVariableW) { RET(1); }   // accepted, not kept
 IMP(kernel32, SetHandleInformation) { RET(1); }
 IMP(kernel32, ReadConsoleW) { SET_LAST_ERROR(6); RET(0); }   // there is no console to read
