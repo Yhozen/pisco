@@ -115,14 +115,18 @@ page() { # name, then run-chrome's arguments, for each of bigread's three runs; 
   for args in "${smalls[*]}" "ranges big.bin ${ranges[*]}" "ini"; do
     if [ "$name" = open ]; then
       local port; port=$(node -e 'const s=require("net").createServer().listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()})')
-      $P open "$T/image" --no-browser --port "$port" -- $args > "$T/open.out" 2>&1 & local op=$!; pids+=($op)
+      PISCO_SERVE_LOG=1 $P open "$T/image" --no-browser --port "$port" -- $args > "$T/open.out" 2>&1 & local op=$!; pids+=($op)
       local url=""; for _ in $(seq 100); do url=$(grep -o 'http://[^ ]*' "$T/open.out" | head -1); [ -n "$url" ] && break; sleep 0.2; done
       [ -n "$url" ] || fail "pisco open printed no address: $(tail -3 "$T/open.out")"
       URL=$url TIMEOUT=$SECONDS_A_PAGE node tools/run-chrome.mjs > "$T/$name.run" 2>&1; st=$?; kill $op 2> /dev/null; wait $op 2> /dev/null
     else TIMEOUT=$SECONDS_A_PAGE node tools/run-chrome.mjs "$@" $args > "$T/$name.run" 2>&1; st=$?; fi
     cat "$T/$name.run" >> "$T/$name.log"; n=$((n + 1))
     # (a page that hangs has read nothing wrong: said as what it is, with the last lines it printed)
-    [ $st != 124 ] || fail "$name: page $n of 3 (bigread $args) did not end in $SECONDS_A_PAGE s; its last lines: $(tail -5 "$T/$name.run")"
+    if [ $st = 124 ]; then
+      # (pisco open's requests that were asked and not answered; tools/serve.mjs, the other server, does not say)
+      local left=""; [ "$name" != open ] || left="; requests not answered: $(awk '$1 == "serve:" { k = $3; if ($2 == "asked") { if (!(k in at)) order[++n] = k; sub(/^serve: asked [^ ]+ /, ""); at[k] = $0 } else delete at[k] } END { for (i = 1; i <= n; i++) if (order[i] in at) { printf "%s%s", s, at[order[i]]; s = ", " } if (s == "") printf "none of %d", n }' "$T/open.out")"
+      fail "$name: page $n of 3 (bigread $args) did not end in $SECONDS_A_PAGE s$left; its last lines: $(tail -5 "$T/$name.run")"
+    fi
     [ $st = 0 ] || fail "$name: page $n of 3 (bigread $args) ended with exit code $st; its last lines: $(tail -5 "$T/$name.run")"
   done
   grep -E '^(file|range|ini) ' "$T/$name.log" | tr -d '\r' > "$T/$name.got"
