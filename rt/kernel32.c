@@ -199,7 +199,10 @@ IMP(kernel32, PulseEvent) {   // the threads that wait now, and nobody after the
   Object *o = rt_handle_get(ARG(0)); if (!o) { RET(0); return; }
   pthread_mutex_lock(&rt_wait_lock); o->signaled = 1; rt_signal(); o->signaled = 0; pthread_mutex_unlock(&rt_wait_lock); RET(1);
 }
+// (a maximum below 1, or a first count below 0 or over the maximum: ERROR_INVALID_PARAMETER and no semaphore, as on
+// Windows. Rise of the Tomb Raider asks for a maximum of -1: its wait on no handle then fails at once, and it polls)
 static void create_semaphore(Cpu *c, const char *name) {
+  if ((s32)ARG(2) <= 0 || (s32)ARG(1) < 0 || (s32)ARG(1) > (s32)ARG(2)) { SET_LAST_ERROR(87); RET(0); return; }
   int ex; Object *o = named(OBJ_SEMAPHORE, name, &ex);
   if (!ex) { o->count = (s32)ARG(1); o->max = (s32)ARG(2); }
   SET_LAST_ERROR(ex ? 183 : 0);
@@ -207,6 +210,7 @@ static void create_semaphore(Cpu *c, const char *name) {
 }
 IMP(kernel32, CreateSemaphoreA) { create_semaphore(c, ARG(3) ? GSTR(ARG(3)) : 0); }
 IMP(kernel32, CreateSemaphoreW) { char *n = ARG(3) ? rt_narrow(GWSTR(ARG(3))) : 0; create_semaphore(c, n); free(n); }
+IMP(kernel32, CreateSemaphoreExA) { create_semaphore(c, ARG(3) ? GSTR(ARG(3)) : 0); }
 IMP(kernel32, CreateSemaphoreExW) { char *n = ARG(3) ? rt_narrow(GWSTR(ARG(3))) : 0; create_semaphore(c, n); free(n); } // (attributes, count, max, name, flags, access)
 IMP(kernel32, ReleaseSemaphore) {
   Object *o = rt_handle_get(ARG(0)); s32 n = (s32)ARG(1);
