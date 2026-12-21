@@ -1,0 +1,11 @@
+before Init: User NULL, Apps NULL, ListenerRegistrar NULL
+after Init: nine interfaces 1; GetError NULL
+SignInGalaxy: answered at once 0; SignedIn 0
+ProcessData: the sign-in's listener: 1 failure (reason 1), 0 success; the registered one: 1 failure (reason 1), 0 success; another kind of listener: 0 calls
+ProcessData again: failures 1 and 1; SignedIn 0; GetError NULL
+GetGalaxyID: 0x0, the result's own address back 1
+GetCurrentGameLanguage(0): "english"
+RequestUserStatsAndAchievements: GetError "UnauthorizedAccessError", "The user is not signed in", type 0
+the same error: still there 1, on another thread NULL; after the next call (User) NULL
+unregistered, another sign-in: failures still 1 and 1
+after Shutdown: User NULL, ListenerRegistrar NULL

@@ -207,6 +207,13 @@
 #            fixtures/win64api/expected.txt (Windows' documented answers, checked by hand; not run under Wine)
 #   win64    the 64-bit crt64 app in Node against what it printed under Wine (fixtures/crt64/expected.txt): msvcrt.dll's
 #            printf family with its arguments in the call, more than four and doubles among them, and its qsort
+#   win64libs fixtures/win64libs, 64-bit programs (llvm-mingw) that call a library of base/windows-x64 their recipe
+#            asks for: galaxy.exe, GOG Galaxy's SDK (Galaxy64.dll) as GOG's Steam API wrapper calls it, with no client:
+#            nobody signed in, a sign-in that fails to each listener once, the unauthorized error on its thread. What
+#            it prints in Node, strict, must be fixtures/win64libs/galaxy.txt (the SDK's documented answers, checked by
+#            hand), and with the argument `unanswered` a method nothing answers must stop the run with its name.
+#            And tobii.exe, Tobii's Stream Engine as the game's exe calls it, with no eye tracker: it starts, finds
+#            none, and stops (fixtures/win64libs/tobii.txt); with `unanswered`, a device's context stops the run
 #   ucrt     fixtures/ucrt, a 64-bit program (llvm-mingw) that calls the Universal C runtime's API sets: the wide file
 #            functions, fgetwc / fputwc, _Getdays, _Gettnames, _Strftime, _Wcsftime and their kin; what it prints in
 #            Node, strict, must be what it prints under Wine (fixtures/ucrt/expected.txt). And start.c, what Rise of
@@ -621,7 +628,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard build layout gen pagebuild spec store bigapp relay servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls win32 win32api win64 win64api seh32 seh32dll ucrt wasapi winaudio rawinput steer clockthreads waits dos atari2600 atari800xl linux microvm avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe d3d11draws pipelines d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx userfolders userfoldersgfx"
+default="guard build layout gen pagebuild spec store bigapp relay servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls win32 win32api win64 win64api win64libs seh32 seh32dll ucrt wasapi winaudio rawinput steer clockthreads waits dos atari2600 atari800xl linux microvm avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe d3d11draws pipelines d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx userfolders userfoldersgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -797,6 +804,21 @@ win64api() {
 $key	CurrentBuildNumber	sz	$build" SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/win64api.exe > $d/got.txt 2>&1
   if cmp -s $d/got.txt fixtures/win64api/expected.txt; then echo "win64api: $(wc -l < fixtures/win64api/expected.txt) lines (Windows 10.0.19045 everywhere it is told, random bytes, a pipe's server end, the system's other answers, the window's and the devices', the screen as DXGI's output, a version resource through version.dll) as expected"
   else echo "win64api: differs from fixtures/win64api/expected.txt (< ours, > expected):"; diff $d/got.txt fixtures/win64api/expected.txt | head -12; return 1; fi
+}
+win64libs() {
+  local d=out/win64libs got
+  fixtures/win64libs/build.sh $d > /dev/null || { echo "win64libs: does not compile"; return 1; }
+  # each program: its recipe, its lines, and the import whose call must stop it
+  for t in "galaxy|recipe.toml|galaxy64.dll!IFriends_#5|nobody signed in, a sign-in that fails once to each listener, the unauthorized error on its thread" \
+           "tobii|tobii/recipe.toml|stream_engine.dll!tobii_context_create|started, no tracker found, stopped"; do
+    local n=${t%%|*} rest=${t#*|}; local recipe=${rest%%|*}; rest=${rest#*|}; local stop=${rest%%|*} what=${rest#*|}
+    RECIPE=fixtures/win64libs/$recipe tools/build-app.sh $d/$n.exe $d/$n-wasm > out/win64libs-$n.build.log 2>&1 || { echo "win64libs: $n: build failed (out/win64libs-$n.build.log)"; return 1; }
+    SW_STRICT=1 timeout 120 node web/run-node.mjs $d/$n-wasm/app.wasm $d/$n.exe > $d/$n-got.txt 2>&1
+    cmp -s $d/$n-got.txt fixtures/win64libs/$n.txt || { echo "win64libs: $n differs from fixtures/win64libs/$n.txt (< ours, > expected):"; diff $d/$n-got.txt fixtures/win64libs/$n.txt | head -12; return 1; }
+    got=$(SW_STRICT=1 timeout 120 node web/run-node.mjs $d/$n-wasm/app.wasm $d/$n.exe unanswered 2>&1) && { echo "win64libs: $n unanswered: the run did not stop"; return 1; }
+    grep -qF "import not implemented: $stop " <<<"$got" || { echo "win64libs: $n unanswered: not stopped by name:"; tail -3 <<<"$got"; return 1; }
+    echo "win64libs: $n: $(wc -l < fixtures/win64libs/$n.txt | tr -d ' ') lines ($what) as expected; a call nothing answers stops the run by its name"
+  done
 }
 ucrt() {
   local d=out/ucrt
@@ -1235,6 +1257,7 @@ for s in ${*:-$default}; do case $s in
   seh32)  if [ -x "$MINGW/bin/clang" ] && [ -x "$MINGW/bin/lld-link" ]; then LINES_SHOWN=3 step seh32 seh32; else echo "skip  seh32: no llvm-mingw in MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   seh32dll) if [ -f "$VC110/msvcr110.dll" ] && [ -f "$VC110/msvcp110.dll" ]; then LINES_SHOWN=4 step seh32dll seh32dll; else echo "skip  seh32dll: no msvcr110.dll and msvcp110.dll in VC110=$VC110 (the x86 files of Microsoft's Visual C++ 2012 redistributable: not ours to ship)"; fi ;;
   win64api) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then step win64api win64api; else echo "skip  win64api: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
+  win64libs) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then step win64libs win64libs; else echo "skip  win64libs: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   ucrt)   if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then step ucrt ucrt; else echo "skip  ucrt: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   dos)    step dos bash tests/dos.sh ;;
   atari2600) step atari2600 bash tests/atari2600.sh ;;
