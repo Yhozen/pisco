@@ -4,8 +4,8 @@
 // that waits before it returns, so a ResetEvent right after it takes nothing back, and what one wait was given no
 // other gets. BioShock Remastered lives on that: its file reader waits on an auto-reset event that the main thread
 // only ever sets and resets in two calls, one right after the other.
-// Each line is what Windows' documentation says of SetEvent, ResetEvent, PulseEvent, ReleaseSemaphore, ReleaseMutex
-// and the wait functions, worked out by hand; .github/workflows/waits-windows.yml runs the program on Windows. No line
+// Each line is what Windows' documentation says of SetEvent, ResetEvent, PulseEvent, ReleaseSemaphore, ReleaseMutex,
+// the waitable timers and the wait functions, worked out by hand; .github/workflows/waits-windows.yml runs the program on Windows. No line
 // depends on what is not documented: which thread of several is released, and whether a wait for all of several objects
 // ends when the last is set and reset at once (on Windows Server 2025 it did 1 or 2 times of 10; here it does).
 // "waits speed" instead prints how long signals and waits take.
@@ -112,6 +112,39 @@ static void speed(void) {
   ExitProcess(0);
 }
 
+// waitable timers: signalled by their time, not by a thread. Times are said as "not before", the least Windows
+// promises (a timer fires at a tick of its clock, 15.6 ms apart by default, never early)
+static void timers(void) {
+  HANDLE m = CreateWaitableTimerA(0, TRUE, 0), a = CreateWaitableTimerA(0, FALSE, 0);
+  LARGE_INTEGER in20 = {.QuadPart = -20 * 10000LL}, in10 = {.QuadPart = -10 * 10000LL}, in50 = {.QuadPart = -50 * 10000LL};
+  DWORD unset = WaitForSingleObject(m, 0);
+  double t = now(); SetWaitableTimer(m, &in20, 0, 0, 0, FALSE);
+  DWORD w = WaitForSingleObject(m, 5000); double ms = (now() - t) / 1e6;
+  printf("a waitable timer, manual reset, 20 ms from now: not signalled before it is set, %lu; a wait ends at its time, %lu, not before 15 ms %s; still signalled after, %lu\n",
+    unset, w, ms >= 15 ? "yes" : "no", WaitForSingleObject(m, 0));
+  SetWaitableTimer(a, &in20, 0, 0, 0, FALSE); w = WaitForSingleObject(a, 5000);
+  printf("a waitable timer, auto reset, 20 ms from now: a wait ends at its time, %lu; the wait took the signal, %lu\n", w, WaitForSingleObject(a, 0));
+  int ends = 0; t = now(); SetWaitableTimer(a, &in10, 10, 0, 0, FALSE);
+  for (int i = 0; i < 5; i++) ends += WaitForSingleObject(a, 5000) == WAIT_OBJECT_0;
+  ms = (now() - t) / 1e6; CancelWaitableTimer(a); WaitForSingleObject(a, 0);   // (a signal left from before the cancel, if one came)
+  printf("a periodic timer, every 10 ms: 5 waits end, %d, not before 40 ms %s; cancelled, no signal in 100 ms, %lu\n", ends, ms >= 40 ? "yes" : "no", WaitForSingleObject(a, 100));
+  LARGE_INTEGER in500 = {.QuadPart = -500 * 10000LL}; SetWaitableTimer(m, &in500, 0, 0, 0, FALSE);
+  DWORD gave_up = WaitForSingleObject(m, 10);
+  printf("half a second from now: a wait of 10 ms gives up, %lu; the next one ends at the timer's time, %lu\n", gave_up, WaitForSingleObject(m, 5000));
+  SetWaitableTimer(m, &in50, 0, 0, 0, FALSE); DWORD reset = WaitForSingleObject(m, 0); CancelWaitableTimer(m);
+  printf("set again, a timer is no longer signalled, %lu; cancelled before its time, no signal in 100 ms, %lu\n", reset, WaitForSingleObject(m, 100));
+  FILETIME ft; GetSystemTimeAsFileTime(&ft); LARGE_INTEGER past = {.QuadPart = (LONGLONG)(((ULONGLONG)ft.dwHighDateTime << 32 | ft.dwLowDateTime) - 10000000ull)};
+  SetWaitableTimer(m, &past, 0, 0, 0, FALSE);
+  printf("a date a second ago: signalled at once, %lu\n", WaitForSingleObject(m, 0));
+  HANDLE e = CreateEventA(0, TRUE, TRUE, 0), hs[2] = {never, a}, both[2] = {e, m};
+  SetWaitableTimer(a, &in20, 0, 0, 0, FALSE); DWORD any = WaitForMultipleObjects(2, hs, FALSE, 5000);
+  SetWaitableTimer(m, &in20, 0, 0, 0, FALSE); DWORD early = WaitForMultipleObjects(2, both, TRUE, 0), all = WaitForMultipleObjects(2, both, TRUE, 5000);
+  printf("among other handles: any of an event nobody sets and a timer ends as the timer, %lu; all of a set event and a timer not before the timer, %lu, then with it, %lu\n", any, early, all);
+  LARGE_INTEGER in1 = {.QuadPart = -10000LL}; BOOL ok = SetWaitableTimer(a, &in1, -1, 0, 0, FALSE);
+  printf("a period below zero: fails, %d, error %lu\n", ok, GetLastError()); fflush(stdout);
+  CloseHandle(m); CloseHandle(a); CloseHandle(e);
+}
+
 int main(int argc, char **argv) {
   never = CreateEventA(0, TRUE, FALSE, 0);
   if (argc > 1 && !strcmp(argv[1], "speed")) speed();
@@ -155,6 +188,24 @@ int main(int argc, char **argv) {
   }
   printf("a semaphore released by two while four threads wait: two go on %s, the other two at the next %s; left for the thread that released it %s\n", of(two), of(rest), over <= 1 ? "nothing" : "something"); fflush(stdout);
 
+  // counts Windows refuses, and a wait on the handle that is not there: it fails at once, whatever its time limit
+  static const LONG counts[][2] = {{0, -1}, {0, 0}, {1, 0}, {-1, 1}, {2, 1}, {0x7FFFFFFF, 0x7FFFFFFF}, {1, 1}, {0, 1}};
+  printf("CreateSemaphore(first count, maximum), of the forms A, W, ExA and ExW:");
+  for (int i = 0; i < 8; i++) {
+    LONG n = counts[i][0], max = counts[i][1]; int made = 0, refused = 0;
+    for (int k = 0; k < 4; k++) {
+      SetLastError(0);
+      HANDLE h = k == 0 ? CreateSemaphoreA(0, n, max, 0) : k == 1 ? CreateSemaphoreW(0, n, max, 0) : k == 2 ? CreateSemaphoreExA(0, n, max, 0, 0, SEMAPHORE_ALL_ACCESS) : CreateSemaphoreExW(0, n, max, 0, 0, SEMAPHORE_ALL_ACCESS);
+      if (h) { made++; CloseHandle(h); } else refused += GetLastError() == ERROR_INVALID_PARAMETER;
+    }
+    printf("%s (%ld, %ld) %s", i ? "," : "", n, max, made == 4 ? "made" : refused == 4 ? "error 87" : "not the same");
+  }
+  HANDLE one = CreateSemaphoreA(0, 0, 1, 0); LONG was = -1; BOOL r1 = ReleaseSemaphore(one, 2, &was); DWORD e1 = GetLastError(); int t1 = taken(one); BOOL r2 = ReleaseSemaphore(one, 1, 0), r3 = ReleaseSemaphore(one, 1, 0); DWORD e3 = GetLastError();
+  int t2 = taken(one), t3 = taken(one);
+  printf("\nreleased by more than its maximum: %d, error %lu, nothing to take, %d; by one: %d; by one more: %d, error %lu, one to take, %d then %d\n", r1, e1, t1, r2, r3, e3, t2, t3);
+  SetLastError(0); DWORD w0 = WaitForSingleObject(0, INFINITE), e0 = GetLastError(); SetLastError(0); BOOL r0 = ReleaseSemaphore(0, 1, 0); DWORD e4 = GetLastError();
+  printf("on no handle: a wait without a time limit fails at once, %#lx, error %lu; ReleaseSemaphore: %d, error %lu\n", w0, e0, r0, e4); fflush(stdout);
+
   // time limits
   for (int k = 0; k < 2; k++) {
     limited = k ? CreateSemaphoreA(0, 0, 1500, 0) : a; stop = got = gave_up = 0; int threads = k ? 3 : 1, lost = 0; LONG sent = 0;
@@ -169,6 +220,8 @@ int main(int argc, char **argv) {
     else printf("%s: %ld signals, %ld waits that had one\n", k ? "a semaphore" : "an auto-reset event", sent, got);
     fflush(stdout);
   }
+
+  timers();
 
   // a mutex and threads' ends
   mutex = CreateMutexA(0, TRUE, 0);

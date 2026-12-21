@@ -395,8 +395,34 @@ IMP(user32, GetRawInputBuffer) {
   if (!count && first) { M32(size) = first; SET_LAST_ERROR(122); RET(~0u); return; }   // ERROR_INSUFFICIENT_BUFFER
   RET(count);
 }
-// (lParam's scan code, buffer, size): the key's name, from its scan code: not known, an empty name
-IMP(user32, GetKeyNameTextW) { if (ARG(2)) M16(ARG(1)) = 0; RET(0); }
+// (lParam: the scan code in bits 16 to 23, extended in 24, 25: left or right does not matter; buffer, its size): the
+// key's name as the US layout has it (kbdus.dll): a character's key by that character, the others by these. The
+// length, 0 for a key without a name. A game shows it where it tells the player what to press
+static const char *key_name(u32 lp, char one[2]) {
+  static const char *const plain[128] = {
+    [0x01] = "Esc", [0x0E] = "Backspace", [0x0F] = "Tab", [0x1C] = "Enter", [0x1D] = "Ctrl", [0x2A] = "Shift", [0x36] = "Right Shift", [0x37] = "Num *", [0x38] = "Alt", [0x39] = "Space",
+    [0x3A] = "Caps Lock", [0x3B] = "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "Pause", "Scroll Lock", "Num 7", "Num 8", "Num 9", "Num -", "Num 4", "Num 5", "Num 6", "Num +", "Num 1", "Num 2", "Num 3", "Num 0", "Num Del", "Sys Req",
+    [0x57] = "F11", "F12"};
+  static const char *const extended[128] = {
+    [0x1C] = "Num Enter", "Right Ctrl", [0x35] = "Num /", [0x37] = "Prnt Scrn", "Right Alt", [0x45] = "Num Lock", "Break", "Home", "Up", "Page Up", [0x4B] = "Left", [0x4D] = "Right", [0x4F] = "End", "Down", "Page Down", "Insert", "Delete",
+    [0x5B] = "Left Windows", "Right Windows", "Application"};
+  u32 scan = lp >> 16 & 0xFF, ext = lp >> 24 & 1; if (scan > 0x7F) return 0;
+  if ((lp >> 25 & 1) && scan == 0x36) scan = 0x2A;
+  if ((lp >> 25 & 1) && (scan == 0x1D || scan == 0x38)) ext = 0;
+  if (ext ? extended[scan] != 0 : plain[scan] != 0) return ext ? extended[scan] : plain[scan];
+  u32 ch = ext ? 0 : input_char_of(scan, 0, 0); if (ch <= ' ' || ch > '~') return 0;
+  one[0] = (char)(ch >= 'a' && ch <= 'z' ? ch - 32 : ch); one[1] = 0; return one;
+}
+static u64 key_name_text(Cpu *c, int wide) {
+  char one[2]; const char *n = key_name((u32)ARG(0), one); u64 to = ARG(1); s32 room = (s32)ARG(2);
+  if (!to || room <= 0) return 0;
+  u32 len = n ? (u32)strlen(n) : 0; if (len > (u32)room - 1) len = (u32)room - 1;
+  for (u32 i = 0; i <= len; i++) { u8 ch = i < len ? (u8)n[i] : 0; if (wide) M16(to + 2 * i) = ch; else M8(to + i) = ch; }
+  if (!n) SET_LAST_ERROR(87);
+  return len;
+}
+IMP(user32, GetKeyNameTextW) { RET(key_name_text(c, 1)); }
+IMP(user32, GetKeyNameTextA) { RET(key_name_text(c, 0)); }
 // The keyboard layout: one, US English (HKL 0x04090409), whose keys are rt/input.c's
 IMP(user32, GetKeyboardLayout) { RET(0x04090409); }
 // (BYTE[256]): each virtual key's state, 0x80 when it is down (the toggles' low bits are not kept)
@@ -955,7 +981,7 @@ u32 rt_registry_query(const char *path, const char *name, u64 type, u64 data, u6
 IMP(shlwapi, SHRegGetUSValueA) {
   const char *sub = ARG(0) ? GSTR(ARG(0)) : "", *name = ARG(1) ? GSTR(ARG(1)) : "";
   u32 err = 2; int keys = 0;
-  for (int i = ARG(5) ? 1 : 0; i < 2 && err; i++) {
+  for (int i = (u32)ARG(5) ? 1 : 0; i < 2 && err; i++) {
     char path[1024]; int found; snprintf(path, sizeof path, "%s\\%s", i ? "HKEY_LOCAL_MACHINE" : "HKEY_CURRENT_USER", sub);
     err = rt_registry_query(path, name, ARG(2), ARG(3), ARG(4), &found); keys |= found;
   }

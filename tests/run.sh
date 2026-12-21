@@ -492,7 +492,7 @@
 #            GPU's, 4 shaders translated, no record inconsistent; and a capture that a session's shot starts
 #            (SW_GPU_CAPTURE_AT) drawn again by the null back end. And built with a recipe that names a display of 1300x760: the sizes its DXGI output offers
 #            are the listed ones that fit it and its own
-#   d3d11formatsgfx  the same in headless Chrome (WebGPU): all the lines (ten pixels of the frame read back), no
+#   d3d11formatsgfx  the same in headless Chrome (WebGPU): all the lines (22 pixels read back), no
 #            WebGPU error, the large file read by pieces (fewer than 200 requests); and two frames captured there
 #            (SW_GPU_CAPTURE) drawn again in Chrome: no exception, the same picture. GPU=host: on the machine's GPU.
 #            Not a default step
@@ -611,7 +611,8 @@
 #            and 64 bits), strict in Node on the host's clock and a virtual one: a thread that waits goes on when
 #            SetEvent is followed at once by ResetEvent, one of four for an auto-reset event and all four for a
 #            manual-reset one; the same for PulseEvent; waits for any and all of two events; a semaphore released by
-#            two; 1,500 signals against waits of 1 ms, none lost; a mutex. Each run prints fixtures/waits/expected.txt
+#            two; 1,500 signals against waits of 1 ms, none lost; waitable timers (once and periodic, by date, cancelled,
+#            among other handles, a time limit before the timer's time); a mutex. Each run prints fixtures/waits/expected.txt
 #   polls    tests/polls.sh: loops that wait for another thread by reading memory and nothing else (rt/cpu.h REREAD), on
 #            fixtures/polls (a program of our own, at 32 and 64 bits), strict in Node on the host's clock and a
 #            virtual one: two threads hand a number back and forth 2,000 times in each of three such loops, one with
@@ -810,23 +811,34 @@ win64api() {
   local row major build key='HKEY_LOCAL_MACHINE\Software\Microsoft\Windows NT\CurrentVersion'
   row=$(grep -F "'HKLM\\Software\\Microsoft\\Windows NT\\CurrentVersion'" bases/windows-x64/1/base.toml)
   major=$(echo "$row" | sed -n 's/.*CurrentMajorVersionNumber = \([0-9]*\).*/\1/p'); build=$(echo "$row" | sed -n 's/.*CurrentBuildNumber = "\([0-9]*\)".*/\1/p')
-  SW_REGISTRY="$key	CurrentMajorVersionNumber	dword	$major
-$key	CurrentBuildNumber	sz	$build" SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/win64api.exe > $d/got.txt 2>&1
-  if cmp -s $d/got.txt fixtures/win64api/expected.txt; then echo "win64api: $(wc -l < fixtures/win64api/expected.txt) lines (Windows 10.0.19045 everywhere it is told, random bytes, a pipe's server end, the system's other answers, the window's and the devices', the screen as DXGI's output, a version resource through version.dll) as expected"
+  local -x SW_STRICT=1 SW_REGISTRY="$key	CurrentMajorVersionNumber	dword	$major
+$key	CurrentBuildNumber	sz	$build"
+  timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/win64api.exe > $d/got.txt 2>&1
+  # and on the virtual clock: a thread that waits in GetMessage does not hold the others up
+  SW_CLOCK=16667 timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/win64api.exe > $d/got-virtual.txt 2>&1
+  if ! cmp -s $d/got-virtual.txt fixtures/win64api/expected.txt; then echo "win64api: on the virtual clock differs from fixtures/win64api/expected.txt (< ours, > expected):"; diff $d/got-virtual.txt fixtures/win64api/expected.txt | head -12; return 1; fi
+  if cmp -s $d/got.txt fixtures/win64api/expected.txt; then echo "win64api: $(wc -l < fixtures/win64api/expected.txt) lines (Windows 10.0.19045 everywhere it is told, random bytes, a pipe's server end, the system's other answers, the window's and the devices', what a window hears when it comes to the front, whose messages a thread gets, the names of keys, the screen as DXGI's output, a version resource through version.dll) as expected, on both clocks"
   else echo "win64api: differs from fixtures/win64api/expected.txt (< ours, > expected):"; diff $d/got.txt fixtures/win64api/expected.txt | head -12; return 1; fi
 }
 win64libs() {
   local d=out/win64libs got
   fixtures/win64libs/build.sh $d > /dev/null || { echo "win64libs: does not compile"; return 1; }
   # each program: its recipe, its lines, and the import whose call must stop it
-  for t in "galaxy|recipe.toml|galaxy64.dll!IFriends_#5|nobody signed in, a sign-in that fails once to each listener, the unauthorized error on its thread" \
+  for t in "galaxy|recipe.toml|galaxy64.dll!IFriends_#40|nobody signed in, a sign-in that fails once to each listener, the unauthorized error on its thread, its storage's files found again by a second run" \
            "tobii|tobii/recipe.toml|stream_engine.dll!tobii_context_create|started, no tracker found, stopped"; do
     local n=${t%%|*} rest=${t#*|}; local recipe=${rest%%|*}; rest=${rest#*|}; local stop=${rest%%|*} what=${rest#*|}
     RECIPE=fixtures/win64libs/$recipe tools/build-app.sh $d/$n.exe $d/$n-wasm > out/win64libs-$n.build.log 2>&1 || { echo "win64libs: $n: build failed (out/win64libs-$n.build.log)"; return 1; }
-    SW_STRICT=1 timeout 120 node web/run-node.mjs $d/$n-wasm/app.wasm $d/$n.exe > $d/$n-got.txt 2>&1
+    rm -rf $d/$n-saves
+    SW_SAVES=$d/$n-saves SW_STRICT=1 timeout 120 node web/run-node.mjs $d/$n-wasm/app.wasm $d/$n.exe > $d/$n-got.txt 2>&1
     cmp -s $d/$n-got.txt fixtures/win64libs/$n.txt || { echo "win64libs: $n differs from fixtures/win64libs/$n.txt (< ours, > expected):"; diff $d/$n-got.txt fixtures/win64libs/$n.txt | head -12; return 1; }
     got=$(SW_STRICT=1 timeout 120 node web/run-node.mjs $d/$n-wasm/app.wasm $d/$n.exe unanswered 2>&1) && { echo "win64libs: $n unanswered: the run did not stop"; return 1; }
     grep -qF "import not implemented: $stop " <<<"$got" || { echo "win64libs: $n unanswered: not stopped by name:"; tail -3 <<<"$got"; return 1; }
+    if [ $n = galaxy ]; then   # its storage: a second run finds the files, which lie in the SDK's folder and nowhere else
+      SW_SAVES=$d/$n-saves SW_STRICT=1 timeout 120 node web/run-node.mjs $d/$n-wasm/app.wasm $d/$n.exe again > $d/$n-again.txt 2>&1
+      cmp -s $d/$n-again.txt fixtures/win64libs/$n-again.txt || { echo "win64libs: $n again differs from fixtures/win64libs/$n-again.txt (< ours, > expected):"; diff $d/$n-again.txt fixtures/win64libs/$n-again.txt | head -12; return 1; }
+      got=$(cd $d/$n-saves && find . -type f | sort | tr '\n' ' '); local at='./@c/users/player/appdata/local/gog.com/galaxy/applications/12345678901234567/storage/shared/files'
+      [ "$got" = "$at/kept.json $at/save.dat $at/slots/two.sav " ] || { echo "win64libs: $n: other files kept than its three: $got"; return 1; }
+    fi
     echo "win64libs: $n: $(wc -l < fixtures/win64libs/$n.txt | tr -d ' ') lines ($what) as expected; a call nothing answers stops the run by its name"
   done
 }

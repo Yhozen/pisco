@@ -16,11 +16,21 @@ this page's.
 - A vertex shader's inputs are at their register as `@location`. A vertex shader's outputs and a pixel shader's
   inputs are at their register too, one `vec4` each: `f32`, or `u32` or `i32` and `@interpolate(flat)` when an
   element of the register is an integer.
+- A translation is named by its shader only, so an image keeps the WGSL of the translator that built it until it is
+  built again.
 - Its JSON (`<digest>.json`) has `stage`, `resources` (each one's `kind`, `space`, `register`, `count`,
   `resourceKind`, `group`, `binding`), `inputs`, `outputs` (a vertex shader's; a pixel shader's are the targets it
   writes, each its `location`: a target it has none for is not written), a pixel shader's `varyings` (with their
   `interpolation`), a compute shader's `workgroup`, `clipDistances` (below) and `notes`: what was approximated, in
   words.
+
+## A compute shader's thread group
+
+Direct3D 11 allows a group of 1,024 threads (1024 x 1024 x 64 at most) and 32 KiB of memory for the group. WebGPU's
+defaults are 256 threads (256 x 256 x 64) and 16 KiB. A host asks its device for Direct3D's
+(`maxComputeWorkgroupSizeX`, `Y` and `Z`, `maxComputeInvocationsPerWorkgroup`, `maxComputeWorkgroupStorageSize`:
+`web/gpu/compute-limits.js`), or for what the adapter has where that is less. A shader over the device's limits does
+not run: the log names the shader, the limit and what it needs.
 
 ## Inputs and outputs addressed by a register
 
@@ -42,6 +52,18 @@ register keeps its own `@location`, so the other stage links as it would without
   for one: it would cut away part of a primitive that a cull distance keeps whole. A primitive that Direct3D would
   cull is drawn. None of BioShock Remastered's 18,460 shaders writes one.
 
+## Barriers
+
+- **A group sync** (`sync` with the group's threads) is `workgroupBarrier()`, after `storageBarrier()` when it is for
+  unordered access views too. WGSL takes one only where it can see that every invocation of the workgroup comes, and
+  it sees nothing in a register or in shared memory; Direct3D's compiler has checked the same. So each condition that
+  decides whether, or how often, a group sync is reached is taken from the group's first invocation, and every
+  invocation reads that (`_same`, over `workgroupUniformLoad`): the conditions of the `if`, `switch` and `loop` around
+  a sync, and of each `break`, `continue` and `ret` that could go past it. No other condition is changed, and a shader
+  whose syncs are all outside control flow is not either.
+- **A memory barrier alone** (`sync` without the threads) is the same function outside control flow. Inside it,
+  where Direct3D lets the threads differ, and in a pixel shader, WGSL has none: it is dropped, with a note.
+
 ## The values
 
 The WGSL gives Direct3D 11's results (the Direct3D 11.3 functional specification) wherever WGSL lets it say so:
@@ -56,6 +78,23 @@ The WGSL gives Direct3D 11's results (the Direct3D 11.3 functional specification
   past the float range) goes through a function (`_bf`, `_bu`), so it is computed when the shader runs.
 - `resinfo` of a level past the last gives zero sizes and the level count. `ld` takes its level from the address's
   `w` for every kind of texture. `sample_l` on a depth texture takes the nearest level.
+- `lod` (`CalculateLevelOfDetail`) has no WGSL function. It is worked out from the coordinate's coarse derivatives and
+  the texture's size, as the specification does (7.18.11): half the logarithm of the longer of the two squared, a
+  cube's on the face the coordinate points at. The first component is kept between 0 and the last level, the second is
+  not. The shader cannot see its sampler, so a bias and least and greatest levels are not in it, and an anisotropic
+  sampler, which takes a finer level than the longer derivative gives, is taken as a trilinear one. With no
+  derivative the second component is -63 (Direct3D's is not defined).
+  Against the level `textureSample` takes, 2D, no anisotropy: on an Apple GPU within 0.008 of a level where one
+  derivative is 4 times the other and 0.118 where they are equal, on SwiftShader within 0.015; with 16 times
+  anisotropy up to 2 levels coarser. A cube's differs by up to 1 level on both, whose own cubes are approximations.
+- `resinfo` of an unordered access view gives its size and one level; of a level but the first, zeros and one level.
+- `gather4_po` takes six bits of each offset, signed. WGSL's offsets are constants from -8 to 7: any other is added to
+  the coordinate, in texels.
+- `sample_info` gives the count of samples and three zeros. `sample_pos` gives where a sample lies from its pixel's
+  centre: Direct3D's standard places for 4 samples (WebGPU has 1 or 4), zeros for 1 and past the last. Both of a
+  texture only, not of the rasterizer.
+- A vertex shader without a position (one meant for a geometry or hull shader) gets (2, 2, 2, 1), outside the clip
+  volume, as WGSL asks for one. Nothing drawn with it is seen.
 - A texel offset on a 1D texture is added to the coordinate (WGSL has no offset there for 1D), in texels of level 0.
 - A pixel shader's `SV_Position.w` is clip space's `w` (WebGPU gives `1/w`); `SV_IsFrontFace` is all ones.
 
@@ -72,13 +111,21 @@ that carries with each value how far a GPU may be from it (WGSL's accuracy) and 
 NaN, an infinity, a denormal, a division by zero, the root of a negative, an index out of range, a value from 2^96
 up, where a GPU that reorders float operations may overflow and the instructions in their order do not...).
 
-- Inputs, constant buffers, textures and samplers are random (from a seed), and the inputs include 0, -0,
-  infinities, NaN and denormals. An integer that a loop compares is kept between -1 and 7, so that no loop runs for
-  minutes. A vertex shader runs in a compute pass. A pixel shader is drawn twice: a triangle over 8 x 8 pixels (whole
-  quads, for derivatives) and 64 points; the fragment records what it read, so the reference runs on the inputs the
-  GPU interpolated, and whether it was discarded is read from the target.
+- Inputs, constant buffers, textures and samplers are random (from a seed), and the inputs include 0, -0, infinities,
+  NaN and denormals. An integer that a loop compares is kept between -1 and 7, so that no loop runs for minutes. A
+  vertex shader runs in a compute pass. A compute shader runs one group, at a random place, and every word of its
+  unordered access views is compared; the reference runs the group's threads in step, first, and does not know a word
+  that depends on the order threads come in (what an atomic gives back, a list they append to). Such words are only
+  looked for anywhere in the view (the JSON's `sets`). Typed buffers are bound as four words an element to read and
+  one word to write: other view formats are not covered. Multisampled textures have 4 samples. A pixel shader is drawn
+  twice: a triangle over 8 x 8 pixels (whole quads, for derivatives) and 64 points; the fragment records what it read,
+  so the reference runs on the inputs the GPU interpolated, and whether it was discarded is read from the target.
 - A value agrees when it is equal, or, where the reference has a bound, within twice the bound and two units in the
   last place: a GPU's compiler may fuse and reorder float operations across instructions, as a Direct3D driver may.
+  A value that no float operation rounded, and that met none of the events, must be the same bits, but for a zero's
+  sign (and a denormal in an `f32` output, which may become 0).
+  A source's `-` or `| |` is a float operation too: SwiftShader on x86 drops the sign of a NaN there, on ARM it does
+  not.
   A value after one of the events is counted apart ("differ only after a NaN, an infinity, a denormal or the like");
   `min`, `max`, `saturate`, `ftoi` and `ftou` of a NaN are not such events, as the WGSL promises Direct3D's results
   there. A discard one side made and not the other is counted the same way, by the events its condition came
@@ -87,8 +134,9 @@ up, where a GPU that reorders float operations may overflow and the instructions
   shader forever stops answering).
 - `tests/run.sh dxbcdiff`: our shaders (`fixtures/dxbc/diff.asm`, written by hand in the assembly of
   `tools/dxbc-wgsl/dxbc-asm.mjs`: an indexed blur, clip distances in both stages, shadow taps with offsets, every
-  texture kind, the edge values, flow control, derivatives) and 300 random ones (`tools/dxbc-wgsl/dxbc-gen.mjs`), on
-  SwiftShader. `tests/run.sh dxbcgame`: a game's own shaders (`DXBC_GAME`), on the machine's GPU.
+  texture kind, the edge values, flow control, derivatives, syncs in control flow) and 300 random ones
+  (`tools/dxbc-wgsl/dxbc-gen.mjs`), on SwiftShader. `tests/run.sh dxbcgame`: a game's own shaders (`DXBC_GAME`), on
+  the machine's GPU.
 
 Measured on 2026-12-18 (Chrome 159; "after an event" is "differ only after a NaN, an infinity, a denormal or the
 like"):
@@ -103,6 +151,12 @@ like"):
   SwiftShader, 16,876 agree and 1,584 differ only after an event; none otherwise (107 minutes; one of them is a
   discard whose condition came after a NaN, which the check counted as a failure until it took a discard's events
   as a branch's).
+
+These counts are from before 2026-12-21, when the check began to compare such exact values as bits (it had taken any
+two small integers for equal). Again with it: ours and 300 random on SwiftShader, none differs otherwise; 265 agree,
+43 differ only after an event, and of 10 nothing could be compared (they were counted as agreeing). BioShock
+Remastered's 18,460 on the Apple GPU: 17,865 agree, 595 differ only after an event, none otherwise, none failed. They
+were run in 10 parts, so their inputs were not those of the first run.
 
 What the check found that is the GPU's, not the translator's (Chrome 159 on an Apple GPU under Metal; SwiftShader
 does as Direct3D does in the first three):

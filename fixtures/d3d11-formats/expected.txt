@@ -10,4 +10,7 @@ formats: a block-compressed texture of 2048x4096 (BC3_UNORM, format 77) is made 
 formats: gpu the signed target: drawn 63 224 31 0 (63 224 31 0), cleared 31 192 0 255 (31 192 0 255)
 formats: gpu the alpha-only texture over 51 102 153: 51 102 153 0, 51 102 153 85, 51 102 153 170, 51 102 153 255
 formats: gpu the block-compressed texture over 51 102 153: 255 102 153 200, 51 102 255 200, 255 102 153 100, 51 102 255 100
+formats: gpu an array of 1,020 layers: layers 3, 255, 256 and 1019 are 3, 255, 256, 1019
+formats: gpu a block-compressed texture's levels of 8, 4, 2 and 1, copied one by one: 255 0 0, 0 255 0, 0 0 255, 255 255 255
+formats: gpu a block-compressed texture's levels of 8, 4, 2 and 1, copied at once: 255 0 0, 0 255 0, 0 0 255, 255 255 255
 formats: 8 frames

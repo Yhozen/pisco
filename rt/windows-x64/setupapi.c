@@ -12,4 +12,10 @@ IMP(setupapi, SetupDiEnumDeviceInfo) {
   if (ARG(0) != HDEVINFO0) { SET_LAST_ERROR(6); RET(0); return; }   // ERROR_INVALID_HANDLE
   SET_LAST_ERROR(259); RET(0);   // ERROR_NO_MORE_ITEMS
 }
+// (set, SP_DEVINFO_DATA * or 0, interface class GUID, index, SP_DEVICE_INTERFACE_DATA *): no interface at any index
+// either (hid.c: how a program looks for its HID devices)
+IMP(setupapi, SetupDiEnumDeviceInterfaces) {
+  if (ARG(0) != HDEVINFO0) { SET_LAST_ERROR(6); RET(0); return; }
+  SET_LAST_ERROR(259); RET(0);
+}
 IMP(setupapi, SetupDiDestroyDeviceInfoList) { if (ARG(0) != HDEVINFO0) { SET_LAST_ERROR(6); RET(0); return; } RET(1); }

@@ -6,15 +6,17 @@
 # reads files there: one of the system drive (WINDOWS/system32 below the folder), and one of 65 MiB in four places
 # and then 1,000 times in a row.
 # Then it draws into a render target of signed bytes (R8G8B8A8_SNORM), shows that, a texture of alpha only
-# (A8_UNORM) and a block-compressed one of 2048 x 4096 (BC3_UNORM, 8 MiB), and reads the frame back. No game file, no shader compiler: fixtures/d3d11-formats/build.sh builds it,
+# (A8_UNORM) and a block-compressed one of 2048 x 4096 (BC3_UNORM, 8 MiB), and reads the frame back. After its last
+# frame it reads single texels of textures: of an array of 1,020 layers, and of the smallest levels of a
+# block-compressed one after a copy. No game file, no shader compiler: fixtures/d3d11-formats/build.sh builds it,
 # tools/build-app.sh lifts it on base/windows-x86. Each part is said as PASS or FAIL:
 # node    strict in Node (the null GPU back end): exit 0, the lines of fixtures/d3d11-formats/expected.txt without
-#         those of the GPU (" gpu "), its four shaders translated at run time, no record inconsistent.
+#         those of the GPU (" gpu "), its twelve shaders translated at run time, no record inconsistent.
 #         With a session of one shot (fixtures/d3d11-formats/shot.json) and SW_GPU_CAPTURE_AT=here: the two frames
 #         after the shot's are captured, and the null back end draws them again: 8 draws, no record inconsistent.
 #         And built with fixtures/d3d11-formats/display/recipe.toml, which names a display of 1300x760: the DXGI
 #         output offers the listed sizes that fit it and its own last, and nothing else it prints differs.
-# chrome  in headless Chrome (WebGPU): all of expected.txt's lines (the ten pixels read back), no WebGPU error, no
+# chrome  in headless Chrome (WebGPU): all of expected.txt's lines (the 22 pixels read back), no WebGPU error, no
 #         exception in the page, and the large file read by pieces, not a request a read: fewer than 200 requests
 #         in all (NET=1; the program reads it 1,004 times).
 #         And two of its frames, captured in that run (SW_GPU_CAPTURE), drawn again by tools/gpu-replay.mjs --chrome:
@@ -46,9 +48,9 @@ if has node; then
   t=$(grep -c 'translated at run time' $o)
   if [ $rc != 0 ]; then result node formats FAIL "exit $rc: $o"
   elif ! cmp -s <(lines $o | grep -v ' gpu ') <(grep -v ' gpu ' $want); then result node formats FAIL "prints otherwise than $want: $o"; diff <(lines $o | grep -v ' gpu ') <(grep -v ' gpu ' $want) | head -4
-  elif [ "$t" != 4 ] || grep -q 'no translation' $o; then result node formats FAIL "$t of its 4 shaders translated at run time: $o"
+  elif [ "$t" != 12 ] || grep -q 'no translation' $o; then result node formats FAIL "$t of its 12 shaders translated at run time: $o"
   elif ! grep -q '^pisco: gpu (null back end): .* 8 presents; 0 of the records were inconsistent$' $o; then result node formats FAIL "$(grep '^pisco: gpu (null' $o | head -1)"
-  else result node formats PASS "$(lines $o | grep -vc ' gpu ') lines: memory above 2 GiB, a thread there, files read into it; 4 shaders translated, 8 presents, all records consistent"; fi
+  else result node formats PASS "$(lines $o | grep -vc ' gpu ') lines: memory above 2 GiB, a thread there, files read into it; 12 shaders translated, 8 presents, all records consistent"; fi
   # a capture that a session's shot starts (SW_GPU_CAPTURE_AT), drawn again by the null back end
   c=$d/capture-at; o=$d/node-at.txt; rm -rf $c
   SW_STRICT=1 SW_CLOCK=16667 SW_SESSION=fixtures/d3d11-formats/shot.json SW_GPU_CAPTURE=$c SW_GPU_CAPTURE_AT=here SW_GPU_CAPTURE_FRAMES=2 timeout 300 node web/run-node.mjs $app $d/formats.exe > $o 2>&1; rc=$?
