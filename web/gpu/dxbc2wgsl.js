@@ -136,6 +136,68 @@ function groupConditions(insts) {
   return { same, dropped };
 }
 
+// ---- typed buffers ----
+// What a typed buffer's view says, in the override tN_view or uN_view of the translation: its format (DXGI_FORMAT) in
+// the low 8 bits, then the bytes from the bound range's start to the view's first element (0 to 255: WebGPU binds at
+// multiples of 256), then the bytes of the range past the view's end (0 to 3: a range is whole words).
+// DXGI_FORMAT: [class, bits of each component, order of the components in the element (default x y z w)]
+const TYPED = {
+  2: ['float', [32, 32, 32, 32]], 6: ['float', [32, 32, 32]], 16: ['float', [32, 32]], 41: ['float', [32]], 10: ['half', [16, 16, 16, 16]], 34: ['half', [16, 16]], 54: ['half', [16]], 26: ['small', [11, 11, 10]],
+  11: ['unorm', [16, 16, 16, 16]], 35: ['unorm', [16, 16]], 56: ['unorm', [16]], 28: ['unorm', [8, 8, 8, 8]], 87: ['unorm', [8, 8, 8, 8], 'zyxw'], 49: ['unorm', [8, 8]], 61: ['unorm', [8]], 24: ['unorm', [10, 10, 10, 2]],
+  13: ['snorm', [16, 16, 16, 16]], 37: ['snorm', [16, 16]], 58: ['snorm', [16]], 31: ['snorm', [8, 8, 8, 8]], 51: ['snorm', [8, 8]], 63: ['snorm', [8]],
+  3: ['uint', [32, 32, 32, 32]], 7: ['uint', [32, 32, 32]], 17: ['uint', [32, 32]], 42: ['uint', [32]], 12: ['uint', [16, 16, 16, 16]], 36: ['uint', [16, 16]], 57: ['uint', [16]], 30: ['uint', [8, 8, 8, 8]], 50: ['uint', [8, 8]], 62: ['uint', [8]], 25: ['uint', [10, 10, 10, 2]],
+  4: ['sint', [32, 32, 32, 32]], 8: ['sint', [32, 32, 32]], 18: ['sint', [32, 32]], 43: ['sint', [32]], 14: ['sint', [16, 16, 16, 16]], 38: ['sint', [16, 16]], 59: ['sint', [16]], 32: ['sint', [8, 8, 8, 8]], 52: ['sint', [8, 8]], 64: ['sint', [8]],
+};
+const classOf = (c) => (c === 'uint' ? 'u' : c === 'sint' ? 'i' : 'f'), bitsOf = (f) => TYPED[f][1].reduce((a, b) => a + b, 0);
+// an element's bytes (0: a format not read here)
+export const typedBytes = (format) => (TYPED[format] ? bitsOf(format) / 8 : 0);
+export const typedView = (format, first = 0, tail = 0) => (format & 0xff) | (first << 8) | (tail << 16);
+// why a buffer of a translation (its entry in info.resources) cannot be read or written by a view's format ('': it can)
+export const typedFault = (b, format) => (!TYPED[format] ? 'a format that is not read here: its elements are zeros, and nothing is written'
+  : classOf(TYPED[format][0]) !== b.texelClass ? `a format of another type than the shader's (${{ f: 'float', u: 'uint', i: 'int' }[b.texelClass]}): its elements are zeros, and nothing is written`
+  : b.written && bitsOf(format) < 32 ? 'elements smaller than 4 bytes: they are read, and nothing is written' : '');
+// WGSL for one: its length, and its load and store where the program has them. An element past the view's end reads as
+// zeros in the components its format has, and is not written; a component the format lacks reads as 0, the fourth as 1
+function typedFunctions({ name, cls, atomic }, body, used) {
+  const has = (f) => body.some((l) => l.includes(`${name}_${f}(`)), out = [], mine = Object.keys(TYPED).filter((f) => classOf(TYPED[f][0]) === cls);
+  if (!has('load') && !has('store') && !has('len')) return out;
+  const sizes = new Map(); for (const f of mine) sizes.set(bitsOf(f), [...(sizes.get(bitsOf(f)) ?? []), `${f}u`]);
+  out.push(`fn ${name}_len() -> u32 {`, '  var size = 4u;', `  switch ${name}_view & 0xffu {`, ...[...sizes].filter(([b]) => b !== 32).map(([b, fs]) => `    case ${fs.join(', ')}: { size = ${b / 8}u; }`), '    default: {}', '  }',
+    `  return (arrayLength(&${name}) * 4u - ((${name}_view >> 8u) & 0xffu) - (${name}_view >> 16u)) / size;`, '}');
+  const fields = (f) => { let at = 0; return TYPED[f][1].map((b, k) => { const o = { b, at, c: (TYPED[f][2] ?? 'xyzw')[k] }; at += b; return o; }); };
+  if (has('load')) {
+    const lines = mine.map((f) => {
+      const c = TYPED[f][0], eb = bitsOf(f), v = { x: '0u', y: '0u', z: '0u', w: cls === 'f' ? '0x3f800000u' : '1u' };
+      for (const { b, at, c: k } of fields(f)) {
+        const word = eb < 32 ? 'b >> 5u' : `w + ${at >> 5}u`, x = atomic ? `atomicLoad(&${name}[${word}])` : `${name}[${word}]`, sh = eb < 32 ? `(b & 31u) + ${at}u` : `${at & 31}u`;
+        const u = b === 32 ? x : c === 'snorm' || c === 'sint' ? `extractBits(bitcast<i32>(${x}), ${sh}, ${b}u)` : `extractBits(${x}, ${sh}, ${b}u)`;
+        v[k] = `select(0u, ${b === 32 || c === 'uint' ? u : c === 'sint' ? `bitcast<u32>(${u})` : `bitcast<u32>(${c === 'half' ? `unpack2x16float(${u}).x` : c === 'small' ? `unpack2x16float(${u} << ${15 - b}u).x`
+          : c === 'unorm' ? `f32(${u}) / ${2 ** b - 1}.0f` : `max(f32(${u}) / ${2 ** (b - 1) - 1}.0f, -1.0f)`})`}, ok)`;
+      }
+      return `    case ${f}u: { ${eb < 32 ? `let b = (i * ${eb / 8}u + o) * 8u;` : `let w = i * ${eb / 32}u + (o >> 2u);`} return vec4<u32>(${v.x}, ${v.y}, ${v.z}, ${v.w}); }`;
+    });
+    out.push(`fn ${name}_load(i: u32) -> vec4<u32> {`, `  let ok = i < ${name}_len();`, `  let o = (${name}_view >> 8u) & 0xffu;`, `  switch ${name}_view & 0xffu {`, ...lines, '    default: { return vec4<u32>(0u); }', '  }', '}');
+  }
+  if (has('store')) {
+    const lines = mine.filter((f) => bitsOf(f) >= 32).map((f) => {
+      const c = TYPED[f][0], words = [];
+      for (const { b, at, c: k } of fields(f)) {
+        const x = `v.${k}`, fl = `bitcast<f32>(${x})`, mask = `0x${(2 ** b - 1).toString(16)}u`;
+        if (c === 'unorm') used.sat = used.nan = true;
+        // (an integer too big for its bits is the largest they hold, as Direct3D converts it)
+        const u = b === 32 ? x : c === 'uint' ? `min(${x}, ${mask})` : c === 'sint' ? `(bitcast<u32>(clamp(bitcast<i32>(${x}), ${-(2 ** (b - 1))}, ${2 ** (b - 1) - 1})) & ${mask})`
+          : c === 'half' ? `(pack2x16float(vec2<f32>(${fl}, 0.0f)) & 0xffffu)` : c === 'small' ? `((pack2x16float(vec2<f32>(max(${fl}, 0.0f), 0.0f)) & 0x7fffu) >> ${15 - b}u)`
+          : c === 'unorm' ? `u32(_sat1(${fl}) * ${2 ** b - 1}.0f + 0.5f)` : `(bitcast<u32>(i32(round(clamp(${fl}, -1.0f, 1.0f) * ${2 ** (b - 1) - 1}.0f))) & ${mask})`;
+        (words[at >> 5] ??= []).push(at & 31 ? `(${u} << ${at & 31}u)` : u);
+      }
+      const put = (k, e) => (atomic ? `atomicStore(&${name}[w + ${k}u], ${e});` : `${name}[w + ${k}u] = ${e};`);
+      return `    case ${f}u: { let w = i * ${words.length}u + o; ${words.map((e, k) => put(k, e.join(' | '))).join(' ')} }`;
+    });
+    out.push(`fn ${name}_store(i: u32, v: vec4<u32>) {`, `  if (i >= ${name}_len()) { return; }`, `  let o = (${name}_view >> 10u) & 0x3fu;`, `  switch ${name}_view & 0xffu {`, ...lines, '    default: {}', '  }', '}');
+  }
+  return out;
+}
+
 export function translate(bytes, { clipDistances = true } = {}) {
   const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   const c = chunks(b), code = c.SHEX || c.SHDR;
@@ -187,12 +249,22 @@ export function translate(bytes, { clipDistances = true } = {}) {
 
   // ---- declarations ----
   const head = [], body = [];
+  // a typed buffer (Buffer<float>, RWBuffer<uint4>): its view's format and place are an override (typedView), which the
+  // back end sets from the view bound; its elements are read and written by functions made for the declared class
+  const typed = [];
+  const typedBuffer = (name, d) => {
+    const cls = d.ty === 'i' ? 'i' : d.ty === 'u' ? 'u' : 'f', view = { f: 2, u: 3, i: 4 }[cls] + (name[0] === 'u' ? 39 : 0);
+    Object.assign(info.resources.at(-1), { texel: `${name}_view`, texelClass: cls, texelDefault: view, ...(name[0] === 'u' ? { written: false } : {}) });
+    head.push(`override ${name}_view: u32 = ${view}u;`);
+    typed.push({ name, cls, atomic: d.atomic, res: info.resources.at(-1) });
+    notes.add(`${name}: a typed buffer, its elements by the view's format (the override ${name}_view)`);
+  };
   const bind = (kind, reg, group, kindNo) => info.resources.push({ kind, space: 0, register: reg, count: 1, resourceKind: kindNo, group, binding: reg });
   for (const [r, n] of Object.entries(decl.cb)) { head.push(`@group(0) @binding(${r}) var<uniform> cb${r}: array<vec4<u32>, ${Math.max(1, n)}>;`); bind('cbv', +r, 0, 13); }
   for (const [r, s] of Object.entries(decl.s)) { const cmp = cmpSamp.has(+r); head.push(`@group(2) @binding(${r}) var s${r}: ${cmp ? 'sampler_comparison' : 'sampler'};`); bind('sampler', +r, 2, 14); }
   for (const [r, d] of Object.entries(decl.t)) {
     let ty;
-    if (d.dim === 1 || d.dim === 11 || d.dim === 12) { ty = 'array<u32>'; head.push(`@group(1) @binding(${r}) var<storage, read> t${r}: ${ty};`); if (d.dim === 1) notes.add(`t${r}: a typed buffer, read as 4 words an element (a 32-bit four-component view)`); }
+    if (d.dim === 1 || d.dim === 11 || d.dim === 12) { ty = 'array<u32>'; head.push(`@group(1) @binding(${r}) var<storage, read> t${r}: ${ty};`); }
     else {
       const depth = cmpTex.has(+r), s = vt(d.ty, 1);
       d.depth = depth;
@@ -203,13 +275,12 @@ export function translate(bytes, { clipDistances = true } = {}) {
       if (d.dim === 9) notes.add(`t${r}: a multisampled 2D array read as a multisampled 2D texture (its first layer)`);
       head.push(`@group(1) @binding(${r}) var t${r}: ${ty};`);
     }
-    bind('srv', +r, 1, KIND[d.dim]);
+    bind('srv', +r, 1, KIND[d.dim]); if (d.dim === 1) typedBuffer(`t${r}`, d);
   }
   for (const [r, d] of Object.entries(decl.u)) {
     if (d.dim === 1 || d.dim === 11 || d.dim === 12) {
       const atomic = atomicRes.has(`30/${r}`); d.atomic = atomic;
       head.push(`@group(3) @binding(${r}) var<storage, read_write> u${r}: array<${atomic ? 'atomic<u32>' : 'u32'}>;`);
-      if (d.dim === 1) notes.add(`u${r}: a typed buffer, read and written as one word an element (a 32-bit one-component view)`);
     } else if (atomicRes.has(`30/${r}`)) {
       // WGSL has no atomics on textures: the texels as a buffer (x fastest, then y, then the layer), and its size
       if (d.ty === 'f' || ![2, 3, 5, 8].includes(d.dim)) throw new Error(`u${r}: atomics on a float or ${d.dim}-dimension texture`);
@@ -229,7 +300,7 @@ export function translate(bytes, { clipDistances = true } = {}) {
       notes.add(`u${r}: a storage texture declared ${fmt}; the view's format may differ (the back end rewrites the declaration)`);
       continue;
     }
-    bind('uav', +r, 3, KIND[d.dim]);
+    bind('uav', +r, 3, KIND[d.dim]); if (d.dim === 1) typedBuffer(`u${r}`, d);
   }
   for (const [r, d] of Object.entries(decl.g)) { const a = atomicRes.has(`31/${r}`); d.atomic = a; head.push(`var<workgroup> g${r}: array<${a ? 'atomic<u32>' : 'u32'}, ${Math.max(1, d.words)}>;`); }
   if (decl.icb) { const n = decl.icb.length >> 2, v = []; for (let i = 0; i < n; i++) v.push(`vec4<u32>(${decl.icb.slice(4 * i, 4 * i + 4).map(hex).join(', ')})`); head.push(`var<private> icb: array<vec4<u32>, ${n}> = array<vec4<u32>, ${n}>(${v.join(', ')});`); }
@@ -500,7 +571,7 @@ export function translate(bytes, { clipDistances = true } = {}) {
       case 0x2d: case 0x2e: { // ld, ld2dms
         const r = ops[2], d = tex(r), tn = `t${r.idx[0].imm}`, a = rd(ops[1], 'i'), o = offs(ins, d.dim), ty = d.ty || 'u';
         let e;
-        if (d.dim === 1) { e = [0, 1, 2, 3].map((i) => `${tn}[u32(${rd(ops[1], 'i', 1)}) * 4u + ${i}u]`); e = `vec4<u32>(${e.join(', ')})`; W(resSwz(e, r), 'u'); break; }
+        if (d.dim === 1) { W(resSwz(`${tn}_load(${rd(ops[1], 'u', 1)})`, r), 'u'); break; }
         const add = (x, n) => (o ? `${x} + ${o.slice(2)}` : x);
         if (d.dim === 4 || d.dim === 9) e = `textureLoad(${tn}, ${add(`(${a}).xy`)}, ${rd(ops[3], 'i', 1)})`;
         else if (d.dim === 2) e = `textureLoad(${tn}, ${add(`(${a}).x`)}, (${a}).w)`;   // (the level is in .w for every dimension)
@@ -526,7 +597,7 @@ export function translate(bytes, { clipDistances = true } = {}) {
         depth--; emit('}'); break;
       }
       case 0x6f: { const r = ops[1], tn = `t${r.idx[0].imm}`, uint = (ins.t >> 11) & 3; const v = `textureNumSamples(${tn})`; W(uint ? v : `f32(${v})`, uint ? 'u' : 'f', 1); break; }
-      case 0x79: { const b = bufOf(ops[1]), len = `arrayLength(&${b.name})`; W(b.d.stride ? `${len} / ${b.d.stride >>> 2}u` : b.d.dim === 11 ? `${len} * 4u` : b.d.dim === 1 && b.name[0] === 't' ? `${len} / 4u` : len, 'u', 1); break; }
+      case 0x79: { const b = bufOf(ops[1]), len = `arrayLength(&${b.name})`; W(b.d.stride ? `${len} / ${b.d.stride >>> 2}u` : b.d.dim === 11 ? `${len} * 4u` : b.d.dim === 1 ? `${b.name}_len()` : len, 'u', 1); break; }
       // buffers and thread group memory
       case 0xa7: case 0xa5: { // ld_structured (index, offset, res) / ld_raw (offset, res)
         const st = opc === 0xa7, r = ops[st ? 3 : 2], b = bufOf(r), t = `q${tmp++}`;
@@ -542,13 +613,15 @@ export function translate(bytes, { clipDistances = true } = {}) {
       }
       case 0xa3: { // ld_uav_typed
         const r = ops[2], n = r.idx[0].imm, d = decl.u[n];
-        if (d.dim === 1 || d.texels) { W(resSwz(`vec4<u32>(${load({ name: `u${n}`, d }, d.texels ? texel(n, rd(ops[1], 'u')) : rd(ops[1], 'u', 1))})`, r), 'u'); break; }
+        if (d.dim === 1) { W(resSwz(`u${n}_load(${rd(ops[1], 'u', 1)})`, r), 'u'); break; }
+        if (d.texels) { W(resSwz(`vec4<u32>(${load({ name: `u${n}`, d }, texel(n, rd(ops[1], 'u')))})`, r), 'u'); break; }
         const a = rd(ops[1], 'i'), e = d.dim === 8 ? `textureLoad(u${n}, (${a}).xy, (${a}).z)` : d.dim === 5 ? `textureLoad(u${n}, (${a}).xyz)` : d.dim === 2 ? `textureLoad(u${n}, (${a}).x)` : `textureLoad(u${n}, (${a}).xy)`;
         W(resSwz(e, r), d.ty); break;
       }
       case 0xa4: { // store_uav_typed: dst, coords, value
         const n = ops[0].idx[0].imm, d = decl.u[n];
-        if (d.dim === 1 || d.texels) { store({ name: `u${n}`, d }, d.texels ? texel(n, rd(ops[1], 'u')) : rd(ops[1], 'u', 1), rd(ops[2], 'u', 1)); break; }
+        if (d.dim === 1) { typed.find((x) => x.name === `u${n}`).res.written = true; emit(`u${n}_store(${rd(ops[1], 'u', 1)}, ${rd(ops[2], 'u')});`); break; }
+        if (d.texels) { store({ name: `u${n}`, d }, texel(n, rd(ops[1], 'u')), rd(ops[2], 'u', 1)); break; }
         const a = rd(ops[1], 'i'), v = rd(ops[2], d.ty);
         emit(d.dim === 8 ? `textureStore(u${n}, (${a}).xy, (${a}).z, ${v});` : d.dim === 5 ? `textureStore(u${n}, (${a}).xyz, ${v});` : d.dim === 2 ? `textureStore(u${n}, (${a}).x, ${v});` : `textureStore(u${n}, (${a}).xy, ${v});`);
         break;
@@ -563,20 +636,23 @@ export function translate(bytes, { clipDistances = true } = {}) {
       }
       default:
         if (opc >= 0xa9 && opc <= 0xbd) { // atomics
-          const imm = opc >= 0xb4, dst = imm ? ops[0] : null, r = ops[imm ? 1 : 0], b = bufOf(r), a = atomicAddr(b, ops[imm ? 2 : 1]);
+          const imm = opc >= 0xb4, dst = imm ? ops[0] : null, r = ops[imm ? 1 : 0], b = bufOf(r), tb = b.d.dim === 1 && b.name[0] === 'u', ti = tb ? `q${tmp++}` : '', a = tb ? `${ti} + ((${b.name}_view >> 10u) & 0x3fu)` : atomicAddr(b, ops[imm ? 2 : 1]);
+          // (a typed buffer's: an element past the view's end is left alone)
+          if (tb) { emit(`{ let ${ti} = ${atomicAddr(b, ops[imm ? 2 : 1])}; if (${ti} < ${b.name}_len()) {`); depth++; }
+          const done = () => { if (tb) { depth--; emit('} }'); } };
           const v = (i) => rd(ops[(imm ? 3 : 2) + i], 'u', 1), p = `&${b.name}[${a}]`, base = imm ? opc - 0xb4 : opc - 0xa9;
           // and or xor cmp iadd imax imin umax umin (atomic_*); iadd and or xor exch cmp_exch imax imin umax umin (imm_atomic_*)
           const kind = imm ? ['add', 'and', 'or', 'xor', 'exch', 'cmp', 'imax', 'imin', 'umax', 'umin'][base] : ['and', 'or', 'xor', 'cmp', 'add', 'imax', 'imin', 'umax', 'umin'][base];
           const fn = { add: 'atomicAdd', and: 'atomicAnd', or: 'atomicOr', xor: 'atomicXor', exch: 'atomicExchange', umax: 'atomicMax', umin: 'atomicMin' }[kind];
           const t = `q${tmp++}`;
-          if (fn) { if (dst) wr(dst, `${fn}(${p}, ${v(0)})`, 'u', false, 1); else emit(`${fn}(${p}, ${v(0)});`); break; }
+          if (fn) { if (dst) wr(dst, `${fn}(${p}, ${v(0)})`, 'u', false, 1); else emit(`${fn}(${p}, ${v(0)});`); done(); break; }
           // compare-exchange (strong, from the weak one) and signed min / max as a loop of them
           emit(`{ let ${t}p = ${a};`); depth++;
           const q = `&${b.name}[${t}p]`;
           if (kind === 'cmp') { emit(`let ${t}c = ${v(0)}; let ${t}v = ${v(1)}; var ${t}o: u32;`); emit(`loop { let ${t}r = atomicCompareExchangeWeak(${q}, ${t}c, ${t}v); if (${t}r.exchanged || ${t}r.old_value != ${t}c) { ${t}o = ${t}r.old_value; break; } }`); }
           else { const op = kind === 'imax' ? 'max' : 'min'; emit(`let ${t}v = bitcast<i32>(${v(0)}); var ${t}o = atomicLoad(${q});`); emit(`loop { let ${t}r = atomicCompareExchangeWeak(${q}, ${t}o, bitcast<u32>(${op}(bitcast<i32>(${t}o), ${t}v))); if (${t}r.exchanged) { break; } ${t}o = ${t}r.old_value; }`); }
           if (dst) wr(dst, `${t}o`, 'u', false, 1);
-          depth--; emit('}'); break;
+          depth--; emit('}'); done(); break;
         }
         if (opc === 0xcc || opc === 0xcd) { notes.add('EvaluateAttributeAtSample/AtCentroid read the attribute as interpolated'); W(rd(ops[1], 'u'), 'u'); break; }
         throw new Error(`opcode 0x${opc.toString(16)} is not translated`);
@@ -600,6 +676,9 @@ export function translate(bytes, { clipDistances = true } = {}) {
   for (const p of privs) out.push(`var<private> ${p}: vec4<u32>;`);
   for (const sp of usedSpecial) out.push(`var<private> ${special[sp]}: ${scalarReg.has(sp) ? 'u32' : 'vec4<u32>'};`);
   if (used.same) out.push('var<workgroup> _first: u32;', 'fn _same(v: u32) -> u32 { if (vThreadIDInGroupFlattened == 0u) { _first = v; } return workgroupUniformLoad(&_first); }');
+}
+
+  out.push(...typed.flatMap((x) => typedFunctions(x, body, used)));
   if (used.bf) out.push('fn _bf(b: u32) -> f32 { return bitcast<f32>(b); }');
   if (used.bu) out.push('fn _bu(b: u32) -> u32 { return b; }');
   // Direct3D's conversions: NaN to 0, out of range to the ends (WGSL's stop at the last float below them)
