@@ -346,12 +346,17 @@ by ranges, which BioShock's 22 GB already does.
 
 ## The choices
 
+**Decided on 2026-12-21:** the game is ported unmodified, and GOG's `steam_api64.dll` is lifted and run as
+shipped. The runtime answers Galaxy truthfully, as on a PC without the Galaxy client: nobody is signed in. It
+writes no answer about ownership of its own. What the wrapper answers the game about Steam (subscribed, the
+downloads installed) is GOG's code, unchanged ([above](#the-stores)).
+
 | DLL | Choice | Why |
 |---|---|---|
 | `ROTTR.exe` | lifted | |
 | `msvcp140`, `vcruntime140`, `vcruntime140_1` | lifted | Microsoft's own, as for BioShock and Desire; every import answered |
 | `bink2w64` | lifted | 70,000 instructions; 10 imports to add |
-| `steam_api64` | lifted | GOG's code: it, not the runtime, answers what the game asks of Steam ([above](#the-stores)) |
+| `steam_api64` | lifted, run as shipped | GOG's code: it, not the runtime, answers what the game asks of Steam |
 | `Galaxy64` | answered by the runtime: nobody signed in | as `rt/windows-x86/galaxy.c` does for BioShock, for the 64-bit SDK 1.152 and its 13 functions; 4.65 million instructions and a network stack are not lifted for one answer |
 | `stream_engine` | answered: no eye tracker | 9 functions; `tobii_enumerate_local_device_urls` finds none |
 | `d3d11`, `dxgi` | the base's | the path to take: `EnableDX12 = 0` in the recipe's registry |
