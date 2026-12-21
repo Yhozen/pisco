@@ -1062,7 +1062,8 @@ The long gaps are at loads and saves. Saves were made by hand on the way, about 
 and one of the day before, loaded right, in the same run and in a browser started again.
 
 Memory, sampled each 10 s: the tab between 1.2 and 3.2 GB, falling with each collection, with no growth over a run.
-Chrome's GPU process had 1.3 to 2.1 GB in the first minute after a load and 130 to 550 MB after that.
+Chrome's GPU process had 1.0 to 2.2 GB in a run's first two to four minutes, while the game starts and a save loads,
+and 190 to 770 MB after that (five runs).
 
 The game's own vertical sync is off by default, and the page does not hold presents to the display: these places
 ran at 90 to 230 presents a second. With it on, the runtime's 60 Hz grid held them at 61.
