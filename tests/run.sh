@@ -811,14 +811,21 @@ win64libs() {
   local d=out/win64libs got
   fixtures/win64libs/build.sh $d > /dev/null || { echo "win64libs: does not compile"; return 1; }
   # each program: its recipe, its lines, and the import whose call must stop it
-  for t in "galaxy|recipe.toml|galaxy64.dll!IFriends_#40|nobody signed in, a sign-in that fails once to each listener, the unauthorized error on its thread" \
+  for t in "galaxy|recipe.toml|galaxy64.dll!IFriends_#40|nobody signed in, a sign-in that fails once to each listener, the unauthorized error on its thread, its storage's files found again by a second run" \
            "tobii|tobii/recipe.toml|stream_engine.dll!tobii_context_create|started, no tracker found, stopped"; do
     local n=${t%%|*} rest=${t#*|}; local recipe=${rest%%|*}; rest=${rest#*|}; local stop=${rest%%|*} what=${rest#*|}
     RECIPE=fixtures/win64libs/$recipe tools/build-app.sh $d/$n.exe $d/$n-wasm > out/win64libs-$n.build.log 2>&1 || { echo "win64libs: $n: build failed (out/win64libs-$n.build.log)"; return 1; }
-    SW_STRICT=1 timeout 120 node web/run-node.mjs $d/$n-wasm/app.wasm $d/$n.exe > $d/$n-got.txt 2>&1
+    rm -rf $d/$n-saves
+    SW_SAVES=$d/$n-saves SW_STRICT=1 timeout 120 node web/run-node.mjs $d/$n-wasm/app.wasm $d/$n.exe > $d/$n-got.txt 2>&1
     cmp -s $d/$n-got.txt fixtures/win64libs/$n.txt || { echo "win64libs: $n differs from fixtures/win64libs/$n.txt (< ours, > expected):"; diff $d/$n-got.txt fixtures/win64libs/$n.txt | head -12; return 1; }
     got=$(SW_STRICT=1 timeout 120 node web/run-node.mjs $d/$n-wasm/app.wasm $d/$n.exe unanswered 2>&1) && { echo "win64libs: $n unanswered: the run did not stop"; return 1; }
     grep -qF "import not implemented: $stop " <<<"$got" || { echo "win64libs: $n unanswered: not stopped by name:"; tail -3 <<<"$got"; return 1; }
+    if [ $n = galaxy ]; then   # its storage: a second run finds the files, which lie in the SDK's folder and nowhere else
+      SW_SAVES=$d/$n-saves SW_STRICT=1 timeout 120 node web/run-node.mjs $d/$n-wasm/app.wasm $d/$n.exe again > $d/$n-again.txt 2>&1
+      cmp -s $d/$n-again.txt fixtures/win64libs/$n-again.txt || { echo "win64libs: $n again differs from fixtures/win64libs/$n-again.txt (< ours, > expected):"; diff $d/$n-again.txt fixtures/win64libs/$n-again.txt | head -12; return 1; }
+      got=$(cd $d/$n-saves && find . -type f | sort | tr '\n' ' '); local at='./@c/users/player/appdata/local/gog.com/galaxy/applications/12345678901234567/storage/shared/files'
+      [ "$got" = "$at/kept.json $at/save.dat $at/slots/two.sav " ] || { echo "win64libs: $n: other files kept than its three: $got"; return 1; }
+    fi
     echo "win64libs: $n: $(wc -l < fixtures/win64libs/$n.txt | tr -d ' ') lines ($what) as expected; a call nothing answers stops the run by its name"
   done
 }

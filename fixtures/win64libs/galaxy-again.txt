@@ -1,0 +1,3 @@
+before Init: User NULL, Apps NULL, ListenerRegistrar NULL
+after Init: nine interfaces 1; GetError NULL
+the next run: 3 files: "kept.json" "save.dat" "slots/two.sav"; Kept.json: 18 bytes, "from the first run", time after 2000 1
