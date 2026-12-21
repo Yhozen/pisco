@@ -1268,9 +1268,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const texelFormatsOf = (bp, shaders) => {
       const out = [];
       for (let slot = 0; slot < shaders.length; slot++) {
-        const sh = shaders[slot]; if (!sh) continue;
+        const sh = shaders[slot], vis = bp ? 0 : [1, 5][slot]; if (!sh) continue;   // (the stage asking: Direct3D 11 gives each its own views)
         for (const r of sh.texels ??= sh.info.resources.filter((x) => x.texel)) {
-          const d = resolve(bp, r.kind, r.space, r.register)?.desc;
+          const d = resolve(bp, r.kind, r.space, r.register, vis)?.desc;
           if (!d || d[0] !== (r.kind === 'uav' ? GPU.D_UAV : GPU.D_SRV)) continue;
           if (sh.info.spirv) { out.push(`${slot}.${r.texel}=${d[2]}`); continue; }
           // (the view the translation is made for says nothing: such a pipeline is keyed as one without typed buffers)

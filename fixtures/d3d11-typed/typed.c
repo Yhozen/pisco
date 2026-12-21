@@ -6,6 +6,8 @@
 //     asked for its length. Past the 10th a component the format has is 0; one it lacks is 0, the fourth 1
 //   - each format of 4 bytes and more written, at 16 indices of such a view: what is before and after it stays
 //   - a view of R16_FLOAT written: not done by the page (docs/spec/shaders.md); its line says what is there
+//   - a draw whose vertex shader and pixel shader each read a typed buffer at t0, through views of different formats:
+//     each stage has its own views in Direct3D 11
 //   - RWBuffer<uint> with an atomic addition at 16 indices of a view of 8, then read by the same shader's kind
 // The buffers are read back and compared with what this program works out by itself. A line a format (" gpu ": Node's
 // null back end runs no shader).
@@ -87,7 +89,7 @@ static void encode(const Format *f, const u32 in[4], unsigned char *p) {
 static int same(u32 a, u32 b, int is_float) { return a == b || (is_float && fabsf(as_float(a) - as_float(b)) <= 1e-6f); }
 
 // ---- the shaders (compute, 5.0): v is the thread's index ----
-enum { T_IMM = 4, T_UAV = 30, T_THREAD = 32, OP_IADD = 30, OP_IMAD = 35, OP_ISHL = 41, OP_LD = 45, OP_UTOF = 86, DCL_GLOBAL = 106, OP_BUFINFO = 121,
+enum { T_IMM = 4, T_UAV = 30, T_THREAD = 32, OP_IADD = 30, OP_IMAD = 35, OP_ISHL = 41, OP_LD = 45, OP_UTOF = 86, DCL_GLOBAL = 106, OP_BUFINFO = 121, OP_FTOI = 27,
        DCL_GROUP = 155, DCL_UAV_TYPED = 156, DCL_UAV_RAW = 157, OP_LD_UAV = 163, OP_STORE_UAV = 164, OP_STORE_RAW = 166, OP_ATOMIC_IADD = 173 };
 static u32 type_of(char kind) { return kind == 'u' ? 0x4444 : kind == 'i' ? 0x3333 : 0x5555; }
 static void thread(Sm4 *s) { sm4_word(s, 0x00020006); }   // vThreadID.xxxx
@@ -153,6 +155,35 @@ static ID3D11ComputeShader *cs_read_uav(void) {
   return made(&s);
 }
 
+// a draw's: the position is t0's element at the vertex's number, the colour t0's element at the pixel's column
+static ID3D11VertexShader *vs_read(void) {
+  static const Sig in[] = {{"NUMBER", 0, 0, 0, 1, 1}}, out[] = {{"SV_Position", 0, 1, 0, 15, 15}}; static unsigned char code[2048];
+  Sm4 s; memset(&s, 0, sizeof s); sm4_begin(&s, 1); ID3D11VertexShader *v; ID3D11InputLayout *l;
+  sm4_op(&s, DCL_TEXTURE | 1 << 11); sm4_reg(&s, T_TEXTURE, 0); sm4_word(&s, type_of('f'));
+  sm4_dcl_input(&s, 0, 1); sm4_dcl_position(&s, 0); sm4_dcl_temps(&s, 1);
+  sm4_op(&s, OP_FTOI); sm4_dst(&s, T_TEMP, 0, 15); sm4_src(&s, T_IN, 0, 0);
+  sm4_op(&s, OP_LD); sm4_dst(&s, T_OUT, 0, 15); sm4_src(&s, T_TEMP, 0, XYZW); sm4_src(&s, T_TEXTURE, 0, XYZW);
+  sm4_op(&s, OP_RET); sm4_end(&s);
+  unsigned n = dxbc_build(code, in, 1, out, 1, &s);
+  check(ID3D11Device_CreateVertexShader(dev, code, n, 0, &v), "CreateVertexShader");
+  D3D11_INPUT_ELEMENT_DESC e = {"NUMBER", 0, DXGI_FORMAT_R32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0};
+  check(ID3D11Device_CreateInputLayout(dev, &e, 1, code, n, &l), "CreateInputLayout"); ID3D11DeviceContext_IASetInputLayout(ctx, l);
+  return v;
+}
+static ID3D11PixelShader *ps_read(void) {
+  static const Sig in[] = {{"SV_Position", 0, 1, 0, 15, 1}}, out[] = {{"SV_Target", 0, 0, 0, 15, 15}}; static unsigned char code[2048];
+  Sm4 s; memset(&s, 0, sizeof s); sm4_begin(&s, 0); ID3D11PixelShader *p;
+  sm4_op(&s, DCL_TEXTURE | 1 << 11); sm4_reg(&s, T_TEXTURE, 0); sm4_word(&s, type_of('f'));
+  sm4_op(&s, DCL_INPUT_PS_SIV | 4 << 11); sm4_dst(&s, T_IN, 0, 1); sm4_word(&s, 1);
+  sm4_dcl_output(&s, 0, 15); sm4_dcl_temps(&s, 1);
+  sm4_op(&s, OP_FTOI); sm4_dst(&s, T_TEMP, 0, 15); sm4_src(&s, T_IN, 0, 0);
+  sm4_op(&s, OP_LD); sm4_dst(&s, T_OUT, 0, 15); sm4_src(&s, T_TEMP, 0, XYZW); sm4_src(&s, T_TEXTURE, 0, XYZW);
+  sm4_op(&s, OP_RET); sm4_end(&s);
+  unsigned n = dxbc_build(code, in, 1, out, 1, &s);
+  check(ID3D11Device_CreatePixelShader(dev, code, n, 0, &p), "CreatePixelShader");
+  return p;
+}
+
 #define SIZE 4096
 static unsigned char data[SIZE];
 static ID3D11Buffer *buffer(UINT bind, UINT misc, const void *init) {
@@ -176,6 +207,37 @@ static void run(ID3D11ComputeShader *cs, ID3D11ShaderResourceView *t0, ID3D11Uno
   ID3D11DeviceContext_CSSetShader(ctx, cs, 0, 0); ID3D11DeviceContext_CSSetShaderResources(ctx, 0, 1, &t0); ID3D11DeviceContext_CSSetUnorderedAccessViews(ctx, 0, 2, u, 0);
   ID3D11DeviceContext_Dispatch(ctx, 1, 1, 1);
   ID3D11DeviceContext_CSSetShaderResources(ctx, 0, 1, &none); ID3D11DeviceContext_CSSetUnorderedAccessViews(ctx, 0, 2, no, 0);
+}
+
+static ID3D11ShaderResourceView *srv_of(const void *init, DXGI_FORMAT format, UINT first, UINT count) {
+  D3D11_SHADER_RESOURCE_VIEW_DESC d = {0}; ID3D11ShaderResourceView *v; d.Format = format; d.ViewDimension = D3D11_SRV_DIMENSION_BUFFER; d.Buffer.FirstElement = first; d.Buffer.NumElements = count;
+  check(ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)buffer(D3D11_BIND_SHADER_RESOURCE, 0, init), &d, &v), "CreateShaderResourceView"); return v;
+}
+// a triangle over a target of 16 pixels: t0 is R32G32_FLOAT to the vertex shader and R8G8B8A8_UNORM to the pixel shader
+static void drawn(void) {
+  static float places[SIZE / 4] = {0, 0, -1, -1, 3, -1, -1, 3}, numbers[SIZE / 4] = {0, 1, 2}; static unsigned char colours[SIZE];
+  static const Format unorm = F(R8G8B8A8_UNORM, 'n', 8, 8, 8, 8);
+  D3D11_TEXTURE2D_DESC d = {16, 1, 1, 1, DXGI_FORMAT_R32G32B32A32_FLOAT, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0, 0}; ID3D11Texture2D *t, *back; ID3D11RenderTargetView *rtv; D3D11_MAPPED_SUBRESOURCE m;
+  for (int k = 0; k < SIZE; k++) colours[k] = (unsigned char)(k * 37 + 11);
+  check(ID3D11Device_CreateTexture2D(dev, &d, 0, &t), "CreateTexture2D"); check(ID3D11Device_CreateRenderTargetView(dev, (ID3D11Resource *)t, 0, &rtv), "CreateRenderTargetView");
+  d.Usage = D3D11_USAGE_STAGING; d.BindFlags = 0; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ; check(ID3D11Device_CreateTexture2D(dev, &d, 0, &back), "CreateTexture2D (staging)");
+  ID3D11ShaderResourceView *place = srv_of(places, DXGI_FORMAT_R32G32_FLOAT, 1, 3), *colour = srv_of(colours, DXGI_FORMAT_R8G8B8A8_UNORM, 3, 10);
+  ID3D11Buffer *vb = buffer(D3D11_BIND_VERTEX_BUFFER, 0, numbers); UINT stride = 4, zero = 0; D3D11_VIEWPORT vp = {0, 0, 16, 1, 0, 1}; const float clear[4] = {9, 9, 9, 9}; int right = 0;
+  ID3D11DeviceContext_VSSetShader(ctx, vs_read(), 0, 0); ID3D11DeviceContext_PSSetShader(ctx, ps_read(), 0, 0);
+  ID3D11DeviceContext_VSSetShaderResources(ctx, 0, 1, &place); ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &colour);
+  ID3D11DeviceContext_IASetVertexBuffers(ctx, 0, 1, &vb, &stride, &zero); ID3D11DeviceContext_IASetPrimitiveTopology(ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+  ID3D11RasterizerState *rs; D3D11_RASTERIZER_DESC rd = {0}; rd.FillMode = D3D11_FILL_SOLID; rd.CullMode = D3D11_CULL_NONE; rd.DepthClipEnable = TRUE;
+  check(ID3D11Device_CreateRasterizerState(dev, &rd, &rs), "CreateRasterizerState"); ID3D11DeviceContext_RSSetState(ctx, rs); ID3D11DeviceContext_RSSetViewports(ctx, 1, &vp);
+  ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &rtv, 0); ID3D11DeviceContext_ClearRenderTargetView(ctx, rtv, clear);
+  ID3D11DeviceContext_Draw(ctx, 3, 0);
+  ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)back, (ID3D11Resource *)t);
+  check(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)back, 0, D3D11_MAP_READ, 0, &m), "Map (texture)");
+  for (int j = 0; j < 16; j++) {
+    u32 a[4], w[4]; memcpy(a, (char *)m.pData + 16 * j, 16); decode(&unorm, j < 10 ? colours + (3 + j) * 4 : 0, w);
+    right += same(a[0], w[0], 1) && same(a[1], w[1], 1) && same(a[2], w[2], 1) && same(a[3], w[3], 1);
+  }
+  ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)back, 0);
+  printf("typed: gpu a draw, t0 of another format in each stage: %d of 16 pixels right\n", right);
 }
 
 int main(void) {
@@ -231,6 +293,7 @@ int main(void) {
   run(read_uav, 0, raw, v); read_back(out, got); right = 0;
   for (u32 j = 0; j < 16; j++) { u32 a[4]; memcpy(a, got + 16 * j, 16); right += a[0] == (j < 8 ? (j + 5) * 7 + 1000 + j : 0) && !a[1] && !a[2] && a[3] == 1; }
   printf("typed: gpu R32_UINT read as a UAV: %d of 16 right\n", right);
+  drawn();
   printf("typed: done\n"); fflush(stdout);
   return 0;
 }

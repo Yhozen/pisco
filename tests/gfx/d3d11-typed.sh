@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # tests/gfx/d3d11-typed.sh: Direct3D 11's typed buffers by their views (docs/spec/shaders.md, "Typed buffers"), on
 # fixtures/d3d11-typed: a program of our own whose compute shaders it writes itself (no game file, no shader compiler).
-# 35 formats are read through a view whose first element is the 3rd, 23 written so, one added to; the buffers are read
+# 35 formats are read through a view whose first element is the 3rd, 23 written so, one added to, and a draw reads two, one in each stage; the buffers are read
 # back and compared with what the program works out. fixtures/d3d11-typed/build.sh builds it, tools/build-app.sh lifts
 # it on base/windows-x64.
-# node    strict, in Node (the null back end, which runs no shader): the lines without " gpu ", its 8 shaders translated
+# node    strict, in Node (the null back end, which runs no shader): the lines without " gpu ", its 10 shaders translated
 #         at run time, exit 0 (119 where a record is inconsistent).
 # chrome  in headless Chrome (WebGPU): all the lines of fixtures/d3d11-typed/expected.txt, no WebGPU error, and the log
 #         names the one view that is not written (R16_FLOAT, 2 bytes an element), once.
@@ -31,7 +31,7 @@ if has node; then
   t=$(grep -c 'translated at run time' $o)
   if [ $rc != 0 ]; then result node typed FAIL "exit $rc: $o"
   elif ! cmp -s <(lines $o | grep -v ' gpu ') <(grep -v ' gpu ' $want); then result node typed FAIL "prints otherwise than $want: $o"; diff <(lines $o | grep -v ' gpu ') <(grep -v ' gpu ' $want) | head -4
-  elif [ "$t" != 8 ] || grep -q 'no translation' $o; then result node typed FAIL "$t of its 8 shaders translated at run time: $o"
+  elif [ "$t" != 10 ] || grep -q 'no translation' $o; then result node typed FAIL "$t of its 10 shaders translated at run time: $o"
   else result node typed PASS "$t shaders translated, all records consistent"; fi
   ran=1
 fi
