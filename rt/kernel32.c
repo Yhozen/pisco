@@ -405,6 +405,8 @@ IMP(kernel32, VirtualFree) {
   RET(1);
 }
 IMP(kernel32, VirtualProtect) { if (ARG(3)) M32(ARG(3)) = 4; RET(1); }
+IMP(kernel32, VirtualLock) { RET(1); }     // (address, bytes): no page of an app's memory is ever paged out
+IMP(kernel32, VirtualUnlock) { RET(1); }
 static void virtual_query(Cpu *c, u64 a, u64 out);
 IMP(kernel32, VirtualQuery) { virtual_query(c, ARG(0), ARG(1)); }
 IMP(kernel32, VirtualQueryEx) { virtual_query(c, ARG(1), ARG(2)); }   // (process, address, info, size): this process's
@@ -480,6 +482,8 @@ static struct { uptr *key; u64 *size; u32 cap, used; } asked;
 static u64 asked_now, asked_most, asked_blocks;   // (rt_memory_census) the bytes asked for of blocks not freed, the most, the blocks
 static pthread_mutex_t asked_lock = PTHREAD_MUTEX_INITIALIZER;
 #define ASKED_GONE ((uptr)1)
+#define ASKED_MOVES (1ull << 63)   // in a size: GlobalAlloc's GMEM_MOVEABLE block
+#define ASKED_BYTES(j) (asked.size[j] & ~ASKED_MOVES)
 static u32 asked_slot(uptr p) { u64 h = (u64)p * 0x9E3779B97F4A7C15ull; return (u32)(h >> 32) & (asked.cap - 1); }
 static void asked_put_locked(uptr p, u64 n) {
   if ((asked.used + 1) * 2 > asked.cap) {   // grow (tombstones dropped)
@@ -490,26 +494,27 @@ static void asked_put_locked(uptr p, u64 n) {
   }
   u32 j = asked_slot(p), tomb = ~0u;
   for (; asked.key[j]; j = (j + 1) & (asked.cap - 1)) {
-    if (asked.key[j] == p) { asked_now += n - asked.size[j]; if (asked_now > asked_most) asked_most = asked_now; asked.size[j] = n; return; }
+    if (asked.key[j] == p) { asked_now += (n & ~ASKED_MOVES) - ASKED_BYTES(j); if (asked_now > asked_most) asked_most = asked_now; asked.size[j] = n; return; }
     if (asked.key[j] == ASKED_GONE && tomb == ~0u) tomb = j;
   }
   if (tomb != ~0u) j = tomb; else asked.used++;
   asked.key[j] = p; asked.size[j] = n;
-  asked_now += n; asked_blocks++; if (asked_now > asked_most) asked_most = asked_now;
+  asked_now += n & ~ASKED_MOVES; asked_blocks++; if (asked_now > asked_most) asked_most = asked_now;
 }
 static void asked_drop_locked(uptr p) {
   if (!asked.cap || !p) return;
-  for (u32 j = asked_slot(p); asked.key[j]; j = (j + 1) & (asked.cap - 1)) if (asked.key[j] == p) { asked.key[j] = ASKED_GONE; asked_now -= asked.size[j]; asked_blocks--; return; }
+  for (u32 j = asked_slot(p); asked.key[j]; j = (j + 1) & (asked.cap - 1)) if (asked.key[j] == p) { asked.key[j] = ASKED_GONE; asked_now -= ASKED_BYTES(j); asked_blocks--; return; }
 }
 static void asked_put(void *p, u64 n) { if (!p) return; pthread_mutex_lock(&asked_lock); asked_put_locked((uptr)p, n); pthread_mutex_unlock(&asked_lock); }
 static void asked_drop(void *p) { pthread_mutex_lock(&asked_lock); asked_drop_locked((uptr)p); pthread_mutex_unlock(&asked_lock); }
-static u64 asked_size(void *p) {   // a block the heap functions did not hand out: its usable size
+static u64 asked_note(void *p) {   // a block the heap functions did not hand out: its usable size
   u64 n = p ? malloc_usable_size(p) : 0;
   pthread_mutex_lock(&asked_lock);
   if (asked.cap && p) for (u32 j = asked_slot((uptr)p); asked.key[j]; j = (j + 1) & (asked.cap - 1)) if (asked.key[j] == (uptr)p) { n = asked.size[j]; break; }
   pthread_mutex_unlock(&asked_lock);
   return n;
 }
+static u64 asked_size(void *p) { return asked_note(p) & ~ASKED_MOVES; }
 IMP(kernel32, HeapAlloc) { u64 n = ARG(2); void *p = (ARG(1) & 8) ? calloc(1, n ? n : 1) : malloc(n ? n : 1);
   if (!p) {   // said: an app's own "out of memory" comes far from its cause
     rt_log("HeapAlloc: %llu bytes refused, with %llu MiB of memory (called from 0x%llx)", (unsigned long long)n, (unsigned long long)__builtin_wasm_memory_size(0) / 16, (unsigned long long)MP(R[RSP]));
@@ -517,7 +522,7 @@ IMP(kernel32, HeapAlloc) { u64 n = ARG(2); void *p = (ARG(1) & 8) ? calloc(1, n 
   }
   if (!(ARG(1) & 8)) heap_fresh(p, 0, n); asked_put(p, n); RET((uptr)p); }
 // The global heap of 16-bit Windows: a handle is the block itself (GMEM_MOVEABLE blocks never move), locked or not
-IMP(kernel32, GlobalAlloc) { u64 n = ARG(1); void *p = (ARG(0) & 0x40) ? calloc(1, n ? n : 1) : malloc(n ? n : 1); if (!(ARG(0) & 0x40)) heap_fresh(p, 0, n); asked_put(p, n); RET((uptr)p); }
+IMP(kernel32, GlobalAlloc) { u64 n = ARG(1); void *p = (ARG(0) & 0x40) ? calloc(1, n ? n : 1) : malloc(n ? n : 1); if (!(ARG(0) & 0x40)) heap_fresh(p, 0, n); asked_put(p, n | (ARG(0) & 2 ? ASKED_MOVES : 0)); RET((uptr)p); }
 IMP(kernel32, GlobalFree) { void *p = (void *)GP(ARG(0)); asked_drop(p); free(p); RET(0); }
 IMP(kernel32, GlobalLock) { RET(ARG(0)); }
 IMP(kernel32, GlobalUnlock) { SET_LAST_ERROR(0); RET(0); }
@@ -539,7 +544,40 @@ IMP(kernel32, HeapReAlloc) { // (heap, flags, block, size): a grown block's new 
   RET((uptr)p);
 }
 IMP(kernel32, HeapSize) { RET(asked_size((void *)GP(ARG(2)))); }
-IMP(kernel32, LocalAlloc) { RET((uptr)((ARG(0) & 0x40) ? calloc(1, ARG(1) ? ARG(1) : 1) : malloc(ARG(1) ? ARG(1) : 1))); }
+// GlobalReAlloc and LocalReAlloc (block, size, flags): a handle is the block, so a block that moves is a new handle.
+// It may move with GMEM_MOVEABLE (2), or when GlobalAlloc was told so; else it grows only where it is, as a fixed
+// block does on Windows. GMEM_ZEROINIT (0x40) zeroes the new bytes; GMEM_MODIFY (0x80) changes only the block's flags,
+// which are not kept. (MFC grows its thread-local slots' table so: LocalReAlloc(table, size, LMEM_MOVEABLE))
+IMP(kernel32, GlobalReAlloc) {
+  void *old = (void *)GP(ARG(0)); u64 n = ARG(1); u32 flags = (u32)ARG(2);
+  if (!old) { SET_LAST_ERROR(6); RET(0); return; }   // ERROR_INVALID_HANDLE
+  if (flags & 0x80) { RET(ARG(0)); return; }
+  u64 note = asked_note(old), moves = note & ASKED_MOVES, had = note & ~ASKED_MOVES;
+  if (!(flags & 2) && !moves && n > malloc_usable_size(old)) { SET_LAST_ERROR(8); RET(0); return; }   // ERROR_NOT_ENOUGH_MEMORY: it does not fit where it is
+  pthread_mutex_lock(&asked_lock);   // (over realloc: HeapReAlloc)
+  u8 *p = (flags & 2) || moves ? realloc(old, n ? n : 1) : old;
+  if (p) { if (p != (u8 *)old) asked_drop_locked((uptr)old); asked_put_locked((uptr)p, n | moves); }
+  pthread_mutex_unlock(&asked_lock);
+  if (!p) { SET_LAST_ERROR(8); RET(0); return; }
+  if (n > had) { if (flags & 0x40) memset(p + had, 0, n - had); else heap_fresh(p, had, n); }
+  RET((uptr)p);
+}
+// The local heap's blocks have no note of the size asked for: it would be a lock and a place in the table for each,
+// and the table's growth moves an app's later blocks. LocalSize answers the block's usable size (Windows' may be
+// larger than what was asked too), and the bytes past the size asked are zero, so that a block grown with
+// LMEM_ZEROINIT has no old byte in them. Without LMEM_MOVEABLE a block is taken for a fixed one.
+static void *local_block(u8 *p, u64 n) { if (p) memset(p + n, 0, malloc_usable_size(p) - n); return p; }
+IMP(kernel32, LocalReAlloc) {
+  void *old = (void *)GP(ARG(0)); u64 n = ARG(1), had = old ? malloc_usable_size(old) : 0; u32 flags = (u32)ARG(2);
+  if (!old) { SET_LAST_ERROR(6); RET(0); return; }
+  if (flags & 0x80) { RET(ARG(0)); return; }
+  u8 *p = (flags & 2) ? realloc(old, n ? n : 1) : n <= had ? old : 0;
+  if (!p) { SET_LAST_ERROR(8); RET(0); return; }
+  if (n > had) { if (flags & 0x40) memset(p + had, 0, n - had); else heap_fresh(p, had, n); }
+  RET((uptr)local_block(p, n));
+}
+IMP(kernel32, LocalAlloc) { u64 n = ARG(1); RET((uptr)local_block((ARG(0) & 0x40) ? calloc(1, n ? n : 1) : malloc(n ? n : 1), n)); }
+IMP(kernel32, LocalSize) { RET(ARG(0) ? malloc_usable_size((void *)GP(ARG(0))) : 0); }
 IMP(kernel32, LocalFree) { free((void *)GP(ARG(0))); RET(0); }
 
 // file mappings without files: shared memory inside the process
@@ -732,7 +770,7 @@ static const struct { const char *name; u64 h; } system_modules[] = {
   {"mfplat", 0x7FE00000ull}, {"d3dcompiler_47", 0x7FE10000ull}, {"xaudio2_9", 0x7FE20000ull},
 #if GUEST_BITS == 32
   // the desktop's DLLs a title looks functions up in (rt/windows-x86/)
-  {"gdi32", 0x7FD00000ull}, {"d3d9", 0x7FD10000ull}, {"dinput8", 0x7FD20000ull}, {"winmm", 0x7FD30000ull}, {"ddraw", 0x7FD40000ull}, {"opengl32", 0x7FD50000ull}, {"dsound", 0x7FD60000ull},
+  {"gdi32", 0x7FD00000ull}, {"d3d9", 0x7FD10000ull}, {"dinput8", 0x7FD20000ull}, {"winmm", 0x7FD30000ull}, {"ddraw", 0x7FD40000ull}, {"opengl32", 0x7FD50000ull}, {"dsound", 0x7FD60000ull}, {"dinput", 0x7FD70000ull},
 #else
   // the desktop's DLLs a 64-bit app looks functions up in (rt/windows/, rt/windows-x64/)
   {"gdi32", 0x7FD00000ull}, {"winmm", 0x7FD30000ull}, {"dsound", 0x7FD60000ull}, {"dbghelp", 0x7FD70000ull}, {"ws2_32", 0x7FD80000ull}, {"ole32", 0x7FD90000ull},
@@ -741,6 +779,9 @@ static const struct { const char *name; u64 h; } system_modules[] = {
   // API sets and console variants: the DLL behind them
   {"ntuser", 0x7FF70000ull}, {"minuser", 0x7FF70000ull}, {"advapi32legacy", 0x7FF80000ull}, {"api-ms-win-core", 0x7FF00000ull},
 };
+#if GUEST_BITS == 32
+__attribute__((weak)) void imp_dinput_DirectInputCreateA(Cpu *c);   // the dinput8 library's, where the recipe names it
+#endif
 static u64 module_handle(const char *n) {
   const ModuleDef *m = rt_module_named(n);
   if (m) return rt_module_loaded(m) ? m->base : 0;   // an on-demand DLL has no handle until LoadLibrary loads it
@@ -748,7 +789,10 @@ static u64 module_handle(const char *n) {
   // a desktop app names a DLL exactly: "d3d9d.dll" (Direct3D's debug build, which D3DX looks for) is not "d3d9.dll"
   const char *base = strrchr(n, '\\'); base = base ? base + 1 : n;
   size_t len = strlen(base); if (len > 4 && !strcasecmp(base + len - 4, ".dll")) len -= 4;
-  for (unsigned i = 0; i < sizeof system_modules / sizeof system_modules[0]; i++) if (strlen(system_modules[i].name) == len && !strncasecmp(base, system_modules[i].name, len)) return system_modules[i].h;
+  for (unsigned i = 0; i < sizeof system_modules / sizeof system_modules[0]; i++) if (strlen(system_modules[i].name) == len && !strncasecmp(base, system_modules[i].name, len)) {
+    if (len == 6 && !strncasecmp(base, "dinput", 6) && !imp_dinput_DirectInputCreateA) return 0;   // not in this app: id Tech 3 then takes the windows' mouse
+    return system_modules[i].h;
+  }
 #else
   for (unsigned i = 0; i < sizeof system_modules / sizeof system_modules[0]; i++) if (strcasestr(n, system_modules[i].name)) return system_modules[i].h;
 #endif
@@ -777,10 +821,25 @@ IMP(kernel32, GetModuleHandleExA) {
   else h = ARG(1) ? module_handle(GSTR(ARG(1))) : image_base;
   MP(ARG(2)) = h; if (!h) SET_LAST_ERROR(126); RET(h != 0);
 }
+// A lifted DLL loaded by a whole path (LoadLibrary) has that path, as Windows gives the one a module was loaded from:
+// an engine compares the two and unloads a DLL that came from somewhere else (id Tech 4's game DLL). C:\title and
+// the exe's folder are two names of one folder here, so the name asked with is the one to give back. The path is
+// that of the call that loaded it, whole and with the ".dll" the loader adds to a name with no dot: one for a module
+// already loaded changes nothing, and a load by a bare name has none
+int rt_full_path(const char *n, char *out, size_t cap);   // files.c
+static struct { const ModuleDef *m; char path[300]; } asked_path[16];
+static void asked_with(const ModuleDef *m, const char *n) {
+  int k = 0; while (k < 15 && asked_path[k].m && asked_path[k].m != m) k++;
+  if (!n[0] || n[1] != ':' || strlen(n) >= sizeof asked_path[0].path) { if (asked_path[k].m == m) asked_path[k].path[0] = 0; return; }
+  char *p = asked_path[k].path; size_t cap = sizeof asked_path[k].path;
+  asked_path[k].m = m; rt_full_path(n, p, cap);
+  size_t l = strlen(p); if (!strchr(strrchr(p, '\\'), '.') && l + 5 <= cap) strcpy(p + l, ".dll");
+}
 static const char *module_path_of(u64 h) {
   static char buf[16][300]; static int k;
   const ModuleDef *m = h ? rt_module_of(h) : &rt_modules[0];
   if (!m) return 0;
+  for (int i = 0; i < 16; i++) if (asked_path[i].m == m && asked_path[i].path[0]) return asked_path[i].path;
   char *b = buf[k++ & 15];
   if (!strncasecmp(m->name, "c:/", 3)) snprintf(b, 300, "C:\\%s", m->name + 3);   // a DLL lifted from the image's drive
   else if (vfs_title_dir()) { const char *e = getenv("SW_EXE"); snprintf(b, 300, "%.*s\\%s", (int)(strrchr(e, '\\') - e), e, m->name); }   // beside the exe, where the image put it
@@ -825,6 +884,7 @@ static const ModuleDef *module_or_copy(const char *n) {
 }
 static void loaded(Cpu *c, const char *n) {
   const ModuleDef *m = module_or_copy(n);
+  if (m && !rt_module_loaded(m)) asked_with(m, n);   // before its DllMain runs, which may ask for its own file name
   u64 h = m ? rt_module_load(c, m) : module_handle(n);
   if (!h) SET_LAST_ERROR(126);
   if (rt_trace) rt_log("LoadLibrary %s -> 0x%llx", n, h);

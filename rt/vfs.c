@@ -106,6 +106,7 @@ int vfs_path(const char *in, char *out, size_t cap) {
     else if (!strcmp(d, "s")) mount = "pls";
     else if (!strcmp(d, "t")) mount = "temp";
     else if (!strcmp(d, "c") && (p[0] == '\\' || p[0] == '/') && !strncasecmp(p + 1, "title", 5) && (!p[6] || p[6] == '\\' || p[6] == '/')) { p += 6; mount = "game"; }
+    else if (!strcmp(d, "c") && *p && *p != '\\' && *p != '/') mount = "game";   // "C:name": from C:'s current directory (rt/files.c, rt_full_path)
     else mount = dl == 1 ? static_mount(d) : "game";
   }
   n = (size_t)snprintf(tmp, sizeof tmp, "%s", mount);

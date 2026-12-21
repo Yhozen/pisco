@@ -26,6 +26,10 @@ IMP(ws2_32, WSAStartup) { // (version, WSADATA*): 2.2
   RET(0);
 }
 IMP(ws2_32, WSACleanup) { RET(0); }
+// iphlpapi.dll on that machine: ERROR_NO_DATA (232), as Windows says on one with no network adapter and no route; the
+// size pointer is checked first, as documented (ERROR_INVALID_PARAMETER)
+IMP(iphlpapi, GetAdaptersInfo) { RET(ARG(1) ? 232 : 87); }     // (list, &size): Prey's start asks for the adapters' addresses
+IMP(iphlpapi, GetIpForwardTable) { RET(ARG(1) ? 232 : 87); }   // (table, &size, sorted)
 IMP(ws2_32, WSAGetLastError) { RET(M32(THREAD(c)->teb + TEB_LAST_ERROR)); }
 IMP(ws2_32, socket) { // (af, type, protocol)
   for (u32 i = 0; i < MAX_SOCKETS; i++) if (!sockets[i].used) { sockets[i].used = 1; sockets[i].nonblocking = 0; sockets[i].port = 0; sockets[i].listening = 0; RET(0x100 + i); return; }
@@ -68,6 +72,11 @@ IMP(ws2_32, gethostbyname) {
   }
   RET(he);
 }
+// (name, protocol) and (port, protocol): no services database, so no entry (WSANO_DATA). Prey's network start-up asks
+// for one and uses its own default port without it
+IMP(ws2_32, getservbyname) { wsa_error(c, 11004); RET(0); }
+IMP(ws2_32, getservbyport) { wsa_error(c, 11004); RET(0); }
+IMP(ws2_32, WSASetLastError) { wsa_error(c, (u32)ARG(0)); }
 IMP(ws2_32, htons) { u16 v = (u16)ARG(0); RET((u16)(v << 8 | v >> 8)); }
 IMP(ws2_32, ntohs) { u16 v = (u16)ARG(0); RET((u16)(v << 8 | v >> 8)); }
 IMP(ws2_32, htonl) { RET(__builtin_bswap32((u32)ARG(0))); }
@@ -193,5 +202,8 @@ ALIAS(ws2_32, "#151", __WSAFDIsSet, 8);
 ALIAS(ws2_32, "#52", gethostbyname, 4);
 ALIAS(ws2_32, "#57", gethostname, 8);
 ALIAS(ws2_32, "#111", WSAGetLastError, 0);
+ALIAS(ws2_32, "#112", WSASetLastError, 4);
+ALIAS(ws2_32, "#55", getservbyname, 8);
+ALIAS(ws2_32, "#56", getservbyport, 8);
 ALIAS(ws2_32, "#115", WSAStartup, 8);
 ALIAS(ws2_32, "#116", WSACleanup, 0);

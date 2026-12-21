@@ -206,6 +206,15 @@ IMP(kernel32, GlobalMemoryStatus) { // MEMORYSTATUS: a 2 GB machine with most of
   u64 p = ARG(0); M32(p) = 32; M32(p + 4) = 25;
   M32(p + 8) = 0x7FFFFFFFu; M32(p + 12) = 0x60000000u; M32(p + 16) = 0x7FFFFFFFu; M32(p + 20) = 0x70000000u; M32(p + 24) = 0x7FFE0000u; M32(p + 28) = 0x70000000u;
 }
+// MEMORYSTATUSEX: the same machine as GlobalMemoryStatus's, in 64-bit fields (Prey's start reports it)
+IMP(kernel32, GlobalMemoryStatusEx) {
+  u64 p = ARG(0); if (M32(p) != 64) { SET_LAST_ERROR(87); RET(0); return; }
+  M32(p + 4) = 25; M64(p + 8) = 0x7FFFFFFFu; M64(p + 16) = 0x60000000u; M64(p + 24) = 0xFFFFFFFFu; M64(p + 32) = 0xE0000000u;
+  M64(p + 40) = 0x7FFE0000u; M64(p + 48) = 0x70000000u; M64(p + 56) = 0;
+  RET(1);
+}
+// the working set's bounds: Windows takes them as a hint; there is no paging here
+IMP(kernel32, SetProcessWorkingSetSize) { RET(1); }
 IMP(kernel32, InterlockedCompareExchange) { u32 want = (u32)ARG(2); __atomic_compare_exchange_n((u32 *)GP(ARG(0)), &want, (u32)ARG(1), 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); RET(want); }
 IMP(kernel32, IsDBCSLeadByte) { RET(0); }
 
@@ -251,6 +260,10 @@ IMP(kernel32, GetDriveTypeA) { // DRIVE_FIXED for C:, DRIVE_NO_ROOT_DIR for the 
 IMP(kernel32, GetDiskFreeSpaceA) { // (root, sectors per cluster, bytes per sector, free clusters, clusters): 2 GB free of 4
   if (ARG(1)) M32(ARG(1)) = 8; if (ARG(2)) M32(ARG(2)) = 512; if (ARG(3)) M32(ARG(3)) = 524288; if (ARG(4)) M32(ARG(4)) = 1048576; RET(1);
 }
+IMP(kernel32, GetDiskFreeSpaceExA) { // (root, &free for the caller, &total, &free): the same 2 GB free of 4
+  u64 total = 4ull << 30, avail = 2ull << 30;
+  if (ARG(1)) M64(ARG(1)) = avail; if (ARG(2)) M64(ARG(2)) = total; if (ARG(3)) M64(ARG(3)) = avail; RET(1);
+}
 IMP(kernel32, GetProfileStringA) { // win.ini has nothing: the default (app, key, default, buffer, size)
   const char *d = ARG(2) ? GSTR(ARG(2)) : ""; u32 cap = (u32)ARG(4), n = (u32)strlen(d);
   if (!cap) { RET(0); return; } if (n >= cap) n = cap - 1;
@@ -278,6 +291,7 @@ IMP(kernel32, SetErrorMode) { static u32 mode; u32 old = mode; mode = (u32)ARG(0
 IMP(kernel32, SetConsoleCtrlHandler) { RET(1); }
 IMP(kernel32, MulDiv) { s32 d = (s32)ARG(2); if (!d) { RET(0xFFFFFFFFu); return; } s64 v = (s64)(s32)ARG(0) * (s32)ARG(1); s64 h = (v < 0) != (d < 0) ? -(llabs(d) / 2) : llabs(d) / 2; RET((u32)(s32)((v + h) / d)); }
 IMP(kernel32, lstrcatA) { strcat(GSTR(ARG(0)), GSTR(ARG(1))); RET(ARG(0)); }
+IMP(kernel32, lstrcpyA) { strcpy(GSTR(ARG(0)), GSTR(ARG(1))); RET(ARG(0)); }
 // Other programs are not started: an app that starts one (a settings program, a web page) is told it was not found
 IMP(kernel32, WinExec) { rt_log("kernel32: WinExec \"%s\": other programs are not started", GSTR(ARG(0))); RET(2); }
 IMP(kernel32, CreateProcessA) { rt_log("kernel32: CreateProcess \"%s\": other programs are not started", ARG(1) ? GSTR(ARG(1)) : ARG(0) ? GSTR(ARG(0)) : ""); SET_LAST_ERROR(2); RET(0); }

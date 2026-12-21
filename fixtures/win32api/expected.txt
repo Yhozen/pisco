@@ -14,6 +14,10 @@ at least Windows 10: 0 error 1150
 an NT workstation: 1
 processors: GetSystemInfo 1 with mask 0x1, GetProcessAffinityMask 1 0x1 0x1, GetActiveProcessorCount 1, a thread's mask was 0x1, and one with no processor is refused: 1
 lstrlenA 7 0 0, lstrlenW 9 0
+wsock32 WSAStartup 0, getservbyname of none 1 error 11004, WSASetLastError 10050
+GetAdaptersInfo with no size 87, GetIpForwardTable 87; with one, no adapter: 232
+GetDiskFreeSpaceExA 1, some of it free 1; GetDiskFreeSpaceExW 1
+lstrcpyA big 1, lstrcatA big daddy 1
 lstrcmpA a:a=0 a:b=-1 b:a=1 a:A=-1 A:a=1 a:B=-1 B:a=1 abc:abd=-1 abc:ab=1 :a=-1 Adam:adam=1 adam:Atlas=-1 10:9=-1
 lstrcmpW 0 -1 1 1
 atoms: the same name twice 1, another differs 1, in the string range 1, an integer atom 42
@@ -49,6 +53,38 @@ CLSIDFromString 0x00000000: 318079bf 3a48 a24d aa99...00
 CLSIDFromString of a word: 0x800401f3
 CoCreateGuid: version 4, variant 2, two differ 1
 waveOutGetNumDevs 1, waveInGetNumDevs 0
+GetFullPathNameA "": 0 "", the last name not said
+GetFullPathNameA " ": 0 "", the last name not said
+GetFullPathNameA ".": 8 "C:\title", the last name title
+GetFullPathNameA "...": 9 "C:\title\", the last name none
+GetFullPathNameA "a.txt": 14 "C:\title\a.txt", the last name a.txt
+GetFullPathNameA ".\a.txt": 14 "C:\title\a.txt", the last name a.txt
+GetFullPathNameA "a\": 11 "C:\title\a\", the last name none
+GetFullPathNameA "a\.": 10 "C:\title\a", the last name a
+GetFullPathNameA "a\.\": 11 "C:\title\a\", the last name none
+GetFullPathNameA "a\..\b": 10 "C:\title\b", the last name b
+GetFullPathNameA "a. .": 10 "C:\title\a", the last name a
+GetFullPathNameA "a\b .txt. ": 17 "C:\title\a\b .txt", the last name b .txt
+GetFullPathNameA "C:.": 8 "C:\title", the last name title
+GetFullPathNameA "C:": 9 "C:\title\", the last name none
+GetFullPathNameA "C:a.txt": 14 "C:\title\a.txt", the last name a.txt
+GetFullPathNameA "C:/x//y/": 7 "C:\x\y\", the last name none
+GetFullPathNameA "C:\x\..\y": 4 "C:\y", the last name y
+GetFullPathNameA "C:\..\z": 4 "C:\z", the last name z
+GetFullPathNameA "\x": 4 "C:\x", the last name x
+GetFullPathNameW: 16 "C:\title\a\b.txt", the last name "b.txt", after its pointer 0x7777
+"pisco-1.tmp": made 1, there by its whole name 1, deleted by it 1, then gone 1
+"..\pisco-2.tmp": made 1, there by its whole name 1, deleted by it 1, then gone 1
+"..\..\pisco-3.tmp": made 1, there by its whole name 1, deleted by it 1, then gone 1
+"C:pisco-4.tmp": made 1, there by its whole name 1, deleted by it 1, then gone 1
+"C:\title\..\pisco-5.tmp": made 1, there by its whole name 1, deleted by it 1, then gone 1
+"pisco-6.tmp. ": made 1, there by its whole name 1, deleted by it 1, then gone 1
+GetFileVersionInfoSizeA of its exe: some 1, the handle 0; GetFileVersionInfoA 1
+VerQueryValueA \: 1, 52 bytes, file version 1.2.3.4
+VerQueryValueA \StringFileInfo\040904b0\ProductName: 1, "win32api", 9 characters
+VerQueryValueA \StringFileInfo\040904b0\CompanyName: 1, "PISCO", 6 characters
+VerQueryValueA \StringFileInfo\040904b0\Comments: 0, "", 0 characters
+GetFileVersionInfoSizeA of nothing: 0 error 2
 RegisterClassExW: an atom 1, again 0 error 1410
 GetClassInfoExW: 1 style 3, our procedure 1, extra 8
 GetClassInfoExW of no class: 0 error 1411
@@ -64,6 +100,8 @@ SetClassLongW cursor: was 0, is 0x10011
 window extra bytes: were 0 0, are 1234 -5; past them 0 error 1413
 GWL_USERDATA 0x5ea, GWL_STYLE 0x00cf0000
 RegisterWindowMessage: in the registered range 1, the same name the same 1, another differs 1
+RegisterClipboardFormatA: a message's name has the message's number 1; 200 characters, again the same 1, another end differs 1; none 0 error 123, 299 0 error 87
+100 more names: each its own number 1
 SendMessageW 42
 SendMessageTimeoutW 1 result 3
 PostMessageW 1, PeekMessageW 1: our message 1, 11 22
@@ -90,6 +128,18 @@ its QueryInterface for IDirectInput8W: 0x00000000, itself 1
 CreateDevice (the mouse): 0x00000000, an object 1
 its QueryInterface for IDirectInputDevice8W: 0x00000000, itself 1; Release 0
 Release 0
+LoadLibraryA dinput.dll, as an engine finds it: its DirectInputCreateA 1
+DirectInputCreateA (version 7): 0x00000000, an object 1
+its QueryInterface for IDirectInput7A: 0x00000000, itself 1
+CreateDevice (the keyboard): 0x00000000, an object 1
+its QueryInterface for IDirectInputDevice7A: 0x00000000, itself 1; Release 0
+Release 0
+LocalReAlloc 16 -> 4096 bytes: a block 1, its bytes kept 1, the new ones zero 1, LocalSize at least 4096 1
+GlobalReAlloc 8 -> 100000 bytes, moveable: a block 1, its byte kept 1
+of a moveable one, with no flags: a block 1, its byte kept 1; of a fixed one, with no flags: a block 0, error 8
+LocalReAlloc 20 -> 5 -> 40 bytes: the first kept 1, the ones it gained zero 1
+GlobalMemoryStatusEx: 1; physical memory, some 1, some of it free 1
+GlobalMemoryStatusEx with a length of 32: 0, error 87
 VirtualAlloc, 512 MiB reserved at a time: four or more 0, one of them above 2 GiB 0
 OpenThread (this thread): a handle 1, its thread this one 1, closed 1
 OpenThread (no such thread): 0 error 87

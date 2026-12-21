@@ -8,6 +8,8 @@ extern "C" __declspec(dllimport) void *__stdcall LoadLibraryA(const char *);
 extern "C" __declspec(dllimport) void *__stdcall GetProcAddress(void *, const char *);
 extern "C" __declspec(dllimport) void *__stdcall GetModuleHandleA(const char *);
 extern "C" __declspec(dllimport) int __stdcall FreeLibrary(void *);
+extern "C" __declspec(dllimport) unsigned long __stdcall GetCurrentDirectoryA(unsigned long, char *);
+extern "C" __declspec(dllimport) unsigned long __stdcall GetModuleFileNameA(void *, char *, unsigned long);
 extern "C" __declspec(dllimport) void *__stdcall CreateThread(void *, size_t, unsigned long(__stdcall *)(void *), void *, unsigned long, unsigned long *);
 extern "C" __declspec(dllimport) unsigned long __stdcall WaitForSingleObject(void *, unsigned long);
 extern "C" __declspec(dllimport) int lib_add(int, int);
@@ -80,6 +82,20 @@ int main() {
   bool fresh = count && count() == 1 && count() == 2; FreeLibrary(p);
   p = LoadLibraryA("plugin.dll"); count = p ? (int (*)())GetProcAddress(p, "plugin_count") : nullptr;
   check("and has its data from its file each time", fresh && count && count() == 1);
+  // a module's file name is the path the call that loaded it gave (an engine compares the two), already in its DllMain,
+  // with the ".dll" a name without one gets; a later call with another spelling returns the same module and changes nothing
+  char asked[300], got[300]; FreeLibrary(p); bool whole = true;
+  unsigned dir = GetCurrentDirectoryA(sizeof asked - 16, asked);
+  static const char *const names[] = {"\\PLUGIN.DLL", "\\plugin"};
+  for (const char *name : names) {
+    strcpy(asked + dir, name); got[0] = 0;
+    p = LoadLibraryA(asked); void *again = LoadLibraryA("plugin.dll"); FreeLibrary(again);
+    if (!strchr(name, '.')) strcat(asked, ".dll");
+    GetModuleFileNameA(p, got, sizeof got);
+    auto path = p ? (const char *(*)())GetProcAddress(p, "plugin_path") : nullptr;
+    whole = whole && p && again == p && strcmp(got, asked) == 0 && path && strcmp(path(), got) == 0; FreeLibrary(p);
+  }
+  check("a DLL loaded by a whole path has that path as its file name, in its DllMain too", whole);
   check("a DLL loaded by its first call (--delayload)", !GetModuleHandleA("later.dll") && later_value() == 501 && GetModuleHandleA("later.dll") && later_value() == 502);
   const char *what = "";
   try { lib_throw(7); } catch (const std::exception &e) { what = e.what(); }

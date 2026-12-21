@@ -9,7 +9,7 @@ stability = "stable"
 architecture = "386"     # as OCI names it: 32-bit x86
 os = "windows"
 # the DLLs this base answers for without a library (docs/spec/base.md): tests/run.sh layout checks the list
-provides = ["advapi32.dll", "comctl32.dll", "ddraw.dll", "gdi32.dll", "imm32.dll", "kernel32.dll", "msacm32.dll", "msvcrt.dll", "ntdll.dll", "ole32.dll", "oleaut32.dll", "shell32.dll", "ucrtbase.dll", "user32.dll", "winmm.dll", "ws2_32.dll", "xinput1_3.dll"]
+provides = ["advapi32.dll", "comctl32.dll", "ddraw.dll", "gdi32.dll", "imm32.dll", "iphlpapi.dll", "kernel32.dll", "msacm32.dll", "msvcrt.dll", "ntdll.dll", "ole32.dll", "oleaut32.dll", "shell32.dll", "ucrtbase.dll", "user32.dll", "version.dll", "winmm.dll", "ws2_32.dll", "xinput1_3.dll"]
 
 [cpu]
 # what a recipe without [cpu] gets: every feature the lifter supports
@@ -42,8 +42,8 @@ description = "Direct3D 9 on the GPU ring's explicit records (WebGPU): the fixed
 provides = ["d3d9.dll"]
 
 [libraries.dinput8]
-description = "DirectInput 8: the keyboard and the mouse from the host's input ring"
-provides = ["dinput8.dll"]
+description = "DirectInput 8, and 7 (dinput.dll): the keyboard and the mouse from the host's input ring"
+provides = ["dinput8.dll", "dinput.dll"]
 
 [libraries.fmod3]
 description = "FMOD 3 (fmod.dll's FSOUND_ functions) on the runtime's mixer, with WAV, Ogg Vorbis and MP3 decoders"

@@ -182,27 +182,56 @@ IMP(kernel32, CopyFileW) {
   if (s) vfs_close(s); if (d) vfs_close(d);
   result(c, s && d ? 0 : e); free(a); free(b);
 }
+// A name made whole as Windows does it: from the current directory (C:\title, the app's folder) when it is relative,
+// or relative to a drive's ("C:." is the current directory: the C runtime's _getdcwd asks so), from C:'s root when it
+// starts at a root; then "." and ".." and doubled separators taken out, and the dots and spaces the name ends with. A
+// UNC name is left as it is. One thing is not Windows': ".." goes no higher than C:\title, as where a name is opened
+// (vfs_path), so that a name and its whole form are one file (BioShock's Startup.ini names ..\..\ContentBaked).
+// 0 for an empty name.
+int rt_full_path(const char *n, char *out, size_t cap) {
+  char t[1100], b[1200]; size_t k = 0;
+  for (; n[k] && k + 1 < sizeof t; k++) t[k] = n[k] == '/' ? '\\' : n[k];
+  t[k] = 0;
+  if (!t[strspn(t, " ")]) return 0;
+  if (t[0] == '\\' && t[1] == '\\') { snprintf(out, cap, "%s", t); return 1; }
+  char *last = strrchr(t, '\\'); last = last ? last + 1 : t[1] == ':' ? t + 2 : t;
+  if (strcmp(last, ".") && strcmp(last, "..")) while (t + k > last && (t[k - 1] == '.' || t[k - 1] == ' ')) t[--k] = 0;
+  if (t[0] && t[1] == ':') {
+    if (t[2] == '\\') snprintf(b, sizeof b, "%s", t);
+    else if ((t[0] | 0x20) == 'c') snprintf(b, sizeof b, "C:\\title\\%s", t + 2);
+    else snprintf(b, sizeof b, "%c:\\%s", t[0], t + 2);
+  } else if (t[0] == '\\') snprintf(b, sizeof b, "C:%s", t);
+  else snprintf(b, sizeof b, "C:\\title\\%s", t);
+  size_t len = strlen(b); int trailing = len > 3 && b[len - 1] == '\\';
+  char *parts[128]; int np = 0, top = (b[0] | 0x20) == 'c' && !strncasecmp(b + 3, "title", 5) && (!b[8] || b[8] == '\\');
+  char *save = 0;
+  for (char *p = strtok_r(b + 3, "\\", &save); p; p = strtok_r(0, "\\", &save)) {
+    if (!strcmp(p, ".")) continue;
+    if (!strcmp(p, "..")) { if (np > top) np--; continue; }
+    if (np < 128) parts[np++] = p;
+  }
+  size_t o = (size_t)snprintf(out, cap, "%c:\\", b[0]);
+  for (int i = 0; i < np && o < cap; i++) o += (size_t)snprintf(out + o, cap - o, "%s%s", i ? "\\" : "", parts[i]);
+  if (trailing && np && o + 1 < cap) { out[o++] = '\\'; out[o] = 0; }
+  return 1;
+}
+// (name, characters, buffer, &file part: where the last name starts, 0 when it ends in a separator)
 IMP(kernel32, GetFullPathNameW) {
   char *n = name_w(ARG(0)); char full[1100];
-  if (strchr(n, ':') || (n[0] == '\\' && n[1] == '\\')) snprintf(full, sizeof full, "%s", n); else snprintf(full, sizeof full, "C:\\title\\%s", n);
-  for (char *p = full; *p; p++) if (*p == '/') *p = '\\';
+  if (!rt_full_path(n, full, sizeof full)) { RET(0); free(n); return; }
   u32 len = (u32)strlen(full), cap = (u32)ARG(1);
   if (len + 1 > cap) { RET(len + 1); free(n); return; }
   for (u32 i = 0; i <= len; i++) GWSTR(ARG(2))[i] = (u8)full[i];
-  if (ARG(3)) { char *last = strrchr(full, '\\'); M64(ARG(3)) = last ? ARG(2) + 2ull * (u64)(last + 1 - full) : 0; }
+  if (ARG(3)) { char *last = strrchr(full, '\\'); MP(ARG(3)) = last && last[1] ? ARG(2) + 2ull * (u64)(last + 1 - full) : 0; }
   free(n); RET(len);
 }
-// (name, characters, buffer, &file part): a relative name is under the app's folder, where it runs
 IMP(kernel32, GetFullPathNameA) {
-  const char *n = GSTR(ARG(0)); char full[300];
-  if ((n[0] && n[1] == ':') || (n[0] == '\\' && n[1] == '\\')) snprintf(full, sizeof full, "%s", n);
-  else if (n[0] == '\\') snprintf(full, sizeof full, "C:%s", n);
-  else snprintf(full, sizeof full, "C:\\title\\%s", n[0] == '.' && (n[1] == '\\' || n[1] == '/') ? n + 2 : n);   // the current directory (files.c)
-  for (char *p = full; *p; p++) if (*p == '/') *p = '\\';
+  char full[300];
+  if (!rt_full_path(ARG(0) ? GSTR(ARG(0)) : "", full, sizeof full)) { RET(0); return; }
   u32 need = (u32)strlen(full) + 1;
   if ((u32)ARG(1) < need) { RET(need); return; }
   strcpy(GSTR(ARG(2)), full);
-  if (ARG(3)) { char *s = strrchr(GSTR(ARG(2)), '\\'); MP(ARG(3)) = s ? ARG(2) + (u64)(s + 1 - GSTR(ARG(2))) : 0; }
+  if (ARG(3)) { char *s = strrchr(GSTR(ARG(2)), '\\'); MP(ARG(3)) = s && s[1] ? ARG(2) + (u64)(s + 1 - GSTR(ARG(2))) : 0; }
   RET(need - 1);
 }
 IMP(kernel32, GetCurrentDirectoryW) { const char *d = "C:\\title"; u32 l = (u32)strlen(d); if (ARG(0) <= l) { RET(l + 1); return; } for (u32 i = 0; i <= l; i++) GWSTR(ARG(1))[i] = (u8)d[i]; RET(l); }
@@ -211,7 +240,7 @@ IMP(kernel32, GetCurrentDirectoryA) { const char *d = "C:\\title"; u32 l = (u32)
 #endif
 IMP(kernel32, SetCurrentDirectoryW) { RET(1); }
 IMP(kernel32, GetTempPathW) { const char *d = "T:\\"; u32 l = 3; if (ARG(0) <= l) { RET(l + 1); return; } for (u32 i = 0; i <= l; i++) GWSTR(ARG(1))[i] = (u8)d[i]; RET(l); }
-IMP(kernel32, GetDiskFreeSpaceExW) {
+IMP(kernel32, GetDiskFreeSpaceExW) { // (folder, &free for the caller, &total, &free)
   u64 total = 64ull << 30, avail = 48ull << 30;
   if (ARG(1)) M64(ARG(1)) = avail; if (ARG(2)) M64(ARG(2)) = total; if (ARG(3)) M64(ARG(3)) = avail; RET(1);
 }
