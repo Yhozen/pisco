@@ -95,6 +95,8 @@ The WGSL gives Direct3D 11's results (the Direct3D 11.3 functional specification
   texture only, not of the rasterizer.
 - A vertex shader without a position (one meant for a geometry or hull shader) gets (2, 2, 2, 1), outside the clip
   volume, as WGSL asks for one. Nothing drawn with it is seen.
+- A draw of patches (topologies 33 to 64), which a hull and a domain shader make triangles of, is left out, as is one
+  with a geometry shader. The log names its vertex shader once, and the statistics count such draws by themselves.
 - A texel offset on a 1D texture is added to the coordinate (WGSL has no offset there for 1D), in texels of level 0.
 - A pixel shader's `SV_Position.w` is clip space's `w` (WebGPU gives `1/w`); `SV_IsFrontFace` is all ones.
 

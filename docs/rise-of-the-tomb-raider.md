@@ -214,7 +214,7 @@ Its class names (RTTI) show deferred contexts and command lists on Direct3D 11 (
 resources.
 
 PISCO's Direct3D 11 front end has these interfaces, but it refuses to make hull and domain shaders (`E_NOTIMPL`)
-and leaves out the draws that use a geometry shader. The DXGI front end answers `IDXGIFactory5`'s
+and leaves out the draws of patches and the draws that use a geometry shader. The DXGI front end answers `IDXGIFactory5`'s
 `CheckFeatureSupport` (no tearing) and `IDXGISwapChain1` to `4`. What it lacks for this game is in the shaders.
 
 The Direct3D 12 path is not the one to take first. PISCO's Direct3D 12 front end carries only vertex, pixel and
