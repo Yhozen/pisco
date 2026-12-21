@@ -963,6 +963,7 @@ int main(int argc, char **argv) {
 #endif
   rt_peb = rt_valloc(0x1000, 4096);
   MP(rt_peb + PEB_IMAGE_BASE) = image_base;
+  { extern __attribute__((weak)) void rt_peb_version(u64 peb); if (rt_peb_version) rt_peb_version(rt_peb); }   // the system's version, where a runtime says one (rt/windows-x64/desktop.c)
   Thread *t = rt_main_thread = rt_thread_new(image_stack_reserve);
   current = t;
   vc_first_thread();

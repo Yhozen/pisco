@@ -80,6 +80,11 @@ an app that needs a later Windows sets the key in its `[registry]`. Without the 
 The functions take no memory from the app's heap: a C runtime asks for the version before its first block.
 
 `base/windows-x64` and `base/xbox-series` do not read the key for this: their functions answer Windows 10.
+`base/windows-x64` says 10.0, build 19045, a workstation with no service pack, wherever an app looks:
+`GetVersionEx`, `GetVersion`, `RtlGetVersion`, `VerifyVersionInfo`, the PEB's version fields, and its registry's
+`CurrentMajorVersionNumber`, `CurrentMinorVersionNumber` and `CurrentBuildNumber`. It answers as Windows 10 answers
+an app whose manifest names Windows 10; one that does not would be told 6.2, build 9200 there. That case is not
+modelled. Its `version.dll` reads a file's version resource from the app's drive.
 
 ## The processors
 
