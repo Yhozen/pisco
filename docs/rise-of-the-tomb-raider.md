@@ -224,27 +224,26 @@ descriptions (its string: "game pipeline cache"), used only on that path.
 
 What the shaders ask:
 
-- **Geometry shaders**: the exe's 66 all take points and emit one triangle strip of 4, 6, 8, 10 or 18 vertices, with
-  only `SV_Position` among their outputs: points made into quads and small fans (likely the depth of field's bokeh
-  and sprites). HBAO+ has one more.
+- **Geometry shaders**: the exe's 66 all take points and emit one triangle strip of 4, 6, 8, 10 or 18 vertices, without
+  a cut; 64 give a position and one more register (likely the depth of field's bokeh and sprites). They read 1 to 7
+  constant buffers, and 32 of them a texture. HBAO+ has one more.
 - **Tessellation**: 88 hull and 146 domain shaders, and 4,643 vertex shaders in the archives (2 in the exe) without
   `SV_Position`, which feed control points to them. The game has a `Tessellation` setting.
 - **Textures**: 26,922 pixel shaders bind more than 16 textures, up to 41; the highest register is `t59` in a pixel
   shader and `t120` in a vertex shader. Pixel shaders use up to 5 samplers and 8 constant buffers, vertex shaders up
   to 9. Six pixel shaders write unordered access views; 18 write `SV_Depth`.
 
-`web/gpu/dxbc2wgsl.js`, as it is, translated:
+`web/gpu/dxbc2wgsl.js` translates (2026-12-21):
 
-- of the exe's 900: 827. It refused the 66 geometry shaders, one `ps_4_1` for the `lod` instruction (opcode 0x6c),
-  one compute shader for `sample_pos` (0x6e), two for `gather4_po` with an offset that is not a constant, and three
-  that read a `t#` register they do not declare.
-- of the archives' 113,373: 112,798, in 28 s in Node on the M1. It refused 341 pixel shaders for `lod`, and the 88
-  hull and 146 domain shaders. The WGSL is 2.53 GB.
-- naga 30.0.2 accepted 287 of 298 translations sampled across the archives. The 11 it refused are all control-point
-  vertex shaders: "Vertex shaders must return `@builtin(position)`".
+- of the exe's 900: all 834 that are not geometry shaders. It was 827: `lod`, `sample_pos`, `gather4_po` with an offset
+  that varies and the size of an unordered access view were missing. 32 more compute shaders that ask for such a
+  size had been given another texture's.
+- of the archives' 113,373: 113,139, all but the 88 hull and 146 domain shaders, in 30 s in Node on the M1. It was
+  112,798, without the 341 pixel shaders with `lod`. The WGSL is 2.57 GB.
+- naga 30.0.2 accepts every one of the exe's 44 that are new or changed, the 341, and 554 sampled of the archives'
+  new or changed ones. It had refused the 4,643 vertex shaders without a position; these now draw nothing.
 
-So the translator lacks two instructions (`lod`, `sample_pos`), a varying `gather4_po` offset and one
-undeclared-register case. The large gaps are tessellation and geometry shaders, which WebGPU does not have.
+The large gaps are tessellation and geometry shaders, which WebGPU does not have.
 
 On WebGPU, 41 textures a stage is over the default of 16 but under the 48 that Chrome gives on the M1's GPU
 ([ezengine.md](ezengine.md#on-a-macs-gpu)); on an adapter of 16 the back end must fold them as it does for
@@ -391,7 +390,7 @@ a window's size; its arguments would hold `-nolauncher`.
 ### The three hardest problems
 
 1. **Tessellation and geometry shaders.** WebGPU has neither. The exe's 66 geometry shaders all turn a point into one
-   strip of at most 18 vertices with only a position, so each can become a vertex shader that reads its point from a
+   strip of at most 18 vertices, so each can become a vertex shader that reads its point from a
    buffer and makes `vertex_index / n` the point: work of days. Tessellation is harder. The game has 88 hull and
    146 domain shaders and 4,643 vertex shaders that feed them, and only a compute pass that tessellates into a
    vertex buffer could draw them. The first try is the `Tessellation` setting off. **I would stop** if, with it off,
