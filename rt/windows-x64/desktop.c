@@ -128,6 +128,10 @@ IMP(user32, SetCursorPos) {
   RET(1);
 }
 IMP(user32, SetCursor) { RET(0); }
+// Physical and logical points are the same: the process sees the screen at 96 DPI, unscaled
+void imp_user32_GetCursorPos(Cpu *c); static int is_window(Cpu *c, u64 h);
+IMP(user32, GetPhysicalCursorPos) { imp_user32_GetCursorPos(c); }
+IMP(user32, PhysicalToLogicalPoint) { RET(is_window(c, ARG(0))); }   // (window, POINT *): the point as it is
 
 // ---- raw input. RegisterRawInputDevices keeps which usages of a page a window asked for (the generic desktop
 // page 1: the mouse 2, the keyboard 6). Each key, and each motion, button or wheel of the mouse, is then a record
@@ -428,9 +432,9 @@ IMP(user32, GetRawInputDeviceList) { // (list or 0, &count, its size)
   RET(2);
 }
 // (device, RIDI_DEVICENAME 0x20000007 or RIDI_DEVICEINFO 0x2000000b, buffer or 0, &size): the name (characters, with
-// its terminator) of a HID device with no vendor, or RID_DEVICE_INFO (32 bytes: size, type, then the mouse's id,
+// its terminator; wide ones for the W form) of a HID device with no vendor, or RID_DEVICE_INFO (32 bytes: size, type, then the mouse's id,
 // buttons, sample rate and horizontal wheel, or the keyboard's type, subtype, mode, function keys, indicators, keys)
-static void raw_device_info(Cpu *c) {
+static void raw_device_info(Cpu *c, int wide) {
   u64 h = ARG(0), to = ARG(2), size = ARG(3); u32 cmd = (u32)ARG(1);
   if (h != HDEVICE_MOUSE && h != HDEVICE_KEYBOARD) { SET_LAST_ERROR(6); RET(~0u); return; }
   if (!size) { SET_LAST_ERROR(998); RET(~0u); return; }
@@ -440,7 +444,7 @@ static void raw_device_info(Cpu *c) {
     u32 need = (u32)strlen(name) + 1;
     if (!to) { M32(size) = need; RET(0); return; }
     if (M32(size) < need) { M32(size) = need; SET_LAST_ERROR(122); RET(~0u); return; }
-    memcpy(GSTR(to), name, need);
+    if (wide) put_wide(to, name, need); else memcpy(GSTR(to), name, need);
     RET(need); return;
   }
   if (cmd == 0x2000000b) {
@@ -453,7 +457,8 @@ static void raw_device_info(Cpu *c) {
   }
   SET_LAST_ERROR(87); RET(~0u);
 }
-IMP(user32, GetRawInputDeviceInfoA) { raw_device_info(c); }
+IMP(user32, GetRawInputDeviceInfoA) { raw_device_info(c, 0); }
+IMP(user32, GetRawInputDeviceInfoW) { raw_device_info(c, 1); }
 IMP(gdi32, GetStockObject) { RET(0x80000000u + ((u32)ARG(0) & 0xFF)); }   // a handle nothing draws with
 
 // ---- what a window keeps besides rt/gdk/window.c's: its properties (SetProp: a name, or an atom below 0x10000,
@@ -508,10 +513,22 @@ IMP(user32, DestroyCursor) { RET(1); }   // cursors are handles nothing draws (L
 // Clipboard formats registered by name: numbers from the same table as the messages' (Windows' atoms)
 IMP(user32, RegisterClipboardFormatW) { RET(register_message(c, rt_narrow(GWSTR(ARG(0))))); }
 IMP(user32, GetMenu) { RET(0); }   // (window): no window here has a menu
+// (window, revert): nor a window menu (the system menu), which a window drawn in a page has no title bar to open: 0,
+// as for a window without one
+IMP(user32, GetSystemMenu) { RET(0); }
 // (RECT *, POINT by value: x in the low half, y in the high): inside means left <= x < right, top <= y < bottom
 IMP(user32, PtInRect) {
   u64 r = ARG(0); s32 x = (s32)ARG(1), y = (s32)(ARG(1) >> 32);
   RET(r && x >= (s32)M32(r) && x < (s32)M32(r + 8) && y >= (s32)M32(r + 4) && y < (s32)M32(r + 12));
+}
+// (RECT *out, RECT *a, RECT *b): the rectangle both cover, or an empty one (all zero) and FALSE when they share none
+IMP(user32, IntersectRect) {
+  u64 o = ARG(0), a = ARG(1), b = ARG(2); if (!o || !a || !b) { RET(0); return; }
+  s32 r[4];
+  for (int i = 0; i < 4; i++) { s32 p = (s32)M32(a + 4 * i), q = (s32)M32(b + 4 * i); r[i] = i < 2 ? (p > q ? p : q) : (p < q ? p : q); }
+  int some = r[0] < r[2] && r[1] < r[3];
+  for (int i = 0; i < 4; i++) M32(o + 4 * i) = some ? (u32)r[i] : 0;
+  RET(some);
 }
 // SetClassLongPtr(window, index, value): the class's icons, cursor and background brush (GCLP_HICON -14, GCLP_HICONSM
 // -34, GCLP_HCURSOR -12, GCLP_HBRBACKGROUND -10), which nothing draws: kept by window (the classes of rt/gdk/window.c

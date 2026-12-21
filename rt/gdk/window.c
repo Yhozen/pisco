@@ -217,15 +217,15 @@ IMP(user32, SetWindowPos) { RET(set_pos(c, ARG(0), ARG(1), (s32)ARG(2), (s32)ARG
 // (hwnd, x, y, w, h, repaint)
 IMP(user32, MoveWindow) { RET(set_pos(c, ARG(0), 0, (s32)ARG(1), (s32)ARG(2), (s32)ARG(3), (s32)ARG(4), SWP_NOZORDER | SWP_NOACTIVATE | (ARG(5) ? 0 : SWP_NOREDRAW))); }
 // (hwnd, SW_* command): whether the window was visible before
-IMP(user32, ShowWindow) {
-  u64 h = ARG(0); u32 cmd = (u32)ARG(1); Window *w = window(h);
-  if (!w) { RET(0); return; }
+static int show_window(Cpu *c, u64 h, u32 cmd) {
+  Window *w = window(h);
+  if (!w) return 0;
   int was = (w->style & WS_VISIBLE) != 0, show = cmd != 0;   // SW_HIDE 0
   u32 f = SWP_NOSIZE | SWP_NOMOVE; s32 r[4] = {w->x, w->y, w->w, w->h};
   switch (cmd) {
-  case 0: if (!was) { RET(0); return; } f |= SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOZORDER; break;
+  case 0: if (!was) return 0; f |= SWP_HIDEWINDOW | SWP_NOACTIVATE | SWP_NOZORDER; break;
   case 3: {   // maximised: the place and size WM_GETMINMAXINFO says
-    if ((w->style & WS_MAXIMIZE) && was) { RET(1); return; }
+    if ((w->style & WS_MAXIMIZE) && was) return 1;
     s32 mm[8]; min_max(c, h, mm);
     if (!(w->style & WS_MAXIMIZE)) { memcpy(w->normal, r, sizeof r); w->style |= WS_MAXIMIZE; f = SWP_STATECHANGED; }
     else f = 0;
@@ -236,12 +236,12 @@ IMP(user32, ShowWindow) {
   case 1: case 4: case 9: case 10:   // normal, normal not activated, restore, default: a maximised window restored
     if (cmd == 4) f |= SWP_NOACTIVATE | SWP_NOZORDER;
     if (w->style & WS_MAXIMIZE) { w->style &= ~WS_MAXIMIZE; memcpy(r, w->normal, sizeof r); f = (f & ~(SWP_NOSIZE | SWP_NOMOVE)) | SWP_STATECHANGED | SWP_FRAMECHANGED; }
-    else if (was) { RET(1); return; }
+    else if (was) return 1;
     if (!was) f |= SWP_SHOWWINDOW;
     break;
   case 8: f |= SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW; break;   // shown not activated
   default:   // shown (5); the minimising ones (2, 6, 7, 11): shown, as it is
-    if (was) { RET(1); return; }
+    if (was) return 1;
     f |= SWP_SHOWWINDOW | (cmd == 5 ? 0 : SWP_NOACTIVATE | SWP_NOZORDER);
     break;
   }
@@ -251,8 +251,25 @@ IMP(user32, ShowWindow) {
     if ((f & SWP_NOSIZE) && (f & SWP_NOMOVE)) { r[0] = w->x; r[1] = w->y; r[2] = w->w; r[3] = w->h; }
   }
   set_pos(c, h, 0, r[0], r[1], r[2], r[3], f);
-  RET(was);
+  return was;
 }
+IMP(user32, ShowWindow) { RET(show_window(c, ARG(0), (u32)ARG(1))); }
+// SetWindowPlacement(hwnd, WINDOWPLACEMENT *: its size 44, flags, show command (+8), minimised and maximised places
+// (+12, +20), normal rectangle (+28)): the normal rectangle becomes where a maximised window is restored to, or the
+// window's place and size now; then the show command acts, as ShowWindow's (Wine's WINPOS_SetPlacement). There are
+// no minimised or maximised places to keep: a window here is never minimised, and maximised it takes what
+// WM_GETMINMAXINFO says. A size other than 44: ERROR_INVALID_PARAMETER, as the structure's documentation says
+IMP(user32, SetWindowPlacement) {
+  u64 h = ARG(0), p = ARG(1); Window *w = window(h);
+  if (!w) { SET_LAST_ERROR(1400); RET(0); return; }   // ERROR_INVALID_WINDOW_HANDLE
+  if (!p || M32(p) != 44) { SET_LAST_ERROR(87); RET(0); return; }
+  s32 l = (s32)M32(p + 28), t = (s32)M32(p + 32), r = (s32)M32(p + 36), b = (s32)M32(p + 40);
+  if (w->style & WS_MAXIMIZE) { w->normal[0] = l; w->normal[1] = t; w->normal[2] = r - l; w->normal[3] = b - t; }
+  else set_pos(c, h, 0, l, t, r - l, b - t, SWP_NOZORDER | SWP_NOACTIVATE);
+  show_window(c, h, M32(p + 8));
+  RET(1);
+}
+
 IMP(user32, IsZoomed) { Window *w = window(ARG(0)); RET(w && (w->style & WS_MAXIMIZE)); }
 // DefWindowProc: what Windows does for the messages of a window's changes (above); 0 for any other message
 static u64 def_proc(Cpu *c, u64 h, u32 msg, u64 wp, u64 lp) {
@@ -316,6 +333,19 @@ IMP(user32, LoadIconW) { RET(0x10001); }   // icons, cursors and brushes: handle
 IMP(user32, LoadIconA) { RET(0x10001); }
 IMP(user32, LoadCursorW) { RET(0x10002); }
 IMP(user32, LoadCursorA) { RET(0x10002); }
+// LoadImageW(instance, name, IMAGE_BITMAP 0 / ICON 1 / CURSOR 2, width, height, LR_* flags): an icon or a cursor is a
+// handle nothing draws, as LoadIcon's and LoadCursor's; from a file (LR_LOADFROMFILE) only when the file is there
+// (else ERROR_FILE_NOT_FOUND). Bitmaps are not made here: 0, ERROR_CALL_NOT_IMPLEMENTED, and the first one logged
+IMP(user32, LoadImageW) {
+  u32 type = (u32)ARG(2);
+  if ((ARG(5) & 0x10) && ARG(1)) {
+    char *n = rt_narrow(GWSTR(ARG(1))); u64 size; u32 k = vfs_stat(n, &size); free(n);
+    if (k != 1) { SET_LAST_ERROR(2); RET(0); return; }
+  }
+  if (type == 1 || type == 2) { RET(type == 1 ? 0x10001 : 0x10002); return; }
+  static int told; if (!told) { told = 1; rt_log("LoadImageW: image type %u is not made here", type); }
+  SET_LAST_ERROR(120); RET(0);
+}
 IMP(user32, GetSysColorBrush) { RET(0x10100 + ((u32)ARG(0) & 0xff)); }
 IMP(user32, AdjustWindowRect) { RET(1); }  // no frame: the rect stays
 IMP(user32, AdjustWindowRectEx) { RET(1); }
