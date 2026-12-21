@@ -16,6 +16,15 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Rise of the Tomb Raider: its code builds <span class="d">2026-12-21</span><span class="tag">PR #413</span></h3>
+<p>Rise of the Tomb Raider's code builds from the user's installed GOG game (RT1, <code>docs/rise-of-the-tomb-raider.md</code>).
+It is not run yet.</p>
+<ul>
+<li><b>The recipe</b> (<code>recipes/rise-of-the-tomb-raider</code>): the installed folder is its input, pinned by its tree digest. The game is run unmodified with <code>-nolauncher</code> and <code>EnableDX12</code> off. GOG's stand-in for Steam's API is run as shipped; Galaxy's library and Tobii's are the runtime's to answer (nobody signed in, no eye tracker). It is built for wasm64, in 32 C files.</li>
+<li><b><code>tests/run.sh rottr</code></b>: it checks the six images' hashes and lifts them together: 3,867,215 instructions in 67,095 functions, 958 jump tables, 77 instructions not lifted (data decoded as code, Crashpad's crash path, and six <code>rcr</code> in the stand-in's C runtime). It then compiles a wasm64 module of 67 MB: 2 minutes and 1 GB on the M1, 15 s when the C is unchanged. It skips without the game.</li>
+<li><b>What nothing answers yet</b>: 212 of the 1,130 imports that go to the runtime. These are the census's 180, Bink's C runtime start, and Galaxy's and Tobii's libraries.</li>
+</ul>
+
 <h3>The nightly speed check compares with a newer commit <span class="d">2026-12-21</span><span class="tag">PR #412</span></h3>
 <p>The nightly's speed check compared with pisco 0.4.0. After the null GPU back end's fix, Narbacular Drop's level ran
 11 to 17 % under that, so a new slowdown of that size would have passed unseen. It now compares with the commit that
