@@ -16,6 +16,17 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Rise of the Tomb Raider starts, as far as its swap chain <span class="d">2026-12-21</span><span class="tag">PR #424</span></h3>
+<p>Rise of the Tomb Raider's start runs in Node, strict, from the installed game: GOG's build, unmodified, with
+<code>-nolauncher</code>.
+- GOG's Steam API wrapper calls Galaxy, and the sign-in fails as it does without a client. The game goes on.
+- Tobii's client finds no tracker.
+- The engine makes its Direct3D 11 device and a 1920x1080 swap chain.
+- It stops at the first function nothing answers, <code>hid.dll!HidD_GetHidGuid</code>.</p>
+<p>The recipe names the base's two libraries, <code>galaxy</code> and <code>tobii</code>. <code>tests/run.sh rottr</code> now starts the game after
+building it, and checks each of these steps and where the run stops. The start takes about a second.
+<code>docs/rise-of-the-tomb-raider.md</code> says what the start does in order, and what it needed.</p>
+
 <h3>Tobii's Stream Engine, with no eye tracker <span class="d">2026-12-21</span><span class="tag">PR #423</span></h3>
 <p><code>base/windows-x64</code> has a library <code>tobii</code>. It answers for <code>stream_engine.dll</code>, the client library of Tobii's eye
 trackers, as it answers on a PC with no tracker. Rise of the Tomb Raider's exe imports nine of its functions. At
@@ -53,6 +64,17 @@ runtime did not answer, or answered only in part:</p>
 <li><b>Threads and the end</b>: <code>_beginthread</code> and <code>_endthread</code>. <code>set_terminate</code> keeps a handler per thread, and <code>terminate()</code> calls it before the run stops.</li>
 <li><b><code>_strlwr</code></b>, for the "C" locale.</li>
 <li><b><code>tests/run.sh ucrt</code></b> runs a second program, <code>fixtures/ucrt/start.c</code>. Its 8 lines are what the documentation says, checked by hand.</li>
+</ul>
+
+<h3>The 64-bit runtime's screen is DXGI's output, by one monitor handle <span class="d">2026-12-21</span><span class="tag">PR #420</span></h3>
+<p>Rise of the Tomb Raider lists its monitors by DXGI's outputs. It then asks user32 about each one, by the <code>HMONITOR</code>
+the output names. On <code>base/windows-x64</code> the adapter had no output, so the engine made a default monitor with no
+adapter. Its first call through that adapter's null pointer stopped the game, just after <code>D3D11CreateDevice</code>.</p>
+<ul>
+<li><b>One output</b>: <code>IDXGIAdapter::EnumOutputs</code> gives the screen user32 tells of, <code>\\.\DISPLAY1</code> at 1920x1080, with the same display modes the 32-bit base offers. Swap chains still stay windowed (<code>SetFullscreenState</code> only answers <code>S_OK</code>), and <code>ResizeTarget</code> is still not answered: the window is the page's canvas.</li>
+<li><b>One handle</b>: the output's <code>HMONITOR</code> is the one <code>MonitorFromWindow</code>, <code>MonitorFromPoint</code>, <code>EnumDisplayMonitors</code> and <code>GetMonitorInfo</code> use. They used to differ, so <code>GetMonitorInfoW</code> refused the output's monitor.</li>
+<li><b>Tests</b>: <code>fixtures/win64api</code> checks the output, its monitor and <code>GetMonitorInfoW</code> in 2 more lines (38 in all). d3d11-many's <code>swap12</code> now finds an output on the 64-bit base, as it would on a PC with a monitor.</li>
+<li><b>The spec</b> (docs/spec/platforms/windows.md) says the 64-bit base has the output.</li>
 </ul>
 
 <h3>The 64-bit runtime: what a 2016 game's start asks of its window and the devices <span class="d">2026-12-21</span><span class="tag">PR #419</span></h3>
