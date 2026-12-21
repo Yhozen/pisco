@@ -5,11 +5,11 @@
 // licence, no achievements, and no answer about ownership. An app built on the SDK is told so the way the SDK tells it,
 // and a DRM-free game then runs as it does on such a PC.
 // The functions are the thirteen that GOG's 64-bit Steam API wrapper (steam_api64.dll) imports. Of the interfaces
-// they return, only the methods that wrapper calls at a game's start with nobody signed in are answered
-// (docs/rise-of-the-tomb-raider.md). Every other method is a named slot that stops the run when it is called
+// they return, the methods that wrapper can call are answered (docs/rise-of-the-tomb-raider.md). Every other method is a named slot that stops the run when it is called
 // ("galaxy64.dll!IFriends_#6"), since nothing here knows its arguments. fixtures/win64libs/galaxy.c calls them
 // (tests/run.sh win64libs).
-// From the SDK (1.152, Rise of the Tomb Raider's). The slot counts are those of the interfaces' own vtables in the
+// From the SDK's headers (1.152.10, Rise of the Tomb Raider's: IStats got three methods in that version, so the slots
+// after its sixth are not the older headers' nor those of GOG's pages). The slot counts are those of the interfaces' own vtables in the
 // shipped DLL: IUser 38, IFriends 41, IMatchmaking 34, IStats 38, IUtils 10, IStorage 20, IApps 7, ILogger 7,
 // IListenerRegistrar 3.
 // - galaxy::api::Init(const InitOptions &), ProcessData(), Shutdown(), and the accessors (User(), Friends(), ...): the
@@ -42,8 +42,18 @@
 // - IApps: ~, IsDlcInstalled(ProductID), ..., slot 3 GetCurrentGameLanguage(ProductID): the language of the installed
 //   game, "english" when the SDK cannot tell (the wrapper calls it with product 0, the game itself). Not done, as in
 //   the 32-bit one: the goggame-<id>.info beside the game is not read.
-// - IStats: ~, RequestUserStatsAndAchievements(GalaxyID userID, IUserStatsAndAchievementsRetrieveListener *), ...: a
-//   GalaxyID by value is a pointer to a copy.
+// - IStats, IFriends, IMatchmaking (lobbies) and IUser's tickets are about a signed-in user: every call is refused with
+//   the unauthorized error, changes nothing, and returns what an empty answer is (0, false, "", nobody's id). So an
+//   achievement is never unlocked and nothing is stored. A request that is refused is told so by GetError() and by
+//   nothing else: its listener is for the answer to a request that was made ("Specific listeners are ... unregistered
+//   right after an event occurs"; the reasons it can give are an unspecified error and a failed connection), and the
+//   documents promise no call to it for a refused one. A caller that did not see the error would wait for ever.
+//   A GalaxyID by value is a pointer to a copy; one returned goes through a pointer after `this`.
+// - IUtils: an image's id comes from a friend's avatar, so there is no image (an invalid argument). GetOverlayState() is
+//   OVERLAY_STATE_NOT_SUPPORTED (1), and a web page asked for in the overlay is not shown (an IInvalidStateError: "the
+//   overlay needs to be initialized first").
+// - ILogger: ~, Trace, Debug, Info, Warning, Error, Fatal(const char *format, ...): into the runtime's trace, the format
+//   as it is (only "%s" alone is filled in).
 #include "../rt.h"
 #include "../vfs.h"
 #include <ctype.h>
@@ -56,7 +66,7 @@ static int initialised, signing_in;
 static u64 sign_in_listener;                             // the listener a sign-in was given, besides the registered ones
 static struct { u32 type; u64 listener; } listeners[LISTENERS];
 static __thread u64 last_error;                         // GetError()'s, for this thread
-static u64 unauthorized_obj, invalid_argument_obj, runtime_error_obj, language, empty_name;
+static u64 unauthorized_obj, invalid_argument_obj, invalid_state_obj, runtime_error_obj, language, language_code, empty_name;
 static u64 name_buf;                 // GetFileNameByIndex's result: until the next call, as the SDK's (it "is not thread-safe")
 static u64 user_obj, friends_obj, matchmaking_obj, stats_obj, utils_obj, storage_obj, apps_obj, logger_obj, registrar_obj;
 
@@ -78,21 +88,40 @@ static u64 error_object(const char *const *names, u32 type, const char *name, co
 static void files_at(const char *client_id);
 static void objects(void) {
   if (user_obj) return;
-  static const char *const user[38] = {[1] = "SignedIn", [2] = "GetGalaxyID", [7] = "SignInGalaxy", [25] = "IsLoggedOn"};
-  static const char *const friends[41] = {[5] = "GetPersonaName", [8] = "GetFriendPersonaName"};
+  static const char *const user[38] = {[1] = "SignedIn", [2] = "GetGalaxyID", [7] = "SignInGalaxy", [25] = "IsLoggedOn", "RequestEncryptedAppTicket",
+    "GetEncryptedAppTicket"};
+  static const char *const friends[41] = {[3] = "RequestUserInformation", "IsUserInformationAvailable", "GetPersonaName", [7] = "GetPersonaState",
+    "GetFriendPersonaName", [10] = "GetFriendPersonaState", [13] = "GetFriendAvatarImageID", [17] = "IsFriend", "GetFriendCount", "GetFriendByIndex",
+    [27] = "SetRichPresence", [29] = "ClearRichPresence", "RequestRichPresence", "GetRichPresence", [33] = "GetRichPresenceCount",
+    "GetRichPresenceByIndex", [37] = "ShowOverlayInviteDialog", "SendInvitation"};
+  static const char *const matchmaking[34] = {[1] = "CreateLobby", "RequestLobbyList", [4] = "AddRequestLobbyListStringFilter",
+    "AddRequestLobbyListNumericalFilter", "AddRequestLobbyListNearValueFilter", "GetLobbyByIndex", "JoinLobby", "LeaveLobby", "SetMaxNumLobbyMembers",
+    "GetMaxNumLobbyMembers", "GetNumLobbyMembers", "GetLobbyMemberByIndex", [16] = "SetLobbyJoinable", [18] = "RequestLobbyData", "GetLobbyData",
+    [21] = "SetLobbyData", "GetLobbyDataCount", "GetLobbyDataByIndex", "DeleteLobbyData", "GetLobbyMemberData", [27] = "SetLobbyMemberData",
+    [31] = "GetLobbyOwner", "SendLobbyMessage", "GetLobbyMessage"};
+  static const char *const utils[10] = {[1] = "GetImageSize", "GetImageRGBA", [5] = "ShowOverlayWithWebPage", [7] = "GetOverlayState"};
+  static const char *const logger[7] = {[1] = "Trace", "Debug", "Info", "Warning", "Error", "Fatal"};
   static const char *const registrar[3] = {[1] = "Register", [2] = "Unregister"};
-  static const char *const stats[38] = {[1] = "RequestUserStatsAndAchievements"};
+  static const char *const stats[38] = {[1] = "RequestUserStatsAndAchievements", "GetStatInt", "GetStatFloat", "SetStatInt", "SetStatFloat",
+    "UpdateAvgRateStat", "GetAchievementsNumber", "GetAchievementName", "GetAchievementNameCopy", "GetAchievement", "SetAchievement",
+    "ClearAchievement", "StoreStatsAndAchievements", "ResetStatsAndAchievements", "GetAchievementDisplayName", "GetAchievementDisplayNameCopy",
+    "GetAchievementDescription", "GetAchievementDescriptionCopy", "IsAchievementVisible", "IsAchievementVisibleWhileLocked",
+    "RequestLeaderboards", "GetLeaderboardDisplayName", "GetLeaderboardDisplayNameCopy", "GetLeaderboardSortMethod", "GetLeaderboardDisplayType",
+    "RequestLeaderboardEntriesGlobal", "RequestLeaderboardEntriesAroundUser", "RequestLeaderboardEntriesForUsers",
+    "GetRequestedLeaderboardEntry", "GetRequestedLeaderboardEntryWithDetails", "SetLeaderboardScore", "SetLeaderboardScoreWithDetails",
+    "GetLeaderboardEntryCount", "FindLeaderboard", "FindOrCreateLeaderboard", "RequestUserTimePlayed", "GetUserTimePlayed"};
   static const char *const error[4] = {[1] = "GetName", [2] = "GetMsg", [3] = "GetType"};
-  static const char *const apps[7] = {[3] = "GetCurrentGameLanguage"};
+  static const char *const apps[7] = {[3] = "GetCurrentGameLanguage", [5] = "GetCurrentGameLanguageCode"};
   static const char *const storage[20] = {[1] = "FileWrite", "FileRead", "FileDelete", "FileExists", "GetFileSize", "GetFileTimestamp",
     "GetFileCount", "GetFileNameByIndex", "GetFileNameCopyByIndex"};
   unauthorized_obj = error_object(error, 0, "UnauthorizedAccessError", "The user is not signed in");
   invalid_argument_obj = error_object(error, 1, "InvalidArgumentError", "An argument is not valid");
+  invalid_state_obj = error_object(error, 2, "InvalidStateError", "The overlay is not initialized");
   runtime_error_obj = error_object(error, 3, "RuntimeError", "The file is not there or cannot be used");
-  language = text("english"); empty_name = text(""); name_buf = (uptr)calloc(1, 1024);
-  friends_obj = object("IFriends", 41, friends); matchmaking_obj = object("IMatchmaking", 34, 0); stats_obj = object("IStats", 38, stats);
-  utils_obj = object("IUtils", 10, 0); storage_obj = object("IStorage", 20, storage); apps_obj = object("IApps", 7, apps);
-  logger_obj = object("ILogger", 7, 0); registrar_obj = object("IListenerRegistrar", 3, registrar);
+  language = text("english"); language_code = text("en-US"); empty_name = text(""); name_buf = (uptr)calloc(1, 1024);
+  friends_obj = object("IFriends", 41, friends); matchmaking_obj = object("IMatchmaking", 34, matchmaking); stats_obj = object("IStats", 38, stats);
+  utils_obj = object("IUtils", 10, utils); storage_obj = object("IStorage", 20, storage); apps_obj = object("IApps", 7, apps);
+  logger_obj = object("ILogger", 7, logger); registrar_obj = object("IListenerRegistrar", 3, registrar);
   user_obj = object("IUser", 38, user);
 }
 
@@ -177,9 +206,73 @@ IMP(galaxy64, IUser_SignInGalaxy) {
   pthread_mutex_lock(&lock); signing_in = 1; sign_in_listener = ARG(3); pthread_mutex_unlock(&lock);
 }
 
-// ---- IFriends: nobody is signed in, so there is no name to give ----
-IMP(galaxy64, IFriends_GetPersonaName) { last_error = unauthorized_obj; RET(empty_name); }
-IMP(galaxy64, IFriends_GetFriendPersonaName) { last_error = unauthorized_obj; RET(empty_name); }   // (this, GalaxyID: a pointer to a copy)
+// ---- what only a signed-in user has: refused ----
+// What a trace says was asked, and the answer: a number, false or nothing; a text; an id (its place is ARG(1)); a text
+// copied (..., char *buffer, uint32_t length, ...), the buffer the nth argument
+static void refused(const char *what) { last_error = unauthorized_obj; if (rt_trace) rt_log("galaxy64: %s: nobody is signed in", what); }
+#define NOTHING() do { refused(__func__ + 13); RET(0); } while (0)   // (imp_galaxy64_...)
+#define NO_TEXT() do { refused(__func__ + 13); RET(empty_name); } while (0)
+#define NOBODY() do { u64 out = ARG(1); refused(__func__ + 13); M64(out) = 0; RET(out); } while (0)
+#define NO_COPY(n) do { refused(__func__ + 13); if (ARG(n) && (u32)ARG((n) + 1)) M8(ARG(n)) = 0; } while (0)
+static void zero32(u64 p) { if (p) M32(p) = 0; }
+
+IMP(galaxy64, IUser_RequestEncryptedAppTicket) { NOTHING(); }
+IMP(galaxy64, IUser_GetEncryptedAppTicket) { refused(__func__ + 13); zero32(ARG(3)); }   // (this, void *ticket, uint32_t max, uint32_t &size)
+
+IMP(galaxy64, IFriends_RequestUserInformation) { NOTHING(); }
+IMP(galaxy64, IFriends_IsUserInformationAvailable) { NOTHING(); }
+IMP(galaxy64, IFriends_GetPersonaName) { NO_TEXT(); }
+IMP(galaxy64, IFriends_GetPersonaState) { NOTHING(); }         // PERSONA_STATE_OFFLINE
+IMP(galaxy64, IFriends_GetFriendPersonaName) { NO_TEXT(); }
+IMP(galaxy64, IFriends_GetFriendPersonaState) { NOTHING(); }
+IMP(galaxy64, IFriends_GetFriendAvatarImageID) { NOTHING(); }
+IMP(galaxy64, IFriends_IsFriend) { NOTHING(); }
+IMP(galaxy64, IFriends_GetFriendCount) { NOTHING(); }
+IMP(galaxy64, IFriends_GetFriendByIndex) { NOBODY(); }
+IMP(galaxy64, IFriends_SetRichPresence) { NOTHING(); }
+IMP(galaxy64, IFriends_ClearRichPresence) { NOTHING(); }
+IMP(galaxy64, IFriends_RequestRichPresence) { NOTHING(); }
+IMP(galaxy64, IFriends_GetRichPresence) { NO_TEXT(); }
+IMP(galaxy64, IFriends_GetRichPresenceCount) { NOTHING(); }
+IMP(galaxy64, IFriends_GetRichPresenceByIndex) {   // (this, uint32_t index, char *key, uint32_t, char *value, uint32_t, GalaxyID)
+  refused(__func__ + 13);
+  if (ARG(2) && (u32)ARG(3)) M8(ARG(2)) = 0;
+  if (ARG(4) && (u32)ARG(5)) M8(ARG(4)) = 0;
+}
+IMP(galaxy64, IFriends_ShowOverlayInviteDialog) { NOTHING(); }
+IMP(galaxy64, IFriends_SendInvitation) { NOTHING(); }
+
+IMP(galaxy64, IMatchmaking_CreateLobby) { NOTHING(); }
+IMP(galaxy64, IMatchmaking_RequestLobbyList) { NOTHING(); }
+IMP(galaxy64, IMatchmaking_AddRequestLobbyListStringFilter) { NOTHING(); }
+IMP(galaxy64, IMatchmaking_AddRequestLobbyListNumericalFilter) { NOTHING(); }
+IMP(galaxy64, IMatchmaking_AddRequestLobbyListNearValueFilter) { NOTHING(); }
+IMP(galaxy64, IMatchmaking_GetLobbyByIndex) { NOBODY(); }
+IMP(galaxy64, IMatchmaking_JoinLobby) { NOTHING(); }
+IMP(galaxy64, IMatchmaking_LeaveLobby) { NOTHING(); }
+IMP(galaxy64, IMatchmaking_SetMaxNumLobbyMembers) { NOTHING(); }
+IMP(galaxy64, IMatchmaking_GetMaxNumLobbyMembers) { NOTHING(); }
+IMP(galaxy64, IMatchmaking_GetNumLobbyMembers) { NOTHING(); }
+IMP(galaxy64, IMatchmaking_GetLobbyMemberByIndex) { NOBODY(); }
+IMP(galaxy64, IMatchmaking_SetLobbyJoinable) { NOTHING(); }
+IMP(galaxy64, IMatchmaking_RequestLobbyData) { NOTHING(); }
+IMP(galaxy64, IMatchmaking_GetLobbyData) { NO_TEXT(); }
+IMP(galaxy64, IMatchmaking_SetLobbyData) { NOTHING(); }
+IMP(galaxy64, IMatchmaking_GetLobbyDataCount) { NOTHING(); }
+IMP(galaxy64, IMatchmaking_GetLobbyDataByIndex) {   // (this, GalaxyID, uint32_t index, char *key, uint32_t, char *value, uint32_t)
+  refused(__func__ + 13);
+  if (ARG(3) && (u32)ARG(4)) M8(ARG(3)) = 0;
+  if (ARG(5) && (u32)ARG(6)) M8(ARG(5)) = 0;
+  RET(0);
+}
+IMP(galaxy64, IMatchmaking_DeleteLobbyData) { NOTHING(); }
+IMP(galaxy64, IMatchmaking_GetLobbyMemberData) { NO_TEXT(); }
+IMP(galaxy64, IMatchmaking_SetLobbyMemberData) { NOTHING(); }
+IMP(galaxy64, IMatchmaking_GetLobbyOwner) { NOBODY(); }
+IMP(galaxy64, IMatchmaking_SendLobbyMessage) { NOTHING(); }
+IMP(galaxy64, IMatchmaking_GetLobbyMessage) {   // (this, GalaxyID, uint32_t message, GalaxyID &sender, char *text, uint32_t)
+  refused(__func__ + 13); if (ARG(3)) M64(ARG(3)) = 0; if (ARG(4) && (u32)ARG(5)) M8(ARG(4)) = 0; RET(0);
+}
 
 // ---- IStorage: the files of the app's storage, on this machine ----
 // They are ordinary files under FILES below the client id Init was given, kept between runs like all of C:\Users
@@ -327,8 +420,66 @@ IMP(galaxy64, IStorage_GetFileNameCopyByIndex) {   // (this, uint32_t index, cha
   name_at((u32)ARG(1), GSTR(ARG(2)), (u32)ARG(3));
 }
 
-// ---- IStats: nobody is signed in, so nobody's statistics are asked for ----
-IMP(galaxy64, IStats_RequestUserStatsAndAchievements) { last_error = unauthorized_obj; }
+// ---- IStats: a user's statistics and achievements, the leaderboards ----
+IMP(galaxy64, IStats_RequestUserStatsAndAchievements) { NOTHING(); }
+IMP(galaxy64, IStats_GetStatInt) { NOTHING(); }
+IMP(galaxy64, IStats_GetStatFloat) { refused(__func__ + 13); FRET(0); }
+IMP(galaxy64, IStats_SetStatInt) { NOTHING(); }
+IMP(galaxy64, IStats_SetStatFloat) { NOTHING(); }
+IMP(galaxy64, IStats_UpdateAvgRateStat) { NOTHING(); }
+IMP(galaxy64, IStats_GetAchievementsNumber) { NOTHING(); }
+IMP(galaxy64, IStats_GetAchievementName) { NO_TEXT(); }
+IMP(galaxy64, IStats_GetAchievementNameCopy) { NO_COPY(2); }
+IMP(galaxy64, IStats_GetAchievement) { refused(__func__ + 13); if (ARG(2)) M8(ARG(2)) = 0; zero32(ARG(3)); }   // (this, name, bool &unlocked, uint32_t &time, GalaxyID)
+IMP(galaxy64, IStats_SetAchievement) { NOTHING(); }
+IMP(galaxy64, IStats_ClearAchievement) { NOTHING(); }
+IMP(galaxy64, IStats_StoreStatsAndAchievements) { NOTHING(); }
+IMP(galaxy64, IStats_ResetStatsAndAchievements) { NOTHING(); }
+IMP(galaxy64, IStats_GetAchievementDisplayName) { NO_TEXT(); }
+IMP(galaxy64, IStats_GetAchievementDisplayNameCopy) { NO_COPY(2); }
+IMP(galaxy64, IStats_GetAchievementDescription) { NO_TEXT(); }
+IMP(galaxy64, IStats_GetAchievementDescriptionCopy) { NO_COPY(2); }
+IMP(galaxy64, IStats_IsAchievementVisible) { NOTHING(); }
+IMP(galaxy64, IStats_IsAchievementVisibleWhileLocked) { NOTHING(); }
+IMP(galaxy64, IStats_RequestLeaderboards) { NOTHING(); }
+IMP(galaxy64, IStats_GetLeaderboardDisplayName) { NO_TEXT(); }
+IMP(galaxy64, IStats_GetLeaderboardDisplayNameCopy) { NO_COPY(2); }
+IMP(galaxy64, IStats_GetLeaderboardSortMethod) { NOTHING(); }
+IMP(galaxy64, IStats_GetLeaderboardDisplayType) { NOTHING(); }
+IMP(galaxy64, IStats_RequestLeaderboardEntriesGlobal) { NOTHING(); }
+IMP(galaxy64, IStats_RequestLeaderboardEntriesAroundUser) { NOTHING(); }
+IMP(galaxy64, IStats_RequestLeaderboardEntriesForUsers) { NOTHING(); }
+IMP(galaxy64, IStats_GetRequestedLeaderboardEntry) {   // (this, uint32_t index, uint32_t &rank, int32_t &score, GalaxyID &user)
+  refused(__func__ + 13); zero32(ARG(2)); zero32(ARG(3)); if (ARG(4)) M64(ARG(4)) = 0;
+}
+IMP(galaxy64, IStats_GetRequestedLeaderboardEntryWithDetails) {   // (this, index, &rank, &score, void *details, uint32_t, uint32_t &size, GalaxyID &user)
+  refused(__func__ + 13); zero32(ARG(2)); zero32(ARG(3)); zero32(ARG(6)); if (ARG(7)) M64(ARG(7)) = 0;
+}
+IMP(galaxy64, IStats_SetLeaderboardScore) { NOTHING(); }
+IMP(galaxy64, IStats_SetLeaderboardScoreWithDetails) { NOTHING(); }
+IMP(galaxy64, IStats_GetLeaderboardEntryCount) { NOTHING(); }
+IMP(galaxy64, IStats_FindLeaderboard) { NOTHING(); }
+IMP(galaxy64, IStats_FindOrCreateLeaderboard) { NOTHING(); }
+IMP(galaxy64, IStats_RequestUserTimePlayed) { NOTHING(); }
+IMP(galaxy64, IStats_GetUserTimePlayed) { NOTHING(); }
+
+// ---- IUtils ----
+IMP(galaxy64, IUtils_GetImageSize) { last_error = invalid_argument_obj; zero32(ARG(2)); zero32(ARG(3)); }   // (this, uint32_t image, int32_t &width, int32_t &height)
+IMP(galaxy64, IUtils_GetImageRGBA) { last_error = invalid_argument_obj; }
+IMP(galaxy64, IUtils_ShowOverlayWithWebPage) { last_error = invalid_state_obj; }
+IMP(galaxy64, IUtils_GetOverlayState) { last_error = 0; RET(1); }
+
+// ---- ILogger (this, const char *format, ...) ----
+static void logged(Cpu *c, const char *level) {
+  last_error = 0; const char *f = ARG(1) ? GSTR(ARG(1)) : "";
+  if (rt_trace) rt_log("galaxy64: the app's log, %s: %s", level, !strcmp(f, "%s") && ARG(2) ? GSTR(ARG(2)) : f);
+}
+IMP(galaxy64, ILogger_Trace) { logged(c, "trace"); }
+IMP(galaxy64, ILogger_Debug) { logged(c, "debug"); }
+IMP(galaxy64, ILogger_Info) { logged(c, "info"); }
+IMP(galaxy64, ILogger_Warning) { logged(c, "warning"); }
+IMP(galaxy64, ILogger_Error) { logged(c, "error"); }
+IMP(galaxy64, ILogger_Fatal) { logged(c, "fatal"); }
 
 // ---- IError (this) ----
 IMP(galaxy64, IError_GetName) { RET(M64(ARG(0) + 16)); }
@@ -337,3 +488,4 @@ IMP(galaxy64, IError_GetType) { RET(M64(ARG(0) + 8)); }
 
 // ---- IApps (this, ProductID: 64 bits) ----
 IMP(galaxy64, IApps_GetCurrentGameLanguage) { last_error = 0; RET(language); }
+IMP(galaxy64, IApps_GetCurrentGameLanguageCode) { last_error = 0; RET(language_code); }
