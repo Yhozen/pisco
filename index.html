@@ -26,6 +26,12 @@ at its work again. Here it got a semaphore: each release failed, being over the 
 <li><b><code>tests/run.sh waits</code></b> has these counts, a release past the maximum, and a wait on no handle, for 32 and 64 bits; the same program runs on Windows in CI.</li>
 </ul>
 
+<h3>Compute shaders with up to 1,024 threads a group <span class="d">2026-12-21</span><span class="tag">PR #441</span></h3>
+<p>The page took WebGPU's default limits for a compute shader's thread group: 256 threads and 16 KiB of memory for the
+group. Direct3D 11 allows 1,024 and 32 KiB. The page now asks for that, or for what the graphics adapter has. In Rise
+of the Tomb Raider's exe 24 of 196 compute shaders have more than 256 threads a group and 2 more than 16 KiB. Where an
+adapter has less, the log names the shader and the limit.</p>
+
 <h3>Direct3D 11 shaders: the size of a view that is written, sample positions, wide gather offsets <span class="d">2026-12-21</span><span class="tag">PR #439</span></h3>
 <p>Found with Rise of the Tomb Raider's shaders. <code>GetDimensions</code> of an unordered access view was translated as if it asked
 the shader resource of the same number: 3 of the exe's compute shaders were refused, and 32 read another texture's
