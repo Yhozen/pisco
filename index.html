@@ -31,6 +31,12 @@ place and not yet lifted (<code>docs/rise-of-the-tomb-raider.md</code>).</p>
 Pavilion, its second level: the change of level takes about 20 s, the tab's memory stays under 3.6 GB, and there was
 no WebGPU error and no draw left out in 34 minutes.</p>
 
+<h3>The null GPU back end does less for each record <span class="d">2026-12-21</span><span class="tag">PR #410</span></h3>
+<p>In Node the null GPU back end made a trace line's text for every record with no trace asked for, gave a promise for
+each record, walked its list of buffers at each one made or destroyed, and kept the format of every resource ever
+made. It does none of these now. Narbacular Drop's level takes 16 to 19 % less CPU time a frame on GitHub's runners
+(three runs), and 11 to 17 % less than at 0.4.0, against which the nightly's speed check had failed it.</p>
+
 <h3>BioShock Remastered played to the theatre <span class="d">2026-12-21</span><span class="tag">PR #408</span></h3>
 <p>BioShock Remastered was played on from its first door in Chrome on an M1: the first fight, the lift, the Kashmir
 Restaurant and the balcony of the theatre, 50 minutes in two runs without a WebGPU error or a draw left out. Saves
