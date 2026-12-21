@@ -401,6 +401,13 @@ export function translate(bytes, { clipDistances = true } = {}) {
   };
   const load = (b, a) => b.d.atomic ? `atomicLoad(&${b.name}[${a}])` : `${b.name}[${a}]`;
   const store = (b, a, v) => emit(b.d.atomic ? `atomicStore(&${b.name}[${a}], ${v});` : `${b.name}[${a}] = ${v};`);
+  // Is an access inside the view? Direct3D drops a store or an atomic past a view's end and reads zeros there; WGSL may
+  // take another word of the view, and Chrome takes the last. A structure's index is tested before it is multiplied, as
+  // its word could come round to the first ones. (Thread group memory has a fixed size, and Direct3D promises nothing
+  // past it: not tested)
+  const isView = (b) => b.name[0] !== 'g';
+  const hasStruct = (b, i) => `${i} < arrayLength(&${b.name}) / ${b.d.stride >>> 2}u`;
+  const hasTexel = (n, a) => { const dim = decl.u[n].dim, sz = `u${n}_size`; return dim === 2 ? `(${a}).x < ${sz}.x` : dim === 3 ? `all((${a}).xy < ${sz}.xy)` : `all((${a}).xyz < ${sz}.xyz)`; };
   // the word an atomic works on
   const texel = (n, a) => { const dim = decl.u[n].dim; return dim === 2 ? `(${a}).x` : dim === 3 ? `(${a}).y * u${n}_size.x + (${a}).x` : `((${a}).z * u${n}_size.y + (${a}).y) * u${n}_size.x + (${a}).x`; };
   const atomicAddr = (b, op) => {
@@ -408,6 +415,13 @@ export function translate(bytes, { clipDistances = true } = {}) {
     if (b.d.stride) return addr(b.name, b.d, rd({ ...op, swz: [op.swz[0]] }, 'u', 1), rd({ ...op, swz: [op.swz[1]] }, 'u', 1));
     if (b.d.dim === 11 || b.name[0] === 'g') return `${rd(op, 'u', 1)} >> 2u`;
     return rd(op, 'u', 1);
+  };
+
+  // whether an atomic's address is inside its view ('': not tested)
+  const atomicIn = (b, op) => {
+    if (b.d.texels) return hasTexel(b.name.slice(1), rd(op, 'u'));
+    if (!isView(b)) return '';
+    return b.d.stride ? hasStruct(b, rd({ ...op, swz: [op.swz[0]] }, 'u', 1)) : `(${atomicAddr(b, op)}) < arrayLength(&${b.name})`;
   };
 
   // ---- the program ----
@@ -606,9 +620,14 @@ export function translate(bytes, { clipDistances = true } = {}) {
         wr(ops[0], `vec4<u32>(${parts.join(', ')})`, 'u', false); depth--; emit('}'); break;
       }
       case 0xa8: case 0xa6: { // store_structured (dst, index, offset, value) / store_raw (dst, offset, value)
-        const st = opc === 0xa8, b = bufOf(ops[0]), t = `q${tmp++}`;
+        const st = opc === 0xa8, b = bufOf(ops[0]), t = `q${tmp++}`, view = isView(b);
         emit(`{ let ${t} = ${st ? addr(b.name, b.d, U(1, 1), U(2, 1)) : `${U(1, 1)} >> 2u`}; let ${t}v = ${U(st ? 3 : 2)};`); depth++;
-        let k = 0; for (let i = 0; i < 4; i++) if (ops[0].mask & (1 << i)) store(b, `${t} + ${k++}u`, `${t}v.${SWZ[i]}`);
+        if (view && st) { emit(`if (${hasStruct(b, U(1, 1))}) {`); depth++; }
+        let k = 0; for (let i = 0; i < 4; i++) if (ops[0].mask & (1 << i)) {   // (a raw buffer's: each word by itself)
+          const a = `${t} + ${k++}u`, one = () => store(b, a, `${t}v.${SWZ[i]}`);
+          if (view && !st) { emit(`if (${a} < arrayLength(&${b.name})) {`); depth++; one(); depth--; emit('}'); } else one();
+        }
+        if (view && st) { depth--; emit('}'); }
         depth--; emit('}'); break;
       }
       case 0xa3: { // ld_uav_typed
@@ -621,7 +640,7 @@ export function translate(bytes, { clipDistances = true } = {}) {
       case 0xa4: { // store_uav_typed: dst, coords, value
         const n = ops[0].idx[0].imm, d = decl.u[n];
         if (d.dim === 1) { typed.find((x) => x.name === `u${n}`).res.written = true; emit(`u${n}_store(${rd(ops[1], 'u', 1)}, ${rd(ops[2], 'u')});`); break; }
-        if (d.texels) { store({ name: `u${n}`, d }, texel(n, rd(ops[1], 'u')), rd(ops[2], 'u', 1)); break; }
+        if (d.texels) { emit(`if (${hasTexel(n, rd(ops[1], 'u'))}) {`); depth++; store({ name: `u${n}`, d }, texel(n, rd(ops[1], 'u')), rd(ops[2], 'u', 1)); depth--; emit('}'); break; }
         const a = rd(ops[1], 'i'), v = rd(ops[2], d.ty);
         emit(d.dim === 8 ? `textureStore(u${n}, (${a}).xy, (${a}).z, ${v});` : d.dim === 5 ? `textureStore(u${n}, (${a}).xyz, ${v});` : d.dim === 2 ? `textureStore(u${n}, (${a}).x, ${v});` : `textureStore(u${n}, (${a}).xy, ${v});`);
         break;
@@ -639,7 +658,8 @@ export function translate(bytes, { clipDistances = true } = {}) {
           const imm = opc >= 0xb4, dst = imm ? ops[0] : null, r = ops[imm ? 1 : 0], b = bufOf(r), tb = b.d.dim === 1 && b.name[0] === 'u', ti = tb ? `q${tmp++}` : '', a = tb ? `${ti} + ((${b.name}_view >> 10u) & 0x3fu)` : atomicAddr(b, ops[imm ? 2 : 1]);
           // (a typed buffer's: an element past the view's end is left alone)
           if (tb) { emit(`{ let ${ti} = ${atomicAddr(b, ops[imm ? 2 : 1])}; if (${ti} < ${b.name}_len()) {`); depth++; }
-          const done = () => { if (tb) { depth--; emit('} }'); } };
+          const inside = tb ? '' : atomicIn(b, ops[imm ? 2 : 1]); if (inside) { emit(`if (${inside}) {`); depth++; }
+          const done = () => { if (tb) { depth--; emit('} }'); } else if (inside) { depth--; emit('}'); } };
           const v = (i) => rd(ops[(imm ? 3 : 2) + i], 'u', 1), p = `&${b.name}[${a}]`, base = imm ? opc - 0xb4 : opc - 0xa9;
           // and or xor cmp iadd imax imin umax umin (atomic_*); iadd and or xor exch cmp_exch imax imin umax umin (imm_atomic_*)
           const kind = imm ? ['add', 'and', 'or', 'xor', 'exch', 'cmp', 'imax', 'imin', 'umax', 'umin'][base] : ['and', 'or', 'xor', 'cmp', 'add', 'imax', 'imin', 'umax', 'umin'][base];
@@ -676,8 +696,6 @@ export function translate(bytes, { clipDistances = true } = {}) {
   for (const p of privs) out.push(`var<private> ${p}: vec4<u32>;`);
   for (const sp of usedSpecial) out.push(`var<private> ${special[sp]}: ${scalarReg.has(sp) ? 'u32' : 'vec4<u32>'};`);
   if (used.same) out.push('var<workgroup> _first: u32;', 'fn _same(v: u32) -> u32 { if (vThreadIDInGroupFlattened == 0u) { _first = v; } return workgroupUniformLoad(&_first); }');
-}
-
   out.push(...typed.flatMap((x) => typedFunctions(x, body, used)));
   if (used.bf) out.push('fn _bf(b: u32) -> f32 { return bitcast<f32>(b); }');
   if (used.bu) out.push('fn _bu(b: u32) -> u32 { return b; }');

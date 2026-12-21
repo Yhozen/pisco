@@ -83,6 +83,15 @@ a `u32`:
   two threads could write halves of one word. A view whose format is of another class than the shader's, or not known
   here, reads as zeros. `pisco`'s page says each once for a shader and a format.
 
+## Past a view's end
+
+Direct3D drops a store or an atomic past the end of an unordered access view. WGSL may take another word of the view
+instead, and Chrome takes the last one. So a translation tests each store and atomic against the bound range
+(`arrayLength`): a raw buffer's word by word, a structured buffer's by the structure's index, before it is multiplied
+(its word could come round to the first structures), a texture's with atomics by each coordinate. A view's size is not
+known when a shader is translated, so a constant index is tested too. Thread group memory is not tested: Direct3D
+promises nothing past its end.
+
 ## The values
 
 The WGSL gives Direct3D 11's results (the Direct3D 11.3 functional specification) wherever WGSL lets it say so:
@@ -118,8 +127,9 @@ up, where a GPU that reorders float operations may overflow and the instructions
   vertex shader runs in a compute pass. A compute shader runs one group, at a random place, and every word of its
   unordered access views is compared; the reference runs the group's threads in step, first, and does not know a word
   that depends on the order threads come in (what an atomic gives back, a list they append to). Such words are only
-  looked for anywhere in the view (the JSON's `sets`). Typed buffers are bound as four words an element to read and
-  one word to write: other view formats are not covered. Multisampled textures have 4 samples. A pixel shader is drawn
+  looked for anywhere in the view (the JSON's `sets`). A view is a part of its buffer, and
+  the words around it must stay as they are. A typed buffer's view has 1, 2 or 4 words an element (1 for atomics);
+  `tests/gfx/d3d11-typed.sh` has the other formats. Multisampled textures have 4 samples. A pixel shader is drawn
   twice: a triangle over 8 x 8 pixels (whole quads, for derivatives) and 64 points; the fragment records what it read,
   so the reference runs on the inputs the GPU interpolated, and whether it was discarded is read from the target.
 - A value agrees when it is equal, or, where the reference has a bound, within twice the bound and two units in the

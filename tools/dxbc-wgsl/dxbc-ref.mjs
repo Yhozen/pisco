@@ -187,7 +187,7 @@ for (let op = 0xa9; op <= 0xbd; op++) TYPES[op] = T(op < 0xb4 ? 1 : 2, 'i');
 //   inputErr(lane, register, component) -> bound (optional), cb: { register: Uint32Array }, tex: { register: texture },
 //   samp: { register: sampler }, maxIter (a loop's turns before the lane is given up), maxSteps
 //   (all the instructions before the run is),
-//   mem: { t0 | u0: { words, stride (a structure's bytes), typed (a typed buffer's words an element), image ('1d' | '2d' |
+//   mem: { t0 | u0: { words, stride (a structure's bytes), typed (a typed buffer's words an element) and one (its fourth component where the view has none), image ('1d' | '2d' |
 //   '3d' | '2d_array': a storage texture, with w0, h0, d0 and comps, the words a texel), unknown (what it holds is) } }, sys(lane, operand type) ->
 //   [4 words] (a compute shader's vThreadID and the like: its lanes are the threads of one group, in step) }
 // A texture: { dim: 'tex1d' | 'tex2d' | 'tex2darray' | 'tex3d' | 'cube' | 'tex2dms' (with samples: one level, sample by sample), kind: 'float' | 'uint' | 'sint' | 'depth',
@@ -225,19 +225,19 @@ export function run(p, setup) {
   const mem = {};
   const newMem = (words, more) => ({ b: words, e: new Float64Array(words.length), f: new Uint32Array(words.length), w: new Int32Array(words.length), we: new Uint32Array(words.length), wk: new Uint8Array(words.length), r: new Int32Array(words.length), re: new Uint32Array(words.length), g: new Int32Array(words.length), ge: new Uint32Array(words.length), lost: false, ...more });
   for (const [k, m] of Object.entries(setup.mem || {})) { mem[k] = newMem(m.words.slice(), { stride: 0, typed: 0, ...m, written: k[0] !== 't' }); if (m.unknown) mem[k].f.fill(UNKNOWN); }
-  for (const [k, g] of Object.entries(p.g)) mem[`g${k}`] = newMem(new Uint32Array(g.words), { stride: g.stride || 0, typed: 0, written: true });
+  for (const [k, g] of Object.entries(p.g)) mem[`g${k}`] = newMem(new Uint32Array(g.words), { stride: g.stride || 0, typed: 0, written: true, group: true });
   const memOf = (o) => { const m = mem[`${{ 7: 't', 30: 'u', 31: 'g' }[o.type]}${o.idx[0].imm}`]; if (!m) throw new Error(`no memory for operand type ${o.type}`); return m; };
   const got = { b: 0, e: 0, f: 0 };
   function memRead(m, i, l) {
-    if (!(i >= 0 && i < m.b.length)) { got.b = 0; got.e = 0; got.f = UNKNOWN | LDOOB; return got; }
+    if (!(i >= 0 && i < m.b.length)) { got.b = 0; got.e = 0; got.f = m.group || m.format || i !== i ? UNKNOWN | LDOOB : 0; return got; }   // (0 in a view; anything in thread group memory)
     got.b = m.b[i]; got.e = m.e[i]; got.f = m.f[i] | (m.written && (poison || m.lost || (m.we[i] === epoch && m.w[i] !== l + 1)) ? UNKNOWN : 0);
     m.r[i] = m.re[i] === epoch && m.r[i] !== l + 1 ? -1 : l + 1; m.re[i] = epoch;
     return got;
   }
   // kind: 1 a store or an exchange, 2 and up an atomic whose order does not matter
   function memWrite(m, i, l, b, e, f, kind = 1) {
-    if (!(i >= 0 && i < m.b.length)) { // Direct3D drops it; WGSL may write another word (the last ones, where a GPU clamps)
-      if (!m.image) for (let k = Math.max(0, m.b.length - Math.max(4, m.stride >>> 2)); k < m.b.length; k++) m.f[k] |= UNKNOWN;
+    if (!(i >= 0 && i < m.b.length)) { // Direct3D drops it; in thread group memory any word may change (the last ones, where a GPU clamps)
+      if (m.group) for (let k = Math.max(0, m.b.length - Math.max(4, m.stride >>> 2)); k < m.b.length; k++) m.f[k] |= UNKNOWN;
       return;
     }
     if ((m.re[i] === epoch && m.r[i] !== l + 1) || (m.ge[i] === epoch && m.g[i] !== l + 1)) note = 'threads race for a word on these inputs';
@@ -247,9 +247,10 @@ export function run(p, setup) {
     m.w[i] = other ? -1 : l + 1; m.we[i] = epoch; m.wk[i] = kind;
   }
   // the word an access to m begins at, from source k (and k + 1: a structure's index, then the offset in it); NaN: unknown
+  // (an offset past the structure's end leaves a whole view undefined, and gives anything)
   function wordAt(m, k) {
     if ((intF(k, 0) | (m.stride ? intF(k + 1, 0) : 0)) & UNKNOWN) return NaN;
-    return m.typed ? sb[k * 4] * m.typed : m.stride ? sb[k * 4] * (m.stride >>> 2) + (sb[(k + 1) * 4] >>> 2) : sb[k * 4] >>> 2;
+    return m.typed ? sb[k * 4] * m.typed : m.stride ? (!m.group && sb[(k + 1) * 4] >= m.stride ? NaN : sb[k * 4] * (m.stride >>> 2) + (sb[(k + 1) * 4] >>> 2)) : sb[k * 4] >>> 2;
   }
   // a storage texture's texel, from the integer coordinates in source k: its first word; -1 outside
   function texelAt(m, k) {
@@ -736,8 +737,8 @@ export function run(p, setup) {
       }
       case 0x2d: { // ld: integer coordinates, the level in the last
         const r = o[2], t = setup.tex[r.idx[0].imm];
-        if (p.tex[r.idx[0].imm]?.dim === 1) { // (a typed buffer: an element's four words)
-          const m = memOf(r), w = wordAt(m, 0); for (let c = 0; c < 4; c++) { const x = memRead(m, w + c, l); rb[c] = x.b; re[c] = x.e; rf[c] = x.f; }
+        if (p.tex[r.idx[0].imm]?.dim === 1) { // (a typed buffer: as many words as its view's format has; 0 and, for the fourth, 1 in place of the others)
+          const m = memOf(r), w = wordAt(m, 0); for (let c = 0; c < 4; c++) { const x = c < m.typed ? memRead(m, w + c, l) : { b: c === 3 ? m.one : 0, e: 0, f: w !== w ? UNKNOWN : 0 }; rb[c] = x.b; re[c] = x.e; rf[c] = x.f; }
           rswz(r); break;
         }
         if (!t) { fillR(UNKNOWN); break; }
@@ -786,15 +787,15 @@ export function run(p, setup) {
         return;
       }
       case 0xa3: { // ld_uav_typed (coordinates, view); the components a view of one has not are its format's
-        const m = memOf(o[2]), w = placeOf(m, 0), n = m.image ? m.comps : 1;
-        for (let c = 0; c < 4; c++) { if (c < n) { const x = memRead(m, w, l); rb[c] = m.b[w + c]; re[c] = m.e[w + c]; rf[c] = c ? m.f[w + c] | x.f : x.f; } else { rb[c] = 0; re[c] = 0; rf[c] = UNKNOWN; } }
+        const m = memOf(o[2]), w = placeOf(m, 0), n = m.image ? m.comps : m.typed;
+        for (let c = 0; c < 4; c++) { if (c < n) { const x = memRead(m, w < 0 ? -1 : w + c, l); rb[c] = x.b; re[c] = x.e; rf[c] = x.f; } else { rb[c] = c === 3 && m.typed ? m.one : 0; re[c] = 0; rf[c] = m.image || w !== w ? UNKNOWN : 0; } }
         rswz(o[2]); break;
       }
       case 0xa4: { // store_uav_typed (coordinates, value)
         const m = memOf(o[0]), w = placeOf(m, 0);
         if (w !== w) { m.lost = true; return; }
         if (m.image && w < 0) return;
-        for (let c = 0; c < (m.image ? m.comps : 1); c++) memWrite(m, w + c, l, sb[4 + c], se[4 + c], sf[4 + c]);
+        for (let c = 0; c < (m.image ? m.comps : m.typed); c++) memWrite(m, w + c, l, sb[4 + c], se[4 + c], sf[4 + c]);
         return;
       }
       case 0x79: { const m = memOf(o[1]); setU(0, m.typed ? m.b.length / m.typed : m.stride ? m.b.length / (m.stride >>> 2) : m.b.length * 4, 0); store(o[0], l, 1, false); return; }   // bufinfo: bytes of a raw buffer, else elements

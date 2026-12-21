@@ -394,3 +394,98 @@ store_raw u1.x, l(8), r0.x
 sync_uglobal
 add o0.xyzw, v0.xyxy, l(1.0, 2.0, 3.0, 4.0)
 ret
+
+// stores past a view's end: a raw buffer (one of four words, the first of them in the view; far past it)
+cs_5_0
+dcl_uav_raw u0
+dcl_input vThreadIDInGroupFlattened
+dcl_temps 2
+dcl_thread_group 4, 1, 1
+bufinfo r0.x, u0.xxxx
+ishl r0.z, vThreadIDInGroupFlattened, l(2)
+if_z vThreadIDInGroupFlattened
+iadd r1.x, r0.x, l(-4)
+store_raw u0.xyzw, r1.x, l(1, 2, 3, 4)
+store_raw u0.x, l(-4), l(5)
+else
+iadd r1.x, r0.x, r0.z
+store_raw u0.x, r1.x, l(6)
+endif
+ret
+
+// the same of structured ones (an index whose word would come round to the first structures)
+cs_5_0
+dcl_uav_structured u0, 8
+dcl_input vThreadIDInGroupFlattened
+dcl_temps 2
+dcl_thread_group 4, 1, 1
+bufinfo r0.x, u0.xxxx
+iadd r1.x, r0.x, vThreadIDInGroupFlattened
+store_structured u0.xy, r1.x, l(0), l(1, 2, 0, 0)
+iadd r1.y, vThreadIDInGroupFlattened, l(0x80000000)
+store_structured u0.y, r1.y, l(4), l(3)
+store_structured u0.x, l(-1), l(0), l(4)
+ret
+
+// and of atomics, on both and on a texture (whose next texel after a row's end is the next row's first)
+cs_5_0
+dcl_uav_raw u0
+dcl_uav_structured u1, 8
+dcl_uav_typed_texture2d (uint,uint,uint,uint) u2
+dcl_uav_typed_texture2d (float,float,float,float) u3
+dcl_input vThreadIDInGroupFlattened
+dcl_temps 3
+dcl_thread_group 4, 1, 1
+bufinfo r0.x, u0.xxxx
+bufinfo r0.y, u1.xxxx
+ishl r0.z, vThreadIDInGroupFlattened, l(2)
+iadd r1.x, r0.x, r0.z
+atomic_iadd u0, r1.x, l(7)
+atomic_imax u0, r1.x, l(0x7fffffff)
+atomic_cmp_store u0, r1.x, l(0), l(9)
+imm_atomic_iadd r2.x, u0, r1.x, l(5)
+iadd r1.x, r0.y, vThreadIDInGroupFlattened
+mov r1.y, l(4)
+atomic_xor u1, r1.xyxx, l(-1)
+imm_atomic_exch r2.x, u1, r1.xyxx, l(5)
+iadd r1.x, vThreadIDInGroupFlattened, l(0x80000000)
+atomic_or u1, r1.xyxx, l(-1)
+iadd r1.x, vThreadIDInGroupFlattened, l(16)
+mov r1.yzw, l(0, 2, 0, 0)
+atomic_iadd u2, r1.xyzw, l(1)
+iadd r1.xy, vThreadIDInGroupFlattened, l(0, 12, 0, 0)
+atomic_iadd u2, r1.xyzw, l(1)
+store_uav_typed u3.xyzw, r1.xyyy, l(1.0, 2.0, 3.0, 4.0)
+mov r1.y, l(1)
+atomic_iadd u2, r1.xyzw, l(1)
+atomic_iadd u0, r0.z, l(1)
+ret
+
+// typed buffers: a load, a store and an atomic past the end (an index whose word would come round to the first too)
+cs_5_0
+dcl_resource_buffer (float,float,float,float) t0
+dcl_uav_typed_buffer (uint,uint,uint,uint) u0
+dcl_uav_typed_buffer (float,float,float,float) u1
+dcl_uav_typed_buffer (uint,uint,uint,uint) u2
+dcl_input vThreadIDInGroupFlattened
+dcl_temps 3
+dcl_thread_group 4, 1, 1
+bufinfo r0.x, t0.xxxx
+bufinfo r0.y, u0.xxxx
+bufinfo r0.z, u1.xxxx
+bufinfo r0.w, u2.xxxx
+iadd r1.xyzw, r0.xyzw, vThreadIDInGroupFlattened
+ld r2.xyzw, r1.xxxx, t0.xyzw
+store_uav_typed u1.xyzw, vThreadIDInGroupFlattened, r2.xyzw
+iadd r2.x, vThreadIDInGroupFlattened, l(4)
+ld r2.xyzw, r2.xxxx, t0.wzyx
+iadd r0.x, vThreadIDInGroupFlattened, l(8)
+store_uav_typed u1.xyzw, r0.xxxx, r2.xyzw
+store_uav_typed u1.xyzw, r1.zzzz, r2.xyzw
+store_uav_typed u0.xyzw, r1.yyyy, l(1, 2, 3, 4)
+iadd r2.xy, vThreadIDInGroupFlattened, l(0x80000000, 0x40000000, 0, 0)
+store_uav_typed u0.xyzw, r2.xxxx, l(1, 2, 3, 4)
+store_uav_typed u0.xyzw, r2.yyyy, l(1, 2, 3, 4)
+atomic_iadd u2, r1.wwww, l(1)
+atomic_iadd u2, vThreadIDInGroupFlattened, l(1)
+ret

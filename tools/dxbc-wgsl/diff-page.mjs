@@ -45,14 +45,18 @@ const fromWords = (ws, f) => f.words === 1 ? (f.scalar === 'u32' ? ws[0] : `bitc
 
 // ---- resources: what the WGSL declares, made and filled; the same for the reference ----
 const TEXDIM = { '1d': 'tex1d', '2d': 'tex2d', '2d_array': 'tex2darray', '3d': 'tex3d', cube: 'cube' };
-function resources(dev, code, prog, r, opts) {
+const GUARD = 64, GUARDED = 0xa5a5a5a5;   // (64 words: 256 bytes, what WebGPU binds a buffer from)
+function resources(dev, code, prog, r, views, opts) {
   const bind = { 0: [], 1: [], 2: [], 3: [] }, ref = { cb: {}, tex: {}, samp: {}, mem: {} }, made = [], bufs = {};
   // a buffer view's words, and how the shader's declaration says it is addressed
+  // (an unordered access view is a part of its buffer, with GUARD words before and after it that must stay as they are)
   const buffer = (g, reg, name, d, usage) => {
-    const how = d.stride ? { stride: d.stride } : d.raw ? {} : { typed: g === 1 ? 4 : 1 }, words = new Uint32Array(d.stride ? (g === 3 ? 512 : 32) * (d.stride >>> 2) : g === 3 ? 4096 : 256);
+    const how = d.stride ? { stride: d.stride } : d.raw ? {} : views[name], words = new Uint32Array(d.stride ? (g === 3 ? 512 : 32) * (d.stride >>> 2) : g === 3 ? 4096 : 256);
     for (let i = 0; i < words.length; i++) words[i] = r() < 0.6 ? asU(floatOf(r, false)) : Math.floor(r() * 9) - 1 >>> 0;
-    const buf = dev.createBuffer({ size: words.byteLength, usage: usage | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC }); dev.queue.writeBuffer(buf, 0, words); made.push(buf);
-    bind[g].push({ binding: reg, resource: { buffer: buf } }); ref.mem[name] = { words, ...how }; bufs[name] = buf;
+    const guard = g === 3 ? GUARD : 0, buf = dev.createBuffer({ size: words.byteLength + 8 * guard, usage: usage | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC }); made.push(buf);
+    if (guard) dev.queue.writeBuffer(buf, 0, new Uint32Array(words.length + 2 * guard).fill(GUARDED));
+    dev.queue.writeBuffer(buf, 4 * guard, words);
+    bind[g].push({ binding: reg, resource: { buffer: buf, offset: 4 * guard, size: words.byteLength } }); ref.mem[name] = { words, guard, ...how }; bufs[name] = buf;
   };
   for (const m of code.matchAll(/^@group\((\d)\) @binding\((\d+)\) var(<[^>]*>)? (\w+): ([^;]+);$/gm)) {
     const [, g, b, space, name, type] = m, reg = +b;
@@ -167,13 +171,20 @@ const events = (f) => Object.entries(EVENTS).filter(([b]) => f & +b).map(([, n])
 // opts: { seed, clipDistances }. Returns { stage, checked, unknown, bad, mismatches: [...], classes: { key: n }, note }
 export async function check(dev, bytes, opts = {}) {
   const seed = opts.seed ?? 1, r = rng(seed ^ 0x5bd1e995);
-  const { wgsl, info } = translate(bytes, { clipDistances: opts.clipDistances ?? dev.features.has('clip-distances') });
+  const { wgsl: made0, info } = translate(bytes, { clipDistances: opts.clipDistances ?? dev.features.has('clip-distances') });
   const prog = load(bytes);
+  // (a typed buffer's view: 1, 2 or 4 words an element, told by the translation's override; 1 for atomics)
+  const views = {}; let wgsl = made0;
+  for (const x of info.resources) if (x.texel) {
+    const name = x.texel.replace('_view', ''), atomic = made0.includes(`var<storage, read_write> ${name}: array<atomic<u32>>`), n = atomic ? 1 : [1, 2, 4][Math.floor(r() * 3)];
+    views[name] = { typed: n, one: x.texelClass === 'f' ? 0x3f800000 : 1 };
+    wgsl = wgsl.replace(new RegExp(`^override ${x.texel}: u32 = .*$`, 'm'), `const ${x.texel}: u32 = ${{ f: { 1: 41, 2: 16, 4: 2 }, u: { 1: 42, 2: 17, 4: 3 }, i: { 1: 43, 2: 18, 4: 4 } }[x.texelClass][n]}u;`);
+  }
   const res = { stage: info.stage, checked: 0, unknown: 0, bad: 0, mismatches: [], classes: {} };
   const made = [];
   dev.pushErrorScope('validation');
   try {
-    const rs = resources(dev, wgsl, prog, r, opts); made.push(...rs.made);
+    const rs = resources(dev, wgsl, prog, r, views, opts); made.push(...rs.made);
     if (info.stage === 'vertex') await vertex(dev, wgsl, info, prog, rs, r, res, made, opts);
     else if (info.stage === 'pixel') await pixel(dev, wgsl, info, prog, rs, r, res, made, opts);
     else await compute(dev, wgsl, prog, rs, r, res, made);
@@ -324,7 +335,7 @@ async function compute(dev, wgsl, prog, rs, r, res, made) {
   const reference = () => run(prog, { lanes, sys, cb: rs.ref.cb, tex: rs.ref.tex, samp: rs.ref.samp, mem: rs.ref.mem, maxIter: 1024, maxSteps: 4e6 / lanes });
   let out = reference();
   if (out.runaway) { // once more with small integers in every buffer
-    for (const [k, m] of Object.entries(rs.ref.mem)) if (!m.image) { for (let i = 0; i < m.words.length; i++) m.words[i] = Math.floor(r() * 5); dev.queue.writeBuffer(rs.bufs[k], 0, m.words); }
+    for (const [k, m] of Object.entries(rs.ref.mem)) if (!m.image) { for (let i = 0; i < m.words.length; i++) m.words[i] = Math.floor(r() * 5); dev.queue.writeBuffer(rs.bufs[k], 4 * (m.guard || 0), m.words); }
     out = reference();
   }
   if (out.note) { res.note = out.note; return; }
@@ -347,14 +358,15 @@ async function compute(dev, wgsl, prog, rs, r, res, made) {
   // (a storage texture to a buffer first: rows of 256 bytes)
   const back = [];
   for (const [k, m] of Object.entries(rs.ref.mem)) if (k[0] === 'u') {
-    if (!m.format) { back.push([k, m, rs.bufs[k], m.words.byteLength]); continue; }
+    if (!m.format) { back.push([k, m, rs.bufs[k], m.words.byteLength + 8 * (m.guard || 0)]); continue; }
     const tb = dev.createBuffer({ size: 256 * m.h0 * m.d0, usage: GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST }); made.push(tb);
     enc.copyTextureToBuffer({ texture: rs.bufs[k] }, { buffer: tb, bytesPerRow: 256, rowsPerImage: m.h0 }, [m.w0, m.h0, m.d0]); back.push([k, m, tb, 256 * m.h0 * m.d0]);
   }
   dev.queue.submit([enc.finish()]);
   self.phase = 'compute: run';
   for (const [k, m, buf, bytes] of back) {
-    const got = await readBack(dev, buf, bytes, made), o = out.mem[k], raw = new DataView(got.buffer);
+    const all = await readBack(dev, buf, bytes, made), g = m.guard || 0, got = all.subarray(g, all.length - g), o = out.mem[k], raw = new DataView(all.buffer);
+    for (let i = 0; i < g; i++) for (const at of [i, all.length - g + i]) if (all[at] !== GUARDED) tally(res, 'past the view', at - g, k, 0, all[at], GUARDED, 0, 0);
     // (words that depend on the order the threads came in, as a list each appends to: the reference took one order, and
     // how many words are not among its own is said apart, in the JSON's `sets`: no proof, but a list lost or doubled shows)
     if (!m.format && o.f.some((f) => f & UNKNOWN)) { const n = new Map(); for (let i = 0; i < o.b.length; i++) { n.set(got[i], (n.get(got[i]) || 0) + 1); n.set(o.b[i], (n.get(o.b[i]) || 0) - 1); } (res.sets ??= {})[k] = [...n.values()].reduce((t, x) => t + Math.max(0, x), 0); }
