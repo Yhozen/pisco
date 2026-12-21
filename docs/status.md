@@ -7,7 +7,7 @@ apps, its own next steps and its own goal:
 |---|---|---|---|
 | [Xbox Series](#xbox-series) | Doom as a console app, XCL's console test app (50/50) | D3D12.X shaders from RDNA2 code | Minecraft, the Xbox Series build |
 | [Windows x64](#windows-x64) | Stockfish 19, SimpleTriangleDesktop, SimplePBR; Desire, logo to ending, in Node and headless Chrome | ezEngine's Asteroids played (EZ3) | desktop D3D12 titles |
-| [Windows x86](#windows-x86) | Narbacular Drop, playable; Tag: The Power of Paint, played through level 3 | Tag's later levels; MOHAA played by hand on a real GPU | 32-bit Direct3D 9 games of the 2000s |
+| [Windows x86](#windows-x86) | Narbacular Drop, playable; Tag: The Power of Paint, played through level 3; Prey (2006), played by hand from its first level into the Sphere | Tag's later levels; MOHAA played by hand on a real GPU; Prey's later levels against Wine's | 32-bit Direct3D 9 games of the 2000s |
 | [Linux x64](#linux-x64) | fastfetch 2.71.0; neofetch 7.1.0 (bash, busybox); cowsay 3.8.4 (perl) | threads, signals, writes | statically linked command-line programs |
 | [PS5](ps5.md) | the raymarching tech demo (CPU-drawn, AVX2): its three scenes, pad and music in the browser | more system functions, a GPU (AGC) app | PS5 homebrew |
 | [Microvm x64](#microvm-x64) | Linux 6.18 and busybox lifted, as an image: `/init`'s programs print what they print on QEMU; a shell typed into in a terminal or the page; a virtio disk; a network in Node, and in the page through the computer serving it | the steps [below](#microvm-x64) | Linux itself, lifted, and its programs |
@@ -28,6 +28,8 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | narbacular-drop | windows-x86 | plays | Wine | `nd`, `ndgfx`, `ndplay`, `images` |
 | tag | windows-x86 | plays (into level 2) | Wine | `tag`, `tagplay` |
 | mohaa | windows-x86 | plays (menus and the level) | Wine | `mohaa`, `mohaagfx` |
+| prey-demo | windows-x86 | builds (locked; its menu and first level run; against Wine by eye only) | Wine | `preydemo` |
+| prey | windows-x86 | builds (locked; its key dialog and first levels run; the first level's view beside Wine's) | Wine | `prey` |
 | bioshock-remastered | windows-x86 | builds (its code, from an installed folder; its image not yet made by `pisco build`) | none yet | `bioshock` |
 | hello64 | windows-x64 | starts | Wine | `images` |
 | simple-triangle-desktop | windows-x64 | starts | Wine | `st` |
@@ -50,11 +52,12 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | montezumas-revenge-800xl | atari-800xl (experimental) | starts (its session to its end; 19 of its 595 pictures atari800's) | atari800 (libatari800, AltirraOS) | `montezuma800xl` |
 | expo-counter | react-native (experimental) | plays (0, then 1 and 2 after two taps; the same frames in Node and Chrome) | none yet (its frames as first recorded, not against Android's) | `expocounter` |
 
-montezumas-revenge-2600, montezumas-revenge-800xl, narbacular-drop, ps5-raymarch, stockfish and tag are locked
-(narbacular-drop and tag from DigiPen's own download, ps5-raymarch and stockfish from their projects' GitHub
-releases, which their recipes name as `url`). daggerfall's input, Steam's folder, is not pinned: the player's saves
-are written into it. The two others whose inputs are pinned (mohaa, desire's download)
-are locked with `pisco build --lock` from the user's own copies; desire's C++ runtime input is not pinned.
+montezumas-revenge-2600, montezumas-revenge-800xl, narbacular-drop, prey, prey-demo, ps5-raymarch, stockfish and tag
+are locked (narbacular-drop and tag from DigiPen's own download, ps5-raymarch and stockfish from their projects'
+GitHub releases, which their recipes name as `url`; prey and prey-demo from a user's own copies). daggerfall's input,
+Steam's folder, is not pinned: the player's saves are written into it. The two others whose inputs are pinned (mohaa,
+desire's download) are locked with `pisco build --lock` from the user's own copies; desire's C++ runtime input is not
+pinned.
 
 ## Shared: the recompiler, the core runtime, the packages
 
@@ -349,8 +352,12 @@ loads itself and Miles Sound System 6.1c beside it ([mohaa.md](mohaa.md)). What 
 - **OpenGL 1.1** (`[libraries.opengl32]`, `rt/windows-x86/opengl32.c`): immediate mode and client arrays packed into
   one vertex stream, two texture units with their environments as WGSL (`gl_ffp.c`, every key validated by naga in
   `tests/gfx/gl-ffp.sh`), alpha test, fog, polygon offset, one clip plane, `glDrawPixels`, `glReadPixels`, pixel
-  formats and `SwapBuffers` in gdi32. Not yet: lighting, texture coordinate generation, stencil, display lists,
-  `glCopyTexSubImage2D`.
+  formats and `SwapBuffers` in gdi32. For id Tech 4 ([Prey](prey.md)): the combine environment, cube maps, texture
+  coordinate generation, S3TC (kept as blocks where the GPU has them), buffer objects, ARB vertex and fragment
+  programs as WGSL (`gl_arb.c`, every stage validated by naga in `tests/gfx/gl-arb.sh`), the stencil test with two
+  sides, and copies of the window into a texture. `tests/gfx/opengl.sh` draws with each in a program of our own and
+  reads the pixels back in Chrome: the ones OpenGL's rules give. Not yet: lighting, display lists; vertices kept on
+  the GPU ([prey-demo.md](prey-demo.md#not-done)).
 - **DirectSound** (`[libraries.dsound]`): software buffers on the runtime's mixer (no hardware buffers, no 3D). One
   source for both widths (`rt/windows/dsound.c`); `base/windows-x64` has the library too.
 - **Direct3D 11 and DXGI** (`[libraries.d3d11]`): the 64-bit base's, from the same sources

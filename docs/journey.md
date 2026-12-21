@@ -534,6 +534,20 @@ pixels.
 A fixture found a fault in a checker: the null back end compared a depth buffer with level 0 of a texture when the
 pass draws into level 1.
 
+### 3.43 Prey, and what a review found (2026-12-21)
+
+Prey (2006) came as its demo first, then as the retail game ([prey-demo.md](prey-demo.md), [prey.md](prey.md)). The
+engine's start asked for about forty Win32 functions, half of them DirectInput 7's; the work was OpenGL: buffer
+objects, ARB programs as WGSL, cube maps, S3TC, the stencil test. The retail game was then played by hand on a Mac
+into the Sphere, and one thing was seen: the television in the first bar stopped the game. It is a film inside a pack,
+read as it plays, and each MiB of it was a request that the game's thread waited for.
+
+The code was read again before it was merged, area by area, with a test written for each fault. The game had shown
+none of them. A fragment program's position was wrong at any render scale but 1. A check that every one of the demo's
+programs passes naga had given it none without an alpha test, because a zero byte cut the file's name short. A recipe
+that names a file twice emptied the file in the user's own folder, through a link. And the draws read each array again
+for every use: a frame made like a level's took 5.9 ms of the app's thread, 1.2 after.
+
 ## 4. Roadblocks
 
 ### Resolved
