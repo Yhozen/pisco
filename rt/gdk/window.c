@@ -11,12 +11,12 @@
 // procedure; a queue holds posted messages (WM_QUIT), which PeekMessageW / GetMessageW hand out and DispatchMessageW
 // passes to the procedure. Nothing is sent at creation: the titles seen hand every message but WM_CLOSE to
 // DefWindowProc. Changing the window's place, size, visibility or style sends what Windows sends (below). ----
-// (normal: the rectangle a maximised window is restored to)
-typedef struct { u32 magic; u32 style, exstyle; u64 proc; s32 w, h; char *title; u64 user, id; s32 x, y; s32 normal[4]; } Window;
+// (normal: the rectangle a maximised window is restored to; born: created visible, so nothing need show it)
+typedef struct { u32 magic; u32 style, exstyle; u64 proc; s32 w, h; char *title; u64 user, id; s32 x, y; s32 normal[4]; int born; } Window;
 typedef struct { u16 atom; char name[64]; u64 proc; } WinClass;
 static WinClass classes[32]; static int nclasses;
 static pthread_mutex_t win_lock = PTHREAD_MUTEX_INITIALIZER;
-static u64 main_window; // the first window created: the foreground one
+static u64 main_window; // the window in front: the one shown last (activate), before that the first created
 static u16 class_add(const char *name, u64 proc) {
   pthread_mutex_lock(&win_lock);
   u16 atom = 0;
@@ -44,6 +44,7 @@ static u64 make_window(Cpu *c, int wide) { // (exstyle, class, title, style, x, 
   w->w = cw > 0 && cw != (s32)0x80000000 ? cw : 1920; w->h = ch > 0 && cw != (s32)0x80000000 ? ch : 1080;
   if (ARG(2)) w->title = wide ? rt_narrow(GWSTR(ARG(2))) : strdup(GSTR(ARG(2)));
   if (ARG(3) || ARG(0)) { w->style = (u32)ARG(3); w->exstyle = (u32)ARG(0); }
+  w->born = (w->style & 0x10000000u) != 0;
   if (!main_window) main_window = (uptr)w;
   return (uptr)w;
 }
@@ -66,7 +67,10 @@ void rt_window_post(u64 hwnd, u32 msg, u64 wp, u64 lp) { rt_window_post_key(hwnd
 // read. The console has no such function: its titles read GameInput.
 __attribute__((weak)) void rt_window_input(u64 foreground);
 void rt_window_origin(u64 h, s32 *x, s32 *y) { Window *w = window(h); *x = w ? w->x : 0; *y = w ? w->y : 0; }
-static int take(u64 out, int remove) { // MSG: hwnd, message, wParam (+16), lParam (+24), time (+32), pt (+36)
+static u64 active;   // the window that was told it is active
+static void activate(Cpu *c, u64 h);
+static int take(Cpu *c, u64 out, int remove) { // MSG: hwnd, message, wParam (+16), lParam (+24), time (+32), pt (+36)
+  if (!active && main_window && window(main_window)->born) activate(c, main_window);   // created visible, and never shown
   if (rt_window_input) rt_window_input(main_window);
   pthread_mutex_lock(&win_lock);
   int got = q_head != q_tail;
@@ -79,9 +83,9 @@ static int take(u64 out, int remove) { // MSG: hwnd, message, wParam (+16), lPar
   pthread_mutex_unlock(&win_lock);
   return got;
 }
-IMP(user32, PeekMessageW) { RET(take(ARG(0), (u32)ARG(4) & 1)); } // (msg, hwnd, min, max, PM_REMOVE 1)
-IMP(user32, PeekMessageA) { RET(take(ARG(0), (u32)ARG(4) & 1)); }
-IMP(user32, GetMessageW) { RET(take(ARG(0), 1) && M32(ARG(0) + 8) != 0x12); } // nothing queued: 0, as for WM_QUIT (a title would wait for ever)
+IMP(user32, PeekMessageW) { RET(take(c, ARG(0), (u32)ARG(4) & 1)); } // (msg, hwnd, min, max, PM_REMOVE 1)
+IMP(user32, PeekMessageA) { RET(take(c, ARG(0), (u32)ARG(4) & 1)); }
+IMP(user32, GetMessageW) { RET(take(c, ARG(0), 1) && M32(ARG(0) + 8) != 0x12); } // nothing queued: 0, as for WM_QUIT (a title would wait for ever)
 // TranslateMessage: WM_KEYDOWN that makes a character posts WM_CHAR (WM_SYSKEYDOWN, WM_SYSCHAR) to its window, with
 // the character in wParam and the key's lParam. It goes first in the queue: posted messages come before the input
 // still waiting, so the character comes right after its key. The character is the one worked out when the key went
@@ -106,7 +110,7 @@ IMP(user32, DispatchMessageA) { u64 m = ARG(0); RET(M32(m + 8) == 0x12 ? 0 : sen
 IMP(user32, PostQuitMessage) { rt_window_post(0, 0x12, (u32)ARG(0), 0); } // WM_QUIT
 IMP(user32, PostMessageW) { rt_window_post(ARG(0), (u32)ARG(1), ARG(2), ARG(3)); RET(1); }
 IMP(user32, SendMessageW) { RET(send(c, ARG(0), (u32)ARG(1), ARG(2), ARG(3))); }
-IMP(user32, DestroyWindow) { u64 h = ARG(0); send(c, h, 0x2, 0, 0); if (h == main_window) main_window = 0; RET(1); } // WM_DESTROY
+IMP(user32, DestroyWindow) { u64 h = ARG(0); send(c, h, 0x2, 0, 0); if (h == active) active = 0; if (h == main_window) main_window = 0; RET(1); } // WM_DESTROY
 IMP(user32, UpdateWindow) { RET(1); }
 
 // ---- the window's place, size, visibility and style, changed as Windows changes them (Wine's dlls/win32u/window.c
@@ -120,13 +124,15 @@ IMP(user32, UpdateWindow) { RET(1); }
 // - ShowWindow: WM_SHOWWINDOW when the visibility changes (not when maximising), then SetWindowPos with
 //   SWP_SHOWWINDOW or SWP_HIDEWINDOW. Maximising (command 3) fills the screen (WM_GETMINMAXINFO's maximised place and
 //   size) and restoring (1, 4, 9, 10) gives back the rectangle before; the window is never minimised (the minimising commands show it).
+// - A window that is shown, or changed by SetWindowPos without SWP_NOACTIVATE while it is visible, comes to the front
+//   (activate, below). One created visible does so when the first message is asked for: nothing is sent at creation.
 // - SetWindowLong(GWL_STYLE or GWL_EXSTYLE): WM_STYLECHANGING (the procedure may change the new style), the style
 //   set, WM_STYLECHANGED. A style changes no size here (there is no frame); full screen is the app's SetWindowPos
 //   to the monitor's rectangle after it.
 // The windows have no order among themselves: of SetWindowPos's z order only HWND_TOPMOST and HWND_NOTOPMOST do
-// something (WS_EX_TOPMOST). No activation messages: the window is always the active one. No WM_NCCALCSIZE: the
-// client area is the window. SW_TRACE logs each message sent. ----
-enum { WM_MOVE = 3, WM_SIZE = 5, WM_SHOWWINDOW = 0x18, WM_GETMINMAXINFO = 0x24, WM_WINDOWPOSCHANGING = 0x46,
+// something (WS_EX_TOPMOST). No WM_NCCALCSIZE: the client area is the window. SW_TRACE logs each message sent. ----
+enum { WM_MOVE = 3, WM_SIZE = 5, WM_ACTIVATE = 6, WM_SETFOCUS = 7, WM_KILLFOCUS = 8, WM_ACTIVATEAPP = 0x1C, WM_NCACTIVATE = 0x86,
+       WM_SHOWWINDOW = 0x18, WM_GETMINMAXINFO = 0x24, WM_WINDOWPOSCHANGING = 0x46,
        WM_WINDOWPOSCHANGED = 0x47, WM_STYLECHANGING = 0x7C, WM_STYLECHANGED = 0x7D };
 enum { SWP_NOSIZE = 1, SWP_NOMOVE = 2, SWP_NOZORDER = 4, SWP_NOREDRAW = 8, SWP_NOACTIVATE = 0x10, SWP_FRAMECHANGED = 0x20,
        SWP_SHOWWINDOW = 0x40, SWP_HIDEWINDOW = 0x80, SWP_NOSENDCHANGING = 0x400, SWP_NOCLIENTSIZE = 0x800,
@@ -148,7 +154,8 @@ static const char *message_name(u32 m) {
   case WM_MOVE: return "WM_MOVE"; case WM_SIZE: return "WM_SIZE"; case WM_SHOWWINDOW: return "WM_SHOWWINDOW";
   case WM_GETMINMAXINFO: return "WM_GETMINMAXINFO"; case WM_WINDOWPOSCHANGING: return "WM_WINDOWPOSCHANGING";
   case WM_WINDOWPOSCHANGED: return "WM_WINDOWPOSCHANGED"; case WM_STYLECHANGING: return "WM_STYLECHANGING";
-  case WM_STYLECHANGED: return "WM_STYLECHANGED"; default: return "?";
+  case WM_STYLECHANGED: return "WM_STYLECHANGED"; case WM_ACTIVATEAPP: return "WM_ACTIVATEAPP"; case WM_NCACTIVATE: return "WM_NCACTIVATE";
+  case WM_ACTIVATE: return "WM_ACTIVATE"; case WM_SETFOCUS: return "WM_SETFOCUS"; case WM_KILLFOCUS: return "WM_KILLFOCUS"; default: return "?";
   }
 }
 // a message the window's changes send (logged with SW_TRACE, with what it carries)
@@ -179,6 +186,21 @@ static void min_max(Cpu *c, u64 h, s32 out[8]) {
   if (out[7] < out[5]) out[7] = out[5];
   free((void *)GP(m));
 }
+// A window shown without SWP_NOACTIVATE comes to the front: it is told that its program is active, that it is, and that
+// it has the keyboard, and the window that was active is told that it no longer is (Wine's set_active_window). A game
+// that never hears it takes itself for one in the background: it stands still and reads no keys. The host shows one
+// program, so WM_ACTIVATEAPP comes once, and never says the opposite.
+static void activate(Cpu *c, u64 h) {
+  static int told;   // the program was told that it is the active one
+  Window *w = window(h); u64 was = active;
+  if (!w || w->style & WS_CHILD || was == h) return;
+  main_window = active = h;
+  if (was) { tell(c, was, WM_NCACTIVATE, 0, 0); tell(c, was, WM_ACTIVATE, 0, h); }
+  else if (!told) { told = 1; tell(c, h, WM_ACTIVATEAPP, 1, 0); }
+  tell(c, h, WM_NCACTIVATE, 1, 0); tell(c, h, WM_ACTIVATE, 1, was);
+  if (was) tell(c, was, WM_KILLFOCUS, h, 0);
+  tell(c, h, WM_SETFOCUS, was, 0);
+}
 // SetWindowPos's work, after its flags say what does not change (Wine's fixup_swp_flags). 0 for no window.
 static int set_pos(Cpu *c, u64 h, u64 after, s32 x, s32 y, s32 cx, s32 cy, u32 f) {
   Window *w = window(h); if (!w) return 0;
@@ -205,6 +227,7 @@ static int set_pos(Cpu *c, u64 h, u64 after, s32 x, s32 y, s32 cx, s32 cy, u32 f
   if (!(f & SWP_NOZORDER)) w->exstyle = top ? w->exstyle | WS_EX_TOPMOST : w->exstyle & ~WS_EX_TOPMOST;
   if (f & SWP_SHOWWINDOW) w->style |= WS_VISIBLE; else if (f & SWP_HIDEWINDOW) w->style &= ~WS_VISIBLE;
   if (rt_trace && !(f & SWP_NOCLIENTSIZE)) rt_log("window 0x%llx: client area %dx%d", (unsigned long long)h, w->w, w->h);
+  if (w->style & WS_VISIBLE && !(f & SWP_NOACTIVATE)) activate(c, h);
   if ((f & SWP_STATUS) != SWP_NOCHANGE) {   // sent even with SWP_NOSENDCHANGING, with the window's new rectangle
     M32(p + 16) = (u32)w->x; M32(p + 20) = (u32)w->y; M32(p + 24) = (u32)w->w; M32(p + 28) = (u32)w->h; M32(p + 32) = f;
     tell(c, h, WM_WINDOWPOSCHANGED, 0, p);
@@ -315,7 +338,8 @@ IMP(user32, GetWindowLongW) { RET((u32)get_long(ARG(0), (s32)ARG(1))); }
 IMP(user32, SetWindowLongW) { RET((u32)set_long(c, ARG(0), (s32)ARG(1), (u32)ARG(2))); }
 IMP(user32, GetWindowLongPtrW) { RET(get_long(ARG(0), (s32)ARG(1))); }
 IMP(user32, SetWindowLongPtrW) { RET(set_long(c, ARG(0), (s32)ARG(1), ARG(2))); }
-// Focus, activation and capture: the title's window has them all, always; each returns the window that had it
+// Focus, activation and capture: the window in front has the first two; asking for them changes nothing (only showing
+// a window does). Each returns the window that had it
 IMP(user32, SetForegroundWindow) { RET(1); }
 IMP(user32, SetFocus) { RET(main_window); }
 IMP(user32, GetFocus) { RET(main_window); }
