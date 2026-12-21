@@ -1543,6 +1543,8 @@ fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTree
     // (zlib's inflate: `cmp eax,0x3f3f; jne A; mov eax,12; jmp B` decoded first, then A: `add eax,-0x3f34; cmp eax,
     // 0x1f; ja default`, falling into B)
     let mut retry: Vec<u64> = Vec::new();
+    // 64-bit PE `jmp reg` whose table was read when it was decoded: read again once the function is (below)
+    let mut early: Vec<u64> = Vec::new();
     let outside = |t: u64| (t != entry && entries.contains(&t)) || ranges.as_ref().is_some_and(|r| !r.iter().any(|&(b, e)| t >= b && t < e));
     // a jump table found for the `jmp` at $ip: its targets decoded (or called, outside the function), and the jumps
     // sharing its table given each other's targets
@@ -1712,7 +1714,7 @@ fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTree
                                 // (a table read only while its entries looked like code, in a chunk of a function MSVC
                                 // split: the chunk's family may say its bound, below)
                                 Some((_, false)) if pe && chunk_context(img, ip).is_some() => retry.push(ip),
-                                Some((ts, _)) => take_table!(ip, ins, ts),
+                                Some((ts, _)) => { take_table!(ip, ins, ts); if pe { early.push(ip); } }
                                 // (PE: tried again once the rest of the function is decoded)
                                 None => if pe { retry.push(ip); },
                             }
@@ -1772,6 +1774,36 @@ fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTree
                 }
             }
             if found_any && pending.is_empty() { continue; }
+        }
+        // 64-bit PE: a table read when its `jmp` was decoded, read again now that the rest of the function is. The
+        // compare that bounds it may be on a branch decoded after the jump (GOG's steam_api64, a JSON lexer's MSVC
+        // two-level switch: `cmp ecx,0xf5; ja default` on the branch not yet followed, the jump reached first by a
+        // `jmp` past it, and the first read took 11 from an older compare of another value). Only a read under a
+        // bound a compare gives counts (sure, as above), and only when all its targets are code of the function's
+        // own ranges (its exception-table entry's and its chained chunks'): its new targets are added to the old
+        if work.is_empty() && !early.is_empty() {
+            let mut grew = false;
+            for ip in early.clone() {
+                let ins = f.insns[&ip];
+                // (a sure read is kept for the other chunks of a function MSVC split, bounded_tables: this one leaves
+                // what the first read kept, unless its targets are added below. In d3dcompiler_47 a second read that
+                // found fewer targets replaced the first's there, and a chunk lifted later lost cases)
+                let kept = bounded_tables(|m| m.get(&ip).cloned());
+                let read = jump_table_any(img, &in_piece(&f.insns, own_piece(ip)), &ins, piece(ip), false);
+                bounded_tables(|m| match &kept { Some(t) => { m.insert(ip, t.clone()); } None => { m.remove(&ip); } });
+                let Some((ts, true)) = read else { continue };
+                let old = f.tables.get(&ip).cloned().unwrap_or_default();
+                let new: Vec<u64> = ts.iter().copied().filter(|t| !old.contains(t)).collect();
+                let plausible = |t: &u64| img.is_code(*t) && ranges.as_ref().map_or(true, |r| r.iter().any(|&(b, e)| *t >= b && *t < e));
+                if new.is_empty() || !new.iter().all(plausible) { continue; }
+                if std::env::var_os("LIFTER_DEBUG").is_some() { eprintln!("table read again: jmp at 0x{ip:x}, {} targets more than the {} read first", new.len(), old.len()); }
+                let mut all: Vec<u64> = old;
+                all.extend(new);
+                if kept.is_some() { bounded_tables(|m| m.insert(ip, all.clone())); }
+                take_table!(ip, ins, all);
+                grew = true;
+            }
+            if grew { continue; }
         }
         if pending.is_empty() {
             break;
@@ -5045,6 +5077,32 @@ mod tests {
         let prev: Vec<&Instruction> = insns.iter().rev().filter(|i| i.ip() <= load.ip()).collect();
         assert_eq!(table_bound(&prev, load.ip(), Register::RCX), None, "the setne's compare taken as the bound");
         assert_eq!(guard_bound(&prev, load.ip()), Some(13));
+    }
+    /// A 64-bit switch whose bound is on a branch decoded after its jump, as in GOG's steam_api64 (a JSON lexer's MSVC
+    /// two-level switch), written again here by hand: `cmp eax,0xa; jne L; ...; jmp J; L: cmp ecx,0x2f; ja default;
+    /// J: movsxd; movzx eax,byte [rdi+rax+itab]; mov ecx,[rdi+rax*4+tab]; add rcx,rdi; jmp rcx`. The decoder reaches
+    /// the jump through `jmp J` first. Indexes 0..10 of the index table go to cases 0 and 1, 11..47 to cases 2 and 3:
+    /// read when the jump was decoded, the table took its bound from `cmp eax,0xa` and had cases 0 and 1 only; read
+    /// again once the function is decoded, it has all four
+    #[test]
+    fn a_table_bounded_on_a_branch_decoded_after_its_jump() {
+        let code = "488d3df9efffff89c88d480183f80a750431d2eb0583f92f772f4863c10fb68407001100008b8c87401100004801f9ffe1\
+                    b800000000c3b801000000c3b802000000c3b803000000c3b8ffffffffc3";
+        let mut text: Vec<u8> = (0..code.len()).step_by(2).map(|i| u8::from_str_radix(&code[i..i + 2], 16).unwrap()).collect();
+        text.resize(0x100, 0xcc);
+        text.extend((0..48u8).map(|k| if k < 11 { k & 1 } else { 2 + (k & 1) }));   // the index table, at RVA 0x1100
+        text.resize(0x140, 0xcc);
+        for case in [0x1031u32, 0x1037, 0x103d, 0x1043] { text.extend(case.to_le_bytes()); }   // the cases' RVAs, at 0x1140
+        let (base, n) = (0x1_4000_0000u64, text.len() as u64);
+        let f = base + 0x1000;
+        let img = Image { bits: 64, base, entry: f, sections: vec![(f, text, n)], raw: vec![0x400], dirs: vec![(0, 0); 16], stack_reserve: 1 << 20,
+            fixed: false, orig_base: base, text: vec![(f, f + n)], pdata: BTreeMap::from([(f, f + n)]), unwind: BTreeMap::new(), imports: Vec::new(),
+            relocs: Vec::new(), size: 0x2000, is_dll: false, exports: Vec::new(), ranges: vec![(base, base + 0x2000)], elf: false, seeds: Vec::new(),
+            named: BTreeMap::new(), patched: BTreeSet::new(), jumps: BTreeMap::new(), ps5: false, machine: false, reloc_values: Vec::new(), dos: false,
+            dos_fixups: Vec::new(), dos_stack: 0 };
+        let (func, _, _) = decode_func(&img, f, &BTreeSet::from([f]));
+        let cases: BTreeSet<u64> = func.tables.get(&(f + 0x2f)).expect("the jump's table").iter().copied().collect();
+        assert_eq!(cases, BTreeSet::from([f + 0x31, f + 0x37, f + 0x3d, f + 0x43]));
     }
     /// A 32-bit switch whose compare and branch have x87 code between them (MSVC 6, MOHAA's 0x4e78a7..0x4e78fc, written
     /// again here by hand): `cmp eax,5; fild; fsubr; fstp; fld; ja; jmp [eax*4+T]`. The x87 instructions write C1,
