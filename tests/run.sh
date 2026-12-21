@@ -216,7 +216,10 @@
 #            none, and stops (fixtures/win64libs/tobii.txt); with `unanswered`, a device's context stops the run
 #   ucrt     fixtures/ucrt, a 64-bit program (llvm-mingw) that calls the Universal C runtime's API sets: the wide file
 #            functions, fgetwc / fputwc, _Getdays, _Gettnames, _Strftime, _Wcsftime and their kin; what it prints in
-#            Node, strict, must be what it prints under Wine (fixtures/ucrt/expected.txt)
+#            Node, strict, must be what it prints under Wine (fixtures/ucrt/expected.txt). And start.c, what Rise of
+#            the Tomb Raider's start needed: descriptors that share a file (_dup2), stderr reopened (freopen),
+#            _sprintf_p, _strlwr, swscanf, _beginthread, set_terminate and terminate; its lines must be
+#            fixtures/ucrt/start.txt (the documentation's answers, checked by hand; not run under Wine)
 #   dos      two small LE programs in Node: a jump and fall-through into a separate lifted entry preserve the flags
 #   atari2600  tests/atari2600.sh: an Atari 2600 cartridge of our own (8 KB, E0 bank switching), made by the test,
 #            lifted and run in Node: its RAM holds the values its code works out (decimal arithmetic, a table of
@@ -824,6 +827,11 @@ ucrt() {
   SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/ucrt.exe > $d/got.txt 2>&1
   if cmp -s $d/got.txt fixtures/ucrt/expected.txt; then echo "ucrt: $(wc -l < fixtures/ucrt/expected.txt) lines (file names, wide streams, time names and strftime) equal what it prints under Wine"
   else echo "ucrt: differs from what it prints under Wine (< ours, > Wine):"; diff $d/got.txt fixtures/ucrt/expected.txt | head -12; return 1; fi
+  # start.exe: what a 2016 game's start needed, against the documentation (checked by hand)
+  BASE=windows-x64 tools/build-app.sh $d/start.exe $d/start-wasm > out/ucrt-start.build.log 2>&1 || { echo "ucrt start: build failed (out/ucrt-start.build.log)"; return 1; }
+  SW_STRICT=1 timeout 120 node web/run-node.mjs $d/start-wasm/app.wasm $d/start.exe > $d/start-got.txt 2>&1
+  if cmp -s $d/start-got.txt fixtures/ucrt/start.txt; then echo "ucrt start: $(wc -l < fixtures/ucrt/start.txt) lines (_dup2, freopen, _sprintf_p, swscanf, _beginthread, terminate) as documented"
+  else echo "ucrt start: differs from fixtures/ucrt/start.txt (< ours, > expected):"; diff $d/start-got.txt fixtures/ucrt/start.txt | head -12; return 1; fi
 }
 linux() {
   local d=out/linux-hello

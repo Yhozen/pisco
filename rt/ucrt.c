@@ -95,6 +95,16 @@ IMP(ucrtbase, __stdio_common_vsprintf) {
   M8(buf + cap - 1) = 0;
   RET((opt & 2) ? (u64)n : (u64)-1);
 }
+// the same with positional arguments ("%2$s %1$d"; _p's: all or none of a format's conversions name theirs)
+void rt_msvcrt_format_p(Cpu *c, u64 file, u64 buf, u64 cap, u64 fmt, u64 va, int *len);
+IMP(ucrtbase, __stdio_common_vsprintf_p) {
+  u64 opt = OPT, buf = OA(1), cap = OA(2); int n;
+  rt_msvcrt_format_p(c, 0, buf, cap, OA(3), OA(5), &n);
+  if (!buf || !cap) { RET(n); return; }
+  if ((u64)n < cap) { M8(buf + n) = 0; RET(n); return; }
+  M8(buf + cap - 1) = 0;
+  RET((opt & 2) ? (u64)n : (u64)-1);
+}
 IMP(ucrtbase, __stdio_common_vsnprintf_s) {
   u64 buf = OA(1), cap = OA(2), max = OA(3); int n;
   rt_msvcrt_format(c, 0, buf, cap < max ? cap : max + 1, OA(4), OA(6), &n);
@@ -140,7 +150,15 @@ IMP(ucrtbase, __stdio_common_vsnwprintf_s) { // (options, buffer, count, max, fo
 IMP(ucrtbase, _set_fmode) { init_globals(); M32(fmode) = (u32)ARG(0); RET(0); }
 IMP(ucrtbase, __setusermatherr) {}
 IMP(ucrtbase, _query_app_type) { RET(1); }
-IMP(ucrtbase, terminate) { rt_fatal("terminate() called from 0x%llx", (u64)MP(R[RSP])); }
+// set_terminate(handler): the handler before; each thread has its own, as the UCRT's. terminate() calls the thread's
+// handler, then stops the run (a handler must not return)
+static __thread u64 terminate_handler;
+IMP(ucrtbase, set_terminate) { u64 old = terminate_handler; terminate_handler = ARG(0); RET(old); }
+IMP(ucrtbase, terminate) {
+  u64 from = (u64)MP(R[RSP]);
+  if (terminate_handler) rt_guest_call(c, terminate_handler, 0, 0, 0, 0);
+  rt_fatal("terminate() called from 0x%llx", from);
+}
 IMP(ucrtbase, _invalid_parameter_noinfo) { rt_fatal("CRT invalid parameter (from 0x%llx)", (u64)MP(R[RSP])); }
 IMP(ucrtbase, _invalid_parameter_noinfo_noreturn) { rt_fatal("CRT invalid parameter (from 0x%llx)", (u64)MP(R[RSP])); }
 
@@ -179,14 +197,29 @@ int rt_vsscanf_n(Cpu *c, const char *in, const char *f, u64 va, int *consumed); 
 int rt_msvcrt_scan(Cpu *c, u64 file, u64 fmt, u64 va);   // fscanf: the same on a stream's next bytes (rt/msvcrt.c)
 IMP(ucrtbase, __stdio_common_vsscanf) { RET((s64)rt_vsscanf(c, GSTR(OA(1)), GSTR(OA(3)), OA(5))); } // (options, buffer, count, format, locale, va_list)
 IMP(ucrtbase, __stdio_common_vfscanf) { RET((s64)rt_msvcrt_scan(c, OA(1), OA(2), OA(4))); }   // (options, FILE *, format, locale, va_list)
+static int scan(Cpu *c, const char *in, const char *f, u64 va, int *consumed, const wchar16 *win, const wchar16 *wf);
 int rt_vsscanf(Cpu *c, const char *in, const char *f, u64 va) { int n; return rt_vsscanf_n(c, in, f, va, &n); }
-int rt_vsscanf_n(Cpu *c, const char *in, const char *f, u64 va, int *consumed) {
-  const char *start = in; int assigned = 0;
+int rt_vsscanf_n(Cpu *c, const char *in, const char *f, u64 va, int *consumed) { return scan(c, in, f, va, consumed, 0, 0); }
+// (options, buffer, its length in characters or -1, format, locale, va_list): swscanf and its kin. The text and the
+// format are narrowed a character for a character (one that is not ASCII becomes 0x80, which no number, space or
+// ASCII literal is) and read by the narrow scanner below; a literal is matched against the wide character itself, and
+// %s, %c and %[ store the characters as they were, wide (%hs, %hc and %h[ narrow, as in the narrow forms)
+static char *narrow_1to1(const wchar16 *w, size_t n) { char *s = malloc(n + 1); for (size_t i = 0; i < n; i++) s[i] = w[i] < 0x80 ? (char)w[i] : (char)0x80; s[n] = 0; return s; }
+IMP(ucrtbase, __stdio_common_vswscanf) {
+  const wchar16 *w = GWSTR(OA(1)), *wf = GWSTR(OA(3)); size_t n = rt_wcslen(w); if (OA(2) < n) n = OA(2);
+  char *in = narrow_1to1(w, n), *f = narrow_1to1(wf, rt_wcslen(wf)); int used;
+  int r = scan(c, in, f, OA(5), &used, w, wf);
+  free(in); free(f); RET((s64)r);
+}
+// win, wf: the wide text and format the narrow ones were made from (above), or 0
+static int scan(Cpu *c, const char *in, const char *f, u64 va, int *consumed, const wchar16 *win, const wchar16 *wf) {
+  const char *start = in, *f0 = f; int assigned = 0;
   while (*f) {
     if (isspace((u8)*f)) { while (isspace((u8)*in)) in++; f++; continue; }
-    if (*f != '%' || f[1] == '%') { if (*f == '%') f++; if (*in != *f) break; in++; f++; continue; }
+    if (*f != '%' || f[1] == '%') { if (*f == '%') f++; if (*in != *f || (win && win[in - start] != wf[f - f0])) break; in++; f++; continue; }
     const char *spec = f++; int suppress = 0; if (*f == '*') { suppress = 1; f++; }
-    while (isdigit((u8)*f)) f++;
+    const char *digits = f; while (isdigit((u8)*f)) f++;
+    int width = f > digits ? atoi(digits) : 0;
     int size = 0; // 0 int, 1 short, 2 char, 3 long long
     if (*f == 'h') { size = 1; f++; if (*f == 'h') { size = 2; f++; } } else if (*f == 'l') { f++; if (*f == 'l') { size = 3; f++; } else size = 4; } else if (*f == 'I' && f[1] == '6' && f[2] == '4') { size = 3; f += 3; } else if (*f == 'z' || *f == 'j') { size = 3; f++; }
     char conv = *f; const char *end = f + 1;
@@ -205,6 +238,15 @@ int rt_vsscanf_n(Cpu *c, const char *in, const char *f, u64 va, int *consumed) {
     if (strchr("di", conv)) { long long v; char h2[96]; snprintf(h2, sizeof h2, "%.*sll%c%%n", (int)(strlen(host) - 1), host, conv); if (sscanf(in, h2, &v, &used) < 1 || used < 0) break; if (size == 3) M64(p) = (u64)v; else if (size == 1) M16(p) = (u16)v; else if (size == 2) M8(p) = (u8)v; else M32(p) = (u32)v; }
     else if (strchr("ouxX", conv)) { unsigned long long v; char h2[96]; snprintf(h2, sizeof h2, "%.*sll%c%%n", (int)(strlen(host) - 1), host, conv); if (sscanf(in, h2, &v, &used) < 1 || used < 0) break; if (size == 3) M64(p) = v; else if (size == 1) M16(p) = (u16)v; else if (size == 2) M8(p) = (u8)v; else M32(p) = (u32)v; }
     else if (strchr("feEgGaA", conv)) { double v; if (sscanf(in, "%lf%n", &v, &used) < 1 || used < 0) break; if (size == 4) MF64(p) = v; else MF32(p) = (float)v; }
+    else if (win && size != 1) {   // a wide string: read narrow, then its characters copied from the wide text
+      char *tmp = malloc(strlen(in) + 2); int got = sscanf(in, fmt2, tmp, &used);
+      if (got < 1 || used < 0) { free(tmp); break; }
+      size_t len = conv == 'c' ? (size_t)(width ? width : 1) : strlen(tmp);
+      size_t at = (size_t)(in - start) + (size_t)used - len;
+      for (size_t i = 0; i < len; i++) M16(p + 2 * i) = win[at + i];
+      if (conv != 'c') M16(p + 2 * len) = 0;
+      free(tmp);
+    }
     else { if (sscanf(in, fmt2, GSTR(p), &used) < 1 || used < 0) break; }
     in += used; assigned++; f = end;
   }
