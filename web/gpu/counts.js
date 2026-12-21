@@ -40,11 +40,13 @@ export class Counts {
   }
   // Written when `read` (a promise of the counts, or null) is there and every answer before it is: the ring says meanwhile
   // that guest memory is not written past the record being run (GPU_H_SETTLED). At most GPU_ANSWERS_DUE at a time: the
-  // promise returned is for the caller to wait for, if there is one
+  // promise returned is for the caller to wait for, if there is one. (An answer stops being due when the ring stops
+  // owing it, not a step before: a reader that came between the two waited on the ring for an answer no longer counted,
+  // and asked for a 17th; the null back end's did, once it read Direct3D 9's records with no promise)
   later(ops, read) {
     this.late++; this.due++; if (this.due > this.most) this.most = this.due;
-    this.last = Promise.all([read, this.last]).then(([seen]) => this.write(ops, seen), () => this.write(ops, null)).finally(() => { this.due--; });
-    this.ring.owe(this.last);
+    this.last = Promise.all([read, this.last]).then(([seen]) => this.write(ops, seen), () => this.write(ops, null));
+    this.ring.owe(this.last); const paid = () => { this.due--; }; this.last.then(paid, paid);
     return this.due >= GPU.ANSWERS_DUE ? this.ring.paid() : undefined;
   }
 }
