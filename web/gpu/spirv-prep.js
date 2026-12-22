@@ -755,7 +755,10 @@ function layoutOf(x, t) {
 // comes, and a read `<variable>[row]` is one of the constant. WGSL keeps a row inside the array, so a changing row past
 // the end reads some row of the table (SPIR-V: undefined). An array's constructor has at most 2,047 elements and Tint
 // reads no constant of more than 32,768 bytes: a larger table is constants of up to 1,024 rows behind a function, and a
-// row past its end is zeros. A variable that is not as naga writes it stays: the picture is the same.
+// row past its end is zeros. Each read must be a `let` of its own, as naga writes every load that is used (naga 30:
+// Load in back/mod.rs's bake_ref_count, Statement::Emit in back/wgsl/writer.rs). A `let` is known only when it runs. In
+// an expression, WGSL would work out `1f / <table>[0i]` while the shader is made, and refuse it for a row of zero. A
+// variable that is not as naga writes it stays: the picture is the same.
 function tablesOut(wgsl, tables) {
   let left = 0; const head = [];
   for (const t of tables.values()) {
@@ -764,7 +767,7 @@ function tablesOut(wgsl, tables) {
     for (const v of t.vars) {
       const count = (re) => (wgsl.match(re) || []).length, all = count(new RegExp(`\\b${v}\\b`, 'g'));
       if (!all) continue;   // (naga left it out)
-      const decl = new RegExp(`^ *var(?:<private>)? ${v}: (array<.*>)(?: = (array<.*\\)))?;[ \\t]*\\n`, 'm'), store = new RegExp(`^ *${v} = (array<.*\\));[ \\t]*\\n`, 'gm'), read = new RegExp(`(?<!&)\\b${v}\\[`, 'g');
+      const decl = new RegExp(`^ *var(?:<private>)? ${v}: (array<.*>)(?: = (array<.*\\)))?;[ \\t]*\\n`, 'm'), store = new RegExp(`^ *${v} = (array<.*\\));[ \\t]*\\n`, 'gm'), read = new RegExp(`(?<=^ *let \\w+(?:: [^=;]+)? = )${v}\\[`, 'gm');
       const d = decl.exec(wgsl), value = d && (d[2] ?? store.exec(wgsl)?.[1]); store.lastIndex = 0;
       if (!value || 1 + count(store) + count(read) !== all) { left++; continue; }
       if (made === null) {

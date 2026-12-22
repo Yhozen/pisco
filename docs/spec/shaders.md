@@ -63,6 +63,9 @@ makes it a `const` of the module, `pisco_table_<n>`, and drops the copies.
 
 - **What is a table**: a variable of a function or of the module that is only ever given one constant array, and of
   which only elements are read. Any other stays as it is.
+- **Read without a function**, unlike `icb`: naga writes each read as a `let` of its own, and what a `let` holds is
+  known only when the shader runs, so nothing is worked out from a row while the shader is made. A table with a read
+  that stands in an expression stays a variable.
 - **Measured** on 2026-12-22 in Chrome 159 on an M1, 1280x720 filled 4 times, a table of 256 rows read twice: 424 ms
   before, 0.07 ms after, the same picture. On SwiftShader 45 and 11 ms.
 - **A row past the end** is undefined in SPIR-V (`OpAccessChain`: "behavior is undefined if not in bounds"), and
