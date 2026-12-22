@@ -80,6 +80,18 @@ static u32 *settled_word(u32 *at) {
   *at = __atomic_load_n(&ring[GPU_H_SETTLED], __ATOMIC_ACQUIRE); return &ring[GPU_H_SETTLED];
 }
 u32 rt_gpu_settled(void) { u32 at = 0; if (ring) settled_word(&at); return at; }
+// (positions wrap: what is not settled is ahead of the word by at most twice the ring's size, any other is behind it)
+static int past(u32 at, u32 settled) { return at - settled - 1u >= 2u * GPU_RING_BYTES; }
+int rt_gpu_settled_past(u32 at) { return past(at, rt_gpu_settled()); }
+void rt_gpu_wait_settled(u32 at) {
+  if (!ring) return;
+  for (;;) {
+    u32 now, *word = settled_word(&now);
+    if (past(at, now)) return;
+    __builtin_wasm_memory_atomic_notify((int *)&ring[GPU_H_HEAD], 4);
+    __builtin_wasm_memory_atomic_wait32((int *)word, (int)now, 50000000);
+  }
+}
 void rt_gpu_drain(void) {
   if (!ring) return;
   for (;;) {

@@ -26,7 +26,6 @@ const GROUNDS = new Map<string, string>([
   ["a800", "[--card-bg:#2a1714]"],
   ["dos", "[--card-bg:#1c1c1c]"],
   ["ps5", "[--card-bg:#12162c]"],
-  ["machine", "[--card-bg:#211d10]"],
   ["linux", "[--card-bg:#211d10]"],
 ]);
 

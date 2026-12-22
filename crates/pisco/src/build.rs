@@ -19,7 +19,7 @@ use crate::oci::{self, Layout, Tree, LAYER, LOCAL, MODULE, ROLE, TITLE};
 use crate::recipe::{self, Base, Pin, RegData, Recipe, R};
 use crate::runner::{Job, Phase, Runner, Then};
 use serde_json::json;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -202,7 +202,7 @@ fn beside_files(i: &recipe::Input, src: &Path, keep: bool) -> R<Vec<(String, Pat
     Ok(out)
 }
 /// Whether the app's drive has modes and links (a Linux drive: docs/spec/image.md#files)
-fn modes(r: &Recipe) -> bool { matches!(r.platform.as_str(), "linux-x64" | "microvm-x64" | "android-x64" | "ps5") }
+fn modes(r: &Recipe) -> bool { matches!(r.platform.as_str(), "linux-x64" | "ps5") }
 fn bound<'a>(with: &'a [(String, PathBuf)], id: &str) -> Option<&'a PathBuf> { with.iter().find(|(n, _)| n.eq_ignore_ascii_case(id)).map(|x| &x.1) }
 
 pub fn say(s: &str) { if crate::events::json() { crate::events::emit(json!({ "event": "log", "text": s })); } else { eprintln!("pisco: {s}"); } }
@@ -634,8 +634,6 @@ fn cflags(t: &Tools, cache: &Path, opt: &str, bits: u32, os: &str) -> Vec<String
     f.push(format!("-I{}", t.root.join("rt").display()));
     f.push(format!("-DGUEST_BITS={bits}"));
     if linux { f.push("-DGUEST_LINUX=1".into()); }
-    // a machine's image: memory through its MMU (rt/cpu.h); its programs are Linux programs (the x87 at full precision)
-    if os == "microvm" { f.push("-DGUEST_MACHINE=1".into()); f.push("-DGUEST_LINUX=1".into()); f.push("-mtail-call".into()); }   // the x87 at its full precision (rt/cpu.h fpx), in the lifted code and the runtime alike
     // a DOS program (rt/dos): its interrupts, ports and segment registers are the runtime's calls (rt/cpu.h GUEST_DOS);
     // its memory starts at 0 (the interrupt table), so an access there is not undefined
     if os == "dos" { f.push("-DGUEST_DOS=1".into()); f.push("-fno-delete-null-pointer-checks".into()); }
@@ -732,12 +730,9 @@ fn lift_env_key(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> String {
     })).collect()
 }
 
-/// `user`: a machine's program (lifter --user <name>), lifted on its own under that name
-fn lift(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, user: Option<&str>, run: &dyn Runner) -> R<Option<Lifted>> { lift_as(t, r, exe, ex, cache, user, false, run) }
-/// `pic`: compiled position-independent, for a side module (a program in a module of its own). None: the lifter's job
-/// is written down (a page's build), and nothing of the lift is there yet
-#[allow(clippy::too_many_arguments)]
-fn lift_as(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, user: Option<&str>, pic: bool, run: &dyn Runner) -> R<Option<Lifted>> {
+/// A program, or an exe and its DLLs, lifted and compiled. None: the lifter's job is written down (a page's build), and
+/// nothing of the lift is there yet
+fn lift(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, run: &dyn Runner) -> R<Option<Lifted>> {
     let dir = exe.parent().unwrap();
     // the images the lifter reads: the exe and every DLL beside it that is not builtin, and the DLLs the image puts in
     // C:\WINDOWS\system32 (a [[extract]] cab's), which it may import too: the lifter looks in their folders
@@ -768,8 +763,6 @@ fn lift_as(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, user
     // a cartridge has no header to know it by: the platform says what it is (crates/lifter/src/atari2600.rs)
     if r.platform == "atari-2600" || r.platform == "atari-800xl" { args.extend(["--platform".into(), r.platform.clone()]); }
     for e in &r.entries { args.extend(["--entry".into(), format!("{e:x}")]); }
-    if let Some(u) = user { args.extend(["--user".into(), u.to_string()]); }
-    if pic { key.push_str("position-independent\n"); }
     if t.wasm64.is_some() { key.push_str("wasm64\n"); }
     if let Some(b) = r.base_address { args.extend(["--base".into(), format!("{b:x}")]); }
     for d in r.dll.keys() { args.extend(["--builtin".into(), d.clone()]); }
@@ -785,8 +778,8 @@ fn lift_as(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, user
     let key = oci::sha256(key.as_bytes());
     let out = cache.join("lift").join(&key);
     let time = Instant::now();
-    let program = json!({ "program": user.map(String::from).unwrap_or_else(|| exe.file_name().unwrap_or_default().to_string_lossy().into_owned()) });
-    let flags_of = |bits: u32, os: &str| { let mut f = cflags(t, cache, &r.opt, bits, os); if pic { f.push("-fPIC".into()); } f };
+    let program = json!({ "program": exe.file_name().unwrap_or_default().to_string_lossy() });
+    let flags_of = |bits: u32, os: &str| cflags(t, cache, &r.opt, bits, os);
     let tmp = tmp_name(&out);
     if out.join("ok").is_file() {
         // the objects were compiled with these flags: when they change (they are not in the key), compiled again, as
@@ -796,7 +789,7 @@ fn lift_as(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, user
             say(&format!("lift: cached, lift key {}: not lifted or compiled again", &key[..16]));
             crate::events::step("read", program.clone()).cached();
             crate::events::step("compile", program.clone()).cached();
-            return lifted_of(&out, user, key, true).map(Some);
+            return lifted_of(&out, key, true).map(Some);
         }
         say("lift: compiled with other flags than these: the lifted C compiled again");
         let _ = std::fs::remove_dir_all(&tmp);
@@ -853,21 +846,21 @@ fn lift_as(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, user
     let before = run.pending();
     run.run_all(jobs, Some((&compile, 0)))?;
     // compiled by the tab: the next phase finds the objects
-    if run.pending() > before { std::mem::forget(compile); return lifted_of(&tmp, user, key, false).map(Some); }
+    if run.pending() > before { std::mem::forget(compile); return lifted_of(&tmp, key, false).map(Some); }
     compile.done();
     let _ = std::fs::remove_file(tmp.join("cflags.part"));
     io(std::fs::write(tmp.join("cflags"), flags.join(" ")), &tmp)?;
     io(std::fs::write(tmp.join("ok"), b""), &tmp)?;
     publish(&tmp, &out)?;
     if n > 0 { say(&format!("lift: lifted in {lifted_at:.1} s, {n} files of C compiled in {:.1} s (lift key {})", time.elapsed().as_secs_f64() - lifted_at, &key[..16])); }
-    lifted_of(&out, user, key, true).map(Some)
+    lifted_of(&out, key, true).map(Some)
 }
 /// What was lifted into `dir`; `ready`: its objects are all compiled (else it is the lifted C alone, in the folder of
 /// a build under way)
-fn lifted_of(dir: &Path, user: Option<&str>, key: String, ready: bool) -> R<Lifted> {
+fn lifted_of(dir: &Path, key: String, ready: bool) -> R<Lifted> {
     let (bits, low, high, os) = env_of(dir)?;
     let objects = if ready { c_files(dir)?.into_iter().map(|c| dir.join(format!("{c}.o"))).collect() } else { Vec::new() };
-    let imports = if user.is_some() { vec![] } else { lifted_imports(&dir.join("app.c"))? };   // (a machine's program has no import table)
+    let imports = lifted_imports(&dir.join("app.c"))?;
     Ok(Lifted { imports, dir: dir.to_path_buf(), bits, low, high, linux: os == "linux", os, key, objects })
 }
 fn c_files(dir: &Path) -> R<Vec<String>> {
@@ -969,7 +962,7 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
     for d in &ex.dirs { if !d.is_empty() { game.dir(d); } }
     // (its files are read when they are hashed and when the layer is written, a MiB at a time: never held whole)
     for (g, h) in &ex.files { match found(h, modes(&r))? { Found::Link(t) => game.link(g, &t), Found::File(x) => game.host_file(g, h, x, ex.times.get(h).copied().unwrap_or(0))? } }
-    if base.os != "linux" && base.os != "microvm" {   // a Windows drive: names are one without regard to case
+    if base.os != "linux" {   // a Windows drive: names are one without regard to case
         let mut seen: BTreeMap<String, &String> = BTreeMap::new();
         for p in game.entries.keys() { if let Some(o) = seen.insert(p.to_ascii_lowercase(), p) { say(&format!("warning: the app's files have {o} and {p}, one name on a drive that does not tell case apart: the host finds one of them")); } }
     }
@@ -1005,40 +998,12 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
     let mut lifts: Vec<Option<Lifted>> = Vec::new(); let mut lift_of: BTreeMap<String, usize> = BTreeMap::new(); let mut by_sha: BTreeMap<String, usize> = BTreeMap::new();
     for (g, h) in &programs {
         let sha = oci::file_sha256(h)?;
-        let k = match by_sha.get(&sha) { Some(&k) => k, None => { if programs.len() > 1 { say(&format!("program /{g}")); } lifts.push(lift(&t, &r, h, &ex, &cache, None, run)?); by_sha.insert(sha, lifts.len() - 1); lifts.len() - 1 } };
+        let k = match by_sha.get(&sha) { Some(&k) => k, None => { if programs.len() > 1 { say(&format!("program /{g}")); } lifts.push(lift(&t, &r, h, &ex, &cache, run)?); by_sha.insert(sha, lifts.len() - 1); lifts.len() - 1 } };
         lift_of.insert(g.clone(), k);
-    }
-    // a machine's programs (its kernel's initramfs, [hints.pisco] programs): each lifted on its own under its name, linked
-    // into the kernel's module with their list (programs.gen.c: rt/microvm-x64/run.c finds the one that runs)
-    let mut user_lifts: Vec<(String, Option<Lifted>)> = Vec::new();
-    if base.os == "microvm" {
-        for p in &r.programs {
-            let g = recipe::drive_path(p)?;
-            let h = ex.files.iter().find(|(f, _)| f.eq_ignore_ascii_case(&g)).map(|x| x.1.clone()).ok_or(format!("[hints.pisco] programs: {p} is not among the app's files"))?;
-            let name: String = g.rsplit('/').next().unwrap().chars().map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' }).collect();
-            let name = if name.starts_with(|ch: char| ch.is_ascii_digit()) { format!("_{name}") } else { name };
-            say(&format!("program {p} ({name})"));
-            user_lifts.push((name.clone(), lift(&t, &r, &h, &ex, &cache, Some(&name), run)?));
-        }
-    }
-    // a machine's programs in modules of their own ([hints.pisco] modules): lifted position-independent, each linked as a
-    // wasm side module (web/side.mjs loads it); the app's module exports what they import
-    let mut side_lifts: Vec<(String, Option<Lifted>)> = Vec::new();
-    if base.os == "microvm" {
-        for p in &r.modules {
-            let g = recipe::drive_path(p)?;
-            let h = ex.files.iter().find(|(f, _)| f.eq_ignore_ascii_case(&g)).map(|x| x.1.clone()).ok_or(format!("[hints.pisco] modules: {p} is not among the app's files"))?;
-            let name: String = g.rsplit('/').next().unwrap().chars().map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' }).collect();
-            let name = if name.starts_with(|ch: char| ch.is_ascii_digit()) { format!("_{name}") } else { name };
-            say(&format!("module {p} ({name})"));
-            side_lifts.push((name.clone(), lift_as(&t, &r, &h, &ex, &cache, Some(&name), true, run)?));
-        }
     }
     if end_of(run, Phase::Lift, stop)? { return Ok(None); }
     // (past the lift's end every lifter has run)
     let lifts: Vec<Lifted> = lifts.into_iter().map(|l| l.unwrap()).collect();
-    let user_lifts: Vec<(String, Lifted)> = user_lifts.into_iter().map(|(n, l)| (n, l.unwrap())).collect();
-    let side_lifts: Vec<(String, Lifted)> = side_lifts.into_iter().map(|(n, l)| (n, l.unwrap())).collect();
     let main_lift = lift_of.get(&exe_guest).copied().unwrap_or(0);
     let lifted = &lifts[main_lift];
     // the imports against what the base and the libraries answer for
@@ -1057,8 +1022,8 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
     for l in &r.libraries { sources.extend(base.libraries[l].sources.iter().cloned()); }
     sources.sort(); sources.dedup();   // (two libraries may share a file: the decoders of FMOD 3 and FMOD Ex)
     let deps = rt_deps(root)?;
-    if lifted.linux != (base.os == "linux") || (lifted.os == "microvm") != (base.os == "microvm") || (lifted.os == "dos") != (base.os == "dos") {
-        return Err(format!("{}: {} image, but {} is for {}", r.exe, match lifted.os.as_str() { "linux" => "a Linux program's", "microvm" => "a machine's (a kernel's)", "dos" => "a DOS program's", _ => "a Windows" }, base.reference(), base.os));
+    if lifted.linux != (base.os == "linux") || (lifted.os == "dos") != (base.os == "dos") || lifted.os == "microvm" {
+        return Err(format!("{}: {} image, but {} is for {}", r.exe, match lifted.os.as_str() { "linux" => "a Linux program's", "microvm" => "a kernel's (its runtime was removed: docs/folded.md#microvm-removed)", "dos" => "a DOS program's", _ => "a Windows" }, base.reference(), base.os));
     }
     if t.wasm64.is_some() && (lifted.bits != 64 || lifted.os != "windows") { return Err(format!("{}: [hints.pisco] width = \"wasm64\" is for a 64-bit Windows program", r.exe)); }
     let rt_flags = cflags(&t, &cache, &base.opt, lifted.bits, &lifted.os);
@@ -1072,12 +1037,7 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
     let features = r.cpu.clone().unwrap_or(base.cpu.clone());
     // (the registry is not built in: it reaches the runtime from the config)
     let cpu_json = json!({ "cpu": { "features": features, "processors": r.processors }, "quirks": { "heap_fill": r.heap_fill, "longest_frame": r.longest_frame, "vsync": r.vsync_forced.then_some("forced") }, "run": { "display": r.display }, "registry": [] });
-    let mut gen_files = vec![("imports.gen.c", imports_c), ("recipe.gen.c", crate::gen::recipe_c(Some(&cpu_json), Some("recipe.json"))?)];
-    if !user_lifts.is_empty() {
-        let decl: String = user_lifts.iter().map(|(n, _)| format!("extern const ProgramDef {n}_program;\n")).collect();
-        let list: String = user_lifts.iter().map(|(n, _)| format!("&{n}_program,")).collect();
-        gen_files.push(("programs.gen.c", format!("#include \"cpu.h\"\n{decl}const ProgramDef *const rt_programs[] = {{{list}}};\nconst unsigned rt_program_count = {};\n", user_lifts.len())));
-    }
+    let gen_files = vec![("imports.gen.c", imports_c), ("recipe.gen.c", crate::gen::recipe_c(Some(&cpu_json), Some("recipe.json"))?)];
     let mut gen_items = Vec::new();
     for (f, c) in gen_files {
         // the file is compiled where it is kept: its name in the cache does not depend on this build's folder
@@ -1091,26 +1051,9 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
     if rt_new == 0 { system.cached(); } else if run.pending() > 0 { std::mem::forget(system); } else { system.done(); }
     if end_of(run, Phase::Compile, stop)? { return Ok(None); }
 
-    // 4. the modules: a machine's side modules first (what they import, the app's module exports)
+    // 4. the modules
     run.phase(Phase::Link);
     let pack = crate::events::step("pack", json!({}));
-    let wasm_ld = t.clang.parent().unwrap().join("wasm-ld");
-    let mut side_wasms: Vec<(String, PathBuf)> = Vec::new(); let mut side_needs: BTreeSet<String> = BTreeSet::new();
-    // (a machine's app exports what any lifted program may import: one may be lifted when it first runs)
-    if base.os == "microvm" { let f = root.join("rt/microvm-x64/side-exports.txt"); for l in io(std::fs::read_to_string(&f), &f)?.lines().filter(|l| !l.starts_with('#')) { side_needs.extend(l.split_whitespace().map(String::from)); } }
-    for (n, l) in &side_lifts {
-        let mut key = format!("side 1\nname {n}\n"); for o in &l.objects { key.push_str(&format!("{}\n", oci::sha256(&io(std::fs::read(o), o)?))); }
-        let key = oci::sha256(key.as_bytes()); let w = cache.join("link").join(format!("{key}-{n}.wasm"));
-        if !w.is_file() {
-            io(std::fs::create_dir_all(cache.join("link")), &cache)?;
-            let o = run.run(Job::new("wasm-ld", &wasm_ld, format!("{n}'s module")).args(["-shared", "--experimental-pic", "--shared-memory", &format!("--export={n}_program"), "--unresolved-symbols=import-dynamic", "-o"]).arg(&w).args(&l.objects).output(&w))?;
-            if o.deferred { return Err("a machine's side modules are not linked in a page".into()); }
-            if !o.ok { return Err(format!("linking {n}'s module failed: {}", String::from_utf8_lossy(&o.stderr).lines().take(6).collect::<Vec<_>>().join("\n"))); }
-            say(&format!("link: {n}'s module ({} objects)", l.objects.len()));
-        }
-        for (m, f) in wasm_imports(&io(std::fs::read(&w), &w)?)? { if m == "env:function" || m == "GOT.mem" { side_needs.insert(f); } }
-        side_wasms.push((n.clone(), w));
-    }
     let link_module = |lifted: &Lifted| -> R<PathBuf> {
     let mut layout_flags = String::from("--stack-first,-z,stack-size=8388608");
     // (a Linux program that is not position-independent loads low too: 0x400000 unless its link said otherwise)
@@ -1134,11 +1077,10 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
     if high_heap { layout_flags = "--stack-first,-z,stack-size=8388608,--global-base=4294967296".into(); initial = (4 << 30) + (64 << 20); }
     let mut link: Vec<String> = target(&t);
     link.push("-pthread".into());
-    let objects: Vec<&PathBuf> = lifted.objects.iter().chain(user_lifts.iter().flat_map(|(_, l)| l.objects.iter())).chain(&rt_objs).chain(&gen_objs).collect();
+    let objects: Vec<&PathBuf> = lifted.objects.iter().chain(&rt_objs).chain(&gen_objs).collect();
     let tail = ["-mllvm".to_string(), "-wasm-enable-sjlj".into(), "-lsetjmp".into(),
         format!("-Wl,--import-memory,--shared-memory,--initial-memory={initial},--max-memory={max},--export=wasi_thread_start,--export=rt_last_pc,{layout_flags}"), "-Wl,--export=__heap_base".into(),
-        if side_needs.is_empty() { String::new() } else { format!("-Wl,--export-table,--growable-table,--export=__stack_pointer{}", side_needs.iter().map(|f| format!(",--export={f}")).collect::<String>()) }];
-    let tail: Vec<String> = tail.into_iter().filter(|s| !s.is_empty()).collect();
+        ];
     let mut key = format!("link 2 (as app.wasm)\nclang {}\nflags {} {}\n", t.clang_version, link.join(" "), tail.join(" "));
     // (wasm64's C library is built on this machine: its bytes, not only its folder)
     if let Some(w) = &t.wasm64 { for f in ["sysroot/lib/wasm64-wasip1-threads/libc.a", "resource/lib/wasm64-unknown-wasip1-threads/libclang_rt.builtins.a"] { key.push_str(&format!("{f} {}\n", crate::toolchain::sha256_file(&w.join(f))?)); } }
@@ -1195,27 +1137,6 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
         let b = put(MODULE, &io(std::fs::read(w), w)?, own("program", name.clone()))?;
         digest_of.insert(k, format!("sha256:{}", b.digest)); program_layers.push(b);
     }
-    // a machine's side modules: a layer each, named in the config's `side`
-    let mut side_map: BTreeMap<String, String> = BTreeMap::new();
-    for (n, w) in &side_wasms {
-        let b = put(MODULE, &io(std::fs::read(w), w)?, own("program", n.clone()))?;
-        side_map.insert(n.clone(), format!("sha256:{}", b.digest)); program_layers.push(b);
-    }
-    // a machine's programs lifted ahead of time ([hints.pisco] lifted): a layer each, named in the config's `lifted` by the
-    // sha256 of the image the machine takes of it (web/lift.mjs)
-    let mut lifted_map: BTreeMap<String, String> = BTreeMap::new();
-    if let Some(d) = &r.lifted {
-        let d = r.dir.join(d);
-        let mut ws: Vec<PathBuf> = io(std::fs::read_dir(&d), &d)?.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.extension().is_some_and(|x| x == "wasm")).collect();
-        ws.sort();
-        for w in &ws {
-            // <sha256 of the image>-<the tools' hash>.wasm, as web/lift.mjs names them (or <sha256>.wasm)
-            let sha = w.file_stem().and_then(|x| x.to_str()).map(|x| x.split('-').next().unwrap()).filter(|x| x.len() == 64 && x.bytes().all(|b| b.is_ascii_hexdigit())).ok_or(format!("[hints.pisco] lifted: {} is not named <sha256>-<tools>.wasm", w.display()))?;
-            if lifted_map.contains_key(sha) { return Err(format!("[hints.pisco] lifted: two modules of the image {} (lifted by two lifters?): keep one", &sha[..16])); }
-            let b = lay.put(MODULE, &io(std::fs::read(w), w)?, &[(ROLE, "program"), (TITLE, &format!("lifted {}", &sha[..16])), (LOCAL, "true")])?;
-            lifted_map.insert(sha.to_string(), format!("sha256:{}", b.digest)); program_layers.push(b);
-        }
-    }
     let program_map: BTreeMap<String, String> = if base.os == "linux" { lift_of.iter().map(|(g, k)| (format!("/{g}"), digest_of[k].clone())).collect() } else { BTreeMap::new() };
     let registry = recipe::merge_registry(&base.registry, &r.registry);
     let mut config = json!({
@@ -1223,7 +1144,7 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
         "about": { "display_name": r.display_name, "version": r.version, "revision": r.revision },
         "architecture": base.architecture, "os": base.os, "base": base.reference(),
         "tree": { "digest": format!("sha256:{tree}"), "files": tree_files },
-        "run": { "exe": r.exe, "display": r.display, "args": r.args, "initrd": r.initrd, "cmdline": r.cmdline, "pipeline_wait": r.pipeline_wait },
+        "run": { "exe": r.exe, "display": r.display, "args": r.args, "pipeline_wait": r.pipeline_wait },
         "guest": { "bits": lifted.bits, "image": [format!("0x{:x}", lifted.low), format!("0x{:x}", lifted.high)] },
         "cpu": { "features": features },
         "dll": r.dll, "libraries": r.libraries,
@@ -1233,14 +1154,10 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
         "imports": lifted.imports,
         "permissions": if r.network { json!({ "network": true }) } else { serde_json::Value::Null },
         "programs": if program_map.is_empty() { serde_json::Value::Null } else { json!(program_map) },
-        "side": if side_map.is_empty() { serde_json::Value::Null } else { json!(side_map) },
-        "lifted": if lifted_map.is_empty() { serde_json::Value::Null } else { json!(lifted_map) },
         "source": { "sha256": sha, "extract": r.source.extract, "added": ex.added },
         "build": { "lift": lifted.key, "lifter": t.lifter_hash, "clang": t.clang_version, "opt": r.opt, "runtime_opt": base.opt, "tools": tool_versions(&r),
-            "programs": if user_lifts.is_empty() { serde_json::Value::Null } else { json!(user_lifts.iter().map(|(n, l)| (n.clone(), l.key.clone())).collect::<BTreeMap<_, _>>()) } },
+        },
     });
-    // (a machine's RAM: in the config only when the recipe says it, so that every other image is as it was)
-    if let Some(m) = r.memory { config["run"]["memory"] = json!(m); }
     // (a 64-bit memory: said only for such an image, as above. The high heap is this builder's own)
     if t.wasm64.is_some() { config["guest"]["memory64"] = json!(true); config["build"]["width"] = json!("wasm64"); }
     if high_heap { config["build"]["high_heap"] = json!(true); }
@@ -1727,29 +1644,4 @@ mod tests {
         assert!(!d.join("evil.txt").exists());
         std::fs::remove_dir_all(&d).unwrap();
     }
-}
-
-/// The imports of a wasm module, as ("<module>:<kind>" or the module, name): what a side module needs of the app's
-/// (kinds: function, table, memory, global; GOT.mem's and GOT.func's are named by their module alone)
-fn wasm_imports(b: &[u8]) -> R<Vec<(String, String)>> {
-    let leb = |b: &[u8], at: &mut usize| -> R<u64> { let (mut v, mut s) = (0u64, 0); loop { let x = *b.get(*at).ok_or("a truncated module")?; *at += 1; v |= u64::from(x & 0x7f) << s; s += 7; if x & 0x80 == 0 { return Ok(v); } } };
-    let name = |b: &[u8], at: &mut usize| -> R<String> { let n = leb(b, at)? as usize; let s = String::from_utf8_lossy(b.get(*at..*at + n).ok_or("a truncated module")?).into_owned(); *at += n; Ok(s) };
-    if b.len() < 8 || &b[..4] != b"\0asm" { return Err("not a wasm module".into()); }
-    let mut at = 8; let mut out = Vec::new();
-    while at < b.len() {
-        let id = b[at]; at += 1; let len = leb(b, &mut at)? as usize; let end = at + len;
-        if id == 2 {
-            let n = leb(b, &mut at)?;
-            for _ in 0..n {
-                let m = name(b, &mut at)?; let f = name(b, &mut at)?; let kind = b[at]; at += 1;
-                match kind { 0 => { leb(b, &mut at)?; } 1 => { at += 1; let fl = leb(b, &mut at)?; leb(b, &mut at)?; if fl & 1 != 0 { leb(b, &mut at)?; } }
-                    2 => { let fl = leb(b, &mut at)?; leb(b, &mut at)?; if fl & 1 != 0 { leb(b, &mut at)?; } } 3 => { at += 2; } 4 => { at += 1; leb(b, &mut at)?; } _ => return Err(format!("an import of kind {kind}")) }
-                let k = ["function", "table", "memory", "global", "tag"].get(kind as usize).unwrap_or(&"?");
-                out.push((if m.starts_with("GOT.") { m.clone() } else { format!("{m}:{k}") }, f));
-            }
-            return Ok(out);
-        }
-        at = end;
-    }
-    Ok(out)
 }

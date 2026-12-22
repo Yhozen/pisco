@@ -49,6 +49,74 @@ read against those there, and stops if a wrapper still cuts a pointer or a size;
 sleeps five times 20 ms and checks the time (0 ms with the old library with the high heap, `tests/run.sh memory64`).
 A new folder name, so the old library is not used by mistake.
 
+## Who may grow the memory (2026-12-21)
+
+Every thread of an app shares one memory. **One function hands out new memory, under one lock: `rt_memory_take`
+(`rt/core.c`).** Nothing else in the runtime calls `memory.grow`, or takes the memory's size for the place of new pages.
+
+| who asks it | for what | what it holds then |
+|---|---|---|
+| `sbrk`, called by `malloc` only (`rt/core.c` for 64-bit apps, `rt/process.c` for 32-bit ones) | the C heap and everything the runtime allocates | `malloc`'s lock |
+| `span_take`, 64-bit apps | regions of 1 MiB and more | `mem_lock` |
+| the loader, by `rt_memory_past` | the place of an image linked above the runtime | nothing: there is one thread yet |
+
+`end_lock` is the last one taken: nothing is locked under it. Two exceptions grow the memory without it, before the
+app has a thread: the host for a snapshot (`web/state.mjs`), and the C library's own `sbrk` in the bases that are
+neither 64-bit nor Windows.
+
+**The end and the size.** `rt_memory_end()` is where the memory handed out ends. The module's memory goes on past it: when
+less than 32 MiB is left there, it is grown to 64 MiB. Near the module's most, it is grown by just what is needed, and
+a request fails only when that fails. The memory figures of the logs (`SW_D3D11_STATS`, a refused allocation) are the end,
+as before. The size a browser or `memory.size` shows is up to 64 MiB more; those pages are untouched.
+
+**Why ahead.** V8 lets a thread use pages that another has just added in plain loads and stores only. Its atomics,
+`memory.copy` and `memory.fill` (`memcpy`, `memset`, `calloc`) check against the thread's own note of the memory's
+size and trap ("memory access out of bounds") until it is renewed. `memory.size` reads the same note. A call to a function
+renews it, and so does `memory.grow(0)`. Measured in Node 24 with 80 lines of C and none of the runtime, a page added on
+one thread and used at once on another, wasm32 and wasm64: 10,000 of 10,000 pages work with a store; an atomic add, a fill
+and a copy trap at the first or second page of every run. In Chrome 159 the same test never traps (18 of 18 runs). With the reserve, a page of a request of 32 MiB or less was
+added by an earlier growth. A larger region may still have pages that are new: the thread that asked for it can use
+them, and another one can after its next call.
+
+**What the reserve does not cover.** A thread that the system stops for as long as others need to take more than 32 MiB
+comes back with a note older than the reserve. `calloc` was hit by it: between the start of the library's `malloc` and its
+lock nothing renews the note, so the block could lie in memory the thread did not know of, and the fill trapped. (Waiting
+for the lock is safe: the loop looks at every turn.) Seen once in CI on 2026-12-22, in `memgrow` itself, and forced since
+by `fixtures/memgrow/note.c`, the runtime before the fix, runs that trapped. Node 24 on CI's machine at wasm32; Chrome
+159.0.8154.113, headless, on one Mac, at wasm32 and wasm64 together:
+
+| what the thread does in the new memory | Node | Chrome | now |
+|---|---|---|---|
+| takes blocks with `calloc`, 16 threads, beside 48 MiB of regions at a time | 15 of 40 | 0 of 20 | covered (0 of 40) |
+| `rep stosb` on a pointer another thread hands it, after a long fill of its own | 5 of 5 | 0 of 20 | not covered |
+| `lock xadd` there | 5 of 5 | 0 of 20 | not covered |
+| the C library's `memset` there, a call | 0 of 5 | 0 of 6 | safe |
+| a plain store there | 0 of 5 | 0 of 6 | safe |
+
+The last four hold the thread in one long fill while 160 MiB are added, so they do not depend on chance. On that Mac Node
+trapped in 12 of 12 runs of `rep stosb` and `lock xadd`, wasm64 included. So Chrome differs, not the machine. Why is not known,
+and another version of Chrome or another browser may do as Node does. Since then the runtime
+compares the end of each block and region it takes with the note, and renews it if it is older (`rt_memory_seen`,
+`rt/rt.h`). **Not covered but by the reserve:** the copy inside the library's `realloc` when it moves a block, and an
+atomic, `rep stosb` or `rep movsb` of the app on memory that another thread took. `malloc`'s own headers are plain stores.
+
+**`malloc`'s heap.** wasi-libc's `malloc` assumes that nobody else grows the memory: it asks for a piece in two parts,
+and reads the end of a new piece from `sbrk(0)`. Regions break both. So 64-bit apps have an `sbrk` of their own, under which
+it asks for whole pieces, and which answers with the end of its last piece. A 32-bit app has no such regions: its
+`sbrk` gives the addresses it gave.
+
+Until 2026-12-21 `span_take` read the memory's size and took the pages after it, and `malloc` had the C library's `sbrk`.
+`fixtures/memgrow` (`tests/run.sh memgrow`): threads that take blocks and regions at once. With the old code its first
+version failed in each of 10 runs, 64-bit: about 600 of 7,600 pieces lay on another. With one owner but no reserve, 6 of 70
+runs trapped in `calloc`, in Node; with the reserve, none of 60, which was too few: CI saw one
+(above). The program as it is now finds the race in every run too
+(5 of 5), and the missing reserve in 3 of 30 at wasm32 and 5 of 30 at wasm64: a single pass says little about that one. Its
+32-bit build passes on the old code as well.
+
+**Open.** An earlier version of `memgrow`, 32-bit, ended in Node with "Maximum call stack size exceeded" now and then, on the
+old runtime and the new one. It had two threads that spin while they hand blocks to each other, a part since removed. The same
+program did not show it in 41 further runs, so there is no trace, and the cause is not known.
+
 ## In Chrome (MEM1, 2026-12-06)
 
 The page reads the memory import as Node does (`web/browser/main.js`): a 64-bit module gets a 64-bit shared memory

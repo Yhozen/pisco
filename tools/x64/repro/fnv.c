@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// fnv [MiB]: tools/tabc-poc/bench.c's FNV-1a over a buffer filled with i*131, alone; prints the hash and the time.
+// fnv [MiB]: tools/x64/bench.c's FNV-1a over a buffer filled with i*131, alone; prints the hash and the time.
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>

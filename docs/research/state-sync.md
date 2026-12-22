@@ -15,8 +15,10 @@ file's format became so that two devices can both go on from one snapshot.
 
 > **Research, not on `main`.** The code this page names (`web/state.mjs`, `web/browser/state.js`, `rt/microvm-x64/snapshot.c`,
 > the `tests/run.sh` steps) was written in pull requests #85 to #90 and is kept at the tag `research/state-stack`
-> (commit `3fe81caa`). None of it is on `main`; read a path here as a path at that tag. What `docs/linux.md` measured
-> there is in [state-on-the-machine.md](state-on-the-machine.md).
+> (commit `3fe81caa`). None of it is on `main`; read a path here as a path at that tag. What was measured
+> there is [folded](../folded.md#state-on-the-machine). Saves in the state file came back to `main` since
+> ([player.md](../player.md#the-apps-state-version-2)); the machine whose snapshots it held was removed
+> ([folded](../folded.md#microvm-removed)).
 
 ## Short answer
 

@@ -27,4 +27,15 @@ draws: gpu R11G11B10_FLOAT: its levels: 1: 1.500 0.750 0.375, 1.000 0.500 2.125;
 draws: gpu R11G11B10_FLOAT: resolved from 4 samples: 1.000 0.500 0.250
 draws: gpu R11G11B10_FLOAT: cleared through an unordered access view: 0.750 1.500 3.000
 draws: gpu 2000 draws while another thread lets go of buffers: 2000.0
+draws: gpu eleven buffers: element 1: 133.0 33.0 10.0 1.0
+draws: gpu eleven buffers: past the view's end: 0.0 0.0 10.0 1.0
+draws: gpu eleven buffers: an offset past 32 bits: 0.0 0.0 10.0 1.0
+draws: gpu eleven buffers: written by the CPU: 233.0 133.0 10.0 1.0
+draws: gpu eleven buffers: drawn once more: 233.0 133.0 10.0 1.0
+draws: gpu eleven buffers: written by the GPU: 333.0 233.0 10.0 1.0
+draws: gpu eleven buffers: a view too large: 0.5 0.5 0.5 0.5
+draws: gpu a quad before the near plane, clipping off: 255 0 0 255, 0 255 0 255
+draws: gpu a quad before the near plane, clipping on: 0 255 0 255, 0 255 0 255
+draws: gpu a quad past the far plane, clipping off: 255 0 0 255, 51 102 153 255
+draws: gpu a quad past the far plane, clipping on: 51 102 153 255, 51 102 153 255
 draws: 4 frames
