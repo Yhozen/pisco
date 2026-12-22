@@ -14,6 +14,8 @@ void mixer_add_source(MixerSource fn, void *ctx);
 // virtual clock (SW_CLOCK) the app's own thread mixes up to the app's clock whenever it moves
 // (mixer_clock_moved), so what is mixed is a function of the app's calls alone; SW_AUDIO_WAV=<file> makes the
 // host write it to a WAV file as well.
+// A host that plays the ring keeps the mixer in step with its sound card: it writes the frames to mix beyond the
+// clock into header word 8, slowly (web/browser/audio-worklet.js). A host that writes nothing there gets the clock's.
 void mixer_start(void);
 // What sources change: the mixer reads it with this lock held
 extern pthread_mutex_t mixer_lock;
