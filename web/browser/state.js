@@ -86,7 +86,7 @@ export async function openState({ q, image, module, app, log, tell, print }) {
     file, saves: false, restore,
     // the first process's: what its worker needs to take and keep snapshots (worker.js)
     worker: (mem) => { memory = mem; return { state: { restore, snapFull } }; },
-    // the page's channel: what the console prints (kept with a snapshot; &snapshot_on's text), where its ring is
+    // what the app's workers say to the page: what the console prints (kept with a snapshot; &snapshot_on's text), where its ring is
     bus(m) {
       if (m.console !== undefined) consoleAt = m.console;
       if (m.out !== undefined) { screen = (screen + m.out).slice(-65536); if (snapshotOn && screen.includes(snapshotOn) && request('you')) snapshotOn = null; }

@@ -99,6 +99,10 @@ runs trapped in `calloc`, in Node; with the reserve, none of 60. The program as 
 (5 of 5), and the missing reserve in 3 of 30 at wasm32 and 5 of 30 at wasm64: a single pass says little about that one. Its
 32-bit build passes on the old code as well.
 
+**Open.** An earlier version of `memgrow`, 32-bit, ended in Node with "Maximum call stack size exceeded" now and then, on the
+old runtime and the new one. It had two threads that spin while they hand blocks to each other, a part since removed. The same
+program did not show it in 41 further runs, so there is no trace, and the cause is not known.
+
 ## In Chrome (MEM1, 2026-12-06)
 
 The page reads the memory import as Node does (`web/browser/main.js`): a 64-bit module gets a 64-bit shared memory

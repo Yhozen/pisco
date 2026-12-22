@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// One guest thread. Output and exit go through a BroadcastChannel (the page's own, `channel`): the page reads it,
-// whichever worker writes.
+// One guest thread. Output and exit go to the page on this worker's port: the page reads them, whichever worker writes.
 // The app's files come from its folder's URL (`dir`), or for an app image from its drive (`drive`: the file layers,
 // served by tools/serve.mjs) where its folder is `folder` (web/image.mjs), or, for an image exported for a web server, its
 // drive.json (`driveIndex`): what is on the drive is answered here, and a file is read by its sha256 from `files`: the
@@ -9,13 +8,13 @@ import { loadSide, imageKeyParts } from '../side.mjs';
 import { driveName, Drive, fileUrl } from '../image.mjs';
 import { sha256 } from '../sha256.mjs';
 import { processImports } from '../kernel.mjs';
-let bus = null;
+// to the page, on this worker's own port; `app`: main.js's heard(), not the messages of a process or a machine below
+const bus = { postMessage: (m, transfer) => postMessage({ app: m }, transfer) };
 const gone = new Error('the process has ended');   // (thrown out of the app's code: kernel.mjs's end and exec, below)
 const kinds = ['trap', 'instruction not lifted', 'import not implemented', 'indirect call to unknown code', 'image does not fit', 'fatal'];
 // A pooled worker waits on its slot of `ctl` (state, tid, start argument): 1 = idle, 2 = claimed.
 onmessage = (e) => {
   const { pool } = e.data;
-  if (!bus) { bus = new BroadcastChannel(e.data.channel || 'pisco'); bus.onmessage = (m) => { if (m.data.stop) close(); }; }
   if (pool && pool.slot >= 0) {
     const { ctl, slot } = pool, at = slot * 4;
     Atomics.store(ctl, at, 1);
@@ -298,7 +297,7 @@ function run(d, stateLib = null) {
   try {
     if (tid === 0 && mode === 'fork') { instance.exports.rt_fork_resume(); exit(0); }
     else if (tid === 0) { instance.exports._start(); exit(0); }
-    else instance.exports.wasi_thread_start(tid, start);
+    else { instance.exports.wasi_thread_start(tid, start); if (pool?.worker) bus.postMessage({ over: pool.worker }); }   // (the page ends this worker: main.js)
   } catch (err) {
     if (err === gone) { postMessage({ ended: pid }); close(); return; }
     bus.postMessage({ out: `pisco: ${err && err.stack || err}\n` }); exit(123, String(err && err.message || err));
