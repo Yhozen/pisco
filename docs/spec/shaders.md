@@ -60,6 +60,15 @@ has it as `format`. A host makes the shader again with the format of the view th
 a pixel shader. Where the device cannot store into that format, the dispatch or the draw is left out and counted with
 both formats: WebGPU would refuse the bind group, and with it all the commands of its list.
 
+WGSL has no atomics on a texture, and WebGPU no view of a texture in another format of the same size, as Direct3D 11's
+`R32_UINT` view of an `R16G16_TYPELESS` texture is. In both cases a compute shader has the texture's texels as a buffer
+of words at the texture's binding, `var<storage, read_write> u<n>: array<u32>` (or `array<atomic<u32>>`), and their size at
+binding 64 + n, `var<uniform> u<n>_size: vec4<u32>`: x, y, layers or depth, and the words from a row to the next. The
+buffer's last word is for the places outside the texture. For atomics the translation declares it so, with `texels` in
+the JSON; for the view the host changes the declaration when the view is bound. The host copies the texels to the buffer
+before the dispatch, if the texture was written since, and back after it. This is for formats of 4 bytes a texel; a
+dispatch with another, and a draw, is left out and counted.
+
 ## Typed buffers
 
 A typed buffer (`Buffer<float>`, `RWBuffer<uint4>`) says in the shader only whether its elements are floats or

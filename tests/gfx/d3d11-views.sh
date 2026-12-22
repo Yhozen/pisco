@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # tests/gfx/d3d11-views.sh: Direct3D 11's textures seen through views (docs/spec/shaders.md), on fixtures/d3d11-views: a
 # program of our own that writes its shaders itself (no game file, no shader compiler). A pixel shader writes a texture
-# of five formats through an unordered access view. fixtures/d3d11-views/build.sh builds it, tools/build-app.sh lifts it
+# of five formats through an unordered access view; compute shaders store integers into textures of four other formats and
+# add to texels at once. fixtures/d3d11-views/build.sh builds it, tools/build-app.sh lifts it
 # on base/windows-x64.
-# node    strict, in Node (the null back end, which runs no shader): the lines without " gpu ", its 2 shaders translated
+# node    strict, in Node (the null back end, which runs no shader): the lines without " gpu ", its 6 shaders translated
 #         at run time, exit 0 (119 where a record is inconsistent).
 # chrome  in headless Chrome (WebGPU): all the lines of fixtures/d3d11-views/expected.txt, no WebGPU error, and
 #         a second start makes the pipelines the first one recorded, none failing. On a device
@@ -31,7 +32,7 @@ if has node; then
   t=$(grep -c 'translated at run time' $o)
   if [ $rc != 0 ]; then result node views FAIL "exit $rc: $o"
   elif ! cmp -s <(lines $o | grep -v ' gpu ') <(grep -v ' gpu ' $want); then result node views FAIL "prints otherwise than $want: $o"; diff <(lines $o | grep -v ' gpu ') <(grep -v ' gpu ' $want) | head -4
-  elif [ "$t" != 2 ] || grep -q 'no translation' $o; then result node views FAIL "$t of its 2 shaders translated at run time: $o"
+  elif [ "$t" != 6 ] || grep -q 'no translation' $o; then result node views FAIL "$t of its 6 shaders translated at run time: $o"
   else result node views PASS "$t shaders translated, all records consistent"; fi
   ran=1
 fi
@@ -45,11 +46,11 @@ if has chrome; then
     elif grep -q -e '^gpu: WebGPU error' -e 'no translation' -e '^gpu: compute pipeline ' -e '^page exception' $o; then result chrome views FAIL "$(grep -e '^gpu: WebGPU error' -e 'no translation' -e '^gpu: compute pipeline ' -e '^page exception' $o | head -1 | cut -c1-200)"
     elif ! cmp -s <(lines $o) $want; then result chrome views FAIL "prints otherwise than $want: $o"; diff <(lines $o) $want | head -6
     elif [ -n "$tier1" ] && ! grep -q '^gpu skipped: {"a rgb10a2unorm texture written as texture_storage_2d<rgba16float, write>":1}' $o; then result chrome views FAIL "the draw left out is not named: $o"
-    else result chrome views PASS "$(lines $o | grep -c ': 64 of 64 texels right, 64 pixels drawn$') formats written by a pixel shader$tier1"; fi
+    else result chrome views PASS "$(lines $o | grep -c ': 64 of 64 texels right, 64 pixels drawn$') formats written by a pixel shader$tier1; $(lines $o | grep -c "compute shader's.*64 .*64 .*64 .*64 ") by a compute shader's integers, $(lines $o | grep -c 'atomic.*: 64 of 64') textures added to"; fi
     # again with the same profile: the pipelines of the first run's record, each format's shader among them, made ahead
     rm -rf "$d/profile"; for n in 1 2; do CHROME="$chrome" CHROME_PROFILE=$d/profile PORT=${PORT:-8671} SW_STRICT=1 SW_CLOCK=16667 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $app $d/views.exe > $d/again$n.txt 2>&1; rc=$?; done
     # (made: by the warm-up; before: a draw asked for one first, which is as good)
-    w=$(grep -o 'warm-up: [0-9]* of [0-9]* recorded made.*; foresight' $d/again2.txt); n=$(grep -c 64.pixels $want)
+    w=$(grep -o 'warm-up: [0-9]* of [0-9]* recorded made.*; foresight' $d/again2.txt); n=$(grep -c '64 pixels' $want)
     made=$(sed -n 's/^warm-up: \([0-9]*\) of.*/\1/p' <<< "$w"); before=$(sed -n 's/.*, \([0-9]*\) drawn with before.*/\1/p' <<< "$w"); of=$(sed -n 's/^warm-up: [0-9]* of \([0-9]*\) .*/\1/p' <<< "$w")
     if [ $rc != 0 ] || ! cmp -s <(lines $d/again2.txt) $want || [ "$of" != "$n" ] || [ "$((made + before))" != "$n" ] || grep -q failed <<< "$w"; then result chrome warm-up FAIL "$w: $d/again2.txt"
     else result chrome warm-up PASS "$n recorded pipelines made, none failed"; fi
