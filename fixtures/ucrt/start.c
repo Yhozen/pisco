@@ -121,7 +121,8 @@ static void number_texts(void) {
   printf("_ftime64_s: %d, the time %s, milliseconds %s; without a place %d\n", r5, now.time - before <= 1 ? "is _time64's" : "is another", now.millitm < 1000 ? "below 1000" : "wrong", _ftime64_s(0));
   FILE *there = fopen("there.txt", "w"); fclose(there); errno = 0; int is = _waccess(L"there.txt", 0), not = _waccess(L"not-there.txt", 0); printf("_waccess: of a file %d, of none %d (errno %d)\n", is, not, errno); remove("there.txt");
   FILETIME f1 = {0xFFFFFFFF, 1}, f2 = {0, 2}; printf("CompareFileTime: %ld %ld %ld\n", CompareFileTime(&f1, &f2), CompareFileTime(&f1, &f1), CompareFileTime(&f2, &f1));
-  OFSTRUCT of = {0}; SetLastError(0); int old = OpenFile("nothing.txt", &of, OF_READ); printf("OpenFile: %d, a reason: %s\n", old, of.nErrCode && of.nErrCode == GetLastError() ? "yes" : "no");
+  OFSTRUCT of = {0}; fclose(fopen("there.txt", "w")); int found = OpenFile("there.txt", &of, OF_EXIST), why = of.nErrCode; SetLastError(0); int gone = OpenFile("nothing.txt", &of, OF_EXIST);
+  printf("OpenFile, is it there: %s (error %d), %d (error %d, %lu)\n", found != HFILE_ERROR ? "yes" : "no", why, gone, of.nErrCode, GetLastError()); remove("there.txt");
   SYSTEMTIME day = {2026, 12, 1, 21, 0, 0, 0, 0}; char date[16] = ""; int need = GetDateFormatA(LOCALE_USER_DEFAULT, DATE_SHORTDATE, &day, 0, date, 16); printf("GetDateFormatA: %d \"%s\"\n", need, date);
 }
 static void pictures(void) {

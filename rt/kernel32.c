@@ -692,13 +692,6 @@ IMP(kernel32, GetTickCount) { if (rt_clock_virtual()) { rt_clock_polled(); RET((
 IMP(kernel32, GetTickCount64) { RET(rt_clock_virtual() ? rt_uptime_us() / 1000 : (u64)(host_now_us() / 1000)); }
 #undef rt_clock_virtual
 #endif
-// (name, OFSTRUCT *, style): Windows 3's way to open a file, not answered: HFILE_ERROR, and the reason (not supported) in
-// the structure too (its size, then at +2 the error)
-IMP(kernel32, OpenFile) {
-  if (rt_trace) rt_log("OpenFile(%s): not supported", GSTR(ARG(0)));
-  if (ARG(1)) { memset((void *)GP(ARG(1)), 0, 136); M8(ARG(1)) = 136; M16(ARG(1) + 2) = 50; }
-  SET_LAST_ERROR(50); RET(0xFFFFFFFFu);
-}
 IMP(kernel32, CompareFileTime) { u64 a = M64(ARG(0)), b = M64(ARG(1)); RET(a < b ? (u64)-1 : a > b); }
 IMP(kernel32, GetSystemTimeAsFileTime) { M64(ARG(0)) = filetime_now(); }
 IMP(kernel32, GetSystemTimePreciseAsFileTime) { M64(ARG(0)) = filetime_now(); }
