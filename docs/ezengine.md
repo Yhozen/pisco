@@ -853,9 +853,10 @@ page. vkd3d's disassembler (`vkd3d-compiler -b d3d-asm`) was kept as a reference
 
 **How it translates.**
 
-- Registers (`r`, `v`, `o`, `x`, `icb`) are `vec4<u32>`, as the bytecode is typeless; each instruction reads its
-  operands as `f32`, `i32` or `u32` by `bitcast`. Float immediates are literals; a NaN or an infinity is
-  `_bf(<bits>)`, a function call, because Tint refuses a constant expression that is not finite, and so are the
+- Registers (`r`, `v`, `o`, `x`) and the rows of a table (`icb`,
+  [spec/shaders.md](spec/shaders.md#a-table-of-constants)) are `vec4<u32>`, as the bytecode is typeless; each
+  instruction reads its operands as `f32`, `i32` or `u32` by `bitcast`. Float immediates are literals; a NaN or an
+  infinity is `_bf(<bits>)`, a function call, because Tint refuses a constant expression that is not finite, and so are the
   literals of an instruction WGSL would evaluate while compiling (1/0, the root of a negative).
 - The body is `fn run()`; `main` copies the stage's inputs into registers, calls it and builds the outputs.
 - Vertex inputs are at their signature register as location. A vertex shader's outputs and a pixel shader's inputs

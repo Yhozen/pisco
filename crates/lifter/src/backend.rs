@@ -83,8 +83,8 @@ pub(crate) const PIECE: char = '\u{1}';
 /// function itself (`f_<entry>`, or `b_<entry>` when soft entries share the body) runs the parts in turn, so a loop
 /// that crosses parts does not grow the stack. The parts are cut at labels, in address order, so the part that holds
 /// a label is known by the label's address. The flags go from part to part through `fp_`; the registers are in `c`
-/// already. Only for bodies whose one local is the flags (no landing pads, not a Linux app's, a DOS program's or a
-/// machine's), and whose returns are plain `return;` (no LIFTER_MUSTTAIL). Each part may go to a file of its own (PIECE).
+/// already. Only for bodies whose one local is the flags (no landing pads, not a Linux app's or a
+/// DOS program's), and whose returns are plain `return;` (no LIFTER_MUSTTAIL). Each part may go to a file of its own (PIECE).
 pub(crate) fn split_body(entry: u64, head: &str, body: &str, plain: bool) -> String {
     // the body's lines, cut before a label once a part has its size
     let label_of = |l: &str| -> Option<u64> { l.strip_prefix("L_").and_then(|r| r.strip_suffix(":;")).and_then(|h| u64::from_str_radix(h, 16).ok()) };
@@ -158,33 +158,4 @@ pub(crate) fn split_body(entry: u64, head: &str, body: &str, plain: bool) -> Str
     s
 }
 
-/// A machine's image: each store of an instruction's C (`M64(a)=(v);`, reads and writes being one macro in a
-/// program) as a call (`MW64(a,(v));`), so that the MMU knows a write and a device's register sees it.
-pub(crate) fn machine_stores(s: &str) -> String {
-    const NAMES: [&str; 7] = ["MF32", "MF64", "M8", "M16", "M32", "M64", "MV"];
-    let b = s.as_bytes();
-    let close = |from: usize| -> usize { // the index of the ')' closing the '(' before `from`
-        let mut depth = 1; let mut k = from;
-        while k < b.len() { match b[k] { b'(' => depth += 1, b')' => { depth -= 1; if depth == 0 { return k; } } _ => {} } k += 1; }
-        panic!("unbalanced parentheses in {s}");
-    };
-    let mut out = String::new(); let mut k = 0;
-    while k < b.len() {
-        let at = NAMES.iter().find(|n| s[k..].starts_with(&format!("{n}(")) && (k == 0 || !(b[k - 1].is_ascii_alphanumeric() || b[k - 1] == b'_')));
-        let Some(name) = at else { out.push(b[k] as char); k += 1; continue };
-        let open = k + name.len() + 1; let end = close(open);
-        let inner = machine_stores(&s[open..end]);
-        if b.get(end + 1) == Some(&b'=') && b.get(end + 2) != Some(&b'=') {
-            // the value: up to the `;` (or the end of the enclosing group) at this depth
-            let mut depth = 0i32; let mut e = end + 2;
-            while e < b.len() { match b[e] { b'(' | b'{' | b'[' => depth += 1, b')' | b'}' | b']' => { if depth == 0 { break; } depth -= 1; } b';' if depth == 0 => break, _ => {} } e += 1; }
-            out.push_str(&format!("MW{}({inner},({}))", &name[1..], machine_stores(&s[end + 2..e])));
-            k = e;
-        } else {
-            out.push_str(&format!("{name}({inner})"));
-            k = end + 1;
-        }
-    }
-    out
-}
 

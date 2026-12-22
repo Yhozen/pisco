@@ -22,7 +22,7 @@ mod a64 {
     pub fn lift(_: &std::path::Path, _: &std::path::Path) -> Result<(), String> { Err(WHY.into()) }
 }
 mod backend;
-use backend::{has_loop, local_regs, local_regs_fn, machine_stores, part_bytes, split_body, PIECE};
+use backend::{has_loop, local_regs, local_regs_fn, part_bytes, split_body, PIECE};
 mod avx;
 mod dos;
 mod eh32;
@@ -56,19 +56,12 @@ struct Image {
     elf: bool,
     /// an ELF: the function starts its symbols and its unwind tables (.eh_frame) name
     seeds: Vec<u64>,
-    /// a machine's image: the symbols its runtime and the lifter look for (common_startup_64, early_top_pgt,
-    /// __switch_to_asm), as (address, size)
-    named: BTreeMap<String, (u64, u64)>,
-    /// a machine's image: immediates the kernel patches at boot (Linux's runtime constants: the sections
-    /// runtime_ptr_* and runtime_shift_*), by the address of the immediate; they are read from memory
+    /// a DOS app: the immediates and displacements its own code writes over (dos.rs), by address; read from memory
     patched: BTreeSet<u64>,
     /// an ELF: the C library's setjmp (1), sigsetjmp (2) and longjmp (3), by their symbols
     jumps: BTreeMap<u64, u8>,
     /// a PS5 app (ps5.rs): imports from the system's libraries by NID, relocations whose values the image keeps
     ps5: bool,
-    /// --machine: the image of a machine's own software (an operating system's kernel, rt/microvm-x64): it stays at
-    /// its link addresses, which are not addresses of the module's memory (the machine has page tables)
-    machine: bool,
     /// a PS5 app: the value each relocation (`relocs`, in the same order) makes, at the image's base
     reloc_values: Vec<u64>,
     /// a DOS app (dos.rs): an LE program a DOS extender ran; its fixups (address, value, width) and its first stack
@@ -78,7 +71,7 @@ struct Image {
 }
 
 impl Image {
-    fn load(data: &[u8], machine: bool) -> Result<Image, String> {
+    fn load(data: &[u8]) -> Result<Image, String> {
         if ps5::is_ps5(data) {
             return Image::from_ps5_elf(data);
         }
@@ -86,7 +79,7 @@ impl Image {
             return Image::from_le(data);
         }
         if data.starts_with(b"\x7fELF") {
-            return Image::from_elf(data, machine);
+            return Image::from_elf(data);
         }
         match PeFile64::parse(data) {
             Ok(pe) => Image::from_pe(&pe, 64),
@@ -139,7 +132,7 @@ impl Image {
         let size = u64::from(object::read::pe::ImageOptionalHeader::size_of_image(opt));
         let characteristics = pe.nt_headers().file_header().characteristics.get(LE);
         let mut img = Image { bits, base, entry, sections, text, pdata: BTreeMap::new(), unwind: BTreeMap::new(), imports: Vec::new(), relocs, raw, orig_base: base, dirs, stack_reserve,
-            fixed: characteristics & 1 != 0, size, is_dll: characteristics & 0x2000 != 0, exports: Vec::new(), ranges: vec![(base, base + size)], elf: false, seeds: Vec::new(), jumps: BTreeMap::new(), ps5: false, machine: false, named: BTreeMap::new(), patched: BTreeSet::new(), reloc_values: Vec::new(), dos: false, dos_fixups: Vec::new(), dos_stack: 0 };
+            fixed: characteristics & 1 != 0, size, is_dll: characteristics & 0x2000 != 0, exports: Vec::new(), ranges: vec![(base, base + size)], elf: false, seeds: Vec::new(), jumps: BTreeMap::new(), ps5: false, patched: BTreeSet::new(), reloc_values: Vec::new(), dos: false, dos_fixups: Vec::new(), dos_stack: 0 };
         if let Some(Some(table)) = pe.export_table().ok() {
             if let Ok(list) = table.exports() {
                 for e in list {
@@ -185,7 +178,7 @@ impl Image {
     /// A Linux app: a statically linked x86-64 ELF that is not position-independent. Its loadable segments are the
     /// "sections"; the functions are found from its symbols and its unwind tables, then as in a PE (call targets,
     /// code addresses in data).
-    fn from_elf(data: &[u8], machine: bool) -> Result<Image, String> {
+    fn from_elf(data: &[u8]) -> Result<Image, String> {
         use object::elf;
         use object::read::elf::{ElfFile64, FileHeader, ProgramHeader};
         use object::{ObjectSymbol, SymbolKind};
@@ -204,24 +197,15 @@ impl Image {
             raw.push(off);
             if p.p_flags(en) & elf::PF_X != 0 { text.push((va, va + memsz)); }
         }
-        // an image in the upper half of the address space is a machine's own (a kernel), said so or not
-        let machine = machine || sections.iter().any(|s| s.0 >> 47 != 0);
-        if machine {
-            // a kernel's executable segment holds its read-only data too: its code is what its sections say is code
-            use object::{Object, ObjectSection, SectionFlags};
-            text = file.sections().filter(|s| matches!(s.flags(), SectionFlags::Elf { sh_flags } if sh_flags & u64::from(elf::SHF_EXECINSTR) != 0)).map(|s| (s.address(), s.address() + s.size())).collect();
-        }
+        // (an image in the upper half of the address space is a kernel's: the runtime that ran one was removed)
+        if sections.iter().any(|s| s.0 >> 47 != 0) { return Err("a kernel's image: no runtime runs one (docs/folded.md#microvm-removed)".into()); }
         let base = sections.iter().map(|s| s.0).min().ok_or("no loadable segment")? & !0xFFF;
         let size = ((sections.iter().map(|s| s.0 + s.2).max().unwrap() + 0xFFF) & !0xFFF) - base;
         let mut img = Image { bits: 64, base, entry: h.e_entry(en), sections, text, pdata: BTreeMap::new(), unwind: BTreeMap::new(), imports: Vec::new(), relocs: Vec::new(), raw, orig_base: base,
-            dirs: Vec::new(), stack_reserve: 8 << 20, fixed: true, size, is_dll: false, exports: Vec::new(), ranges: vec![(base, base + size)], elf: true, seeds: Vec::new(), jumps: BTreeMap::new(), ps5: false, machine, named: BTreeMap::new(), patched: BTreeSet::new(), reloc_values: Vec::new(), dos: false, dos_fixups: Vec::new(), dos_stack: 0 };
+            dirs: Vec::new(), stack_reserve: 8 << 20, fixed: true, size, is_dll: false, exports: Vec::new(), ranges: vec![(base, base + size)], elf: true, seeds: Vec::new(), jumps: BTreeMap::new(), ps5: false, patched: BTreeSet::new(), reloc_values: Vec::new(), dos: false, dos_fixups: Vec::new(), dos_stack: 0 };
         // symbols: functions, and the labels of hand-written assembly (no type)
         for sym in file.symbols() {
             let a = sym.address();
-            if machine && (matches!(sym.name().unwrap_or(""), "common_startup_64" | "early_top_pgt" | "__switch_to_asm" | "do_task_dead" | "early_idt_handler_array" | "irq_entries_start" | "spurious_entries_start")
-                || sym.name().unwrap_or("").starts_with("__SCT__")) {
-                img.named.insert(sym.name().unwrap_or("").to_string(), (a, sym.size()));
-            }
             if !img.is_code(a) || !matches!(sym.kind(), SymbolKind::Text | SymbolKind::Unknown | SymbolKind::Label) { continue; }
             img.seeds.push(a);
             match sym.name().unwrap_or("") {
@@ -273,36 +257,6 @@ impl Image {
                 }
                 at += 4 + len;
             }
-        }
-        if machine {
-            // Linux's runtime constants: each entry the address of an immediate, relative to the entry
-            use object::{Object, ObjectSection};
-            for sec in file.sections().filter(|s| s.name().is_ok_and(|n| n.starts_with("runtime_ptr_") || n.starts_with("runtime_shift_"))) {
-                let (va, d) = (sec.address(), sec.data().map_err(|e| e.to_string())?);
-                for (k, e) in d.chunks_exact(4).enumerate() {
-                    img.patched.insert((va + 4 * k as u64).wrapping_add(i32::from_le_bytes(e.try_into().unwrap()) as i64 as u64));
-                }
-            }
-            // a kernel's exception table (Linux's __ex_table: {insn, fixup, data}, each relative to its own field): the
-            // fix-up addresses are entered by address when a fault is fixed up, so each is a function's start
-            if let Some(sec) = file.section_by_name("__ex_table") {
-                let (va, d) = (sec.address(), sec.data().map_err(|e| e.to_string())?);
-                for (k, e) in d.chunks_exact(12).enumerate() {
-                    let fixup = (va + 12 * k as u64 + 4).wrapping_add(i32::from_le_bytes(e[4..8].try_into().unwrap()) as i64 as u64);
-                    if img.is_code(fixup) { img.seeds.push(fixup); }
-                }
-            }
-        }
-        img.seeds.sort();
-        img.seeds.dedup();
-        // a label of hand-written assembly has no size: it reaches to the next function
-        let seeds = img.seeds.clone();
-        for (a, n) in img.named.values_mut() {
-            if *n == 0 { *n = seeds.iter().find(|&&s| s > *a).map(|s| s - *a).unwrap_or(4096); }
-        }
-        // Linux's arrays of interrupt entry stubs: the IDT points at each stub, which no symbol names
-        for (name, stride) in [("early_idt_handler_array", 9u64), ("irq_entries_start", 8), ("spurious_entries_start", 8)] {
-            if let Some(&(a, n)) = img.named.get(name) { for k in 0..n / stride { img.seeds.push(a + k * stride); } }
         }
         img.seeds.sort();
         img.seeds.dedup();
@@ -385,12 +339,6 @@ impl Func {
 /// A jump into another lifted function: a call that does not come back here. With LIFTER_MUSTTAIL set, a tail call
 /// (wasm's return_call), so that a chain of such jumps (an interpreter's handlers and its shared dispatch) does not
 /// grow the host's stack; otherwise a call and a return.
-/// LIFTER_MUSTTAIL=2: an indirect jump too (`jmp reg` with no table): the runtime finds the target's function
-/// (rt_resolve, which tabc-pisco's runtime has) and the jump is a tail call to it.
-fn musttail_indirect() -> bool {
-    static M: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *M.get_or_init(|| std::env::var("LIFTER_MUSTTAIL").map(|v| v == "2").unwrap_or(false))
-}
 /// `pass`: the target reads the flags before it writes them (flags_in): they go in the Cpu (`c->jf`) first.
 fn tail_jump(t: u64, dos: bool, pass: bool) -> String {
     static MUSTTAIL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -1637,12 +1585,6 @@ fn jump_tables32(img: &Image, f: &Func, pending: &[u64]) -> Vec<(u64, Vec<u64>, 
     }
     out
 }
-/// A machine's task switch: `mov rsp, [mem]` in __switch_to_asm. Each task has a host stack of its own
-/// (rt/microvm-x64/run.c): the runtime switches them there.
-fn is_switch(img: &Image, i: &Instruction) -> bool {
-    img.machine && i.mnemonic() == Mnemonic::Mov && i.op_count() == 2 && i.op_kind(0) == OpKind::Register && i.op0_register() == Register::RSP && i.op_kind(1) == OpKind::Memory
-        && img.named.get("__switch_to_asm").is_some_and(|&(a, n)| i.ip() >= a && i.ip() < a + n.max(1))
-}
 /// `jmp dword ptr [I*4+table]`: the form of a `switch` in 32-bit code.
 fn is_table_jump(i: &Instruction) -> bool {
     i.op0_kind() == OpKind::Memory && i.memory_base() == Register::None && i.memory_index() != Register::None && i.memory_index_scale() == 4 && i.segment_prefix() == Register::None
@@ -1782,9 +1724,6 @@ fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTree
                     FlowControl::Next => {}
                     FlowControl::Call if ins.mnemonic() == Mnemonic::Syscall => {
                         f.leaders.insert(next); f.rets.insert(next); // the runtime's (rt_syscall): it returns here
-                        // a machine's program: the kernel restarts a system call a signal interrupted by sending the
-                        // program back to the `syscall` itself, after the handler (an address to enter, too)
-                        if img.machine { f.leaders.insert(ip); f.rets.insert(ip); }
                     }
                     FlowControl::Call => {
                         if !m32 {
@@ -1847,7 +1786,7 @@ fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTree
                         if m32 {
                             pending.push(ip);
                         } else {
-                            let pe = ins.op0_kind() == OpKind::Register && !img.elf && !img.machine && !img.dos;
+                            let pe = ins.op0_kind() == OpKind::Register && !img.elf && !img.dos;
                             let found = if ins.op0_kind() == OpKind::Register { jump_table_any(img, &in_piece(&f.insns, own_piece(ip)), &ins, piece(ip).or_else(|| if img.elf { entries.range(entry + 1..).next().map(|&e| (entry, e)) } else { None }), false) }
                                 else if img.elf { jump_table_abs64(img, &f.insns, &ins, entry).map(|t| (t, true)) } else { None };
                             match found {
@@ -1861,27 +1800,9 @@ fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTree
                         }
                         break;
                     }
-                    // (one before another function's start, as a BUG()'s ud2 or the int3s between functions, ends this one)
-                    FlowControl::Interrupt | FlowControl::Exception if img.machine && matches!(ins.mnemonic(), Mnemonic::Int3 | Mnemonic::Int | Mnemonic::Ud2 | Mnemonic::Into) => {
-                        // (and int3 followed by int3 is padding: the fill between functions and up to an alignment)
-                        if entries.contains(&next) || !img.is_code(next) || ins.mnemonic() == Mnemonic::Int3 && img.u8(next) == Some(0xCC) { break; }
-                        // a handler may also come back there by a return, or past the 5-byte call or jump an int3 stands
-                        // for (Linux emulates one at an int3 while it patches code, and so does its boot's self-test)
-                        f.leaders.insert(next); f.rets.insert(next);
-                        if ins.mnemonic() == Mnemonic::Int3 { f.leaders.insert(ip + 5); f.rets.insert(ip + 5); }
-                    }
                     // a DOS app: `int n` calls DOS, the BIOS or the extender (rt/dos/), which return to the next instruction
                     FlowControl::Interrupt if img.dos && ins.mnemonic() == Mnemonic::Int => { f.leaders.insert(next); }
                     _ => break, // ret, int3, ud2, ...
-                }
-                // a machine's task switch (__switch_to_asm's load of the next task's stack): a new task starts after it
-                if is_switch(img, &ins) { f.leaders.insert(next); f.rets.insert(next); }
-                // a machine's halt: a snapshot taken while the CPU waits there goes on after it (rt/microvm-x64/snapshot.c)
-                if img.machine && ins.mnemonic() == Mnemonic::Hlt && img.is_code(next) { f.leaders.insert(next); f.rets.insert(next); }
-                // a machine's jump back: an interrupt is taken on it (rt/cpu.h POLL), and the code goes on at its target,
-                // where the kernel may also send it back later (after a signal's handler): a return address
-                if img.machine && matches!(ins.flow_control(), FlowControl::UnconditionalBranch | FlowControl::ConditionalBranch) && ins.op0_kind() == OpKind::NearBranch64 && ins.near_branch_target() <= ip {
-                    f.rets.insert(ins.near_branch_target());
                 }
                 if m32 && outside(next) {
                     break; // runs into another function: emitted as a call to it
@@ -2361,10 +2282,9 @@ impl Emit<'_> {
     fn cond_of(&self, cc: ConditionCode) -> String {
         self.lazy.and_then(|l| l.cond(cc)).unwrap_or_else(|| cond(cc).to_string())
     }
-    /// An integer instruction of 8 to 64 bits on registers, memory and immediates, outside a machine's image (whose
-    /// memory reads go through its MMU, and whose flags may be taken at an interrupt) and a DOS program's patched code
+    /// An integer instruction of 8 to 64 bits on registers, memory and immediates, outside a DOS program's patched code
     fn lazy_ok(&self, i: &Instruction) -> bool {
-        !self.img.machine && PATCH.with(|p| p.get()) == [0; 4] && i.op_count() >= 1
+        PATCH.with(|p| p.get()) == [0; 4] && i.op_count() >= 1
             && (0..i.op_count()).all(|n| match i.op_kind(n) { OpKind::Register => i.op_register(n).is_gpr(), OpKind::Memory => true, k => is_imm(k) })
             && matches!(opsize(i, 0), 1 | 2 | 4 | 8)
     }
@@ -2386,11 +2306,6 @@ impl Emit<'_> {
                 if self.img.dos && m == M::Call && (s.contains("rt_call(") || s.contains("dos_call_far(") || s.contains(");f_")) {
                     return if s.ends_with("return;") { format!("c->eflags=eflags_get(c,&f);{s}") } else { format!("c->eflags=eflags_get(c,&f);{s}eflags_set(c,&f,c->eflags);") };
                 }
-                return s;
-            }
-        }
-        if self.img.machine {
-            if let Some(s) = self.machine_insn(i) {
                 return s;
             }
         }
@@ -2427,7 +2342,7 @@ impl Emit<'_> {
                 format!("M{}({})", if t == "f64" { "F64" } else { "F32" }, ea(i))
             }
         };
-        if let Some(s) = extra(i, self.img.elf, self.img.machine) {
+        if let Some(s) = extra(i, self.img.elf) {
             return s;
         }
         let simple_v: Option<(&str, &str)> = match m {
@@ -2595,15 +2510,6 @@ impl Emit<'_> {
             M::Xchg => format!("{{u{bits} t={};{}{}}}", rd(i, 0), wr(i, 0, &rd(i, 1)), wr(i, 1, "t")),
             M::Push => format!("{{u64 t={};PUSH64(t);}}", if is_imm(i.op_kind(0)) { format!("0x{:x}ull", i.immediate(0)) } else { rd(i, 0) }),
             M::Pop => format!("{{u64 t=POP64();{}}}", wr(i, 0, "t")),
-            M::Call if self.img.machine => {
-                // a machine's image: a callee that comes back on another stack, from another return address than this
-                // call's, is a task switch the runtime did not see (one that moved the stack on purpose, as Linux's
-                // error_entry, returned through this call's own address)
-                let call = if i.op_kind(0) == OpKind::NearBranch64 && entries.contains(&i.near_branch_target()) { format!("f_{:x}(c);", i.near_branch_target()) }
-                    else if i.op_kind(0) == OpKind::NearBranch64 { format!("rt_call(c,0x{:x}ull);", i.near_branch_target()) } else { "rt_call(c,t);".into() };
-                let target = if i.op_kind(0) == OpKind::NearBranch64 { String::new() } else { format!("u64 t={};", rd(i, 0)) };
-                format!("{{{target}u64 sp_=R[RSP];PUSH64(0x{:x}ull);{call}if(__builtin_expect(R[RSP]!=sp_,0))rt_check_return(c,0x{:x}ull,0x{:x}ull,sp_);}}", i.next_ip(), i.ip(), i.next_ip())
-            }
             M::Call if i.op_kind(0) == OpKind::NearBranch64 && entries.contains(&i.near_branch_target()) => format!("PUSH64(0x{:x}ull);f_{:x}(c);", i.next_ip(), i.near_branch_target()),
             M::Call if i.op_kind(0) == OpKind::NearBranch64 => format!("PUSH64(0x{:x}ull);rt_call(c,0x{:x}ull);", i.next_ip(), i.near_branch_target()),
             // a call through an import slot the lifter bound to a function of another image lifted with this one: that
@@ -2641,12 +2547,12 @@ impl Emit<'_> {
                     s.push('}');
                 }
                 // (an import thunk, `jmp [slot]`, to a function of another image lifted with this one: LF6, as a call's)
-                if i.is_ip_rel_memory_operand() && !self.img.machine {
+                if i.is_ip_rel_memory_operand() {
                     if let Some(t) = self.bound.get(&i.ip_rel_memory_address()).filter(|t| entries.contains(t)) {
                         write!(s, "if(__builtin_expect(t==0x{t:x}ull,1)){{{}}}", tail_jump(*t, false, self.flags_in.contains(t))).unwrap();
                     }
                 }
-                s.push_str(if self.img.machine && musttail_indirect() { "{void(*fn_)(Cpu*)=rt_resolve(c,t);__attribute__((musttail)) return fn_(c);}}" } else { "rt_call(c,t);return;}" });
+                s.push_str("rt_call(c,t);return;}");
                 s
             }
             _ if i.flow_control() == FlowControl::ConditionalBranch && i.condition_code() != ConditionCode::None => {
@@ -2716,8 +2622,7 @@ impl Emit<'_> {
     /// 64-bit code: an instruction with an operand that is no general, vector or x87 register (the emitters below
     /// number a register without looking at its kind: `mov cr3, rax` would write RBX). In a program, a segment
     /// register reads as the selector the system keeps there and takes a write without effect (the bases are the
-    /// runtime's: c->fs_base, c->gs_base). Control, debug, MMX and mask registers, and every such operand in a
-    /// machine's image (rt/microvm-x64 will give them their meaning), are not lifted.
+    /// runtime's: c->fs_base, c->gs_base). Control, debug, MMX and mask registers are not lifted.
     fn foreign64(&mut self, i: &Instruction) -> Option<String> {
         use Mnemonic as M;
         let odd = |r: Register| !(r.is_gpr() || r.is_xmm() || r.is_ymm() || r.is_st());
@@ -2725,7 +2630,7 @@ impl Emit<'_> {
         if regs.is_empty() {
             return None;
         }
-        if self.img.machine || !regs.iter().all(|r| r.is_segment_register()) {
+        if !regs.iter().all(|r| r.is_segment_register()) {
             return Some(self.not_lifted(i));
         }
         // the selectors of a 64-bit user program: Windows (FS 0x53, the others its data segment) or Linux
@@ -2740,78 +2645,6 @@ impl Emit<'_> {
             M::Push if seg(0) => format!("PUSH64(0x{:x}ull);", sel(i.op_register(0))),
             M::Pop if seg(0) => "R[RSP]+=8;".into(),
             _ => self.not_lifted(i),
-        })
-    }
-
-    /// A machine's image (rt/microvm-x64): the instructions of the system, each a call of the runtime's machine.
-    /// None: not one of them (the emitters shared with programs lift it).
-    fn machine_insn(&mut self, i: &Instruction) -> Option<String> {
-        use Mnemonic as M;
-        let (ip, next) = (i.ip(), i.next_ip());
-        let reg = |n: u32| i.op_kind(n) == OpKind::Register;
-        let ctl = |r: Register| r.is_cr() || r.is_dr();
-        let seg_index = |r: Register| match r { Register::ES => 0, Register::CS => 1, Register::SS => 2, Register::DS => 3, Register::FS => 4, _ => 5 };
-        let port = || if reg(0) && i.op0_register() == Register::DX || i.op_count() > 1 && reg(1) && i.op_register(1) == Register::DX && i.mnemonic() == M::In { "(u16)R[RDX]".to_string() }
-            else { format!("0x{:x}", if i.mnemonic() == M::In { i.immediate(1) } else { i.immediate(0) }) };
-        // an immediate the kernel patches at boot (a runtime constant): the value it holds now
-        if i.mnemonic() == M::Mov && i.op_count() == 2 && i.op_kind(1) == OpKind::Immediate64 && self.img.patched.contains(&(next - 8)) {
-            return Some(wr(i, 0, &format!("M64(0x{:x}ull)", next - 8)));
-        }
-        if matches!(i.mnemonic(), M::Shr | M::Shl | M::Sar) && i.op_count() == 2 && i.op_kind(1) == OpKind::Immediate8 && self.img.patched.contains(&(next - 1)) {
-            let bits = opsize(i, 0) * 8;
-            return Some(wr(i, 0, &format!("{}{bits}(&f,{},(u8)M8(0x{:x}ull))", format!("{:?}", i.mnemonic()).to_lowercase(), rd(i, 0), next - 1)));
-        }
-        // far jumps and calls (to real mode, to another segment): not the machine's
-        if i.is_jmp_far() || i.is_jmp_far_indirect() || i.is_call_far() || i.is_call_far_indirect() { return Some(self.not_lifted(i)); }
-        Some(match i.mnemonic() {
-            M::Cli => "mc_rflags&=~0x200ull;".into(),
-            M::Sti => "rt_sti(c);".into(),
-            M::Hlt => format!("rt_hlt(c,0x{next:x}ull);"),
-            M::Pushfq => "PUSH64(flags_get64(&f));".into(),
-            M::Popfq => "flags_set64(c,&f,POP64());".into(),
-            M::Iretq => "rt_iret(c);return;".into(),
-            M::Sysretq => "rt_sysret(c);return;".into(),
-            M::Swapgs => "rt_swapgs(c);".into(),
-            M::Wrmsr => "rt_wrmsr(c,ip_);".into(),
-            M::Rdmsr => "rt_rdmsr(c,ip_);".into(),
-            M::Syscall => format!("rt_syscall_m(c,0x{next:x}ull,&f);"),
-            M::Int3 => format!("rt_exc(c,3,0,0x{next:x}ull,0x{next:x}ull);"),
-            M::Int => format!("rt_exc(c,0x{:x},0,0x{next:x}ull,0x{next:x}ull);", i.immediate(0) & 0xFF),
-            M::Ud2 => format!("rt_exc(c,6,0,0x{ip:x}ull,0x{next:x}ull);"),
-            M::Invlpg => format!("rt_invlpg(c,{});", ea(i)),
-            M::Lgdt | M::Lidt | M::Sgdt | M::Sidt => format!("rt_{}(c,{});", format!("{:?}", i.mnemonic()).to_lowercase(), ea(i)),
-            M::Ltr => format!("rt_ltr(c,(u16){});", rd(i, 0)),
-            M::Str => wr(i, 0, "rt_str(c)"),
-            M::Lldt => String::new(),
-            M::Sldt => wr(i, 0, "0"),
-            M::In => wr(i, 0, &format!("rt_in(c,{},{})", port(), i.op_register(0).size())),
-            M::Out => format!("rt_out(c,{},{},{});", port(), i.op_register(1).size(), rreg(i.op_register(1))),
-            M::Wbinvd | M::Invd | M::Clflush | M::Clflushopt | M::Clwb | M::Clts | M::Verw | M::Monitor | M::Mwait | M::Monitorx | M::Mwaitx | M::Serialize | M::Xsetbv | M::Lfence | M::Mfence | M::Sfence => {
-                if matches!(i.mnemonic(), M::Lfence | M::Mfence | M::Sfence) { return None; }
-                String::new()
-            }
-            M::Rdpmc => "R[RAX]=0;R[RDX]=0;".into(),
-            M::Fxsave64 | M::Fxsave => format!("fxsave(c,{});", ea(i)),
-            // compared and exchanged in two halves under one of the runtime's locks for 16-byte lines (rt/cpu.h X16_LOCK):
-            // wasm has no 16-byte atomic, and an app's threads run at once (fixtures/memory64 counts four of them)
-            M::Cmpxchg16b => format!("{{u64 x16_={};X16_LOCK(x16_);u64 lo=M64(x16_),hi=M64(x16_+8);f.zf=lo==R[RAX]&&hi==R[RDX];if(f.zf){{MW64(x16_,R[RBX]);MW64(x16_+8,R[RCX]);}}else{{R[RAX]=lo;R[RDX]=hi;}}X16_UNLOCK(x16_);}}", ea(i)),
-            M::Fxrstor64 | M::Fxrstor => format!("fxrstor(c,{});", ea(i)),
-            M::Rdfsbase => wr(i, 0, "c->fs_base"),
-            M::Rdgsbase => wr(i, 0, "c->gs_base"),
-            M::Wrfsbase => format!("c->fs_base={};", rd(i, 0)),
-            M::Wrgsbase => format!("c->gs_base={};", rd(i, 0)),
-            M::Mov if is_switch(self.img, i) => format!("{{u64 v_={};rt_switch(c,v_,0x{next:x}ull);}}", rd(i, 1)),
-            M::Mov if reg(0) && ctl(i.op0_register()) => {
-                let r = i.op0_register();
-                if r.is_cr() { format!("rt_wcr(c,{},{});", r.number(), rd(i, 1)) } else { String::new() }
-            }
-            M::Mov if reg(1) && ctl(i.op_register(1)) => {
-                let r = i.op_register(1);
-                wr(i, 0, &if r.is_cr() { format!("rt_rcr(c,{})", r.number()) } else { "0".into() })
-            }
-            M::Mov if reg(0) && i.op0_register().is_segment_register() => format!("rt_wseg(c,{},(u16){});", seg_index(i.op0_register()), rd(i, 1)),
-            M::Mov if reg(1) && i.op_register(1).is_segment_register() => wr(i, 0, &format!("rt_rseg(c,{})", seg_index(i.op_register(1)))),
-            _ => return None,
         })
     }
 
@@ -2913,7 +2746,7 @@ impl Emit<'_> {
                         write!(s, "if(__builtin_expect(t==0x{t:x}u,1)){{{}}}", goto(*t)).unwrap();
                     }
                 }
-                s.push_str(if self.img.machine && musttail_indirect() { "{void(*fn_)(Cpu*)=rt_resolve(c,t);__attribute__((musttail)) return fn_(c);}}" } else { "rt_call(c,t);return;}" });
+                s.push_str("rt_call(c,t);return;}");
                 s
             }
             M::Leave => "R[RSP]=(u32)R[RBP];R[RBP]=POP32();".into(),
@@ -3054,9 +2887,7 @@ impl Emit<'_> {
         } else if f.pads.is_empty() && self.img.elf {
             // a Linux app: entered at a return address when c->resume says so (rt/linux-x64/start.c, a forked process
             // and a longjmp go on from there)
-            // (RESUME_FLAGS: a runtime that leaves lifted code at a loop's head, and enters it there again, gives the
-            // loop its flags back: rt/cpu.h, GUEST_POLL_FLAGS)
-            // (PROF_FN: nothing, but in a training run's modules: which functions ran, rt/cpu.h)
+            // (PROF_FN and RESUME_FLAGS do nothing, rt/cpu.h: PROF_FN is where backend.rs's local_regs_fn finds the body)
             let mut w = format!("void f_{entry:x}(Cpu*__restrict c){{PROF_FN(0x{entry:x}ull);Flags f={{0}};(void)f;if(__builtin_expect(c->resume!=0,0)){{u64 at=c->resume;c->resume=0;RESUME_FLAGS();switch(at){{");
             for r in f.rets.iter().filter(|r| f.insns.contains_key(r) && f.leaders.contains(r)) {
                 write!(w, "case 0x{r:x}ull:goto L_{r:x};").unwrap();
@@ -3091,14 +2922,6 @@ impl Emit<'_> {
             let first = s.find("Flags f={0};").expect("a function's flags");
             s.replace_range(first..first + "Flags f={0};".len(), "Flags f;eflags_set(c,&f,c->eflags);");
         }
-        if self.img.machine {
-            // the locals the memory macros of a machine's image use (rt/cpu.h): the address of the instruction that
-            // runs, and the TLB of the code's privilege: the kernel's above the canonical hole, the user's below it
-            let first = s.find("Flags f={0};(void)f;").expect("a function's flags");
-            s.insert_str(first + "Flags f={0};(void)f;".len(), &format!("u64 ip_=0x{entry:x}ull;(void)ip_;TlbEntry*const tlb_={};(void)tlb_;", if entry >> 47 != 0 { "mmu_k" } else { "mmu_u" }));
-            // a task that ends (Linux's do_task_dead): its host stack and C stack can go once it has switched away
-            if self.img.named.get("do_task_dead").is_some_and(|v| v.0 == entry) { s = s.replacen(&format!("goto L_{entry:x};\n"), &format!("rt_task_dying(c);goto L_{entry:x};\n"), 1); }
-        }
         if std::iter::once(entry).chain(f.alts.iter().copied()).any(|e| self.flags_in.contains(&e)) {
             // its code reads the flags a jump from another function leaves (flags_in, LF4); they come in `c->jf`
             let first = s.find("Flags f={0};").expect("a function's flags");
@@ -3121,7 +2944,7 @@ impl Emit<'_> {
         // the entry, 8 stores to the Cpu a round; on the way back, none, as with no count.
         // And the function comes back in at that instruction, the loop's one way in: a second way in would make it
         // code the compiler does not treat as a loop.
-        let again_ok = f.pads.is_empty() && f.alts.is_empty() && !self.img.dos && !self.img.machine && again_span() != 0
+        let again_ok = f.pads.is_empty() && f.alts.is_empty() && !self.img.dos && again_span() != 0
             && self.rare.as_ref().map_or(true, |r| r.contains(&entry));
         let mut again: BTreeMap<u64, BTreeSet<u64>> = BTreeMap::new();
         let mut ticks: BTreeSet<u64> = BTreeSet::new();
@@ -3212,17 +3035,6 @@ impl Emit<'_> {
                     }
                 }
             }
-            if self.img.machine && !body.is_empty() {
-                // the instruction's address, for the fault it may raise; its stores as calls (MW64...); an
-                // interrupt is taken at the function's start and at each jump back (rt_poll)
-                // (on a jump back, the interrupt is taken on the edge itself: at its target, which is a label)
-                let back = matches!(i.flow_control(), FlowControl::UnconditionalBranch | FlowControl::ConditionalBranch) && is_near(i) && i.near_branch_target() <= ip;
-                if back {
-                    let t = i.near_branch_target();
-                    body = body.replace(&format!("goto L_{t:x};"), &format!("{{{}(0x{t:x}ull);goto L_{t:x};}}", if flags_live_at(&f.insns, t) { "POLL_F" } else { "POLL" }));
-                }
-                body = format!("ip_=0x{ip:x}ull;{}{}", if ip == entry { format!("POLL(0x{ip:x}ull);") } else { String::new() }, machine_stores(&body));
-            }
             if !body.is_empty() {
                 writeln!(s, "{body}").unwrap();
             }
@@ -3243,7 +3055,7 @@ impl Emit<'_> {
         }
         // a body too large for clang to compile in reasonable time: in parts (split_body)
         let plain = f.alts.is_empty();
-        if f.pads.is_empty() && !self.img.elf && !self.img.dos && !self.img.machine && std::env::var_os("LIFTER_MUSTTAIL").is_none() && s.len() - head_len > part_bytes() {
+        if f.pads.is_empty() && !self.img.elf && !self.img.dos && std::env::var_os("LIFTER_MUSTTAIL").is_none() && s.len() - head_len > part_bytes() {
             // (a body in parts is a loop over its parts already: its jumps back stay as they were)
             let body = s[head_len..].replace("AGAIN_F(", "AGAIN_NO(").replace("AGAIN(", "AGAIN_NO(").replace("AGAIN_TICK();", "");
             return split_body(entry, &s[..head_len], &body, plain);
@@ -3262,7 +3074,7 @@ impl Emit<'_> {
         // in wasm locals across a loop; c->r is shared memory (wasm32-wasip1-threads), so clang may not move a store to
         // it out of a loop by itself. In sync with c->r around each statement that hands c to anyone, and at returns.
         // (Not with a loop that counts its rounds, AGAIN: re-entered through its switch, its body would read rl unset.)
-        if local_regs() != 0 && again.is_empty() && self.img.elf && f.pads.is_empty() && f.alts.is_empty() && !self.img.dos && !self.img.machine && s[..head_len].contains("PROF_FN(")
+        if local_regs() != 0 && again.is_empty() && self.img.elf && f.pads.is_empty() && f.alts.is_empty() && !self.img.dos && s[..head_len].contains("PROF_FN(")
             && (local_regs() == 2 || has_loop(&s, head_len)) {
             let mut t = local_regs_fn(&s, head_len);
             t.push_str("}\n#undef R\n#define R (c->r)\n");
@@ -3879,15 +3691,7 @@ fn main() {
 fn main() { lift() }
 
 fn lift() {
-    // `--entries <file>`: --entry for each hex address of the file (a machine's program: libart names 5,000 functions)
-    let mut args: Vec<String> = Vec::new();
-    let mut raw = std::env::args();
-    while let Some(a) = raw.next() {
-        if a == "--entries" {
-            let f = raw.next().expect("--entries <file>");
-            for v in std::fs::read_to_string(&f).expect("--entries <file>").split_whitespace() { args.push("--entry".into()); args.push(v.to_string()); }
-        } else { args.push(a); }
-    }
+    let args: Vec<String> = std::env::args().collect();
     // a2c/difftest.py: the AArch64 front end's C for single instructions
     if args.len() == 3 && args[1] == "--a64-one" {
         match std::fs::read_to_string(&args[2]).map_err(|e| e.to_string()).and_then(|t| a64::one_lines(&t)) {
@@ -3905,7 +3709,7 @@ fn lift() {
         return;
     }
     if args.len() < 3 {
-        eprintln!("usage: lifter <image.exe> <out.c> [--split N] [--base hex] [--entry hex]... [--entries <file>] [--only] [--have <file>] [--builtin name.dll]... [--dll-dir <folder>=<guest folder>]... [--load <file>=<name>]... [--trace-pc] [--machine] [--program <elf>]... [--user <name>] [--platform atari-2600|atari-800xl]");
+        eprintln!("usage: lifter <image.exe> <out.c> [--split N] [--base hex] [--entry hex]... [--builtin name.dll]... [--dll-dir <folder>=<guest folder>]... [--load <file>=<name>]... [--trace-pc] [--platform atari-2600|atari-800xl]");
         std::process::exit(2);
     }
     let exe = std::path::Path::new(&args[1]);
@@ -3948,12 +3752,6 @@ fn lift() {
     let mut mods: Vec<(String, Image)> = Vec::new();
     let mut eager = 0usize;   // the modules the exe's imports reach: mods[..eager]
     let mut queue = vec![(exe.file_name().unwrap().to_string_lossy().into_owned(), exe.to_path_buf())];
-    // --program <elf>: a machine's image (a kernel) with the programs it will run (static ELFs at their own addresses,
-    // as its initramfs has them): lifted into the same module, and found by address when the kernel runs them
-    for p in args.iter().enumerate().filter(|(_, a)| *a == "--program").filter_map(|(i, _)| args.get(i + 1)) {
-        let path = std::path::PathBuf::from(p);
-        queue.insert(0, (path.file_name().unwrap().to_string_lossy().into_owned(), path));
-    }
     let mut pending_loads = loads.clone(); pending_loads.reverse();
     loop {
         let Some((name, path)) = queue.pop().or_else(|| { if eager == 0 { eager = mods.len(); } pending_loads.pop() }) else { break };
@@ -3961,7 +3759,7 @@ fn lift() {
         if mods.iter().any(|(n, _)| n.rsplit('/').next().unwrap_or(n).eq_ignore_ascii_case(&base_name)) { continue; }
         if mods.iter().any(|(n, _)| n.eq_ignore_ascii_case(&name)) { continue; }
         let data = std::fs::read(&path).expect("read image");
-        let img = Image::load(&data, args.iter().any(|a| a == "--machine")).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let img = Image::load(&data).unwrap_or_else(|e| panic!("{name}: {e}"));
         for (_, imp) in &img.imports {
             let dll = imp.split('!').next().unwrap();
             if builtin.iter().any(|b| b.eq_ignore_ascii_case(dll)) { continue; }
@@ -3978,23 +3776,6 @@ fn lift() {
         mods.push((name, img));
     }
     if eager == 0 { eager = mods.len(); }
-    // --machine, or an image in the upper half of the address space: the image is a machine's (a kernel,
-    // rt/microvm-x64), and its addresses are the machine's virtual ones
-    // --user <name>: a program a machine's kernel runs, lifted on its own (its names prefixed with <name>), so that
-    // programs at the same addresses can be in one module; the machine finds which one runs by its bytes
-    let user = args.iter().position(|a| a == "--user").map(|i| args.get(i + 1).expect("--user <name>").clone());
-    if user.is_some() {
-        if mods.len() != 1 || !mods[0].1.elf { panic!("--user takes one ELF program"); }
-        mods[0].1.machine = true;
-    }
-    let machine = mods.iter().any(|(_, m)| m.machine);
-    if machine {
-        // the kernel first (its tables, its symbols), then its programs; none may overlap another
-        if !mods.iter().all(|(_, m)| m.elf) { panic!("a machine's image and its programs are ELFs"); }
-        let k = mods.iter().position(|(_, m)| m.machine).unwrap(); let kernel = mods.remove(k); mods.insert(0, kernel);
-        for (i, (a, ma)) in mods.iter().enumerate() { for (b, mb) in &mods[i + 1..] {
-            if ma.base < mb.base + mb.size && mb.base < ma.base + ma.size { panic!("{b} overlaps {a} (one module holds programs at their own addresses)"); } } }
-    }
     if mods[0].1.dos { mods[0].1.add_hmi_drivers(dir); }
     let bits = mods[0].1.bits;
     if let Some((name, m)) = mods.iter().find(|(_, m)| m.bits != bits) {
@@ -4003,9 +3784,7 @@ fn lift() {
     // where each image goes in guest memory (see docs/memory.md): the exe at 0x10000000 (or --base), the DLLs after it
     let first = args.iter().position(|a| a == "--base").map(|i| u64::from_str_radix(args[i + 1].trim_start_matches("0x"), 16).expect("--base hex"));
     let after = |m: &Image| (m.base + m.size + 0x10_FFFF) & !0xF_FFFF; // a 1 MiB gap between images
-    if machine {
-        // (nothing to place: no address of the image is an address of the module's memory)
-    } else if first.is_none() && mods.iter().any(|(_, m)| m.fixed) {
+    if first.is_none() && mods.iter().any(|(_, m)| m.fixed) {
         // an image linked without relocations stays where it is; the others go after the highest of those
         let mut next = 0;
         for (k, (name, m)) in mods.iter().enumerate().filter(|(_, (_, m))| m.fixed) {
@@ -4070,7 +3849,7 @@ fn lift() {
         img.exports.extend(m.exports.iter().cloned());
         img.ranges.extend(m.ranges.iter().cloned());
         img.relocs.extend(m.relocs.iter().copied());   // (discover32 takes relocated pointers as candidates)
-        img.seeds.extend(m.seeds.iter().copied());     // (a machine's programs: where a jump table of theirs ends)
+        img.seeds.extend(m.seeds.iter().copied());
     }
     img.seeds.sort();
     img.seeds.dedup();
@@ -4098,8 +3877,7 @@ fn lift() {
         funcs = std::mem::take(&mut found.funcs);
         found32 = Some(found);
     } else {
-        // --entry <hex>: function starts the lifter is told of (a machine's program rebuilt from memory: the functions
-        // its dynamic symbols name, which its loader may call through pointers it finds by name)
+        // --entry <hex>: function starts the lifter is told of (a recipe's `entries`)
         for (i, _) in args.iter().enumerate().filter(|(_, a)| *a == "--entry") {
             if let Some(e) = args.get(i + 1).and_then(|v| u64::from_str_radix(v.trim_start_matches("0x"), 16).ok()) { if img.is_code(e) { entries.insert(e); } }
         }
@@ -4107,45 +3885,12 @@ fn lift() {
         // tables of absolute addresses in data too: their slots, once a jump through them is found, are no
         // function's entry, and the functions are found again without them (else every case would be a function
         // of its own and the loop around the switch a recursion)
-        // --only: a machine's program lifted in parts (web/lift.mjs): the functions the --entry list names and what they
-        // call, not every function the image's symbols, unwind tables and data name. --have <file>: functions another
-        // part holds already (hex, one a line): left out, and reached through the runtime (rt_call)
-        let only = args.iter().any(|a| a == "--only");
-        let have: BTreeSet<u64> = args.iter().position(|a| a == "--have").and_then(|i| args.get(i + 1)).map(|f| std::fs::read_to_string(f).expect("--have <file>"))
-            .map(|t| t.split_whitespace().filter_map(|v| u64::from_str_radix(v.trim_start_matches("0x"), 16).ok()).collect()).unwrap_or_default();
-        if only {
-            entries = args.iter().enumerate().filter(|(_, a)| *a == "--entry").filter_map(|(i, _)| args.get(i + 1).and_then(|v| u64::from_str_radix(v.trim_start_matches("0x"), 16).ok()))
-                .filter(|&e| img.is_code(e) && !have.contains(&e)).collect();
-        }
-        // --shallow N: only the --entry functions and what they call, breadth first, up to about N instructions (a
-        // machine's program lifted in seconds for a task that waits, tools/tabc-pisco: the rest is found through
-        // rt_call in the other programs the runtime has, or met as a miss; the whole program is lifted meanwhile)
-        let shallow: Option<usize> = args.iter().position(|a| a == "--shallow").map(|i| args[i + 1].parse().expect("--shallow N"));
-        if let Some(budget) = shallow {
-            let roots: Vec<u64> = args.iter().enumerate().filter(|(_, a)| *a == "--entry")
-                .filter_map(|(i, _)| args.get(i + 1).and_then(|v| u64::from_str_radix(v.trim_start_matches("0x"), 16).ok())).filter(|&e| img.is_code(e)).collect();
-            entries = roots.iter().copied().collect();
-            let mut queue: std::collections::VecDeque<u64> = roots.into_iter().collect();
-            let mut n = 0;
-            while let Some(e) = queue.pop_front() {
-                if funcs.contains_key(&e) { continue; }
-                let (f, calls, _) = decode_func(&img, e, &entries);
-                n += f.insns.len();
-                funcs.insert(e, f);
-                if n >= budget { continue; }
-                for t in calls { if img.is_code(t) && entries.insert(t) { queue.push_back(t); } }
-            }
-            entries.retain(|e| funcs.contains_key(e));
-            // decoded again with every entry known: each function cut where another starts, as a whole lift does
-            funcs.clear();
-            for &e in &entries.clone() { funcs.insert(e, decode_func(&img, e, &entries).0); }
-        }
         let roots = entries.clone();
         let mut slots: BTreeSet<u64> = BTreeSet::new();
-        for _pass in 0..if shallow.is_some() { 0 } else { 3 } {
+        for _pass in 0..3 {
             entries = roots.clone();
             for (va, d, _) in &img.sections {
-                if img.is_code(*va) || only {
+                if img.is_code(*va) {
                     continue;
                 }
                 for (k, w) in d.chunks_exact(8).enumerate() {
@@ -4159,11 +3904,10 @@ fn lift() {
                 let before = entries.len();
                 let tables_before = bounded_tables(|m| m.len());
                 funcs.clear();
-                // (another part's functions end this part's: a jump there is a tail jump through the runtime)
-                let known: BTreeSet<u64> = if have.is_empty() { entries.clone() } else { entries.union(&have).copied().collect() };
+                let known = entries.clone();
                 for &e in &entries.clone() {
                     let (f, calls, _) = decode_func(&img, e, &known);
-                    entries.extend(calls.into_iter().filter(|t| img.is_code(*t) && !have.contains(t)));
+                    entries.extend(calls.into_iter().filter(|t| img.is_code(*t)));
                     funcs.insert(e, f);
                 }
                 // a chained chunk that no function of its family reaches (a jump through a table not found, a pointer
@@ -4192,20 +3936,12 @@ fn lift() {
     let fl_in = if img.dos { BTreeSet::new() } else { flags_in(&funcs, &entries, cut) };
     if std::env::var_os("LIFTER_LIST_FLAGS").is_some() { for e in &fl_in { eprintln!("flags in at 0x{e:x}"); } }
     let mut em = Emit { bound: &resolved, trace_pc: args.iter().any(|a| a == "--trace-pc"), img: &img, unimpl: BTreeMap::new(), avx: 0, unresolved: 0, cut, flags_in: &fl_in, counted: BTreeSet::new(), unresolved_at: BTreeSet::new(), pointer_jumps: BTreeSet::new(), rare: None, again: [0; 3], lazy: None };
-    if std::env::var_os("LIFTER_AGAIN_ALL").is_none() && !img.dos && !img.machine && again_span() != 0 { em.rare = Some(rare_funcs(&funcs, cut)); }
+    if std::env::var_os("LIFTER_AGAIN_ALL").is_none() && !img.dos && again_span() != 0 { em.rare = Some(rare_funcs(&funcs, cut)); }
     let _ = em.img;
     let parts: usize = args.iter().position(|a| a == "--split").map(|i| args[i + 1].parse().expect("--split N")).unwrap_or(1).max(1);
     // (a 64-bit app's files stay as they were: cpu.h takes GUEST_BITS as 64 when it is not defined)
     // (LIFTED_CODE: guest memory as the runtime's own code cannot see it, rt/cpu.h GM)
     let mut header = String::from(if bits == 32 { "#define LIFTED_CODE 1\n#define GUEST_BITS 32\n#include \"cpu.h\"\n" } else { "#define LIFTED_CODE 1\n#include \"cpu.h\"\n" });
-    // (a program lifted on its own: its name, for a training run's notes of what ran, rt/cpu.h PROF_FN)
-    if let Some(u) = &user { header = format!("#define PROF_NAME \"{u}\"\n{header}"); }
-    // a program lifted on its own (a machine's, lifted when it first runs and again when code of it is missed): its
-    // functions' declarations in a header of their own, and each function in the part its address says, so that a
-    // lift with a function more changes few parts' text and tools/build-side.sh compiles only those again
-    let stable = user.is_some() && parts > 1;
-    let mut decls = String::new();
-    if user.is_some() { decls.push_str("extern u64 pic_delta;\n"); }
     // (32-bit code's landing pads: stubs, below)
     let stubs: BTreeSet<u64> = if bits == 32 && !img.dos {
         let own: BTreeSet<u64> = funcs.iter().flat_map(|(e, f)| std::iter::once(*e).chain(f.alts.iter().copied())).collect();
@@ -4213,10 +3949,8 @@ fn lift() {
     } else { BTreeSet::new() };
     let table: BTreeSet<u64> = entries.union(&stubs).copied().collect();
     for e in &table {
-        writeln!(decls, "void f_{e:x}(Cpu*c);").unwrap();
+        writeln!(header, "void f_{e:x}(Cpu*c);").unwrap();
     }
-    let decls_name = format!("{}_decls.h", std::path::Path::new(&args[2]).file_stem().unwrap().to_string_lossy());
-    if stable { writeln!(header, "#include \"{decls_name}\"").unwrap(); } else { header.push_str(&decls); }
     let mut bodies: Vec<String> = vec![header.clone(); parts];
     let mut total = 0;
     let mut sizes = vec![0usize; parts];
@@ -4224,16 +3958,14 @@ fn lift() {
         total += f.insns.len();
         // a Linux app's sigsetjmp is its setjmp (no signal is ever delivered, so there is no mask to keep) and its
         // longjmp is the runtime's: it resumes in the lifted function that called setjmp (rt/linux-x64/jump.c)
-        let body = match if img.machine { None } else { img.jumps.get(e) } {
+        let body = match img.jumps.get(e) {
             Some(2) if img.jumps.values().any(|k| *k == 1) => format!("void f_{e:x}(Cpu*__restrict c){{f_{:x}(c);}}\n", img.jumps.iter().find(|(_, k)| **k == 1).unwrap().0),
             Some(3) => format!("void f_{e:x}(Cpu*__restrict c){{rt_longjmp(c);}}\n"),
-            // a machine's static-call trampoline (Linux's __SCT__*): the kernel rewrites it, so it is decoded as it is now
-            _ if img.machine && img.named.iter().any(|(n, v)| n.starts_with("__SCT__") && v.0 == *e) => format!("void f_{e:x}(Cpu*__restrict c){{rt_static_call(c,0x{e:x}ull);}}\n"),
             _ => em.func(*e, f, &entries),
         };
         // (a body in parts: each part may go to another file)
         for piece in body.split(PIECE) {
-            let k = if stable { 1 + ((e.wrapping_mul(0x9E3779B97F4A7C15) >> 40) as usize) % (parts - 1) } else { (0..parts).min_by_key(|&k| sizes[k]).unwrap() };
+            let k = (0..parts).min_by_key(|&k| sizes[k]).unwrap();
             sizes[k] += piece.len();
             bodies[k].push_str(piece);
         }
@@ -4259,13 +3991,6 @@ fn lift() {
                 held.len(), funcs.values().filter(|f| !f.pads.is_empty()).count(), eh.pads.difference(&held).count());
         }
     }
-    // a machine's program: its code wherever the process maps the image (a library's address differs from run to run,
-    // and a lift is kept for the next): each of the image's addresses in a body is moved by the module's pic_delta (0
-    // where it was lifted; rt/microvm-x64/run.c sets it), and a switch on an address (a resume point, a jump table's
-    // target) is on the address as lifted. The tables stay as lifted: the machine moves what it looks up
-    if user.is_some() {
-        for b in bodies.iter_mut() { *b = rebase(b, image_low, image_high); }
-    }
     let mut out = std::mem::take(&mut bodies[0]);
     // dispatch table for indirect calls, sorted by guest address
     writeln!(out, "const unsigned fn_count={};", table.len()).unwrap();
@@ -4289,45 +4014,7 @@ fn lift() {
         writeln!(out, "const u64 rt_resume_at[]={{{}0}};", sites.keys().map(|a| format!("0x{a:x}ull,")).collect::<String>()).unwrap();
         writeln!(out, "const unsigned rt_resume_fn[]={{{}0}};", sites.values().map(|k| format!("{k},")).collect::<String>()).unwrap();
     }
-    if let Some(p) = &user {
-        // a machine's program: its tables, under its name, and how the machine knows it is the one in memory: the
-        // FNV-1a hash of each page of its code, as the file has it (only the code's bytes: rt/microvm-x64/run.c)
-        let (lo, hi) = (img.text.iter().map(|t| t.0).min().unwrap_or(0), img.text.iter().map(|t| t.1).max().unwrap_or(0));
-        let mut hashes = Vec::new();
-        let mut page = lo & !0xFFF;
-        while page < hi {
-            let mut h: u64 = 0xcbf29ce484222325;
-            for a in page.max(lo)..(page + 4096).min(hi) { h = (h ^ u64::from(img.u8(a).unwrap_or(0))).wrapping_mul(0x100000001b3); }
-            hashes.push(format!("0x{h:x}ull")); page += 4096;
-        }
-        writeln!(out, "static const u64 page_hashes[]={{{}}};", hashes.join(",")).unwrap();
-        writeln!(out, "u64 pic_delta;").unwrap();
-        writeln!(out, "const ProgramDef {p}_program={{\"{p}\",0x{:x}ull,0x{lo:x}ull,0x{hi:x}ull,page_hashes,{},fn_count,fn_addrs,fn_ptrs,rt_resume_count,rt_resume_at,rt_resume_fn,0x{image_low:x}ull,&pic_delta}};", img.entry, hashes.len()).unwrap();
-        let names = ["fn_count", "fn_addrs", "fn_ptrs", "rt_resume_count", "rt_resume_at", "rt_resume_fn", "pic_delta"];
-        let rename = |s: &str| -> String {
-            let b = s.as_bytes(); let mut o = String::with_capacity(s.len() + s.len() / 8); let mut k = 0;
-            while k < b.len() {
-                let word = k == 0 || !(b[k - 1].is_ascii_alphanumeric() || b[k - 1] == b'_');
-                if word && b[k..].starts_with(b"f_") && b.get(k + 2).is_some_and(|c| c.is_ascii_hexdigit()) { o.push_str(&format!("f_{p}_")); k += 2; continue; }
-                if word { if let Some(n) = names.iter().find(|n| b[k..].starts_with(n.as_bytes()) && !b.get(k + n.len()).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')) { o.push_str(&format!("{p}_{n}")); k += n.len(); continue; } }
-                o.push(b[k] as char); k += 1;
-            }
-            o
-        };
-        out = rename(&out);
-        for b in bodies.iter_mut().skip(1) { *b = rename(b); }
-        decls = rename(&decls);
-    }
     // the modules: each image's bytes stay in the user's file; the runtime copies them in and applies relocations
-    if user.is_some() {
-        // (a machine's program has none of them: its kernel loads it)
-    } else if img.machine {
-        // where the machine enters the kernel and which top page table it starts on (rt/microvm-x64/run.c)
-        let named = |n: &str| img.named.get(n).map(|v| v.0).unwrap_or(0);
-        let entry = if named("common_startup_64") != 0 { named("common_startup_64") } else { img.entry };
-        writeln!(out, "const u64 rt_machine_entry=0x{entry:x}ull;const u64 rt_machine_pgt=0x{:x}ull;", named("early_top_pgt")).unwrap();
-    }
-    if user.is_none() {
     writeln!(out, "#include \"modules.h\"").unwrap();
     let mut defs = Vec::new();
     let mut import_slots = Vec::new();
@@ -4368,7 +4055,6 @@ fn lift() {
     writeln!(out, "const u64 import_slots[]={{{}0}};", import_slots.iter().map(|(s, _, _)| format!("0x{s:x}ull,")).collect::<String>()).unwrap();
     writeln!(out, "const u64 import_targets[]={{{}0}};", import_slots.iter().map(|(_, _, t)| format!("0x{t:x}ull,")).collect::<String>()).unwrap();
     writeln!(out, "const char*const import_names[]={{{}0}};", import_slots.iter().map(|(_, n, _)| format!("\"{n}\",")).collect::<String>()).unwrap();
-    }
     // a part is rewritten only when it changed, so an unchanged part is not compiled again
     let write = |path: &str, text: &str| {
         if std::fs::read(path).map(|old| old != text.as_bytes()).unwrap_or(true) {
@@ -4376,7 +4062,6 @@ fn lift() {
         }
     };
     write(&args[2], &out);
-    if stable { write(&std::path::Path::new(&args[2]).with_file_name(&decls_name).to_string_lossy(), &decls); }
     let stem = args[2].strip_suffix(".c").unwrap_or(&args[2]).to_string();
     for k in parts..64 {
         let _ = std::fs::remove_file(format!("{stem}_{k}.c"));
@@ -4386,16 +4071,14 @@ fn lift() {
         write(&format!("{stem}_{k}.c"), b);
     }
     // what a build needs to know about the app, for the shell: the guest's width and where its images are
-    write(&format!("{stem}.env"), &format!("GUEST_BITS={bits}\nIMAGE_LOW=0x{image_low:x}\nIMAGE_HIGH=0x{image_high:x}\nFIXED_BASE={}\nOS={}\n", u32::from(mods.iter().any(|(_, m)| m.fixed)), if img.machine { "microvm" } else if img.elf { "linux" } else if img.ps5 { "ps5" } else if img.dos { "dos" } else { "windows" }));
+    write(&format!("{stem}.env"), &format!("GUEST_BITS={bits}\nIMAGE_LOW=0x{image_low:x}\nIMAGE_HIGH=0x{image_high:x}\nFIXED_BASE={}\nOS={}\n", u32::from(mods.iter().any(|(_, m)| m.fixed)), if img.elf { "linux" } else if img.ps5 { "ps5" } else if img.dos { "dos" } else { "windows" }));
 
     if let Some(found) = &found32 {
         census32(&img, &mods, found, &funcs, &em, resolved.len());
         return;
     }
     let missing: u32 = em.unimpl.values().sum();
-    if img.machine {
-        eprintln!("lifted {} functions ({} named by the symbols) in a machine's image, {} instructions", entries.len(), img.seeds.len(), total);
-    } else if img.elf {
+    if img.elf {
         eprintln!("lifted {} functions ({} named by the symbols and the unwind tables) in a Linux program, {} instructions", entries.len(), img.seeds.len(), total);
     } else {
         eprintln!("lifted {} functions ({} from the exception tables) in {} images, {} instructions, {} imports ({} between the images)", entries.len(), img.pdata.len(), mods.len(), total, img.imports.len(), resolved.len());
@@ -4409,29 +4092,6 @@ fn lift() {
     for (m, n) in v.iter().take(200) {
         eprintln!("  {n:6}  {m}");
     }
-}
-
-/// A machine's program's C with its image's addresses moved by `pic_delta` (see the caller): each hex literal in
-/// [lo, hi) not a `case`'s, and the switches on an address (`switch(at)`, a resume point; `switch(t)`, a jump table's
-/// target) on the address less it
-fn rebase(s: &str, lo: u64, hi: u64) -> String {
-    let b = s.as_bytes(); let mut o = String::with_capacity(s.len() + s.len() / 16); let mut k = 0; let mut from = 0;
-    while k + 2 < b.len() {
-        if b[k] == b'0' && b[k + 1] == b'x' && (k == 0 || !(b[k - 1].is_ascii_alphanumeric() || b[k - 1] == b'_')) {
-            let mut e = k + 2; while e < b.len() && b[e].is_ascii_hexdigit() { e += 1; }
-            let v = u64::from_str_radix(&s[k + 2..e], 16).ok();
-            let ull = s[e..].starts_with("ull");
-            let suffix_ok = ull || !(e < b.len() && (b[e].is_ascii_alphanumeric() || b[e] == b'_'));
-            if let Some(v) = v.filter(|v| *v >= lo && *v < hi && suffix_ok && !s[..k].ends_with("case ")) {
-                o.push_str(&s[from..k]); o.push_str(&format!("(0x{v:x}ull+pic_delta)"));
-                k = if ull { e + 3 } else { e }; from = k; continue;
-            }
-            k = e; continue;
-        }
-        k += 1;
-    }
-    o.push_str(&s[from..]);
-    o.replace("switch(at)", "switch(at-pic_delta)").replace("switch(t)", "switch(t-pic_delta)")
 }
 
 /// The census of a 32-bit app: what was found and how, and what is left.
@@ -4547,7 +4207,7 @@ fn farith(i: &Instruction, prec: bool) -> String {
 }
 
 /// Instructions beyond the first slice: atomics, string operations, bit operations, x87, CPUID and more SSE.
-fn extra(i: &Instruction, elf: bool, machine: bool) -> Option<String> {
+fn extra(i: &Instruction, elf: bool) -> Option<String> {
     use Mnemonic as M;
     let m = i.mnemonic();
     let mem0 = i.op_count() > 0 && i.op_kind(0) == OpKind::Memory;
@@ -4568,9 +4228,6 @@ fn extra(i: &Instruction, elf: bool, machine: bool) -> Option<String> {
         };
         if i.has_rep_prefix() && (kind == "stos" || kind == "movs" || kind == "lods") {
             let slow = format!("while(R[RCX]){{{one}R[RCX]--;}}");
-            if machine {
-                return slow; // element by element, through the MMU: a fault leaves exact counts
-            }
             if kind == "stos" && size == 1 {
                 return format!("if(!f.df){{__builtin_memset((void*)GP(R[RDI]),(u8)R[0],R[RCX]);R[RDI]+=R[RCX];R[RCX]=0;}}else{{{slow}}}");
             }
@@ -4615,7 +4272,8 @@ fn extra(i: &Instruction, elf: bool, machine: bool) -> Option<String> {
                 format!("{{u{bits} e={},o={};(void)sub{bits}(&f,e,o,0);if(f.zf){{{}}}else{{{}}}}}", rreg(acc), rd(i, 0), wr(i, 0, &rd(i, 1)), wreg(acc, "o"))
             }
         }
-        // (as a machine's, machine_insn: two halves under the runtime's lock for the 16-byte line, rt/cpu.h X16_LOCK)
+        // compared and exchanged in two halves under one of the runtime's locks for 16-byte lines (rt/cpu.h X16_LOCK):
+        // wasm has no 16-byte atomic, and an app's threads run at once (fixtures/memory64 counts four of them)
         M::Cmpxchg16b => format!("{{u64 x16_={};X16_LOCK(x16_);u64 lo=M64(x16_),hi=M64(x16_+8);f.zf=lo==R[RAX]&&hi==R[RDX];if(f.zf){{MW64(x16_,R[RBX]);MW64(x16_+8,R[RCX]);}}else{{R[RAX]=lo;R[RDX]=hi;}}X16_UNLOCK(x16_);}}", ea(i)),
         M::Add | M::Sub | M::And | M::Or | M::Xor | M::Inc | M::Dec if i.has_lock_prefix() && mem0 => {
             let b = if matches!(m, M::Inc | M::Dec) { "1".to_string() } else { rd(i, 1) };
@@ -5333,7 +4991,7 @@ mod tests {
         let img = Image { bits: 64, base, entry: f, sections: vec![(f, text, n)], raw: vec![0x400], dirs: vec![(0, 0); 16], stack_reserve: 1 << 20,
             fixed: false, orig_base: base, text: vec![(f, f + n)], pdata: BTreeMap::from([(f, f + n)]), unwind: BTreeMap::new(), imports: Vec::new(),
             relocs: Vec::new(), size: 0x2000, is_dll: false, exports: Vec::new(), ranges: vec![(base, base + 0x2000)], elf: false, seeds: Vec::new(),
-            named: BTreeMap::new(), patched: BTreeSet::new(), jumps: BTreeMap::new(), ps5: false, machine: false, reloc_values: Vec::new(), dos: false,
+            jumps: BTreeMap::new(), ps5: false, patched: BTreeSet::new(), reloc_values: Vec::new(), dos: false,
             dos_fixups: Vec::new(), dos_stack: 0 };
         let (func, _, _) = decode_func(&img, f, &BTreeSet::from([f]));
         let cases: BTreeSet<u64> = func.tables.get(&(f + 0x2f)).expect("the jump's table").iter().copied().collect();
@@ -5345,8 +5003,8 @@ mod tests {
         let f = base + 0x1000;
         Image { bits: 64, base, entry: f, sections: vec![(f, text, n)], raw: vec![0x400], dirs: vec![(0, 0); 16], stack_reserve: 1 << 20,
             fixed: false, orig_base: base, text: vec![(f, f + text_end)], pdata, unwind, imports: Vec::new(), relocs: Vec::new(), size: 0x2000,
-            is_dll: false, exports: Vec::new(), ranges: vec![(base, base + 0x2000)], elf: false, seeds: Vec::new(), named: BTreeMap::new(),
-            patched: BTreeSet::new(), jumps: BTreeMap::new(), ps5: false, machine: false, reloc_values: Vec::new(), dos: false,
+            is_dll: false, exports: Vec::new(), ranges: vec![(base, base + 0x2000)], elf: false, seeds: Vec::new(),
+            jumps: BTreeMap::new(), ps5: false, patched: BTreeSet::new(), reloc_values: Vec::new(), dos: false,
             dos_fixups: Vec::new(), dos_stack: 0 }
     }
     /// A function of two parts at RVA 0x1000, as MSVC splits one: `code` (at most 0x100 bytes), the first part up to
