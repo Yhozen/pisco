@@ -21,6 +21,14 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <code>UpdateSubresource</code>, before the clear had run, lost the clear: the other bytes were the ones from before. Now the write
 waits for the clear. No game is known to do it; a program of our own does (<code>tests/run.sh d3d11cbsgfx</code>).</p>
 
+<h3>The page makes a quarter of the garbage <span class="d">2026-12-22</span><span class="tag">PR #488</span></h3>
+<p>The page's side of the GPU made an object for nearly everything it handled: each range a draw reads of a buffer, each
+write, each list of bindings. In Rise of the Tomb Raider's first level that was 175 MB a second. Now it is 42 to 44.</p>
+<ul>
+<li><b>The tab's memory stayed at 3.6 to 3.9 GB</b> in that scene, in four runs. Before, it rose to between 4.4 and 4.9 GB in 6 of 12 runs; in the others it was 3.6 to 4.0. Four runs are too few to say that the rise is gone.</li>
+<li><b>Collecting short-lived garbage takes 4 to 5 ms of a second</b>, where it took 12 to 13. The game gains less than one frame a second by it: the GPU is the limit there.</li>
+</ul>
+
 <h3>A small buffer written many times a frame no longer waits for the GPU <span class="d">2026-12-22</span><span class="tag">PR #486</span></h3>
 <p>A Direct3D 11 buffer that is not dynamic had two places in memory. A game that writes one a third time before the GPU
 has read the first waited until the GPU had caught up. Rise of the Tomb Raider does it with one buffer of 64 bytes, and
