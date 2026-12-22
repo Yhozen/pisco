@@ -17,7 +17,7 @@
 #         Then --leave, which ends the program with 6 answers due: exit 0. The bytes of buffers come so late too; the
 #         line with " order " is asked for at 40 ms only.
 # chrome  both in headless Chrome (WebGPU): all the lines, no WebGPU error, at most 16 answers owed at once, the batch of
-#         1,070 draws sent in 3 parts and the one with a read back whole; --leave; and --frames with the device lost at its 20th read back: the program
+#         1,070 draws sent in 3 parts and the one with a read back sent up to its copy, then in 3 parts; --leave; and --frames with the device lost at its 20th read back: the program
 #         gets its answers and ends. The reads the same, each read back held for 40 ms more, so that 16 are owed however fast the GPU is. With GPU=host the machine's own GPU draws.
 # D3D11QUERIES_PARTS=node,chrome chooses the parts (default both). A run where no part ran is a FAIL.
 # Environment: MINGW (see build.sh), JOBS (compiles, default 2), CHROME, GPU.
@@ -45,8 +45,8 @@ judge() { # part, name, exit code, output, filter
   elif [ -n "$(grep -e '^gpu: WebGPU error' -e '^page exception' "$4" | head -1)" ]; then result $1 "$2" FAIL "$(grep -e '^gpu: WebGPU error' -e '^page exception' "$4" | head -1 | cut -c1-200)"
   elif ! cmp -s <(lines "$4" | grep -v "$5") <(grep -v "$5" $want); then result $1 "$2" FAIL "prints otherwise than $want: $4"; diff <(lines "$4" | grep -v "$5") <(grep -v "$5" $want) | head -6
   elif [ "$(most "$4")" != 16 ]; then result $1 "$2" FAIL "answers owed at once at most: \"$(most "$4")\", not 16: $4"
-  elif [ $1 = chrome ] && ! grep -q 'gpu queries: .*; 2 parts of lists sent before' "$4"; then result $1 "$2" FAIL "not the batch of 1,070 draws in 3 parts and the others whole: $(grep -o '[0-9]* parts of lists' "$4") ($4)"
-  else result $1 "$2" PASS "$(lines "$4" | grep -vc "$5") lines; 16 answers owed at once at most$([ $1 = chrome ] && echo "; a batch in 3 parts")"; fi
+  elif [ $1 = chrome ] && ! grep -q 'gpu queries: .*; 4 parts of lists sent before the list.s end, 1 after a copy the app reads' "$4"; then result $1 "$2" FAIL "not the batch of 1,070 draws in 3 parts, the one with a read back in 3 after its copy, and the others whole: $(grep -o '[0-9]* parts of lists.*app reads' "$4") ($4)"
+  else result $1 "$2" PASS "$(lines "$4" | grep -vc "$5") lines; 16 answers owed at once at most$([ $1 = chrome ] && echo "; a batch in 3 parts, one with a read back cut after its copy and in 3 parts")"; fi
 }
 judge_reads() { # part, name, exit code, output, filter
   local want=fixtures/d3d11-queries/expected-reads.txt

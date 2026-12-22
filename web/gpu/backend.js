@@ -14,7 +14,7 @@ import { GPU } from './cmd.gen.js';
 import { Ring, words } from './ring.js';
 import { memWrite, memFill, memCopy, memWait } from './memops.js';
 import { Counts, EXECUTE_LATE } from './counts.js';
-import { sentBook, mergeSpans, rangesWith, rangesWithout, rangesPart, word4, WRITE_ONLY, READ_LATE } from './sent.js';
+import { sentBook, mergeSpans, rangesWith, rangesWithout, rangesPart, word4, fillsInOrder, WRITE_ONLY, READ_LATE } from './sent.js';
 import { overComputeLimits } from './compute-limits.js';
 import { pipelineLayouts, sampledIn, ofDirect3D11 } from './layouts.js';
 import { startExplicit } from './explicit.js';
@@ -72,6 +72,7 @@ const DRAWN_AS = { rgba8snorm: 'rgba16float', rg8snorm: 'rg16float', r8snorm: 'r
 const blockOf = (f) => (f && f.startsWith('bc') ? 4 : 1);
 // a level's width or height as a copy takes it: whole blocks (a 2 x 2 level of a block-compressed texture is one of 4 x 4)
 const inBlocks = (n, f) => Math.ceil(n / blockOf(f)) * blockOf(f);
+const WORK = new Set([GPU.L_DRAW, GPU.L_DRAW_INDEXED, GPU.L_DRAW_INDEXED_X, GPU.L_DRAW_INDIRECT, GPU.L_DRAW_INDEXED_INDIRECT, GPU.L_DISPATCH, GPU.L_DISPATCH_INDIRECT]);
 const L_CONSTANTS = GPU.L_CONSTANTS, L_DRAW = GPU.L_DRAW, L_DRAW_INDEXED = GPU.L_DRAW_INDEXED, L_SCISSORS = GPU.L_SCISSORS, L_VIEWPORTS = GPU.L_VIEWPORTS;
 const L_TABLE = GPU.L_TABLE, L_BLEND_FACTOR = GPU.L_BLEND_FACTOR, L_STENCIL_REF = GPU.L_STENCIL_REF;
 const u64 = (lo, hi) => hi * 4294967296 + lo; // GPU addresses fit a double
@@ -185,13 +186,13 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   catch (e) { if (!canvasLight) throw e; canvasLight = null; ctx.configure({ device, format: canvasFormat, alphaMode: 'opaque' }); }
   let samplerCache = new Map(), pipelineCache = new Map(), presents = 0, lastPresent = 0;
   // (a turn of the thread's loop: what waits to run, as a count read back, runs before it comes back)
-  const PART_DRAWS = 200, PART_MS = 2, bell = new MessageChannel(); let rung = null; bell.port1.onmessage = () => rung();
+  const PART_DRAWS = 200, PART_MS = 2, CUT_WORDS = 4096, bell = new MessageChannel(); let rung = null; bell.port1.onmessage = () => rung();
   const turn = () => new Promise((r) => { rung = r; bell.port2.postMessage(0); });
   const counts = new Counts(ring, (id) => res.get(id), (r, offset, n) => book.stale(r, offset, n));   // (occlusion queries)
   // settled(): when the frames read back for onFrame so far have been given to it (the page waits for it before it
   // says the app ended: an app that ends at a frame, SW_EXIT_FRAMES, would lose its last one)
   const inflight = new Set();
-  const stats = { executes: 0, draws: 0, presents: 0, segments: 0, parts: 0, turns: 0, readbacks: 0, errors, skipped: {}, settled: () => Promise.all([...inflight, saveRecord(true)]), scale, aniso, frameGaps: { longest: 0, over50: 0, over250: 0 },
+  const stats = { executes: 0, draws: 0, presents: 0, segments: 0, parts: 0, turns: 0, cuts: 0, readbacks: 0, errors, skipped: {}, settled: () => Promise.all([...inflight, saveRecord(true)]), scale, aniso, frameGaps: { longest: 0, over50: 0, over250: 0 },
     scaled: { targets: 0, depthAlts: 0, writes: 0, reads: 0 },   // (the render scale: targets drawn larger, and what was done for them)
     // (textures copied for shaders that read or write them as WebGPU does not: texelsOf, bitsAs, numbersAs)
     copies: { texels: { copies: 0, bytes: 0 }, bits: { copies: 0, bytes: 0 }, numbers: { copies: 0, bytes: 0 } },
@@ -200,7 +201,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const parts = Object.entries({ texels: 'texels as words for compute shaders', bits: "bits read in a view's format", numbers: 'numbers in a format with a filter, or a stencil' }).flatMap(of); return parts.length ? `gpu copies: ${parts.join('; ')}` : '';
     },
     sent: book.stats, sentLine: () => book.line() + (stats.uniformCopies ? `; ${stats.uniformCopies} copies of views read as uniform buffers` : ''),   // (what was sent to the GPU, sent.js)
-    queriesLine: () => counts.line() && `${counts.line()}; ${stats.parts} parts of lists sent before the list's end, the thread let go ${stats.turns} times in a list`,   // (counts.js)
+    queriesLine: () => counts.line() && `${counts.line()}; ${stats.parts} parts of lists sent before the list's end, ${stats.cuts} after a copy the app reads (${stats.segments} submits of lists in all), the thread let go ${stats.turns} times in a list`,   // (counts.js)
     get pipelines() { return this.pipes?.made ?? 0; }, shot: (name) => mark(`shot ${name}`) };   // (pipelines made, pipelines.js; the frame presented last, to onShot)
   // bind groups: each pipeline's layouts kept, and a group of the same objects made once (a draw each made one, at
   // hundreds of draws a frame). Kept across segments and frames: a group is keyed by its objects, and a destroyed
@@ -216,6 +217,20 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     walk(groupTree);
   };
   const nextGroups = () => { if (++groupFrame % 64 === 0) sweepGroups(false); };
+  // a buffer full of a word, for fills on the GPU: 4 KiB to 1 MiB, copied as often as a fill is long. The last 8 kept;
+  // one that goes is for the caller to end once the GPU is done (old: the segment's temps)
+  const fills = new Map();
+  const filled = (word, n, old) => {
+    const size = Math.max(4096, Math.min(1048576, 2 ** Math.ceil(Math.log2(n)))); let b = fills.get(word);
+    fills.delete(word);
+    if (!b || b.size < size) {
+      if (b) old.push(b);
+      b = device.createBuffer({ size, usage: GPUBufferUsage.COPY_SRC, mappedAtCreation: true });
+      new Uint32Array(b.getMappedRange()).fill(word); b.unmap();
+    }
+    fills.set(word, b); if (fills.size > 8) { const [k, b] = fills.entries().next().value; fills.delete(k); old.push(b); }
+    return b;
+  };
   const ID = Symbol('id'); let nextId = 1;
   const idOf = (o) => o[ID] ??= nextId++;
   // a pipeline's bindings, worked out once: each group and binding as the first stage that has it, what kind of
@@ -1809,6 +1824,29 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         staging.unmap(); staging.destroy();
       } else skip('a copy from a texture to rows that are not 4-byte aligned in a buffer only the GPU has');
     }
+    // what the segment reads of a buffer, sent
+    const sendUses = (r) => {
+      if (book.settled(r)) return;
+      // (a buffer compared with its copy: ranges less than a page apart merged too, so that many small ones are
+      // compared rather than each sent: 4,000 draws reading 32 bytes each at their own offset sent 4,000 a frame)
+      const l = r.uses, n = mergeSpans(l, r.useN, compares(r) ? 4096 : 0);
+      for (let k = 0; k < n; k += 2) upload(r, l[k], l[k + 1]);
+    };
+    // GPU_L_MEM_FILL of a buffer where nothing is waited for (fillsInOrder). The work before the fill reads the bytes from
+    // before it: what of them the GPU does not have yet is sent now. Then guest memory has the fill, as the app counts on
+    // once the list is read (rt/windows/d3d11.c writes the other half of a cleared buffer from there), and the GPU's
+    // copy has it at its place among the work. The range is held at once: a use of it later in this segment would else
+    // send the fill's bytes ahead of the work before it. (It waited for the GPU and sent the bytes again: a clear of
+    // 3.5 MiB a frame in Rise of the Tomb Raider left the GPU idle for up to 12 of the page's 27 ms)
+    const fillInOrder = (r, off, a) => {
+      endPass(); flushClears();
+      const n = u64(a[2], a[3]);
+      if (r.usedIn === segment) { sendUses(r); r.useN = 0; useR = null; }
+      memFill(g, a);
+      if (a[4] === 0) enc.clearBuffer(r.gpu, off, n);
+      else { const b = filled(a[4], n, temps); for (let k = 0; k < n; k += b.size) enc.copyBufferToBuffer(b, 0, r.gpu, off + k, Math.min(b.size, n - k)); }
+      wrote(r, off, n); r.held = rangesWith(r.held || [], off, off + n);
+    };
     // The segment so far goes to the GPU. What it wrote of guest memory comes back before this returns, but for two
     // things a late list's app waits for by GPU_H_SETTLED, with which the page reads on: the counts of queries, and at
     // the list's end (`end`) the bytes of GPU_RESOURCE_READ_LATE buffers. Only Direct3D 11's front end says a list is
@@ -1821,13 +1859,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (uniforms) for (let b = 0; b * UNIFORMS < cTop; b++) { const n = Math.min(UNIFORMS, cTop - b * UNIFORMS) * 64; device.queue.writeBuffer(uniformBuffer(b), 0, cWords, b * UNIFORMS * 64, n); book.count('constants', 4 * n); }
       // each buffer's ranges merged first: they all read guest memory now, so overlaps carry the same bytes (a root
       // CBV has no size and reads 64 KiB from its offset; one draw each into a constant ring made that 48 MB a frame)
-      for (const r of uploads) {
-        if (book.settled(r)) continue;
-        // (a buffer compared with its copy: ranges less than a page apart merged too, so that many small ones are
-        // compared rather than each sent: 4,000 draws reading 32 bytes each at their own offset sent 4,000 a frame)
-        const l = r.uses, n = mergeSpans(l, r.useN, compares(r) ? 4096 : 0);
-        for (let k = 0; k < n; k += 2) upload(r, l[k], l[k + 1]);
-      }
+      for (const r of uploads) sendUses(r);
       for (const c of copied) c.old = false; copied = [];
       // (what this segment writes of a buffer that is not read back is held from here on)
       for (const [r, list] of holding) for (const [o, s] of list) { const [a, e] = word4(r, o, s); if (e > a) r.held = rangesWith(r.held || [], a, e); }
@@ -1895,12 +1927,25 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (partNow()) { await flush(); sentAt = stats.draws; stats.parts++; }
       if (letGoNow()) { await turn(); letGo = performance.now(); stats.turns++; }
     };
+    // The list copied into a buffer the app reads (GPU_RESOURCE_READ_LATE): the work up to the copy is sent on its own at
+    // the next draw or dispatch, so that the bytes come when the GPU is past the copy and not after the whole list. Rise
+    // of the Tomb Raider copies 24 bytes early in a frame and waits for them early in the next. It costs a submit: only
+    // where CUT_WORDS of the list are still to come, and as many lie between two (so a list of many small copies has at
+    // most one, and one more for each CUT_WORDS). A copy at the end of a list comes with the list, as before
+    let copiedHome = false, cutAt = -CUT_WORDS;
+    const cut = async (i) => {
+      copiedHome = false;
+      if (!written.size || w.length - i < CUT_WORDS || i - cutAt < CUT_WORDS || counts.due >= GPU.ANSWERS_DUE - 1) return;
+      for (const r of written.keys()) if (!(r.flags & READ_LATE)) return;   // (the page would wait for its bytes here)
+      cutAt = i; await flush(true); sentAt = stats.draws; stats.cuts++;
+    };
     const drawArgs = [0, 0, 0, 0, 0];   // (a draw's: written over by the next, which begins when it is done)
     let replay = 0; // words still to replay as state only (KickoffX ran them)
     let cursor = 0; // (the word after the record being run: where a scout starts)
     const w32 = new Int32Array(w.buffer, w.byteOffset, w.length), f32 = new Float32Array(w.buffer, w.byteOffset, w.length);   // (the words as signed and as floats)
     for (let i = 0; i < w.length;) { // the list's words (the queue id is not part of them)
       const op = w[i] & 0xFFFF, len = w[i] >>> 16;
+      if (copiedHome && replay <= 0 && WORK.has(op)) await cut(i);
       if (op === L_CONSTANTS) {   // (bind point, parameter, first word, count, words: the most frequent record, no view made)
         const o = i + 1, args = st.args[w[o]], was = args[w[o + 1]]?.block ?? 0, b = cBlock(), to = b * 64 + w[o + 2], n = Math.min(w[o + 3], 64 - w[o + 2]);
         if (w[o + 2] + n > cMax) cMax = w[o + 2] + n;
@@ -1989,7 +2034,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         case GPU.L_COPY_BUFFER: {
           endPass(); flushClears();
           const d = res.get(a[0]), s = res.get(a[3]), n = u64(a[6], a[7]), so = u64(a[4], a[5]), dof = u64(a[1], a[2]); if (!d || !s) break;
-          useBuffer(s, so, n); wrote(d, dof, n);
+          useBuffer(s, so, n); wrote(d, dof, n); if (late && d.flags & READ_LATE) copiedHome = true;
           enc.copyBufferToBuffer(s.gpu, so, d.gpu, dof, Math.ceil(n / 4) * 4); break;
         }
         case GPU.L_COPY_TEXTURE: {
@@ -2014,13 +2059,13 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
           endPass(); flushClears();
           const d = res.get(a[0]), s = res.get(a[1]); if (!d || !s) break;
           wroteTexture(d);
-          if (d.dim === 0) { useBuffer(s); const n4 = Math.min(s.gpu.size, d.gpu.size); enc.copyBufferToBuffer(s.gpu, 0, d.gpu, 0, n4); wrote(d, 0, n4); }
+          if (d.dim === 0) { useBuffer(s); const n4 = Math.min(s.gpu.size, d.gpu.size); enc.copyBufferToBuffer(s.gpu, 0, d.gpu, 0, n4); wrote(d, 0, n4); if (late && d.flags & READ_LATE) copiedHome = true; }
           else { syncTitleTexture(s); for (let m = 0; m < Math.min(s.mips, d.mips); m++) enc.copyTextureToTexture({ texture: s.gpu, mipLevel: m }, { texture: d.gpu, mipLevel: m }, { width: inBlocks(Math.max(1, s.width >> m), s.format), height: inBlocks(Math.max(1, s.height >> m), s.format), depthOrArrayLayers: s.dim === 3 ? Math.max(1, s.depth >> m) : s.depth }); }
           break;
         }
         case GPU.L_QUERY_RESOLVE: counts.resolve(a[0], a[1], a[2], a[3], a[4], u64(a[5], a[6])); break;
         case GPU.L_MEM_WRITE: await flushHome(); memWrite(g, a); await homeAt(u64(a[0], a[1]), a[4]); break;
-        case GPU.L_MEM_FILL: await flushHome(); memFill(g, a); await homeAt(u64(a[0], a[1]), u64(a[2], a[3])); break;
+        case GPU.L_MEM_FILL: { const f = findVA(u64(a[0], a[1])); if (f && fillsInOrder(f.r, f.offset, u64(a[2], a[3]))) { fillInOrder(f.r, f.offset, a); break; } } await flushHome(); memFill(g, a); await homeAt(u64(a[0], a[1]), u64(a[2], a[3])); break;
         case GPU.L_MEM_COPY: await flushHome(); memCopy(g, a); await homeAt(u64(a[0], a[1]), u64(a[4], a[5])); break;
         case GPU.L_BUFFER_HOME: await home(res.get(a[0]), u64(a[1], a[2]), u64(a[3], a[4]), a[5]); break;   // (the others: above)
         case GPU.L_MEM_WAIT: await flushHome(); await memWait(g, a, log); break;

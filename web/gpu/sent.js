@@ -73,6 +73,10 @@ export const mergeSpans = (l, n, gap = 0) => {
   }
   return n ? m + 2 : 0;
 };
+// A fill of a buffer's bytes in the middle of a list (GPU_L_MEM_FILL) that needs no wait for the work before it: whole
+// words of a buffer the app cannot read and whose writes are all reported (Direct3D 11's default ones). The back end
+// sends what the segment still reads of the buffer, then fills guest memory and the GPU's copy and holds the range
+export const fillsInOrder = (r, off, n) => r.dim === 0 && !!r.backing && !!(r.flags & WRITE_ONLY) && !!(r.flags & REPORTED) && n > 0 && off % 4 === 0 && n % 4 === 0 && r.backing % 4 === 0 && off + n <= r.size;
 export const word4 = (r, off, n) => [Math.floor(off / 4) * 4, Math.min(Math.ceil(r.size / 4) * 4, Math.ceil((off + n) / 4) * 4)];
 const KINDS = ['static', 'dynamic', 'mapped', 'guest', 'constants', 'textures', 'records'];
 const LAG = 6, BLOCK = 256, GAP = 16, GROUP = 64;   // (GAP: unsent runs this many blocks apart, or less, go in one write)

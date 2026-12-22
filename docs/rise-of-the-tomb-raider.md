@@ -422,13 +422,17 @@ on the first mountain:
   ([ezengine.md](ezengine.md#small-default-buffers-written-many-times-a-frame)) it is 35, and the GPU 96 % busy.
 - With anti-aliasing off (FXAA is what the game chooses) the ridge ran at 33 to 34 frames a second, for a minute and a
   half.
-- **The ice pillar** (the climb after the rope, 1280x720, anti-aliasing off) ran at 13 frames a second, and runs at 36.6.
+- **The ice pillar** (the climb before the rope, 1280x720, anti-aliasing off) ran at 13 frames a second, and runs at 36.6.
   One full-screen draw of the light took 42 of the frame's 77 ms: its shader has a table of 256 constants, which the
   translation wrote as a private variable of each pixel
   ([spec/shaders.md](spec/shaders.md#a-table-of-constants)). Written as a constant the draw takes 0.6 ms; both texts
   gave the same bits in both targets in 3 frames. The rope's light shader has no table, and the rope was not slow.
   The film scene after the cave was the same draw, 51 to 68 ms of it: 10.3 to 12.5 frames a second before, 33.5 to 39
   after. Of a frame at the pillar, the two passes over the scene's 3.9 million triangles are now the most, 3 to 4 ms each.
+- **Without waiting for the list** (a clear and a copy each frame,
+  [ezengine.md](ezengine.md#a-clear-and-a-copy-that-do-not-wait-for-the-list)) the pillar runs at 41.5 frames a second (37
+  before, two starts each) and the film scene at 38 to 52 (35 to 48 before at the same nine moments, one start each).
+  At the rope the GPU was busy 95 to 96 % of the time already: 22.0 to 22.8 ms a frame, 22.9 to 23.5 before.
 
 ## The plan
 
