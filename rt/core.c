@@ -42,7 +42,10 @@ void rt_zero_pages(u64 at, u64 size) {
 // growth. That matters because V8 lets a thread use pages that another has just added in plain loads and stores only:
 // atomics, memory.copy and memory.fill (memcpy, memset, calloc) check against the thread's own note of the memory's
 // size, which it renews when it next calls a function, and trap until then.
-#define RESERVE (64ull << 20)
+#ifndef RESERVE_MIB   // (to measure with another: OPT="-O2 -DRESERVE_MIB=512" tools/build-app.sh)
+#define RESERVE_MIB 64
+#endif
+#define RESERVE ((u64)RESERVE_MIB << 20)
 static pthread_mutex_t end_lock = PTHREAD_MUTEX_INITIALIZER;   // (the last taken: nothing else is locked under it)
 static u64 memory_end;
 static int reach(u64 end) {   // the module's memory goes past `end`; 0 when it cannot
@@ -101,6 +104,7 @@ static u64 span_take(u64 size, u64 align) {   // under mem_lock
     *p = s->next; free(s);
     if (at > start) span_put(start, at - start, dirty);
     if (end > at + size) span_put(at + size, end - at - size, dirty);
+    rt_memory_seen(at, size);   // (another thread may have added it since this one last looked)
     if (dirty) rt_zero_pages(at, size);
     return at;
   }

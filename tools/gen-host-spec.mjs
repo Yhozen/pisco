@@ -52,13 +52,13 @@ const SW = {
   SW_D3D9_FRAMES: ['debug', 'Direct3D 9\'s calls of every frame'],
   SW_D3D9_SHADERS: ['debug', 'each Direct3D 9 shader bytecode\'s length and hash'],
   SW_D3D9_STATS: ['debug', 'Direct3D 9\'s calls between checkpoints'],
-  SW_D3D11_STATS: ['debug', '`1`: what Direct3D 11\'s buffers take of guest memory (their own, the slabs of slots) and where the rest of guest memory is, how often dynamic vertex and index buffers are written and how often the context waited for the GPU, at the end and each 1,000 frames'],
+  SW_D3D11_STATS: ['debug', '`1`: what Direct3D 11\'s buffers take of guest memory (their own, the slabs of slots) and where the rest of guest memory is, how often dynamic vertex and index buffers are written, how often the context waited for the GPU, and which frame\'s copy a buffer mapped to read holds, at the end and each 1,000 frames'],
   SW_DEBUG_READ: ['debug', 'Node: every file read that finds nothing or less than asked'],
   SW_DUMP_RAW: ['debug', 'Node: every presented frame as packed RGBA, to this file'],
   SW_FILES: ['debug', 'every file the app opens'],
   SW_FMOD_TRACE: ['debug', 'every FMOD call, to set against Wine\'s +snoop'],
   SW_GL_STATS: ['debug', 'OpenGL\'s calls between checkpoints'],
-  SW_GPU_COUNTS: ['debug', 'the null GPU back end answers occlusion queries, with one sample a draw inside them, this many milliseconds after their list ran (every third list three times as many); without it they answer 0'],
+  SW_GPU_COUNTS: ['debug', 'the null GPU back end answers occlusion queries, with one sample a draw inside them, this many milliseconds after their list ran (every third list three times as many), and writes what a list copies into a `GPU_RESOURCE_READ_LATE` buffer then too; without it they answer 0'],
   SW_GPU_DRAWS: ['debug', '`before`: Direct3D 9\'s and OpenGL\'s draws and the GPU ring\'s reader as they were before their rework, in the page and in Node ([rendering.md](../rendering.md#the-switch))'],
   SW_GPU_CAPTURE: ['debug', 'a folder under `out/`: the GPU ring\'s records of some frames and the guest bytes they read are written there, for `tools/gpu-replay.mjs` (`web/gpu/capture.js`), in Node and in the page (`tools/run-chrome.mjs`). It holds the app\'s data: never committed'],
   SW_GPU_CAPTURE_AT: ['debug', 'with `SW_GPU_CAPTURE`: the frames after a session\'s `shot` of this name are captured, in place of `SW_GPU_CAPTURE_FROM`: a moment of a run whose count of presents is not the same twice (the host\'s clock)'],
@@ -181,13 +181,17 @@ records, at their ends: a record without one has 0 there).
 The GPU ring's header says two things about its reader. \`GPU_H_TAIL\` is how far the records were read: their room in the
 ring is free, and what they ask of guest memory is written, but for one case: an execute record whose queue id has
 \`GPU_EXECUTE_LATE\` (Direct3D 11's front end sets it) lets the host read on while the counts its occlusion queries resolve
-are still on the GPU. \`GPU_H_SETTLED\` is how far those are written too. A host that does this sets \`GPU_H_SETTLES\` to 1
+are still on the GPU, and what the list writes to buffers whose record carries \`GPU_RESOURCE_READ_LATE\` (Direct3D 11's
+staging buffers that the CPU reads). \`GPU_H_SETTLED\` is how far those are written too. A host that does this sets \`GPU_H_SETTLES\` to 1
 before it reads the first record and then keeps \`GPU_H_SETTLED\`: never past the tail, at most \`GPU_RING_BYTES\` behind it,
-with at most \`GPU_ANSWERS_DUE\` (16) segments of lists owed at once; at either bound it waits before it reads on. Counts are
-written in the order they were asked for. The runtime answers every Direct3D 11 query, and every wait for the ring to be
-empty, by that word. These were added after version 0's words, and either side works with an older one: a host that does
+with at most \`GPU_ANSWERS_DUE\` (16) segments of lists owed at once; at either bound it waits before it reads on. Counts and
+bytes are written in the order they were asked for; the bytes of a buffer destroyed since are not, and a host whose
+device is lost moves the word on without them. The runtime answers every Direct3D 11 query, every Map of such a buffer,
+and every wait for the ring to be empty, by that word. These were added after version 0's words, and either side works with an older one: a host that does
 not know the bit has written the counts when the tail moves, and leaves \`GPU_H_SETTLES\` at 0, by which the runtime goes by
-the tail; a module built before never sets the bit, and its counts are written before the tail moves.
+the tail; a module built before never sets the bit, and its counts are written before the tail moves. \`GPU_RESOURCE_READ_LATE\`
+came later still, by the same rule: a host that does not know it has written the bytes when the tail moves, and a module
+built before does not set it.
 
 The ids in the GPU ring's records (resources, root signatures, pipeline states) are given by the front end that makes
 them, and say which one it is: Direct3D 12's and Direct3D 9's begin at 1, Direct3D 11's at \`GPU_ID_D3D11\` (0x40000000),

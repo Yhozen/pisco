@@ -29,7 +29,7 @@ import { translate, isDxbc } from './dxbc2wgsl.js';
 import { isSpirv, shaderDigest, psoTrailer } from './spirv.js';
 import { nullPipelines, isPatches } from './pipelines.js';
 import { Counts, EXECUTE_LATE } from './counts.js';
-import { sentBook, rangesWith, rangesWithout, word4, WRITE_ONLY } from './sent.js';
+import { sentBook, rangesWith, rangesWithout, word4, WRITE_ONLY, READ_LATE } from './sent.js';
 import { parseRootSignature } from './backend.js';
 import { dxgiBlock } from './capture.js';
 
@@ -79,6 +79,16 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
   async function execute(w) {
     let replay = 0, pso = false, topology = 4; pipes.begin();
     const active = new Set(); let counted = 0;   // (SW_GPU_COUNTS)
+    // (SW_GPU_COUNTS too) what the list copies into a GPU_RESOURCE_READ_LATE buffer: [r, offset, bytes], put into guest
+    // memory with the counts. The page keeps such bytes on the GPU until then; here they are in guest memory only, so
+    // work that reads the buffer waits for them (landed)
+    const homes = [], late = w[0] >= EXECUTE_LATE && countsAfter >= 0;
+    const landed = async (r) => {
+      const mine = homes.some(([d]) => d === r);
+      if (r?.owed || mine) await counts.last;   // (what was asked first is there first)
+      if (mine) { for (const [d, off, b] of homes) g.bytes(d.backing + off, b.length).set(b); homes.length = 0; }
+    };
+    const copyLate = (d, doff, s, soff, n) => { if (late && d?.backing && s?.backing && d.flags & READ_LATE) homes.push([d, doff, g.copy(s.backing + soff, n)]); else copy(d, doff, s, soff, n); };
     // a segment's reads of buffers and the GPU's writes of those the app cannot read (held from then on), as the page's
     const uploads = new Map(), holding = new Map();
     const use = (r, off = 0, size) => { if (!r?.backing || r.dim !== 0 || off >= r.size) return; const l = uploads.get(r) || []; l.push([off, size ?? r.size - off]); uploads.set(r, l); };
@@ -154,8 +164,8 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
       case GPU.L_DRAW_INDIRECT: case GPU.L_DRAW_INDEXED_INDIRECT: listDraws++; reads(0, op === GPU.L_DRAW_INDIRECT ? 1 : 2); use(res.get(a[0]), u64(a[1], a[2]), op === GPU.L_DRAW_INDIRECT ? 16 : 20); break;
       case GPU.L_DISPATCH: reads(1, 0); break;
       case GPU.L_DISPATCH_INDIRECT: reads(1, 0); use(res.get(a[0]), u64(a[1], a[2]), 12); break;
-      case GPU.L_COPY_BUFFER: { const d = res.get(a[0]), s = res.get(a[3]), n = u64(a[6], a[7]); use(s, u64(a[4], a[5]), n); copy(d, u64(a[1], a[2]), s, u64(a[4], a[5]), n); wrote(d, u64(a[1], a[2]), n); break; }
-      case GPU.L_COPY_RESOURCE: { const d = res.get(a[0]), s = res.get(a[1]); if (d?.dim === 0 && s?.dim === 0) { const n = Math.min(d.size, s.size); use(s, 0, n); copy(d, 0, s, 0, n); wrote(d, 0, n); } break; }
+      case GPU.L_COPY_BUFFER: { const d = res.get(a[0]), s = res.get(a[3]), n = u64(a[6], a[7]); use(s, u64(a[4], a[5]), n); if (s?.owed || homes.length) await landed(s); copyLate(d, u64(a[1], a[2]), s, u64(a[4], a[5]), n); wrote(d, u64(a[1], a[2]), n); break; }
+      case GPU.L_COPY_RESOURCE: { const d = res.get(a[0]), s = res.get(a[1]); if (d?.dim === 0 && s?.dim === 0) { const n = Math.min(d.size, s.size); use(s, 0, n); if (s?.owed || homes.length) await landed(s); copyLate(d, 0, s, 0, n); wrote(d, 0, n); } break; }
       case GPU.L_MEM_WRITE: flush(); memWrite(g, a); homeAt(u64(a[0], a[1]), a[4]); break;
       case GPU.L_MEM_FILL: flush(); memFill(g, a); homeAt(u64(a[0], a[1]), u64(a[2], a[3])); break;
       case GPU.L_MEM_COPY: flush(); memCopy(g, a); homeAt(u64(a[0], a[1]), u64(a[4], a[5])); break;
@@ -166,9 +176,13 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
     }
     flush();
     const asked = counts.take();
-    if (asked.length) {
+    if (asked.length || homes.length) {
       const read = new Promise((r) => { setTimeout(r, countsAfter * (asks++ % 3 ? 1 : 3), new BigUint64Array(counted).fill(1n)); });
-      if (w[0] >= EXECUTE_LATE) { const full = counts.later(asked, read); if (full) await full; }
+      if (w[0] >= EXECUTE_LATE) {
+        // (a buffer destroyed since is not written: its memory may be another's by now)
+        const land = homes.length ? [homes.map(([r]) => r), () => { for (const [r, off, b] of homes) if (res.get(r.id) === r) g.bytes(r.backing + off, b.length).set(b); }] : undefined;
+        const full = counts.later(asked, read, land); if (full) await full;
+      }
       else { if (counts.due) await counts.last; counts.write(asked, await read); }
     }
   }
