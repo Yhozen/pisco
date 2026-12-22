@@ -210,6 +210,17 @@ system with no client and nobody signed in. The 64-bit base now keeps those file
 below the user's local application data, so they are there in the next run like the rest of the user's folders. A file
 is written whole or not at all, and a name that would leave the folder is refused. Nothing goes to GOG's cloud.</p>
 
+<h3>The lifted Linux and Android are folded <span class="d">2026-12-21</span><span class="tag">PR #447</span></h3>
+<p>Two runtimes left PISCO: Microvm x64, a small imitated x86-64 machine that ran Linux itself lifted to WebAssembly, and
+the Android runtime on top of it. Both worked. Linux booted in under a second, and an Android app played a live
+channel. Both were a dead end: slow, large, and able to run only what had been lifted before.</p>
+<ul>
+<li><b>Why:</b> against an emulator in the same browser, the first output took 4.2 s instead of 1.3, an idle tab 1,041 MiB instead of 554, and a fork and exec 4 to 15 times as long. Lifting a kernel does not make a CPU</li>
+<li><b>What we learned</b>, with the numbers and what would change our mind: <a href="https://github.com/Yhozen/pisco/blob/main/docs/folded.md#microvm-removed">docs/folded.md</a></li>
+<li><b>The code</b> is at the tag <code>archive/microvm-android</code>. pisco 0.4.0 is the last release that runs its images; a later one says so and stops</li>
+<li><b>Unchanged:</b> Linux programs on <code>base/linux-x64</code> (fastfetch, neofetch, cowsay), React Native apps, and an app's saves in a state file</li>
+</ul>
+
 <h3>Galaxy for 64-bit programs: nobody is logged on, and nobody has a name <span class="d">2026-12-21</span><span class="tag">PR #433</span></h3>
 <p>Past its swap chain, Rise of the Tomb Raider asks GOG's Steam wrapper whether the player is logged on and what they are
 called, and the wrapper asks Galaxy's SDK. <code>IUser::IsLoggedOn</code> says no. <code>IFriends::GetPersonaName</code> and
@@ -2025,7 +2036,7 @@ the app's live 1080p HEVC stream: its picture at about 31 frames a second, 7 of 
 <h3>Android, a stream's picture in the page (work in progress) <span class="d">2026-12-07</span><span class="tag">PR #210</span></h3>
 <p>In headless Chrome, the app's menu reached with Back and a live H.264 stream chosen with taps: its picture decoded by
 WebCodecs and drawn under the app's windows, about 33 new frames a second with none dropped, and its sound
-(<a href="https://github.com/Yhozen/pisco/blob/main/docs/android.md">docs/android.md</a>). HEVC streams need a browser whose
+(<a href="https://github.com/Yhozen/pisco/blob/7f4474159e06/docs/android.md">docs/android.md</a>). HEVC streams need a browser whose
 WebCodecs decodes HEVC (Chrome on macOS and Windows; not checked yet).</p>
 <ul>
 <li><code>PRESS=&lt;s&gt;:&lt;key&gt;</code> in tools/run-chrome.mjs: a key at a time by its name (Escape is an Android app's Back).</li>
@@ -2040,7 +2051,7 @@ Now its keys reach the game, and Escape ends it. Sessions whose frames come regu
 <h3>Android, the app in the page (work in progress) <span class="d">2026-12-07</span><span class="tag">PR #207</span></h3>
 <p>The Android runtime's image runs in headless Chrome from the exported tree: the app's first frame 14.1 s after it
 starts, signed in through a relay on the computer serving the page, and a live stream's AAC sound decoded by WebCodecs
-and played in step for 130 s with no gap (<a href="https://github.com/Yhozen/pisco/blob/main/docs/android.md">docs/android.md</a>).
+and played in step for 130 s with no gap (<a href="https://github.com/Yhozen/pisco/blob/7f4474159e06/docs/android.md">docs/android.md</a>).
 No picture there: the stream is HEVC, which headless Chrome on Linux does not decode.</p>
 <ul>
 <li><b>Only the code that runs</b>: a training run notes each function as it first runs, by its offset in its image, and <code>tools/android/page-lift.mjs</code> lifts each image again with only those: 344 MB instead of 1,016 MB, enough in Node (<code>PISCO_LIFTED</code>, <code>PISCO_LIFTED_LEARN</code> finds every gap in one run).</li>
@@ -2080,7 +2091,7 @@ network through the computer that serves the page (<a href="https://github.com/Y
 <h3>Android, video and sound on the machine (work in progress) <span class="d">2026-12-07</span><span class="tag">PR #205</span></h3>
 <p>On the lifted machine, in Node, the app plays a live 1080p HEVC stream: about 31 new frames a second on the screen,
 its AAC sound in step, the player's clock at real time with no frame dropped, 10 minutes without a restart
-(<a href="https://github.com/Yhozen/pisco/blob/main/docs/android.md">docs/android.md</a>).</p>
+(<a href="https://github.com/Yhozen/pisco/blob/7f4474159e06/docs/android.md">docs/android.md</a>).</p>
 <ul>
 <li><b>Decoded by the host</b>: MediaCodec, MediaCodecList and AudioTrack are the launcher's own natives (<code>pisco.android.Media</code>); the access units go to the host, ffmpeg in Node (<code>web/video-node.mjs</code>) or WebCodecs in the page (<code>web/browser/media.js</code>), and the frames and the PCM come back through rings. What a track plays goes to the host's sound output.</li>
 <li><b>ART's compiled code</b>: the image's boot image and a profile-guided odex of the app (<code>tools/android/app-odex.sh</code>), libart without nterp (<code>tools/android/nterp-off.sh</code>), every oat method's start and catch block told to the lifter (<code>tools/android/oat-starts.sh</code>), oat files lifted a part at a time, 32-bit addressing in 64-bit code, and <code>CONFIG_CROSS_MEMORY_ATTACH</code> so a null check's fault becomes a NullPointerException. In the interpreter the player rendered 2 frames and dropped 150 in each 10 s.</li>
@@ -2106,7 +2117,7 @@ Windows, has a glow of the same hue as ours.</p>
 
 <h3>Android, signed in on the machine (work in progress) <span class="d">2026-12-07</span><span class="tag">PR #204</span></h3>
 <p>On the lifted machine, in Node, the app signs in to its service and stays signed in from run to run as one device
-(<a href="https://github.com/Yhozen/pisco/blob/main/docs/android.md">docs/android.md</a>). What it took:</p>
+(<a href="https://github.com/Yhozen/pisco/blob/7f4474159e06/docs/android.md">docs/android.md</a>). What it took:</p>
 <ul>
 <li><b><code>SW_DISK_KEEP=&lt;file&gt;</code></b>: a machine's disk that keeps the guest's writes in a file. The service knows a device by an id the app keeps in its data; with the writes only in memory, each run was a new device.</li>
 <li><b><code>SW_DATE=&lt;seconds since 1970&gt;</code></b>: the machine's CMOS clock from that date instead of 2005-01-01. <code>tools/android/run-machine.sh</code> gives it the host's.</li>
@@ -2468,7 +2479,7 @@ ours: it starts, draws, and counts taps in Node and in Chrome, with the same fra
 <h3>a slim Linux for the demo <span class="d">2026-12-05</span><span class="tag">PR #157</span></h3>
 <p><code>recipes/linux-demo</code> is the image for the demo: the same kernel, a busybox with 49 applets, and sprout, a garden of
 our own that grows in the terminal
-(<a href="https://github.com/Yhozen/pisco/blob/main/docs/linux.md#the-demo-image">docs/linux.md</a>).</p>
+(<a href="https://github.com/Yhozen/pisco/blob/7f4474159e06/docs/linux.md#the-demo-image">docs/linux.md</a>).</p>
 <ul>
 <li><b>A third of the module</b>: 78.3 MB (10.3 MB in brotli), against the full image's 229.3 MB. The page goes from fetching to starting in 3.2 to 3.7 s, against 9.6 to 9.7 s.</li>
 <li><b>48 MiB of RAM</b>: a recipe's new <code>run.memory</code>. With sprout running, Chrome's renderer holds 412 MB, against 697 MB for the same image at 256 MiB.</li>
@@ -2487,7 +2498,7 @@ last snapshot when the page loads again
 
 <h3>a machine's state in a file, in Node <span class="d">2026-12-05</span><span class="tag">PR #155</span></h3>
 <p><code>SW_STATE=&lt;file&gt;</code> keeps a lifted Linux in one AgentFS file
-(<a href="https://github.com/Yhozen/pisco/blob/main/docs/linux.md#what-it-took-k15-the-machines-state-in-a-file-node">docs/linux.md</a>).
+(<a href="https://github.com/Yhozen/pisco/blob/7f4474159e06/docs/linux.md#what-it-took-k15-the-machines-state-in-a-file-node">docs/linux.md</a>).
 The first piece of the state research back on <code>main</code>, Node only.</p>
 <ul>
 <li><b>Ctrl-] keeps the machine in the file</b>, and the next run goes on from it: a shell's files, variables and a counter in the background went on in another process.</li>
@@ -2510,7 +2521,7 @@ the lifted Linux and measured it (<a href="https://github.com/Yhozen/pisco/blob/
 <p>ART's threads map memory in another order each run, so a library was at another address each time and every run
 lifted everything again. A lifted program now runs wherever its image is mapped, and a lift is kept by the image's
 code and constants, not its addresses: a run with the lifts kept lifts nothing and shows the app's login screen
-40 s after the start, against 40 to 50 minutes when it lifts them (<a href="https://github.com/Yhozen/pisco/blob/main/docs/android.md">docs/android.md</a>).</p>
+40 s after the start, against 40 to 50 minutes when it lifts them (<a href="https://github.com/Yhozen/pisco/blob/7f4474159e06/docs/android.md">docs/android.md</a>).</p>
 <ul>
 <li><b><code>pic_delta</code></b>: the lifter writes each of the image's addresses as moved by the module's delta, which the machine sets when it loads a module lifted at another address. The modules are 12 % larger. The key leaves out the ELF and program headers, which the machine writes into; a library mapped twice (two linker namespaces) gets a module for each copy.</li>
 <li><b>IPv6 in the kernel</b>: Android's Java sockets are IPv6 ones; without it every connection failed.</li>
@@ -2521,7 +2532,7 @@ code and constants, not its addresses: a run with the lifts kept lifts nothing a
 <h3>an Android app's login screen on the lifted machine <span class="d">2026-12-05</span><span class="tag">PR #148</span></h3>
 <p>A third-party Android app (the owner's; not named here) reaches its login screen on the lifted machine, in Node,
 with Android's own ART and framework in one process. Its frame is the native oracle's but for the text cursor's 20
-pixels, which blink (<a href="https://github.com/Yhozen/pisco/blob/main/docs/android.md">docs/android.md</a>).</p>
+pixels, which blink (<a href="https://github.com/Yhozen/pisco/blob/7f4474159e06/docs/android.md">docs/android.md</a>).</p>
 <ul>
 <li><b>The Node host past 2 GiB</b>: its WASI calls take their addresses as unsigned.</li>
 <li><b>clang 23 and <code>cvtdq2ps</code></b>: an empty <code>asm</code> keeps clang from fusing an i16 interleave with the conversion it cannot select.</li>
@@ -2532,7 +2543,7 @@ pixels, which blink (<a href="https://github.com/Yhozen/pisco/blob/main/docs/and
 <h3>ART on the lifted machine <span class="d">2026-12-05</span><span class="tag">PR #147</span></h3>
 <p>Android's own ART runs on Linux 6.18 lifted, in Node: <code>dalvikvm</code> prints a hello program, its second thread's line
 too, and exits 0. The machine is a new base, <code>base/android-x64</code>, and <code>recipes/android</code> is its kernel, initramfs and
-disk (<a href="https://github.com/Yhozen/pisco/blob/main/docs/android.md">docs/android.md</a>).</p>
+disk (<a href="https://github.com/Yhozen/pisco/blob/7f4474159e06/docs/android.md">docs/android.md</a>).</p>
 <ul>
 <li><b>The lifter, for bionic and ART</b>: SSE4.1, SSE3, <code>crc32</code>, <code>pclmulqdq</code>, <code>movbe</code>; <code>cmpxchg16b</code> in a machine's image; jump tables added by <code>lea</code> and tables shared by several jumps; ART's long jumps through a <code>ret</code>.</li>
 <li><b>Libraries lifted when first met</b>, a small one first from where the machine met it, then whole; a miss lifts it again with that address a function's start, and a relift compiles only the pieces that changed (linker64: 68 s against 189 s).</li>
