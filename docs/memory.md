@@ -114,8 +114,15 @@ runs each: 119 to 121 MB with each of the three sizes, wasm32 and wasm64. The pa
 and 2,304 MiB, so the reserve was there and cost nothing.
 
 It is 256 MiB since then. That makes the cases above rarer in Node and does not end them: a thread that is held while others
-take more than that still traps, and one region larger than that can have pages another thread does not know of. Not measured:
-a large game at work, and Windows, where memory that is added and not touched may count against the system's limit.
+take more than that still traps. Not measured: a large game at work with it, and Windows, where memory that is added and not
+touched may count against the system's limit.
+
+**A known limit: a region larger than the certain part.** Its pages are new when it is taken. The thread that took it knows of them;
+another thread's first atomic or fill there can trap, if it has made no call since, where the engine behaves as Node does.
+Rise of the Tomb Raider takes 3,072 MiB in one piece 1.0 s after its start ([the engine's own
+reservation](rise-of-the-tomb-raider.md)), 84.4 MiB at 1.6 s, and then nothing of 64 MiB or more in the 200 s up to the first
+level. No reserve covers 3 GiB sensibly, and in play nothing came near 256 MiB, so the size stays. Chrome 159 did not trap in the
+held cases above.
 
 **`malloc`'s heap.** wasi-libc's `malloc` assumes that nobody else grows the memory: it asks for a piece in two parts,
 and reads the end of a new piece from `sbrk(0)`. Regions break both. So 64-bit apps have an `sbrk` of their own, under which
