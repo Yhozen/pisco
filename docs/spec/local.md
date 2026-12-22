@@ -10,7 +10,8 @@ What `pisco serve` answers, and what a page (the store's library, its build page
 - **One address: `http://127.0.0.1:7472/`**, always. The page keeps an app's saves in the browser's storage (OPFS),
   which belongs to an origin, port included: a server on another port each run would lose them. `pisco open`
   is the same server (it uses a `pisco serve` of its version that is running, or starts one of its own until
-  Ctrl-C). (`PISCO_PORT` says another port, for tests only.)
+  Ctrl-C). (`PISCO_PORT` says another port, for tests only;
+  `PISCO_SERVE_LOG=1` writes each request to stderr as it comes, `serve: asked`, and once it is answered, `serve: answered`.)
 - It listens on `127.0.0.1` only, and answers only requests whose `Host` is `127.0.0.1:7472` or `localhost:7472`
   (`421` otherwise: a name of another site pointed at this computer gets nothing).
 - Every answer carries `Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp` and

@@ -7,7 +7,7 @@
 // With the host's clock a thread mixes on wall-clock time a little ahead of now, so sound advances in real time
 // even with no listener. With a virtual clock the app's thread mixes, each time the clock moves, exactly up to
 // the clock: a run gives the same sound every time, however fast the host is. Under SW_AUDIO_WAV the host writes
-// those frames to a file too (Node: a 32-bit float WAV).
+// what is mixed to a file too, on either clock (Node: a 32-bit float WAV).
 #include <time.h>
 #include "mixer.h"
 
@@ -74,10 +74,10 @@ void mixer_start(void) {
   ring[2] = RING_FRAMES; ring[3] = MIXER_RATE; ring[4] = 2;
   ring_data = (float *)(ring + 16);
   virtual_mix = rt_clock_virtual();
+  const char *wav = getenv("SW_AUDIO_WAV"); dump = wav && *wav;
   if (virtual_mix) {
     virtual_start_us = rt_clock_virtual_us();
     ring[5] = 1; ring[6] = (u32)virtual_start_us; ring[7] = (u32)(virtual_start_us >> 32);
-    const char *w = getenv("SW_AUDIO_WAV"); dump = w && *w;
   }
   host_audio_open((uptr)ring);
   if (!virtual_mix) rt_spawn_native(mixer_main, 0);
