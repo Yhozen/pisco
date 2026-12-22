@@ -254,7 +254,7 @@
 #   cowsay   cowsay on perl (docs/cowsay.md), when tools/build-cowsay.sh has built its root into out/cowsay: its image
 #            built by `pisco build`, run by `pisco run` in strict mode with several cows and options; each must print
 #            what the same root's perl prints here (the oracle), and the first the same in headless Chrome
-#   microvm  fixtures/microvm-hello, a small x86-64 kernel of our own (built with the machine's gcc), lifted as a
+#   microvm  fixtures/microvm-hello, a small x86-64 kernel of our own (built with gcc, or llvm-mingw's clang), lifted as a
 #            machine's image and run on rt/microvm-x64 in Node: paging, a page fault returned from and one fixed up,
 #            int3, ud2, the APIC's timer while halted, two tasks on their own stacks, a ring-3 task with system calls
 #            preempted by the timer. What it prints on the serial port must be fixtures/microvm-hello/expected.txt,
@@ -282,7 +282,7 @@
 #            test kernel snapshotted in ring 3 goes on to its end in another process; with the Linux image, a shell's
 #            file, variable, folder and background counter go on in a second process, autosaves copy only what changed
 #            and the old ones go, the clock runs at the host's pace after going on, and a disk read after going on is
-#            in the next snapshot. Skipped without the AgentFS SDK (tools/setup-agentfs.sh)
+#            in the next snapshot. Skipped without the AgentFS SDK (tools/setup-agentfs.sh), or with neither machine
 #   saves    tests/saves.sh: an app's saves in its state file: fixtures/saves (llvm-mingw) counts its runs in S:\ and in
 #            its own folder, with SW_SAVES and then with SW_STATE, and a machine's snapshot shares the file
 #   p9       tests/p9.sh: a folder of the state file mounted by Linux over virtio-9p (SW_9P): what the guest writes
