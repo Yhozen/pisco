@@ -16,6 +16,13 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>A Vulkan shader's table of constants is one constant too <span class="d">2026-12-22</span><span class="tag">PR #494</span></h3>
+<p>What was done for Direct3D 11's shaders is now done for Vulkan's. A shader that looks a value up in a table of
+constants copied the whole table for each pixel and each read. It is now one constant of the shader. A test shader with
+a table of 256 rows, read twice, took 424 ms for 4 full screens on an M1 and takes 0.07 ms. vkQuake has one such table,
+of 3 rows in a vertex shader, so it runs as before; a game with larger tables would not have. A constant row past a
+table's end no longer refuses the shader.</p>
+
 <h3>Direct3D 11 games that clear a buffer and read one back each frame wait less <span class="d">2026-12-22</span><span class="tag">PR #493</span></h3>
 <p>A Direct3D 11 program's <code>ClearUnorderedAccessView</code> of a buffer no longer makes the page wait for the GPU, and a small copy
 that the program reads in the next frame comes home when the GPU has passed it, not after the whole frame.</p>
