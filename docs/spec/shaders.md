@@ -100,6 +100,23 @@ since. A 16-bit normalized format that a shader samples with a filter is read th
 does not filter it, and a depth buffer's stencil through a copy with the stencil in green. A pair of formats without a
 copy is read in the texture's own format, and the log names it once. `gpu copies:` in the page's log counts them.
 
+## A view of another shape
+
+A Direct3D 11 draw runs even where a shader declares one kind of texture and a view of another is bound: a slot left as
+an earlier pass set it. What the shader reads there is undefined. WebGPU refuses such a view, with it the bind group,
+and with that the whole list of commands. So the back end decides (`web/gpu/view-shape.js`), when a binding is first
+worked out:
+
+- **It reads zeros, as an empty slot does,** where the texture cannot serve: a cube or an array of cubes of a texture
+  that is not square or has fewer than 6 layers from the view's first one, a volume of a 2D texture, one of several
+  samples as one of one sample (and the other way round), integers of a float format (and the other way round), a level
+  or a layer the texture does not have. This is our choice, not Direct3D's rule.
+- **It reads the cube** where the view has fewer layers than one and the texture has the 6: also our choice.
+  `D3D11_TEXCUBE_ARRAY_SRV` counts cubes; the record has layers (`NumCubes` times 6, -1 for the rest).
+- **A draw that would write such a texture is left out,** and counted with its reason (`gpu skipped`).
+
+The log names each kind once, with the shader, the slot and the view as the program made it.
+
 ## Typed buffers
 
 A typed buffer (`Buffer<float>`, `RWBuffer<uint4>`) says in the shader only whether its elements are floats or
