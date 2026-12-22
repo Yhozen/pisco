@@ -15,7 +15,8 @@ class Ring extends AudioWorkletProcessor {
     this.port.onmessage = (e) => {
       const { buffer, addr } = e.data; this.u32 = new Uint32Array(buffer, addr, 16); this.cap = this.u32[2]; this.rate = this.u32[3];
       this.data = new Float32Array(buffer, addr + 64, this.cap * 2); this.read = -1;
-      this.goal = LEAD; this.mean = LEAD; this.more = 0; this.seen = -1; this.stood = 0; this.after = 0;
+      this.goal = LEAD; this.mean = LEAD; this.seen = -1; this.stood = 0; this.after = 0;
+      this.more = new Int32Array(buffer, addr, 16)[8];   // (not 0 when a worklet before this one had the ring)
     };
   }
   // before `n` frames are read, with `level` frames between the two

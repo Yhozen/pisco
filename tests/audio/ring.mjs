@@ -21,10 +21,10 @@ function worklet() {
 }
 // `seconds` with a card `ppm` millionths fast that takes `batch` frames at once. obeys: the mixer reads word 8.
 // late: [[at, for]]: the mixer's thread does not run; held: its clock stands; away: the card asks for nothing (seconds)
-function run({ ppm = 0, seconds, batch = 512, obeys = true, late = [], held = [], away = [], virtual = 0 }) {
+function run({ ppm = 0, seconds, batch = 512, obeys = true, late = [], held = [], again = 0, away = [], virtual = 0 }) {
   const buffer = new SharedArrayBuffer(64 + RING * 8), u32 = new Uint32Array(buffer, 0, 16), i32 = new Int32Array(buffer, 0, 16), data = new Float32Array(buffer, 64);
   u32[2] = RING; u32[3] = RATE; u32[4] = 2; u32[5] = virtual;
-  const node = worklet(); node.port.onmessage({ data: { buffer, addr: 0 } });
+  let node = worklet(); node.port.onmessage({ data: { buffer, addr: 0 } });
   let seed = 1; const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
   const inside = (list, t) => list.find(([at, n]) => t >= at && t < at + n), stood = (t) => held.reduce((s, [at, n]) => s + Math.max(0, Math.min(n, t - at)), 0);
   const out = [[new Float32Array(128), new Float32Array(128)]], r = { silence: 0, gaps: [], lost: 0, repeated: 0, jumps: [], lo: Infinity, hi: 0, rows: [] };
@@ -39,6 +39,7 @@ function run({ ppm = 0, seconds, batch = 512, obeys = true, late = [], held = []
       mix += PASS + random() * 0.002; continue;
     }
     if (inside(away, card)) { card += batch / RATE; continue; }
+    if (again && card >= again) { again = 0; next = -1; node = worklet(); node.port.onmessage({ data: { buffer, addr: 0 } }); }   // (`next`: a new one may begin anywhere)
     for (let k = 0; k < batch; k += 128) {
       const level = w - Math.max(0, node.read); node.process([], out);
       if (next >= 0) { r.lo = Math.min(r.lo, level); r.hi = Math.max(r.hi, level); if (!row || card >= row.t + 1) r.rows.push(row = { t: card, sum: 0, n: 0 }); row.sum += level; row.n++; }
@@ -77,5 +78,8 @@ for (const batch of [128, 512, 2048]) for (const ppm of [200, -200]) {
 // the whole page stopped for 10 minutes (Back, then Forward): the mixer does not make up for them
 { const r = run({ seconds: 900, away: [[60, 600]], late: [[60, 600.02]] }), m = r.mean(800, 900);
   check(!r.lost && !r.repeated && r.most <= LATE && r.gaps.every((t) => t < 661) && Math.abs(m - LEAD) < 240, `card and mixer stopped for 10 minutes: ${r.most} frames mixed at once at most, none lost, ${ms(r.silence)} of silence, then the ring holds ${ms(m)}`); }
+// a new worklet on the same ring after 10 minutes (the page came back: main.js opens a new context), with a fast card
+{ const r = run({ seconds: 900, ppm: 200, again: 600 }), m = r.rows.filter((q) => q.t > 605).map((q) => q.sum / q.n);
+  check(whole(r) && Math.min(...m) > LEAD - 240 && Math.max(...m) < LEAD + 240, `a new worklet on the same ring: none lost, repeated or silent after it; the ring holds ${ms(Math.min(...m))} to ${ms(Math.max(...m))}`); }
 { const r = run({ seconds: 60, ppm: 200, virtual: 1 }); check(r.more === 0, 'a virtual clock: nothing is asked of the mixer'); }
 process.exit(failed);
