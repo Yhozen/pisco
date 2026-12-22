@@ -21,6 +21,8 @@
 //   2 to 17  a buffer of 64 KiB written 1,024 times in a batch
 // After the last frame the frame is read back and every cell checked at its middle. How often the runtime waited for
 // the GPU to write a buffer, what it moved, and the memory of the slabs are the runtime's to say (SW_D3D11_STATS=1).
+// --late (moves): every other frame a buffer is read back after each 16 cells, in a batch of its own (late.h); the
+// frames between are one batch, which the page sends in two parts.
 // --frames N (default 12; 4 for stays). The lines with " gpu " are what the GPU made.
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
@@ -113,6 +115,8 @@ static void state(void) {
   ID3D11DeviceContext_IASetPrimitiveTopology(ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
   ID3D11DeviceContext_VSSetShader(ctx, vs, 0, 0); ID3D11DeviceContext_PSSetShader(ctx, ps, 0, 0);
 }
+static int late;                             // (--late, and this frame is one with copies)
+#include "late.h"
 static int from[ROWS * COLS];                // the cell whose colour a cell has (itself but for a few of stays)
 
 #ifndef STAYS
@@ -127,15 +131,16 @@ static void setup(void) {
   D3D11_VIEWPORT vp = {0, 0, 1, 1, 0, 1}; ID3D11DeviceContext_RSSetViewports(later, 1, &vp);
   check(ID3D11DeviceContext_FinishCommandList(later, FALSE, &list), "FinishCommandList"); ID3D11DeviceContext_Release(later);
 }
+static void read_back(int c, ID3D11Buffer *b, const void *has) { if (late && c % 16 == 15) late_copy(b, has); }
 static void frame(int f) {
-  float v[16], p[8]; int c = 0;
-  for (; c < COLS; c++) { positions(c, p); write(pos, p); colours(c, f, v); write(col, v); bind(0, pos, 0); bind(1, col, 0); draw(0); }
+  float v[16], p[8], o[16]; int c = 0;
+  for (; c < COLS; c++) { positions(c, p); write(pos, p); colours(c, f, v); write(col, v); bind(0, pos, 0); bind(1, col, 0); draw(0); read_back(c, col, v); }
   bind(1, once, 0);
-  for (; c < 2 * COLS; c++) { colours(c, f, v); write(once, v); at_cell(c); draw(0); }
+  for (; c < 2 * COLS; c++) { colours(c, f, o); write(once, o); at_cell(c); draw(0); read_back(c, once, o); }
   bind(0, places, 2 * COLS * POS); bind(1, row2, 0); ID3D11DeviceContext_IASetIndexBuffer(ctx, index, DXGI_FORMAT_R16_UINT, 0);
   for (; c < 3 * COLS; c++) {
     unsigned short ix[4]; for (int n = 0; n < 4; n++) ix[n] = (unsigned short)(4 * (c % COLS) + n);
-    write(index, ix); ID3D11DeviceContext_DrawIndexed(ctx, 4, 0, 0); draws++;
+    write(index, ix); ID3D11DeviceContext_DrawIndexed(ctx, 4, 0, 0); draws++; read_back(c, once, o);
   }
   bind(1, kept, 0);
   for (; c < 4 * COLS; c++) {
@@ -143,17 +148,17 @@ static void frame(int f) {
       ID3D11Buffer *b; UINT stride, off; ID3D11DeviceContext_IAGetVertexBuffers(ctx, 1, 1, &b, &stride, &off);
       ID3D11DeviceContext_ClearState(ctx); state(); ID3D11DeviceContext_IASetVertexBuffers(ctx, 1, 1, &b, &stride, &off); if (b) ID3D11Buffer_Release(b);
     } else if (c % 16 == 0) ID3D11DeviceContext_ExecuteCommandList(ctx, list, TRUE);
-    colours(c, f, v); write(kept, v); at_cell(c); draw(0);
+    colours(c, f, v); write(kept, v); at_cell(c); draw(0); read_back(c, kept, v);
   }
   bind(1, eight, 0);
   for (; c < 5 * COLS; c++) {   // (the second eight of 16: drawn again from what the first wrote)
     if (c % 16 < 8) { colours(c, f, v); write_part(eight, (UINT)(c % 8) * COL, COL, v); }
     // (the square's vertices are 4 * (c % 8) and on: the positions begin so much earlier)
-    bind(0, places, (UINT)(c - c % 8) * POS); draw((UINT)(c % 8) * 4);
+    bind(0, places, (UINT)(c - c % 8) * POS); draw((UINT)(c % 8) * 4); read_back(c, once, o);
   }
   for (ID3D11Buffer *b = 0; c < 6 * COLS; c++) {
     if (c % 4 == 0) { b = make(COL, D3D11_BIND_VERTEX_BUFFER, 0, 0); bind(1, b, 0); }
-    colours(c, f, v); write(b, v); at_cell(c); draw(0);
+    colours(c, f, v); write(b, v); at_cell(c); draw(0); read_back(c, b, v);
     if (c % 4 == 3) { bind(1, 0, 0); ID3D11Buffer_Release(b); }
   }
 }
@@ -198,8 +203,8 @@ static int frame_of(int cell, int last) { (void)cell; return last; }
 #endif
 
 int main(int argc, char **argv) {
-  int frames = FRAMES;
-  for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "--frames") && i + 1 < argc) frames = atoi(argv[i + 1]);
+  int frames = FRAMES, reads = 0;
+  for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "--frames") && i + 1 < argc) frames = atoi(argv[i + 1]); else if (!strcmp(argv[i], "--late")) reads = 1;
   WNDCLASSA wc = {0}; wc.lpfnWndProc = window_proc; wc.hInstance = GetModuleHandleA(0); wc.lpszClassName = "d3d11" NAME; RegisterClassA(&wc);
   RECT wr = {0, 0, W, H}; AdjustWindowRect(&wr, WS_OVERLAPPEDWINDOW, FALSE);
   HWND hwnd = CreateWindowExA(0, "d3d11" NAME, NAME, WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, wr.right - wr.left, wr.bottom - wr.top, 0, 0, wc.hInstance, 0);
@@ -222,10 +227,13 @@ int main(int argc, char **argv) {
 
   for (int f = 0; f < frames; f++) {
     static const float black[4] = {0, 0, 0, 1};
-    pump(); state(); ID3D11DeviceContext_ClearRenderTargetView(ctx, back, black); frame(f);
+    late = reads && (frames - f) % 2; pump(); state(); ID3D11DeviceContext_ClearRenderTargetView(ctx, back, black); frame(f);
     check(IDXGISwapChain_Present(swap, 1, 0), "Present");
   }
   printf(NAME ": %d frames: %d writes with UpdateSubresource, %d draws\n", frames, writes, draws);
+
+  if (reads) late_end(NAME);
+  (void)late_copy;   // (stays has none)
 
   // ---- the last frame, read back (waiting), every cell checked ----
   ID3D11Texture2D *shot; D3D11_TEXTURE2D_DESC bd; D3D11_MAPPED_SUBRESOURCE m;

@@ -16,7 +16,7 @@ MINGW=${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}
 # (an exe is linked again only when a source is newer, so the lifted apps stay current)
 for p in many pools cbs dyn offs moves stays; do for a in x86_64:64 i686:32; do
   e=$out/$p${a##*:}.exe
-  if [ -f "$e" ] && [ "$e" -nt "$here/$p.c" ] && { [ $p != stays ] || [ "$e" -nt "$here/moves.c" ]; } && [ "$e" -nt "$here/sm4.h" ] && [ "$e" -nt "$here/build.sh" ]; then continue; fi
+  if [ -f "$e" ] && [ "$e" -nt "$here/$p.c" ] && { [ $p != stays ] || [ "$e" -nt "$here/moves.c" ]; } && [ "$e" -nt "$here/sm4.h" ] && [ "$e" -nt "$here/late.h" ] && [ "$e" -nt "$here/build.sh" ]; then continue; fi
   "$MINGW/bin/${a%%:*}-w64-mingw32-clang" -O2 -Wall -Wextra "$here/$p.c" -o "$e" -ld3d11 -ldxgi -ldxguid -luuid -luser32 -lgdi32
 done; done
 e=$out/swap12.exe
