@@ -212,7 +212,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   const groupTree = new Map(), GROUP = Symbol('group'); let groupFrame = 0, groupLeaves = 0;
   const groupStep = (m, k) => { let n = m.get(k); if (!n) m.set(k, n = new Map()); return n; };
   const sweepGroups = (all) => {
-    const walk = (m) => { for (const [k, v] of m) { if (k === GROUP) { if (all || v.used < groupFrame - 64) { m.delete(k); groupLeaves--; } } else { walk(v); if (!v.size) m.delete(k); } } };
+    const walk = (m) => m.forEach((v, k) => { if (k === GROUP) { if (all || v.used < groupFrame - 64) { m.delete(k); groupLeaves--; } } else { walk(v); if (!v.size) m.delete(k); } });
     walk(groupTree);
   };
   const nextGroups = () => { if (++groupFrame % 64 === 0) sweepGroups(false); };
@@ -326,22 +326,22 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     res.set(id, r); resEpoch++;
   }
   const view = (r, { format, dim, mip = 0, mips = 1, slice = 0, slices = 1, aspect = 'all' }) => {
-    const key = `${format}|${dim}|${mip}|${mips}|${slice}|${slices}|${aspect}`;
-    let v = r.views.get(key);
-    if (!v) {
-      // a view of one aspect of a depth and stencil texture is in that aspect's format (WebGPU refuses the texture's)
-      if (aspect === 'depth-only') format = { 'depth24plus-stencil8': 'depth24plus', 'depth32float-stencil8': 'depth32float' }[format] || format;
-      else if (aspect === 'stencil-only' && format.includes('stencil8')) format = 'stencil8';
-      const d = { format, dimension: dim, baseMipLevel: mip, mipLevelCount: mips, baseArrayLayer: slice, arrayLayerCount: dim === '3d' ? 1 : slices, aspect };
-      if (dim === 'cube') d.arrayLayerCount = 6;
-      // DXGI_FORMAT_A8_UNORM reads as (0, 0, 0, a). WebGPU has no such format: the texture is r8unorm, and a view of
-      // it gives its red as alpha where the device can (texture-component-swizzle). Without that it reads as red
-      if (r.dxgi === 65 && !(r.gpu.usage & GPUTextureUsage.RENDER_ATTACHMENT)) {
-        if (device.features.has('texture-component-swizzle')) d.swizzle = '000r';
-        else if (!warned.a8) { warned.a8 = true; log('gpu: a texture of alpha only (A8_UNORM) on a device without texture-component-swizzle: it reads as red'); }
-      }
-      v = r.gpu.createView(d); r.views.set(key, v); viewOf.set(v, { r, mip, slice });
+    // (a resource's views by the first level and layer, each with what else it is of: a key string made each time was garbage)
+    const at = slice * 32 + mip, list = r.views.get(at);
+    if (list) for (let k = 0; k < list.length; k++) { const e = list[k]; if (e.format === format && e.dim === dim && e.mips === mips && e.slices === slices && e.aspect === aspect) return e.v; }
+    const entry = { format, dim, mips, slices, aspect, v: null };
+    // a view of one aspect of a depth and stencil texture is in that aspect's format (WebGPU refuses the texture's)
+    if (aspect === 'depth-only') format = { 'depth24plus-stencil8': 'depth24plus', 'depth32float-stencil8': 'depth32float' }[format] || format;
+    else if (aspect === 'stencil-only' && format.includes('stencil8')) format = 'stencil8';
+    const d = { format, dimension: dim, baseMipLevel: mip, mipLevelCount: mips, baseArrayLayer: slice, arrayLayerCount: dim === '3d' ? 1 : slices, aspect };
+    if (dim === 'cube') d.arrayLayerCount = 6;
+    // DXGI_FORMAT_A8_UNORM reads as (0, 0, 0, a). WebGPU has no such format: the texture is r8unorm, and a view of
+    // it gives its red as alpha where the device can (texture-component-swizzle). Without that it reads as red
+    if (r.dxgi === 65 && !(r.gpu.usage & GPUTextureUsage.RENDER_ATTACHMENT)) {
+      if (device.features.has('texture-component-swizzle')) d.swizzle = '000r';
+      else if (!warned.a8) { warned.a8 = true; log('gpu: a texture of alpha only (A8_UNORM) on a device without texture-component-swizzle: it reads as red'); }
     }
+    const v = entry.v = r.gpu.createView(d); if (list) list.push(entry); else r.views.set(at, [entry]); viewOf.set(v, { r, mip, slice });
     return v;
   };
   const descriptor = (a) => { g.refresh(); const i = g.gp(a) / 4; return g.u32.slice(i, i + 8); };
@@ -1617,12 +1617,12 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       for (let j = 0; j < bgs.length; j += 2) { const i = bgs[j], bg = bgs[j + 1]; if (kept(bd.bg[i] !== bg)) { pass.setBindGroup(i, bg); bd.bg[i] = bg; } }
       // (a slot of the pipeline's nothing is bound to reads zeros: Direct3D 11's rule; one the shader reads nothing
       // from, below one it does, is still a slot WebGPU wants set)
-      const vbSet = [];
+      let vbSet = 0;   // (a bit a slot)
       // (a vertex buffer's place found once while no resource is made, destroyed or renamed, and its slot is told the same;
       // its range is asked for at each draw: it may have been written since, or be the first of a new segment)
       for (let s = 0; s < st.vbs.length; s++) { const vb = st.vbs[s]; if (!vb) continue; let f;
-        if (vb.epoch === resEpoch && vb.f) { f = vb.f; useBuffer(f.r, f.offset, vb.size); } else { f = bufferAt(vb.va, vb.size); vb.f = f && vaEntry(vb.va) ? f : null; vb.epoch = resEpoch; } if (f) { setVertex(bd, s, f.r.gpu, f.offset, Math.min(vb.size, f.r.gpu.size - f.offset)); vbSet[s] = true; } }
-      for (let s = 0; s < pl.vertexBuffers; s++) if (!vbSet[s]) setVertex(bd, s, nullResource('vertex', '').buffer, 0, undefined);
+        if (vb.epoch === resEpoch && vb.f) { f = vb.f; useBuffer(f.r, f.offset, vb.size); } else { f = bufferAt(vb.va, vb.size); vb.f = f && vaEntry(vb.va) ? f : null; vb.epoch = resEpoch; } if (f) { setVertex(bd, s, f.r.gpu, f.offset, Math.min(vb.size, f.r.gpu.size - f.offset)); vbSet |= 1 << s; } }
+      for (let s = 0; s < pl.vertexBuffers; s++) if (!(vbSet & 1 << s)) setVertex(bd, s, nullResource('vertex', '').buffer, 0, undefined);
       // (the viewport and scissor worked out again only when the records gave new ones: st.vp and st.sc are new arrays
       // at each, and the pass's size is the same for its draws. vkdraws: the viewport's 7 % of the page's samples)
       if (st.vp) {
