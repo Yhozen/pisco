@@ -16,6 +16,13 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Direct3D 11: the levels of an R11G11B10_FLOAT texture are made <span class="d">2026-12-21</span><span class="tag">PR #459</span></h3>
+<p>Many games of the last fifteen years draw their light into <code>R11G11B10_FLOAT</code>. WebGPU draws into it where the device has
+<code>rg11b10ufloat-renderable</code>, which the page asks for. The back end drew into such targets, but left out the work it does
+by drawing itself, as if no device could: <code>GenerateMips</code>, resolves, scaled copies, and clears through an unordered
+access view. It now does them where the device has the feature. A device without it draws nothing into such a target,
+as before.</p>
+
 <h3>Direct3D 11: draws of patches are left out, and counted <span class="d">2026-12-21</span><span class="tag">PR #449</span></h3>
 <p>A draw of a list of patches is for a hull and a domain shader, which WebGPU does not have. It went to WebGPU as a list
 of triangles, with a vertex shader that was never meant to stand before the pixel shader: most such pipelines were
