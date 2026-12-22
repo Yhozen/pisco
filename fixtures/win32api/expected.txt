@@ -146,6 +146,13 @@ of a moveable one, with no flags: a block 1, its byte kept 1; of a fixed one, wi
 LocalReAlloc 20 -> 5 -> 40 bytes: the first kept 1, the ones it gained zero 1
 GlobalMemoryStatusEx: 1; physical memory, some 1, some of it free 1
 GlobalMemoryStatusEx with a length of 32: 0, error 87
+SetFilePointerEx, to 2, and where: 1 error 0, stands at 2, then reads 1 'c'
+SetFilePointerEx, to 2: 1 error 0, stands at -7, then reads 1 'c'
+SetFilePointerEx, 0 from here, and where: 1 error 0, stands at 3, then reads 1 'd'
+SetFilePointerEx, 3 before the end, and where: 1 error 0, stands at 5, then reads 1 'f'
+SetFilePointerEx, 1 before the start, and where: 0 error 131, stands at -7, then reads 1 'g'
+SetFilePointerEx, to 5000000000, and where: 1 error 0, stands at 5000000000, then reads 0 '-'
+written at 2, 6 before the end: "abXYefgh", 8 bytes
 VirtualAlloc, 512 MiB reserved at a time: four or more 0, one of them above 2 GiB 0
 OpenThread (this thread): a handle 1, its thread this one 1, closed 1
 OpenThread (no such thread): 0 error 87

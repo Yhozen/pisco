@@ -278,15 +278,6 @@ IMP(kernel32, CopyFileA) { // (from, to, fail if it exists)
   while ((n = vfs_read(in, buf, sizeof buf)) > 0) vfs_write(out, buf, (u64)n);
   vfs_close(in); vfs_close(out); RET(1);
 }
-// OpenFile(name, OFSTRUCT *, style): only OF_EXIST (0x4000) is answered; OFSTRUCT: cBytes, fFixedDisk, nErrCode, 2 reserved, szPathName
-IMP(kernel32, OpenFile) {
-  u64 of = ARG(1); u32 style = (u32)ARG(2), err = 0;
-  if (!(style & 0x4000)) { rt_log("kernel32: OpenFile %s with style 0x%x: only OF_EXIST is answered", GSTR(ARG(0)), style); SET_LAST_ERROR(2); RET(0xFFFFFFFFu); return; }
-  VFile *f = vfs_open(GSTR(ARG(0)), 0x80000000u, 3, &err);
-  if (of) { memset((void *)GP(of), 0, 136); M8(of) = 136; M8(of + 1) = 1; strncpy(GSTR(of + 8), GSTR(ARG(0)), 127); M16(of + 2) = f ? 0 : 2; }
-  if (!f) { SET_LAST_ERROR(2); RET(0xFFFFFFFFu); return; }
-  vfs_close(f); RET(1);
-}
 IMP(kernel32, SetErrorMode) { static u32 mode; u32 old = mode; mode = (u32)ARG(0); RET(old); }
 IMP(kernel32, SetConsoleCtrlHandler) { RET(1); }
 IMP(kernel32, MulDiv) { s32 d = (s32)ARG(2); if (!d) { RET(0xFFFFFFFFu); return; } s64 v = (s64)(s32)ARG(0) * (s32)ARG(1); s64 h = (v < 0) != (d < 0) ? -(llabs(d) / 2) : llabs(d) / 2; RET((u32)(s32)((v + h) / d)); }
