@@ -260,5 +260,6 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_TRACE` | debug | trace system calls, the machine's events, side modules |
 | `SW_TRACE_DLL` | debug | trace the calls into these DLLs |
 | `SW_TTY` | run | a Linux app: the standard streams are a terminal (`1`, or `<columns>x<rows>`) |
+| `SW_TZ` | run | a Windows app: its local time, as the TZ rule of POSIX (`STD-1DST-2,M3.5.0/2,M10.5.0/3`); empty or absent, UTC. A host gives its computer's when there is no `SW_CLOCK` ([windows.md](platforms/windows.md#local-time)) |
 | `SW_VIDEO_CODECS` | run | the Android runtime: the video its host decodes, `avc` and `hevc` (default both); the page sets it from what its WebCodecs decodes |
 | `SW_WATCH` | debug | with a lift traced by pc: a guest byte checked as each block is entered; a change is logged with the blocks before it |

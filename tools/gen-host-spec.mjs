@@ -46,6 +46,7 @@ const SW = {
   SW_MAX_FRAMES: ['run', 'PS5: end the run after this many flips'],
   SW_KEYS: ['run', 'a scripted keyboard: `[[ms, code, keyCode, down], ...]` on the virtual clock'],
   SW_TTY: ['run', 'a Linux app: the standard streams are a terminal (`1`, or `<columns>x<rows>`)'],
+  SW_TZ: ['run', "a Windows app: its local time, as the TZ rule of POSIX (`STD-1DST-2,M3.5.0/2,M10.5.0/3`); empty or absent, UTC. A host gives its computer's when there is no `SW_CLOCK` ([windows.md](platforms/windows.md#local-time))"],
   SW_CONSOLE: ['run', 'the machine: `tty` when someone may type into its console'],
   SW_NET: ['run', 'the machine: `1`, a virtio network (Node: the guest at 10.0.2.15, its TCP through this machine\'s sockets)'],
   SW_NET_SOCKS: ['run', 'the machine: `<host>:<port>`, its network\'s TCP through a SOCKS5 proxy there (Node; for a service that refuses this machine\'s address)'],

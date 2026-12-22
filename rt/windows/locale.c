@@ -180,7 +180,7 @@ static void picture(Cpu *c, int time, int wide) {
     struct tm d = t; time_t v = timegm(&d);                       // (the day of the week; 31 April comes out as 1 May)
     t.tm_hour = M16(st + 8); t.tm_min = M16(st + 10); t.tm_sec = M16(st + 12); t.tm_wday = d.tm_wday; (void)v;
     if (d.tm_mday != t.tm_mday || d.tm_mon != t.tm_mon || (!time && M16(st) < 1601) || (time && (t.tm_hour > 23 || t.tm_min > 59 || t.tm_sec > 59))) { SET_LAST_ERROR(87); RET(0); return; }
-  } else { time_t v = (time_t)(rt_now_us() / 1000000); gmtime_r(&v, &t); }
+  } else { time_t v = (time_t)((s64)(rt_now_us() / 1000000) - rt_zone_bias_now() * 60); gmtime_r(&v, &t); }
   u16 f[256]; s32 n = 0; Pict x; x.n = 0;
   if (fmt) for (; n < 255; n++) { u16 ch = wide ? M16(fmt + 2 * n) : M8(fmt + n); if (!ch) break; f[n] = ch; }
   else {

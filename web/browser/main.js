@@ -52,6 +52,7 @@ import { memoryImport, appMemory, checkMemory } from '../memory64.mjs';
 import { startVideo as mediaVideo, startAudio as mediaAudio } from './media.js';
 import { startNetRing } from '../net-ring.mjs';
 import { wsBackend } from '../net-ws.mjs';
+import { zoneRule } from '../zone.mjs';
 import { keeper, noticeLine } from './kept.js';
 const q = new URLSearchParams(location.search);
 const status = document.getElementById('status'), out = document.getElementById('out'), canvas = document.getElementById('screen');
@@ -725,6 +726,8 @@ async function run(image) {
   if (image && env.SW_NET && env.SW_NET !== '0' && !image.config.permissions?.network) { log(`pisco: ${image.config.name} does not ask for a network ([permissions] network in its recipe): SW_NET not given`); delete env.SW_NET; }
   // a machine with a network starts its clock at today's date (a certificate, a service, checks it), not 2005's
   if (env.SW_NET && env.SW_NET !== '0' && env.SW_DATE === undefined) env.SW_DATE = String(Math.floor(Date.now() / 1000));
+  // the zone of this computer, for an app on the host's clock (docs/spec/platforms/windows.md, Local time)
+  if (env.SW_TZ === undefined && !env.SW_CLOCK) { const zone = zoneRule(); if (zone) env.SW_TZ = zone; }
   if (q.get('trace')) env.SW_TRACE = q.get('trace');
   // the video an Android app is offered: what this browser's WebCodecs decodes (no HEVC in headless Chrome on Linux)
   if (env.SW_VIDEO_CODECS === undefined && typeof VideoDecoder !== 'undefined') {

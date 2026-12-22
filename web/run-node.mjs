@@ -16,6 +16,7 @@ import { Worker, isMainThread, workerData, parentPort } from 'node:worker_thread
 import module from 'node:module';
 import { startVideo, startAudio } from './video-node.mjs';
 import { captureFolder, fileSink } from './gpu/capture-node.mjs';
+import { zoneRule } from './zone.mjs';
 
 // an RGBA picture as a PNG file (SW_SHOT)
 function writePng(file, rgba, w, h) {
@@ -94,6 +95,8 @@ if (isMainThread) {
   if (env.SW_NET && env.SW_NET !== '0' && env.SW_DATE === undefined) env.SW_DATE = String(Math.floor(Date.now() / 1000));
   const imageDir = image ? path.resolve(first) : null, folder = image ? image.settings.folder : null;
   if (process.env.SW_SESSION) { const s = JSON.parse(fs.readFileSync(process.env.SW_SESSION, 'utf8')); env.SW_SESSION_STEPS = sessionSteps(s); for (const [k, v] of Object.entries(sessionEnv(s))) if (!(k in env)) env[k] = v; }
+  // the zone of this computer, for an app on the host's clock (docs/spec/platforms/windows.md, Local time)
+  if (env.SW_TZ === undefined && !env.SW_CLOCK) { const zone = zoneRule(); if (zone) env.SW_TZ = zone; }
   GPU_OPEN.onmessage = async (e) => {
     const { startNull } = await import('./gpu/null.js');
     if (capDir && !cap) {

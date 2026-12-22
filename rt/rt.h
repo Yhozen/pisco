@@ -33,6 +33,10 @@ void rt_clock_vblank_wait(u32 hz);   // a present waits for the display's next v
 void rt_clock_polled(void);          // the app read the clock: a virtual one moves on after many reads in a row
 void rt_clock_advance_to(u64 us);    // a virtual clock to `us` since it started, unless it is past it
 u64 rt_clock_virtual_us(void);       // the virtual clock since it started
+// The app's local time (zone.c, SW_TZ), in minutes west of UTC: at a moment (seconds since 1970), now, in standard time
+s32 rt_zone_bias(s64 utc, int *summer); s32 rt_zone_bias_now(void); s32 rt_zone_standard(void);
+s32 rt_zone_summer(void);            // what summer time adds to it: -60, or 0 where there is none
+s64 rt_zone_utc(s64 local, int summer);   // a local time's moment; summer: 1, 0, or -1 when that is to be found out
 HOST("read_file") u32 host_read_file(const char *name, u32 name_len, u64 offset, u64 len, u64 dst); // from the app's folder
 HOST("log") void host_log(const char *text, u32 len);
 HOST("gpu_open") void host_gpu_open(uptr ring);            // the GPU back end starts reading this ring (rt/d3d12_cmd.h)
