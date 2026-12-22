@@ -58,7 +58,8 @@ const STORAGE_RW = new Set(['r32float', 'r32uint', 'r32sint']);
 const STORAGE_RW_TIER2 = new Set(['r8unorm', 'r8uint', 'r8sint', 'rgba8unorm', 'rgba8uint', 'rgba8sint', 'r16uint', 'r16sint', 'r16float', 'rgba16uint', 'rgba16sint', 'rgba16float',
   'rgba32uint', 'rgba32sint', 'rgba32float']);
 const RGB32 = { 6: 12, 7: 12, 8: 12 };   // (the texel bytes of formats WebGPU has no texture of: a SPIR-V texel buffer's)
-const SRGB = { rgba8unorm: 'rgba8unorm-srgb', 'rgba8unorm-srgb': 'rgba8unorm', bgra8unorm: 'bgra8unorm-srgb', 'bgra8unorm-srgb': 'bgra8unorm' };
+const SRGB = { rgba8unorm: 'rgba8unorm-srgb', 'rgba8unorm-srgb': 'rgba8unorm', bgra8unorm: 'bgra8unorm-srgb', 'bgra8unorm-srgb': 'bgra8unorm',
+  'bc1-rgba-unorm': 'bc1-rgba-unorm-srgb', 'bc1-rgba-unorm-srgb': 'bc1-rgba-unorm', 'bc2-rgba-unorm': 'bc2-rgba-unorm-srgb', 'bc2-rgba-unorm-srgb': 'bc2-rgba-unorm', 'bc3-rgba-unorm': 'bc3-rgba-unorm-srgb', 'bc3-rgba-unorm-srgb': 'bc3-rgba-unorm', 'bc7-rgba-unorm': 'bc7-rgba-unorm-srgb', 'bc7-rgba-unorm-srgb': 'bc7-rgba-unorm' };
 const BLEND = [null, 'zero', 'one', 'src', 'one-minus-src', 'src-alpha', 'one-minus-src-alpha', 'dst-alpha', 'one-minus-dst-alpha', 'dst', 'one-minus-dst', 'src-alpha-saturated', null, null, 'constant', 'one-minus-constant', 'src1', 'one-minus-src1', 'src1-alpha', 'one-minus-src1-alpha'];
 const BLEND_OP = [null, 'add', 'subtract', 'reverse-subtract', 'min', 'max'];
 const COMPARE = [null, 'never', 'less', 'equal', 'less-equal', 'greater', 'not-equal', 'greater-equal', 'always'];

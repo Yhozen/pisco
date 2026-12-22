@@ -3,7 +3,8 @@
 # tests/gfx/d3d11-views.sh: Direct3D 11's textures seen through views (docs/spec/shaders.md), on fixtures/d3d11-views: a
 # program of our own that writes its shaders itself (no game file, no shader compiler). A pixel shader writes a texture
 # of five formats through an unordered access view; compute shaders store integers into textures of four other formats and
-# add to texels at once, and read them through nine views of other formats, by loads and a filter; and a stencil. fixtures/d3d11-views/build.sh builds it, tools/build-app.sh lifts it
+# add to texels at once, and read them through nine views of other formats, by loads and a filter; and a stencil; and
+# four typeless block-compressed textures are read through their UNORM and their UNORM_SRGB views. fixtures/d3d11-views/build.sh builds it, tools/build-app.sh lifts it
 # on base/windows-x64.
 # node    strict, in Node (the null back end, which runs no shader): the lines without " gpu ", its 19 shaders translated
 #         at run time, exit 0 (119 where a record is inconsistent).
@@ -11,6 +12,9 @@
 #         a second start makes the pipelines the first one recorded, none failing. On a device
 #         without texture-formats-tier1 (SwiftShader) R10G10B10A2_UNORM cannot be written: that draw is skipped and said.
 #         Nor does it have R16G16_UNORM: that view is not read, and the log names it.
+#         SwiftShader reads a block-compressed texture in a compute shader only after a draw has read it, and does not
+#         decode it through an sRGB view (seen in plain WebGPU, without this back end). There the texels of those four
+#         textures are not compared: the log must not say that a view of theirs is read as another format.
 # D3D11VIEWS_PARTS=node,chrome chooses the parts (default both). A run where no part ran is a FAIL.
 # Environment: MINGW (see build.sh), JOBS (compiles, default 2), CHROME, GPU.
 set -uo pipefail
@@ -27,7 +31,9 @@ app=$d/app/app.wasm
 if [ ! -f $app ] || [ ! $app -nt $d/views.exe ] || [ -n "$(find rt bases/windows-x64 tools/build-app.sh target/release/lifter -newer $app -print 2>/dev/null | head -1)" ]; then
   env JOBS=${JOBS:-2} BASE=windows-x64 tools/build-app.sh $d/views.exe $d/app > $d/build.log 2>&1 || { tail -5 $d/build.log; echo "views.exe did not lift or compile ($d/build.log)"; echo FAIL; exit 1; }
 fi
-lines() { grep '^views: ' "$1" | tr -d '\r'; }
+soft=""   # set where the block-compressed textures' numbers are not compared (SwiftShader)
+plain() { if [ -n "$soft" ]; then sed 's/\(BC[1-7]_TYPELESS\): .*/\1: not compared/'; else cat; fi; }
+lines() { grep '^views: ' "$1" | tr -d '\r' | plain; }
 if has node; then
   o=$d/node.txt; SW_STRICT=1 SW_CLOCK=16667 timeout 120 node web/run-node.mjs $app $d/views.exe > $o 2>&1; rc=$?
   t=$(grep -c 'translated at run time' $o)
@@ -43,12 +49,14 @@ if has chrome; then
   else
     o=$d/chrome.txt; CHROME="$chrome" SW_STRICT=1 SW_CLOCK=16667 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $app $d/views.exe > $o 2>&1; rc=$?
     tier1=""; grep -q '^gpu: .* features: .*texture-formats-tier1' $o || { tier1=", one that this device cannot write skipped and said so"; sed 's/\(writes R10G10B10A2_UNORM\): .*/\1: 0 of 64 texels right, 0 pixels drawn/; s/\(read as R16G16_UNORM\): .*/\1: 0 of 64 texels right, 0 filtered, 0 written again/' $want > $d/want.txt; want=$d/want.txt; }
+    grep -q '^gpu: google swiftshader' $o && { soft=", the block-compressed ones' texels not compared on SwiftShader"; plain < $want > $d/want-soft.txt; want=$d/want-soft.txt; }
     if [ $rc != 0 ]; then result chrome views FAIL "exit $rc: $o"
+    elif grep -q '^gpu: a texture of bc[1-7]-.* has a view of' $o; then result chrome views FAIL "an sRGB view of a block-compressed texture is read as another format: $(grep -m 1 '^gpu: a texture of bc[1-7]-.* has a view of' $o | cut -c1-200)"
     elif grep -q -e '^gpu: WebGPU error' -e 'no translation' -e '^gpu: compute pipeline ' -e '^page exception' $o; then result chrome views FAIL "$(grep -e '^gpu: WebGPU error' -e 'no translation' -e '^gpu: compute pipeline ' -e '^page exception' $o | head -1 | cut -c1-200)"
     elif ! cmp -s <(lines $o) $want; then result chrome views FAIL "prints otherwise than $want: $o"; diff <(lines $o) $want | head -6
     elif [ -n "$tier1" ] && ! grep -q '^gpu skipped: {"a rgb10a2unorm texture written as texture_storage_2d<rgba16float, write>":1}' $o; then result chrome views FAIL "the draw left out is not named: $o"
     elif [ -n "$tier1" ] && ! grep -q '^gpu: a texture of rg16float .* has a view of DXGI format 35 (rg16unorm)' $o; then result chrome views FAIL "the view not read is not named: $o"
-    else result chrome views PASS "$(lines $o | grep -c ': 64 of 64 texels right, 64 pixels drawn$') formats written by a pixel shader$tier1; $(lines $o | grep -c "compute shader's.*64 .*64 .*64 .*64 ") by a compute shader's integers, $(lines $o | grep -c 'atomic.*: 64 of 64') textures added to; $(lines $o | grep -c 'read as.*: 64 of 64') views of other formats read"; fi
+    else result chrome views PASS "$(lines $o | grep -c ': 64 of 64 texels right, 64 pixels drawn$') formats written by a pixel shader$tier1; $(lines $o | grep -c "compute shader's.*64 .*64 .*64 .*64 ") by a compute shader's integers, $(lines $o | grep -c 'atomic.*: 64 of 64') textures added to; $(lines $o | grep -c 'read as.*: 64 of 64') views of other formats read$soft"; fi
     # again with the same profile: the pipelines of the first run's record, each format's shader among them, made ahead
     rm -rf "$d/profile"; for n in 1 2; do CHROME="$chrome" CHROME_PROFILE=$d/profile PORT=${PORT:-8671} SW_STRICT=1 SW_CLOCK=16667 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $app $d/views.exe > $d/again$n.txt 2>&1; rc=$?; done
     # (made: by the warm-up; before: a draw asked for one first, which is as good)
