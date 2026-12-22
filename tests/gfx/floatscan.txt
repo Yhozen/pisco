@@ -1,0 +1,16 @@
+floatscan: frames 1 to 2, limit 1000
+floatscan f1 d1 first rt0 #1 r16float 16x8 m0/0: 1 NaN from 3,1; 2 INF from 5,2; 1 below 0 from 0,3; 1 over 1000 from 7,4; max 2048 | 
+floatscan f1 d4 first rt0 #2 rg16float 16x8 m0/0: 1 NaN from 3,1; 2 INF from 5,2; 1 below 0 from 0,3; 1 over 1000 from 7,4; max 2048 | 
+floatscan f1 d7 first rt0 #3 rgba16float 16x8 m0/0: 1 NaN from 3,1; 2 INF from 5,2; 1 below 0 from 0,3; 1 over 1000 from 7,4; max 2048 | 
+floatscan f1 d10 first rt0 #4 rg11b10ufloat 16x8 m0/0: 1 NaN from 3,1; 2 INF from 5,2; 1 over 1000 from 7,4; max 2048 | 
+floatscan f1 d13 first rt0 #5 r32float 16x8 m0/0: 1 NaN from 3,1; 2 INF from 5,2; 1 below 0 from 0,3; 1 over 1000 from 7,4; max 2048 | 
+floatscan f1 d16 first rt0 #6 rg32float 16x8 m0/0: 1 NaN from 3,1; 2 INF from 5,2; 1 below 0 from 0,3; 1 over 1000 from 7,4; max 2048 | 
+floatscan f1 d19 first rt0 #7 rgba32float 16x8 m0/0: 1 NaN from 3,1; 2 INF from 5,2; 1 below 0 from 0,3; 1 over 1000 from 7,4; max 2048 | 
+floatscan f1 d21 a level of a layer rt0 #8 rgba16float 8x4 m1/1: 1 NaN from 2,3; max 0.5 | t4 #8 rgba16float 16x8
+floatscan: 22 draws and dispatches, done
+active: true true false
+floatscan: frames 4 to 4, limit 1000
+trace f4 d0 clear #9
+trace f4 d0 all -> rt0 #8 rgba16float 16x8 | t0 #8 rgba16float 16x8 m1
+floatscan f4 d0 all rt0 #8 rgba16float 16x8 m0/0: max 0.5 | t0 #8 rgba16float 16x8 m1
+floatscan: 1 draws and dispatches, done
