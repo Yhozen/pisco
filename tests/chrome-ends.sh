@@ -7,8 +7,8 @@
 #   term, hup by SIGTERM and by SIGHUP (a closed terminal)
 #   chrome    its Chrome is ended first, by a signal
 # Each run has a TMPDIR of its own: after it no process may have that folder in its command line, and the folder must be
-# empty. Another Chrome, started here with a profile outside that folder, must be alive at the end: run-chrome ends its
-# own only. Skipped without Chrome. Environment: CHROME.
+# empty (hidden files and the folders Chrome makes there itself on Linux count too). Another Chrome, started here with a
+# profile outside that folder, must be alive at the end: run-chrome ends its own only. Skipped without Chrome. Environment: CHROME.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
 chrome=${CHROME:-}; [ -n "$chrome" ] || { [ "$(uname)" = Darwin ] && chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" || chrome=google-chrome; }
