@@ -82,6 +82,31 @@ A range of inputs or outputs that an instruction indexes with a register (`dcl_i
 an array of `vec4<u32>` in the WGSL (`vreg`, `oreg`), filled from the stage's inputs and copied to its outputs. Each
 register keeps its own `@location`, so the other stage links as it would without the range.
 
+## The number of a vertex and of an instance
+
+`SV_VertexID` is an indexed draw's index, or counts from 0; `SV_InstanceID` counts from 0. A draw's base vertex, first
+vertex and first instance say where in the vertex buffers its data is and are in neither number (the Direct3D 11.3
+functional specification, 8.16 and 8.18). WebGPU's `vertex_index` and `instance_index` count them. A translation says
+`vertex_index` and `instance_index`, each only where the code declares the number (a signature may name one that the
+code does not read), and the host makes them Direct3D's:
+
+- **The host draws with a base vertex (first vertex) of 0** when the vertex shader reads the vertex's number, and with
+  a first instance of 0 when it reads the instance's. It binds the vertex buffers further on instead: a buffer of
+  vertices by the base vertex times its stride, a buffer of instances by the first instance times its stride. The end of
+  what is bound stays where it was, and so do the index buffer, a buffer of stride 0 and one the shader reads nothing
+  from. A buffer of vertices that ends before an indexed draw's base vertex reads zeros. The next draw's buffers are
+  bound from where that draw has them.
+- **The shaders are Direct3D's**, 11 and 12, DXBC and DXIL. Vulkan's `VertexIndex` and `InstanceIndex` count the first
+  ones, as WebGPU's do, and OpenGL's `gl_VertexID` counts the base vertex: such draws, and those of a shader that reads
+  neither number, are given to WebGPU as they are.
+- **Not done, and the log says so once**: an indirect draw, whose first vertex and instance only the GPU knows; a
+  negative base vertex that would start a buffer before the GPU buffer it is in; a first vertex or instance past a
+  buffer's end, where WebGPU refuses the draw. The numbers then count the first ones. (A shader could subtract the
+  base instead. It would need the base as a uniform, written and bound again for each such draw, also where a
+  buffer's offset alone does it now, and an indirect draw's would have to be copied outside the render pass.)
+
+Node's null back end draws nothing and counts these draws as any other. `tests/run.sh d3d11numbers d3d11numbersgfx`.
+
 ## Clip and cull distances
 
 - **`SV_ClipDistance`** in a vertex shader is WGSL's `@builtin(clip_distances)` (WebGPU's feature `clip-distances`),
