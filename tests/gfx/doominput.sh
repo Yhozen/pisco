@@ -20,10 +20,10 @@ for m in classic modern; do
   extra=(); [ $m = modern ] && extra=(-modern)
   # SW_CLOCK: half a tic a frame (Doom draws two frames a tic here), so a session's milliseconds are the game's
   SW_SESSION="$root/fixtures/doom/input-$m.json" SW_CLOCK=14286 SW_PACE=off node "$root/web/run-node.mjs" ../wasm/app.wasm doom.exe \
-    -hashframes -warp 1 1 -skill 3 -probe "${extra[@]}" > "$d/input/$m.txt" 2>&1 || { echo "$m: the session did not end (exit $?)"; tail -5 "$d/input/$m.txt"; exit 1; }
+    -hashframes -warp 1 1 -skill 3 -probe ${extra[@]+"${extra[@]}"} > "$d/input/$m.txt" 2>&1 || { echo "$m: the session did not end (exit $?)"; tail -5 "$d/input/$m.txt"; exit 1; }
   frames=$(grep -c '^frame ' "$d/input/$m.txt")
   for i in 1 2; do   # twice: the frames that differ between the two draw pointer bytes (Doom's own, as tests/gfx/doom.sh)
-    ../native/doom -iwad ../freedoom1.wad -warp 1 1 -skill 3 -probe "${extra[@]}" -events "$d/input/$m.txt" -frames "$frames" > "$d/input/$m-native$i.txt" 2>/dev/null || true
+    ../native/doom -iwad ../freedoom1.wad -warp 1 1 -skill 3 -probe ${extra[@]+"${extra[@]}"} -events "$d/input/$m.txt" -frames "$frames" > "$d/input/$m-native$i.txt" 2>/dev/null || true
   done
 done
 python3 - "$d/input" <<'PY'
