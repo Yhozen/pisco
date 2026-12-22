@@ -30,6 +30,10 @@ frame, and the page stood still for 13.4 of a frame's 33 ms.</p>
 <p>An app with many threads could end with "memory access out of bounds" in <code>calloc</code> in Node: a thread that the system had stopped
 for a moment did not know yet of the memory the others had added. Seen once in CI; the runtime looks now before it fills a block.</p>
 
+<h3>A thread that has ended gives its stack back <span class="d">2026-12-21</span><span class="tag">PR #468</span></h3>
+<p>A 64-bit Windows app kept at least 1 MiB for every thread it had ever started. Rise of the Tomb Raider starts one every
+five seconds. The stack is now used again by the next thread. 32-bit apps keep theirs, so that their addresses stay the same.</p>
+
 <h3><code>SetFilePointerEx</code> in 32-bit programs <span class="d">2026-12-21</span><span class="tag">PR #473</span></h3>
 <p>The function takes a 64-bit offset. In a 32-bit program that is two places among the arguments, and the runtime read
 one, so it took what follows from the wrong place.</p>
