@@ -111,7 +111,7 @@ if has chrome; then
       elif ! same $o; then result chrome $prog$n FAIL "prints otherwise than $want: $o"; differ $o
       elif [ "$m" != 0 ]; then result chrome $prog$n FAIL "SW_GPU_VERIFY found ${m:-no account of} writes not reported ($o)"
       elif [ $prog = offs ] && [ -n "$(places $o)" ]; then result chrome $prog$n FAIL "$(places $o) ($o)"
-      else result chrome $prog$n PASS "$(lines $o | grep -c ' gpu row ' | sed -n 's/^\([1-9].*\)/\1 rows of cells/p')$(lines $o | sed -n "s/^$prog: gpu cells: \\(.*\\)/cells \\1/p"), $(lines $o | sed -n "s/^$prog: gpu frame \\(.*\\)/the frame \\1/p")$([ $prog = offs ] && sed -n 's/^gpu constants: \(.*\)/\1/p' $o); $(gpumib $o) MiB of GPU buffers"; fi
+      else result chrome $prog$n PASS "$(lines $o | grep -c ' gpu row ' | sed -n 's/^\([1-9].*\)/\1 rows of cells/p')$(lines $o | sed -n "s/^$prog: gpu cells: \\(.*\\)/cells \\1/p")$(lines $o | sed -n "s/^$prog: gpu frame \\(.*\\)/, the frame \\1/p")$([ $prog = offs ] && sed -n 's/^gpu constants: \(.*\)/\1/p' $o); $(gpumib $o) MiB of GPU buffers"; fi
     done; done
     ran=1
   fi
