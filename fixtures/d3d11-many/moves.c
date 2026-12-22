@@ -20,11 +20,23 @@
 //      cleared to by the GPU; another fourth's cleared to and then the first half written: the clear must not be lost),
 //      a stream output target, and one with raw views
 //   2 to 17  a buffer of 64 KiB written 1,024 times in a batch
+// clears (clears.c, with CLEARS): a buffer's view cleared to one word (ClearUnorderedAccessViewFloat), in the order of
+// the draws around it. A cell is one grey. Rows:
+//   0  cleared before each draw: each draw has the clear before it, not a later one
+//   1  4 cells a group: written whole; cleared; cleared and then its first half written; drawn again
+//   2  a buffer of 8 squares, one cleared or written at a time: the others keep theirs, and are drawn again
+//   3  4 cells a group: cleared, copied out of, cleared again, the copy drawn; drawn itself; copied into a buffer that
+//      moved to the slabs, whose first half is then written; copied into, half cleared, the other half written
+//   4  a buffer of 2.25 MiB cleared whole: its first square, one across 1 MiB, its last; its first cleared to 0
+//   5 to 14  cleared before each draw with no write between, so in one long batch. In its first cell, in row 10's first
+//      and in the last one the buffer is copied into one staging buffer, which is mapped in the next frame
+//   15 a buffer cleared in the frame before, in a list that the back end has read (the Map waited for it): drawn, and then
+//      its first half written. The write takes the buffer to another slot, the clear's other half from guest memory
 // After the last frame the frame is read back and every cell checked at its middle. How often the runtime waited for
 // the GPU to write a buffer, what it moved, and the memory of the slabs are the runtime's to say (SW_D3D11_STATS=1).
 // --late (moves): every other frame a buffer is read back after each 16 cells, in a batch of its own (late.h); the
 // frames between are one batch, which the page sends in two parts.
-// --frames N (default 12; 4 for stays). The lines with " gpu " are what the GPU made.
+// --frames N (default 12; 4 for stays and clears). The lines with " gpu " are what the GPU made.
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -34,7 +46,11 @@
 #include <stdlib.h>
 #include "sm4.h"
 
-#ifdef STAYS
+#ifdef CLEARS
+#define NAME "clears"
+#define ROWS 16
+#define FRAMES 4
+#elif defined STAYS
 #define NAME "stays"
 #define ROWS 18
 #define FRAMES 4
@@ -90,7 +106,11 @@ static ID3D11RenderTargetView *back;
 static ID3D11Buffer *places;                 // every cell's positions, written once
 static int writes, draws;
 // a cell's colour in frame f: every channel a whole number of 255ths
+#ifdef CLEARS
+static void colour(int cell, int f, float c[4]) { c[0] = c[1] = c[2] = c[3] = cell / COLS == 4 && cell % 4 == 3 ? 0 : (40 + (cell * 13 + f * 29) % 160) / 255.0f; }
+#else
 static void colour(int cell, int f, float c[4]) { c[0] = (cell % COLS * 3) / 255.0f; c[1] = (cell / COLS * 11) / 255.0f; c[2] = (40 + (cell * 13 + f * 29) % 160) / 255.0f; c[3] = 1; }
+#endif
 static void colours(int cell, int f, float *v) { float c[4]; colour(cell, f, c); for (int k = 0; k < 4; k++) memcpy(v + 4 * k, c, 16); }
 static void positions(int cell, float *v) {
   float sx = 2.0f * CELL / W, sy = -2.0f * CELL / H, x = -1 + (cell % COLS) * sx, y = 1 + (cell / COLS) * sy;
@@ -120,7 +140,82 @@ static int late;                             // (--late, and this frame is one w
 #include "late.h"
 static int from[ROWS * COLS];                // the cell whose colour a cell has (itself but for a few of stays)
 
-#ifndef STAYS
+#ifdef CLEARS
+#define WIDE 2359296
+#define LAST ((ROWS - 1) * COLS)
+static ID3D11Buffer *a, *eight, *copy, *small, *source, *wide, *over, *read; static ID3D11UnorderedAccessView *vover, *va, *half, *v8[8], *vwide, *vfirst;
+static float read_want[3]; static int read_asked, read_right;
+static ID3D11UnorderedAccessView *view_of(ID3D11Buffer *b, UINT at, UINT bytes) {
+  D3D11_UNORDERED_ACCESS_VIEW_DESC d; memset(&d, 0, sizeof d); d.Format = DXGI_FORMAT_R32G32B32A32_FLOAT; d.ViewDimension = D3D11_UAV_DIMENSION_BUFFER; d.Buffer.FirstElement = at / 16; d.Buffer.NumElements = bytes / 16;
+  ID3D11UnorderedAccessView *v; check(ID3D11Device_CreateUnorderedAccessView(dev, (ID3D11Resource *)b, &d, &v), "CreateUnorderedAccessView"); return v;
+}
+static void setup(void) {
+  UINT both = D3D11_BIND_VERTEX_BUFFER | D3D11_BIND_UNORDERED_ACCESS;
+  a = make(COL, both, 0, 0); eight = make(8 * COL, both, 0, 0); wide = make(WIDE, both, 0, 0); over = make(COL, both, 0, 0); vover = view_of(over, 0, COL);
+  copy = make(COL, D3D11_BIND_VERTEX_BUFFER, 0, 0); small = make(COL, D3D11_BIND_VERTEX_BUFFER, 0, 0); source = make(COL, D3D11_BIND_VERTEX_BUFFER, 0, 0);
+  va = view_of(a, 0, COL); half = view_of(a, 0, COL / 2); vwide = view_of(wide, 0, WIDE); vfirst = view_of(wide, 0, COL);
+  for (UINT k = 0; k < 8; k++) v8[k] = view_of(eight, k * COL, COL);
+  static const D3D11_BUFFER_DESC d = {48, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ, 0, 0}; check(ID3D11Device_CreateBuffer(dev, &d, 0, &read), "CreateBuffer (staging)");
+}
+static void clear(ID3D11UnorderedAccessView *v, int cell, int f) { float w[4]; colour(cell, f, w); ID3D11DeviceContext_ClearUnorderedAccessViewFloat(ctx, v, w); }
+static void copy_all(ID3D11Buffer *to, ID3D11Buffer *b) { ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)to, (ID3D11Resource *)b); }
+static void read_map(void) {
+  D3D11_MAPPED_SUBRESOURCE m; check(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)read, 0, D3D11_MAP_READ, 0, &m), "Map (the frame before's copies)");
+  for (int i = 0; i < 3; i++) { int same = 1; for (int k = 0; k < 4; k++) same &= !memcmp((float *)m.pData + 4 * i + k, &read_want[i], 4); read_asked++; read_right += same; }
+  ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)read, 0);
+}
+static void read_copy(int i, int cell, int f) {
+  static const D3D11_BOX box = {0, 0, 0, 16, 1, 1}; float w[4]; colour(cell, f, w); read_want[i] = w[0];
+  ID3D11DeviceContext_CopySubresourceRegion(ctx, (ID3D11Resource *)read, 0, 16 * (UINT)i, 0, 0, (ID3D11Resource *)a, 0, &box);
+}
+static void frame(int f) {
+  float v[16]; int c = 0;
+  bind(1, a, 0);
+  for (; c < COLS; c++) { clear(va, c, f); at_cell(c); draw(0); }
+  for (; c < 2 * COLS; c++) {
+    colours(c, f, v);
+    if (c % 4 == 0) write(a, v); else if (c % 4 < 3) clear(va, c, f);
+    if (c % 4 == 2) write_part(a, 0, COL / 2, v);
+    at_cell(c); draw(0);
+  }
+  for (; c < 3 * COLS; c++) {
+    UINT k = (UINT)(c % 8); colours(c, f, v);
+    if (c % 16 < 8) { if (k % 2) write_part(eight, k * COL, COL, v); else clear(v8[k], c, f); }
+    at_cell(c); bind(1, eight, k * COL); draw(0);
+  }
+  for (; c < 4 * COLS; c++) {
+    ID3D11Buffer *b = a; colours(c, f, v);
+    switch (c % 4) {
+    case 0: clear(va, c, f); copy_all(copy, a); clear(va, c + 1, f); b = copy; break;
+    case 1: break;
+    case 2: for (int k = 0; k < 3; k++) { write(small, v); at_cell(c); bind(1, small, 0); draw(0); } clear(va, c, f); copy_all(small, a); write_part(small, 0, COL / 2, v); b = small; break;
+    default: colours(c - 1, f, v); write(source, v); copy_all(a, source); clear(half, c, f); colours(c, f, v); write_part(a, COL / 2, COL / 2, v);
+    }
+    at_cell(c); bind(1, b, 0); draw(0);
+  }
+  for (; c < 5 * COLS; c++) {
+    static const UINT at[4] = {0, 1048576 - COL / 2, WIDE - COL, 0};
+    if (c % 4 == 0) clear(vwide, c, f); else if (c % 4 == 3) clear(vfirst, c, f);
+    at_cell(c); bind(1, wide, at[c % 4]); draw(0);
+  }
+  if (f) read_map();
+  bind(1, over, 0);
+  for (int k = LAST; k < ROWS * COLS; k++) { at_cell(k); draw(0); if (k == LAST && f) { colours(LAST, f - 1, v); write_part(over, 0, COL / 2, v); } }
+  clear(vover, LAST, f);
+  bind(1, a, 0);
+  for (; c < LAST; c++) {
+    clear(va, c, f);
+    if (c == 5 * COLS) read_copy(0, c, f); else if (c == 10 * COLS) read_copy(1, c, f); else if (c == LAST - 1) read_copy(2, c, f);
+    at_cell(c); draw(0);
+  }
+}
+static void expect(void) {
+  for (int c = COLS; c < 3 * COLS; c++) if (c < 2 * COLS) { if (c % 4 == 3) from[c] = c - 1; } else if (c % 16 >= 8) from[c] = c - 8;
+  for (int c = 4 * COLS; c < 5 * COLS; c++) if (c % 4 < 3) from[c] = c - c % 4;
+  for (int c = LAST; c < ROWS * COLS; c++) from[c] = LAST;
+}
+static int frame_of(int cell, int last) { return cell < LAST ? last : last - 1; }
+#elif !defined STAYS
 static ID3D11Buffer *pos, *col, *once, *index, *kept, *eight, *row2; static ID3D11CommandList *list;
 static void setup(void) {
   pos = make(POS, D3D11_BIND_VERTEX_BUFFER, 0, 0); col = make(COL, D3D11_BIND_VERTEX_BUFFER, 0, 0);
@@ -235,7 +330,10 @@ int main(int argc, char **argv) {
   printf(NAME ": %d frames: %d writes with UpdateSubresource, %d draws\n", frames, writes, draws);
 
   if (reads) late_end(NAME);
-  (void)late_copy;   // (stays has none)
+  (void)late_copy;   // (stays and clears have none)
+#ifdef CLEARS
+  read_map(); printf(NAME ": %d of %d words the CPU reads a frame later are right\n", read_right, read_asked);
+#endif
 
   // ---- the last frame, read back (waiting), every cell checked ----
   ID3D11Texture2D *shot; D3D11_TEXTURE2D_DESC bd; D3D11_MAPPED_SUBRESOURCE m;

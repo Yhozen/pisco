@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # tests/gfx/d3d11-cbs.sh: what Direct3D 11's buffers with slots from the slabs cost, and where a draw's constants
-# are in them, on five programs of our own:
+# are in them, on six programs of our own:
 # - fixtures/d3d11-many/cbs.c makes 50,000 constant buffers (as BioShock Remastered makes 50,176), writes a fifth of
 #   them (Map with DISCARD, UpdateSubresource) 3,072 times a frame, two of them 32 times a frame each, and draws with
 #   immutable ones never written and one never written at all (MIB_MAX 24)
@@ -14,6 +14,8 @@
 #   after each write: they move to the slabs, 6 of them and one of every 4 made in a frame, and nothing waits (MIB_MAX 24)
 # - fixtures/d3d11-many/stays.c, 4 frames: copies with a moved buffer, buffers with another use, which must not move, and
 #   one of 64 KiB written 1,024 times in a batch: 2 or 3 buffers moved, and the slabs stay under MIB_MAX (32). It waits
+# - fixtures/d3d11-many/clears.c, 4 frames: buffers cleared through a view between draws, writes and copies, and three
+#   copies a frame into a buffer mapped a frame later (MIB_MAX 24). It waits where a part is written after a clear
 # fixtures/d3d11-many/build.sh builds them for both widths, tools/build-app.sh lifts the 64-bit ones on
 # base/windows-x64 and the 32-bit ones on base/windows-x86. Then, each said as PASS or FAIL:
 # node    each, strict, in Node (the null GPU back end, which counts what the page's would make and send:
@@ -32,20 +34,20 @@
 #         offs and moves also with --late: a buffer read back every 8 or 16 draws, in a batch of its own, each read back
 #         held for 40 ms more, so that 16 lists are owed while the next ones are drawn with other bindings and ranges:
 #         the same cells, every copy right. (What the page writes over from draw to draw must not be read later.)
-# D3D11CBS_PARTS=node,chrome chooses the parts (default both); D3D11CBS_PROGRAMS=cbs,dyn,offs,moves,stays the programs (default all). A
+# D3D11CBS_PARTS=node,chrome chooses the parts (default both); D3D11CBS_PROGRAMS=cbs,dyn,offs,moves,stays,clears the programs (default all). A
 # run where no part ran is a FAIL.
 # Environment: MINGW (see build.sh), JOBS (compiles, default 2), CHROME.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd); cd "$root"
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; fi
 d=out/d3d11-many; fail=0; ran=0
-programs=${D3D11CBS_PROGRAMS:-cbs,dyn,offs,moves,stays}
-mib_max() { case $1 in cbs|offs|moves) echo 24;; stays) echo 32;; dyn) echo 128;; esac; }
-frames_of() { [ $1 = stays ] && echo 4 || echo 12; }
+programs=${D3D11CBS_PROGRAMS:-cbs,dyn,offs,moves,stays,clears}
+mib_max() { case $1 in cbs|offs|moves|clears) echo 24;; stays) echo 32;; dyn) echo 128;; esac; }
+frames_of() { case $1 in stays|clears) echo 4;; *) echo 12;; esac; }
 parts=${D3D11CBS_PARTS:-node,chrome}
 has() { case ",$parts," in *",$1,"*) return 0;; esac; return 1; }
 for x in ${parts//,/ }; do case $x in node|chrome) ;; *) echo "D3D11CBS_PARTS: no part $x (node, chrome)"; echo FAIL; exit 1;; esac; done
-for x in ${programs//,/ }; do case $x in cbs|dyn|offs|moves|stays) ;; *) echo "D3D11CBS_PROGRAMS: no program $x (cbs, dyn, offs, moves, stays)"; echo FAIL; exit 1;; esac; done
+for x in ${programs//,/ }; do case $x in cbs|dyn|offs|moves|stays|clears) ;; *) echo "D3D11CBS_PROGRAMS: no program $x (cbs, dyn, offs, moves, stays, clears)"; echo FAIL; exit 1;; esac; done
 result() { printf '%-6s %-6s %s%s\n' "$1" "$2" "$3" "${4:+ ($4)}"; [ "$3" = PASS ] || fail=1; }
 mkdir -p $d
 fixtures/d3d11-many/build.sh $d > $d.fixture.log 2>&1 || { tail -5 $d.fixture.log; echo "the fixture did not build ($d.fixture.log)"; echo FAIL; exit 1; }
@@ -69,7 +71,7 @@ wwaits() { stat "$1" '(\([0-9]*\) to write a buffer)'; }
 moved() { stat "$1" ' \([0-9]*\) moved there'; }
 # how many buffers moved ('': as many as should: moves' 6 that last and 16 a frame; of stays' the one copied and the
 # large one, and the copies' target when the GPU is behind)
-moves_wrong() { case $prog in moves) [ "$(moved $1)" = 198 ] || echo "$(moved $1) buffers moved to the slabs, not 198";; stays) [ "$(moved $1)" = 2 ] || [ "$(moved $1)" = 3 ] || echo "$(moved $1) buffers moved to the slabs, not 2 or 3";; *) [ "$(moved $1)" = 0 ] || echo "$(moved $1) buffers moved to the slabs, not 0";; esac; }
+moves_wrong() { case $prog in moves) [ "$(moved $1)" = 198 ] || echo "$(moved $1) buffers moved to the slabs, not 198";; stays) [ "$(moved $1)" = 2 ] || [ "$(moved $1)" = 3 ] || echo "$(moved $1) buffers moved to the slabs, not 2 or 3";; clears) [ "$(moved $1)" = 1 ] || echo "$(moved $1) buffers moved to the slabs, not 1";; *) [ "$(moved $1)" = 0 ] || echo "$(moved $1) buffers moved to the slabs, not 0";; esac; }
 fwaits() { stat "$1" ' frames, \([0-9]*\) in the most'; }
 # the page's line: "gpu constants: <own> pipelines with a layout of their own, at most <most> constant buffers each,
 # <auto> with WebGPU's; <made> bind groups of constants made for <set> draws"; offs has 15 pipelines: 13 with 1 to 13
@@ -87,6 +89,8 @@ late_wrong() {
   lines "$1" | grep -q " late: \([0-9][0-9]*\) of \1 copies right" || { echo "a buffer read back late is wrong: $(lines "$1" | grep ' late: ')"; return; }
   grep -q '^gpu queries: .*, 16 owed at once at most' "$1" || echo "not 16 lists owed at once: $(grep '^gpu queries: ' "$1")"
 }
+# clears: each frame's list is cut after two of the three copies the program reads (the third ends it: no cut)
+cuts_wrong() { local n; n=$(sed -n 's/^gpu queries: .*, \([0-9]*\) after a copy the app reads .*/\1/p' "$1" | head -1); [ "$n" = 8 ] || echo "the lists were cut ${n:-no} times after a copy the app reads, not 8"; }
 gpumib() { sed -n 's/.*GPU buffers: [0-9]*, [0-9.]* MiB (at most \([0-9.]*\)).*/\1/p' "$1" | head -1; }
 
 if has node; then
@@ -99,7 +103,7 @@ if has node; then
     elif [ "$m" != 0 ]; then result node $prog$n FAIL "SW_GPU_VERIFY found ${m:-no account of} writes not reported: $(grep -m1 'SW_GPU_VERIFY:' $o | cut -c1-200) ($o)"
     elif [ -z "$a" ] || [ -z "$s" ] || [ -z "$g" ] || [ -z "$mm" ] || ! awk -v a="$a" -v s="$s" -v g="$g" -v m="$mm" -v x=$MIB_MAX 'BEGIN { exit !(a + s <= x && g <= x && m <= 512) }'; then result node $prog$n FAIL "the buffers took ${a:-?} + ${s:-?} MiB of guest memory (all of it ${mm:-?} MiB) and ${g:-?} MiB on the GPU, more than $MIB_MAX (512) ($o)"
     elif [ -n "$(moves_wrong $o)" ]; then result node $prog$n FAIL "$(moves_wrong $o) ($o)"
-    elif [ $prog = stays ] && [ "$ww" -gt 0 ]; then result node $prog$n PASS "guest memory $a MiB of buffers' own and $s MiB of slabs; $(moved $o) buffers moved; $ww waits for the GPU"
+    elif { [ $prog = stays ] || [ $prog = clears ]; } && [ "$ww" -gt 0 ]; then result node $prog$n PASS "guest memory $a MiB of buffers' own and $s MiB of slabs; $(moved $o) buffers moved; $ww waits for the GPU"
     elif [ "$ww" != 0 ] || [ "$fw" != 0 ]; then result node $prog$n FAIL "the runtime waited for the GPU ${ww:-?} times to write a buffer, ${fw:-?} times in a frame ($o)"
     else result node $prog$n PASS "guest memory $a MiB of buffers' own and $s MiB of slabs ($mm MiB in all), $g MiB of GPU buffers; no wait for the GPU; no write not reported"; fi
   done; done
@@ -121,6 +125,7 @@ if has chrome; then
       elif ! same $o ' late: '; then result chrome $prog$x FAIL "prints otherwise than $want: $o"; differ $o ' late: '
       elif [ -n "$late" ] && [ -n "$(late_wrong $o)" ]; then result chrome $prog$x FAIL "$(late_wrong $o) ($o)"
       elif [ "$m" != 0 ]; then result chrome $prog$x FAIL "SW_GPU_VERIFY found ${m:-no account of} writes not reported ($o)"
+      elif [ $prog = clears ] && [ -n "$(cuts_wrong $o)" ]; then result chrome $prog$x FAIL "$(cuts_wrong $o) ($o)"
       elif [ $prog = offs ] && [ -n "$(places $o)" ]; then result chrome $prog$x FAIL "$(places $o) ($o)"
       else result chrome $prog$x PASS "$(lines $o | grep -c ' gpu row ' | sed -n 's/^\([1-9].*\)/\1 rows of cells/p')$(lines $o | sed -n "s/^$prog: gpu cells: \\(.*\\)/cells \\1/p")$(lines $o | sed -n "s/^$prog: gpu frame \\(.*\\)/, the frame \\1/p")$([ $prog = offs ] && sed -n 's/^gpu constants: \(.*\)/, \1/p' $o)$(lines $o | sed -n "s/^$prog: late: \\(.*\\)/; \\1/p"); $(gpumib $o) MiB of GPU buffers"; fi
     done; done
