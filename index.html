@@ -78,6 +78,11 @@ it. Rise of the Tomb Raider's hair does this twice a frame.</p>
 <li><b><code>tests/run.sh d3d11views d3d11viewsgfx</code></b>: a program of our own writes five formats from a pixel shader and compares each texel. A second start makes the pipelines the first one recorded.</li>
 </ul>
 
+<h3>Rise of the Tomb Raider's recipe turns tessellation off <span class="d">2026-12-21</span><span class="tag">PR #457</span></h3>
+<p>WebGPU has none, and what the game draws with it, as the snow, was left out. The recipe also says that this is not the
+game's first start: at its first it writes its own choice over the settings it is given. <code>base/windows-x64</code> answers
+<code>mouse_event</code>, which the game calls when its window becomes active.</p>
+
 <h3>Direct3D 11: draws of patches are left out, and counted <span class="d">2026-12-21</span><span class="tag">PR #449</span></h3>
 <p>A draw of a list of patches is for a hull and a domain shader, which WebGPU does not have. It went to WebGPU as a list
 of triangles, with a vertex shader that was never meant to stand before the pixel shader: most such pipelines were
