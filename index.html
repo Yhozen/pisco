@@ -67,6 +67,11 @@ of the Tomb Raider does both, for the marks left in its snow.</p>
 <li><b><code>tests/run.sh d3d11views d3d11viewsgfx</code></b> compares every texel, for four formats, a level and a slice of an array.</li>
 </ul>
 
+<h3>Threads that take memory at the same time no longer get the same memory <span class="d">2026-12-21</span><span class="tag">PR #467</span></h3>
+<p>In a 64-bit app, a big region taken on one thread while another's heap grew could lie on that heap, and both wrote
+there. Apps of either width could also stop with "memory access out of bounds" when a thread used memory that another had
+just added. All new memory now comes from one place, under one lock, and is added ahead of its use.</p>
+
 <h3>A pixel shader writes a texture in its view's format <span class="d">2026-12-21</span><span class="tag">PR #454</span></h3>
 <p>A pixel shader of Direct3D 11 can write a texture (<code>RWTexture2D&lt;float4&gt;</code>). The shader does not name the texture's format,
 the view does, and WebGPU's shader must. The page put the view's format into compute shaders only. A pixel shader kept the
