@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: GPL-2.0-or-later
 // tests/bad-group.mjs: bind groups WebGPU refuses (web/gpu/group-check.js), on a stand-in for its device: the refused
-// one is named once, with the text of its slots; the draws that ask for it are told, those of the others are not; the
+// one is named once (after the first error; before it no scope is opened), with the text of its slots; the draws that ask for it are told, those of the others are not; the
 // error scopes are in pairs; a device that throws or is lost leaves nothing open.
 import { groupCheck } from '../web/gpu/group-check.js';
 import { leave } from '../web/leave.mjs';
@@ -13,6 +13,7 @@ const device = {
   createBindGroup(d) { if (d.throws) { device.last = null; throw new Error('no such layout'); } return device.last = { wrong: d.wrong }; },
 };
 const c = groupCheck({ device, log: (t) => log.push(t) }), who = (t) => () => { asked++; return t; };
+const early = c.make({ wrong: true }, who('early')); is('off until an error', [open, c.has([0, early])], [0, false]); c.on = true;
 const good = c.make({}, who('good')), wrong = c.make({ wrong: true }, who('shaders a b, t4')), again = c.make({ wrong: true }, who('shaders a b, t4'));
 is('nothing is known yet', [c.any, open], [false, 0]);
 await new Promise((r) => setTimeout(r));

@@ -180,6 +180,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const m = e.error.message, k = m.split('\n')[0].replace(/\d+/g, '#'), known = k in errors.kinds;
     if (errors.count++ < 20 || (!known && errorKinds < 50)) log(`gpu: WebGPU error: ${m}`);
     if (known || errorKinds++ < 50) errors.kinds[k] = (errors.kinds[k] ?? 0) + 1;
+    // (the first error: a group may be at fault. All are made again, each checked: group-check.js)
+    if (!checked.on) { checked.on = true; groupAge++; sweepGroups(true); }
   };
   const ctx = canvas.getContext('webgpu'), canvasFormat = navigator.gpu.getPreferredCanvasFormat();
   // (the canvas's sRGB view: what present writes through when it averages a frame as light)
@@ -219,7 +221,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const { b, type } = list[ks[j]], i = viewOf.get(x), slot = { cbv: 'b', srv: 't', uav: 'u', sampler: 's' }[b.kind] ?? b.kind;
     return `${binding} (${slot}${b.register}${type ? ` as ${type}` : ''}): ${i ? `${i.r.format} ${i.r.width}x${i.r.height}x${i.r.depth}, level ${i.mip}, layer ${i.slice}, ${i.r.samples || 1} samples` : x.buffer ? `a buffer of ${x.buffer.size} bytes, ${x.size ?? 'the rest'} from ${x.offset ?? 0}` : 'a sampler or an empty slot'}`;
   }).join('; ').slice(0, 1500);
-  const groupTree = new Map(), GROUP = Symbol('group'); let groupFrame = 0, groupLeaves = 0;
+  const groupTree = new Map(), GROUP = Symbol('group'); let groupFrame = 0, groupLeaves = 0, groupAge = 0;
   const groupStep = (m, k) => { let n = m.get(k); if (!n) m.set(k, n = new Map()); return n; };
   const sweepGroups = (all) => {
     const walk = (m) => m.forEach((v, k) => { if (k === GROUP) { if (all || v.used < groupFrame - 64) { m.delete(k); groupLeaves--; } } else { walk(v); if (!v.size) m.delete(k); } });
@@ -1450,7 +1452,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         const layout = plan.layouts[i] ??= pl.getBindGroupLayout(i);
         // the group this pipeline's last draw had, when its bindings are the same objects (a buffer's: the same buffer,
         // offset and size): no key made
-        const was = last[gi];
+        const was = last[gi]?.age === groupAge ? last[gi] : undefined;
         if (was && sameBindings(was.got, ks, got)) { stats.groups.asked++; stats.groups.again++; out[outN++] = i; out[outN++] = was.bg; continue; }
         // a group whose only change from the last draw's is its root constants' slot: the groups of those other
         // bindings, by slot (no key made)
@@ -1475,7 +1477,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         }
         leaf.used = groupFrame; const bg = leaf.bg;
         if (bySlot) bySlot[got[ks[slotAt]].n] = bg;
-        if (was) { for (let j = 0; j < ks.length; j++) was.got[j] = got[ks[j]]; was.bg = bg; if (!bySlot) was.bySlot = undefined; } else last[gi] = { got: ks.map((k) => got[k]), bg, bySlot: undefined };
+        if (was) { for (let j = 0; j < ks.length; j++) was.got[j] = got[ks[j]]; was.bg = bg; if (!bySlot) was.bySlot = undefined; } else last[gi] = { got: ks.map((k) => got[k]), bg, bySlot: undefined, age: groupAge };
         out[outN++] = i; out[outN++] = bg;
       }
       out.cbs = plan.cbs;

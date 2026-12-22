@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Bind groups WebGPU refuses. An invalid group makes the whole list of commands it is set in invalid, and all of the
-// list's draws are lost, without a word on which one was at fault. Each new group is made inside an error scope of its
-// own: when the answer comes (a moment later: the list that used the group first is lost all the same), the group is
-// named once, with its shaders and what each of their slots held, and from then on the draws that ask for it are left
-// out alone and counted (`gpu skipped: a bind group WebGPU refused`).
-// Cost: a new group, two calls and one answer. A group made before: nothing. A draw: one look at `any`.
+// list's draws are lost, without a word on which one was at fault. After the device's first error the back end makes its
+// groups again (`on`), each inside an error scope of its own. When the answer comes, a refused group is named once, with
+// its shaders and what each of their slots held, and from then on the draws that ask for it are left out alone and
+// counted (`gpu skipped: a bind group WebGPU refused`). The lists sent until then are lost, and later the first one with
+// a new refused group: WebGPU answers only after a list was sent.
+// Cost: none until an error comes, but a look at `any` a draw. Then a new group is two calls and one answer more.
 export function groupCheck({ device, log }) {
   const bad = new WeakSet(), said = new Set();
   const check = {
+    on: false,    // whether each new group is checked
     any: false,   // whether WebGPU has refused a group so far
     refused: 0,
     // the group of `desc`; `who()`: its shaders and slots as text, asked for only when it is refused
     make(desc, who) {
+      if (!check.on) return device.createBindGroup(desc);
       device.pushErrorScope('validation');
       let group; try { group = device.createBindGroup(desc); } finally {
         const answer = device.popErrorScope();
