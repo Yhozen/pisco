@@ -697,17 +697,13 @@ IMP(kernel32, GetSystemTimeAsFileTime) { M64(ARG(0)) = filetime_now(); }
 IMP(kernel32, GetSystemTimePreciseAsFileTime) { M64(ARG(0)) = filetime_now(); }
 IMP(kernel32, GetSystemTimeAdjustment) { M32(ARG(0)) = 156250; M32(ARG(1)) = 156250; M32(ARG(2)) = 1; RET(1); }
 IMP(kernel32, SetSystemTime) { SET_LAST_ERROR(1314); RET(0); }
-// The time zone is UTC: local time is the system time
 static void put_systemtime(u64 ft, u64 out) {
   time_t s = (time_t)((ft - 116444736000000000ull) / 10000000); struct tm tm; gmtime_r(&s, &tm);
   M16(out) = tm.tm_year + 1900; M16(out + 2) = tm.tm_mon + 1; M16(out + 4) = tm.tm_wday; M16(out + 6) = tm.tm_mday;
   M16(out + 8) = tm.tm_hour; M16(out + 10) = tm.tm_min; M16(out + 12) = tm.tm_sec; M16(out + 14) = (ft / 10000) % 1000;
 }
 IMP(kernel32, GetSystemTime) { put_systemtime(filetime_now(), ARG(0)); }
-IMP(kernel32, GetLocalTime) { put_systemtime(filetime_now(), ARG(0)); }
-IMP(kernel32, FileTimeToLocalFileTime) { M64(ARG(1)) = M64(ARG(0)); RET(1); }
-IMP(kernel32, GetTimeZoneInformation) { memset((void *)GP(ARG(0)), 0, 172); RET(0); }   // TIME_ZONE_ID_UNKNOWN: no daylight saving
-IMP(kernel32, SystemTimeToTzSpecificLocalTime) { memcpy((void *)GP(ARG(2)), (void *)GP(ARG(1)), 16); RET(1); }   // (zone, UTC, &local): the same SYSTEMTIME
+IMP(kernel32, GetLocalTime) { put_systemtime(filetime_now() - (s64)rt_zone_bias_now() * 600000000, ARG(0)); }   // (the zone: rt/zone.c)
 IMP(kernel32, FileTimeToSystemTime) {
   u64 ft = M64(ARG(0)), out = ARG(1);
   time_t s = (time_t)((ft - 116444736000000000ull) / 10000000); struct tm tm; gmtime_r(&s, &tm);

@@ -786,6 +786,7 @@ memgrow() { # fixtures/memgrow, several times: what it looks for depends on when
 }
 win32api() {
   local d=out/win32api
+  local -x SW_TZ=   # (its times are UTC's, whatever this computer's zone is)
   fixtures/win32api/build.sh $d > /dev/null || { echo "win32api: does not compile"; return 1; }
   RECIPE=fixtures/win32api/recipe.toml tools/build-app.sh $d/win32api.exe $d/wasm > out/win32api.build.log 2>&1 || { echo "win32api: build failed (out/win32api.build.log)"; return 1; }
   SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/win32api.exe > $d/got.txt 2>&1
@@ -903,6 +904,20 @@ ucrt() {
   SW_STRICT=1 timeout 120 node web/run-node.mjs $d/start32-wasm/app.wasm $d/start32.exe > $d/start32-got.txt 2>&1
   if diff <(grep -v '^_isatty' $d/start32-got.txt) <(grep -v '^_isatty' fixtures/ucrt/start.txt) > $d/32.diff; then echo "ucrt start, 32 bits: the same lines"
   else echo "ucrt start, 32 bits: differs (< ours, > expected):"; head -12 $d/32.diff; return 1; fi
+  # local time (rt/zone.c): the rule a host makes of its computer's zone, for 2026, then every function that tells local
+  # time, for both widths: in a northern zone, a southern one, one without summer time, none, and by a rule that is not one
+  local z a
+  while read -r z _; do TZ=$z node --input-type=module -e 'import { zoneRule } from "./web/zone.mjs"; console.log(process.env.TZ, zoneRule(new Date(Date.UTC(2026, 5, 1))) || "none")'; done < fixtures/zone/rules.txt > $d/rules.txt
+  cmp -s $d/rules.txt fixtures/zone/rules.txt || { echo "zone: web/zone.mjs's rules differ from fixtures/zone/rules.txt (< ours, > expected):"; diff $d/rules.txt fixtures/zone/rules.txt; return 1; }
+  fixtures/zone/build.sh $d > /dev/null || { echo "zone: does not compile"; return 1; }
+  for a in 64 32; do
+    BASE=windows-x$([ $a = 64 ] && echo 64 || echo 86) tools/build-app.sh $d/zone-$a.exe $d/zone-$a > out/ucrt-zone$a.build.log 2>&1 || { echo "zone, $a bits: build failed (out/ucrt-zone$a.build.log)"; return 1; }
+    for z in STD-1DST-2,M3.5.0/2:00,M10.5.0/3:00 STD-10DST-11,M10.1.0/2:00,M4.1.0/3:00 STD-5:30 "" STD-9,later; do
+      echo "== SW_TZ=$z"; SW_TZ=$z SW_STRICT=1 timeout 120 node web/run-node.mjs $d/zone-$a/app.wasm $d/zone-$a.exe 2>&1
+    done > $d/zone-$a.txt
+    cmp -s $d/zone-$a.txt fixtures/zone/expected.txt || { echo "zone, $a bits: differs from fixtures/zone/expected.txt (< ours, > expected):"; diff $d/zone-$a.txt fixtures/zone/expected.txt | head -12; return 1; }
+  done
+  echo "zone: six computers' zones as rules; local time in five settings as the zones and Microsoft's pages say, 64 and 32 bits"
 }
 linux() {
   local d=out/linux-hello
@@ -1231,7 +1246,7 @@ for s in ${*:-$default}; do case $s in
   seh32dll) if [ -f "$VC110/msvcr110.dll" ] && [ -f "$VC110/msvcp110.dll" ]; then LINES_SHOWN=4 step seh32dll seh32dll; else echo "skip  seh32dll: no msvcr110.dll and msvcp110.dll in VC110=$VC110 (the x86 files of Microsoft's Visual C++ 2012 redistributable: not ours to ship)"; fi ;;
   win64api) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then LINES_SHOWN=2 step win64api win64api; else echo "skip  win64api: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   win64libs) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then step win64libs win64libs; else echo "skip  win64libs: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
-  ucrt)   if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then LINES_SHOWN=3 step ucrt ucrt; else echo "skip  ucrt: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
+  ucrt)   if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then LINES_SHOWN=4 step ucrt ucrt; else echo "skip  ucrt: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   dos)    step dos bash tests/dos.sh ;;
   atari2600) step atari2600 bash tests/atari2600.sh ;;
   atari800xl) step atari800xl bash tests/atari800xl.sh ;;

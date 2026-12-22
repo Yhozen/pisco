@@ -36,6 +36,7 @@ const SW = {
   SW_MAX_FRAMES: ['run', 'PS5: end the run after this many flips'],
   SW_KEYS: ['run', 'a scripted keyboard: `[[ms, code, keyCode, down], ...]` on the virtual clock'],
   SW_TTY: ['run', 'a Linux app: the standard streams are a terminal (`1`, or `<columns>x<rows>`)'],
+  SW_TZ: ['run', "a Windows app: its local time, as the TZ rule of POSIX (`STD-1DST-2,M3.5.0/2,M10.5.0/3`); empty or absent, UTC. A host gives its computer's when there is no `SW_CLOCK` ([windows.md](platforms/windows.md#local-time))"],
   SW_SCREEN: ['run', 'a React Native app: the screen\'s size and density, `<w>x<h>@<dpi>`'],
   SW_INPUT: ['test', 'a React Native app in Node: a file of input lines (`tap X Y`, `key CODE`, `text ...`) read as it grows'],
   SW_SHOT: ['test', 'a React Native app in Node: the last frame presented, as a PNG file'],

@@ -561,7 +561,7 @@ IMP(msvcrt, localeconv) { RET(lconv_g); }
 IMP(msvcrt, ___lc_codepage_func) { RET(0); }
 IMP(msvcrt, ___mb_cur_max_func) { RET(1); }
 static void tm_from_guest(struct tm *t, u64 g) { memset(t, 0, sizeof *t); int *f = (int *)GP(g); t->tm_sec = f[0]; t->tm_min = f[1]; t->tm_hour = f[2]; t->tm_mday = f[3]; t->tm_mon = f[4]; t->tm_year = f[5]; t->tm_wday = f[6]; t->tm_yday = f[7]; t->tm_isdst = f[8]; }
-IMP(msvcrt, strftime) { struct tm t; tm_from_guest(&t, ARG(3)); RET(strftime(GSTR(ARG(0)), ARG(1), GSTR(ARG(2)), &t)); }
+IMP(msvcrt, strftime) { struct tm t; tm_from_guest(&t, ARG(3)); t.tm_gmtoff = -60 * (rt_zone_standard() + (t.tm_isdst > 0 ? rt_zone_summer() : 0)); RET(strftime(GSTR(ARG(0)), ARG(1), GSTR(ARG(2)), &t)); }
 IMP(msvcrt, wcsftime) {
   struct tm t; tm_from_guest(&t, ARG(3)); char *f = rt_narrow(GWSTR(ARG(2))); char buf[512];
   size_t n = strftime(buf, sizeof buf, f, &t); free(f);
@@ -954,22 +954,26 @@ IMP(msvcrt, strncpy_s) {
   memcpy(GSTR(d), s, l); M8(d + l) = 0; RET(0);
 }
 
-// ---- time: UTC is the local time (GetTimeZoneInformation says so too); __time64_t is seconds since 1970 ----
+// ---- time: __time64_t is seconds since 1970; the local time's zone: rt/zone.c ----
 static s64 unix_now(void) { return (s64)(rt_now_us() / 1000000); }
-static void tm_to_guest(const struct tm *t, u64 g) { int *f = (int *)GP(g); f[0] = t->tm_sec; f[1] = t->tm_min; f[2] = t->tm_hour; f[3] = t->tm_mday; f[4] = t->tm_mon; f[5] = t->tm_year; f[6] = t->tm_wday; f[7] = t->tm_yday; f[8] = 0; }
+static void tm_to_guest(const struct tm *t, u64 g) { int *f = (int *)GP(g); f[0] = t->tm_sec; f[1] = t->tm_min; f[2] = t->tm_hour; f[3] = t->tm_mday; f[4] = t->tm_mon; f[5] = t->tm_year; f[6] = t->tm_wday; f[7] = t->tm_yday; f[8] = t->tm_isdst; }
 IMP(msvcrt, _time64) { s64 t = unix_now(); if (ARG(0)) M64(ARG(0)) = (u64)t; RET64(t); }
 IMP(msvcrt, _gmtime64_s) { // (tm *, &time): 0 or EINVAL
   if (!ARG(0) || !ARG(1) || (s64)M64(ARG(1)) < 0) { if (ARG(0)) memset((void *)GP(ARG(0)), 0xFF, 36); RET(22); return; }
   time_t v = (time_t)M64(ARG(1)); struct tm t; gmtime_r(&v, &t); tm_to_guest(&t, ARG(0)); RET(0);
 }
-IMP(msvcrt, _localtime64_s) { imp_msvcrt__gmtime64_s(c); }
+static struct tm local_tm(s64 v) { int summer; time_t l = (time_t)(v - rt_zone_bias(v, &summer) * 60); struct tm t; gmtime_r(&l, &t); t.tm_isdst = summer; return t; }   // (with that date's offset)
+IMP(msvcrt, _localtime64_s) { // (tm *, &time): 0 or EINVAL
+  if (!ARG(0) || !ARG(1) || (s64)M64(ARG(1)) < 0) { if (ARG(0)) memset((void *)GP(ARG(0)), 0xFF, 36); RET(22); return; }
+  struct tm t = local_tm((s64)M64(ARG(1))); tm_to_guest(&t, ARG(0)); RET(0);
+}
 static u64 tm_buffer(void) { static __thread u64 b; if (!b) b = (uptr)calloc(1, 36); return b; }   // the thread's, as the CRT's
 IMP(msvcrt, _gmtime64) { if (!ARG(0) || (s64)M64(ARG(0)) < 0) { RET(0); return; } time_t v = (time_t)M64(ARG(0)); struct tm t; gmtime_r(&v, &t); u64 b = tm_buffer(); tm_to_guest(&t, b); RET(b); }
-IMP(msvcrt, _localtime64) { imp_msvcrt__gmtime64(c); }
-IMP(msvcrt, _mktime64) { // (tm *): its fields put right, and the time, or -1
-  struct tm t; tm_from_guest(&t, ARG(0)); t.tm_isdst = 0; time_t v = timegm(&t);
+IMP(msvcrt, _localtime64) { if (!ARG(0) || (s64)M64(ARG(0)) < 0) { RET(0); return; } struct tm t = local_tm((s64)M64(ARG(0))); u64 b = tm_buffer(); tm_to_guest(&t, b); RET(b); }
+IMP(msvcrt, _mktime64) { // (tm *, a local time): its fields put right, and the time, or -1
+  struct tm t; tm_from_guest(&t, ARG(0)); int summer = t.tm_isdst; t.tm_isdst = 0; s64 v = rt_zone_utc(timegm(&t), summer);
   if (v < 0) { RET64(-1); return; }   // before 1970: as documented
-  tm_to_guest(&t, ARG(0)); RET64((s64)v);
+  t = local_tm(v); tm_to_guest(&t, ARG(0)); RET64(v);
 }
 IMP(msvcrt, _difftime64) { DRET((double)((s64)ARG64(0) - (s64)ARG64(PTR_SIZE == 4 ? 2 : 1))); }
 IMP(msvcrt, clock) { RET((s32)(rt_uptime_us() / 1000)); }   // CLOCKS_PER_SEC 1000: since the process started
