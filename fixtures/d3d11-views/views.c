@@ -7,6 +7,8 @@
 //   - a compute shader writes 32-bit integers through an R32_UINT view of a texture of another format of 4 bytes: the
 //     texture has their bits. And it adds to texels at once (InterlockedAdd), of an R32_UINT texture's second level, one
 //     slice of an array, and of an R16G16_TYPELESS texture
+//   - a typeless texture written as R32_UINT is read through views of its other formats, by loads and through a linear
+//     filter; again when a shader has written it in another way; and a depth buffer's stencil is read
 // The textures are read back and compared with what this program works out by itself. A line a format (" gpu ": Node's
 // null back end runs no shader).
 #define COBJMACROS
@@ -15,6 +17,7 @@
 #include <d3d11.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "../d3d11-many/sm4.h"
 
@@ -27,7 +30,7 @@ static ID3D11Device *dev; static ID3D11DeviceContext *ctx;
 
 // ---- the shaders ----
 enum { T_UAV = 30, OP_FTOI = 27, DCL_UAV_TYPED = 156, OP_STORE_UAV = 164,
-       T_THREAD = 32, OP_IADD = 30, OP_IMAD = 35, DCL_GLOBAL = 106, DCL_GROUP = 155, OP_LD_UAV = 163, OP_ATOMIC_IADD = 173 };
+       T_THREAD = 32, OP_IADD = 30, OP_LD = 45, OP_UTOF = 86, OP_IMAD = 35, DCL_GLOBAL = 106, DCL_GROUP = 155, OP_AND = 1, OP_LD_UAV = 163, OP_ATOMIC_IADD = 173 };
 static const Sig vs_in[] = {{"POSITION", 0, 0, 0, 15, 15}}, vs_out[] = {{"SV_Position", 0, 1, 0, 15, 15}};
 static const Sig ps_in[] = {{"SV_Position", 0, 1, 0, 15, 3}}, ps_out[] = {{"SV_Target", 0, 0, 0, 15, 15}};
 static ID3D11VertexShader *vertex_shader(void) {
@@ -63,9 +66,10 @@ static ID3D11PixelShader *pixel_shader(void) {
 
 // Compute shaders on RWTexture2D<uint> u0 (or an RWTexture2DArray<uint>), a thread a texel, 16 x 4 (version 5.0):
 // 's': u0[xy] = value(x, y); 'r': u0[xy] = u0[xy] + 1; 'a': InterlockedAdd(u0[xy], value(x, y)), and the same to a texel
-// outside the texture, which changes none. value: a texel's number * 0x01030507 + 0x00c00080
+// outside the texture, which changes none; 'e': u0[xy] = 0xffff0000 or 0x0000ffff by turns. value: a texel's number * 0x00c30105 + 0x00c00080
+// (each half a positive number as a 16-bit float)
 static void imm(Sm4 *s, u32 v) { sm4_word(s, 0x4001); sm4_word(s, v); }
-static u32 value(u32 x, u32 y) { return (y * W + x) * 0x01030507u + 0x00c00080u; }
+static u32 value(u32 x, u32 y) { return (y * W + x) * 0x00c30105u + 0x00c00080u; }
 static ID3D11ComputeShader *compute_shader(char what, int array) {
   static unsigned char code[2048]; Sm4 s; ID3D11ComputeShader *cs; const u32 dim = array ? 8 : 3;
   memset(&s, 0, sizeof s); sm4_begin(&s, 0); s.w[0] = 0x00050050;
@@ -78,7 +82,11 @@ static ID3D11ComputeShader *compute_shader(char what, int array) {
   sm4_op(&s, OP_MOV); sm4_dst(&s, T_TEMP, 0, 15); sm4_imm4(&s, 0, 0, 0, 0);
   sm4_op(&s, OP_MOV); sm4_dst(&s, T_TEMP, 0, 3); sm4_word(&s, 0x00020046);
   sm4_op(&s, OP_IMAD); sm4_dst(&s, T_TEMP, 1, 1); sm4_one(&s, T_TEMP, 0, 1); imm(&s, W); sm4_one(&s, T_TEMP, 0, 0);
-  sm4_op(&s, OP_IMAD); sm4_dst(&s, T_TEMP, 1, 1); sm4_one(&s, T_TEMP, 1, 0); imm(&s, 0x01030507u); imm(&s, 0x00c00080u);
+  sm4_op(&s, OP_IMAD); sm4_dst(&s, T_TEMP, 1, 1); sm4_one(&s, T_TEMP, 1, 0); imm(&s, 0x00c30105u); imm(&s, 0x00c00080u);
+  if (what == 'e') {   // (x & 1) * 0xfffe0001 + 0x0000ffff
+    sm4_op(&s, OP_AND); sm4_dst(&s, T_TEMP, 1, 1); sm4_one(&s, T_TEMP, 0, 0); imm(&s, 1);
+    sm4_op(&s, OP_IMAD); sm4_dst(&s, T_TEMP, 1, 1); sm4_one(&s, T_TEMP, 1, 0); imm(&s, 0xfffe0001u); imm(&s, 0x0000ffffu);
+  }
   if (what == 'a') {
     sm4_op(&s, OP_ATOMIC_IADD); sm4_reg(&s, T_UAV, 0); sm4_src(&s, T_TEMP, 0, XYZW); sm4_one(&s, T_TEMP, 1, 0);
     sm4_op(&s, OP_IADD); sm4_dst(&s, T_TEMP, 0, 1); sm4_one(&s, T_TEMP, 0, 0); imm(&s, W);
@@ -90,6 +98,33 @@ static ID3D11ComputeShader *compute_shader(char what, int array) {
     }
     sm4_op(&s, OP_STORE_UAV); sm4_dst(&s, T_UAV, 0, 15); sm4_src(&s, T_TEMP, 0, XYZW); sm4_src(&s, T_TEMP, 1, SWZ(0, 0, 0, 0));
   }
+  sm4_op(&s, OP_RET); sm4_end(&s);
+  unsigned n = dxbc_build(code, 0, 0, 0, 0, &s);
+  check(ID3D11Device_CreateComputeShader(dev, code, n, 0, &cs), "CreateComputeShader");
+  return cs;
+}
+// a thread a texel, 16 x 4: u0[xy] = t0's texel at xy (loaded), or t0 through s0 half a texel to the right of its middle:
+// the mean of two texels with a linear filter. kind: 'f' (float4) or 'u' (uint4), of t0 and u0. 'w': no t0,
+// u0[xy] = (x / 16, y / 4, 1/2, 1)
+static ID3D11ComputeShader *view_shader(char kind, int filtered) {
+  static unsigned char code[2048]; Sm4 s; ID3D11ComputeShader *cs; const u32 type = kind == 'u' ? 0x4444 : 0x5555;
+  memset(&s, 0, sizeof s); sm4_begin(&s, 0); s.w[0] = 0x00050050;
+  sm4_op(&s, DCL_GLOBAL | 1 << 11);
+  if (filtered) sm4_dcl_sampler(&s, 0);
+  if (kind != 'w') { sm4_op(&s, DCL_TEXTURE | 3 << 11); sm4_reg(&s, T_TEXTURE, 0); sm4_word(&s, type); }
+  sm4_op(&s, DCL_UAV_TYPED | 3 << 11); sm4_reg(&s, T_UAV, 0); sm4_word(&s, type);
+  sm4_op(&s, DCL_INPUT); sm4_word(&s, 0x00020032);
+  sm4_dcl_temps(&s, 3);
+  sm4_op(&s, DCL_GROUP); sm4_word(&s, W); sm4_word(&s, H); sm4_word(&s, 1);
+  sm4_op(&s, OP_MOV); sm4_dst(&s, T_TEMP, 0, 15); sm4_imm4(&s, 0, 0, 0, 0);
+  sm4_op(&s, OP_MOV); sm4_dst(&s, T_TEMP, 0, 3); sm4_word(&s, 0x00020046);
+  if (filtered || kind == 'w') {
+    const float at = kind == 'w' ? 0 : 1;
+    sm4_op(&s, OP_UTOF); sm4_dst(&s, T_TEMP, 2, 15); sm4_src(&s, T_TEMP, 0, XYZW);
+    sm4_op(&s, OP_MAD); sm4_dst(&s, T_TEMP, 1, 15); sm4_src(&s, T_TEMP, 2, XYZW); sm4_imm4(&s, 0.0625f, 0.25f, 0, 0); sm4_imm4(&s, 0.0625f * at, 0.125f * at, 0.5f, 1);
+    if (filtered) { sm4_op(&s, OP_SAMPLE_L); sm4_dst(&s, T_TEMP, 1, 15); sm4_src(&s, T_TEMP, 1, XYZW); sm4_src(&s, T_TEXTURE, 0, XYZW); sm4_reg(&s, T_SAMPLER, 0); sm4_imm1(&s, 0); }
+  } else { sm4_op(&s, OP_LD); sm4_dst(&s, T_TEMP, 1, 15); sm4_src(&s, T_TEMP, 0, XYZW); sm4_src(&s, T_TEXTURE, 0, XYZW); }
+  sm4_op(&s, OP_STORE_UAV); sm4_dst(&s, T_UAV, 0, 15); sm4_src(&s, T_TEMP, 0, XYZW); sm4_src(&s, T_TEMP, 1, XYZW);
   sm4_op(&s, OP_RET); sm4_end(&s);
   unsigned n = dxbc_build(code, 0, 0, 0, 0, &s);
   check(ID3D11Device_CreateComputeShader(dev, code, n, 0, &cs), "CreateComputeShader");
@@ -130,6 +165,51 @@ static int texel_of(DXGI_FORMAT f, const unsigned char *p, float out[4]) {   // 
     case DXGI_FORMAT_R10G10B10A2_UNORM: for (int k = 0; k < 3; k++) out[k] = (float)(w >> 10 * k & 1023) / 1023; out[3] = (float)(w >> 30) / 3; return 4;
     default: for (int k = 0; k < 4; k++) out[k] = (float)p[k] / 255; return 4;
   }
+}
+
+// ---- textures read through views ----
+// a word's four components as a view of its format gives them to a shader: floats, or integers as they are
+static float unorm(u32 v, int bits) { return (float)((double)v / (double)((1u << bits) - 1)); }
+static void seen(DXGI_FORMAT f, u32 w, u32 out[4]) {
+  float c[4] = {0, 0, 0, 1}; u32 i[4] = {0, 0, 0, 1}; int whole = 0;
+  switch (f) {
+    case DXGI_FORMAT_R16G16_UNORM: c[0] = unorm(w & 0xffff, 16); c[1] = unorm(w >> 16, 16); break;
+    case DXGI_FORMAT_R16G16_FLOAT: c[0] = half(w & 0xffff); c[1] = half(w >> 16); break;
+    case DXGI_FORMAT_R8G8B8A8_UNORM: for (int k = 0; k < 4; k++) c[k] = unorm(w >> 8 * k & 255, 8); break;
+    case DXGI_FORMAT_R10G10B10A2_UNORM: for (int k = 0; k < 3; k++) c[k] = unorm(w >> 10 * k & 1023, 10); c[3] = unorm(w >> 30, 2); break;
+    case DXGI_FORMAT_R32_FLOAT: memcpy(c, &w, 4); break;
+    case DXGI_FORMAT_R16G16_UINT: i[0] = w & 0xffff; i[1] = w >> 16; whole = 1; break;
+    case DXGI_FORMAT_R8G8B8A8_UINT: for (int k = 0; k < 4; k++) i[k] = w >> 8 * k & 255; whole = 1; break;
+    case DXGI_FORMAT_R10G10B10A2_UINT: for (int k = 0; k < 3; k++) i[k] = w >> 10 * k & 1023; i[3] = w >> 30; whole = 1; break;
+    default: i[0] = w; whole = 1;   // R32_UINT
+  }
+  memcpy(out, whole ? (void *)i : (void *)c, 16);
+}
+static ID3D11ComputeShader *look[3];   // loads of floats, of integers, and the filter
+static ID3D11Texture2D *result[2]; static ID3D11UnorderedAccessView *result_view[2];   // of floats, of integers
+// t's texels through a view of format f as shader `how` reads them, into got[4 * texel]
+static void through(ID3D11Texture2D *t, DXGI_FORMAT f, int how, u32 *got) {
+  D3D11_SHADER_RESOURCE_VIEW_DESC d; ID3D11ShaderResourceView *srv, *none = 0;
+  memset(&d, 0, sizeof d); d.Format = f; d.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; d.Texture2D.MipLevels = 1;
+  check(ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)t, &d, &srv), "CreateShaderResourceView");
+  ID3D11DeviceContext_CSSetShaderResources(ctx, 0, 1, &srv); dispatch(look[how], result_view[how == 1]); ID3D11DeviceContext_CSSetShaderResources(ctx, 0, 1, &none);
+  read_back(result[how == 1], how == 1 ? DXGI_FORMAT_R32G32B32A32_UINT : DXGI_FORMAT_R32G32B32A32_FLOAT, 16, (unsigned char *)got); ID3D11ShaderResourceView_Release(srv);
+}
+// how many of the 64 texels a view gives as words[] has them: loaded (how 0 floats, 1 integers) or filtered (2)
+static int right_through(ID3D11Texture2D *t, DXGI_FORMAT f, int how, const u32 *words, float off) {
+  static u32 got[4 * W * H]; int right = 0;
+  through(t, f, how, got);
+  for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+    u32 a[4], b[4]; int ok = 1; const u32 *g = got + 4 * (y * W + x);
+    seen(f, words[y * W + x], a); seen(f, words[y * W + (x < W - 1 ? x + 1 : x)], b);
+    for (int k = 0; k < 4; k++) {
+      float p, q, r; memcpy(&p, &a[k], 4); memcpy(&q, &b[k], 4); memcpy(&r, &g[k], 4);
+      if (how == 2) ok &= fabsf(r - (p + q) / 2) <= 0.002f * (fabsf(p) + fabsf(q)) + 1e-6f;
+      else ok &= how == 1 ? g[k] == a[k] : fabsf(r - p) <= off;
+    }
+    right += ok;
+  }
+  return right;
 }
 
 int main(void) {
@@ -215,6 +295,45 @@ int main(void) {
     printf("views: gpu two atomic additions to %s: %d of 64 texels right, %d of %d others kept\n", array ? "a slice of an array" : "a level", right, kept, array ? 128 : 256);
     ID3D11UnorderedAccessView_Release(uav); ID3D11Texture2D_Release(back); ID3D11Texture2D_Release(t);
   }
+
+  // ---- bits written as R32_UINT, read through views of other formats ----
+  static const struct { const char *name; DXGI_FORMAT of, view; int whole; } views[] = {
+    {"R16G16_UNORM", DXGI_FORMAT_R16G16_TYPELESS, DXGI_FORMAT_R16G16_UNORM, 0}, {"R16G16_FLOAT", DXGI_FORMAT_R16G16_TYPELESS, DXGI_FORMAT_R16G16_FLOAT, 0}, {"R16G16_UINT", DXGI_FORMAT_R16G16_TYPELESS, DXGI_FORMAT_R16G16_UINT, 1},
+    {"R8G8B8A8_UNORM", DXGI_FORMAT_R8G8B8A8_TYPELESS, DXGI_FORMAT_R8G8B8A8_UNORM, 0}, {"R8G8B8A8_UINT", DXGI_FORMAT_R8G8B8A8_TYPELESS, DXGI_FORMAT_R8G8B8A8_UINT, 1},
+    {"R10G10B10A2_UNORM", DXGI_FORMAT_R10G10B10A2_TYPELESS, DXGI_FORMAT_R10G10B10A2_UNORM, 0}, {"R10G10B10A2_UINT", DXGI_FORMAT_R10G10B10A2_TYPELESS, DXGI_FORMAT_R10G10B10A2_UINT, 1},
+    {"R32_FLOAT", DXGI_FORMAT_R32_TYPELESS, DXGI_FORMAT_R32_FLOAT, 0}, {"R32_UINT", DXGI_FORMAT_R32_TYPELESS, DXGI_FORMAT_R32_UINT, 1},
+  };
+  look[0] = view_shader('f', 0); look[1] = view_shader('u', 0); look[2] = view_shader('f', 1); ID3D11DeviceContext_CSSetSamplers(ctx, 0, 1, &sampler);
+  for (int k = 0; k < 2; k++) { result[k] = texture(k ? DXGI_FORMAT_R32G32B32A32_UINT : DXGI_FORMAT_R32G32B32A32_FLOAT, D3D11_USAGE_DEFAULT, D3D11_BIND_UNORDERED_ACCESS); check(ID3D11Device_CreateUnorderedAccessView(dev, (ID3D11Resource *)result[k], 0, &result_view[k]), "CreateUnorderedAccessView"); }
+  ID3D11ComputeShader *ends = compute_shader('e', 0), *floats = view_shader('w', 0); u32 end_words[W * H];
+  for (u32 k = 0; k < W * H; k++) { words[k] = value(k % W, k / W); end_words[k] = k & 1 ? 0xffff0000u : 0x0000ffffu; }
+  memset(&ud, 0, sizeof ud); ud.Format = DXGI_FORMAT_R32_UINT; ud.ViewDimension = D3D11_UAV_DIMENSION_TEXTURE2D;
+  for (unsigned i = 0; i < sizeof views / sizeof views[0]; i++) {
+    ID3D11Texture2D *t = texture(views[i].of, D3D11_USAGE_DEFAULT, D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE); ID3D11UnorderedAccessView *uav; int again;
+    check(ID3D11Device_CreateUnorderedAccessView(dev, (ID3D11Resource *)t, &ud, &uav), "CreateUnorderedAccessView");
+    dispatch(store, uav);
+    printf("views: gpu read as %s: %d of 64 texels right", views[i].name, right_through(t, views[i].view, views[i].whole, words, 1e-6f));
+    if (!views[i].whole) printf(", %d filtered", right_through(t, views[i].view, 2, words, 0));
+    // written again: the ends of the 16-bit range, exactly 0 and 1 (not as floats: some would be no numbers)
+    if (views[i].view != DXGI_FORMAT_R16G16_FLOAT && views[i].view != DXGI_FORMAT_R32_FLOAT) { dispatch(ends, uav); again = right_through(t, views[i].view, views[i].whole, end_words, 0); printf(", %d written again", again); }
+    printf("\n"); ID3D11UnorderedAccessView_Release(uav); ID3D11Texture2D_Release(t);
+  }
+  // read as integers, written as floats by a shader, read as integers again
+  { ID3D11Texture2D *t = texture(DXGI_FORMAT_R8G8B8A8_TYPELESS, D3D11_USAGE_DEFAULT, D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE); ID3D11UnorderedAccessView *uav, *uav_floats; int first, right = 0; static u32 got4[4 * W * H];
+    check(ID3D11Device_CreateUnorderedAccessView(dev, (ID3D11Resource *)t, &ud, &uav), "CreateUnorderedAccessView");
+    ud.Format = DXGI_FORMAT_R8G8B8A8_UNORM; check(ID3D11Device_CreateUnorderedAccessView(dev, (ID3D11Resource *)t, &ud, &uav_floats), "CreateUnorderedAccessView");
+    dispatch(store, uav); first = right_through(t, DXGI_FORMAT_R8G8B8A8_UINT, 1, words, 0);
+    dispatch(floats, uav_floats); through(t, DXGI_FORMAT_R8G8B8A8_UINT, 1, got4);
+    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) { const u32 *g = got4 + 4 * (y * W + x); right += abs((int)g[0] - (int)(x * 255.0f / 16 + 0.5f)) <= 1 && abs((int)g[1] - (int)(y * 255.0f / 4 + 0.5f)) <= 1 && g[2] - 127 <= 1 && g[3] == 255; }
+    printf("views: gpu integers of a texture: %d of 64 texels right, %d after a shader wrote it as floats\n", first, right); }
+  // a depth buffer's stencil, in the view's green, cleared to two values
+  { D3D11_DEPTH_STENCIL_VIEW_DESC dd; ID3D11DepthStencilView *dsv; ID3D11Texture2D *t = texture(DXGI_FORMAT_R24G8_TYPELESS, D3D11_USAGE_DEFAULT, D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE); static u32 got4[4 * W * H]; int right[2] = {0, 0};
+    memset(&dd, 0, sizeof dd); dd.Format = DXGI_FORMAT_D24_UNORM_S8_UINT; dd.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D; check(ID3D11Device_CreateDepthStencilView(dev, (ID3D11Resource *)t, &dd, &dsv), "CreateDepthStencilView");
+    for (int k = 0; k < 2; k++) {
+      ID3D11DeviceContext_ClearDepthStencilView(ctx, dsv, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 0.5f, k ? 0xa5 : 0x5a); through(t, DXGI_FORMAT_X24_TYPELESS_G8_UINT, 1, got4);
+      for (int i = 0; i < W * H; i++) right[k] += got4[4 * i] == 0 && got4[4 * i + 1] == (k ? 0xa5u : 0x5au);
+    }
+    printf("views: gpu a stencil: %d of 64 texels right, %d after another clear\n", right[0], right[1]); }
   printf("views: done\n"); fflush(stdout);
   return 0;
 }
