@@ -19,7 +19,7 @@ this page's.
 - A translation is named by its shader only, so an image keeps the WGSL of the translator that built it until it is
   built again.
 - Its JSON (`<digest>.json`) has `stage`, `resources` (each one's `kind`, `space`, `register`, `count`,
-  `resourceKind`, `group`, `binding`), `inputs`, `outputs` (a vertex shader's; a pixel shader's are the targets it
+  `resourceKind`, `group`, `binding`; a storage texture's also `format`, below; a typed buffer's also `texel`, `texelClass`, `texelDefault` and `written`, below), `inputs`, `outputs` (a vertex shader's; a pixel shader's are the targets it
   writes, each its `location`: a target it has none for is not written), a pixel shader's `varyings` (with their
   `interpolation`), a compute shader's `workgroup`, `clipDistances` (below) and `notes`: what was approximated, in
   words.
@@ -51,6 +51,41 @@ register keeps its own `@location`, so the other stage links as it would without
 - **`SV_CullDistance`** is dropped, with a note. WebGPU has no cull distances, and a clip distance cannot stand in
   for one: it would cut away part of a primitive that a cull distance keeps whole. A primitive that Direct3D would
   cull is drawn. None of BioShock Remastered's 18,460 shaders writes one.
+
+## Storage textures
+
+A shader names the type of a `RWTexture2D`'s elements (`float4`, `uint`), not their format, and WGSL wants the format. A
+translation declares one the type allows (`rgba16float`, `rgba8unorm`, `r32float` for one that is read too), and the JSON
+has it as `format`. A host makes the shader again with the format of the view that is bound, for a compute shader and for
+a pixel shader. Where the device cannot store into that format, the dispatch or the draw is left out and counted with
+both formats: WebGPU would refuse the bind group, and with it all the commands of its list.
+
+## Typed buffers
+
+A typed buffer (`Buffer<float>`, `RWBuffer<uint4>`) says in the shader only whether its elements are floats or
+integers. What an element is, where the first one is and how many there are is the view's, which the shader does not
+have. So a translation takes the view as a pipeline override, one for each typed buffer: `t<n>_view` or `u<n>_view`,
+a `u32`:
+
+| Bits | |
+|---|---|
+| 0 to 7 | the view's format (`DXGI_FORMAT`) |
+| 8 to 15 | the bytes from the start of the range the host binds to the view's first element (0 to 255) |
+| 16 to 17 | the bytes of that range past the view's last element (0 to 3) |
+
+- The JSON names it (`"texel": "t1_view"`) with the shader's class (`texelClass`: `f`, `u` or `i`), the value it has
+  when a host does not set it (`texelDefault`: four words an element for a `t`, one for a `u`) and, for a `u`, whether
+  the shader stores to it (`written`). A translation without `texel` reads four words and one, whatever the view.
+- A host binds the view's range from a multiple of 256 bytes, in whole words, and sets the override. It leaves out
+  one that has its default value, so the key of a pipeline (below) is the same as without typed buffers. An override
+  that is set is in the key, in its stage's `constants`.
+- An element past the view's last reads as 0 in the components its format has; a component the format lacks reads as 0,
+  the fourth as 1. A store or an atomic there does nothing. `bufinfo` gives the view's count.
+- A stored integer too large for its component becomes the largest it holds; floats are converted as for a render
+  target. Atomics are for the formats of one 32-bit integer, as in Direct3D.
+- **Not done**: a store to a format of less than 4 bytes an element (`R16_FLOAT`, `R8_UINT`) writes nothing, since
+  two threads could write halves of one word. A view whose format is of another class than the shader's, or not known
+  here, reads as zeros. `pisco`'s page says each once for a shader and a format.
 
 ## Barriers
 
