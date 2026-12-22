@@ -16,6 +16,7 @@
 #include <msacm.h>
 #include <dsound.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define RATE 48000
@@ -275,22 +276,22 @@ static void acm(void) {
                          acmStreamSize(s, 512, &size, ACM_STREAMSIZEF_SOURCE), mixerGetDevCapsW(0, &(MIXERCAPSW){0}, sizeof(MIXERCAPSW)), mixerGetLineInfoW(0, &(MIXERLINEW){sizeof(MIXERLINEW)}, MIXER_OBJECTF_MIXER), waveInMessage(0, 0, 0, 0));
 }
 
-// ---- a stream: a thread fills a looping buffer while it plays, 1.5 s ahead of the play position, with 3 seconds of
+// ---- a stream: a thread fills a looping buffer while it plays, 1.5 s ahead of the play position, with 3 seconds (`stream <n>`: n) of
 // counted frames (1, 2, ... 30000, 1, ... on the left, the same below zero on the right), then with silence.
 // tests/audio/winaudio.sh finds the count in the recording ----
-static IDirectSoundBuffer8 *stream_buffer; static unsigned stream_written; static volatile LONG stream_done;
+static IDirectSoundBuffer8 *stream_buffer; static unsigned stream_written, stream_seconds = 3; static volatile LONG stream_done;
 static void stream_put(unsigned frames) {
   void *p[2]; DWORD n[2];
   if (IDirectSoundBuffer8_Lock(stream_buffer, stream_written % (2 * RATE) * 4, frames * 4, &p[0], &n[0], &p[1], &n[1], 0) != DS_OK) { printf("stream: Lock failed\n"); return; }
   for (int k = 0; k < 2; k++) for (DWORD i = 0; p[k] && i < n[k] / 4; i++, stream_written++) {
-    short v = stream_written < 3 * RATE ? (short)(stream_written % 30000 + 1) : 0;
+    short v = stream_written < stream_seconds * RATE ? (short)(stream_written % 30000 + 1) : 0;
     ((short *)p[k])[2 * i] = v; ((short *)p[k])[2 * i + 1] = (short)-v;
   }
   IDirectSoundBuffer8_Unlock(stream_buffer, p[0], n[0], p[1], n[1]);
 }
 static DWORD WINAPI stream_thread(void *arg) {
   (void)arg; unsigned long long played = 0; DWORD last = 0;
-  while (played < 4ull * RATE) {   // (a second of the silence after it too)
+  while (played < (stream_seconds + 1ull) * RATE) {   // (a second of the silence after it too)
     DWORD play; IDirectSoundBuffer8_GetCurrentPosition(stream_buffer, &play, NULL);
     play /= 4; played += (play + 2 * RATE - last) % (2 * RATE); last = play;
     if (stream_written < played + 3 * RATE / 2) stream_put((unsigned)(played + 3 * RATE / 2 - stream_written));
@@ -309,12 +310,12 @@ static void stream(void) {
   CloseHandle(CreateThread(NULL, 0, stream_thread, NULL, 0, NULL));
   while (!stream_done) Sleep(10);
   IDirectSoundBuffer8_Stop(stream_buffer); IDirectSoundBuffer8_Release(stream_buffer); IDirectSound8_Release(ds);
-  printf("stream: %u frames written\n", stream_written > 3 * RATE ? 3 * RATE : stream_written);
+  printf("stream: %u frames written\n", stream_written > stream_seconds * RATE ? stream_seconds * RATE : stream_written);
 }
 
 int main(int argc, char **argv) {
   setvbuf(stdout, NULL, _IONBF, 0);
-  if (argc > 1 && !strcmp(argv[1], "stream")) { stream(); return 0; }
+  if (argc > 1 && !strcmp(argv[1], "stream")) { if (argc > 2) stream_seconds = (unsigned)atoi(argv[2]); stream(); return 0; }
   t0 = timeGetTime();
   devices();
   formats();
