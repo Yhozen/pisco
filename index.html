@@ -16,6 +16,16 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>The page reads on while a buffer's bytes come home <span class="d">2026-12-22</span><span class="tag">PR #483</span></h3>
+<p>A game copies a few bytes from the GPU into a staging buffer and maps it a frame later, to see what the GPU did. The
+page waited for those bytes before it read the game's next command. Rise of the Tomb Raider does it with 24 bytes a
+frame, and the page stood still for 13.4 of a frame's 33 ms.</p>
+<ul>
+<li><b>The bytes come later than the list</b>, as the answers of queries do since 2026-12-20, in the order they were asked for. <code>Map</code> waits for the batch with the copy and for no later one. With <code>D3D11_MAP_FLAG_DO_NOT_WAIT</code> it never waits.</li>
+<li><b>On the first mountain</b>, hanging on the ledge at 1280x720 on an M1: 33.8 frames a second, where it was 30.2 to 30.5.</li>
+<li><b><code>tests/run.sh d3d11queries</code></b> (Node) and <code>d3d11queriesgfx</code> (Chrome) check it with a program of our own: copies mapped at once, frames later, twice, without waiting, written by the CPU meanwhile, released meanwhile, and with a lost device.</li>
+</ul>
+
 <h3><code>SetFilePointerEx</code> in 32-bit programs <span class="d">2026-12-21</span><span class="tag">PR #473</span></h3>
 <p>The function takes a 64-bit offset. In a 32-bit program that is two places among the arguments, and the runtime read
 one, so it took what follows from the wrong place.</p>
