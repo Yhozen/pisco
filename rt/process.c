@@ -760,6 +760,12 @@ static void *thread_main(void *p) {
     run_guest(t, t->start, t->param);
     if (rt_trace) rt_log("thread %u ends, code %u", t->id, t->exit_code);
   }
+#if GUEST_BITS == 64
+  // No guest code runs on its stack from here on, however it ended (its function returned, ExitThread): the range goes
+  // back, as a region does, before anyone who waits for the thread is told. A 32-bit app's stacks are kept: they are
+  // blocks of its heap, and one given back would move the blocks after it (docs/memory.md, "Where the heap starts")
+  rt_vfree(t->stack_lo); t->stack_lo = t->stack_hi = 0;
+#endif
   rt_clock_thread_ends();   // (a held clock: the frame thread's end)
   pthread_mutex_lock(&rt_wait_lock);
   t->handle->signaled = 1;

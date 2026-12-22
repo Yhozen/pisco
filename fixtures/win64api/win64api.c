@@ -299,6 +299,27 @@ static void after_start(void) {
 }
 
 // The HID devices, found as a program looks for pads: none is listed; and a network with no connection
+// 600 threads, eight at a time, that end by returning or by ExitThread: their stacks are used again (kept, they would take
+// 600 MiB), and a handle still says how its thread ended
+static char *stack_of[600];
+static DWORD WINAPI ends(void *n) {
+  volatile char room[3000]; for (int i = 0; i < 3000; i++) room[i] = (char)(size_t)n; stack_of[(size_t)n] = (char *)room;
+  if ((size_t)n % 2) ExitThread(1000 + (DWORD)(size_t)n);
+  return 1000 + (DWORD)(size_t)n + (room[2999] - (char)(size_t)n);
+}
+static void ended_threads(void) {
+  int codes = 0, places = 0; void *before = VirtualAlloc(0, 1 << 26, MEM_RESERVE, PAGE_NOACCESS), *after; HANDLE h[8];
+  for (size_t n = 0; n < 600; n += 8) {
+    for (size_t i = 0; i < 8; i++) h[i] = CreateThread(0, 0, ends, (void *)(n + i), 0, 0);
+    WaitForMultipleObjects(8, h, TRUE, INFINITE);
+    for (size_t i = 0; i < 8; i++) { DWORD code = 0; codes += GetExitCodeThread(h[i], &code) && code == 1000 + n + i; CloseHandle(h[i]); }
+  }
+  for (int i = 0; i < 600; i++) { int j = 0; while (stack_of[j] != stack_of[i]) j++; places += j == i; }
+  after = VirtualAlloc(0, 1 << 26, MEM_RESERVE, PAGE_NOACCESS);
+  size_t apart = (size_t)(after > before ? (char *)after - (char *)before : (char *)before - (char *)after) >> 20;
+  sprintf(line, "600 threads, eight at a time: %d ended with their code; at most 32 places for their stacks: %s (%d too many); the memory between two regions, below 160 MiB: %s (%d too many)\n", codes, places <= 32 ? "yes" : "no", places <= 32 ? 0 : places - 32, apart < 160 ? "yes" : "no", apart < 160 ? 0 : (int)apart - 160); out(line);
+  VirtualFree(before, 0, MEM_RELEASE); VirtualFree(after, 0, MEM_RELEASE);
+}
 static void nothing_there(void) {
   static const GUID hid = {0x4D1E55B2, 0xF16F, 0x11CF, {0x88, 0xCB, 0x00, 0x11, 0x11, 0x00, 0x00, 0x30}};
   GUID g = {0}; HidD_GetHidGuid(&g); BOOL same = IsEqualGUID(&g, &hid);
@@ -442,6 +463,7 @@ void start(void) {
   key_names();
   after_start();
   nothing_there();
+  ended_threads();
   start_window();
   screen();
   resource();
