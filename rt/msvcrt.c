@@ -520,8 +520,8 @@ IMP(msvcrt, getenv) { RET(0); }
 static void set_end(Cpu *c, u64 endp, const char *start, char *end) { if (endp) MP(endp) = (uptr)end; (void)start; }
 IMP(msvcrt, strtol) { char *e; long v = strtol(GSTR(ARG(0)), &e, (int)ARG(2)); set_end(c, ARG(1), 0, e); RET((s64)(s32)v); }
 IMP(msvcrt, strtoul) { char *e; unsigned long v = strtoul(GSTR(ARG(0)), &e, (int)ARG(2)); set_end(c, ARG(1), 0, e); RET((u32)v); }
-IMP(msvcrt, _strtoi64) { char *e; long long v = strtoll(GSTR(ARG(0)), &e, (int)ARG(2)); set_end(c, ARG(1), 0, e); RET(v); }
-IMP(msvcrt, _strtoui64) { char *e; unsigned long long v = strtoull(GSTR(ARG(0)), &e, (int)ARG(2)); set_end(c, ARG(1), 0, e); RET(v); }
+IMP(msvcrt, _strtoi64) { char *e; long long v = strtoll(GSTR(ARG(0)), &e, (int)ARG(2)); set_end(c, ARG(1), 0, e); RET64(v); }
+IMP(msvcrt, _strtoui64) { char *e; unsigned long long v = strtoull(GSTR(ARG(0)), &e, (int)ARG(2)); set_end(c, ARG(1), 0, e); RET64(v); }
 IMP(msvcrt, strtod) { char *e; double v = strtod(GSTR(ARG(0)), &e); set_end(c, ARG(1), 0, e); DRET(v); }
 IMP(msvcrt, atoi) { RET((s64)atoi(GSTR(ARG(0)))); }
 IMP(msvcrt, tolower) { RET((s64)tolower((int)ARG(0))); }
@@ -579,9 +579,9 @@ IMP(msvcrt, _wfsopen) { char *n = rt_narrow(GWSTR(ARG(0))), *m = rt_narrow(GWSTR
 IMP(msvcrt, fopen_s) { u64 g = stream_open(c, GSTR(ARG(1)), GSTR(ARG(2))); MP(ARG(0)) = g; RET(g ? 0 : M32(THREAD(c)->teb + TEB_ERRNO)); }
 IMP(msvcrt, _wfopen_s) { char *n = rt_narrow(GWSTR(ARG(1))), *m = rt_narrow(GWSTR(ARG(2))); u64 g = stream_open(c, n, m); free(n); free(m); MP(ARG(0)) = g; RET(g ? 0 : M32(THREAD(c)->teb + TEB_ERRNO)); }
 IMP(msvcrt, fseek) { Stream *s = stream(ARG(0)); if (!s || !s->vf) { RET(-1); return; } s64 d = (s32)ARG(1); u32 how = (u32)ARG(2); u64 *pos = vfs_pos(s->vf); s64 b = how == 0 ? 0 : how == 1 ? (s64)*pos : (s64)vfs_size(s->vf); if (b + d < 0) { RET(-1); return; } *pos = (u64)(b + d); s->eof = 0; s->unget = -1; RET(0); }
-IMP(msvcrt, _fseeki64) { Stream *s = stream(ARG(0)); if (!s || !s->vf) { RET(-1); return; } s64 d = (s64)ARG(1); u32 how = (u32)ARG(2); u64 *pos = vfs_pos(s->vf); s64 b = how == 0 ? 0 : how == 1 ? (s64)*pos : (s64)vfs_size(s->vf); if (b + d < 0) { RET(-1); return; } *pos = (u64)(b + d); s->eof = 0; s->unget = -1; RET(0); }
+IMP(msvcrt, _fseeki64) { Stream *s = stream(ARG(0)); if (!s || !s->vf) { RET(-1); return; } s64 d = (s64)ARG64(1); u32 how = (u32)AFTER64(2); u64 *pos = vfs_pos(s->vf); s64 b = how == 0 ? 0 : how == 1 ? (s64)*pos : (s64)vfs_size(s->vf); if (b + d < 0) { RET(-1); return; } *pos = (u64)(b + d); s->eof = 0; s->unget = -1; RET(0); }
 IMP(msvcrt, ftell) { Stream *s = stream(ARG(0)); RET(s && s->vf ? (s64)(s32)*vfs_pos(s->vf) - (s->unget >= 0) : -1); }
-IMP(msvcrt, _ftelli64) { Stream *s = stream(ARG(0)); RET(s && s->vf ? (s64)*vfs_pos(s->vf) - (s->unget >= 0) : -1); }
+IMP(msvcrt, _ftelli64) { Stream *s = stream(ARG(0)); RET64(s && s->vf ? (s64)*vfs_pos(s->vf) - (s->unget >= 0) : -1); }
 IMP(msvcrt, rewind) { Stream *s = stream(ARG(0)); if (s && s->vf) { *vfs_pos(s->vf) = 0; s->eof = 0; s->unget = -1; } }
 // ---- descriptors (_open): from 3 up, each a file of the app's file system ----
 static void set_errno(Cpu *c, u32 e) { M32(THREAD(c)->teb + TEB_ERRNO) = e; }
@@ -683,14 +683,14 @@ IMP(msvcrt, _fstat64) {
   M16(ARG(1) + 6) = f ? 0x8000 : 0x2000; if (f) { M16(ARG(1) + 8) = 1; M64(ARG(1) + 24) = vfs_size(f); }
   RET(0);
 }
-IMP(msvcrt, _filelengthi64) { VFile *f = fd_file((s32)ARG(0)); if (!f) { set_errno(c, 9); RET(-1); return; } RET(vfs_size(f)); }
+IMP(msvcrt, _filelengthi64) { VFile *f = fd_file((s32)ARG(0)); if (!f) { set_errno(c, 9); RET64(-1); return; } RET64(vfs_size(f)); }
 // (descriptor, offset, SEEK_SET 0 / SEEK_CUR 1 / SEEK_END 2): the new position, or -1 and EBADF or EINVAL
 IMP(msvcrt, _lseeki64) {
-  VFile *f = fd_file((s32)ARG(0)); s64 off = (s64)ARG(1); u32 how = (u32)ARG(2);
-  if (!f) { set_errno(c, 9); RET(-1); return; }
+  VFile *f = fd_file((s32)ARG(0)); s64 off = (s64)ARG64(1); u32 how = (u32)AFTER64(2);
+  if (!f) { set_errno(c, 9); RET64(-1); return; }
   s64 base = how == 0 ? 0 : how == 1 ? (s64)*vfs_pos(f) : how == 2 ? (s64)vfs_size(f) : -1;
-  if (base < 0 || base + off < 0) { set_errno(c, 22); RET(-1); return; }
-  *vfs_pos(f) = (u64)(base + off); RET(base + off);
+  if (base < 0 || base + off < 0) { set_errno(c, 22); RET64(-1); return; }
+  *vfs_pos(f) = (u64)(base + off); RET64(base + off);
 }
 IMP(msvcrt, _write) {
   s32 fd = (s32)ARG(0);
@@ -944,20 +944,20 @@ IMP(msvcrt, strpbrk) { char *p = strpbrk(GSTR(ARG(0)), GSTR(ARG(1))); RET(p ? AR
 IMP(msvcrt, ispunct) { s32 v = (s32)ARG(0); RET(v >= 0 && v < 128 && ispunct(v) ? 0x10 : 0); }
 IMP(msvcrt, isgraph) { s32 v = (s32)ARG(0); RET(v >= 0 && v < 128 && isgraph(v) ? 0x157 : 0); }
 IMP(msvcrt, iscntrl) { s32 v = (s32)ARG(0); RET(v >= 0 && v < 128 && iscntrl(v) ? 0x20 : 0); }
-// (dst, size, src, count): at most count characters (_TRUNCATE: ~0 fits what fits) and a zero; 0, EINVAL 22 or ERANGE 34
+// (dst, size, src, count): at most count characters (_TRUNCATE, the largest size_t: what fits) and a zero; 0, EINVAL 22 or ERANGE 34
 IMP(msvcrt, strncpy_s) {
   u64 d = ARG(0), size = ARG(1), n = ARG(3);
   if (!d || !size) { RET(22); return; }
   if (!ARG(2)) { M8(d) = 0; RET(22); return; }
-  const char *s = GSTR(ARG(2)); u64 l = strnlen(s, n == ~0ull ? size : n);
-  if (l >= size) { if (n == ~0ull) { memcpy(GSTR(d), s, size - 1); M8(d + size - 1) = 0; RET(80); return; } M8(d) = 0; RET(34); return; }   // STRUNCATE 80
+  const char *s = GSTR(ARG(2)); u64 l = strnlen(s, n == GUEST_SIZE_MAX ? size : n);
+  if (l >= size) { if (n == GUEST_SIZE_MAX) { memcpy(GSTR(d), s, size - 1); M8(d + size - 1) = 0; RET(80); return; } M8(d) = 0; RET(34); return; }   // STRUNCATE 80
   memcpy(GSTR(d), s, l); M8(d + l) = 0; RET(0);
 }
 
 // ---- time: UTC is the local time (GetTimeZoneInformation says so too); __time64_t is seconds since 1970 ----
 static s64 unix_now(void) { return (s64)(rt_now_us() / 1000000); }
 static void tm_to_guest(const struct tm *t, u64 g) { int *f = (int *)GP(g); f[0] = t->tm_sec; f[1] = t->tm_min; f[2] = t->tm_hour; f[3] = t->tm_mday; f[4] = t->tm_mon; f[5] = t->tm_year; f[6] = t->tm_wday; f[7] = t->tm_yday; f[8] = 0; }
-IMP(msvcrt, _time64) { s64 t = unix_now(); if (ARG(0)) M64(ARG(0)) = (u64)t; RET(t); }
+IMP(msvcrt, _time64) { s64 t = unix_now(); if (ARG(0)) M64(ARG(0)) = (u64)t; RET64(t); }
 IMP(msvcrt, _gmtime64_s) { // (tm *, &time): 0 or EINVAL
   if (!ARG(0) || !ARG(1) || (s64)M64(ARG(1)) < 0) { if (ARG(0)) memset((void *)GP(ARG(0)), 0xFF, 36); RET(22); return; }
   time_t v = (time_t)M64(ARG(1)); struct tm t; gmtime_r(&v, &t); tm_to_guest(&t, ARG(0)); RET(0);
@@ -966,12 +966,12 @@ IMP(msvcrt, _localtime64_s) { imp_msvcrt__gmtime64_s(c); }
 static u64 tm_buffer(void) { static __thread u64 b; if (!b) b = (uptr)calloc(1, 36); return b; }   // the thread's, as the CRT's
 IMP(msvcrt, _gmtime64) { if (!ARG(0) || (s64)M64(ARG(0)) < 0) { RET(0); return; } time_t v = (time_t)M64(ARG(0)); struct tm t; gmtime_r(&v, &t); u64 b = tm_buffer(); tm_to_guest(&t, b); RET(b); }
 IMP(msvcrt, _localtime64) { imp_msvcrt__gmtime64(c); }
-IMP(msvcrt, _mktime64) { // (tm *): its fields put right, and the time
+IMP(msvcrt, _mktime64) { // (tm *): its fields put right, and the time, or -1
   struct tm t; tm_from_guest(&t, ARG(0)); t.tm_isdst = 0; time_t v = timegm(&t);
-  if (v == (time_t)-1) { RET(-1); return; }
-  tm_to_guest(&t, ARG(0)); RET((s64)v);
+  if (v < 0) { RET64(-1); return; }   // before 1970: as documented
+  tm_to_guest(&t, ARG(0)); RET64((s64)v);
 }
-IMP(msvcrt, _difftime64) { DRET((double)((s64)ARG(0) - (s64)ARG(1))); }
+IMP(msvcrt, _difftime64) { DRET((double)((s64)ARG64(0) - (s64)ARG64(PTR_SIZE == 4 ? 2 : 1))); }
 IMP(msvcrt, clock) { RET((s32)(rt_uptime_us() / 1000)); }   // CLOCKS_PER_SEC 1000: since the process started
 IMP(msvcrt, asctime) { // (tm *): "Sun Dec  6 21:00:00 2026\n" in the thread's buffer
   static __thread u64 b; if (!b) b = (uptr)calloc(1, 32);

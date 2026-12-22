@@ -1,0 +1,12 @@
+GetVersionExW with a size of 100: 0 (error 122)
+VerifyVersionInfoW, build 19046 or later: 0 (error 1150)
+RtlGenRandom (SystemFunction036) of 37 bytes: 1, 1; the bytes written, the 3 after them untouched; again: other bytes
+CryptAcquireContextW (PROV_RSA_FULL, CRYPT_VERIFYCONTEXT): 1; CryptGenRandom of 37 bytes: 1, 1; the bytes written, the 3 after them untouched; again: other bytes; of none: 1
+GetSystemDirectoryW: "C:\WINDOWS\system32" (19); in 5 characters: 20
+RegCreateKeyExA: 0, disposition 1; again: 0, disposition 2
+ShowWindow(1, SW_SHOW): 1:ACTIVATEAPP(1) 1:NCACTIVATE(1) 1:ACTIVATE(1, window 0) 1:SETFOCUS(window 0); in front 1, active 1, focus 1
+the same again: nothing; in front 1, active 1, focus 1
+SetPriorityClass: 1; of a class there is not: 0 (error 87)
+WaitForMultipleObjectsEx of two events, the second set: any 1, all 258
+mouse_event, a motion of 0, 0: the cursor is where it was
+DXGI: factory 0x0, adapter 0 0x0, output 0 0x0, output 1 0x887a0002; output 0: 0x0, "\\.\DISPLAY1", the screen's size (GetSystemMetrics) at 0,0, attached
