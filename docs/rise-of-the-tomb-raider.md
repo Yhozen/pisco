@@ -427,7 +427,8 @@ on the first mountain:
   translation wrote as a private variable of each pixel
   ([spec/shaders.md](spec/shaders.md#a-table-of-constants)). Written as a constant the draw takes 0.6 ms; both texts
   gave the same bits in both targets in 3 frames. The rope's light shader has no table, and the rope was not slow.
-  Of a frame there, the two passes over the scene's 3.9 million triangles are now the most, 3 to 4 ms each.
+  The film scene after the cave was the same draw, 51 to 68 ms of it: 10.3 to 12.5 frames a second before, 33.5 to 39
+  after. Of a frame at the pillar, the two passes over the scene's 3.9 million triangles are now the most, 3 to 4 ms each.
 
 ## The plan
 
