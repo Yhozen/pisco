@@ -357,7 +357,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     }
   };
 
-  const explicit = startExplicit({ device, g, res, view, writeBuf, log, stats, sent: book.count, renamed: () => resEpoch++, tables: { FORMATS, VERTEX_FORMATS, BLEND, BLEND_OP, COMPARE, TOPOLOGY, ADDRESS }, texelBytes, aniso, before });
+  const explicit = startExplicit({ device, g, res, view, writeBuf, log, stats, sent: book.count, renamed: () => resEpoch++, tables: { FORMATS, VERTEX_FORMATS, BLEND, BLEND_OP, COMPARE, STENCIL_OP, TOPOLOGY, ADDRESS }, texelBytes, aniso, before });
 
   // ---- shaders and pipelines ----
   const pipeStats = stats.pipes = pipelineStats();   // (pipelines.js: what was made, waited for and skipped)

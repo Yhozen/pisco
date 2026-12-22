@@ -734,6 +734,9 @@ static const struct { const char *name; u64 h; } system_modules[] = {
 #if GUEST_BITS == 32
   // the desktop's DLLs a title looks functions up in (rt/windows-x86/)
   {"gdi32", 0x7FD00000ull}, {"d3d9", 0x7FD10000ull}, {"dinput8", 0x7FD20000ull}, {"winmm", 0x7FD30000ull}, {"ddraw", 0x7FD40000ull}, {"opengl32", 0x7FD50000ull}, {"dsound", 0x7FD60000ull},
+  // two DLLs a program loads to tell which DirectX is installed (the DirectX 9 SDK's GetDXVersion sample: d3d8 is
+  // there from 8.0, dpnhpast from 8.1), and looks no function up in: Windows XP has them, so their names have handles
+  {"d3d8", 0x7FD90000ull}, {"dpnhpast", 0x7FDA0000ull},
 #else
   // the desktop's DLLs a 64-bit app looks functions up in (rt/windows/, rt/windows-x64/)
   {"gdi32", 0x7FD00000ull}, {"winmm", 0x7FD30000ull}, {"dsound", 0x7FD60000ull}, {"dbghelp", 0x7FD70000ull}, {"ws2_32", 0x7FD80000ull}, {"ole32", 0x7FD90000ull},
@@ -1067,7 +1070,6 @@ IMP(kernel32, RtlPcToFileHeader) { // (pc, &base): the image holding pc
 #define STARTUPINFO_SIZE (GUEST_BITS == 32 ? 68 : 104)
 IMP(kernel32, GetStartupInfoW) { u64 p = ARG(0); memset((void *)GP(p), 0, STARTUPINFO_SIZE); M32(p) = STARTUPINFO_SIZE; }
 IMP(kernel32, GetStartupInfoA) { u64 p = ARG(0); memset((void *)GP(p), 0, STARTUPINFO_SIZE); M32(p) = STARTUPINFO_SIZE; }
-IMP(kernel32, SetCurrentDirectoryA) { RET(1); } // the app's folder stays the current one (as SetCurrentDirectoryW)
 IMP(kernel32, RoInitialize) { RET(0); }
 IMP(kernel32, RoUninitialize) {}
 

@@ -95,7 +95,17 @@ int main(int argc, char **argv) {
   k = fvf(0x144); k.point = 1; k.point_sprite = 1; vs(k);
   k = fvf(0x64); k.point = 1; k.point_scale = 1; vs(k);
   k = fvf(0x112); k.point = 1; k.lights = 2; vs(k);
+  // ---- the coordinates of stages past the first: the vertex's, generated, through a matrix (which follows the lights) ----
+  for (unsigned on = 1; on < 8; on++) for (unsigned gen = 0; gen <= FFP_TEXGEN_REFLECTION; gen++) for (unsigned tr = 0; tr <= 4; tr += 2) {
+    k = fvf(0x112); k.lights = (uint8_t)(on & 3);
+    for (unsigned i = 0; i < FFP_MORE; i++) if (on & (1u << i)) k.more[i] = (FfpVertexMore){1, (uint8_t)(1 + (i + tr) % 4), (uint8_t)(i ? 0 : gen), (uint8_t)tr};
+    vs(k);
+  }
+  k = fvf(0x144); k.more[0] = (FfpVertexMore){1, 2, 0, 0}; vs(k);                      // pretransformed, two sets
+  k = fvf(0x112); k.more[0] = (FfpVertexMore){1, 0, 0, 0}; vs(k);                      // a stage whose set the vertex does not have
+  k = fvf(0x62); k.lighting = 0; k.point = 1; k.point_sprite = 1; k.more[1] = (FfpVertexMore){1, 2, 0, 0}; vs(k);
   // ---- what must be refused ----
+  k = fvf(0x112); k.more[0] = (FfpVertexMore){1, 5, 0, 0}; vs_refused(k, "five texture coordinates at stage 1");
   k = fvf(0x112); k.matrices = 0; vs_refused(k, "no world matrix");
   k = fvf(0x112); k.matrices = 5; vs_refused(k, "five world matrices");
   k = fvf(0x112); k.weights = 4; vs_refused(k, "four weights");
@@ -127,10 +137,33 @@ int main(int argc, char **argv) {
   for (unsigned p = 2; p <= 4; p++) { f = (FfpFragmentKey){2, 2, 0, 2, 2, 0, p == 4 ? FFP_TEXTURE_3D : FFP_TEXTURE_2D, .projected = (uint8_t)p}; fs(f); }
   f = (FfpFragmentKey){4, 2, 0, 1, 2, 0, FFP_TEXTURE_2D, .specular_add = 1, .fog = 1, .alpha_test = 7}; fs(f);
   f = (FfpFragmentKey){1, 2, 0, 4, 2, 0, FFP_TEXTURE_2D, .fog = 1, .alpha_test = 5}; fs(f);   // the stage disabled with a texture bound
+  f = (FfpFragmentKey){4, 2, 0, 4, 2, 0, FFP_TEXTURE_2D, .specular_add = 1, .flat = 1}; fs(f);
+  k = fvf(0x1C4); k.flat = 1; vs(k); k = fvf(0x112); k.lights = 1; k.flat = 1; vs(k);
+  // table fog: each formula, by z and by w, after either vertex stage
+  for (unsigned mode = FFP_FOG_EXP; mode <= FFP_FOG_LINEAR; mode++) for (unsigned v = 0; v < 4; v++) {
+    f = (FfpFragmentKey){4, 2, 0, 4, 2, 0, FFP_TEXTURE_2D, .fog = (uint8_t)(FFP_FOG_TABLE | mode | ((v & 1) ? FFP_FOG_TABLE_W : 0)), .app_vertex = (v & 2) != 0}; fs(f);
+  }
+  // stages past the first: every operation on what the one before gave, two to four of them, with and without textures
+  for (unsigned op = 2; op <= 16; op++) if (op != 15) for (unsigned tx = 0; tx < 3; tx++) for (unsigned app = 0; app < 2; app++) {
+    f = (FfpFragmentKey){4, 2, 0, 4, 2, 0, FFP_TEXTURE_2D, .alpha_test = app ? 5 : 0, .fog = 1, .app_vertex = (uint8_t)app};
+    f.more[0] = (FfpFragmentMore){(uint8_t)op, 2, 1, (uint8_t)op, 2, 1, textures[tx]}; fs(f);
+    f.more[1] = (FfpFragmentMore){4, 1, 0, 1, 2, 1, FFP_TEXTURE_NONE}; f.more[2] = (FfpFragmentMore){(uint8_t)op, 1, 2, 2, 1, 2, FFP_TEXTURE_2D, .texture_opaque = 1, .projected = 4}; fs(f);
+  }
+  f = (FfpFragmentKey){2, 0, 0, 2, 0, 0, FFP_TEXTURE_NONE, .app_vertex = 1}; fs(f);                                   // no texture after a vertex shader
+  f = (FfpFragmentKey){4, 2, 0, 4, 2, 3, FFP_TEXTURE_2D, .app_vertex = 1, .specular_add = 1}; fs(f);                  // the factor, from its place in SmUniforms
+  f = (FfpFragmentKey){1, 2, 0, 1, 2, 0, FFP_TEXTURE_2D}; f.more[0] = (FfpFragmentMore){4, 2, 1, 1, 2, 1, FFP_TEXTURE_2D}; fs(f);   // stage 0 off: so is stage 1
   // what must be refused
+  f = (FfpFragmentKey){4, 2, 0, 4, 2, 0, FFP_TEXTURE_2D}; f.more[0] = (FfpFragmentMore){22, 2, 1, 1, 2, 1, FFP_TEXTURE_2D}; fs_refused(f, "bump mapping at stage 1");
+  f = (FfpFragmentKey){4, 2, 0, 4, 2, 0, FFP_TEXTURE_2D}; f.more[0] = (FfpFragmentMore){4, 2, 5, 1, 2, 1, FFP_TEXTURE_2D}; fs_refused(f, "the temporary register at stage 1");
   fs_refused((FfpFragmentKey){15, 2, 0, 2, 2, 0, FFP_TEXTURE_2D}, "premultiplied texture alpha blend");
   fs_refused((FfpFragmentKey){22, 2, 0, 2, 2, 0, FFP_TEXTURE_2D}, "bump mapping");
-  fs_refused((FfpFragmentKey){4, 2, 0, 26, 2, 0, FFP_TEXTURE_2D}, "an operation of three arguments");
+  fs_refused((FfpFragmentKey){4, 2, 0, 24, 2, 0, FFP_TEXTURE_2D}, "an operation that is none here");
+  // the operations of three arguments, at the first stage and at the second, each argument the texture once
+  for (unsigned op = 25; op <= 26; op++) for (unsigned at = 0; at < 3; at++) {
+    uint8_t a0 = at == 0 ? 2 : 1, a1 = at == 1 ? 2 : 3, a2 = at == 2 ? 2 : 0;
+    fs((FfpFragmentKey){(uint8_t)op, a1, a2, (uint8_t)op, a1, a2, FFP_TEXTURE_2D, .color_arg0 = a0, .alpha_arg0 = a0});
+    f = (FfpFragmentKey){4, 2, 0, 4, 2, 0, FFP_TEXTURE_2D}; f.more[0] = (FfpFragmentMore){(uint8_t)op, a1, a2, 3, 2, 1, FFP_TEXTURE_2D, .color_arg0 = a0}; fs(f);
+  }
   fs_refused((FfpFragmentKey){4, 5, 0, 2, 2, 0, FFP_TEXTURE_2D}, "the temporary register");
   fs_refused((FfpFragmentKey){4, 2, 0, 2, 2, 0, 1}, "a texture kind that is none");
   fs_refused((FfpFragmentKey){4, 2, 0, 2, 2, 0, FFP_TEXTURE_2D, .alpha_test = 9}, "a comparison that is none");

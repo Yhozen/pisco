@@ -15,6 +15,9 @@ u64 vfs_time(const char *path);              // a file's FILETIME by name, or 0 
 const char *vfs_file_path(VFile *f);
 u32 vfs_stat(const char *path, u64 *size);   // 0 nothing, 1 file, 2 directory
 u32 vfs_mkdir(const char *path);
+u32 vfs_chdir(const char *path);                      // the current folder, where relative names start
+void vfs_cwd(char *out, size_t cap);                  // its name, as the app sees it ("C:\\title" at the start)
+void vfs_full(const char *in, char *out, size_t cap); // a name in full (GetFullPathName)
 u32 vfs_remove(const char *path, int dir);
 u32 vfs_rename(const char *from, const char *to, int replace);
 void vfs_list(const char *path, void (*cb)(void *ctx, const char *name, int dir, u64 size), void *ctx);

@@ -201,6 +201,14 @@ IMP(d3d9, IDirect3D9_CheckDeviceType) {
   com_unsure("Direct3D 9: CheckDeviceType(display format %u, back buffer format %u, windowed %u) was not asked of the oracle", (u32)ARG(3), (u32)ARG(4), (u32)ARG(5));
   RET(D3DERR_NOTAVAILABLE);
 }
+// (adapter, device type, format, windowed, samples, &quality levels): the runtime draws one sample a pixel, so
+// D3DMULTISAMPLE_NONE is the only one there is
+IMP(d3d9, IDirect3D9_CheckDeviceMultiSampleType) {
+  STAT(CheckDeviceMultiSampleType);
+  if (ARG(1) >= oracle_adapters || !d3d9_format((u32)ARG(3)) || ARG(5) > 16) { RET(D3DERR_INVALIDCALL); return; }
+  if (ARG(6)) M32(ARG(6)) = 1;
+  RET(ARG(5) ? D3DERR_NOTAVAILABLE : D3D_OK);
+}
 // D3DCAPS9 of the oracle's HAL device; its reference device answers with the same capabilities under its own type
 static void device_caps(u64 p, u32 type) { memcpy((void *)GP(p), oracle_caps, sizeof oracle_caps); M32(p) = type; }
 IMP(d3d9, IDirect3D9_GetDeviceCaps) {
@@ -212,6 +220,13 @@ IMP(d3d9, IDirect3D9_GetDeviceCaps) {
 IMP(d3d9, IDirect3D9_GetAdapterMonitor) { STAT(GetAdapterMonitor); RET(ARG(1) < oracle_adapters ? 0x00010001u : 0); } // an HMONITOR: the one screen
 
 // ---- the device ----
+// Full screen, Direct3D sets the display's mode to the back buffer's size and puts the app's window over all of it; a
+// window that covers it already is left alone
+int rt_window_fullscreen(Cpu *c, u64 hwnd, int on, u32 w, u32 h);   // user32.c
+static void cover_display(Cpu *c, const Present9 *pp, u32 window) {
+  s32 w = 0, h = 0;
+  if (!pp->windowed && !(win32_client_size(window, &w, &h) && w == (s32)pp->width && h == (s32)pp->height)) rt_window_fullscreen(c, window, 1, pp->width, pp->height);
+}
 // CreateDevice(adapter, device type, focus window, behaviour flags, D3DPRESENT_PARAMETERS *, IDirect3DDevice9 **).
 // Flags: FPU_PRESERVE 2, MULTITHREADED 4, PUREDEVICE 0x10, SOFTWARE / HARDWARE / MIXED vertex processing 0x20 / 0x40 / 0x80.
 IMP(d3d9, IDirect3D9_CreateDevice) {
@@ -251,6 +266,7 @@ IMP(d3d9, IDirect3D9_CreateDevice) {
   // Direct3D runs the x87 in single precision unless it is told to leave it alone
   if (!(flags & 2)) c->fcw &= ~0x300;
   if (rt_trace) rt_log("Direct3D 9 device: %ux%u format %u, depth %u (%s), window 0x%x, flags 0x%x%s", pp->width, pp->height, pp->format, pp->depth_format, pp->auto_depth ? "automatic" : "none", window, flags, (flags & 2) ? "" : ", x87 to 24-bit precision");
+  cover_display(c, pp, window);
   M32(out) = (u32)(uptr)d; RET(D3D_OK);
 }
 static void device_destroy(Device9 *d) {
@@ -315,6 +331,49 @@ IMP(d3d9, IDirect3DDevice9_GetBackBuffer) { // (swap chain, back buffer, type, I
   if (ARG(1) || ARG(2) || !ARG(4)) { if (ARG(4)) M32(ARG(4)) = 0; RET(D3DERR_INVALIDCALL); return; }
   d3d9_addref(&d->back_buffer->o); M32(ARG(4)) = (u32)(uptr)d->back_buffer; RET(D3D_OK);
 }
+// ---- Reset(D3DPRESENT_PARAMETERS *): the same device with new buffers of the size and formats asked for, and its state as
+// a new device's. The app has let go of what it held in the default pool, as Windows requires ----
+IMP(d3d9, IDirect3DDevice9_Reset) {
+  STAT(device_Reset); Device9 *d = DEV; Present9 *pp = (Present9 *)GP(ARG(1)); s32 cw = 0, ch = 0;
+  if (!ARG(1)) { RET(D3DERR_INVALIDCALL); return; }
+  if (!pp->windowed ? !pp->width || !pp->height || !pp->format : !win32_client_size(d->pp.window, &cw, &ch)) { RET(D3DERR_INVALIDCALL); return; }
+  if (!pp->width) pp->width = (u32)cw; if (!pp->height) pp->height = (u32)ch;
+  if (!pp->format) pp->format = oracle_display.format;
+  if (!pp->count) pp->count = 1;
+  if (!d3d9_format(pp->format) || (pp->auto_depth && !d3d9_format(pp->depth_format)) || pp->count != 1 || pp->multisample) {
+    com_unsure("Direct3D 9: Reset to back buffer format %u x%u, multisampling %u, depth format %u is not implemented", pp->format, pp->count, pp->multisample, pp->depth_format); RET(D3DERR_INVALIDCALL); return; }
+  if (d->recording) { d3d9_stateblock_destroy(d->recording); d->recording = 0; }
+  d3d9_state_free(&d->state, 1); memset(&d->state, 0, sizeof d->state);
+  for (unsigned i = 0; i < 4; i++) { d3d9_unhold((Object9 *)d->targets[i]); d->targets[i] = 0; }
+  d3d9_unhold((Object9 *)d->depth); d3d9_unhold((Object9 *)d->auto_depth); d3d9_unhold((Object9 *)d->back_buffer); d->auto_depth = 0;
+  u32 window = d->pp.window; d->pp = *pp; d->pp.window = pp->window ? pp->window : window;
+  d->back_buffer = d3d9_surface_new(d, 0, 0, pp->width, pp->height, pp->format, USAGE_RENDERTARGET, POOL_DEFAULT, 0, pp->quality);
+  d3d9_hold(&d->back_buffer->o); d->back_buffer->lockable = pp->flags & 1;
+  if (pp->auto_depth) { d->auto_depth = d3d9_surface_new(d, 0, 0, pp->width, pp->height, pp->depth_format, USAGE_DEPTHSTENCIL, POOL_DEFAULT, 0, pp->quality); d3d9_hold(&d->auto_depth->o); }
+  d->targets[0] = d->back_buffer; d3d9_hold(&d->back_buffer->o);
+  d->depth = d->auto_depth; d3d9_hold((Object9 *)d->auto_depth);
+  d3d9_state_init(d); d3d9_gpu_reset(); d->in_scene = 0;
+  if (rt_trace) rt_log("Direct3D 9 reset: %ux%u format %u, depth %u (%s), %s", pp->width, pp->height, pp->format, pp->depth_format, pp->auto_depth ? "automatic" : "none", pp->windowed ? "windowed" : "full screen");
+  cover_display(c, pp, d->pp.window);
+  RET(D3D_OK);
+}
+// ---- the gamma ramp: three curves of 256 16-bit values, kept and given back. A picture is shown as it was drawn: a ramp
+// that is not the straight line is said ----
+static u16 gamma_ramp[768]; static int gamma_set;
+static void gamma_line(void) { if (!gamma_set) for (u32 i = 0; i < 768; i++) gamma_ramp[i] = (u16)((i & 255) * 257); gamma_set = 1; }
+IMP(d3d9, IDirect3DDevice9_SetGammaRamp) {   // (swap chain, flags, D3DGAMMARAMP *)
+  STAT(device_SetGammaRamp); gamma_line(); if (!ARG(3)) return;
+  memcpy(gamma_ramp, (const void *)GP(ARG(3)), sizeof gamma_ramp);
+  static int told; u32 far = 0;
+  for (u32 i = 0; i < 768; i++) { u32 line = (i & 255) * 257, v = gamma_ramp[i]; u32 off = v > line ? v - line : line - v; if (off > far) far = off; }
+  if (far > 512 && !told++) rt_log("Direct3D 9: a gamma ramp up to %.0f %% from the straight line is not applied", far / 655.35);
+}
+IMP(d3d9, IDirect3DDevice9_GetGammaRamp) { STAT(device_GetGammaRamp); gamma_line(); if (ARG(2)) memcpy((void *)GP(ARG(2)), gamma_ramp, sizeof gamma_ramp); }   // (swap chain, D3DGAMMARAMP *)
+IMP(d3d9, IDirect3DDevice9_GetRasterStatus) {   // (swap chain, D3DRASTER_STATUS *: in the vertical blank, scan line): always in it, so nobody waits for it
+  STAT(device_GetRasterStatus); if (ARG(1) || !ARG(2)) { RET(D3DERR_INVALIDCALL); return; }
+  M32(ARG(2)) = 1; M32(ARG(2) + 4) = 0; RET(D3D_OK);
+}
+IMP(d3d9, IDirect3DDevice9_SetDialogBoxMode) { STAT(device_SetDialogBoxMode); RET(D3D_OK); }
 // Queries do not exist on this device: an app that asks takes the path it has for cards without them
 IMP(d3d9, IDirect3DDevice9_CreateQuery) { STAT(device_CreateQuery); ARGV("device_CreateQuery type", ARG(1)); if (ARG(2)) M32(ARG(2)) = 0; RET(D3DERR_NOTAVAILABLE); }
 
