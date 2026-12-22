@@ -280,7 +280,8 @@
 #            noise, or when a game's checkpoints are not its trace's or the fixtures' checksums differ. Tag's build is
 #            about 11 minutes a side the first time (docs/speed.md#the-speed-gate)
 #   spirv    tests/spirv.mjs: web/gpu/spirv-prep.js's rewrite on SPIR-V modules written word by word (a write of
-#            gl_PointSize removed, the other members of gl_PerVertex kept); what differs is in tests/spirv-known.txt
+#            gl_PointSize removed, the other members of gl_PerVertex kept; a table of constants made a constant of
+#            the module, and what is none left alone); what differs is in tests/spirv-known.txt
 #   shadow   tests/shadow.mjs: web/gpu/shadow.js, the copies of large mapped Vulkan buffers and their compare with guest
 #            memory (wasm SIMD, and the JS loop it falls back to), with 32- and 64-bit memories; skipped without wasm
 #            multi-memory and Memory64 (Node 24 has both)

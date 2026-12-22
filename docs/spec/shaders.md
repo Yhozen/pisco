@@ -57,6 +57,25 @@ A shader's immediate constant buffer (`dcl_immediateConstantBuffer`, up to 4,096
   have 2,047 elements in WGSL, and Tint refuses to read a constant of more than 32,768 bytes. (It refuses a private
   variable of that size too, so Chrome did not take these shaders before.)
 
+A Vulkan shader's table is the same thing said another way. SPIR-V cannot index a constant by a value, so a compiler
+copies the array to a variable of the function before each read, and naga writes that copy. `web/gpu/spirv-prep.js`
+makes it a `const` of the module, `pisco_table_<n>`, and drops the copies.
+
+- **What is a table**: a variable of a function or of the module that is only ever given one constant array, and of
+  which only elements are read. Any other stays as it is.
+- **Read without a function**, unlike `icb`: naga writes each read as a `let` of its own, and what a `let` holds is
+  known only when the shader runs, so nothing is worked out from a row while the shader is made. A table with a read
+  that stands in an expression stays a variable.
+- **Measured** on 2026-12-22 in Chrome 159 on an M1, 1280x720 filled 4 times, a table of 256 rows read twice: 424 ms
+  before, 0.07 ms after, the same picture. On SwiftShader 45 and 11 ms.
+- **A row past the end** is undefined in SPIR-V (`OpAccessChain`: "behavior is undefined if not in bounds"), and
+  Vulkan's robust access is about buffers and images, not constants. Here a changing row reads some row of the table
+  (WGSL keeps an index inside an array), and a constant one the last row: naga refuses the whole shader for a constant
+  row past the end, also where it is never reached. No shader may count on either.
+- **A table of more than 2,047 rows or 32,768 bytes** is constants of up to 1,024 rows, as above, read through a
+  function, `pisco_table_<n>_at(<row>)`; a row past its end is zeros. (Chrome refused a shader with a local array of more than
+  32,768 bytes, so it did not take these before.)
+
 ## Inputs and outputs addressed by a register
 
 A range of inputs or outputs that an instruction indexes with a register (`dcl_indexRange`, as in `v[r0.x + 1]`) is

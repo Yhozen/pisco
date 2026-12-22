@@ -12,9 +12,10 @@
 //                         write of gl_PointSize, a std140 array of scalars or 2-vectors in a uniform block, a struct
 //                         whose first member is past offset 0, an input attachment, a uniform texel buffer, an
 //                         array of images or samplers); and what the JSON says.
+//                         A variable that only ever holds one constant array is a table (constTables below).
 //   finish(wgsl, info)    naga's WGSL with the y of the vertex position times the override pisco_ysign, the derived
 //                         overrides, texel buffer reads by format, workgroupUniformLoad for a workgroup atomic
-//                         whose value decides whether a barrier runs; and the JSON.
+//                         whose value decides whether a barrier runs, each table a constant of the module; and the JSON.
 // Bindings (the DXIL scheme, so a back end resolves them against a root signature as it does a DXIL shader's): a
 // descriptor (set s, binding b) is (space s, register b) of the class of its type, at @binding(b + 100 * s) of the
 // class's group: a uniform buffer cbv @group(0), a sampled image, uniform texel buffer or input attachment srv
@@ -338,6 +339,8 @@ export function rewrite(bytes) {
   const std140 = std140Arrays(m, x, resources);
   if (std140) fixes.push(std140);
   for (const i of decorate) m.insts.splice(firstDecorate(m), 0, i);
+  const tables = constTables(m, index(m), B);
+  if (tables.size) fixes.push(`${tables.size} tables of constants`);
   x = index(m);
   // what the JSON says of the module
   const entries = x.entries.map((e) => ({ name: e.name, stage: MODELS[e.model] === 'fragment' ? 'pixel' : MODELS[e.model] || 'other', model: e.model, uses: uses(x, e.fn) }));
@@ -357,7 +360,7 @@ export function rewrite(bytes) {
     if (SPEC.has(op) && spec !== undefined) specs.push({ id: spec, type: typeName(x, d[1]), bits: op === OP.SpecConstant ? d[3] >>> 0 : op === OP.SpecConstantTrue ? 1 : 0 });
   }
   specs.sort((a, b) => a.id - b.id);
-  return { bytes: emit(m), info: { entries, inputs, resources, specs, fixes } };
+  return { bytes: emit(m), info: { entries, inputs, resources, specs, fixes, tables } };
 }
 // ---- images naga has none of ----
 // Ids, types and constants found or made: a new one goes before the first function, and order() then puts it after
@@ -685,6 +688,123 @@ function std140Arrays(m, x, resources) {
   if (bad) throw new Error(bad);
   return `std140 arrays (${arrays.size})`;
 }
+// ---- tables of constants ----
+// SPIR-V has no way to index a constant with a value: a compiler puts the array into a variable of the function
+// before each read (glslang's "indexable"), and naga writes that as it is. The GPU then fills the whole array for each
+// pixel and each read (docs/spec/shaders.md, "A table of constants"). A variable of a function or of the module
+// (Private) is a table when all it is ever given is one constant array, and all that is done with it is reading
+// elements. It gets a name finish() finds in naga's WGSL, where the array becomes a `const` of the module; two
+// variables of the same constant share it. What a table is read as before it is given its value is undefined, so where
+// the store stands does not matter.
+const TABLE = 'pisco_table_', PART_ROWS = 1024, MAX_ROWS = 2047, MAX_BYTES = 32768;
+// the ids an instruction of a function names (not its literals, where those can be taken for ids)
+const LITERALS_FROM = { 8: 1, 61: 4, 62: 3, 79: 5, 81: 4, 82: 5, 251: 2 };   // OpLine, OpLoad, OpStore, OpVectorShuffle, OpCompositeExtract, OpCompositeInsert, OpSwitch
+function constTables(m, x, B) {
+  const vars = new Map(), chains = new Map(), body = [...x.functions.values()].flatMap((f) => f.body), out = new Map();
+  const isConst = (id) => { const d = x.defs.get(id), op = d && opOf(d); return op === OP.ConstantComposite ? d.slice(3).every(isConst) : op === OP.Constant || op === OP.ConstantTrue || op === OP.ConstantFalse || op === 46; };
+  const consider = (i) => {
+    if (opOf(i) !== OP.Variable || (i[3] !== 7 && i[3] !== 6)) return;   // Function, Private
+    const t = x.defs.get(ptee(x, i[1])), rows = t && opOf(t) === OP.TypeArray ? constValue(x, t[3]) : 0;
+    if (rows) vars.set(i[2], { rows, elem: t[2], values: new Set(i.length > 4 ? [i[4]] : []), chains: [] });
+  };
+  for (const d of x.defs.values()) consider(d);
+  for (const i of body) consider(i);
+  if (!vars.size) return out;
+  for (const i of body) {
+    const op = opOf(i), chain = op === OP.AccessChain || op === OP.InBoundsAccessChain;
+    if (op === OP.Variable) continue;
+    if (op === OP.Store && vars.has(i[1])) vars.get(i[1]).values.add(i[2]);
+    else if (chain && i.length > 4 && vars.has(i[3])) { vars.get(i[3]).chains.push(i); chains.set(i[2], i[3]); }
+    else if (chain && chains.has(i[3])) chains.set(i[2], chains.get(i[3]));
+    else if (op === OP.Load && chains.has(i[3])) continue;
+    else for (let k = 1, end = LITERALS_FROM[op] ?? i.length; k < end && k < i.length; k++) vars.delete(chains.get(i[k]) ?? i[k]);   // (used some other way)
+  }
+  for (const [id, v] of vars) {
+    const [value] = v.values, stride = v.values.size === 1 && v.chains.length && opOf(x.defs.get(value) ?? [0]) === OP.ConstantComposite && isConst(value) ? layoutOf(x, v.elem)?.stride : 0;
+    if (!stride || stride > MAX_BYTES) continue;
+    // (a constant row past the end: undefined, but only where it is reached, and naga refuses the shader for it)
+    for (const c of v.chains) { const row = constValue(x, c[4]); if (row !== undefined && row >>> 0 >= v.rows) c[4] = B.constant(x.defs.get(c[4])[1], v.rows - 1); }
+    const name = `${TABLE}${id}_v`;
+    for (const n of m.insts.filter((i) => opOf(i) === OP.Name && i[1] === id)) m.insts.splice(m.insts.indexOf(n), 1);
+    B.annotate(ins(OP.Name, id, ...words(name)));
+    if (!out.has(value)) out.set(value, { name: `${TABLE}${value}`, rows: v.rows, stride, vars: [] });
+    out.get(value).vars.push(name);
+  }
+  return out;
+}
+// a type's size and alignment in WGSL, and the stride of an array of it (undefined: a type a table has not)
+function layoutOf(x, t) {
+  const d = x.defs.get(t), up = (n, a) => Math.ceil(n / a) * a;
+  const made = (size, align) => ({ size, align, stride: up(size, align) });
+  const vector = (e, n) => e && made(e.size * n, e.size * (n === 3 ? 4 : n));
+  switch (d && opOf(d)) {
+  case OP.TypeBool: return made(4, 4);
+  case OP.TypeInt: case OP.TypeFloat: return made(d[2] / 8, d[2] / 8);
+  case OP.TypeVector: return vector(layoutOf(x, d[2]), d[3]);
+  case 24: { const c = layoutOf(x, d[2]); return c && made(c.stride * d[3], c.align); }   // OpTypeMatrix
+  case OP.TypeArray: { const e = layoutOf(x, d[2]), n = constValue(x, d[3]); return e && n && n <= MAX_ROWS ? made(e.stride * n, e.align) : undefined; }
+  case OP.TypeStruct: {
+    let size = 0, align = 1;
+    for (const f of d.slice(2)) { const e = layoutOf(x, f); if (!e) return undefined; size = up(size, e.align) + e.size; align = Math.max(align, e.align); }
+    return made(up(size, align), align);
+  }
+  default: return undefined;
+  }
+}
+// the tables in naga's WGSL: the variable's declaration and its stores go, `const pisco_table_<n> = array<...>(...);`
+// comes, and a read `<variable>[row]` is one of the constant. WGSL keeps a row inside the array, so a changing row past
+// the end reads some row of the table (SPIR-V: undefined). An array's constructor has at most 2,047 elements and Tint
+// reads no constant of more than 32,768 bytes: a larger table is constants of up to 1,024 rows behind a function, and a
+// row past its end is zeros. Each read must be a `let` of its own, as naga writes every load that is used (naga 30:
+// Load in back/mod.rs's bake_ref_count, Statement::Emit in back/wgsl/writer.rs). A `let` is known only when it runs. In
+// an expression, WGSL would work out `1f / <table>[0i]` while the shader is made, and refuse it for a row of zero. A
+// variable that is not as naga writes it stays: the picture is the same.
+function tablesOut(wgsl, tables) {
+  let left = 0; const head = [];
+  for (const t of tables.values()) {
+    let made = null, type = '';
+    const parts = t.rows > MAX_ROWS || t.rows * t.stride > MAX_BYTES;
+    for (const v of t.vars) {
+      const count = (re) => (wgsl.match(re) || []).length, all = count(new RegExp(`\\b${v}\\b`, 'g'));
+      if (!all) continue;   // (naga left it out)
+      const decl = new RegExp(`^ *var(?:<private>)? ${v}: (array<.*>)(?: = (array<.*\\)))?;[ \\t]*\\n`, 'm'), store = new RegExp(`^ *${v} = (array<.*\\));[ \\t]*\\n`, 'gm'), read = new RegExp(`(?<=^ *let \\w+(?:: [^=;]+)? = )${v}\\[`, 'gm');
+      const d = decl.exec(wgsl), value = d && (d[2] ?? store.exec(wgsl)?.[1]); store.lastIndex = 0;
+      if (!value || 1 + count(store) + count(read) !== all) { left++; continue; }
+      if (made === null) {
+        made = value; type = d[1];
+        if (!parts) head.push(`const ${t.name} = ${value};`);
+        else {
+          const rows = topLevel(value.slice(value.indexOf('>(', type.length - 1) + 2, -1)), per = Math.min(PART_ROWS, Math.floor(MAX_BYTES / t.stride)), elem = type.slice(6, type.lastIndexOf(','));
+          if (rows.length !== t.rows) { made = null; left++; continue; }
+          const tests = [];
+          for (let at = 0, k = 0; at < rows.length; at += per, k++) {
+            const l = rows.slice(at, at + per);
+            head.push(`const ${t.name}_${k}p = array<${elem}, ${l.length}>(${l.join(', ')});`);
+            tests.push(`if (i < ${at + l.length}u) { return ${t.name}_${k}p[${at ? `i - ${at}u` : 'i'}]; }`);
+          }
+          head.push(`fn ${t.name}_at(i: u32) -> ${elem} { ${tests.join(' ')} return ${elem}(); }`);
+        }
+      }
+      wgsl = wgsl.replace(decl, '').replace(store, '');
+      if (!parts) { wgsl = wgsl.replace(read, `${t.name}[`); continue; }
+      for (let at; (at = wgsl.search(read)) >= 0;) {
+        const open = at + v.length; let k = open, depth = 0;
+        for (; k < wgsl.length; k++) if (wgsl[k] === '[') depth++; else if (wgsl[k] === ']' && !--depth) break;
+        wgsl = `${wgsl.slice(0, at)}${t.name}_at(u32(${wgsl.slice(open + 1, k)}))${wgsl.slice(k + 1)}`;
+      }
+    }
+  }
+  if (head.length) { const top = wgsl.match(/^(?:(?:enable|requires|diagnostic)[^\n]*\n|\s*\n)*/)[0].length; wgsl = `${wgsl.slice(0, top)}${head.join('\n')}\n${wgsl.slice(top)}`; }
+  return { wgsl, left };
+}
+// the arguments of a call, split at the commas that are not inside another's
+function topLevel(args) {
+  const out = []; let depth = 0, from = 0;
+  for (let k = 0; k < args.length; k++) { const c = args[k]; if (c === '(' || c === '<') depth++; else if (c === ')' || c === '>') depth--; else if (c === ',' && !depth) { out.push(args.slice(from, k).trim()); from = k + 1; } }
+  const last = args.slice(from).trim(); if (last) out.push(last);
+  return out;
+}
+
 const firstType = (m) => m.insts.findIndex((i) => opOf(i) >= 19 && opOf(i) <= 39);
 // does type t hold one of the arrays (is one, or a struct or array with one inside)
 function holds(x, t, arrays, seen = new Set()) {
@@ -848,6 +968,10 @@ export function finish(wgsl, info, frozen = [], derived = []) {
   if (flips) json.ysign = YSIGN;
   const ul = uniformLoads(wgsl);
   if (ul.count) { wgsl = ul.wgsl; (info.fixes = [...info.fixes]).push(`${ul.count} workgroup atomic loads uniform`); }
+  if (info.tables?.size) {
+    const t = tablesOut(wgsl, info.tables); wgsl = t.wgsl;
+    if (t.left) (info.fixes = [...info.fixes]).push(`${t.left} tables left as variables`);
+  }
   // texel buffers: the functions' bodies, and the overrides of the views' formats
   for (const r of info.resources.values()) {
     if (!r.texel) continue;
