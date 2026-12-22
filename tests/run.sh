@@ -851,7 +851,7 @@ ucrt() {
   # start.exe: what a 2016 game's start needed, against the documentation (checked by hand)
   BASE=windows-x64 tools/build-app.sh $d/start.exe $d/start-wasm > out/ucrt-start.build.log 2>&1 || { echo "ucrt start: build failed (out/ucrt-start.build.log)"; return 1; }
   SW_STRICT=1 timeout 120 node web/run-node.mjs $d/start-wasm/app.wasm $d/start.exe > $d/start-got.txt 2>&1
-  if cmp -s $d/start-got.txt fixtures/ucrt/start.txt; then echo "ucrt start: $(wc -l < fixtures/ucrt/start.txt) lines (_dup2, freopen, _sprintf_p, swscanf, _beginthread, terminate) as documented"
+  if cmp -s $d/start-got.txt fixtures/ucrt/start.txt; then echo "ucrt start: $(wc -l < fixtures/ucrt/start.txt) lines (_dup2, freopen, _sprintf_p, swscanf, numbers as text, strtok_s, _beginthread, terminate) as documented"
   else echo "ucrt start: differs from fixtures/ucrt/start.txt (< ours, > expected):"; diff $d/start-got.txt fixtures/ucrt/start.txt | head -12; return 1; fi
 }
 linux() {

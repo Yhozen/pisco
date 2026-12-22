@@ -366,7 +366,7 @@ IMP(ucrtbase, strtok_s) {
   p += strspn(p, sep); char *e = p + strcspn(p, sep);
   u64 token = *p ? (u64)(uptr)p : 0;
   if (*e) *e++ = 0;
-  MP(ARG(2)) = (gptr)(uptr)e; RET(token);
+  MP(ARG(2)) = (u64)(uptr)e; RET(token);
 }
 IMP(ucrtbase, wcscmp) { const wchar16 *a = GWSTR(ARG(0)), *b = GWSTR(ARG(1)); while (*a && *a == *b) { a++; b++; } RET(*a == *b ? 0 : *a < *b ? (u64)-1 : 1); }
 IMP(ucrtbase, wcscat) { wchar16 *d = GWSTR(ARG(0)), *s = GWSTR(ARG(1)); memmove(d + rt_wcslen(d), s, (rt_wcslen(s) + 1) * 2); RET(ARG(0)); }
