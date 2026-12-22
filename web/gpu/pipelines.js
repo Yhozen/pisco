@@ -190,6 +190,10 @@ export function guessDescriptor(io, common) {
   return desc;
 }
 
+// Direct3D's topologies 33 to 64: lists of patches of 1 to 32 control points, which a hull and a domain shader make
+// triangles of. WebGPU has neither stage, and their vertex shader alone draws nothing of them: such a draw is left out
+export const isPatches = (topology) => topology >= 33 && topology <= 64;
+
 // The null back end's count (Node, null.js): the different pipelines the draws of Direct3D 11's and 12's lists need,
 // as the page's back end keys them (a pipeline state, its topology, the strides of the vertex buffers its input layout
 // reads, the index format of a strip, the targets' formats and samples, the depth bias), without shaders. The page's
@@ -215,7 +219,7 @@ export function nullPipelines(GPU) {
       case GPU.L_DEPTH_BIAS: st.bias = `${a[0]},${a[1]},${a[2]}`; break;
       case GPU.L_SET_RTS: { const n = a[0], t = []; for (let k = 0; k <= n; k++) { const d = a.subarray(1 + 8 * k, 9 + 8 * k); t.push(d[0] ? formats.get(d[1]) ?? '?' : '-'); } st.targets = t.join(','); break; }
       case GPU.L_DRAW: case GPU.L_DRAW_INDEXED: case GPU.L_DRAW_INDIRECT: case GPU.L_DRAW_INDEXED_INDIRECT: case GPU.L_DRAW_INDEXED_X: {
-        const p = psos.get(st.pso); if (!work || !p || p.kind !== 0) break;
+        const p = psos.get(st.pso); if (!work || !p || p.kind !== 0 || isPatches(st.topo)) break;
         const strip = st.topo === 3 || st.topo === 5, indexed = op === GPU.L_DRAW_INDEXED || op === GPU.L_DRAW_INDEXED_INDIRECT || op === GPU.L_DRAW_INDEXED_X;
         const ib = strip && indexed ? (op === GPU.L_DRAW_INDEXED_X ? a[2] : st.ib) : 0;
         const key = `${st.pso}|${st.topo}|${p.slots.map((s) => st.strides[s] ?? 0).join(',')}|${ib}|${st.targets}|${st.bias}`;

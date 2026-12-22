@@ -199,7 +199,10 @@ IMP(kernel32, PulseEvent) {   // the threads that wait now, and nobody after the
   Object *o = rt_handle_get(ARG(0)); if (!o) { RET(0); return; }
   pthread_mutex_lock(&rt_wait_lock); o->signaled = 1; rt_signal(); o->signaled = 0; pthread_mutex_unlock(&rt_wait_lock); RET(1);
 }
+// (a maximum below 1, or a first count below 0 or over the maximum: ERROR_INVALID_PARAMETER and no semaphore, as on
+// Windows. Rise of the Tomb Raider asks for a maximum of -1: its wait on no handle then fails at once, and it polls)
 static void create_semaphore(Cpu *c, const char *name) {
+  if ((s32)ARG(2) <= 0 || (s32)ARG(1) < 0 || (s32)ARG(1) > (s32)ARG(2)) { SET_LAST_ERROR(87); RET(0); return; }
   int ex; Object *o = named(OBJ_SEMAPHORE, name, &ex);
   if (!ex) { o->count = (s32)ARG(1); o->max = (s32)ARG(2); }
   SET_LAST_ERROR(ex ? 183 : 0);
@@ -207,6 +210,7 @@ static void create_semaphore(Cpu *c, const char *name) {
 }
 IMP(kernel32, CreateSemaphoreA) { create_semaphore(c, ARG(3) ? GSTR(ARG(3)) : 0); }
 IMP(kernel32, CreateSemaphoreW) { char *n = ARG(3) ? rt_narrow(GWSTR(ARG(3))) : 0; create_semaphore(c, n); free(n); }
+IMP(kernel32, CreateSemaphoreExA) { create_semaphore(c, ARG(3) ? GSTR(ARG(3)) : 0); }
 IMP(kernel32, CreateSemaphoreExW) { char *n = ARG(3) ? rt_narrow(GWSTR(ARG(3))) : 0; create_semaphore(c, n); free(n); } // (attributes, count, max, name, flags, access)
 IMP(kernel32, ReleaseSemaphore) {
   Object *o = rt_handle_get(ARG(0)); s32 n = (s32)ARG(1);
@@ -731,7 +735,7 @@ static const struct { const char *name; u64 h; } system_modules[] = {
   {"gdi32", 0x7FD00000ull}, {"d3d9", 0x7FD10000ull}, {"dinput8", 0x7FD20000ull}, {"winmm", 0x7FD30000ull}, {"ddraw", 0x7FD40000ull}, {"opengl32", 0x7FD50000ull}, {"dsound", 0x7FD60000ull},
 #else
   // the desktop's DLLs a 64-bit app looks functions up in (rt/windows/, rt/windows-x64/)
-  {"gdi32", 0x7FD00000ull}, {"winmm", 0x7FD30000ull}, {"dbghelp", 0x7FD70000ull}, {"ws2_32", 0x7FD80000ull}, {"ole32", 0x7FD90000ull},
+  {"gdi32", 0x7FD00000ull}, {"winmm", 0x7FD30000ull}, {"dsound", 0x7FD60000ull}, {"dbghelp", 0x7FD70000ull}, {"ws2_32", 0x7FD80000ull}, {"ole32", 0x7FD90000ull},
   {"shell32", 0x7FDA0000ull}, {"dwmapi", 0x7FDB0000ull}, {"d3d11", 0x7FDC0000ull}, {"vulkan-1", 0x7FDD0000ull}, {"version", 0x7FDE0000ull},
 #endif
   // API sets and console variants: the DLL behind them
