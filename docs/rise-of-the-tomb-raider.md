@@ -555,6 +555,12 @@ longest run: 18,000 frames, five minutes of the game's time, in 277 s on the M1.
 - FMOD opened a WASAPI stream. DirectSound, which Bink's movies use, was not opened.
 - 126 of the 1,326 imports have no answer, and the run called none of them.
 
+**A new game, on the host's clock** (2026-12-21; keys sent by a session, three times Up and three times Enter from the
+menu). The game then opens DirectSound and its first Bink movie, `LevelLoad_14Expedition.bik`. All 81 s of the movie's
+sound are in the recording, at one offset, and equal to ffmpeg's decode of the same file (likeness 0.997 or more). On
+the virtual clock Bink's sound is not whole ([spec/sessions.md](spec/sessions.md)). After the movie the game calls
+`_itoa_s`, `strtok_s` and `GetDateFormatA`, which nothing answered then: a strict run stopped there.
+
 The run gets no input, and Node draws nothing, so it does not say what was on the screen. The game saves through
 Galaxy's storage ([above](#the-stores)), and what it writes to its registry is kept with its saves.
 
