@@ -55,6 +55,11 @@
 // 5. Patches. A draw of a list of patches (topologies 33 to 64) is for a hull and a domain shader, which WebGPU does not
 //    have. It is left out and counted; as triangles it would show the control points. Each target of part 3 gets the
 //    same colour added twice more by such draws, of 1 and of 32 control points: its numbers stay.
+// 6. R11G11B10_FLOAT, which WebGPU draws into with its feature rg11b10ufloat-renderable. An 8 x 8 texture with four
+//    levels: the left half is drawn (1, 0.5, 0.25), the right (0.5, 0.25, 2), and part 3's colour is added (ONE + ONE):
+//    (1.5, 0.75, 0.375) and (1, 0.5, 2.125). GenerateMips: level 1 has the same halves, level 3 (one texel) their
+//    mean, (1.25, 0.625, 1.25). Another is resolved from a target of 4 samples, and a third, which has an unordered
+//    access view only, is cleared through it. Every number is exact in the format.
 // --frames N (default 4).
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
@@ -181,16 +186,17 @@ static ID3D11SamplerState *sampler(D3D11_FILTER filter) {
   ID3D11SamplerState *s; check(ID3D11Device_CreateSamplerState(dev, &d, &s), "CreateSamplerState");
   return s;
 }
-// texel (x, y) of a texture's first level, `bytes` long
-static void read_texel(ID3D11Texture2D *t, UINT x, UINT y, void *out, UINT bytes) {
+// texel (x, y) of a texture's level, `bytes` long; of its first level
+static void read_level(ID3D11Texture2D *t, UINT level, UINT x, UINT y, void *out, UINT bytes) {
   D3D11_TEXTURE2D_DESC d; ID3D11Texture2D *s; D3D11_MAPPED_SUBRESOURCE m;
   ID3D11Texture2D_GetDesc(t, &d); d.Usage = D3D11_USAGE_STAGING; d.BindFlags = 0; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ; d.MiscFlags = 0;
   check(ID3D11Device_CreateTexture2D(dev, &d, 0, &s), "CreateTexture2D (staging)");
   ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)s, (ID3D11Resource *)t);
-  check(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)s, 0, D3D11_MAP_READ, 0, &m), "Map (staging)");
+  check(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)s, level, D3D11_MAP_READ, 0, &m), "Map (staging)");
   memcpy(out, (const unsigned char *)m.pData + y * m.RowPitch + x * bytes, bytes);
-  ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)s, 0); ID3D11Texture2D_Release(s);
+  ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)s, level); ID3D11Texture2D_Release(s);
 }
+static void read_texel(ID3D11Texture2D *t, UINT x, UINT y, void *out, UINT bytes) { read_level(t, 0, x, y, out, bytes); }
 static float half(unsigned short h) {
   unsigned e = h >> 10 & 31, m = h & 1023; float v = e ? (float)(1024 + m) / 1024 * (float)(1 << e) / 32768 : (float)m / 1024 / 16384;
   return h & 0x8000 ? -v : v;
@@ -199,6 +205,12 @@ static float half(unsigned short h) {
 static float small_float(unsigned bits, unsigned mb) {
   unsigned e = bits >> mb & 31, m = bits & ((1u << mb) - 1);
   return e ? (1 + (float)m / (float)(1u << mb)) * (float)(1 << e) / 32768 : (float)m / (float)(1u << mb) / 16384;
+}
+
+// an R11G11B10_FLOAT texel as text
+static const char *r11(ID3D11Texture2D *t, UINT level, UINT x, UINT y) {
+  static char text[4][40]; static int n; char *s = text[n++ & 3]; unsigned u; read_level(t, level, x, y, &u, 4);
+  snprintf(s, 40, "%.3f %.3f %.3f", small_float(u & 2047, 6), small_float(u >> 11 & 2047, 6), small_float(u >> 22, 5)); return s;
 }
 
 // ---- 1. targets and depth ----
@@ -350,6 +362,17 @@ int main(int argc, char **argv) {
   ID3D11PixelShader *ps_added = ps_colour(0.5f, 0.25f, 0.125f, 0.5f);
 
   // ---- 4. another thread: a 1 x 1 target ----
+  // R11G11B10_FLOAT, 8 x 8 with four levels: drawn into, blended into and its levels made; one resolved into; one
+  // that only an unordered access view writes
+  ID3D11Texture2D *r11_levels, *r11_samples, *r11_one = texture(4, 4, DXGI_FORMAT_R11G11B10_FLOAT, D3D11_BIND_RENDER_TARGET), *r11_uav = texture(4, 4, DXGI_FORMAT_R11G11B10_FLOAT, D3D11_BIND_UNORDERED_ACCESS); ID3D11ShaderResourceView *r11_srv; ID3D11RenderTargetView *samples_rtv; ID3D11UnorderedAccessView *uav;
+  { D3D11_TEXTURE2D_DESC d = {8, 8, 4, 1, DXGI_FORMAT_R11G11B10_FLOAT, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0, D3D11_RESOURCE_MISC_GENERATE_MIPS};
+    check(ID3D11Device_CreateTexture2D(dev, &d, 0, &r11_levels), "CreateTexture2D");
+    check(ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)r11_levels, 0, &r11_srv), "CreateShaderResourceView");
+    d.Width = d.Height = 4; d.MipLevels = 1; d.SampleDesc.Count = 4; d.BindFlags = D3D11_BIND_RENDER_TARGET; d.MiscFlags = 0;
+    check(ID3D11Device_CreateTexture2D(dev, &d, 0, &r11_samples), "CreateTexture2D");
+    check(ID3D11Device_CreateRenderTargetView(dev, (ID3D11Resource *)r11_samples, 0, &samples_rtv), "CreateRenderTargetView");
+    check(ID3D11Device_CreateUnorderedAccessView(dev, (ID3D11Resource *)r11_uav, 0, &uav), "CreateUnorderedAccessView"); }
+  ID3D11RenderTargetView *levels_rtv = rtv_of(r11_levels, DXGI_FORMAT_R11G11B10_FLOAT); ID3D11PixelShader *sides[2] = {ps_colour(1, 0.5f, 0.25f, 1), ps_colour(0.5f, 0.25f, 2, 1)};
   enum { THREAD_DRAWS = 2000 };
   ID3D11Texture2D *summed = texture(1, 1, DXGI_FORMAT_R16_FLOAT, D3D11_BIND_RENDER_TARGET); ID3D11RenderTargetView *summed_rtv = rtv_of(summed, DXGI_FORMAT_R16_FLOAT);
   ID3D11PixelShader *ones[2] = {ps_colour(1, 1, 1, 1), ps_colour(1, 1, 1, 1)};
@@ -416,6 +439,14 @@ int main(int argc, char **argv) {
       for (int i = 0; i < THREAD_DRAWS; i++) { ID3D11DeviceContext_PSSetShader(ctx, ones[i & 1], 0, 0); draw(Q_ALL); }
       stop = 1; WaitForSingleObject(t, INFINITE); CloseHandle(t); let_go = 0; }
     ID3D11DeviceContext_OMSetBlendState(ctx, 0, 0, 0xFFFFFFFFu);
+    // 6. two halves drawn, ps_added's colour added to both, the levels made; a resolve; a clear
+    ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &levels_rtv, 0); ID3D11DeviceContext_ClearRenderTargetView(ctx, levels_rtv, black);
+    for (int i = 0; i < 2; i++) { viewport_at(4.0f * (float)i, 0, 4, 8); ID3D11DeviceContext_PSSetShader(ctx, sides[i], 0, 0); draw(Q_ALL); }
+    viewport_at(0, 0, 8, 8); ID3D11DeviceContext_OMSetBlendState(ctx, adding, 0, 0xFFFFFFFFu); ID3D11DeviceContext_PSSetShader(ctx, ps_added, 0, 0); draw(Q_ALL);
+    ID3D11DeviceContext_OMSetBlendState(ctx, 0, 0, 0xFFFFFFFFu); ID3D11DeviceContext_OMSetRenderTargets(ctx, 0, 0, 0); ID3D11DeviceContext_GenerateMips(ctx, r11_srv);
+    { static const float one[4] = {1, 0.5f, 0.25f, 1}, other[4] = {0.75f, 1.5f, 3, 0};
+      ID3D11DeviceContext_ClearRenderTargetView(ctx, samples_rtv, one); ID3D11DeviceContext_ResolveSubresource(ctx, (ID3D11Resource *)r11_one, 0, (ID3D11Resource *)r11_samples, 0, DXGI_FORMAT_R11G11B10_FLOAT);
+      ID3D11DeviceContext_ClearUnorderedAccessViewFloat(ctx, uav, other); }
     ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &back_rtv, 0); ID3D11DeviceContext_ClearRenderTargetView(ctx, back_rtv, black);
     if (!last) check(IDXGISwapChain1_Present(swap, 1, 0), "Present");
   }
@@ -449,6 +480,10 @@ int main(int argc, char **argv) {
     for (unsigned i = 0; i < blend_channels[b]; i++) printf(" %.3f", v[i]);
     printf("\n");
   }
+  printf("draws: gpu R11G11B10_FLOAT: drawn and blended: %s, %s\n", r11(r11_levels, 0, 1, 6), r11(r11_levels, 0, 6, 1));
+  printf("draws: gpu R11G11B10_FLOAT: its levels: 1: %s, %s; 3: %s\n", r11(r11_levels, 1, 1, 3), r11(r11_levels, 1, 2, 0), r11(r11_levels, 3, 0, 0));
+  printf("draws: gpu R11G11B10_FLOAT: resolved from 4 samples: %s\n", r11(r11_one, 0, 2, 2));
+  printf("draws: gpu R11G11B10_FLOAT: cleared through an unordered access view: %s\n", r11(r11_uav, 0, 3, 1));
   { unsigned short h = 0; read_texel(summed, 0, 0, &h, 2); printf("draws: gpu %d draws while another thread lets go of buffers: %.1f\n", THREAD_DRAWS, half(h)); }
   check(IDXGISwapChain1_Present(swap, 1, 0), "Present");
   printf("draws: %d frames\n", frames);
