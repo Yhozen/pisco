@@ -61,6 +61,16 @@ for a moment did not know yet of the memory the others had added. Seen once in C
 <p>The page keeps 32 workers ready for an app's threads. An app that starts more at once is refused some for a moment, and each
 refusal kept 1 MiB for good. A program that asks again until it has its threads could fill its memory that way. All of it goes back now.</p>
 
+<h3>The lifter without its machine mode <span class="d">2026-12-22</span><span class="tag">PR #475</span></h3>
+<p>The lifter could translate a kernel and the programs on it for Microvm x64, the runtime that left on 2026-12-21. That
+mode is gone from the lifter and from <code>rt/cpu.h</code>: seven options, the software TLB, the polls and the system's
+instructions.</p>
+<ul>
+<li><b>No app changes:</b> the lifter before and after wrote the same C, byte for byte, for 84 programs (Windows 32-bit and 64-bit, Linux, DOS), and that C compiles to the same code</li>
+<li><b>A kernel's image</b> is refused, with the place to read why: <a href="https://github.com/Yhozen/pisco/blob/main/docs/folded.md#microvm-removed">docs/folded.md</a></li>
+<li><b>The code</b> is at the tag <code>archive/microvm-android</code></li>
+</ul>
+
 <h3>A Windows app's local time is the computer's <span class="d">2026-12-21</span><span class="tag">PR #484</span></h3>
 <p>Every Windows app was told that local time is UTC. A game that shows the time of a saved game showed UTC's.</p>
 <ul>
