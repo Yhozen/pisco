@@ -1,0 +1,12 @@
+views: gpu a pixel shader writes R16G16B16A16_FLOAT: 64 of 64 texels right, 64 pixels drawn
+views: gpu a pixel shader writes R32G32B32A32_FLOAT: 64 of 64 texels right, 64 pixels drawn
+views: gpu a pixel shader writes R8G8B8A8_UNORM: 64 of 64 texels right, 64 pixels drawn
+views: gpu a pixel shader writes R32_FLOAT: 64 of 64 texels right, 64 pixels drawn
+views: gpu a pixel shader writes R10G10B10A2_UNORM: 64 of 64 texels right, 64 pixels drawn
+views: gpu a compute shader's R32_UINT view of R16G16_TYPELESS: 64 of 64 texels right stored, 64 read and stored, 64 added to
+views: gpu a compute shader's R32_UINT view of R8G8B8A8_TYPELESS: 64 of 64 texels right stored, 64 read and stored, 64 added to
+views: gpu a compute shader's R32_UINT view of R10G10B10A2_TYPELESS: 64 of 64 texels right stored, 64 read and stored, 64 added to
+views: gpu a compute shader's R32_UINT view of R32_TYPELESS: 64 of 64 texels right stored, 64 read and stored, 64 added to
+views: gpu two atomic additions to a level: 64 of 64 texels right, 256 of 256 others kept
+views: gpu two atomic additions to a slice of an array: 64 of 64 texels right, 128 of 128 others kept
+views: done
