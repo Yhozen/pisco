@@ -1,0 +1,14 @@
+reads: never copied into, mapped with its initial data: 1, without: zeros 1, without waiting: 1
+reads: copied and mapped at once: 1
+reads: copied into twice in a batch, then mapped: 1; in two batches: 1; three parts in three batches: 1
+reads: 20 times without waiting: not there before it is sent, right when it is there, there from then on: 20
+reads: written by the CPU after a copy: by Map: 1, by UpdateSubresource: 1, by Map and then another copy: 1
+reads: copied on while its bytes are due: 1, through a buffer of the GPU's: 1
+reads: 40 in batches of their own, 3 times: 120 of 120 right; 0 not there when a later one was
+reads: a buffer whose bytes are there, mapped with a later copy due: 24 of 24 right
+reads: order: that later copy was not waited for: 12 of 12
+reads: 200 let go before their bytes were there: 0 of 4000 blocks of memory taken since changed; the next one: 1
+reads: gpu written by a compute shader, then copied: 64 of 64 words right
+reads: 60 frames, each copy mapped two frames later: 58 of 58 right
+reads: 60 frames, without waiting: 58 of 58 right
+reads: done

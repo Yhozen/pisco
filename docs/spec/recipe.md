@@ -1,7 +1,7 @@
 # Recipes, schema 1
 
 A recipe is a folder, `recipes/<name>/`, holding `recipe.toml` and what the recipe refers to (sessions, traces,
-small build inputs such as a kernel's configuration). It never holds the app's own files: those are **inputs** the
+small build inputs such as a list of files). It never holds the app's own files: those are **inputs** the
 user supplies, known by their sha256. A recipe is TOML 1.0.
 
 ```toml
@@ -53,7 +53,7 @@ features = ["fpu", "tsc", "cx8"]
   keys it knows.
 - A reader must refuse a name that is not in the lists below (an extract kind, a CPU feature, a DLL choice, a quirk).
 - Paths on the app's drive are written as the platform writes them: `C:\...` on the Windows platforms and the Xbox
-  Series, `/...` on Linux and the machine. Names on a Windows drive are matched without regard to case.
+  Series, `/...` on Linux. Names on a Windows drive are matched without regard to case.
 - The one table that is not the spec's is `[hints.<builder>]`: a reader must ignore the tables of other builders,
   and may ignore its own.
 
@@ -99,10 +99,6 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 | `run.exe` | string | windows, linux | the program the app starts with |
 | `run.display` | string | no | windows: the screen, `<width>x<height>` or `<width>x<height>@<hz>`: its size, and its refresh rate in Hz (1 to 1000; 60 when not said), which a forced vertical sync waits for ([quirks](#quirks)). Its size is the largest mode a DXGI output offers ([Windows](platforms/windows.md)) |
 | `run.args` | list of strings | no | its arguments (a host's own arguments replace them, as a container's command does) |
-| `run.kernel` | string | microvm | the kernel the machine boots ([platforms/microvm-x64.md](platforms/microvm-x64.md)) |
-| `run.initrd` | string | no | microvm: the kernel's initramfs |
-| `run.cmdline` | string | no | microvm: the kernel's command line |
-| `run.memory` | integer | no | microvm: the machine's RAM in MiB, 32 to 3072 (default 256) |
 | `cpu.features` | list of strings | no | the virtual CPU's features: [the list](#cpu-features). Default: the base's |
 | `cpu.processors` | integer | no | windows: the processors the system reports to the app, 1 to 32 (default 1): [Windows](platforms/windows.md#the-processors) |
 | `dll` | table of strings | no | a shipped DLL (lower-case name) and the [choice](#dll-choices) for it |
@@ -127,9 +123,6 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 |---|---|---|
 | `split` | integer | the lifted C in this many files, compiled in parallel (default 8) |
 | `opt` | string | clang's level for the lifted C (`-O0` to `-O3`, `-Os`, `-Oz`; default `-O2`), then any of LLVM's own options, each as `-mllvm -<name>=<value>`; nothing else |
-| `programs` | list of strings | microvm: programs lifted ahead of time and linked with the kernel |
-| `modules` | list of strings | microvm: programs lifted ahead of time, each into a module of its own (kept apart for its licence) |
-| `lifted` | string | microvm: a folder of programs already lifted into modules of their own (`<sha256>-<tools>.wasm`, a run's lift cache): a layer each |
 | `width` | string | windows-x64: the module's memory, `wasm32` (the default: at most 4 GiB) or `wasm64` (Memory64: up to 16 GiB, for an app that needs more; Chrome and Firefox, not Safari). The config then says `guest.memory64` ([image.md](image.md#the-config)) |
 <!-- /hints.pisco -->
 
@@ -255,7 +248,7 @@ steps placed. What the steps place, with `[files]` after them, is the app's file
 | `zip` | a zip archive (stored or deflated) | its files at `app` (with `root`: those under that folder; with `files`: only those), each with its time ([image.md](image.md#files)). A name that leaves the folder is refused |
 | `wise` | a Wise installer, or a zip holding one `.exe` that is one | its files under `%MAINDIR%`, at `app` |
 | `installshield` | the InstallShield 5 or 6 setup a `wise` step just unpacked (`data1.hdr`, `data<N>.cab`) | instead of those files, its file groups, each where `groups` says. Every group must be placed |
-| `file` | a file | the file, as `run.exe` (or `run.kernel`) |
+| `file` | a file | the file, as `run.exe` |
 | `folder` | a folder | its files, as they are, at `app` (`app = "/"`: the drive's root) |
 | `cab` | a cabinet placed by an earlier step, or a [WiX Burn bundle](#a-burn-bundles-files) (a Visual C++ redistributable since 2012, `vcredist_x86.exe`) | `files` of it, in `to` |
 | `copy` | a folder input | its `files`, in `to` |
@@ -378,7 +371,7 @@ the host's settings) turns it on.
 
 | Permission | Means |
 |---|---|
-| `network` | a network device: the machine's virtio network ([platforms/microvm-x64.md](platforms/microvm-x64.md)); `pisco`'s Node host gives it with `SW_NET=1` |
+| `network` | a network. No base has one today, and no host of `pisco`'s gives one: the one that did was the machine's ([docs/folded.md](../folded.md#microvm-removed)) |
 
 ## The lock
 

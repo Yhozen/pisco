@@ -86,7 +86,7 @@ s/^to = 'C:.WINDOWS.system32'/too = 'C:\\WINDOWS'/|too is not a key of \[extract
 s/^display = /dispay = /|dispay is not a key of \[run\]
 s/^features = \["fpu"/feature = ["fpu"/|feature is not a key of \[cpu\]
 s/^input = "installer"/&\nroot = "x"/|innosetup: root is not one of its keys
-s/^exe = /kernel = /|\[run\] kernel: not a key of windows-x86
+s/^exe = /kernel = /|kernel is not a key of \[run\]
 s/"cx8"\]/"cx9"]/|cx9 is not one of
 s/= "builtin"/= "built-in"/|"built-in": one of native, builtin
 s/^split = 16/splitt = 16/|\[hints.pisco\] splitt

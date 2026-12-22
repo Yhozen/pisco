@@ -9,13 +9,14 @@ WebAssembly, with a native side written for PISCO. Nothing of the app is lifted,
 that adds one to it. It starts, draws, and counts taps, in Node and in Chrome. What it measured is in
 [Measured](#measured). The platform's contract is [spec/platforms/react-native.md](spec/platforms/react-native.md).
 
-## Why not the Android runtime
+## Why not Android's own runtime
 
-PISCO can run an Android app on its lifted Linux with ART ([android.md](android.md)), and a React Native app is an
-Android app. But that way a counter costs what any Android app costs: a kernel, ART, the framework's libraries and
-Skia lifted, 40 s or more to its first frame, and its first lift about 90 minutes on a 4-core machine. The app's own
-code is a 1.5 MB bundle that a JavaScript engine runs. Running that bundle on Hermes in WebAssembly skips everything
-else, and Hermes is the engine it was compiled for, so it runs as it does on a phone.
+A React Native app is an Android app, and PISCO ran one Android app on its own ART and framework, on a lifted Linux
+(removed since: [folded](folded.md#android-on-the-machine)). That way a counter costs what any Android app costs: a
+kernel, ART, the framework's libraries and Skia lifted, 40 s or more to its first frame, and its first lift about 90
+minutes on a 4-core machine. The app's own code is a 1.5 MB bundle that a JavaScript engine runs. Running that bundle
+on Hermes in WebAssembly skips everything else, and Hermes is the engine it was compiled for, so it runs as it does
+on a phone.
 
 What it costs: React Native's native side is ours, so an app works only as far as that side has what it asks for
 ([What it has](#what-it-has)). An app with native code of its own (a native module in Kotlin or C++) does not run

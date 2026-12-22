@@ -14,7 +14,7 @@ import { GPU } from './cmd.gen.js';
 import { Ring, words } from './ring.js';
 import { memWrite, memFill, memCopy, memWait } from './memops.js';
 import { Counts, EXECUTE_LATE } from './counts.js';
-import { sentBook, rangesWith, rangesWithout, rangesPart, word4, WRITE_ONLY } from './sent.js';
+import { sentBook, rangesWith, rangesWithout, rangesPart, word4, WRITE_ONLY, READ_LATE } from './sent.js';
 import { overComputeLimits } from './compute-limits.js';
 import { pipelineLayouts, sampledIn, ofDirect3D11 } from './layouts.js';
 import { startExplicit } from './explicit.js';
@@ -691,6 +691,13 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   };
   const said = new Set();
   const once = (k, text) => { if (!said.has(k)) { said.add(k); log(text); } };
+  // DepthClipEnable off: a triangle nearer than the near plane, or past the far one, is drawn, its depth clamped to the
+  // viewport's range (a sun's shadow map: casters between the sun and the map's box). WebGPU's depth-clip-control
+  const unclipped = (raster) => {
+    if (raster.clip) return false;
+    if (device.features.has('depth-clip-control')) return true;
+    once('depth clip', 'gpu: a pipeline without depth clipping on a device without depth-clip-control: triangles past the near and far planes are cut'); return false;
+  };
   const programmable = (p, sh, slot, stage, ysign = -1, texels = '') => {
     const out = { module: sh.module, entryPoint: 'main' }, constants = {};
     for (const kv of texels ? texels.split(',') : []) { const [k, f] = kv.split('='), [s, name] = k.split('.'); if (+s === slot && name[0] !== '~') (out.constants = constants)[name] = +f; }
@@ -864,7 +871,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const desc = {
       layout: 'auto',
       vertex: { ...programmable(p, named(vs), 0, 'vertex', k.ysign, texels), buffers },
-      primitive: { topology, cullMode: [null, 'none', 'front', 'back'][p.raster.cull] || 'none', frontFace: p.raster.ccw ? 'ccw' : 'cw', unclippedDepth: false },
+      primitive: { topology, cullMode: [null, 'none', 'front', 'back'][p.raster.cull] || 'none', frontFace: p.raster.ccw ? 'ccw' : 'cw', unclippedDepth: unclipped(p.raster) },
       multisample: { count: samples, mask: p.sampleMask >>> 0, alphaToCoverageEnabled: !!p.blend.a2c && (!outs || outs.has(0)) },
     };
     if (topology.endsWith('strip') && ibFormat) desc.primitive.stripIndexFormat = ibFormat;
@@ -1019,7 +1026,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   async function execute(at, n) {
     // (a view of the ring, not a copy: the ring's room is reused only once the record is handled, after execute; no
     // record keeps a view of its words past itself. The copy was 4.6 % of vkdraws' page)
-    g.refresh(); const w = g.u32.subarray(at / 4, at / 4 + (n >> 2)), late = g.u32[at / 4 - 1] >= EXECUTE_LATE;   // (late: the app waits for its queries' counts by GPU_H_SETTLED)
+    g.refresh(); const w = g.u32.subarray(at / 4, at / 4 + (n >> 2)), late = g.u32[at / 4 - 1] >= EXECUTE_LATE;   // (late: the app waits for its queries' counts and its GPU_RESOURCE_READ_LATE buffers' bytes by GPU_H_SETTLED)
     const st = { pso: null, root: [null, null], rs: [undefined, undefined], args: [[], []], rts: [], dsv: null, vp: null, sc: null, topo: 4, vbs: [], ib: null, blend: [1, 1, 1, 1], stencil: 0, bias: null, active: new Set() };
     const clears = new Map(), clearAt = new Map(); // a clear's values and its view, by the key of its target
     cTop = 1; cWords.fill(0, 0, 64);
@@ -1742,7 +1749,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         for (let k = 0; k < dep; k++) for (let r = 0; r < f.rows; r++) enc.copyBufferToBuffer(s.gpu, off + f.at(k, r), staging, (k * f.rows + r) * ap, f.rowBytes);
         enc.copyBufferToTexture({ buffer: staging, bytesPerRow: ap, rowsPerImage: f.rows }, dst, size);
       } else if (s.backing) {
-        await flush();   // (the buffer's bytes as the work before left them; the texture's earlier use first)
+        await flushHome();   // (the buffer's bytes as the work before left them; the texture's earlier use first)
         writeTex(dst, guestBytes(s.backing + off, f.span), { bytesPerRow: sl.pitch, rowsPerImage: f.perImage }, size);
       } else skip('a copy to a texture from rows that are not 4-byte aligned in a buffer only the GPU has');
     }
@@ -1762,7 +1769,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         }
         wrote(d, dl.offset, f.span);
       } else if (d.backing) {
-        await flush();
+        await flushHome();
         const ap = Math.ceil(f.rowBytes / 256) * 256, staging = device.createBuffer({ size: ap * f.rows * dep, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), ce = device.createCommandEncoder();
         ce.copyTextureToBuffer(src, { buffer: staging, bytesPerRow: ap, rowsPerImage: f.rows }, size);
         device.queue.submit([ce.finish()]);
@@ -1774,9 +1781,15 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         staging.unmap(); staging.destroy();
       } else skip('a copy from a texture to rows that are not 4-byte aligned in a buffer only the GPU has');
     }
-    // the segment so far goes to the GPU; what it wrote of guest memory comes back before this returns
-    const flush = async () => {
+    // The segment so far goes to the GPU. What it wrote of guest memory comes back before this returns, but for two
+    // things a late list's app waits for by GPU_H_SETTLED, with which the page reads on: the counts of queries, and at
+    // the list's end (`end`) the bytes of GPU_RESOURCE_READ_LATE buffers. Only Direct3D 11's front end says a list is
+    // late or marks a buffer so: Direct3D 12's and Vulkan's lists wait here as they did (their fences count on it), and
+    // Direct3D 9 and OpenGL do not come here (explicit.js).
+    // Work of a later segment that takes such a buffer's bytes from guest memory waits until they have landed
+    const flush = async (end = false) => {
       endPass(); flushClears();
+      if (counts.homes) for (const r of uploads.keys()) if (r.owed) { await counts.last; break; }
       if (uniforms) for (let b = 0; b * UNIFORMS < cTop; b++) { const n = Math.min(UNIFORMS, cTop - b * UNIFORMS) * 64; device.queue.writeBuffer(uniformBuffer(b), 0, cWords, b * UNIFORMS * 64, n); book.count('constants', 4 * n); }
       // each buffer's ranges merged first: they all read guest memory now, so overlaps carry the same bytes (a root
       // CBV has no size and reads 64 KiB from its offset; one draw each into a constant ring made that 48 MB a frame)
@@ -1816,17 +1829,21 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       stats.segments++;
       if (probe) await probe.flushed();
       const tmp = temps; if (tmp.length) device.queue.onSubmittedWorkDone().then(() => { for (const b of tmp) b.destroy(); });
-      const asked = counts.take(), n = qn;
-      if (late && asked.length && (staging ? qAt >= 0 && back.length === 1 : counts.due)) {
+      const asked = counts.take(), n = qn, homes = back.filter(([r]) => r.backing), owes = end && homes.length > 0 && homes.every(([r]) => r.flags & READ_LATE);
+      if (late && (owes || (!homes.length && asked.length && (staging || counts.due)))) {
         // nothing but counts to read back, which the app waits for by GPU_H_SETTLED: the page reads on meanwhile. (It
         // waited here: at BioShock Remastered's dock 8.8 of a frame's 22.5 ms, the GPU idle while the page encoded and
         // the page while the GPU drew)
-        const s = staging, read = s && s.mapAsync(GPUMapMode.READ).then(() => { stats.readbacks++; const c = new BigUint64Array(s.getMappedRange().slice(0)); s.unmap(); s.destroy(); return c; });
+        // The bytes of buffers the same: a game that copied 24 bytes to read held the page up for 13.5 of a frame's 32 ms.
+        // A buffer destroyed since is not written (its memory may be another's by now)
+        let got = null;
+        const s = staging, read = s && s.mapAsync(GPUMapMode.READ).then(() => { stats.readbacks++; got = new Uint8Array(s.getMappedRange().slice(0)); s.unmap(); s.destroy(); return qAt < 0 ? null : new BigUint64Array(got.buffer.slice(qAt, qAt + 8 * n)); });
+        const land = owes && [homes.map(([r]) => r), () => { g.refresh(); for (const [r, a, size, to] of homes) if (res.get(r.id) === r) { const b = got.subarray(to, to + size); new Uint8Array(g.buf, r.backing + a, size).set(b); if (r.shadow) copies.put(r.shadow, a, b); } }];
         begin();
-        const full = counts.later(asked, read); if (full) await full;
+        const full = counts.later(asked, read, land); if (full) await full;
         return;
       }
-      if (asked.length && counts.due) await counts.last;
+      if ((asked.length && counts.due) || (homes.length && counts.homes)) await counts.last;   // (what was asked first is written first)
       // (a device that is lost gives nothing back: guest memory stays as it is, and the ring is read on)
       if (staging && await staging.mapAsync(GPUMapMode.READ).then(() => true, () => false)) {
         stats.readbacks++;
@@ -1838,6 +1855,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (asked.length) counts.write(asked, seen);
       begin();
     };
+    // ... and everything owed has landed: before the CPU's side of the back end reads or writes guest memory itself
+    const flushHome = async () => { await flush(); if (counts.homes) await counts.last; };
     // Between two sets of targets, in a list whose app waits for its counts by GPU_H_SETTLED: the draws so far are sent
     // once they are PART_DRAWS, so that the GPU begins while the page encodes the rest (of 300 draws, more frames came
     // late to the screen; of 500, fewer frames a second); and while counts are owed the thread is let go each PART_MS,
@@ -1957,20 +1976,20 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
           break;
         }
         case GPU.L_QUERY_RESOLVE: counts.resolve(a[0], a[1], a[2], a[3], a[4], u64(a[5], a[6])); break;
-        case GPU.L_MEM_WRITE: await flush(); memWrite(g, a); await homeAt(u64(a[0], a[1]), a[4]); break;
-        case GPU.L_MEM_FILL: await flush(); memFill(g, a); await homeAt(u64(a[0], a[1]), u64(a[2], a[3])); break;
-        case GPU.L_MEM_COPY: await flush(); memCopy(g, a); await homeAt(u64(a[0], a[1]), u64(a[4], a[5])); break;
+        case GPU.L_MEM_WRITE: await flushHome(); memWrite(g, a); await homeAt(u64(a[0], a[1]), a[4]); break;
+        case GPU.L_MEM_FILL: await flushHome(); memFill(g, a); await homeAt(u64(a[0], a[1]), u64(a[2], a[3])); break;
+        case GPU.L_MEM_COPY: await flushHome(); memCopy(g, a); await homeAt(u64(a[0], a[1]), u64(a[4], a[5])); break;
         case GPU.L_BUFFER_HOME: {   // (a report of a write with nothing held: no promise, at thousands a frame)
           const r = res.get(a[0]); if (!r) break;
           if (holding.has(r) || r.held?.length) await home(r, u64(a[1], a[2]), u64(a[3], a[4]), a[5]); else book.reported(r, u64(a[1], a[2]), u64(a[3], a[4]));
           break;
         }
-        case GPU.L_MEM_WAIT: await flush(); await memWait(g, a, log); break;
+        case GPU.L_MEM_WAIT: await flushHome(); await memWait(g, a, log); break;
         default: break;
         }
       }
     }
-    await flush();
+    await flush(true);
     stats.executes++;
   }
   let pending = []; // (work a fence waits for besides the queue's; readbacks now finish inside execute)

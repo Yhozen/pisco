@@ -391,15 +391,35 @@ downloads installed) is GOG's code, unchanged ([above](#the-stores)).
 
 The recipe's registry holds `EnableDX12 = 0`, `Tessellation = 0` and `FirstRun = 0`, and its arguments `-nolauncher`.
 Without `FirstRun` the game takes the start for its first and writes its own choice over all of `Graphics`,
-`Tessellation = 1` with it. Given the three it kept them and wrote the rest itself, the size of the screen the base
-shows among it (1920x1080, 60 Hz): so the recipe names no size. What a player changes wins over the recipe at the next
-start: tried with `Tessellation` 1, a size of 1280x720 and lower shadows in the kept registry, which two further starts
-left as they were (in Node, 2026-12-21).
+`Tessellation = 1` with it. Given the three it kept them and wrote the rest itself. What a player changes wins over
+the recipe at the next start: tried with `Tessellation` 1, a size of 1280x720 and lower shadows in the kept registry,
+which two further starts left as they were (in Node, 2026-12-21), and with anti-aliasing off, applied in the game's
+menu 2 s before the tab was closed (in Chrome, 2026-12-22).
 
-What a tab needs, as measured in Chrome on a Mac with 16 GB, at 1920x1080 without tessellation (footprints of the
-tab / of Chrome's GPU process, 2026-12-21): about 4.0 / 2.1 GB at the opening film, 5.8 / 3.7 GB after five minutes
-in the first level, still rising slowly. The module's memory is 3.8 to 3.9 GB of the tab's from the film on. A
-computer with less was not tried.
+**The game draws its scene at 1280x720.** The recipe's `display = "1280x720"` lets DXGI offer the modes that fit in it,
+and the game writes the largest of them as `FullscreenWidth` and `FullscreenHeight`; its RESOLUTION setting offers
+nothing larger. Its window and its swap chain are 1920x1080, the base's screen, and its last pass scales the scene up to
+them. Speeds and memory on this page are for 1280x720 unless they say otherwise. The memory given here
+before 2026-12-22 was called that of 1920x1080, which was the swap chain's size, not the scene's.
+
+Measured on 2026-12-22 in headless Chrome on an M1 with 16 GB, without tessellation, no build running, spans of 30 s
+on the first mountain:
+
+| Scene | Frames a second | Median frame | GPU busy | Tab / GPU process |
+|---|---|---|---|---|
+| 1280x720, on the ridge and climbing, 11 minutes | 27.5 to 32.7 | 31 to 33 ms | 82 to 84 % | 3.7 to 4.1 / 3.3 to 3.6 GiB |
+| 1280x720, hanging on the ledge | 28.5 to 29.8 | 32 ms | 83 % | 3.9 / 3.5 GiB |
+| 1920x1080, hanging on the ledge, 6 minutes | 22.4 to 22.6 | 43 ms | 92 % | 3.8 / 3.8 GiB |
+
+- The memory is highest for about half a minute after a level is loaded: 4.6 / 3.8 GiB at 1280x720, 4.4 / 4.1 GiB at
+  1920x1080. It did not grow over 11 minutes. A computer with less than 16 GB was not tried.
+- 1920x1080 was measured with a module that differs in the display's two numbers only. With them and no size kept, the
+  game takes 1920x1080 by itself.
+- These are from before 2026-12-22's change to buffers read back
+  ([ezengine.md](ezengine.md#a-buffer-read-back-while-the-page-reads-on)). With it the ledge at 1280x720 ran at 33.8
+  frames a second where the same build without it ran at 30.2 to 30.5 (median frame 27 ms, not 31; the GPU 93 % busy).
+- With anti-aliasing off (FXAA is what the game chooses) the ridge ran at 33 to 34 frames a second, for a minute and a
+  half.
 
 ## The plan
 
@@ -520,7 +540,7 @@ On the M1, the run takes about a second from Node's start to the stop. In order:
 - The window: a popup, 1920x1080 at 0,0. Raw input for the keyboard and the mouse. XInput 1.4 and 9.1.0 are not
   found, so there is no pad.
 - The swap chain: 1920x1080, format 29 (`R8G8B8A8_UNORM_SRGB`), 1 buffer. Then a 1280x720 texture of format 26
-  (`R11G11B10_FLOAT`), a render target that shaders read.
+  (`R11G11B10_FLOAT`), a render target that shaders read: the scene's own size.
 - The stop: `hid.dll!HidD_GetHidGuid`, called from a thread of the exe that lists the HID devices.
 
 Without `SW_STRICT`, the start goes past HID and SETUPAPI's device lists, `SetPriorityClass` and
