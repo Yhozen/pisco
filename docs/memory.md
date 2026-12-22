@@ -78,6 +78,28 @@ and a copy trap at the first or second page of every run. In Chrome 159 the same
 added by an earlier growth. A larger region may still have pages that are new: the thread that asked for it can use
 them, and another one can after its next call.
 
+**What the reserve does not cover.** A thread that the system stops for as long as others need to take more than 32 MiB
+comes back with a note older than the reserve. `calloc` was hit by it: between the start of the library's `malloc` and its
+lock nothing renews the note, so the block could lie in memory the thread did not know of, and the fill trapped. (Waiting
+for the lock is safe: the loop looks at every turn.) Seen once in CI on 2026-12-22, in `memgrow` itself, and forced since
+by `fixtures/memgrow/note.c`, the runtime before the fix, runs that trapped. Node 24 on CI's machine at wasm32; Chrome
+159.0.8154.113, headless, on one Mac, at wasm32 and wasm64 together:
+
+| what the thread does in the new memory | Node | Chrome | now |
+|---|---|---|---|
+| takes blocks with `calloc`, 16 threads, beside 48 MiB of regions at a time | 15 of 40 | 0 of 20 | covered (0 of 40) |
+| `rep stosb` on a pointer another thread hands it, after a long fill of its own | 5 of 5 | 0 of 20 | not covered |
+| `lock xadd` there | 5 of 5 | 0 of 20 | not covered |
+| the C library's `memset` there, a call | 0 of 5 | 0 of 6 | safe |
+| a plain store there | 0 of 5 | 0 of 6 | safe |
+
+The last four hold the thread in one long fill while 160 MiB are added, so they do not depend on chance. On that Mac Node
+trapped in 12 of 12 runs of `rep stosb` and `lock xadd`, wasm64 included. So Chrome differs, not the machine. Why is not known,
+and another version of Chrome or another browser may do as Node does. Since then the runtime
+compares the end of each block and region it takes with the note, and renews it if it is older (`rt_memory_seen`,
+`rt/rt.h`). **Not covered but by the reserve:** the copy inside the library's `realloc` when it moves a block, and an
+atomic, `rep stosb` or `rep movsb` of the app on memory that another thread took. `malloc`'s own headers are plain stores.
+
 **`malloc`'s heap.** wasi-libc's `malloc` assumes that nobody else grows the memory: it asks for a piece in two parts,
 and reads the end of a new piece from `sbrk(0)`. Regions break both. So 64-bit apps have an `sbrk` of their own, under which
 it asks for whole pieces, and which answers with the end of its last piece. A 32-bit app has no such regions: its
@@ -86,7 +108,8 @@ it asks for whole pieces, and which answers with the end of its last piece. A 32
 Until 2026-12-21 `span_take` read the memory's size and took the pages after it, and `malloc` had the C library's `sbrk`.
 `fixtures/memgrow` (`tests/run.sh memgrow`): threads that take blocks and regions at once. With the old code its first
 version failed in each of 10 runs, 64-bit: about 600 of 7,600 pieces lay on another. With one owner but no reserve, 6 of 70
-runs trapped in `calloc`, in Node; with the reserve, none of 60. The program as it is now finds the race in every run too
+runs trapped in `calloc`, in Node; with the reserve, none of 60, which was too few: CI saw one
+(above). The program as it is now finds the race in every run too
 (5 of 5), and the missing reserve in 3 of 30 at wasm32 and 5 of 30 at wasm64: a single pass says little about that one. Its
 32-bit build passes on the old code as well.
 
