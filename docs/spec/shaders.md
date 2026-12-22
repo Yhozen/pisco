@@ -259,8 +259,8 @@ It is left as WebGPU does it (tested after the shader), and the log says so once
 - The stencil test counts what fails the depth test: a pixel discarded there would not be counted.
 - The draw has a depth bias (constant or slope): the fixed test adds it to the depth, and by WebGPU's text the shader is
   given the depth without it. A decal on a wall would be dropped.
-- The draw is not clipped at the near and far planes (`DepthClipEnable` false) and its viewport's depths are not 0 to 1:
-  the fixed test holds the depth between them, the shader only between 0 and 1.
+- The draw is not clipped at the near and far planes (`DepthClipEnable` false), and the shader was drawn so with 16 other
+  ranges of depth. The fixed test holds the depth between the viewport's ends, so the shader is made with them in it.
 
 A stencil test that is not `always` stays after the shader too: no shader can read the pass's stencil while the pass
 writes it. The depth test before it still holds.
@@ -352,7 +352,8 @@ time (`web/gpu/pipelines.js`; [rendering.md](../rendering.md#pipelines)). A reci
   in JSON, on one line, with each stage's `module` given by its shader's name: the digest of its translation
   (`<digest>.wgsl`), then `|s` when its bindings were moved up by 500 (a pixel shader whose root signature gives the
   stages parameters of their own), `|a=<register>=<register>,...` when registers of its textures were read through
-  another's (more sampled textures than a stage takes), `|e=<comparison>` when the depth test was put into it ([above](#the-tests-before-the-shader)).
+  another's (more sampled textures than a stage takes), `|e=<comparison>` when the depth test was put into it, with
+  `:<near>:<far>` after it where the depth is held between other ends than 0 and 1 ([above](#the-tests-before-the-shader)).
 - The lines are most used first, then first met first. A host keeps at most 16,384.
 
 It holds no shader and nothing of the app but its shaders' digests and the state its draws were made with (formats,

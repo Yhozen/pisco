@@ -469,7 +469,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     through: sh.through && new Set([...sh.through].map((k) => { const [g, b] = k.split('/'); return `${g}/${+b + STAGE_SHIFT}`; })),
   }, sh);
   // A pixel shader whose tests come before it ([earlydepthstencil]) with the depth test in it (dxbc2wgsl.js): cmp, the
-  // pipeline's comparison. What it is tested against is the pass's own depth, which such a pass only reads (beginPass)
+  // pipeline's comparison, with the ends the depth is held between where they are not 0 and 1. What it is tested against is the pass's own depth, which such a pass only reads (beginPass)
   const testedFirst = (sh, cmp) => {
     const m = (sh.earlies ??= new Map()), k = `${EARLY_DEPTH.group}/${EARLY_DEPTH.binding}`; let v = m.get(cmp);
     if (!v) { const code = earlyDepth(sh.code, cmp); m.set(cmp, v = formOf(sh, `e=${cmp}`, () => code, { code, info: { ...sh.info, resources: [...sh.info.resources, { kind: 'depth', space: 0, register: 0, count: 1, ...EARLY_DEPTH }] }, types: { ...sh.types, [k]: 'texture_depth_2d' } })); }
@@ -477,16 +477,17 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   };
   // The comparison to put into it, '' for none: a test that passes always, or one that cannot be told there: a pipeline
   // that writes depth (the pass then cannot read it), several samples, a stencil that counts what fails the depth test,
-  // and where the depth tested is not the one the shader is given: with a depth bias (k.bias, or the pipeline's), or
-  // without depth clipping, held at the ends of a viewport that are not 0 and 1 (k.range; 0 and 1: earlyDepth does it)
+  // and a depth bias (k.bias, or the pipeline's), which the depth the shader is given is without. Without depth clipping
+  // the test holds the depth between the viewport's ends (k.range), and so does the shader: a form of it for each two
+  // ends, 16 at most (an app that moves them each frame would have a pipeline made each frame)
   const earlyTest = (p, ps, depthFormat, samples, k) => {
     if (!ps?.info.early || !depthFormat || !p.depth.enable) return '';
     const cmp = COMPARE[p.depth.func] || 'less', st = p.depth.stencil && depthFormat.includes('stencil'), op = (f) => STENCIL_OP[f.depthFail] || 'keep', func = (f) => COMPARE[f.func] || 'always';
     const biased = k.bias ? k.bias[0] || k.bias[2] : p.raster.bias || p.raster.slope;
-    const no = samples > 1 ? 'several samples' : p.depth.write ? 'the draw writes depth' : biased ? 'a depth bias' : k.range && unclipped(p.raster) ? 'no depth clipping, and a viewport whose depths are not 0 to 1' : st && (op(p.depth.front) !== 'keep' || op(p.depth.back) !== 'keep') ? 'its stencil counts what fails the depth test' : '';
+    const no = samples > 1 ? 'several samples' : p.depth.write ? 'the draw writes depth' : biased ? 'a depth bias' : k.range && !ps.earlies?.has(cmp + k.range) && ps.earlies?.size >= 16 ? 'no depth clipping, and more than 16 ranges of depth' : st && (op(p.depth.front) !== 'keep' || op(p.depth.back) !== 'keep') ? 'its stencil counts what fails the depth test' : '';
     if (cmp !== 'always' && no) once(`early|${ps.digest}|${no}`, `gpu: shader ${ps.digest} asks for the tests before it; tested after it: ${no}`);
     else if (st && (func(p.depth.front) !== 'always' || func(p.depth.back) !== 'always')) once(`early|${ps.digest}|stencil`, `gpu: shader ${ps.digest} asks for the tests before it; its stencil is tested after it`);
-    return no || cmp === 'always' ? '' : cmp;
+    return no || cmp === 'always' ? '' : cmp + k.range;
   };
   // A shader that declares more sampled textures than the stage may have (WebGPU's 16, SwiftShader's and many GPUs':
   // an ezEngine forward pixel shader declares and reads 17) is made again, per draw, with the registers bound to the
@@ -813,13 +814,13 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     return out.join('+');
   };
   // What a draw's pipeline is keyed by besides its pipeline state, the pass and its index buffer: the topology, the
-  // vertex buffers' strides, the depth bias, for SPIR-V the viewport's direction, and without depth clipping whether the
-  // viewport's depths are others than 0 to 1 (earlyTest). Taken when the draw is met (the
+  // vertex buffers' strides, the depth bias, for SPIR-V the viewport's direction, and without depth clipping the
+  // viewport's depths where they are not 0 to 1 (earlyTest). Taken when the draw is met (the
   // records after it go on changing st while its pipeline is made). s: st, or the state a scout keeps (execute)
-  const rangeOf = (p, vp) => !p.raster.clip && !!vp && (vp[4] !== 0 || vp[5] !== 1);
+  const unit = (x) => Math.max(0, Math.min(1, x)), rangeOf = (p, vp) => (p.raster.clip || !vp || (vp[4] <= 0 && vp[5] >= 1) ? '' : `:${unit(vp[4])}:${unit(vp[5])}`);   // (as setViewport is given them)
   const drawKeys = (p, s) => ({ range: rangeOf(p, s.vp), topo: s.topo, strides: p.elements.map((e) => s.vbs[e.slot]?.stride ?? 0), bias: s.bias, ysign: p.spirv && s.vp && s.vp[3] < 0 ? 1 : -1 });
   const keyIn = (p, k, colorFormats, depthFormat, samples, ibFormat, alias, texels) =>
-    `${p.id}|${k.topo}|${k.strides.join(',')}|${ibFormat ?? ''}|${colorFormats.join(',')}|${depthFormat}|${samples}|${k.bias ? k.bias.join('/') : ''}${k.range ? 'r' : ''}|${alias}${p.spirv ? `|${k.ysign}|${texels}` : texels ? `|${texels}` : ''}`;
+    `${p.id}|${k.topo}|${k.strides.join(',')}|${ibFormat ?? ''}|${colorFormats.join(',')}|${depthFormat}|${samples}|${k.bias ? k.bias.join('/') : ''}${k.range}|${alias}${p.spirv ? `|${k.ysign}|${texels}` : texels ? `|${texels}` : ''}`;
   const sameStrides = (elements, vbs, strides) => { for (let k = 0; k < elements.length; k++) if ((vbs[elements[k].slot]?.stride ?? 0) !== strides[k]) return false; return true; };
   // the pipeline renderPipeline made before for these, without waiting (undefined: not made yet; null: it failed)
   function knownPipeline(p, st, colorFormats, depthFormat, samples, ibFormat, alias = '', texels = '') {

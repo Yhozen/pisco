@@ -887,11 +887,15 @@ export function translate(bytes, { clipDistances = true } = {}) {
 // nothing. WGSL has no such attribute, and a shader that writes a buffer is tested after it. The translation marks the
 // place (a comment: without a depth to test it is as it was); earlyDepth() puts the depth test there, against the
 // pass's own depth, bound read-only (docs/spec/shaders.md#the-tests-before-the-shader). cmp: WebGPU's name of the
-// pipeline's comparison. (clamp: a triangle not clipped at the near and far planes is tested so, in a viewport of 0 to 1)
+// pipeline's comparison, or `<comparison>:<near>:<far>`: a triangle that is not clipped at the near and far planes is
+// tested with its depth held between the viewport's (0 and 1 when they are not given)
 const EARLY = '// (the depth test comes first)', OP = { less: '<', 'less-equal': '<=', greater: '>', 'greater-equal': '>=', equal: '==', 'not-equal': '!=' };
 export const EARLY_DEPTH = { group: 1, binding: 499 };   // (past Direct3D 11's registers, under a stage's own, backend.js)
-export const earlyDepth = (wgsl, cmp) => wgsl.replace(EARLY, `if (!(${cmp === 'never' ? 'false' : `clamp(i.pos.z, 0.0, 1.0) ${OP[cmp]} textureLoad(early_depth, vec2<i32>(i.pos.xy), 0)`})) { discard; }`)
-  + `\n@group(${EARLY_DEPTH.group}) @binding(${EARLY_DEPTH.binding}) var early_depth: texture_depth_2d;\n`;
+export function earlyDepth(wgsl, test) {
+  const [cmp, near = 0, far = 1] = test.split(':');
+  return wgsl.replace(EARLY, `if (!(${cmp === 'never' ? 'false' : `clamp(i.pos.z, f32(${near}), f32(${far})) ${OP[cmp]} textureLoad(early_depth, vec2<i32>(i.pos.xy), 0)`})) { discard; }`)
+    + `\n@group(${EARLY_DEPTH.group}) @binding(${EARLY_DEPTH.binding}) var early_depth: texture_depth_2d;\n`;
+}
 
 // The WGSL of a vertex shader that writes clip distances, without them (for a device without 'clip-distances'): the
 // three lines translate() wrote for them go, and Direct3D's clipping with them
