@@ -173,6 +173,7 @@ export function sentBook({ memory, wide, g, log, write = null, verify = false })
   };
 
   // whether all of a buffer is current (a static one after its first frame): nothing any work reads of it is to be sent
+  // (asked without `sends`: r.unsent is there only on a buffer for which that is true, and the flags it asks never change)
   const settled = (r) => r.unsent === 0 && !r.held?.length && !verify;
   // [x, y) of a buffer whose sent bytes are kept, held by nothing: its blocks that are not current sent, and marked so
   const blocks = (r, x, y) => {
