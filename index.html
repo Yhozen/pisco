@@ -16,6 +16,12 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>In the browser, what a thread says goes to the page only <span class="d">2026-12-21</span><span class="tag">PR #465</span></h3>
+<p>The workers of an app's threads spoke to the page on a channel that each of them listened to as well. A worker that
+waits, or runs the app's code, never took the others' messages, and they stayed in memory for as long as it lived. A
+program of our own that prints 20,000 lines left the tab at 2.6 GB; it is at 0.3 GB now. Each worker now speaks to the
+page on its own port. An app that says little gained little: a stored file's bytes were never held more than once.</p>
+
 <h3>In the browser, a thread's worker ends with the thread <span class="d">2026-12-21</span><span class="tag">PR #462</span></h3>
 <p>Each of an app's threads runs in a worker of the page. When a thread ended, its worker stayed, with its own instance of
 the app's code. An app that starts a thread every few seconds, as Rise of the Tomb Raider does, held one more each time.
