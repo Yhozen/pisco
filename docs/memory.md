@@ -49,6 +49,45 @@ read against those there, and stops if a wrapper still cuts a pointer or a size;
 sleeps five times 20 ms and checks the time (0 ms with the old library with the high heap, `tests/run.sh memory64`).
 A new folder name, so the old library is not used by mistake.
 
+## Who may grow the memory (2026-12-21)
+
+Every thread of an app shares one memory. **One function hands out new memory, under one lock: `rt_memory_take`
+(`rt/core.c`).** Nothing else in the runtime calls `memory.grow`, or takes the memory's size for the place of new pages.
+
+| who asks it | for what | what it holds then |
+|---|---|---|
+| `sbrk`, called by `malloc` only (`rt/core.c` for 64-bit apps, `rt/process.c` for 32-bit ones) | the C heap and everything the runtime allocates | `malloc`'s lock |
+| `span_take`, 64-bit apps | regions of 1 MiB and more | `mem_lock` |
+| the loader, by `rt_memory_past` | the place of an image linked above the runtime | nothing: there is one thread yet |
+
+`end_lock` is the last one taken: nothing is locked under it. Two exceptions grow the memory without it, before the
+app has a thread: the host for a snapshot (`web/state.mjs`), and the C library's own `sbrk` in the bases that are
+neither 64-bit nor Windows.
+
+**The end and the size.** `rt_memory_end()` is where the memory handed out ends. The module's memory goes on past it: when
+less than 32 MiB is left there, it is grown to 64 MiB. Near the module's most, it is grown by just what is needed, and
+a request fails only when that fails. The memory figures of the logs (`SW_D3D11_STATS`, a refused allocation) are the end,
+as before. The size a browser or `memory.size` shows is up to 64 MiB more; those pages are untouched.
+
+**Why ahead.** V8 lets a thread use pages that another has just added in plain loads and stores only. Its atomics,
+`memory.copy` and `memory.fill` (`memcpy`, `memset`, `calloc`) check against the thread's own note of the memory's
+size and trap ("memory access out of bounds") until it is renewed. `memory.size` reads the same note. A call to a function
+renews it, and so does `memory.grow(0)`. Measured in Node 24 with 80 lines of C and none of the runtime, a page added on
+one thread and used at once on another, wasm32 and wasm64: 10,000 of 10,000 pages work with a store; an atomic add, a fill
+and a copy trap at the first or second page of every run. With the reserve, a page of a request of 32 MiB or less was
+added by an earlier growth. A larger region may still have pages that are new: the thread that asked for it can use
+them, and another one can after its next call.
+
+**`malloc`'s heap.** wasi-libc's `malloc` assumes that nobody else grows the memory: it asks for a piece in two parts,
+and reads the end of a new piece from `sbrk(0)`. Regions break both. So 64-bit apps have an `sbrk` of their own, under which
+it asks for whole pieces, and which answers with the end of its last piece. A 32-bit app has no such regions: its
+`sbrk` gives the addresses it gave.
+
+Until 2026-12-21 `span_take` read the memory's size and took the pages after it, and `malloc` had the C library's `sbrk`.
+`fixtures/memgrow` (`tests/run.sh memgrow`) has both faults: four threads that take blocks and four that take regions, and
+blocks handed from thread to thread. The first part failed in each of 10 runs then: about 600 of 7,600 pieces lay on
+another.
+
 ## In Chrome (MEM1, 2026-12-06)
 
 The page reads the memory import as Node does (`web/browser/main.js`): a 64-bit module gets a 64-bit shared memory
