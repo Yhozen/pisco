@@ -232,6 +232,20 @@ void vfs_close(VFile *f) {
   }
   free(f->ahead); free(f);
 }
+// A file the runtime itself keeps with the app's, by the same calls (the registry: rt/windows/registry.c). Its name's
+// first part is no mount a path of the app's leads to (persistent), so the app has no such file. rt_own_find: its
+// size, or -1 without one; `index` is for rt_own_read, which copies it whole. No memory is taken here
+s64 rt_own_find(const char *own, u32 *index) {
+  char name[1024];
+  for (u32 i = 0;; i++) {
+    name[0] = 0; s64 size = host_store_info(i, name, sizeof name);
+    if (size < 0) return -1;
+    if (!strcmp(name, own)) { *index = i; return size; }
+  }
+}
+void rt_own_read(u32 index, void *dst) { host_store_read(index, dst); }
+void rt_own_save(const char *own, const void *data, u32 n) { host_store_save(own, (u32)strlen(own), data, n); }
+void rt_own_remove(const char *own) { host_store_remove(own, (u32)strlen(own)); }
 // at the process's end (rt/core.c): what is still open for writing is saved
 void vfs_sync_open(void) {
   pthread_mutex_lock(&vfs_lock);
