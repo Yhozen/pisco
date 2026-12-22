@@ -3,7 +3,9 @@
 // staging buffer by vkCmdCopyBufferToImage (three regions each); one bound as a COMBINED_IMAGE_SAMPLER, the other as a
 // SAMPLED_IMAGE with a separate SAMPLER (nearest filtering, nearest mip). Six quads of 80 x 80 pixels (textures.vert,
 // textures.frag), each one level of one image (textureLod), drawn into a 320 x 240 image and read back: every
-// texel's colour at the centre of its square, and the picture's checksum and five pixels.
+// texel's colour at the centre of its square, and the picture's checksum and five pixels. Then once more, with level 1
+// of the first image cleared (vkCmdClearColorImage) in the same command buffer before the draws, and no draw into it:
+// that quad has the clear's colour, the others their texels.
 #include "common.h"
 #include "textures_vert.h"
 #include "textures_frag.h"
@@ -101,7 +103,17 @@ int main(int argc, char **argv) {
     layout, rp, 0, VK_NULL_HANDLE, -1};
   VkPipeline pipe; check(vkCreateGraphicsPipelines(vk.dev, VK_NULL_HANDLE, 1, &pc, 0, &pipe), "vkCreateGraphicsPipelines");
 
-  VkCommandBuffer scene = cmd_alloc(); cmd_begin(scene, 0);
+  VkCommandBuffer scenes[2];
+  for (int c = 0; c < 2; c++) {
+  VkCommandBuffer scene = scenes[c] = cmd_alloc(); cmd_begin(scene, 0);
+  if (c) {
+    VkClearColorValue red = {{1, 0, 0, 1}}; VkImageSubresourceRange level1 = {VK_IMAGE_ASPECT_COLOR_BIT, 1, 1, 0, 1};
+    image_barrier(scene, tex[0].img, LEVELS, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                  VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+    vkCmdClearColorImage(scene, tex[0].img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &red, 1, &level1);
+    image_barrier(scene, tex[0].img, LEVELS, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT,
+                  VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+  }
   VkClearValue clear = {{{0.4f, 0.4f, 0.4f, 1.0f}}};   // 102,102,102
   VkRenderPassBeginInfo rb = {VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO, 0, rp, fb, {{0, 0}, {W, H}}, 1, &clear};
   vkCmdBeginRenderPass(scene, &rb, VK_SUBPASS_CONTENTS_INLINE);
@@ -114,9 +126,10 @@ int main(int argc, char **argv) {
     vkCmdDraw(scene, 4, 1, 0, 0);
   }
   vkCmdEndRenderPass(scene);
-  check(vkEndCommandBuffer(scene), "vkEndCommandBuffer");
+  if (!c) check(vkEndCommandBuffer(scene), "vkEndCommandBuffer");
+  }
 
-  run_frames(scene, frames, &pic);
+  run_frames(scenes[0], frames, &pic);
   unsigned char *p = read_image(&pic, 0);
   for (int i = 0; i < 2; i++) for (int l = 0; l < LEVELS; l++) {
     int n = 4 >> l, step = 80 / n, right = 1;
@@ -130,7 +143,10 @@ int main(int argc, char **argv) {
   }
   print_picture("", p, W, H);
   if (save) write_png("vktextures.png", p, W, H);
-  printf("vktextures: %d frames\n", frames);
+  free(p); cmd_run(scenes[1]); p = read_image(&pic, 0);
+  printf("vktextures: gpu level 1 cleared, then read: levels 0 to 2");
+  for (int l = 0; l < LEVELS; l++) { const unsigned char *q = p + 4 * ((quad_y(0) + 10) * W + quad_x(l) + 10); printf(" %u,%u,%u,%u", q[0], q[1], q[2], q[3]); }
+  printf("\nvktextures: %d frames\n", frames);
   free(p);
   return 0;
 }

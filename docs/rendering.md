@@ -262,6 +262,11 @@ the pass has.
 - **A buffer that is too small.** A constant buffer has 64 KiB behind it on the GPU, so what a shader declares always
   fits, unless the app binds a buffer it made for something else. WebGPU refused such a group, and the whole list of
   draws with it. Now that draw alone is left out, and the page says how many (`gpu skipped:`).
+- **A group WebGPU refuses all the same** (`web/gpu/group-check.js`) makes its whole list of commands invalid. After the
+  device's first error every group but those of constants is made again, each in an error scope of its own. The log then
+  names a refused group's shaders and what each slot held, once, and its draws alone are left out and counted. The lists
+  sent until WebGPU answers are lost, and what they did once (an upload's mipmaps, say) is not done again. No scope is
+  opened before the first error: one costs about 1.3 us on the page's thread and 20 us until its answer (an M1).
 
 The page says it at the end of a run; seven minutes of BioShock Remastered, with a save loaded: `gpu constants: 1712
 pipelines with a layout of their own, at most 10 constant buffers each, 8 with WebGPU's; 1631 bind groups of constants
@@ -347,6 +352,15 @@ Measured on `fixtures/d3d11-many` (`tests/run.sh gpureplay`, and `gpureplaygfx` 
 
 What a back end sends of a buffer it compares page by page can differ from the live run's by a few pages: the app's
 thread writes the buffer while the live back end reads it.
+
+### Which draw first writes a wrong number
+
+Where a picture turns white, black or full of squares, one draw writes a NaN, an infinity or a number far too large, and
+later ones spread it. `&floatscan=<s>[,<limit>[,<frames>[,<all>]]]` (`web/gpu/floatscan.js`; from the console
+`swGpu.floatScan(<limit>, <frames>, <all>)`) counts them on the GPU after each draw and dispatch, over every texel of the
+float textures it wrote, and logs the draws after which a count grew: the shaders, the texture, the first texel with
+each, the largest value, and what the draw read. With `<all>` every draw, clear and copy is logged in order. A replayed
+capture takes it too. A scanned frame is slow: each draw ends its pass. Off, a draw pays one comparison.
 
 ## Measured
 

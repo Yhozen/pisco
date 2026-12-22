@@ -22,6 +22,8 @@
 //          &stats=1 (the GPU back end's counters every 3 s, and the WebGPU errors by kind when there are new ones)
 //          &passprobe=<s>@<u>,<v>;... (log the full-screen passes of the first frame begun <s> seconds in: each
 //          draw's targets, textures and constant buffers at those points; web/gpu/probe.js)
+//          &floatscan=<s>[,<limit>[,<frames>[,<all>]]] (after each draw of 2 frames begun <s> seconds in, count its float
+//          targets' NaN, infinities and values over the limit, 1000: which draw makes them; web/gpu/floatscan.js)
 //          &state=<name> (the app's saves in a file in OPFS; web/browser/state.js,
 //          loaded only then)
 //          &touch=<controls> (experimental, docs/player.md#touch: the app's gamepad drawn over the picture where there
@@ -213,10 +215,11 @@ async function onShot(f) {
   lastShot = { index: f.index + 1, time: performance.now() };
 }
 // ---- audio: the app's mixer ring (rt/gdk/xaudio2.c) -> an AudioWorklet; recordings read the same ring ----
-async function startAudio(addr) {
-  let ctx;
+let soundOpen = Promise.resolve();   // one context after the other: two worklets on one ring would both write its header
+async function openSound(addr) {
   try {
-    ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+    const old = audioCtx; if (old) { old.onstatechange = null; audioCtx = gain = null; await old.close(); }
+    const ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
     await ctx.audioWorklet.addModule(new URL('audio-worklet.js', import.meta.url));
     const node = new AudioWorkletNode(ctx, 'pisco-ring', { outputChannelCount: [2] });
     node.port.postMessage({ buffer: memory.buffer, addr });
@@ -227,10 +230,17 @@ async function startAudio(addr) {
     // is tried until the browser lets the sound play)
     if (ctx.state !== 'running') {
       const types = ['keydown', 'pointerdown', 'pointerup', 'touchend'];
-      const resume = () => { if (ctx.state === 'running') for (const t of types) removeEventListener(t, resume); else ctx.resume().catch(() => {}); };
+      const resume = () => { if (ctx.state === 'running' || ctx.state === 'closed') for (const t of types) removeEventListener(t, resume); else ctx.resume().catch(() => {}); };
       for (const t of types) addEventListener(t, resume);
     }
   } catch (e) { log(`audio: ${e.message}`); }
+}
+async function startAudio(addr) {
+  // Chrome stopped the whole page and wakes it: with Back and then Forward the app is still in it, and a tab in the
+  // background may be stopped too. From then on Chrome 159 runs a context that has a worklet at half its speed, and
+  // resuming the context does not help. A new one is right
+  document.addEventListener('resume', () => { soundOpen = soundOpen.then(() => openSound(addr)); });
+  await (soundOpen = openSound(addr));
   if (capture) {
     const u32 = new Uint32Array(memory.buffer, addr, 16), cap = u32[2], data = new Float32Array(memory.buffer, addr + 64, cap * 2);
     let read = Atomics.load(u32, 0); const rate = u32[3], lead = 2400;
@@ -538,7 +548,7 @@ function heard(m) {
     if (!device) { log('gpu: no WebGPU device: the app cannot draw'); return; }
     drawn = true;
     if (q.get('SW_GPU_CAPTURE')) gpuCapture = startGpuCapture();
-    startBackend({ memory, ring: m.gpu, wide, device, canvas, dir, log, capture: gpuCapture, passProbe: q.get('passprobe'), onFrame: capture || hashFrames || probe !== null ? onFrame : null, keepAll: hashFrames || probe !== null, onShot,
+    startBackend({ memory, ring: m.gpu, wide, device, canvas, dir, log, capture: gpuCapture, passProbe: q.get('passprobe'), floatScan: q.get('floatscan'), onFrame: capture || hashFrames || probe !== null ? onFrame : null, keepAll: hashFrames || probe !== null, onShot,
       scale: q.get('scale') || 1, aniso: q.get('aniso') || 0, displaySize: (q.get('present') || (+q.get('scale') > 1 ? 'display' : 'frame')) === 'display' ? displaySize : null, before: q.get('SW_GPU_DRAWS') === 'before',
       pipelines: q.get('pipelines') || imagePipelines || 'wait', records: pipelinesText.then((t) => [t]), warm: q.get('warmup') !== '0', foresight: q.get('foresight') !== '0', savePipelines: q.get('warmup') === '0' ? null : savePipelines, shaderStore,
       verify: !!q.get('SW_GPU_VERIFY') && q.get('SW_GPU_VERIFY') !== '0', fetchFile, onPresent: (f) => { const size = `${f.width}x${f.height}`; if (canvas.dataset.frame !== size) canvas.dataset.frame = size; screenSize(f.width, f.height); firstFrame({}); } }).then((s) => {
