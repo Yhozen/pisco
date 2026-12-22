@@ -184,6 +184,7 @@
 #   memgrow  fixtures/memgrow (at 64 and 32 bits): eight threads take 4,000 blocks of the C heap; then four take 4,800
 #            blocks while four take 1,600 regions: no piece lies on another, every byte written is still there. Three
 #            runs each, and three at wasm64 where its C library is (docs/memory.md)
+#            Then fixtures/memgrow/note.c: a thread that is held while others add more memory than the reserve
 #   win32    the 32-bit apps in Node: hello, and the x87 and crt32 apps against what they printed under Wine
 #            (fixtures/*/expected.txt; tools/oracle-wine/oracle.sh run makes them again); the exe with its DLL and
 #            fixtures/cxx as 32-bit llvm-mingw programs, C++ exceptions through their DWARF unwinder included
@@ -750,7 +751,30 @@ memgrow() { # fixtures/memgrow, several times: what it looks for depends on when
       got=$(SW_STRICT=1 timeout 120 node web/run-node.mjs $d/$a-$w/app.wasm $d/$a.exe 2>&1) || { ok=1; echo "memgrow: $a $w failed: $(head -3 <<<"$got" | tr '\n' ' ')"; }
     done
   done
-  [ $ok = 0 ] && echo "memgrow: 64-bit and 32-bit, three runs each: $(tail -1 <<<"$got")"
+  local last said="" n way late
+  last=$(tail -1 <<<"$got")
+  # fixtures/memgrow/note.c: a thread whose note of the memory's size is old. `blocks` must never trap; of the others it
+  # is said how often they do (what the runtime does not cover, docs/memory.md)
+  "$MINGW/bin/x86_64-w64-mingw32-clang" -O1 -Wall fixtures/memgrow/note.c -o $d/note.exe || return 1
+  for w in wasm32 wasm64; do
+    [ $w = wasm32 ] || [ -d "${WASM64_SYSROOT:-$HOME/tools/wasm64-sysroot-34.1}" ] || continue
+    BASE=windows-x64 WIDTH=$w tools/build-app.sh $d/note.exe $d/note-$w > $d/note-$w.build.log 2>&1 || { echo "memgrow: note $w build failed ($d/note-$w.build.log)"; return 1; }
+    said="$said; $w:"
+    for way in blocks stos add memset store; do
+      n=0; late=0
+      for i in 1 2 3 4 5; do
+        got=$(SW_STRICT=1 timeout 120 node web/run-node.mjs $d/note-$w/app.wasm $d/note.exe $way 2>&1) && continue
+        case $got in
+          *"memory access out of bounds"*) n=$((n + 1)); echo "note $w $way, run $i: $(head -3 <<<"$got" | tr '\n' ' ' | cut -c1-300)" ;;
+          *"came too late"*) late=$((late + 1)) ;;
+          *) ok=1; echo "memgrow: note $w $way failed: $(head -3 <<<"$got" | tr '\n' ' ')" ;;
+        esac
+      done
+      said="$said $way $n$([ $late = 0 ] || echo " ($late too late)")"
+      [ $way != blocks ] || [ $n = 0 ] || ok=1
+    done
+  done
+  echo "memgrow: 64-bit and 32-bit, three runs each: $last; an old note of the memory's size, runs of 5 that trapped$said"
   return $ok
 }
 win32api() {
