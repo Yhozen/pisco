@@ -396,7 +396,8 @@
 #   rottr    tests/gfx/rottr.sh: Rise of the Tomb Raider (Windows x64, Direct3D 11) from the user's installed game
 #            (ROTTR_DIR): its code, six images, lifted and compiled for wasm64 with its recipe's choices, then started
 #            in Node, strict: Galaxy's sign-in fails as without a client, Tobii finds no tracker, the Direct3D 11
-#            device and its swap chain are made, and it stops at the first function nothing answers (5 minutes)
+#            device and its swap chain are made, and ROTTR_FRAMES frames are shown (default 900): the first function
+#            nothing answers fails it (5 minutes)
 #   mohaagfx tests/gfx/mohaa-chrome.sh: the menu and level sessions in headless Chrome, the still screens against the
 #            oracle's screenshots (needs out/img-mohaa: the mohaa step; about an hour)
 #   glffp    tests/gfx/gl-ffp.sh: OpenGL's fixed-function shader generator, every key validated by naga
@@ -489,10 +490,11 @@
 #            float views (point, linear, sample_c, sample_c_lz, and read without comparison in the same frame);
 #            blending into R32_FLOAT, R16_FLOAT, R32G32_FLOAT and R32G32B32A32_FLOAT targets; draws while another
 #            thread lets go of buffers; draws of patches, left out and counted; an R11G11B10_FLOAT target drawn and blended into, its levels made,
-#            one resolved, one cleared through an unordered access view. Strict in Node: fixtures/d3d11-draws/expected.txt's lines but the GPU's, 20
+#            one resolved, one cleared through an unordered access view; a vertex shader that reads 11 storage buffers,
+#            one as a uniform one. Strict in Node: fixtures/d3d11-draws/expected.txt's lines but the GPU's, 22
 #            shaders translated, no record inconsistent (a draw with no pipeline state in its list is one)
 #   d3d11drawsgfx  the same in headless Chrome (WebGPU): all the lines (its targets read back), no WebGPU error, no
-#            draw skipped but those of patches; then again without float32-blendable (the page's without=). GPU=host: on the machine's
+#            draw skipped but those of patches and of a view too large; then again without float32-blendable (the page's without=). GPU=host: on the machine's
 #            GPU. Not a default step
 #   d3d11queries  tests/gfx/d3d11-queries.sh: the answers of Direct3D 11's queries, which the back end writes while it
 #            reads on, on fixtures/d3d11-queries (a program of our own), for both widths: a query over several batches,
