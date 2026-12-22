@@ -525,7 +525,8 @@
 #            mask of 0, targets of mixed formats; comparisons against R32_FLOAT, R16_UNORM and depth textures through
 #            float views (point, linear, sample_c, sample_c_lz, and read without comparison in the same frame);
 #            blending into R32_FLOAT, R16_FLOAT, R32G32_FLOAT and R32G32B32A32_FLOAT targets; draws while another
-#            thread lets go of buffers; draws of patches, left out and counted. Strict in Node: fixtures/d3d11-draws/expected.txt's lines but the GPU's, 18
+#            thread lets go of buffers; draws of patches, left out and counted; an R11G11B10_FLOAT target drawn and blended into, its levels made,
+#            one resolved, one cleared through an unordered access view. Strict in Node: fixtures/d3d11-draws/expected.txt's lines but the GPU's, 20
 #            shaders translated, no record inconsistent (a draw with no pipeline state in its list is one)
 #   d3d11drawsgfx  the same in headless Chrome (WebGPU): all the lines (its targets read back), no WebGPU error, no
 #            draw skipped but those of patches; then again without float32-blendable (the page's without=). GPU=host: on the machine's
@@ -614,6 +615,10 @@
 #            sleeps and signals the main thread, one that spins on Sleep(0), while the main thread presents 120
 #            frames) in Node, strict, on the virtual clock: the times it prints are the frames times 16.667 ms plus
 #            what the main thread waited and slept (fixtures/clockthreads/expected.txt), twice
+#   threadsend  tests/threads-end.sh: what a guest thread held goes with it and what it did last is kept, on
+#            fixtures/threads-end (320 threads started and ended, up to eight at once): in Node its numbers, lines and
+#            files; in headless Chrome (skipped without) the same, the files stored by the page, and Chrome's count
+#            of the page's workers, which must be back at the pool's and the main thread's at the end
 #   waits    tests/waits.sh: what a signal does to the threads that wait, on fixtures/waits (a program of our own, at 32
 #            and 64 bits), strict in Node on the host's clock and a virtual one: a thread that waits goes on when
 #            SetEvent is followed at once by ResetEvent, one of four for an auto-reset event and all four for a
@@ -646,7 +651,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard build layout gen pagebuild spec store bigapp relay servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls win32 win32api win64 win64api win64libs seh32 seh32dll ucrt wasapi winaudio rawinput steer clockthreads waits polls dos atari2600 atari800xl linux microvm avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe d3d11draws pipelines d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard build layout gen pagebuild spec store bigapp relay servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls win32 win32api win64 win64api win64libs seh32 seh32dll ucrt wasapi winaudio rawinput steer clockthreads threadsend waits polls dos atari2600 atari800xl linux microvm avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe d3d11draws pipelines d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx userfolders userfoldersgfx registrykept registrykeptgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -1425,6 +1430,7 @@ for s in ${*:-$default}; do case $s in
   rawinput) step rawinput tests/rawinput.sh ;;
   steer)  LINES_SHOWN=2 step steer tests/steer.sh ;;
   clockthreads) step clockthreads tests/clockthreads.sh ;;
+  threadsend) step threadsend tests/threads-end.sh ;;
   waits)  if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  waits: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW step waits tests/waits.sh; fi ;;
   polls)  if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  polls: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
