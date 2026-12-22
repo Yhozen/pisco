@@ -1935,7 +1935,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     let copiedHome = false, cutAt = -CUT_WORDS;
     const cut = async (i) => {
       copiedHome = false;
-      if (w.length - i < CUT_WORDS || i - cutAt < CUT_WORDS || counts.due >= GPU.ANSWERS_DUE - 1) return;
+      if (!written.size || w.length - i < CUT_WORDS || i - cutAt < CUT_WORDS || counts.due >= GPU.ANSWERS_DUE - 1) return;
       for (const r of written.keys()) if (!(r.flags & READ_LATE)) return;   // (the page would wait for its bytes here)
       cutAt = i; await flush(true); sentAt = stats.draws; stats.cuts++;
     };

@@ -422,7 +422,7 @@ on the first mountain:
   ([ezengine.md](ezengine.md#small-default-buffers-written-many-times-a-frame)) it is 35, and the GPU 96 % busy.
 - With anti-aliasing off (FXAA is what the game chooses) the ridge ran at 33 to 34 frames a second, for a minute and a
   half.
-- **The ice pillar** (the climb after the rope, 1280x720, anti-aliasing off) ran at 13 frames a second, and runs at 36.6.
+- **The ice pillar** (the climb before the rope, 1280x720, anti-aliasing off) ran at 13 frames a second, and runs at 36.6.
   One full-screen draw of the light took 42 of the frame's 77 ms: its shader has a table of 256 constants, which the
   translation wrote as a private variable of each pixel
   ([spec/shaders.md](spec/shaders.md#a-table-of-constants)). Written as a constant the draw takes 0.6 ms; both texts
