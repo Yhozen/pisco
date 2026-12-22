@@ -3,7 +3,7 @@
 # tests/gfx/d3d11-draws.sh: draws of a Direct3D 11 game of 2016 that WebGPU refused as the back end gave them, and
 # their neighbours, on fixtures/d3d11-draws: a 32-bit program of our own, run from a folder (no image). It draws
 # depth with a target bound and no pixel shader, with pixel shaders that write fewer or more targets than are bound,
-# with a write mask of 0 and with targets of mixed formats; compares against R32_FLOAT, R16_UNORM and depth textures
+# with a write mask of 0 and with targets of mixed formats; clears the depth or the stencil alone before a copy; compares against R32_FLOAT, R16_UNORM and depth textures
 # read through float views (point and linear, sample_c and sample_c_lz, and the same textures read without
 # comparison); blends into R32_FLOAT, R16_FLOAT, R32G32_FLOAT and R32G32B32A32_FLOAT targets; draws while another
 # thread makes buffers and lets go of them; draws patches, which are left out; and draws and blends into an
