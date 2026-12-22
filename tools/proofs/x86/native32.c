@@ -36,10 +36,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/mman.h>
-#ifndef MAP_FIXED_NOREPLACE
-#define MAP_FIXED_NOREPLACE 0x100000   // (Linux 4.17; an older C library does not name it)
-#endif
 #include "cpu.h"
 #include LIFTED
 #include "x86spec32.h"
@@ -48,6 +44,7 @@
 #include GLUE
 #define X87_CPU 1
 #include "run32.h"
+#include "fixed.h"
 #define COUNT (sizeof forms / sizeof *forms)
 
 extern uint32_t run32_regs[8], run32_fn;
@@ -550,6 +547,7 @@ static int why(const struct Form *f, const Run32 *io, const Out *l, const Out *c
 }
 
 int main(int argc, char **argv) {
+  fixed_addresses(argv);
   static char alt[1 << 16];
   stack_t ss = {.ss_sp = alt, .ss_size = sizeof alt}; sigaltstack(&ss, 0);
   struct sigaction sa; memset(&sa, 0, sizeof sa); sa.sa_handler = on_signal; sa.sa_flags = SA_ONSTACK | SA_NODEFER;
@@ -557,13 +555,11 @@ int main(int argc, char **argv) {
   // the code where both programs have it, and the memory window where every side has it
   FILE *bin = fopen(TEXT_BIN, "rb");
   if (!bin) { fprintf(stderr, "native32: no %s\n", TEXT_BIN); return 2; }
-  uint8_t *at = mmap((void *)(uintptr_t)TEXT_AT, 1 << 20, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
-  if (at != (uint8_t *)(uintptr_t)TEXT_AT) { fprintf(stderr, "native32: cannot map the code at 0x%x\n", TEXT_AT); return 2; }
+  uint8_t *at = fixed_map("native32", "the code", TEXT_AT, 1 << 20, PROT_READ | PROT_WRITE | PROT_EXEC);
+  if (!at) return 2;
   size_t got = fread(at, 1, 1 << 20, bin); fclose(bin);
   if (!got || got == 1 << 20) { fprintf(stderr, "native32: %s is empty or too long\n", TEXT_BIN); return 2; }
-  if (mmap(win, WIN_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0) != win) {
-    fprintf(stderr, "native32: cannot map the memory window at 0x%x\n", WIN_AT); return 2;
-  }
+  if (!fixed_map("native32", "the memory window", WIN_AT, WIN_SIZE, PROT_READ | PROT_WRITE)) return 2;
   win_fill(before); memcpy(win, before, WIN_SIZE); memcpy(pristine, before, WIN_SIZE);
   // what fxrstor gives a run beside the FPU: this process's state, MXCSR as the lifted C has it, XMM0-7 zero
   __asm__ volatile("fxsave %0" : "=m"(fx_tmpl));
