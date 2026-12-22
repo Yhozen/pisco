@@ -8,6 +8,8 @@
 // run under Wine or Windows (there was neither on the machine it was written on). Its files are made in the current
 // folder and removed again. The last check ends the program from the terminate handler.
 #include <io.h>
+#include <sys/timeb.h>
+#include <time.h>
 #include <float.h>
 #include <math.h>
 #include <fcntl.h>
@@ -81,6 +83,55 @@ static void more_strings(void) {
   printf("wcstoul:");
   for (int i = 0; i < 7; i++) { wchar_t *e = 0; errno = 0; unsigned long v = wcstoul(in[i], &e, base[i]); printf(" \"%ls\" base %d: %lu, %d read, errno %d%s", in[i], base[i], v, (int)(e - in[i]), errno, i < 6 ? ";" : "\n"); }
 }
+static void __cdecl ignored(const wchar_t *expression, const wchar_t *function, const wchar_t *file, unsigned line, uintptr_t reserved) {}
+static void number_texts(void) {
+  char t[70]; wchar_t w[70]; static const int v[] = {0, 255, 7, -255, -2147483647 - 1}; static const int base[] = {16, 10, 2, 36};
+  printf("_itoa_s in bases 16, 10, 2, 36:");
+  for (int i = 0; i < 5; i++) for (int k = 0; k < 4; k++) { errno_t e = _itoa_s(v[i], t, sizeof t, base[k]); printf(" %s%s", t, e ? "?" : ""); }
+  char hex[3]; strcpy(hex, "zz"); errno_t fits = _itoa_s(0xAB, hex, 3, 16); printf("\n_itoa_s, two digits in 3 bytes: %d \"%s\"", fits, hex);
+  // (Windows calls the invalid parameter handler for an error; a program that has its own goes on)
+  _set_invalid_parameter_handler(ignored);
+  strcpy(hex, "zz"); errno = 0; errno_t small = _itoa_s(0xABC, hex, 3, 16); printf(", three: %d \"%s\" errno %d", small, hex, errno);
+  strcpy(hex, "zz"); errno_t bad = _itoa_s(5, hex, 3, 1); printf(", base 1: %d \"%s\", no text: %d\n", bad, hex, _itoa_s(5, 0, 3, 10));
+  _ltoa_s(-9, t, 70, 10); printf("_ltoa_s %s", t); _ultoa_s(4294967295u, t, 70, 10); printf(", _ultoa_s %s", t);
+  _i64toa_s(-5000000000LL, t, 70, 10); printf(", _i64toa_s %s", t); _ui64toa_s(~0ull, t, 70, 10); printf(", _ui64toa_s %s", t);
+  _itow_s(-255, w, 70, 16); printf(", _itow_s %ls", w); _ui64tow_s(1ull << 63, w, 70, 16); printf(", _ui64tow_s %ls\n", w);
+  printf("_itoa, _i64toa: %s", _itoa(-12, t, 16)); printf(" %s", _itoa(-12, t, 10)); printf(" %s", _i64toa(-5000000000LL, t, 10)); printf(" %s", _i64toa(-1, t, 16));
+  printf("; _atoi64: %lld %lld %lld %lld\n", _atoi64("  -5000000000x"), _atoi64("9223372036854775808"), _atoi64("x"), _atoi64("+7"));
+  char list[] = ";one,;two;", *at = 0; const char *a = strtok_s(list, ",;", &at), *b = strtok_s(0, ",;", &at), *n = strtok_s(0, ",;", &at), *m = strtok_s(0, ",;", &at);
+  printf("strtok_s: \"%s\" \"%s\", then %s, %s\n", a, b, n ? n : "NULL", m ? m : "NULL");
+  wchar_t s[8] = L"xxxxxxx"; errno_t r1 = wcsncpy_s(s, 8, L"abcdef", 3); printf("wcsncpy_s: %d \"%ls\"", r1, s);
+  errno_t r2 = wcsncat_s(s, 8, L"ghijklmn", _TRUNCATE); printf("; wcsncat_s, what fits: %d \"%ls\"", r2, s);
+  errno_t r3 = wcsncat_s(s, 8, L"y", 1); printf(", no room: %d \"%ls\"\n", r3, s);
+  int (__cdecl *volatile cmp)(const wchar_t *, const wchar_t *) = wcscmp; int (__cdecl *volatile icmp)(const wchar_t *, const wchar_t *) = _wcsicmp;
+  wchar_t *(__cdecl *volatile copy)(wchar_t *, const wchar_t *, size_t) = wcsncpy; wchar_t *(__cdecl *volatile cat)(wchar_t *, const wchar_t *) = wcscat;
+  copy(s, L"ab", 7); cat(s, L"cd");
+  printf("wcscmp: %d %d; _wcsicmp: %d %d; wcsncpy and wcscat: \"%ls\"\n", cmp(L"a", L"b"), cmp(L"a", L"a"), icmp(L"Lara", L"lARA"), icmp(L"a", L"B") < 0, s);
+  // the edges: too small a text (ERANGE 34, the text empty), a null pointer or a size of 0 (EINVAL 22), _TRUNCATE (STRUNCATE 80, what fits)
+  wcscpy(s, L"old"); r1 = wcsncpy_s(s, 4, L"abcdef", 4); printf("wcsncpy_s, too small: %d \"%ls\"", r1, s); r1 = wcsncpy_s(s, 4, L"abcdef", _TRUNCATE); printf("; _TRUNCATE: %d \"%ls\"", r1, s);
+  r1 = wcsncpy_s(s, 8, L"abc", _TRUNCATE); printf(", when all fits: %d \"%ls\"", r1, s); r1 = wcsncpy_s(s, 8, 0, 3); printf("; no source: %d \"%ls\"", r1, s);
+  printf("; no text: %d, size 0: %d\n", wcsncpy_s(0, 8, L"abc", 3), wcsncpy_s(s, 0, L"abc", 3));
+  wcscpy(w, L"zz"); r1 = _itow_s(1234, w, 4, 10); printf("_itow_s, too small: %d \"%ls\"; no text: %d; size 0: %d; base 37: %d \"%ls\"\n", r1, w, _itow_s(1, 0, 4, 10), _itow_s(1, w, 0, 10), _itow_s(1, w, 4, 37), w);
+  r1 = _i64toa_s(-1234, t, 5, 10); printf("_i64toa_s, too small for its zero: %d \"%s\"", r1, t); r1 = _i64toa_s(-1234, t, 6, 10); printf("; enough: %d \"%s\"\n", r1, t);
+  size_t took = 9; errno_t r4 = mbstowcs_s(&took, s, 8, "abcdefgh", 3); printf("mbstowcs_s: %d \"%ls\" %d", r4, s, (int)took);
+  r4 = mbstowcs_s(&took, s, 8, "abcdefgh", _TRUNCATE); printf("; what fits: %d \"%ls\" %d", r4, s, (int)took);
+  r4 = mbstowcs_s(&took, s, 8, "abcdefgh", 8); printf("; no room: %d \"%ls\" %d", r4, s, (int)took); r4 = mbstowcs_s(&took, 0, 0, "abcdefgh", 0); printf("; its size: %d %d\n", r4, (int)took);
+  struct __timeb64 now; memset(&now, 0xAA, sizeof now); __time64_t before = _time64(0); errno_t r5 = _ftime64_s(&now);
+  printf("_ftime64_s: %d, the time %s, milliseconds %s; without a place %d\n", r5, now.time - before <= 1 ? "is _time64's" : "is another", now.millitm < 1000 ? "below 1000" : "wrong", _ftime64_s(0));
+  FILE *there = fopen("there.txt", "w"); fclose(there); errno = 0; int is = _waccess(L"there.txt", 0), not = _waccess(L"not-there.txt", 0); printf("_waccess: of a file %d, of none %d (errno %d)\n", is, not, errno); remove("there.txt");
+  FILETIME f1 = {0xFFFFFFFF, 1}, f2 = {0, 2}; printf("CompareFileTime: %ld %ld %ld\n", CompareFileTime(&f1, &f2), CompareFileTime(&f1, &f1), CompareFileTime(&f2, &f1));
+  SYSTEMTIME day = {2026, 12, 1, 21, 0, 0, 0, 0}; char date[16] = ""; int need = GetDateFormatA(LOCALE_USER_DEFAULT, DATE_SHORTDATE, &day, 0, date, 16); printf("GetDateFormatA: %d \"%s\"\n", need, date);
+}
+static void pictures(void) {
+  // GetDateFormat's and GetTimeFormat's formats, by Microsoft's pages of the pictures. The day of the week given (Wednesday) is wrong: the date's own is used
+  SYSTEMTIME at = {2026, 1, 3, 5, 0, 7, 9, 0}, pm = {0, 0, 0, 0, 13, 5, 30, 0}, none = {2026, 2, 0, 30, 0, 0, 0, 0}; static const char *const dates[] = {"yyyy", "yy", "yyyy-MM-dd", "d/M/y", "ddd dddd MMM MMMM", "'day' d 'o''clock'"}, *const times[] = {"HH:mm:ss", "h:m:s t", "hh tt", "H"};
+  char t[64]; wchar_t w[64]; printf("dates:"); for (int i = 0; i < 6; i++) printf(" %d \"%s\"", GetDateFormatA(LOCALE_USER_DEFAULT, 0, &at, dates[i], t, 64), t);
+  printf("\nlong: %d \"%s\"", GetDateFormatA(LOCALE_USER_DEFAULT, DATE_LONGDATE, &at, 0, t, 64), t); printf("; wide: %d \"%ls\"\ntimes:", GetDateFormatW(LOCALE_USER_DEFAULT, 0, &at, L"dd.MM.yyyy", w, 64), w);
+  for (int i = 0; i < 4; i++) { printf(" %d \"%s\"", GetTimeFormatA(LOCALE_USER_DEFAULT, 0, &at, times[i], t, 64), t); printf(" \"%s\"", GetTimeFormatA(LOCALE_USER_DEFAULT, 0, &pm, times[i], t, 64) ? t : "-"); }
+  printf("; none: \"%s\"", GetTimeFormatA(LOCALE_USER_DEFAULT, 0, &pm, 0, t, 64) ? t : "-"); printf(", no seconds, 24 hours, no marker: \"%s\"\n", GetTimeFormatA(LOCALE_USER_DEFAULT, TIME_NOSECONDS | TIME_FORCE24HOURFORMAT | TIME_NOTIMEMARKER, &pm, 0, t, 64) ? t : "-");
+  SetLastError(0); int small = GetDateFormatA(LOCALE_USER_DEFAULT, 0, &at, "yyyy", t, 4); DWORD e1 = GetLastError(); int wrong = GetDateFormatA(LOCALE_USER_DEFAULT, 0, &none, "yyyy", t, 64); DWORD e2 = GetLastError();
+  printf("its size: %d; too small: %d (error %lu); 30 February: %d (error %lu)\n", GetDateFormatA(LOCALE_USER_DEFAULT, 0, &at, "yyyy", 0, 0), small, e1, wrong, e2);
+}
 static void numbers(void) {
   volatile double v[] = {0.0, -1.5, 1e-310, HUGE_VAL, -HUGE_VAL * 0.0, -0.0};
   static const char *const name[] = {"0", "-1.5", "1e-310", "infinity", "a NaN", "-0"};
@@ -107,6 +158,7 @@ int main(void) {
   positional();
   strings();
   more_strings();
+  number_texts(); pictures();
   numbers();
   threads();
   terminate_handler first = set_terminate(other), second = set_terminate(handler);

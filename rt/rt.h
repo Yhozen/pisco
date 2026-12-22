@@ -70,6 +70,11 @@ int rt_module_free(Cpu *c, const ModuleDef *m);           // FreeLibrary: an on-
 #define FRET(v) fpush(c, (double)(float)(v))
 #define RET(v) (R[RAX] = (u32)(v))
 #define RET64(v) do { u64 v_ = (u64)(v); R[RAX] = (u32)v_; R[RDX] = (u32)(v_ >> 32); } while (0)
+// A 64-bit integer argument in place n takes two places, so what follows it is one further on: AFTER64(n) is the argument
+// that is the nth for a 64-bit app. (A 64-bit result: RET64, never RET, which leaves its upper half as it was.)
+#define GUEST_SIZE_MAX 0xFFFFFFFFull   // the largest size_t: _TRUNCATE
+#define ARG64(n) (ARG(n) | ARG((n) + 1) << 32)
+#define AFTER64(n) ARG((n) + 1)
 #define MP(a) M32(a)   // a pointer-sized value in guest memory
 #define PTR_SIZE 4
 #else
@@ -85,6 +90,9 @@ int rt_module_free(Cpu *c, const ModuleDef *m);           // FreeLibrary: an on-
 #define FRET(v) do { float v_ = (v); memset(&X[0], 0, 16); X[0].ps[0] = v_; } while (0)
 #define RET(v) (R[RAX] = (u64)(v))
 #define RET64(v) RET(v)
+#define GUEST_SIZE_MAX (~0ull)
+#define ARG64(n) ARG(n)
+#define AFTER64(n) ARG(n)
 #define MP(a) M64(a)
 #define PTR_SIZE 8
 #endif
