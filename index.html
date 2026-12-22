@@ -34,6 +34,16 @@ addresses and no memory in Node, or in Chrome on a Mac. In Node this makes it ra
 <p>An app with many threads could end with "memory access out of bounds" in <code>calloc</code> in Node: a thread that the system had stopped
 for a moment did not know yet of the memory the others had added. Seen once in CI; the runtime looks now before it fills a block.</p>
 
+<h3>64-bit values in 32-bit programs, in the C runtime <span class="d">2026-12-21</span><span class="tag">PR #482</span></h3>
+<p>In a 32-bit program a 64-bit argument takes two places on the stack, and a 64-bit result two registers. Nine functions
+of the C runtime read one place, or left the result's upper half as it was.</p>
+<ul>
+<li><b>Now right in 32-bit programs</b>: <code>_time64</code>, <code>_mktime64</code>, <code>_difftime64</code>, <code>_strtoi64</code>, <code>_strtoui64</code>, <code>_lseeki64</code>, <code>_filelengthi64</code>, <code>_ftelli64</code> and <code>_fseeki64</code>.</li>
+<li><b><code>strncpy_s</code> with <code>_TRUNCATE</code></b> gave a 32-bit program an empty text and an error for one that is too long. It cuts it now, as in a 64-bit program.</li>
+<li><b><code>_mktime64</code></b> answers -1 for a date before 1970, as documented, for both widths.</li>
+<li><b>Tests</b>: <code>tests/run.sh ucrt</code> checks all of them in five more lines, for 64 and for 32 bits. <code>win64api</code> runs its program for 32 bits too, and compares the 12 lines whose functions both bases share.</li>
+</ul>
+
 <h3>A thread that has ended gives its stack back <span class="d">2026-12-21</span><span class="tag">PR #468</span></h3>
 <p>A 64-bit Windows app kept at least 1 MiB for every thread it had ever started. Rise of the Tomb Raider starts one every
 five seconds. The stack is now used again by the next thread. 32-bit apps keep theirs, so that their addresses stay the same.</p>
