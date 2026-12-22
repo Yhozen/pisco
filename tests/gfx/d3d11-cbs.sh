@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # tests/gfx/d3d11-cbs.sh: what Direct3D 11's buffers with slots from the slabs cost, and where a draw's constants
-# are in them, on three programs of our own:
+# are in them, on five programs of our own:
 # - fixtures/d3d11-many/cbs.c makes 50,000 constant buffers (as BioShock Remastered makes 50,176), writes a fifth of
 #   them (Map with DISCARD, UpdateSubresource) 3,072 times a frame, two of them 32 times a frame each, and draws with
 #   immutable ones never written and one never written at all (MIB_MAX 24)
@@ -10,6 +10,10 @@
 #   buffer once, and a buffer of 1 MiB a square at a time with NO_OVERWRITE (MIB_MAX 128)
 # - fixtures/d3d11-many/offs.c draws with the same constant buffers at other places draw by draw, with up to 13 of them,
 #   turned round, left empty, in pieces, across two targets, and with one that is too small (MIB_MAX 24)
+# - fixtures/d3d11-many/moves.c writes default vertex and index buffers of up to 512 bytes 416 times a frame with a draw
+#   after each write: they move to the slabs, 6 of them and one of every 4 made in a frame, and nothing waits (MIB_MAX 24)
+# - fixtures/d3d11-many/stays.c, 4 frames: copies with a moved buffer, buffers with another use, which must not move, and
+#   one of 64 KiB written 1,024 times in a batch: 2 or 3 buffers moved, and the slabs stay under MIB_MAX (32). It waits
 # fixtures/d3d11-many/build.sh builds them for both widths, tools/build-app.sh lifts the 64-bit ones on
 # base/windows-x64 and the 32-bit ones on base/windows-x86. Then, each said as PASS or FAIL:
 # node    each, strict, in Node (the null GPU back end, which counts what the page's would make and send:
@@ -25,19 +29,20 @@
 #         page's counts (web/gpu/layouts.js): the pipelines with a layout of their own are those with no more constant
 #         buffers than the device allows, at most 4 bind groups more than those are made, and the draws with the buffer
 #         that is too small are left out and counted.
-# D3D11CBS_PARTS=node,chrome chooses the parts (default both); D3D11CBS_PROGRAMS=cbs,dyn,offs the programs (default all). A
+# D3D11CBS_PARTS=node,chrome chooses the parts (default both); D3D11CBS_PROGRAMS=cbs,dyn,offs,moves,stays the programs (default all). A
 # run where no part ran is a FAIL.
 # Environment: MINGW (see build.sh), JOBS (compiles, default 2), CHROME.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd); cd "$root"
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; fi
 d=out/d3d11-many; fail=0; ran=0
-programs=${D3D11CBS_PROGRAMS:-cbs,dyn,offs}
-mib_max() { case $1 in cbs|offs) echo 24;; dyn) echo 128;; esac; }
+programs=${D3D11CBS_PROGRAMS:-cbs,dyn,offs,moves,stays}
+mib_max() { case $1 in cbs|offs|moves) echo 24;; stays) echo 32;; dyn) echo 128;; esac; }
+frames_of() { [ $1 = stays ] && echo 4 || echo 12; }
 parts=${D3D11CBS_PARTS:-node,chrome}
 has() { case ",$parts," in *",$1,"*) return 0;; esac; return 1; }
 for x in ${parts//,/ }; do case $x in node|chrome) ;; *) echo "D3D11CBS_PARTS: no part $x (node, chrome)"; echo FAIL; exit 1;; esac; done
-for x in ${programs//,/ }; do case $x in cbs|dyn|offs) ;; *) echo "D3D11CBS_PROGRAMS: no program $x (cbs, dyn, offs)"; echo FAIL; exit 1;; esac; done
+for x in ${programs//,/ }; do case $x in cbs|dyn|offs|moves|stays) ;; *) echo "D3D11CBS_PROGRAMS: no program $x (cbs, dyn, offs, moves, stays)"; echo FAIL; exit 1;; esac; done
 result() { printf '%-6s %-6s %s%s\n' "$1" "$2" "$3" "${4:+ ($4)}"; [ "$3" = PASS ] || fail=1; }
 mkdir -p $d
 fixtures/d3d11-many/build.sh $d > $d.fixture.log 2>&1 || { tail -5 $d.fixture.log; echo "the fixture did not build ($d.fixture.log)"; echo FAIL; exit 1; }
@@ -58,6 +63,10 @@ mem() { stat "$1" 'd3d11: memory: \([0-9.]*\) MiB'; }
 own() { stat "$1" '(\([0-9.]*\) at most)'; }
 slabs() { stat "$1" ': \([0-9.]*\) MiB in [0-9]* slabs'; }
 wwaits() { stat "$1" '(\([0-9]*\) to write a buffer)'; }
+moved() { stat "$1" ' \([0-9]*\) moved there'; }
+# how many buffers moved ('': as many as should: moves' 6 that last and 16 a frame; of stays' the one copied and the
+# large one, and the copies' target when the GPU is behind)
+moves_wrong() { case $prog in moves) [ "$(moved $1)" = 198 ] || echo "$(moved $1) buffers moved to the slabs, not 198";; stays) [ "$(moved $1)" = 2 ] || [ "$(moved $1)" = 3 ] || echo "$(moved $1) buffers moved to the slabs, not 2 or 3";; *) [ "$(moved $1)" = 0 ] || echo "$(moved $1) buffers moved to the slabs, not 0";; esac; }
 fwaits() { stat "$1" ' frames, \([0-9]*\) in the most'; }
 # the page's line: "gpu constants: <own> pipelines with a layout of their own, at most <most> constant buffers each,
 # <auto> with WebGPU's; <made> bind groups of constants made for <set> draws"; offs has 15 pipelines: 13 with 1 to 13
@@ -75,12 +84,14 @@ gpumib() { sed -n 's/.*GPU buffers: [0-9]*, [0-9.]* MiB (at most \([0-9.]*\)).*/
 if has node; then
   for prog in ${programs//,/ }; do want=fixtures/d3d11-many/expected-$prog.txt; MIB_MAX=$(mib_max $prog); for n in 64 32; do
     o=$d/node-$prog$n.txt
-    SW_STRICT=1 SW_CLOCK=16667 SW_GPU_VERIFY=1 SW_D3D11_STATS=1 timeout 600 node web/run-node.mjs $d/$prog$n/app.wasm $d/$prog$n.exe --frames 12 > $o 2>&1; rc=$?
+    SW_STRICT=1 SW_CLOCK=16667 SW_GPU_VERIFY=1 SW_D3D11_STATS=1 timeout 600 node web/run-node.mjs $d/$prog$n/app.wasm $d/$prog$n.exe --frames $(frames_of $prog) > $o 2>&1; rc=$?
     m=$(missed $o); a=$(own $o); s=$(slabs $o); ww=$(wwaits $o); fw=$(fwaits $o); g=$(gpumib $o); mm=$(mem $o)
     if [ $rc != 0 ]; then result node $prog$n FAIL "exit $rc: $(grep -m1 -e 'failed' -e 'out of memory' $o | cut -c1-160) ($o)"
     elif ! same $o ' gpu '; then result node $prog$n FAIL "prints otherwise than $want: $o"; differ $o ' gpu '
     elif [ "$m" != 0 ]; then result node $prog$n FAIL "SW_GPU_VERIFY found ${m:-no account of} writes not reported: $(grep -m1 'SW_GPU_VERIFY:' $o | cut -c1-200) ($o)"
     elif [ -z "$a" ] || [ -z "$s" ] || [ -z "$g" ] || [ -z "$mm" ] || ! awk -v a="$a" -v s="$s" -v g="$g" -v m="$mm" -v x=$MIB_MAX 'BEGIN { exit !(a + s <= x && g <= x && m <= 512) }'; then result node $prog$n FAIL "the buffers took ${a:-?} + ${s:-?} MiB of guest memory (all of it ${mm:-?} MiB) and ${g:-?} MiB on the GPU, more than $MIB_MAX (512) ($o)"
+    elif [ -n "$(moves_wrong $o)" ]; then result node $prog$n FAIL "$(moves_wrong $o) ($o)"
+    elif [ $prog = stays ] && [ "$ww" -gt 0 ]; then result node $prog$n PASS "guest memory $a MiB of buffers' own and $s MiB of slabs; $(moved $o) buffers moved; $ww waits for the GPU"
     elif [ "$ww" != 0 ] || [ "$fw" != 0 ]; then result node $prog$n FAIL "the runtime waited for the GPU ${ww:-?} times to write a buffer, ${fw:-?} times in a frame ($o)"
     else result node $prog$n PASS "guest memory $a MiB of buffers' own and $s MiB of slabs ($mm MiB in all), $g MiB of GPU buffers; no wait for the GPU; no write not reported"; fi
   done; done
@@ -93,14 +104,14 @@ if has chrome; then
   else
     for prog in ${programs//,/ }; do want=fixtures/d3d11-many/expected-$prog.txt; for n in 64 32; do
       o=$d/chrome-$prog$n.txt
-      CHROME="$chrome" SW_STRICT=1 SW_CLOCK=16667 SW_GPU_VERIFY=1 TIMEOUT=540 timeout 600 node tools/run-chrome.mjs $d/$prog$n/app.wasm $d/$prog$n.exe --frames 12 > $o 2>&1; rc=$?
+      CHROME="$chrome" SW_STRICT=1 SW_CLOCK=16667 SW_GPU_VERIFY=1 TIMEOUT=540 timeout 600 node tools/run-chrome.mjs $d/$prog$n/app.wasm $d/$prog$n.exe --frames $(frames_of $prog) > $o 2>&1; rc=$?
       m=$(missed $o)
       if [ $rc != 0 ]; then result chrome $prog$n FAIL "exit $rc: $o"
       elif grep -q -e '^gpu: WebGPU error' -e 'no translation' -e '^gpu: pipeline ' -e '^page exception' $o; then result chrome $prog$n FAIL "WebGPU refused something: $(grep -e '^gpu: WebGPU' -e 'no translation' -e '^gpu: pipeline' -e '^page exception' $o | head -1 | cut -c1-200)"
       elif ! same $o; then result chrome $prog$n FAIL "prints otherwise than $want: $o"; differ $o
       elif [ "$m" != 0 ]; then result chrome $prog$n FAIL "SW_GPU_VERIFY found ${m:-no account of} writes not reported ($o)"
       elif [ $prog = offs ] && [ -n "$(places $o)" ]; then result chrome $prog$n FAIL "$(places $o) ($o)"
-      else result chrome $prog$n PASS "$(lines $o | sed -n "s/^$prog: gpu cells: \\(.*\\)/cells \\1/p"), $(lines $o | sed -n "s/^$prog: gpu frame \\(.*\\)/the frame \\1/p")$([ $prog = offs ] && sed -n 's/^gpu constants: \(.*\)/\1/p' $o); $(gpumib $o) MiB of GPU buffers"; fi
+      else result chrome $prog$n PASS "$(lines $o | grep -c ' gpu row ' | sed -n 's/^\([1-9].*\)/\1 rows of cells/p')$(lines $o | sed -n "s/^$prog: gpu cells: \\(.*\\)/cells \\1/p")$(lines $o | sed -n "s/^$prog: gpu frame \\(.*\\)/, the frame \\1/p")$([ $prog = offs ] && sed -n 's/^gpu constants: \(.*\)/\1/p' $o); $(gpumib $o) MiB of GPU buffers"; fi
     done; done
     ran=1
   fi

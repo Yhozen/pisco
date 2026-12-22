@@ -356,7 +356,8 @@ loads itself and Miles Sound System 6.1c beside it ([mohaa.md](mohaa.md)). What 
   written or bound, then one slot of its size from slabs shared by all, a new one at each write the GPU may still
   read, without waiting: 50,000 constant buffers, a fifth of them written, take 12 MiB where the 32-bit program ran out
   of memory at the 14,087th (`tests/run.sh d3d11cbs`; [ezengine.md](ezengine.md#what-direct3d-11s-constant-buffers-cost)).
-  Dynamic vertex and index buffers take their slots from the slabs too: BioShock Remastered's 1,363 took 1,245 MiB
+  A default vertex or index buffer of up to 64 KiB goes there the first time a write of it would wait. Dynamic vertex and
+  index buffers take their slots from the slabs too: BioShock Remastered's 1,363 took 1,245 MiB
   for 81 MiB asked, and its module's memory at the level's surface is 2,370 MiB where it was 3,677; the batches the
   GPU has run are no longer misjudged after 2 GiB of the ring ([ezengine.md](ezengine.md#what-direct3d-11s-dynamic-buffers-cost)).
   Some frames of an app can be captured in Node or the page and drawn again by either back end (`SW_GPU_CAPTURE`,
@@ -504,6 +505,14 @@ What it brought to the runtime so far:
 
 ## Known limits
 
+- `tests/run.sh bigapp` sometimes hangs in CI, in the half with Chrome: a page prints nothing and is stopped after 600 s.
+  Seen three times: twice on 2026-12-21 (runs 50854755758 and 50906494163, two branches with nothing in common), and
+  on 2026-12-22 (run 50973858052, first attempt), the first since the step says which page it was. That was the second
+  of `pisco open`'s three, the one that reads ranges. The server logs each request as it has read it, and had logged
+  none: the page's own address was never asked for, or the request did not reach the server whole. So it was not
+  bigread, nor the reading of large files. `run-chrome` says "the page was opened" as soon as it has sent
+  `Page.navigate`; it does not wait for Chrome's answer. The build and the half in Node passed that time, and the same
+  commit passed when run again. Cause not known; next to look at: what Chrome answers to `Page.navigate`.
 - A movie Bink 2 plays through DirectSound loses about a second of its sound on a virtual clock, at other places in
   each run; on the host's clock it is whole. Cause not known ([spec/sessions.md](spec/sessions.md), Time).
 - 64-bit exceptions resume at the landing pads the lifter finds: GCC / LLVM LSDA, C scope tables, MSVC FH3 catch

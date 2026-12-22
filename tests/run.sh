@@ -446,10 +446,12 @@
 #            two buffers 32 times a frame each; immutable ones and one never written drawn with) and dyn.c (1,400
 #            dynamic vertex and index buffers, 83 MiB, written once; 64 written twice a frame with DISCARD, one a
 #            square at a time with NO_OVERWRITE) and offs.c (the same constant buffers at other places draw by draw,
-#            up to 13 in a draw, one too small). Both widths, strict in Node with SW_GPU_VERIFY=1 and
+#            up to 13 in a draw, one too small), moves.c (small default buffers written 416 times a frame, a draw
+#            after each: they move to the slabs) and stays.c (copies with one that moved, buffers that must not move,
+#            one of 64 KiB written 1,024 times in a batch). Both widths, strict in Node with SW_GPU_VERIFY=1 and
 #            SW_D3D11_STATS=1: expected-<program>.txt's lines, no write not reported, the buffers' guest memory and the
-#            GPU buffers the page would make at most 24 MiB each for cbs and offs, 128 for dyn, no wait for the GPU
-#            in a frame
+#            GPU buffers the page would make at most 24 MiB each for cbs, offs and moves, 128 for dyn, 32 for stays,
+#            no wait for the GPU in a frame but for stays
 #   d3d11cbsgfx  the same in headless Chrome (WebGPU): every cell of the frame read back right, its checksum; for offs
 #            the pipelines with a layout of their own, few bind groups, the draws left out. Not a default step
 #   d3d11formats  tests/gfx/d3d11-formats.sh: what a Direct3D 11 game needed between presenting frames and its
@@ -599,7 +601,7 @@
 #            frames) in Node, strict, on the virtual clock: the times it prints are the frames times 16.667 ms plus
 #            what the main thread waited and slept (fixtures/clockthreads/expected.txt), twice
 #   threadsend  tests/threads-end.sh: what a guest thread held goes with it and what it did last is kept, on
-#            fixtures/threads-end (320 threads started and ended, up to eight at once): in Node its numbers, lines and
+#            fixtures/threads-end (320 threads started and ended, up to eight at once, then 64 at once): in Node its numbers, lines and
 #            files; in headless Chrome (skipped without) the same, the files stored by the page, and Chrome's count
 #            of the page's workers, which must be back at the pool's and the main thread's at the end
 #   waits    tests/waits.sh: what a signal does to the threads that wait, on fixtures/waits (a program of our own, at 32
@@ -755,17 +757,19 @@ memgrow() { # fixtures/memgrow, several times: what it looks for depends on when
   done
   local last said="" n way late runs
   last=$(tail -1 <<<"$got")
-  # fixtures/memgrow/note.c: a thread whose note of the memory's size is old. `blocks` must never trap; of the others it
-  # is said how often they do (what the runtime does not cover, docs/memory.md)
+  # fixtures/memgrow/note.c: a thread whose note of the memory's size is old. `blocks` must never trap, and `full` must
+  # get the memory's last pages; of the others it is said how often they trap (what the runtime does not cover, docs/memory.md)
   "$MINGW/bin/x86_64-w64-mingw32-clang" -O1 -Wall fixtures/memgrow/note.c -o $d/note.exe || return 1
   for w in wasm32 wasm64; do
     [ $w = wasm32 ] || [ -d "${WASM64_SYSROOT:-$HOME/tools/wasm64-sysroot-34.1}" ] || continue
-    BASE=windows-x64 WIDTH=$w tools/build-app.sh $d/note.exe $d/note-$w > $d/note-$w.build.log 2>&1 || { echo "memgrow: note $w build failed ($d/note-$w.build.log)"; return 1; }
+    # (with the reserve of before, 32 MiB certain, which these cases pass: the real one would hide what they look for;
+    # `full` with the real one)
+    OPT="-O2 -DRESERVE_MIB=64" BASE=windows-x64 WIDTH=$w tools/build-app.sh $d/note.exe $d/note-$w > $d/note-$w.build.log 2>&1 && BASE=windows-x64 WIDTH=$w tools/build-app.sh $d/note.exe $d/note-$w-full >> $d/note-$w.build.log 2>&1 || { echo "memgrow: note $w build failed ($d/note-$w.build.log)"; return 1; }
     said="$said; $w:"
-    for way in blocks stos add memset store; do
-      n=0; late=0; runs=5; [ $way = blocks ] && runs=40   # (without what it checks, 1 of 5 trapped on CI's machine)
+    for way in blocks full stos add memset store; do
+      n=0; late=0; runs=5; [ $way = full ] && runs=1; [ $way = blocks ] && runs=40   # (without what it checks, 15 of 40 trapped on CI's machine)
       for i in $(seq $runs); do
-        got=$(SW_STRICT=1 timeout 120 node web/run-node.mjs $d/note-$w/app.wasm $d/note.exe $way 2>&1) && continue
+        got=$(SW_STRICT=1 timeout 120 node web/run-node.mjs $d/note-$w$([ $way = full ] && echo -full)/app.wasm $d/note.exe $way 2>&1) && continue
         case $got in
           *"memory access out of bounds"*) n=$((n + 1)); echo "note $w $way, run $i: $(head -3 <<<"$got" | tr '\n' ' ' | cut -c1-300)" ;;
           *"came too late"*) late=$((late + 1)) ;;
@@ -773,10 +777,10 @@ memgrow() { # fixtures/memgrow, several times: what it looks for depends on when
         esac
       done
       said="$said $way $n of $runs$([ $late = 0 ] || echo " ($late too late)")"
-      [ $way != blocks ] || [ $n = 0 ] || ok=1
+      case $way in blocks|full) [ $n = 0 ] || ok=1 ;; esac
     done
   done
-  echo "memgrow: 64-bit and 32-bit, three runs each: $last; an old note of the memory's size, runs that trapped$said"
+  echo "memgrow: 64-bit and 32-bit, three runs each: $last; an old note of the memory's size and a small reserve, runs that trapped$said"
   return $ok
 }
 win32api() {

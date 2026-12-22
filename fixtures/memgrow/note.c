@@ -6,6 +6,8 @@
 //           comes back to a block in new memory, and calloc fills it. (Waiting for the lock looks at every turn.)
 //   stos    one thread fills 256 MiB with `rep stosb`, one instruction in the wasm too, and meanwhile the main thread takes
 //           160 MiB and hands it a pointer to the end: `rep stosb` there, with nothing between that would look
+//   full    regions of 1 MiB until none is left, then blocks: the app must get the memory's last pages, although the
+//           runtime wants to grow it further ahead than there is room
 //   add     the same with `lock xadd`;  store: with a plain store;  memset: with the C library's memset, which is a call
 // Exits 0 when the way works. With the trap the host ends the app.
 #include <windows.h>
@@ -34,6 +36,15 @@ static int blocks(void) {
   stop = 1; WaitForMultipleObjects(FILLERS, h, TRUE, INFINITE);
   printf("blocks: %ld blocks, %d regions, %ld wrong\n", taken, regions, wrong); return wrong || regions != 48 * BURSTS;
 }
+static int full(void) {
+  size_t top = 0; int regions = 0, n = 0; static void *block[4096]; unsigned char *p;
+  while ((p = region())) { p[0] = p[(1 << 20) - 1] = 1; regions++; if ((size_t)p + (1 << 20) > top) top = (size_t)p + (1 << 20); }
+  while (n < 4096 && (block[n] = malloc(40000))) { memset(block[n], 1, 40000); if ((size_t)block[n] + 40000 > top) top = (size_t)block[n] + 40000; n++; }
+  for (int i = 0; i < 8 && i < n; i++) free(block[i]);   // (room to print in)
+  size_t left = (0 - top) & 0xFFFFFFFF;   // (the most is a multiple of 4 GiB)
+  printf("full: %s: %d regions, %d blocks after them, %d KiB left at the end\n", left <= 192 << 10 && regions > 3000 ? "works" : "stops early", regions, n, (int)(left >> 10));
+  return !(left <= 192 << 10 && regions > 3000);
+}
 static DWORD WINAPI held(void *old) {
   void *to = old; size_t n = OLD; unsigned char *p = 0; int one = 1;
   filling = 1;
@@ -46,6 +57,7 @@ static DWORD WINAPI held(void *old) {
 int main(int argc, char **argv) {
   way = argc > 1 ? argv[1] : "blocks"; setvbuf(stdout, 0, _IONBF, 0);
   if (!strcmp(way, "blocks")) return blocks();
+  if (!strcmp(way, "full")) return full();
   unsigned char *last = 0; DWORD code = 0; void *old = VirtualAlloc(0, OLD, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
   HANDLE h = CreateThread(0, 0, held, old, 0, 0); while (!filling) {}
   for (int i = 0; i < 160; i++) last = region();

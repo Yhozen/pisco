@@ -92,6 +92,15 @@ void rt_gpu_wait_settled(u32 at) {
     __builtin_wasm_memory_atomic_wait32((int *)word, (int)now, 50000000);
   }
 }
+void rt_gpu_wait_read(u32 at) {
+  if (!ring) return;
+  for (;;) {
+    u32 now = __atomic_load_n(&ring[GPU_H_TAIL], __ATOMIC_ACQUIRE);
+    if (at - now - 1u >= GPU_RING_BYTES) return;
+    __builtin_wasm_memory_atomic_notify((int *)&ring[GPU_H_HEAD], 4);
+    __builtin_wasm_memory_atomic_wait32((int *)&ring[GPU_H_TAIL], (int)now, 50000000);
+  }
+}
 void rt_gpu_drain(void) {
   if (!ring) return;
   for (;;) {
