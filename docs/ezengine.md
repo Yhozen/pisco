@@ -594,8 +594,8 @@ the 4 cost 2 waits a frame more. No game is known to do it.
 ### A clear and a copy that do not wait for the list
 
 Without its draws a frame of Rise of the Tomb Raider still took 18 ms at the ice pillar. It was not the 60 Hz of the
-display (`SW_PACE=off`: 17.6), nor copies on the GPU. The page, the GPU and the game waited for each other once a frame,
-in two places (`web/gpu/backend.js`, only for lists of Direct3D 11):
+display (`SW_PACE=off`: 17.6). The page, the GPU and the game waited for each other once a frame, in two places
+(`web/gpu/backend.js`, only for lists of Direct3D 11):
 
 - **The clear.** The game clears 3.5 MiB of a buffer to one word through a view, each frame. The page waited for all the
   work before, filled guest memory, and sent the bytes again. Now what that work still reads of the buffer is sent first,
@@ -607,9 +607,12 @@ in two places (`web/gpu/backend.js`, only for lists of Direct3D 11):
   of the list are still to come and as many lie between two cuts.
 
 Neither is enough alone: with only the clear changed the wait went from the page to the game (27.5 ms a frame, 27.0
-before). `fixtures/d3d11-many/clears.c` checks both for both widths (`tests/run.sh d3d11cbs`, `d3d11cbsgfx`): clears between
-draws, before and after copies and partial writes, over 1 MiB, to 0, and one whose buffer moves to another slot after the
-back end has read the clear, which takes the other half from guest memory.
+before). With both the pillar takes 23.9 to 24.3 ms (two starts, 26.8 to 27.1 before in two) and the GPU is busy 98 to
+99 % of the time, not 91; where the page and the game never waited for the 24 bytes, a trial that hands out old ones, it
+took 23.5. The page submits 5.6 times a frame there, 4.8 before. `fixtures/d3d11-many/clears.c` checks both for both
+widths (`tests/run.sh d3d11cbs`, `d3d11cbsgfx`): clears between draws, before and after copies and partial writes, over
+1 MiB, to 0, and one whose buffer moves to another slot after the back end has read the clear, which takes the other
+half from guest memory.
 
 ## What Direct3D 11's constant buffers cost
 
