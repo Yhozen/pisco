@@ -258,7 +258,7 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   others. The engine reserves 3 GiB at start, so it is a wasm64 app. Direct3D 11 first; its Direct3D 12 path is the
   last milestone (RT7). Its start in Node, strict (RT2), with `-nolauncher` and Direct3D 11:
   - Galaxy's sign-in fails as without a client, and Tobii finds no tracker.
-  - The game makes its Direct3D 11 device and a 1920x1080 swap chain.
+  - The game makes its Direct3D 11 device and a 1920x1080 swap chain; the scene itself it draws at 1280x720.
   - It then ran 18,000 frames, five minutes of its time, with no GPU behind it and every GPU record consistent
     (`ROTTR_FRAMES=18000 tests/run.sh rottr`). That is RT3's half in Node.
 
