@@ -99,7 +99,11 @@ const done = async (code) => {
 };
 // how far the run got, for one that TIMEOUT ends: a page that hangs otherwise leaves nothing to look at
 let stage = 'Chrome does not answer', lastLine = null;
-setTimeout(() => { console.error(`timed out: ${stage}${stage === OPENED ? lastLine === null ? ', and printed nothing' : `; its last line: ${lastLine}` : ''}`); done(124); }, +(process.env.TIMEOUT || 600) * 1000);
+setTimeout(async () => {
+  // (the address Chrome says its page is at: about:blank still, or ours)
+  const at = stage !== OPENED ? '' : await fetch(`http://127.0.0.1:${dbg}/json`, { signal: AbortSignal.timeout(5000) }).then((r) => r.json()).then((t) => `the page is at ${t.find((x) => x.id === page.id)?.url ?? 'no address: it is gone'}`, (e) => `Chrome does not say where the page is (${e.name})`);
+  console.error(`timed out: ${stage}${stage === OPENED ? `${lastLine === null ? ', and printed nothing' : `; its last line: ${lastLine}`}; Page.navigate: ${navigated ?? 'no answer'}; ${at}` : ''}`); done(124);
+}, +(process.env.TIMEOUT || 600) * 1000);
 // ended from outside (a test that has seen enough, Ctrl-C): Chrome and the server end with it, not after it
 for (const [signal, code] of [['SIGTERM', 143], ['SIGINT', 130]]) process.on(signal, () => done(code));
 if (process.env.DURATION) setTimeout(() => { console.log(`stopping after ${process.env.DURATION} s`); done(0); }, +process.env.DURATION * 1000);
@@ -116,6 +120,19 @@ const ws = new WebSocket(page.webSocketDebuggerUrl); stage = "Chrome's page does
 let traceFd = 0, traceN = 0;
 let id = 0, url = '', shotId = 0, exitCode = 0, pipelinesAsked = false; const timed = new Map(); const send = (method, params = {}) => ws.send(JSON.stringify({ id: ++id, method, params }));
 const replies = new Map(); const ask = (method, params = {}) => new Promise((resolve) => { replies.set(id + 1, resolve); send(method, params); });   // (a call whose answer is wanted)
+// The page opened, and what Chrome answers: the loader's id once the server's answer has begun, or an error. A loader's id
+// is said only when the run times out; an error, no answer in 10 s and an answer after that are said at once. The page is
+// not opened again: that would hide why it did not open.
+let navigated = null;
+const navigate = async () => {
+  navigated = null; const t0 = Date.now(), secs = () => ((Date.now() - t0) / 1000).toFixed(1);
+  const late = setTimeout(() => console.error('run-chrome: Page.navigate: no answer from Chrome in 10 s'), 10000);
+  const answer = ask('Page.navigate', { url }); stage = OPENED;
+  const { result, error } = await answer; clearTimeout(late);
+  const failed = error?.message ?? result?.errorText;
+  navigated = `${failed ? `error ${failed}` : `loader ${result?.loaderId}`} after ${secs()} s`;
+  if (failed || Date.now() - t0 >= 10000) console.error(`run-chrome: Page.navigate: ${navigated}`);
+};
 const workers = [], profiled = new Map();
 ws.onmessage = (e) => {
   const m = JSON.parse(e.data);
@@ -179,7 +196,7 @@ ws.onopen = async () => {
     setTimeout(() => { workers.forEach((sid, n) => { profiled.set(++id, n); ws.send(JSON.stringify({ id, sessionId: sid, method: 'Profiler.stop' })); }); }, to * 1000);
   }
   url = given || replayDir && `http://127.0.0.1:${port}/browser/replay.html?cap=/files/0/${settings.map(([k, v]) => `&${k}=${encodeURIComponent(v)}`).join('')}${process.env.PAGE ? '&' + process.env.PAGE : ''}` || `http://127.0.0.1:${port}/${tree ? `play/${version}/` : 'browser/index.html'}?${tree ? `app=${encodeURIComponent(app)}&autostart=1` : image ? 'image=/files/0/' : `wasm=/files/0/${path.basename(wasm)}&exe=/files/1/${path.basename(exe)}`}&args=${encodeURIComponent(args.join(' '))}${process.env.SW_TRACE ? `&trace=${process.env.SW_TRACE}` : ''}${capture ? '&capture=1' : ''}${settings.map(([k, v]) => `&${k}=${encodeURIComponent(v)}`).join('')}${process.env.PAGE ? '&' + process.env.PAGE : ''}`;
-  send('Page.navigate', { url }); stage = OPENED;
+  navigate();
   if (process.env.TRACE) {
     const [at, len] = (process.env.TRACE_AT || '30,10').split(',').map(Number);
     setTimeout(() => { traceFd = fs.openSync(process.env.TRACE, 'w'); fs.writeSync(traceFd, '{"traceEvents":[\n');
@@ -210,7 +227,7 @@ ws.onopen = async () => {
   if (process.env.RELOAD_AT) setTimeout(async () => {
     console.log('reloading the page');
     if (capture) await fetch(`http://127.0.0.1:${port}/capture/mark`, { method: 'POST', body: JSON.stringify({ label: 'reload', time: Date.now() }) }).catch(() => {});
-    send('Page.navigate', { url });
+    navigate();
     if (process.env.KEYS2) setTimeout(() => send('Runtime.evaluate', { expression: `window.swKeys && window.swKeys(${process.env.KEYS2})` }), 3000);
   }, +process.env.RELOAD_AT * 1000);
 };
