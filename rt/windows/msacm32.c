@@ -16,7 +16,7 @@ IMP(msacm32, acmFormatSuggest) {
 }
 // (&stream, driver, source format, destination format, filter, callback, instance, flags)
 IMP(msacm32, acmStreamOpen) {
-  if (ARG(0)) M32(ARG(0)) = 0;
+  if (ARG(0)) MP(ARG(0)) = 0;
   if (!ARG(2) || !ARG(3)) { RET(MMSYSERR_INVALPARAM); return; }
   if (rt_trace) rt_log("msacm32: no codec from format 0x%x to 0x%x", M16(ARG(2)), M16(ARG(3)));
   RET(ACMERR_NOTPOSSIBLE);

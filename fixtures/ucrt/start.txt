@@ -20,6 +20,7 @@ mbstowcs_s: 0 "abc" 4; what fits: 80 "abcdefg" 8; no room: 34 "" 0; its size: 0 
 _ftime64_s: 0, the time is _time64's, milliseconds below 1000; without a place 22
 _waccess: of a file 0, of none -1 (errno 2)
 CompareFileTime: -1 0 1
+OpenFile, is it there: yes (error 0), -1 (error 2, 2)
 GetDateFormatA: 11 "12/21/2026"
 dates: 5 "2026" 3 "26" 11 "2026-01-05" 7 "5/1/26" 23 "Mon Monday Jan January" 14 "day 5 o'clock"
 long: 24 "Monday, January 5, 2026"; wide: 11 "05.01.2026"

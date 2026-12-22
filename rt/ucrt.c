@@ -361,6 +361,8 @@ IMP(ucrtbase, _i64tow) { number_to(c, ARG64(0), (s64)ARG64(0) < 0, 1, AFTER64(1)
 IMP(ucrtbase, _i64tow_s) { number_to_s(c, ARG64(0), (s64)ARG64(0) < 0, 1, AFTER64(1), AFTER64(2), (u32)AFTER64(3)); }
 IMP(ucrtbase, _ui64tow) { number_to(c, ARG64(0), 0, 1, AFTER64(1), (u32)AFTER64(2)); }
 IMP(ucrtbase, _ui64tow_s) { number_to_s(c, ARG64(0), 0, 1, AFTER64(1), AFTER64(2), (u32)AFTER64(3)); }
+// (what was asked, file, line): an assertion of the app's own that failed. abort's end, with its text
+IMP(ucrtbase, _wassert) { char *what = rt_narrow(GWSTR(ARG(0))), *file = rt_narrow(GWSTR(ARG(1))); rt_fatal("assertion failed: %s (%s:%u)", what, file, (u32)ARG(2)); }
 IMP(ucrtbase, _atoi64) { RET64(strtoll(GSTR(ARG(0)), 0, 10)); }
 // (text or 0, separators, &where): strtok with its place in the caller's hands; without separators or a place, or with
 // neither a text nor a place to go on from, NULL and EINVAL
