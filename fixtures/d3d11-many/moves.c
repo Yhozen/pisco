@@ -17,7 +17,8 @@
 //   0  copies, 8 cells a group: three whole writes; CopyResource from the buffer, which is then written again;
 //      CopySubresourceRegion into its second square; the first written alone; the second drawn again
 //   1  16 cells each of a buffer that is a shader resource too, an unordered access view (every fourth cell's colours
-//      cleared to by the GPU), a stream output target, and one with raw views
+//      cleared to by the GPU; another fourth's cleared to and then the first half written: the clear must not be lost),
+//      a stream output target, and one with raw views
 //   2 to 17  a buffer of 64 KiB written 1,024 times in a batch
 // After the last frame the frame is read back and every cell checked at its middle. How often the runtime waited for
 // the GPU to write a buffer, what it moved, and the memory of the slabs are the runtime's to say (SW_D3D11_STATS=1).
@@ -187,7 +188,8 @@ static void frame(int f) {
   }
   for (; c < 2 * COLS; c++) {
     int k = c % COLS / 16; ID3D11Buffer *b = others[k]; colours(c, f, v);
-    if (k == 1 && c % 4 == 3) { ID3D11DeviceContext_ClearUnorderedAccessViewFloat(ctx, view, v); } else write(b, v);
+    if (k == 1 && c % 2) ID3D11DeviceContext_ClearUnorderedAccessViewFloat(ctx, view, v);
+    if (k == 1 && c % 4 == 1) write_part(b, 0, COL / 2, v); else if (k != 1 || c % 4 != 3) write(b, v);
     at_cell(c); bind(1, b, 0); draw(0);
   }
   bind(1, large, 0);

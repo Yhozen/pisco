@@ -51,6 +51,7 @@ typedef struct Res {
   D11 o; u32 dim, format, width, height, depth, mips, samples, usage, bind, cpu, misc, stride; // dim: 0 buffer, 1, 2, 3
   u64 mem; u32 bytes, slot_bytes, slots, cur; u32 *busy;   // a buffer: `slots` copies of `bytes` in guest memory (0: none yet); busy: the batch that last used a slot
   u8 *held;                                                // ... and a slot's: the GPU wrote it, and its bytes are not in guest memory (gpu_wrote)
+  u32 cleared;                                             // ... and the batch that last cleared a view of the current slot (clear_uav; 0: none): until it has run, guest memory has the bytes before
   u64 *maps;                                               // a texture: each subresource's mapped memory
   u32 last;                                                // the batch that last used it (a texture)
   u32 *reads;                                              // a texture: each subresource's read back asked for (ask_read)
@@ -1480,6 +1481,7 @@ static u64 move_to_slabs(Ctx *x, Res *r, int keep) {
 // the buffer's next slot, free of the GPU; `keep`: with the current slot's bytes. One with slots from the slabs: a slot from the
 // slabs, which is not waited for (one it has not had is reported whole: here with `keep`, else by the write that follows)
 static u64 rename_buffer(Ctx *x, Res *r, int keep) {
+  r->cleared = 0;
   if (r->moved) moved_room(x, r->slot_bytes);
   if (r->pooled) {
     Slot old = {r->mem, r->slab}, s = pool_take(x, pool_kind(r), r->slot_bytes);
@@ -1504,7 +1506,7 @@ IMP(d3d11, Context_UpdateSubresource) {
   if (r->dim == 0) {
     u32 lo = box ? M32(box) : 0, hi = box ? M32(box + 12) : r->bytes; if (hi > r->bytes) hi = r->bytes; if (lo >= hi) return;
     u64 at = slot_va(r);
-    int whole = !lo && hi >= r->bytes, stay = (!r->pooled && r->slots < 2) || (!whole && r->held && r->held[r->cur]);   // (a held slot's other bytes are on the GPU: no other slot has them)
+    int whole = !lo && hi >= r->bytes, stay = (!r->pooled && r->slots < 2) || (!whole && ((r->held && r->held[r->cur]) || batch_busy(x, r->cleared)));   // (a held slot's other bytes are on the GPU, and a clear's are still to be written: no other slot has them)
     int moved = 0;   // (a slot moved to with the old one's bytes: all of it is written)
     if (slot_busy(x, r, r->cur)) { if (stay) wait_write(x, r, r->cur); else { at = rename_buffer(x, r, !whole); moved = 1; } }
     memcpy((void *)GP(at + lo), (void *)GP(src), hi - lo);
@@ -1598,7 +1600,7 @@ static void clear_uav(Ctx *x, View *v, u64 values, int is_float) {
         p = emit(x, GPU_L_MEM_COPY, 6); p[0] = (u32)to; p[1] = (u32)(to >> 32); p[2] = (u32)at; p[3] = (u32)(at >> 32); p[4] = (u32)m; p[5] = (u32)(m >> 32);
       }
     }
-    use_buffer(x, r);
+    use_buffer(x, r); r->cleared = x->batch;
     return;
   }
   u32 *p = emit(x, GPU_L_CLEAR_UAV, 13); memcpy(p, v->w, 32); memcpy(p + 8, val, 16); p[12] = (u32)is_float;
