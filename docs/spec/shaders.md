@@ -257,8 +257,8 @@ It is left as WebGPU does it (tested after the shader), and the log says so once
 - The draw writes depth: a pass cannot read a depth buffer that it writes.
 - The target has several samples: the shader would have to be run for each.
 - The stencil test counts what fails the depth test: a pixel discarded there would not be counted.
-- The draw has a depth bias (constant or slope): the fixed test adds it to the depth, and whether the depth the shader is
-  given has it is not promised. Without it, a decal on a wall would be dropped.
+- The draw has a depth bias (constant or slope): the fixed test adds it to the depth, and by WebGPU's text the shader is
+  given the depth without it. A decal on a wall would be dropped.
 - The draw is not clipped at the near and far planes: the fixed test holds the depth between the viewport's ends.
 
 A stencil test that is not `always` stays after the shader too: no shader can read the pass's stencil while the pass

@@ -71,7 +71,7 @@ int main(void) {
   check(D3D11CreateDevice(0, D3D_DRIVER_TYPE_HARDWARE, 0, 0, levels, 1, D3D11_SDK_VERSION, &dev, &level, &ctx), "D3D11CreateDevice");
   // squares of six corners: the wall (left half, 0.25), the counted one (all, 0.5), a second wall (the right quarter,
   // 0.125), a decal at the wall's own depth (all, 0.25), one beyond the far plane (all, 1.5)
-  enum { WALL, COUNTED, SECOND, DECAL, FAR, SQUARES };
+  enum { WALL, COUNTED, SECOND, DECAL, BEYOND, SQUARES };
   static const float squares[SQUARES][3] = {{-1, 0, 0.25f}, {-1, 1, 0.5f}, {0.5f, 1, 0.125f}, {-1, 1, 0.25f}, {-1, 1, 1.5f}}; float v[6 * SQUARES][4];
   for (int q = 0; q < SQUARES; q++) for (int k = 0; k < 6; k++) { static const int right[6] = {0, 1, 0, 0, 1, 1}, up[6] = {0, 0, 1, 1, 0, 1}; float *p = v[6 * q + k]; p[0] = squares[q][right[k]]; p[1] = up[k] ? 1.0f : -1.0f; p[2] = squares[q][2]; p[3] = 1; }
   D3D11_BUFFER_DESC bd = {sizeof v, D3D11_USAGE_DEFAULT, D3D11_BIND_VERTEX_BUFFER, 0, 0, 0}, cd = {16, D3D11_USAGE_DEFAULT, D3D11_BIND_UNORDERED_ACCESS, 0, D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS, 0}, sd = {16, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ, 0, 0};
@@ -91,19 +91,19 @@ int main(void) {
   UINT stride = 16, zero = 0; D3D11_VIEWPORT vp = {0, 0, SIDE, SIDE, 0, 1};
   ID3D11DeviceContext_VSSetShader(ctx, vertex_shader(), 0, 0); ID3D11DeviceContext_IASetVertexBuffers(ctx, 0, 1, &vb, &stride, &zero); ID3D11DeviceContext_IASetPrimitiveTopology(ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
   ID3D11DeviceContext_RSSetState(ctx, rs); ID3D11DeviceContext_RSSetViewports(ctx, 1, &vp);
-  const struct { const char *what; int early, again; D3D11_COMPARISON_FUNC func; int square; ID3D11RasterizerState *raster; int far; } cases[] = {
-    {"after the shader, less or equal", 0, 0, D3D11_COMPARISON_LESS_EQUAL, COUNTED, rs}, {"before it, less or equal", 1, 0, D3D11_COMPARISON_LESS_EQUAL, COUNTED, rs}, {"before it, greater", 1, 0, D3D11_COMPARISON_GREATER, COUNTED, rs},
-    {"before it, always", 1, 0, D3D11_COMPARISON_ALWAYS, COUNTED, rs}, {"before it, and again behind a second wall", 1, 1, D3D11_COMPARISON_LESS, COUNTED, rs},
+  const struct { const char *what; int early, again; D3D11_COMPARISON_FUNC func; int square; ID3D11RasterizerState *raster; int beyond; } cases[] = {
+    {"after the shader, less or equal", 0, 0, D3D11_COMPARISON_LESS_EQUAL, COUNTED, rs, 0}, {"before it, less or equal", 1, 0, D3D11_COMPARISON_LESS_EQUAL, COUNTED, rs, 0}, {"before it, greater", 1, 0, D3D11_COMPARISON_GREATER, COUNTED, rs, 0},
+    {"before it, always", 1, 0, D3D11_COMPARISON_ALWAYS, COUNTED, rs, 0}, {"before it, and again behind a second wall", 1, 1, D3D11_COMPARISON_LESS, COUNTED, rs, 0},
     // the depth that is tested is not the one interpolated: a decal on the wall, passed by its bias alone; a square beyond
     // the far plane that is not clipped, its depth held at 1, as the one drawn before it in the wall's place
-    {"before it, a decal on the wall with a bias", 1, 0, D3D11_COMPARISON_LESS, DECAL, nearer}, {"before it, beyond the far plane, not clipped", 1, 0, D3D11_COMPARISON_EQUAL, FAR, unclipped, 1},
+    {"before it, a decal on the wall with a bias", 1, 0, D3D11_COMPARISON_LESS, DECAL, nearer, 0}, {"before it, beyond the far plane, not clipped", 1, 0, D3D11_COMPARISON_EQUAL, BEYOND, unclipped, 1},
   };
   for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
     static const UINT zeros[4]; D3D11_MAPPED_SUBRESOURCE m; unsigned n[2], drawn = 0; ID3D11DepthStencilState *tested = depth_state(0, cases[i].func, 'r');
     ID3D11DeviceContext_ClearUnorderedAccessViewUint(ctx, uav, zeros); ID3D11DeviceContext_ClearRenderTargetView(ctx, rtv, black); ID3D11DeviceContext_ClearDepthStencilView(ctx, dsv, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1, 0);
     ID3D11DeviceContext_OMSetRenderTargetsAndUnorderedAccessViews(ctx, 1, &rtv, dsv, 1, 1, &uav, 0);
     for (int k = 0; k <= cases[i].again; k++) {
-      ID3D11DeviceContext_PSSetShader(ctx, plain, 0, 0); ID3D11DeviceContext_OMSetDepthStencilState(ctx, wall, 0); ID3D11DeviceContext_RSSetState(ctx, cases[i].far ? unclipped : rs); ID3D11DeviceContext_Draw(ctx, 6, 6 * (cases[i].far ? FAR : k ? SECOND : WALL));
+      ID3D11DeviceContext_PSSetShader(ctx, plain, 0, 0); ID3D11DeviceContext_OMSetDepthStencilState(ctx, wall, 0); ID3D11DeviceContext_RSSetState(ctx, cases[i].beyond ? unclipped : rs); ID3D11DeviceContext_Draw(ctx, 6, 6 * (cases[i].beyond ? BEYOND : k ? SECOND : WALL));
       ID3D11DeviceContext_PSSetShader(ctx, count[cases[i].early], 0, 0); ID3D11DeviceContext_OMSetDepthStencilState(ctx, tested, 1); ID3D11DeviceContext_RSSetState(ctx, cases[i].raster); ID3D11DeviceContext_Draw(ctx, 6, 6 * cases[i].square);
     }
     // the stencil has 1 where the counted square passed: drawn there alone
