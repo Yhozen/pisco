@@ -23,6 +23,14 @@ In Rise of the Tomb Raider one draw of the light took 42 of a frame's 77 ms wher
 takes under 1 ms, the frame 27. The picture is the same to the bit. A row past a table's end now reads zeros, as in
 Direct3D, and a table may have all of its 4,096 rows.</p>
 
+<h3>run-chrome leaves no Chrome and no profile behind <span class="d">2026-12-22</span><span class="tag">PR #491</span></h3>
+<p><code>tools/run-chrome.mjs</code> runs an app in headless Chrome for the tests. When its output was closed (<code>| head</code>) or its terminal
+was, it ended and its Chrome went on: idle, but with some 500 MB of memory. And nearly every run left its temporary
+profile, a few small files, because it deleted the folder while Chrome was still writing.</p>
+<p>It now ends Chrome in these cases too, and deletes the profile once Chrome has ended. It ends its own Chrome only.
+On Linux the folders that Chrome makes in the temporary folder for itself go with the profile.
+<code>tests/run.sh chromeends</code> checks both.</p>
+
 <h3>A cleared buffer keeps its clear when a part of it is written next <span class="d">2026-12-22</span><span class="tag">PR #489</span></h3>
 <p>A Direct3D 11 program that cleared a buffer with <code>ClearUnorderedAccessView</code> and then wrote a part of it with
 <code>UpdateSubresource</code>, before the clear had run, lost the clear: the other bytes were the ones from before. Now the write
