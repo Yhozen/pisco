@@ -499,12 +499,14 @@
 #            shaders translated, no record inconsistent (a draw with no pipeline state in its list is one)
 #   d3d11drawsgfx  the same in headless Chrome (WebGPU): all the lines (its targets read back), no WebGPU error, no
 #            draw skipped but those of patches and of a view too large; then again without float32-blendable (the page's without=). GPU=host: on the machine's
-#            GPU. Not a default step
+#            GPU
 #   d3d11queries  tests/gfx/d3d11-queries.sh: the answers of Direct3D 11's queries, which the back end writes while it
 #            reads on, on fixtures/d3d11-queries (a program of our own), for both widths: a query over several batches,
 #            begun again or let go before its answer, 40 batches of them at once, events and timestamps after one, a read
 #            back and a ResizeBuffers while answers are due. Strict in Node, the null back end answering 0, 5 and 40 ms
-#            late (SW_GPU_COUNTS): the lines of fixtures/d3d11-queries/expected.txt, at most 16 answers owed at once
+#            late (SW_GPU_COUNTS): the lines of fixtures/d3d11-queries/expected.txt, at most 16 answers owed at once.
+#            And buffers read back (reads.c, expected-reads.txt), whose bytes come so late too: mapped at once, frames
+#            later, copied into twice, without waiting, written by the CPU or let go meanwhile
 #   d3d11queriesgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host), and with the device lost
 #   d3d11typed  tests/gfx/d3d11-typed.sh: Direct3D 11's typed buffers by their views (docs/spec/shaders.md#typed-buffers),
 #            on fixtures/d3d11-typed (a program of our own that writes its compute shaders): strict in Node, its lines but
@@ -632,7 +634,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard build layout gen pagebuild spec store bigapp servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api win64libs seh32 seh32dll ucrt wasapi winaudio rawinput steer clockthreads threadsend waits polls dos atari2600 atari800xl linux avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe d3d11draws pipelines d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11views d3d11typedgfx d3d11viewsgfx userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard build layout gen pagebuild spec store bigapp servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api win64libs seh32 seh32dll ucrt wasapi winaudio rawinput steer clockthreads threadsend waits polls dos atari2600 atari800xl linux avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe d3d11draws d3d11drawsgfx pipelines d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11views d3d11typedgfx d3d11viewsgfx userfolders userfoldersgfx registrykept registrykeptgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi

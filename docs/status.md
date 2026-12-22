@@ -258,7 +258,7 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   others. The engine reserves 3 GiB at start, so it is a wasm64 app. Direct3D 11 first; its Direct3D 12 path is the
   last milestone (RT7). Its start in Node, strict (RT2), with `-nolauncher` and Direct3D 11:
   - Galaxy's sign-in fails as without a client, and Tobii finds no tracker.
-  - The game makes its Direct3D 11 device and a 1920x1080 swap chain.
+  - The game makes its Direct3D 11 device and a 1920x1080 swap chain; the scene itself it draws at 1280x720.
   - It then ran 18,000 frames, five minutes of its time, with no GPU behind it and every GPU record consistent
     (`ROTTR_FRAMES=18000 tests/run.sh rottr`). That is RT3's half in Node.
 
@@ -350,7 +350,8 @@ loads itself and Miles Sound System 6.1c beside it ([mohaa.md](mohaa.md)). What 
   give the same picture ([ezengine.md](ezengine.md#deferred-contexts)). A buffer is sent to the GPU
   once and then where a reported write changed it (`GPU_RESOURCE_REPORTED`; `SW_GPU_VERIFY=1` checks the reports):
   3,072 draws a frame from a 5.5 MiB pool send 1.4 MiB a frame, where they sent 21 MiB; `Map` with `DO_NOT_WAIT` on a
-  staging texture answers `DXGI_ERROR_WAS_STILL_DRAWING` (`tests/run.sh d3d11pools`;
+  staging texture answers `DXGI_ERROR_WAS_STILL_DRAWING`, and the page reads on while a staging buffer's bytes come home
+  (`tests/run.sh d3d11pools`, `d3d11queries`;
   [ezengine.md](ezengine.md#what-a-frame-sends-of-direct3d-11s-buffers)). A constant buffer has no memory until first
   written or bound, then one slot of its size from slabs shared by all, a new one at each write the GPU may still
   read, without waiting: 50,000 constant buffers, a fifth of them written, take 12 MiB where the 32-bit program ran out

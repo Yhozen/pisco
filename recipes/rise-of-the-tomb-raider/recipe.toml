@@ -46,7 +46,8 @@ args = ["-nolauncher"]
 # Direct3D 11 first: with EnableDX12 at 0 the game makes no Direct3D 12 device (docs/rise-of-the-tomb-raider.md).
 # The start reads it as a DWORD and makes a Direct3D 11 device and swap chain (RT2)
 # FirstRun at 0: without it the game takes this for its first start and writes its own choice over every value of
-# Graphics, these two included. Then it adds the others itself, for the screen the base shows (1920x1080, 60 Hz).
+# Graphics, these two included. Then it adds the others itself. For the size of its scene it takes the largest mode
+# that `display` above lets DXGI offer, 1280x720; the window and the swap chain are the base's screen, 1920x1080.
 # Tessellation at 0: WebGPU has no hull and domain shaders, and what is drawn with them, as the snow, is left out.
 # What the player sets in the game's menu is kept with the saves and wins over these
 'HKCU\Software\Crystal Dynamics\Rise of the Tomb Raider' = { FirstRun = 0 }
