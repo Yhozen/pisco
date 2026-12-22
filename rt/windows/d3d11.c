@@ -59,6 +59,7 @@ typedef struct Res {
   u32 asked, quality;                                      // the sample count and quality the app asked for (samples: WebGPU's, 1 or 4)
   u8 pooled; u32 slab; u8 *init;                           // a buffer whose slot is a slab's (mem: the slot); init: its initial data until it has one
   u32 writes;                                              // (SW_D3D11_STATS) a dynamic vertex or index buffer: the times it was mapped to write
+  u32 copied, refused; double copied_at;                   // (SW_D3D11_STATS) a buffer the CPU reads: the frame (+ 1) and time of the last copy into it; the frame (+ 1) a Map of it was last answered DXGI_ERROR_WAS_STILL_DRAWING (0: read since)
 } Res;
 typedef struct { D11 o; Res *res; u32 w[8]; u32 format, dim; u64 first, count; } View; // w: the descriptor's words (rt/d3d12_cmd.h)
 typedef struct { D11 o; u8 *code; u32 size, pso, n_t, n_s, told; } Shader; // pso: a compute shader's pipeline state, once made; told: the calls a skipped draw with it was said for (a geometry shader, a vertex shader of patches); n_t, n_s: its highest t and s register + 1
@@ -74,6 +75,26 @@ static struct { u64 own[4], n_own[4], used[4], init, shaders, n_shaders, layouts
 // NO_OVERWRITE); the writes when the frame began, the most in a frame, when the last 1,000 frames began
 static struct { u64 made, again, maps[2], at, most, window_at; } dvb;
 static void dvb_write(Res *r, u32 type) { if (r->usage == 2 && r->bind & 3) { dvb.maps[type == 5]++; if (++r->writes == 2) dvb.again++; } }
+// (SW_D3D11_STATS) buffers mapped to read: how many frames after the last copy into them (0, 1, 2, 3, more; or never
+// copied into), the time from the copy to the Map, how many the GPU was not done with, the time the Map waited; with
+// D3D11_MAP_FLAG_DO_NOT_WAIT, answered DXGI_ERROR_WAS_STILL_DRAWING; and what the app does after that answer: maps it
+// again in the same frame, in a later one, or copies into it again without having read it
+static struct { u64 age[5], never, due, no_wait, refused, again, later, dropped; double since, waited; } reads;
+static int stats_on; static u32 frames;
+static void count_copy(Res *r) {
+  if (!stats_on || r->dim || !(r->cpu & 0x20000)) return;
+  if (r->refused) { reads.dropped++; r->refused = 0; }
+  r->copied = frames + 1; r->copied_at = host_now_us();
+}
+static void count_read(Res *r, int no_wait, int due) {   // (asked, before any wait)
+  if (!stats_on) return;
+  if (r->refused) { if (r->refused == frames + 1) reads.again++; else reads.later++; r->refused = 0; }
+  if (no_wait) reads.no_wait++;
+  if (due) reads.due++;
+  if (due && no_wait) { reads.refused++; r->refused = frames + 1; return; }
+  if (!r->copied) { reads.never++; return; }
+  u32 age = frames + 1 - r->copied; reads.age[age < 4 ? age : 4]++; reads.since += host_now_us() - r->copied_at;
+}
 static void mem_add(u64 *c, s64 n) { __atomic_fetch_add(c, (u64)n, __ATOMIC_RELAXED); }
 static void own_count(Res *r, s64 sign) {   // a buffer's own memory made (1) or let go (-1)
   u32 u = r->usage & 3; mem_add(&mem.own[u], sign * (s64)r->slot_bytes * r->slots); mem_add(&mem.n_own[u], sign); mem_add(&mem.used[u], sign * (s64)r->bytes);
@@ -210,7 +231,7 @@ static u32 *emit(Ctx *x, u32 op, u32 n) { return words_emit(&x->words, op, n); }
 
 // ---- references, and the end of objects ----
 typedef struct Dead { void *p; u32 frame; struct Dead *next; } Dead;
-static Dead *dead; static u32 frames;
+static Dead *dead;
 static void bury(void *p) { if (!p) return; Dead *d = malloc(sizeof *d); d->p = p; d->frame = frames; pthread_mutex_lock(&d11_lock); d->next = dead; dead = d; pthread_mutex_unlock(&d11_lock); }
 static void free_buried(void) { // memory the GPU cannot read any more: two presents shown since
   u32 shown = rt_gpu_ring ? __atomic_load_n(&ring[GPU_H_PRESENTS], __ATOMIC_ACQUIRE) : 0;
@@ -1454,7 +1475,7 @@ IMP(d3d11, Context_CopyResource) { // (dst, src)
   if (d->dim == 0 && s->dim == 0) {
     if (batch_busy(x, d->busy[d->cur]) && (d->pooled || d->slots > 1) && d->busy[d->cur] != x->batch) rename_buffer(x, d, 0);
     u64 a = slot_off(d), b = slot_off(s), n = d->bytes < s->bytes ? d->bytes : s->bytes;   // (before the words: a first slot is reported)
-    gpu_wrote(d);
+    gpu_wrote(d); count_copy(d);
     u32 *p = emit(x, GPU_L_COPY_BUFFER, 8);
     p[0] = gpu_id(d); p[1] = (u32)a; p[2] = (u32)(a >> 32); p[3] = gpu_id(s); p[4] = (u32)b; p[5] = (u32)(b >> 32); p[6] = (u32)n; p[7] = 0;
   } else { u32 *p = emit(x, GPU_L_COPY_RESOURCE, 2); p[0] = d->o.id; p[1] = s->o.id; }
@@ -1467,7 +1488,7 @@ IMP(d3d11, Context_CopySubresourceRegion) {
   if (d->dim == 0 && s->dim == 0) {
     u32 lo = box ? M32(box) : 0, hi = box ? M32(box + 12) : s->bytes, to = (u32)ARG(3);
     u64 a = slot_off(d) + to, b = slot_off(s) + lo, n = hi - lo;
-    gpu_wrote(d);
+    gpu_wrote(d); count_copy(d);
     u32 *p = emit(x, GPU_L_COPY_BUFFER, 8);
     p[0] = gpu_id(d); p[1] = (u32)a; p[2] = (u32)(a >> 32); p[3] = gpu_id(s); p[4] = (u32)b; p[5] = (u32)(b >> 32); p[6] = (u32)n; p[7] = 0;
   } else { // texture to texture: D3D12's locations by subresource (type 0), and the box
@@ -1610,8 +1631,11 @@ IMP(d3d11, Context_Map) {
       if (type == 4) { if (batch_busy(x, r->busy[r->cur])) wait_write(x); }
       else if (type != 1 && r->held && r->held[r->cur]) buffer_home(x, r, 0, r->bytes, 1);   // (it writes some bytes, which ones is not known: all of them are in guest memory first)
       else if (type != 5 && (batch_busy(x, r->busy[r->cur]) || type != 2)) { // the GPU's writes are there, its reads done
+        if (type != 2) count_read(r, (ARG(4) & 0x100000) != 0, batch_busy(x, r->busy[r->cur]));
         if (ARG(4) & 0x100000 && batch_busy(x, r->busy[r->cur])) { ctx_flush(x); rt_clock_host_busy(); RET(DXGI_ERROR_WAS_STILL_DRAWING); return; } // D3D11_MAP_FLAG_DO_NOT_WAIT
+        double from = stats_on && type != 2 ? host_now_us() : 0;
         ctx_finish(x);
+        if (from) reads.waited += host_now_us() - from;
       }
     }
     if (type != 1) r->wmapped = 1;   // (what it writes is reported at Unmap, once it is written)
@@ -1687,7 +1711,7 @@ void rt_d3d11_present(void) { if (the_ctx) ctx_flush(the_ctx); frames++; free_bu
 
 // ---- SW_D3D11_STATS=1: what buffers cost and how often the context waited for the GPU, at the end and each 1,000
 // frames (memory: all the program's, the module's memory)
-static int stats_on; static u64 waits_at; static u64 most_waits; static void (*stats_next)(void);
+static u64 waits_at; static u64 most_waits; static void (*stats_next)(void);
 static void stats_line(void) {
   pthread_mutex_lock(&pool.lock);
   u32 nfree = 0; for (u32 k = 0; k < 2; k++) for (u32 c = 0; c < N_CLS; c++) nfree += pool.n_free[k][c];
@@ -1715,6 +1739,13 @@ static void stats_line(void) {
          "%.1f a frame in the last %u frames, %llu in the most", (unsigned long long)dvb.made, (unsigned long long)dvb.again, (unsigned long long)w,
          (unsigned long long)dvb.maps[0], (unsigned long long)dvb.maps[1], window ? (double)(w - dvb.window_at) / window : 0.0, window, (unsigned long long)dvb.most);
   if (frames % 1000 == 0) dvb.window_at = w;
+  u64 n = reads.age[0] + reads.age[1] + reads.age[2] + reads.age[3] + reads.age[4];
+  if (n + reads.never + reads.no_wait)
+    rt_log("d3d11: buffers mapped to read: %llu, of a copy of the same frame %llu, 1 frame before %llu, 2 %llu, 3 %llu, more %llu, never copied into %llu; %.2f ms from the copy to the Map, %.2f ms waited, on average; "
+           "asked before the GPU was done %llu; with DO_NOT_WAIT %llu, answered WAS_STILL_DRAWING %llu, then mapped again in the same frame %llu, in a later one %llu, copied into again without being read %llu",
+           (unsigned long long)(n + reads.never), (unsigned long long)reads.age[0], (unsigned long long)reads.age[1], (unsigned long long)reads.age[2], (unsigned long long)reads.age[3], (unsigned long long)reads.age[4], (unsigned long long)reads.never,
+           n ? reads.since / 1000 / n : 0.0, n + reads.never ? reads.waited / 1000 / (n + reads.never) : 0.0,
+           (unsigned long long)reads.due, (unsigned long long)reads.no_wait, (unsigned long long)reads.refused, (unsigned long long)reads.again, (unsigned long long)reads.later, (unsigned long long)reads.dropped);
 }
 static void stats_exit(void) { stats_line(); if (stats_next) stats_next(); }
 static void stats_start(void) {
