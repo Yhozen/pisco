@@ -88,6 +88,20 @@ end [web/gpu/](../../web/gpu/)), the mixer's ring ([rt/mixer.h](../../rt/mixer.h
 `GP()` does: in a 32-bit memory the low 32 bits, in a 64-bit one all of it (the high words were added after version 0's
 records, at their ends: a record without one has 0 there).
 
+The mixer's ring has a header of 16 words ([rt/mixer.c](../../rt/mixer.c)). The app writes word 0, the frames it has
+mixed. The host writes two:
+
+- word 1: the frames it has played. Nothing reads it yet.
+- word 8: the frames the app has to mix beyond its clock, signed; 0 at the start. The host changes it slowly, so that
+  the frames between the two stay as many although the sound card's clock is not the computer's. On a virtual clock
+  the app does not read it.
+
+An app that finds itself more than a second behind its clock (the browser stopped the page, the computer slept)
+does not mix what it missed: its sound goes on from where it was.
+
+An app built before 2026-12-22 does not read word 8, and a page from before does not write it. Either way the app
+mixes by its clock alone, as before.
+
 The GPU ring's header says two things about its reader. `GPU_H_TAIL` is how far the records were read: their room in the
 ring is free, and what they ask of guest memory is written, but for one case: an execute record whose queue id has
 `GPU_EXECUTE_LATE` (Direct3D 11's front end sets it) lets the host read on while the counts its occlusion queries resolve

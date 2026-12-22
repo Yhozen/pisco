@@ -288,6 +288,8 @@
 #   sent     tests/sent.mjs: web/gpu/sent.js, what a GPU back end sends of buffers in guest memory: a reported buffer
 #            once and then what reports name, by blocks, a buffer not reported each time; held bytes never sent over;
 #            the account by kind and frame; SW_GPU_VERIFY says a write with no report, and not one reported late
+#   badgroup  tests/bad-group.mjs: bind groups WebGPU refuses (web/gpu/group-check.js), on a stand-in for its device: named
+#              once, the draws with one told from the others
 #   pipelines  tests/pipelines.mjs: web/gpu/pipelines.js without a GPU: the policies for a draw whose pipeline is not
 #            made (wait, skip, a budget a frame), a frame's budget, the pipelines' record (written, read back, added
 #            up, most used first), the warm-up's order, concurrency and counters, the null back end's count (a
@@ -515,6 +517,9 @@
 #            And buffers read back (reads.c, expected-reads.txt), whose bytes come so late too: mapped at once, frames
 #            later, copied into twice, without waiting, written by the CPU or let go meanwhile
 #   d3d11queriesgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host), and with the device lost
+#   d3d11early  tests/gfx/d3d11-early.sh: pixel shaders tested before they run (docs/spec/shaders.md#the-tests-before-the-shader),
+#              on fixtures/d3d11-early, 64 and 32 bit, in Node: the records alone; needs llvm-mingw, and is skipped without it
+#   d3d11earlygfx  the same in headless Chrome (WebGPU): the pixels counted behind a wall, with and without the attribute
 #   d3d11typed  tests/gfx/d3d11-typed.sh: Direct3D 11's typed buffers by their views (docs/spec/shaders.md#typed-buffers),
 #            on fixtures/d3d11-typed (a program of our own that writes its compute shaders): strict in Node, its lines but
 #            the GPU's, its shaders translated, no record inconsistent
@@ -596,6 +601,12 @@
 #            recording fixtures/winaudio/tones.txt (tests/audio/tones.py), the same samples on two runs; built for 64
 #            bits, the same lines and tones up to COM's classes; at both widths a stream on the host's clock, which a
 #            thread fills while it plays, recorded whole: 3 seconds of counted frames, none missing, none twice
+#   ring     tests/audio/ring.mjs: web/browser/audio-worklet.js against a mixer in JavaScript that does what
+#            rt/mixer.c's does, on a made-up time: a sound card 200 millionths fast and slow for 20 minutes, no frame
+#            lost, repeated or silent and the frames between the two held; a late mixer, a held clock, a stopped card
+#   soundreturn tests/audio/after-return.sh: fixtures/winaudio playing in headless Chrome while the page goes to
+#            another one and comes back (the browser's Back, then Forward), and is stopped and woken as a tab in the
+#            background is: its sound goes at full speed again
 #   fmodex   tests/audio/fmodex.sh: fixtures/fmodex, a program of ours driving the user's own fmodex.dll (FMOD Ex
 #            4.44, from BioShock Remastered: FMODEX_DLL, its sound banks FMODEX_BANKS) lifted with it, in Node,
 #            strict, on the virtual clock, with each output FMOD has (DirectSound, WinMM, its own WAV writer, none,
@@ -651,7 +662,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard steps build layout gen pagebuild spec store bigapp servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api win64libs seh32 seh32dll ucrt wasapi winaudio rawinput steer chromeends clockthreads threadsend waits polls dos atari2600 atari800xl linux avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe d3d11draws d3d11drawsgfx pipelines d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11numbers d3d11views d3d11typedgfx d3d11numbersgfx d3d11viewsgfx floatscangfx userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard steps build layout gen pagebuild spec store bigapp servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api win64libs seh32 seh32dll ucrt wasapi winaudio ring soundreturn rawinput steer chromeends clockthreads threadsend waits polls dos atari2600 atari800xl linux avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe d3d11draws d3d11drawsgfx pipelines badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11numbers d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11earlygfx d3d11viewsgfx floatscangfx userfolders userfoldersgfx registrykept registrykeptgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -1299,6 +1310,7 @@ for s in ${*:-$default}; do case $s in
   shadow) step shadow node tests/shadow.mjs ;;
   sent) step sent node tests/sent.mjs ;;
   pipelines) step pipelines node tests/pipelines.mjs ;;
+  badgroup) step badgroup node tests/bad-group.mjs ;;
   folded) step folded node tests/folded.mjs ;;
   d3dx)   if [ -f "$D3DX_DLL" ]; then step d3dx d3dx; else echo "skip  d3dx: no d3dx9_35.dll in D3DX_DLL=$D3DX_DLL (Tag's installer has one)"; fi ;;
   ndgfx)  if [ -f "$ND/Narbacular Drop.exe" ]; then LINES_SHOWN=16 ND=$ND step ndgfx tests/gfx/nd.sh; else echo "skip  ndgfx: the game is not installed (ND=$ND)"; fi ;;
@@ -1355,6 +1367,10 @@ for s in ${*:-$default}; do case $s in
           else MINGW=$MINGW D3D11CBS_PARTS=node LINES_SHOWN=5 step d3d11cbs tests/gfx/d3d11-cbs.sh; fi ;;
   d3d11cbsgfx) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11cbsgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW D3D11CBS_PARTS=chrome LINES_SHOWN=5 step d3d11cbsgfx tests/gfx/d3d11-cbs.sh; fi ;;
+  d3d11early) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11early: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11EARLY_PARTS=node LINES_SHOWN=2 step d3d11early tests/gfx/d3d11-early.sh; fi ;;
+  d3d11earlygfx) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11earlygfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11EARLY_PARTS=chrome LINES_SHOWN=2 step d3d11earlygfx tests/gfx/d3d11-early.sh; fi ;;
   d3d11typed) if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  d3d11typed: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW D3D11TYPED_PARTS=node LINES_SHOWN=2 step d3d11typed tests/gfx/d3d11-typed.sh; fi ;;
   d3d11typedgfx) if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  d3d11typedgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
@@ -1394,6 +1410,8 @@ for s in ${*:-$default}; do case $s in
           else MINGW=$MINGW LINES_SHOWN=2 step picture tests/gfx/picture.sh; fi ;;
   audio)  step audio tests/audio/run.sh ;;
   wasapi) LINES_SHOWN=3 step wasapi tests/audio/wasapi.sh ;;
+  soundreturn) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then MINGW=$MINGW step soundreturn tests/audio/after-return.sh; else echo "skip  soundreturn: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
+  ring)   LINES_SHOWN=2 step ring node tests/audio/ring.mjs ;;
   winaudio) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then LINES_SHOWN=5 MINGW=$MINGW step winaudio tests/audio/winaudio.sh; else echo "skip  winaudio: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   fmodex) if [ ! -f "$FMODEX_DLL" ]; then echo "skip  fmodex: no fmodex.dll at FMODEX_DLL=$FMODEX_DLL (BioShock Remastered's Build/Final has one)"
           elif [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  fmodex: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"

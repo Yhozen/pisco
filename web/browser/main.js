@@ -215,10 +215,11 @@ async function onShot(f) {
   lastShot = { index: f.index + 1, time: performance.now() };
 }
 // ---- audio: the app's mixer ring (rt/gdk/xaudio2.c) -> an AudioWorklet; recordings read the same ring ----
-async function startAudio(addr) {
-  let ctx;
+let soundOpen = Promise.resolve();   // one context after the other: two worklets on one ring would both write its header
+async function openSound(addr) {
   try {
-    ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+    const old = audioCtx; if (old) { old.onstatechange = null; audioCtx = gain = null; await old.close(); }
+    const ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
     await ctx.audioWorklet.addModule(new URL('audio-worklet.js', import.meta.url));
     const node = new AudioWorkletNode(ctx, 'pisco-ring', { outputChannelCount: [2] });
     node.port.postMessage({ buffer: memory.buffer, addr });
@@ -229,10 +230,17 @@ async function startAudio(addr) {
     // is tried until the browser lets the sound play)
     if (ctx.state !== 'running') {
       const types = ['keydown', 'pointerdown', 'pointerup', 'touchend'];
-      const resume = () => { if (ctx.state === 'running') for (const t of types) removeEventListener(t, resume); else ctx.resume().catch(() => {}); };
+      const resume = () => { if (ctx.state === 'running' || ctx.state === 'closed') for (const t of types) removeEventListener(t, resume); else ctx.resume().catch(() => {}); };
       for (const t of types) addEventListener(t, resume);
     }
   } catch (e) { log(`audio: ${e.message}`); }
+}
+async function startAudio(addr) {
+  // Chrome stopped the whole page and wakes it: with Back and then Forward the app is still in it, and a tab in the
+  // background may be stopped too. From then on Chrome 159 runs a context that has a worklet at half its speed, and
+  // resuming the context does not help. A new one is right
+  document.addEventListener('resume', () => { soundOpen = soundOpen.then(() => openSound(addr)); });
+  await (soundOpen = openSound(addr));
   if (capture) {
     const u32 = new Uint32Array(memory.buffer, addr, 16), cap = u32[2], data = new Float32Array(memory.buffer, addr + 64, cap * 2);
     let read = Atomics.load(u32, 0); const rate = u32[3], lead = 2400;
