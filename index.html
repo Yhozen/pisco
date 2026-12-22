@@ -29,6 +29,13 @@ a table of 256 rows, read twice, took 424 ms for 4 full screens on an M1 and tak
 of 3 rows in a vertex shader, so it runs as before; a game with larger tables would not have. A constant row past a
 table's end no longer refuses the shader.</p>
 
+<h3>Faces move in Rise of the Tomb Raider <span class="d">2026-12-22</span><span class="tag">PR #496</span></h3>
+<p>Nobody's mouth moved there. The game's compute shader adds up a face's shapes each frame, and the vertex shader reads
+the sum by the vertex's number. In Direct3D that number leaves out where in the vertex buffer a draw starts; in WebGPU
+it counts it, and PISCO passed WebGPU's on. So every vertex read the wrong place, mostly one that holds zeros: in two
+frames, none of the 75,048 vertices looked at read its own. A Direct3D draw whose vertex shader reads its vertex's or
+instance's number now starts at 0, with its vertex buffers bound from where the draw starts.</p>
+
 <h3>Direct3D 11 games that clear a buffer and read one back each frame wait less <span class="d">2026-12-22</span><span class="tag">PR #493</span></h3>
 <p>A Direct3D 11 program's <code>ClearUnorderedAccessView</code> of a buffer no longer makes the page wait for the GPU, and a small copy
 that the program reads in the next frame comes home when the GPU has passed it, not after the whole frame.</p>
