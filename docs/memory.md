@@ -86,8 +86,9 @@ it asks for whole pieces, and which answers with the end of its last piece. A 32
 **The stack of a thread that has ended** goes back, in 64-bit Windows apps (`thread_main`, `rt/process.c`): the range is a
 region's, so it is released under `mem_lock` and a later thread or region takes it. This is after the last guest code of the
 thread, whether its function returned or it called `ExitThread`, and before anyone who waits for it is told. The runtime has
-no `TerminateThread`; a trap ends the app. The thread's object, its exit code and its thread block (TEB) stay. 32-bit apps keep
-their threads' stacks: they are blocks of the app's heap, and one given back would move the blocks after it ([where the
+no `TerminateThread`; a trap ends the app. A stack taken again is zeroed first, as a new one is. The thread's object,
+its exit code and its thread block (TEB) stay, for a handle or another thread that reads them late. **A known limit:**
+32-bit apps keep their ended threads' stacks: they are blocks of the app's heap, and one given back would move the blocks after it ([where the
 heap starts](#32-bit-apps-an-image-that-must-load-low)). 600 threads, eight at a time (`fixtures/win64api`): 600 stacks and
 664 MiB before; 32 stacks at most after.
 

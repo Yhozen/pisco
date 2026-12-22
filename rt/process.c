@@ -762,7 +762,8 @@ static void *thread_main(void *p) {
   }
 #if GUEST_BITS == 64
   // No guest code runs on its stack from here on, however it ended (its function returned, ExitThread): the range goes
-  // back, as a region does, before anyone who waits for the thread is told. A 32-bit app's stacks are kept: they are
+  // back, as a region does, before anyone who waits for the thread is told, and is zeroed when it is taken again. The
+  // TEB, the object and the exit code stay: they are what a handle or another thread may still read. A 32-bit app's stacks are kept: they are
   // blocks of its heap, and one given back would move the blocks after it (docs/memory.md, "Where the heap starts")
   rt_vfree(t->stack_lo); t->stack_lo = t->stack_hi = 0;
 #endif
