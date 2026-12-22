@@ -1,0 +1,8 @@
+moves: 12 frames: 4992 writes with UpdateSubresource, 4608 draws
+moves: gpu row 0: 64 of 64 right
+moves: gpu row 1: 64 of 64 right
+moves: gpu row 2: 64 of 64 right
+moves: gpu row 3: 64 of 64 right
+moves: gpu row 4: 64 of 64 right
+moves: gpu row 5: 64 of 64 right
+moves: done
