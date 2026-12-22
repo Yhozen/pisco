@@ -127,6 +127,8 @@ The same test for the lifter's 32-bit path, against this machine's CPU in 32-bit
   doubles as `rt/cpu.h`'s `f80_load` and `f80_store` do.
 - `call32.s`: runs a test function's bytes in 32-bit mode from a 64-bit process (a far return to Linux's 32-bit code
   segment, 0x23, and back to 0x33). The x87 goes in by `fxrstor` and out by `fxsave`; the host's is put back.
+- `fixed.h`: the fixed addresses of `native32.c` and `seq32.c` (the code at 0x20001000, the window). The program starts
+  itself again once with its addresses not random, and prints its mappings when an address is taken all the same.
 - `native32.c`: each form from `PROOFS_VECTORS` (2000) states on the CPU, through the specification and through
   the lifted C, the window mapped at its address (`MAP_FIXED_NOREPLACE`), filled before each run, compared after it
   and put back; built once on the PE32's C and once (`-DGUEST_DOS`) on the LE's, where a divide error is also run
