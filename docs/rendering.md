@@ -353,6 +353,15 @@ Measured on `fixtures/d3d11-many` (`tests/run.sh gpureplay`, and `gpureplaygfx` 
 What a back end sends of a buffer it compares page by page can differ from the live run's by a few pages: the app's
 thread writes the buffer while the live back end reads it.
 
+### Which draw first writes a wrong number
+
+Where a picture turns white, black or full of squares, one draw writes a NaN, an infinity or a number far too large, and
+later ones spread it. `&floatscan=<s>[,<limit>[,<frames>[,<all>]]]` (`web/gpu/floatscan.js`; from the console
+`swGpu.floatScan(<limit>, <frames>, <all>)`) counts them on the GPU after each draw and dispatch, over every texel of the
+float textures it wrote, and logs the draws after which a count grew: the shaders, the texture, the first texel with
+each, the largest value, and what the draw read. With `<all>` every draw, clear and copy is logged in order. A replayed
+capture takes it too. A scanned frame is slow: each draw ends its pass. Off, a draw pays one comparison.
+
 ## Measured
 
 **Narbacular Drop** (`recipes/narbacular-drop/sessions/menu-to-level.json`, 6,256 frames, 13 shots; SwiftShader):
