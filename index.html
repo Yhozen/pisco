@@ -44,6 +44,18 @@ by drawing itself, as if no device could: <code>GenerateMips</code>, resolves, s
 access view. It now does them where the device has the feature. A device without it draws nothing into such a target,
 as before.</p>
 
+<h3>Compute shaders add to texels and store integers into any 4-byte texture <span class="d">2026-12-21</span><span class="tag">PR #456</span></h3>
+<p>Two things a Direct3D 11 compute shader does with a texture have no counterpart in the browser's shaders. It adds to a
+texel atomically (<code>InterlockedAdd</code> on a <code>RWTexture2D</code>), and it stores 32-bit integers through an <code>R32_UINT</code> view of a
+texture of another format, <code>R16G16_TYPELESS</code> for one. The first made no dispatch, the second a wrong or refused one. Rise
+of the Tomb Raider does both, for the marks left in its snow.</p>
+<ul>
+<li><b>The texels are now a buffer of words</b> for such a shader. The page copies the texture there before the dispatch, when it was written since, and back after it (<a href="https://github.com/Yhozen/pisco/blob/main/docs/spec/shaders.md#storage-textures">docs/spec/shaders.md</a>). The page's log counts the copies and their bytes a frame.</li>
+<li><b>What a shader writes into a texture is counted as a write</b>, so a copy of that texture in another format is made again.</li>
+<li><b>Not done</b>: textures of more or fewer than 4 bytes a texel, and draws. The log's count of what was skipped names them.</li>
+<li><b><code>tests/run.sh d3d11views d3d11viewsgfx</code></b> compares every texel, for four formats, a level and a slice of an array.</li>
+</ul>
+
 <h3>A pixel shader writes a texture in its view's format <span class="d">2026-12-21</span><span class="tag">PR #454</span></h3>
 <p>A pixel shader of Direct3D 11 can write a texture (<code>RWTexture2D&lt;float4&gt;</code>). The shader does not name the texture's format,
 the view does, and WebGPU's shader must. The page put the view's format into compute shaders only. A pixel shader kept the
