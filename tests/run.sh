@@ -597,6 +597,9 @@
 #   steer    tests/steer.sh: the same program kept open in headless Chrome (tools/run-chrome.mjs with STEER=1) and
 #            steered from outside with tools/steer.mjs: a key, relative mouse motion, a click, a screenshot, an
 #            expression; tools/where.mjs samples its threads
+#   chromeends  tests/chrome-ends.sh: tools/run-chrome.mjs leaves no Chrome and no temporary profile behind when it ends by
+#            itself, when its output is closed (`| head`), at SIGTERM and SIGHUP, and when its Chrome is ended first; another
+#            Chrome lives on. Skipped without Chrome
 #   clockthreads  tests/clockthreads.sh: fixtures/clockthreads (a thread that calls Sleep(10) in a loop, one that
 #            sleeps and signals the main thread, one that spins on Sleep(0), while the main thread presents 120
 #            frames) in Node, strict, on the virtual clock: the times it prints are the frames times 16.667 ms plus
@@ -637,7 +640,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard build layout gen pagebuild spec store bigapp servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api win64libs seh32 seh32dll ucrt wasapi winaudio rawinput steer clockthreads threadsend waits polls dos atari2600 atari800xl linux avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe d3d11draws d3d11drawsgfx pipelines d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11views d3d11typedgfx d3d11viewsgfx userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard build layout gen pagebuild spec store bigapp servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api win64libs seh32 seh32dll ucrt wasapi winaudio rawinput steer chromeends clockthreads threadsend waits polls dos atari2600 atari800xl linux avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe d3d11draws d3d11drawsgfx pipelines d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11views d3d11typedgfx d3d11viewsgfx userfolders userfoldersgfx registrykept registrykeptgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -1384,6 +1387,7 @@ for s in ${*:-$default}; do case $s in
           else LINES_SHOWN=4 MINGW=$MINGW FMODEX_DLL=$FMODEX_DLL step fmodex tests/audio/fmodex.sh; fi ;;
   rawinput) step rawinput tests/rawinput.sh ;;
   steer)  LINES_SHOWN=2 step steer tests/steer.sh ;;
+  chromeends)  LINES_SHOWN=6 step chromeends tests/chrome-ends.sh ;;
   clockthreads) step clockthreads tests/clockthreads.sh ;;
   threadsend) step threadsend tests/threads-end.sh ;;
   waits)  if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  waits: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"

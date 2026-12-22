@@ -510,9 +510,9 @@ What it brought to the runtime so far:
   on 2026-12-22 (run 50973858052, first attempt), the first since the step says which page it was. That was the second
   of `pisco open`'s three, the one that reads ranges. The server logs each request as it has read it, and had logged
   none: the page's own address was never asked for, or the request did not reach the server whole. So it was not
-  bigread, nor the reading of large files. `run-chrome` says "the page was opened" as soon as it has sent
-  `Page.navigate`; it does not wait for Chrome's answer. The build and the half in Node passed that time, and the same
-  commit passed when run again. Cause not known; next to look at: what Chrome answers to `Page.navigate`.
+  bigread, nor the reading of large files. The build and the half in Node
+  passed that time, and the same commit passed when run again. Cause not known. Since then `run-chrome` says at a timeout
+  what Chrome answered to `Page.navigate` and which address the page is at: the next hang's log has both.
 - A movie Bink 2 plays through DirectSound loses about a second of its sound on a virtual clock, at other places in
   each run; on the host's clock it is whole. Cause not known ([spec/sessions.md](spec/sessions.md), Time).
 - 64-bit exceptions resume at the landing pads the lifter finds: GCC / LLVM LSDA, C scope tables, MSVC FH3 catch

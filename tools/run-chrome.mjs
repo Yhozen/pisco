@@ -83,6 +83,7 @@ const gpuFlags = process.env.GPU === 'host' ? ['--enable-unsafe-webgpu', '--auto
 // Chrome: google-chrome on Linux, the app's binary on macOS, or CHROME=<path>
 const chromeBin = process.env.CHROME || (process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'google-chrome');
 const chrome = spawn(chromeBin, ['--headless=new', `--remote-debugging-port=${dbg}`, `--user-data-dir=${profile}`, '--no-first-run', '--no-sandbox', '--window-size=1100,720', ...gpuFlags, ...(process.env.CHROME_LOG ? ['--enable-logging=stderr', '--v=0'] : []), ...(process.env.CHROME_ARGS ? process.env.CHROME_ARGS.split(' ') : []), 'about:blank'], { stdio: process.env.CHROME_LOG ? ['ignore', 'ignore', 'inherit'] : 'ignore' });
+const chromeEnded = new Promise((r) => chrome.once('exit', r));
 const OPENED = 'the page was opened';
 const fetched = { requests: 0, bytes: 0 };   // (NET)
 const live = { started: 0, now: 0, most: 0 };   // (WORKERS: the page's workers)
@@ -93,10 +94,18 @@ const done = async (code) => {
   if (process.env.NET) console.log(`network: ${fetched.requests} requests, ${fetched.bytes} bytes`);
   if (capture) { try { console.log(await (await fetch(`http://127.0.0.1:${port}/capture/end`, { method: 'POST' })).text()); } catch (e) { console.error(`capture: ${e.message}`); } }
   chrome.kill(); server?.kill();
-  if (keepProfile) await new Promise((r) => (chrome.exitCode !== null ? r() : chrome.on('exit', r)));   // the profile is written when Chrome ends
-  else try { fs.rmSync(profile, { recursive: true, force: true }); } catch {}
+  // Chrome writes its profile while it ends: a kept one is whole only then, and a temporary one deleted before that came
+  // back. One whose profile is not kept has 10 s for it
+  const slow = keepProfile ? null : setTimeout(() => chrome.kill('SIGKILL'), 10000);
+  await chromeEnded; clearTimeout(slow); removeProfile();
   leave(code);
 };
+// (its helpers end a moment after it, and may still write: tried again for 2 s)
+const removeProfile = () => { if (!keepProfile) try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 10 }); } catch {} };
+// However this program ends (an error nobody caught, say), its Chrome does not outlive it: this one, by its handle, no other
+process.on('exit', () => { if (chrome.exitCode === null && chrome.signalCode === null) { chrome.kill('SIGKILL'); removeProfile(); } });
+// Nobody reads the output any more (`| head`): the next line is an error, and the run ends as at a signal
+for (const out of [process.stdout, process.stderr]) out.on('error', () => done(141));
 // how far the run got, for one that TIMEOUT ends: a page that hangs otherwise leaves nothing to look at
 let stage = 'Chrome does not answer', lastLine = null;
 setTimeout(async () => {
@@ -104,8 +113,8 @@ setTimeout(async () => {
   const at = stage !== OPENED ? '' : await fetch(`http://127.0.0.1:${dbg}/json`, { signal: AbortSignal.timeout(5000) }).then((r) => r.json()).then((t) => `the page is at ${t.find((x) => x.id === page.id)?.url ?? 'no address: it is gone'}`, (e) => `Chrome does not say where the page is (${e.name})`);
   console.error(`timed out: ${stage}${stage === OPENED ? `${lastLine === null ? ', and printed nothing' : `; its last line: ${lastLine}`}; Page.navigate: ${navigated ?? 'no answer'}; ${at}` : ''}`); done(124);
 }, +(process.env.TIMEOUT || 600) * 1000);
-// ended from outside (a test that has seen enough, Ctrl-C): Chrome and the server end with it, not after it
-for (const [signal, code] of [['SIGTERM', 143], ['SIGINT', 130]]) process.on(signal, () => done(code));
+// ended from outside (a test that has seen enough, Ctrl-C, a closed terminal): Chrome and the server end with it, not after it
+for (const [signal, code] of [['SIGTERM', 143], ['SIGINT', 130], ['SIGHUP', 129]]) process.on(signal, () => done(code));
 if (process.env.DURATION) setTimeout(() => { console.log(`stopping after ${process.env.DURATION} s`); done(0); }, +process.env.DURATION * 1000);
 // Chrome's DevTools answer before it has a page: asked until one of its targets is a page, 60 s at most (a page that is
 // there at once is found at the first answer, as before)
