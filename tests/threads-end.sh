@@ -7,7 +7,8 @@
 # chrome  the same in headless Chrome; the page stored each of the 40 files; and Chrome's own count of the page's
 #         workers: more than 320 are started (one for each thread, and the pool that waits for threads), no more than
 #         56 live at once, and at the end the pool and the app's main thread (33). The worker of an ended thread that
-#         stays is some 15 MB each time.
+#         stays is some 15 MB each time. The page opens no BroadcastChannel: every worker would get each message of
+#         the others, and one that is blocked in the app's code keeps them (20,000 lines printed: 2.5 GB in the tab).
 # THREADSEND_PARTS=node,chrome chooses the parts (default both). Environment: MINGW (see build.sh), JOBS, CHROME.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
@@ -32,8 +33,10 @@ case ",$parts," in *,chrome,*)
   chrome=${CHROME:-}; [ -n "$chrome" ] || { [ "$(uname)" = Darwin ] && chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" || chrome=google-chrome; }
   if [ ! -x "$chrome" ] && ! command -v "$chrome" > /dev/null; then said="$said${said:+; }chrome: skipped (no $chrome)"
   else
-    CHROME=$chrome WORKERS=1 SW_STRICT=1 TIMEOUT=180 timeout 240 node tools/run-chrome.mjs $app $d/threads-end.exe > $d/chrome.txt 2>&1 || fail "chrome: did not end well ($d/chrome.txt)"
+    CHROME=$chrome WORKERS=1 SW_STRICT=1 INIT_SCRIPT='const B = BroadcastChannel; globalThis.BroadcastChannel = class extends B { constructor(n) { super(n); console.log(`a BroadcastChannel was opened: ${n}`); } };' TIMEOUT=180 timeout 240 node tools/run-chrome.mjs $app $d/threads-end.exe > $d/chrome.txt 2>&1 || fail "chrome: did not end well ($d/chrome.txt)"
     same $d/chrome.txt
+    grep '^a BroadcastChannel was opened' $d/chrome.txt && fail "chrome: the workers' messages go to every worker ($d/chrome.txt)"
+    grep '^page exception' $d/chrome.txt && fail "chrome: an exception in the page ($d/chrome.txt)"
     stored=$(grep -oE '^storage: saved .*threads-end/[0-9]+\.txt' $d/chrome.txt | sort -u | wc -l | tr -d ' ')
     [ "$stored" = 40 ] || fail "chrome: the page stored $stored of the 40 files ($d/chrome.txt)"
     read -r started most now < <(sed -n 's/^workers: \([0-9]*\) started, \([0-9]*\) at once at most, \([0-9]*\) at the end$/\1 \2 \3/p' $d/chrome.txt)

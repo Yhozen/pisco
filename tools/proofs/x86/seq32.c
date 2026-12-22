@@ -26,18 +26,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-#include <sys/mman.h>
-#include <sys/personality.h>
 #include <sys/time.h>
-#ifndef MAP_FIXED_NOREPLACE
-#define MAP_FIXED_NOREPLACE 0x100000
-#endif
 #include "cpu.h"
 #include LIFTED
 #define FORM_TABLE 1
 #define FORM_LIFTED 1
 #include GLUE
 #include "seq32.h"
+#include "fixed.h"
 #define COUNT (sizeof seqs / sizeof *seqs)
 
 extern uint32_t run32_regs[8], run32_fn;
@@ -265,25 +261,20 @@ static int one_show(const char *name, long v) {
 }
 
 int main(int argc, char **argv) {
+  fixed_addresses(argv);
   static char alt[1 << 16];
   stack_t ss = {.ss_sp = alt, .ss_size = sizeof alt}; sigaltstack(&ss, 0);
   struct sigaction sa; memset(&sa, 0, sizeof sa); sa.sa_handler = on_signal; sa.sa_flags = SA_ONSTACK | SA_NODEFER;
   sigaction(SIGFPE, &sa, 0); sigaction(SIGSEGV, &sa, 0); sigaction(SIGILL, &sa, 0); sigaction(SIGBUS, &sa, 0); sigaction(SIGALRM, &sa, 0);
   if (getenv("PROOFS_SEQ_K")) k0 = (unsigned)atoi(getenv("PROOFS_SEQ_K"));
-  // the code where the programs have it, and the window. This kernel puts a process's heap anywhere in the 1 GiB
-  // above its data: one time in a few hundred it was where the code goes (the heap at 0x200d9000), and then the
-  // process runs itself again, its addresses not random (ADDR_NO_RANDOMIZE: the heap right after the data)
+  // the code where the programs have it, and the window
   FILE *bin = fopen(TEXT_BIN, "rb");
   if (!bin) { fprintf(stderr, "seq32: no %s\n", TEXT_BIN); return 2; }
   fseek(bin, 0, SEEK_END); long size = ftell(bin); rewind(bin);
   if (size <= 0 || size > 1 << 24) { fprintf(stderr, "seq32: %s is empty or too long\n", TEXT_BIN); return 2; }
   size_t span = ((size_t)size + 0xffff) & ~(size_t)0xffff;
-  uint8_t *at = mmap((void *)(uintptr_t)TEXT_AT, span, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
-  if (at != (uint8_t *)(uintptr_t)TEXT_AT || mmap(win, WIN_SIZE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0) != win) {
-    int p = personality(0xffffffff);
-    if (p != -1 && !(p & ADDR_NO_RANDOMIZE) && personality((unsigned long)p | ADDR_NO_RANDOMIZE) != -1) { fclose(bin); execv("/proc/self/exe", argv); }
-    fprintf(stderr, "seq32: cannot map the code at 0x%x and the window at 0x%x\n", TEXT_AT, WIN_AT); return 2;
-  }
+  uint8_t *at = fixed_map("seq32", "the code", TEXT_AT, span, PROT_READ | PROT_WRITE | PROT_EXEC);
+  if (!at || !fixed_map("seq32", "the memory window", WIN_AT, WIN_SIZE, PROT_READ | PROT_WRITE)) return 2;
   if (fread(at, 1, (size_t)size, bin) != (size_t)size) { fprintf(stderr, "seq32: cannot read %s\n", TEXT_BIN); return 2; }
   fclose(bin);
   win_fill(before); memcpy(win, before, WIN_SIZE);
