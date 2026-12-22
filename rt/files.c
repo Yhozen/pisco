@@ -80,10 +80,10 @@ static int seek(Object *o, s64 d, u32 how, u64 *out) {
   if (base + d < 0) return 0;
   *pos = (u64)(base + d); if (out) *out = *pos; return 1;
 }
-IMP(kernel32, SetFilePointerEx) {
-  Object *o = file_of(c, ARG(0)); u64 np;
-  if (!o || !seek(o, (s64)ARG(1), (u32)ARG(3), &np)) { SET_LAST_ERROR(131); RET(0); return; }
-  if (ARG(2)) M64(ARG(2)) = np;
+IMP(kernel32, SetFilePointerEx) { // (file, 64-bit offset, &where it stands then or 0, from where)
+  Object *o = file_of(c, ARG(0)); u64 np, to = AFTER64(2);
+  if (!o || !seek(o, (s64)ARG64(1), (u32)AFTER64(3), &np)) { SET_LAST_ERROR(131); RET(0); return; }
+  if (to) M64(to) = np;
   RET(1);
 }
 IMP(kernel32, SetFilePointer) {
