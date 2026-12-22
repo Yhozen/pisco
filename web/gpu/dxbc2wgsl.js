@@ -242,6 +242,7 @@ export function translate(bytes, { clipDistances = true } = {}) {
       case 0x9f: { const [o, q] = operand(w, ins.q); decl.g[o.idx[0].imm] = { words: w[q] >>> 2 }; break; }
       case 0xa0: { const [o, q] = operand(w, ins.q); decl.g[o.idx[0].imm] = { stride: w[q], words: (w[q] >>> 2) * w[q + 1] }; break; }
       case 0x9b: info.workgroup = [w[1], w[2], w[3]]; break;
+      case 0x6a: if (stage === 'pixel' && t & (1 << 13)) info.early = true; break;   // dcl_globalFlags forceEarlyDepthStencil (EARLY, below)
       case 0x35: if (((t >> 11) & 0xf) === 3) decl.icb = Array.from(w.subarray(2)); break;
       case 0x62: case 0x63: case 0x64: { const o = o0(); decl.psIn[o.idx[0].imm] = (t >> 11) & 0xf; break; }
       case 0x5b: { // dcl_indexRange: the first register, then how many
@@ -847,6 +848,7 @@ export function translate(bytes, { clipDistances = true } = {}) {
       copyIn.push(`${V(r)} = ${asU(`l${r}`, ty)};`);
       for (const e of user) info.varyings.push({ semantic: e.name, index: e.index, location: r, interpolation: mode });
     }
+    if (info.early) { if (!ins.some((x) => x.startsWith('@builtin(position)'))) ins.push('@builtin(position) pos: vec4<f32>'); copyIn.unshift(EARLY); }
     if (usedSpecial.has(35)) { ins.push('@builtin(sample_mask) cov: u32'); copyIn.push('vCoverage = cov;'); }
     info.outputs = [];   // (the targets it writes: a target it has no output for is not written, WebGPU's writeMask 0)
     for (const [r, es] of outRegs) {
@@ -876,6 +878,16 @@ export function translate(bytes, { clipDistances = true } = {}) {
   if (notes.size) info.notes = [...notes];
   return { wgsl: out.join('\n') + '\n', info };
 }
+
+// [earlydepthstencil]: the depth and stencil tests before the shader, so that a fragment behind what is drawn writes
+// nothing. WGSL has no such attribute, and a shader that writes a buffer is tested after it. The translation marks the
+// place (a comment: without a depth to test it is as it was); earlyDepth() puts the depth test there, against the
+// pass's own depth, bound read-only (docs/spec/shaders.md#the-tests-before-the-shader). cmp: WebGPU's name of the
+// pipeline's comparison
+const EARLY = '// (the depth test comes first)', OP = { less: '<', 'less-equal': '<=', greater: '>', 'greater-equal': '>=', equal: '==', 'not-equal': '!=' };
+export const EARLY_DEPTH = { group: 1, binding: 499 };   // (past Direct3D 11's registers, under a stage's own, backend.js)
+export const earlyDepth = (wgsl, cmp) => `@group(${EARLY_DEPTH.group}) @binding(${EARLY_DEPTH.binding}) var early_depth: texture_depth_2d;\n`
+  + wgsl.replace(EARLY, `if (!(${cmp === 'never' ? 'false' : `i.pos.z ${OP[cmp]} textureLoad(early_depth, vec2<i32>(i.pos.xy), 0)`})) { discard; }`);
 
 // The WGSL of a vertex shader that writes clip distances, without them (for a device without 'clip-distances'): the
 // three lines translate() wrote for them go, and Direct3D's clipping with them
