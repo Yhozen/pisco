@@ -95,13 +95,16 @@ int main(void) {
     {"after the shader, less or equal", 0, 0, D3D11_COMPARISON_LESS_EQUAL, COUNTED, rs, 0}, {"before it, less or equal", 1, 0, D3D11_COMPARISON_LESS_EQUAL, COUNTED, rs, 0}, {"before it, greater", 1, 0, D3D11_COMPARISON_GREATER, COUNTED, rs, 0},
     {"before it, always", 1, 0, D3D11_COMPARISON_ALWAYS, COUNTED, rs, 0}, {"before it, and again behind a second wall", 1, 1, D3D11_COMPARISON_LESS, COUNTED, rs, 0},
     // the depth that is tested is not the one interpolated: a decal on the wall, passed by its bias alone; a square beyond
-    // the far plane that is not clipped, its depth held at 1, as the one drawn before it in the wall's place
-    {"before it, a decal on the wall with a bias", 1, 0, D3D11_COMPARISON_LESS, DECAL, nearer, 0}, {"before it, beyond the far plane, not clipped", 1, 0, D3D11_COMPARISON_EQUAL, BEYOND, unclipped, 1},
+    // the far plane that is not clipped, its depth held at 1, as the one drawn before it in the wall's place; and in a
+    // viewport of depths 0 to 0.5, held at 0.5 (beyond: twice the viewport's end)
+    {"before it, a decal on the wall with a bias", 1, 0, D3D11_COMPARISON_LESS, DECAL, nearer, 0}, {"before it, beyond the far plane, not clipped", 1, 0, D3D11_COMPARISON_EQUAL, BEYOND, unclipped, 2},
+    {"before it, beyond the end of a viewport's depths, not clipped", 1, 0, D3D11_COMPARISON_EQUAL, BEYOND, unclipped, 1},
   };
   for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
     static const UINT zeros[4]; D3D11_MAPPED_SUBRESOURCE m; unsigned n[2], drawn = 0; ID3D11DepthStencilState *tested = depth_state(0, cases[i].func, 'r');
     ID3D11DeviceContext_ClearUnorderedAccessViewUint(ctx, uav, zeros); ID3D11DeviceContext_ClearRenderTargetView(ctx, rtv, black); ID3D11DeviceContext_ClearDepthStencilView(ctx, dsv, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1, 0);
     ID3D11DeviceContext_OMSetRenderTargetsAndUnorderedAccessViews(ctx, 1, &rtv, dsv, 1, 1, &uav, 0);
+    vp.MaxDepth = cases[i].beyond == 1 ? 0.5f : 1; ID3D11DeviceContext_RSSetViewports(ctx, 1, &vp);
     for (int k = 0; k <= cases[i].again; k++) {
       ID3D11DeviceContext_PSSetShader(ctx, plain, 0, 0); ID3D11DeviceContext_OMSetDepthStencilState(ctx, wall, 0); ID3D11DeviceContext_RSSetState(ctx, cases[i].beyond ? unclipped : rs); ID3D11DeviceContext_Draw(ctx, 6, 6 * (cases[i].beyond ? BEYOND : k ? SECOND : WALL));
       ID3D11DeviceContext_PSSetShader(ctx, count[cases[i].early], 0, 0); ID3D11DeviceContext_OMSetDepthStencilState(ctx, tested, 1); ID3D11DeviceContext_RSSetState(ctx, cases[i].raster); ID3D11DeviceContext_Draw(ctx, 6, 6 * cases[i].square);

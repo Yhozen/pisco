@@ -477,13 +477,13 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   };
   // The comparison to put into it, '' for none: a test that passes always, or one that cannot be told there: a pipeline
   // that writes depth (the pass then cannot read it), several samples, a stencil that counts what fails the depth test,
-  // and where the depth tested is not the one the shader is given: with a depth bias (st.bias, or the pipeline's), or
-  // held at the viewport's ends (no depth clipping)
-  const earlyTest = (p, ps, depthFormat, samples, bias) => {
+  // and where the depth tested is not the one the shader is given: with a depth bias (k.bias, or the pipeline's), or
+  // without depth clipping, held at the ends of a viewport that are not 0 and 1 (k.range; 0 and 1: earlyDepth does it)
+  const earlyTest = (p, ps, depthFormat, samples, k) => {
     if (!ps?.info.early || !depthFormat || !p.depth.enable) return '';
     const cmp = COMPARE[p.depth.func] || 'less', st = p.depth.stencil && depthFormat.includes('stencil'), op = (f) => STENCIL_OP[f.depthFail] || 'keep', func = (f) => COMPARE[f.func] || 'always';
-    const biased = bias ? bias[0] || bias[2] : p.raster.bias || p.raster.slope;
-    const no = samples > 1 ? 'several samples' : p.depth.write ? 'the draw writes depth' : biased ? 'a depth bias' : unclipped(p.raster) ? 'no depth clipping' : st && (op(p.depth.front) !== 'keep' || op(p.depth.back) !== 'keep') ? 'its stencil counts what fails the depth test' : '';
+    const biased = k.bias ? k.bias[0] || k.bias[2] : p.raster.bias || p.raster.slope;
+    const no = samples > 1 ? 'several samples' : p.depth.write ? 'the draw writes depth' : biased ? 'a depth bias' : k.range && unclipped(p.raster) ? 'no depth clipping, and a viewport whose depths are not 0 to 1' : st && (op(p.depth.front) !== 'keep' || op(p.depth.back) !== 'keep') ? 'its stencil counts what fails the depth test' : '';
     if (cmp !== 'always' && no) once(`early|${ps.digest}|${no}`, `gpu: shader ${ps.digest} asks for the tests before it; tested after it: ${no}`);
     else if (st && (func(p.depth.front) !== 'always' || func(p.depth.back) !== 'always')) once(`early|${ps.digest}|stencil`, `gpu: shader ${ps.digest} asks for the tests before it; its stencil is tested after it`);
     return no || cmp === 'always' ? '' : cmp;
@@ -813,21 +813,23 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     return out.join('+');
   };
   // What a draw's pipeline is keyed by besides its pipeline state, the pass and its index buffer: the topology, the
-  // vertex buffers' strides, the depth bias, and for SPIR-V the viewport's direction. Taken when the draw is met (the
+  // vertex buffers' strides, the depth bias, for SPIR-V the viewport's direction, and without depth clipping whether the
+  // viewport's depths are others than 0 to 1 (earlyTest). Taken when the draw is met (the
   // records after it go on changing st while its pipeline is made). s: st, or the state a scout keeps (execute)
-  const drawKeys = (p, s) => ({ topo: s.topo, strides: p.elements.map((e) => s.vbs[e.slot]?.stride ?? 0), bias: s.bias, ysign: p.spirv && s.vp && s.vp[3] < 0 ? 1 : -1 });
+  const rangeOf = (p, vp) => !p.raster.clip && !!vp && (vp[4] !== 0 || vp[5] !== 1);
+  const drawKeys = (p, s) => ({ range: rangeOf(p, s.vp), topo: s.topo, strides: p.elements.map((e) => s.vbs[e.slot]?.stride ?? 0), bias: s.bias, ysign: p.spirv && s.vp && s.vp[3] < 0 ? 1 : -1 });
   const keyIn = (p, k, colorFormats, depthFormat, samples, ibFormat, alias, texels) =>
-    `${p.id}|${k.topo}|${k.strides.join(',')}|${ibFormat ?? ''}|${colorFormats.join(',')}|${depthFormat}|${samples}|${k.bias ? k.bias.join('/') : ''}|${alias}${p.spirv ? `|${k.ysign}|${texels}` : texels ? `|${texels}` : ''}`;
+    `${p.id}|${k.topo}|${k.strides.join(',')}|${ibFormat ?? ''}|${colorFormats.join(',')}|${depthFormat}|${samples}|${k.bias ? k.bias.join('/') : ''}${k.range ? 'r' : ''}|${alias}${p.spirv ? `|${k.ysign}|${texels}` : texels ? `|${texels}` : ''}`;
   const sameStrides = (elements, vbs, strides) => { for (let k = 0; k < elements.length; k++) if ((vbs[elements[k].slot]?.stride ?? 0) !== strides[k]) return false; return true; };
   // the pipeline renderPipeline made before for these, without waiting (undefined: not made yet; null: it failed)
   function knownPipeline(p, st, colorFormats, depthFormat, samples, ibFormat, alias = '', texels = '') {
     const ysign = p.spirv && st.vp && st.vp[3] < 0 ? 1 : -1;   // (a SPIR-V pipeline drawn with a negative-height viewport)
     // the pipeline this one's last draw had, when what its key is made of is the same (no key made)
     const m = p.lastPipeline;
-    if (m && m.topo === st.topo && m.colorFormats === colorFormats && m.depthFormat === depthFormat && m.samples === samples && m.ibFormat === ibFormat && m.alias === alias && m.texels === texels && m.bias === st.bias && m.ysign === ysign && sameStrides(p.elements, st.vbs, m.strides)) return m.pl;
+    if (m && m.topo === st.topo && m.colorFormats === colorFormats && m.depthFormat === depthFormat && m.samples === samples && m.ibFormat === ibFormat && m.alias === alias && m.texels === texels && m.bias === st.bias && m.range === rangeOf(p, st.vp) && m.ysign === ysign && sameStrides(p.elements, st.vbs, m.strides)) return m.pl;
     const k = drawKeys(p, st);
     const pl = pipelineCache.get(keyIn(p, k, colorFormats, depthFormat, samples, ibFormat, alias, texels));
-    if (pl) p.lastPipeline = { topo: st.topo, colorFormats, depthFormat, samples, ibFormat, alias, texels, bias: st.bias, ysign, strides: k.strides, pl };
+    if (pl) p.lastPipeline = { topo: st.topo, colorFormats, depthFormat, samples, ibFormat, alias, texels, bias: st.bias, range: k.range, ysign, strides: k.strides, pl };
     return pl;
   }
   // (the fragment stage of a pipeline without a pixel shader, drawn with a target bound: no output, no binding)
@@ -876,7 +878,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const shift = !!ps && !p.spirv && !!rs?.params.some((q) => q.vis !== 0) && ps.info.resources.every((b) => b.binding < STAGE_SHIFT);
     // (the formats of the storage textures the pixel shader writes, where they are not the ones declared)
     const written = ps && texels.includes('~') ? texels.split(',').filter((x) => x.startsWith('1.~')).map((x) => x.slice(3)).join(',') : '';
-    const cmp = earlyTest(p, ps, depthFormat, samples, k.bias);   // (its depth test before it)
+    const cmp = earlyTest(p, ps, depthFormat, samples, k);   // (its depth test before it)
     if ((vs.code == null && !vs.made) || (written && ps.code == null && !ps.storage?.has(written)) || (cmp && ps.code == null) || (ps && !alias && ps.code == null && !(shift ? ps.shifted?.made : ps.made))) {
       return Promise.all([reload(vs), ps && reload(ps)]).then(([a, b]) => (a && (!ps || b) ? keyed(p, k, colorFormats, depthFormat, samples, ibFormat, alias, texels, vs, ps, ahead) : { promise: Promise.resolve(null), pl: null }));
     }
@@ -1640,7 +1642,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         case GPU.L_TOPOLOGY: s.topo = w[a]; break;
         case GPU.L_VB: for (let k = 0; k < w[a + 1]; k++) { const o = a + 2 + 4 * k; s.vbs[w[a] + k] = w[o + 2] ? { stride: w[o + 3] } : null; } break;
         case GPU.L_IB: s.ib = w[a + 2] ? { format: w[a + 3] === 57 ? 'uint16' : 'uint32' } : null; break;
-        case GPU.L_VIEWPORTS: if (w[a]) s.vp = [0, 0, 0, f32[a + 4]]; break;
+        case GPU.L_VIEWPORTS: if (w[a]) s.vp = [0, 0, 0, f32[a + 4], f32[a + 5], f32[a + 6]]; break;
         case GPU.L_DEPTH_BIAS: { const b = [f32[a], f32[a + 1], f32[a + 2]]; s.bias = b.some((x) => x !== 0) ? b : null; break; }
         case GPU.L_SET_RTS: {
           const nrt = w[a]; s.rts = []; for (let k = 0; k < nrt; k++) { const d = w.slice(a + 1 + 8 * k, a + 9 + 8 * k); s.rts.push(d[0] ? d : null); }
