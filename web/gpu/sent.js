@@ -48,6 +48,31 @@ export const rangesPart = (l, a, e, inside) => {
   if (!inside && a < e) out.push([a, e]);
   return out;
 };
+// spans [start, end) as numbers in pairs, l[0] to l[n - 1]: sorted by their starts and merged in place, those `gap` bytes
+// apart or less too. How many numbers are left. (No object is made a span: at Rise of the Tomb Raider's 1,200 draws a
+// frame the spans as arrays were the most garbage the page made)
+let sortKeys = new Float64Array(256), sortEnds = new Float64Array(256);
+const PLACES = 2 ** 20;   // (a key: the start, times this, plus the span's place: whole in a double up to 8 GiB)
+const sortSpans = (l, n) => {
+  if (n <= 32) {
+    for (let k = 2; k < n; k += 2) { const a = l[k], e = l[k + 1]; let j = k - 2; for (; j >= 0 && l[j] > a; j -= 2) { l[j + 2] = l[j]; l[j + 3] = l[j + 1]; } l[j + 2] = a; l[j + 3] = e; }
+    return;
+  }
+  const c = n / 2;
+  if (c > PLACES) { const all = Array.from({ length: c }, (_, k) => [l[2 * k], l[2 * k + 1]]).sort((x, y) => x[0] - y[0]); all.forEach(([a, e], k) => { l[2 * k] = a; l[2 * k + 1] = e; }); return; }
+  if (sortKeys.length < c) { sortKeys = new Float64Array(2 * c); sortEnds = new Float64Array(2 * c); }
+  for (let k = 0; k < c; k++) { sortKeys[k] = l[2 * k] * PLACES + k; sortEnds[k] = l[2 * k + 1]; }
+  sortKeys.subarray(0, c).sort();
+  for (let k = 0; k < c; k++) { const p = sortKeys[k] % PLACES; l[2 * k] = (sortKeys[k] - p) / PLACES; l[2 * k + 1] = sortEnds[p]; }
+};
+export const mergeSpans = (l, n, gap = 0) => {
+  for (let k = 2; k < n; k += 2) if (l[k] < l[k - 2]) { sortSpans(l, n); break; }
+  let m = 0;
+  for (let k = 2; k < n; k += 2) {
+    if (l[k] <= l[m + 1] + gap) { if (l[k + 1] > l[m + 1]) l[m + 1] = l[k + 1]; } else { m += 2; l[m] = l[k]; l[m + 1] = l[k + 1]; }
+  }
+  return n ? m + 2 : 0;
+};
 export const word4 = (r, off, n) => [Math.floor(off / 4) * 4, Math.min(Math.ceil(r.size / 4) * 4, Math.ceil((off + n) / 4) * 4)];
 const KINDS = ['static', 'dynamic', 'mapped', 'guest', 'constants', 'textures', 'records'];
 const LAG = 6, BLOCK = 256, GAP = 16, GROUP = 64;   // (GAP: unsent runs this many blocks apart, or less, go in one write)
@@ -64,7 +89,8 @@ const setBlocks = (r, s, t, v) => {
   }
 };
 
-// g: the guest's memory (ring.js); write(r, offset, bytes): to the GPU (none: only counted)
+// g: the guest's memory (ring.js); write(r, offset, buffer, at, n): n bytes at `at` of an ArrayBuffer (the guest's, or the
+// copies') to the GPU (none: only counted). (No view of the bytes: at 1,350 writes a frame the views were garbage)
 export function sentBook({ memory, wide, g, log, write = null, verify = false }) {
   const copies = shadows(memory, wide, log);
   let submits = 0;   // GPU_R_SUBMIT records seen (`changed`)
@@ -81,9 +107,9 @@ export function sentBook({ memory, wide, g, log, write = null, verify = false })
     && (r.flags & WRITE_ONLY ? !!(r.flags & REPORTED) && r.reported && !r.gpuWrote : r.id >= GPU.ID_VULKAN || !!(r.flags & REPORTED));
   // (copies of parts of a buffer made on the GPU, backend.js uniformCopy: those that what is sent now makes old)
   const ages = (r, a, e) => { if (r.asUniform) for (const c of r.asUniform.values()) if (a < c.end && e > c.from) c.old = true; };
-  const sendRaw = (r, u, v) => { ages(r, u, v); count(kindOf(r), v - u); if (write) { g.refresh(); write(r, u, new Uint8Array(g.buf, g.gp(r.backing + u), v - u)); } };
-  const sendKept = (r, a, e) => { ages(r, a, e); g.refresh(); copies.keep(r.shadow, g.gp(r.backing), a, e); count(kindOf(r), e - a); if (write) write(r, a, copies.bytes(r.shadow, a, e)); };
-  const send = (r, u, v) => (r.shadow ? sendKept(r, ...word4(r, u, v - u)) : sendRaw(r, u, v));
+  const sendRaw = (r, u, v) => { ages(r, u, v); count(kindOf(r), v - u); if (write) { g.refresh(); write(r, u, g.buf, g.gp(r.backing + u), v - u); } };
+  const sendKept = (r, a, e) => { ages(r, a, e); g.refresh(); copies.keep(r.shadow, g.gp(r.backing), a, e); count(kindOf(r), e - a); if (write) write(r, a, copies.buffer(r.shadow), copies.from(r.shadow) + a, e - a); };
+  const send = (r, u, v) => { if (r.shadow) sendKept(r, Math.floor(u / 4) * 4, Math.min(Math.ceil(r.size / 4) * 4, Math.ceil(v / 4) * 4)); else sendRaw(r, u, v); };
   // A range compared since the submission began (GPU_R_SUBMIT; an app that sends none: every time) is not compared
   // again while nothing here wrote the buffer: what the app writes after a submit is not for its lists. vkQuake's
   // one submit a frame has three lists, and compared its 1 MiB buffer in the first and the third.
@@ -100,6 +126,8 @@ export function sentBook({ memory, wide, g, log, write = null, verify = false })
     if (r.cmpAt === submits && u <= r.cmpV && r.cmpU <= v) { r.cmpU = Math.min(r.cmpU, u); r.cmpV = Math.max(r.cmpV, v); }
     else { r.cmpAt = submits; r.cmpU = u; r.cmpV = v; }
   };
+
+  const sendPart = (r, u, v) => { if (v - u >= 65536 && compares(r)) changed(r, u, v); else send(r, u, v); };   // (large: compared first)
 
   // ---- SW_GPU_VERIFY ----
   // buffers with blocks that differed: r.pend, a block's first byte -> the frame it was noted. (By the block, as writes
@@ -133,7 +161,7 @@ export function sentBook({ memory, wide, g, log, write = null, verify = false })
           if (k >= q) continue;
           stats.verify.missed++; (r.said ??= new Set()).add(b);   // (said once, until a report of it)
           if (told++ < 20) {
-            const last = r.lastReport ? `frame ${r.lastReport[0]}, bytes ${r.lastReport[1]} to ${r.lastReport[1] + r.lastReport[2]}` : 'none';
+            const last = r.reportAt >= 0 ? `frame ${r.reportAt}, bytes ${r.reportFrom} to ${r.reportFrom + r.reportBytes}` : 'none';
             const who = r.flags & REPORTED ? (r.flags & WRITE_ONLY ? 'UpdateSubresource or a copy' : 'Unmap') : 'a memory operation';
             log(`gpu: SW_GPU_VERIFY: buffer ${r.id} (${kindOf(r)}), byte ${k}: ${now[k]} in guest memory, ${was[k]} on the GPU since frame ${at} or before, and no write of it reported (${who}); its last report: ${last}`);
           }
@@ -142,6 +170,31 @@ export function sentBook({ memory, wide, g, log, write = null, verify = false })
       }
       if (!r.pend.size) noted.delete(r);
     }
+  };
+
+  // whether all of a buffer is current (a static one after its first frame): nothing any work reads of it is to be sent
+  const settled = (r) => r.unsent === 0 && !r.held?.length && !verify;
+  // [x, y) of a buffer whose sent bytes are kept, held by nothing: its blocks that are not current sent, and marked so
+  const blocks = (r, x, y) => {
+    const m = r.sentMap, size4 = Math.ceil(r.size / 4) * 4, full = r.full, fast = !(verify && r.shadow);   // (fast: no current run to check)
+    // the blocks wholly in [x, y) (the last block: to the buffer's end); a part of one beside held bytes is sent as it is
+    const b0 = Math.ceil(x / BLOCK), b1 = y >= size4 ? m.length : Math.floor(y / BLOCK);
+    if (b0 >= b1) { sendPart(r, x, y); return; }
+    if (x < b0 * BLOCK) sendPart(r, x, b0 * BLOCK);
+    if (b1 < m.length && b1 * BLOCK < y) sendPart(r, b1 * BLOCK, y);
+    let run = -1, last = -1, cur = -1;   // (the run of blocks to send: its first and its last not current; cur: a run of current ones, checked)
+    for (let k = b0; k < b1; k++) {
+      // (a whole group all current is passed; one with none current is a run's 64 blocks at once)
+      const whole = fast && k % GROUP === 0 && k + GROUP <= b1 ? full[k / GROUP] : -1;
+      if (whole === GROUP) { k += GROUP - 1; continue; }
+      if (m[k]) { if (!fast && cur < 0) cur = k; continue; }
+      if (cur >= 0) { check(r, cur * BLOCK, Math.min(size4, k * BLOCK)); cur = -1; }
+      if (run >= 0 && k - last > GAP) { sendPart(r, run * BLOCK, Math.min(size4, (last + 1) * BLOCK)); setBlocks(r, run, last + 1, 1); run = k; } else if (run < 0) run = k;
+      last = k;
+      if (whole === 0) { k += GROUP - 1; last = k; }
+    }
+    if (cur >= 0) check(r, cur * BLOCK, Math.min(size4, b1 * BLOCK));
+    if (run >= 0) { sendPart(r, run * BLOCK, Math.min(size4, (last + 1) * BLOCK)); setBlocks(r, run, last + 1, 1); }
   };
 
   return {
@@ -159,34 +212,13 @@ export function sentBook({ memory, wide, g, log, write = null, verify = false })
     // blocks between them are sent again as they are: a write costs more than a few KiB of bytes, and a ring of
     // constant buffers written one a draw is 16 bytes every 256)
     upload(r, a, e) {
-      const go = (u, v) => (v - u >= 65536 && compares(r) ? changed : send)(r, u, v);
-      if (!sends(r)) { for (const [x, y] of r.held?.length ? rangesPart(r.held, a, e, false) : [[a, e]]) go(x, y); return; }
-      const m = r.sentMap ??= (r.unsent = Math.ceil(r.size / BLOCK), r.full = new Uint16Array(Math.ceil(r.unsent / GROUP)), new Uint8Array(r.unsent));
-      const size4 = Math.ceil(r.size / 4) * 4, full = r.full, fast = !(verify && r.shadow);   // (fast: no current run to check)
-      if (!r.unsent && !r.held?.length && !verify) return;   // (all of it current: a static buffer after its first frame)
-      const A = a - a % BLOCK, E = Math.min(size4, Math.ceil(e / BLOCK) * BLOCK);
-      const mark = (s, t) => setBlocks(r, s, t, 1);
-      for (const [x, y] of r.held?.length ? rangesPart(r.held, A, E, false) : [[A, E]]) {
-        // the blocks wholly in [x, y) (the last block: to the buffer's end); a part of one beside held bytes is sent as it is
-        const b0 = Math.ceil(x / BLOCK), b1 = y >= size4 ? m.length : Math.floor(y / BLOCK);
-        if (b0 >= b1) { go(x, y); continue; }
-        if (x < b0 * BLOCK) go(x, b0 * BLOCK);
-        if (b1 < m.length && b1 * BLOCK < y) go(b1 * BLOCK, y);
-        let run = -1, last = -1, cur = -1;   // (the run of blocks to send: its first and its last not current; cur: a run of current ones, checked)
-        for (let k = b0; k < b1; k++) {
-          // (a whole group all current is passed; one with none current is a run's 64 blocks at once)
-          const whole = fast && k % GROUP === 0 && k + GROUP <= b1 ? full[k / GROUP] : -1;
-          if (whole === GROUP) { k += GROUP - 1; continue; }
-          if (m[k]) { if (!fast && cur < 0) cur = k; continue; }
-          if (cur >= 0) { check(r, cur * BLOCK, Math.min(size4, k * BLOCK)); cur = -1; }
-          if (run >= 0 && k - last > GAP) { go(run * BLOCK, Math.min(size4, (last + 1) * BLOCK)); mark(run, last + 1); run = k; } else if (run < 0) run = k;
-          last = k;
-          if (whole === 0) { k += GROUP - 1; last = k; }
-        }
-        if (cur >= 0) check(r, cur * BLOCK, Math.min(size4, b1 * BLOCK));
-        if (run >= 0) { go(run * BLOCK, Math.min(size4, (last + 1) * BLOCK)); mark(run, last + 1); }
-      }
+      if (!sends(r)) { if (r.held?.length) for (const [x, y] of rangesPart(r.held, a, e, false)) sendPart(r, x, y); else sendPart(r, a, e); return; }
+      if (!r.sentMap) r.sentMap = (r.unsent = Math.ceil(r.size / BLOCK), r.full = new Uint16Array(Math.ceil(r.unsent / GROUP)), new Uint8Array(r.unsent));
+      if (settled(r)) return;
+      const A = a - a % BLOCK, E = Math.min(Math.ceil(r.size / 4) * 4, Math.ceil(e / BLOCK) * BLOCK);
+      if (r.held?.length) for (const [x, y] of rangesPart(r.held, A, E, false)) blocks(r, x, y); else blocks(r, A, E);
     },
+    settled,
     // whether an upload of [off, off + n) would send nothing: every block of it was sent and not written since
     current(r, off, n) {
       if (!sends(r) || !r.sentMap) return false;
@@ -197,13 +229,13 @@ export function sentBook({ memory, wide, g, log, write = null, verify = false })
     // guest bytes of a buffer written here, not on the GPU: its GPU copy is older
     stale(r, off, n) {
       r.cmpAt = 0;
-      const [a, e] = word4(r, off, n), m = r.sentMap;
+      const a = Math.floor(off / 4) * 4, e = Math.min(Math.ceil(r.size / 4) * 4, Math.ceil((off + n) / 4) * 4), m = r.sentMap;   // (word4's, no array made)
       if (m) setBlocks(r, Math.floor(a / BLOCK), Math.min(m.length, Math.ceil(e / BLOCK)), 0);
       if (r.pend) for (const b of r.pend.keys()) if (b < e && b + BLOCK > a) r.pend.delete(b);
       if (r.said) for (const b of r.said) if (b < e && b + BLOCK > a) r.said.delete(b);
     },
     // the front end reports a write of the app's (GPU_L_BUFFER_HOME)
-    reported(r, off, n) { if (r.flags & REPORTED) r.reported = true; r.lastReport = [stats.frames, off, n]; this.stale(r, off, n); },
+    reported(r, off, n) { if (r.flags & REPORTED) r.reported = true; if (verify) { r.reportAt = stats.frames; r.reportFrom = off; r.reportBytes = n; } this.stale(r, off, n); },
     // the GPU writes a buffer the app cannot read: what it writes is held on the GPU, so its copy would be old
     gpuWrote(r) { r.gpuWrote = true; },
     present() {

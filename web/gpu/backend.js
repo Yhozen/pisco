@@ -14,7 +14,7 @@ import { GPU } from './cmd.gen.js';
 import { Ring, words } from './ring.js';
 import { memWrite, memFill, memCopy, memWait } from './memops.js';
 import { Counts, EXECUTE_LATE } from './counts.js';
-import { sentBook, rangesWith, rangesWithout, rangesPart, word4, WRITE_ONLY, READ_LATE } from './sent.js';
+import { sentBook, mergeSpans, rangesWith, rangesWithout, rangesPart, word4, WRITE_ONLY, READ_LATE } from './sent.js';
 import { overComputeLimits } from './compute-limits.js';
 import { pipelineLayouts, sampledIn, ofDirect3D11 } from './layouts.js';
 import { startExplicit } from './explicit.js';
@@ -155,7 +155,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   const ring = new Ring(memory, ringAddr, wide), g = ring.g;
   // what is sent of buffers in guest memory, and the account of all that is sent (sent.js); copies: what was sent of
   // large buffers compared page by page
-  const book = sentBook({ memory, wide, g, log, verify, write: (r, off, b) => writeBuf(r.gpu, off, b) }), copies = book.copies;
+  const book = sentBook({ memory, wide, g, log, verify, write: (r, off, buf, from, n) => writeFrom(r.gpu, off, buf, from, n) }), copies = book.copies;
   const res = new Map(), rootsigs = new Map(), psos = new Map(), shaders = new Map(), queryHeaps = new Map();
   const clipDistances = device.features.has('clip-distances');   // (SV_ClipDistance; requested by the page)
   // the formats this device can have a storage texture of, and of those the ones a shader may read and write
@@ -282,12 +282,17 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     if (writeShared) { try { device.queue.writeBuffer(buf, off, src); return; } catch (e) { writeShared = false; log(`gpu: writeBuffer from shared memory refused (${e.message}): copying`); } }
     device.queue.writeBuffer(buf, off, src.slice());
   };
+  // the same from n bytes at `from` of an ArrayBuffer or the guest's shared one: no view made of them
+  const writeFrom = (buf, off, bytes, from, n) => {
+    if (writeShared) { try { device.queue.writeBuffer(buf, off, bytes, from, n); return; } catch (e) { writeShared = false; log(`gpu: writeBuffer from shared memory refused (${e.message}): copying`); } }
+    device.queue.writeBuffer(buf, off, new Uint8Array(bytes, from, n).slice());
+  };
 
   // ---- resources ----
   function createResource(w) {
     const [id, dim, fmt, wlo, whi, height, depth, mips, samples, flags, heap, blo, valo, vahi, bhi = 0] = w;
     const backing = g.addr(blo, bhi);   // a guest address (0: none)
-    const r = { id, dim, dxgi: fmt, format: FORMATS[fmt], width: u64(wlo, whi), height, depth, mips, samples, flags, heap, backing, va: u64(valo, vahi), views: new Map() };
+    const r = { id, dim, dxgi: fmt, format: FORMATS[fmt], width: u64(wlo, whi), height, depth, mips, samples, flags, heap, backing, va: u64(valo, vahi), views: new Map(), usedIn: 0, uses: [], useN: 0 };   // (uses: useBuffer's)
     if (dim === 0) {
       r.size = r.width;
       const usage = GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST | GPUBufferUsage.VERTEX | GPUBufferUsage.INDEX | GPUBufferUsage.UNIFORM | GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT;
@@ -774,12 +779,13 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   const drawKeys = (p, s) => ({ topo: s.topo, strides: p.elements.map((e) => s.vbs[e.slot]?.stride ?? 0), bias: s.bias, ysign: p.spirv && s.vp && s.vp[3] < 0 ? 1 : -1 });
   const keyIn = (p, k, colorFormats, depthFormat, samples, ibFormat, alias, texels) =>
     `${p.id}|${k.topo}|${k.strides.join(',')}|${ibFormat ?? ''}|${colorFormats.join(',')}|${depthFormat}|${samples}|${k.bias ? k.bias.join('/') : ''}|${alias}${p.spirv ? `|${k.ysign}|${texels}` : texels ? `|${texels}` : ''}`;
+  const sameStrides = (elements, vbs, strides) => { for (let k = 0; k < elements.length; k++) if ((vbs[elements[k].slot]?.stride ?? 0) !== strides[k]) return false; return true; };
   // the pipeline renderPipeline made before for these, without waiting (undefined: not made yet; null: it failed)
   function knownPipeline(p, st, colorFormats, depthFormat, samples, ibFormat, alias = '', texels = '') {
     const ysign = p.spirv && st.vp && st.vp[3] < 0 ? 1 : -1;   // (a SPIR-V pipeline drawn with a negative-height viewport)
     // the pipeline this one's last draw had, when what its key is made of is the same (no key made)
     const m = p.lastPipeline;
-    if (m && m.topo === st.topo && m.colorFormats === colorFormats && m.depthFormat === depthFormat && m.samples === samples && m.ibFormat === ibFormat && m.alias === alias && m.texels === texels && m.bias === st.bias && m.ysign === ysign && p.elements.every((e, k) => (st.vbs[e.slot]?.stride ?? 0) === m.strides[k])) return m.pl;
+    if (m && m.topo === st.topo && m.colorFormats === colorFormats && m.depthFormat === depthFormat && m.samples === samples && m.ibFormat === ibFormat && m.alias === alias && m.texels === texels && m.bias === st.bias && m.ysign === ysign && sameStrides(p.elements, st.vbs, m.strides)) return m.pl;
     const k = drawKeys(p, st);
     const pl = pipelineCache.get(keyIn(p, k, colorFormats, depthFormat, samples, ibFormat, alias, texels));
     if (pl) p.lastPipeline = { topo: st.topo, colorFormats, depthFormat, samples, ibFormat, alias, texels, bias: st.bias, ysign, strides: k.strides, pl };
@@ -1023,6 +1029,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // Guest memory is the truth for buffers with backing (all of the console's): a segment of work uploads the
   // ranges it reads before it runs and reads back the ranges it writes before anything later runs. A segment
   // ends where a memory operation (Write/Fill/Copy/Wait...X) has to see the work before it.
+  const formatLists = [];   // (formatsOf's)
+  let segment = 0;   // (a number for each segment of any list: useBuffer)
   async function execute(at, n) {
     // (a view of the ring, not a copy: the ring's room is reused only once the record is handled, after execute; no
     // record keeps a view of its words past itself. The copy was 4.6 % of vkdraws' page)
@@ -1035,17 +1043,24 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     let useR = null, useOff = 0, useSize = 0;   // (useBuffer's last range)
     let enc, uniforms, uniformAt, uploads, written, holding, temps, pass, passKey, passSize, passFormats, passDepth, passSamples, qs, qn;
     const begin = () => {
-      enc = device.createCommandEncoder(); uniforms = false; uploads = new Map(); useR = null; written = new Map(); holding = new Map(); temps = [];
+      enc = device.createCommandEncoder(); uniforms = false; uploads = []; segment++; useR = null; written = new Map(); holding = new Map(); temps = [];
       pass = null; passKey = ''; passSize = null; passFormats = null; passDepth = null; passSamples = 1; qs = null; qn = 0;
     };
     begin();
     const endPass = () => { if (pass) { pass.end(); pass = null; passKey = ''; } };
     // what the segment reads of a buffer in guest memory (offset, bytes; undefined: all of it)
     // (the range asked last is not listed again: a draw after draw asks for the same vertex buffer's)
+    // (uploads: the buffers the segment reads; r.uses: the ranges it reads of one, first and past the last byte, whole
+    // words, r.useN numbers. Kept from segment to segment and written over: 10,000 bindings a frame ask, an array each
+    // was the most garbage the page made)
     const useBuffer = (r, off = 0, size) => {
       if (rec) rec.push(0, r, off, size); if (!r || !r.backing || r.dim !== 0) return;
       const sz = size ?? r.size - off; if (r === useR && off === useOff && sz === useSize) return;
-      useR = r; useOff = off; useSize = sz; const l = uploads.get(r) || []; l.push([off, sz]); uploads.set(r, l);
+      useR = r; useOff = off; useSize = sz;
+      if (r.usedIn !== segment) { r.usedIn = segment; r.useN = 0; uploads.push(r); }
+      const a = Math.floor(off / 4) * 4, e = Math.min(Math.ceil(r.size / 4) * 4, Math.ceil((off + sz) / 4) * 4), l = r.uses, n = r.useN; if (e <= a) return;
+      if (n && a >= l[n - 2] && a <= l[n - 1]) { if (e > l[n - 1]) l[n - 1] = e; return; }   // (goes on where the last one ended, or is in it)
+      l[n] = a; l[n + 1] = e; r.useN = n + 2;
     };
     // A buffer the app cannot read (GPU_RESOURCE_WRITE_ONLY) is not read back: a read back waits for the GPU, and
     // Testing Chambers binds such buffers for writing in most segments of a frame. What the GPU wrote of it is held
@@ -1121,6 +1136,11 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const at = { view: v, depthLoadOp: cl.depth !== undefined ? 'clear' : 'load', depthClearValue: cl.depth ?? 1, depthStoreOp: 'store' };
       return f.includes('stencil') ? Object.assign(at, { stencilLoadOp: cl.stencil !== undefined ? 'clear' : 'load', stencilClearValue: cl.stencil ?? 0, stencilStoreOp: 'store' }) : at;
     };
+    // (the same array for the same formats, so that a pipeline's last draw is known by it in another pass: knownPipeline)
+    const formatsOf = (colors) => {
+      for (const l of formatLists) { let k = l.length === colors.length ? 0 : -1; while (k >= 0 && k < l.length) k = l[k] === (colors[k]?.f ?? null) ? k + 1 : -1; if (k >= 0) return l; }
+      const l = colors.map((c) => c?.f ?? null); formatLists.push(l); return l;
+    };
     const beginPass = () => {
       if (pass && st.rts === passRts && st.dsv === passDsv) return true;
       const colors = st.rts.map(rtView), depth = st.dsv && st.dsv[0] ? dsView(st.dsv) : null;
@@ -1137,7 +1157,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (depth) { clears.delete(depth.key); if (desc.depthStencilAttachment.depthLoadOp === 'clear' || desc.depthStencilAttachment.stencilLoadOp === 'clear') wroteTexture(depth.r); }
       pass = enc.beginRenderPass(desc); passKey = key; passRts = st.rts; passDsv = st.dsv;
       const sz = any.r; passSize = [Math.max(1, sz.width >> any.mip), Math.max(1, sz.height >> any.mip)];
-      passFormats = colors.map((c) => c?.f ?? null); passDepth = depth?.f ?? null; passSamples = any.r.samples || 1;
+      passFormats = formatsOf(colors); passDepth = depth?.f ?? null; passSamples = any.r.samples || 1;
       pass.setBlendConstant(st.blend); pass.setStencilReference(st.stencil);
       return true;
     };
@@ -1202,7 +1222,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (!w || w.sampler) return { va: null, desc: null };
       const a = st.args[bp][w.i];
       if (w.view) return { va: a ? a.va : null, desc: null };
-      return { va: null, desc: a && rr?.desc ? rr.desc.slice() : null };
+      return { va: null, desc: (a && rr?.desc) || null };   // (fetch's own copy, written by nothing)
     };
     const again = (fx) => { for (let j = 0; j < fx.length; j += 4) { const t = fx[j]; if (t === 0) useBuffer(fx[j + 1], fx[j + 2], fx[j + 3]); else if (t === 1) wrote(fx[j + 1], fx[j + 2], fx[j + 3]); else if (t === 2) syncTitleTexture(fx[j + 1]); else wroteTexture(fx[j + 1]); } };
     const sameBindings = (was, ks, got) => {
@@ -1280,8 +1300,10 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     };
     let texelUse = [];   // (what the last bindGroups took from texelsOf)
     const bindGroups = (pl, bp) => {
-      texelUse = [];
-      const plan = bindingsOf(pl), list = plan.list, got = new Array(list.length);
+      if (texelUse.length) texelUse = [];
+      // (got: what each binding is, out: the groups, their numbers and objects by turns: kept with the plan and written
+      // over at its next draw)
+      const plan = bindingsOf(pl), list = plan.list, got = plan.got ??= new Array(list.length).fill(null);
       const rs = st.rs[bp];
       let at = null;
       if (rs) {
@@ -1384,14 +1406,14 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         if (memo[k] && hk >= 0) { const byDesc = plan.byDesc ??= [], mp = byDesc[k] ??= new Map(); if (mp.size >= 8192) mp.clear(); mp.set(hk, memo[k]); memo[k].hk = hk; ((plan.descSlots ??= [])[k] ??= new Array(8192))[hk & 8191] = memo[k]; }
       }
       // (the key: the layout's id, then each binding's number and objects; a buffer's with its offset and size)
-      const out = [], last = plan.last ??= [];
+      const out = plan.out ??= [], last = plan.last ??= []; let outN = 0;
       for (let gi = 0; gi < plan.groups.length; gi++) {
         const [i, ks] = plan.groups[gi];
         const layout = plan.layouts[i] ??= pl.getBindGroupLayout(i);
         // the group this pipeline's last draw had, when its bindings are the same objects (a buffer's: the same buffer,
         // offset and size): no key made
         const was = last[gi];
-        if (was && sameBindings(was.got, ks, got)) { stats.groups.asked++; stats.groups.again++; out.push([i, was.bg]); continue; }
+        if (was && sameBindings(was.got, ks, got)) { stats.groups.asked++; stats.groups.again++; out[outN++] = i; out[outN++] = was.bg; continue; }
         // a group whose only change from the last draw's is its root constants' slot: the groups of those other
         // bindings, by slot (no key made)
         let slotAt = -1;
@@ -1400,7 +1422,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         if (bySlot) {
           const bg = bySlot[got[ks[slotAt]].n];
           // (only the slot differs from the last draw's: that entry written, no object made)
-          if (bg) { stats.groups.asked++; stats.groups.again++; was.got[slotAt] = got[ks[slotAt]]; was.bg = bg; out.push([i, bg]); continue; }
+          if (bg) { stats.groups.asked++; stats.groups.again++; was.got[slotAt] = got[ks[slotAt]]; was.bg = bg; out[outN++] = i; out[outN++] = bg; continue; }
         }
         let node = groupStep(groupTree, layout);
         for (const k of ks) { const x = got[k]; if (!x) return null; if (x.buffer) node = groupStep(groupStep(groupStep(node, x.buffer), x.offset ?? 0), x.size ?? -1); else node = groupStep(node, x); }
@@ -1415,8 +1437,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         }
         leaf.used = groupFrame; const bg = leaf.bg;
         if (bySlot) bySlot[got[ks[slotAt]].n] = bg;
-        last[gi] = { got: ks.map((k) => got[k]), bg, bySlot: bySlot ?? undefined };
-        out.push([i, bg]);
+        if (was) { for (let j = 0; j < ks.length; j++) was.got[j] = got[ks[j]]; was.bg = bg; if (!bySlot) was.bySlot = undefined; } else last[gi] = { got: ks.map((k) => got[k]), bg, bySlot: undefined };
+        out[outN++] = i; out[outN++] = bg;
       }
       out.cbs = plan.cbs;
       if (probe) { out.groups = []; plan.cbs?.list.forEach((x, j) => (out.groups[x.b.group] ??= new Map()).set(x.b.binding, { buffer: plan.cbs.bufs[j], offset: plan.cbs.off[j], size: x.need })); list.forEach(({ b }, k) => (out.groups[b.group] ??= new Map()).set(b.binding, got[k])); }
@@ -1484,11 +1506,11 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // What the pass has set (WebGPU keeps it for the pass): a draw sets only what differs from it. vkQuake's frame is
     // about 110 draws, and each set its pipeline, groups, vertex buffers, viewport and scissor again.
     let bound = { pass: null }; const setOff = new Uint32Array(64);   // (setOff: drawWith's)
-    const boundOf = () => (bound.pass === pass ? bound : (bound = { pass, pl: null, bg: [], vb: [], ib: null, vp: null, sc: null }));
+    const boundOf = () => (bound.pass === pass ? bound : (bound = { pass, pl: null, bg: [], vb: [], ib: null, ibFormat: '', ibOff: 0, ibSize: 0, vp: null, sc: null }));
     const same = (a, b) => { if (!a || a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; };
     const passState = stats.passState ??= { set: 0, kept: 0 };
     const kept = (did) => { if (did) passState.set++; else passState.kept++; return did; };
-    const setVertex = (bd, s, buf, off, size) => { const v = bd.vb[s]; if (kept(!(v && v[0] === buf && v[1] === off && v[2] === size))) { pass.setVertexBuffer(s, buf, off, size); bd.vb[s] = [buf, off, size]; } };
+    const setVertex = (bd, s, buf, off, size) => { const v = bd.vb[s]; if (kept(!(v && v[0] === buf && v[1] === off && v[2] === size))) { pass.setVertexBuffer(s, buf, off, size); if (v) { v[0] = buf; v[1] = off; v[2] = size; } else bd.vb[s] = [buf, off, size]; } };
     // A draw returns nothing when it is done, or a promise when it had to wait (the first draws of a pipeline: its
     // shaders and the pipeline are made). A frame of thousands of draws spent much of the page's time in the awaits.
     const draw = (indexed, args, ibOverride, indirect) => {
@@ -1499,7 +1521,13 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (st.active.size && !qs) { endPass(); qs = device.createQuerySet({ type: 'occlusion', count: 4096 }); temps.push(qs); } // passes need it from their start
       if (!beginPass()) return skip('no render target');
       let ib = null;
-      if (indexed) { ib = ibOverride ?? (st.ib && { ...st.ib, at: bufferAt(st.ib.va, st.ib.size) }); if (!ib?.at) return skip('no index buffer'); }
+      if (indexed) {
+        ib = ibOverride ?? st.ib;
+        if (ib && ib === st.ib) {   // (its place is found once, as a vertex buffer's in drawWith)
+          if (ib.at && ib.epoch === resEpoch) useBuffer(ib.at.r, ib.at.offset, ib.size); else { ib.at = bufferAt(ib.va, ib.size); ib.epoch = ib.at && vaEntry(ib.va) ? resEpoch : -1; }
+        }
+        if (!ib?.at) return skip('no index buffer');
+      }
       const sh = p.shaders;   // (the stages' shaders, once they are made)
       if (sh) {
         p.texelFree ??= !sh.some((x) => x && x.info.resources.some((r) => r.texel || (r.kind === 'uav' && r.format)));
@@ -1586,7 +1614,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         for (let j = 0; j < n; j++) if (setOff[j] !== off[j]) { setOff[j] = off[j]; moved = true; }
         if (kept(moved)) { pass.setBindGroup(c.group, bg, off, 0, n); bd.bg[c.group] = bg; }
       }
-      for (let j = 0; j < bgs.length; j++) { const e = bgs[j], i = e[0], bg = e[1]; if (kept(bd.bg[i] !== bg)) { pass.setBindGroup(i, bg); bd.bg[i] = bg; } }
+      for (let j = 0; j < bgs.length; j += 2) { const i = bgs[j], bg = bgs[j + 1]; if (kept(bd.bg[i] !== bg)) { pass.setBindGroup(i, bg); bd.bg[i] = bg; } }
       // (a slot of the pipeline's nothing is bound to reads zeros: Direct3D 11's rule; one the shader reads nothing
       // from, below one it does, is still a slot WebGPU wants set)
       const vbSet = [];
@@ -1622,8 +1650,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const q = st.active.size && qs && qn < 4096 ? qn++ : -1;
       if (q >= 0) { pass.beginOcclusionQuery(q); counts.draw(q, st.active); }
       if (indexed) {
-        const ix = [ib.at.r.gpu, ib.format, ib.at.offset, Math.min(ib.size, ib.at.r.gpu.size - ib.at.offset)];
-        if (kept(!same(bd.ib, ix))) { pass.setIndexBuffer(...ix); bd.ib = ix; }
+        const at = ib.at, gpu = at.r.gpu, size = Math.min(ib.size, gpu.size - at.offset);
+        if (kept(bd.ib !== gpu || bd.ibFormat !== ib.format || bd.ibOff !== at.offset || bd.ibSize !== size)) { pass.setIndexBuffer(gpu, ib.format, at.offset, size); bd.ib = gpu; bd.ibFormat = ib.format; bd.ibOff = at.offset; bd.ibSize = size; }
         if (indirect) pass.drawIndexedIndirect(indirect[0].gpu, indirect[1]); else pass.drawIndexed(args[0], args[1], args[2], args[3] | 0, args[4]);
       } else if (indirect) pass.drawIndirect(indirect[0].gpu, indirect[1]);
       else pass.draw(args[0], args[1], args[2], args[3]);
@@ -1653,7 +1681,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         enc.clearBuffer(t.words.buffer, t.last, 4);   // (what is outside the texture reads as 0)
       }
       const cp = enc.beginComputePass(); cp.setPipeline(pl);
-      for (let j = 0; j < bgs.length; j++) cp.setBindGroup(bgs[j][0], bgs[j][1]);
+      for (let j = 0; j < bgs.length; j += 2) cp.setBindGroup(bgs[j], bgs[j + 1]);
       if (indirect) cp.dispatchWorkgroupsIndirect(indirect[0].gpu, indirect[1]); else cp.dispatchWorkgroups(a[0], a[1], a[2]);
       cp.end(); stats.dispatches = (stats.dispatches || 0) + 1;
       for (const t of texels) { enc.copyBufferToTexture(t.rows, t.texture, t.extent); wroteTexture(t.r); t.gen = t.r.gen; countCopy('texels', t.last); }
@@ -1789,20 +1817,16 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // Work of a later segment that takes such a buffer's bytes from guest memory waits until they have landed
     const flush = async (end = false) => {
       endPass(); flushClears();
-      if (counts.homes) for (const r of uploads.keys()) if (r.owed) { await counts.last; break; }
+      if (counts.homes) for (const r of uploads) if (r.owed) { await counts.last; break; }
       if (uniforms) for (let b = 0; b * UNIFORMS < cTop; b++) { const n = Math.min(UNIFORMS, cTop - b * UNIFORMS) * 64; device.queue.writeBuffer(uniformBuffer(b), 0, cWords, b * UNIFORMS * 64, n); book.count('constants', 4 * n); }
       // each buffer's ranges merged first: they all read guest memory now, so overlaps carry the same bytes (a root
       // CBV has no size and reads 64 KiB from its offset; one draw each into a constant ring made that 48 MB a frame)
-      for (const [r, list] of uploads) {
-        const end = Math.ceil(r.size / 4) * 4, spans = [];
-        for (const [o, s] of list) { const a = Math.floor(o / 4) * 4, e = Math.min(end, Math.ceil((o + s) / 4) * 4); if (e > a) spans.push([a, e]); }
-        spans.sort((x, y) => x[0] - y[0]);
+      for (const r of uploads) {
+        if (book.settled(r)) continue;
         // (a buffer compared with its copy: ranges less than a page apart merged too, so that many small ones are
         // compared rather than each sent: 4,000 draws reading 32 bytes each at their own offset sent 4,000 a frame)
-        const gap = compares(r) ? 4096 : 0;
-        let cur = null;
-        for (const sp of spans) { if (cur && sp[0] <= cur[1] + gap) cur[1] = Math.max(cur[1], sp[1]); else { if (cur) upload(r, cur[0], cur[1]); cur = sp; } }
-        if (cur) upload(r, cur[0], cur[1]);
+        const l = r.uses, n = mergeSpans(l, r.useN, compares(r) ? 4096 : 0);
+        for (let k = 0; k < n; k += 2) upload(r, l[k], l[k + 1]);
       }
       for (const c of copied) c.old = false; copied = [];
       // (what this segment writes of a buffer that is not read back is held from here on)
@@ -1871,6 +1895,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (partNow()) { await flush(); sentAt = stats.draws; stats.parts++; }
       if (letGoNow()) { await turn(); letGo = performance.now(); stats.turns++; }
     };
+    const drawArgs = [0, 0, 0, 0, 0];   // (a draw's: written over by the next, which begins when it is done)
     let replay = 0; // words still to replay as state only (KickoffX ran them)
     let cursor = 0; // (the word after the record being run: where a scout starts)
     const w32 = new Int32Array(w.buffer, w.byteOffset, w.length), f32 = new Float32Array(w.buffer, w.byteOffset, w.length);   // (the words as signed and as floats)
@@ -1890,7 +1915,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       // is bound, the same values but once: kept as they are, no view made)
       if (op === L_TABLE) {
         const args = st.args[w[i + 1]], cur = args[w[i + 2]], h = u64(w[i + 3], w[i + 4]);
-        if (!cur || cur.handle !== h) args[w[i + 2]] = { handle: h };
+        if (cur?.handle === undefined) args[w[i + 2]] = { handle: h }; else cur.handle = h;   // (written over: nothing keeps it)
         replay -= 1 + len; i += 1 + len; continue;
       }
       if (op === L_BLEND_FACTOR) {
@@ -1903,24 +1928,42 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (op === L_VIEWPORTS) { if (w[i + 1]) st.vp = [f32[i + 2], f32[i + 3], f32[i + 4], f32[i + 5], f32[i + 6], f32[i + 7]]; replay -= 1 + len; i += 1 + len; continue; }
       if (op === L_DRAW || op === L_DRAW_INDEXED) {   // (the next most frequent: no view made either)
         const o = i + 1, work = replay <= 0; replay -= 1 + len; i += 1 + len;
-        if (work) { cursor = i; const d = op === L_DRAW ? draw(false, [w[o], w[o + 1], w[o + 2], w[o + 3]]) : draw(true, [w[o], w[o + 1], w[o + 2], w[o + 3] | 0, w[o + 4]]); if (d) await d; }
+        if (work) { cursor = i; drawArgs[0] = w[o]; drawArgs[1] = w[o + 1]; drawArgs[2] = w[o + 2]; if (op === L_DRAW) drawArgs[3] = w[o + 3]; else { drawArgs[3] = w[o + 3] | 0; drawArgs[4] = w[o + 4]; } const d = draw(op !== L_DRAW, drawArgs); if (d) await d; }
         continue;
       }
+      // (the other records that only set state, and the reports of writes: no view made)
+      let state = true; const o = i + 1;
+      switch (op) {
+      case GPU.L_PSO: st.pso = w[o]; break;
+      case GPU.L_TOPOLOGY: st.topo = w[o]; break;
+      // (the root signature's object too: no R_ROOTSIG is handled while a list is)
+      case GPU.L_ROOTSIG: st.root[w[o]] = w[o + 1]; st.rs[w[o]] = rootsigs.get(w[o + 1]); st.args[w[o]] = []; break;
+      case GPU.L_ROOT_VIEW: { const args = st.args[w[o]], cur = args[w[o + 1]], va = u64(w[o + 3], w[o + 4]); if (cur?.va === undefined) args[w[o + 1]] = { va }; else cur.va = va; break; }
+      case GPU.L_VB: for (let k = 0; k < w[o + 1]; k++) { const v = o + 2 + 4 * k, s = w[o] + k; st.vbs[s] = vertexSlot(st.vbs[s], u64(w[v], w[v + 1]), w[v + 2], w[v + 3]); } break;
+      case GPU.L_IB: {
+        const va = u64(w[o], w[o + 1]), size = w[o + 2], format = w[o + 3] === 57 ? 'uint16' : 'uint32', ib = st.ib;
+        if (!size) st.ib = null; else if (!ib || ib.va !== va || ib.size !== size || ib.format !== format) st.ib = { va, size, format, at: null, epoch: -1 };
+        break;
+      }
+      case GPU.L_DEPTH_BIAS: {
+        const x = f32[o], y = f32[o + 1], z = f32[o + 2], b = st.bias;
+        if (x === 0 && y === 0 && z === 0) st.bias = null; else if (!b || b[0] !== x || b[1] !== y || b[2] !== z) st.bias = [x, y, z];
+        break;
+      }
+      case GPU.L_BUFFER_HOME: {   // (of a write with nothing held: no promise, at thousands a frame)
+        if (replay > 0) break;
+        const r = res.get(w[o]); if (!r) break;
+        if (holding.has(r) || r.held?.length) { state = false; break; }
+        book.reported(r, u64(w[o + 1], w[o + 2]), u64(w[o + 3], w[o + 4])); break;
+      }
+      default: state = false;
+      }
+      if (state) { replay -= 1 + len; i += 1 + len; cursor = i; continue; }
       const a = w.subarray(i + 1, i + 1 + len);
       const work = replay <= 0;
       replay -= 1 + len; i += 1 + len; cursor = i;
       switch (op) {
       case GPU.L_REPLAY: replay = a[0]; break;
-      case GPU.L_PSO: st.pso = a[0]; break;
-      case GPU.L_TOPOLOGY: st.topo = a[0]; break;
-      // (the root signature's object too: no R_ROOTSIG is handled while a list is)
-      case GPU.L_ROOTSIG: st.root[a[0]] = a[1]; st.rs[a[0]] = rootsigs.get(a[1]); st.args[a[0]] = []; break;
-      case GPU.L_ROOT_VIEW: st.args[a[0]][a[1]] = { va: u64(a[3], a[4]) }; break;
-      case GPU.L_VB: for (let k = 0; k < a[1]; k++) { const o = 2 + 4 * k, s = a[0] + k; st.vbs[s] = vertexSlot(st.vbs[s], u64(a[o], a[o + 1]), a[o + 2], a[o + 3]); } break;
-      case GPU.L_IB: st.ib = a[2] ? { va: u64(a[0], a[1]), size: a[2], format: a[3] === 57 ? 'uint16' : 'uint32' } : null; break;
-      case GPU.L_VIEWPORTS: if (a[0]) st.vp = Array.from(new Float32Array(a.buffer, a.byteOffset + 4, 6)); break;
-      case GPU.L_SCISSORS: if (a[0]) st.sc = Array.from(new Int32Array(a.buffer, a.byteOffset + 4, 4)); break;
-      case GPU.L_DEPTH_BIAS: { const f = Array.from(new Float32Array(a.buffer, a.byteOffset, 3)); st.bias = f.some((x) => x !== 0) ? f : null; break; }
       case GPU.L_SET_RTS: {
         if (work && late) { const t = between(); if (t) await t; }
         const nrt = a[0]; st.rts = []; for (let k = 0; k < nrt; k++) { const d = a.slice(1 + 8 * k, 9 + 8 * k); st.rts.push(d[0] ? d : null); }
@@ -1979,11 +2022,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         case GPU.L_MEM_WRITE: await flushHome(); memWrite(g, a); await homeAt(u64(a[0], a[1]), a[4]); break;
         case GPU.L_MEM_FILL: await flushHome(); memFill(g, a); await homeAt(u64(a[0], a[1]), u64(a[2], a[3])); break;
         case GPU.L_MEM_COPY: await flushHome(); memCopy(g, a); await homeAt(u64(a[0], a[1]), u64(a[4], a[5])); break;
-        case GPU.L_BUFFER_HOME: {   // (a report of a write with nothing held: no promise, at thousands a frame)
-          const r = res.get(a[0]); if (!r) break;
-          if (holding.has(r) || r.held?.length) await home(r, u64(a[1], a[2]), u64(a[3], a[4]), a[5]); else book.reported(r, u64(a[1], a[2]), u64(a[3], a[4]));
-          break;
-        }
+        case GPU.L_BUFFER_HOME: await home(res.get(a[0]), u64(a[1], a[2]), u64(a[3], a[4]), a[5]); break;   // (the others: above)
         case GPU.L_MEM_WAIT: await flushHome(); await memWait(g, a, log); break;
         default: break;
         }
