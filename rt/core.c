@@ -254,8 +254,7 @@ void rt_pc(Cpu *c, u32 pc) {
 }
 
 // ---- the virtual CPU: what CPUID reports decides which code paths an app takes ----
-// (weak: a machine's runtime, rt/microvm-x64, has its own CPU)
-__attribute__((weak)) void rt_cpuid(Cpu *c) {
+void rt_cpuid(Cpu *c) {
   u32 leaf = (u32)R[RAX], sub = (u32)R[RCX], a = 0, b = 0, d = 0, cx = 0;
   (void)sub;
   switch (leaf) {
