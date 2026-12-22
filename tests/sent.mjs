@@ -111,6 +111,25 @@ for (const verify of [false, true]) {
   check(randomOk, `${name}: written and read at random 6,000 times: what is read is on the GPU`);
   check(fullOk && blocks.unsent === m.length - m.reduce((x, y) => x + y, 0), `${name}: and the counts of current blocks are right`);
 
+  // copies of views made on the GPU (r.asUniform, backend.js uniformCopy), as a segment does: the app writes, the draws
+  // take a copy as it is or make one, then what the segment read is sent. A copy taken has the guest's bytes; one whose
+  // view nothing wrote is not made again, though its neighbours in the buffer were written
+  const slab = make(book, 0x40000009, 1 << 16, REPORTED, 5 << 20); fill(slab, 0, 1 << 16, 21);
+  const views = [[4096, 9000], [16384, 72], [40000, 20000]].map(([from, n]) => ({ from, end: from + n, old: false, bytes: null })); slab.asUniform = new Map(views.map((v, k) => [k, v]));
+  const half = () => rnd(1 << 20) >> 19;   // (rnd's low bits repeat soon)
+  let copyOk = true, copies = 0, asked = 0;
+  for (let k = 0; k < 2000; k++) {
+    if (half()) { const a = rnd(1 << 14) * 4, e = Math.min(1 << 16, a + 4 + rnd(64) * 4); fill(slab, a, e, 3000 + k); book.reported(slab, a, e - a); }
+    const taken = views.filter(half), fresh = taken.filter((c) => !c.bytes || c.old || !book.current(slab, c.from, c.end - c.from));
+    if (half()) book.upload(slab, rnd(1 << 13) * 4, 1 << 16);
+    for (const c of taken) book.upload(slab, c.from, c.end);
+    for (const c of fresh) { c.bytes = G.slice(slab.backing + c.from, slab.backing + c.end); c.old = false; copies++; }
+    for (const c of taken) { asked++; if (Buffer.compare(c.bytes, G.subarray(slab.backing + c.from, slab.backing + c.end))) copyOk = false; }
+  }
+  check(copyOk, `${name}: copies of three views over 2,000 segments: each taken has the bytes the app wrote last`);
+  const still = views[1]; book.upload(slab, 0, 1 << 16); still.old = false; fill(slab, 0, 256, 9999); book.reported(slab, 0, 256); book.upload(slab, 0, 256);
+  check(copies * 3 < asked && !still.old && book.current(slab, still.from, 72), `${name}: and a copy is kept while only its neighbours are written (${copies} made for ${asked} asked)`);
+
   // the account
   const f = book.stats.frame; book.present();
   check(book.stats.frames === 1 && book.stats.first === f && f.mapped === 8192 && f.static > 0 && f.dynamic > 0 && f.writes === writes.length, `${name}: the first frame's account (${JSON.stringify(f)})`);

@@ -5,15 +5,16 @@
 # in Node, strict, on the virtual clock, with the recipe's argument -nolauncher (RT2).
 #   ROTTR_DIR  the installed game (default ~/games/rise-of-the-tomb-raider): ROTTR.exe and the DLLs beside it, read
 #              in place and never changed
+#   ROTTR_FRAMES  how many frames the run is given (default 900: 15 s of the game's time, about as many on an M1)
 #   JOBS       compilers at once (default 4); the first build takes 2 minutes on an M1 (7 CPU-minutes) and 400 MB
 # Passes when the six images the recipe lifts (the exe, Microsoft's C++ runtime's three DLLs, Bink 2 and GOG's
 # stand-in for Steam's API; Galaxy's SDK and Tobii's client are the base's libraries) are lifted and compiled into
-# app.wasm, and the start gets as far as docs/rise-of-the-tomb-raider.md#progress says: Galaxy's sign-in fails as it
-# does without a client, the game makes its Direct3D 11 device and its swap chain, and the run stops where it stops
-# today (the last check below, which moves on with the game). The game's folder is read in place, never written.
+# app.wasm, and the start does what docs/rise-of-the-tomb-raider.md#progress says: Galaxy's sign-in fails as it
+# does without a client, the game makes its Direct3D 11 device and its swap chain, and shows its frames: strict, so that
+# the first function nothing answers ends the run and fails the test, and with every GPU record consistent. The game's folder is read in place, never written.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd); cd "$root"
-game=${ROTTR_DIR:-$HOME/games/rise-of-the-tomb-raider}; out=out/rottr; mkdir -p $out
+game=${ROTTR_DIR:-$HOME/games/rise-of-the-tomb-raider}; frames=${ROTTR_FRAMES:-900}; out=out/rottr; mkdir -p $out
 sha() { if command -v sha256sum > /dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
 # the images lifted, as docs/rise-of-the-tomb-raider.md names them (GOG's build 1.0.1.2)
 while read -r want name; do
@@ -38,16 +39,15 @@ echo "built in $(( $(date +%s) - start )) s: $(echo "$lifted" | sed 's/ (.*) in 
 
 # ---- the start ----
 start=$(date +%s)
-SW_STRICT=1 SW_TRACE=1 SW_CLOCK=16667 timeout 900 node web/run-node.mjs $out/wasm/app.wasm "$game/ROTTR.exe" -nolauncher > $out/start.log 2>&1; code=$?
+SW_STRICT=1 SW_TRACE=1 SW_CLOCK=16667 SW_EXIT_FRAMES=$frames timeout 1800 node web/run-node.mjs $out/wasm/app.wasm "$game/ROTTR.exe" -nolauncher > $out/start.log 2>&1; code=$?
 need() { grep -q "$1" $out/start.log || { echo "the start did not get to: $2"; grep -v '^pisco:   \|CreateFile .*error [23]$\|GetProcAddress: ' $out/start.log | tail -4 | cut -c1-300; exit 1; }; }
 need 'galaxy64: Init' "Galaxy's Init"
 need 'galaxy64: OnAuthFailure(GALAXY_SERVICE_NOT_AVAILABLE)' "the sign-in's failure"
 need 'tobii: initialised' "Tobii's client"
 need 'dxgi: swap chain 1920x1080 format 29, 1 buffers, for Direct3D 11' "the Direct3D 11 device and its swap chain"
-# where it stops today: the first function nothing answers after the swap chain (docs/rise-of-the-tomb-raider.md#progress)
+# strict: a function nothing answers, code not lifted or a trap ends the run before its frames are through
 stop=$(grep 'import not implemented: \|indirect call or jump\|is not lifted yet' $out/start.log | head -1)
-case $stop in
-  *'import not implemented: hid.dll!HidD_GetHidGuid '*) ;;
-  *) echo "the start stopped somewhere else (exit code $code): $stop"; grep -v '^pisco:   \|CreateFile .*error [23]$\|GetProcAddress: ' $out/start.log | tail -4 | cut -c1-300; exit 1 ;;
-esac
-echo "started in $(( $(date +%s) - start )) s, strict: Galaxy says nobody is signed in, Tobii finds no tracker, the Direct3D 11 device and its 1920x1080 swap chain are made, and it stops at HidD_GetHidGuid"
+shown=$(sed -n 's/.* \([0-9]*\) presents; .*/\1/p' $out/start.log | tail -1); bad=$(sed -n 's/.* presents; \([0-9]*\) of the records were inconsistent.*/\1/p' $out/start.log | tail -1)
+[ $code = 0 ] || { echo "stopped after ${shown:-no} of $frames frames (exit code $code): $stop"; grep -v '^pisco:   \|CreateFile .*error [23]$\|GetProcAddress: ' $out/start.log | tail -4 | cut -c1-300; exit 1; }
+[ "$bad" = 0 ] || { echo "${bad:-no count} of the GPU records were inconsistent ($out/start.log)"; exit 1; }
+echo "ran in $(( $(date +%s) - start )) s, strict: Galaxy says nobody is signed in, Tobii finds no tracker, Direct3D 11 with a 1920x1080 swap chain, $shown frames, no GPU record inconsistent"
