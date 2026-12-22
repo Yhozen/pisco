@@ -415,6 +415,9 @@ on the first mountain:
   1920x1080. It did not grow over 11 minutes. A computer with less than 16 GB was not tried.
 - 1920x1080 was measured with a module that differs in the display's two numbers only. With them and no size kept, the
   game takes 1920x1080 by itself.
+- These are from before 2026-12-22's change to buffers read back
+  ([ezengine.md](ezengine.md#a-buffer-read-back-while-the-page-reads-on)). With it the ledge at 1280x720 ran at 33.8
+  frames a second where the same build without it ran at 30.2 to 30.5 (median frame 27 ms, not 31; the GPU 93 % busy).
 - With anti-aliasing off (FXAA is what the game chooses) the ridge ran at 33 to 34 frames a second, for a minute and a
   half.
 

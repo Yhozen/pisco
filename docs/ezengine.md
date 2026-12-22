@@ -564,6 +564,30 @@ times a frame here) is gone: constant buffers' slots come from slabs now ([below
 `tests/run.sh d3d11pools` (Node, a default step) and `d3d11poolsgfx` (Chrome) check it; `tests/run.sh sent` checks
 `sent.js` alone.
 
+### A buffer read back while the page reads on
+
+Rise of the Tomb Raider copies 24 bytes into a staging buffer each frame and maps it in the next one (4,464 Maps in
+200 s: every one of the copy of the frame before, 32 ms after it, and none with `D3D11_MAP_FLAG_DO_NOT_WAIT`). The page
+waited for those bytes before it read the next record: 13.4 of a frame's 33 ms, in which it drew nothing. Since
+2026-12-22 they come home as a query's counts do (`GPU_RESOURCE_READ_LATE`, [spec/host.md](spec/host.md#rings)):
+
+- **The page** reads on when a list's only bytes to read back are of staging buffers that the CPU reads. They are put
+  into guest memory in the order they were asked for, together with the counts, at most 16 lists of them owed. A copy
+  that takes such a buffer's bytes from guest memory waits for them. A buffer destroyed since is not written. A lost
+  device writes nothing and the ring goes on, so no `Map` waits for ever. Direct3D 12's and Vulkan's lists wait as before.
+- **`Map`** waits until the last batch that used the buffer is settled, and for no later one. Before, it waited for
+  everything sent. With `DO_NOT_WAIT` it answers `DXGI_ERROR_WAS_STILL_DRAWING` until then, and never waits; before, it
+  could still wait once the batch had been read. `SW_D3D11_STATS=1` says how many frames old the copies are that an app
+  maps, and how long it waited.
+
+`fixtures/d3d11-queries/reads.c` checks it for both widths, in Node and in Chrome (`tests/run.sh d3d11queries`,
+`d3d11queriesgfx`). At Rise's ledge ([its page](rise-of-the-tomb-raider.md#the-choices)) the game ran at 30.2 and 30.5
+frames a second before (two runs) and at 33.8, 33.8 and 34.0 after (three), and the GPU was busy 93 % of the time, not 84.
+The tab's memory is the same: 3.5 to 3.8 GiB before and after.
+
+**Known fault, not fixed:** `ClearUnorderedAccessView` on a buffer and then an `UpdateSubresource` of a part of it in the
+same batch loses the clear: the copy to the buffer's next slot is taken from guest memory before the clear has run there.
+
 ## What Direct3D 11's constant buffers cost
 
 BioShock Remastered ([bioshock.md](bioshock.md)) got its Direct3D 11 device and swap chain, then ran out of memory
