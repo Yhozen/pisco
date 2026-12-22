@@ -42,7 +42,7 @@ for kind in plain shared; do
     flags=()
     if [[ $kind == shared ]]; then flags=(-DSHARED -matomics -mbulk-memory -Wl,--shared-memory); fi
     "$clang" --target=wasm64-unknown-unknown -O2 -ffreestanding -fno-strict-aliasing -nostdlib \
-        -fno-vectorize -fno-slp-vectorize -Irt "${flags[@]}" "$out/lifted.c" tests/memory64/probe.c \
+        -fno-vectorize -fno-slp-vectorize -Irt ${flags[@]+"${flags[@]}"} "$out/lifted.c" tests/memory64/probe.c \
         -Wl,--no-entry,--export=check,--initial-memory=131072,--max-memory="$limit" -o "$wasm"
     node --input-type=module - "$wasm" "$want" "$limit" <<'JS'
 import { readFileSync } from 'node:fs';

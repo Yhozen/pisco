@@ -11,6 +11,8 @@
 #            patterns of your own (git config pisco.private, .git/pisco-private), those too: tools/pre-push-guard.sh
 #            is a hook to copy into .git/hooks. First tests/guard.mjs: the check's cases in temporary repositories.
 #            A few seconds
+#   steps    tests/steps.sh: tests/step.sh, which runs each step here: a script that breaks fails its step, also when
+#            its exit status is 0 (macOS's bash 3.2 does that) or when it goes on after the error
 #   build    pisco's unit tests; hello, threads, bench (cargo) and cxx, dll, switch (llvm-mingw), where tests/regress.sh looks for them;
 #            the 32-bit apps: hello again for i686, and fixtures/x87; fixtures/crt64 (64-bit, its C from msvcrt.dll alone)
 #   layout   tests/layout.sh: the runtime's files are listed only by the bases, and every one is in some base
@@ -640,7 +642,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard build layout gen pagebuild spec store bigapp servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api win64libs seh32 seh32dll ucrt wasapi winaudio rawinput steer chromeends clockthreads threadsend waits polls dos atari2600 atari800xl linux avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe d3d11draws d3d11drawsgfx pipelines d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11views d3d11typedgfx d3d11viewsgfx userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard steps build layout gen pagebuild spec store bigapp servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api win64libs seh32 seh32dll ucrt wasapi winaudio rawinput steer chromeends clockthreads threadsend waits polls dos atari2600 atari800xl linux avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe d3d11draws d3d11drawsgfx pipelines d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11views d3d11typedgfx d3d11viewsgfx userfolders userfoldersgfx registrykept registrykeptgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -648,11 +650,7 @@ MINGW=${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}; CXX=$M
 R=target/x86_64-pc-windows-msvc/release
 MUSL=${MUSL:-$HOME/tools/musl-1.2.5}
 fail=0
-step() { # name, command...: one line, the log's tail on failure
-  local name=$1 log=out/test-$1.log; shift
-  if "$@" > "$log" 2>&1; then echo "ok    $name: $(grep -v '^ *$' "$log" | tail -${LINES_SHOWN:-1} | tr '\n' ';' | sed 's/;$//; s/;/; /g')"
-  else echo "FAIL  $name (see $log)"; tail -6 "$log" | sed 's/^/        /'; fail=1; fi
-}
+. tests/step.sh   # step, can
 dllfixture() { # compiler, folder: fixtures/dll's exe, the DLL it ships, a plugin it loads itself, a DLL only the plugin imports, one linked with --delayload
   mkdir -p "$2"
   "$1" -O2 -static -shared fixtures/dll/lib.cpp -o "$2/gamelib.dll" -Wl,--out-implib,"$2/libgamelib.a" || return 1
@@ -1206,6 +1204,7 @@ DAGGER=${DAGGER:-$HOME/games/daggerfall/DAGGER}
 VC110=${VC110:-$HOME/games/vc110}
 for s in ${*:-$default}; do case $s in
   guard)  LINES_SHOWN=2 step guard guard ;;
+  steps)  step steps tests/steps.sh ;;
   build)  step build build ;;
   layout) step layout tests/layout.sh ;;
   gen)    step gen tests/gen.sh ;;
@@ -1219,14 +1218,14 @@ for s in ${*:-$default}; do case $s in
   node)   LINES_SHOWN=8 step node tests/regress.sh ;;
   bench)  step bench bench ;;
   loops)  LINES_SHOWN=2 step loops loops ;;
-  insn)   if why=$(tools/proofs/x86/native.sh can); then step insn tools/proofs/x86/native.sh test out/insn; else echo "skip  insn: $why"; fi ;;
-  insn32) if why=$(tools/proofs/x86/native32.sh can); then LINES_SHOWN=4 step insn32 tools/proofs/x86/native32.sh test out/insn32; else echo "skip  insn32: $why"; fi ;;
-  insnseq) if why=$(tools/proofs/x86/seq.sh can); then step insnseq tools/proofs/x86/seq.sh test out/insnseq; else echo "skip  insnseq: $why"; fi ;;
-  insnseq32) if why=$(tools/proofs/x86/seq32.sh can); then step insnseq32 tools/proofs/x86/seq32.sh test out/insnseq32; else echo "skip  insnseq32: $why"; fi ;;
-  cost)   if why=$(python3 tools/perf/cost.py can); then step cost python3 tools/perf/cost.py; else echo "skip  cost: $why"; fi ;;
+  insn)   if can insn tools/proofs/x86/native.sh; then step insn tools/proofs/x86/native.sh test out/insn; fi ;;
+  insn32) if can insn32 tools/proofs/x86/native32.sh; then LINES_SHOWN=4 step insn32 tools/proofs/x86/native32.sh test out/insn32; fi ;;
+  insnseq) if can insnseq tools/proofs/x86/seq.sh; then step insnseq tools/proofs/x86/seq.sh test out/insnseq; fi ;;
+  insnseq32) if can insnseq32 tools/proofs/x86/seq32.sh; then step insnseq32 tools/proofs/x86/seq32.sh test out/insnseq32; fi ;;
+  cost)   if can cost python3 tools/perf/cost.py; then step cost python3 tools/perf/cost.py; fi ;;
   perf)   LINES_SHOWN=16 step perf tools/perf/ab.sh "${PERF_REF:-$(git merge-base HEAD origin/main 2> /dev/null || echo baseline)}" ${PERF_WHAT:-} ;;
-  rv64insn) if why=$(tools/proofs/rv64/check.sh can); then step rv64insn tools/proofs/rv64/check.sh test out/rv64insn; else echo "skip  rv64insn: $why"; fi ;;
-  a64insn) if why=$(tools/proofs/a64/check.sh can); then step a64insn tools/proofs/a64/check.sh test out/a64insn; else echo "skip  a64insn: $why"; fi ;;
+  rv64insn) if can rv64insn tools/proofs/rv64/check.sh; then step rv64insn tools/proofs/rv64/check.sh test out/rv64insn; fi ;;
+  a64insn) if can a64insn tools/proofs/a64/check.sh; then step a64insn tools/proofs/a64/check.sh test out/a64insn; fi ;;
   a64svc) if command -v clang > /dev/null; then LINES_SHOWN=2 step a64svc tests/a64svc/run.sh; else echo "skip  a64svc: no clang"; fi ;;
   a64bench) if clang -print-targets 2> /dev/null | grep -q aarch64 && command -v ld.lld > /dev/null; then step a64bench tests/a64bench/run.sh; else echo "skip  a64bench: no clang with its AArch64 target, or no ld.lld"; fi ;;
   a64calls) if clang -print-targets 2> /dev/null | grep -q aarch64 && clang -print-targets 2> /dev/null | grep -q wasm32 && command -v ld.lld > /dev/null; then step a64calls tests/a64calls/run.sh; else echo "skip  a64calls: no clang with its AArch64 and wasm32 targets, or no ld.lld"; fi ;;
@@ -1238,7 +1237,7 @@ for s in ${*:-$default}; do case $s in
   a64a2w) if clang -print-targets 2> /dev/null | grep -q aarch64 && clang -print-targets 2> /dev/null | grep -q wasm32 && command -v ld.lld > /dev/null && command -v wasm-ld > /dev/null && command -v "${NODE:-node}" > /dev/null && python3 -c 'import capstone' 2> /dev/null; then step a64a2w tests/a64a2w/run.sh; else echo "skip  a64a2w: no clang with its AArch64 and wasm32 targets, ld.lld, wasm-ld, node or python3's capstone"; fi ;;
   a64hyb) if clang -print-targets 2> /dev/null | grep -q aarch64 && clang -print-targets 2> /dev/null | grep -q wasm32 && command -v ld.lld > /dev/null && command -v wasm-ld > /dev/null && command -v llvm-nm > /dev/null && command -v "${NODE:-node}" > /dev/null && python3 -c 'import capstone' 2> /dev/null; then step a64hyb tests/a64hyb/run.sh; else echo "skip  a64hyb: no clang with its AArch64 and wasm32 targets, ld.lld, wasm-ld, llvm-nm, node or python3's capstone"; fi ;;
   a64live) if clang -print-targets 2> /dev/null | grep -q aarch64 && clang -print-targets 2> /dev/null | grep -q wasm32 && command -v ld.lld > /dev/null && command -v wasm-ld > /dev/null && command -v "${NODE:-node}" > /dev/null && python3 -c 'import capstone' 2> /dev/null; then
-    if why=$(tests/a64live/run.sh can); then step a64live tests/a64live/run.sh; else echo "skip  a64live: $why"; fi
+    if can a64live tests/a64live/run.sh; then step a64live tests/a64live/run.sh; fi
   else echo "skip  a64live: no clang with its AArch64 and wasm32 targets, ld.lld, wasm-ld, node or python3's capstone"; fi ;;
   calls)  if [ -x "$MINGW/bin/i686-w64-mingw32-clang++" ]; then step calls calls; else echo "skip  calls: no llvm-mingw in MINGW=$MINGW"; fi ;;
   memgrow) if [ -d "$MINGW" ]; then step memgrow memgrow; else echo "skip  memgrow: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
@@ -1295,7 +1294,7 @@ for s in ${*:-$default}; do case $s in
   d3dx)   if [ -f "$D3DX_DLL" ]; then step d3dx d3dx; else echo "skip  d3dx: no d3dx9_35.dll in D3DX_DLL=$D3DX_DLL (Tag's installer has one)"; fi ;;
   ndgfx)  if [ -f "$ND/Narbacular Drop.exe" ]; then LINES_SHOWN=16 ND=$ND step ndgfx tests/gfx/nd.sh; else echo "skip  ndgfx: the game is not installed (ND=$ND)"; fi ;;
   ndplay) if [ -f "$ND/Narbacular Drop.exe" ]; then LINES_SHOWN=16 ND=$ND step ndplay tests/gfx/ndplay.sh; else echo "skip  ndplay: the game is not installed (ND=$ND)"; fi ;;
-  galaxy) if why=$(tests/galaxy.sh can); then LINES_SHOWN=5 step galaxy tests/galaxy.sh; else echo "skip  galaxy: $why"; fi ;;
+  galaxy) if can galaxy tests/galaxy.sh; then LINES_SHOWN=5 step galaxy tests/galaxy.sh; fi ;;
   tag)    if [ -f "${TAG_SETUP:-$HOME/games/Tag_setup.exe}" ]; then LINES_SHOWN=10 step tag tests/gfx/tag.sh; else echo "skip  tag: no installer at TAG_SETUP=${TAG_SETUP:-$HOME/games/Tag_setup.exe}"; fi ;;
   tagplay) if [ -f out/img-tag/index.json ]; then LINES_SHOWN=4 step tagplay tests/gfx/tagplay.sh; else echo "skip  tagplay: out/img-tag is not built (the tag step builds it)"; fi ;;
   doom)   LINES_SHOWN=4 step doom tests/gfx/doom.sh ;;
