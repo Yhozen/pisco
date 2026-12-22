@@ -533,3 +533,48 @@ dcl_input v0.xyzw
 dcl_output o0.xyzw
 mul o0.xyzw, v0.xyzw, l(2.0, 3.0, 4.0, 5.0)
 ret
+
+// 11 storage buffers: t3, of the largest elements, is read as a uniform buffer; t4's size is asked for, so it is not
+cs_5_0
+dcl_resource_structured t0, 4
+dcl_resource_structured t1, 8
+dcl_resource_structured t2, 24
+dcl_resource_structured t3, 72
+dcl_resource_structured t4, 80
+dcl_resource_structured t5, 4
+dcl_resource_structured t6, 4
+dcl_resource_structured t7, 4
+dcl_resource_raw t8
+dcl_resource_raw t9
+dcl_uav_structured u0, 16
+dcl_input vThreadIDInGroupFlattened
+dcl_temps 3
+dcl_thread_group 16, 1, 1
+and r0.x, vThreadIDInGroupFlattened, l(7)
+ishl r0.y, r0.x, l(2)
+iadd r0.z, r0.y, l(40)
+ishl r0.w, vThreadIDInGroupFlattened, l(2)
+ld_structured r1.xyzw, r0.w, l(56), t3.wzyx
+store_structured u0.xyzw, r0.w, l(0), r1.xyzw
+iadd r0.w, r0.w, l(1)
+ld_structured r1.xyzw, r0.x, r0.z, t3.xyzw
+ld_structured r2.x, r0.x, l(0), t0.xxxx
+xor r1.x, r1.x, r2.x
+ld_structured r2.xy, r0.x, l(0), t1.xyxx
+xor r1.xy, r1.xyxx, r2.xyxx
+ld_structured r2.xyzw, r0.x, l(8), t2.xyzw
+xor r1.xyzw, r1.xyzw, r2.xyzw
+store_structured u0.xyzw, r0.w, l(0), r1.xyzw
+iadd r0.w, r0.w, l(1)
+ld_structured r1.xyzw, r0.x, l(64), t4.xyzw
+ld_structured r2.x, r0.x, l(0), t5.xxxx
+ld_structured r2.y, r0.x, l(0), t6.xxxx
+ld_structured r2.z, r0.x, l(0), t7.xxxx
+ld_raw r2.w, r0.y, t8.xxxx
+xor r1.xyzw, r1.xyzw, r2.xyzw
+ld_raw r2.xyzw, r0.y, t9.xyzw
+xor r1.xyzw, r1.xyzw, r2.xyzw
+bufinfo r2.x, t4.xxxx
+iadd r1.x, r1.x, r2.x
+store_structured u0.xyzw, r0.w, l(0), r1.xyzw
+ret

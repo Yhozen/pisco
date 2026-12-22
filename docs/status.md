@@ -35,7 +35,7 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | simple-triangle-desktop | windows-x64 | starts | Wine | `st` |
 | simple-pbr | windows-x64 | starts | Wine | `pbr` |
 | desire | windows-x64 | plays | Wine | `desireplay`, `desire` |
-| rise-of-the-tomb-raider | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`) | none yet | `rottr` |
+| rise-of-the-tomb-raider | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`), and runs in Node with no GPU | none yet | `rottr` |
 | ez-mesh-render | windows-x64 | builds | Wine | none yet |
 | ez-asteroids | windows-x64 | builds | Wine | none yet |
 | ez-testing-chambers | windows-x64 | builds | Wine | none yet |
@@ -275,9 +275,10 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   last milestone (RT7). Its start in Node, strict (RT2), with `-nolauncher` and Direct3D 11:
   - Galaxy's sign-in fails as without a client, and Tobii finds no tracker.
   - The game makes its Direct3D 11 device and a 1920x1080 swap chain.
-  - It stops at the first function nothing answers, `hid.dll!HidD_GetHidGuid`.
+  - It then ran 18,000 frames, five minutes of its time, with no GPU behind it and every GPU record consistent
+    (`ROTTR_FRAMES=18000 tests/run.sh rottr`). That is RT3's half in Node.
 
-  Next: its first frames (RT3).
+  Next: the pictures of its logos and menu in Chrome, from main, the other half of RT3.
 - **Files' times**: a zip step's files keep their times in the image (the `app` layer's tar mtimes, not in the tree
   digest), and the runtime reports them (`host_mtime`; GetFileAttributesExW, FindFirstFile,
   GetFileInformationByHandle, `_stat64`). MeshRenderSample's shader cache stores its sources' times: with every

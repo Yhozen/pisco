@@ -21,7 +21,7 @@ static const char *first_env[] = { "PATH=/usr/local/bin:/usr/bin:/bin", "HOME=/h
   "LANG=C.UTF-8", "PWD=/", 0, 0, 0 };
 const char **linux_env = first_env;
 
-u64 linux_mem_used(void) { return (u64)__builtin_wasm_memory_size(0) * 65536; }
+u64 linux_mem_used(void) { return rt_memory_end(); }
 
 // A Linux app has no imports: an indirect call or jump goes to lifted code.
 void rt_call(Cpu *c, u64 t) { if (!rt_call_found(c, t)) rt_dispatch(c, t); }
@@ -33,13 +33,12 @@ static void load(const ModuleDef *m, const char *src) {
   // room for the image: linear memory reaches past it, and malloc starts above it (as rt/process.c does for a
   // 64-bit Windows app), or the link left a gap for it below the runtime's data (tools/build-app.sh)
   extern char __global_base, __stack_high;
-  u64 top = (m->base + m->size + 0xFFFF) & ~0xFFFFull, have = (u64)__builtin_wasm_memory_size(0) * 65536;
+  u64 top = (m->base + m->size + 0xFFFF) & ~0xFFFFull, have = rt_memory_end();
   if (top <= (u64)(uptr)&__global_base) {
     if (m->base < (u64)(uptr)&__stack_high) rt_fatal("the image at 0x%llx overlaps the runtime's stack (it ends at 0x%llx)", m->base, (u64)(uptr)&__stack_high);
   } else {
-    if ((u64)(uptr)sbrk(0) > m->base) rt_fatal("the runtime's heap (0x%llx) already reaches the image base 0x%llx", (u64)(uptr)sbrk(0), m->base);
-    if (top > have && __builtin_wasm_memory_grow(0, (top - have) / 65536) == (uptr)-1) rt_fatal("cannot grow memory to 0x%llx", top);
-    sbrk((intptr_t)(top - (u64)(uptr)sbrk(0)));
+    if (have > m->base) rt_fatal("the runtime's heap (0x%llx) already reaches the image base 0x%llx", have, m->base);
+    if (!rt_memory_past(top)) rt_fatal("cannot grow memory to 0x%llx", top);
   }
   for (unsigned i = 0; i < m->section_count; i++) {
     u64 va = m->sections[i].va, n = m->sections[i].len;

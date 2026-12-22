@@ -961,7 +961,7 @@ static void load_modules(void) {
 u32 rt_low_heap[3];   // where that range starts, how far malloc took it, its end (rt_memory_report)
 void *sbrk(intptr_t n) {   // under malloc's lock
   static u32 at, end; static int looked;
-  if (!n) return (void *)(__builtin_wasm_memory_size(0) * 65536ul);
+  if (!n) return (void *)(uptr)rt_memory_end();
   if (n < 0 || n & 0xFFFF) abort();   // (as the library's)
   if (!looked) {
     extern char __global_base, __stack_high;
@@ -974,9 +974,9 @@ void *sbrk(intptr_t n) {   // under malloc's lock
     if ((u32)n <= end - at) { u32 p = at; rt_low_heap[1] = at += (u32)n; return (void *)(uptr)p; }
     at = end;
   }
-  size_t old = __builtin_wasm_memory_grow(0, (size_t)n >> 16);
-  if (old == (size_t)-1) { errno = ENOMEM; return (void *)-1; }
-  return (void *)(old << 16);
+  u64 p = rt_memory_take((u64)n, 65536, 0);
+  if (!p) { errno = ENOMEM; return (void *)-1; }
+  return (void *)(uptr)p;
 }
 #endif
 extern void rt_crt_init(void);
@@ -1004,7 +1004,7 @@ int main(int argc, char **argv) {
   u64 top = 0;
   for (unsigned k = 0; k < rt_module_count; k++) if (rt_modules[k].base + rt_modules[k].size > top) top = rt_modules[k].base + rt_modules[k].size;
   top = (top + 0xFFFF) & ~0xFFFFull;
-  u64 have = (u64)__builtin_wasm_memory_size(0) * 65536;
+  u64 have = rt_memory_end();
   // Two layouts (tools/build-app.sh picks). An image that must load low (32-bit apps: 0x400000, often with
   // no relocations) sits in a gap the link left for it, between the runtime's stack and its data; nothing of
   // the runtime reaches it. Otherwise the images are above the runtime and its heap has to jump over them.
@@ -1014,10 +1014,8 @@ int main(int argc, char **argv) {
   if (top <= (u64)(uptr)&__global_base) {
     if (low < (u64)(uptr)&__stack_high) rt_fatal("the image at 0x%llx overlaps the runtime's stack (it ends at 0x%llx)", low, (u64)(uptr)&__stack_high);
   } else {
-    if ((u64)(uptr)sbrk(0) > image_base) rt_fatal("the runtime's heap (0x%llx) already reaches the image base 0x%llx", (u64)(uptr)sbrk(0), image_base);
-    if (top > have && __builtin_wasm_memory_grow(0, (top - have) / 65536) == (uptr)-1) rt_fatal("cannot grow memory to 0x%llx", top);
-    // the image's range is taken out of malloc's reach: sbrk moves past it
-    sbrk((intptr_t)(top - (u64)(uptr)sbrk(0)));
+    if (have > image_base) rt_fatal("the runtime's heap (0x%llx) already reaches the image base 0x%llx", have, image_base);
+    if (!rt_memory_past(top)) rt_fatal("cannot grow memory to 0x%llx", top);
   }
   rt_crt_init(); // before the imports are bound: data imports point into it
   load_modules();
