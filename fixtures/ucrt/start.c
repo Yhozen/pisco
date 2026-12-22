@@ -8,6 +8,8 @@
 // run under Wine or Windows (there was neither on the machine it was written on). Its files are made in the current
 // folder and removed again. The last check ends the program from the terminate handler.
 #include <io.h>
+#include <sys/timeb.h>
+#include <time.h>
 #include <float.h>
 #include <math.h>
 #include <fcntl.h>
@@ -105,6 +107,13 @@ static void number_texts(void) {
   wchar_t *(__cdecl *volatile copy)(wchar_t *, const wchar_t *, size_t) = wcsncpy; wchar_t *(__cdecl *volatile cat)(wchar_t *, const wchar_t *) = wcscat;
   copy(s, L"ab", 7); cat(s, L"cd");
   printf("wcscmp: %d %d; _wcsicmp: %d %d; wcsncpy and wcscat: \"%ls\"\n", cmp(L"a", L"b"), cmp(L"a", L"a"), icmp(L"Lara", L"lARA"), icmp(L"a", L"B") < 0, s);
+  size_t took = 9; errno_t r4 = mbstowcs_s(&took, s, 8, "abcdefgh", 3); printf("mbstowcs_s: %d \"%ls\" %d", r4, s, (int)took);
+  r4 = mbstowcs_s(&took, s, 8, "abcdefgh", _TRUNCATE); printf("; what fits: %d \"%ls\" %d", r4, s, (int)took);
+  r4 = mbstowcs_s(&took, s, 8, "abcdefgh", 8); printf("; no room: %d \"%ls\" %d", r4, s, (int)took); r4 = mbstowcs_s(&took, 0, 0, "abcdefgh", 0); printf("; its size: %d %d\n", r4, (int)took);
+  struct __timeb64 now; memset(&now, 0xAA, sizeof now); __time64_t before = _time64(0); errno_t r5 = _ftime64_s(&now);
+  printf("_ftime64_s: %d, the time %s, milliseconds %s; without a place %d\n", r5, now.time - before <= 1 ? "is _time64's" : "is another", now.millitm < 1000 ? "below 1000" : "wrong", _ftime64_s(0));
+  FILE *there = fopen("there.txt", "w"); fclose(there); errno = 0; int is = _waccess(L"there.txt", 0), not = _waccess(L"not-there.txt", 0); printf("_waccess: of a file %d, of none %d (errno %d)\n", is, not, errno); remove("there.txt");
+  FILETIME f1 = {0xFFFFFFFF, 1}, f2 = {0, 2}; printf("CompareFileTime: %ld %ld %ld\n", CompareFileTime(&f1, &f2), CompareFileTime(&f1, &f1), CompareFileTime(&f2, &f1));
   SYSTEMTIME day = {2026, 12, 1, 21, 0, 0, 0, 0}; char date[16] = ""; int need = GetDateFormatA(LOCALE_USER_DEFAULT, DATE_SHORTDATE, &day, 0, date, 16); printf("GetDateFormatA: %d \"%s\"\n", need, date);
 }
 static void numbers(void) {

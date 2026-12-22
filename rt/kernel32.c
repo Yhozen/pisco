@@ -692,6 +692,7 @@ IMP(kernel32, GetTickCount) { if (rt_clock_virtual()) { rt_clock_polled(); RET((
 IMP(kernel32, GetTickCount64) { RET(rt_clock_virtual() ? rt_uptime_us() / 1000 : (u64)(host_now_us() / 1000)); }
 #undef rt_clock_virtual
 #endif
+IMP(kernel32, CompareFileTime) { u64 a = M64(ARG(0)), b = M64(ARG(1)); RET(a < b ? (u64)-1 : a > b); }
 IMP(kernel32, GetSystemTimeAsFileTime) { M64(ARG(0)) = filetime_now(); }
 IMP(kernel32, GetSystemTimePreciseAsFileTime) { M64(ARG(0)) = filetime_now(); }
 IMP(kernel32, GetSystemTimeAdjustment) { M32(ARG(0)) = 156250; M32(ARG(1)) = 156250; M32(ARG(2)) = 1; RET(1); }

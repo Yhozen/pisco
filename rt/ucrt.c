@@ -200,6 +200,9 @@ static u32 is_folder(const char *n) { u32 k = vfs_stat(n, 0); return k == 2 ? 0 
 // the wide forms: the name as UTF-8, as the kernel32 W functions take it
 #define WIDE_NAME(call) do { char *n = rt_narrow(GWSTR(ARG(0))); RET(file_result(c, call)); free(n); } while (0)
 IMP(ucrtbase, remove) { RET(file_result(c, vfs_remove(GSTR(ARG(0)), 0))); }
+static u32 crt_error(Cpu *c, u32 e) { if (e) M32(THREAD(c)->teb + TEB_ERRNO) = e; return e; }   // e, and it is errno
+// (path, 0: is it there, 2, 4 and 6: to write, to read, both): every file there is can be read and written
+IMP(ucrtbase, _waccess) { char *n = rt_narrow(GWSTR(ARG(0))); u64 size; int there = vfs_stat(n, &size) != 0; free(n); if (!there) crt_error(c, 2); RET(there ? 0 : -1); }
 IMP(ucrtbase, _wremove) { WIDE_NAME(vfs_remove(n, 0)); }
 IMP(ucrtbase, _rmdir) { RET(file_result(c, vfs_remove(GSTR(ARG(0)), 1))); }
 IMP(ucrtbase, _wrmdir) { WIDE_NAME(vfs_remove(n, 1)); }
@@ -323,7 +326,6 @@ static u32 number_text(char out[66], u64 v, u32 radix, int negative) {
   while (n) out[k++] = t[--n];
   out[k] = 0; return k;
 }
-static u32 crt_error(Cpu *c, u32 e) { if (e) M32(THREAD(c)->teb + TEB_ERRNO) = e; return e; }
 static void put_chars(u64 to, const char *t, u32 n, int wide) { for (u32 i = 0; i < n; i++) if (wide) M16(to + 2 * i) = (u8)t[i]; else M8(to + i) = (u8)t[i]; }
 static void number_to(Cpu *c, u64 v, int negative, int wide) {
   char t[66]; u32 n = number_text(t, v, (u32)ARG(2), negative && (u32)ARG(2) == 10);
@@ -384,6 +386,23 @@ static void wide_n(Cpu *c, int append) {
 }
 IMP(ucrtbase, wcsncpy_s) { wide_n(c, 0); }
 IMP(ucrtbase, wcsncat_s) { wide_n(c, 1); }
+// (&characters written with the zero, dst, its size, src, count): mbstowcs with wcsncpy_s's rules; without a dst, the
+// characters it takes
+IMP(ucrtbase, mbstowcs_s) {
+  u64 done = ARG(0), to = ARG(1), size = ARG(2), n = ARG(4), l = 0; const u8 *s = (const u8 *)GSTR(ARG(3));
+  if (done) MP(done) = 0;
+  if ((!to) != (!size) || !ARG(3)) { if (to && size) M16(to) = 0; RET(crt_error(c, 22)); return; }
+  while (s[l] && (!to || (l < n && l < size))) l++;
+  int cut = to && l >= size;
+  if (cut) { if (n != ~0ull) { M16(to) = 0; RET(crt_error(c, 34)); return; } l = size - 1; }
+  if (to) { for (u64 i = 0; i < l; i++) M16(to + 2 * i) = s[i]; M16(to + 2 * l) = 0; }
+  if (done) MP(done) = l + 1;
+  RET(cut ? 80 : 0);
+}
+// struct __timeb64: seconds since 1970, then as 16 bits the milliseconds, minutes west of UTC, daylight saving time
+static void ftime_to(u64 at) { u64 us = rt_now_us(); M64(at) = us / 1000000; M16(at + 8) = (u16)(us / 1000 % 1000); M16(at + 10) = 0; M16(at + 12) = 0; }
+IMP(ucrtbase, _ftime64) { if (ARG(0)) ftime_to(ARG(0)); else crt_error(c, 22); RET(0); }
+IMP(ucrtbase, _ftime64_s) { if (ARG(0)) ftime_to(ARG(0)); RET(ARG(0) ? 0 : crt_error(c, 22)); }
 static u32 lower_ascii(u32 x) { return x >= 'A' && x <= 'Z' ? x + 32 : x; }   // (the "C" locale's letters)
 static void wide_icmp(Cpu *c) { const wchar16 *a = GWSTR(ARG(0)), *b = GWSTR(ARG(1)); while (*a && lower_ascii(*a) == lower_ascii(*b)) { a++; b++; } RET((s64)lower_ascii(*a) - (s64)lower_ascii(*b)); }
 IMP(ucrtbase, _wcsicmp) { wide_icmp(c); }
