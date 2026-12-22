@@ -208,6 +208,17 @@ the entries after it were not lifted.</p>
 <li><b>What it changes</b>: two switches of the game. This one has 11 targets where 7 were read. The one in the function at 0x14039f950 has 6 where 1 was read: its first four entries go to its default, in a chunk. The other programs compared lift to the same code.</li>
 </ul>
 
+<h3>Direct3D 11's typed buffers are read and written by their view's format <span class="d">2026-12-21</span><span class="tag">PR #431</span></h3>
+<p>A Direct3D 11 shader reads a typed buffer (<code>Buffer&lt;float&gt;</code>, <code>RWBuffer&lt;uint4&gt;</code>) through a view, and the view says what
+an element is. The page read four words an element, and wrote one, whatever the view said. Rise of the Tomb Raider
+writes the lights of each tile through a view of <code>R10G10B10A2_UINT</code>, three light numbers and how many there are. Only
+the first number was kept, so its menu's room had no lamp.</p>
+<ul>
+<li><b>A view's format, first element and count</b> reach the shader as an override of its pipeline (<a href="https://github.com/Yhozen/pisco/blob/main/docs/spec/shaders.md#typed-buffers">docs/spec/shaders.md</a>). 43 formats are read. Those of 4 bytes an element and more are written. Reading or writing past the view's end does what Direct3D says.</li>
+<li><b>Not done</b>: stores to elements of 1 and 2 bytes. The log says so once for a shader and a format.</li>
+<li><b><code>tests/run.sh d3d11typed d3d11typedgfx</code></b>: a program of our own reads 35 formats and writes 23 through views that begin at the third element, and compares each with what it works out by itself.</li>
+</ul>
+
 <h3>The lifter bounds a switch by a register its function keeps a constant in <span class="d">2026-12-21</span><span class="tag">PR #425</span></h3>
 <p>Rise of the Tomb Raider's bit reader (0x140bcc900) keeps a switch's bound in ESI. It sets <code>mov esi,7</code> at its entry and
 again after the blocks that use ESI for something else. The compare, <code>cmp eax,esi; ja default</code>, is in a chained chunk
