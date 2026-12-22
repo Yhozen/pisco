@@ -429,6 +429,10 @@ on the first mountain:
   gave the same bits in both targets in 3 frames. The rope's light shader has no table, and the rope was not slow.
   The film scene after the cave was the same draw, 51 to 68 ms of it: 10.3 to 12.5 frames a second before, 33.5 to 39
   after. Of a frame at the pillar, the two passes over the scene's 3.9 million triangles are now the most, 3 to 4 ms each.
+- **Without waiting for the list** (a clear and a copy each frame,
+  [ezengine.md](ezengine.md#a-clear-and-a-copy-that-do-not-wait-for-the-list)) the pillar runs at 41.5 frames a second (37
+  before, two starts each) and the film scene at 38 to 52 (35 to 48 before at the same nine moments, one start each).
+  At the rope the GPU was busy 95 to 96 % of the time already: 22.0 to 22.8 ms a frame, 22.9 to 23.5 before.
 
 ## The plan
 
