@@ -298,7 +298,7 @@ function run(d, stateLib = null) {
   try {
     if (tid === 0 && mode === 'fork') { instance.exports.rt_fork_resume(); exit(0); }
     else if (tid === 0) { instance.exports._start(); exit(0); }
-    else instance.exports.wasi_thread_start(tid, start);
+    else { instance.exports.wasi_thread_start(tid, start); if (pool?.worker) bus.postMessage({ over: pool.worker }); }   // (the page ends this worker: main.js)
   } catch (err) {
     if (err === gone) { postMessage({ ended: pid }); close(); return; }
     bus.postMessage({ out: `pisco: ${err && err.stack || err}\n` }); exit(123, String(err && err.message || err));
