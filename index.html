@@ -16,6 +16,13 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>A texture that is cleared and then only read shows the clear, not what it held before <span class="d">2026-12-22</span><span class="tag">PR #497</span></h3>
+<p>A clear of a render target waits for the next draw into it, so that both are one pass. A draw that only sampled that
+texture did not count, and read what the texture held before the clear: in Direct3D 11, Direct3D 12 and Vulkan programs.
+In Rise of the Tomb Raider's London scene an
+empty layer was laid over the picture so, with an older picture in it, again each frame, until all was white. The clear
+is now made before the read.</p>
+
 <h3>A texture left in a slot no longer costs the frame <span class="d">2026-12-22</span><span class="tag">PR #495</span></h3>
 <p>A Direct3D 11 program may leave a 2D texture in a slot where its next shader declares a cube. Direct3D draws all the
 same. WebGPU refused our view of it, and with it every command of that list. Such a slot now reads zeros, or the
