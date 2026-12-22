@@ -55,8 +55,6 @@ import { wsBackend } from '../net-ws.mjs';
 import { keeper, noticeLine } from './kept.js';
 const q = new URLSearchParams(location.search);
 const status = document.getElementById('status'), out = document.getElementById('out'), canvas = document.getElementById('screen');
-// the workers' messages to this page: on a channel of its own (two players on one origin do not hear each other)
-const channel = `pisco-${crypto.randomUUID()}`, bus = new BroadcastChannel(channel);
 const workers = [];   // (held here while they live)
 const pooled = new Map(); let pooledCount = 0;   // the pool's and the guest threads', by a number of their own
 let line = '';
@@ -150,7 +148,7 @@ function render() {
   });
 }
 const log = (s) => { console.log(s); print(s + '\n'); player.recent.push(s); };   // (the page's own lines: in a crash's report too)
-const startPooled = (slot) => { const w = new Worker(new URL('worker.js', import.meta.url), { type: 'module' }), worker = ++pooledCount; pooled.set(worker, w); w.postMessage({ ...boot, pool: { ctl, slot, worker } }); };
+const startPooled = (slot) => { const w = new Worker(new URL('worker.js', import.meta.url), { type: 'module' }), worker = ++pooledCount; pooled.set(worker, w); w.onmessage = (e) => heard(e.data.app); w.postMessage({ ...boot, pool: { ctl, slot, worker } }); };
 const capture = q.get('capture') === '1', hashFrames = q.get('hash') === '1', clockStep = +(q.get('SW_CLOCK') || 0), probe = q.get('probe');
 const post = (path, body, headers = {}) => fetch(path, { method: 'POST', body, headers }).catch(() => {});
 
@@ -540,8 +538,10 @@ addEventListener('message', (e) => {
   else if (m.type === 'volume') { volume = Math.max(0, Math.min(1, +m.volume || 0)); applyVolume(); if (audioCtx) soundState(); }
 });
 
-bus.onmessage = (e) => {
-  const m = e.data;
+// What the app's workers say, each on its own port to this page: what one said first is read first, and nobody else gets
+// it. (It was a BroadcastChannel: every other worker got each message too, a stored file's bytes with it, and one that
+// waits or runs in the app's code never takes them: they stayed in memory until it ended)
+function heard(m) {
   pageState?.bus(m);
   if (m.out !== undefined) {
     print(m.out); line += m.out;
@@ -551,7 +551,7 @@ bus.onmessage = (e) => {
   if (m.fetched !== undefined) counted(m.fetched);
   if (m.refill !== undefined) startPooled(m.refill);
   // a guest thread has ended: its worker goes too, with its module's instance (some 15 MB; a game may start a thread
-  // every few seconds). What it sent before, its last lines and the files it stored, came before this on the same channel
+  // every few seconds). What it sent before, its last lines and the files it stored, came before this on the same port
   if (m.over !== undefined) { pooled.get(m.over)?.terminate(); pooled.delete(m.over); }
   if (m.gpu !== undefined) {
     if (!device) { log('gpu: no WebGPU device: the app cannot draw'); return; }
@@ -599,9 +599,9 @@ bus.onmessage = (e) => {
     if (window.swGpu?.constantsLine?.()) console.log(window.swGpu.constantsLine());   // (a Direct3D 11 app's: web/gpu/layouts.js)
     // what the app stored last is written to OPFS first (an app that saves as it quits: Narbacular Drop's system.opt)
     // (and the frames still being read back are given to the page first: hash=1, capture=1)
-    kept.settled().then(() => pageState?.settled()).then(() => window.swGpu?.settled?.()).then(() => { gpuCapture?.end(); return gpuCapture?.sent(); }).catch(() => {}).then(() => { ended(m.exit, m.crash); console.log(`pisco exit ${m.exit}`); bus.postMessage({ stop: true }); });
+    kept.settled().then(() => pageState?.settled()).then(() => window.swGpu?.settled?.()).then(() => { gpuCapture?.end(); return gpuCapture?.sent(); }).catch(() => {}).then(() => { ended(m.exit, m.crash); console.log(`pisco exit ${m.exit}`); });
   }
-};
+}
 
 // ---- before anything is fetched: what the browser lacks. Shared memory needs cross-origin isolation; an app that
 // draws needs WebGPU (its config says so: web/image.mjs; &needs=webgpu, before the config is read); a machine's app
@@ -746,7 +746,7 @@ async function run(image) {
   // a Linux app: its processes (web/kernel.mjs), each a worker this page starts (the first, a fork's, an execve's)
   const kernel = WebAssembly.Module.exports(module).some((e) => e.name === 'rt_fork_resume') ? createKernel() : null, programs = image?.config.programs || null;
   boot = { module, memory, dir: typeof dir === 'function' ? null : dir, drive, driveIndex: image?.driveIndex || null, files: image?.files || null, folder, tids, args, env, store,
-    t0: performance.timeOrigin, kernel, programs, side, lifted: new Map(compiledLifted), channel, wide: !!memInfo?.memory64 };
+    t0: performance.timeOrigin, kernel, programs, side, lifted: new Map(compiledLifted), wide: !!memInfo?.memory64 };
   for (let i = 0; i < (image?.settings.pool ?? POOL); i++) startPooled(i);
   const compiled = new Map();
   const moduleOf = (digest) => { if (!compiled.has(digest)) compiled.set(digest, image.blob(digest).then((b) => WebAssembly.compile(b))); return compiled.get(digest); };
@@ -757,6 +757,7 @@ async function run(image) {
     const w = new Worker(new URL('worker.js', import.meta.url), { type: 'module' }); workers.push(w);
     let taken = false, left; const leaving = new Promise((r) => { left = r; });   // (its memory taken by its execve's program)
     w.onmessage = async (e) => {
+      if (e.data.app) { heard(e.data.app); return; }
       const m = e.data, one = () => new Int32Array(new SharedArrayBuffer(4)).fill(1);
       pageState?.message?.(m);
       // a fork or an execve: the process waits (worker.js) until its new memory is made, or could not be (the browser
