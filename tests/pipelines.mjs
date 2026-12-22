@@ -209,6 +209,7 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   check(entry('cbv', 'CB0') === null && entry('uav', 'array<u32>') === null && entry('srv', 'ptr<storage>') === null, 'entryOf: a struct, a UAV, another type: none');
   check(same(entry('sampler', 'sampler').sampler, { type: 'filtering' }) && same(entry('sampler', 'sampler_comparison').sampler, { type: 'comparison' }), 'entryOf: samplers');
   check(same(entry('srv', 'array<u32>').buffer, { type: 'read-only-storage' }), 'entryOf: a buffer read');
+  check(same(entry('srv', 'array<vec4<u32>, 4096>').buffer, { type: 'uniform', minBindingSize: 65536 }), 'entryOf: a buffer read as a uniform one, at no dynamic offset');
   const texture = (t, s) => { const e = entry('srv', t, s).texture; return [e.sampleType, e.viewDimension, e.multisampled]; };
   check(same(texture('texture_2d<f32>', true), ['float', '2d', false]) && same(texture('texture_2d<f32>'), ['unfilterable-float', '2d', false]), 'entryOf: a float texture, sampled and only loaded');
   check(same(texture('texture_cube_array<f32>', true), ['float', 'cube-array', false]) && same(texture('texture_2d_array<u32>'), ['uint', '2d-array', false]) && same(texture('texture_3d<i32>'), ['sint', '3d', false])

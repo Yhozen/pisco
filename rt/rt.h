@@ -131,6 +131,8 @@ extern void (*rt_exit_hook)(void);   // called once when the process ends, befor
 void rt_exit_process(u32 code);       // core.c: the hook, then the host ends the process
 
 // ---- memory ----
+u64 rt_memory_end(void);              // the end of the memory handed out so far (the module's own goes on past it)
+u64 rt_memory_take(u64 size, u64 align, u64 *from); int rt_memory_past(u64 top);   // rt/core.c: the only ones that grow it
 u64 rt_valloc(u64 size, u64 align); // zeroed guest memory, never freed (VirtualAlloc, stacks, TEBs)
 void rt_vfree(u64 addr);
 void rt_zero_pages(u64 at, u64 size); // whole pages, writing only those that are not zero (rt/core.c)

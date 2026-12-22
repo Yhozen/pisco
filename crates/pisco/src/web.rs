@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 /// The systems whose drive tells case apart and has links and modes (web/image.mjs CASE_SENSITIVE)
-const CASE_SENSITIVE: &[&str] = &["linux", "microvm", "ps5"];
+const CASE_SENSITIVE: &[&str] = &["linux", "ps5"];
 
 /// An entry of a tar layer, as web/image.mjs parseTar gives it (`mtime`: a file's time, seconds since 1970; 0 none)
 #[derive(Clone, Debug)]

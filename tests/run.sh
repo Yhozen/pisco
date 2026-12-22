@@ -38,8 +38,6 @@
 #            $TMPDIR and removed: built (its tree digest, the builder's peak memory and disk, its layer taken again
 #            unchanged), read back whole and by ranges by fixtures/bigread in Node and, with Chrome, in pisco open's page
 #            and web-export's; config.ini written and read back. Skipped without llvm-mingw or 3 times its size free
-#   relay    tests/relay.mjs: the relay a page's machine makes its network through, in tools/serve.mjs and `pisco serve`
-#            (a WebSocket to a TCP echo server and back, another origin refused, names looked up)
 #   servecache  tests/serve-cache.mjs: what tools/serve.mjs tells the browser to keep: nothing of a folder given to it
 #            (no-store, whole and by Range; and not compressed), a file named by its hash for good, the page checked
 #            each time
@@ -183,6 +181,9 @@
 #   calls    fixtures/calls (llvm-mingw, 64-bit and 32-bit): 3,000 functions called by address from four threads, each
 #            the right one (the runtime's table of the targets found last, rt/rt.h), then a wrong pointer of each kind,
 #            which must end the app with the address it called
+#   memgrow  fixtures/memgrow (at 64 and 32 bits): eight threads take 4,000 blocks of the C heap; then four take 4,800
+#            blocks while four take 1,600 regions: no piece lies on another, every byte written is still there. Three
+#            runs each, and three at wasm64 where its C library is (docs/memory.md)
 #   win32    the 32-bit apps in Node: hello, and the x87 and crt32 apps against what they printed under Wine
 #            (fixtures/*/expected.txt; tools/oracle-wine/oracle.sh run makes them again); the exe with its DLL and
 #            fixtures/cxx as 32-bit llvm-mingw programs, C++ exceptions through their DWARF unwinder included
@@ -254,40 +255,9 @@
 #   cowsay   cowsay on perl (docs/cowsay.md), when tools/build-cowsay.sh has built its root into out/cowsay: its image
 #            built by `pisco build`, run by `pisco run` in strict mode with several cows and options; each must print
 #            what the same root's perl prints here (the oracle), and the first the same in headless Chrome
-#   microvm  fixtures/microvm-hello, a small x86-64 kernel of our own (built with the machine's gcc), lifted as a
-#            machine's image and run on rt/microvm-x64 in Node: paging, a page fault returned from and one fixed up,
-#            int3, ud2, the APIC's timer while halted, two tasks on their own stacks, a ring-3 task with system calls
-#            preempted by the timer. What it prints on the serial port must be fixtures/microvm-hello/expected.txt,
-#            which is what QEMU prints booting it (checked again when QEMU is there: tools/setup-toolchain.sh qemu).
-#            Off means off: run without SW_STATE, Node loads none of the state code (web/state-node.mjs, state.mjs,
-#            p9.mjs; tests/loaded.mjs sees every module loaded), and with SW_STATE it does (when out/npm has the SDK)
-#   kernel   the Linux app's kernel (docs/linux.md), when tools/build-linux.sh has built it into out/linux: the
-#            lifter must read vmlinux as a machine's image (--machine) and say what it does not lift yet. With QEMU
-#            (tools/oracle-qemu; said in one line without it) the kernel must run /init to its end there, and its
-#            programs must print recipes/linux/traces/programs.txt (KERNEL_RECORD=1 records it again) on QEMU's
-#            machine, and a machine without HPET, PIT and PIC (rt/microvm-x64's) must boot it to /init. Then the app's
-#            image (`pisco build recipes/linux`: the kernel and the initramfs's busybox lifted into one module, minutes
-#            the first time) booted by `pisco run` in Node: its console must be the same twice, its boot up to "Run
-#            /init as init process" recipes/linux/traces/boot.txt (the compiler's name and the kernel's sizes left
-#            out), and its programs what they print on QEMU (programs.txt): /bin/proc among them, which no build lifts
-#            (the host lifts it when it first runs, web/lift.mjs; out/lift-cache keeps it), Alpine's busybox on musl's
-#            loader, and fixtures/linux-dyn with a library it is linked against and one it opens. Then the kernel with /bin/sh as its first
-#            program, typed into through the console (recipes/linux/console-input.txt): what it prints from there must
-#            be traces/console.txt. Then with a disk (SW_DISK=16M: virtio's block device): /init formats it, writes it
-#            and reads it again. KERNEL_RECORD=1 records the traces again
-#   net      the Linux app with a network (SW_NET=1: virtio's network device, unkernel's network stack in Node), when
-#            out/linux is built: typed into, the shell gets a DHCP lease, looks a name up and fetches a page from a web
-#            server on this machine's loopback (the guest's gateway, 10.0.2.2)
-#   snapshot tests/snapshot.sh: a machine's state as one file, an AgentFS database (SW_STATE; web/state-node.mjs): the
-#            test kernel snapshotted in ring 3 goes on to its end in another process; with the Linux image, a shell's
-#            file, variable, folder and background counter go on in a second process, autosaves copy only what changed
-#            and the old ones go, the clock runs at the host's pace after going on, and a disk read after going on is
-#            in the next snapshot. Skipped without the AgentFS SDK (tools/setup-agentfs.sh)
 #   saves    tests/saves.sh: an app's saves in its state file: fixtures/saves (llvm-mingw) counts its runs in S:\ and in
-#            its own folder, with SW_SAVES and then with SW_STATE, and a machine's snapshot shares the file
-#   p9       tests/p9.sh: a folder of the state file mounted by Linux over virtio-9p (SW_9P): what the guest writes
-#            AgentFS reads, what the host writes the guest reads, a file open and a loop writing across a snapshot
-#            (needs the Linux image; out/tools/agentfs from tools/setup-agentfs.sh cli, or the SDK)
+#            its own folder, with SW_SAVES and then with SW_STATE. Off means off: without SW_STATE, Node loads none of
+#            the state code (web/state-node.mjs, state.mjs; tests/loaded.mjs sees every module loaded), with it it does
 #   changelog  tools/changelog.mjs: every entry in changelog/ (the changelog on GitHub Pages) is well formed
 #   proofs   (not in the default) tools/proofs/run.sh: the proof of concept of docs/research/formal-verification.md.
 #            1,506 instruction forms, assembled and lifted, proved by CBMC to leave every register and flag as Intel's
@@ -403,9 +373,6 @@
 #            the cage; its sound not silent and the same on a second run; its FMOD calls against Wine's +snoop trace
 #            when the oracle's is there), system.opt written by Quit and read again by a second run (SW_SAVES), then
 #            the same in Chrome: the session's screenshots, and a reload that finds system.opt in OPFS (minutes)
-#   demo     tests/demo.sh: the demo image (recipes/linux-demo, run.memory = 48), when it is built into
-#            out/images/linux-demo (tools/build-linux-demo.sh, then pisco build): its /init draws 12 frames of sprout's
-#            garden and the machine ends; the first and the last as fixtures/linux-sprout/expected.txt. Not a default step
 #   images   tests/images.sh: app images (M6): `pisco build` of hello32 and, from the user's installer (ND_SETUP; skipped
 #            without it), Narbacular Drop, each twice with empty caches (the same manifest digest), their shared base
 #            layer, a registry-only rebuild that lifts, compiles and links nothing, then `pisco run` of the menu-to-level
@@ -526,11 +493,12 @@
 #            float views (point, linear, sample_c, sample_c_lz, and read without comparison in the same frame);
 #            blending into R32_FLOAT, R16_FLOAT, R32G32_FLOAT and R32G32B32A32_FLOAT targets; draws while another
 #            thread lets go of buffers; draws of patches, left out and counted; an R11G11B10_FLOAT target drawn and blended into, its levels made,
-#            one resolved, one cleared through an unordered access view. Strict in Node: fixtures/d3d11-draws/expected.txt's lines but the GPU's, 20
+#            one resolved, one cleared through an unordered access view; a vertex shader that reads 11 storage buffers,
+#            one as a uniform one; depth clipping off and on. Strict in Node: fixtures/d3d11-draws/expected.txt's lines but the GPU's, 22
 #            shaders translated, no record inconsistent (a draw with no pipeline state in its list is one)
 #   d3d11drawsgfx  the same in headless Chrome (WebGPU): all the lines (its targets read back), no WebGPU error, no
-#            draw skipped but those of patches; then again without float32-blendable (the page's without=). GPU=host: on the machine's
-#            GPU. Not a default step
+#            draw skipped but those of patches and of a view too large; then again without float32-blendable (the page's without=). GPU=host: on the machine's
+#            GPU
 #   d3d11queries  tests/gfx/d3d11-queries.sh: the answers of Direct3D 11's queries, which the back end writes while it
 #            reads on, on fixtures/d3d11-queries (a program of our own), for both widths: a query over several batches,
 #            begun again or let go before its answer, 40 batches of them at once, events and timestamps after one, a read
@@ -663,7 +631,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard build layout gen pagebuild spec store bigapp relay servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls win32 win32api win64 win64api win64libs seh32 seh32dll ucrt wasapi winaudio rawinput steer clockthreads threadsend waits polls dos atari2600 atari800xl linux microvm avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe d3d11draws pipelines d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11views d3d11typedgfx d3d11viewsgfx userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard build layout gen pagebuild spec store bigapp servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api win64libs seh32 seh32dll ucrt wasapi winaudio rawinput steer clockthreads threadsend waits polls dos atari2600 atari800xl linux avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe d3d11draws d3d11drawsgfx pipelines d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11views d3d11typedgfx d3d11viewsgfx userfolders userfoldersgfx registrykept registrykeptgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -769,6 +737,20 @@ calls() { # fixtures/calls in both widths: the table of targets under four threa
     done
   done
   [ $ok = 0 ] && echo "calls: 64-bit and 32-bit: 10 million calls to 3,000 functions, each the right one, with four threads; a null pointer, one inside a function, one to data and (64-bit) one 4 GiB too high are said as no lifted function"
+  return $ok
+}
+memgrow() { # fixtures/memgrow, several times: what it looks for depends on when the threads meet
+  local d=out/memgrow k w a got ok=0 kinds="windows-x64:x86_64:wasm32 windows-x86:i686:wasm32"; mkdir -p $d
+  [ -d "${WASM64_SYSROOT:-$HOME/tools/wasm64-sysroot-34.1}" ] && kinds="$kinds windows-x64:x86_64:wasm64"
+  for k in $kinds; do
+    w=${k##*:}; a=${k#*:}; a=${a%:*}
+    "$MINGW/bin/$a-w64-mingw32-clang" -O1 -Wall $([ $a = i686 ] && echo -Wl,--large-address-aware) fixtures/memgrow/memgrow.c -o $d/$a.exe || return 1   # (32 bits: above 2 GiB in all)
+    BASE=${k%%:*} WIDTH=$w tools/build-app.sh $d/$a.exe $d/$a-$w > $d/$a-$w.build.log 2>&1 || { echo "memgrow: $a $w build failed ($d/$a-$w.build.log)"; return 1; }
+    for i in 1 2 3; do
+      got=$(SW_STRICT=1 timeout 120 node web/run-node.mjs $d/$a-$w/app.wasm $d/$a.exe 2>&1) || { ok=1; echo "memgrow: $a $w failed: $(head -3 <<<"$got" | tr '\n' ' ')"; }
+    done
+  done
+  [ $ok = 0 ] && echo "memgrow: 64-bit and 32-bit, three runs each: $(tail -1 <<<"$got")"
   return $ok
 }
 win32api() {
@@ -924,99 +906,6 @@ linux() {
   cmp -s $f/got.txt $f/native.txt || { echo "linux-files differs from its run on this machine (< ours, > native):"; diff $f/got.txt $f/native.txt | head -12; return 1; }
   echo "linux-files: $(wc -l < $f/native.txt) lines (Makefile and makefile, links, a script without its bit) equal its run on this machine"
 }
-microvm() {
-  local d=out/microvm-hello want=fixtures/microvm-hello/expected.txt
-  fixtures/microvm-hello/build.sh $d > /dev/null || { echo "microvm-hello: does not build"; return 1; }
-  tools/build-app.sh $d/hello $d/wasm > out/microvm-hello.build.log 2>&1 || { echo "microvm-hello: build failed (out/microvm-hello.build.log)"; return 1; }
-  timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/hello 2>&1 | tr -d '\r' > $d/got.txt
-  cmp -s $d/got.txt $want || { echo "microvm-hello differs from expected.txt (< ours, > expected):"; diff $d/got.txt $want | head -12; return 1; }
-  local q="lifted, in Node"
-  if command -v "${QEMU:-qemu-system-x86_64}" > /dev/null; then
-    . tools/oracle-qemu/env.sh
-    timeout 120 "$QEMU" -M "$ORACLE_QEMU_MACHINE,accel=tcg" -cpu "$ORACLE_QEMU_CPU" -m 256 -smp 1 -display none -no-reboot -nodefaults -no-user-config -serial stdio \
-      -device isa-debug-exit,iobase=0xf4,iosize=0x04 -kernel $d/hello < /dev/null 2> $d/qemu.log | tr -d '\r' > $d/qemu.txt
-    cmp -s $d/qemu.txt $want || { echo "microvm-hello under QEMU differs from expected.txt (< QEMU, > expected):"; diff $d/qemu.txt $want | head -12; return 1; }
-    q="$q and under QEMU"
-  fi
-  # off means off: without SW_STATE or SW_9P a run loads none of the state code (web/state-node.mjs, state.mjs, p9.mjs:
-  # imported only when asked for); with SW_STATE it does, which shows the hook sees what workers import too
-  local loaded=$d/loaded.txt; rm -f $loaded $d/state.db*
-  PISCO_LOADED=$loaded timeout 120 node --import ./tests/loaded.mjs web/run-node.mjs $d/wasm/app.wasm $d/hello > /dev/null 2>&1
-  [ -s $loaded ] || { echo "microvm-hello: no module was seen loading (tests/loaded.mjs)"; return 1; }
-  if grep -E '/web/(state-node|state|p9)\.mjs$' $loaded; then echo "microvm-hello: a run without SW_STATE loaded the state code above (web/run-node.mjs must import it only with SW_STATE or SW_9P)"; return 1; fi
-  if [ -f out/npm/node_modules/agentfs-sdk/dist/index_node.js ]; then
-    rm -f $loaded; PISCO_LOADED=$loaded SW_STATE=$d/state.db timeout 120 node --import ./tests/loaded.mjs web/run-node.mjs $d/wasm/app.wasm $d/hello > /dev/null 2>&1
-    [ "$(grep -cE '/web/(state-node|state|p9)\.mjs$' $loaded)" -ge 6 ] || { echo "microvm-hello: with SW_STATE the hook did not see the state code load on both threads ($loaded)"; return 1; }
-    q="$q; without SW_STATE no state code loaded, with it on both threads"
-  else q="$q; without SW_STATE no state code loaded"; fi
-  echo "microvm-hello: $(wc -l < $want) lines equal expected.txt, $q"
-}
-kernel() {
-  local d=out/linux want=recipes/linux/traces/programs.txt fns left
-  mkdir -p $d/census
-  target/release/lifter $d/vmlinux $d/census/app.c --split 16 --machine > $d/census.txt 2>&1 || { echo "the lifter does not read vmlinux:"; tail -3 $d/census.txt; return 1; }
-  fns=$(sed -n 's/^lifted \([0-9]*\) functions.*/\1/p' $d/census.txt); left=$(sed -n 's/^not lifted yet, in the other functions: \([0-9]*\) instructions.*/\1/p' $d/census.txt)
-  [ "${fns:-0}" -gt 5000 ] || { echo "the lifter found only ${fns:-0} functions in vmlinux ($d/census.txt)"; return 1; }
-  echo "vmlinux: $fns functions read as a machine's image, $left instructions not lifted yet ($d/census.txt)"
-  command -v "${QEMU:-qemu-system-x86_64}" > /dev/null || { echo "no QEMU: the kernel's boot on the oracle is not checked (tools/setup-toolchain.sh qemu)"; return 0; }
-  tools/oracle-qemu/oracle.sh run linux > $d/oracle.txt 2>&1 || { echo "on QEMU the kernel did not run /init to its end ($d/oracle.txt):"; tail -4 $d/oracle.txt; return 1; }
-  [ -z "${KERNEL_RECORD:-}" ] || tools/oracle-qemu/oracle.sh programs linux > $want
-  tools/oracle-qemu/oracle.sh programs linux > $d/programs.txt
-  cmp -s $d/programs.txt $want || { echo "on QEMU the programs print otherwise than the recorded trace (< now, > recorded):"; diff $d/programs.txt $want | head -8; return 1; }
-  # the machine rt/microvm-x64 will be: no HPET, no PIT, no 8259 (QEMU's emulated CPU has no TSC-deadline timer, so the
-  # kernel is told the TSC's rate and runs without a timer interrupt there)
-  # (there QEMU's CPU has no TSC-deadline timer, so the kernel has no timer interrupt: /init's programs that sleep
-  # wait for ever. The check is that this hardware boots the kernel to its first program)
-  ORACLE_RUN=$d/oracle-small ORACLE_QEMU_MACHINE=q35,hpet=off,pit=off,pic=off ORACLE_TIMEOUT=60 tools/oracle-qemu/oracle.sh run linux tsc_early_khz=2900000 > $d/oracle-small.txt 2>&1
-  grep -q '^init: Linux' $d/oracle-small.txt || { echo "on QEMU without HPET, PIT and PIC the kernel did not reach /init ($d/oracle-small.txt):"; tail -4 $d/oracle-small.txt; return 1; }
-  echo "QEMU: /init ran to its end, $(wc -l < $want) lines from its programs equal the recorded trace; without HPET, PIT and PIC it boots to /init"
-  # lifted, on the machine: the app's image, its boot up to the first program, then the programs
-  target/release/pisco build recipes/linux --out out/images/linux > $d/image.log 2>&1 || { echo "pisco build recipes/linux failed ($d/image.log)"; tail -3 $d/image.log; return 1; }
-  local boot=recipes/linux/traces/boot.txt k
-  for k in 1 2; do timeout 600 target/release/pisco run out/images/linux < /dev/null 2>&1 | tr -d '\r' > $d/boot$k.txt; done
-  grep -q '^Run /init as init process' $d/boot1.txt || { echo "the lifted kernel did not reach /init ($d/boot1.txt):"; tail -4 $d/boot1.txt; return 1; }
-  # (the machine's and the host's own notes left out: the first run may lift a program, web/lift.mjs)
-  cmp -s <(grep -v '^pisco: ' $d/boot1.txt) <(grep -v '^pisco: ' $d/boot2.txt) || { echo "two boots of the lifted kernel differ ($d/boot1.txt, $d/boot2.txt)"; return 1; }
-  # the boot up to /init, without the machine's own notes and what depends on the compiler that built the kernel
-  norm() { sed -n '1,/^Run \/init as init process/p' "$1" | grep -v '^pisco: ' | sed -E 's/^(Linux version [^ ]+ \(pisco@pisco\)).*/\1/; s/^Memory: .*/Memory: (sizes)/; s/^(sched_clock: Marking stable).*/\1 (times)/'; }
-  [ -z "${KERNEL_RECORD:-}" ] || norm $d/boot1.txt > $boot
-  norm $d/boot1.txt | cmp -s - $boot || { echo "the lifted kernel's boot differs from $boot (< now, > recorded):"; diff <(norm $d/boot1.txt) $boot | head -8; return 1; }
-  sed -n '/^Run \/init as init process/,$p' $d/boot1.txt | sed 1d | grep -v '^pisco: ' > $d/lifted-programs.txt
-  cmp -s $d/lifted-programs.txt $want || { echo "lifted, the programs print otherwise than on QEMU (< lifted, > QEMU):"; diff $d/lifted-programs.txt $want | head -8; return 1; }
-  # typed into: the shell as the first program, its input from the console
-  local con=recipes/linux/traces/console.txt
-  SW_CMDLINE="$(cat recipes/linux/cmdline) rdinit=/bin/sh" timeout 600 target/release/pisco run out/images/linux < recipes/linux/console-input.txt 2>&1 | tr -d '\r' | sed -n '/^Run \/bin\/sh as init process/,$p' | grep -v '^pisco: ' > $d/console.txt
-  [ -z "${KERNEL_RECORD:-}" ] || cp $d/console.txt $con
-  cmp -s $d/console.txt $con || { echo "typed into, the shell answers otherwise than $con (< now, > recorded):"; diff $d/console.txt $con | head -8; return 1; }
-  # many processes: 500 programs run one after another by a shell (each task's stacks freed when it ends)
-  printf 'mount -t devtmpfs dev /dev\ni=0; while [ $i -lt 500 ]; do /bin/true; i=$((i+1)); done; echo ran $i programs\nprintf "\\000" | dd of=/dev/port bs=1 seek=244 count=1 2>/dev/null\n' \
-    | SW_CMDLINE="$(cat recipes/linux/cmdline) rdinit=/bin/sh" timeout 600 target/release/pisco run out/images/linux 2>&1 | tr -d '\r' > $d/many.txt
-  grep -qx 'ran 500 programs' $d/many.txt || { echo "a shell did not run 500 programs ($d/many.txt):"; tail -3 $d/many.txt; return 1; }
-  # a disk: virtio's block device, formatted, written, mounted again and read by /init
-  SW_DISK=16M timeout 600 target/release/pisco run out/images/linux < /dev/null 2>&1 | tr -d '\r' > $d/disk.txt
-  grep -qx 'disk: on the disk, 1000 lines, 16777216 bytes' $d/disk.txt || { echo "with a disk, /init did not read back what it wrote ($d/disk.txt):"; grep -E 'vda|disk|virtio' $d/disk.txt | tail -4; return 1; }
-  grep -qx 'disk: a program run from the disk' $d/disk.txt || { echo "with a disk, /init did not run a program from it ($d/disk.txt)"; return 1; }
-  echo "lifted (pisco run): $(wc -l < $boot) lines of boot to /init, twice the same, equal to $boot; /init's programs print what they print on QEMU; a shell typed into answers as $con; 500 programs in a row; a virtio disk formatted, written and read again"
-}
-net() {
-  local d=out/linux port pid
-  target/release/pisco build recipes/linux --out out/images/linux > $d/image.log 2>&1 || { echo "pisco build recipes/linux failed ($d/image.log)"; tail -3 $d/image.log; return 1; }
-  # a web server on this machine's loopback, which the guest reaches through its gateway (10.0.2.2)
-  rm -f $d/net-port; node -e 'const s = require("http").createServer((q, r) => r.end("hello from the host\n")).listen(0, "127.0.0.1", () => require("fs").writeFileSync(process.argv[1], String(s.address().port)))' $d/net-port & pid=$!
-  for _ in $(seq 50); do [ -s $d/net-port ] && break; sleep 0.1; done; port=$(cat $d/net-port)
-  # the shell first, typed into: a lease (DHCP, a packet socket), the address set by hand, a name looked up (DNS: the
-  # host's resolver), a page fetched (TCP through this machine's sockets), then the machine's exit port
-  printf '%s\n' 'mount -t devtmpfs dev /dev' 'ip link set eth0 up' 'udhcpc -i eth0 -n -q -f -s /bin/true 2>&1 | grep -o "lease of [0-9.]* obtained"' \
-    'ip addr add 10.0.2.15/24 dev eth0' 'ip route add default via 10.0.2.2' \
-    'nslookup localhost 10.0.2.3 | grep -A1 "^Name:" | tail -1' "wget -qO- http://10.0.2.2:$port/" \
-    'printf "\000" | dd of=/dev/port bs=1 seek=244 count=1 2>/dev/null' \
-    | SW_NET=1 SW_CMDLINE="$(cat recipes/linux/cmdline) rdinit=/bin/sh" timeout 300 target/release/pisco run out/images/linux 2>&1 | tr -d '\r' > $d/net.txt
-  kill $pid 2> /dev/null
-  grep -qx 'lease of 10.0.2.15 obtained' $d/net.txt || { echo "no DHCP lease ($d/net.txt):"; grep -E 'udhcpc|virtio|eth0' $d/net.txt | tail -3; return 1; }
-  grep -qx 'Address: 127.0.0.1' $d/net.txt || { echo "the name server did not answer for localhost ($d/net.txt):"; tail -3 $d/net.txt; return 1; }
-  grep -qx 'hello from the host' $d/net.txt || { echo "the page was not fetched from the host ($d/net.txt):"; tail -3 $d/net.txt; return 1; }
-  echo "a network (SW_NET=1, virtio's network device): a DHCP lease, a name looked up, a page fetched from this machine"
-}
 expocounter() {
   local d=out/expo-counter want=recipes/expo-counter/traces/frames.txt size=$((720 * 1280 * 4)) t0 first pid
   target/release/pisco build recipes/expo-counter --out out/images/expo-counter > out/expo-counter.image.log 2>&1 || { echo "pisco build failed (out/expo-counter.image.log)"; return 1; }
@@ -1142,11 +1031,6 @@ chrome() {
   if [ -f out/linux-hello/wasm/app.wasm ]; then
     SW_STRICT=1 SW_CLOCK=16667 TIMEOUT=300 node tools/run-chrome.mjs out/linux-hello/wasm/app.wasm out/linux-hello/hello 2>&1 | grep -v -e '^$' -e '^gpu: ' > out/linux-hello/got-chrome.txt
     if cmp -s out/linux-hello/got-chrome.txt fixtures/linux-hello/expected.txt; then echo "linux-hello: equal to expected.txt"; else echo "linux-hello: differs from expected.txt"; ok=1; fi
-  fi
-  # the machine, when the microvm step has built it: each of its tasks on a stack of its own in the page too
-  if [ -f out/microvm-hello/wasm/app.wasm ]; then
-    TIMEOUT=300 node tools/run-chrome.mjs out/microvm-hello/wasm/app.wasm out/microvm-hello/hello 2>&1 | tr -d '\r' | grep -v -e '^$' -e '^gpu: ' > out/microvm-hello/got-chrome.txt
-    if cmp -s out/microvm-hello/got-chrome.txt fixtures/microvm-hello/expected.txt; then echo "microvm-hello: equal to what QEMU prints"; else echo "microvm-hello: differs from what QEMU prints"; ok=1; fi
   fi
   if [ -f out/x87/wasm/app.wasm ]; then
     TIMEOUT=300 node tools/run-chrome.mjs out/x87/wasm/app.wasm out/x87/x87.exe 2>&1 | grep -v -e '^$' -e '^gpu: ' > out/x87/got-chrome.txt   # the page's own first line names the GPU
@@ -1280,7 +1164,6 @@ for s in ${*:-$default}; do case $s in
   spec) step spec tests/spec.sh ;;
   store) step store tests/store.sh ;;
   bigapp) LINES_SHOWN=3 step bigapp tests/bigapp.sh ;;
-  relay) step relay node tests/relay.mjs ;;
   servecache) step servecache node tests/serve-cache.mjs ;;
   pagereads) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then LINES_SHOWN=2 MINGW=$MINGW step pagereads tests/page-reads.sh
              else echo "skip  pagereads: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
@@ -1309,6 +1192,7 @@ for s in ${*:-$default}; do case $s in
     if why=$(tests/a64live/run.sh can); then step a64live tests/a64live/run.sh; else echo "skip  a64live: $why"; fi
   else echo "skip  a64live: no clang with its AArch64 and wasm32 targets, ld.lld, wasm-ld, node or python3's capstone"; fi ;;
   calls)  if [ -x "$MINGW/bin/i686-w64-mingw32-clang++" ]; then step calls calls; else echo "skip  calls: no llvm-mingw in MINGW=$MINGW"; fi ;;
+  memgrow) if [ -d "$MINGW" ]; then step memgrow memgrow; else echo "skip  memgrow: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   win32)  LINES_SHOWN=6 step win32 win32 ;;
   win32api) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then LINES_SHOWN=3 step win32api win32api; else echo "skip  win32api: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   win64)  step win64 win64 ;;
@@ -1329,14 +1213,8 @@ for s in ${*:-$default}; do case $s in
           elif [ ! -f "${PISCO_HERMES:-${TOOLS:-$HOME/tools}/hermes-$(awk '$0 == "[hermes]" {on = 1} on && $1 == "version" {gsub(/"/, "", $3); print $3; exit}' packaging/toolchain.lock)}/lib/libhermesvmlean_a.a" ]; then echo "skip  expocounter: Hermes is not built (tools/setup-toolchain.sh hermes)"
           else LINES_SHOWN=4 step expocounter expocounter; fi ;;
   fastfetch) if [ -x out/fastfetch/fastfetch ]; then step fastfetch fastfetch; else echo "skip  fastfetch: out/fastfetch/fastfetch is not built (tools/build-fastfetch.sh)"; fi ;;
-  microvm) if command -v gcc > /dev/null && [ "$(uname -m)" = x86_64 ]; then step microvm microvm; else echo "skip  microvm: it needs gcc for x86-64 (fixtures/microvm-hello/build.sh)"; fi ;;
-  kernel) if [ -f out/linux/vmlinux ]; then LINES_SHOWN=2 step kernel kernel; else echo "skip  kernel: out/linux is not built (tools/build-linux.sh)"; fi ;;
-  net)    if [ -f out/linux/vmlinux ]; then LINES_SHOWN=3 step net net; else echo "skip  net: out/linux is not built (tools/build-linux.sh)"; fi ;;
-  snapshot) if [ -f out/npm/node_modules/agentfs-sdk/dist/index_node.js ]; then LINES_SHOWN=5 step snapshot tests/snapshot.sh; else echo "skip  snapshot: no AgentFS SDK in out/npm (tools/setup-agentfs.sh)"; fi ;;
   saves)  if [ ! -f out/npm/node_modules/agentfs-sdk/dist/index_node.js ]; then echo "skip  saves: no AgentFS SDK in out/npm (tools/setup-agentfs.sh)"
           elif [ -d "${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}" ]; then LINES_SHOWN=2 step saves tests/saves.sh; else echo "skip  saves: no llvm-mingw for fixtures/saves (tools/setup-toolchain.sh mingw)"; fi ;;
-  p9)     if [ ! -f out/npm/node_modules/agentfs-sdk/dist/index_node.js ]; then echo "skip  p9: no AgentFS SDK in out/npm (tools/setup-agentfs.sh)"
-          elif [ -f out/images/linux/index.json ]; then LINES_SHOWN=2 step p9 tests/p9.sh; else echo "skip  p9: out/images/linux is not built (pisco build recipes/linux)"; fi ;;
   chrome) LINES_SHOWN=6 step chrome chrome ;;
   web)    LINES_SHOWN=8 step web tests/web.sh ;;
   opfsplay) LINES_SHOWN=5 step opfsplay node tests/opfsplay.mjs ;;
@@ -1381,7 +1259,6 @@ for s in ${*:-$default}; do case $s in
           elif [ ! -f out/gdk-samples/pbr-local/SimplePBR.exe ] && [ ! -d "$WINSDK/xwin" ]; then echo "skip  pbr: the sample is not built and there are no SDKs to build it in WINSDK=$WINSDK"
           else LINES_SHOWN=3 step pbr tests/gfx/pbr.sh; fi ;;
   images) LINES_SHOWN=9 step images tests/images.sh ;;
-  demo)   if [ -f out/images/linux-demo/index.json ]; then step demo tests/demo.sh; else echo "skip  demo: out/images/linux-demo is not built (tools/build-linux-demo.sh, then pisco build recipes/linux-demo)"; fi ;;
   bioshock) if [ -f "${BIOSHOCK_DIR:-$HOME/games/bioshock-remastered}/Build/Final/BioshockHD.exe" ]; then LINES_SHOWN=3 step bioshock tests/gfx/bioshock.sh; else echo "skip  bioshock: no installed game at BIOSHOCK_DIR=${BIOSHOCK_DIR:-$HOME/games/bioshock-remastered}"; fi ;;
   rottr) if [ -f "${ROTTR_DIR:-$HOME/games/rise-of-the-tomb-raider}/ROTTR.exe" ]; then step rottr tests/gfx/rottr.sh; else echo "skip  rottr: no installed game at ROTTR_DIR=${ROTTR_DIR:-$HOME/games/rise-of-the-tomb-raider}"; fi ;;
   mohaa)  if [ -f "${MOHAA_ZIP:-$HOME/games/mohaaspdemo.zip}" ]; then LINES_SHOWN=4 step mohaa tests/gfx/mohaa.sh; else echo "skip  mohaa: no download at MOHAA_ZIP=${MOHAA_ZIP:-$HOME/games/mohaaspdemo.zip}"; fi ;;

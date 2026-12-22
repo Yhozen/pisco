@@ -1693,7 +1693,7 @@ static void stats_line(void) {
   u32 nfree = 0; for (u32 k = 0; k < 2; k++) for (u32 c = 0; c < N_CLS; c++) nfree += pool.n_free[k][c];
   rt_log("d3d11: memory: %.1f MiB; buffers: %.1f MiB of guest memory of their own (%.1f at most); buffers in slabs: %u made (%u dynamic vertex and index buffers), %u given a slot, "
          "%u slots held, %u free, %u let go: %.1f MiB in %u slabs; tables: %u arenas of 4 MiB; waits for the GPU: %llu (%llu to write a buffer) in %u frames, %llu in the most",
-         (double)__builtin_wasm_memory_size(0) / 16.0, own_bytes / 1048576.0, own_most / 1048576.0, pool.made, pool.made_dyn, pool.slotted, pool.in_use, nfree, pool.gn, pool.bytes / 1048576.0, pool.n_slab, the_ctx ? the_ctx->n_arenas : 0,
+         rt_memory_end() / 1048576.0, own_bytes / 1048576.0, own_most / 1048576.0, pool.made, pool.made_dyn, pool.slotted, pool.in_use, nfree, pool.gn, pool.bytes / 1048576.0, pool.n_slab, the_ctx ? the_ctx->n_arenas : 0,
          (unsigned long long)waits, (unsigned long long)write_waits, frames, (unsigned long long)most_waits);
   pthread_mutex_unlock(&pool.lock);
   // where the program's memory is: the heap functions', VirtualAlloc's and the file mappings' (kernel32.c), and Direct3D

@@ -4,7 +4,6 @@
 // served by tools/serve.mjs) where its folder is `folder` (web/image.mjs), or, for an image exported for a web server, its
 // drive.json (`driveIndex`): what is on the drive is answered here, and a file is read by its sha256 from `files`: the
 // server's folder of files, or for an image in OPFS a map from each hash to a blob URL (web/image.mjs fileUrl).
-import { loadSide, imageKeyParts } from '../side.mjs';
 import { driveName, Drive, fileUrl } from '../image.mjs';
 import { sha256 } from '../sha256.mjs';
 import { processImports } from '../kernel.mjs';
@@ -22,11 +21,10 @@ onmessage = (e) => {
     bus.postMessage({ refill: slot }); // the page starts a new worker for this slot
     // (a wasm64 build's start argument is 64 bits: its two halves)
     run({ ...e.data, tid: ctl[at + 1], start: e.data.wide ? BigInt(ctl[at + 2] >>> 0) | (BigInt(ctl[at + 3] >>> 0) << 32n) : ctl[at + 2] });
-  } else if (e.data.state) import('./state.js').then((lib) => run(e.data, lib), (err) => { bus.postMessage({ out: `pisco: state: ${err.message}\n` }); run(e.data); });   // (&state=: main.js)
-  else run(e.data);
+  } else run(e.data);
 };
-function run(d, stateLib = null) {
-  const { module, memory, dir, drive = null, driveIndex = null, files: filesAt = null, folder = null, tids, tid, args, env, start, pool, store = [], t0 = 0, kernel = null, programs = null, side = [], lifted = new Map(), pid = 1, mode = 'start', wide = false } = d;
+function run(d) {
+  const { module, memory, dir, drive = null, driveIndex = null, files: filesAt = null, folder = null, tids, tid, args, env, start, pool, store = [], t0 = 0, kernel = null, programs = null, pid = 1, mode = 'start', wide = false } = d;
   // one monotonic clock for every thread: each worker's performance.now() counts from its own start
   const clock = () => performance.timeOrigin + performance.now() - t0;
   const u8 = () => new Uint8Array(memory.buffer), dv = () => new DataView(memory.buffer);
@@ -157,19 +155,6 @@ function run(d, stateLib = null) {
   const host = {
     fault: (kind, a) => { const why = `${kinds[kind]}${kind === 5 ? '' : ` at 0x${BigInt.asUintN(64, a).toString(16)}`}`; bus.postMessage({ out: `pisco: ${why}\n` }); exit(120, why); },
     now_us: () => clock() * 1000,
-    disk_keep: () => {},   // (SW_DISK_KEEP: Node only)
-    // the Android runtime's decoders: WebCodecs on the page's thread (web/browser/media.js), as Node's are ffmpeg on its own
-    video_open: (id, mime, len, w, h, ring) => bus.postMessage({ media: { video: { open: { id, mime: text(mime, len), w, h, ring: ring >>> 0 } } } }),
-    video_queue: (id, data, len, pts) => { const b = new Uint8Array(memory.buffer, data >>> 0, len >>> 0).slice(); bus.postMessage({ media: { video: { queue: { id, data: b, pts } } } }, [b.buffer]); },
-    video_flush: (id) => bus.postMessage({ media: { video: { flush: { id } } } }),
-    video_close: (id) => bus.postMessage({ media: { video: { close: { id } } } }),
-    adec_open: (id, rate, ch, csd, len, ring) => {
-      if (typeof AudioDecoder === 'undefined') return 0;   // (0: the guest's codec gives silence)
-      bus.postMessage({ media: { audio: { open: { id, rate, ch, csd: new Uint8Array(memory.buffer, csd >>> 0, len >>> 0).slice(), ring: ring >>> 0 } } } }); return 1;
-    },
-    adec_queue: (id, data, len, pts) => { const b = new Uint8Array(memory.buffer, data >>> 0, len >>> 0).slice(); bus.postMessage({ media: { audio: { queue: { id, data: b, pts } } } }, [b.buffer]); },
-    adec_flush: (id) => bus.postMessage({ media: { audio: { flush: { id } } } }),
-    adec_close: (id) => bus.postMessage({ media: { audio: { close: { id } } } }),
     read_file: (name, nlen, off, len, dst) => {
       const n = text(name, nlen), o = Number(off), l = Number(len), to = Number(dst);
       if (!files.has(n)) {
@@ -214,9 +199,7 @@ function run(d, stateLib = null) {
     frame_dump: () => {}, // SW_DUMP_RAW is Node's: an offline render writes presented frames (run-node.mjs)
     input_open: (block) => bus.postMessage({ input: A(block) }), // and writes the keyboard and gamepad here
     win32_input_open: (ring) => bus.postMessage({ win32input: A(ring) }), // a desktop title's keyboard and mouse events (rt/windows-x86/input.c)
-    console_open: (ring) => bus.postMessage({ console: ring >>> 0 }), // a machine's console (rt/microvm-x64): the page's keys go there
-    prof_fn: () => {}, // a training run is Node's (SW_PROFILE)
-    android_input_open: (ring) => bus.postMessage({ androidInput: ring >>> 0 }), // the Android process's touches, keys and text (rt/android-x64/host.c)
+    android_input_open: (ring) => bus.postMessage({ androidInput: ring >>> 0 }), // a React Native app's touches, keys and text (rt/react-native/host.c)
     exit: (code) => exit(code),
   };
   // a Linux app's process (web/kernel.mjs): the page starts the workers of a fork and of an execve, and makes their
@@ -242,58 +225,9 @@ function run(d, stateLib = null) {
     }
     return -6; // EAGAIN: no idle worker
   };
-  // a machine (rt/microvm-x64): each of its kernel's tasks on a wasm stack of its own (JSPI), as in web/run-node.mjs
-  const machine = WebAssembly.Module.exports(module).some((e) => e.name === 'rt_co_entry');
-  let coEntry = null, setInstance = () => {}, machineState = null;
-  if (machine) {
-    // a program no module holds: one lifted ahead of time if the image has it, found by the hash of the image the
-    // machine took of it as web/lift.mjs's cache is (side.mjs imageKeyParts; lifting it here would need the lifter:
-    // Node only). The hash is async, so the machine's stack waits on it (JSPI)
-    let instance = null; const tried = new Set(); setInstance = (i) => { instance = i; };
-    host.program_image = new WebAssembly.Suspending(async (addr, len) => {
-      const image = new Uint8Array(memory.buffer, addr >>> 0, len >>> 0), parts = imageKeyParts(image), bytes = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-      parts.reduce((at, p) => { bytes.set(p, at); return at + p.length; }, 0);
-      const sha = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map((b) => b.toString(16).padStart(2, '0')).join('');
-      // (by the image and where it is: a library may be mapped twice, in two of the linker's namespaces, and each
-      // mapping is given the module, moved there)
-      const dv = new DataView(image.buffer, image.byteOffset, image.length), phoff = Number(dv.getBigUint64(32, true)); let base = 0n;
-      for (let i = 0, n = dv.getUint16(56, true); i < n; i++) if (dv.getUint32(phoff + 56 * i, true) === 1) { base = dv.getBigUint64(phoff + 56 * i + 16, true); break; }
-      const here = `${sha} ${base.toString(16)}`;
-      if (env.SW_TRACE) bus.postMessage({ out: `pisco: machine: asked for the image sha256 ${sha.slice(0, 16)} at 0x${base.toString(16)} (${len >>> 0} bytes): ${tried.has(here) ? 'asked before' : lifted.has(sha) ? 'loaded' : 'none'}\n` });
-      if (tried.has(here) || !lifted.has(sha)) { tried.add(here); bus.postMessage({ out: `pisco: a program no build lifted (sha256 ${sha.slice(0, 16)}): the page cannot lift it\n` }); return 0; }
-      tried.add(here); loadSide(lifted.get(sha), instance, memory, `p_${sha.slice(0, 16)}`); return 1;
-    });
-    // &state= (main.js, web/browser/state.js): this machine's snapshots taken here, and one put back before it goes on
-    if (stateLib) machineState = stateLib.workerState({ memory, state: d.state, post: (m, t) => postMessage(m, t), exports: () => instance.exports, lifted: () => [...tried].some((s) => lifted.has(s.split(' ')[0])) });
-    // a machine's network (SW_NET=1): its frames to the page's thread, whose stack makes its connections through the
-    // server's relay (web/net-ws.mjs), as Node's does with its sockets
-    host.net_open = (ring) => bus.postMessage({ net: ring >>> 0 });
-    host.net_send = (frame, n) => { const b = new Uint8Array(memory.buffer, frame >>> 0, n >>> 0).slice(); bus.postMessage({ frame: b }, [b.buffer]); };
-    // a snapshot (rt/microvm-x64/snapshot.c) needs a state file: &state= (above). A 9P share (p9.c) is Node's only
-    // (web/state-node.mjs). The machine asks for a snapshot only when the host does, and has a 9P device only with
-    // SW_9P; that device's every message is answered Rlerror (EOPNOTSUPP): size[4] type 7 tag[2] errno[4]
-    host.snapshot = machineState ? machineState.snapshot : () => 0;
-    host.p9_open = () => bus.postMessage({ out: 'pisco: no 9P share in the page yet (SW_9P is for Node)\n' });
-    host.p9 = (req, len, reply) => { const v = new DataView(memory.buffer); req >>>= 0; reply >>>= 0;
-      const tag = v.getUint16(req + 5, true); v.setUint32(reply, 11, true); v.setUint8(reply + 4, 7); v.setUint16(reply + 5, tag, true); v.setUint32(reply + 7, 95, true); return 11; };
-    const parked = new Map();
-    host.co_switch = new WebAssembly.Suspending((from, to, begin, dead) => {
-      const mine = new Promise((resolve) => { if (!dead) parked.set(from, resolve); });   // (a task that died is never resumed: its stack is dropped)
-      if (begin) coEntry(to).catch((err) => { bus.postMessage({ out: `pisco: ${err && err.stack || err}\n` }); exit(123, String(err && err.message || err)); });
-      else { const go = parked.get(to); if (!go) throw new Error(`machine: task ${to} is not waiting`); parked.delete(to); go(); }
-      return mine;
-    });
-  }
-  // a wasm64 build: its pointers and sizes come as BigInts, numbers here (fault's and prof_fn's addresses are the guest's)
-  if (wide) for (const o of [wasi, host]) for (const [k, f] of Object.entries(o)) if (k !== 'fault' && k !== 'prof_fn') o[k] = (...a) => f(...a.map((x) => (typeof x === 'bigint' ? Number(x) : x)));
+  // a wasm64 build: its pointers and sizes come as BigInts, numbers here (fault's address is the guest's)
+  if (wide) for (const o of [wasi, host]) for (const [k, f] of Object.entries(o)) if (k !== 'fault') o[k] = (...a) => f(...a.map((x) => (typeof x === 'bigint' ? Number(x) : x)));
   const instance = new WebAssembly.Instance(module, { env: { memory }, wasi_snapshot_preview1: wasi, wasi: { 'thread-spawn': spawn }, host });
-  if (machine) {
-    setInstance(instance);
-    coEntry = WebAssembly.promising(instance.exports.rt_co_entry);
-    for (const [n, bytes] of side) loadSide(bytes, instance, memory, n);   // its programs in modules of their own
-    (machineState?.restore(instance, side.map(([n]) => n)) || WebAssembly.promising(instance.exports._start)()).then(() => exit(0), (err) => { bus.postMessage({ out: `pisco: ${err && err.stack || err}\n` }); exit(123, String(err && err.message || err)); });
-    return;
-  }
   try {
     if (tid === 0 && mode === 'fork') { instance.exports.rt_fork_resume(); exit(0); }
     else if (tid === 0) { instance.exports._start(); exit(0); }

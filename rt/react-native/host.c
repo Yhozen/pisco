@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // What a React Native app asks of the host, below Hermes (docs/react-native.md): its files, the clock, the screen,
-// the frame to present and the touches. The frame is a texture on the GPU ring, as the Android runtime's
-// (rt/android-x64/host.c), and the touches come through the same input ring the hosts already fill for it
+// the frame to present and the touches. The frame is a texture on the GPU ring, and the touches come through an input ring the hosts fill
 // (web/browser/main.js, web/run-node.mjs: a pointer on the page's canvas, SW_INPUT's `tap X Y` in Node), in the
 // frame's pixels.
 #include "rt.h"
@@ -32,7 +31,7 @@ int rn_file_read(const char *path, void *dst, uint64_t len) {
 // does; answered here so that the module does not import WASI's fd_pread, which no host gives
 ssize_t pread(int fd, void *buf, size_t n, off_t at) { (void)fd; (void)buf; (void)n; (void)at; errno = ENOSYS; return -1; }
 
-// the window: SW_SCREEN=<width>x<height>@<dpi> in pixels, as for the Android runtime; a phone by default
+// the window: SW_SCREEN=<width>x<height>@<dpi> in pixels; a phone by default
 static float scr_w = 720, scr_h = 1280, scr_scale = 2;
 static void screen_init(void) {
   static int done; if (done) return; done = 1;

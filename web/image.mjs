@@ -16,7 +16,7 @@ export const MEDIA = {
 };
 const ROLE = 'org.pisco.layer.role';
 // the systems whose drive tells case apart and has links and modes (docs/spec/image.md#files)
-export const CASE_SENSITIVE = new Set(['linux', 'microvm', 'ps5']);
+export const CASE_SENSITIVE = new Set(['linux', 'ps5']);
 const utf8 = new TextDecoder();
 
 // ---- the documents ----
@@ -37,6 +37,8 @@ export const ABI = 'pisco.host/0';
 export function checkConfig(config) {
   if (config.schema !== 1) throw new Error(`image: its config is of schema ${config.schema}: this host reads schema 1 (docs/spec/image.md)`);
   if (config.abi !== ABI) throw new Error(`image: built for the host interface ${config.abi}: this host gives ${ABI} (docs/spec/host.md)`);
+  // (the lifted Linux and Android: images someone still has)
+  if (config.os === 'microvm') throw new Error(`image: ${config.base} was removed (docs/folded.md#microvm-removed): pisco 0.4.0 is the last that runs it`);
   return config;
 }
 export const blobPath = (digest) => `blobs/sha256/${digest.replace(/^sha256:/, '')}`;
@@ -47,28 +49,20 @@ export const blobPath = (digest) => `blobs/sha256/${digest.replace(/^sha256:/, '
 // and the runtime's settings the image makes: SW_REGISTRY, the registry values rt/windows-x86/advapi32.c reads
 // ("<key>\t<name>\tdword|sz\t<value>" a line); for a Linux app SW_EXE, its path from the root, which tells the
 // runtime that its root is the image's drive (rt/linux-x64/fs.c); for a Windows app SW_EXE, its exe's path on C:
-// (`run.exe`), the folder the title's folder is also reached by and its modules' paths (rt/vfs.c); for a machine's app (rt/microvm-x64) SW_INITRD and
-// SW_CMDLINE and SW_MEMORY, its kernel's initramfs, its command line and its RAM (MiB)
+// (`run.exe`), the folder the title's folder is also reached by and its modules' paths (rt/vfs.c)
 export function settings(config) {
-  const linux = config.os === 'linux' || config.os === 'microvm';
+  const linux = config.os === 'linux';
   const exe = linux || config.os === 'ps5' || config.os === 'react-native' ? config.run.exe.split('/').filter(Boolean).join('/') : config.run.exe.replace(/^[cC]:\\/, '').split('\\').filter(Boolean).join('/');
   const folder = exe.includes('/') ? exe.slice(0, exe.lastIndexOf('/')) : '';
   const env = {};
   const reg = (config.registry || []).map((v) => `${v.key}\t${v.name}\t${v.type}\t${v.value}`);
   if (reg.length) env.SW_REGISTRY = reg.join('\n');
-  if (config.os === 'linux') env.SW_EXE = `/${exe}`;
+  if (linux) env.SW_EXE = `/${exe}`;
   if (config.os === 'windows' && /^[cC]:\\/.test(config.run.exe)) env.SW_EXE = config.run.exe;
-  if (config.os === 'microvm') {
-    if (config.run.initrd) env.SW_INITRD = config.run.initrd.split('/').filter(Boolean).join('/');
-    if (config.run.cmdline) env.SW_CMDLINE = config.run.cmdline;
-    if (config.run.memory) env.SW_MEMORY = String(config.run.memory);
-  }
-  // (text: a Linux app has no screen of its own, what it shows is what it prints; nor a machine's, its serial console.
+  // (text: a Linux app has no screen of its own, what it shows is what it prints.
   // draws: it needs WebGPU. A Windows app draws when it has a display (a console program does not); the consoles'
-  // and the PS5's apps always draw, with no display of their own: docs/player.md. An Android app on the machine
-  // draws too: the process presents its frames to the host, docs/spec/platforms/android-x64.md)
-  const android = /^base\/android-x64:/.test(config.base || '');
-  const draws = android ? true : linux ? false : config.os === 'windows' ? !!config.run.display : true;
+  // and the PS5's apps always draw, with no display of their own: docs/player.md)
+  const draws = linux ? false : config.os === 'windows' ? !!config.run.display : true;
   // (pool: the workers the page starts ahead of time for the app's threads. A React Native app's runtime starts none
   // (Hermes without its concurrent collector), and 32 workers starting beside it on 4 cores put its first frame
   // 0.45 s later in Chrome)
@@ -76,7 +70,7 @@ export function settings(config) {
   // (pipelines: the recipe's [shaders] pipeline_wait, the GPU back end's policy unless the page's &pipelines= says
   // another: web/gpu/pipelines.js)
   const pipelines = config.run.pipeline_wait == null ? null : String(config.run.pipeline_wait);
-  return { name: config.name, text: linux && !android, draws, exe, folder, exeName: exe.slice(folder.length ? folder.length + 1 : 0), args: config.run.args || [], display: config.run.display || null, env, pool, pipelines };
+  return { name: config.name, text: linux, draws, exe, folder, exeName: exe.slice(folder.length ? folder.length + 1 : 0), args: config.run.args || [], display: config.run.display || null, env, pool, pipelines };
 }
 // A name the runtime asks its host for (rt/vfs.c): "c:/<path>" is on the drive, anything else is in the app's folder
 export function driveName(name, folder) {
@@ -192,7 +186,7 @@ export class Drive {
 }
 // drive.json's document (schema 1) for a drive whose files' hashes are known: hashOf(node) -> hex. Entries sorted by
 // path, byte by byte, as the tree digest's lines are. A file larger than LARGE_FILE also has `pieces`, the sha256 of
-// each PIECE bytes of it in order: a host reads it by ranges (a machine's disk), and checks each piece it reads
+// each PIECE bytes of it in order: a host reads it by ranges (a large file), and checks each piece it reads
 export const LARGE_FILE = 64 << 20, PIECE = 1 << 20;
 export function pieceHashes(data, sha) { const r = []; for (let o = 0; o < data.length; o += PIECE) r.push(sha(data.subarray(o, o + PIECE))); return r; }
 export function driveIndex(drive, hashOf, piecesOf = null) {
