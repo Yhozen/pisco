@@ -3,7 +3,7 @@
 # build-bash.sh <dir>: bash 5.2.37 (GPL-3.0-or-later) as <dir>/build/bash-5.2.37/bash (the path is printed): static,
 # built with musl (tools/setup-toolchain.sh musl linux-headers), not position-independent, no readline, no job
 # control, no bash malloc. The source is fetched into <dir>/src and checked by sha256. Nothing of it is in the
-# repository. tools/build-neofetch.sh and tools/build-linux.sh use it.
+# repository. tools/build-neofetch.sh uses it.
 # Environment: MUSL (musl's folder), TOOLS (default ~/tools).
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); dir=$(mkdir -p "$1" && cd "$1" && pwd)

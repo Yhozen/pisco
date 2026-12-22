@@ -22,7 +22,7 @@
 //          &stats=1 (the GPU back end's counters every 3 s, and the WebGPU errors by kind when there are new ones)
 //          &passprobe=<s>@<u>,<v>;... (log the full-screen passes of the first frame begun <s> seconds in: each
 //          draw's targets, textures and constant buffers at those points; web/gpu/probe.js)
-//          &state=<name> (the app's state in a file in OPFS: a machine's snapshots, an app's saves; web/browser/state.js,
+//          &state=<name> (the app's saves in a file in OPFS; web/browser/state.js,
 //          loaded only then)
 //          &touch=<controls> (experimental, docs/player.md#touch: the app's gamepad drawn over the picture where there
 //          is a touchscreen and no gamepad; touch.js, loaded only then)
@@ -49,9 +49,6 @@ import { statsLine } from '../gpu/pipelines.js';
 import { readImage, httpSource, opfsSource, fileUrl, Drive, driveName } from '../image.mjs';
 import { createKernel } from '../kernel.mjs';
 import { memoryImport, appMemory, checkMemory } from '../memory64.mjs';
-import { startVideo as mediaVideo, startAudio as mediaAudio } from './media.js';
-import { startNetRing } from '../net-ring.mjs';
-import { wsBackend } from '../net-ws.mjs';
 import { keeper, noticeLine } from './kept.js';
 const q = new URLSearchParams(location.search);
 const status = document.getElementById('status'), out = document.getElementById('out'), canvas = document.getElementById('screen');
@@ -60,7 +57,6 @@ const pooled = new Map(); let pooledCount = 0;   // the pool's and the guest thr
 let line = '';
 const POOL = 32; // guest threads come from workers the page starts ahead of time (see worker.js)
 let ctl, boot, memory, device, dir, drive = null, folder = null, wide = false;   // wide: a 64-bit memory (wasm64)
-let videoDecoders = null, audioDecoders = null;
 // ---- the app's text: a terminal. Lines of cells, a cursor that moves (CR, LF as CR LF, BS, TAB, and the CSI
 // sequences for the cursor, erasing and the SGR colours: 16, 256 and 24-bit, bold, dim, italic, underline, reverse).
 // What it does not know (other escapes, OSC) is left out. A Linux app is told how wide it is (SW_TTY, below). ----
@@ -287,20 +283,6 @@ function startInput(addr) {
   }, ms); };
   if (scripted) playKeys(scripted);
 }
-// ---- a machine's console (rt/microvm-x64/devices.c): the keys typed, as a terminal sends them, into its ring ----
-function startConsole(addr) {
-  const u32 = new Uint32Array(memory.buffer, addr, 4), i32 = new Int32Array(memory.buffer, addr, 4), data = new Uint8Array(memory.buffer, addr + 16, u32[2]);
-  const put = (s) => { for (const b of new TextEncoder().encode(s)) { if (u32[0] - Atomics.load(u32, 1) >= u32[2]) break; data[u32[0] % u32[2]] = b; Atomics.store(u32, 0, u32[0] + 1); } Atomics.notify(i32, 0); };
-  const seq = { Enter: '\r', Backspace: '\x7f', Tab: '\t', Escape: '\x1b', ArrowUp: '\x1b[A', ArrowDown: '\x1b[B', ArrowRight: '\x1b[C', ArrowLeft: '\x1b[D',
-    Home: '\x1b[H', End: '\x1b[F', Delete: '\x1b[3~', PageUp: '\x1b[5~', PageDown: '\x1b[6~' };
-  addEventListener('keydown', (e) => {
-    let s = seq[e.key];
-    if (!s && e.ctrlKey && e.key.length === 1 && /[a-z@\[\\\]^_]/i.test(e.key)) s = String.fromCharCode(e.key.toUpperCase().charCodeAt(0) & 31);   // Ctrl-C: 0x03
-    else if (!s && !e.ctrlKey && !e.metaKey && e.key.length === 1) s = e.key;
-    if (s) { put(s); e.preventDefault(); }
-  });
-  addEventListener('paste', (e) => { put(e.clipboardData.getData('text').replace(/\r?\n/g, '\r')); e.preventDefault(); });
-}
 // ---- input for a Windows desktop title (rt/windows-x86/input.c): the keyboard as DirectInput scan codes, the mouse as
 // relative motion under Pointer Lock (a click on the canvas takes the pointer; Escape gives it back, as browsers
 // do, and is passed on to the app as its Escape key) ----
@@ -345,7 +327,7 @@ function startWin32Input(addr) {
   }, ms); };
   if (scripted) playWin32(scripted);
 }
-// the Android runtime's input (rt/android-x64/host.c): a ring of pisco_host.h's events (96 bytes: type, action,
+// a React Native app's input (rt/react-native/host.c): a ring of events (96 bytes: type, action,
 // x, y, keycode, meta, 64 bytes of text). The canvas's pointer is a finger, in the frame's pixels; keys that are
 // Android's own (arrows, Enter, Backspace, Escape as Back) are keys; a printable character is committed text
 const ANDROID_KEYS = { ArrowUp: 19, ArrowDown: 20, ArrowLeft: 21, ArrowRight: 22, Enter: 66, Backspace: 67, Tab: 61, Escape: 4, Delete: 112, Home: 122, End: 123, PageUp: 92, PageDown: 93, ' ': 62 };
@@ -394,7 +376,7 @@ async function openStore(key) {
   return files;
 }
 async function storeFile(m) {
-  if (pageState?.saves) return pageState.persist(m);
+  if (pageState) return pageState.persist(m);
   if (!storeDir) throw new Error('this browser gives the page no storage');
   if (m.save) { const h = await storeDir.getFileHandle(encodeURIComponent(m.save.name), { create: true }); const w = await h.createWritable(); await w.write(m.save.data); await w.close(); console.log(`storage: saved ${m.save.name} (${m.save.data.length} bytes)`); tell('save', { name: m.save.name, bytes: m.save.data.length, where: 'opfs' }); }
   else { await storeDir.removeEntry(encodeURIComponent(m.remove)).catch(() => {}); console.log(`storage: removed ${m.remove}`); }
@@ -472,7 +454,6 @@ function screenSize(width, height) {
 }
 // a line printed: kept for a crash's report; a program's first line is its first frame
 function printed(l) { player.recent.push(l); if (player.recent.length > 40) player.recent.shift(); if (!drawn && l.trim() && player.state === 'starting') firstFrame({ line: l }); }
-let netRing = null;   // (the machine's network: web/net-ring.mjs)
 let drawn = false;   // (an app that draws, web/image.mjs's settings: its first frame is its first picture, not a line)
 let imagePipelines = null;   // (the image's policy for pipelines not made yet, web/image.mjs's settings: &pipelines= is the page's)
 function report(code, why) {
@@ -532,8 +513,8 @@ addEventListener('message', (e) => {
   else if (m.type === 'release-keyboard') releaseKeyboard('page');
   else if (m.type === 'mute') { muted = m.muted !== false; applyVolume(); if (audioCtx) soundState(); }
   else if (PLAYER === 2 && ['snapshot', 'snapshots', 'restore'].includes(m.type)) {
-    const r = pageState ? pageState.command(m) : tell('no-state', { why: 'this run keeps no state file', asked: m.type });
-    if (r?.reload) { const p = new URLSearchParams(location.search); p.set('autostart', '1'); for (const [k, v] of Object.entries(r.reload)) p.set(k, v); kept.settled().then(() => pageState.settled()).then(() => location.replace(`${location.pathname}?${p}`)); }
+    // (a machine's, whose runtime is gone: docs/folded.md#microvm-removed. No app has snapshots)
+    tell('no-state', { why: pageState ? 'no app has snapshots' : 'this run keeps no state file', asked: m.type });
   }
   else if (m.type === 'volume') { volume = Math.max(0, Math.min(1, +m.volume || 0)); applyVolume(); if (audioCtx) soundState(); }
 });
@@ -542,7 +523,6 @@ addEventListener('message', (e) => {
 // it. (It was a BroadcastChannel: every other worker got each message too, a stored file's bytes with it, and one that
 // waits or runs in the app's code never takes them: they stayed in memory until it ended)
 function heard(m) {
-  pageState?.bus(m);
   if (m.out !== undefined) {
     print(m.out); line += m.out;
     const parts = line.split('\n'); line = parts.pop(); for (const l of parts) { console.log(l); printed(l); }
@@ -571,15 +551,9 @@ function heard(m) {
     });
   }
   if (m.audio !== undefined) startAudio(m.audio);
-  // a machine's network (SW_NET=1): its stack here, its connections through the server's relay (web/net-ws.mjs)
-  if (m.net !== undefined) netRing = startNetRing(memory, m.net, { backend: wsBackend(new URL('/', location.href).href), log: q.get('SW_TRACE') ? log : null });
-  if (m.frame !== undefined) netRing?.send(m.frame);
-  if (m.media?.video) (videoDecoders ??= mediaVideo(memory, { log }))(m.media.video);   // the Android runtime's (web/browser/media.js)
-  if (m.media?.audio) (audioDecoders ??= mediaAudio(memory, { log }))(m.media.audio);
   if (m.save !== undefined || m.remove !== undefined) kept.put(m);
   if (m.input !== undefined) startInput(m.input);
   if (m.win32input !== undefined) startWin32Input(m.win32input);
-  if (m.console !== undefined) startConsole(m.console);
   if (m.androidInput !== undefined) startAndroidInput(m.androidInput);
   if (m.exit !== undefined && !player.ended) {
     status.textContent = `exit ${m.exit}`; document.title = `exit ${m.exit}`;
@@ -605,10 +579,9 @@ function heard(m) {
 }
 
 // ---- before anything is fetched: what the browser lacks. Shared memory needs cross-origin isolation; an app that
-// draws needs WebGPU (its config says so: web/image.mjs; &needs=webgpu, before the config is read); a machine's app
-// needs JSPI ----
+// draws needs WebGPU (its config says so: web/image.mjs; &needs=webgpu, before the config is read) ----
 const needsSay = { isolation: 'This page is not cross-origin isolated (COOP and COEP), so it has no shared memory: no app can run in it.',
-  webgpu: 'This app draws with WebGPU, which this browser does not have (or has turned off).', jspi: 'This app needs WebAssembly JSPI, which this browser does not have.' };
+  webgpu: 'This app draws with WebGPU, which this browser does not have (or has turned off).' };
 let adapter = null, gpuName = '', starting = false;
 const gpuP = (async () => {
   try { adapter = navigator.gpu ? await navigator.gpu.requestAdapter() : null; } catch (err) { log(`gpu: ${err.message}`); }
@@ -634,7 +607,6 @@ async function start() {
     image = imageSource ? await readImage(imageSource, { onBytes: counted }).catch((e) => { log(e.message); return null; }) : null;
     if (!image) { ended(125, `the image could not be read: ${player.recent.at(-1) || 'no image'}`); console.log('pisco exit 125'); return; }
     if (image.settings.draws && !adapter) { unsupported('webgpu', needsSay.webgpu); console.log('pisco exit 125'); return; }
-    if (image.config.os === 'microvm' && typeof WebAssembly.Suspending !== 'function') { unsupported('jspi', needsSay.jspi); console.log('pisco exit 125'); return; }
   }
   try { await run(image); } catch (err) { log(`pisco: ${err.message}`); ended(125, err.message); console.log('pisco exit 125'); }
 }
@@ -688,19 +660,15 @@ async function run(image) {
     } catch (err) { log(`gpu: ${err.message}`); }
   } else log('gpu: WebGPU is not available in this browser');
   // the image's drive (drive.json, or below <image>/c/) and its modules; the most it can read is said as `total`
-  let wasm, lifted = [], side = [], driveMs = 0;
+  let wasm, driveMs = 0;
   if (image) {
     driveMs = performance.now(); await image.loadDrive(); driveMs = performance.now() - driveMs;
-    const modules = [image.module, ...image.manifest.layers.filter((l) => l !== image.module && l.mediaType === image.module.mediaType && Object.values({ ...image.config.lifted, ...image.config.side }).includes(l.digest))];
-    player.total = player.bytes + modules.reduce((n, l) => n + l.size, 0) + (image.driveIndex ? image.driveIndex.entries.reduce((n, e) => n + (e.size || 0), 0) : 0);
+    player.total = player.bytes + image.module.size + (image.driveIndex ? image.driveIndex.entries.reduce((n, e) => n + (e.size || 0), 0) : 0);
     tell('state', { state: 'fetching', bytes: player.bytes, total: player.total });
-    // a machine's programs lifted ahead of time (the config's `lifted`, by the sha256 of their image), and its programs
-    // in modules of their own (`side`): fetched beside the title's module
-    [wasm, lifted, side] = await Promise.all([image.wasm(), Promise.all(Object.entries(image.config.lifted || {}).map(async ([sha, d]) => [sha, await image.blob(d)])),
-      Promise.all(Object.entries(image.config.side || {}).map(async ([n, d]) => [n, (await image.blob(d)).buffer]))]);
+    wasm = await image.wasm();
   } else wasm = await (await fetchFile(q.get('wasm'))).arrayBuffer();
   setState('compiling');
-  const [module, compiledLifted] = await Promise.all([WebAssembly.compile(wasm), Promise.all(lifted.map(async ([sha, b]) => [sha, await WebAssembly.compile(b)]))]);
+  const module = await WebAssembly.compile(wasm);
   setState('starting');
   drawn = !!image?.settings.draws; imagePipelines = image?.settings.pipelines ?? null;
   if (image) {
@@ -721,16 +689,7 @@ async function run(image) {
   status.textContent = 'running';
   ctl = new Int32Array(new SharedArrayBuffer(16 * POOL));
   const env = { ...(image ? image.settings.env : {}) }; for (const [k, v] of q) if (k.startsWith('SW_')) env[k] = k === 'SW_REGISTRY' && env[k] ? `${env[k]}\n${v}` : v;
-  // a network only to an app that asks for one (docs/spec/image.md#the-config, permissions), as Node's host gives it
-  if (image && env.SW_NET && env.SW_NET !== '0' && !image.config.permissions?.network) { log(`pisco: ${image.config.name} does not ask for a network ([permissions] network in its recipe): SW_NET not given`); delete env.SW_NET; }
-  // a machine with a network starts its clock at today's date (a certificate, a service, checks it), not 2005's
-  if (env.SW_NET && env.SW_NET !== '0' && env.SW_DATE === undefined) env.SW_DATE = String(Math.floor(Date.now() / 1000));
   if (q.get('trace')) env.SW_TRACE = q.get('trace');
-  // the video an Android app is offered: what this browser's WebCodecs decodes (no HEVC in headless Chrome on Linux)
-  if (env.SW_VIDEO_CODECS === undefined && typeof VideoDecoder !== 'undefined') {
-    const ok = async (codec) => (await VideoDecoder.isConfigSupported({ codec, codedWidth: 1920, codedHeight: 1080 }).catch(() => ({}))).supported;
-    env.SW_VIDEO_CODECS = (await Promise.all([['avc', 'avc1.640028'], ['hevc', 'hvc1.1.6.L120.90']].map(async ([n, c]) => (await ok(c) ? n : '')))).filter(Boolean).join(',');
-  }
   // a Linux app: the page is its terminal, as wide as the text area (&SW_TTY=0: its output is a pipe instead)
   if (image && !image.settings.draws) document.body.classList.add('text');
   if (image?.settings.text) {
@@ -739,15 +698,14 @@ async function run(image) {
     const [cols, rows] = env.SW_TTY.split('x').map(Number); if (cols && rows) { term.cols = cols; term.rows = rows; tell('size', { kind: 'terminal', cols, rows }); }
   }
   if (q.get('pace') === 'off') env.SW_PACE = 'off';
-  if (env.SW_CONSOLE === undefined) env.SW_CONSOLE = 'tty';   // a machine's console: someone may type (rt/microvm-x64)
-  if (q.get('state')) pageState = await (await import('./state.js')).openState({ q, image, module, app: image ? image.settings.name : q.get('exe'), log, tell, print });
+  if (q.get('state')) pageState = await (await import('./state.js')).openState({ q, app: image ? image.settings.name : q.get('exe'), log, tell });
   let store = [];
   pipelinesOf(image ? `image:${image.settings.name}` : new URL(q.get('exe'), location.href).pathname);
-  try { store = pageState?.saves ? await pageState.readSaves() : await openStore(image ? `image:${image.settings.name}` : new URL(q.get('exe'), location.href).pathname); if (store.length) console.log(`storage: ${store.length} file(s) from earlier sessions`); } catch (e) { log(`storage: ${e.message} (saves will not survive a reload)`); }
+  try { store = pageState ? await pageState.readSaves() : await openStore(image ? `image:${image.settings.name}` : new URL(q.get('exe'), location.href).pathname); if (store.length) console.log(`storage: ${store.length} file(s) from earlier sessions`); } catch (e) { log(`storage: ${e.message} (saves will not survive a reload)`); }
   // a Linux app: its processes (web/kernel.mjs), each a worker this page starts (the first, a fork's, an execve's)
   const kernel = WebAssembly.Module.exports(module).some((e) => e.name === 'rt_fork_resume') ? createKernel() : null, programs = image?.config.programs || null;
   boot = { module, memory, dir: typeof dir === 'function' ? null : dir, drive, driveIndex: image?.driveIndex || null, files: image?.files || null, folder, tids, args, env, store,
-    t0: performance.timeOrigin, kernel, programs, side, lifted: new Map(compiledLifted), wide: !!memInfo?.memory64 };
+    t0: performance.timeOrigin, kernel, programs, wide: !!memInfo?.memory64 };
   for (let i = 0; i < (image?.settings.pool ?? POOL); i++) startPooled(i);
   const compiled = new Map();
   const moduleOf = (digest) => { if (!compiled.has(digest)) compiled.set(digest, image.blob(digest).then((b) => WebAssembly.compile(b))); return compiled.get(digest); };
@@ -760,7 +718,6 @@ async function run(image) {
     w.onmessage = async (e) => {
       if (e.data.app) { heard(e.data.app); return; }
       const m = e.data, one = () => new Int32Array(new SharedArrayBuffer(4)).fill(1);
-      pageState?.message?.(m);
       // a fork or an execve: the process waits (worker.js) until its new memory is made, or could not be (the browser
       // refused one: the fork or the execve fails with ENOMEM). A fork's is a copy of the parent's memory as it is
       const made = (what, f) => { let mem = null; try { mem = f(); } catch (err) { log(`${what}: ${err.message}`); } Atomics.store(m.done, 0, mem ? 1 : 2); Atomics.notify(m.done, 0); return mem; };
@@ -787,7 +744,7 @@ async function run(image) {
     };
     w.postMessage(data);
   };
-  startProcess({ ...boot, tid: 0, pid: 1, mode: 'start', pool: { ctl, slot: -1 }, ...pageState?.worker?.(memory) });
+  startProcess({ ...boot, tid: 0, pid: 1, mode: 'start', pool: { ctl, slot: -1 } });
 }
 
 // ---- idle: a poster (&poster=<url>) and a start button until a click or a `start` message; the developer's page

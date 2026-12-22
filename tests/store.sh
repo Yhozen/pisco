@@ -30,8 +30,7 @@
 #   6. a registry (tests/registry.mjs, with bearer tokens as ghcr.io's): hello32, made only from this repository's
 #      sources, pushed (not without credentials; a second push sends no blob), removed, pulled by tag and by digest
 #      into the store, and run. An app made from the user's files is refused: its layers are local-only
-#   7. permissions: SW_NET=1 is refused for hello32, which does not ask for a network, and given to a copy whose
-#      recipe says [permissions] network = true; pisco install says so
+#   7. permissions: a copy of hello32 whose recipe says [permissions] network = true: pisco install says so, and it runs
 #   8. no checkout (docs/images.md#installing-pisco): a kit made from packaging/kit.toml (pisco kit), packed as a
 #      release's archive and installed by packaging/install.sh into an empty PISCO_HOME outside the repository (an
 #      archive whose sha256 is not SHA256SUMS' is refused). With SW_ROOT unset, its pisco, and a copy of the two
@@ -307,12 +306,10 @@ echo "$out" | grep -q "local-only" || bad "a local-only app refused, but not say
 kill $reg 2>/dev/null
 
 # 7. permissions
-SW_NET=1 $P run hello32 > $T/net.txt 2>&1 && bad "SW_NET=1 given to hello32, which does not ask for a network"
-grep -q "does not ask for a network" $T/net.txt || bad "hello32 with SW_NET=1: refused, but not saying why: $(tail -1 $T/net.txt)"
 printf '\n[permissions]\nnetwork = true\n' >> $T/hello-again/recipe.toml
 $P install $T/hello-again > $T/perm.log 2>&1 || { tail -3 $T/perm.log; bad "installing an app that asks for a network"; }
 grep -q "may be given a network" $T/perm.log || bad "pisco install did not say the app may be given a network"
-SW_NET=1 $P run hello-again > $T/net.txt 2>&1; grep -q PASS $T/net.txt || bad "SW_NET=1 refused to an app that asks for a network: $(tail -2 $T/net.txt)"
+$P run hello-again > $T/net.txt 2>&1; grep -q PASS $T/net.txt || bad "the app that asks for a network does not run: $(tail -2 $T/net.txt)"
 $P remove hello-third > /dev/null; $P remove hello32 > /dev/null; $P remove hello-pinned > /dev/null; $P remove hello-again > /dev/null
 
 # 8. no checkout: a kit, installed as a release's archive, builds and runs hello32 alone

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// The compiled benchmark of docs/research/tabc-poc.md: fixtures/bench's five workloads (calls, bytes, sort, float,
+// The compiled benchmark of docs/research/x86-paths.md: fixtures/bench's five workloads (calls, bytes, sort, float,
 // random loads) in C, so that one source is built for x86-64 (native, PISCO) and aarch64 (tabc) by one compiler.
 // Prints each workload's time in ms (CLOCK_MONOTONIC) and its checksum; the checksums are the same on every target.
 // bench [workload...]: only those (0 to 4), each run once.

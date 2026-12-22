@@ -22,8 +22,6 @@
 // With --parent, the server ends once that process is gone (tools/run-chrome.mjs's: killed by a timeout, it would
 // leave the server holding its port, and a later run that drew the same port got this server's app).
 import { isImageDir, openImageDir } from '../web/image.mjs';
-import { attachRelay, relayLookup } from './net-relay.mjs';
-import { directBackend, socksBackend } from '../web/net-node.mjs';
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import zlib from 'node:zlib'; import { spawn } from 'node:child_process'; import { promisify } from 'node:util';
 const argv = process.argv.slice(2);
 const ci = argv.indexOf('--capture'); const captureOut = ci >= 0 ? argv.splice(ci, 2)[1] : null;
@@ -150,7 +148,6 @@ const images = new Map(); // n -> the image in extra dir n (null: a plain folder
 const imageOf = (n) => { if (!images.has(n)) images.set(n, isImageDir(extra[n]).then((is) => (is ? openImageDir(extra[n], { wasm: false }) : null))); return images.get(n); };
 const server = http.createServer(async (req, res) => {
   if (process.env.SERVE_LOG) res.on("close", () => console.error(`serve: ${req.method} ${req.url} ${res.statusCode} ${res.sent ?? '-'}${res.writableFinished ? "" : " (not finished)"}`));   // SERVE_LOG=1: each request
-  if (relayLookup(req, res, +port)) return;   // (a page's machine's network: tools/net-relay.mjs)
   let p = decodeURIComponent(new URL(req.url, 'http://x').pathname), base = root;
   const head = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cross-Origin-Resource-Policy': 'same-origin', 'Content-Type': 'text/plain' };
   if (req.method === 'POST' && p.startsWith('/capture/')) {
@@ -190,7 +187,7 @@ const server = http.createServer(async (req, res) => {
     if (query === '?list') { const l = d.list(name); res.writeHead(l === null ? 404 : 200, head).end(l ?? ''); return; }
     if (query === '?link') { const t = d.link(name); res.writeHead(t === null ? 404 : 200, head).end(t ?? ''); return; }
     if (query === '?exec') { res.writeHead(200, head).end(String(d.exec(name))); return; }
-    // a Range is read from the layer as asked: a machine's disk (a gigabyte) is read 64 KB at a time. A file's bytes
+    // a Range is read from the layer as asked: a big file is read a piece at a time. A file's bytes
     // are streamed from the layer's blob, not held: a game's movie is 400 MB
     const size = d.stat(name), type = { ...head, 'Content-Type': types[path.extname(name)] || 'application/octet-stream', 'Accept-Ranges': 'bytes' };
     const n = size >= 0 ? d.node(name) : null;
@@ -237,5 +234,4 @@ const server = http.createServer(async (req, res) => {
     sendFile(req, res, file, st, head, p, !!m).catch((e) => { console.error(`serve: ${e.message}`); res.destroy(); });
   });
 });
-attachRelay(server, +port, process.env.SW_NET_SOCKS ? socksBackend(process.env.SW_NET_SOCKS, null) : directBackend());   // (SW_NET_SOCKS as for Node's runs)
 server.listen(+port, '127.0.0.1');

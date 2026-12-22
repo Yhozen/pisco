@@ -62,7 +62,7 @@ Each layer has the annotation `org.pisco.layer.role`, and `org.opencontainers.im
 | `app` | layer | the app's files: what the recipe's extract steps and `[files]` placed | never (below) |
 | `shaders` | layer | what the warm-up compiled ([recipe.md](recipe.md#warm-up)), the shaders translated from the app's own files and the record of pipelines a recipe ships ([recipe.md](recipe.md#shaders)), in `shaders/` in the folder of the app's exe | never (below) |
 | `module` | module | the module a host starts the app in | never (below) |
-| `program` | module | a module of one more program (a Linux app's, a machine's), named in the config | never (below) |
+| `program` | module | a module of one more program (a Linux app's), named in the config | never (below) |
 <!-- /roles -->
 
 File layers come first, in the order of the table; `module` is the first module. A layer that is never shared has
@@ -92,7 +92,7 @@ compares its shader cache's sources' times with those it was built with.
 
 How the drive behaves is the platform's:
 
-| | Windows platforms, Xbox Series | Linux, the machine, PS5 |
+| | Windows platforms, Xbox Series | Linux, PS5 |
 |---|---|---|
 | names | matched without regard to case (ASCII); a name keeps its case | matched exactly |
 | modes | none: folders are 0755, files 0644 in the tar | a file is executable (0755) or not (0644) |
@@ -127,12 +127,12 @@ A JSON document, written with sorted keys and no white space, that depends only 
 | `schema` | 1 |
 | `name` | the app's name, the recipe's `name` |
 | `about` | the recipe's `[about]`: `display_name`, `version`, `revision` (each may be null) |
-| `platform` | the base's platform: `windows-x86`, `windows-x64`, `xbox-series`, `linux-x64`, `microvm-x64`, `ps5`, `dos`, `atari-2600`, `atari-800xl`, `react-native` |
+| `platform` | the base's platform: `windows-x86`, `windows-x64`, `xbox-series`, `linux-x64`, `ps5`, `dos`, `atari-2600`, `atari-800xl`, `react-native` |
 | `base` | `base/<name>:<version>` |
 | `architecture` | OCI's name of the CPU: `386`, `amd64`, `6502` (not OCI's: the Atari 2600's and 800XL's CPU), `wasm` (a React Native app: its code is no machine's) |
-| `os` | the system the base imitates: `windows`, `linux`, `microvm`, `ps5`, `dos`, `atari2600`, `atari800xl`, `react-native` |
+| `os` | the system the base imitates: `windows`, `linux`, `ps5`, `dos`, `atari2600`, `atari800xl`, `react-native` |
 | `abi` | the host interface the modules are built for: `pisco.host/0` ([host.md](host.md)) |
-| `run` | `exe` (for the machine: the kernel), `args`, and the platform's own: `display`; `initrd`, `cmdline`; `pipeline_wait`, the recipe's `[shaders] pipeline_wait` (null without it) |
+| `run` | `exe`, `args`, and the platform's own: `display`; `pipeline_wait`, the recipe's `[shaders] pipeline_wait` (null without it) |
 | `libraries` | the libraries the recipe names |
 | `dll` | the recipe's `builtin` DLLs |
 | `registry` | the registry the app sees: the base's and the recipe's, as `{ key, name, type: dword \| sz, value }`, sorted |
@@ -143,8 +143,6 @@ A JSON document, written with sorted keys and no white space, that depends only 
 | `imports` | the functions the app imports (`dll!name`), for a census |
 | `permissions` | what the app may be given beyond its drive ([recipe.md](recipe.md#permissions)): `network`; null for none |
 | `programs` | a Linux app's programs: each path and the digest of the module that holds it |
-| `side` | the machine's programs in modules of their own: each name and its module's digest |
-| `lifted` | the machine's programs lifted ahead of time: the key of the image the machine takes of each (the sha256 of each loadable segment's address and of its segments that are not written, less the ELF and program headers: web/side.mjs imageKeyParts), and its module's digest |
 | `build` | how this builder made it (tool versions, its keys); free for each builder |
 <!-- /config -->
 
@@ -191,7 +189,7 @@ last. What writes there (the builder in the page, and the store, [building-in-th
 | Field | Means |
 |---|---|
 | `schema` | 1 |
-| `case_sensitive` | whether names on the drive are matched exactly (`true`: Linux, the machine, PS5) or without regard to case ([Files](#files)) |
+| `case_sensitive` | whether names on the drive are matched exactly (`true`: Linux, PS5) or without regard to case ([Files](#files)) |
 | `entries` | every entry of the drive, the layers stacked and their whiteouts applied, sorted by `path` byte by byte |
 <!-- /drive -->
 
@@ -200,8 +198,8 @@ file, `x` an executable file (a platform with modes), `l` a symbolic link. A fil
 and `mtime` (seconds since 1970) when its layer gives it one that is not 0; a link has `target`, as written. A file
 larger than 64 MiB also has `pieces`: the sha256 (hex) of each MiB of it in order, the last piece what is left. A
 host must refuse a `schema` it does not know. A host must check a file it reads against its `sha256`, as it checks a
-blob, and the blobs against their digests; a large file it may read by ranges instead (a machine's disk, read as the
-guest uses it), and then checks each piece it reads against its hash. A host that finds no `drive.json`
+blob, and the blobs against their digests; a large file it may read by ranges instead (a game's archive, read as the
+app uses it), and then checks each piece it reads against its hash. A host that finds no `drive.json`
 may read the layers instead (the page then reads the drive below `<image>/c/`, as `tools/serve.mjs` serves it from
 an image's folder).
 
