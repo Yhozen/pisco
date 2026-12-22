@@ -3,14 +3,17 @@
 # tests/gfx/d3d11-draws.sh: draws of a Direct3D 11 game of 2016 that WebGPU refused as the back end gave them, and
 # their neighbours, on fixtures/d3d11-draws: a 32-bit program of our own, run from a folder (no image). It draws
 # depth with a target bound and no pixel shader, with pixel shaders that write fewer or more targets than are bound,
-# with a write mask of 0 and with targets of mixed formats; compares against R32_FLOAT, R16_UNORM and depth textures
+# with a write mask of 0 and with targets of mixed formats; clears the depth or the stencil alone before a copy; compares against R32_FLOAT, R16_UNORM and depth textures
 # read through float views (point and linear, sample_c and sample_c_lz, and the same textures read without
-# comparison); blends into R32_FLOAT, R16_FLOAT, R32G32_FLOAT and R32G32B32A32_FLOAT targets; and draws while another
-# thread makes buffers and lets go of them; draws patches, which are left out; and draws with depth clipping off and on. Then it reads its targets back. No game file, no shader compiler:
+# comparison); blends into R32_FLOAT, R16_FLOAT, R32G32_FLOAT and R32G32B32A32_FLOAT targets; draws while another
+# thread makes buffers and lets go of them; draws patches, which are left out; draws and blends into an
+# R11G11B10_FLOAT target, makes its levels, resolves one and clears one through an unordered access view; and draws with
+# depth clipping off and on. Then it
+# reads its targets back. No game file, no shader compiler:
 # fixtures/d3d11-draws/build.sh builds it, tools/build-app.sh lifts it on base/windows-x86. Each part is said as PASS
 # or FAIL:
 # node    strict in Node (the null GPU back end): exit 0, the lines of fixtures/d3d11-draws/expected.txt without
-#         those of the GPU (" gpu "), its 18 shaders translated at run time, no record inconsistent, the 32 draws of
+#         those of the GPU (" gpu "), its 20 shaders translated at run time, no record inconsistent, the 32 draws of
 #         patches said and counted.
 # chrome  in headless Chrome (WebGPU): all of expected.txt's lines, no WebGPU error, no draw skipped but the 32 of patches, no exception in
 #         the page. Then again without float32-blendable (the page's without=): the same, but the three 32-bit float
@@ -40,10 +43,10 @@ if has node; then
   t=$(grep -c 'translated at run time' $o)
   if [ $rc != 0 ]; then result node draws FAIL "exit $rc: $o"
   elif ! cmp -s <(lines $o | grep -v ' gpu ') <(grep -v ' gpu ' $want); then result node draws FAIL "prints otherwise than $want: $o"; diff <(lines $o | grep -v ' gpu ') <(grep -v ' gpu ' $want) | head -4
-  elif [ "$t" != 18 ] || grep -q 'no translation' $o; then result node draws FAIL "$t of its 18 shaders translated at run time: $o"
+  elif [ "$t" != 20 ] || grep -q 'no translation' $o; then result node draws FAIL "$t of its 20 shaders translated at run time: $o"
   elif ! grep -q '^pisco: gpu (null back end): .* 4 presents; 0 of the records were inconsistent$' $o; then result node draws FAIL "$(grep '^pisco: gpu (null' $o | head -1)"
   elif [ "$(grep -c 'd3d11: a draw of patches: skipped' $o)" != 1 ] || ! grep -q '; 32 draws of patches left out' $o; then result node draws FAIL "the draws of patches are not said once and counted as 32: $o"
-  else result node draws PASS "18 shaders translated, 4 presents, all records consistent"; fi
+  else result node draws PASS "20 shaders translated, 4 presents, all records consistent"; fi
   ran=1
 fi
 

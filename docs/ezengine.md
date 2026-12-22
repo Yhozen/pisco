@@ -327,8 +327,9 @@ there are zeros and are not compared.
   work: `L_MEM_FILL` when the element repeats one word, else its first element is written and copied over the rest,
   doubling (`L_MEM_COPY`); a raw or structured view repeats the first value, a typed one has a value a component. A
   texture's view is `L_CLEAR_UAV` (its descriptor, four values, float or not): render passes that clear each slice.
-  A texture with unordered access is made renderable for it when its format can be (not the `snorm` formats,
-  `R11G11B10`, the 16-bit `unorm` ones); Uint's values go into a float or normalised format as each channel's bits.
+  A texture with unordered access is made renderable for it when its format can be (`R11G11B10` where the device has
+  `rg11b10ufloat-renderable`, the `snorm` and the 16-bit `unorm` formats where it has `texture-formats-tier1`);
+  Uint's values go into a float or normalised format as each channel's bits.
 - **Arrays and cubes.** A render target or depth view of one slice (`FirstArraySlice`) or one depth slice of a 3D
   texture (WebGPU's `depthSlice`), at any level: the pass's size is the level's. A clear that no draw uses keeps its
   view. Shader resource views of arrays and cubes were bound already (by the WGSL's texture type).

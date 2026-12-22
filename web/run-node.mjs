@@ -328,8 +328,8 @@ if (isMainThread) {
     log: (p, n) => { fs.writeSync(2, `pisco: ${text(p, n)}\n`); },
     gpu_open: (ring) => { GPU_OPEN.postMessage(A(ring)); },
     audio_open: () => {}, // no output in Node: the mixer's ring turns on its own
-    // SW_AUDIO_WAV=<file> (with a virtual clock; the Android runtime's sound with any): everything mixed, as a 48 kHz
-    // stereo 32-bit float WAV. The mixer runs on the thread that moved the clock, one at a time (mixer_lock), and
+    // SW_AUDIO_WAV=<file> everything mixed, as a 48 kHz stereo 32-bit float WAV. The mixer runs on a thread of its
+    // own, and with a virtual clock on the thread that moved it, one at a time (mixer_lock), and
     // each thread has this function of its own: so each adds where the file ends, never at a place it counted itself
     // (ezEngine's threads wrote over each other's seconds, and the file held silence)
     audio_dump: (p, n) => {

@@ -336,8 +336,8 @@ by ranges, which BioShock's 22 GB already does.
 ## Sound, movies, input, network, saves
 
 - **Sound**: FMOD Ex is linked into the exe (`cdc\3rdparty\fmod_ex`) with its outputs WASAPI, DirectSound, WinMM,
-  ASIO, no sound and a wave writer, and its codecs FSB, FSB5, FSB Vorbis, MPEG, WAV, ASF and tags. Which output it
-  picks was not traced; the base has WASAPI (`mmdevapi`, `fixtures/wasapi`) and WinMM, not DirectSound. The exe
+  ASIO, no sound and a wave writer, and its codecs FSB, FSB5, FSB Vorbis, MPEG, WAV, ASF and tags. It picks
+  WASAPI (`mmdevapi`, `fixtures/wasapi`): 48,000 Hz, 2 channels, 16 bits, seen in the runs of RT3. The exe
   also imports `MSACM32`, which the 32-bit runtime answers already.
 - **Movies**: Bink 2 through `bink2w64.dll`, its sound through `BinkOpenDirectSound`. Its delay imports name
   `mss64.dll` (Miles, not shipped), which Windows' loader also leaves alone.
@@ -381,7 +381,7 @@ downloads installed) is GOG's code, unchanged ([above](#the-stores)).
 | VXGI, DLSS, `nvapi64`, AMD's ADL, Razer's | absent | they belong to a vendor's driver or GPU; the game checks for them |
 | `openvr_api`, `EOSSDK` | absent | never loaded |
 | `crashpad_handler.exe`, `NvProfileFixer.exe` | not run | `CreateProcessW` fails; the game runs without a crash reporter |
-| `dsound` | to write for 64-bit | Bink's sound; FMOD's if it chooses it. The 32-bit one (`rt/windows-x86/dsound.c`) has the logic, with a 32-bit COM layout |
+| `dsound` | the base's library | Bink's sound (`BinkSetSoundSystem(BinkOpenDirectSound, 0)`, 0x1401f9508); FMOD plays through WASAPI. One source for 32 and 64 bits (`rt/windows/dsound.c`) |
 | `MSACM32` | the 32-bit runtime's, moved to `rt/windows/` | all 6 functions are there |
 | `HID`, `SETUPAPI` | answered: no devices | |
 | `WININET`, `IPHLPAPI` | answered: no connection | |

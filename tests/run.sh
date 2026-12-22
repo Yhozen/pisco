@@ -502,7 +502,15 @@
 #            games, the profile), writes a save of 300,000 bytes beside the last one and renames it over it, deletes
 #            a note, leaves a file open as it quits, and writes temporary files. Three runs in Node with one
 #            SW_SAVES folder: the second and third find what the run before wrote, whole, and no temporary file
-#   userfoldersgfx  the same in headless Chrome: three runs with one browser profile and one port (OPFS)
+#   userfoldersgfx  the same in headless Chrome: three runs with one browser profile and one port (OPFS); then a save
+#            the browser has no room for (tests/failed-store.mjs): the page says so over the picture, and stores it later
+#   registrykept  tests/registry-kept.sh: what a Windows program changes under HKEY_CURRENT_USER is there in its next
+#            run (docs/spec/platforms/windows.md#the-registry), on fixtures/registry-kept: a program of our own, 32-bit
+#            and 64-bit, that writes over a value it was given, deletes a value and a key, makes a key, by the A and
+#            the W functions, and says what it finds. Three runs in Node with one SW_SAVES folder, each finding what
+#            the run before left; 60 values in a row stored once, a second later, though the run is killed then; the
+#            same on a virtual clock; without SW_SAVES every run is as the first
+#   registrykeptgfx  the same three runs in headless Chrome, with one browser profile and one port (OPFS)
 #   longestframe  tests/longest-frame.sh: a recipe's [quirks] longest_frame, on fixtures/longest-frame: a 32-bit
 #            program of our own that presents frames with Direct3D 11 and reads four clocks around five long ones,
 #            strict in Node on the host's clock. Built without a recipe every clock moves by all of each. Built with
@@ -516,7 +524,8 @@
 #            mask of 0, targets of mixed formats; comparisons against R32_FLOAT, R16_UNORM and depth textures through
 #            float views (point, linear, sample_c, sample_c_lz, and read without comparison in the same frame);
 #            blending into R32_FLOAT, R16_FLOAT, R32G32_FLOAT and R32G32B32A32_FLOAT targets; draws while another
-#            thread lets go of buffers; draws of patches, left out and counted; depth clipping off and on. Strict in Node: fixtures/d3d11-draws/expected.txt's lines but the GPU's, 18
+#            thread lets go of buffers; draws of patches, left out and counted; an R11G11B10_FLOAT target drawn and blended into, its levels made,
+#            one resolved, one cleared through an unordered access view; depth clipping off and on. Strict in Node: fixtures/d3d11-draws/expected.txt's lines but the GPU's, 20
 #            shaders translated, no record inconsistent (a draw with no pipeline state in its list is one)
 #   d3d11drawsgfx  the same in headless Chrome (WebGPU): all the lines (its targets read back), no WebGPU error, no
 #            draw skipped but those of patches; then again without float32-blendable (the page's without=). GPU=host: on the machine's
@@ -527,6 +536,17 @@
 #            back and a ResizeBuffers while answers are due. Strict in Node, the null back end answering 0, 5 and 40 ms
 #            late (SW_GPU_COUNTS): the lines of fixtures/d3d11-queries/expected.txt, at most 16 answers owed at once
 #   d3d11queriesgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host), and with the device lost
+#   d3d11typed  tests/gfx/d3d11-typed.sh: Direct3D 11's typed buffers by their views (docs/spec/shaders.md#typed-buffers),
+#            on fixtures/d3d11-typed (a program of our own that writes its compute shaders): strict in Node, its lines but
+#            the GPU's, its shaders translated, no record inconsistent
+#   d3d11typedgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): 35 formats read through a view
+#            whose first element is the 3rd, 23 written so (one, of 2 bytes an element, is not and the log says so),
+#            one added to: fixtures/d3d11-typed/expected.txt
+#   d3d11views  tests/gfx/d3d11-views.sh: Direct3D 11's textures seen through views (docs/spec/shaders.md), a program of
+#            our own, in Node (needs llvm-mingw and the built tools)
+#   d3d11viewsgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): a pixel shader writes textures of
+#            five formats, compute shaders integers into textures of four, and atomics; all read back and compared
+#            (needs Chrome too)
 #   d3d11pipes  tests/gfx/d3d11-pipes.sh: a Direct3D 11 program that keeps meeting new pipeline states, as a game does
 #            while it plays (docs/rendering.md#pipelines), on fixtures/d3d11-pipes, for both widths: 400 pipelines
 #            of WebGPU, 20 new a frame. Strict in Node: fixtures/d3d11-pipes/expected.txt's lines but the GPU's, its
@@ -586,7 +606,9 @@
 #            pause and reset; DirectSound 8's buffers, Lock across the end, notifications and a buffer refilled by
 #            halves; COM's DirectSound class; msacm32; capture devices: none) as a 32-bit program in Node, strict: its
 #            lines fixtures/winaudio/expected.txt on the virtual clock (the host's: but the times), the tones of its
-#            recording fixtures/winaudio/tones.txt (tests/audio/tones.py), the same samples on two runs
+#            recording fixtures/winaudio/tones.txt (tests/audio/tones.py), the same samples on two runs; built for 64
+#            bits, the same lines and tones up to COM's classes; at both widths a stream on the host's clock, which a
+#            thread fills while it plays, recorded whole: 3 seconds of counted frames, none missing, none twice
 #   fmodex   tests/audio/fmodex.sh: fixtures/fmodex, a program of ours driving the user's own fmodex.dll (FMOD Ex
 #            4.44, from BioShock Remastered: FMODEX_DLL, its sound banks FMODEX_BANKS) lifted with it, in Node,
 #            strict, on the virtual clock, with each output FMOD has (DirectSound, WinMM, its own WAV writer, none,
@@ -603,6 +625,10 @@
 #            sleeps and signals the main thread, one that spins on Sleep(0), while the main thread presents 120
 #            frames) in Node, strict, on the virtual clock: the times it prints are the frames times 16.667 ms plus
 #            what the main thread waited and slept (fixtures/clockthreads/expected.txt), twice
+#   threadsend  tests/threads-end.sh: what a guest thread held goes with it and what it did last is kept, on
+#            fixtures/threads-end (320 threads started and ended, up to eight at once): in Node its numbers, lines and
+#            files; in headless Chrome (skipped without) the same, the files stored by the page, and Chrome's count
+#            of the page's workers, which must be back at the pool's and the main thread's at the end
 #   waits    tests/waits.sh: what a signal does to the threads that wait, on fixtures/waits (a program of our own, at 32
 #            and 64 bits), strict in Node on the host's clock and a virtual one: a thread that waits goes on when
 #            SetEvent is followed at once by ResetEvent, one of four for an auto-reset event and all four for a
@@ -635,7 +661,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard build layout gen pagebuild spec store bigapp relay servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls win32 win32api win64 win64api win64libs seh32 seh32dll ucrt wasapi winaudio rawinput steer clockthreads waits polls dos atari2600 atari800xl linux microvm avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe d3d11draws pipelines d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx userfolders userfoldersgfx"
+default="guard build layout gen pagebuild spec store bigapp relay servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls win32 win32api win64 win64api win64libs seh32 seh32dll ucrt wasapi winaudio rawinput steer clockthreads threadsend waits polls dos atari2600 atari800xl linux microvm avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe d3d11draws pipelines d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11views d3d11typedgfx d3d11viewsgfx userfolders userfoldersgfx registrykept registrykeptgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -1381,6 +1407,14 @@ for s in ${*:-$default}; do case $s in
           else MINGW=$MINGW D3D11CBS_PARTS=node LINES_SHOWN=5 step d3d11cbs tests/gfx/d3d11-cbs.sh; fi ;;
   d3d11cbsgfx) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11cbsgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW D3D11CBS_PARTS=chrome LINES_SHOWN=5 step d3d11cbsgfx tests/gfx/d3d11-cbs.sh; fi ;;
+  d3d11typed) if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  d3d11typed: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11TYPED_PARTS=node LINES_SHOWN=2 step d3d11typed tests/gfx/d3d11-typed.sh; fi ;;
+  d3d11typedgfx) if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  d3d11typedgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11TYPED_PARTS=chrome LINES_SHOWN=2 step d3d11typedgfx tests/gfx/d3d11-typed.sh; fi ;;
+  d3d11views) if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  d3d11views: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11VIEWS_PARTS=node LINES_SHOWN=2 step d3d11views tests/gfx/d3d11-views.sh; fi ;;
+  d3d11viewsgfx) if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  d3d11viewsgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11VIEWS_PARTS=chrome LINES_SHOWN=2 step d3d11viewsgfx tests/gfx/d3d11-views.sh; fi ;;
   d3d11queries) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11queries: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW D3D11QUERIES_PARTS=node LINES_SHOWN=8 step d3d11queries tests/gfx/d3d11-queries.sh; fi ;;
   d3d11queriesgfx) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11queriesgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
@@ -1407,17 +1441,22 @@ for s in ${*:-$default}; do case $s in
           else MINGW=$MINGW LINES_SHOWN=2 step picture tests/gfx/picture.sh; fi ;;
   audio)  step audio tests/audio/run.sh ;;
   wasapi) LINES_SHOWN=3 step wasapi tests/audio/wasapi.sh ;;
-  winaudio) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then LINES_SHOWN=3 MINGW=$MINGW step winaudio tests/audio/winaudio.sh; else echo "skip  winaudio: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
+  winaudio) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then LINES_SHOWN=5 MINGW=$MINGW step winaudio tests/audio/winaudio.sh; else echo "skip  winaudio: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   fmodex) if [ ! -f "$FMODEX_DLL" ]; then echo "skip  fmodex: no fmodex.dll at FMODEX_DLL=$FMODEX_DLL (BioShock Remastered's Build/Final has one)"
           elif [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  fmodex: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else LINES_SHOWN=4 MINGW=$MINGW FMODEX_DLL=$FMODEX_DLL step fmodex tests/audio/fmodex.sh; fi ;;
   rawinput) step rawinput tests/rawinput.sh ;;
   steer)  LINES_SHOWN=2 step steer tests/steer.sh ;;
   clockthreads) step clockthreads tests/clockthreads.sh ;;
+  threadsend) step threadsend tests/threads-end.sh ;;
   waits)  if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  waits: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW step waits tests/waits.sh; fi ;;
   polls)  if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  polls: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW step polls tests/polls.sh; fi ;;
+  registrykept) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  registrykept: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW REGISTRY_PARTS=node LINES_SHOWN=3 step registrykept tests/registry-kept.sh; fi ;;
+  registrykeptgfx) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  registrykeptgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW REGISTRY_PARTS=chrome LINES_SHOWN=3 step registrykeptgfx tests/registry-kept.sh; fi ;;
   userfolders) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  userfolders: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW USERFOLDERS_PARTS=node LINES_SHOWN=3 step userfolders tests/user-folders.sh; fi ;;
   userfoldersgfx) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  userfoldersgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"

@@ -34,6 +34,8 @@
 //   printed (where a machine's worker spends its time)
 //   SW_GPU_CAPTURE=<folder under out/>: the page's GPU capture (web/gpu/capture.js) written there, with the frame it
 //   ends on as <shots>/gpu-capture.png (SW_GPU_CAPTURE_FROM or SW_GPU_CAPTURE_AT, SW_GPU_CAPTURE_FRAMES: which frames)
+//   WORKERS=1: the page's workers as Chrome counts them, said at the end ("workers: <n> started, <n> at once at most, <n>
+//   at the end")
 //   NET=1: what the page and its workers fetched, said at the end ("network: <requests> requests, <bytes> bytes")
 //   PIPELINES=<file>: the GPU back end's pipelines' record (web/gpu/pipelines.js: this run's pipeline keys, with those of
 //   the runs before it in the profile's OPFS) written there when the app ends: what a recipe's `[shaders] pipelines` ships
@@ -82,9 +84,13 @@ const gpuFlags = process.env.GPU === 'host' ? ['--enable-unsafe-webgpu', '--auto
 // Chrome: google-chrome on Linux, the app's binary on macOS, or CHROME=<path>
 const chromeBin = process.env.CHROME || (process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'google-chrome');
 const chrome = spawn(chromeBin, ['--headless=new', `--remote-debugging-port=${dbg}`, `--user-data-dir=${profile}`, '--no-first-run', '--no-sandbox', '--window-size=1100,720', ...gpuFlags, ...(process.env.CHROME_LOG ? ['--enable-logging=stderr', '--v=0'] : []), ...(process.env.CHROME_ARGS ? process.env.CHROME_ARGS.split(' ') : []), 'about:blank'], { stdio: process.env.CHROME_LOG ? ['ignore', 'ignore', 'inherit'] : 'ignore' });
+const OPENED = 'the page was opened';
+const fetched = { requests: 0, bytes: 0 };   // (NET)
+const live = { started: 0, now: 0, most: 0 };   // (WORKERS: the page's workers)
 let ending = false;
 const done = async (code) => {
   if (ending) return; ending = true;
+  if (process.env.WORKERS) console.log(`workers: ${live.started} started, ${live.most} at once at most, ${live.now} at the end`);
   if (process.env.NET) console.log(`network: ${fetched.requests} requests, ${fetched.bytes} bytes`);
   if (capture) { try { console.log(await (await fetch(`http://127.0.0.1:${port}/capture/end`, { method: 'POST' })).text()); } catch (e) { console.error(`capture: ${e.message}`); } }
   chrome.kill(); server?.kill();
@@ -92,19 +98,26 @@ const done = async (code) => {
   else try { fs.rmSync(profile, { recursive: true, force: true }); } catch {}
   leave(code);
 };
-setTimeout(() => { console.error('timed out'); done(124); }, +(process.env.TIMEOUT || 600) * 1000);
+// how far the run got, for one that TIMEOUT ends: a page that hangs otherwise leaves nothing to look at
+let stage = 'Chrome does not answer', lastLine = null;
+setTimeout(() => { console.error(`timed out: ${stage}${stage === OPENED ? lastLine === null ? ', and printed nothing' : `; its last line: ${lastLine}` : ''}`); done(124); }, +(process.env.TIMEOUT || 600) * 1000);
 // ended from outside (a test that has seen enough, Ctrl-C): Chrome and the server end with it, not after it
 for (const [signal, code] of [['SIGTERM', 143], ['SIGINT', 130]]) process.on(signal, () => done(code));
 if (process.env.DURATION) setTimeout(() => { console.log(`stopping after ${process.env.DURATION} s`); done(0); }, +process.env.DURATION * 1000);
-let targets;
-for (let i = 0; i < 100 && !targets; i++) { await new Promise((r) => setTimeout(r, 200)); try { targets = await (await fetch(`http://127.0.0.1:${dbg}/json`)).json(); } catch {} }
-const page = targets.find((t) => t.type === 'page');
+// Chrome's DevTools answer before it has a page: asked until one of its targets is a page, 60 s at most (a page that is
+// there at once is found at the first answer, as before)
+let page;
+for (let i = 0; i < 300 && !page; i++) {
+  await new Promise((r) => setTimeout(r, 200));
+  try { const targets = await (await fetch(`http://127.0.0.1:${dbg}/json`)).json(); stage = 'Chrome has no page'; page = targets.find((t) => t.type === 'page'); } catch {}
+}
+if (!page) { console.error(`run-chrome: ${stage} after 60 s`); await done(1); }
 if (process.env.STEER) console.log(`steer: DevTools port ${dbg}`);   // (for tools/steer.mjs and tools/where.mjs)
-const ws = new WebSocket(page.webSocketDebuggerUrl);
+const ws = new WebSocket(page.webSocketDebuggerUrl); stage = "Chrome's page does not answer";
 let traceFd = 0, traceN = 0;
 let id = 0, url = '', shotId = 0, exitCode = 0, pipelinesAsked = false; const timed = new Map(); const send = (method, params = {}) => ws.send(JSON.stringify({ id: ++id, method, params }));
 const replies = new Map(); const ask = (method, params = {}) => new Promise((resolve) => { replies.set(id + 1, resolve); send(method, params); });   // (a call whose answer is wanted)
-const workers = [], profiled = new Map(), fetched = { requests: 0, bytes: 0 };
+const workers = [], profiled = new Map();
 ws.onmessage = (e) => {
   const m = JSON.parse(e.data);
   // NET: each worker's requests too (a worker the page's worker starts as well: attached in turn)
@@ -113,6 +126,8 @@ ws.onmessage = (e) => {
     ws.send(JSON.stringify({ id: ++id, sessionId: sid, method: 'Network.enable' }));
     ws.send(JSON.stringify({ id: ++id, sessionId: sid, method: 'Target.setAutoAttach', params: { autoAttach: true, waitForDebuggerOnStart: false, flatten: true } }));
   }
+  if (m.method === 'Target.attachedToTarget') { live.started++; live.most = Math.max(live.most, ++live.now); }
+  if (m.method === 'Target.detachedFromTarget') live.now--;
   if (m.method === 'Network.requestWillBeSent') fetched.requests++;
   if (m.method === 'Network.loadingFinished') fetched.bytes += m.params.encodedDataLength || 0;
   // CPU_PROFILE: each worker as it starts, then its profile
@@ -134,7 +149,7 @@ ws.onmessage = (e) => {
     const x = s.match(/^pisco exit (-?\d+)$/);
     if (x && process.env.PIPELINES && !pipelinesAsked) { pipelinesAsked = true; ask('Runtime.evaluate', { expression: 'window.swPipelines ? window.swPipelines() : ""', returnByValue: true }).then((r) => { const t = r.result?.result?.value || ''; fs.writeFileSync(process.env.PIPELINES, t); console.log(`pipelines: ${Math.max(0, t.split("\n").length - 2)} in ${process.env.PIPELINES}`); ws.onmessage({ data: e.data }); }); return; }
     if (x && process.env.SCREENSHOT) { shotId = ++id; exitCode = +x[1]; ws.send(JSON.stringify({ id: shotId, method: 'Page.captureScreenshot', params: { format: 'png', captureBeyondViewport: true } })); }
-    else if (x) done(+x[1]); else console.log(s);
+    else if (x) done(+x[1]); else { lastLine = s.trimEnd().split('\n').at(-1); console.log(s); }
     if (inputAfter && inputAfter.test(s)) { inputAfter = null; playInput(); }
   }
   if (replies.has(m.id)) { replies.get(m.id)(m); replies.delete(m.id); }
@@ -155,6 +170,7 @@ const playInput = () => { for (const [t, method, params] of JSON.parse(process.e
 ws.onopen = () => {
   send('Runtime.enable'); send('Inspector.enable');
   if (process.env.NET) { send('Network.enable'); send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }); }
+  if (process.env.WORKERS) send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
   if (process.env.INIT_SCRIPT) { send('Page.enable'); send('Page.addScriptToEvaluateOnNewDocument', { source: process.env.INIT_SCRIPT }); }
   if (process.env.CPU_PROFILE) {
     send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
@@ -163,7 +179,7 @@ ws.onopen = () => {
     setTimeout(() => { workers.forEach((sid, n) => { profiled.set(++id, n); ws.send(JSON.stringify({ id, sessionId: sid, method: 'Profiler.stop' })); }); }, to * 1000);
   }
   url = given || replayDir && `http://127.0.0.1:${port}/browser/replay.html?cap=/files/0/${settings.map(([k, v]) => `&${k}=${encodeURIComponent(v)}`).join('')}${process.env.PAGE ? '&' + process.env.PAGE : ''}` || `http://127.0.0.1:${port}/${tree ? `play/${version}/` : 'browser/index.html'}?${tree ? `app=${encodeURIComponent(app)}&autostart=1` : image ? 'image=/files/0/' : `wasm=/files/0/${path.basename(wasm)}&exe=/files/1/${path.basename(exe)}`}&args=${encodeURIComponent(args.join(' '))}${process.env.SW_TRACE ? `&trace=${process.env.SW_TRACE}` : ''}${capture ? '&capture=1' : ''}${settings.map(([k, v]) => `&${k}=${encodeURIComponent(v)}`).join('')}${process.env.PAGE ? '&' + process.env.PAGE : ''}`;
-  send('Page.navigate', { url });
+  send('Page.navigate', { url }); stage = OPENED;
   if (process.env.TRACE) {
     const [at, len] = (process.env.TRACE_AT || '30,10').split(',').map(Number);
     setTimeout(() => { traceFd = fs.openSync(process.env.TRACE, 'w'); fs.writeSync(traceFd, '{"traceEvents":[\n');

@@ -12,7 +12,6 @@
 // when it stops), at the end of the block the mixer was making.
 #include <math.h>
 #include "com.h"
-#include "win32.h"
 #include "../mixer.h"
 #include "dsound_layout.gen.h"
 
@@ -41,10 +40,10 @@ enum { DSBPLAY_LOOPING = 1, DSBSTATUS_PLAYING = 1, DSBSTATUS_LOOPING = 4, DSBLOC
 static const ComInterface device_interface = {"IDirectSound", "", IDirectSound8_methods, 12};
 static const ComInterface buffer_interface = {"IDirectSoundBuffer", "", IDirectSoundBuffer8_methods, 24};
 
-typedef struct { u32 vtable; s32 refs; u32 coop, hwnd; } Device;
+typedef struct { gptr vtable; s32 refs; u32 coop, hwnd; } Device;
 typedef struct { u32 offset; Object *event; } Notify;
 typedef struct Buffer {
-  u32 vtable; s32 refs;
+  gptr vtable; s32 refs;
   int primary;
   u32 flags, bytes; u8 *data;             // a secondary buffer's bytes (guest memory: Lock hands out pointers into them)
   u16 channels, bits; u32 rate, block;    // its format (WAVEFORMATEX); block: bytes a frame
@@ -53,10 +52,10 @@ typedef struct Buffer {
   int playing, looping;
   double pos;                             // the play position, in frames
   Notify *notify; u32 notify_count;       // IDirectSoundNotify's positions, in the order given
-  u32 notify_obj;                         // the IDirectSoundNotify object, made once
+  gptr notify_obj;                        // the IDirectSoundNotify object, made once
   struct Buffer *next;
 } Buffer;
-typedef struct { u32 vtable; s32 refs; Buffer *buffer; } NotifyObj;
+typedef struct { gptr vtable; s32 refs; Buffer *buffer; } NotifyObj;
 static Buffer *buffers;                   // the secondary buffers, for the mixer (mixer_lock)
 static struct { u16 channels, bits; u32 rate; } primary_format = {2, 16, 22050};   // DirectSound's default primary format
 
@@ -142,10 +141,10 @@ u64 rt_dsound_wait_us(Object *const *os, u32 n) {
 static void create(Cpu *c) { // (device GUID or 0, IDirectSound8 **, outer)
   u64 out = ARG(1);
   if (!out) { RET(DSERR_INVALIDPARAM); return; }
-  M32(out) = 0;
+  MP(out) = 0;
   if (ARG(2)) { RET(CLASS_E_NOAGGREGATION); return; }
   Device *d = (Device *)GP(com_new("dsound", &device_interface, sizeof(Device)));
-  d->refs = 1; M32(out) = (u32)(uptr)d;
+  d->refs = 1; MP(out) = (gptr)(uptr)d;
   start_output();
   RET(DS_OK);
 }
@@ -161,14 +160,15 @@ static void enumerate(Cpu *c, int wide) {
     for (int k = 0; k < 3; k++) for (int i = 0; text[k][i]; i++) { if (wide) M16(s + 64 * k + 2 * i) = (u8)text[k][i]; else M8(s + 64 * k + i) = (u8)text[k][i]; }
     M32(s + 192) = 0x5C150000u; M32(s + 196) = 0x0001;   // the device's GUID
   }
-  if (!ARG(0)) { RET(DSERR_INVALIDPARAM); return; }
-  if (rt_guest_call(c, ARG(0), 0, s, s + 160, ARG(1)) & 1) rt_guest_call(c, ARG(0), s + 192, s + 64, s + 128, ARG(1));
+  u64 fn = ARG(0), context = ARG(1);   // (a 64-bit guest's registers are the callback's after it)
+  if (!fn) { RET(DSERR_INVALIDPARAM); return; }
+  if (rt_guest_call(c, fn, 0, s, s + 160, context) & 1) rt_guest_call(c, fn, s + 192, s + 64, s + 128, context);
   RET(DS_OK);
 }
 IMP(dsound, DirectSoundEnumerateA) { enumerate(c, 0); }
 IMP(dsound, DirectSoundEnumerateW) { enumerate(c, 1); }
-IMP(dsound, DirectSoundCaptureCreate) { if (ARG(1)) M32(ARG(1)) = 0; RET(DSERR_NODRIVER); }
-IMP(dsound, DirectSoundCaptureCreate8) { if (ARG(1)) M32(ARG(1)) = 0; RET(DSERR_NODRIVER); }
+IMP(dsound, DirectSoundCaptureCreate) { if (ARG(1)) MP(ARG(1)) = 0; RET(DSERR_NODRIVER); }
+IMP(dsound, DirectSoundCaptureCreate8) { if (ARG(1)) MP(ARG(1)) = 0; RET(DSERR_NODRIVER); }
 IMP(dsound, DirectSoundCaptureEnumerateA) { RET(ARG(0) ? DS_OK : DSERR_INVALIDPARAM); }   // no device: the callback is not called
 IMP(dsound, DirectSoundCaptureEnumerateW) { RET(ARG(0) ? DS_OK : DSERR_INVALIDPARAM); }
 // dsound.dll's ordinals (an import by number: BioShock's exe takes DirectSoundCreate8 as #11)
@@ -185,8 +185,8 @@ ALIAS(dsound, "#12", DirectSoundCaptureCreate8, 12);
 #define DEV ((Device *)GP(ARG(0)))
 IMP(dsound, IDirectSound_QueryInterface) {
   if (!ARG(2)) { RET(E_POINTER); return; }
-  if (com_is_iid(ARG(1), IID_IDirectSound_text) || com_is_iid(ARG(1), IID_IDirectSound8_text) || com_is_iid(ARG(1), IID_IUnknown_text)) { DEV->refs++; M32(ARG(2)) = (u32)ARG(0); RET(DS_OK); return; }
-  M32(ARG(2)) = 0; RET(E_NOINTERFACE);
+  if (com_is_iid(ARG(1), IID_IDirectSound_text) || com_is_iid(ARG(1), IID_IDirectSound8_text) || com_is_iid(ARG(1), IID_IUnknown_text)) { DEV->refs++; MP(ARG(2)) = (gptr)ARG(0); RET(DS_OK); return; }
+  MP(ARG(2)) = 0; RET(E_NOINTERFACE);
 }
 IMP(dsound, IDirectSound_AddRef) { RET(++DEV->refs); }
 IMP(dsound, IDirectSound_Release) { Device *d = DEV; u32 n = (u32)--d->refs; if (!n) { d->vtable = 0; free(d); } RET(n); }
@@ -225,18 +225,21 @@ static int read_format(u64 f, u16 *channels, u16 *bits, u32 *rate, int *is_float
   if (*is_float ? *bits != 32 : (*bits != 8 && *bits != 16 && *bits != 24 && *bits != 32)) return 0;
   return *channels >= 1 && *channels <= 8 && *rate >= 100 && *rate <= 200000 && M16(f + 12) == *channels * *bits / 8;
 }
-// CreateSoundBuffer(DSBUFFERDESC *, IDirectSoundBuffer **, outer). DSBUFFERDESC: size, flags, bytes, reserved, format
+// CreateSoundBuffer(DSBUFFERDESC *, IDirectSoundBuffer **, outer). DSBUFFERDESC: size, flags, bytes, reserved, format,
+// and from DirectX 7 on a GUID
+#define DESC1_SIZE (16 + PTR_SIZE)
+#define DESC_SIZE (DESC1_SIZE + 16)
 IMP(dsound, IDirectSound_CreateSoundBuffer) {
   u64 desc = ARG(1), out = ARG(2);
-  if (!desc || !out || (M32(desc) != 20 && M32(desc) != 36)) { RET(DSERR_INVALIDPARAM); return; }
-  M32(out) = 0;
+  if (!desc || !out || (M32(desc) != DESC1_SIZE && M32(desc) != DESC_SIZE)) { RET(DSERR_INVALIDPARAM); return; }
+  MP(out) = 0;
   u32 flags = M32(desc + 4), bytes = M32(desc + 8);
   if (flags & DSBCAPS_PRIMARYBUFFER) {
     Buffer *b = new_buffer(); b->primary = 1; b->flags = flags; b->playing = 1; b->looping = 1;
-    M32(out) = (u32)(uptr)b; RET(DS_OK); return;
+    MP(out) = (gptr)(uptr)b; RET(DS_OK); return;
   }
   u16 channels, bits; u32 rate; int is_float;
-  if (!read_format(M32(desc + 16), &channels, &bits, &rate, &is_float)) { com_unsure("DirectSound: a buffer of a format that is not PCM or float of 1 to 8 channels"); RET(DSERR_BADFORMAT); return; }
+  if (!read_format(MP(desc + 16), &channels, &bits, &rate, &is_float)) { com_unsure("DirectSound: a buffer of a format that is not PCM or float of 1 to 8 channels"); RET(DSERR_BADFORMAT); return; }
   if (bytes < 4 || bytes > 0x0FFFFFFF) { RET(DSERR_INVALIDPARAM); return; }
   if (flags & DSBCAPS_CTRL3D) { RET(DSERR_UNSUPPORTED); return; }   // no 3D here
   if (rt_trace) rt_log("DirectSound: a buffer of %u bytes, %u Hz, %u bits%s, %u channels, flags 0x%x", bytes, rate, bits, is_float ? " float" : "", channels, flags);
@@ -246,9 +249,9 @@ IMP(dsound, IDirectSound_CreateSoundBuffer) {
   if (bits == 8) memset(b->data, 128, bytes);   // silence
   b->channels = channels; b->bits = bits; b->rate = rate; b->block = channels * bits / 8; b->freq = rate; b->is_float = is_float;
   pthread_mutex_lock(&mixer_lock); b->next = buffers; buffers = b; pthread_mutex_unlock(&mixer_lock);
-  M32(out) = (u32)(uptr)b; RET(DS_OK);
+  MP(out) = (gptr)(uptr)b; RET(DS_OK);
 }
-IMP(dsound, IDirectSound_DuplicateSoundBuffer) { com_unsure("DirectSound: DuplicateSoundBuffer is not implemented"); if (ARG(2)) M32(ARG(2)) = 0; RET(DSERR_UNSUPPORTED); }
+IMP(dsound, IDirectSound_DuplicateSoundBuffer) { com_unsure("DirectSound: DuplicateSoundBuffer is not implemented"); if (ARG(2)) MP(ARG(2)) = 0; RET(DSERR_UNSUPPORTED); }
 
 // ---- IDirectSoundBuffer8 ----
 #define BUF ((Buffer *)GP(ARG(0)))
@@ -259,13 +262,13 @@ static void notify_free(Buffer *b) {   // (mixer_lock held, or the buffer not in
 IMP(dsound, IDirectSoundBuffer_QueryInterface) {
   Buffer *b = BUF;
   if (!ARG(2)) { RET(E_POINTER); return; }
-  if (com_is_iid(ARG(1), IID_IDirectSoundBuffer_text) || com_is_iid(ARG(1), IID_IUnknown_text) || (!b->primary && com_is_iid(ARG(1), IID_IDirectSoundBuffer8_text))) { b->refs++; M32(ARG(2)) = (u32)ARG(0); RET(DS_OK); return; }
+  if (com_is_iid(ARG(1), IID_IDirectSoundBuffer_text) || com_is_iid(ARG(1), IID_IUnknown_text) || (!b->primary && com_is_iid(ARG(1), IID_IDirectSoundBuffer8_text))) { b->refs++; MP(ARG(2)) = (gptr)ARG(0); RET(DS_OK); return; }
   if (com_is_iid(ARG(1), IID_IDirectSoundNotify_text) && (b->flags & DSBCAPS_CTRLPOSITIONNOTIFY) && !b->primary) {
-    if (!b->notify_obj) { NotifyObj *n = (NotifyObj *)GP(com_new("dsound", &IDirectSoundNotify_interface, sizeof(NotifyObj))); n->buffer = b; b->notify_obj = (u32)(uptr)n; }
+    if (!b->notify_obj) { NotifyObj *n = (NotifyObj *)GP(com_new("dsound", &IDirectSoundNotify_interface, sizeof(NotifyObj))); n->buffer = b; b->notify_obj = (gptr)(uptr)n; }
     b->refs++;   // the notify object's references are its buffer's
-    M32(ARG(2)) = b->notify_obj; RET(DS_OK); return;
+    MP(ARG(2)) = b->notify_obj; RET(DS_OK); return;
   }
-  M32(ARG(2)) = 0; RET(E_NOINTERFACE);   // IDirectSound3DBuffer, IDirectSound3DListener: not here
+  MP(ARG(2)) = 0; RET(E_NOINTERFACE);   // IDirectSound3DBuffer, IDirectSound3DListener: not here
 }
 IMP(dsound, IDirectSoundBuffer_AddRef) { RET(++BUF->refs); }
 static u32 release(Buffer *b) {
@@ -341,8 +344,8 @@ IMP(dsound, IDirectSoundBuffer_Lock) {
   if (flags & DSBLOCK_ENTIREBUFFER) n = b->bytes;
   if (off >= b->bytes || !n || n > b->bytes || !ARG(3) || !ARG(4)) { RET(DSERR_INVALIDPARAM); return; }
   u32 first = n < b->bytes - off ? n : b->bytes - off;
-  M32(ARG(3)) = (u32)(uptr)(b->data + off); M32(ARG(4)) = first;
-  if (ARG(5)) M32(ARG(5)) = first < n ? (u32)(uptr)b->data : 0;
+  MP(ARG(3)) = (gptr)(uptr)(b->data + off); M32(ARG(4)) = first;
+  if (ARG(5)) MP(ARG(5)) = first < n ? (gptr)(uptr)b->data : 0;
   if (ARG(6)) M32(ARG(6)) = n - first;
   RET(DS_OK);
 }
@@ -371,26 +374,35 @@ IMP(dsound, IDirectSoundBuffer_Restore) { RET(DS_OK); }   // a buffer here is ne
 // says); each effect asked for is DSFXR_UNALLOCATED
 IMP(dsound, IDirectSoundBuffer_SetFX) { if (ARG(3)) for (u32 i = 0; i < (u32)ARG(1); i++) M32(ARG(3) + 4 * i) = 4; RET(DSERR_CONTROLUNAVAIL); }
 IMP(dsound, IDirectSoundBuffer_AcquireResources) { u64 p = ARG(3); for (u32 i = 0; p && i < (u32)ARG(2); i++) M32(p + 4 * i) = 4; RET(DS_OK); }
-IMP(dsound, IDirectSoundBuffer_GetObjectInPath) { if (ARG(4)) M32(ARG(4)) = 0; RET(DSERR_CONTROLUNAVAIL); }
+IMP(dsound, IDirectSoundBuffer_GetObjectInPath) { if (ARG(4)) MP(ARG(4)) = 0; RET(DSERR_CONTROLUNAVAIL); }
 
 // ---- IDirectSoundNotify: an interface of the buffer's (its references are the buffer's) ----
 #define NOTIFY_BUF (((NotifyObj *)GP(ARG(0)))->buffer)
-IMP(dsound, IDirectSoundNotify_QueryInterface) { M32(R[RSP] + 4) = (u32)(uptr)NOTIFY_BUF; imp_dsound_IDirectSoundBuffer_QueryInterface(c); }
+// the call's first argument changed to the buffer
+#if PTR_SIZE == 4
+#define SET_THIS(b) (M32(R[RSP] + 4) = (u32)(uptr)(b))
+#else
+#define SET_THIS(b) (R[RCX] = (uptr)(b))
+#endif
+// a DSBPOSITIONNOTIFY: the offset, and the event's handle at a pointer's alignment
+#define NOTIFY_OFFSET(p, i) M32((p) + 2 * PTR_SIZE * (i))
+#define NOTIFY_EVENT(p, i) MP((p) + 2 * PTR_SIZE * (i) + PTR_SIZE)
+IMP(dsound, IDirectSoundNotify_QueryInterface) { SET_THIS(NOTIFY_BUF); imp_dsound_IDirectSoundBuffer_QueryInterface(c); }
 IMP(dsound, IDirectSoundNotify_AddRef) { RET(++NOTIFY_BUF->refs); }
 IMP(dsound, IDirectSoundNotify_Release) { RET(release(NOTIFY_BUF)); }
 // SetNotificationPositions(count, DSBPOSITIONNOTIFY *: offset, event): while the buffer is stopped; replaces the earlier ones
 IMP(dsound, IDirectSoundNotify_SetNotificationPositions) {
   Buffer *b = NOTIFY_BUF; u32 n = (u32)ARG(1); u64 p = ARG(2);
   if (n && !p) { RET(DSERR_INVALIDPARAM); return; }
-  for (u32 i = 0; i < n; i++) { u32 o = M32(p + 8 * i); if ((o != DSBPN_OFFSETSTOP && o >= b->bytes) || !rt_handle_get(M32(p + 8 * i + 4))) { RET(DSERR_INVALIDPARAM); return; } }
+  for (u32 i = 0; i < n; i++) { u32 o = NOTIFY_OFFSET(p, i); if ((o != DSBPN_OFFSETSTOP && o >= b->bytes) || !rt_handle_get(NOTIFY_EVENT(p, i))) { RET(DSERR_INVALIDPARAM); return; } }
   pthread_mutex_lock(&mixer_lock);
   if (b->playing) { pthread_mutex_unlock(&mixer_lock); RET(DSERR_INVALIDCALL); return; }
   notify_free(b);
   b->notify = calloc(n ? n : 1, sizeof *b->notify); b->notify_count = n;
   for (u32 i = 0; i < n; i++) {
-    Object *e = rt_handle_get(M32(p + 8 * i + 4));
+    Object *e = rt_handle_get(NOTIFY_EVENT(p, i));
     pthread_mutex_lock(&rt_wait_lock); e->refs++; pthread_mutex_unlock(&rt_wait_lock);   // held as long as the buffer holds it
-    b->notify[i].offset = M32(p + 8 * i); b->notify[i].event = e;
+    b->notify[i].offset = NOTIFY_OFFSET(p, i); b->notify[i].event = e;
   }
   pthread_mutex_unlock(&mixer_lock);
   RET(DS_OK);
@@ -404,7 +416,7 @@ u32 rt_dsound_class(Cpu *c, u64 clsid, u64 iid, u64 out) {
   if (!com_is_iid(clsid, "47d4d946-62e8-11cf-93bc-444553540000") && !com_is_iid(clsid, "3901cc3f-84b5-4fa4-ba35-aa8172b8a09b")) return 0x80040154u;
   if (!com_is_iid(iid, IID_IDirectSound_text) && !com_is_iid(iid, IID_IDirectSound8_text) && !com_is_iid(iid, IID_IUnknown_text)) return E_NOINTERFACE;
   Device *d = (Device *)GP(com_new("dsound", &device_interface, sizeof(Device)));
-  d->refs = 1; M32(out) = (u32)(uptr)d;
+  d->refs = 1; MP(out) = (gptr)(uptr)d;
   start_output();
   return DS_OK;
 }
