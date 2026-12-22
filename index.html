@@ -16,6 +16,12 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>A bind group WebGPU refuses costs its own draws, no longer the frame, and the log names it <span class="d">2026-12-22</span><span class="tag">PR #501</span></h3>
+<p>A group of bindings that WebGPU refuses made the whole list of commands invalid, each frame, and the message did not say
+which draw was at fault. The log now names its shaders and what each slot held, once, and the draws that use it are left
+out and counted. The lists sent before WebGPU answers are still lost. Nothing is checked until the first error, so a run
+without one pays nothing.</p>
+
 <h3>A texture that is cleared and then only read shows the clear, not what it held before <span class="d">2026-12-22</span><span class="tag">PR #497</span></h3>
 <p>A clear of a render target waits for the next draw into it, so that both are one pass. A draw that only sampled that
 texture did not count, and read what the texture held before the clear: in Direct3D 11, Direct3D 12 and Vulkan programs.
