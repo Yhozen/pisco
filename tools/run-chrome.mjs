@@ -166,11 +166,12 @@ const playInput = () => { for (const [t, method, params] of JSON.parse(process.e
   if (method === 'Page.captureScreenshot') timed.set(id + 1, `${process.env.SHOTS || 'shot'}-input-${t}.png`);   // saved as SHOTS_AT's are
   send(method, params);
 }, t * 1000); };
-ws.onopen = () => {
+ws.onopen = async () => {
   send('Runtime.enable'); send('Inspector.enable');
   if (process.env.NET) { send('Network.enable'); send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }); }
   if (process.env.WORKERS) send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
-  if (process.env.INIT_SCRIPT) { send('Page.enable'); send('Page.addScriptToEvaluateOnNewDocument', { source: process.env.INIT_SCRIPT }); }
+  // (answered before the page is opened: a page opened at once came without the script in 10 of 16 runs)
+  if (process.env.INIT_SCRIPT) { await ask('Page.enable'); await ask('Page.addScriptToEvaluateOnNewDocument', { source: process.env.INIT_SCRIPT }); }
   if (process.env.CPU_PROFILE) {
     send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
     const [from, to] = (process.env.CPU_PROFILE_AT || '30,60').split(',').map(Number);
