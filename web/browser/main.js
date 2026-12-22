@@ -53,11 +53,11 @@ import { startVideo as mediaVideo, startAudio as mediaAudio } from './media.js';
 import { fetchAhead } from './ahead.js';
 import { startNetRing } from '../net-ring.mjs';
 import { wsBackend } from '../net-ws.mjs';
+import { keeper, noticeLine } from './kept.js';
 const q = new URLSearchParams(location.search);
 const status = document.getElementById('status'), out = document.getElementById('out'), canvas = document.getElementById('screen');
-// the workers' messages to this page: on a channel of its own (two players on one origin do not hear each other)
-const channel = `pisco-${crypto.randomUUID()}`, bus = new BroadcastChannel(channel);
-const workers = [];
+const workers = [];   // (held here while they live)
+const pooled = new Map(); let pooledCount = 0;   // the pool's and the guest threads', by a number of their own
 let line = '';
 const POOL = 32; // guest threads come from workers the page starts ahead of time (see worker.js)
 let ctl, boot, memory, device, dir, drive = null, folder = null, wide = false;   // wide: a 64-bit memory (wasm64)
@@ -150,7 +150,7 @@ function render() {
 }
 const log = (s) => { console.log(s); print(s + '\n'); player.recent.push(s); };   // (the page's own lines: in a crash's report too)
 const readAhead = fetchAhead(counted);   // the pieces a worker is about to read
-const startPooled = (slot) => { const w = new Worker(new URL('worker.js', import.meta.url), { type: 'module' }); workers.push(w); w.onmessage = (e) => { if (e.data.ahead) readAhead(e.data.ahead); }; w.postMessage({ ...boot, pool: { ctl, slot } }); };
+const startPooled = (slot) => { const w = new Worker(new URL('worker.js', import.meta.url), { type: 'module' }), worker = ++pooledCount; pooled.set(worker, w); w.onmessage = (e) => heard(e.data.app); w.postMessage({ ...boot, pool: { ctl, slot, worker } }); };
 const capture = q.get('capture') === '1', hashFrames = q.get('hash') === '1', clockStep = +(q.get('SW_CLOCK') || 0), probe = q.get('probe');
 const post = (path, body, headers = {}) => fetch(path, { method: 'POST', body, headers }).catch(() => {});
 
@@ -381,7 +381,7 @@ let scripted = null, playKeys = null, playWin32 = null;
 window.swKeys = (list) => { scripted = list; if (playKeys) playKeys(list); if (playWin32) playWin32(list); };
 
 // ---- the app's persistent storage (S:\): OPFS, one folder per app ----
-let storeDir = null, storeQueue = Promise.resolve(), pageState = null;   // (pageState: &state=, web/browser/state.js)
+let storeDir = null, pageState = null;   // (pageState: &state=, web/browser/state.js)
 async function openStore(key) {
   const root = await navigator.storage.getDirectory();
   const top = await root.getDirectoryHandle('pisco', { create: true });
@@ -395,14 +395,15 @@ async function openStore(key) {
   }
   return files;
 }
-function persist(m) {
-  if (pageState?.saves) { storeQueue = storeQueue.then(() => pageState.persist(m)).catch((e) => log(`state: ${e.message}`)); return; }
-  storeQueue = storeQueue.then(async () => {
-    if (!storeDir) return;
-    if (m.save) { const h = await storeDir.getFileHandle(encodeURIComponent(m.save.name), { create: true }); const w = await h.createWritable(); await w.write(m.save.data); await w.close(); console.log(`storage: saved ${m.save.name} (${m.save.data.length} bytes)`); tell('save', { name: m.save.name, bytes: m.save.data.length, where: 'opfs' }); }
-    else { await storeDir.removeEntry(encodeURIComponent(m.remove)).catch(() => {}); console.log(`storage: removed ${m.remove}`); }
-  }).catch((e) => log(`storage: ${e.message}`));
+async function storeFile(m) {
+  if (pageState?.saves) return pageState.persist(m);
+  if (!storeDir) throw new Error('this browser gives the page no storage');
+  if (m.save) { const h = await storeDir.getFileHandle(encodeURIComponent(m.save.name), { create: true }); const w = await h.createWritable(); await w.write(m.save.data); await w.close(); console.log(`storage: saved ${m.save.name} (${m.save.data.length} bytes)`); tell('save', { name: m.save.name, bytes: m.save.data.length, where: 'opfs' }); }
+  else { await storeDir.removeEntry(encodeURIComponent(m.remove)).catch(() => {}); console.log(`storage: removed ${m.remove}`); }
 }
+// in the order they come; a save that is not kept is said over the picture, and as `save-failed` to the page around
+const sayOver = noticeLine(document);
+const kept = keeper({ store: storeFile, log, notice: (text) => { sayOver(text); tell('save-failed', { message: text }); } });
 
 // ---- the pipelines' record (docs/rendering.md#pipelines): the GPU back end's pipeline keys of the runs so far, kept
 // in this origin's OPFS (pisco-pipelines/<the app's storage key>.txt.gz, gzipped: 16,384 pipelines are about 10 MB
@@ -518,7 +519,7 @@ const soundState = () => tell('sound', { state: audioCtx.state, muted, volume })
 function again(start, args) {
   const p = new URLSearchParams(location.search); p.set('autostart', start ? '1' : '0');
   if (args !== undefined) p.set('args', args);
-  storeQueue.then(() => location.replace(`${location.pathname}?${p}`));
+  kept.settled().then(() => location.replace(`${location.pathname}?${p}`));
 }
 let nextArgs = null;
 addEventListener('message', (e) => {
@@ -534,13 +535,16 @@ addEventListener('message', (e) => {
   else if (m.type === 'mute') { muted = m.muted !== false; applyVolume(); if (audioCtx) soundState(); }
   else if (PLAYER === 2 && ['snapshot', 'snapshots', 'restore'].includes(m.type)) {
     const r = pageState ? pageState.command(m) : tell('no-state', { why: 'this run keeps no state file', asked: m.type });
-    if (r?.reload) { const p = new URLSearchParams(location.search); p.set('autostart', '1'); for (const [k, v] of Object.entries(r.reload)) p.set(k, v); storeQueue.then(() => pageState.settled()).then(() => location.replace(`${location.pathname}?${p}`)); }
+    if (r?.reload) { const p = new URLSearchParams(location.search); p.set('autostart', '1'); for (const [k, v] of Object.entries(r.reload)) p.set(k, v); kept.settled().then(() => pageState.settled()).then(() => location.replace(`${location.pathname}?${p}`)); }
   }
   else if (m.type === 'volume') { volume = Math.max(0, Math.min(1, +m.volume || 0)); applyVolume(); if (audioCtx) soundState(); }
 });
 
-bus.onmessage = (e) => {
-  const m = e.data;
+// What the app's workers say, each on its own port to this page: what one said first is read first, and nobody else gets
+// it. (It was a BroadcastChannel: every other worker got each message too, a stored file's bytes with it, and one that
+// waits or runs in the app's code never takes them: they stayed in memory until it ended)
+function heard(m) {
+  if (m.ahead) { readAhead(m.ahead); return; }
   pageState?.bus(m);
   if (m.out !== undefined) {
     print(m.out); line += m.out;
@@ -549,6 +553,9 @@ bus.onmessage = (e) => {
   }
   if (m.fetched !== undefined) counted(m.fetched);
   if (m.refill !== undefined) startPooled(m.refill);
+  // a guest thread has ended: its worker goes too, with its module's instance (some 15 MB; a game may start a thread
+  // every few seconds). What it sent before, its last lines and the files it stored, came before this on the same port
+  if (m.over !== undefined) { pooled.get(m.over)?.terminate(); pooled.delete(m.over); }
   if (m.gpu !== undefined) {
     if (!device) { log('gpu: no WebGPU device: the app cannot draw'); return; }
     drawn = true;
@@ -572,7 +579,7 @@ bus.onmessage = (e) => {
   if (m.frame !== undefined) netRing?.send(m.frame);
   if (m.media?.video) (videoDecoders ??= mediaVideo(memory, { log }))(m.media.video);   // the Android runtime's (web/browser/media.js)
   if (m.media?.audio) (audioDecoders ??= mediaAudio(memory, { log }))(m.media.audio);
-  if (m.save !== undefined || m.remove !== undefined) persist(m);
+  if (m.save !== undefined || m.remove !== undefined) kept.put(m);
   if (m.input !== undefined) startInput(m.input);
   if (m.win32input !== undefined) startWin32Input(m.win32input);
   if (m.console !== undefined) startConsole(m.console);
@@ -595,9 +602,9 @@ bus.onmessage = (e) => {
     if (window.swGpu?.constantsLine?.()) console.log(window.swGpu.constantsLine());   // (a Direct3D 11 app's: web/gpu/layouts.js)
     // what the app stored last is written to OPFS first (an app that saves as it quits: Narbacular Drop's system.opt)
     // (and the frames still being read back are given to the page first: hash=1, capture=1)
-    storeQueue.then(() => pageState?.settled()).then(() => window.swGpu?.settled?.()).then(() => { gpuCapture?.end(); return gpuCapture?.sent(); }).catch(() => {}).then(() => { ended(m.exit, m.crash); console.log(`pisco exit ${m.exit}`); bus.postMessage({ stop: true }); });
+    kept.settled().then(() => pageState?.settled()).then(() => window.swGpu?.settled?.()).then(() => { gpuCapture?.end(); return gpuCapture?.sent(); }).catch(() => {}).then(() => { ended(m.exit, m.crash); console.log(`pisco exit ${m.exit}`); });
   }
-};
+}
 
 // ---- before anything is fetched: what the browser lacks. Shared memory needs cross-origin isolation; an app that
 // draws needs WebGPU (its config says so: web/image.mjs; &needs=webgpu, before the config is read); a machine's app
@@ -742,7 +749,7 @@ async function run(image) {
   // a Linux app: its processes (web/kernel.mjs), each a worker this page starts (the first, a fork's, an execve's)
   const kernel = WebAssembly.Module.exports(module).some((e) => e.name === 'rt_fork_resume') ? createKernel() : null, programs = image?.config.programs || null;
   boot = { module, memory, dir: typeof dir === 'function' ? null : dir, drive, driveIndex: image?.driveIndex || null, files: image?.files || null, folder, tids, args, env, store,
-    t0: performance.timeOrigin, kernel, programs, side, lifted: new Map(compiledLifted), channel, wide: !!memInfo?.memory64 };
+    t0: performance.timeOrigin, kernel, programs, side, lifted: new Map(compiledLifted), wide: !!memInfo?.memory64 };
   for (let i = 0; i < (image?.settings.pool ?? POOL); i++) startPooled(i);
   const compiled = new Map();
   const moduleOf = (digest) => { if (!compiled.has(digest)) compiled.set(digest, image.blob(digest).then((b) => WebAssembly.compile(b))); return compiled.get(digest); };
@@ -753,7 +760,7 @@ async function run(image) {
     const w = new Worker(new URL('worker.js', import.meta.url), { type: 'module' }); workers.push(w);
     let taken = false, left; const leaving = new Promise((r) => { left = r; });   // (its memory taken by its execve's program)
     w.onmessage = async (e) => {
-      if (e.data.ahead) { readAhead(e.data.ahead); return; }
+      if (e.data.app) { heard(e.data.app); return; }
       const m = e.data, one = () => new Int32Array(new SharedArrayBuffer(4)).fill(1);
       pageState?.message?.(m);
       // a fork or an execve: the process waits (worker.js) until its new memory is made, or could not be (the browser

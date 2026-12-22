@@ -42,6 +42,9 @@ folder `GetTempPath` and the environment (`TEMP`, `TMP`) name is outside the use
   (under its new name; the old name is kept no longer), and at the process's end when it is still open. A file the
   app deletes is kept no longer. The app does not wait for the host: a host may store the file after the call
   returns.
+- **When it cannot be kept** (the browser's storage is full), the app is not told: it has gone on. The page tells the
+  player, in a line over the picture that stays, in full screen too, until the file is stored. It tries again before
+  the next thing the app writes or removes, and once by itself 20 seconds later. The file kept before stays as it was.
 - **Whole or not at all.** A host must not leave part of a file: when a run ends while a file is being stored (the
   tab is closed, the process is stopped), the next run finds the file as it was kept before, or not at all if it
   never was. The page writes a file to OPFS through a writable stream, which replaces the file when it is closed;
@@ -68,6 +71,35 @@ folder `GetTempPath` and the environment (`TEMP`, `TMP`) name is outside the use
 matched without regard to case. A key exists when a value is in it or below it, and its subkeys are the keys of
 the values below it, listed by name; every other key is missing. `base/windows-x86` and `base/windows-x64` read the
 same registry.
+
+## The registry
+
+What an app changes under `HKEY_CURRENT_USER` is there in its next run, in both bases: many programs keep their
+options there.
+
+- **What is kept:** how `HKEY_CURRENT_USER` differs from what the app is given: a value the app wrote, a key it made, a
+  value or a key it deleted. A value written as the app was given it is no difference and is not kept: a later image
+  that gives another value then shows its own. What the app writes under another root (`HKEY_LOCAL_MACHINE`) is there
+  for the run only.
+- **Types:** `REG_DWORD`, `REG_SZ`, and `REG_EXPAND_SZ`, which is read back as `REG_SZ`. A value of another type is not
+  taken at all, for the run either: the call succeeds and `SW_TRACE` logs `not kept`.
+- **The order at the start:** the base's values, the recipe's (`SW_REGISTRY`), then what was kept, which wins. What
+  was deleted stays deleted.
+- **When.** One second after the app's last change, ten after its first one that is not yet kept at the latest; in
+  `RegFlushKey`; and at the process's end. On a virtual clock the seconds are that clock's. As with a file, a host
+  may store it after the call returns. A run stopped from outside (a closed tab) loses what it changed after that.
+- **Where.** With the app's other kept files and by the same calls ([host.md](../host.md): `store_save`), as one file,
+  `registry/current-user.txt`: in Node `@registry/current-user.txt` in the `SW_SAVES` folder. So it is stored whole or
+  not at all, a store that fails is handled as a file's is ([what is kept](#what-is-kept)), and it goes when the
+  app's saves are removed. No path of the app's leads to it. A host that keeps nothing (Node without `SW_SAVES`)
+  leaves every run as the first.
+- **Its text**, a line each after the line `pisco registry 1`, with tabs between the fields: `set`, key, name, `dword`
+  or `sz`, value; or `deleted`, key, name. A tab, a line end, a carriage return and a backslash in a
+  field are written `\t`, `\n`, `\r` and `\\`. A key that was made and holds nothing has its default value (an empty
+  name), `dword` 0. A file that begins otherwise is left out, with a line in the log.
+- `RegDeleteKey` deletes a key with its values, and refuses one that has subkeys (`ERROR_ACCESS_DENIED`).
+
+`fixtures/registry-kept` checks it at 32 and 64 bits (`tests/run.sh registrykept registrykeptgfx`).
 
 ## The version of Windows
 

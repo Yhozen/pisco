@@ -27,7 +27,7 @@ import { memWrite, memFill, memCopy, memWait } from './memops.js';
 import { isExplicit, readShader, readSampler, readPipeline, readPass, readDraw, shaderInterface } from './records.js';
 import { translate, isDxbc } from './dxbc2wgsl.js';
 import { isSpirv, shaderDigest, psoTrailer } from './spirv.js';
-import { nullPipelines } from './pipelines.js';
+import { nullPipelines, isPatches } from './pipelines.js';
 import { Counts, EXECUTE_LATE } from './counts.js';
 import { sentBook, rangesWith, rangesWithout, word4, WRITE_ONLY } from './sent.js';
 import { parseRootSignature } from './backend.js';
@@ -71,11 +71,13 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
   const countsAfter = process.env.SW_GPU_COUNTS === undefined ? -1 : +process.env.SW_GPU_COUNTS; let asks = 0;
   const counts = new Counts(ring, (id) => res.get(id), (r, offset, n) => book.stale(r, offset, n));
   const findVA = (va) => { const e = vas[vasPast(va) - 1]; return e && va < e[1] ? { r: e[2], offset: va - e[0] } : null; };
-  // (a draw or dispatch with no pipeline state said before it in its list: the page's back end skips it)
+  // (a draw or dispatch with no pipeline state said before it in its list: the page's back end skips it; one of patches
+  // needs none, and is counted: that back end leaves it out)
+  let patches = 0;
   const DRAWS = new Set([GPU.L_DRAW, GPU.L_DRAW_INDEXED, GPU.L_DRAW_INDEXED_X, GPU.L_DRAW_INDIRECT, GPU.L_DRAW_INDEXED_INDIRECT, GPU.L_DISPATCH, GPU.L_DISPATCH_INDIRECT]);
   const pipes = nullPipelines(GPU);   // (the pipelines the page's back end would make for the lists' draws, pipelines.js)
   async function execute(w) {
-    let replay = 0, pso = false; pipes.begin();
+    let replay = 0, pso = false, topology = 4; pipes.begin();
     const active = new Set(); let counted = 0;   // (SW_GPU_COUNTS)
     // a segment's reads of buffers and the GPU's writes of those the app cannot read (held from then on), as the page's
     const uploads = new Map(), holding = new Map();
@@ -128,6 +130,7 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
       if (op === GPU.L_REPLAY) { replay = a[0]; continue; }
       switch (op) {   // (state, which a replay sets too)
       case GPU.L_PSO: pso = true; continue;
+      case GPU.L_TOPOLOGY: topology = a[0]; continue;
       case GPU.L_ROOTSIG: rs[a[0]] = rootsigs.get(a[1]) ?? null; args[a[0]] = []; continue;
       case GPU.L_TABLE: args[a[0]][a[1]] = { table: u64(a[2], a[3]) }; continue;
       case GPU.L_ROOT_VIEW: args[a[0]][a[1]] = { va: u64(a[3], a[4]) }; continue;
@@ -142,6 +145,7 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
         else if (op === GPU.L_QUERY_RESOLVE) counts.resolve(a[0], a[1], a[2], a[3], a[4], u64(a[5], a[6]));
         else if (active.size && DRAWS.has(op) && op !== GPU.L_DISPATCH && op !== GPU.L_DISPATCH_INDIRECT) counts.draw(counted++, active);
       }
+      if (isPatches(topology) && DRAWS.has(op) && op !== GPU.L_DISPATCH && op !== GPU.L_DISPATCH_INDIRECT) { patches++; continue; }
       if (!pso && DRAWS.has(op)) wrong(`a ${L[op]} with no pipeline state before it in its command list`);
       switch (op) {
       case GPU.L_DRAW: listDraws++; reads(0, 1); break;
@@ -330,5 +334,5 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
       + `${count.bufferWrites} buffer and ${count.textureWrites} texture writes (${count.bytes} bytes), ${presents} presents; ${count.errors} of the records were inconsistent` : ''),
     // one line about the pipelines the lists' draws need (pipelines.js nullPipelines), or '' if there were none
     queriesLine: () => counts.line(),   // (with SW_GPU_COUNTS)
-    pipelinesLine: () => (pipes.stats.made ? `gpu pipelines (null back end): ${pipes.stats.made} different pipelines drawn with${pipes.stats.foresight.pixel + pipes.stats.foresight.vertex ? `; ${pipes.stats.foresight.vertex} vertex and ${pipes.stats.foresight.pixel} pixel shaders made before their pipelines` : ''}` : '') };
+    pipelinesLine: () => (pipes.stats.made ? `gpu pipelines (null back end): ${pipes.stats.made} different pipelines drawn with${pipes.stats.foresight.pixel + pipes.stats.foresight.vertex ? `; ${pipes.stats.foresight.vertex} vertex and ${pipes.stats.foresight.pixel} pixel shaders made before their pipelines` : ''}${patches ? `; ${patches} draws of patches left out` : ''}` : '') };
 }
