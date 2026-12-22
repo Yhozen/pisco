@@ -70,6 +70,11 @@ int rt_module_free(Cpu *c, const ModuleDef *m);           // FreeLibrary: an on-
 #define FRET(v) fpush(c, (double)(float)(v))
 #define RET(v) (R[RAX] = (u32)(v))
 #define RET64(v) do { u64 v_ = (u64)(v); R[RAX] = (u32)v_; R[RDX] = (u32)(v_ >> 32); } while (0)
+// A 64-bit integer argument in place n takes two places, so what follows it is one further on: AFTER64(n) is the argument
+// that is the nth for a 64-bit app. (A 64-bit result: RET64, never RET, which leaves its upper half as it was.)
+#define GUEST_SIZE_MAX 0xFFFFFFFFull   // the largest size_t: _TRUNCATE
+#define ARG64(n) (ARG(n) | ARG((n) + 1) << 32)
+#define AFTER64(n) ARG((n) + 1)
 #define MP(a) M32(a)   // a pointer-sized value in guest memory
 #define PTR_SIZE 4
 #else
@@ -85,6 +90,9 @@ int rt_module_free(Cpu *c, const ModuleDef *m);           // FreeLibrary: an on-
 #define FRET(v) do { float v_ = (v); memset(&X[0], 0, 16); X[0].ps[0] = v_; } while (0)
 #define RET(v) (R[RAX] = (u64)(v))
 #define RET64(v) RET(v)
+#define GUEST_SIZE_MAX (~0ull)
+#define ARG64(n) ARG(n)
+#define AFTER64(n) ARG(n)
 #define MP(a) M64(a)
 #define PTR_SIZE 8
 #endif
@@ -123,6 +131,8 @@ extern void (*rt_exit_hook)(void);   // called once when the process ends, befor
 void rt_exit_process(u32 code);       // core.c: the hook, then the host ends the process
 
 // ---- memory ----
+u64 rt_memory_end(void);              // the end of the memory handed out so far (the module's own goes on past it)
+u64 rt_memory_take(u64 size, u64 align, u64 *from); int rt_memory_past(u64 top);   // rt/core.c: the only ones that grow it
 u64 rt_valloc(u64 size, u64 align); // zeroed guest memory, never freed (VirtualAlloc, stacks, TEBs)
 void rt_vfree(u64 addr);
 void rt_zero_pages(u64 at, u64 size); // whole pages, writing only those that are not zero (rt/core.c)

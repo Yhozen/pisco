@@ -37,6 +37,10 @@ IMP(winmm, mixerClose) { RET(MMSYSERR_BADDEVICEID); }
 IMP(winmm, mixerGetLineInfoA) { RET(MMSYSERR_BADDEVICEID); }
 IMP(winmm, mixerGetLineControlsA) { RET(MMSYSERR_BADDEVICEID); }
 IMP(winmm, mixerGetControlDetailsA) { RET(MMSYSERR_BADDEVICEID); }
+IMP(winmm, mixerGetDevCapsW) { RET(MMSYSERR_BADDEVICEID); }
+IMP(winmm, mixerGetLineInfoW) { RET(MMSYSERR_BADDEVICEID); }
+IMP(winmm, mixerGetLineControlsW) { RET(MMSYSERR_BADDEVICEID); }
+IMP(winmm, mixerGetControlDetailsW) { RET(MMSYSERR_BADDEVICEID); }
 IMP(winmm, mixerSetControlDetails) { RET(MMSYSERR_BADDEVICEID); }
 IMP(winmm, mciSendCommandA) { RET(275); }   // MCIERR_DEVICE_NOT_INSTALLED
 IMP(winmm, waveInGetNumDevs) { RET(0); }
@@ -44,6 +48,7 @@ IMP(winmm, waveInGetDevCapsA) { RET(MMSYSERR_BADDEVICEID); }
 IMP(winmm, waveInGetDevCapsW) { RET(MMSYSERR_BADDEVICEID); }
 IMP(winmm, waveInOpen) { if (ARG(0)) MP(ARG(0)) = 0; RET(MMSYSERR_BADDEVICEID); }
 IMP(winmm, waveInClose) { RET(MMSYSERR_INVALHANDLE); }   // no handle was ever given out
+IMP(winmm, waveInMessage) { RET(MMSYSERR_INVALHANDLE); }
 IMP(winmm, waveInStart) { RET(MMSYSERR_INVALHANDLE); }
 IMP(winmm, waveInReset) { RET(MMSYSERR_INVALHANDLE); }
 IMP(winmm, waveInAddBuffer) { RET(MMSYSERR_INVALHANDLE); }

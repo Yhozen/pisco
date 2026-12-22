@@ -64,4 +64,5 @@ Initialize: 0x0
 CoCreateInstance(CLSID_MMDeviceEnumerator): 0x80040154
 acmFormatSuggest(IMA ADPCM to PCM): 512
 acmStreamOpen(IMA ADPCM to PCM): 512, no handle
+without a stream, acmStreamSize: 5; without a mixer or a capture device, mixerGetDevCapsW: 2, mixerGetLineInfoW: 2, waveInMessage: 5
 time: the end at 3970 ms
