@@ -22,6 +22,12 @@
 //    - three targets of three formats (R8G8B8A8_UNORM, R32_FLOAT, R16G16_FLOAT), three outputs: each its own
 //    - targets 0 and 2 bound and 1 empty, three outputs (red, yellow, blue): left red and blue
 //    - target 0 empty, a depth buffer, a pixel shader that writes red: no colour, the depth only: left K
+//    Clears of one half (half_clears, once, before the frames). ClearDepthStencilView clears the depth, the stencil or
+//    both. A copy between the clear and the next draw makes the back end run the clear as a pass of its own, and that
+//    pass must load the half that is not cleared. The left half gets depth 0.5 and stencil 1; the probe is at 0.6:
+//    - the stencil alone, from 1 to 0, then the probe where the stencil is 0: the left half fails the depth test and
+//      is left K, the right half is green
+//    - the depth alone, to 1, then the probe where the stencil is 1: the left half is green, the right half K
 // 2. Comparisons. WebGPU compares only against a texture of a depth format; Direct3D 11 also against R32_FLOAT and
 //    R16_UNORM. A shadow map of 2 x 1 texels, 0.25 and 0.75, is compared with 0.5 (less-equal: a texel passes when
 //    0.5 <= it), at v = 0.5 and:
@@ -213,6 +219,35 @@ static void draw_case(const Case *c, const float k[4]) {
   ID3D11DeviceContext_PSSetShader(ctx, green, 0, 0); draw(Q_PROBE);
 }
 
+// ---- clears of one half ----
+// (all of it is here: two passes over a 4 x 4 target, once, before the frames; the pixel shader is `green`)
+static ID3D11DepthStencilState *stencil_state(D3D11_COMPARISON_FUNC func, D3D11_STENCIL_OP pass) {
+  D3D11_DEPTH_STENCIL_DESC d = {0}; d.DepthEnable = d.StencilEnable = TRUE; d.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL; d.DepthFunc = D3D11_COMPARISON_LESS; d.StencilReadMask = d.StencilWriteMask = 255;
+  d.FrontFace.StencilFunc = func; d.FrontFace.StencilPassOp = pass; d.FrontFace.StencilFailOp = d.FrontFace.StencilDepthFailOp = D3D11_STENCIL_OP_KEEP; d.BackFace = d.FrontFace;
+  ID3D11DepthStencilState *s; check(ID3D11Device_CreateDepthStencilState(dev, &d, &s), "CreateDepthStencilState (stencil)");
+  return s;
+}
+static void half_clears(void) {
+  static const float k[4] = {0.2f, 0.4f, 0.6f, 1};
+  static const char *const what[2] = {"the stencil alone", "the depth alone"};
+  ID3D11Texture2D *t = texture(4, 4, DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_BIND_RENDER_TARGET), *ds = texture(4, 4, DXGI_FORMAT_D24_UNORM_S8_UINT, D3D11_BIND_DEPTH_STENCIL);
+  ID3D11RenderTargetView *rtv = rtv_of(t, DXGI_FORMAT_R8G8B8A8_UNORM); ID3D11DepthStencilView *dsv = dsv_of(ds, DXGI_FORMAT_D24_UNORM_S8_UINT);
+  ID3D11DepthStencilState *put = stencil_state(D3D11_COMPARISON_ALWAYS, D3D11_STENCIL_OP_REPLACE), *equal = stencil_state(D3D11_COMPARISON_EQUAL, D3D11_STENCIL_OP_KEEP);
+  viewport_at(0, 0, 4, 4);
+  for (int c = 0; c < 2; c++) {
+    unsigned char b[2][4], other[4];
+    ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &rtv, dsv); ID3D11DeviceContext_ClearRenderTargetView(ctx, rtv, k);
+    ID3D11DeviceContext_ClearDepthStencilView(ctx, dsv, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1, c ? 0 : 1);
+    ID3D11DeviceContext_OMSetDepthStencilState(ctx, put, 1); ID3D11DeviceContext_PSSetShader(ctx, 0, 0, 0); draw(Q_CASE);   // (the left half: depth 0.5, stencil 1)
+    ID3D11DeviceContext_ClearDepthStencilView(ctx, dsv, c ? D3D11_CLEAR_DEPTH : D3D11_CLEAR_STENCIL, 1, 0);
+    read_texel(t, 0, 0, other, 4);   // (a copy: the clear is made before it, not by the pass of the next draw)
+    ID3D11DeviceContext_OMSetDepthStencilState(ctx, equal, c ? 1 : 0); ID3D11DeviceContext_PSSetShader(ctx, green, 0, 0); draw(Q_PROBE);
+    for (int side = 0; side < 2; side++) read_texel(t, side ? 3 : 0, 1, b[side], 4);
+    printf("draws: gpu cleared: %s: %u %u %u %u, %u %u %u %u\n", what[c], b[0][0], b[0][1], b[0][2], b[0][3], b[1][0], b[1][1], b[1][2], b[1][3]);
+  }
+  ID3D11DeviceContext_OMSetDepthStencilState(ctx, 0, 0);
+}
+
 int main(int argc, char **argv) {
   int frames = 4;
   for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "--frames") && i + 1 < argc) frames = atoi(argv[i + 1]);
@@ -323,6 +358,9 @@ int main(int argc, char **argv) {
 
   // ---- the frames ----
   static const float black[4] = {0, 0, 0, 1}; UINT stride = 20, zero = 0; ID3D11ShaderResourceView *no_srv = 0;
+  ID3D11DeviceContext_IASetInputLayout(ctx, layout); ID3D11DeviceContext_IASetPrimitiveTopology(ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+  ID3D11DeviceContext_IASetVertexBuffers(ctx, 0, 1, &vb, &stride, &zero); ID3D11DeviceContext_VSSetShader(ctx, vs, 0, 0);
+  half_clears();
   for (int f = 0; f < frames; f++) {
     pump();
     int last = f + 1 == frames;   // (the frames before write the maps' two texels the other way round)

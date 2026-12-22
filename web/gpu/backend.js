@@ -970,6 +970,12 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // (st.rts and st.dsv are new arrays at each change of targets, and resources do not change inside a segment: the
     // same arrays as the open pass's are its targets)
     let passRts = null, passDsv = null;
+    // a depth-stencil target's attachment: ClearDepthStencilView may clear the depth, the stencil or both, and the half
+    // it leaves alone is loaded, in a pass with draws and in one that only clears
+    const depthAttachment = (v, f, cl) => {
+      const at = { view: v, depthLoadOp: cl.depth !== undefined ? 'clear' : 'load', depthClearValue: cl.depth ?? 1, depthStoreOp: 'store' };
+      return f.includes('stencil') ? Object.assign(at, { stencilLoadOp: cl.stencil !== undefined ? 'clear' : 'load', stencilClearValue: cl.stencil ?? 0, stencilStoreOp: 'store' }) : at;
+    };
     const beginPass = () => {
       if (pass && st.rts === passRts && st.dsv === passDsv) return true;
       const colors = st.rts.map(rtView), depth = st.dsv && st.dsv[0] ? dsView(st.dsv) : null;
@@ -979,9 +985,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const any = colors.find(Boolean) || depth; if (!any) return false;
       const desc = { colorAttachments: colors.map((c) => c && (clears.has(c.key) ? { view: c.v, depthSlice: c.depthSlice, loadOp: 'clear', clearValue: clears.get(c.key), storeOp: 'store' } : { view: c.v, depthSlice: c.depthSlice, loadOp: 'load', storeOp: 'store' })) };
       if (depth) {
-        const cl = clears.get(depth.key) || {}, hasStencil = depth.f.includes('stencil');
-        desc.depthStencilAttachment = { view: depth.v, depthLoadOp: cl.depth !== undefined ? 'clear' : 'load', depthClearValue: cl.depth ?? 1, depthStoreOp: 'store' };
-        if (hasStencil) Object.assign(desc.depthStencilAttachment, { stencilLoadOp: cl.stencil !== undefined ? 'clear' : 'load', stencilClearValue: cl.stencil ?? 0, stencilStoreOp: 'store' });
+        desc.depthStencilAttachment = depthAttachment(depth.v, depth.f, clears.get(depth.key) || {});
       }
       if (qs) desc.occlusionQuerySet = qs;
       for (const c of colors) if (c) { clears.delete(c.key); wroteTexture(c.r); }
@@ -998,7 +1002,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         const at = clearAt.get(key); if (!at || !res.has(at.r.id)) continue;
         const isD = key.startsWith('d'), f = at.f, v = at.v;
         wroteTexture(at.r);
-        const d = isD ? { colorAttachments: [], depthStencilAttachment: Object.assign({ view: v, depthLoadOp: 'clear', depthClearValue: cl.depth ?? 1, depthStoreOp: 'store' }, f.includes('stencil') ? { stencilLoadOp: 'clear', stencilClearValue: cl.stencil ?? 0, stencilStoreOp: 'store' } : {}) }
+        const d = isD ? { colorAttachments: [], depthStencilAttachment: depthAttachment(v, f, cl) }
           : { colorAttachments: [{ view: v, depthSlice: at.depthSlice, loadOp: 'clear', clearValue: cl, storeOp: 'store' }] };
         enc.beginRenderPass(d).end();
       }
