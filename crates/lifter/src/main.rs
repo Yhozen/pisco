@@ -2844,6 +2844,11 @@ impl Emit<'_> {
             let slot = i.stack_pointer_increment().unsigned_abs();
             return Some(if m == M::Push { format!("PUSH{b}(0x23);", b = slot * 8) } else { format!("R[RSP]=(u32)(R[RSP]+{slot});") });
         }
+        // a selector stored (a C runtime's crash report writes all six): the ones 32-bit Windows gives a program
+        if m == M::Mov && i.op_count() == 2 && i.op_kind(1) == OpKind::Register && i.op_register(1).is_segment_register() {
+            let sel = match i.op_register(1) { Register::CS => 0x1B, Register::FS => 0x3B, Register::GS => 0, _ => 0x23 };
+            return Some(wr(i, 0, &format!("0x{sel:x}u")));
+        }
         let foreign = (0..i.op_count()).any(|n| i.op_kind(n) == OpKind::Register && { let r = i.op_register(n); !(r.is_gpr() || r.is_xmm() || r.is_st()) });
         let far = i.is_call_far() || i.is_call_far_indirect() || i.is_jmp_far() || i.is_jmp_far_indirect() || i.op_kind(0) == OpKind::NearBranch16;
         if foreign || far || i.encoding() == iced_x86::EncodingKind::D3NOW || matches!(m, M::Emms | M::Femms | M::Rdrand | M::Rdseed) {
@@ -2934,6 +2939,9 @@ impl Emit<'_> {
             // EFLAGS: the arithmetic flags and DF from the function's flags, AC and ID (CPU detection toggles them) from the CPU
             M::Pushfd => "{u32 t=eflags_get(c,&f);PUSH32(t);}".into(),
             M::Popfd => "{u32 t=POP32();eflags_set(c,&f,t);}".into(),
+            // their 16-bit forms: the low half, which has all the function's flags; popf leaves AC and ID as they were
+            M::Pushf => "{u32 t=eflags_get(c,&f);PUSH16(t);}".into(),
+            M::Popf => "{u32 t=POP16();eflags_set(c,&f,t|(c->eflags&0xFFFF0000u));}".into(),
             // ---- loops on ECX ----
             M::Loop | M::Loope | M::Loopne | M::Jecxz => {
                 if m != M::Jecxz && !format!("{:?}", i.code()).ends_with("_ECX") {
