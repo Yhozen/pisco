@@ -70,7 +70,8 @@ makes it a `const` of the module, `pisco_table_<n>`, and drops the copies.
   (WGSL keeps an index inside an array), and a constant one the last row: naga refuses the whole shader for a constant
   row past the end, also where it is never reached. No shader may count on either.
 - **A table of more than 2,047 rows or 32,768 bytes** is constants of up to 1,024 rows, as above, read through a
-  function, `pisco_table_<n>_at(<row>)`; a row past its end is zeros.
+  function, `pisco_table_<n>_at(<row>)`; a row past its end is zeros. (Chrome refused a shader with a local array of more than
+  32,768 bytes, so it did not take these before.)
 
 ## Inputs and outputs addressed by a register
 
