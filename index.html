@@ -32,6 +32,16 @@ at its work again. Here it got a semaphore: each release failed, being over the 
 <li><b><code>tests/run.sh waits</code></b> has these counts, a release past the maximum, and a wait on no handle, for 32 and 64 bits; the same program runs on Windows in CI.</li>
 </ul>
 
+<h3>A Windows app's settings are kept <span class="d">2026-12-21</span><span class="tag">PR #451</span></h3>
+<p>Many Windows programs keep their options in the registry. Here what a program wrote there was gone at its next start, so its options were too. Now what it writes or deletes under <code>HKEY_CURRENT_USER</code> is kept with its saves, in 32-bit and 64-bit programs, in the page and in Node.</p>
+<ul>
+<li>It is stored a second after the last change, not at each: sixty values in a row are one store.</li>
+<li>It is stored whole or not at all, as a save is. A tab closed at once loses at most the last changes.</li>
+<li>What is kept is only what the program changed. What it was given (the base's values and the recipe's) stays the image's.</li>
+<li>Values of other types than numbers and texts are still not taken.</li>
+<li>New functions: <code>RegDeleteValue</code>, <code>RegDeleteKey</code>, <code>RegFlushKey</code>, and the wide forms of <code>RegCreateKeyEx</code> and <code>RegSetValueEx</code>.</li>
+</ul>
+
 <h3>Compute shaders with up to 1,024 threads a group <span class="d">2026-12-21</span><span class="tag">PR #441</span></h3>
 <p>The page took WebGPU's default limits for a compute shader's thread group: 256 threads and 16 KiB of memory for the
 group. Direct3D 11 allows 1,024 and 32 KiB. The page now asks for that, or for what the graphics adapter has. In Rise
