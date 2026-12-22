@@ -65,28 +65,28 @@ app has a thread: the host for a snapshot (`web/state.mjs`), and the C library's
 neither 64-bit nor Windows.
 
 **The end and the size.** `rt_memory_end()` is where the memory handed out ends. The module's memory goes on past it: when
-less than 32 MiB is left there, it is grown to 64 MiB. Near the module's most, it is grown by just what is needed, and
-a request fails only when that fails. The memory figures of the logs (`SW_D3D11_STATS`, a refused allocation) are the end,
-as before. The size a browser or `memory.size` shows is up to 64 MiB more; those pages are untouched.
+less than 256 MiB is left there, it is grown to 512 MiB (32 and 64 until 2026-12-22). Near the module's most half of that is
+tried, then a quarter, and so on, and last just what is needed: a request fails only when that fails. The memory figures of the logs (`SW_D3D11_STATS`, a refused allocation) are the end,
+as before. The size a browser or `memory.size` shows is up to 512 MiB more; those pages are untouched.
 
 **Why ahead.** V8 lets a thread use pages that another has just added in plain loads and stores only. Its atomics,
 `memory.copy` and `memory.fill` (`memcpy`, `memset`, `calloc`) check against the thread's own note of the memory's
 size and trap ("memory access out of bounds") until it is renewed. `memory.size` reads the same note. A call to a function
 renews it, and so does `memory.grow(0)`. Measured in Node 24 with 80 lines of C and none of the runtime, a page added on
 one thread and used at once on another, wasm32 and wasm64: 10,000 of 10,000 pages work with a store; an atomic add, a fill
-and a copy trap at the first or second page of every run. In Chrome 159 the same test never traps (18 of 18 runs). With the reserve, a page of a request of 32 MiB or less was
+and a copy trap at the first or second page of every run. In Chrome 159 the same test never traps (18 of 18 runs). With the reserve, a page of a request of 256 MiB or less was
 added by an earlier growth. A larger region may still have pages that are new: the thread that asked for it can use
 them, and another one can after its next call.
 
-**What the reserve does not cover.** A thread that the system stops for as long as others need to take more than 32 MiB
+**What the reserve does not cover.** A thread that the system stops for as long as others need to take more than the reserve
 comes back with a note older than the reserve. `calloc` was hit by it: between the start of the library's `malloc` and its
 lock nothing renews the note, so the block could lie in memory the thread did not know of, and the fill trapped. (Waiting
 for the lock is safe: the loop looks at every turn.) Seen once in CI on 2026-12-22, in `memgrow` itself, and forced since
-by `fixtures/memgrow/note.c`, Node 24 on CI's machine, wasm32, the runtime before the fix, runs that trapped:
+by `fixtures/memgrow/note.c`, Node 24 on CI's machine, wasm32, 32 MiB of reserve, runs that trapped:
 
 | what the thread does in the new memory | trapped | now |
 |---|---|---|
-| takes blocks with `calloc`, 16 threads, beside 48 MiB of regions at a time | 1 of 5 | covered |
+| takes blocks with `calloc`, 16 threads, beside 48 MiB of regions at a time | 15 of 40 | covered (0 of 40) |
 | `rep stosb` on a pointer another thread hands it, after a long fill of its own | 5 of 5 | not covered |
 | `lock xadd` there | 5 of 5 | not covered |
 | the C library's `memset` there, a call | 0 of 5 | safe |
@@ -96,6 +96,19 @@ The last four hold the thread in one long fill while 160 MiB are added, so they 
 compares the end of each block and region it takes with the note, and renews it if it is older (`rt_memory_seen`,
 `rt/rt.h`). **Not covered but by the reserve:** the copy inside the library's `realloc` when it moves a block, and an
 atomic, `rep stosb` or `rep movsb` of the app on memory that another thread took. `malloc`'s own headers are plain stores.
+
+**The reserve's size** (2026-12-22, the same machine; what is certain is half of what is grown). Resident is an idle 64-bit app's,
+the time is of one grow with no other thread running:
+
+| certain | `calloc` without the comparison | held cases (160 MiB) | resident | addresses | a grow |
+|---|---|---|---|---|---|
+| 32 MiB | 15 of 40 | 10 of 10 | 80 MiB | 10,265 MiB | 0.013 ms |
+| 256 MiB | 0 of 40 | 0 of 10 | 80 MiB | 10,266 MiB | 0.014 ms |
+| 1,024 MiB | 0 of 40 | 0 of 10 | 80 MiB | 10,266 MiB | 0.017 ms |
+
+It is 256 MiB since then. That makes the cases above rarer and does not end them: a thread that is held while others take more
+than that still traps, and one region larger than that can have pages another thread does not know of. Not measured: Chrome,
+wasm64, and Windows, where memory that is added and not touched may count against the system's limit.
 
 **`malloc`'s heap.** wasi-libc's `malloc` assumes that nobody else grows the memory: it asks for a piece in two parts,
 and reads the end of a new piece from `sbrk(0)`. Regions break both. So 64-bit apps have an `sbrk` of their own, under which
