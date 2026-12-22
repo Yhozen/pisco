@@ -97,6 +97,12 @@ it. Rise of the Tomb Raider's hair does this twice a frame.</p>
 <li><b><code>tests/run.sh d3d11views d3d11viewsgfx</code></b>: a program of our own writes five formats from a pixel shader and compares each texel. A second start makes the pipelines the first one recorded.</li>
 </ul>
 
+<h3>Direct3D 11: depth clipping can be off <span class="d">2026-12-21</span><span class="tag">PR #461</span></h3>
+<p>A pipeline with <code>DepthClipEnable</code> off draws triangles nearer than the near plane or past the far one, with their depth
+clamped to the viewport's range. Shadow maps are drawn so. The field was ignored, and such triangles were cut. It is
+now WebGPU's <code>unclippedDepth</code>, where the device has <code>depth-clip-control</code>. Where it has not, the log says once that they
+are cut. Direct3D 12 and Vulkan pipelines take the same path; only Direct3D 11's was tested.</p>
+
 <h3>More of the C runtime's text functions for 64-bit Windows programs <span class="d">2026-12-21</span><span class="tag">PR #470</span></h3>
 <p>Numbers as text (<code>_itoa_s</code>, <code>_i64toa_s</code> and their relatives, narrow and wide), <code>_atoi64</code>, <code>strtok_s</code>, <code>wcsncpy_s</code>,
 <code>wcsncat_s</code>, <code>mbstowcs_s</code>, seven more for wide text, <code>_ftime64</code>, <code>_waccess</code>, <code>GetDateFormatA</code> and <code>CompareFileTime</code>.
