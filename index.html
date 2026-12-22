@@ -61,6 +61,15 @@ for a moment did not know yet of the memory the others had added. Seen once in C
 <p>The page keeps 32 workers ready for an app's threads. An app that starts more at once is refused some for a moment, and each
 refusal kept 1 MiB for good. A program that asks again until it has its threads could fill its memory that way. All of it goes back now.</p>
 
+<h3>A Windows app's local time is the computer's <span class="d">2026-12-21</span><span class="tag">PR #484</span></h3>
+<p>Every Windows app was told that local time is UTC. A game that shows the time of a saved game showed UTC's.</p>
+<ul>
+<li><b>The hosts say the zone</b> in a new variable, <code>SW_TZ</code>, as the TZ rule of POSIX: the browser and Node make it from the offsets JavaScript gives. On a virtual clock they give none, so such a run stays the same on every computer. A host may leave it out; local time is UTC then.</li>
+<li><b>One place knows it</b> (<code>rt/zone.c</code>), for 32-bit and 64-bit apps: <code>GetLocalTime</code>, <code>GetTimeZoneInformation</code>, <code>SystemTimeToTzSpecificLocalTime</code>, <code>FileTimeToLocalFileTime</code> and its opposite, <code>GetDateFormat</code> and <code>GetTimeFormat</code> without a time given, and the C runtime's <code>_localtime64</code>, <code>_mktime64</code>, <code>_ftime64</code> and <code>strftime</code>.</li>
+<li><b>Limits</b>, in <a href="https://github.com/Yhozen/pisco/blob/main/docs/spec/platforms/windows.md#local-time">windows.md</a>: this year's rule holds for every year, the zone's names are empty, and <code>_strdate</code> and <code>_strtime</code> of 32-bit apps still tell UTC.</li>
+<li><b><code>tests/run.sh ucrt</code></b> compares the rules of six zones, and local time a minute before and after the changes of 2026 in a northern and a southern zone, for both widths.</li>
+</ul>
+
 <h3>64-bit values in 32-bit programs, in the C runtime <span class="d">2026-12-21</span><span class="tag">PR #482</span></h3>
 <p>In a 32-bit program a 64-bit argument takes two places on the stack, and a 64-bit result two registers. Nine functions
 of the C runtime read one place, or left the result's upper half as it was.</p>
