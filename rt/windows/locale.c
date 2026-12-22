@@ -138,28 +138,64 @@ IMP(kernel32, EnumSystemLocalesEx) { // (callback (name, flags, param), flags, p
   RET(1);
 }
 IMP(kernel32, GetUserDefaultLocaleName) { const char *t = "en-US"; if ((s32)ARG(1) < 6) { RET(0); return; } for (int i = 0; i < 6; i++) M16(ARG(0) + 2 * i) = (u8)t[i]; RET(6); }
-// GetDateFormatW / GetTimeFormatW (lcid, flags, SYSTEMTIME * or 0 for now, format or 0, buffer, size): the US
-// short forms "M/d/yyyy" and "h:mm:ss tt"; a format given is not read (the short form is written)
-static int write_wide(Cpu *c, const char *t, u64 out, s32 cap) {
-  s32 need = (s32)strlen(t) + 1;
-  if (!cap) return need;
-  if (cap < need) { SET_LAST_ERROR(122); return 0; }
-  for (s32 i = 0; i < need; i++) M16(out + 2 * i) = (u8)t[i];
-  return need;
+// GetDateFormat / GetTimeFormat (lcid, flags, SYSTEMTIME * or 0 for now, format or 0, buffer, size), in US English: the
+// format's letters as Microsoft's page "Day, Month, Year, and Era Format Pictures" and its one for the time have them.
+// Without a format: "M/d/yyyy", or the long date or the year and month the flags ask for; "h:mm:ss tt", less what they
+// leave out. The day of the week is worked out from the date, as there; a date that is none is ERROR_INVALID_PARAMETER.
+// Not done: flags given with a format are not refused, and the locale is not looked at
+typedef struct { u16 o[256]; s32 n; } Pict;
+static void pict_c(Pict *x, u16 ch) { if (x->n < 255) x->o[x->n++] = ch; }
+static void pict_s(Pict *x, const char *t) { while (*t) pict_c(x, (u8)*t++); }
+static void pict_n(Pict *x, int v, int digits) { char b[16]; snprintf(b, sizeof b, "%0*d", digits, v); pict_s(x, b); }
+static const char *const day_names[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
+static const char *const month_names[] = {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"};
+static void pict_name(Pict *x, const char *t, int whole) { if (whole) pict_s(x, t); else for (int i = 0; i < 3; i++) pict_c(x, (u8)t[i]); }
+static void pict_run(Pict *x, const u16 *f, const struct tm *t, int time) {
+  while (*f) {
+    u16 ch = *f; int k = 1; while (f[k] == ch) k++;
+    if (ch == '\'') { // text; two quotes in it are one
+      for (f++; *f; f++) { if (*f != '\'') pict_c(x, *f); else if (f[1] == '\'') pict_c(x, *f++); else { f++; break; } }
+      continue;
+    }
+    int two = k > 1 ? 2 : 1;
+    if (!time && ch == 'd') { if (k > 2) pict_name(x, day_names[t->tm_wday], k > 3); else pict_n(x, t->tm_mday, two); }
+    else if (!time && ch == 'M') { if (k > 2) pict_name(x, month_names[t->tm_mon], k > 3); else pict_n(x, t->tm_mon + 1, two); }
+    else if (!time && ch == 'y') { if (k > 2) pict_n(x, t->tm_year + 1900, 4); else pict_n(x, t->tm_year % 100, two); }
+    else if (!time && ch == 'g') pict_s(x, "A.D.");
+    else if (time && ch == 'h') pict_n(x, t->tm_hour % 12 ? t->tm_hour % 12 : 12, two);
+    else if (time && ch == 'H') pict_n(x, t->tm_hour, two);
+    else if (time && ch == 'm') pict_n(x, t->tm_min, two);
+    else if (time && ch == 's') pict_n(x, t->tm_sec, two);
+    else if (time && ch == 't') pict_s(x, k > 1 ? (t->tm_hour < 12 ? "AM" : "PM") : t->tm_hour < 12 ? "A" : "P");
+    else for (int i = 0; i < k; i++) pict_c(x, ch);
+    f += k;
+  }
 }
-static int write_narrow(Cpu *c, const char *t, u64 out, s32 cap) {
-  s32 need = (s32)strlen(t) + 1;
-  if (cap && cap < need) { SET_LAST_ERROR(122); return 0; }
-  if (cap) memcpy(GSTR(out), t, (size_t)need);
-  return need;
-}
-static struct tm systemtime(u64 st) { // SYSTEMTIME: year, month, weekday, day, hour, minute, second, ms (16-bit each)
+static void picture(Cpu *c, int time, int wide) {
+  u64 st = ARG(2), fmt = ARG(3), out = ARG(4); s32 cap = (s32)ARG(5); u32 flags = (u32)ARG(1);
   struct tm t; memset(&t, 0, sizeof t);
-  if (st) { t.tm_year = M16(st) - 1900; t.tm_mon = M16(st + 2) - 1; t.tm_wday = M16(st + 4); t.tm_mday = M16(st + 6); t.tm_hour = M16(st + 8); t.tm_min = M16(st + 10); t.tm_sec = M16(st + 12); }
-  else { time_t v = (time_t)(rt_now_us() / 1000000); gmtime_r(&v, &t); }
-  return t;
+  if (st) {
+    t.tm_year = M16(st) - 1900; t.tm_mon = M16(st + 2) - 1; t.tm_mday = M16(st + 6);
+    if (time) { t.tm_year = 70; t.tm_mon = 0; t.tm_mday = 1; }   // (only the time is read)
+    struct tm d = t; time_t v = timegm(&d);                       // (the day of the week; 31 April comes out as 1 May)
+    t.tm_hour = M16(st + 8); t.tm_min = M16(st + 10); t.tm_sec = M16(st + 12); t.tm_wday = d.tm_wday; (void)v;
+    if (d.tm_mday != t.tm_mday || d.tm_mon != t.tm_mon || (!time && M16(st) < 1601) || (time && (t.tm_hour > 23 || t.tm_min > 59 || t.tm_sec > 59))) { SET_LAST_ERROR(87); RET(0); return; }
+  } else { time_t v = (time_t)(rt_now_us() / 1000000); gmtime_r(&v, &t); }
+  u16 f[256]; s32 n = 0; Pict x; x.n = 0;
+  if (fmt) for (; n < 255; n++) { u16 ch = wide ? M16(fmt + 2 * n) : M8(fmt + n); if (!ch) break; f[n] = ch; }
+  else {
+    char b[32]; const char *p = flags & 2 ? "dddd, MMMM d, yyyy" : flags & 8 ? "MMMM yyyy" : "M/d/yyyy";   // DATE_LONGDATE, DATE_YEARMONTH
+    if (time) { // TIME_NOMINUTESORSECONDS 1, TIME_NOSECONDS 2, TIME_NOTIMEMARKER 4, TIME_FORCE24HOURFORMAT 8
+      snprintf(b, sizeof b, "%s%s%s%s", flags & 8 ? "H" : "h", flags & 1 ? "" : ":mm", flags & 3 ? "" : ":ss", flags & 4 ? "" : " tt"); p = b;
+    }
+    for (; p[n]; n++) f[n] = (u8)p[n];
+  }
+  f[n] = 0; pict_run(&x, f, &t, time); x.o[x.n++] = 0;
+  if (cap && cap < x.n) { SET_LAST_ERROR(122); RET(0); return; }
+  if (cap) for (s32 i = 0; i < x.n; i++) if (wide) M16(out + 2 * i) = x.o[i]; else M8(out + i) = (u8)x.o[i];
+  RET(x.n);
 }
-static const char *date_text(char b[32], struct tm t) { snprintf(b, 32, "%d/%d/%d", t.tm_mon + 1, t.tm_mday, t.tm_year + 1900); return b; }
-IMP(kernel32, GetDateFormatA) { char b[32]; RET(write_narrow(c, date_text(b, systemtime(ARG(2))), ARG(4), (s32)ARG(5))); }
-IMP(kernel32, GetDateFormatW) { char b[32]; date_text(b, systemtime(ARG(2))); RET(write_wide(c, b, ARG(4), (s32)ARG(5))); }
-IMP(kernel32, GetTimeFormatW) { struct tm t = systemtime(ARG(2)); char b[32]; snprintf(b, sizeof b, "%d:%02d:%02d %s", t.tm_hour % 12 ? t.tm_hour % 12 : 12, t.tm_min, t.tm_sec, t.tm_hour < 12 ? "AM" : "PM"); RET(write_wide(c, b, ARG(4), (s32)ARG(5))); }
+IMP(kernel32, GetDateFormatA) { picture(c, 0, 0); }
+IMP(kernel32, GetDateFormatW) { picture(c, 0, 1); }
+IMP(kernel32, GetTimeFormatA) { picture(c, 1, 0); }
+IMP(kernel32, GetTimeFormatW) { picture(c, 1, 1); }
