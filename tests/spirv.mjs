@@ -4,10 +4,18 @@
 //   - pointsize: a write of gl_PointSize goes (WebGPU has none); a write of another member of gl_PerVertex stays,
 //     gl_ClipDistance[1] and gl_CullDistance[1] included (an access chain whose last index is the point size's member
 //     number is not always the point size's), in gl_PerVertex and in an array of them (gl_out[])
+//   - table: a variable that only ever holds one constant array is a table (docs/spec/shaders.md), and in the WGSL a
+//     constant of the module; a constant row past its end is the last row, as naga refuses the shader for it (glslang
+//     does not write one, so no shader of fixtures/vulkan has it); a variable with another store, an element written, a
+//     value that is no constant, or its pointer given away stays. The WGSL here is as naga 30 writes it.
+//   - table-let: 1 / t[0] with a row of 0, sqrt(t[1]) of a negative one and t[2] * t[2] past a float's range, at constant
+//     rows, through naga itself (skipped where it is not installed): each read is a `let` of its own, so none of the
+//     three is worked out while the shader is made (WGSL refuses the shader then). table-inline: a read that is not one
+//     leaves the table a variable.
 // A case listed in tests/spirv-known.txt (`name reason`) is expected to fail and is said as known; one that passes
 // while listed fails the step, so the list is kept to what still differs (docs/plan.md, rule 9).
-import { readFileSync } from 'node:fs';
-import { rewrite } from '../web/gpu/spirv-prep.js';
+import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs'; import { execFileSync } from 'node:child_process'; import { tmpdir } from 'node:os'; import path from 'node:path';
+import { rewrite, finish } from '../web/gpu/spirv-prep.js';
 import { leave } from '../web/leave.mjs';
 
 const known = new Map(readFileSync(new URL('./spirv-known.txt', import.meta.url), 'utf8').split('\n')
@@ -71,6 +79,74 @@ for (const arrayed of [false, true]) {
     return wrong.join(', ');
   }]);
 }
+
+// A compute shader with a table of 4 floats { 1, 2, 3, 4 } (id 20) and a variable of it (30, of the function, or of the
+// module when `private`), read at each row of `rows` (ids), and what `more` puts into the function
+const ROW1 = 12, ROW9 = 13, CHANGING = 14, TABLE = 20, OTHER = 21, SPEC = 23, VAR = 30, READS = 40;
+function table({ rows, more = [], priv = false, init = false, stores = [TABLE] }) {
+  const cls = priv ? 6 : 7, variable = op(59, 8, VAR, cls, ...(init ? [TABLE] : []));
+  const insts = [
+    op(17, 1), op(14, 0, 1), op(15, 5, 1, ...str('main')), op(16, 1, 17, 1, 1, 1), op(5, VAR, ...str('indexable')),
+    op(19, 2), op(33, 3, 2), op(22, 4, 32), op(21, 5, 32, 0), op(43, 5, 6, 4), op(28, 7, 4, 6), op(32, 8, cls, 7), op(32, 9, cls, 4),
+    op(43, 5, ROW1, 1), op(43, 5, ROW9, 9), op(43, 4, 15, 0x3F800000), op(43, 4, 16, 0x40000000), op(43, 4, 17, 0x40400000), op(43, 4, 18, 0x40800000),
+    op(44, 7, TABLE, 15, 16, 17, 18), op(44, 7, OTHER, 18, 17, 16, 15), op(50, 4, 22, 0x3F800000), op(44, 7, SPEC, 22, 16, 17, 18), op(33, 10, 2, 8), ...(priv ? [variable] : []),
+    op(54, 2, 11, 0, 10), op(55, 8, 24), op(248, 25), op(253), op(56),   // a function that takes the variable's pointer
+    op(54, 2, 1, 0, 3), op(248, 19), ...(priv ? [] : [variable]), op(128, 5, CHANGING, ROW1, ROW1),
+    ...stores.map((v) => op(STORE, VAR, v)), ...rows.flatMap((r, k) => [op(ACCESS_CHAIN, 9, READS + 2 * k, VAR, r), op(61, 4, READS + 2 * k + 1, READS + 2 * k)]), ...more, op(253), op(56),
+  ];
+  return rewrite(module(READS + 20, insts));
+}
+const tableOf = (r) => [...r.info.tables.values()].flatMap((t) => t.vars);
+const rowsRead = (r) => { const c = new Map(parse(r.bytes).filter((i) => (i[0] & 0xFFFF) === 43).map((i) => [i[2], i[3]])); return parse(r.bytes).filter((i) => (i[0] & 0xFFFF) === ACCESS_CHAIN && i[3] === VAR).map((i) => c.get(i[4]) ?? 'changing').join(' '); };
+for (const [name, how] of Object.entries({ 'table-function': {}, 'table-private': { priv: true }, 'table-initializer': { priv: true, init: true, stores: [] }, 'table-stored-twice': { stores: [TABLE, TABLE] } })) cases.push([name, () => {
+  const r = table({ ...how, rows: [ROW1, CHANGING, ROW9] }), [v] = tableOf(r);
+  if (!v) return 'is no table';
+  if (rowsRead(r) !== '1 changing 3') return `rows ${rowsRead(r)}, not 1, a changing one and 3`;
+  const value = 'array<f32, 4>(1f, 2f, 3f, 4f)', decl = how.init ? `var<private> ${v}: array<f32, 4> = ${value};\n` : how.priv ? `var<private> ${v}: array<f32, 4>;\n` : '';
+  const body = `${how.priv ? '' : `    var ${v}: array<f32, 4>;\n`}${how.init ? '' : `    ${v} = ${value};\n`}    let a = ${v}[1u];\n    let b = ${v}[i];\n`;
+  const { wgsl } = finish(`${decl}\n@compute @workgroup_size(1, 1, 1) \nfn main() {\n${body}}\n`, r.info);
+  if (wgsl.includes(v) || !/^const (pisco_table_\d+) = array<f32, 4>\(1f, 2f, 3f, 4f\);$/m.test(wgsl) || !/let a = pisco_table_\d+\[1u\];\n    let b = pisco_table_\d+\[i\];/.test(wgsl)) return `the WGSL: ${wgsl}`;
+  return '';
+}]);
+for (const [name, how] of Object.entries({
+  'table-not-another-store': { stores: [TABLE, OTHER] }, 'table-not-an-element-written': { more: [op(ACCESS_CHAIN, 9, 58, VAR, CHANGING), op(STORE, 58, 15)] },
+  'table-not-of-a-spec-constant': { stores: [SPEC] }, 'table-not-computed': { stores: [], more: [op(80, 7, 58, 15, 16, 17, 18), op(STORE, VAR, 58)] }, 'table-not-a-pointer-given': { more: [op(57, 2, 58, 11, VAR)] },
+})) cases.push([name, () => { const r = table({ ...how, rows: [CHANGING, ROW9] }); return tableOf(r).length ? 'is a table' : rowsRead(r).startsWith('changing 9') ? '' : `rows ${rowsRead(r)}`; }]);
+
+// A compute shader that writes 1 / t[0], sqrt(t[1]) and t[2] * t[2] to a storage buffer, t = { 0, -1, 3e38, 4 } copied
+// to a variable of the function before each read, as glslang does
+function atMaking() {
+  const row = (k) => 12 + k, out = (k) => [op(ACCESS_CHAIN, 26, 60 + k, 25, row(0), row(k)), op(STORE, 60 + k, 50 + k)];
+  const read = (chain, k, id) => [op(STORE, VAR, TABLE), op(ACCESS_CHAIN, 9, chain, VAR, row(k)), op(61, 4, id, chain)];
+  return rewrite(module(70, [
+    op(17, 1), op(11, 27, ...str('GLSL.std.450')), op(14, 0, 1), op(15, 5, 1, ...str('main')), op(16, 1, 17, 1, 1, 1),
+    op(71, 22, 6, 4), op(72, 23, 0, 35, 0), op(71, 23, 3), op(71, 25, 34, 0), op(71, 25, 33, 0),   // ArrayStride, Offset, BufferBlock, set 0, binding 0
+    op(19, 2), op(33, 3, 2), op(22, 4, 32), op(21, 5, 32, 0), op(43, 5, 6, 4), op(28, 7, 4, 6), op(32, 8, 7, 7), op(32, 9, 7, 4),
+    op(43, 5, row(0), 0), op(43, 5, row(1), 1), op(43, 5, row(2), 2), op(43, 4, 15, 0), op(43, 4, 16, 0xBF800000), op(43, 4, 17, 0x7F61B1E6), op(43, 4, 18, 0x40800000), op(43, 4, 28, 0x3F800000),
+    op(44, 7, TABLE, 15, 16, 17, 18), op(29, 22, 4), op(30, 23, 22), op(32, 24, 2, 23), op(59, 24, 25, 2), op(32, 26, 2, 4),
+    op(54, 2, 1, 0, 3), op(248, 19), op(59, 8, VAR, 7),
+    ...read(40, 0, 41), op(136, 4, 50, 28, 41), ...read(42, 1, 43), op(12, 4, 51, 27, 31, 43), ...read(44, 2, 45), ...read(46, 2, 47), op(133, 4, 52, 45, 47),
+    ...[0, 1, 2].flatMap(out), op(253), op(56),
+  ]));
+}
+const naga = process.env.NAGA || 'naga'; let hasNaga = true; try { execFileSync(naga, ['--version'], { stdio: 'ignore' }); } catch { hasNaga = false; }
+if (!hasNaga) console.log('skip  table-let: naga is not installed (tools/setup-toolchain.sh naga)');
+else cases.push(['table-let', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'spirv-')), [spv, w, v] = ['a.spv', 'a.wgsl', 'b.wgsl'].map((f) => path.join(dir, f));
+  try {
+    const r = atMaking(); writeFileSync(spv, r.bytes); execFileSync(naga, [spv, w], { stdio: 'pipe' });
+    const { wgsl } = finish(readFileSync(w, 'utf8'), r.info); writeFileSync(v, wgsl); execFileSync(naga, [v], { stdio: 'pipe' });
+    const body = wgsl.slice(wgsl.indexOf('fn ')), lets = [...body.matchAll(/^ *let (\w+) = pisco_table_20\[(\d)[iu]\];$/gm)];
+    if (lets.map((m) => m[2]).join('') !== '0122' || body.match(/pisco_table_/g).length !== 4) return `the reads are not four lets, of rows 0, 1, 2 and 2: ${wgsl}`;
+    const [a, b, c, d] = lets.map((m) => m[1]);
+    return [`(1f / ${a})`, `sqrt(${b})`, `(${c} * ${d})`].filter((e) => !body.includes(e)).map((e) => `no ${e} in ${wgsl}`).join();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}]);
+for (const [name, line] of Object.entries({ 'table-inline': (v) => `let a = (1f / ${v}[0i]);`, 'table-inline-row': (v) => `let a = ${v}[u32(${v}[0i])];` })) cases.push([name, () => {
+  const r = atMaking(), [v] = tableOf(r), text = `fn main() {\n    var ${v}: array<f32, 4>;\n    ${v} = array<f32, 4>(0f, -1f, 3f, 4f);\n    ${line(v)}\n}\n`;
+  const { wgsl, json } = finish(`@compute @workgroup_size(1, 1, 1) \n${text}`, r.info);
+  return wgsl.includes(text) && json.notes.includes('1 tables left as variables') ? '' : `the WGSL: ${wgsl}`;
+}]);
 
 let fail = 0, passed = 0, listed = 0;
 for (const [name, run] of cases) {

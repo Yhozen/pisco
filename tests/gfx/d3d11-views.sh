@@ -5,7 +5,7 @@
 # of five formats through an unordered access view; compute shaders store integers into textures of four other formats and
 # add to texels at once, and read them through nine views of other formats, by loads and a filter; and a stencil. fixtures/d3d11-views/build.sh builds it, tools/build-app.sh lifts it
 # on base/windows-x64.
-# node    strict, in Node (the null back end, which runs no shader): the lines without " gpu ", its 11 shaders translated
+# node    strict, in Node (the null back end, which runs no shader): the lines without " gpu ", its 19 shaders translated
 #         at run time, exit 0 (119 where a record is inconsistent).
 # chrome  in headless Chrome (WebGPU): all the lines of fixtures/d3d11-views/expected.txt, no WebGPU error, and
 #         a second start makes the pipelines the first one recorded, none failing. On a device
@@ -33,7 +33,7 @@ if has node; then
   t=$(grep -c 'translated at run time' $o)
   if [ $rc != 0 ]; then result node views FAIL "exit $rc: $o"
   elif ! cmp -s <(lines $o | grep -v ' gpu ') <(grep -v ' gpu ' $want); then result node views FAIL "prints otherwise than $want: $o"; diff <(lines $o | grep -v ' gpu ') <(grep -v ' gpu ' $want) | head -4
-  elif [ "$t" != 11 ] || grep -q 'no translation' $o; then result node views FAIL "$t of its 11 shaders translated at run time: $o"
+  elif [ "$t" != 19 ] || grep -q 'no translation' $o; then result node views FAIL "$t of its 19 shaders translated at run time: $o"
   else result node views PASS "$t shaders translated, all records consistent"; fi
   ran=1
 fi

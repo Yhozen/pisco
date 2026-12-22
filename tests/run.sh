@@ -280,7 +280,8 @@
 #            noise, or when a game's checkpoints are not its trace's or the fixtures' checksums differ. Tag's build is
 #            about 11 minutes a side the first time (docs/speed.md#the-speed-gate)
 #   spirv    tests/spirv.mjs: web/gpu/spirv-prep.js's rewrite on SPIR-V modules written word by word (a write of
-#            gl_PointSize removed, the other members of gl_PerVertex kept); what differs is in tests/spirv-known.txt
+#            gl_PointSize removed, the other members of gl_PerVertex kept; a table of constants made a constant of
+#            the module, and what is none left alone); what differs is in tests/spirv-known.txt
 #   shadow   tests/shadow.mjs: web/gpu/shadow.js, the copies of large mapped Vulkan buffers and their compare with guest
 #            memory (wasm SIMD, and the JS loop it falls back to), with 32- and 64-bit memories; skipped without wasm
 #            multi-memory and Memory64 (Node 24 has both)
@@ -520,6 +521,11 @@
 #   d3d11typedgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): 35 formats read through a view
 #            whose first element is the 3rd, 23 written so (one, of 2 bytes an element, is not and the log says so),
 #            one added to: fixtures/d3d11-typed/expected.txt
+#   d3d11numbers  tests/gfx/d3d11-numbers.sh: SV_VertexID and SV_InstanceID in Direct3D 11's draws (docs/spec/shaders.md),
+#            on fixtures/d3d11-numbers (a program of our own): strict in Node, its lines but the GPU's, its 4 shaders
+#            translated, no record inconsistent
+#   d3d11numbersgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): 18 draws from first and base
+#            vertices and first instances; what each vertex shader had: fixtures/d3d11-numbers/expected.txt
 #   d3d11views  tests/gfx/d3d11-views.sh: Direct3D 11's textures seen through views (docs/spec/shaders.md), a program of
 #            our own, in Node (needs llvm-mingw and the built tools)
 #   d3d11viewsgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): a pixel shader writes textures of
@@ -646,7 +652,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard steps build layout gen pagebuild spec store bigapp servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api win64libs seh32 seh32dll ucrt wasapi winaudio ring rawinput steer chromeends clockthreads threadsend waits polls dos atari2600 atari800xl linux avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe d3d11draws d3d11drawsgfx pipelines d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11views d3d11typedgfx d3d11viewsgfx userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard steps build layout gen pagebuild spec store bigapp servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api win64libs seh32 seh32dll ucrt wasapi winaudio ring rawinput steer chromeends clockthreads threadsend waits polls dos atari2600 atari800xl linux avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe d3d11draws d3d11drawsgfx pipelines d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11numbers d3d11views d3d11typedgfx d3d11numbersgfx d3d11viewsgfx userfolders userfoldersgfx registrykept registrykeptgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -1354,6 +1360,10 @@ for s in ${*:-$default}; do case $s in
           else MINGW=$MINGW D3D11TYPED_PARTS=node LINES_SHOWN=2 step d3d11typed tests/gfx/d3d11-typed.sh; fi ;;
   d3d11typedgfx) if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  d3d11typedgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW D3D11TYPED_PARTS=chrome LINES_SHOWN=2 step d3d11typedgfx tests/gfx/d3d11-typed.sh; fi ;;
+  d3d11numbers) if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  d3d11numbers: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11NUMBERS_PARTS=node LINES_SHOWN=2 step d3d11numbers tests/gfx/d3d11-numbers.sh; fi ;;
+  d3d11numbersgfx) if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  d3d11numbersgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11NUMBERS_PARTS=chrome LINES_SHOWN=2 step d3d11numbersgfx tests/gfx/d3d11-numbers.sh; fi ;;
   d3d11views) if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  d3d11views: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW D3D11VIEWS_PARTS=node LINES_SHOWN=2 step d3d11views tests/gfx/d3d11-views.sh; fi ;;
   d3d11viewsgfx) if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  d3d11viewsgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"

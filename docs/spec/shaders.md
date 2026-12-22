@@ -57,11 +57,55 @@ A shader's immediate constant buffer (`dcl_immediateConstantBuffer`, up to 4,096
   have 2,047 elements in WGSL, and Tint refuses to read a constant of more than 32,768 bytes. (It refuses a private
   variable of that size too, so Chrome did not take these shaders before.)
 
+A Vulkan shader's table is the same thing said another way. SPIR-V cannot index a constant by a value, so a compiler
+copies the array to a variable of the function before each read, and naga writes that copy. `web/gpu/spirv-prep.js`
+makes it a `const` of the module, `pisco_table_<n>`, and drops the copies.
+
+- **What is a table**: a variable of a function or of the module that is only ever given one constant array, and of
+  which only elements are read. Any other stays as it is.
+- **Read without a function**, unlike `icb`: naga writes each read as a `let` of its own, and what a `let` holds is
+  known only when the shader runs, so nothing is worked out from a row while the shader is made. A table with a read
+  that stands in an expression stays a variable.
+- **Measured** on 2026-12-22 in Chrome 159 on an M1, 1280x720 filled 4 times, a table of 256 rows read twice: 424 ms
+  before, 0.07 ms after, the same picture. On SwiftShader 45 and 11 ms.
+- **A row past the end** is undefined in SPIR-V (`OpAccessChain`: "behavior is undefined if not in bounds"), and
+  Vulkan's robust access is about buffers and images, not constants. Here a changing row reads some row of the table
+  (WGSL keeps an index inside an array), and a constant one the last row: naga refuses the whole shader for a constant
+  row past the end, also where it is never reached. No shader may count on either.
+- **A table of more than 2,047 rows or 32,768 bytes** is constants of up to 1,024 rows, as above, read through a
+  function, `pisco_table_<n>_at(<row>)`; a row past its end is zeros. (Chrome refused a shader with a local array of more than
+  32,768 bytes, so it did not take these before.)
+
 ## Inputs and outputs addressed by a register
 
 A range of inputs or outputs that an instruction indexes with a register (`dcl_indexRange`, as in `v[r0.x + 1]`) is
 an array of `vec4<u32>` in the WGSL (`vreg`, `oreg`), filled from the stage's inputs and copied to its outputs. Each
 register keeps its own `@location`, so the other stage links as it would without the range.
+
+## The number of a vertex and of an instance
+
+`SV_VertexID` is an indexed draw's index, or counts from 0; `SV_InstanceID` counts from 0. A draw's base vertex, first
+vertex and first instance say where in the vertex buffers its data is and are in neither number (the Direct3D 11.3
+functional specification, 8.16 and 8.18). WebGPU's `vertex_index` and `instance_index` count them. A translation says
+`vertex_index` and `instance_index`, each only where the code declares the number (a signature may name one that the
+code does not read), and the host makes them Direct3D's:
+
+- **The host draws with a base vertex (first vertex) of 0** when the vertex shader reads the vertex's number, and with
+  a first instance of 0 when it reads the instance's. It binds the vertex buffers further on instead: a buffer of
+  vertices by the base vertex times its stride, a buffer of instances by the first instance times its stride. The end of
+  what is bound stays where it was, and so do the index buffer, a buffer of stride 0 and one the shader reads nothing
+  from. A buffer of vertices that ends before an indexed draw's base vertex reads zeros. The next draw's buffers are
+  bound from where that draw has them.
+- **The shaders are Direct3D's**, 11 and 12, DXBC and DXIL. Vulkan's `VertexIndex` and `InstanceIndex` count the first
+  ones, as WebGPU's do, and OpenGL's `gl_VertexID` counts the base vertex: such draws, and those of a shader that reads
+  neither number, are given to WebGPU as they are.
+- **Not done, and the log says so once**: an indirect draw, whose first vertex and instance only the GPU knows; a
+  negative base vertex that would start a buffer before the GPU buffer it is in; a first vertex or instance past a
+  buffer's end, where WebGPU refuses the draw. The numbers then count the first ones. (A shader could subtract the
+  base instead. It would need the base as a uniform, written and bound again for each such draw, also where a
+  buffer's offset alone does it now, and an indirect draw's would have to be copied outside the render pass.)
+
+Node's null back end draws nothing and counts these draws as any other. `tests/run.sh d3d11numbers d3d11numbersgfx`.
 
 ## Clip and cull distances
 
@@ -99,6 +143,23 @@ The host then reads it through a texture of the view's format with the same bits
 since. A 16-bit normalized format that a shader samples with a filter is read through a copy in 32-bit floats, as WebGPU
 does not filter it, and a depth buffer's stencil through a copy with the stencil in green. A pair of formats without a
 copy is read in the texture's own format, and the log names it once. `gpu copies:` in the page's log counts them.
+
+## A view of another shape
+
+A Direct3D 11 draw runs even where a shader declares one kind of texture and a view of another is bound: a slot left as
+an earlier pass set it. What the shader reads there is undefined. WebGPU refuses such a view, with it the bind group,
+and with that the whole list of commands. So the back end decides (`web/gpu/view-shape.js`), when a binding is first
+worked out:
+
+- **It reads zeros, as an empty slot does,** where the texture cannot serve: a cube or an array of cubes of a texture
+  that is not square or has fewer than 6 layers from the view's first one, a volume of a 2D texture, one of several
+  samples as one of one sample (and the other way round), integers of a float format (and the other way round), a level
+  or a layer the texture does not have. This is our choice, not Direct3D's rule.
+- **It reads the cube** where the view has fewer layers than one and the texture has the 6: also our choice.
+  `D3D11_TEXCUBE_ARRAY_SRV` counts cubes; the record has layers (`NumCubes` times 6, -1 for the rest).
+- **A draw that would write such a texture is left out,** and counted with its reason (`gpu skipped`).
+
+The log names each kind once, with the shader, the slot and the view as the program made it.
 
 ## Typed buffers
 
