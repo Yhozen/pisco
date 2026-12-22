@@ -18,9 +18,8 @@
 //   what the app stored survives), with KEYS2 for the new page; CHROME_PROFILE=<folder> keep the browser's profile
 //   there (OPFS: what apps stored) and use it again next time, with PORT=<n> for the same origin (OPFS is per origin);
 //   SCREENSHOT=<out.png> the page as it is when the app ends (an app that prints: its text, in the page's colours);
-//   TYPE=<text> typed into the page as key presses after TYPE_AT seconds (default 5), a newline as Enter (a machine's
-//   console, rt/microvm-x64); TAPS=<s>:<x>,<y>;... clicks at those times, at those points of the app's screen (its
-//   own pixels; an Android app takes a click as a touch); PRESS=<s>:<key>;... keys pressed at those times, by name
+//   TYPE=<text> typed into the page as key presses after TYPE_AT seconds (default 5), a newline as Enter; TAPS=<s>:<x>,<y>;... clicks at those times, at those points of the app's screen (its
+//   own pixels; a React Native app takes a click as a touch); PRESS=<s>:<key>;... keys pressed at those times, by name
 //   SHOTS_AT=<s>,<s>... screenshots of the page at those times (SHOTS=<path prefix>: <prefix>-<s>.png);
 //   INPUT=<json> real input for the page, [[s, method, params], ...]: DevTools protocol commands (Input.dispatchKeyEvent,
 //   Input.dispatchMouseEvent, Runtime.evaluate, Page.captureScreenshot: <SHOTS>-input-<s>.png, ...) sent that many seconds after the first console line that matches
@@ -31,7 +30,7 @@
 //   GPU=host: WebGPU on the machine's own GPU instead of SwiftShader (a Mac's Metal: frames a second as a person gets them)
 //   CPU_PROFILE=<prefix> CPU_PROFILE_AT=<from>,<to> (s): the page's workers profiled between those times (V8's
 //   sampler), each into <prefix>-<n>.cpuprofile (Chrome's DevTools opens it), and the functions with the most samples
-//   printed (where a machine's worker spends its time)
+//   printed (where the app's worker spends its time)
 //   SW_GPU_CAPTURE=<folder under out/>: the page's GPU capture (web/gpu/capture.js) written there, with the frame it
 //   ends on as <shots>/gpu-capture.png (SW_GPU_CAPTURE_FROM or SW_GPU_CAPTURE_AT, SW_GPU_CAPTURE_FRAMES: which frames)
 //   WORKERS=1: the page's workers as Chrome counts them, said at the end ("workers: <n> started, <n> at once at most, <n>
@@ -199,7 +198,7 @@ ws.onopen = async () => {
       for (const type of ['mousePressed', 'mouseReleased']) await ask('Input.dispatchMouseEvent', { type, x: cx, y: cy, button: 'left', clickCount: 1 });
     }, +t * 1000);
   }
-  // PRESS=<s>:<key>;...: a key pressed at that time, by its name (Escape: an Android app's Back)
+  // PRESS=<s>:<key>;...: a key pressed at that time, by its name (Escape: a React Native app's Back)
   for (const p of (process.env.PRESS || '').split(';').filter(Boolean)) {
     const [t, key] = p.split(':');
     setTimeout(() => { send('Input.dispatchKeyEvent', { type: 'keyDown', key }); send('Input.dispatchKeyEvent', { type: 'keyUp', key }); }, +t * 1000);

@@ -32,9 +32,6 @@
 #   musl   musl 1.2.5 in ~/tools/musl-1.2.5                fixtures/linux-hello, tools/build-fastfetch.sh: Linux apps are
 #                                                          linked statically with it (built from its source, checked
 #                                                          by sha256; needs gcc and make)
-#   kernel  says which of the tools a kernel build needs are missing (gcc, make, flex, bison, bc, libelf's headers:
-#          system packages, so nothing is fetched)            tools/build-linux.sh
-#   qemu   says whether QEMU is there (a system package too)  tools/oracle-qemu: the Linux app's oracle
 #   hermes  Hermes hermes-v260318099.0.5 (its compiler for this machine, its VM for WebAssembly), JSI and Yoga 3.2.1, built from their
 #          sources in ~/tools/hermes-<version> (tools/hermes/build.sh; needs cmake, ninja and a C++ compiler; about
 #          20 minutes)                                     pisco build of a React Native app (base/react-native)
@@ -53,10 +50,14 @@ root=$(cd "$(dirname "$0")/.." && pwd); T=${TOOLS:-$HOME/tools}; D=${DEPS:-$HOME
 # lock <tool> <key> [field]: a value of packaging/toolchain.lock (each of its tables is on one line)
 lock() { awk -v t="[$1]" -v k="$2" -v f="${3:-}" '$0 == t {on = 1; next} /^\[/ {on = 0}
   on && $1 == k { re = (f == "" ? "= \"[^\"]*\"" : f " = \"[^\"]*\""); if (match($0, re)) { s = substr($0, RSTART, RLENGTH); sub(/^[^"]*"/, "", s); sub(/"$/, "", s); print s; exit } }' "$root/packaging/toolchain.lock"; }
-# fetch <tool> <key> <file>: the archive, checked by its sha256
-fetch() { local url sum; url=$(lock "$1" "$2" url); sum=$(lock "$1" "$2" sha256)
+# fetch <tool> <key> <file>: the archive, checked by its sha256; from its mirror, when the lock names one and the
+# publisher's URL does not answer
+fetch() { local url sum mirror; url=$(lock "$1" "$2" url); sum=$(lock "$1" "$2" sha256); mirror=$(lock "$1" "$2" mirror)
   [ -n "$url" ] && [ -n "$sum" ] || { echo "packaging/toolchain.lock: no $1 $2" >&2; exit 1; }
-  echo "fetching $url"; curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 -o "$3" "$url"
+  echo "fetching $url"
+  if [ -z "$mirror" ]; then curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 -o "$3" "$url"
+  elif ! curl -fsSL --retry 1 --retry-all-errors --connect-timeout 15 -o "$3" "$url"; then
+    url=$mirror; echo "fetching $url"; curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 -o "$3" "$url"; fi
   local got; got=$( (command -v sha256sum > /dev/null && sha256sum "$3" || shasum -a 256 "$3") | cut -d' ' -f1)
   [ "$got" = "$sum" ] || { echo "$url: sha256 $got, packaging/toolchain.lock says $sum: refused" >&2; rm -f "$3"; exit 1; }; }
 # untar <tool> <key> [folder under $T]: the archive unpacked, its folder (the lock's dir) put there
@@ -70,7 +71,7 @@ case "$(uname -s)-$(uname -m)" in Darwin-arm64) HOST=arm64-macos ;; Darwin-*) HO
 DXIL_SPIRV_COMMIT=7c048638ab59bcdbb1c43c19af2c4a057038435f
 NAGA_VERSION=30.0.2
 . "$root/tools/oracle-wine/env.sh"
-for step in ${*:-wasi mingw rust naga spirv dxil wine dxc upx reuse stella atari800 innoextract cabextract musl linux-headers kernel qemu bun}; do case $step in
+for step in ${*:-wasi mingw rust naga spirv dxil wine dxc upx reuse stella atari800 innoextract cabextract musl linux-headers bun}; do case $step in
   bun|bun-all)
     v=$(lock bun version); [ $step = bun ] && machines=$HOST || machines="x86_64-linux arm64-linux x86_64-macos arm64-macos"
     for m in $machines; do untar bun $m bun-$v-$m; chmod +x "$T/bun-$v-$m/bun"; done
@@ -166,11 +167,5 @@ args=(); for a in "\$@"; do case \$a in /*) [ -e "\$(dirname "\$a")" ] && a="Z:\
 exec wine "$T/dxc/bin/x64/dxc.exe" "\${args[@]}"
 WRAP
     chmod +x "$T/dxc/dxc"; echo "have $T/dxc/dxc" ;;
-  kernel)
-    miss=""; for t in gcc make flex bison bc; do command -v $t > /dev/null || miss="$miss $t"; done
-    echo '#include <libelf.h>' | ${CC:-gcc} -E -x c - > /dev/null 2>&1 || miss="$miss libelf.h"
-    if [ -z "$miss" ]; then echo "have what a kernel build needs"
-    else echo "missing for tools/build-linux.sh:$miss (Fedora, Amazon Linux: sudo dnf install flex bison bc elfutils-libelf-devel; Debian, Ubuntu: sudo apt-get install flex bison bc libelf-dev)"; fi ;;
-  qemu)  "$root/tools/oracle-qemu/setup.sh" || true ;;
   *) echo "unknown step: $step" >&2; exit 2 ;;
 esac; done

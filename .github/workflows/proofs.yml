@@ -264,7 +264,9 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           PERF_APPS: ${{ matrix.app }}
         run: |
-          tools/setup-toolchain.sh wasi
+          # (mingw: a 32-bit game's imports need its import libraries. The cache has it, but a pull request that
+          # changes tools/setup-toolchain.sh finds no cache)
+          tools/setup-toolchain.sh wasi mingw
           ref=${BASE:-$(grep -o '^[0-9a-f]\{7,40\}' tools/perf/baseline | head -1)}
           echo "${{ matrix.app }}: this tree against $ref"
           tools/perf/ab.sh "$ref"

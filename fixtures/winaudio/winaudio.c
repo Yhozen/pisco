@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // fixtures/winaudio: the sound devices a Windows program finds, as FMOD Ex, Miles and Bink drive them
-// (tests/run.sh winaudio). Built for 32 and 64 bits; the 64-bit one leaves out COM's classes and msacm32, which its
+// (tests/run.sh winaudio). Built for 32 and 64 bits; the 64-bit one leaves out COM's classes, which its
 // base does not answer. Each line it prints is a fact that does not depend on the machine's speed; a line that
 // starts with "time:" is one on the app's clock, the same on every run on a virtual clock (SW_CLOCK), which
 // tests/audio/winaudio.sh checks apart. What it plays, in this order (each tone a quarter of full scale):
@@ -261,6 +261,7 @@ static void classes(void) {
   printf("CoCreateInstance(CLSID_MMDeviceEnumerator): 0x%lx\n", r);
   CoUninitialize();
 }
+#endif
 // msacm32: a codec for IMA ADPCM, which FMOD Ex would ask for a WAV file holding it
 static void acm(void) {
   struct { WAVEFORMATEX f; WORD samples; } ima = {{WAVE_FORMAT_IMA_ADPCM, 1, 22050, 11100, 512, 4, 2}, 1017};
@@ -270,8 +271,9 @@ static void acm(void) {
   HACMSTREAM s = (HACMSTREAM)1; MMRESULT r = acmStreamOpen(&s, NULL, &ima.f, &pcm, NULL, 0, 0, 0);
   printf("acmStreamOpen(IMA ADPCM to PCM): %u%s\n", r, r ? (s ? ", a handle" : ", no handle") : "");
   if (!r) acmStreamClose(s, 0);
+  DWORD size = 7; printf("without a stream, acmStreamSize: %u; without a mixer or a capture device, mixerGetDevCapsW: %u, mixerGetLineInfoW: %u, waveInMessage: %u\n",
+                         acmStreamSize(s, 512, &size, ACM_STREAMSIZEF_SOURCE), mixerGetDevCapsW(0, &(MIXERCAPSW){0}, sizeof(MIXERCAPSW)), mixerGetLineInfoW(0, &(MIXERLINEW){sizeof(MIXERLINEW)}, MIXER_OBJECTF_MIXER), waveInMessage(0, 0, 0, 0));
 }
-#endif
 
 // ---- a stream: a thread fills a looping buffer while it plays, 1.5 s ahead of the play position, with 3 seconds of
 // counted frames (1, 2, ... 30000, 1, ... on the left, the same below zero on the right), then with silence.
@@ -330,8 +332,8 @@ int main(int argc, char **argv) {
   directsound();
 #ifndef _WIN64
   classes();
-  acm();
 #endif
+  acm();
   printf("time: the end at %u ms\n", now());
   return 0;
 }
