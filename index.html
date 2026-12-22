@@ -78,6 +78,12 @@ it. Rise of the Tomb Raider's hair does this twice a frame.</p>
 <li><b><code>tests/run.sh d3d11views d3d11viewsgfx</code></b>: a program of our own writes five formats from a pixel shader and compares each texel. A second start makes the pipelines the first one recorded.</li>
 </ul>
 
+<h3>Direct3D 11: a shader with more than 10 storage buffers <span class="d">2026-12-21</span><span class="tag">PR #450</span></h3>
+<p>Chrome gives a shader stage 10 storage buffers on a Mac; Direct3D 11 gives 128 views. A vertex shader of Rise of the
+Tomb Raider that draws hair reads 11, so its pipeline was refused. A shader over the limit now reads structured buffers
+that are only read as uniform buffers: a copy of the view, made again when its bytes change. A view of more than 65,536
+bytes does not fit; its draws are left out, and the log says its size.</p>
+
 <h3>Rise of the Tomb Raider's recipe turns tessellation off <span class="d">2026-12-21</span><span class="tag">PR #457</span></h3>
 <p>WebGPU has none, and what the game draws with it, as the snow, was left out. The recipe also says that this is not the
 game's first start: at its first it writes its own choice over the settings it is given. <code>base/windows-x64</code> answers
