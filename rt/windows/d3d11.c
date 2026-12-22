@@ -191,7 +191,7 @@ static Dev11 *the_device; static Ctx *the_ctx;
 // sends 4 GB of them in its first 1,400 frames, and from then on no slot let go came back.)
 static int ring_passed(u32 at) { return at - __atomic_load_n(&ring[GPU_H_TAIL], __ATOMIC_ACQUIRE) - 1u >= GPU_RING_BYTES; }
 // and what the records up to `at` ask of guest memory is there (at most the ring's size behind the tail)
-static int ring_settled(u32 at) { return at - rt_gpu_settled() - 1u >= 2u * GPU_RING_BYTES; }
+static int ring_settled(u32 at) { return rt_gpu_settled_past(at); }
 // slots of the GPU's view: a batch is the words between two flushes. Batches run in order: one known run, the
 // batches before it too (`done`, kept at each flush, so that no position is compared once 4 GiB of the ring are past)
 static int batch_busy(Ctx *x, u32 b) {
@@ -228,6 +228,20 @@ static u64 waits, write_waits;   // (SW_D3D11_STATS) the context waited for the 
 static void ctx_finish(Ctx *x) { ctx_flush(x); rt_gpu_drain(); waits++; }
 static void wait_write(Ctx *x) { write_waits++; ctx_finish(x); }
 static u32 *emit(Ctx *x, u32 op, u32 n) { return words_emit(&x->words, op, n); }
+// A staging buffer the CPU reads (GPU_RESOURCE_READ_LATE): what the GPU writes to it comes into guest memory after the
+// back end has read on, so the CPU may touch its bytes only when the batch that used it last is settled, not when it is
+// read. Any other buffer's bytes are there once its batch is read
+static int read_late(Res *r) { return r->dim == 0 && r->usage == 3 && r->cpu & 0x20000; }
+// the batch that used the slot last (0: none). One with no words yet is never sent: the one before it, then
+static u32 slot_batch(Ctx *x, Res *r, u32 k) { u32 b = r->busy[k]; return x && b == x->batch && !x->words.n ? b - 1 : b; }
+static int slot_busy(Ctx *x, Res *r, u32 k) { u32 b = slot_batch(x, r, k); return read_late(r) ? answer_due(x, b) : batch_busy(x, b); }
+// waits for that batch, and for no later one
+static void slot_wait(Ctx *x, Res *r, u32 k) {
+  if (slot_batch(x, r, k) == x->batch) ctx_flush(x);
+  if (!slot_busy(x, r, k)) return;
+  waits++; u32 at = x->batch_head[slot_batch(x, r, k) & 4095];
+  while (slot_busy(x, r, k)) rt_gpu_wait_settled(at);
+}
 
 // ---- references, and the end of objects ----
 typedef struct Dead { void *p; u32 frame; struct Dead *next; } Dead;
@@ -448,7 +462,7 @@ static int write_only(Res *r) { return r->dim == 0 && !(r->cpu & 0x20000) && r->
 static void res_record(Res *r) {
   u32 dim = r->dim == 0 ? 0 : r->dim;   // the ring's: 0 buffer, 1 tex1d, 2 tex2d, 3 tex3d
   u32 flags = (r->bind & 0x20 ? 1 : 0) | (r->bind & 0x40 ? 2 : 0) | (r->bind & 0x80 ? 4 : 0) | (r->dim == 0 && (r->bind & 4) ? GPU_RESOURCE_CBV_TAIL : 0)
-    | (write_only(r) ? GPU_RESOURCE_WRITE_ONLY : 0) | (reported(r) ? GPU_RESOURCE_REPORTED : 0);
+    | (write_only(r) ? GPU_RESOURCE_WRITE_ONLY : 0) | (reported(r) ? GPU_RESOURCE_REPORTED : 0) | (read_late(r) ? GPU_RESOURCE_READ_LATE : 0);
   u64 size = r->dim == 0 ? (u64)r->slot_bytes * r->slots : r->width;
   u32 w[15] = {r->o.id, dim, r->format, (u32)size, (u32)(size >> 32), r->height, r->depth, r->mips, r->samples, flags, r->dim == 0 ? 2 : 1, (u32)r->mem, (u32)r->mem, (u32)(r->mem >> 32), (u32)(r->mem >> 32)};
   rec_words(GPU_R_RESOURCE, w, 15);
@@ -1442,7 +1456,7 @@ static u64 rename_buffer(Ctx *x, Res *r, int keep) {
   }
   if (!r->mem) res_ready(r);
   u32 k = (r->cur + 1) % r->slots;
-  if (batch_busy(x, r->busy[k])) wait_write(x);
+  if (slot_busy(x, r, k)) wait_write(x);
   if (keep) memcpy((void *)GP(r->mem + (u64)k * r->slot_bytes), (void *)GP(slot_va(r)), r->bytes);
   r->cur = k; r->busy[k] = 0;
   return slot_va(r);
@@ -1456,7 +1470,7 @@ IMP(d3d11, Context_UpdateSubresource) {
     u64 at = slot_va(r);
     int whole = !lo && hi >= r->bytes, stay = (!r->pooled && r->slots < 2) || (!whole && r->held && r->held[r->cur]);   // (a held slot's other bytes are on the GPU: no other slot has them)
     int moved = 0;   // (a slot moved to with the old one's bytes: all of it is written)
-    if (batch_busy(x, r->busy[r->cur])) { if (stay) wait_write(x); else { at = rename_buffer(x, r, !whole); moved = 1; } }
+    if (slot_busy(x, r, r->cur)) { if (stay) wait_write(x); else { at = rename_buffer(x, r, !whole); moved = 1; } }
     memcpy((void *)GP(at + lo), (void *)GP(src), hi - lo);
     if (moved) buffer_home(x, r, 0, r->bytes, 0); else buffer_home(x, r, lo, hi, 0);
     return;
@@ -1628,14 +1642,17 @@ IMP(d3d11, Context_Map) {
     else if (type == 4 && r->slots > 1) at = rename_buffer(x, r, 0);
     else {
       at = slot_va(r);
-      if (type == 4) { if (batch_busy(x, r->busy[r->cur])) wait_write(x); }
+      if (type == 4) { if (slot_busy(x, r, r->cur)) wait_write(x); }
       else if (type != 1 && r->held && r->held[r->cur]) buffer_home(x, r, 0, r->bytes, 1);   // (it writes some bytes, which ones is not known: all of them are in guest memory first)
-      else if (type != 5 && (batch_busy(x, r->busy[r->cur]) || type != 2)) { // the GPU's writes are there, its reads done
-        if (type != 2) count_read(r, (ARG(4) & 0x100000) != 0, batch_busy(x, r->busy[r->cur]));
-        if (ARG(4) & 0x100000 && batch_busy(x, r->busy[r->cur])) { ctx_flush(x); rt_clock_host_busy(); RET(DXGI_ERROR_WAS_STILL_DRAWING); return; } // D3D11_MAP_FLAG_DO_NOT_WAIT
-        double from = stats_on && type != 2 ? host_now_us() : 0;
-        ctx_finish(x);
-        if (from) reads.waited += host_now_us() - from;
+      else if (type != 5) { // the GPU's writes are there, its reads done: those of the batch that used the buffer last, and of no later one
+        int due = slot_busy(x, r, r->cur), no_wait = (ARG(4) & 0x100000) != 0;   // D3D11_MAP_FLAG_DO_NOT_WAIT
+        if (type != 2) count_read(r, no_wait, due);
+        if (due && no_wait) { ctx_flush(x); rt_clock_host_busy(); RET(DXGI_ERROR_WAS_STILL_DRAWING); return; }
+        if (due) {
+          double from = stats_on && type != 2 ? host_now_us() : 0;
+          slot_wait(x, r, r->cur);
+          if (from) reads.waited += host_now_us() - from;
+        }
       }
     }
     if (type != 1) r->wmapped = 1;   // (what it writes is reported at Unmap, once it is written)

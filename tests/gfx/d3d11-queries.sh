@@ -7,13 +7,18 @@
 # as long with a buffer to read back, let go before it, 40 batches of them at once, events and timestamps ended after
 # one, GetData with and without D3D11_ASYNC_GETDATA_DONOTFLUSH, a predicate, a read back and a ResizeBuffers while
 # answers are due, and frames that ask for an answer two frames later.
+# fixtures/d3d11-queries/reads.c is the same for buffers read back (Map of a staging buffer), whose bytes come the same
+# way: expected-reads.txt. Copied and mapped at once, twice, in parts, frames later, without waiting, never copied into,
+# written by the CPU meanwhile, let go meanwhile, copied on meanwhile, 40 due at once; and that a Map waits for no later
+# work than the copy it asks for.
 # fixtures/d3d11-queries/build.sh builds it, tools/build-app.sh lifts it on base/windows-x64 and base/windows-x86.
 # node    both, strict, in Node: the null back end gives a query one sample a draw (each draws one pixel) 0, 5 and 40 ms
 #         after its list ran (SW_GPU_COUNTS): the lines without " gpu ", and at most 16 answers owed at once, reached.
-#         Then --leave, which ends the program with 6 answers due: exit 0.
+#         Then --leave, which ends the program with 6 answers due: exit 0. The bytes of buffers come so late too; the
+#         line with " order " is asked for at 40 ms only.
 # chrome  both in headless Chrome (WebGPU): all the lines, no WebGPU error, at most 16 answers owed at once, the batch of
 #         1,070 draws sent in 3 parts and the one with a read back whole; --leave; and --frames with the device lost at its 20th read back: the program
-#         gets its answers and ends. With GPU=host the machine's own GPU draws.
+#         gets its answers and ends. The reads the same (not the " order " line: a GPU may be done at once). With GPU=host the machine's own GPU draws.
 # D3D11QUERIES_PARTS=node,chrome chooses the parts (default both). A run where no part ran is a FAIL.
 # Environment: MINGW (see build.sh), JOBS (compiles, default 2), CHROME, GPU.
 set -uo pipefail
@@ -26,12 +31,12 @@ for x in ${parts//,/ }; do case $x in node|chrome) ;; *) echo "D3D11QUERIES_PART
 result() { printf '%-6s %-18s %s%s\n' "$1" "$2" "$3" "${4:+ ($4)}"; [ "$3" = PASS ] || fail=1; }
 mkdir -p $d
 fixtures/d3d11-queries/build.sh $d > $d.fixture.log 2>&1 || { tail -5 $d.fixture.log; echo "the fixture did not build ($d.fixture.log)"; echo FAIL; exit 1; }
-for w in 64:windows-x64 32:windows-x86; do
-  n=${w%%:*}; app=$d/app$n/app.wasm
-  if [ ! -f $app ] || [ ! $app -nt $d/queries$n.exe ] || [ -n "$(find rt bases/${w##*:} tools/build-app.sh target/release/lifter -newer $app -print 2>/dev/null | head -1)" ]; then
-    env JOBS=${JOBS:-2} BASE=${w##*:} tools/build-app.sh $d/queries$n.exe $d/app$n > $d/build$n.log 2>&1 || { tail -5 $d/build$n.log; echo "queries$n.exe did not lift or compile ($d/build$n.log)"; echo FAIL; exit 1; }
+for w in 64:windows-x64 32:windows-x86; do for p in queries reads; do
+  n=${w%%:*}; a=app$n; [ $p = reads ] && a=reads$n; app=$d/$a/app.wasm
+  if [ ! -f $app ] || [ ! $app -nt $d/$p$n.exe ] || [ -n "$(find rt bases/${w##*:} tools/build-app.sh target/release/lifter -newer $app -print 2>/dev/null | head -1)" ]; then
+    env JOBS=${JOBS:-2} BASE=${w##*:} tools/build-app.sh $d/$p$n.exe $d/$a > $d/build-$p$n.log 2>&1 || { tail -5 $d/build-$p$n.log; echo "$p$n.exe did not lift or compile ($d/build-$p$n.log)"; echo FAIL; exit 1; }
   fi
-done
+done; done
 lines() { grep '^queries: ' "$1" | tr -d '\r'; }
 most() { sed -n 's/.*gpu queries: the answers of [0-9]* lists written after the ring was read on, \([0-9]*\) owed at once.*/\1/p' "$1" | head -1; }
 # what a run should be: its exit code, its lines (filter: a grep -v for those not asked of it), its answers owed
@@ -43,16 +48,27 @@ judge() { # part, name, exit code, output, filter
   elif [ $1 = chrome ] && ! grep -q 'gpu queries: .*; 2 parts of lists sent before' "$4"; then result $1 "$2" FAIL "not the batch of 1,070 draws in 3 parts and the others whole: $(grep -o '[0-9]* parts of lists' "$4") ($4)"
   else result $1 "$2" PASS "$(lines "$4" | grep -vc "$5") lines; 16 answers owed at once at most$([ $1 = chrome ] && echo "; a batch in 3 parts")"; fi
 }
+judge_reads() { # part, name, exit code, output, filter
+  local want=fixtures/d3d11-queries/expected-reads.txt
+  if [ $3 != 0 ]; then result $1 "$2" FAIL "exit $3: $4"
+  elif [ -n "$(grep -e '^gpu: WebGPU error' -e '^page exception' "$4" | head -1)" ]; then result $1 "$2" FAIL "$(grep -e '^gpu: WebGPU error' -e '^page exception' "$4" | head -1 | cut -c1-200)"
+  elif ! cmp -s <(grep '^reads: ' "$4" | tr -d '\r' | grep -v "$5") <(grep -v "$5" $want); then result $1 "$2" FAIL "prints otherwise than $want: $4"; diff <(grep '^reads: ' "$4" | tr -d '\r' | grep -v "$5") <(grep -v "$5" $want) | head -6
+  elif [ "$(most "$4")" != 16 ] || ! grep -q 'gpu queries: .* of them with bytes of buffers' "$4"; then result $1 "$2" FAIL "not 16 lists' bytes owed at once at most: $(grep -m1 'gpu queries: ' "$4") ($4)"
+  else result $1 "$2" PASS "$(grep '^reads: ' "$4" | grep -vc "$5") lines; $(sed -n 's/.*, \([0-9]* of them with bytes of buffers\).*/\1/p' "$4" | head -1)"; fi
+}
 left() { # part, name, exit code, output
-  if [ $3 != 0 ] || ! grep -q '^queries: done, 6 answers due' "$4" || grep -q -e '^gpu: WebGPU error' -e '^page exception' "$4"; then result $1 "$2" FAIL "exit $3: $4"; else result $1 "$2" PASS "ended with 6 answers due"; fi
+  if [ $3 != 0 ] || ! grep -q -e '^queries: done, 6 answers due' -e '^reads: done, 6 copies due' "$4" || grep -q -e '^gpu: WebGPU error' -e '^page exception' "$4"; then result $1 "$2" FAIL "exit $3: $4"; else result $1 "$2" PASS "ended with 6 answers due"; fi
 }
 if has node; then
   for n in 64 32; do
     for ms in 0 5 40; do
       o=$d/node$n-$ms.txt; SW_GPU_COUNTS=$ms SW_STRICT=1 SW_CLOCK=16667 timeout 120 node web/run-node.mjs $d/app$n/app.wasm $d/queries$n.exe > $o 2>&1
       judge node "queries$n, $ms ms" $? $o ' gpu '
+      o=$d/node-reads$n-$ms.txt; SW_GPU_COUNTS=$ms SW_STRICT=1 SW_CLOCK=16667 timeout 120 node web/run-node.mjs $d/reads$n/app.wasm $d/reads$n.exe > $o 2>&1
+      judge_reads node "reads$n, $ms ms" $? $o "$([ $ms = 40 ] && echo ' gpu ' || echo ' gpu \| order: ')"
     done
     o=$d/node$n-leave.txt; SW_GPU_COUNTS=40 SW_STRICT=1 SW_CLOCK=16667 timeout 120 node web/run-node.mjs $d/app$n/app.wasm $d/queries$n.exe --leave > $o 2>&1; left node "queries$n --leave" $? $o
+    o=$d/node-reads$n-leave.txt; SW_GPU_COUNTS=40 SW_STRICT=1 SW_CLOCK=16667 timeout 120 node web/run-node.mjs $d/reads$n/app.wasm $d/reads$n.exe --leave > $o 2>&1; left node "reads$n --leave" $? $o
   done
   ran=1
 fi
@@ -63,6 +79,8 @@ if has chrome; then
     for n in 64 32; do for a in "" --leave; do
       o=$d/chrome$n$a.txt; env CHROME="$chrome" SW_STRICT=1 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $d/app$n/app.wasm $d/queries$n.exe $a > $o 2>&1; rc=$?
       if [ -z "$a" ]; then judge chrome queries$n $rc $o ' no such line '; else left chrome "queries$n --leave" $rc $o; fi
+      o=$d/chrome-reads$n$a.txt; env CHROME="$chrome" SW_STRICT=1 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $d/reads$n/app.wasm $d/reads$n.exe $a > $o 2>&1; rc=$?
+      if [ -z "$a" ]; then judge_reads chrome reads$n $rc $o ' order: '; else left chrome "reads$n --leave" $rc $o; fi
     done; done
     # (a page script that ends the device at the 20th time a buffer is mapped to be read)
     lose='const ask = GPUAdapter.prototype.requestDevice, map = GPUBuffer.prototype.mapAsync; let n = 0, dev; GPUAdapter.prototype.requestDevice = async function (d) { return dev = await ask.call(this, d); }; GPUBuffer.prototype.mapAsync = function (...a) { const p = map.apply(this, a); if (++n === 20) dev.destroy(); return p; };'
@@ -70,6 +88,10 @@ if has chrome; then
       o=$d/chrome$n-lost.txt; env CHROME="$chrome" INIT_SCRIPT="$lose" TIMEOUT=60 timeout 90 node tools/run-chrome.mjs $d/app$n/app.wasm $d/queries$n.exe --frames > $o 2>&1; rc=$?
       if [ $rc != 0 ] || ! grep -q 'gpu: device lost' $o || ! grep -q '^queries: 60 frames, each answer asked for two frames later: 58 of 58 right' $o || ! grep -q '^queries: done' $o; then result chrome "queries$n, lost" FAIL "exit $rc: $o"
       else result chrome "queries$n, lost" PASS "the device lost, every answer given"; fi
+      # (its bytes stay what they were; the program must come to its end)
+      o=$d/chrome-reads$n-lost.txt; env CHROME="$chrome" INIT_SCRIPT="$lose" TIMEOUT=60 timeout 90 node tools/run-chrome.mjs $d/reads$n/app.wasm $d/reads$n.exe --frames > $o 2>&1; rc=$?
+      if [ $rc != 0 ] || ! grep -q 'gpu: device lost' $o || ! grep -q '^reads: done' $o; then result chrome "reads$n, lost" FAIL "exit $rc: $o"
+      else result chrome "reads$n, lost" PASS "the device lost, no Map waits for ever"; fi
     done
     ran=1
   fi
