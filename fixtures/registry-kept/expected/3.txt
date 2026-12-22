@@ -1,0 +1,13 @@
+keys: run 3, its key was there
+keys: Given = 1
+keys: Text = "written" (8 bytes)
+keys: Gone is not there (2)
+keys: Left = 6
+keys: Odd = "a tab\t, a line end\n, C:\Games\x" (32 bytes)
+keys: Wide is not there (2)
+keys: Last = 7
+keys: Bin is not there (2)
+keys: Many59 is not there (2)
+keys: the key Old is not there (2)
+keys: the key Empty is there
+keys: nothing under HKEY_LOCAL_MACHINE
