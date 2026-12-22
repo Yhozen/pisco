@@ -9,4 +9,15 @@ views: gpu a compute shader's R32_UINT view of R10G10B10A2_TYPELESS: 64 of 64 te
 views: gpu a compute shader's R32_UINT view of R32_TYPELESS: 64 of 64 texels right stored, 64 read and stored, 64 added to
 views: gpu two atomic additions to a level: 64 of 64 texels right, 256 of 256 others kept
 views: gpu two atomic additions to a slice of an array: 64 of 64 texels right, 128 of 128 others kept
+views: gpu read as R16G16_UNORM: 64 of 64 texels right, 64 filtered, 64 written again
+views: gpu read as R16G16_FLOAT: 64 of 64 texels right, 64 filtered
+views: gpu read as R16G16_UINT: 64 of 64 texels right, 64 written again
+views: gpu read as R8G8B8A8_UNORM: 64 of 64 texels right, 64 filtered, 64 written again
+views: gpu read as R8G8B8A8_UINT: 64 of 64 texels right, 64 written again
+views: gpu read as R10G10B10A2_UNORM: 64 of 64 texels right, 64 filtered, 64 written again
+views: gpu read as R10G10B10A2_UINT: 64 of 64 texels right, 64 written again
+views: gpu read as R32_FLOAT: 64 of 64 texels right, 64 filtered
+views: gpu read as R32_UINT: 64 of 64 texels right, 64 written again
+views: gpu integers of a texture: 64 of 64 texels right, 64 after a shader wrote it as floats
+views: gpu a stencil: 64 of 64 texels right, 64 after another clear
 views: done
