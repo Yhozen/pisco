@@ -23,7 +23,7 @@
 //  glCopyTexSubImage2D, textures of types other than GL_UNSIGNED_BYTE.
 #include <math.h>
 #include "win32.h"
-#include "com.h"
+#include "../windows/com.h"
 #include "gl_ffp.h"
 #include "../gpu_ring.h"
 

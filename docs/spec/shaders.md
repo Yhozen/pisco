@@ -30,6 +30,14 @@ this page's.
   `interpolation`), a compute shader's `workgroup`, `clipDistances` (below) and `notes`: what was approximated, in
   words.
 
+## A compute shader's thread group
+
+Direct3D 11 allows a group of 1,024 threads (1024 x 1024 x 64 at most) and 32 KiB of memory for the group. WebGPU's
+defaults are 256 threads (256 x 256 x 64) and 16 KiB. A host asks its device for Direct3D's
+(`maxComputeWorkgroupSizeX`, `Y` and `Z`, `maxComputeInvocationsPerWorkgroup`, `maxComputeWorkgroupStorageSize`:
+`web/gpu/compute-limits.js`), or for what the adapter has where that is less. A shader over the device's limits does
+not run: the log names the shader, the limit and what it needs.
+
 ## Inputs and outputs addressed by a register
 
 A range of inputs or outputs that an instruction indexes with a register (`dcl_indexRange`, as in `v[r0.x + 1]`) is

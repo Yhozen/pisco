@@ -1,0 +1,14 @@
+keys: run 2, its key was there
+keys: Given = 2
+keys: Text = "written" (8 bytes)
+keys: Gone is not there (2)
+keys: Left = 6
+keys: Odd = "a tab\t, a line end\n, C:\Games\x" (32 bytes)
+keys: Wide = "wide" (5 bytes)
+keys: Last = 7
+keys: Bin is not there (2)
+keys: Many59 is not there (2)
+keys: the key Old is not there (2)
+keys: the key Empty is there
+keys: nothing under HKEY_LOCAL_MACHINE
+keys: delete Wide: 0

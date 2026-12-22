@@ -189,8 +189,16 @@ impl Server {
         c.set_read_timeout(Some(Duration::from_secs(120)))?;
         let mut w = c.try_clone()?;
         let mut r = BufReader::new(c);
+        // PISCO_SERVE_LOG=1: each request on stderr as it comes, and again once it is answered (a request that is not
+        // answered is found so: tests/bigapp.sh)
+        let log = std::env::var("PISCO_SERVE_LOG").is_ok_and(|v| v == "1");
+        let from = w.peer_addr().map(|a| a.port()).unwrap_or(0); let mut n = 0;
         while let Some(req) = read_req(&mut r)? {
+            n += 1;
+            let what = || format!("{from}.{n} {} {} {}", req.method, req.path, req.header("range").unwrap_or("-"));
+            if log { eprintln!("serve: asked {}", what()); }
             let keep = self.handle(&req, &mut r, &mut w)?;
+            if log { eprintln!("serve: answered {}", what()); }
             if !keep || req.header("connection").is_some_and(|v| v.eq_ignore_ascii_case("close")) { break; }
         }
         Ok(())
