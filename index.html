@@ -23,6 +23,14 @@ The page now ends the worker once it has read what the thread sent last: its lin
 A program of our own that starts and ends 320 threads left 353 workers; it leaves 33 now, the pool that waits for
 threads and the app's main thread.</p>
 
+<h3>A clear of the stencil alone leaves the depth as it is <span class="d">2026-12-21</span><span class="tag">PR #460</span></h3>
+<p>Direct3D 11 and 12 clear a depth-stencil texture's depth, its stencil or both. The back end holds a clear for the
+next pass that draws into the texture. When something else has to run first (a copy, a dispatch), it ran the clear as
+a pass of its own, and that pass cleared both halves: the depth to 1 when only the stencil was asked for, the stencil
+to 0 when only the depth was. The half that is not asked for is now loaded, as in a pass with draws. In the first
+level of Rise of the Tomb Raider the ambient light's pass read such a depth: all of it was 1, and the light on the
+snow followed the 16-pixel tiles of the light lists.</p>
+
 <h3>Direct3D 11: the levels of an R11G11B10_FLOAT texture are made <span class="d">2026-12-21</span><span class="tag">PR #459</span></h3>
 <p>Many games of the last fifteen years draw their light into <code>R11G11B10_FLOAT</code>. WebGPU draws into it where the device has
 <code>rg11b10ufloat-renderable</code>, which the page asks for. The back end drew into such targets, but left out the work it does
