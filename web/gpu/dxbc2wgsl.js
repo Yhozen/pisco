@@ -330,7 +330,20 @@ export function translate(bytes, { clipDistances = true } = {}) {
     bind('uav', +r, 3, KIND[d.dim]); if (d.dim === 1) typedBuffer(`u${r}`, d);
   }
   for (const [r, d] of Object.entries(decl.g)) { const a = atomicRes.has(`31/${r}`); d.atomic = a; head.push(`var<workgroup> g${r}: array<${a ? 'atomic<u32>' : 'u32'}, ${Math.max(1, d.words)}>;`); }
-  if (decl.icb) { const n = decl.icb.length >> 2, v = []; for (let i = 0; i < n; i++) v.push(`vec4<u32>(${decl.icb.slice(4 * i, 4 * i + 4).map(hex).join(', ')})`); head.push(`var<private> icb: array<vec4<u32>, ${n}> = array<vec4<u32>, ${n}>(${v.join(', ')});`); }
+  // the immediate constant buffer: a constant of the module, not a private variable, which a GPU may fill for each
+  // pixel (docs/spec/shaders.md#a-table-of-constants). Read through a function: WGSL evaluates a constant's element at a
+  // constant index while the shader is made, and refuses one that is no finite float, or is not there. A row past the
+  // end reads 0, as in any constant buffer. An array's constructor takes 2,047 elements, and Tint reads no constant of
+  // more than 32 KiB: a longer table (Direct3D 11 has up to 4,096 rows) is constants of 1,024 rows
+  if (decl.icb) {
+    const n = decl.icb.length >> 2, rows = [], part = n > 2047 ? 1024 : n, names = [];
+    for (let i = 0; i < n; i++) rows.push(`vec4<u32>(${decl.icb.slice(4 * i, 4 * i + 4).map(hex).join(', ')})`);
+    for (let at = 0; at < n; at += part) {
+      const l = rows.slice(at, at + part), name = part < n ? `icb${names.length}` : 'icb'; names.push([name, at, l.length]);
+      head.push(`const ${name}: array<vec4<u32>, ${l.length}> = array<vec4<u32>, ${l.length}>(${l.join(', ')});`);
+    }
+    head.push(`fn _icb(i: u32) -> vec4<u32> { ${names.map(([name, at, len]) => `if (i < ${at + len}u) { return ${name}[${at ? `i - ${at}u` : 'i'}]; } `).join('')}return vec4<u32>(); }`);
+  }
 
   // ---- reading and writing operands ----
   const scalarReg = new Set([11, 35, 36, 37, 12, 15, 38, 39]);
@@ -349,7 +362,7 @@ export function translate(bytes, { clipDistances = true } = {}) {
       }
       case 3: return `x${op.idx[0].imm}[${index(op.idx[1])}]`;
       case 8: return `cb${op.idx[0].imm}[${index(op.idx[1])}]`;
-      case 9: return `icb[${index(op.idx[0])}]`;
+      case 9: return `_icb(${index(op.idx[0])})`;
       default: if (special[op.type]) { if (op.type === 11) notes.add('SV_PrimitiveID reads 0'); usedSpecial.add(op.type); return special[op.type]; }
     }
     throw new Error(`operand type ${op.type} is not translated`);
