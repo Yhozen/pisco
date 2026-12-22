@@ -793,9 +793,13 @@ export function translate(bytes, { clipDistances = true } = {}) {
   const regTy = (es) => es.some((e) => e.type === 'u' || e.type === 'i') ? (es.find((e) => e.type !== 'f').type) : 'f';
   const asU = (e, ty, n = 4) => (ty === 'u' ? e : `bitcast<${vt('u', n)}>(${e})`);
   if (stage === 'vertex') {
+    // (the numbers of the vertex and the instance: only where the code declares them. A signature may name one the code
+    // does not read, and the host moves the vertex buffers of a draw whose shader reads one: docs/spec/shaders.md)
+    const declared = new Set(prog.insts.filter((x) => x.opc === 0x60).map((x) => x.w[2]));
     for (const [r, es] of inRegs) for (const e of es) {
-      if (e.sysval === 6) { ins.push(`@builtin(vertex_index) vid: u32`); copySys.push(`${V(r)}.${comp(e)} = vid;`); notes.add('SV_VertexID is WebGPU\'s vertex_index, which counts the base vertex'); }
-      else if (e.sysval === 8) { ins.push(`@builtin(instance_index) iid: u32`); copySys.push(`${V(r)}.${comp(e)} = iid;`); notes.add('SV_InstanceID is WebGPU\'s instance_index, which counts the first instance'); }
+      if ((e.sysval === 6 || e.sysval === 8) && !declared.has(r)) continue;
+      if (e.sysval === 6) { ins.push(`@builtin(vertex_index) vid: u32`); copySys.push(`${V(r)}.${comp(e)} = vid;`); notes.add('SV_VertexID is WebGPU\'s vertex_index: the host draws with a base vertex of 0'); }
+      else if (e.sysval === 8) { ins.push(`@builtin(instance_index) iid: u32`); copySys.push(`${V(r)}.${comp(e)} = iid;`); notes.add('SV_InstanceID is WebGPU\'s instance_index: the host draws with a first instance of 0'); }
       else if (e.sysval === 0) {
         if (!ins.some((s) => s.startsWith(`@location(${r}) `))) { ins.push(`@location(${r}) a${r}: ${vt(e.type, 4)}`); copyIn.push(`${V(r)} = ${asU(`a${r}`, e.type)};`); }
         info.inputs.push({ semantic: e.name, index: e.index, location: r });

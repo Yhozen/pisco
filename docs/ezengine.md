@@ -910,7 +910,8 @@ under Wine (`fixtures/dxbc/cs_ops.expected`, `tools/dxbc-wgsl/record.sh`; the 20
   vertex shader is made with each `@location(n) @interpolate(...)` replaced by the pixel shader's. A vertex
   shader's JSON lists its `outputs`.
 - `SV_VertexID` and `SV_InstanceID` are WebGPU's `vertex_index` and `instance_index`, which count the base vertex
-  and the first instance; Direct3D 11's do not (`BaseVertexLocation`, `StartInstanceLocation`). As for DXIL.
+  and the first instance; Direct3D 11's do not (`BaseVertexLocation`, `StartInstanceLocation`). As for DXIL. (Since
+  2026-12-22 the back end draws without them: docs/spec/shaders.md#the-number-of-a-vertex-and-of-an-instance.)
 - A storage texture is declared with a format the translator picks from its return type (the resource's `format`
   in the JSON: `rgba16float`, `rgba8unorm`, `rgba32uint`, or `r32*` when it is read); WebGPU wants the view's
   format there, so the back end rewrites that declaration.
