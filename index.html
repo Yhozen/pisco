@@ -26,6 +26,10 @@ frame, and the page stood still for 13.4 of a frame's 33 ms.</p>
 <li><b><code>tests/run.sh d3d11queries</code></b> (Node) and <code>d3d11queriesgfx</code> (Chrome) check it with a program of our own: copies mapped at once, frames later, twice, without waiting, written by the CPU meanwhile, released meanwhile, and with a lost device.</li>
 </ul>
 
+<h3>An app's memory is added further ahead <span class="d">2026-12-22</span><span class="tag">PR #481</span></h3>
+<p>The runtime keeps at least 256 MiB of an app's memory ready before anyone asks for it, instead of 32. It is untouched, so it costs
+addresses and no memory in Node, or in Chrome on a Mac. In Node this makes it rarer that a thread meets memory it does not know of yet.</p>
+
 <h3>New memory is known to a thread before it fills it <span class="d">2026-12-22</span><span class="tag">PR #476</span></h3>
 <p>An app with many threads could end with "memory access out of bounds" in <code>calloc</code> in Node: a thread that the system had stopped
 for a moment did not know yet of the memory the others had added. Seen once in CI; the runtime looks now before it fills a block.</p>
