@@ -1297,6 +1297,7 @@ for s in ${*:-$default}; do case $s in
     if why=$(tests/a64live/run.sh can); then step a64live tests/a64live/run.sh; else echo "skip  a64live: $why"; fi
   else echo "skip  a64live: no clang with its AArch64 and wasm32 targets, ld.lld, wasm-ld, node or python3's capstone"; fi ;;
   calls)  if [ -x "$MINGW/bin/i686-w64-mingw32-clang++" ]; then step calls calls; else echo "skip  calls: no llvm-mingw in MINGW=$MINGW"; fi ;;
+  memgrow) if [ -d "$MINGW" ]; then step memgrow memgrow; else echo "skip  memgrow: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   win32)  LINES_SHOWN=6 step win32 win32 ;;
   win32api) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then LINES_SHOWN=3 step win32api win32api; else echo "skip  win32api: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   win64)  step win64 win64 ;;

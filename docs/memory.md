@@ -93,9 +93,11 @@ heap starts](#32-bit-apps-an-image-that-must-load-low)). 600 threads, eight at a
 664 MiB before; 32 stacks at most after.
 
 Until 2026-12-21 `span_take` read the memory's size and took the pages after it, and `malloc` had the C library's `sbrk`.
-`fixtures/memgrow` (`tests/run.sh memgrow`): threads that take blocks and regions at once. With the old code it failed in
-each of 10 runs: about 600 of 7,600 pieces lay on another. With one owner but no reserve, 6 of 70 runs trapped in
-`calloc`, in Node; with the reserve, none of 60.
+`fixtures/memgrow` (`tests/run.sh memgrow`): threads that take blocks and regions at once. With the old code its first
+version failed in each of 10 runs, 64-bit: about 600 of 7,600 pieces lay on another. With one owner but no reserve, 6 of 70
+runs trapped in `calloc`, in Node; with the reserve, none of 60. The program as it is now finds the race in every run too
+(5 of 5), and the missing reserve in 3 of 30 at wasm32 and 5 of 30 at wasm64: a single pass says little about that one. Its
+32-bit build passes on the old code as well.
 
 ## In Chrome (MEM1, 2026-12-06)
 
