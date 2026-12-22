@@ -53,6 +53,7 @@ Every message is `{ player: 1, type, ... }`.
 | `sound` | `state` (`running`, `suspended`), `muted`, `volume` | the app opens its sound, and each change. `suspended`: the browser waits for a click or a key in the frame |
 | `keyboard` | `captured`; `why` (`esc`, `page`) when it was given back | the app has the keyboard (the frame has the focus) or no longer has it |
 | `save` | `name`, `bytes`, `where` (`opfs`: this browser, for this origin) | the app saved a file, and it is written |
+| `save-failed` | `message` | a file the app saved is not kept: `message` is the line the player shows over the picture, in full screen too ("The last save could not be kept: the browser's storage is full."). Said once for failures in a row, and with `message` null when all of them are kept after all |
 | `exit` | `code`, `ms` | the app ended by itself (any code) |
 | `crash` | `code`, `line`, `report`, `ms` | the host ended it: 120, a fault (an instruction not lifted, an import not there); 123, the module trapped or threw; 125, it could not start (no image, a module that does not compile). `line` is what went wrong in one line; `report` is text to copy into an issue (the version, the app, the browser, the GPU, the last lines printed) |
 | `unsupported` | `what` (`isolation`, `webgpu`, `jspi`), `message` | the browser lacks what the app needs (below) |

@@ -1,0 +1,16 @@
+keys: run 1, its key was there
+keys: Given = 1
+keys: Text = "as given" (9 bytes)
+keys: Gone = 5
+keys: Left = 6
+keys: Odd is not there (2)
+keys: Wide is not there (2)
+keys: Last is not there (2)
+keys: Bin is not there (2)
+keys: Many59 is not there (2)
+keys: the key Old is there
+keys: the key Empty is not there (2)
+keys: nothing under HKEY_LOCAL_MACHINE
+keys: delete Gone: 0, again: 2
+keys: delete the key Old with one in it: 5, that one: 0, then Old: 0
+keys: RegFlushKey: 0

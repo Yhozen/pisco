@@ -15,13 +15,14 @@ import { Ring, words } from './ring.js';
 import { memWrite, memFill, memCopy, memWait } from './memops.js';
 import { Counts, EXECUTE_LATE } from './counts.js';
 import { sentBook, rangesWith, rangesWithout, rangesPart, word4, WRITE_ONLY } from './sent.js';
+import { overComputeLimits } from './compute-limits.js';
 import { pipelineLayouts, sampledIn, ofDirect3D11 } from './layouts.js';
 import { startExplicit } from './explicit.js';
 import { isExplicit } from './records.js';
 import { translate, isDxbc, withoutClipDistances, typedBytes, typedView, typedFault } from './dxbc2wgsl.js';
 import { isSpirv, shaderDigest, psoTrailer, specValue } from './spirv.js';
 import { passProbe as makePassProbe } from './probe.js';
-import { pipelinePolicy, pipelineStats, keyOf, stageNames, parseName, PipelineRecord, FrameBudget, warmUp, pixelIo, vertexFor, commonState, guessDescriptor } from './pipelines.js';
+import { pipelinePolicy, pipelineStats, keyOf, stageNames, parseName, PipelineRecord, FrameBudget, warmUp, pixelIo, vertexFor, commonState, guessDescriptor, isPatches } from './pipelines.js';
 // (the name of the fragment stage that has no output: no shader's digest)
 const NO_OUTPUT = 'none';
 
@@ -588,7 +589,10 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     if (formats && !cs.storage?.get(formats) && !(await reload(cs))) { pipelineCache.set(key, null); return null; }
     if (formats) cs = storageAs(cs, formats);
     pipeStats.made++; pipeStats.compute++;
-    try { pl = await device.createComputePipelineAsync({ layout: 'auto', compute: programmable(p, cs, 0, 'compute', -1, texels) }); } catch (e) { pipeStats.failed++; log(`gpu: compute pipeline ${p.id}: ${e.message}`); pl = null; }
+    try { pl = await device.createComputePipelineAsync({ layout: 'auto', compute: programmable(p, cs, 0, 'compute', -1, texels) }); } catch (e) {
+      const over = overComputeLimits(device.limits, cs.info.workgroup, await reload(cs) ? cs.code : '');
+      pipeStats.failed++; log(`gpu: compute pipeline ${p.id}, shader ${cs.digest}: ${over ? `not run, over this device's limits: ${over}` : e.message}`); pl = null;
+    }
     pl && (pl.stages = [cs], pl.visibility = [0]);
     pipelineCache.set(key, pl);
     return pl;
@@ -1293,6 +1297,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // A draw returns nothing when it is done, or a promise when it had to wait (the first draws of a pipeline: its
     // shaders and the pipeline are made). A frame of thousands of draws spent much of the page's time in the awaits.
     const draw = (indexed, args, ibOverride, indirect) => {
+      // (inside an occlusion query it counts as one sample seen, as a draw whose pipeline is not made: notReady)
+      if (isPatches(st.topo)) { if (st.active.size) counts.draw(-1, st.active); return skip('patches: WebGPU has no tessellation'); }
       const p = psos.get(st.pso); if (!p || p.kind !== 0) return skip('no graphics pipeline state');
       if (indirect && !argsBuffer(indirect, indexed ? 20 : 16)) return skip('an indirect draw without its buffer');
       if (st.active.size && !qs) { endPass(); qs = device.createQuerySet({ type: 'occlusion', count: 4096 }); temps.push(qs); } // passes need it from their start
@@ -1357,7 +1363,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
           const ds = w.slice(a + 1 + 8 * nrt, a + 9 + 8 * nrt); s.dsv = ds[0] ? ds : null; targets = undefined; break;
         }
         case GPU.L_DRAW: case GPU.L_DRAW_INDEXED: case GPU.L_DRAW_INDIRECT: case GPU.L_DRAW_INDEXED_INDIRECT: case GPU.L_DRAW_INDEXED_X: {
-          if (!work) break;
+          if (!work || isPatches(s.topo)) break;
           const p = psos.get(s.pso); if (!p || p.kind !== 0 || (p.shaders && needsViews(p))) break;
           if (targets === undefined) {
             const colors = s.rts.map(rtView), depth = s.dsv && s.dsv[0] ? dsView(s.dsv) : null, any = colors.find(Boolean) || depth;

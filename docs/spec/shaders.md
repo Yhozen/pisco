@@ -24,6 +24,14 @@ this page's.
   `interpolation`), a compute shader's `workgroup`, `clipDistances` (below) and `notes`: what was approximated, in
   words.
 
+## A compute shader's thread group
+
+Direct3D 11 allows a group of 1,024 threads (1024 x 1024 x 64 at most) and 32 KiB of memory for the group. WebGPU's
+defaults are 256 threads (256 x 256 x 64) and 16 KiB. A host asks its device for Direct3D's
+(`maxComputeWorkgroupSizeX`, `Y` and `Z`, `maxComputeInvocationsPerWorkgroup`, `maxComputeWorkgroupStorageSize`:
+`web/gpu/compute-limits.js`), or for what the adapter has where that is less. A shader over the device's limits does
+not run: the log names the shader, the limit and what it needs.
+
 ## Inputs and outputs addressed by a register
 
 A range of inputs or outputs that an instruction indexes with a register (`dcl_indexRange`, as in `v[r0.x + 1]`) is
@@ -114,6 +122,8 @@ The WGSL gives Direct3D 11's results (the Direct3D 11.3 functional specification
   texture only, not of the rasterizer.
 - A vertex shader without a position (one meant for a geometry or hull shader) gets (2, 2, 2, 1), outside the clip
   volume, as WGSL asks for one. Nothing drawn with it is seen.
+- A draw of patches (topologies 33 to 64), which a hull and a domain shader make triangles of, is left out, as is one
+  with a geometry shader. The log names its vertex shader once, and the statistics count such draws by themselves.
 - A texel offset on a 1D texture is added to the coordinate (WGSL has no offset there for 1D), in texels of level 0.
 - A pixel shader's `SV_Position.w` is clip space's `w` (WebGPU gives `1/w`); `SV_IsFrontFace` is all ones.
 
