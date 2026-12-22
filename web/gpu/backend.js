@@ -162,7 +162,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   const storable = (f) => STORAGE.has(f) || (f === 'bgra8unorm' && device.features.has('bgra8unorm-storage')) || (STORAGE_TIER1.has(f) && device.features.has('texture-formats-tier1'));
   // the colour formats this device can draw into: texture-formats-tier1 adds the signed and the 16-bit normalized ones
   const tier1 = device.features.has('texture-formats-tier1');
-  const renderable = (f) => renderableAlways(f) || (tier1 && f && !isDepth(f) && /snorm|16unorm/.test(f));
+  const renderable = (f) => renderableAlways(f) || (tier1 && f && !isDepth(f) && /snorm|16unorm/.test(f)) || (f === 'rg11b10ufloat' && device.features.has('rg11b10ufloat-renderable'));
   const readWritable = (f) => STORAGE_RW.has(f) || (STORAGE_RW_TIER2.has(f) && device.features.has('texture-formats-tier2'));
   const vas = []; // buffers by address: [va, end, r]
   // (resEpoch: counts resources made, destroyed and renamed, so what was worked out from them can tell it is old;

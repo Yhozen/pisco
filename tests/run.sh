@@ -504,6 +504,13 @@
 #            SW_SAVES folder: the second and third find what the run before wrote, whole, and no temporary file
 #   userfoldersgfx  the same in headless Chrome: three runs with one browser profile and one port (OPFS); then a save
 #            the browser has no room for (tests/failed-store.mjs): the page says so over the picture, and stores it later
+#   registrykept  tests/registry-kept.sh: what a Windows program changes under HKEY_CURRENT_USER is there in its next
+#            run (docs/spec/platforms/windows.md#the-registry), on fixtures/registry-kept: a program of our own, 32-bit
+#            and 64-bit, that writes over a value it was given, deletes a value and a key, makes a key, by the A and
+#            the W functions, and says what it finds. Three runs in Node with one SW_SAVES folder, each finding what
+#            the run before left; 60 values in a row stored once, a second later, though the run is killed then; the
+#            same on a virtual clock; without SW_SAVES every run is as the first
+#   registrykeptgfx  the same three runs in headless Chrome, with one browser profile and one port (OPFS)
 #   longestframe  tests/longest-frame.sh: a recipe's [quirks] longest_frame, on fixtures/longest-frame: a 32-bit
 #            program of our own that presents frames with Direct3D 11 and reads four clocks around five long ones,
 #            strict in Node on the host's clock. Built without a recipe every clock moves by all of each. Built with
@@ -517,7 +524,8 @@
 #            mask of 0, targets of mixed formats; comparisons against R32_FLOAT, R16_UNORM and depth textures through
 #            float views (point, linear, sample_c, sample_c_lz, and read without comparison in the same frame);
 #            blending into R32_FLOAT, R16_FLOAT, R32G32_FLOAT and R32G32B32A32_FLOAT targets; draws while another
-#            thread lets go of buffers; draws of patches, left out and counted. Strict in Node: fixtures/d3d11-draws/expected.txt's lines but the GPU's, 18
+#            thread lets go of buffers; draws of patches, left out and counted; an R11G11B10_FLOAT target drawn and blended into, its levels made,
+#            one resolved, one cleared through an unordered access view. Strict in Node: fixtures/d3d11-draws/expected.txt's lines but the GPU's, 20
 #            shaders translated, no record inconsistent (a draw with no pipeline state in its list is one)
 #   d3d11drawsgfx  the same in headless Chrome (WebGPU): all the lines (its targets read back), no WebGPU error, no
 #            draw skipped but those of patches; then again without float32-blendable (the page's without=). GPU=host: on the machine's
@@ -638,7 +646,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard build layout gen pagebuild spec store bigapp relay servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls win32 win32api win64 win64api win64libs seh32 seh32dll ucrt wasapi winaudio rawinput steer clockthreads waits polls dos atari2600 atari800xl linux microvm avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe d3d11draws pipelines d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx userfolders userfoldersgfx"
+default="guard build layout gen pagebuild spec store bigapp relay servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls win32 win32api win64 win64api win64libs seh32 seh32dll ucrt wasapi winaudio rawinput steer clockthreads waits polls dos atari2600 atari800xl linux microvm avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe d3d11draws pipelines d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx userfolders userfoldersgfx registrykept registrykeptgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -1421,6 +1429,10 @@ for s in ${*:-$default}; do case $s in
           else MINGW=$MINGW step waits tests/waits.sh; fi ;;
   polls)  if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  polls: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW step polls tests/polls.sh; fi ;;
+  registrykept) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  registrykept: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW REGISTRY_PARTS=node LINES_SHOWN=3 step registrykept tests/registry-kept.sh; fi ;;
+  registrykeptgfx) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  registrykeptgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW REGISTRY_PARTS=chrome LINES_SHOWN=3 step registrykeptgfx tests/registry-kept.sh; fi ;;
   userfolders) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  userfolders: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW USERFOLDERS_PARTS=node LINES_SHOWN=3 step userfolders tests/user-folders.sh; fi ;;
   userfoldersgfx) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  userfoldersgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
