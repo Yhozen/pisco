@@ -55,7 +55,7 @@ export class Ring {
     this.g.refresh();
     const u32 = this.g.u32, head = Atomics.load(this.g.i32, this.h + GPU.H_HEAD) >>> 0, step = (p) => (p + u32[(this.data + p % this.size) / 4 + 1]) >>> 0;
     const from = this.at === head ? head : step(this.at);
-    let p = this.looked; if (((p - from) | 0) < 0) p = from;
+    let p = this.looked; if (((p - from) >>> 0) > ((head - from) >>> 0)) p = from;   // (not between the two: from the start)
     for (; p !== head; p = step(p)) { const at = this.data + p % this.size, op = u32[at / 4]; if (op !== GPU.R_WRAP) visit(op, at + 8, p); }
     this.looked = p;
   }

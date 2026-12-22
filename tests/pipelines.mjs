@@ -27,7 +27,8 @@
 //   - the null back end's count: a pipeline each different (state, topology, strides of the slots read, a strip's
 //     index format, targets, depth bias), a draw replayed as state only not counted
 //   - what a back end that waits sees of the ring (web/gpu/ring.js, ahead): the records after the one being run, each
-//     once, those written since, across the ring's end; none when the app has written none
+//     once, those written since, across the ring's end; none when the app has written none; the same when the last
+//     look was 2 GiB or more of the ring ago
 //   - Direct3D 9's record (tools/d3d9-record.mjs): out of a log and out of a record, the stages and pipelines of two
 //     runs once each with the places put right, a stage no pipeline has left out, another version refused
 const P = await import(new URL('../web/gpu/pipelines.js', import.meta.url));
@@ -65,6 +66,14 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   check(same(look(), []), 'each record once');
   put(GPU.R_DRAW, 16); put(GPU.R_SHADER, 16); i32[GPU.H_HEAD] = head; ring.at = from + 16 + 16 + 16 + 24;   // (the reader went on, to the first of these)
   check(same(look(), [GPU.R_SHADER]), 'from the record after the one being run, not from where the last look ended');
+  // nothing looked at for long: 2 GiB and more of the ring later (a menu at 7,000 frames a second is there in 7 s) the
+  // place the last look ended at is no place to begin from. What the ring holds is old records, without an end
+  for (let k = 0; k < SIZE / 4; k += 2) { i32[data + k] = GPU.R_DRAW; i32[data + k + 1] = 16; }
+  for (const gone of [2 ** 31 - 64, 2 ** 31 + 64, 2 ** 32 - 64]) {
+    ring.at = (ring.looked + gone) >>> 0; i32[GPU.H_HEAD] = ring.at + 48; let n = 0, last = 0;
+    try { ring.ahead((op, a, place) => { last = place; if (++n > 9) throw new Error('without an end'); }); } catch (e) { n = e.message; }
+    check(n === 2 && last === ((ring.at + 32) >>> 0), `${gone} bytes after the last look: the two records there are (${n})`);
+  }
 }
 
 // ---- Direct3D 9's record ----
