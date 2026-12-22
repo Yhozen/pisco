@@ -82,17 +82,20 @@ them, and another one can after its next call.
 comes back with a note older than the reserve. `calloc` was hit by it: between the start of the library's `malloc` and its
 lock nothing renews the note, so the block could lie in memory the thread did not know of, and the fill trapped. (Waiting
 for the lock is safe: the loop looks at every turn.) Seen once in CI on 2026-12-22, in `memgrow` itself, and forced since
-by `fixtures/memgrow/note.c`, Node 24 on CI's machine, wasm32, the runtime before the fix, runs that trapped:
+by `fixtures/memgrow/note.c`, the runtime before the fix, runs that trapped. Node 24 on CI's machine at wasm32; Chrome
+159.0.8154.113, headless, on one Mac, at wasm32 and wasm64 together:
 
-| what the thread does in the new memory | trapped | now |
-|---|---|---|
-| takes blocks with `calloc`, 16 threads, beside 48 MiB of regions at a time | 1 of 5 | covered |
-| `rep stosb` on a pointer another thread hands it, after a long fill of its own | 5 of 5 | not covered |
-| `lock xadd` there | 5 of 5 | not covered |
-| the C library's `memset` there, a call | 0 of 5 | safe |
-| a plain store there | 0 of 5 | safe |
+| what the thread does in the new memory | Node | Chrome | now |
+|---|---|---|---|
+| takes blocks with `calloc`, 16 threads, beside 48 MiB of regions at a time | 15 of 40 | 0 of 20 | covered (0 of 40) |
+| `rep stosb` on a pointer another thread hands it, after a long fill of its own | 5 of 5 | 0 of 20 | not covered |
+| `lock xadd` there | 5 of 5 | 0 of 20 | not covered |
+| the C library's `memset` there, a call | 0 of 5 | 0 of 6 | safe |
+| a plain store there | 0 of 5 | 0 of 6 | safe |
 
-The last four hold the thread in one long fill while 160 MiB are added, so they do not depend on chance. Since then the runtime
+The last four hold the thread in one long fill while 160 MiB are added, so they do not depend on chance. On that Mac Node
+trapped in 12 of 12 runs of `rep stosb` and `lock xadd`, wasm64 included. So Chrome differs, not the machine. Why is not known,
+and another version of Chrome or another browser may do as Node does. Since then the runtime
 compares the end of each block and region it takes with the note, and renews it if it is older (`rt_memory_seen`,
 `rt/rt.h`). **Not covered but by the reserve:** the copy inside the library's `realloc` when it moves a block, and an
 atomic, `rep stosb` or `rep movsb` of the app on memory that another thread took. `malloc`'s own headers are plain stores.
