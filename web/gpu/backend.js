@@ -392,7 +392,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   };
   // A form of a shader (how: what its name says was done to its translation, pipelines.js): all the shader says of
   // itself but the changes. Its WGSL is its own, kept, unless `base` is given: the shader whose WGSL it is worked out from
-  const formOf = (sh, how, code, changes, base) => withModule({ digest: sh.digest, info: sh.info, types: sh.types, buffers: sh.buffers, through: sh.through, aliases: sh.aliases, ...changes, name: `${sh.name}|${how}` }, code, base);
+  const formOf = (sh, how, code, changes, base) => withModule({ digest: sh.digest, info: sh.info, types: sh.types, buffers: sh.buffers, through: sh.through, aliases: sh.aliases, numbers: sh.numbers, ...changes, name: `${sh.name}|${how}` }, code, base);
   // (dir: the app's folder's URL, or a function from a name in it to a URL, null when it has none: a drive.json's)
   const fileAt = async (rel) => { const u = typeof dir === 'function' ? dir(rel) : dir + rel; return u ? fetchFile(u).catch(() => ({ ok: false })) : { ok: false }; };
   // A shader's translation: from the page's store when it keeps one (shaderStore: what earlier runs translated here,
@@ -420,6 +420,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const buffers = new Set();
     for (const m of code.matchAll(/@group\((\d+)\) @binding\((\d+)\)\s*var(<[^>]*>)?\s+\w+\s*:\s*([^;]+);/g)) { types[`${m[1]}/${m[2]}`] = m[4].trim(); if (info.spirv && /^<(storage|uniform)/.test(m[3] || '')) buffers.add(`${m[1]}/${m[2]}`); }
     const sh = { digest, name: digest, info, types, code, buffers, again, through: info.spirv ? null : sampledIn(code) };
+    // (which of the vertex's and the instance's number a Direct3D vertex shader reads: 1, 2. There they do not count
+    // the draw's first ones, WebGPU's do: movedOf. Vulkan's count them, as WebGPU's)
+    sh.numbers = info.spirv ? 0 : (code.includes('@builtin(vertex_index)') ? 1 : 0) | (code.includes('@builtin(instance_index)') ? 2 : 0);
     sh.aliases = (sh.sampled = sampledTextures(sh)).length > device.limits.maxSampledTexturesPerShaderStage;
     return withModule(sh, () => sh.code);
   };
@@ -831,7 +834,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const own = eleven ? ownLayouts.of(stages) : null; if (own) desc.layout = own.pipeline;
     e.promise = device.createRenderPipelineAsync(desc).then((pl) => {
       pl.own = own;
-      pl.stages = stages; pl.visibility = stages.length > 1 ? [1, 5] : [1]; pl.vertexBuffers = desc.vertex.buffers.length;   // (D3D12_SHADER_VISIBILITY: vertex, pixel)
+      pl.stages = stages; pl.visibility = stages.length > 1 ? [1, 5] : [1]; pl.vertexBuffers = desc.vertex.buffers.length; pl.numbers = stages[0].numbers;   // (D3D12_SHADER_VISIBILITY: vertex, pixel)
+      pl.steps = desc.vertex.buffers.map((b) => (!b.attributes.length ? 0 : b.stepMode === 'instance' ? 2 : 1));   // (a slot's data: none read, a vertex's, an instance's)
       pl.key = key; pl.frame = -1;
       return (e.pl = pl);
     }, (err) => { pipeStats.failed++; log(`gpu: pipeline (shaders ${stages.map((x) => x.name).join(' ')}): ${err.message}`); return (e.pl = null); });
@@ -1616,6 +1620,33 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       }
       return n;
     };
+    // Direct3D's SV_VertexID is the index, or counts from 0, and its SV_InstanceID counts from 0, whatever the draw's
+    // base vertex, first vertex and first instance (docs/spec/shaders.md#the-number-of-a-vertex-and-of-an-instance).
+    // WebGPU's numbers count those. So a draw whose shader reads a number is given to WebGPU without them, and its
+    // vertex buffers are bound from where they lead. moved: by how many vertices and instances, for this draw.
+    // It stays 0, and the numbers count the first ones, for an indirect draw (only the GPU knows them), for a buffer
+    // that would start before its GPU buffer does, and for one that would start past its end where WebGPU then
+    // refuses the draw (all but a vertex's buffer of an indexed draw, which reads zeros)
+    const moved = [0, 0];
+    const vertexPlace = (vb) => {   // (a vertex buffer's place found once while no resource is made, destroyed or renamed, and its slot is told the same;
+      // its range is asked for at each draw: it may have been written since, or be the first of a new segment)
+      if (vb.epoch === resEpoch && vb.f) { useBuffer(vb.f.r, vb.f.offset, vb.size); return vb.f; }
+      const f = bufferAt(vb.va, vb.size); vb.f = f && vaEntry(vb.va) ? f : null; vb.epoch = resEpoch; return f;
+    };
+    const movedOf = (pl, indexed, args, indirect) => {
+      moved[0] = moved[1] = 0;
+      if (indirect) { once('numbers|indirect', 'gpu: an indirect draw whose shader reads SV_VertexID or SV_InstanceID: they count the first vertex and instance, which only the GPU knows'); return; }
+      const v = pl.numbers & 1 ? (indexed ? args[3] | 0 : args[2]) : 0, n = pl.numbers & 2 ? (indexed ? args[4] : args[3]) : 0;
+      if (!v && !n) return;
+      for (let s = 0; s < pl.steps.length; s++) {
+        const vb = st.vbs[s], by = pl.steps[s] === 1 ? v : pl.steps[s] === 2 ? n : 0; if (!vb || !by) continue;
+        const f = vertexPlace(vb), d = by * vb.stride; if (!f || !d) continue;
+        if (f.offset + d < 0 || (d > Math.min(vb.size, f.r.gpu.size - f.offset) && !(indexed && pl.steps[s] === 1))) {
+          once('numbers|range', `gpu: a draw from vertex ${v}, instance ${n}, whose shader reads SV_VertexID or SV_InstanceID: vertex buffer ${s} cannot start there, and they count the first ones`); return;
+        }
+      }
+      moved[0] = v; moved[1] = n;
+    };
     const drawWith = (p, pl, indexed, args, ib, indirect) => {
       const bgs = bindGroups(pl, 0); if (!bgs) return skip(lack);
       if (pl.frame !== presents) { pl.frame = presents; used.use(pl.key, presents); }   // (this run's record: the frames it was drawn in)
@@ -1633,10 +1664,14 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       // (a slot of the pipeline's nothing is bound to reads zeros: Direct3D 11's rule; one the shader reads nothing
       // from, below one it does, is still a slot WebGPU wants set)
       let vbSet = 0;   // (a bit a slot)
-      // (a vertex buffer's place found once while no resource is made, destroyed or renamed, and its slot is told the same;
-      // its range is asked for at each draw: it may have been written since, or be the first of a new segment)
-      for (let s = 0; s < st.vbs.length; s++) { const vb = st.vbs[s]; if (!vb) continue; let f;
-        if (vb.epoch === resEpoch && vb.f) { f = vb.f; useBuffer(f.r, f.offset, vb.size); } else { f = bufferAt(vb.va, vb.size); vb.f = f && vaEntry(vb.va) ? f : null; vb.epoch = resEpoch; } if (f) { setVertex(bd, s, f.r.gpu, f.offset, Math.min(vb.size, f.r.gpu.size - f.offset)); vbSet |= 1 << s; } }
+      if (pl.numbers) movedOf(pl, indexed, args, indirect); else moved[0] = moved[1] = 0;
+      for (let s = 0; s < st.vbs.length; s++) {
+        const vb = st.vbs[s]; if (!vb) continue;
+        const f = vertexPlace(vb); if (!f) continue;
+        const size = Math.min(vb.size, f.r.gpu.size - f.offset), step = pl.steps[s], d = step ? moved[step - 1] * vb.stride : 0;
+        if (d > size) continue;   // (past its end: zeros, below)
+        setVertex(bd, s, f.r.gpu, f.offset + d, size - d); vbSet |= 1 << s;
+      }
       for (let s = 0; s < pl.vertexBuffers; s++) if (!(vbSet & 1 << s)) setVertex(bd, s, nullResource('vertex', '').buffer, 0, undefined);
       // (the viewport and scissor worked out again only when the records gave new ones: st.vp and st.sc are new arrays
       // at each, and the pass's size is the same for its draws. vkdraws: the viewport's 7 % of the page's samples)
@@ -1667,9 +1702,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (indexed) {
         const at = ib.at, gpu = at.r.gpu, size = Math.min(ib.size, gpu.size - at.offset);
         if (kept(bd.ib !== gpu || bd.ibFormat !== ib.format || bd.ibOff !== at.offset || bd.ibSize !== size)) { pass.setIndexBuffer(gpu, ib.format, at.offset, size); bd.ib = gpu; bd.ibFormat = ib.format; bd.ibOff = at.offset; bd.ibSize = size; }
-        if (indirect) pass.drawIndexedIndirect(indirect[0].gpu, indirect[1]); else pass.drawIndexed(args[0], args[1], args[2], args[3] | 0, args[4]);
+        if (indirect) pass.drawIndexedIndirect(indirect[0].gpu, indirect[1]); else pass.drawIndexed(args[0], args[1], args[2], (args[3] | 0) - moved[0], args[4] - moved[1]);
       } else if (indirect) pass.drawIndirect(indirect[0].gpu, indirect[1]);
-      else pass.draw(args[0], args[1], args[2], args[3]);
+      else pass.draw(args[0], args[1], args[2] - moved[0], args[3] - moved[1]);
       if (q >= 0) pass.endOcclusionQuery();
       if (probe?.active(presents) && !passDepth) {
         // (?passprobe: the draw's targets, the pixel shader's textures and constant buffers, read after it)

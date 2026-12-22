@@ -4,7 +4,7 @@
 //   CBV b<r> space <s> -> @group(0) @binding(r + 100 s); SRV t -> group 1; sampler s -> group 2; UAV u -> group 3.
 // Vertex inputs keep their signature row as location; the JSON lists them by semantic for the input layout.
 // D3D's SV_VertexID / SV_InstanceID do not count the base vertex / instance; WebGPU's indices do and WGSL
-// has no builtin for the base, so the base is taken as 0 (exact for draws that start at 0).
+// has no builtin for the base, so it is taken as 0 here, and the back end draws with 0 (docs/spec/shaders.md).
 #include <cstdint>
 #include <cstdio>
 #include <cstring>

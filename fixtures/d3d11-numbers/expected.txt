@@ -1,0 +1,20 @@
+numbers: 18 draws
+numbers: gpu Draw: vertex/instance 0/0 1/0 2/0; 3 of 3 with their data
+numbers: gpu Draw from vertex 4: vertex/instance 0/0 1/0 2/0; 3 of 3 with their data
+numbers: gpu DrawIndexed: vertex/instance 3/0 5/0 4/0; 3 of 3 with their data
+numbers: gpu DrawIndexed, base vertex 5: vertex/instance 3/0 5/0 4/0; 3 of 3 with their data
+numbers: gpu DrawIndexed, base vertex 0 after it: vertex/instance 3/0 5/0 4/0; 3 of 3 with their data
+numbers: gpu DrawIndexed, base vertex -2, the buffers bound from vertex 6: vertex/instance 3/0 5/0 4/0; 3 of 3 with their data
+numbers: gpu DrawInstanced from vertex 4 and instance 2: vertex/instance 0/0 1/0 2/0, 0/1 1/1 2/1; 6 of 6 with their data
+numbers: gpu DrawIndexedInstanced, base vertex 5, from instance 2: vertex/instance 3/0 5/0 4/0, 3/1 5/1 4/1; 6 of 6 with their data
+numbers: gpu DrawIndexedInstanced, base vertex 5, from instance 0 after it: vertex/instance 3/0 5/0 4/0, 3/1 5/1 4/1; 6 of 6 with their data
+numbers: gpu a stride of 0 in slot 1, base vertex 5: vertex/instance 3/0 5/0 4/0; 3 of 3 with their data
+numbers: gpu a shader that reads neither, base vertex 5, from instance 1: vertex/instance 77/77 77/77 77/77; 3 of 3 with their data
+numbers: gpu a shader that reads both after it: vertex/instance 3/0 5/0 4/0; 3 of 3 with their data
+numbers: gpu slot 1 ends before the base vertex: vertex/instance 3/0 5/0 4/0; 3 of 3 with their data
+numbers: gpu no vertex buffer, Draw from vertex 4: vertex/instance 0/0 1/0 2/0; 3 of 3 with their data
+numbers: gpu no vertex buffer, DrawIndexed, base vertex 5: vertex/instance 3/0 5/0 4/0; 3 of 3 with their data
+numbers: gpu no vertex buffer, DrawInstanced from vertex 4 and instance 1: vertex/instance 0/0 1/0 2/0, 0/1 1/1 2/1; 6 of 6 with their data
+numbers: gpu not as Direct3D: base vertex -2, the buffers bound from their start: vertex/instance 1/0 3/0 2/0; 3 of 3 with their data
+numbers: gpu not as Direct3D: DrawIndexedInstancedIndirect, base vertex 5: vertex/instance 8/0 10/0 9/0; 3 of 3 with their data
+numbers: done
