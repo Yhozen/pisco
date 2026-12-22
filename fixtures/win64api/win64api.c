@@ -362,7 +362,9 @@ static void start_window(void) {
   out(line);
   HANDLE icon = LoadImageW(0, MAKEINTRESOURCEW(32512), IMAGE_ICON, 0, 0, LR_SHARED | LR_DEFAULTSIZE);
   SetLastError(0); HANDLE none = LoadImageW(0, L"C:\\WINDOWS\\Temp\\nothing.ico", IMAGE_ICON, 0, 0, LR_LOADFROMFILE); DWORD le = GetLastError();
-  POINT pc, pp, pl; GetCursorPos(&pc); BOOL c1 = GetPhysicalCursorPos(&pp); pl = pp; BOOL c2 = PhysicalToLogicalPoint(w, &pl);
+  POINT pc, pp, pl; GetCursorPos(&pc); mouse_event(MOUSEEVENTF_MOVE, 0, 0, 0, 0); GetCursorPos(&pp);
+  sprintf(line, "mouse_event, a motion of 0, 0: the cursor is %s\n", pp.x == pc.x && pp.y == pc.y ? "where it was" : "elsewhere"); out(line);
+  BOOL c1 = GetPhysicalCursorPos(&pp); pl = pp; BOOL c2 = PhysicalToLogicalPoint(w, &pl);
   sprintf(line, "LoadImageW: IDI_APPLICATION %s; a file that is not there %s (error %lu); GetPhysicalCursorPos: %d, %s GetCursorPos's; PhysicalToLogicalPoint: %d, %s\n",
     icon ? "a handle" : "NULL", none ? "a handle" : "NULL", le, c1, pc.x == pp.x && pc.y == pp.y ? "the same as" : "other than", c2, pl.x == pp.x && pl.y == pp.y ? "the same point" : "another point");
   out(line);

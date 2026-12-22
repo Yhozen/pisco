@@ -257,7 +257,7 @@
 #   cowsay   cowsay on perl (docs/cowsay.md), when tools/build-cowsay.sh has built its root into out/cowsay: its image
 #            built by `pisco build`, run by `pisco run` in strict mode with several cows and options; each must print
 #            what the same root's perl prints here (the oracle), and the first the same in headless Chrome
-#   microvm  fixtures/microvm-hello, a small x86-64 kernel of our own (built with the machine's gcc), lifted as a
+#   microvm  fixtures/microvm-hello, a small x86-64 kernel of our own (built with gcc, or llvm-mingw's clang), lifted as a
 #            machine's image and run on rt/microvm-x64 in Node: paging, a page fault returned from and one fixed up,
 #            int3, ud2, the APIC's timer while halted, two tasks on their own stacks, a ring-3 task with system calls
 #            preempted by the timer. What it prints on the serial port must be fixtures/microvm-hello/expected.txt,
@@ -285,7 +285,7 @@
 #            test kernel snapshotted in ring 3 goes on to its end in another process; with the Linux image, a shell's
 #            file, variable, folder and background counter go on in a second process, autosaves copy only what changed
 #            and the old ones go, the clock runs at the host's pace after going on, and a disk read after going on is
-#            in the next snapshot. Skipped without the AgentFS SDK (tools/setup-agentfs.sh)
+#            in the next snapshot. Skipped without the AgentFS SDK (tools/setup-agentfs.sh), or with neither machine
 #   saves    tests/saves.sh: an app's saves in its state file: fixtures/saves (llvm-mingw) counts its runs in S:\ and in
 #            its own folder, with SW_SAVES and then with SW_STATE, and a machine's snapshot shares the file
 #   p9       tests/p9.sh: a folder of the state file mounted by Linux over virtio-9p (SW_9P): what the guest writes
@@ -435,7 +435,8 @@
 #   rottr    tests/gfx/rottr.sh: Rise of the Tomb Raider (Windows x64, Direct3D 11) from the user's installed game
 #            (ROTTR_DIR): its code, six images, lifted and compiled for wasm64 with its recipe's choices, then started
 #            in Node, strict: Galaxy's sign-in fails as without a client, Tobii finds no tracker, the Direct3D 11
-#            device and its swap chain are made, and it stops at the first function nothing answers (5 minutes)
+#            device and its swap chain are made, and ROTTR_FRAMES frames are shown (default 900): the first function
+#            nothing answers fails it (5 minutes)
 #   mohaagfx tests/gfx/mohaa-chrome.sh: the menu and level sessions in headless Chrome, the still screens against the
 #            oracle's screenshots (needs out/img-mohaa: the mohaa step; about an hour)
 #   glffp    tests/gfx/gl-ffp.sh: OpenGL's fixed-function shader generator, every key validated by naga
@@ -528,10 +529,11 @@
 #            float views (point, linear, sample_c, sample_c_lz, and read without comparison in the same frame);
 #            blending into R32_FLOAT, R16_FLOAT, R32G32_FLOAT and R32G32B32A32_FLOAT targets; draws while another
 #            thread lets go of buffers; draws of patches, left out and counted; an R11G11B10_FLOAT target drawn and blended into, its levels made,
-#            one resolved, one cleared through an unordered access view. Strict in Node: fixtures/d3d11-draws/expected.txt's lines but the GPU's, 20
+#            one resolved, one cleared through an unordered access view; a vertex shader that reads 11 storage buffers,
+#            one as a uniform one. Strict in Node: fixtures/d3d11-draws/expected.txt's lines but the GPU's, 22
 #            shaders translated, no record inconsistent (a draw with no pipeline state in its list is one)
 #   d3d11drawsgfx  the same in headless Chrome (WebGPU): all the lines (its targets read back), no WebGPU error, no
-#            draw skipped but those of patches; then again without float32-blendable (the page's without=). GPU=host: on the machine's
+#            draw skipped but those of patches and of a view too large; then again without float32-blendable (the page's without=). GPU=host: on the machine's
 #            GPU. Not a default step
 #   d3d11queries  tests/gfx/d3d11-queries.sh: the answers of Direct3D 11's queries, which the back end writes while it
 #            reads on, on fixtures/d3d11-queries (a program of our own), for both widths: a query over several batches,
@@ -892,8 +894,15 @@ ucrt() {
   # start.exe: what a 2016 game's start needed, against the documentation (checked by hand)
   BASE=windows-x64 tools/build-app.sh $d/start.exe $d/start-wasm > out/ucrt-start.build.log 2>&1 || { echo "ucrt start: build failed (out/ucrt-start.build.log)"; return 1; }
   SW_STRICT=1 timeout 120 node web/run-node.mjs $d/start-wasm/app.wasm $d/start.exe > $d/start-got.txt 2>&1
-  if cmp -s $d/start-got.txt fixtures/ucrt/start.txt; then echo "ucrt start: $(wc -l < fixtures/ucrt/start.txt) lines (_dup2, freopen, _sprintf_p, swscanf, _beginthread, terminate) as documented"
+  SW_STRICT=1 timeout 120 node web/run-node.mjs $d/start-wasm/app.wasm $d/start.exe assert > $d/assert.txt 2>&1   # (it ends with an error)
+  grep -q 'assertion failed: lives == 9 (cat.c:42)' $d/assert.txt || { echo "ucrt start: a failed assertion does not end it with its text"; return 1; }
+  if cmp -s $d/start-got.txt fixtures/ucrt/start.txt; then echo "ucrt start: $(wc -l < fixtures/ucrt/start.txt) lines (_dup2, freopen, _sprintf_p, swscanf, numbers as text, strtok_s, _beginthread, terminate) as documented"
   else echo "ucrt start: differs from fixtures/ucrt/start.txt (< ours, > expected):"; diff $d/start-got.txt fixtures/ucrt/start.txt | head -12; return 1; fi
+  # the same program for 32 bits: the same lines, but _isatty's, which sets no errno there
+  BASE=windows-x86 tools/build-app.sh $d/start32.exe $d/start32-wasm > out/ucrt-start32.build.log 2>&1 || { echo "ucrt start, 32 bits: build failed (out/ucrt-start32.build.log)"; return 1; }
+  SW_STRICT=1 timeout 120 node web/run-node.mjs $d/start32-wasm/app.wasm $d/start32.exe > $d/start32-got.txt 2>&1
+  if diff <(grep -v '^_isatty' $d/start32-got.txt) <(grep -v '^_isatty' fixtures/ucrt/start.txt) > $d/32.diff; then echo "ucrt start, 32 bits: the same lines"
+  else echo "ucrt start, 32 bits: differs (< ours, > expected):"; head -12 $d/32.diff; return 1; fi
 }
 linux() {
   local d=out/linux-hello
@@ -1321,7 +1330,7 @@ for s in ${*:-$default}; do case $s in
   seh32dll) if [ -f "$VC110/msvcr110.dll" ] && [ -f "$VC110/msvcp110.dll" ]; then LINES_SHOWN=4 step seh32dll seh32dll; else echo "skip  seh32dll: no msvcr110.dll and msvcp110.dll in VC110=$VC110 (the x86 files of Microsoft's Visual C++ 2012 redistributable: not ours to ship)"; fi ;;
   win64api) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then step win64api win64api; else echo "skip  win64api: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   win64libs) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then step win64libs win64libs; else echo "skip  win64libs: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
-  ucrt)   if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then step ucrt ucrt; else echo "skip  ucrt: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
+  ucrt)   if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then LINES_SHOWN=3 step ucrt ucrt; else echo "skip  ucrt: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   dos)    step dos bash tests/dos.sh ;;
   atari2600) step atari2600 bash tests/atari2600.sh ;;
   atari800xl) step atari800xl bash tests/atari800xl.sh ;;
@@ -1334,10 +1343,10 @@ for s in ${*:-$default}; do case $s in
           elif [ ! -f "${PISCO_HERMES:-${TOOLS:-$HOME/tools}/hermes-$(awk '$0 == "[hermes]" {on = 1} on && $1 == "version" {gsub(/"/, "", $3); print $3; exit}' packaging/toolchain.lock)}/lib/libhermesvmlean_a.a" ]; then echo "skip  expocounter: Hermes is not built (tools/setup-toolchain.sh hermes)"
           else LINES_SHOWN=4 step expocounter expocounter; fi ;;
   fastfetch) if [ -x out/fastfetch/fastfetch ]; then step fastfetch fastfetch; else echo "skip  fastfetch: out/fastfetch/fastfetch is not built (tools/build-fastfetch.sh)"; fi ;;
-  microvm) if command -v gcc > /dev/null && [ "$(uname -m)" = x86_64 ]; then step microvm microvm; else echo "skip  microvm: it needs gcc for x86-64 (fixtures/microvm-hello/build.sh)"; fi ;;
+  microvm) if why=$(fixtures/microvm-hello/build.sh can); then step microvm microvm; else echo "skip  microvm: $why"; fi ;;
   kernel) if [ -f out/linux/vmlinux ]; then LINES_SHOWN=2 step kernel kernel; else echo "skip  kernel: out/linux is not built (tools/build-linux.sh)"; fi ;;
   net)    if [ -f out/linux/vmlinux ]; then LINES_SHOWN=3 step net net; else echo "skip  net: out/linux is not built (tools/build-linux.sh)"; fi ;;
-  snapshot) if [ -f out/npm/node_modules/agentfs-sdk/dist/index_node.js ]; then LINES_SHOWN=5 step snapshot tests/snapshot.sh; else echo "skip  snapshot: no AgentFS SDK in out/npm (tools/setup-agentfs.sh)"; fi ;;
+  snapshot) if why=$(tests/snapshot.sh can); then LINES_SHOWN=5 step snapshot tests/snapshot.sh; else echo "skip  snapshot: $why"; fi ;;
   saves)  if [ ! -f out/npm/node_modules/agentfs-sdk/dist/index_node.js ]; then echo "skip  saves: no AgentFS SDK in out/npm (tools/setup-agentfs.sh)"
           elif [ -d "${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}" ]; then LINES_SHOWN=2 step saves tests/saves.sh; else echo "skip  saves: no llvm-mingw for fixtures/saves (tools/setup-toolchain.sh mingw)"; fi ;;
   p9)     if [ ! -f out/npm/node_modules/agentfs-sdk/dist/index_node.js ]; then echo "skip  p9: no AgentFS SDK in out/npm (tools/setup-agentfs.sh)"

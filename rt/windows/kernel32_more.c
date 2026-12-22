@@ -105,4 +105,12 @@ IMP(kernel32, GlobalDeleteAtom) {
 }
 // (thread, processor): the processor the thread had as its ideal one before: the first
 IMP(kernel32, SetThreadIdealProcessor) { RET(0); }
-
+// OpenFile(name, OFSTRUCT *, style): only OF_EXIST (0x4000) is answered; OFSTRUCT: cBytes, fFixedDisk, nErrCode, 2 reserved, szPathName
+IMP(kernel32, OpenFile) {
+  u64 of = ARG(1); u32 style = (u32)ARG(2), err = 0;
+  if (!(style & 0x4000)) { rt_log("kernel32: OpenFile %s with style 0x%x: only OF_EXIST is answered", GSTR(ARG(0)), style); SET_LAST_ERROR(2); RET(0xFFFFFFFFu); return; }
+  VFile *f = vfs_open(GSTR(ARG(0)), 0x80000000u, 3, &err);
+  if (of) { memset((void *)GP(of), 0, 136); M8(of) = 136; M8(of + 1) = 1; strncpy(GSTR(of + 8), GSTR(ARG(0)), 127); M16(of + 2) = f ? 0 : 2; }
+  if (!f) { SET_LAST_ERROR(2); RET(0xFFFFFFFFu); return; }
+  vfs_close(f); RET(1);
+}

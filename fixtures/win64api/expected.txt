@@ -42,6 +42,7 @@ GetIpForwardTable: 232; with no size: 87
 600 threads, eight at a time: 600 ended with their code; a new stack not zero: 0; at most 32 places for their stacks: yes (0 too many); the memory between two regions, below 160 MiB: yes (0 too many)
 SetWindowPlacement, shown normal at 10,20 400x300: 1; the window at 10,20 400x300, visible; GetSystemMenu of a window without WS_SYSMENU: NULL
 IntersectRect: 1, 5,5,10,10; inside one: 1, 2,2,3,3; of two that share nothing: 0, 0,0,0,0
+mouse_event, a motion of 0, 0: the cursor is where it was
 LoadImageW: IDI_APPLICATION a handle; a file that is not there NULL (error 2); GetPhysicalCursorPos: 1, the same as GetCursorPos's; PhysicalToLogicalPoint: 1, the same point
 GetRawInputDeviceInfoW, a mouse's RIDI_DEVICENAME: 82 characters needed, 82 given, the name 81 long and starting \\?\
 SetupDiGetClassDevsW, all classes: a set; SetupDiDestroyDeviceInfoList: 1; timeGetDevCaps: 0, periods 1 to 1000000 ms; with 4 bytes: 97

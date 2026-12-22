@@ -29,6 +29,7 @@ export function entryOf(b, type, sampled) {
   if (b.kind === 'cbv') { const m = /^array<vec4<u32>, (\d+)>$/.exec(type); return m && { binding, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 16 * m[1] } }; }
   if (b.kind === 'sampler') return type === 'sampler' ? { binding, sampler: { type: 'filtering' } } : type === 'sampler_comparison' ? { binding, sampler: { type: 'comparison' } } : null;
   if (b.kind !== 'srv') return null;
+  const u = /^array<vec4<u32>, (\d+)>$/.exec(type); if (u) return { binding, buffer: { type: 'uniform', minBindingSize: 16 * u[1] } };   // (dxbc2wgsl.js MAX_STORAGE)
   if (type.startsWith('array<')) return { binding, buffer: { type: 'read-only-storage' } };
   const m = /^texture_(depth_)?(multisampled_)?(1d|2d_array|2d|3d|cube_array|cube)(?:<(\w+)>)?$/.exec(type); if (!m) return null;
   const sampleType = m[1] ? 'depth' : m[4] === 'u32' ? 'uint' : m[4] === 'i32' ? 'sint' : sampled && !m[2] ? 'float' : 'unfilterable-float';
