@@ -453,7 +453,8 @@
 #            GPU buffers the page would make at most 24 MiB each for cbs, offs and moves, 128 for dyn, 32 for stays,
 #            no wait for the GPU in a frame but for stays
 #   d3d11cbsgfx  the same in headless Chrome (WebGPU): every cell of the frame read back right, its checksum; for offs
-#            the pipelines with a layout of their own, few bind groups, the draws left out. Not a default step
+#            the pipelines with a layout of their own, few bind groups, the draws left out. offs and moves again
+#            with --late: drawn while 16 lists' bytes are still to come home. Not a default step
 #   d3d11formats  tests/gfx/d3d11-formats.sh: what a Direct3D 11 game needed between presenting frames and its
 #            menu being drawn in a page, on fixtures/d3d11-formats: a 32-bit program of our own, marked
 #            large-address-aware and run from a folder. It reserves memory until a region is above 2 GiB, starts a

@@ -178,6 +178,61 @@ line ends with the GPU buffers the page makes for buffers, now and at most: Dire
 vertex and index buffers share slabs of 4 MiB, one GPU buffer each
 ([ezengine.md](ezengine.md#what-direct3d-11s-dynamic-buffers-cost)).
 
+### The page's garbage
+
+At Rise of the Tomb Raider's ledge (1,231 draws a frame, 35 frames a second) the page's thread allocated 175 MB a second,
+nearly all of it dropped within the frame. V8's sampling heap profiler, what is collected counted too, by function:
+
+| MB a second | before | after |
+|---|---|---|
+| in all, four runs each | 174 to 178 | 42 to 44 |
+| `flush`: the ranges a segment reads, an array each, sorted and merged in new ones | 26.5 | 0.4 |
+| `bindGroups`: the bindings and groups of a draw in new arrays | 17.7 | 7.3 |
+| `execute`, and the views of a list's words (`subarray`) | 21.4 | 5.2 |
+| `constants`, `drawWith`, `draw`: a range listed for the upload, most of it | 30.4 | 5.3 |
+| `sent.js`: a view for each write, a small array for each report | 28.6 | 2.0 |
+| `knownPipeline`: a key made again in each pass | 9.2 | under 0.4 |
+| `view`: a key string for each view asked for | 5.6 | under 0.4 |
+
+(An inlined function's garbage is counted under the one it is inlined into.) What changed, in `web/gpu/`:
+
+- A segment's ranges of a buffer are numbers in one array that the buffer keeps, sorted and merged in place
+  (`sent.js` `mergeSpans`). A buffer whose bytes are all on the GPU is passed before that.
+- `writeBuffer` gets the ArrayBuffer and a place in it. A buffer's copy (`shadow.js`) is filled by a `memory.copy` in the
+  compare's module.
+- A draw's bindings and groups, its arguments and what the pass has set are written over, not made again. The records that
+  only set state are read where they are.
+- The same target formats are the same array in each pass, so a pipeline's last draw is known again there.
+
+Measured on an M1, headless Chrome, 1280x720, no other Chrome of the tests open. The frames in spans of 30 s from 61 s
+on, the footprint from 120 s on:
+
+| run | page | frames a second | median frame | garbage, MB a second | short collections, ms a second | the tab's footprint |
+|---|---|---|---|---|---|---|
+| 1 | after | 36.1 to 36.2 | 24.6 to 24.7 ms | 42.7 | 4.3 | 3.63 to 3.69 GB |
+| 2 | before | 35.0 to 35.4 | 25.3 to 25.4 ms | 178.0 | 12.2 | 3.86 to 3.94 GB |
+| 3 | before | 34.7 to 35.3 | 25.3 to 25.6 ms | 174.4 | 12.9 | 4.41 to 4.89 GB |
+| 4 | after | 35.5 to 36.1 | 24.6 to 25.0 ms | 44.0 | 4.7 | 3.71 to 3.77 GB |
+
+(Load 3 to 6, but in run 4 something else of the Mac's took it to 19 at 91 s: its 35.5.)
+
+The GPU is the limit there (95 to 97 % busy), so the frames gain little: under one a second.
+
+Four runs before those, in turn, had three other headless Chromes open, idle, 1.5 GB together: 34.5 to 35.2 frames and
+175.1 and 175.3 MB a second before, 35.9 to 36.1 and 42.4 and 42.7 after. A run with the first half of the change, in the
+same time, gave only 30.0 to 32.5, with more CPU time a frame in the GPU process too; why is not known.
+
+The tab's memory: the old page's footprint jumps in half of its runs, within about two minutes: over 4.4 GB in 6 of 12
+(up to 4.9), with or without the other Chromes. In the 4 runs with this it stayed at 3.6 to 3.9 GB. Four are too few to say
+that it cannot jump. Where the old page does not jump, the gain is small: 0.25 GB between runs 1 and 2, and five
+shorter runs of it from before lay at 3.6 to 4.0 GB, close to the new page's.
+
+A captured frame drawn again by both pages: the same writes and draws, and 26 of 2,073,600 pixels one step of 255 off. Two
+runs of the old page differ from each other by 47.
+
+What is left, by its size: the bindings worked out again (500 a frame), the list's records, and the descriptors copied out
+of guest memory (`slice`).
+
 ### Constants
 
 A Direct3D 11 game writes a draw's constants to a new place nearly every time: a buffer written while the GPU may still

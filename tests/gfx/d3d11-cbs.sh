@@ -29,6 +29,9 @@
 #         page's counts (web/gpu/layouts.js): the pipelines with a layout of their own are those with no more constant
 #         buffers than the device allows, at most 4 bind groups more than those are made, and the draws with the buffer
 #         that is too small are left out and counted.
+#         offs and moves also with --late: a buffer read back every 8 or 16 draws, in a batch of its own, each read back
+#         held for 40 ms more, so that 16 lists are owed while the next ones are drawn with other bindings and ranges:
+#         the same cells, every copy right. (What the page writes over from draw to draw must not be read later.)
 # D3D11CBS_PARTS=node,chrome chooses the parts (default both); D3D11CBS_PROGRAMS=cbs,dyn,offs,moves,stays the programs (default all). A
 # run where no part ran is a FAIL.
 # Environment: MINGW (see build.sh), JOBS (compiles, default 2), CHROME.
@@ -79,6 +82,11 @@ places() {
   [ $5 -le $((own + 4)) ] && [ $6 -ge 1400 ] || { echo "$5 bind groups made for $6 draws"; return; }
   grep -q '^gpu skipped: {"its constants run past their buffer":96}' "$1" || echo "not 96 draws left out: $(grep '^gpu skipped' "$1")"
 }
+# --late: every copy right, and 16 lists owed at once ('': so it is)
+late_wrong() {
+  lines "$1" | grep -q " late: \([0-9][0-9]*\) of \1 copies right" || { echo "a buffer read back late is wrong: $(lines "$1" | grep ' late: ')"; return; }
+  grep -q '^gpu queries: .*, 16 owed at once at most' "$1" || echo "not 16 lists owed at once: $(grep '^gpu queries: ' "$1")"
+}
 gpumib() { sed -n 's/.*GPU buffers: [0-9]*, [0-9.]* MiB (at most \([0-9.]*\)).*/\1/p' "$1" | head -1; }
 
 if has node; then
@@ -102,16 +110,19 @@ if has chrome; then
   chrome=${CHROME:-}; [ -n "$chrome" ] || { [ "$(uname)" = Darwin ] && chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" || chrome=google-chrome; }
   if [ ! -x "$chrome" ] && ! command -v "$chrome" > /dev/null; then echo "chrome: skipped (no $chrome)"
   else
-    for prog in ${programs//,/ }; do want=fixtures/d3d11-many/expected-$prog.txt; for n in 64 32; do
-      o=$d/chrome-$prog$n.txt
-      CHROME="$chrome" SW_STRICT=1 SW_CLOCK=16667 SW_GPU_VERIFY=1 TIMEOUT=540 timeout 600 node tools/run-chrome.mjs $d/$prog$n/app.wasm $d/$prog$n.exe --frames $(frames_of $prog) > $o 2>&1; rc=$?
+    # (a page script that holds each read back for 40 ms more: 16 lists are then owed however fast the GPU is)
+    hold='const map = GPUBuffer.prototype.mapAsync; GPUBuffer.prototype.mapAsync = function (...a) { return map.apply(this, a).then(() => new Promise((r) => setTimeout(r, 40))); };'
+    for prog in ${programs//,/ }; do case $prog in offs|moves) runs="64 32 64--late 32--late";; *) runs="64 32";; esac; want=fixtures/d3d11-many/expected-$prog.txt; for x in $runs; do
+      n=${x%--late}; late=${x#$n}; o=$d/chrome-$prog$x.txt
+      CHROME="$chrome" INIT_SCRIPT="${late:+$hold}" SW_STRICT=1 SW_CLOCK=16667 SW_GPU_VERIFY=1 TIMEOUT=540 timeout 600 node tools/run-chrome.mjs $d/$prog$n/app.wasm $d/$prog$n.exe --frames $(frames_of $prog) $late > $o 2>&1; rc=$?
       m=$(missed $o)
-      if [ $rc != 0 ]; then result chrome $prog$n FAIL "exit $rc: $o"
-      elif grep -q -e '^gpu: WebGPU error' -e 'no translation' -e '^gpu: pipeline ' -e '^page exception' $o; then result chrome $prog$n FAIL "WebGPU refused something: $(grep -e '^gpu: WebGPU' -e 'no translation' -e '^gpu: pipeline' -e '^page exception' $o | head -1 | cut -c1-200)"
-      elif ! same $o; then result chrome $prog$n FAIL "prints otherwise than $want: $o"; differ $o
-      elif [ "$m" != 0 ]; then result chrome $prog$n FAIL "SW_GPU_VERIFY found ${m:-no account of} writes not reported ($o)"
-      elif [ $prog = offs ] && [ -n "$(places $o)" ]; then result chrome $prog$n FAIL "$(places $o) ($o)"
-      else result chrome $prog$n PASS "$(lines $o | grep -c ' gpu row ' | sed -n 's/^\([1-9].*\)/\1 rows of cells/p')$(lines $o | sed -n "s/^$prog: gpu cells: \\(.*\\)/cells \\1/p")$(lines $o | sed -n "s/^$prog: gpu frame \\(.*\\)/, the frame \\1/p")$([ $prog = offs ] && sed -n 's/^gpu constants: \(.*\)/\1/p' $o); $(gpumib $o) MiB of GPU buffers"; fi
+      if [ $rc != 0 ]; then result chrome $prog$x FAIL "exit $rc: $o"
+      elif grep -q -e '^gpu: WebGPU error' -e 'no translation' -e '^gpu: pipeline ' -e '^page exception' $o; then result chrome $prog$x FAIL "WebGPU refused something: $(grep -e '^gpu: WebGPU' -e 'no translation' -e '^gpu: pipeline' -e '^page exception' $o | head -1 | cut -c1-200)"
+      elif ! same $o ' late: '; then result chrome $prog$x FAIL "prints otherwise than $want: $o"; differ $o ' late: '
+      elif [ -n "$late" ] && [ -n "$(late_wrong $o)" ]; then result chrome $prog$x FAIL "$(late_wrong $o) ($o)"
+      elif [ "$m" != 0 ]; then result chrome $prog$x FAIL "SW_GPU_VERIFY found ${m:-no account of} writes not reported ($o)"
+      elif [ $prog = offs ] && [ -n "$(places $o)" ]; then result chrome $prog$x FAIL "$(places $o) ($o)"
+      else result chrome $prog$x PASS "$(lines $o | grep -c ' gpu row ' | sed -n 's/^\([1-9].*\)/\1 rows of cells/p')$(lines $o | sed -n "s/^$prog: gpu cells: \\(.*\\)/cells \\1/p")$(lines $o | sed -n "s/^$prog: gpu frame \\(.*\\)/, the frame \\1/p")$([ $prog = offs ] && sed -n 's/^gpu constants: \(.*\)/, \1/p' $o)$(lines $o | sed -n "s/^$prog: late: \\(.*\\)/; \\1/p"); $(gpumib $o) MiB of GPU buffers"; fi
     done; done
     ran=1
   fi
