@@ -92,7 +92,8 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   check(d.vertex.module === mods.get('v1') && d.fragment.module === mods.get('p1|s') && d.fragment.targets[0].format === 'rgba8unorm', 'modules put back by name');
   check(P.fromKey(key, new Map([['v1', {}]])) === null, 'a module not there: none');
   check(same(P.parseName('abc'), ['abc', { shift: false, alias: '' }]) && same(P.parseName('abc|s'), ['abc', { shift: true, alias: '' }])
-    && same(P.parseName('abc|a=17=8,20=8|s'), ['abc', { shift: true, alias: '17=8,20=8' }]), 'a name\'s digest, shift and alias');
+    && same(P.parseName('abc|a=17=8,20=8|s'), ['abc', { shift: true, alias: '17=8,20=8' }])
+    && same(P.parseName('abc|f=5=rgb10a2unorm|s'), ['abc', { shift: true, alias: '', formats: '5=rgb10a2unorm' }]), 'a name\'s digest, shift, alias and storage formats');
 }
 
 // ---- the warm-up ----
@@ -208,6 +209,7 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   check(entry('cbv', 'CB0') === null && entry('uav', 'array<u32>') === null && entry('srv', 'ptr<storage>') === null, 'entryOf: a struct, a UAV, another type: none');
   check(same(entry('sampler', 'sampler').sampler, { type: 'filtering' }) && same(entry('sampler', 'sampler_comparison').sampler, { type: 'comparison' }), 'entryOf: samplers');
   check(same(entry('srv', 'array<u32>').buffer, { type: 'read-only-storage' }), 'entryOf: a buffer read');
+  check(same(entry('srv', 'array<vec4<u32>, 4096>').buffer, { type: 'uniform', minBindingSize: 65536 }), 'entryOf: a buffer read as a uniform one, at no dynamic offset');
   const texture = (t, s) => { const e = entry('srv', t, s).texture; return [e.sampleType, e.viewDimension, e.multisampled]; };
   check(same(texture('texture_2d<f32>', true), ['float', '2d', false]) && same(texture('texture_2d<f32>'), ['unfilterable-float', '2d', false]), 'entryOf: a float texture, sampled and only loaded');
   check(same(texture('texture_cube_array<f32>', true), ['float', 'cube-array', false]) && same(texture('texture_2d_array<u32>'), ['uint', '2d-array', false]) && same(texture('texture_3d<i32>'), ['sint', '3d', false])

@@ -100,26 +100,6 @@ url = "https://github.com/freedoom/freedoom/releases/download/v0.13.0/freedoom-0
 sha256 = "3f9b264f3e3ce503b4fb7f6bdcb1f419d93c7b546f4df3e874dd878db9688f59"
 pinned_in = "fixtures/doom/build.sh"
 
-[parts.linux]
-title = "Linux"
-version = "6.18.65"
-licence = "GPL-2.0-only WITH Linux-syscall-note"
-home = "https://kernel.org"
-what = "the kernel, built with recipes/linux/kernel.config"
-url = "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.18.65.tar.xz"
-sha256 = "c92606f956f09dc50b5a0e2af9e86763fce27ada1647de97f8d1ac8cfc95801d"
-pinned_in = "tools/build-linux.sh"
-
-[parts.alpine-minirootfs]
-title = "Alpine Linux's minirootfs: its busybox 1.37.0 and musl's loader"
-version = "3.24.4"
-licence = "GPL-2.0-only AND MIT"
-home = "https://alpinelinux.org"
-what = "a distribution's program and its loader, in the initramfs (two files of it, as Alpine built them)"
-url = "https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/x86_64/alpine-minirootfs-3.24.4-x86_64.tar.gz"
-sha256 = "cdaa38cb8de3537967ee5b6c9b6cd00cc962da2b018e6eea48696bb274923012"
-pinned_in = "tools/build-linux.sh"
-
 # ---- what the programs are linked with
 
 [parts.musl]
@@ -198,14 +178,6 @@ what = "the Linux it imitates, compiled into each program's module"
 ours = true
 path = "rt/linux-x64"
 
-[parts.pisco-microvm-x64]
-title = "PISCO's small x86-64 machine (base/microvm-x64:1)"
-licence = "GPL-2.0-or-later"
-home = "https://github.com/Yhozen/pisco"
-what = "the machine Linux runs on, compiled into the kernel's module"
-ours = true
-path = "rt/microvm-x64"
-
 [parts.hello]
 title = "hello, PISCO's test program"
 licence = "GPL-2.0-or-later"
@@ -230,23 +202,9 @@ what = "doomgeneric's screen, sound, input and saves on the console's APIs, and 
 ours = true
 path = "fixtures/doom"
 
-[parts.linux-test-programs]
-title = "PISCO's test programs for Linux: processes, and libraries"
-licence = "GPL-2.0-or-later"
-home = "https://github.com/Yhozen/pisco"
-what = "programs of the initramfs that check fork, exec, pipes and libraries"
-ours = true
-path = "fixtures/linux-proc"   # and fixtures/linux-dyn
-
-[parts.linux-init]
-title = "the Linux app's /init and kernel configuration"
-licence = "GPL-2.0-or-later"
-home = "https://github.com/Yhozen/pisco"
-what = "what the kernel runs first, and how it is configured"
-ours = true
-path = "recipes/linux"
-
-# ---- the published apps (tools/publish.sh --list), and linux, whose image of pisco 0.2.0 stays at ghcr.io
+# ---- the published apps (tools/publish.sh --list). The image of `linux` (pisco 0.2.0) stays at ghcr.io though its recipe
+# is gone (docs/folded.md#microvm-removed): its parts, their licences and exact sources are in this file at commit
+# 7f4474159e06 (`git show 7f4474159e06:parts.toml`), and its build scripts there
 
 [apps.hello32]
 parts = ["hello", "rust-core", "pisco-windows-x86", "wasi-sdk"]
@@ -276,8 +234,3 @@ not_in_image = ["neofetch", "bash"]   # (tools/build-neofetch.sh, run for busybo
 [apps.doom]
 parts = ["doomgeneric", "freedoom", "doom-xbox", "llvm-mingw", "pisco-xbox-series", "wasi-sdk"]
 scripts = ["fixtures/doom/build.sh"]
-
-[apps.linux]
-parts = ["linux", "busybox", "bash", "fastfetch", "perl", "cowsay", "alpine-minirootfs", "musl", "linux-hello", "linux-test-programs", "linux-init", "pisco-microvm-x64", "wasi-sdk"]
-scripts = ["tools/build-linux.sh"]
-not_in_image = ["neofetch"]   # (tools/build-cowsay.sh runs tools/build-neofetch.sh)

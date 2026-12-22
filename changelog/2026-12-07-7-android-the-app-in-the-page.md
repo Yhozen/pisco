@@ -3,7 +3,7 @@ title: Android, the app in the page (work in progress)
 ---
 The Android runtime's image runs in headless Chrome from the exported tree: the app's first frame 14.1 s after it
 starts, signed in through a relay on the computer serving the page, and a live stream's AAC sound decoded by WebCodecs
-and played in step for 130 s with no gap ([docs/android.md](https://github.com/Yhozen/pisco/blob/main/docs/android.md)).
+and played in step for 130 s with no gap ([docs/android.md](https://github.com/Yhozen/pisco/blob/7f4474159e06/docs/android.md)).
 No picture there: the stream is HEVC, which headless Chrome on Linux does not decode.
 
 - **Only the code that runs**: a training run notes each function as it first runs, by its offset in its image, and

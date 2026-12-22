@@ -10,7 +10,6 @@ apps, its own next steps and its own goal:
 | [Windows x86](#windows-x86) | Narbacular Drop, playable; Tag: The Power of Paint, played through level 3 | Tag's later levels; MOHAA played by hand on a real GPU | 32-bit Direct3D 9 games of the 2000s |
 | [Linux x64](#linux-x64) | fastfetch 2.71.0; neofetch 7.1.0 (bash, busybox); cowsay 3.8.4 (perl) | threads, signals, writes | statically linked command-line programs |
 | [PS5](ps5.md) | the raymarching tech demo (CPU-drawn, AVX2): its three scenes, pad and music in the browser | more system functions, a GPU (AGC) app | PS5 homebrew |
-| [Microvm x64](#microvm-x64) | Linux 6.18 and busybox lifted, as an image: `/init`'s programs print what they print on QEMU; a shell typed into in a terminal or the page; a virtio disk; a network in Node, and in the page through the computer serving it | the steps [below](#microvm-x64) | Linux itself, lifted, and its programs |
 | [DOS](daggerfall.md) | Daggerfall through character creation and into Privateer's Hold in Node and headless Chrome, with digital effects and FM music | saving and loading in the page | 32-bit DOS extender apps |
 | [Atari 2600](montezumas-revenge.md) (experimental) | Montezuma's Revenge, playable in the page: its RAM and picture Stella's at every frame through two games to their end | its sound against Stella's | 2600 cartridges of the bank-switching schemes |
 | [Atari 800XL](montezumas-revenge.md) (experimental) | Montezuma's Revenge's cartridge starts, draws and plays in the page, with no OS ROM; its recipe's session against atari800: 19 of 595 pictures equal | ANTIC's DMA, then pictures equal to atari800's | 8-bit cartridges |
@@ -33,7 +32,7 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | simple-triangle-desktop | windows-x64 | starts | Wine | `st` |
 | simple-pbr | windows-x64 | starts | Wine | `pbr` |
 | desire | windows-x64 | plays | Wine | `desireplay`, `desire` |
-| rise-of-the-tomb-raider | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`) | none yet | `rottr` |
+| rise-of-the-tomb-raider | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`), and runs in Node with no GPU | none yet | `rottr` |
 | ez-mesh-render | windows-x64 | builds | Wine | none yet |
 | ez-asteroids | windows-x64 | builds | Wine | none yet |
 | ez-testing-chambers | windows-x64 | builds | Wine | none yet |
@@ -45,7 +44,6 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | cowsay | linux-x64 | starts | this Linux | `cowsay` |
 | ps5-raymarch | ps5 (experimental) | starts (its smoke test: 180 frames, 3 scenes) | the project's screenshots | `ps5raymarch` |
 | daggerfall | dos (experimental) | builds | DOSBox | `daggerfall` |
-| linux | microvm-x64 (experimental) | starts (`/init`'s programs) | QEMU | `kernel` |
 | montezumas-revenge-2600 | atari-2600 (experimental) | plays (its session and two games, RAM and picture at every frame) | Stella (ale-py) | `montezuma2600` |
 | montezumas-revenge-800xl | atari-800xl (experimental) | starts (its session to its end; 19 of its 595 pictures atari800's) | atari800 (libatari800, AltirraOS) | `montezuma800xl` |
 | expo-counter | react-native (experimental) | plays (0, then 1 and 2 after two taps; the same frames in Node and Chrome) | none yet (its frames as first recorded, not against Android's) | `expocounter` |
@@ -62,24 +60,13 @@ are locked with `pisco build --lock` from the user's own copies; desire's C++ ru
   (Rust, C++ with libc++/libunwind, a multi-image app with a DLL) and XCL's console test app (46 of its
   50 checks in Node, where the 4 that read pixels back cannot pass; all 50 in Chrome, below).
 - wasm32 vs wasm64 measured (`docs/memory.md`).
-- **Research, earlier steps**, both since followed by what was built: an Android runtime spike, its Dalvik bytecode turned into C
-  ([folded](folded.md#android-runtime-spike-ar0)), now the runtime below on Android's own ART; and a machine's state as
-  one file ([folded](folded.md#state-as-a-file-s0)), now K15 and K16 under [Microvm x64](#microvm-x64).
-- **The Android runtime** ([android.md](android.md)): one Android process on the system image's own ART and
-  framework, with no Android system under it. Natively (the oracle, `android/`) a third-party app reaches its login
-  screen and its login request is answered. On the lifted machine (`base/android-x64`, `recipes/android`, in Node)
-  ART prints a hello program and exits 0, and the app's login screen matches the oracle's but for the text cursor's
-  20 pixels; typed into, its login request's answer is the oracle's to the pixel. A library's lift is kept wherever
-  the library is mapped (`pic_delta`): the first run lifts for about 45 minutes on 8 cores, and a run with the
-  lifts kept lifts nothing and shows the login screen in 40 s. Signed in on the machine in Node, as one device from
-  run to run (`SW_DISK_KEEP`), with today's date (`SW_DATE`) and the CA certificates on the disk. Its media plays
-  there: video and AAC sound decoded by the host (ffmpeg in Node, WebCodecs in the page), and with ART's compiled
-  code a live 1080p HEVC stream at about 31 new frames a second, its sound in step, 10 minutes without a restart.
-  In the page (headless Chrome, from the exported tree, its network through a relay on the computer serving it):
-  the app's first frame 14 s after it starts, signed in, a live stream's sound playing in step; no picture there
-  (headless Chrome on Linux decodes no HEVC). The page's modules: nearly all lifted whole, since the page's runs take
-  paths no training run took, 1,442 MB (`tools/android/page-lift.mjs`); there its login screen's username field is
-  tapped and typed into (AR4).
+- **Research, ended**: an Android runtime spike, its Dalvik bytecode turned into C
+  ([folded](folded.md#android-runtime-spike-ar0)), and a machine's state as one file
+  ([folded](folded.md#state-as-a-file-s0)); an app's saves in such a file stayed
+  ([player.md](player.md#the-apps-state-version-2)).
+- **Removed on 2026-12-21**: Microvm x64, a small imitated x86-64 machine that ran Linux itself lifted, and the
+  Android runtime on it. Both worked; both were too slow and too large, and only ran what had been lifted before.
+  What they taught, their numbers and the last commit with the code: [folded](folded.md#microvm-removed).
 - **The picture** ([rendering.md](rendering.md), experimental options of the player): `scale=<1..4>` draws a
   Direct3D 9 or OpenGL app's targets with that many texels a pixel while the app keeps the size it asked for;
   `aniso=<2..16>` filters anisotropically where the app filters linearly; `present=display` draws the frame by area
@@ -272,9 +259,10 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   last milestone (RT7). Its start in Node, strict (RT2), with `-nolauncher` and Direct3D 11:
   - Galaxy's sign-in fails as without a client, and Tobii finds no tracker.
   - The game makes its Direct3D 11 device and a 1920x1080 swap chain.
-  - It stops at the first function nothing answers, `hid.dll!HidD_GetHidGuid`.
+  - It then ran 18,000 frames, five minutes of its time, with no GPU behind it and every GPU record consistent
+    (`ROTTR_FRAMES=18000 tests/run.sh rottr`). That is RT3's half in Node.
 
-  Next: its first frames (RT3).
+  Next: the pictures of its logos and menu in Chrome, from main, the other half of RT3.
 - **Files' times**: a zip step's files keep their times in the image (the `app` layer's tar mtimes, not in the tree
   digest), and the runtime reports them (`host_mtime`; GetFileAttributesExW, FindFirstFile,
   GetFileInformationByHandle, `_stat64`). MeshRenderSample's shader cache stores its sources' times: with every
@@ -451,28 +439,13 @@ What it brought to the runtime so far:
 6. **Fork without copying everything**: a fork copies the whole memory (64 MiB for bash, about 20 ms).
 7. **Smaller modules for large programs**: perl's is 34 MB, some of its code decoded into more than one function.
 
-## Microvm x64
+## Research
 
-A runtime that imitates a small x86-64 machine, so that a real Linux kernel is an app ([linux.md](linux.md); the
-reasoning and the measurements that chose it: [folded](folded.md#kernel-as-an-app)).
-
-- **K0 to K17, done** ([linux.md](linux.md#progress), a milestone a row): Linux 6.18 and busybox lifted (a 42 MB
-  module) boot on the machine (`rt/microvm-x64`), and `/init`'s programs print what they print on QEMU; a shell typed
-  into in a terminal or the page; a virtio disk (`SW_DISK`); fastfetch, cowsay on perl, and bash in a module of its
-  own; in Node a program no build lifted is lifted when it first runs, static or dynamically linked, and its libraries
-  too (K10 to K13); a network in Node (`SW_NET=1`); the machine's state in a file (`SW_STATE`, and `&state=` in the
-  page, [player.md](player.md#the-apps-state-version-2)), with a folder of it shared over virtio-9p in Node only
-  (`SW_9P`); a slim demo image, `recipes/linux-demo`, not published. The list by milestone:
-  [folded](folded.md#status-microvm-k0-k17).
-- **Research, x86-64 programs in a tab**, the earlier steps, each page's short answer with its numbers: a container
-  on the lifted Linux against tabc ([research/tabc-poc.md](research/tabc-poc.md)); where the lifted Linux's time
-  goes, mostly the TLB check on every access ([research/microvm-speed.md](research/microvm-speed.md)); tabc with an
-  amd64 image's programs lifted ([research/tabc-pisco.md](research/tabc-pisco.md), `tools/tabc-pisco`); a Linux
-  desktop in a tab, programs on qemu-user until they are lifted ([research/linux-gui.md](research/linux-gui.md)); the
-  direction, an x86-64 front end in kwemu on a fork of unkernel, and that fork measured and patched (sections 1 to
-  10 of [research/x86-paths.md](research/x86-paths.md)): `tools/x64` builds the fork's kernel with our patches
-  (`tools/x64/patches`), and `tests/run.sh x64` runs our process and libc tests on it against their native runs.
-  Summaries: [folded](folded.md#status-microvm-x86-research).
+- **x86-64 programs in a tab.** The lifted Linux was measured against tabc and against a kernel compiled to wasm, and
+  lost to both ([folded](folded.md#tabc-poc), [folded](folded.md#tabc-pisco)). The direction is an x86-64 front end in
+  kwemu on a fork of unkernel, measured and patched ([research/x86-paths.md](research/x86-paths.md)): `tools/x64`
+  builds the fork's kernel with our patches (`tools/x64/patches`), and `tests/run.sh x64` runs our process and libc
+  tests on it against their native runs. Summaries: [folded](folded.md#status-microvm-x86-research).
 - **Research, formal verification** ([research/formal-verification.md](research/formal-verification.md),
   `tools/proofs`, `tests/run.sh proofs`): which prover fits which part of PISCO, and a proof of concept in four. A SAT
   solver (CBMC) on the lifter's own output for 1,506 instruction forms, against Intel's manual written as C and

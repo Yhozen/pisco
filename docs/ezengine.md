@@ -1036,7 +1036,7 @@ message.
 
 Then it loads its plugins and reads its FMOD configuration (`Mode = 5.1, Channels = 32`), and stops at
 `fxsave` in `fmod.dll` (RVA `0xc0f99`): FMOD reads `MXCSR_MASK` from the saved area. The lifter knew `fxsave` and
-`fxrstor` only in a machine's image (`rt/microvm-x64`); programs get the same call now (`rt/cpu.h`'s `fxsave`,
+`fxrstor` only in a kernel's image; programs get the same call now (`rt/cpu.h`'s `fxsave`,
 mask `0xFFFF`). The other 160 instructions the lifter leaves out of Testing Chambers are AVX-512 behind a
 `cpuid` test (ours reports none), port I/O and a few `rcr` forms in data read as code.
 

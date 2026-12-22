@@ -103,13 +103,12 @@ __attribute__((noreturn)) void ps5_exit(Cpu *c, int status) {
 
 static void load(const ModuleDef *m) {
   extern char __global_base, __stack_high;
-  u64 top = (m->base + m->size + 0xFFFF) & ~0xFFFFull, have = (u64)__builtin_wasm_memory_size(0) * 65536;
+  u64 top = (m->base + m->size + 0xFFFF) & ~0xFFFFull, have = rt_memory_end();
   if (top <= (u64)(uptr)&__global_base) {
     if (m->base < (u64)(uptr)&__stack_high) rt_fatal("the image at 0x%llx overlaps the runtime's stack", m->base);
   } else {
-    if ((u64)(uptr)sbrk(0) > m->base) rt_fatal("the runtime's heap (0x%llx) already reaches the image base 0x%llx", (u64)(uptr)sbrk(0), m->base);
-    if (top > have && __builtin_wasm_memory_grow(0, (top - have) / 65536) == (uptr)-1) rt_fatal("cannot grow memory to 0x%llx", top);
-    sbrk((intptr_t)(top - (u64)(uptr)sbrk(0)));
+    if (have > m->base) rt_fatal("the runtime's heap (0x%llx) already reaches the image base 0x%llx", have, m->base);
+    if (!rt_memory_past(top)) rt_fatal("cannot grow memory to 0x%llx", top);
   }
   for (unsigned i = 0; i < m->section_count; i++) {
     u64 va = m->sections[i].va, n = m->sections[i].len;

@@ -379,7 +379,7 @@ IMP(kernel32, VirtualAlloc) {
     if (rt_trace) rt_log("VirtualAlloc at a fixed address 0x%llx (+0x%llx): placed elsewhere", addr, size);
   }
   u64 p = rt_valloc(size, 65536);
-  if (!p) { if (rt_trace) rt_log("VirtualAlloc: %llu bytes refused, with %llu MiB of memory (called from 0x%llx)", (unsigned long long)size, (unsigned long long)__builtin_wasm_memory_size(0) / 16, (unsigned long long)MP(R[RSP])); SET_LAST_ERROR(8); RET(0); return; }
+  if (!p) { if (rt_trace) rt_log("VirtualAlloc: %llu bytes refused, with %llu MiB of memory (called from 0x%llx)", (unsigned long long)size, (unsigned long long)(rt_memory_end() >> 20), (unsigned long long)MP(R[RSP])); SET_LAST_ERROR(8); RET(0); return; }
   u64 pages = (size + 4095) >> 12;
   Region *r = malloc(sizeof *r); r->base = p; r->size = pages << 12; r->protect = r->cprotect = prot;
   r->committed = calloc(1, (pages + 7) >> 3); r->dirty = calloc(1, (pages + 7) >> 3);
@@ -512,7 +512,7 @@ static u64 asked_size(void *p) {   // a block the heap functions did not hand ou
 }
 IMP(kernel32, HeapAlloc) { u64 n = ARG(2); void *p = (ARG(1) & 8) ? calloc(1, n ? n : 1) : malloc(n ? n : 1);
   if (!p) {   // said: an app's own "out of memory" comes far from its cause
-    rt_log("HeapAlloc: %llu bytes refused, with %llu MiB of memory (called from 0x%llx)", (unsigned long long)n, (unsigned long long)__builtin_wasm_memory_size(0) / 16, (unsigned long long)MP(R[RSP]));
+    rt_log("HeapAlloc: %llu bytes refused, with %llu MiB of memory (called from 0x%llx)", (unsigned long long)n, (unsigned long long)(rt_memory_end() >> 20), (unsigned long long)MP(R[RSP]));
     SET_LAST_ERROR(8); RET(0); return;   // ERROR_NOT_ENOUGH_MEMORY
   }
   if (!(ARG(1) & 8)) heap_fresh(p, 0, n); asked_put(p, n); RET((uptr)p); }
@@ -642,7 +642,7 @@ void rt_memory_report(void) {
   u32 used = rt_low_heap[1] - rt_low_heap[0];   // of the range below the images (process.c)
   rt_log("memory: %.1f MiB: the runtime's stack %.1f, below the images %.1f (%.1f of it malloc's), images %.1f, the runtime's data %.1f, above it malloc's %.1f; "
          "in malloc's: the app's blocks %.1f in %llu, the runtime's %.1f in %llu, free %.1f in %llu (the largest %.1f)%s; the table of the app's blocks: %u places, %u taken, %llu blocks",
-         (double)__builtin_wasm_memory_size(0) / 16, stack / M, low > stack && low < data ? (low - stack) / M : 0.0, used / M, (high - low) / M,
+         rt_memory_end() / 1048576.0, stack / M, low > stack && low < data ? (low - stack) / M : 0.0, used / M, (high - low) / M,
          (heap - data) / M, (end - heap) / M, sum[0] / M, (unsigned long long)n[0], sum[1] / M, (unsigned long long)n[1],
          walk.free / M, (unsigned long long)walk.free_n, walk.free_most / M, walk.stopped ? " (the walk stopped early)" : "", cap, taken, (unsigned long long)live);
   rt_log("memory: the app's blocks by size, MiB: %s; the sizes that hold the most: %s", text[0], sizes[0]);
@@ -692,6 +692,7 @@ IMP(kernel32, GetTickCount) { if (rt_clock_virtual()) { rt_clock_polled(); RET((
 IMP(kernel32, GetTickCount64) { RET(rt_clock_virtual() ? rt_uptime_us() / 1000 : (u64)(host_now_us() / 1000)); }
 #undef rt_clock_virtual
 #endif
+IMP(kernel32, CompareFileTime) { u64 a = M64(ARG(0)), b = M64(ARG(1)); RET(a < b ? (u64)-1 : a > b); }
 IMP(kernel32, GetSystemTimeAsFileTime) { M64(ARG(0)) = filetime_now(); }
 IMP(kernel32, GetSystemTimePreciseAsFileTime) { M64(ARG(0)) = filetime_now(); }
 IMP(kernel32, GetSystemTimeAdjustment) { M32(ARG(0)) = 156250; M32(ARG(1)) = 156250; M32(ARG(2)) = 1; RET(1); }
