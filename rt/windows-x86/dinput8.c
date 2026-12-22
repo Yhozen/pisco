@@ -9,7 +9,7 @@
 // in the methods that carry text (device and object names), none of which is implemented for either, so an
 // object remembers which it was asked as and answers QueryInterface for that one. (A method that is not
 // implemented is named by its ANSI interface in the log.)
-#include "com.h"
+#include "../windows/com.h"
 #include "win32.h"
 #include "dinput8_layout.gen.h"
 

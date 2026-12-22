@@ -7,6 +7,9 @@ nobody waits: set and reset, they give none, 0 and 0; nor after PulseEvent, 0 an
 any of two events: the second set and reset ends the wait as the second every time
 all of two events: one alone does not end the wait every time, and is still there for another thread every time; the other set too ends it every time, both taken every time
 a semaphore released by two while four threads wait: two go on every time, the other two at the next every time; left for the thread that released it nothing
+CreateSemaphore(first count, maximum), of the forms A, W, ExA and ExW: (0, -1) error 87, (0, 0) error 87, (1, 0) error 87, (-1, 1) error 87, (2, 1) error 87, (2147483647, 2147483647) made, (1, 1) made, (0, 1) made
+released by more than its maximum: 0, error 298, nothing to take, 0; by one: 1; by one more: 0, error 298, one to take, 1 then 0
+on no handle: a wait without a time limit fails at once, 0xffffffff, error 6; ReleaseSemaphore: 0, error 6
 an auto-reset event, waited for 1 ms at a time by 1: of 1500 signals none is lost to a wait that gave up (some did)
 a semaphore, waited for 1 ms at a time by 3: of 1500 signals none is lost to a wait that gave up (some did)
 a waitable timer, manual reset, 20 ms from now: not signalled before it is set, 258; a wait ends at its time, 0, not before 15 ms yes; still signalled after, 0

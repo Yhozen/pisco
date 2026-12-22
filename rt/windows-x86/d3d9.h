@@ -6,7 +6,7 @@
 // fixed-function shaders d3d9_ffp.c writes. A 32-bit guest's structures are laid out as these C structures are
 // (wasm32), so the device's state is read and written directly.
 #pragma once
-#include "com.h"
+#include "../windows/com.h"
 #if GUEST_BITS != 32
 #error "rt/windows-x86 is the runtime of a 32-bit guest"
 #endif

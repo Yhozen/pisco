@@ -148,15 +148,18 @@ static u32 padding(const Stream *s) { return (u32)(s->written - (u64)s->read); }
 // rt_wait's question under a virtual clock: is one of these objects a started stream's event? Then the time to that
 // stream's next period, in microseconds: once the clock has moved that far the mixer has played it and signalled the
 // event (rt_wait moves the clock there, or waits for it: docs/spec/sessions.md, Time). Otherwise winmm's answer for its
-// wave streams' events, or 0.
+// wave streams' events, DirectSound's for its buffers' notifications, or 0.
 u64 rt_wave_wait_us(Object *const *os, u32 n);   // winmm.c: a wave output stream's event
+__attribute__((weak)) u64 rt_dsound_wait_us(Object *const *os, u32 n);   // dsound.c, in a build that has it: a buffer's notification
 u64 rt_wait_device(Object *const *os, u32 n) {
   u32 frames = 0;
   pthread_mutex_lock(&mixer_lock);
   for (Stream *s = streams; s && !frames; s = s->next)
     for (u32 i = 0; i < n; i++) if (s->started && s->event_obj && s->event_obj == os[i]) { frames = s->period_left; break; }
   pthread_mutex_unlock(&mixer_lock);
-  return frames ? ((u64)frames * 1000000 + MIXER_RATE - 1) / MIXER_RATE : rt_wave_wait_us(os, n);
+  if (frames) return ((u64)frames * 1000000 + MIXER_RATE - 1) / MIXER_RATE;
+  u64 us = rt_wave_wait_us(os, n);
+  return us || !rt_dsound_wait_us ? us : rt_dsound_wait_us(os, n);
 }
 
 // ---- the objects: one structure for all of them ----
