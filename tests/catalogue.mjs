@@ -89,8 +89,10 @@ let measuredImage;
   const put = (o) => { const b = Buffer.from(JSON.stringify(o)); const h = crypto.createHash('sha256').update(b).digest('hex'); fs.mkdirSync(path.join(dir, 'blobs/sha256'), { recursive: true }); fs.writeFileSync(path.join(dir, 'blobs/sha256', h), b); return { digest: `sha256:${h}`, size: b.length }; };
   const config = put({ schema: 1, name: 'cowsay', abi: 'pisco.host/0', os: 'linux', run: { exe: '/usr/bin/cowsay', args: [] } });
   // two layers: the second removes a file of the first (a whiteout); two files have the same bytes
+  // (the files by name, in this order, so GNU's --sort is not needed: a Mac's tar does not know it. COPYFILE_DISABLE:
+  // that tar would add a file `._x` for x's extended attributes)
   const layer = (files) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'pisco-layer-')); for (const [f, t] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(d, f)), { recursive: true }); fs.writeFileSync(path.join(d, f), t); }
-    const b = execFileSync('tar', ['--format=ustar', '--sort=name', '-cf', '-', '-C', d, ...Object.keys(files)]); fs.rmSync(d, { recursive: true }); const h = crypto.createHash('sha256').update(b).digest('hex'); fs.writeFileSync(path.join(dir, 'blobs/sha256', h), b); return { mediaType: 'application/vnd.pisco.layer.v1.tar', digest: `sha256:${h}`, size: b.length }; };
+    const b = execFileSync('tar', ['--format=ustar', '-cf', '-', '-C', d, ...Object.keys(files)], { env: { ...process.env, COPYFILE_DISABLE: '1' } }); fs.rmSync(d, { recursive: true }); const h = crypto.createHash('sha256').update(b).digest('hex'); fs.writeFileSync(path.join(dir, 'blobs/sha256', h), b); return { mediaType: 'application/vnd.pisco.layer.v1.tar', digest: `sha256:${h}`, size: b.length }; };
   const module = Buffer.from('wasm'.repeat(100)), mh = crypto.createHash('sha256').update(module).digest('hex'); fs.writeFileSync(path.join(dir, 'blobs/sha256', mh), module);
   const layers = [layer({ 'usr/bin/cowsay': 'moo '.repeat(1000), 'usr/share/a.cow': 'same', 'usr/share/b.cow': 'same', 'gone/x': 'x' }), layer({ '.wh.gone': '' }),
     { mediaType: 'application/vnd.pisco.module.v1.wasm', digest: `sha256:${mh}`, size: module.length }];
