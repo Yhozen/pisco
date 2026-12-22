@@ -151,6 +151,12 @@ no call). Direct3D 11's buffers have it but staging ones (`rt/windows/d3d11.c`: 
 `UpdateSubresource`); a dynamic one is not `GPU_RESOURCE_WRITE_ONLY` (the GPU never writes it). A host that keeps
 bytes may check the reports (`SW_GPU_VERIFY`).
 
+A fill (`GPU_L_MEM_FILL`) of whole words of a buffer that is both `GPU_RESOURCE_REPORTED` and `GPU_RESOURCE_WRITE_ONLY`
+(Direct3D 11's `ClearUnorderedAccessView` of a buffer) may be written to guest memory before the work before it in the
+list has run, as long as that work gets the bytes from before the fill and later work the filled ones. Guest memory has
+the fill when `GPU_H_TAIL` passes the record, as with any other: the runtime takes the rest of a half-written buffer from
+there. The page does so (`fillInOrder`, `web/gpu/backend.js`); any other fill waits for the work before it.
+
 Two DXGI formats WebGPU does not have as they are, and what a host does:
 
 - `DXGI_FORMAT_A8_UNORM` (65), alpha only: a shader reads it as (0, 0, 0, alpha). The texture is `r8unorm`, and a

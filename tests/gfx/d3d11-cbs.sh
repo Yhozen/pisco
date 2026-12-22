@@ -31,6 +31,7 @@
 #         page's counts (web/gpu/layouts.js): the pipelines with a layout of their own are those with no more constant
 #         buffers than the device allows, at most 4 bind groups more than those are made, and the draws with the buffer
 #         that is too small are left out and counted.
+#         clears: the lists are cut after two of its three copies a frame.
 #         offs and moves also with --late: a buffer read back every 8 or 16 draws, in a batch of its own, each read back
 #         held for 40 ms more, so that 16 lists are owed while the next ones are drawn with other bindings and ranges:
 #         the same cells, every copy right. (What the page writes over from draw to draw must not be read later.)
