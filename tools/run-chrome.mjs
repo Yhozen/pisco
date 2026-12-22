@@ -34,6 +34,8 @@
 //   printed (where a machine's worker spends its time)
 //   SW_GPU_CAPTURE=<folder under out/>: the page's GPU capture (web/gpu/capture.js) written there, with the frame it
 //   ends on as <shots>/gpu-capture.png (SW_GPU_CAPTURE_FROM or SW_GPU_CAPTURE_AT, SW_GPU_CAPTURE_FRAMES: which frames)
+//   WORKERS=1: the page's workers as Chrome counts them, said at the end ("workers: <n> started, <n> at once at most, <n>
+//   at the end")
 //   NET=1: what the page and its workers fetched, said at the end ("network: <requests> requests, <bytes> bytes")
 //   PIPELINES=<file>: the GPU back end's pipelines' record (web/gpu/pipelines.js: this run's pipeline keys, with those of
 //   the runs before it in the profile's OPFS) written there when the app ends: what a recipe's `[shaders] pipelines` ships
@@ -84,9 +86,11 @@ const chromeBin = process.env.CHROME || (process.platform === 'darwin' ? '/Appli
 const chrome = spawn(chromeBin, ['--headless=new', `--remote-debugging-port=${dbg}`, `--user-data-dir=${profile}`, '--no-first-run', '--no-sandbox', '--window-size=1100,720', ...gpuFlags, ...(process.env.CHROME_LOG ? ['--enable-logging=stderr', '--v=0'] : []), ...(process.env.CHROME_ARGS ? process.env.CHROME_ARGS.split(' ') : []), 'about:blank'], { stdio: process.env.CHROME_LOG ? ['ignore', 'ignore', 'inherit'] : 'ignore' });
 const OPENED = 'the page was opened';
 const fetched = { requests: 0, bytes: 0 };   // (NET)
+const live = { started: 0, now: 0, most: 0 };   // (WORKERS: the page's workers)
 let ending = false;
 const done = async (code) => {
   if (ending) return; ending = true;
+  if (process.env.WORKERS) console.log(`workers: ${live.started} started, ${live.most} at once at most, ${live.now} at the end`);
   if (process.env.NET) console.log(`network: ${fetched.requests} requests, ${fetched.bytes} bytes`);
   if (capture) { try { console.log(await (await fetch(`http://127.0.0.1:${port}/capture/end`, { method: 'POST' })).text()); } catch (e) { console.error(`capture: ${e.message}`); } }
   chrome.kill(); server?.kill();
@@ -122,6 +126,8 @@ ws.onmessage = (e) => {
     ws.send(JSON.stringify({ id: ++id, sessionId: sid, method: 'Network.enable' }));
     ws.send(JSON.stringify({ id: ++id, sessionId: sid, method: 'Target.setAutoAttach', params: { autoAttach: true, waitForDebuggerOnStart: false, flatten: true } }));
   }
+  if (m.method === 'Target.attachedToTarget') { live.started++; live.most = Math.max(live.most, ++live.now); }
+  if (m.method === 'Target.detachedFromTarget') live.now--;
   if (m.method === 'Network.requestWillBeSent') fetched.requests++;
   if (m.method === 'Network.loadingFinished') fetched.bytes += m.params.encodedDataLength || 0;
   // CPU_PROFILE: each worker as it starts, then its profile
@@ -164,6 +170,7 @@ const playInput = () => { for (const [t, method, params] of JSON.parse(process.e
 ws.onopen = () => {
   send('Runtime.enable'); send('Inspector.enable');
   if (process.env.NET) { send('Network.enable'); send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }); }
+  if (process.env.WORKERS) send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
   if (process.env.INIT_SCRIPT) { send('Page.enable'); send('Page.addScriptToEvaluateOnNewDocument', { source: process.env.INIT_SCRIPT }); }
   if (process.env.CPU_PROFILE) {
     send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });

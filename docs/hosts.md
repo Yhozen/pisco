@@ -127,7 +127,7 @@ is a loop that also writes memory, which the list does not hold.
 | Memory | wasm32: 4 GiB; wasm64: 16 GiB through the JS API, 0–45 % slower here (`memory.md`), incomplete in Safari | apps that reserve or commit more than ~3.7 GiB |
 | No fast blocking I/O | a blocked worker has only synchronous XHR (or OPFS sync handles) | apps that touch many files; fixed for checks by caching |
 | A process boundary per GPU call | every WebGPU call and upload crosses to the GPU process | apps that upload a lot per frame |
-| Threads | a pool of workers made ahead of time (roadblock R3); `Atomics.wait` only off the main thread | apps with many threads |
+| Threads | a pool of workers made ahead of time (roadblock R3), each ended with its guest thread; `Atomics.wait` only off the main thread | apps with many threads |
 | The page | Escape and Ctrl+W belong to the browser, sound needs a click, code warms up while it plays | every app, mildly |
 
 What the browser gives: a URL and nothing to install, a sandbox, and the host every Wine comparison is checked in.

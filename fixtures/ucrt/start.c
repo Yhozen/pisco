@@ -124,6 +124,16 @@ static void number_texts(void) {
   OFSTRUCT of = {0}; SetLastError(0); int old = OpenFile("nothing.txt", &of, OF_READ); printf("OpenFile: %d, a reason: %s\n", old, of.nErrCode && of.nErrCode == GetLastError() ? "yes" : "no");
   SYSTEMTIME day = {2026, 12, 1, 21, 0, 0, 0, 0}; char date[16] = ""; int need = GetDateFormatA(LOCALE_USER_DEFAULT, DATE_SHORTDATE, &day, 0, date, 16); printf("GetDateFormatA: %d \"%s\"\n", need, date);
 }
+static void pictures(void) {
+  // GetDateFormat's and GetTimeFormat's formats, by Microsoft's pages of the pictures. The day of the week given (Wednesday) is wrong: the date's own is used
+  SYSTEMTIME at = {2026, 1, 3, 5, 0, 7, 9, 0}, pm = {0, 0, 0, 0, 13, 5, 30, 0}, none = {2026, 2, 0, 30, 0, 0, 0, 0}; static const char *const dates[] = {"yyyy", "yy", "yyyy-MM-dd", "d/M/y", "ddd dddd MMM MMMM", "'day' d 'o''clock'"}, *const times[] = {"HH:mm:ss", "h:m:s t", "hh tt", "H"};
+  char t[64]; wchar_t w[64]; printf("dates:"); for (int i = 0; i < 6; i++) printf(" %d \"%s\"", GetDateFormatA(LOCALE_USER_DEFAULT, 0, &at, dates[i], t, 64), t);
+  printf("\nlong: %d \"%s\"", GetDateFormatA(LOCALE_USER_DEFAULT, DATE_LONGDATE, &at, 0, t, 64), t); printf("; wide: %d \"%ls\"\ntimes:", GetDateFormatW(LOCALE_USER_DEFAULT, 0, &at, L"dd.MM.yyyy", w, 64), w);
+  for (int i = 0; i < 4; i++) { printf(" %d \"%s\"", GetTimeFormatA(LOCALE_USER_DEFAULT, 0, &at, times[i], t, 64), t); printf(" \"%s\"", GetTimeFormatA(LOCALE_USER_DEFAULT, 0, &pm, times[i], t, 64) ? t : "-"); }
+  printf("; none: \"%s\"", GetTimeFormatA(LOCALE_USER_DEFAULT, 0, &pm, 0, t, 64) ? t : "-"); printf(", no seconds, 24 hours, no marker: \"%s\"\n", GetTimeFormatA(LOCALE_USER_DEFAULT, TIME_NOSECONDS | TIME_FORCE24HOURFORMAT | TIME_NOTIMEMARKER, &pm, 0, t, 64) ? t : "-");
+  SetLastError(0); int small = GetDateFormatA(LOCALE_USER_DEFAULT, 0, &at, "yyyy", t, 4); DWORD e1 = GetLastError(); int wrong = GetDateFormatA(LOCALE_USER_DEFAULT, 0, &none, "yyyy", t, 64); DWORD e2 = GetLastError();
+  printf("its size: %d; too small: %d (error %lu); 30 February: %d (error %lu)\n", GetDateFormatA(LOCALE_USER_DEFAULT, 0, &at, "yyyy", 0, 0), small, e1, wrong, e2);
+}
 static void numbers(void) {
   volatile double v[] = {0.0, -1.5, 1e-310, HUGE_VAL, -HUGE_VAL * 0.0, -0.0};
   static const char *const name[] = {"0", "-1.5", "1e-310", "infinity", "a NaN", "-0"};
@@ -151,7 +161,7 @@ int main(int argc, char **argv) {
   positional();
   strings();
   more_strings();
-  number_texts();
+  number_texts(); pictures();
   numbers();
   threads();
   terminate_handler first = set_terminate(other), second = set_terminate(handler);
