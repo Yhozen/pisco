@@ -215,7 +215,7 @@ last Sunday of March, 2:00, to that of October, 3:00. Names in the rule are not 
   the date itself.
 - Limits: the rule is this year's, and holds for every year; a zone with more or fewer than two changes this year has
   the offset of now all year. `GetTimeZoneInformation` leaves the zone's names empty. `_strdate` and `_strtime` tell
-  UTC in a 32-bit app. A snapshot keeps the zone it was saved with.
+  UTC in a 32-bit app.
 
 `fixtures/zone` checks a northern and a southern zone, one without summer time, none, and a rule that cannot be read
 (`tests/run.sh ucrt`).
