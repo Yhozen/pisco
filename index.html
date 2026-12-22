@@ -44,6 +44,10 @@ addresses and no memory in Node, or in Chrome on a Mac. In Node this makes it ra
 <p>An app with many threads could end with "memory access out of bounds" in <code>calloc</code> in Node: a thread that the system had stopped
 for a moment did not know yet of the memory the others had added. Seen once in CI; the runtime looks now before it fills a block.</p>
 
+<h3>A thread the page refuses leaves nothing behind <span class="d">2026-12-22</span><span class="tag">PR #487</span></h3>
+<p>The page keeps 32 workers ready for an app's threads. An app that starts more at once is refused some for a moment, and each
+refusal kept 1 MiB for good. A program that asks again until it has its threads could fill its memory that way. All of it goes back now.</p>
+
 <h3>64-bit values in 32-bit programs, in the C runtime <span class="d">2026-12-21</span><span class="tag">PR #482</span></h3>
 <p>In a 32-bit program a 64-bit argument takes two places on the stack, and a 64-bit result two registers. Nine functions
 of the C runtime read one place, or left the result's upper half as it was.</p>
