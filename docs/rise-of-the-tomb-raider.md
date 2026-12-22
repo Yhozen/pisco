@@ -265,7 +265,8 @@ shaders read them at `SV_VertexID` and an offset (`g_vBShapeVertexDiffs`, `t49`)
 ([spec/shaders.md](spec/shaders.md#the-number-of-a-vertex-and-of-an-instance)). In a capture of two frames on the
 mountain, 18 different draws have 75,048 vertices between them: 71,590 read elements that no dispatch had written, and
 3,458 another mesh's. By Direct3D's rule each draw reads its own mesh's elements. Of the capture's 82 vertex shaders 16
-read `SV_VertexID`, and 69 `SV_InstanceID`.
+read `SV_VertexID`, and 69 `SV_InstanceID`. In Chrome, in the scene in London (a run where the change was switched off
+for two pictures of every six), mouth and brows move with it, and without it the face goes back to one expression.
 
 The large gaps are tessellation and geometry shaders, which WebGPU does not have.
 
