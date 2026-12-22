@@ -2,12 +2,14 @@
 
 A 64-bit Windows game of 2016 on Direct3D 11 or 12: Crystal Dynamics' engine (its paths say `cdc`), ported to the PC
 by Nixxes, with FMOD Ex and Scaleform linked into the exe, Bink 2 movies, and GOG's stand-in for Steam's API over
-GOG Galaxy. This page is its census (milestone RT0): what it is made of, what it asks of Windows, what PISCO lacks
-for it, and a plan. Nothing of it has been lifted or built yet. The game's files, Microsoft's DLLs, shader dumps and
+GOG Galaxy. This page is its census (milestone RT0): what it is made of, what it asks of Windows, what PISCO lacked
+for it, and a plan; then what was done: [its code builds](#the-first-lift-rt1-2026-12-21), [it
+starts](#the-start-rt2-2026-12-21), and [it shows frames](#the-first-frames-rt3-under-way), so far in Node with no
+GPU. The game's files, Microsoft's DLLs, shader dumps and
 disassembly stay outside the repository: this page holds names, counts, sizes and hashes only.
 
-Everything here was read from the installed files in place, with llvm-mingw's `llvm-readobj` and `llvm-objdump`,
-small Python scripts and `web/gpu/dxbc2wgsl.js`. Nothing was run.
+The census was read from the installed files in place, with llvm-mingw's `llvm-readobj` and `llvm-objdump`,
+small Python scripts and `web/gpu/dxbc2wgsl.js`; nothing was run for it.
 
 ## The files
 
@@ -387,8 +389,17 @@ downloads installed) is GOG's code, unchanged ([above](#the-stores)).
 | `WININET`, `IPHLPAPI` | answered: no connection | |
 | `xinput1_4` | the same answers as `xinput9_1_0` (no pad), and `XInputGetCapabilities` | |
 
-The recipe's registry would hold `EnableDX12 = 0`, `Tessellation = 0`, a plain ambient occlusion, `FirstRun = 0` and
-a window's size; its arguments would hold `-nolauncher`.
+The recipe's registry holds `EnableDX12 = 0`, `Tessellation = 0` and `FirstRun = 0`, and its arguments `-nolauncher`.
+Without `FirstRun` the game takes the start for its first and writes its own choice over all of `Graphics`,
+`Tessellation = 1` with it. Given the three it kept them and wrote the rest itself, the size of the screen the base
+shows among it (1920x1080, 60 Hz): so the recipe names no size. What a player changes wins over the recipe at the next
+start: tried with `Tessellation` 1, a size of 1280x720 and lower shadows in the kept registry, which two further starts
+left as they were (in Node, 2026-12-21).
+
+What a tab needs, as measured in Chrome on a Mac with 16 GB, at 1920x1080 without tessellation (footprints of the
+tab / of Chrome's GPU process, 2026-12-21): about 4.0 / 2.1 GB at the opening film, 5.8 / 3.7 GB after five minutes
+in the first level, still rising slowly. The module's memory is 3.8 to 3.9 GB of the tab's from the film on. A
+computer with less was not tried.
 
 ## The plan
 
@@ -397,7 +408,7 @@ a window's size; its arguments would hold `-nolauncher`.
 | RT0 | the census: this page | | |
 | RT1 | its code builds | the exe, `msvcp140`, `vcruntime140`, `vcruntime140_1`, `bink2w64` and `steam_api64` lifted together for wasm64 from the installed folder; the count of instructions not lifted and jump tables left | `tests/run.sh rottr`, skipped without the game, as `bioshock` is |
 | RT2 | starts in Node, strict (done: [below](#the-start-rt2-2026-12-21)) | Galaxy for 64-bit; the imports the strict run names, one at a time; the recipe's registry; the archives opened; the file reader thread; HID, SETUPAPI, WININET and `stream_engine` answered as absent | `SW_STRICT=1 node web/run-node.mjs` reaches `D3D11CreateDevice` and the swap chain; the log's `galaxy: OnAuthFailure` |
-| RT3 | the first frames, in Node and then Chrome | the logos' Bink movies (the movie's picture first, its sound when DirectSound is there); Scaleform's menu; the exe's 66 point-to-quad geometry shaders, or their draws left out; `lod`, `sample_pos`, `gather4_po` with a varying offset | frames counted in Node with the null GPU; in headless Chrome on the M1, pictures of the logos and the menu looked at by a person |
+| RT3 | the first frames, in Node and then Chrome | the logos and Scaleform's menu (no Bink movie: by their names the 21 are scenes, level loads and the end, and the first comes with a new game: RT5); the exe's 66 point-to-quad geometry shaders, or their draws left out; `lod`, `sample_pos`, `gather4_po` with a varying offset | frames counted in Node with the null GPU; in headless Chrome on the M1, pictures of the logos and the menu looked at by a person |
 | RT4 | the menu | keyboard and mouse through raw input; FMOD's sound through WASAPI or DirectSound, listened to; the settings kept in the registry | a person moves through the menu in Chrome |
 | RT5 | in the first level | the archives read by ranges in the page; tessellation off, or answered; pipelines made fast enough; the module's memory and Chrome's measured | the first level's opening in headless Chrome without a WebGPU error; the memory of the tab and of the GPU process written down |
 | RT6 | played | saves kept and loaded; the frame rate on the M1 measured | a person plays the first level in their own Chrome |
@@ -488,7 +499,8 @@ shlwapi, iphlpapi, uxtheme and comdlg32. The functions the game loads by name ar
 
 ## The start (RT2, 2026-12-21)
 
-`tests/run.sh rottr` now also starts the build in Node: `SW_STRICT=1`, `SW_CLOCK=16667`, and the recipe's
+This is how far it came at first; [the next section](#the-first-frames-rt3-under-way) is how far it comes now.
+`tests/run.sh rottr` started the build in Node: `SW_STRICT=1`, `SW_CLOCK=16667`, and the recipe's
 `-nolauncher`, which skips the settings window. The game's folder is read in place, and nothing is written to it.
 On the M1, the run takes about a second from Node's start to the stop. In order:
 
@@ -513,7 +525,7 @@ On the M1, the run takes about a second from Node's start to the stop. In order:
 
 Without `SW_STRICT`, the start goes past HID and SETUPAPI's device lists, `SetPriorityClass` and
 `WaitForMultipleObjectsEx`. Then it makes Direct3D 11 pipelines and translates 8 shaders at run time. It ran until a
-300-second timeout, its virtual clock idle at the end. What happens there is RT3's work.
+300-second timeout, its virtual clock idle at the end.
 
 What the start needed, each a pull request of its own with its test:
 - the version of Windows and `version.dll` (#414);
@@ -526,11 +538,39 @@ What the start needed, each a pull request of its own with its test:
 - the C runtime's (#421);
 - Galaxy (#422) and Tobii (#423).
 
+## The first frames (RT3, under way)
+
+**In Node: done** (2026-12-21). The command, to be run after a change to the runtime as well:
+
+```sh
+ROTTR_DIR=<the installed game> ROTTR_FRAMES=18000 tests/run.sh rottr      # 900 frames when ROTTR_FRAMES is not given
+```
+
+It builds the game with its recipe and runs it strict, on the virtual clock, with the back end that has no GPU. The
+first function nothing answers, code that is not lifted, or a GPU record that is not consistent fails it. The
+longest run: 18,000 frames, five minutes of the game's time, in 277 s on the M1.
+
+- 0 of the GPU's records inconsistent; 362 different pipelines drawn with; 755 vertex and 2,265 pixel shaders made.
+- 3.5 MB a frame sent to the GPU, 177 MiB of GPU buffers at most.
+- FMOD opened a WASAPI stream. DirectSound, which Bink's movies use, was not opened.
+- 126 of the 1,326 imports have no answer, and the run called none of them.
+
+**A new game, on the host's clock** (2026-12-21; keys sent by a session, three times Up and three times Enter from the
+menu). The game then opens DirectSound and its first Bink movie, `LevelLoad_14Expedition.bik`. All 81 s of the movie's
+sound are in the recording, at one offset, and equal to ffmpeg's decode of the same file (likeness 0.997 or more). On
+the virtual clock Bink's sound is not whole ([spec/sessions.md](spec/sessions.md)). After the movie the game calls
+`_itoa_s`, `strtok_s` and `GetDateFormatA`, which nothing answered then: a strict run stopped there.
+
+The run gets no input, and Node draws nothing, so it does not say what was on the screen. The game saves through
+Galaxy's storage ([above](#the-stores)), and what it writes to its registry is kept with its saves.
+
+**In Chrome: open.** The milestone asks for pictures of the logos and the menu, from a commit of main, looked at by a
+person. They are not on this page yet, so RT3 is not done.
+
 ## Not found out
 
-- `EnableDX12`'s default, and what the game does on its first run without the registry's values.
+- `EnableDX12`'s default.
 - Whether `SteamAPI_Init` goes on because of `init_always_true` (likely, not traced to the byte).
-- Which output FMOD picks first.
 - Where the numbered saves (`save%d.dat`) go: Galaxy's storage, as `Inventory.json` does, or Documents.
 - Whether the game makes hull and domain shaders when `Tessellation` is off.
 - What `lastauto.dat` in the install folder is for.

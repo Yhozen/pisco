@@ -151,6 +151,14 @@ IMP(user32, SetCursorPos) {
   pthread_mutex_lock(&input_lock); cursor_x = (s32)ARG(0); cursor_y = (s32)ARG(1); cursor_placed = 1; cursor_clamp(); pthread_mutex_unlock(&input_lock);
   RET(1);
 }
+// (flags, dx, dy, wheel, extra): a program moves the mouse itself. A motion by (dx, dy) moves the cursor; it is not sent
+// on as a message or as raw input, and a button, the wheel or an absolute place is not done and said so. Rise of the
+// Tomb Raider's window calls it with a motion of 0, 0 as it becomes active, after it set the cursor where it was
+IMP(user32, mouse_event) {
+  u32 flags = (u32)ARG(0);
+  if (flags & ~1u) { static u32 said; if (!(said & flags)) { said |= flags; rt_log("mouse_event: flags 0x%x are not done", flags); } return; }
+  if (flags & 1) { pthread_mutex_lock(&input_lock); cursor_x += (s32)ARG(1); cursor_y += (s32)ARG(2); cursor_clamp(); pthread_mutex_unlock(&input_lock); }
+}
 IMP(user32, SetCursor) { RET(0); }
 // Physical and logical points are the same: the process sees the screen at 96 DPI, unscaled
 void imp_user32_GetCursorPos(Cpu *c); static int is_window(Cpu *c, u64 h);
