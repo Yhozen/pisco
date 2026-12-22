@@ -363,6 +363,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     Object.defineProperty(o, 'module', { get: () => { if (!m) { pipeStats.modules++; m = device.createShaderModule({ code: code() }); o.made = true; if (base.again && !base.aliases) base.code = null; } return m; } });
     return o;
   };
+  // A form of a shader (how: what its name says was done to its translation, pipelines.js): all the shader says of
+  // itself but the changes. Its WGSL is its own, kept, unless `base` is given: the shader whose WGSL it is worked out from
+  const formOf = (sh, how, code, changes, base) => withModule({ digest: sh.digest, info: sh.info, types: sh.types, buffers: sh.buffers, through: sh.through, aliases: sh.aliases, ...changes, name: `${sh.name}|${how}` }, code, base);
   // (dir: the app's folder's URL, or a function from a name in it to a URL, null when it has none: a drive.json's)
   const fileAt = async (rel) => { const u = typeof dir === 'function' ? dir(rel) : dir + rel; return u ? fetchFile(u).catch(() => ({ ok: false })) : { ok: false }; };
   // A shader's translation: from the page's store when it keeps one (shaderStore: what earlier runs translated here,
@@ -428,11 +431,11 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // same @group/@binding. The pixel shader's bindings then move up by 500 (shader model 5.0's registers are below
   // 128; WebGPU's limit is 1000): its own module, its resources' bindings and its types' keys.
   const STAGE_SHIFT = 500;
-  const shifted = (sh) => sh.shifted ??= withModule({
-    digest: sh.digest, name: `${sh.name}|s`, buffers: sh.buffers, info: { ...sh.info, resources: sh.info.resources.map((b) => ({ ...b, binding: b.binding + STAGE_SHIFT })) },
+  const shifted = (sh) => sh.shifted ??= formOf(sh, 's', () => sh.code.replace(/@binding\((\d+)\)/g, (m, b) => `@binding(${+b + STAGE_SHIFT})`), {
+    info: { ...sh.info, resources: sh.info.resources.map((b) => ({ ...b, binding: b.binding + STAGE_SHIFT })) },
     types: Object.fromEntries(Object.entries(sh.types).map(([k, v]) => { const [g, b] = k.split('/'); return [`${g}/${+b + STAGE_SHIFT}`, v]; })),
     through: sh.through && new Set([...sh.through].map((k) => { const [g, b] = k.split('/'); return `${g}/${+b + STAGE_SHIFT}`; })),
-  }, () => sh.code.replace(/@binding\((\d+)\)/g, (m, b) => `@binding(${+b + STAGE_SHIFT})`), sh);
+  }, sh);
   // A shader that declares more sampled textures than the stage may have (WebGPU's 16, SwiftShader's and many GPUs':
   // an ezEngine forward pixel shader declares and reads 17) is made again, per draw, with the registers bound to the
   // same view as an earlier register reading that one: their declarations go. alias: "17=8,20=8" (register=register)
@@ -443,8 +446,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const code = sh.code.replace(/^@group\(1\) @binding\((\d+)\) var t\d+:[^;]*;\n?/gm, (x, b) => (to.has(+b) ? '' : x))
         .replace(/\bt(\d+)\b/g, (x, r) => (to.has(+r) ? `t${to.get(+r)}` : x));
       const gone = (b) => b.group === 1 && to.has(b.binding);
-      v = withModule({ digest: sh.digest, name: `${sh.name}|a=${alias}`, code, buffers: sh.buffers, through: sh.through && sampledIn(code), aliases: true, info: { ...sh.info, resources: sh.info.resources.filter((b) => !gone(b)) },
-        types: Object.fromEntries(Object.entries(sh.types).filter(([k]) => { const [g, b] = k.split('/'); return !gone({ group: +g, binding: +b }); })) }, () => code);
+      v = formOf(sh, `a=${alias}`, () => code, { code, through: sh.through && sampledIn(code), aliases: true, info: { ...sh.info, resources: sh.info.resources.filter((b) => !gone(b)) },
+        types: Object.fromEntries(Object.entries(sh.types).filter(([k]) => { const [g, b] = k.split('/'); return !gone({ group: +g, binding: +b }); })) });
       m.set(alias, v);
       if (m.size <= 4) log(`gpu: shader ${sh.digest}: ${[...to].map(([x, y]) => `t${x} as t${y}`).join(', ')} (bound to the same view; the stage's textures are too many)`);
     }
@@ -543,7 +546,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     if (!v) {
       const to = new Map(formats.split(',').map((x) => x.split('=')));
       const code = sh.code.replace(/^(@group\(3\) @binding\((\d+)\) var u\d+: texture_storage_\w+<)\w+(, \w+>;)/gm, (x, a, b, z) => (to.has(b) ? a + to.get(b) + z : x));
-      v = withModule({ digest: sh.digest, name: `${sh.name}|f=${formats}`, code, info: sh.info, types: sh.types, buffers: sh.buffers }, () => code);
+      v = formOf(sh, `f=${formats}`, () => code, { code, types: Object.fromEntries(Object.entries(sh.types).map(([k, t]) => [k, k.startsWith('3/') && to.has(k.slice(2)) ? t.replace(/<\w+,/, `<${to.get(k.slice(2))},`) : t])) });
       m.set(formats, v);
     }
     return v;
@@ -555,7 +558,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // A SPIR-V texel buffer's format is an override of its translation (spirv-prep.js texelBuffers), set from the bound
   // view's. So is a DXBC typed buffer's, with the place of its first element (dxbc2wgsl.js typedView)
   // (slot: the desc's shader field, GPU_PSO_TRAILER's; ysign: -1, or +1 for a negative-height viewport; texels: the
-  // texel buffers' formats, "<slot>.<override>=<DXGI format>,...")
+  // texel buffers' formats, "<slot>.<override>=<DXGI format>,...", and a pixel shader's storage textures', no overrides
+  // but storageAs()'s: "1.~<binding>=<format>")
   // (a typed buffer's view: the range bound, from a multiple of 256 bytes to a whole word, the bytes in it before the
   // first element and those after the last)
   const typedRange = (d) => {
@@ -566,7 +570,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   const once = (k, text) => { if (!said.has(k)) { said.add(k); log(text); } };
   const programmable = (p, sh, slot, stage, ysign = -1, texels = '') => {
     const out = { module: sh.module, entryPoint: 'main' }, constants = {};
-    for (const kv of texels ? texels.split(',') : []) { const [k, f] = kv.split('='), [s, name] = k.split('.'); if (+s === slot) (out.constants = constants)[name] = +f; }
+    for (const kv of texels ? texels.split(',') : []) { const [k, f] = kv.split('='), [s, name] = k.split('.'); if (+s === slot && name[0] !== '~') (out.constants = constants)[name] = +f; }
     if (!sh.info.spirv) return out;
     const t = p.trailer?.[slot], e = t?.entry ? sh.info.entries?.find((x) => x.name === t.entry && x.stage === stage) : null;
     if (t?.entry && !e) once(`entry|${sh.digest}|${t.entry}`, `gpu: shader ${sh.digest} has no ${stage} entry point "${t.entry}"; using its first`);
@@ -684,7 +688,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   };
   // whether a pipeline state's key depends on the views bound at its draw: a pixel shader with more sampled textures
   // than a stage takes (aliased), a SPIR-V one's texel buffers. Such a pipeline is not asked for ahead of its draw
-  const needsViews = (p) => !!p.shaders?.[1]?.aliases || (p.spirv && !(p.texelFree ??= !p.shaders.some((x) => x && x.info.resources.some((r) => r.texel))));
+  const needsViews = (p) => !!p.shaders?.[1]?.aliases || (!p.spirv && !!p.shaders?.[1]?.info.resources.some((r) => r.kind === 'uav' && r.format)) || (p.spirv && !(p.texelFree ??= !p.shaders.some((x) => x && x.info.resources.some((r) => r.texel || (r.kind === 'uav' && r.format)))));
   // A draw's pipeline, its descriptor worked out from the pipeline state, the draw's keys (k: drawKeys) and its
   // shaders: the entry of its key (byKey), made or being made
   // (a promise of it when a shader's WGSL must be had again first, for a form of it not made yet)
@@ -694,10 +698,13 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // same pixel shader is then one module, whichever vertex shader it is drawn with
     const rs = rootsigs.get(p.rootId);
     const shift = !!ps && !p.spirv && !!rs?.params.some((q) => q.vis !== 0) && ps.info.resources.every((b) => b.binding < STAGE_SHIFT);
-    if ((vs.code == null && !vs.made) || (ps && !alias && ps.code == null && !(shift ? ps.shifted?.made : ps.made))) {
+    // (the formats of the storage textures the pixel shader writes, where they are not the ones declared)
+    const written = ps && texels.includes('~') ? texels.split(',').filter((x) => x.startsWith('1.~')).map((x) => x.slice(3)).join(',') : '';
+    if ((vs.code == null && !vs.made) || (written && ps.code == null && !ps.storage?.has(written)) || (ps && !alias && ps.code == null && !(shift ? ps.shifted?.made : ps.made))) {
       return Promise.all([reload(vs), ps && reload(ps)]).then(([a, b]) => (a && (!ps || b) ? keyed(p, k, colorFormats, depthFormat, samples, ibFormat, alias, texels, vs, ps, ahead) : { promise: Promise.resolve(null), pl: null }));
     }
     if (ps && alias) ps = aliased(ps, alias);
+    if (written) ps = storageAs(ps, written);
     if (shift) ps = shifted(ps);
     // vertex buffers: the input layout matched to the shader's inputs by semantic
     const buffers = [], running = {};
@@ -786,7 +793,10 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (n === NO_OUTPUT) { stages.push(noOutput()); continue; }
       const [digest, v] = parseName(n); let sh = await shaderByDigest(digest); if (!sh) return null;
       if (!(v.shift ? sh.shifted?.made : sh.made) && !(v.alias && sh.aliased?.get(v.alias)?.made) && !(await reload(sh))) return null;
+      // (until it is there: another form of it made meanwhile lets its WGSL go again)
+      while (v.formats && sh.code == null) if (!(await reload(sh))) return null;
       if (v.alias) sh = aliased(sh, v.alias);
+      if (v.formats) sh = storageAs(sh, v.formats);
       if (v.shift) sh = shifted(sh);
       if (sh.name !== n) return undefined;   // (a name this back end would not make)
       stages.push(sh);
@@ -1172,6 +1182,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
           if (r && r.dim !== 0) {
             syncTitleTexture(r);
             const d = rr.desc, f = isDepth(r.format) ? r.format : viewFormat(r, d[2]);
+            // (a storage texture whose view's format could not be taken: WebGPU would refuse the bind group, and with it
+            // every command of the list)
+            if (kind === 'uav' && type.startsWith('texture_storage') && !type.includes(`<${f},`)) { lack = `a ${f} texture written as ${type}`; rec = null; return null; }
             // a depth texture read as a float one, or (r.dim 2) a float one compared against as a depth one: through a
             // copy (a pass of its own: the draw's pass ends, and begins again after it, loading)
             if (kind === 'srv' && (r.samples || 1) <= 1 && !type.startsWith('texture_multisampled') && isDepth(r.format) !== type.startsWith('texture_depth') && (isDepth(r.format) || r.dim === 2)) {
@@ -1277,6 +1290,12 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const out = [];
       for (let slot = 0; slot < shaders.length; slot++) {
         const sh = shaders[slot], vis = bp ? 0 : [1, 5][slot]; if (!sh) continue;   // (the stage asking: Direct3D 11 gives each its own views)
+        // (a storage texture a pixel shader writes: its view's format, as storageFormats() for a compute shader's)
+        if (!bp && slot === 1 && !sh.info.spirv) for (const b of sh.written ??= sh.info.resources.filter((x) => x.kind === 'uav' && x.format)) {
+          const d = resolve(0, 'uav', b.space, b.register, vis)?.desc, r = d && d[0] === GPU.D_UAV ? res.get(d[1]) : null; if (!r || r.dim === 0) continue;
+          const f = viewFormat(r, d[2]), rw = (sh.types[`${b.group}/${b.binding}`] || '').includes('read_write');
+          if (f !== b.format && (rw ? readWritable(f) : storable(f))) out.push(`1.~${b.binding}=${f}`);
+        }
         for (const r of sh.texels ??= sh.info.resources.filter((x) => x.texel)) {
           const d = resolve(bp, r.kind, r.space, r.register, vis)?.desc;
           if (!d || d[0] !== (r.kind === 'uav' ? GPU.D_UAV : GPU.D_SRV)) continue;
@@ -1311,7 +1330,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (indexed) { ib = ibOverride ?? (st.ib && { ...st.ib, at: bufferAt(st.ib.va, st.ib.size) }); if (!ib?.at) return skip('no index buffer'); }
       const sh = p.shaders;   // (the stages' shaders, once they are made)
       if (sh) {
-        p.texelFree ??= !sh.some((x) => x && x.info.resources.some((r) => r.texel));
+        p.texelFree ??= !sh.some((x) => x && x.info.resources.some((r) => r.texel || (r.kind === 'uav' && r.format)));
         const pl = knownPipeline(p, st, passFormats, passDepth, passSamples, ib?.format, sharedViewsOf(sh[1]), p.texelFree ? '' : texelFormatsOf(0, sh));
         if (pl) return drawWith(p, pl, indexed, args, ib, indirect);
       }
@@ -1330,7 +1349,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         if (!budget.waits() || !(await budget.wait(ready))) return notReady();
       }
       const sh = p.shaders;
-      p.texelFree ??= !sh.some((x) => x && x.info.resources.some((r) => r.texel));
+      p.texelFree ??= !sh.some((x) => x && x.info.resources.some((r) => r.texel || (r.kind === 'uav' && r.format)));
       const ask = () => renderPipeline(p, k, passFormats, passDepth, passSamples, ib?.format, sharedViewsOf(sh[1]), p.texelFree ? '' : texelFormatsOf(0, sh));
       let pl = ask();
       if (pl instanceof Promise) {

@@ -19,7 +19,7 @@ this page's.
 - A translation is named by its shader only, so an image keeps the WGSL of the translator that built it until it is
   built again.
 - Its JSON (`<digest>.json`) has `stage`, `resources` (each one's `kind`, `space`, `register`, `count`,
-  `resourceKind`, `group`, `binding`; a typed buffer's also `texel`, `texelClass`, `texelDefault` and `written`, below), `inputs`, `outputs` (a vertex shader's; a pixel shader's are the targets it
+  `resourceKind`, `group`, `binding`; a storage texture's also `format`, below; a typed buffer's also `texel`, `texelClass`, `texelDefault` and `written`, below), `inputs`, `outputs` (a vertex shader's; a pixel shader's are the targets it
   writes, each its `location`: a target it has none for is not written), a pixel shader's `varyings` (with their
   `interpolation`), a compute shader's `workgroup`, `clipDistances` (below) and `notes`: what was approximated, in
   words.
@@ -51,6 +51,14 @@ register keeps its own `@location`, so the other stage links as it would without
 - **`SV_CullDistance`** is dropped, with a note. WebGPU has no cull distances, and a clip distance cannot stand in
   for one: it would cut away part of a primitive that a cull distance keeps whole. A primitive that Direct3D would
   cull is drawn. None of BioShock Remastered's 18,460 shaders writes one.
+
+## Storage textures
+
+A shader names the type of a `RWTexture2D`'s elements (`float4`, `uint`), not their format, and WGSL wants the format. A
+translation declares one the type allows (`rgba16float`, `rgba8unorm`, `r32float` for one that is read too), and the JSON
+has it as `format`. A host makes the shader again with the format of the view that is bound, for a compute shader and for
+a pixel shader. Where the device cannot store into that format, the dispatch or the draw is left out and counted with
+both formats: WebGPU would refuse the bind group, and with it all the commands of its list.
 
 ## Typed buffers
 

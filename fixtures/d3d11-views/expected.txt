@@ -1,0 +1,6 @@
+views: gpu a pixel shader writes R16G16B16A16_FLOAT: 64 of 64 texels right, 64 pixels drawn
+views: gpu a pixel shader writes R32G32B32A32_FLOAT: 64 of 64 texels right, 64 pixels drawn
+views: gpu a pixel shader writes R8G8B8A8_UNORM: 64 of 64 texels right, 64 pixels drawn
+views: gpu a pixel shader writes R32_FLOAT: 64 of 64 texels right, 64 pixels drawn
+views: gpu a pixel shader writes R10G10B10A2_UNORM: 64 of 64 texels right, 64 pixels drawn
+views: done
