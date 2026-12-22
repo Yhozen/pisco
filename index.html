@@ -16,6 +16,16 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>A small buffer written many times a frame no longer waits for the GPU <span class="d">2026-12-22</span><span class="tag">PR #486</span></h3>
+<p>A Direct3D 11 buffer that is not dynamic had two places in memory. A game that writes one a third time before the GPU
+has read the first waited until the GPU had caught up. Rise of the Tomb Raider does it with one buffer of 64 bytes, and
+waited twice a frame, 11.5 ms each.</p>
+<ul>
+<li><b>Such a buffer moves</b>, the first time it would wait, to the memory that constant buffers share, and has a new place at each write. At most 16 MiB of places may wait for the GPU so; then the game waits for the oldest.</li>
+<li><b>On the first mountain</b>, at 1280x720 on an M1: 35 frames a second, where it was 33.8 to 34.0. The GPU is now busy 96 % of the time.</li>
+<li><b><code>tests/run.sh d3d11cbs</code></b> (Node) and <code>d3d11cbsgfx</code> (Chrome) check it with two new programs of our own.</li>
+</ul>
+
 <h3>The page reads on while a buffer's bytes come home <span class="d">2026-12-22</span><span class="tag">PR #483</span></h3>
 <p>A game copies a few bytes from the GPU into a staging buffer and maps it a frame later, to see what the GPU did. The
 page waited for those bytes before it read the game's next command. Rise of the Tomb Raider does it with 24 bytes a
