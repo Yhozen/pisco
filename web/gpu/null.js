@@ -296,11 +296,18 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
       const kind = w[2], base = at + 16, shaders = []; psos++;
       pipes.pso(w[0], Array.from({ length: kind === 1 ? 0 : w[3] }, (_, i) => g.u32[(at + 16 + 656 + 32 * i + 16) / 4]), kind);
       const stages = kind === 1 ? [[8, 'cs']] : [[8, 'vs'], [24, 'ps'], [40, 'ds'], [56, 'hs'], [72, 'gs']];
-      let trailer;
+      let trailer, vertex = null;
       for (const [o, name] of stages) {
         const off = Number(g.u64(base + o)), size = Number(g.u64(base + o + 8));
         if (!off || !size) continue;
         const d = digestOf(g, at + off, size); shaders.push(`${name} ${d}`);
+        if (name === 'vs') vertex = { d, bytes: () => g.copy(at + off, size) };
+        if (name === 'gs' && vertex) {   // (one module with its vertex shader, as backend.js makes it)
+          const pair = `${vertex.d}+${d}`; if (atRunTime.has(pair)) continue;
+          try { translate(vertex.bytes(), { geometry: g.copy(at + off, size) }); atRunTime.set(pair, true); log(`gpu: shader ${pair} translated at run time`); }
+          catch (e) { atRunTime.set(pair, false); missing++; log(`gpu: shader ${pair} has no translation, and translating it at run time failed: ${e.message}`); }
+          continue;
+        }
         if (isSpirv(g.bytes(at + off, 20))) {
           // (the trailer: each stage's entry point and specialization constants, checked against the translation's JSON)
           trailer ??= psoTrailer(g, at, n, base + (kind === 1 ? GPU.PSO_TRAILER_COMPUTE : GPU.PSO_TRAILER_GRAPHICS)) || {};

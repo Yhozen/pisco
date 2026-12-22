@@ -13,6 +13,8 @@
 // counterpart for is approximated and named in the JSON's `notes`; what cannot be approximated throws.
 // A vertex shader's SV_ClipDistance is WebGPU's clip_distances (the device needs the feature 'clip-distances'): with
 // { clipDistances: false }, or withoutClipDistances() on the WGSL, it is dropped instead.
+// WebGPU has no geometry stage. A vertex shader with a geometry shader that makes one triangle strip of each point
+// (`geometry`: its bytes) is one vertex shader, called once for each vertex of the strip (stripOfPoints and besideVertex, below).
 const STAGES = ['pixel', 'vertex', 'geometry', 'hull', 'domain', 'compute'];
 const SWZ = 'xyzw';
 // DXIL's resource kinds (the numbers dxil2spv writes as `resourceKind`)
@@ -211,12 +213,52 @@ function groupConditions(insts) {
   return { same, dropped };
 }
 
-export function translate(bytes, { clipDistances = true } = {}) {
+// ---- a geometry shader of points, in the vertex stage ----
+// (docs/spec/shaders.md#a-geometry-shader-of-points) An instance is a point, so its vertex buffers step by instance, and
+// vertex_index is k * M + j: the j-th vertex of the strip of the app's instance k, of at most M vertices. Each call runs
+// the vertex shader and then the geometry shader up to its j-th emit. Its bindings are moved up by GEOMETRY_SHIFT, and
+// say whose they are (`vis`: D3D12_SHADER_VISIBILITY_GEOMETRY), as both stages have a b0, a t0 and an s0 of their own.
+export const GEOMETRY_SHIFT = 200;
+const VIS_GEOMETRY = 4, MAX_UNIFORM = 12, MAX_SAMPLED = 16;   // (WebGPU's least a stage may have)
+// what a geometry shader must be for it, from its code; it throws with what it is instead. M is returned
+function stripOfPoints(prog) {
+  const PRIM = { 1: 'points', 2: 'lines', 3: 'triangles', 6: 'lines with their neighbours', 7: 'triangles with their neighbours' }, TOPO = { 1: 'points', 3: 'line strips' };
+  const loops = [], emits = [], cuts = []; let prim = 0, topo = 0, max = 0;
+  prog.insts.forEach((x, i) => {
+    const { opc, t, w } = x, field = (t >> 11) & 0x3f;
+    if (opc === 0x5d) prim = field;
+    else if (opc === 0x5c) topo = field;
+    else if (opc === 0x5e) max = w[1];
+    else if (opc === 0xce) throw new Error(`a geometry shader of ${w[1]} instances`);
+    else if (opc === 0x30) loops.push({ from: i, to: Infinity, open: true });
+    else if (opc === 0x16) { const l = loops.findLast((y) => y.open); l.open = false; l.to = i; }
+    else if ([0x09, 0x13, 0x14, 0x75, 0x76, 0x77].includes(opc)) {
+      if (x.ops.some((o) => o.idx[0]?.imm)) throw new Error('a geometry shader of more than one stream');
+      if (opc !== 0x09 && opc !== 0x76) emits.push(i);
+      if (opc !== 0x13 && opc !== 0x75) cuts.push(i);
+    }
+  });
+  if (prim !== 1) throw new Error(`a geometry shader of ${PRIM[prim] ?? `primitive ${prim}`}: only one of points is drawn (WebGPU has no geometry stage)`);
+  if (topo !== 5) throw new Error(`a geometry shader that makes ${TOPO[topo] ?? `topology ${topo}`}: only triangle strips are drawn`);
+  if (!max) throw new Error('a geometry shader without its greatest number of vertices');
+  for (const c of cuts) if (emits.some((e) => e > c || loops.some((l) => l.from < c && c < l.to && l.from < e && e < l.to))) throw new Error('a geometry shader that makes more than one strip of a point');
+  return max;
+}
+// its declarations and its code beside the vertex shader's: every name of the module `g_`, every binding moved up
+function besideVertex(text, info) {
+  const names = new Set(Array.from(text.matchAll(/^(?:@\w+\([^)]*\) )*(?:var(?:<[^>]*>)?|const|override|fn) (\w+)/gm), (m) => m[1]));
+  const named = (s) => s.replace(/(?<![.\w])[A-Za-z_]\w*/g, (n) => (names.has(n) ? `g_${n}` : n));
+  const resources = info.resources.map((b) => ({ ...b, binding: b.binding + GEOMETRY_SHIFT, vis: VIS_GEOMETRY, ...(b.texel ? { texel: `g_${b.texel}` } : {}) }));
+  return { named, resources, text: named(text).replace(/@binding\((\d+)\)/g, (m, n) => `@binding(${+n + GEOMETRY_SHIFT})`) };
+}
+
+export function translate(bytes, { clipDistances = true, geometry = null, inner = false } = {}) {
   const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
   const c = chunks(b), code = c.SHEX || c.SHDR;
   if (!code) throw new Error(c.DXIL ? 'a DXIL container (tools/dxil-wgsl)' : 'no SHDR or SHEX chunk');
   const prog = decode(code), stage = STAGES[prog.type];
-  if (!['pixel', 'vertex', 'compute'].includes(stage)) throw new Error(`${stage || 'unknown'} shaders: WebGPU has only vertex, fragment and compute stages`);
+  const strip = stage === 'geometry' && inner ? stripOfPoints(prog) : 0;
+  if (!['pixel', 'vertex', 'compute'].includes(stage) && !strip) throw new Error(`${stage || 'unknown'} shaders: WebGPU has only vertex, fragment and compute stages`);
   if (prog.major === 5 && prog.minor >= 1) throw new Error('shader model 5.1 (register spaces) is not read yet');
   const isg = signature(c.ISGN || c.ISG1, c.ISGN ? 'ISGN' : 'ISG1');
   const osg = signature(c.OSGN || c.OSG1 || c.OSG5, c.OSGN ? 'OSGN' : c.OSG1 ? 'OSG1' : 'OSG5');
@@ -357,14 +399,15 @@ export function translate(bytes, { clipDistances = true } = {}) {
     switch (op.type) {
       case 0: return `r${op.idx[0].imm}`;
       case 1: case 2: {
-        if (op.idx.length > 1) throw new Error(`${op.type === 1 ? 'input' : 'output'} registers of more than one index`);
-        const ix = op.idx[0]; if (!ix.rel) (op.type === 1 ? vRegs : oRegs).add(ix.imm);
+        // (a geometry shader's input: the vertex of its primitive, of which a point has one, then the register)
+        if (op.idx.length > (strip && op.type === 1 ? 2 : 1)) throw new Error(`${op.type === 1 ? 'input' : 'output'} registers of more than one index`);
+        const ix = op.idx.at(-1); if (!ix.rel) (op.type === 1 ? vRegs : oRegs).add(ix.imm);
         return (op.type === 1 ? V : O)(index(ix));
       }
       case 3: return `x${op.idx[0].imm}[${index(op.idx[1])}]`;
       case 8: return `cb${op.idx[0].imm}[${index(op.idx[1])}]`;
       case 9: return `_icb(${index(op.idx[0])})`;
-      default: if (special[op.type]) { if (op.type === 11) notes.add('SV_PrimitiveID reads 0'); usedSpecial.add(op.type); return special[op.type]; }
+      default: if (special[op.type]) { if (strip) throw new Error(`a geometry shader that reads ${op.type === 11 ? 'SV_PrimitiveID' : special[op.type]}`); if (op.type === 11) notes.add('SV_PrimitiveID reads 0'); usedSpecial.add(op.type); return special[op.type]; }
     }
     throw new Error(`operand type ${op.type} is not translated`);
   };
@@ -574,6 +617,9 @@ export function translate(bytes, { clipDistances = true } = {}) {
       case 0x03: emit(`if (${cond(ins, ops[0])}) { break; }`); break;
       case 0x07: emit('continue;'); break;
       case 0x08: emit(`if (${cond(ins, ops[0])}) { continue; }`); break;
+      case 0x13: case 0x14: case 0x75: case 0x77: emit('if (_emit()) { return; }'); break;   // (the vertex this call is for: nothing after it counts)
+      case 0x09: case 0x76: break;   // (cut: no emit comes after it, stripOfPoints)
+      case 0x5c: case 0x5d: case 0x5e: case 0x8f: break;
       case 0x3e: emit('return;'); break;
       case 0x3f: emit(`if (${cond(ins, ops[0])}) { return; }`); break;
       case 0x0d: if (stage !== 'pixel') throw new Error('discard outside a pixel shader'); emit(`if (${cond(ins, ops[0])}) { discard; }`); break;
@@ -738,7 +784,7 @@ export function translate(bytes, { clipDistances = true } = {}) {
 
   // ---- the entry point ----
   const out = [];
-  out.push('// generated by tools/dxbc-wgsl/dxbc2wgsl.mjs', 'diagnostic(off, derivative_uniformity);', '');
+  if (!strip) out.push('// generated by tools/dxbc-wgsl/dxbc2wgsl.mjs', 'diagnostic(off, derivative_uniformity);', '');
   out.push(...head);
   const regs = (sig) => { const m = new Map(); for (const e of sig) { if (e.register === 0xffffffff) continue; if (!m.has(e.register)) m.set(e.register, []); m.get(e.register).push(e); } return m; };
   const privs = [];
@@ -750,6 +796,9 @@ export function translate(bytes, { clipDistances = true } = {}) {
     if (arr[k].on) out.push(`var<private> ${name}reg: array<vec4<u32>, ${Math.max(arr[k].n, ...list.map((r) => r + 1))}>;`);
     else for (const r of list) privs.push(`${name}${r}`);
   }
+  // (a geometry shader's outputs as they were at its last emit, at most the one this call is for)
+  const saved = (e) => (strip ? e.replace(/^o/, 'e') : e);
+  if (strip && arr[2].on) out.push(`var<private> ereg: array<vec4<u32>, ${Math.max(arr[2].n, ...os.map((r) => r + 1))}>;`); else if (strip) privs.push(...os.map((r) => `e${r}`));
   for (const p of privs) out.push(`var<private> ${p}: vec4<u32>;`);
   for (const sp of usedSpecial) out.push(`var<private> ${special[sp]}: ${scalarReg.has(sp) ? 'u32' : 'vec4<u32>'};`);
   out.push(...typed.flatMap((x) => typedFunctions(x, body, used)));
@@ -784,6 +833,7 @@ export function translate(bytes, { clipDistances = true } = {}) {
         'fn _mulhi_i(a: vec4<i32>, b: vec4<i32>) -> vec4<i32> { return vec4<i32>(_mulhi1_i(a.x, b.x), _mulhi1_i(a.y, b.y), _mulhi1_i(a.z, b.z), _mulhi1_i(a.w, b.w)); }');
     }
   }
+  if (strip) out.push('var<private> _want: u32;', 'var<private> _emitted: u32;', `fn _emit() -> bool { ${(arr[2].on ? ['reg'] : os).map((r) => `e${r} = o${r}; `).join('')}_emitted++; return _emitted > _want; }`);
   out.push('', 'fn run() {');
   for (const [x, n] of Object.entries(decl.x)) out.push(`  var x${x}: array<vec4<u32>, ${n}>;`);
   out.push(...body, '}', '');
@@ -792,13 +842,21 @@ export function translate(bytes, { clipDistances = true } = {}) {
   const comp = (e) => SWZ[Math.max(0, 31 - Math.clz32(e.mask & -e.mask))];
   const regTy = (es) => es.some((e) => e.type === 'u' || e.type === 'i') ? (es.find((e) => e.type !== 'f').type) : 'f';
   const asU = (e, ty, n = 4) => (ty === 'u' ? e : `bitcast<${vt('u', n)}>(${e})`);
-  if (stage === 'vertex') {
+  let joined = null;
+  if (stage === 'vertex' || strip) {
     // (the numbers of the vertex and the instance: only where the code declares them. A signature may name one the code
     // does not read, and the host moves the vertex buffers of a draw whose shader reads one: docs/spec/shaders.md)
     const declared = new Set(prog.insts.filter((x) => x.opc === 0x60).map((x) => x.w[2]));
-    for (const [r, es] of inRegs) for (const e of es) {
+    if (geometry) {
+      const g = translate(geometry, { clipDistances, inner: true });
+      joined = { ...g, ...besideVertex(g.text, g.info) };
+      ins.push('@builtin(vertex_index) vid: u32');
+    }
+    if (!strip) for (const [r, es] of inRegs) for (const e of es) {
       if ((e.sysval === 6 || e.sysval === 8) && !declared.has(r)) continue;
-      if (e.sysval === 6) { ins.push(`@builtin(vertex_index) vid: u32`); copySys.push(`${V(r)}.${comp(e)} = vid;`); notes.add('SV_VertexID is WebGPU\'s vertex_index: the host draws with a base vertex of 0'); }
+      if (joined && e.sysval === 6) { ins.push('@builtin(instance_index) iid: u32'); copySys.push(`${V(r)}.${comp(e)} = iid;`); notes.add('SV_VertexID is the point\'s number, WebGPU\'s instance_index: the host draws with a first instance of 0'); }
+      else if (joined && e.sysval === 8) copySys.push(`${V(r)}.${comp(e)} = vid / ${joined.max}u;`);
+      else if (e.sysval === 6) { ins.push(`@builtin(vertex_index) vid: u32`); copySys.push(`${V(r)}.${comp(e)} = vid;`); notes.add('SV_VertexID is WebGPU\'s vertex_index: the host draws with a base vertex of 0'); }
       else if (e.sysval === 8) { ins.push(`@builtin(instance_index) iid: u32`); copySys.push(`${V(r)}.${comp(e)} = iid;`); notes.add('SV_InstanceID is WebGPU\'s instance_index: the host draws with a first instance of 0'); }
       else if (e.sysval === 0) {
         if (!ins.some((s) => s.startsWith(`@location(${r}) `))) { ins.push(`@location(${r}) a${r}: ${vt(e.type, 4)}`); copyIn.push(`${V(r)} = ${asU(`a${r}`, e.type)};`); }
@@ -807,9 +865,10 @@ export function translate(bytes, { clipDistances = true } = {}) {
     }
     info.outputs = [];
     const clips = [];
-    for (const [r, es] of outRegs) {
-      const pos = es.find((e) => e.sysval === 1);
+    if (!joined) for (const [r, es] of outRegs) {
+      const pos = es.find((e) => e.sysval === 1), O = (r) => saved(arr[2].on ? `oreg[${r}]` : `o${r}`);
       if (pos) { outs.push(`@builtin(position) pos: vec4<f32>`); copyOut.push(`o.pos = bitcast<vec4<f32>>(${O(r)});`); continue; }
+      if (strip) for (const e of es) if (e.sysval !== 0 && e.sysval !== 2 && e.sysval !== 3) throw new Error(`a geometry shader that writes ${e.name}`);
       // a clip distance is a varying too, at its register, which a pixel shader that reads it links to
       for (const e of es) if (e.sysval === 2) for (let c = 0; c < 4; c++) if (e.mask & (1 << c)) clips.push({ index: e.index, at: `${O(r)}.${SWZ[c]}` });
       if (es.some((e) => e.sysval === 3)) notes.add('SV_CullDistance is dropped: WebGPU has no cull distances');
@@ -827,7 +886,8 @@ export function translate(bytes, { clipDistances = true } = {}) {
       if (clipDistances) { outs.push(`@builtin(clip_distances) clip: array<f32, ${clips.length}>`); copyOut.push(`o.clip = array<f32, ${clips.length}>(${clips.map((c) => `bitcast<f32>(${c.at})`).join(', ')});`); }
       else notes.add(CLIP_DROPPED);
     }
-    if (!outs.some((x) => x.startsWith('@builtin(position)'))) { // (WGSL asks for one: Direct3D rasterizes nothing, and this is outside the clip volume)
+    if (joined) { outs.push(...joined.outs); info.outputs = joined.info.outputs; if (joined.info.clipDistances) info.clipDistances = joined.info.clipDistances; }
+    else if (!outs.some((x) => x.startsWith('@builtin(position)'))) { // (WGSL asks for one: Direct3D rasterizes nothing, and this is outside the clip volume)
       outs.unshift('@builtin(position) pos: vec4<f32>'); copyOut.push('o.pos = vec4<f32>(2.0f, 2.0f, 2.0f, 1.0f);');
       notes.add('a vertex shader without a position (for a geometry or hull shader): nothing it draws is seen');
     }
@@ -868,13 +928,28 @@ export function translate(bytes, { clipDistances = true } = {}) {
     for (const [k, [n, t, v]] of Object.entries(bi)) if (usedSpecial.has(+k)) { params.push(`@builtin(${n}) b${k}: ${t}`); copyIn.push(`${special[k]} = ${v};`); }
     out.push(`@compute @workgroup_size(${x}, ${y}, ${z})`, `fn main(${params.join(', ')}) {`, ...copyIn.map((s) => '  ' + s), '  run();', '}');
   }
+  if (strip) return { text: out.join('\n'), info, outs, copyOut, notes, max: strip, inputs: [...inRegs.keys()].map((r) => [r, V(r)]) };
+  if (joined) {
+    // Both stages' bindings in one: more than WebGPU gives a stage is refused (the vertex shader's are within it)
+    const all = info.resources = [...info.resources, ...joined.resources], text = [...out, joined.text].join('\n');
+    const count = (re) => (text.match(re) || []).length, too = (n, most, what) => { if (n > most) throw new Error(`a geometry shader that reads ${n} ${what} with its vertex shader: WebGPU has ${most} a stage`); };
+    if (joined.resources.some((b) => b.kind === 'uav')) throw new Error('a geometry shader that writes buffers or textures');
+    too(count(/^@group\(\d\) @binding\(\d+\) var<uniform>/gm), MAX_UNIFORM, 'constant buffers'); too(count(/^@group\(\d\) @binding\(\d+\) var<storage/gm), MAX_STORAGE, 'buffers');
+    too(all.filter((b) => b.kind === 'sampler').length, MAX_SAMPLED, 'samplers'); too(count(/^@group\(1\) @binding\(\d+\) var \w+: texture/gm), MAX_SAMPLED, 'textures');
+    info.points = joined.max; for (const n of joined.notes) notes.add(n);
+    notes.add(`with a geometry shader: a strip of at most ${joined.max} vertices for each point, one call for each of them`);
+    const given = new Set(os);
+    copyOut.push('if (g__emitted == 0u) { o.pos = vec4<f32>(2.0f, 2.0f, 2.0f, 1.0f); return o; }   // (no vertex: outside the clip volume)', ...joined.copyOut.map(joined.named));
+    out.push(joined.text);
+    joined.run = [`g__want = i.vid % ${joined.max}u;`, ...joined.inputs.filter(([r]) => given.has(r)).map(([r, v]) => `${joined.named(v)} = ${O(r)};`), 'g_run();'];
+  }
   if (stage !== 'compute') {
     const io = stage === 'vertex' ? ['VsIn', 'VsOut', '@vertex'] : ['PsIn', 'PsOut', '@fragment'];
     if (ins.length) out.push(`struct ${io[0]} {`, ...ins.map((s) => `  ${s},`), '}');
     if (outs.length) out.push(`struct ${io[1]} {`, ...outs.map((s) => `  ${s},`), '}');
     out.push(io[2], `fn main(${ins.length ? `i: ${io[0]}` : ''})${outs.length ? ` -> ${io[1]}` : ''} {`);
     out.push(...[...copyIn, ...copySys].map((s) => '  ' + s.replace(/\b(a\d+|l\d+|vid|iid|pos|ff|si|cov)\b/g, 'i.$1')));
-    out.push('  run();');
+    out.push('  run();', ...(joined?.run ?? []).map((s) => '  ' + s));
     if (outs.length) out.push(`  var o: ${io[1]};`, ...copyOut.map((s) => '  ' + s), '  return o;');
     out.push('}');
   }
