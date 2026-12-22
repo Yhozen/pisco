@@ -50,10 +50,14 @@ root=$(cd "$(dirname "$0")/.." && pwd); T=${TOOLS:-$HOME/tools}; D=${DEPS:-$HOME
 # lock <tool> <key> [field]: a value of packaging/toolchain.lock (each of its tables is on one line)
 lock() { awk -v t="[$1]" -v k="$2" -v f="${3:-}" '$0 == t {on = 1; next} /^\[/ {on = 0}
   on && $1 == k { re = (f == "" ? "= \"[^\"]*\"" : f " = \"[^\"]*\""); if (match($0, re)) { s = substr($0, RSTART, RLENGTH); sub(/^[^"]*"/, "", s); sub(/"$/, "", s); print s; exit } }' "$root/packaging/toolchain.lock"; }
-# fetch <tool> <key> <file>: the archive, checked by its sha256
-fetch() { local url sum; url=$(lock "$1" "$2" url); sum=$(lock "$1" "$2" sha256)
+# fetch <tool> <key> <file>: the archive, checked by its sha256; from its mirror, when the lock names one and the
+# publisher's URL does not answer
+fetch() { local url sum mirror; url=$(lock "$1" "$2" url); sum=$(lock "$1" "$2" sha256); mirror=$(lock "$1" "$2" mirror)
   [ -n "$url" ] && [ -n "$sum" ] || { echo "packaging/toolchain.lock: no $1 $2" >&2; exit 1; }
-  echo "fetching $url"; curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 -o "$3" "$url"
+  echo "fetching $url"
+  if [ -z "$mirror" ]; then curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 -o "$3" "$url"
+  elif ! curl -fsSL --retry 1 --retry-all-errors --connect-timeout 15 -o "$3" "$url"; then
+    url=$mirror; echo "fetching $url"; curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 -o "$3" "$url"; fi
   local got; got=$( (command -v sha256sum > /dev/null && sha256sum "$3" || shasum -a 256 "$3") | cut -d' ' -f1)
   [ "$got" = "$sum" ] || { echo "$url: sha256 $got, packaging/toolchain.lock says $sum: refused" >&2; rm -f "$3"; exit 1; }; }
 # untar <tool> <key> [folder under $T]: the archive unpacked, its folder (the lock's dir) put there
