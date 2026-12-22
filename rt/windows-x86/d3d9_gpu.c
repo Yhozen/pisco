@@ -333,9 +333,20 @@ void d3d9_gpu_clear(Device9 *d, u32 flags, u32 color, float z, u32 stencil) {
 }
 
 // ---- shaders, samplers, pipelines: made once for each key ----
+// A table's first entries are the runtime's own data; only a longer table is one of malloc's blocks. Those lie among a
+// 32-bit app's, so an entry of another size moved the app's (Tag's recorded trace: docs/speed.md#the-speed-gate)
+enum { FIRST = 64 };
+static void *table_room(void *table, const void *first, u32 count, u32 *cap, size_t size) {   // for one entry more
+  if (count < *cap) return table;
+  *cap *= 2;
+  if (table != first) return realloc(table, *cap * size);
+  void *longer = malloc(*cap * size); memcpy(longer, first, count * size); return longer;
+}
+#define TABLE(type, name, count) static type name##_first[FIRST], *name = name##_first; static u32 count, name##_cap = FIRST
+#define TABLE_ADD(name, count, ...) (name = table_room(name, name##_first, count, &name##_cap, sizeof *name), name[count++] = (__VA_ARGS__))
 typedef struct { FfpVertexKey key; u32 id; } VertexShader;
 typedef struct { FfpFragmentKey key; u32 id; } FragmentShader;
-static VertexShader *vertex_shaders; static FragmentShader *fragment_shaders; static u32 vertex_shader_count, fragment_shader_count;
+TABLE(VertexShader, vertex_shaders, vertex_shader_count); TABLE(FragmentShader, fragment_shaders, fragment_shader_count);
 static u32 shader_record(const char *text, size_t len) {
   u8 *p = rt_gpu_rec_begin(GPU_R_SHADER, 8 + (u32)len); u32 *w = (u32 *)p;
   w[0] = next_id++; w[1] = (u32)len; memcpy(p + 8, text, len); rt_gpu_rec_end_quiet();
@@ -350,8 +361,7 @@ static u32 vertex_shader(const FfpVertexKey *k) {
   u32 id = len ? shader_record(shader_text, len) : 0;
   if (!len) com_unsure("Direct3D 9: no fixed-function vertex shader for %s (%s): %s", hex, what, shader_text);
   else if (d3d9_stats) rt_log("Direct3D 9 shader vs %s: %s", hex, what);
-  vertex_shaders = realloc(vertex_shaders, (vertex_shader_count + 1) * sizeof *vertex_shaders);
-  vertex_shaders[vertex_shader_count++] = (VertexShader){*k, id};
+  TABLE_ADD(vertex_shaders, vertex_shader_count, (VertexShader){*k, id});
   return id;
 }
 static u32 fragment_shader(const FfpFragmentKey *k) {
@@ -361,14 +371,13 @@ static u32 fragment_shader(const FfpFragmentKey *k) {
   u32 id = len ? shader_record(shader_text, len) : 0;
   if (!len) com_unsure("Direct3D 9: no fixed-function fragment shader for %s (%s): %s", hex, what, shader_text);
   else if (d3d9_stats) rt_log("Direct3D 9 shader fs %s: %s", hex, what);
-  fragment_shaders = realloc(fragment_shaders, (fragment_shader_count + 1) * sizeof *fragment_shaders);
-  fragment_shaders[fragment_shader_count++] = (FragmentShader){*k, id};
+  TABLE_ADD(fragment_shaders, fragment_shader_count, (FragmentShader){*k, id});
   return id;
 }
 
 // A sampler: D3DSAMP_* of stage 0. Direct3D's address modes 1 to 3 are the ring's; border and mirror-once clamp.
 typedef struct { u8 u, v, w, mag, min, mip, aniso, no_mips; u32 id; } Sampler;
-static Sampler *samplers; static u32 sampler_count;
+TABLE(Sampler, samplers, sampler_count);
 static u32 sampler(const u32 *st) {
   Sampler k = {0};
   k.u = (u8)(st[SAMP_ADDRESSU] >= 1 && st[SAMP_ADDRESSU] <= 2 ? st[SAMP_ADDRESSU] : 3); k.v = (u8)(st[SAMP_ADDRESSV] >= 1 && st[SAMP_ADDRESSV] <= 2 ? st[SAMP_ADDRESSV] : 3);
@@ -381,7 +390,7 @@ static u32 sampler(const u32 *st) {
   k.id = next_id++;
   u32 w[9] = {k.id, k.u, k.v, k.w, k.mag, k.min, k.mip, k.aniso, bits_of(k.no_mips ? 0.0f : 32.0f)};
   rec(GPU_R_SAMPLER, w, 9);
-  samplers = realloc(samplers, (sampler_count + 1) * sizeof *samplers); samplers[sampler_count++] = k;
+  TABLE_ADD(samplers, sampler_count, k);
   return k.id;
 }
 
@@ -398,7 +407,7 @@ typedef struct {
 _Static_assert(sizeof(PipelineKey) == 24 + 16 + 4 + 2 * MAX_VB + MAX_SAMPLERS + 6 * MAX_ATTR + 8, "PipelineKey has no hidden padding");
 static u32 binding_count(const PipelineKey *k) { return 1 + 2 * (u32)__builtin_popcount(k->sampler_mask); }
 typedef struct { PipelineKey key; u32 hash, id; } Pipeline;
-static Pipeline *pipelines; static u32 pipeline_count, pipeline_cap;
+TABLE(Pipeline, pipelines, pipeline_count);
 static u32 pipeline(const PipelineKey *k) {
   u32 h = 2166136261u; for (size_t i = 0; i < sizeof *k; i++) h = (h ^ ((const u8 *)k)[i]) * 16777619u;
   for (u32 i = 0; i < pipeline_count; i++) if (pipelines[i].hash == h && !memcmp(&pipelines[i].key, k, sizeof *k)) return pipelines[i].id;
@@ -412,8 +421,7 @@ static u32 pipeline(const PipelineKey *k) {
   for (u32 i = 0; i < k->attributes; i++) { w[n++] = k->attr[i].location; w[n++] = k->attr[i].buffer; w[n++] = k->attr[i].offset; w[n++] = k->attr[i].format; }
   if (k->stencil_on) { w[n++] = k->stencil[0]; w[n++] = k->stencil[1]; w[n++] = k->stencil_read | (u32)k->stencil_write << 8; }
   rec(GPU_R_PIPELINE, w, n);
-  if (pipeline_count == pipeline_cap) { pipeline_cap = pipeline_cap ? 2 * pipeline_cap : 64; pipelines = realloc(pipelines, pipeline_cap * sizeof *pipelines); }
-  pipelines[pipeline_count++] = (Pipeline){*k, h, id};
+  TABLE_ADD(pipelines, pipeline_count, (Pipeline){*k, h, id});
   if (d3d9_stats && k->stencil_on) rt_log("Direct3D 9 pipeline %u: stencil 0x%x front, 0x%x back (comparison, pass, depth fail, fail), read 0x%x, write 0x%x", pipeline_count, k->stencil[0], k->stencil[1], k->stencil_read, k->stencil_write);
   if (d3d9_stats) rt_log("Direct3D 9 pipeline %u: vs %u fs %u, topology %u, cull %u, blend %u (%u, %u, op %u), depth %u (compare %u, write %u, bias %d), %u attributes", pipeline_count, k->vs, k->fs, k->topology, k->cull,
                          k->blend, k->src, k->dst, k->op, k->depth_format, k->depth_compare, k->depth_write, k->depth_bias, k->attributes);
@@ -620,7 +628,7 @@ static void draw_with(Device9 *d, PipelineKey *pkp, const u8 *streams, const Bou
 
 // ---- the shaders an app made: d3d9_sm.c's WGSL, made once for each bytecode and link key ----
 typedef struct { u64 hash; u32 count; SmLinkKey link; u32 id; SmInfo info; } SmShader;
-static SmShader *sm_shaders; static u32 sm_count, sm_cap;
+TABLE(SmShader, sm_shaders, sm_count);
 static int sm_shader(Shader9 *sh, const SmLinkKey *link, SmShader *out) {
   if (!sh->hash) { u64 h = 0xcbf29ce484222325ull; const u8 *b = (const u8 *)sh->tokens; for (u32 i = 0; i < 4 * sh->count; i++) { h ^= b[i]; h *= 0x100000001b3ull; } sh->hash = h | 1; }
   for (u32 i = 0; i < sm_count; i++) if (sm_shaders[i].hash == sh->hash && sm_shaders[i].count == sh->count && !memcmp(&sm_shaders[i].link, link, sizeof *link)) { *out = sm_shaders[i]; return out->id != 0; }
@@ -630,8 +638,7 @@ static int sm_shader(Shader9 *sh, const SmLinkKey *link, SmShader *out) {
   char name[16]; sm_version_name(sh->tokens[0], name, sizeof name);
   if (len) { e.id = shader_record(text, len); if (d3d9_stats) rt_log("Direct3D 9 shader %s %016llx: %zu bytes of WGSL", name, (unsigned long long)sh->hash, len); }
   else com_unsure("Direct3D 9: %s %016llx is not translated: %s", name, (unsigned long long)sh->hash, text);
-  if (sm_count == sm_cap) { sm_cap = sm_cap ? 2 * sm_cap : 64; sm_shaders = realloc(sm_shaders, sm_cap * sizeof *sm_shaders); }
-  sm_shaders[sm_count++] = e; *out = e; return e.id != 0;
+  TABLE_ADD(sm_shaders, sm_count, e); *out = e; return e.id != 0;
 }
 // a declaration's element type -> the ring's vertex format, and how the shader takes it (UDEC3, DEC3N: none)
 static const struct { u8 dxgi, type; } decl_formats[17] = {
