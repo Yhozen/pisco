@@ -13,14 +13,14 @@ try {
   device.addEventListener('uncapturederror', (e) => console.log(`gpu: WebGPU error: ${e.error.message}`));
   // texels: [x, y, value], in the last part of the texel; the others hold 0.5
   const write = (gpu, texels, mip = 0, slice = 0) => {
-    const [parts, size] = FORMATS[gpu.format], w = W >> mip, h = H >> mip, v = new Float32Array(w * h * parts).fill(0.5);
+    const [parts, size] = FORMATS[gpu.format], w = gpu.width >> mip, h = gpu.height >> mip, v = new Float32Array(w * h * parts).fill(0.5);
     for (const [x, y, value] of texels) v[(y * w + x) * parts + parts - 1] = value;
     const data = size === 2 ? Uint16Array.from(v, half) : size === 4 ? v : Uint32Array.from({ length: w * h }, (_, i) => (half(v[3 * i]) >> 4 | half(v[3 * i + 1]) >> 4 << 11 | half(v[3 * i + 2]) >> 5 << 22) >>> 0);
     device.queue.writeTexture({ texture: gpu, mipLevel: mip, origin: [0, 0, slice] }, data, { bytesPerRow: data.byteLength / h }, [w, h]);
   };
   const scan = floatScan('', { device, log: console.log }); let id = 0;
   const after = async (frame, who, targets, sources = []) => { const enc = device.createCommandEncoder(); scan.after(enc, frame, who, targets, sources); device.queue.submit([enc.finish()]); await scan.flushed(); };
-  const make = (format, mips = 1, layers = 1) => ({ id: ++id, gpu: device.createTexture({ format, size: [W, H, layers], mipLevelCount: mips, usage: GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING }) });
+  const make = (format, mips = 1, layers = 1, [w, h] = [W, H]) => ({ id: ++id, gpu: device.createTexture({ format, size: [w, h, layers], mipLevelCount: mips, usage: GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING }) });
   const at = (r, mip = 0, slice = 0) => ({ name: 'rt0', r, mip, slice });
   scan.ask(1000, 2); scan.present(1);
   for (const format of Object.keys(FORMATS)) {
@@ -31,6 +31,10 @@ try {
   }
   const r = make('rgba16float', 2, 2); write(r.gpu, [], 1, 0); write(r.gpu, [[2, 3, NaN]], 1, 1);
   await after(1, 'a level of a layer', [at(r, 1, 0), at(r, 1, 1)], [{ name: 't4', r, mip: 0 }]);
+  // a texture and then one larger than any before it, in one list: the buffer the first was copied to is still in use
+  const small = make('rgba16float'), large = make('rgba16float', 1, 1, [4 * W, 4 * H]), both = device.createCommandEncoder();
+  write(small.gpu, [[1, 1, NaN]]); write(large.gpu, [[2, 2, Infinity]]);
+  scan.after(both, 1, 'a small one', [at(small)], []); scan.after(both, 1, 'a larger one', [at(large)], []); device.queue.submit([both.finish()]); await scan.flushed();
   scan.note(() => 'not asked for'); scan.present(2); scan.present(3);
   console.log(`active: ${[1, 2, 3].map(scan.active).join(' ')}`);
   scan.ask(1000, 1, 1); scan.present(4); scan.note(() => 'clear #9'); write(r.gpu, []); await after(4, 'all', [at(r)], [{ name: 't0', r, mip: 1 }]);

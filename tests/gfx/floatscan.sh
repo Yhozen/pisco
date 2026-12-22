@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # tests/gfx/floatscan.sh: the back end's debug aid ?floatscan= (web/gpu/floatscan.js), in headless Chrome, on textures
 # whose texels the test's page wrote (floatscan.html): a NaN, two infinities, a value below 0 and one over the limit in
-# each of the seven float formats, a level of a layer, a texture that does not change, and the log of all commands. Its
-# lines must be floatscan.txt's. Skipped without Chrome.
+# each of the seven float formats, a level of a layer, a texture that does not change, a small one and a larger one in
+# one list, and the log of all commands. Its lines must be floatscan.txt's. Skipped without Chrome.
 # Environment: CHROME, GPU (tools/run-chrome.mjs).
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd); cd "$root"

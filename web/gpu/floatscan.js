@@ -62,7 +62,9 @@ export function floatScan(spec, { device, log }) {
         const f = r.gpu.format, k = KIND[f]; if (!k || (r.samples || 1) > 1) continue;
         if (!pipe) setUp();
         const w = Math.max(1, r.gpu.width >> mip), h = Math.max(1, r.gpu.height >> mip), row = Math.ceil(w * BYTES[f] / 256) * 256, size = row * h;
-        if (scale < size) { scratch?.destroy(); scratch = device.createBuffer({ size: scale = size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.STORAGE }); }
+        const drop = [];
+        // (the smaller one may be in commands not submitted yet: destroyed after them)
+        if (scale < size) { if (scratch) drop.push(scratch); scratch = device.createBuffer({ size: scale = size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.STORAGE }); }
         const out = device.createBuffer({ size: 36, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST }), back = device.createBuffer({ size: 36, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
         const par = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM, mappedAtCreation: true });
         new Uint32Array(par.getMappedRange()).set([w, h, row / 4, k[0], k[1], halfOf(limit), bitsOf(limit), 0]); par.unmap();
@@ -71,7 +73,7 @@ export function floatScan(spec, { device, log }) {
         const cp = enc.beginComputePass(); cp.setPipeline(pipe);
         cp.setBindGroup(0, device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: scratch } }, { binding: 1, resource: { buffer: out } }, { binding: 2, resource: { buffer: par } }] }));
         cp.dispatchWorkgroups(Math.ceil(w / 8), Math.ceil(h / 8)); cp.end(); enc.copyBufferToBuffer(out, 0, back, 0, 36);
-        reads.push({ frame, d, who, name, f, w, h, id: r.id, mip, slice, half: k[0] < 2, back, drop: [out, par], limit,
+        reads.push({ frame, d, who, name, f, w, h, id: r.id, mip, slice, half: k[0] < 2, back, drop: [...drop, out, par], limit,
           from: sources.map(named).join(', ') });
       }
     },
