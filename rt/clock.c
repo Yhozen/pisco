@@ -133,5 +133,7 @@ void rt_clock_advance_frame(void) {
   if (rt_clock_virtual() && rt_clock_threads_frame) rt_clock_threads_frame();
   rt_clock_advance(clock_step);
 }
-// What the system has been up for: it started a minute before the first time anyone asked
-u64 rt_uptime_us(void) { static u64 boot; u64 now = rt_now_us(); if (!boot) boot = now - 60000000; return now - boot; }
+// What the system has been up for: it started a minute before the first time anyone asked. On the host's clock it is the
+// one that only goes forward, to the microsecond: the date, which it was read from before, moves by whole milliseconds
+// in a page and in Node, and a game that measures its frames by QueryPerformanceCounter saw them a millisecond off
+u64 rt_uptime_us(void) { static u64 boot; u64 now = rt_clock_virtual() || rt_clock_held() ? rt_now_us() : (u64)host_now_us(); if (!boot) boot = now - 60000000; return now - boot; }

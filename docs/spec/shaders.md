@@ -256,3 +256,21 @@ time (`web/gpu/pipelines.js`; [rendering.md](../rendering.md#pipelines)). A reci
 It holds no shader and nothing of the app but its shaders' digests and the state its draws were made with (formats,
 blending, depth, the vertex layout). A host must skip a line it cannot read, and a pipeline whose shaders it does not
 have.
+
+### Direct3D 9's record
+
+The same file for an app that draws with Direct3D 9, whose shaders are mostly the runtime's own (the fixed function's,
+written from a key): the runtime reads it at the app's first pass and makes the pipelines, not the host
+(`rt/windows-x86/d3d9_gpu.c`). It is text:
+
+- The first line is `pisco d3d9 pipelines 1`, then the sizes in bytes of the four keys below, as the runtime that wrote
+  it has them (`FfpVertexKey`, `FfpFragmentKey`, `SmLinkKey`, `PipelineKey`). A runtime that has others leaves the
+  record out, and says so in its log: it is written again by a run.
+- Then a line a shader stage: `v <key>` or `f <key>`, the fixed function's vertex or pixel stage; or `s <hash> <count>
+  <link>`, a shader of the app's: the FNV-1a (64 bits, its lowest bit set) of its bytecode, the bytecode's length in
+  words, and what links it to the state. A key is its bytes in hex without the zeros at its end, `-` when all are zero.
+- Then a line a pipeline: `p <vertex> <pixel> <key>`, the places of its two stages among the lines before (from 0), and
+  the rest of its state, from `PipelineKey`'s `color_format` on.
+
+A pipeline with a shader of the app's is made when the app creates that shader. `SW_D3D9_PIPELINES=1` logs a run's
+record as it ends, and `node tools/d3d9-record.mjs <log>... > pipelines.txt` makes one record of the logs of many runs.

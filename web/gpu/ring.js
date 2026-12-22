@@ -29,7 +29,7 @@ export class Ring {
   constructor(memory, addr, wide = false) {
     this.g = new Guest(memory, wide); this.addr = addr; this.h = addr / 4;
     this.data = addr + 4 * GPU.H_WORDS; this.size = GPU.RING_BYTES;
-    this.at = this.word(GPU.H_TAIL); this.owed = [];   // at: where the record being run begins; owed: [its place, a promise] for what is still to be written
+    this.at = this.word(GPU.H_TAIL); this.looked = this.at; this.owed = [];   // at: where the record being run begins; owed: [its place, a promise] for what is still to be written
     this.set(GPU.H_SETTLED, this.at); this.set(GPU.H_SETTLES, 1);
   }
   word(i) { this.g.refresh(); return Atomics.load(this.g.i32, this.h + i) >>> 0; }
@@ -49,6 +49,16 @@ export class Ring {
   paid() { return this.owed[0]?.[1].then(() => {}, () => {}); }
   // before the record of `bytes` at `tail`: what is owed is at most the ring's size behind it
   behind(tail, bytes) { return this.owed.length && ((tail + bytes - this.owed[0][0]) >>> 0) > this.size; }
+  // The records after the one being run, as far as the writer has published them, each given once to visit(op, at,
+  // its place), for a back end that waits and can use the time (explicit.js). Places are 32-bit and wrap
+  ahead(visit) {
+    this.g.refresh();
+    const u32 = this.g.u32, head = Atomics.load(this.g.i32, this.h + GPU.H_HEAD) >>> 0, step = (p) => (p + u32[(this.data + p % this.size) / 4 + 1]) >>> 0;
+    const from = this.at === head ? head : step(this.at);
+    let p = this.looked; if (((p - from) | 0) < 0) p = from;
+    for (; p !== head; p = step(p)) { const at = this.data + p % this.size, op = u32[at / 4]; if (op !== GPU.R_WRAP) visit(op, at + 8, p); }
+    this.looked = p;
+  }
   // `handle` gives a promise only for a record that must finish before the next (a present, a read-back, a shader):
   // the others cost no promise. The tail moves after each record; the writer is woken (it waits on the tail for room,
   // or for the ring to be empty: rt/gpu_ring.c, 50 ms at most each time) when the ring is empty, when an eighth of it

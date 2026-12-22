@@ -13,6 +13,7 @@
 //   - clip space is the same (x, y in -w..w, z in 0..w), and so are the top-left fill rule and the winding;
 //   - a point is one pixel in WebGPU: a point list is drawn as instanced quads and sized here;
 //   - WebGPU has no alpha test: the fragment stage discards.
+#include <ctype.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -281,6 +282,23 @@ int ffp_table_fog(char *out, size_t cap, unsigned mode, const char *frag, const 
   else snprintf(out, cap, "clamp(exp(-pow(%s.w * (%s), 2.0)), 0.0, 1.0)", u, d);
   return 1;
 }
+// The fragment stage takes what it reads only: WebGPU lets it leave out what the vertex stage gives, and what it takes is
+// worked out for every triangle and pixel, read or not, by a renderer that does not look (SwiftShader). The first
+// member stays, as a structure has one
+static size_t without_unread(char *text, size_t n) {
+  static const char *const members[3] = {"specular", "tex", "fog"};
+  char *body = strstr(text, "@fragment fn main");
+  for (int i = 0; body && i < 3; i++) {
+    char use[16], decl[16]; snprintf(use, sizeof use, "f.%s", members[i]); snprintf(decl, sizeof decl, " %s: ", members[i]);
+    size_t l = strlen(use); const char *p = body; int read = 0;
+    while (!read && (p = strstr(p, use))) { p += l; read = !isalnum((unsigned char)*p); }
+    char *from = read ? 0 : strstr(strstr(text, "struct FIn {"), decl); if (!from || from > body) continue;
+    while (from[-1] != '\n') from--;
+    char *to = strchr(from, '\n') + 1; size_t cut = (size_t)(to - from);
+    memmove(from, to, n - (size_t)(to - text) + 1); n -= cut; body -= cut;
+  }
+  return n;
+}
 size_t ffp_fragment_wgsl(const FfpFragmentKey *k, char *out, size_t cap) {
   if (k->texture != FFP_TEXTURE_NONE && k->texture != FFP_TEXTURE_2D && k->texture != FFP_TEXTURE_3D) return refuse(out, cap, "a texture of kind %u", k->texture);
   if (k->alpha_test > 8 || k->projected > 4 || k->projected == 1) return refuse(out, cap, "a fragment key out of range");
@@ -352,7 +370,7 @@ size_t ffp_fragment_wgsl(const FfpFragmentKey *k, char *out, size_t cap) {
   }
   put(&t, "  return vec4f(color, %s);\n}\n", last);
   if (t.full) return refuse(out, cap, "the fragment shader does not fit %zu bytes", cap);
-  return t.n;
+  return without_unread(out, t.n);
 }
 
 // ---- keys as text ----

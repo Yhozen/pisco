@@ -136,7 +136,7 @@ export function titleLayout(r) {
 // The host's picture options (docs/rendering.md), none of them the app's doing:
 //   scale        the render scale, 1 to 4: a target a front end says may be drawn larger (GPU_RESOURCE_SCALABLE:
 //                Direct3D 9's and OpenGL's) has that many texels a pixel each way. Records keep the app's pixels
-//   aniso        anisotropic filtering, 2 to 16, for every sampler the app filters linearly (0: the app's own)
+//   aniso        anisotropic filtering, 2 to 16, for every sampler the app filters linearly (0: the app's own; 1: none, not even the app's)
 //   displaySize  (frame width, height) -> the canvas's size in the display's pixels, or null: the frame's own. The
 //                frame is then drawn into the canvas by area (present), not stretched by the page
 // and a switch: `before` (SW_GPU_DRAWS=before) draws an explicit record and reads the ring as before this work
@@ -357,10 +357,15 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     }
   };
 
-  const explicit = startExplicit({ device, g, res, view, writeBuf, log, stats, sent: book.count, renamed: () => resEpoch++, tables: { FORMATS, VERTEX_FORMATS, BLEND, BLEND_OP, COMPARE, STENCIL_OP, TOPOLOGY, ADDRESS }, texelBytes, aniso, before });
+  const pipeStats = stats.pipes = pipelineStats();   // (pipelines.js: what was made, waited for and skipped)
+  // The policy for a draw whose pipeline is not made, and each frame's budget for waiting (pipelines.js)
+  const policy = pipelinePolicy(pipelines), budget = new FrameBudget(policy, pipeStats); pipeStats.policy = policy.name;
+  if (policy.unknown) log(`gpu: pipelines=${policy.unknown} is not a policy (wait, skip, or milliseconds): waiting`);
+  else if (policy.name !== 'wait') log(`gpu: a draw whose pipeline is not made ${policy.budget ? `is waited for until ${policy.budget} ms after the last frame, then skipped` : 'is skipped'} until it is (pipelines=${policy.name})`);
+
+  const explicit = startExplicit({ device, g, res, view, writeBuf, log, stats, sent: book.count, renamed: () => resEpoch++, tables: { FORMATS, VERTEX_FORMATS, BLEND, BLEND_OP, COMPARE, STENCIL_OP, TOPOLOGY, ADDRESS }, texelBytes, aniso, before, ring, budget, pipes: pipeStats });
 
   // ---- shaders and pipelines ----
-  const pipeStats = stats.pipes = pipelineStats();   // (pipelines.js: what was made, waited for and skipped)
   // A shader's module, made when a pipeline first needs it (a Direct3D 11 pixel shader's own never is: its pipelines
   // take the one with its bindings moved up, shifted). code(): its WGSL. Once a module of a shader is made, the
   // shader's WGSL is let go (a game's are 8 KB each, of thousands) unless a form of it may still be made that cannot
@@ -934,10 +939,6 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     if (byKey.has(keyFor(eleven, key))) return true;
     return makeKeyed(key, JSON.parse(key), stages, true, eleven).promise;
   };
-  // The policy for a draw whose pipeline is not made, and each frame's budget for waiting (pipelines.js)
-  const policy = pipelinePolicy(pipelines), budget = new FrameBudget(policy, pipeStats); pipeStats.policy = policy.name;
-  if (policy.unknown) log(`gpu: pipelines=${policy.unknown} is not a policy (wait, skip, or milliseconds): waiting`);
-  else if (policy.name !== 'wait') log(`gpu: a draw whose pipeline is not made ${policy.budget ? `is waited for until ${policy.budget} ms after the last frame, then skipped` : 'is skipped'} until it is (pipelines=${policy.name})`);
   // The warm-up: the pipelines of the records given (the page's, from its storage) and of the image's own
   // (shaders/pipelines.txt, a recipe's `[shaders] pipelines`), made in the background from the start, most used first
   const given = new PipelineRecord();
@@ -1011,7 +1012,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const f = s.filter, forced = aniso > 1 && (f & 0x14) === 0x14 && !(f & 0x80), an = (f & 0x55) === 0x55 || forced, lin = (b) => (b ? 'linear' : 'nearest');
       const d = { addressModeU: ADDRESS[s.u] || 'repeat', addressModeV: ADDRESS[s.v] || 'repeat', addressModeW: ADDRESS[s.w] || 'repeat',
         minFilter: lin(an || f & 0x10), magFilter: lin(an || f & 0x4), mipmapFilter: lin(an || f & 0x1) };
-      const most = Math.max(forced ? aniso : 1, (f & 0x55) === 0x55 ? s.aniso || 1 : 1);
+      const most = aniso === 1 ? 1 : Math.max(forced ? aniso : 1, (f & 0x55) === 0x55 ? s.aniso || 1 : 1);
       if (most > 1) d.maxAnisotropy = Math.min(16, most);
       if (f & 0x80) d.compare = COMPARE[s.compare] || 'less';
       v = device.createSampler(d); samplerCache.set(key, v);

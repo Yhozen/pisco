@@ -48,6 +48,9 @@ node tools/serve.mjs 8000 web out/images/gta-san-andreas   # then http://127.0.0
 In a desktop browser with WebGPU. Click the page to give it the mouse. The keys are the game's: W A S D or the arrows,
 Return gets on and off, Shift jumps, Space sprints and pulls the handbrake, Esc pauses. The cheats typed in play work.
 
+The game holds itself to 25 frames a second: Options, Display Setup, Advanced, Frame Limiter turns that off. On a slow
+GPU, or none, add `&aniso=1` to the address, and set Visual FX Quality lower on the same page.
+
 ## Running it
 
 ```sh
@@ -59,12 +62,35 @@ moves less a frame it reads the clock thousands of times.
 
 | Measured on 4 cores, with no GPU | |
 |---|---|
-| Node, null GPU, start to `street-later` | 3,160 frames in 14 s |
-| Node, null GPU, `alley` to `street` | 455 frames in 3.3 s: 7.3 ms a frame, 8.5 ms of CPU over all threads |
-| Node, the host's clock, the same place | 25.6 frames a second: the game's own limiter |
-| headless Chrome on SwiftShader, the same place | 3.4 frames a second, the CPU in SwiftShader |
+| Node, null GPU, start to `street-later` | 3,148 frames in 13.8 s |
+| Node, null GPU, `alley` to `street-later`, a frame | 7.7 ms (median), 9 to 12 ms (99 %), at most 14 |
+| the same, the frame limiter off and the clock at 60 Hz | 6.5 ms (median), 10.5 ms (99 %), at most 14: none of 2,400 frames over 16.7 |
+| Node, the host's clock, the same place | 26 frames a second, 31 % of a core: the game's own limiter. Off: 94 |
+| headless Chrome on SwiftShader, the same place | 3.4 to 4.0 frames a second, 4.9 with `aniso=1`: the CPU in SwiftShader |
 
 At 3 frames a second a key pressed and let go within one frame is lost; cheats then have to be typed slowly.
+
+### Where a frame goes
+
+What the game's code takes leaves room for 60 frames a second on this machine; its long frames are the scenes it loads
+on its way to the street (6 or 7 over 40 ms, the longest 86). The rest is the drawing. 20 frames of the street captured
+(`SW_GPU_CAPTURE`) and drawn again on SwiftShader (`tools/gpu-replay.mjs --chrome`), about 300 ms each on two cores'
+worth of CPU, with parts left out in turn:
+
+| | ms a frame |
+|---|---|
+| 1,002 draws of three vertices into one pixel: Pisco's part and Chrome's | 27 to 33 |
+| their 222,000 vertices | 53 |
+| filling their pixels with one colour | 38 |
+| the pixel shaders | 185, of which the texture reads 100 |
+
+- **Its pipelines** are made while it loads: `pipelines.txt`, 393 of them
+  ([rendering.md](rendering.md#direct3d-9-and-opengl)). A run to the street then had 2 left to make at a draw.
+- **Its shadow volumes**, a third of its triangles, change no colour, and are drawn without writing any.
+- **Its anisotropic filtering**, 16 times in 860 of the draws, is the one costly thing without a GPU: `aniso=1`.
+- **Two frames less of delay** where the GPU is behind (`rt/gpu_ring.c`), at the same frame rate.
+
+On a real GPU nothing of this was measured: neither the frame rate, nor how long its pipelines take.
 
 ## Not there
 
