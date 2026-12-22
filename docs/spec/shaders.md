@@ -249,13 +249,17 @@ A pixel shader may ask for the depth and stencil tests before it runs (`[earlyde
 `forceEarlyDepthStencil` in DXBC's `dcl_globalFlags`): a pixel that fails them then writes no buffer and counts
 nothing. WGSL has no such attribute: a shader that writes a buffer is tested after it. So the depth test is put into
 the shader. It compares the pixel's depth with the depth buffer of its own pass, before everything else, and discards
-what fails; the pass binds that depth for reading only, so stencil can still be written.
+what fails; the pass binds that depth for reading only, so stencil can still be written. All rests on what WGSL says of
+`discard`: from there on the pixel is a helper invocation, and those write no buffer or texture and change no atomic.
 
 It is left as WebGPU does it (tested after the shader), and the log says so once, in these cases:
 
 - The draw writes depth: a pass cannot read a depth buffer that it writes.
 - The target has several samples: the shader would have to be run for each.
 - The stencil test counts what fails the depth test: a pixel discarded there would not be counted.
+- The draw has a depth bias (constant or slope): the fixed test adds it to the depth, and whether the depth the shader is
+  given has it is not promised. Without it, a decal on a wall would be dropped.
+- The draw is not clipped at the near and far planes: the fixed test holds the depth between the viewport's ends.
 
 A stencil test that is not `always` stays after the shader too: no shader can read the pass's stencil while the pass
 writes it. The depth test before it still holds.

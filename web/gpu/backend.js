@@ -476,11 +476,14 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     return v;
   };
   // The comparison to put into it, '' for none: a test that passes always, or one that cannot be told there: a pipeline
-  // that writes depth (the pass then cannot read it), several samples, a stencil that counts what fails the depth test
-  const earlyTest = (p, ps, depthFormat, samples) => {
+  // that writes depth (the pass then cannot read it), several samples, a stencil that counts what fails the depth test,
+  // and where the depth tested is not the one the shader is given: with a depth bias (st.bias, or the pipeline's), or
+  // held at the viewport's ends (no depth clipping)
+  const earlyTest = (p, ps, depthFormat, samples, bias) => {
     if (!ps?.info.early || !depthFormat || !p.depth.enable) return '';
     const cmp = COMPARE[p.depth.func] || 'less', st = p.depth.stencil && depthFormat.includes('stencil'), op = (f) => STENCIL_OP[f.depthFail] || 'keep', func = (f) => COMPARE[f.func] || 'always';
-    const no = samples > 1 ? 'several samples' : p.depth.write ? 'the draw writes depth' : st && (op(p.depth.front) !== 'keep' || op(p.depth.back) !== 'keep') ? 'its stencil counts what fails the depth test' : '';
+    const biased = bias ? bias[0] || bias[2] : p.raster.bias || p.raster.slope;
+    const no = samples > 1 ? 'several samples' : p.depth.write ? 'the draw writes depth' : biased ? 'a depth bias' : unclipped(p.raster) ? 'no depth clipping' : st && (op(p.depth.front) !== 'keep' || op(p.depth.back) !== 'keep') ? 'its stencil counts what fails the depth test' : '';
     if (cmp !== 'always' && no) once(`early|${ps.digest}|${no}`, `gpu: shader ${ps.digest} asks for the tests before it; tested after it: ${no}`);
     else if (st && (func(p.depth.front) !== 'always' || func(p.depth.back) !== 'always')) once(`early|${ps.digest}|stencil`, `gpu: shader ${ps.digest} asks for the tests before it; its stencil is tested after it`);
     return no || cmp === 'always' ? '' : cmp;
@@ -873,7 +876,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const shift = !!ps && !p.spirv && !!rs?.params.some((q) => q.vis !== 0) && ps.info.resources.every((b) => b.binding < STAGE_SHIFT);
     // (the formats of the storage textures the pixel shader writes, where they are not the ones declared)
     const written = ps && texels.includes('~') ? texels.split(',').filter((x) => x.startsWith('1.~')).map((x) => x.slice(3)).join(',') : '';
-    const cmp = earlyTest(p, ps, depthFormat, samples);   // (its depth test before it)
+    const cmp = earlyTest(p, ps, depthFormat, samples, k.bias);   // (its depth test before it)
     if ((vs.code == null && !vs.made) || (written && ps.code == null && !ps.storage?.has(written)) || (cmp && ps.code == null) || (ps && !alias && ps.code == null && !(shift ? ps.shifted?.made : ps.made))) {
       return Promise.all([reload(vs), ps && reload(ps)]).then(([a, b]) => (a && (!ps || b) ? keyed(p, k, colorFormats, depthFormat, samples, ibFormat, alias, texels, vs, ps, ahead) : { promise: Promise.resolve(null), pl: null }));
     }
