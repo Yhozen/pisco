@@ -16,6 +16,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>A cleared buffer keeps its clear when a part of it is written next <span class="d">2026-12-22</span><span class="tag">PR #489</span></h3>
+<p>A Direct3D 11 program that cleared a buffer with <code>ClearUnorderedAccessView</code> and then wrote a part of it with
+<code>UpdateSubresource</code>, before the clear had run, lost the clear: the other bytes were the ones from before. Now the write
+waits for the clear. No game is known to do it; a program of our own does (<code>tests/run.sh d3d11cbsgfx</code>).</p>
+
 <h3>A small buffer written many times a frame no longer waits for the GPU <span class="d">2026-12-22</span><span class="tag">PR #486</span></h3>
 <p>A Direct3D 11 buffer that is not dynamic had two places in memory. A game that writes one a third time before the GPU
 has read the first waited until the GPU had caught up. Rise of the Tomb Raider does it with one buffer of 64 bytes, and
