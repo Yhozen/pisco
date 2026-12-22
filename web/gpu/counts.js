@@ -2,7 +2,8 @@
 // The samples of occlusion queries, for the page's back end and the null one: what a segment of a list asks of them
 // (L_QUERY_BEGIN, the draws inside, L_QUERY_RESOLVE), in order, and the answers written to guest memory once the GPU's
 // counts are read back. A query may count across submissions, be begun again before its answer, and its
-// buffer be gone by then.
+// buffer be gone by then. What a list writes to a buffer the app reads (GPU_RESOURCE_READ_LATE) comes home the same way
+// and in the same order: `land`.
 import { GPU } from './cmd.gen.js';
 
 export const EXECUTE_LATE = 0x80000000;   // (GPU_EXECUTE_LATE, rt/d3d12_cmd.h)
@@ -11,11 +12,12 @@ export class Counts {
   // ring: the reader (ring.js), which says how far guest memory is written; find(id): a resource; wrote(r, offset, bytes)
   constructor(ring, find, wrote) {
     Object.assign(this, { ring, g: ring.g, find, wrote }); this.sums = new Map();   // query -> samples since its begin
-    this.last = Promise.resolve();   // the answers are written one after another, as they were asked
+    this.last = Promise.resolve();   // the answers are written one after another, as they were asked; never rejected
     this.due = 0; this.late = 0; this.most = 0;   // (owed now; how many came after the page had read on; the most owed at once)
+    this.homes = 0; this.landed = 0;   // (lists that owe a buffer's bytes, now and in all)
     this.ops = [];
   }
-  line() { return this.late ? `gpu queries: the answers of ${this.late} lists written after the ring was read on, ${this.most} owed at once at most` : ''; }
+  line() { return this.late ? `gpu queries: the answers of ${this.late} lists written after the ring was read on, ${this.most} owed at once at most${this.landed ? `, ${this.landed} of them with bytes of buffers` : ''}` : ''; }
   // what the list asks, in its order. A draw's count is the k-th of its segment; -1: a draw that was skipped, which
   // counts as one sample seen (a count of 0 tells an app that the thing is hidden)
   begin(heap, index, goOn) { if (!goOn) this.ops.push([0, `${heap}/${index}`]); }
@@ -43,9 +45,17 @@ export class Counts {
   // promise returned is for the caller to wait for, if there is one. (An answer stops being due when the ring stops
   // owing it, not a step before: a reader that came between the two waited on the ring for an answer no longer counted,
   // and asked for a 17th; the null back end's did, once it read Direct3D 9's records with no promise)
-  later(ops, read) {
+  // land: [its buffers, write()]: the bytes the list wrote to buffers, put into guest memory in the same order, before
+  // the counts. Until then a buffer's `owed` is above 0: what is in guest memory of it is old. When the device is lost
+  // nothing lands: guest memory stays as it is, and the app is told that it is settled (it does not wait for ever)
+  later(ops, read, land) {
+    if (land) { this.homes++; this.landed++; for (const r of land[0]) r.owed = (r.owed ?? 0) + 1; }
+    const put = (seen, there) => {
+      if (land) { this.homes--; for (const r of land[0]) r.owed--; if (there) land[1](); }
+      this.write(ops, seen);
+    };
     this.late++; this.due++; if (this.due > this.most) this.most = this.due;
-    this.last = Promise.all([read, this.last]).then(([seen]) => this.write(ops, seen), () => this.write(ops, null));
+    this.last = Promise.all([read, this.last]).then(([seen]) => put(seen, true), () => put(null, false));
     this.ring.owe(this.last); const paid = () => { this.due--; }; this.last.then(paid, paid);
     return this.due >= GPU.ANSWERS_DUE ? this.ring.paid() : undefined;
   }

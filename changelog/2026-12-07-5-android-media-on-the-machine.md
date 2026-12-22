@@ -3,7 +3,7 @@ title: Android, video and sound on the machine (work in progress)
 ---
 On the lifted machine, in Node, the app plays a live 1080p HEVC stream: about 31 new frames a second on the screen,
 its AAC sound in step, the player's clock at real time with no frame dropped, 10 minutes without a restart
-([docs/android.md](https://github.com/Yhozen/pisco/blob/main/docs/android.md)).
+([docs/android.md](https://github.com/Yhozen/pisco/blob/7f4474159e06/docs/android.md)).
 
 - **Decoded by the host**: MediaCodec, MediaCodecList and AudioTrack are the launcher's own natives
   (`pisco.android.Media`); the access units go to the host, ffmpeg in Node (`web/video-node.mjs`) or WebCodecs in

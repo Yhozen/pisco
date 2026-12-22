@@ -59,12 +59,10 @@ const systems: ReadonlyMap<string, System> = new Map([
   ["windows-x86", { id: "win32", label: "Windows, 32-bit", long: "a Windows PC of the 2000s" }],
   ["windows-x64", { id: "win64", label: "Windows, 64-bit", long: "a 64-bit Windows PC" }],
   ["linux-x64", { id: "linux", label: "Linux", long: "a Linux computer" }],
-  ["microvm-x64", { id: "machine", label: "Linux machine", long: "a small x86-64 computer, Linux itself" }],
   ["dos", { id: "dos", label: "DOS", long: "a DOS PC of the 1990s" }],
   ["atari-2600", { id: "a2600", label: "Atari 2600", long: "an Atari 2600" }],
   ["atari-800xl", { id: "a800", label: "Atari 800XL", long: "an Atari 800XL" }],
   ["ps5", { id: "ps5", label: "PS5", long: "a PlayStation 5" }],
-  ["android-x64", { id: "android", label: "Android", long: "an Android device" }],
 ]);
 
 // A machine the catalogue has and this list does not yet is shown by the catalogue's name.

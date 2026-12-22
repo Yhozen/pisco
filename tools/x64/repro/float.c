@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// float [vectors] [passes]: tools/tabc-poc/bench.c's 4x4 transform alone (SSE single precision), with its checksum.
+// float [vectors] [passes]: tools/x64/bench.c's 4x4 transform alone (SSE single precision), with its checksum.
 #define _GNU_SOURCE
 #include <stdint.h>
 #include <stdio.h>

@@ -71,19 +71,6 @@ pub struct Recipe {
     pub display_name: Option<String>, pub version: Option<String>, pub revision: Option<i64>,
     pub inputs: Vec<Input>, pub primary: Input,
     pub exe: String, pub display: Option<String>, pub args: Vec<String>,
-    /// a machine's app (base/microvm-x64): [run] initrd (its initramfs, on the drive) and cmdline (the kernel's); its
-    /// kernel is `exe`
-    pub initrd: Option<String>, pub cmdline: Option<String>,
-    /// a machine's app: [run] memory, its RAM in MiB (the host's SW_MEMORY; the machine's default is 256)
-    pub memory: Option<i64>,
-    /// a machine's app: [hints.pisco] programs, lifted with the kernel at their own addresses (lifter --program)
-    pub programs: Vec<String>,
-    /// a machine's app: [hints.pisco] modules, programs each in a wasm module of its own (a side module the host loads)
-    pub modules: Vec<String>,
-    /// a machine's app: [hints.pisco] lifted, a folder of programs already lifted into modules of their own, each named
-    /// <sha256 of its image>-<tools>.wasm (web/lift.mjs's cache, filled by a run of the image in Node): a layer each,
-    /// named in the config's `lifted` by that sha256, which is how the page finds one when it first runs
-    pub lifted: Option<String>,
     pub cpu: Option<Vec<String>>, pub dll: BTreeMap<String, String>, pub registry: Vec<RegValue>,
     pub processors: Option<u32>, // cpu.processors: the processors Windows reports to the app (one when not said)
     pub split: usize, pub entries: Vec<u64>, pub base_address: Option<u64>, pub opt: String,
@@ -192,7 +179,7 @@ pub const KEYS: &[&str] = &["schema", "name", "from", "libraries",
     "about.display_name", "about.version", "about.revision", "about.notes",
     "input.id", "input.kind", "input.file", "input.files", "input.sha256", "input.built_by", "input.unpinned", "input.url", "input.size", "input.where", "input.steam", "input.beside",
     "extract.kind", "extract.input", "extract.app", "extract.map", "extract.language", "extract.root", "extract.groups", "extract.from", "extract.files", "extract.to",
-    "run.exe", "run.display", "run.args", "run.kernel", "run.initrd", "run.cmdline", "run.memory",
+    "run.exe", "run.display", "run.args",
     "cpu.features", "cpu.processors", "dll", "registry", "files", "quirks",
     "code.entries", "code.base", "code.load", "warmup.frames", "warmup.session", "shaders.translate", "shaders.pipelines", "shaders.pipeline_wait", "permissions.network", "hints"];
 /// [hints.pisco] opt as clang's arguments: its level (-O0 to -O3, -Os, -Oz), then any of LLVM's own options, each as
@@ -219,7 +206,7 @@ pub fn display_mode(d: &str) -> R<(u32, u32, u32)> {
     Ok((w, h, hz))
 }
 /// pisco's own options, [hints.pisco] (docs/spec/recipe.md)
-pub const HINTS: &[&str] = &["split", "opt", "programs", "modules", "lifted", "width"];
+pub const HINTS: &[&str] = &["split", "opt", "width"];
 /// The keys of [input.steam] (docs/spec/recipe.md#steam)
 pub const STEAM_KEYS: &[&str] = &["app", "depot", "manifest", "path"];
 /// The keys of [[input.beside]] (docs/spec/recipe.md#files-beside-an-input)
@@ -282,8 +269,6 @@ fn beside(v: &Value, what: &str) -> R<Vec<Beside>> {
     }
     Ok(out)
 }
-/// A machine's platform (rt/microvm-x64): its own, and the Android runtime's on it (base/android-x64)
-pub fn is_machine(platform: &str) -> bool { matches!(platform, "microvm-x64" | "android-x64") }
 /// The platform a base imitates, from its name (the [run] keys depend on it)
 pub fn platform_of(from: &str) -> &str {
     from.strip_prefix("base/").and_then(|x| x.split(':').next()).unwrap_or("")
@@ -408,9 +393,9 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
 
     // [run], by platform
     let run = table(&t, "run")?.ok_or(format!("{at}: no [run]"))?;
-    let run_keys: &[&str] = match platform.as_str() { "microvm-x64" => &["kernel", "initrd", "cmdline", "memory"], "android-x64" => &["kernel", "initrd", "cmdline"], "linux-x64" | "linux-a64" | "linux-rv64" | "ps5" | "dos" => &["exe", "args"], "atari-2600" | "atari-800xl" | "react-native" => &["exe"], _ => &["exe", "display", "args"] };
+    let run_keys: &[&str] = match platform.as_str() { "linux-x64" | "linux-a64" | "linux-rv64" | "ps5" | "dos" => &["exe", "args"], "atari-2600" | "atari-800xl" | "react-native" => &["exe"], _ => &["exe", "display", "args"] };
     if let Some(k) = run.keys().find(|k| !run_keys.contains(&k.as_str())) { return Err(format!("{at}: [run] {k}: not a key of {platform}'s [run] ({}; docs/spec/platforms/)", run_keys.join(", "))); }
-    let exe = if is_machine(&platform) { s(run, "kernel").ok_or(format!("{at}: [run] kernel"))? } else { s(run, "exe").ok_or(format!("{at}: [run] exe"))? };
+    let exe = s(run, "exe").ok_or(format!("{at}: [run] exe"))?;
 
     let mut dll = BTreeMap::new();
     for (k, v) in table(&t, "dll")?.into_iter().flatten() {
@@ -432,7 +417,6 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
     for (k, v) in &hints { if !v.is_table() { return Err(format!("{at}: hints.{k}: a table, [hints.{k}]")); } }
     let ours = table(&hints, "pisco")?.cloned().unwrap_or_default();
     if let Some(k) = ours.keys().find(|k| !HINTS.contains(&k.as_str())) { return Err(format!("{at}: [hints.pisco] {k}: not one of pisco's ({})", HINTS.join(", "))); }
-    let micro = |k: &str| -> R<Vec<String>> { let v = strs(&ours, k)?.unwrap_or_default(); if !v.is_empty() && !is_machine(&platform) { return Err(format!("{at}: [hints.pisco] {k}: for a machine's app (base/microvm-x64)")); } Ok(v) };
     let mut files = BTreeMap::new();
     for (k, v) in table(&t, "files")?.into_iter().flatten() { files.insert(k.clone(), v.as_str().ok_or(format!("{at}: [files] {k}: a string"))?.to_string()); }
     let network = match table(&t, "permissions")?.and_then(|p| p.get("network")) { None => false, Some(Value::Boolean(b)) => *b, Some(_) => return Err(format!("{at}: permissions.network: true or false")) };
@@ -445,10 +429,6 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
             Some(d) => { display_mode(&d).map_err(|e| format!("{at}: run.display: {e}"))?; Some(d) }
         },
         args: strs(run, "args")?.unwrap_or_default(),
-        initrd: s(run, "initrd"), cmdline: s(run, "cmdline"),
-        memory: run.get("memory").map(|v| v.as_integer().filter(|n| (32..=3072).contains(n)).ok_or(format!("{at}: run.memory: the machine's RAM in MiB, 32 to 3072"))).transpose()?,
-        programs: micro("programs")?, modules: micro("modules")?,
-        lifted: { let v = s(&ours, "lifted"); if v.is_some() && !is_machine(&platform) { return Err(format!("{at}: [hints.pisco] lifted: for a machine's app (base/microvm-x64)")); } v },
         cpu, processors, dll, files,
         registry: registry(table(&t, "registry")?)?,
         split: ours.get("split").map(|v| v.as_integer().filter(|n| *n >= 1).ok_or(format!("{at}: hints.pisco.split: a number from 1"))).transpose()?.unwrap_or(8) as usize,

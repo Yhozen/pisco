@@ -231,7 +231,7 @@ jobs:
         run: |
           v=${GITHUB_REF_NAME#v}
           if [ "${{ needs.what.outputs.bun }}" = true ]; then
-            notes="pisco ${v%-bun.*} with the experimental Bun host: pisco run needs no Node (docs/images.md#the-experimental-bun-host). Linux and macOS, x86-64 and arm64. Not for base/microvm-x64 apps (linux, alpine). Install: curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/install.sh | sh -s $v; back to the stable release: the same with releases/latest/download/install.sh"
+            notes="pisco ${v%-bun.*} with the experimental Bun host: pisco run needs no Node (docs/images.md#the-experimental-bun-host). Linux and macOS, x86-64 and arm64. Install: curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/install.sh | sh -s $v; back to the stable release: the same with releases/latest/download/install.sh"
             gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft --prerelease --verify-tag --title "pisco $v (experimental: the Bun host)" --notes "$notes"
           else
             notes="pisco $v for Linux and macOS, x86-64 and arm64. Install: curl -fsSL https://github.com/$GITHUB_REPOSITORY/releases/latest/download/install.sh | sh (docs/images.md#installing-pisco)"

@@ -70,7 +70,6 @@
   --color-sys-win32: #2f6fa8;
   --color-sys-win64: #3b5ba5;
   --color-sys-linux: #b8861b;
-  --color-sys-machine: #8f7a2a;
   --color-sys-dos: #7a7a7a;
   --color-sys-a2600: #b5552b;
   --color-sys-a800: #a0472f;
@@ -188,7 +187,6 @@
       --color-sys-win32: #5c9bd6;
       --color-sys-win64: #7d95dc;
       --color-sys-linux: #e0ae45;
-      --color-sys-machine: #c3a84c;
       --color-sys-dos: #a7a7a7;
       --color-sys-a2600: #e07a4c;
       --color-sys-a800: #d2694e;
@@ -220,7 +218,6 @@
     --color-sys-win32: #5c9bd6;
     --color-sys-win64: #7d95dc;
     --color-sys-linux: #e0ae45;
-    --color-sys-machine: #c3a84c;
     --color-sys-dos: #a7a7a7;
     --color-sys-a2600: #e07a4c;
     --color-sys-a800: #d2694e;

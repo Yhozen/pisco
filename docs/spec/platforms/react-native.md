@@ -37,8 +37,8 @@ The module is `app.wasm`, as for every base; a host runs it with the app's folde
 ## Running
 
 The window is 720 by 1280 pixels at 320 dpi (360 by 640 dp) unless `SW_SCREEN=<w>x<h>@<dpi>` says otherwise. The
-frames are RGBA textures on the GPU ring, as the Android runtime's. Touches come through the same input ring as
-`android-x64`'s (`android_input_open`): a pointer on the page's canvas, `tap X Y` lines of `SW_INPUT` in Node, in
+frames are RGBA textures on the GPU ring. Touches come through an input ring of the runtime's own
+(`android_input_open`): a pointer on the page's canvas, `tap X Y` lines of `SW_INPUT` in Node, in
 the frame's pixels.
 
 ## Not in the specification

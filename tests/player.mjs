@@ -15,9 +15,8 @@
 //      and an app that is not there
 //   5. the app's state (version 2): in 1 to 4, without `state=`, nothing of it fetched (web/browser/state.js,
 //      web/state.mjs, npm/); with `state=1` and no bundle in the tree, `no-state` and the app runs as without. With
-//      STATE_IMAGE=<a machine's image, built with snapshots> and out/npm/agentfs-browser.js (tools/setup-agentfs.sh
-//      page): it is exported into the tree with the bundle, an app's save goes into the file, and a snapshot asked, listed, and gone on from in a page
-//      loaded again (STATE_MORE: more of the player's options for it, as SW_CMDLINE=<a command line with a shell>)
+//      out/npm/agentfs-browser.js (tools/setup-agentfs.sh page) put into the tree, an app's save goes into the file, and a
+//      snapshot asked for is answered `no-state`: no app has snapshots
 import { spawn } from 'node:child_process'; import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import crypto from 'node:crypto';
 import { leave } from '../web/leave.mjs';
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
@@ -200,34 +199,19 @@ const c = await chrome(gpuFlags);
     const no = await c.until((m) => m.type === 'no-state', 30000), exit = await c.until((m) => m.type === 'exit' || m.type === 'crash', 60000);
     ok(no?.player === 2 && /not served/.test(no.why) && exit?.type === 'exit' && exit.code === 0, `state=1, no bundle in the tree: no-state ("${no?.why?.replace(/ \(.*/, '')}"), ${textApp} ran as without: ${exit?.type} ${exit?.code}`);
   }
-  const image = process.env.STATE_IMAGE, made = path.join(root, 'out/npm/agentfs-browser.js');
-  if (!image) console.log('     the state of a machine: not checked (STATE_IMAGE=<a machine image built with snapshots>)');
-  else if (!fs.existsSync(made)) console.log('     the state of a machine: not checked (no out/npm/agentfs-browser.js: tools/setup-agentfs.sh page)');
+  const made = path.join(root, 'out/npm/agentfs-browser.js');
+  if (!had && !fs.existsSync(made)) console.log('     an app\'s save in its state file: not checked (no out/npm/agentfs-browser.js: tools/setup-agentfs.sh page)');
   else {
-    const r = spawn(process.execPath, [path.join(root, 'tools/web-export.mjs'), tree, '--version', version, '--no-player', image], { stdio: 'ignore' }); await new Promise((res) => r.on('close', res));
     if (!had) { fs.mkdirSync(path.dirname(bundle), { recursive: true }); fs.copyFileSync(made, bundle); }
-    // an app that is not a machine: its save in the file, not in OPFS's folder
+    // its save in the file, not in OPFS's folder
     await c.open(`app=crash&more=${encodeURIComponent('state=1&autostart=1')}`);
     const sv = await c.until((m) => m.type === 'save', 30000);
     ok(sv?.player === 2 && sv.where === 'state' && sv.name === 'test.sav', `crash, state=1: its save ${sv?.name} in ${sv?.where} (the file, not OPFS's folder)`);
-    const name = JSON.parse(fs.readFileSync(path.join(image, 'index.json'), 'utf8')).manifests[0].annotations['org.opencontainers.image.ref.name'].replace(/:.*/, '');
-    const from = requests.length;
-    await c.open(`app=${name}&more=${encodeURIComponent(`state=player-test&fresh=1&autostart=1${process.env.STATE_MORE ? `&${process.env.STATE_MORE}` : ''}`)}`);
-    const ff = await c.until((m) => m.type === 'first-frame', 120000);
-    await sleep(Number(process.env.STATE_SETTLE || 15000));   // (until it waits at its prompt)
-    let n = (await c.got()).length;
-    await c.evaluate(`send({ player: 2, type: 'snapshot' })`);
-    const snap = await c.until((m) => m.type === 'snapshot', 60000, n);
-    ok(ff && snap?.player === 2 && snap.id && snap.chunks > 0, `${name}, state=: a snapshot asked: ${snap?.id}, ${snap?.chunks} chunks copied, the machine waited ${snap?.ms} ms (${(requests.slice(from).filter((x) => x.path.endsWith('agentfs-browser.js')).map((x) => x.sent)[0] || '?')} of the bundle sent)`);
-    n = (await c.got()).length;
-    await c.evaluate(`send({ player: 2, type: 'snapshots' })`);
-    const list = await c.until((m) => m.type === 'snapshots', 10000, n);
-    ok(list?.head === snap?.id && list.list.length === 1, `  snapshots: ${list?.list.length}, the head the one taken`);
-    n = (await c.got()).length;
-    await c.evaluate(`send({ player: 2, type: 'restore', id: ${JSON.stringify(snap?.id)} })`);
-    const back = await c.until((m) => m.type === 'restored', 120000, n);
-    const text = await c.evaluate(`document.getElementById('player').contentDocument.getElementById('out').textContent`);
-    ok(back?.id === snap?.id && !(await c.got()).slice(n).some((m) => m.type === 'crash'), `  restore: the page loaded again and went on from ${back?.id} in ${back?.ms} ms; the screen's last line: ${text?.trim().split('\n').at(-1)?.slice(-40)}`);
+    for (const type of ['snapshot', 'snapshots', 'restore']) {
+      const n = (await c.got()).length; await c.evaluate(`send({ player: 2, type: '${type}' })`);
+      const no = await c.until((m) => m.type === 'no-state', 10000, n);
+      ok(no?.asked === type && /no app has snapshots/.test(no.why), `  ${type}: no-state ("${no?.why}")`);
+    }
   }
 }
 c.close(); server.kill(); clearTimeout(timeout);

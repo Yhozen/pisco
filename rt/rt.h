@@ -131,6 +131,29 @@ extern void (*rt_exit_hook)(void);   // called once when the process ends, befor
 void rt_exit_process(u32 code);       // core.c: the hook, then the host ends the process
 
 // ---- memory ----
+// This thread may do anything to [at, at + size) from here on. V8 checks a thread's atomics, fills and copies against its
+// own note of the memory's size, which can be older than the memory (docs/memory.md, "Why ahead"): memory.size reads that
+// note, and memory.grow(0) renews it. Called for every block and region the runtime takes, before it is written.
+static inline void rt_memory_seen(u64 at, u64 size) {
+#ifdef __wasm__
+  if (at + size > (u64)__builtin_wasm_memory_size(0) * 65536) __builtin_wasm_memory_grow(0, 0);
+#else
+  (void)at; (void)size;
+#endif
+}
+static inline void *rt_block_seen(void *p, size_t n) { if (p) rt_memory_seen((u64)(uptr)p, n); return p; }
+static inline void *rt_malloc(size_t n) { return rt_block_seen(malloc(n), n); }
+static inline void *rt_aligned_alloc(size_t align, size_t n) { return rt_block_seen(aligned_alloc(align, n), n); }
+static inline void *rt_realloc(void *p, size_t n) { return rt_block_seen(realloc(p, n), n); }   // (its own copy into a new block is the library's, before this)
+static inline void *rt_calloc(size_t count, size_t each) {   // the library's fills the block at once: here between the two
+  size_t n; if (__builtin_mul_overflow(count, each, &n)) n = (size_t)-1;   // (malloc refuses it, and says so in errno)
+  void *p = rt_malloc(n); __asm__("" : "+r"(p));   // (or the compiler makes the library's calloc of the two again)
+  return p ? memset(p, 0, n) : 0;
+}
+#define malloc(n) rt_malloc(n)
+#define calloc(count, each) rt_calloc(count, each)
+#define realloc(p, n) rt_realloc(p, n)
+#define aligned_alloc(align, n) rt_aligned_alloc(align, n)
 u64 rt_memory_end(void);              // the end of the memory handed out so far (the module's own goes on past it)
 u64 rt_memory_take(u64 size, u64 align, u64 *from); int rt_memory_past(u64 top);   // rt/core.c: the only ones that grow it
 u64 rt_valloc(u64 size, u64 align); // zeroed guest memory: VirtualAlloc's, threads' stacks, TEBs

@@ -37,7 +37,7 @@
 import { shadows } from './shadow.js';
 import { GPU } from './cmd.gen.js';
 
-export const WRITE_ONLY = 0x40000000, REPORTED = 0x10000000, CBV_TAIL = 0x80000000;
+export const WRITE_ONLY = 0x40000000, REPORTED = 0x10000000, CBV_TAIL = 0x80000000, READ_LATE = 0x08000000;
 // ranges [a, e) of a buffer's bytes, sorted and apart: with one more, without one, and the parts of one that are in
 // the list (inside) or in none of it
 export const rangesWith = (l, a, e) => { const out = []; for (const [x, y] of l) { if (y < a || x > e) out.push([x, y]); else { a = Math.min(a, x); e = Math.max(e, y); } } out.push([a, e]); return out.sort((p, q) => p[0] - q[0]); };
