@@ -38,6 +38,25 @@ defaults are 256 threads (256 x 256 x 64) and 16 KiB. A host asks its device for
 `web/gpu/compute-limits.js`), or for what the adapter has where that is less. A shader over the device's limits does
 not run: the log names the shader, the limit and what it needs.
 
+## A table of constants
+
+A shader's immediate constant buffer (`dcl_immediateConstantBuffer`, up to 4,096 rows) is a `const` of the module,
+`icb`, read through a function, `_icb(<row>)`.
+
+- **Never a private variable.** Tint makes one of those a local array of the entry point in Metal's language, filled
+  for each pixel, and as a `const` it is one `constant` of the module. Measured on 2026-12-22 in Chrome 159 on an M1,
+  1280x720 filled 4 times by a shader that reads a table of 256 rows twice: 32.9 ms as a private variable, 0.05 ms as
+  a constant. In SPIR-V Tint writes both as one private variable of the module, and SwiftShader takes the same time
+  for both. What it writes for Direct3D 12 was not looked at.
+- **Read through a function**, because WGSL evaluates an element of a `const` at a constant row while the shader is
+  made, and what is worked out from it: a row that is a NaN or an infinity as a float would refuse the shader. A
+  function's argument is known only when it runs.
+- **A row past the end gives zeros**, as in any constant buffer (the Direct3D 11.3 functional specification, 7.5 and
+  7.5.1).
+- **A table of more than 2,047 rows** is constants of 1,024 rows, `icb0`, `icb1` and on: an array's constructor may
+  have 2,047 elements in WGSL, and Tint refuses to read a constant of more than 32,768 bytes. (It refuses a private
+  variable of that size too, so Chrome did not take these shaders before.)
+
 ## Inputs and outputs addressed by a register
 
 A range of inputs or outputs that an instruction indexes with a register (`dcl_indexRange`, as in `v[r0.x + 1]`) is
@@ -194,7 +213,7 @@ up, where a GPU that reorders float operations may overflow and the instructions
   shader forever stops answering).
 - `tests/run.sh dxbcdiff`: our shaders (`fixtures/dxbc/diff.asm`, written by hand in the assembly of
   `tools/dxbc-wgsl/dxbc-asm.mjs`: an indexed blur, clip distances in both stages, shadow taps with offsets, every
-  texture kind, the edge values, flow control, derivatives, syncs in control flow) and 300 random ones
+  texture kind, the edge values, tables of constants, flow control, derivatives, syncs in control flow) and 300 random ones
   (`tools/dxbc-wgsl/dxbc-gen.mjs`), on SwiftShader. `tests/run.sh dxbcgame`: a game's own shaders (`DXBC_GAME`), on
   the machine's GPU.
 
