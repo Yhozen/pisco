@@ -44,6 +44,17 @@ by drawing itself, as if no device could: <code>GenerateMips</code>, resolves, s
 access view. It now does them where the device has the feature. A device without it draws nothing into such a target,
 as before.</p>
 
+<h3>Textures are read in the format of their view <span class="d">2026-12-21</span><span class="tag">PR #458</span></h3>
+<p>Direct3D 11 lets a program write a texture in one format and read the same bits in another. The browser has no such views,
+and the page read the texture in its own format without a word: 16-bit floats where the program meant fractions, and a
+wrong picture. Rise of the Tomb Raider reads the marks in its snow so, as <code>R16G16_UNORM</code>; now they appear.</p>
+<ul>
+<li><b>A view of another format of the same size</b> is read through a copy with the same bits, made again when the texture was written since (<a href="https://github.com/Yhozen/pisco/blob/main/docs/spec/shaders.md#storage-textures">docs/spec/shaders.md</a>).</li>
+<li><b>A filter on 16-bit normalized formats</b>, and <b>a depth buffer's stencil</b>, are read through copies as well.</li>
+<li><b>A pair of formats without a copy</b> is named once in the log. The page's log counts the copies and their bytes a frame.</li>
+<li><b><code>tests/run.sh d3d11views d3d11viewsgfx</code></b> reads nine views of four textures by loads and by a filter, and compares each texel.</li>
+</ul>
+
 <h3>Compute shaders add to texels and store integers into any 4-byte texture <span class="d">2026-12-21</span><span class="tag">PR #456</span></h3>
 <p>Two things a Direct3D 11 compute shader does with a texture have no counterpart in the browser's shaders. It adds to a
 texel atomically (<code>InterlockedAdd</code> on a <code>RWTexture2D</code>), and it stores 32-bit integers through an <code>R32_UINT</code> view of a
