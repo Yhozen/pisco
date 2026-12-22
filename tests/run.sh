@@ -509,7 +509,8 @@
 #   d3d11views  tests/gfx/d3d11-views.sh: Direct3D 11's textures seen through views (docs/spec/shaders.md), a program of
 #            our own, in Node (needs llvm-mingw and the built tools)
 #   d3d11viewsgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): a pixel shader writes textures of
-#            five formats, compute shaders integers into textures of four, and atomics; all read back and compared
+#            five formats, compute shaders integers into textures of four, and atomics; nine views of other formats
+#            are read, by loads and through a filter, and a stencil; all read back and compared
 #            (needs Chrome too)
 #   d3d11pipes  tests/gfx/d3d11-pipes.sh: a Direct3D 11 program that keeps meeting new pipeline states, as a game does
 #            while it plays (docs/rendering.md#pipelines), on fixtures/d3d11-pipes, for both widths: 400 pipelines
