@@ -27,7 +27,7 @@ check() { # check <way>: what is left a moment after run-chrome has ended (Chrom
 mkdir "$d/duration" "$d/head" "$d/term" "$d/hup" "$d/chrome"
 TMPDIR=$d/duration DURATION=1 node tools/run-chrome.mjs > "$d/duration.txt" 2>&1; code=$?
 [ $code = 0 ] || { echo "duration: status $code, not 0"; wrong=1; }; check duration
-TMPDIR=$d/head node tools/run-chrome.mjs 2> /dev/null | head -3 > "$d/head.txt"; check head
+TMPDIR=$d/head node tools/run-chrome.mjs 2> "$d/head.err" | head -3 > "$d/head.txt"; check head; grep '^run-chrome: ' "$d/head.err"
 for way in term:TERM:143 hup:HUP:129; do IFS=: read -r w sig want <<< "$way"
   TMPDIR=$d/$w node tools/run-chrome.mjs > "$d/$w.txt" 2>&1 & pid=$!; lines "$d/$w.txt" $w; kill -$sig $pid; wait $pid 2>/dev/null; code=$?
   [ $code = $want ] || { echo "$w: status $code, not $want"; wrong=1; }; check $w; done

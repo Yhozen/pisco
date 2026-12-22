@@ -104,8 +104,16 @@ const done = async (code) => {
   await chromeEnded; clearTimeout(slow); removeProfile();
   leave(code);
 };
-// (its helpers end a moment after it, and may still write: tried again for 2 s)
-const removeProfile = () => { if (!keepProfile) try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 10 }); } catch {} };
+// Its helpers end a moment after it, and may still write: tried again until the folder is gone, 2 s at most. (Not with
+// rmSync's own maxRetries: it gave up at times while another process made and took away files there)
+const removeProfile = () => {
+  for (const end = Date.now() + 2000; !keepProfile;) {
+    let why = 'it came back'; try { fs.rmSync(profile, { recursive: true, force: true }); } catch (e) { why = e.message; }
+    if (!fs.existsSync(profile)) return;
+    if (Date.now() > end) { console.error(`run-chrome: ${profile} is left: ${why}`); return; }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+  }
+};
 // However this program ends (an error nobody caught, say), its Chrome does not outlive it: this one, by its handle, no other
 process.on('exit', () => { if (chrome.exitCode === null && chrome.signalCode === null) { chrome.kill('SIGKILL'); removeProfile(); } });
 // Nobody reads the output any more (`| head`): the next line is an error, and the run ends as at a signal
