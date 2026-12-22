@@ -504,6 +504,14 @@ What it brought to the runtime so far:
 
 ## Known limits
 
+- `tests/run.sh bigapp` sometimes hangs in CI, in the half with Chrome: a page prints nothing and is stopped after 600 s.
+  Seen three times: twice on 2026-12-21 (runs 50854755758 and 50906494163, two branches with nothing in common), and
+  on 2026-12-22 (run 50973858052, first attempt), the first since the step says which page it was. That was the second
+  of `pisco open`'s three, the one that reads ranges. The server logs each request as it has read it, and had logged
+  none: the page's own address was never asked for, or the request did not reach the server whole. So it was not
+  bigread, nor the reading of large files. `run-chrome` says "the page was opened" as soon as it has sent
+  `Page.navigate`; it does not wait for Chrome's answer. The build and the half in Node passed that time, and the same
+  commit passed when run again. Cause not known; next to look at: what Chrome answers to `Page.navigate`.
 - A movie Bink 2 plays through DirectSound loses about a second of its sound on a virtual clock, at other places in
   each run; on the host's clock it is whole. Cause not known ([spec/sessions.md](spec/sessions.md), Time).
 - 64-bit exceptions resume at the landing pads the lifter finds: GCC / LLVM LSDA, C scope tables, MSVC FH3 catch
