@@ -755,17 +755,19 @@ memgrow() { # fixtures/memgrow, several times: what it looks for depends on when
   done
   local last said="" n way late runs
   last=$(tail -1 <<<"$got")
-  # fixtures/memgrow/note.c: a thread whose note of the memory's size is old. `blocks` must never trap; of the others it
-  # is said how often they do (what the runtime does not cover, docs/memory.md)
+  # fixtures/memgrow/note.c: a thread whose note of the memory's size is old. `blocks` must never trap, and `full` must
+  # get the memory's last pages; of the others it is said how often they trap (what the runtime does not cover, docs/memory.md)
   "$MINGW/bin/x86_64-w64-mingw32-clang" -O1 -Wall fixtures/memgrow/note.c -o $d/note.exe || return 1
   for w in wasm32 wasm64; do
     [ $w = wasm32 ] || [ -d "${WASM64_SYSROOT:-$HOME/tools/wasm64-sysroot-34.1}" ] || continue
-    BASE=windows-x64 WIDTH=$w tools/build-app.sh $d/note.exe $d/note-$w > $d/note-$w.build.log 2>&1 || { echo "memgrow: note $w build failed ($d/note-$w.build.log)"; return 1; }
+    # (with the reserve of before, 32 MiB certain, which these cases pass: the real one would hide what they look for;
+    # `full` with the real one)
+    OPT="-O2 -DRESERVE_MIB=64" BASE=windows-x64 WIDTH=$w tools/build-app.sh $d/note.exe $d/note-$w > $d/note-$w.build.log 2>&1 && BASE=windows-x64 WIDTH=$w tools/build-app.sh $d/note.exe $d/note-$w-full >> $d/note-$w.build.log 2>&1 || { echo "memgrow: note $w build failed ($d/note-$w.build.log)"; return 1; }
     said="$said; $w:"
-    for way in blocks stos add memset store; do
-      n=0; late=0; runs=5; [ $way = blocks ] && runs=40   # (without what it checks, 1 of 5 trapped on CI's machine)
+    for way in blocks full stos add memset store; do
+      n=0; late=0; runs=5; [ $way = full ] && runs=1; [ $way = blocks ] && runs=40   # (without what it checks, 15 of 40 trapped on CI's machine)
       for i in $(seq $runs); do
-        got=$(SW_STRICT=1 timeout 120 node web/run-node.mjs $d/note-$w/app.wasm $d/note.exe $way 2>&1) && continue
+        got=$(SW_STRICT=1 timeout 120 node web/run-node.mjs $d/note-$w$([ $way = full ] && echo -full)/app.wasm $d/note.exe $way 2>&1) && continue
         case $got in
           *"memory access out of bounds"*) n=$((n + 1)); echo "note $w $way, run $i: $(head -3 <<<"$got" | tr '\n' ' ' | cut -c1-300)" ;;
           *"came too late"*) late=$((late + 1)) ;;
@@ -773,10 +775,10 @@ memgrow() { # fixtures/memgrow, several times: what it looks for depends on when
         esac
       done
       said="$said $way $n of $runs$([ $late = 0 ] || echo " ($late too late)")"
-      [ $way != blocks ] || [ $n = 0 ] || ok=1
+      case $way in blocks|full) [ $n = 0 ] || ok=1 ;; esac
     done
   done
-  echo "memgrow: 64-bit and 32-bit, three runs each: $last; an old note of the memory's size, runs that trapped$said"
+  echo "memgrow: 64-bit and 32-bit, three runs each: $last; an old note of the memory's size and a small reserve, runs that trapped$said"
   return $ok
 }
 win32api() {
@@ -851,6 +853,11 @@ $key	CurrentBuildNumber	sz	$build"
   if ! cmp -s $d/got-virtual.txt fixtures/win64api/expected.txt; then echo "win64api: on the virtual clock differs from fixtures/win64api/expected.txt (< ours, > expected):"; diff $d/got-virtual.txt fixtures/win64api/expected.txt | head -12; return 1; fi
   if cmp -s $d/got.txt fixtures/win64api/expected.txt; then echo "win64api: $(wc -l < fixtures/win64api/expected.txt) lines (Windows 10.0.19045 everywhere it is told, random bytes, a pipe's server end, the system's other answers, the window's and the devices', what a window hears when it comes to the front, whose messages a thread gets, the names of keys, the screen as DXGI's output, a version resource through version.dll) as expected, on both clocks"
   else echo "win64api: differs from fixtures/win64api/expected.txt (< ours, > expected):"; diff $d/got.txt fixtures/win64api/expected.txt | head -12; return 1; fi
+  # the same program for 32 bits: the lines of functions both bases share. The rest is the 64-bit base's own, so no SW_STRICT
+  BASE=windows-x86 tools/build-app.sh $d/win64api-32.exe $d/wasm-32 > out/win64api-32.build.log 2>&1 || { echo "win64api, 32 bits: build failed (out/win64api-32.build.log)"; return 1; }
+  SW_STRICT=0 SW_REGISTRY= timeout 120 node web/run-node.mjs $d/wasm-32/app.wasm $d/win64api-32.exe > $d/got-32.txt 2>&1
+  if grep -Fxf $d/got-32.txt fixtures/win64api/shared-32.txt | cmp -s - fixtures/win64api/shared-32.txt; then echo "win64api, 32 bits: the $(($(wc -l < fixtures/win64api/shared-32.txt))) lines of shared functions are the same"
+  else echo "win64api, 32 bits: missing of fixtures/win64api/shared-32.txt:"; grep -vFxf $d/got-32.txt fixtures/win64api/shared-32.txt | head -12; return 1; fi
 }
 win64libs() {
   local d=out/win64libs got
@@ -1219,7 +1226,7 @@ for s in ${*:-$default}; do case $s in
   win64)  step win64 win64 ;;
   seh32)  if [ -x "$MINGW/bin/clang" ] && [ -x "$MINGW/bin/lld-link" ]; then LINES_SHOWN=3 step seh32 seh32; else echo "skip  seh32: no llvm-mingw in MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   seh32dll) if [ -f "$VC110/msvcr110.dll" ] && [ -f "$VC110/msvcp110.dll" ]; then LINES_SHOWN=4 step seh32dll seh32dll; else echo "skip  seh32dll: no msvcr110.dll and msvcp110.dll in VC110=$VC110 (the x86 files of Microsoft's Visual C++ 2012 redistributable: not ours to ship)"; fi ;;
-  win64api) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then step win64api win64api; else echo "skip  win64api: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
+  win64api) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then LINES_SHOWN=2 step win64api win64api; else echo "skip  win64api: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   win64libs) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then step win64libs win64libs; else echo "skip  win64libs: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   ucrt)   if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then LINES_SHOWN=3 step ucrt ucrt; else echo "skip  ucrt: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   dos)    step dos bash tests/dos.sh ;;

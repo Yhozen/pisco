@@ -39,6 +39,7 @@ SHRegGetUSValueA: 0, type 4, 7; a value not there, a default given: 0, 9; a key 
 HidD_GetHidGuid: GUID_DEVINTERFACE_HID; its devices: a set; SetupDiEnumDeviceInterfaces, the first: 0 (error 259); the set destroyed: 1
 InternetGetConnectedState: 0, flags 0x0; InternetOpenA: a session; InternetOpenUrlA: NULL (error 12007); InternetCloseHandle: 1, again 0 (error 6)
 GetIpForwardTable: 232; with no size: 87
+240 threads, eight at a time: 240 ended with their code; a new stack not zero: 0; at most 32 places for their stacks: yes (0 too many); the memory between two regions, below 160 MiB: yes (0 too many)
 SetWindowPlacement, shown normal at 10,20 400x300: 1; the window at 10,20 400x300, visible; GetSystemMenu of a window without WS_SYSMENU: NULL
 IntersectRect: 1, 5,5,10,10; inside one: 1, 2,2,3,3; of two that share nothing: 0, 0,0,0,0
 mouse_event, a motion of 0, 0: the cursor is where it was

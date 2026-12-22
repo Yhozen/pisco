@@ -156,8 +156,8 @@ static inline void *rt_calloc(size_t count, size_t each) {   // the library's fi
 #define aligned_alloc(align, n) rt_aligned_alloc(align, n)
 u64 rt_memory_end(void);              // the end of the memory handed out so far (the module's own goes on past it)
 u64 rt_memory_take(u64 size, u64 align, u64 *from); int rt_memory_past(u64 top);   // rt/core.c: the only ones that grow it
-u64 rt_valloc(u64 size, u64 align); // zeroed guest memory, never freed (VirtualAlloc, stacks, TEBs)
-void rt_vfree(u64 addr);
+u64 rt_valloc(u64 size, u64 align); // zeroed guest memory: VirtualAlloc's, threads' stacks, TEBs
+void rt_vfree(u64 addr);            // gives it back: VirtualFree's, an ended thread's stack in a 64-bit app (process.c); a TEB never
 void rt_zero_pages(u64 at, u64 size); // whole pages, writing only those that are not zero (rt/core.c)
 // where a Windows app's memory is (kernel32.c; SW_D3D11_STATS prints it): the heap functions' blocks (the bytes asked
 // for, now and at most), VirtualAlloc's regions (reserved, committed), file mappings (a mapped file is a copy)
