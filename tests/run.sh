@@ -545,7 +545,8 @@
 #   d3d11views  tests/gfx/d3d11-views.sh: Direct3D 11's textures seen through views (docs/spec/shaders.md), a program of
 #            our own, in Node (needs llvm-mingw and the built tools)
 #   d3d11viewsgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): a pixel shader writes textures of
-#            five formats, compute shaders integers into textures of four, and atomics; all read back and compared
+#            five formats, compute shaders integers into textures of four, and atomics; nine views of other formats
+#            are read, by loads and through a filter, and a stencil; all read back and compared
 #            (needs Chrome too)
 #   d3d11pipes  tests/gfx/d3d11-pipes.sh: a Direct3D 11 program that keeps meeting new pipeline states, as a game does
 #            while it plays (docs/rendering.md#pipelines), on fixtures/d3d11-pipes, for both widths: 400 pipelines
@@ -878,6 +879,11 @@ ucrt() {
   grep -q 'assertion failed: lives == 9 (cat.c:42)' $d/assert.txt || { echo "ucrt start: a failed assertion does not end it with its text"; return 1; }
   if cmp -s $d/start-got.txt fixtures/ucrt/start.txt; then echo "ucrt start: $(wc -l < fixtures/ucrt/start.txt) lines (_dup2, freopen, _sprintf_p, swscanf, numbers as text, strtok_s, _beginthread, terminate) as documented"
   else echo "ucrt start: differs from fixtures/ucrt/start.txt (< ours, > expected):"; diff $d/start-got.txt fixtures/ucrt/start.txt | head -12; return 1; fi
+  # the same program for 32 bits: the same lines, but _isatty's, which sets no errno there
+  BASE=windows-x86 tools/build-app.sh $d/start32.exe $d/start32-wasm > out/ucrt-start32.build.log 2>&1 || { echo "ucrt start, 32 bits: build failed (out/ucrt-start32.build.log)"; return 1; }
+  SW_STRICT=1 timeout 120 node web/run-node.mjs $d/start32-wasm/app.wasm $d/start32.exe > $d/start32-got.txt 2>&1
+  if diff <(grep -v '^_isatty' $d/start32-got.txt) <(grep -v '^_isatty' fixtures/ucrt/start.txt) > $d/32.diff; then echo "ucrt start, 32 bits: the same lines"
+  else echo "ucrt start, 32 bits: differs (< ours, > expected):"; head -12 $d/32.diff; return 1; fi
 }
 linux() {
   local d=out/linux-hello
@@ -1304,7 +1310,7 @@ for s in ${*:-$default}; do case $s in
   seh32dll) if [ -f "$VC110/msvcr110.dll" ] && [ -f "$VC110/msvcp110.dll" ]; then LINES_SHOWN=4 step seh32dll seh32dll; else echo "skip  seh32dll: no msvcr110.dll and msvcp110.dll in VC110=$VC110 (the x86 files of Microsoft's Visual C++ 2012 redistributable: not ours to ship)"; fi ;;
   win64api) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then step win64api win64api; else echo "skip  win64api: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   win64libs) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then step win64libs win64libs; else echo "skip  win64libs: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
-  ucrt)   if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then step ucrt ucrt; else echo "skip  ucrt: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
+  ucrt)   if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then LINES_SHOWN=3 step ucrt ucrt; else echo "skip  ucrt: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   dos)    step dos bash tests/dos.sh ;;
   atari2600) step atari2600 bash tests/atari2600.sh ;;
   atari800xl) step atari800xl bash tests/atari800xl.sh ;;

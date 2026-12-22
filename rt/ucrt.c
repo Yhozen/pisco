@@ -328,41 +328,42 @@ static u32 number_text(char out[66], u64 v, u32 radix, int negative) {
   out[k] = 0; return k;
 }
 static void put_chars(u64 to, const char *t, u32 n, int wide) { for (u32 i = 0; i < n; i++) if (wide) M16(to + 2 * i) = (u8)t[i]; else M8(to + i) = (u8)t[i]; }
-static void number_to(Cpu *c, u64 v, int negative, int wide) {
-  char t[66]; u32 n = number_text(t, v, (u32)ARG(2), negative && (u32)ARG(2) == 10);
-  put_chars(ARG(1), t, n + 1, wide); if (!n) crt_error(c, 22); RET(ARG(1));
+// (text, base and size are the caller's to find: after a 64-bit value they are one place further on in a 32-bit app)
+static void number_to(Cpu *c, u64 v, int negative, int wide, u64 to, u32 radix) {
+  char t[66]; u32 n = number_text(t, v, radix, negative && radix == 10);
+  put_chars(to, t, n + 1, wide); if (!n) crt_error(c, 22); RET(to);
 }
-static void number_to_s(Cpu *c, u64 v, int negative, int wide) {
-  char t[66]; u64 to = ARG(1), size = ARG(2);
+static void number_to_s(Cpu *c, u64 v, int negative, int wide, u64 to, u64 size, u32 radix) {
+  char t[66];
   if (!to || !size) { RET(crt_error(c, 22)); return; }
-  u32 n = number_text(t, v, (u32)ARG(3), negative && (u32)ARG(3) == 10), e = !n ? 22 : n >= size ? 34 : 0;
+  u32 n = number_text(t, v, radix, negative && radix == 10), e = !n ? 22 : n >= size ? 34 : 0;
   put_chars(to, e ? "" : t, e ? 1 : n + 1, wide); RET(crt_error(c, e));
 }
 // (an int's bits in another base than 10: 32 of them)
 #define INT_ARG(radix) ((u32)(radix) == 10 ? (u64)(s64)(s32)ARG(0) : (u64)(u32)ARG(0)), (s32)ARG(0) < 0
-IMP(ucrtbase, _itoa) { number_to(c, INT_ARG(ARG(2)), 0); }
-IMP(ucrtbase, _itoa_s) { number_to_s(c, INT_ARG(ARG(3)), 0); }
-IMP(ucrtbase, _ltoa) { number_to(c, INT_ARG(ARG(2)), 0); }
-IMP(ucrtbase, _ltoa_s) { number_to_s(c, INT_ARG(ARG(3)), 0); }
-IMP(ucrtbase, _ultoa) { number_to(c, (u32)ARG(0), 0, 0); }
-IMP(ucrtbase, _ultoa_s) { number_to_s(c, (u32)ARG(0), 0, 0); }
-IMP(ucrtbase, _i64toa) { number_to(c, ARG(0), (s64)ARG(0) < 0, 0); }
-IMP(ucrtbase, _i64toa_s) { number_to_s(c, ARG(0), (s64)ARG(0) < 0, 0); }
-IMP(ucrtbase, _ui64toa) { number_to(c, ARG(0), 0, 0); }
-IMP(ucrtbase, _ui64toa_s) { number_to_s(c, ARG(0), 0, 0); }
-IMP(ucrtbase, _itow) { number_to(c, INT_ARG(ARG(2)), 1); }
-IMP(ucrtbase, _itow_s) { number_to_s(c, INT_ARG(ARG(3)), 1); }
-IMP(ucrtbase, _ltow) { number_to(c, INT_ARG(ARG(2)), 1); }
-IMP(ucrtbase, _ltow_s) { number_to_s(c, INT_ARG(ARG(3)), 1); }
-IMP(ucrtbase, _ultow) { number_to(c, (u32)ARG(0), 0, 1); }
-IMP(ucrtbase, _ultow_s) { number_to_s(c, (u32)ARG(0), 0, 1); }
-IMP(ucrtbase, _i64tow) { number_to(c, ARG(0), (s64)ARG(0) < 0, 1); }
-IMP(ucrtbase, _i64tow_s) { number_to_s(c, ARG(0), (s64)ARG(0) < 0, 1); }
-IMP(ucrtbase, _ui64tow) { number_to(c, ARG(0), 0, 1); }
-IMP(ucrtbase, _ui64tow_s) { number_to_s(c, ARG(0), 0, 1); }
+IMP(ucrtbase, _itoa) { number_to(c, INT_ARG(ARG(2)), 0, ARG(1), (u32)ARG(2)); }
+IMP(ucrtbase, _itoa_s) { number_to_s(c, INT_ARG(ARG(3)), 0, ARG(1), ARG(2), (u32)ARG(3)); }
+IMP(ucrtbase, _ltoa) { number_to(c, INT_ARG(ARG(2)), 0, ARG(1), (u32)ARG(2)); }
+IMP(ucrtbase, _ltoa_s) { number_to_s(c, INT_ARG(ARG(3)), 0, ARG(1), ARG(2), (u32)ARG(3)); }
+IMP(ucrtbase, _ultoa) { number_to(c, (u32)ARG(0), 0, 0, ARG(1), (u32)ARG(2)); }
+IMP(ucrtbase, _ultoa_s) { number_to_s(c, (u32)ARG(0), 0, 0, ARG(1), ARG(2), (u32)ARG(3)); }
+IMP(ucrtbase, _i64toa) { number_to(c, ARG64(0), (s64)ARG64(0) < 0, 0, AFTER64(1), (u32)AFTER64(2)); }
+IMP(ucrtbase, _i64toa_s) { number_to_s(c, ARG64(0), (s64)ARG64(0) < 0, 0, AFTER64(1), AFTER64(2), (u32)AFTER64(3)); }
+IMP(ucrtbase, _ui64toa) { number_to(c, ARG64(0), 0, 0, AFTER64(1), (u32)AFTER64(2)); }
+IMP(ucrtbase, _ui64toa_s) { number_to_s(c, ARG64(0), 0, 0, AFTER64(1), AFTER64(2), (u32)AFTER64(3)); }
+IMP(ucrtbase, _itow) { number_to(c, INT_ARG(ARG(2)), 1, ARG(1), (u32)ARG(2)); }
+IMP(ucrtbase, _itow_s) { number_to_s(c, INT_ARG(ARG(3)), 1, ARG(1), ARG(2), (u32)ARG(3)); }
+IMP(ucrtbase, _ltow) { number_to(c, INT_ARG(ARG(2)), 1, ARG(1), (u32)ARG(2)); }
+IMP(ucrtbase, _ltow_s) { number_to_s(c, INT_ARG(ARG(3)), 1, ARG(1), ARG(2), (u32)ARG(3)); }
+IMP(ucrtbase, _ultow) { number_to(c, (u32)ARG(0), 0, 1, ARG(1), (u32)ARG(2)); }
+IMP(ucrtbase, _ultow_s) { number_to_s(c, (u32)ARG(0), 0, 1, ARG(1), ARG(2), (u32)ARG(3)); }
+IMP(ucrtbase, _i64tow) { number_to(c, ARG64(0), (s64)ARG64(0) < 0, 1, AFTER64(1), (u32)AFTER64(2)); }
+IMP(ucrtbase, _i64tow_s) { number_to_s(c, ARG64(0), (s64)ARG64(0) < 0, 1, AFTER64(1), AFTER64(2), (u32)AFTER64(3)); }
+IMP(ucrtbase, _ui64tow) { number_to(c, ARG64(0), 0, 1, AFTER64(1), (u32)AFTER64(2)); }
+IMP(ucrtbase, _ui64tow_s) { number_to_s(c, ARG64(0), 0, 1, AFTER64(1), AFTER64(2), (u32)AFTER64(3)); }
 // (what was asked, file, line): an assertion of the app's own that failed. abort's end, with its text
 IMP(ucrtbase, _wassert) { char *what = rt_narrow(GWSTR(ARG(0))), *file = rt_narrow(GWSTR(ARG(1))); rt_fatal("assertion failed: %s (%s:%u)", what, file, (u32)ARG(2)); }
-IMP(ucrtbase, _atoi64) { RET(strtoll(GSTR(ARG(0)), 0, 10)); }
+IMP(ucrtbase, _atoi64) { RET64(strtoll(GSTR(ARG(0)), 0, 10)); }
 // (text or 0, separators, &where): strtok with its place in the caller's hands; without separators or a place, or with
 // neither a text nor a place to go on from, NULL and EINVAL
 IMP(ucrtbase, strtok_s) {
@@ -385,7 +386,7 @@ static void wide_n(Cpu *c, int append) {
   u64 at = 0; if (append) while (at < size && d[at]) at++;
   if (at == size || (!ARG(2) && n)) { d[0] = 0; RET(crt_error(c, 22)); return; }
   u64 l = 0; if (n) while (l < n && s[l] && at + l < size) l++;
-  if (at + l >= size) { if (n != ~0ull) { d[0] = 0; RET(crt_error(c, 34)); return; } l = size - 1 - at; memcpy(d + at, s, l * 2); d[at + l] = 0; RET(80); return; }
+  if (at + l >= size) { if (n != GUEST_SIZE_MAX) { d[0] = 0; RET(crt_error(c, 34)); return; } l = size - 1 - at; memcpy(d + at, s, l * 2); d[at + l] = 0; RET(80); return; }
   memcpy(d + at, s, l * 2); d[at + l] = 0; RET(0);
 }
 IMP(ucrtbase, wcsncpy_s) { wide_n(c, 0); }
@@ -398,7 +399,7 @@ IMP(ucrtbase, mbstowcs_s) {
   if ((!to) != (!size) || !ARG(3)) { if (to && size) M16(to) = 0; RET(crt_error(c, 22)); return; }
   while (s[l] && (!to || (l < n && l < size))) l++;
   int cut = to && l >= size;
-  if (cut) { if (n != ~0ull) { M16(to) = 0; RET(crt_error(c, 34)); return; } l = size - 1; }
+  if (cut) { if (n != GUEST_SIZE_MAX) { M16(to) = 0; RET(crt_error(c, 34)); return; } l = size - 1; }
   if (to) { for (u64 i = 0; i < l; i++) M16(to + 2 * i) = s[i]; M16(to + 2 * l) = 0; }
   if (done) MP(done) = l + 1;
   RET(cut ? 80 : 0);
