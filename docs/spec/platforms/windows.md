@@ -179,7 +179,8 @@ holds the clock instead:
   first read, and falls behind it by what did not pass.
 - The sound is mixed up to this clock. While it stands nothing more is mixed: the host plays what it has (50 ms),
   then silence, and the sound goes on from where it was. So what an app times by its sound's position (a film's
-  picture) stays in step with what it times by the clock.
+  picture) stays in step with what it times by the clock. (The page then has the mixer mix a little faster, by 2 in
+  1000 at most, until the 50 ms are there again: web/browser/audio-worklet.js.)
 - Time the frame thread asks for passes: its `Sleep`, and a wait of its own that ends by its time-out or by a
   waitable timer, add their time to what may pass in that frame. An app that shows a picture and sleeps two seconds gets its two seconds.
 - An app that waits for time by reading the clock: once the frame thread has read the standing clock 16,384 times
