@@ -23,6 +23,7 @@ import { isExplicit } from './records.js';
 import { translate, isDxbc, withoutClipDistances, typedBytes, typedView, typedFault, texelWords, texelSize, earlyDepth, EARLY_DEPTH } from './dxbc2wgsl.js';
 import { isSpirv, shaderDigest, psoTrailer, specValue } from './spirv.js';
 import { passProbe as makePassProbe } from './probe.js';
+import { groupCheck } from './group-check.js';
 import { pipelinePolicy, pipelineStats, keyOf, stageNames, parseName, PipelineRecord, FrameBudget, warmUp, pixelIo, vertexFor, commonState, guessDescriptor, isPatches } from './pipelines.js';
 // (the name of the fragment stage that has no output: no shader's digest)
 const NO_OUTPUT = 'none';
@@ -174,10 +175,13 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   const probe = passProbe ? makePassProbe(passProbe, { device, log }) : null, viewOf = new WeakMap(); // (?passprobe: probe.js)
   // (the first 20, then each other first line once: a later kind of error is not hidden behind an early one's repeats)
   let errorKinds = 0;
+  const refused = (m) => { errors.count++; const k = 'a bind group was refused'; errors.kinds[k] = (errors.kinds[k] ?? 0) + 1; log(m); };
   device.onuncapturederror = (e) => {
     const m = e.error.message, k = m.split('\n')[0].replace(/\d+/g, '#'), known = k in errors.kinds;
     if (errors.count++ < 20 || (!known && errorKinds < 50)) log(`gpu: WebGPU error: ${m}`);
     if (known || errorKinds++ < 50) errors.kinds[k] = (errors.kinds[k] ?? 0) + 1;
+    // (the first error: a group may be at fault. All are made again, each checked: group-check.js)
+    if (!checked.on) { checked.on = true; groupAge++; sweepGroups(true); }
   };
   const ctx = canvas.getContext('webgpu'), canvasFormat = navigator.gpu.getPreferredCanvasFormat();
   // (the canvas's sRGB view: what present writes through when it averages a frame as light)
@@ -211,7 +215,13 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // end {bg, used}, used the frame it was last asked for. Every 64 presents the groups not asked for in them are
   // dropped, a destroyed resource's among them, and the maps left empty. A key string made and hashed each draw was
   // the largest cost of a draw whose set changed from the last)
-  const groupTree = new Map(), GROUP = Symbol('group'); let groupFrame = 0, groupLeaves = 0;
+  const checked = groupCheck({ device, log: refused });
+  // (a refused group's shaders, and what each of its slots held)
+  const whoOf = (pl, group, entries, ks, list) => `shaders ${pl.stages.map((x) => x?.digest ?? '-').join(' ')}, group ${group}: ` + entries.map(({ binding, resource: x }, j) => {
+    const { b, type } = list[ks[j]], i = viewOf.get(x), slot = { cbv: 'b', srv: 't', uav: 'u', sampler: 's' }[b.kind] ?? b.kind;
+    return `${binding} (${slot}${b.register}${type ? ` as ${type}` : ''}): ${i ? `${i.r.format} ${i.r.width}x${i.r.height}x${i.r.depth}, level ${i.mip}, layer ${i.slice}, ${i.r.samples || 1} samples` : x.buffer ? `a buffer of ${x.buffer.size} bytes, ${x.size ?? 'the rest'} from ${x.offset ?? 0}` : 'a sampler or an empty slot'}`;
+  }).join('; ').slice(0, 1500);
+  const groupTree = new Map(), GROUP = Symbol('group'); let groupFrame = 0, groupLeaves = 0, groupAge = 0;
   const groupStep = (m, k) => { let n = m.get(k); if (!n) m.set(k, n = new Map()); return n; };
   const sweepGroups = (all) => {
     const walk = (m) => m.forEach((v, k) => { if (k === GROUP) { if (all || v.used < groupFrame - 64) { m.delete(k); groupLeaves--; } } else { walk(v); if (!v.size) m.delete(k); } });
@@ -1480,7 +1490,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         const layout = plan.layouts[i] ??= pl.getBindGroupLayout(i);
         // the group this pipeline's last draw had, when its bindings are the same objects (a buffer's: the same buffer,
         // offset and size): no key made
-        const was = last[gi];
+        const was = last[gi]?.age === groupAge ? last[gi] : undefined;
         if (was && sameBindings(was.got, ks, got)) { stats.groups.asked++; stats.groups.again++; out[outN++] = i; out[outN++] = was.bg; continue; }
         // a group whose only change from the last draw's is its root constants' slot: the groups of those other
         // bindings, by slot (no key made)
@@ -1498,14 +1508,14 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         let leaf = node.get(GROUP);
         if (!leaf) {
           const entries = ks.map((k) => ({ binding: list[k].b.binding, resource: got[k] }));
-          let made; try { made = device.createBindGroup({ layout, entries }); } catch (e) { log(`gpu: bind group ${i}: ${e.message}`); return null; }
+          let made; try { made = checked.make({ layout, entries }, () => whoOf(pl, i, entries, ks, list)); } catch (e) { log(`gpu: bind group ${i}: ${e.message}`); return null; }
           stats.groups.made++;
           if (++groupLeaves > 65536) sweepGroups(true);   // (an app that never presents)
           node.set(GROUP, leaf = { bg: made, used: groupFrame });
         }
         leaf.used = groupFrame; const bg = leaf.bg;
         if (bySlot) bySlot[got[ks[slotAt]].n] = bg;
-        if (was) { for (let j = 0; j < ks.length; j++) was.got[j] = got[ks[j]]; was.bg = bg; if (!bySlot) was.bySlot = undefined; } else last[gi] = { got: ks.map((k) => got[k]), bg, bySlot: undefined };
+        if (was) { for (let j = 0; j < ks.length; j++) was.got[j] = got[ks[j]]; was.bg = bg; if (!bySlot) was.bySlot = undefined; } else last[gi] = { got: ks.map((k) => got[k]), bg, bySlot: undefined, age: groupAge };
         out[outN++] = i; out[outN++] = bg;
       }
       out.cbs = plan.cbs;
@@ -1698,6 +1708,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     };
     const drawWith = (p, pl, indexed, args, ib, indirect) => {
       const bgs = bindGroups(pl, 0); if (!bgs) return skip(lack);
+      if (checked.any && checked.has(bgs)) return skip('a bind group WebGPU refused');
       if (pl.frame !== presents) { pl.frame = presents; used.use(pl.key, presents); }   // (this run's record: the frames it was drawn in)
       // (a pass that only reads its depth goes on until a draw writes it)
       if (!pass || pl.early !== passRead) beginPass(pl.early || (passRead && p.depth.enable && p.depth.write ? false : null));
@@ -1775,6 +1786,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const pl = await computePipeline(p, await storageFormats(p), await texelFormats(p, 1)); if (!pl) return skip('no compute pipeline', await missing(p));
       endPass(); flushClears();
       const bgs = bindGroups(pl, 1); if (!bgs) return skip(lack);
+      if (checked.any && checked.has(bgs)) return skip('a bind group WebGPU refused');
       const texels = texelUse;
       for (const t of texels) {
         if (t.gen !== (t.r.gen ?? 0)) { enc.copyTextureToBuffer(t.texture, t.rows, t.extent); countCopy('texels', t.last); }

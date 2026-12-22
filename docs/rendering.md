@@ -262,6 +262,11 @@ the pass has.
 - **A buffer that is too small.** A constant buffer has 64 KiB behind it on the GPU, so what a shader declares always
   fits, unless the app binds a buffer it made for something else. WebGPU refused such a group, and the whole list of
   draws with it. Now that draw alone is left out, and the page says how many (`gpu skipped:`).
+- **A group WebGPU refuses all the same** (`web/gpu/group-check.js`) makes its whole list of commands invalid. After the
+  device's first error every group but those of constants is made again, each in an error scope of its own. The log then
+  names a refused group's shaders and what each slot held, once, and its draws alone are left out and counted. The lists
+  sent until WebGPU answers are lost, and what they did once (an upload's mipmaps, say) is not done again. No scope is
+  opened before the first error: one costs about 1.3 us on the page's thread and 20 us until its answer (an M1).
 
 The page says it at the end of a run; seven minutes of BioShock Remastered, with a save loaded: `gpu constants: 1712
 pipelines with a layout of their own, at most 10 constant buffers each, 8 with WebGPU's; 1631 bind groups of constants
