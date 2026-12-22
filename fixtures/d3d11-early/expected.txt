@@ -1,0 +1,6 @@
+early: gpu tested after the shader, less or equal: 2048 and 2048 counted, 2048 pixels passed
+early: gpu tested before it, less or equal: 0 and 2048 counted, 2048 pixels passed
+early: gpu tested before it, greater: 2048 and 0 counted, 2048 pixels passed
+early: gpu tested before it, always: 2048 and 2048 counted, 4096 pixels passed
+early: gpu tested before it, and again behind a second wall: 0 and 3072 counted, 2048 pixels passed
+early: done

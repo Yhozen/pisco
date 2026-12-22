@@ -201,6 +201,23 @@ accuracy); NaN, infinities and denormals through arithmetic (a GPU may flush a d
 Direct3D gives a NaN); a comparison with a NaN; `sin` and `cos` far past π; which pair of a quad a coarse derivative
 takes; how a level of detail half way between two levels is rounded.
 
+## The tests before the shader
+
+A pixel shader may ask for the depth and stencil tests before it runs (`[earlydepthstencil]`,
+`forceEarlyDepthStencil` in DXBC's `dcl_globalFlags`): a pixel that fails them then writes no buffer and counts
+nothing. WGSL has no such attribute: a shader that writes a buffer is tested after it. So the depth test is put into
+the shader. It compares the pixel's depth with the depth buffer of its own pass, before everything else, and discards
+what fails; the pass binds that depth for reading only, so stencil can still be written.
+
+It is left as WebGPU does it (tested after the shader), and the log says so once, in these cases:
+
+- The draw writes depth: a pass cannot read a depth buffer that it writes.
+- The target has several samples: the shader would have to be run for each.
+- The stencil test counts what fails the depth test: a pixel discarded there would not be counted.
+
+A stencil test that is not `always` stays after the shader too: no shader can read the pass's stencil while the pass
+writes it. The depth test before it still holds.
+
 ## The check
 
 `tools/dxbc-wgsl/diffcheck.mjs` runs each translation in headless Chrome and compares what it computes with a
@@ -288,7 +305,7 @@ time (`web/gpu/pipelines.js`; [rendering.md](../rendering.md#pipelines)). A reci
   in JSON, on one line, with each stage's `module` given by its shader's name: the digest of its translation
   (`<digest>.wgsl`), then `|s` when its bindings were moved up by 500 (a pixel shader whose root signature gives the
   stages parameters of their own), `|a=<register>=<register>,...` when registers of its textures were read through
-  another's (more sampled textures than a stage takes).
+  another's (more sampled textures than a stage takes), `|e=<comparison>` when the depth test was put into it ([above](#the-tests-before-the-shader)).
 - The lines are most used first, then first met first. A host keeps at most 16,384.
 
 It holds no shader and nothing of the app but its shaders' digests and the state its draws were made with (formats,
