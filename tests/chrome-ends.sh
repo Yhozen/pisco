@@ -22,8 +22,8 @@ mkdir "$d/other"; "$chrome" --headless=new --no-sandbox --no-first-run --user-da
 lines() { for i in $(seq 1 300); do [ "$(grep -c '^line ' "$1" 2>/dev/null)" -ge 3 ] && return; sleep 0.1; done; echo "$2: the page printed nothing in 30 s"; wrong=1; }
 check() { # check <way>: what is left a moment after run-chrome has ended (Chrome's helpers end just after it)
   local left files; for i in 1 2 3 4 5 6 7 8 9 10; do left=$(of "$d/$1/" | wc -l | tr -d ' '); [ "$left" = 0 ] && break; sleep 0.2; done
-  files=$(ls "$d/$1" | wc -l | tr -d ' ')
-  if [ "$left$files" = 00 ]; then said="$said${said:+, }$1"; else echo "$1: $left processes of its Chrome and $files profiles are left"; wrong=1; fi; }
+  files=$(ls -A "$d/$1" | wc -l | tr -d ' ')
+  if [ "$left$files" = 00 ]; then said="$said${said:+, }$1"; else echo "$1: $left processes of its Chrome are left, and $files files or folders: $(cd "$d/$1" && find . -mindepth 1 -maxdepth 2 | sort | head -12 | tr '\n' ' ')"; wrong=1; fi; }
 mkdir "$d/duration" "$d/head" "$d/term" "$d/hup" "$d/chrome"
 TMPDIR=$d/duration DURATION=1 node tools/run-chrome.mjs > "$d/duration.txt" 2>&1; code=$?
 [ $code = 0 ] || { echo "duration: status $code, not 0"; wrong=1; }; check duration
