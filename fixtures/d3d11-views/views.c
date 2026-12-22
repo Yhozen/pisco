@@ -9,6 +9,8 @@
 //     slice of an array, and of an R16G16_TYPELESS texture
 //   - a typeless texture written as R32_UINT is read through views of its other formats, by loads and through a linear
 //     filter; again when a shader has written it in another way; and a depth buffer's stencil is read
+//   - a shader declares a cube, an array of cubes, a volume or integers where a view of something else is bound (a slot
+//     left as another pass set it): it reads zeros, or the cube where the texture has one, and the draws around it stay
 // The textures are read back and compared with what this program works out by itself. A line a format (" gpu ": Node's
 // null back end runs no shader).
 #define COBJMACROS
@@ -185,6 +187,66 @@ static void seen(DXGI_FORMAT f, u32 w, u32 out[4]) {
   }
   memcpy(out, whole ? (void *)i : (void *)c, 16);
 }
+// a thread a texel: u0[xy] = t0 through s0 at one place of its first level (for an array its last number is the cube).
+// dim: what the shader declares, of the bytecode's (3 2D, 5 3D, 6 cube, 10 cubes); type: of its numbers, 'f' or 'u' (a load)
+static ID3D11ComputeShader *shape_shader(u32 dim, char type, float x, float y, float z, float cube) {
+  static unsigned char code[2048]; Sm4 s; ID3D11ComputeShader *cs;
+  memset(&s, 0, sizeof s); sm4_begin(&s, 0); s.w[0] = 0x00050050;
+  sm4_op(&s, DCL_GLOBAL | 1 << 11);
+  if (type == 'f') sm4_dcl_sampler(&s, 0);
+  sm4_op(&s, DCL_TEXTURE | dim << 11); sm4_reg(&s, T_TEXTURE, 0); sm4_word(&s, type == 'u' ? 0x4444 : 0x5555);
+  sm4_op(&s, DCL_UAV_TYPED | 3 << 11); sm4_reg(&s, T_UAV, 0); sm4_word(&s, 0x5555);
+  sm4_op(&s, DCL_INPUT); sm4_word(&s, 0x00020032);
+  sm4_dcl_temps(&s, 2);
+  sm4_op(&s, DCL_GROUP); sm4_word(&s, W); sm4_word(&s, H); sm4_word(&s, 1);
+  sm4_op(&s, OP_MOV); sm4_dst(&s, T_TEMP, 0, 15); sm4_imm4(&s, 0, 0, 0, 0);
+  sm4_op(&s, OP_MOV); sm4_dst(&s, T_TEMP, 0, 3); sm4_word(&s, 0x00020046);
+  if (type == 'u') { sm4_op(&s, OP_LD); sm4_dst(&s, T_TEMP, 1, 15); sm4_imm4(&s, 0, 0, 0, 0); sm4_src(&s, T_TEXTURE, 0, XYZW); }
+  else { sm4_op(&s, OP_SAMPLE_L); sm4_dst(&s, T_TEMP, 1, 15); sm4_imm4(&s, x, y, z, cube); sm4_src(&s, T_TEXTURE, 0, XYZW); sm4_reg(&s, T_SAMPLER, 0); sm4_imm1(&s, 0); }
+  sm4_op(&s, OP_STORE_UAV); sm4_dst(&s, T_UAV, 0, 15); sm4_src(&s, T_TEMP, 0, XYZW); sm4_src(&s, T_TEMP, 1, XYZW);
+  sm4_op(&s, OP_RET); sm4_end(&s);
+  unsigned n = dxbc_build(code, 0, 0, 0, 0, &s);
+  check(ID3D11Device_CreateComputeShader(dev, code, n, 0, &cs), "CreateComputeShader");
+  return cs;
+}
+static void shapes(void) {
+  // two cubes of 4 x 4, each layer one colour: 10, 20 .. 120 of 255; and a texture of one layer, all 200
+  enum { SIDE = 4, LAYERS = 12, CASES = 9 }; static unsigned char texels[LAYERS][SIDE * SIDE * 4], one[W * H * 4]; D3D11_SUBRESOURCE_DATA data[LAYERS], flat = {one, W * 4, 0};
+  for (int l = 0; l < LAYERS; l++) { memset(texels[l], 10 * (l + 1), sizeof texels[l]); data[l] = (D3D11_SUBRESOURCE_DATA){texels[l], SIDE * 4, 0}; }
+  memset(one, 200, sizeof one);
+  D3D11_TEXTURE2D_DESC cd = {SIDE, SIDE, 1, LAYERS, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0}, D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, D3D11_RESOURCE_MISC_TEXTURECUBE}, od = {W, H, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0}, D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, 0};
+  ID3D11Texture2D *cubes, *plain, *out[CASES]; ID3D11UnorderedAccessView *uav[CASES];
+  check(ID3D11Device_CreateTexture2D(dev, &cd, data, &cubes), "CreateTexture2D"); check(ID3D11Device_CreateTexture2D(dev, &od, &flat, &plain), "CreateTexture2D");
+  // what is bound (0 the plain texture, else the cubes through a view of that dimension, first layer, cubes), what the shader declares, where it reads, and what it gets
+  static const struct { const char *what; u32 view, first, count, declared; char type; float x, y, z, cube; int want; } cases[CASES] = {
+    {"a 2D texture as one", 0, 0, 0, 3, 'f', 0.5f, 0.5f, 0, 0, 200},
+    {"a 2D texture as a cube", 0, 0, 0, 6, 'f', 0, 1, 0, 0, 0},
+    {"a 2D texture as an array of cubes", 0, 0, 0, 10, 'f', 0, 1, 0, 0, 0},
+    {"a 2D texture as a volume", 0, 0, 0, 5, 'f', 0.5f, 0.5f, 0.5f, 0, 0},
+    {"a texture of floats as one of integers", 0, 0, 0, 3, 'u', 0, 0, 0, 0, 0},
+    {"a cube as an array of cubes", D3D11_SRV_DIMENSION_TEXTURECUBE, 0, 1, 10, 'f', 0, 1, 0, 0, 30},
+    {"a cube's first layer as an array of cubes", D3D11_SRV_DIMENSION_TEXTURE2D, 0, 1, 10, 'f', 0, 0, -1, 0, 60},
+    {"the cubes from layer 6 on", D3D11_SRV_DIMENSION_TEXTURECUBEARRAY, 6, 0xFFFFFFFFu, 10, 'f', 1, 0, 0, 0, 70},
+    {"the second of two cubes", D3D11_SRV_DIMENSION_TEXTURECUBEARRAY, 0, 2, 10, 'f', 0, 0, -1, 1, 120},
+  };
+  // all of them recorded before anything is read back: they are in one list of commands
+  for (int q = 0; q < CASES; q++) {
+    D3D11_SHADER_RESOURCE_VIEW_DESC d; ID3D11ShaderResourceView *srv, *none = 0;
+    memset(&d, 0, sizeof d); d.Format = DXGI_FORMAT_R8G8B8A8_UNORM; d.ViewDimension = cases[q].view ? cases[q].view : D3D11_SRV_DIMENSION_TEXTURE2D;
+    if (d.ViewDimension == D3D11_SRV_DIMENSION_TEXTURECUBEARRAY) { d.TextureCubeArray.MipLevels = 1; d.TextureCubeArray.First2DArrayFace = cases[q].first; d.TextureCubeArray.NumCubes = cases[q].count; } else d.Texture2D.MipLevels = 1;
+    check(ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)(cases[q].view ? cubes : plain), &d, &srv), "CreateShaderResourceView");
+    out[q] = texture(DXGI_FORMAT_R32G32B32A32_FLOAT, D3D11_USAGE_DEFAULT, D3D11_BIND_UNORDERED_ACCESS); check(ID3D11Device_CreateUnorderedAccessView(dev, (ID3D11Resource *)out[q], 0, &uav[q]), "CreateUnorderedAccessView");
+    ID3D11DeviceContext_CSSetShaderResources(ctx, 0, 1, &srv); dispatch(shape_shader(cases[q].declared, cases[q].type, cases[q].x, cases[q].y, cases[q].z, cases[q].cube), uav[q]);
+    ID3D11DeviceContext_CSSetShaderResources(ctx, 0, 1, &none); ID3D11ShaderResourceView_Release(srv);
+  }
+  for (int q = 0; q < CASES; q++) {
+    static float got[4 * W * H]; int right = 0;
+    read_back(out[q], DXGI_FORMAT_R32G32B32A32_FLOAT, 16, (unsigned char *)got);
+    for (int k = 0; k < W * H; k++) right += fabsf(got[4 * k] * 255 - (float)cases[q].want) < 0.6f && fabsf(got[4 * k + 1] * 255 - (float)cases[q].want) < 0.6f;
+    printf("views: gpu read %s: %d of 64 texels are %d\n", cases[q].what, right, cases[q].want);
+    ID3D11UnorderedAccessView_Release(uav[q]); ID3D11Texture2D_Release(out[q]);
+  }
+}
 static ID3D11ComputeShader *look[3];   // loads of floats, of integers, and the filter
 static ID3D11Texture2D *result[2]; static ID3D11UnorderedAccessView *result_view[2];   // of floats, of integers
 // t's texels through a view of format f as shader `how` reads them, into got[4 * texel]
@@ -334,6 +396,7 @@ int main(void) {
       for (int i = 0; i < W * H; i++) right[k] += got4[4 * i] == 0 && got4[4 * i + 1] == (k ? 0xa5u : 0x5au);
     }
     printf("views: gpu a stencil: %d of 64 texels right, %d after another clear\n", right[0], right[1]); }
+  shapes();
   printf("views: done\n"); fflush(stdout);
   return 0;
 }
