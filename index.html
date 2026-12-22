@@ -23,6 +23,11 @@ In Rise of the Tomb Raider's London scene an
 empty layer was laid over the picture so, with an older picture in it, again each frame, until all was white. The clear
 is now made before the read.</p>
 
+<h3>Direct3D 11 shaders that ask for the depth test first write nothing for pixels that are hidden <span class="d">2026-12-22</span><span class="tag">PR #498</span></h3>
+<p>A pixel shader with <code>[earlydepthstencil]</code> that writes a buffer (hair drawn in layers, for example) ran for hidden pixels
+too, and filled its buffer with them. The depth test is now made at its start, against the depth of its own pass. Where
+that cannot be done (the draw writes depth or has a depth bias, the target has several samples), the log says so once.</p>
+
 <h3>Sound is whole after the browser's Back, then Forward <span class="d">2026-12-22</span><span class="tag">PR #502</span></h3>
 <p>Chrome keeps a page for some minutes when you leave it. With Back and then Forward the app is still running, where you
 left it. But its sound crackled from then on: Chrome 159 runs the page's sound at half its speed after the return, and half
