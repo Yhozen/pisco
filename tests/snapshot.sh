@@ -5,16 +5,18 @@
 # Linux: a shell writes a file in its tmpfs, sets a variable and starts a counter in the background; a snapshot ends
 # the run; a second process goes on from the AgentFS file, where the file, the variable and the counter (still
 # counting) are all there, and the file appended to there reads back with both of its lines. Then autosaves, the
-# clock after a snapshot, and a disk read after going on, in the next snapshot. Skipped without the AgentFS SDK
-# (tools/setup-agentfs.sh) or the Linux image.
+# clock after a snapshot, and a disk read after going on, in the next snapshot. The half whose machine is not there is
+# said to be left out. snapshot.sh can: whether there is anything to check, and if not why (tests/run.sh then says skip).
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
 d=out/snapshot; mkdir -p $d
-[ -f out/npm/node_modules/agentfs-sdk/dist/index_node.js ] || { echo "no AgentFS SDK in out/npm (tools/setup-agentfs.sh): nothing checked"; exit 0; }
+[ -f out/npm/node_modules/agentfs-sdk/dist/index_node.js ] || { echo "no AgentFS SDK in out/npm (tools/setup-agentfs.sh)"; exit 1; }
 fail() { echo "$*"; exit 1; }
+h=out/microvm-hello; img=${IMG:-out/images/linux}
+why=$(fixtures/microvm-hello/build.sh can) || [ -x $h/hello ] || [ -f $img/index.json ] || { echo "$why; and no Linux image at $img"; exit 1; }
+[ "${1:-}" != can ] || exit 0
 
 # ---- the test kernel: snapshotted when it has printed its timer's line, then gone on from the file ----
-h=out/microvm-hello
 if [ -x "$h/hello" ] || fixtures/microvm-hello/build.sh $h > $d/hello-build.log 2>&1; then
   tools/build-app.sh $h/hello $h/wasm > $d/hello-lift.log 2>&1 || fail "the test kernel did not build ($d/hello-lift.log)"
   rm -f $d/hello.db*
@@ -25,10 +27,10 @@ if [ -x "$h/hello" ] || fixtures/microvm-hello/build.sh $h > $d/hello-build.log 
   # what the second run printed after the screen it was given: the rest of the test kernel's lines
   cmp -s <(tr -d '\r' < $d/hello2.txt | grep -v '^pisco: ') fixtures/microvm-hello/expected.txt || { echo "the test kernel, gone on from its snapshot, printed otherwise (< now, > expected):"; diff <(tr -d '\r' < $d/hello2.txt | grep -v '^pisco: ') fixtures/microvm-hello/expected.txt | head -6; exit 1; }
   echo "test kernel: snapshotted at $(sed -n 's/^pisco: snapshot at \(0x[0-9a-f]*\).*/\1/p' $d/hello1.txt), gone on in another process to its end, as fixtures/microvm-hello/expected.txt"
-fi
+elif [ -n "$why" ]; then echo "test kernel: not checked: $why"
+else fail "the test kernel did not build ($d/hello-build.log)"; fi
 
 # ---- Linux: a shell's state across two processes ----
-img=${IMG:-out/images/linux}
 [ -f $img/index.json ] || { echo "no Linux image at $img (target/release/pisco build recipes/linux): Linux not checked"; exit 0; }
 cmd="$(cat recipes/linux/cmdline) rdinit=/bin/sh"
 rm -f $d/linux.db*
