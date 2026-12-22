@@ -24,3 +24,4 @@ void rt_gpu_drain(void);
 u32 rt_gpu_settled(void);                   // the position in the ring up to which it has (GPU_H_SETTLED)
 int rt_gpu_settled_past(u32 at);            // ... is at or past `at`, a position the head had
 void rt_gpu_wait_settled(u32 at);           // returns once it is
+void rt_gpu_wait_read(u32 at);              // returns once the back end has read the records up to `at` (GPU_H_TAIL)

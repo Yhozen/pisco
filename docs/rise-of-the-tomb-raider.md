@@ -418,6 +418,8 @@ on the first mountain:
 - These are from before 2026-12-22's change to buffers read back
   ([ezengine.md](ezengine.md#a-buffer-read-back-while-the-page-reads-on)). With it the ledge at 1280x720 ran at 33.8
   frames a second where the same build without it ran at 30.2 to 30.5 (median frame 27 ms, not 31; the GPU 93 % busy).
+  With small default buffers that no longer wait
+  ([ezengine.md](ezengine.md#small-default-buffers-written-many-times-a-frame)) it is 35, and the GPU 96 % busy.
 - With anti-aliasing off (FXAA is what the game chooses) the ridge ran at 33 to 34 frames a second, for a minute and a
   half.
 

@@ -650,7 +650,8 @@ was left on. 9,728 constant buffers were given a slot, all in one slab of 4 MiB;
 the GPU.
 
 Not done: a default buffer keeps a ring of its own (at least two slots), and a write that comes back to a slot the
-GPU may still read waits, as `pools.c`'s default pool does. Dynamic vertex and index buffers take their slots from the
+GPU may still read waits, as `pools.c`'s default pool does (a small vertex or index buffer no longer:
+[below](#small-default-buffers-written-many-times-a-frame)). Dynamic vertex and index buffers take their slots from the
 slabs now ([below](#what-direct3d-11s-dynamic-buffers-cost)).
 
 ## What Direct3D 11's dynamic buffers cost
@@ -731,6 +732,32 @@ the surface, 1,481 in the frame with the most. What the 2,370 MiB are: the game'
 155 MiB, are on the GPU only. The rest is in [memory.md](memory.md#what-fills-it-bioshock-remastereds-first-level-2026-12-19):
 257 MiB of it was a range of addresses nothing used, which the heap has now (2,113 MiB in the level).
 `tests/run.sh d3d11cbs` (Node, a default step) and `d3d11cbsgfx` (Chrome) check `dyn.c` as they check `cbs.c`.
+
+### Small default buffers written many times a frame
+
+A default vertex or index buffer has two slots of its own, which is enough for the many that are written once. Rise of
+the Tomb Raider writes one of 64 bytes with `UpdateSubresource` three times or more in a batch, with draws in between.
+The third write found both slots in use by words not sent yet, so the runtime sent the batch and waited for all of it:
+twice a frame, 11.5 ms each on the first mountain. Since 2026-12-22 (`rt/windows/d3d11.c`, "default vertex and index
+buffers that move to the slabs"):
+
+- **It moves the first time it would wait.** A default vertex or index buffer of up to 64 KiB with no other use (no view,
+  no stream output, no misc flag) then takes its slots from the slabs, as a default constant buffer does, and its own
+  memory is let go two presents later. Buffers written once stay where they are. In Rise one buffer moves.
+- **A limit.** At most 16 MiB of moved buffers' slots may be let go and still be in use by the GPU (`MOVED_MOST`). At that
+  the runtime waits for the oldest batch among them, and only for that one.
+- **A wait that is left** (a buffer above 64 KiB, or with another use) is for the batch that used the slot last, not for
+  everything sent.
+
+`fixtures/d3d11-many/moves.c` and `stays.c` check it for both widths (`tests/run.sh d3d11cbs`, `d3d11cbsgfx`): 416 writes a
+frame with a draw after each, and no wait; a buffer of 64 KiB written 1,024 times in a batch, and the slabs stay at 20 MiB.
+At Rise's ledge the game ran at 34.7 to 35.4 frames a second in five runs where it ran at 33.8 to 34.0; in two more, with
+the Mac busy (load 5 to 6), at 32 and at 30 to 31. The GPU is busy 95 to 96 % of the time, so it is what limits the game there now.
+The tab's footprint there was 3.5 to 4.1 GB in five runs of 150 s with this, against 3.5 to 3.9 before. In two runs it was
+4.4 to 4.75 GB, and in one of 10 minutes it rose to 4.9 GB in the second minute. A forced collection of the page's
+JavaScript heap gave 0.7 GB of that back at once; for the 8 minutes after it the footprint stayed at 4.05 to 4.13 GB. The
+page allocates 175 MB a second in this scene, and its thread is almost never idle now (1 % of the time, 13 to 19 before).
+That V8 collects later for that reason is a guess.
 
 A frame of a game can be captured and drawn again without the game (`SW_GPU_CAPTURE`, `tools/gpu-replay.mjs`:
 [rendering.md](rendering.md#a-frame-captured-and-drawn-again)), in Node and in the page, to measure what it costs each
