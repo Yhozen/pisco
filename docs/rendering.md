@@ -540,8 +540,9 @@ frame with 30 new ones waited for 30 compilations one after another. Now (`web/g
 San Andreas, from its start to the street, meets 119 to 152 of them, 118 between its opening scenes and the first
 street. With the record of four runs (393 pipelines of 133 shader stages: the street, weathers, night, cars, aircraft
 and weapons), its menu on SwiftShader had 334 made in the background and none asked for by a draw, with one wait of 190
-ms at the first frame. How much shorter a first run on a real GPU is has not been measured; for Direct3D 11's, on an M1,
-see above and below. `SW_GPU_DRAWS=before` brings the old way back, to compare.
+ms at the first frame. On an Apple M5 Pro, eight minutes of play made 491, all asked for ahead; 90 draws waited, 1.08 s
+together and 95 ms at most. The same without the record was not measured; for Direct3D 11's, on an M1, see above and
+below. `SW_GPU_DRAWS=before` brings the old way back, to compare.
 
 ### Measured
 

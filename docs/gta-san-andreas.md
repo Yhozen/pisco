@@ -8,8 +8,9 @@ Where it stands: its code builds from the folder Steam installed, and it runs in
 menu, plays its opening scenes, and gives the player the game**: on foot, on the bicycle and in a stolen car, in the
 streets of Jefferson and Idlewood with their traffic, people, gangs, trains and police, with its radio and effects.
 From the start to the street it runs in strict mode with nothing left unanswered, the same frames at each checkpoint of
-two runs (some Direct3D calls more or fewer while it loads: not looked into). It was driven by scripted keys, on
-Chrome's software GPU: it has not been played by hand on a real one, and not compared with Wine's pictures yet.
+two runs (some Direct3D calls more or fewer while it loads: not looked into). Those runs are driven by scripted keys.
+It was also played by hand, in Chrome on an Apple M5 Pro's GPU, for eight minutes: at the 26 frames a second its own
+limiter allows, with nothing seen to be wrong. Its pictures have not been compared with Wine's yet.
 
 ## The files
 
@@ -90,7 +91,23 @@ worth of CPU, with parts left out in turn:
 - **Its anisotropic filtering**, 16 times in 860 of the draws, is the one costly thing without a GPU: `aniso=1`.
 - **Two frames less of delay** where the GPU is behind (`rt/gpu_ring.c`), at the same frame rate.
 
-On a real GPU nothing of this was measured: neither the frame rate, nor how long its pipelines take.
+### On a real GPU
+
+One session by hand, from the menu through a new game into the streets: Chrome 159 on an Apple M5 Pro, 8 minutes, the
+game's settings as they come (its limiter on), its archives in the browser before it began.
+
+| | |
+|---|---|
+| in the game | 26 frames a second, the limiter's |
+| in its menu, which has no limit | 6,000 to 7,200 frames a second |
+| frames more than 50 ms after the one before | 36 of 52,383; the longest 199 ms |
+| pipelines | 491, all asked for ahead of their draw |
+| draws that waited for theirs all the same | 90, for 1.08 s together; the longest 95 ms |
+| WebGPU errors | none |
+
+What it does with the limiter off was not measured there. The menu's frames found an endless loop in the page: they
+send 2 GiB through the ring in seconds, and the look ahead (`web/gpu/ring.js`) then began from a place long gone. A new
+game stopped at a black picture. `tests/run.sh pipelines` has the case.
 
 ## Not there
 
