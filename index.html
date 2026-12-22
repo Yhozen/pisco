@@ -16,6 +16,13 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>In the browser, a thread's worker ends with the thread <span class="d">2026-12-21</span><span class="tag">PR #462</span></h3>
+<p>Each of an app's threads runs in a worker of the page. When a thread ended, its worker stayed, with its own instance of
+the app's code. An app that starts a thread every few seconds, as Rise of the Tomb Raider does, held one more each time.
+The page now ends the worker once it has read what the thread sent last: its lines, and the files it stored.
+A program of our own that starts and ends 320 threads left 353 workers; it leaves 33 now, the pool that waits for
+threads and the app's main thread.</p>
+
 <h3>Direct3D 11: the levels of an R11G11B10_FLOAT texture are made <span class="d">2026-12-21</span><span class="tag">PR #459</span></h3>
 <p>Many games of the last fifteen years draw their light into <code>R11G11B10_FLOAT</code>. WebGPU draws into it where the device has
 <code>rg11b10ufloat-renderable</code>, which the page asks for. The back end drew into such targets, but left out the work it does
