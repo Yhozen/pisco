@@ -682,6 +682,18 @@ Thread *rt_thread_new(u64 stack_size) {
   pthread_mutex_unlock(&rt_wait_lock);
   return t;
 }
+// A thread the host refused (the page: no worker is ready, docs/memory.md): none of its code ran and nobody knows it, so
+// all of it goes back. An app that asks again until it gets one would fill its memory with the stacks otherwise
+static void thread_undo(Thread *t) {
+  pthread_mutex_lock(&rt_wait_lock);
+  unsigned i = 0; while (thread_at(i) != t) i++;
+  Thread *last = thread_at(--all_thread_count);
+  if (i < 64) first_threads[i] = last; else more_threads[i - 64] = last;
+  pthread_mutex_unlock(&rt_wait_lock);
+  u64 array = MP(t->teb + TEB_TLS_POINTER);
+  for (unsigned k = 0; k < rt_module_count; k++) if (rt_modules[k].tls_dir) rt_vfree(MP(array + PTR_SIZE * M32(MP(rt_modules[k].tls_dir + 2 * PTR_SIZE))));
+  rt_vfree(array); rt_vfree(t->teb); rt_vfree(t->stack_lo); free(t->handle); free(t);
+}
 
 // TLS callbacks and DllMain of every module (DLLs first, the exe last; in reverse on detach)
 // An on-demand module (MODULE_ON_DEMAND) is attached by LoadLibrary, not at start, and detached when FreeLibrary
@@ -787,7 +799,10 @@ u64 rt_create_thread(Cpu *c, u64 stack, u64 start, u64 param, int suspended, u32
   u64 h = rt_handle_new(t->handle);
   pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setstacksize(&a, 1 << 20);
   pthread_t pt; vc_thread_start();
-  if (pthread_create(&pt, &a, thread_main, s)) { vc_thread_end(0); rt_handle_close(h); return 0; }
+  if (pthread_create(&pt, &a, thread_main, s)) {
+    vc_thread_end(0); rt_handle_close(h); if (suspended) { resume_events[t->id & 0xFFFF] = 0; free(s->resume); }
+    free(s); thread_undo(t); return 0;
+  }
   pthread_detach(pt);
   return h;
 }
@@ -797,7 +812,7 @@ u64 rt_spawn_native(void (*fn)(Cpu *, void *), void *arg) {
   Start *s = calloc(1, sizeof *s); s->t = t;
   pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setstacksize(&a, 1 << 20);
   pthread_t pt; vc_thread_start();
-  if (pthread_create(&pt, &a, thread_main, s)) { vc_thread_end(0); return 0; }
+  if (pthread_create(&pt, &a, thread_main, s)) { vc_thread_end(0); free(s); thread_undo(t); return 0; }
   pthread_detach(pt);
   return t->id;
 }

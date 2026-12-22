@@ -117,9 +117,26 @@ runs trapped in `calloc`, in Node; with the reserve, none of 60. The program as 
   slow run). On the virtual clock a stall of a second is answered with "the frame thread has waited a second of the
   host's time", and the clock moves. Not seen in a run's first 320 threads, nor on a Mac (8 cores). Why: not known.
 
+- **The page keeps 32 workers ready for new threads** (`POOL`, `web/browser/main.js`), and starts the next one only when one
+  is taken. An app that starts more at once is refused some for about 20 ms: `CreateThread` returns 0. Windows would not
+  refuse them. An app that does not ask again goes without the thread. Node refused none of 1,500.
+
+  A refused thread gives back what it had taken since 2026-12-22 (`thread_undo`, `rt/process.c`). Before, its stack stayed.
+  Measured in headless Chrome on a Mac with 1,500 threads, eight at a time, on the runtime before that change:
+
+  | | refused | regions' addresses grew by | the tab's memory, start to end |
+  |---|---|---|---|
+  | asked again after 1 ms | 2,358 | 2,383 MiB | 125 to 1,181 MB |
+  | 60 ms after each round | 0 | 0 | 139 to 268 MB |
+
+  All 1,500 ended with the right code, and no round took longer than 63 ms: the stall of Node on Linux was not seen here.
+  Without refusals 0.09 MB stays for a thread: some 24 KB of it is the app's (its thread object, TEB and TLS blocks), the
+  rest is the browser's. What holds that is not known; a garbage collection did not free it. `tests/run.sh threadsend`
+  starts 64 at once.
+
 **A proposal, not built:** use the worker of a thread that has ended for the next one. On a Mac, Node takes 34 ms from the
 request for a thread to its first instruction (median of 600), nearly all of it the start of the worker. The page has a
-pool of workers made ahead, but ends each with its thread. It may avoid the stall as well; that would have to be measured.
+pool of workers made ahead, but ends each with its thread. It may avoid the stall as well; that would have to be measured. The limit of 32 is the same work.
 
 ## In Chrome (MEM1, 2026-12-06)
 
