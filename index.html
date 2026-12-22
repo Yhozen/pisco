@@ -16,6 +16,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>A debug aid that names the draw that first writes a NaN, an infinity or a value over a limit <span class="d">2026-12-22</span><span class="tag">PR #500</span></h3>
+<p><code>&amp;floatscan=&lt;seconds&gt;</code> in the page's address counts such values in every float texture after each draw of two frames, and
+logs the draw's shaders, the texture, the first texel and what the draw read. With one more value it logs every draw,
+clear and copy in order. It found why Rise of the Tomb Raider's London scene turned white. Off, a draw pays one comparison.</p>
+
 <h3>A bind group WebGPU refuses costs its own draws, no longer the frame, and the log names it <span class="d">2026-12-22</span><span class="tag">PR #501</span></h3>
 <p>A group of bindings that WebGPU refuses made the whole list of commands invalid, each frame, and the message did not say
 which draw was at fault. The log now names its shaders and what each slot held, once, and the draws that use it are left
