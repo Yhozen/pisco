@@ -316,7 +316,8 @@ IMP(ucrtbase, _get_narrow_winmain_command_line) { // the same, narrow
 }
 // ---- a number as text, in a base of 2 to 36: digits, then small letters; a minus sign in base 10 only. In another base
 // an int or a long is its 32 bits and an __int64 its 64. The _s forms (value, text, its size in characters, base)
-// return 0, EINVAL without a text, a size or such a base, ERANGE when it does not fit; the text is then empty. The
+// return 0, EINVAL without a text, a size or such a base, ERANGE when it does not fit (Microsoft's page
+// says EINVAL there; Wine's tests, run on Windows, say ERANGE); the text is then empty. The
 // others (value, text, base) return the text ----
 static u32 number_text(char out[66], u64 v, u32 radix, int negative) {
   char t[66]; u32 n = 0, k = 0;
@@ -371,6 +372,7 @@ IMP(ucrtbase, strtok_s) {
   MP(ARG(2)) = (u64)(uptr)e; RET(token);
 }
 IMP(ucrtbase, wcscmp) { const wchar16 *a = GWSTR(ARG(0)), *b = GWSTR(ARG(1)); while (*a && *a == *b) { a++; b++; } RET(*a == *b ? 0 : *a < *b ? (u64)-1 : 1); }
+IMP(ucrtbase, wcscpy) { wchar16 *s = GWSTR(ARG(1)); memmove(GWSTR(ARG(0)), s, (rt_wcslen(s) + 1) * 2); RET(ARG(0)); }
 IMP(ucrtbase, wcscat) { wchar16 *d = GWSTR(ARG(0)), *s = GWSTR(ARG(1)); memmove(d + rt_wcslen(d), s, (rt_wcslen(s) + 1) * 2); RET(ARG(0)); }
 IMP(ucrtbase, wcsncpy) { wchar16 *d = GWSTR(ARG(0)), *s = GWSTR(ARG(1)); u64 n = ARG(2), i = 0; for (; i < n && s[i]; i++) d[i] = s[i]; for (; i < n; i++) d[i] = 0; RET(ARG(0)); }
 // (dst, its size, src, count) copied or put behind what is there: at most count characters and a zero; with _TRUNCATE

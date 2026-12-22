@@ -13,6 +13,9 @@ _itoa, _i64toa: fffffff4 -12 -5000000000 ffffffffffffffff; _atoi64: -5000000000 
 strtok_s: "one" "two", then NULL, NULL
 wcsncpy_s: 0 "abc"; wcsncat_s, what fits: 80 "abcghij", no room: 34 ""
 wcscmp: -1 0; _wcsicmp: 0 1; wcsncpy and wcscat: "abcd"
+wcsncpy_s, too small: 34 ""; _TRUNCATE: 80 "abc", when all fits: 0 "abc"; no source: 22 ""; no text: 22, size 0: 22
+_itow_s, too small: 34 ""; no text: 22; size 0: 22; base 37: 22 ""
+_i64toa_s, too small for its zero: 34 ""; enough: 0 "-1234"
 mbstowcs_s: 0 "abc" 4; what fits: 80 "abcdefg" 8; no room: 34 "" 0; its size: 0 9
 _ftime64_s: 0, the time is _time64's, milliseconds below 1000; without a place 22
 _waccess: of a file 0, of none -1 (errno 2)

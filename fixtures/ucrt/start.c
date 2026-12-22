@@ -107,6 +107,12 @@ static void number_texts(void) {
   wchar_t *(__cdecl *volatile copy)(wchar_t *, const wchar_t *, size_t) = wcsncpy; wchar_t *(__cdecl *volatile cat)(wchar_t *, const wchar_t *) = wcscat;
   copy(s, L"ab", 7); cat(s, L"cd");
   printf("wcscmp: %d %d; _wcsicmp: %d %d; wcsncpy and wcscat: \"%ls\"\n", cmp(L"a", L"b"), cmp(L"a", L"a"), icmp(L"Lara", L"lARA"), icmp(L"a", L"B") < 0, s);
+  // the edges: too small a text (ERANGE 34, the text empty), a null pointer or a size of 0 (EINVAL 22), _TRUNCATE (STRUNCATE 80, what fits)
+  wcscpy(s, L"old"); r1 = wcsncpy_s(s, 4, L"abcdef", 4); printf("wcsncpy_s, too small: %d \"%ls\"", r1, s); r1 = wcsncpy_s(s, 4, L"abcdef", _TRUNCATE); printf("; _TRUNCATE: %d \"%ls\"", r1, s);
+  r1 = wcsncpy_s(s, 8, L"abc", _TRUNCATE); printf(", when all fits: %d \"%ls\"", r1, s); r1 = wcsncpy_s(s, 8, 0, 3); printf("; no source: %d \"%ls\"", r1, s);
+  printf("; no text: %d, size 0: %d\n", wcsncpy_s(0, 8, L"abc", 3), wcsncpy_s(s, 0, L"abc", 3));
+  wcscpy(w, L"zz"); r1 = _itow_s(1234, w, 4, 10); printf("_itow_s, too small: %d \"%ls\"; no text: %d; size 0: %d; base 37: %d \"%ls\"\n", r1, w, _itow_s(1, 0, 4, 10), _itow_s(1, w, 0, 10), _itow_s(1, w, 4, 37), w);
+  r1 = _i64toa_s(-1234, t, 5, 10); printf("_i64toa_s, too small for its zero: %d \"%s\"", r1, t); r1 = _i64toa_s(-1234, t, 6, 10); printf("; enough: %d \"%s\"\n", r1, t);
   size_t took = 9; errno_t r4 = mbstowcs_s(&took, s, 8, "abcdefgh", 3); printf("mbstowcs_s: %d \"%ls\" %d", r4, s, (int)took);
   r4 = mbstowcs_s(&took, s, 8, "abcdefgh", _TRUNCATE); printf("; what fits: %d \"%ls\" %d", r4, s, (int)took);
   r4 = mbstowcs_s(&took, s, 8, "abcdefgh", 8); printf("; no room: %d \"%ls\" %d", r4, s, (int)took); r4 = mbstowcs_s(&took, 0, 0, "abcdefgh", 0); printf("; its size: %d %d\n", r4, (int)took);
