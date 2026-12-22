@@ -7,9 +7,9 @@
 # read through float views (point and linear, sample_c and sample_c_lz, and the same textures read without
 # comparison); blends into R32_FLOAT, R16_FLOAT, R32G32_FLOAT and R32G32B32A32_FLOAT targets; draws while another
 # thread makes buffers and lets go of them; draws patches, which are left out; draws and blends into an
-# R11G11B10_FLOAT target, makes its levels, resolves one and clears one through an unordered access view; and draws
-# with a vertex shader that reads 11 storage buffers, one of them bound as a uniform one. Then it reads its targets
-# back. No game file, no shader compiler:
+# R11G11B10_FLOAT target, makes its levels, resolves one and clears one through an unordered access view; draws
+# with a vertex shader that reads 11 storage buffers, one of them bound as a uniform one; and draws with depth clipping
+# off and on. Then it reads its targets back. No game file, no shader compiler:
 # fixtures/d3d11-draws/build.sh builds it, tools/build-app.sh lifts it on base/windows-x86. Each part is said as PASS
 # or FAIL:
 # node    strict in Node (the null GPU back end): exit 0, the lines of fixtures/d3d11-draws/expected.txt without
