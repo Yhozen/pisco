@@ -7,6 +7,7 @@
 // start.txt is what each function is documented to do (Microsoft's C runtime reference), checked by hand: it was not
 // run under Wine or Windows (there was neither on the machine it was written on). Its files are made in the current
 // folder and removed again. The last check ends the program from the terminate handler.
+#include <assert.h>
 #include <io.h>
 #include <sys/timeb.h>
 #include <time.h>
@@ -120,6 +121,7 @@ static void number_texts(void) {
   printf("_ftime64_s: %d, the time %s, milliseconds %s; without a place %d\n", r5, now.time - before <= 1 ? "is _time64's" : "is another", now.millitm < 1000 ? "below 1000" : "wrong", _ftime64_s(0));
   FILE *there = fopen("there.txt", "w"); fclose(there); errno = 0; int is = _waccess(L"there.txt", 0), not = _waccess(L"not-there.txt", 0); printf("_waccess: of a file %d, of none %d (errno %d)\n", is, not, errno); remove("there.txt");
   FILETIME f1 = {0xFFFFFFFF, 1}, f2 = {0, 2}; printf("CompareFileTime: %ld %ld %ld\n", CompareFileTime(&f1, &f2), CompareFileTime(&f1, &f1), CompareFileTime(&f2, &f1));
+  OFSTRUCT of = {0}; SetLastError(0); int old = OpenFile("nothing.txt", &of, OF_READ); printf("OpenFile: %d, a reason: %s\n", old, of.nErrCode && of.nErrCode == GetLastError() ? "yes" : "no");
   SYSTEMTIME day = {2026, 12, 1, 21, 0, 0, 0, 0}; char date[16] = ""; int need = GetDateFormatA(LOCALE_USER_DEFAULT, DATE_SHORTDATE, &day, 0, date, 16); printf("GetDateFormatA: %d \"%s\"\n", need, date);
 }
 static void numbers(void) {
@@ -143,7 +145,8 @@ static void threads(void) {
 static void __cdecl handler(void) { printf("terminate(): the handler ran\n"); fflush(stdout); ExitProcess(0); }
 static void __cdecl other(void) {}
 
-int main(void) {
+int main(int argc, char **argv) {
+  if (argc > 1) _wassert(L"lives == 9", L"cat.c", 42);
   descriptors();
   positional();
   strings();

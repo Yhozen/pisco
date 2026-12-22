@@ -20,6 +20,7 @@ mbstowcs_s: 0 "abc" 4; what fits: 80 "abcdefg" 8; no room: 34 "" 0; its size: 0 
 _ftime64_s: 0, the time is _time64's, milliseconds below 1000; without a place 22
 _waccess: of a file 0, of none -1 (errno 2)
 CompareFileTime: -1 0 1
+OpenFile: -1, a reason: yes
 GetDateFormatA: 11 "12/21/2026"
 a double's class, by _dtest, _finite, _isnan, _dsign: 0: 0 1 0 not; -1.5: -1 1 0 negative; 1e-310: -2 1 0 not; infinity: 1 0 0 not; a NaN: 2 0 1; -0: 0 1 0 negative
 abs: 7 7 2147483647
