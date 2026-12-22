@@ -77,6 +77,11 @@ first thread until one has. On the Windows platforms:
   without waiting). Then the clock moves to the earliest time a thread waits for (by a millisecond when none
   does). The run's log must say so; that run may differ from the next.
 
+A known limit: a movie that Bink 2 plays through DirectSound loses sound on a virtual clock. Measured on 2026-12-21
+with a movie of Rise of the Tomb Raider: about a second was missing, at other places in each run, also when the app
+presented frames as a game does. On the host's clock nothing was missing. The cause is not known. So a recorded run's
+sound cannot be compared where such a movie plays.
+
 On the other platforms every sleep moves the clock at once, whichever thread sleeps, and the rule for reads holds
 for every thread.
 

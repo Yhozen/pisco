@@ -188,6 +188,24 @@ int main(int argc, char **argv) {
   }
   printf("a semaphore released by two while four threads wait: two go on %s, the other two at the next %s; left for the thread that released it %s\n", of(two), of(rest), over <= 1 ? "nothing" : "something"); fflush(stdout);
 
+  // counts Windows refuses, and a wait on the handle that is not there: it fails at once, whatever its time limit
+  static const LONG counts[][2] = {{0, -1}, {0, 0}, {1, 0}, {-1, 1}, {2, 1}, {0x7FFFFFFF, 0x7FFFFFFF}, {1, 1}, {0, 1}};
+  printf("CreateSemaphore(first count, maximum), of the forms A, W, ExA and ExW:");
+  for (int i = 0; i < 8; i++) {
+    LONG n = counts[i][0], max = counts[i][1]; int made = 0, refused = 0;
+    for (int k = 0; k < 4; k++) {
+      SetLastError(0);
+      HANDLE h = k == 0 ? CreateSemaphoreA(0, n, max, 0) : k == 1 ? CreateSemaphoreW(0, n, max, 0) : k == 2 ? CreateSemaphoreExA(0, n, max, 0, 0, SEMAPHORE_ALL_ACCESS) : CreateSemaphoreExW(0, n, max, 0, 0, SEMAPHORE_ALL_ACCESS);
+      if (h) { made++; CloseHandle(h); } else refused += GetLastError() == ERROR_INVALID_PARAMETER;
+    }
+    printf("%s (%ld, %ld) %s", i ? "," : "", n, max, made == 4 ? "made" : refused == 4 ? "error 87" : "not the same");
+  }
+  HANDLE one = CreateSemaphoreA(0, 0, 1, 0); LONG was = -1; BOOL r1 = ReleaseSemaphore(one, 2, &was); DWORD e1 = GetLastError(); int t1 = taken(one); BOOL r2 = ReleaseSemaphore(one, 1, 0), r3 = ReleaseSemaphore(one, 1, 0); DWORD e3 = GetLastError();
+  int t2 = taken(one), t3 = taken(one);
+  printf("\nreleased by more than its maximum: %d, error %lu, nothing to take, %d; by one: %d; by one more: %d, error %lu, one to take, %d then %d\n", r1, e1, t1, r2, r3, e3, t2, t3);
+  SetLastError(0); DWORD w0 = WaitForSingleObject(0, INFINITE), e0 = GetLastError(); SetLastError(0); BOOL r0 = ReleaseSemaphore(0, 1, 0); DWORD e4 = GetLastError();
+  printf("on no handle: a wait without a time limit fails at once, %#lx, error %lu; ReleaseSemaphore: %d, error %lu\n", w0, e0, r0, e4); fflush(stdout);
+
   // time limits
   for (int k = 0; k < 2; k++) {
     limited = k ? CreateSemaphoreA(0, 0, 1500, 0) : a; stop = got = gave_up = 0; int threads = k ? 3 : 1, lost = 0; LONG sent = 0;

@@ -46,6 +46,9 @@
 //    1 x 1 R16_FLOAT target (ONE + ONE: every sum to 2,048 is exact in 16 bits), each with another pipeline state
 //    than the one before (two pixel shaders that write 1, in turn): 2000.0. (The runtime flushed the context from
 //    the thread that let go: a draw being said then lost its pipeline state to the batch before, and was skipped)
+// 5. Patches. A draw of a list of patches (topologies 33 to 64) is for a hull and a domain shader, which WebGPU does not
+//    have. It is left out and counted; as triangles it would show the control points. Each target of part 3 gets the
+//    same colour added twice more by such draws, of 1 and of 32 control points: its numbers stay.
 // --frames N (default 4).
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
@@ -361,6 +364,10 @@ int main(int argc, char **argv) {
     for (int b = 0; b < BLENDS; b++) {
       ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &blended_rtv[b], 0);
       ID3D11DeviceContext_ClearRenderTargetView(ctx, blended_rtv[b], k11); draw(Q_ALL);
+      // 5. (once more, as patches of 1 and of 32 control points)
+      ID3D11DeviceContext_IASetPrimitiveTopology(ctx, D3D11_PRIMITIVE_TOPOLOGY_1_CONTROL_POINT_PATCHLIST); draw(Q_ALL);
+      ID3D11DeviceContext_IASetPrimitiveTopology(ctx, D3D11_PRIMITIVE_TOPOLOGY_32_CONTROL_POINT_PATCHLIST); draw(Q_ALL);
+      ID3D11DeviceContext_IASetPrimitiveTopology(ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
     }
     // 4.
     viewport_at(0, 0, 1, 1);
