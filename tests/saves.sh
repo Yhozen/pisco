@@ -43,5 +43,5 @@ if [ -x "$h/hello" ] || fixtures/microvm-hello/build.sh $h > $d/hello-build.log 
   want 3 "$(SW_STATE=$db run)"
   got=$(list); [[ "$got" == *"pls/runs.txt=3 snapshots=1" ]] || fail "after the snapshot, the state file holds otherwise: $got"
   echo "the test kernel's snapshot in the same file went on to its end in another process, and the app counted on (run 3)"
-else echo "no gcc for the test kernel: no machine in the shared file"; fi
+else echo "no machine in the shared file: $(tail -1 $d/hello-build.log)"; fi
 
