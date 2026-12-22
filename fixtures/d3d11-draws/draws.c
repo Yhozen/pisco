@@ -33,7 +33,8 @@
 //    colour, not what the texture held before.
 //    - 1, copied from (that clear is made), then 0.2, then sampled: 51
 //    - 0.4 and sampled, through the same bindings: 102
-//    - 0.6 between two draws into one target (their pass is open at the clear): 102 on the left, 153 on the right
+//    - 0.6 between two draws into one target (their pass is open at the clear, and the second draw has the first one's
+//      pipeline, bindings and groups): 102 on the left, 153 on the right
 //    - a depth buffer cleared to 1 and sampled, then to 0.8 and sampled: 255, 204
 // 2. Comparisons. WebGPU compares only against a texture of a depth format; Direct3D 11 also against R32_FLOAT and
 //    R16_UNORM. A shadow map of 2 x 1 texels, 0.25 and 0.75, is compared with 0.5 (less-equal: a texel passes when
