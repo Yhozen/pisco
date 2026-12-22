@@ -83,6 +83,14 @@ and reads the end of a new piece from `sbrk(0)`. Regions break both. So 64-bit a
 it asks for whole pieces, and which answers with the end of its last piece. A 32-bit app has no such regions: its
 `sbrk` gives the addresses it gave.
 
+**The stack of a thread that has ended** goes back, in 64-bit Windows apps (`thread_main`, `rt/process.c`): the range is a
+region's, so it is released under `mem_lock` and a later thread or region takes it. This is after the last guest code of the
+thread, whether its function returned or it called `ExitThread`, and before anyone who waits for it is told. The runtime has
+no `TerminateThread`; a trap ends the app. The thread's object, its exit code and its thread block (TEB) stay. 32-bit apps keep
+their threads' stacks: they are blocks of the app's heap, and one given back would move the blocks after it ([where the
+heap starts](#32-bit-apps-an-image-that-must-load-low)). 600 threads, eight at a time (`fixtures/win64api`): 600 stacks and
+664 MiB before; 32 stacks at most after.
+
 Until 2026-12-21 `span_take` read the memory's size and took the pages after it, and `malloc` had the C library's `sbrk`.
 `fixtures/memgrow` (`tests/run.sh memgrow`): threads that take blocks and regions at once. With the old code it failed in
 each of 10 runs: about 600 of 7,600 pieces lay on another. With one owner but no reserve, 6 of 70 runs trapped in
