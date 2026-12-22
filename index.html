@@ -36,6 +36,17 @@ a table of 256 rows, read twice, took 424 ms for 4 full screens on an M1 and tak
 of 3 rows in a vertex shader, so it runs as before; a game with larger tables would not have. A constant row past a
 table's end no longer refuses the shader.</p>
 
+<h3>Sound keeps in step with the sound card <span class="d">2026-12-22</span><span class="tag">PR #499</span></h3>
+<p>An app's sound was mixed by the computer's clock and played by the sound card's, and nothing made up for a difference.
+In 7 minutes of a small program in Chrome on an M1 the card's own clock was right to 2 millionths, but Chrome missed
+some 5 ms now and then, 0.11 s in all. The 50 ms kept between mixer and card grew to 153, or a piece of 0.12 s was
+left out. A card that is really faster is worse: at 200 millionths there were gaps after 3 minutes in a test on a made-up time.</p>
+<p>The page now sees how much is left, and the mixer mixes a little more or a little less of the app's sound, at most
+2 in 1000. No sample is changed, lost or played twice. In the same 7 minutes the ring held 51 to 56 ms (a minute's
+mean) and nothing was left out. Images built before go on as they were.</p>
+<p>After a stop of the whole page (a computer that slept, a page the browser kept while you were on another) the mixer
+mixed all it had missed at once: 37 ms of work after a minute on an M1. It now goes on from where it was.</p>
+
 <h3>Faces move in Rise of the Tomb Raider <span class="d">2026-12-22</span><span class="tag">PR #496</span></h3>
 <p>Nobody's mouth moved there. The game's compute shader adds up a face's shapes each frame, and the vertex shader reads
 the sum by the vertex's number. In Direct3D that number leaves out where in the vertex buffer a draw starts; in WebGPU
