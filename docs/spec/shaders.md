@@ -69,6 +69,12 @@ the JSON; for the view the host changes the declaration when the view is bound. 
 before the dispatch, if the texture was written since, and back after it. This is for formats of 4 bytes a texel; a
 dispatch with another, and a draw, is left out and counted.
 
+A shader resource view may read a texture's bits in another format too, `R16G16_UNORM` of what was written as `R32_UINT`.
+The host then reads it through a texture of the view's format with the same bits, copied when the texture was written
+since. A 16-bit normalized format that a shader samples with a filter is read through a copy in 32-bit floats, as WebGPU
+does not filter it, and a depth buffer's stencil through a copy with the stencil in green. A pair of formats without a
+copy is read in the texture's own format, and the log names it once. `gpu copies:` in the page's log counts them.
+
 ## Typed buffers
 
 A typed buffer (`Buffer<float>`, `RWBuffer<uint4>`) says in the shader only whether its elements are floats or
