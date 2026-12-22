@@ -4,10 +4,14 @@
 //   - pointsize: a write of gl_PointSize goes (WebGPU has none); a write of another member of gl_PerVertex stays,
 //     gl_ClipDistance[1] and gl_CullDistance[1] included (an access chain whose last index is the point size's member
 //     number is not always the point size's), in gl_PerVertex and in an array of them (gl_out[])
+//   - table: a variable that only ever holds one constant array is a table (docs/spec/shaders.md), and in the WGSL a
+//     constant of the module; a constant row past its end is the last row, as naga refuses the shader for it (glslang
+//     does not write one, so no shader of fixtures/vulkan has it); a variable with another store, an element written, a
+//     value that is no constant, or its pointer given away stays. The WGSL here is as naga 30 writes it.
 // A case listed in tests/spirv-known.txt (`name reason`) is expected to fail and is said as known; one that passes
 // while listed fails the step, so the list is kept to what still differs (docs/plan.md, rule 9).
 import { readFileSync } from 'node:fs';
-import { rewrite } from '../web/gpu/spirv-prep.js';
+import { rewrite, finish } from '../web/gpu/spirv-prep.js';
 import { leave } from '../web/leave.mjs';
 
 const known = new Map(readFileSync(new URL('./spirv-known.txt', import.meta.url), 'utf8').split('\n')
@@ -71,6 +75,39 @@ for (const arrayed of [false, true]) {
     return wrong.join(', ');
   }]);
 }
+
+// A compute shader with a table of 4 floats { 1, 2, 3, 4 } (id 20) and a variable of it (30, of the function, or of the
+// module when `private`), read at each row of `rows` (ids), and what `more` puts into the function
+const ROW1 = 12, ROW9 = 13, CHANGING = 14, TABLE = 20, OTHER = 21, SPEC = 23, VAR = 30, READS = 40;
+function table({ rows, more = [], priv = false, init = false, stores = [TABLE] }) {
+  const cls = priv ? 6 : 7, variable = op(59, 8, VAR, cls, ...(init ? [TABLE] : []));
+  const insts = [
+    op(17, 1), op(14, 0, 1), op(15, 5, 1, ...str('main')), op(16, 1, 17, 1, 1, 1), op(5, VAR, ...str('indexable')),
+    op(19, 2), op(33, 3, 2), op(22, 4, 32), op(21, 5, 32, 0), op(43, 5, 6, 4), op(28, 7, 4, 6), op(32, 8, cls, 7), op(32, 9, cls, 4),
+    op(43, 5, ROW1, 1), op(43, 5, ROW9, 9), op(43, 4, 15, 0x3F800000), op(43, 4, 16, 0x40000000), op(43, 4, 17, 0x40400000), op(43, 4, 18, 0x40800000),
+    op(44, 7, TABLE, 15, 16, 17, 18), op(44, 7, OTHER, 18, 17, 16, 15), op(50, 4, 22, 0x3F800000), op(44, 7, SPEC, 22, 16, 17, 18), op(33, 10, 2, 8), ...(priv ? [variable] : []),
+    op(54, 2, 11, 0, 10), op(55, 8, 24), op(248, 25), op(253), op(56),   // a function that takes the variable's pointer
+    op(54, 2, 1, 0, 3), op(248, 19), ...(priv ? [] : [variable]), op(128, 5, CHANGING, ROW1, ROW1),
+    ...stores.map((v) => op(STORE, VAR, v)), ...rows.flatMap((r, k) => [op(ACCESS_CHAIN, 9, READS + 2 * k, VAR, r), op(61, 4, READS + 2 * k + 1, READS + 2 * k)]), ...more, op(253), op(56),
+  ];
+  return rewrite(module(READS + 20, insts));
+}
+const tableOf = (r) => [...r.info.tables.values()].flatMap((t) => t.vars);
+const rowsRead = (r) => { const c = new Map(parse(r.bytes).filter((i) => (i[0] & 0xFFFF) === 43).map((i) => [i[2], i[3]])); return parse(r.bytes).filter((i) => (i[0] & 0xFFFF) === ACCESS_CHAIN && i[3] === VAR).map((i) => c.get(i[4]) ?? 'changing').join(' '); };
+for (const [name, how] of Object.entries({ 'table-function': {}, 'table-private': { priv: true }, 'table-initializer': { priv: true, init: true, stores: [] }, 'table-stored-twice': { stores: [TABLE, TABLE] } })) cases.push([name, () => {
+  const r = table({ ...how, rows: [ROW1, CHANGING, ROW9] }), [v] = tableOf(r);
+  if (!v) return 'is no table';
+  if (rowsRead(r) !== '1 changing 3') return `rows ${rowsRead(r)}, not 1, a changing one and 3`;
+  const value = 'array<f32, 4>(1f, 2f, 3f, 4f)', decl = how.init ? `var<private> ${v}: array<f32, 4> = ${value};\n` : how.priv ? `var<private> ${v}: array<f32, 4>;\n` : '';
+  const body = `${how.priv ? '' : `    var ${v}: array<f32, 4>;\n`}${how.init ? '' : `    ${v} = ${value};\n`}    let a = ${v}[1u];\n    let b = ${v}[i];\n`;
+  const { wgsl } = finish(`${decl}\n@compute @workgroup_size(1, 1, 1) \nfn main() {\n${body}}\n`, r.info);
+  if (wgsl.includes(v) || !/^const (pisco_table_\d+) = array<f32, 4>\(1f, 2f, 3f, 4f\);$/m.test(wgsl) || !/let a = pisco_table_\d+\[1u\];\n    let b = pisco_table_\d+\[i\];/.test(wgsl)) return `the WGSL: ${wgsl}`;
+  return '';
+}]);
+for (const [name, how] of Object.entries({
+  'table-not-another-store': { stores: [TABLE, OTHER] }, 'table-not-an-element-written': { more: [op(ACCESS_CHAIN, 9, 58, VAR, CHANGING), op(STORE, 58, 15)] },
+  'table-not-of-a-spec-constant': { stores: [SPEC] }, 'table-not-computed': { stores: [], more: [op(80, 7, 58, 15, 16, 17, 18), op(STORE, VAR, 58)] }, 'table-not-a-pointer-given': { more: [op(57, 2, 58, 11, VAR)] },
+})) cases.push([name, () => { const r = table({ ...how, rows: [CHANGING, ROW9] }); return tableOf(r).length ? 'is a table' : rowsRead(r).startsWith('changing 9') ? '' : `rows ${rowsRead(r)}`; }]);
 
 let fail = 0, passed = 0, listed = 0;
 for (const [name, run] of cases) {
