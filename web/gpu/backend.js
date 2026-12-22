@@ -23,6 +23,7 @@ import { isExplicit } from './records.js';
 import { translate, isDxbc, withoutClipDistances, typedBytes, typedView, typedFault, texelWords, texelSize } from './dxbc2wgsl.js';
 import { isSpirv, shaderDigest, psoTrailer, specValue } from './spirv.js';
 import { passProbe as makePassProbe } from './probe.js';
+import { groupCheck } from './group-check.js';
 import { pipelinePolicy, pipelineStats, keyOf, stageNames, parseName, PipelineRecord, FrameBudget, warmUp, pixelIo, vertexFor, commonState, guessDescriptor, isPatches } from './pipelines.js';
 // (the name of the fragment stage that has no output: no shader's digest)
 const NO_OUTPUT = 'none';
@@ -174,6 +175,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   const probe = passProbe ? makePassProbe(passProbe, { device, log }) : null, viewOf = new WeakMap(); // (?passprobe: probe.js)
   // (the first 20, then each other first line once: a later kind of error is not hidden behind an early one's repeats)
   let errorKinds = 0;
+  const refused = (m) => { errors.count++; const k = 'a bind group was refused'; errors.kinds[k] = (errors.kinds[k] ?? 0) + 1; log(m); };
   device.onuncapturederror = (e) => {
     const m = e.error.message, k = m.split('\n')[0].replace(/\d+/g, '#'), known = k in errors.kinds;
     if (errors.count++ < 20 || (!known && errorKinds < 50)) log(`gpu: WebGPU error: ${m}`);
@@ -211,6 +213,12 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // end {bg, used}, used the frame it was last asked for. Every 64 presents the groups not asked for in them are
   // dropped, a destroyed resource's among them, and the maps left empty. A key string made and hashed each draw was
   // the largest cost of a draw whose set changed from the last)
+  const checked = groupCheck({ device, log: refused });
+  // (a refused group's shaders, and what each of its slots held)
+  const whoOf = (pl, group, entries, ks, list) => `shaders ${pl.stages.map((x) => x?.digest ?? '-').join(' ')}, group ${group}: ` + entries.map(({ binding, resource: x }, j) => {
+    const { b, type } = list[ks[j]], i = viewOf.get(x), slot = { cbv: 'b', srv: 't', uav: 'u', sampler: 's' }[b.kind] ?? b.kind;
+    return `${binding} (${slot}${b.register}${type ? ` as ${type}` : ''}): ${i ? `${i.r.format} ${i.r.width}x${i.r.height}x${i.r.depth}, level ${i.mip}, layer ${i.slice}, ${i.r.samples || 1} samples` : x.buffer ? `a buffer of ${x.buffer.size} bytes, ${x.size ?? 'the rest'} from ${x.offset ?? 0}` : 'a sampler or an empty slot'}`;
+  }).join('; ').slice(0, 1500);
   const groupTree = new Map(), GROUP = Symbol('group'); let groupFrame = 0, groupLeaves = 0;
   const groupStep = (m, k) => { let n = m.get(k); if (!n) m.set(k, n = new Map()); return n; };
   const sweepGroups = (all) => {
@@ -1460,7 +1468,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         let leaf = node.get(GROUP);
         if (!leaf) {
           const entries = ks.map((k) => ({ binding: list[k].b.binding, resource: got[k] }));
-          let made; try { made = device.createBindGroup({ layout, entries }); } catch (e) { log(`gpu: bind group ${i}: ${e.message}`); return null; }
+          let made; try { made = checked.make({ layout, entries }, () => whoOf(pl, i, entries, ks, list)); } catch (e) { log(`gpu: bind group ${i}: ${e.message}`); return null; }
           stats.groups.made++;
           if (++groupLeaves > 65536) sweepGroups(true);   // (an app that never presents)
           node.set(GROUP, leaf = { bg: made, used: groupFrame });
@@ -1660,6 +1668,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     };
     const drawWith = (p, pl, indexed, args, ib, indirect) => {
       const bgs = bindGroups(pl, 0); if (!bgs) return skip(lack);
+      if (checked.any && checked.has(bgs)) return skip('a bind group WebGPU refused');
       if (pl.frame !== presents) { pl.frame = presents; used.use(pl.key, presents); }   // (this run's record: the frames it was drawn in)
       if (!pass) beginPass(); // (awaiting the pipeline never ends a pass; kept for safety)
       const bd = boundOf();
@@ -1736,6 +1745,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const pl = await computePipeline(p, await storageFormats(p), await texelFormats(p, 1)); if (!pl) return skip('no compute pipeline', await missing(p));
       endPass(); flushClears();
       const bgs = bindGroups(pl, 1); if (!bgs) return skip(lack);
+      if (checked.any && checked.has(bgs)) return skip('a bind group WebGPU refused');
       const texels = texelUse;
       for (const t of texels) {
         if (t.gen !== (t.r.gen ?? 0)) { enc.copyTextureToBuffer(t.texture, t.rows, t.extent); countCopy('texels', t.last); }
