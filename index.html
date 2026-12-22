@@ -83,6 +83,12 @@ it. Rise of the Tomb Raider's hair does this twice a frame.</p>
 <li><b><code>tests/run.sh d3d11views d3d11viewsgfx</code></b>: a program of our own writes five formats from a pixel shader and compares each texel. A second start makes the pipelines the first one recorded.</li>
 </ul>
 
+<h3>More of the C runtime's text functions for 64-bit Windows programs <span class="d">2026-12-21</span><span class="tag">PR #470</span></h3>
+<p>Numbers as text (<code>_itoa_s</code>, <code>_i64toa_s</code> and their relatives, narrow and wide), <code>_atoi64</code>, <code>strtok_s</code>, <code>wcsncpy_s</code>,
+<code>wcsncat_s</code>, <code>mbstowcs_s</code>, seven more for wide text, <code>_ftime64</code>, <code>_waccess</code>, <code>GetDateFormatA</code> and <code>CompareFileTime</code>.
+Rise of the Tomb Raider calls three of them in the runs so far. <code>GetDateFormat</code> and <code>GetTimeFormat</code>
+read the format they are given; the wide ones wrote the short US form whatever was asked for.</p>
+
 <h3>Direct3D 11: a shader with more than 10 storage buffers <span class="d">2026-12-21</span><span class="tag">PR #450</span></h3>
 <p>Chrome gives a shader stage 10 storage buffers on a Mac; Direct3D 11 gives 128 views. A vertex shader of Rise of the
 Tomb Raider that draws hair reads 11, so its pipeline was refused. A shader over the limit now reads structured buffers
