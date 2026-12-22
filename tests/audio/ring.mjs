@@ -8,10 +8,11 @@ import vm from 'node:vm';
 
 const root = new URL('../../', import.meta.url), text = (f) => fs.readFileSync(new URL(f, root), 'utf8');
 const c = text('rt/mixer.c'), number = (n) => +c.match(new RegExp(`#define ${n} (\\d+)`))[1];
-const RATE = 48000, RING = number('RING_FRAMES'), LEAD = number('LEAD'), BLOCK = number('BLOCK'), PASS = +c.match(/timespec ts = \{0, (\d+)\}/)[1] / 1e9;
+const RATE = 48000, RING = number('RING_FRAMES'), LEAD = number('LEAD'), LATE = number('LATE'), BLOCK = number('BLOCK'), PASS = +c.match(/timespec ts = \{0, (\d+)\}/)[1] / 1e9;
 let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'}  ${what}`); if (!ok) failed = 1; };
-check(/s64 target = .*\/ 1e6 \* MIXER_RATE\) \+ LEAD \+ \(s32\)__atomic_load_n\(&ring\[8\], \w+\);/.test(c), 'rt/mixer.c mixes up to its clock, LEAD and header word 8, as the mixer here');
+check(/s64 target = .*\/ 1e6 \* MIXER_RATE\) \+ LEAD \+ \(s32\)__atomic_load_n\(&ring\[8\], \w+\) - skipped;/.test(c) && c.includes('if (target - mixed > LATE) { skipped += target - mixed - LEAD; target = mixed + LEAD; }'),
+  'rt/mixer.c mixes up to its clock, LEAD and header word 8, and leaves out a stop longer than a second, as the mixer here');
 
 function worklet() {
   let Ring;
@@ -27,11 +28,13 @@ function run({ ppm = 0, seconds, batch = 512, obeys = true, late = [], held = []
   let seed = 1; const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
   const inside = (list, t) => list.find(([at, n]) => t >= at && t < at + n), stood = (t) => held.reduce((s, [at, n]) => s + Math.max(0, Math.min(n, t - at)), 0);
   const out = [[new Float32Array(128), new Float32Array(128)]], r = { silence: 0, gaps: [], lost: 0, repeated: 0, jumps: [], lo: Infinity, hi: 0, rows: [] };
-  let w = 0, mix = 0, card = 0.02, next = -1, row = null;
+  let w = 0, skipped = 0, mix = 0, card = 0.02, next = -1, row = null;
   while (card < seconds) {
     if (mix <= card) {   // the mixer's thread wakes
       const l = inside(late, mix); if (l) { mix = l[0] + l[1]; continue; }
-      const target = Math.floor((mix - stood(mix)) * RATE) + LEAD + (obeys ? Atomics.load(i32, 8) : 0);
+      let target = Math.floor((mix - stood(mix)) * RATE) + LEAD + (obeys ? Atomics.load(i32, 8) : 0) - skipped;
+      if (target - w > LATE) { skipped += target - w - LEAD; target = w + LEAD; }
+      r.most = Math.max(r.most ?? 0, target - w);
       while (w < target) { const n = Math.min(BLOCK, target - w); for (let i = 0; i < n; i++, w++) { const at = w % RING; data[2 * at] = (w & 0xffff) + 1; data[2 * at + 1] = w >>> 16; } u32[0] = w; }
       mix += PASS + random() * 0.002; continue;
     }
@@ -71,5 +74,8 @@ for (const batch of [128, 512, 2048]) for (const ppm of [200, -200]) {
 // the browser stops the sound for 5 s, then the whole page for 30 s: it goes on with what is new, as before
 { const r = run({ seconds: 120, away: [[60, 5]] }); check(!r.silence && r.jumps.length === 1 && Math.abs(r.more) <= 480, `the card asks for nothing for 5 s: one step over ${(r.lost / RATE).toFixed(2)} s, no silence, ${r.more} frames beyond the clock at the end`); }
 { const r = run({ seconds: 180, away: [[60, 30]], late: [[60, 30.02]] }), m = r.mean(150, 180); check(r.gaps.every((t) => t < 91) && Math.abs(m - LEAD) < 240, `card and mixer stopped for 30 s, the mixer back 20 ms after the card: ${ms(r.silence)} of silence, then the ring holds ${ms(m)}`); }
+// the whole page stopped for 10 minutes (Back, then Forward): the mixer does not make up for them
+{ const r = run({ seconds: 900, away: [[60, 600]], late: [[60, 600.02]] }), m = r.mean(800, 900);
+  check(!r.lost && !r.repeated && r.most <= LATE && r.gaps.every((t) => t < 661) && Math.abs(m - LEAD) < 240, `card and mixer stopped for 10 minutes: ${r.most} frames mixed at once at most, none lost, ${ms(r.silence)} of silence, then the ring holds ${ms(m)}`); }
 { const r = run({ seconds: 60, ppm: 200, virtual: 1 }); check(r.more === 0, 'a virtual clock: nothing is asked of the mixer'); }
 process.exit(failed);

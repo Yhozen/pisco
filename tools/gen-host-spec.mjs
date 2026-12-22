@@ -187,6 +187,9 @@ mixed. The host writes two:
   the frames between the two stay as many although the sound card's clock is not the computer's. On a virtual clock
   the app does not read it.
 
+An app that finds itself more than a second behind its clock (the browser stopped the page, the computer slept)
+does not mix what it missed: its sound goes on from where it was.
+
 An app built before 2026-12-22 does not read word 8, and a page from before does not write it. Either way the app
 mixes by its clock alone, as before.
 

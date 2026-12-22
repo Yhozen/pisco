@@ -20,6 +20,7 @@ u64 rt_clock_virtual_us(void);   // clock.c
 u64 rt_clock_mono_us(void);      // clock.c: the host's monotonic clock, held as the app's clock is ([quirks] longest_frame)
 #define RING_FRAMES 16384
 #define LEAD 2400 // frames mixed ahead of the wall clock (50 ms)
+#define LATE 48000 // frames behind it (1 s) that are not made up for
 #define BLOCK 1024
 
 pthread_mutex_t mixer_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -45,9 +46,12 @@ static void mixer_main(Cpu *c, void *arg) {
   (void)arg;
   // (the app's clock when a recipe holds it: while it stands nothing is mixed, the host plays what it has and then
   // silence, and the sound goes on from where it was: it stays in step with what the app times by its clock)
-  u64 t0 = rt_clock_mono_us(); s64 mixed = 0;   // (64 bits: the header's word begins again after a day)
+  // (a page the browser stops, for Back and Forward say, and a computer that sleeps come back minutes behind: nobody
+  // hears what would have been mixed, and an app cannot feed it. The sound goes on from where it was)
+  u64 t0 = rt_clock_mono_us(); s64 mixed = 0, skipped = 0;   // (64 bits: the header's word begins again after a day)
   for (;;) {
-    s64 target = (s64)((double)(rt_clock_mono_us() - t0) / 1e6 * MIXER_RATE) + LEAD + (s32)__atomic_load_n(&ring[8], __ATOMIC_RELAXED);
+    s64 target = (s64)((double)(rt_clock_mono_us() - t0) / 1e6 * MIXER_RATE) + LEAD + (s32)__atomic_load_n(&ring[8], __ATOMIC_RELAXED) - skipped;
+    if (target - mixed > LATE) { skipped += target - mixed - LEAD; target = mixed + LEAD; }
     while (mixed < target) {
       u32 n = target - mixed > BLOCK ? BLOCK : (u32)(target - mixed);
       pthread_mutex_lock(&mixer_lock); mix_block(c, (u32)mixed, n); pthread_mutex_unlock(&mixer_lock);
