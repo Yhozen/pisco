@@ -105,6 +105,15 @@ and reads the end of a new piece from `sbrk(0)`. Regions break both. So 64-bit a
 it asks for whole pieces, and which answers with the end of its last piece. A 32-bit app has no such regions: its
 `sbrk` gives the addresses it gave.
 
+**The stack of a thread that has ended** goes back, in 64-bit Windows apps (`thread_main`, `rt/process.c`): the range is a
+region's, so it is released under `mem_lock` and a later thread or region takes it. This is after the last guest code of the
+thread, whether its function returned or it called `ExitThread`, and before anyone who waits for it is told. The runtime has
+no `TerminateThread`; a trap ends the app. A stack taken again is zeroed first, as a new one is. The thread's object,
+its exit code and its thread block (TEB) stay, for a handle or another thread that reads them late. **A known limit:**
+32-bit apps keep their ended threads' stacks: they are blocks of the app's heap, and one given back would move the blocks after it ([where the
+heap starts](#32-bit-apps-an-image-that-must-load-low)). 600 threads, eight at a time: 600 stacks and
+664 MiB before; 32 stacks at most after. The check in `fixtures/win64api` starts 240 ([why not more](#open)).
+
 Until 2026-12-21 `span_take` read the memory's size and took the pages after it, and `malloc` had the C library's `sbrk`.
 `fixtures/memgrow` (`tests/run.sh memgrow`): threads that take blocks and regions at once. With the old code its first
 version failed in each of 10 runs, 64-bit: about 600 of 7,600 pieces lay on another. With one owner but no reserve, 6 of 70
@@ -113,9 +122,27 @@ runs trapped in `calloc`, in Node; with the reserve, none of 60, which was too f
 (5 of 5), and the missing reserve in 3 of 30 at wasm32 and 5 of 30 at wasm64: a single pass says little about that one. Its
 32-bit build passes on the old code as well.
 
-**Open.** An earlier version of `memgrow`, 32-bit, ended in Node with "Maximum call stack size exceeded" now and then, on the
-old runtime and the new one. It had two threads that spin while they hand blocks to each other, a part since removed. The same
-program did not show it in 41 further runs, so there is no trace, and the cause is not known.
+### Open
+
+- An earlier version of `memgrow`, 32-bit, ended in Node with "Maximum call stack size exceeded" now and then, on the
+  old runtime and the new one. It had two threads that spin while they hand blocks to each other, a part since removed. The same
+  program did not show it in 41 further runs, so there is no trace, and the cause is not known.
+- **Node on Linux stalls when it has started some 430 to 600 workers**, one for each thread of the app. Measured on CI's
+  machine (4 cores, Node 24.24) with 601 threads, eight at a time, twice each, whole runs in seconds:
+
+  | stacks | host's clock | virtual clock |
+  |---|---|---|
+  | given back | 17.0, 62.8 | 15.9, 63.3 |
+  | kept | 83.5, 60.5 | 67.6, 15.4 |
+
+  A round of eight takes 0.15 s, then some rounds take 1 to 31 s, and after them it is mostly fast again. The runtime has
+  asked for the worker by then and Node has not started it; the process is busy (90 to 134 s of kernel time in a
+  slow run). On the virtual clock a stall of a second is answered with "the frame thread has waited a second of the
+  host's time", and the clock moves. Not seen in a run's first 320 threads, nor on a Mac (8 cores). Why: not known.
+
+**A proposal, not built:** use the worker of a thread that has ended for the next one. On a Mac, Node takes 34 ms from the
+request for a thread to its first instruction (median of 600), nearly all of it the start of the worker. The page has a
+pool of workers made ahead, but ends each with its thread. It may avoid the stall as well; that would have to be measured.
 
 ## In Chrome (MEM1, 2026-12-06)
 
