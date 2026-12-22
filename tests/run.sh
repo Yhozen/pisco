@@ -183,9 +183,9 @@
 #   calls    fixtures/calls (llvm-mingw, 64-bit and 32-bit): 3,000 functions called by address from four threads, each
 #            the right one (the runtime's table of the targets found last, rt/rt.h), then a wrong pointer of each kind,
 #            which must end the app with the address it called
-#   memgrow  fixtures/memgrow (at 64 and 32 bits): blocks handed from thread to thread and used at once; then four threads
-#            take 6,000 blocks of the C heap while four take 1,600 regions: no piece lies on another, every byte written
-#            is still there. Three runs each, and three at wasm64 where its C library is (docs/memory.md)
+#   memgrow  fixtures/memgrow (at 64 and 32 bits): eight threads take 4,000 blocks of the C heap; then four take 4,800
+#            blocks while four take 1,600 regions: no piece lies on another, every byte written is still there. Three
+#            runs each, and three at wasm64 where its C library is (docs/memory.md)
 #   win32    the 32-bit apps in Node: hello, and the x87 and crt32 apps against what they printed under Wine
 #            (fixtures/*/expected.txt; tools/oracle-wine/oracle.sh run makes them again); the exe with its DLL and
 #            fixtures/cxx as 32-bit llvm-mingw programs, C++ exceptions through their DWARF unwinder included
@@ -762,7 +762,7 @@ memgrow() { # fixtures/memgrow, several times: what it looks for depends on when
   [ -d "${WASM64_SYSROOT:-$HOME/tools/wasm64-sysroot-34.1}" ] && kinds="$kinds windows-x64:x86_64:wasm64"
   for k in $kinds; do
     w=${k##*:}; a=${k#*:}; a=${a%:*}
-    "$MINGW/bin/$a-w64-mingw32-clang" -O1 -Wall fixtures/memgrow/memgrow.c -o $d/$a.exe || return 1
+    "$MINGW/bin/$a-w64-mingw32-clang" -O1 -Wall $([ $a = i686 ] && echo -Wl,--large-address-aware) fixtures/memgrow/memgrow.c -o $d/$a.exe || return 1   # (32 bits: above 2 GiB in all)
     BASE=${k%%:*} WIDTH=$w tools/build-app.sh $d/$a.exe $d/$a-$w > $d/$a-$w.build.log 2>&1 || { echo "memgrow: $a $w build failed ($d/$a-$w.build.log)"; return 1; }
     for i in 1 2 3; do
       got=$(SW_STRICT=1 timeout 120 node web/run-node.mjs $d/$a-$w/app.wasm $d/$a.exe 2>&1) || { ok=1; echo "memgrow: $a $w failed: $(head -3 <<<"$got" | tr '\n' ' ')"; }

@@ -74,7 +74,7 @@ as before. The size a browser or `memory.size` shows is up to 64 MiB more; those
 size and trap ("memory access out of bounds") until it is renewed. `memory.size` reads the same note. A call to a function
 renews it, and so does `memory.grow(0)`. Measured in Node 24 with 80 lines of C and none of the runtime, a page added on
 one thread and used at once on another, wasm32 and wasm64: 10,000 of 10,000 pages work with a store; an atomic add, a fill
-and a copy trap at the first or second page of every run. With the reserve, a page of a request of 32 MiB or less was
+and a copy trap at the first or second page of every run. In Chrome 159 the same test never traps (24 of 24 runs). With the reserve, a page of a request of 32 MiB or less was
 added by an earlier growth. A larger region may still have pages that are new: the thread that asked for it can use
 them, and another one can after its next call.
 
@@ -84,9 +84,9 @@ it asks for whole pieces, and which answers with the end of its last piece. A 32
 `sbrk` gives the addresses it gave.
 
 Until 2026-12-21 `span_take` read the memory's size and took the pages after it, and `malloc` had the C library's `sbrk`.
-`fixtures/memgrow` (`tests/run.sh memgrow`) has both faults: four threads that take blocks and four that take regions, and
-blocks handed from thread to thread. The first part failed in each of 10 runs then: about 600 of 7,600 pieces lay on
-another.
+`fixtures/memgrow` (`tests/run.sh memgrow`): threads that take blocks and regions at once. With the old code it failed in
+each of 10 runs: about 600 of 7,600 pieces lay on another. With one owner but no reserve, 6 of 70 runs trapped in
+`calloc`, in Node; with the reserve, none of 60.
 
 ## In Chrome (MEM1, 2026-12-06)
 
