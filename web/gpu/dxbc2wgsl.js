@@ -886,8 +886,8 @@ export function translate(bytes, { clipDistances = true } = {}) {
 // pipeline's comparison
 const EARLY = '// (the depth test comes first)', OP = { less: '<', 'less-equal': '<=', greater: '>', 'greater-equal': '>=', equal: '==', 'not-equal': '!=' };
 export const EARLY_DEPTH = { group: 1, binding: 499 };   // (past Direct3D 11's registers, under a stage's own, backend.js)
-export const earlyDepth = (wgsl, cmp) => `@group(${EARLY_DEPTH.group}) @binding(${EARLY_DEPTH.binding}) var early_depth: texture_depth_2d;\n`
-  + wgsl.replace(EARLY, `if (!(${cmp === 'never' ? 'false' : `i.pos.z ${OP[cmp]} textureLoad(early_depth, vec2<i32>(i.pos.xy), 0)`})) { discard; }`);
+export const earlyDepth = (wgsl, cmp) => wgsl.replace(EARLY, `if (!(${cmp === 'never' ? 'false' : `i.pos.z ${OP[cmp]} textureLoad(early_depth, vec2<i32>(i.pos.xy), 0)`})) { discard; }`)
+  + `\n@group(${EARLY_DEPTH.group}) @binding(${EARLY_DEPTH.binding}) var early_depth: texture_depth_2d;\n`;
 
 // The WGSL of a vertex shader that writes clip distances, without them (for a device without 'clip-distances'): the
 // three lines translate() wrote for them go, and Direct3D's clipping with them
