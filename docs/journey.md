@@ -357,7 +357,7 @@ level shipped with the game and never written. What Tag writes is `TAG.ini`.
 
 The Linux runtime imitates the kernel at the `syscall` instruction. unkernel, the kernel compiled to wasm with an
 aarch64 emulator for programs, was weighed as the way to run them and not taken: it would have used nothing of
-PISCO. (Its network stack is used since K14; see [linux.md](linux.md).) fastfetch ran first. neofetch, a bash
+PISCO. fastfetch ran first. neofetch, a bash
 script, needed processes: fork copies the memory into a new instance, and the child enters the guest at return
 addresses. [neofetch.md](neofetch.md) has what neofetch took, and fastfetch's is
 [folded](folded.md#fastfetch-what-it-took); the full sections are [folded](folded.md#journey-linux-runtime-fetch).
@@ -430,8 +430,9 @@ The kernel is lifted like any other app, on a runtime that imitates a small mach
 to wasm and running User-Mode Linux were weighed (that research is [folded](folded.md#kernel-as-an-app)). A
 300-line kernel of our own tested the machine first. Then Linux 6.18 (636,773 instructions, one 42 MB module)
 booted, ran busybox's `/init` and gave a shell (`pisco build recipes/linux`). One fix reached every 64-bit app: the
-emitters had taken control registers for general ones (`mov cr3, rax` wrote RBX). [linux.md](linux.md) has each
-step from K4 on ([folded](folded.md#linux-k0-k3): K0 to K3); the full sections are [folded](folded.md#journey-linux-kernel-k0-k4).
+emitters had taken control registers for general ones (`mov cr3, rax` wrote RBX). The later
+steps are [folded](folded.md#linux-on-the-machine), as are K0 to K3 ([folded](folded.md#linux-k0-k3)) and the full sections
+([folded](folded.md#journey-linux-kernel-k0-k4)). It was removed on 2026-12-21, [below](#what-we-took-out-the-lifted-linux-and-android-2026-12-21).
 
 ### 3.35 Daggerfall on a DOS runtime (2026-11-28)
 
@@ -548,6 +549,15 @@ programs passes naga had given it none without an alpha test, because a zero byt
 that names a file twice emptied the file in the user's own folder, through a link. And the draws read each array again
 for every use: a frame made like a level's took 5.9 ms of the app's thread, 1.2 after.
 
+### What we took out: the lifted Linux and Android (2026-12-21)
+
+The machine of 3.30 grew to K17: a disk, a network, programs lifted when they first ran, snapshots, a demo image. ART
+ran on it, and one Android app reached its live channel. Then it was measured against an emulator doing the same work
+in the same tab: 4.2 s to the first output against 1.3, twice the memory, forks 4 to 15 times slower, and nothing ran
+that had not been lifted before. The owner called it a dead end, and a good lesson. Its two runtimes, its recipes and
+the experiments on it left the tree at the commit tagged `archive/microvm-android`. What they taught is
+[folded](folded.md#microvm-removed).
+
 ## 4. Roadblocks
 
 ### Resolved
@@ -603,6 +613,10 @@ for every use: a frame made like a level's took 5.9 ms of the app's thread, 1.2 
 
 ## 5. What we learned
 
+- **Lifting a kernel does not make a CPU.** Linux itself, lifted, booted in under a second and ran a distribution's
+  programs, and Android's ART ran on it. But each program on it still had to be lifted before it could run, and each
+  memory access went through a software TLB. An emulator under a kernel compiled from its source starts any program
+  at once ([folded](folded.md#microvm-removed)).
 - **Static recompilation of real 64-bit Windows code to wasm works, bit-exactly.** The deterministic
   benchmark matching its published signature is the strongest evidence we have; it also showed that the hard
   parts are not individual instructions but control flow (jump tables, landing pads) and the OS contract.

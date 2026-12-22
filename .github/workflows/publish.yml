@@ -86,7 +86,7 @@ jobs:
         with: { path: ~/tools, key: "publish-${{ matrix.app }}-${{ hashFiles('tools/setup-toolchain.sh', 'packaging/toolchain.lock', 'tools/publish.sh') }}" }
       - name: what making its inputs needs
         run: |
-          sudo apt-get update -q > /dev/null; sudo apt-get install -y -q lld flex bison bc libelf-dev ffmpeg > /dev/null   # lld-link (the Windows fixtures), the kernel's build; ffmpeg (Doom's poster and recording)
+          sudo apt-get update -q > /dev/null; sudo apt-get install -y -q lld ffmpeg > /dev/null   # lld-link (the Windows fixtures); ffmpeg (Doom's poster and recording)
           tools/setup-toolchain.sh wasi $(tools/publish.sh --setup ${{ matrix.app }})
       - name: "toolchains (saved: main only)"
         if: github.ref == 'refs/heads/main' && steps.toolchains.outputs.cache-hit != 'true'

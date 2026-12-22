@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// fixtures/sse41: the SSE3, SSSE3, SSE4.1, SSE4.2 (crc32) and PCLMULQDQ instructions Android's x86-64 libraries use that the lifter took on for the Android
-// runtime (docs/android.md), and movbe. Each result is printed; the lifted program must print what the CPU prints.
+// fixtures/sse41: the SSE3, SSSE3, SSE4.1, SSE4.2 (crc32) and PCLMULQDQ instructions Android's x86-64 libraries use (the lifter
+// took them on for the Android runtime, docs/folded.md#microvm-removed), and movbe. Each result is printed; the lifted program must print what the CPU prints.
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>

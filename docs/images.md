@@ -373,13 +373,10 @@ Both are pisco 0.2.0, so each replaces the other in `$PISCO_HOME/kit/0.2.0`; ins
   | Stockfish 19, `bench` (`tests/regress.sh sf`: 2,497,913 nodes) | 103k to 112k nodes/s | 102k nodes/s |
 
   Bun's AVX2 build gave Doom 28.0 s, Narbacular Drop 10.8 s: not worth leaving out machines without AVX2. With
-  Bun standing in for `node` (`BUN_BE_BUN=1`), `tests/run.sh node bench win32 dos atari2600 atari800xl linux
-  microvm` passes as with Node: the threads fixture (shared memory, `Atomics.wait`), fork, execve and pipes, and our
-  own small kernel on the machine. A kit with the host, installed by `install.sh`, ran hello32, hello64, linux-hello
+  Bun standing in for `node` (`BUN_BE_BUN=1`), `tests/run.sh node bench win32 dos atari2600 atari800xl linux`
+  passes as with Node: the threads fixture (shared memory, `Atomics.wait`), fork, execve and pipes. A kit with the host, installed by `install.sh`, ran hello32, hello64, linux-hello
   and Doom with an empty PATH (no node, no bun); in CI that day, hello64 and linux-hello on all four machines.
-- **What does not:** an app of `base/microvm-x64` (`linux`, `alpine`): Bun 1.4.5's JSPI fails on the machine's task
-  switches (`JSPI stack scan failed: unrecognized type of Wasm frame: RestoreFrameMode`, with Bun 1.4.4 and 1.4.5;
-  only a canary Bun fixes it). `pisco run` says so in one line and how to run it with Node (`PISCO_HOST=node`). A `[warmup]` build (Desire's) still runs `tools/hlsl-prep.mjs` with `node` (it needs dxc and a
+- **What does not:** A `[warmup]` build (Desire's) still runs `tools/hlsl-prep.mjs` with `node` (it needs dxc and a
   checkout anyway).
 - **The stack:** Bun ignores a worker's `resourceLimits.stackSizeMb`, so `PISCO_STACK_MB` does nothing there.
   Node's default for pisco is 64 MB (`STACK_MB` in `web/run-node.mjs`, there since the first commit). No app we

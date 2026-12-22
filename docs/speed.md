@@ -60,7 +60,7 @@ numbers are from when each was made.
 6. **A vector register copied is a typed value** (`VV`, and the lifter's `movaps` family; both pull requests). A
    union assigned to a union is a 16-byte `memcpy` to the compiler, and no value passes through one. Stockfish's
    evaluation read the `Cpu` 242 times before and 164 after.
-7. **The compiler's memory analysis looks further** (`tools/build-app.sh`, `tools/build-side.sh`,
+7. **The compiler's memory analysis looks further** (`tools/build-app.sh`,
    `crates/pisco/src/build.rs`): its defaults give up after 100 to 150 instructions, and a lifted function is long.
    Stockfish's four hottest functions: 2,048 stores to the `Cpu`, 1,646 with the limits raised; no cost in compile
    time measured on them.

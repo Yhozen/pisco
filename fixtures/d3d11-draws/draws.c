@@ -70,6 +70,11 @@
 //    - element 1 after a copy on the GPU (CopySubresourceRegion): 333 and 233
 //    - a view of 1,000 elements, more than a uniform buffer's 65,536 bytes: skipped, and said with its size
 //    So 3 copies a frame, one for each time the bytes changed.
+// 8. Depth clipping (DepthClipEnable), which a sun's shadow map is drawn without. A red quad covers the left half of a
+//    target cleared to K, at depth -0.5 (before the near plane) or 1.5 (past the far one), over a depth buffer cleared
+//    to 1. Without clipping it is drawn, its depth clamped to 0 or 1. Before the near plane the probe of part 1 follows:
+//    it fails on the left half, whose depth is 0 (red), and with clipping draws all of it (green). Past the far plane,
+//    drawn with the depth test ALWAYS and no probe: red, and with clipping K.
 // --frames N (default 4).
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
@@ -164,7 +169,7 @@ static ID3D11PixelShader *ps_load(void) {
 
 // ---- what is drawn with ----
 // quads as strips of four vertices: (x, y, depth, u, v)
-enum { Q_CASE, Q_PROBE, Q_RIGHT_HI, Q_RIGHT_LO, Q_ALL, QUADS };
+enum { Q_CASE, Q_PROBE, Q_RIGHT_HI, Q_RIGHT_LO, Q_ALL, Q_NEAR, Q_FAR, QUADS };
 static float quads[QUADS][4][5];
 static void quad(int q, float x0, float x1, float z) {
   const float c[4][2] = {{x0, 1}, {x1, 1}, {x0, -1}, {x1, -1}};
@@ -297,7 +302,7 @@ int main(int argc, char **argv) {
   ID3D11VertexShader *vs = make_vs(); ID3D11InputLayout *layout;
   static const D3D11_INPUT_ELEMENT_DESC elems[] = {{"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0}, {"TEXCOORD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 12, D3D11_INPUT_PER_VERTEX_DATA, 0}};
   check(ID3D11Device_CreateInputLayout(dev, elems, 2, vs_code, vs_size, &layout), "CreateInputLayout");
-  quad(Q_CASE, -1, 0, 0.5f); quad(Q_PROBE, -1, 1, 0.6f); quad(Q_RIGHT_HI, 0, 1, 0.75f); quad(Q_RIGHT_LO, 0, 1, 0.25f); quad(Q_ALL, -1, 1, 0);
+  quad(Q_CASE, -1, 0, 0.5f); quad(Q_PROBE, -1, 1, 0.6f); quad(Q_RIGHT_HI, 0, 1, 0.75f); quad(Q_RIGHT_LO, 0, 1, 0.25f); quad(Q_ALL, -1, 1, 0); quad(Q_NEAR, -1, 0, -0.5f); quad(Q_FAR, -1, 0, 1.5f);
   D3D11_BUFFER_DESC bd = {0}; bd.ByteWidth = sizeof quads; bd.BindFlags = D3D11_BIND_VERTEX_BUFFER; bd.Usage = D3D11_USAGE_IMMUTABLE;
   D3D11_SUBRESOURCE_DATA init = {quads, 0, 0}; ID3D11Buffer *vb;
   check(ID3D11Device_CreateBuffer(dev, &bd, &init, &vb), "CreateBuffer");
@@ -406,6 +411,15 @@ int main(int argc, char **argv) {
     d.Buffer.NumElements = 1; check(ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)ones_buf, &d, &ones_srv), "CreateShaderResourceView (a one)"); }
   ID3D11Texture2D *pulled[PULLS]; ID3D11RenderTargetView *pulled_rtv[PULLS];
   for (int p = 0; p < PULLS; p++) { pulled[p] = texture(1, 1, DXGI_FORMAT_R32G32B32A32_FLOAT, D3D11_BIND_RENDER_TARGET); pulled_rtv[p] = rtv_of(pulled[p], DXGI_FORMAT_R32G32B32A32_FLOAT); }
+
+  // ---- depth clipping: 4 x 4 targets, clipping off or on, before the near plane or past the far one ----
+  static const char *const plane_name[4] = {"before the near plane, clipping off", "before the near plane, clipping on", "past the far plane, clipping off", "past the far plane, clipping on"};
+  ID3D11Texture2D *plane[4]; ID3D11RenderTargetView *plane_rtv[4]; ID3D11RasterizerState *clipping[2];
+  for (int i = 0; i < 4; i++) { plane[i] = texture(4, 4, RGBA8, D3D11_BIND_RENDER_TARGET); plane_rtv[i] = rtv_of(plane[i], RGBA8); }
+  for (int i = 0; i < 2; i++) {
+    D3D11_RASTERIZER_DESC rd = {0}; rd.FillMode = D3D11_FILL_SOLID; rd.CullMode = D3D11_CULL_NONE; rd.DepthClipEnable = i;
+    check(ID3D11Device_CreateRasterizerState(dev, &rd, &clipping[i]), "CreateRasterizerState");
+  }
   printf("draws: %d pixel shaders made; targets of R11G11B10_FLOAT, R32_FLOAT, R16_FLOAT, R16G16_FLOAT, R32G32_FLOAT, R32G32B32A32_FLOAT, R16_UNORM; depth buffers of R24G8_TYPELESS, R32_TYPELESS, R16_TYPELESS\n", pixel_shaders);
   fflush(stdout);
 
@@ -491,6 +505,15 @@ int main(int argc, char **argv) {
       ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &pulled_rtv[p], 0); ID3D11DeviceContext_ClearRenderTargetView(ctx, pulled_rtv[p], grey); draw(Q_ALL);
     }
     for (UINT t = 0; t <= 10; t++) ID3D11DeviceContext_VSSetShaderResources(ctx, t, 1, &no_srv);
+    // 8. depth clipping (part 7 left its own vertex shader)
+    viewport_at(0, 0, 4, 4); ID3D11DeviceContext_VSSetShader(ctx, vs, 0, 0);
+    for (int i = 0; i < 4; i++) {
+      ID3D11DeviceContext_ClearRenderTargetView(ctx, plane_rtv[i], k); ID3D11DeviceContext_ClearDepthStencilView(ctx, depth4, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1, 0);
+      ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &plane_rtv[i], depth4); ID3D11DeviceContext_RSSetState(ctx, clipping[i & 1]);
+      ID3D11DeviceContext_OMSetDepthStencilState(ctx, i < 2 ? 0 : always, 0); ID3D11DeviceContext_PSSetShader(ctx, ps_red, 0, 0); draw(i < 2 ? Q_NEAR : Q_FAR);
+      ID3D11DeviceContext_OMSetDepthStencilState(ctx, 0, 0); ID3D11DeviceContext_RSSetState(ctx, 0);
+      if (i < 2) { ID3D11DeviceContext_PSSetShader(ctx, green, 0, 0); draw(Q_PROBE); }
+    }
     ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &back_rtv, 0); ID3D11DeviceContext_ClearRenderTargetView(ctx, back_rtv, black);
     if (!last) check(IDXGISwapChain1_Present(swap, 1, 0), "Present");
   }
@@ -530,6 +553,10 @@ int main(int argc, char **argv) {
   printf("draws: gpu R11G11B10_FLOAT: cleared through an unordered access view: %s\n", r11(r11_uav, 0, 3, 1));
   { unsigned short h = 0; read_texel(summed, 0, 0, &h, 2); printf("draws: gpu %d draws while another thread lets go of buffers: %.1f\n", THREAD_DRAWS, half(h)); }
   for (int p = 0; p < PULLS; p++) { float v[4]; read_texel(pulled[p], 0, 0, v, 16); printf("draws: gpu eleven buffers: %s: %.1f %.1f %.1f %.1f\n", pull_name[p], v[0], v[1], v[2], v[3]); }
+  for (int i = 0; i < 4; i++) {
+    unsigned char b[2][4]; for (int side = 0; side < 2; side++) read_texel(plane[i], side ? 3 : 0, 1, b[side], 4);
+    printf("draws: gpu a quad %s: %u %u %u %u, %u %u %u %u\n", plane_name[i], b[0][0], b[0][1], b[0][2], b[0][3], b[1][0], b[1][1], b[1][2], b[1][3]);
+  }
   check(IDXGISwapChain1_Present(swap, 1, 0), "Present");
   printf("draws: %d frames\n", frames);
   fflush(stdout);
