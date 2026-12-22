@@ -585,8 +585,11 @@ waited for those bytes before it read the next record: 13.4 of a frame's 33 ms, 
 frames a second before (two runs) and at 33.8, 33.8 and 34.0 after (three), and the GPU was busy 93 % of the time, not 84.
 The tab's memory is the same: 3.5 to 3.8 GiB before and after.
 
-**Known fault, not fixed:** `ClearUnorderedAccessView` on a buffer and then an `UpdateSubresource` of a part of it in the
-same batch loses the clear: the copy to the buffer's next slot is taken from guest memory before the clear has run there.
+**A clear and then a partial write.** `ClearUnorderedAccessView` on a buffer fills guest memory when its batch runs. An
+`UpdateSubresource` of a part of the buffer before that took the other bytes to the buffer's next slot from guest memory as
+it was, so the clear was lost. Now such a write stays in the slot and waits for the clear's batch (`cleared` in `d3d11.c`),
+as one of a slot the GPU wrote does. `fixtures/d3d11-many/stays.c`, row 1, checks it: of its 4 such cells 2 were wrong, and
+the 4 cost 2 waits a frame more. No game is known to do it.
 
 ## What Direct3D 11's constant buffers cost
 
