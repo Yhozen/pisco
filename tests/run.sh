@@ -446,10 +446,12 @@
 #            two buffers 32 times a frame each; immutable ones and one never written drawn with) and dyn.c (1,400
 #            dynamic vertex and index buffers, 83 MiB, written once; 64 written twice a frame with DISCARD, one a
 #            square at a time with NO_OVERWRITE) and offs.c (the same constant buffers at other places draw by draw,
-#            up to 13 in a draw, one too small). Both widths, strict in Node with SW_GPU_VERIFY=1 and
+#            up to 13 in a draw, one too small), moves.c (small default buffers written 416 times a frame, a draw
+#            after each: they move to the slabs) and stays.c (copies with one that moved, buffers that must not move,
+#            one of 64 KiB written 1,024 times in a batch). Both widths, strict in Node with SW_GPU_VERIFY=1 and
 #            SW_D3D11_STATS=1: expected-<program>.txt's lines, no write not reported, the buffers' guest memory and the
-#            GPU buffers the page would make at most 24 MiB each for cbs and offs, 128 for dyn, no wait for the GPU
-#            in a frame
+#            GPU buffers the page would make at most 24 MiB each for cbs, offs and moves, 128 for dyn, 32 for stays,
+#            no wait for the GPU in a frame but for stays
 #   d3d11cbsgfx  the same in headless Chrome (WebGPU): every cell of the frame read back right, its checksum; for offs
 #            the pipelines with a layout of their own, few bind groups, the draws left out. Not a default step
 #   d3d11formats  tests/gfx/d3d11-formats.sh: what a Direct3D 11 game needed between presenting frames and its

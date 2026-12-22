@@ -356,7 +356,8 @@ loads itself and Miles Sound System 6.1c beside it ([mohaa.md](mohaa.md)). What 
   written or bound, then one slot of its size from slabs shared by all, a new one at each write the GPU may still
   read, without waiting: 50,000 constant buffers, a fifth of them written, take 12 MiB where the 32-bit program ran out
   of memory at the 14,087th (`tests/run.sh d3d11cbs`; [ezengine.md](ezengine.md#what-direct3d-11s-constant-buffers-cost)).
-  Dynamic vertex and index buffers take their slots from the slabs too: BioShock Remastered's 1,363 took 1,245 MiB
+  A default vertex or index buffer of up to 64 KiB goes there the first time a write of it would wait. Dynamic vertex and
+  index buffers take their slots from the slabs too: BioShock Remastered's 1,363 took 1,245 MiB
   for 81 MiB asked, and its module's memory at the level's surface is 2,370 MiB where it was 3,677; the batches the
   GPU has run are no longer misjudged after 2 GiB of the ring ([ezengine.md](ezengine.md#what-direct3d-11s-dynamic-buffers-cost)).
   Some frames of an app can be captured in Node or the page and drawn again by either back end (`SW_GPU_CAPTURE`,
