@@ -557,6 +557,8 @@ int main(int argc, char **argv) {
     unsigned char b[2][4]; for (int side = 0; side < 2; side++) read_texel(plane[i], side ? 3 : 0, 1, b[side], 4);
     printf("draws: gpu a quad %s: %u %u %u %u, %u %u %u %u\n", plane_name[i], b[0][0], b[0][1], b[0][2], b[0][3], b[1][0], b[1][1], b[1][2], b[1][3]);
   }
+  // a draw with no target: nothing to see, and the page's log names its shaders
+  ID3D11DeviceContext_OMSetRenderTargets(ctx, 0, 0, 0); ID3D11DeviceContext_PSSetShader(ctx, green, 0, 0); draw(Q_PROBE);
   check(IDXGISwapChain1_Present(swap, 1, 0), "Present");
   printf("draws: %d frames\n", frames);
   fflush(stdout);

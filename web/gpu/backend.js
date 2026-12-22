@@ -1541,6 +1541,17 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const passState = stats.passState ??= { set: 0, kept: 0 };
     const kept = (did) => { if (did) passState.set++; else passState.kept++; return did; };
     const setVertex = (bd, s, buf, off, size) => { const v = bd.vb[s]; if (kept(!(v && v[0] === buf && v[1] === off && v[2] === size))) { pass.setVertexBuffer(s, buf, off, size); if (v) { v[0] = buf; v[1] = off; v[2] = size; } else bd.vb[s] = [buf, off, size]; } };
+    // A draw with neither a colour target nor a depth buffer: left out, for WebGPU has no pass without one. That is right
+    // for one that nothing could see, wrong for one whose pixel shader writes buffers or textures, or that a query
+    // counts. So each pair of shaders is said once, with which of these it is
+    const untargeted = (p) => {
+      const bound = st.rts.filter((d) => d && d[0]).length + (st.dsv && st.dsv[0] ? 1 : 0), counted = st.active.size > 0, k = `untargeted|${p.vsDigest}|${p.psDigest}|${bound}|${counted}`;
+      if (!said.has(k)) {
+        said.add(k);
+        Promise.resolve(p.ps).then((ps) => log(`gpu: a draw without a render target is left out: shaders ${p.vsDigest ?? '-'} ${p.psDigest ?? '-'}; ${bound ? `${bound} bound that the back end does not have` : 'none bound'}; its pixel shader writes ${!p.ps ? 'nothing (there is none)' : !ps ? 'what is not known (no translation)' : ps.info.resources.filter((r) => r.kind === 'uav').map((r) => `u${r.register}`).join(' ') || 'nothing else'}; ${counted ? 'a query counts it' : 'no query counts it'}`), () => {});
+      }
+      return skip('no render target');
+    };
     // A draw returns nothing when it is done, or a promise when it had to wait (the first draws of a pipeline: its
     // shaders and the pipeline are made). A frame of thousands of draws spent much of the page's time in the awaits.
     const draw = (indexed, args, ibOverride, indirect) => {
@@ -1549,7 +1560,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const p = psos.get(st.pso); if (!p || p.kind !== 0) return skip('no graphics pipeline state');
       if (indirect && !argsBuffer(indirect, indexed ? 20 : 16)) return skip('an indirect draw without its buffer');
       if (st.active.size && !qs) { endPass(); qs = device.createQuerySet({ type: 'occlusion', count: 4096 }); temps.push(qs); } // passes need it from their start
-      if (!beginPass()) return skip('no render target');
+      if (!beginPass()) return untargeted(p);
       let ib = null;
       if (indexed) {
         ib = ibOverride ?? st.ib;
