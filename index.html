@@ -16,6 +16,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>An sRGB view of a typeless block-compressed texture decodes its colours <span class="d">2026-12-22</span><span class="tag">PR #504</span></h3>
+<p>A Direct3D texture made as BC1, BC2, BC3 or BC7 TYPELESS can be read through a UNORM view and through a UNORM_SRGB one. The
+sRGB view read the stored values as they are, and the picture came out too light. Now both views read as Direct3D reads
+them. No game we know of is changed by it.</p>
+
 <h3>The page's log names a draw that is left out because it has no render target <span class="d">2026-12-22</span><span class="tag">PR #503</span></h3>
 <p>WebGPU draws only into a colour target or a depth buffer. A Direct3D draw with neither is left out. The log now names its
 shaders once, and says whether its pixel shader writes buffers or textures and whether a query counts it: those two would
