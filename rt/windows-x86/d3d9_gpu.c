@@ -37,6 +37,7 @@
 #include "d3d9_ffp.h"
 #include "d3d9_sm.h"
 #include "gpu_ring.h"
+#include "vfs.h"
 
 enum { RS_ZENABLE = 7, RS_FILLMODE = 8, RS_SHADEMODE = 9, RS_ZWRITEENABLE = 14, RS_ALPHATESTENABLE = 15, RS_SRCBLEND = 19, RS_DESTBLEND = 20, RS_CULLMODE = 22, RS_ZFUNC = 23,
   RS_ALPHAREF = 24, RS_ALPHAFUNC = 25, RS_ALPHABLENDENABLE = 27, RS_FOGENABLE = 28, RS_SPECULARENABLE = 29, RS_FOGCOLOR = 34, RS_FOGTABLEMODE = 35, RS_FOGSTART = 36, RS_FOGEND = 37,
@@ -286,7 +287,9 @@ static struct { int sent; Viewport9 vp; Rect9 scissor; } view;
 // one size, so such a pair draws with a target-sized depth texture of the buffer's own. That is the same as long as
 // what is drawn there starts from a depth clear, or does not test depth: `pass.stale` marks a pass whose depth
 // contents are not the buffer's (see the draw), in either direction.
+static int warm_tried; static void warm_read(void);   // the record of pipelines, below
 static int set_pass(Device9 *d, u32 flags, u32 color, float z, u32 stencil) {
+  if (!warm_tried) warm_read();
   Surface9 *t = d->targets[0], *ds = d->depth; u32 mip = 0, dmip = 0;
   u32 cid = t ? target(t, &mip) : 0, did = 0; int part = 0;
   if (!cid) { UNSURE_ONCE("Direct3D 9: a render target of format %u is not drawn into", t ? t->desc.format : 0); return 0; }
@@ -404,13 +407,13 @@ typedef struct {
   struct { u8 location, buffer, format, pad; u16 offset; } attr[MAX_ATTR];
   u16 stencil[2]; u8 stencil_read, stencil_write, stencil_on, pad1;   // the faces as GPU_R_PIPELINE packs them
 } PipelineKey;   // no hidden padding: a key is hashed and compared as its bytes
-_Static_assert(sizeof(PipelineKey) == 24 + 16 + 4 + 2 * MAX_VB + MAX_SAMPLERS + 6 * MAX_ATTR + 8, "PipelineKey has no hidden padding");
+_Static_assert(sizeof(PipelineKey) % 4 == 0 && sizeof(PipelineKey) == 24 + 16 + 4 + 2 * MAX_VB + MAX_SAMPLERS + 6 * MAX_ATTR + 8, "PipelineKey has no hidden padding");
 static u32 binding_count(const PipelineKey *k) { return 1 + 2 * (u32)__builtin_popcount(k->sampler_mask); }
-typedef struct { PipelineKey key; u32 hash, id; } Pipeline;
+typedef struct { PipelineKey key; u32 hash, id, drawn; } Pipeline;   // drawn: a draw asked for it (not the record alone, below)
 TABLE(Pipeline, pipelines, pipeline_count);
-static u32 pipeline(const PipelineKey *k) {
-  u32 h = 2166136261u; for (size_t i = 0; i < sizeof *k; i++) h = (h ^ ((const u8 *)k)[i]) * 16777619u;
-  for (u32 i = 0; i < pipeline_count; i++) if (pipelines[i].hash == h && !memcmp(&pipelines[i].key, k, sizeof *k)) return pipelines[i].id;
+static u32 pipeline(const PipelineKey *k, u32 drawn) {
+  u32 h = 2166136261u; for (size_t i = 0; i < sizeof *k / 4; i++) h = (h ^ ((const u32 *)k)[i]) * 16777619u;
+  for (u32 i = 0; i < pipeline_count; i++) if (pipelines[i].hash == h && !memcmp(&pipelines[i].key, k, sizeof *k)) { pipelines[i].drawn |= drawn; return pipelines[i].id; }
   u32 w[GPU_PIPELINE_WORDS + 3 * (1 + 2 * MAX_SAMPLERS) + 2 * MAX_VB + 4 * MAX_ATTR + 3], n = GPU_PIPELINE_WORDS, id = next_id++;
   u32 head[GPU_PIPELINE_WORDS] = {id, k->vs, k->fs, k->topology, k->cull, 1 /* the front face is the clockwise one */, k->color_format, k->write_mask, k->blend, k->src, k->dst, k->op, k->src_a, k->dst_a, k->op_a,
     k->depth_format, k->depth_compare, k->depth_write, (u32)k->depth_bias, k->slope, binding_count(k), k->buffers, k->attributes, k->stencil_on};
@@ -421,7 +424,7 @@ static u32 pipeline(const PipelineKey *k) {
   for (u32 i = 0; i < k->attributes; i++) { w[n++] = k->attr[i].location; w[n++] = k->attr[i].buffer; w[n++] = k->attr[i].offset; w[n++] = k->attr[i].format; }
   if (k->stencil_on) { w[n++] = k->stencil[0]; w[n++] = k->stencil[1]; w[n++] = k->stencil_read | (u32)k->stencil_write << 8; }
   rec(GPU_R_PIPELINE, w, n);
-  TABLE_ADD(pipelines, pipeline_count, (Pipeline){*k, h, id});
+  TABLE_ADD(pipelines, pipeline_count, (Pipeline){*k, h, id, drawn});
   if (d3d9_stats && k->stencil_on) rt_log("Direct3D 9 pipeline %u: stencil 0x%x front, 0x%x back (comparison, pass, depth fail, fail), read 0x%x, write 0x%x", pipeline_count, k->stencil[0], k->stencil[1], k->stencil_read, k->stencil_write);
   if (d3d9_stats) rt_log("Direct3D 9 pipeline %u: vs %u fs %u, topology %u, cull %u, blend %u (%u, %u, op %u), depth %u (compare %u, write %u, bias %d), %u attributes", pipeline_count, k->vs, k->fs, k->topology, k->cull,
                          k->blend, k->src, k->dst, k->op, k->depth_format, k->depth_compare, k->depth_write, k->depth_bias, k->attributes);
@@ -561,6 +564,14 @@ static void draw_with(Device9 *d, PipelineKey *pkp, const u8 *streams, const Bou
       }
     }
   }
+  // What blending leaves as it was is not written: 0 x the source + 1 x the target (or 1 x the target - 0 x the source),
+  // as San Andreas draws its shadow volumes, whose draws are for the stencil buffer alone. The picture is the same, and
+  // neither a blend nor a read of the target is asked of the GPU
+  if (pk.blend) {
+    if (pk.src == 1 && pk.dst == 2 && (pk.op == 1 || pk.op == 3)) pk.write_mask &= 8;
+    if (pk.src_a == 1 && pk.dst_a == 2 && (pk.op_a == 1 || pk.op_a == 3)) pk.write_mask &= 7;
+  }
+  if (!pk.write_mask) pk.blend = pk.src = pk.dst = pk.op = pk.src_a = pk.dst_a = pk.op_a = 0;
   if (pk.depth_format) {
     int z = s->rs[RS_ZENABLE] != 0;   // D3DZB_USEW (2) is drawn as a z buffer
     pk.depth_compare = (u8)(z && s->rs[RS_ZFUNC] >= 1 && s->rs[RS_ZFUNC] <= 8 ? s->rs[RS_ZFUNC] : 8); pk.depth_write = z && s->rs[RS_ZWRITEENABLE];
@@ -594,7 +605,7 @@ static void draw_with(Device9 *d, PipelineKey *pkp, const u8 *streams, const Bou
     pk.stride[i] = (u16)s->streams[streams[i]].stride;
     vb[2 * i] = buffer(b); vb[2 * i + 1] = s->streams[streams[i]].offset;
   }
-  u32 id = pipeline(&pk);
+  u32 id = pipeline(&pk, 1);
 
   // ---- the draw: Direct3D's primitive as WebGPU's ----
   u32 w[GPU_DRAW_WORDS + 2 * MAX_VB + 1 + 2 * MAX_SAMPLERS] = {id, 0, 0, 1, first, (u32)base, 0, 0, 0, pk.buffers, binding_count(&pk), pk.uniform_bytes}, n = GPU_DRAW_WORDS;
@@ -629,8 +640,12 @@ static void draw_with(Device9 *d, PipelineKey *pkp, const u8 *streams, const Bou
 // ---- the shaders an app made: d3d9_sm.c's WGSL, made once for each bytecode and link key ----
 typedef struct { u64 hash; u32 count; SmLinkKey link; u32 id; SmInfo info; } SmShader;
 TABLE(SmShader, sm_shaders, sm_count);
-static int sm_shader(Shader9 *sh, const SmLinkKey *link, SmShader *out) {
+static u64 shader_hash(Shader9 *sh) {
   if (!sh->hash) { u64 h = 0xcbf29ce484222325ull; const u8 *b = (const u8 *)sh->tokens; for (u32 i = 0; i < 4 * sh->count; i++) { h ^= b[i]; h *= 0x100000001b3ull; } sh->hash = h | 1; }
+  return sh->hash;
+}
+static int sm_shader(Shader9 *sh, const SmLinkKey *link, SmShader *out) {
+  shader_hash(sh);
   for (u32 i = 0; i < sm_count; i++) if (sm_shaders[i].hash == sh->hash && sm_shaders[i].count == sh->count && !memcmp(&sm_shaders[i].link, link, sizeof *link)) { *out = sm_shaders[i]; return out->id != 0; }
   static char *text; enum { TEXT = 1 << 20 }; if (!text) text = malloc(TEXT);
   SmShader e; memset(&e, 0, sizeof e); e.hash = sh->hash; e.count = sh->count; e.link = *link;
@@ -786,6 +801,110 @@ static void draw_shaders(Device9 *d, u32 type, s32 base, u32 first, u32 primitiv
   }
   pk.uniform_bytes = (u16)SM_UNIFORM_BYTES(vs.info.float_count);
   draw_with(d, &pk, streams, bound, type, base, first, primitives, indexed, sm_fill, &vs.info);
+}
+
+// ---- the record of a run's pipelines, made at the start of another (docs/spec/shaders.md#direct3d-9s-record) ----
+// A GPU compiles a pipeline's shaders when the pipeline is made, a hundred milliseconds of it at worst, and Direct3D 9
+// says what a pipeline is only at the draw that needs it. The record says it before: `shaders/pipelines.txt` in the
+// folder of the app's exe (a recipe's `[shaders] pipelines`), written out by a run with SW_D3D9_PIPELINES=1. It holds
+// state only: fixed-function keys and pipeline keys as this file has them, and an app's shader by its hash. Its
+// pipelines are made at the first pass, one that has a shader of the app's once the app creates that shader; a draw
+// finds them as it finds one drawn with before. What the record does not know is made at its draw, as without one.
+enum { PIPELINE_RECORD = 1, STATE_AT = offsetof(PipelineKey, color_format), STATE_BYTES = sizeof(PipelineKey) - STATE_AT };
+typedef struct { u32 id; int app; u64 hash; u32 count; SmLinkKey link; } WarmStage;   // id: 0 until it is made (an app's shader)
+typedef struct { u32 vs, fs, done; PipelineKey key; } WarmPipeline;                    // vs, fs: places in the stages
+static struct { WarmStage *stages; WarmPipeline *pipes; u32 stage_count, pipe_count; } warm;
+static const char record_head[] = "pisco d3d9 pipelines";
+// bytes as hex, without the zeros at their end ("-": all zeros), and back
+static const char *hex_of(const void *bytes, size_t n, char *out) {
+  while (n && !((const u8 *)bytes)[n - 1]) n--;
+  if (!n) return "-";
+  ffp_key_hex(bytes, n, out); return out;
+}
+static int hex_to(const char *s, void *out, size_t n) {
+  memset(out, 0, n); if (!strcmp(s, "-")) return 1;
+  size_t l = strlen(s); return l <= 2 * n && !(l & 1) && ffp_key_parse(s, out, l / 2);
+}
+static void warm_pipelines(void) {
+  for (u32 i = 0; i < warm.pipe_count; i++) {
+    WarmPipeline *p = &warm.pipes[i]; if (p->done || !warm.stages[p->vs].id || !warm.stages[p->fs].id) continue;
+    p->done = 1; p->key.vs = warm.stages[p->vs].id; p->key.fs = warm.stages[p->fs].id; pipeline(&p->key, 0);
+  }
+}
+static void warm_line(char *line) {
+  char *f[5] = {0}; u32 n = 0; for (char *t = strtok(line, " \r"); t && n < 5; t = strtok(0, " \r")) f[n++] = t;
+  if (n < 2) return;
+  if (f[0][0] == 'p') {
+    WarmPipeline p; memset(&p, 0, sizeof p); if (n < 4) return;
+    p.vs = (u32)strtoul(f[1], 0, 10); p.fs = (u32)strtoul(f[2], 0, 10);
+    if (p.vs >= warm.stage_count || p.fs >= warm.stage_count || !hex_to(f[3], (u8 *)&p.key + STATE_AT, STATE_BYTES) || p.key.buffers > MAX_VB || p.key.attributes > MAX_ATTR) return;
+    warm.pipes = realloc(warm.pipes, (warm.pipe_count + 1) * sizeof p); warm.pipes[warm.pipe_count++] = p;
+    return;
+  }
+  WarmStage s; memset(&s, 0, sizeof s);   // (one that cannot be made keeps its place: the pipelines count them)
+  if (f[0][0] == 'v') { FfpVertexKey k; if (hex_to(f[1], &k, sizeof k)) s.id = vertex_shader(&k); }
+  else if (f[0][0] == 'f') { FfpFragmentKey k; if (hex_to(f[1], &k, sizeof k)) s.id = fragment_shader(&k); }
+  else if (f[0][0] == 's' && n >= 4) { s.app = hex_to(f[3], &s.link, sizeof s.link); s.hash = strtoull(f[1], 0, 16); s.count = (u32)strtoul(f[2], 0, 10); }
+  warm.stages = realloc(warm.stages, (warm.stage_count + 1) * sizeof s); warm.stages[warm.stage_count++] = s;
+}
+// The app's shaders made before the record is read (it is read once the ring is there, and a game may create its shaders
+// before its first record): matched when it is. A table of the runtime's own, not one of malloc's blocks among a 32-bit
+// app's; a shader past its end is made at its draw, as without a record
+static Shader9 *early[256]; static u32 early_count;
+static int warm_match(Shader9 *sh) {
+  int found = 0;
+  for (u32 i = 0; i < warm.stage_count; i++) {
+    WarmStage *w = &warm.stages[i]; SmShader e; if (!w->app || w->id || w->count != sh->count || w->hash != shader_hash(sh)) continue;
+    if (sm_shader(sh, &w->link, &e)) { w->id = e.id; found = 1; }
+  }
+  return found;
+}
+static void warm_lines(void) {
+  u32 err = 0; VFile *f = vfs_open("game:\\shaders\\pipelines.txt", 0x80000000u, 3, &err);   // GENERIC_READ, OPEN_EXISTING
+  if (!f) return;
+  u64 size = vfs_size(f); char *text = size && size < 16u << 20 ? malloc(size + 1) : 0; s64 got = text ? vfs_read(f, text, size) : 0; vfs_close(f);
+  if (got <= 0) { free(text); return; }
+  text[got] = 0;
+  char want[96]; snprintf(want, sizeof want, "%s %u %u %u %u %u", record_head, PIPELINE_RECORD, (u32)sizeof(FfpVertexKey), (u32)sizeof(FfpFragmentKey), (u32)sizeof(SmLinkKey), (u32)sizeof(PipelineKey));
+  char *next = text; int ours = 0;
+  for (char *line; (line = next) && *line;) {
+    next = strchr(line, '\n'); if (next) *next++ = 0;
+    line[strcspn(line, "\r")] = 0;
+    if (!ours) { ours = !strcmp(line, want); if (!ours) { if (!strncmp(line, record_head, sizeof record_head - 1)) rt_log("Direct3D 9: the pipelines' record is of another version (%s, not %s): not used", line, want); break; } }
+    else warm_line(line);
+  }
+  free(text);
+}
+static void warm_read(void) {
+  if (warm_tried || !rt_gpu_ring) return;
+  warm_tried = 1; warm_lines();
+  for (u32 i = 0; i < early_count; i++) warm_match(early[i]);
+  early_count = 0; warm_pipelines();
+}
+// An app created a shader: the record's pipelines that were waiting for it are made
+void d3d9_gpu_shader_made(Shader9 *sh) {
+  warm_read();
+  if (!warm_tried) { if (early_count < sizeof early / sizeof *early) early[early_count++] = sh; return; }
+  if (warm_match(sh)) warm_pipelines();
+}
+// and one released before the record was read is not looked at then
+void d3d9_gpu_shader_gone(Shader9 *sh) { for (u32 i = 0; i < early_count; i++) if (early[i] == sh) { early[i] = early[--early_count]; return; } }
+// SW_D3D9_PIPELINES=1: this run's record, the stages its pipelines have and then the pipelines, a line of the log each
+static int record_stage(u32 id, u32 *ids, u32 *n) {
+  for (u32 i = 0; i < pipeline_count; i++) if (id && (pipelines[i].key.vs == id || pipelines[i].key.fs == id)) { ids[(*n)++] = id; return 1; }
+  return 0;
+}
+static void record_print(void) {
+  char a[2 * sizeof(PipelineKey) + 1]; u32 *ids = malloc((vertex_shader_count + fragment_shader_count + sm_count + 1) * sizeof *ids), n = 0;
+  rt_log("d3d9 record: %s %u %u %u %u %u", record_head, PIPELINE_RECORD, (u32)sizeof(FfpVertexKey), (u32)sizeof(FfpFragmentKey), (u32)sizeof(SmLinkKey), (u32)sizeof(PipelineKey));
+  for (u32 i = 0; i < vertex_shader_count; i++) if (record_stage(vertex_shaders[i].id, ids, &n)) rt_log("d3d9 record: v %s", hex_of(&vertex_shaders[i].key, sizeof(FfpVertexKey), a));
+  for (u32 i = 0; i < fragment_shader_count; i++) if (record_stage(fragment_shaders[i].id, ids, &n)) rt_log("d3d9 record: f %s", hex_of(&fragment_shaders[i].key, sizeof(FfpFragmentKey), a));
+  for (u32 i = 0; i < sm_count; i++) if (record_stage(sm_shaders[i].id, ids, &n)) rt_log("d3d9 record: s %016llx %u %s", (unsigned long long)sm_shaders[i].hash, sm_shaders[i].count, hex_of(&sm_shaders[i].link, sizeof(SmLinkKey), a));
+  for (u32 i = 0; i < pipeline_count; i++) {
+    u32 vs = 0, fs = 0; while (vs < n && ids[vs] != pipelines[i].key.vs) vs++; while (fs < n && ids[fs] != pipelines[i].key.fs) fs++;
+    if (vs < n && fs < n) rt_log("d3d9 record: p %u %u %s", vs, fs, hex_of((const u8 *)&pipelines[i].key + STATE_AT, STATE_BYTES, a));
+  }
+  free(ids);
 }
 
 void d3d9_gpu_draw(Device9 *d, u32 type, s32 base, u32 first, u32 primitives, int indexed) {
@@ -960,5 +1079,11 @@ void d3d9_gpu_stats(void) {
   if (!rt_gpu_ring) return;
   rt_log("== Direct3D 9 on the GPU: %u vertex shaders, %u fragment shaders, %u pipelines, %u samplers; %llu draws (%llu left out) in %llu passes; %u buffers, %llu writes, %llu bytes (%llu not sent: unchanged); %u textures, %llu writes, %llu bytes; %llu bytes of uniforms; %llu read-backs",
          vertex_shader_count, fragment_shader_count, pipeline_count, sampler_count, stat.draws, stat.skipped, stat.passes, stat.buffers, stat.buffer_writes, stat.buffer_bytes, stat.buffer_bytes_kept, stat.textures, stat.texture_writes, stat.texture_bytes, stat.uniform_bytes, stat.readbacks);
+  if (warm.pipe_count) {
+    u32 made = 0, hit = 0, fresh = 0;
+    for (u32 i = 0; i < warm.pipe_count; i++) made += warm.pipes[i].done;
+    for (u32 i = 0; i < pipeline_count; i++) { int recorded = 0; for (u32 j = 0; j < warm.pipe_count; j++) if (warm.pipes[j].done && !memcmp(&warm.pipes[j].key, &pipelines[i].key, sizeof(PipelineKey))) recorded = 1; hit += recorded && pipelines[i].drawn; fresh += !recorded; }
+    rt_log("Direct3D 9: %u of the record's %u pipelines made ahead, %u then drawn with; %u drawn with that it does not have", made, warm.pipe_count, hit, fresh);
+  }
 }
-void d3d9_gpu_finish(void) { rt_gpu_drain(); }
+void d3d9_gpu_finish(void) { const char *e = getenv("SW_D3D9_PIPELINES"); if (e && *e == '1') record_print(); rt_gpu_drain(); }

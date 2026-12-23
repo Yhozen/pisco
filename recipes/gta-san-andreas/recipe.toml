@@ -33,5 +33,11 @@ display = "800x600"   # as the oracle runs it
 # what Steam's install script writes for the game (installscript.vdf)
 'HKLM\SOFTWARE\Rockstar Games\GTA San Andreas\Installation' = { exePath = 'C:\Program Files\Rockstar Games\GTA San Andreas\gta-sa.exe', Installed = "1" }
 
+[shaders]
+# the pipelines four runs drew with (the street, weathers, night, cars, aircraft and weapons), made while the game
+# loads instead of at the draw that needs each: state only, and the hashes of the game's vertex shaders
+# (SW_D3D9_PIPELINES=1, then node tools/d3d9-record.mjs; docs/spec/shaders.md#direct3d-9s-record)
+pipelines = "pipelines.txt"
+
 [hints.pisco]
 split = 16

@@ -481,7 +481,8 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
             Some(v) => {
                 let f = v.as_str().filter(|f| !f.is_empty() && !f.starts_with('/') && !f.split(['/', '\\']).any(|x| x == "..")).ok_or(format!("{at}: [shaders] pipelines = \"<a file of the recipe's folder>\""))?;
                 let text = std::fs::read_to_string(dir.join(f)).map_err(|e| format!("{at}: shaders.pipelines: {f}: {e}"))?;
-                if text.lines().next() != Some("pisco pipelines 1") { return Err(format!("{at}: shaders.pipelines: {f} is not a record of pipelines (its first line is not `pisco pipelines 1`)")); }
+                let first = text.lines().next().unwrap_or("");   // (the page's, or the Direct3D 9 runtime's: docs/spec/shaders.md)
+                if first != "pisco pipelines 1" && !first.starts_with("pisco d3d9 pipelines 1 ") { return Err(format!("{at}: shaders.pipelines: {f} is not a record of pipelines (its first line is neither `pisco pipelines 1` nor `pisco d3d9 pipelines 1 ...`)")); }
                 Some(f.to_string())
             }
         },

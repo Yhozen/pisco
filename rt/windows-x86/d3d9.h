@@ -178,6 +178,8 @@ int d3d9_gpu_read(Surface9 *s, u8 *dst, u32 pitch);   // a render target's pixel
 Buffer9 *d3d9_up_buffer(Device9 *d, int which, const void *src, u32 bytes, u32 format);
 void d3d9_gpu_shot(const char *name);              // a session's checkpoint: the host saves the frame presented last
 void d3d9_gpu_stats(void);                         // logs how many shaders, pipelines and draws there were
+void d3d9_gpu_shader_gone(Shader9 *s);              // it is released
+void d3d9_gpu_shader_made(Shader9 *s);              // the app created it: the recorded pipelines that have it are made
 void d3d9_gpu_finish(void);                        // the process ends: returns once the back end has seen everything
 
 // ---- statistics: calls per method under the names Wine's +d3d9 trace gives them. SW_D3D9_STATS=1 prints them when

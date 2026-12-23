@@ -195,7 +195,7 @@ static int what_fd(s64 fd, What *w) {
   }
   return 0;
 }
-static u64 file_time(void) { return (rt_now_us() - rt_uptime_us()) / 1000000; }   // every file is as old as the system
+static u64 file_time(void) { return rt_boot_us() / 1000000; }   // every file is as old as the system
 static void put_stat(u64 st, const What *w) {
   memset((void *)GP(st), 0, 144);
   M64(st) = 1; M64(st + 8) = w->ino; M64(st + 16) = 1; M32(st + 24) = w->mode; M32(st + 28) = 0; M32(st + 32) = 0; M64(st + 40) = w->rdev;

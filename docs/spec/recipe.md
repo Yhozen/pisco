@@ -417,7 +417,8 @@ files' sha256 and the tools'. What a DXBC shader's translation is: [shaders.md](
 a run of the app drew with (`node tools/run-chrome.mjs` with `PIPELINES=<file>` writes one; the page keeps one of
 each app's runs in its own storage). It goes into the same layer as `shaders/pipelines.txt`, beside the
 translations. It holds shader digests and pipeline state only. A host may make its pipelines when the app starts,
-before the app asks for them; one whose shaders are not in the image is passed over.
+before the app asks for them; one whose shaders are not in the image is passed over. A Direct3D 9 app's has another
+form ([shaders.md](shaders.md#direct3d-9s-record)), and `node tools/d3d9-record.mjs <log>...` writes it.
 
 `[shaders] pipeline_wait` is how long a frame may take, in milliseconds from the last frame shown, while the page
 waits for the pipelines its draws need. Past it, a draw whose pipeline is not made yet is not drawn: that frame

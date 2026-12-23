@@ -538,7 +538,7 @@ void d3d9_destroy(Object9 *o) {
   case K_VOLUMETEXTURE: { Texture9 *t = (Texture9 *)o; for (u32 i = 0; i < t->levels; i++) { free(t->volumes[i]->bits); t->volumes[i]->o.vtable = 0; free(t->volumes[i]); } free(t->volumes); break; }
   case K_VERTEXBUFFER: case K_INDEXBUFFER: free(((Buffer9 *)o)->bits); break;
   case K_DECLARATION: free(((Declaration9 *)o)->elements); break;
-  case K_VERTEXSHADER: case K_PIXELSHADER: free(((Shader9 *)o)->tokens); break;
+  case K_VERTEXSHADER: case K_PIXELSHADER: d3d9_gpu_shader_gone((Shader9 *)o); free(((Shader9 *)o)->tokens); break;
   case K_STATEBLOCK: d3d9_stateblock_destroy((StateBlock9 *)o); return;
   default: return;   // the swap chain goes with its device
   }
@@ -568,7 +568,7 @@ static u32 create_shader(Cpu *c, u32 kind) {
   static int show = -1; if (show < 0) { const char *e = getenv("SW_D3D9_SHADERS"); show = e && *e == '1'; }
   if (show) { u64 h = 0xcbf29ce484222325ull; for (size_t i = 0; i < 4 * n; i++) { h ^= ((const u8 *)t)[i]; h *= 0x100000001b3ull; }
     char name[16]; sm_version_name(v, name, sizeof name); rt_log("Direct3D 9 bytecode %s %zu bytes fnv64 %016llx", name, 4 * n, (unsigned long long)h); }
-  M32(out) = (u32)(uptr)s; return D3D_OK;
+  M32(out) = (u32)(uptr)s; d3d9_gpu_shader_made(s); return D3D_OK;
 }
 IMP(d3d9, IDirect3DDevice9_CreateVertexShader) { STAT(device_CreateVertexShader); RET(create_shader(c, K_VERTEXSHADER)); }
 IMP(d3d9, IDirect3DDevice9_CreatePixelShader) { STAT(device_CreatePixelShader); RET(create_shader(c, K_PIXELSHADER)); }

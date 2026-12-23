@@ -10,10 +10,15 @@
 // by its mode: ORDERED submits what was recorded first; DISCARD gives the buffer new storage (the recorded draws
 // keep the old); APPEND just writes (it touches bytes no recorded draw reads). Uniform blocks go into one arena
 // buffer, written whole before the encoder is submitted.
+//
+// Pipelines. A shader's and a pipeline's record do not stop the ring: a pipeline is put in line, and asked of the
+// device in the background, AHEAD at a time, or by the draw that needs it. That draw waits for it (the policy of
+// pipelines.js, as Direct3D 11's and 12's draws do), and while it does, the records the app has already written after
+// it are looked through for the pipelines they bring or draw with, and all of those are asked for together.
 import { GPU } from './cmd.gen.js';
 import { readShader, readSampler, readPipeline, readPass, readViewport, readDraw } from './records.js';
 
-export function startExplicit({ device, g, res, view, writeBuf, log, stats, sent = () => {}, tables, texelBytes, renamed = () => {}, aniso = 0, before = false }) {
+export function startExplicit({ device, g, res, view, writeBuf, log, stats, sent = () => {}, tables, texelBytes, renamed = () => {}, aniso = 0, before = false, ring, budget, pipes }) {
   const { FORMATS, VERTEX_FORMATS, BLEND, BLEND_OP, COMPARE, STENCIL_OP, TOPOLOGY, ADDRESS } = tables;
   const shaders = new Map(), samplers = new Map(), pipelines = new Map(), layouts = new Map();
   const align = device.limits.minUniformBufferOffsetAlignment;
@@ -31,11 +36,13 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, sent
   const used = new Set();   // what the open encoder's passes read or draw into: not to be written or destroyed under it
 
   // ---- objects ----
-  async function shader(at) {
+  function shader(at) {
     const s = readShader(g, at), module = device.createShaderModule({ code: s.code });
-    shaders.set(s.id, { module }); n.shaders++;
-    const info = await module.getCompilationInfo();
-    for (const m of info.messages) if (m.type === 'error') log(`gpu: shader ${s.id}, line ${m.lineNum}: ${m.message}\n${s.code.split('\n')[m.lineNum - 1] ?? ''}`);
+    shaders.set(s.id, { module }); n.shaders++; pipes.modules++;
+    const told = module.getCompilationInfo().then((info) => {
+      for (const m of info.messages) if (m.type === 'error') log(`gpu: shader ${s.id}, line ${m.lineNum}: ${m.message}\n${s.code.split('\n')[m.lineNum - 1] ?? ''}`);
+    }, () => {});   // (a device lost meanwhile says so itself)
+    return before ? told : undefined;
   }
   function sampler(at) {
     const s = readSampler(g, at), lin = (b) => (b ? 'linear' : 'nearest');
@@ -43,7 +50,8 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, sent
       magFilter: lin(s.mag), minFilter: lin(s.min), mipmapFilter: lin(s.mip), lodMaxClamp: s.maxLod };
     // (the host's anisotropy, backend.js `aniso`: where the app filters linearly both ways; WebGPU wants the mip filter
     // linear with it, and the levels the sampler may read stay the app's, lodMaxClamp)
-    const forced = aniso > 1 && s.mag && s.min, most = Math.max(forced ? aniso : 1, s.anisotropy > 1 && s.mag && s.min && s.mip ? s.anisotropy : 1);
+    // (aniso 1: none, not even the app's)
+    const forced = aniso > 1 && s.mag && s.min, most = aniso === 1 ? 1 : Math.max(forced ? aniso : 1, s.anisotropy > 1 && s.mag && s.min && s.mip ? s.anisotropy : 1);
     if (forced) d.mipmapFilter = 'linear';
     if (most > 1) d.maxAnisotropy = Math.min(16, most);
     if (samplers.has(s.id)) gone++;   // (an id given again: no bind group found by it is the same)
@@ -64,10 +72,11 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, sent
     }
     return l;
   }
-  async function pipeline(at) {
+  function pipeline(at) {
     const p = readPipeline(g, at), vs = shaders.get(p.vs), fs = shaders.get(p.fs);
     pipelines.set(p.id, p); n.pipelines++;
-    if (!vs || !fs) { log(`gpu: pipeline ${p.id} names a shader that does not exist`); return; }
+    p.gpu = undefined; p.desc = null; p.promise = null;   // (gpu: undefined until it is made, null when it cannot be)
+    if (!vs || !fs) { log(`gpu: pipeline ${p.id} names a shader that does not exist`); p.gpu = null; return undefined; }
     p.layout = layoutOf(p.bindings); p.uniformSize = p.bindings.find((b) => b.kind === GPU.BIND_UNIFORM)?.size ?? 0;
     p.color = FORMATS[p.colorFormat] ?? null; p.depth = p.depthFormat ? FORMATS[p.depthFormat] : null;
     const topology = TOPOLOGY[p.topology] || 'triangle-list';
@@ -94,7 +103,42 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, sent
       }
       if (topology.startsWith('triangle')) Object.assign(desc.depthStencil, { depthBias: p.depthBias, depthBiasSlopeScale: p.slope });
     }
-    try { p.gpu = await device.createRenderPipelineAsync(desc); } catch (e) { log(`gpu: pipeline ${p.id}: ${e.message}`); p.gpu = null; }
+    p.desc = desc;
+    if (before) return make(p, 'asked');
+    line.push(p); next();
+    return undefined;
+  }
+  // Pipelines asked of the device: `line` holds those whose record came and that nothing has asked for yet. `why`: the
+  // counter it goes to (asked: a draw waits for it; scouted: ahead of its draw)
+  const AHEAD = 6, line = []; let making = 0;
+  function make(p, why) {
+    if (p.promise) return p.promise;
+    making++; pipes.made++; pipes[why]++;
+    const desc = p.desc; p.desc = null;
+    return p.promise = device.createRenderPipelineAsync(desc).then((gpu) => { p.gpu = gpu; }, (e) => { p.gpu = null; pipes.failed++; log(`gpu: pipeline ${p.id}: ${e.message}`); }).then(() => { making--; next(); });
+  }
+  // (every pipeline whose record came is made: a replay times its frames without them, web/browser/replay.js)
+  n.ready = async () => { while (making || line.some((p) => p.desc)) await new Promise((r) => setTimeout(r, 4)); };
+  function next() { while (making < AHEAD && line.length) { const p = line.shift(); if (p.desc) make(p, 'scouted'); } }
+  // The records after the one being run, as far as the app has written them: their shaders and pipelines are made now
+  // (`early`: the places of those records, passed over when the ring comes to them), and the pipelines they draw with
+  // are asked for. Ids of shaders and pipelines are never used again, so nothing before them can mean another
+  const early = new Set();
+  const look = (op, at, place) => {
+    if (op === GPU.R_SHADER) { shader(at); early.add(place); }
+    else if (op === GPU.R_PIPELINE) { pipeline(at); early.add(place); }
+    else if (op === GPU.R_DRAW) { const p = pipelines.get(g.u32[at / 4]); if (p?.desc) make(p, 'scouted'); }
+  };
+  // a draw whose pipeline is not made: it waits, at most as long as the policy lets a frame, then is drawn or left out
+  async function late(p, at) {
+    make(p, 'asked');
+    if (budget.waits()) {
+      let timer = 0; const again = () => { ring.ahead(look); timer = setTimeout(again, 4); };   // (the app goes on writing meanwhile)
+      again();
+      try { await budget.wait(p.promise); } finally { clearTimeout(timer); }
+      g.refresh();
+    }
+    if (p.gpu === undefined) { pipes.skipped++; skip('its pipeline not made yet'); } else draw(at);
   }
   // the resources of a draw's bindings, in the pipeline's order (null for the uniform block); the bind groups are
   // cached on the first texture (its ids, and the samplers', make the key: ids are never used again)
@@ -267,7 +311,7 @@ struct S { origin: vec2f, scale: f32, pad: f32 };
   }
   function draw(at) {
     const w = g.u32, i = at / 4, p = pipelines.get(w[i]);
-    if (!p?.gpu) return skip('no pipeline');
+    if (!p?.gpu) return p && p.gpu === undefined ? late(p, at) : skip('no pipeline');
     if (!target) return skip('no pass');
     if (p.color !== target.color.format || p.depth !== (target.depth?.format ?? null)) return skip('the pipeline is for other target formats');
     const flags = w[i + 1], nvb = w[i + 9], nb = w[i + 10], uniformBytes = w[i + 11], l = p.layout, nk = l.kinds.length;
@@ -343,14 +387,14 @@ struct S { origin: vec2f, scale: f32, pad: f32 };
     // one record; a promise for the ones that have to finish before the next
     handle(op, at) {
       switch (op) {
-      case GPU.R_SHADER: return shader(at);
-      case GPU.R_PIPELINE: return pipeline(at);
+      case GPU.R_SHADER: return early.delete(ring.at) ? undefined : shader(at);
+      case GPU.R_PIPELINE: return early.delete(ring.at) ? undefined : pipeline(at);
       case GPU.R_SAMPLER: sampler(at); break;
       case GPU.R_WRITE_BUFFER: writeBuffer(at); break;
       case GPU.R_WRITE_TEXTURE: writeTexture(at); break;
       case GPU.R_PASS: beginPass(at); break;
       case GPU.R_VIEWPORT: viewport = readViewport(g, at); applyViewport(); break;
-      case GPU.R_DRAW: if (before) drawBefore(at); else draw(at); break;
+      case GPU.R_DRAW: if (before) { drawBefore(at); break; } return draw(at);   // (a promise only while its pipeline is made)
       case GPU.R_READ_TEXTURE: return readTexture(at);
       default: break;
       }
