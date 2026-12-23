@@ -281,6 +281,17 @@ int ffp_table_fog(char *out, size_t cap, unsigned mode, const char *frag, const 
   else snprintf(out, cap, "clamp(exp(-pow(%s.w * (%s), 2.0)), 0.0, 1.0)", u, d);
   return 1;
 }
+// A stage past the first as two expressions, of the colour before it (`cur`) and its own texel. Without a texture, an
+// operation that reads it hands on the colour before it; a disabled alpha operation does the same. 0: an operation or
+// an argument the generator does not have
+static int more_expressions(const FfpFragmentMore *m, char *color, char *alpha, size_t cap, const char *cur, const char *texel) {
+  unsigned c0 = m->color_arg0, a0 = m->alpha_arg0, mc = m->color_op, c1 = m->color_arg1, c2 = m->color_arg2, ma = m->alpha_op, a1 = m->alpha_arg1, a2 = m->alpha_arg2;
+  if (!op_known(mc) || !op_known(ma)) return 0;
+  if (!m->texture && op_reads_texture(mc, c0, c1, c2)) { mc = TOP_SELECTARG1; c1 = TA_CURRENT; }
+  if (ma == TOP_DISABLE || (!m->texture && op_reads_texture(ma, a0, a1, a2))) { ma = TOP_SELECTARG1; a1 = TA_CURRENT; }
+  return operation(color, cap, mc, c0, c1, c2, 0, cur, texel) && operation(alpha, cap, ma, a0, a1, a2, 1, cur, texel);
+}
+int ffp_more_covered(const FfpFragmentMore *m) { char color[256], alpha[256]; return more_expressions(m, color, alpha, sizeof color, "c", "t"); }
 size_t ffp_fragment_wgsl(const FfpFragmentKey *k, char *out, size_t cap) {
   if (k->texture != FFP_TEXTURE_NONE && k->texture != FFP_TEXTURE_2D && k->texture != FFP_TEXTURE_3D) return refuse(out, cap, "a texture of kind %u", k->texture);
   if (k->alpha_test > 8 || k->projected > 4 || k->projected == 1) return refuse(out, cap, "a fragment key out of range");
@@ -324,12 +335,9 @@ size_t ffp_fragment_wgsl(const FfpFragmentKey *k, char *out, size_t cap) {
   if (stages > 1) put(&t, "  let c0 = vec4f(color, alpha);\n");
   for (unsigned i = 1; i < stages; i++) {
     const FfpFragmentMore *m = &k->more[i - 1]; char cur[16], texel[20];
-    unsigned c0 = m->color_arg0, a0 = m->alpha_arg0, mc = m->color_op, c1 = m->color_arg1, c2 = m->color_arg2, ma = m->alpha_op, a1 = m->alpha_arg1, a2 = m->alpha_arg2;
     snprintf(cur, sizeof cur, "c%u", i - 1); snprintf(texel, sizeof texel, "texel%u", i);
-    if (!m->texture && op_reads_texture(mc, c0, c1, c2)) { mc = TOP_SELECTARG1; c1 = TA_CURRENT; }
-    if (ma == TOP_DISABLE || (!m->texture && op_reads_texture(ma, a0, a1, a2))) { ma = TOP_SELECTARG1; a1 = TA_CURRENT; }
-    if (!operation(color, sizeof color, mc, c0, c1, c2, 0, cur, texel) || !operation(alpha, sizeof alpha, ma, a0, a1, a2, 1, cur, texel))
-      return refuse(out, cap, "texture stage %u arguments 0x%x 0x%x / 0x%x 0x%x", i, c1, c2, a1, a2);
+    if (!more_expressions(m, color, alpha, sizeof color, cur, texel))
+      return refuse(out, cap, "texture stage %u arguments 0x%x 0x%x / 0x%x 0x%x", i, m->color_arg1, m->color_arg2, m->alpha_arg1, m->alpha_arg2);
     if (read & (1u << i)) {
       char div[32] = ""; if (m->projected) snprintf(div, sizeof div, " / f.tex%u.%s", i, comp[m->projected]);
       put(&t, "  var texel%u = textureSample(t%u, s%u, f.tex%u.%s%s);\n", i, i, i, i, m->texture == FFP_TEXTURE_3D ? "xyz" : "xy", div);

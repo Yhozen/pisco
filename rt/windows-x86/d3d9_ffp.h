@@ -117,6 +117,7 @@ int ffp_table_fog(char *out, size_t cap, unsigned mode, const char *frag, const 
 int ffp_fragment_samples(const FfpFragmentKey *k);
 int ffp_op_uses0(unsigned op);   // whether a texture operation (D3DTOP_*) has a third argument
 int ffp_fragment_samples_more(const FfpFragmentMore *k);   // the same for a stage past the first
+int ffp_more_covered(const FfpFragmentMore *k);         // whether the generator has that stage's operations and arguments
 // A key as text, for logs and for the test: its bytes in hexadecimal (2 * bytes + 1 characters)
 void ffp_key_hex(const void *key, size_t bytes, char *out);
 int ffp_key_parse(const char *hex, void *key, size_t bytes);   // 1 if `hex` is exactly a key of that size

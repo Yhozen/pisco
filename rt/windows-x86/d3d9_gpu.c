@@ -667,6 +667,8 @@ static void sm_fill(const Device9 *d, const void *ctx, u8 *block) {
 static u32 stage_texture(Texture9 *t, u32 stage) {
   if (!t) return FFP_TEXTURE_NONE;
   if (!texture_format(t->format)) { UNSURE_ONCE("Direct3D 9: a texture of format %u is not sampled: drawn as if none were bound", t->format); return FFP_TEXTURE_NONE; }
+  // (a depth buffer read as a texture is no colour for a stage: its binding is a float texture's)
+  if (t->usage & USAGE_DEPTHSTENCIL) { UNSURE_ONCE("Direct3D 9: a depth texture (format %u) at fixed-function stage %u is drawn as if none were bound", t->format, stage); return FFP_TEXTURE_NONE; }
   if (t->o.kind == K_CUBETEXTURE) { UNSURE_ONCE("Direct3D 9: a cube texture at fixed-function stage %u is drawn as if none were bound", stage); return FFP_TEXTURE_NONE; }
   return t->o.kind == K_VOLUMETEXTURE ? FFP_TEXTURE_3D : FFP_TEXTURE_2D;
 }
@@ -700,14 +702,20 @@ static int fragment_key(const State9 *s, FfpFragmentKey *fk, Texture9 *tex[FFP_S
     for (u32 i = 1; i < STAGES && s->tss[i][TSS_COLOROP] != 1; i++) {
       tss = s->tss[i];
       if (i == FFP_STAGES) { UNSURE_ONCE("Direct3D 9: texture stage %u is on (operation %u): only the first %u are drawn", i, tss[TSS_COLOROP], FFP_STAGES); break; }
-      if (!stage_known(tss, i)) return 0;
+      if (!stage_known(tss, i)) break;
       FfpFragmentMore *m = &fk->more[i - 1];
       m->color_op = (u8)tss[TSS_COLOROP]; m->color_arg1 = (u8)tss[TSS_COLORARG1]; m->color_arg2 = (u8)tss[TSS_COLORARG2];
       m->alpha_op = (u8)tss[TSS_ALPHAOP]; m->alpha_arg1 = (u8)tss[TSS_ALPHAARG1]; m->alpha_arg2 = (u8)tss[TSS_ALPHAARG2];
       if (ffp_op_uses0(m->color_op)) m->color_arg0 = (u8)tss[TSS_COLORARG0];
       if (ffp_op_uses0(m->alpha_op)) m->alpha_arg0 = (u8)tss[TSS_ALPHAARG0];
       m->texture = (u8)stage_texture(s->textures[i], i);
-      if (!ffp_fragment_samples_more(m)) m->texture = FFP_TEXTURE_NONE; else { tex[i] = s->textures[i]; m->texture_opaque = tex[i]->format == FMT_X8R8G8B8; }
+      if (!ffp_fragment_samples_more(m)) m->texture = FFP_TEXTURE_NONE;
+      // a stage the generator does not have ends the list: what the stages before it give is drawn, not nothing
+      if (!ffp_more_covered(m)) {
+        UNSURE_ONCE("Direct3D 9: texture stage %u (operations %u / %u, arguments 0x%x 0x%x / 0x%x 0x%x) is not drawn: the stages before it are", i, m->color_op, m->alpha_op, m->color_arg1, m->color_arg2, m->alpha_arg1, m->alpha_arg2);
+        memset(m, 0, sizeof *m); break;
+      }
+      if (m->texture) { tex[i] = s->textures[i]; m->texture_opaque = tex[i]->format == FMT_X8R8G8B8; }
     }
   }
   if (s->rs[RS_ALPHATESTENABLE] && s->rs[RS_ALPHAFUNC] >= 1 && s->rs[RS_ALPHAFUNC] < 8) fk->alpha_test = (u8)s->rs[RS_ALPHAFUNC];

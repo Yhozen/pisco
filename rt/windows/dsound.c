@@ -287,6 +287,9 @@ IMP(dsound, IDirectSound_CreateSoundBuffer) {
     Buffer *b = new_buffer(); b->primary = 1; b->flags = flags; b->playing = 1; b->looping = 1;
     MP(out) = (gptr)(uptr)b; RET(DS_OK); return;
   }
+  // 3D is for 32-bit programs (IDirectSound3DBuffer's floats are read from their stack): another is refused, and takes
+  // the path it has for a card without it
+  if (GUEST_BITS != 32 && (flags & DSBCAPS_CTRL3D)) { RET(DSERR_UNSUPPORTED); return; }
   u16 channels, bits; u32 rate; int is_float;
   if (!read_format(MP(desc + 16), &channels, &bits, &rate, &is_float)) { com_unsure("DirectSound: a buffer of a format that is not PCM or float of 1 to 8 channels"); RET(DSERR_BADFORMAT); return; }
   if (bytes < 4 || bytes > 0x0FFFFFFF) { RET(DSERR_INVALIDPARAM); return; }
