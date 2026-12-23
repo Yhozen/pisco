@@ -340,7 +340,7 @@ IMP(d3d9, IDirect3DDevice9_GetBackBuffer) { // (swap chain, back buffer, type, I
 IMP(d3d9, IDirect3DDevice9_Reset) {
   STAT(device_Reset); Device9 *d = DEV; Present9 *pp = (Present9 *)GP(ARG(1)); s32 cw = 0, ch = 0;
   if (!ARG(1)) { RET(D3DERR_INVALIDCALL); return; }
-  leave_display(c, pp, pp->window ? pp->window : d->pp.window);
+  leave_display(c, pp, d->pp.window);   // (the window this device covered the display with)
   if (!pp->windowed ? !pp->width || !pp->height || !pp->format : !win32_client_size(d->pp.window, &cw, &ch)) { RET(D3DERR_INVALIDCALL); return; }
   if (!pp->width) pp->width = (u32)cw; if (!pp->height) pp->height = (u32)ch;
   if (!pp->format) pp->format = oracle_display.format;

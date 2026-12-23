@@ -356,13 +356,13 @@ s64 vfs_write_at(VFile *f, u64 at, const void *src, u64 n) { return write_from(f
 u64 vfs_size(VFile *f) { u64 s = 0; pthread_mutex_lock(&vfs_lock); kind(f->path, &s); pthread_mutex_unlock(&vfs_lock); return s; }
 u64 *vfs_pos(VFile *f) { return &f->pos; }
 const char *vfs_file_path(VFile *f) { return f->path; }
-void vfs_truncate(VFile *f, u64 size) {
+int vfs_truncate(VFile *f, u64 size) {
   pthread_mutex_lock(&vfs_lock);
-  Node *nd = writable(f->path);
-  if (size > nd->cap) { nd->data = realloc(nd->data, size); nd->cap = size; }
-  if (size > nd->size) memset(nd->data + nd->size, 0, size - nd->size);
-  nd->size = size;
+  Node *nd = writable(f->path); int done = size <= nd->cap;
+  if (!done && size <= SIZE_MAX / 2) { u8 *p = realloc(nd->data, (size_t)size); if (p) { nd->data = p; nd->cap = size; done = 1; } }
+  if (done) { if (size > nd->size) memset(nd->data + nd->size, 0, size - nd->size); nd->size = size; }
   pthread_mutex_unlock(&vfs_lock);
+  return done;
 }
 // a file's time: the overlay's when the app wrote it, else the host's (a zip's files have theirs), else a fixed one
 u64 vfs_mtime(VFile *f) {

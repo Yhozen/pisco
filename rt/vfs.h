@@ -15,7 +15,7 @@ s64 vfs_read_at(VFile *f, u64 at, void *dst, u64 n);
 s64 vfs_write_at(VFile *f, u64 at, const void *src, u64 n);
 u64 vfs_size(VFile *f);
 u64 *vfs_pos(VFile *f);
-void vfs_truncate(VFile *f, u64 size);
+int vfs_truncate(VFile *f, u64 size);   // 0, and the file as it was: no room for one that long
 u64 vfs_mtime(VFile *f);                     // a FILETIME: the file's own (rt/vfs.c), or a fixed one
 u64 vfs_time(const char *path);              // a file's FILETIME by name, or 0 when it has none (a folder, a file of no zip)
 const char *vfs_file_path(VFile *f);
