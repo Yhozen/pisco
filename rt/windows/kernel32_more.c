@@ -71,8 +71,8 @@ static u16 *lstr_w(u64 s, int wide) {
 static void lstr_compare(Cpu *c, int wide) { u16 *a = lstr_w(ARG(0), wide), *b = lstr_w(ARG(1), wide); int r = lstr_order(a, b); free(a); free(b); RET((u32)r); }
 IMP(kernel32, lstrcmpA) { lstr_compare(c, 0); }
 IMP(kernel32, lstrcmpW) { lstr_compare(c, 1); }
-// (FILETIME *local, FILETIME *utc): the zone is UTC (GetTimeZoneInformation's), so the same time
-IMP(kernel32, LocalFileTimeToFileTime) { M64(ARG(1)) = M64(ARG(0)); RET(1); }
+// (FILETIME *local, FILETIME *utc): with the offset of now, whatever the date, as FileTimeToLocalFileTime (rt/zone.c)
+IMP(kernel32, LocalFileTimeToFileTime) { M64(ARG(1)) = M64(ARG(0)) + (s64)rt_zone_bias_now() * 600000000; RET(1); }
 // The system's language: US English (0x0409), as GetUserDefaultLCID's (locale.c)
 IMP(kernel32, GetSystemDefaultLangID) { RET(0x0409); }
 // ---- global atoms: a number (0xC000 and up) for a name, counted; the names compare without case. An integer atom

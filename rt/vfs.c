@@ -12,6 +12,7 @@
 // (user_folder below; not their Temp): the files it changed or made there, whole. A file it deletes there is gone from
 // what is kept; a file of the image it deletes is not recorded, and is there again in the next run.
 #include <ctype.h>
+#include <stdint.h>
 #include <time.h>
 #include "rt.h"
 #include "vfs.h"
@@ -312,9 +313,11 @@ static u64 kept_read(VFile *f, Node *nd, u8 *dst, u64 want) {
   }
   return at;
 }
-s64 vfs_read(VFile *f, void *dst, u64 n) {
+// `at`: where it starts, whatever the file's position (null: at the position), in one step with the read itself
+static s64 read_from(VFile *f, const u64 *at, void *dst, u64 n) {
   pthread_mutex_lock(&vfs_lock);
-  Node *nd = node(f->path); s64 got = 0;
+  if (at) f->pos = *at;
+  Node *nd = node(f->path); s64 got = 0; u64 from = f->pos;
   if (nd && !nd->gone) {
     if (f->pos < nd->size) {
       got = (s64)((nd->size - f->pos) < n ? nd->size - f->pos : n);
@@ -323,22 +326,33 @@ s64 vfs_read(VFile *f, void *dst, u64 n) {
     }
   }
   else { char gb[1100]; const char *g = game_rel(f->path, gb, sizeof gb); if (g) got = host_read_file(g, (u32)strlen(g), f->pos, n, (u64)(uptr)dst); }
-  pthread_mutex_unlock(&vfs_lock);
-  if ((u64)got < n && rt_trace) rt_log("vfs: read of %llu at %llu from %s gave %lld (%s)", n, f->pos, f->path, got, nd ? "overlay" : "host");
   f->pos += (u64)got;
+  pthread_mutex_unlock(&vfs_lock);
+  if ((u64)got < n && rt_trace) rt_log("vfs: read of %llu at %llu from %s gave %lld (%s)", n, from, f->path, got, nd ? "overlay" : "host");
   return got;
 }
-s64 vfs_write(VFile *f, const void *src, u64 n) {
+s64 vfs_read(VFile *f, void *dst, u64 n) { return read_from(f, 0, dst, n); }
+s64 vfs_read_at(VFile *f, u64 at, void *dst, u64 n) { return read_from(f, &at, dst, n); }
+// the same for a write. -1, and nothing written: the file would be longer than a block of memory can be
+static s64 write_from(VFile *f, const u64 *at, const void *src, u64 n) {
   pthread_mutex_lock(&vfs_lock);
-  Node *nd = writable(f->path);
-  if (f->pos + n > nd->cap) { u64 c = (f->pos + n) * 2; nd->data = realloc(nd->data, c); nd->cap = c; }
-  if (f->pos > nd->size) memset(nd->data + nd->size, 0, f->pos - nd->size);
-  memcpy(nd->data + f->pos, src, n);
-  f->pos += n; if (f->pos > nd->size) nd->size = f->pos;
-  nd->mtime = now_ft();
+  Node *nd = writable(f->path); s64 did = -1;
+  if (at) f->pos = *at == VFS_END ? nd->size : *at;
+  u64 end = f->pos + n;
+  if (end >= f->pos && end <= SIZE_MAX / 2) {
+    if (end > nd->cap) { u8 *p = realloc(nd->data, (size_t)(end * 2)); if (p) { nd->data = p; nd->cap = end * 2; } }
+    if (end <= nd->cap) {
+      if (f->pos > nd->size) memset(nd->data + nd->size, 0, f->pos - nd->size);
+      memcpy(nd->data + f->pos, src, n);
+      f->pos = end; if (end > nd->size) nd->size = end;
+      nd->mtime = now_ft(); did = (s64)n;
+    }
+  }
   pthread_mutex_unlock(&vfs_lock);
-  return (s64)n;
+  return did;
 }
+s64 vfs_write(VFile *f, const void *src, u64 n) { return write_from(f, 0, src, n); }
+s64 vfs_write_at(VFile *f, u64 at, const void *src, u64 n) { return write_from(f, &at, src, n); }
 u64 vfs_size(VFile *f) { u64 s = 0; pthread_mutex_lock(&vfs_lock); kind(f->path, &s); pthread_mutex_unlock(&vfs_lock); return s; }
 u64 *vfs_pos(VFile *f) { return &f->pos; }
 const char *vfs_file_path(VFile *f) { return f->path; }

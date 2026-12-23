@@ -1,0 +1,71 @@
+== SW_TZ=STD-1DST-2,M3.5.0/2:00,M10.5.0/3:00
+bias -60, standard 0, summer -60, names "" ""; standard time: year 0 month 10 week 5 day 0 at 3:00; summer time: year 0 month 3 week 5 day 0 at 2:00
+01-15 12:00 UTC: 01-15 13:00 +0100, back right; by SYSTEMTIME 01-15 13:00
+07-15 12:00 UTC: 07-15 14:00 summer +0200, back right; by SYSTEMTIME 07-15 14:00
+03-29 00:59 UTC: 03-29 01:59 +0100, back right; by SYSTEMTIME 03-29 01:59
+03-29 01:00 UTC: 03-29 03:00 summer +0200, back right; by SYSTEMTIME 03-29 03:00
+10-25 00:59 UTC: 10-25 02:59 summer +0200, back right, without its isdst +3600 s; by SYSTEMTIME 10-25 02:59
+10-25 01:00 UTC: 10-25 02:00 +0100, back right; by SYSTEMTIME 10-25 02:00
+04-04 15:59 UTC: 04-04 17:59 summer +0200, back right; by SYSTEMTIME 04-04 17:59
+04-04 16:00 UTC: 04-04 18:00 summer +0200, back right; by SYSTEMTIME 04-04 18:00
+10-03 15:59 UTC: 10-03 17:59 summer +0200, back right; by SYSTEMTIME 10-03 17:59
+10-03 16:00 UTC: 10-03 18:00 summer +0200, back right; by SYSTEMTIME 10-03 18:00
+file times: one offset for both, back right; GetLocalTime: the same offset; now is what the zone says: yes; _ftime64: -60 with its summer time
+New York: 03-08 01:59 03-08 03:00 11-01 01:59 11-01 01:00
+== SW_TZ=STD-10DST-11,M10.1.0/2:00,M4.1.0/3:00
+bias -600, standard 0, summer -60, names "" ""; standard time: year 0 month 4 week 1 day 0 at 3:00; summer time: year 0 month 10 week 1 day 0 at 2:00
+01-15 12:00 UTC: 01-15 23:00 summer +1100, back right; by SYSTEMTIME 01-15 23:00
+07-15 12:00 UTC: 07-15 22:00 +1000, back right; by SYSTEMTIME 07-15 22:00
+03-29 00:59 UTC: 03-29 11:59 summer +1100, back right; by SYSTEMTIME 03-29 11:59
+03-29 01:00 UTC: 03-29 12:00 summer +1100, back right; by SYSTEMTIME 03-29 12:00
+10-25 00:59 UTC: 10-25 11:59 summer +1100, back right; by SYSTEMTIME 10-25 11:59
+10-25 01:00 UTC: 10-25 12:00 summer +1100, back right; by SYSTEMTIME 10-25 12:00
+04-04 15:59 UTC: 04-05 02:59 summer +1100, back right, without its isdst +3600 s; by SYSTEMTIME 04-05 02:59
+04-04 16:00 UTC: 04-05 02:00 +1000, back right; by SYSTEMTIME 04-05 02:00
+10-03 15:59 UTC: 10-04 01:59 +1000, back right; by SYSTEMTIME 10-04 01:59
+10-03 16:00 UTC: 10-04 03:00 summer +1100, back right; by SYSTEMTIME 10-04 03:00
+file times: one offset for both, back right; GetLocalTime: the same offset; now is what the zone says: yes; _ftime64: -600 with its summer time
+New York: 03-08 01:59 03-08 03:00 11-01 01:59 11-01 01:00
+== SW_TZ=STD-5:30
+bias -330, standard 0, summer 0, names "" ""; standard time: year 0 month 0 week 0 day 0 at 0:00; summer time: year 0 month 0 week 0 day 0 at 0:00
+01-15 12:00 UTC: 01-15 17:30 +0530, back right; by SYSTEMTIME 01-15 17:30
+07-15 12:00 UTC: 07-15 17:30 +0530, back right; by SYSTEMTIME 07-15 17:30
+03-29 00:59 UTC: 03-29 06:29 +0530, back right; by SYSTEMTIME 03-29 06:29
+03-29 01:00 UTC: 03-29 06:30 +0530, back right; by SYSTEMTIME 03-29 06:30
+10-25 00:59 UTC: 10-25 06:29 +0530, back right; by SYSTEMTIME 10-25 06:29
+10-25 01:00 UTC: 10-25 06:30 +0530, back right; by SYSTEMTIME 10-25 06:30
+04-04 15:59 UTC: 04-04 21:29 +0530, back right; by SYSTEMTIME 04-04 21:29
+04-04 16:00 UTC: 04-04 21:30 +0530, back right; by SYSTEMTIME 04-04 21:30
+10-03 15:59 UTC: 10-03 21:29 +0530, back right; by SYSTEMTIME 10-03 21:29
+10-03 16:00 UTC: 10-03 21:30 +0530, back right; by SYSTEMTIME 10-03 21:30
+file times: one offset for both, back right; GetLocalTime: the same offset; now is what the zone says: yes; _ftime64: -330 with its summer time
+New York: 03-08 01:59 03-08 03:00 11-01 01:59 11-01 01:00
+== SW_TZ=
+bias 0, standard 0, summer 0, names "" ""; standard time: year 0 month 0 week 0 day 0 at 0:00; summer time: year 0 month 0 week 0 day 0 at 0:00
+01-15 12:00 UTC: 01-15 12:00 +0000, back right; by SYSTEMTIME 01-15 12:00
+07-15 12:00 UTC: 07-15 12:00 +0000, back right; by SYSTEMTIME 07-15 12:00
+03-29 00:59 UTC: 03-29 00:59 +0000, back right; by SYSTEMTIME 03-29 00:59
+03-29 01:00 UTC: 03-29 01:00 +0000, back right; by SYSTEMTIME 03-29 01:00
+10-25 00:59 UTC: 10-25 00:59 +0000, back right; by SYSTEMTIME 10-25 00:59
+10-25 01:00 UTC: 10-25 01:00 +0000, back right; by SYSTEMTIME 10-25 01:00
+04-04 15:59 UTC: 04-04 15:59 +0000, back right; by SYSTEMTIME 04-04 15:59
+04-04 16:00 UTC: 04-04 16:00 +0000, back right; by SYSTEMTIME 04-04 16:00
+10-03 15:59 UTC: 10-03 15:59 +0000, back right; by SYSTEMTIME 10-03 15:59
+10-03 16:00 UTC: 10-03 16:00 +0000, back right; by SYSTEMTIME 10-03 16:00
+file times: one offset for both, back right; GetLocalTime: the same offset; now is what the zone says: yes; _ftime64: 0 with its summer time
+New York: 03-08 01:59 03-08 03:00 11-01 01:59 11-01 01:00
+== SW_TZ=STD-9,later
+pisco: SW_TZ=STD-9,later is not read (rt/zone.c says its form): local time is UTC
+bias 0, standard 0, summer 0, names "" ""; standard time: year 0 month 0 week 0 day 0 at 0:00; summer time: year 0 month 0 week 0 day 0 at 0:00
+01-15 12:00 UTC: 01-15 12:00 +0000, back right; by SYSTEMTIME 01-15 12:00
+07-15 12:00 UTC: 07-15 12:00 +0000, back right; by SYSTEMTIME 07-15 12:00
+03-29 00:59 UTC: 03-29 00:59 +0000, back right; by SYSTEMTIME 03-29 00:59
+03-29 01:00 UTC: 03-29 01:00 +0000, back right; by SYSTEMTIME 03-29 01:00
+10-25 00:59 UTC: 10-25 00:59 +0000, back right; by SYSTEMTIME 10-25 00:59
+10-25 01:00 UTC: 10-25 01:00 +0000, back right; by SYSTEMTIME 10-25 01:00
+04-04 15:59 UTC: 04-04 15:59 +0000, back right; by SYSTEMTIME 04-04 15:59
+04-04 16:00 UTC: 04-04 16:00 +0000, back right; by SYSTEMTIME 04-04 16:00
+10-03 15:59 UTC: 10-03 15:59 +0000, back right; by SYSTEMTIME 10-03 15:59
+10-03 16:00 UTC: 10-03 16:00 +0000, back right; by SYSTEMTIME 10-03 16:00
+file times: one offset for both, back right; GetLocalTime: the same offset; now is what the zone says: yes; _ftime64: 0 with its summer time
+New York: 03-08 01:59 03-08 03:00 11-01 01:59 11-01 01:00

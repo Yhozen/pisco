@@ -7,6 +7,12 @@ void vfs_close(VFile *f);
 int vfs_is_dir(VFile *f);
 s64 vfs_read(VFile *f, void *dst, u64 n);
 s64 vfs_write(VFile *f, const void *src, u64 n);
+// the same at a place of the caller's, whatever the file's position (which they leave after what they moved, as a read
+// and a write do): one step, so two threads may read one file at places of their own. A write at VFS_END is at the end
+// of the file. A write is -1 when there is no room for a file that long
+#define VFS_END (~0ull)
+s64 vfs_read_at(VFile *f, u64 at, void *dst, u64 n);
+s64 vfs_write_at(VFile *f, u64 at, const void *src, u64 n);
 u64 vfs_size(VFile *f);
 u64 *vfs_pos(VFile *f);
 void vfs_truncate(VFile *f, u64 size);

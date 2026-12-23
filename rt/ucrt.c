@@ -403,7 +403,7 @@ IMP(ucrtbase, mbstowcs_s) {
   RET(cut ? 80 : 0);
 }
 // struct __timeb64: seconds since 1970, then as 16 bits the milliseconds, minutes west of UTC, daylight saving time
-static void ftime_to(u64 at) { u64 us = rt_now_us(); M64(at) = us / 1000000; M16(at + 8) = (u16)(us / 1000 % 1000); M16(at + 10) = 0; M16(at + 12) = 0; }
+static void ftime_to(u64 at) { u64 us = rt_now_us(); int summer; rt_zone_bias((s64)(us / 1000000), &summer); M64(at) = us / 1000000; M16(at + 8) = (u16)(us / 1000 % 1000); M16(at + 10) = (u16)rt_zone_standard(); M16(at + 12) = (u16)summer; }
 IMP(ucrtbase, _ftime64) { if (ARG(0)) ftime_to(ARG(0)); else crt_error(c, 22); RET(0); }
 IMP(ucrtbase, _ftime64_s) { if (ARG(0)) ftime_to(ARG(0)); RET(ARG(0) ? 0 : crt_error(c, 22)); }
 static u32 lower_ascii(u32 x) { return x >= 'A' && x <= 'Z' ? x + 32 : x; }   // (the "C" locale's letters)

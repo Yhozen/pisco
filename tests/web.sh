@@ -47,8 +47,8 @@ for img in "${images[@]}"; do
     cowsay) args=(moo from the tree) ;;
     *) args=() ;;
   esac
-  SW_CLOCK=16667 TIMEOUT=200 node tools/run-chrome.mjs "$img" "${args[@]}" 2>&1 | grep -v '^image: ' > $T/$app-folder.txt
-  SW_CLOCK=16667 TIMEOUT=200 node tools/run-chrome.mjs $T/a "$app" "${args[@]}" 2>&1 | grep -v '^image: ' > $T/$app-tree.txt
+  SW_CLOCK=16667 TIMEOUT=200 node tools/run-chrome.mjs "$img" ${args[@]+"${args[@]}"} 2>&1 | grep -v '^image: ' > $T/$app-folder.txt
+  SW_CLOCK=16667 TIMEOUT=200 node tools/run-chrome.mjs $T/a "$app" ${args[@]+"${args[@]}"} 2>&1 | grep -v '^image: ' > $T/$app-tree.txt
   if [ -s $T/$app-tree.txt ] && cmp -s $T/$app-folder.txt $T/$app-tree.txt; then echo "$app: from the tree as from its folder ($(wc -l < $T/$app-tree.txt) lines)"
   else echo "$app: from the tree, something else (< folder, > tree):"; diff $T/$app-folder.txt $T/$app-tree.txt | head -6; fail=1; fi
 done

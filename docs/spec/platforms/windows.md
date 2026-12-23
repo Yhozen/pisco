@@ -179,7 +179,8 @@ holds the clock instead:
   first read, and falls behind it by what did not pass.
 - The sound is mixed up to this clock. While it stands nothing more is mixed: the host plays what it has (50 ms),
   then silence, and the sound goes on from where it was. So what an app times by its sound's position (a film's
-  picture) stays in step with what it times by the clock.
+  picture) stays in step with what it times by the clock. (The page then has the mixer mix a little faster, by 2 in
+  1000 at most, until the 50 ms are there again: web/browser/audio-worklet.js.)
 - Time the frame thread asks for passes: its `Sleep`, and a wait of its own that ends by its time-out or by a
   waitable timer, add their time to what may pass in that frame. An app that shows a picture and sleeps two seconds gets its two seconds.
 - An app that waits for time by reading the clock: once the frame thread has read the standing clock 16,384 times
@@ -199,6 +200,26 @@ would wait for ever; none was met). A window's timers (`SetTimer`) are due by th
 BioShock Remastered counts no more than 67 ms of its own time for a frame, and its opening's camera follows the
 real clock: after frames longer than that, 2.5 s in all, the player has not risen as far as the picture and drowns.
 Its recipe says 50.
+
+## Local time
+
+An app's local time is that of the computer it runs on. A host says the zone in `SW_TZ`, as the TZ rule of POSIX:
+`STD-9` is nine hours east of UTC all year, `STD-1DST-2,M3.5.0/2,M10.5.0/3` one hour east, with a summer time from the
+last Sunday of March, 2:00, to that of October, 3:00. Names in the rule are not read.
+
+- **It tells the app something about the person who plays**: roughly where they are, as Windows does. The browser
+  and Node make the rule from the offsets JavaScript gives, and it names no place. A host may leave `SW_TZ` out, or
+  give it empty; then local time is UTC. A rule that cannot be read is said once, and is UTC too.
+- On a virtual clock (`SW_CLOCK`) a host gives none, so a run is the same on every computer.
+- `FileTimeToLocalFileTime` and `LocalFileTimeToFileTime` use the offset of now for every date, as Windows documents
+  them. `SystemTimeToTzSpecificLocalTime` and the C runtime (`_localtime64`, `_mktime64`, `strftime`) use the offset of
+  the date itself.
+- Limits: the rule is this year's, and holds for every year; a zone with more or fewer than two changes this year has
+  the offset of now all year. `GetTimeZoneInformation` leaves the zone's names empty. `_strdate` and `_strtime` tell
+  UTC in a 32-bit app.
+
+`fixtures/zone` checks a northern and a southern zone, one without summer time, none, and a rule that cannot be read
+(`tests/run.sh ucrt`).
 
 ## The address space of a 32-bit app
 

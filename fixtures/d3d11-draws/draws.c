@@ -28,6 +28,14 @@
 //    - the stencil alone, from 1 to 0, then the probe where the stencil is 0: the left half fails the depth test and
 //      is left K, the right half is green
 //    - the depth alone, to 1, then the probe where the stencil is 1: the left half is green, the right half K
+//    A clear and then a read (cleared_then_read, once, before the frames). A texture is cleared and then sampled, with
+//    no draw into it between, as a game does with a layer it has nothing to draw into: the draw reads the clear's
+//    colour, not what the texture held before.
+//    - 1, copied from (that clear is made), then 0.2, then sampled: 51
+//    - 0.4 and sampled, through the same bindings: 102
+//    - 0.6 between two draws into one target (their pass is open at the clear, and the second draw has the first one's
+//      pipeline, bindings and groups): 102 on the left, 153 on the right
+//    - a depth buffer cleared to 1 and sampled, then to 0.8 and sampled: 255, 204
 // 2. Comparisons. WebGPU compares only against a texture of a depth format; Direct3D 11 also against R32_FLOAT and
 //    R16_UNORM. A shadow map of 2 x 1 texels, 0.25 and 0.75, is compared with 0.5 (less-equal: a texel passes when
 //    0.5 <= it), at v = 0.5 and:
@@ -275,6 +283,26 @@ static void half_clears(void) {
   }
   ID3D11DeviceContext_OMSetDepthStencilState(ctx, 0, 0);
 }
+static void cleared_then_read(ID3D11PixelShader *load) {
+  static const float v[4] = {1, 0.2f, 0.4f, 0.6f}, none[4] = {0}; unsigned char b[2][4]; float c[4];
+  ID3D11Texture2D *layer = texture(4, 4, DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE), *t = texture(4, 4, DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_BIND_RENDER_TARGET), *ds = texture(4, 4, DXGI_FORMAT_R32_TYPELESS, D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE);
+  ID3D11RenderTargetView *layer_rtv = rtv_of(layer, DXGI_FORMAT_R8G8B8A8_UNORM), *rtv = rtv_of(t, DXGI_FORMAT_R8G8B8A8_UNORM); ID3D11DepthStencilView *dsv = dsv_of(ds, DXGI_FORMAT_D32_FLOAT);
+  ID3D11ShaderResourceView *srv = srv_of(layer, DXGI_FORMAT_R8G8B8A8_UNORM), *depth_srv = srv_of(ds, DXGI_FORMAT_R32_FLOAT), *null = 0;
+#define CLEAR_LAYER(x) (c[0] = c[1] = c[2] = c[3] = (x), ID3D11DeviceContext_ClearRenderTargetView(ctx, layer_rtv, c))
+  viewport_at(0, 0, 4, 4); ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &rtv, 0); ID3D11DeviceContext_ClearRenderTargetView(ctx, rtv, none);
+  ID3D11DeviceContext_PSSetShader(ctx, load, 0, 0); ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &srv);
+  CLEAR_LAYER(v[0]); read_texel(layer, 0, 0, b[0], 4);
+  for (int k = 1; k < 3; k++) { CLEAR_LAYER(v[k]); draw(Q_ALL); read_texel(t, 0, 1, b[k - 1], 4); }
+  printf("draws: gpu cleared, then read: %u, %u", b[0][0], b[1][0]);
+  draw(Q_CASE); CLEAR_LAYER(v[3]); draw(Q_RIGHT_HI); read_texel(t, 0, 1, b[0], 4); read_texel(t, 3, 1, b[1], 4);
+  printf("; inside a pass: %u, %u", b[0][0], b[1][0]);
+  ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &depth_srv);
+  ID3D11DeviceContext_ClearDepthStencilView(ctx, dsv, D3D11_CLEAR_DEPTH, 1, 0); draw(Q_ALL); read_texel(t, 0, 1, b[0], 4);
+  ID3D11DeviceContext_ClearDepthStencilView(ctx, dsv, D3D11_CLEAR_DEPTH, 0.8f, 0); draw(Q_ALL); read_texel(t, 0, 1, b[1], 4);
+  printf("; a depth buffer: %u, %u\n", b[0][0], b[1][0]);
+  ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &null);
+#undef CLEAR_LAYER
+}
 
 int main(int argc, char **argv) {
   int frames = 4;
@@ -427,7 +455,7 @@ int main(int argc, char **argv) {
   static const float black[4] = {0, 0, 0, 1}; UINT stride = 20, zero = 0; ID3D11ShaderResourceView *no_srv = 0;
   ID3D11DeviceContext_IASetInputLayout(ctx, layout); ID3D11DeviceContext_IASetPrimitiveTopology(ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
   ID3D11DeviceContext_IASetVertexBuffers(ctx, 0, 1, &vb, &stride, &zero); ID3D11DeviceContext_VSSetShader(ctx, vs, 0, 0);
-  half_clears();
+  half_clears(); cleared_then_read(load_ps);
   for (int f = 0; f < frames; f++) {
     pump();
     int last = f + 1 == frames;   // (the frames before write the maps' two texels the other way round)
@@ -557,6 +585,8 @@ int main(int argc, char **argv) {
     unsigned char b[2][4]; for (int side = 0; side < 2; side++) read_texel(plane[i], side ? 3 : 0, 1, b[side], 4);
     printf("draws: gpu a quad %s: %u %u %u %u, %u %u %u %u\n", plane_name[i], b[0][0], b[0][1], b[0][2], b[0][3], b[1][0], b[1][1], b[1][2], b[1][3]);
   }
+  // a draw with no target: nothing to see, and the page's log names its shaders
+  ID3D11DeviceContext_OMSetRenderTargets(ctx, 0, 0, 0); ID3D11DeviceContext_PSSetShader(ctx, green, 0, 0); draw(Q_PROBE);
   check(IDXGISwapChain1_Present(swap, 1, 0), "Present");
   printf("draws: %d frames\n", frames);
   fflush(stdout);

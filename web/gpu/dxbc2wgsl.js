@@ -242,6 +242,7 @@ export function translate(bytes, { clipDistances = true } = {}) {
       case 0x9f: { const [o, q] = operand(w, ins.q); decl.g[o.idx[0].imm] = { words: w[q] >>> 2 }; break; }
       case 0xa0: { const [o, q] = operand(w, ins.q); decl.g[o.idx[0].imm] = { stride: w[q], words: (w[q] >>> 2) * w[q + 1] }; break; }
       case 0x9b: info.workgroup = [w[1], w[2], w[3]]; break;
+      case 0x6a: if (stage === 'pixel' && t & (1 << 13)) info.early = true; break;   // dcl_globalFlags forceEarlyDepthStencil (EARLY, below)
       case 0x35: if (((t >> 11) & 0xf) === 3) decl.icb = Array.from(w.subarray(2)); break;
       case 0x62: case 0x63: case 0x64: { const o = o0(); decl.psIn[o.idx[0].imm] = (t >> 11) & 0xf; break; }
       case 0x5b: { // dcl_indexRange: the first register, then how many
@@ -330,7 +331,20 @@ export function translate(bytes, { clipDistances = true } = {}) {
     bind('uav', +r, 3, KIND[d.dim]); if (d.dim === 1) typedBuffer(`u${r}`, d);
   }
   for (const [r, d] of Object.entries(decl.g)) { const a = atomicRes.has(`31/${r}`); d.atomic = a; head.push(`var<workgroup> g${r}: array<${a ? 'atomic<u32>' : 'u32'}, ${Math.max(1, d.words)}>;`); }
-  if (decl.icb) { const n = decl.icb.length >> 2, v = []; for (let i = 0; i < n; i++) v.push(`vec4<u32>(${decl.icb.slice(4 * i, 4 * i + 4).map(hex).join(', ')})`); head.push(`var<private> icb: array<vec4<u32>, ${n}> = array<vec4<u32>, ${n}>(${v.join(', ')});`); }
+  // the immediate constant buffer: a constant of the module, not a private variable, which a GPU may fill for each
+  // pixel (docs/spec/shaders.md#a-table-of-constants). Read through a function: WGSL evaluates a constant's element at a
+  // constant index while the shader is made, and refuses one that is no finite float, or is not there. A row past the
+  // end reads 0, as in any constant buffer. An array's constructor takes 2,047 elements, and Tint reads no constant of
+  // more than 32 KiB: a longer table (Direct3D 11 has up to 4,096 rows) is constants of 1,024 rows
+  if (decl.icb) {
+    const n = decl.icb.length >> 2, rows = [], part = n > 2047 ? 1024 : n, names = [];
+    for (let i = 0; i < n; i++) rows.push(`vec4<u32>(${decl.icb.slice(4 * i, 4 * i + 4).map(hex).join(', ')})`);
+    for (let at = 0; at < n; at += part) {
+      const l = rows.slice(at, at + part), name = part < n ? `icb${names.length}` : 'icb'; names.push([name, at, l.length]);
+      head.push(`const ${name}: array<vec4<u32>, ${l.length}> = array<vec4<u32>, ${l.length}>(${l.join(', ')});`);
+    }
+    head.push(`fn _icb(i: u32) -> vec4<u32> { ${names.map(([name, at, len]) => `if (i < ${at + len}u) { return ${name}[${at ? `i - ${at}u` : 'i'}]; } `).join('')}return vec4<u32>(); }`);
+  }
 
   // ---- reading and writing operands ----
   const scalarReg = new Set([11, 35, 36, 37, 12, 15, 38, 39]);
@@ -349,7 +363,7 @@ export function translate(bytes, { clipDistances = true } = {}) {
       }
       case 3: return `x${op.idx[0].imm}[${index(op.idx[1])}]`;
       case 8: return `cb${op.idx[0].imm}[${index(op.idx[1])}]`;
-      case 9: return `icb[${index(op.idx[0])}]`;
+      case 9: return `_icb(${index(op.idx[0])})`;
       default: if (special[op.type]) { if (op.type === 11) notes.add('SV_PrimitiveID reads 0'); usedSpecial.add(op.type); return special[op.type]; }
     }
     throw new Error(`operand type ${op.type} is not translated`);
@@ -779,9 +793,13 @@ export function translate(bytes, { clipDistances = true } = {}) {
   const regTy = (es) => es.some((e) => e.type === 'u' || e.type === 'i') ? (es.find((e) => e.type !== 'f').type) : 'f';
   const asU = (e, ty, n = 4) => (ty === 'u' ? e : `bitcast<${vt('u', n)}>(${e})`);
   if (stage === 'vertex') {
+    // (the numbers of the vertex and the instance: only where the code declares them. A signature may name one the code
+    // does not read, and the host moves the vertex buffers of a draw whose shader reads one: docs/spec/shaders.md)
+    const declared = new Set(prog.insts.filter((x) => x.opc === 0x60).map((x) => x.w[2]));
     for (const [r, es] of inRegs) for (const e of es) {
-      if (e.sysval === 6) { ins.push(`@builtin(vertex_index) vid: u32`); copySys.push(`${V(r)}.${comp(e)} = vid;`); notes.add('SV_VertexID is WebGPU\'s vertex_index, which counts the base vertex'); }
-      else if (e.sysval === 8) { ins.push(`@builtin(instance_index) iid: u32`); copySys.push(`${V(r)}.${comp(e)} = iid;`); notes.add('SV_InstanceID is WebGPU\'s instance_index, which counts the first instance'); }
+      if ((e.sysval === 6 || e.sysval === 8) && !declared.has(r)) continue;
+      if (e.sysval === 6) { ins.push(`@builtin(vertex_index) vid: u32`); copySys.push(`${V(r)}.${comp(e)} = vid;`); notes.add('SV_VertexID is WebGPU\'s vertex_index: the host draws with a base vertex of 0'); }
+      else if (e.sysval === 8) { ins.push(`@builtin(instance_index) iid: u32`); copySys.push(`${V(r)}.${comp(e)} = iid;`); notes.add('SV_InstanceID is WebGPU\'s instance_index: the host draws with a first instance of 0'); }
       else if (e.sysval === 0) {
         if (!ins.some((s) => s.startsWith(`@location(${r}) `))) { ins.push(`@location(${r}) a${r}: ${vt(e.type, 4)}`); copyIn.push(`${V(r)} = ${asU(`a${r}`, e.type)};`); }
         info.inputs.push({ semantic: e.name, index: e.index, location: r });
@@ -834,6 +852,7 @@ export function translate(bytes, { clipDistances = true } = {}) {
       copyIn.push(`${V(r)} = ${asU(`l${r}`, ty)};`);
       for (const e of user) info.varyings.push({ semantic: e.name, index: e.index, location: r, interpolation: mode });
     }
+    if (info.early) { if (!ins.some((x) => x.startsWith('@builtin(position)'))) ins.push('@builtin(position) pos: vec4<f32>'); copyIn.unshift(EARLY); }
     if (usedSpecial.has(35)) { ins.push('@builtin(sample_mask) cov: u32'); copyIn.push('vCoverage = cov;'); }
     info.outputs = [];   // (the targets it writes: a target it has no output for is not written, WebGPU's writeMask 0)
     for (const [r, es] of outRegs) {
@@ -862,6 +881,20 @@ export function translate(bytes, { clipDistances = true } = {}) {
   if (stage === 'vertex' && clipDistances && info.clipDistances) out.splice(1, 0, 'enable clip_distances;');
   if (notes.size) info.notes = [...notes];
   return { wgsl: out.join('\n') + '\n', info };
+}
+
+// [earlydepthstencil]: the depth and stencil tests before the shader, so that a fragment behind what is drawn writes
+// nothing. WGSL has no such attribute, and a shader that writes a buffer is tested after it. The translation marks the
+// place (a comment: without a depth to test it is as it was); earlyDepth() puts the depth test there, against the
+// pass's own depth, bound read-only (docs/spec/shaders.md#the-tests-before-the-shader). cmp: WebGPU's name of the
+// pipeline's comparison, or `<comparison>:<near>:<far>`: a triangle that is not clipped at the near and far planes is
+// tested with its depth held between the viewport's (0 and 1 when they are not given)
+const EARLY = '// (the depth test comes first)', OP = { less: '<', 'less-equal': '<=', greater: '>', 'greater-equal': '>=', equal: '==', 'not-equal': '!=' };
+export const EARLY_DEPTH = { group: 1, binding: 499 };   // (past Direct3D 11's registers, under a stage's own, backend.js)
+export function earlyDepth(wgsl, test) {
+  const [cmp, near = 0, far = 1] = test.split(':');
+  return wgsl.replace(EARLY, `if (!(${cmp === 'never' ? 'false' : `clamp(i.pos.z, f32(${near}), f32(${far})) ${OP[cmp]} textureLoad(early_depth, vec2<i32>(i.pos.xy), 0)`})) { discard; }`)
+    + `\n@group(${EARLY_DEPTH.group}) @binding(${EARLY_DEPTH.binding}) var early_depth: texture_depth_2d;\n`;
 }
 
 // The WGSL of a vertex shader that writes clip distances, without them (for a device without 'clip-distances'): the

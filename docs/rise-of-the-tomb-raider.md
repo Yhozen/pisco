@@ -258,6 +258,16 @@ What the shaders ask:
 - naga 30.0.2 accepts every one of the exe's 44 that are new or changed, the 341, and 554 sampled of the archives'
   new or changed ones. It had refused the 4,643 vertex shaders without a position; these now draw nothing.
 
+**Faces** (2026-12-22) are blend shapes added up on the GPU, and none moved. One compute shader runs once for each mesh
+of a face a frame and writes three elements for each vertex into a typed buffer (`g_vGlobStreamOut`); the vertex
+shaders read them at `SV_VertexID` and an offset (`g_vBShapeVertexDiffs`, `t49`). Those draws have base vertices from
+73,176 to 168,139, which WebGPU's number counts and Direct3D's does not
+([spec/shaders.md](spec/shaders.md#the-number-of-a-vertex-and-of-an-instance)). In a capture of two frames on the
+mountain, 18 different draws have 75,048 vertices between them: 71,590 read elements that no dispatch had written, and
+3,458 another mesh's. By Direct3D's rule each draw reads its own mesh's elements. Of the capture's 82 vertex shaders 16
+read `SV_VertexID`, and 69 `SV_InstanceID`. In Chrome, in the scene in London (a run where the change was switched off
+for two pictures of every six), mouth and brows move with it, and without it the face goes back to one expression.
+
 The large gaps are tessellation and geometry shaders, which WebGPU does not have.
 
 On WebGPU, 41 textures a stage is over the default of 16 but under the 48 that Chrome gives on the M1's GPU
@@ -391,15 +401,48 @@ downloads installed) is GOG's code, unchanged ([above](#the-stores)).
 
 The recipe's registry holds `EnableDX12 = 0`, `Tessellation = 0` and `FirstRun = 0`, and its arguments `-nolauncher`.
 Without `FirstRun` the game takes the start for its first and writes its own choice over all of `Graphics`,
-`Tessellation = 1` with it. Given the three it kept them and wrote the rest itself, the size of the screen the base
-shows among it (1920x1080, 60 Hz): so the recipe names no size. What a player changes wins over the recipe at the next
-start: tried with `Tessellation` 1, a size of 1280x720 and lower shadows in the kept registry, which two further starts
-left as they were (in Node, 2026-12-21).
+`Tessellation = 1` with it. Given the three it kept them and wrote the rest itself. What a player changes wins over
+the recipe at the next start: tried with `Tessellation` 1, a size of 1280x720 and lower shadows in the kept registry,
+which two further starts left as they were (in Node, 2026-12-21), and with anti-aliasing off, applied in the game's
+menu 2 s before the tab was closed (in Chrome, 2026-12-22).
 
-What a tab needs, as measured in Chrome on a Mac with 16 GB, at 1920x1080 without tessellation (footprints of the
-tab / of Chrome's GPU process, 2026-12-21): about 4.0 / 2.1 GB at the opening film, 5.8 / 3.7 GB after five minutes
-in the first level, still rising slowly. The module's memory is 3.8 to 3.9 GB of the tab's from the film on. A
-computer with less was not tried.
+**The game draws its scene at 1280x720.** The recipe's `display = "1280x720"` lets DXGI offer the modes that fit in it,
+and the game writes the largest of them as `FullscreenWidth` and `FullscreenHeight`; its RESOLUTION setting offers
+nothing larger. Its window and its swap chain are 1920x1080, the base's screen, and its last pass scales the scene up to
+them. Speeds and memory on this page are for 1280x720 unless they say otherwise. The memory given here
+before 2026-12-22 was called that of 1920x1080, which was the swap chain's size, not the scene's.
+
+Measured on 2026-12-22 in headless Chrome on an M1 with 16 GB, without tessellation, no build running, spans of 30 s
+on the first mountain:
+
+| Scene | Frames a second | Median frame | GPU busy | Tab / GPU process |
+|---|---|---|---|---|
+| 1280x720, on the ridge and climbing, 11 minutes | 27.5 to 32.7 | 31 to 33 ms | 82 to 84 % | 3.7 to 4.1 / 3.3 to 3.6 GiB |
+| 1280x720, hanging on the ledge | 28.5 to 29.8 | 32 ms | 83 % | 3.9 / 3.5 GiB |
+| 1920x1080, hanging on the ledge, 6 minutes | 22.4 to 22.6 | 43 ms | 92 % | 3.8 / 3.8 GiB |
+
+- The memory is highest for about half a minute after a level is loaded: 4.6 / 3.8 GiB at 1280x720, 4.4 / 4.1 GiB at
+  1920x1080. It did not grow over 11 minutes. A computer with less than 16 GB was not tried.
+- 1920x1080 was measured with a module that differs in the display's two numbers only. With them and no size kept, the
+  game takes 1920x1080 by itself.
+- These are from before 2026-12-22's change to buffers read back
+  ([ezengine.md](ezengine.md#a-buffer-read-back-while-the-page-reads-on)). With it the ledge at 1280x720 ran at 33.8
+  frames a second where the same build without it ran at 30.2 to 30.5 (median frame 27 ms, not 31; the GPU 93 % busy).
+  With small default buffers that no longer wait
+  ([ezengine.md](ezengine.md#small-default-buffers-written-many-times-a-frame)) it is 35, and the GPU 96 % busy.
+- With anti-aliasing off (FXAA is what the game chooses) the ridge ran at 33 to 34 frames a second, for a minute and a
+  half.
+- **The ice pillar** (the climb before the rope, 1280x720, anti-aliasing off) ran at 13 frames a second, and runs at 36.6.
+  One full-screen draw of the light took 42 of the frame's 77 ms: its shader has a table of 256 constants, which the
+  translation wrote as a private variable of each pixel
+  ([spec/shaders.md](spec/shaders.md#a-table-of-constants)). Written as a constant the draw takes 0.6 ms; both texts
+  gave the same bits in both targets in 3 frames. The rope's light shader has no table, and the rope was not slow.
+  The film scene after the cave was the same draw, 51 to 68 ms of it: 10.3 to 12.5 frames a second before, 33.5 to 39
+  after. Of a frame at the pillar, the two passes over the scene's 3.9 million triangles are now the most, 3 to 4 ms each.
+- **Without waiting for the list** (a clear and a copy each frame,
+  [ezengine.md](ezengine.md#a-clear-and-a-copy-that-do-not-wait-for-the-list)) the pillar runs at 41.5 frames a second (37
+  before, two starts each) and the film scene at 38 to 52 (35 to 48 before at the same nine moments, one start each).
+  At the rope the GPU was busy 95 to 96 % of the time already: 22.0 to 22.8 ms a frame, 22.9 to 23.5 before.
 
 ## The plan
 
@@ -520,7 +563,7 @@ On the M1, the run takes about a second from Node's start to the stop. In order:
 - The window: a popup, 1920x1080 at 0,0. Raw input for the keyboard and the mouse. XInput 1.4 and 9.1.0 are not
   found, so there is no pad.
 - The swap chain: 1920x1080, format 29 (`R8G8B8A8_UNORM_SRGB`), 1 buffer. Then a 1280x720 texture of format 26
-  (`R11G11B10_FLOAT`), a render target that shaders read.
+  (`R11G11B10_FLOAT`), a render target that shaders read: the scene's own size.
 - The stop: `hid.dll!HidD_GetHidGuid`, called from a thread of the exe that lists the HID devices.
 
 Without `SW_STRICT`, the start goes past HID and SETUPAPI's device lists, `SetPriorityClass` and

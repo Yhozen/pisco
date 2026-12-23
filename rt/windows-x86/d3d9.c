@@ -223,6 +223,9 @@ IMP(d3d9, IDirect3D9_GetAdapterMonitor) { STAT(GetAdapterMonitor); RET(ARG(1) < 
 // Full screen, Direct3D sets the display's mode to the back buffer's size and puts the app's window over all of it; a
 // window that covers it already is left alone
 int rt_window_fullscreen(Cpu *c, u64 hwnd, int on, u32 w, u32 h);   // user32.c
+// (and a windowed device after a full-screen one gives the display back first: the mode, and the window's place and
+// frame as they were, which is the window whose size a back buffer of no size takes)
+static void leave_display(Cpu *c, const Present9 *pp, u32 window) { if (pp->windowed) rt_window_fullscreen(c, window, 0, 0, 0); }
 static void cover_display(Cpu *c, const Present9 *pp, u32 window) {
   s32 w = 0, h = 0;
   if (!pp->windowed && !(win32_client_size(window, &w, &h) && w == (s32)pp->width && h == (s32)pp->height)) rt_window_fullscreen(c, window, 1, pp->width, pp->height);
@@ -236,6 +239,7 @@ IMP(d3d9, IDirect3D9_CreateDevice) {
   if (ARG(1) >= oracle_adapters || !ARG(5) || !out || !(flags & 0xE0)) { RET(D3DERR_INVALIDCALL); return; }
   if (ARG(2) != 1) { com_unsure("Direct3D 9: CreateDevice of device type %u: only the HAL device (1) exists", (u32)ARG(2)); RET(D3DERR_NOTAVAILABLE); return; }
   u32 window = pp->window ? pp->window : (u32)ARG(3); s32 cw = 0, ch = 0;
+  leave_display(c, pp, window);
   if (!pp->windowed) {
     // full screen: the page's canvas is the display, and the mode the app asks for is its back buffer's size (the
     // refresh rate is the host's). The mode must be named, as on Windows.
@@ -336,6 +340,7 @@ IMP(d3d9, IDirect3DDevice9_GetBackBuffer) { // (swap chain, back buffer, type, I
 IMP(d3d9, IDirect3DDevice9_Reset) {
   STAT(device_Reset); Device9 *d = DEV; Present9 *pp = (Present9 *)GP(ARG(1)); s32 cw = 0, ch = 0;
   if (!ARG(1)) { RET(D3DERR_INVALIDCALL); return; }
+  leave_display(c, pp, pp->window ? pp->window : d->pp.window);
   if (!pp->windowed ? !pp->width || !pp->height || !pp->format : !win32_client_size(d->pp.window, &cw, &ch)) { RET(D3DERR_INVALIDCALL); return; }
   if (!pp->width) pp->width = (u32)cw; if (!pp->height) pp->height = (u32)ch;
   if (!pp->format) pp->format = oracle_display.format;

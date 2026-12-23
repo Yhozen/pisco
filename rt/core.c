@@ -42,14 +42,24 @@ void rt_zero_pages(u64 at, u64 size) {
 // growth. That matters because V8 lets a thread use pages that another has just added in plain loads and stores only:
 // atomics, memory.copy and memory.fill (memcpy, memset, calloc) check against the thread's own note of the memory's
 // size, which it renews when it next calls a function, and trap until then.
-#define RESERVE (64ull << 20)
+#ifndef RESERVE_MIB   // (to measure with another: OPT="-O2 -DRESERVE_MIB=512" tools/build-app.sh)
+#define RESERVE_MIB 512
+#endif
+#define RESERVE ((u64)RESERVE_MIB << 20)
 static pthread_mutex_t end_lock = PTHREAD_MUTEX_INITIALIZER;   // (the last taken: nothing else is locked under it)
 static u64 memory_end;
-static int reach(u64 end) {   // the module's memory goes past `end`; 0 when it cannot
+static int reach(u64 end) {   // the module's memory goes past `end`; 0 when it cannot (under end_lock)
+  static u64 refused = ~0ull;   // the lowest end the host has refused: not asked for again, only what a request needs
   u64 have = (u64)__builtin_wasm_memory_size(0) * 65536;
   if (end + RESERVE / 2 <= have) return 1;
-  if (__builtin_wasm_memory_grow(0, (end + RESERVE - have) / 65536) != (uptr)-1) return 1;
-  return end <= have || __builtin_wasm_memory_grow(0, (end - have) / 65536) != (uptr)-1;   // (near its most: just what is needed)
+  have = (u64)__builtin_wasm_memory_grow(0, 0) * 65536;   // (the size itself: this thread's note of it may be old)
+  for (u64 more = RESERVE; more >= 65536; more /= 2) {   // near the module's most: half of the reserve, a quarter, ...
+    if (end + more / 2 <= have) return 1;
+    if (end + more >= refused) continue;
+    if (__builtin_wasm_memory_grow(0, (end + more - have) / 65536) != (uptr)-1) return 1;
+    refused = end + more;
+  }
+  return end <= have || __builtin_wasm_memory_grow(0, (end - have + 65535) / 65536) != (uptr)-1;
 }
 static u64 end_now(void) { return memory_end ? memory_end : (memory_end = (u64)__builtin_wasm_memory_size(0) * 65536); }   // (at first all there is: malloc starts with it)
 u64 rt_memory_end(void) { pthread_mutex_lock(&end_lock); u64 e = end_now(); pthread_mutex_unlock(&end_lock); return e; }
@@ -101,6 +111,7 @@ static u64 span_take(u64 size, u64 align) {   // under mem_lock
     *p = s->next; free(s);
     if (at > start) span_put(start, at - start, dirty);
     if (end > at + size) span_put(at + size, end - at - size, dirty);
+    rt_memory_seen(at, size);   // (another thread may have added it since this one last looked)
     if (dirty) rt_zero_pages(at, size);
     return at;
   }
@@ -254,8 +265,7 @@ void rt_pc(Cpu *c, u32 pc) {
 }
 
 // ---- the virtual CPU: what CPUID reports decides which code paths an app takes ----
-// (weak: a machine's runtime, rt/microvm-x64, has its own CPU)
-__attribute__((weak)) void rt_cpuid(Cpu *c) {
+void rt_cpuid(Cpu *c) {
   u32 leaf = (u32)R[RAX], sub = (u32)R[RCX], a = 0, b = 0, d = 0, cx = 0;
   (void)sub;
   switch (leaf) {

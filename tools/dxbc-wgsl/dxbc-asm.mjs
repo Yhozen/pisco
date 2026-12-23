@@ -172,7 +172,9 @@ export function assemble(text) {
     if (name === 'sample_info_uint') { ctl |= 1 << 11; name = 'sample_info'; }
     const body = [];
     if (name === 'dcl_immediateconstantbuffer') {
-      const vals = [...rest.matchAll(/\{([^{}]*)\}/g)].flatMap((m) => split(m[1]).map(literal));
+      // (rows(n): n rows made of their numbers, for a table too long to write down)
+      const made = /^rows\((\d+)\)$/.exec(rest.trim());
+      const vals = made ? Array.from({ length: 4 * made[1] }, (_, i) => Math.imul(i + 1, 0x9E3779B1) >>> 0) : [...rest.matchAll(/\{([^{}]*)\}/g)].flatMap((m) => split(m[1]).map(literal));
       code.push(0x35 | (3 << 11), vals.length + 2, ...vals);
       return;
     }

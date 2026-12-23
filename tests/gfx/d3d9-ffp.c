@@ -29,6 +29,9 @@ static void fs(FfpFragmentKey k) {
   emit("fs", count[1]++, hex, what, len);
 }
 static void vs_refused(FfpVertexKey k, const char *why) { if (ffp_vertex_wgsl(&k, text, sizeof text)) { printf("FAILED: a vertex key that should be refused was not (%s)\n", why); failed++; } }
+// what the runtime asks of a stage past the first before it puts it in a key (rt/windows-x86/d3d9_gpu.c: one the
+// generator does not have ends the list of stages, so that the stages before it are drawn)
+static void covered(FfpFragmentMore m, int want, const char *what) { if (ffp_more_covered(&m) != want) { printf("FAILED: a stage past the first with %s is said %s\n", what, want ? "not to be covered" : "to be covered"); failed++; } }
 static void fs_refused(FfpFragmentKey k, const char *why) { if (ffp_fragment_wgsl(&k, text, sizeof text)) { printf("FAILED: a fragment key that should be refused was not (%s)\n", why); failed++; } }
 
 // A vertex key from an FVF code, with the device's defaults around it (one world matrix, lighting on, a local
@@ -155,6 +158,10 @@ int main(int argc, char **argv) {
   // what must be refused
   f = (FfpFragmentKey){4, 2, 0, 4, 2, 0, FFP_TEXTURE_2D}; f.more[0] = (FfpFragmentMore){22, 2, 1, 1, 2, 1, FFP_TEXTURE_2D}; fs_refused(f, "bump mapping at stage 1");
   f = (FfpFragmentKey){4, 2, 0, 4, 2, 0, FFP_TEXTURE_2D}; f.more[0] = (FfpFragmentMore){4, 2, 5, 1, 2, 1, FFP_TEXTURE_2D}; fs_refused(f, "the temporary register at stage 1");
+  covered((FfpFragmentMore){4, 2, 1, 1, 2, 1, FFP_TEXTURE_2D}, 1, "a modulated texture"); covered((FfpFragmentMore){26, 2, 1, 26, 2, 1, FFP_TEXTURE_2D, .color_arg0 = 3, .alpha_arg0 = 3}, 1, "a blend by the factor");
+  covered((FfpFragmentMore){22, 2, 1, 1, 2, 1, FFP_TEXTURE_2D}, 0, "bump mapping"); covered((FfpFragmentMore){24, 2, 1, 1, 2, 1, FFP_TEXTURE_2D}, 0, "a dot product");
+  covered((FfpFragmentMore){4, 2, 1, 18, 2, 1, FFP_TEXTURE_2D}, 0, "an alpha operation it has not"); covered((FfpFragmentMore){4, 2, 5, 1, 2, 1, FFP_TEXTURE_2D}, 0, "the temporary register");
+  covered((FfpFragmentMore){4, 2, 5, 1, 2, 1, FFP_TEXTURE_NONE}, 1, "the temporary register in an operation that hands the colour on, having no texture");
   fs_refused((FfpFragmentKey){15, 2, 0, 2, 2, 0, FFP_TEXTURE_2D}, "premultiplied texture alpha blend");
   fs_refused((FfpFragmentKey){22, 2, 0, 2, 2, 0, FFP_TEXTURE_2D}, "bump mapping");
   fs_refused((FfpFragmentKey){4, 2, 0, 24, 2, 0, FFP_TEXTURE_2D}, "an operation that is none here");

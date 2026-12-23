@@ -20,4 +20,17 @@ views: gpu read as R32_FLOAT: 64 of 64 texels right, 64 filtered
 views: gpu read as R32_UINT: 64 of 64 texels right, 64 written again
 views: gpu integers of a texture: 64 of 64 texels right, 64 after a shader wrote it as floats
 views: gpu a stencil: 64 of 64 texels right, 64 after another clear
+views: gpu BC1_TYPELESS: 64 of 64 texels right read as UNORM, 64 as UNORM_SRGB
+views: gpu BC2_TYPELESS: 64 of 64 texels right read as UNORM, 64 as UNORM_SRGB
+views: gpu BC3_TYPELESS: 64 of 64 texels right read as UNORM, 64 as UNORM_SRGB
+views: gpu BC7_TYPELESS: 64 of 64 texels right read as UNORM, 64 as UNORM_SRGB
+views: gpu read a 2D texture as one: 64 of 64 texels are 200
+views: gpu read a 2D texture as a cube: 64 of 64 texels are 0
+views: gpu read a 2D texture as an array of cubes: 64 of 64 texels are 0
+views: gpu read a 2D texture as a volume: 64 of 64 texels are 0
+views: gpu read a texture of floats as one of integers: 64 of 64 texels are 0
+views: gpu read a cube as an array of cubes: 64 of 64 texels are 30
+views: gpu read a cube's first layer as an array of cubes: 64 of 64 texels are 60
+views: gpu read the cubes from layer 6 on: 64 of 64 texels are 70
+views: gpu read the second of two cubes: 64 of 64 texels are 120
 views: done

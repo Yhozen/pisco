@@ -115,5 +115,7 @@ game stopped at a black picture. `tests/run.sh pipelines` has the case.
   a player, and goes to its menu. Why is not known, nor whether it shows them under Wine.
 - **The gamma ramp** is not applied (6 % from a straight line at most).
 - **EAX** is refused: no reverb.
+- **The raster's place** (`GetRasterStatus`) is always in the vertical blank, so that nobody waits for it. A game that
+  waits for the blank to end would wait for ever.
 - **Loading a saved game** was not tried. The settings and the statistics page the game writes are kept.
 - **A comparison with Wine**: the session's pictures and Direct3D calls against the oracle's.

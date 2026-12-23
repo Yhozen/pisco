@@ -145,6 +145,10 @@ has `allow="autoplay"` (checked in headless Chrome: the click on the page around
 Otherwise the player's sound starts at the first click or key in the frame, and says `sound` `state: suspended`
 until then.
 
+When Chrome stopped the page and wakes it with the app still in it (after Back, then Forward; or a tab in the
+background), the player opens its sound anew: Chrome 159 runs the old one at half its speed from then on. `sound` is
+said again.
+
 ## The app's state (version 2)
 
 With `state=<name>` (or `state=1`: the app's own name) the player keeps the app's state in one file in OPFS,

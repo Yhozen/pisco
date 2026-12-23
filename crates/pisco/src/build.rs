@@ -1022,8 +1022,8 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
     for l in &r.libraries { sources.extend(base.libraries[l].sources.iter().cloned()); }
     sources.sort(); sources.dedup();   // (two libraries may share a file: the decoders of FMOD 3 and FMOD Ex)
     let deps = rt_deps(root)?;
-    if lifted.linux != (base.os == "linux") || (lifted.os == "dos") != (base.os == "dos") || lifted.os == "microvm" {
-        return Err(format!("{}: {} image, but {} is for {}", r.exe, match lifted.os.as_str() { "linux" => "a Linux program's", "microvm" => "a kernel's (its runtime was removed: docs/folded.md#microvm-removed)", "dos" => "a DOS program's", _ => "a Windows" }, base.reference(), base.os));
+    if lifted.linux != (base.os == "linux") || (lifted.os == "dos") != (base.os == "dos") {
+        return Err(format!("{}: {} image, but {} is for {}", r.exe, match lifted.os.as_str() { "linux" => "a Linux program's", "dos" => "a DOS program's", _ => "a Windows" }, base.reference(), base.os));
     }
     if t.wasm64.is_some() && (lifted.bits != 64 || lifted.os != "windows") { return Err(format!("{}: [hints.pisco] width = \"wasm64\" is for a 64-bit Windows program", r.exe)); }
     let rt_flags = cflags(&t, &cache, &base.opt, lifted.bits, &lifted.os);

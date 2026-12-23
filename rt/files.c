@@ -59,9 +59,10 @@ IMP(kernel32, CreateFile2) { // (name, access, share, disposition, CREATEFILE2_E
   char *n = name_w(ARG(0)); RET(open_file(c, n, (u32)ARG(1), (u32)ARG(3), flags)); free(n);
 }
 // OVERLAPPED: Internal (the status), InternalHigh (the bytes), Offset, OffsetHigh, hEvent. The offset is where the
-// read or write starts, whatever the file's own position; it has ended when the call returns, so the status, the
-// bytes and the event say so at once
-static void overlapped_start(Object *o, u64 ov) { if (ov && o->vf) *vfs_pos(o->vf) = M64(ov + 2 * PTR_SIZE); }
+// read or write starts, whatever the file's own position, and in one step with it: two threads read one handle at
+// offsets of their own. A write at an offset of all ones is at the end of the file, as Windows has it (VFS_END is that
+// value). It has ended when the call returns, so the status, the bytes and the event say so at once
+#define OV_OFFSET(ov) M64((ov) + 2 * PTR_SIZE)
 static void overlapped_end(u64 ov, u32 status, u64 bytes) {
   if (!ov) return;
   MP(ov) = status; MP(ov + PTR_SIZE) = bytes;
@@ -71,8 +72,7 @@ static void overlapped_end(u64 ov, u32 status, u64 bytes) {
 IMP(kernel32, ReadFile) {
   Object *o = file_of(c, ARG(0)); if (!o) { RET(0); return; }
   if (!o->vf && o->fd == -3) { if (ARG(3)) M32(ARG(3)) = 0; SET_LAST_ERROR(536); RET(0); return; }   // a pipe with no client (rt/windows-x64/desktop.c): ERROR_PIPE_LISTENING
-  overlapped_start(o, ARG(4));
-  s64 n = o->vf ? vfs_read(o->vf, (void *)GP(ARG(1)), (u32)ARG(2)) : rt_file_read(o->fd, (void *)GP(ARG(1)), (u32)ARG(2));
+  s64 n = !o->vf ? rt_file_read(o->fd, (void *)GP(ARG(1)), (u32)ARG(2)) : ARG(4) ? vfs_read_at(o->vf, OV_OFFSET(ARG(4)), (void *)GP(ARG(1)), (u32)ARG(2)) : vfs_read(o->vf, (void *)GP(ARG(1)), (u32)ARG(2));
   if (ARG(3)) M32(ARG(3)) = n < 0 ? 0 : (u32)n;
   int eof = ARG(4) && o->vf && !n && (u32)ARG(2);   // with an OVERLAPPED the end of the file is an error
   overlapped_end(ARG(4), eof ? 0xC0000011u : n < 0 ? 0xC0000185u : 0, n < 0 ? 0 : (u64)n);   // STATUS_END_OF_FILE, STATUS_IO_DEVICE_ERROR
@@ -82,10 +82,10 @@ IMP(kernel32, ReadFile) {
 IMP(kernel32, WriteFile) {
   Object *o = file_of(c, ARG(0)); if (!o) { RET(0); return; }
   if (!o->vf && o->fd == -3) { if (ARG(3)) M32(ARG(3)) = 0; SET_LAST_ERROR(536); RET(0); return; }   // a pipe with no client (rt/windows-x64/desktop.c): ERROR_PIPE_LISTENING
-  overlapped_start(o, ARG(4));
-  s64 n = o->vf ? vfs_write(o->vf, (void *)GP(ARG(1)), (u32)ARG(2)) : rt_file_write(o->fd, (void *)GP(ARG(1)), (u32)ARG(2));
+  s64 n = !o->vf ? rt_file_write(o->fd, (void *)GP(ARG(1)), (u32)ARG(2)) : ARG(4) ? vfs_write_at(o->vf, OV_OFFSET(ARG(4)), (void *)GP(ARG(1)), (u32)ARG(2)) : vfs_write(o->vf, (void *)GP(ARG(1)), (u32)ARG(2));
   if (ARG(3)) M32(ARG(3)) = n < 0 ? 0 : (u32)n;
-  overlapped_end(ARG(4), n < 0 ? 0xC0000185u : 0, n < 0 ? 0 : (u64)n);
+  overlapped_end(ARG(4), n < 0 ? 0xC000007Fu : 0, n < 0 ? 0 : (u64)n);   // STATUS_DISK_FULL
+  if (n < 0 && o->vf) SET_LAST_ERROR(112);   // ERROR_DISK_FULL: no room for a file that long
   RET(n >= 0);
 }
 IMP(kernel32, FlushFileBuffers) { RET(1); }
