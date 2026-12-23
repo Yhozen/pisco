@@ -48,8 +48,6 @@ PLATFORM=""; case "${BASE:-}" in atari-2600|atari-800xl) PLATFORM="--platform $B
 "$root/target/release/lifter" "$exe" "$out/app.c" $PLATFORM $(for l in ${LOAD:-}; do printf -- "--load %s " "$l"; done) --split "${SPLIT:-8}" ${TRACE_PC:+--trace-pc} ${DLL_DIR:+--dll-dir "$DLL_DIR=c:/WINDOWS/system32"} $([ -n "$RJ" ] && "$PISCO" gen lifter-options "$RJ")
 GUEST_BITS=64; IMAGE_LOW=0; IMAGE_HIGH=0; FIXED_BASE=0; OS=windows
 [ -f "$out/app.env" ] && . "$out/app.env"
-# (a kernel's image: the lifter still reads one, the machine that ran it is gone)
-[ "$OS" != microvm ] || { echo "build-app.sh: $exe is a kernel's image, and base/microvm-x64 was removed (docs/folded.md#microvm-removed)" >&2; exit 2; }
 [ -z "${PROFILE:-}" ] || { echo "build-app.sh: PROFILE is gone; BASE=windows-x86, windows-x64, xbox-series or linux-x64" >&2; exit 2; }
 if [ -n "${RECIPE:-}" ] && [ -z "${BASE:-}" ]; then RT_FILES=$("$PISCO" sources "$(dirname "$RECIPE")")
 else

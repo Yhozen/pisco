@@ -19,7 +19,8 @@
 // asks of a deferred context. The picture is the same; the lines with " deferred:" are printed with it only.
 // --frames N (default 12); --late (a check of the checker, SW_GPU_VERIFY): at frame 2 the buffer mapped once is
 // written again with the pointer its Map gave, without a Map, which Direct3D 11 does not allow and the runtime
-// cannot see.
+// cannot see. It waits for frame 1's measurement before that: the GPU must have the first write, or the new value is
+// the first one it is sent, and there is nothing to find.
 // The lines with " gpu " are what the GPU made (Node's null back end draws nothing).
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
@@ -249,7 +250,12 @@ int main(int argc, char **argv) {
       if (f & 1 ? after == back : !after) { if (f & 1) kept++; else cleared++; }
       if (after) ID3D11RenderTargetView_Release(after);
       ID3D11CommandList_Release(l);
-    } else squares(f);
+    } else {
+      if (late && f == 2) {   // (--late: frame 1's measurement: the GPU has the buffer mapped once by then)
+        D3D11_MAPPED_SUBRESOURCE m; check(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)staging[1], 0, D3D11_MAP_READ, 0, &m), "Map (--late)"); ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)staging[1], 0);
+      }
+      squares(f);
+    }
     // the measurement: this frame's into staging[f & 1]; the frame before's, in the other, asked for once without waiting
     float probe_colour[4] = {(f * 3 % 256) / 255.0f, 100 / 255.0f, 7 / 255.0f, 1};
     ID3D11DeviceContext_ClearRenderTargetView(ctx, probe_rtv, probe_colour);

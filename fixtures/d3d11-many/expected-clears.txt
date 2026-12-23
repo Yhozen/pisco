@@ -1,0 +1,19 @@
+clears: 4 frames: 579 writes with UpdateSubresource, 4288 draws
+clears: 12 of 12 words the CPU reads a frame later are right
+clears: gpu row 0: 64 of 64 right
+clears: gpu row 1: 64 of 64 right
+clears: gpu row 2: 64 of 64 right
+clears: gpu row 3: 64 of 64 right
+clears: gpu row 4: 64 of 64 right
+clears: gpu row 5: 64 of 64 right
+clears: gpu row 6: 64 of 64 right
+clears: gpu row 7: 64 of 64 right
+clears: gpu row 8: 64 of 64 right
+clears: gpu row 9: 64 of 64 right
+clears: gpu row 10: 64 of 64 right
+clears: gpu row 11: 64 of 64 right
+clears: gpu row 12: 64 of 64 right
+clears: gpu row 13: 64 of 64 right
+clears: gpu row 14: 64 of 64 right
+clears: gpu row 15: 64 of 64 right
+clears: done

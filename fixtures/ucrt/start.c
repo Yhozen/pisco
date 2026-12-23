@@ -144,6 +144,23 @@ static void numbers(void) {
   printf("abs: %d %d %d\n", absolute(-7), absolute(7), absolute(-2147483647));
 }
 
+// 64-bit integers as arguments and results: two places on the stack and two registers in a 32-bit program
+static void wide_numbers(void) {
+  char *end, t[8]; long long a = _strtoi64("-5000000000x", &end, 10); printf("_strtoi64 %lld, then \"%s\"", a, end);
+  printf(" %lld; _strtoui64 %llu\n", _strtoi64("0x1ffffffff", 0, 0), _strtoui64("18446744073709551615", 0, 10));
+  int f = _open("start-wide.txt", _O_CREAT | _O_TRUNC | _O_RDWR | _O_BINARY, 0600); _write(f, "abcdefgh", 8); char c = '?';
+  long long at = _lseeki64(f, 2, SEEK_SET); _read(f, &c, 1); printf("_lseeki64: 2 from the start %lld '%c'", at, c);
+  at = _lseeki64(f, -3, SEEK_END); _read(f, &c, 1); printf(", 3 before the end %lld '%c'", at, c); at = _lseeki64(f, -4, SEEK_CUR); _read(f, &c, 1); printf(", 4 back %lld '%c'", at, c);
+  at = _lseeki64(f, 5000000000LL, SEEK_SET); printf(", past 4 GiB %lld", at); errno = 0; at = _lseeki64(f, -1, SEEK_SET); printf(", before the start %lld errno %d; _filelengthi64 %lld", at, errno, _filelengthi64(f)); _close(f);
+  errno = 0; at = _lseeki64(99, 0, SEEK_CUR); printf("; no such file %lld errno %d %lld\n", at, errno, _filelengthi64(99));
+  FILE *s = fopen("start-wide.txt", "rb"); int r = _fseeki64(s, -3, SEEK_END); at = _ftelli64(s); printf("_fseeki64: 3 before the end %d, _ftelli64 %lld, '%c'", r, at, fgetc(s)); r = _fseeki64(s, 1, SEEK_SET); printf(", to 1 %d '%c'", r, fgetc(s));
+  r = _fseeki64(s, 5000000000LL, SEEK_SET); at = _ftelli64(s); printf(", past 4 GiB %d %lld", r, at); r = _fseeki64(s, -1, SEEK_SET); printf(", before the start %d\n", r); fclose(s); remove("start-wide.txt");
+  __time64_t now, given = _time64(&now); struct tm when = {.tm_year = 200, .tm_mday = 1}; __time64_t later = _mktime64(&when);
+  printf("_time64: %s; _mktime64, the year 2100: %s", given == now && now > 1700000000 && now < 100000000000LL ? "the same both ways" : "differs", later > 4102400000LL && later < 4102500000LL ? "right to a day" : "wrong");
+  when = (struct tm){.tm_year = 40}; later = _mktime64(&when); printf(", 1940: %lld; _difftime64 %.0f %.0f\n", later, _difftime64(5000000000LL, 1), _difftime64(1, 5000000000LL));
+  strcpy(t, "zzzzzzz"); errno_t cut = strncpy_s(t, 5, "abcdefgh", _TRUNCATE); printf("strncpy_s, what fits: %d \"%s\"", cut, t); errno_t small = strncpy_s(t, 5, "abcdefgh", 6); printf(", no room: %d \"%s\"", small, t); errno_t all = strncpy_s(t, 5, "abc", _TRUNCATE); printf(", all of it: %d \"%s\"\n", all, t);
+}
+
 static HANDLE ran;
 static void __cdecl thread(void *arg) { if (arg == (void *)ran) SetEvent(ran); _endthread(); }
 static void threads(void) {
@@ -164,6 +181,7 @@ int main(int argc, char **argv) {
   more_strings();
   number_texts(); pictures();
   numbers();
+  wide_numbers();
   threads();
   terminate_handler first = set_terminate(other), second = set_terminate(handler);
   printf("set_terminate: %s before, then the one it was given\n", !first && second == other ? "none" : "another");
