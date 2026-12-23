@@ -847,9 +847,19 @@ static void warm_line(char *line) {
   else if (f[0][0] == 's' && n >= 4) { s.app = hex_to(f[3], &s.link, sizeof s.link); s.hash = strtoull(f[1], 0, 16); s.count = (u32)strtoul(f[2], 0, 10); }
   warm.stages = realloc(warm.stages, (warm.stage_count + 1) * sizeof s); warm.stages[warm.stage_count++] = s;
 }
-static void warm_read(void) {
-  if (warm_tried || !rt_gpu_ring) return;
-  warm_tried = 1;
+// The app's shaders made before the record is read (it is read once the ring is there, and a game may create its shaders
+// before its first record): matched when it is. A table of the runtime's own, not one of malloc's blocks among a 32-bit
+// app's; a shader past its end is made at its draw, as without a record
+static Shader9 *early[256]; static u32 early_count;
+static int warm_match(Shader9 *sh) {
+  int found = 0;
+  for (u32 i = 0; i < warm.stage_count; i++) {
+    WarmStage *w = &warm.stages[i]; SmShader e; if (!w->app || w->id || w->count != sh->count || w->hash != shader_hash(sh)) continue;
+    if (sm_shader(sh, &w->link, &e)) { w->id = e.id; found = 1; }
+  }
+  return found;
+}
+static void warm_lines(void) {
   u32 err = 0; VFile *f = vfs_open("game:\\shaders\\pipelines.txt", 0x80000000u, 3, &err);   // GENERIC_READ, OPEN_EXISTING
   if (!f) return;
   u64 size = vfs_size(f); char *text = size && size < 16u << 20 ? malloc(size + 1) : 0; s64 got = text ? vfs_read(f, text, size) : 0; vfs_close(f);
@@ -863,17 +873,22 @@ static void warm_read(void) {
     if (!ours) { ours = !strcmp(line, want); if (!ours) { if (!strncmp(line, record_head, sizeof record_head - 1)) rt_log("Direct3D 9: the pipelines' record is of another version (%s, not %s): not used", line, want); break; } }
     else warm_line(line);
   }
-  free(text); warm_pipelines();
+  free(text);
+}
+static void warm_read(void) {
+  if (warm_tried || !rt_gpu_ring) return;
+  warm_tried = 1; warm_lines();
+  for (u32 i = 0; i < early_count; i++) warm_match(early[i]);
+  early_count = 0; warm_pipelines();
 }
 // An app created a shader: the record's pipelines that were waiting for it are made
 void d3d9_gpu_shader_made(Shader9 *sh) {
-  warm_read(); int found = 0;
-  for (u32 i = 0; i < warm.stage_count; i++) {
-    WarmStage *w = &warm.stages[i]; SmShader e; if (!w->app || w->id || w->count != sh->count || w->hash != shader_hash(sh)) continue;
-    if (sm_shader(sh, &w->link, &e)) { w->id = e.id; found = 1; }
-  }
-  if (found) warm_pipelines();
+  warm_read();
+  if (!warm_tried) { if (early_count < sizeof early / sizeof *early) early[early_count++] = sh; return; }
+  if (warm_match(sh)) warm_pipelines();
 }
+// and one released before the record was read is not looked at then
+void d3d9_gpu_shader_gone(Shader9 *sh) { for (u32 i = 0; i < early_count; i++) if (early[i] == sh) { early[i] = early[--early_count]; return; } }
 // SW_D3D9_PIPELINES=1: this run's record, the stages its pipelines have and then the pipelines, a line of the log each
 static int record_stage(u32 id, u32 *ids, u32 *n) {
   for (u32 i = 0; i < pipeline_count; i++) if (id && (pipelines[i].key.vs == id || pipelines[i].key.fs == id)) { ids[(*n)++] = id; return 1; }

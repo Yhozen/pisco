@@ -538,7 +538,7 @@ void d3d9_destroy(Object9 *o) {
   case K_VOLUMETEXTURE: { Texture9 *t = (Texture9 *)o; for (u32 i = 0; i < t->levels; i++) { free(t->volumes[i]->bits); t->volumes[i]->o.vtable = 0; free(t->volumes[i]); } free(t->volumes); break; }
   case K_VERTEXBUFFER: case K_INDEXBUFFER: free(((Buffer9 *)o)->bits); break;
   case K_DECLARATION: free(((Declaration9 *)o)->elements); break;
-  case K_VERTEXSHADER: case K_PIXELSHADER: free(((Shader9 *)o)->tokens); break;
+  case K_VERTEXSHADER: case K_PIXELSHADER: d3d9_gpu_shader_gone((Shader9 *)o); free(((Shader9 *)o)->tokens); break;
   case K_STATEBLOCK: d3d9_stateblock_destroy((StateBlock9 *)o); return;
   default: return;   // the swap chain goes with its device
   }

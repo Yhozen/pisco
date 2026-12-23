@@ -137,3 +137,7 @@ void rt_clock_advance_frame(void) {
 // one that only goes forward, to the microsecond: the date, which it was read from before, moves by whole milliseconds
 // in a page and in Node, and a game that measures its frames by QueryPerformanceCounter saw them a millisecond off
 u64 rt_uptime_us(void) { static u64 boot; u64 now = rt_clock_virtual() || rt_clock_held() ? rt_now_us() : (u64)host_now_us(); if (!boot) boot = now - 60000000; return now - boot; }
+// The date the system started at: the date less the time it has been up, taken once. The two are different clocks on
+// the host's (the date moves in whole milliseconds and can be set), so their difference moves: a file's time, which is
+// this date, was a second more or less from one call to the next
+u64 rt_boot_us(void) { static u64 boot; if (!boot) boot = rt_now_us() - rt_uptime_us(); return boot; }

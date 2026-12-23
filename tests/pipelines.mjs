@@ -28,7 +28,7 @@
 //     index format, targets, depth bias), a draw replayed as state only not counted
 //   - what a back end that waits sees of the ring (web/gpu/ring.js, ahead): the records after the one being run, each
 //     once, those written since, across the ring's end; none when the app has written none; the same when the last
-//     look was 2 GiB or more of the ring ago
+//     look was 2 GiB or more of the ring ago, or 4 GiB, where its place is between the reader and the writer again
 //   - Direct3D 9's record (tools/d3d9-record.mjs): out of a log and out of a record, the stages and pipelines of two
 //     runs once each with the places put right, a stage no pipeline has left out, another version refused
 const P = await import(new URL('../web/gpu/pipelines.js', import.meta.url));
@@ -73,6 +73,17 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
     ring.at = (ring.looked + gone) >>> 0; i32[GPU.H_HEAD] = ring.at + 48; let n = 0, last = 0;
     try { ring.ahead((op, a, place) => { last = place; if (++n > 9) throw new Error('without an end'); }); } catch (e) { n = e.message; }
     check(n === 2 && last === ((ring.at + 32) >>> 0), `${gone} bytes after the last look: the two records there are (${n})`);
+  }
+  // 4 GiB of the ring later that place is between the reader and the writer again, here in the middle of a record,
+  // where the words read as a record of no length. The reader, which got there a record at a time, took it along
+  {
+    const was = 4096 + 32, now = (was + 2 ** 32 - 32) >>> 0, w = data + (now % SIZE) / 4;
+    ring.here(was); ring.looked = was;
+    for (let k = 0; k < 3; k++) { i32[w + 6 * k] = GPU.R_DRAW; i32[w + 6 * k + 1] = 24; i32[w + 6 * k + 2] = GPU.R_DRAW; i32[w + 6 * k + 3] = 0; }
+    for (let k = 1; k < 256; k++) ring.here((was + k * SIZE) >>> 0);
+    ring.here(now); i32[GPU.H_HEAD] = now + 72;
+    let n = 0; try { ring.ahead(() => { if (++n > 9) throw new Error('without an end'); }); } catch (e) { n = e.message; }
+    check(n === 2, `4 GiB after the last look, a record at a time: the two records after the one being run (${n})`);
   }
 }
 

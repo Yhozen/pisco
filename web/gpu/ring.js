@@ -44,6 +44,9 @@ export class Ring {
     const done = () => { this.owed.splice(this.owed.indexOf(o), 1); this.settle(); };
     p.then(done, (e) => { done(); throw e; });   // (the app does not wait for ever)
   }
+  // The reader is at the record at `tail`. What the last look ahead ended at goes with it: a place is 32 bits, and one
+  // left behind is a place between the reader and the writer again 4 GiB of the ring later, in the middle of a record
+  here(tail) { this.at = tail; if (((this.looked - tail) | 0) < 0) this.looked = tail; }
   settle() { this.set(GPU.H_SETTLED, this.owed.length ? this.owed[0][0] : this.word(GPU.H_TAIL)); }
   // the oldest of what is owed is written
   paid() { return this.owed[0]?.[1].then(() => {}, () => {}); }
@@ -74,7 +77,7 @@ export class Ring {
       if (head === tail) { const r = Atomics.waitAsync(i32, headAt, head | 0, 1000); if (r.async) await r.value; continue; }
       const pos = tail % this.size, at = this.data + pos;
       const op = this.g.u32[at / 4], bytes = this.g.u32[at / 4 + 1];
-      this.at = tail;
+      this.here(tail);
       while (this.behind(tail, bytes)) await this.paid();
       if (op !== GPU.R_WRAP) {
         const r = handle(op, at + 8, bytes - 8);
@@ -94,7 +97,7 @@ export class Ring {
       const pos = tail % this.size, at = this.data + pos;
       this.g.refresh();
       const op = this.g.u32[at / 4], bytes = this.g.u32[at / 4 + 1];
-      this.at = tail;
+      this.here(tail);
       if (op !== GPU.R_WRAP) { await handle(op, at + 8, bytes - 8); while (this.owed.length) await this.paid(); }
       tail = (tail + bytes) >>> 0;
       this.set(GPU.H_TAIL, tail); this.settle();
