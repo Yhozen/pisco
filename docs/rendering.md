@@ -178,6 +178,61 @@ line ends with the GPU buffers the page makes for buffers, now and at most: Dire
 vertex and index buffers share slabs of 4 MiB, one GPU buffer each
 ([ezengine.md](ezengine.md#what-direct3d-11s-dynamic-buffers-cost)).
 
+### The page's garbage
+
+At Rise of the Tomb Raider's ledge (1,231 draws a frame, 35 frames a second) the page's thread allocated 175 MB a second,
+nearly all of it dropped within the frame. V8's sampling heap profiler, what is collected counted too, by function:
+
+| MB a second | before | after |
+|---|---|---|
+| in all, four runs each | 174 to 178 | 42 to 44 |
+| `flush`: the ranges a segment reads, an array each, sorted and merged in new ones | 26.5 | 0.4 |
+| `bindGroups`: the bindings and groups of a draw in new arrays | 17.7 | 7.3 |
+| `execute`, and the views of a list's words (`subarray`) | 21.4 | 5.2 |
+| `constants`, `drawWith`, `draw`: a range listed for the upload, most of it | 30.4 | 5.3 |
+| `sent.js`: a view for each write, a small array for each report | 28.6 | 2.0 |
+| `knownPipeline`: a key made again in each pass | 9.2 | under 0.4 |
+| `view`: a key string for each view asked for | 5.6 | under 0.4 |
+
+(An inlined function's garbage is counted under the one it is inlined into.) What changed, in `web/gpu/`:
+
+- A segment's ranges of a buffer are numbers in one array that the buffer keeps, sorted and merged in place
+  (`sent.js` `mergeSpans`). A buffer whose bytes are all on the GPU is passed before that.
+- `writeBuffer` gets the ArrayBuffer and a place in it. A buffer's copy (`shadow.js`) is filled by a `memory.copy` in the
+  compare's module.
+- A draw's bindings and groups, its arguments and what the pass has set are written over, not made again. The records that
+  only set state are read where they are.
+- The same target formats are the same array in each pass, so a pipeline's last draw is known again there.
+
+Measured on an M1, headless Chrome, 1280x720, no other Chrome of the tests open. The frames in spans of 30 s from 61 s
+on, the footprint from 120 s on:
+
+| run | page | frames a second | median frame | garbage, MB a second | short collections, ms a second | the tab's footprint |
+|---|---|---|---|---|---|---|
+| 1 | after | 36.1 to 36.2 | 24.6 to 24.7 ms | 42.7 | 4.3 | 3.63 to 3.69 GB |
+| 2 | before | 35.0 to 35.4 | 25.3 to 25.4 ms | 178.0 | 12.2 | 3.86 to 3.94 GB |
+| 3 | before | 34.7 to 35.3 | 25.3 to 25.6 ms | 174.4 | 12.9 | 4.41 to 4.89 GB |
+| 4 | after | 35.5 to 36.1 | 24.6 to 25.0 ms | 44.0 | 4.7 | 3.71 to 3.77 GB |
+
+(Load 3 to 6, but in run 4 something else of the Mac's took it to 19 at 91 s: its 35.5.)
+
+The GPU is the limit there (95 to 97 % busy), so the frames gain little: under one a second.
+
+Four runs before those, in turn, had three other headless Chromes open, idle, 1.5 GB together: 34.5 to 35.2 frames and
+175.1 and 175.3 MB a second before, 35.9 to 36.1 and 42.4 and 42.7 after. A run with the first half of the change, in the
+same time, gave only 30.0 to 32.5, with more CPU time a frame in the GPU process too; why is not known.
+
+The tab's memory: the old page's footprint jumps in half of its runs, within about two minutes: over 4.4 GB in 6 of 12
+(up to 4.9), with or without the other Chromes. In the 4 runs with this it stayed at 3.6 to 3.9 GB. Four are too few to say
+that it cannot jump. Where the old page does not jump, the gain is small: 0.25 GB between runs 1 and 2, and five
+shorter runs of it from before lay at 3.6 to 4.0 GB, close to the new page's.
+
+A captured frame drawn again by both pages: the same writes and draws, and 26 of 2,073,600 pixels one step of 255 off. Two
+runs of the old page differ from each other by 47.
+
+What is left, by its size: the bindings worked out again (500 a frame), the list's records, and the descriptors copied out
+of guest memory (`slice`).
+
 ### Constants
 
 A Direct3D 11 game writes a draw's constants to a new place nearly every time: a buffer written while the GPU may still
@@ -207,6 +262,11 @@ the pass has.
 - **A buffer that is too small.** A constant buffer has 64 KiB behind it on the GPU, so what a shader declares always
   fits, unless the app binds a buffer it made for something else. WebGPU refused such a group, and the whole list of
   draws with it. Now that draw alone is left out, and the page says how many (`gpu skipped:`).
+- **A group WebGPU refuses all the same** (`web/gpu/group-check.js`) makes its whole list of commands invalid. After the
+  device's first error every group but those of constants is made again, each in an error scope of its own. The log then
+  names a refused group's shaders and what each slot held, once, and its draws alone are left out and counted. The lists
+  sent until WebGPU answers are lost, and what they did once (an upload's mipmaps, say) is not done again. No scope is
+  opened before the first error: one costs about 1.3 us on the page's thread and 20 us until its answer (an M1).
 
 The page says it at the end of a run; seven minutes of BioShock Remastered, with a save loaded: `gpu constants: 1712
 pipelines with a layout of their own, at most 10 constant buffers each, 8 with WebGPU's; 1631 bind groups of constants
@@ -292,6 +352,15 @@ Measured on `fixtures/d3d11-many` (`tests/run.sh gpureplay`, and `gpureplaygfx` 
 
 What a back end sends of a buffer it compares page by page can differ from the live run's by a few pages: the app's
 thread writes the buffer while the live back end reads it.
+
+### Which draw first writes a wrong number
+
+Where a picture turns white, black or full of squares, one draw writes a NaN, an infinity or a number far too large, and
+later ones spread it. `&floatscan=<s>[,<limit>[,<frames>[,<all>]]]` (`web/gpu/floatscan.js`; from the console
+`swGpu.floatScan(<limit>, <frames>, <all>)`) counts them on the GPU after each draw and dispatch, over every texel of the
+float textures it wrote, and logs the draws after which a count grew: the shaders, the texture, the first texel with
+each, the largest value, and what the draw read. With `<all>` every draw, clear and copy is logged in order. A replayed
+capture takes it too. A scanned frame is slow: each draw ends its pass. Off, a draw pays one comparison.
 
 ## Measured
 

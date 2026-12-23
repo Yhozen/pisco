@@ -98,7 +98,7 @@ echo "the lock: hello32 pinned and locked, built again against it; one byte of i
 if [ -z "${ND_SETUP:-}" ] || [ ! -f "$ND_SETUP" ]; then echo "Narbacular Drop: no installer found (ND_SETUP): its image is not built"; exit 0; fi
 # 2. Narbacular Drop, twice from nothing
 cmp=(); [ -d "$ND" ] && cmp=(--compare "$ND")
-a=$(build nd-a recipes/narbacular-drop $T/nd-a $T/cache-a --source "$ND_SETUP" "${cmp[@]}") || exit 1
+a=$(build nd-a recipes/narbacular-drop $T/nd-a $T/cache-a --source "$ND_SETUP" ${cmp[@]+"${cmp[@]}"}) || exit 1
 b=$(build nd-b recipes/narbacular-drop $T/nd-b $T/cache-b --source "$ND_SETUP") || exit 1
 [ "${KEEP:-0}" = 1 ] || rm -rf $T/cache-b
 [ "$a" = "$b" ] || { echo "Narbacular Drop: two builds with empty caches differ ($a, $b)"; diff <(ls -R $T/nd-a/blobs) <(ls -R $T/nd-b/blobs) | head -6; exit 1; }

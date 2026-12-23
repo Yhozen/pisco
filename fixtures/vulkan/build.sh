@@ -32,7 +32,7 @@ mkdir -p "$out/gen" "$out/game" "$out/lib" "$out/include"
 for d in vulkan vk_video; do [ -d "$headers/$d" ] && ln -sfn "$headers/$d" "$out/include/$d"; done
 
 # the shaders: a header is made again only when its source changed
-for s in triangle.vert triangle.frag compute.comp textures.vert textures.frag depth.vert depth.frag push.vert \
+for s in triangle.vert triangle.frag compute.comp tables.comp textures.vert textures.frag depth.vert depth.frag push.vert \
          push.frag sets.vert sets.frag; do
   name=${s%.*}_${s##*.}
   if [ ! -f "$out/gen/$name.h" ] || [ "$here/$s" -nt "$out/gen/$name.h" ]; then

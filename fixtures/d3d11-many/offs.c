@@ -15,6 +15,7 @@
 //   has nothing behind it: the first are drawn. The others (even cells) are not, and take no other draw with them
 //   (Direct3D itself leaves open what such a binding reads)
 // - row 7: shaders without constants of their own
+// --late: after each 8 draws a buffer is read back, in a batch of its own (late.h).
 // --frames N (default 12). Every cell of the last frame is checked: "offs: gpu cells: 120 of 120 right, 8 of 8 left
 // out". The lines with " gpu " are what the GPU made (Node's null back end draws nothing).
 #define COBJMACROS
@@ -85,12 +86,13 @@ static ID3D11PixelShader *pixel(int n, int elem, int elems, int turned) {
   static unsigned char code[4096]; ID3D11PixelShader *ps; unsigned size = make_ps(code, n, elem, elems, turned);
   check(ID3D11Device_CreatePixelShader(dev, code, size, 0, &ps), "CreatePixelShader"); return ps;
 }
+#include "late.h"
 // a colour of whole 255ths
 static void rgb(float v[4], int r, int g, int b) { v[0] = r / 255.0f; v[1] = g / 255.0f; v[2] = b / 255.0f; v[3] = 0; }
 
 int main(int argc, char **argv) {
-  int frames = 12;
-  for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "--frames") && i + 1 < argc) frames = atoi(argv[i + 1]);
+  int frames = 12, late = 0;
+  for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "--frames") && i + 1 < argc) frames = atoi(argv[i + 1]); else if (!strcmp(argv[i], "--late")) late = 1;
   WNDCLASSA wc = {0}; wc.lpfnWndProc = window_proc; wc.hInstance = GetModuleHandleA(0); wc.lpszClassName = "d3d11offs"; RegisterClassA(&wc);
   HWND hwnd = CreateWindowExA(0, "d3d11offs", "offs", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 240, 160, 0, 0, wc.hInstance, 0);
   DXGI_SWAP_CHAIN_DESC sd = {0}; IDXGISwapChain *swap;
@@ -121,7 +123,7 @@ int main(int argc, char **argv) {
   rgb(bytes512 + 4, 60, 30, 90); rgb(bytes256 + 4, 90, 90, 90);
   ID3D11Buffer *fits = buffer(sizeof bytes512, D3D11_USAGE_IMMUTABLE, D3D11_BIND_CONSTANT_BUFFER, bytes512), *vertices = buffer(sizeof bytes256, D3D11_USAGE_IMMUTABLE, D3D11_BIND_VERTEX_BUFFER, bytes256);
 
-  static int want[COLS * ROWS][3]; int draws = 0;
+  static int want[COLS * ROWS][3]; int draws = 0; float has[4] = {0};   // (has: what `one` has)
   for (int f = 0; f < frames; f++) {
     pump();
     static const float black[4] = {0, 0, 0, 1};
@@ -147,7 +149,7 @@ int main(int argc, char **argv) {
 #define PS(shader) ID3D11DeviceContext_PSSetShader(ctx, shader, 0, 0)
 #define CB(slot, buf) do { ID3D11Buffer *x_ = (buf); ID3D11DeviceContext_PSSetConstantBuffers(ctx, slot, 1, &x_); } while (0)
       switch (row) {
-      case 0: { int r = (i * 7 + f) % 60, g = (i * 11 + f) % 60, bl = (i * 3 + f) % 60; rgb(t, r, g, bl); ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)one, 0, 0, t, 0, 0); CB(0, one); PS(sum[1]); ADD(r, g, bl); break; }
+      case 0: { int r = (i * 7 + f) % 60, g = (i * 11 + f) % 60, bl = (i * 3 + f) % 60; rgb(t, r, g, bl); ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)one, 0, 0, t, 0, 0); memcpy(has, t, 16); CB(0, one); PS(sum[1]); ADD(r, g, bl); break; }
       case 1: {
         int n = (5 * i) % (MOST + 1); ID3D11DeviceContext_PSSetConstantBuffers(ctx, 0, n, cb);
         if (n) {
@@ -165,11 +167,13 @@ int main(int argc, char **argv) {
       case 6: if (col % 2) { CB(0, fits); ADD(60, 30, 90); } else { CB(0, vertices); w[0] = w[1] = w[2] = 0; } PS(wide); break;
       default: CB(0, 0); PS(sum[0]); break;
       }
-      ID3D11DeviceContext_Draw(ctx, 4, 0); draws++;
+      ID3D11DeviceContext_Draw(ctx, 4, 0); draws++; if (late && i % 8 == 7) late_copy(one, has);
     }
     check(IDXGISwapChain_Present(swap, 1, 0), "Present");
   }
   printf("offs: %d frames, %d draws, shaders with 0 to %d constant buffers\n", frames, draws, MOST);
+
+  if (late) late_end("offs");
 
   // ---- the last frame, read back (waiting), every cell checked ----
   ID3D11Texture2D *copy; D3D11_MAPPED_SUBRESOURCE m;

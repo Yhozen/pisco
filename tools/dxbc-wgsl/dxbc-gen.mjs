@@ -99,7 +99,7 @@ export function generate(seed) {
       else body.push(`${op} r4${mask()}, ${isrc()}`);
     } else if (k < 0.97 && stage === 'ps') body.push(`${pick(sm5 ? ['deriv_rtx', 'deriv_rty', 'deriv_rtx_coarse', 'deriv_rtx_fine', 'deriv_rty_coarse', 'deriv_rty_fine'] : ['deriv_rtx', 'deriv_rty'])} ${dst()}, ${src(false)}`);
     else if (k < 0.985) { body.push(`and r5.w, r4.${pick(C)}, l(7)`); body.push(chance(0.5) ? `mov ${dst()}, cb0[r5.w + 0]${swz()}` : `add ${dst()}, -cb0[r5.w + 0]${swz()}, ${src()}`); }
-    else if (icb) { body.push(`and r5.w, r4.${pick(C)}, l(3)`); body.push(`mov ${dst()}, icb[r5.w + ${int(0, 2)}]${swz()}`); }
+    else if (icb) { body.push(`and r5.w, r4.${pick(C)}, l(7)`); body.push(`mov ${dst()}, icb[r5.w + ${int(0, 2)}]${swz()}`); }
     else if (indexRange && stage === 'ps') { body.push(`and r5.w, r4.${pick(C)}, l(1)`); body.push(`mov ${dst()}, v[r5.w + ${int(1, 2)}]${swz()}`); }
     else body.push(`mul ${dst()}, ${src()}, ${src()}`);
   };

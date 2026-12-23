@@ -28,6 +28,11 @@ times: 9 "00:07:09" "13:05:30" 9 "12:7:9 A" "1:5:30 P" 6 "12 AM" "01 PM" 2 "0" "
 its size: 5; too small: 0 (error 122); 30 February: 0 (error 87)
 a double's class, by _dtest, _finite, _isnan, _dsign: 0: 0 1 0 not; -1.5: -1 1 0 negative; 1e-310: -2 1 0 not; infinity: 1 0 0 not; a NaN: 2 0 1; -0: 0 1 0 negative
 abs: 7 7 2147483647
+_strtoi64 -5000000000, then "x" 8589934591; _strtoui64 18446744073709551615
+_lseeki64: 2 from the start 2 'c', 3 before the end 5 'f', 4 back 2 'c', past 4 GiB 5000000000, before the start -1 errno 22; _filelengthi64 8; no such file -1 errno 9 -1
+_fseeki64: 3 before the end 0, _ftelli64 5, 'f', to 1 0 'b', past 4 GiB 0 5000000000, before the start -1
+_time64: the same both ways; _mktime64, the year 2100: right to a day, 1940: -1; _difftime64 4999999999 -4999999999
+strncpy_s, what fits: 80 "abcd", no room: 34 "", all of it: 0 "abc"
 _beginthread: a handle; the thread ran with its argument: yes
 set_terminate: none before, then the one it was given
 terminate(): the handler ran

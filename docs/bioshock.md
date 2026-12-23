@@ -1014,8 +1014,9 @@ stores 16 files and removes 4 again; the second starts with 7 files of 1.39 MB, 
 GAME lists "Welcome to Rapture (AutoSave)" with the date and time of the first run, and Enter loads it: the loading
 screen, the arrival, the scene at the dock, the bars.
 
-- **The date** in the list is the one written inside the save. It is shown in UTC: a program here has no time
-  zone.
+- **The date** in the list is the one written inside the save. In these runs it was
+  UTC's. Since then a program's local time is the computer's ([spec](spec/platforms/windows.md#local-time)); the list
+  has not been looked at again.
 - **A kept file's time** is the time it was stored at (#392,
   [spec](spec/platforms/windows.md#what-is-kept)). Before, every kept file had one fixed time, in 2019. The game
   compares the time of its two settings files with that of `Default.ini` in its folder, and found them older at

@@ -74,6 +74,10 @@
 // writes Map and Unmap, UpdateSubresource and the copies report: rt/windows/d3d11.c). Without it a buffer's bytes are
 // sent in each submission that reads them (Direct3D 12's, which an app maps and writes with no call)
 #define GPU_RESOURCE_REPORTED 0x10000000u
+// a buffer with backing whose bytes the front end reads or writes in guest memory only once GPU_H_SETTLED is past the
+// work that used it last: what a GPU_EXECUTE_LATE list writes to it may come home after the tail has moved, as a
+// query's count does. Direct3D 11's staging buffers that the CPU reads
+#define GPU_RESOURCE_READ_LATE 0x08000000u
 // id
 #define GPU_R_DESTROY 2
 // id, bytes, the serialized root signature (RTS0 part or a whole container holding one)
@@ -104,7 +108,8 @@
 #define GPU_PUSH_SPACE 9
 #define GPU_PUSH_BINDING 900
 // queue id, then list words (GPU_L_ ops) up to the record's end. The id with GPU_EXECUTE_LATE: the app waits for the
-// counts its queries resolve by GPU_H_SETTLED, so the back end may read on before they are there
+// counts its queries resolve, and for what the list writes to a GPU_RESOURCE_READ_LATE buffer, by GPU_H_SETTLED, so the
+// back end may read on before they are there
 #define GPU_R_EXECUTE 5
 #define GPU_EXECUTE_LATE 0x80000000u
 // fence guest address lo, value lo, value hi, fence address hi: write it once all work before is done

@@ -258,7 +258,7 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   others. The engine reserves 3 GiB at start, so it is a wasm64 app. Direct3D 11 first; its Direct3D 12 path is the
   last milestone (RT7). Its start in Node, strict (RT2), with `-nolauncher` and Direct3D 11:
   - Galaxy's sign-in fails as without a client, and Tobii finds no tracker.
-  - The game makes its Direct3D 11 device and a 1920x1080 swap chain.
+  - The game makes its Direct3D 11 device and a 1920x1080 swap chain; the scene itself it draws at 1280x720.
   - It then ran 18,000 frames, five minutes of its time, with no GPU behind it and every GPU record consistent
     (`ROTTR_FRAMES=18000 tests/run.sh rottr`). That is RT3's half in Node.
 
@@ -350,12 +350,14 @@ loads itself and Miles Sound System 6.1c beside it ([mohaa.md](mohaa.md)). What 
   give the same picture ([ezengine.md](ezengine.md#deferred-contexts)). A buffer is sent to the GPU
   once and then where a reported write changed it (`GPU_RESOURCE_REPORTED`; `SW_GPU_VERIFY=1` checks the reports):
   3,072 draws a frame from a 5.5 MiB pool send 1.4 MiB a frame, where they sent 21 MiB; `Map` with `DO_NOT_WAIT` on a
-  staging texture answers `DXGI_ERROR_WAS_STILL_DRAWING` (`tests/run.sh d3d11pools`;
+  staging texture answers `DXGI_ERROR_WAS_STILL_DRAWING`, and the page reads on while a staging buffer's bytes come home
+  (`tests/run.sh d3d11pools`, `d3d11queries`;
   [ezengine.md](ezengine.md#what-a-frame-sends-of-direct3d-11s-buffers)). A constant buffer has no memory until first
   written or bound, then one slot of its size from slabs shared by all, a new one at each write the GPU may still
   read, without waiting: 50,000 constant buffers, a fifth of them written, take 12 MiB where the 32-bit program ran out
   of memory at the 14,087th (`tests/run.sh d3d11cbs`; [ezengine.md](ezengine.md#what-direct3d-11s-constant-buffers-cost)).
-  Dynamic vertex and index buffers take their slots from the slabs too: BioShock Remastered's 1,363 took 1,245 MiB
+  A default vertex or index buffer of up to 64 KiB goes there the first time a write of it would wait. Dynamic vertex and
+  index buffers take their slots from the slabs too: BioShock Remastered's 1,363 took 1,245 MiB
   for 81 MiB asked, and its module's memory at the level's surface is 2,370 MiB where it was 3,677; the batches the
   GPU has run are no longer misjudged after 2 GiB of the ring ([ezengine.md](ezengine.md#what-direct3d-11s-dynamic-buffers-cost)).
   Some frames of an app can be captured in Node or the page and drawn again by either back end (`SW_GPU_CAPTURE`,
@@ -503,6 +505,14 @@ What it brought to the runtime so far:
 
 ## Known limits
 
+- `tests/run.sh bigapp` sometimes hangs in CI, in the half with Chrome: a page prints nothing and is stopped after 600 s.
+  Seen three times: twice on 2026-12-21 (runs 50854755758 and 50906494163, two branches with nothing in common), and
+  on 2026-12-22 (run 50973858052, first attempt), the first since the step says which page it was. That was the second
+  of `pisco open`'s three, the one that reads ranges. The server logs each request as it has read it, and had logged
+  none: the page's own address was never asked for, or the request did not reach the server whole. So it was not
+  bigread, nor the reading of large files. The build and the half in Node
+  passed that time, and the same commit passed when run again. Cause not known. Since then `run-chrome` says at a timeout
+  what Chrome answered to `Page.navigate` and which address the page is at: the next hang's log has both.
 - A movie Bink 2 plays through DirectSound loses about a second of its sound on a virtual clock, at other places in
   each run; on the host's clock it is whole. Cause not known ([spec/sessions.md](spec/sessions.md), Time).
 - 64-bit exceptions resume at the landing pads the lifter finds: GCC / LLVM LSDA, C scope tables, MSVC FH3 catch

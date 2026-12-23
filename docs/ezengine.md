@@ -564,6 +564,56 @@ times a frame here) is gone: constant buffers' slots come from slabs now ([below
 `tests/run.sh d3d11pools` (Node, a default step) and `d3d11poolsgfx` (Chrome) check it; `tests/run.sh sent` checks
 `sent.js` alone.
 
+### A buffer read back while the page reads on
+
+Rise of the Tomb Raider copies 24 bytes into a staging buffer each frame and maps it in the next one (4,464 Maps in
+200 s: every one of the copy of the frame before, 32 ms after it, and none with `D3D11_MAP_FLAG_DO_NOT_WAIT`). The page
+waited for those bytes before it read the next record: 13.4 of a frame's 33 ms, in which it drew nothing. Since
+2026-12-22 they come home as a query's counts do (`GPU_RESOURCE_READ_LATE`, [spec/host.md](spec/host.md#rings)):
+
+- **The page** reads on when a list's only bytes to read back are of staging buffers that the CPU reads. They are put
+  into guest memory in the order they were asked for, together with the counts, at most 16 lists of them owed. A copy
+  that takes such a buffer's bytes from guest memory waits for them. A buffer destroyed since is not written. A lost
+  device writes nothing and the ring goes on, so no `Map` waits for ever. Direct3D 12's and Vulkan's lists wait as before.
+- **`Map`** waits until the last batch that used the buffer is settled, and for no later one. Before, it waited for
+  everything sent. With `DO_NOT_WAIT` it answers `DXGI_ERROR_WAS_STILL_DRAWING` until then, and never waits; before, it
+  could still wait once the batch had been read. `SW_D3D11_STATS=1` says how many frames old the copies are that an app
+  maps, and how long it waited.
+
+`fixtures/d3d11-queries/reads.c` checks it for both widths, in Node and in Chrome (`tests/run.sh d3d11queries`,
+`d3d11queriesgfx`). At Rise's ledge ([its page](rise-of-the-tomb-raider.md#the-choices)) the game ran at 30.2 and 30.5
+frames a second before (two runs) and at 33.8, 33.8 and 34.0 after (three), and the GPU was busy 93 % of the time, not 84.
+The tab's memory is the same: 3.5 to 3.8 GiB before and after.
+
+**A clear and then a partial write.** `ClearUnorderedAccessView` on a buffer fills guest memory when its batch runs. An
+`UpdateSubresource` of a part of the buffer before that took the other bytes to the buffer's next slot from guest memory as
+it was, so the clear was lost. Now such a write stays in the slot and waits for the clear's batch (`cleared` in `d3d11.c`),
+as one of a slot the GPU wrote does. `fixtures/d3d11-many/stays.c`, row 1, checks it: of its 4 such cells 2 were wrong, and
+the 4 cost 2 waits a frame more. No game is known to do it.
+
+### A clear and a copy that do not wait for the list
+
+Without its draws a frame of Rise of the Tomb Raider still took 18 ms at the ice pillar. It was not the 60 Hz of the
+display (`SW_PACE=off`: 17.6). The page, the GPU and the game waited for each other once a frame, in two places
+(`web/gpu/backend.js`, only for lists of Direct3D 11):
+
+- **The clear.** The game clears 3.5 MiB of a buffer to one word through a view, each frame. The page waited for all the
+  work before, filled guest memory, and sent the bytes again. Now what that work still reads of the buffer is sent first,
+  guest memory is filled at once, and the GPU's copy is filled at its place in the list (`fillInOrder`). The app cannot
+  read such a buffer, and every write of it is reported, so nothing else can see the fill early
+  ([spec/host.md](spec/host.md#rings)). A fill of any other buffer waits as before, and so does a clear to several words.
+- **The copy.** The 24 bytes above came home when the whole list had run, though the copy is early in it. Now the work up
+  to the copy is sent on its own at the next draw or dispatch (`cut`). It costs a submit, so it is done only where 16 KiB
+  of the list are still to come and as many lie between two cuts.
+
+Neither is enough alone: with only the clear changed the wait went from the page to the game (27.5 ms a frame, 27.0
+before). With both the pillar takes 23.9 to 24.3 ms (two starts, 26.8 to 27.1 before in two) and the GPU is busy 98 to
+99 % of the time, not 91; where the page and the game never waited for the 24 bytes, a trial that hands out old ones, it
+took 23.5. The page submits 5.6 times a frame there, 4.8 before. `fixtures/d3d11-many/clears.c` checks both for both
+widths (`tests/run.sh d3d11cbs`, `d3d11cbsgfx`): clears between draws, before and after copies and partial writes, over
+1 MiB, to 0, and one whose buffer moves to another slot after the back end has read the clear, which takes the other
+half from guest memory.
+
 ## What Direct3D 11's constant buffers cost
 
 BioShock Remastered ([bioshock.md](bioshock.md)) got its Direct3D 11 device and swap chain, then ran out of memory
@@ -626,7 +676,8 @@ was left on. 9,728 constant buffers were given a slot, all in one slab of 4 MiB;
 the GPU.
 
 Not done: a default buffer keeps a ring of its own (at least two slots), and a write that comes back to a slot the
-GPU may still read waits, as `pools.c`'s default pool does. Dynamic vertex and index buffers take their slots from the
+GPU may still read waits, as `pools.c`'s default pool does (a small vertex or index buffer no longer:
+[below](#small-default-buffers-written-many-times-a-frame)). Dynamic vertex and index buffers take their slots from the
 slabs now ([below](#what-direct3d-11s-dynamic-buffers-cost)).
 
 ## What Direct3D 11's dynamic buffers cost
@@ -708,6 +759,32 @@ the surface, 1,481 in the frame with the most. What the 2,370 MiB are: the game'
 257 MiB of it was a range of addresses nothing used, which the heap has now (2,113 MiB in the level).
 `tests/run.sh d3d11cbs` (Node, a default step) and `d3d11cbsgfx` (Chrome) check `dyn.c` as they check `cbs.c`.
 
+### Small default buffers written many times a frame
+
+A default vertex or index buffer has two slots of its own, which is enough for the many that are written once. Rise of
+the Tomb Raider writes one of 64 bytes with `UpdateSubresource` three times or more in a batch, with draws in between.
+The third write found both slots in use by words not sent yet, so the runtime sent the batch and waited for all of it:
+twice a frame, 11.5 ms each on the first mountain. Since 2026-12-22 (`rt/windows/d3d11.c`, "default vertex and index
+buffers that move to the slabs"):
+
+- **It moves the first time it would wait.** A default vertex or index buffer of up to 64 KiB with no other use (no view,
+  no stream output, no misc flag) then takes its slots from the slabs, as a default constant buffer does, and its own
+  memory is let go two presents later. Buffers written once stay where they are. In Rise one buffer moves.
+- **A limit.** At most 16 MiB of moved buffers' slots may be let go and still be in use by the GPU (`MOVED_MOST`). At that
+  the runtime waits for the oldest batch among them, and only for that one.
+- **A wait that is left** (a buffer above 64 KiB, or with another use) is for the batch that used the slot last, not for
+  everything sent.
+
+`fixtures/d3d11-many/moves.c` and `stays.c` check it for both widths (`tests/run.sh d3d11cbs`, `d3d11cbsgfx`): 416 writes a
+frame with a draw after each, and no wait; a buffer of 64 KiB written 1,024 times in a batch, and the slabs stay at 20 MiB.
+At Rise's ledge the game ran at 34.7 to 35.4 frames a second in five runs where it ran at 33.8 to 34.0; in two more, with
+the Mac busy (load 5 to 6), at 32 and at 30 to 31. The GPU is busy 95 to 96 % of the time, so it is what limits the game there now.
+The tab's footprint there was 3.5 to 4.1 GB in five runs of 150 s with this, against 3.5 to 3.9 before. In two runs it was
+4.4 to 4.75 GB, and in one of 10 minutes it rose to 4.9 GB in the second minute. A forced collection of the page's
+JavaScript heap gave 0.7 GB of that back at once; for the 8 minutes after it the footprint stayed at 4.05 to 4.13 GB. The
+page allocates 175 MB a second in this scene, and its thread is almost never idle now (1 % of the time, 13 to 19 before).
+That V8 collects later for that reason is a guess.
+
 A frame of a game can be captured and drawn again without the game (`SW_GPU_CAPTURE`, `tools/gpu-replay.mjs`:
 [rendering.md](rendering.md#a-frame-captured-and-drawn-again)), in Node and in the page, to measure what it costs each
 back end. A capture holds the game's data: it stays in `out/`.
@@ -779,9 +856,10 @@ page. vkd3d's disassembler (`vkd3d-compiler -b d3d-asm`) was kept as a reference
 
 **How it translates.**
 
-- Registers (`r`, `v`, `o`, `x`, `icb`) are `vec4<u32>`, as the bytecode is typeless; each instruction reads its
-  operands as `f32`, `i32` or `u32` by `bitcast`. Float immediates are literals; a NaN or an infinity is
-  `_bf(<bits>)`, a function call, because Tint refuses a constant expression that is not finite, and so are the
+- Registers (`r`, `v`, `o`, `x`) and the rows of a table (`icb`,
+  [spec/shaders.md](spec/shaders.md#a-table-of-constants)) are `vec4<u32>`, as the bytecode is typeless; each
+  instruction reads its operands as `f32`, `i32` or `u32` by `bitcast`. Float immediates are literals; a NaN or an
+  infinity is `_bf(<bits>)`, a function call, because Tint refuses a constant expression that is not finite, and so are the
   literals of an instruction WGSL would evaluate while compiling (1/0, the root of a negative).
 - The body is `fn run()`; `main` copies the stage's inputs into registers, calls it and builds the outputs.
 - Vertex inputs are at their signature register as location. A vertex shader's outputs and a pixel shader's inputs
@@ -832,7 +910,8 @@ under Wine (`fixtures/dxbc/cs_ops.expected`, `tools/dxbc-wgsl/record.sh`; the 20
   vertex shader is made with each `@location(n) @interpolate(...)` replaced by the pixel shader's. A vertex
   shader's JSON lists its `outputs`.
 - `SV_VertexID` and `SV_InstanceID` are WebGPU's `vertex_index` and `instance_index`, which count the base vertex
-  and the first instance; Direct3D 11's do not (`BaseVertexLocation`, `StartInstanceLocation`). As for DXIL.
+  and the first instance; Direct3D 11's do not (`BaseVertexLocation`, `StartInstanceLocation`). As for DXIL. (Since
+  2026-12-22 the back end draws without them: docs/spec/shaders.md#the-number-of-a-vertex-and-of-an-instance.)
 - A storage texture is declared with a format the translator picks from its return type (the resource's `format`
   in the JSON: `rgba16float`, `rgba8unorm`, `rgba32uint`, or `r32*` when it is read); WebGPU wants the view's
   format there, so the back end rewrites that declaration.

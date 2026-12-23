@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // The sound output (mixer.h): sources mixed into one ring of 48 kHz stereo float frames that the host plays.
 // Ring header (16 words, then the frames): [0] frames written (the host reads behind it), [1] the host's read
-// position, [2] capacity in frames, [3] rate, [4] channels, [5] 1 if the mix follows a virtual clock, [6] / [7] that
-// clock (microseconds since it started, low / high word) at frame 0 of the ring: a recording made in the browser
-// places the sound by it (web/browser/main.js).
+// position (nothing reads it yet), [2] capacity in frames, [3] rate, [4] channels, [5] 1 if the mix follows a virtual
+// clock, [6] / [7] that clock (microseconds since it started, low / high word) at frame 0 of the ring: a recording
+// made in the browser places the sound by it (web/browser/main.js). [8] frames to mix beyond the host's clock
+// (signed), 0 until the host says otherwise: the sound card's clock is not the computer's, and only the host sees how
+// far the two are apart (web/browser/audio-worklet.js).
 // With the host's clock a thread mixes on wall-clock time a little ahead of now, so sound advances in real time
 // even with no listener. With a virtual clock the app's thread mixes, each time the clock moves, exactly up to
 // the clock: a run gives the same sound every time, however fast the host is. Under SW_AUDIO_WAV the host writes
@@ -18,6 +20,7 @@ u64 rt_clock_virtual_us(void);   // clock.c
 u64 rt_clock_mono_us(void);      // clock.c: the host's monotonic clock, held as the app's clock is ([quirks] longest_frame)
 #define RING_FRAMES 16384
 #define LEAD 2400 // frames mixed ahead of the wall clock (50 ms)
+#define LATE 48000 // frames behind it (1 s) that are not made up for
 #define BLOCK 1024
 
 pthread_mutex_t mixer_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -43,14 +46,16 @@ static void mixer_main(Cpu *c, void *arg) {
   (void)arg;
   // (the app's clock when a recipe holds it: while it stands nothing is mixed, the host plays what it has and then
   // silence, and the sound goes on from where it was: it stays in step with what the app times by its clock)
-  u64 t0 = rt_clock_mono_us();
+  // (a page the browser stops, for Back and Forward say, and a computer that sleeps come back minutes behind: nobody
+  // hears what would have been mixed, and an app cannot feed it. The sound goes on from where it was)
+  u64 t0 = rt_clock_mono_us(); s64 mixed = 0, skipped = 0;   // (64 bits: the header's word begins again after a day)
   for (;;) {
-    u64 target = (u64)((double)(rt_clock_mono_us() - t0) / 1e6 * MIXER_RATE) + LEAD;
-    u32 w = __atomic_load_n(&ring[0], __ATOMIC_ACQUIRE);
-    while ((u64)w < target) {
-      u32 n = (u32)(target - w); if (n > BLOCK) n = BLOCK;
-      pthread_mutex_lock(&mixer_lock); mix_block(c, w, n); pthread_mutex_unlock(&mixer_lock);
-      w += n; __atomic_store_n(&ring[0], w, __ATOMIC_RELEASE);
+    s64 target = (s64)((double)(rt_clock_mono_us() - t0) / 1e6 * MIXER_RATE) + LEAD + (s32)__atomic_load_n(&ring[8], __ATOMIC_RELAXED) - skipped;
+    if (target - mixed > LATE) { skipped += target - mixed - LEAD; target = mixed + LEAD; }
+    while (mixed < target) {
+      u32 n = target - mixed > BLOCK ? BLOCK : (u32)(target - mixed);
+      pthread_mutex_lock(&mixer_lock); mix_block(c, (u32)mixed, n); pthread_mutex_unlock(&mixer_lock);
+      mixed += n; __atomic_store_n(&ring[0], (u32)mixed, __ATOMIC_RELEASE);
     }
     struct timespec ts = {0, 5000000}; nanosleep(&ts, 0);
   }
