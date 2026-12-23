@@ -274,8 +274,10 @@ IMP(kernel32, CopyFileA) { // (from, to, fail if it exists)
   VFile *out = vfs_open(GSTR(ARG(1)), 0x40000000u, ARG(2) ? 1 : 2, &err);   // CREATE_NEW or CREATE_ALWAYS
   if (!out) { vfs_close(in); SET_LAST_ERROR(err ? err : 5); RET(0); return; }
   char buf[65536]; s64 n;
-  while ((n = vfs_read(in, buf, sizeof buf)) > 0) vfs_write(out, buf, (u64)n);
-  vfs_close(in); vfs_close(out); RET(1);
+  int full = 0; while (!full && (n = vfs_read(in, buf, sizeof buf)) > 0) full = vfs_write(out, buf, (u64)n) < 0;
+  vfs_close(in); vfs_close(out);
+  if (full) { SET_LAST_ERROR(112); RET(0); return; }   // ERROR_DISK_FULL: no room for the copy
+  RET(1);
 }
 IMP(kernel32, SetErrorMode) { static u32 mode; u32 old = mode; mode = (u32)ARG(0); RET(old); }
 IMP(kernel32, SetConsoleCtrlHandler) { RET(1); }
