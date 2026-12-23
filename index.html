@@ -140,6 +140,17 @@ frame, and the page stood still for 13.4 of a frame's 33 ms.</p>
 <li><b><code>tests/run.sh d3d11queries</code></b> (Node) and <code>d3d11queriesgfx</code> (Chrome) check it with a program of our own: copies mapped at once, frames later, twice, without waiting, written by the CPU meanwhile, released meanwhile, and with a lost device.</li>
 </ul>
 
+<h3>Direct3D 9 games: pipelines made ahead, less work for the GPU <span class="d">2026-12-22</span><span class="tag">PR #479</span></h3>
+<p>A Direct3D 9 or OpenGL game no longer stops at each new kind of draw while the GPU compiles it, one after another.</p>
+<ul>
+<li><b>Pipelines in the background.</b> A draw waits for its own only, and those the next draws need are asked for together with it. <code>SW_GPU_DRAWS=before</code> is the old way.</li>
+<li><b>A recipe can ship the list</b> of the pipelines a game draws with (<code>[shaders] pipelines</code>, state and hashes only): they are made while the game loads. San Andreas has one, of 393.</li>
+<li><b>Shadow volumes write no colour.</b> A draw whose blending leaves the colour as it was is made without either. The picture is the same.</li>
+<li><b><code>aniso=1</code></b> turns off the anisotropic filtering a game asks for: about 30% less time a frame for San Andreas where there is no GPU.</li>
+<li><b>Less behind on a slow GPU.</b> One frame waits for it, not three, while it is more than 20 ms behind: what the player does shows two frames sooner.</li>
+<li><b><code>QueryPerformanceCounter</code> to the microsecond</b> in 32-bit apps. It moved by whole milliseconds.</li>
+</ul>
+
 <h3>An app's memory is added further ahead <span class="d">2026-12-22</span><span class="tag">PR #481</span></h3>
 <p>The runtime keeps at least 256 MiB of an app's memory ready before anyone asks for it, instead of 32. It is untouched, so it costs
 addresses and no memory in Node, or in Chrome on a Mac. In Node this makes it rarer that a thread meets memory it does not know of yet.</p>
@@ -147,6 +158,18 @@ addresses and no memory in Node, or in Chrome on a Mac. In Node this makes it ra
 <h3>New memory is known to a thread before it fills it <span class="d">2026-12-22</span><span class="tag">PR #476</span></h3>
 <p>An app with many threads could end with "memory access out of bounds" in <code>calloc</code> in Node: a thread that the system had stopped
 for a moment did not know yet of the memory the others had added. Seen once in CI; the runtime looks now before it fills a block.</p>
+
+<h3>Grand Theft Auto: San Andreas, from your own copy, in the street <span class="d">2026-12-22</span><span class="tag">PR #478</span></h3>
+<p>The PC version of 2004, built from the folder Steam installed on your computer, runs in Node and Chrome: the menu,
+the opening scenes, then the game, on foot, on a bicycle and in a stolen car, with traffic, police and the radio.</p>
+<ul>
+<li><b>Table fog by the pixel's depth.</b> It was drawn as vertex fog, so every person in the game was a flat shape of the fog's colour. By *w*, or by *z* where the projection leaves *w* alone.</li>
+<li><b>Direct3D 9 draws more:</b> texture stages after the first, <code>D3DTOP_MULTIPLYADD</code> and <code>D3DTOP_LERP</code>, a vertex shader with the fixed stages after it, the stencil test, flat shading, DXT textures, <code>StretchRect</code>, <code>Reset</code>.</li>
+<li><b>DirectSound's 3D buffers</b>, with distance, cones, panning and Doppler.</li>
+<li><b>The current folder is one</b>: relative names, <code>C:name</code>, and reads at an <code>OVERLAPPED</code>'s offset.</li>
+<li><b>A virtual clock goes on</b> for an app that waits for a sound thread by going over its sounds.</li>
+<li><b>Not there:</b> the two films at the start, EAX. Loading a saved game was not tried, nor the pictures compared with Wine's. It was measured on a computer with no GPU: 7.3 ms a frame for the game's code in the first street.</li>
+</ul>
 
 <h3>A thread the page refuses leaves nothing behind <span class="d">2026-12-22</span><span class="tag">PR #487</span></h3>
 <p>The page keeps 32 workers ready for an app's threads. An app that starts more at once is refused some for a moment, and each
