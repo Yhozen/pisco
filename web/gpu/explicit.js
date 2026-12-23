@@ -14,7 +14,7 @@ import { GPU } from './cmd.gen.js';
 import { readShader, readSampler, readPipeline, readPass, readViewport, readDraw } from './records.js';
 
 export function startExplicit({ device, g, res, view, writeBuf, log, stats, sent = () => {}, tables, texelBytes, renamed = () => {}, aniso = 0, before = false }) {
-  const { FORMATS, VERTEX_FORMATS, BLEND, BLEND_OP, COMPARE, TOPOLOGY, ADDRESS } = tables;
+  const { FORMATS, VERTEX_FORMATS, BLEND, BLEND_OP, COMPARE, STENCIL_OP, TOPOLOGY, ADDRESS } = tables;
   const shaders = new Map(), samplers = new Map(), pipelines = new Map(), layouts = new Map();
   const align = device.limits.minUniformBufferOffsetAlignment;
   const arena = { size: 4 << 20, used: 0, cpu: null, u32: null, gpu: null };
@@ -26,6 +26,7 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, sent
   // and offset, the index buffer; and two counts a bind group found again is checked by: resources that went (`gone`)
   // and encoders submitted (`flushes`: `used` is empty after each)
   const vbSet = [], vbOff = [], vbs = [], dyn = new Uint32Array(1);
+  let stencilRef = 0;   // the open pass's stencil reference (0 when a pass begins)
   let ibSet = null, ibOff = -1, ib32 = false, gone = 0, flushes = 0;
   const used = new Set();   // what the open encoder's passes read or draw into: not to be written or destroyed under it
 
@@ -87,6 +88,10 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, sent
     }
     if (p.depth) {
       desc.depthStencil = { format: p.depth, depthWriteEnabled: !!p.depthWrite, depthCompare: COMPARE[p.depthCompare] || 'always' };
+      if (p.stencil && p.depth.includes('stencil')) {
+        const face = (f) => ({ compare: COMPARE[f.func] || 'always', failOp: STENCIL_OP[f.fail] || 'keep', depthFailOp: STENCIL_OP[f.depthFail] || 'keep', passOp: STENCIL_OP[f.pass] || 'keep' });
+        Object.assign(desc.depthStencil, { stencilFront: face(p.stencil.front), stencilBack: face(p.stencil.back), stencilReadMask: p.stencil.readMask, stencilWriteMask: p.stencil.writeMask });
+      }
       if (topology.startsWith('triangle')) Object.assign(desc.depthStencil, { depthBias: p.depthBias, depthBiasSlopeScale: p.slope });
     }
     try { p.gpu = await device.createRenderPipelineAsync(desc); } catch (e) { log(`gpu: pipeline ${p.id}: ${e.message}`); p.gpu = null; }
@@ -126,7 +131,7 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, sent
       desc.depthStencilAttachment = { view: view(d, { format: d.format, dim: '2d' }), depthLoadOp: clear.clearDepth != null ? 'clear' : 'load', depthClearValue: Math.min(1, Math.max(0, clear.clearDepth ?? 1)), depthStoreOp: 'store' };
       if (d.format.includes('stencil')) Object.assign(desc.depthStencilAttachment, { stencilLoadOp: clear.clearStencil != null ? 'clear' : 'load', stencilClearValue: clear.clearStencil ?? 0, stencilStoreOp: 'store' });
     }
-    pass = enc.beginRenderPass(desc); current = null; vbSet.length = 0; ibSet = null;
+    pass = enc.beginRenderPass(desc); current = null; vbSet.length = 0; ibSet = null; stencilRef = 0;
     used.add(c); if (d) used.add(d);
     applyViewport();
   }
@@ -286,6 +291,7 @@ struct S { origin: vec2f, scale: f32, pad: f32 };
     if (uniformBytes & 3) arena.cpu.set(g.u8.subarray(4 * (uniforms + nw), 4 * uniforms + uniformBytes), off + 4 * nw);
     arena.used = off + size;
     if (current !== p) { pass.setPipeline(p.gpu); current = p; }
+    if (p.stencil !== null) { const ref = (flags >>> GPU.DRAW_STENCIL_REF_SHIFT) & 255; if (ref !== stencilRef) pass.setStencilReference(stencilRef = ref); }
     dyn[0] = off; pass.setBindGroup(0, e.bg, dyn, 0, 1);
     if (e.usedAt !== flushes) { for (let j = 0; j < e.textures.length; j++) used.add(e.textures[j]); e.usedAt = flushes; }
     for (let s = 0; s < nvb; s++) {
@@ -323,6 +329,7 @@ struct S { origin: vec2f, scale: f32, pad: f32 };
     if (!pass) open();
     g.refresh(); arena.cpu.set(g.u8.subarray(d.uniforms, d.uniforms + d.uniformBytes), off); arena.used = off + size;
     if (current !== p) { pass.setPipeline(p.gpu); current = p; }
+    if (p.stencil) pass.setStencilReference(stencilRef = d.stencilRef);
     pass.setBindGroup(0, bg, [off]);
     for (let i = 0; i < items.length; i++) if (items[i] && p.bindings[i].kind !== GPU.BIND_SAMPLER) used.add(items[i]);
     for (let s = 0; s < buffers.length; s++) { pass.setVertexBuffer(s, buffers[s].gpu, d.vertexBuffers[s][1]); used.add(buffers[s]); }

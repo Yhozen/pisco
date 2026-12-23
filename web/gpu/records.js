@@ -26,6 +26,11 @@ export function readPipeline(g, at) {
   for (let n = w[i + 20]; n > 0; n--, k += 3) p.bindings.push({ binding: w[k], kind: w[k + 1], size: w[k + 2] });
   for (let n = w[i + 21]; n > 0; n--, k += 2) p.buffers.push({ stride: w[k], step: w[k + 1] });
   for (let n = w[i + 22]; n > 0; n--, k += 4) p.attributes.push({ location: w[k], buffer: w[k + 1], offset: w[k + 2], format: w[k + 3] });
+  p.stencil = null;
+  if (w[i + 23]) {
+    const face = (x) => ({ fail: x & 15, depthFail: (x >> 4) & 15, pass: (x >> 8) & 15, func: (x >> 12) & 15 });
+    p.stencil = { front: face(w[k]), back: face(w[k + 1]), readMask: w[k + 2] & 255, writeMask: (w[k + 2] >> 8) & 255 };
+  }
   return p;
 }
 export function readPass(g, at) {
@@ -46,7 +51,8 @@ export function readDraw(g, at) {
   g.refresh();
   const w = g.u32, i = at / 4, nvb = w[i + 9], nb = w[i + 10];
   const d = { pipeline: w[i], indexed: (w[i + 1] & GPU.DRAW_INDEXED) !== 0, index32: (w[i + 1] & GPU.DRAW_INDEX32) !== 0, count: w[i + 2], instances: w[i + 3], first: w[i + 4],
-    baseVertex: w[i + 5] | 0, firstInstance: w[i + 6], indexBuffer: w[i + 7], indexOffset: w[i + 8], vertexBuffers: [], bindings: [], uniformBytes: w[i + 11] };
+    baseVertex: w[i + 5] | 0, firstInstance: w[i + 6], indexBuffer: w[i + 7], indexOffset: w[i + 8], vertexBuffers: [], bindings: [], uniformBytes: w[i + 11],
+    stencilRef: (w[i + 1] >>> GPU.DRAW_STENCIL_REF_SHIFT) & 255 };
   let k = i + GPU.DRAW_WORDS;
   for (let n = 0; n < nvb; n++, k += 2) d.vertexBuffers.push([w[k], w[k + 1]]);
   for (let n = 0; n < nb; n++, k++) d.bindings.push(w[k]);

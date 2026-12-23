@@ -194,7 +194,7 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
   const shaders = new Map(), samplers = new Set(), pipelines = new Map(), count = { records: 0, shaders: 0, samplers: 0, pipelines: 0, passes: 0, draws: 0, indices: 0, bufferWrites: 0, textureWrites: 0, bytes: 0, errors: 0 };
   let target = null;
   const wrong = (s) => { if (count.errors++ < 10) log(`gpu: ${s}`); };
-  const VERTEX_BYTES = { 2: 16, 6: 12, 16: 8, 41: 4, 28: 4, 30: 4 };   // DXGI formats of vertex attributes: their sizes
+  const VERTEX_BYTES = { 2: 16, 6: 12, 10: 8, 11: 8, 13: 8, 14: 8, 16: 8, 28: 4, 30: 4, 34: 4, 35: 4, 37: 4, 38: 4, 41: 4 };   // DXGI formats of vertex attributes: their sizes
   function explicit(op, at, w) {
     count.records++;
     switch (op) {
@@ -221,6 +221,8 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
         const b = p.buffers[a.buffer], size = VERTEX_BYTES[a.format];
         if (!b || !size || (b.stride && a.offset + size > b.stride)) wrong(`pipeline ${p.id}: attribute at location ${a.location} (format ${a.format}, offset ${a.offset}) does not fit its buffer`);
       }
+      const s = p.stencil, faces = s ? [s.front, s.back] : [];
+      if (faces.some((f) => [f.fail, f.depthFail, f.pass, f.func].some((x) => x < 1 || x > 8))) wrong(`pipeline ${p.id}: a stencil operation or comparison that does not exist`);
       if (p.topology < 1 || p.topology > 5 || (!p.colorFormat && !p.depthFormat)) wrong(`pipeline ${p.id}: topology ${p.topology}, no target`);
       break;
     }

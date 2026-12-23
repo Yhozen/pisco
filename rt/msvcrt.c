@@ -1015,7 +1015,7 @@ IMP(msvcrt, fgets) { // (buffer, size, stream): a line with its '\n', or what is
 IMP(msvcrt, clearerr) { Stream *s = FILEARG(0); if (s) s->eof = s->err = 0; }
 // ---- the process's folder and environment: the current folder is the runtime's (GetCurrentDirectoryW's) ----
 IMP(msvcrt, _wgetcwd) { // (buffer or 0, size)
-  const char *d = "C:\\title"; u64 l = strlen(d), b = ARG(0);
+  char d[1024]; vfs_cwd(d, sizeof d); u64 l = strlen(d), b = ARG(0);
   if (!b) b = (uptr)malloc(2 * (l + 1 > ARG(1) ? l + 1 : ARG(1)));
   else if (ARG(1) <= l) { M32(THREAD(c)->teb + TEB_ERRNO) = 34; RET(0); return; }
   for (u64 i = 0; i <= l; i++) M16(b + 2 * i) = (u8)d[i];
