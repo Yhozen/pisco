@@ -125,7 +125,11 @@ the other.
 | the first aim with the bow | 30.1 to 30.3 | 4.7 / 5.3 GB |
 | the cliffs over the sea | 29.4 to 29.9 | not noted |
 | the temple, the steps before the sixth bell | 34.5 to 34.6 | 9.3 GB together after a fresh load |
-| the dig site, above the second group of guards | 31.4 to 31.5 | 5.3 / 6.1 GB |
+| the dig site, above the second group of guards, after 57 minutes | 31.4 to 31.5 | 5.3 / 6.1 GB |
+| the same place, just loaded, on the night's last build | 31.6 to 31.7 | 4.5 / 5.4 GB |
+
+The last row's build has the runtime and the page as they are in the repository since. That run took 6 minutes. The other
+rows are of builds before it.
 
 - At the open views the GPU is the limit: it was busy 99 % of the time at the bow, with about 2,270 draws a frame. Caves
   and small rooms gave 40 to 60.
@@ -144,8 +148,14 @@ the other.
   the cemetery, the excavation, the garden with the stone wheel (a silent takedown, the bow, a death and a reload), the
   cliffs, the ruins, the temple with its bells and the dagger, and the dig site: two groups of guards, with bow, pistol,
   rifle, shotgun and fire bottles. The game saved at its checkpoints, and Continue took a save up again.
-- **Refused there**: one pipeline, whose pixel shader reads a value that its vertex shader does not give. Direct3D 11
-  draws with such a pair and WebGPU does not make it, so its draws were left out, when Lara dodged close to the camera.
+- **Refused there**: one pipeline, whose pixel shader reads a value that its vertex shader does not give. Its draws were
+  left out for moments, when Lara dodged close to the camera. The last build draws them: its record of pipelines has the
+  pair.
+- **The first visit.** With the shaders and the record of pipelines of earlier runs beside the exe
+  ([the record](spec/shaders.md#the-pipelines-record)), a new browser profile waited 1.6 s for shaders up to the first
+  step in the first cave, 0.1 s at the longest. Without them it was 11.3 s, and 0.9 s at the longest. The price is a menu
+  that comes after about 35 s and not 23, and a stop of 3.8 s at the start and not 2.4. One run each. The files come from
+  the game's own shaders, so they are not in the repository.
 - **Seen**: the agent that played looked at pictures all along the way. They were not compared with the game on Windows.
   The faults it found are in the lists above.
 - **Heard**: the menu, the town, the temple, the films and the fights have sound. It was recorded and its level measured,
@@ -153,7 +163,7 @@ the other.
 
 ## Not known
 
-- How the game does in Chrome from main. No run of it was made there.
+- How the game does in Chrome from main itself: the last run was on the same runtime and page, on the branch.
 - How far it can be played. Nothing after the dig site's second group of guards was seen, and no explosion.
 - Whether its pictures and its sound are those of the game on Windows: there is no oracle for it.
 - Tessellation on: not tried. WebGPU has no hull and domain shaders.
