@@ -40,6 +40,7 @@
 //   the runs before it in the profile's OPFS) written there when the app ends: what a recipe's `[shaders] pipelines` ships
 //   STEER=1: Chrome's DevTools port is printed when the page is there ("steer: DevTools port <n>"): tools/steer.mjs
 //   sends the open app keys and mouse and takes pictures step by step, tools/where.mjs samples its threads
+//   (Chrome is started so that its page stays in the foreground when the display sleeps: a run's speed does not depend on it)
 //   CHROME_ARGS=<flags> more for Chrome (`--disable-extensions`: a browser whose installed extensions get in the way of
 //   the workers' synchronous requests, which then fail with a NetworkError); CHROME_LOG=1 Chrome's own log on stderr
 import { spawn } from 'node:child_process'; import path from 'node:path'; import fs from 'node:fs'; import os from 'node:os'; import net from 'node:net';
@@ -86,7 +87,12 @@ const chromeBin = process.env.CHROME || (process.platform === 'darwin' ? '/Appli
 // signal ends it: they go into the temporary profile, and with it. Not where the socket's path would be too long (107 bytes)
 const chromeTmp = process.platform === 'linux' && !keepProfile && profile.length < 60 ? path.join(profile, 'tmp') : null;
 if (chromeTmp) fs.mkdirSync(chromeTmp);
-const chrome = spawn(chromeBin, ['--headless=new', `--remote-debugging-port=${dbg}`, `--user-data-dir=${profile}`, '--no-first-run', '--no-sandbox', '--window-size=1100,720', ...gpuFlags, ...(process.env.CHROME_LOG ? ['--enable-logging=stderr', '--v=0'] : []), ...(process.env.CHROME_ARGS ? process.env.CHROME_ARGS.split(' ') : []), 'about:blank'], { env: chromeTmp ? { ...process.env, TMPDIR: chromeTmp } : process.env, stdio: process.env.CHROME_LOG ? ['ignore', 'ignore', 'inherit'] : 'ignore' });
+// The page stays in the foreground: when the display goes to sleep or the screen is locked, Chrome on macOS calls every
+// window hidden, stops the page's frames, slows its timers and gives its process a background priority (measured: a
+// worker's loop at a third of its speed, a game at 8 frames a second where it had 38, with no line about it anywhere).
+// The first flag keeps the page visible, the second keeps the priority if something else hides it.
+const foreground = ['--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'];
+const chrome = spawn(chromeBin, ['--headless=new', `--remote-debugging-port=${dbg}`, `--user-data-dir=${profile}`, '--no-first-run', '--no-sandbox', '--window-size=1100,720', ...foreground, ...gpuFlags, ...(process.env.CHROME_LOG ? ['--enable-logging=stderr', '--v=0'] : []), ...(process.env.CHROME_ARGS ? process.env.CHROME_ARGS.split(' ') : []), 'about:blank'], { env: chromeTmp ? { ...process.env, TMPDIR: chromeTmp } : process.env, stdio: process.env.CHROME_LOG ? ['ignore', 'ignore', 'inherit'] : 'ignore' });
 const chromeEnded = new Promise((r) => chrome.once('exit', r));
 const OPENED = 'the page was opened';
 const fetched = { requests: 0, bytes: 0 };   // (NET)
