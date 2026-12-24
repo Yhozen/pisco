@@ -76,7 +76,8 @@ the values below it, listed by name; every other key is missing. `base/windows-x
 same registry.
 
 `CharLowerW`, `CharUpperW`, `CharLowerBuffW` and `CharUpperBuffW` change ASCII's and Latin-1's letters, as
-`LCMapString` does here; every other character stays as it is. The C runtime's `_mbspbrk` goes byte by byte: the ANSI
+`LCMapString` does here. U+00FF, whose capital is outside Latin-1, stays as it is, and so does every character outside
+Latin-1, which Windows would change. The C runtime's `_mbspbrk` goes byte by byte: the ANSI
 code page is 1252 in `base/windows-x86` and 65001 (UTF-8) in the 64-bit bases, and the C runtime takes no byte of
 either for the first of two.
 
