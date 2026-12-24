@@ -226,8 +226,10 @@
 #            fixtures/win64api/expected.txt (Windows' documented answers, checked by hand; not run under Wine). The last
 #            part's lines are compared with Windows' own (.github/workflows/answers-windows.yml)
 #   unreal64 fixtures/unreal64, a 64-bit program (llvm-mingw) that calls what an Unreal Engine 5 program asks of Windows up
-#            to its first frame, in one run: `crt` (the C runtime's numbers from UTF-16 text, the zone's data, errno's texts,
-#            signals, aligned blocks, file numbers).
+#            to its first frame, in two runs: `crt` (the C runtime's numbers from UTF-16 text, the zone's data, errno's texts,
+#            signals, aligned blocks, file numbers),
+#            `system` (GetProcAddress by number, xinput1_4 with no controller, the
+#            process, .ini files, a file's full name, languages, the program's resources, the registry's values in turn).
 #            Strict, on the host's clock and on
 #            the virtual one, each must print fixtures/unreal64/expected-<part>.txt (what Windows documents, checked by
 #            hand; not run on Windows or under Wine)
@@ -1018,7 +1020,7 @@ unreal64() {
     done
     n=$((n + $(wc -l < fixtures/unreal64/expected-$part.txt)))
   done
-  echo "unreal64: $n lines (the C runtime) as documented, on both clocks"
+  echo "unreal64: $n lines (the C runtime, the system) as documented, on both clocks"
 }
 win64api() {
   local d=out/win64api

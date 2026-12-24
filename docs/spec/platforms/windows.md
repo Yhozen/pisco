@@ -84,6 +84,10 @@ Latin-1, though Windows changes those. The C runtime's `_mbspbrk` goes byte by b
 code page is 1252 in `base/windows-x86` and 65001 (UTF-8) in the 64-bit bases, and the C runtime takes no byte of
 either for the first of two.
 
+`base/windows-x64` has one locale, US English, for the user and the system (`GetUserPreferredUILanguages`,
+`LCIDToLocaleName`, `LocaleNameToLCID`), and the invariant one. Any other name or id is one it does not know
+(`ERROR_INVALID_PARAMETER`), though Windows knows it.
+
 ## The registry
 
 What an app changes under `HKEY_CURRENT_USER` is there in its next run, in both bases: many programs keep their
@@ -301,6 +305,12 @@ never waits. Nothing waits on a virtual clock (`SW_CLOCK`), where a frame is its
 
 `fixtures/d3d9`'s `interval.c` resets a device for each of Direct3D 9's intervals and counts the blanks a frame
 took, with the quirk and without (`tests/run.sh vsync9`).
+
+## DLLs and controllers
+
+`GetProcAddress` takes a function's number as well as its name, for the DLLs the base answers for whose numbers it
+knows. In `base/windows-x64`, `xinput1_4.dll` has XInput's functions by name and by number (2 is `XInputGetState`, 3
+`XInputSetState`); it and `xinput9_1_0.dll` both answer for the host's first gamepad, and `LoadLibrary` finds both.
 
 ## Local time
 

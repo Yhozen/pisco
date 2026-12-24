@@ -473,6 +473,7 @@ Object *rt_handle_get(u64 h) {
   u64 i = (h - 0x1000) / 4;
   return i < 65536 ? handles[i] : 0;
 }
+u32 rt_handle_count(void) { u32 n = 0; pthread_mutex_lock(&rt_wait_lock); for (unsigned i = 1; i < 65536; i++) n += handles[i] != 0; pthread_mutex_unlock(&rt_wait_lock); return n; }   // the open ones (GetProcessHandleCount)
 // rt/windows/ioport.c, in the bases that have completion ports (rt_wait_lock held)
 __attribute__((weak)) void rt_port_closed(Object *port);
 __attribute__((weak)) void rt_port_file_closed(Object *file);

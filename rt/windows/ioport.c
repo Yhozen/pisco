@@ -113,3 +113,12 @@ IMP(kernel32, GetOverlappedResult) {
   if (st) { SET_LAST_ERROR(st == 0xC0000011u ? 38 : 31); RET(0); return; }   // STATUS_END_OF_FILE: ERROR_HANDLE_EOF; ERROR_GEN_FAILURE
   RET(1);
 }
+// (file, OVERLAPPED *, &bytes, ms, alertable): the same, waiting for at most that long. Only a pipe no client opens is ever
+// pending (ConnectNamedPipe), so a wait for it, on its event or on the file, ends with the time: WAIT_TIMEOUT
+IMP(kernel32, GetOverlappedResultEx) {
+  u64 o = ARG(1); u32 ms = (u32)ARG(3);
+  if (M32(o) == 0x103 && ms) { u64 h = MP(o + 2 * PTR_SIZE + 8); h = (h ? h : ARG(0)) & ~1ull; if (rt_wait(c, 1, &h, 0, ms)) { SET_LAST_ERROR(258); RET(0); return; } }
+  imp_kernel32_GetOverlappedResult(c);
+}
+// (file, OVERLAPPED * or 0): what was asked for has ended before anyone can cancel it: ERROR_NOT_FOUND
+IMP(kernel32, CancelIoEx) { Object *o = rt_handle_get(ARG(0)); SET_LAST_ERROR(o && o->type == OBJ_FILE ? 1168 : 6); RET(0); }

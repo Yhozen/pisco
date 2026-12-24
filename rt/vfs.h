@@ -19,6 +19,7 @@ int vfs_truncate(VFile *f, u64 size);   // 0, and the file as it was: no room fo
 u64 vfs_mtime(VFile *f);                     // a FILETIME: the file's own (rt/vfs.c), or a fixed one
 u64 vfs_time(const char *path);              // a file's FILETIME by name, or 0 when it has none (a folder, a file of no zip)
 const char *vfs_file_path(VFile *f);
+int vfs_app_path(VFile *f, char *out, size_t cap);   // its name in full as the app gave it ("C:\x\y"), without a "\\?\" before it; 0: not known (a 32-bit app's), or too long
 u32 vfs_stat(const char *path, u64 *size);   // 0 nothing, 1 file, 2 directory
 u32 vfs_mkdir(const char *path);
 u32 vfs_chdir(const char *path);                      // the current folder, where relative names start

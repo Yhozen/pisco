@@ -260,8 +260,13 @@ static Node *writable(const char *p, int empty) {
 #define KEPT_AHEAD 65536u
 typedef struct { u64 at; u32 len; u8 bytes[KEPT_AHEAD]; } Ahead;
 #define WRITE_APPEND 2   // VFile.write: opened to append alone (1: for writing)
+// (name: the name in full it was opened by, for a 64-bit app that asks: vfs_app_path)
+#if GUEST_BITS == 64
+struct VFile { char path[1024]; int write; Ahead *ahead; u64 pos; VFile *next_open, *prev_open; char *name; };
+#else
 struct VFile { char path[1024]; int write; Ahead *ahead; u64 pos; VFile *next_open, *prev_open; };
-_Static_assert(sizeof(void *) != 4 || (sizeof(Node) == 48 && sizeof(VFile) == 1048), "a 32-bit app's blocks would move");
+#endif
+_Static_assert(sizeof(void *) != 4 || (sizeof(Node) == 48 && (GUEST_BITS == 64 || sizeof(VFile) == 1048)), "a 32-bit app's blocks would move");
 // the open files, for reading too: a folder is not renamed while a file below it is open (rename_folder), and the
 // process's end saves those open for writing as their closing would (Windows writes what was written)
 static VFile *open_files;
@@ -289,6 +294,9 @@ VFile *vfs_open(const char *guest, u32 access, u32 disposition, u32 *err) {
   // "write operations will not overwrite existing data if this flag is specified without FILE_WRITE_DATA"
   if ((access & 4) && !(access & 0x50000002u)) write = WRITE_APPEND;
   VFile *f = calloc(1, sizeof *f); snprintf(f->path, sizeof f->path, "%s", p); f->write = write;
+#if GUEST_BITS == 64
+  { char full[1100]; if (vfs_full(guest, full, sizeof full)) f->name = strdup(full); }
+#endif
   pthread_mutex_lock(&vfs_lock); f->next_open = open_files; if (open_files) open_files->prev_open = f; open_files = f; pthread_mutex_unlock(&vfs_lock);
   return f;
 }
@@ -299,6 +307,9 @@ void vfs_close(VFile *f) {
   if (f->next_open) f->next_open->prev_open = f->prev_open;
   Node *n = f->write && persistent(f->path) ? node(f->path) : 0; if (n && !n->gone && !n->dir) host_store_save(f->path, (u32)strlen(f->path), n->data, (u32)n->size);
   pthread_mutex_unlock(&vfs_lock);
+#if GUEST_BITS == 64
+  free(f->name);
+#endif
   free(f->ahead); free(f);
 }
 // A file the runtime itself keeps with the app's, by the same calls (the registry: rt/windows/registry.c). Its name's
@@ -393,6 +404,17 @@ s64 vfs_write_at(VFile *f, u64 at, const void *src, u64 n) { return write_from(f
 u64 vfs_size(VFile *f) { u64 s = 0; pthread_mutex_lock(&vfs_lock); kind(f->path, &s); pthread_mutex_unlock(&vfs_lock); return s; }
 u64 *vfs_pos(VFile *f) { return &f->pos; }
 const char *vfs_file_path(VFile *f) { return f->path; }
+int vfs_app_path(VFile *f, char *out, size_t cap) {
+  int ok = 0; *out = 0;
+#if GUEST_BITS == 64
+  pthread_mutex_lock(&vfs_lock);
+  if (f->name) { const char *n = f->name; if (!strncmp(n, "\\\\?\\", 4)) n += 4; size_t l = strlen(n); if (l < cap) { strcpy(out, n); if (l > 3 && out[l - 1] == '\\') out[l - 1] = 0; ok = 1; } }
+  pthread_mutex_unlock(&vfs_lock);
+#else
+  (void)f; (void)cap;
+#endif
+  return ok;
+}
 int vfs_truncate(VFile *f, u64 size) {
   pthread_mutex_lock(&vfs_lock);
   Node *nd = writable(f->path, 0); int done = nd && size <= nd->cap;
@@ -561,6 +583,9 @@ u32 vfs_rename_open(VFile *f, const char *to_g, int replace) {
   pthread_mutex_lock(&vfs_lock); snprintf(a, sizeof a, "%s", f->path); pthread_mutex_unlock(&vfs_lock);
   u32 e = rename_at(a, b, replace);
   if (!e) { pthread_mutex_lock(&vfs_lock); snprintf(f->path, sizeof f->path, "%s", b); pthread_mutex_unlock(&vfs_lock); }
+#if GUEST_BITS == 64
+  if (!e) { char full[1100]; char *n = vfs_full(to_g, full, sizeof full) ? strdup(full) : 0; pthread_mutex_lock(&vfs_lock); char *old = f->name; f->name = n; pthread_mutex_unlock(&vfs_lock); free(old); }
+#endif
   return e;
 }
 // A file closed that is deleted with its handle (FILE_FLAG_DELETE_ON_CLOSE, FileDispositionInfo): closed as any

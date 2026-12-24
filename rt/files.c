@@ -199,6 +199,7 @@ IMP(kernel32, DeleteFileA) { result(c, vfs_remove(GSTR(ARG(0)), 0)); }
 IMP(kernel32, MoveFileExW) { char *a = name_w(ARG(0)), *b = name_w(ARG(1)); result(c, vfs_rename(a, b, (ARG(2) & 1) != 0)); free(a); free(b); }
 IMP(kernel32, MoveFileW) { char *a = name_w(ARG(0)), *b = name_w(ARG(1)); result(c, vfs_rename(a, b, 0)); free(a); free(b); }
 IMP(kernel32, CopyFileW) { char *a = name_w(ARG(0)), *b = name_w(ARG(1)); result(c, vfs_copy(a, b, ARG(2) != 0)); free(a); free(b); }
+IMP(kernel32, MoveFileExA) { result(c, vfs_rename(ARG(0) ? GSTR(ARG(0)) : "", ARG(1) ? GSTR(ARG(1)) : "", (ARG(2) & 1) != 0)); }
 // A name made whole as Windows does it (vfs_full), for the runtime's own use (kernel32.c: the path a DLL was loaded
 // by). 0 for a name that is empty or all spaces, or too long.
 int rt_full_path(const char *n, char *out, size_t cap) { return n[strspn(n, " ")] && vfs_full(n, out, cap); }
@@ -221,6 +222,31 @@ IMP(kernel32, GetFullPathNameW) {
   while (part && w[part - 1] != '\\') part--;
   if (ARG(3)) MP(ARG(3)) = part && part < len ? ARG(2) + 2ull * part : 0;
   RET(len);
+}
+// (name, long name, characters): there are no short names here, so a file or a folder that is there has the name it was
+// asked by; one that is not is an error. Its length, or the characters it needs with the terminator
+IMP(kernel32, GetLongPathNameW) {
+  char *n = name_w(ARG(0)); u32 kind = *n ? vfs_stat(n, 0) : 0; free(n);
+  if (!kind) { SET_LAST_ERROR(2); RET(0); return; }
+  u32 len = (u32)rt_wcslen(GWSTR(ARG(0))); if (!ARG(1) || (u32)ARG(2) < len + 1) { RET(len + 1); return; }
+  memmove(GWSTR(ARG(1)), GWSTR(ARG(0)), 2ull * (len + 1)); RET(len);
+}
+// (file, name, characters, flags): the name in full: after "\\?\" with VOLUME_NAME_DOS (0), without its drive with VOLUME_NAME_NONE (4). A
+// volume's GUID (1) or its device (2) is not known: ERROR_PATH_NOT_FOUND
+IMP(kernel32, GetFinalPathNameByHandleW) {
+  Object *o = file_of(c, ARG(0)); char full[1100]; wchar16 w[1110]; u32 fl = (u32)ARG(3) & 7;
+  if (!o) { RET(0); return; }
+  if (!o->vf || (fl && fl != 4)) { SET_LAST_ERROR(o->vf ? 3 : 6); RET(0); return; }
+  strcpy(full, "\\\\?\\"); if (!vfs_app_path(o->vf, full + 4, sizeof full - 4)) { SET_LAST_ERROR(206); RET(0); return; }
+  u32 n = (u32)rt_widen(fl ? full + 6 : full, w, 1110); if (!ARG(1) || (u32)ARG(2) < n + 1) { RET(n + 1); return; }
+  memcpy(GWSTR(ARG(1)), w, 2ull * (n + 1)); RET(n);
+}
+// (file, access, sharing, flags): another handle on the same file, with a position of its own
+IMP(kernel32, ReOpenFile) {
+  Object *o = file_of(c, ARG(0)); char full[1100];
+  if (!o) { RET(INVALID); return; }
+  if (!o->vf || !vfs_app_path(o->vf, full, sizeof full)) { SET_LAST_ERROR(6); RET(INVALID); return; }
+  RET(open_file(c, full, (u32)ARG(1), 3, (u32)ARG(3)));
 }
 IMP(kernel32, GetFullPathNameA) {
   char full[1100]; if (!full_name(c, ARG(0) ? GSTR(ARG(0)) : "", full, sizeof full)) { RET(0); return; }

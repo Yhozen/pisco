@@ -1,0 +1,74 @@
+SetCriticalSectionSpinCount: before 0: 1, then the 4000 a PC of several processors keeps, or 0: 1
+the section still works
+xinput1_4: loaded 1, #2 1, #3 1, #100 1
+by name the same: 1 1
+#999: 0, error 127
+#2 with no controller: 1167, #3: 1167, user 9: 160
+XInputGetCapabilities with no controller: 1167
+oleaut32 #200, imported by its number: GetErrorInfo 1, 0
+IsProcessInJob: 1, 0
+QueryInformationJobObject of no job: 0, error 5
+GetProcessMemoryInfo: 1, a working set 1, no more than its peak 1
+GetProcessHandleCount: one more with an event: 1
+GetProcessId: 1
+QueryFullProcessImageNameW is GetModuleFileNameW: 1
+GetModuleFileNameExW: 1
+EnumProcessModulesEx: 1, the program first 1
+CreateProcessA: 0, error 2
+the memory is not low: 1, 1 0
+SetThreadErrorMode: 1, before 0
+and then 1
+GetDllDirectoryW: 0 ""
+SetDllDirectoryW: 1
+GetDllDirectoryW: 7 "C:\dlls"
+GetNumaHighestNodeNumber: 1, 0
+GetNumaNodeProcessorMask: 1, a mask 1
+GetThreadIdealProcessorEx: 1, group 0
+GetSystemPowerStatus: 1, line 1, battery flags 128, 255%
+QueryUnbiasedInterruptTime goes on: 1
+GetDynamicTimeZoneInformation agrees: 1
+LCIDToLocaleName: 6 en-US
+LocaleNameToLCID: 0x409
+ResolveLocaleName: 6 en-US
+of no locale: 0, error 87
+GetUserPreferredUILanguages: 1, 1, en-US, 7 characters
+GetNumberFormatEx: 14
+which is -1,234,567.89
+GetCurrencyFormatEx: $1,234.50
+below zero: ($1,234.50)
+GetDateFormatEx: Thursday, 29 February 2024
+GetTimeFormatEx: 13:05:09
+GetTempFileNameW: 1
+the file is there: 1
+GetLongPathNameW: 1
+of no file: 0, error 2
+GetFinalPathNameByHandleW: 1
+its room without a buffer: 1
+ReOpenFile reads from the start: 5 "hello"
+GetOverlappedResultEx: 1, 5 bytes
+CancelIoEx with nothing under way: 0, error 1168
+MoveFileExA: 1
+moved: 1 1
+an .ini that is not there: missing
+WritePrivateProfileStringW: 1 1
+GetPrivateProfileStringW: 7
+which is changed
+GetPrivateProfileIntW: -42, not there 5
+FindResourceW by number: 1, 5 bytes, 1
+by name: 1, 8 bytes, 1
+no such name: 0, error 1814
+no such type: 0, error 1813
+RegEnumValueW 0: Text, 4 characters, type 1, 6 bytes
+RegEnumValueW 1: Number, 6 characters, type 4, 4 bytes
+RegEnumValueW 2: 259
+a name's room too small: 234
+IIDFromString: 0x00000000, IUnknown 1
+of no text of an id: 0x80070057
+StringFromGUID2: 39
+which is {00000000-0000-0000-C000-000000000046}, too small 0
+CoInitializeSecurity: 0x00000000
+ReleaseStgMedium: 0 1
+SetupDiGetClassDevsExW: 1, nothing in it: 0, error 259
+CM_Get_Device_IDW: 5
+AllocateLocallyUniqueId: 1 1, two: 1
+GetConsoleWindow: 0

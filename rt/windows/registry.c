@@ -327,6 +327,25 @@ IMP(advapi32, RegEnumKeyExA) {
   if (!err) { M32(cch) = len; if (cls && cch_cls && M32(cch_cls)) M8(cls) = 0; if (cch_cls) M32(cch_cls) = 0; if (t) M64(t) = 0; }
   RET(err);
 }
+// the value that says a key was made and holds nothing (docs/spec/platforms/windows.md, the registry): none of the app's
+static int made_empty(const Value *v) { return !*v->name && !v->string && !v->number; }
+// (key, index, name, &characters, reserved, &type, data, &bytes): the key's own values in the order they were given.
+// ERROR_NO_MORE_ITEMS (259) past the last, ERROR_MORE_DATA (234) for a buffer too small: the name's room counts its zero
+IMP(advapi32, RegEnumValueW) {
+  u32 at = (u32)ARG(1), err = 259; u64 name = ARG(2), cch = ARG(3);
+  if (!name || !cch) { RET(87); return; }
+  pthread_mutex_lock(&reg_lock); load();
+  const char *path = key_path((u32)ARG(0)); if (!path) err = 6;
+  for (u32 i = 0; path && i < nvalues; i++) {
+    if (!ieq(values[i].key, path) || made_empty(&values[i]) || at--) continue;
+    wchar16 *w = malloc(2 * (strlen(values[i].name) + 1)); u32 n = (u32)rt_widen(values[i].name, w, strlen(values[i].name) + 1);
+    if (M32(cch) < n + 1) err = 234;
+    else { memcpy((void *)GP(name), w, 2ull * (n + 1)); M32(cch) = n; err = query_path(path, values[i].name, ARG(5), ARG(6), ARG(7), 1); }
+    free(w); break;
+  }
+  pthread_mutex_unlock(&reg_lock);
+  RET(err);
+}
 // (key, class, &class characters, reserved, &subkeys, &longest subkey, &longest class, &values, &longest value
 // name, &longest value, &security descriptor bytes, &last write time): names in characters without the zero, the
 // longest value in bytes
@@ -337,7 +356,7 @@ IMP(advapi32, RegQueryInfoKeyA) {
   char **names; u32 n = subkeys(path, &names), longest = 0, nv = 0, vname = 0, vdata = 0;
   for (u32 i = 0; i < n; i++) if (strlen(names[i]) > longest) longest = (u32)strlen(names[i]);
   subkeys_free(names, n);
-  for (u32 i = 0; i < nvalues; i++) if (ieq(values[i].key, path)) {
+  for (u32 i = 0; i < nvalues; i++) if (ieq(values[i].key, path) && !made_empty(&values[i])) {
     u32 ln = (u32)strlen(values[i].name), ld = values[i].string ? (u32)strlen(values[i].string) + 1 : 4;
     nv++; if (ln > vname) vname = ln; if (ld > vdata) vdata = ld;
   }

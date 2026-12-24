@@ -155,13 +155,97 @@ IMP(kernel32, EnumSystemLocalesEx) { // (callback (name, flags, param), flags, p
   RET(1);
 }
 IMP(kernel32, GetUserDefaultLocaleName) { const char *t = "en-US"; if ((s32)ARG(1) < 6) { RET(0); return; } for (int i = 0; i < 6; i++) M16(ARG(0) + 2 * i) = (u8)t[i]; RET(6); }
+typedef struct { u16 o[256]; s32 n; } Pict;
+static void pict_c(Pict *x, u16 ch) { if (x->n < 255) x->o[x->n++] = ch; }
+// A locale's id and its name. Known: US English (0x0409, "en-US"), the user's and the system's (0, 0x0400, 0x0800; no name or
+// "!x-sys-default-locale"), English alone (9, "en"), and the invariant one (0x7F, ""). Others are not installed here:
+// ERROR_INVALID_PARAMETER, as Windows answers for a name or an id it does not know
+static int locale_named(Cpu *c, u64 name) { // 1 US English, 2 English, 3 invariant, 0 another
+  if (!name) return 1;
+  char n[90]; u32 i = 0; for (; i < 89 && M16(name + 2 * i); i++) { u16 ch = M16(name + 2 * i); n[i] = ch < 128 ? (char)ch : '?'; } n[i] = 0;
+  (void)c; return !n[0] ? 3 : !strcasecmp(n, "en-US") || !strcasecmp(n, "!x-sys-default-locale") ? 1 : !strcasecmp(n, "en") ? 2 : 0;
+}
+static void name_out(Cpu *c, const char *t, u64 out, s32 cap) { // the characters with the zero, or how many it needs
+  s32 n = (s32)strlen(t) + 1;
+  if (cap && !out) { SET_LAST_ERROR(87); RET(0); return; }
+  if (cap && cap < n) { SET_LAST_ERROR(122); RET(0); return; }
+  if (cap) for (s32 i = 0; i < n; i++) M16(out + 2 * i) = (u8)t[i];
+  RET(n);
+}
+IMP(kernel32, LCIDToLocaleName) { // (id, name, characters, flags)
+  u32 id = (u32)ARG(0); const char *t = id == 0x0409 || !id || id == 0x0400 || id == 0x0800 ? "en-US" : id == 9 ? "en" : id == 0x7F ? "" : 0;
+  if (!t) { SET_LAST_ERROR(87); RET(0); return; }
+  name_out(c, t, ARG(1), (s32)ARG(2));
+}
+IMP(kernel32, LocaleNameToLCID) { // (name, flags): "en" is the specific locale it stands for, unless LOCALE_ALLOW_NEUTRAL_NAMES (0x08000000)
+  int k = locale_named(c, ARG(0)); if (!k) { SET_LAST_ERROR(87); RET(0); return; }
+  RET(k == 3 ? 0x7F : k == 2 && ((u32)ARG(1) & 0x08000000u) ? 9 : 0x0409);
+}
+IMP(kernel32, ResolveLocaleName) { // (name, resolved name, characters): the installed locale nearest to it: English's is en-US, another language has none ("")
+  char lang[4] = {0}; if (ARG(0)) for (int i = 0; i < 3 && M16(ARG(0) + 2 * i); i++) lang[i] = (char)(M16(ARG(0) + 2 * i) | 32);
+  name_out(c, !ARG(0) || (lang[0] == 'e' && lang[1] == 'n' && (!lang[2] || lang[2] == '-')) ? "en-US" : "", ARG(1), (s32)ARG(2));
+}
+// (MUI_LANGUAGE_ID 4 or MUI_LANGUAGE_NAME 8, the default; &languages, list or 0, &characters): one, each with its zero
+// and one more at the end
+IMP(kernel32, GetUserPreferredUILanguages) {
+  u32 f = (u32)ARG(0); u64 out = ARG(2), size = ARG(3); const char *t = f & 4 ? "0409" : "en-US"; u32 n = (u32)strlen(t) + 2;
+  if (!ARG(1) || !size || (f & 12) == 12 || (!out && M32(size))) { SET_LAST_ERROR(87); RET(0); return; }
+  M32(ARG(1)) = 1;
+  if (!out) { M32(size) = n; RET(1); return; }
+  if (M32(size) < n) { M32(size) = n; SET_LAST_ERROR(122); RET(0); return; }
+  for (u32 i = 0; i < n; i++) M16(out + 2 * i) = i < n - 2 ? (u8)t[i] : 0;
+  M32(size) = n; RET(1);
+}
+// (locale's name, flags, number's text, NUMBERFMT * or CURRENCYFMT * or 0, buffer, characters): digits, one '.' and a minus
+// sign before them, as US English writes them, or as the structure says: digits after the point, a leading zero, digits a group
+// (3; 32: threes, then twos), the point, the separator, the place of a minus sign (0 to 4), and money's sign and its
+// places: 0 to 3 for a positive amount, 0 to 15 for a negative one. Rounded half up, as Windows does
+static void number_format(Cpu *c, int money) {
+  static const char *const minus[5] = {"(1)", "-1", "- 1", "1-", "1 -"};
+  static const char *const plus[4] = {"$1", "1$", "$ 1", "1 $"};
+  static const char *const debt[16] = {"($1)", "-$1", "$-1", "$1-", "(1$)", "-1$", "1-$", "1$-", "-1 $", "-$ 1", "1 $-", "$ 1-", "$ -1", "1- $", "($ 1)", "(1 $)"};
+  u64 f = ARG(3), out = ARG(4); s32 cap = (s32)ARG(5); char in[128]; u32 i = 0, digits = 2, lead = 1, group = 3, neg = money ? 0 : 1, pos = 0;
+  wchar16 point[4] = {'.'}, sep[4] = {','}, sign[8] = {'$'};
+  if (!ARG(2) || !locale_named(c, ARG(0)) || (f && (u32)ARG(1)) || cap < 0 || (cap && !out)) { SET_LAST_ERROR(f && (u32)ARG(1) ? 1004 : 87); RET(0); return; }
+  for (; i < 127 && M16(ARG(2) + 2 * i); i++) { u16 ch = M16(ARG(2) + 2 * i); in[i] = ch < 128 ? (char)ch : '?'; }
+  in[i] = 0; char *p = in; int below = *p == '-'; if (below) p++;
+  size_t whole = strspn(p, "0123456789"); char *frac = p + whole; if (*frac == '.') { *frac++ = 0; if (strspn(frac, "0123456789") != strlen(frac)) whole = 0, frac[0] = 'x'; }
+  if (f) {
+    u64 t = f + (PTR_SIZE == 8 ? 16 : 12), after = t + 2 * PTR_SIZE;   // the texts' pointers, then the places
+    digits = M32(f); lead = M32(f + 4); group = M32(f + 8); neg = M32(after); if (money) pos = M32(after + 4);
+    u64 texts[3] = {MP(t), MP(t + PTR_SIZE), money ? MP(after + 8) : 0}; wchar16 *to[3] = {point, sep, sign}; int room[3] = {3, 3, 5};
+    for (int k = 0; k < (money ? 3 : 2); k++) { if (!texts[k]) { SET_LAST_ERROR(87); RET(0); return; } int j = 0; for (; j < room[k] && M16(texts[k] + 2 * j); j++) to[k][j] = M16(texts[k] + 2 * j); to[k][j] = 0; }
+  }
+  if (p[whole] || (*frac && *frac == 'x') || (!whole && !*frac) || digits > 9 || lead > 1 || (group > 9 && group != 32) || neg > (money ? 15u : 4u) || pos > 3 || i == 127) { SET_LAST_ERROR(87); RET(0); return; }
+  // the digits in a row with `digits` of them after the point, rounded
+  char d[160]; size_t n = 0; d[n++] = '0'; memcpy(d + n, p, whole); n += whole;
+  size_t fl = strlen(frac); for (u32 k = 0; k < digits; k++) d[n++] = k < fl ? frac[k] : '0';
+  if (digits < fl && frac[digits] >= '5') for (size_t k = n; k-- > 0;) { if (d[k] != '9') { d[k]++; break; } d[k] = '0'; }
+  size_t w = n - digits, s = 0; while (s < w && d[s] == '0') s++;
+  int zero = 1; for (size_t k = 0; k < n; k++) if (d[k] != '0') zero = 0;
+  if (zero) below = 0;
+  Pict x; x.n = 0; const char *shape = money ? (below ? debt[neg] : plus[pos]) : below ? minus[neg] : "1";
+  for (; *shape; shape++) {
+    if (*shape == '$') { for (int k = 0; sign[k]; k++) pict_c(&x, sign[k]); continue; }
+    if (*shape != '1') { pict_c(&x, (u8)*shape); continue; }
+    if (s == w && lead) pict_c(&x, '0');
+    for (size_t k = s; k < w; k++) {
+      size_t left = w - k;
+      if (k > s && group && (group == 32 ? left == 3 || (left > 3 && (left - 3) % 2 == 0) : left % group == 0)) for (int j = 0; sep[j]; j++) pict_c(&x, sep[j]);
+      pict_c(&x, (u8)d[k]);
+    }
+    if (digits) { for (int k = 0; point[k]; k++) pict_c(&x, point[k]); for (size_t k = w; k < n; k++) pict_c(&x, (u8)d[k]); }
+  }
+  x.o[x.n++] = 0;
+  if (cap && cap < x.n) { SET_LAST_ERROR(122); RET(0); return; }
+  if (cap) for (s32 k = 0; k < x.n; k++) M16(out + 2 * k) = x.o[k];
+  RET(x.n);
+}
 // GetDateFormat / GetTimeFormat (lcid, flags, SYSTEMTIME * or 0 for now, format or 0, buffer, size), in US English: the
 // format's letters as Microsoft's page "Day, Month, Year, and Era Format Pictures" and its one for the time have them.
 // Without a format: "M/d/yyyy", or the long date or the year and month the flags ask for; "h:mm:ss tt", less what they
 // leave out. The day of the week is worked out from the date, as there; a date that is none is ERROR_INVALID_PARAMETER.
 // Not done: flags given with a format are not refused, and the locale is not looked at
-typedef struct { u16 o[256]; s32 n; } Pict;
-static void pict_c(Pict *x, u16 ch) { if (x->n < 255) x->o[x->n++] = ch; }
 static void pict_s(Pict *x, const char *t) { while (*t) pict_c(x, (u8)*t++); }
 static void pict_n(Pict *x, int v, int digits) { char b[16]; snprintf(b, sizeof b, "%0*d", digits, v); pict_s(x, b); }
 static const char *const day_names[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
@@ -216,3 +300,8 @@ IMP(kernel32, GetDateFormatA) { picture(c, 0, 0); }
 IMP(kernel32, GetDateFormatW) { picture(c, 0, 1); }
 IMP(kernel32, GetTimeFormatA) { picture(c, 1, 0); }
 IMP(kernel32, GetTimeFormatW) { picture(c, 1, 1); }
+// the forms that name the locale: the same (GetDateFormatEx's calendar, the seventh argument, is not looked at)
+IMP(kernel32, GetDateFormatEx) { picture(c, 0, 1); }
+IMP(kernel32, GetTimeFormatEx) { picture(c, 1, 1); }
+IMP(kernel32, GetNumberFormatEx) { number_format(c, 0); }
+IMP(kernel32, GetCurrencyFormatEx) { number_format(c, 1); }

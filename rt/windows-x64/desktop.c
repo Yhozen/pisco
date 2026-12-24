@@ -729,6 +729,36 @@ IMP(kernel32, EnumResourceNamesW) {
   RET(1);
 }
 
+// (module or 0, name, type): the resource's entry in the first language it has (IMAGE_RESOURCE_DATA_ENTRY: where its bytes are, from
+// the module's start, and how many). A name is a text or a number: a pointer below 0x10000, or "#n"
+static u32 resource_find(u64 root, u64 dir, u64 want) { // the entry's offset (its high bit: a folder), or 0
+  u16 named = M16(dir + 12), ids = M16(dir + 14); u32 id = 0;
+  if (want < 0x10000) id = (u32)want; else if (M16(want) == '#') for (u64 p = want + 2; M16(p) >= '0' && M16(p) <= '9'; p += 2) id = id * 10 + M16(p) - '0';
+  int number = want < 0x10000 || M16(want) == '#';
+  for (u32 i = number ? named : 0; i < (number ? (u32)named + ids : named); i++) {
+    u32 name = M32(dir + 16 + 8 * i), off = M32(dir + 16 + 8 * i + 4);
+    if (number) { if (name == id) return off; continue; }
+    u64 s = root + (name & 0x7FFFFFFF); u16 n = M16(s); const wchar16 *t = GWSTR(want); int same = rt_wcslen(t) == n;
+    for (u16 k = 0; k < n && same; k++) same = up16(t[k]) == up16(M16(s + 2 + 2 * k));
+    if (same) return off;
+  }
+  return 0;
+}
+IMP(kernel32, FindResourceW) {
+  const ModuleDef *m = ARG(0) ? rt_module_of(ARG(0)) : &rt_modules[0]; u32 rva = m ? resource_dir(m) : 0;
+  if (!rva) { SET_LAST_ERROR(1812); RET(0); return; }   // ERROR_RESOURCE_DATA_NOT_FOUND
+  u64 root = m->base + rva; u32 o = resource_find(root, root, ARG(2));
+  if (!(o >> 31)) { SET_LAST_ERROR(1813); RET(0); return; }
+  o = resource_find(root, root + (o & 0x7FFFFFFF), ARG(1));
+  if (!(o >> 31)) { SET_LAST_ERROR(1814); RET(0); return; }   // ERROR_RESOURCE_NAME_NOT_FOUND
+  u64 langs = root + (o & 0x7FFFFFFF); o = M16(langs + 12) + M16(langs + 14) ? M32(langs + 20) : 1u << 31;
+  if (o >> 31) { SET_LAST_ERROR(1815); RET(0); return; }      // ERROR_RESOURCE_LANG_NOT_FOUND
+  RET(root + o);
+}
+IMP(kernel32, LoadResource) { const ModuleDef *m = ARG(0) ? rt_module_of(ARG(0)) : &rt_modules[0]; if (!m || !ARG(1)) { SET_LAST_ERROR(1812); RET(0); return; } RET(m->base + M32(ARG(1))); }   // (module, entry): the bytes
+IMP(kernel32, LockResource) { RET(ARG(0)); }
+IMP(kernel32, SizeofResource) { if (!ARG(1)) { SET_LAST_ERROR(1812); RET(0); return; } RET(M32(ARG(1) + 4)); }
+
 // ---- the version of Windows: 10.0, build 19045, a workstation. One version everywhere: GetVersion(Ex),
 // RtlGetVersion, VerifyVersionInfo, the PEB's fields (rt_peb_version) and the base's registry (CurrentMajorVersionNumber,
 // CurrentMinorVersionNumber, CurrentBuildNumber) ----
@@ -914,6 +944,12 @@ IMP(advapi32, BuildSecurityDescriptorW) {
 IMP(advapi32, OpenProcessToken) { SET_LAST_ERROR(5); RET(0); }
 IMP(advapi32, LookupPrivilegeValueW) { SET_LAST_ERROR(1313); RET(0); }   // ERROR_NO_SUCH_PRIVILEGE
 IMP(advapi32, AdjustTokenPrivileges) { SET_LAST_ERROR(6); RET(0); }
+// (LUID *): a number no other call gets, as long as the program runs
+IMP(advapi32, AllocateLocallyUniqueId) { static u64 next = 0x10000; if (!ARG(0)) { SET_LAST_ERROR(87); RET(0); return; } M64(ARG(0)) = __atomic_fetch_add(&next, 1, __ATOMIC_RELAXED); RET(1); }
+// The system's event log: not here (RPC_S_SERVER_UNAVAILABLE), so there is no handle to write with
+IMP(advapi32, RegisterEventSourceW) { SET_LAST_ERROR(1722); RET(0); }
+IMP(advapi32, DeregisterEventSource) { SET_LAST_ERROR(6); RET(0); }
+IMP(advapi32, ReportEventW) { SET_LAST_ERROR(6); RET(0); }
 // Event tracing: providers register (a handle that writes nowhere); sessions and traces can't be started (access denied)
 IMP(advapi32, EventRegister) { if (ARG(3)) M64(ARG(3)) = 0x45540001; RET(0); }   // (guid, callback, context, &handle)
 IMP(advapi32, EventUnregister) { RET(0); }
