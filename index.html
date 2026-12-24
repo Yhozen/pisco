@@ -16,6 +16,16 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Direct3D 9: a present waits for the display <span class="d">2026-12-24</span><span class="tag">PR #528</span></h3>
+<p>A Direct3D 9 game that asks to be held to the display now is: <code>Present</code> waits for the vertical blank by the
+presentation interval of the game's device. Nothing held it before.</p>
+<ul>
+<li><b>San Andreas's menu</b> drew 6,000 to 7,200 frames a second on a GPU, and 9,000 with none. It draws 60, and takes 6% of a core where it took more than one.</li>
+<li><b>San Andreas with its frame limiter off</b> asks for no wait, and ran as fast as the machine let it. Its recipe now forces the wait (<code>[quirks] vsync = "forced"</code>): 60 frames a second in its streets, where four cores gave 95 to 100. With the limiter on it is the game's own 26, as before.</li>
+<li><b>Its loading screens take longer</b>: they draw a frame for each piece loaded, and the game asks for those to be held to the display too. About 5 s where it was 1, before the menu and before a new game.</li>
+<li><b><code>TWO</code>, <code>THREE</code> and <code>FOUR</code></b> wait for that many blanks; <code>IMMEDIATE</code> for none. <code>pace=off</code> waits for nothing.</li>
+</ul>
+
 <h3>More of Direct3D 12 for Windows programs <span class="d">2026-12-24</span><span class="tag">PR #530</span></h3>
 <p>A Direct3D 12 program can now have the GPU read a draw's or a dispatch's numbers from a buffer (<code>ExecuteIndirect</code>; not yet
 how many commands there are: with a count buffer nothing is drawn, and the log says so), clear a buffer or a picture that
