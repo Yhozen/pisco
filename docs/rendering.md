@@ -261,17 +261,27 @@ their constants in the same slabs then have one group, and the page keeps no oth
 where the slot is, whether the shader's declared size from there fits the buffer, and whether anything differs from what
 the pass has.
 
-- **Whose pipelines.** Direct3D 11's, by the id of the pipeline state ([spec/host.md](spec/host.md#rings)). Those of
-  Direct3D 12 stay as they were, whatever kind their shaders are: one with DXBC shaders could have such a layout too,
-  but no such program is here to test it with. Vulkan's and DXIL's shaders declare structs, which this does not read.
-  Direct3D 9 and OpenGL draws always had one group and an offset. Compute pipelines are as they were.
-- **The limit.** A device allows a number of such buffers in one pipeline: 8 at least, 10 on an M1. A pipeline with
-  more has WebGPU's layout, and a group a draw, as before. One with a storage buffer or texture the pixel shader
-  writes has it too.
+- **Whose pipelines.** Direct3D 11's, by the id of the pipeline state ([spec/host.md](spec/host.md#rings)), compute
+  pipelines too. Those of Direct3D 12 stay as they were, whatever kind their shaders are: one with DXBC shaders could
+  have such a layout too, but no such program is here to test it with. Vulkan's and DXIL's shaders declare structs,
+  which this does not read. Direct3D 9 and OpenGL draws always had one group and an offset.
+- **The limit.** A device allows a number of such buffers in one pipeline: 8 uniform and 4 storage buffers at least, 10
+  and 8 on an M1. The materials of Shadow of the Tomb Raider read up to 16 constant buffers in their two shaders. Those
+  over the first number are read as storage buffers: the shader is made again with `var<storage, read>` for them, the
+  largest first (`storedOf`). A stage's other storage buffers count with them (`maxStorageBuffersPerShaderStage`). A
+  pipeline with still more has WebGPU's layout, and a group a draw, as before. One whose pixel shader writes a buffer or
+  a texture has it too.
+- **Samplers.** WebGPU takes no filtering sampler with a texture of whole numbers, which Direct3D gathers from with any.
+  Such a sampler is bound without its filter, and the layout says so. A gather reads the same four texels either way.
+  **A known limit:** when the shader samples a texture of floats through the same sampler, that one is read without its
+  filter too. Of 5,425 shaders of Shadow of the Tomb Raider, 115 use a sampler with a texture of whole numbers, and 9 of
+  those (compute shaders, the light in the mist) sample floats through it as well. The way out would be a second binding
+  of that sampler, made by the translator. That is not done: every page would have to translate its kept shaders again.
 - **The pipelines kept from earlier runs** ([below](#pipelines)) stay good: a pipeline's key does not name its layout,
-  which follows from the shaders. The GPU's own cache of compiled shaders is not asked for anything new either: a first
-  start with the new page after one with the old waited as long for its pipelines as a second start with the old (40
-  times, 48 ms in all, against 38 times, 39 ms).
+  which follows from the shaders. A shader that reads constants from storage buffers has a name of its own, so the
+  pipelines with such shaders are made once more. For the others the GPU's own cache of compiled shaders is not asked for
+  anything new either: a first start with the new page after one with the old waited as long for its pipelines as a
+  second start with the old (40 times, 48 ms in all, against 38 times, 39 ms).
 - **A buffer that is too small.** A constant buffer has 64 KiB behind it on the GPU, so what a shader declares always
   fits, unless the app binds a buffer it made for something else. WebGPU refused such a group, and the whole list of
   draws with it. Now that draw alone is left out, and the page says how many (`gpu skipped:`).
@@ -283,9 +293,13 @@ the pass has.
 
 The page says it at the end of a run; seven minutes of BioShock Remastered, with a save loaded: `gpu constants: 1712
 pipelines with a layout of their own, at most 10 constant buffers each, 8 with WebGPU's; 1631 bind groups of constants
-made for 25227020 draws`. `tests/run.sh d3d11cbsgfx` checks it on a program of our own (`fixtures/d3d11-many/offs.c`),
-`tests/run.sh pipelines` the layouts without a GPU. What it gives in a game:
+made for 25227020 draws` (before storage buffers were used). `tests/run.sh d3d11cbsgfx` checks it on a program of our own
+(`fixtures/d3d11-many/offs.c`), `d3d11viewsgfx` the compute pipelines (`fixtures/d3d11-views/views.c`), `tests/run.sh
+pipelines` the layouts without a GPU. What it gives in a game:
 [bioshock.md](bioshock.md#the-frame-rate-at-the-dock).
+
+In Shadow of the Tomb Raider (an M1, 1280x720, the same still view) the storage buffers and the compute pipelines took the
+bind groups made a frame from 906 to 224. The GPU is the limit there, 99 % busy: 29.8 frames a second before, 30.3 after.
 
 ### A frame captured and drawn again
 

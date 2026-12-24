@@ -9,7 +9,7 @@
 #   when a new game starts), each written once when made, and writes 64 of them twice a frame with DISCARD, an index
 #   buffer once, and a buffer of 1 MiB a square at a time with NO_OVERWRITE (MIB_MAX 128)
 # - fixtures/d3d11-many/offs.c draws with the same constant buffers at other places draw by draw, with up to 13 of them,
-#   turned round, left empty, in pieces, across two targets, and with one that is too small (MIB_MAX 24)
+#   one of 8 KiB among them, turned round, left empty, in pieces, across two targets, and with one that is too small (MIB_MAX 24)
 # - fixtures/d3d11-many/moves.c writes default vertex and index buffers of up to 512 bytes 416 times a frame with a draw
 #   after each write: they move to the slabs, 6 of them and one of every 4 made in a frame, and nothing waits (MIB_MAX 24)
 # - fixtures/d3d11-many/stays.c, 4 frames: copies with a moved buffer, buffers with another use, which must not move, and
@@ -29,7 +29,8 @@
 # chrome  each in headless Chrome (WebGPU), 12 frames, SW_GPU_VERIFY=1: all of expected-<program>.txt's lines (every
 #         cell of the frame read back right, its checksum), no WebGPU error, no write not reported. For offs also the
 #         page's counts (web/gpu/layouts.js): the pipelines with a layout of their own are those with no more constant
-#         buffers than the device allows, at most 4 bind groups more than those are made, and the draws with the buffer
+#         buffers than the device allows, uniform and storage ones together, at most 4 bind groups more than those are made
+#         (and 10 for the pipeline whose buffers change slots: they are in two slabs, in 11 orders), and the draws with the buffer
 #         that is too small are left out and counted.
 #         clears: the lists are cut after two of its three copies a frame.
 #         offs and moves also with --late: a buffer read back every 8 or 16 draws, in a batch of its own, each read back
@@ -74,15 +75,18 @@ moved() { stat "$1" ' \([0-9]*\) moved there'; }
 # large one, and the copies' target when the GPU is behind)
 moves_wrong() { case $prog in moves) [ "$(moved $1)" = 198 ] || echo "$(moved $1) buffers moved to the slabs, not 198";; stays) [ "$(moved $1)" = 2 ] || [ "$(moved $1)" = 3 ] || echo "$(moved $1) buffers moved to the slabs, not 2 or 3";; clears) [ "$(moved $1)" = 1 ] || echo "$(moved $1) buffers moved to the slabs, not 1";; *) [ "$(moved $1)" = 0 ] || echo "$(moved $1) buffers moved to the slabs, not 0";; esac; }
 fwaits() { stat "$1" ' frames, \([0-9]*\) in the most'; }
-# the page's line: "gpu constants: <own> pipelines with a layout of their own, at most <most> constant buffers each,
-# <auto> with WebGPU's; <made> bind groups of constants made for <set> draws"; offs has 15 pipelines: 13 with 1 to 13
-# constant buffers, one with 2 and one with 3. ('': as they should be)
+# the page's line: "gpu constants: <own> pipelines with a layout of their own, at most <most> constant buffers each
+# (<moved> with up to <more> more, read as storage buffers), <auto> with WebGPU's; <made> bind groups of constants made
+# for <set> draws"; offs has 16 pipelines: 13 with 1 to 13 constant buffers, one with 2, one with 3 and one with 13 of
+# which one is large. ('': as they should be)
 places() {
   local l; l=$(sed -n 's/^gpu constants: \([0-9]*\) .* at most \([0-9]*\) .*, \([0-9]*\) with .*; \([0-9]*\) bind groups .* for \([0-9]*\) draws.*/\1 \2 \3 \4 \5/p' "$1" | head -1)
+  local m; m=$(sed -n 's/^gpu constants: .*(\([0-9]*\) with up to \([0-9]*\) more, .*/\1 \2/p' "$1" | head -1)
   set -- "$1" $l; [ $# = 6 ] || { echo "no account of the constants"; return; }
-  local own=$(( ($3 < 13 ? $3 : 13) + 2 ))
-  [ $2 = $own ] && [ $4 = $((15 - own)) ] || { echo "$2 pipelines with a layout of their own and $4 without, not $own and $((15 - own))"; return; }
-  [ $5 -le $((own + 4)) ] && [ $6 -ge 1400 ] || { echo "$5 bind groups made for $6 draws"; return; }
+  set -- "$@" ${m:-0 0}; local lim=$(($3 + $8)); [ $lim -lt 13 ] || lim=13
+  local own=$((lim + 2 + (lim == 13))) moved=$(($3 < 13 ? lim - $3 + (lim == 13) : 0))
+  [ $2 = $own ] && [ $4 = $((16 - own)) ] && [ $7 = $moved ] || { echo "$2 pipelines with a layout of their own ($7 with storage buffers) and $4 without, not $own ($moved) and $((16 - own))"; return; }
+  [ $5 -le $((own + 4 + (lim == 13 ? 10 : 0))) ] && [ $6 -ge 1400 ] || { echo "$5 bind groups made for $6 draws"; return; }
   grep -q '^gpu skipped: {"its constants run past their buffer":96}' "$1" || echo "not 96 draws left out: $(grep '^gpu skipped' "$1")"
 }
 # --late: every copy right, and 16 lists owed at once ('': so it is)
