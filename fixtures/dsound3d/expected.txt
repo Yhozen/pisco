@@ -57,8 +57,17 @@ GetPosition says the deferred one: (0, 0, 4)
 2600 Hz: the listener's position 2 nearer deferred, then an immediate setting of another of its values: still a quarter
 2700 Hz: after CommitDeferredSettings: 2 away, half
 2800 Hz: a deferred position of the listener's overwritten by an immediate one, then committed: 4 away, a quarter
-SetPosition(not a number, 0, 0): 0x80070057
-SetVelocity(0, infinite, 0): 0x80070057
+SetPosition(not a number, 0, 0): 0x0, GetPosition: (no number, 0, 0)
+SetVelocity(0, infinite, 0): 0x0, GetVelocity: (0, infinite, 0)
+SetConeOrientation(0, 0, not a number): 0x0, GetConeOrientation: (0, 0, no number)
+the listener's SetPosition(not a number, three times): 0x0, GetPosition: (no number, no number, no number)
+the listener's SetVelocity(0, 0, not a number): 0x0, GetVelocity: (0, 0, no number)
+2820 Hz: after the five, as before them: 2 ahead, the cone turned away: a quarter, heard an octave up, at 5640 Hz
+the buffer's SetAllParameters, 4 ahead, its velocity and its cone's direction as they were set: 0x0, GetAllParameters: at (0, 0, 4), velocity (0, infinite, 0), cone toward (0, 0, no number)
+the listener's SetAllParameters, a rolloff factor of 2, its position and its velocity as they were set: 0x0
+2840 Hz: after the two: 4 ahead, a rolloff factor of 2, the cone turned away: a fourteenth, an octave up, at 5680 Hz
+deferred: SetPosition(0, not a number, 0): 0x0, the listener's SetRolloffFactor(1): 0x0
+2860 Hz: after CommitDeferredSettings: 4 ahead, the cone turned away: an eighth, an octave up, at 5720 Hz
 SetConeAngles(10, 400): 0x80070057
 SetConeOutsideVolume(1): 0x80070057, (-10001): 0x80070057
 SetMode(3): 0x80070057
@@ -66,19 +75,16 @@ the listener's SetOrientation with a top that is no number: 0x80070057
 SetDistanceFactor(0): 0x80070057, (infinite): 0x80070057
 SetRolloffFactor(-1): 0x80070057, (11): 0x80070057
 SetDopplerFactor(-1): 0x80070057, (11): 0x80070057
-the buffer's SetAllParameters, a velocity that is no number: 0x80070057
-an infinite position: 0x80070057
-a least distance that is no number: 0x80070057
+the buffer's SetAllParameters, a least distance that is no number: 0x80070057
 an outside angle of 400: 0x80070057
 an outside volume of +2000: 0x80070057
 a mode of 7: 0x80070057
-of the six, kept: nothing
-the listener's SetAllParameters, a velocity that is no number: 0x80070057
-an infinite front: 0x80070057
+of the four, kept: nothing
+the listener's SetAllParameters, a top that is no number: 0x80070057
 a distance factor of 0: 0x80070057
 a rolloff factor of -1: 0x80070057
 a Doppler factor of 11: 0x80070057
-of the five, kept: nothing
+of the four, kept: nothing
 2900 Hz: after them, 2 ahead as it was set: half
 the buffer's SetAllParameters, 4 ahead: 0x0
 the listener's SetAllParameters, a rolloff factor of 2: 0x0

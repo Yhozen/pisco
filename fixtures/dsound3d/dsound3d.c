@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // fixtures/dsound3d: DirectSound's 3D sound as a 32-bit Windows program drives it (tests/run.sh dsound3d): a primary
-// buffer made with DSBCAPS_CTRL3D and its listener, mono 3D buffers, their settings at once and deferred, what is
-// refused, the references of each interface. Each line it prints is a fact that does not depend on the machine's
-// speed. What is heard is in the recording (SW_AUDIO_WAV): a scene plays 150 ms of a tone of a frequency of its own
-// (a quarter of full scale, -15.1 dB), then 50 ms of silence, and prints "<Hz> Hz: <the scene>". tests/audio/tones.py
-// then lists a scene as one line with the levels of the two speakers, and a silent scene as none
-// (fixtures/dsound3d/tones.txt). The two scenes of the references are one sound of 400 ms, heard at two pitches.
+// buffer made with DSBCAPS_CTRL3D and its listener, mono 3D buffers, their settings at once and deferred, vectors
+// that are no numbers, what is refused, the references of each interface. Each line it prints is a fact that does
+// not depend on the machine's speed. What is heard is in the recording (SW_AUDIO_WAV): a scene plays 150 ms of a tone
+// of a frequency of its own (a quarter of full scale, -15.1 dB), then 50 ms of silence, and prints "<Hz> Hz: <the
+// scene>". tests/audio/tones.py then lists a scene as one line with the levels of the two speakers, and a silent
+// scene as none (fixtures/dsound3d/tones.txt). The two scenes of the references are one sound of 400 ms, heard at two
+// pitches.
 // Where an answer comes from is said at its part: Microsoft's documentation of DirectSound and, for the reference
-// counts, the two refusals of DirectSound 8's device and the limit of the Doppler shift, what Wine's tests of
-// dsound.dll expect of Windows. Where neither says and the answer is the runtime's own, that is said too. The lines
-// have not been compared with Wine (the machine they were made on had none).
+// counts, the two refusals of DirectSound 8's device, the limit of the Doppler shift and a position or an orientation
+// that is no number, what Wine's tests of dsound.dll expect of Windows. Where neither says and the answer is the
+// runtime's own, that is said too. The lines have not been compared with Wine (the machine they were made on had
+// none).
 // Wine's own dsound.dll is known to answer some of them otherwise, from its source: its 3D setters refuse no value
 // but a front and a top that are parallel, any immediate setting applies the object's deferred ones, it pans by
-// another law, and an interface released once more than it is held says 4294967295.
+// another law, it plays a source whose place is no number as if at the listener, and an interface released once more
+// than it is held says 4294967295.
 #define INITGUID
 #include <windows.h>
 #include <mmsystem.h>
@@ -61,6 +64,17 @@ static void hear(IDirectSoundBuffer *b, unsigned f, const char *what) {
   Sleep(150);
   IDirectSoundBuffer_Stop(b); Sleep(50);
   printf("%u Hz: %s\n", f, what);
+}
+// a float as text, one that is no number or infinite by its name (C libraries print those differently); a vector
+static const char *num(float v) {
+  static char text[8][24]; static int at; char *t = text[at++ & 7];
+  if (v != v) return "no number";
+  if (v - v != 0) return v > 0 ? "infinite" : "-infinite";
+  snprintf(t, sizeof text[0], "%g", v); return t;
+}
+static const char *vec(D3DVECTOR v) {
+  static char text[4][80]; static int at; char *t = text[at++ & 3];
+  snprintf(t, sizeof text[0], "(%s, %s, %s)", num(v.x), num(v.y), num(v.z)); return t;
 }
 static void show_ear(const char *what) {
   DS3DLISTENER l = {sizeof l}; HRESULT r = IDirectSound3DListener_GetAllParameters(ear, &l);
@@ -266,13 +280,54 @@ static void deferred(IDirectSoundBuffer *b, IDirectSound3DBuffer *b3) {
   IDirectSound3DBuffer_SetConeOutsideVolume(b3, 0, NOW);
 }
 
-// ---- what is refused. The single setters: a value that is no number, and the ranges on their pages. SetAllParameters
-// ("If the method fails, the return value may be DSERR_INVALIDPARAM"): the same of its structure, of which nothing is
-// then kept. Microsoft gives no range for the two distances and no order for the two angles: the last line is what
-// the runtime does with them, not known of Windows ----
+// ---- vectors that are no numbers. Wine's tests of dsound.dll expect of Windows that SetPosition, of a buffer and of
+// the listener, takes a position that is no number and that GetPosition gives it back. Microsoft gives no rule: it
+// says of a position's and a velocity's coordinates "DirectSound may adjust these values to prevent floating-point
+// overflow". The velocities, the cone's direction, infinity and SetAllParameters are taken here by analogy. What is
+// then heard is the runtime's own, not known of Windows: nothing of such a vector. The mixer goes on with the last
+// one that was numbers, and the rest of a structure is heard (Wine's dsound.dll: the source as if at the listener).
+// The source is 2 ahead, its cone turned away (half) and nearing at half the speed of sound (an octave up), so
+// that each vector, were it heard, would change the tone ----
+static void no_numbers(IDirectSoundBuffer *b, IDirectSound3DBuffer *b3) {
+  D3DVECTOR at = {0}; HRESULT r, r2;
+  IDirectSound3DBuffer_SetPosition(b3, 0, 0, 2, NOW); IDirectSound3DBuffer_SetVelocity(b3, 0, 0, -171.5f, NOW);
+  IDirectSound3DBuffer_SetConeAngles(b3, 90, 180, NOW); IDirectSound3DBuffer_SetConeOutsideVolume(b3, -600, NOW); IDirectSound3DBuffer_SetConeOrientation(b3, 0, 0, 1, NOW);
+  r = IDirectSound3DBuffer_SetPosition(b3, NOT_A_NUMBER, 0, 0, NOW); IDirectSound3DBuffer_GetPosition(b3, &at);
+  printf("SetPosition(not a number, 0, 0): 0x%lx, GetPosition: %s\n", r, vec(at));
+  r = IDirectSound3DBuffer_SetVelocity(b3, 0, PLUS_INFINITY, 0, NOW); IDirectSound3DBuffer_GetVelocity(b3, &at);
+  printf("SetVelocity(0, infinite, 0): 0x%lx, GetVelocity: %s\n", r, vec(at));
+  r = IDirectSound3DBuffer_SetConeOrientation(b3, 0, 0, NOT_A_NUMBER, NOW); IDirectSound3DBuffer_GetConeOrientation(b3, &at);
+  printf("SetConeOrientation(0, 0, not a number): 0x%lx, GetConeOrientation: %s\n", r, vec(at));
+  r = IDirectSound3DListener_SetPosition(ear, NOT_A_NUMBER, NOT_A_NUMBER, NOT_A_NUMBER, NOW); IDirectSound3DListener_GetPosition(ear, &at);
+  printf("the listener's SetPosition(not a number, three times): 0x%lx, GetPosition: %s\n", r, vec(at));
+  r = IDirectSound3DListener_SetVelocity(ear, 0, 0, NOT_A_NUMBER, NOW); IDirectSound3DListener_GetVelocity(ear, &at);
+  printf("the listener's SetVelocity(0, 0, not a number): 0x%lx, GetVelocity: %s\n", r, vec(at));
+  hear(b, 2820, "after the five, as before them: 2 ahead, the cone turned away: a quarter, heard an octave up, at 5640 Hz");
+  // (a structure with such vectors is taken, and the rest of it heard)
+  DS3DBUFFER p = {sizeof p}; IDirectSound3DBuffer_GetAllParameters(b3, &p);
+  p.vPosition.x = p.vPosition.y = 0; p.vPosition.z = 4; r = IDirectSound3DBuffer_SetAllParameters(b3, &p, NOW);
+  memset(&p, 0, sizeof p); p.dwSize = sizeof p; IDirectSound3DBuffer_GetAllParameters(b3, &p);
+  printf("the buffer's SetAllParameters, 4 ahead, its velocity and its cone's direction as they were set: 0x%lx, GetAllParameters: at %s, velocity %s, cone toward %s\n", r, vec(p.vPosition), vec(p.vVelocity), vec(p.vConeOrientation));
+  DS3DLISTENER l = {sizeof l}; IDirectSound3DListener_GetAllParameters(ear, &l);
+  l.flRolloffFactor = 2; r = IDirectSound3DListener_SetAllParameters(ear, &l, NOW);
+  printf("the listener's SetAllParameters, a rolloff factor of 2, its position and its velocity as they were set: 0x%lx\n", r);
+  hear(b, 2840, "after the two: 4 ahead, a rolloff factor of 2, the cone turned away: a fourteenth, an octave up, at 5680 Hz");
+  // (and the same of deferred settings when they are committed)
+  r = IDirectSound3DBuffer_SetPosition(b3, 0, NOT_A_NUMBER, 0, LATER); r2 = IDirectSound3DListener_SetRolloffFactor(ear, 1, LATER);
+  printf("deferred: SetPosition(0, not a number, 0): 0x%lx, the listener's SetRolloffFactor(1): 0x%lx\n", r, r2);
+  IDirectSound3DListener_CommitDeferredSettings(ear);
+  hear(b, 2860, "after CommitDeferredSettings: 4 ahead, the cone turned away: an eighth, an octave up, at 5720 Hz");
+  IDirectSound3DBuffer_SetPosition(b3, 0, 0, 2, NOW); IDirectSound3DBuffer_SetVelocity(b3, 0, 0, 0, NOW);
+  IDirectSound3DBuffer_SetConeAngles(b3, 360, 360, NOW); IDirectSound3DBuffer_SetConeOutsideVolume(b3, 0, NOW); IDirectSound3DBuffer_SetConeOrientation(b3, 0, 0, 1, NOW);
+  IDirectSound3DListener_SetPosition(ear, 0, 0, 0, NOW); IDirectSound3DListener_SetVelocity(ear, 0, 0, 0, NOW);
+}
+
+// ---- what is refused. The single setters: the ranges on their pages, and an orientation that is no number, which
+// Wine's tests expect Windows to refuse. SetAllParameters ("If the method fails, the return value may be
+// DSERR_INVALIDPARAM"): the same of its structure, of which nothing is then kept. Microsoft gives no range for the
+// two distances and no order for the two angles. A least distance that is no number is refused, as the single setter
+// refuses it, and the last line is what the runtime does with the rest: neither is known of Windows ----
 static void refused(IDirectSoundBuffer *b, IDirectSound3DBuffer *b3) {
-  printf("SetPosition(not a number, 0, 0): 0x%lx\n", IDirectSound3DBuffer_SetPosition(b3, NOT_A_NUMBER, 0, 0, NOW));
-  printf("SetVelocity(0, infinite, 0): 0x%lx\n", IDirectSound3DBuffer_SetVelocity(b3, 0, PLUS_INFINITY, 0, NOW));
   printf("SetConeAngles(10, 400): 0x%lx\n", IDirectSound3DBuffer_SetConeAngles(b3, 10, 400, NOW));
   printf("SetConeOutsideVolume(1): 0x%lx, (-10001): 0x%lx\n", IDirectSound3DBuffer_SetConeOutsideVolume(b3, 1, NOW), IDirectSound3DBuffer_SetConeOutsideVolume(b3, -10001, NOW));
   printf("SetMode(3): 0x%lx\n", IDirectSound3DBuffer_SetMode(b3, 3, NOW));
@@ -283,23 +338,20 @@ static void refused(IDirectSoundBuffer *b, IDirectSound3DBuffer *b3) {
 
   IDirectSound3DBuffer_SetPosition(b3, 0, 0, 2, NOW);
   DS3DBUFFER good = {sizeof good}, p; IDirectSound3DBuffer_GetAllParameters(b3, &good);
-  p = good; p.vVelocity.z = NOT_A_NUMBER; printf("the buffer's SetAllParameters, a velocity that is no number: 0x%lx\n", IDirectSound3DBuffer_SetAllParameters(b3, &p, NOW));
-  p = good; p.vPosition.x = PLUS_INFINITY; printf("an infinite position: 0x%lx\n", IDirectSound3DBuffer_SetAllParameters(b3, &p, NOW));
-  p = good; p.flMinDistance = NOT_A_NUMBER; printf("a least distance that is no number: 0x%lx\n", IDirectSound3DBuffer_SetAllParameters(b3, &p, NOW));
+  p = good; p.flMinDistance = NOT_A_NUMBER; printf("the buffer's SetAllParameters, a least distance that is no number: 0x%lx\n", IDirectSound3DBuffer_SetAllParameters(b3, &p, NOW));
   p = good; p.dwOutsideConeAngle = 400; printf("an outside angle of 400: 0x%lx\n", IDirectSound3DBuffer_SetAllParameters(b3, &p, NOW));
   p = good; p.dwInsideConeAngle = p.dwOutsideConeAngle = 0; p.lConeOutsideVolume = 2000; printf("an outside volume of +2000: 0x%lx\n", IDirectSound3DBuffer_SetAllParameters(b3, &p, NOW));
   p = good; p.dwMode = 7; printf("a mode of 7: 0x%lx\n", IDirectSound3DBuffer_SetAllParameters(b3, &p, LATER));
   p.dwSize = sizeof p; IDirectSound3DBuffer_GetAllParameters(b3, &p);
-  printf("of the six, kept: %s\n", memcmp(&p, &good, sizeof p) ? "something" : "nothing");
+  printf("of the four, kept: %s\n", memcmp(&p, &good, sizeof p) ? "something" : "nothing");
 
   DS3DLISTENER fine = {sizeof fine}, l; IDirectSound3DListener_GetAllParameters(ear, &fine);
-  l = fine; l.vVelocity.y = NOT_A_NUMBER; printf("the listener's SetAllParameters, a velocity that is no number: 0x%lx\n", IDirectSound3DListener_SetAllParameters(ear, &l, NOW));
-  l = fine; l.vOrientFront.z = PLUS_INFINITY; printf("an infinite front: 0x%lx\n", IDirectSound3DListener_SetAllParameters(ear, &l, NOW));
+  l = fine; l.vOrientTop.y = NOT_A_NUMBER; printf("the listener's SetAllParameters, a top that is no number: 0x%lx\n", IDirectSound3DListener_SetAllParameters(ear, &l, NOW));
   l = fine; l.flDistanceFactor = 0; printf("a distance factor of 0: 0x%lx\n", IDirectSound3DListener_SetAllParameters(ear, &l, NOW));
   l = fine; l.flRolloffFactor = -1; printf("a rolloff factor of -1: 0x%lx\n", IDirectSound3DListener_SetAllParameters(ear, &l, NOW));
   l = fine; l.flDopplerFactor = 11; printf("a Doppler factor of 11: 0x%lx\n", IDirectSound3DListener_SetAllParameters(ear, &l, LATER));
   l.dwSize = sizeof l; IDirectSound3DListener_GetAllParameters(ear, &l);
-  printf("of the five, kept: %s\n", memcmp(&l, &fine, sizeof l) ? "something" : "nothing");
+  printf("of the four, kept: %s\n", memcmp(&l, &fine, sizeof l) ? "something" : "nothing");
   hear(b, 2900, "after them, 2 ahead as it was set: half");
 
   p = good; p.vPosition.z = 4; printf("the buffer's SetAllParameters, 4 ahead: 0x%lx\n", IDirectSound3DBuffer_SetAllParameters(b3, &p, NOW));
@@ -395,6 +447,7 @@ int main(void) {
   cone(b, b3);
   doppler(b, b3);
   deferred(b, b3);
+  no_numbers(b, b3);
   refused(b, b3);
   overflow(b, b3);
   part_frames(b);
