@@ -153,6 +153,10 @@ SetFilePointerEx, 3 before the end, and where: 1 error 0, stands at 5, then read
 SetFilePointerEx, 1 before the start, and where: 0 error 131, stands at -7, then reads 1 'g'
 SetFilePointerEx, to 5000000000, and where: 1 error 0, stands at 5000000000, then reads 0 '-'
 written at 2, 6 before the end: "abXYefgh", 8 bytes
+WriteFile at an OVERLAPPED's offset 2: 1, 2 bytes, the file stands at 4
+WriteFile at an offset of all ones: 1, 2 bytes, the file has 10 and stands at 10
+ReadFile at offset 1: 1, 9 bytes "bXYefghij", status 0, 9 bytes
+ReadFile at the end: 0 error 38, 0 bytes
 VirtualAlloc, 512 MiB reserved at a time: four or more 0, one of them above 2 GiB 0
 OpenThread (this thread): a handle 1, its thread this one 1, closed 1
 OpenThread (no such thread): 0 error 87

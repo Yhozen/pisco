@@ -460,6 +460,17 @@ IMP(user32, GetKeyState) { // the key's state as of the messages read; bit 0 tog
   if ((u32)ARG(0) >= 1 && (u32)ARG(0) <= 6) { const u8 *b = input_mouse_buttons(); u32 v = (u32)ARG(0); int i = v == 1 ? 0 : v == 2 ? 1 : v == 4 ? 2 : -1; RET(i >= 0 && b[i] ? 0xFF80u : 0); return; }
   RET(s >= 0 && input_keys()[s] ? 0xFF80u : 0);
 }
+IMP(user32, GetKeyboardLayout) { RET(0x04090409); }   // US English
+// (code, type): MAPVK_VK_TO_VSC 0, MAPVK_VSC_TO_VK 1, MAPVK_VK_TO_CHAR 2, MAPVK_VSC_TO_VK_EX 3; as the 64-bit
+// runtime's MapVirtualKeyW (rt/windows-x64/desktop.c). 0 for a key the layout does not have
+IMP(user32, MapVirtualKeyA) {
+  u32 code = (u32)ARG(0), type = (u32)ARG(1);
+  if (type == 0) { int s = input_scan_of_vk(code == 0x10 ? 0xA0 : code == 0x11 ? 0xA2 : code == 0x12 ? 0xA4 : code); RET(s < 0 ? 0 : (u32)s & 0x7F); return; }
+  if (type == 1) { RET(code < 0x80 ? message_vk(code) : 0); return; }
+  if (type == 3) { RET(code < 0x80 ? input_vk_of_scan(code) : 0); return; }
+  if (type == 2) { int s = input_scan_of_vk(code); u32 ch = s < 0 ? 0 : input_char_of((u32)s, 0, 0); RET(ch >= 'a' && ch <= 'z' ? ch - 32 : ch); return; }
+  RET(0);
+}
 // (key): bit 15 while the key (or mouse button) is down now; bit 0 (pressed since the last call) is not kept
 IMP(user32, GetAsyncKeyState) {
   pump_input(); u32 vk = (u32)ARG(0) & 0xFF;
@@ -493,6 +504,16 @@ IMP(user32, SetMenu) {
   if (!window_of(ARG(0))) { SET_LAST_ERROR(1400); RET(0); return; }   // ERROR_INVALID_WINDOW_HANDLE
   if (ARG(1)) { SET_LAST_ERROR(1401); RET(0); return; }                // ERROR_INVALID_MENU_HANDLE
   RET(1);
+}
+// (hwnd, WINDOWPLACEMENT *: its size 44, flags, show command, minimised and maximised places, normal rectangle): a
+// window is shown as it is, or maximised, never minimised; its rectangle now is the normal one
+IMP(user32, GetWindowPlacement) {
+  Window *w = window_of(ARG(0)); u64 p = ARG(1);
+  if (!w) { SET_LAST_ERROR(1400); RET(0); return; }
+  if (!p || M32(p) != 44) { SET_LAST_ERROR(87); RET(0); return; }
+  M32(p + 4) = 0; M32(p + 8) = w->style & 0x01000000 ? 3 : 1;   // shown maximised, shown normal
+  for (u32 i = 12; i < 28; i += 4) M32(p + i) = 0xFFFFFFFFu;     // (-1, -1): no minimised nor maximised place kept
+  put_rect(p + 28, w->x, w->y, w->x + w->w, w->y + w->h); RET(1);
 }
 IMP(user32, IsZoomed) { Window *w = window_of(ARG(0)); RET(w && (w->style & 0x01000000) != 0); }   // WS_MAXIMIZE
 IMP(user32, GetDlgCtrlID) { Window *w = window_of(ARG(0)); RET(w ? w->id : 0); }
@@ -679,6 +700,9 @@ IMP(user32, CreateDialogParamW) { no_dialog(c, 0); }
 IMP(user32, CreateDialogIndirectParamA) { no_dialog(c, 0); }
 IMP(user32, DialogBoxParamA) { no_dialog(c, 0xFFFFFFFFu); }
 IMP(user32, DialogBoxParamW) { no_dialog(c, 0xFFFFFFFFu); }
+// (there is no dialog, so its functions are given a window that is none: ERROR_INVALID_WINDOW_HANDLE)
+IMP(user32, EndDialog) { SET_LAST_ERROR(1400); RET(0); }
+IMP(user32, GetDlgItem) { SET_LAST_ERROR(window_of(ARG(0)) ? 1421 : 1400); RET(0); }   // ERROR_CONTROL_ID_NOT_FOUND: a window has no controls
 // ---- the system's colours: Windows' classic scheme (COLOR_SCROLLBAR 0 ... COLOR_MENUBAR 30), as 0x00bbggrr ----
 static const u32 sys_colors[31] = {
   0xC8D0D4, 0xA56E3A, 0x6A240A, 0x808080, 0xC8D0D4, 0xFFFFFF, 0x000000, 0x000000, 0x000000, 0xFFFFFF,

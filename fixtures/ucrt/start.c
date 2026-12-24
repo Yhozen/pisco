@@ -3,7 +3,7 @@
 // (docs/rise-of-the-tomb-raider.md): descriptors that share a file (_dup2) and a standard stream reopened on a file
 // (freopen keeps its descriptor), printf's positional forms (_sprintf_p), _strlwr, a thread by _beginthread,
 // swscanf, strtok, strncat, _isatty, wcstoul, the classes of a double (_dtest, _dsign, _finite, _isnan), abs, and
-// set_terminate with the terminate() that calls its handler. It prints one line per check;
+// _access, wcstok_s, _wcsnicmp, _wcsupr, a float's class and sign, strtold, and set_terminate with the terminate() that calls its handler. It prints one line per check;
 // start.txt is what each function is documented to do (Microsoft's C runtime reference), checked by hand: it was not
 // run under Wine or Windows (there was neither on the machine it was written on). Its files are made in the current
 // folder and removed again. The last check ends the program from the terminate handler.
@@ -135,6 +135,21 @@ static void pictures(void) {
   SetLastError(0); int small = GetDateFormatA(LOCALE_USER_DEFAULT, 0, &at, "yyyy", t, 4); DWORD e1 = GetLastError(); int wrong = GetDateFormatA(LOCALE_USER_DEFAULT, 0, &none, "yyyy", t, 64); DWORD e2 = GetLastError();
   printf("its size: %d; too small: %d (error %lu); 30 February: %d (error %lu)\n", GetDateFormatA(LOCALE_USER_DEFAULT, 0, &at, "yyyy", 0, 0), small, e1, wrong, e2);
 }
+// functions added later, called through the import (the headers and the compiler answer some of them otherwise)
+__declspec(dllimport) short __cdecl _fdtest(float *);
+__declspec(dllimport) int __cdecl _fdsign(float);
+static void later(void) {
+  FILE *there = fopen("there.txt", "w"); fclose(there); errno = 0; int is = _access("there.txt", 0), rw = _access("there.txt", 6), e0 = errno, not = _access("not-there.txt", 0);
+  printf("_access: of a file %d, to read and write it %d (errno %d), of none %d (errno %d)\n", is, rw, e0, not, errno); remove("there.txt");
+  wchar_t *(__cdecl *volatile tok)(wchar_t *, const wchar_t *, wchar_t **) = wcstok_s; wchar_t list[] = L";one,;two;", *at = 0; const wchar_t *a = tok(list, L",;", &at), *b = tok(0, L",;", &at), *n = tok(0, L",;", &at), *m = tok(0, L",;", &at);
+  printf("wcstok_s: \"%ls\" \"%ls\", then %ls, %ls", a, b, n ? n : L"NULL", m ? m : L"NULL"); at = 0; errno = 0; n = tok(0, L",", &at); printf("; no text and no place: %ls (errno %d)\n", n ? n : L"NULL", errno);
+  int (__cdecl *volatile nicmp)(const wchar_t *, const wchar_t *, size_t) = _wcsnicmp; wchar_t *(__cdecl *volatile upper)(wchar_t *) = _wcsupr; wchar_t s[] = L"MiXeD Case 123";
+  printf("_wcsnicmp: %d %d %d %d %d", nicmp(L"Lara", L"lARD", 3), nicmp(L"Lara", L"lARD", 4) < 0, nicmp(L"b", L"A", 1) > 0, nicmp(L"ab", L"AB", 9), nicmp(L"a", L"b", 0)); printf("; _wcsupr: \"%ls\"\n", upper(s));
+  static const char *const name[] = {"0", "-1.5", "1e-40", "infinity", "a NaN", "-0"}; volatile float v[] = {0.0f, -1.5f, 1e-40f, HUGE_VALF, HUGE_VALF * 0.0f, -0.0f};
+  printf("a float's class and sign, by _fdtest and _fdsign:"); for (int i = 0; i < 6; i++) { float f = v[i]; printf(" %s: %d", name[i], _fdtest(&f)); if (i != 4) printf(" %s", _fdsign(f) ? "negative" : "not"); printf(i < 5 ? ";" : "\n"); }
+  double (__cdecl *told)(const char *, char **) = (double (__cdecl *)(const char *, char **))GetProcAddress(GetModuleHandleA("ucrtbase.dll"), "strtold"); char *end = 0; double d = told ? told(" -12.5e1x", &end) : 0;   // (a long double is a double in Microsoft's C)
+  printf("strtold: %.3f, then \"%s\"; of no number %.1f\n", d, end ? end : "?", told ? told("x", 0) : -1);
+}
 static void numbers(void) {
   volatile double v[] = {0.0, -1.5, 1e-310, HUGE_VAL, -HUGE_VAL * 0.0, -0.0};
   static const char *const name[] = {"0", "-1.5", "1e-310", "infinity", "a NaN", "-0"};
@@ -142,6 +157,23 @@ static void numbers(void) {
   printf("a double's class, by _dtest, _finite, _isnan, _dsign:");
   for (int i = 0; i < 6; i++) { double d = v[i]; printf(" %s: %d %d %d", name[i], _dtest(&d), finite(d) != 0, nan(d) != 0); if (i != 4) printf(" %s", _dsign(d) ? "negative" : "not"); printf(i < 5 ? ";" : "\n"); }
   printf("abs: %d %d %d\n", absolute(-7), absolute(7), absolute(-2147483647));
+}
+
+// 64-bit integers as arguments and results: two places on the stack and two registers in a 32-bit program
+static void wide_numbers(void) {
+  char *end, t[8]; long long a = _strtoi64("-5000000000x", &end, 10); printf("_strtoi64 %lld, then \"%s\"", a, end);
+  printf(" %lld; _strtoui64 %llu\n", _strtoi64("0x1ffffffff", 0, 0), _strtoui64("18446744073709551615", 0, 10));
+  int f = _open("start-wide.txt", _O_CREAT | _O_TRUNC | _O_RDWR | _O_BINARY, 0600); _write(f, "abcdefgh", 8); char c = '?';
+  long long at = _lseeki64(f, 2, SEEK_SET); _read(f, &c, 1); printf("_lseeki64: 2 from the start %lld '%c'", at, c);
+  at = _lseeki64(f, -3, SEEK_END); _read(f, &c, 1); printf(", 3 before the end %lld '%c'", at, c); at = _lseeki64(f, -4, SEEK_CUR); _read(f, &c, 1); printf(", 4 back %lld '%c'", at, c);
+  at = _lseeki64(f, 5000000000LL, SEEK_SET); printf(", past 4 GiB %lld", at); errno = 0; at = _lseeki64(f, -1, SEEK_SET); printf(", before the start %lld errno %d; _filelengthi64 %lld", at, errno, _filelengthi64(f)); _close(f);
+  errno = 0; at = _lseeki64(99, 0, SEEK_CUR); printf("; no such file %lld errno %d %lld\n", at, errno, _filelengthi64(99));
+  FILE *s = fopen("start-wide.txt", "rb"); int r = _fseeki64(s, -3, SEEK_END); at = _ftelli64(s); printf("_fseeki64: 3 before the end %d, _ftelli64 %lld, '%c'", r, at, fgetc(s)); r = _fseeki64(s, 1, SEEK_SET); printf(", to 1 %d '%c'", r, fgetc(s));
+  r = _fseeki64(s, 5000000000LL, SEEK_SET); at = _ftelli64(s); printf(", past 4 GiB %d %lld", r, at); r = _fseeki64(s, -1, SEEK_SET); printf(", before the start %d\n", r); fclose(s); remove("start-wide.txt");
+  __time64_t now, given = _time64(&now); struct tm when = {.tm_year = 200, .tm_mday = 1}; __time64_t later = _mktime64(&when);
+  printf("_time64: %s; _mktime64, the year 2100: %s", given == now && now > 1700000000 && now < 100000000000LL ? "the same both ways" : "differs", later > 4102400000LL && later < 4102500000LL ? "right to a day" : "wrong");
+  when = (struct tm){.tm_year = 40}; later = _mktime64(&when); printf(", 1940: %lld; _difftime64 %.0f %.0f\n", later, _difftime64(5000000000LL, 1), _difftime64(1, 5000000000LL));
+  strcpy(t, "zzzzzzz"); errno_t cut = strncpy_s(t, 5, "abcdefgh", _TRUNCATE); printf("strncpy_s, what fits: %d \"%s\"", cut, t); errno_t small = strncpy_s(t, 5, "abcdefgh", 6); printf(", no room: %d \"%s\"", small, t); errno_t all = strncpy_s(t, 5, "abc", _TRUNCATE); printf(", all of it: %d \"%s\"\n", all, t);
 }
 
 static HANDLE ran;
@@ -163,7 +195,9 @@ int main(int argc, char **argv) {
   strings();
   more_strings();
   number_texts(); pictures();
+  later();
   numbers();
+  wide_numbers();
   threads();
   terminate_handler first = set_terminate(other), second = set_terminate(handler);
   printf("set_terminate: %s before, then the one it was given\n", !first && second == other ? "none" : "another");

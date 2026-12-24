@@ -11,6 +11,7 @@
 //   node tests/explicit.mjs
 import { startExplicit } from '../web/gpu/explicit.js';
 import { GPU } from '../web/gpu/cmd.gen.js';
+import { FrameBudget, pipelinePolicy, pipelineStats } from '../web/gpu/pipelines.js';
 import { leave } from '../web/leave.mjs';
 let failed = 0;
 const say = (ok, what, more = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'}  ${what}${ok ? '' : `: ${more}`}`); if (!ok) failed = 1; };
@@ -32,9 +33,9 @@ const device = {
     writeTexture({ texture: t, mipLevel = 0, origin = {} }, bytes, { offset = 0 } = {}, size) { const x = Array.isArray(origin) ? origin[0] : origin.x ?? 0, w = Array.isArray(size) ? size[0] : size.width, v = String(new Uint8Array(bytes.buffer ?? bytes, (bytes.byteOffset ?? 0) + offset, 1)[0]);
       if (x === 0) t.texels[mipLevel][0] = v; if (x + w >= t.width >> mipLevel) t.texels[mipLevel][1] = v; } },
 };
-const buf = new ArrayBuffer(1 << 16), g = { buf, u8: new Uint8Array(buf), u32: new Uint32Array(buf), i32: new Int32Array(buf), f32: new Float32Array(buf), refresh() {} }, res = new Map(), stats = {}, logged = [];
-const e = startExplicit({ device, g, res, view: (r) => ({ texture: r.gpu }), writeBuf() {}, log: (t) => logged.push(t), stats, texelBytes: () => 4,
-  tables: { FORMATS: { 87: 'bgra8unorm' }, VERTEX_FORMATS: {}, BLEND: [], BLEND_OP: [], COMPARE: [], TOPOLOGY: {}, ADDRESS: [] } });
+const buf = new ArrayBuffer(1 << 16), g = { buf, u8: new Uint8Array(buf), u32: new Uint32Array(buf), i32: new Int32Array(buf), f32: new Float32Array(buf), refresh() {} }, res = new Map(), stats = {}, logged = [], pipes = pipelineStats();
+const e = startExplicit({ device, g, res, ring: { at: 0, ahead() {} }, budget: new FrameBudget(pipelinePolicy('wait'), pipes), pipes, view: (r) => ({ texture: r.gpu }), writeBuf() {}, log: (t) => logged.push(t), stats, texelBytes: () => 4,
+  tables: { FORMATS: { 87: 'bgra8unorm' }, VERTEX_FORMATS: {}, BLEND: [], BLEND_OP: [], COMPARE: [], STENCIL_OP: [], TOPOLOGY: {}, ADDRESS: [] } });
 const record = (op, ...words) => { g.u32.set(words, 4); return e.handle(op, 16); };
 // (what backend.js keeps of a texture made from its record)
 const texture = (id, { mips = 1, flags = 0, format = 'rgba8unorm' } = {}) => { const made = { size: { width: 8, height: 8 }, mipLevelCount: mips }, r = { id, dim: 2, format, width: 8, height: 8, depth: 1, samples: 1, mips, flags, made, gpu: gpuTexture(made), views: new Map() }; res.set(id, r); return r; };
@@ -42,6 +43,7 @@ const destroy = (r) => { res.delete(r.id); if (!e.retire(r)) r.gpu.destroy(); };
 const write = (id, value, { mip = 0, x = 0, w = 8 >> mip, h = 8 >> mip } = {}) => record(GPU.R_WRITE_TEXTURE, id, mip, x, 0, 0, w, h, 1, 4 * w, ...new Array(w * h).fill(value));
 await record(GPU.R_SHADER, 10, 4, 0x20202020); await record(GPU.R_SHADER, 11, 4, 0x20202020); record(GPU.R_SAMPLER, 20, 1, 1, 1, 1, 1, 1, 1, 0);
 await record(GPU.R_PIPELINE, 30, 10, 11, 4, 0, 0, 87, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, GPU.BIND_UNIFORM, 16, 1, GPU.BIND_TEXTURE_2D, 0, 2, GPU.BIND_TEXTURE_2D, 0, 3, GPU.BIND_SAMPLER, 0);
+await stats.explicit.ready();   // (the pipeline is made: a draw does not wait)
 const target = texture(1, { flags: 1, format: 'bgra8unorm' }), white = texture(2);
 const pass = () => record(GPU.R_PASS, target.id, 0, 0, 0, 0, 0, 0, 0, 0, 0), draw = (id) => record(GPU.R_DRAW, 30, 0, 3, 1, 0, 0, 0, 0, 0, 0, 4, 16, 0, white.id, id, 20, 0, 0, 0, 0);
 const frame = (what) => { saw = []; submits = passes = 0; pass(); what(); e.flush(); return { saw, submits, passes }; };

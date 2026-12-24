@@ -11,6 +11,7 @@
 //   dcl_temps 1
 //   mul_sat r0.xy, -|v0.xyxx|, l(0.5, 2.0, 0, 0)
 //   ...
+// (a geometry shader's: dcl_inputprimitive point, dcl_outputtopology trianglestrip, dcl_maxout 4, its inputs v[0][1])
 // Operands: r0 v0 o0 x0[i] cb0[i] icb[i] t0 s0 u0 g0 l(...) oDepth null vThreadID and its kin, an index as [r0.x + 2]; a source's components a
 // swizzle (.x is .xxxx), a destination's a mask. A literal with a point, an exponent, inf or nan is a float, else an
 // integer, and 0x... its bits. Opcode suffixes: _sat, _z/_nz, _aoffimmi(u,v,w), resinfo's _uint/_rcpFloat,
@@ -18,6 +19,7 @@
 // Returns the container's bytes; assemble() throws with the line on anything it does not know.
 
 const OPS = {
+  cut: 0x09, emit: 0x13, emit_then_cut: 0x14, dcl_outputtopology: 0x5c, dcl_inputprimitive: 0x5d, dcl_maxout: 0x5e, emit_stream: 0x75, cut_stream: 0x76, emit_then_cut_stream: 0x77, dcl_stream: 0x8f, dcl_gsinstancecount: 0xce,
   add: 0x00, and: 0x01, break: 0x02, breakc: 0x03, case: 0x06, continue: 0x07, continuec: 0x08, default: 0x0a, deriv_rtx: 0x0b, deriv_rty: 0x0c,
   discard: 0x0d, div: 0x0e, dp2: 0x0f, dp3: 0x10, dp4: 0x11, else: 0x12, endif: 0x15, endloop: 0x16, endswitch: 0x17, eq: 0x18, exp: 0x19, frc: 0x1a,
   ftoi: 0x1b, ftou: 0x1c, ge: 0x1d, iadd: 0x1e, if: 0x1f, ieq: 0x20, ige: 0x21, ilt: 0x22, imad: 0x23, imax: 0x24, imin: 0x25, imul: 0x26, ine: 0x27,
@@ -45,6 +47,7 @@ const SV = { sv_position: 1, sv_clipdistance: 2, sv_culldistance: 3, sv_renderta
 const SIV = { position: 1, clip_distance: 2, cull_distance: 3, rendertarget_array_index: 4, viewport_array_index: 5, vertex_id: 6, primitive_id: 7, instance_id: 8,
   is_front_face: 9, sampleIndex: 10 };
 const INTERP = { constant: 1, linear: 2, 'linear centroid': 3, 'linear noperspective': 4, 'linear noperspective centroid': 5, 'linear sample': 6, 'linear noperspective sample': 7 };
+const PRIMITIVES = { point: 1, line: 2, triangle: 3, lineadj: 6, triangleadj: 7 }, TOPOLOGIES = { pointlist: 1, linestrip: 3, trianglestrip: 5 };
 const DIMS = { buffer: 1, texture1d: 2, texture2d: 3, texture2dms: 4, texture3d: 5, texturecube: 6, texture1darray: 7, texture2darray: 8, texture2dmsarray: 9, texturecubearray: 10 };
 const RET = { unorm: 1, snorm: 2, sint: 3, uint: 4, float: 5 };
 const XYZW = { x: 0, y: 1, z: 2, w: 3, r: 0, g: 1, b: 2, a: 3 };
@@ -80,6 +83,7 @@ function operand(text, kind) {
     return [tok >>> 0, ...vals];
   }
   if (s === 'null') return [(13 << 12) >>> 0];
+  if (s === 'm0') return [(16 << 12 | 1 << 20) >>> 0, 0];   // (a geometry shader's stream)
   if (s === 'oDepth') return [(1 | (12 << 12)) >>> 0];
   const th = /^(vThread\w+)(?:\.([xyzw]+))?$/.exec(s);
   if (th) {
@@ -172,7 +176,9 @@ export function assemble(text) {
     if (name === 'sample_info_uint') { ctl |= 1 << 11; name = 'sample_info'; }
     const body = [];
     if (name === 'dcl_immediateconstantbuffer') {
-      const vals = [...rest.matchAll(/\{([^{}]*)\}/g)].flatMap((m) => split(m[1]).map(literal));
+      // (rows(n): n rows made of their numbers, for a table too long to write down)
+      const made = /^rows\((\d+)\)$/.exec(rest.trim());
+      const vals = made ? Array.from({ length: 4 * made[1] }, (_, i) => Math.imul(i + 1, 0x9E3779B1) >>> 0) : [...rest.matchAll(/\{([^{}]*)\}/g)].flatMap((m) => split(m[1]).map(literal));
       code.push(0x35 | (3 << 11), vals.length + 2, ...vals);
       return;
     }
@@ -191,7 +197,9 @@ export function assemble(text) {
     if (op === undefined) throw new Error(`opcode ${name}`);
     const args = split(rest);
     switch (op) {
-      case 0x68: body.push(+args[0]); break;
+      case 0x68: case 0x5e: case 0xce: body.push(+args[0]); break;
+      case 0x5c: ctl |= TOPOLOGIES[args[0]] << 11; break;
+      case 0x5d: ctl |= PRIMITIVES[args[0]] << 11; break;
       case 0x69: { const r = /^x(\d+)\[(\d+)\]$/.exec(args[0]); body.push(+r[1], +r[2], +args[1]); break; }
       case 0x6a: for (const f of args[0].split('|').map((x) => x.trim())) ctl |= { refactoringallowed: 1, enabledoubleprecisionfloatops: 2, forceearlydepthstencil: 4, enablerawandstructuredbuffers: 8 }[f.toLowerCase()] << 11; break;
       case 0x59: if ((args[1] || 'immediateIndexed').toLowerCase() === 'dynamicindexed') ctl |= 1 << 11; body.push(...operand(args[0], 'src')); break;

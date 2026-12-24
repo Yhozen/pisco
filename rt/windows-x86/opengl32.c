@@ -26,8 +26,8 @@
 //                 as they came where the device reads them (kept_blocks); its base format (GL_RGB, GL_RGBA,
 //                 GL_ALPHA, ...) is kept for the texture environment, which reads only the components the format has.
 //  Clears         a glClear the scissor rectangle or a mask cuts is drawn as a rectangle; a whole one begins a pass.
-//  Stencil        the test is part of the pipeline's record, its reference too (WebGPU sets it for the pass: the
-//                 back end shares a pipeline among them): one reference and one pair of masks for both faces.
+//  Stencil        the test is part of the pipeline's record, its reference of each draw's: one reference and one pair
+//                 of masks for both faces.
 //  Not covered (said once, and the draw goes on without it, or is left out): lighting, display lists, the
 //  accumulation buffer, polygon modes other than GL_FILL, textures of types other than GL_UNSIGNED_BYTE, copies of
 //  the window into a cube map's face or a level other than 0, texture coordinates generated from the normal
@@ -313,27 +313,27 @@ static u32 sampler(Tex *t) {
 // offscreen: the target is a texture (copy_into), which has no depth buffer
 typedef struct {
   u32 vs, fs; u8 topology, cull, front, write_mask, blend, src, dst, src_a, dst_a, depth_compare, depth_write, units, cubes, offscreen; u16 attribs; s32 bias; u32 slope, block;
-  u8 stencil, sref, sread, swrite, sfront[4], sback[4];   // the stencil test (0: none): the reference, the masks, a face's comparison and three operations
+  u16 stencil[2]; u8 stencil_read, stencil_write, stencil_on, pad;   // the front faces' and the back faces' stencil test, as GPU_R_PIPELINE packs them
 } PipelineKey;
-_Static_assert(sizeof(PipelineKey) == 48, "PipelineKey has no hidden padding");
+_Static_assert(sizeof(PipelineKey) == 44, "PipelineKey has no hidden padding");
 // State that changes nothing of what is drawn leaves the key, so that it makes no pipeline of its own: blending where
 // no colour is written, or by one and zero; a depth bias where depth is neither tested nor written; a stencil test that
 // always passes and changes nothing (id Tech 4 leaves one on while it fills the depth buffer); which side is the front
 // where the two are drawn alike. (The alpha test's is settled in the draw: it is the fragment stage's.)
 static void settle(PipelineKey *k) {
-  static const u8 passes[4] = {8, 1, 1, 1};   // always; keep, keep, keep
+  enum { PASSES = 0x8111 };   // always; keep, keep, keep
   if (!k->write_mask || (k->src == 2 && k->dst == 1 && k->src_a == 2 && k->dst_a == 1)) k->blend = k->src = k->dst = k->src_a = k->dst_a = 0;
   if (k->depth_compare == 8 && !k->depth_write) { k->bias = 0; k->slope = 0; }
-  if (k->stencil && !memcmp(k->sfront, passes, 4) && !memcmp(k->sback, passes, 4)) { k->stencil = k->sref = k->sread = k->swrite = 0; memset(k->sfront, 0, 4); memset(k->sback, 0, 4); }
-  if (!k->cull && !memcmp(k->sfront, k->sback, 4)) k->front = 0;
+  if (k->stencil[0] == PASSES && k->stencil[1] == PASSES) k->stencil[0] = k->stencil[1] = k->stencil_read = k->stencil_write = k->stencil_on = 0;
+  if (!k->cull && k->stencil[0] == k->stencil[1]) k->front = 0;
 }
 typedef struct { PipelineKey key; u32 id; } Pipeline;
 static Pipeline *pipelines; static u32 pipeline_count;
 static u32 pipeline(const PipelineKey *k) {
   for (u32 i = 0; i < pipeline_count; i++) if (!memcmp(&pipelines[i].key, k, sizeof *k)) return pipelines[i].id;
-  u32 w[GPU_PIPELINE_WORDS + 3 + 6 * UNITS + 2 + 4 * ATTRIBS + GPU_PIPELINE_STENCIL_WORDS], n = GPU_PIPELINE_WORDS, id = next_id++, units = __builtin_popcount(k->units);
+  u32 w[GPU_PIPELINE_WORDS + 3 + 6 * UNITS + 2 + 4 * ATTRIBS + 3], n = GPU_PIPELINE_WORDS, id = next_id++, units = __builtin_popcount(k->units);
   u32 head[GPU_PIPELINE_WORDS] = {id, k->vs, k->fs, k->topology, k->cull, k->front, DXGI_BGRA8, k->write_mask, k->blend, k->src, k->dst, 1, k->src_a, k->dst_a, 1,
-    k->offscreen ? 0 : DXGI_D24S8, k->depth_compare, k->depth_write, (u32)k->bias, k->slope, 1 + 2 * units, 1, k->attribs ? __builtin_popcount(k->attribs) : 4, 0};
+    k->offscreen ? 0 : DXGI_D24S8, k->depth_compare, k->depth_write, (u32)k->bias, k->slope, 1 + 2 * units, 1, k->attribs ? __builtin_popcount(k->attribs) : 4, k->stencil_on};
   memcpy(w, head, sizeof head);
   w[n++] = 0; w[n++] = GPU_BIND_UNIFORM; w[n++] = k->block;
   for (u32 i = 0; i < UNITS; i++) if (k->units & (1u << i)) { w[n++] = 1 + 2 * i; w[n++] = (k->cubes >> i & 1) ? GPU_BIND_TEXTURE_CUBE : GPU_BIND_TEXTURE_2D; w[n++] = 0; w[n++] = 2 + 2 * i; w[n++] = GPU_BIND_SAMPLER; w[n++] = 0; }
@@ -346,11 +346,7 @@ static u32 pipeline(const PipelineKey *k) {
                        {GL_LOC_TEX0, 0, offsetof(GlVertex, tex0), DXGI_R32G32B32A32_FLOAT}, {GL_LOC_TEX1, 0, offsetof(GlVertex, tex1), DXGI_R32G32B32A32_FLOAT}};
     memcpy(w + n, attrs, sizeof attrs); n += 16;
   }
-  if (k->stencil) {
-    w[n++] = 1; w[n++] = k->sref; w[n++] = k->sread; w[n++] = k->swrite;
-    for (int i = 0; i < 4; i++) w[n++] = k->sfront[i];
-    for (int i = 0; i < 4; i++) w[n++] = k->sback[i];
-  }
+  if (k->stencil_on) { w[n++] = k->stencil[0]; w[n++] = k->stencil[1]; w[n++] = k->stencil_read | (u32)k->stencil_write << 8; }
   rec(GPU_R_PIPELINE, w, n);
   pipelines = realloc(pipelines, (pipeline_count + 1) * sizeof *pipelines); pipelines[pipeline_count++] = (Pipeline){*k, id};
   return id;
@@ -618,19 +614,17 @@ static void combine_key(GlCombine *k, const Combine *m) {
   if (k->mode_rgb == GL_COMBINE_DOT3_RGBA) { k->mode_a = 0; return; }   // (its dot product is the alpha too; the alpha's scale counts)
   for (u32 j = 0; j < args[k->mode_a]; j++) { k->src_a[j] = (u8)(m->src_a[j] == 0x1702 ? GL_SOURCE_TEXTURE : m->src_a[j] - 0x8576 + GL_SOURCE_CONSTANT) & 3; k->op_a[j] = m->op_a[j] == 0x0303 ? GL_OPERAND_ONE_MINUS_ALPHA : GL_OPERAND_ALPHA; }
 }
-// a face's stencil test as the pipeline's record has it (d3d12_cmd.h): the comparison and the three operations
-static u8 stencil_op(u32 op) {
+// a face's stencil test as the pipeline's record has it (d3d12_cmd.h): the three operations and the comparison
+static u32 stencil_op(u32 op) {
   switch (op) { case 0: return 2; case 0x1E01: return 3; case 0x1E02: return 4; case 0x1E03: return 5; case 0x150A: return 6; case 0x8507: return 7; case 0x8508: return 8; default: return 1; }
 }
 static int stencil_compares(const Stencil *s) { return s->func != GL_NEVER && s->func != GL_NEVER + 7; }   // reads the reference through the mask
 static int stencil_refers(const Stencil *s) { return stencil_compares(s) || s->fail == 0x1E01 || s->zfail == 0x1E01 || s->zpass == 0x1E01; }   // (GL_REPLACE writes it)
-static void stencil_key(u8 *k, const Stencil *s) {
-  k[0] = (u8)(s->func - GL_NEVER + 1); k[1] = stencil_op(s->fail); k[2] = stencil_op(s->zfail); k[3] = stencil_op(s->zpass);
-}
+static u16 stencil_key(const Stencil *s) { return (u16)(stencil_op(s->fail) | stencil_op(s->zfail) << 4 | stencil_op(s->zpass) << 8 | (s->func - GL_NEVER + 1) << 12); }
 // Draws `n` indices (into `verts`, `nv` of them, `stride` bytes each) with the state as it is. `vp`: the vertex
 // program the vertices were packed for (pack_attribs), or 0: they are GlVertex. `own`: a draw of this file's own (a
-// clear, glDrawPixels) gives its pipeline key, uniforms and texture instead.
-typedef struct { PipelineKey pk; GlUniforms u; u32 texture, samp; u8 base; } Own;
+// clear, glDrawPixels) gives its pipeline key, uniforms, texture and stencil reference instead.
+typedef struct { PipelineKey pk; GlUniforms u; u32 texture, samp; u8 base, ref; } Own;
 static void draw(u32 mode, const void *verts, u32 stride, u32 nv, const u32 *idx, u32 n, const Own *own, Prog *vp) {
   if (!gl.current || !nv || !n) return;
   if (gl.lighting) UNSURE_ONCE("OpenGL: lighting is not drawn (the vertex colours are used)");
@@ -639,8 +633,8 @@ static void draw(u32 mode, const void *verts, u32 stride, u32 nv, const u32 *idx
   if (!gl.pass_open) begin_pass(0);
   if (!own) set_view();
   static _Alignas(8) u8 block[16 * (GL_ARB_VERTEX_AT + GL_ARB_VERTEX_SLOTS)];
-  PipelineKey pk; GlUniforms *u = (GlUniforms *)block; u32 bind[2 * UNITS], nb = 0;
-  if (own) { pk = own->pk; *u = own->u; pk.vs = vertex_shader(); pk.block = sizeof *u; if (pk.units) { bind[nb++] = own->texture; bind[nb++] = own->samp; } }
+  PipelineKey pk; GlUniforms *u = (GlUniforms *)block; u32 bind[2 * UNITS], nb = 0, stencil_ref = 0;
+  if (own) { pk = own->pk; stencil_ref = own->ref; *u = own->u; pk.vs = vertex_shader(); pk.block = sizeof *u; if (pk.units) { bind[nb++] = own->texture; bind[nb++] = own->samp; } }
   else {
     Prog *fp = gl.fp_on ? prog_of(gl.fp_bound, 0) : 0;
     int alpha = gl.alpha_test && gl.alpha_func != GL_NEVER + 7 ? (int)(gl.alpha_func - GL_NEVER + 1) : 0;   // (GL_ALWAYS is no test)
@@ -699,9 +693,9 @@ static void draw(u32 mode, const void *verts, u32 stride, u32 nv, const u32 *idx
       const Stencil *ref = stencil_refers(f) || !stencil_refers(b) ? f : b, *read = stencil_compares(f) || !stencil_compares(b) ? f : b;
       if ((stencil_refers(f) && stencil_refers(b) && (u8)b->ref != (u8)f->ref) || (stencil_compares(f) && stencil_compares(b) && (u8)b->mask != (u8)f->mask) || (u8)b->write != (u8)f->write)
         UNSURE_ONCE("OpenGL: a stencil reference or mask of the back faces that is not the front faces'");
-      pk.stencil = 1; pk.sref = stencil_refers(ref) ? (u8)ref->ref : 0; pk.sread = stencil_compares(read) ? (u8)read->mask : 255; pk.swrite = (u8)f->write;
-      stencil_key(pk.sfront, f); stencil_key(pk.sback, b);
-      if (topology != 4) memcpy(pk.sback, pk.sfront, 4);   // points and lines are front faces
+      pk.stencil_on = 1; pk.stencil_read = stencil_compares(read) ? (u8)read->mask : 255; pk.stencil_write = (u8)f->write;
+      pk.stencil[0] = stencil_key(f); pk.stencil[1] = topology == 4 ? stencil_key(b) : pk.stencil[0];   // (points and lines are front faces)
+      if (stencil_refers(ref)) stencil_ref = ref->ref & 255;
     }
   }
   pk.topology = topology;
@@ -713,7 +707,7 @@ static void draw(u32 mode, const void *verts, u32 stride, u32 nv, const u32 *idx
   u32 pid = pipeline(&pk);
   u32 words = GPU_DRAW_WORDS + 2 + nb + 1;
   u8 *p = rt_gpu_rec_begin(GPU_R_DRAW, 4 * words + pk.block); u32 *w = (u32 *)p;
-  u32 head[GPU_DRAW_WORDS] = {pid, GPU_DRAW_INDEXED | GPU_DRAW_INDEX32, nl, 1, 0, 0, 0, ib, iat, 1, 1 + nb, pk.block};
+  u32 head[GPU_DRAW_WORDS] = {pid, GPU_DRAW_INDEXED | GPU_DRAW_INDEX32 | stencil_ref << GPU_DRAW_STENCIL_REF_SHIFT, nl, 1, 0, 0, 0, ib, iat, 1, 1 + nb, pk.block};
   memcpy(w, head, sizeof head);
   u32 k = GPU_DRAW_WORDS;
   w[k++] = vb; w[k++] = at;
@@ -1285,10 +1279,10 @@ IMP(opengl32, glClear) {
   o.pk.fs = fs; o.pk.topology = 4; o.pk.front = 1; o.pk.depth_compare = 8;
   o.pk.write_mask = (mask & GL_COLOR_BUFFER_BIT) ? gl.color_mask : 0; o.pk.depth_write = (mask & GL_DEPTH_BUFFER_BIT) && gl.depth_mask;
   if ((mask & GL_STENCIL_BUFFER_BIT) && swrite) {   // every pixel of the rectangle passes, and the clear value replaces what the mask lets it
-    o.pk.stencil = 1; o.pk.sref = (u8)gl.clear_stencil; o.pk.sread = 255; o.pk.swrite = swrite;
-    memcpy(o.pk.sfront, (u8[4]){8, 3, 3, 3}, 4); memcpy(o.pk.sback, o.pk.sfront, 4);
+    o.pk.stencil_on = 1; o.pk.stencil_read = 255; o.pk.stencil_write = swrite; o.ref = (u8)gl.clear_stencil;
+    o.pk.stencil[0] = o.pk.stencil[1] = 0x8333;   // always; replace, replace, replace
   }
-  if (!o.pk.write_mask && !o.pk.depth_write && !o.pk.stencil) return;
+  if (!o.pk.write_mask && !o.pk.depth_write && !o.pk.stencil_on) return;
   float x0 = gl.scissor ? (float)gl.sc[0] : 0, y0 = gl.scissor ? (float)gl.sc[1] : 0, x1 = gl.scissor ? x0 + (float)gl.sc[2] : (float)gl.width, y1 = gl.scissor ? y0 + (float)gl.sc[3] : (float)gl.height;
   own_quad(&o, x0, y0, x1, y1, (float)gl.clear_depth, gl.clear_color);
   stat.clears_drawn++;

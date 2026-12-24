@@ -9,15 +9,18 @@
 //   (Direct3D 9's: a buffer made and destroyed, a mark): it gives the ring's reader no promise for them (ring.js run),
 //   so the writer is woken a few times for 3,000 of them, not once a record; its trace (SW_GPU_TRACE) has the lines it
 //   had, and SW_GPU_TRACE_FRAME=1 only those between presents 1 and 2
-// - a pipeline record that goes on with the stencil test: the null back end takes it with no trace asked for, and finds
-//   one whose depth format has no stencil; the page's (web/gpu/explicit.js, on a device that only notes what it is
-//   asked) makes one GPU pipeline for records that differ in the stencil reference only, and sets a pipeline and a
-//   reference in a pass when they change
+// - a pipeline with the stencil test: the null back end finds one whose depth format has no stencil; the page's
+//   (web/gpu/explicit.js, on a device that only notes what it is asked) sets a pipeline and a draw's stencil reference
+//   in a pass when they change
+// - a pipeline whose fragment stage asks for its target's scale (`override pisco_scale`), recorded in a later pass than
+//   a draw that waits for its own pipeline: the page's back end looks ahead meanwhile, and still gives it the scale of
+//   the pass it is recorded in
 //   node tests/replay.mjs
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 import { replay, replayMemory } from '../web/gpu/replay.js';
 import { startNull } from '../web/gpu/null.js';
 import { startExplicit } from '../web/gpu/explicit.js';
+import { FrameBudget, pipelinePolicy, pipelineStats } from '../web/gpu/pipelines.js';
 import { Ring } from '../web/gpu/ring.js';
 import { GPU } from '../web/gpu/cmd.gen.js';
 import { KIND, MAGIC, VERSION, entry } from '../web/gpu/capture.js';
@@ -78,34 +81,41 @@ say(!whole.error && lines(whole.t, [/^resource 5 dim 0 format 0 256x1x1 mips 1 f
   'its trace: a line a record, and what was sent at each present', `${whole.error} ${JSON.stringify(whole.t)}`);
 say(!one.error && lines(one.t, [/^sent /, /^record MARK \(4 bytes\)$/, /^present 0 token 2$/]), 'SW_GPU_TRACE_FRAME=1: the lines between presents 1 and 2', `${one.error} ${JSON.stringify(one.t)}`);
 
-// ---- pipelines with a stencil test ----
+// ---- pipelines with a stencil test, or with a fragment stage that asks for its target's scale ----
 const shader = (id, text) => { const b = new TextEncoder().encode(text); return entry(KIND.RECORD, [GPU.R_SHADER, id, b.length], b); };
-const stages = [shader(1, '@vertex fn main() -> @builtin(position) vec4f { return vec4f(0); }'), shader(2, '@fragment fn main() -> @location(0) vec4f { return vec4f(0); }')];
-// (a triangle list into BGRA8 and the depth format, a uniform block, no vertex buffer; the stencil: its reference, what a pass does)
-const pipeline = (id, depth, ref = -1, pass = 1) => rec(GPU.R_PIPELINE, id, 1, 2, 4, 0, 0, 87, 15, 0, 0, 0, 0, 0, 0, 0, depth, 8, 0, 0, 0, 1, 0, 0, 0, 0, GPU.BIND_UNIFORM, 16,
-  ...(ref < 0 ? [] : [1, ref, 255, 255, 3, 1, 1, pass, 3, 1, 1, pass]));
+const pixel = '@fragment fn main() -> @location(0) vec4f { return vec4f(0); }';
+const stages = [shader(1, '@vertex fn main() -> @builtin(position) vec4f { return vec4f(0); }'), shader(2, pixel), shader(12, `override pisco_scale: f32 = 1.0;\n${pixel}`)];
+// (a triangle list into BGRA8 and the depth format, a uniform block, no vertex buffer. pass: with a stencil test, "equal", what its pass does; fs: the fragment stage)
+const pipeline = (id, depth, pass = 0, fs = 2) => rec(GPU.R_PIPELINE, id, 1, fs, 4, 0, 0, 87, 15, 0, 0, 0, 0, 0, 0, 0, depth, depth && 8, 0, 0, 0, 1, 0, 0, pass ? 1 : 0, 0, GPU.BIND_UNIFORM, 16,
+  ...(pass ? [0x3011 | pass << 8, 0x3011 | pass << 8, 255 | 255 << 8] : []));
 const D24S8 = 45, D32 = 40, end = rec(GPU.R_PRESENT, 0, 1);
-const right = await nullRun([...stages, pipeline(3, D24S8), pipeline(4, D24S8, 128), end]), none = await nullRun([...stages, pipeline(3, D32), pipeline(4, D32, 128), end]);
-say(!right.error && right.gpu.pipelines === 2 && !right.gpu.errors, 'the null back end: a pipeline with a stencil test, no trace asked for', `${right.gpu.pipelines} pipelines, ${right.gpu.errors} inconsistent ${right.error}`);
+const right = await nullRun([...stages, pipeline(3, D24S8), pipeline(4, D24S8, 1), end]), none = await nullRun([...stages, pipeline(3, D32), pipeline(4, D32, 1), end]);
+say(!right.error && right.gpu.pipelines === 2 && !right.gpu.errors, 'the null back end: a pipeline with a stencil test', `${right.gpu.pipelines} pipelines, ${right.gpu.errors} inconsistent ${right.error}`);
 say(!none.error && none.gpu.errors === 1, 'the null back end: a stencil test with a depth format that has none is inconsistent', `${none.gpu.errors} inconsistent ${none.error}`);
 
+// what the page's back end asks of a device whose pipelines take 20 ms: `calls` in passes (a pipeline by the order they were asked for), `scales` of the pipelines
 async function explicitRun(records) {
-  const calls = [], { memory, ring } = replayMemory({ memoryBytes: 65536 }), r = new Ring(memory, ring); let made = 0, error = '';
+  const calls = [], scales = [], { memory, ring } = replayMemory({ memoryBytes: 65536 }), r = new Ring(memory, ring), pipes = pipelineStats(); let error = '';
   const pass = new Proxy({}, { get: (_, name) => (...a) => { if (/^(setPipeline|setStencilReference|draw)$/.test(name)) calls.push(name === 'draw' ? 'draw' : `${name === 'setPipeline' ? 'pipeline' : 'reference'} ${a[0]}`); } });
   const device = new Proxy({ limits: { minUniformBufferOffsetAlignment: 256 }, queue: { writeBuffer() {}, submit() {} },
-    createShaderModule: () => ({ getCompilationInfo: async () => ({ messages: [] }) }), createRenderPipelineAsync: async () => ++made,
+    createShaderModule: () => ({ getCompilationInfo: async () => ({ messages: [] }) }), createRenderPipelineAsync: (d) => { const k = scales.push(d.fragment.constants?.pisco_scale ?? 0); return new Promise((done) => setTimeout(done, 20, k)); },
     createCommandEncoder: () => ({ beginRenderPass: () => { calls.push('pass'); return pass; }, finish() {} }) }, { get: (o, name) => o[name] ?? (() => ({})) });
   Object.assign(globalThis, { GPUShaderStage: {}, GPUBufferUsage: {}, GPUTextureUsage: {} });
-  const res = new Map([[8, { id: 8, dim: 2, format: 'bgra8unorm', width: 64, height: 64, mips: 1 }], [9, { id: 9, dim: 2, format: 'depth24plus-stencil8', width: 64, height: 64, mips: 1 }]]);
-  const e = startExplicit({ device, g: r.g, res, view: () => ({}), writeBuf() {}, log: (t) => { error += t; }, stats: {}, texelBytes: () => 4,
-    tables: { FORMATS: { 87: 'bgra8unorm', [D24S8]: 'depth24plus-stencil8' }, VERTEX_FORMATS: {}, BLEND: [], BLEND_OP: [], COMPARE: [], TOPOLOGY: {}, ADDRESS: [] } });
+  const color = (id, scale) => [id, { id, dim: 2, format: 'bgra8unorm', width: 64, height: 64, mips: 1, scale }];
+  const res = new Map([color(7, 2), color(8, 1), [9, { id: 9, dim: 2, format: 'depth24plus-stencil8', width: 64, height: 64, mips: 1 }]]);
+  const e = startExplicit({ device, g: r.g, res, view: () => ({}), writeBuf() {}, log: (t) => { error += t; }, stats: {}, texelBytes: () => 4, ring: r, budget: new FrameBudget(pipelinePolicy('wait'), pipes), pipes,
+    tables: { FORMATS: { 87: 'bgra8unorm', [D24S8]: 'depth24plus-stencil8' }, VERTEX_FORMATS: {}, BLEND: [], BLEND_OP: [], COMPARE: [], STENCIL_OP: [], TOPOLOGY: {}, ADDRESS: [] } });
   r.run((op, at) => e.handle(op, at));
   try { await replay({ memory, ring, data: Buffer.concat([header, ...records]), limit: 10 }); } catch (x) { error += x.message; }
-  return { calls: calls.join(', '), made, error };
+  return { calls: calls.join(', '), scales, error };
 }
-const begin = rec(GPU.R_PASS, 8, 0, 9, 0, 0, 0, 0, 0, 0, 0), draw = (id) => rec(GPU.R_DRAW, id, 0, 3, 1, 0, 0, 0, 0, 0, 0, 1, 16, 0, 1, 2, 3, 4);
-// 3: no stencil test; 4 and 5: the same test with 128 and 1; 6: another operation, with 1
-const shared = await explicitRun([...stages, pipeline(3, D24S8), pipeline(4, D24S8, 128), pipeline(5, D24S8, 1), pipeline(6, D24S8, 1, 3), begin, ...[4, 4, 3, 4, 5, 6].map(draw), begin, draw(6)]);
-say(!shared.error && shared.made === 3 && shared.calls === 'pass, pipeline 2, reference 128, draw, draw, pipeline 1, draw, pipeline 2, draw, reference 1, draw, pipeline 3, draw, pass, pipeline 3, reference 1, draw',
-  'the page\'s back end: one GPU pipeline whatever the reference, set with the reference when they change', `${shared.made} made; ${shared.calls} ${shared.error}`);
+const begin = (color, depth) => rec(GPU.R_PASS, color, 0, depth, 0, 0, 0, 0, 0, 0, 0), draw = ([id, ref = 0]) => rec(GPU.R_DRAW, id, ref << GPU.DRAW_STENCIL_REF_SHIFT, 3, 1, 0, 0, 0, 0, 0, 0, 1, 16, 0, 1, 2, 3, 4);
+// 3: no stencil test; 4: a test; 5: the same with another operation
+const stencil = await explicitRun([...stages, pipeline(3, D24S8), pipeline(4, D24S8, 1), pipeline(5, D24S8, 3), begin(8, 9), ...[[4, 128], [4, 128], [3], [4, 128], [4, 1], [5, 1]].map(draw), begin(8, 9), draw([5, 1])]);
+say(!stencil.error && stencil.scales.length === 3 && stencil.calls === 'pass, pipeline 2, reference 128, draw, draw, pipeline 1, draw, pipeline 2, draw, reference 1, draw, pipeline 3, draw, pass, pipeline 3, reference 1, draw',
+  'the page\'s back end: a pipeline and a stencil reference are set when they change', `${stencil.scales.length} made; ${stencil.calls} ${stencil.error}`);
+// 4 is recorded and drawn in the pass on the scaled target, while the draw of 3 waits; 5, which asks for no scale, is made meanwhile
+const scaled = await explicitRun([...stages, begin(8, 0), pipeline(3, 0, 0, 12), draw([3]), begin(7, 0), pipeline(4, 0, 0, 12), draw([4]), pipeline(5, 0), draw([5])]);
+say(!scaled.error && scaled.scales.join() === '1,0,2' && scaled.calls === 'pass, pipeline 1, draw, pass, pipeline 3, draw, pipeline 2, draw',
+  'and a pipeline made ahead of its draw has the scale of its own pass', `scales ${scaled.scales}; ${scaled.calls} ${scaled.error}`);
 leave(failed);

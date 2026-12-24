@@ -10,7 +10,7 @@
 #define WSAEWOULDBLOCK 10035
 #define WSAENOTSOCK 10038
 enum { MAX_SOCKETS = 64 };
-static struct { int used, nonblocking, listening; u16 port; } sockets[MAX_SOCKETS];
+static struct { int used, nonblocking, listening; u16 port; int af, type, protocol; } sockets[MAX_SOCKETS];
 static u32 sock_of(u64 s) { return (u32)s >= 0x100 && (u32)s < 0x100 + MAX_SOCKETS && sockets[(u32)s - 0x100].used ? (u32)s - 0x100 : ~0u; }
 static void wsa_error(Cpu *c, u32 e) { SET_LAST_ERROR(e); }
 #define INVALID_SOCKET ((u64)-1 >> (64 - 8 * PTR_SIZE))   // ~0 of a SOCKET's width
@@ -31,10 +31,15 @@ IMP(ws2_32, WSACleanup) { RET(0); }
 IMP(iphlpapi, GetAdaptersInfo) { RET(ARG(1) ? 232 : 87); }     // (list, &size): Prey's start asks for the adapters' addresses
 IMP(iphlpapi, GetIpForwardTable) { RET(ARG(1) ? 232 : 87); }   // (table, &size, sorted)
 IMP(ws2_32, WSAGetLastError) { RET(M32(THREAD(c)->teb + TEB_LAST_ERROR)); }
+IMP(ws2_32, WSASetLastError) { wsa_error(c, (u32)ARG(0)); }
+IMP(ws2_32, getpeername) { wsa_error(c, sock_of(ARG(0)) == ~0u ? WSAENOTSOCK : 10057); RET(0xFFFFFFFFu); }   // WSAENOTCONN: no socket is ever connected
 IMP(ws2_32, socket) { // (af, type, protocol)
-  for (u32 i = 0; i < MAX_SOCKETS; i++) if (!sockets[i].used) { sockets[i].used = 1; sockets[i].nonblocking = 0; sockets[i].port = 0; sockets[i].listening = 0; RET(0x100 + i); return; }
+  for (u32 i = 0; i < MAX_SOCKETS; i++) if (!sockets[i].used) { sockets[i].used = 1; sockets[i].nonblocking = 0; sockets[i].port = 0; sockets[i].listening = 0; sockets[i].af = (int)ARG(0); sockets[i].type = (int)ARG(1); sockets[i].protocol = (int)ARG(2); RET(0x100 + i); return; }
   wsa_error(c, 10024); RET(INVALID_SOCKET);   // WSAEMFILE
 }
+// (af, type, protocol, WSAPROTOCOL_INFO *, group, flags)
+IMP(ws2_32, WSASocketW) { imp_ws2_32_socket(c); }
+IMP(ws2_32, WSASocketA) { imp_ws2_32_socket(c); }
 IMP(ws2_32, closesocket) { u32 i = sock_of(ARG(0)); if (i == ~0u) { wsa_error(c, WSAENOTSOCK); RET(0xFFFFFFFFu); return; } sockets[i].used = 0; RET(0); }
 IMP(ws2_32, bind) { u32 i = sock_of(ARG(0)); if (i == ~0u) { wsa_error(c, WSAENOTSOCK); RET(0xFFFFFFFFu); return; } if (ARG(1)) sockets[i].port = M16(ARG(1) + 2); RET(0); }
 IMP(ws2_32, setsockopt) { RET(sock_of(ARG(0)) == ~0u ? (wsa_error(c, WSAENOTSOCK), 0xFFFFFFFFu) : 0); }
@@ -116,9 +121,15 @@ IMP(ws2_32, select) {
 }
 // fd_set: a count, then the sockets (pointer-sized, from +PTR_SIZE)
 IMP(ws2_32, __WSAFDIsSet) { u64 set = ARG(1); u32 n = M32(set); for (u32 k = 0; k < n && k < 64; k++) if (MP(set + PTR_SIZE + PTR_SIZE * k) == ARG(0)) { RET(1); return; } RET(0); }
-IMP(ws2_32, getsockopt) { // (socket, level, name, value *, &length): every option is 0
-  if (sock_of(ARG(0)) == ~0u) { wsa_error(c, WSAENOTSOCK); RET(0xFFFFFFFFu); return; }
-  if (ARG(3) && ARG(4) && M32(ARG(4)) >= 4) { M32(ARG(3)) = 0; M32(ARG(4)) = 4; }
+// (socket, level, name, value *, &length): every option is 0. SO_PROTOCOL_INFOA and W (0x2004, 0x2005): a WSAPROTOCOL_INFO that
+// says what the socket was made with, and no more. Its service flags are 0: a socket is no file handle here (XP1_IFS_HANDLES)
+IMP(ws2_32, getsockopt) {
+  u32 i = sock_of(ARG(0)); if (i == ~0u) { wsa_error(c, WSAENOTSOCK); RET(0xFFFFFFFFu); return; }
+  if ((u32)ARG(1) == 0xFFFF && ((u32)ARG(2) | 1) == 0x2005) {
+    u64 p = ARG(3); u32 size = (u32)ARG(2) == 0x2005 ? 628 : 372;
+    if (!p || !ARG(4) || M32(ARG(4)) < size) { wsa_error(c, 10014); RET(0xFFFFFFFFu); return; }   // WSAEFAULT
+    memset((void *)GP(p), 0, size); M32(p + 76) = sockets[i].af; M32(p + 88) = sockets[i].type; M32(p + 92) = sockets[i].protocol; M32(ARG(4)) = size;
+  } else if (ARG(3) && ARG(4) && M32(ARG(4)) >= 4) { M32(ARG(3)) = 0; M32(ARG(4)) = 4; }
   RET(0);
 }
 // A listening socket: no one ever connects (accept on a blocking one would wait for ever)
@@ -169,6 +180,14 @@ IMP(ws2_32, WSASendTo) {
   if (ARG(3)) M32(ARG(3)) = total;
   RET(0);
 }
+// (socket, WSABUF array, count, &sent, flags, overlapped, routine) and (socket, WSABUF array, count, &read, &flags, overlapped,
+// routine): no socket is ever connected (connect is always refused); one of datagrams may receive without, and nothing arrives
+IMP(ws2_32, WSASend) { wsa_error(c, sock_of(ARG(0)) == ~0u ? WSAENOTSOCK : 10057); RET(0xFFFFFFFFu); }   // WSAENOTCONN
+IMP(ws2_32, WSARecv) {
+  u32 i = sock_of(ARG(0)); if (i == ~0u || sockets[i].type != 2) { wsa_error(c, i == ~0u ? WSAENOTSOCK : 10057); RET(0xFFFFFFFFu); return; }   // (2: SOCK_DGRAM)
+  if (!sockets[i].nonblocking) rt_fatal("ws2_32: WSARecv on a blocking socket would wait for ever: there is no network");
+  wsa_error(c, WSAEWOULDBLOCK); RET(0xFFFFFFFFu);
+}
 IMP(ws2_32, WSARecvFrom) {
   u32 i = sock_of(ARG(0)); if (i == ~0u) { wsa_error(c, WSAENOTSOCK); RET(0xFFFFFFFFu); return; }
   if (!sockets[i].nonblocking) rt_fatal("ws2_32: WSARecvFrom on a blocking socket would wait for ever: there is no network");
@@ -203,6 +222,7 @@ ALIAS(ws2_32, "#52", gethostbyname, 4);
 ALIAS(ws2_32, "#57", gethostname, 8);
 ALIAS(ws2_32, "#111", WSAGetLastError, 0);
 ALIAS(ws2_32, "#112", WSASetLastError, 4);
+ALIAS(ws2_32, "#5", getpeername, 12);
 ALIAS(ws2_32, "#55", getservbyname, 8);
 ALIAS(ws2_32, "#56", getservbyport, 8);
 ALIAS(ws2_32, "#115", WSAStartup, 8);

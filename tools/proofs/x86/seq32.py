@@ -874,7 +874,7 @@ def known32():
 
 def pool():
     """gen32.py's integer forms, but those known32.txt lists, those whose result is undefined (shld and shrd of 16
-    bits by 20) and those written in AT&T syntax (push_imm16, pushaw, popaw), whose lines this file does not read"""
+    bits by 20) and those written in AT&T syntax (push_imm16, pushfw, popfw, pushaw, popaw), whose lines this file does not read"""
     known = known32()
     out = []
     for group, name, lines, spec, tail in gen32.FORMS:

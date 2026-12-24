@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "game"
+title = "Grand Theft Auto"
+subtitle = "San Andreas"
+year = 2004
+maker = "Rockstar North"
+publisher = "Rockstar Games"
+blurb = "A 2004 open-world game, in its PC version. It builds from your own copy, starts, and plays into its first streets."
+about = """
+An open-world action game of 2004, in the 32-bit Windows version on Direct3D 9 that Steam installs.
+
+We may not give it to you. If you own it on Steam, PISCO builds it from the folder Steam installed, on your computer.
+The files never leave your computer.
+"""
+devices = ["keyboard", "mouse"]
+
+[get.game]
+how = "Your own copy, installed by Steam: the folder steamapps/common/Grand Theft Auto San Andreas."
+
+# How the launcher draws its title card (docs/spec/catalogue.md#card): a gradient, the title's ink and type, a motif.
+[card]
+colours = ["#3a2a18", "#120d08"]
+ink = "#e6b45a"
+motif = "stripes"
+face = "wide"

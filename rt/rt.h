@@ -21,6 +21,7 @@ HOST("now_us") double host_now_us(void);
 // (clock.c; whose Sleep, with threads: process.c). The Win32 time functions of a 32-bit app read it; rt_uptime_us is the same clock since "boot".
 u64 rt_now_us(void);
 u64 rt_uptime_us(void);
+u64 rt_boot_us(void);     // the date it started at (rt_now_us's clock), the same for the whole run
 int rt_clock_virtual(void);
 int rt_clock_held(void);             // a recipe's [quirks] longest_frame on the host's clock: no more passes between two frames (clock.c)
 void rt_clock_slept(u64 us);         // ... this thread slept or waited to its time-out by its own asking: on the frame thread that time passes
@@ -33,6 +34,10 @@ void rt_clock_vblank_wait(u32 hz);   // a present waits for the display's next v
 void rt_clock_polled(void);          // the app read the clock: a virtual one moves on after many reads in a row
 void rt_clock_advance_to(u64 us);    // a virtual clock to `us` since it started, unless it is past it
 u64 rt_clock_virtual_us(void);       // the virtual clock since it started
+// The app's local time (zone.c, SW_TZ), in minutes west of UTC: at a moment (seconds since 1970), now, in standard time
+s32 rt_zone_bias(s64 utc, int *summer); s32 rt_zone_bias_now(void); s32 rt_zone_standard(void);
+s32 rt_zone_summer(void);            // what summer time adds to it: -60, or 0 where there is none
+s64 rt_zone_utc(s64 local, int summer);   // a local time's moment; summer: 1, 0, or -1 when that is to be found out
 HOST("read_file") u32 host_read_file(const char *name, u32 name_len, u64 offset, u64 len, u64 dst); // from the app's folder
 HOST("log") void host_log(const char *text, u32 len);
 HOST("gpu_open") void host_gpu_open(uptr ring);            // the GPU back end starts reading this ring (rt/d3d12_cmd.h)
@@ -131,10 +136,33 @@ extern void (*rt_exit_hook)(void);   // called once when the process ends, befor
 void rt_exit_process(u32 code);       // core.c: the hook, then the host ends the process
 
 // ---- memory ----
+// This thread may do anything to [at, at + size) from here on. V8 checks a thread's atomics, fills and copies against its
+// own note of the memory's size, which can be older than the memory (docs/memory.md, "Why ahead"): memory.size reads that
+// note, and memory.grow(0) renews it. Called for every block and region the runtime takes, before it is written.
+static inline void rt_memory_seen(u64 at, u64 size) {
+#ifdef __wasm__
+  if (at + size > (u64)__builtin_wasm_memory_size(0) * 65536) __builtin_wasm_memory_grow(0, 0);
+#else
+  (void)at; (void)size;
+#endif
+}
+static inline void *rt_block_seen(void *p, size_t n) { if (p) rt_memory_seen((u64)(uptr)p, n); return p; }
+static inline void *rt_malloc(size_t n) { return rt_block_seen(malloc(n), n); }
+static inline void *rt_aligned_alloc(size_t align, size_t n) { return rt_block_seen(aligned_alloc(align, n), n); }
+static inline void *rt_realloc(void *p, size_t n) { return rt_block_seen(realloc(p, n), n); }   // (its own copy into a new block is the library's, before this)
+static inline void *rt_calloc(size_t count, size_t each) {   // the library's fills the block at once: here between the two
+  size_t n; if (__builtin_mul_overflow(count, each, &n)) n = (size_t)-1;   // (malloc refuses it, and says so in errno)
+  void *p = rt_malloc(n); __asm__("" : "+r"(p));   // (or the compiler makes the library's calloc of the two again)
+  return p ? memset(p, 0, n) : 0;
+}
+#define malloc(n) rt_malloc(n)
+#define calloc(count, each) rt_calloc(count, each)
+#define realloc(p, n) rt_realloc(p, n)
+#define aligned_alloc(align, n) rt_aligned_alloc(align, n)
 u64 rt_memory_end(void);              // the end of the memory handed out so far (the module's own goes on past it)
 u64 rt_memory_take(u64 size, u64 align, u64 *from); int rt_memory_past(u64 top);   // rt/core.c: the only ones that grow it
-u64 rt_valloc(u64 size, u64 align); // zeroed guest memory, never freed (VirtualAlloc, stacks, TEBs)
-void rt_vfree(u64 addr);
+u64 rt_valloc(u64 size, u64 align); // zeroed guest memory: VirtualAlloc's, threads' stacks, TEBs
+void rt_vfree(u64 addr);            // gives it back: VirtualFree's, an ended thread's stack in a 64-bit app (process.c); a TEB never
 void rt_zero_pages(u64 at, u64 size); // whole pages, writing only those that are not zero (rt/core.c)
 // where a Windows app's memory is (kernel32.c; SW_D3D11_STATS prints it): the heap functions' blocks (the bytes asked
 // for, now and at most), VirtualAlloc's regions (reserved, committed), file mappings (a mapped file is a copy)
@@ -197,21 +225,22 @@ __attribute__((noreturn)) void rt_thread_exit(Cpu *c, u32 code);
 extern u64 rt_peb;
 
 // ---- handles ----
-enum ObjType { OBJ_NONE, OBJ_EVENT, OBJ_SEMAPHORE, OBJ_MUTEX, OBJ_THREAD, OBJ_FILE, OBJ_MAPPING, OBJ_PROCESS, OBJ_TIMER };
+enum ObjType { OBJ_NONE, OBJ_EVENT, OBJ_SEMAPHORE, OBJ_MUTEX, OBJ_THREAD, OBJ_FILE, OBJ_MAPPING, OBJ_PROCESS, OBJ_TIMER, OBJ_PORT };
+enum { FILE_OVERLAPPED = 1, FILE_SKIP_PORT = 2 };   // Object.modes: opened with FILE_FLAG_OVERLAPPED; its completion port gets no packets
 typedef struct Object {
   int type, refs;
   int signaled;            // events, threads
-  int manual;              // manual-reset event
+  union { int manual; int modes; };      // manual-reset event | files: FILE_OVERLAPPED, FILE_SKIP_PORT
   // a waitable timer's three lie in a semaphore's and a mutex's places: an Object is one of malloc's blocks, which lie
   // among a 32-bit app's, so a larger one moves the app's (Tag's recorded trace differed, docs/speed.md)
-  union { s64 count; u64 due; };    // semaphores | timers, while `armed`: when it is signalled next (process.c: timer_now_us)
+  union { s64 count; u64 due; };    // semaphores, completion ports (packets) | timers, while `armed`: when it is signalled next (process.c: timer_now_us)
   union { s64 max; u64 period; };   // semaphores | timers: and again every period (us, or 0)
   Thread *owner;           // mutexes
   union { int recursion; int armed; };   // mutexes | timers
   int fd;                  // files: a host descriptor (standard handles), or
   struct VFile *vf;        // a file of the app's file system (vfs.c)
   int delete_on_close;
-  u64 size, view;          // mappings
+  union { u64 size, key; }; union { u64 view, port; };   // mappings | files: their completion port (windows/ioport.c) and its key
   char name[64];
   Thread *thread;
 } Object;

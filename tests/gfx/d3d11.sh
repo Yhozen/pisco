@@ -73,7 +73,7 @@ done
 [ "$width" = wasm64 ] && [ $fail = 0 ] && echo "Node ($width): in all $high, every buffer's guest memory is above 4 GiB"
 
 # 3. in Chrome, against Wine's pictures
-declare -A limit=([triangle]=0 [cube]=1.5 [rtt]=0.5 [textures]=1 [msaa]=1.5 [indirect]=0.5)
+limit() { case $1 in triangle) echo 0;; cube|msaa) echo 1.5;; rtt|indirect) echo 0.5;; textures) echo 1;; esac; }   # (a program's; bash 3.2, macOS's, has no arrays by name)
 prep=${SHADER_PREP:-tools/shader-prep.mjs}; chrome=${CHROME:-google-chrome}
 if [ ! -f "$prep" ]; then echo "Chrome ($width): skipped (no $prep: the SH line's DXBC-to-WGSL translator makes the fixtures' WGSL)"
 elif ! command -v "$chrome" > /dev/null; then echo "Chrome ($width): skipped (no $chrome)"
@@ -90,8 +90,9 @@ else
     [ -f $d/$w-$p/shots/$p.png ] || { echo "Chrome ($width): $p took no shot ($d/chrome-$w-$p.txt)"; fail=1; continue; }
     line=$(python3 tools/oracle-wine/shot-compare.py $d/$w-$p/shots/$p.png $o/$p.png --threshold 2 --diff $d/$w-$p-diff.png | tail -1)
     share=$(echo "$line" | awk '{print $4}'); largest=$(echo "$line" | awk '{print $6}')
-    if awk "BEGIN{exit !($share <= ${limit[$p]})}"; then echo "Chrome ($width): $p: $share % of the pixels more than 2 levels from Wine's (at most ${limit[$p]}), largest $largest"
-    else echo "Chrome ($width): $p: $share % of the pixels more than 2 levels from Wine's, over ${limit[$p]} ($d/$w-$p-diff.png)"; fail=1; fi
+    most=$(limit $p)
+    if awk "BEGIN{exit !($share <= $most)}"; then echo "Chrome ($width): $p: $share % of the pixels more than 2 levels from Wine's (at most $most), largest $largest"
+    else echo "Chrome ($width): $p: $share % of the pixels more than 2 levels from Wine's, over $most ($d/$w-$p-diff.png)"; fail=1; fi
   done
   SW_CLOCK=16667 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $d/$w-compute/app.wasm $d/game/compute.exe --save > $d/chrome-$w-compute.txt 2>&1
   if grep '^compute: ' $d/chrome-$w-compute.txt | cmp -s - <(grep '^compute: ' fixtures/d3d11/expected.txt | tr -d '\r'); then echo "Chrome ($width): compute prints what it prints under Wine: its 64 items, their sum and its frame's checksum"

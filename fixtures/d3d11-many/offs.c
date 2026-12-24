@@ -2,7 +2,7 @@
 // fixtures/d3d11-many/offs.c: where a draw's constants are, for the back end that gives a pipeline's constant buffers
 // their places with the draw and not with a bind group of its own (docs/rendering.md#constants). One program for 32-bit
 // and 64-bit Windows, its shaders written here (sm4.h).
-// A frame of 160 x 80 is a grid of 16 x 8 cells of 10 x 10 pixels, a draw of a square each, with its own vertex shader
+// A frame of 160 x 90 is a grid of 16 x 9 cells of 10 x 10 pixels, a draw of a square each, with its own vertex shader
 // constants (where the cell is, its colour), written with DISCARD. The pixel shaders add theirs to the colour:
 // - row 0: one buffer written before each draw: the same buffers in all, at other places
 // - row 1: shaders with 0 to 12 constant buffers in turn (13 with the vertex shader's): a device allows 8 to 10 at
@@ -15,7 +15,11 @@
 //   has nothing behind it: the first are drawn. The others (even cells) are not, and take no other draw with them
 //   (Direct3D itself leaves open what such a binding reads)
 // - row 7: shaders without constants of their own
-// --frames N (default 12). Every cell of the last frame is checked: "offs: gpu cells: 120 of 120 right, 8 of 8 left
+// - row 8: 13 constant buffers in a draw, six of them the vertex shader's; one of the pixel shader's has 8 KiB and is
+//   read near its end. Some are written before each draw, and the buffers change slots between the draws: more than a
+//   device takes at places of the draw's as uniform buffers, so the page has the shaders read some as storage buffers
+// --late: after each 8 draws a buffer is read back, in a batch of its own (late.h).
+// --frames N (default 12). Every cell of the last frame is checked: "offs: gpu cells: 136 of 136 right, 8 of 8 left
 // out". The lines with " gpu " are what the GPU made (Node's null back end draws nothing).
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
@@ -27,11 +31,12 @@
 #include "sm4.h"
 
 #define COLS 16
-#define ROWS 8
+#define ROWS 9
 #define CELL 10
 #define W (COLS * CELL)
 #define H (ROWS * CELL)
 #define MOST 12   // (constant buffers of a pixel shader in row 1)
+#define LARGE 512 // (elements of the large one in row 8: 8 KiB)
 
 static void check(HRESULT hr, const char *what) {
   if (FAILED(hr)) { printf("offs: %s failed: 0x%08lx\n", what, (unsigned long)hr); fflush(stdout); ExitProcess(1); }
@@ -43,29 +48,36 @@ static LRESULT CALLBACK window_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
 static void pump(void) { MSG m; while (PeekMessageA(&m, 0, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageA(&m); } }
 
 // ---- the shaders ----
-// vertex: the position is the vertex's (x, y) placed by cb0[0] (x and y scale, x and y offset); the colour is cb0[1]
-static unsigned make_vs(unsigned char *out) {
+// vertex: the position is the vertex's (x, y) placed by cb0[0] (x and y scale, x and y offset); the colour is cb0[1],
+// and the first element of each of `more` buffers after that
+static unsigned make_vs(unsigned char *out, int more) {
   static const Sig in[] = {{"POSITION", 0, 0, 0, 3, 3}};
   static const Sig o[] = {{"SV_Position", 0, 1, 0, 15, 15}, {"COLOR", 0, 0, 1, 15, 15}};
   Sm4 s; sm4_begin(&s, 1);
-  sm4_dcl_cb(&s, 0, 2); sm4_dcl_input(&s, 0, 3); sm4_dcl_position(&s, 0); sm4_dcl_output(&s, 1, 15); sm4_dcl_temps(&s, 1);
+  sm4_dcl_cb(&s, 0, 2); for (int k = 1; k <= more; k++) sm4_dcl_cb(&s, k, 1);
+  sm4_dcl_input(&s, 0, 3); sm4_dcl_position(&s, 0); sm4_dcl_output(&s, 1, 15); sm4_dcl_temps(&s, 1);
   sm4_op(&s, OP_MAD); sm4_dst(&s, T_TEMP, 0, 3); sm4_src(&s, T_IN, 0, XYXX); sm4_cb(&s, 0, 0, XYXX); sm4_cb(&s, 0, 0, SWZ(2, 3, 2, 2));
   sm4_op(&s, OP_MOV); sm4_dst(&s, T_OUT, 0, 3); sm4_src(&s, T_TEMP, 0, XYXX);
   sm4_op(&s, OP_MOV); sm4_dst(&s, T_OUT, 0, 12); sm4_imm4(&s, 0, 0, 0.5f, 1);
-  sm4_op(&s, OP_MOV); sm4_dst(&s, T_OUT, 1, 15); sm4_cb(&s, 0, 1, XYZW);
+  sm4_op(&s, OP_MOV); sm4_dst(&s, T_TEMP, 0, 15); sm4_cb(&s, 0, 1, XYZW);
+  for (int k = 1; k <= more; k++) { sm4_op(&s, OP_ADD); sm4_dst(&s, T_TEMP, 0, 15); sm4_src(&s, T_TEMP, 0, XYZW); sm4_cb(&s, k, 0, XYZW); }
+  sm4_op(&s, OP_MOV); sm4_dst(&s, T_OUT, 1, 15); sm4_src(&s, T_TEMP, 0, XYZW);
   sm4_op(&s, OP_RET); sm4_end(&s);
   return dxbc_build(out, in, 1, o, 2, &s);
 }
 // pixel: the vertex's colour plus element `elem` of each of n constant buffers, which have elem + 1 (elems) each; the
-// second with its components moved round when `turned`
-static unsigned make_ps(unsigned char *out, int n, int elem, int elems, int turned) {
+// second with its components moved round when `turned`; and the element before the last of `large` in one buffer more, of
+// that many (0: none)
+static unsigned make_ps(unsigned char *out, int n, int elem, int elems, int turned, int large) {
   static const Sig in[] = {{"SV_Position", 0, 1, 0, 15, 0}, {"COLOR", 0, 0, 1, 15, 15}};
   static const Sig o[] = {{"SV_Target", 0, 0, 0, 15, 15}};
   Sm4 s; sm4_begin(&s, 0);
   for (int k = 0; k < n; k++) sm4_dcl_cb(&s, k, elems);
+  if (large) sm4_dcl_cb(&s, n, large);
   sm4_dcl_input_ps(&s, 1, 15); sm4_dcl_output(&s, 0, 15); sm4_dcl_temps(&s, 1);
   sm4_op(&s, OP_MOV); sm4_dst(&s, T_TEMP, 0, 15); sm4_src(&s, T_IN, 1, XYZW);
   for (int k = 0; k < n; k++) { sm4_op(&s, OP_ADD); sm4_dst(&s, T_TEMP, 0, 15); sm4_src(&s, T_TEMP, 0, XYZW); sm4_cb(&s, k, elem, turned && k == 1 ? SWZ(1, 2, 0, 3) : XYZW); }
+  if (large) { sm4_op(&s, OP_ADD); sm4_dst(&s, T_TEMP, 0, 15); sm4_src(&s, T_TEMP, 0, XYZW); sm4_cb(&s, n, large - 2, XYZW); }
   sm4_op(&s, OP_MOV); sm4_dst(&s, T_OUT, 0, 15); sm4_src(&s, T_TEMP, 0, XYZW);
   sm4_op(&s, OP_RET); sm4_end(&s);
   return dxbc_build(out, in, 2, o, 1, &s);
@@ -81,16 +93,17 @@ static void discard(ID3D11Buffer *b, const float *v, unsigned bytes) {
   D3D11_MAPPED_SUBRESOURCE m; check(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)b, 0, D3D11_MAP_WRITE_DISCARD, 0, &m), "Map (DISCARD)");
   memcpy(m.pData, v, bytes); ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)b, 0);
 }
-static ID3D11PixelShader *pixel(int n, int elem, int elems, int turned) {
-  static unsigned char code[4096]; ID3D11PixelShader *ps; unsigned size = make_ps(code, n, elem, elems, turned);
+static ID3D11PixelShader *pixel(int n, int elem, int elems, int turned, int large) {
+  static unsigned char code[4096]; ID3D11PixelShader *ps; unsigned size = make_ps(code, n, elem, elems, turned, large);
   check(ID3D11Device_CreatePixelShader(dev, code, size, 0, &ps), "CreatePixelShader"); return ps;
 }
+#include "late.h"
 // a colour of whole 255ths
 static void rgb(float v[4], int r, int g, int b) { v[0] = r / 255.0f; v[1] = g / 255.0f; v[2] = b / 255.0f; v[3] = 0; }
 
 int main(int argc, char **argv) {
-  int frames = 12;
-  for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "--frames") && i + 1 < argc) frames = atoi(argv[i + 1]);
+  int frames = 12, late = 0;
+  for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "--frames") && i + 1 < argc) frames = atoi(argv[i + 1]); else if (!strcmp(argv[i], "--late")) late = 1;
   WNDCLASSA wc = {0}; wc.lpfnWndProc = window_proc; wc.hInstance = GetModuleHandleA(0); wc.lpszClassName = "d3d11offs"; RegisterClassA(&wc);
   HWND hwnd = CreateWindowExA(0, "d3d11offs", "offs", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 240, 160, 0, 0, wc.hInstance, 0);
   DXGI_SWAP_CHAIN_DESC sd = {0}; IDXGISwapChain *swap;
@@ -105,23 +118,24 @@ int main(int argc, char **argv) {
   ID3D11Texture2D_GetDesc(bb, &td); td.Usage = D3D11_USAGE_DEFAULT; td.BindFlags = D3D11_BIND_RENDER_TARGET; td.CPUAccessFlags = td.MiscFlags = 0;
   check(ID3D11Device_CreateTexture2D(dev, &td, 0, &other), "CreateTexture2D"); check(ID3D11Device_CreateRenderTargetView(dev, (ID3D11Resource *)other, 0, &aside), "CreateRenderTargetView");
 
-  static unsigned char code[4096]; unsigned size = make_vs(code); ID3D11VertexShader *vs; ID3D11InputLayout *layout; ID3D11RasterizerState *rs;
+  static unsigned char code[4096]; unsigned size = make_vs(code, 5); ID3D11VertexShader *vs, *vs_more; ID3D11InputLayout *layout; ID3D11RasterizerState *rs;
   static const D3D11_INPUT_ELEMENT_DESC elems[] = {{"POSITION", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0}};
+  check(ID3D11Device_CreateVertexShader(dev, code, size, 0, &vs_more), "CreateVertexShader"); size = make_vs(code, 0);
   check(ID3D11Device_CreateVertexShader(dev, code, size, 0, &vs), "CreateVertexShader"); check(ID3D11Device_CreateInputLayout(dev, elems, 1, code, size, &layout), "CreateInputLayout");
-  ID3D11PixelShader *sum[MOST + 1], *turned = pixel(2, 0, 1, 1), *wide = pixel(1, 1, 32, 0);
-  for (int n = 0; n <= MOST; n++) sum[n] = pixel(n, 0, 1, 0);
+  ID3D11PixelShader *sum[MOST + 1], *turned = pixel(2, 0, 1, 1, 0), *wide = pixel(1, 1, 32, 0, 0), *seven = pixel(6, 0, 1, 0, LARGE);
+  for (int n = 0; n <= MOST; n++) sum[n] = pixel(n, 0, 1, 0, 0);
   D3D11_RASTERIZER_DESC rd = {0}; rd.FillMode = D3D11_FILL_SOLID; rd.CullMode = D3D11_CULL_NONE; rd.DepthClipEnable = TRUE; check(ID3D11Device_CreateRasterizerState(dev, &rd, &rs), "CreateRasterizerState");
 
-  static const float square[8] = {0, 0, 1, 0, 0, 1, 1, 1}; static float bytes256[64], bytes512[128], pieces[1024];
+  static const float square[8] = {0, 0, 1, 0, 0, 1, 1, 1}; static float bytes256[64], bytes512[128], pieces[1024], larges[4 * LARGE];
   ID3D11Buffer *vb = buffer(sizeof square, D3D11_USAGE_IMMUTABLE, D3D11_BIND_VERTEX_BUFFER, square), *place = buffer(32, D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, 0);
-  ID3D11Buffer *one = buffer(16, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0), *cb[MOST], *a, *b, *piece = buffer(sizeof pieces, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0);
+  ID3D11Buffer *one = buffer(16, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0), *cb[MOST], *a, *b, *piece = buffer(sizeof pieces, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0), *large = buffer(sizeof larges, D3D11_USAGE_DYNAMIC, D3D11_BIND_CONSTANT_BUFFER, 0);
   float v[8]; int in_cb[MOST][3];
   for (int k = 0; k < MOST; k++) cb[k] = buffer(16, k % 2 ? D3D11_USAGE_DYNAMIC : D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0);
   rgb(v, 70, 20, 5); a = buffer(16, D3D11_USAGE_IMMUTABLE, D3D11_BIND_CONSTANT_BUFFER, v); rgb(v, 11, 33, 90); b = buffer(16, D3D11_USAGE_IMMUTABLE, D3D11_BIND_CONSTANT_BUFFER, v);
   rgb(bytes512 + 4, 60, 30, 90); rgb(bytes256 + 4, 90, 90, 90);
   ID3D11Buffer *fits = buffer(sizeof bytes512, D3D11_USAGE_IMMUTABLE, D3D11_BIND_CONSTANT_BUFFER, bytes512), *vertices = buffer(sizeof bytes256, D3D11_USAGE_IMMUTABLE, D3D11_BIND_VERTEX_BUFFER, bytes256);
 
-  static int want[COLS * ROWS][3]; int draws = 0;
+  static int want[COLS * ROWS][3]; int draws = 0, in_large[3] = {0, 0, 0}; float has[4] = {0};   // (has: what `one` has)
   for (int f = 0; f < frames; f++) {
     pump();
     static const float black[4] = {0, 0, 0, 1};
@@ -147,7 +161,7 @@ int main(int argc, char **argv) {
 #define PS(shader) ID3D11DeviceContext_PSSetShader(ctx, shader, 0, 0)
 #define CB(slot, buf) do { ID3D11Buffer *x_ = (buf); ID3D11DeviceContext_PSSetConstantBuffers(ctx, slot, 1, &x_); } while (0)
       switch (row) {
-      case 0: { int r = (i * 7 + f) % 60, g = (i * 11 + f) % 60, bl = (i * 3 + f) % 60; rgb(t, r, g, bl); ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)one, 0, 0, t, 0, 0); CB(0, one); PS(sum[1]); ADD(r, g, bl); break; }
+      case 0: { int r = (i * 7 + f) % 60, g = (i * 11 + f) % 60, bl = (i * 3 + f) % 60; rgb(t, r, g, bl); ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)one, 0, 0, t, 0, 0); memcpy(has, t, 16); CB(0, one); PS(sum[1]); ADD(r, g, bl); break; }
       case 1: {
         int n = (5 * i) % (MOST + 1); ID3D11DeviceContext_PSSetConstantBuffers(ctx, 0, n, cb);
         if (n) {
@@ -163,13 +177,23 @@ int main(int argc, char **argv) {
       case 5: CB(0, b); PS(sum[1]); ADD(11, 33, 90);
         ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &aside, 0); ID3D11DeviceContext_Draw(ctx, 4, 0); draws++; ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &back, 0); break;
       case 6: if (col % 2) { CB(0, fits); ADD(60, 30, 90); } else { CB(0, vertices); w[0] = w[1] = w[2] = 0; } PS(wide); break;
+      case 8: {   // (the buffers in turn: at slot k the one k + col)
+        ID3D11Buffer *turn[MOST - 1]; int k = (3 * col + f) % (MOST - 1);
+        in_cb[k][1] = 1 + (i + 3 * f) % 9; rgb(t, in_cb[k][0], in_cb[k][1], in_cb[k][2]); if (k % 2) discard(cb[k], t, 16); else ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)cb[k], 0, 0, t, 0, 0);
+        if (col % 3 == 0) { in_large[0] = 5 + col; in_large[1] = 20 - col; in_large[2] = 1 + f % 20; rgb(larges + 4 * (LARGE - 2), in_large[0], in_large[1], in_large[2]); discard(large, larges, sizeof larges); }
+        for (int j = 0; j < MOST - 1; j++) { turn[j] = cb[(j + col) % (MOST - 1)]; ADD(in_cb[j][0], in_cb[j][1], in_cb[j][2]); }
+        ADD(in_large[0], in_large[1], in_large[2]);
+        ID3D11DeviceContext_VSSetShader(ctx, vs_more, 0, 0); ID3D11DeviceContext_VSSetConstantBuffers(ctx, 1, 5, turn); ID3D11DeviceContext_PSSetConstantBuffers(ctx, 0, 6, turn + 5); CB(6, large); PS(seven); break;
+      }
       default: CB(0, 0); PS(sum[0]); break;
       }
-      ID3D11DeviceContext_Draw(ctx, 4, 0); draws++;
+      ID3D11DeviceContext_Draw(ctx, 4, 0); draws++; if (late && i % 8 == 7) late_copy(one, has);
     }
     check(IDXGISwapChain_Present(swap, 1, 0), "Present");
   }
   printf("offs: %d frames, %d draws, shaders with 0 to %d constant buffers\n", frames, draws, MOST);
+
+  if (late) late_end("offs");
 
   // ---- the last frame, read back (waiting), every cell checked ----
   ID3D11Texture2D *copy; D3D11_MAPPED_SUBRESOURCE m;

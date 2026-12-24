@@ -412,7 +412,8 @@ file, an exe's constant arrays too), and translates each one to WGSL for the GPU
 `<digest>.json`, named by the container's own digest (its bytes 4 to 20, in hex) or a module's (the first 16 bytes of
 the SHA-256 of its bytes, in hex), in `shaders/` in the folder of the app's exe. They are a layer of their own,
 `shaders`, with what the [warm-up](#warm-up) compiled, never part of the tree digest. A place that holds none of the
-app's files is an error; a container of a stage WebGPU does not have (a geometry, hull or domain shader) is left out.
+app's files is an error; a container of a stage WebGPU does not have (a geometry, hull or domain shader) is left out, and a geometry shader that
+can be drawn is translated by the host ([shaders.md](shaders.md#a-geometry-shader-of-points)).
 `pisco` translates with `tools/shader-prep.mjs` (docs/ezengine.md#the-shaders-sh), and keeps the result by the
 files' sha256 and the tools'. What a DXBC shader's translation is: [shaders.md](shaders.md).
 
@@ -420,7 +421,8 @@ files' sha256 and the tools'. What a DXBC shader's translation is: [shaders.md](
 a run of the app drew with (`node tools/run-chrome.mjs` with `PIPELINES=<file>` writes one; the page keeps one of
 each app's runs in its own storage). It goes into the same layer as `shaders/pipelines.txt`, beside the
 translations. It holds shader digests and pipeline state only. A host may make its pipelines when the app starts,
-before the app asks for them; one whose shaders are not in the image is passed over.
+before the app asks for them; one whose shaders are not in the image is passed over. A Direct3D 9 app's has another
+form ([shaders.md](shaders.md#direct3d-9s-record)), and `node tools/d3d9-record.mjs <log>...` writes it.
 
 `[shaders] pipeline_wait` is how long a frame may take, in milliseconds from the last frame shown, while the page
 waits for the pipelines its draws need. Past it, a draw whose pipeline is not made yet is not drawn: that frame

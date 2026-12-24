@@ -29,7 +29,7 @@ import { translate, isDxbc } from './dxbc2wgsl.js';
 import { isSpirv, shaderDigest, psoTrailer } from './spirv.js';
 import { nullPipelines, isPatches } from './pipelines.js';
 import { Counts, EXECUTE_LATE } from './counts.js';
-import { sentBook, rangesWith, rangesWithout, word4, WRITE_ONLY } from './sent.js';
+import { sentBook, rangesWith, rangesWithout, word4, fillsInOrder, WRITE_ONLY, READ_LATE } from './sent.js';
 import { parseRootSignature } from './backend.js';
 import { dxgiBlock } from './capture.js';
 
@@ -79,23 +79,36 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
   async function execute(w) {
     let replay = 0, pso = false, topology = 4; pipes.begin();
     const active = new Set(); let counted = 0;   // (SW_GPU_COUNTS)
+    // (SW_GPU_COUNTS too) what the list copies into a GPU_RESOURCE_READ_LATE buffer: [r, offset, bytes], put into guest
+    // memory with the counts. The page keeps such bytes on the GPU until then; here they are in guest memory only, so
+    // work that reads the buffer waits for them (landed)
+    const homes = [], late = w[0] >= EXECUTE_LATE && countsAfter >= 0;
+    const landed = async (r) => {
+      const mine = homes.some(([d]) => d === r);
+      if (r?.owed || mine) await counts.last;   // (what was asked first is there first)
+      if (mine) { for (const [d, off, b] of homes) g.bytes(d.backing + off, b.length).set(b); homes.length = 0; }
+    };
+    const copyLate = (d, doff, s, soff, n) => { if (late && d?.backing && s?.backing && d.flags & READ_LATE) homes.push([d, doff, g.copy(s.backing + soff, n)]); else copy(d, doff, s, soff, n); };
     // a segment's reads of buffers and the GPU's writes of those the app cannot read (held from then on), as the page's
     const uploads = new Map(), holding = new Map();
     const use = (r, off = 0, size) => { if (!r?.backing || r.dim !== 0 || off >= r.size) return; const l = uploads.get(r) || []; l.push([off, size ?? r.size - off]); uploads.set(r, l); };
     const useVA = (va, size) => { const f = va && findVA(va); if (f) use(f.r, f.offset, size); };
     const wrote = (r, off = 0, size) => { if (!r?.backing || r.dim !== 0) return; r.cmpAt = 0; if (!(r.flags & WRITE_ONLY)) { if (r.shadow) { const [a, e] = word4(r, off, size ?? r.size - off); g.refresh(); book.copies.keep(r.shadow, g.gp(r.backing), a, e); } return; } book.gpuWrote(r); const l = holding.get(r) || []; l.push([off, size ?? r.size - off]); holding.set(r, l); };
     const flush = () => {
-      for (const [r, list] of uploads) {
-        const end = Math.ceil(r.size / 4) * 4, spans = [];
-        for (const [o, n] of list) { const a = Math.floor(o / 4) * 4, e = Math.min(end, Math.ceil((o + n) / 4) * 4); if (e > a) spans.push([a, e]); }
-        spans.sort((x, y) => x[0] - y[0]);
-        const gap = book.compares(r) ? 4096 : 0; let cur = null;
-        for (const sp of spans) { if (cur && sp[0] <= cur[1] + gap) cur[1] = Math.max(cur[1], sp[1]); else { if (cur) book.upload(r, cur[0], cur[1]); cur = sp; } }
-        if (cur) book.upload(r, cur[0], cur[1]);
-      }
+      for (const [r, list] of uploads) sendUses(r, list);
       for (const [r, list] of holding) for (const [o, n] of list) { const [a, e] = word4(r, o, n); if (e > a) r.held = rangesWith(r.held || [], a, e); }
       uploads.clear(); holding.clear();
     };
+    const sendUses = (r, list) => {
+      const end = Math.ceil(r.size / 4) * 4, spans = [];
+      for (const [o, n] of list) { const a = Math.floor(o / 4) * 4, e = Math.min(end, Math.ceil((o + n) / 4) * 4); if (e > a) spans.push([a, e]); }
+      spans.sort((x, y) => x[0] - y[0]);
+      const gap = book.compares(r) ? 4096 : 0; let cur = null;
+      for (const sp of spans) { if (cur && sp[0] <= cur[1] + gap) cur[1] = Math.max(cur[1], sp[1]); else { if (cur) book.upload(r, cur[0], cur[1]); cur = sp; } }
+      if (cur) book.upload(r, cur[0], cur[1]);
+    };
+    // (a fill nothing waits for, as the page's fillInOrder)
+    const fillInOrder = (r, off, n, a) => { const l = uploads.get(r); if (l) { sendUses(r, l); uploads.delete(r); } memFill(g, a); wrote(r, off, n); r.held = rangesWith(r.held || [], off, off + n); };
     const home = (r, off, n) => {
       if (holding.has(r)) flush();
       book.reported(r, off, n);
@@ -154,10 +167,10 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
       case GPU.L_DRAW_INDIRECT: case GPU.L_DRAW_INDEXED_INDIRECT: listDraws++; reads(0, op === GPU.L_DRAW_INDIRECT ? 1 : 2); use(res.get(a[0]), u64(a[1], a[2]), op === GPU.L_DRAW_INDIRECT ? 16 : 20); break;
       case GPU.L_DISPATCH: reads(1, 0); break;
       case GPU.L_DISPATCH_INDIRECT: reads(1, 0); use(res.get(a[0]), u64(a[1], a[2]), 12); break;
-      case GPU.L_COPY_BUFFER: { const d = res.get(a[0]), s = res.get(a[3]), n = u64(a[6], a[7]); use(s, u64(a[4], a[5]), n); copy(d, u64(a[1], a[2]), s, u64(a[4], a[5]), n); wrote(d, u64(a[1], a[2]), n); break; }
-      case GPU.L_COPY_RESOURCE: { const d = res.get(a[0]), s = res.get(a[1]); if (d?.dim === 0 && s?.dim === 0) { const n = Math.min(d.size, s.size); use(s, 0, n); copy(d, 0, s, 0, n); wrote(d, 0, n); } break; }
+      case GPU.L_COPY_BUFFER: { const d = res.get(a[0]), s = res.get(a[3]), n = u64(a[6], a[7]); use(s, u64(a[4], a[5]), n); if (s?.owed || homes.length) await landed(s); copyLate(d, u64(a[1], a[2]), s, u64(a[4], a[5]), n); wrote(d, u64(a[1], a[2]), n); break; }
+      case GPU.L_COPY_RESOURCE: { const d = res.get(a[0]), s = res.get(a[1]); if (d?.dim === 0 && s?.dim === 0) { const n = Math.min(d.size, s.size); use(s, 0, n); if (s?.owed || homes.length) await landed(s); copyLate(d, 0, s, 0, n); wrote(d, 0, n); } break; }
       case GPU.L_MEM_WRITE: flush(); memWrite(g, a); homeAt(u64(a[0], a[1]), a[4]); break;
-      case GPU.L_MEM_FILL: flush(); memFill(g, a); homeAt(u64(a[0], a[1]), u64(a[2], a[3])); break;
+      case GPU.L_MEM_FILL: { const f = findVA(u64(a[0], a[1])), n = u64(a[2], a[3]); if (f && fillsInOrder(f.r, f.offset, n)) { fillInOrder(f.r, f.offset, n, a); break; } } flush(); memFill(g, a); homeAt(u64(a[0], a[1]), u64(a[2], a[3])); break;
       case GPU.L_MEM_COPY: flush(); memCopy(g, a); homeAt(u64(a[0], a[1]), u64(a[4], a[5])); break;
       case GPU.L_MEM_WAIT: flush(); await memWait(g, a, log); break;
       case GPU.L_BUFFER_HOME: { const r = res.get(a[0]); if (r) home(r, u64(a[1], a[2]), u64(a[3], a[4])); break; }
@@ -166,9 +179,13 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
     }
     flush();
     const asked = counts.take();
-    if (asked.length) {
+    if (asked.length || homes.length) {
       const read = new Promise((r) => { setTimeout(r, countsAfter * (asks++ % 3 ? 1 : 3), new BigUint64Array(counted).fill(1n)); });
-      if (w[0] >= EXECUTE_LATE) { const full = counts.later(asked, read); if (full) await full; }
+      if (w[0] >= EXECUTE_LATE) {
+        // (a buffer destroyed since is not written: its memory may be another's by now)
+        const land = homes.length ? [homes.map(([r]) => r), () => { for (const [r, off, b] of homes) if (res.get(r.id) === r) g.bytes(r.backing + off, b.length).set(b); }] : undefined;
+        const full = counts.later(asked, read, land); if (full) await full;
+      }
       else { if (counts.due) await counts.last; counts.write(asked, await read); }
     }
   }
@@ -178,7 +195,7 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
   let target = null;
   const wrong = (s) => { if (count.errors++ < 10) log(`gpu: ${s}`); };
   const STENCIL = new Set([19, 20, 44, 45]);   // the DXGI formats the page draws with a stencil (backend.js FORMATS)
-  const VERTEX_BYTES = { 2: 16, 6: 12, 16: 8, 41: 4, 28: 4, 30: 4 };   // DXGI formats of vertex attributes: their sizes
+  const VERTEX_BYTES = { 2: 16, 6: 12, 10: 8, 11: 8, 13: 8, 14: 8, 16: 8, 28: 4, 30: 4, 34: 4, 35: 4, 37: 4, 38: 4, 41: 4 };   // DXGI formats of vertex attributes: their sizes
   function explicit(op, at, w) {
     count.records++;
     switch (op) {
@@ -205,12 +222,10 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
         const b = p.buffers[a.buffer], size = VERTEX_BYTES[a.format];
         if (!b || !size || (b.stride && a.offset + size > b.stride)) wrong(`pipeline ${p.id}: attribute at location ${a.location} (format ${a.format}, offset ${a.offset}) does not fit its buffer`);
       }
+      const s = p.stencil, faces = s ? [s.front, s.back] : [];
+      if (faces.some((f) => [f.fail, f.depthFail, f.pass, f.func].some((x) => x < 1 || x > 8))) wrong(`pipeline ${p.id}: a stencil operation or comparison that does not exist`);
+      if (s && !STENCIL.has(p.depthFormat)) wrong(`pipeline ${p.id}: a stencil test with depth format ${p.depthFormat}, which has no stencil`);
       if (p.topology < 1 || p.topology > 5 || (!p.colorFormat && !p.depthFormat)) wrong(`pipeline ${p.id}: topology ${p.topology}, no target`);
-      if (p.stencil) {
-        if (tracing()) trace(`pipeline ${p.id} stencil reference ${p.stencil.ref} masks ${p.stencil.readMask} ${p.stencil.writeMask} front ${Object.values(p.stencil.front).join(' ')} back ${Object.values(p.stencil.back).join(' ')}`);
-        for (const f of [p.stencil.front, p.stencil.back]) if (f.compare < 1 || f.compare > 8 || [f.fail, f.depthFail, f.pass].some((o) => o < 1 || o > 8)) wrong(`pipeline ${p.id}: a stencil comparison or operation out of range`);
-        if (!STENCIL.has(p.depthFormat)) wrong(`pipeline ${p.id}: a stencil test with depth format ${p.depthFormat}, which has no stencil`);
-      }
       break;
     }
     case GPU.R_WRITE_BUFFER: {
@@ -285,11 +300,18 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
       const kind = w[2], base = at + 16, shaders = []; psos++;
       pipes.pso(w[0], Array.from({ length: kind === 1 ? 0 : w[3] }, (_, i) => g.u32[(at + 16 + 656 + 32 * i + 16) / 4]), kind);
       const stages = kind === 1 ? [[8, 'cs']] : [[8, 'vs'], [24, 'ps'], [40, 'ds'], [56, 'hs'], [72, 'gs']];
-      let trailer;
+      let trailer, vertex = null;
       for (const [o, name] of stages) {
         const off = Number(g.u64(base + o)), size = Number(g.u64(base + o + 8));
         if (!off || !size) continue;
         const d = digestOf(g, at + off, size); shaders.push(`${name} ${d}`);
+        if (name === 'vs') vertex = { d, bytes: () => g.copy(at + off, size) };
+        if (name === 'gs' && vertex) {   // (one module with its vertex shader, as backend.js makes it)
+          const pair = `${vertex.d}+${d}`; if (atRunTime.has(pair)) continue;
+          try { translate(vertex.bytes(), { geometry: g.copy(at + off, size) }); atRunTime.set(pair, true); log(`gpu: shader ${pair} translated at run time`); }
+          catch (e) { atRunTime.set(pair, false); missing++; log(`gpu: shader ${pair} has no translation, and translating it at run time failed: ${e.message}`); }
+          continue;
+        }
         if (isSpirv(g.bytes(at + off, 20))) {
           // (the trailer: each stage's entry point and specialization constants, checked against the translation's JSON)
           trailer ??= psoTrailer(g, at, n, base + (kind === 1 ? GPU.PSO_TRAILER_COMPUTE : GPU.PSO_TRAILER_GRAPHICS)) || {};

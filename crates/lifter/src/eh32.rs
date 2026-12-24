@@ -254,7 +254,7 @@ pub fn eh32(img: &Image) -> Arc<Eh32> {
     if let Some((_, r)) = c.iter().find(|(k, _)| *k == key) { return r.clone(); }
     let mut eh = Eh32 { infos: BTreeMap::new(), scopes: BTreeMap::new(), pads: BTreeSet::new(), funclets: BTreeSet::new(), thunks: 0, throws: 0, dwarf: BTreeMap::new(), thunk_of: Mutex::new(HashMap::new()) };
     let debug = std::env::var_os("LIFTER_DEBUG").is_some();
-    if img.bits == 32 && !img.elf && !img.dos && !img.machine {
+    if img.bits == 32 && !img.elf && !img.dos {
         // FuncInfos: by their magic number, at any aligned place (MSVC keeps them in .rdata or .xdata; an image may
         // merge that into its code section)
         for (va, d, _) in &img.sections {

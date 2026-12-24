@@ -1,0 +1,11 @@
+alike: 3 vertex shaders, 9 pairs
+alike: gpu depth of mad, drawn with mad: 65536 of 65536 pixels
+alike: gpu depth of mad, drawn with a column by mul and add: 65536 of 65536 pixels
+alike: gpu depth of mad, drawn with the camera by mul and add: 65536 of 65536 pixels
+alike: gpu depth of a column by mul and add, drawn with mad: 65536 of 65536 pixels
+alike: gpu depth of a column by mul and add, drawn with a column by mul and add: 65536 of 65536 pixels
+alike: gpu depth of a column by mul and add, drawn with the camera by mul and add: 65536 of 65536 pixels
+alike: gpu depth of the camera by mul and add, drawn with mad: 65536 of 65536 pixels
+alike: gpu depth of the camera by mul and add, drawn with a column by mul and add: 65536 of 65536 pixels
+alike: gpu depth of the camera by mul and add, drawn with the camera by mul and add: 65536 of 65536 pixels
+alike: done

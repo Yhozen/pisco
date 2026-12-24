@@ -66,11 +66,19 @@ void rt_gpu_present(u32 resource, u64 token, u32 interval) { // D3D12's PresentX
   // three frames in flight at most (DXGI's default maximum frame latency): wait until the GPU has run the frame three
   // before this one. vkQuake: 2 frames, 653 frames a second; 3, with web/gpu/backend.js's EARLY 24, 746 (1 measured as
   // 2, and 3 with EARLY 8 slower: most of its fences then waited for the GPU)
-  while (__atomic_load_n(&ring[GPU_H_PRESENTS], __ATOMIC_ACQUIRE) + 3 < presents) {
+  // One, while the GPU is what the app waits for, and long: more than 20 ms in each of the last 4 presents. The GPU has
+  // its next frame either way, and what the player does shows two frames sooner (a third of a second each where a
+  // software renderer draws San Andreas). Three again after 4 presents that waited less than 10 ms
+  static u32 ahead = 3, streak; double t0 = 0;
+  while (__atomic_load_n(&ring[GPU_H_PRESENTS], __ATOMIC_ACQUIRE) + ahead < presents) {
     u32 e = __atomic_load_n(&ring[GPU_H_EPOCH], __ATOMIC_ACQUIRE);
-    if (__atomic_load_n(&ring[GPU_H_PRESENTS], __ATOMIC_ACQUIRE) + 3 >= presents) break;
+    if (__atomic_load_n(&ring[GPU_H_PRESENTS], __ATOMIC_ACQUIRE) + ahead >= presents) break;
+    if (!t0) t0 = host_now_us();
     __builtin_wasm_memory_atomic_wait32((int *)&ring[GPU_H_EPOCH], (int)e, 100000000);
   }
+  double waited = t0 ? host_now_us() - t0 : 0;
+  streak = (ahead == 3 ? waited > 20000 : waited < 10000) ? streak + 1 : 0;
+  if (streak == 4) { ahead = 4 - ahead; streak = 0; if (rt_trace) rt_log("present %u: %u in flight at most, the GPU %s", presents, ahead, ahead == 1 ? "behind" : "keeping up"); }
 }
 // the word that says how far guest memory is written: a back end that keeps none has written it all when the tail moves.
 // (*at: the position. The tail is read first: a back end that starts in between has read nothing up to it)
@@ -80,6 +88,27 @@ static u32 *settled_word(u32 *at) {
   *at = __atomic_load_n(&ring[GPU_H_SETTLED], __ATOMIC_ACQUIRE); return &ring[GPU_H_SETTLED];
 }
 u32 rt_gpu_settled(void) { u32 at = 0; if (ring) settled_word(&at); return at; }
+// (positions wrap: what is not settled is ahead of the word by at most twice the ring's size, any other is behind it)
+static int past(u32 at, u32 settled) { return at - settled - 1u >= 2u * GPU_RING_BYTES; }
+int rt_gpu_settled_past(u32 at) { return past(at, rt_gpu_settled()); }
+void rt_gpu_wait_settled(u32 at) {
+  if (!ring) return;
+  for (;;) {
+    u32 now, *word = settled_word(&now);
+    if (past(at, now)) return;
+    __builtin_wasm_memory_atomic_notify((int *)&ring[GPU_H_HEAD], 4);
+    __builtin_wasm_memory_atomic_wait32((int *)word, (int)now, 50000000);
+  }
+}
+void rt_gpu_wait_read(u32 at) {
+  if (!ring) return;
+  for (;;) {
+    u32 now = __atomic_load_n(&ring[GPU_H_TAIL], __ATOMIC_ACQUIRE);
+    if (at - now - 1u >= GPU_RING_BYTES) return;
+    __builtin_wasm_memory_atomic_notify((int *)&ring[GPU_H_HEAD], 4);
+    __builtin_wasm_memory_atomic_wait32((int *)&ring[GPU_H_TAIL], (int)now, 50000000);
+  }
+}
 void rt_gpu_drain(void) {
   if (!ring) return;
   for (;;) {

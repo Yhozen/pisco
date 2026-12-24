@@ -12,6 +12,7 @@
 // (user_folder below; not their Temp): the files it changed or made there, whole. A file it deletes there is gone from
 // what is kept; a file of the image it deletes is not recorded, and is there again in the next run.
 #include <ctype.h>
+#include <stdint.h>
 #include <time.h>
 #include "rt.h"
 #include "vfs.h"
@@ -91,6 +92,38 @@ static u64 host_ft(const char *p) {
   return s > 0 ? (u64)s * 10000000ull + 116444736000000000ull : 0;
 }
 
+// ---- the current folder: C:\title (the app's own) until the app changes it (SetCurrentDirectory, _chdir); relative
+// names start there ----
+static char cwd_name[1024] = "C:\\title", cwd_path[1024]; static int cwd_moved;   // as the app sees it; as vfs_path's; whether it was changed
+static pthread_mutex_t cwd_lock = PTHREAD_MUTEX_INITIALIZER;
+void vfs_cwd(char *out, size_t cap) { pthread_mutex_lock(&cwd_lock); snprintf(out, cap, "%s", cwd_name); pthread_mutex_unlock(&cwd_lock); }
+// A name in full: a relative one from the current folder, one that starts with a separator from its drive, with
+// "\\" between the parts and no "." or "..". Its letters' case stays. As in vfs_path, nothing is above C:\title there
+void vfs_full(const char *in, char *out, size_t cap) {
+  char tmp[2300], cwd[1024]; vfs_cwd(cwd, sizeof cwd);
+  int unc = (in[0] == '\\' || in[0] == '/') && (in[1] == '\\' || in[1] == '/');
+  const char *colon = strchr(in, ':'), *sep = strpbrk(in, "\\/");
+  if (unc) { snprintf(out, cap, "%s", in); for (char *p = out; *p; p++) if (*p == '/') *p = '\\'; return; }
+  int drive_only = colon == in + 1 && in[2] != '\\' && in[2] != '/';   // "C:name": from the drive's current folder, which only one drive has
+  if (drive_only && tolower((u8)in[0]) == tolower((u8)cwd[0])) snprintf(tmp, sizeof tmp, "%s\\%s", cwd, in + 2);
+  else if (colon && (!sep || colon < sep)) snprintf(tmp, sizeof tmp, "%s", in);
+  else if (in[0] == '\\' || in[0] == '/') snprintf(tmp, sizeof tmp, "%.2s%s", cwd, in);
+  else snprintf(tmp, sizeof tmp, "%s\\%s", cwd, in);
+  char *s = strchr(tmp, ':') + 1; size_t n = (size_t)(s - tmp), drive;
+  if (n >= cap) { if (cap) *out = 0; return; }
+  memcpy(out, tmp, n); out[n] = 0; drive = n;
+  size_t len = strlen(s); int folder = len && (s[len - 1] == '\\' || s[len - 1] == '/');   // (a separator at the end stays)
+  while (*s) {
+    while (*s == '\\' || *s == '/') s++;
+    size_t l = strcspn(s, "\\/"); if (!l) break;
+    if (l == 1 && s[0] == '.') {}
+    else if (l == 2 && s[0] == '.' && s[1] == '.') { char *b = strrchr(out + drive, '\\'); if (b && strcasecmp(out, "C:\\title")) { *b = 0; n = (size_t)(b - out); } }
+    else { if (n + 1 + l + 1 >= cap) break; out[n++] = '\\'; memcpy(out + n, s, l); n += l; out[n] = 0; }
+    s += l;
+  }
+  if ((n == drive || folder) && n + 1 < cap) { out[n++] = '\\'; out[n] = 0; }
+}
+
 // ---- paths: "mount/a/b", lower case, '/' separated, no "." or ".." ----
 int vfs_path(const char *in, char *out, size_t cap) {
   char tmp[1024]; size_t n = 0;
@@ -98,6 +131,7 @@ int vfs_path(const char *in, char *out, size_t cap) {
   const char *mount = "game";
   if (!strncmp(p, "\\\\?\\", 4) || !strncmp(p, "\\\\.\\", 4)) p += 4;
   const char *colon = strchr(p, ':'), *sep = strpbrk(p, "\\/");
+  if (colon == p + 1 && (p[0] == 'C' || p[0] == 'c') && p[2] != '\\' && p[2] != '/' && (cwd_name[0] == 'C' || cwd_name[0] == 'c')) { p += 2; colon = 0; }   // "C:name": from the current folder
   if (colon && (!sep || colon < sep) && colon - p <= 8) {
     size_t dl = (size_t)(colon - p);
     char d[16]; for (size_t i = 0; i < dl; i++) d[i] = (char)tolower((u8)p[i]); d[dl] = 0;
@@ -106,10 +140,11 @@ int vfs_path(const char *in, char *out, size_t cap) {
     else if (!strcmp(d, "s")) mount = "pls";
     else if (!strcmp(d, "t")) mount = "temp";
     else if (!strcmp(d, "c") && (p[0] == '\\' || p[0] == '/') && !strncasecmp(p + 1, "title", 5) && (!p[6] || p[6] == '\\' || p[6] == '/')) { p += 6; mount = "game"; }
-    else if (!strcmp(d, "c") && *p && *p != '\\' && *p != '/') mount = "game";   // "C:name": from C:'s current directory (rt/files.c, rt_full_path)
     else mount = dl == 1 ? static_mount(d) : "game";
-  }
-  n = (size_t)snprintf(tmp, sizeof tmp, "%s", mount);
+    n = (size_t)snprintf(tmp, sizeof tmp, "%s", mount);
+  } else if (__atomic_load_n(&cwd_moved, __ATOMIC_ACQUIRE) && *p != '\\' && *p != '/') {
+    pthread_mutex_lock(&cwd_lock); n = (size_t)snprintf(tmp, sizeof tmp, "%s", cwd_path); pthread_mutex_unlock(&cwd_lock);
+  } else n = (size_t)snprintf(tmp, sizeof tmp, "%s", mount);
   // components
   const char *s = p;
   while (*s) {
@@ -278,9 +313,11 @@ static u64 kept_read(VFile *f, Node *nd, u8 *dst, u64 want) {
   }
   return at;
 }
-s64 vfs_read(VFile *f, void *dst, u64 n) {
+// `at`: where it starts, whatever the file's position (null: at the position), in one step with the read itself
+static s64 read_from(VFile *f, const u64 *at, void *dst, u64 n) {
   pthread_mutex_lock(&vfs_lock);
-  Node *nd = node(f->path); s64 got = 0;
+  if (at) f->pos = *at;
+  Node *nd = node(f->path); s64 got = 0; u64 from = f->pos;
   if (nd && !nd->gone) {
     if (f->pos < nd->size) {
       got = (s64)((nd->size - f->pos) < n ? nd->size - f->pos : n);
@@ -289,32 +326,43 @@ s64 vfs_read(VFile *f, void *dst, u64 n) {
     }
   }
   else { char gb[1100]; const char *g = game_rel(f->path, gb, sizeof gb); if (g) got = host_read_file(g, (u32)strlen(g), f->pos, n, (u64)(uptr)dst); }
-  pthread_mutex_unlock(&vfs_lock);
-  if ((u64)got < n && rt_trace) rt_log("vfs: read of %llu at %llu from %s gave %lld (%s)", n, f->pos, f->path, got, nd ? "overlay" : "host");
   f->pos += (u64)got;
+  pthread_mutex_unlock(&vfs_lock);
+  if ((u64)got < n && rt_trace) rt_log("vfs: read of %llu at %llu from %s gave %lld (%s)", n, from, f->path, got, nd ? "overlay" : "host");
   return got;
 }
-s64 vfs_write(VFile *f, const void *src, u64 n) {
+s64 vfs_read(VFile *f, void *dst, u64 n) { return read_from(f, 0, dst, n); }
+s64 vfs_read_at(VFile *f, u64 at, void *dst, u64 n) { return read_from(f, &at, dst, n); }
+// the same for a write. -1, and nothing written: the file would be longer than a block of memory can be
+static s64 write_from(VFile *f, const u64 *at, const void *src, u64 n) {
   pthread_mutex_lock(&vfs_lock);
-  Node *nd = writable(f->path);
-  if (f->pos + n > nd->cap) { u64 c = (f->pos + n) * 2; nd->data = realloc(nd->data, c); nd->cap = c; }
-  if (f->pos > nd->size) memset(nd->data + nd->size, 0, f->pos - nd->size);
-  memcpy(nd->data + f->pos, src, n);
-  f->pos += n; if (f->pos > nd->size) nd->size = f->pos;
-  nd->mtime = now_ft();
+  Node *nd = writable(f->path); s64 did = -1;
+  if (at) f->pos = *at == VFS_END ? nd->size : *at;
+  u64 end = f->pos + n;
+  if (end >= f->pos && end <= SIZE_MAX / 2) {
+    if (end > nd->cap) { u8 *p = realloc(nd->data, (size_t)(end * 2)); if (p) { nd->data = p; nd->cap = end * 2; } }
+    if (end <= nd->cap) {
+      if (f->pos > nd->size) memset(nd->data + nd->size, 0, f->pos - nd->size);
+      memcpy(nd->data + f->pos, src, n);
+      f->pos = end; if (end > nd->size) nd->size = end;
+      nd->mtime = now_ft(); did = (s64)n;
+    }
+  }
   pthread_mutex_unlock(&vfs_lock);
-  return (s64)n;
+  return did;
 }
+s64 vfs_write(VFile *f, const void *src, u64 n) { return write_from(f, 0, src, n); }
+s64 vfs_write_at(VFile *f, u64 at, const void *src, u64 n) { return write_from(f, &at, src, n); }
 u64 vfs_size(VFile *f) { u64 s = 0; pthread_mutex_lock(&vfs_lock); kind(f->path, &s); pthread_mutex_unlock(&vfs_lock); return s; }
 u64 *vfs_pos(VFile *f) { return &f->pos; }
 const char *vfs_file_path(VFile *f) { return f->path; }
-void vfs_truncate(VFile *f, u64 size) {
+int vfs_truncate(VFile *f, u64 size) {
   pthread_mutex_lock(&vfs_lock);
-  Node *nd = writable(f->path);
-  if (size > nd->cap) { nd->data = realloc(nd->data, size); nd->cap = size; }
-  if (size > nd->size) memset(nd->data + nd->size, 0, size - nd->size);
-  nd->size = size;
+  Node *nd = writable(f->path); int done = size <= nd->cap;
+  if (!done && size <= SIZE_MAX / 2) { u8 *p = realloc(nd->data, (size_t)size); if (p) { nd->data = p; nd->cap = size; done = 1; } }
+  if (done) { if (size > nd->size) memset(nd->data + nd->size, 0, size - nd->size); nd->size = size; }
   pthread_mutex_unlock(&vfs_lock);
+  return done;
 }
 // a file's time: the overlay's when the app wrote it, else the host's (a zip's files have theirs), else a fixed one
 u64 vfs_mtime(VFile *f) {
@@ -336,6 +384,18 @@ u32 vfs_stat(const char *guest, u64 *size) {
   char p[1024]; if (!vfs_path(guest, p, sizeof p)) return 0;
   pthread_mutex_lock(&vfs_lock); int k = kind(p, size); pthread_mutex_unlock(&vfs_lock);
   return (u32)k;
+}
+// SetCurrentDirectory: 0, or ERROR_FILE_NOT_FOUND (2) for a folder that is not there, ERROR_DIRECTORY (267) for a file
+u32 vfs_chdir(const char *guest) {
+  char p[1024], full[1024]; if (!*guest || !vfs_path(guest, p, sizeof p)) return 2;
+  pthread_mutex_lock(&vfs_lock); int k = kind(p, 0); pthread_mutex_unlock(&vfs_lock);
+  if (k != 2) return k ? 267 : 2;
+  vfs_full(guest, full, sizeof full); size_t n = strlen(full);
+  if (n > 3 && full[n - 1] == '\\') full[n - 1] = 0;
+  pthread_mutex_lock(&cwd_lock); snprintf(cwd_name, sizeof cwd_name, "%s", full); snprintf(cwd_path, sizeof cwd_path, "%s", p); pthread_mutex_unlock(&cwd_lock);
+  __atomic_store_n(&cwd_moved, 1, __ATOMIC_RELEASE);
+  if (rt_trace) rt_log("vfs: the current folder is %s", full);
+  return 0;
 }
 u32 vfs_mkdir(const char *guest) {
   char p[1024]; if (!vfs_path(guest, p, sizeof p)) return 3;

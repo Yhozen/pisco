@@ -1,0 +1,16 @@
+points: the geometry stage's shader, buffer, view and sampler given back: yes
+points: 13 draws
+points: gpu 4 vertices: 00..11..22..33../00..11..22..33../00..11..22..33../00..11..22..33../00..11..22..33../00..11..22..33..; 48 of 48 pixels with their data
+points: gpu 4 vertices, from point 5 and instance 2: 33..00..11..22../33..00..11..22../33..00..11..22../33..00..11..22../33..00..11..22../33..00..11..22..; 48 of 48 pixels with their data
+points: gpu 4 vertices, 1 instance from point 2: 22..33..00..11../22..33..00..11../................/................/................/................; 16 of 16 pixels with their data
+points: gpu 4 vertices, front faces culled: ................/................/................/................/................/................; 0 of 0 pixels with their data
+points: gpu none for the points a texture says, from point 1: 33..00..11....../33..00..11....../33..00..11....../33..00..11....../................/................; 24 of 24 pixels with their data
+points: gpu 2, 4 or 6 vertices by the point's number: ....1...22....../....1...22....../....1...22....../....1...22....../................/................; 12 of 12 pixels with their data
+points: gpu 18 vertices and a second output, from point 1: ....00000000..../....00000000..../....00000000..../....00000000..../................/................; 32 of 32 pixels with their data
+points: gpu shader model 5's streams: 0...1...2...3.../0...1...2...3.../................/................/................/................; 8 of 8 pixels with their data
+points: gpu 4 vertices, by a deferred context: 00..11..22..33../00..11..22..33../00..11..22..33../00..11..22..33../................/................; 32 of 32 pixels with their data
+points: gpu no geometry shader after them: 0...1...2...3.../................/0...1...2...3.../................/................/................; 8 of 8 pixels with their data
+points: gpu left out: two strips of a point: ................/................/................/................/................/................; 0 of 0 pixels with their data
+points: gpu left out: indexed: ................/................/................/................/................/................; 0 of 0 pixels with their data
+points: gpu left out: a list of triangles: ................/................/................/................/................/................; 0 of 0 pixels with their data
+points: done

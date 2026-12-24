@@ -253,3 +253,24 @@ IMP(d3dcompiler_47, ReflectType_GetNumInterfaces) { RET(0); }
 IMP(d3dcompiler_47, ReflectType_GetInterfaceByIndex) { RET((uptr)&null_type); }
 IMP(d3dcompiler_47, ReflectType_IsOfType) { RET(E_NOTIMPL); }
 IMP(d3dcompiler_47, ReflectType_ImplementsInterface) { RET(E_NOTIMPL); }
+
+// D3DGetInputSignatureBlob(code, size, &blob): a DXBC container with the shader's input signature alone (its ISGN or ISG1
+// chunk), which is all CreateInputLayout reads. D3DERR_INVALIDCALL for what is no container; E_FAIL without a signature.
+// Its checksum is left zero: nothing here reads it
+u64 rt_blob_new(const void *data, u64 size);
+IMP(d3dcompiler_47, D3DGetInputSignatureBlob) {
+  const u8 *p = (const u8 *)GP(ARG(0)); u64 size = ARG(1);
+  if (!ARG(2)) { RET(0x8876086Cu); return; }
+  M64(ARG(2)) = 0;
+  if (!ARG(0) || size < 32 || memcmp(p, "DXBC", 4) || dx_u32(p + 24) > size) { RET(0x8876086Cu); return; }
+  u32 n = dx_u32(p + 28);
+  for (u32 i = 0; i < n && 32 + 4ull * i + 4 <= size; i++) {
+    u32 at = dx_u32(p + 32 + 4 * i);
+    if (at > size - 8 || (memcmp(p + at, "ISGN", 4) && memcmp(p + at, "ISG1", 4)) || dx_u32(p + at + 4) > size - at - 8) continue;
+    u32 chunk = 8 + dx_u32(p + at + 4), all = 36 + chunk; u8 *b = calloc(1, all);
+    u32 head[4] = {1, all, 1, 36};   // the version, the size, one chunk, where it is
+    memcpy(b, "DXBC", 4); memcpy(b + 20, head, 16); memcpy(b + 36, p + at, chunk);
+    M64(ARG(2)) = rt_blob_new(b, all); free(b); RET(0); return;
+  }
+  RET(0x80004005u);
+}
