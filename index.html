@@ -16,6 +16,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Less work for each draw <span class="d">2026-12-24</span><span class="tag">PR #520</span></h3>
+<p>For each thing a game draws, the page looks up the textures and buffers that go with it. It now keeps them in two plain
+tables. With another
+change of the same day, 27 frames a second became 32 in one busy scene of a recent game.</p>
+
 <h3>Fractions drawn where whole numbers belong <span class="d">2026-12-24</span><span class="tag">PR #518</span></h3>
 <p>Some games draw a fraction into a picture that holds whole numbers, or the other way round. The browser refused those
 draws. The picture now gets the bits of the number, as it is.</p>
