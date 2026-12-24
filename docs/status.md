@@ -357,8 +357,14 @@ loads itself and Miles Sound System 6.1c beside it ([mohaa.md](mohaa.md)). What 
   sides, and copies of the window into a texture. `tests/gfx/opengl.sh` draws with each in a program of our own and
   reads the pixels back in Chrome: the ones OpenGL's rules give. Not yet: lighting, display lists; vertices kept on
   the GPU ([prey-demo.md](prey-demo.md#not-done)).
-- **DirectSound** (`[libraries.dsound]`): software buffers on the runtime's mixer (no hardware buffers, no 3D). One
-  source for both widths (`rt/windows/dsound.c`); `base/windows-x64` has the library too.
+- **DirectSound** (`[libraries.dsound]`): software buffers on the runtime's mixer (no hardware buffers). For a 32-bit
+  program its 3D sound is mixed too (`DSBCAPS_CTRL3D`, `IDirectSound3DBuffer`, the primary buffer's
+  `IDirectSound3DListener`): distance, the cone, the side as stereo panning, the Doppler shift, deferred settings.
+  `fixtures/dsound3d` prints 93 lines and its recording holds 29 tones, a scene each, at the levels Microsoft's
+  documentation gives where it gives one (`tests/run.sh dsound3d`; not compared with Wine yet). A 64-bit program is
+  refused `DSBCAPS_CTRL3D`. Not measured on Windows, and said so in the source: how far to the side a source above
+  or below the listener is, and what `SetAllParameters` says of a distance of 0 or less. One source for both widths
+  (`rt/windows/dsound.c`); `base/windows-x64` has the library too.
 - **Direct3D 11 and DXGI** (`[libraries.d3d11]`): the 64-bit base's, from the same sources
   (`rt/windows/d3d11.c`, `rt/windows/dxgi_swapchain.c`, `rt/dxgi.c`), with the display as one DXGI output, its
   modes, `ResizeTarget` and full screen. A program of our own (`fixtures/d3d11-many`: 309 shaders made at run
