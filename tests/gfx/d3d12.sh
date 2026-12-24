@@ -2,13 +2,15 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # tests/gfx/d3d12.sh: Direct3D 12's front end (rt/gdk/d3d12.c) on two programs of our own, with no game file and no
 # shader compiler: fixtures/d3d12/copy.c (buffer copies, two queues, fences) and lists.c (unordered access views
-# cleared, command signatures and ExecuteIndirect, a depth buffer's array slices). Lifted on base/windows-x64.
+# cleared, command signatures and ExecuteIndirect, targets' array slices). Lifted on base/windows-x64.
 # node    strict, in Node (the null back end: it draws nothing and runs no shader): fixtures/d3d12/expected.txt and
 #         expected-lists.txt without the lines that say "gpu", and in the GPU trace the two commands of an
-#         ExecuteIndirect 16 bytes apart, and the three slices of the depth buffer, each cleared by its own view.
-# chrome  in headless Chrome (WebGPU): all the lines, no WebGPU error.
+#         ExecuteIndirect 16 bytes apart, the slices each clear names, and a raw view's flag.
+# chrome  in headless Chrome (WebGPU): all the lines, no WebGPU error. It alone runs the page's clear of a buffer. IT HAS
+#         NOT RUN YET (2026-12-24): what it shows is not known, and it is not a default step until it has passed.
 # D3D12_PARTS=node,chrome chooses the parts (default both). A run where no part ran is a FAIL. Wine's words for copy.c
-# are checked by tests/gfx/d3d11.sh; lists.c has not run under Wine: its numbers are what Direct3D 12's documentation says.
+# are checked by tests/gfx/d3d11.sh; lists.c has not run under Wine or Windows: its numbers are what
+# Microsoft's documentation says, but for the two refusals, whose codes (0x80070057, 0x887a0001) no page gives.
 # Environment: MINGW (see fixtures/d3d12/build.sh), JOBS (compiles, default 2), CHROME, GPU.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd); cd "$root"
@@ -32,11 +34,13 @@ for p in copy lists; do
     elif [ $p = copy ]; then result node $p PASS "64 KiB copied twice, two queues"
     else
       # a dispatch: buffer, offset lo, hi; a clear: kind, resource, format, dimension, mip, mips, first slice, slices, ...
-      at=$(awk '$1 == "DISPATCH_INDIRECT" {print $3}' $t | tr '\n' ' '); slices=$(awk '$1 == "CLEAR_DSV" {print $8 "+" $9}' $t | tr '\n' ' ')
+      at=$(awk '$1 == "DISPATCH_INDIRECT" {print $3}' $t | tr '\n' ' '); slices=$(awk '$1 == "CLEAR_DSV" || $1 == "CLEAR_RTV" || ($1 == "CLEAR_UAV" && $5 != 1) {print $8 "+" $9}' $t | tr '\n' ' ')
+      raw=$(awk '$1 == "CLEAR_UAV" && $5 == 1 && $4 == 39 {print $9}' $t | tr '\n' ' '); want_slices="0+1 1+1 2+1 0+3 0+3 0+3 1+2 0+3 0+3 "   # (three depth views, one of all, one without a description; two of colour; two clears of numbers)
       if [ "$at" != "32 48 " ]; then result node $p FAIL "the dispatches' arguments are at $at, not 32 48: $t"
-      elif [ "$slices" != "0+1 1+1 2+1 " ]; then result node $p FAIL "the depth clears are of the slices $slices, not 0+1 1+1 2+1: $t"
+      elif [ "$slices" != "$want_slices" ]; then result node $p FAIL "the clears are of the slices $slices, not $want_slices: $t"
+      elif [ "$raw" != "1 1 " ]; then result node $p FAIL "the raw views' flags are $raw, not 1 1: $t"
       elif grep -q 'no translation' $o; then result node $p FAIL "$(grep 'no translation' $o | head -1)"
-      else result node $p PASS "5 views cleared, 2 dispatches and 3 slices named as asked"; fi
+      else result node $p PASS "4 views of buffers cleared, 2 dispatches and 9 clears of slices named as asked"; fi
     fi
     ran=1
   fi

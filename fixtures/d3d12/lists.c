@@ -2,13 +2,15 @@
 // fixtures/d3d12/lists: what a Direct3D 12 command list asks for beside its draws and copies: unordered access views
 // cleared, arguments the GPU reads (ExecuteIndirect), a depth buffer's array slices as targets. A Windows program of
 // our own that writes its compute shader itself (../d3d11-many/sm4.h): no shader compiler, no game file.
-//   - ClearUnorderedAccessViewUint and Float of views of a buffer the CPU sees (a custom heap), by five kinds of
-//     view: the bytes of the view, and none before or after it
+//   - ClearUnorderedAccessViewUint and Float of views of a buffer the CPU sees (a custom heap), by four kinds of
+//     view: the bytes of the view, and none before or after it (a structured view cannot be cleared so)
 //   - the same through a buffer in the default heap, which only the GPU sees
 //   - command signatures: a draw, an indexed draw, a dispatch; one whose commands are too short for it is refused
 //   - two dispatches from one ExecuteIndirect, 16 bytes apart: their groups counted by the shader
 //   - the event for a changed memory budget: taken with a cookie and given back; without a cookie's place, refused
-//   - a depth buffer of three slices, each cleared to its own depth through its own view, and copied out
+//   - a depth buffer of three slices, copied out: each cleared through its own view, all through one, and all through
+//     a view made without a description; the same of a render target and of an unordered access view
+//   - a clear by one rectangle that covers the view: all of it
 // A line with " gpu " is for a back end that draws (Node's runs no shader and keeps no buffer the CPU does not see).
 #define COBJMACROS
 #define WIDL_C_INLINE_WRAPPERS   // (the methods that return a structure)
@@ -50,27 +52,45 @@ static void run(void) {
 }
 
 // ---- clears ----
-typedef struct { const char *name; DXGI_FORMAT format; UINT stride, first, count; int raw, is_float; u32 v[4]; float f[4]; u32 bytes, want[4]; } Clear;   // want: the element's words, `bytes` of them repeated
+typedef struct { const char *name; DXGI_FORMAT format; UINT first, count; int raw, is_float; u32 v[4]; float f[4]; u32 bytes, want[4]; } Clear;   // want: the element's words, `bytes` of them repeated
 static const Clear clears[] = {
-  {"raw", DXGI_FORMAT_R32_TYPELESS, 0, 8, 100, 1, 0, {0x11223344, 5, 6, 7}, {0}, 4, {0x11223344}},
-  {"structured, zeros", DXGI_FORMAT_UNKNOWN, 32, 3, 9, 0, 0, {0}, {0}, 32, {0}},
-  {"R32G32B32A32_UINT", DXGI_FORMAT_R32G32B32A32_UINT, 0, 5, 20, 0, 0, {1, 2, 3, 0xFFFFFFFF}, {0}, 16, {1, 2, 3, 0xFFFFFFFF}},
-  {"R16_UINT", DXGI_FORMAT_R16_UINT, 0, 128, 64, 0, 0, {0x0001ABCD, 0, 0, 0}, {0}, 2, {0xABCDABCD}},
-  {"R8G8B8A8_UNORM", DXGI_FORMAT_R8G8B8A8_UNORM, 0, 16, 32, 0, 1, {0}, {1, 0, 0.2f, 2}, 4, {0xFF3300FF}},
+  {"raw", DXGI_FORMAT_R32_TYPELESS, 8, 100, 1, 0, {0x11223344, 5, 6, 7}, {0}, 4, {0x11223344}},
+  {"R32G32B32A32_UINT", DXGI_FORMAT_R32G32B32A32_UINT, 5, 20, 0, 0, {1, 2, 3, 0xFFFFFFFF}, {0}, 16, {1, 2, 3, 0xFFFFFFFF}},
+  {"R16_UINT", DXGI_FORMAT_R16_UINT, 128, 64, 0, 0, {0xABCD, 0, 0, 0}, {0}, 2, {0xABCDABCD}},
+  {"R8G8B8A8_UNORM", DXGI_FORMAT_R8G8B8A8_UNORM, 16, 32, 0, 1, {0}, {1, 0, 0.2f, 1}, 4, {0xFF3300FF}},
 };
 #define CLEARS (sizeof clears / sizeof clears[0])
 static D3D12_CPU_DESCRIPTOR_HANDLE cpu_at(ID3D12DescriptorHeap *h, UINT i) { D3D12_CPU_DESCRIPTOR_HANDLE c = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(h); c.ptr += i * step; return c; }
 static D3D12_GPU_DESCRIPTOR_HANDLE gpu_at(UINT i) { D3D12_GPU_DESCRIPTOR_HANDLE g = ID3D12DescriptorHeap_GetGPUDescriptorHandleForHeapStart(heap); g.ptr += i * step; return g; }
 static void clear(const Clear *c, ID3D12DescriptorHeap *cpu_heap, UINT i, ID3D12Resource *r) {
-  D3D12_UNORDERED_ACCESS_VIEW_DESC d = {.Format = c->format, .ViewDimension = D3D12_UAV_DIMENSION_BUFFER, .Buffer = {c->first, c->count, c->stride, 0, c->raw ? D3D12_BUFFER_UAV_FLAG_RAW : D3D12_BUFFER_UAV_FLAG_NONE}};
+  D3D12_UNORDERED_ACCESS_VIEW_DESC d = {.Format = c->format, .ViewDimension = D3D12_UAV_DIMENSION_BUFFER, .Buffer = {c->first, c->count, 0, 0, c->raw ? D3D12_BUFFER_UAV_FLAG_RAW : D3D12_BUFFER_UAV_FLAG_NONE}};
   ID3D12Device_CreateUnorderedAccessView(dev, r, 0, &d, cpu_at(heap, i)); ID3D12Device_CreateUnorderedAccessView(dev, r, 0, &d, cpu_at(cpu_heap, i));
   if (c->is_float) ID3D12GraphicsCommandList_ClearUnorderedAccessViewFloat(list, gpu_at(i), cpu_at(cpu_heap, i), r, c->f, 0, 0);
   else ID3D12GraphicsCommandList_ClearUnorderedAccessViewUint(list, gpu_at(i), cpu_at(cpu_heap, i), r, c->v, 0, 0);
 }
 static void checked(const Clear *c, const u32 *p, const char *where) {
-  u32 e = c->stride ? c->stride : c->bytes, a = c->first * e / 4, n = c->count * e / 4, in = 0, out = 0, k = c->bytes < 4 ? 1 : c->bytes / 4;
-  for (u32 i = 0; i < BYTES / 4; i++) if (i >= a && i < a + n) in += p[i] == (k > 4 ? 0 : c->want[(i - a) % k]); else out += p[i] == 0xEEEEEEEE;
+  u32 a = c->first * c->bytes / 4, n = c->count * c->bytes / 4, in = 0, out = 0, k = c->bytes < 4 ? 1 : c->bytes / 4;
+  for (u32 i = 0; i < BYTES / 4; i++) if (i >= a && i < a + n) in += p[i] == c->want[(i - a) % k]; else out += p[i] == 0xEEEEEEEE;
   printf("lists: clear%s %s: %u of %u words written, %u of %u others as before\n", where, c->name, in, n, out, BYTES / 4 - n);
+}
+
+// ---- textures of three slices, 4 x 4 ----
+static ID3D12Resource *layers(DXGI_FORMAT format, D3D12_RESOURCE_FLAGS flags, D3D12_RESOURCE_STATES state, const D3D12_CLEAR_VALUE *cv) {
+  D3D12_HEAP_PROPERTIES hp = {D3D12_HEAP_TYPE_DEFAULT, 0, 0, 1, 1}; ID3D12Resource *r;
+  D3D12_RESOURCE_DESC d = {D3D12_RESOURCE_DIMENSION_TEXTURE2D, 0, 4, 4, 3, 1, format, {1, 0}, D3D12_TEXTURE_LAYOUT_UNKNOWN, flags};
+  check(ID3D12Device_CreateCommittedResource(dev, &hp, D3D12_HEAP_FLAG_NONE, &d, state, cv, &IID_ID3D12Resource, (void **)&r), "CreateCommittedResource (texture)");
+  return r;
+}
+// the list so far runs, and the first texel (4 bytes) of each slice is copied out; the texture is in `state` again after
+static void first_texels(ID3D12Resource *r, DXGI_FORMAT format, D3D12_RESOURCE_STATES state, u32 *texel) {
+  static ID3D12Resource *out; if (!out) out = buffer(D3D12_HEAP_TYPE_READBACK, 0, D3D12_RESOURCE_STATE_COPY_DEST);
+  barrier(r, state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+  for (u32 i = 0; i < 3; i++) {
+    D3D12_TEXTURE_COPY_LOCATION from = {.pResource = r, .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, .SubresourceIndex = i}, to = {.pResource = out, .Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, .PlacedFootprint = {1024 * i, {format, 4, 4, 1, 256}}};
+    ID3D12GraphicsCommandList_CopyTextureRegion(list, &to, 0, 0, 0, &from, 0);
+  }
+  barrier(r, D3D12_RESOURCE_STATE_COPY_SOURCE, state); run();
+  const u32 *p = mapped(out); for (u32 i = 0; i < 3; i++) texel[i] = p[256 * i];
 }
 
 // ---- the shader: each group adds 1 to u0's first word ----
@@ -145,25 +165,50 @@ int main(void) {
   run();
   printf("lists: gpu dispatches from a buffer, 2 and 6 groups: %u counted\n", mapped(counted)[0]);
 
-  // the slices of a depth buffer
-  D3D12_HEAP_PROPERTIES hp = {D3D12_HEAP_TYPE_DEFAULT, 0, 0, 1, 1}; D3D12_CLEAR_VALUE cv = {.Format = DXGI_FORMAT_D32_FLOAT, .DepthStencil = {1, 0}}; ID3D12Resource *depth, *out;
-  D3D12_RESOURCE_DESC dd = {D3D12_RESOURCE_DIMENSION_TEXTURE2D, 0, 4, 4, 3, 1, DXGI_FORMAT_D32_FLOAT, {1, 0}, D3D12_TEXTURE_LAYOUT_UNKNOWN, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL};
-  check(ID3D12Device_CreateCommittedResource(dev, &hp, D3D12_HEAP_FLAG_NONE, &dd, D3D12_RESOURCE_STATE_DEPTH_WRITE, &cv, &IID_ID3D12Resource, (void **)&depth), "CreateCommittedResource (depth)");
-  D3D12_DESCRIPTOR_HEAP_DESC zd = {D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 3, 0, 0}; ID3D12DescriptorHeap *dsvs; check(ID3D12Device_CreateDescriptorHeap(dev, &zd, &IID_ID3D12DescriptorHeap, (void **)&dsvs), "CreateDescriptorHeap (depth)");
+  // the slices of a depth buffer: each cleared through its own view, all through one, all through a view without a description
+  D3D12_CLEAR_VALUE cv = {.Format = DXGI_FORMAT_D32_FLOAT, .DepthStencil = {1, 0}};
+  ID3D12Resource *depth = layers(DXGI_FORMAT_D32_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, D3D12_RESOURCE_STATE_DEPTH_WRITE, &cv);
+  D3D12_DESCRIPTOR_HEAP_DESC zd = {D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 5, 0, 0}; ID3D12DescriptorHeap *dsvs; check(ID3D12Device_CreateDescriptorHeap(dev, &zd, &IID_ID3D12DescriptorHeap, (void **)&dsvs), "CreateDescriptorHeap (depth)");
   UINT dstep = ID3D12Device_GetDescriptorHandleIncrementSize(dev, D3D12_DESCRIPTOR_HEAP_TYPE_DSV); D3D12_CPU_DESCRIPTOR_HANDLE d0 = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(dsvs);
-  out = buffer(D3D12_HEAP_TYPE_READBACK, 0, D3D12_RESOURCE_STATE_COPY_DEST);
-  for (u32 i = 0; i < 3; i++) {
-    D3D12_DEPTH_STENCIL_VIEW_DESC v = {.Format = DXGI_FORMAT_D32_FLOAT, .ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2DARRAY, .Texture2DArray = {0, i, 1}}; D3D12_CPU_DESCRIPTOR_HANDLE h = {d0.ptr + i * dstep};
-    ID3D12Device_CreateDepthStencilView(dev, depth, &v, h); ID3D12GraphicsCommandList_ClearDepthStencilView(list, h, D3D12_CLEAR_FLAG_DEPTH, 0.25f * (float)(i + 1), 0, 0, 0);
+  u32 t[3]; float z[3];
+  for (u32 i = 0; i < 5; i++) {   // (3: the three slices; 4: no description)
+    D3D12_DEPTH_STENCIL_VIEW_DESC v = {.Format = DXGI_FORMAT_D32_FLOAT, .ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2DARRAY, .Texture2DArray = {0, i < 3 ? i : 0, i < 3 ? 1 : 3}};
+    ID3D12Device_CreateDepthStencilView(dev, depth, i < 4 ? &v : 0, (D3D12_CPU_DESCRIPTOR_HANDLE){d0.ptr + i * dstep});
   }
-  barrier(depth, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_STATE_COPY_SOURCE);
-  for (u32 i = 0; i < 3; i++) {
-    D3D12_TEXTURE_COPY_LOCATION from = {.pResource = depth, .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, .SubresourceIndex = i}, to = {.pResource = out, .Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, .PlacedFootprint = {1024 * i, {DXGI_FORMAT_D32_FLOAT, 4, 4, 1, 256}}};
-    ID3D12GraphicsCommandList_CopyTextureRegion(list, &to, 0, 0, 0, &from, 0);
-  }
-  run();
-  const float *z = (const float *)mapped(out);
-  printf("lists: gpu depth of three slices, cleared to 0.25, 0.50, 0.75: %.2f %.2f %.2f\n", z[0], z[256], z[512]);
+  for (u32 i = 0; i < 3; i++) ID3D12GraphicsCommandList_ClearDepthStencilView(list, ((D3D12_CPU_DESCRIPTOR_HANDLE){d0.ptr + i * dstep}), D3D12_CLEAR_FLAG_DEPTH, 0.25f * (float)(i + 1), 0, 0, 0);
+  first_texels(depth, DXGI_FORMAT_D32_FLOAT, D3D12_RESOURCE_STATE_DEPTH_WRITE, t); memcpy(z, t, sizeof z);
+  printf("lists: gpu depth of three slices, cleared to 0.25, 0.50, 0.75: %.2f %.2f %.2f\n", z[0], z[1], z[2]);
+  ID3D12GraphicsCommandList_ClearDepthStencilView(list, ((D3D12_CPU_DESCRIPTOR_HANDLE){d0.ptr + 3 * dstep}), D3D12_CLEAR_FLAG_DEPTH, 0.5f, 0, 0, 0);
+  first_texels(depth, DXGI_FORMAT_D32_FLOAT, D3D12_RESOURCE_STATE_DEPTH_WRITE, t); memcpy(z, t, sizeof z);
+  printf("lists: gpu depth of three slices, cleared to 0.50 through one view: %.2f %.2f %.2f\n", z[0], z[1], z[2]);
+  ID3D12GraphicsCommandList_ClearDepthStencilView(list, ((D3D12_CPU_DESCRIPTOR_HANDLE){d0.ptr + 4 * dstep}), D3D12_CLEAR_FLAG_DEPTH, 0.125f, 0, 0, 0);
+  first_texels(depth, DXGI_FORMAT_D32_FLOAT, D3D12_RESOURCE_STATE_DEPTH_WRITE, t); memcpy(z, t, sizeof z);
+  printf("lists: gpu depth of three slices, cleared to 0.125 without a description: %.3f %.3f %.3f\n", z[0], z[1], z[2]);
+
+  // a render target of three slices: all of them without a description, then the last two through one view
+  static const float red[4] = {1, 0, 0.2f, 1}, green[4] = {0, 1, 0, 1}; D3D12_CLEAR_VALUE rv = {.Format = DXGI_FORMAT_R8G8B8A8_UNORM, .Color = {1, 0, 0.2f, 1}};
+  ID3D12Resource *colour = layers(DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, D3D12_RESOURCE_STATE_RENDER_TARGET, &rv);
+  D3D12_DESCRIPTOR_HEAP_DESC td = {D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 2, 0, 0}; ID3D12DescriptorHeap *rtvs; check(ID3D12Device_CreateDescriptorHeap(dev, &td, &IID_ID3D12DescriptorHeap, (void **)&rtvs), "CreateDescriptorHeap (colour)");
+  D3D12_CPU_DESCRIPTOR_HANDLE whole = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(rtvs), two = {whole.ptr + ID3D12Device_GetDescriptorHandleIncrementSize(dev, D3D12_DESCRIPTOR_HEAP_TYPE_RTV)};
+  D3D12_RENDER_TARGET_VIEW_DESC last = {.Format = DXGI_FORMAT_R8G8B8A8_UNORM, .ViewDimension = D3D12_RTV_DIMENSION_TEXTURE2DARRAY, .Texture2DArray = {0, 1, 2, 0}};
+  ID3D12Device_CreateRenderTargetView(dev, colour, 0, whole); ID3D12Device_CreateRenderTargetView(dev, colour, &last, two);
+  ID3D12GraphicsCommandList_ClearRenderTargetView(list, whole, red, 0, 0);
+  first_texels(colour, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_STATE_RENDER_TARGET, t);
+  printf("lists: gpu colour of three slices, cleared without a description: %08x %08x %08x\n", t[0], t[1], t[2]);
+  ID3D12GraphicsCommandList_ClearRenderTargetView(list, two, green, 0, 0);
+  first_texels(colour, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_STATE_RENDER_TARGET, t);
+  printf("lists: gpu colour, the last two cleared through one view: %08x %08x %08x\n", t[0], t[1], t[2]);
+
+  // an unordered access view of three slices without a description; then a rectangle that is all of it
+  static const u32 sevens[4] = {7, 0, 0, 0}, nines[4] = {9, 0, 0, 0}; static const D3D12_RECT all = {0, 0, 4, 4};
+  ID3D12Resource *numbers = layers(DXGI_FORMAT_R32_UINT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, 0);
+  ID3D12Device_CreateUnorderedAccessView(dev, numbers, 0, 0, cpu_at(heap, 14)); ID3D12Device_CreateUnorderedAccessView(dev, numbers, 0, 0, cpu_at(cpu_heap, 14));
+  ID3D12GraphicsCommandList_SetDescriptorHeaps(list, 1, &heap); ID3D12GraphicsCommandList_ClearUnorderedAccessViewUint(list, gpu_at(14), cpu_at(cpu_heap, 14), numbers, sevens, 0, 0);
+  first_texels(numbers, DXGI_FORMAT_R32_UINT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, t);
+  printf("lists: gpu numbers of three slices, cleared without a description: %u %u %u\n", t[0], t[1], t[2]);
+  ID3D12GraphicsCommandList_SetDescriptorHeaps(list, 1, &heap); ID3D12GraphicsCommandList_ClearUnorderedAccessViewUint(list, gpu_at(14), cpu_at(cpu_heap, 14), numbers, nines, 1, &all);
+  first_texels(numbers, DXGI_FORMAT_R32_UINT, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, t);
+  printf("lists: gpu numbers of three slices, cleared by a rectangle over all of it: %u %u %u\n", t[0], t[1], t[2]);
 
   // the adapter's memory budget, and the event for when it changes
   IDXGIFactory1 *factory; IDXGIAdapter1 *a1; IDXGIAdapter3 *a3; DWORD cookie = 0; HANDLE changed = CreateEventA(0, FALSE, FALSE, 0); DXGI_QUERY_VIDEO_MEMORY_INFO info = {0};
