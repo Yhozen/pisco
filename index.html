@@ -20,6 +20,12 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <p>A game's small numbers for each thing it draws (its place, its colour) now lie together in fewer, larger blocks of memory.
 In a busy place of Shadow of the Tomb Raider the browser prepares a third as many lists of them for each frame.</p>
 
+<h3>Games whose sound library waits for XAudio2 are heard <span class="d">2026-12-24</span><span class="tag">PR #510</span></h3>
+<p>XAudio2 works in passes of 10 ms and calls the program at the start and the end of each. The runtime took such a
+callback and never called it. A sound library whose output thread waits for that call mixed nothing, and the game was
+silent. The engine's callbacks are now called at every pass, a voice is told how many bytes it lacks even when it has no
+buffer yet, and stopping the engine stops the passes.</p>
+
 <h3>A Linux app that starts many processes no longer runs out of memory <span class="d">2026-12-24</span><span class="tag">PR #506</span></h3>
 <p>Since 22 December the runtime kept 512 MiB of untouched memory ready for every app. A Linux app's <code>fork</code> copies all of a process's
 memory, so each new process paid for it: neofetch, with 82 forks, took 14.9 GB and was stopped. A Linux process has one thread
