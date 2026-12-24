@@ -16,6 +16,20 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Direct3D 12 draws Shadow of the Tomb Raider <span class="d">2026-12-24</span><span class="tag">PR #539</span></h3>
+<p>The game's second renderer, on Direct3D 12, shows its picture in Chrome: the logos, the menu and the whole of the game's
+benchmark. Its first runs there skipped 1.17 million draws in 100 s, and 15,936 WebGPU errors took whole command lists with
+them. Now nine minutes with the benchmark have 21.4 million draws, none skipped, and no error. What was missing is Direct3D
+12's rules for views:</p>
+<ul>
+<li>A structured or raw buffer's view may start at any element. WebGPU binds a buffer from a multiple of 256 bytes, so the page draws these pipelines with a form of the shader that is told where its view starts. What is written past a view's end does not reach the data beside it.</li>
+<li>A view of no resource reads as zeros and drops what is written, a texture to be written included.</li>
+<li>A dispatch may write one buffer through two views side by side.</li>
+<li>A draw may read the levels of a texture above the one it draws into.</li>
+<li>A clear with rectangles clears those parts. It cleared nothing.</li>
+</ul>
+<p>The page now says which binding a skipped draw lacked, and why, once for a shader and register.</p>
+
 <h3>The log says why a shader is missing <span class="d">2026-12-24</span><span class="tag">PR #538</span></h3>
 <p>The page counted the pipelines it could not make ahead for want of a shader, but not why. For the first five shaders its log
 now says it: there is no such file, or the request failed, with the browser's message. A shipped list of pipelines that
