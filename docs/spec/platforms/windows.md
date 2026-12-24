@@ -208,7 +208,9 @@ done within `<ms>`.
 - A callback may give work itself: its own call waits likewise, with a time of its own.
 - The time is the host's, as a `Sleep`'s, also where `longest_frame` holds the clock. On a virtual clock (`SW_CLOCK`) it
   is that clock's: the call ends when the clock gets there, as a wait with a time-out does ([sessions.md](../sessions.md)).
-- On a virtual clock a callback that does not wait takes no time while the frame thread gives the work or waits itself.
+- On a virtual clock a callback that does not wait takes no time while the frame thread gives the work or waits itself,
+  unless it computes for more than a second of the host's time: then the clock moves to the call's limit, and the call
+  returns ([sessions.md](../sessions.md), the one case decided by the host's time).
   When another thread gives it and the frame thread goes on presenting or sleeping, the clock moves meanwhile, and the
   `<ms>` can pass before the callback has begun.
 - Not covered: `CreateThread`, and an app's own pool.
