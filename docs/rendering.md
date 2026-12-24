@@ -64,8 +64,11 @@ the app's size beside it:
   `scale` texels, in order with the passes (no submit). A read-back is the average of each pixel's texels.
 - **The half-pixel offset** of Direct3D 9 is given in the app's pixels (`1/width`), so the geometry lands where it
   did: a frame at 2, averaged 2x2, is the frame at 1 but for the edges.
-- **Who sets the flag**: Direct3D 9 and OpenGL, whose shaders (ours, from the fixed function or from shader model 2)
-  reach a target only by normalised coordinates. Direct3D 11, Direct3D 12 and Vulkan do not: their shaders read
+- **Who sets the flag**: Direct3D 9 and OpenGL, whose shaders (ours, from the fixed function, from shader model 2 or
+  from an ARB program) reach a target only by normalised coordinates. The one exception, an ARB fragment program that
+  reads `fragment.position` (a heat haze looks up the frame's copy there), divides it by the WGSL override
+  `pisco_scale`, which the back end sets to the target's scale when it makes the pipeline: the program gets the app's
+  pixels, in steps of 1/`scale`. Direct3D 11, Direct3D 12 and Vulkan do not: their shaders read
   targets by pixel (`Load`, `SV_Position`, `texelFetch`), and a target of another size would be read wrong.
 
 Limits:
@@ -73,7 +76,8 @@ Limits:
 - A line or a point is one texel wide, so it is thinner at a larger scale, and dimmer once averaged.
 - A write to a depth buffer drawn larger, and a read of one, are left out and counted (`skipped`). No app here does
   either.
-- A scale is lowered where the target would pass the device's largest texture (`maxTextureDimension2D`).
+- A scale is lowered where the target would pass the device's largest texture (`maxTextureDimension2D`). A pipeline
+  with `pisco_scale` made before that (the window grew, with the same programs) keeps the scale it was made with.
 - It costs what it draws: `scale`² the texels to fill and to keep.
 
 ## Anisotropy
@@ -153,7 +157,7 @@ share, which is what a real GPU would leave as the cost:
   textures are checked when a group is made, and again after any resource is destroyed.
 - The uniform block is copied word by word, with no view made for it.
 - The pipeline, a vertex buffer at its offset and the index buffer are set only when they differ from what the pass
-  has. The dynamic offset goes in a `Uint32Array`, not a new array.
+  has, a draw's stencil reference too. The dynamic offset goes in a `Uint32Array`, not a new array.
 - A record that finishes at once costs no promise (`ring.js`: it awaited every record). The writer is woken when the
   ring is empty, when an eighth of it was read, and before a record that takes its time: not once a record. (The
   null back end in Node gave a promise for every record all the same until 2026-12-21: its `handle` was `async`;
@@ -458,7 +462,8 @@ level 1.386 ms a frame before, 1.375 after (-0.8 %), its tutorial +1.4 % (limit 
 
 - **A real GPU.** No frame rate here is a person's. The render scale's cost on hardware, and the area filter's, are
   to be measured on one (`GPU=host`); until then `present=display` is asked for, not given.
-- **OpenGL with a scale.** Its targets carry the flag; MOHAA's demo was not on the machine, so it has not been run.
+- **OpenGL with a scale.** Its targets carry the flag, and `tests/run.sh opengl` reads the right pixels back at
+  `scale=2`; no game has been looked at with it.
 - **Tag with a scale.** It needs its installer. It reads targets back and draws into float targets; those paths are
   checked by the fixture only.
 - **Direct3D 11, Direct3D 12, Vulkan**: no render scale (above). Their forced anisotropy is written and not run.

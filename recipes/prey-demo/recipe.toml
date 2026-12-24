@@ -1,0 +1,86 @@
+# The recipe for the Prey demo (2006, Human Head Studios / 2K Games; id Tech 4, OpenGL): `pisco build
+# recipes/prey-demo --input installer=prey_demo.exe` makes its image (docs/images.md). What is known of the app:
+# docs/prey-demo.md.
+schema = 1
+name = "prey-demo"
+from = "base/windows-x86:1"
+libraries = ["opengl32", "dsound", "dinput8"]   # OpenGL and DirectSound are loaded at run time; dinput8 answers DirectInput 7 (dinput.dll) too
+
+[about]
+display_name = "Prey (demo)"
+revision = 1
+
+[[input]]
+# the user's own copy of the demo's download: an InstallShield 11 setup program. Never stored in the repository,
+# nor in any image that leaves the machine
+id = "installer"
+file = "prey_demo.exe"
+sha256 = "181dcdfe1f1061f81dd70ae9a8a15a5d70ed436197b2b6acc51cd56022d906a2"
+where = "the demo's download, prey_demo.exe (docs/prey-demo.md)"
+
+[[extract]]
+kind = "installshield-setup"
+input = "installer"
+app = 'C:\Program Files\Prey Demo'
+
+[[extract]]
+kind = "installshield"
+[extract.groups]
+# where the setup's file groups go below the app's folder, as the setup puts them under Wine ('-': not installed;
+# the setup leaves the languages' default.cfg out, and the pack has its own; the <...> groups are the setup's own)
+"DefaultComponent" = ''
+"NewComponent1" = 'base'
+"English" = '-'
+"French" = '-'
+"German" = '-'
+"Italian" = '-'
+"Spanish" = '-'
+"<Disk1>Disk1 Files(1)" = '-'
+"<Disk1>Disk1 Files(2)" = '-'
+"<Disk1>Disk1 Files(3)" = '-'
+"<Disk1>Disk1 Files(4)" = '-'
+"<Engine>EngineCommonPlaceHolder" = '-'
+"<Engine>EngineCommonPlaceHolderSelfReg" = '-'
+"<Engine>Kernel Placeholder" = '-'
+"<Support>Build Generated Support Files" = '-'
+"<Support>English Files" = '-'
+"<Support>English OS Independent Files" = '-'
+"<Support>English String Tables" = '-'
+"<Support>French (Standard) Files" = '-'
+"<Support>French (Standard) OS Independent Files" = '-'
+"<Support>French (Standard) String Tables" = '-'
+"<Support>German Files" = '-'
+"<Support>German OS Independent Files" = '-'
+"<Support>German String Tables" = '-'
+"<Support>Italian Files" = '-'
+"<Support>Italian OS Independent Files" = '-'
+"<Support>Italian String Tables" = '-'
+"<Support>Language Independent OS Independent Files" = '-'
+"<Support>Misc Support Files" = '-'
+"<Support>Non-SelfRegistering" = '-'
+"<Support>Script" = '-'
+"<Support>Spanish Files" = '-'
+"<Support>Spanish OS Independent Files" = '-'
+"<Support>Spanish String Tables" = '-'
+
+[[extract]]
+# the game's code: the engine copies it out of the pack to base\ at its start and loads it; placed there now, so
+# that it is lifted with the app (the engine then finds the same file)
+kind = "cab"
+from = 'C:\Program Files\Prey Demo\base\demo00.pk4'
+files = ["gamex86.dll"]
+to = 'C:\Program Files\Prey Demo\base'
+
+[run]
+exe = 'C:\Program Files\Prey Demo\prey.exe'
+display = "640x480"
+args = ['+set', 'r_fullscreen', '0', '+set', 'r_mode', '3']   # mode 3, 640x480 in a window, as the oracle runs it
+
+[cpu]
+# a Pentium 4: MMX, SSE and SSE2, which the engine's SIMD code (idSIMD) uses when the processor has them; the oracle's
+# machine also has SSE3 ("game using MMX & SSE & SSE2 & SSE3"), left out until the lift is measured with it
+features = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2"]
+
+[code]
+# the DLL the engine loads itself
+load = ['base\gamex86.dll']

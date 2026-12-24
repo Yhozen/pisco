@@ -46,7 +46,7 @@ pub struct SteamRef {
     pub manifest: Option<String>,
     /// the input, below the app's folder ("/" between names, found without regard to case); "" the folder itself
     pub path: String }
-/// The recipe's steps as pisco runs them: the first ([[extract]] innosetup, zip, wise, file or folder) with what
+/// The recipe's steps as pisco runs them: the first ([[extract]] innosetup, zip, wise, installshield-setup, file or folder) with what
 /// follows it (installshield, cab, copy)
 pub struct Source { pub extract: String, pub app: Option<String>,
     /// innosetup: where the installer's other folders go ('-': not placed)
@@ -56,7 +56,7 @@ pub struct Source { pub extract: String, pub app: Option<String>,
     pub root: Option<String>, pub adds: Vec<Add>,
     /// zip: only these files and folders of the archive (below `root`), with the archive's layout below them
     pub only: Vec<String>,
-    /// [source.installshield] groups: where each file group of an InstallShield 5 / 6 setup inside the installer
+    /// [source.installshield] groups: where each file group of an InstallShield setup inside the installer
     /// goes, below the app's folder ("" the folder itself, "-" not installed); InstallShield's own script says
     /// it, and is not read
     pub installshield: Option<BTreeMap<String, String>> }
@@ -211,7 +211,7 @@ pub const HINTS: &[&str] = &["split", "opt", "width"];
 pub const STEAM_KEYS: &[&str] = &["app", "depot", "manifest", "path"];
 /// The keys of [[input.beside]] (docs/spec/recipe.md#files-beside-an-input)
 pub const BESIDE_KEYS: &[&str] = &["file", "size", "sha256"];
-pub const EXTRACT_KINDS: &[&str] = &["innosetup", "zip", "wise", "installshield", "file", "folder", "cab", "copy"];
+pub const EXTRACT_KINDS: &[&str] = &["innosetup", "zip", "wise", "installshield-setup", "installshield", "file", "folder", "cab", "copy"];
 pub const DLL_CHOICES: &[&str] = &["native", "builtin"];
 pub const QUIRKS: &[&str] = &["heap_fill", "longest_frame", "vsync"];
 /// The CPU features a recipe may name (crates/pisco/src/gen.rs has their bits)
@@ -305,7 +305,11 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
         if inputs.iter().any(|x| x.id == id) { return Err(format!("{at}: two inputs are \"{id}\"")); }
         let kind = s(i, "kind").unwrap_or("file".into());
         if kind != "file" && kind != "folder" { return Err(format!("{at}: input {id}: kind = \"{kind}\": \"file\" or \"folder\"")); }
-        let files = strs(i, "files")?;
+        let files = strs(i, "files")?.map(|l| l.into_iter().map(|f| f.replace('\\', "/")).collect::<Vec<_>>());
+        for (n, f) in files.iter().flatten().enumerate() {
+            if f.split('/').any(|p| p.is_empty() || p == "." || p == "..") { return Err(format!("{at}: input {id}: files: \"{f}\" is not a path below the folder")); }
+            if files.iter().flatten().take(n).any(|o| o.eq_ignore_ascii_case(f)) { return Err(format!("{at}: input {id}: files: {f} is named twice")); }
+        }
         if files.is_some() && kind != "folder" { return Err(format!("{at}: input {id}: files are for a folder input (kind = \"folder\")")); }
         let pins = ["sha256", "built_by", "unpinned"].iter().filter(|k| i.contains_key(**k)).count();
         if pins != 1 { return Err(format!("{at}: input {id}: say exactly one of sha256 (pinned), built_by (made here by a script) or unpinned (and why)")); }
@@ -339,7 +343,7 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
         inputs.iter().find(|x| &x.id == id).cloned().ok_or(format!("{at}: [[extract]] {step}: no input \"{id}\""))
     };
 
-    // [[extract]]: the first step unpacks the app; installshield follows wise; copy and cab steps follow
+    // [[extract]]: the first step unpacks the app; installshield follows wise or installshield-setup; copy and cab steps follow
     let steps = t.get("extract").map(|v| v.as_array().cloned().ok_or(format!("{at}: [[extract]]: an array of tables"))).transpose()?.unwrap_or_default();
     if steps.is_empty() { return Err(format!("{at}: no [[extract]] step")); }
     let (mut source, mut primary): (Option<Source>, Option<Input>) = (None, None);
@@ -349,12 +353,12 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
         let kind = s(e, "kind").ok_or(format!("{at}: an [[extract]] step without kind"))?;
         if !EXTRACT_KINDS.contains(&kind.as_str()) { return Err(format!("{at}: [[extract]] kind = \"{kind}\": one of {}", EXTRACT_KINDS.join(", "))); }
         let allowed: &[&str] = match kind.as_str() {
-            "innosetup" => &["kind", "input", "app", "map", "language"], "zip" => &["kind", "input", "app", "root", "files"], "wise" | "folder" => &["kind", "input", "app"], "file" => &["kind", "input"],
+            "innosetup" => &["kind", "input", "app", "map", "language"], "zip" => &["kind", "input", "app", "root", "files"], "wise" | "installshield-setup" | "folder" => &["kind", "input", "app"], "file" => &["kind", "input"],
             "installshield" => &["kind", "groups"], "cab" => &["kind", "from", "files", "to"], _ => &["kind", "input", "to"],
         };
         if let Some(k) = e.keys().find(|k| !allowed.contains(&k.as_str())) { return Err(format!("{at}: [[extract]] {kind}: {k} is not one of its keys ({})", allowed.join(", "))); }
-        let first = matches!(kind.as_str(), "innosetup" | "zip" | "wise" | "file" | "folder");
-        if first != (n == 0) { return Err(format!("{at}: [[extract]] {kind}: {}", if first { "only the first step unpacks the app (there is one such step)" } else { "the first step unpacks the app: innosetup, zip, wise, file or folder" })); }
+        let first = matches!(kind.as_str(), "innosetup" | "zip" | "wise" | "installshield-setup" | "file" | "folder");
+        if first != (n == 0) { return Err(format!("{at}: [[extract]] {kind}: {}", if first { "only the first step unpacks the app (there is one such step)" } else { "the first step unpacks the app: innosetup, zip, wise, installshield-setup, file or folder" })); }
         match kind.as_str() {
             _ if first => {
                 let i = input(&s(e, "input"), &kind)?;
@@ -374,7 +378,7 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
             }
             "installshield" => {
                 let src = source.as_mut().unwrap();
-                if n != 1 || src.extract != "wise" { return Err(format!("{at}: [[extract]] installshield: pisco reads it straight after the wise step that unpacks it")); }
+                if n != 1 || !matches!(src.extract.as_str(), "wise" | "installshield-setup") { return Err(format!("{at}: [[extract]] installshield: pisco reads it straight after the wise or installshield-setup step that unpacks it")); }
                 let mut g = BTreeMap::new();
                 for (k, v) in table(e, "groups")?.ok_or(format!("{at}: [[extract]] installshield: groups = {{ \"group\" = 'folder', ... }}"))? { g.insert(k.clone(), v.as_str().ok_or(format!("{at}: [[extract]] installshield groups: strings"))?.to_string()); }
                 src.installshield = Some(g);

@@ -8,8 +8,9 @@
 // Order. WebGPU runs queue writes at once and passes only when submitted, so one encoder collects passes until
 // a present (or a mark) submits it, and a write that draws already recorded must not see goes one of three ways,
 // by its mode: ORDERED submits what was recorded first; DISCARD gives the buffer new storage (the recorded draws
-// keep the old); APPEND just writes (it touches bytes no recorded draw reads). Uniform blocks go into one arena
-// buffer, written whole before the encoder is submitted.
+// keep the old); APPEND just writes (it touches bytes no recorded draw reads). A texture's write is ORDERED, or
+// DISCARD where it gives all the texture has (`replaces`). Uniform blocks go into one arena buffer, written whole
+// before the encoder is submitted.
 //
 // Pipelines. A shader's and a pipeline's record do not stop the ring: a pipeline is put in line, and asked of the
 // device in the background, AHEAD at a time, or by the draw that needs it. That draw waits for it (the policy of
@@ -38,7 +39,7 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, sent
   // ---- objects ----
   function shader(at) {
     const s = readShader(g, at), module = device.createShaderModule({ code: s.code });
-    shaders.set(s.id, { module }); n.shaders++; pipes.modules++;
+    shaders.set(s.id, { module, scaled: s.code.includes('override pisco_scale:') }); n.shaders++; pipes.modules++;
     const told = module.getCompilationInfo().then((info) => {
       for (const m of info.messages) if (m.type === 'error') log(`gpu: shader ${s.id}, line ${m.lineNum}: ${m.message}\n${s.code.split('\n')[m.lineNum - 1] ?? ''}`);
     }, () => {});   // (a device lost meanwhile says so itself)
@@ -57,7 +58,7 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, sent
     if (samplers.has(s.id)) gone++;   // (an id given again: no bind group found by it is the same)
     samplers.set(s.id, { id: s.id, gpu: device.createSampler(d) });
   }
-  // a bind layout, shared by the pipelines that list the same bindings; its bind groups hang off it (and off textures)
+  // a bind layout, shared by the pipelines that list the same bindings; its bind groups hang off it
   const viewDim = (kind) => (kind === GPU.BIND_TEXTURE_3D ? '3d' : kind === GPU.BIND_TEXTURE_CUBE ? 'cube' : '2d');
   function layoutOf(bindings) {
     const sig = bindings.map((b) => `${b.binding}:${b.kind}:${b.size}`).join(',');
@@ -67,7 +68,7 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, sent
         : b.kind === GPU.BIND_SAMPLER ? { binding: b.binding, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } }
         : { binding: b.binding, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float', viewDimension: viewDim(b.kind) } }));
       const group = device.createBindGroupLayout({ entries });
-      l = { sig, bindings, group, pipeline: device.createPipelineLayout({ bindGroupLayouts: [group] }), plain: null, kinds: bindings.map((b) => b.kind), table: new Array(64), mask: 63 };
+      l = { sig, bindings, group, pipeline: device.createPipelineLayout({ bindGroupLayouts: [group] }), groups: new Map(), kinds: bindings.map((b) => b.kind), table: new Array(64), mask: 63 };
       layouts.set(sig, l);
     }
     return l;
@@ -75,6 +76,9 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, sent
   function pipeline(at) {
     const p = readPipeline(g, at), vs = shaders.get(p.vs), fs = shaders.get(p.fs);
     pipelines.set(p.id, p); n.pipelines++;
+    // (a fragment stage that asks where its pixel is: the texels a pixel of the app's that the pass open now has. Its
+    // front end, opengl32.c, records a pipeline before the first draw with it, in that draw's pass; `look` leaves it)
+    if (fs?.scaled) p.scale = target?.color.scale || 1;
     p.gpu = undefined; p.desc = null; p.promise = null;   // (gpu: undefined until it is made, null when it cannot be)
     if (!vs || !fs) { log(`gpu: pipeline ${p.id} names a shader that does not exist`); p.gpu = null; return undefined; }
     p.layout = layoutOf(p.bindings); p.uniformSize = p.bindings.find((b) => b.kind === GPU.BIND_UNIFORM)?.size ?? 0;
@@ -84,7 +88,7 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, sent
       layout: p.layout.pipeline,
       vertex: { module: vs.module, entryPoint: 'main', buffers: p.buffers.map((b, k) => ({ arrayStride: b.stride, stepMode: b.step ? 'instance' : 'vertex',
         attributes: p.attributes.filter((a) => a.buffer === k).map((a) => ({ shaderLocation: a.location, offset: a.offset, format: VERTEX_FORMATS[a.format] })) })) },
-      fragment: { module: fs.module, entryPoint: 'main', targets: [] },
+      fragment: { module: fs.module, entryPoint: 'main', constants: p.scale ? { pisco_scale: p.scale } : undefined, targets: [] },
       primitive: { topology, cullMode: ['none', 'front', 'back'][p.cull] || 'none', frontFace: p.frontFace ? 'cw' : 'ccw' },
     };
     // (the width of a strip's indices is the pipeline's: an indexed draw with the other is refused, and its pass with it)
@@ -125,11 +129,12 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, sent
   function next() { while (making < AHEAD && line.length) { const p = line.shift(); if (p.desc) make(p, 'scouted'); } }
   // The records after the one being run, as far as the app has written them: their shaders and pipelines are made now
   // (`early`: the places of those records, passed over when the ring comes to them), and the pipelines they draw with
-  // are asked for. Ids of shaders and pipelines are never used again, so nothing before them can mean another
+  // are asked for. Ids of shaders and pipelines are never used again, so nothing before them can mean another. Not a
+  // pipeline that takes the scale of the pass it is recorded in (`scaled`): that pass is not begun yet
   const early = new Set();
   const look = (op, at, place) => {
     if (op === GPU.R_SHADER) { shader(at); early.add(place); }
-    else if (op === GPU.R_PIPELINE) { pipeline(at); early.add(place); }
+    else if (op === GPU.R_PIPELINE) { if (!shaders.get(g.u32[at / 4 + 2])?.scaled) { pipeline(at); early.add(place); } }
     else if (op === GPU.R_DRAW) { const p = pipelines.get(g.u32[at / 4]); if (p?.desc) make(p, 'scouted'); }
   };
   // a draw whose pipeline is not made: it waits, at most as long as the policy lets a frame, then is drawn or left out
@@ -144,19 +149,19 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, sent
     if (p.gpu === undefined) { pipes.skipped++; skip('its pipeline not made yet'); } else draw(at);
   }
   // the resources of a draw's bindings, in the pipeline's order (null for the uniform block); the bind groups are
-  // cached on the first texture (its ids, and the samplers', make the key: ids are never used again)
+  // kept on the layout by the ids of what they bind (ids are never used again), and each is listed by every texture in
+  // it (x.groups): it goes with the first of them that goes, whichever that is (forget)
   function bindGroup(p, items) {
-    const l = p.layout, tex = items.find((x) => x && x.dim !== undefined) ?? null, cache = tex ? (tex.groups ??= new Map()) : null;
-    const key = tex ? `${l.sig}|${items.map((x) => x?.id ?? '').join(',')}` : '';
-    let bg = tex ? cache.get(key) : l.plain;
-    if (bg) return bg;
+    const l = p.layout, key = items.map((x) => x?.id ?? '').join(','), kept = l.groups.get(key);
+    if (kept) return kept.bg;
     if (!arena.gpu) { arena.cpu = new Uint8Array(arena.size); arena.u32 = new Uint32Array(arena.cpu.buffer); arena.gpu = device.createBuffer({ size: arena.size, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }); }
     const entries = l.bindings.map((b, i) => ({ binding: b.binding, resource: b.kind === GPU.BIND_UNIFORM ? { buffer: arena.gpu, offset: 0, size: b.size }
       : b.kind === GPU.BIND_SAMPLER ? items[i].gpu : view(items[i], { format: items[i].format, dim: viewDim(b.kind), mip: 0, mips: items[i].mips }) }));
-    bg = device.createBindGroup({ layout: l.group, entries }); n.bindGroups++;
-    if (tex) cache.set(key, bg); else l.plain = bg;
-    return bg;
+    const e = { groups: l.groups, key, bg: device.createBindGroup({ layout: l.group, entries }), textures: new Set(items.filter((x) => x && x.dim !== undefined)) }; n.bindGroups++;
+    l.groups.set(key, e); for (const x of e.textures) (x.groups ??= new Set()).add(e);
+    return e.bg;
   }
+  const forget = (r) => { gone++; for (const e of r.groups ?? []) { e.groups.delete(e.key); for (const x of e.textures) x.groups.delete(e); } };
 
   // ---- passes ----
   const endPass = () => { if (pass) { pass.end(); pass = null; } };
@@ -224,6 +229,10 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, sent
     }
     writeBuf(r.gpu, offset, new Uint8Array(g.buf, at + 16, bytes)); n.bufferWrites++; sent('records', bytes);
   }
+  // A texture whose every texel a write gives, and which has none but those of level 0 (no other was written, nothing
+  // draws into it): it gets new storage, as a buffer at GPU_WRITE_DISCARD, and the recorded draws keep the old. A video
+  // drawn several times in a frame, a new picture each time, then neither submits nor ends the pass
+  const replaces = (r, w, i) => r.dim === 2 && r.depth === 1 && r.samples <= 1 && !(r.flags & 7) && !r.backing && !r.levels && !w[i + 1] && !w[i + 2] && !w[i + 3] && w[i + 5] >= r.width && w[i + 6] >= r.height;
   let shared = true;
   function writeTexture(at) {
     const w = g.u32, i = at / 4, r = res.get(w[i]);
@@ -231,7 +240,11 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, sent
     const width = w[i + 5], height = w[i + 6], depth = w[i + 7], pitch = w[i + 8];
     if (depth > 1) wroteTexture(r); else wroteTexture(r, w[i + 1], w[i + 4]);   // (counted: backend.js makes a copy of it in another format again after one)
     if ((r.scale || 1) > 1) return writeScaled(r, w[i + 2], w[i + 3], width, height, pitch, new Uint8Array(g.buf, at + 36, pitch * height));
-    if (used.has(r)) { flush(); n.orderedFlushes++; }
+    if (used.has(r)) {
+      if (replaces(r, w, i)) { forget(r); retired.push(r.gpu); r.gpu = device.createTexture(r.made); r.views.clear(); used.delete(r); n.renames++; renamed(); }
+      else { flush(); n.orderedFlushes++; }
+    }
+    if (w[i + 1]) r.levels = true;   // (more than level 0 was written)
     // (a block-compressed format's rows are rows of blocks: the record holds a quarter of pitch * height, and four
     // times that can reach past the ring and the memory's end)
     const rows = r.format.startsWith('bc') ? Math.ceil(height / 4) : height;
@@ -418,7 +431,7 @@ struct S { origin: vec2f, scale: f32, pad: f32 };
     flush,
     // a resource is being destroyed: true if what was recorded still needs it (it then goes once that is submitted)
     retire(r) {
-      if (r.dim !== 0) gone++;   // (a texture: a bind group found by its id is no longer right; a buffer is in none)
+      if (r.dim !== 0) forget(r);   // (a texture: a bind group found by its id is no longer right; a buffer is in none)
       if (target && (target.color === r || target.depthOf === r)) { endPass(); target = null; }
       if (r.alts) { for (const a of r.alts.values()) retired.push(a.gpu); r.alts = null; }   // (gone once what was recorded is submitted)
       if (!used.has(r)) return false;

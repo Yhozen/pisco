@@ -56,22 +56,26 @@ done:
 static char *path_of(u64 w) { return w ? rt_narrow(GWSTR(w)) : strdup(""); }
 
 // (file name, DWORD *handle): the size a version block of it needs, or 0 with the error
-IMP(version, GetFileVersionInfoSizeW) {
-  char *p = path_of(ARG(0)); u32 len = 0, err = 0; u8 *r = version_resource(p, &len, &err); free(p);
+static void info_size(Cpu *c, const char *p) {
+  u32 len = 0, err = 0; u8 *r = version_resource(p, &len, &err);
   if (ARG(1)) M32(ARG(1)) = 0;
   if (!r) { SET_LAST_ERROR(err); RET(0); return; }
   free(r); SET_LAST_ERROR(0); RET(len * 2 + 4);
 }
+IMP(version, GetFileVersionInfoSizeW) { char *p = path_of(ARG(0)); info_size(c, p); free(p); }
+IMP(version, GetFileVersionInfoSizeA) { info_size(c, ARG(0) ? GSTR(ARG(0)) : ""); }
 // (file name, handle (ignored), bytes, block): the resource as it is, as much of it as there is room for, and "FE2X"
-// after its block (at its wLength) where there is room
-IMP(version, GetFileVersionInfoW) {
-  char *p = path_of(ARG(0)); u32 len = 0, err = 0, room = (u32)ARG(2); u8 *r = version_resource(p, &len, &err); free(p);
+// after its block (at its wLength) where there is room. The same block for both: its texts stay UTF-16
+static void info(Cpu *c, const char *p) {
+  u32 len = 0, err = 0, room = (u32)ARG(2); u8 *r = version_resource(p, &len, &err);
   if (!r) { SET_LAST_ERROR(err); RET(0); return; }
   u32 n = len < room ? len : room, used = len >= 2 ? r[0] | r[1] << 8 : 0;
   memcpy((void *)GP(ARG(3)), r, n);
   if (used >= 2 && room > used) memcpy((void *)GP(ARG(3) + used), "FE2X", room - used < 4 ? room - used : 4);
   free(r); SET_LAST_ERROR(0); RET(1);
 }
+IMP(version, GetFileVersionInfoW) { char *p = path_of(ARG(0)); info(c, p); free(p); }
+IMP(version, GetFileVersionInfoA) { info(c, ARG(0) ? GSTR(ARG(0)) : ""); }
 static int key_is(u64 key, const wchar16 *want, size_t n) {   // a node's key against one part of a path, case aside
   for (size_t i = 0; i < n; i++) {
     u32 a = M16(key + 2 * i), b = want[i];
@@ -84,8 +88,7 @@ static int key_is(u64 key, const wchar16 *want, size_t n) {   // a node's key ag
 // (block, sub-block, void **value, UINT *length): "\" is the root's VS_FIXEDFILEINFO; any other path names the nodes
 // under it ("\VarFileInfo\Translation", "\StringFileInfo\040904b0\ProductName"), whose value is given with the
 // length the resource gives it: a string's in characters, a binary value's in bytes. FALSE when a part is not there
-IMP(version, VerQueryValueW) {
-  u64 node = ARG(0); const wchar16 *path = GWSTR(ARG(1));
+static int query(u64 node, const wchar16 *path, u64 *value, u32 *len) {   // 2 for a text
   for (;;) {
     while (*path == '\\') path++;
     if (!*path) break;
@@ -98,11 +101,26 @@ IMP(version, VerQueryValueW) {
       if (key_is(child + 6, path, n)) { found = child; break; }
       child = (child + M16(child) + 3) & ~3ull;
     }
-    if (!found) { if (ARG(3)) M32(ARG(3)) = 0; RET(0); return; }
+    if (!found) { *len = 0; return 0; }
     node = found; path += n;
   }
-  u64 value = (node + 6 + 2 * (rt_wcslen(GWSTR(node + 6)) + 1) + 3) & ~3ull;
-  if (ARG(2)) MP(ARG(2)) = value;
-  if (ARG(3)) M32(ARG(3)) = M16(node + 2);
-  RET(1);
+  *value = (node + 6 + 2 * (rt_wcslen(GWSTR(node + 6)) + 1) + 3) & ~3ull;
+  *len = M16(node + 2);
+  return M16(node + 4) == 1 ? 2 : 1;
+}
+static void answer(Cpu *c, int found, u64 value, u32 len) { if (found && ARG(2)) MP(ARG(2)) = value; if (ARG(3)) M32(ARG(3)) = len; RET(found != 0); }
+IMP(version, VerQueryValueW) { u64 v = 0; u32 len = 0; int found = query(ARG(0), GWSTR(ARG(1)), &v, &len); answer(c, found, v, len); }
+// a text is given in the ANSI code page: written after the block's "FE2X", as far from there as it is from the block's
+// start (the room GetFileVersionInfoSize asked for), its length in characters with the zero
+IMP(version, VerQueryValueA) {
+  wchar16 path[512]; const char *s = ARG(1) ? GSTR(ARG(1)) : ""; u32 i = 0;
+  for (; s[i] && i < 511; i++) path[i] = (u8)s[i];
+  path[i] = 0;
+  u64 v = 0; u32 len = 0; int found = query(ARG(0), path, &v, &len);
+  if (found == 2) {
+    u64 to = v + M16(ARG(0)) + 4;
+    for (i = 0; i < len; i++) { u16 ch = M16(v + 2ull * i); M8(to + i) = ch < 256 ? (u8)ch : '?'; }
+    v = to;
+  }
+  answer(c, found, v, len);
 }
