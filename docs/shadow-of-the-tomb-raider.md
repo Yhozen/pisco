@@ -71,6 +71,8 @@ All of this is on main now:
 - I/O completion ports: the game has libuv in it (`tests/run.sh ioport`).
 - The answers of an older C program and of libuv's start, `D3DGetInputSignatureBlob`, and a DLL known by the beginning
   of its name (`win64api`, `ucrt`).
+- Windows' Network List Manager, which it asks about five times a minute whether there is internet, and
+  `CharLowerW`, `VerifyVersionInfoA` and `_mbspbrk`, which it calls at its start (`win64api`, `ucrt`). It ran without them.
 - The libraries `xess` and `geforce`, and Tobii's second DLL (`win64libs`).
 - XAudio2's callbacks: Wwise gives its sound in the engine's callback. Without them the game was silent (`xaudio2`).
 - Two vertex shaders that place a vertex at the same depth. The game lays the depth down first and then draws where the

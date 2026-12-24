@@ -210,7 +210,9 @@
 #            with their parents, file locks, the registry's dispositions, the debugger's search path), what it asks of
 #            its window and the devices (a window's placement, rectangles, an icon, the cursor, a raw input device's
 #            name, the timer's periods), the screen as DXGI's output and as user32's monitor (one handle), and its own
-#            version resource read through version.dll. Then what a program with libuv in it or an older one asks for: MulDiv, letters
+#            version resource read through version.dll. The Network List Manager, which says "not connected" and
+#            whose other methods stop a strict run by their names, and a class COM does not know, said once in the log
+#            and counted with SW_TRACE. Then what a program with libuv in it or an older one asks for: MulDiv, letters
 #            made small or large (CharLowerW, CharUpperW and their Buff forms), the
 #            system's folders by their ANSI names, a file's times, the user's folders that are there before they are
 #            asked for, a DLL's name that ends in another's, the ntdll calls libuv looks up, sockets that are not
@@ -960,9 +962,21 @@ $key	CurrentBuildNumber	sz	$build"
   if ! cmp -s $d/got-virtual.txt fixtures/win64api/expected.txt; then echo "win64api: on the virtual clock differs from fixtures/win64api/expected.txt (< ours, > expected):"; diff $d/got-virtual.txt fixtures/win64api/expected.txt | head -12; return 1; fi
   if cmp -s $d/got.txt fixtures/win64api/expected.txt; then echo "win64api: $(wc -l < fixtures/win64api/expected.txt) lines (Windows 10.0.19045 everywhere it is told, random bytes, a pipe's server end, the system's other answers, the window's and the devices', what a window hears when it comes to the front, whose messages a thread gets, the names of keys, the screen as DXGI's output, a version resource through version.dll, what a program with libuv or an older one asks for) as expected, on both clocks"
   else echo "win64api: differs from fixtures/win64api/expected.txt (< ours, > expected):"; diff $d/got.txt fixtures/win64api/expected.txt | head -12; return 1; fi
+  # a method of the Network List Manager nothing answers: strict it stops the run by its name, else it is E_NOTIMPL. A class refused again is said with SW_TRACE, counted
+  local n; n=$(timeout 60 node web/run-node.mjs $d/wasm/app.wasm $d/win64api.exe networks 2>&1); grep -q 'import not implemented: ole32.dll!INetworkListManager_GetNetworks ' <<<"$n" || { echo "win64api: GetNetworks does not stop a strict run by its name: $n"; return 1; }
+  n=$(SW_STRICT=0 timeout 60 node web/run-node.mjs $d/wasm/app.wasm $d/win64api.exe networks 2>&1); [ "$(grep -v '^pisco: ' <<<"$n")" = "GetNetworks: 0x80004001, NULL
+GetNetwork: 0x80004001, NULL
+GetNetworkConnections: 0x80004001, NULL
+GetNetworkConnection: 0x80004001, NULL
+SetSimulatedProfileInfo: 0x80004001
+ClearSimulatedProfileInfo: 0x80004001" ] || { echo "win64api: the Network List Manager's other methods, not strict, are not E_NOTIMPL with a null pointer: $n"; return 1; }
+  SW_TRACE=1 timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/win64api.exe > $d/traced.txt 2>&1
+  [ "$(grep -c 'a class not registered here ({12345678-9abc-def0-0123-456789abcdef})' $d/traced.txt)" = 2 ] && grep -q '456789abcdef}), 2 times now$' $d/traced.txt || { echo "win64api: a class refused twice is not counted with SW_TRACE ($d/traced.txt)"; return 1; }
+  grep -q 'the Network List Manager has no interface {0000000c-0000-0000-c000-000000000046} here' $d/traced.txt || { echo "win64api: an interface the Network List Manager refuses is not said with SW_TRACE ($d/traced.txt)"; return 1; }
   # the same program for 32 bits: the lines of functions both bases share. The rest is the 64-bit base's own, so no SW_STRICT
   BASE=windows-x86 tools/build-app.sh $d/win64api-32.exe $d/wasm-32 > out/win64api-32.build.log 2>&1 || { echo "win64api, 32 bits: build failed (out/win64api-32.build.log)"; return 1; }
   SW_STRICT=0 SW_REGISTRY= timeout 120 node web/run-node.mjs $d/wasm-32/app.wasm $d/win64api-32.exe > $d/got-32.txt 2>&1
+  grep -qx 'CoCreateInstance of the Network List Manager: REGDB_E_CLASSNOTREG' $d/got-32.txt || { echo "win64api, 32 bits: Windows XP has no Network List Manager: $(grep 'Network List' $d/got-32.txt)"; return 1; }
   if grep -Fxf $d/got-32.txt fixtures/win64api/shared-32.txt | cmp -s - fixtures/win64api/shared-32.txt; then echo "win64api, 32 bits: the $(($(wc -l < fixtures/win64api/shared-32.txt))) lines of shared functions are the same"
   else echo "win64api, 32 bits: missing of fixtures/win64api/shared-32.txt:"; grep -vFxf $d/got-32.txt fixtures/win64api/shared-32.txt | head -12; return 1; fi
 }

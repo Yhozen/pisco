@@ -129,6 +129,24 @@ modelled.
 
 `version.dll` reads a file's version resource from the app's drive, in both desktop bases.
 
+## The network
+
+There is none. In `base/windows-x64`: WinINet has no connection and resolves no name, WinHTTP has no proxy, no other
+computer's name is found, there is no network adapter (`GetAdaptersInfo`), and the Network List Manager (COM's class
+`dcb00c01-570f-4a9b-8d69-199fdba5723b`, `INetworkListManager`) is there, as since Windows Vista, and says that the
+computer is connected to no network and not to the internet. Those answers are successes, as on Windows without a
+connection: an app may take one that fails for "connected".
+
+- Not answered of the Network List Manager: its lists of networks and connections, the simulated profile's two methods
+  and `IDispatch`'s four (a call by name). They are `E_NOTIMPL`. It has no connection points, so it tells of no
+  change, and no `INetworkCostManager`: `E_NOINTERFACE`, which `SW_TRACE` shows with the interface's id.
+- A network call the base does not have (WinINet's `InternetAttemptConnect`, `GetAdaptersAddresses`) is a stub like any
+  other: it is said in the log, `SW_STRICT` stops there, and else its 0 can read as a success.
+- `base/windows-x86` is Windows XP, which has no Network List Manager: the class is not registered.
+
+A COM class a base does not have is `REGDB_E_CLASSNOTREG`. `base/windows-x64` says it in the log once for each class,
+by its whole id; `SW_TRACE` shows each later time with the count.
+
 ## Random numbers
 
 An app's random numbers come from one generator of the base, never from the host: the C runtime's `rand_s`, and
