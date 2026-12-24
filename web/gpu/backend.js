@@ -16,7 +16,7 @@ import { memWrite, memFill, memCopy, memWait } from './memops.js';
 import { Counts, EXECUTE_LATE } from './counts.js';
 import { sentBook, mergeSpans, rangesWith, rangesWithout, rangesPart, word4, fillsInOrder, WRITE_ONLY, READ_LATE } from './sent.js';
 import { overComputeLimits } from './compute-limits.js';
-import { pipelineLayouts, sampledIn, nearestIn, ofDirect3D11 } from './layouts.js';
+import { pipelineLayouts, sampledIn, firstOnly, nearestIn, ofDirect3D11 } from './layouts.js';
 import { startExplicit } from './explicit.js';
 import { viewShape, wrongNumbers } from './view-shape.js';
 import { isExplicit } from './records.js';
@@ -295,10 +295,12 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const descKind = { srv: GPU.D_SRV, uav: GPU.D_UAV, uavsize: GPU.D_UAV, sampler: GPU.D_SAMPLER, cbv: GPU.D_CBV }[b.kind];
       (groups[b.group] ??= [b.group, []])[1].push(list.length);
       const uniform = b.kind === 'srv' && +/^array<vec4<u32>, (\d+)>$/.exec(type)?.[1] * 16 || 0;   // (a buffer read as a uniform one: its bytes)
-      const filtered = !!stg.through?.has(gkey), nearest = b.kind === 'sampler' && unfiltered.has(gkey);
+      // (of all the stages that read it: they have one entry in the layout. alone: no sampler reads it, and its loads take
+      // the first component)
+      const readers = pl.stages.filter((s2) => s2.types[gkey]), filtered = readers.some((s2) => s2.through?.has(gkey)), alone = !filtered && readers.every((s2) => s2.firsts?.has(gkey)), nearest = b.kind === 'sampler' && unfiltered.has(gkey);
       // (what a descriptor becomes rests on these, and for a buffer read as a uniform one on the shader's own size of it)
       const table = descTable([b.kind, type, isBuffer, writes, dimension, filtered, nearest, !!b.texels, !!b.texel, !!stg.info.spirv, uniform ? `${stg.digest}/${b.register}` : ''].join('|'));
-      list.push({ b, stg, type, isBuffer, uniform, writes, vis, descKind, dimension, filtered, nearest, table, prefix: `|${b.binding}:` });
+      list.push({ b, stg, type, isBuffer, uniform, writes, vis, descKind, dimension, filtered, alone, nearest, table, prefix: `|${b.binding}:` });
     }
     cbs?.sort((x, y) => x.b.binding - y.b.binding);   // (the order of the offsets a group is set with)
     const writesBuffers = list.some((x) => x.writes && x.isBuffer);
@@ -451,7 +453,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   };
   // A form of a shader (how: what its name says was done to its translation, pipelines.js): all the shader says of
   // itself but the changes. Its WGSL is its own, kept, unless `base` is given: the shader whose WGSL it is worked out from
-  const formOf = (sh, how, code, changes, base) => withModule({ digest: sh.digest, info: sh.info, types: sh.types, buffers: sh.buffers, through: sh.through, aliases: sh.aliases, numbers: sh.numbers, takes: sh.takes, gives: sh.gives, reads: sh.reads, stored: sh.stored, ...changes, name: `${sh.name}|${how}` }, code, base);
+  const formOf = (sh, how, code, changes, base) => withModule({ digest: sh.digest, info: sh.info, types: sh.types, buffers: sh.buffers, through: sh.through, firsts: sh.firsts, aliases: sh.aliases, numbers: sh.numbers, takes: sh.takes, gives: sh.gives, reads: sh.reads, stored: sh.stored, ...changes, name: `${sh.name}|${how}` }, code, base);
   // (dir: the app's folder's URL, or a function from a name in it to a URL, null when it has none: a drive.json's)
   const fileAt = async (rel) => { const u = typeof dir === 'function' ? dir(rel) : dir + rel; return u ? fetchFile(u).catch(() => ({ ok: false })) : { ok: false }; };
   // A shader's translation: from the page's store when it keeps one (shaderStore: what earlier runs translated here,
@@ -479,7 +481,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // (a SPIR-V translation's buffers are structs: which bindings are buffers is said by their address space)
     const buffers = new Set();
     for (const m of code.matchAll(/@group\((\d+)\) @binding\((\d+)\)\s*var(<[^>]*>)?\s+\w+\s*:\s*([^;]+);/g)) { types[`${m[1]}/${m[2]}`] = m[4].trim(); if (info.spirv && /^<(storage|uniform)/.test(m[3] || '')) buffers.add(`${m[1]}/${m[2]}`); }
-    const sh = { digest, name: digest, info, types, code, buffers, again, through: info.spirv ? null : sampledIn(code) };
+    const sh = { digest, name: digest, info, types, code, buffers, again, through: info.spirv ? null : sampledIn(code), firsts: info.spirv ? null : firstOnly(code) };
     // (which of the vertex's and the instance's number a Direct3D vertex shader reads: 1, 2. There they do not count
     // the draw's first ones, WebGPU's do: movedOf. Vulkan's count them, as WebGPU's)
     // (of a strip for each point: the point's number is WebGPU's instance_index; vertex_index is the back end's own)
@@ -532,7 +534,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   const shifted = (sh) => sh.shifted ??= formOf(sh, 's', () => sh.code.replace(/@binding\((\d+)\)/g, (m, b) => `@binding(${+b + STAGE_SHIFT})`), {
     info: { ...sh.info, resources: sh.info.resources.map((b) => ({ ...b, binding: b.binding + STAGE_SHIFT })) },
     types: Object.fromEntries(Object.entries(sh.types).map(([k, v]) => [movedUp(k), v])),
-    through: sh.through && new Map(Array.from(sh.through, ([k, samplers]) => [movedUp(k), samplers.map(movedUp)])),
+    through: sh.through && new Map(Array.from(sh.through, ([k, samplers]) => [movedUp(k), samplers.map(movedUp)])), firsts: sh.firsts && new Set(Array.from(sh.firsts, movedUp)),
     stored: sh.stored && new Set(Array.from(sh.stored, (b) => b + STAGE_SHIFT)),
   }, sh);
   // A pixel shader whose tests come before it ([earlydepthstencil]) with the depth test in it (dxbc2wgsl.js): cmp, the
@@ -566,7 +568,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const code = sh.code.replace(/^@group\(1\) @binding\((\d+)\) var t\d+:[^;]*;\n?/gm, (x, b) => (to.has(+b) ? '' : x))
         .replace(/\bt(\d+)\b/g, (x, r) => (to.has(+r) ? `t${to.get(+r)}` : x));
       const gone = (b) => b.group === 1 && to.has(b.binding);
-      v = formOf(sh, `a=${alias}`, () => code, { code, through: sh.through && sampledIn(code), aliases: true, info: { ...sh.info, resources: sh.info.resources.filter((b) => !gone(b)) },
+      v = formOf(sh, `a=${alias}`, () => code, { code, through: sh.through && sampledIn(code), firsts: sh.firsts && firstOnly(code), aliases: true, info: { ...sh.info, resources: sh.info.resources.filter((b) => !gone(b)) },
         types: Object.fromEntries(Object.entries(sh.types).filter(([k]) => { const [g, b] = k.split('/'); return !gone({ group: +g, binding: +b }); })) });
       m.set(alias, v);
       if (m.size <= 4) log(`gpu: shader ${sh.digest}: ${[...to].map(([x, y]) => `t${x} as t${y}`).join(', ')} (bound to the same view; the stage's textures are too many)`);
@@ -1562,7 +1564,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
             if (mm && mm.epoch === resEpoch && sameSource(mm, w, bp)) { if (mm !== slot) t.places[hk & DESC_PLACES - 1] = mm; again(mm.fx); got[k] = mm.resource; memo[k] = mm; stats.bindings.again++; continue; }
           }
         }
-        const { b, stg, type, isBuffer, uniform, writes, vis, descKind, dimension, filtered } = list[k], kind = b.kind;
+        const { b, stg, type, isBuffer, uniform, writes, vis, descKind, dimension, filtered, alone } = list[k], kind = b.kind;
         if (kind === 'depth') {   // (the pass's own depth: early)
           const r = st.dsv && st.dsv[0] ? res.get(st.dsv[1]) : null; if (!r) return null;
           got[k] = view(r, { format: r.format, dim: '2d', mip: st.dsv[4], slice: st.dsv[6], aspect: 'depth-only' }); continue;
@@ -1614,7 +1616,12 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
             // copy (a pass of its own: the draw's pass ends, and begins again after it, loading)
             // (a view WebGPU's texture cannot be read through, or not with a filter: readAs)
             const before = () => { endPass(); flushClears(); }, as = kind === 'srv' && !why ? readAs(r, d[2], type, filtered, enc, before) : null;
-            const copied = as || kind === 'srv' && !why && (r.samples || 1) <= 1 && !type.startsWith('texture_multisampled') && isDepth(r.format) !== type.startsWith('texture_depth') && (isDepth(r.format) || r.dim === 2);
+            let copied = as || kind === 'srv' && !why && (r.samples || 1) <= 1 && !type.startsWith('texture_multisampled') && isDepth(r.format) !== type.startsWith('texture_depth') && (isDepth(r.format) || r.dim === 2);
+            // (a depth texture that only loads read, for their first component, is bound as it is: WebGPU takes it for floats that
+            // are not filtered. Not when one of the levels is the draw's own depth: a pass that may write it cannot read it
+            // too. draw() opened the pass of st.dsv before this, or goes on in it, so no other depth is the open pass's; a
+            // dispatch (bp 1) has ended it. It rests on the targets, so nothing of it is kept for the next draw)
+            if (copied && !as && alone && isDepth(r.format) && !(bp === 0 && st.dsv?.[0] && st.dsv[1] === r.id && st.dsv[4] >= d[4] && st.dsv[4] < d[4] + mips)) { copied = false; rec.no = true; }
             const c = copied ? as ?? (isDepth(r.format) ? depthAsFloat : floatAsDepth)(r, enc, before) : r;
             if (kind === 'srv' && !why && wrongNumbers(type, copied ? c.format : f)) why = `a texture of ${copied ? c.format : f}`;
             if (why) {

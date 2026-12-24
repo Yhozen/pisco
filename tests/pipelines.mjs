@@ -288,6 +288,12 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
 @group(3) @binding(1) var s1: sampler_comparison;
   x = textureSample(t0, s0, v); y = textureLoad(t1, p, 0); z = textureGather(1, t2, s0, v); w = textureSampleCompareLevel( t3, s1, v.xy, v.z); q = textureLoad(t14, p, 0);`;
   check(same([...L.sampledIn(wgsl)], [['1/0', ['3/0']], ['1/2', ['3/0']], ['1/3', ['3/1']]]), 'sampledIn: sampled, gathered and compared, not loaded, each with its samplers');
+  // (of the translator's own text: one load a statement)
+  const { translate } = await import(new URL('../web/gpu/dxbc2wgsl.js', import.meta.url)), { assembleAll } = await import(new URL('../tools/dxbc-wgsl/dxbc-asm.mjs', import.meta.url));
+  const loads = (...lines) => { const s = `ps_5_0\nin  v0.xyzw SV_Position 0\nout o0.xyzw SV_Target 0\ndcl_resource_texture2d (float,float,float,float) t3\ndcl_resource_texture2darray (float,float,float,float) t5\ndcl_resource_texture2d (uint,uint,uint,uint) t6\ndcl_output o0.xyzw\ndcl_temps 3\nmov r0.xyzw, l(0.0, 0.0, 0.0, 0.0)\n${lines.join('\n')}\nmov o0.xyzw, r1.xyzw\nret\n`; return [...L.firstOnly(translate(assembleAll(s)[0]).wgsl)]; };
+  check(same(loads('ld r1.x, r0.xyzw, t3.xyzw'), ['1/3']) && same(loads('ld r1.y, r0.xyzw, t3.yxzw', 'ld r1.zw, r0.xyzw, t3.xxxx', 'ld_aoffimmi(0,1,0) r2.z, r0.xyzw, t3.yzxw', 'ld r2.x, r0.xyzw, t5.xyzw'), ['1/3', '1/5']), 'firstOnly: textures loaded for their first component, wherever it goes');
+  check(same(loads('ld r1.x, r0.xyzw, t3.xyzw', 'ld r2.xy, r0.xyzw, t3.xyzw'), []) && same(loads('ld r1.x, r0.xyzw, t3.wxyz'), []) && same(loads('ld r1.xyzw, r0.xyzw, t3.xyzw'), []) && same(loads('ld r1.x, r0.xyzw, t6.xyzw'), []), 'firstOnly: not one of whose loads takes another, nor one of integers');
+  check(same([...L.firstOnly(wgsl)], []), 'firstOnly: not a form it does not know');
   const b = (kind, group, binding) => ({ kind, group, binding }), entry = (kind, type, sampled = false) => L.entryOf(b(kind, 0, 3), type, sampled);
   check(same(entry('cbv', 'array<vec4<u32>, 17>'), { binding: 3, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 272 } }), 'entryOf: a constant buffer, as large as declared');
   check(entry('cbv', 'CB0') === null && entry('uav', 'ptr<storage>') === null && entry('srv', 'ptr<storage>') === null, 'entryOf: a struct, another type: none');

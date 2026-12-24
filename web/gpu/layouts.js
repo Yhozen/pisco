@@ -26,6 +26,24 @@ export function sampledIn(code) {
   return out;
 }
 
+// the textures of a translation's WGSL, as `group/binding`, of which every textureLoad takes the first component alone
+// (dxbc2wgsl.js writes one load a statement: `{ let q1 = ...textureLoad(t0, ...)...; r1.x = q1.x; }`; any other form counts
+// as taking all four). A depth texture bound as one of floats has only that component: WebGPU leaves the others open
+export function firstOnly(code) {
+  const at = new Map(), out = new Set(), more = new Set();
+  for (const m of code.matchAll(/@group\((\d+)\) @binding\((\d+)\)\s*var\s+(\w+)\s*:\s*texture_2d(?:_array)?<f32>/g)) at.set(m[3], `${m[1]}/${m[2]}`);
+  if (at.size) for (const m of code.matchAll(/^.*\btextureLoad\(.*$/gm)) {
+    const line = m[0], loads = Array.from(line.matchAll(/\btextureLoad\(\s*(\w+)/g)), keys = loads.map((x) => at.get(x[1])).filter(Boolean); if (!keys.length) continue;
+    let end = loads[0].index + 'textureLoad('.length; for (let deep = 1; deep && end < line.length; end++) deep += line[end] === '(' ? 1 : line[end] === ')' ? -1 : 0;
+    const q = /^\s*\{ let (q\d+) = /.exec(line)?.[1], from = /^\)\.([xyzw]{4})\b/.exec(line.slice(end))?.[1] ?? 'xyzw';
+    const taken = q ? Array.from(line.slice(end).matchAll(new RegExp(`\\b${q}\\b(?:\\.([xyzw])\\b)?`, 'g')), (x) => x[1]) : [];
+    const first = loads.length === 1 && taken.length > 0 && taken.every((c) => c && from['xyzw'.indexOf(c)] === 'x');
+    for (const k of keys) (first ? out : more).add(k);
+  }
+  for (const k of more) out.delete(k);
+  return out;
+}
+
 // the samplers, as `group/binding`, that some stage uses with a texture WebGPU cannot filter (whole numbers, gathered
 // from; a depth texture): WebGPU takes no filtering sampler there, in its own layouts either
 export function nearestIn(stages) {

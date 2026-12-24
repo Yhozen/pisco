@@ -198,6 +198,9 @@ copy is read in the texture's own format, and the log names it once. `gpu copies
 A depth buffer read as floats (`R24_UNORM_X8_TYPELESS`, `R32_FLOAT`), and a float texture compared against as a depth,
 are read through a copy too, a pass for each level and layer. Only those written since are copied: a draw or a clear of a
 view counts for the view's level and layer, any other write for all of them, and a write of the stencil alone for none.
+A depth buffer needs no copy where the shader only loads from it (`ld`, no sampler) and takes the first component alone:
+WebGPU binds it as floats that are not filtered, and leaves the other three components open, which Direct3D gives as 0, 0
+and 1. The copy stays where the view has a level that is the draw's own depth buffer, as a pass cannot write and read one.
 
 ## The outputs of a pixel shader
 
