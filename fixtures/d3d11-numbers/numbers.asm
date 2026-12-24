@@ -86,6 +86,39 @@ mov o1.zw, l(0.0, 0.0, 0.0, 0.0)
 mov o2.x, l(0.0)
 ret
 
+// the place, the tag and the row as in the first; and inputs whose elements are of another kind of number: this shader's
+// types are uint4, float2 and uint, the layout's R32G32B32A32_FLOAT, R32G32_UINT and R32_SINT. It has their bits
+vs_5_0
+in  v0.x PLACE 0
+in  v1.x TAG 0
+in  v2.x ROW 0
+in  v3.xyzw BITS 0 uint
+in  v4.xy BITS 1
+in  v5.x BITS 2 uint
+out o0.xyzw SV_Position 0
+out o1.xyzw TEXCOORD 0
+out o2.x TEXCOORD 1
+dcl_input v0.x
+dcl_input v1.x
+dcl_input v2.x
+dcl_input v3.xyzw
+dcl_input v4.xy
+dcl_input v5.x
+dcl_output_siv o0.xyzw, position
+dcl_output o1.xyzw
+dcl_output o2.x
+dcl_temps 1
+mov o0.x, v0.x
+mov o0.y, v2.x
+mov o0.zw, l(0.0, 0.0, 0.5, 1.0)
+mov o1.x, v3.x
+mov o1.y, v3.w
+mov o1.z, v1.x
+mov o1.w, v4.y
+ushr r0.x, v5.x, l(24)
+utof o2.x, r0.x
+ret
+
 ps_5_0
 in  v0.xyzw SV_Position 0
 in  v1.xyzw TEXCOORD 0

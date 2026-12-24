@@ -758,7 +758,11 @@ static u64 module_handle(const char *n) {
   size_t len = strlen(base); if (len > 4 && !strcasecmp(base + len - 4, ".dll")) len -= 4;
   for (unsigned i = 0; i < sizeof system_modules / sizeof system_modules[0]; i++) if (strlen(system_modules[i].name) == len && !strncasecmp(base, system_modules[i].name, len)) return system_modules[i].h;
 #else
-  for (unsigned i = 0; i < sizeof system_modules / sizeof system_modules[0]; i++) if (strcasestr(n, system_modules[i].name)) return system_modules[i].h;
+  // a DLL's name begins with the one here ("xaudio2_9redist.dll"), an API set's holds it ("ext-ms-win-ntuser-window-l1-1-0").
+  // "GFSDK_SSAO_D3D11.win64.dll" is no Direct3D
+  const char *base = n; for (const char *s = n; *s; s++) if (*s == '\\' || *s == '/') base = s + 1;
+  int set = !strncasecmp(base, "api-ms-", 7) || !strncasecmp(base, "ext-ms-", 7);
+  for (unsigned i = 0; i < sizeof system_modules / sizeof system_modules[0]; i++) if (set ? strcasestr(base, system_modules[i].name) != 0 : !strncasecmp(base, system_modules[i].name, strlen(system_modules[i].name))) return system_modules[i].h;
 #endif
   return 0;
 }
@@ -1108,6 +1112,9 @@ IMP(kernel32, WaitForThreadpoolWorkCallbacks) { // (work, cancel pending): ours 
 IMP(kernel32, CloseThreadpoolWork) {} // kept: a callback still running may name it
 IMP(kernel32, TrySubmitThreadpoolCallback) { TpRun *r = calloc(1, sizeof *r); r->cb = ARG(0); r->ctx = ARG(1); r->simple = 1; rt_spawn_native(tp_main, r); RET(1); }
 IMP(kernel32, CallbackMayRunLong) { RET(1); }
+// (function, context, flags): the older call, a function that takes the context alone and gives a DWORD back
+static void work_item(Cpu *c, void *arg) { TpRun *r = arg; rt_guest_call(c, r->cb, r->ctx, 0, 0, 0); free(r); }
+IMP(kernel32, QueueUserWorkItem) { TpRun *r = calloc(1, sizeof *r); r->cb = ARG(0); r->ctx = ARG(1); rt_spawn_native(work_item, r); RET(1); }
 IMP(kernel32, FreeLibraryWhenCallbackReturns) {} // modules are never unloaded here
 
 // ---- psapi (kernel32's K32 names): the lifted images, for code that looks for its modules' unwind tables ----

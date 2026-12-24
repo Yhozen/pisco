@@ -23,7 +23,13 @@ u64 rt_clock_mono_us(void);      // clock.c: the host's monotonic clock, held as
 #define LATE 48000 // frames behind it (1 s) that are not made up for
 #define BLOCK 1024
 
+// (recursive: a source calls the program back with it held, XAudio2's voice callbacks say, and there the program may
+// call what takes it, SubmitSourceBuffer say. Before main, so before any thread but the first)
 pthread_mutex_t mixer_lock = PTHREAD_MUTEX_INITIALIZER;
+static __attribute__((constructor)) void mixer_lock_init(void) {
+  pthread_mutexattr_t a; pthread_mutexattr_init(&a); pthread_mutexattr_settype(&a, PTHREAD_MUTEX_RECURSIVE);
+  pthread_mutex_init(&mixer_lock, &a); pthread_mutexattr_destroy(&a);
+}
 static struct { MixerSource fn; void *ctx; } sources[4]; static int source_count;
 static u32 *ring; static float *ring_data;
 static int started, virtual_mix, dump;

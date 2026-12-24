@@ -153,7 +153,8 @@ mutexes and threads' ends, for `WaitForSingleObject` and for `WaitForMultipleObj
 - A wait for all of several objects takes none of them until it can take them all. Here it ends too when the last
   one is set and reset at once; on Windows Server 2025 it did so 1 or 2 times of 10, so no program can count on it.
 - A wait whose time limit ends as the signal comes either has the signal or leaves it for the next wait.
-- Of several threads that wait, the one that began first is taken first. Windows promises no order.
+- Of several threads that wait, the one that began first is taken first. Windows promises no order. A completion port is
+  the exception ([below](#completion-ports)).
 
 A waitable timer (`CreateWaitableTimerA`, `W`) is signalled by its time: at a date or a time from now, once or every
 period. Periods that pass with no wait are not counted: it is signalled once. Setting it again clears its signal;
@@ -163,6 +164,26 @@ that clock's, and passes as a `Sleep`'s does ([sessions.md](../sessions.md)).
 
 `fixtures/waits` checks it at 32 and 64 bits, on the host's clock and on a virtual one (`tests/run.sh waits`), and
 prints the same on Windows (`.github/workflows/waits-windows.yml`).
+
+## Completion ports
+
+`windows-x86` and `windows-x64` have I/O completion ports (`CreateIoCompletionPort`, `PostQueuedCompletionStatus`,
+`GetQueuedCompletionStatus` and `GetQueuedCompletionStatusEx`):
+
+- **Files.** Reads and writes end before their call returns, and the packet of one that succeeds is in the port by
+  then. A call that fails at once (a read at the end of the file, with an `OVERLAPPED`) posts none, nor does one whose event's
+  handle has its low bit set. After `SetFileCompletionNotificationModes` with `FILE_SKIP_COMPLETION_PORT_ON_SUCCESS`
+  a file posts none at all, since every call that succeeds has ended when it returns.
+- **What can be given to a port:** a file or a named pipe opened with `FILE_FLAG_OVERLAPPED`, once, and a socket. Pipes
+  and sockets post nothing: no one is at the other end.
+- **Order.** Packets are taken in the order they came. Of several threads that wait, the one that began last is
+  released first, as Windows documents it for ports. The number of threads that may run at once is taken and not kept.
+- **Closing.** When the port's last handle is closed, the waits on it end with `ERROR_ABANDONED_WAIT_0`, also while a
+  file given to it is open.
+- The time-outs are those of the other [waits](#waits), also on a virtual clock.
+
+`fixtures/ioport` checks it at 32 and 64 bits, on the host's clock and on a virtual one (`tests/run.sh ioport`), and
+prints the same on Windows (`.github/workflows/ioport-windows.yml`).
 
 ## The time between two frames
 

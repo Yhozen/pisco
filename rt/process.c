@@ -103,6 +103,8 @@ static ImportFn find_import(const char *full) {
   if (!strncmp(full, "psapi.dll!", 10)) { snprintf(alt, sizeof alt, "kernel32.dll!K32%s", name); if ((f = find_exact(alt))) return f; }
   // vulkan-1.dll's functions are the runtime's IMP(vulkan_1, ...): a C name has no hyphen
   if (!strncmp(full, "vulkan-1.dll!", 13)) { snprintf(alt, sizeof alt, "vulkan_1.dll!%s", name); if ((f = find_exact(alt))) return f; }
+  // the versions of the HLSL compiler's DLL have the same functions
+  if (!strncmp(full, "d3dcompiler_4", 13)) { snprintf(alt, sizeof alt, "d3dcompiler_47.dll!%s", name); if ((f = find_exact(alt))) return f; }
   // the console's DLLs: kernelx is kernel32 with additions, xmem's functions are kernelx's
   if (!strncmp(full, "xmem.dll!", 9)) { snprintf(alt, sizeof alt, "kernelx.dll!%s", name); if ((f = find_exact(alt))) return f; }
   if (!strncmp(full, "kernelx.dll!", 12) || !strncmp(full, "xmem.dll!", 9) || strstr(full, "legacy.dll!")) {
@@ -127,7 +129,7 @@ static u32 stub_value(const char *full) {
   if (!strncmp(full, "vulkan-1.dll!", 13)) // VK_ERROR_INITIALIZATION_FAILED: a Vulkan command not implemented never says VK_SUCCESS;
     // but one that answers a VkBool32 or an address answers 0 (false, none)
     return strstr(full, "PresentationSupport") || strstr(full, "Address") ? 0 : 0xFFFFFFFDu;
-  static const char *hresult[] = {"xgameruntime.dll!", "d3d12_xs.dll!", "d3d12.dll!", "dxgi.dll!", "xaudio2_9.dll!", "d3d12_x.dll!", "xg_xs.dll!", "xg_x.dll!", "acphal.dll!", "xapu.dll!", "chad.dll!", "xcrdapi.dll!", "gameinput.dll!", "mfplat.dll!", "d3dcompiler_47.dll!", "xaudio2_9.dll!", "libhttpclient.dll!", "xcurl.dll!"};
+  static const char *hresult[] = {"xgameruntime.dll!", "d3d12_xs.dll!", "d3d12.dll!", "dxgi.dll!", "xaudio2_9.dll!", "d3d12_x.dll!", "xg_xs.dll!", "xg_x.dll!", "acphal.dll!", "xapu.dll!", "chad.dll!", "xcrdapi.dll!", "gameinput.dll!", "mfplat.dll!", "d3dcompiler_4", "xaudio2_9.dll!", "libhttpclient.dll!", "xcurl.dll!"};
   for (unsigned i = 0; i < sizeof hresult / sizeof hresult[0]; i++) if (!strncmp(full, hresult[i], strlen(hresult[i]))) return 0x80004001u;
   return 0;
 }
@@ -458,11 +460,15 @@ Object *rt_handle_get(u64 h) {
   u64 i = (h - 0x1000) / 4;
   return i < 65536 ? handles[i] : 0;
 }
+// rt/windows/ioport.c, in the bases that have completion ports (rt_wait_lock held)
+__attribute__((weak)) void rt_port_closed(Object *port);
+__attribute__((weak)) void rt_port_file_closed(Object *file);
 void rt_handle_close(u64 h) {
   if (h < 0x1000) return;
   pthread_mutex_lock(&rt_wait_lock);
   u64 i = (h - 0x1000) / 4;
-  if (i < 65536 && handles[i]) { Object *o = handles[i]; handles[i] = 0; if (--o->refs == 0 && o->type != OBJ_THREAD) { if (o->type == OBJ_FILE) { extern void rt_file_closed(Object *); rt_file_closed(o); } if (o->type == OBJ_MAPPING) rt_mapping_free(o); else free(o); } }
+  if (i < 65536 && handles[i]) { Object *o = handles[i]; handles[i] = 0; if (--o->refs == 0 && o->type != OBJ_THREAD) { if (o->type == OBJ_FILE) { extern void rt_file_closed(Object *); rt_file_closed(o); if (rt_port_file_closed && o->fd != -2) rt_port_file_closed(o); }   // (-2: a folder's search, files.c)
+    if (o->type == OBJ_MAPPING) rt_mapping_free(o); else if (o->type == OBJ_PORT) rt_port_closed(o); else free(o); } }
   pthread_mutex_unlock(&rt_wait_lock);
 }
 // The clock of the waitable timers: the virtual one, else the host's, as a Sleep's and a time-out's (a recipe's
@@ -484,13 +490,14 @@ static int ready(Object *o, Thread *me) {
   case OBJ_EVENT: case OBJ_THREAD: case OBJ_PROCESS: return o->signaled;
   case OBJ_TIMER: timer_due(o); return o->signaled;
   case OBJ_SEMAPHORE: return o->count > 0;
+  case OBJ_PORT: return o->count > 0 || o->signaled;   // (signaled: closed, the waits on it are over)
   case OBJ_MUTEX: return !o->owner || o->owner == me;
   default: return 1;
   }
 }
 static void take(Object *o, Thread *me) {
   if ((o->type == OBJ_EVENT || o->type == OBJ_TIMER) && !o->manual) o->signaled = 0;
-  else if (o->type == OBJ_SEMAPHORE) o->count--;
+  else if (o->type == OBJ_SEMAPHORE || (o->type == OBJ_PORT && o->count > 0)) o->count--;
   else if (o->type == OBJ_MUTEX) { o->owner = me; o->recursion++; }
 }
 // the objects a wait is satisfied by, taken: the first one's index (0 for all of them), or -1
@@ -503,10 +510,11 @@ static int take_ready(Object *const *os, u32 n, int all, Thread *me) {
   for (u32 i = 0; i < n; i++) if (ready(os[i], me)) { take(os[i], me); return (int)i; }
   return -1;
 }
-// The waits, in the order they began (rt_wait_lock). As on Windows, whoever signals satisfies them: rt_signal takes the
-// objects for each wait that can now end, before the signal's call returns. So a ResetEvent right after a SetEvent
-// takes nothing back from a thread that waits (BioShock Remastered's main thread signals its file reader so), an
-// auto-reset event goes to a thread that waited and not to a later one, and only the threads that go on are woken.
+// The waits, in the order they began (rt_wait_lock), but a completion port's: the last one first, as Windows documents it for
+// ports. As on Windows, whoever signals satisfies them: rt_signal takes the objects for each wait that can now end, before
+// the signal's call returns. So a ResetEvent right after a SetEvent takes nothing back from a thread that waits (BioShock
+// Remastered's main thread signals its file reader so), an auto-reset event goes to a thread that waited and not to a
+// later one, and only the threads that go on are woken.
 // On a virtual clock all are, on rt_wait_cond: the clock counts who waits by it (rt_clock_release).
 typedef struct Waiter {
   struct Waiter *next, **link;      // the list; what points at this one
@@ -563,7 +571,8 @@ u32 rt_wait(Cpu *c, u32 n, const u64 *hs, int all, u32 ms) {
   int got = take_ready(os, n, all, me);
   if (got >= 0 || !ms) { pthread_mutex_unlock(&rt_wait_lock); return got >= 0 ? (u32)got : 0x102; }
   Waiter w = {.link = wait_end, .os = os, .n = n, .all = all, .me = me, .got = -1, .cv = PTHREAD_COND_INITIALIZER};
-  *wait_end = &w; wait_end = &w.next;
+  if (os[0]->type == OBJ_PORT) { w.link = &wait_first; w.next = wait_first; if (w.next) w.next->link = &w.next; else wait_end = &w.next; wait_first = &w; }
+  else { *wait_end = &w; wait_end = &w.next; }
   ClockWait cw = {0}; int slept = 0, timers = 0;
   for (u32 i = 0; i < n; i++) if (os[i]->type == OBJ_TIMER) timers = 1;
   u64 began = timers ? timer_now_us() : 0;

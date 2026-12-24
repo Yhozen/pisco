@@ -842,13 +842,18 @@ IMP(kernel32, SetThreadExecutionState) {
 }
 
 // ---- the machine ----
-// The system's folder (GetSystemDirectoryW(buffer, size in characters)): the base's C:\WINDOWS\System32, as Windows
-// writes it. Its length, or the size it needs with its terminator when the buffer is too small
-IMP(kernel32, GetSystemDirectoryW) {
-  static const char dir[] = "C:\\WINDOWS\\system32"; u32 n = sizeof dir - 1;
+// The system's folder and Windows' own (GetSystemDirectoryW(buffer, size in characters)): the base's C:\WINDOWS\System32, as
+// Windows writes it. Its length, or the size it needs with its terminator when the buffer is too small
+static void folder(Cpu *c, const char *dir, int wide) {
+  u32 n = (u32)strlen(dir);
   if (!ARG(0) || (u32)ARG(1) < n + 1) { RET(n + 1); return; }
-  put_wide(ARG(0), dir, n + 1); RET(n);
+  if (wide) put_wide(ARG(0), dir, n + 1); else strcpy(GSTR(ARG(0)), dir);
+  RET(n);
 }
+IMP(kernel32, GetSystemDirectoryA) { folder(c, "C:\\WINDOWS\\system32", 0); }
+IMP(kernel32, GetSystemDirectoryW) { folder(c, "C:\\WINDOWS\\system32", 1); }
+IMP(kernel32, GetWindowsDirectoryA) { folder(c, "C:\\WINDOWS", 0); }
+IMP(kernel32, GetWindowsDirectoryW) { folder(c, "C:\\WINDOWS", 1); }
 // MEMORYSTATUSEX: 8 GB, most of it free; the 128 TB address space of 64-bit Windows
 IMP(kernel32, GlobalMemoryStatusEx) {
   u64 p = ARG(0); if (M32(p) != 64) { SET_LAST_ERROR(87); RET(0); return; }
@@ -952,14 +957,21 @@ IMP(shell32, SHCreateDirectoryExW) {
   }
   free(p); SET_LAST_ERROR(e); RET(e);
 }
+IMP(kernel32, GetTempPathA) { const char *t = "T:\\"; u32 n = (u32)ARG(0); if (n <= strlen(t)) { RET(strlen(t) + 1); return; } strcpy(GSTR(ARG(1)), t); RET(strlen(t)); }
+// A user's folder is there before any program asks for it: an app makes its own below it with CreateDirectoryW, which does
+// not make the ones above
+static void known_folder_made(const char *f) {
+  char p[260]; for (const char *s = f; (s = strchr(s + 1, '\\'));) { snprintf(p, sizeof p, "%.*s", (int)(s - f), f); if (strlen(p) > 2) vfs_mkdir(p); }
+  vfs_mkdir(f);
+}
 // (folder id, flags, token, &path): the path in memory CoTaskMemFree gives back
 IMP(shell32, SHGetKnownFolderPath) {
   const char *f = known_folder(M32(ARG(0)));
   if (!f) { MP(ARG(3)) = 0; RET(0x80070002u); return; }   // HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)
-  MP(ARG(3)) = (uptr)rt_widen_guest(f); RET(0);
+  known_folder_made(f); MP(ARG(3)) = (uptr)rt_widen_guest(f); RET(0);
 }
-// (window, CSIDL with flags, token, flags, path[MAX_PATH]): the folders known_folder has, by their CSIDL;
-// CSIDL_FLAG_CREATE (0x8000) makes the folder
+// (window, CSIDL with flags, token, flags, path[MAX_PATH]): the folders known_folder has, by their CSIDL, each there
+// already, so CSIDL_FLAG_CREATE (0x8000) changes nothing
 IMP(shell32, SHGetFolderPathW) {
   u32 id;
   switch ((u32)ARG(1) & 0xFF) {
@@ -968,7 +980,7 @@ IMP(shell32, SHGetFolderPathW) {
   default: M16(ARG(4)) = 0; RET(E_INVALIDARG); return;
   }
   const char *f = known_folder(id);
-  if ((u32)ARG(1) & 0x8000) { char p[260]; for (const char *s = f; (s = strchr(s + 1, '\\'));) { snprintf(p, sizeof p, "%.*s", (int)(s - f), f); if (strlen(p) > 2) vfs_mkdir(p); } vfs_mkdir(f); }
+  known_folder_made(f);
   put_wide(ARG(4), f, 260); RET(0);
 }
 IMP(rpcrt4, UuidCreate) { // a random (version 4) UUID, as CoCreateGuid's: RPC_S_OK
@@ -1081,7 +1093,7 @@ IMP(kernel32, ReadConsoleW) { SET_LAST_ERROR(6); RET(0); }   // there is no cons
 IMP(kernel32, FreeLibraryAndExitThread) { rt_thread_exit(c, (u32)ARG(1)); }   // the library stays
 
 // ---- what this machine does not have, answered as Windows answers when it is not there, so the caller's fallback
-// runs: other processes, pipes, completion ports, change notifications for folders, links, the
+// runs: other processes, pipes, change notifications for folders, links, the
 // thread pool's timers and waits, other threads' contexts and the toolhelp list of threads ----
 IMP(kernel32, CreateProcessW) { char *n = ARG(1) ? rt_narrow(GWSTR(ARG(1))) : ARG(0) ? rt_narrow(GWSTR(ARG(0))) : strdup(""); rt_log("kernel32: CreateProcess \"%s\": other programs are not started", n); free(n); SET_LAST_ERROR(2); RET(0); }
 IMP(kernel32, GetExitCodeProcess) { SET_LAST_ERROR(6); RET(0); }
@@ -1096,12 +1108,13 @@ IMP(kernel32, CreatePipe) { SET_LAST_ERROR(50); RET(0); }
 // (ERROR_NOT_SUPPORTED) rather than block the thread for ever; reads and writes find no client (ERROR_PIPE_LISTENING)
 enum { PIPE_FD = -3 };
 IMP(kernel32, CreateNamedPipeW) {   // (name, open mode, pipe mode, instances, out size, in size, timeout, security)
-  Object *o = rt_object_new(OBJ_FILE); o->fd = PIPE_FD;
+  Object *o = rt_object_new(OBJ_FILE); o->fd = PIPE_FD; if ((u32)ARG(1) & 0x40000000) o->modes = FILE_OVERLAPPED;
   char *n = rt_narrow(GWSTR(ARG(0))); snprintf(o->name, sizeof o->name, "%s", n); free(n);
   RET(rt_handle_new(o));
 }
 IMP(kernel32, ConnectNamedPipe) {   // (pipe, OVERLAPPED *)
   Object *o = rt_handle_get(ARG(0)); if (!o || o->type != OBJ_FILE || o->fd != PIPE_FD) { SET_LAST_ERROR(6); RET(0); return; }
+  if (ARG(1)) MP(ARG(1)) = 0x103;   // STATUS_PENDING, which GetOverlappedResult reads
   SET_LAST_ERROR(ARG(1) ? 997 : 50); RET(0);   // ERROR_IO_PENDING, ERROR_NOT_SUPPORTED
 }
 // (pipe, buffer, size, &read, &available, &left): a named pipe with no client, ERROR_BAD_PIPE (Wine's answer for a
@@ -1110,10 +1123,6 @@ IMP(kernel32, PeekNamedPipe) {
   Object *o = rt_handle_get(ARG(0)); int named = o && o->type == OBJ_FILE && o->fd == PIPE_FD;
   SET_LAST_ERROR(named ? 230 : 6); RET(0);
 }
-IMP(kernel32, CreateIoCompletionPort) { SET_LAST_ERROR(50); RET(0); }
-IMP(kernel32, GetQueuedCompletionStatus) { SET_LAST_ERROR(6); RET(0); }
-IMP(kernel32, PostQueuedCompletionStatus) { SET_LAST_ERROR(6); RET(0); }
-IMP(kernel32, GetOverlappedResult) { SET_LAST_ERROR(6); RET(0); }
 IMP(kernel32, CancelIo) { SET_LAST_ERROR(6); RET(0); }
 // no device answers a control code: ERROR_INVALID_FUNCTION, as a file system does for one it does not know
 IMP(kernel32, DeviceIoControl) { SET_LAST_ERROR(1); RET(0); }

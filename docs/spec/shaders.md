@@ -83,6 +83,20 @@ A range of inputs or outputs that an instruction indexes with a register (`dcl_i
 an array of `vec4<u32>` in the WGSL (`vreg`, `oreg`), filled from the stage's inputs and copied to its outputs. Each
 register keeps its own `@location`, so the other stage links as it would without the range.
 
+## The elements of a vertex
+
+A program's input layout says where each input of the vertex shader is and in which format. The host matches them by
+semantic name and index.
+
+- **Another kind of number.** An element of 32-bit numbers (`R32` to `R32G32B32A32`, float, unsigned or signed) whose
+  input the shader declares as another of the three gives the shader its bits. WebGPU refuses the pair, so the host
+  gives the element the format of the shader's kind. A component the element does not have is then WebGPU's default for
+  that kind: a fourth one is 1 of the shader's kind. An element of smaller numbers of another kind stays refused.
+- **An input named twice.** A WebGPU pipeline takes one element for an input: the first in the layout counts. This is our
+  choice. What Direct3D 11 does with such a layout is not known to us.
+
+`tests/run.sh d3d11numbers d3d11numbersgfx` checks both.
+
 ## The number of a vertex and of an instance
 
 `SV_VertexID` is an indexed draw's index, or counts from 0; `SV_InstanceID` counts from 0. A draw's base vertex, first
@@ -160,6 +174,12 @@ has it as `format`. A host makes the shader again with the format of the view th
 a pixel shader. Where the device cannot store into that format, the dispatch or the draw is left out and counted with
 both formats: WebGPU would refuse the bind group, and with it all the commands of its list.
 
+A view may hold another kind of number than the shader's type: `uint` stored through an `R32_FLOAT` view, `float4` through
+an `R32G32B32A32_UINT` one. WGSL's stores and loads want the texture's own kind, so the host puts a `bitcast` around
+them. The shader's bits are taken as a number of the texture's kind, which is then stored in the view's format, and the
+other way round for a load. This is our choice: Direct3D 11's debug layer has a warning
+for such a pair (`DEVICE_UNORDEREDACCESSVIEW_RETURN_TYPE_MISMATCH`), and what it gives we have not measured.
+
 WGSL has no atomics on a texture, and WebGPU no view of a texture in another format of the same size, as Direct3D 11's
 `R32_UINT` view of an `R16G16_TYPELESS` texture is. In both cases a compute shader has the texture's texels as a buffer
 of words at the texture's binding, `var<storage, read_write> u<n>: array<u32>` (or `array<atomic<u32>>`), and their size at
@@ -174,6 +194,13 @@ The host then reads it through a texture of the view's format with the same bits
 since. A 16-bit normalized format that a shader samples with a filter is read through a copy in 32-bit floats, as WebGPU
 does not filter it, and a depth buffer's stencil through a copy with the stencil in green. A pair of formats without a
 copy is read in the texture's own format, and the log names it once. `gpu copies:` in the page's log counts them.
+
+## Volumes of blocks, and many targets
+
+A host asks its device for the feature `texture-compression-bc-sliced-3d` where the adapter has it: without it a 3D
+texture of a block-compressed format, which Direct3D 11 has, cannot be made. It also asks for the adapter's
+`maxColorAttachmentBytesPerSample`. WebGPU's default is 32 bytes a pixel over all targets; Direct3D 11 has no such limit,
+and five targets of `R16G16B16A16_FLOAT` are 40. A pipeline over the adapter's limit is refused, and the log says so.
 
 ## A view of another shape
 
@@ -191,6 +218,25 @@ worked out:
 - **A draw that would write such a texture is left out,** and counted with its reason (`gpu skipped`).
 
 The log names each kind once, with the shader, the slot and the view as the program made it.
+
+## A buffer a draw's shader writes
+
+A pixel shader may write buffers (`u<n>`), and the next draw into the same targets may read them: through a view, as a
+vertex or index buffer, or as an indirect draw's arguments. Direct3D runs the draws in order. WebGPU takes a render
+pass as one use of each buffer, and refuses every command of a list in which a pass both writes and reads one.
+
+- **The pass is cut.** Where a draw reads a buffer that an earlier draw of the pass wrote, or writes one that was read,
+  the host ends the render pass and goes on in a new one, which loads the targets. It also ends the pass open at the
+  first write of a buffer by a draw. Draws that only read it, or only write it, stay in one pass.
+- **Written and read in one draw.** A buffer bound at `u<n>` of the draw or dispatch and at `t<m>` too: the read view
+  reads zeros, and the log names the shader and both registers once. Direct3D 11 takes the read view away as soon as
+  the buffer is bound to be written, and its slot stays empty until the app sets it again; here it is only empty for
+  the draws and dispatches that have both. A vertex buffer in a slot that the pipeline does not have is not bound, so
+  it may be written. Not done: a buffer that one draw both writes and takes vertices, indices or arguments from.
+  WebGPU refuses that list.
+- **Nothing bound.** An empty `t<n>` reads zeros, also after a shader has stored something at an empty `u<n>`.
+
+`tests/run.sh d3d11writes d3d11writesgfx` checks it.
 
 ## Typed buffers
 
