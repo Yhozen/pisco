@@ -193,6 +193,34 @@ prints the same on Windows (`.github/workflows/waits-windows.yml`).
 `fixtures/ioport` checks it at 32 and 64 bits, on the host's clock and on a virtual one (`tests/run.sh ioport`), and
 prints the same on Windows (`.github/workflows/ioport-windows.yml`).
 
+## Work given to the thread pool
+
+Work given to the thread pool runs on a thread of its own, started when the work is given: `SubmitThreadpoolWork`,
+`TrySubmitThreadpoolCallback` and `QueueUserWorkItem` return at once, and the callback runs beside its giver. How soon
+is the host's: in the page 4.1 to 6.7 ms after the call (Shadow of the Tomb Raider in Chrome on an M1, 32 pieces of
+work). An app that looks at what the work makes without waiting for it runs a race, and here it loses it if it looks
+within those milliseconds.
+
+A recipe's `[quirks] pool_work_first = <ms>` gives such an app its order: work given to the pool runs first, if it is
+done within `<ms>`.
+
+- Each of the three calls returns when the callback of that piece of work has returned, or after `<ms>`, whichever comes
+  first. After `<ms>` the callback goes on beside its giver, as without the quirk.
+- A callback that needs what its giver does or holds after the call (an event it sets, a lock it has) cannot return in
+  time: the call then takes its `<ms>`. So a value should be no longer than the app can stand at every such call.
+- A callback may give work itself: its own call waits likewise, with a time of its own.
+- The time is the host's, as a `Sleep`'s, also where `longest_frame` holds the clock. On a virtual clock (`SW_CLOCK`) it
+  is that clock's: the call ends when the clock gets there, as a wait with a time-out does ([sessions.md](../sessions.md)).
+- On a virtual clock a callback that does not wait takes no time while the frame thread gives the work or waits itself,
+  unless it computes for more than a second of the host's time: then the clock moves to the call's limit, and the call
+  returns ([sessions.md](../sessions.md), the one case decided by the host's time).
+  When another thread gives it and the frame thread goes on presenting or sleeping, the clock moves meanwhile, and the
+  `<ms>` can pass before the callback has begun.
+- Not covered: `CreateThread`, and an app's own pool.
+
+`fixtures/pool-first` looks right after each of the three calls, with the quirk and without, at 32 and 64 bits, on the
+host's clock and on a virtual one (`tests/run.sh poolfirst`).
+
 ## The time between two frames
 
 On the host's clock an app's time is the host's: a frame that took 300 ms took 300 ms, whoever was slow, the app or
