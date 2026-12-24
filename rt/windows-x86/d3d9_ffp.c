@@ -314,7 +314,10 @@ size_t ffp_fragment_wgsl(const FfpFragmentKey *k, char *out, size_t cap) {
   if (k->texture != FFP_TEXTURE_NONE && k->texture != FFP_TEXTURE_2D && k->texture != FFP_TEXTURE_3D) return refuse(out, cap, "a texture of kind %u", k->texture);
   if (k->alpha_test > 8 || k->projected > 4 || k->projected == 1) return refuse(out, cap, "a fragment key out of range");
   unsigned ca0 = k->color_arg0, aa0 = k->alpha_arg0, cop = k->color_op, ca1 = k->color_arg1, ca2 = k->color_arg2, aop = k->alpha_op, aa1 = k->alpha_arg1, aa2 = k->alpha_arg2;
-  if (!op_known(cop) || !op_known(aop)) return refuse(out, cap, "texture operation %u / %u", cop, aop);
+  // (a disabled colour operation turns the stage off, and its alpha operation is not read: the runtime's key for it
+  // leaves that 0, d3d9_gpu.c fragment_key. "To disable texture mapping, set this as the color operation for the
+  // first texture stage": D3DTEXTUREOP)
+  if (!op_known(cop) || (cop != TOP_DISABLE && !op_known(aop))) return refuse(out, cap, "texture operation %u / %u", cop, aop);
   int samples = ffp_fragment_samples(k);
   // Without a texture, an operation that reads it hands on the colour before it. A disabled alpha operation
   // does the same; a disabled colour operation turns the whole stage off.
@@ -403,9 +406,12 @@ void ffp_vertex_describe(const FfpVertexKey *k, char *out, size_t cap) {
   if (k->tex_gen) put(&t, " texgen %u", k->tex_gen);
   if (k->tex_transform) put(&t, " texture matrix (%u)", k->tex_transform);
   if (k->lighting && !k->pretransformed) {
-    static const char *const src[3] = {"material", "diffuse", "specular"};
-    put(&t, "; lit by %u, sources %s/%s/%s/%s%s%s", k->lights, src[k->diffuse_source], src[k->ambient_source], src[k->specular_source], src[k->emissive_source],
+    // (a source out of range: a key from a damaged record, described here before ffp_vertex_wgsl refuses it)
+    static const char *const src[4] = {"material", "diffuse", "specular", "?"};
+#define SRC(x) src[(x) < 3 ? (x) : 3]
+    put(&t, "; lit by %u, sources %s/%s/%s/%s%s%s", k->lights, SRC(k->diffuse_source), SRC(k->ambient_source), SRC(k->specular_source), SRC(k->emissive_source),
         k->specular_on ? ", specular" : "", k->specular_on && k->local_viewer ? " (local viewer)" : "");
+#undef SRC
   }
   if (k->fog) put(&t, "; fog %s%s", k->fog == FFP_FOG_LINEAR ? "linear" : k->fog == FFP_FOG_EXP ? "exp" : "exp2", k->range_fog ? " by range" : "");
   if (k->flat) put(&t, "; flat");

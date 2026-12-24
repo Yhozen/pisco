@@ -29,7 +29,7 @@ With `tools/run-chrome.mjs` they go in `PAGE`: `PAGE='scale=2&aniso=16' node too
 end of a run the page says what was done, when an option is not the default:
 
 ```
-gpu picture: scale 2 (5 targets drawn larger, 1 writes and 3 read-backs in the app's pixels, 1 depth textures added),
+gpu picture: scale 2 (6 targets drawn larger, 1 writes and 4 read-backs in the app's pixels, 1 depth textures added),
 anisotropy 16, the frame 640x480 into 539x404 by area (2x2 samples a pixel, as light)
 ```
 

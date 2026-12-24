@@ -19,7 +19,8 @@ export function readSampler(g, at) {
 export function readPipeline(g, at) {
   g.refresh();
   const w = g.u32, i = at / 4;
-  const p = { id: w[i], vs: w[i + 1], fs: w[i + 2], topology: w[i + 3], cull: w[i + 4], frontFace: w[i + 5],
+  // (strip32: a strip whose indexed draws have 32-bit indices, GPU_PIPELINE_STRIP32)
+  const p = { id: w[i], vs: w[i + 1], fs: w[i + 2], topology: w[i + 3] & 0xFF, strip32: (w[i + 3] & GPU.PIPELINE_STRIP32) !== 0, cull: w[i + 4], frontFace: w[i + 5],
     colorFormat: w[i + 6], writeMask: w[i + 7], blend: w[i + 8] ? { src: w[i + 9], dst: w[i + 10], op: w[i + 11], srcA: w[i + 12], dstA: w[i + 13], opA: w[i + 14] } : null,
     depthFormat: w[i + 15], depthCompare: w[i + 16], depthWrite: w[i + 17], depthBias: w[i + 18] | 0, slope: g.f32[i + 19], bindings: [], buffers: [], attributes: [] };
   let k = i + GPU.PIPELINE_WORDS;

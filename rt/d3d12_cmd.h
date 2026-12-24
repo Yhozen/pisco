@@ -147,7 +147,9 @@
 // id, address mode u, v, w (1 repeat, 2 mirror, 3 clamp), magnification filter, minification filter, mip filter
 // (0 nearest, 1 linear), largest anisotropy, largest level of detail (float bits)
 #define GPU_R_SAMPLER 11
-// id, vertex shader id, fragment shader id, topology (GPU_L_TOPOLOGY's numbers: 1 points ... 5 triangle strip),
+// id, vertex shader id, fragment shader id, topology (GPU_L_TOPOLOGY's numbers: 1 points ... 5 triangle strip; with
+// GPU_PIPELINE_STRIP32, a strip whose indexed draws have 32-bit indices: in WebGPU the width of a strip's indices is
+// the pipeline's, and a draw with the other width is refused with its whole pass),
 // cull (0 none, 1 front, 2 back), front face (0 counter-clockwise, 1 clockwise),
 // colour target format (DXGI; 0: none), colour write mask, blending on, source, destination, operation, and the
 // same three for alpha,
@@ -162,6 +164,7 @@
 // The bind layout is exactly these bindings: a draw gives one resource for each, in this order.
 #define GPU_R_PIPELINE 12
 #define GPU_PIPELINE_WORDS 24
+#define GPU_PIPELINE_STRIP32 0x100
 #define GPU_BIND_UNIFORM 1
 #define GPU_BIND_TEXTURE_2D 2
 #define GPU_BIND_TEXTURE_3D 3

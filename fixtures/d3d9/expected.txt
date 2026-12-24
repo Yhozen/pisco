@@ -1,4 +1,6 @@
 d3d9scene: fill 32x32 checksum 30d56705 (1,1)=204060 (5,7)=c08040 (10,10)=00ff00
 d3d9scene: level 16x16 checksum 363ec9c5 (2,2)=c04020 (12,2)=20c040 (12,12)=2040c0
 d3d9scene: target 64x64 inside (20,20)=ff8000 outside (60,60)=102040
+d3d9scene: strips 32x32 checksum 350765c5 32-bit indices (5,5)=c020a0 16-bit (23,5)=20a0c0 between (15,5)=102040 stage off (15,21)=e0e020
+d3d9scene: plain 16x16 checksum 069ab5c5, its copy by StretchRect made (069ab5c5), a stretched one refused
 d3d9scene: 60 frames

@@ -207,7 +207,7 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
     case GPU.R_SAMPLER: { const s = readSampler(g, at); samplers.add(s.id); count.samplers++; if (tracing()) trace(`sampler ${s.id} address ${s.u} ${s.v} ${s.w} filters ${s.mag} ${s.min} ${s.mip} anisotropy ${s.anisotropy}`); break; }
     case GPU.R_PIPELINE: {
       const p = readPipeline(g, at), vs = shaders.get(p.vs), fs = shaders.get(p.fs); count.pipelines++; pipelines.set(p.id, p);
-      if (tracing()) trace(`pipeline ${p.id} vs ${p.vs} fs ${p.fs} topology ${p.topology} cull ${p.cull} colour ${p.colorFormat} depth ${p.depthFormat} bindings ${p.bindings.map((b) => `${b.binding}:${b.kind}`).join(' ')} attributes ${p.attributes.map((a) => `${a.location}@${a.buffer}+${a.offset}`).join(' ')}`);
+      if (tracing()) trace(`pipeline ${p.id} vs ${p.vs} fs ${p.fs} topology ${p.topology}${p.strip32 ? ' (32-bit indices)' : ''} cull ${p.cull} colour ${p.colorFormat} depth ${p.depthFormat} bindings ${p.bindings.map((b) => `${b.binding}:${b.kind}`).join(' ')} attributes ${p.attributes.map((a) => `${a.location}@${a.buffer}+${a.offset}`).join(' ')}`);
       if (!vs?.vertex || !fs?.fragment) { wrong(`pipeline ${p.id}: shader ${!vs?.vertex ? p.vs : p.fs} does not exist or is of the other stage`); break; }
       // the bind layout is what the two shaders declare, kind for kind
       const layout = new Map(p.bindings.map((b) => [b.binding, b.kind]));
@@ -273,6 +273,8 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
       });
       if (d.vertexBuffers.length !== p.buffers.length || d.vertexBuffers.some(([id]) => res.get(id)?.dim !== 0)) wrong(`a draw gives ${d.vertexBuffers.length} vertex buffers, pipeline ${d.pipeline} reads ${p.buffers.length}`);
       if (d.indexed && res.get(d.indexBuffer)?.dim !== 0) wrong(`a draw with index buffer ${d.indexBuffer}, which does not exist`);
+      // (a strip's pipeline is made for one width of indices: WebGPU refuses a draw with the other, and its pass)
+      if (d.indexed && (p.topology === 3 || p.topology === 5) && d.index32 !== p.strip32) wrong(`a draw with ${d.index32 ? 32 : 16}-bit indices and pipeline ${d.pipeline}, a strip made for ${p.strip32 ? 32 : 16}-bit ones`);
       break;
     }
     default: break;

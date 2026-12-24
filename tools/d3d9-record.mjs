@@ -11,8 +11,11 @@ export function merge(texts) {
     const lines = text.split(/\r?\n/).map((l) => l.replace(/^(?:pisco: )?d3d9 record: /, '')), at = lines.findIndex((l) => l.startsWith('pisco d3d9 pipelines '));
     if (at < 0) throw new Error('no record in it (a run with SW_D3D9_PIPELINES=1 logs one as it ends)');
     head ??= lines[at]; if (lines[at] !== head) throw new Error(`records of two versions: ${head} and ${lines[at]}`);
-    const own = [];
+    // (a text may hold more than one run, two logs joined or a console kept over a reload: each header begins a
+    // record of its own, whose pipelines count its own stages)
+    let own = [];
     for (const l of lines.slice(at + 1)) {
+      if (l.startsWith('pisco d3d9 pipelines ')) { if (l !== head) throw new Error(`records of two versions: ${head} and ${l}`); own = []; continue; }
       if (/^[vfs] /.test(l)) own.push(l);
       const m = /^p (\d+) (\d+) ([0-9a-f]+|-)$/.exec(l); if (!m) continue;
       const ids = [own[+m[1]], own[+m[2]]]; if (!ids[0] || !ids[1]) throw new Error(`a pipeline of a stage that is not there: ${l}`);

@@ -36,7 +36,8 @@ static void load(void) {
   for (u32 i = 0; i < rt_registry_count; i++) add(rt_registry[i].key, rt_registry[i].name, rt_registry[i].string, rt_registry[i].number);
   const char *e = getenv("SW_REGISTRY"); if (!e) { load_kept(); return; }
   char *text = strdup(e);
-  for (char *line = strtok(text, "\n"); line; line = strtok(0, "\n")) {
+  char *rest;
+  for (char *line = strtok_r(text, "\n", &rest); line; line = strtok_r(0, "\n", &rest)) {
     char *f[4] = {line, 0, 0, 0};
     for (int k = 1; k < 4 && f[k - 1]; k++) { char *t = strchr(f[k - 1], '\t'); if (t) { *t = 0; f[k] = t + 1; } }
     if (!f[3]) { rt_log("registry: SW_REGISTRY line left out (not key, name, type, value): %s", line); continue; }

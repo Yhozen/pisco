@@ -87,7 +87,8 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, sent
       fragment: { module: fs.module, entryPoint: 'main', targets: [] },
       primitive: { topology, cullMode: ['none', 'front', 'back'][p.cull] || 'none', frontFace: p.frontFace ? 'cw' : 'ccw' },
     };
-    if (topology.endsWith('strip')) desc.primitive.stripIndexFormat = 'uint16';
+    // (the width of a strip's indices is the pipeline's: an indexed draw with the other is refused, and its pass with it)
+    if (topology.endsWith('strip')) desc.primitive.stripIndexFormat = p.strip32 ? 'uint32' : 'uint16';
     if (p.color) {
       const t = { format: p.color, writeMask: p.writeMask & 15 };
       if (p.blend) t.blend = { color: { srcFactor: BLEND[p.blend.src] || 'one', dstFactor: BLEND[p.blend.dst] || 'zero', operation: BLEND_OP[p.blend.op] || 'add' },

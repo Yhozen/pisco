@@ -386,7 +386,8 @@ IMP(d3d9, IDirect3DDevice9_GetRenderTargetData) {
   RET(D3D_OK);
 }
 // StretchRect(source, RECT * or null, destination, RECT * or null, filter: none 0, point 1, linear 2): between surfaces
-// of the default pool, onto a render target. (Depth buffers are copied whole only; nothing here has asked for that yet.)
+// of the default pool, onto a render target, or from one off-screen plain surface to another without stretching.
+// (Depth buffers are copied whole only; nothing here has asked for that yet.)
 static int whole_or(const Surface9 *s, u64 rect, Rect9 *r) {
   *r = rect ? *(const Rect9 *)GP(rect) : (Rect9){0, 0, (s32)s->desc.width, (s32)s->desc.height};
   return r->left >= 0 && r->top >= 0 && r->left < r->right && r->top < r->bottom && (u32)r->right <= s->desc.width && (u32)r->bottom <= s->desc.height;
@@ -395,7 +396,18 @@ IMP(d3d9, IDirect3DDevice9_StretchRect) {
   STAT(device_StretchRect); Surface9 *a = (Surface9 *)GP(ARG(1)), *b = (Surface9 *)GP(ARG(3)); Rect9 from, to;
   if (!ARG(1) || !ARG(3) || a == b || a->desc.pool != POOL_DEFAULT || b->desc.pool != POOL_DEFAULT || a->locked || b->locked || ARG(5) > 2 || !whole_or(a, ARG(2), &from) || !whole_or(b, ARG(4), &to)) { RET(D3DERR_INVALIDCALL); return; }
   if ((a->desc.usage | b->desc.usage) & USAGE_DEPTHSTENCIL) { com_unsure("Direct3D 9: StretchRect of a depth buffer is not implemented"); RET(D3DERR_INVALIDCALL); return; }
-  if (!(b->desc.usage & USAGE_RENDERTARGET)) { RET(D3DERR_INVALIDCALL); return; }
+  if (!(b->desc.usage & USAGE_RENDERTARGET)) {
+    // The one copy onto what is no render target that a Direct3D 9 driver has ("IDirect3DDevice9::StretchRect", the
+    // table without stretching): from an off-screen plain surface to another, the two rectangles of one size. Both
+    // keep their pixels in memory, and the copy is of those. Everything else onto such a surface is the app's mistake.
+    int plain = a->o.kind == K_SURFACE && b->o.kind == K_SURFACE && !a->o.container && !b->o.container && !a->desc.usage && !b->desc.usage;
+    u32 w = (u32)(from.right - from.left), h = (u32)(from.bottom - from.top);
+    if (!plain || w != (u32)(to.right - to.left) || h != (u32)(to.bottom - to.top)) { RET(D3DERR_INVALIDCALL); return; }
+    if (a->desc.format != b->desc.format) { com_unsure("Direct3D 9: StretchRect between off-screen plain surfaces of formats %u and %u is not implemented", a->desc.format, b->desc.format); RET(D3DERR_INVALIDCALL); return; }
+    const Format9 *f = d3d9_format(a->desc.format);
+    if (f->block && (((u32)from.left | (u32)from.top | (u32)to.left | (u32)to.top) % f->block || (w % f->block && (u32)from.right != a->desc.width) || (h % f->block && (u32)from.bottom != a->desc.height))) { RET(D3DERR_INVALIDCALL); return; }
+    copy_pixels(b, (u32)to.left, (u32)to.top, a, (u32)from.left, (u32)from.top, w, h); RET(D3D_OK); return;
+  }
   if (rt_gpu_ring && !d3d9_gpu_stretch(a, &from, b, &to, ARG(5) == 2)) com_unsure("Direct3D 9: StretchRect from format %u to format %u is not drawn", a->desc.format, b->desc.format);
   RET(D3D_OK);
 }

@@ -4,6 +4,7 @@
 # or reset (D3DPRESENT_PARAMETERS' PresentationInterval), on fixtures/d3d9's interval.c: a program of our own that
 # resets its device once for each interval, presents empty frames for half a second and says how many of the
 # display's vertical blanks (1/60 s) a frame took, to the nearest whole one; last, frames it sleeps 18 ms in.
+# It says the display's mode first: the one its full-screen device set (640x480), from the device and from the adapter.
 # No game file: fixtures/d3d9/build.sh builds it, tools/build-app.sh lifts it, and it runs strict in Node with the
 # null GPU. Each part is said as PASS or FAIL:
 # asked    on the host's clock: none for D3DPRESENT_INTERVAL_IMMEDIATE, one for DEFAULT and ONE, two, three and
@@ -51,6 +52,7 @@ part() {
   if [ $rc != 0 ]; then result $name FAIL "exit $rc: $o"
   elif ! grep -q '^d3d9interval: done' $o; then result $name FAIL "it did not come to its end: $o"
   elif [ "$got" != "$want" ]; then result $name FAIL "the blanks a frame took were $got, not $want: $o"
+  elif ! grep -q "^d3d9interval: the display's mode 640x480 (the adapter's 640x480), the back buffer 640x480" $o; then result $name FAIL "the display's mode is not the one its full-screen device set: $(grep "^d3d9interval: the display's mode" $o | tr -d '\r'): $o"
   else result $name PASS "$says"; fi
 }
 part asked interval "0 1 1 2 3 4 1" "IMMEDIATE does not wait; DEFAULT and ONE wait for one blank, TWO, THREE and FOUR for theirs; a frame later than its blank is shown at once"
