@@ -52,6 +52,7 @@ IMP(ole32, CoUninitialize) { if (com_inits) com_inits--; }
 u64 rt_wic_factory(void);
 u64 rt_mmdevice_enumerator(void);   // wasapi.c
 u32 rt_network_list_manager(u64 iid, u64 out);   // network.c
+void rt_guid_text(u64 g, char *out);   // gdk_pc.c
 // A class not registered here is said once, by its whole id. A program may ask for it again and again: that is counted,
 // and said with the count under SW_TRACE. (Past 64 classes each time is said)
 static void class_refused(const u8 *g) {
@@ -64,8 +65,8 @@ static void class_refused(const u8 *g) {
   pthread_mutex_unlock(&lock);
   if (times > 1 && !rt_trace) return;
   char again[32] = ""; if (times > 1) snprintf(again, sizeof again, ", %u times now", times);
-  rt_log("ole32: CoCreateInstance of a class not registered here ({%08x-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x})%s", g[0] | g[1] << 8 | g[2] << 16 | (u32)g[3] << 24,
-    g[4] | g[5] << 8, g[6] | g[7] << 8, g[8], g[9], g[10], g[11], g[12], g[13], g[14], g[15], again);
+  char id[40]; rt_guid_text((uptr)g, id);
+  rt_log("ole32: CoCreateInstance of a class not registered here ({%s})%s", id, again);
 }
 IMP(ole32, CoCreateInstance) { // (clsid, outer, context, iid, ppv)
   u64 ppv = ARG(4); if (!ppv) { RET(E_INVALIDARG); return; }

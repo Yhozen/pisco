@@ -345,10 +345,18 @@ static void network_list(void) {
   sprintf(line, "CoCreateInstance of a class there is not: %s, %s; again: %s, %s\n", said(n1), o1 ? "a pointer" : "NULL", said(n2), o2 ? "a pointer" : "NULL"); out(line);
   CoUninitialize();
 }
-// `win64api.exe networks`: a method the base does not answer. Strict, the run stops at it with its name
+// `win64api.exe networks`: the methods the base does not answer. Strict, the run stops at the first with its name; else
+// each fails, and a pointer it would have given is NULL whatever it was before. (The last two came with Windows 8.1 and
+// are not in mingw's header: the slots after GetConnectivity)
+typedef HRESULT (WINAPI *TwoArguments)(void *, void *);
 static void networks(void) {
-  INetworkListManager *m = 0; IEnumNetworks *e = 0; CoInitializeEx(0, COINIT_MULTITHREADED); CoCreateInstance(&CLSID_NetworkListManager, 0, CLSCTX_ALL, &IID_INetworkListManager, (void **)&m);
-  if (m) { HRESULT h = INetworkListManager_GetNetworks(m, NLM_ENUM_NETWORK_ALL, &e); sprintf(line, "GetNetworks: 0x%lx, %s\n", (unsigned long)h, e ? "a list" : "NULL"); out(line); }
+  INetworkListManager *m = 0; CoInitializeEx(0, COINIT_MULTITHREADED); CoCreateInstance(&CLSID_NetworkListManager, 0, CLSCTX_ALL, &IID_INetworkListManager, (void **)&m);
+  if (!m) return;
+  static const GUID id = {1}; void *g[4] = {g, g, g, g}; TwoArguments *slot = (TwoArguments *)m->lpVtbl;
+  HRESULT h[6] = {INetworkListManager_GetNetworks(m, NLM_ENUM_NETWORK_ALL, (IEnumNetworks **)&g[0]), INetworkListManager_GetNetwork(m, id, (INetwork **)&g[1]),
+                  INetworkListManager_GetNetworkConnections(m, (IEnumNetworkConnections **)&g[2]), INetworkListManager_GetNetworkConnection(m, id, (INetworkConnection **)&g[3]), slot[14](m, 0), slot[15](m, 0)};
+  static const char *const name[] = {"GetNetworks", "GetNetwork", "GetNetworkConnections", "GetNetworkConnection", "SetSimulatedProfileInfo", "ClearSimulatedProfileInfo"};
+  for (int i = 0; i < 6; i++) { sprintf(line, "%s: 0x%lx%s\n", name[i], (unsigned long)h[i], i > 3 ? "" : g[i] ? ", a pointer" : ", NULL"); out(line); }
 }
 
 // 240 threads, eight at a time, that end by returning or by ExitThread: their stacks are used again (kept, they would take

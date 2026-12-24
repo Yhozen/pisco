@@ -49,9 +49,12 @@ IMP(wininet, InternetGetConnectedState) { if (ARG(0)) M32(ARG(0)) = 0; RET(0); }
 
 // ---- INetworkListManager: one object for the whole run. Its answers are successes that say "not connected", as those of
 // a computer without a network are: a program may take a method that fails for "connected". The networks and the
-// connections, and IDispatch's four methods, are named stubs (rt/process.c gives E_NOTIMPL) ----
+// connections are not answered (below); IDispatch's four methods and the simulated profile's two are named stubs
+// (rt/process.c gives E_NOTIMPL) ----
 #define E_NOINTERFACE 0x80004002u
 #define E_POINTER 0x80004003u
+#define E_NOTIMPL 0x80004001u
+void rt_guid_text(u64 g, char *out);   // gdk_pc.c
 static struct { u64 vtbl; u32 refs; } list_manager;
 static u32 list_manager_query(u64 iid, u64 out) {
   static const u8 known[3][16] = {{0, 0, 0, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46},                 // IUnknown
@@ -60,11 +63,12 @@ static u32 list_manager_query(u64 iid, u64 out) {
   if (!out) return E_POINTER;
   M64(out) = 0; if (!iid) return E_POINTER;
   for (int i = 0; i < 3; i++) if (!memcmp((void *)GP(iid), known[i], 16)) { __atomic_add_fetch(&list_manager.refs, 1, __ATOMIC_RELAXED); M64(out) = (uptr)&list_manager; return 0; }
+  if (rt_trace) { char id[40]; rt_guid_text(iid, id); rt_log("ole32: the Network List Manager has no interface {%s} here", id); }
   return E_NOINTERFACE;
 }
 u32 rt_network_list_manager(u64 iid, u64 out) {   // for CoCreateInstance (wic.c)
   static const char *const names[] = {"QueryInterface", "AddRef", "Release", "GetTypeInfoCount", "GetTypeInfo", "GetIDsOfNames", "Invoke", "GetNetworks", "GetNetwork",
-                                      "GetNetworkConnections", "GetNetworkConnection", "get_IsConnectedToInternet", "get_IsConnected", "GetConnectivity"};
+                                      "GetNetworkConnections", "GetNetworkConnection", "get_IsConnectedToInternet", "get_IsConnected", "GetConnectivity", "SetSimulatedProfileInfo", "ClearSimulatedProfileInfo"};
   pthread_mutex_lock(&lock);
   if (!list_manager.vtbl) list_manager.vtbl = rt_com_vtable("ole32", "INetworkListManager_", names, sizeof names / sizeof *names);
   pthread_mutex_unlock(&lock);
@@ -77,3 +81,14 @@ static void not_connected(Cpu *c) { if (!ARG(1)) { RET(E_POINTER); return; } M16
 IMP(ole32, INetworkListManager_get_IsConnectedToInternet) { not_connected(c); }
 IMP(ole32, INetworkListManager_get_IsConnected) { not_connected(c); }
 IMP(ole32, INetworkListManager_GetConnectivity) { if (!ARG(1)) { RET(E_POINTER); return; } M32(ARG(1)) = 0; RET(0); }   // NLM_CONNECTIVITY_DISCONNECTED
+// a method that would give an object: SW_STRICT=1 stops at it by its name, as at a stub (rt/process.c). Else it fails as
+// COM asks, with a null pointer, and is said once
+#define NOT_ANSWERED(name, at) IMP(ole32, INetworkListManager_##name) { \
+  static int told; const char *e = getenv("SW_STRICT"); \
+  if (e && *e == '1') rt_fatal("import not implemented: ole32.dll!INetworkListManager_" #name " (called from 0x%llx)", (u64)MP(R[RSP])); \
+  if (!told) { told = 1; rt_log("stub: ole32.dll!INetworkListManager_" #name " (called from 0x%llx) returns 0x%x", (u64)MP(R[RSP]), E_NOTIMPL); } \
+  if (ARG(at)) M64(ARG(at)) = 0; RET(E_NOTIMPL); }
+NOT_ANSWERED(GetNetworks, 2)            // (flags, &list)
+NOT_ANSWERED(GetNetwork, 2)             // (id, by its address, &network)
+NOT_ANSWERED(GetNetworkConnections, 1)  // (&list)
+NOT_ANSWERED(GetNetworkConnection, 2)   // (id, by its address, &connection)

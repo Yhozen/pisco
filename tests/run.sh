@@ -963,9 +963,15 @@ $key	CurrentBuildNumber	sz	$build"
   else echo "win64api: differs from fixtures/win64api/expected.txt (< ours, > expected):"; diff $d/got.txt fixtures/win64api/expected.txt | head -12; return 1; fi
   # a method of the Network List Manager nothing answers: strict it stops the run by its name, else it is E_NOTIMPL. A class refused again is said with SW_TRACE, counted
   local n; n=$(timeout 60 node web/run-node.mjs $d/wasm/app.wasm $d/win64api.exe networks 2>&1); grep -q 'import not implemented: ole32.dll!INetworkListManager_GetNetworks ' <<<"$n" || { echo "win64api: GetNetworks does not stop a strict run by its name: $n"; return 1; }
-  n=$(SW_STRICT=0 timeout 60 node web/run-node.mjs $d/wasm/app.wasm $d/win64api.exe networks 2>&1); grep -qx 'GetNetworks: 0x80004001, NULL' <<<"$n" || { echo "win64api: GetNetworks, not strict, is not E_NOTIMPL: $n"; return 1; }
+  n=$(SW_STRICT=0 timeout 60 node web/run-node.mjs $d/wasm/app.wasm $d/win64api.exe networks 2>&1); [ "$(grep -v '^pisco: ' <<<"$n")" = "GetNetworks: 0x80004001, NULL
+GetNetwork: 0x80004001, NULL
+GetNetworkConnections: 0x80004001, NULL
+GetNetworkConnection: 0x80004001, NULL
+SetSimulatedProfileInfo: 0x80004001
+ClearSimulatedProfileInfo: 0x80004001" ] || { echo "win64api: the Network List Manager's other methods, not strict, are not E_NOTIMPL with a null pointer: $n"; return 1; }
   SW_TRACE=1 timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/win64api.exe > $d/traced.txt 2>&1
   [ "$(grep -c 'a class not registered here ({12345678-9abc-def0-0123-456789abcdef})' $d/traced.txt)" = 2 ] && grep -q '456789abcdef}), 2 times now$' $d/traced.txt || { echo "win64api: a class refused twice is not counted with SW_TRACE ($d/traced.txt)"; return 1; }
+  grep -q 'the Network List Manager has no interface {0000000c-0000-0000-c000-000000000046} here' $d/traced.txt || { echo "win64api: an interface the Network List Manager refuses is not said with SW_TRACE ($d/traced.txt)"; return 1; }
   # the same program for 32 bits: the lines of functions both bases share. The rest is the 64-bit base's own, so no SW_STRICT
   BASE=windows-x86 tools/build-app.sh $d/win64api-32.exe $d/wasm-32 > out/win64api-32.build.log 2>&1 || { echo "win64api, 32 bits: build failed (out/win64api-32.build.log)"; return 1; }
   SW_STRICT=0 SW_REGISTRY= timeout 120 node web/run-node.mjs $d/wasm-32/app.wasm $d/win64api-32.exe > $d/got-32.txt 2>&1
