@@ -8,10 +8,18 @@
 // they return, the methods that wrapper can call are answered (docs/rise-of-the-tomb-raider.md). Every other method is a named slot that stops the run when it is called
 // ("galaxy64.dll!IFriends_#6"), since nothing here knows its arguments. fixtures/win64libs/galaxy.c calls them
 // (tests/run.sh win64libs).
-// From the SDK's headers (1.152.10, Rise of the Tomb Raider's: IStats got three methods in that version, so the slots
-// after its sixth are not the older headers' nor those of GOG's pages). The slot counts are those of the interfaces' own vtables in the
-// shipped DLL: IUser 38, IFriends 41, IMatchmaking 34, IStats 38, IUtils 10, IStorage 20, IApps 7, ILogger 7,
-// IListenerRegistrar 3.
+// From the SDK's headers. Two versions' interfaces are known, and the app's own Galaxy64.dll says which one the app was
+// built with (its file version, the only thing read of it: rt_file_version):
+// - 1.152.10 and later (Rise of the Tomb Raider's), and an app with no such file: the slot counts are those of the interfaces' own
+//   vtables in the shipped DLL: IUser 38, IFriends 41, IMatchmaking 34, IStats 38, IUtils 10, IStorage 20, IApps 7,
+//   ILogger 7, IListenerRegistrar 3.
+// - 1.150: the interfaces of GOG's pages of the API (docs.gog.com/galaxyapi) in 2022. IUser has 31 slots: SignInGalaxy takes no
+//   time limit, (bool requireOnline, IAuthListener *), and one sign-in less makes IsLoggedOn slot 24 and the tickets 25
+//   and 26. IApps has 4: IsDlcInstalled, GetCurrentGameLanguage, GetCurrentGameLanguageCopy. IStats has 35, without the
+//   three methods 1.152.10 put after the sixth. The others are the same. What a wrapper built with it calls agrees.
+// The versions between have other interfaces again (GOG's pages of 2023: IUser as now, but no time limit), and which number
+// has which is not known here, nor what is older: Init stops the run with the version's number.
+// The numbers of slots below are 1.152.10's.
 // - galaxy::api::Init(const InitOptions &), ProcessData(), Shutdown(), and the accessors (User(), Friends(), ...): the
 //   accessors answer NULL until Init and after Shutdown. GetError(): the error of the last call on this thread, NULL
 //   when there was none (Init has none: the SDK starts without a client, and only a sign-in fails).
@@ -22,7 +30,7 @@
 // - IAuthListener: ~, OnAuthSuccess(), OnAuthFailure(FailureReason), OnAuthLost().
 //   FAILURE_REASON_GALAXY_SERVICE_NOT_AVAILABLE is 1: "Galaxy Service is not installed properly or fails to start".
 // - IUser: ~, SignedIn(), GetGalaxyID() (the GalaxyID through a pointer to the result, which comes back), ..., and
-//   slot 7 SignInGalaxy(bool requireOnline, uint32_t timeout, IAuthListener *): the wrapper calls it with these three.
+//   slot 7 SignInGalaxy(bool requireOnline, uint32_t timeout, IAuthListener *): the wrapper calls it with these three (1.150: without the time).
 //   A sign-in answers later, from ProcessData, on the thread that calls it. Slot 25 IsLoggedOn(): "a user that is not
 //   signed in is also not logged on".
 // - IFriends: ~, ..., slot 5 GetPersonaName(): the user's nickname; slot 8 GetFriendPersonaName(GalaxyID): another
@@ -85,13 +93,34 @@ static u64 error_object(const char *const *names, u32 type, const char *name, co
   o[0] = made[0]; o[1] = type; o[2] = text(name); o[3] = text(msg); free(made);
   return (uptr)o;
 }
+// The version of the SDK the app has, from its Galaxy64.dll: where it loaded the DLL from (the first path it gave), else
+// beside the exe, where an import finds it
+#define SDK(a, b, c) ((u64)(a) << 48 | (u64)(b) << 32 | (u64)(c) << 16)
+#define SDK_1_152_10 SDK(1, 152, 10)
+u64 rt_file_version(const char *path);   // rt/windows/version.c
+static u64 sdk;
+static char loaded_from[300];
+void rt_galaxy64_loaded(const char *path) {
+  pthread_mutex_lock(&lock); if (!loaded_from[0] && strpbrk(path, "\\/")) snprintf(loaded_from, sizeof loaded_from, "%s", path); pthread_mutex_unlock(&lock);
+}
+static void sdk_version(void) {
+  if (loaded_from[0]) sdk = rt_file_version(loaded_from);
+  if (!sdk) sdk = rt_file_version("C:\\title\\Galaxy64.dll");
+  unsigned a = (unsigned)(sdk >> 48), b = (unsigned)(sdk >> 32) & 0xFFFF, c = (unsigned)(sdk >> 16) & 0xFFFF;
+  if (!sdk) { sdk = SDK_1_152_10; if (rt_trace) rt_log("galaxy64: no version of Galaxy64.dll here: the interfaces are SDK 1.152.10's"); return; }
+  if (sdk < SDK_1_152_10 && (a != 1 || b != 150)) rt_fatal("galaxy64.dll: the app has the GOG Galaxy SDK %u.%u.%u, whose interfaces are not known here (1.150 and 1.152.10 on are)", a, b, c);
+  if (rt_trace) rt_log("galaxy64: the app has the SDK %u.%u.%u", a, b, c);
+}
 static void files_at(const char *client_id);
 static void objects(void) {
   if (user_obj) return;
+  sdk_version(); int old = sdk < SDK_1_152_10;
   static const char *const user[38] = {[1] = "SignedIn", [2] = "GetGalaxyID", [7] = "SignInGalaxy", [25] = "IsLoggedOn", "RequestEncryptedAppTicket",
     "GetEncryptedAppTicket"};
+  static const char *const user_150[31] = {[1] = "SignedIn", [2] = "GetGalaxyID", [7] = "SignInGalaxy", [24] = "IsLoggedOn", "RequestEncryptedAppTicket",
+    "GetEncryptedAppTicket"};
   static const char *const friends[41] = {[3] = "RequestUserInformation", "IsUserInformationAvailable", "GetPersonaName", [7] = "GetPersonaState",
-    "GetFriendPersonaName", [10] = "GetFriendPersonaState", [13] = "GetFriendAvatarImageID", [17] = "IsFriend", "GetFriendCount", "GetFriendByIndex",
+    "GetFriendPersonaName", [10] = "GetFriendPersonaState", [13] = "GetFriendAvatarImageID", [16] = "RequestFriendList", "IsFriend", "GetFriendCount", "GetFriendByIndex",
     [27] = "SetRichPresence", [29] = "ClearRichPresence", "RequestRichPresence", "GetRichPresence", [33] = "GetRichPresenceCount",
     "GetRichPresenceByIndex", [37] = "ShowOverlayInviteDialog", "SendInvitation"};
   static const char *const matchmaking[34] = {[1] = "CreateLobby", "RequestLobbyList", [4] = "AddRequestLobbyListStringFilter",
@@ -112,6 +141,7 @@ static void objects(void) {
     "GetLeaderboardEntryCount", "FindLeaderboard", "FindOrCreateLeaderboard", "RequestUserTimePlayed", "GetUserTimePlayed"};
   static const char *const error[4] = {[1] = "GetName", [2] = "GetMsg", [3] = "GetType"};
   static const char *const apps[7] = {[3] = "GetCurrentGameLanguage", [5] = "GetCurrentGameLanguageCode"};
+  static const char *const apps_150[4] = {[2] = "GetCurrentGameLanguage"};
   static const char *const storage[20] = {[1] = "FileWrite", "FileRead", "FileDelete", "FileExists", "GetFileSize", "GetFileTimestamp",
     "GetFileCount", "GetFileNameByIndex", "GetFileNameCopyByIndex"};
   unauthorized_obj = error_object(error, 0, "UnauthorizedAccessError", "The user is not signed in");
@@ -119,10 +149,12 @@ static void objects(void) {
   invalid_state_obj = error_object(error, 2, "InvalidStateError", "The overlay is not initialized");
   runtime_error_obj = error_object(error, 3, "RuntimeError", "The file is not there or cannot be used");
   language = text("english"); language_code = text("en-US"); empty_name = text(""); name_buf = (uptr)calloc(1, 1024);
-  friends_obj = object("IFriends", 41, friends); matchmaking_obj = object("IMatchmaking", 34, matchmaking); stats_obj = object("IStats", 38, stats);
-  utils_obj = object("IUtils", 10, utils); storage_obj = object("IStorage", 20, storage); apps_obj = object("IApps", 7, apps);
+  friends_obj = object("IFriends", 41, friends); matchmaking_obj = object("IMatchmaking", 34, matchmaking); 
+  const char *stats_150[35]; memcpy(stats_150, stats, 7 * sizeof *stats); memcpy(stats_150 + 7, stats + 10, 28 * sizeof *stats);
+  stats_obj = old ? object("IStats", 35, stats_150) : object("IStats", 38, stats);
+  utils_obj = object("IUtils", 10, utils); storage_obj = object("IStorage", 20, storage); apps_obj = old ? object("IApps", 4, apps_150) : object("IApps", 7, apps);
   logger_obj = object("ILogger", 7, logger); registrar_obj = object("IListenerRegistrar", 3, registrar);
-  user_obj = object("IUser", 38, user);
+  user_obj = old ? object("IUser", 31, user_150) : object("IUser", 38, user);
 }
 
 // (const InitOptions &): clientID, clientSecret, configFilePath, ... Only the first is read, for the storage's folder:
@@ -200,10 +232,10 @@ IMP(galaxy64, IUser_SignedIn) { last_error = 0; RET(0); }
 IMP(galaxy64, IUser_IsLoggedOn) { last_error = 0; RET(0); }
 // (this, GalaxyID *result): the id of nobody, 0 (GalaxyID's IsValid() says false)
 IMP(galaxy64, IUser_GetGalaxyID) { last_error = 0; u64 out = ARG(1); M64(out) = 0; RET(out); }
-// (this, bool requireOnline, uint32_t timeout, IAuthListener *)
+// (this, bool requireOnline, uint32_t timeout, IAuthListener *); in 1.150 (this, bool requireOnline, IAuthListener *)
 IMP(galaxy64, IUser_SignInGalaxy) {
   last_error = 0;
-  pthread_mutex_lock(&lock); signing_in = 1; sign_in_listener = ARG(3); pthread_mutex_unlock(&lock);
+  pthread_mutex_lock(&lock); signing_in = 1; sign_in_listener = sdk < SDK_1_152_10 ? ARG(2) : ARG(3); pthread_mutex_unlock(&lock);
 }
 
 // ---- what only a signed-in user has: refused ----
@@ -226,6 +258,7 @@ IMP(galaxy64, IFriends_GetPersonaState) { NOTHING(); }         // PERSONA_STATE_
 IMP(galaxy64, IFriends_GetFriendPersonaName) { NO_TEXT(); }
 IMP(galaxy64, IFriends_GetFriendPersonaState) { NOTHING(); }
 IMP(galaxy64, IFriends_GetFriendAvatarImageID) { NOTHING(); }
+IMP(galaxy64, IFriends_RequestFriendList) { NOTHING(); }
 IMP(galaxy64, IFriends_IsFriend) { NOTHING(); }
 IMP(galaxy64, IFriends_GetFriendCount) { NOTHING(); }
 IMP(galaxy64, IFriends_GetFriendByIndex) { NOBODY(); }
