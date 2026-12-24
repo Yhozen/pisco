@@ -750,7 +750,11 @@ static u64 module_handle(const char *n) {
   size_t len = strlen(base); if (len > 4 && !strcasecmp(base + len - 4, ".dll")) len -= 4;
   for (unsigned i = 0; i < sizeof system_modules / sizeof system_modules[0]; i++) if (strlen(system_modules[i].name) == len && !strncasecmp(base, system_modules[i].name, len)) return system_modules[i].h;
 #else
-  for (unsigned i = 0; i < sizeof system_modules / sizeof system_modules[0]; i++) if (strcasestr(n, system_modules[i].name)) return system_modules[i].h;
+  // a DLL's name begins with the one here ("xaudio2_9redist.dll"), an API set's holds it ("ext-ms-win-ntuser-window-l1-1-0").
+  // "GFSDK_SSAO_D3D11.win64.dll" is no Direct3D
+  const char *base = n; for (const char *s = n; *s; s++) if (*s == '\\' || *s == '/') base = s + 1;
+  int set = !strncasecmp(base, "api-ms-", 7) || !strncasecmp(base, "ext-ms-", 7);
+  for (unsigned i = 0; i < sizeof system_modules / sizeof system_modules[0]; i++) if (set ? strcasestr(base, system_modules[i].name) != 0 : !strncasecmp(base, system_modules[i].name, strlen(system_modules[i].name))) return system_modules[i].h;
 #endif
   return 0;
 }

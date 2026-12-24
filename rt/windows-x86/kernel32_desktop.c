@@ -281,7 +281,6 @@ IMP(kernel32, CopyFileA) { // (from, to, fail if it exists)
 }
 IMP(kernel32, SetErrorMode) { static u32 mode; u32 old = mode; mode = (u32)ARG(0); RET(old); }
 IMP(kernel32, SetConsoleCtrlHandler) { RET(1); }
-IMP(kernel32, MulDiv) { s32 d = (s32)ARG(2); if (!d) { RET(0xFFFFFFFFu); return; } s64 v = (s64)(s32)ARG(0) * (s32)ARG(1); s64 h = (v < 0) != (d < 0) ? -(llabs(d) / 2) : llabs(d) / 2; RET((u32)(s32)((v + h) / d)); }
 IMP(kernel32, lstrcatA) { strcat(GSTR(ARG(0)), GSTR(ARG(1))); RET(ARG(0)); }
 IMP(kernel32, lstrcpyA) { char *to = GSTR(ARG(0)); const char *from = GSTR(ARG(1)); memmove(to, from, strlen(from) + 1); RET(ARG(0)); }
 IMP(kernel32, GetSystemDefaultLCID) { RET(0x0409); }   // as the language (GetSystemDefaultLangID)

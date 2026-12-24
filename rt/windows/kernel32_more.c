@@ -114,3 +114,11 @@ IMP(kernel32, OpenFile) {
   if (!f) { SET_LAST_ERROR(2); RET(0xFFFFFFFFu); return; }
   vfs_close(f); RET(1);
 }
+
+// (a, b, c): a * b / c to the nearest whole number, halves away from zero; -1 for a division by 0 or a result that does not fit
+IMP(kernel32, MulDiv) {
+  s64 v = (s64)(s32)ARG(0) * (s32)ARG(1), d = (s32)ARG(2);
+  if (!d) { RET(0xFFFFFFFFu); return; }
+  if (d < 0) { v = -v; d = -d; }
+  s64 r = (v < 0 ? v - d / 2 : v + d / 2) / d; RET(r != (s32)r ? 0xFFFFFFFFu : (u32)(s32)r);
+}

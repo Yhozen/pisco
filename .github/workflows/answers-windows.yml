@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The oracle of the lines fixtures/win64api and fixtures/ucrt have for what a program with libuv in it or an older one asks
+# for. The programs, built on Linux for 32 and for 64 bits as tests/run.sh builds them, are run on Windows itself, and
+# those lines there must be the ones our own runs are compared with. Runs when the fixtures or this file change; no game
+# file, no SDK.
+name: answers on Windows
+on:
+  pull_request:
+    paths: ['fixtures/win64api/**', 'fixtures/ucrt/**', '.github/workflows/answers-windows.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency: { group: "answers-windows-${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: llvm-mingw (packaging/toolchain.lock's, fetched; this runs only when the fixtures change)
+        run: tools/setup-toolchain.sh mingw
+      - name: the fixtures' build.sh
+        run: fixtures/win64api/build.sh out/exe && fixtures/ucrt/build.sh out/exe
+      - uses: actions/upload-artifact@v4
+        with: { name: answers-exe, path: "out/exe/*.exe", retention-days: 7 }
+  windows:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run: { shell: bash }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: answers-exe, path: exe }
+      - name: the programs on Windows against the fixtures' lines
+        run: |
+          fail=0
+          # the shader compiler's DLL Windows has is version 47; the program asks for 43, which has the same function
+          mkdir 64 32; cp exe/win64api.exe exe/start.exe 64/; cp exe/win64api-32.exe 32/win64api.exe; cp exe/start32.exe 32/start.exe
+          cp /c/Windows/System32/D3DCompiler_47.dll 64/d3dcompiler_43.dll; cp /c/Windows/SysWOW64/D3DCompiler_47.dll 32/d3dcompiler_43.dll
+          # (the checkout may have given the expected files Windows' line ends; Windows writes its folder C:\Windows)
+          tr -d '\r' < fixtures/win64api/expected.txt | sed -n '/^MulDiv/,$p' > api.txt
+          tr -d '\r' < fixtures/ucrt/start.txt | sed -n '/^_access/,/^strtold/p' > crt.txt
+          for w in 64 32; do
+            ./$w/win64api.exe answers | tr -d '\r' | sed 's/C:\\Windows/C:\\WINDOWS/g' > api.got; echo "win64api, $w bits: exit status ${PIPESTATUS[0]}, $(wc -l < api.got) lines"
+            ./$w/start.exe | tr -d '\r' | sed -n '/^_access/,/^strtold/p' > crt.got; echo "ucrt, $w bits: $(wc -l < crt.got) lines"
+            for t in api crt; do
+              if [ -s $t.txt ] && diff $t.got $t.txt; then echo "ok    $t, $w bits: the expected lines on Windows"; else echo "FAIL  $t, $w bits: Windows (<) against the expected (>)"; fail=1; fi
+            done
+          done
+          exit $fail

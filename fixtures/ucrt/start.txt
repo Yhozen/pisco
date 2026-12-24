@@ -26,6 +26,11 @@ dates: 5 "2026" 3 "26" 11 "2026-01-05" 7 "5/1/26" 23 "Mon Monday Jan January" 14
 long: 24 "Monday, January 5, 2026"; wide: 11 "05.01.2026"
 times: 9 "00:07:09" "13:05:30" 9 "12:7:9 A" "1:5:30 P" 6 "12 AM" "01 PM" 2 "0" "13"; none: "1:05:30 PM", no seconds, 24 hours, no marker: "13:05"
 its size: 5; too small: 0 (error 122); 30 February: 0 (error 87)
+_access: of a file 0, to read and write it 0 (errno 0), of none -1 (errno 2)
+wcstok_s: "one" "two", then NULL, NULL; no text and no place: NULL (errno 22)
+_wcsnicmp: 0 1 1 0 0; _wcsupr: "MIXED CASE 123"
+a float's class and sign, by _fdtest and _fdsign: 0: 0 not; -1.5: -1 negative; 1e-40: -2 not; infinity: 1 not; a NaN: 2; -0: 0 negative
+strtold: -125.000, then "x"; of no number 0.0
 a double's class, by _dtest, _finite, _isnan, _dsign: 0: 0 1 0 not; -1.5: -1 1 0 negative; 1e-310: -2 1 0 not; infinity: 1 0 0 not; a NaN: 2 0 1; -0: 0 1 0 negative
 abs: 7 7 2147483647
 _strtoi64 -5000000000, then "x" 8589934591; _strtoui64 18446744073709551615

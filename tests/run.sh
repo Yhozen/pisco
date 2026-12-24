@@ -207,8 +207,12 @@
 #            with their parents, file locks, the registry's dispositions, the debugger's search path), what it asks of
 #            its window and the devices (a window's placement, rectangles, an icon, the cursor, a raw input device's
 #            name, the timer's periods), the screen as DXGI's output and as user32's monitor (one handle), and its own
-#            version resource read through version.dll. What it prints in Node, strict, must be
-#            fixtures/win64api/expected.txt (Windows' documented answers, checked by hand; not run under Wine)
+#            version resource read through version.dll. Then what a program with libuv in it or an older one asks for: MulDiv, the
+#            system's folders by their ANSI names, a file's times, the user's folders that are there before they are
+#            asked for, a DLL's name that ends in another's, the ntdll calls libuv looks up, sockets that are not
+#            connected, WinHTTP's proxy settings, a shader's input signature. What it prints in Node, strict, must be
+#            fixtures/win64api/expected.txt (Windows' documented answers, checked by hand; not run under Wine). The last
+#            part's lines are compared with Windows' own (.github/workflows/answers-windows.yml)
 #   win64    the 64-bit crt64 app in Node against what it printed under Wine (fixtures/crt64/expected.txt): msvcrt.dll's
 #            printf family with its arguments in the call, more than four and doubles among them, and its qsort
 #   win64libs fixtures/win64libs, 64-bit programs (llvm-mingw) that call a library of base/windows-x64 their recipe
@@ -222,7 +226,7 @@
 #            functions, fgetwc / fputwc, _Getdays, _Gettnames, _Strftime, _Wcsftime and their kin; what it prints in
 #            Node, strict, must be what it prints under Wine (fixtures/ucrt/expected.txt). And start.c, what Rise of
 #            the Tomb Raider's start needed: descriptors that share a file (_dup2), stderr reopened (freopen),
-#            _sprintf_p, _strlwr, swscanf, _beginthread, set_terminate and terminate; its lines must be
+#            _sprintf_p, _strlwr, swscanf, _beginthread, _access, wcstok_s, _wcsnicmp, _wcsupr, _fdtest, _fdsign, strtold, set_terminate and terminate; its lines must be
 #            fixtures/ucrt/start.txt (the documentation's answers, checked by hand; not run under Wine)
 #   dos      two small LE programs in Node: a jump and fall-through into a separate lifted entry preserve the flags
 #   atari2600  tests/atari2600.sh: an Atari 2600 cartridge of our own (8 KB, E0 bank switching), made by the test,
@@ -901,7 +905,7 @@ $key	CurrentBuildNumber	sz	$build"
   # and on the virtual clock: a thread that waits in GetMessage does not hold the others up
   SW_CLOCK=16667 timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/win64api.exe > $d/got-virtual.txt 2>&1
   if ! cmp -s $d/got-virtual.txt fixtures/win64api/expected.txt; then echo "win64api: on the virtual clock differs from fixtures/win64api/expected.txt (< ours, > expected):"; diff $d/got-virtual.txt fixtures/win64api/expected.txt | head -12; return 1; fi
-  if cmp -s $d/got.txt fixtures/win64api/expected.txt; then echo "win64api: $(wc -l < fixtures/win64api/expected.txt) lines (Windows 10.0.19045 everywhere it is told, random bytes, a pipe's server end, the system's other answers, the window's and the devices', what a window hears when it comes to the front, whose messages a thread gets, the names of keys, the screen as DXGI's output, a version resource through version.dll) as expected, on both clocks"
+  if cmp -s $d/got.txt fixtures/win64api/expected.txt; then echo "win64api: $(wc -l < fixtures/win64api/expected.txt) lines (Windows 10.0.19045 everywhere it is told, random bytes, a pipe's server end, the system's other answers, the window's and the devices', what a window hears when it comes to the front, whose messages a thread gets, the names of keys, the screen as DXGI's output, a version resource through version.dll, what a program with libuv or an older one asks for) as expected, on both clocks"
   else echo "win64api: differs from fixtures/win64api/expected.txt (< ours, > expected):"; diff $d/got.txt fixtures/win64api/expected.txt | head -12; return 1; fi
   # the same program for 32 bits: the lines of functions both bases share. The rest is the 64-bit base's own, so no SW_STRICT
   BASE=windows-x86 tools/build-app.sh $d/win64api-32.exe $d/wasm-32 > out/win64api-32.build.log 2>&1 || { echo "win64api, 32 bits: build failed (out/win64api-32.build.log)"; return 1; }

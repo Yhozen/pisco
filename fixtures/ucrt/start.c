@@ -3,7 +3,7 @@
 // (docs/rise-of-the-tomb-raider.md): descriptors that share a file (_dup2) and a standard stream reopened on a file
 // (freopen keeps its descriptor), printf's positional forms (_sprintf_p), _strlwr, a thread by _beginthread,
 // swscanf, strtok, strncat, _isatty, wcstoul, the classes of a double (_dtest, _dsign, _finite, _isnan), abs, and
-// set_terminate with the terminate() that calls its handler. It prints one line per check;
+// _access, wcstok_s, _wcsnicmp, _wcsupr, a float's class and sign, strtold, and set_terminate with the terminate() that calls its handler. It prints one line per check;
 // start.txt is what each function is documented to do (Microsoft's C runtime reference), checked by hand: it was not
 // run under Wine or Windows (there was neither on the machine it was written on). Its files are made in the current
 // folder and removed again. The last check ends the program from the terminate handler.
@@ -135,6 +135,21 @@ static void pictures(void) {
   SetLastError(0); int small = GetDateFormatA(LOCALE_USER_DEFAULT, 0, &at, "yyyy", t, 4); DWORD e1 = GetLastError(); int wrong = GetDateFormatA(LOCALE_USER_DEFAULT, 0, &none, "yyyy", t, 64); DWORD e2 = GetLastError();
   printf("its size: %d; too small: %d (error %lu); 30 February: %d (error %lu)\n", GetDateFormatA(LOCALE_USER_DEFAULT, 0, &at, "yyyy", 0, 0), small, e1, wrong, e2);
 }
+// functions added later, called through the import (the headers and the compiler answer some of them otherwise)
+__declspec(dllimport) short __cdecl _fdtest(float *);
+__declspec(dllimport) int __cdecl _fdsign(float);
+static void later(void) {
+  FILE *there = fopen("there.txt", "w"); fclose(there); errno = 0; int is = _access("there.txt", 0), rw = _access("there.txt", 6), e0 = errno, not = _access("not-there.txt", 0);
+  printf("_access: of a file %d, to read and write it %d (errno %d), of none %d (errno %d)\n", is, rw, e0, not, errno); remove("there.txt");
+  wchar_t *(__cdecl *volatile tok)(wchar_t *, const wchar_t *, wchar_t **) = wcstok_s; wchar_t list[] = L";one,;two;", *at = 0; const wchar_t *a = tok(list, L",;", &at), *b = tok(0, L",;", &at), *n = tok(0, L",;", &at), *m = tok(0, L",;", &at);
+  printf("wcstok_s: \"%ls\" \"%ls\", then %ls, %ls", a, b, n ? n : L"NULL", m ? m : L"NULL"); at = 0; errno = 0; n = tok(0, L",", &at); printf("; no text and no place: %ls (errno %d)\n", n ? n : L"NULL", errno);
+  int (__cdecl *volatile nicmp)(const wchar_t *, const wchar_t *, size_t) = _wcsnicmp; wchar_t *(__cdecl *volatile upper)(wchar_t *) = _wcsupr; wchar_t s[] = L"MiXeD Case 123";
+  printf("_wcsnicmp: %d %d %d %d %d", nicmp(L"Lara", L"lARD", 3), nicmp(L"Lara", L"lARD", 4) < 0, nicmp(L"b", L"A", 1) > 0, nicmp(L"ab", L"AB", 9), nicmp(L"a", L"b", 0)); printf("; _wcsupr: \"%ls\"\n", upper(s));
+  static const char *const name[] = {"0", "-1.5", "1e-40", "infinity", "a NaN", "-0"}; volatile float v[] = {0.0f, -1.5f, 1e-40f, HUGE_VALF, HUGE_VALF * 0.0f, -0.0f};
+  printf("a float's class and sign, by _fdtest and _fdsign:"); for (int i = 0; i < 6; i++) { float f = v[i]; printf(" %s: %d", name[i], _fdtest(&f)); if (i != 4) printf(" %s", _fdsign(f) ? "negative" : "not"); printf(i < 5 ? ";" : "\n"); }
+  double (__cdecl *told)(const char *, char **) = (double (__cdecl *)(const char *, char **))GetProcAddress(GetModuleHandleA("ucrtbase.dll"), "strtold"); char *end = 0; double d = told ? told(" -12.5e1x", &end) : 0;   // (a long double is a double in Microsoft's C)
+  printf("strtold: %.3f, then \"%s\"; of no number %.1f\n", d, end ? end : "?", told ? told("x", 0) : -1);
+}
 static void numbers(void) {
   volatile double v[] = {0.0, -1.5, 1e-310, HUGE_VAL, -HUGE_VAL * 0.0, -0.0};
   static const char *const name[] = {"0", "-1.5", "1e-310", "infinity", "a NaN", "-0"};
@@ -180,6 +195,7 @@ int main(int argc, char **argv) {
   strings();
   more_strings();
   number_texts(); pictures();
+  later();
   numbers();
   wide_numbers();
   threads();
