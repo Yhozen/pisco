@@ -760,8 +760,15 @@ IMP(d3d12, CommandList_ClearDepthStencilView) { // (handle, flags, depth (xmm3),
 }
 // (GPU handle, CPU handle, resource, values[4], rect count, rects): the whole view (web/gpu: a texture's in passes that
 // clear it, a buffer's filled). The descriptor is copied now, as a render target's: the heap may change
+// Rectangles, one of which covers the view, are a clear of all of it. Parts have no word: the view is left as it was
+static int covers_view(const u32 *view, Resource *r, u64 rects, u32 n) {
+  u64 w = r->dim == 1 ? view[5] : r->width >> view[4], h = r->dim == 1 ? 1 : r->height >> view[4];   // (a buffer's: its elements in a row)
+  for (u32 i = 0; i < n; i++) { u64 q = rects + 16ull * i; if ((s32)M32(q) <= 0 && (s32)M32(q + 4) <= 0 && (s32)M32(q + 8) >= (s64)(w ? w : 1) && (s32)M32(q + 12) >= (s64)(h ? h : 1)) return 1; }
+  return 0;
+}
 static void clear_uav(Cpu *c, u32 is_float) {
-  LIST; if ((u32)ARG(5)) unanswered("ClearUnorderedAccessView of %u rectangles", (u32)ARG(5));
+  LIST; u32 n = (u32)ARG(5), view[8]; Resource *r = res(ARG(3)); copy_desc(view, ARG(2));
+  if (n && ARG(6) && r && !covers_view(view, r, ARG(6), n)) { unanswered("ClearUnorderedAccessView of %u rectangles, parts of the view: nothing is cleared", n); return; }
   u32 *p = d3d12_emit(self, GPU_L_CLEAR_UAV, 13); copy_desc(p, ARG(2)); memcpy(p + 8, (void *)GP(ARG(4)), 16); p[12] = is_float;
 }
 IMP(d3d12, CommandList_ClearUnorderedAccessViewUint) { clear_uav(c, 0); }
@@ -769,7 +776,7 @@ IMP(d3d12, CommandList_ClearUnorderedAccessViewFloat) { clear_uav(c, 1); }
 // (signature, most commands, arguments, offset, count buffer, its offset): the arguments stay on the GPU
 IMP(d3d12, CommandList_ExecuteIndirect) {
   LIST; Obj *so = d3d12_obj(ARG(1)); CmdSig *s = so && so->cls == C_CMDSIG ? (CmdSig *)so : 0; if (!s) return;
-  if (ARG(5)) { unanswered("ExecuteIndirect with a count buffer"); return; }
+  if (ARG(5)) { unanswered("ExecuteIndirect with a count buffer: none of its commands runs"); return; }
   static const u32 op[3] = {GPU_L_DRAW_INDIRECT, GPU_L_DRAW_INDEXED_INDIRECT, GPU_L_DISPATCH_INDIRECT};
   u64 at = ARG(4); u32 id = d3d12_id_of(ARG(3));
   for (u32 i = 0; i < (u32)ARG(2); i++, at += s->stride) { u32 *p = d3d12_emit(self, op[s->kind], 3); p[0] = id; p[1] = (u32)at; p[2] = (u32)(at >> 32); }
