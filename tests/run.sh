@@ -507,6 +507,12 @@
 #            sleeps 300 ms is 50 ms on the four clocks and for that thread; what the frame thread sleeps, waits out
 #            or reads the clock through passes in full; no clock goes back. The same as a 64-bit program. On a
 #            virtual clock the quirk does nothing
+#   poolfirst  tests/pool-first.sh: a recipe's [quirks] pool_work_first, on fixtures/pool-first: a program of our own, at 32
+#            and 64 bits, that gives work to the thread pool by each of the three calls and says, right after the call,
+#            whether the callback has returned; strict in Node. Built without a recipe it never has. Built with a recipe
+#            that says 1000 ms a callback of 100 ms has, also one that closes its own work and one that gives work itself;
+#            one that needs what its giver does afterwards, or holds, has not, and the call took its 1000 ms; 100 pieces
+#            of work from four threads all have. On a virtual clock the same, and the times to the millisecond, twice
 #   d3d11draws  tests/gfx/d3d11-draws.sh: draws of a Direct3D 11 game's first level that WebGPU refused as the back
 #            end gave them, and their neighbours, on fixtures/d3d11-draws (a 32-bit program of our own): depth drawn
 #            with a target bound and no pixel shader, pixel shaders with fewer or more outputs than targets, a write
@@ -701,7 +707,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard steps build layout gen pagebuild spec store bigapp servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api win64libs seh32 seh32dll ucrt wasapi xaudio2 winaudio ring soundreturn rawinput steer chromeends clockthreads threadsend waits ioport polls dos atari2600 atari800xl linux avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe d3d11draws d3d11drawsgfx pipelines badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11numbers d3d11points d3d11writes d3d11alike d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11writesgfx d3d11alikegfx d3d11earlygfx d3d11viewsgfx floatscangfx userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard steps build layout gen pagebuild spec store bigapp servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api win64libs seh32 seh32dll ucrt wasapi xaudio2 winaudio ring soundreturn rawinput steer chromeends clockthreads threadsend waits ioport polls dos atari2600 atari800xl linux avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst d3d11draws d3d11drawsgfx pipelines badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11numbers d3d11points d3d11writes d3d11alike d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11writesgfx d3d11alikegfx d3d11earlygfx d3d11viewsgfx floatscangfx userfolders userfoldersgfx registrykept registrykeptgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -1496,6 +1502,8 @@ for s in ${*:-$default}; do case $s in
           else MINGW=$MINGW USERFOLDERS_PARTS=chrome LINES_SHOWN=3 step userfoldersgfx tests/user-folders.sh; fi ;;
   longestframe) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  longestframe: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW LINES_SHOWN=4 step longestframe tests/longest-frame.sh; fi ;;
+  poolfirst) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  poolfirst: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW LINES_SHOWN=4 step poolfirst tests/pool-first.sh; fi ;;
   memory64) LINES_SHOWN=8 step memory64 bash tests/memory64/run.sh ;;
   x64)    if [ -x "${MUSL:-$HOME/tools/musl-1.2.5}/bin/musl-gcc" ]; then LINES_SHOWN=14 step x64 tests/x64.sh; else echo "skip  x64: no musl (tools/setup-toolchain.sh musl)"; fi ;;
   xcl)    if [ -f out/xcltitle-game/xcl_testtitle.exe ]; then LINES_SHOWN=3 step xcl tests/gfx/xcl.sh; else echo "skip  xcl: out/xcltitle-game/xcl_testtitle.exe is not built"; fi ;;

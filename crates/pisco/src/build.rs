@@ -1036,7 +1036,7 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
     let (_, imports_c) = crate::gen::imports_of(root, lifted.bits, &lifted.dir, &source_paths, &|dll| run.api_table(root, dll))?;
     let features = r.cpu.clone().unwrap_or(base.cpu.clone());
     // (the registry is not built in: it reaches the runtime from the config)
-    let cpu_json = json!({ "cpu": { "features": features, "processors": r.processors }, "quirks": { "heap_fill": r.heap_fill, "longest_frame": r.longest_frame, "vsync": r.vsync_forced.then_some("forced") }, "run": { "display": r.display }, "registry": [] });
+    let cpu_json = json!({ "cpu": { "features": features, "processors": r.processors }, "quirks": { "heap_fill": r.heap_fill, "longest_frame": r.longest_frame, "pool_work_first": r.pool_work_first, "vsync": r.vsync_forced.then_some("forced") }, "run": { "display": r.display }, "registry": [] });
     let gen_files = vec![("imports.gen.c", imports_c), ("recipe.gen.c", crate::gen::recipe_c(Some(&cpu_json), Some("recipe.json"))?)];
     let mut gen_items = Vec::new();
     for (f, c) in gen_files {
