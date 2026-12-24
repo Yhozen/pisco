@@ -8,7 +8,8 @@
 #   2b. the local server's routes, events and steps (docs/spec/local.md) are `pisco serve --list`'s
 #   3. docs/spec/host.md is what tools/gen-host-spec.mjs makes of the sources, and every SW_* variable has a kind
 #   4. every recipe in recipes/ is read (schema 1), in the folder of its name; a recipe with a misspelt key in any of its tables, an unknown
-#      schema, an input pinned twice or a name not in a list is refused
+#      schema, an input pinned twice or a name not in a list is refused; so is a [shaders] pipelines record of the form
+#      that no host of the app reads (the page's for an app drawn with Direct3D 9 alone, Direct3D 9's without its library)
 #   5. the catalogue (docs/spec/catalogue.md): an app's fields are the schema's (catalogue.schema.json), and
 #      tests/catalogue.mjs: what tools/catalogue.mjs writes is the schema's, pisco search reads it, parts.toml is what
 #      the build scripts fetch
@@ -121,5 +122,36 @@ s/^where = .*/&\nbeside = { file = "x.bin" }/|a list of tables
 s/^input = "installer"/&\nlanguage = "en US"/|language: a language as the installer names it
 s/^input = "installer"/&\nlanguage = 1/|language: a language as the installer names it
 EOF
-[ $fail = 0 ] && echo "the spec's lists are pisco's ($(echo "$keys" | wc -l) names); $n recipes read; $bad wrong recipes refused, each saying why; $sessions sessions read"
+# [shaders] pipelines: a record that no host of the app would read is refused (docs/spec/recipe.md#shaders). Each line
+# the record's first line, a change made to recipes/tag/recipe.toml (base/windows-x86, drawn with Direct3D 9 alone),
+# and `ok` or a word the error must have
+records=0
+while IFS='|' read -r head change want; do
+  [ -z "$head" ] && continue
+  printf '%s\nv 01\n' "$head" > $T/record.txt
+  sed "s/^\[registry\]/[shaders]\npipelines = \"record.txt\"\n[registry]/; $change" recipes/tag/recipe.toml > $T/recipe.toml
+  if out=$($P recipe $T --json 2>&1 > /dev/null); then [ "$want" = ok ] || { echo "a record that begins '$head' (sed '$change'): accepted, and must not be"; fail=1; }
+  elif [ "$want" = ok ]; then echo "a record that begins '$head' (sed '$change'): refused, and must not be: $out"; fail=1
+  elif ! echo "$out" | grep -q -- "$want"; then echo "a record that begins '$head' (sed '$change'): refused, but the message does not say $want: $out"; fail=1; fi
+  records=$((records + 1))
+done <<'EOF'
+pisco d3d9 pipelines 1 37 49 36 172||ok
+pisco pipelines 1||the page's record
+pisco d3d9 pipelines 1 garbage||the sizes of the runtime's four keys
+pisco d3d9 pipelines 1 37 49 36||the sizes of the runtime's four keys
+pisco d3d9 pipelines 2 37 49 36 172||is not a record of pipelines
+pisco pipelines 1|s/"d3d9", /"d3d9", "d3d11", /|ok
+pisco d3d9 pipelines 1 37 49 36 172|s/"d3d9", /"d3d9", "d3d11", /|ok
+pisco d3d9 pipelines 1 37 49 36 172|s/"d3d9", //|only base/windows-x86's d3d9 library reads
+pisco pipelines 1|s/"d3d9", //|ok
+EOF
+# and in a recipe of another base (simple-triangle-desktop, base/windows-x64): the page's record, not Direct3D 9's
+{ cat recipes/simple-triangle-desktop/recipe.toml; printf '\n[shaders]\npipelines = "record.txt"\n'; } > $T/recipe.toml
+printf 'pisco pipelines 1\n' > $T/record.txt
+$P recipe $T --json > /dev/null 2> $T/err || { echo "the page's record in a recipe of base/windows-x64: refused, and must not be: $(cat $T/err)"; fail=1; }
+printf 'pisco d3d9 pipelines 1 37 49 36 172\n' > $T/record.txt
+if out=$($P recipe $T --json 2>&1 > /dev/null); then echo "Direct3D 9's record in a recipe of base/windows-x64: accepted, and must not be"; fail=1
+elif ! echo "$out" | grep -q "only base/windows-x86's d3d9 library reads"; then echo "Direct3D 9's record in a recipe of base/windows-x64: refused, but the message does not say why: $out"; fail=1; fi
+records=$((records + 2))
+[ $fail = 0 ] && echo "the spec's lists are pisco's ($(echo "$keys" | wc -l) names); $n recipes read; $bad wrong recipes refused, each saying why; $records records of pipelines taken or refused by the recipe's libraries; $sessions sessions read"
 exit $fail
