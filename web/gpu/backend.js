@@ -224,11 +224,34 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const { b, type } = list[ks[j]], i = viewOf.get(x), slot = { cbv: 'b', srv: 't', uav: 'u', sampler: 's' }[b.kind] ?? b.kind;
     return `${binding} (${slot}${b.register}${type ? ` as ${type}` : ''}): ${i ? `${i.r.format} ${i.r.width}x${i.r.height}x${i.r.depth}, level ${i.mip}, layer ${i.slice}, ${i.r.samples || 1} samples` : x.buffer ? `a buffer of ${x.buffer.size} bytes, ${x.size ?? 'the rest'} from ${x.offset ?? 0}` : 'a sampler or an empty slot'}`;
   }).join('; ').slice(0, 1500);
-  const groupTree = new Map(), GROUP = Symbol('group'); let groupFrame = 0, groupLeaves = 0, groupAge = 0;
-  const groupStep = (m, k) => { let n = m.get(k); if (!n) m.set(k, n = new Map()); return n; };
+  // The bind groups made, found again by a hash of the layout and of what they bind, then compared thing by thing: a leaf
+  // {layout, things, bg, used: the frame it was last asked for, next: one of the same hash}. A thing's number (hid) is kept
+  // on it: an object's its own, a buffer binding's its buffer's, offset's and size's. (As maps in maps, one for each thing
+  // bound, making and sweeping them was a tenth of the page's work in Shadow of the Tomb Raider's market)
+  const groupTable = new Map(); let groupFrame = 0, groupLeaves = 0, groupAge = 0, nextHid = 1;
+  const mixed = (h, x) => { h = Math.imul(h ^ x, 0x9E3779B1); return h ^ h >>> 15; };
+  const hidOf = (x) => x.hid ??= x.buffer ? mixed(mixed(hidOf(x.buffer), x.offset ?? 0), x.size ?? -1) : mixed(0, nextHid++);
+  const sameThing = (a, b) => a === b || (!!a && !!b && !!a.buffer && a.buffer === b.buffer && (a.offset ?? 0) === (b.offset ?? 0) && a.size === b.size);
+  // (n things: things[k], or things[ks[k]])
+  const groupHash = (layout, things, n, ks) => { let h = hidOf(layout); for (let j = 0; j < n; j++) h = mixed(h, hidOf(things[ks ? ks[j] : j])); return h & 0x3FFFFFFF; };
+  const groupFound = (hash, layout, things, n, ks) => {
+    for (let l = groupTable.get(hash); l; l = l.next) {
+      if (l.layout !== layout || l.things.length !== n) continue;
+      let j = 0; while (j < n && sameThing(l.things[j], things[ks ? ks[j] : j])) j++;
+      if (j === n) return l;
+    }
+    return null;
+  };
+  const groupKept = (hash, layout, things, bg) => {
+    if (groupLeaves >= 65536) sweepGroups(true);   // (an app that never presents)
+    groupLeaves++; const l = { layout, things, bg, used: groupFrame, next: groupTable.get(hash) }; groupTable.set(hash, l); return l;
+  };
   const sweepGroups = (all) => {
-    const walk = (m) => m.forEach((v, k) => { if (k === GROUP) { if (all || v.used < groupFrame - 64) { m.delete(k); groupLeaves--; } } else { walk(v); if (!v.size) m.delete(k); } });
-    walk(groupTree);
+    if (all) { groupTable.clear(); groupLeaves = 0; return; }
+    for (const [hash, first] of groupTable) {
+      let head, n = 0; for (let l = first, next; l; l = next) { next = l.next; if (l.used < groupFrame - 64) n++; else { l.next = head; head = l; } }
+      if (n) { groupLeaves -= n; if (head) groupTable.set(hash, head); else groupTable.delete(hash); }
+    }
   };
   const nextGroups = () => { if (++groupFrame % 64 === 0) sweepGroups(false); };
   // a buffer full of a word, for fills on the GPU: 4 KiB to 1 MiB, copied as often as a fill is long. The last 8 kept;
@@ -247,6 +270,12 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   };
   const ID = Symbol('id'); let nextId = 1;
   const idOf = (o) => o[ID] ??= nextId++;
+  // What descriptors were worked out to (bindGroups), found again by a hash of their words: a table for each kind of
+  // binding, not for each pipeline's (2,000 pipelines of 15 bindings each had 8,192 places each: hundreds of MB). All
+  // of it is old once a resource was made or destroyed (resEpoch): it is emptied then, and holds no dead resource. An
+  // entry rests on the words alone: pipelines of other root signatures, draws and dispatches have the same
+  const descTables = new Map(), DESC_PLACES = 8192;
+  const descTable = (key) => { let t = descTables.get(key); if (!t) descTables.set(key, t = { epoch: -1, places: new Array(DESC_PLACES).fill(null), all: new Map() }); return t; };
   // a pipeline's bindings, worked out once: each group and binding as the first stage that has it, what kind of
   // descriptor and texture dimension it takes, and whether some stage may write it (a UAV; a SPIR-V storage buffer
   // every stage reads only is not read back). groups: [group, its bindings' indices in list], in order
@@ -264,7 +293,10 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const descKind = { srv: GPU.D_SRV, uav: GPU.D_UAV, uavsize: GPU.D_UAV, sampler: GPU.D_SAMPLER, cbv: GPU.D_CBV }[b.kind];
       (groups[b.group] ??= [b.group, []])[1].push(list.length);
       const uniform = b.kind === 'srv' && +/^array<vec4<u32>, (\d+)>$/.exec(type)?.[1] * 16 || 0;   // (a buffer read as a uniform one: its bytes)
-      list.push({ b, stg, type, isBuffer, uniform, writes, vis, descKind, dimension, filtered: !!stg.through?.has(gkey), prefix: `|${b.binding}:` });
+      const filtered = !!stg.through?.has(gkey);
+      // (what a descriptor becomes rests on these, and for a buffer read as a uniform one on the shader's own size of it)
+      const table = descTable([b.kind, type, isBuffer, writes, dimension, filtered, !!b.texels, !!b.texel, !!stg.info.spirv, uniform ? `${stg.digest}/${b.register}` : ''].join('|'));
+      list.push({ b, stg, type, isBuffer, uniform, writes, vis, descKind, dimension, filtered, table, prefix: `|${b.binding}:` });
     }
     cbs?.sort((x, y) => x.b.binding - y.b.binding);   // (the order of the offsets a group is set with)
     const writesBuffers = list.some((x) => x.writes && x.isBuffer);
@@ -1378,14 +1410,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // a texture about to be read whose clear is still to be made (no draw into it came after the clear): the clear is
     // made now, or the draw reads what was there before it
     const clearedFirst = (r) => { if (clears.size) for (const key of clears.keys()) if (clearAt.get(key)?.r === r) { endPass(); flushClears(); return; } };
-    const sameBindings = (was, ks, got) => {
-      for (let j = 0; j < ks.length; j++) {
-        const a = was[j], b = got[ks[j]];
-        if (a === b) continue;
-        if (!a || !b || !a.buffer || a.buffer !== b.buffer || (a.offset ?? 0) !== (b.offset ?? 0) || a.size !== b.size) return false;
-      }
-      return true;
-    };
+    const sameBindings = (was, ks, got) => { for (let j = 0; j < ks.length; j++) if (!sameThing(was[j], got[ks[j]])) return false; return true; };
     // (a block is its own slot: the segment uploads the list's blocks so far, cTop of them, when a draw has one)
     const constantsSlot = (block) => { uniforms = true; return uniformSlot(block); };
     // A pipeline's constant buffers, where its layout is our own (layouts.js; c: bindingsOf's cbs): their group, c.leaf,
@@ -1418,12 +1443,12 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       stats.groups.asked++; stats.layouts.set++;
       if (same) stats.groups.again++;
       else {
-        let node = groupStep(groupTree, layout); for (let j = 0; j < c.bufs.length; j++) node = groupStep(node, c.bufs[j]);
-        c.leaf = node.get(GROUP) ?? null;
+        const n = c.bufs.length, hash = groupHash(layout, c.bufs, n);
+        c.leaf = groupFound(hash, layout, c.bufs, n);
         if (c.leaf === null) {
           const entries = c.list.map((x, j) => ({ binding: x.b.binding, resource: { buffer: c.bufs[j], offset: 0, size: x.need } }));
-          stats.groups.made++; stats.layouts.made++; if (++groupLeaves > 65536) sweepGroups(true);
-          node.set(GROUP, c.leaf = { bg: device.createBindGroup({ layout, entries }), used: groupFrame });
+          stats.groups.made++; stats.layouts.made++;
+          c.leaf = groupKept(hash, layout, c.bufs.slice(), device.createBindGroup({ layout, entries }));
         }
       }
       c.leaf.used = groupFrame; return true;
@@ -1472,7 +1497,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
           got[k] = constantsSlot(st.args[bp][w.i]?.block ?? 0);
           stats.bindings.worked++; continue;
         }
-        if (m && m.epoch === resEpoch && m.rs === rs && m.bp === bp && sameSource(m, w, bp)) { again(m.fx); got[k] = m.resource; stats.bindings.again++; continue; }
+        // (one of a table's descriptor, hk, rests on its words alone, whichever root signature has the table: descTables)
+        if (m && m.epoch === resEpoch && (m.rs === rs && m.bp === bp || m.hk >= 0 && w?.table !== undefined) && sameSource(m, w, bp)) { again(m.fx); got[k] = m.resource; stats.bindings.again++; continue; }
         // a table's descriptor worked out before, not the last one (draws that take turns among sets, a set with
         // dynamic offsets copied at each bind): found by a hash of its words, then compared word by word
         let hk = -1;
@@ -1482,9 +1508,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
             const u = g.u32, i0 = g.gp(a.handle + GPU.DESC_BYTES * w.table) / 4;   // (as in sameSource: no refresh)
             let h = 0; for (let j = 0; j < 8; j++) h = Math.imul(h ^ u[i0 + j], 0x9E3779B1); hk = h & 0x3FFFFFFF;   // (a small integer: a faster key)
             // (first a slot of an array by the hash's low bits, no hashing of the key: then the Map)
-            const slot = plan.descSlots?.[k]?.[hk & 8191];
-            const mm = slot && slot.hk === hk ? slot : plan.byDesc?.[k]?.get(hk);
-            if (mm && mm.epoch === resEpoch && mm.rs === rs && mm.bp === bp && sameSource(mm, w, bp)) { if (mm !== slot) ((plan.descSlots ??= [])[k] ??= new Array(8192))[hk & 8191] = mm; again(mm.fx); got[k] = mm.resource; memo[k] = mm; stats.bindings.again++; continue; }
+            const t = list[k].table; if (t.epoch !== resEpoch) { t.epoch = resEpoch; if (t.all.size) { t.all.clear(); t.places.fill(null); } }
+            const slot = t.places[hk & DESC_PLACES - 1], mm = slot && slot.hk === hk ? slot : t.all.get(hk);
+            if (mm && mm.epoch === resEpoch && sameSource(mm, w, bp)) { if (mm !== slot) t.places[hk & DESC_PLACES - 1] = mm; again(mm.fx); got[k] = mm.resource; memo[k] = mm; stats.bindings.again++; continue; }
           }
         }
         const { b, stg, type, isBuffer, uniform, writes, vis, descKind, dimension, filtered } = list[k], kind = b.kind;
@@ -1570,8 +1596,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         }
         got[k] = resource;
         const fx = rec; rec = null;
-        memo[k] = fx.no || w?.constants !== undefined ? null : { epoch: resEpoch, rs, bp, va: src.va, desc: src.desc, resource, fx };
-        if (memo[k] && hk >= 0) { const byDesc = plan.byDesc ??= [], mp = byDesc[k] ??= new Map(); if (mp.size >= 8192) mp.clear(); mp.set(hk, memo[k]); memo[k].hk = hk; ((plan.descSlots ??= [])[k] ??= new Array(8192))[hk & 8191] = memo[k]; }
+        memo[k] = fx.no || w?.constants !== undefined ? null : { epoch: resEpoch, rs, bp, va: src.va, desc: src.desc, resource, fx, hk };
+        if (memo[k] && hk >= 0) { const t = list[k].table; if (t.epoch === resEpoch) { if (t.all.size >= DESC_PLACES) t.all.clear(); t.all.set(hk, memo[k]); t.places[hk & DESC_PLACES - 1] = memo[k]; } }
       }
       // (a buffer bound to be written is not bound to be read at the same time: Direct3D 11 takes the read view away, which
       // then reads zeros, and WebGPU refuses the two together)
@@ -1601,16 +1627,15 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
           // (only the slot differs from the last draw's: that entry written, no object made)
           if (bg) { stats.groups.asked++; stats.groups.again++; was.got[slotAt] = got[ks[slotAt]]; was.bg = bg; out[outN++] = i; out[outN++] = bg; continue; }
         }
-        let node = groupStep(groupTree, layout);
-        for (const k of ks) { const x = got[k]; if (!x) return null; if (x.buffer) node = groupStep(groupStep(groupStep(node, x.buffer), x.offset ?? 0), x.size ?? -1); else node = groupStep(node, x); }
+        for (let j = 0; j < ks.length; j++) if (!got[ks[j]]) return null;
+        const hash = groupHash(layout, got, ks.length, ks);
         stats.groups.asked++;
-        let leaf = node.get(GROUP);
+        let leaf = groupFound(hash, layout, got, ks.length, ks);
         if (!leaf) {
           const entries = ks.map((k) => ({ binding: list[k].b.binding, resource: got[k] }));
           let made; try { made = checked.make({ layout, entries }, () => whoOf(pl, i, entries, ks, list)); } catch (e) { log(`gpu: bind group ${i}: ${e.message}`); return null; }
           stats.groups.made++;
-          if (++groupLeaves > 65536) sweepGroups(true);   // (an app that never presents)
-          node.set(GROUP, leaf = { bg: made, used: groupFrame });
+          leaf = groupKept(hash, layout, ks.map((k) => got[k]), made);
         }
         leaf.used = groupFrame; const bg = leaf.bg;
         if (bySlot) bySlot[got[ks[slotAt]].n] = bg;
