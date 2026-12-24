@@ -20,6 +20,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <p>A game's small numbers for each thing it draws (its place, its colour) now lie together in fewer, larger blocks of memory.
 In a busy place of Shadow of the Tomb Raider the browser prepares a third as many lists of them for each frame.</p>
 
+<h3>Less copying of shadows <span class="d">2026-12-24</span><span class="tag">PR #517</span></h3>
+<p>The browser cannot read a depth picture as Windows games do, so pisco reads a copy. A game that shrinks one step by step
+made all steps again for each. Now only the step that changed is copied. And a copy goes when its picture does: Shadow of
+the Tomb Raider left one of 96 MB behind each time it was loaded again.</p>
+
 <h3>Games that look for an upscaler, a recorder or an eye tracker <span class="d">2026-12-24</span><span class="tag">PR #515</span></h3>
 <p>Some 64-bit games come with Intel's XeSS, GeForce Experience's video highlights or Tobii's eye tracking, and ask for them
 at their start. The runtime can answer for these DLLs now, as Tobii's first one before: the graphics device is not
