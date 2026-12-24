@@ -3,17 +3,17 @@
 # tests/gfx/d3d11-views.sh: Direct3D 11's textures seen through views (docs/spec/shaders.md), on fixtures/d3d11-views: a
 # program of our own that writes its shaders itself (no game file, no shader compiler). A pixel shader writes a texture
 # of five formats through an unordered access view; compute shaders store integers into textures of four other formats and
-# add to texels at once, and read them through nine views of other formats, by loads and a filter; and a stencil; and
-# four typeless block-compressed textures are read through their UNORM and their UNORM_SRGB views. fixtures/d3d11-views/build.sh builds it, tools/build-app.sh lifts it
+# add to texels at once (and shaders store numbers of another kind than the view's), and read them through nine views of other formats, by loads and a filter; and a stencil; and
+# four typeless block-compressed textures are read through their UNORM and their UNORM_SRGB views, and a volume of blocks. fixtures/d3d11-views/build.sh builds it, tools/build-app.sh lifts it
 # on base/windows-x64.
-# node    strict, in Node (the null back end, which runs no shader): the lines without " gpu ", its 19 shaders translated
+# node    strict, in Node (the null back end, which runs no shader): the lines without " gpu ", its 22 shaders translated
 #         at run time, exit 0 (119 where a record is inconsistent).
 # chrome  in headless Chrome (WebGPU): all the lines of fixtures/d3d11-views/expected.txt, no WebGPU error, and
 #         a second start makes the pipelines the first one recorded, none failing. On a device
 #         without texture-formats-tier1 (SwiftShader) R10G10B10A2_UNORM cannot be written: that draw is skipped and said.
 #         Nor does it have R16G16_UNORM: that view is not read, and the log names it.
 #         SwiftShader reads a block-compressed texture in a compute shader only after a draw has read it, and does not
-#         decode it through an sRGB view (seen in plain WebGPU, without this back end). There the texels of those four
+#         decode it through an sRGB view (seen in plain WebGPU, without this back end). There the texels of those five
 #         textures are not compared: the log must not say that a view of theirs is read as another format.
 # D3D11VIEWS_PARTS=node,chrome chooses the parts (default both). A run where no part ran is a FAIL.
 # Environment: MINGW (see build.sh), JOBS (compiles, default 2), CHROME, GPU.
@@ -32,14 +32,14 @@ if [ ! -f $app ] || [ ! $app -nt $d/views.exe ] || [ -n "$(find rt bases/windows
   env JOBS=${JOBS:-2} BASE=windows-x64 tools/build-app.sh $d/views.exe $d/app > $d/build.log 2>&1 || { tail -5 $d/build.log; echo "views.exe did not lift or compile ($d/build.log)"; echo FAIL; exit 1; }
 fi
 soft=""   # set where the block-compressed textures' numbers are not compared (SwiftShader)
-plain() { if [ -n "$soft" ]; then sed 's/\(BC[1-7]_TYPELESS\): .*/\1: not compared/'; else cat; fi; }
+plain() { if [ -n "$soft" ]; then sed -E 's/(BC[1-7]_TYPELESS|BC1_UNORM volume): .*/\1: not compared/'; else cat; fi; }
 lines() { grep '^views: ' "$1" | tr -d '\r' | plain; }
 if has node; then
   o=$d/node.txt; SW_STRICT=1 SW_CLOCK=16667 timeout 120 node web/run-node.mjs $app $d/views.exe > $o 2>&1; rc=$?
   t=$(grep -c 'translated at run time' $o)
   if [ $rc != 0 ]; then result node views FAIL "exit $rc: $o"
   elif ! cmp -s <(lines $o | grep -v ' gpu ') <(grep -v ' gpu ' $want); then result node views FAIL "prints otherwise than $want: $o"; diff <(lines $o | grep -v ' gpu ') <(grep -v ' gpu ' $want) | head -4
-  elif [ "$t" != 19 ] || grep -q 'no translation' $o; then result node views FAIL "$t of its 19 shaders translated at run time: $o"
+  elif [ "$t" != 22 ] || grep -q 'no translation' $o; then result node views FAIL "$t of its 22 shaders translated at run time: $o"
   else result node views PASS "$t shaders translated, all records consistent"; fi
   ran=1
 fi
@@ -60,7 +60,7 @@ if has chrome; then
     # again with the same profile: the pipelines of the first run's record, each format's shader among them, made ahead
     rm -rf "$d/profile"; for n in 1 2; do CHROME="$chrome" CHROME_PROFILE=$d/profile PORT=${PORT:-8671} SW_STRICT=1 SW_CLOCK=16667 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $app $d/views.exe > $d/again$n.txt 2>&1; rc=$?; done
     # (made: by the warm-up; before: a draw asked for one first, which is as good)
-    w=$(grep -o 'warm-up: [0-9]* of [0-9]* recorded made.*; foresight' $d/again2.txt); n=$(grep -c '64 pixels' $want)
+    w=$(grep -o 'warm-up: [0-9]* of [0-9]* recorded made.*; foresight' $d/again2.txt); n=$(grep -c -e '64 pixels' -e "a pixel shader's floats" $want)
     made=$(sed -n 's/^warm-up: \([0-9]*\) of.*/\1/p' <<< "$w"); before=$(sed -n 's/.*, \([0-9]*\) drawn with before.*/\1/p' <<< "$w"); of=$(sed -n 's/^warm-up: [0-9]* of \([0-9]*\) .*/\1/p' <<< "$w")
     if [ $rc != 0 ] || ! cmp -s <(lines $d/again2.txt) $want || [ "$of" != "$n" ] || [ "$((made + before))" != "$n" ] || grep -q failed <<< "$w"; then result chrome warm-up FAIL "$w: $d/again2.txt"
     else result chrome warm-up PASS "$n recorded pipelines made, none failed"; fi

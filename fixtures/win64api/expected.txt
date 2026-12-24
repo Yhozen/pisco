@@ -56,3 +56,15 @@ VerQueryValueW \stringfileinfo\040904B0\productname: 1, "win64api", 9 characters
 VerQueryValueW \StringFileInfo\040904b0\CompanyName: 1, "PISCO", 6 characters
 VerQueryValueW \StringFileInfo\040904b0\Nothing: 0
 GetFileVersionInfoSizeW of a file that is not there: 0 (error 2)
+MulDiv: 4 -4 -4 4 2147483647 3; by 0 -1; too large -1
+GetSystemDirectoryA: "C:\WINDOWS\system32" (19), in 19 characters 20; GetWindowsDirectoryA: "C:\WINDOWS" (10), to nowhere 11; W: "C:\WINDOWS" (10), in 3 characters 11
+GetTempPathA: the same as GetTempPathW's, its length, ending in a backslash: yes; in 1 character: the size it needs
+GetFileTime: 1, the last writing the same as GetFileAttributesExW's, the other two given yes; none asked for 1; of no file 0 (error 6)
+SHGetFolderPathW, Documents: 0x0, a folder that is there, a folder made in it 1; SHGetKnownFolderPath, Saved Games: 0x0, a folder made in it 1
+LoadLibraryA of a DLL not there, d3d11 in its name: NULL (error 126); GetModuleHandle: notkernel32.dll NULL, KERNEL32 a handle, by its path the same; an API set loaded
+ntdll: 7 of the 7 calls libuv needs found; RtlNtStatusToDosError: 0xC0000002 (not implemented) 1, 0xC0000011 (end of file) 38
+WSAStartup 0, WSASocketW a socket; not connected: getpeername -1 (error 10057), WSASend -1 (error 10057), WSARecv -1 (error 10057)
+a non-blocking WSARecv of datagrams: -1 (error 10035); SO_PROTOCOL_INFOW: 0, 628 bytes, family 2, type 1, protocol 6; A, of the other: 0, 372 bytes, type 2, protocol 17; too small -1 (error 10014)
+WSASetLastError(10099): 10099; getpeername of a closed socket: -1 (error 10038)
+WinHttpGetIEProxyConfigForCurrentUser: 1, no proxy and no script; to nowhere 0 (error 87); WinHttpCloseHandle of none: 0 (error 6)
+D3DGetInputSignatureBlob, of d3dcompiler_43.dll: 0x0, 88 bytes, the signature alone in a container: yes; of a shader without one 0x80004005; to nowhere 0x8876086c; of nothing 0x8876086c

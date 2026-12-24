@@ -200,6 +200,7 @@ static s64 file_result(Cpu *c, u32 e) {
 IMP(ucrtbase, remove) { RET(file_result(c, vfs_remove(GSTR(ARG(0)), 0))); }
 static u32 crt_error(Cpu *c, u32 e) { if (e) M32(THREAD(c)->teb + TEB_ERRNO) = e; return e; }   // e, and it is errno
 // (path, 0: is it there, 2, 4 and 6: to write, to read, both): every file there is can be read and written
+IMP(ucrtbase, _access) { u64 size; int there = vfs_stat(GSTR(ARG(0)), &size) != 0; if (!there) crt_error(c, 2); RET(there ? 0 : -1); }
 IMP(ucrtbase, _waccess) { char *n = rt_narrow(GWSTR(ARG(0))); u64 size; int there = vfs_stat(n, &size) != 0; free(n); if (!there) crt_error(c, 2); RET(there ? 0 : -1); }
 IMP(ucrtbase, _wremove) { WIDE_NAME(vfs_remove(n, 0)); }
 IMP(ucrtbase, _rmdir) { RET(file_result(c, vfs_remove(GSTR(ARG(0)), 1))); }
@@ -372,6 +373,17 @@ IMP(ucrtbase, strtok_s) {
   if (*e) *e++ = 0;
   MP(ARG(2)) = (u64)(uptr)e; RET(token);
 }
+IMP(ucrtbase, wcstok_s) {   // the same on wide text
+  if (!ARG(2) || !ARG(1) || (!ARG(0) && !MP(ARG(2)))) { crt_error(c, 22); RET(0); return; }
+  wchar16 *p = ARG(0) ? GWSTR(ARG(0)) : GWSTR(MP(ARG(2))), *sep = GWSTR(ARG(1)), *e;
+  #define IN_SEP(ch) ({ wchar16 *q_ = sep; while (*q_ && *q_ != (ch)) q_++; *q_ != 0; })
+  while (*p && IN_SEP(*p)) p++;
+  for (e = p; *e && !IN_SEP(*e);) e++;
+  #undef IN_SEP
+  u64 token = *p ? (u64)(uptr)p : 0;
+  if (*e) *e++ = 0;
+  MP(ARG(2)) = (u64)(uptr)e; RET(token);
+}
 IMP(ucrtbase, wcscmp) { const wchar16 *a = GWSTR(ARG(0)), *b = GWSTR(ARG(1)); while (*a && *a == *b) { a++; b++; } RET(*a == *b ? 0 : *a < *b ? (u64)-1 : 1); }
 IMP(ucrtbase, wcscpy) { wchar16 *s = GWSTR(ARG(1)); memmove(GWSTR(ARG(0)), s, (rt_wcslen(s) + 1) * 2); RET(ARG(0)); }
 IMP(ucrtbase, wcscat) { wchar16 *d = GWSTR(ARG(0)), *s = GWSTR(ARG(1)); memmove(d + rt_wcslen(d), s, (rt_wcslen(s) + 1) * 2); RET(ARG(0)); }
@@ -408,6 +420,12 @@ IMP(ucrtbase, _ftime64) { if (ARG(0)) ftime_to(ARG(0)); else crt_error(c, 22); R
 IMP(ucrtbase, _ftime64_s) { if (ARG(0)) ftime_to(ARG(0)); RET(ARG(0) ? 0 : crt_error(c, 22)); }
 static u32 lower_ascii(u32 x) { return x >= 'A' && x <= 'Z' ? x + 32 : x; }   // (the "C" locale's letters)
 static void wide_icmp(Cpu *c) { const wchar16 *a = GWSTR(ARG(0)), *b = GWSTR(ARG(1)); while (*a && lower_ascii(*a) == lower_ascii(*b)) { a++; b++; } RET((s64)lower_ascii(*a) - (s64)lower_ascii(*b)); }
+IMP(ucrtbase, _wcsnicmp) {   // (a, b, count)
+  const wchar16 *a = GWSTR(ARG(0)), *b = GWSTR(ARG(1)); u64 n = ARG(2);
+  for (; n; n--, a++, b++) { int d = (int)lower_ascii(*a) - (int)lower_ascii(*b); if (d || !*a) { RET((s64)d); return; } }
+  RET(0);
+}
+IMP(ucrtbase, _wcsupr) { for (wchar16 *s = GWSTR(ARG(0)); *s; s++) if (*s >= 'a' && *s <= 'z') *s -= 32; RET(ARG(0)); }
 IMP(ucrtbase, _wcsicmp) { wide_icmp(c); }
 IMP(ucrtbase, _wcsicoll) { wide_icmp(c); }
 IMP(ucrtbase, wcscat_s) { // (dst, size, src)
@@ -452,6 +470,9 @@ IMP(ucrtbase, _fdclass) { RET((u16)fp_class(fpclassify(FA(0)))); }
 IMP(ucrtbase, _dtest) { double v; memcpy(&v, (void *)GP(ARG(0)), 8); RET((u16)fp_class(fpclassify(v))); }
 // _dsign(x): nonzero (the sign bit in the top word, 0x8000) when x is negative, -0 and negative NaNs too
 IMP(ucrtbase, _dsign) { RET(signbit(DA(0)) ? 0x8000 : 0); }
+// the same two for a float
+IMP(ucrtbase, _fdtest) { float v; memcpy(&v, (void *)GP(ARG(0)), 4); RET((u16)fp_class(fpclassify(v))); }
+IMP(ucrtbase, _fdsign) { RET(signbit(FA(0)) ? 0x8000 : 0); }
 IMP(ucrtbase, _finite) { RET(isfinite(DA(0)) ? 1 : 0); }
 IMP(ucrtbase, _isnan) { RET(isnan(DA(0)) ? 1 : 0); }
 IMP(ucrtbase, abs) { RET((u32)((s32)ARG(0) < 0 ? -(u32)ARG(0) : (u32)ARG(0))); }
@@ -487,6 +508,7 @@ IMP(ucrtbase, _callnewh) { RET(0); } // no new handler: operator new fails
 IMP(ucrtbase, _invoke_watson) { rt_fatal("_invoke_watson: the C runtime found an invalid parameter (called from 0x%llx)", (unsigned long long)MP(R[RSP])); }
 IMP(ucrtbase, ___lc_collate_cp_func) { RET(GUEST_BITS == 32 ? 1252 : 65001); }
 IMP(ucrtbase, atol) { RET((u64)(s64)(s32)atol(GSTR(ARG(0)))); }
+IMP(ucrtbase, strtold) { const char *s = GSTR(ARG(0)); char *e; double v = strtod(s, &e); if (ARG(1)) MP(ARG(1)) = ARG(0) + (u64)(e - s); DRET(v); }   // (a long double is a double on Windows)
 IMP(ucrtbase, strtof) { const char *s = GSTR(ARG(0)); char *e; float v = strtof(s, &e); if (ARG(1)) MP(ARG(1)) = ARG(0) + (u64)(e - s); FRET(v); }
 IMP(ucrtbase, btowc) { s32 ch = (s32)ARG(0); RET(ch < 0 || ch > 255 ? 0xffff : (u16)ch); }
 IMP(ucrtbase, strcspn) { RET(strcspn(GSTR(ARG(0)), GSTR(ARG(1)))); }

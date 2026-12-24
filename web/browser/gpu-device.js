@@ -6,9 +6,9 @@
 // thread group up to Direct3D 11's largest (../gpu/compute-limits.js).
 // without: features left out (the page's without=)
 import { computeLimits } from '../gpu/compute-limits.js';
-export const WANT = ['texture-compression-bc', 'rg11b10ufloat-renderable', 'float32-filterable', 'float32-blendable', 'depth32float-stencil8', 'bgra8unorm-storage', 'indirect-first-instance', 'texture-formats-tier1', 'texture-formats-tier2', 'texture-component-swizzle', 'clip-distances', 'depth-clip-control'];
+export const WANT = ['texture-compression-bc', 'texture-compression-bc-sliced-3d', 'rg11b10ufloat-renderable', 'float32-filterable', 'float32-blendable', 'depth32float-stencil8', 'bgra8unorm-storage', 'indirect-first-instance', 'texture-formats-tier1', 'texture-formats-tier2', 'texture-component-swizzle', 'clip-distances', 'depth-clip-control'];
 export async function openDevice(adapter, without = []) {
   const want = WANT.filter((f) => adapter.features.has(f) && !without.includes(f)), limits = computeLimits(adapter.limits);
-  for (const k of ['maxSampledTexturesPerShaderStage', 'maxSamplersPerShaderStage', 'maxStorageBuffersPerShaderStage', 'maxStorageTexturesPerShaderStage', 'maxUniformBuffersPerShaderStage', 'maxBindingsPerBindGroup', 'maxDynamicUniformBuffersPerPipelineLayout', 'maxTextureArrayLayers']) if (adapter.limits[k] !== undefined) limits[k] = adapter.limits[k];
+  for (const k of ['maxSampledTexturesPerShaderStage', 'maxSamplersPerShaderStage', 'maxStorageBuffersPerShaderStage', 'maxStorageTexturesPerShaderStage', 'maxUniformBuffersPerShaderStage', 'maxBindingsPerBindGroup', 'maxDynamicUniformBuffersPerPipelineLayout', 'maxTextureArrayLayers', 'maxColorAttachmentBytesPerSample']) if (adapter.limits[k] !== undefined) limits[k] = adapter.limits[k];
   return { device: await adapter.requestDevice({ requiredFeatures: want, requiredLimits: limits }), features: want };
 }
