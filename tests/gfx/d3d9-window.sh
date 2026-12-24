@@ -10,6 +10,12 @@
 # mode   the display's mode is the desktop's again once a full-screen device is released, and once a window is
 #        destroyed in full screen; a full-screen device made again on the window has its mode, a windowed one finds
 #        the window as it was before full screen
+# released  a window whose full-screen device was released: a style written then is its frame at once, so the
+#        window the app places for a client area has that client area, says it in WM_SIZE, and keeps it under a
+#        windowed device made with a back buffer of that size; the display's mode is no longer that window's to put
+#        back: destroying it leaves the mode of a second window's full-screen device, and a mode the app set with
+#        ChangeDisplaySettings since stays through a full-screen device made on it again and released, a windowed
+#        one, and the window's destruction
 # mouse  the window gets no mouse messages while DirectInput holds the mouse exclusively, and gets them again once
 #        that device is released, also when it was not unacquired first
 # No game file: fixtures/d3d9/build.sh builds it, tools/build-app.sh lifts it, and it runs strict in Node with the
@@ -33,5 +39,5 @@ if ! cmp -s $d/window.lines.txt $f/expected-window.txt; then
   echo "differs from $f/expected-window.txt (< ours, > expected):"; diff $d/window.lines.txt $f/expected-window.txt | head -12; echo FAIL; exit 1
 fi
 part() { grep -c "^d3d9window: $1: " $f/expected-window.txt; }
-echo "$(wc -l < $f/expected-window.txt | tr -d ' ') lines as expected: $(part frame) of a window's frame, $(part style) of a style written in full screen, $(part mode) of the display's mode, $(part mouse) of the mouse"
+echo "$(wc -l < $f/expected-window.txt | tr -d ' ') lines as expected: $(part frame) of a window's frame, $(part style) of a style written in full screen, $(part mode) of the display's mode, $(part released) of a window its full-screen device left, $(part mouse) of the mouse"
 echo PASS

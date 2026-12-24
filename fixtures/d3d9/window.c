@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // fixtures/d3d9/window.c (tests/gfx/d3d9-window.sh): a window, the display's mode and the mouse around a full-screen
 // Direct3D 9 device and DirectInput's exclusive mouse. It prints a line for each thing it looks at; what it must
-// print is expected-window.txt. Four parts:
+// print is expected-window.txt. Five parts:
 //   frame  AdjustWindowRect's rectangle for a client area of 640x480 given to CreateWindowEx, for five styles: the
 //          client area the window has. Microsoft: "The window rectangle can then be passed to the CreateWindow
 //          function to create a window whose client area is the desired size."
@@ -14,6 +14,13 @@
 //          reset to windowed mode or destroyed"), and once a window is destroyed in full screen with its device
 //          still there. A full-screen device made again has its mode; a windowed one finds the window as it was
 //          before full screen.
+//   released  a window whose full-screen device was released (the app's way to a window without a Reset). The app
+//          writes its captioned style, places the window for a client area of 320x240 and makes a windowed device
+//          with a back buffer of the client area it reads: the client area, WM_SIZE and the back buffer are 320x240,
+//          also when the window had a style with no caption before full screen. The display's mode is no longer that
+//          window's to put back: destroying it leaves the mode of a second window's full-screen device, and a mode
+//          the app sets with ChangeDisplaySettings after the release stays through a full-screen device made on the
+//          window again and released, a windowed one, and the window's destruction.
 //   mouse  the window gets WM_MOUSEMOVE while the session moves the mouse; none while DirectInput holds the mouse
 //          exclusively (Microsoft: "Windows is not allowed any access and no mouse messages are generated"), when
 //          DirectInput reads the motion; and again once that device is released, without Unacquire first or with.
@@ -35,8 +42,10 @@ static char line[512];
 static void out(const char *s) { DWORD n = 0, w; while (s[n]) n++; WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), s, n, &w, 0); }
 static void check(HRESULT hr, const char *what) { if (FAILED(hr)) { sprintf(line, "d3d9window: %s failed: 0x%08lx\n", what, (unsigned long)hr); out(line); ExitProcess(1); } }
 static int moves;   // WM_MOUSEMOVE the window procedure got
+static int size_w, size_h;   // the client area the last WM_SIZE said
 static LRESULT CALLBACK window_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
   if (m == WM_MOUSEMOVE) moves++;
+  if (m == WM_SIZE) { size_w = LOWORD(lp); size_h = HIWORD(lp); }
   return DefWindowProcA(w, m, wp, lp);
 }
 static void pump(void) { MSG m; while (PeekMessageA(&m, 0, 0, 0, PM_REMOVE)) { TranslateMessage(&m); DispatchMessageA(&m); } }
@@ -45,6 +54,16 @@ static HINSTANCE inst;
 static HWND window(DWORD style, int x, int y, int cw, int ch) {
   RECT r = {0, 0, cw, ch}; AdjustWindowRect(&r, style, FALSE);
   return CreateWindowExA(0, "d3d9fixture", "d3d9window", style, x, y, r.right - r.left, r.bottom - r.top, 0, 0, inst, 0);
+}
+// a window placed at (x, y) for a client area of cw x ch in the style it has now, as an app lays its window out
+static void place(HWND w, int x, int y, int cw, int ch) {
+  RECT r = {0, 0, cw, ch}; AdjustWindowRect(&r, (DWORD)GetWindowLongA(w, GWL_STYLE), FALSE);
+  SetWindowPos(w, 0, x, y, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_FRAMECHANGED);
+}
+// the display's mode set by the app itself; its answer (DISP_CHANGE_SUCCESSFUL is 0)
+static LONG set_mode(DWORD w, DWORD h) {
+  DEVMODEA dm = {0}; dm.dmSize = sizeof dm; dm.dmPelsWidth = w; dm.dmPelsHeight = h; dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT;
+  return ChangeDisplaySettingsA(&dm, 0);
 }
 static IDirect3D9 *d3d; static IDirect3DDevice9 *dev;
 // the display's mode as user32 says it, two ways
@@ -156,6 +175,45 @@ void start(void) {   // (the entry point: build.sh)
   release();
   create(w1, FALSE, 640, 480); reset(w1, TRUE, 0, 0);
   sprintf(line, "d3d9window: mode: the first window full screen at 640x480 and back: %s\n", seen(w1)); out(line);
+
+  // ---- released ---- (the first window is captioned, at (100, 100) with a client area of 320x240)
+  reset(w1, FALSE, 800, 600); release();
+  SetWindowLongA(w1, GWL_STYLE, WS_OVERLAPPEDWINDOW | WS_VISIBLE); place(w1, 100, 100, 320, 240); GetClientRect(w1, &c);
+  sprintf(line, "d3d9window: released: full screen at 800x600, the device released, the captioned style written, the window placed for 320x240: the client area %ldx%ld, WM_SIZE said %dx%d\n",
+    (long)c.right, (long)c.bottom, size_w, size_h); out(line);
+  create(w1, TRUE, (UINT)c.right, (UINT)c.bottom);
+  sprintf(line, "d3d9window: released: a windowed device with a back buffer of that client area: %s, the back buffer %ux%u\n", seen(w1), pp.BackBufferWidth, pp.BackBufferHeight); out(line);
+  release();
+  SetWindowLongA(w1, GWL_STYLE, WS_POPUP | WS_VISIBLE); create(w1, FALSE, 800, 600); release();
+  SetWindowLongA(w1, GWL_STYLE, WS_OVERLAPPEDWINDOW | WS_VISIBLE); place(w1, 100, 100, 320, 240); GetClientRect(w1, &c);
+  { LONG pw = c.right, ph = c.bottom; int sw = size_w, sh = size_h;
+    create(w1, TRUE, (UINT)pw, (UINT)ph); GetClientRect(w1, &c);
+    sprintf(line, "d3d9window: released: the same from a style with no caption: the client area %ldx%ld, WM_SIZE said %dx%d; with the windowed device the client area %ldx%ld, the back buffer %ux%u\n",
+      (long)pw, (long)ph, sw, sh, (long)c.right, (long)c.bottom, pp.BackBufferWidth, pp.BackBufferHeight); out(line); }
+  release();
+  HWND w3 = window(WS_OVERLAPPEDWINDOW | WS_VISIBLE, 60, 60, 320, 240), w4 = window(WS_OVERLAPPEDWINDOW | WS_VISIBLE, 70, 70, 320, 240);
+  create(w3, FALSE, 640, 480); release();
+  create(w4, FALSE, 800, 600); DestroyWindow(w3);
+  sprintf(line, "d3d9window: released: a window left at 640x480 destroyed while a second window's device is full screen at 800x600: %s\n", seen(w4)); out(line);
+  reset(w4, TRUE, 0, 0);
+  sprintf(line, "d3d9window: released: that device reset to a window: %s\n", seen(w4)); out(line);
+  reset(w4, FALSE, 800, 600); release();
+  { LONG answer = set_mode(640, 480);
+    sprintf(line, "d3d9window: released: a window left at 800x600, then ChangeDisplaySettings to 640x480 (answer %ld): %s\n", (long)answer, seen(w4)); out(line); }
+  create(w4, FALSE, 800, 600);
+  sprintf(line, "d3d9window: released: a full-screen device of 800x600 made on it again: %s\n", seen(w4)); out(line);
+  release();
+  sprintf(line, "d3d9window: released: that device released: %s\n", seen(w4)); out(line);
+  create(w4, FALSE, 1024, 768);
+  sprintf(line, "d3d9window: released: a full-screen device of 1024x768 made on it: %s\n", seen(w4)); out(line);
+  release();
+  sprintf(line, "d3d9window: released: that device released: %s\n", seen(w4)); out(line);
+  create(w4, TRUE, 0, 0);
+  sprintf(line, "d3d9window: released: a windowed device made: %s, the back buffer %ux%u\n", seen(w4), pp.BackBufferWidth, pp.BackBufferHeight); out(line);
+  set_mode(640, 480); reset(w4, FALSE, 800, 600); release();   // (640x480 is the mode there was when the window took the display)
+  ChangeDisplaySettingsA(0, 0); DestroyWindow(w4);
+  sprintf(line, "d3d9window: released: full screen at 800x600 once more from 640x480 and released, ChangeDisplaySettings(0), the window destroyed: %s\n", screen()); out(line);
+  create(w1, TRUE, 0, 0);
 
   // ---- mouse ---- (the device is windowed, on the first window; its presents are the session's frames)
   check(DirectInput8Create(inst, DIRECTINPUT_VERSION, &IID_IDirectInput8A, (void **)&di, 0), "DirectInput8Create");

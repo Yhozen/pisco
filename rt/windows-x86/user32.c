@@ -23,7 +23,8 @@ typedef struct Window {
   int visible, alive, has_frame, disabled;
   int needs_paint;         // its client area has not been painted since it was shown: WM_PAINT is due until someone validates it
   int wide;                // made by CreateWindowExW (IsWindowUnicode)
-  int full, back_frame; s32 back_x, back_y, back_w, back_h, back_sw, back_sh;   // full screen (rt_window_fullscreen): what to put back
+  int full, back_frame; s32 back_x, back_y, back_w, back_h;   // full screen (rt_window_fullscreen): what to put back
+  int holds_mode; s32 back_sw, back_sh;   // the display's mode is the one set for this window (only while `full`): the mode to put back
   char title[128]; WndClass *cls;
   Prop props[8];           // SetProp's named values
   u32 extra[10];           // the class's extra window bytes (cbWndExtra, to 40): SetWindowLong's indexes from 0
@@ -122,13 +123,15 @@ static void create_window(Cpu *c, int wide) {
 IMP(user32, CreateWindowExA) { create_window(c, 0); }
 IMP(user32, CreateWindowExW) { create_window(c, 1); }
 IMP(user32, IsWindowUnicode) { Window *w = window_of(ARG(0)); RET(w && w->wide); }
-// A window that goes while it is in full screen takes the display's mode with it: the mode is put back as it was,
-// which only this window's record knows. (Nothing more is said to the window: it is going.)
+// A window that goes while it holds the display's mode takes the mode with it: the mode is put back as it was,
+// which only this window's record knows. (Nothing more is said to the window: it is going.) One its full-screen
+// device left behind gave the mode back at that Release: the mode there is now is not its own (another window's
+// device may have set it, or the app with ChangeDisplaySettings) and stays.
 static void destroy(Cpu *c, Window *w) {
   if (!w->alive) return;
   send(c, w, WM_DESTROY, 0, 0); send(c, w, WM_NCDESTROY, 0, 0);
-  if (w->full) { w->full = 0; SCREEN_W = w->back_sw; SCREEN_H = w->back_sh; if (rt_trace) rt_log("display mode %dx%d (window 0x%x destroyed in full screen)", SCREEN_W, SCREEN_H, w->hwnd); }
-  w->alive = 0;
+  if (w->holds_mode) { SCREEN_W = w->back_sw; SCREEN_H = w->back_sh; if (rt_trace) rt_log("display mode %dx%d (window 0x%x destroyed in full screen)", SCREEN_W, SCREEN_H, w->hwnd); }
+  w->full = w->holds_mode = 0; w->alive = 0;
 }
 // What a window procedure passes on. WM_NCCREATE must answer TRUE for the window to be created; WM_CLOSE destroys.
 IMP(user32, DefWindowProcA) {
@@ -184,29 +187,37 @@ int rt_window_resize(Cpu *c, u64 hwnd, u32 w, u32 h) {
   return 1;
 }
 // full screen (IDXGISwapChain::SetFullscreenState, and ResizeTarget while it is on): the display's mode becomes w x h
-// and the window covers it without its frame; off: the mode and the window's place and frame as they were before
+// and the window covers it without its frame; off: the mode and the window's place and frame as they were before.
+// The mode to put back is the one there was when the window took the display's mode. A window its released device
+// left behind (rt_window_fullscreen_mode) has given the mode back: taking the display again, it saves the mode there
+// is then, and its place and frame to put back stay those from before; leaving full screen, it puts no mode back.
 int rt_window_fullscreen(Cpu *c, u64 hwnd, int on, u32 w, u32 h) {
   Window *x = window_of(hwnd); if (!x) return 0;
   if (on) {
-    if (!x->full) { x->full = 1; x->back_x = x->x; x->back_y = x->y; x->back_w = x->w; x->back_h = x->h; x->back_frame = x->has_frame; x->back_sw = SCREEN_W; x->back_sh = SCREEN_H; }
+    if (!x->full) { x->full = 1; x->back_x = x->x; x->back_y = x->y; x->back_w = x->w; x->back_h = x->h; x->back_frame = x->has_frame; }
+    if (!x->holds_mode) { x->holds_mode = 1; x->back_sw = SCREEN_W; x->back_sh = SCREEN_H; }
     SCREEN_W = (s32)w; SCREEN_H = (s32)h; x->has_frame = 0;
     if (rt_trace) rt_log("display mode %dx%d (full screen, window 0x%x)", SCREEN_W, SCREEN_H, x->hwnd);
     moved_or_sized(c, x, 0, 0, (s32)w, (s32)h, 0x14);
   } else if (x->full) {
-    x->full = 0; SCREEN_W = x->back_sw; SCREEN_H = x->back_sh; x->has_frame = x->back_frame;
+    if (x->holds_mode) { SCREEN_W = x->back_sw; SCREEN_H = x->back_sh; }
+    x->full = x->holds_mode = 0; x->has_frame = x->back_frame;
     if (rt_trace) rt_log("display mode %dx%d (out of full screen, window 0x%x)", SCREEN_W, SCREEN_H, x->hwnd);
     moved_or_sized(c, x, x->back_x, x->back_y, x->back_w, x->back_h, 0x14);
   }
   return 1;
 }
 // The display's mode alone, for a window that is in full screen, with no word to the window (Direct3D 9: d3d9.c).
-// Off: the mode as it was before full screen. The device that set it is released, and no window procedure runs from
-// there. The window stays over where the mode was, without its frame, and keeps what to put back for when it leaves
-// full screen (rt_window_fullscreen) or is destroyed. On: the mode is w x h again, for a full-screen device made since
-// on the window as it stayed.
+// Off: the mode as it was before the window took it. The device that set it is released, and no window procedure
+// runs from there. The window stays over where the mode was, without its frame, and keeps its place and frame to put
+// back for when it leaves full screen (rt_window_fullscreen); the mode is no longer its own, so nothing later puts
+// "its" mode back over one set since. On: the mode is w x h again, for a full-screen device made since on the window
+// as it stayed, and the mode to put back is the one there is now.
 void rt_window_fullscreen_mode(u64 hwnd, int on, u32 w, u32 h) {
-  Window *x = window_of(hwnd); if (!x || !x->full) return;
+  Window *x = window_of(hwnd); if (!x || !x->full || (!on && !x->holds_mode)) return;
+  if (on && !x->holds_mode) { x->back_sw = SCREEN_W; x->back_sh = SCREEN_H; }
   s32 sw = on ? (s32)w : x->back_sw, sh = on ? (s32)h : x->back_sh;
+  x->holds_mode = on;
   if (sw == SCREEN_W && sh == SCREEN_H) return;
   SCREEN_W = sw; SCREEN_H = sh;
   if (rt_trace) rt_log("display mode %dx%d (%s, window 0x%x still in full screen)", SCREEN_W, SCREEN_H, on ? "a full-screen device again" : "its full-screen device released", x->hwnd);
@@ -648,13 +659,14 @@ static u32 *window_long(Window *w, s32 i) {
 }
 IMP(user32, GetWindowLongA) { Window *w = window_of(ARG(0)); u32 *v = w ? window_long(w, (s32)ARG(1)) : 0; if (!v) { SET_LAST_ERROR(w ? 1413 : 1400); RET(0); return; } RET(*v); }
 // The style's frame bits change what the client area is, at once (on Windows, at the next SetWindowPos with
-// SWP_FRAMECHANGED). In full screen the window covers the display whatever its style says: the frame of a style
-// written then is the one it has when it leaves full screen.
+// SWP_FRAMECHANGED). A window that holds the display's mode covers it whatever its style says: the frame of a style
+// written then is the one it has when it leaves full screen. One its full-screen device left behind holds nothing:
+// the style's frame is its frame at once, as in a window, and the one put back with its place.
 IMP(user32, SetWindowLongA) {
   Window *w = window_of(ARG(0)); u32 *v = w ? window_long(w, (s32)ARG(1)) : 0;
   if (!v) { SET_LAST_ERROR(w ? 1413 : 1400); RET(0); return; }
   u32 old = *v; *v = (u32)ARG(2);
-  if ((s32)ARG(1) == -16) { int frame = (w->style & 0x00C00000) == 0x00C00000; if (w->full) w->back_frame = frame; else w->has_frame = frame; }
+  if ((s32)ARG(1) == -16) { int frame = (w->style & 0x00C00000) == 0x00C00000; if (w->full) w->back_frame = frame; if (!w->holds_mode) w->has_frame = frame; }
   RET(old);
 }
 // ---- class longs: GCL_HBRBACKGROUND -10, GCL_HCURSOR -12, GCL_HICON -14, GCL_HMODULE -16, GCL_CBWNDEXTRA -18, GCL_WNDPROC -24, GCL_STYLE -26, GCW_ATOM -32 ----

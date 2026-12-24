@@ -546,9 +546,11 @@
 #            makes from AdjustWindowRect's rectangle has the client area asked, with a border or a dialog frame
 #            alone too. A style written while the window is full screen leaves its client area the mode's and is its
 #            frame once the device is windowed. The display's mode is the desktop's again once a full-screen device
-#            is released or its window destroyed. The window gets no mouse messages while DirectInput holds the
-#            mouse exclusively, and gets them again once that device is released, unacquired first or not. Its
-#            lines must be fixtures/d3d9/expected-window.txt
+#            is released or its window destroyed. A window that device left has the frame of a style written
+#            then at once, and no mode to put back: a second window's device's mode, or one the app set since,
+#            stays when it is destroyed or gets a device again. The window gets no mouse messages while DirectInput
+#            holds the mouse exclusively, and gets them again once that device is released, unacquired first or
+#            not. Its lines must be fixtures/d3d9/expected-window.txt
 #   d3d11draws  tests/gfx/d3d11-draws.sh: draws of a Direct3D 11 game's first level that WebGPU refused as the back
 #            end gave them, and their neighbours, on fixtures/d3d11-draws (a 32-bit program of our own): depth drawn
 #            with a target bound and no pixel shader, pixel shaders with fewer or more outputs than targets, a write

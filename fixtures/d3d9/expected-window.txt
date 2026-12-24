@@ -21,6 +21,18 @@ d3d9window: mode: a windowed device made: the screen 1024x768 (the current setti
 d3d9window: mode: a second window full screen at 800x600: the screen 800x600 (the current settings' 800x600), Direct3D's mode 800x600, the client area 800x600
 d3d9window: mode: that window destroyed, its device still there: the screen 1024x768 (the current settings' 1024x768), Direct3D's mode 1024x768, the client area 320x240
 d3d9window: mode: the first window full screen at 640x480 and back: the screen 1024x768 (the current settings' 1024x768), Direct3D's mode 1024x768, the client area 320x240
+d3d9window: released: full screen at 800x600, the device released, the captioned style written, the window placed for 320x240: the client area 320x240, WM_SIZE said 320x240
+d3d9window: released: a windowed device with a back buffer of that client area: the screen 1024x768 (the current settings' 1024x768), Direct3D's mode 1024x768, the client area 320x240, the back buffer 320x240
+d3d9window: released: the same from a style with no caption: the client area 320x240, WM_SIZE said 320x240; with the windowed device the client area 320x240, the back buffer 320x240
+d3d9window: released: a window left at 640x480 destroyed while a second window's device is full screen at 800x600: the screen 800x600 (the current settings' 800x600), Direct3D's mode 800x600, the client area 800x600
+d3d9window: released: that device reset to a window: the screen 1024x768 (the current settings' 1024x768), Direct3D's mode 1024x768, the client area 320x240
+d3d9window: released: a window left at 800x600, then ChangeDisplaySettings to 640x480 (answer 0): the screen 640x480 (the current settings' 640x480), Direct3D's mode 640x480, the client area 800x600
+d3d9window: released: a full-screen device of 800x600 made on it again: the screen 800x600 (the current settings' 800x600), Direct3D's mode 800x600, the client area 800x600
+d3d9window: released: that device released: the screen 640x480 (the current settings' 640x480), Direct3D's mode 640x480, the client area 800x600
+d3d9window: released: a full-screen device of 1024x768 made on it: the screen 1024x768 (the current settings' 1024x768), Direct3D's mode 1024x768, the client area 1024x768
+d3d9window: released: that device released: the screen 640x480 (the current settings' 640x480), Direct3D's mode 640x480, the client area 1024x768
+d3d9window: released: a windowed device made: the screen 640x480 (the current settings' 640x480), Direct3D's mode 640x480, the client area 320x240, the back buffer 320x240
+d3d9window: released: full screen at 800x600 once more from 640x480 and released, ChangeDisplaySettings(0), the window destroyed: the screen 1024x768 (the current settings' 1024x768)
 d3d9window: mouse: no DirectInput: the window gets mouse messages 1
 d3d9window: mouse: held exclusively by DirectInput for 20 frames: mouse messages 0, DirectInput read motion 1
 d3d9window: mouse: that device released while acquired (references left 0): the window gets mouse messages 1
