@@ -288,6 +288,21 @@ a `u32`:
   two threads could write halves of one word. A view whose format is of another class than the shader's, or not known
   here, reads as zeros. `pisco`'s page says each once for a shader and a format.
 
+## Structured and raw buffers that start anywhere
+
+WebGPU binds a buffer from a multiple of 256 bytes. A Direct3D 12 view of a structured or raw buffer starts at any
+element, and an app that keeps many small arrays in one buffer has few that fit. A translation counts from the start of
+the range it is bound to, so the page draws Direct3D 12's pipelines with another form of it (`viewsAnywhere`,
+`web/gpu/dxbc2wgsl.js`):
+
+- The range starts at the multiple of 256 below the view. The words in it before the view's first are the range's length
+  in words modulo 64, which the shader has from `arrayLength`: no other binding, and one pipeline for all views.
+- The host makes the length say so: up to 63 words past the view's end are bound too. The size a shader asks for
+  (`bufinfo`) is then up to 63 words more than the view's, and a read in those words is not 0.
+- Typed buffers have a rule of their own (above). A shader without a structured or raw buffer has no such form.
+
+The form is of pisco's own translations of DXBC. Direct3D 11's views go through the translation as it is: one that does not start at a multiple of 256 is not bound.
+
 ## Barriers
 
 - **A group sync** (`sync` with the group's threads) is `workgroupBarrier()`, after `storageBarrier()` when it is for
@@ -466,7 +481,8 @@ time (`web/gpu/pipelines.js`; [rendering.md](../rendering.md#pipelines)). A reci
 - Then a line a pipeline: `<frames> <first> <key>`. `frames` is how many frames drew with it (summed over the runs
   the record was kept for), `first` the first of them, and `key` the pipeline as WebGPU's `GPURenderPipelineDescriptor`
   in JSON, on one line, with each stage's `module` given by its shader's name: the digest of its translation
-  (`<digest>.wgsl`), then `|s` when its bindings were moved up by 500 (a pixel shader whose root signature gives the
+  (`<digest>.wgsl`), then `|b` when its buffers' views may start anywhere
+  ([above](#structured-and-raw-buffers-that-start-anywhere)), `|s` when its bindings were moved up by 500 (a pixel shader whose root signature gives the
   stages parameters of their own), `|a=<register>=<register>,...` when registers of its textures were read through
   another's (more sampled textures than a stage takes), `|e=<comparison>` when the depth test was put into it, with
   `:<near>:<far>` after it where the depth is held between other ends than 0 and 1 ([above](#the-tests-before-the-shader)),
@@ -474,8 +490,8 @@ time (`web/gpu/pipelines.js`; [rendering.md](../rendering.md#pipelines)). A reci
   `|o=<target>:<f, u or i>,...` when an output is another kind of number than its target
   ([above](#the-outputs-of-a-pixel-shader)), `|i=<location>,...` when it reads inputs that its vertex shader does not give
   ([above](#an-input-the-vertex-shader-does-not-give)), and `|c=<register>,...` when constant buffers of its are read as
-  storage buffers, in a vertex shader too ([rendering.md](../rendering.md#constants)). The order is `a`, `f`, `e`, `o`,
-  `i`, `c`, `s`.
+  storage buffers, in a vertex shader too ([rendering.md](../rendering.md#constants)). The order is `b`, `a`, `f`, `e`,
+  `o`, `i`, `c`, `s`.
 - The lines are most used first, then first met first. A host keeps at most 16,384.
 
 It holds no shader and nothing of the app but its shaders' digests and the state its draws were made with (formats,

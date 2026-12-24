@@ -135,6 +135,36 @@ const classOf = (c) => (c === 'uint' ? 'u' : c === 'sint' ? 'i' : 'f'), bitsOf =
 export const typedBytes = (format) => (TYPED[format] ? bitsOf(format) / 8 : 0);
 // a buffer's view, from its descriptor's words (rt/d3d12_cmd.h): the bytes of one element
 export const elementBytes = (d) => typedBytes(d[2]) || d[6] || 4;
+// A structured or raw buffer's view may start at any element in Direct3D 12, and WebGPU binds a buffer from a multiple of
+// 256 bytes. This form of a translation takes a range from the multiple below the view: the words in it before the view's
+// first are its length in words modulo 64, which costs no binding and no pipeline of its own (web/gpu/backend.js
+// rangeFrom binds such ranges, and only such). What the shader asks of the buffer's size is then up to 63 words more.
+// Typed buffers (their place is an override: typedView) and a texture's texels in words are left alone. The same string
+// when the shader has no such buffer
+export function viewsAnywhere(code) {
+  const names = Array.from(code.matchAll(/^@group\(\d\) @binding\(\d+\) var<storage, \w+> ([tu]\d+): array<(?:u32|atomic<u32>)>;/gm), (m) => m[1]).filter((n) => !code.includes(`${n}_view`) && !code.includes(`${n}_size`));
+  if (!names.length) return code;
+  const at = new RegExp(`\\b(${names.join('|')})\\[`, 'g');
+  const placed = (text) => {
+    let out = '', from = 0; at.lastIndex = 0;
+    for (let m; (m = at.exec(text));) {
+      let i = at.lastIndex, deep = 1; for (; deep; i++) deep += text[i] === '[' ? 1 : text[i] === ']' ? -1 : 0;
+      const resume = i, inner = text.slice(at.lastIndex, i - 1);
+      out += `${text.slice(from, at.lastIndex)}(arrayLength(&${m[1]}) & 63u) + (`; const was = at.lastIndex; out += `${placed(inner)})]`; at.lastIndex = Math.max(was, resume); from = resume;
+    }
+    return out + text.slice(from);
+  };
+  return placed(code.replace(new RegExp(`arrayLength\\(&(${names.join('|')})\\)`, 'g'), '(arrayLength(&$1) & 0xffffffc0u)'));
+}
+// The range such a shader is bound to for a view of `bytes` bytes from byte `from` of a buffer of `size` bytes: {offset,
+// size} in bytes, null when the buffer has no room for it. A buffer of Direct3D 12's has 64 KiB behind its end, so the
+// up to 63 words more than the view are there
+export function rangeFrom(size, from, bytes) {
+  const offset = from - from % 256, first = Math.floor((from - offset) / 4), room = Math.floor((size - offset) / 4);
+  let words = first + Math.max(1, Math.ceil(bytes / 4)); words += (first - words % 64 + 64) % 64;
+  if (words > room) words -= Math.ceil((words - room) / 64) * 64;
+  return words > first ? { offset, size: words * 4 } : null;
+}
 // What GPU_L_CLEAR_UAV writes to a buffer's view, for both back ends and a capture: { off, n, words, edges }, the whole
 // words inside the view (n: 0 for a view of no elements), the words they repeat (one element, or as many as make whole
 // words), and whether 8- or 16-bit elements at its ends share a word with what is outside: WebGPU copies whole words, so
