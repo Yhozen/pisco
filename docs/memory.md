@@ -69,6 +69,11 @@ less than 256 MiB is left there, it is grown to 512 MiB (32 and 64 until 2026-12
 tried, then a quarter, and so on, and last just what is needed: a request fails only when that fails. The memory figures of the logs (`SW_D3D11_STATS`, a refused allocation) are the end,
 as before. The size a browser or `memory.size` shows is up to 512 MiB more; those pages are untouched.
 
+**A Linux app has no reserve** (`GUEST_LINUX`, since 2026-12-24). Its processes have one thread each, so there is no other thread whose
+note could be old. And a `fork` copies the memory whole, up to `memory.size`: the copy writes every page, so the untouched ones cost memory
+there. With the reserve of 512 MiB, neofetch (82 forks) took Node to 14.9 GB in seven seconds on CI's machine, which has 16, and
+was ended. `tests/run.sh linux` checks the size of each memory that `fixtures/linux-proc` is given.
+
 **Why ahead.** V8 lets a thread use pages that another has just added in plain loads and stores only. Its atomics,
 `memory.copy` and `memory.fill` (`memcpy`, `memset`, `calloc`) check against the thread's own note of the memory's
 size and trap ("memory access out of bounds") until it is renewed. `memory.size` reads the same note. A call to a function
