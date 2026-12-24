@@ -417,7 +417,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   };
   // A form of a shader (how: what its name says was done to its translation, pipelines.js): all the shader says of
   // itself but the changes. Its WGSL is its own, kept, unless `base` is given: the shader whose WGSL it is worked out from
-  const formOf = (sh, how, code, changes, base) => withModule({ digest: sh.digest, info: sh.info, types: sh.types, buffers: sh.buffers, through: sh.through, aliases: sh.aliases, numbers: sh.numbers, ...changes, name: `${sh.name}|${how}` }, code, base);
+  const formOf = (sh, how, code, changes, base) => withModule({ digest: sh.digest, info: sh.info, types: sh.types, buffers: sh.buffers, through: sh.through, aliases: sh.aliases, numbers: sh.numbers, gives: sh.gives, ...changes, name: `${sh.name}|${how}` }, code, base);
   // (dir: the app's folder's URL, or a function from a name in it to a URL, null when it has none: a drive.json's)
   const fileAt = async (rel) => { const u = typeof dir === 'function' ? dir(rel) : dir + rel; return u ? fetchFile(u).catch(() => ({ ok: false })) : { ok: false }; };
   // A shader's translation: from the page's store when it keeps one (shaderStore: what earlier runs translated here,
@@ -451,6 +451,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // (of a strip for each point: the point's number is WebGPU's instance_index; vertex_index is the back end's own)
     sh.numbers = info.points ? (code.includes('@builtin(instance_index)') ? 2 : 0) : info.spirv ? 0 : (code.includes('@builtin(vertex_index)') ? 1 : 0) | (code.includes('@builtin(instance_index)') ? 2 : 0);
     sh.takes = info.stage === 'vertex' && !info.spirv ? new Map(Array.from(code.matchAll(/@location\((\d+)\) a\d+: vec4<(\w)32>/g), (m) => [+m[1], m[2]])) : null;   // (a vertex shader's inputs: location -> f, u or i)
+    sh.gives = info.stage === 'pixel' && !info.spirv ? new Map(Array.from(code.matchAll(/@location\((\d+)\) t\d+: vec4<(\w)32>/g), (m) => [+m[1], m[2]])) : null;   // (a pixel shader's outputs, likewise)
     sh.aliases = (sh.sampled = sampledTextures(sh)).length > device.limits.maxSampledTexturesPerShaderStage;
     return withModule(sh, () => sh.code);
   };
@@ -531,6 +532,21 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         types: Object.fromEntries(Object.entries(sh.types).filter(([k]) => { const [g, b] = k.split('/'); return !gone({ group: +g, binding: +b }); })) });
       m.set(alias, v);
       if (m.size <= 4) log(`gpu: shader ${sh.digest}: ${[...to].map(([x, y]) => `t${x} as t${y}`).join(', ')} (bound to the same view; the stage's textures are too many)`);
+    }
+    return v;
+  };
+  // A pixel shader whose output at a target is another kind of number than the target's (a float, and R32_UINT): the
+  // target gets the bits (docs/spec/shaders.md, "The outputs of a pixel shader"); WebGPU refuses the pair.
+  // kinds: "<location>:<f, u or i>,...", '' for none
+  const kindOfFormat = (f) => (/uint$/.test(f) ? 'u' : /sint$/.test(f) ? 'i' : 'f');
+  const otherKinds = (ps, formats) => { let out = ''; if (ps?.gives) for (let i = 0; i < formats.length; i++) { const g = formats[i] && ps.gives.get(i), k = g && kindOfFormat(formats[i]); if (g && g !== k) out += `${out && ','}${i}:${k}`; } return out; };
+  const outputsAs = (sh, kinds) => {
+    const m = (sh.asKinds ??= new Map()); let v = m.get(kinds);
+    if (!v) {
+      let code = sh.code;
+      for (const [at, k] of kinds.split(',').map((x) => x.split(':'))) code = code.replace(new RegExp(`(@location\\(${at}\\) t${at}: vec4<)\\w32>`), `$1${k}32>`)
+        .replace(new RegExp(`\\bo\\.t${at} = (?:bitcast<vec4<\\w32>>\\((.*?)\\)|(.*?));`), (x, cast, plain) => `o.t${at} = ${k === 'u' ? cast ?? plain : `bitcast<vec4<${k}32>>(${cast ?? plain})`};`);
+      m.set(kinds, v = formOf(sh, `o=${kinds}`, () => code, { code }));
     }
     return v;
   };
@@ -954,10 +970,13 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const written = ps && texels.includes('~') ? texels.split(',').filter((x) => x.startsWith('1.~')).map((x) => x.slice(3)).join(',') : '';
     const cmp = earlyTest(p, ps, depthFormat, samples, k);   // (its depth test before it)
     const again = (waits) => Promise.all(waits).then((had) => (had.every(Boolean) ? keyed(p, k, colorFormats, depthFormat, samples, ibFormat, alias, texels, vs, asked, ahead) : { promise: Promise.resolve(null), pl: null })), asked = ps;
-    if ((written && ps.code == null && !ps.storage?.has(written)) || (cmp && ps.code == null)) return again([reload(ps)]);
+    const kinds = otherKinds(ps, colorFormats);
+    // (the first form of a chain is made from the shader's own WGSL, each other from the one before it, which keeps its)
+    if (ps && ps.code == null && (written ? !ps.storage?.has(written) || cmp : cmp || (kinds && !ps.asKinds?.has(kinds)))) return again([reload(ps)]);
     if (ps && alias) ps = aliased(ps, alias);
     if (written) ps = storageAs(ps, written);
     if (cmp) ps = testedFirst(ps, cmp);
+    if (kinds) ps = outputsAs(ps, kinds);
     if (shift) ps = shifted(ps);
     // vertex buffers: the input layout matched to the shader's inputs by semantic
     const buffers = [], running = {};
@@ -1054,10 +1073,11 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const [digest, v] = parseName(n); let sh = await shaderByDigest(digest); if (!sh) return null;
       if (!(v.shift ? sh.shifted : sh)?.ready() && !(v.alias && sh.aliased?.get(v.alias)?.ready()) && !(await reload(sh))) return null;
       // (until it is there: another form of it made meanwhile lets its WGSL go again)
-      while ((v.formats || v.early) && sh.code == null) if (!(await reload(sh))) return null;
+      while ((v.formats || v.early || v.kinds) && sh.code == null) if (!(await reload(sh))) return null;
       if (v.alias) sh = aliased(sh, v.alias);
       if (v.formats) sh = storageAs(sh, v.formats);
       if (v.early) sh = testedFirst(sh, v.early);
+      if (v.kinds) sh = outputsAs(sh, v.kinds);
       if (v.shift) sh = shifted(sh);
       if (sh.name !== n) return undefined;   // (a name this back end would not make)
       stages.push(sh);

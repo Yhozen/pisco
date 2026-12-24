@@ -132,3 +132,18 @@ dcl_output o1.x
 mov o0.xyzw, v1.xyzw
 mov o1.x, v2.x
 ret
+
+// the same, its outputs declared as integers: the bits of the floats
+ps_5_0
+in  v0.xyzw SV_Position 0
+in  v1.xyzw TEXCOORD 0
+in  v2.x TEXCOORD 1
+out o0.xyzw SV_Target 0 uint
+out o1.x SV_Target 1 int
+dcl_input_ps linear v1.xyzw
+dcl_input_ps linear v2.x
+dcl_output o0.xyzw
+dcl_output o1.x
+mov o0.xyzw, v1.xyzw
+mov o1.x, v2.x
+ret

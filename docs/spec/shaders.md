@@ -199,6 +199,14 @@ A depth buffer read as floats (`R24_UNORM_X8_TYPELESS`, `R32_FLOAT`), and a floa
 are read through a copy too, a pass for each level and layer. Only those written since are copied: a draw or a clear of a
 view counts for the view's level and layer, any other write for all of them, and a write of the stencil alone for none.
 
+## The outputs of a pixel shader
+
+An output may be another kind of number than the target it goes to: `float4` into an `R32_UINT` target, `uint` into an
+`R32_FLOAT` one. WebGPU makes no pipeline of such a pair. The host makes the shader again with the output of the target's
+kind and a `bitcast`, so the target gets the shader's bits as a number of its own kind. This is our choice: Direct3D 11's
+debug layer has a warning for the pair (`DEVICE_DRAW_PS_OUTPUT_TYPE_MISMATCH`), and what it gives we have not measured.
+`tests/run.sh d3d11numbers d3d11numbersgfx` checks it, and `d3d11viewsgfx` with a texture stored into at the same draw.
+
 ## Volumes of blocks, and many targets
 
 A host asks its device for the feature `texture-compression-bc-sliced-3d` where the adapter has it: without it a 3D
@@ -450,7 +458,10 @@ time (`web/gpu/pipelines.js`; [rendering.md](../rendering.md#pipelines)). A reci
   (`<digest>.wgsl`), then `|s` when its bindings were moved up by 500 (a pixel shader whose root signature gives the
   stages parameters of their own), `|a=<register>=<register>,...` when registers of its textures were read through
   another's (more sampled textures than a stage takes), `|e=<comparison>` when the depth test was put into it, with
-  `:<near>:<far>` after it where the depth is held between other ends than 0 and 1 ([above](#the-tests-before-the-shader)).
+  `:<near>:<far>` after it where the depth is held between other ends than 0 and 1 ([above](#the-tests-before-the-shader)),
+  `|f=<register>=<format>,...` when a storage texture it writes has another format than declared, and
+  `|o=<target>:<f, u or i>,...` when an output is another kind of number than its target
+  ([above](#the-outputs-of-a-pixel-shader)). The order is `a`, `f`, `e`, `o`, `s`.
 - The lines are most used first, then first met first. A host keeps at most 16,384.
 
 It holds no shader and nothing of the app but its shaders' digests and the state its draws were made with (formats,

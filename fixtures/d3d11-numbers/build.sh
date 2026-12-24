@@ -12,7 +12,7 @@ MINGW=${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}
 e=$out/numbers.exe; old=
 for f in "$here"/numbers.c "$here"/numbers.asm "$here"/build.sh "$here"/../d3d11-draws/header.mjs "$here"/../../tools/dxbc-wgsl/dxbc-asm.mjs; do [ "$e" -nt "$f" ] || old=1; done
 if [ -n "$old" ]; then
-  node "$here/../d3d11-draws/header.mjs" "$here/numbers.asm" vs_code vs_none_code vs_only_code vs_kinds_code ps_code > "$out/numbers.h"
+  node "$here/../d3d11-draws/header.mjs" "$here/numbers.asm" vs_code vs_none_code vs_only_code vs_kinds_code ps_code ps_bits_code > "$out/numbers.h"
   "$MINGW/bin/x86_64-w64-mingw32-clang" -O2 -fno-vectorize -fno-slp-vectorize -Wall -Wextra -I"$out" "$here/numbers.c" -o "$e" -ld3d11 -ldxgi -ldxguid -luuid
 fi
 echo "$e"

@@ -174,7 +174,8 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   check(P.fromKey(key, new Map([['v1', {}]])) === null, 'a module not there: none');
   check(same(P.parseName('abc'), ['abc', { shift: false, alias: '' }]) && same(P.parseName('abc|s'), ['abc', { shift: true, alias: '' }])
     && same(P.parseName('abc|a=17=8,20=8|s'), ['abc', { shift: true, alias: '17=8,20=8' }])
-    && same(P.parseName('abc|f=5=rgb10a2unorm|s'), ['abc', { shift: true, alias: '', formats: '5=rgb10a2unorm' }]), 'a name\'s digest, shift, alias and storage formats');
+    && same(P.parseName('abc|f=5=rgb10a2unorm|s'), ['abc', { shift: true, alias: '', formats: '5=rgb10a2unorm' }])
+    && same(P.parseName('abc|e=less|o=0:u,2:i|s'), ['abc', { shift: true, alias: '', early: 'less', kinds: '0:u,2:i' }]), 'a name\'s digest, shift, alias, storage formats, early test and outputs');
 }
 
 // ---- the warm-up ----

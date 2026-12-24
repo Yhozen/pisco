@@ -8,7 +8,8 @@
 //     texture has their bits. And it adds to texels at once (InterlockedAdd), of an R32_UINT texture's second level, one
 //     slice of an array, and of an R16G16_TYPELESS texture
 //   - a shader writes integers where the view bound has floats, floats where it has integers, unsigned ones where it has
-//     signed ones: the texture has their bits. Also of a constant whose bits are no number, and read and stored again
+//     signed ones: the texture has their bits. Also of a constant whose bits are no number, and read and stored again.
+//     And that pixel shader draws its floats into targets of integers
 //   - a typeless texture written as R32_UINT is read through views of its other formats, by loads and through a linear
 //     filter; again when a shader has written it in another way; and a depth buffer's stencil is read
 //   - a typeless block-compressed texture (BC1, BC2, BC3, BC7) is read through its UNORM view and its UNORM_SRGB one
@@ -519,6 +520,18 @@ int main(void) {
       printf("views: gpu a %s shader's floats in R32G32B32A32_UINT: %d of 64 texels right\n", pixel ? "pixel" : "compute", right);
       ID3D11UnorderedAccessView_Release(uav); ID3D11Texture2D_Release(t);
     }
+  }
+  // the pixel shader's output, 64/255 in floats, in a target of integers; what it stores at the same time, floats in integers too
+  for (int i = 0; i < 2; i++) {
+    const DXGI_FORMAT f = i ? DXGI_FORMAT_R32_SINT : DXGI_FORMAT_R32_UINT; ID3D11Texture2D *t = texture(f, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET), *u = texture(DXGI_FORMAT_R32G32B32A32_UINT, D3D11_USAGE_DEFAULT, D3D11_BIND_UNORDERED_ACCESS);
+    ID3D11RenderTargetView *whole; ID3D11UnorderedAccessView *uav, *none = 0; int right = 0, stored = 0;
+    check(ID3D11Device_CreateRenderTargetView(dev, (ID3D11Resource *)t, 0, &whole), "CreateRenderTargetView"); check(ID3D11Device_CreateUnorderedAccessView(dev, (ID3D11Resource *)u, 0, &uav), "CreateUnorderedAccessView");
+    ID3D11DeviceContext_ClearRenderTargetView(ctx, whole, clear); ID3D11DeviceContext_OMSetRenderTargetsAndUnorderedAccessViews(ctx, 1, &whole, 0, 1, 1, &uav, 0); ID3D11DeviceContext_Draw(ctx, 3, 0);
+    ID3D11DeviceContext_OMSetRenderTargetsAndUnorderedAccessViews(ctx, 1, &rtv, 0, 1, 1, &none, 0);
+    read_back(t, f, 4, (unsigned char *)words); for (int n = 0; n < W * H; n++) { float a; memcpy(&a, words + n, 4); right += fabsf(a - 64.0f / 255) <= 0.002f; }
+    read_back(u, DXGI_FORMAT_R32G32B32A32_UINT, 16, got); for (int n = 0; n < W * H; n++) { float a[4]; memcpy(a, got + 16 * n, 16); stored += fabsf(a[0] - (float)(n % W) / 16) <= 1e-6f && a[2] == 0.5f; }
+    printf("views: gpu a pixel shader's floats into a target of %s: %d of 64 texels right, %d stored beside it\n", i ? "R32_SINT" : "R32_UINT", right, stored);
+    ID3D11RenderTargetView_Release(whole); ID3D11UnorderedAccessView_Release(uav); ID3D11Texture2D_Release(t); ID3D11Texture2D_Release(u);
   }
   // the second of two levels, and the second of three slices, each added to twice; nothing else changes
   for (int array = 0; array < 2; array++) {
