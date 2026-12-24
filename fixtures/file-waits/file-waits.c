@@ -5,6 +5,7 @@
 // The 32-bit word at offset n of a slow file is n / 4 * 2654435761 + 7, so what is read is known by its place.
 // Its lines: what the parts found, the same in every run; and "ms <part> <n>...", the times, which the test judges.
 #include <windows.h>
+#include <winternl.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -25,10 +26,15 @@ static HANDLE file(const char *name, DWORD access, DWORD how, DWORD flags) {
 
 // one read on a thread of its own: of 64 KB, at an offset (an OVERLAPPED) or from where the file stands
 typedef struct { HANDLE h, thread, begun; long long at; int count; unsigned char b[64 * K]; DWORD got[4], error; BOOL ok; long long from[4]; double ms; volatile LONG over; } Read;
-static Read reads[8];
+static Read reads[8]; static int by_nt;
+NTSTATUS NTAPI NtReadFile(HANDLE, HANDLE, PIO_APC_ROUTINE, PVOID, PIO_STATUS_BLOCK, PVOID, ULONG, PLARGE_INTEGER, PULONG);
 static DWORD WINAPI reader(void *arg) {
   Read *r = arg; r->ok = TRUE; double t = now(); SetEvent(r->begun);
   for (int i = 0; i < r->count && r->ok; i++) {
+    if (by_nt) {
+      IO_STATUS_BLOCK s = {0}; LARGE_INTEGER at; at.QuadPart = r->at; NTSTATUS e = NtReadFile(r->h, 0, 0, 0, &s, r->b, sizeof r->b, &at, 0);
+      r->ok = e >= 0; r->got[i] = (DWORD)s.Information; r->from[i] = r->got[i] ? place(r->b, r->got[i]) : -2; continue;
+    }
     OVERLAPPED o = {0}; o.Offset = (DWORD)r->at; o.OffsetHigh = (DWORD)(r->at >> 32); o.hEvent = r->at >= 0 ? CreateEventA(0, TRUE, FALSE, 0) : 0;
     r->ok = ReadFile(r->h, r->b, sizeof r->b, &r->got[i], r->at >= 0 ? &o : 0);
     if (!r->ok && GetLastError() == ERROR_IO_PENDING) r->ok = GetOverlappedResult(r->h, &o, &r->got[i], TRUE);
@@ -89,6 +95,13 @@ int main(void) {
   for (int i = 0; i < 4; i++) done(&reads[i]);
   t = now() - t; for (int i = 0; i < 4; i++) said("together", &reads[i]);
   printf("ms together %.0f\n", t); CloseHandle(many);
+
+  // by ntdll's own call, as Rust's standard library reads: two threads at offsets of their own by one handle that is
+  // not for overlapped reads, each in one step; and the handle closed meanwhile. (The offsets are more than 1 MiB
+  // apart: in the page each read is a request of its own)
+  HANDLE nt = file("slow7.bin", GENERIC_READ, OPEN_EXISTING, 0); by_nt = 1; start(0, nt, 4096, 1); start(1, nt, M + 8192, 1);
+  under_way(&reads[0]); under_way(&reads[1]); CloseHandle(nt); for (int i = 0; i < 2; i++) { done(&reads[i]); said("by ntdll", &reads[i]); }
+  by_nt = 0;
 
   // in turn: two threads read one handle from where it stands: each part is read once, and the file stands after them
   HANDLE turn = file("slow2.bin", GENERIC_READ, OPEN_EXISTING, 0); LARGE_INTEGER to = {0}, stands; to.QuadPart = M; SetFilePointerEx(turn, to, 0, FILE_BEGIN);

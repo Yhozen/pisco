@@ -339,11 +339,14 @@ IMP(ntdll, NtWriteFile) {
   if (n < 0 && o->vf) { io_status(iosb, 0xC000007Fu, 0); RET(0xC000007Fu); return; }   // STATUS_DISK_FULL: no room for a file that long
   io_status(iosb, 0, n < 0 ? 0 : (u64)n); RET(0);
 }
+// NtReadFile's ByteOffset likewise: the read starts there in one step with it, as another thread may read the same handle
+// meanwhile. The file is held, as ReadFile's is
 IMP(ntdll, NtReadFile) {
-  Object *o = rt_handle_get(ARG(0)); u64 buf = M64(R[RSP] + 0x30), len = (u32)M64(R[RSP] + 0x38), off = M64(R[RSP] + 0x40), iosb = ARG(4);
-  if (!o || o->type != OBJ_FILE) { RET(0xC0000008u); return; }
-  if (off && o->vf) *vfs_pos(o->vf) = M64(off);
-  s64 n = o->vf ? vfs_read(o->vf, (void *)GP(buf), len) : rt_file_read(o->fd, (void *)GP(buf), (u32)len);
+  Object *o = rt_handle_hold(ARG(0)); u64 buf = M64(R[RSP] + 0x30), len = (u32)M64(R[RSP] + 0x38), off = M64(R[RSP] + 0x40), iosb = ARG(4);
+  if (!o || o->type != OBJ_FILE) { if (o) rt_object_release(o); RET(0xC0000008u); return; }
+  u64 at = off ? M64(off) : NT_USE_POSITION;
+  s64 n = !o->vf ? rt_file_read(o->fd, (void *)GP(buf), (u32)len) : at == NT_USE_POSITION ? vfs_read(o->vf, (void *)GP(buf), len) : vfs_read_at(o->vf, at, (void *)GP(buf), len);
+  rt_object_release(o);
   if (n <= 0 && len) { io_status(iosb, 0xC0000011u, 0); RET(0xC0000011u); return; } // STATUS_END_OF_FILE
   io_status(iosb, 0, (u64)n); RET(0);
 }

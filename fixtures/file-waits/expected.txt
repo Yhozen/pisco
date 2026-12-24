@@ -3,6 +3,8 @@ together: read well, 65536 bytes from 2101248
 together: read well, 65536 bytes from 3149824
 together: read well, 65536 bytes from 4198400
 together: read well, 65536 bytes from 5246976
+by ntdll: read well, 65536 bytes from 4096
+by ntdll: read well, 65536 bytes from 1056768
 in turn: parts ff, each thread's rising, the file stands at 1572864
 closed: read well, 65536 bytes from 6291464
 closed: 1, then the handle is no file's

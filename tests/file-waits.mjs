@@ -9,7 +9,7 @@
 import http from 'node:http'; import net from 'node:net'; import fs from 'node:fs'; import path from 'node:path'; import { spawn } from 'node:child_process';
 const [wasm, stage] = process.argv.slice(2, 4).map((p) => path.resolve(p)), how = process.argv[4], root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..'), LATE = 600;
 const words = (size) => { const b = Buffer.alloc(size); for (let i = 0; i < size / 4; i++) b.writeUInt32LE((Math.imul(i, 2654435761 | 0) + 7) >>> 0, i * 4); return b; };
-for (const [name, size] of [['slow.bin', 8], ['slow2.bin', 2], ['slow3.bin', 2], ['slow4.bin', 2], ['slow5.bin', 2], ['slow6.bin', 2], ['plain.bin', 4]]) fs.writeFileSync(path.join(stage, name), words(size << 20));
+for (const [name, size] of [['slow.bin', 8], ['slow2.bin', 2], ['slow3.bin', 2], ['slow4.bin', 2], ['slow5.bin', 2], ['slow6.bin', 2], ['slow7.bin', 2], ['plain.bin', 4]]) fs.writeFileSync(path.join(stage, name), words(size << 20));
 fs.writeFileSync(path.join(stage, 'fast.bin'), words(65536));
 const run = (cmd, env) => new Promise((r) => {
   const c = spawn(process.execPath, cmd, { env: { ...process.env, SW_STRICT: '1', ...env }, timeout: 180000 }); let out = '';
