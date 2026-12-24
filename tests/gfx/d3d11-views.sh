@@ -3,7 +3,7 @@
 # tests/gfx/d3d11-views.sh: Direct3D 11's textures seen through views (docs/spec/shaders.md), on fixtures/d3d11-views: a
 # program of our own that writes its shaders itself (no game file, no shader compiler). A pixel shader writes a texture
 # of five formats through an unordered access view; compute shaders store integers into textures of four other formats and
-# add to texels at once (and shaders store numbers of another kind than the view's), and read them through nine views of other formats, by loads and a filter; and a stencil; and
+# add to texels at once (and shaders store numbers of another kind than the view's, and draw them into such targets), and read them through nine views of other formats, by loads and a filter; and a stencil; and
 # four typeless block-compressed textures are read through their UNORM and their UNORM_SRGB views, and a volume of blocks; and a
 # depth buffer's levels and layers are read as floats; and textures of floats are compared as depths after each way there
 # is to write them. fixtures/d3d11-views/build.sh builds it, tools/build-app.sh lifts it

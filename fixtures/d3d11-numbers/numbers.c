@@ -16,6 +16,9 @@
 //   - elements of 32-bit numbers of another kind than the shader's inputs, which has their bits
 //   - a layout that names an input twice. PISCO takes the first. What Direct3D 11 does is not known to us (its debug
 //     layer has a message for it, CREATEINPUTLAYOUT_DUPLICATESEMANTIC): the line says what PISCO does
+// Then two draws whose targets have another kind of number than the pixel shader's outputs: floats into R32G32B32A32_UINT
+// and R32_SINT, integers into R32G32B32A32_FLOAT and R32_FLOAT. PISCO gives the targets their bits. What Direct3D 11
+// gives them we have not measured (its debug layer has a message for it, DEVICE_DRAW_PS_OUTPUT_TYPE_MISMATCH)
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -170,6 +173,24 @@ int main(void) {
     }
     printf(i ? "numbers: gpu a layout that names an input twice: %d of 3 with the first element's data\n" : "numbers: gpu elements of another kind of number than the shader's inputs: %d of 3 with their bits\n", right);
     unmap();
+  }
+  // the targets of another kind: the first case's draw. Read back, both ways, they are the floats
+  ID3D11Texture2D *whole[2]; ID3D11RenderTargetView *whole_rtv[2]; ID3D11PixelShader *ps_bits;
+  static const UINT strides[3] = {8, 4, 8}, offsets[3] = {0};
+  check(ID3D11Device_CreatePixelShader(dev, ps_bits_code, sizeof ps_bits_code, 0, &ps_bits), "CreatePixelShader");
+  for (int k = 0; k < 2; k++) { whole[k] = texture(k ? DXGI_FORMAT_R32_SINT : DXGI_FORMAT_R32G32B32A32_UINT, 0); check(ID3D11Device_CreateRenderTargetView(dev, (ID3D11Resource *)whole[k], 0, &whole_rtv[k]), "CreateRenderTargetView"); }
+  ID3D11DeviceContext_IASetInputLayout(ctx, layout); ID3D11DeviceContext_IASetVertexBuffers(ctx, 0, 3, vb, strides, offsets); ID3D11DeviceContext_VSSetShader(ctx, vs[BOTH], 0, 0);
+  for (int i = 0; i < 2; i++) {
+    static const float clear[4] = {0}; int right = 0; ID3D11Texture2D *wb[2];
+    start(); if (!i) { ID3D11DeviceContext_OMSetRenderTargets(ctx, 2, whole_rtv, 0); for (int j = 0; j < 2; j++) ID3D11DeviceContext_ClearRenderTargetView(ctx, whole_rtv[j], clear); }
+    ID3D11DeviceContext_PSSetShader(ctx, i ? ps_bits : ps, 0, 0); ID3D11DeviceContext_Draw(ctx, 3, 1);
+    if (i) map(); else for (int j = 0; j < 2; j++) {
+      wb[j] = texture(j ? DXGI_FORMAT_R32_SINT : DXGI_FORMAT_R32G32B32A32_UINT, 1); ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)wb[j], (ID3D11Resource *)whole[j]);
+      check(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)wb[j], 0, D3D11_MAP_READ, 0, &m[j]), "Map");
+    }
+    for (int k = 1; k < 4; k++) { const float *p = (const float *)m[0].pData + 4 * k, *q = (const float *)m[1].pData + k; right += p[0] == (float)(k - 1) && p[1] == 0 && p[2] == 100 + (float)k && p[3] == 200 + (float)k && *q == 300; }
+    printf("numbers: gpu %s: %d of 3 with their bits\n", i ? "integers into targets of floats" : "floats into targets of integers", right);
+    if (i) unmap(); else for (int j = 0; j < 2; j++) ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)wb[j], 0);
   }
   printf("numbers: done\n"); fflush(stdout);
   return 0;

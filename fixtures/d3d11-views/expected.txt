@@ -11,6 +11,8 @@ views: gpu a compute shader's unsigned integers in R32_FLOAT: 64 of 64 texels ri
 views: gpu a compute shader's unsigned integers in R32_SINT: 64 of 64 texels right stored, 64 read and stored, 64 of a constant
 views: gpu a compute shader's floats in R32G32B32A32_UINT: 64 of 64 texels right
 views: gpu a pixel shader's floats in R32G32B32A32_UINT: 64 of 64 texels right
+views: gpu a pixel shader's floats into a target of R32_UINT: 64 of 64 texels right, 64 stored beside it
+views: gpu a pixel shader's floats into a target of R32_SINT: 64 of 64 texels right, 64 stored beside it
 views: gpu two atomic additions to a level: 64 of 64 texels right, 256 of 256 others kept
 views: gpu two atomic additions to a slice of an array: 64 of 64 texels right, 128 of 128 others kept
 views: gpu read as R16G16_UNORM: 64 of 64 texels right, 64 filtered, 64 written again
