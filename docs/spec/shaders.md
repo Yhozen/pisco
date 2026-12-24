@@ -302,8 +302,10 @@ view is depends on what it does with the buffer:
   the view (an index of -1), gives what is there, where Direct3D gives 0.
 - **Written, or asked for its size** (`bufinfo`): a uniform beside the buffer, at its binding + 330, has the words before
   the view and those after it. The range of a written one ends with the view, so a write past the view does not reach the
-  data beside it. The host has all the uniforms' values in one buffer made once, and binds the place in it.
-- A stage has 12 uniform buffers. A shader without room for one more falls back to the first way, whose size is up to 63
+  data beside it. It may land on a word of the view itself, its last one where the browser clamps an index, and a read
+  there gives that word: Direct3D 12 drops the write and reads 0. Direct3D 11's views do the same as these. The host has all the uniforms' values in one buffer made once, and binds the place in it.
+- A stage has 12 uniform buffers, one of them kept for each texture a compute shader writes (it may become a buffer of
+  words, which needs its size). A shader without room for one more falls back to the first way, whose size is up to 63
   words too large. So does a geometry shader joined to its vertex shader.
 
 Typed buffers have a rule of their own (above). A shader without a structured or raw buffer has no such form. The form is

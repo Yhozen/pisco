@@ -24,6 +24,10 @@ is('a typed buffer, and a longer name', form(`${t4}${t9}x = t9[1u] + at4[1u] + t
 is('no such buffer', viewsAnywhere(`${t9}x = t9[1u];`), null);
 const cbs = (n) => Array.from({ length: n }, (x, k) => `@group(0) @binding(${k}) var<uniform> cb${k}: array<vec4<u32>, 4>;\n`).join('');
 is('a stage with 11 constant buffers has room for one', places(`${cbs(11)}${u3}${declared(3, 5, 'read_write', 'u5')}u3[0u] = u5[0u];`), '3/3,exact 3/5,length');
+const written = [0, 1, 2, 3, 4, 5, 6].map((k) => declared(3, k, 'read_write', `u${k}`)).join(''), image = '@group(3) @binding(7) var u7: texture_storage_2d<r32uint, write>;\n';
+const exacts = (code) => [...viewsAnywhere(code).places.values()].filter((x) => x === 'exact').length;
+is('5 constant buffers and 7 written ones', exacts(`${cbs(5)}${written}@compute fn main() { u0[0u] = 1u; }`), 7);
+is('and a texture that may take a uniform for its size', exacts(`${cbs(5)}${written}${image}@compute fn main() { u0[0u] = 1u; }`), 6);
 // ---- the range ----
 const TAIL = 65536;
 for (const size of [256, 4096, 1048576]) for (const stride of [4, 8, 32, 156, 160]) for (const first of [0, 1, 7, 8, 30, 485]) for (const count of [1, 6, 64, 500]) {

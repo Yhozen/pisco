@@ -457,7 +457,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   };
   // A form of a shader (how: what its name says was done to its translation, pipelines.js): all the shader says of
   // itself but the changes. Its WGSL is its own, kept, unless `base` is given: the shader whose WGSL it is worked out from
-  const formOf = (sh, how, code, changes, base) => withModule({ digest: sh.digest, info: sh.info, types: sh.types, buffers: sh.buffers, through: sh.through, firsts: sh.firsts, aliases: sh.aliases, numbers: sh.numbers, takes: sh.takes, gives: sh.gives, reads: sh.reads, stored: sh.stored, ...changes, name: `${sh.name}|${how}` }, code, base);
+  const formOf = (sh, how, code, changes, base) => withModule({ digest: sh.digest, info: sh.info, types: sh.types, buffers: sh.buffers, through: sh.through, firsts: sh.firsts, aliases: sh.aliases, numbers: sh.numbers, takes: sh.takes, gives: sh.gives, reads: sh.reads, feeds: sh.feeds, stored: sh.stored, ...changes, name: `${sh.name}|${how}` }, code, base);
   // (dir: the app's folder's URL, or a function from a name in it to a URL, null when it has none: a drive.json's)
   const fileAt = async (rel) => { const u = typeof dir === 'function' ? dir(rel) : dir + rel; return u ? fetchFile(u).catch(() => ({ ok: false })) : { ok: false }; };
   // A shader's translation: from the page's store when it keeps one (shaderStore: what earlier runs translated here,
@@ -548,14 +548,15 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   const placed = (sh) => {
     if (sh.placed) return sh.placed;
     const v = viewsAnywhere(sh.code); if (!v) return (sh.placed = sh);
+    const { places } = v, types = typesOf(v.code);   // (not v: what is made below would keep its text)
     const resources = sh.info.resources.flatMap((b) => {
-      const how = v.places.get(`${b.group}/${b.binding}`); if (!how) return [b];
+      const how = places.get(`${b.group}/${b.binding}`); if (!how) return [b];
       return [{ ...b, anywhere: how }, ...(how === 'exact' ? [{ kind: `${b.kind}first`, space: b.space, register: b.register, count: 1, resourceKind: 0, group: b.group, binding: b.binding + FIRST_SHIFT, ...(b.vis ? { vis: b.vis } : {}) }] : [])];
     });
     let of = null, last = null;   // (the WGSL it was worked out from, and it: until the module is made)
     const worked = () => { if (sh.code == null) return (of = last = null); if (of !== sh.code) { of = sh.code; last = viewsAnywhere(of).code; } return last; };
-    const f = formOf(sh, 'b', () => { const c = worked(); of = last = null; return c; }, { info: { ...sh.info, resources }, types: typesOf(v.code), again: sh.again }, sh);
-    Object.defineProperty(f, 'code', { get: worked, set: (c) => { sh.code = c; } });
+    const f = formOf(sh, 'b', () => { const c = worked(); of = last = null; return c; }, { info: { ...sh.info, resources }, types, again: sh.again }, sh);
+    Object.defineProperty(f, 'code', { get: worked, set: (c) => { sh.code = c; of = last = null; } });
     return (sh.placed = f);
   };
   const ofDirect3D12 = (p) => !p.spirv && !ofDirect3D11(p.id), unplaced = (sh) => sh && !sh.placed && sh.code == null;
@@ -1187,7 +1188,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     for (const n of stageNames(key)) {
       if (n === NO_OUTPUT) { stages.push(noOutput()); continue; }
       const [digest, v] = parseName(n); let sh = await shaderByDigest(digest); if (!sh) return null;
-      if (!(v.shift ? sh.shifted : sh)?.ready() && !(v.alias && sh.aliased?.get(v.alias)?.ready()) && !(await reload(sh))) return null;
+      const drawn = v.anywhere ? sh.placed : sh;   // (the form whose module there is, or none yet)
+      if (!(v.shift ? drawn?.shifted : drawn)?.ready() && !(v.alias && drawn?.aliased?.get(v.alias)?.ready()) && !(await reload(sh))) return null;
       // (Direct3D 12's: drawn in the form that is placed, if it has one. A record from before that form has names no draw
       // asks for: such a pipeline is not made, and goes out of the record)
       if (!eleven && !sh.info.spirv) {
@@ -1524,7 +1526,17 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (w.view) return { va: a ? a.va : null, desc: null };
       return { va: null, desc: (a && rr?.desc) || null };   // (fetch's own copy, written by nothing)
     };
-    const again = (fx) => { for (let j = 0; j < fx.length; j += 4) { const t = fx[j]; if (t === 0) useBuffer(fx[j + 1], fx[j + 2], fx[j + 3]); else if (t === 1) wrote(fx[j + 1], fx[j + 2], fx[j + 3]); else if (t === 2) syncTitleTexture(fx[j + 1]); else if (t === 3) wroteTexture(fx[j + 1]); else clearedFirst(fx[j + 1]); } };
+    const again = (fx) => { for (let j = 0; j < fx.length; j += 4) { const t = fx[j]; if (t === 0) useBuffer(fx[j + 1], fx[j + 2], fx[j + 3]); else if (t === 1) wrote(fx[j + 1], fx[j + 2], fx[j + 3]); else if (t === 2) syncTitleTexture(fx[j + 1]); else if (t === 3) wroteTexture(fx[j + 1]); else if (t === 4) clearedFirst(fx[j + 1]); else if (ownLevel(fx[j + 1], fx[j + 2], 1, fx[j + 3]) >= 0) ownRead = true; } };
+    // Of a view of a texture (`mips` levels from `mip`; part: [its first slice, how many], null: all), the lowest level
+    // that is one of the draw's targets, -1: none, or a dispatch (drawing: the draw's pipeline). Direct3D 12 allows such
+    // a view when the shader does not read that level or slice; WebGPU refuses the list. (ownRead: a view of one level
+    // was found to be one.) The depth of a pass that only reads it can be read
+    let drawing = null, ownRead = false;
+    const ownLevel = (r, mip, mips, part) => {
+      let l = -1; if (!drawing) return l;
+      const own = (t) => { if (t && t[1] === r.id && t[4] >= mip && t[4] < mip + mips && (!part || (t[6] >= part[0] && t[6] < part[0] + part[1])) && (l < 0 || t[4] < l)) l = t[4]; };
+      for (const t of st.rts) own(t); if (!drawing.early) own(st.dsv); return l;
+    };
     // a texture about to be read whose clear is still to be made (no draw into it came after the clear): the clear is
     // made now, or the draw reads what was there before it
     const clearedFirst = (r) => { if (clears.size) for (const key of clears.keys()) if (clearAt.get(key)?.r === r) { endPass(); flushClears(); return; } };
@@ -1617,7 +1629,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         r = f.r; from = f.offset; bytes = (r.size ?? r.gpu.size) - from; root = true;
       }
       const at = rangeFrom(r.gpu.size, from, bytes, how === 'exact'); if (!at) return null;
-      return { r, at, bind: { buffer: r.gpu, offset: at.offset, size: at.size, from, bytes, root } };
+      return { r, at, bind: { buffer: r.gpu, offset: at.offset, size: at.size, from, bytes, low: from, high: from + bytes, root } };
     };
     // Views of one buffer to be written, beside each other: Direct3D 12 allows it, and the ranges bound for them can
     // overlap (they start at multiples of 256), which WebGPU refuses. The smaller view is then a buffer of its own, its
@@ -1632,13 +1644,15 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       for (const k of written) {
         const x = got[k]; if (!x.root) continue;
         let end = x.from + x.bytes, next = -1; for (const j of written) { const y = got[j]; if (y.buffer === x.buffer && y.from > x.from && y.from < end) { end = y.from; next = j; } }
-        if (next >= 0) { const at = rangeFrom(x.buffer.size, x.from, end - x.from, list[k].anywhere === 'exact'); got[k] = { ...x, size: at.size, bytes: end - x.from }; once(`ends|${who(next, k)}`, `gpu: ${who(next, k)}: root views of one buffer: the one ends where the other begins`); }
+        if (next >= 0) { const at = rangeFrom(x.buffer.size, x.from, end - x.from, list[k].anywhere === 'exact'); got[k] = { ...x, size: at.size, bytes: end - x.from, high: end }; once(`ends|${who(next, k)}`, `gpu: ${who(next, k)}: root views of one buffer: the one ends where the other begins`); }
       }
       const refused = (j, k, why) => { lack = why; once(`aside|${who(j, k)}`, `gpu: ${who(j, k)}: ${why}`); return false; };
       const meet = (x, y) => x.buffer === y.buffer && x.offset < y.offset + y.size && y.offset < x.offset + x.size;
       for (let m = 1; m < written.length; m++) for (let l = 0; l < m; l++) {
         const j = written[l], k = written[m], x = got[k], y = got[j]; if (!meet(x, y)) continue;
-        if (x.from < y.from + y.bytes && y.from < x.from + x.bytes) return refused(j, k, 'two written views of the same bytes');
+        // (low, high: the view's own bytes. Two that share a 4-byte word and no byte have elements smaller than that, and a
+        // shader's store to those writes nothing here: the word copied back is the one that was there)
+        if (x.low < y.high && y.low < x.high) return refused(j, k, 'two written views of the same bytes');
         if (bp !== 1) return refused(j, k, 'two written views side by side in one buffer, in a draw');
       }
       for (let m = 1; m < written.length; m++) for (let l = 0; l < m; l++) {
@@ -1663,7 +1677,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         if (plan.atRs === rs) at = plan.atOf;   // (the root signature the last draw had: its locations, no lookup)
         else { const locs = plan.locs ??= new Map(); at = locs.get(rs); if (!at) { at = list.map(({ b, vis }) => locate(rs, b.kind, b.space, b.register, vis)); locs.set(rs, at); } plan.atRs = rs; plan.atOf = at; }
       }
-      const memo = plan.memo ??= []; rec = null;
+      const memo = plan.memo ??= []; rec = null; drawing = bp === 0 ? pl : null; ownRead = false;
       lack = 'a binding is missing'; if (plan.cbs && !constants(plan.cbs, plan.layouts[plan.cbs.group], bp)) return null;
       for (let k = 0; k < list.length; k++) {
         const w = at ? at[k] : null, m = memo[k];
@@ -1764,12 +1778,11 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
               // the target's level. It rests on the targets, so nothing of it is kept, for a dispatch neither, whose
               // descriptor a draw may have next)
               let levels = mips;
-              if (kind === 'srv' && !copied && mips > 1 && r.flags & 3 && !ofDirect3D11(r.id)) {
-                rec.no = true; let l = -1;
-                const own = (t) => { if (t && t[1] === d[1] && t[4] >= d[4] && t[4] < d[4] + mips && (r.dim === 3 || !shape.slices || (t[6] >= d[6] && t[6] < d[6] + shape.slices)) && (l < 0 || t[4] < l)) l = t[4]; };
-                if (bp === 0) { for (const t of st.rts) own(t); own(st.dsv); }
-                if (l > d[4]) { levels = l - d[4]; if (l + 1 < d[4] + mips) once(`own|${stg.digest}|${b.register}`, `gpu: shader ${stg.digest} draws into level ${l} of the texture it reads as t${b.register} (${r.format} ${r.width}x${r.height}): of its view, levels ${d[4]} to ${d[4] + mips - 1}, it can read those above`); }
-                else if (l === d[4] && !isDepth(r.format)) { lack = 'a texture read from the level the draw is into'; once(`own|${stg.digest}|${b.register}`, `gpu: shader ${stg.digest} reads t${b.register} from the level it draws into (${r.format} ${r.width}x${r.height}, level ${l} of a view of ${mips}): not drawn`); rec = null; return null; }
+              if (kind === 'srv' && !copied && r.flags & 3 && !ofDirect3D11(r.id)) {
+                const part = r.dim === 3 || !shape.slices ? null : [d[6], shape.slices], l = ownLevel(r, d[4], mips, part);
+                if (mips > 1) rec.no = true; else rec.push(5, r, d[4], part);   // (one level: found again at each draw that has the view)
+                if (l === d[4]) ownRead = true;
+                else if (l > d[4]) { levels = l - d[4]; if (l + 1 < d[4] + mips) once(`own|${stg.digest}|${b.register}`, `gpu: shader ${stg.digest} draws into level ${l} of the texture it reads as t${b.register} (${r.format} ${r.width}x${r.height}): of its view, levels ${d[4]} to ${d[4] + mips - 1}, it can read those above`); }
               }
               resource = view(c, { format: copied ? c.format : f, dim: dimension, mip: d[4], mips: kind === 'uav' ? 1 : levels, slice: d[6], slices: shape.slices, aspect: !copied && isDepth(r.format) ? 'depth-only' : 'all' });
             }
@@ -1784,7 +1797,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
             useBuffer(r, off, size || undefined); if (writes) wrote(r, off, size || undefined);
             resource = { buffer: r.gpu, offset: off, size: Math.ceil(Math.min(size || r.size - off, r.size - off) / 4) * 4 };
             if (uniform && !(resource = asUniform(stg, b, uniform, r, off, resource.size))) return null;
-            if (at && writes && size) { const skip = at.first - at.first % 4; resource.from = off + skip; resource.bytes = resource.size - skip; }   // (for setAside: whole words)
+            if (at && writes && size) { const skip = at.first - at.first % 4; resource.from = off + skip; resource.bytes = resource.size - skip; resource.low = off + at.first; resource.high = off + resource.size - at.tail; }   // (for setAside: whole words, and the view's own bytes)
           }
         } else if (rr?.va) { const f = bufferAt(rr.va); if (f) { if (writes) wrote(f.r); resource = { buffer: f.r.gpu, offset: f.offset }; if (uniform && !(resource = asUniform(stg, b, uniform, f.r, f.offset, Math.min(uniform, f.r.gpu.size - f.offset)))) return null; } }
         // a null view (a slot Direct3D 11 left empty, a null descriptor) reads zeros: a texture or buffer of zeros
@@ -1800,6 +1813,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         memo[k] = fx.no || w?.constants !== undefined ? null : { epoch: resEpoch, rs, bp, va: src.va, desc: src.desc, resource, fx, hk };
         if (memo[k] && hk >= 0) { const t = list[k].table; if (t.epoch === resEpoch) { if (t.all.size >= DESC_PLACES) t.all.clear(); t.all.set(hk, memo[k]); t.places[hk & DESC_PLACES - 1] = memo[k]; } }
       }
+      // (a texture read from the level and slice the draw is into: the draw is left out, or the whole list would be)
+      if (ownRead) { lack = 'a texture read from the level the draw is into'; once(`own|${pl.name}`, `gpu: shaders ${list.length ? [...new Set(list.map((x) => x.stg.digest))].join(' and ') : '?'}: ${lack}: not drawn`); return null; }
       // (a buffer bound to be written is not bound to be read at the same time: Direct3D 11 takes the read view away, which
       // then reads zeros, and WebGPU refuses the two together)
       if (plan.writesBuffers && !pl.stages[0].info.spirv) for (let k = 0; k < list.length; k++) {

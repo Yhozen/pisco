@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # fixtures/d3d12/build.sh [out dir, default out/d3d12]: copy.c and lists.c, Direct3D 12 programs of our own (lists.c
-# writes its compute shader with ../d3d11-many/sm4.h: no shader compiler), as 64-bit Windows programs, copy.exe and
+# writes its shaders with ../d3d11-many/sm4.h: no shader compiler), as 64-bit Windows programs, copy.exe and
 # lists.exe. Nothing it makes goes into the repository. Environment: MINGW (llvm-mingw folder).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); out=${1:-$here/../../out/d3d12}; mkdir -p "$out"

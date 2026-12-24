@@ -151,6 +151,8 @@ export function viewsAnywhere(code) {
     .filter((b) => !new RegExp(`\\b${b.name}_(?:view|size)\\b`).test(code));
   if (!found.length) return null;
   let room = MAX_UNIFORM - (code.match(/^@group\(\d\) @binding\(\d+\) var<uniform>/gm) || []).length;
+  // (a compute shader's texture that is written may become words, which have a uniform for their size: texelWords)
+  if (code.includes('@compute')) room -= (code.match(/ var u\d+: texture_storage_/g) || []).length;
   for (const b of [...found.filter((x) => x.written), ...found.filter((x) => !x.written && x.sized)]) if (room > 0 && b.binding < GEOMETRY_SHIFT) { b.exact = true; room--; }
   const by = new Map(found.map((b) => [b.name, b])), at = new RegExp(`\\b(${found.map((b) => b.name).join('|')})\\[`, 'g');
   const placed = (text) => {
