@@ -1081,7 +1081,7 @@ IMP(kernel32, ReadConsoleW) { SET_LAST_ERROR(6); RET(0); }   // there is no cons
 IMP(kernel32, FreeLibraryAndExitThread) { rt_thread_exit(c, (u32)ARG(1)); }   // the library stays
 
 // ---- what this machine does not have, answered as Windows answers when it is not there, so the caller's fallback
-// runs: other processes, pipes, completion ports, change notifications for folders, links, the
+// runs: other processes, pipes, change notifications for folders, links, the
 // thread pool's timers and waits, other threads' contexts and the toolhelp list of threads ----
 IMP(kernel32, CreateProcessW) { char *n = ARG(1) ? rt_narrow(GWSTR(ARG(1))) : ARG(0) ? rt_narrow(GWSTR(ARG(0))) : strdup(""); rt_log("kernel32: CreateProcess \"%s\": other programs are not started", n); free(n); SET_LAST_ERROR(2); RET(0); }
 IMP(kernel32, GetExitCodeProcess) { SET_LAST_ERROR(6); RET(0); }
@@ -1096,12 +1096,13 @@ IMP(kernel32, CreatePipe) { SET_LAST_ERROR(50); RET(0); }
 // (ERROR_NOT_SUPPORTED) rather than block the thread for ever; reads and writes find no client (ERROR_PIPE_LISTENING)
 enum { PIPE_FD = -3 };
 IMP(kernel32, CreateNamedPipeW) {   // (name, open mode, pipe mode, instances, out size, in size, timeout, security)
-  Object *o = rt_object_new(OBJ_FILE); o->fd = PIPE_FD;
+  Object *o = rt_object_new(OBJ_FILE); o->fd = PIPE_FD; if ((u32)ARG(1) & 0x40000000) o->modes = FILE_OVERLAPPED;
   char *n = rt_narrow(GWSTR(ARG(0))); snprintf(o->name, sizeof o->name, "%s", n); free(n);
   RET(rt_handle_new(o));
 }
 IMP(kernel32, ConnectNamedPipe) {   // (pipe, OVERLAPPED *)
   Object *o = rt_handle_get(ARG(0)); if (!o || o->type != OBJ_FILE || o->fd != PIPE_FD) { SET_LAST_ERROR(6); RET(0); return; }
+  if (ARG(1)) MP(ARG(1)) = 0x103;   // STATUS_PENDING, which GetOverlappedResult reads
   SET_LAST_ERROR(ARG(1) ? 997 : 50); RET(0);   // ERROR_IO_PENDING, ERROR_NOT_SUPPORTED
 }
 // (pipe, buffer, size, &read, &available, &left): a named pipe with no client, ERROR_BAD_PIPE (Wine's answer for a
@@ -1110,10 +1111,6 @@ IMP(kernel32, PeekNamedPipe) {
   Object *o = rt_handle_get(ARG(0)); int named = o && o->type == OBJ_FILE && o->fd == PIPE_FD;
   SET_LAST_ERROR(named ? 230 : 6); RET(0);
 }
-IMP(kernel32, CreateIoCompletionPort) { SET_LAST_ERROR(50); RET(0); }
-IMP(kernel32, GetQueuedCompletionStatus) { SET_LAST_ERROR(6); RET(0); }
-IMP(kernel32, PostQueuedCompletionStatus) { SET_LAST_ERROR(6); RET(0); }
-IMP(kernel32, GetOverlappedResult) { SET_LAST_ERROR(6); RET(0); }
 IMP(kernel32, CancelIo) { SET_LAST_ERROR(6); RET(0); }
 // no device answers a control code: ERROR_INVALID_FUNCTION, as a file system does for one it does not know
 IMP(kernel32, DeviceIoControl) { SET_LAST_ERROR(1); RET(0); }

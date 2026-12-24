@@ -47,6 +47,7 @@ static u64 open_file(Cpu *c, const char *name, u32 access, u32 disposition, u32 
   if (vfs_is_dir(f) && !(flags & 0x02000000)) { vfs_close(f); SET_LAST_ERROR(5); return INVALID; } // FILE_FLAG_BACKUP_SEMANTICS
   Object *o = rt_object_new(OBJ_FILE); o->vf = f;
   o->delete_on_close = (flags & 0x04000000) != 0; // FILE_FLAG_DELETE_ON_CLOSE
+  if (flags & 0x40000000) o->modes = FILE_OVERLAPPED;
   SET_LAST_ERROR(err);
   static int files = -1; if (files < 0) { const char *e = getenv("SW_FILES"); files = e && *e == '1'; }
   if (files) rt_log("file %s", name);   // SW_FILES=1: every file an app opens, to set against Wine's +file trace
@@ -61,13 +62,16 @@ IMP(kernel32, CreateFile2) { // (name, access, share, disposition, CREATEFILE2_E
 // OVERLAPPED: Internal (the status), InternalHigh (the bytes), Offset, OffsetHigh, hEvent. The offset is where the
 // read or write starts, whatever the file's own position, and in one step with it: two threads read one handle at
 // offsets of their own. A write at an offset of all ones is at the end of the file, as Windows has it (VFS_END is that
-// value). It has ended when the call returns, so the status, the bytes and the event say so at once
+// value). It has ended when the call returns, so the status, the bytes and the event say so at once, and the file's
+// completion port has its packet: not for a call that failed, nor with bit 0 of the event's handle set
 #define OV_OFFSET(ov) M64((ov) + 2 * PTR_SIZE)
-static void overlapped_end(u64 ov, u32 status, u64 bytes) {
+__attribute__((weak)) void rt_port_file_done(Object *file, u64 ov, u32 bytes);   // rt/windows/ioport.c, in the bases that have it
+static void overlapped_end(Object *o, u64 ov, u32 status, u64 bytes) {
   if (!ov) return;
   MP(ov) = status; MP(ov + PTR_SIZE) = bytes;
-  u64 h = MP(ov + 2 * PTR_SIZE + 8) & ~1ull; Object *e = h ? rt_handle_get(h) : 0;   // (bit 0: no completion packet)
+  u64 ev = MP(ov + 2 * PTR_SIZE + 8), h = ev & ~1ull; Object *e = h ? rt_handle_get(h) : 0;
   if (e) { pthread_mutex_lock(&rt_wait_lock); e->signaled = 1; rt_signal(); pthread_mutex_unlock(&rt_wait_lock); }
+  if (!status && !(ev & 1) && rt_port_file_done) rt_port_file_done(o, ov, (u32)bytes);
 }
 IMP(kernel32, ReadFile) {
   Object *o = file_of(c, ARG(0)); if (!o) { RET(0); return; }
@@ -75,7 +79,7 @@ IMP(kernel32, ReadFile) {
   s64 n = !o->vf ? rt_file_read(o->fd, (void *)GP(ARG(1)), (u32)ARG(2)) : ARG(4) ? vfs_read_at(o->vf, OV_OFFSET(ARG(4)), (void *)GP(ARG(1)), (u32)ARG(2)) : vfs_read(o->vf, (void *)GP(ARG(1)), (u32)ARG(2));
   if (ARG(3)) M32(ARG(3)) = n < 0 ? 0 : (u32)n;
   int eof = ARG(4) && o->vf && !n && (u32)ARG(2);   // with an OVERLAPPED the end of the file is an error
-  overlapped_end(ARG(4), eof ? 0xC0000011u : n < 0 ? 0xC0000185u : 0, n < 0 ? 0 : (u64)n);   // STATUS_END_OF_FILE, STATUS_IO_DEVICE_ERROR
+  overlapped_end(o, ARG(4), eof ? 0xC0000011u : n < 0 ? 0xC0000185u : 0, n < 0 ? 0 : (u64)n);   // STATUS_END_OF_FILE, STATUS_IO_DEVICE_ERROR
   if (eof) { SET_LAST_ERROR(38); RET(0); return; }   // ERROR_HANDLE_EOF
   RET(n >= 0);
 }
@@ -84,7 +88,7 @@ IMP(kernel32, WriteFile) {
   if (!o->vf && o->fd == -3) { if (ARG(3)) M32(ARG(3)) = 0; SET_LAST_ERROR(536); RET(0); return; }   // a pipe with no client (rt/windows-x64/desktop.c): ERROR_PIPE_LISTENING
   s64 n = !o->vf ? rt_file_write(o->fd, (void *)GP(ARG(1)), (u32)ARG(2)) : ARG(4) ? vfs_write_at(o->vf, OV_OFFSET(ARG(4)), (void *)GP(ARG(1)), (u32)ARG(2)) : vfs_write(o->vf, (void *)GP(ARG(1)), (u32)ARG(2));
   if (ARG(3)) M32(ARG(3)) = n < 0 ? 0 : (u32)n;
-  overlapped_end(ARG(4), n < 0 ? 0xC000007Fu : 0, n < 0 ? 0 : (u64)n);   // STATUS_DISK_FULL
+  overlapped_end(o, ARG(4), n < 0 ? 0xC000007Fu : 0, n < 0 ? 0 : (u64)n);   // STATUS_DISK_FULL
   if (n < 0 && o->vf) SET_LAST_ERROR(112);   // ERROR_DISK_FULL: no room for a file that long
   RET(n >= 0);
 }
