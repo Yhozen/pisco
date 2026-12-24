@@ -18,7 +18,7 @@
 import { GPU } from './cmd.gen.js';
 import { readShader, readSampler, readPipeline, readPass, readViewport, readDraw } from './records.js';
 
-export function startExplicit({ device, g, res, view, writeBuf, log, stats, sent = () => {}, tables, texelBytes, renamed = () => {}, aniso = 0, before = false, ring, budget, pipes }) {
+export function startExplicit({ device, g, res, view, writeBuf, log, stats, sent = () => {}, tables, texelBytes, renamed = () => {}, aniso = 0, before = false, ring, budget, pipes, wroteTexture = () => {} }) {
   const { FORMATS, VERTEX_FORMATS, BLEND, BLEND_OP, COMPARE, STENCIL_OP, TOPOLOGY, ADDRESS } = tables;
   const shaders = new Map(), samplers = new Map(), pipelines = new Map(), layouts = new Map();
   const align = device.limits.minUniformBufferOffsetAlignment;
@@ -225,8 +225,8 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, sent
   function writeTexture(at) {
     const w = g.u32, i = at / 4, r = res.get(w[i]);
     if (!r || r.dim === 0) return skip('a write to a texture that does not exist');
-    r.gen = (r.gen ?? 0) + 1;   // (its writes counted: backend.js makes a copy of it in another format again after one)
     const width = w[i + 5], height = w[i + 6], depth = w[i + 7], pitch = w[i + 8];
+    if (depth > 1) wroteTexture(r); else wroteTexture(r, w[i + 1], w[i + 4]);   // (counted: backend.js makes a copy of it in another format again after one)
     if ((r.scale || 1) > 1) return writeScaled(r, w[i + 2], w[i + 3], width, height, pitch, new Uint8Array(g.buf, at + 36, pitch * height));
     if (used.has(r)) { flush(); n.orderedFlushes++; }
     // (a block-compressed format's rows are rows of blocks: the record holds a quarter of pitch * height, and four

@@ -399,7 +399,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   if (policy.unknown) log(`gpu: pipelines=${policy.unknown} is not a policy (wait, skip, or milliseconds): waiting`);
   else if (policy.name !== 'wait') log(`gpu: a draw whose pipeline is not made ${policy.budget ? `is waited for until ${policy.budget} ms after the last frame, then skipped` : 'is skipped'} until it is (pipelines=${policy.name})`);
 
-  const explicit = startExplicit({ device, g, res, view, writeBuf, log, stats, sent: book.count, renamed: () => resEpoch++, tables: { FORMATS, VERTEX_FORMATS, BLEND, BLEND_OP, COMPARE, STENCIL_OP, TOPOLOGY, ADDRESS }, texelBytes, aniso, before, ring, budget, pipes: pipeStats });
+  const explicit = startExplicit({ device, g, res, view, writeBuf, log, stats, sent: book.count, renamed: () => resEpoch++, tables: { FORMATS, VERTEX_FORMATS, BLEND, BLEND_OP, COMPARE, STENCIL_OP, TOPOLOGY, ADDRESS }, texelBytes, aniso, before, ring, budget, pipes: pipeStats, wroteTexture: (r, mip, layer) => wroteTexture(r, mip, layer) });
 
   // ---- shaders and pipelines ----
   // A shader's module, made when a pipeline first needs it (a Direct3D 11 pixel shader's own never is: its pipelines
@@ -589,7 +589,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     if (rec) rec.no = true;
     if (!r.asFloat) {
       const dim = r.dim === 3 ? '3d' : '2d';
-      r.asFloat = { gpu: device.createTexture({ size: { width: r.width, height: r.height, depthOrArrayLayers: r.depth }, format: floatOfDepth, mipLevelCount: r.mips, dimension: dim, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT }), views: new Map(), format: floatOfDepth, gen: -1, parts: [] };
+      r.asFloat = { gpu: device.createTexture({ size: { width: r.width, height: r.height, depthOrArrayLayers: r.depth }, label: 'depth as float', format: floatOfDepth, mipLevelCount: r.mips, dimension: dim, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT }), views: new Map(), format: floatOfDepth, gen: -1, parts: [] };
     }
     const c = r.asFloat;
     if (c.gen === (r.gen ?? 0)) return c;
@@ -638,7 +638,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   const floatAsDepth = (r, enc, before) => {
     if (rec) rec.no = true;
     if (!r.asDepth) {
-      r.asDepth = { gpu: device.createTexture({ size: { width: r.gpu.width, height: r.gpu.height, depthOrArrayLayers: r.depth }, format: 'depth32float', mipLevelCount: r.mips, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT }), views: new Map(), format: 'depth32float', gen: -1, parts: [] };
+      r.asDepth = { gpu: device.createTexture({ size: { width: r.gpu.width, height: r.gpu.height, depthOrArrayLayers: r.depth }, label: 'float as depth', format: 'depth32float', mipLevelCount: r.mips, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT }), views: new Map(), format: 'depth32float', gen: -1, parts: [] };
     }
     const c = r.asDepth;
     if (c.gen === (r.gen ?? 0)) return c;
@@ -735,7 +735,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // counts as a write of each of its targets, and a binding a shader may write it through as one.
   // A write of one level and layer says which (r.parts; r.whole: the last write of all), so that a copy level by level
   // (depthAsFloat) makes only those again: Shadow of the Tomb Raider draws the levels of its small depth buffers one
-  // from the other. depth: false for a write of the stencil alone
+  // from the other. depth: false for a write of the stencil alone. Every write is counted here, those of the explicit
+  // records too: r.gen alone does not say what was written
   const wroteTexture = (r, mip = -1, layer = 0, depth = true) => {
     if (!r || !r.dim) return;
     const g = r.gen = (r.gen ?? 0) + 1; if (!depth) return;
@@ -2521,7 +2522,7 @@ ${body}  let sum = ${taps.join('\n    + ')};
   const record = async (op, at, n) => {
     switch (op) {
     case GPU.R_RESOURCE: createResource(words(g, at, Math.min(n >> 2, 15))); break;
-    case GPU.R_DESTROY: { const r = res.get(g.u32[at / 4]); if (r) { res.delete(r.id); resEpoch++; book.destroyed(r); const k = vas.findIndex((e) => e[2] === r); if (k >= 0) vas.splice(k, 1); const gpu = r.gpu, uniforms = r.asUniform; if (uniforms) device.queue.onSubmittedWorkDone().then(() => { for (const c of uniforms.values()) c.buffer.destroy(); }); if (!explicit.retire(r)) device.queue.onSubmittedWorkDone().then(() => { gpu.destroy(); for (const t of r.texelBuffers?.values() ?? []) { t.words.buffer.destroy(); t.size.buffer.destroy(); } for (const c of r.copies?.values() ?? []) { c.gpu.destroy(); c.words?.destroy(); for (const w of c.copies?.values() ?? []) w.gpu.destroy(); } }); } break; }
+    case GPU.R_DESTROY: { const r = res.get(g.u32[at / 4]); if (r) { res.delete(r.id); resEpoch++; book.destroyed(r); const k = vas.findIndex((e) => e[2] === r); if (k >= 0) vas.splice(k, 1); const gpu = r.gpu, uniforms = r.asUniform; if (uniforms) device.queue.onSubmittedWorkDone().then(() => { for (const c of uniforms.values()) c.buffer.destroy(); }); if (!explicit.retire(r)) device.queue.onSubmittedWorkDone().then(() => { gpu.destroy(); r.asFloat?.gpu.destroy(); r.asDepth?.gpu.destroy(); for (const t of r.texelBuffers?.values() ?? []) { t.words.buffer.destroy(); t.size.buffer.destroy(); } for (const c of r.copies?.values() ?? []) { c.gpu.destroy(); c.words?.destroy(); for (const w of c.copies?.values() ?? []) w.gpu.destroy(); } }); } break; }
     case GPU.R_ROOTSIG: { const id = g.u32[at / 4], len = g.u32[at / 4 + 1]; rootsigs.set(id, parseRootSignature(g.copy(at + 8, len))); break; }
     case GPU.R_PSO: createPSO(at, n); { const p = psos.get(g.u32[at / 4]); if (p && !rootsigs.get(p.rootId) && p.vsBytes && !p.spirv) { p.rootId = -p.id; rootsigs.set(p.rootId, parseRootSignature(p.vsBytes)); } if (p) delete p.vsBytes; } break;
     case GPU.R_EXECUTE: await execute(at + 4, n - 4); break;

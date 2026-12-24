@@ -556,7 +556,7 @@
 #            five formats, compute shaders integers into textures of four, and atomics; numbers of another kind than
 #            the view's are stored and read; a volume of blocks is read; nine views of other formats
 #            are read, by loads and through a filter, and a stencil; a depth buffer's levels and layers, of which only
-#            those written since are copied; all read back and compared
+#            those written since are copied; float textures compared as depths after each kind of write; all read back and compared
 #            (needs Chrome too)
 #   d3d11pipes  tests/gfx/d3d11-pipes.sh: a Direct3D 11 program that keeps meeting new pipeline states, as a game does
 #            while it plays (docs/rendering.md#pipelines), on fixtures/d3d11-pipes, for both widths: 400 pipelines
