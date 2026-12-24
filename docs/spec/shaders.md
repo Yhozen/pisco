@@ -204,8 +204,9 @@ pass as one use of each buffer, and refuses every command of a list in which a p
 - **Written and read in one draw.** A buffer bound at `u<n>` of the draw or dispatch and at `t<m>` too: the read view
   reads zeros, and the log names the shader and both registers once. Direct3D 11 takes the read view away as soon as
   the buffer is bound to be written, and its slot stays empty until the app sets it again; here it is only empty for
-  the draws and dispatches that have both. Not done: a buffer that one draw both writes and takes vertices, indices or
-  arguments from. WebGPU refuses that list.
+  the draws and dispatches that have both. A vertex buffer in a slot that the pipeline does not have is not bound, so
+  it may be written. Not done: a buffer that one draw both writes and takes vertices, indices or arguments from.
+  WebGPU refuses that list.
 - **Nothing bound.** An empty `t<n>` reads zeros, also after a shader has stored something at an empty `u<n>`.
 
 `tests/run.sh d3d11writes d3d11writesgfx` checks it.

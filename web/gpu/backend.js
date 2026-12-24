@@ -1763,7 +1763,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const use = (b, how) => { if (!b || !drawWrites.has(b)) return; const was = passUse.get(b); if (was && was !== how) cut = true; uses[n++] = b; uses[n++] = how; };
       for (let k = 0; k < list.length; k++) use(got[k]?.buffer, list[k].writes ? 2 : 1);
       if (cbs) for (const b of cbs.bufs) use(b, 1);
-      for (const vb of st.vbs) if (vb) { const f = vb.epoch === resEpoch && vb.f ? vb.f : vertexPlace(vb); if (f) use(f.r.gpu, 1); }   // (one bound since the last draw has no place yet)
+      for (let s = 0; s < pl.vertexBuffers && s < st.vbs.length; s++) { const vb = st.vbs[s]; if (!vb) continue; const f = vb.epoch === resEpoch && vb.f ? vb.f : vertexPlace(vb); if (f) use(f.r.gpu, 1); }   // (one bound since the last draw has no place yet)
       if (indexed) use(ib.at.r.gpu, 1);
       if (indirect) use(indirect[0].gpu, 1);
       if (cut) { if (pass) stats.bufferCuts = (stats.bufferCuts || 0) + 1; endPass(); }
@@ -1794,7 +1794,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       // from, below one it does, is still a slot WebGPU wants set)
       let vbSet = 0;   // (a bit a slot)
       if (pl.numbers) movedOf(pl, indexed, args, indirect); else moved[0] = moved[1] = 0;
-      for (let s = 0; s < st.vbs.length; s++) {
+      // (a slot past the pipeline's is not set: a buffer left there, as Direct3D 11's records leave one the app took away,
+      // would count as read, and this draw may write it)
+      for (let s = 0; s < pl.vertexBuffers && s < st.vbs.length; s++) {
         const vb = st.vbs[s]; if (!vb) continue;
         const f = vertexPlace(vb); if (!f) continue;
         const size = Math.min(vb.size, f.r.gpu.size - f.offset), step = pl.steps[s], d = step ? moved[step - 1] * vb.stride : 0;
