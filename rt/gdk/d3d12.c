@@ -123,6 +123,9 @@ static void *obj_new(int cls, size_t size, int flavour) {
 Obj *d3d12_obj(u64 p) { Obj *o = (Obj *)GP(p); return p && o->magic == OMAGIC ? o : 0; }
 u32 d3d12_id_of(u64 p) { Obj *o = d3d12_obj(p); return o ? o->id : 0; }
 #define THIS(T) T *self = (T *)GP(ARG(0))
+// a use of a method that is not done here: SW_STRICT=1 stops, as at a method that is not there (rt/process.c); else said once
+#define unanswered(...) do { static int told; const char *e = getenv("SW_STRICT"); \
+  if (e && *e == '1') rt_fatal("d3d12: not implemented: " __VA_ARGS__); if (!told++) rt_log("d3d12: not implemented: " __VA_ARGS__); } while (0)
 static int iid_is(u64 riid, const char *s) { u8 g[16]; return riid && parse_guid(s, g) && !memcmp((void *)GP(riid), g, 16); }
 static int has_iid(int cls, u64 riid) {
   const D3dLayout *l = layout_of(cls);
@@ -503,6 +506,17 @@ IMP(d3d12, Device_CreateQueryHeap) { // ({type, count, node}, riid, ppv)
   Obj *d = d3d12_obj(ARG(0)); QueryHeap *q = obj_new(C_QUERYHEAP, sizeof(QueryHeap), d->console);
   q->type = M32(ARG(1)); q->count = M32(ARG(1) + 4); RET(d3d12_give(&q->o, ARG(2), ARG(3)));
 }
+// (desc {bytes a command, argument count, arguments (16 bytes each, the kind first), node}, root signature, riid, ppv):
+// one argument, a draw, an indexed draw or a dispatch (kinds 0, 1, 2). A signature that also sets root arguments or
+// buffers has no word in a list
+IMP(d3d12, Device_CreateCommandSignature) {
+  Obj *d = d3d12_obj(ARG(0)); u64 desc = ARG(1); u32 stride = M32(desc), n = M32(desc + 4), kind = n ? M32(M64(desc + 8)) : ~0u;
+  static const u32 least[3] = {16, 20, 12};
+  if (n != 1 || kind > 2) { unanswered("CreateCommandSignature with %u arguments, the first of kind %u", n, kind); if (ARG(4)) M64(ARG(4)) = 0; RET(E_NOTIMPL); return; }
+  if (stride < least[kind]) { if (ARG(4)) M64(ARG(4)) = 0; RET(E_INVALIDARG); return; }
+  CmdSig *s = obj_new(C_CMDSIG, sizeof(CmdSig), d->console); s->kind = kind; s->stride = stride;
+  RET(d3d12_give(&s->o, ARG(3), ARG(4)));
+}
 IMP(d3d12, Device_SetDebugFlagsX) { RET(S_OK); }
 IMP(d3d12, Device_SerializePipelineStateX) { RET(0x80070005u); } // E_ACCESSDENIED: no console pipeline cache here
 // page pools (#74 RegisterPagePoolX(address, pages, &id), #75 UnregisterPagePoolX(id)): memory is already the GPU's
@@ -735,6 +749,22 @@ IMP(d3d12, CommandList_ClearRenderTargetView) { // (handle, color[4], rect count
 }
 IMP(d3d12, CommandList_ClearDepthStencilView) { // (handle, flags, depth (xmm3), stencil, rect count, rects)
   LIST; u32 *p = d3d12_emit(self, GPU_L_CLEAR_DSV, 11); copy_desc(p, ARG(1)); p[8] = (u32)ARG(2); { float dz = X[3].ps[0]; memcpy(p + 9, &dz, 4); } p[10] = (u8)ARG(4);
+}
+// (GPU handle, CPU handle, resource, values[4], rect count, rects): the whole view (web/gpu: a texture's in passes that
+// clear it, a buffer's filled). The descriptor is copied now, as a render target's: the heap may change
+static void clear_uav(Cpu *c, u32 is_float) {
+  LIST; if ((u32)ARG(5)) unanswered("ClearUnorderedAccessView of %u rectangles", (u32)ARG(5));
+  u32 *p = d3d12_emit(self, GPU_L_CLEAR_UAV, 13); copy_desc(p, ARG(2)); memcpy(p + 8, (void *)GP(ARG(4)), 16); p[12] = is_float;
+}
+IMP(d3d12, CommandList_ClearUnorderedAccessViewUint) { clear_uav(c, 0); }
+IMP(d3d12, CommandList_ClearUnorderedAccessViewFloat) { clear_uav(c, 1); }
+// (signature, most commands, arguments, offset, count buffer, its offset): the arguments stay on the GPU
+IMP(d3d12, CommandList_ExecuteIndirect) {
+  LIST; Obj *so = d3d12_obj(ARG(1)); CmdSig *s = so && so->cls == C_CMDSIG ? (CmdSig *)so : 0; if (!s) return;
+  if (ARG(5)) { unanswered("ExecuteIndirect with a count buffer"); return; }
+  static const u32 op[3] = {GPU_L_DRAW_INDIRECT, GPU_L_DRAW_INDEXED_INDIRECT, GPU_L_DISPATCH_INDIRECT};
+  u64 at = ARG(4); u32 id = d3d12_id_of(ARG(3));
+  for (u32 i = 0; i < (u32)ARG(2); i++, at += s->stride) { u32 *p = d3d12_emit(self, op[s->kind], 3); p[0] = id; p[1] = (u32)at; p[2] = (u32)(at >> 32); }
 }
 IMP(d3d12, CommandList_DiscardResource) {}
 IMP(d3d12, CommandList_SetMarker) {}

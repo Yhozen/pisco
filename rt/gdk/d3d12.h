@@ -29,6 +29,7 @@ typedef struct { Obj o; u32 dim, format, height, depth, mips, samples, flags, he
 typedef struct { Obj o; u32 type, count, flags; u64 storage; } DescHeap;
 typedef struct { Obj o; u32 type, cpu_page; u64 size, va; } HeapObj; // va: its memory (console: every heap has some)
 typedef struct { Obj o; u32 type, count; } QueryHeap;
+typedef struct { Obj o; u32 kind, stride; } CmdSig; // kind: D3D12_INDIRECT_ARGUMENT_TYPE (0 draw, 1 indexed draw, 2 dispatch)
 typedef struct { Obj o; } Simple;
 
 
