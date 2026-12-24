@@ -248,8 +248,9 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   `tools/gen-vulkan-layout.py`): Vulkan 1.1, one device on WebGPU, memory in guest memory, buffers and images as
   the ring's resources, command buffers (and secondary ones), copies, fills, updates and clears, fences, binary and
   timeline semaphores, events; pipelines from SPIR-V, descriptor sets, render passes, draws, dispatches, queries,
-  blits (VK2); the surface and the swapchain on the page (VK3). `tests/run.sh vulkan`: the four fixtures print in
-  Node and Chrome what MoltenVK and SwiftShader print, and Chrome's shots are their pictures.
+  blits (VK2); the surface and the swapchain on the page (VK3). `tests/run.sh vulkan` (a
+  default step, so on every pull request too, with SwiftShader): the six fixtures print in Node and Chrome what
+  MoltenVK and SwiftShader print, and Chrome's shots are their pictures.
 - **vkQuake** ([vkquake.md](vkquake.md)): a public Vulkan game (SDL3, MSVC, the UCRT) from its recipe plays its three
   demos in Node, strict, windowed or full screen. In Chrome it shows the first demo's world (67 of its 77 SPIR-V
   modules translate; the other 10 need features the device does not report): about 110 frames a second on the

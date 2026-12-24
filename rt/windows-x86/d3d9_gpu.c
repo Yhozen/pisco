@@ -444,9 +444,10 @@ static u32 fan_indices(u32 triangles) {
   write_buffer(fan_buffer, 0, (const u8 *)ix, 6 * n, GPU_WRITE_ORDERED); free(ix);
   return fan_buffer;
 }
-// An indexed fan: its list, written out for this draw
-static u32 scratch_buffer, scratch_size;
-static u32 indexed_fan(const Buffer9 *ib, u32 first, u32 triangles, u32 *format32) {
+// An indexed fan: its list, written out for this draw after the last one's (on a multiple of 4), and at the start again
+// when it no longer fits, as d3d9_up_buffer does it. *at: the list's first index in the buffer
+static u32 scratch_buffer, scratch_size, scratch_end;
+static u32 indexed_fan(const Buffer9 *ib, u32 first, u32 triangles, u32 *format32, u32 *at) {
   u32 wide = ib->format == FMT_INDEX32, bytes = 3 * triangles * (wide ? 4 : 2);
   if ((first + triangles + 2) * (wide ? 4 : 2) > ib->size) return 0;
   u8 *list = malloc(bytes);
@@ -454,9 +455,11 @@ static u32 indexed_fan(const Buffer9 *ib, u32 first, u32 triangles, u32 *format3
     u32 from = first + (k < 2 ? i + k + 1 : 0);
     if (wide) ((u32 *)list)[3 * i + k] = ((const u32 *)ib->bits)[from]; else ((u16 *)list)[3 * i + k] = ((const u16 *)ib->bits)[from];
   }
-  if (bytes > scratch_size) { destroy(scratch_buffer); scratch_size = bytes < 65536 ? 65536 : 2 * bytes; scratch_buffer = resource(0, 0, scratch_size, 1, 1, 1, 0); }
-  write_buffer(scratch_buffer, 0, list, bytes, GPU_WRITE_DISCARD); free(list);
-  *format32 = wide;
+  if (bytes > scratch_size) { destroy(scratch_buffer); scratch_size = bytes < 65536 ? 65536 : 2 * bytes; scratch_buffer = resource(0, 0, scratch_size, 1, 1, 1, 0); scratch_end = 0; }
+  u32 from = (scratch_end + 3) & ~3u, fits = from && from + bytes <= scratch_size;   // (the page makes a new GPU buffer for a DISCARD)
+  if (!fits) from = 0;
+  write_buffer(scratch_buffer, from, list, bytes, fits ? GPU_WRITE_APPEND : GPU_WRITE_DISCARD); free(list);
+  scratch_end = from + bytes; *at = from / (wide ? 4 : 2); *format32 = wide;
   return scratch_buffer;
 }
 
@@ -626,9 +629,9 @@ static void draw_with(Device9 *d, PipelineKey *pkp, const u8 *streams, const Bou
   } else if (indexed) {
     Buffer9 *ib = s->indices; u32 wide = ib->format == FMT_INDEX32;
     if (type == PT_TRIANGLEFAN) {
-      u32 list = indexed_fan(ib, first, primitives, &wide);
+      u32 at = 0, list = indexed_fan(ib, first, primitives, &wide, &at);
       if (!list) { skip("fan indices"); return; }
-      w[2] = 3 * primitives; w[4] = 0; w[7] = list;
+      w[2] = 3 * primitives; w[4] = at; w[7] = list;
     } else { w[2] = count; w[7] = buffer(ib); }
     w[1] = GPU_DRAW_INDEXED | (wide ? GPU_DRAW_INDEX32 : 0);
   } else w[2] = count;
@@ -696,6 +699,7 @@ static u32 stage_texture(Texture9 *t, u32 stage) {
 }
 // How a pixel is fogged: 0 not, 1 by the vertex's factor, else table fog, which wins over the vertex's when both are
 // set, whatever the vertex stage is. By w, unless the projection matrix leaves w alone (its last column 0 0 0 1: "Fog").
+// The factor of a vertex shader that writes no oFog is 0, all fog: what Wine's fog_with_shader_test measured on Windows.
 static u8 pixel_fog(const State9 *s) {
   if (!s->rs[RS_FOGENABLE]) return 0;
   u32 mode = s->rs[RS_FOGTABLEMODE]; const float *p = s->transforms[TS_PROJECTION].m;
@@ -784,7 +788,6 @@ static void draw_shaders(Device9 *d, u32 type, s32 base, u32 first, u32 primitiv
       u32 by = s->tss[i][TSS_TEXTURETRANSFORMFLAGS] & 0xFF; by = by >= 2 && by <= 4 ? by : 4;
       if (i) fk.more[i - 1].projected = (u8)by; else fk.projected = (u8)by;
     }
-    if (fk.fog == 1 && !vs.info.writes_fog) fk.fog = 0;
     pk.vs = vs.id; pk.fs = fragment_shader(&fk);
     if (!pk.fs) { skip("no shader"); return; }
     bind_stages(&pk, bound, s, tex);

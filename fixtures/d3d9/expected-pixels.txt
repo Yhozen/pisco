@@ -1,0 +1,56 @@
+d3d9pixels: fog: linear 1fa35ccc; exp 14c23dcc; exp2 16bd42cc; range 14c23dcc; range exp 0dd827cc; table linear w 1fa35ccc
+d3d9pixels: fog: table exp w 14c23dcc; table exp2 w 16bd42cc; table linear z 14c23dcc; table exp z 1fa35ccc; table exp2 z 278976cc; both, table linear 1fa35ccc
+d3d9pixels: fog: both, table exp 14c23dcc; table, range on 1fa35ccc; shader's 0, table w 1fa35ccc; shader's 1, table z 14c23dcc; shader's 0.4 14c23dcc; shader's 0.4, mode set 14c23dcc
+d3d9pixels: fog: shader's none 00ff00cc; both shaders, 0, table w 14c23dcc; both shaders, 0, table z 1fa35ccc; both shaders, 0.6 1fa35ccc; both shaders, none 00ff00cc; screen 14c23dcc
+d3d9pixels: fog: screen, table z 14c23dcc; screen, table w 1fa35ccc; table, end 0.5 00ff00cc; table, end 0.7 336699cc; shader's 1, table, end 1 00ff00cc; shader's 0, table, end 3 336699cc
+d3d9pixels: fog: off 336699cc; off, shader 336699cc
+d3d9pixels: stage: disable 336699cc; selectarg1 9933cc66; selectarg2 336699cc; modulate 1f147a52; modulate2x 3d29f5a3; modulate4x 7a52ffff
+d3d9pixels: stage: add cc99ffff; addsigned 1f0a5c47; addsigned2x 9933ffff; subtract 66003300; addsmooth ad85ebe0; blenddiffusealpha 853dc27a
+d3d9pixels: stage: blendtexturealpha 5c52ada3; blendfactoralpha 7047b88f; blendcurrentalpha 52a35c99; multiplyadd 85e0adeb; lerp 5c3da38f; current 336699cc
+d3d9pixels: stage: tfactor 66cc3399; specular 66339933; complement cc996633; alphareplicate 66666666; both modifiers cccccccc; alpha apart 1f147a66
+d3d9pixels: stage: no alpha in the format 9933ccff; second stage 85e0adeb; second texture 3c64c8ff; four stages b8adcccc; first disabled 336699cc; second disabled 336699cc
+d3d9pixels: stage: specular added 9999ffcc
+d3d9pixels: light: ambient 3d141f99; directional 31312199; from behind 3d141f99; a light's ambient 8d6e5499; point 14332999; point, out of range 00000099
+d3d9pixels: light: two 45644999; spot 0a141f99; spot, inner cone 29527a99; spot, outside 00000099; vertex sources 47337acc; sources off 7a524799
+d3d9pixels: light: sources not there 7a524799; emissive 70148599; emissive source 33669999; specular 21312199; specular off 00000099; specular source 41103199
+d3d9pixels: light: viewer near 10312199; viewer far 1f5c3d99; short normal 1f1f1499; normalised 3d3d2999; normal of a deep world 3d251f99; back face 3d3d2999
+d3d9pixels: light: sun of the world 3d3d2999; lamp of the world 14332999; smooth 604033ff; flat 336699cc; flat, second of a strip 9933cc66; flat, second of a fan 66cc3399
+d3d9pixels: light: flat, shaders 336699cc
+d3d9pixels: transform: world, view, projection 604033ff; multiplied 604033ff; blended 604033ff; coordinates 3c64c8ff; the second set 8c3cc8ff; matrix 648cc8ff
+d3d9pixels: transform: second stage's matrix 648cc8ff; matrix, volume 6464c8ff; projected by the third 6414c8ff; projected by the fourth 6414c8ff; position 3c64c8ff; position, projected 3c64c8ff
+d3d9pixels: transform: normal 3c64c8ff; reflection 3c64c8ff; wrap 3c64c8ff; mirror 643cc8ff; clamp 8c14c8ff; linear 2864c8ff
+d3d9pixels: blend: source alpha 475c8fb8; both source alpha 475c8fb8; both inverse alpha 853d707a; additive cc99ffff; target's color 1f143d52; inverse target's color 14525c7a
+d3d9pixels: blend: source's color 1f143d52; inverse source's color ad85c2e0; target's alpha 70477a8f; saturated alpha 1f3d5ccc; subtract 00333366; reverse subtract 66000000
+d3d9pixels: blend: min 33336666; max 996699cc; alpha apart 475c8fcc; alpha's operation 475c8f66; nothing 99336666
+d3d9pixels: mask: red, alpha 333366cc; green, blue 99669966; scissor, inside 336699cc; scissor, outside 99336666; cull none ffff6666; cull clockwise 99ff6666
+d3d9pixels: mask: cull the others ff336666
+d3d9pixels: alpha test: never 99336666; less ff336666; equal 99ff6666; lessequal ffff6666; greater 9933ff66; notequal ff33ff66
+d3d9pixels: alpha test: greaterequal 99ffff66; always ffffff66
+d3d9pixels: depth test: never 99336666; less ff336666; equal 99ff6666; lessequal ffff6666; greater 9933ff66; notequal ff33ff66
+d3d9pixels: depth test: greaterequal 99ffff66; always ffffff66
+d3d9pixels: depth: written 336699cc; not written 66cc3399; range 66cc3399; bias 66cc3399
+d3d9pixels: stencil test: never 99336666; less ff336666; equal 99ff6666; lessequal ffff6666; greater 9933ff66; notequal ff33ff66
+d3d9pixels: stencil test: greaterequal 99ffff66; always ffffff66
+d3d9pixels: stencil: keep 05ff0066; zero 00000066; replace 2a2a2a66; incrsat 06ff0166; decrsat 04fe0066; invert fa00ff66
+d3d9pixels: stencil: incr 06000166; decr 04feff66; which operation fa060466; read mask ff336666; write mask 3df0aa66; two sides 06040566
+d3d9pixels: vs_1_1: mov 336699cc; def 996633ff; add cc99ffff; sub 66000033; mad 527ad6ff; dp3 70707070
+d3d9pixels: vs_1_1: dp4 70707070; min 333366cc; max 336699cc; slt 00ff0000; sge ff00ffff; rcp cccccccc
+d3d9pixels: vs_1_1: rsq 66666666; lit ff6640ff; dst ff1499ff; negated, swizzled 00336600; c[a0.x + n] 993366ff; c[a0.x + n], below 0 336699cc
+d3d9pixels: vs_1_1: clamped 66666666; oD1 99ffcccc; oT0 3c64c8ff; oT0, projected 3c64c8ff; color input 336699cc; ubyte4 input 336699cc
+d3d9pixels: vs_1_1: short2 input 333300cc
+d3d9pixels: vs_2_0: mova 66cc3399; lrp ebada3ff; nrm 9900cccc; crs 330a00cc; pow cccccccc; sincos 99cc99cc
+d3d9pixels: vs_2_0: rep i0 cc669933; loop i1 33669966; if b0 336699cc; if b1 993366ff
+d3d9pixels: ps_1_1: tex, mul 1f147a52; v1 66339933; lrp 5c3da38f; dp3 _bx2 1f1f1f1f; _bias 00006633; 1 - x 33660000
+d3d9pixels: ps_1_1: _x2 3d29f5a3; _d2 0f0a3d29; cnd, over 0.5 993366ff; cnd, under 0.5 66cc3399; constants at most 1 66666666; texcoord 33ff00ff
+d3d9pixels: ps_1_1: texkill, kept 336699cc; texkill 99336666
+d3d9pixels: ps_1_4: texcrd, phase, texld 3c64c8ff; cmp 996666cc; cnd 333399ff
+d3d9pixels: ps_2_0: mad 527ad6ff; dp3 70707070; dp2add cccccccc; cmp 996666cc; frc 9966cc99; abs 66663399
+d3d9pixels: ps_2_0: log 99999999; exp 66666666; texld 3c64c8ff; texldp 3c64c8ff; cube 786400ff; volume 8c64c8ff
+d3d9pixels: ps_2_0: texkill, kept 336699cc; texkill 99336666; alpha test, kept 336699cc; alpha test 99336666; oDepth 336699cc
+d3d9pixels: ps_2_x: if b0 336699cc; rep i0 cc669933
+d3d9pixels: draw: first 604033ff; first indexed 604033ff; first indexed fan 604033ff; list 604033ff; fan 604033ff; list, 16-bit 604033ff
+d3d9pixels: draw: list, 32-bit 604033ff; strip, 16-bit 604033ff; strip, 32-bit 604033ff; fan of one, 16-bit 604033ff; fan, 32-bit 604033ff; first vertex 604033ff
+d3d9pixels: draw: fan, first vertex 604033ff; stream offset 604033ff; base vertex, first index 604033ff; the same, 32-bit 604033ff; fan, base, first 604033ff; fan, the same, 32-bit 604033ff
+d3d9pixels: draw: point 336699cc; vertex's point size 336699cc; point scale 336699cc; point sprite 643cc8ff; line list 336699cc; line strip 336699cc
+d3d9pixels: draw: before 604033ff; before, indexed 604033ff; before, indexed fan 604033ff; after 604033ff; after, indexed 604033ff; after, indexed fan 604033ff
+d3d9pixels: 277 squares

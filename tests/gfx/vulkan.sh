@@ -8,7 +8,10 @@
 #         Chrome's app on macOS or in /opt/google/chrome): what they print must be fixtures/vulkan/expected.txt on
 #         each, and the first one's pictures go to out/oracle/vulkan/<name>.png. Each program must end with exit 0,
 #         and the second ICD must be another device than the first (VK_DRIVER_FILES, which the loader prefers to
-#         VK_ICD_FILENAMES, is set too). VULKAN_RECORD=1 records expected.txt again from the first.
+#         VK_ICD_FILENAMES, is set too). A loader without a driver of its own (a GitHub runner) leaves SwiftShader,
+#         whose pictures are then the oracle's. Not run: vkcompute on llvmpipe (Mesa's), whose LLVM 15 takes 98 s of
+#         processor time to compile the table of 2,560 rows (its lines are then the right ones).
+#         VULKAN_RECORD=1 records expected.txt again from the first.
 # node    the Windows programs lifted (BASE=windows-x64 tools/build-app.sh: vulkan-1.dll is rt/windows-x64's) and run
 #         strict in Node (the null GPU back end): they must print what expected.txt says but the lines the null back
 #         end cannot make, as tests/gfx/d3d11.sh drops them: checksums (the pictures and every image read back:
@@ -20,12 +23,13 @@
 #         included (but the frame count: they run with --frames 60), and end with exit 0; vktriangle, vktextures,
 #         vkdepth and vkpush also run with a session (fixtures/vulkan/sessions/<name>.json), and the frame presented,
 #         shot, is set against the oracle's picture (tools/oracle-wine/shot-compare.py): no pixel more than 2 levels
-#         apart (its largest difference, not the share it prints rounded). No table of constants may be a local array
+#         apart (its largest difference, not the share it prints rounded); where the oracle could not run there is no
+#         picture, and only the lines are compared. No table of constants may be a local array
 #         in the WGSL (docs/spec/shaders.md). The WGSL is made again each time: a
 #         shader-prep that fails is a FAIL, not the last run's WGSL.
-# VULKAN_PARTS=oracle,node,chrome chooses the parts (default all three; another name is an error). A run where no
-# part ran (each skipped: no native programs, no Chrome) is a FAIL. Environment: MINGW (see build.sh), JOBS
-# (compiles, default 2), CHROME.
+# VULKAN_PARTS=oracle,node,chrome chooses the parts (default all three; another name is an error). What could not run
+# (no Vulkan loader, no Chrome, no spirv-opt) is named in the last line; a run where no part ran is a FAIL.
+# Environment: MINGW (see build.sh), JOBS (compiles of each of the two programs built at a time, default 2), CHROME.
 # VULKAN_WIDTH=wasm64 (tests/run.sh vulkanw64): node and chrome with the six built as wasm64 with the high heap
 # (tools/build-app.sh WIDTH=wasm64 HIGH_HEAP=1), so that the memory they allocate, the GPU ring and the fences sit
 # above 4 GiB: what they print and draw must be the same, and Node's GPU trace must show each one's buffers' guest
@@ -38,12 +42,13 @@ progs="vkcopy vktriangle vkcompute vktextures vkdepth vkpush"; drawn="vktriangle
 parts=${VULKAN_PARTS:-oracle,node,chrome}
 want() { case ",$parts," in *",$1,"*) return 0;; esac; return 1; }
 for x in ${parts//,/ }; do case $x in oracle|node|chrome) ;; *) echo "VULKAN_PARTS: no part $x (oracle, node, chrome)"; echo FAIL; exit 1;; esac; done
-passed=""   # "<part> <n of 6>" for the last line
+passed=""; notrun=""   # "<part> <n of 6>" and what did not run, for the last line
 width=${VULKAN_WIDTH:-wasm32}; ww=wasm; x=; build=   # (the wasm32 build's folders and files keep their names)
 case $width in wasm32) ;; wasm64) ww=wasm64; x=-wasm64; build="WIDTH=wasm64 HIGH_HEAP=1" ;; *) echo "VULKAN_WIDTH: wasm32 or wasm64, not $width"; echo FAIL; exit 1;; esac
 # result <part> <prog> PASS|FAIL [why]
 result() { printf '%-6s %-10s %s%s\n' "$1" "$2" "$3" "${4:+ ($4)}"; [ "$3" = PASS ] || fail=1; }
-tally() { passed="$passed${passed:+, }$1 $2/6"; }
+tally() { passed="$passed${passed:+, }$1 $2/${3:-6}"; }
+skipped() { echo "$1: not run ($2)"; notrun="$notrun${notrun:+, }$1 ($2)"; }
 lines() { grep "^$1: " | tr -d '\r'; }   # a program's lines
 nofr() { grep -v ' frames$'; }
 # same <output> <prog> [filter]: the program's lines in the output, through the filter, are expected.txt's (which has some)
@@ -54,7 +59,8 @@ fixtures/vulkan/build.sh $d > $d.build.log 2>&1 || { tail -5 $d.build.log; echo 
 
 # oracle: the same C on this machine's Vulkan, on each ICD
 if want oracle; then
-  if [ ! -x $d/native/vkcopy ]; then echo "oracle: skipped (no native programs: no cc or no Vulkan loader, $d.build.log)"
+  pictures=0
+  if [ ! -x $d/native/vkcopy ]; then skipped oracle "no cc or no Vulkan loader: $d.build.log"
   else
     icd2=${VULKAN_ICD2:-}
     if [ -z "$icd2" ]; then
@@ -65,7 +71,9 @@ if want oracle; then
     for icd in default "$icd2"; do
       [ -n "$icd" ] || continue
       run=$o/run-$n; rm -rf "$run"; mkdir -p "$run"
+      of=6
       for p in $progs; do
+        if [ $p = vkcompute ] && grep -q '^\[vkcopy\] device llvmpipe' "$run/err.txt"; then of=5; skipped "vkcompute on llvmpipe" "its compiler takes minutes"; continue; fi
         # (VK_DRIVER_FILES too: the loader takes it before VK_ICD_FILENAMES, and one left in the environment would
         # run the first driver again)
         if [ "$icd" = default ]; then (cd "$run" && timeout 120 "$root/$d/native/$p" --save) >> "$run/got.txt" 2>> "$run/err.txt"
@@ -73,13 +81,17 @@ if want oracle; then
         echo "$p $?" >> "$run/exit.txt"
       done
       device=$(sed -n 's/^\[vkcopy\] device //p' "$run/err.txt" | head -1)
+      # (-9: VK_ERROR_INCOMPATIBLE_DRIVER, the loader found no driver)
+      if [ "$icd" = default ] && [ -z "$device" ] && grep -q -e '^vkcopy: vkCreateInstance failed: -9' -e '^vkcopy: no physical device' "$run/got.txt"; then
+        skipped "oracle on a driver of this machine's own" "the Vulkan loader has none"; continue; fi
       if [ $first = 1 ]; then
         device0=$device
         cp "$run/got.txt" $o/got.txt; rm -f $o/*.png; mv "$run"/*.png $o/ 2>/dev/null
         if [ "${VULKAN_RECORD:-0}" = 1 ]; then cp $o/got.txt fixtures/vulkan/expected.txt; echo "recorded fixtures/vulkan/expected.txt ($device)"; fi
       fi
-      ok=0
+      ok=0; pictures=1
       for p in $progs; do
+        [ $of = 5 ] && [ $p = vkcompute ] && continue
         rc=$(sed -n "s/^$p //p" "$run/exit.txt")
         if [ $first = 0 ] && [ -n "$device" ] && [ "$device" = "$device0" ]; then result oracle $p FAIL "$icd: the first device again, $device"
         elif [ "$rc" != 0 ]; then result oracle $p FAIL "$device: exit $rc, $run/err.txt"
@@ -87,7 +99,7 @@ if want oracle; then
         elif same "$run/got.txt" $p; then result oracle $p PASS "$device"; ok=$((ok + 1))
         else result oracle $p FAIL "$device: $run/got.txt"; diff <(lines $p < "$run/got.txt") <(lines $p < fixtures/vulkan/expected.txt) | head -4; fi
       done
-      tally "oracle on ${device%%,*}" $ok
+      name=${device%%,*}; tally "oracle on ${name%% (*}" $ok $of
       n=$((n + 1)); first=0
     done
   fi
@@ -95,12 +107,16 @@ fi
 
 # node: lifted, strict, on the null GPU back end
 drop() { grep -v -e checksum -e '[0-9]:-\{0,1\}[0-9]' -e sum -e ' gpu '; }
-if want node || want chrome; then
-  for p in $progs; do
+build() {   # program...
+  local p w
+  for p in "$@"; do
     w=$d/$ww-$p/app.wasm
     if [ -f $w ] && [ $w -nt $d/game/$p.exe ] && [ -z "$(find rt bases/windows-x64 tools/build-app.sh target/release/lifter -newer $w -print 2>/dev/null | head -1)" ]; then continue; fi
     env JOBS=${JOBS:-2} BASE=windows-x64 $build tools/build-app.sh $d/game/$p.exe $d/$ww-$p > $d/build$x-$p.log 2>&1 || rm -f $w
   done
+}
+if want node || want chrome; then
+  build vkcopy vktriangle vkcompute & build vktextures vkdepth vkpush & wait   # (two at a time: each compiles the whole runtime)
 fi
 if want node; then
   ok=0
@@ -121,7 +137,9 @@ fi
 if want chrome; then
   prep=${SHADER_PREP:-tools/shader-prep.mjs}
   chrome=${CHROME:-}; [ -n "$chrome" ] || { [ "$(uname)" = Darwin ] && chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" || chrome=google-chrome; }
-  if [ ! -x "$chrome" ] && ! command -v "$chrome" > /dev/null; then echo "chrome: skipped (no $chrome)"
+  if [ ! -x "$chrome" ] && ! command -v "$chrome" > /dev/null; then skipped chrome "no $chrome"
+  elif ! command -v "${NAGA:-naga}" > /dev/null; then skipped chrome "no naga: tools/setup-toolchain.sh naga"
+  elif ! command -v "${SPIRV_OPT:-spirv-opt}" > /dev/null && ! ls "${TOOLS:-$HOME/tools}"/spirv-tools-*/bin/spirv-opt > /dev/null 2>&1; then skipped chrome "no spirv-opt: tools/setup-toolchain.sh spirv"
   else
     # (made again each time: a shader-prep that fails must not leave the last run's WGSL to be played)
     rm -rf $d/game/shaders
@@ -140,6 +158,7 @@ if want chrome; then
             result chrome $p FAIL "prints otherwise: $d/chrome$x-$p.txt"; diff <(lines $p < $d/chrome$x-$p.txt | nofr) <(lines $p < fixtures/vulkan/expected.txt | nofr) | head -4; continue
           fi
           [ -f $d/$ww-$p/shots/$p.png ] || { result chrome $p FAIL "no shot: $d/chrome$x-$p.txt"; continue; }
+          if want oracle && [ $pictures = 0 ]; then result chrome $p PASS "prints expected.txt's lines; its shot not compared, as no oracle ran"; ok=$((ok + 1)); continue; fi
           [ -f $o/$p.png ] || { result chrome $p FAIL "no oracle picture $o/$p.png (VULKAN_PARTS=oracle first)"; continue; }
           line=$(python3 tools/oracle-wine/shot-compare.py $d/$ww-$p/shots/$p.png $o/$p.png --threshold 2 --diff $d/$p$x-diff.png | tail -1)
           # (the largest difference: the share is printed rounded to 0.01 %, and 3 pixels of 76800 are 0.00 %)
@@ -156,6 +175,6 @@ if want chrome; then
     tally chrome $ok
   fi
 fi
-echo "vulkan ($width): passed ${passed:-nothing (no part ran)}"
+echo "vulkan ($width): passed ${passed:-nothing (no part ran)}${notrun:+; not run: $notrun}"
 [ -n "$passed" ] || fail=1
 [ $fail = 0 ] && echo PASS || echo FAIL; exit $fail

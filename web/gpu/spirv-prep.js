@@ -380,11 +380,12 @@ function builder(m) {
     },
     global(i) { const k = m.insts.findIndex((j) => opOf(j) === OP.Function); m.insts.splice(k < 0 ? m.insts.length : k, 0, i); },
     annotate(...l) { m.insts.splice(firstDecorate(m), 0, ...l); },
-    // (what defines each id that has a type: OpLoad, OpFunctionParameter, a constant, a variable...)
+    // (what defines each id that has a type: OpLoad, OpFunctionParameter, a constant, a variable... They come after the
+    // names and decorations, whose second word is no id: OpMemberDecorate's is a member's number, OpTypeInt's 32)
     defs() {
-      const types = new Set(m.insts.filter((i) => (opOf(i) >= 19 && opOf(i) <= 39) || opOf(i) === 5341).map((i) => i[1])), d = new Map();
-      for (const i of m.insts) if (i.length > 2 && types.has(i[1]) && !d.has(i[2]) && opOf(i) !== OP.Decorate && opOf(i) !== OP.Name) d.set(i[2], i);
-      d.types = new Map(m.insts.filter((i) => types.has(i[1]) && ((opOf(i) >= 19 && opOf(i) <= 39) || opOf(i) === 5341)).map((i) => [i[1], i]));
+      const isType = (i) => (opOf(i) >= 19 && opOf(i) <= 39) || opOf(i) === 5341, d = new Map();
+      d.types = new Map(m.insts.filter(isType).map((i) => [i[1], i]));
+      for (const i of m.insts.slice(Math.max(m.insts.findIndex(isType), 0))) if (i.length > 2 && !isType(i) && d.types.has(i[1]) && !d.has(i[2])) d.set(i[2], i);
       return d;
     },
   };
