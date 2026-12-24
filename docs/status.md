@@ -110,7 +110,8 @@ apps; Doom; XCL's checks). What is left before and during step 5:
    current `cl.exe` emits, with the real `vcruntime140_1` since Desire (MSVC 14.38) threw and caught through it
    ([desire.md](desire.md#progress), D2).
 5. **Audio**: PCM, XMA2 and Opus voices play (FFmpeg); each XMA buffer is decoded whole when it is submitted,
-   so XMA streamed across buffers is not handled, and XAudio2 has no device callbacks yet.
+   so XMA streamed across buffers is not handled. XAudio2 calls its engine's and its voices' callbacks in passes of
+   10 ms (`tests/run.sh xaudio2`).
 6. **Speed**: lifted code runs ~1–3× native ([speed.md](speed.md), and [the first half of the
    work](folded.md#daisy-speed-196): flags are lazy and their helpers always inlined, registers stay in wasm locals
    across guest memory accesses, long loops reach V8's optimizing compiler). Stockfish 19 is about 2.1× native on the

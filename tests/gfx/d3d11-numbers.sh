@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # tests/gfx/d3d11-numbers.sh: the numbers of a vertex and of an instance in Direct3D 11's draws (docs/spec/shaders.md,
 # "The number of a vertex and of an instance"), on fixtures/d3d11-numbers: a program of our own (no game file, no shader
-# compiler) that draws 18 times, from a first vertex, a base vertex above and below 0 and a first instance, with
+# compiler) that draws 20 times: 18 from a first vertex, a base vertex above and below 0 and a first instance, with
 # vertex buffers of two strides, of a stride of 0, one that ends before the base vertex and none, and reads back what
-# its vertex shaders had. fixtures/d3d11-numbers/build.sh builds it, tools/build-app.sh lifts it on base/windows-x64.
-# node    strict, in Node (the null back end, which draws nothing): the lines without " gpu ", its 4 shaders translated at
+# its vertex shaders had; one with elements of another kind of number than the shader's inputs (their bits), and one with
+# a layout that names an input twice. fixtures/d3d11-numbers/build.sh builds it, tools/build-app.sh lifts it on base/windows-x64.
+# node    strict, in Node (the null back end, which draws nothing): the lines without " gpu ", its 5 shaders translated at
 #         run time, exit 0 (119 where a record is inconsistent).
 # chrome  in headless Chrome (WebGPU): all the lines of fixtures/d3d11-numbers/expected.txt, no WebGPU error, and the log
 #         names, once each, the two kinds of draw whose numbers are not Direct3D's.
@@ -31,7 +32,7 @@ if has node; then
   t=$(grep -c 'translated at run time' $o)
   if [ $rc != 0 ]; then result node numbers FAIL "exit $rc: $o"
   elif ! cmp -s <(lines $o | grep -v ' gpu ') <(grep -v ' gpu ' $want); then result node numbers FAIL "prints otherwise than $want: $o"; diff <(lines $o | grep -v ' gpu ') <(grep -v ' gpu ' $want) | head -4
-  elif [ "$t" != 4 ] || grep -q 'no translation' $o; then result node numbers FAIL "$t of its 4 shaders translated at run time: $o"
+  elif [ "$t" != 5 ] || grep -q 'no translation' $o; then result node numbers FAIL "$t of its 5 shaders translated at run time: $o"
   else result node numbers PASS "$t shaders translated, all records consistent"; fi
   ran=1
 fi
@@ -45,7 +46,7 @@ if has chrome; then
     elif grep -q -e '^gpu: WebGPU error' -e 'no translation' -e '^gpu: pipeline ' -e '^page exception' $o; then result chrome numbers FAIL "$(grep -e '^gpu: WebGPU error' -e 'no translation' -e '^gpu: pipeline ' -e '^page exception' $o | head -1 | cut -c1-200)"
     elif ! cmp -s <(lines $o) $want; then result chrome numbers FAIL "prints otherwise than $want: $o"; diff <(lines $o) $want | head -6
     elif [ "$said" != '1 1' ]; then result chrome numbers FAIL "the draws whose numbers are not Direct3D's are named $said times, not once each: $o"
-    else result chrome numbers PASS "$(lines $o | grep ' gpu ' | grep -vc 'not as Direct3D') draws with Direct3D's numbers and data, 2 without and said so"; fi
+    else result chrome numbers PASS "$(lines $o | grep ' gpu ' | grep -vc -e 'not as Direct3D' -e 'names an input twice') draws with Direct3D's numbers and data, 2 without and said so; an input named twice has the first element"; fi
     ran=1
   fi
 fi

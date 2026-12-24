@@ -505,7 +505,7 @@
 #            blending into R32_FLOAT, R16_FLOAT, R32G32_FLOAT and R32G32B32A32_FLOAT targets; draws while another
 #            thread lets go of buffers; draws of patches, left out and counted; an R11G11B10_FLOAT target drawn and blended into, its levels made,
 #            one resolved, one cleared through an unordered access view; a vertex shader that reads 11 storage buffers,
-#            one as a uniform one; depth clipping off and on. Strict in Node: fixtures/d3d11-draws/expected.txt's lines but the GPU's, 22
+#            one as a uniform one; depth clipping off and on; five targets of 40 bytes a pixel. Strict in Node: fixtures/d3d11-draws/expected.txt's lines but the GPU's, 23
 #            shaders translated, no record inconsistent (a draw with no pipeline state in its list is one)
 #   d3d11drawsgfx  the same in headless Chrome (WebGPU): all the lines (its targets read back), no WebGPU error, no
 #            draw skipped but those of patches and of a view too large; then again without float32-blendable (the page's without=). GPU=host: on the machine's
@@ -530,15 +530,21 @@
 #   floatscangfx  tests/gfx/floatscan.sh: the back end's debug aid ?floatscan= (web/gpu/floatscan.js) in headless Chrome:
 #            the NaN, infinities, values below 0 and over the limit it finds in textures of 7 float formats
 #   d3d11numbers  tests/gfx/d3d11-numbers.sh: SV_VertexID and SV_InstanceID in Direct3D 11's draws (docs/spec/shaders.md),
-#            on fixtures/d3d11-numbers (a program of our own): strict in Node, its lines but the GPU's, its 4 shaders
+#            on fixtures/d3d11-numbers (a program of our own): strict in Node, its lines but the GPU's, its 5 shaders
 #            translated, no record inconsistent
 #   d3d11numbersgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): 18 draws from first and base
-#            vertices and first instances; what each vertex shader had: fixtures/d3d11-numbers/expected.txt
+#            vertices and first instances, one with elements of another kind of number than the shader's inputs, one whose
+#            layout names an input twice; what each vertex shader had: fixtures/d3d11-numbers/expected.txt
 #   d3d11points  tests/gfx/d3d11-points.sh: geometry shaders that make a triangle strip of each point (docs/spec/shaders.md),
 #            on fixtures/d3d11-points (a program of our own): strict in Node, its lines but the GPU's, 5 pairs of shaders
 #            translated and a sixth refused by name
 #   d3d11pointsgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): 13 draws, 3 of them left out and
 #            named; what was drawn: fixtures/d3d11-points/expected.txt
+#   d3d11writes  tests/gfx/d3d11-writes.sh: buffers a draw's pixel shader writes and the next draw reads (docs/spec/shaders.md),
+#            on fixtures/d3d11-writes (a program of our own): strict in Node, its lines but the GPU's, its 11 shaders
+#            translated
+#   d3d11writesgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): read through a view, as vertices,
+#            indices and an indirect draw's arguments; written and read at once; nothing bound: fixtures/d3d11-writes/expected.txt
 #   d3d11alike  tests/gfx/d3d11-alike.sh: a picture drawn where the depth is equal to that of another vertex shader
 #            (docs/spec/shaders.md), on fixtures/d3d11-alike (a program of our own): strict in Node, 4 shaders translated
 #   d3d11alikegfx  the same in headless Chrome (WebGPU; a Mac's GPU with GPU=host is the one that differed): 9 pairs of
@@ -546,7 +552,8 @@
 #   d3d11views  tests/gfx/d3d11-views.sh: Direct3D 11's textures seen through views (docs/spec/shaders.md), a program of
 #            our own, in Node (needs llvm-mingw and the built tools)
 #   d3d11viewsgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): a pixel shader writes textures of
-#            five formats, compute shaders integers into textures of four, and atomics; nine views of other formats
+#            five formats, compute shaders integers into textures of four, and atomics; numbers of another kind than
+#            the view's are stored and read; a volume of blocks is read; nine views of other formats
 #            are read, by loads and through a filter, and a stencil; all read back and compared
 #            (needs Chrome too)
 #   d3d11pipes  tests/gfx/d3d11-pipes.sh: a Direct3D 11 program that keeps meeting new pipeline states, as a game does
@@ -604,6 +611,10 @@
 #            the same samples on two runs, their course Wine's recording's when the oracle's is there; with --threads
 #            (each tone on a thread of its own) the same lines, and the recording several threads wrote (SW_AUDIO_WAV)
 #            the same two seconds and the same samples, twice
+#   xaudio2  tests/audio/xaudio2.sh: fixtures/xaudio2 (XAudio2's callbacks: the engine's passes of 10 ms with and without
+#            a voice, a tone fed from OnVoiceProcessingPassStart, the engine stopped and started) as a 64-bit program in
+#            Node, strict, on the host's clock: its lines fixtures/xaudio2/expected.txt, the recording a second of the
+#            tone without a gap
 #   winaudio tests/audio/winaudio.sh: fixtures/winaudio (winmm's wave output with its four kinds of callback, loops,
 #            pause and reset; DirectSound 8's buffers, Lock across the end, notifications and a buffer refilled by
 #            halves; COM's DirectSound class; msacm32; capture devices: none) as a 32-bit program in Node, strict: its
@@ -676,7 +687,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard steps build layout gen pagebuild spec store bigapp servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api win64libs seh32 seh32dll ucrt wasapi winaudio ring soundreturn rawinput steer chromeends clockthreads threadsend waits ioport polls dos atari2600 atari800xl linux avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe d3d11draws d3d11drawsgfx pipelines badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11numbers d3d11points d3d11alike d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11alikegfx d3d11earlygfx d3d11viewsgfx floatscangfx userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard steps build layout gen pagebuild spec store bigapp servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api win64libs seh32 seh32dll ucrt wasapi xaudio2 winaudio ring soundreturn rawinput steer chromeends clockthreads threadsend waits ioport polls dos atari2600 atari800xl linux avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe d3d11draws d3d11drawsgfx pipelines badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11numbers d3d11points d3d11writes d3d11alike d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11writesgfx d3d11alikegfx d3d11earlygfx d3d11viewsgfx floatscangfx userfolders userfoldersgfx registrykept registrykeptgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -1402,6 +1413,10 @@ for s in ${*:-$default}; do case $s in
           else MINGW=$MINGW D3D11POINTS_PARTS=node LINES_SHOWN=2 step d3d11points tests/gfx/d3d11-points.sh; fi ;;
   d3d11pointsgfx) if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  d3d11pointsgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW D3D11POINTS_PARTS=chrome LINES_SHOWN=2 step d3d11pointsgfx tests/gfx/d3d11-points.sh; fi ;;
+  d3d11writes) if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  d3d11writes: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11WRITES_PARTS=node LINES_SHOWN=2 step d3d11writes tests/gfx/d3d11-writes.sh; fi ;;
+  d3d11writesgfx) if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  d3d11writesgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11WRITES_PARTS=chrome LINES_SHOWN=2 step d3d11writesgfx tests/gfx/d3d11-writes.sh; fi ;;
   d3d11alike) if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  d3d11alike: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW D3D11ALIKE_PARTS=node LINES_SHOWN=2 step d3d11alike tests/gfx/d3d11-alike.sh; fi ;;
   d3d11alikegfx) if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  d3d11alikegfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
@@ -1436,6 +1451,7 @@ for s in ${*:-$default}; do case $s in
           else MINGW=$MINGW LINES_SHOWN=2 step picture tests/gfx/picture.sh; fi ;;
   audio)  step audio tests/audio/run.sh ;;
   wasapi) LINES_SHOWN=3 step wasapi tests/audio/wasapi.sh ;;
+  xaudio2) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then MINGW=$MINGW step xaudio2 tests/audio/xaudio2.sh; else echo "skip  xaudio2: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   soundreturn) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then MINGW=$MINGW step soundreturn tests/audio/after-return.sh; else echo "skip  soundreturn: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   ring)   LINES_SHOWN=2 step ring node tests/audio/ring.mjs ;;
   winaudio) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then LINES_SHOWN=5 MINGW=$MINGW step winaudio tests/audio/winaudio.sh; else echo "skip  winaudio: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
