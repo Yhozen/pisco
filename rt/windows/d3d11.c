@@ -484,7 +484,14 @@ static u64 slot_va(Res *r) { if (!r->mem) res_ready(r); return r->mem + (u64)r->
 // each had up to 1,024 slots of its own, up to 1 MiB, and a constant buffer 64 KiB more on the GPU: the 32-bit game ran
 // out of memory at its 3,685th constant buffer, and its dynamic buffers took 1,245 MiB). A slot taken again is
 // reported whole before it is read (buffer_home).
+// The slabs of slots of up to 64 KiB grow, each half of what its kind has so far, up to SLAB_MOST: a draw's bind group
+// names the buffers its constants are in, and Shadow of the Tomb Raider's, over dozens of slabs, came in ever new sets of
+// them (245 groups made a frame).
+// The memory of a slab is touched as it is cut. Slots of a size are cut RUN at a time (64 KiB at most), so that those a
+// frame writes lie side by side and go to the GPU in few writes.
 #define SLAB_BYTES (4u << 20)
+#define SLAB_MOST (32u << 20)
+#define RUN 16u
 #define SLOT_MAX 65536u                                   // slots of 256-byte multiples up to here (classes 0 to 255)
 #define POOL_MAX SLAB_BYTES                               // then of 16 KiB multiples, up to a slab (classes 256 to 507)
 #define N_CLS (SLOT_MAX / 256 + (POOL_MAX - SLOT_MAX) / 16384)
@@ -492,7 +499,7 @@ static u32 pool_cls(u32 bytes) { return bytes <= SLOT_MAX ? bytes / 256 - 1 : SL
 typedef struct { u64 va; u32 slab; } Slot;
 static struct {
   struct { u32 id; u64 mem; } *slab; u32 n_slab, cap_slab; u64 bytes;
-  u32 cut[2][2]; u64 at[2][2];                             // each kind's slab being cut for slots of up to 64 KiB and for larger ones, and where (0: none)
+  u32 cut[2][2], cap[2]; u64 at[2][2], end[2][2];          // each kind's slab being cut for slots of up to 64 KiB and for larger ones, where and up to where (0: none); cap: the bytes of a kind's slabs for slots of up to 64 KiB
   Slot *free[2][N_CLS]; u32 n_free[2][N_CLS], cap_free[2][N_CLS];
   struct { Slot s; u32 batch; u16 cls; u8 kind, moved; } *gone; u32 g0, gn, gcap;   // slots let go while the GPU may read them, oldest first (moved: a moved buffer's)
   u32 in_use, made, made_dyn, slotted, moved;              // slots held now; buffers made with slots from the slabs (dynamic vertex and index buffers among them), given a slot, moved to the slabs since (move_to_slabs)
@@ -519,18 +526,22 @@ static Slot pool_take(Ctx *x, u32 kind, u32 bytes) {
   pool_retire(x);
   if (pool.n_free[kind][cls]) s = pool.free[kind][cls][--pool.n_free[kind][cls]];
   else {
-    if (!pool.at[kind][big] || pool.at[kind][big] + bytes > pool.slab[pool.cut[kind][big]].mem + SLAB_BYTES) {
-      void *m = aligned_alloc(256, SLAB_BYTES);
+    if (!pool.at[kind][big] || pool.at[kind][big] + bytes > pool.end[kind][big]) {
+      u32 half = pool.cap[kind] / 2 & ~(SLAB_BYTES - 1), size = big || half < SLAB_BYTES ? SLAB_BYTES : half < SLAB_MOST ? half : SLAB_MOST; void *m = aligned_alloc(256, size);
+      if (!m && size > SLAB_BYTES) m = aligned_alloc(256, size = SLAB_BYTES);
       if (!m) rt_fatal("d3d11: out of memory for buffers' slots (%llu MiB in slabs)", (unsigned long long)(pool.bytes >> 20));
-      memset(m, 0, SLAB_BYTES);
       if (pool.n_slab == pool.cap_slab) { pool.cap_slab = pool.cap_slab ? 2 * pool.cap_slab : 16; pool.slab = realloc(pool.slab, pool.cap_slab * sizeof *pool.slab); }
       u32 id = new_id(), flags = GPU_RESOURCE_CBV_TAIL | GPU_RESOURCE_REPORTED | (kind == 0 ? GPU_RESOURCE_WRITE_ONLY : 0); u64 a = (uptr)m;
-      pool.slab[pool.n_slab].id = id; pool.slab[pool.n_slab].mem = a; pool.cut[kind][big] = pool.n_slab++; pool.at[kind][big] = a; pool.bytes += SLAB_BYTES;
-      u32 w[15] = {id, 0, 0, SLAB_BYTES, 0, 1, 1, 1, 1, flags, 2, (u32)a, (u32)a, (u32)(a >> 32), (u32)(a >> 32)};
+      pool.slab[pool.n_slab].id = id; pool.slab[pool.n_slab].mem = a; pool.cut[kind][big] = pool.n_slab++; pool.at[kind][big] = a; pool.end[kind][big] = a + size; pool.bytes += size;
+      if (!big) pool.cap[kind] += size;
+      u32 w[15] = {id, 0, 0, size, 0, 1, 1, 1, 1, flags, 2, (u32)a, (u32)a, (u32)(a >> 32), (u32)(a >> 32)};
       rec_words(GPU_R_RESOURCE, w, 15);
-      if (rt_trace) rt_log("d3d11: slab %u of slots (kind %u), %u in all", id, kind, pool.n_slab);
+      if (rt_trace) rt_log("d3d11: slab %u of slots (kind %u, %u MiB), %u in all", id, kind, size >> 20, pool.n_slab);
     }
-    s.va = pool.at[kind][big]; s.slab = pool.cut[kind][big]; pool.at[kind][big] += bytes;
+    u64 room = pool.end[kind][big] - pool.at[kind][big]; u32 n = big ? 1 : SLOT_MAX / bytes < RUN ? SLOT_MAX / bytes : RUN; if (n > room / bytes) n = (u32)(room / bytes);
+    s.va = pool.at[kind][big]; s.slab = pool.cut[kind][big]; pool.at[kind][big] += (u64)n * bytes;
+    memset((void *)GP(s.va), 0, (size_t)n * bytes);
+    for (u32 i = n - 1; i; i--) free_push(kind, cls, (Slot){s.va + (u64)i * bytes, s.slab});   // (the lowest is taken next)
   }
   pool.in_use++;
   pthread_mutex_unlock(&pool.lock);
