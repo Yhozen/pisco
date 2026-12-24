@@ -26,6 +26,17 @@ presentation interval of the game's device. Nothing held it before.</p>
 <li><b><code>TWO</code>, <code>THREE</code> and <code>FOUR</code></b> wait for that many blanks; <code>IMMEDIATE</code> for none. <code>pace=off</code> waits for nothing.</li>
 </ul>
 
+<h3>Shadow of the Tomb Raider: the speech that was missing <span class="d">2026-12-24</span><span class="tag">PR #532</span></h3>
+<p>Music and effects played in Shadow of the Tomb Raider, mouths moved, and nobody was heard. At its start the game has the
+thread pool make its list of installed languages and mounts its archives without waiting for it. In the page a thread
+takes about 6 ms to start, so the list was always late and the archives with the speech were left out.</p>
+<ul>
+<li><b><code>[quirks] pool_work_first = &lt;ms&gt;</code></b> in a recipe, 1 to 1000, for the two Windows bases: <code>SubmitThreadpoolWork</code>, <code>TrySubmitThreadpoolCallback</code> and <code>QueueUserWorkItem</code> return when the callback has returned, or after that much time. Without the quirk nothing changes (<code>docs/spec/platforms/windows.md</code>).</li>
+<li><b>Shadow of the Tomb Raider's recipe says 100.</b> In headless Chrome none of three starts without it mounted the English speech, and all ten with it did. The first film's sound was recorded: its spectrograms show the voices. Nobody has listened to it yet.</li>
+<li><code>fixtures/pool-first</code> looks right after each of the three calls, with the quirk and without, at 32 and 64 bits (<code>tests/run.sh poolfirst</code>).</li>
+<li>In a build without the quirk this brings the speech back, probably until the game is closed (a second start was not tried): main menu, Options, Audio and Languages, Text Language to another language, confirm, and back to English the same way; then a new game.</li>
+</ul>
+
 <h3>More of Direct3D 12 for Windows programs <span class="d">2026-12-24</span><span class="tag">PR #530</span></h3>
 <p>A Direct3D 12 program can now have the GPU read a draw's or a dispatch's numbers from a buffer (<code>ExecuteIndirect</code>; not yet
 how many commands there are: with a count buffer nothing is drawn, and the log says so), clear a buffer or a picture that
