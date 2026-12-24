@@ -267,7 +267,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       list.push({ b, stg, type, isBuffer, uniform, writes, vis, descKind, dimension, filtered: !!stg.through?.has(gkey), prefix: `|${b.binding}:` });
     }
     cbs?.sort((x, y) => x.b.binding - y.b.binding);   // (the order of the offsets a group is set with)
-    return { list, groups: groups.filter(Boolean), layouts: own ? own.groups.slice() : [], cbs: cbs && { list: cbs, group: cbs[0].b.group, rs: null, at: null, from: new Array(cbs.length).fill(null), epoch: -1, bufs: new Array(cbs.length).fill(null), off: new Uint32Array(cbs.length), leaf: null } };
+    const writesBuffers = list.some((x) => x.writes && x.isBuffer);
+    return { list, writesBuffers, groups: groups.filter(Boolean), layouts: own ? own.groups.slice() : [], cbs: cbs && { list: cbs, group: cbs[0].b.group, rs: null, at: null, from: new Array(cbs.length).fill(null), epoch: -1, bufs: new Array(cbs.length).fill(null), off: new Uint32Array(cbs.length), leaf: null } };
   })();
   // what a binding of a kind takes of a root signature: [root parameter type, descriptor range type]
   const WANT = { depth: [-1, -1], cbv: [2, 2], srv: [3, 0], uav: [4, 1], uavsize: [4, 1], sampler: [-1, 3] };
@@ -294,6 +295,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     if (shader) { stats.skippedBy ??= {}; stats.skippedBy[shader] = (stats.skippedBy[shader] || 0) + 1; }
   };
   const warned = {};   // what is said once a run
+  const drawWrites = new WeakSet(); let drawWritten = false;   // the buffers a draw's shader has written, and whether there is any (useBuffers)
 
   // the resource an address is in, as vas keeps it: [its first address, the one past its last, the resource] (null: none)
   const vaEntry = (va) => {
@@ -533,12 +535,14 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   };
   const sampledTextures = (sh) => sh.info.resources.filter((b) => b.kind === 'srv' && (sh.types[`${b.group}/${b.binding}`] || '').startsWith('texture_'));
   // ---- what a null view reads: zeros, of the binding's WGSL type (WebGPU's resources start as zeros) ----
+  // (a buffer's that a shader writes is one of its own: what is stored there is not what a null view gives to read, and
+  // WebGPU refuses one buffer both written and read)
   const nulls = new Map();
   const nullResource = (kind, type) => {
-    const key = kind === 'cbv' || kind === 'vertex' ? kind : type.startsWith('array') || type.startsWith('ptr') ? 'buffer' : type;
+    const key = kind === 'cbv' || kind === 'vertex' ? kind : type.startsWith('array') || type.startsWith('ptr') ? (kind === 'uav' ? 'written' : 'buffer') : type;
     if (nulls.has(key)) return nulls.get(key);
     let v = null;
-    if (key === 'cbv' || key === 'buffer' || key === 'vertex') v = { buffer: device.createBuffer({ size: 65536, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX }) };
+    if (key === 'cbv' || key === 'buffer' || key === 'written' || key === 'vertex') v = { buffer: device.createBuffer({ size: 65536, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX }) };
     else if (type.startsWith('texture_') && !type.startsWith('texture_storage')) {
       const m = /^texture_(depth_)?(multisampled_)?(1d|2d_array|2d|3d|cube_array|cube)(?:<(\w+)>)?/.exec(type);
       if (m) {
@@ -1124,7 +1128,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       pass = null; passKey = ''; passSize = null; passFormats = null; passDepth = null; passSamples = 1; qs = null; qn = 0;
     };
     begin();
-    const endPass = () => { if (pass) { pass.end(); pass = null; passKey = ''; } };
+    const endPass = () => { if (pass) { pass.end(); pass = null; passKey = ''; if (passUse.size) passUse.clear(); } };
     // what the segment reads of a buffer in guest memory (offset, bytes; undefined: all of it)
     // (the range asked last is not listed again: a draw after draw asks for the same vertex buffer's)
     // (uploads: the buffers the segment reads; r.uses: the ranges it reads of one, first and past the last byte, whole
@@ -1207,6 +1211,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // (st.rts and st.dsv are new arrays at each change of targets, and resources do not change inside a segment: the
     // same arrays as the open pass's are its targets)
     let passRts = null, passDsv = null;
+    const passUse = new Map();   // (useBuffers: what the open pass does with a buffer some draw writes: 1 reads, 2 writes)
     // a depth-stencil target's attachment: ClearDepthStencilView may clear the depth, the stencil or both, and the half
     // it leaves alone is loaded, in a pass with draws and in one that only clears
     const depthAttachment = (v, f, cl) => {
@@ -1503,6 +1508,15 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         memo[k] = fx.no || w?.constants !== undefined ? null : { epoch: resEpoch, rs, bp, va: src.va, desc: src.desc, resource, fx };
         if (memo[k] && hk >= 0) { const byDesc = plan.byDesc ??= [], mp = byDesc[k] ??= new Map(); if (mp.size >= 8192) mp.clear(); mp.set(hk, memo[k]); memo[k].hk = hk; ((plan.descSlots ??= [])[k] ??= new Array(8192))[hk & 8191] = memo[k]; }
       }
+      // (a buffer bound to be written is not bound to be read at the same time: Direct3D 11 takes the read view away, which
+      // then reads zeros, and WebGPU refuses the two together)
+      if (plan.writesBuffers && !pl.stages[0].info.spirv) for (let k = 0; k < list.length; k++) {
+        const buf = list[k].b.kind === 'srv' ? got[k]?.buffer : null; if (!buf) continue;
+        for (let j = 0; j < list.length; j++) if (list[j].writes && got[j]?.buffer === buf) {
+          once(`both|${list[k].stg.digest}|${list[k].b.register}`, `gpu: shader ${list[k].stg.digest} reads t${list[k].b.register} from the buffer u${list[j].b.register} writes: it reads zeros`);
+          got[k] = nullResource('srv', 'array'); break;
+        }
+      }
       // (the key: the layout's id, then each binding's number and objects; a buffer's with its offset and size)
       const out = plan.out ??= [], last = plan.last ??= []; let outN = 0;
       for (let gi = 0; gi < plan.groups.length; gi++) {
@@ -1738,12 +1752,34 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       }
       moved[0] = v; moved[1] = n;
     };
+    // WebGPU takes a render pass as one use of each buffer: one that a draw's shader writes cannot be read by another
+    // draw of the pass, as Direct3D allows. The pass ends there and goes on in a new one. Only buffers that some draw has
+    // written are looked at (drawWrites), so a pass open at a buffer's first write ends too: who read it before is not known
+    const useBuffers = (pl, indexed, ib, indirect) => {
+      const { list, got, cbs, writesBuffers } = pl.bindings;
+      if (writesBuffers) for (let k = 0; k < list.length; k++) { const b = list[k].writes ? got[k]?.buffer : null; if (b && !drawWrites.has(b)) { drawWrites.add(b); drawWritten = true; endPass(); } }
+      if (!drawWritten) return;
+      let n = 0, cut = false;
+      const use = (b, how) => { if (!b || !drawWrites.has(b)) return; const was = passUse.get(b); if (was && was !== how) cut = true; uses[n++] = b; uses[n++] = how; };
+      for (let k = 0; k < list.length; k++) use(got[k]?.buffer, list[k].writes ? 2 : 1);
+      if (cbs) for (const b of cbs.bufs) use(b, 1);
+      for (let s = 0; s < pl.vertexBuffers && s < st.vbs.length; s++) { const vb = st.vbs[s]; if (!vb) continue; const f = vb.epoch === resEpoch && vb.f ? vb.f : vertexPlace(vb); if (f) use(f.r.gpu, 1); }   // (one bound since the last draw has no place yet)
+      if (indexed) use(ib.at.r.gpu, 1);
+      if (indirect) use(indirect[0].gpu, 1);
+      if (cut) { if (pass) stats.bufferCuts = (stats.bufferCuts || 0) + 1; endPass(); }
+      for (let i = 0; i < n; i += 2) passUse.set(uses[i], uses[i + 1]);
+      uses.fill(null, 0, n);
+    };
+    const uses = [];
     const drawWith = (p, pl, indexed, args, ib, indirect) => {
       const bgs = bindGroups(pl, 0); if (!bgs) return skip(lack);
       if (checked.any && checked.has(bgs)) return skip('a bind group WebGPU refused');
+      // (a pass that only reads its depth goes on until a draw writes it, and ends before this draw's buffers are noted)
+      const read = pl.early || (passRead && p.depth.enable && p.depth.write ? false : null);
+      if (pass && read !== null && read !== passRead) endPass();
+      useBuffers(pl, indexed, ib, indirect);
       if (pl.frame !== presents) { pl.frame = presents; used.use(pl.key, presents); }   // (this run's record: the frames it was drawn in)
-      // (a pass that only reads its depth goes on until a draw writes it)
-      if (!pass || pl.early !== passRead) beginPass(pl.early || (passRead && p.depth.enable && p.depth.write ? false : null));
+      if (!pass || pl.early !== passRead) beginPass(read);
       const bd = boundOf();
       if (kept(bd.pl !== pl)) { pass.setPipeline(pl); bd.pl = pl; }
       // (an indexed loop: for-of with a destructured pair was 1.9 % of vkdraws' page)
@@ -1758,7 +1794,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       // from, below one it does, is still a slot WebGPU wants set)
       let vbSet = 0;   // (a bit a slot)
       if (pl.numbers) movedOf(pl, indexed, args, indirect); else moved[0] = moved[1] = 0;
-      for (let s = 0; s < st.vbs.length; s++) {
+      // (a slot past the pipeline's is not set: a buffer left there, as Direct3D 11's records leave one the app took away,
+      // would count as read, and this draw may write it)
+      for (let s = 0; s < pl.vertexBuffers && s < st.vbs.length; s++) {
         const vb = st.vbs[s]; if (!vb) continue;
         const f = vertexPlace(vb); if (!f) continue;
         const size = Math.min(vb.size, f.r.gpu.size - f.offset), step = pl.steps[s], d = step ? moved[step - 1] * vb.stride : 0;
