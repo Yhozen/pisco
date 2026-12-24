@@ -362,6 +362,7 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   check(same(entry('uav', 'array<atomic<u32>>').buffer, { type: 'storage' }) && same(entry('uav', 'texture_storage_2d_array<rgba16float, write>').storageTexture, { access: 'write-only', format: 'rgba16float', viewDimension: '2d-array' })
     && same(entry('uav', 'texture_storage_3d<r32uint, read_write>').storageTexture, { access: 'read-write', format: 'r32uint', viewDimension: '3d' }) && same(entry('uavsize', 'vec4<u32>').buffer, { type: 'uniform', minBindingSize: 16 }), 'entryOf: what a compute shader writes, and the size of a texture it has as words');
   check(same(L.entryOf(b('cbv', 0, 3), 'array<vec4<u32>, 9>', false, true).buffer, { type: 'read-only-storage', hasDynamicOffset: true, minBindingSize: 144 }), 'entryOf: a constant buffer read as a storage buffer');
+  check(['srvfirst', 'uavfirst'].every((k) => same(entry(k, 'vec4<u32>').buffer, { type: 'uniform', minBindingSize: 16 })), 'entryOf: where a view starts, at no dynamic offset');
   check(same(entry('sampler', 'sampler').sampler, { type: 'filtering' }) && same(entry('sampler', 'sampler_comparison').sampler, { type: 'comparison' }), 'entryOf: samplers');
   check(same(entry('srv', 'array<u32>').buffer, { type: 'read-only-storage' }), 'entryOf: a buffer read');
   check(same(entry('srv', 'array<vec4<u32>, 4096>').buffer, { type: 'uniform', minBindingSize: 65536 }), 'entryOf: a buffer read as a uniform one, at no dynamic offset');

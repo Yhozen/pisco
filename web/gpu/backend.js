@@ -961,7 +961,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     if (formats && !cs.storage?.get(formats) && !(await reload(cs))) { pipelineCache.set(key, null); return null; }
     if (formats) cs = storageAs(cs, formats);
     pipeStats.made++; pipeStats.compute++;
-    const own = ofDirect3D11(p.id) ? ownLayouts.of([cs], true) : null;
+    const own = p.spirv ? null : ownLayouts.of([cs], true);
     try { pl = await device.createComputePipelineAsync({ layout: own?.pipeline ?? 'auto', compute: programmable(p, cs, 0, 'compute', -1, texels) }); } catch (e) {
       const over = overComputeLimits(device.limits, cs.info.workgroup, await reload(cs) ? cs.code : '');
       pipeStats.failed++; log(`gpu: compute pipeline ${p.id}, shader ${cs.digest}: ${over ? `not run, over this device's limits: ${over}` : e.message}`); pl = null;
@@ -1038,10 +1038,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   const used = new PipelineRecord();   // (this run's: each pipeline drawn with, and the frames it was drawn in)
   // a pipeline asked of the device. desc: its descriptor, each stage's module by name; stages: the shaders. Its entry
   // has the pipeline (pl) once it is made, null if it failed
-  // eleven: for Direct3D 11's front end. Its pipelines get a layout of our own where their shaders have constant buffers
-  // (layouts.js); every other front end's keep 'auto', whatever their shaders are: Direct3D 12's could have one too with
-  // DXBC shaders, but no such program is here to test it. The key says 'auto' for both, as the layout follows from the
-  // stages: a record of earlier runs stays good. byKey keeps the two apart, for an app that draws with both
+  // eleven: for Direct3D 11's front end. Its pipelines and Direct3D 12's get a layout of our own where their shaders are
+  // DXBC with constant buffers (layouts.js); Vulkan's keep 'auto'. The key says 'auto' for all, as the layout follows from
+  // the stages: a record of earlier runs stays good. byKey keeps the two apart, for an app that draws with both
   const ownLayouts = pipelineLayouts(device); stats.layouts = ownLayouts.stats; stats.constantsLine = ownLayouts.line;
   const keyFor = (eleven, key) => (eleven ? `11${key}` : key);
   let warmEleven = false;   // (the warm-up's: whose the first pipeline state is)
@@ -1051,7 +1050,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     desc.vertex.module = stages[0].module; if (desc.fragment) desc.fragment.module = stages[1].module;
     pipeStats.made++;
     if (!warm) for (const st of stages) if (foreMade.delete(st.digest)) pipeStats.foresight.hit++;
-    const own = eleven ? ownLayouts.of(stages) : null; if (own) desc.layout = own.pipeline;
+    const own = stages[0].info.spirv ? null : ownLayouts.of(stages); if (own) desc.layout = own.pipeline;
     kept.hold(stages);
     e.promise = device.createRenderPipelineAsync(desc).finally(() => kept.release(stages)).then((pl) => {
       pl.own = own;
@@ -1082,7 +1081,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const kinds = otherKinds(ps, colorFormats), lacks = notFed(vs, ps);
     // (which constant buffers are read as storage buffers: once for the two shaders, kept with the vertex shader)
     let stored = null;
-    if (ps && ofDirect3D11(p.id)) { const m = vs.storedWith ??= new Map(), k2 = `${ps.name}|${shift}`; stored = m.get(k2); if (stored === undefined) m.set(k2, stored = ownLayouts.stored([vs, ps], shift)); }
+    if (ps && !p.spirv) { const m = vs.storedWith ??= new Map(), k2 = `${ps.name}|${shift}`; stored = m.get(k2); if (stored === undefined) m.set(k2, stored = ownLayouts.stored([vs, ps], shift)); }
     const needs = [];
     // (the first form of a chain is made from the shader's own WGSL, each other from the one before it, which keeps its)
     if (ps && ps.code == null && (written ? !ps.storage?.has(written) || cmp : cmp || (kinds ? !ps.asKinds?.has(kinds) : lacks ? !ps.unfedForms?.has(lacks) : stored?.[1] && !ps.storedForms?.has(stored[1])))) needs.push(reload(ps));
@@ -1547,7 +1546,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // A pipeline's constant buffers, where its layout is our own (layouts.js; c: bindingsOf's cbs): their group, c.leaf,
     // made once for the buffers they are in, and their places in those, c.off, which the draw sets the group with: no
     // object is made for a draw whose constants are at a new place, and in BioShock Remastered that is nearly each
-    // (docs/rendering.md#constants). Direct3D 11's, so each is in a table. false: the draw can not be made (lack: why)
+    // (docs/rendering.md#constants). Direct3D 11's are each in a table, Direct3D 12's there, at a root view's address or
+    // root constants. false: the draw can not be made (lack: why)
     let lack = '';
     const constants = (c, layout, bp) => {
       const rs = st.rs[bp]; if (!rs) return false;
@@ -1555,20 +1555,25 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (c.epoch !== resEpoch) { c.from.fill(null); c.epoch = resEpoch; }
       const u = g.u32, args = st.args[bp]; let same = c.leaf !== null;
       for (let j = 0; j < c.list.length; j++) {
-        const w = c.at[j], a = w && w.table !== undefined ? args[w.i] : null; if (!a) return false;
-        const i = g.gp(a.handle + GPU.DESC_BYTES * w.table) / 4;
-        let gpu, off = 0;
-        if (u[i] !== GPU.D_CBV) gpu = nullResource('cbv', '').buffer;   // (an empty slot reads zeros)
+        const w = c.at[j], a = w ? args[w.i] : null; let gpu, off = 0;
+        if (w && w.constants !== undefined) { const s = constantsSlot(a?.block ?? 0); gpu = s.buffer; off = s.offset; }
         else {
-          const va = u64(u[i + 2], u[i + 3]); let e = c.from[j];
-          if (e === null || va < e[0] || va >= e[1]) { e = c.from[j] = vaEntry(va); if (e === null) return false; }
-          gpu = e[2].gpu; off = va - e[0]; useBuffer(e[2], off, u[i + 4] || 65536);
+          if (!a) return false;
+          let va = a.va, size = c.list[j].need;
+          if (w.table !== undefined) { const i = g.gp(a.handle + GPU.DESC_BYTES * w.table) / 4; va = u[i] === GPU.D_CBV ? u64(u[i + 2], u[i + 3]) : 0; size = u[i + 4] || 65536; }
+          if (!va) gpu = nullResource('cbv', '').buffer;   // (an empty slot reads zeros)
+          else {
+            let e = c.from[j]; if (e === null || va < e[0] || va >= e[1]) e = c.from[j] = vaEntry(va);
+            if (e !== null) { gpu = e[2].gpu; off = va - e[0]; useBuffer(e[2], off, size); }
+            else if (isGuest(va)) gpu = guestBuffer(va, c.list[j].need).r.gpu;   // (memory that is in no resource: a buffer for this draw)
+            else return false;
+          }
         }
         // WebGPU wants all a shader declares inside the buffer, and the place a multiple of 256: Direct3D 11's front
         // end keeps both (a constant buffer has 64 KiB behind it, GPU_RESOURCE_CBV_TAIL) unless the app binds a buffer
         // made for something else. A draw set otherwise would lose the whole list
         if (off % 256 !== 0 || off + c.list[j].need > gpu.size) { lack = 'its constants run past their buffer'; return false; }
-        if (c.bufs[j] !== gpu) { c.bufs[j] = gpu; same = false; }
+        if (c.bufs[j] !== gpu) { c.bufs[j] = gpu; c.leaf = null; same = false; }   // (no group is of them until one is found: a draw left out below leaves them so)
         c.off[j] = off;
       }
       stats.groups.asked++; stats.layouts.set++;
@@ -2361,8 +2366,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // The segment so far goes to the GPU. What it wrote of guest memory comes back before this returns, but for two
     // things a late list's app waits for by GPU_H_SETTLED, with which the page reads on: the counts of queries, and at
     // the list's end (`end`) the bytes of GPU_RESOURCE_READ_LATE buffers. Only Direct3D 11's front end says a list is
-    // late or marks a buffer so: Direct3D 12's and Vulkan's lists wait here as they did (their fences count on it), and
-    // Direct3D 9 and OpenGL do not come here (explicit.js).
+    // late. In a list that is not, what comes back only to such buffers (Direct3D 12's of a read back heap) is waited for
+    // by a fence: the page reads on, and the signals after the list wait for the bytes (`pending`). Any other list waits
+    // here (Vulkan's too), and Direct3D 9 and OpenGL do not come here (explicit.js).
     // Work of a later segment that takes such a buffer's bytes from guest memory waits until they have landed
     const flush = async (end = false) => {
       endPass(); flushClears();
@@ -2398,7 +2404,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (scan) await scan.flushed();
       const tmp = temps; if (tmp.length) device.queue.onSubmittedWorkDone().then(() => { for (const b of tmp) b.destroy(); });
       const asked = counts.take(), n = qn, homes = back.filter(([r]) => r.backing), owes = end && homes.length > 0 && homes.every(([r]) => r.flags & READ_LATE);
-      if (late && (owes || (!homes.length && asked.length && (staging || counts.due)))) {
+      const fenced = !late && (homes.length || asked.length) && asked.every((o) => o[0] !== 2 || o[6]?.flags & READ_LATE);
+      if ((late || fenced) && (owes || (!homes.length && asked.length && (staging || counts.due)))) {
         // nothing but counts to read back, which the app waits for by GPU_H_SETTLED: the page reads on meanwhile. (It
         // waited here: at BioShock Remastered's dock 8.8 of a frame's 22.5 ms, the GPU idle while the page encoded and
         // the page while the GPU drew)
@@ -2408,7 +2415,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         const s = staging, read = s && s.mapAsync(GPUMapMode.READ).then(() => { stats.readbacks++; got = new Uint8Array(s.getMappedRange().slice(0)); s.unmap(); s.destroy(); return qAt < 0 ? null : new BigUint64Array(got.buffer.slice(qAt, qAt + 8 * n)); });
         const land = owes && [homes.map(([r]) => r), () => { g.refresh(); for (const [r, a, size, to] of homes) if (res.get(r.id) === r) { const b = got.subarray(to, to + size); new Uint8Array(g.buf, r.backing + a, size).set(b); if (r.shadow) copies.put(r.shadow, a, b); } }];
         begin();
-        const full = counts.later(asked, read, land); if (full) await full;
+        const full = counts.later(asked, read, land); if (fenced) pending = [counts.last];   // (the last of them: they land in order)
+        if (full) await full;
         return;
       }
       if ((asked.length && counts.due) || (homes.length && counts.homes)) await counts.last;   // (what was asked first is written first)
@@ -2600,11 +2608,12 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     await flush(true);
     stats.executes++;
   }
-  let pending = []; // (work a fence waits for besides the queue's; readbacks now finish inside execute)
+  let pending = []; // (what a fence waits for besides the queue's work: bytes and counts a list's app reads after it)
   // A fence is signalled once the records before it are handled, not when the GPU has run their work: the app's
   // thread then records its next frame while the page handles this one (vkQuake waited in vkWaitForFences for 83 % of
   // its render thread, the page's main thread idle 23 %). What the app can see of the work is in guest memory by then:
-  // a segment's read backs, a memory operation's and a copy to guest memory finish inside execute; the GPU reads no
+  // a segment's read backs, a memory operation's and a copy to guest memory finish inside execute, but for those of a
+  // read back heap's buffers, for which the next signal waits (`pending`); the GPU reads no
   // guest memory later (writeBuffer and writeTexture take their bytes when called); a resource destroyed is destroyed
   // when the GPU is done (R_DESTROY). At most 24 such signals wait for their work on the GPU (vkQuake signals about 1 a
   // frame; 2 gave less than half the gain; with three frames in flight, rt/gpu_ring.c, 8 let only 671 of 2,723 be
@@ -2612,7 +2621,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // an app pacing itself by its fences cannot queue more. Fences and semaphores are written in the ring's order, all of them: once one waits, those after
   // it wait behind it (vkDeviceWaitIdle's fence must not read as signalled before an earlier fence; a fence the app
   // frees after it must have had its last write).
-  const early = new Set(), EARLY = 24; let waiting = 0, behind = Promise.resolve();   // (behind: the last write that waits)
+  // coming: the value each fence will have once its waiting signals are written. A wait in the ring for a value that a
+  // record before it signals has nothing to wait for: the ring's order is the GPU's
+  const early = new Set(), EARLY = 24, coming = new Map(); let waiting = 0, behind = Promise.resolve();   // (behind: the last write that waits)
   // ---- GenerateMips: a texel of a level is the average of the 2 x 2 texels above it (an odd edge repeats its last) ----
   const mipModule = device.createShaderModule({ code: `
 @group(0) @binding(0) var t: texture_2d<f32>;
@@ -2826,10 +2837,10 @@ ${body}  let sum = ${taps.join('\n    + ')};
       const fence = g.addr(g.u32[at / 4], g.u32[at / 4 + 3]), v = BigInt(g.u32[at / 4 + 1]) | BigInt(g.u32[at / 4 + 2]) << 32n, wait = pending; pending = [];
       const done = device.queue.onSubmittedWorkDone(), set = () => { g.refresh(); g.dv.setBigUint64(fence + GPU.FENCE_VALUE, v, true); ring.bump(); };
       if (!wait.length && !waiting && early.size < EARLY) { set(); const d = done.then(() => early.delete(d)); early.add(d); stats.earlySignals = (stats.earlySignals || 0) + 1; }
-      else { waiting++; behind = Promise.all([behind, done, ...wait]).then(() => { set(); waiting--; }); }
+      else { waiting++; coming.set(fence, v); behind = Promise.all([behind, done, ...wait]).then(() => { set(); waiting--; if (coming.get(fence) === v) coming.delete(fence); }); }
       break;
     }
-    case GPU.R_WAIT: { const fence = g.addr(g.u32[at / 4], g.u32[at / 4 + 3]), v = BigInt(g.u32[at / 4 + 1]) | BigInt(g.u32[at / 4 + 2]) << 32n; while (g.u64(fence + GPU.FENCE_VALUE) < v) await ring.waitEpoch(); break; }
+    case GPU.R_WAIT: { const fence = g.addr(g.u32[at / 4], g.u32[at / 4 + 3]), v = BigInt(g.u32[at / 4 + 1]) | BigInt(g.u32[at / 4 + 2]) << 32n; while (g.u64(fence + GPU.FENCE_VALUE) < v && !(coming.get(fence) >= v)) await ring.waitEpoch(); break; }
     case GPU.R_PRESENT: explicit.flush(); nextGroups(); await present(words(g, at, 4)); break;
     case GPU.R_MARK: explicit.flush(); await mark(new TextDecoder().decode(g.copy(at, n)).replace(/\0+$/, '')); break;
     default: break;

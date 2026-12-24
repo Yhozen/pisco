@@ -273,10 +273,10 @@ their constants in the same slabs then have one group, and the page keeps no oth
 where the slot is, whether the shader's declared size from there fits the buffer, and whether anything differs from what
 the pass has.
 
-- **Whose pipelines.** Direct3D 11's, by the id of the pipeline state ([spec/host.md](spec/host.md#rings)), compute
-  pipelines too. Those of Direct3D 12 stay as they were, whatever kind their shaders are: one with DXBC shaders could
-  have such a layout too, but no such program is here to test it with. Vulkan's and DXIL's shaders declare structs,
-  which this does not read. Direct3D 9 and OpenGL draws always had one group and an offset.
+- **Whose pipelines.** Those with DXBC shaders, compute pipelines too: Direct3D 11's, and since Shadow of the Tomb
+  Raider's second renderer Direct3D 12's. There the place comes from a table, from a root view's address, or is that of a
+  draw's root constants. Vulkan's and DXIL's shaders declare structs, which this does not read. Direct3D 9 and OpenGL
+  draws always had one group and an offset.
 - **The limit.** A device allows a number of such buffers in one pipeline: 8 uniform and 4 storage buffers at least, 10
   and 8 on an M1. The materials of Shadow of the Tomb Raider read up to 16 constant buffers in their two shaders. Those
   over the first number are read as storage buffers: the shader is made again with `var<storage, read>` for them, the

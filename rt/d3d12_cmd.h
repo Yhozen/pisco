@@ -81,7 +81,9 @@
 #define GPU_RESOURCE_REPORTED 0x10000000u
 // a buffer with backing whose bytes the front end reads or writes in guest memory only once GPU_H_SETTLED is past the
 // work that used it last: what a GPU_EXECUTE_LATE list writes to it may come home after the tail has moved, as a
-// query's count does. Direct3D 11's staging buffers that the CPU reads
+// query's count does. Direct3D 11's staging buffers that the CPU reads. What a list without GPU_EXECUTE_LATE writes to
+// it may come home after the tail has moved too, but before any fence is written that a GPU_R_SIGNAL after the list
+// names: Direct3D 12's buffers of a read back heap, which an app reads once a fence says so
 #define GPU_RESOURCE_READ_LATE 0x08000000u
 // id
 #define GPU_R_DESTROY 2

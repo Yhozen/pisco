@@ -117,6 +117,12 @@ the tail; a module built before never sets the bit, and its counts are written b
 came later still, by the same rule: a host that does not know it has written the bytes when the tail moves, and a module
 built before does not set it.
 
+A list whose id does not have `GPU_EXECUTE_LATE` may write to such a buffer too: Direct3D 12's front end sets the flag on
+the buffers of a read back heap. An app reads those once a fence says so. So a host may read on, and let `GPU_H_TAIL`
+move, before the bytes and the counts the list writes there are in guest memory, but no fence that a `GPU_R_SIGNAL` after
+the list names is written until they are, nor one of a later signal. A `GPU_R_WAIT` for a value that a signal before it
+in the ring writes has nothing to wait for. A host that has written the bytes when the tail moves is right as well.
+
 The host also says in the header what its device can do: `GPU_H_FEATURES`, set before it reads the first record. Its one bit,
 `GPU_FEATURE_BC`, says that textures of the block-compressed formats can be made; OpenGL's S3TC textures are sent as
 their blocks where it is set, and decoded by the runtime where it is not (as with a host that does not know the word).
@@ -252,7 +258,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_GPU_CAPTURE_AT` | debug | with `SW_GPU_CAPTURE`: the frames after a session's `shot` of this name are captured, in place of `SW_GPU_CAPTURE_FROM`: a moment of a run whose count of presents is not the same twice (the host's clock) |
 | `SW_GPU_CAPTURE_FRAMES` | debug | with `SW_GPU_CAPTURE`: the frames captured (default 1) |
 | `SW_GPU_CAPTURE_FROM` | debug | with `SW_GPU_CAPTURE`: the presents before them (default 0); what makes and fills objects before is kept |
-| `SW_GPU_COUNTS` | debug | the null GPU back end answers occlusion queries, with one sample a draw inside them, this many milliseconds after their list ran (every third list three times as many), and writes what a list copies into a `GPU_RESOURCE_READ_LATE` buffer then too; without it they answer 0 |
+| `SW_GPU_COUNTS` | debug | the null GPU back end answers occlusion queries, with one sample a draw inside them, this many milliseconds after their list ran (every third list three times as many), and writes what a `GPU_EXECUTE_LATE` list copies into a `GPU_RESOURCE_READ_LATE` buffer then too (another list's, Direct3D 12's into a read back heap, at once); without it they answer 0 |
 | `SW_GPU_DRAWS` | debug | `before`: Direct3D 9's and OpenGL's draws and the GPU ring's reader as they were before their rework, in the page and in Node ([rendering.md](../rendering.md#the-switch)) |
 | `SW_GPU_TRACE` | debug | the null GPU back end: every record |
 | `SW_GPU_TRACE_FRAME` | debug | the null GPU back end: the records of this frame |

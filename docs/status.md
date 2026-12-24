@@ -277,8 +277,8 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   of guards among it, at 30 to 35 frames a second at open views. Its speech, missing at first, is in the recorded sound
   (judged by spectrograms) since its recipe has the thread pool's work run first (`pool_work_first`). Its pictures were
   not compared with Windows'. The speed, the memory and what is not known are on its page. Its second renderer,
-  Direct3D 12, draws its menu and its benchmark in headless Chrome, at 16 frames a second on average where Direct3D 11
-  had 20 ([its page](shadow-of-the-tomb-raider.md#direct3d-12)).
+  Direct3D 12, draws its menu and its benchmark in headless Chrome, at 24 frames a second on average where Direct3D 11
+  had 23 ([its page](shadow-of-the-tomb-raider.md#direct3d-12)).
 - **Files' times**: a zip step's files keep their times in the image (the `app` layer's tar mtimes, not in the tree
   digest), and the runtime reports them (`host_mtime`; GetFileAttributesExW, FindFirstFile,
   GetFileInformationByHandle, `_stat64`). MeshRenderSample's shader cache stores its sources' times: with every
