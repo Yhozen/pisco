@@ -678,10 +678,12 @@ page's own process: 913 and 949 MiB, most of it the app's memory.
 Large `ArrayBuffer`s that are never written were tried to bring the collector: dropped at once, 8 of 256 MB did
 nothing; kept, 512 MB did nothing and 2 GB did, but V8 then counts them as heap until its next collection, which
 comes later for it. The measuring function answered after 60 s where nothing else collected; the main thread stood
-still for 102 ms once (one run, on battery: not a measurement of speed).
+still for 94 ms once in one run and for no longer than 8 ms in the other (250 MB of JavaScript; mains power, load 2 to 5).
 
-With `--apart` (1,200 pipelines, a shader's next one 300 pipelines later) 900 modules were made again. The times of
-that were not measured on a quiet machine with mains power.
+With `--apart` (1,200 pipelines, a shader's next one 300 pipelines later) 900 modules were made again. Five runs of
+each, by turns, on mains power, load 3 to 6, macOS's cache having the shaders: the ring waited 569 to 592 ms in all,
+where it waited 496 to 527 ms with every module kept. The longest wait (14 to 25 ms) and the longest gap between
+frames (88 to 112 ms) were the same.
 
 In a game (Rise of the Tomb Raider, 4,637 pipelines warmed up, with a test script in the page and not this code): the
 GPU process's footprint in the menu was 6,285 MB, and 1,328 MB once the 2,594 modules were let go and a collection
