@@ -79,7 +79,8 @@ programs executed), about 7 seconds in Node.
 - Threads (`clone` with `CLONE_VM`) are still refused.
 - The file system is read-only: neofetch runs with `--no_config`, which keeps it from writing its configuration
   file into the home folder.
-- A fork copies all of the process's memory (bash's is 64 MiB, the module's initial memory): about 20 ms each.
+- A fork copies all of the process's memory (bash's is 72 MiB: the 64 it starts with and its stack of 8): about 20 ms
+  each, measured when it was 64. The runtime adds no memory ahead of its use in a Linux app for this reason ([memory.md](memory.md)).
 - No keyboard reaches a process's standard input in the page.
 
 ## Progress
