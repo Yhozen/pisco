@@ -224,15 +224,18 @@ void rt_session_shot(const char *name, u32 frame) { session_shot(name, frame); }
 // the page's input, the session's steps, and the frame's time. DXGI's Present and Vulkan's vkQueuePresentKHR
 // (rt/windows-x64/vulkan_wsi.c) both end here.
 void rt_desktop_present(u32 resource, u64 frame, u32 interval) {
-  rt_gpu_present(resource, frame, interval);
+  // (what a present with an interval waits for: that many frames of 60 Hz. Nothing on a virtual clock, nor with SW_PACE=off)
+  u64 period = rt_clock_virtual() || pace_off() ? 0 : 16667ull * (interval > 4 ? 4 : interval);
+  rt_gpu_present_at(resource, frame, interval, (u32)period);
   static s64 exit_after = -1; if (exit_after < 0) { const char *e = getenv("SW_EXIT_FRAMES"); exit_after = e ? atoll(e) : 0; }
   if (exit_after && frame >= (u64)exit_after) { rt_log("exit after %llu frames (SW_EXIT_FRAMES)", (unsigned long long)frame); rt_exit_process(0); }
   // a desktop app's session plays on (rt/input.c); on a virtual clock (SW_CLOCK) a frame is its time, nothing waits
   input_poll();
   session_frame((u32)frame);
   if (rt_clock_virtual()) { rt_clock_advance_frame(); return; }
-  if (interval && !pace_off()) {
-    static u64 next; u64 now = (u64)host_now_us(), period = 16667ull * (interval > 4 ? 4 : interval);
+  // (the wait: for a refresh of the display the back end shows the frame on, a page's: rt/gpu_ring.c. By the clock where it sees none)
+  if (period && !rt_gpu_refresh_wait((u32)period)) {
+    static u64 next; u64 now = (u64)host_now_us();
     // (a frame that comes later than its time is shown at once: the wait is only what is left of the period. An app
     // slower than the display, Testing Chambers at 58 ms a frame, used to wait a whole period more after every frame)
     if (!next) next = now;

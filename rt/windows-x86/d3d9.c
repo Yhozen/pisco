@@ -336,8 +336,9 @@ static u32 present_blanks(const Device9 *d) {
 // Present(source rectangle, destination rectangle, window, dirty region): the end of a frame
 static u32 present(Device9 *d) {
   d->frames++;
-  d3d9_gpu_present(d);
-  rt_clock_vblank_wait(rt_display_hz, present_blanks(d));
+  // (the wait: for a refresh of the display the back end shows the frame on, a page's; by the clock where it sees none)
+  u32 blanks = present_blanks(d);
+  if (!d3d9_gpu_present(d, rt_clock_vblank_period(rt_display_hz, blanks))) rt_clock_vblank_wait(rt_display_hz, blanks);
   if (frame_log) frame_stats(d->frames);
   rt_clock_advance_frame();
   session_frame(d->frames);

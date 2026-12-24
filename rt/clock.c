@@ -116,16 +116,22 @@ void rt_clock_polled(void) {
 }
 u64 rt_clock_virtual_us(void) { return __atomic_load_n(&clock_virtual, __ATOMIC_SEQ_CST); }   // the virtual clock since it started
 // A present that waits for the display's vertical blank (Direct3D 9's presentation interval, a recipe's [quirks]
-// vsync = "forced", DXGI's WaitForVBlank): the blanks are every 1/hz s of the host's clock from the first wait, and a
-// present of `blanks` of them comes that many after the one before. A frame that comes later than its blank is shown
-// at once and the grid starts again from it, so a slow app does not wait a whole period more after every frame (as
-// DXGI's Present, rt/windows/dxgi_swapchain.c), and an app that holds itself to fewer frames than the display's
-// (San Andreas, to 25 a second) never waits here. On a virtual clock a frame is its time already, and SW_PACE=off
-// waits for nothing.
-void rt_clock_vblank_wait(u32 hz, u32 blanks) {
+// vsync = "forced", DXGI's WaitForVBlank). rt_clock_vblank_period: the microseconds from one such present to the
+// next, `blanks` of a display of `hz`; 0 where it does not wait: on a virtual clock a frame is its time already, and
+// SW_PACE=off waits for nothing. A back end that shows the frames on a display of its own is asked to hold the
+// present to one of that display's refreshes (rt/gpu_ring.c rt_gpu_present_at). Where there is none,
+// rt_clock_vblank_wait: the blanks are every 1/hz s of the host's clock from the first wait, and a present of
+// `blanks` of them comes that many after the one before. A frame that comes later than its blank is shown at once
+// and the grid starts again from it, so a slow app does not wait a whole period more after every frame (as DXGI's
+// Present, rt/windows/dxgi_swapchain.c), and an app that holds itself to fewer frames than the display's (San
+// Andreas, to 25 a second) never waits here.
+u32 rt_clock_vblank_period(u32 hz, u32 blanks) {
   static int off = -1; if (off < 0) { const char *e = getenv("SW_PACE"); off = e && !strcmp(e, "off"); }
-  if (rt_clock_virtual() || off || !hz || !blanks) return;
-  static u64 next; u64 now = (u64)host_now_us(), period = 1000000ull * blanks / hz;
+  return rt_clock_virtual() || off || !hz ? 0 : (u32)(1000000ull * blanks / hz);
+}
+void rt_clock_vblank_wait(u32 hz, u32 blanks) {
+  u64 period = rt_clock_vblank_period(hz, blanks); if (!period) return;
+  static u64 next; u64 now = (u64)host_now_us();
   if (!next) next = now;
   next += period;
   if (next > now) { struct timespec ts = {(time_t)((next - now) / 1000000), (long)((next - now) % 1000000) * 1000}; nanosleep(&ts, 0); }

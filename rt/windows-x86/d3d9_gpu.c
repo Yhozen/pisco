@@ -1064,9 +1064,13 @@ int d3d9_gpu_stretch(Surface9 *src, const Rect9 *from, Surface9 *dst, const Rect
 void d3d9_gpu_reset(void) { memset(&pass, 0, sizeof pass); memset(&view, 0, sizeof view); }
 
 // ---- the frame's end ----
-void d3d9_gpu_present(Device9 *d) {
+// `period`: the present waits for the display, that many microseconds from one to the next (0: it does not). 1: it
+// has waited for the refresh of the display the back end shows it on (rt/gpu_ring.c rt_gpu_refresh_wait)
+int d3d9_gpu_present(Device9 *d, u32 period) {
   u32 mip, id = target(d->back_buffer, &mip);
-  if (id) rt_gpu_present(id, d->frames, 1);
+  if (!id) return 0;
+  rt_gpu_present_at(id, d->frames, 1, period);
+  return rt_gpu_refresh_wait(period);
 }
 // a session's `shot` step (rt/input.c): the checkpoint line with the Direct3D calls since the last, and the frame
 void rt_session_shot(const char *name, u32 frame) { char title[80]; snprintf(title, sizeof title, "checkpoint %s frame %u", name, frame); d3d9_stats_print(title, 1); d3d9_gpu_shot(name); }

@@ -102,6 +102,18 @@ does not mix what it missed: its sound goes on from where it was.
 An app built before 2026-12-22 does not read word 8, and a page from before does not write it. Either way the app
 mixes by its clock alone, as before.
 
+The GPU ring's header also says what its reader sees of a display, for a present that waits for one
+([platforms/windows.md](platforms/windows.md#a-present-and-the-display)). A host that shows the frames on a display
+whose refreshes it sees (a page) writes `GPU_H_REFRESH_US`, what one takes in microseconds (0 while it sees none),
+and counts them in `GPU_H_REFRESHES`. A present record whose fifth word, the period, is not 0 waits for the display,
+that many microseconds a frame: the host gives the frame a refresh, shows it so that it is on the display at that one,
+and when it comes to the record writes `GPU_H_PACED_AT`, the count of refreshes at which the runtime's present
+returns, then `GPU_H_PACED`, the present's number (the first is 1). It wakes those who wait on `GPU_H_REFRESHES`
+and on `GPU_H_PACED`. The runtime waits so only where `GPU_H_REFRESH_US` is not 0 and not more than the period
+(2 % allowed); else by its clock. These words came after version 0's, and either side works with an older one: a
+host that does not know them leaves them 0 and ignores the fifth word, and the runtime waits by the clock; a module
+built before writes no fifth word, and its frames are shown as they come.
+
 The GPU ring's header says two things about its reader. `GPU_H_TAIL` is how far the records were read: their room in the
 ring is free, and what they ask of guest memory is written, but for one case: an execute record whose queue id has
 `GPU_EXECUTE_LATE` (Direct3D 11's front end sets it) lets the host read on while the counts its occlusion queries resolve

@@ -60,8 +60,12 @@ void rt_gpu_rec_end(void) {
 void rt_gpu_rec_words(u32 op, const u32 *w, u32 n) { u8 *p = rt_gpu_rec_begin(op, 4 * n); memcpy(p, w, 4 * n); rt_gpu_rec_end(); }
 
 static u32 presents;
-void rt_gpu_present(u32 resource, u64 token, u32 interval) { // D3D12's PresentX, DXGI's Present (rt/windows/dxgi_swapchain.c), Direct3D 9's Present
-  u32 w[4] = {resource, (u32)token, (u32)(token >> 32), interval}; rt_gpu_rec_words(GPU_R_PRESENT, w, 4);
+void rt_gpu_present(u32 resource, u64 token, u32 interval) { rt_gpu_present_at(resource, token, interval, 0); }
+// D3D12's PresentX, DXGI's Present (rt/windows/dxgi_swapchain.c), Direct3D 9's Present. `period`: the present waits
+// for the display, that many microseconds from one to the next (0: it does not); the back end is told, and the
+// caller then waits: rt_gpu_refresh_wait, or by the clock.
+void rt_gpu_present_at(u32 resource, u64 token, u32 interval, u32 period) {
+  u32 w[5] = {resource, (u32)token, (u32)(token >> 32), interval, period}; rt_gpu_rec_words(GPU_R_PRESENT, w, 5);
   presents++;
   // three frames in flight at most (DXGI's default maximum frame latency): wait until the GPU has run the frame three
   // before this one. vkQuake: 2 frames, 653 frames a second; 3, with web/gpu/backend.js's EARLY 24, 746 (1 measured as
@@ -79,6 +83,39 @@ void rt_gpu_present(u32 resource, u64 token, u32 interval) { // D3D12's PresentX
   double waited = t0 ? host_now_us() - t0 : 0;
   streak = (ahead == 3 ? waited > 20000 : waited < 10000) ? streak + 1 : 0;
   if (streak == 4) { ahead = 4 - ahead; streak = 0; if (rt_trace) rt_log("present %u: %u in flight at most, the GPU %s", presents, ahead, ahead == 1 ? "behind" : "keeping up"); }
+}
+// A present that waits for the display, where the back end shows the frames on one and sees its refreshes (a page:
+// web/gpu/refresh.js). A frame the page draws is on the display from the refresh after, wherever between two
+// refreshes it came: a wait counted on the clock drifts through them, and now and then two frames come between the
+// same two refreshes (the first is never seen) or none does. So the back end gives each such frame a refresh of its
+// own and says which (GPU_H_PACED, GPU_H_PACED_AT), and the present returns at that refresh: the app then draws its
+// next frame for the one after. This waits for the back end to come to the present just made, then for that refresh.
+// Not when the app is late: as many refreshes as a frame takes have passed since its last present returned. The
+// present returns at once, and an app slower than the display does not wait for a refresh more after every frame.
+// Nor for longer than a quarter of a second: a page whose refreshes stop says so (GPU_H_REFRESH_US 0).
+// 0, and nothing waited: the back end sees no refreshes (Node, a page that is not shown), or those of a display
+// slower than the app asks (50 Hz for 60 frames a second; 2 % allowed, 59.94 Hz is 60): the caller waits by the
+// clock, and some frames are never seen.
+int rt_gpu_refresh_wait(u32 period) {
+  if (!ring || !period) return 0;
+  u32 refresh = __atomic_load_n(&ring[GPU_H_REFRESH_US], __ATOMIC_ACQUIRE);
+  if (!refresh || (u64)refresh * 100 > (u64)period * 102) return 0;
+  static u32 before;   // the count of refreshes when the last present returned
+  // (the refreshes a frame takes: one on a 60 Hz display for 60 a second, two on a 120 Hz one, three at most on a 144 Hz one)
+  u32 n = (u32)(((u64)period * 98 / 100 + refresh - 1) / refresh), now = __atomic_load_n(&ring[GPU_H_REFRESHES], __ATOMIC_ACQUIRE);
+  if ((s32)(now - (before + (n ? n : 1))) >= 0) { before = now; return 1; }
+  double until = host_now_us() + 250000, left;
+  for (u32 at; (left = until - host_now_us()) > 0 && __atomic_load_n(&ring[GPU_H_REFRESH_US], __ATOMIC_ACQUIRE);) {
+    if ((s32)((at = __atomic_load_n(&ring[GPU_H_PACED], __ATOMIC_ACQUIRE)) - presents) >= 0) break;
+    __builtin_wasm_memory_atomic_wait32((int *)&ring[GPU_H_PACED], (int)at, (long long)(left * 1000));
+  }
+  u32 at = __atomic_load_n(&ring[GPU_H_PACED_AT], __ATOMIC_ACQUIRE);
+  for (; (left = until - host_now_us()) > 0 && __atomic_load_n(&ring[GPU_H_REFRESH_US], __ATOMIC_ACQUIRE);) {
+    if ((s32)((now = __atomic_load_n(&ring[GPU_H_REFRESHES], __ATOMIC_ACQUIRE)) - at) >= 0) break;
+    __builtin_wasm_memory_atomic_wait32((int *)&ring[GPU_H_REFRESHES], (int)now, (long long)(left * 1000));
+  }
+  before = __atomic_load_n(&ring[GPU_H_REFRESHES], __ATOMIC_ACQUIRE);
+  return 1;
 }
 // the word that says how far guest memory is written: a back end that keeps none has written it all when the tail moves.
 // (*at: the position. The tail is read first: a back end that starts in between has read nothing up to it)

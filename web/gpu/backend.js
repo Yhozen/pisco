@@ -12,6 +12,7 @@
 // the same resources and with the same present.
 import { GPU } from './cmd.gen.js';
 import { Ring, words } from './ring.js';
+import { Refreshes } from './refresh.js';
 import { memWrite, memFill, memCopy, memWait } from './memops.js';
 import { Counts, EXECUTE_LATE } from './counts.js';
 import { sentBook, mergeSpans, rangesWith, rangesWithout, rangesPart, word4, fillsInOrder, WRITE_ONLY, READ_LATE } from './sent.js';
@@ -144,6 +145,8 @@ export function titleLayout(r) {
 //   aniso        anisotropic filtering, 2 to 16, for every sampler the app filters linearly (0: the app's own; 1: none, not even the app's)
 //   displaySize  (frame width, height) -> the canvas's size in the display's pixels, or null: the frame's own. The
 //                frame is then drawn into the canvas by area (present), not stretched by the page
+//   paced        false: the display's refreshes are not counted, and a present that waits for the display waits by
+//                the clock alone (rt/clock.c), as it does where there is no display
 // and a switch: `before` (SW_GPU_DRAWS=before) draws an explicit record and reads the ring as before this work
 // (explicit.js drawBefore, ring.js runBefore), to tell a fault or a slowdown of the new path from one of the rest;
 // `verify` (SW_GPU_VERIFY): what was sent of a buffer is checked against guest memory at each use (sent.js);
@@ -154,7 +157,7 @@ export function titleLayout(r) {
 // guessed for a pixel shader when the app makes it (GPU_R_SHADER_MADE); `savePipelines(text)`, called now
 // and then with this run's record, the given records' pipelines with it (the page keeps it in its own storage);
 // `shaderStore` { get(digest), put(digest, { code, info }) }: where the shaders translated here are kept for later runs
-export async function startBackend({ memory, ring: ringAddr, wide = false, device, canvas, dir, log = console.log, onFrame = null, keepAll = false, onShot = null, onPresent = null, fetchFile = fetch, passProbe = null, floatScan = null, scale = 1, aniso = 0, displaySize = null, before = false, verify = false, capture = null,
+export async function startBackend({ memory, ring: ringAddr, wide = false, device, canvas, dir, log = console.log, onFrame = null, keepAll = false, onShot = null, onPresent = null, fetchFile = fetch, passProbe = null, floatScan = null, scale = 1, aniso = 0, displaySize = null, before = false, verify = false, capture = null, paced = true,
   pipelines = 'wait', records = [], warm = true, foresight = true, savePipelines = null, shaderStore = null }) {
   scale = Math.max(1, Math.min(4, Math.floor(+scale || 1))); aniso = Math.max(0, Math.min(16, Math.floor(+aniso || 0)));
   const ring = new Ring(memory, ringAddr, wide), g = ring.g;
@@ -201,6 +204,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // says the app ended: an app that ends at a frame, SW_EXIT_FRAMES, would lose its last one)
   const inflight = new Set();
   const stats = { executes: 0, draws: 0, presents: 0, segments: 0, parts: 0, turns: 0, cuts: 0, readbacks: 0, errors, skipped: {}, settled: () => Promise.all([...inflight, saveRecord(true)]), scale, aniso, frameGaps: { longest: 0, over50: 0, over250: 0 },
+    refreshes: { seen: 0, us: 0, held: 0, stops: 0, shown: 0, gaps: new Array(9).fill(0), unseen: 0 },   // (the display's refreshes and the frames at them, below)
     scaled: { targets: 0, depthAlts: 0, writes: 0, reads: 0 },   // (the render scale: targets drawn larger, and what was done for them)
     compute: { dispatches: 0, passes: 0 },   // (dispatches, and the compute passes they are in)
     computeLine: () => (stats.compute.dispatches ? `gpu compute: ${stats.compute.dispatches} dispatches in ${stats.compute.passes} passes` : ''),
@@ -213,6 +217,48 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     sent: book.stats, sentLine: () => book.line() + (stats.uniformCopies ? `; ${stats.uniformCopies} copies of views read as uniform buffers` : ''),   // (what was sent to the GPU, sent.js)
     queriesLine: () => counts.line() && `${counts.line()}; ${stats.parts} parts of lists sent before the list's end, ${stats.cuts} after a copy the app reads (${stats.segments} submits of lists in all), the thread let go ${stats.turns} times in a list`,   // (counts.js)
     get pipelines() { return this.pipes?.made ?? 0; }, shot: (name) => mark(`shot ${name}`) };   // (pipelines made, pipelines.js; the frame presented last, to onShot)
+  // The display's refreshes, as the page sees them (requestAnimationFrame): counted for the front end in the ring's
+  // header (GPU_H_REFRESHES, and what one takes in GPU_H_REFRESH_US). A present that waits for the display says so
+  // (its period) and is given the refresh it is on the display at (refresh.js); the front end is told the one its
+  // present returns at (GPU_H_PACED, GPU_H_PACED_AT: rt/gpu_ring.c rt_gpu_refresh_wait). `held` resolves once what
+  // is drawn is shown at that refresh: at once, or after the one before it (after it, not in its callback: what is
+  // drawn in the callback is still shown at that same refresh). When none comes for a fifth of a second (the page is
+  // no longer shown, or its frame is off the screen), nothing is held and the front end is told there are none,
+  // until 8 have come again.
+  // What was seen, in stats.refreshes: seen, the refreshes; us, what one takes; held, the presents that waited for a
+  // later one; stops, the times the refreshes stopped; and from one refresh that showed a new frame to the next, how many
+  // passed (gaps[0] one, gaps[1] two; the last, that many and more), with the frames never shown, a later one having
+  // come before the next refresh. After 120 refreshes without a frame (a scene loading) the next frame begins that
+  // count again.
+  const refreshes = new Refreshes(); let atRefresh = null;
+  const tellRefreshes = () => { stats.refreshes.us = Math.round(refreshes.ms * 1000); ring.set(GPU.H_REFRESH_US, stats.refreshes.us); ring.set(GPU.H_REFRESHES, refreshes.count); };
+  const noRefreshes = () => { if (refreshes.ms) stats.refreshes.stops++; refreshes.stopped(); tellRefreshes(); atRefresh?.(false); };
+  const nextRefresh = () => new Promise((resolve) => {
+    const timer = setTimeout(() => atRefresh?.(false), 250);
+    atRefresh = (came) => { clearTimeout(timer); atRefresh = null; resolve(came); };
+  });
+  const held = async (us) => {
+    const { slot, wake } = refreshes.arrive(us / 1000);
+    ring.set(GPU.H_PACED_AT, wake); ring.set(GPU.H_PACED, presents + 1);   // (this present's number: the first is 1)
+    if (refreshes.count + 1 >= slot) return;
+    stats.refreshes.held++;
+    while (refreshes.count + 1 < slot) { if (!await nextRefresh()) { noRefreshes(); break; } await turn(); }
+  };
+  if (typeof requestAnimationFrame === 'function') {
+    const rf = stats.refreshes; let seen = 0, since = 0, live = false, counted = 0, idle = 0;
+    const tick = (ts) => {
+      requestAnimationFrame(tick);
+      const n = presents - seen; seen = presents; since++;
+      if (n) { if (live) { rf.shown++; rf.gaps[Math.min(since, rf.gaps.length) - 1]++; rf.unseen += n - 1; } live = true; since = 0; }
+      else if (since > 120) live = false;
+      rf.seen++; if (paced) { refreshes.refresh(ts); tellRefreshes(); atRefresh?.(true); }
+    };
+    requestAnimationFrame(tick);
+    // (they stop without a word where the page's frame is off the screen; a page that is hidden says so. Two looks
+    // without one: a thread held for 100 ms, a pipeline being made, has its timer due before its refresh)
+    setInterval(() => { idle = refreshes.count === counted ? idle + 1 : 0; counted = refreshes.count; if (idle >= 2 && refreshes.ms) noRefreshes(); }, 100);
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => { if (document.hidden) noRefreshes(); });
+  }
   // bind groups: each pipeline's layouts kept, and a group of the same objects made once (a draw each made one, at
   // hundreds of draws a frame). Kept across segments and frames: a group is keyed by its objects, and a destroyed
   // resource's are never bound again (a new resource has new ones); the groups not asked for in 64 presents are dropped
@@ -2620,7 +2666,13 @@ ${body}  let sum = ${taps.join('\n    + ')};
       break;
     }
     case GPU.R_WAIT: { const fence = g.addr(g.u32[at / 4], g.u32[at / 4 + 3]), v = BigInt(g.u32[at / 4 + 1]) | BigInt(g.u32[at / 4 + 2]) << 32n; while (g.u64(fence + GPU.FENCE_VALUE) < v) await ring.waitEpoch(); break; }
-    case GPU.R_PRESENT: explicit.flush(); nextGroups(); await present(words(g, at, 4)); break;
+    case GPU.R_PRESENT: {
+      // (the fifth word, of a front end that knows it: the period of a present that waits for the display)
+      const w = words(g, at, 4), us = n >= 20 ? g.u32[at / 4 + 4] : 0;
+      explicit.flush(); nextGroups();
+      if (us) await held(us);
+      await present(w); break;
+    }
     case GPU.R_MARK: explicit.flush(); await mark(new TextDecoder().decode(g.copy(at, n)).replace(/\0+$/, '')); break;
     default: break;
     }

@@ -123,6 +123,20 @@ of all the process's threads):
 With the limiter on the wait hardly comes into play: 3 presents of those 40 s waited, 5 ms together. (Two earlier
 runs, with other work on the machine, had 20 s at 24.3 and at 21.3.)
 
+In a page the wait is for the display's own refreshes, not for the clock's
+([spec/platforms/windows.md](spec/platforms/windows.md#a-present-and-the-display)): the page gives each frame a
+refresh, and the game's present returns at it. The menu in headless Chrome, whose display has 60 refreshes a second
+and whose GPU is SwiftShader, the last 21 s of a run of 50 (`PAGE=stats=1`; `pace=clock` is the wait by the clock
+alone):
+
+| | frames made | shown | at the refresh after the one before | a refresh later | later still | never shown |
+|---|---|---|---|---|---|---|
+| by the display's refreshes | 722 | 722 | 712 | 10 | 0 | 0 |
+| by the clock (`pace=clock`) | 750 | 563 | 471 | 82 | 10 | 188 |
+
+By the clock a quarter of the frames the game drew were never on the display, two having come between the same two
+refreshes. On a real display this was not measured.
+
 What the wait costs is in the loading screens. The game draws one frame for each piece it loads, about 300 of them,
 and they are held to the display too, as the game asks: the screen before the menu takes about 5 s where it took 1,
 and so does the one before a new game's first scene. `pace=off` in the page's address (`SW_PACE=off`) takes every
@@ -142,8 +156,8 @@ game's settings as they come (its limiter on), its archives in the browser befor
 | draws that waited for theirs all the same | 90, for 1.08 s together; the longest 95 ms |
 | WebGPU errors | none |
 
-That was before a present waited for the display: the menu is now held to 60 frames a second. What the game does
-there with the limiter off, then or now, was not measured. The menu's frames found an endless loop in the page: they
+That was before a present waited for the display: the menu is now held to 60 frames a second, and in a page to the
+display's own refreshes. Neither was measured on this GPU, nor what the game does there with the limiter off. The menu's frames found an endless loop in the page: they
 send 2 GiB through the ring in seconds, and the look ahead (`web/gpu/ring.js`) then began from a place long gone. A new
 game stopped at a black picture. `tests/run.sh pipelines` has the case.
 

@@ -170,7 +170,7 @@ void d3d9_gpu_clear(Device9 *d, u32 flags, u32 color, float z, u32 stencil);   /
 void d3d9_gpu_draw(Device9 *d, u32 type, s32 base, u32 first, u32 primitives, int indexed);
 int d3d9_gpu_stretch(Surface9 *src, const Rect9 *from, Surface9 *dst, const Rect9 *to, int linear);   // StretchRect; 0: not a pair it draws
 void d3d9_gpu_reset(void);                         // after Reset: the device's surfaces are new
-void d3d9_gpu_present(Device9 *d);                 // the back buffer goes to the screen
+int d3d9_gpu_present(Device9 *d, u32 period);      // the back buffer goes to the screen (period: microseconds a frame when it waits for the display); 1: it waited for the back end's display
 void d3d9_gpu_buffer_locked(Buffer9 *b, u32 offset, u32 size, u32 flags);   // a lock for writing: what it may change
 void d3d9_gpu_release(Object9 *o);                 // the object is going: so is what it has on the GPU
 int d3d9_gpu_read(Surface9 *s, u8 *dst, u32 pitch);   // a render target's pixels from the GPU into `dst` (0: it has none there)

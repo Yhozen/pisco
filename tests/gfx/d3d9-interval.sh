@@ -13,11 +13,20 @@
 # off      SW_PACE=off: none; the frames of 18 ms are their own time
 # virtual  on a virtual clock (SW_CLOCK=16667) a frame is its time already and nothing waits: one for all, two for
 #          the frames it sleeps in
+# chrome   in headless Chrome, whose page counts its display's refreshes (60 a second there) and gives each frame
+#          one (web/gpu/refresh.js): each present waited for the refresh the page said (rt/gpu_ring.c
+#          rt_gpu_refresh_wait). The page held the frames of TWO, THREE and FOUR for theirs, and by its own count
+#          showed them two, three and four refreshes after the one before (its `gpu refreshes` line: most of each;
+#          a page late for a refresh shows that frame one later). By the program's clock, the counts of `asked` or
+#          one more: Chrome without a GPU, on a machine busy with other work, leaves refreshes out, and a frame of
+#          three then takes the time of four; never less than asked. The frames of IMMEDIATE, which wait for
+#          nothing, take what Chrome's software GPU takes to draw them: none or one. Then with &pace=clock, where
+#          the page counts no refreshes: the counts by the clock, and nothing held. Skipped without Chrome (CHROME)
 # pipe     not about the display: the Node host's own output. The program run with every call traced (SW_TRACE=2,
 #          a thousand lines) into pipes whose reader is busy for 3 s (tests/busy-reader.mjs): it ends with exit
 #          code 0 and the reader gets every byte a file gets. (A write to a full pipe failed: a run under
 #          tools/perf/frames.mjs on a loaded machine ended with exit code 121 after its session was done.)
-# Environment: MINGW (see fixtures/d3d9/build.sh), JOBS (compiles, default 2).
+# Environment: MINGW (see fixtures/d3d9/build.sh), JOBS (compiles, default 2), CHROME.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd); cd "$root"
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; fi
@@ -48,6 +57,34 @@ part asked interval "0 1 1 2 3 4 1" "IMMEDIATE does not wait; DEFAULT and ONE wa
 part forced interval-forced "1 1 1 1 1 1 1" "with [quirks] vsync = \"forced\" every present waits for one blank, whatever was asked"
 part off interval "0 0 0 0 0 0 1" "SW_PACE=off: nothing waits" SW_PACE=off
 part virtual interval "1 1 1 1 1 1 2" "on a virtual clock a frame is its time and nothing waits" SW_CLOCK=16667
+# chrome: the same seven counts on the page's refreshes, then by the clock
+chrome=${CHROME:-}; [ -n "$chrome" ] || { [ "$(uname)" = Darwin ] && chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" || chrome=google-chrome; }
+if [ ! -x "$chrome" ] && ! command -v "$chrome" > /dev/null; then echo "chrome   skipped (no $chrome)"
+else
+  # apart <output> <two> <three> <four>: the page showed at least that many frames two, three and four refreshes after the one before
+  apart() {
+    sed -n 's/^gpu refreshes: .* frames shown after \(.*\) refreshes; .*$/\1/p' "$1" | tail -1 | tr ',' '\n' |
+      awk -F': *' -v two="$2" -v three="$3" -v four="$4" '{ gsub(/[ +]/, "", $1); n[$1] = $2 } END { exit !(n[2] >= two && n[3] >= three && n[4] >= four) }'
+  }
+  # in_chrome <name> <page options> <presents the page must have held: "some" or "none">
+  in_chrome() {
+    local o=$d/interval.$1.txt held
+    CHROME="$chrome" PAGE="$2" SW_STRICT=1 TIMEOUT=90 timeout 120 node tools/run-chrome.mjs $d/interval/app.wasm $exe > $o 2>&1; local rc=$?
+    held=$(sed -n 's/^gpu refreshes: .*; \([0-9]*\) held for a later refresh$/\1/p' $o | tail -1)
+    if [ $rc != 0 ]; then echo "exit $rc: $o"
+    elif ! grep -q '^d3d9interval: done' $o; then echo "it did not come to its end: $o"
+    elif [[ ! "$(blanks $o)" =~ ^[01]\ [12]\ [12]\ [23]\ [34]\ [45]\ [12]$ ]]; then echo "the blanks a frame took were $(blanks $o), not 0 or 1, then 1 1 2 3 4 1 or one more: $o"
+    elif [ -z "$held" ]; then echo "the page did not say what it held (gpu refreshes): $o"
+    elif [ "$3" = some ] && [ "$held" -lt 10 ]; then echo "the page held $held presents for a later refresh, not the 33 of TWO, THREE and FOUR or near it: $o"
+    elif [ "$3" = some ] && ! apart "$o" 12 8 6; then echo "the page showed too few frames two, three and four refreshes after the one before (12, 8 and 6 at least, of 15, 10 and 8): $(sed -n 's/^gpu refreshes: \(.*\)$/\1/p' $o | tail -1): $o"
+    elif [ "$3" = none ] && [ "$held" != 0 ]; then echo "the page held $held presents though it counts no refreshes: $o"
+    else return 0; fi
+    return 1
+  }
+  if why=$(in_chrome chrome '' some) && why=$(in_chrome chrome-clock 'pace=clock' none); then
+    result chrome PASS "on the page's refreshes, blanks a frame $(blanks $d/interval.chrome.txt): $(sed -n 's/^gpu refreshes: \(.*\)$/\1/p' $d/interval.chrome.txt | tail -1); by the clock (pace=clock) $(blanks $d/interval.chrome-clock.txt), nothing held"
+  else result chrome FAIL "$why"; fi
+fi
 # pipe: the bytes and lines a file gets (the times in the trace's lines aside: counted, not compared), then through busy pipes
 SW_TRACE=2 SW_CLOCK=16667 timeout 60 node web/run-node.mjs $d/interval/app.wasm $exe > $d/interval.file.txt 2>&1
 want="exit 0; $(wc -c < $d/interval.file.txt | tr -d ' ') bytes, $(wc -l < $d/interval.file.txt | tr -d ' ') lines"
