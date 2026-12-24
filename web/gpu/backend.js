@@ -448,6 +448,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // the draw's first ones, WebGPU's do: movedOf. Vulkan's count them, as WebGPU's)
     // (of a strip for each point: the point's number is WebGPU's instance_index; vertex_index is the back end's own)
     sh.numbers = info.points ? (code.includes('@builtin(instance_index)') ? 2 : 0) : info.spirv ? 0 : (code.includes('@builtin(vertex_index)') ? 1 : 0) | (code.includes('@builtin(instance_index)') ? 2 : 0);
+    sh.takes = info.stage === 'vertex' && !info.spirv ? new Map(Array.from(code.matchAll(/@location\((\d+)\) a\d+: vec4<(\w)32>/g), (m) => [+m[1], m[2]])) : null;   // (a vertex shader's inputs: location -> f, u or i)
     sh.aliases = (sh.sampled = sampledTextures(sh)).length > device.limits.maxSampledTexturesPerShaderStage;
     return withModule(sh, () => sh.code);
   };
@@ -719,6 +720,20 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // is one of such a texture in another format
   const wordTexel = (f) => !isDepth(f) && blockOf(f) === 1 && texelBytes(f) === 4;
   const words32 = (r, dxgi) => { const f = FORMATS[dxgi]; return /^r32/.test(f ?? '') && f !== r.format && wordTexel(r.format); };
+  // The loads and stores of a storage texture that holds another kind of number (to) than the shader's type (from): the
+  // bits. A store's go through a function: WGSL works a constant's out while it compiles, and refuses those of a NaN
+  const storageBits = (code, name, to, from) => {
+    const as = `_${from}_as_${to}`; let out = '', at = 0, stores = false;
+    for (const m of code.matchAll(new RegExp(`\\btexture(Load|Store)\\(${name}, `, 'g'))) {
+      let i = m.index + m[0].length, depth = 1, last = i;   // (last: where the call's last argument begins)
+      for (; depth; i++) { const c = code[i]; if (c === '(' || c === '[') depth++; else if (c === ')' || c === ']') depth--; else if (c === ',' && depth === 1) last = i + 1; }
+      if (m[1] === 'Store') stores = true;
+      out += m[1] === 'Load' ? `${code.slice(at, m.index)}bitcast<vec4<${from}>>(${code.slice(m.index, i)})` : `${code.slice(at, last)} ${as}(${code.slice(last, i - 1).trim()}))`;
+      at = i;
+    }
+    out += code.slice(at);
+    return stores && !out.includes(`fn ${as}(`) ? `${out}\nfn ${as}(v: vec4<${from}>) -> vec4<${to}> { return bitcast<vec4<${to}>>(v); }\n` : out;
+  };
   // A storage texture is declared in a format the translator took from the shader's type (rgba8unorm for a unorm
   // one, rgba16float for a float one, r32float for one it reads too); WebGPU wants the format of the view bound. The
   // shader is made again with the bound views' formats, formats: "0=r8unorm,2=rg16float" (binding=format)
@@ -738,6 +753,12 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
           `fn ${name}_store(${args}, v: vec4<${ty}>) { ${name}[${name}_at(${q})] = bitcast<u32>(v.x); }`].join('\n');
       });
       for (const b of words) code = code.replace(new RegExp(`\\btexture(Load|Store)\\(u${b}, `, 'g'), (x, f) => `u${b}_${f.toLowerCase()}(`);
+      // (a view of another kind of number than the shader's type: the store and the load take the bits, as the GPUs of
+      // Direct3D do. WebGPU's call wants the texture's own kind)
+      const numbers = (f) => (/uint$/.test(f) ? 'u32' : /sint$/.test(f) ? 'i32' : 'f32');
+      for (const [, b, was] of sh.code.matchAll(/^@group\(3\) @binding\((\d+)\) var u\d+: texture_storage_\w+<(\w+), \w+>;/gm)) {
+        const f = to.get(b); if (f && f !== 'words' && numbers(f) !== numbers(was)) code = storageBits(code, `u${b}`, numbers(f), numbers(was));
+      }
       const info = words.length ? { ...sh.info, resources: sh.info.resources.flatMap((b) => (b.group === 3 && words.includes(b.binding) ? [{ ...b, format: undefined, texels: true }, texelSize(b.register)] : [b])) } : sh.info;
       v = formOf(sh, `f=${formats}`, () => code, { code, info, types: typesOf(code) });
       m.set(formats, v);
@@ -767,6 +788,13 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     if (raster.clip) return false;
     if (device.features.has('depth-clip-control')) return true;
     once('depth clip', 'gpu: a pipeline without depth clipping on a device without depth-clip-control: triangles past the near and far planes are cut'); return false;
+  };
+  // A vertex element of 32-bit numbers whose kind is not the shader input's (a layout of R32G32B32A32_FLOAT, an input
+  // declared uint): Direct3D gives the shader the bits, and so does the format of the shader's kind. WebGPU refuses the
+  // pair, and one of smaller numbers stays refused (their conversion to 32 bits is the element's, not the input's)
+  const takenAs = (vs, location, format) => {
+    const want = { f: 'float32', u: 'uint32', i: 'sint32' }[vs.takes?.get(location)], m = /^(float32|uint32|sint32)(x\d)?$/.exec(format);
+    return want && m && m[1] !== want ? want + (m[2] ?? '') : format;
   };
   const programmable = (p, sh, slot, stage, ysign = -1, texels = '') => {
     const out = { module: sh.module, entryPoint: 'main' }, constants = {};
@@ -922,8 +950,11 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const off = e.offset === 0xFFFFFFFF ? (running[e.slot] ?? 0) : e.offset;
       running[e.slot] = off + size;
       if (!loc) continue;
+      // a layout may name an input twice (Shadow of the Tomb Raider's: a mesh with neither of two normals gets a default
+      // for each); a WebGPU pipeline takes one attribute a location: the first counts
+      if (buffers.some((b) => b?.attributes.some((x) => x.shaderLocation === loc.location))) continue;
       buffers[e.slot] ??= { arrayStride: k.strides[i], stepMode: e.instance || vs.info.points ? 'instance' : 'vertex', attributes: [] };
-      buffers[e.slot].attributes.push({ shaderLocation: loc.location, offset: off, format });
+      buffers[e.slot].attributes.push({ shaderLocation: loc.location, offset: off, format: takenAs(vs, loc.location, format) });
     }
     for (let i = 0; i < buffers.length; i++) buffers[i] ??= { arrayStride: 0, attributes: [] };
     // A target the pixel shader has no output for is not written (WebGPU wants its write mask 0), nor is any without a

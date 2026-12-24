@@ -17,4 +17,6 @@ numbers: gpu no vertex buffer, DrawIndexed, base vertex 5: vertex/instance 3/0 5
 numbers: gpu no vertex buffer, DrawInstanced from vertex 4 and instance 1: vertex/instance 0/0 1/0 2/0, 0/1 1/1 2/1; 6 of 6 with their data
 numbers: gpu not as Direct3D: base vertex -2, the buffers bound from their start: vertex/instance 1/0 3/0 2/0; 3 of 3 with their data
 numbers: gpu not as Direct3D: DrawIndexedInstancedIndirect, base vertex 5: vertex/instance 8/0 10/0 9/0; 3 of 3 with their data
+numbers: gpu elements of another kind of number than the shader's inputs: 3 of 3 with their bits
+numbers: gpu a layout that names an input twice: 3 of 3 with the first element's data
 numbers: done

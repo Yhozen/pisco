@@ -505,7 +505,7 @@
 #            blending into R32_FLOAT, R16_FLOAT, R32G32_FLOAT and R32G32B32A32_FLOAT targets; draws while another
 #            thread lets go of buffers; draws of patches, left out and counted; an R11G11B10_FLOAT target drawn and blended into, its levels made,
 #            one resolved, one cleared through an unordered access view; a vertex shader that reads 11 storage buffers,
-#            one as a uniform one; depth clipping off and on. Strict in Node: fixtures/d3d11-draws/expected.txt's lines but the GPU's, 22
+#            one as a uniform one; depth clipping off and on; five targets of 40 bytes a pixel. Strict in Node: fixtures/d3d11-draws/expected.txt's lines but the GPU's, 23
 #            shaders translated, no record inconsistent (a draw with no pipeline state in its list is one)
 #   d3d11drawsgfx  the same in headless Chrome (WebGPU): all the lines (its targets read back), no WebGPU error, no
 #            draw skipped but those of patches and of a view too large; then again without float32-blendable (the page's without=). GPU=host: on the machine's
@@ -530,10 +530,11 @@
 #   floatscangfx  tests/gfx/floatscan.sh: the back end's debug aid ?floatscan= (web/gpu/floatscan.js) in headless Chrome:
 #            the NaN, infinities, values below 0 and over the limit it finds in textures of 7 float formats
 #   d3d11numbers  tests/gfx/d3d11-numbers.sh: SV_VertexID and SV_InstanceID in Direct3D 11's draws (docs/spec/shaders.md),
-#            on fixtures/d3d11-numbers (a program of our own): strict in Node, its lines but the GPU's, its 4 shaders
+#            on fixtures/d3d11-numbers (a program of our own): strict in Node, its lines but the GPU's, its 5 shaders
 #            translated, no record inconsistent
 #   d3d11numbersgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): 18 draws from first and base
-#            vertices and first instances; what each vertex shader had: fixtures/d3d11-numbers/expected.txt
+#            vertices and first instances, one with elements of another kind of number than the shader's inputs, one whose
+#            layout names an input twice; what each vertex shader had: fixtures/d3d11-numbers/expected.txt
 #   d3d11points  tests/gfx/d3d11-points.sh: geometry shaders that make a triangle strip of each point (docs/spec/shaders.md),
 #            on fixtures/d3d11-points (a program of our own): strict in Node, its lines but the GPU's, 5 pairs of shaders
 #            translated and a sixth refused by name
@@ -542,7 +543,8 @@
 #   d3d11views  tests/gfx/d3d11-views.sh: Direct3D 11's textures seen through views (docs/spec/shaders.md), a program of
 #            our own, in Node (needs llvm-mingw and the built tools)
 #   d3d11viewsgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): a pixel shader writes textures of
-#            five formats, compute shaders integers into textures of four, and atomics; nine views of other formats
+#            five formats, compute shaders integers into textures of four, and atomics; numbers of another kind than
+#            the view's are stored and read; a volume of blocks is read; nine views of other formats
 #            are read, by loads and through a filter, and a stencil; all read back and compared
 #            (needs Chrome too)
 #   d3d11pipes  tests/gfx/d3d11-pipes.sh: a Direct3D 11 program that keeps meeting new pipeline states, as a game does
