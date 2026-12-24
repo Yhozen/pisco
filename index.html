@@ -30,6 +30,12 @@ them. Now nine minutes with the benchmark have 21.4 million draws, none skipped,
 </ul>
 <p>The page now says which binding a skipped draw lacked, and why, once for a shader and register.</p>
 
+<h3>The shader compilers on a Mac <span class="d">2026-12-24</span><span class="tag">PR #541</span></h3>
+<p>Programs that compile HLSL while they run (<code>D3DCompile</code>) have their shaders compiled when the image is built, with
+Microsoft's dxc. Microsoft publishes it for Windows and Linux, not for macOS. <code>tools/setup-toolchain.sh dxc-macos</code> builds
+the same release from its source, into <code>~/tools/dxc-macos</code>, and <code>tools/hlsl-prep.mjs</code> finds it there. The <code>dxil</code> step
+(the DXIL translator) works on a Mac too: it looked for a Linux library's name, and for <code>nproc</code>.</p>
+
 <h3>The log says why a shader is missing <span class="d">2026-12-24</span><span class="tag">PR #538</span></h3>
 <p>The page counted the pipelines it could not make ahead for want of a shader, but not why. For the first five shaders its log
 now says it: there is no such file, or the request failed, with the browser's message. A shipped list of pipelines that
