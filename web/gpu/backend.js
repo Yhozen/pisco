@@ -2082,10 +2082,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // ClearUnorderedAccessView of a buffer (Direct3D 12's; Direct3D 11's are fills of guest memory): its bytes on the
     // GPU, in order with the segment's work. One with guest memory gets them there too, as from any other write
     const clearBufferUAV = (r, a) => {
-      const { off, n: all, words: w } = bufferClear(a, a.slice(8, 12), a[12] === 1), n = Math.min(all || Infinity, r.size - off);
-      if (n <= 0) return;
-      if (off % 4 || n % 4) return skip('a clear of a part of a buffer that is not whole words');
-      useBuffer(r, off, n);   // (of one with guest memory: what else is sent of it goes first)
+      const c = bufferClear(a, a.slice(8, 12), a[12] === 1, r.size); if (!c) return skip('a clear of a buffer view whose format is not read here');
+      const { off, n, words: w } = c; if (c.edges) skip('the ends of a clear of a buffer view that are not whole words');
+      if (!n) return;
       if (w.every((x) => x === 0)) enc.clearBuffer(r.gpu, off, n);
       else {
         let b;
@@ -2105,7 +2104,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (r.dim === 0) return clearBufferUAV(r, a);
       const f = viewFormat(r, a[2]);
       if (!renderable(f) || !(r.gpu.usage & GPUTextureUsage.RENDER_ATTACHMENT)) return skip('a clear of an unordered access view WebGPU cannot render to');
-      wroteTexture(r);
+      syncTitleTexture(r); wroteTexture(r);   // (texels in app memory go up before the clear: sent later, they would undo it)
       const mip = a[4], is3 = r.dim === 3, layers = is3 ? Math.max(1, r.depth >> mip) : r.depth, first = Math.min(a[6], layers - 1), n = Math.min(a[7] || 1, layers - first);
       const value = uavClearValue(f, a.slice(8, 12), a[12] === 1);
       for (let k = first; k < first + n; k++) {

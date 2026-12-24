@@ -171,7 +171,8 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
       case GPU.L_COPY_RESOURCE: { const d = res.get(a[0]), s = res.get(a[1]); if (d?.dim === 0 && s?.dim === 0) { const n = Math.min(d.size, s.size); use(s, 0, n); if (s?.owed || homes.length) await landed(s); copyLate(d, 0, s, 0, n); wrote(d, 0, n); } break; }
       case GPU.L_CLEAR_UAV: {   // (a buffer's: written in guest memory where it has some, as a copy's bytes are)
         const r = res.get(a[1]); if (r?.dim !== 0) break;
-        const { off, n: all, words: v } = bufferClear(a, a.slice(8, 12), a[12] === 1), n = Math.min(all || Infinity, r.size - off); if (n <= 0 || off % 4 || n % 4) break;
+        const c = bufferClear(a, a.slice(8, 12), a[12] === 1, r.size); if (!c) { sayOnce('a clear of a buffer view whose format is not read here: left out'); break; }
+        const { off, n, words: v } = c; if (c.edges) sayOnce('a clear of a buffer view: its ends that are not whole words are left out'); if (!n) break;
         if (r.backing) { g.refresh(); const at = (r.backing + off) / 4; for (let k = 0; k < n / 4; k++) g.u32[at + k] = v[k % v.length]; }
         wrote(r, off, n); break;
       }
@@ -200,6 +201,7 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
   const shaders = new Map(), samplers = new Set(), pipelines = new Map(), count = { records: 0, shaders: 0, samplers: 0, pipelines: 0, passes: 0, draws: 0, indices: 0, bufferWrites: 0, textureWrites: 0, bytes: 0, errors: 0 };
   let target = null;
   const wrong = (s) => { if (count.errors++ < 10) log(`gpu: ${s}`); };
+  const sayOnce = (s) => { if (!said.has(s)) { said.add(s); log(`gpu: ${s}`); } };   // (what the page counts as skipped)
   const VERTEX_BYTES = { 2: 16, 6: 12, 10: 8, 11: 8, 13: 8, 14: 8, 16: 8, 28: 4, 30: 4, 34: 4, 35: 4, 37: 4, 38: 4, 41: 4 };   // DXGI formats of vertex attributes: their sizes
   function explicit(op, at, w) {
     count.records++;
