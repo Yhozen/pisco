@@ -510,16 +510,21 @@ static void sockets(void) {
 }
 static void proxy_and_signature(void) {
   WINHTTP_CURRENT_USER_IE_PROXY_CONFIG p; for (unsigned i = 0; i < sizeof p; i++) ((BYTE *)&p)[i] = 0xEE;
-  BOOL b1 = WinHttpGetIEProxyConfigForCurrentUser(&p), empty = !p.fAutoDetect && !p.lpszAutoConfigUrl && !p.lpszProxy && !p.lpszProxyBypass; SetLastError(0); BOOL b2 = WinHttpGetIEProxyConfigForCurrentUser(0); DWORD e2 = GetLastError(); SetLastError(0); BOOL b3 = WinHttpCloseHandle(0);
-  sprintf(line, "WinHttpGetIEProxyConfigForCurrentUser: %d, %s; to nowhere %d (error %lu); WinHttpCloseHandle of none: %d (error %lu)\n", b1, empty ? "nothing set" : "something set", b2, e2, b3, GetLastError()); out(line);
+  BOOL b1 = WinHttpGetIEProxyConfigForCurrentUser(&p), empty = (unsigned)p.fAutoDetect <= 1 && !p.lpszAutoConfigUrl && !p.lpszProxy && !p.lpszProxyBypass;   // (fAutoDetect is a setting of the machine's)
+   SetLastError(0); BOOL b2 = WinHttpGetIEProxyConfigForCurrentUser(0); DWORD e2 = GetLastError(); SetLastError(0); BOOL b3 = WinHttpCloseHandle(0);
+  sprintf(line, "WinHttpGetIEProxyConfigForCurrentUser: %d, %s; to nowhere %d (error %lu); WinHttpCloseHandle of none: %d (error %lu)\n", b1, empty ? "no proxy and no script" : "a proxy or a script", b2, e2, b3, GetLastError()); out(line);
   // a DXBC container of three chunks: the blob has the input signature alone, in a container of its own
-  static DWORD c[64]; DWORD k = 11, isgn; c[0] = 0x43425844; c[5] = 1; c[7] = 3;                 // "DXBC", the checksum left 0, the version, the size (below), the chunks
+  static DWORD c[64]; DWORD k = 11, isgn; c[0] = 0x43425844; c[5] = 1; c[7] = 3;                 // "DXBC", the checksum (below), the version, the size (below), the chunks
   c[8] = k * 4; c[k++] = 0x46454452; c[k++] = 8; c[k++] = 1; c[k++] = 2;                           // RDEF: 8 bytes
   c[9] = k * 4; isgn = k; c[k++] = 0x4E475349; c[k++] = 44; c[k++] = 1; c[k++] = 8; c[k++] = 32; c[k++] = 0; c[k++] = 0; c[k++] = 3; c[k++] = 0; c[k++] = 0x0707; c[k++] = 0x49534F50; c[k++] = 0x4E4F4954; c[k++] = 0;   // ISGN: POSITION, float3
   c[10] = k * 4; c[k++] = 0x58454853; c[k++] = 4; c[k++] = 7; c[6] = k * 4;                       // SHEX: 4 bytes
+  // the format's checksum of these bytes, and of the ones without a signature: Windows refuses a container with another
+  static const DWORD sum[2][4] = {{0x039E3CDC, 0x2D639EF1, 0x4F824049, 0x8E3E1B90}, {0x592B4CD5, 0x42E9B197, 0x7A2A9A44, 0x9953B50F}};
+  for (int i = 0; i < 4; i++) c[1 + i] = sum[0][i];
   ID3DBlob *blob = 0; HRESULT h = D3DGetInputSignatureBlob(c, k * 4, &blob); const DWORD *q = blob ? ID3D10Blob_GetBufferPointer(blob) : 0; DWORD size = blob ? (DWORD)ID3D10Blob_GetBufferSize(blob) : 0;
   int right = q && size == 36 + 52 && q[0] == 0x43425844 && q[5] == 1 && q[6] == size && q[7] == 1 && q[8] == 36; for (int i = 0; right && i < 13; i++) right = q[9 + i] == c[isgn + i];
-  c[isgn] = 0x4E47534F; ID3DBlob *no = 0; HRESULT h2 = D3DGetInputSignatureBlob(c, k * 4, &no), h3 = D3DGetInputSignatureBlob(c, k * 4, 0), h4 = D3DGetInputSignatureBlob(0, 0, &no);   // (OSGN: no input signature left)
+  c[isgn] = 0x4E47534F; for (int i = 0; i < 4; i++) c[1 + i] = sum[1][i];
+  ID3DBlob *no = 0; HRESULT h2 = D3DGetInputSignatureBlob(c, k * 4, &no), h3 = D3DGetInputSignatureBlob(c, k * 4, 0), h4 = D3DGetInputSignatureBlob(0, 0, &no);   // (OSGN: no input signature left)
   sprintf(line, "D3DGetInputSignatureBlob, of d3dcompiler_43.dll: 0x%lx, %lu bytes, the signature alone in a container: %s; of a shader without one 0x%lx; to nowhere 0x%lx; of nothing 0x%lx\n", (unsigned long)h, size, right ? "yes" : "no", (unsigned long)h2, (unsigned long)h3, (unsigned long)h4); out(line);
   if (blob) ID3D10Blob_Release(blob);
 }
