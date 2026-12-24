@@ -21,6 +21,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 memory, so each new process paid for it: neofetch, with 82 forks, took 14.9 GB and was stopped. A Linux process has one thread
 and does not need memory ahead, so it keeps none now.</p>
 
+<h3>Making the page builder's bundle asks again when a download is refused <span class="d">2026-12-22</span><span class="tag">PR #505</span></h3>
+<p><code>tools/builder-bundle.sh</code> fetches the licences of what it carries, and gave up at the first refusal. GitHub refused one with
+429 (too many requests) twice in one day, and each time a pull request's tests failed at <code>pagebuild</code>. It now asks up to
+seven times more, waiting longer each time, about two minutes in all.</p>
+
 <h3>An sRGB view of a typeless block-compressed texture decodes its colours <span class="d">2026-12-22</span><span class="tag">PR #504</span></h3>
 <p>A Direct3D texture made as BC1, BC2, BC3 or BC7 TYPELESS can be read through a UNORM view and through a UNORM_SRGB one. The
 sRGB view read the stored values as they are, and the picture came out too light. Now both views read as Direct3D reads
