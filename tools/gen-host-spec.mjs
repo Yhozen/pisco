@@ -263,11 +263,16 @@ list has run, as long as that work gets the bytes from before the fill and later
 the fill when \`GPU_H_TAIL\` passes the record, as with any other: the runtime takes the rest of a half-written buffer from
 there. The page does so (\`fillInOrder\`, \`web/gpu/backend.js\`); any other fill waits for the work before it.
 
-A clear of an unordered access view (\`GPU_L_CLEAR_UAV\`) names a texture's view or a buffer's (Direct3D 12's). A buffer's
-bytes are the view's elements, each written with the values as its format has them: whole numbers give their low bits,
-floats are converted, and a raw or structured view repeats the first value in every word (\`bufferClear\`,
-\`web/gpu/dxbc2wgsl.js\`). It runs in order with the list's other work, and a buffer with guest memory has the bytes there
-as after any other write of the GPU's.
+A clear of a target (\`GPU_L_CLEAR_RTV\`, \`GPU_L_CLEAR_DSV\`) or of a texture's unordered access view (\`GPU_L_CLEAR_UAV\`) is of
+every slice the view has: its descriptor's last word is how many, all ones to the last.
+
+\`GPU_L_CLEAR_UAV\` also names a buffer's view (Direct3D 12's). Its bytes are the view's elements, each written with the
+values as its format has them: whole numbers give their low bits, floats are converted by Direct3D's rules, and a raw view
+repeats the first value in every word (a structured one too, which Direct3D 12 does not allow). The host takes them from
+\`bufferClear\` (\`web/gpu/dxbc2wgsl.js\`). Two things it does not write, and says so: 8- and 16-bit elements at the view's
+ends that share a word of 4 bytes with what is outside it, and a view whose format is not among the typed buffers' there
+(\`TYPED\`; 5- and 4-bit colours, alpha only). The clear runs in order with the list's other work, and a buffer with guest
+memory has the bytes there as after any other write of the GPU's.
 
 Two DXGI formats WebGPU does not have as they are, and what a host does:
 

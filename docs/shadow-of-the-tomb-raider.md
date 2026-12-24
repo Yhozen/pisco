@@ -188,5 +188,9 @@ recipe's. Measured on 2026-12-24 in Node only, strict, with nothing drawn (the n
   the runs had placeholders (`SW_HLSL_CAPTURE=1`), which translate to nothing: in a browser the picture would not reach
   the screen.
 
+The runs were made before the front end's review; they were not repeated on its last changes (every slice of a view
+cleared, views without a description). `tests/run.sh d3d12gfx`, the check of the page's half (a buffer's clear, slices) on a
+program of our own, has not run yet.
+
 Not known: anything about its pictures or its speed, and what comes after the first 300 frames. Its swap chain is made
 with 1921x1081 pixels, where Direct3D 11's is 1920x1080: why was not looked into.
