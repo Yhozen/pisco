@@ -36,7 +36,7 @@ typedef struct Cpu {
   u32 mxcsr;
   u16 fcw, fsw;   // x87 control and status
   u32 ftop;       // x87 stack top (0..7)
-  u32 eflags;     // 32-bit guests: the EFLAGS bits pushfd / popfd carry beside the function's flags (AC, ID)
+  u32 eflags;     // 32-bit guests: the EFLAGS bits pushfd / popfd carry beside the function's flags (AC, ID, NT)
   fpx st[8];      // x87 registers: doubles, or for a Linux app 64 bits of precision (fpx, below)
   struct Landing *landing; // the innermost frame an exception can resume in (rt/seh.c)
   u64 resume;     // a Linux app: the return address the function entered next goes on from (0: its entry)
@@ -452,14 +452,17 @@ static inline s64 fint(fpx r, int bits) {
 static inline s64 fist(Cpu *c, fpx v, int bits) { return fint(fround(c, v), bits); }
 
 // ---- 32-bit code: EFLAGS as a whole, string operations with a direction, the rest of x87 ----
-// pushfd / popfd. The arithmetic flags and DF are the function's; AC and ID round-trip through the CPU state
-// (programs toggle them to tell a 486 from a 386 and to see whether CPUID exists).
+// pushfd / popfd. The arithmetic flags and DF are the function's; AC, ID and NT round-trip through the CPU state
+// (programs toggle AC and ID to tell a 486 from a 386 and to see whether CPUID exists, and pop bits 12 to 15 to tell
+// an 80286 from a 386: at CPL 3 POPF takes NT from the stack and leaves IOPL, and bit 15 is always 0). NT does
+// nothing here but come back: no task switch is imitated, and a DOS program's interrupt handler sees it as the
+// program left it, where a CPU clears it for the handler.
 FI u32 eflags_get(Cpu *c, const Flags *f) {
-  return (u32)f->cf | 2u | (u32)f->pf << 2 | (u32)f->af << 4 | (u32)f->zf << 6 | (u32)f->sf << 7 | 0x200u | (u32)f->df << 10 | (u32)f->of << 11 | (c->eflags & 0x240000u);
+  return (u32)f->cf | 2u | (u32)f->pf << 2 | (u32)f->af << 4 | (u32)f->zf << 6 | (u32)f->sf << 7 | 0x200u | (u32)f->df << 10 | (u32)f->of << 11 | (c->eflags & 0x244000u);
 }
 FI void eflags_set(Cpu *c, Flags *f, u32 v) {
   f->cf = v & 1; f->pf = (v >> 2) & 1; f->af = (v >> 4) & 1; f->zf = (v >> 6) & 1; f->sf = (v >> 7) & 1; f->df = (v >> 10) & 1; f->of = (v >> 11) & 1;
-  c->eflags = v & 0x240000u;
+  c->eflags = v & 0x244000u;
 }
 // rep movs / rep stos: ECX elements of `size` bytes, upwards or (DF set) downwards from ESI / EDI
 static inline void rep_movs(Cpu *c, u8 df, u32 size) {

@@ -85,9 +85,8 @@
 #            wasi-sdk and node are there, each program's lifted C built as a 32-bit app's is (wasm32, -O2) and run in
 #            Node from the same states, against the same CPU. Both must agree but for tools/proofs/x86/known32.txt
 #            (59 x87 forms by name: RC ignored, NaN payloads, 80 and 64-bit values through a double, fscale, the
-#            transcendentals; two classes in any form, told by the value: double rounding at 24 bits, the
-#            exponent's range; and the two forms that pop NT, which the lifted C drops). PROOFS_VECTORS and
-#            PROOFS_SEED (as insn) run others.
+#            transcendentals; and two classes in any form, told by the value: double rounding at 24 bits, the
+#            exponent's range). PROOFS_VECTORS and PROOFS_SEED (as insn) run others.
 #            3 to 4.5 minutes, 175 s of CPU. Skipped without x86-64 and a kernel that runs 32-bit code, clang and
 #            lld-link, objcopy, or the built lifter
 #   insnseq  tools/proofs/x86/seq.sh: 202 functions of random sequences of insn's forms (tools/proofs/x86/seq.py: 200

@@ -134,11 +134,3 @@
 * * fcos                 x87     transcendental: a 66-bit pi
 * * fsincos              x87     transcendental: a 66-bit pi
 * * fptan                x87     transcendental: a 66-bit pi; NaN pushed for an infinity
-
-# ==== NT (found 2026-12-24, by a review of the 16-bit pushf and popf). rt/cpu.h's eflags_get and eflags_set carry AC
-# and ID beside a function's flags and drop NT (bit 14). A program at CPL 3 that pops flags with bits 12 to 15 set and
-# reads them back (the test that tells an 80286 from a 386) gets NT set on the CPU and clear in the lifted C, through
-# popfw and through popfd. No app is known to do it. Listed first (docs/plan.md, rule 9); the fix is rt/cpu.h's mask
-#   native32-win case popfw_nt @0              EBX: the CPU ....4..., the lifted C ....0...
-* * popfw_nt             result  NT dropped
-* * popfd_nt             result  NT dropped
