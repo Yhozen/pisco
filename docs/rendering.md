@@ -605,11 +605,18 @@ containers copied, the vertex shader's kept; nothing was ever let go.
   used it. It keeps the record in its own storage, OPFS (`pisco-pipelines/<app>.txt.gz`, gzipped: 16,384 pipelines
   are about 10 MB of text and 150 KB stored), every 30 s while new pipelines come, every 5 s while they come fast (16
   or more since it was last kept: a run that ends without closing its page keeps them), and when the page is closed;
-  it is sent nowhere. When the next run's first pipeline state comes, the page makes the record's pipelines in the background,
-  most used first, six at a time, the first frame not waiting: a draw that meets one finds it made. Only the shaders
-  the record names are fetched and only their modules made. `&warmup=0`: neither read nor kept (a run as the first).
-  A recipe can ship a record as `[shaders] pipelines` ([spec](spec/recipe.md#shaders)); `PIPELINES=<file> node
-  tools/run-chrome.mjs ...` writes one out at the end of a run.
+  it is sent nowhere. When the next run's first pipeline state comes, the page makes the record's pipelines in the
+  background, six at a time, the first frame not waiting: a draw that meets one finds it made. It makes those the app
+  met first first (`first`, the lowest frame number of the runs), so that a menu's do not come after a later place's
+  that were drawn in more frames; past 8,192 pipelines the least used are left out. In the 4,241 pipelines of Shadow of
+  the Tomb Raider's record, the 290 to 297 that its logos and menu draw with are all among the first 344 in this order;
+  by use, 48 came after place 1,000, the last at 4,106. The warm-up is shorter too, as neighbours share shaders: about
+  2,940 modules made instead of 3,650, 29 s instead of 35 to 36 (an M1 that had compiled them before, three runs each
+  with no compile beside). Its draws waited as little in either order there. With shaders compiled nowhere before
+  (`fixtures/d3d11-pipes`, `--seed`, 1,200 pipelines, three runs each), draws waited 81 to 175 ms in all, by use 244 to
+  375 ms. Only the shaders the record names are fetched and only their modules made. `&warmup=0`: neither read nor kept
+  (a run as the first). A recipe can ship a record as `[shaders] pipelines` ([spec](spec/recipe.md#shaders));
+  `PIPELINES=<file> node tools/run-chrome.mjs ...` writes one out at the end of a run.
 - **The shaders the page translates are kept.** A DXBC shader the image has no translation of is translated by the
   page; its translation now goes into the Cache API (`pisco-shaders-<the translator's digest>`, at most 32,768, the
   browser may drop them), so a later run neither fetches nor translates it again, and the warm-up can make its
