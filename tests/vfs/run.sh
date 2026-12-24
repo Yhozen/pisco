@@ -29,8 +29,9 @@ run() { timeout 60 "$NODE" --no-warnings $here/host.mjs $d/vfs.wasm "$@" 2>&1; l
   run fits
   run grow 256 120
   VFS_MAX_MIB=384 run grow 384 300
+  run temp
   run kept
 } > $d/got.txt
 if cmp -s $d/got.txt $here/expected.txt; then
-  echo "vfs: $(grep -c '^[a-z]' $here/expected.txt) runs, $(wc -l < $here/expected.txt | tr -d ' ') lines as expected: wherever the current folder is moved a name opens what its full name opens (an app from an image, .., the drive's root); a file whose bytes have no block is not opened for writing, and the host is not asked to copy to no block; a block that cannot double grows by less (300 MiB and more of 384), a refused write leaves the file where it stood; a file renamed onto itself is kept, a folder is renamed with its files"
+  echo "vfs: $(grep -c '^[a-z]' $here/expected.txt) runs, $(wc -l < $here/expected.txt | tr -d ' ') lines as expected: wherever the current folder is moved a name opens what its full name opens (an app from an image, .., the drive's root); a file whose bytes have no block is not opened for writing, and the host is not asked to copy to no block; a block that cannot double grows by less (300 MiB and more of 384), a refused write leaves the file where it stood; deleted files give their bytes back; a file renamed onto itself is kept, a folder is renamed with its files"
 else echo "vfs: differs from $here/expected.txt (< ours, > expected):"; diff $d/got.txt $here/expected.txt | head -40; exit 1; fi

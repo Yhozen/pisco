@@ -88,6 +88,10 @@ grow: a file written a MiB at a time, in a memory of at most 384 MiB
   a write of 1 byte at 1 GiB: -1, the file stands at 4; at 2 GiB less 1: -1, the file stands at 4; it has 4 bytes
   a write of 2 at 6: 2, the file stands at 8
     T:\end.bin: a file, 8 bytes "abcd"
+temp: 40 files of 8 MiB written and deleted, each before the next, in a memory of at most 256 MiB
+    T:\again.txt: a file, 6 bytes "second"
+  a file deleted while it is open: error 0; then 5 bytes written through its handle: 5
+    T:\open.txt: a file, 5 bytes "after"
 kept: what the host is told to keep
     S:\small.sav: a file, 6 bytes "a save"
   S:\small.sav renamed onto its own name, replacing: error 0

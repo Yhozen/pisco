@@ -470,7 +470,10 @@ static u32 remove_at(const char *p, int dir) {
   if (!k) e = 2; else if ((k == 2) != dir) e = dir ? 267 : 5;
   else if (dir && !strcmp(p, cwd)) e = 32;
   else if (dir && (list_at(p, held, &h), h.entries)) e = 145;
-  else { Node *n = node_new(p); n->gone = 1; n->size = 0; n->kept = 0; if (persistent(p) && !dir) host_store_remove(p, (u32)strlen(p)); }
+  else {   // (the node stays, to hide a file of the host's; its bytes are given back: a file made again under the name starts with none)
+    Node *n = node_new(p); n->gone = 1; n->size = 0; n->kept = 0; free(n->data); n->data = 0; n->cap = 0;
+    if (persistent(p) && !dir) host_store_remove(p, (u32)strlen(p));
+  }
   pthread_mutex_unlock(&vfs_lock);
   return e;
 }

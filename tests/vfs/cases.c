@@ -8,6 +8,7 @@
 //            enough for their bytes: the open must fail, and the host must never be asked to copy to no block
 //   fits     the same file opened with room for it
 //   grow     a file written a MiB at a time, and a write refused at an offset
+//   temp     files written and deleted, each under a new name
 //   kept     what the host is told to keep: a file renamed onto its own name, a folder renamed with a kept file in it
 #include "rt.h"
 #include "vfs.h"
@@ -94,6 +95,18 @@ int main(int argc, char **argv) {
     s64 r1 = vfs_write_at(f, 0x40000000ull, "x", 1); u64 p1 = *vfs_pos(f); s64 r2 = vfs_write_at(f, 0x7FFFFFFFull, "x", 1); u64 p2 = *vfs_pos(f);
     printf("  a write of 1 byte at 1 GiB: %lld, the file stands at %llu; at 2 GiB less 1: %lld, the file stands at %llu; it has %llu bytes\n", r1, p1, r2, p2, vfs_size(f));
     s64 r3 = vfs_write_at(f, 6, "gh", 2); printf("  a write of 2 at 6: %lld, the file stands at %llu", r3, *vfs_pos(f)); vfs_close(f); printf("\n"); show("T:\\end.bin");
+  } else if (!strcmp(c, "temp")) {
+    int i, files = 40; char g[64];
+    for (i = 1; i <= files; i++) {
+      snprintf(g, sizeof g, "T:\\tmp%03d.bin", i); VFile *f = vfs_open(g, 0xC0000000u, 2, &e); int ok = 1;
+      for (int k = 0; k < 8 && ok; k++) ok = vfs_write(f, piece, MiB) == MiB;
+      vfs_close(f); u32 r = vfs_remove(g, 0);
+      if (!ok || r) { printf("temp: file %d of 8 MiB had no room (deleting it: error %u)\n", i, r); break; }
+    }
+    if (i > files) printf("temp: %d files of 8 MiB written and deleted, each before the next, in a memory of at most 256 MiB\n", files);
+    put("T:\\again.txt", "first"); vfs_remove("T:\\again.txt", 0); put("T:\\again.txt", "second"); show("T:\\again.txt");
+    VFile *f = vfs_open("T:\\open.txt", 0xC0000000u, 2, &e); vfs_write(f, "before", 6); e = vfs_remove("T:\\open.txt", 0);
+    s64 w = vfs_write_at(f, 0, "after", 5); printf("  a file deleted while it is open: error %u; then 5 bytes written through its handle: %lld\n", e, w); vfs_close(f); show("T:\\open.txt");
   } else if (!strcmp(c, "kept")) {
     printf("kept: what the host is told to keep\n");
     show("S:\\small.sav");
