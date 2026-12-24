@@ -22,7 +22,7 @@ typedef struct Obj { u64 vtbl; u32 magic, cls, id; s32 refs; u32 console; u32 pa
 typedef struct { Obj o; } Device;
 typedef struct { Obj o; u32 type; } Queue;
 typedef struct { Obj o; u32 type; u32 *w; u32 n, cap; u32 kick; u64 up_base, up, up_end; } List; // kick: words KickoffX ran; up: AllocateUploadMemoryX
-typedef struct { Obj o; u8 *rec; u32 bytes; } Pso; // the PSO record, kept for CreateDerivedPipelineStateX
+typedef struct { Obj o; u8 *rec; u32 bytes; } Pso; // the PSO record, kept for CreateDerivedPipelineStateX (the console's)
 typedef struct { Obj o; u64 completed; } Fence; // `completed` is 8-aligned: the back end writes it
 _Static_assert(__builtin_offsetof(Fence, completed) == GPU_FENCE_VALUE, "fence layout");
 typedef struct { Obj o; u32 dim, format, height, depth, mips, samples, flags, heap; u64 width, backing, va; u8 desc[56]; } Resource;

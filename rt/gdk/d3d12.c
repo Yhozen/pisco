@@ -558,7 +558,7 @@ static u32 graphics_pso(Obj *d, u64 desc, u64 riid, u64 ppv) {
   }
   *(u64 *)(dd + 552) = 16 + 656;
   *(u64 *)dd = 0; *(u64 *)(dd + 88) = 0; *(u64 *)(dd + 104) = 0; *(u64 *)(dd + 632) = 0; // root signature, stream output, cached PSO
-  pso_keep(p, rec, (u32)bytes);
+  if (d->console) pso_keep(p, rec, (u32)bytes);   // (only the console's derived states ask for it again)
   rec_end();
   return d3d12_give(&p->o, riid, ppv);
 }
