@@ -44,6 +44,7 @@ XAudio2, where Rise's was FMOD.
   third is taken over from Rise. What the game does without it was not tried.
 - `display = "1280x720"`: the game draws its scene at that size. Its window and its swap chain are 1920x1080.
 - wasm64, the C in 32 files, as Rise.
+- `[quirks] pool_work_first = 100`, for the speech ([below](#the-speech-that-was-missing)).
 
 The installed folder is not pinned yet: its tree digest was not measured. `pisco build` has not made the image.
 
@@ -161,6 +162,51 @@ rows are of builds before it.
   The faults it found are in the lists above.
 - **Heard**: the menu, the town, the temple, the films and the fights have sound. It was recorded and its level measured,
   not compared.
+
+## The speech that was missing
+
+Music and effects played, mouths moved, and nobody was heard. The game had left out the archives that hold the speech.
+
+**The cause** is a race in the game (addresses of `SOTTR.exe`):
+
+- The game mounts an archive that belongs to a language only if the language is in its list of installed languages (the
+  count is at 0x141485680).
+- While it handles its first package it has a task fill that list (0x140622648, `std::async` through `msvcp140.dll`, which
+  ends in `SubmitThreadpoolWork`). It mounts the base archives at once (0x14062271a), and waits for the task only at the
+  end of the function.
+- In the page the list was always late. The game went past the English archives within 1.4 ms of giving the task. The
+  task's thread needs 5.5 to 6.7 ms before its first instruction (26 tasks in 13 starts), most of it to make its
+  WebAssembly instance. The task itself takes 0.6 ms, once 1.2.
+- So `bigfile_alltxt_english_allplt.000.tiger` and `bigfile_english_allvo_allplt.000.tiger` were asked for and never
+  read. The archives of the three updates are mounted later, when the list is full: the menu's texts are English for that
+  reason.
+
+Players report missing speech in this game on Windows too. Whether theirs is this race is not known.
+
+**The fix** is the recipe's `[quirks] pool_work_first = 100` ([Windows](spec/platforms/windows.md#work-given-to-the-thread-pool)):
+the call that gives a task to the thread pool returns when the task has returned, or after 100 ms. The list is full before
+the game looks at it. Measured in headless Chrome on the M1, each start with a new browser profile:
+
+| | starts | that read both archives |
+|---|---|---|
+| without the quirk | 3 | 0 |
+| with it | 10 | 10 |
+| with it, and 16 busy processes on the 8 cores | 3 | 3 |
+
+- The game gives two such tasks, both in the first seconds. In the ten starts the call for the first took 6.4 to 6.9 ms,
+  for the second 5.7 to 6.4 ms, and with the busy processes 4.2 to 6.7 ms. None ran into the 100 ms, which leave
+  room for a slower computer.
+- No other piece of work was given in a run of 11 minutes (35,000 frames): the menu, a new game, the first film, the
+  crawl out of the rocks and the way to the first wall. So it costs a start 12 to 13 ms and play nothing: at the first
+  prompt in the rocks it ran at 42.5 frames a second, and two earlier builds without the quirk at 41 to 42. Later parts
+  of the game were not counted.
+- That run's sound was recorded from the first second. In the film and after it the spectrograms show voices where a run
+  without the fix shows none, at the same moments of the film and of the same shape as in a run in which each start
+  of a thread held the thread that asked for it for 30 ms. Nobody has listened to it.
+
+**In a build without it**: in the main menu, Options, Audio and Languages, set Text Language to another language, confirm,
+and set it back to English the same way. The game mounts its archives again, now with the list full, and a new game has
+speech. It holds until the game is closed: the archives are mounted anew at each start.
 
 ## Not known
 

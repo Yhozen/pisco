@@ -270,7 +270,8 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   on 2026-12-24 on a branch of its own. Its eight images build (4.89 million instructions, 38 not lifted), and
   `tests/run.sh sottr` starts it in Node: 900 frames, strict, from main's code. In headless Chrome on an M1, on Direct3D
   11, it was played by keyboard and mouse from its start to the flood after the first temple, two fights with groups
-  of guards among it, at 30 to 35 frames a second at open views. Its pictures were not compared with Windows'. The
+  of guards among it, at 30 to 35 frames a second at open views. Its speech, missing at first, is there since its
+  recipe has the thread pool's work run first (`pool_work_first`). Its pictures were not compared with Windows'. The
   speed, the memory and what is not known are on its page.
 - **Files' times**: a zip step's files keep their times in the image (the `app` layer's tar mtimes, not in the tree
   digest), and the runtime reports them (`host_mtime`; GetFileAttributesExW, FindFirstFile,
