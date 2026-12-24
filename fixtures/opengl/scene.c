@@ -14,7 +14,8 @@
 //   a mistake only with --mistake (a run that stops at what the runtime is unsure of stops there): what a program
 //             text with a mistake gives: the error, its position
 //   stencil   a square written to the stencil buffer and a draw where it is; a clear of the stencil cut by the
-//             scissor; GL_EXT_stencil_two_side with GL_EXT_stencil_wrap: front faces count down, back faces up
+//             scissor; GL_EXT_stencil_two_side with GL_EXT_stencil_wrap: front faces count down, back faces up; the test
+//             on glDrawPixels
 //   draw.c    vertices and indices from buffer objects, mapped ones too, clears under a mask
 //   arb.c     a pixel for each instruction of the two program extensions
 //   textures.c what a texture is given, stores and gives back: parts, S3TC, levels, formats, copies
@@ -200,7 +201,12 @@ void start(void) {   // (the entry point: build.sh)
   glDisable(0x8910); glColorMask(1, 1, 1, 1); glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
   glStencilFunc(GL_EQUAL, 127, 255); glColor3ub(255, 0, 0); quad(0, 0, N, N);
   glStencilFunc(GL_EQUAL, 129, 255); glColor3ub(0, 0, 255); quad(0, 0, N, N);
-  sprintf(line, ", two sides %06x %06x %06x\n", px(40, 40), px(80, 40), px(40, 80)); out(line);
+  sprintf(line, ", two sides %06x %06x %06x", px(40, 40), px(80, 40), px(40, 80)); out(line);
+  // glDrawPixels goes through the test as well: yellow where the stencil is 7, the clear's colour beside it
+  static unsigned char yellow[16 * 8][4]; for (int i = 0; i < 16 * 8; i++) { yellow[i][0] = yellow[i][1] = 255; yellow[i][3] = 255; }
+  glEnable(GL_SCISSOR_TEST); glScissor(104, 0, 8, 8); glClearStencil(7); glClear(GL_STENCIL_BUFFER_BIT); glDisable(GL_SCISSOR_TEST);
+  glStencilFunc(GL_EQUAL, 7, 255); glRasterPos2i(96, 0); glDrawPixels(16, 8, GL_RGBA, GL_UNSIGNED_BYTE, yellow);
+  sprintf(line, ", pixels %06x %06x\n", px(108, 4), px(100, 4)); out(line);
   glDisable(GL_STENCIL_TEST);
 
   draw_part();

@@ -621,6 +621,18 @@ static u32 stencil_op(u32 op) {
 static int stencil_compares(const Stencil *s) { return s->func != GL_NEVER && s->func != GL_NEVER + 7; }   // reads the reference through the mask
 static int stencil_refers(const Stencil *s) { return stencil_compares(s) || s->fail == 0x1E01 || s->zfail == 0x1E01 || s->zpass == 0x1E01; }   // (GL_REPLACE writes it)
 static u16 stencil_key(const Stencil *s) { return (u16)(stencil_op(s->fail) | stencil_op(s->zfail) << 4 | stencil_op(s->zpass) << 8 | (s->func - GL_NEVER + 1) << 12); }
+// The state's stencil test in a pipeline's key; the draw's reference is returned. The reference and the masks are one for
+// both faces (WebGPU's, Direct3D's). A face that does not read one (it always passes, and replaces nothing) takes the
+// other's: id Tech 4's shadows set the front faces' only. sided: 0 for points, lines and pixels, which are front faces
+static u32 stencil_state(PipelineKey *k, int sided) {
+  const Stencil *f = &gl.stencil_face[0], *b = &gl.stencil_face[sided && gl.stencil_two_side];
+  const Stencil *ref = stencil_refers(f) || !stencil_refers(b) ? f : b, *read = stencil_compares(f) || !stencil_compares(b) ? f : b;
+  if ((stencil_refers(f) && stencil_refers(b) && (u8)b->ref != (u8)f->ref) || (stencil_compares(f) && stencil_compares(b) && (u8)b->mask != (u8)f->mask) || (u8)b->write != (u8)f->write)
+    UNSURE_ONCE("OpenGL: a stencil reference or mask of the back faces that is not the front faces'");
+  k->stencil_on = 1; k->stencil_read = stencil_compares(read) ? (u8)read->mask : 255; k->stencil_write = (u8)f->write;
+  k->stencil[0] = stencil_key(f); k->stencil[1] = stencil_key(b);
+  return stencil_refers(ref) ? ref->ref & 255 : 0;
+}
 // Draws `n` indices (into `verts`, `nv` of them, `stride` bytes each) with the state as it is. `vp`: the vertex
 // program the vertices were packed for (pack_attribs), or 0: they are GlVertex. `own`: a draw of this file's own (a
 // clear, glDrawPixels) gives its pipeline key, uniforms, texture and stencil reference instead.
@@ -686,17 +698,7 @@ static void draw(u32 mode, const void *verts, u32 stride, u32 nv, const u32 *idx
     pk.depth_compare = gl.depth_test ? (u8)(gl.depth_func - GL_NEVER + 1) : 8;
     pk.depth_write = gl.depth_test && gl.depth_mask;
     if (gl.offset_fill && topology == 4) { pk.bias = (s32)gl.offset_units; pk.slope = bits_of(gl.offset_factor); }
-    if (gl.stencil) {
-      // the reference and the masks are one for both faces (WebGPU's, Direct3D's). A face that does not read one (it
-      // always passes, and replaces nothing) takes the other's: id Tech 4's shadows set the front faces' only
-      const Stencil *f = &gl.stencil_face[0], *b = &gl.stencil_face[gl.stencil_two_side];
-      const Stencil *ref = stencil_refers(f) || !stencil_refers(b) ? f : b, *read = stencil_compares(f) || !stencil_compares(b) ? f : b;
-      if ((stencil_refers(f) && stencil_refers(b) && (u8)b->ref != (u8)f->ref) || (stencil_compares(f) && stencil_compares(b) && (u8)b->mask != (u8)f->mask) || (u8)b->write != (u8)f->write)
-        UNSURE_ONCE("OpenGL: a stencil reference or mask of the back faces that is not the front faces'");
-      pk.stencil_on = 1; pk.stencil_read = stencil_compares(read) ? (u8)read->mask : 255; pk.stencil_write = (u8)f->write;
-      pk.stencil[0] = stencil_key(f); pk.stencil[1] = topology == 4 ? stencil_key(b) : pk.stencil[0];   // (points and lines are front faces)
-      if (stencil_refers(ref)) stencil_ref = ref->ref & 255;
-    }
+    if (gl.stencil) stencil_ref = stencil_state(&pk, topology == 4);
   }
   pk.topology = topology;
   memcpy(u->view, view.fix, 16);
@@ -1379,6 +1381,7 @@ IMP(opengl32, glDrawPixels) { // (width, height, format, type, pixels)
   o.pk.fs = fs; o.pk.topology = 4; o.pk.front = 1; o.pk.units = 1; o.pk.write_mask = gl.color_mask;
   o.pk.depth_compare = gl.depth_test ? (u8)(gl.depth_func - GL_NEVER + 1) : 8; o.pk.depth_write = gl.depth_test && gl.depth_mask;
   if (gl.blend) { o.pk.blend = 1; o.pk.src = blend_factor(gl.src, 0); o.pk.dst = blend_factor(gl.dst, 0); o.pk.src_a = blend_factor(gl.src, 1); o.pk.dst_a = blend_factor(gl.dst, 1); }
+  if (gl.stencil) o.ref = (u8)stencil_state(&o.pk, 0);
   float white[4] = {1, 1, 1, 1};
   own_quad(&o, gl.raster[0], gl.raster[1], gl.raster[0] + (float)w * gl.zoom_x, gl.raster[1] + (float)h * gl.zoom_y, gl.raster[2], white);
 }
@@ -1516,11 +1519,14 @@ IMP(opengl32, glIsProgramARB) { RET(ARG(0) && prog_of((u32)ARG(0), 0) != 0); }
 IMP(opengl32, glProgramStringARB) {
   u32 *b = bound_program((u32)ARG(0)), len = (u32)ARG(2); Prog *p = b ? prog_of(*b, 1) : 0;
   if (!p) { gl.error = 0x500; return; }
+  u32 stage = (u32)ARG(0) == GL_FRAGMENT_PROGRAM ? GL_ARB_FRAGMENT : GL_ARB_VERTEX;
+  // the text it has (id Tech 4 gives every program again when its video restarts): its shaders stay
+  if (p->ok && p->info.stage == stage && p->len == len && !memcmp(p->text, (void *)GP(ARG(3)), len)) { gl.program_error_at = -1; gl.program_error[0] = 0; return; }
   drop_shaders(p);
   free(p->text); p->text = malloc(len + 1); memcpy(p->text, (void *)GP(ARG(3)), len); p->text[len] = 0; p->len = len;
   size_t cap = 16 * (size_t)len + 16384; char *out = malloc(cap);
   size_t n = gl_arb_wgsl(p->text, len, 0, 0, &p->info, out, cap);
-  p->ok = n && p->info.stage == ((u32)ARG(0) == GL_FRAGMENT_PROGRAM ? GL_ARB_FRAGMENT : GL_ARB_VERTEX);
+  p->ok = n && p->info.stage == stage;
   gl.program_error_at = p->ok ? -1 : p->info.error_at < 0 ? 0 : p->info.error_at;
   snprintf(gl.program_error, sizeof gl.program_error, "%s", p->ok ? "" : n ? "the text is a program of the other stage" : p->info.error);
   if (p->ok) p->shader[0][0] = shader_record(out, n);

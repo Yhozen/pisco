@@ -8,9 +8,9 @@
 // game's (docs/prey.md) Windows Sockets calls by wsock32's ordinals (that line was also printed by a program of
 // its own under Wine 10.0, the same), whole path names, version.dll's ANSI functions on its own resource, clipboard
 // formats, and the video adapter's memory through Windows Management.
-// This program printed those last lines, the heaps' and dinput.dll's under Wine 11.22 too (with a stand-in for
-// Galaxy.dll), the same but for two: GetAdaptersInfo with a size is 111 there, on a machine that has an adapter, and
-// CreateInstanceEnum of a class there is not succeeds (Windows documents WBEM_E_INVALID_CLASS).
+// This program printed those last lines, the heaps' and dinput.dll's (but for GetCapabilities) under Wine 11.22 too
+// (with a stand-in for Galaxy.dll), the same but for two: GetAdaptersInfo with a size is 111 there, on a machine that
+// has an adapter, and CreateInstanceEnum of a class there is not succeeds (Windows documents WBEM_E_INVALID_CLASS).
 // It prints one line per check. expected.txt is what each function is documented to answer on Windows for the
 // machine the runtime describes (Windows XP SP3 unless a recipe's registry says another; the user "player", the
 // computer "PISCO", a classic frame of 3 pixels and a caption of 26); each line was checked by hand against the
@@ -348,6 +348,7 @@ static void input(void) {
   P("its QueryInterface for IDirectInput7A: 0x%08x, itself %d\n", (u32)qw, o == di);
   dev = 0; hr = ((Create)vt[3])(di, kbd, &dev, 0); P("CreateDevice (the keyboard): 0x%08x, an object %d\n", (u32)hr, dev != 0);
   if (dev) { void **dv = *(void ***)dev; o = 0; qw = ((QI)dv[0])(dev, dev7, &o); if (o) ((Rel)dv[2])(o);
+    u32 caps[11] = {44}; s32 gc = ((s32 (__stdcall *)(void *, u32 *))dv[3])(dev, caps); P("its GetCapabilities: 0x%08x, type 0x%x, attached %u, axes %u\n", (u32)gc, caps[2], caps[1] & 1, caps[3]);
     P("its QueryInterface for IDirectInputDevice7A: 0x%08x, itself %d; Release %u\n", (u32)qw, o == dev, ((Rel)dv[2])(dev)); }
   P("Release %u\n", ((Rel)vt[2])(di));
 }

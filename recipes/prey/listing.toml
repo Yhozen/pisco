@@ -10,7 +10,7 @@ blurb = "The Windows CD release of the 2006 shooter, with the official 1.4 updat
 about = """
 A first-person shooter on a version of Doom 3's engine. This recipe takes the installed Windows game with its
 official 1.4 update. It has been played by hand in Chrome on a Mac, from its start into the Sphere's first levels,
-with saving. It has not been compared with the game under Wine yet.
+with saving. Its first level's opening view was compared with the game's under Wine; the later levels were not.
 
 Supply your installation and enter your game key when the game asks. Your key, settings and saves are kept
 apart from the image.

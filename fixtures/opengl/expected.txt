@@ -4,7 +4,7 @@ opengl: cube 14ff64 8c8764
 opengl: texgen fa0a0a 0a0afa
 opengl: s3tc ff0000 0000ff aa0055 5500aa
 opengl: program 654b64 204080
-opengl: stencil 00ff00 204080, cut ff00ff 00ff00, two sides ff0000 0000ff 204080
+opengl: stencil 00ff00 204080, cut ff00ff 00ff00, two sides ff0000 0000ff 204080, pixels ffff00 204080
 opengl: buffer ff0000 00ff00, mapped 00ff00 0000ff, again 0 0502, unmapped 1
 opengl: indices ff0033 33ff00 0033ff
 opengl: normal c9ffc9

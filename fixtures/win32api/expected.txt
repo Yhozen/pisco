@@ -138,6 +138,7 @@ LoadLibraryA dinput.dll, as an engine finds it: its DirectInputCreateA 1
 DirectInputCreateA (version 7): 0x00000000, an object 1
 its QueryInterface for IDirectInput7A: 0x00000000, itself 1
 CreateDevice (the keyboard): 0x00000000, an object 1
+its GetCapabilities: 0x00000000, type 0x403, attached 1, axes 0
 its QueryInterface for IDirectInputDevice7A: 0x00000000, itself 1; Release 0
 Release 0
 LocalReAlloc 16 -> 4096 bytes: a block 1, its bytes kept 1, the new ones zero 1, LocalSize at least 4096 1

@@ -11,7 +11,7 @@
 //             rectangle
 //   large     a draw of 161,319 vertices, of which the last three are seen
 //   states    only with --states (tests/gfx/opengl.sh compares the pipelines made with a run without): state that has
-//             no effect
+//             no effect, and a program given the text it has
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <GL/gl.h>
@@ -118,6 +118,10 @@ void draw_part(void) {
     glEnable(GL_POLYGON_OFFSET_FILL); glPolygonOffset(1, 2); quad(64, 0, 96, 32, 0); glDisable(GL_POLYGON_OFFSET_FILL);
     glEnable(GL_ALPHA_TEST); glAlphaFunc(GL_ALWAYS, 1); quad(96, 0, 128, 32, 0); glDisable(GL_ALPHA_TEST);
     glFrontFace(GL_CW); quad(0, 32, 32, 64, 0); glFrontFace(GL_CCW);
+    // a program given the text it has, as an engine does when its video restarts: the draw of "normal" again
+    program_string(0x8620, 0x8875, length(vp_normal), vp_normal); glEnable(0x8620);
+    glVertexPointer(2, GL_FLOAT, 0, at); glNormalPointer(GL_BYTE, 4, normals); glEnableClientState(GL_VERTEX_ARRAY); glEnableClientState(GL_NORMAL_ARRAY);
+    glDrawArrays(GL_QUADS, 0, 4); glDisable(0x8620); glDisableClientState(GL_NORMAL_ARRAY); glDisableClientState(GL_VERTEX_ARRAY);
     sprintf(line, "opengl: states %06x %06x %06x %06x %06x\n", px(16, 16), px(48, 16), px(80, 16), px(112, 16), px(16, 48)); out(line);
   }
   // the window as the part before left it: "copy" reads it

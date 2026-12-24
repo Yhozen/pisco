@@ -3,12 +3,13 @@
 # tests/gfx/opengl.sh: rt/windows-x86/opengl32.c on fixtures/opengl's scene, an OpenGL program of our own: no game
 # files. What an id Tech 4 engine asks past OpenGL 1.1: the combine environment, cube maps, texture coordinate
 # generation, S3TC, ARB vertex and fragment programs with buffer objects, the stencil test (two sides, each operation,
-# the masks, a clear cut by the scissor), what a texture is given in parts and levels, and copies of the window into
+# the masks, a clear cut by the scissor, glDrawPixels), what a texture is given in parts and levels, and copies of the window into
 # one. Built by fixtures/opengl/build.sh and lifted (tools/build-app.sh), then, each said as PASS or FAIL:
 # node    strict in Node (the null GPU back end): exit 0, its lines printed, every record consistent. Then with
 #         --mistake, not strict: a program text with a mistake gives GL_INVALID_OPERATION and the mistake's position,
 #         and what the texture environment does not take gives GL_INVALID_ENUM or GL_INVALID_VALUE.
-#         Then with --states: draws under state that has no effect, for which no pipeline is made.
+#         Then with --states: draws under state that has no effect, and with a program given the text it has, for which
+#         no pipeline is made.
 #         In the first run's trace: S3TC goes to the GPU as blocks, and copies one after another into a texture are
 #         one pass.
 # chrome  in headless Chrome (WebGPU on SwiftShader), plain, with scale=2 (docs/rendering.md) and on a device without

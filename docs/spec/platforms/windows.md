@@ -21,8 +21,9 @@ GDK's console build, whose kernel is a Windows one).
   user's folders; its own page in `bases/` lists them ([base.md](../base.md)).
 - The app's folder (`{app}`) is the folder of `run.exe` unless the first extract step says otherwise. Its working
   folder at start is that folder.
-- An app is told its folder is `C:\title`, its current directory, and `..` goes no higher: a relative name that climbs
-  out of the folder is in it. A name and what `GetFullPathName` makes of it are the same file.
+- An app is told its folder is `C:\title`, its current directory at the start, and `..` goes no higher from there: a
+  relative name that climbs out of the folder is in it. A relative name and what `GetFullPathName` makes of it are the
+  same file. A name that starts with a separator is not: it is opened in the app's folder, and its whole form is on C:.
 - What the app writes is kept by the host, apart from the image, keyed by the app's `name`: [What is kept](#what-is-kept).
 
 ## What is kept

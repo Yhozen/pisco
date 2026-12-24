@@ -173,6 +173,7 @@ IMP(dinput8, IDirectInputDevice8A_GetCapabilities) {
   u32 size = M32(p); if (size != 44 && size != 24) { RET(DIERR_INVALIDPARAM); return; }
   memset((void *)GP(p + 4), 0, size - 4);
   M32(p + 4) = 1 | 4; M32(p + 8) = d->kind == MOUSE ? 0x212 : 0x413;   // DI8DEVTYPE_MOUSE, _KEYBOARD, with their subtypes
+  if (d->as & OLD) M32(p + 8) = d->kind == MOUSE ? 0x202 : 0x403;      // DirectInput 7's numbers: DIDEVTYPE_MOUSE, _KEYBOARD
   M32(p + 12) = d->kind == MOUSE ? 3 : 0; M32(p + 16) = d->kind == MOUSE ? 8 : 256;
   RET(DI_OK);
 }
@@ -251,6 +252,7 @@ IMP(dinput8, IDirectInput7A_GetDeviceStatus) { imp_dinput8_IDirectInput8A_GetDev
 IMP(dinput8, IDirectInputDevice7A_QueryInterface) { imp_dinput8_IDirectInputDevice8A_QueryInterface(c); }
 IMP(dinput8, IDirectInputDevice7A_AddRef) { imp_dinput8_IDirectInputDevice8A_AddRef(c); }
 IMP(dinput8, IDirectInputDevice7A_Release) { imp_dinput8_IDirectInputDevice8A_Release(c); }
+IMP(dinput8, IDirectInputDevice7A_GetCapabilities) { imp_dinput8_IDirectInputDevice8A_GetCapabilities(c); }
 IMP(dinput8, IDirectInputDevice7A_SetDataFormat) { imp_dinput8_IDirectInputDevice8A_SetDataFormat(c); }
 IMP(dinput8, IDirectInputDevice7A_SetCooperativeLevel) { imp_dinput8_IDirectInputDevice8A_SetCooperativeLevel(c); }
 IMP(dinput8, IDirectInputDevice7A_SetProperty) { imp_dinput8_IDirectInputDevice8A_SetProperty(c); }
