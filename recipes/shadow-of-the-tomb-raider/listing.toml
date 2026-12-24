@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "game"
+title = "Shadow of the Tomb Raider"
+subtitle = "Definitive Edition"
+year = 2018
+maker = "Eidos-Montréal and Crystal Dynamics; ported to the PC by Nixxes"
+publisher = "Square Enix"
+blurb = "Lara Croft in Mexico and Peru, a 64-bit Windows game of 2018. It is being brought up; it is not ready to play."
+about = """
+An action-adventure game of 2018 in its edition with every download, a 64-bit Windows game on Direct3D 11 and 12.
+
+PISCO builds its code from your own installed copy. It is being brought up: its start plays on a test build, and how far it can be played is not known.
+
+We may not give it to you. If you own it on GOG, PISCO reads your installed game on your computer and builds it
+there. The files never leave your computer, and PISCO never says you are signed in to GOG Galaxy: the game runs as
+it does on a PC without the Galaxy client.
+"""
+devices = ["keyboard", "mouse"]
+
+[get.game]
+how = "Your own copy from GOG, installed: the folder that holds SOTTR.exe (build 1.0.1.1)."
+page = "https://www.gog.com/en/game/shadow_of_the_tomb_raider_definitive_edition"
+
+# How the launcher draws its title card (docs/spec/catalogue.md#card): a gradient, the title's ink and type, a motif.
+[card]
+colours = ["#2c2418", "#0c0d0a"]
+ink = "#e8d9b8"
+motif = "stripes"
+face = "wide"
