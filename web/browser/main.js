@@ -52,6 +52,7 @@ import { statsLine } from '../gpu/pipelines.js';
 import { readImage, httpSource, opfsSource, fileUrl, Drive, driveName } from '../image.mjs';
 import { createKernel } from '../kernel.mjs';
 import { memoryImport, appMemory, checkMemory } from '../memory64.mjs';
+import { fetchAhead } from './ahead.js';
 import { zoneRule } from '../zone.mjs';
 import { keeper, noticeLine } from './kept.js';
 const q = new URLSearchParams(location.search);
@@ -148,6 +149,7 @@ function render() {
   });
 }
 const log = (s) => { console.log(s); print(s + '\n'); player.recent.push(s); };   // (the page's own lines: in a crash's report too)
+const readAhead = fetchAhead(counted);   // the pieces a worker is about to read
 const startPooled = (slot) => { const w = new Worker(new URL('worker.js', import.meta.url), { type: 'module' }), worker = ++pooledCount; pooled.set(worker, w); w.onmessage = (e) => heard(e.data.app); w.postMessage({ ...boot, pool: { ctl, slot, worker } }); };
 const capture = q.get('capture') === '1', hashFrames = q.get('hash') === '1', clockStep = +(q.get('SW_CLOCK') || 0), probe = q.get('probe');
 const post = (path, body, headers = {}) => fetch(path, { method: 'POST', body, headers }).catch(() => {});
@@ -535,6 +537,7 @@ addEventListener('message', (e) => {
 // it. (It was a BroadcastChannel: every other worker got each message too, a stored file's bytes with it, and one that
 // waits or runs in the app's code never takes them: they stayed in memory until it ended)
 function heard(m) {
+  if (m.ahead) { readAhead(m.ahead); return; }
   if (m.out !== undefined) {
     print(m.out); line += m.out;
     const parts = line.split('\n'); line = parts.pop(); for (const l of parts) { console.log(l); printed(l); }

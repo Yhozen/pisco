@@ -123,18 +123,21 @@ u64 rt_clock_virtual_us(void) { return __atomic_load_n(&clock_virtual, __ATOMIC_
 // rt_clock_vblank_wait: the blanks are every 1/hz s of the host's clock from the first wait, and a present of
 // `blanks` of them comes that many after the one before. A frame that comes later than its blank is shown at once
 // and the grid starts again from it, so a slow app does not wait a whole period more after every frame (as DXGI's
-// Present, rt/windows/dxgi_swapchain.c), and an app that holds itself to fewer frames than the display's (San
-// Andreas, to 25 a second) never waits here.
+// Present, rt/windows/dxgi_swapchain.c). A present waits only when it comes less than its blanks after the one
+// before: an app that holds itself to fewer frames than the display's hardly ever waits here (San Andreas, at 25 a
+// second with one blank: 3 presents in 40 s).
 u32 rt_clock_vblank_period(u32 hz, u32 blanks) {
   static int off = -1; if (off < 0) { const char *e = getenv("SW_PACE"); off = e && !strcmp(e, "off"); }
   return rt_clock_virtual() || off || !hz ? 0 : (u32)(1000000ull * blanks / hz);
 }
+static u32 vblank_waits;
+u32 rt_clock_vblank_waits(void) { return vblank_waits; }   // the presents that have waited so (a test reads it: Direct3D 9's statistics)
 void rt_clock_vblank_wait(u32 hz, u32 blanks) {
   u64 period = rt_clock_vblank_period(hz, blanks); if (!period) return;
   static u64 next; u64 now = (u64)host_now_us();
   if (!next) next = now;
   next += period;
-  if (next > now) { struct timespec ts = {(time_t)((next - now) / 1000000), (long)((next - now) % 1000000) * 1000}; nanosleep(&ts, 0); }
+  if (next > now) { struct timespec ts = {(time_t)((next - now) / 1000000), (long)((next - now) % 1000000) * 1000}; vblank_waits++; nanosleep(&ts, 0); }
   else next = now;
 }
 void rt_clock_advance_frame(void) {

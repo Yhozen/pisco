@@ -39,10 +39,10 @@
 // has only just started). REFRESHES: a count of them. PACED: the number of the last present that waits for the
 // display (GPU_R_PRESENT's period; the first present is 1) the back end has come to, and PACED_AT, written before
 // it: the count of refreshes at which that frame is on the display, which is when its present returns (or a count
-// already past: the frame came after its refresh, and its present does not wait). The back end wakes those who
-// wait on REFRESHES and on PACED. A front end whose present waits for the display reads them (rt/gpu_ring.c
-// rt_gpu_refresh_wait); a back end that does not know these words leaves them 0, and the present waits by the clock,
-// as before them.
+// already past: the frame came after its refresh, or the display is not a whole number of times as fast as the
+// present asks, and its present does not wait for one). The back end wakes those who wait on REFRESHES and on PACED.
+// A front end whose present waits for the display reads them (rt/gpu_ring.c rt_gpu_refresh_wait); a back end that
+// does not know these words leaves them 0, and the present waits by the clock, as before them.
 #define GPU_H_REFRESH_US 10
 #define GPU_H_REFRESHES 11
 #define GPU_H_PACED 12
@@ -220,6 +220,8 @@
 #define GPU_SHADER_STAGES_APART 1
 
 // ---- command list words: [u16 op | u16 words of payload << 16][payload] ----
+// a target's clear: the view's descriptor words (8), of which every slice is cleared (word 7: how many, all ones: to the
+// last), then a colour's four floats; or a depth and stencil view's: which (1 depth, 2 stencil), the depth, the stencil
 #define GPU_L_CLEAR_RTV 1
 #define GPU_L_CLEAR_DSV 2
 #define GPU_L_SET_RTS 3
@@ -273,8 +275,9 @@
 // a texture's levels made from the level above each, a box filter (Direct3D 11's GenerateMips): texture id, DXGI
 // format of the view, first mip (the one kept), mip count, first slice, slice count
 #define GPU_L_GENERATE_MIPS 34
-// a texture's unordered access view filled with one value (ClearUnorderedAccessViewUint / Float): the view's
-// descriptor words (8), the four values (u32, or float bits), 1 when they are floats
+// an unordered access view filled with one value (ClearUnorderedAccessViewUint / Float): the view's descriptor words
+// (8), the four values (u32, or float bits), 1 when they are floats. A texture's, or a buffer's (Direct3D 12's; Direct3D
+// 11's front end fills a buffer's guest memory instead)
 #define GPU_L_CLEAR_UAV 35
 // a draw whose arguments the GPU reads from a buffer, where a compute shader may have written them (Direct3D 11's
 // DrawInstancedIndirect): buffer resource id, byte offset into it lo, hi (a multiple of 4). There: vertex count,

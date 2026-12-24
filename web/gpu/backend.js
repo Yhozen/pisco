@@ -21,7 +21,7 @@ import { pipelineLayouts, sampledIn, firstOnly, nearestIn, ofDirect3D11 } from '
 import { startExplicit } from './explicit.js';
 import { viewShape, wrongNumbers } from './view-shape.js';
 import { isExplicit } from './records.js';
-import { translate, isDxbc, withoutClipDistances, typedBytes, typedView, typedFault, texelWords, texelSize, earlyDepth, EARLY_DEPTH } from './dxbc2wgsl.js';
+import { translate, isDxbc, withoutClipDistances, typedView, typedFault, elementBytes, bufferClear, texelWords, texelSize, earlyDepth, EARLY_DEPTH } from './dxbc2wgsl.js';
 import { isSpirv, shaderDigest, psoTrailer, specValue } from './spirv.js';
 import { passProbe as makePassProbe } from './probe.js';
 import { floatScan as makeFloatScan } from './floatscan.js';
@@ -224,7 +224,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // is drawn is shown at that refresh: at once, or after the one before it (after it, not in its callback: what is
   // drawn in the callback is still shown at that same refresh). When none comes for a fifth of a second (the page is
   // no longer shown, or its frame is off the screen), nothing is held and the front end is told there are none,
-  // until 8 have come again.
+  // until 9 have come again.
   // What was seen, in stats.refreshes: seen, the refreshes; us, what one takes; held, the presents that waited for a
   // later one; stops, the times the refreshes stopped; and from one refresh that showed a new frame to the next, how many
   // passed (gaps[0] one, gaps[1] two; the last, that many and more), with the frames never shown, a later one having
@@ -238,7 +238,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     atRefresh = (came) => { clearTimeout(timer); atRefresh = null; resolve(came); };
   });
   const held = async (us) => {
-    const { slot, wake } = refreshes.arrive(us / 1000);
+    const { slot, wake } = refreshes.arrive(us);
     ring.set(GPU.H_PACED_AT, wake); ring.set(GPU.H_PACED, presents + 1);   // (this present's number: the first is 1)
     if (refreshes.count + 1 >= slot) return;
     stats.refreshes.held++;
@@ -922,7 +922,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // (a typed buffer's view: the range bound, from a multiple of 256 bytes to a whole word, the bytes in it before the
   // first element and those after the last)
   const typedRange = (d) => {
-    const e = typedBytes(d[2]) || d[6] || 4, from = d[4] * e, off = from - from % 256, bytes = d[5] * e, size = bytes && Math.ceil((from + bytes - off) / 4) * 4;
+    const e = elementBytes(d), from = d[4] * e, off = from - from % 256, bytes = d[5] * e, size = bytes && Math.ceil((from + bytes - off) / 4) * 4;
     return { off, size, first: from - off, tail: bytes && off + size - from - bytes };
   };
   const said = new Set();
@@ -1402,6 +1402,10 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       return { r, key: `${d[1]}/${d[4]}/${d[6]}/${f}`, v: view(r, { format: f, dim: is3 ? '3d' : '2d', mip: d[4], slice: is3 ? 0 : d[6] }), f, mip: d[4], slice: d[6], depthSlice: is3 ? d[6] : undefined };
     };
     const dsView = (d) => { const r = res.get(d[1]); if (!r) return null; return { r, key: `d${d[1]}/${d[4]}/${d[6]}`, v: view(r, { format: r.format, dim: '2d', mip: d[4], slice: d[6] }), f: r.format, mip: d[4], slice: d[6] }; };
+    // A clear is of every slice its view has (word 7; all ones: to the last one), and each is a target of its own here:
+    // how many, and the view's words for the k-th
+    const slicesOf = (a) => { const r = res.get(a[1]); return r ? Math.max(1, Math.min(a[7] || 1, (r.dim === 3 ? Math.max(1, r.depth >> a[4]) : r.depth) - a[6])) : 0; };
+    const sliceOf = (a, k) => { if (!k) return a; const d = a.slice(0, 8); d[6] += k; return d; };
     // (st.rts and st.dsv are new arrays at each change of targets, and resources do not change inside a segment: the
     // same arrays as the open pass's are its targets)
     let passRts = null, passDsv = null;
@@ -2121,12 +2125,32 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         { binding: 1, resource: blitSampler(a[12]) }, { binding: 2, resource: { buffer: u } }] }));
       p.draw(3); p.end();
     };
-    // ClearUnorderedAccessView of a texture: render passes that clear the view's slices (its texture can be rendered to)
+    // ClearUnorderedAccessView of a buffer (Direct3D 12's; Direct3D 11's are fills of guest memory): its bytes on the
+    // GPU, in order with the segment's work. One with guest memory gets them there too, as from any other write
+    const clearBufferUAV = (r, a) => {
+      const c = bufferClear(a, a.slice(8, 12), a[12] === 1, r.size); if (!c) return skip('a clear of a buffer view whose format is not read here');
+      const { off, n, words: w } = c; if (c.edges) skip('the ends of a clear of a buffer view that are not whole words');
+      if (!n) return;
+      if (w.every((x) => x === 0)) enc.clearBuffer(r.gpu, off, n);
+      else {
+        let b;
+        if (w.every((x) => x === w[0])) b = filled(w[0], n, temps);
+        else {   // (as many whole elements as fit in 64 KiB)
+          const size = Math.min(n, Math.floor(65536 / (4 * w.length)) * 4 * w.length);
+          b = device.createBuffer({ size, usage: GPUBufferUsage.COPY_SRC, mappedAtCreation: true }); temps.push(b);
+          const to = new Uint32Array(b.getMappedRange()); for (let i = 0; i < to.length; i++) to[i] = w[i % w.length]; b.unmap();
+        }
+        for (let k = 0; k < n; k += b.size) enc.copyBufferToBuffer(b, 0, r.gpu, off + k, Math.min(b.size, n - k));
+      }
+      wrote(r, off, n);
+    };
+    // ... of a texture: render passes that clear the view's slices (its texture can be rendered to)
     const clearUAV = (a) => {
-      const r = res.get(a[1]); if (!r || r.dim === 0) return;
+      const r = res.get(a[1]); if (!r) return;
+      if (r.dim === 0) return clearBufferUAV(r, a);
       const f = viewFormat(r, a[2]);
       if (!renderable(f) || !(r.gpu.usage & GPUTextureUsage.RENDER_ATTACHMENT)) return skip('a clear of an unordered access view WebGPU cannot render to');
-      wroteTexture(r);
+      syncTitleTexture(r); wroteTexture(r);   // (texels in app memory go up before the clear: sent later, they would undo it)
       const mip = a[4], is3 = r.dim === 3, layers = is3 ? Math.max(1, r.depth >> mip) : r.depth, first = Math.min(a[6], layers - 1), n = Math.min(a[7] || 1, layers - first);
       const value = uavClearValue(f, a.slice(8, 12), a[12] === 1);
       for (let k = first; k < first + n; k++) {
@@ -2392,8 +2416,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       case GPU.L_QUERY_END: st.active.delete(`${a[0]}/${a[2]}`); break;
       default: if (!work) break;
         switch (op) {
-        case GPU.L_CLEAR_RTV: { const c = rtView(a); if (!c) break; scan?.note(() => `clear #${c.r.id} ${c.f} ${c.r.gpu.width}x${c.r.gpu.height} m${c.mip} to ${Array.from(new Float32Array(a.buffer, a.byteOffset + 32, 4), (x) => +x.toPrecision(3)).join(' ')}`); if (pass && passKey.split('|')[0].split(',').includes(c.key)) endPass(); const f = new Float32Array(a.buffer, a.byteOffset + 32, 4); clears.set(c.key, { r: f[0], g: f[1], b: f[2], a: f[3] }); clearAt.set(c.key, c); break; }
-        case GPU.L_CLEAR_DSV: { const d = dsView(a); if (!d) break; if (pass && passKey.endsWith(d.key)) endPass(); const cl = clears.get(d.key) || {}; if (a[8] & 1) cl.depth = new Float32Array(a.buffer, a.byteOffset + 36, 1)[0]; if (a[8] & 2) cl.stencil = a[10]; clears.set(d.key, cl); clearAt.set(d.key, d); break; }
+        case GPU.L_CLEAR_RTV: for (let k = 0, n = slicesOf(a); k < n; k++) { const c = rtView(sliceOf(a, k)); if (!c) break; scan?.note(() => `clear #${c.r.id} ${c.f} ${c.r.gpu.width}x${c.r.gpu.height} m${c.mip} to ${Array.from(new Float32Array(a.buffer, a.byteOffset + 32, 4), (x) => +x.toPrecision(3)).join(' ')}`); if (pass && passKey.split('|')[0].split(',').includes(c.key)) endPass(); const f = new Float32Array(a.buffer, a.byteOffset + 32, 4); clears.set(c.key, { r: f[0], g: f[1], b: f[2], a: f[3] }); clearAt.set(c.key, c); } break;
+        case GPU.L_CLEAR_DSV: for (let k = 0, n = slicesOf(a); k < n; k++) { const d = dsView(sliceOf(a, k)); if (!d) break; if (pass && passKey.endsWith(d.key)) endPass(); const cl = clears.get(d.key) || {}; if (a[8] & 1) cl.depth = new Float32Array(a.buffer, a.byteOffset + 36, 1)[0]; if (a[8] & 2) cl.stencil = a[10]; clears.set(d.key, cl); clearAt.set(d.key, d); } break;
         case GPU.L_RESOLVE: endPass(); flushClears(); resolveTexture(a); break;
         case GPU.L_GENERATE_MIPS: endPass(); flushClears(); generateMips(a); break;
         case GPU.L_CLEAR_UAV: scan?.note(() => `clear #${a[1]}, written by shaders`); endPass(); flushClears(); clearUAV(a); break;

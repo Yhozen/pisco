@@ -42,11 +42,13 @@
 #            and web-export's; config.ini written and read back. Skipped without llvm-mingw or 3 times its size free
 #   servecache  tests/serve-cache.mjs: what tools/serve.mjs tells the browser to keep: nothing of a folder given to it
 #            (no-store, whole and by Range; and not compressed), a file named by its hash for good, the page checked
-#            each time
+#            each time; a Range of a file named by its hash has the hash as its validator
 #   pagereads  tests/page-reads.sh: what the page asks a web server for when an app run from a folder reads its files:
 #            fixtures/bigread in headless Chrome, with a server between that counts. A file above 1 MiB by ranges, only
 #            the pieces the reads touch and each once; the bytes across two pieces, in the last, past the end; a server
-#            that does not do ranges; a file cut short and one removed while the app runs. Needs Chrome
+#            that does not do ranges; a file cut short and one removed while the app runs; a film read a little at a
+#            time from a server 250 ms away: the program waits where it starts, not at each piece. Before it, in Node,
+#            what web/browser/ahead.js reads ahead and what it refuses. Needs Chrome
 #   node     tests/regress.sh: every app in Node (XCL's app and Stockfish too when their files are there)
 #   bench    the benchmark app's checksums against the same work built natively; its five times said with the load
 #            average, and kept in out/bench.txt
@@ -70,8 +72,8 @@
 #            states a form from PROOFS_SEED (0: the fixed set; the nightly gives the date). No prover (`tests/run.sh
 #            proofs` proves the integer forms). Skipped without x86-64 with AVX2, GNU as, ld and objcopy, clang, or
 #            the built lifter
-#   insn32   tools/proofs/x86/native32.sh: 2,099 forms of 32-bit code (tools/proofs/x86/gen32.py: rcl and rcr,
-#            the #DE cases of div and idiv, loop and jecxz among them; 411 on memory: addressing modes, the integer
+#   insn32   tools/proofs/x86/native32.sh: 2,102 forms of 32-bit code (tools/proofs/x86/gen32.py: rcl and rcr,
+#            the #DE cases of div and idiv, loop and jecxz among them; 416 on memory: addressing modes, the integer
 #            groups on memory, push, pop, pushad, enter, leave, call and ret, the string instructions with DF both
 #            ways, xchg, xadd, cmpxchg and lock; 267 x87: loads, stores, arithmetic, compares, the transcendentals,
 #            the environment, at control words 0x27F, 0x07F and 0xE7F) assembled once, lifted as a Windows program
@@ -110,7 +112,7 @@
 #            each of which must still differ. PROOFS_SEQ_SEED, PROOFS_SEQ_COUNT, PROOFS_SEQ_STATES run others. 50 s.
 #            Skipped as insn32 is
 #   cost     tools/perf/cost.py: the cost table, a tripwire for the lifted code's speed (docs/speed.md#the-speed-gate):
-#            insn's 2,909 forms (at -O2) and insn32's 2,099 (as a Windows program, at -O1 and -O2) lifted and compiled
+#            insn's 2,909 forms (at -O2) and insn32's 2,102 (as a Windows program, at -O1 and -O2) lifted and compiled
 #            with an app's flags; each form's count of wasm instructions and the hash of its opcodes must be its line
 #            in tools/perf/cost64.txt and cost32.txt (COST_RECORD=1 records them again). A minute. Skipped when the
 #            clang is not packaging/toolchain.lock's wasi-sdk, or without GNU as, ld and nm, clang and lld-link, or
@@ -515,21 +517,29 @@
 #            virtual clock the quirk does nothing
 #   vsync9   tests/gfx/d3d9-interval.sh: Direct3D 9's Present waits for the display as the app asked when its
 #            device was made or reset (PresentationInterval), on fixtures/d3d9's interval.c: a 32-bit program of our
-#            own that resets its device for each interval, presents empty frames for half a second and says how
-#            many of a 60 Hz display's vertical blanks a frame took. Strict in Node on the host's clock: none for
-#            IMMEDIATE, one for DEFAULT and ONE, two to four for TWO, THREE and FOUR, and a frame later than its
-#            blank shown at once. Built with a recipe that says [quirks] vsync = "forced": one, whatever it asked.
-#            With SW_PACE=off nothing waits, nor on a virtual clock. In headless Chrome, whose page counts its
-#            display's refreshes and gives each frame one: the frames of TWO, THREE and FOUR held by the page and
-#            shown two, three and four refreshes apart by its count (by the clock, those counts or one more: a
-#            busy machine's Chrome leaves refreshes out); and by the clock with &pace=clock. And the Node host's own output: the
-#            program traced into pipes whose reader is busy for 3 s ends with exit code 0, every line read
+#            own that presents with its device as it was made, resets it for each interval, presents empty frames
+#            for half a second each time and says how many of a 60 Hz display's vertical blanks a frame took.
+#            Strict in Node on the host's clock: one for the device as made, none for IMMEDIATE, one for DEFAULT
+#            and ONE, two to four for TWO, THREE and FOUR, a frame later than its blank shown at once, and quick
+#            frames after slow ones waiting for their blank again. Built with a recipe that says [quirks] vsync =
+#            "forced": one, whatever it asked. With SW_PACE=off nothing waits, nor on a virtual clock: by the
+#            runtime's own count of the presents that waited (SW_D3D9_STATS=1), none. In headless Chrome, whose
+#            page counts its display's refreshes and gives each frame one: 30 presents and more waited for their
+#            refresh by that count, the frames of TWO, THREE and FOUR held by the page and shown two, three and
+#            four refreshes apart by its count (by the clock, those counts or one more: a busy machine's Chrome
+#            leaves refreshes out); and by the clock with &pace=clock, no present waiting for a refresh. And the
+#            Node host's own output: the program traced into pipes whose reader is busy for its first 3 s ends
+#            with exit code 0, every line read
 #   refresh  tests/refresh.mjs: a present that waits for the display, on displays of several rates, with times of the
 #            test's own: web/gpu/refresh.js gives each frame a refresh, and the app waits as rt/gpu_ring.c has it.
-#            A frame at every refresh at 60, 59.94 and 60.06 Hz, at every second at 120 Hz and every fourth at
-#            240 Hz; two and three in turn at 144 and 165 Hz, 60 frames a second on average; no frame unseen, each
-#            on the display at the refresh after the app began it; an app slower than the display never waits; on a
-#            50 Hz display the app keeps its 60 a second. Eight starts of each. A second
+#            A frame at every refresh at 60, 59.94 and 60.06 Hz (and 58.83 and 61.2, the edges of the 2 % allowed),
+#            at every second at 120 Hz and every fourth at 240 Hz, also with the page's times in whole milliseconds
+#            or a third of one off; no frame unseen, each on the display at the refresh after the app began it; an
+#            app slower than the display never waits, and one whose page needs longer than a refresh has the page's
+#            rate; at 75, 90, 100, 144 and 165 Hz the app keeps its 60 a second by the clock whatever a frame takes
+#            it within the period, and no frame is unseen; on a 50 Hz display it keeps them and a frame in six is;
+#            after the refreshes stopped, a few frames by the clock and then as before. Eight starts of each. The
+#            page's rule for a whole number of refreshes against the runtime's, read from rt/gpu_ring.c. 40 s
 #   d3d11draws  tests/gfx/d3d11-draws.sh: draws of a Direct3D 11 game's first level that WebGPU refused as the back
 #            end gave them, and their neighbours, on fixtures/d3d11-draws (a 32-bit program of our own): depth drawn
 #            with a target bound and no pixel shader, pixel shaders with fewer or more outputs than targets, a write
@@ -551,6 +561,13 @@
 #            And buffers read back (reads.c, expected-reads.txt), whose bytes come so late too: mapped at once, frames
 #            later, copied into twice, without waiting, written by the CPU or let go meanwhile
 #   d3d11queriesgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host), and with the device lost
+#   d3d12    tests/gfx/d3d12.sh: Direct3D 12's front end (rt/gdk/d3d12.c) on two programs of our own (fixtures/d3d12): copy.c,
+#            buffers copied and fences; lists.c, unordered access views cleared, command signatures and ExecuteIndirect,
+#            array slices as targets and cleared together. Strict in Node: their lines but the GPU's, and in the GPU trace
+#            the arguments' places and the slices each clear names; needs llvm-mingw, and is skipped without it
+#   d3d12gfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): the bytes a clear leaves in a buffer only
+#            the GPU sees, the groups two indirect dispatches ran, the texels of each slice
+#   uavclear  tests/uavclear.mjs: the bytes a clear of a buffer's view writes, by format (web/gpu/dxbc2wgsl.js bufferClear)
 #   d3d11early  tests/gfx/d3d11-early.sh: pixel shaders tested before they run (docs/spec/shaders.md#the-tests-before-the-shader),
 #              on fixtures/d3d11-early, 64 and 32 bit, in Node: the records alone; needs llvm-mingw, and is skipped without it
 #   d3d11earlygfx  the same in headless Chrome (WebGPU): the pixels counted behind a wall, with and without the attribute
@@ -724,7 +741,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard steps build layout gen pagebuild spec store bigapp servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api win64libs seh32 seh32dll ucrt wasapi xaudio2 winaudio ring soundreturn rawinput steer chromeends clockthreads threadsend waits ioport polls dos atari2600 atari800xl linux avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe vsync9 refresh d3d11draws d3d11drawsgfx pipelines explicit badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11numbers d3d11points d3d11writes d3d11alike d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11writesgfx d3d11alikegfx d3d11earlygfx d3d11viewsgfx floatscangfx userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard steps build layout gen pagebuild spec store bigapp servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api win64libs seh32 seh32dll ucrt wasapi xaudio2 winaudio ring soundreturn rawinput steer chromeends clockthreads threadsend waits ioport polls dos atari2600 atari800xl linux avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe vsync9 refresh d3d11draws d3d11drawsgfx pipelines explicit badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11numbers d3d11points d3d11writes d3d11alike d3d12 uavclear d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11writesgfx d3d11alikegfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx userfolders userfoldersgfx registrykept registrykeptgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -1377,6 +1394,7 @@ for s in ${*:-$default}; do case $s in
   spirv)  LINES_SHOWN=2 step spirv node tests/spirv.mjs ;;
   shadow) step shadow node tests/shadow.mjs ;;
   sent) step sent node tests/sent.mjs ;;
+  uavclear) step uavclear node tests/uavclear.mjs ;;
   pipelines) step pipelines node tests/pipelines.mjs ;;
   explicit) step explicit node tests/explicit.mjs ;;
   badgroup) step badgroup node tests/bad-group.mjs ;;
@@ -1437,6 +1455,10 @@ for s in ${*:-$default}; do case $s in
           else MINGW=$MINGW D3D11CBS_PARTS=node LINES_SHOWN=5 step d3d11cbs tests/gfx/d3d11-cbs.sh; fi ;;
   d3d11cbsgfx) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11cbsgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW D3D11CBS_PARTS=chrome LINES_SHOWN=5 step d3d11cbsgfx tests/gfx/d3d11-cbs.sh; fi ;;
+  d3d12) if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  d3d12: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D12_PARTS=node LINES_SHOWN=3 step d3d12 tests/gfx/d3d12.sh; fi ;;
+  d3d12gfx) if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  d3d12gfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D12_PARTS=chrome LINES_SHOWN=3 step d3d12gfx tests/gfx/d3d12.sh; fi ;;
   d3d11early) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11early: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW D3D11EARLY_PARTS=node LINES_SHOWN=2 step d3d11early tests/gfx/d3d11-early.sh; fi ;;
   d3d11earlygfx) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11earlygfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"

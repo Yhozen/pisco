@@ -1076,8 +1076,7 @@ void d3d9_gpu_reset(void) { memset(&pass, 0, sizeof pass); memset(&view, 0, size
 int d3d9_gpu_present(Device9 *d, u32 period) {
   u32 mip, id = target(d->back_buffer, &mip);
   if (!id) return 0;
-  rt_gpu_present_at(id, d->frames, 1, period);
-  return rt_gpu_refresh_wait(period);
+  return rt_gpu_refresh_wait(period, rt_gpu_present_at(id, d->frames, 1, period));
 }
 // a session's `shot` step (rt/input.c): the checkpoint line with the Direct3D calls since the last, and the frame
 void rt_session_shot(const char *name, u32 frame) { char title[80]; snprintf(title, sizeof title, "checkpoint %s frame %u", name, frame); d3d9_stats_print(title, 1); d3d9_gpu_shot(name); }
@@ -1087,6 +1086,9 @@ void d3d9_gpu_shot(const char *name) {
   u8 *p = rt_gpu_rec_begin(GPU_R_MARK, (u32)n); memcpy(p, text, (size_t)n); rt_gpu_rec_end();
 }
 void d3d9_gpu_stats(void) {
+  // (what the presents that wait for the display waited for: tests/gfx/d3d9-interval.sh reads the line)
+  u32 waited, late; rt_gpu_refresh_waits(&waited, &late);
+  rt_log("Direct3D 9: of the presents that wait for the display, %u waited for a refresh of the page's, %u were late for theirs and did not, %u waited by the clock", waited, late, rt_clock_vblank_waits());
   if (!rt_gpu_ring) return;
   rt_log("== Direct3D 9 on the GPU: %u vertex shaders, %u fragment shaders, %u pipelines, %u samplers; %llu draws (%llu left out) in %llu passes; %u buffers, %llu writes, %llu bytes (%llu not sent: unchanged); %u textures, %llu writes, %llu bytes; %llu bytes of uniforms; %llu read-backs",
          vertex_shader_count, fragment_shader_count, pipeline_count, sampler_count, stat.draws, stat.skipped, stat.passes, stat.buffers, stat.buffer_writes, stat.buffer_bytes, stat.buffer_bytes_kept, stat.textures, stat.texture_writes, stat.texture_bytes, stat.uniform_bytes, stat.readbacks);

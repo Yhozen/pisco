@@ -141,5 +141,12 @@ IMP(dxgi, Adapter_QueryVideoMemoryInfo) {   // (node, segment group, &info): bud
   M64(o) = n; M64(o + 8) = 0; M64(o + 16) = n; M64(o + 24) = 0; RET(S_OK);
 }
 IMP(dxgi, Adapter_SetVideoMemoryReservation) { RET(S_OK); }
+// (event, &cookie) and (cookie): the budget told above never changes, so the event is never set
+IMP(dxgi, Adapter_RegisterVideoMemoryBudgetChangeNotificationEvent) {
+  static u32 cookies;
+  if (!ARG(1) || !ARG(2)) { RET(DXGI_ERROR_INVALID_CALL); return; }
+  M32(ARG(2)) = __atomic_add_fetch(&cookies, 1, __ATOMIC_RELAXED); RET(S_OK);
+}
+IMP(dxgi, Adapter_UnregisterVideoMemoryBudgetChangeNotification) { RET(0); }   // (returns nothing)
 
 IMP(dxgi, Adapter_CheckInterfaceSupport) { RET(0x887A0004u); }

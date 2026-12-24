@@ -32,6 +32,7 @@ void rt_clock_advance(u64 us);       // nothing unless the clock is virtual
 void rt_clock_advance_frame(void);   // a frame was presented
 void rt_clock_vblank_wait(u32 hz, u32 blanks);   // a present waits for the display's vertical blank, `blanks` after the last (host clock; none on a virtual one)
 u32 rt_clock_vblank_period(u32 hz, u32 blanks);  // ... the microseconds from one such present to the next (0: it does not wait)
+u32 rt_clock_vblank_waits(void);                 // ... and how many have waited so
 void rt_clock_polled(void);          // the app read the clock: a virtual one moves on after many reads in a row
 void rt_clock_advance_to(u64 us);    // a virtual clock to `us` since it started, unless it is past it
 u64 rt_clock_virtual_us(void);       // the virtual clock since it started
