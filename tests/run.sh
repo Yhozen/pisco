@@ -1517,7 +1517,7 @@ for s in ${*:-$default}; do case $s in
   longestframe) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  longestframe: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW LINES_SHOWN=4 step longestframe tests/longest-frame.sh; fi ;;
   poolfirst) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  poolfirst: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
-          else MINGW=$MINGW LINES_SHOWN=4 step poolfirst tests/pool-first.sh; fi ;;
+          else MINGW=$MINGW LINES_SHOWN=5 step poolfirst tests/pool-first.sh; fi ;;
   memory64) LINES_SHOWN=8 step memory64 bash tests/memory64/run.sh ;;
   x64)    if [ -x "${MUSL:-$HOME/tools/musl-1.2.5}/bin/musl-gcc" ]; then LINES_SHOWN=14 step x64 tests/x64.sh; else echo "skip  x64: no musl (tools/setup-toolchain.sh musl)"; fi ;;
   xcl)    if [ -f out/xcltitle-game/xcl_testtitle.exe ]; then LINES_SHOWN=3 step xcl tests/gfx/xcl.sh; else echo "skip  xcl: out/xcltitle-game/xcl_testtitle.exe is not built"; fi ;;
