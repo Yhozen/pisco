@@ -306,7 +306,7 @@ fn recipe_cmd(a: &Args) -> R<()> {
         "inputs": r.inputs.iter().map(|i| json!({ "id": i.id, "kind": if i.folder { "folder" } else { "file" }, "file": i.file, "files": i.files, "pin": pin(&i.pin), "url": i.urls, "size": i.size, "where": i.where_, "steam": i.steam.as_ref().map(|x| json!({ "app": x.app, "depot": x.depot, "manifest": x.manifest, "path": x.path })),
             "beside": i.beside.iter().map(|b| json!({ "file": b.file, "size": b.size, "sha256": b.sha256 })).collect::<Vec<_>>() })).collect::<Vec<_>>(),
         "run": { "exe": r.exe, "display": r.display, "args": r.args, "pipeline_wait": r.pipeline_wait },
-        "cpu": { "features": r.cpu, "processors": r.processors }, "dll": r.dll, "files": r.files, "quirks": { "heap_fill": r.heap_fill, "longest_frame": r.longest_frame, "pool_work_first": r.pool_work_first, "vsync": r.vsync_forced.then_some("forced") }, "permissions": { "network": r.network },
+        "cpu": { "features": r.cpu, "processors": r.processors }, "dll": r.dll, "files": r.files, "quirks": r.quirks_json(), "permissions": { "network": r.network },
         "registry": r.registry.iter().map(|v| match &v.data {
             recipe::RegData::Dword(n) => json!({ "key": v.key, "name": v.name, "type": "dword", "value": n }),
             recipe::RegData::Sz(s) => json!({ "key": v.key, "name": v.name, "type": "sz", "value": s }) }).collect::<Vec<_>>(),

@@ -217,6 +217,12 @@ pub const BESIDE_KEYS: &[&str] = &["file", "size", "sha256"];
 pub const EXTRACT_KINDS: &[&str] = &["innosetup", "zip", "wise", "installshield", "file", "folder", "cab", "copy"];
 pub const DLL_CHOICES: &[&str] = &["native", "builtin"];
 pub const QUIRKS: &[&str] = &["heap_fill", "longest_frame", "pool_work_first", "vsync"];
+impl Recipe {
+    /// [quirks] as gen.rs's recipe_c reads it: the one place, for `pisco recipe --json` and for `pisco build`
+    pub fn quirks_json(&self) -> serde_json::Value {
+        serde_json::json!({ "heap_fill": self.heap_fill, "longest_frame": self.longest_frame, "pool_work_first": self.pool_work_first, "vsync": self.vsync_forced.then_some("forced") })
+    }
+}
 /// The CPU features a recipe may name (crates/pisco/src/gen.rs has their bits)
 pub const CPU_FEATURES: &[&str] = &["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "sse3", "ssse3", "sse4.1", "sse4.2", "popcnt", "cx16", "pclmul"];
 
