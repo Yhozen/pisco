@@ -15,7 +15,8 @@
 #         and layers written since are copied: 13 (all of them each time would be 36), and of the float textures compared
 #         as depths each one written: 30. The copies (5) are destroyed with the textures they are of. The two
 #         compute shaders with constants have a layout of ours (web/gpu/layouts.js). Dispatches that follow
-#         each other share a pass: the 126 are in 114 at most. On a device
+#         each other share a pass: four with constants and nine that read other shapes. Between the others
+#         something is copied, for the next to read or for the CPU. So the 126 are in 115. On a device
 #         without texture-formats-tier1 (SwiftShader) R10G10B10A2_UNORM cannot be written: that draw is skipped and said.
 #         Nor does it have R16G16_UNORM: that view is not read, and the log names it.
 #         SwiftShader reads a block-compressed texture in a compute shader only after a draw has read it, and does not
@@ -69,7 +70,7 @@ if has chrome; then
     elif ! grep -q '^gpu constants: 2 pipelines with a layout of their own' $o; then result chrome views FAIL "the two compute shaders with constants have no layout of ours: $(grep '^gpu constants' $o) ($o)"
     elif ! grep -q 'levels of float textures compared as depths 30 ' $o; then result chrome views FAIL "not 30 levels of float textures copied: $(grep -o 'levels of float textures compared as depths [0-9]*' $o) $o"
     elif [ "$(grep -o 'copies of depths: .*' $o | tail -1)" != 'copies of depths: 5 made, 5 destroyed' ]; then result chrome views FAIL "the copies of depth buffers and float textures are not destroyed with them: $(grep -o 'copies of depths: .*' $o | tail -1) ($o)"
-    elif ! awk '/^gpu compute: / { ok = $3 == 126 && $6 <= 114 } END { exit !ok }' $o; then result chrome views FAIL "not 126 dispatches in at most 114 passes: $(grep '^gpu compute' $o) ($o)"
+    elif ! awk '/^gpu compute: / { ok = $3 == 126 && $6 <= 115 } END { exit !ok }' $o; then result chrome views FAIL "not 126 dispatches in at most 115 passes: $(grep '^gpu compute' $o) ($o)"
     else result chrome views PASS "$(lines $o | grep -c ': 64 of 64 texels right, 64 pixels drawn$') formats written by a pixel shader$tier1; $(lines $o | grep -c "compute shader's.*64 .*64 .*64 .*64 ") by a compute shader's integers, $(lines $o | grep -c 'atomic.*: 64 of 64') textures added to; $(lines $o | grep -c 'read as.*: 64 of 64') views of other formats read$soft"; fi
     # again with the same profile: the pipelines of the first run's record, each format's shader among them, made ahead
     rm -rf "$d/profile"; for n in 1 2; do CHROME="$chrome" CHROME_PROFILE=$d/profile PORT=${PORT:-8671} SW_STRICT=1 SW_CLOCK=16667 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $app $d/views.exe > $d/again$n.txt 2>&1; rc=$?; done
