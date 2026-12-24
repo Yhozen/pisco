@@ -312,6 +312,21 @@ never waits. Nothing waits on a virtual clock (`SW_CLOCK`), where a frame is its
 `fixtures/d3d9`'s `interval.c` resets a device for each of Direct3D 9's intervals and counts the blanks a frame
 took, with the quirk and without (`tests/run.sh vsync9`).
 
+## The window of a 64-bit app
+
+What `base/windows-x64` answers of user32, gdi32 and the DLLs beside them, besides the window itself:
+
+- **What GDI draws is shown nowhere.** The window shows the frames of Direct3D and Vulkan. Drawing on the screen or in a
+  window succeeds. A bitmap has pixels: `FillRect`, `Rectangle`, `LineTo` and `BitBlt` between bitmaps are done, and a
+  DIB section's are the app's to read. Regions are real.
+- **There is no font.** `TextOutW`, `DrawTextW` and `GetTextExtentPoint32W` fail, and the log says so once.
+- **No menus, dialogs, touch screen, input method or OpenGL**: what makes one fails with Windows' error for it.
+- A hook (`SetWindowsHookExW`) is accepted and never called; the log says so.
+- The clipboard is the app's own: no other program reads or fills it.
+- `ShellExecute` starts nothing and opens no page (`SE_ERR_FNF`). The log says what was asked for, up to a `?`.
+- The window manager composes (`DwmIsCompositionEnabled`), at 60 Hz: `DwmFlush` waits for the next refresh, on a virtual
+  clock too.
+
 ## DLLs and controllers
 
 `GetProcAddress` takes a function's number as well as its name, for the DLLs the base answers for whose numbers it

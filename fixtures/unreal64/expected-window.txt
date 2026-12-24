@@ -1,0 +1,80 @@
+a window: 1
+GetWindowTextW: 7
+which is A title, 7 characters
+cut: 3 A t
+GetWindowInfo: 1, 100,50,740,530, client 100,50,740,530
+its style: popup 1, visible 1, borders 0 0
+GetWindowPlacement: 1, show 1, 100,50,740,530
+of no window: 0, error 1400
+GetParent: the child's 1, the popup's 0; IsChild 1 0
+EnableWindow(FALSE): 0, told 1, enabled 0
+EnableWindow(TRUE): 1, now told 2
+told 2 times, enabled 1, 1
+MapWindowPoints: 105,56
+WindowFromPoint: 1 0
+EnumWindows finds it: 1
+GetWindowDisplayAffinity: 1, 0; SetWindowDisplayAffinity(WDA_NONE): 1
+BeginPaint: 1, 0,0,640,480
+EndPaint: 1, InvalidateRect: 1
+SetWindowRgn: 1; the region is the system's: 0
+AddClipboardFormatListener: 1
+RegisterTouchWindow: 1
+the clipboard not open: 0, error 1418
+OpenClipboard: 1, EmptyClipboard: 1
+SetClipboardData: 1, CloseClipboard: 1
+the listener was told: 1
+GetClipboardData: text!
+another format: 0
+SetWindowsHookExW: 1, UnhookWindowsHookEx: 1
+of no kind: 0, error 1426
+GetKeyboardLayoutList: 1
+which is 0x0000000004090409, the thread's 1
+GetMessageExtraInfo: 0
+TrackMouseEvent: 1
+CreateIconIndirect: 1
+LoadCursorFromFileW of no file: 0, error 2
+GetUserObjectInformationW: 1
+which is WinSta0, 16 bytes
+visible: 1
+EnumDisplayDevicesA: 1
+\\.\DISPLAY1, primary 1
+its monitor: 1, a second display: 0
+CreateDIBSection: 1, its pixels 1
+GetObjectW: 32
+8x8, 32 bytes a row, 32 bits, the same pixels 1
+SelectObject gives the one before: 1
+FillRect: 1
+red: FF0000 FF0000
+Rectangle: 1
+around 00FF00 00FF00, inside 0000FF, outside FF0000
+LineTo: 00FF00 00FF00 FF0000
+BitBlt: 1
+back: 1
+00FF00 0000FF
+GetDIBits: 1
+the top row: FF0000
+SetTextColor: 000000, then 030201
+SetBkMode: 2, SetBkColor: FFFFFF, SetTextAlign: 0
+CreateFontIndirectW and GetObjectW: 92 1
+text has no font here: 0 0, 0 wide
+DeleteObject: 1 1 1 1, DeleteDC: 1 1
+deleted twice: 0, a stock one: 1
+CombineRgn: or 3
+in it: 1 1 0
+and 2
+in it: 1 0
+less itself 1
+a round corner: 0 1 1
+ChoosePixelFormat: 0 (there is no OpenGL)
+DwmIsCompositionEnabled: 0 1
+DwmGetCompositionTimingInfo: 0x00000000, 60/1 Hz, a period of 16667 us, the last refresh was: 1
+another size: 0x80070057
+six DwmFlush take 80 ms or more: 1, less than 1000: 1
+DwmSetWindowAttribute: 0x00000000, of no window 0x80070006
+SetWindowTheme: 0x00000000
+ImmGetDescriptionW: 0, ImmGetIMEFileNameW: 0, ImmGetProperty: 0
+UiaClientsAreListening: 0
+PathFileExistsW: 1, of none 0
+ShellExecuteW fails: 1
+ShellExecuteExW: 0, error 2
+DestroyWindow: 1

@@ -90,6 +90,14 @@ IMP(user32, EnumDisplayDevicesW) {
   else { put_wide(d + 4, "\\\\.\\DISPLAY1\\Monitor0", 32); put_wide(d + 68, "Generic PnP Monitor", 128); M32(d + 324) = 0x1 | 0x2; put_wide(d + 328, "MONITOR\\PSC0000", 128); }
   RET(1);
 }
+// The same in the ANSI code page: size, name (+4), string (+36), flags (+164), id (+168), key (+296); 424 bytes
+IMP(user32, EnumDisplayDevicesA) {
+  u64 d = ARG(2);
+  if (ARG(1) != 0 || !d || M32(d) < 424) { RET(0); return; }
+  memset((void *)GP(d + 4), 0, 420); int adapter = !ARG(0);
+  strcpy(GSTR(d + 4), adapter ? "\\\\.\\DISPLAY1" : "\\\\.\\DISPLAY1\\Monitor0"); strcpy(GSTR(d + 36), adapter ? "PISCO WebGPU display" : "Generic PnP Monitor");
+  M32(d + 164) = 0x1 | (adapter ? 0x4 : 0x2); strcpy(GSTR(d + 168), adapter ? "PCI\\VEN_0000&DEV_0000" : "MONITOR\\PSC0000"); RET(1);
+}
 // (device, mode index or ENUM_CURRENT_SETTINGS / ENUM_REGISTRY_SETTINGS, DEVMODEW *): one mode, 1920x1080x32 at 60 Hz.
 // DEVMODEW: size (+68), fields (+72), bits per pixel (+168), width (+172), height (+176), frequency (+184); 220 bytes.
 IMP(user32, EnumDisplaySettingsW) {
@@ -517,7 +525,6 @@ static void raw_device_info(Cpu *c, int wide) {
 }
 IMP(user32, GetRawInputDeviceInfoA) { raw_device_info(c, 0); }
 IMP(user32, GetRawInputDeviceInfoW) { raw_device_info(c, 1); }
-IMP(gdi32, GetStockObject) { RET(0x80000000u + ((u32)ARG(0) & 0xFF)); }   // a handle nothing draws with
 
 // ---- what a window keeps besides rt/gdk/window.c's: its properties (SetProp: a name, or an atom below 0x10000,
 // and a pointer-sized value). Names are matched without regard to case, as atoms are. ----
@@ -606,6 +613,15 @@ static void set_class_long(Cpu *c) {
   RET(old);
 }
 IMP(user32, SetClassLongPtrA) { set_class_long(c); }
+IMP(user32, GetClassLongPtrW) { // (window, index): what was set, or 0: a class keeps no more than its procedure, which is the window's (GCLP_WNDPROC -24)
+  s32 i = (s32)ARG(1); u64 v = 0;
+  if (!is_window(c, ARG(0))) { SET_LAST_ERROR(1400); RET(0); return; }
+  if (i == -24) { R[RDX] = (u64)-4; imp_user32_GetWindowLongPtrW(c); return; }
+  pthread_mutex_lock(&prop_lock);
+  for (u32 k = 0; k < class_long_count; k++) if (class_longs[k].hwnd == ARG(0) && class_longs[k].index == i) v = class_longs[k].value;
+  pthread_mutex_unlock(&prop_lock);
+  RET(v);
+}
 // OLE drag and drop: a window's drop target is kept (and held: IUnknown's AddRef) until it is revoked; nothing is ever
 // dragged onto a window here
 static struct { u64 hwnd, target; } drop_targets[16];
@@ -626,64 +642,6 @@ IMP(ole32, RevokeDragDrop) { // (window): the target released
     RET(0); return;
   }
   RET(0x80040100u);   // DRAGDROP_E_NOTREGISTERED
-}
-// (dc, &size, file name): the display has no colour profile
-IMP(gdi32, GetICMProfileW) { SET_LAST_ERROR(2); RET(0); }
-
-// ---- GDI: device contexts of the screen and of windows, and compatible bitmaps, which nothing draws in: what an app
-// asks of them is the display's format (32 bits a pixel, BGRX). A handle is a tagged number. ----
-enum { HDC_SCREEN = 0x01010000, HBITMAP0 = 0x05050000, BITMAPS = 64 };
-static struct { s32 w, h; int used; } bitmaps[BITMAPS];
-static int is_dc(u64 h) { return (h & 0xFFFF0000u) == HDC_SCREEN && h >> 32 == 0; }
-// (window or 0): the window's DC (its handle says which), or the screen's
-IMP(user32, GetDC) { if (ARG(0) && !is_window(c, ARG(0))) { SET_LAST_ERROR(1400); RET(0); return; } RET(HDC_SCREEN + 1); }
-IMP(user32, ReleaseDC) { RET(is_dc(ARG(1))); }
-IMP(gdi32, CreateDCW) { RET(HDC_SCREEN + 2); }   // (driver "DISPLAY" or a monitor's device, ...): the display's
-IMP(gdi32, DeleteDC) { RET(is_dc(ARG(0))); }
-// (dc, index): the display's, at 96 dpi
-IMP(gdi32, GetDeviceCaps) {
-  switch ((s32)ARG(1)) {
-  case 2: RET(1); return;                                          // TECHNOLOGY: DT_RASDISPLAY
-  case 4: RET(SCREEN_W * 254 / 960); return; case 6: RET(SCREEN_H * 254 / 960); return;   // HORZSIZE, VERTSIZE in mm
-  case 8: case 118: RET(SCREEN_W); return; case 10: case 117: RET(SCREEN_H); return;      // HORZRES, VERTRES, DESKTOPHORZRES, DESKTOPVERTRES
-  case 12: RET(32); return; case 14: RET(1); return;               // BITSPIXEL, PLANES
-  case 24: RET(-1); return;                                        // NUMCOLORS: more than 256
-  case 88: case 90: RET(96); return;                               // LOGPIXELSX, LOGPIXELSY
-  case 108: RET(24); return;                                       // COLORRES
-  case 116: RET(60); return;                                       // VREFRESH
-  default: RET(0); return;
-  }
-}
-IMP(gdi32, CreateCompatibleBitmap) { // (dc, width, height)
-  for (u32 i = 1; i < BITMAPS; i++) if (!bitmaps[i].used) { bitmaps[i].used = 1; bitmaps[i].w = (s32)ARG(1); bitmaps[i].h = (s32)ARG(2); RET(HBITMAP0 + i); return; }
-  SET_LAST_ERROR(8); RET(0);
-}
-static int bitmap_of(u64 h) { return h > HBITMAP0 && h < HBITMAP0 + BITMAPS && bitmaps[h - HBITMAP0].used ? (int)(h - HBITMAP0) : 0; }
-IMP(gdi32, DeleteObject) {
-  int b = bitmap_of(ARG(0)); if (b) { bitmaps[b].used = 0; RET(1); return; }
-  RET((ARG(0) & 0xFFFFFF00u) == 0x80000000u);   // a stock object stays (GetStockObject)
-}
-// (dc, bitmap, first line, lines, bits or 0, BITMAPINFO *, DIB_RGB_COLORS 0): with no bits, the format. A header
-// whose biBitCount is 0 gets the bitmap's (32 bits, BI_BITFIELDS); one that says 32 bits and BI_BITFIELDS gets its
-// three masks after it (red 0xFF0000, green, blue). The pixels are black.
-IMP(gdi32, GetDIBits) {
-  int b = bitmap_of(ARG(1)); u64 bi = ARG(5);
-  if (!b || !is_dc(ARG(0)) || !bi || M32(bi) < 40) { RET(0); return; }
-  s32 w = bitmaps[b].w, h = bitmaps[b].h;
-  if (!ARG(4)) {
-    if (M16(bi + 14) == 0) {
-      M32(bi + 4) = (u32)w; M32(bi + 8) = (u32)h; M16(bi + 12) = 1; M16(bi + 14) = 32; M32(bi + 16) = 3;   // BI_BITFIELDS
-      M32(bi + 20) = (u32)(w * h * 4); M32(bi + 24) = 0; M32(bi + 28) = 0; M32(bi + 32) = 0; M32(bi + 36) = 0;
-    } else if (M16(bi + 14) == 32 && M32(bi + 16) == 3) { M32(bi + 40) = 0xFF0000; M32(bi + 44) = 0xFF00; M32(bi + 48) = 0xFF; }
-    RET(1); return;
-  }
-  u32 bpp = M16(bi + 14), first = (u32)ARG(2), lines = (u32)ARG(3);
-  if (bpp != 32 && bpp != 24) { RET(0); return; }
-  if (first >= (u32)(h < 0 ? -h : h)) { RET(0); return; }
-  if (lines > (u32)(h < 0 ? -h : h) - first) lines = (u32)(h < 0 ? -h : h) - first;
-  u32 pitch = ((u32)(w < 0 ? -w : w) * bpp / 8 + 3) & ~3u;
-  memset((void *)GP(ARG(4)), 0, (u64)pitch * lines);
-  RET(lines);
 }
 
 // ---- resources: EnumResourceNames walks the .rsrc of a lifted image (its headers are not loaded: the directory's
