@@ -29,6 +29,12 @@ with depth (fog and smoke use them) can be loaded where the graphics card allows
 <p>Some games let one draw write a list of numbers and the next draw use it. The browser refuses the two together, and with
 them everything else of that part of the frame. They are now kept apart, and both are drawn.</p>
 
+<h3>Windows programs can use I/O completion ports <span class="d">2026-12-24</span><span class="tag">PR #511</span></h3>
+<p>A completion port is a queue that threads wait on. Windows puts a note in it when a file has been read or written, and a program can
+put its own there. Libraries such as libuv are built on it. The runtime said it had none, and a program that needs one
+stopped at its start. It has them now, for 32-bit and 64-bit programs. A test program of our own checks them against
+Microsoft's documentation, and the same program runs on Windows to check the test.</p>
+
 <h3>Games whose sound library waits for XAudio2 are heard <span class="d">2026-12-24</span><span class="tag">PR #510</span></h3>
 <p>XAudio2 works in passes of 10 ms and calls the program at the start and the end of each. The runtime took such a
 callback and never called it. A sound library whose output thread waits for that call mixed nothing, and the game was
