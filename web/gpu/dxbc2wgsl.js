@@ -106,6 +106,7 @@ function fmtF(bits, used) {
 // integer arithmetic that overflows, divides by zero or shifts too far, packing of floats out of half's range
 const MAY_FAIL = new Set([0x00, 0x0e, 0x0f, 0x10, 0x11, 0x19, 0x2f, 0x32, 0x38, 0x44, 0x4b, 0x81, 0x1e, 0x23, 0x26, 0x28, 0x29, 0x2a, 0x55, 0x4e, 0x51, 0x52, 0x84, 0x85, 0x82, 0x4d, 0x1b, 0x1c]);
 const TWO_DST = new Set([0x4d, 0x4e, 0x26, 0x51, 0x84, 0x85, 0x8e]);   // sincos, udiv, imul, umul, uaddc, usubb, swapc
+const PER_COMPONENT = new Set([0x00, 0x38, 0x32, 0x36, 0x37]);   // add, mul, mad, mov, movc: a component from those of its place
 const lit = (ty, bits, used) => ty === 'f' ? fmtF(bits, used) : ty === 'u' ? hex(bits) : `bitcast<i32>(${hex(bits)})`;
 
 // ---- a texture's texels as words ----
@@ -211,6 +212,33 @@ function groupConditions(insts) {
     insts.forEach((x, k) => { if ((x.opc === 0x3e || x.opc === 0x3f) && (x.opc === 0x3f || at[k].around.length) && (k < i || (loop && at[k].around.includes(loop)))) reach(k); });
   }
   return { same, dropped };
+}
+
+// ---- positions, the same bits in every shader ----
+// (docs/spec/shaders.md#the-same-position-in-two-shaders) The instructions a vertex shader's position comes from, by
+// registers and their components, whatever the order they run in: `reg` is the output register it is written to. The
+// conditions they stand under count too
+function positionFrom(insts, reg) {
+  const need = new Map([[`2/${reg}`, 0xf]]), from = new Set(), COMPARES = new Set([0x03, 0x08, 0x0d, 0x1f, 0x3f, 0x4c]);
+  const wants = (op, comps) => {
+    if (op.type <= 3) { const k = `${op.type}/${op.idx[0].rel ? '*' : op.idx[0].imm}`, had = need.get(k) ?? 0; if ((had | comps) !== had) { need.set(k, had | comps); grew = true; } }
+    for (const x of op.idx) if (x.rel) wants(x.rel, 1 << x.rel.swz[0]);
+  };
+  const wanted = (op) => (op.type > 3 ? 0 : op.idx[0].rel ? 0xf : ((need.get(`${op.type}/${op.idx[0].imm}`) ?? 0) | (need.get(`${op.type}/*`) ?? 0)) & (op.comps === 4 ? op.mask : 1));
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (let i = insts.length - 1; i >= 0; i--) {
+      const { opc, ops } = insts[i], dsts = TWO_DST.has(opc) ? 2 : 1;
+      if (!ops.length || (opc >= 0x58 && opc <= 0x6a) || (opc >= 0x9b && opc <= 0xa2)) continue;
+      if (COMPARES.has(opc)) { wants(ops[0], 1 << ops[0].swz[0]); continue; }
+      let out = 0; for (let k = 0; k < dsts; k++) out |= wanted(ops[k]);
+      if (!out) continue;
+      from.add(insts[i]);
+      for (const op of ops.slice(dsts)) wants(op, PER_COMPONENT.has(opc) ? [0, 1, 2, 3].reduce((m, c) => (out & (1 << c) ? m | (1 << op.swz[c]) : m), 0) : op.swz.reduce((m, c) => m | (1 << c), 0));
+    }
+  }
+  return from;
 }
 
 // ---- a geometry shader of points, in the vertex stage ----
@@ -494,6 +522,12 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
     return rd(op, 'u', 1);
   };
 
+  // Direct3D's mad rounds its product before it adds, as a mul and an add do; a compiler that joins the two into one
+  // operation gives other bits, and joins them in one shader and not in another. What the position comes from has its
+  // products rounded (_p: through bits the compiler cannot foresee), so two shaders place a vertex at the same depth
+  const position = osg.find((e) => e.sysval === 1), exact = strip || geometry ? 'all' : stage === 'vertex' && position ? positionFrom(prog.insts, position.register) : null;
+  const product = (ins, e) => { if (!exact || (exact !== 'all' && !exact.has(ins))) return e; used.p = true; return `_p(${e})`; };
+
   // ---- the program ----
   const sw = [];
   for (const ins of prog.insts) {
@@ -515,9 +549,9 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
       case 0x68: case 0x69: case 0x6a: case 0x9b: case 0x9c: case 0x9d: case 0x9e: case 0x9f: case 0xa0: case 0xa1: case 0xa2: case 0x35: case 0x3a: case 0x5b: break;
       // float arithmetic
       case 0x00: W(`${F(1)} + ${F(2)}`, 'f'); break;
-      case 0x38: W(`${F(1)} * ${F(2)}`, 'f'); break;
+      case 0x38: W(product(ins, `${F(1)} * ${F(2)}`), 'f'); break;
       case 0x0e: W(`${F(1)} / ${F(2)}`, 'f'); break;
-      case 0x32: W(`${F(1)} * ${F(2)} + ${F(3)}`, 'f'); break;
+      case 0x32: W(`${product(ins, `${F(1)} * ${F(2)}`)} + ${F(3)}`, 'f'); break;
       // (Direct3D's min and max of a NaN and a number give the number; WGSL's give either)
       case 0x33: used.nan = used.minmax = true; W(`_min(${F(1)}, ${F(2)})`, 'f'); break;
       case 0x34: used.nan = used.minmax = true; W(`_max(${F(1)}, ${F(2)})`, 'f'); break;
@@ -834,7 +868,11 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
     }
   }
   if (strip) out.push('var<private> _want: u32;', 'var<private> _emitted: u32;', `fn _emit() -> bool { ${(arr[2].on ? ['reg'] : os).map((r) => `e${r} = o${r}; `).join('')}_emitted++; return _emitted > _want; }`);
+  // (_zero: 0, from an input's bits by way of floats: no compiler works out what a conversion may give)
+  const seed = [...inRegs].find(([, es]) => es.some((e) => e.sysval === 0 && e.mask & 1))?.[0] ?? [...inRegs].find(([, es]) => es.some((e) => e.mask & 1))?.[0];
+  if (used.p) out.push('var<private> _zero: u32;', 'fn _p(v: vec4<f32>) -> vec4<f32> { return bitcast<vec4<f32>>(bitcast<vec4<u32>>(v) ^ vec4<u32>(_zero)); }');
   out.push('', 'fn run() {');
+  if (used.p && seed !== undefined) out.push(`  _zero = u32(saturate(f32(${V(seed)}.x)) * 0.5f);`);
   for (const [x, n] of Object.entries(decl.x)) out.push(`  var x${x}: array<vec4<u32>, ${n}>;`);
   out.push(...body, '}', '');
 
@@ -867,7 +905,9 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
     const clips = [];
     if (!joined) for (const [r, es] of outRegs) {
       const pos = es.find((e) => e.sysval === 1), O = (r) => saved(arr[2].on ? `oreg[${r}]` : `o${r}`);
-      if (pos) { outs.push(`@builtin(position) pos: vec4<f32>`); copyOut.push(`o.pos = bitcast<vec4<f32>>(${O(r)});`); continue; }
+      // (invariant: two shaders that work a position out alike give the same bits, as Direct3D promises. A game lays depth
+      // down with one and tests for equal depth with the other; Metal's compiler may join a multiply and an add in one only)
+      if (pos) { outs.push(`@builtin(position) @invariant pos: vec4<f32>`); copyOut.push(`o.pos = bitcast<vec4<f32>>(${O(r)});`); continue; }
       if (strip) for (const e of es) if (e.sysval !== 0 && e.sysval !== 2 && e.sysval !== 3) throw new Error(`a geometry shader that writes ${e.name}`);
       // a clip distance is a varying too, at its register, which a pixel shader that reads it links to
       for (const e of es) if (e.sysval === 2) for (let c = 0; c < 4; c++) if (e.mask & (1 << c)) clips.push({ index: e.index, at: `${O(r)}.${SWZ[c]}` });
