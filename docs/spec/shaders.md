@@ -195,6 +195,13 @@ since. A 16-bit normalized format that a shader samples with a filter is read th
 does not filter it, and a depth buffer's stencil through a copy with the stencil in green. A pair of formats without a
 copy is read in the texture's own format, and the log names it once. `gpu copies:` in the page's log counts them.
 
+## Volumes of blocks, and many targets
+
+A host asks its device for the feature `texture-compression-bc-sliced-3d` where the adapter has it: without it a 3D
+texture of a block-compressed format, which Direct3D 11 has, cannot be made. It also asks for the adapter's
+`maxColorAttachmentBytesPerSample`. WebGPU's default is 32 bytes a pixel over all targets; Direct3D 11 has no such limit,
+and five targets of `R16G16B16A16_FLOAT` are 40. A pipeline over the adapter's limit is refused, and the log says so.
+
 ## A view of another shape
 
 A Direct3D 11 draw runs even where a shader declares one kind of texture and a view of another is bound: a slot left as
@@ -211,13 +218,6 @@ worked out:
 - **A draw that would write such a texture is left out,** and counted with its reason (`gpu skipped`).
 
 The log names each kind once, with the shader, the slot and the view as the program made it.
-
-## Volumes of blocks, and many targets
-
-A host asks its device for the feature `texture-compression-bc-sliced-3d` where the adapter has it: without it a 3D
-texture of a block-compressed format, which Direct3D 11 has, cannot be made. It also asks for the adapter's
-`maxColorAttachmentBytesPerSample`. WebGPU's default is 32 bytes a pixel over all targets; Direct3D 11 has no such limit,
-and five targets of `R16G16B16A16_FLOAT` are 40. A pipeline over the adapter's limit is refused, and the log says so.
 
 ## Typed buffers
 
