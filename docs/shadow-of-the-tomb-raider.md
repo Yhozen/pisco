@@ -146,8 +146,9 @@ rows are of builds before it.
   before it. On earlier builds it was 6.1 s, while the benchmark loaded.
 - **Played**, by keyboard and mouse through the browser's debugging port: from the start through the first caves, the town,
   the cemetery, the excavation, the garden with the stone wheel (a silent takedown, the bow, a death and a reload), the
-  cliffs, the ruins, the temple with its bells and the dagger, and the dig site: two groups of guards, with bow, pistol,
-  rifle, shotgun and fire bottles. The game saved at its checkpoints, and Continue took a save up again.
+  cliffs, the ruins, the temple with its bells and the dagger, the dig site with its two groups of guards (bow, pistol,
+  rifle, shotgun, fire bottles, grenades and a red barrel that explodes), the film after it, and the flood through the
+  town. The game saved at its checkpoints, and Continue took a save up again.
 - **Refused there**: one pipeline, whose pixel shader reads a value that its vertex shader does not give. Its draws were
   left out for moments, when Lara dodged close to the camera. The last build draws them: its record of pipelines has the
   pair.
@@ -164,8 +165,16 @@ rows are of builds before it.
 ## Not known
 
 - How the game does in Chrome from main itself: the last run was on the same runtime and page, on the branch.
-- How far it can be played. Nothing after the dig site's second group of guards was seen, and no explosion.
-- Whether its pictures and its sound are those of the game on Windows: there is no oracle for it.
+- How far it can be played. Nothing after the flood was seen.
+- Whether two fires should show flames. A barrel with burning wood at the dig site's yard shows lit wood, sparks, light
+  and a halo. Its flame is drawn: four small pictures of a flame, centred on the barrel's rim, so that the wood and the
+  barrel hide them. The shaders' steps, the flame's textures and the depth were read back and are as expected. Screenshots
+  of that barrel in three public walkthroughs (PlayStation 4 and PC, all from a distance) show the same: lit planks and
+  nothing above them. A heap of rubble where Lara lands after the flood gives light and smoke, and its frame holds no
+  flame: no public picture of that heap was found. The other fires seen have flames: candles, a lamp, burning soldiers,
+  the explosions, and wrecks and piles in the flood, which look like those in the walkthroughs' pictures.
+- Whether its pictures and its sound are those of the game on Windows: there is no oracle for it. A few places were
+  compared by eye with public screenshots (the dig site's yard, the flood).
 - Tessellation on: not tried. WebGPU has no hull and domain shaders.
 - Direct3D 12: not tried.
 - How many shaders the archives hold, and how many of them translate: not counted.

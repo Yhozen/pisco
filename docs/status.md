@@ -269,7 +269,7 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
 - **Shadow of the Tomb Raider** ([shadow-of-the-tomb-raider.md](shadow-of-the-tomb-raider.md)), GOG's build: brought up
   on 2026-12-24 on a branch of its own. Its eight images build (4.89 million instructions, 38 not lifted), and
   `tests/run.sh sottr` starts it in Node: 900 frames, strict, from main's code. In headless Chrome on an M1, on Direct3D
-  11, it was played by keyboard and mouse from its start to the dig site after the first temple, two fights with groups
+  11, it was played by keyboard and mouse from its start to the flood after the first temple, two fights with groups
   of guards among it, at 30 to 35 frames a second at open views. Its pictures were not compared with Windows'. The
   speed, the memory and what is not known are on its page.
 - **Files' times**: a zip step's files keep their times in the image (the `app` layer's tar mtimes, not in the tree
