@@ -1100,6 +1100,9 @@ IMP(kernel32, WaitForThreadpoolWorkCallbacks) { // (work, cancel pending): ours 
 IMP(kernel32, CloseThreadpoolWork) {} // kept: a callback still running may name it
 IMP(kernel32, TrySubmitThreadpoolCallback) { TpRun *r = calloc(1, sizeof *r); r->cb = ARG(0); r->ctx = ARG(1); r->simple = 1; rt_spawn_native(tp_main, r); RET(1); }
 IMP(kernel32, CallbackMayRunLong) { RET(1); }
+// (function, context, flags): the older call, a function that takes the context alone and gives a DWORD back
+static void work_item(Cpu *c, void *arg) { TpRun *r = arg; rt_guest_call(c, r->cb, r->ctx, 0, 0, 0); free(r); }
+IMP(kernel32, QueueUserWorkItem) { TpRun *r = calloc(1, sizeof *r); r->cb = ARG(0); r->ctx = ARG(1); rt_spawn_native(work_item, r); RET(1); }
 IMP(kernel32, FreeLibraryWhenCallbackReturns) {} // modules are never unloaded here
 
 // ---- psapi (kernel32's K32 names): the lifted images, for code that looks for its modules' unwind tables ----
