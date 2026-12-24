@@ -11,6 +11,7 @@ at least Windows 7: 0 error 1150
 at least Windows 7 SP1: 0 error 1150
 at least Windows 8: 0 error 1150
 at least Windows 10: 0 error 1150
+VerifyVersionInfoA, the same: 1 1 0 0 0 0 0; its own version with service pack 9: 0 error 1150
 an NT workstation: 1
 processors: GetSystemInfo 1 with mask 0x1, GetProcessAffinityMask 1 0x1 0x1, GetActiveProcessorCount 1, a thread's mask was 0x1, and one with no processor is refused: 1
 lstrlenA 7 0 0, lstrlenW 9 0
