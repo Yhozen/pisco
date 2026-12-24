@@ -272,7 +272,9 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   11, it was played by keyboard and mouse from its start to the flood after the first temple, two fights with groups
   of guards among it, at 30 to 35 frames a second at open views. Its speech, missing at first, is in the recorded sound
   (judged by spectrograms) since its recipe has the thread pool's work run first (`pool_work_first`). Its pictures were
-  not compared with Windows'. The speed, the memory and what is not known are on its page.
+  not compared with Windows'. The speed, the memory and what is not known are on its page. On its second renderer,
+  Direct3D 12, it runs 300 frames in Node, strict, with nothing drawn; that was not tried in a browser
+  ([its page](shadow-of-the-tomb-raider.md#direct3d-12)).
 - **Files' times**: a zip step's files keep their times in the image (the `app` layer's tar mtimes, not in the tree
   digest), and the runtime reports them (`host_mtime`; GetFileAttributesExW, FindFirstFile,
   GetFileInformationByHandle, `_stat64`). MeshRenderSample's shader cache stores its sources' times: with every
@@ -465,8 +467,8 @@ What it brought to the runtime so far:
   `shld` by 0, divisions whose quotient does not fit, a 64-bit `idiv` that stops), 5 open. All 29 fixed in
   `rt/cpu.h` and the lifter: then 1,494 proved, 0 wrong, 12 open (divisions and the 64-bit multiplications, which
   the solver does not finish). `tests/run.sh insn`, a default step, runs the forms on the CPU against the lifted C
-  and the specification, no prover needed; `tests/run.sh insn32` does the same for 2,099 forms of 32-bit code
-  (`rcl`, `rcr`, the #DE cases; 411 on memory: addressing modes, the stack, `enter`, string instructions,
+  and the specification, no prover needed; `tests/run.sh insn32` does the same for 2,102 forms of 32-bit code
+  (`rcl`, `rcr`, the #DE cases; 416 on memory: addressing modes, the stack, `enter`, string instructions,
   `lock`; 267 x87 at control words 0x27F, 0x07F and 0xE7F), lifted as a Windows program and as a DOS program and
   run on the CPU in 32-bit mode and as wasm: 71 x87 forms differ, by class (arithmetic ignores RC, rounds twice at
   24 bits and has a double's exponent; NaN payloads; 80 and 64-bit values through a double; `fscale` out of range;
@@ -554,7 +556,8 @@ What it brought to the runtime so far:
   lists any jump whose cases differ.
 - x87 is emulated with doubles (no 80-bit precision) for Windows and console apps, which run it at 53 bits; a
   Linux app's registers keep 64 bits (`rt/cpu.h` `fpx`), its transcendental instructions compute in doubles.
-  `fbld`, `fbstp` and the x87 tag word are not lifted.
+  `fbld` and `fbstp` are not lifted. `fnstenv` writes a tag word made from the stack's top (empty or valid: no
+  zero or special tags), which is what an engine reads to see that the stack is empty (fixtures/x87, Wine's line).
 - Memory protection, guard pages and write watches do not exist; the VFS keeps S:\ and (Windows desktop apps) what an
   app writes in its own folder and under its user's folders ([what is kept](spec/platforms/windows.md#what-is-kept)), not
   deletions of the image's files.

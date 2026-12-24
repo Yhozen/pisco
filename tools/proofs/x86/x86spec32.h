@@ -60,6 +60,14 @@ static void x_pushad(X86 *s) {
 static void x_popad(X86 *s) {
   for (int r = 7; r >= 0; r--) { uint64_t v = x_pop(s, 32); if (r != X_RSP) s->r[r] = v; }
 }
+// PUSHA / POPA with the operand-size prefix: the same order, 16 bits each; POPA writes the low 16 bits only
+static void x_pushaw(X86 *s) {
+  uint64_t sp = s->r[X_RSP];
+  for (unsigned r = 0; r < 8; r++) x_push(s, 16, (r == X_RSP ? sp : s->r[r]) & 0xFFFF);
+}
+static void x_popaw(X86 *s) {
+  for (int r = 7; r >= 0; r--) { uint64_t v = x_pop(s, 16); if (r != X_RSP) s->r[r] = (s->r[r] & ~0xFFFFull) | v; }
+}
 // ENTER size, level (32-bit stack): EBP pushed; for a level above 1, level-1 frame pointers copied from below EBP; then
 // the new frame's pointer; EBP := the frame; ESP := ESP - size. LEAVE: ESP := EBP, EBP := pop
 static void x_enter(X86 *s, unsigned size, unsigned level) {

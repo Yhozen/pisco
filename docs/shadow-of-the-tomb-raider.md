@@ -225,8 +225,30 @@ after it was not tried.
 - Whether its pictures and its sound are those of the game on Windows: there is no oracle for it. A few places were
   compared by eye with public screenshots (the dig site's yard, the flood).
 - Tessellation on: not tried. WebGPU has no hull and domain shaders.
-- Direct3D 12: not tried.
+- Direct3D 12 in a browser, and its pictures: see [below](#direct3d-12).
 - How many shaders the archives hold, and how many of them translate: not counted.
 - A computer with less than 16 GB, another GPU than the M1's, another browser than Chrome.
 - A gamepad.
 - Where the message about the display adapter comes from.
+
+## Direct3D 12
+
+The game has a second renderer, on Direct3D 12. The setting is `EnableDX12` in its registry key; Direct3D 11 stays the
+recipe's. Measured on 2026-12-24 in Node only, strict, with nothing drawn (the null back end):
+
+- Three runs of 300 frames ended by themselves, the last on the front end as it is now. The game's own log says
+  `[DX12] ID3D12Device1 interface detected`, and that it read 105,402 pipelines from its cache file. Frame 295 of one
+  run had 186 indexed draws and 30 others.
+- It asked for four things the front end lacked: command signatures (`CreateCommandSignature`: where the first strict
+  run stopped), `ClearUnorderedAccessViewUint`, the array slices of depth views, and the event for a changed memory
+  budget (where the second stopped). `ExecuteIndirect` is there too; frame 295 has none.
+- It finds no ray tracing, as the device says.
+- It compiles six small shaders for its swap chain from text at the start. There is no compiled copy of them here, so
+  the runs had placeholders (`SW_HLSL_CAPTURE=1`), which translate to nothing: in a browser the picture would not reach
+  the screen.
+
+`tests/run.sh d3d12gfx` checks the page's half (a buffer's clear, slices) on a program
+of our own: it passes in headless Chrome.
+
+Not known: anything about its pictures or its speed, and what comes after the first 300 frames. Its swap chain is made
+with 1921x1081 pixels, where Direct3D 11's is 1920x1080: why was not looked into.
