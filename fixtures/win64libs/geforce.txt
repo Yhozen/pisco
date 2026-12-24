@@ -1,0 +1,1 @@
+NVGSDK_Create: a failure, a handle no

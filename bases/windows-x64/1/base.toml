@@ -47,8 +47,22 @@ provides = ["dsound.dll"]
 sources = ["rt/windows/dsound.c"]
 
 [libraries.tobii]
-description = "Tobii's Stream Engine (stream_engine.dll), an eye tracker's client library, on a PC with no eye tracker: it starts, and finds no device"
-provides = ["stream_engine.dll"]
+description = "Tobii's Stream Engine (stream_engine.dll) and its Game Integration API (tobii_gameintegration_x64.dll), an eye tracker's client libraries, on a PC with no eye tracker: the first starts and finds no device, the second gives no object"
+provides = ["stream_engine.dll", "tobii_gameintegration_x64.dll"]
 
 [impl.libraries.tobii]
 sources = ["rt/windows-x64/tobii.c"]
+
+[libraries.xess]
+description = "Intel's XeSS (libxess.dll), an upscaler for Direct3D 12, on a device it does not support: it says so"
+provides = ["libxess.dll"]
+
+[impl.libraries.xess]
+sources = ["rt/windows-x64/xess.c"]
+
+[libraries.geforce]
+description = "GeForce Experience's SDK (GfeSDK.dll) on a PC without that program: nothing to connect to"
+provides = ["gfesdk.dll"]
+
+[impl.libraries.geforce]
+sources = ["rt/windows-x64/geforce.c"]

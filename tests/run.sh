@@ -217,7 +217,9 @@
 #            it prints in Node, strict, must be fixtures/win64libs/galaxy.txt (the SDK's documented answers, checked by
 #            hand), and with the argument `unanswered` a method nothing answers must stop the run with its name.
 #            And tobii.exe, Tobii's Stream Engine as the game's exe calls it, with no eye tracker: it starts, finds
-#            none, and stops (fixtures/win64libs/tobii.txt); with `unanswered`, a device's context stops the run
+#            none, and stops, and its Game Integration API gives no object (fixtures/win64libs/tobii.txt); with
+#            `unanswered`, a device's context stops the run. xess.exe, Intel's XeSS on a device it does not support, and
+#            geforce.exe, GeForce Experience's SDK on a PC without that program, in the same way
 #   ucrt     fixtures/ucrt, a 64-bit program (llvm-mingw) that calls the Universal C runtime's API sets: the wide file
 #            functions, fgetwc / fputwc, _Getdays, _Gettnames, _Strftime, _Wcsftime and their kin; what it prints in
 #            Node, strict, must be what it prints under Wine (fixtures/ucrt/expected.txt). And start.c, what Rise of
@@ -899,7 +901,9 @@ win64libs() {
   fixtures/win64libs/build.sh $d > /dev/null || { echo "win64libs: does not compile"; return 1; }
   # each program: its recipe, its lines, and the import whose call must stop it
   for t in "galaxy|recipe.toml|galaxy64.dll!IFriends_#40|nobody signed in, a sign-in that fails once to each listener, the unauthorized error on its thread, its storage's files found again by a second run" \
-           "tobii|tobii/recipe.toml|stream_engine.dll!tobii_context_create|started, no tracker found, stopped"; do
+           "tobii|tobii/recipe.toml|stream_engine.dll!tobii_context_create|started, no tracker found, stopped; no object of the Game Integration API; no libxess.dll for a recipe that does not name it" \
+           "xess|xess/recipe.toml|libxess.dll!xessD3D12Init|the device is not supported, by the imports and by LoadLibrary" \
+           "geforce|geforce/recipe.toml|gfesdk.dll!NVGSDK_Release|no GeForce Experience to connect to"; do
     local n=${t%%|*} rest=${t#*|}; local recipe=${rest%%|*}; rest=${rest#*|}; local stop=${rest%%|*} what=${rest#*|}
     RECIPE=fixtures/win64libs/$recipe tools/build-app.sh $d/$n.exe $d/$n-wasm > out/win64libs-$n.build.log 2>&1 || { echo "win64libs: $n: build failed (out/win64libs-$n.build.log)"; return 1; }
     rm -rf $d/$n-saves

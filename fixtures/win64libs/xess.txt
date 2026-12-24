@@ -1,0 +1,5 @@
+xessGetVersion: 0, 1.0.0, reserved 0; to nowhere: -4
+xessD3D12CreateContext: -1, a context no
+xessDestroyContext of none: -8
+LoadLibraryA of libxess.dll: loaded; its xessD3D12CreateContext: -1, a context no
+LoadLibraryA of libxess_fg.dll: not there (error 126)

@@ -1,3 +1,5 @@
 tobii_initialize(NULL, NULL): 0
 tobii_enumerate_local_device_urls: 0, 0 trackers, the flag 0
 tobii_terminate: 0
+GetApi of the Game Integration API: NULL
+LoadLibraryA of libxess.dll: not there (error 126)

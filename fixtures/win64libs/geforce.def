@@ -1,0 +1,4 @@
+LIBRARY gfesdk.dll
+EXPORTS
+NVGSDK_Create
+NVGSDK_Release
