@@ -767,8 +767,9 @@ IMP(d3d11, Device_CreateRenderTargetView) {
   Res *r = res_of(ARG(1)); u64 d = ARG(2);
   if (!r) { RET(E_INVALIDARG); return; }
   if (!ARG(3)) { RET(S_FALSE); return; }
-  View *v = view_new(K_RTV, r); view_whole(v, GPU_D_RTV, r); v->w[7] = 1;
+  View *v = view_new(K_RTV, r); view_whole(v, GPU_D_RTV, r);   // (without a description: every slice of the first level)
   if (d) {
+    v->w[7] = 1;
     u32 fmt = M32(d), dim = M32(d + 4), *w = v->w; u64 u = d + 8;
     w[2] = fmt ? fmt : r->format; w[3] = dim; v->format = w[2]; v->dim = dim;
     if (dim == 5 || dim == 3) { w[4] = M32(u); w[6] = M32(u + 4); w[7] = M32(u + 8); }       // arrays: mip, first slice, count
@@ -785,8 +786,9 @@ IMP(d3d11, Device_CreateDepthStencilView) {
   Res *r = res_of(ARG(1)); u64 d = ARG(2);
   if (!r) { RET(E_INVALIDARG); return; }
   if (!ARG(3)) { RET(S_FALSE); return; }
-  View *v = view_new(K_DSV, r); view_whole(v, GPU_D_DSV, r); v->w[7] = 1;
+  View *v = view_new(K_DSV, r); view_whole(v, GPU_D_DSV, r);
   if (d) {
+    v->w[7] = 1;
     u32 fmt = M32(d), dim = M32(d + 4), *w = v->w; u64 u = d + 12;
     w[2] = fmt ? fmt : r->format; w[3] = dim; v->format = w[2]; v->dim = dim;
     if (dim == 2 || dim == 4) { w[4] = M32(u); w[6] = M32(u + 4); w[7] = M32(u + 8); }
