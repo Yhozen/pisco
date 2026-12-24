@@ -305,14 +305,20 @@ static void put_view(u64 handle, u32 kind, u64 resource, u32 format, u32 dim, u3
   u32 *w = (u32 *)GP(handle);
   w[0] = kind; w[1] = r ? r->o.id : 0; w[2] = format ? format : r ? r->format : 0; w[3] = dim; w[4] = mip; w[5] = mips; w[6] = slice; w[7] = slices;
 }
+// a target's view reads the fields its dimension has (u: the desc's union; those it does not have are what the app's
+// stack had): slices for the arrays and a 3D texture (first, count after the mip), slices alone for multisampled arrays
+static void put_target(u64 handle, u32 kind, u64 resource, u32 format, u32 dim, u64 u, int slices, int ms, int ms_array) {
+  if (ms || ms_array) put_view(handle, kind, resource, format, dim, 0, 1, ms_array ? M32(u) : 0, ms_array ? M32(u + 4) : 1);
+  else put_view(handle, kind, resource, format, dim, M32(u), 1, slices ? M32(u + 4) : 0, slices ? M32(u + 8) : 1);
+}
 IMP(d3d12, Device_CreateRenderTargetView) { // (resource, desc, handle)
-  u64 d = ARG(2);
-  if (d) put_view(ARG(3), GPU_D_RTV, ARG(1), M32(d), M32(d + 4), M32(d + 8), 1, M32(d + 4) == 4 ? 0 : M32(d + 12), 1);
+  u64 d = ARG(2); u32 dim = d ? M32(d + 4) : 0;
+  if (d) put_target(ARG(3), GPU_D_RTV, ARG(1), M32(d), dim, d + 8, dim == 3 || dim == 5 || dim == 8, dim == 6, dim == 7);
   else put_view(ARG(3), GPU_D_RTV, ARG(1), 0, 4, 0, 1, 0, 1);
 }
 IMP(d3d12, Device_CreateDepthStencilView) { // desc: format, dim, flags, then the union
-  u64 d = ARG(2);
-  if (d) put_view(ARG(3), GPU_D_DSV, ARG(1), M32(d), M32(d + 4), M32(d + 12), 1, 0, 1);
+  u64 d = ARG(2); u32 dim = d ? M32(d + 4) : 0;
+  if (d) put_target(ARG(3), GPU_D_DSV, ARG(1), M32(d), dim, d + 12, dim == 2 || dim == 4, dim == 5, dim == 6);
   else put_view(ARG(3), GPU_D_DSV, ARG(1), 0, 3, 0, 1, 0, 1);
 }
 IMP(d3d12, Device_CreateShaderResourceView) { // desc: format, dim, 4-component mapping, then the union at 16
@@ -325,7 +331,9 @@ IMP(d3d12, Device_CreateShaderResourceView) { // desc: format, dim, 4-component 
   u32 dim = M32(d + 4);
   if (dim == 1) { put_view(ARG(3), GPU_D_SRV, ARG(1), M32(d), dim, (u32)M64(d + 16), M32(d + 24), M32(d + 28), M32(d + 32)); return; } // buffer: first, count, stride, flags
   u32 mip = M32(d + 16), mips = M32(d + 20), slice = 0, slices = 1;
-  if (dim == 5 || dim == 10) { slice = M32(d + 24); slices = M32(d + 28); } // 2D array, cube array
+  if (dim == 6 || dim == 7) { if (dim == 7) { slice = mip; slices = mips; } mip = 0; mips = 1; } // multisampled: no mip; its arrays have the slices there
+  if (dim == 3 || dim == 5) { slice = M32(d + 24); slices = M32(d + 28); } // 1D and 2D arrays
+  if (dim == 10) { u32 n = M32(d + 28); slice = M32(d + 24); slices = n == ~0u ? n : 6 * n; } // cubes: the first face, how many cubes
   if (dim == 9) slices = 6;
   put_view(ARG(3), GPU_D_SRV, ARG(1), M32(d), dim, mip, mips, slice, slices);
 }
@@ -334,7 +342,7 @@ IMP(d3d12, Device_CreateUnorderedAccessView) { // (resource, counter, desc, hand
   if (!d) { put_view(ARG(4), GPU_D_UAV, ARG(1), 0, 4, 0, 1, 0, 1); return; }
   u32 dim = M32(d + 4);
   if (dim == 1) put_view(ARG(4), GPU_D_UAV, ARG(1), M32(d), dim, (u32)M64(d + 8), M32(d + 16), M32(d + 20), M32(d + 28));
-  else put_view(ARG(4), GPU_D_UAV, ARG(1), M32(d), dim, M32(d + 8), 1, M32(d + 12), M32(d + 16));
+  else put_target(ARG(4), GPU_D_UAV, ARG(1), M32(d), dim, d + 8, dim == 3 || dim == 5 || dim == 8, 0, 0);
 }
 IMP(d3d12, Device_CreateConstantBufferView) { // ({va, size}, handle)
   u32 *w = (u32 *)GP(ARG(2)); u64 d = ARG(1);
