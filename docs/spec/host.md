@@ -227,7 +227,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_MAX_FRAMES` | run | PS5: end the run after this many flips |
 | `SW_NO_CARGO` | tool | pisco: do not build the lifter first |
 | `SW_OPL_LOG` | debug | a DOS app: the OPL3's register writes from the first note on (rt/dos/opl.c) |
-| `SW_PACE` | run | `off`: a present does not wait for the next 60 Hz frame (DXGI with an interval, the PS5) or the display's refresh (a recipe's `[quirks] vsync = "forced"`) |
+| `SW_PACE` | run | `off`: a present does not wait for the next 60 Hz frame (DXGI with an interval, the PS5) or the display's refresh (Direct3D 9 with an interval, a recipe's `[quirks] vsync = "forced"`) |
 | `SW_RANDOM` | run | the values the app's random source answers first (a session's `random`) |
 | `SW_REGISTRY` | config | the registry the app sees, from the config's `registry`: one value a line, `<key>\t<name>\tdword\|sz\t<value>` |
 | `SW_ROOT` | run | Node: a folder of this machine as a Linux app's root (without an image); for pisco, the repository |

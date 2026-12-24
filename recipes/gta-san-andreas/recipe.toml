@@ -9,7 +9,7 @@ libraries = ["d3d9", "dinput8", "dsound"]
 [about]
 display_name = "Grand Theft Auto: San Andreas"
 version = "Steam build 459558"
-revision = 1
+revision = 2
 
 [[input]]
 # the person's own installed game: never stored in the repository, nor in any image that leaves the machine
@@ -27,11 +27,18 @@ app = 'C:\Program Files\Rockstar Games\GTA San Andreas'
 
 [run]
 exe = 'C:\Program Files\Rockstar Games\GTA San Andreas\gta-sa.exe'
-display = "800x600"   # as the oracle runs it
+display = "800x600@60"   # as the oracle runs it; a 60 Hz screen: what [quirks] vsync waits for
 
 [registry]
 # what Steam's install script writes for the game (installscript.vdf)
 'HKLM\SOFTWARE\Rockstar Games\GTA San Andreas\Installation' = { exePath = 'C:\Program Files\Rockstar Games\GTA San Andreas\gta-sa.exe', Installed = "1" }
+
+[quirks]
+# With its Frame Limiter on (as it comes) the game holds itself to 25 frames a second and asks Direct3D 9 to wait for
+# the display. With it off (Options, Display Setup, Advanced) it asks for no wait at all, and runs as fast as the
+# machine lets it: 95 to 100 frames a second in its streets on four cores with no GPU. Every present waits for the
+# display's refresh anyway, as a driver's "vertical sync: force on" does: 60 a second (docs/gta-san-andreas.md)
+vsync = "forced"
 
 [shaders]
 # the pipelines four runs drew with (the street, weathers, night, cars, aircraft and weapons), made while the game

@@ -235,6 +235,7 @@ static void cover_display(Cpu *c, const Present9 *pp, u32 window) {
 IMP(d3d9, IDirect3D9_CreateDevice) {
   STAT(CreateDevice); ARGV("CreateDevice device_type", ARG(2)); ARGV("CreateDevice flags", ARG(4));
   Object9 *d3d = SELF; u32 flags = (u32)ARG(4); Present9 *pp = (Present9 *)GP(ARG(5)); u64 out = ARG(6);
+  if (ARG(5)) { ARGV("CreateDevice interval", pp->interval); ARGV("CreateDevice refresh", pp->refresh); ARGV("CreateDevice swap_effect", pp->swap_effect); ARGV("CreateDevice windowed", pp->windowed); }
   if (out) M32(out) = 0;
   if (ARG(1) >= oracle_adapters || !ARG(5) || !out || !(flags & 0xE0)) { RET(D3DERR_INVALIDCALL); return; }
   if (ARG(2) != 1) { com_unsure("Direct3D 9: CreateDevice of device type %u: only the HAL device (1) exists", (u32)ARG(2)); RET(D3DERR_NOTAVAILABLE); return; }
@@ -319,11 +320,24 @@ IMP(d3d9, IDirect3DDevice9_GetSwapChain) {
   if (ARG(1) || !ARG(2)) { RET(D3DERR_INVALIDCALL); return; }
   d3d9_addref(&d->swapchain->o); M32(ARG(2)) = (u32)(uptr)d->swapchain; RET(D3D_OK);
 }
+// How many of the display's vertical blanks a present waits for: what the app asked for when the device was made or
+// reset (D3DPRESENT_PARAMETERS' PresentationInterval). D3DPRESENT_INTERVAL_IMMEDIATE (0x80000000): none.
+// D3DPRESENT_INTERVAL_ONE (1), and DEFAULT (0), which is ONE: the next. TWO (2), THREE (4), FOUR (8): that many.
+// A recipe's [quirks] vsync = "forced" is one whatever the app asked (Narbacular Drop asks for none, and its timer
+// breaks at a high frame rate). San Andreas makes its device with none and resets it at once with ONE: its menu and
+// its loading screens have no limiter of their own, and without the wait the menu ran at thousands of frames a
+// second. (With its frame limiter off it resets the device with none again when play begins: its recipe forces it.)
+static u32 present_blanks(const Device9 *d) {
+  u32 i = d->pp.interval;
+  if (rt_vsync_forced) return 1;
+  if (i & 0x80000000u) return 0;
+  return i & 8 ? 4 : i & 4 ? 3 : i & 2 ? 2 : 1;
+}
 // Present(source rectangle, destination rectangle, window, dirty region): the end of a frame
 static u32 present(Device9 *d) {
   d->frames++;
   d3d9_gpu_present(d);
-  if (rt_vsync_forced) rt_clock_vblank_wait(rt_display_hz);   // the recipe's [quirks] vsync = "forced" (Narbacular Drop's timer)
+  rt_clock_vblank_wait(rt_display_hz, present_blanks(d));
   if (frame_log) frame_stats(d->frames);
   rt_clock_advance_frame();
   session_frame(d->frames);
@@ -340,6 +354,7 @@ IMP(d3d9, IDirect3DDevice9_GetBackBuffer) { // (swap chain, back buffer, type, I
 IMP(d3d9, IDirect3DDevice9_Reset) {
   STAT(device_Reset); Device9 *d = DEV; Present9 *pp = (Present9 *)GP(ARG(1)); s32 cw = 0, ch = 0;
   if (!ARG(1)) { RET(D3DERR_INVALIDCALL); return; }
+  ARGV("device_Reset interval", pp->interval); ARGV("device_Reset refresh", pp->refresh); ARGV("device_Reset swap_effect", pp->swap_effect); ARGV("device_Reset windowed", pp->windowed);
   leave_display(c, pp, d->pp.window);   // (the window this device covered the display with)
   if (!pp->windowed ? !pp->width || !pp->height || !pp->format : !win32_client_size(d->pp.window, &cw, &ch)) { RET(D3DERR_INVALIDCALL); return; }
   if (!pp->width) pp->width = (u32)cw; if (!pp->height) pp->height = (u32)ch;
