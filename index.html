@@ -392,6 +392,19 @@ wrong picture. Rise of the Tomb Raider reads the marks in its snow so, as <code>
 <li><b><code>tests/run.sh d3d11views d3d11viewsgfx</code></b> reads nine views of four textures by loads and by a filter, and compares each texel.</li>
 </ul>
 
+<h3>Prey (2006) <span class="d">2026-12-21</span><span class="tag">PR #463</span></h3>
+<p>Prey, on id Tech 4, the engine of Doom 3: the demo and the retail game with its 1.4 update, on the Windows x86 runtime.
+The retail game was played by hand in Chrome on a Mac from its first level into the Sphere, and the first level's view
+is 1.1 of 255 on average from Wine's.</p>
+<ul>
+<li><b>OpenGL past 1.1</b>: ARB vertex and fragment programs as WGSL, buffer objects, cube maps, S3TC, the stencil test with two sides, texture coordinate generation, copies of the window into a texture. A program of our own draws with each and reads back the pixels OpenGL's rules give (<code>tests/run.sh opengl</code>).</li>
+<li><b>What a draw costs the app's thread</b>, on a frame made like one of a level: 1.2 ms, from 5.9 in the first version. S3TC textures stay compressed on the GPU: 26 MiB sent for 64 of them, from 149 decoded.</li>
+<li><b>The textures at their full size</b>: the engine asks Windows Management for the video adapter's memory, and the runtime answers. With no answer it had taken its lowest quality.</li>
+<li><b>DirectInput 7</b>, the version functions for 32-bit apps, and the Win32 functions the engine's start asks for.</li>
+<li><b><code>pisco build</code> reads InstallShield 11 setup programs</b>, takes a DLL out of a pack, and selects files of a folder: a key or a save beside the game's files is not read or copied. The demo's setup takes 476 MB of memory to read.</li>
+<li><b>The key is the player's</b>: the game asks for it, and it stays with the saves, apart from the image.</li>
+</ul>
+
 <h3>Compute shaders add to texels and store integers into any 4-byte texture <span class="d">2026-12-21</span><span class="tag">PR #456</span></h3>
 <p>Two things a Direct3D 11 compute shader does with a texture have no counterpart in the browser's shaders. It adds to a
 texel atomically (<code>InterlockedAdd</code> on a <code>RWTexture2D</code>), and it stores 32-bit integers through an <code>R32_UINT</code> view of a
