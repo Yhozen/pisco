@@ -9,11 +9,13 @@
 //   - two dispatches from one ExecuteIndirect, 16 bytes apart: their groups counted by the shader, through a view that
 //     starts at a buffer's 70th word
 //   - two dispatches that write through two views side by side in one buffer, a view of no buffer and one of no texture
+//   - one that writes through typed views side by side, and through a raw one the bytes that view has
 //   - the event for a changed memory budget: taken with a cookie and given back; without a cookie's place, refused
 //   - a depth buffer of three slices, copied out: each cleared through its own view, all through one, and all through
 //     a view made without a description; the same of a render target and of an unordered access view
 //   - clears by one rectangle that covers the view, of each of the three: all of it
-//   - clears by two rectangles, parts of a depth and of a colour view, one of them past the edge: those texels alone
+//   - clears by two rectangles, parts of a depth and of a colour view, one of them past the edge: those texels alone;
+//     and by 20,000 rectangles
 // A line with " gpu " is for a back end that draws (Node's runs no shader and keeps no buffer the CPU does not see).
 #define COBJMACROS
 #define WIDL_C_INLINE_WRAPPERS   // (the methods that return a structure)
@@ -103,7 +105,24 @@ static const char *rows(u32 slice, u32 value, u32 was) {
   *o = 0; return t[slice];
 }
 
-// ---- the shaders: each group adds 1 to the first word of u0, or of u0 to u2; the second also writes u3, a texture ----
+// ---- the shaders: each group adds 1 to the first word of u0, or of u0 to u2; the second also writes u3, a texture; the
+// third writes 5 to the first element of u0 and of u1, typed buffers, and the bytes of u2, a raw one, to its first word ----
+static ID3D12PipelineState *typed_and_sized(ID3D12RootSignature *rs) {
+  static unsigned char code[2048]; Sm4 s; memset(&s, 0, sizeof s); sm4_begin(&s, 0); s.w[0] = 0x00050050;
+  enum { T_UAV = 30, DCL_GLOBAL = 106, OP_BUFINFO = 121, DCL_GROUP = 155, DCL_UAV_TYPED = 156, DCL_UAV_RAW = 157, OP_STORE_UAV_TYPED = 164, OP_STORE_RAW = 166 };
+  sm4_op(&s, DCL_GLOBAL | 1 << 11);
+  for (u32 i = 0; i < 2; i++) { sm4_op(&s, DCL_UAV_TYPED | 1 << 11); sm4_reg(&s, T_UAV, i); sm4_word(&s, 0x4444); }   // (a buffer, whole numbers)
+  sm4_op(&s, DCL_UAV_RAW); sm4_reg(&s, T_UAV, 2);
+  sm4_dcl_temps(&s, 1);
+  sm4_op(&s, DCL_GROUP); sm4_word(&s, 1); sm4_word(&s, 1); sm4_word(&s, 1);
+  for (u32 i = 0; i < 2; i++) { sm4_op(&s, OP_STORE_UAV_TYPED); sm4_dst(&s, T_UAV, i, 15); sm4_imm4(&s, 0, 0, 0, 0); s.w[s.n] = 0x00004002u; for (u32 k = 1; k < 5; k++) s.w[s.n + k] = 5; s.n += 5; }
+  sm4_op(&s, OP_BUFINFO); sm4_dst(&s, T_TEMP, 0, 1); sm4_src(&s, T_UAV, 2, SWZ(0, 0, 0, 0));
+  sm4_op(&s, OP_STORE_RAW); sm4_dst(&s, T_UAV, 2, 1); sm4_word(&s, 0x4001); sm4_word(&s, 0); sm4_one(&s, T_TEMP, 0, 0);
+  sm4_op(&s, OP_RET); sm4_end(&s);
+  D3D12_COMPUTE_PIPELINE_STATE_DESC d = {.pRootSignature = rs, .CS = {code, dxbc_build(code, 0, 0, 0, 0, &s)}};
+  ID3D12PipelineState *p; check(ID3D12Device_CreateComputePipelineState(dev, &d, &IID_ID3D12PipelineState, (void **)&p), "CreateComputePipelineState (typed)");
+  return p;
+}
 static ID3D12PipelineState *counting(ID3D12RootSignature *rs, u32 buffers, int texture) {
   static unsigned char code[2048]; Sm4 s; memset(&s, 0, sizeof s); sm4_begin(&s, 0); s.w[0] = 0x00050050;
   enum { T_UAV = 30, DCL_GLOBAL = 106, DCL_GROUP = 155, DCL_UAV_TYPED = 156, DCL_UAV_RAW = 157, OP_STORE_UAV_TYPED = 164, OP_ATOMIC_IADD = 173 };
@@ -131,7 +150,7 @@ int main(void) {
   check(ID3D12Device_CreateCommandList(dev, 0, D3D12_COMMAND_LIST_TYPE_DIRECT, alloc, 0, &IID_ID3D12GraphicsCommandList, (void **)&list), "CreateCommandList");
   check(ID3D12Device_CreateFence(dev, 0, D3D12_FENCE_FLAG_NONE, &IID_ID3D12Fence, (void **)&fence), "CreateFence"); done = CreateEventA(0, FALSE, FALSE, 0);
   // the GPU's heap, and one of the CPU's: a clear takes a view's handle from each
-  D3D12_DESCRIPTOR_HEAP_DESC hd = {D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 24, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0}; ID3D12DescriptorHeap *cpu_heap;
+  D3D12_DESCRIPTOR_HEAP_DESC hd = {D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 28, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0}; ID3D12DescriptorHeap *cpu_heap;
   check(ID3D12Device_CreateDescriptorHeap(dev, &hd, &IID_ID3D12DescriptorHeap, (void **)&heap), "CreateDescriptorHeap");
   hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE; check(ID3D12Device_CreateDescriptorHeap(dev, &hd, &IID_ID3D12DescriptorHeap, (void **)&cpu_heap), "CreateDescriptorHeap (CPU)");
   step = ID3D12Device_GetDescriptorHandleIncrementSize(dev, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
@@ -190,6 +209,18 @@ int main(void) {
   others = 0; for (u32 i = 0; i < BYTES / 4; i++) others += i != 100 && i != 190 && mapped(counted)[i];
   printf("lists: gpu two views side by side, and two of nothing: %u and %u counted, %u other words written\n", mapped(counted)[100], mapped(counted)[190], others);
 
+  // typed views side by side (elements 300 to 409, and 410 on), and a raw view that is asked its size, of 11 words
+  D3D12_UNORDERED_ACCESS_VIEW_DESC ty = {.Format = DXGI_FORMAT_R32_UINT, .ViewDimension = D3D12_UAV_DIMENSION_BUFFER, .Buffer = {300, 110, 0, 0, 0}};
+  ID3D12Device_CreateUnorderedAccessView(dev, counted, 0, &ty, cpu_at(heap, 23)); ty.Buffer.FirstElement = 410; ty.Buffer.NumElements = 7; ID3D12Device_CreateUnorderedAccessView(dev, counted, 0, &ty, cpu_at(heap, 24));
+  ud.Buffer.FirstElement = 77; ud.Buffer.NumElements = 11; ID3D12Device_CreateUnorderedAccessView(dev, counted, 0, &ud, cpu_at(heap, 25));
+  memset(mapped(counted), 0, BYTES);
+  ID3D12GraphicsCommandList_SetDescriptorHeaps(list, 1, &heap); ID3D12GraphicsCommandList_SetPipelineState(list, typed_and_sized(rs));
+  ID3D12GraphicsCommandList_SetComputeRootSignature(list, rs); ID3D12GraphicsCommandList_SetComputeRootDescriptorTable(list, 0, gpu_at(23));
+  ID3D12GraphicsCommandList_Dispatch(list, 1, 1, 1);
+  run();
+  others = 0; for (u32 i = 0; i < BYTES / 4; i++) others += i != 300 && i != 410 && i != 77 && mapped(counted)[i];
+  printf("lists: gpu typed views side by side: %u and %u; a view's size: %u bytes; %u other words written\n", mapped(counted)[300], mapped(counted)[410], mapped(counted)[77], others);
+
   // the slices of a depth buffer: each cleared through its own view, all through one, all through a view without a description
   D3D12_CLEAR_VALUE cv = {.Format = DXGI_FORMAT_D32_FLOAT, .DepthStencil = {1, 0}};
   ID3D12Resource *depth = layers(DXGI_FORMAT_D32_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, D3D12_RESOURCE_STATE_DEPTH_WRITE, &cv);
@@ -233,6 +264,12 @@ int main(void) {
   ID3D12GraphicsCommandList_ClearRenderTargetView(list, two, blue, 2, parts);
   first_texels(colour, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_STATE_RENDER_TARGET, t);
   printf("lists: gpu colour, parts of the last two: %s | %s | %s\n", rows(0, 0xffff0000, 0xff3300ff), rows(1, 0xffff0000, 0xff00ff00), rows(2, 0xffff0000, 0xff00ff00));
+
+  // more rectangles than one command of a list holds: 20,000, all of them the second texel of the first row but the last
+  static D3D12_RECT many[20000]; for (u32 i = 0; i < 20000; i++) many[i] = i < 19999 ? (D3D12_RECT){1, 0, 2, 1} : (D3D12_RECT){2, 3, 3, 4};
+  ID3D12GraphicsCommandList_ClearRenderTargetView(list, two, red, 20000, many);
+  first_texels(colour, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_STATE_RENDER_TARGET, t);
+  printf("lists: gpu colour, 20000 rectangles: %s | %s\n", rows(1, 0xff3300ff, 0xff00ff00), rows(2, 0xff3300ff, 0xff00ff00));
 
   // an unordered access view of three slices without a description; then a rectangle that is all of it
   static const u32 sevens[4] = {7, 0, 0, 0}, nines[4] = {9, 0, 0, 0};

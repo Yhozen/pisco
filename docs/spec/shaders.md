@@ -293,15 +293,22 @@ a `u32`:
 WebGPU binds a buffer from a multiple of 256 bytes. A Direct3D 12 view of a structured or raw buffer starts at any
 element, and an app that keeps many small arrays in one buffer has few that fit. A translation counts from the start of
 the range it is bound to, so the page draws Direct3D 12's pipelines with another form of it (`viewsAnywhere`,
-`web/gpu/dxbc2wgsl.js`):
+`web/gpu/dxbc2wgsl.js`). The range starts at the multiple of 256 below the view. How the shader knows where in it the
+view is depends on what it does with the buffer:
 
-- The range starts at the multiple of 256 below the view. The words in it before the view's first are the range's length
-  in words modulo 64, which the shader has from `arrayLength`: no other binding, and one pipeline for all views.
-- The host makes the length say so: up to 63 words past the view's end are bound too. The size a shader asks for
-  (`bufinfo`) is then up to 63 words more than the view's, and a read in those words is not 0.
-- Typed buffers have a rule of their own (above). A shader without a structured or raw buffer has no such form.
+- **Only read**: the words before the view's first are the range's length in words modulo 64, which the shader has from
+  `arrayLength`. That takes no binding and no pipeline of its own: a scene's instances are thousands of such views. The
+  host makes the length say so, so up to 63 words after the view are bound too. A read in those, or in the words before
+  the view (an index of -1), gives what is there, where Direct3D gives 0.
+- **Written, or asked for its size** (`bufinfo`): a uniform beside the buffer, at its binding + 330, has the words before
+  the view and those after it. The range of a written one ends with the view, so a write past the view does not reach the
+  data beside it. The host has all the uniforms' values in one buffer made once, and binds the place in it.
+- A stage has 12 uniform buffers. A shader without room for one more falls back to the first way, whose size is up to 63
+  words too large. So does a geometry shader joined to its vertex shader.
 
-The form is of pisco's own translations of DXBC. Direct3D 11's views go through the translation as it is: one that does not start at a multiple of 256 is not bound.
+Typed buffers have a rule of their own (above). A shader without a structured or raw buffer has no such form. The form is
+of `pisco`'s own translations of DXBC. Direct3D 11's views go through the translation as it is: one that does not start at
+a multiple of 256 is not bound. `tests/run.sh viewplaces d3d12gfx` checks it.
 
 ## Barriers
 

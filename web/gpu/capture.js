@@ -247,7 +247,8 @@ export function startCapture({ memory, wide = false, from = 0, frames = 1, shot 
           keep([list()], { writes: parts(r, c.off, c.off + c.n, false), covers: parts(r, c.off, c.off + c.n, true), ids: [a[1]] }); break;
         }
         const k = r.dim === 3 ? subs(r, a[4], 0, 1) : subs(r, a[4], a[6], Math.max(1, a[7] === 0xFFFFFFFF ? r.depth - a[6] : a[7] || 1));
-        keep([list()], { writes: k, covers: r.dim === 3 ? [] : k, ids: [a[1]] }); break;
+        const some = (op === GPU.L_CLEAR_RTV && len >= 16) || (op === GPU.L_CLEAR_DSV && len >= 15);   // (rectangles: the rest stays as it was)
+        keep([list()], { writes: k, covers: r.dim === 3 || some ? [] : k, ids: [a[1]] }); break;
       }
       case GPU.L_BUFFER_HOME: { const r = res.get(a[0]), off = u64(a[1], a[2]); for (const k of parts(r, off, off + u64(a[3], a[4]), true)) unwrite(k); break; }   // (its bytes are the app's again)
       default: break;

@@ -34,14 +34,14 @@ for p in copy lists; do
     else
       # a dispatch: buffer, offset lo, hi; a clear: kind, resource, format, dimension, mip, mips, first slice, slices, ...
       at=$(awk '$1 == "DISPATCH_INDIRECT" {print $3}' $t | tr '\n' ' '); slices=$(awk '$1 == "CLEAR_DSV" || $1 == "CLEAR_RTV" || ($1 == "CLEAR_UAV" && $5 != 1) {print $8 "+" $9}' $t | tr '\n' ' ')
-      raw=$(awk '$1 == "CLEAR_UAV" && $5 == 1 && $4 == 39 {print $9}' $t | tr '\n' ' '); want_slices="0+1 1+1 2+1 0+3 0+3 1+1 2+1 0+3 1+2 1+2 0+3 0+3 "   # (three depth views, one of all, one without a description, parts of two; three of colour, the last of parts; two clears of numbers)
+      raw=$(awk '$1 == "CLEAR_UAV" && $5 == 1 && $4 == 39 {print $9}' $t | tr '\n' ' '); want_slices="0+1 1+1 2+1 0+3 0+3 1+1 2+1 0+3 1+2 1+2 1+2 1+2 0+3 0+3 "   # (three depth views, one of all, one without a description, parts of two; three of colour, the last of parts, and two for 20,000 rectangles; two clears of numbers)
       parts=$(awk '/^ *CLEAR_(DSV|RTV) .* …$/ {print $1}' $t | tr '\n' ' ')   # (the trace has a command's first 12 words, then … for more: the rectangles)
       if [ "$at" != "32 48 " ]; then result node $p FAIL "the dispatches' arguments are at $at, not 32 48: $t"
       elif [ "$slices" != "$want_slices" ]; then result node $p FAIL "the clears are of the slices $slices, not $want_slices: $t"
-      elif [ "$parts" != "CLEAR_DSV CLEAR_DSV CLEAR_RTV " ]; then result node $p FAIL "the clears with rectangles are $parts, not two of depth and one of colour: $t"
+      elif [ "$parts" != "CLEAR_DSV CLEAR_DSV CLEAR_RTV CLEAR_RTV CLEAR_RTV " ]; then result node $p FAIL "the clears with rectangles are $parts, not two of depth and three of colour: $t"
       elif [ "$raw" != "1 1 " ]; then result node $p FAIL "the raw views' flags are $raw, not 1 1: $t"
       elif grep -q 'no translation' $o; then result node $p FAIL "$(grep 'no translation' $o | head -1)"
-      else result node $p PASS "4 views of buffers cleared, 2 dispatches and 12 clears of slices named as asked, 3 of them of parts"; fi
+      else result node $p PASS "4 views of buffers cleared, 2 dispatches and 14 clears of slices named as asked, 5 of them of parts"; fi
     fi
     ran=1
   fi

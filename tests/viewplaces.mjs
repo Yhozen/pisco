@@ -6,27 +6,35 @@ const { viewsAnywhere, rangeFrom } = await import(new URL('../web/gpu/dxbc2wgsl.
 let fails = 0, checks = 0;
 const is = (what, got, want) => { checks++; if (got !== want) { fails++; console.log(`FAIL ${what}:\n  ${got}\nnot\n  ${want}`); } };
 // ---- the shader's form ----
-const head = `@group(1) @binding(4) var<storage, read> t4: array<u32>;
-@group(3) @binding(3) var<storage, read_write> u3: array<atomic<u32>>;
-@group(1) @binding(9) var<storage, read> t9: array<u32>;
-override t9_view: u32;
-`, form = (body) => { const w = viewsAnywhere(head + body); return w.startsWith(head) ? w.slice(head.length) : `(its declarations changed) ${w}`; };
+const declared = (group, binding, access, name, type = 'u32') => `@group(${group}) @binding(${binding}) var<storage, ${access}> ${name}: array<${type}>;\n`;
+const first = (group, binding, name) => `@group(${group}) @binding(${binding + 330}) var<uniform> ${name}_first: vec4<u32>;\n`;
+const t4 = declared(1, 4, 'read', 't4'), u3 = declared(3, 3, 'read_write', 'u3', 'atomic<u32>'), t9 = `${declared(1, 9, 'read', 't9')}override t9_view: u32;\n`, g4 = declared(1, 204, 'read', 'g_t4');
+const within = '\nfn _within(first: u32, i: u32) -> u32 { return select(first + i, 0xffffffffu, i > 0xffffffffu - first); }\n';
+const form = (code) => viewsAnywhere(code)?.code ?? null, places = (code) => [...viewsAnywhere(code).places].join(' ');
 const at = (n) => `(arrayLength(&${n}) & 63u) + `;
-is('a load', form('x = t4[q1 + 0u];'), `x = t4[${at('t4')}(q1 + 0u)];`);
-is('an atomic', form('atomicAdd(&u3[r[0] >> 2u], 1u);'), `atomicAdd(&u3[${at('u3')}(r[0] >> 2u)], 1u);`);
-is('a load in the place of another', form('x = t4[t4[1u] + a[2]] + t4[3u];'), `x = t4[${at('t4')}(t4[${at('t4')}(1u)] + a[2])] + t4[${at('t4')}(3u)];`);
-is('the size', form('x = arrayLength(&t4) / 2u;'), 'x = (arrayLength(&t4) & 0xffffffc0u) / 2u;');
-is('a typed buffer, and a longer name', form('x = t9[1u] + at4[1u] + t44[1u];'), 'x = t9[1u] + at4[1u] + t44[1u];');
-is('no such buffer', viewsAnywhere('x = t4[1u];'), 'x = t4[1u];');
+is('a load', form(`${t4}x = t4[q1 + 0u];`), `${t4}x = t4[${at('t4')}(q1 + 0u)];`);
+is('a load in the place of another', form(`${t4}x = t4[t4[1u] + a[2]] + t4[3u];`), `${t4}x = t4[${at('t4')}(t4[${at('t4')}(1u)] + a[2])] + t4[${at('t4')}(3u)];`);
+is('an atomic', form(`${u3}atomicAdd(&u3[r[0] >> 2u], 1u);`), `${u3}${first(3, 3, 'u3')}atomicAdd(&u3[_within(u3_first.x, r[0] >> 2u)], 1u);${within}`);
+is('a write from a load', form(`${t4}${u3}u3[t4[1u]] = 2u;`), `${t4}${u3}${first(3, 3, 'u3')}u3[_within(u3_first.x, t4[${at('t4')}(1u)])] = 2u;${within}`);
+is('the size of one that is read', form(`${t4}x = arrayLength(&t4) / 2u + t4[1u];`), `${t4}${first(1, 4, 't4')}x = (arrayLength(&t4) - t4_first.x - t4_first.y) / 2u + t4[_within(t4_first.x, 1u)];${within}`);
+is('how each is placed', places(`${t4}${u3}${t9}x = t4[0u];`), '1/4,length 3/3,exact');
+is('a joined geometry shader\'s', form(`${t4}${g4}x = t4[0u] + g_t4[1u];`), `${t4}${g4}x = t4[${at('t4')}(0u)] + g_t4[${at('g_t4')}(1u)];`);
+is('and its typed one at the register of another', form(`${t4}${g4}override g_t4_view: u32;\nx = t4[0u] + g_t4[1u];`), `${t4}${g4}override g_t4_view: u32;\nx = t4[${at('t4')}(0u)] + g_t4[1u];`);
+is('a typed buffer, and a longer name', form(`${t4}${t9}x = t9[1u] + at4[1u] + t44[1u];`), `${t4}${t9}x = t9[1u] + at4[1u] + t44[1u];`);
+is('no such buffer', viewsAnywhere(`${t9}x = t9[1u];`), null);
+const cbs = (n) => Array.from({ length: n }, (x, k) => `@group(0) @binding(${k}) var<uniform> cb${k}: array<vec4<u32>, 4>;\n`).join('');
+is('a stage with 11 constant buffers has room for one', places(`${cbs(11)}${u3}${declared(3, 5, 'read_write', 'u5')}u3[0u] = u5[0u];`), '3/3,exact 3/5,length');
 // ---- the range ----
 const TAIL = 65536;
 for (const size of [256, 4096, 1048576]) for (const stride of [4, 8, 32, 156, 160]) for (const first of [0, 1, 7, 8, 30, 485]) for (const count of [1, 6, 64, 500]) {
   const from = first * stride, bytes = Math.min(count * stride, size - from); if (from >= size) continue;
-  const r = rangeFrom(size + TAIL, from, bytes), what = `${count} of ${stride} bytes from ${first}, in ${size}`;
+  const r = rangeFrom(size + TAIL, from, bytes, false), e = rangeFrom(size + TAIL, from, bytes, true), what = `${count} of ${stride} bytes from ${first}, in ${size}`;
   is(`${what}: from a multiple of 256, inside the buffer`, r.offset % 256 === 0 && r.size % 4 === 0 && r.offset + r.size <= size + TAIL, true);
   is(`${what}: where it starts`, r.offset + ((r.size / 4) & 63) * 4, from);
-  is(`${what}: all of the view, and at most 63 words more`, r.offset + r.size >= from + bytes && r.offset + r.size - from - bytes < 256, true);
+  is(`${what}: all of the view, and the words after it`, r.offset + r.size - r.pad * 4 === from + bytes && r.pad >= 0 && r.pad < 64, true);
+  is(`${what}: exact`, e.offset === r.offset && e.first === r.first && e.offset + e.first * 4 === from && e.offset + e.size === from + bytes && e.pad === 0, true);
 }
-is('a buffer that ends with the view', JSON.stringify(rangeFrom(1024, 512, 512)), '{"offset":512,"size":512}');
-is('no room for the length', rangeFrom(300, 260, 40), null);
+is('a buffer that ends with the view', JSON.stringify(rangeFrom(1024, 512, 512, false)), '{"offset":512,"size":512,"first":0,"pad":0}');
+is('no room for the length', rangeFrom(300, 260, 40, false), null);
+is('room for the view alone', JSON.stringify(rangeFrom(300, 260, 40, true)), '{"offset":256,"size":44,"first":1,"pad":0}');
 console.log(fails ? `FAIL (${fails} of ${checks})` : `PASS (${checks} checks)`); process.exit(fails ? 1 : 0);

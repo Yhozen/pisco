@@ -9,7 +9,7 @@ length has 2.96 million draws, none skipped, and no error. What was missing is D
   page draws these pipelines with a form of the shader that is told where its view starts.
 - A view of no resource reads as zeros and drops what is written, a texture to be written included.
 - A dispatch may write one buffer through two views side by side.
-- A draw may read the other levels of the texture it draws into.
+- A draw may read the levels of a texture above the one it draws into.
 - A clear with rectangles clears those parts. It cleared nothing.
 
 The page now says which binding a skipped draw lacked, and why, once for a shader and register.

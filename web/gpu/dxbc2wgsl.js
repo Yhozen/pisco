@@ -136,34 +136,49 @@ export const typedBytes = (format) => (TYPED[format] ? bitsOf(format) / 8 : 0);
 // a buffer's view, from its descriptor's words (rt/d3d12_cmd.h): the bytes of one element
 export const elementBytes = (d) => typedBytes(d[2]) || d[6] || 4;
 // A structured or raw buffer's view may start at any element in Direct3D 12, and WebGPU binds a buffer from a multiple of
-// 256 bytes. This form of a translation takes a range from the multiple below the view: the words in it before the view's
-// first are its length in words modulo 64, which costs no binding and no pipeline of its own (web/gpu/backend.js
-// rangeFrom binds such ranges, and only such). What the shader asks of the buffer's size is then up to 63 words more.
-// Typed buffers (their place is an override: typedView) and a texture's texels in words are left alone. The same string
-// when the shader has no such buffer
+// 256 bytes. This form of a translation takes a range from the multiple below the view (web/gpu/backend.js binds such
+// ranges, rangeFrom): {code, places}, null when the shader has no such buffer. places: "<group>/<binding>" -> how the
+// shader knows where its view is:
+// 'length': the words before the view's first are the range's length in words modulo 64. It costs no binding, and up to
+//   63 words after the view are in the range. For what is only read.
+// 'exact': a uniform beside the buffer (N_first, at its binding + FIRST_SHIFT) has those words, and the words after the
+//   view; the range ends with the view. For what is written, so that no write past the view reaches what is beside it,
+//   and for what is asked its size, as far as a stage has uniform buffers left.
+// Typed buffers (their place is an override: typedView) and a texture's texels in words are left alone
+export const FIRST_SHIFT = 330;
 export function viewsAnywhere(code) {
-  const names = Array.from(code.matchAll(/^@group\(\d\) @binding\(\d+\) var<storage, \w+> ([tu]\d+): array<(?:u32|atomic<u32>)>;/gm), (m) => m[1]).filter((n) => !code.includes(`${n}_view`) && !code.includes(`${n}_size`));
-  if (!names.length) return code;
-  const at = new RegExp(`\\b(${names.join('|')})\\[`, 'g');
+  const found = Array.from(code.matchAll(/^@group\((\d)\) @binding\((\d+)\) var<storage, (\w+)> ((?:g_)?[tu]\d+): array<(?:u32|atomic<u32>)>;$/gm), ([line, group, binding, access, name]) => ({ line, group, binding: +binding, name, written: access === 'read_write', sized: code.includes(`arrayLength(&${name})`) }))
+    .filter((b) => !new RegExp(`\\b${b.name}_(?:view|size)\\b`).test(code));
+  if (!found.length) return null;
+  let room = MAX_UNIFORM - (code.match(/^@group\(\d\) @binding\(\d+\) var<uniform>/gm) || []).length;
+  for (const b of [...found.filter((x) => x.written), ...found.filter((x) => !x.written && x.sized)]) if (room > 0 && b.binding < GEOMETRY_SHIFT) { b.exact = true; room--; }
+  const by = new Map(found.map((b) => [b.name, b])), at = new RegExp(`\\b(${found.map((b) => b.name).join('|')})\\[`, 'g');
   const placed = (text) => {
-    let out = '', from = 0; at.lastIndex = 0;
-    for (let m; (m = at.exec(text));) {
-      let i = at.lastIndex, deep = 1; for (; deep; i++) deep += text[i] === '[' ? 1 : text[i] === ']' ? -1 : 0;
-      const resume = i, inner = text.slice(at.lastIndex, i - 1);
-      out += `${text.slice(from, at.lastIndex)}(arrayLength(&${m[1]}) & 63u) + (`; const was = at.lastIndex; out += `${placed(inner)})]`; at.lastIndex = Math.max(was, resume); from = resume;
+    let out = '', from = 0;
+    for (let m; at.lastIndex = from, (m = at.exec(text));) {
+      const open = at.lastIndex; let i = open, deep = 1; for (; deep; i++) deep += text[i] === '[' ? 1 : text[i] === ']' ? -1 : 0;
+      const index = placed(text.slice(open, i - 1)), n = m[1];
+      out += text.slice(from, open) + (by.get(n).exact ? `_within(${n}_first.x, ${index})]` : `(arrayLength(&${n}) & 63u) + (${index})]`); from = i;
     }
     return out + text.slice(from);
   };
-  return placed(code.replace(new RegExp(`arrayLength\\(&(${names.join('|')})\\)`, 'g'), '(arrayLength(&$1) & 0xffffffc0u)'));
+  let out = code.replace(new RegExp(`arrayLength\\(&(${found.map((b) => b.name).join('|')})\\)`, 'g'), (x, n) => (by.get(n).exact ? `(arrayLength(&${n}) - ${n}_first.x - ${n}_first.y)` : `(arrayLength(&${n}) & 0xffffffc0u)`));
+  out = placed(out);
+  const exact = found.filter((b) => b.exact);
+  for (const b of exact) out = out.replace(b.line, () => `${b.line}\n@group(${b.group}) @binding(${b.binding + FIRST_SHIFT}) var<uniform> ${b.name}_first: vec4<u32>;`);
+  // (an index so large that it wraps, -1, is not one of the words before the view: it stays past the range's end)
+  if (exact.length) out += '\nfn _within(first: u32, i: u32) -> u32 { return select(first + i, 0xffffffffu, i > 0xffffffffu - first); }\n';
+  return { code: out, places: new Map(found.map((b) => [`${b.group}/${b.binding}`, b.exact ? 'exact' : 'length'])) };
 }
 // The range such a shader is bound to for a view of `bytes` bytes from byte `from` of a buffer of `size` bytes: {offset,
-// size} in bytes, null when the buffer has no room for it. A buffer of Direct3D 12's has 64 KiB behind its end, so the
-// up to 63 words more than the view are there
-export function rangeFrom(size, from, bytes) {
-  const offset = from - from % 256, first = Math.floor((from - offset) / 4), room = Math.floor((size - offset) / 4);
-  let words = first + Math.max(1, Math.ceil(bytes / 4)); words += (first - words % 64 + 64) % 64;
-  if (words > room) words -= Math.ceil((words - room) / 64) * 64;
-  return words > first ? { offset, size: words * 4 } : null;
+// size} in bytes, with the words in it before the view (first) and after it (pad); null when the buffer has no room for
+// it. A buffer of Direct3D 12's has 64 KiB behind its end, so the up to 63 words after the view are there
+export function rangeFrom(size, from, bytes, exact) {
+  const offset = from - from % 256, first = Math.floor((from - offset) / 4), room = Math.floor((size - offset) / 4), end = first + Math.max(1, Math.ceil(bytes / 4));
+  let words = end;
+  if (exact) words = Math.min(words, room);
+  else { words += (first - words % 64 + 64) % 64; if (words > room) words -= Math.ceil((words - room) / 64) * 64; }
+  return words > first ? { offset, size: words * 4, first, pad: Math.max(0, words - end) } : null;
 }
 // What GPU_L_CLEAR_UAV writes to a buffer's view, for both back ends and a capture: { off, n, words, edges }, the whole
 // words inside the view (n: 0 for a view of no elements), the words they repeat (one element, or as many as make whole
