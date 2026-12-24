@@ -16,6 +16,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>A sleeping display no longer slows a run in headless Chrome <span class="d">2026-12-24</span><span class="tag">PR #527</span></h3>
+<p>When the Mac's display went to sleep, Chrome called the test page hidden and gave its process a background priority: a game
+that ran at 38 frames a second ran at 8, and no log said why. <code>tools/run-chrome.mjs</code> now starts Chrome so that its page
+stays in the foreground.</p>
+
 <h3>Shadow of the Tomb Raider, played through the flood <span class="d">2026-12-24</span><span class="tag">PR #526</span></h3>
 <p>Shadow of the Tomb Raider was played further in headless Chrome: the dig site's second fight with grenades and a red barrel
 that explodes, the film after it, and the flood through the town. The fires of the flood look like those in public
