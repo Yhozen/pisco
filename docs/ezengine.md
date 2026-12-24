@@ -1461,8 +1461,8 @@ scene: `d3d11.dll!ID3D11DeviceContext4::DrawInstancedIndirect` had no answer.
   read the counts; ezEngine calls it too. Every buffer already had `GPUBufferUsage.INDIRECT`, so
   `D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS` needs nothing more. The page now asks for `indirect-first-instance`
   (SwiftShader has it); without it WebGPU skips an indirect draw whose first instance is not 0, and the back end says
-  so once. Direct3D 12's `ExecuteIndirect` is still not answered; a signature of one draw or dispatch could use the
-  same words.
+  so once. Direct3D 12's `ExecuteIndirect` writes the same words, for a signature of one draw, indexed draw or dispatch.
+  With a count buffer, or a signature that sets anything else, it is not answered.
 - **Texture writes "outside" a texture.** The run's 10 lines `gpu: a write to texture N level L outside it` and its
   summary `952 of the records were inconsistent` came from the null back end's check, not from `d3d11.c`: the check
   took every texel as 4 bytes and every level at its own size. A BC1 or BC4 row is 8 bytes a block of 4 texels, an

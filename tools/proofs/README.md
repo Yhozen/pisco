@@ -107,9 +107,9 @@ Adding an instruction is one `form(...)` line in `gen.py` and, if the manual's o
 The same test for the lifter's 32-bit path, against this machine's CPU in 32-bit mode, with no prover
 (`tests/run.sh insn32`):
 
-- `gen32.py`: 2,099 forms of 8, 16 and 32 bits (gen.py's helpers; `rcl`, `rcr`, `loop` and `jecxz` among them), 267 of
+- `gen32.py`: 2,102 forms of 8, 16 and 32 bits (gen.py's helpers; `rcl`, `rcr`, `loop` and `jecxz` among them), 267 of
   them x87 (one `x87(...)` line each: the control word the states start from, 0x27F, 0x07F or 0xE7F, and what ST(0) to
-  ST(3) and `SLOT`, 16 bytes of the window, hold), 411 on memory: addressing modes, the integer groups on a memory
+  ST(3) and `SLOT`, 16 bytes of the window, hold), 416 on memory: addressing modes, the integer groups on a memory
   operand, the stack (`push`, `pop`, `pushad`, `popad`, `enter`, `leave`, `call` and `ret`), the string instructions
   with DF both ways, `xchg`, `xadd`, `cmpxchg` and the `lock` forms. The flags go in by `cmp ebp, 0x80000000; sahf` and
   come out by `mov ebp, eax; lahf; seto al`. `SET` says what a form's registers hold (an address in the memory window, a
