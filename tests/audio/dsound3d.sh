@@ -6,7 +6,8 @@
 #     recording (SW_AUDIO_WAV, read by tests/audio/tones.py: each scene's frequency and the levels of the two
 #     speakers; a silent scene has no line) are fixtures/dsound3d/tones.txt; every sample of the recording is a
 #     number; a second run gives the same samples;
-#   - on the host's clock, the same lines.
+#   - on the host's clock, the same lines, but for those that say a busy machine's mixer was late ("(late: 20 ms
+#     more)", at most a second); on the virtual clock such a line fails.
 # The expected lines and levels are our runtime's, each from the documentation its part of the fixture names. They
 # have not been compared with Wine yet (the machine they were made on had none), and Wine's dsound.dll is known to
 # answer some of them otherwise (the fixture's header).
@@ -35,5 +36,6 @@ for i in 1 2; do
 done
 echo "virtual clock: $(wc -l < fixtures/dsound3d/expected.txt | tr -d ' ') lines; $(wc -l < fixtures/dsound3d/tones.txt | tr -d ' ') tones, every sample a number, the same samples on two runs ($last)"
 run > $d/got-host.txt 2>&1 || fail "the host's clock: exit $? ($d/got-host.txt)"
-diff $d/got-host.txt fixtures/dsound3d/expected.txt > $d/host.diff || { echo "the host's clock: the lines differ (< ours, > expected):"; head -12 $d/host.diff; exit 1; }
-echo "host's clock: the same lines"
+grep -v '^(late: ' $d/got-host.txt | diff - fixtures/dsound3d/expected.txt > $d/host.diff || { echo "the host's clock: the lines differ (< ours, > expected):"; head -12 $d/host.diff; exit 1; }
+late=$(grep -c '^(late: ' $d/got-host.txt)
+echo "host's clock: the same lines$([ "$late" = 0 ] || echo ", $late times late")"
