@@ -8,9 +8,13 @@ ShowWindow(1, SW_SHOW): 1:ACTIVATEAPP(1) 1:NCACTIVATE(1) 1:ACTIVATE(1, window 0)
 the same again: nothing; in front 1, active 1, focus 1
 SetPriorityClass: 1; of a class there is not: 0 (error 87)
 WaitForMultipleObjectsEx of two events, the second set: any 1, all 258
+CoCreateInstance of a class there is not: REGDB_E_CLASSNOTREG, NULL; again: REGDB_E_CLASSNOTREG, NULL
 mouse_event, a motion of 0, 0: the cursor is where it was
 DXGI: factory 0x0, adapter 0 0x0, output 0 0x0, output 1 0x887a0002; output 0: 0x0, "\\.\DISPLAY1", the screen's size (GetSystemMetrics) at 0,0, attached
 MulDiv: 4 -4 -4 4 2147483647 3; by 0 -1; too large -1
+CharLowerW: "mixed case 123", where it was, an accented letter too: yes; of one character: 0x61 0x7a 0xe9 0x31
+CharUpperW: "MIXED CASE 123", where it was, an accented letter too: yes; of one character: 0x41 0x5a 0xc9 0x31
+CharLowerBuffW, 6 of 7 characters: 6, "abc" "deF"; CharUpperBuffW: 6, "ABC" "DEf"
 GetSystemDirectoryA: "C:\WINDOWS\system32" (19), in 19 characters 20; GetWindowsDirectoryA: "C:\WINDOWS" (10), to nowhere 11; W: "C:\WINDOWS" (10), in 3 characters 11
 GetFileTime: 1, the last writing the same as GetFileAttributesExW's, the other two given yes; none asked for 1; of no file 0 (error 6)
 ntdll: 7 of the 7 calls libuv needs found; RtlNtStatusToDosError: 0xC0000002 (not implemented) 1, 0xC0000011 (end of file) 38

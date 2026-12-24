@@ -52,6 +52,23 @@ IMP(kernel32, LCMapStringA) {
   for (s32 i = 0; i < n; i++) out[i] = (flags & 0x100) ? to_lower(s[i]) : (flags & 0x200) ? to_upper(s[i]) : s[i];
   RET(n);
 }
+// CharLower and CharUpper of (text): changed where it lies, up to its zero, and given back. A parameter below 0x10000 is
+// no address but one character (the high word zero), and the changed character comes back
+static void char_case(Cpu *c, u32 (*to)(u32)) {
+  u64 p = ARG(0); if (!(p >> 16)) { RET(to((u32)p)); return; }
+  for (wchar16 *s = GWSTR(p); *s; s++) *s = (wchar16)to(*s);
+  RET(p);
+}
+IMP(user32, CharLowerW) { char_case(c, to_lower); }
+IMP(user32, CharUpperW) { char_case(c, to_upper); }
+// (buffer, count): that many characters, zeros among them; the count
+static void buffer_case(Cpu *c, u32 (*to)(u32)) {
+  wchar16 *s = GWSTR(ARG(0)); u32 n = (u32)ARG(1);
+  for (u32 i = 0; i < n; i++) s[i] = (wchar16)to(s[i]);
+  RET(n);
+}
+IMP(user32, CharLowerBuffW) { buffer_case(c, to_lower); }
+IMP(user32, CharUpperBuffW) { buffer_case(c, to_upper); }
 // CSTR_LESS_THAN 1, CSTR_EQUAL 2, CSTR_GREATER_THAN 3; NORM_IGNORECASE is flag 1. Character by character, by code.
 IMP(kernel32, CompareStringA) {
   u32 flags = (u32)ARG(1); const u8 *a = (const u8 *)GP(ARG(2)), *b = (const u8 *)GP(ARG(4)); s32 na = (s32)ARG(3), nb = (s32)ARG(5);

@@ -71,6 +71,8 @@ All of this is on main now:
 - I/O completion ports: the game has libuv in it (`tests/run.sh ioport`).
 - The answers of an older C program and of libuv's start, `D3DGetInputSignatureBlob`, and a DLL known by the beginning
   of its name (`win64api`, `ucrt`).
+- Windows' Network List Manager, which it asks about five times a minute whether there is internet, and
+  `CharLowerW`, `VerifyVersionInfoA` and `_mbspbrk`, which it calls at its start (`win64api`, `ucrt`). It ran without them.
 - The libraries `xess` and `geforce`, and Tobii's second DLL (`win64libs`).
 - XAudio2's callbacks: Wwise gives its sound in the engine's callback. Without them the game was silent (`xaudio2`).
 - Two vertex shaders that place a vertex at the same depth. The game lays the depth down first and then draws where the
@@ -155,9 +157,11 @@ rows are of builds before it.
   pair.
 - **The first visit.** With the shaders and the record of pipelines of earlier runs beside the exe
   ([the record](spec/shaders.md#the-pipelines-record)), a new browser profile waited 1.6 s for shaders up to the first
-  step in the first cave, 0.1 s at the longest. Without them it was 11.3 s, and 0.9 s at the longest. The price is a menu
-  that comes after about 35 s and not 23, and a stop of 3.8 s at the start and not 2.4. One run each. The files come from
-  the game's own shaders, so they are not in the repository.
+  step in the first cave, 0.1 s at the longest. Without them it was 11.3 s, and 0.9 s at the longest. The price is a
+  menu that comes after about 35 s and not 23, and a stop of 3.8 s at the start and not 2.4. One run each, both on a
+  Mac that had compiled these shaders before: macOS keeps them whatever the browser profile, so neither is a first
+  visit on another machine, where making the pipelines ahead takes longer: here it took 27 to 37 s (seven runs, about
+  4,240 pipelines). The files come from the game's own shaders, so they are not in the repository.
 - **Seen**: the agent that played looked at pictures all along the way. They were not compared with the game on Windows.
   The faults it found are in the lists above.
 - **Heard**: the menu, the town, the temple, the films and the fights have sound. It was recorded and its level measured,
@@ -225,7 +229,7 @@ after it was not tried.
 - Whether its pictures and its sound are those of the game on Windows: there is no oracle for it. A few places were
   compared by eye with public screenshots (the dig site's yard, the flood).
 - Tessellation on: not tried. WebGPU has no hull and domain shaders.
-- Direct3D 12 in a browser, and its pictures: see [below](#direct3d-12).
+- Direct3D 12 beyond the menu and the benchmark: see [below](#direct3d-12).
 - How many shaders the archives hold, and how many of them translate: not counted.
 - A computer with less than 16 GB, another GPU than the M1's, another browser than Chrome.
 - A gamepad.
@@ -234,21 +238,29 @@ after it was not tried.
 ## Direct3D 12
 
 The game has a second renderer, on Direct3D 12. The setting is `EnableDX12` in its registry key; Direct3D 11 stays the
-recipe's. Measured on 2026-12-24 in Node only, strict, with nothing drawn (the null back end):
+recipe's. Since 2026-12-24 the second one draws in headless Chrome on the same M1: the logos, the menu, whose display page
+says that DirectX 12 is on, and the whole of the game's benchmark. The runs were made on a branch.
 
-- Three runs of 300 frames ended by themselves, the last on the front end as it is now. The game's own log says
-  `[DX12] ID3D12Device1 interface detected`, and that it read 105,402 pipelines from its cache file. Frame 295 of one
-  run had 186 indexed draws and 30 others.
-- It asked for four things the front end lacked: command signatures (`CreateCommandSignature`: where the first strict
-  run stopped), `ClearUnorderedAccessViewUint`, the array slices of depth views, and the event for a changed memory
-  budget (where the second stopped). `ExecuteIndirect` is there too; frame 295 has none.
-- It finds no ray tracing, as the device says.
-- It compiles six small shaders for its swap chain from text at the start. There is no compiled copy of them here, so
-  the runs had placeholders (`SW_HLSL_CAPTURE=1`), which translate to nothing: in a browser the picture would not reach
-  the screen.
+- **The benchmark** went through once, with the settings as found: 3,272 frames, 16 a second on average by its own
+  result screen. Direct3D 11 had 20 and 21 on an earlier build. By scene, in steps of 3 s: the night festival 8 to 28, the
+  jungle 11 to 30, the valley up to 41, the village and its market 4 to 17. That run of nine minutes had 21.4 million
+  draws, none left out, and no WebGPU error. The two processes together took 12.4 GB at the most.
+- **Its pictures.** One or more of each of the four scenes was compared by eye with Direct3D 11's from an earlier run of
+  the benchmark, at nearly the same moment: no difference was seen but the moment's.
+- **Why it is slower** was not traced. A frame of the village has 5,100 to 6,500 draws in 56 to 67 command lists, and the
+  page makes about one bind group a draw, 5,700 to 7,300 a frame. On Direct3D 11 it makes about 1,100 for as many draws.
+- **What the first runs lacked** were rules of Direct3D 12's views: buffers' views that start anywhere, views of nothing,
+  written views side by side, a level drawn from the one above ([host.md](spec/host.md),
+  [shaders.md](spec/shaders.md#structured-and-raw-buffers-that-start-anywhere)). Before them 1.17 million draws were left
+  out in 100 s.
+- **What its start asked for** beyond the front end as it was: command signatures, `ClearUnorderedAccessViewUint`, the
+  array slices of depth views, and the event for a changed memory budget. `ExecuteIndirect` is there too; the one frame
+  looked at, 295, has none. The game finds no ray tracing, as the device says.
+- **Six small shaders** for its swap chain are compiled from text at the start. A browser has no compiler for them, so the
+  runs had compiled copies beside the exe ([images.md](images.md)). They come from the game's text and are not in the
+  repository. Without them the picture does not reach the screen.
 
-`tests/run.sh d3d12gfx` checks the page's half (a buffer's clear, slices) on a program
-of our own: it passes in headless Chrome.
+`tests/run.sh d3d12gfx` checks these rules on a program of our own, in headless Chrome.
 
-Not known: anything about its pictures or its speed, and what comes after the first 300 frames. Its swap chain is made
+Not known: the story on this renderer, its saves, and its pictures outside the menu and the benchmark. Its swap chain is made
 with 1921x1081 pixels, where Direct3D 11's is 1920x1080: why was not looked into.

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // A 64-bit program that calls the Windows functions a 2016 game's start needed and the 64-bit runtime lacked (Rise
 // of the Tomb Raider, docs/rise-of-the-tomb-raider.md): the version of Windows everywhere it is told (GetVersionEx in
-// both forms and sizes, GetVersion, RtlGetVersion, the PEB's fields, VerifyVersionInfo, the registry), random bytes
+// both forms and sizes, GetVersion, RtlGetVersion, the PEB's fields, VerifyVersionInfo in both forms, the registry), random bytes
 // (RtlGenRandom, CryptGenRandom), a named pipe's server end and the security descriptors it is made with (as its
 // crash reporter serves one), what else its start asks of the system (its heap's settings, where the user is, file
 // locks, module names, folders, the registry, the debugger's search path, its priority, the memory installed), devices and
-// a network that are not there (HID, WinINet, the IP helper), what a program with libuv in it or an older one asks for
-// besides (sockets no one is connected to, WinHTTP's proxy settings, a DLL's name that ends in another's, the folders' ANSI
+// a network that are not there (HID, WinINet, the IP helper, the Network List Manager), a class COM does not know, what a program with libuv in it or an older one asks for
+// besides (letters made small or large, sockets no one is connected to, WinHTTP's proxy settings, a DLL's name that ends in another's, the folders' ANSI
 // names, a file's times, a shader's input signature), what its start asks of its window and the
 // devices (a window's placement, an icon, the cursor, raw input's device names, the timer's periods), the screen as
 // DXGI's output and user32's monitor (one screen, by one handle), and its own version resource through version.dll, as
@@ -33,6 +33,8 @@
 #include <hidsdi.h>
 #include <wininet.h>
 #include <iphlpapi.h>
+#include <ole2.h>
+#include <netlistmgr.h>
 #include <mmsystem.h>
 #include <dxgi.h>
 #include <d3dcommon.h>
@@ -90,6 +92,18 @@ static void versions(void) {
   ok = VerifyVersionInfoW(&want, VER_BUILDNUMBER, VerSetConditionMask(0, VER_BUILDNUMBER, VER_GREATER_EQUAL));
   sprintf(line, "VerifyVersionInfoW, build 19046 or later: %d (error %lu)\n", ok, GetLastError());
   out(line);
+  // the A form (its structure 128 bytes shorter): major, minor and both service pack fields
+  static const struct { BYTE major, minor, pack, cond; const char *name; } ask[] = {{4, 0, 0, VER_EQUAL, "equal to 4.0"}, {6, 0, 0, VER_GREATER_EQUAL, "6.0 or later"}, {6, 3, 0, VER_GREATER_EQUAL, "6.3 or later"},
+    {5, 1, 0, VER_LESS_EQUAL, "5.1 or earlier"}, {10, 0, 0, VER_EQUAL, "equal to 10.0"}, {10, 0, 1, VER_GREATER_EQUAL, "10.0 with service pack 1 or later"}};
+  out("VerifyVersionInfoA:");
+  for (int i = 0; i < 6; i++) {
+    OSVERSIONINFOEXA v = {0}; v.dwOSVersionInfoSize = sizeof v; v.dwMajorVersion = ask[i].major; v.dwMinorVersion = ask[i].minor; v.wServicePackMajor = ask[i].pack;
+    static const DWORD part[] = {VER_MAJORVERSION, VER_MINORVERSION, VER_SERVICEPACKMAJOR, VER_SERVICEPACKMINOR};
+    cm = 0; for (int j = 0; j < 4; j++) cm = VerSetConditionMask(cm, part[j], ask[i].cond);
+    SetLastError(0); ok = VerifyVersionInfoA(&v, VER_MAJORVERSION | VER_MINORVERSION | VER_SERVICEPACKMAJOR | VER_SERVICEPACKMINOR, cm); DWORD le = GetLastError();
+    sprintf(line, "%s %s: %d", i ? "," : "", ask[i].name, ok != 0); out(line); if (!ok) { sprintf(line, " (error %lu)", le); out(line); }
+  }
+  out("\n");
   HKEY k; DWORD major = 0, size = sizeof major; WCHAR build[16] = {0}; DWORD bsize = sizeof build; char b[16];
   LONG e = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", 0, KEY_READ, &k);
   if (!e) { e = RegQueryValueExW(k, L"CurrentMajorVersionNumber", 0, 0, (BYTE *)&major, &size); if (!e) e = RegQueryValueExW(k, L"CurrentBuildNumber", 0, 0, (BYTE *)build, &bsize); RegCloseKey(k); }
@@ -307,6 +321,44 @@ static void after_start(void) {
 }
 
 // The HID devices, found as a program looks for pads: none is listed; and a network with no connection
+static const char *said(HRESULT hr) { return hr == S_OK ? "S_OK" : hr == E_NOINTERFACE ? "E_NOINTERFACE" : hr == REGDB_E_CLASSNOTREG ? "REGDB_E_CLASSNOTREG" : hr == E_POINTER ? "E_POINTER" : "another error"; }
+// the Network List Manager: there since Windows Vista; of a computer with no network it says so, and none of its answers
+// fails. Then a class no one has, asked for twice (a program that polls for one asks for hours)
+static void network_list(void) {
+  INetworkListManager *m = 0, *same = 0; IUnknown *u = 0; IDispatch *d = 0; void *no = &no;
+  CoInitializeEx(0, COINIT_MULTITHREADED);
+  HRESULT h = CoCreateInstance(&CLSID_NetworkListManager, 0, CLSCTX_ALL, &IID_INetworkListManager, (void **)&m);
+  sprintf(line, "CoCreateInstance of the Network List Manager: %s", said(h)); out(line);
+  if (m) {
+    VARIANT_BOOL net = 0x5555, any = 0x5555; NLM_CONNECTIVITY how = (NLM_CONNECTIVITY)0x5555;
+    HRESULT h1 = INetworkListManager_IsConnectedToInternet(m, &net), h2 = INetworkListManager_IsConnected(m, &any), h3 = INetworkListManager_GetConnectivity(m, &how);
+    sprintf(line, "; connected to the internet: %s %d, to a network: %s %d, GetConnectivity: %s 0x%x\n", said(h1), net, said(h2), any, said(h3), (unsigned)how); out(line);
+    HRESULT q1 = INetworkListManager_QueryInterface(m, &IID_IUnknown, (void **)&u), q2 = INetworkListManager_QueryInterface(m, &IID_IDispatch, (void **)&d), q3 = INetworkListManager_QueryInterface(m, &IID_INetworkListManager, (void **)&same), q4 = INetworkListManager_QueryInterface(m, &IID_IStream, &no);
+    HRESULT c4 = CoCreateInstance(&CLSID_NetworkListManager, 0, CLSCTX_ALL, &IID_IStream, &no);
+    sprintf(line, "its interfaces: IUnknown %s, IDispatch %s, its own %s, IStream %s and made as one %s, %s", said(q1), said(q2), said(q3), said(q4), said(c4), no ? "a pointer" : "NULL"); out(line);
+    if (u) IUnknown_Release(u); if (d) IDispatch_Release(d); if (same) INetworkListManager_Release(same);
+    sprintf(line, "; the last Release: %lu", INetworkListManager_Release(m)); out(line);
+  }
+  out("\n");
+  static const CLSID nobody = {0x12345678, 0x9ABC, 0xDEF0, {0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF}};
+  void *o1 = &o1, *o2 = &o2; HRESULT n1 = CoCreateInstance(&nobody, 0, CLSCTX_ALL, &IID_IUnknown, &o1), n2 = CoCreateInstance(&nobody, 0, CLSCTX_ALL, &IID_IUnknown, &o2);
+  sprintf(line, "CoCreateInstance of a class there is not: %s, %s; again: %s, %s\n", said(n1), o1 ? "a pointer" : "NULL", said(n2), o2 ? "a pointer" : "NULL"); out(line);
+  CoUninitialize();
+}
+// `win64api.exe networks`: the methods the base does not answer. Strict, the run stops at the first with its name; else
+// each fails, and a pointer it would have given is NULL whatever it was before. (The last two came with Windows 8.1 and
+// are not in mingw's header: the slots after GetConnectivity)
+typedef HRESULT (WINAPI *TwoArguments)(void *, void *);
+static void networks(void) {
+  INetworkListManager *m = 0; CoInitializeEx(0, COINIT_MULTITHREADED); CoCreateInstance(&CLSID_NetworkListManager, 0, CLSCTX_ALL, &IID_INetworkListManager, (void **)&m);
+  if (!m) return;
+  static const GUID id = {1}; void *g[4] = {g, g, g, g}; TwoArguments *slot = (TwoArguments *)m->lpVtbl;
+  HRESULT h[6] = {INetworkListManager_GetNetworks(m, NLM_ENUM_NETWORK_ALL, (IEnumNetworks **)&g[0]), INetworkListManager_GetNetwork(m, id, (INetwork **)&g[1]),
+                  INetworkListManager_GetNetworkConnections(m, (IEnumNetworkConnections **)&g[2]), INetworkListManager_GetNetworkConnection(m, id, (INetworkConnection **)&g[3]), slot[14](m, 0), slot[15](m, 0)};
+  static const char *const name[] = {"GetNetworks", "GetNetwork", "GetNetworkConnections", "GetNetworkConnection", "SetSimulatedProfileInfo", "ClearSimulatedProfileInfo"};
+  for (int i = 0; i < 6; i++) { sprintf(line, "%s: 0x%lx%s\n", name[i], (unsigned long)h[i], i > 3 ? "" : g[i] ? ", a pointer" : ", NULL"); out(line); }
+}
+
 // 240 threads, eight at a time, that end by returning or by ExitThread: their stacks are used again (kept, they would take
 // 240 MiB), and a handle still says how its thread ended. (Not more: on Linux Node stalls for seconds at a time once it has
 // started some 430 workers, whatever becomes of the stacks)
@@ -469,8 +521,20 @@ static void resource(void) {
 HRESULT WINAPI D3DGetInputSignatureBlob(const void *, SIZE_T, ID3DBlob **);   // (from d3dcompiler_43.dll: build.sh)
 static const char *same(const FILETIME *a, const FILETIME *b) { return CompareFileTime(a, b) ? "another time" : "the same"; }
 static void append(WCHAR *to, const WCHAR *s) { while (*to) to++; while ((*to++ = *s++)) {} }
+// a text's letters made small or large where it lies, one character alone, and a buffer's (its zeros are characters too)
+#define ONE(f, ch) (unsigned)(ULONG_PTR)f((WCHAR *)(ULONG_PTR)(ch))
+static void letters(void) {
+  WCHAR s[] = L"MiXeD Case 123 \xC9\xD7\xDF", t[] = L"MiXeD Case 123 \xE9\xF7\xDF", b[] = L"AbC\0DeF", u[] = L"aBc\0dEf"; char n[32], m[32];
+  WCHAR *r1 = CharLowerW(s), *r2 = CharUpperW(t); int e1 = s[15] == 0xE9 && s[16] == 0xD7 && s[17] == 0xDF, e2 = t[15] == 0xC9 && t[16] == 0xF7 && t[17] == 0xDF;
+  s[14] = t[14] = 0; narrow(n, s); narrow(m, t);
+  sprintf(line, "CharLowerW: \"%s\", %s, an accented letter too: %s; of one character: 0x%x 0x%x 0x%x 0x%x\n", n, r1 == s ? "where it was" : "elsewhere", e1 ? "yes" : "no", ONE(CharLowerW, 'A'), ONE(CharLowerW, 'z'), ONE(CharLowerW, 0xC9), ONE(CharLowerW, '1')); out(line);
+  sprintf(line, "CharUpperW: \"%s\", %s, an accented letter too: %s; of one character: 0x%x 0x%x 0x%x 0x%x\n", m, r2 == t ? "where it was" : "elsewhere", e2 ? "yes" : "no", ONE(CharUpperW, 'a'), ONE(CharUpperW, 'Z'), ONE(CharUpperW, 0xE9), ONE(CharUpperW, '1')); out(line);
+  DWORD n1 = CharLowerBuffW(b, 6), n2 = CharUpperBuffW(u, 6); narrow(n, b); narrow(m, u); char n4[8], m4[8]; narrow(n4, b + 4); narrow(m4, u + 4);
+  sprintf(line, "CharLowerBuffW, 6 of 7 characters: %lu, \"%s\" \"%s\"; CharUpperBuffW: %lu, \"%s\" \"%s\"\n", n1, n, n4, n2, m, m4); out(line);
+}
 static void older_programs(void) {
   sprintf(line, "MulDiv: %d %d %d %d %d %d; by 0 %d; too large %d\n", MulDiv(7, 1, 2), MulDiv(-7, 1, 2), MulDiv(7, 1, -2), MulDiv(-7, -1, 2), MulDiv(2147483647, 2147483647, 2147483647), MulDiv(10, 1, 3), MulDiv(5, 5, 0), MulDiv(2147483647, 2, 1)); out(line);
+  letters();
   char a[MAX_PATH] = "", b[MAX_PATH] = "", t[MAX_PATH] = ""; WCHAR w[MAX_PATH] = {0};
   UINT n1 = GetSystemDirectoryA(a, MAX_PATH), n2 = GetSystemDirectoryA(b, 19), n3 = GetWindowsDirectoryA(b, MAX_PATH), n4 = GetWindowsDirectoryA(0, 0), n5 = GetWindowsDirectoryW(w, MAX_PATH), n6 = GetWindowsDirectoryW(w, 3);
   sprintf(line, "GetSystemDirectoryA: \"%s\" (%u), in 19 characters %u; GetWindowsDirectoryA: \"%s\" (%u), to nowhere %u; W: \"%ls\" (%u), in 3 characters %u\n", a, n1, n2, b, n3, n4, w, n5, n6); out(line);
@@ -530,9 +594,10 @@ static void proxy_and_signature(void) {
 }
 
 // `win64api.exe answers`: these three alone, whose lines are the same on Windows (.github/workflows/answers-windows.yml)
-static int only_answers(void) { const char *s = GetCommandLineA(); int n = lstrlenA(s); while (n && s[n - 1] == ' ') n--; return n > 8 && s[n - 8] == ' ' && s[n - 7] == 'a' && s[n - 6] == 'n' && s[n - 5] == 's'; }
+static int asked(const char *word) { const char *s = GetCommandLineA(); int n = lstrlenA(s), w = lstrlenA(word); while (n && s[n - 1] == ' ') n--; if (n <= w || s[n - w - 1] != ' ') return 0; for (int i = 0; i < w; i++) if (s[n - w + i] != word[i]) return 0; return 1; }
 void start(void) {
-  if (only_answers()) { older_programs(); sockets(); proxy_and_signature(); ExitProcess(0); }
+  if (asked("networks")) { networks(); ExitProcess(0); }
+  if (asked("answers")) { older_programs(); sockets(); proxy_and_signature(); ExitProcess(0); }
   versions();
   randomness();
   pipes();
@@ -542,6 +607,7 @@ void start(void) {
   key_names();
   after_start();
   nothing_there();
+  network_list();
   ended_threads();
   start_window();
   screen();

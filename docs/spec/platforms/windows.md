@@ -75,6 +75,12 @@ matched without regard to case. A key exists when a value is in it or below it, 
 the values below it, listed by name; every other key is missing. `base/windows-x86` and `base/windows-x64` read the
 same registry.
 
+`CharLowerW`, `CharUpperW`, `CharLowerBuffW` and `CharUpperBuffW` change ASCII's and Latin-1's letters, as
+`LCMapString` does here. U+00FF, whose capital is outside Latin-1, stays as it is, and so does every letter outside
+Latin-1, though Windows changes those. The C runtime's `_mbspbrk` goes byte by byte: the ANSI
+code page is 1252 in `base/windows-x86` and 65001 (UTF-8) in the 64-bit bases, and the C runtime takes no byte of
+either for the first of two.
+
 ## The registry
 
 What an app changes under `HKEY_CURRENT_USER` is there in its next run, in both bases: many programs keep their
@@ -110,7 +116,7 @@ options there.
 `HKLM\Software\Microsoft\Windows NT\CurrentVersion` names: `CurrentVersion` (`"<major>.<minor>"`),
 `CurrentBuildNumber` and `CSDVersion` (the service pack: its text, and its number from the first digits in it).
 `GetVersionEx`, `GetVersion` and `VerifyVersionInfo` answer from those values, so an app that reads the key and an
-app that asks the functions are told the same. The base's values are Windows XP SP3 (5.1, build 2600); a recipe for
+app that asks the functions are told the same. The functions' A and W forms answer alike, in both desktop bases. The base's values are Windows XP SP3 (5.1, build 2600); a recipe for
 an app that needs a later Windows sets the key in its `[registry]`. Without the key the answer is Windows XP SP3.
 The functions take no memory from the app's heap: a C runtime asks for the version before its first block.
 
@@ -122,6 +128,24 @@ an app whose manifest names Windows 10; one that does not would be told 6.2, bui
 modelled.
 
 `version.dll` reads a file's version resource from the app's drive, in both desktop bases.
+
+## The network
+
+There is none. In `base/windows-x64`: WinINet has no connection and resolves no name, WinHTTP has no proxy, no other
+computer's name is found, there is no network adapter (`GetAdaptersInfo`), and the Network List Manager (COM's class
+`dcb00c01-570f-4a9b-8d69-199fdba5723b`, `INetworkListManager`) is there, as since Windows Vista, and says that the
+computer is connected to no network and not to the internet. Those answers are successes, as on Windows without a
+connection: an app may take one that fails for "connected".
+
+- Not answered of the Network List Manager: its lists of networks and connections, the simulated profile's two methods
+  and `IDispatch`'s four (a call by name). They are `E_NOTIMPL`. It has no connection points, so it tells of no
+  change, and no `INetworkCostManager`: `E_NOINTERFACE`, which `SW_TRACE` shows with the interface's id.
+- A network call the base does not have (WinINet's `InternetAttemptConnect`, `GetAdaptersAddresses`) is a stub like any
+  other: it is said in the log, `SW_STRICT` stops there, and else its 0 can read as a success.
+- `base/windows-x86` is Windows XP, which has no Network List Manager: the class is not registered.
+
+A COM class a base does not have is `REGDB_E_CLASSNOTREG`. `base/windows-x64` says it in the log once for each class,
+by its whole id; `SW_TRACE` shows each later time with the count.
 
 ## Random numbers
 

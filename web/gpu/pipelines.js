@@ -86,10 +86,10 @@ export function fromKey(key, modules) {
   for (const st of [d.vertex, d.fragment]) if (st) { const m = modules.get(st.module); if (!m) return null; st.module = m; }
   return d;
 }
-// a module's name: the digest and what was done to its translation, as [digest, {shift, alias, formats, early, kinds, lacks, stored}] (all but the first two only where the name has them)
+// a module's name: the digest and what was done to its translation, as [digest, {shift, alias, formats, early, kinds, lacks, stored, anywhere}] (all but the first two only where the name has them)
 export function parseName(name) {
   const [digest, ...parts] = String(name).split('|'), out = { shift: false, alias: '' };
-  for (const p of parts) { if (p === 's') out.shift = true; else if (p.startsWith('a=')) out.alias = p.slice(2); else if (p.startsWith('f=')) out.formats = p.slice(2); else if (p.startsWith('e=')) out.early = p.slice(2); else if (p.startsWith('o=')) out.kinds = p.slice(2); else if (p.startsWith('i=')) out.lacks = p.slice(2); else if (p.startsWith('c=')) out.stored = p.slice(2); }
+  for (const p of parts) { if (p === 's') out.shift = true; else if (p === 'b') out.anywhere = true; else if (p.startsWith('a=')) out.alias = p.slice(2); else if (p.startsWith('f=')) out.formats = p.slice(2); else if (p.startsWith('e=')) out.early = p.slice(2); else if (p.startsWith('o=')) out.kinds = p.slice(2); else if (p.startsWith('i=')) out.lacks = p.slice(2); else if (p.startsWith('c=')) out.stored = p.slice(2); }
   return [digest, out];
 }
 
@@ -113,7 +113,7 @@ export class PipelineRecord {
     if (lines[0].trim() !== RECORD) return r;
     for (const l of lines.slice(1)) {
       const m = /^(\d+) (\d+) (\{.*\})\s*$/.exec(l); if (!m) continue;   // (a key that is not JSON fails when it is made)
-      const e = r.map.get(m[3]); if (e) e.frames += +m[1]; else r.map.set(m[3], { frames: +m[1], first: +m[2], last: -1 });
+      const e = r.map.get(m[3]); if (e) { e.frames += +m[1]; e.first = Math.min(e.first, +m[2]); } else r.map.set(m[3], { frames: +m[1], first: +m[2], last: -1 });
     }
     return r;
   }
@@ -140,11 +140,13 @@ export class FrameBudget {
   }
 }
 
-// The warm-up: a record's pipelines made in the background, most used first, at most `concurrency` asked of the
-// device at once (a draw's own request is not held behind many), until `max` are made or stop() says so.
+// The warm-up: a record's pipelines made in the background, at most `concurrency` asked of the device at once (a draw's
+// own request is not held behind many), until the `max` most used are made or stop() says so. In the order the app first
+// met them (then most used first): what a menu draws is there before what a later place draws in more frames. `first` is
+// the lowest frame number of all the runs in the record, so a run that began at a later place puts that place early too.
 // make(key): a promise of the pipeline (or null when its shaders are not there)
 export function warmUp(record, { make, concurrency = 6, max = 8192, stats, log = () => {}, stop = () => false }) {
-  const list = record.sorted(max); stats.records = record.size;
+  const list = record.sorted(max).sort((a, b) => a[1].first - b[1].first); stats.records = record.size;
   let next = 0; const t0 = performance.now();
   const one = async () => {
     while (next < list.length && !stop()) {
@@ -158,6 +160,32 @@ export function warmUp(record, { make, concurrency = 6, max = 8192, stats, log =
     if (list.length) log(`gpu: warm-up: ${stats.made} of the record's ${list.length} pipelines made in ${(stats.ms / 1000).toFixed(1)} s${stats.before ? `, ${stats.before} drawn with before` : ''}${stats.noShader ? `, ${stats.noShader} without their shaders` : ''}${stats.failed ? `, ${stats.failed} failed` : ''}`);
   });
   return done;
+}
+
+// A file's text (or what its JSON says), as { is }, or { why } when it cannot be had: there is none (absent), the server
+// gave another answer, the request failed or was cut short, it is not JSON. get(name): the file's response, or { ok:
+// false, why } when there is none, absent when that is because no such file is there
+async function fileOf(get, name, json = false) {
+  try {
+    const r = await get(name); if (r.ok) return { is: json ? await r.json() : await r.text() };
+    const absent = r.absent || r.status === 404 || r.status === 410;
+    return { why: `${name}: ${r.why ?? (absent ? `no such file (${r.status})` : `the server's answer was ${r.status}`)}`, absent };
+  } catch (e) { return { why: `${name}: ${e instanceof SyntaxError ? 'not JSON' : 'the request failed'}: ${e.message}` }; }
+}
+// A shader's translation from its two files: { code, info }, or { why }
+export async function shaderFiles(get, digest) {
+  const [w, j] = await Promise.all([fileOf(get, `shaders/${digest}.wgsl`), fileOf(get, `shaders/${digest}.json`, true)]);
+  return w.why || j.why ? { why: w.why ?? j.why } : { code: w.is, info: j.is };
+}
+// The text of the record of pipelines an image ships, '' when it has none or it cannot be read (which is said)
+export async function shippedRecord(get, log) {
+  const f = await fileOf(get, 'shaders/pipelines.txt'); if (f.why && !f.absent) log(`gpu: the image's record of pipelines is not used: ${f.why}`);
+  return f.is ?? '';
+}
+// Says a line about a shader once a shader, for the first `most` of them (a server that is gone fails for thousands)
+export function sayFirst(log, most = 5) {
+  const said = new Set();
+  return (digest, line) => { if (said.has(digest) || said.size >= most) return; said.add(digest); log(`${line}${said.size === most ? ' (the next ones are not said)' : ''}`); };
 }
 
 // ---- foresight: a pipeline guessed for a shader as soon as the app makes it (GPU_R_SHADER_MADE) ----

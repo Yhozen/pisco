@@ -3,7 +3,7 @@
 // (docs/rise-of-the-tomb-raider.md): descriptors that share a file (_dup2) and a standard stream reopened on a file
 // (freopen keeps its descriptor), printf's positional forms (_sprintf_p), _strlwr, a thread by _beginthread,
 // swscanf, strtok, strncat, _isatty, wcstoul, the classes of a double (_dtest, _dsign, _finite, _isnan), abs, and
-// _access, wcstok_s, _wcsnicmp, _wcsupr, a float's class and sign, strtold, and set_terminate with the terminate() that calls its handler. It prints one line per check;
+// _access, wcstok_s, _mbspbrk, _wcsnicmp, _wcsupr, a float's class and sign, strtold, and set_terminate with the terminate() that calls its handler. It prints one line per check;
 // start.txt is what each function is documented to do (Microsoft's C runtime reference), checked by hand: it was not
 // run under Wine or Windows (there was neither on the machine it was written on). Its files are made in the current
 // folder and removed again. The last check ends the program from the terminate handler.
@@ -13,6 +13,7 @@
 #include <time.h>
 #include <float.h>
 #include <math.h>
+#include <mbstring.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -143,6 +144,9 @@ static void later(void) {
   printf("_access: of a file %d, to read and write it %d (errno %d), of none %d (errno %d)\n", is, rw, e0, not, errno); remove("there.txt");
   wchar_t *(__cdecl *volatile tok)(wchar_t *, const wchar_t *, wchar_t **) = wcstok_s; wchar_t list[] = L";one,;two;", *at = 0; const wchar_t *a = tok(list, L",;", &at), *b = tok(0, L",;", &at), *n = tok(0, L",;", &at), *m = tok(0, L",;", &at);
   printf("wcstok_s: \"%ls\" \"%ls\", then %ls, %ls", a, b, n ? n : L"NULL", m ? m : L"NULL"); at = 0; errno = 0; n = tok(0, L",", &at); printf("; no text and no place: %ls (errno %d)\n", n ? n : L"NULL", errno);
+  unsigned char *(__cdecl *volatile mbspbrk)(const unsigned char *, const unsigned char *) = (unsigned char *(__cdecl *)(const unsigned char *, const unsigned char *))_mbspbrk; const unsigned char *path = (const unsigned char *)"C:\\a/b", *sep = (const unsigned char *)"\\/";
+  printf("_mbspbrk: of a path \"%s\", of a bare name %s", (const char *)mbspbrk(path, sep), mbspbrk((const unsigned char *)"winmm.dll", sep) ? "a place" : "NULL"); printf(", with an empty set %s\n", mbspbrk(path, (const unsigned char *)"") ? "a place" : "NULL");
+  // (not asked: no text, or no set. The reference says NULL and EINVAL; the program ended there on Windows, 2026-12-24)
   int (__cdecl *volatile nicmp)(const wchar_t *, const wchar_t *, size_t) = _wcsnicmp; wchar_t *(__cdecl *volatile upper)(wchar_t *) = _wcsupr; wchar_t s[] = L"MiXeD Case 123";
   printf("_wcsnicmp: %d %d %d %d %d", nicmp(L"Lara", L"lARD", 3), nicmp(L"Lara", L"lARD", 4) < 0, nicmp(L"b", L"A", 1) > 0, nicmp(L"ab", L"AB", 9), nicmp(L"a", L"b", 0)); printf("; _wcsupr: \"%ls\"\n", upper(s));
   static const char *const name[] = {"0", "-1.5", "1e-40", "infinity", "a NaN", "-0"}; volatile float v[] = {0.0f, -1.5f, 1e-40f, HUGE_VALF, HUGE_VALF * 0.0f, -0.0f};
