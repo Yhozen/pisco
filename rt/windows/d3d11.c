@@ -58,7 +58,7 @@ typedef struct Res {
   u8 wmapped;                                              // a buffer: mapped for writing, which Unmap reports
   u8 polled;                                               // a texture: mapped without waiting, so a copy into it asks for its read back
   u32 asked, quality;                                      // the sample count and quality the app asked for (samples: WebGPU's, 1 or 4)
-  u8 pooled, moved; u32 slab; u8 *init;                    // a buffer whose slot is a slab's (mem: the slot); moved: it had slots of its own before (move_to_slabs); init: its initial data until it has one
+  u8 pooled, moved; u32 slab, run; u8 *init;               // a buffer whose slot is a slab's (mem: the slot); moved: it had slots of its own before (move_to_slabs); init: its initial data until it has one
   u32 writes;                                              // (SW_D3D11_STATS) a dynamic vertex or index buffer: the times it was mapped to write
   u32 copied, refused; double copied_at;                   // (SW_D3D11_STATS) a buffer the CPU reads: the frame (+ 1) and time of the last copy into it; the frame (+ 1) a Map of it was last answered DXGI_ERROR_WAS_STILL_DRAWING (0: read since)
 } Res;
@@ -487,45 +487,57 @@ static u64 slot_va(Res *r) { if (!r->mem) res_ready(r); return r->mem + (u64)r->
 // The slabs of slots of up to 64 KiB grow, each half of what its kind has so far, up to SLAB_MOST: a draw's bind group
 // names the buffers its constants are in, and Shadow of the Tomb Raider's, over dozens of slabs, came in ever new sets of
 // them (245 groups made a frame).
-// The memory of a slab is touched as it is cut. Slots of a size are cut RUN at a time (64 KiB at most), so that those a
-// frame writes lie side by side and go to the GPU in few writes.
+// Slots of a size are cut a run at a time: RUN of them, 64 KiB at most, whose memory is touched then. The slots of a run
+// are given in order, and a run comes to the end of its size's line again when half of its slots are free: so what the
+// draws of a frame write lies side by side, and goes to the GPU in few writes. (Given from a stack of free slots, the
+// newest first, a frame of Shadow of the Tomb Raider took 3,263 writes; in order, 1,269.) A line is empty when no run
+// of the size has half of its slots free, so fewer than half are when a new run is cut.
 #define SLAB_BYTES (4u << 20)
 #define SLAB_MOST (32u << 20)
-#define RUN 16u
+#define RUN 64u
 #define SLOT_MAX 65536u                                   // slots of 256-byte multiples up to here (classes 0 to 255)
 #define POOL_MAX SLAB_BYTES                               // then of 16 KiB multiples, up to a slab (classes 256 to 507)
 #define N_CLS (SLOT_MAX / 256 + (POOL_MAX - SLOT_MAX) / 16384)
 static u32 pool_cls(u32 bytes) { return bytes <= SLOT_MAX ? bytes / 256 - 1 : SLOT_MAX / 256 + (bytes - SLOT_MAX) / 16384 - 1; }
-typedef struct { u64 va; u32 slab; } Slot;
+typedef struct { u64 va; u32 slab, run; } Slot;
+typedef struct { u64 va, free; u32 slab; u8 n, in_line; } Run;   // n slots side by side; free: a bit for each free one; in_line: some are, and its size's line has it
+typedef struct { u32 *run, first, n, cap; } Line;
 static struct {
   struct { u32 id; u64 mem; } *slab; u32 n_slab, cap_slab; u64 bytes;
   u32 cut[2][2], cap[2]; u64 at[2][2], end[2][2];          // each kind's slab being cut for slots of up to 64 KiB and for larger ones, where and up to where (0: none); cap: the bytes of a kind's slabs for slots of up to 64 KiB
-  Slot *free[2][N_CLS]; u32 n_free[2][N_CLS], cap_free[2][N_CLS];
+  Run *run; u32 n_run, cap_run; Line line[2][N_CLS]; u32 n_free;
   struct { Slot s; u32 batch; u16 cls; u8 kind, moved; } *gone; u32 g0, gn, gcap;   // slots let go while the GPU may read them, oldest first (moved: a moved buffer's)
   u32 in_use, made, made_dyn, slotted, moved;              // slots held now; buffers made with slots from the slabs (dynamic vertex and index buffers among them), given a slot, moved to the slabs since (move_to_slabs)
   u64 moved_gone;                                          // bytes of the moved buffers' slots in `gone`
   pthread_mutex_t lock;
 } pool = {.lock = PTHREAD_MUTEX_INITIALIZER};
 static u32 pool_kind(Res *r) { return write_only(r) ? 0 : 1; }
-static void free_push(u32 kind, u32 cls, Slot s) {
-  if (pool.n_free[kind][cls] == pool.cap_free[kind][cls]) { pool.cap_free[kind][cls] = pool.cap_free[kind][cls] ? 2 * pool.cap_free[kind][cls] : 64; pool.free[kind][cls] = realloc(pool.free[kind][cls], pool.cap_free[kind][cls] * sizeof(Slot)); }
-  pool.free[kind][cls][pool.n_free[kind][cls]++] = s;
+static void line_add(Line *l, u32 run) {
+  if (l->n == l->cap) {   // (a ring that grows: its entries in order from 0)
+    u32 cap = l->cap ? 2 * l->cap : 8, *q = malloc(cap * sizeof *q);
+    for (u32 i = 0; i < l->n; i++) q[i] = l->run[(l->first + i) % l->cap];
+    free(l->run); l->run = q; l->cap = cap; l->first = 0;
+  }
+  l->run[(l->first + l->n++) % l->cap] = run; pool.run[run].in_line = 1;
+}
+static void slot_free(u32 kind, u32 cls, Slot s) {
+  Run *u = &pool.run[s.run]; u->free |= 1ull << (u->n > 1 ? (s.va - u->va) / (256ull * (cls + 1)) : 0); pool.n_free++;   // (more than one: a class of up to 32 KiB)
+  if (!u->in_line && 2 * (u32)__builtin_popcountll(u->free) >= u->n) line_add(&pool.line[kind][cls], s.run);
 }
 // (the context's thread) the slots let go whose batch has run are free again
 static void pool_retire(Ctx *x) {
   while (pool.gn && !batch_busy(x, pool.gone[pool.g0].batch)) {
     if (pool.gone[pool.g0].moved) pool.moved_gone -= 256ull * (pool.gone[pool.g0].cls + 1);   // (a moved buffer's class is one of up to 64 KiB)
-    free_push(pool.gone[pool.g0].kind, pool.gone[pool.g0].cls, pool.gone[pool.g0].s);
+    slot_free(pool.gone[pool.g0].kind, pool.gone[pool.g0].cls, pool.gone[pool.g0].s);
     pool.g0 = (pool.g0 + 1) % pool.gcap; pool.gn--;
   }
 }
 // (the context's thread) a slot of `bytes` (a multiple of 256; above 64 KiB, of 16 KiB) for a buffer of `kind`
 static Slot pool_take(Ctx *x, u32 kind, u32 bytes) {
-  u32 cls = pool_cls(bytes), big = bytes > SLOT_MAX; Slot s;
+  u32 cls = pool_cls(bytes), big = bytes > SLOT_MAX; Line *l = &pool.line[kind][cls];
   pthread_mutex_lock(&pool.lock);
   pool_retire(x);
-  if (pool.n_free[kind][cls]) s = pool.free[kind][cls][--pool.n_free[kind][cls]];
-  else {
+  if (!l->n) {
     if (!pool.at[kind][big] || pool.at[kind][big] + bytes > pool.end[kind][big]) {
       u32 half = pool.cap[kind] / 2 & ~(SLAB_BYTES - 1), size = big || half < SLAB_BYTES ? SLAB_BYTES : half < SLAB_MOST ? half : SLAB_MOST; void *m = aligned_alloc(256, size);
       if (!m && size > SLAB_BYTES) m = aligned_alloc(256, size = SLAB_BYTES);
@@ -539,10 +551,13 @@ static Slot pool_take(Ctx *x, u32 kind, u32 bytes) {
       if (rt_trace) rt_log("d3d11: slab %u of slots (kind %u, %u MiB), %u in all", id, kind, size >> 20, pool.n_slab);
     }
     u64 room = pool.end[kind][big] - pool.at[kind][big]; u32 n = big ? 1 : SLOT_MAX / bytes < RUN ? SLOT_MAX / bytes : RUN; if (n > room / bytes) n = (u32)(room / bytes);
-    s.va = pool.at[kind][big]; s.slab = pool.cut[kind][big]; pool.at[kind][big] += (u64)n * bytes;
-    memset((void *)GP(s.va), 0, (size_t)n * bytes);
-    for (u32 i = n - 1; i; i--) free_push(kind, cls, (Slot){s.va + (u64)i * bytes, s.slab});   // (the lowest is taken next)
+    if (pool.n_run == pool.cap_run) { pool.cap_run = pool.cap_run ? 2 * pool.cap_run : 256; pool.run = realloc(pool.run, pool.cap_run * sizeof *pool.run); }
+    pool.run[pool.n_run] = (Run){.va = pool.at[kind][big], .free = n < 64 ? (1ull << n) - 1 : ~0ull, .slab = pool.cut[kind][big], .n = (u8)n}; pool.at[kind][big] += (u64)n * bytes; pool.n_free += n;
+    memset((void *)GP(pool.run[pool.n_run].va), 0, (size_t)n * bytes); line_add(l, pool.n_run++);
   }
+  u32 k = l->run[l->first]; Run *u = &pool.run[k]; Slot s = {u->va + (u64)__builtin_ctzll(u->free) * bytes, u->slab, k};
+  u->free &= u->free - 1; pool.n_free--;
+  if (!u->free) { u->in_line = 0; l->first = (l->first + 1) % l->cap; l->n--; }
   pool.in_use++;
   pthread_mutex_unlock(&pool.lock);
   return s;
@@ -552,8 +567,8 @@ static void pool_give(Res *r, int here) {
   u32 kind = pool_kind(r), cls = pool_cls(r->slot_bytes), b = r->busy[0];
   pthread_mutex_lock(&pool.lock);
   pool.in_use--;
-  Slot s = {r->mem, r->slab};
-  if (!b || (here && !batch_busy(the_ctx, b))) free_push(kind, cls, s);
+  Slot s = {r->mem, r->slab, r->run};
+  if (!b || (here && !batch_busy(the_ctx, b))) slot_free(kind, cls, s);
   else {
     if (pool.gn == pool.gcap) {   // (the ring of slots let go grows: its entries in order from 0)
       u32 cap = pool.gcap ? 2 * pool.gcap : 256; void *g = malloc(cap * sizeof *pool.gone);
@@ -575,7 +590,7 @@ static void buffer_home(Ctx *x, Res *r, u32 lo, u32 hi, int keep);
 // slots, and the back end the resource (GPU_R_RESOURCE)
 static void res_ready(Res *r) {
   if (r->pooled) {
-    Slot s = pool_take(the_ctx, pool_kind(r), r->slot_bytes); r->mem = s.va; r->slab = s.slab; r->busy[0] = 0; r->held[0] = 0; pool.slotted++;
+    Slot s = pool_take(the_ctx, pool_kind(r), r->slot_bytes); r->mem = s.va; r->slab = s.slab; r->run = s.run; r->busy[0] = 0; r->held[0] = 0; pool.slotted++;
     if (r->init) { memcpy((void *)GP(s.va), r->init, r->bytes); free(r->init); r->init = 0; mem_add(&mem.init, -(s64)r->bytes); } else memset((void *)GP(s.va), 0, r->bytes);
     buffer_home(the_ctx, r, 0, r->bytes, 0);
     return;
@@ -1493,7 +1508,7 @@ static u64 move_to_slabs(Ctx *x, Res *r, int keep) {
   Slot s = pool_take(x, pool_kind(r), r->slot_bytes);
   if (keep) memcpy((void *)GP(s.va), (void *)GP(slot_va(r)), r->bytes);
   end_after_words(r->o.id); bury((void *)(uptr)r->mem); own_less((u64)r->slot_bytes * r->slots); own_count(r, -1);
-  r->pooled = r->moved = 1; r->slots = 1; r->cur = 0; r->mem = s.va; r->slab = s.slab; r->busy[0] = 0; r->held[0] = 0; pool.moved++;
+  r->pooled = r->moved = 1; r->slots = 1; r->cur = 0; r->mem = s.va; r->slab = s.slab; r->run = s.run; r->busy[0] = 0; r->held[0] = 0; pool.moved++;
   if (rt_trace) rt_log("d3d11: buffer %u %u bytes moves to the slabs", r->o.id, r->bytes);
   return r->mem;
 }
@@ -1503,12 +1518,12 @@ static u64 rename_buffer(Ctx *x, Res *r, int keep) {
   r->cleared = 0;
   if (r->moved) moved_room(x, r->slot_bytes);
   if (r->pooled) {
-    Slot old = {r->mem, r->slab}, s = pool_take(x, pool_kind(r), r->slot_bytes);
+    Slot old = {r->mem, r->slab, r->run}, s = pool_take(x, pool_kind(r), r->slot_bytes);
     if (keep && (old.va || r->init)) memcpy((void *)GP(s.va), old.va ? (void *)GP(old.va) : r->init, r->bytes);   // (no slot before: its initial data)
     else if (keep) memset((void *)GP(s.va), 0, r->bytes);
     if (old.va) pool_give(r, 1); else pool.slotted++;
     if (r->init) { free(r->init); r->init = 0; mem_add(&mem.init, -(s64)r->bytes); }
-    r->mem = s.va; r->slab = s.slab; r->busy[0] = 0; r->held[0] = 0;
+    r->mem = s.va; r->slab = s.slab; r->run = s.run; r->busy[0] = 0; r->held[0] = 0;
     return r->mem;
   }
   if (!r->mem) res_ready(r);
@@ -1788,10 +1803,9 @@ void rt_d3d11_present(void) { if (the_ctx) ctx_flush(the_ctx); frames++; free_bu
 static u64 waits_at; static u64 most_waits; static void (*stats_next)(void);
 static void stats_line(void) {
   pthread_mutex_lock(&pool.lock);
-  u32 nfree = 0; for (u32 k = 0; k < 2; k++) for (u32 c = 0; c < N_CLS; c++) nfree += pool.n_free[k][c];
   rt_log("d3d11: memory: %.1f MiB; buffers: %.1f MiB of guest memory of their own (%.1f at most); buffers in slabs: %u made (%u dynamic vertex and index buffers), %u moved there, %u given a slot, "
          "%u slots held, %u free, %u let go: %.1f MiB in %u slabs; tables: %u arenas of 4 MiB; waits for the GPU: %llu (%llu to write a buffer) in %u frames, %llu in the most",
-         rt_memory_end() / 1048576.0, own_bytes / 1048576.0, own_most / 1048576.0, pool.made, pool.made_dyn, pool.moved, pool.slotted, pool.in_use, nfree, pool.gn, pool.bytes / 1048576.0, pool.n_slab, the_ctx ? the_ctx->n_arenas : 0,
+         rt_memory_end() / 1048576.0, own_bytes / 1048576.0, own_most / 1048576.0, pool.made, pool.made_dyn, pool.moved, pool.slotted, pool.in_use, pool.n_free, pool.gn, pool.bytes / 1048576.0, pool.n_slab, the_ctx ? the_ctx->n_arenas : 0,
          (unsigned long long)waits, (unsigned long long)write_waits, frames, (unsigned long long)most_waits);
   pthread_mutex_unlock(&pool.lock);
   // where the program's memory is: the heap functions', VirtualAlloc's and the file mappings' (kernel32.c), and Direct3D
