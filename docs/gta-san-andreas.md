@@ -70,15 +70,19 @@ moves less a frame it reads the clock thousands of times.
 
 What that run checks, and what it does not. The session is keys and waits ([spec/sessions.md](spec/sessions.md)):
 Return twice at the menu, Return in each of the first scenes, then forward. A wait ends when the session's clock has
-passed it, and a checkpoint is logged then, with its frame, whatever the game shows. After the last step the run ends
-with exit status 0. So a run whose menu was not up after 12 s, or whose new game stopped at a black picture, logs the
-same five checkpoints and `session done: 21 steps`. A run fails only where the game stops: with `SW_STRICT=1` at a
-call the runtime does not answer, and at a trap. Whether the game got to the street is read by a person, from the
-frame of each checkpoint against the numbers above (301 and 974, then 2,247 to 2,251, 2,695 to 2,702 and 3,145 to
-3,152) and from the pictures in Chrome. Nothing records those frames in the recipe (Tag's and Narbacular Drop's
-sessions have a `traces/` file that a step compares) and no step of `tests/run.sh` runs the session: the game's
-level is "builds" ([status.md](status.md#levels)). The waits are for this clock. Without `SW_CLOCK` they are the
-host's time, and the keys may come before the menu does.
+passed it, and a checkpoint is logged then, with its frame, whatever the game shows. After the last step the runtime
+ends the run with status 0. So a run whose menu was not up after 12 s, or whose new game stopped at a black picture,
+logs the same five checkpoints and `session done: 21 steps`. The run fails in three ways. With `SW_STRICT=1` it stops
+at a call the runtime does not answer. It stops at a trap. And in Node its status after the last step is 119, not 0,
+when the null GPU back end found a Direct3D 9 record that WebGPU would refuse (a pipeline whose vertex layout is not
+its shader's, a draw without its pipeline's bindings): the first ten are logged, each a line `pisco: gpu: ...`, and
+the line `pisco: gpu (null back end): ...` at the end of the run ends `0 of the records were inconsistent` when there
+were none. That check is of the records the game sent, not of its picture: none of the three looks at the picture.
+Whether the game got to the street is read by a person, from the frame of each checkpoint against the numbers above
+(301 and 974, then 2,247 to 2,251, 2,695 to 2,702 and 3,145 to 3,152) and from the pictures in Chrome. Nothing
+records those frames in the recipe (Tag's and Narbacular Drop's sessions have a `traces/` file that a step compares)
+and no step of `tests/run.sh` runs the session: the game's level is "builds" ([status.md](status.md#levels)). The
+waits are for this clock. Without `SW_CLOCK` they are the host's time, and the keys may come before the menu does.
 
 | Measured on 4 cores, with no GPU | |
 |---|---|
