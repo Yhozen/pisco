@@ -4,7 +4,7 @@
 // served by tools/serve.mjs) where its folder is `folder` (web/image.mjs), or, for an image exported for a web server, its
 // drive.json (`driveIndex`): what is on the drive is answered here, and a file is read by its sha256 from `files`: the
 // server's folder of files, or for an image in OPFS a map from each hash to a blob URL (web/image.mjs fileUrl).
-import { driveName, Drive, fileUrl } from '../image.mjs';
+import { driveName, rootedName, Drive, fileUrl } from '../image.mjs';
 import { sha256 } from '../sha256.mjs';
 import { processImports } from '../kernel.mjs';
 import { aheadOfReads } from './ahead.js';
@@ -25,7 +25,7 @@ onmessage = (e) => {
   } else run(e.data);
 };
 function run(d) {
-  const { module, memory, dir, drive = null, driveIndex = null, files: filesAt = null, folder = null, tids, tid, args, env, start, pool, store = [], t0 = 0, kernel = null, programs = null, pid = 1, mode = 'start', wide = false } = d;
+  const { module, memory, dir, drive = null, driveIndex = null, files: filesAt = null, folder = null, rooted = null, tids, tid, args, env, start, pool, store = [], t0 = 0, kernel = null, programs = null, pid = 1, mode = 'start', wide = false } = d;
   // one monotonic clock for every thread: each worker's performance.now() counts from its own start
   const clock = () => performance.timeOrigin + performance.now() - t0;
   const u8 = () => new Uint8Array(memory.buffer), dv = () => new DataView(memory.buffer);
@@ -85,8 +85,9 @@ function run(d) {
   const enc_ = (p) => p.split('/').map(encodeURIComponent).join('/');
   // a name the runtime asks for: in the app's folder, or "c:/..." on the drive. An app run from a folder has no
   // drive: the folder stands for it, as in Node (web/run-node.mjs), so a DLL lifted from WINDOWS/system32 below the
-  // folder is read from there
-  const urlOf = (name) => (drive ? drive + enc_(driveName(name, folder)) : dir + enc_(name.replace(/^c:(\/|$)/i, '')));
+  // folder is read from there. With a root (`rooted`, the page's &root=) that is a folder of the drive: null, nowhere
+  const below = (name) => { const w = rootedName(name, rooted); return w?.path === undefined ? null : rooted.url + enc_(w.path); };
+  const urlOf = (name) => (rooted ? below(name) : drive ? drive + enc_(driveName(name, folder)) : dir + enc_(name.replace(/^c:(\/|$)/i, '')));
   let index = null; const indexed = () => (index ??= Drive.fromIndex(driveIndex));   // (made when first asked: most pooled workers never are)
   // a request sent; false when it could not be made. A blob URL of an OPFS file (?from=opfs) stops working once the
   // file is changed or removed while the app runs: the request throws instead of answering 404, and the file is then
@@ -150,10 +151,14 @@ function run(d) {
   // writes stay in rt/vfs.c's overlay), and each request blocks the app's thread for a round trip (Tag reopens its
   // textures dozens of times a second: uncached, its thread spent most of its time waiting here)
   const answers = new Map();
+  const above = (name, what) => {   // (a folder of the drive above the app's root: C:\)
+    const w = rootedName(name, rooted); if (!w?.holds) return null;
+    return what === 'stat' ? '-2' : what === 'mtime' ? '0' : what === 'list' ? `${w.holds}/\n${w.top && ask('c:/windows', 'stat') === '-2' ? 'WINDOWS/\n' : ''}` : null;
+  };
   const ask = (name, what) => {
     if (driveIndex) { const d = indexed(), p = driveName(name, folder), r = what === 'stat' ? d.stat(p) : what === 'mtime' ? d.mtime(p) : what === 'list' ? d.list(p) : what === 'link' ? d.link(p) : d.exec(p); return what === 'stat' || what === 'mtime' ? (r === -1 ? null : String(r)) : r === null ? null : String(r); }
     const key = `${what}\0${name}`;
-    if (!answers.has(key)) { const u = urlOf(name); let r = null; if (u) { const x = new XMLHttpRequest(); x.open('GET', `${u}?${what}`, false); x.send(); if (x.status === 200) r = x.responseText; } answers.set(key, r); }
+    if (!answers.has(key)) { const u = urlOf(name); let r = null; if (!u) r = above(name, what); else { const x = new XMLHttpRequest(); x.open('GET', `${u}?${what}`, false); x.send(); if (x.status === 200) r = x.responseText; } answers.set(key, r); }
     return answers.get(key);
   };
   const host = {

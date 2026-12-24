@@ -59,6 +59,14 @@ drive from `tools/serve.mjs`, which serves an image's drive below `<image>/c/`. 
 and the rest of `C:\` (`C:\WINDOWS\win.ini`). What the app writes stays where M5 put it, outside the image:
 `SW_SAVES` in Node, OPFS in the browser (keyed by the image's app, so saves survive a rebuild).
 
+Without an image, both hosts run a compiled app from a folder, `<app.wasm> <exe>`. For a program below its game's root,
+as Unreal Engine's are, `SW_ROOT` names the root ([spec](spec/platforms/windows.md#the-drive); `tests/run.sh belowroot`):
+
+```sh
+SW_ROOT=<game> node web/run-node.mjs out/x/app.wasm <game>/X/Binaries/Win64/X.exe
+SW_ROOT=<game> node tools/run-chrome.mjs out/x/app.wasm <game>/X/Binaries/Win64/X.exe
+```
+
 For a web server, an image is exported to plain files (`node tools/web-export.mjs <out> <image>...`,
 [spec/image.md](spec/image.md#an-image-over-http)): its documents and modules below `images/<app>/<version>/`, its
 drive as `drive.json`, each of its files once below `files/sha256/`, and the page below `play/<version>/`, which runs

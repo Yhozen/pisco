@@ -5,6 +5,7 @@
 #include <stdarg.h>
 #include <unistd.h>
 #include "rt.h"
+#include "vfs.h"
 
 int rt_trace;
 u64 rt_peb;
@@ -1049,6 +1050,8 @@ int main(int argc, char **argv) {
     if (!rt_memory_past(top)) rt_fatal("cannot grow memory to 0x%llx", top);
   }
   rt_crt_init(); // before the imports are bound: data imports point into it
+  // the current folder at the start, where the host says one (SW_CWD, a folder of C:; else C:\title: vfs.c)
+  { const char *d = getenv("SW_CWD"); if (d && d[0] && vfs_chdir(d)) rt_log("SW_CWD=%s: no folder of the app's drive", d); }
   load_modules();
 #if GUEST_BITS == 32
   { // an exe marked IMAGE_FILE_LARGE_ADDRESS_AWARE takes addresses above 2 GiB, as it does on 64-bit Windows

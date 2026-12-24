@@ -24,6 +24,14 @@ GDK's console build, whose kernel is a Windows one).
 - An app is told its folder is `C:\title`, its current directory at the start, and `..` goes no higher from there: a
   relative name that climbs out of the folder is in it. A relative name and what `GetFullPathName` makes of it are the
   same file. A name that starts with a separator is not: it is opened in the app's folder, and its whole form is on C:.
+- **From a folder, without an image** (a host's own option, for a program under work): the folder of the exe is the
+  app's folder. When the exe lies below its game's root (`G1R\Binaries\Win64\x.exe`) and reads the folders beside its
+  own, a host is told the root (`SW_ROOT` in Node and `tools/run-chrome.mjs`, `&root=` for the page). The root is then
+  `C:\Game`, or what `SW_EXE` (the exe's path on `C:`) leaves of itself above the exe's place; `C:\WINDOWS` is the
+  root's `WINDOWS`, if it has one, and `C:` holds nothing else. The app's folder, its module's path and what is kept
+  are an image's whose `run.exe` is that path. One thing is not: the current directory at the start is the exe's
+  folder by its own name (`SW_CWD`), as Windows starts a program, so `..` climbs from there. An app of an image that
+  climbs before it calls `SetCurrentDirectory` needs `SW_CWD` too.
 - What the app writes is kept by the host, apart from the image, keyed by the app's `name`: [What is kept](#what-is-kept).
 
 ## What is kept
