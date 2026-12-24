@@ -60,6 +60,18 @@ title: an app whose folder is C:\title
   SetCurrentDirectory(\): 0
     the current folder: C:\
     readme.txt is c/readme.txt, a file; in full C:\readme.txt
+  SetCurrentDirectory(\data): 0
+    the current folder: C:\title\data
+    a.txt is game/data/a.txt, a file; in full C:\title\data\a.txt
+  SetCurrentDirectory(C:\title): 0
+    the current folder: C:\title
+  SetCurrentDirectory(\app\data): 0
+    the current folder: C:\app\data
+    a.pak is c/app/data/a.pak, a file; in full C:\app\data\a.pak
+  SetCurrentDirectory(\nothing): 2
+    the current folder: C:\app\data
+  SetCurrentDirectory(\): 0
+    the current folder: C:\
   SetCurrentDirectory(//data): 2
     the current folder: C:\
     readme.txt is c/readme.txt, a file; in full C:\readme.txt

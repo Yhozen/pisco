@@ -428,11 +428,16 @@ u32 vfs_stat(const char *guest, u64 *size) {
 u32 vfs_chdir(const char *guest) {
   char p[1024], full[1024];
   if ((!strncmp(guest, "\\\\?\\", 4) || !strncmp(guest, "\\\\.\\", 4)) && guest[4] && guest[5] == ':') guest += 4;   // "\\?\C:\x" is C:\x
-  // (a name that starts with one separator is in the app's folder to the functions that open a file (path_from), so
-  // it is here: the current folder is then that folder by its own name, C:\title\..., and a relative name opens there
-  // what "\..." opens. GetFullPathName says C:\... of such a name, as Windows)
+  // (a name that starts with one separator, "\data", is the app's folder's `data` to the functions that open a file
+  // (path_from). So it is here where that is a folder: the current folder is then C:\title\data, and a relative name
+  // opens there what "\data\..." opens. Where it is not, and for a separator alone, it is the drive's root's, as on
+  // Windows and as GetFullPathName says of it)
   char own[1100];
-  if ((guest[0] == '\\' || guest[0] == '/') && guest[1] != '\\' && guest[1] != '/') { if (snprintf(own, sizeof own, "C:\\title%s", guest) >= (int)sizeof own) return 2; guest = own; }
+  if ((guest[0] == '\\' || guest[0] == '/') && guest[1] && guest[1] != '\\' && guest[1] != '/') {
+    if (snprintf(own, sizeof own, "C:\\title%s", guest) >= (int)sizeof own) return 2;
+    pthread_mutex_lock(&vfs_lock); int there = path_from(own, p, sizeof p, 0) && kind(p, 0) == 2; pthread_mutex_unlock(&vfs_lock);
+    if (there) guest = own;
+  }
   if (!*guest || !vfs_full(guest, full, sizeof full) || full[0] == '\\' || !path_from(full, p, sizeof p, 0)) return 2;
   pthread_mutex_lock(&vfs_lock); int k = kind(p, 0); pthread_mutex_unlock(&vfs_lock);
   if (k != 2) return k ? 267 : 2;

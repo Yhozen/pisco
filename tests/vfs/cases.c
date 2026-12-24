@@ -63,6 +63,7 @@ int main(int argc, char **argv) {
     go("S:\\"); name("a.sav"); name("C:readme.txt"); name("S:a.sav");
     go("C:\\title\\data\\"); name("a.txt");
     go("\\"); name("readme.txt");
+    go("\\data"); name("a.txt"); go("C:\\title"); go("\\app\\data"); name("a.pak"); go("\\nothing"); go("\\");   // (the folder's own `data`, as CreateFile("\\data\\a.txt") opens it; one only the drive has; one nobody has)
     go("//data"); name("readme.txt");
   } else if (!strcmp(c, "room") || !strcmp(c, "fits")) {
     int take = !strcmp(c, "room") ? 200 : 20; u64 size = 0; vfs_stat("big.dat", &size);
