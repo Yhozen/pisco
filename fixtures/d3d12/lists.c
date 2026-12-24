@@ -17,6 +17,7 @@
 //   - clears by two rectangles, parts of a depth and of a colour view, one of them past the edge: those texels alone;
 //     and by 20,000 rectangles
 //   - a texture's levels, each drawn from the one above through one view of all of them, which a dispatch read before
+//   - constants at new places for each of 40 dispatches: root constants, a root view, a table's, and none
 // A line with " gpu " is for a back end that draws (Node's runs no shader and keeps no buffer the CPU does not see).
 #define COBJMACROS
 #define WIDL_C_INLINE_WRAPPERS   // (the methods that return a structure)
@@ -210,6 +211,33 @@ static void drawn_levels(void) {
   printf("lists: gpu levels, each drawn from the one above through a view of all: %08x %08x, %u of 20 texels; a dispatch read %.1f through that view\n", p[0], p[256], right, first);
 }
 
+// ---- constants that move ----
+// 40 dispatches of one shader, each with its constants at new places: b0 root constants (where in u0 it writes), b1 a root
+// view (a new place in one buffer each time), b2 in a table (two places in turn, and no buffer). It writes b1's second
+// vector's last component, then b2's first
+static void moving_constants(void) {
+  static unsigned char cs[2048]; Sm4 s; memset(&s, 0, sizeof s); sm4_begin(&s, 0); s.w[0] = 0x00050050; sm4_op(&s, DCL_GLOBAL_ | 1 << 11);
+  sm4_dcl_cb(&s, 0, 1); sm4_dcl_cb(&s, 1, 2); sm4_dcl_cb(&s, 2, 1); sm4_op(&s, DCL_UAV_RAW_); sm4_reg(&s, T_UAV_, 0); sm4_dcl_temps(&s, 1); sm4_op(&s, DCL_GROUP_); sm4_word(&s, 1); sm4_word(&s, 1); sm4_word(&s, 1);
+  sm4_op(&s, OP_MOV); sm4_dst(&s, T_TEMP, 0, 1); sm4_cb(&s, 0, 0, SWZ(0, 0, 0, 0)); sm4_op(&s, OP_MOV); sm4_dst(&s, T_TEMP, 0, 2); sm4_cb(&s, 1, 1, SWZ(3, 3, 3, 3)); sm4_op(&s, OP_MOV); sm4_dst(&s, T_TEMP, 0, 4); sm4_cb(&s, 2, 0, SWZ(0, 0, 0, 0));
+  sm4_op(&s, OP_STORE_RAW_); sm4_dst(&s, T_UAV_, 0, 3); sm4_one(&s, T_TEMP, 0, 0); sm4_src(&s, T_TEMP, 0, SWZ(1, 2, 1, 2)); sm4_op(&s, OP_RET); sm4_end(&s); u32 n = dxbc_build(cs, 0, 0, 0, 0, &s);
+  D3D12_DESCRIPTOR_RANGE range = {D3D12_DESCRIPTOR_RANGE_TYPE_CBV, 1, 2, 0, 0}; ID3DBlob *blob, *errors = 0; ID3D12RootSignature *rs; ID3D12PipelineState *moving;
+  D3D12_ROOT_PARAMETER param[4] = {{.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS, .Constants = {0, 0, 1}}, {.ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV, .Descriptor = {1, 0}}, {.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE, .DescriptorTable = {1, &range}}, {.ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV, .Descriptor = {0, 0}}};
+  D3D12_ROOT_SIGNATURE_DESC rd = {4, param, 0, 0, D3D12_ROOT_SIGNATURE_FLAG_NONE}; check(D3D12SerializeRootSignature(&rd, D3D_ROOT_SIGNATURE_VERSION_1, &blob, &errors), "D3D12SerializeRootSignature (constants)");
+  check(ID3D12Device_CreateRootSignature(dev, 0, ID3D10Blob_GetBufferPointer(blob), ID3D10Blob_GetBufferSize(blob), &IID_ID3D12RootSignature, (void **)&rs), "CreateRootSignature (constants)");
+  D3D12_COMPUTE_PIPELINE_STATE_DESC cd = {.pRootSignature = rs, .CS = {cs, n}}; check(ID3D12Device_CreateComputePipelineState(dev, &cd, &IID_ID3D12PipelineState, (void **)&moving), "CreateComputePipelineState (constants)");
+
+  D3D12_HEAP_PROPERTIES hp = {D3D12_HEAP_TYPE_UPLOAD, 0, 0, 1, 1}; D3D12_RESOURCE_DESC d = {D3D12_RESOURCE_DIMENSION_BUFFER, 0, 42 * 256, 1, 1, 1, DXGI_FORMAT_UNKNOWN, {1, 0}, D3D12_TEXTURE_LAYOUT_ROW_MAJOR, 0}; ID3D12Resource *places, *told = buffer(D3D12_HEAP_TYPE_CUSTOM, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+  check(ID3D12Device_CreateCommittedResource(dev, &hp, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_GENERIC_READ, 0, &IID_ID3D12Resource, (void **)&places), "CreateCommittedResource (constants)");
+  u32 *w = mapped(places); for (u32 i = 0; i < 42 * 64; i++) w[i] = i; memset(mapped(told), 0, BYTES); D3D12_GPU_VIRTUAL_ADDRESS at = ID3D12Resource_GetGPUVirtualAddress(places);
+  for (u32 i = 0; i < 3; i++) { D3D12_CONSTANT_BUFFER_VIEW_DESC v = {i < 2 ? at + (40 + i) * 256 : 0, i < 2 ? 256 : 0}; ID3D12Device_CreateConstantBufferView(dev, &v, cpu_at(heap, 31 + i)); }
+  ID3D12GraphicsCommandList_SetDescriptorHeaps(list, 1, &heap); ID3D12GraphicsCommandList_SetPipelineState(list, moving); ID3D12GraphicsCommandList_SetComputeRootSignature(list, rs); ID3D12GraphicsCommandList_SetComputeRootUnorderedAccessView(list, 3, ID3D12Resource_GetGPUVirtualAddress(told));
+  for (u32 i = 0; i < 40; i++) {
+    ID3D12GraphicsCommandList_SetComputeRoot32BitConstant(list, 0, 8 * i, 0); ID3D12GraphicsCommandList_SetComputeRootConstantBufferView(list, 1, at + 256 * i); ID3D12GraphicsCommandList_SetComputeRootDescriptorTable(list, 2, gpu_at(31 + i % 3)); ID3D12GraphicsCommandList_Dispatch(list, 1, 1, 1);
+  }
+  run(); const u32 *p = mapped(told); u32 right = 0; for (u32 i = 0; i < 40; i++) right += p[2 * i] == 64 * i + 7 && p[2 * i + 1] == (i % 3 < 2 ? (40 + i % 3) * 64 : 0);
+  printf("lists: gpu constants at new places for each of 40 dispatches: %u right\n", right);
+}
+
 int main(void) {
   check(D3D12CreateDevice(0, D3D_FEATURE_LEVEL_11_0, &IID_ID3D12Device, (void **)&dev), "D3D12CreateDevice");
   D3D12_COMMAND_QUEUE_DESC qd = {D3D12_COMMAND_LIST_TYPE_DIRECT, 0, D3D12_COMMAND_QUEUE_FLAG_NONE, 0};
@@ -218,7 +246,7 @@ int main(void) {
   check(ID3D12Device_CreateCommandList(dev, 0, D3D12_COMMAND_LIST_TYPE_DIRECT, alloc, 0, &IID_ID3D12GraphicsCommandList, (void **)&list), "CreateCommandList");
   check(ID3D12Device_CreateFence(dev, 0, D3D12_FENCE_FLAG_NONE, &IID_ID3D12Fence, (void **)&fence), "CreateFence"); done = CreateEventA(0, FALSE, FALSE, 0);
   // the GPU's heap, and one of the CPU's: a clear takes a view's handle from each
-  D3D12_DESCRIPTOR_HEAP_DESC hd = {D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 32, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0}; ID3D12DescriptorHeap *cpu_heap;
+  D3D12_DESCRIPTOR_HEAP_DESC hd = {D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 34, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0}; ID3D12DescriptorHeap *cpu_heap;
   check(ID3D12Device_CreateDescriptorHeap(dev, &hd, &IID_ID3D12DescriptorHeap, (void **)&heap), "CreateDescriptorHeap");
   hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE; check(ID3D12Device_CreateDescriptorHeap(dev, &hd, &IID_ID3D12DescriptorHeap, (void **)&cpu_heap), "CreateDescriptorHeap (CPU)");
   step = ID3D12Device_GetDescriptorHandleIncrementSize(dev, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
@@ -351,6 +379,7 @@ int main(void) {
   printf("lists: gpu numbers of three slices, cleared by a rectangle over all of it: %u %u %u\n", t[0], t[1], t[2]);
 
   drawn_levels();
+  moving_constants();
 
   // the adapter's memory budget, and the event for when it changes
   IDXGIFactory1 *factory; IDXGIAdapter1 *a1; IDXGIAdapter3 *a3; DWORD cookie = 0; HANDLE changed = CreateEventA(0, FALSE, FALSE, 0); DXGI_QUERY_VIDEO_MEMORY_INFO info = {0};

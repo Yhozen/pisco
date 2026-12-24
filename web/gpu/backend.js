@@ -960,7 +960,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     if (formats && !cs.storage?.get(formats) && !(await reload(cs))) { pipelineCache.set(key, null); return null; }
     if (formats) cs = storageAs(cs, formats);
     pipeStats.made++; pipeStats.compute++;
-    const own = ofDirect3D11(p.id) ? ownLayouts.of([cs], true) : null;
+    const own = p.spirv ? null : ownLayouts.of([cs], true);
     try { pl = await device.createComputePipelineAsync({ layout: own?.pipeline ?? 'auto', compute: programmable(p, cs, 0, 'compute', -1, texels) }); } catch (e) {
       const over = overComputeLimits(device.limits, cs.info.workgroup, await reload(cs) ? cs.code : '');
       pipeStats.failed++; log(`gpu: compute pipeline ${p.id}, shader ${cs.digest}: ${over ? `not run, over this device's limits: ${over}` : e.message}`); pl = null;
@@ -1037,10 +1037,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   const used = new PipelineRecord();   // (this run's: each pipeline drawn with, and the frames it was drawn in)
   // a pipeline asked of the device. desc: its descriptor, each stage's module by name; stages: the shaders. Its entry
   // has the pipeline (pl) once it is made, null if it failed
-  // eleven: for Direct3D 11's front end. Its pipelines get a layout of our own where their shaders have constant buffers
-  // (layouts.js); every other front end's keep 'auto', whatever their shaders are: Direct3D 12's could have one too with
-  // DXBC shaders, but no such program is here to test it. The key says 'auto' for both, as the layout follows from the
-  // stages: a record of earlier runs stays good. byKey keeps the two apart, for an app that draws with both
+  // eleven: for Direct3D 11's front end. Its pipelines and Direct3D 12's get a layout of our own where their shaders are
+  // DXBC with constant buffers (layouts.js); Vulkan's keep 'auto'. The key says 'auto' for all, as the layout follows from
+  // the stages: a record of earlier runs stays good. byKey keeps the two apart, for an app that draws with both
   const ownLayouts = pipelineLayouts(device); stats.layouts = ownLayouts.stats; stats.constantsLine = ownLayouts.line;
   const keyFor = (eleven, key) => (eleven ? `11${key}` : key);
   let warmEleven = false;   // (the warm-up's: whose the first pipeline state is)
@@ -1050,7 +1049,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     desc.vertex.module = stages[0].module; if (desc.fragment) desc.fragment.module = stages[1].module;
     pipeStats.made++;
     if (!warm) for (const st of stages) if (foreMade.delete(st.digest)) pipeStats.foresight.hit++;
-    const own = eleven ? ownLayouts.of(stages) : null; if (own) desc.layout = own.pipeline;
+    const own = stages[0].info.spirv ? null : ownLayouts.of(stages); if (own) desc.layout = own.pipeline;
     kept.hold(stages);
     e.promise = device.createRenderPipelineAsync(desc).finally(() => kept.release(stages)).then((pl) => {
       pl.own = own;
@@ -1081,7 +1080,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const kinds = otherKinds(ps, colorFormats), lacks = notFed(vs, ps);
     // (which constant buffers are read as storage buffers: once for the two shaders, kept with the vertex shader)
     let stored = null;
-    if (ps && ofDirect3D11(p.id)) { const m = vs.storedWith ??= new Map(), k2 = `${ps.name}|${shift}`; stored = m.get(k2); if (stored === undefined) m.set(k2, stored = ownLayouts.stored([vs, ps], shift)); }
+    if (ps && !p.spirv) { const m = vs.storedWith ??= new Map(), k2 = `${ps.name}|${shift}`; stored = m.get(k2); if (stored === undefined) m.set(k2, stored = ownLayouts.stored([vs, ps], shift)); }
     const needs = [];
     // (the first form of a chain is made from the shader's own WGSL, each other from the one before it, which keeps its)
     if (ps && ps.code == null && (written ? !ps.storage?.has(written) || cmp : cmp || (kinds ? !ps.asKinds?.has(kinds) : lacks ? !ps.unfedForms?.has(lacks) : stored?.[1] && !ps.storedForms?.has(stored[1])))) needs.push(reload(ps));
@@ -1546,7 +1545,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // A pipeline's constant buffers, where its layout is our own (layouts.js; c: bindingsOf's cbs): their group, c.leaf,
     // made once for the buffers they are in, and their places in those, c.off, which the draw sets the group with: no
     // object is made for a draw whose constants are at a new place, and in BioShock Remastered that is nearly each
-    // (docs/rendering.md#constants). Direct3D 11's, so each is in a table. false: the draw can not be made (lack: why)
+    // (docs/rendering.md#constants). Direct3D 11's are each in a table, Direct3D 12's there, at a root view's address or
+    // root constants. false: the draw can not be made (lack: why)
     let lack = '';
     const constants = (c, layout, bp) => {
       const rs = st.rs[bp]; if (!rs) return false;
@@ -1554,14 +1554,19 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (c.epoch !== resEpoch) { c.from.fill(null); c.epoch = resEpoch; }
       const u = g.u32, args = st.args[bp]; let same = c.leaf !== null;
       for (let j = 0; j < c.list.length; j++) {
-        const w = c.at[j], a = w && w.table !== undefined ? args[w.i] : null; if (!a) return false;
-        const i = g.gp(a.handle + GPU.DESC_BYTES * w.table) / 4;
-        let gpu, off = 0;
-        if (u[i] !== GPU.D_CBV) gpu = nullResource('cbv', '').buffer;   // (an empty slot reads zeros)
+        const w = c.at[j], a = w ? args[w.i] : null; let gpu, off = 0;
+        if (w && w.constants !== undefined) { const s = constantsSlot(a?.block ?? 0); gpu = s.buffer; off = s.offset; }
         else {
-          const va = u64(u[i + 2], u[i + 3]); let e = c.from[j];
-          if (e === null || va < e[0] || va >= e[1]) { e = c.from[j] = vaEntry(va); if (e === null) return false; }
-          gpu = e[2].gpu; off = va - e[0]; useBuffer(e[2], off, u[i + 4] || 65536);
+          if (!a) return false;
+          let va = a.va, size = c.list[j].need;
+          if (w.table !== undefined) { const i = g.gp(a.handle + GPU.DESC_BYTES * w.table) / 4; va = u[i] === GPU.D_CBV ? u64(u[i + 2], u[i + 3]) : 0; size = u[i + 4] || 65536; }
+          if (!va) gpu = nullResource('cbv', '').buffer;   // (an empty slot reads zeros)
+          else {
+            let e = c.from[j]; if (e === null || va < e[0] || va >= e[1]) e = c.from[j] = vaEntry(va);
+            if (e !== null) { gpu = e[2].gpu; off = va - e[0]; useBuffer(e[2], off, size); }
+            else if (isGuest(va)) gpu = guestBuffer(va, c.list[j].need).r.gpu;   // (memory that is in no resource: a buffer for this draw)
+            else return false;
+          }
         }
         // WebGPU wants all a shader declares inside the buffer, and the place a multiple of 256: Direct3D 11's front
         // end keeps both (a constant buffer has 64 KiB behind it, GPU_RESOURCE_CBV_TAIL) unless the app binds a buffer
