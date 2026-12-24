@@ -7,6 +7,7 @@
 // r0.x = t.x; r0.z = t.z; }`. Behaviour follows the shader model's documentation; where Direct3D defines a
 // corner (a zero length in nrm, the absolute value in rsq / log / pow, loop counts capped at 255) it is written so.
 #include "d3d9_sm.h"
+#include "d3d9_ffp.h"   // ffp_table_fog
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -587,7 +588,7 @@ size_t sm_wgsl(const uint32_t *tk, size_t count, const SmLinkKey *link, SmInfo *
   for (int i = 0; i < 16; i++) info->usage[i] = 0xFF;
   size_t result = 0;
   if (!decode(m, tk, count) || !survey(m)) { result = refuse(out, cap, "%s", m->err); goto done; }
-  if (link->fog && pixel) m->inputs_read |= 1u << 3;
+  if (link->fog == 1 && pixel) m->inputs_read |= 1u << 3;
   info->float_count = (uint16_t)(m->relative ? (pixel ? 32 : 256) : (m->max_const + 1 > 0 ? m->max_const + 1 : 1));
   if (m->max_const + 1 > info->float_count) info->float_count = (uint16_t)(m->max_const + 1);
   if ((pixel && info->float_count > 32) || info->float_count > 256) { result = refuse(out, cap, "float constant c%d is beyond the model's", m->max_const); goto done; }
@@ -602,13 +603,14 @@ size_t sm_wgsl(const uint32_t *tk, size_t count, const SmLinkKey *link, SmInfo *
     if (!emit_ins(m, &m->ins[k], &in_main, &in_fn)) { result = refuse(out, cap, "%s", m->err[0] ? m->err : "an instruction could not be written"); goto done; }
   }
   if (in_main || in_fn) put(&t, "}\n");
+  const char *flat = link->flat ? " @interpolate(flat, first)" : "";
   if (!pixel) {
     put(&t, "struct VIn {\n");
     static const char *const input_type[4] = {"vec4f", "vec4u", "vec4i", "vec4f"};
     int any = 0; for (int r = 0; r < 16; r++) if (info->inputs & (1u << r)) { put(&t, "  @location(%d) v%d: %s,\n", r, r, input_type[link->input_types[r] < 4 ? link->input_types[r] : 0]); any = 1; }
     if (!any) put(&t, "  @builtin(vertex_index) index: u32,\n");
-    put(&t, "}\nstruct VOut {\n  @builtin(position) position: vec4f,\n  @location(0) diffuse: vec4f,\n  @location(1) specular: vec4f,\n"
-            "  @location(2) tex: vec4f,\n  @location(3) fog: f32,\n");
+    put(&t, "}\nstruct VOut {\n  @builtin(position) position: vec4f,\n  @location(0)%s diffuse: vec4f,\n  @location(1)%s specular: vec4f,\n"
+            "  @location(2) tex: vec4f,\n  @location(3) fog: f32,\n", flat, flat);
     for (int k = 1; k < 8; k++) put(&t, "  @location(%d) tex%d: vec4f,\n", (int)tex_loc((uint32_t)k), k);
     put(&t, "}\n@vertex fn main(vin: VIn) -> VOut {\n");
     for (int r = 0; r < 16; r++) if (info->inputs & (1u << r)) put(&t, "  v%d = vec4f(vin.v%d)%s;\n", r, r, link->input_types[r] == SM_INPUT_BGRA ? ".zyxw" : "");
@@ -617,12 +619,12 @@ size_t sm_wgsl(const uint32_t *tk, size_t count, const SmLinkKey *link, SmInfo *
             "  o.fog = clamp(oFog.x, 0.0, 1.0);\n");
     for (int k = 1; k < 8; k++) put(&t, "  o.tex%d = oT%d;\n", k, k);
     put(&t, "  return o;\n}\n");
-    info->varyings = 0x7FF;
+    info->varyings = 0x7FF; info->writes_fog = (uint8_t)m->writes_fog;
   } else {
     put(&t, "struct FIn {\n");
     int any = 0;
-    if (m->inputs_read & 1) { put(&t, "  @location(0) diffuse: vec4f,\n"); any = 1; }
-    if (m->inputs_read & 2) { put(&t, "  @location(1) specular: vec4f,\n"); any = 1; }
+    if (m->inputs_read & 1) { put(&t, "  @location(0)%s diffuse: vec4f,\n", flat); any = 1; }
+    if (m->inputs_read & 2) { put(&t, "  @location(1)%s specular: vec4f,\n", flat); any = 1; }
     if (m->inputs_read & 8) { put(&t, "  @location(3) fog: f32,\n"); any = 1; }
     for (int k = 0; k < 8; k++) if (m->inputs_read & (1u << (int)tex_loc((uint32_t)k))) { put(&t, "  @location(%d) tex%d: vec4f,\n", (int)tex_loc((uint32_t)k), k); any = 1; }
     if (!any) put(&t, "  @builtin(position) frag: vec4f,\n");
@@ -630,7 +632,7 @@ size_t sm_wgsl(const uint32_t *tk, size_t count, const SmLinkKey *link, SmInfo *
     int ps1 = major == 1 && minor < 4, colors = info->colors ? info->colors : 1;
     for (int k = 0; k < 4; k++) if (colors & (1 << k)) put(&t, "  @location(%d) c%d: vec4f,\n", k, k);
     if (info->writes_depth) put(&t, "  @builtin(frag_depth) depth: f32,\n");
-    put(&t, "}\n@fragment fn main(fin: FIn) -> FOut {\n");
+    put(&t, "}\n@fragment fn main(fin: FIn%s) -> FOut {\n", link->fog > 1 && any ? ", @builtin(position) frag: vec4f" : "");
     if (m->inputs_read & 1) put(&t, "  v0 = fin.diffuse;\n");
     if (m->inputs_read & 2) put(&t, "  v1 = fin.specular;\n");
     for (int k = 0; k < 8; k++) if (m->tex_regs & (1u << k)) {
@@ -646,7 +648,12 @@ size_t sm_wgsl(const uint32_t *tk, size_t count, const SmLinkKey *link, SmInfo *
       if (link->alpha_test > 8) { result = refuse(out, cap, "alpha test %u", link->alpha_test); goto done; }
       put(&t, "  let a8 = floor(clamp(color.a, 0.0, 1.0) * 255.0 + 0.5);\n  if (!(%s)) { discard; }\n", cmpf[link->alpha_test]);
     }
-    if (link->fog) put(&t, "  color = vec4f(mix(u.fx.fog_color.rgb, color.rgb, clamp(fin.fog, 0.0, 1.0)), color.a);\n");
+    if (link->fog == 1) put(&t, "  color = vec4f(mix(u.fx.fog_color.rgb, color.rgb, clamp(fin.fog, 0.0, 1.0)), color.a);\n");
+    else if (link->fog) {
+      char table[200];
+      if (!ffp_table_fog(table, sizeof table, link->fog, any ? "frag" : "fin.frag", "u.fx.misc")) { result = refuse(out, cap, "fog 0x%x", link->fog); goto done; }
+      put(&t, "  color = vec4f(mix(u.fx.fog_color.rgb, color.rgb, %s), color.a);\n", table);
+    }
     put(&t, "  o.c0 = color;\n");
     for (int k = 1; k < 4; k++) if (colors & (1 << k)) put(&t, "  o.c%d = oC%d;\n", k, k);
     if (info->writes_depth) put(&t, "  o.depth = oDepth.x;\n");

@@ -42,3 +42,12 @@ IMP(ole32, CLSIDFromString) {
   if (!ok) { memset((void *)GP(g), 0, 16); RET(0x800401F3u); return; }   // CO_E_CLASSSTRING
   memcpy((void *)GP(g), b, 16); RET(0);
 }
+// (CLSID *, &text): the same text made, in upper-case digits, in CoTaskMemAlloc's memory
+IMP(ole32, StringFromCLSID) {
+  u64 g = ARG(0); char t[40];
+  if (!g || !ARG(1)) { RET(E_INVALIDARG); return; }
+  snprintf(t, sizeof t, "{%08X-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}", M32(g), M16(g + 4), M16(g + 6), M8(g + 8), M8(g + 9),
+           M8(g + 10), M8(g + 11), M8(g + 12), M8(g + 13), M8(g + 14), M8(g + 15));
+  u64 w = (uptr)malloc(2 * 39); for (int i = 0; i < 39; i++) M16(w + 2 * i) = (u8)t[i];
+  MP(ARG(1)) = w; RET(0);
+}

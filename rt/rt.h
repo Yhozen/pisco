@@ -21,6 +21,7 @@ HOST("now_us") double host_now_us(void);
 // (clock.c; whose Sleep, with threads: process.c). The Win32 time functions of a 32-bit app read it; rt_uptime_us is the same clock since "boot".
 u64 rt_now_us(void);
 u64 rt_uptime_us(void);
+u64 rt_boot_us(void);     // the date it started at (rt_now_us's clock), the same for the whole run
 int rt_clock_virtual(void);
 int rt_clock_held(void);             // a recipe's [quirks] longest_frame on the host's clock: no more passes between two frames (clock.c)
 void rt_clock_slept(u64 us);         // ... this thread slept or waited to its time-out by its own asking: on the frame thread that time passes

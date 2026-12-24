@@ -340,6 +340,19 @@ static void files(void) {
   seek_to(f, "1 before the start, and where", -1, 1, 0); seek_to(f, "to 5000000000, and where", 5000000000ll, 1, 0);
   long long at; SetFilePointerEx(f, -6, &at, 2); WriteFile(f, "XY", 2, &n, 0); GetFileSizeEx(f, &size); SetFilePointerEx(f, 0, 0, 0); ReadFile(f, t, 8, &n, 0);
   P("written at %lld, 6 before the end: \"%s\", %lld bytes\n", at, t, size); CloseHandle(f); DeleteFileA("seek.bin");
+  // at an OVERLAPPED's offset (Internal, InternalHigh, Offset, OffsetHigh, hEvent): a read or a write starts there,
+  // whatever the file's position, which it leaves after its bytes. A write at an offset of all ones is at the end of
+  // the file. A read at the end is an error there (38, ERROR_HANDLE_EOF)
+  struct { u32 status, bytes, offset, offset_high; void *event; } ov = {0, 0, 2, 0, 0}; char r[10] = "---------";
+  f = CreateFileA("at.bin", 0xC0000000, 0, 0, 2, 0, 0); WriteFile(f, "abcdefgh", 8, &n, 0);
+  int ok = WriteFile(f, "XY", 2, &n, &ov); SetFilePointerEx(f, 0, &at, 1);
+  P("WriteFile at an OVERLAPPED's offset 2: %d, %u bytes, the file stands at %lld\n", ok, n, at);
+  ov.offset = ov.offset_high = 0xFFFFFFFF; ok = WriteFile(f, "ij", 2, &n, &ov); GetFileSizeEx(f, &size); SetFilePointerEx(f, 0, &at, 1);
+  P("WriteFile at an offset of all ones: %d, %u bytes, the file has %lld and stands at %lld\n", ok, n, size, at);
+  ov.offset = 1; ov.offset_high = 0; ok = ReadFile(f, r, 9, &n, &ov);
+  P("ReadFile at offset 1: %d, %u bytes \"%s\", status %u, %u bytes\n", ok, n, r, ov.status, ov.bytes);
+  ov.offset = 10; SetLastError(0); ok = ReadFile(f, r, 1, &n, &ov); u32 e = GetLastError();
+  P("ReadFile at the end: %d error %u, %u bytes\n", ok, e, n); CloseHandle(f); DeleteFileA("at.bin");
 }
 
 void start(void) {

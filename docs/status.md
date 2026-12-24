@@ -7,7 +7,7 @@ apps, its own next steps and its own goal:
 |---|---|---|---|
 | [Xbox Series](#xbox-series) | Doom as a console app, XCL's console test app (50/50) | D3D12.X shaders from RDNA2 code | Minecraft, the Xbox Series build |
 | [Windows x64](#windows-x64) | Stockfish 19, SimpleTriangleDesktop, SimplePBR; Desire, logo to ending, in Node and headless Chrome | ezEngine's Asteroids played (EZ3) | desktop D3D12 titles |
-| [Windows x86](#windows-x86) | Narbacular Drop, playable; Tag: The Power of Paint, played through level 3 | Tag's later levels; MOHAA played by hand on a real GPU | 32-bit Direct3D 9 games of the 2000s |
+| [Windows x86](#windows-x86) | Narbacular Drop, playable; Tag: The Power of Paint, played through level 3; Grand Theft Auto: San Andreas, played by hand in its first streets | Tag's later levels; MOHAA played by hand on a real GPU | 32-bit Direct3D 9 games of the 2000s |
 | [Linux x64](#linux-x64) | fastfetch 2.71.0; neofetch 7.1.0 (bash, busybox); cowsay 3.8.4 (perl) | threads, signals, writes | statically linked command-line programs |
 | [PS5](ps5.md) | the raymarching tech demo (CPU-drawn, AVX2): its three scenes, pad and music in the browser | more system functions, a GPU (AGC) app | PS5 homebrew |
 | [DOS](daggerfall.md) | Daggerfall through character creation and into Privateer's Hold in Node and headless Chrome, with digital effects and FM music | saving and loading in the page | 32-bit DOS extender apps |
@@ -27,6 +27,7 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | narbacular-drop | windows-x86 | plays | Wine | `nd`, `ndgfx`, `ndplay`, `images` |
 | tag | windows-x86 | plays (into level 2) | Wine | `tag`, `tagplay` |
 | mohaa | windows-x86 | plays (menus and the level) | Wine | `mohaa`, `mohaagfx` |
+| gta-san-andreas | windows-x86 | builds (played by hand on a real GPU, through its menu into the first streets; not compared with Wine's yet) | none yet | none yet (`recipes/gta-san-andreas/sessions/start.json`, by hand) |
 | bioshock-remastered | windows-x86 | builds (its code, from an installed folder; its image not yet made by `pisco build`) | none yet | `bioshock` |
 | hello64 | windows-x64 | starts | Wine | `images` |
 | simple-triangle-desktop | windows-x64 | starts | Wine | `st` |
@@ -455,7 +456,7 @@ What it brought to the runtime so far:
   `shld` by 0, divisions whose quotient does not fit, a 64-bit `idiv` that stops), 5 open. All 29 fixed in
   `rt/cpu.h` and the lifter: then 1,494 proved, 0 wrong, 12 open (divisions and the 64-bit multiplications, which
   the solver does not finish). `tests/run.sh insn`, a default step, runs the forms on the CPU against the lifted C
-  and the specification, no prover needed; `tests/run.sh insn32` does the same for 2,097 forms of 32-bit code
+  and the specification, no prover needed; `tests/run.sh insn32` does the same for 2,099 forms of 32-bit code
   (`rcl`, `rcr`, the #DE cases; 411 on memory: addressing modes, the stack, `enter`, string instructions,
   `lock`; 267 x87 at control words 0x27F, 0x07F and 0xE7F), lifted as a Windows program and as a DOS program and
   run on the CPU in 32-bit mode and as wasm: 71 x87 forms differ, by class (arithmetic ignores RC, rounds twice at

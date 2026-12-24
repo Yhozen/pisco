@@ -9,6 +9,7 @@
 //     slice of an array, and of an R16G16_TYPELESS texture
 //   - a typeless texture written as R32_UINT is read through views of its other formats, by loads and through a linear
 //     filter; again when a shader has written it in another way; and a depth buffer's stencil is read
+//   - a typeless block-compressed texture (BC1, BC2, BC3, BC7) is read through its UNORM view and its UNORM_SRGB one
 //   - a shader declares a cube, an array of cubes, a volume or integers where a view of something else is bound (a slot
 //     left as another pass set it): it reads zeros, or the cube where the texture has one, and the draws around it stay
 // The textures are read back and compared with what this program works out by itself. A line a format (" gpu ": Node's
@@ -257,6 +258,44 @@ static void through(ID3D11Texture2D *t, DXGI_FORMAT f, int how, u32 *got) {
   ID3D11DeviceContext_CSSetShaderResources(ctx, 0, 1, &srv); dispatch(look[how], result_view[how == 1]); ID3D11DeviceContext_CSSetShaderResources(ctx, 0, 1, &none);
   read_back(result[how == 1], how == 1 ? DXGI_FORMAT_R32G32B32A32_UINT : DXGI_FORMAT_R32G32B32A32_FLOAT, 16, (unsigned char *)got); ID3D11ShaderResourceView_Release(srv);
 }
+// typeless block-compressed textures, each read through both of its views: as stored, and decoded from sRGB (the alpha as
+// stored). Four blocks of one colour each, of values far from where the two agree
+static float decoded(float v) { return v <= 0.04045f ? v / 12.92f : powf((v + 0.055f) / 1.055f, 2.4f); }
+static void blocks(void) {
+  static const struct { const char *name; DXGI_FORMAT of, plain, srgb; } bc[] = {
+    {"BC1", DXGI_FORMAT_BC1_TYPELESS, DXGI_FORMAT_BC1_UNORM, DXGI_FORMAT_BC1_UNORM_SRGB}, {"BC2", DXGI_FORMAT_BC2_TYPELESS, DXGI_FORMAT_BC2_UNORM, DXGI_FORMAT_BC2_UNORM_SRGB},
+    {"BC3", DXGI_FORMAT_BC3_TYPELESS, DXGI_FORMAT_BC3_UNORM, DXGI_FORMAT_BC3_UNORM_SRGB}, {"BC7", DXGI_FORMAT_BC7_TYPELESS, DXGI_FORMAT_BC7_UNORM, DXGI_FORMAT_BC7_UNORM_SRGB},
+  };
+  for (unsigned i = 0; i < sizeof bc / sizeof bc[0]; i++) {
+    unsigned char data[W / 4 * 16]; float want[W / 4][4]; u32 size = i ? 16 : 8, got4[4 * W * H]; int right[2] = {0, 0};
+    memset(data, 0, sizeof data);
+    for (u32 b = 0; b < W / 4; b++) {
+      unsigned char *p = data + b * size; u32 r = 8 + 5 * b, g = 44 - 9 * b, l = 11 + 3 * b;
+      if (i < 3) {   // 5, 6 and 5 bits, both ends of the block's line the same, all texels at the first; before it the alpha
+        u32 c = r << 11 | g << 5 | l; c |= c << 16; memcpy(p + size - 8, &c, 4);
+        want[b][0] = (float)r / 31; want[b][1] = (float)g / 63; want[b][2] = (float)l / 31; want[b][3] = 1;
+        if (i == 1) { memset(p, 0x88, 8); want[b][3] = 8.0f / 15; }
+        if (i == 2) { p[0] = p[1] = 128; want[b][3] = 128.0f / 255; }
+      } else {       // mode 6: 7 bits a number and one more (0) an end, the ends the same
+        unsigned long long v[4] = {4 * r, 2 * g, 4 * l, 64}, bits = 64;
+        for (int k = 0; k < 4; k++) { bits |= v[k] << (7 + 14 * k) | v[k] << (14 + 14 * k); want[b][k] = (float)(2 * v[k]) / 255; }
+        memcpy(p, &bits, 8);
+      }
+    }
+    D3D11_TEXTURE2D_DESC d = {W, H, 1, 1, bc[i].of, {1, 0}, D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, 0}; D3D11_SUBRESOURCE_DATA init = {data, W / 4 * size, 0}; ID3D11Texture2D *t;
+    check(ID3D11Device_CreateTexture2D(dev, &d, &init, &t), "CreateTexture2D");
+    for (int srgb = 0; srgb < 2; srgb++) {
+      through(t, srgb ? bc[i].srgb : bc[i].plain, 0, got4);
+      for (u32 k = 0; k < W * H; k++) {
+        const float *w = want[k % W / 4]; float a[4]; int ok = 1; memcpy(a, got4 + 4 * k, 16);
+        for (int n = 0; n < 4; n++) ok &= fabsf(a[n] - (srgb && n < 3 ? decoded(w[n]) : w[n])) <= 0.008f;
+        right[srgb] += ok;
+      }
+    }
+    printf("views: gpu %s_TYPELESS: %d of 64 texels right read as UNORM, %d as UNORM_SRGB\n", bc[i].name, right[0], right[1]);
+    ID3D11Texture2D_Release(t);
+  }
+}
 // how many of the 64 texels a view gives as words[] has them: loaded (how 0 floats, 1 integers) or filtered (2)
 static int right_through(ID3D11Texture2D *t, DXGI_FORMAT f, int how, const u32 *words, float off) {
   static u32 got[4 * W * H]; int right = 0;
@@ -396,6 +435,7 @@ int main(void) {
       for (int i = 0; i < W * H; i++) right[k] += got4[4 * i] == 0 && got4[4 * i + 1] == (k ? 0xa5u : 0x5au);
     }
     printf("views: gpu a stencil: %d of 64 texels right, %d after another clear\n", right[0], right[1]); }
+  blocks();
   shapes();
   printf("views: done\n"); fflush(stdout);
   return 0;

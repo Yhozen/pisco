@@ -51,6 +51,7 @@ const SW = {
   SW_DOS_DRIVER_LOG: ['debug', 'a DOS app: each call into the HMI music driver (not volume changes), its arguments and what it returned (rt/dos/blob.c)'],
   SW_CALL_STATS: ['debug', 'count every import\'s calls'],
   SW_D3D9_FRAMES: ['debug', 'Direct3D 9\'s calls of every frame'],
+  SW_D3D9_PIPELINES: ['debug', '`1`: a run logs the [record](shaders.md#direct3d-9s-record) of the Direct3D 9 pipelines it drew with, as it ends'],
   SW_D3D9_SHADERS: ['debug', 'each Direct3D 9 shader bytecode\'s length and hash'],
   SW_D3D9_STATS: ['debug', 'Direct3D 9\'s calls between checkpoints'],
   SW_D3D11_STATS: ['debug', '`1`: what Direct3D 11\'s buffers take of guest memory (their own, the slabs of slots) and where the rest of guest memory is, how often dynamic vertex and index buffers are written, how often the context waited for the GPU, and which frame\'s copy a buffer mapped to read holds, at the end and each 1,000 frames'],
