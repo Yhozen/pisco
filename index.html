@@ -20,6 +20,10 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <p>A game's small numbers for each thing it draws (its place, its colour) now lie together in fewer, larger blocks of memory.
 In a busy place of Shadow of the Tomb Raider the browser prepares a third as many lists of them for each frame.</p>
 
+<h3>Buffers a draw writes and the next one reads <span class="d">2026-12-24</span><span class="tag">PR #512</span></h3>
+<p>Some games let one draw write a list of numbers and the next draw use it. The browser refuses the two together, and with
+them everything else of that part of the frame. They are now kept apart, and both are drawn.</p>
+
 <h3>Games whose sound library waits for XAudio2 are heard <span class="d">2026-12-24</span><span class="tag">PR #510</span></h3>
 <p>XAudio2 works in passes of 10 ms and calls the program at the start and the end of each. The runtime took such a
 callback and never called it. A sound library whose output thread waits for that call mixed nothing, and the game was
