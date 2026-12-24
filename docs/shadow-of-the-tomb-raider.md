@@ -178,8 +178,9 @@ rows are of builds before it.
 The game has a second renderer, on Direct3D 12. The setting is `EnableDX12` in its registry key; Direct3D 11 stays the
 recipe's. Measured on 2026-12-24 in Node only, strict, with nothing drawn (the null back end):
 
-- Two runs of 300 frames ended by themselves. The game's own log says `[DX12] ID3D12Device1 interface detected`, and
-  that it read 105,402 pipelines from its cache file. Frame 295 of one run had 186 indexed draws and 30 others.
+- Three runs of 300 frames ended by themselves, the last on the front end as it is now. The game's own log says
+  `[DX12] ID3D12Device1 interface detected`, and that it read 105,402 pipelines from its cache file. Frame 295 of one
+  run had 186 indexed draws and 30 others.
 - It asked for four things the front end lacked: command signatures (`CreateCommandSignature`: where the first strict
   run stopped), `ClearUnorderedAccessViewUint`, the array slices of depth views, and the event for a changed memory
   budget (where the second stopped). `ExecuteIndirect` is there too; frame 295 has none.
@@ -188,8 +189,7 @@ recipe's. Measured on 2026-12-24 in Node only, strict, with nothing drawn (the n
   the runs had placeholders (`SW_HLSL_CAPTURE=1`), which translate to nothing: in a browser the picture would not reach
   the screen.
 
-The runs were made before the front end's review; they were not repeated on its last changes (every slice of a view
-cleared, views without a description). `tests/run.sh d3d12gfx` checks the page's half (a buffer's clear, slices) on a program
+`tests/run.sh d3d12gfx` checks the page's half (a buffer's clear, slices) on a program
 of our own: it passes in headless Chrome.
 
 Not known: anything about its pictures or its speed, and what comes after the first 300 frames. Its swap chain is made
