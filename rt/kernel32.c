@@ -1146,13 +1146,48 @@ u64 rt_spawn_native(void (*fn)(Cpu *, void *), void *arg); // process.c
 typedef struct { u32 magic; u64 cb, ctx; int pending; pthread_mutex_t m; pthread_cond_t cv; } TpWork;
 #define TPMAGIC 0x54505752u
 static TpWork *tp_work(u64 p) { TpWork *w = (TpWork *)GP(p); return p && w->magic == TPMAGIC ? w : 0; }
-typedef struct { TpWork *w; u64 cb, ctx, simple; } TpRun;
+typedef struct { TpWork *w; u64 cb, ctx; u32 simple; int first; } TpRun;   // first: with the quirk below, where the submitter is
+// A recipe's [quirks] pool_work_first = <ms> (docs/spec/recipe.md#quirks): the call that submits returns when the
+// callback has returned, or after <ms>. For an app that counts on its work being done before it looks: a thread takes
+// some milliseconds to start here. The run belongs to whoever is last: the submitter if the callback was in time, the
+// callback's thread if it was not. The lock and the condition are the runtime's own, for all submits: the clock may
+// still wake a wait that has just ended (process.c, rt_clock_threads_moved), so they must never be freed.
+enum { TP_AWAITED = 1, TP_RETURNED, TP_LEFT };   // the submitter waits; the callback has returned; the submitter has gone on
+static pthread_mutex_t tp_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t tp_cond = PTHREAD_COND_INITIALIZER;
+static void tp_ended(TpRun *r) {   // the callback has returned
+  if (rt_pool_work_first) {
+    pthread_mutex_lock(&tp_lock);
+    int mine = r->first == TP_LEFT;
+    if (!mine) { r->first = TP_RETURNED; if (rt_clock_virtual()) rt_clock_release(r); pthread_cond_broadcast(&tp_cond); }
+    pthread_mutex_unlock(&tp_lock);
+    if (!mine) return;
+  }
+  free(r);
+}
+static void tp_start(void (*run)(Cpu *, void *), TpRun *r) {
+  if (!rt_pool_work_first) { rt_spawn_native(run, r); return; }
+  u32 ms = (u32)rt_pool_work_first; r->first = TP_AWAITED;
+  int clock_timed = rt_clock_threads(), in_time = 1; ClockWait w = {0};   // as cond_wait
+  u64 wake = clock_timed ? rt_clock_virtual_us() + 1000ull * ms : CLOCK_NEVER;
+  struct timespec until; clock_gettime(CLOCK_REALTIME, &until); until.tv_sec += ms / 1000; until.tv_nsec += (long)(ms % 1000) * 1000000; if (until.tv_nsec >= 1000000000) { until.tv_sec++; until.tv_nsec -= 1000000000; }
+  if (!rt_spawn_native(run, r)) return;   // (the host has no thread: nothing runs, as without the quirk)
+  pthread_mutex_lock(&tp_lock);
+  while (r->first != TP_RETURNED) {
+    if (clock_timed) { if (rt_clock_virtual_us() >= wake) { in_time = 0; break; } rt_clock_wait(&w, &tp_lock, &tp_cond, r, wake); }
+    else if (pthread_cond_timedwait(&tp_cond, &tp_lock, &until)) { in_time = r->first == TP_RETURNED; break; }
+  }
+  rt_clock_wait_end(&w);
+  if (!in_time) r->first = TP_LEFT;
+  pthread_mutex_unlock(&tp_lock);
+  if (in_time) free(r);
+}
 static void tp_main(Cpu *c, void *arg) {
   TpRun *r = arg; static u8 instance[64]; // PTP_CALLBACK_INSTANCE: an opaque pointer the callback may hand back to us
   if (r->simple) rt_guest_call(c, r->cb, (uptr)instance, r->ctx, 0, 0);      // (instance, context)
   else rt_guest_call(c, r->cb, (uptr)instance, r->ctx, (uptr)r->w, 0);      // (instance, context, work)
   if (r->w) { pthread_mutex_lock(&r->w->m); r->w->pending--; if (rt_clock_virtual()) rt_clock_release(r->w); pthread_cond_broadcast(&r->w->cv); pthread_mutex_unlock(&r->w->m); }
-  free(r);
+  tp_ended(r);
 }
 IMP(kernel32, CreateThreadpoolWork) { // (callback, context, environment)
   TpWork *w = calloc(1, sizeof *w); w->magic = TPMAGIC; w->cb = ARG(0); w->ctx = ARG(1);
@@ -1161,7 +1196,7 @@ IMP(kernel32, CreateThreadpoolWork) { // (callback, context, environment)
 IMP(kernel32, SubmitThreadpoolWork) {
   TpWork *w = tp_work(ARG(0)); if (!w) return;
   pthread_mutex_lock(&w->m); w->pending++; pthread_mutex_unlock(&w->m);
-  TpRun *r = calloc(1, sizeof *r); r->w = w; r->cb = w->cb; r->ctx = w->ctx; rt_spawn_native(tp_main, r);
+  TpRun *r = calloc(1, sizeof *r); r->w = w; r->cb = w->cb; r->ctx = w->ctx; tp_start(tp_main, r);
 }
 IMP(kernel32, WaitForThreadpoolWorkCallbacks) { // (work, cancel pending): ours have all started
   TpWork *w = tp_work(ARG(0)); if (!w) return;
@@ -1170,11 +1205,11 @@ IMP(kernel32, WaitForThreadpoolWorkCallbacks) { // (work, cancel pending): ours 
   rt_clock_wait_end(&cw); pthread_mutex_unlock(&w->m);
 }
 IMP(kernel32, CloseThreadpoolWork) {} // kept: a callback still running may name it
-IMP(kernel32, TrySubmitThreadpoolCallback) { TpRun *r = calloc(1, sizeof *r); r->cb = ARG(0); r->ctx = ARG(1); r->simple = 1; rt_spawn_native(tp_main, r); RET(1); }
+IMP(kernel32, TrySubmitThreadpoolCallback) { TpRun *r = calloc(1, sizeof *r); r->cb = ARG(0); r->ctx = ARG(1); r->simple = 1; tp_start(tp_main, r); RET(1); }
 IMP(kernel32, CallbackMayRunLong) { RET(1); }
 // (function, context, flags): the older call, a function that takes the context alone and gives a DWORD back
-static void work_item(Cpu *c, void *arg) { TpRun *r = arg; rt_guest_call(c, r->cb, r->ctx, 0, 0, 0); free(r); }
-IMP(kernel32, QueueUserWorkItem) { TpRun *r = calloc(1, sizeof *r); r->cb = ARG(0); r->ctx = ARG(1); rt_spawn_native(work_item, r); RET(1); }
+static void work_item(Cpu *c, void *arg) { TpRun *r = arg; rt_guest_call(c, r->cb, r->ctx, 0, 0, 0); tp_ended(r); }
+IMP(kernel32, QueueUserWorkItem) { TpRun *r = calloc(1, sizeof *r); r->cb = ARG(0); r->ctx = ARG(1); tp_start(work_item, r); RET(1); }
 IMP(kernel32, FreeLibraryWhenCallbackReturns) {} // modules are never unloaded here
 
 // ---- psapi (kernel32's K32 names): the lifted images, for code that looks for its modules' unwind tables ----

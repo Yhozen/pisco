@@ -347,7 +347,7 @@ IMP(dxgi, Output_FindClosestMatchingMode) {
   for (u32 i = 0; i < MODES; i++) if (offered[i][0] == w && offered[i][1] == h) best = i;
   put_mode(out, best, format); RET(S_OK);
 }
-IMP(dxgi, Output_WaitForVBlank) { rt_clock_vblank_wait((u32)rt_display_hz); RET(S_OK); }
+IMP(dxgi, Output_WaitForVBlank) { rt_clock_vblank_wait((u32)rt_display_hz, 1); RET(S_OK); }
 IMP(dxgi, Output_TakeOwnership) { RET(S_OK); }
 IMP(dxgi, Output_ReleaseOwnership) {}
 // gamma: the page shows the frame as it is. The capabilities say a ramp of 1025 points without scale and offset; a

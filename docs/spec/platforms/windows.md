@@ -76,7 +76,8 @@ the values below it, listed by name; every other key is missing. `base/windows-x
 same registry.
 
 `CharLowerW`, `CharUpperW`, `CharLowerBuffW` and `CharUpperBuffW` change ASCII's and Latin-1's letters, as
-`LCMapString` does here; every other character stays as it is. The C runtime's `_mbspbrk` goes byte by byte: the ANSI
+`LCMapString` does here. U+00FF, whose capital is outside Latin-1, stays as it is, and so does every character outside
+Latin-1, which Windows would change. The C runtime's `_mbspbrk` goes byte by byte: the ANSI
 code page is 1252 in `base/windows-x86` and 65001 (UTF-8) in the 64-bit bases, and the C runtime takes no byte of
 either for the first of two.
 
@@ -207,6 +208,34 @@ prints the same on Windows (`.github/workflows/waits-windows.yml`).
 `fixtures/ioport` checks it at 32 and 64 bits, on the host's clock and on a virtual one (`tests/run.sh ioport`), and
 prints the same on Windows (`.github/workflows/ioport-windows.yml`).
 
+## Work given to the thread pool
+
+Work given to the thread pool runs on a thread of its own, started when the work is given: `SubmitThreadpoolWork`,
+`TrySubmitThreadpoolCallback` and `QueueUserWorkItem` return at once, and the callback runs beside its giver. How soon
+is the host's: in the page 4.1 to 6.7 ms after the call (Shadow of the Tomb Raider in Chrome on an M1, 32 pieces of
+work). An app that looks at what the work makes without waiting for it runs a race, and here it loses it if it looks
+within those milliseconds.
+
+A recipe's `[quirks] pool_work_first = <ms>` gives such an app its order: work given to the pool runs first, if it is
+done within `<ms>`.
+
+- Each of the three calls returns when the callback of that piece of work has returned, or after `<ms>`, whichever comes
+  first. After `<ms>` the callback goes on beside its giver, as without the quirk.
+- A callback that needs what its giver does or holds after the call (an event it sets, a lock it has) cannot return in
+  time: the call then takes its `<ms>`. So a value should be no longer than the app can stand at every such call.
+- A callback may give work itself: its own call waits likewise, with a time of its own.
+- The time is the host's, as a `Sleep`'s, also where `longest_frame` holds the clock. On a virtual clock (`SW_CLOCK`) it
+  is that clock's: the call ends when the clock gets there, as a wait with a time-out does ([sessions.md](../sessions.md)).
+- On a virtual clock a callback that does not wait takes no time while the frame thread gives the work or waits itself,
+  unless it computes for more than a second of the host's time: then the clock moves to the call's limit, and the call
+  returns ([sessions.md](../sessions.md), the one case decided by the host's time).
+  When another thread gives it and the frame thread goes on presenting or sleeping, the clock moves meanwhile, and the
+  `<ms>` can pass before the callback has begun.
+- Not covered: `CreateThread`, and an app's own pool.
+
+`fixtures/pool-first` looks right after each of the three calls, with the quirk and without, at 32 and 64 bits, on the
+host's clock and on a virtual one (`tests/run.sh poolfirst`).
+
 ## The time between two frames
 
 On the host's clock an app's time is the host's: a frame that took 300 ms took 300 ms, whoever was slow, the app or
@@ -243,6 +272,26 @@ would wait for ever; none was met). A window's timers (`SetTimer`) are due by th
 BioShock Remastered counts no more than 67 ms of its own time for a frame, and its opening's camera follows the
 real clock: after frames longer than that, 2.5 s in all, the player has not risen as far as the picture and drowns.
 Its recipe says 50.
+
+## A present and the display
+
+A present may wait for the display's vertical blank, as the app asks:
+
+- **Direct3D 9** (`base/windows-x86`): by the presentation interval of the device's `D3DPRESENT_PARAMETERS`, as it
+  was made or last reset. `D3DPRESENT_INTERVAL_IMMEDIATE`: no wait. `D3DPRESENT_INTERVAL_ONE`, and `DEFAULT`, which
+  is `ONE`: the next blank. `TWO`, `THREE`, `FOUR`: that many. A recipe's `[quirks] vsync = "forced"` makes it one
+  whatever the app asked ([recipe.md](../recipe.md#quirks)).
+- **DXGI**: by `Present`'s sync interval, 0 to 4.
+
+The blanks are those of a display at `run.display`'s refresh (60 Hz when the recipe names none; DXGI's are always
+60 Hz), counted on the host's clock from the first present that waits. A frame that comes later than its blank is
+shown at once, and the blanks are counted again from it: an app slower than the display does not wait a period more
+after every frame, as it would on a display, and one that holds itself to fewer frames a second than the display
+never waits. Nothing waits on a virtual clock (`SW_CLOCK`), where a frame is its time already, nor with
+`SW_PACE=off` (the page's `pace=off`).
+
+`fixtures/d3d9`'s `interval.c` resets a device for each of Direct3D 9's intervals and counts the blanks a frame
+took, with the quirk and without (`tests/run.sh vsync9`).
 
 ## Local time
 
