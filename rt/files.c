@@ -320,11 +320,17 @@ IMP(kernel32, FindClose) { Object *o = rt_handle_get(ARG(0)); if (o && o->view) 
 // ---- ntdll's file calls (Rust's standard library uses them for synchronous I/O) ----
 // (FileHandle, Event, ApcRoutine, ApcContext, IoStatusBlock*, Buffer, Length, ByteOffset*, Key)
 static void io_status(u64 iosb, u32 status, u64 n) { if (iosb) { M64(iosb) = status; M64(iosb + 8) = n; } }
+// NtWriteFile's ByteOffset is where the write starts, in one step with it, and the file's position is after what was
+// written then: a refused write leaves the position where it was (vfs_write_at). Microsoft's page for ZwWriteFile: a
+// high part of -1 with a low part of FILE_WRITE_TO_END_OF_FILE (all ones: VFS_END is that value) starts "at the
+// current end of file", and with FILE_USE_FILE_POINTER_POSITION (all ones but the last bit), as with no ByteOffset,
+// "the current file position offset" is used
+#define NT_USE_POSITION 0xFFFFFFFFFFFFFFFEull
 IMP(ntdll, NtWriteFile) {
   Object *o = rt_handle_get(ARG(0)); u64 buf = M64(R[RSP] + 0x30), len = (u32)M64(R[RSP] + 0x38), off = M64(R[RSP] + 0x40), iosb = ARG(4);
   if (!o || o->type != OBJ_FILE) { RET(0xC0000008u); return; } // STATUS_INVALID_HANDLE
-  if (off && o->vf) *vfs_pos(o->vf) = M64(off);
-  s64 n = o->vf ? vfs_write(o->vf, (void *)GP(buf), len) : rt_file_write(o->fd, (void *)GP(buf), (u32)len);
+  u64 at = off ? M64(off) : NT_USE_POSITION;
+  s64 n = !o->vf ? rt_file_write(o->fd, (void *)GP(buf), (u32)len) : at == NT_USE_POSITION ? vfs_write(o->vf, (void *)GP(buf), len) : vfs_write_at(o->vf, at, (void *)GP(buf), len);
   if (n < 0 && o->vf) { io_status(iosb, 0xC000007Fu, 0); RET(0xC000007Fu); return; }   // STATUS_DISK_FULL: no room for a file that long
   io_status(iosb, 0, n < 0 ? 0 : (u64)n); RET(0);
 }

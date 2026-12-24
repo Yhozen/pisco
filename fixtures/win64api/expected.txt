@@ -56,6 +56,7 @@ VerQueryValueW \stringfileinfo\040904B0\productname: 1, "win64api", 9 characters
 VerQueryValueW \StringFileInfo\040904b0\CompanyName: 1, "PISCO", 6 characters
 VerQueryValueW \StringFileInfo\040904b0\Nothing: 0
 GetFileVersionInfoSizeW of a file that is not there: 0 (error 2)
+NtWriteFile of 2 bytes at a ByteOffset of 2, in a file of 8: status 0x0, 2 written, the file then stands at 4; of 1 with no ByteOffset: 0x0; of 1 at FILE_USE_FILE_POINTER_POSITION: 0x0; of 3 at FILE_WRITE_TO_END_OF_FILE: 0x0, 3 written; each where the page says: yes
 MulDiv: 4 -4 -4 4 2147483647 3; by 0 -1; too large -1
 GetSystemDirectoryA: "C:\WINDOWS\system32" (19), in 19 characters 20; GetWindowsDirectoryA: "C:\WINDOWS" (10), to nowhere 11; W: "C:\WINDOWS" (10), in 3 characters 11
 GetTempPathA: the same as GetTempPathW's, its length, ending in a backslash: yes; in 1 character: the size it needs

@@ -8,7 +8,8 @@
 // a network that are not there (HID, WinINet, the IP helper), what a program with libuv in it or an older one asks for
 // besides (sockets no one is connected to, WinHTTP's proxy settings, a DLL's name that ends in another's, the folders' ANSI
 // names, a file's times, a shader's input signature, files by their names: the current folder, full names, a file
-// copied or renamed onto itself, a folder renamed, a file deleted or renamed by its handle), what its start asks of its window and the
+// copied or renamed onto itself, a folder renamed, a file deleted or renamed by its handle), a write at a place as
+// Rust's library asks for it (NtWriteFile's ByteOffset), what its start asks of its window and the
 // devices (a window's placement, an icon, the cursor, raw input's device names, the timer's periods), the screen as
 // DXGI's output and user32's monitor (one screen, by one handle), and its own version resource through version.dll, as
 // the game reads its exe's at its start.
@@ -618,6 +619,27 @@ static void files(void) {
   sprintf(line, "in the user's Documents, a file opened with FILE_FLAG_DELETE_ON_CLOSE and closed: %s; SetFileInformationByHandle, FileDispositionInfo: %d, and closed: %s; FileRenameInfo: %d, the old name: %s, the new name has the file: %s; FileDispositionInfo for an empty folder: %d, and closed: %s\n", t1, d1, t2, d2, t3, h1, d3, t4); out(line);
 }
 
+#ifdef _WIN64
+// NtWriteFile's ByteOffset, as a program with Rust's library in it writes at a place (rt/files.c). Microsoft's page
+// for ZwWriteFile: an explicit ByteOffset "automatically changes the current file position to that ByteOffset value,
+// performs the write operation, and then updates the position according to the number of bytes actually written"; no
+// ByteOffset, or a high part of -1 with a low part of FILE_USE_FILE_POINTER_POSITION, is "the current file position
+// offset"; with FILE_WRITE_TO_END_OF_FILE the write is "at the current end of file". For 64 bits alone: the runtime
+// reads this call's arguments where a 64-bit program has them. Not among the lines Windows runs
+NTSTATUS NTAPI NtWriteFile(HANDLE, HANDLE, void *, void *, IO_STATUS_BLOCK *, const void *, ULONG, LARGE_INTEGER *, ULONG *);
+static void nt_write(void) {
+  static const WCHAR name[] = L"w64api-nt.bin"; put_file(name, "abcdefgh");
+  HANDLE f = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0); IO_STATUS_BLOCK io = {0}; LARGE_INTEGER at, zero = {0}, p1 = {0};
+  at.QuadPart = 2; NTSTATUS s1 = NtWriteFile(f, 0, 0, 0, &io, "XY", 2, &at, 0); ULONG_PTR n1 = io.Information; SetFilePointerEx(f, zero, &p1, FILE_CURRENT);
+  NTSTATUS s2 = NtWriteFile(f, 0, 0, 0, &io, "Z", 1, 0, 0);
+  at.HighPart = -1; at.LowPart = 0xfffffffe; NTSTATUS s3 = NtWriteFile(f, 0, 0, 0, &io, "P", 1, &at, 0);   // FILE_USE_FILE_POINTER_POSITION
+  at.LowPart = 0xffffffff; NTSTATUS s4 = NtWriteFile(f, 0, 0, 0, &io, "END", 3, &at, 0); ULONG_PTR n4 = io.Information;   // FILE_WRITE_TO_END_OF_FILE
+  CloseHandle(f);
+  sprintf(line, "NtWriteFile of 2 bytes at a ByteOffset of 2, in a file of 8: status 0x%lx, %lu written, the file then stands at %lu; of 1 with no ByteOffset: 0x%lx; of 1 at FILE_USE_FILE_POINTER_POSITION: 0x%lx; of 3 at FILE_WRITE_TO_END_OF_FILE: 0x%lx, %lu written; each where the page says: %s\n",
+    (unsigned long)s1, (unsigned long)n1, (unsigned long)p1.QuadPart, (unsigned long)s2, (unsigned long)s3, (unsigned long)s4, (unsigned long)n4, holds(name, "abXYZPghEND")); out(line); DeleteFileW(name);
+}
+#endif
+
 // `win64api.exe answers`: these four alone, whose lines are the same on Windows (.github/workflows/answers-windows.yml)
 static int only_answers(void) { const char *s = GetCommandLineA(); int n = lstrlenA(s); while (n && s[n - 1] == ' ') n--; return n > 8 && s[n - 8] == ' ' && s[n - 7] == 'a' && s[n - 6] == 'n' && s[n - 5] == 's'; }
 void start(void) {
@@ -635,6 +657,9 @@ void start(void) {
   start_window();
   screen();
   resource();
+#ifdef _WIN64
+  nt_write();
+#endif
   older_programs();
   sockets();
   proxy_and_signature();

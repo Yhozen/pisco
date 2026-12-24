@@ -209,8 +209,9 @@
 #            asks of the system (heap settings, the user's nation, the system's folder, module names, folders made
 #            with their parents, file locks, the registry's dispositions, the debugger's search path), what it asks of
 #            its window and the devices (a window's placement, rectangles, an icon, the cursor, a raw input device's
-#            name, the timer's periods), the screen as DXGI's output and as user32's monitor (one handle), and its own
-#            version resource read through version.dll. Then what a program with libuv in it or an older one asks for: MulDiv, the
+#            name, the timer's periods), the screen as DXGI's output and as user32's monitor (one handle), its own
+#            version resource read through version.dll, and NtWriteFile at a ByteOffset (there, at the file's
+#            position, at its end). Then what a program with libuv in it or an older one asks for: MulDiv, the
 #            system's folders by their ANSI names, a file's times, the user's folders that are there before they are
 #            asked for, a DLL's name that ends in another's, the ntdll calls libuv looks up, sockets that are not
 #            connected, WinHTTP's proxy settings, a shader's input signature. And files by their names: the current
