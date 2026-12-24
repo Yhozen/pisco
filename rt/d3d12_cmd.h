@@ -43,10 +43,10 @@
 // present asks, and its present does not wait for one). The back end wakes those who wait on REFRESHES and on PACED.
 // A front end whose present waits for the display reads them (rt/gpu_ring.c rt_gpu_refresh_wait); a back end that
 // does not know these words leaves them 0, and the present waits by the clock, as before them.
-#define GPU_H_REFRESH_US 10
-#define GPU_H_REFRESHES 11
-#define GPU_H_PACED 12
-#define GPU_H_PACED_AT 13
+#define GPU_H_REFRESH_US 11
+#define GPU_H_REFRESHES 12
+#define GPU_H_PACED 13
+#define GPU_H_PACED_AT 14
 #define GPU_ANSWERS_DUE 16
 // What the back end's device can do, set before it reads the first record (so it is there once any record was read:
 // rt_gpu_drain); 0 from a back end that does not say
