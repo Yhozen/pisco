@@ -43,6 +43,9 @@
 #   servecache  tests/serve-cache.mjs: what tools/serve.mjs tells the browser to keep: nothing of a folder given to it
 #            (no-store, whole and by Range; and not compressed), a file named by its hash for good, the page checked
 #            each time; a Range of a file named by its hash has the hash as its validator
+#   bigfile  tests/big-file.sh: a file of 7.66 GB (a hole with marks, under 1 MiB on the disk; made here, removed after)
+#            in an app run from a folder: read around 2 GiB, 4 GiB and its end by position and by overlapped reads,
+#            and its size and place by each call that tells them; in Node and, with Chrome, in the page
 #   pagereads  tests/page-reads.sh: what the page asks a web server for when an app run from a folder reads its files:
 #            fixtures/bigread in headless Chrome, with a server between that counts. A file above 1 MiB by ranges, only
 #            the pieces the reads touch and each once; the bytes across two pieces, in the last, past the end; a server
@@ -804,7 +807,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard steps build layout gen pagebuild spec store bigapp servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput steer chromeends clockthreads threadsend waits ioport polls dos atari2600 atari800xl linux avx ffp glffp glarb opengl sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11numbers d3d11points d3d11writes d3d11alike d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11writesgfx d3d11alikegfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx vulkan picture d3d9pixels belowroot userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard steps build layout gen pagebuild spec store bigapp bigfile servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput steer chromeends clockthreads threadsend waits ioport polls dos atari2600 atari800xl linux avx ffp glffp glarb opengl sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11numbers d3d11points d3d11writes d3d11alike d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11writesgfx d3d11alikegfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx vulkan picture d3d9pixels belowroot userfolders userfoldersgfx registrykept registrykeptgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -1393,6 +1396,7 @@ for s in ${*:-$default}; do case $s in
   store) step store tests/store.sh ;;
   bigapp) LINES_SHOWN=3 step bigapp tests/bigapp.sh ;;
   servecache) step servecache node tests/serve-cache.mjs ;;
+  bigfile) if can bigfile tests/big-file.sh; then MINGW=$MINGW step bigfile tests/big-file.sh; fi ;;
   pagereads) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then LINES_SHOWN=2 MINGW=$MINGW step pagereads tests/page-reads.sh
              else echo "skip  pagereads: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   node)   LINES_SHOWN=8 step node tests/regress.sh ;;

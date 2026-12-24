@@ -622,6 +622,8 @@ files being held in memory, and a build needs the disk for one more copy of them
 each with empty caches (the same manifest digests), their shared base layer, a registry-only rebuild, then `pisco run` of the menu-to-level session in
 Node, with the checkpoints `tests/run.sh nd` checks, and the image's registry read by advapi32.
 
+`tests/run.sh bigfile` reads one file of 7.66 GB, around 2 GiB, 4 GiB and its end, in an app run from a folder.
+
 `tests/run.sh bigapp` (tests/bigapp.sh): an app of 3 GiB made on the fly outside the repository (`BIGAPP_MB`), built
 three times (its tree digest; built again with a file changed, the builder's peak memory and disk; unchanged, its
 layer taken from the image), then read back by `fixtures/bigread` in Node and in Chrome, whole and by ranges, with

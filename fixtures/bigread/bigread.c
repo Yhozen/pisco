@@ -6,6 +6,13 @@
 //                                               "file <path> <size> <hash>", then "files <count> <bytes>"
 //   bigread ranges <file> <offset> <length>...  those ranges of the file (SetFilePointerEx): "range <offset> <length> <hash>";
 //                                               "-- <file> <offset> <length>..." after them: of another file, "in <file>" first
+//   bigread overlapped <file> <offset> <length>...  the same ranges, each of at most 1 MiB, by a handle opened with
+//                                               FILE_FLAG_OVERLAPPED: all asked for (ReadFile with an OVERLAPPED and its
+//                                               event), then GetOverlappedResult of the last first: "overlapped <offset>
+//                                               <length> <hash>", or "error <n>"
+//   bigread size <file>                         its size by GetFileSizeEx, GetFileSize, GetFileAttributesEx,
+//                                               FindFirstFile and by moving to its end: "size <n> <n> <n> <n> <n>", then
+//                                               where SetFilePointer(Ex) says it stands: "at <n>..."
 //   bigread once <file>                         the whole file with one ReadFile: "once <size> <hash>"
 //   bigread stream <file> <offset> <length> <ms> that range as a video's player reads it, 64 KB and then <ms> of sleep:
 //                                               "stream <offset> <length> <hash>", then "waits <ms>...", the reads that
@@ -85,6 +92,35 @@ int main(int argc, char **argv) {
       unsigned long long got; unsigned x = hash(h, argv[2], len, &got);
       printf("range %lld %llu %08x\n", at.QuadPart, got, x);
     }
+    CloseHandle(h);
+  } else if (argc > 4 && !strcmp(argv[1], "overlapped")) {
+    enum { MOST = 32 }; static OVERLAPPED o[MOST]; unsigned char *b[MOST]; DWORD e[MOST]; int n = 0;
+    HANDLE h = CreateFileA(argv[2], GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, 0);
+    if (h == INVALID_HANDLE_VALUE) fail("cannot open", argv[2]);
+    for (int i = 3; i + 1 < argc && n < MOST; i += 2, n++) {
+      unsigned long long at = _strtoui64(argv[i], 0, 10); DWORD len = strtoul(argv[i + 1], 0, 10); b[n] = malloc(len);
+      o[n].Offset = (DWORD)at; o[n].OffsetHigh = (DWORD)(at >> 32); o[n].hEvent = CreateEventA(0, TRUE, FALSE, 0);
+      e[n] = ReadFile(h, b[n], len, 0, &o[n]) ? 0 : GetLastError(); if (e[n] == ERROR_IO_PENDING) e[n] = 0;
+    }
+    for (int i = n - 1; i >= 0; i--) {
+      unsigned long long at = (unsigned long long)o[i].OffsetHigh << 32 | o[i].Offset; DWORD got = 0;
+      if (!e[i] && !GetOverlappedResult(h, &o[i], &got, TRUE)) e[i] = GetLastError();
+      if (e[i]) printf("overlapped %llu error %lu\n", at, e[i]); else printf("overlapped %llu %lu %08x\n", at, got, fnv(2166136261u, b[i], got));
+      if (!e[i] && WaitForSingleObject(o[i].hEvent, 0) != WAIT_OBJECT_0) printf("its event is not set\n");
+    }
+    CloseHandle(h);
+  } else if (argc == 3 && !strcmp(argv[1], "size")) {
+    HANDLE h = CreateFileA(argv[2], GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
+    if (h == INVALID_HANDLE_VALUE) fail("cannot open", argv[2]);
+    LARGE_INTEGER a, zero = {0}, end, to; DWORD high = 0, low = GetFileSize(h, &high); GetFileSizeEx(h, &a); SetFilePointerEx(h, zero, &end, FILE_END);
+    WIN32_FILE_ATTRIBUTE_DATA d = {0}; GetFileAttributesExA(argv[2], GetFileExInfoStandard, &d); WIN32_FIND_DATAA f = {0}; FindClose(FindFirstFileA(argv[2], &f));
+#define BOTH(hi, lo) ((unsigned long long)(hi) << 32 | (DWORD)(lo))
+    printf("size %lld %llu %llu %llu %lld\nat", a.QuadPart, BOTH(high, low), BOTH(d.nFileSizeHigh, d.nFileSizeLow), BOTH(f.nFileSizeHigh, f.nFileSizeLow), end.QuadPart);
+    to.QuadPart = -5000000000ll; SetFilePointerEx(h, to, &to, FILE_END); printf(" %lld", to.QuadPart);              // back over 4 GiB
+    to.QuadPart = 4000000000ll; SetFilePointerEx(h, to, &to, FILE_CURRENT); printf(" %lld", to.QuadPart);           // on
+    LONG up = 1; low = SetFilePointer(h, 7, &up, FILE_BEGIN); printf(" %llu", BOTH(up, low));                       // 4 GiB + 7
+    up = -1; low = SetFilePointer(h, -8, &up, FILE_CURRENT); printf(" %llu", BOTH(up, low));                        // 4 GiB - 1
+    DWORD n = 0; ReadFile(h, buf, 3, &n, 0); to.QuadPart = 0; SetFilePointerEx(h, to, &to, FILE_CURRENT); printf(" %lld\n", to.QuadPart);
     CloseHandle(h);
   } else if (argc == 6 && !strcmp(argv[1], "stream")) {
     HANDLE h = CreateFileA(argv[2], GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
