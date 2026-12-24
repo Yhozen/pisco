@@ -490,7 +490,7 @@ static u64 slot_va(Res *r) { if (!r->mem) res_ready(r); return r->mem + (u64)r->
 // Slots of a size are cut a run at a time: RUN of them, 64 KiB at most, whose memory is touched then. The slots of a run
 // are given in order, and a run comes to the end of its size's line again when half of its slots are free: so what the
 // draws of a frame write lies side by side, and goes to the GPU in few writes. (Given from a stack of free slots, the
-// newest first, Shadow of the Tomb Raider's 6 MB of constants a frame went in 3,250 writes.) A line is empty when no run
+// newest first, a frame of Shadow of the Tomb Raider took 3,263 writes; in order, 1,269.) A line is empty when no run
 // of the size has half of its slots free, so fewer than half are when a new run is cut.
 #define SLAB_BYTES (4u << 20)
 #define SLAB_MOST (32u << 20)
