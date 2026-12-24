@@ -90,7 +90,7 @@ typedef struct {
   int pixel, major, minor;
   Ins *ins; size_t n;
   // what the shader uses
-  uint32_t temps, out_tex, inputs_read, tex_regs; int writes_pos, writes_fog, writes_d[2], colors;
+  uint32_t temps, out_tex, inputs_read, tex_regs; int writes_pos, writes_d[2], colors;
   int max_const, relative, uses_a0, uses_p0, max_loop_depth, uses_ib;
   uint8_t def_f[8192 / 8]; float defs[8192][4];  // def'd float constants (by number, CONST2..4 folded in)
   uint8_t def_i[16], def_b[16]; int32_t defi[16][4]; uint32_t defb[16];
@@ -185,7 +185,7 @@ static int survey(Sm *m) {
       case R_TEMP: if (d->num >= 32) goto bad_reg; m->temps |= 1u << d->num; break;
       // (a pixel shader's t registers begin as the coordinates, which texkill reads though its token is a destination's)
       case R_ADDR_TEX: if (m->pixel) { if (d->num >= 8) goto bad_reg; m->tex_regs |= 1u << d->num; m->inputs_read |= 1u << tex_loc(d->num); } else m->uses_a0 = 1; break;
-      case R_RASTOUT: if (d->num == 0) m->writes_pos = 1; else if (d->num == 1) m->writes_fog = 1; else if (d->num == 2) f->writes_psize = 1; else goto bad_reg; break;
+      case R_RASTOUT: if (d->num == 0) m->writes_pos = 1; else if (d->num == 2) f->writes_psize = 1; else if (d->num > 2) goto bad_reg; break;
       case R_ATTROUT: if (d->num >= 2) goto bad_reg; m->writes_d[d->num] = 1; break;
       case R_TEXCRDOUT: if (m->pixel || d->num >= 8) goto bad_reg; m->out_tex |= 1u << d->num; break;
       case R_COLOROUT: if (!m->pixel || d->num >= 4) goto bad_reg; m->colors |= 1 << d->num; break;
@@ -620,7 +620,7 @@ size_t sm_wgsl(const uint32_t *tk, size_t count, const SmLinkKey *link, SmInfo *
             "  o.fog = clamp(oFog.x, 0.0, 1.0);\n");
     for (int k = 1; k < 8; k++) put(&t, "  o.tex%d = oT%d;\n", k, k);
     put(&t, "  return o;\n}\n");
-    info->varyings = 0x7FF; info->writes_fog = (uint8_t)m->writes_fog;
+    info->varyings = 0x7FF;
   } else {
     put(&t, "struct FIn {\n");
     int any = 0;

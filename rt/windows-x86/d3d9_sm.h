@@ -63,7 +63,6 @@ typedef struct SmInfo {
   uint8_t relative;        // it indexes the float constants with a0 or aL
   uint8_t writes_depth;    // pixel: oDepth
   uint8_t writes_psize;    // vertex: oPts
-  uint8_t writes_fog;      // vertex: oFog
   uint8_t colors;          // pixel: the colour outputs it writes (bit N: oCN; ps_1_x: r0, bit 0)
 } SmInfo;
 

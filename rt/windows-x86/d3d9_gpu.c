@@ -696,6 +696,7 @@ static u32 stage_texture(Texture9 *t, u32 stage) {
 }
 // How a pixel is fogged: 0 not, 1 by the vertex's factor, else table fog, which wins over the vertex's when both are
 // set, whatever the vertex stage is. By w, unless the projection matrix leaves w alone (its last column 0 0 0 1: "Fog").
+// The factor of a vertex shader that writes no oFog is 0, all fog: what Wine's fog_with_shader_test measured on Windows.
 static u8 pixel_fog(const State9 *s) {
   if (!s->rs[RS_FOGENABLE]) return 0;
   u32 mode = s->rs[RS_FOGTABLEMODE]; const float *p = s->transforms[TS_PROJECTION].m;
@@ -784,7 +785,6 @@ static void draw_shaders(Device9 *d, u32 type, s32 base, u32 first, u32 primitiv
       u32 by = s->tss[i][TSS_TEXTURETRANSFORMFLAGS] & 0xFF; by = by >= 2 && by <= 4 ? by : 4;
       if (i) fk.more[i - 1].projected = (u8)by; else fk.projected = (u8)by;
     }
-    if (fk.fog == 1 && !vs.info.writes_fog) fk.fog = 0;
     pk.vs = vs.id; pk.fs = fragment_shader(&fk);
     if (!pk.fs) { skip("no shader"); return; }
     bind_stages(&pk, bound, s, tex);
