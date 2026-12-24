@@ -127,15 +127,17 @@ In a page the wait is for the display's own refreshes, not for the clock's
 ([spec/platforms/windows.md](spec/platforms/windows.md#a-present-and-the-display)): the page gives each frame a
 refresh, and the game's present returns at it. The menu in headless Chrome, whose display has 60 refreshes a second
 and whose GPU is SwiftShader, the last 21 s of a run of 50 (`PAGE=stats=1`; `pace=clock` is the wait by the clock
-alone):
+alone). The page saw 750 refreshes in those 21 s, not 1,260: Chrome leaves its refresh callbacks out while that GPU
+draws, and the menu is drawn at about 34 frames a second there.
 
 | | frames made | shown | at the refresh after the one before | a refresh later | later still | never shown |
 |---|---|---|---|---|---|---|
-| by the display's refreshes | 722 | 722 | 712 | 10 | 0 | 0 |
-| by the clock (`pace=clock`) | 750 | 563 | 471 | 82 | 10 | 188 |
+| by the display's refreshes | 724 | 724 | 698 | 26 | 0 | 0 |
+| by the clock (`pace=clock`) | 684 | 470 | 392 | 67 | 11 | 215 |
 
-By the clock a quarter of the frames the game drew were never on the display, two having come between the same two
-refreshes. On a real display this was not measured.
+By the clock nearly a third of the frames the game drew were never on the display, two having come between the same
+two refreshes. (A row's counts are read at two moments each, the frames made a little after the others, so they can
+be one apart.) On a real display this was not measured.
 
 What the wait costs is in the loading screens. The game draws one frame for each piece it loads, about 300 of them,
 and they are held to the display too, as the game asks: the screen before the menu takes about 5 s where it took 1,

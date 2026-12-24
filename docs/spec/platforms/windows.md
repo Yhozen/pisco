@@ -271,9 +271,11 @@ and counts the blanks a frame took, with the quirk and without, in Node and in a
 how many presents waited for a refresh and how many by the clock (`SW_D3D9_STATS=1`), and the test reads that too
 (`tests/run.sh vsync9`). `tests/refresh.mjs` runs the page's
 rule against displays of other rates, with times of its own (`tests/run.sh refresh`). A DXGI program in headless
-Chrome, 300 frames of `fixtures/d3d11-many`'s `many64.exe` with a sync interval of 1: 295 of the 297 frames counted
-came one refresh after the one before and 2 were never seen; by the clock (`pace=clock`), 215 of 283, and 16 never
-seen.
+Chrome, 300 frames of `fixtures/d3d11-many`'s `many64.exe` with a sync interval of 1, three runs each with other work
+on the machine: 288 to 294 of the 295 to 297 frames shown came one refresh after the one before, and 2 to 4 were
+never seen. By the clock (`pace=clock`): 153 to 171 of 194 to 197, and 102 to 105 never seen; Chrome left a sixth
+of its refresh callbacks out, and the frames kept coming by the clock. (Alone on the machine, before the review's
+changes: 295 of 297 and 2 never seen; by the clock 215 of 283, and 16.)
 
 ## Local time
 
