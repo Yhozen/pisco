@@ -11,6 +11,9 @@
 //   - the warm-up: the record's pipelines asked for most used first, at most `concurrency` at once, at most `max` of
 //     them; the counters of those made, failed, drawn with before and without their shaders
 //   - the record's count of keys new since it was last saved
+//   - the shader modules kept: one a pipeline is being made of stays, whatever its age; of the others the last used
+//     stay, and the oldest is let go first, once; a stage without letGo is left alone; when a
+//     collection is asked for
 //   - the null back end's count: one pipeline for each state drawn with; a resource destroyed is forgotten (its id as
 //     a target is unknown after), not kept for the run (six buffers made and destroyed a frame in Narbacular Drop)
 //   - foresight: a translation's pixel inputs and outputs read from its WGSL, a vertex shader that gives those inputs,
@@ -45,6 +48,26 @@ check(same(P.pipelinePolicy(' Skip '), { name: 'skip', budget: 0 }), 'skip, any 
 check(same(P.pipelinePolicy('8'), { name: '8 ms', budget: 8 }), 'a budget of 8 ms');
 check(P.pipelinePolicy('soon').name === 'wait' && P.pipelinePolicy('soon').unknown === 'soon', 'an unknown policy: wait, and said');
 check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
+
+// ---- the shader modules kept ----
+{
+  const gone = [], stage = (name) => ({ letGo: () => { gone.push(name); return {}; } }), [a, b, c, d] = ['a', 'b', 'c', 'd'].map(stage), k = new P.KeptModules({ keep: 2 });
+  k.hold([a, b]); k.hold([a, c]); k.hold([a, d]);
+  k.release([a, b]); k.release([a, c]);
+  check(same(gone, []) && k.recent.size === 2, 'two that are done with stay');
+  k.release([a, d]);
+  check(same(gone, ['b', 'c']), `those used longest ago go, not one with more pipelines (${gone})`);
+  k.hold([c]); k.hold([b]); k.release([b]);
+  check(same(gone, ['b', 'c', 'a']) && k.held.size === 1, 'one a pipeline is being made of is not let go, nor counted among those kept');
+  k.hold([{}, a]); k.release([{}, a]); k.release([c]);
+  check(same(gone, ['b', 'c', 'a', 'd', 'b']) && k.held.size === 0, `then the oldest again, made again meanwhile or not (${gone})`);
+  // a collection is asked for when many are let go and still there, one at a time; not again where it is refused
+  let asked = 0, answer; const m = new P.KeptModules({ keep: 0, many: 2, collect: () => { asked++; return new Promise((ok, no) => { answer = [ok, no]; }); } });
+  const go = () => { m.hold([a]); m.release([a]); };
+  go(); check(asked === 0, 'one let go: no collection'); go(); go(); check(asked === 1 && m.waiting === 3, `asked once while it runs (${asked})`);
+  answer[0](); await new Promise((r) => setTimeout(r)); m.waiting = 0; go(); check(asked === 1, 'not again when they were collected'); go(); check(asked === 2, 'again for the next many');
+  answer[1](new Error('no')); await new Promise((r) => setTimeout(r)); go(); check(asked === 2 && m.waiting === 3, 'refused: not asked again');
+}
 
 // ---- the ring, looked at ahead of the record being run ----
 {

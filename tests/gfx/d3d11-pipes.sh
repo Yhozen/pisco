@@ -27,6 +27,10 @@
 #           (the picture is not compared: what is skipped depends on timing). With --queries: an occlusion query
 #           around each frame's last draw, whose pipeline is new: none may see nothing, as a skipped draw counts as
 #           seen (a game that reads 0 stops drawing the thing itself).
+#         Before those, one run with 1,200 pipelines of 300 pixel shaders, --apart: a shader's next pipeline comes 300
+#         pipelines after the last, when its module was let go (web/gpu/pipelines.js, KeptModules: 128 are kept). Every
+#         cell has its pipeline's colour, no pipeline failed, no draw was skipped, and at least 400 modules were made
+#         again (how many the browser had freed by the end is said).
 #         With GPU=host the machine's own GPU draws; the numbers (waits, the longest gap between frames) are said,
 #         not checked.
 # D3D11PIPES_PARTS=node,chrome chooses the parts (default both). A run where no part ran is a FAIL.
@@ -97,6 +101,14 @@ if has chrome; then
     elif [ "$stored" != 104 ] || [ "$translated" != 0 ]; then result chrome again FAIL "$stored shaders from the page's store, $translated translated again ($o)"
     elif [ "$fore" != "0 100 0 100" ]; then result chrome again FAIL "foresight: $(grep -o 'foresight: .*' $o | tail -1), not all 100 pixel shaders passed over for the record's pipelines ($o)"
     else result chrome again PASS "the picture; the record's 400 pipelines warmed up (${warm% of *} of them made or drawn with first by the end), 104 shaders from the page's store"; fi
+    o=$d/chrome-apart.txt
+    env CHROME="$chrome" SW_STRICT=1 SW_CLOCK=16667 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $d/app64/app.wasm $d/pipes64.exe --pipelines 1200 --new 60 --apart > $o 2>&1; rc=$?
+    made=$(count $o made); again=$(count $o 'once more'); skipped=$(count $o 'draws skipped')
+    if [ $rc != 0 ]; then result chrome apart FAIL "exit $rc: $o"
+    elif [ -n "$(refused $o)" ]; then result chrome apart FAIL "WebGPU refused something: $(refused $o)"
+    elif ! grep -q "^pipes: gpu 300 of 300 cells have their pipeline's colour" $o; then result chrome apart FAIL "$(grep "their pipeline's colour" $o || echo 'no picture') ($o)"
+    elif [ "$made" != 1200 ] || [ "$skipped" != 0 ] || [ "${again:-0}" -lt 400 ] || grep -q '^gpu pipelines: .* failed' $o; then result chrome apart FAIL "the counters: $(grep '^gpu pipelines' $o | cut -c1-260) ($o)"
+    else result chrome apart PASS "the picture; 1200 pipelines of 300 pixel shaders, $(count $o 'shader modules') modules made, $again of them once more after they were let go, $(count $o "let go and freed") freed by the end"; fi
     # the image: the record of the run before, and a frame's time for pipelines, from its recipe
     o=$d/chrome-image.txt; ir=$d/image-recipe; rm -rf $ir $d/image-app $d/image; mkdir -p $ir $d/image-app
     cp $d/pipes64.exe $d/image-app/; cp $d/pipelines.txt $ir/pipelines.txt 2> /dev/null
