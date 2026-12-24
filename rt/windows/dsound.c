@@ -12,8 +12,9 @@
 // when it stops), at the end of the block the mixer was making.
 // 3D sound (DSBCAPS_CTRL3D: IDirectSound3DBuffer, and the primary buffer's IDirectSound3DListener) is mixed as well:
 // each buffer's loudness by its distance and its cone, its two channels by its side of the listener, its rate by the
-// Doppler effect (space(), below).
+// Doppler effect (space(), below). The check is fixtures/dsound3d (tests/run.sh dsound3d).
 #include <math.h>
+#include <stddef.h>
 #include "com.h"
 #include "../mixer.h"
 #include "dsound_layout.gen.h"
@@ -37,7 +38,7 @@
 #define IID_IDirectSound3DListener_text "279afa84-4981-11ce-a521-0020af0be560"
 #define IID_IDirectSoundNotify_text "b0210783-89cd-11d0-af08-00a0c925cd16"
 enum { DSBCAPS_PRIMARYBUFFER = 1, DSBCAPS_STATIC = 2, DSBCAPS_LOCHARDWARE = 4, DSBCAPS_LOCSOFTWARE = 8, DSBCAPS_CTRL3D = 0x10, DSBCAPS_CTRLFREQUENCY = 0x20,
-       DSBCAPS_CTRLPAN = 0x40, DSBCAPS_CTRLVOLUME = 0x80, DSBCAPS_CTRLPOSITIONNOTIFY = 0x100, DSBCAPS_CTRLFX = 0x200 };
+       DSBCAPS_CTRLPAN = 0x40, DSBCAPS_CTRLVOLUME = 0x80, DSBCAPS_CTRLPOSITIONNOTIFY = 0x100, DSBCAPS_CTRLFX = 0x200, DSBCAPS_MUTE3DATMAXDISTANCE = 0x20000 };
 enum { DSBPLAY_LOOPING = 1, DSBSTATUS_PLAYING = 1, DSBSTATUS_LOOPING = 4, DSBLOCK_FROMWRITECURSOR = 1, DSBLOCK_ENTIREBUFFER = 2 };
 #define DSBPN_OFFSETSTOP 0xFFFFFFFFu
 // The methods of DirectSound 8's interfaces answer for the older ones as well (theirs are the first slots), under the
@@ -45,14 +46,15 @@ enum { DSBPLAY_LOOPING = 1, DSBSTATUS_PLAYING = 1, DSBSTATUS_LOOPING = 4, DSBLOC
 static const ComInterface device_interface = {"IDirectSound", "", IDirectSound8_methods, 12};
 static const ComInterface buffer_interface = {"IDirectSoundBuffer", "", IDirectSoundBuffer8_methods, 24};
 
-typedef struct { gptr vtable; s32 refs; u32 coop, hwnd; } Device;
+typedef struct { gptr vtable; s32 refs; u32 coop, hwnd; int ds8; } Device;   // ds8: from DirectSoundCreate8 or CLSID_DirectSound8
 typedef struct { u32 offset; Object *event; } Notify;
 // DS3DBUFFER and DS3DLISTENER, as the app hands them over (64 bytes each)
 typedef struct { u32 size; float pos[3], vel[3]; u32 cone_in, cone_out; float cone_dir[3]; s32 cone_volume; float min, max; u32 mode; } Space;
 typedef struct { u32 size; float pos[3], vel[3], front[3], top[3], distance, rolloff, doppler; } Listener;
 _Static_assert(sizeof(Space) == 64 && sizeof(Listener) == 64, "DS3DBUFFER and DS3DLISTENER");
 typedef struct Buffer {
-  gptr vtable; s32 refs;
+  gptr vtable; s32 refs;                  // the references to IDirectSoundBuffer itself: what its AddRef and Release say
+  s32 held;                               // those to every interface of the buffer (below): it is freed with the last
   int primary;
   u32 flags, bytes; u8 *data;             // a secondary buffer's bytes (guest memory: Lock hands out pointers into them)
   u16 channels, bits; u32 rate, block;    // its format (WAVEFORMATEX); block: bytes a frame
@@ -65,19 +67,31 @@ typedef struct Buffer {
   gptr space_obj; Space space, space_set;  // DSBCAPS_CTRL3D: its 3D object, made once; what is mixed, and what was set (deferred settings wait there)
   struct Buffer *next;
 } Buffer;
-typedef struct { gptr vtable; s32 refs; Buffer *buffer; } NotifyObj;
+typedef struct { gptr vtable; s32 refs; Buffer *buffer; } NotifyObj;   // an interface of a buffer's, with its own count
 static Buffer *buffers;                   // the secondary buffers, for the mixer (mixer_lock)
 static struct { u16 channels, bits; u32 rate; } primary_format = {2, 16, 22050};   // DirectSound's default primary format
 
 // ---- 3D: the listener (one, the primary buffer's) and what a buffer sounds like from there ----
-static Listener listener = {64, {0}, {0}, {0, 0, 1}, {0, 1, 0}, 1, 1, 1}, listener_set = {64, {0}, {0}, {0, 0, 1}, {0, 1, 0}, 1, 1, 1};
+// One for the process, whatever the devices: it is back at DirectSound's defaults when the last device is released
+// (IDirectSound_Release), so a program that closes DirectSound and opens it again finds a new one
+#define LISTENER_DEFAULT {64, {0}, {0}, {0, 0, 1}, {0, 1, 0}, 1, 1, 1}
+static const Listener listener_default = LISTENER_DEFAULT;
+static Listener listener = LISTENER_DEFAULT, listener_set = LISTENER_DEFAULT;
+static int devices;                       // the devices not yet released (mixer_lock)
 static const Space space_default = {64, {0}, {0}, 360, 360, {0, 0, 1}, 0, 1.0f, 1e9f, 0};
 static float dot3(const float *a, const float *b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 // The two channels' gains and the rate's factor, from DirectSound's documentation: up to the least distance a sound is
 // at its own loudness, past it that falls as the distance grows (by half for each doubling, times the rolloff factor),
-// and past the greatest distance no further; outside its outer cone it is quieter by the outside volume, between the
-// cones in between; its rate rises as source and listener approach (sound at 343 metres a second). How much the far
-// ear hears is the one thing not documented: here the near ear hears all of it and the far one down to a tenth.
+// and past the greatest distance no further, or, for a buffer made with DSBCAPS_MUTE3DATMAXDISTANCE, to nothing
+// ("The sound is reduced to silence at the maximum distance"); outside its outer cone it is quieter by the outside
+// volume, between the cones in between; its rate rises as source and listener approach (sound at 343 metres a second).
+// The side is plain stereo panning, which DSBUFFERDESC documents for the default algorithm
+// (DS3DALG_NO_VIRTUALIZATION): "At 90 degrees to the left, the sound is coming out of only the left speaker". Between
+// ahead and the side the course is not documented: here the far speaker falls in a line with the sine of the angle.
+// Unsure: the same text says "The vertical axis is ignored except for scaling of volume due to distance"; here a
+// source above or below the listener is nearer the middle (the angle is taken in space, as Wine takes it). Not
+// measured on Windows, left as it was.
+// Whatever was set, the mixer gets numbers.
 static void space(const Buffer *b, float *left, float *right, double *rate) {
   const Space *s = &b->space; const Listener *l = &listener; float d[3], v[3], gain = 1.0f;
   *left = *right = 1.0f; *rate = 1.0;
@@ -86,6 +100,10 @@ static void space(const Buffer *b, float *left, float *right, double *rate) {
   for (int i = 0; i < 3; i++) { d[i] = s->pos[i] - (head ? 0 : l->pos[i]); v[i] = s->vel[i] - (head ? 0 : l->vel[i]); }
   float dist = sqrtf(dot3(d, d)), at = dist > s->max ? s->max : dist;
   if (at > s->min && s->min > 0) gain = s->min / (s->min + l->rolloff * (at - s->min));
+  // (it goes on playing, unheard: its notifications are set, played once it ends, and it is in place when the source is
+  // back in range. Unsure: Microsoft's next sentence is "The buffer will stop playing when the maximum distance is
+  // exceeded, so that processor time is not wasted". Wine's dsound.dll goes on playing too. Not measured on Windows)
+  if (dist > s->max && (b->flags & DSBCAPS_MUTE3DATMAXDISTANCE)) gain = 0;
   if (dist > 1e-6f) {
     if (s->cone_in < 360) {
       float n = sqrtf(dot3(s->cone_dir, s->cone_dir)), angle = n > 0 ? 2.0f * acosf(fmaxf(-1.0f, fminf(1.0f, -dot3(d, s->cone_dir) / (dist * n)))) * 57.29578f : 0;
@@ -95,8 +113,8 @@ static void space(const Buffer *b, float *left, float *right, double *rate) {
     const float *f = l->front, *u = l->top;   // left-handed axes: the right is top x front
     float r[3] = {u[1] * f[2] - u[2] * f[1], u[2] * f[0] - u[0] * f[2], u[0] * f[1] - u[1] * f[0]}, rn = sqrtf(dot3(r, r));
     if (head) { r[0] = 1; r[1] = r[2] = 0; rn = 1; }
-    float side = rn > 0 ? dot3(d, r) / (dist * rn) : 0;
-    if (side > 0) *left = 1.0f - 0.9f * side; else *right = 1.0f + 0.9f * side;
+    float side = rn > 0 ? fmaxf(-1.0f, fminf(1.0f, dot3(d, r) / (dist * rn))) : 0;
+    if (side > 0) *left = 1.0f - side; else *right = 1.0f + side;
     if (l->doppler > 0) {
       float away = dot3(v, d) / dist * l->distance * l->doppler;   // metres a second
       if (away > 300.0f) away = 300.0f; if (away < -171.5f) away = -171.5f;
@@ -104,6 +122,10 @@ static void space(const Buffer *b, float *left, float *right, double *rate) {
     }
   }
   *left *= gain; *right *= gain;
+  // (numbers that pass the setters can still overflow on the way here: a gain that is no number is silence, a rate
+  // that is none is the buffer's own, so the play position and the mix, which every sound shares, stay numbers)
+  if (!isfinite(*left)) *left = 0; if (!isfinite(*right)) *right = 0;
+  if (!(*rate > 0) || !isfinite(*rate)) *rate = 1.0;
 }
 
 // ---- the mixer's side ----
@@ -117,6 +139,10 @@ static float sample(const Buffer *b, u32 frame, u32 ch) {
     default: return (float)(s32)((u32)p[0] | (u32)p[1] << 8 | (u32)p[2] << 16 | (u32)p[3] << 24) / 2147483648.0f;
   }
 }
+// A buffer's frames. One whose bytes are not whole frames (Microsoft gives a size only its limits, DSBSIZE_MIN, 4
+// bytes, and DSBSIZE_MAX) has room for its last frame to be whole (CreateSoundBuffer), silence where the app has no
+// bytes: Wine rounds the length up the same way. Unsure what Windows plays of such a buffer.
+static u32 frames_of(const Buffer *b) { return (b->bytes + b->block - 1) / b->block; }
 static void set_event(Object *o) { if (!o) return; pthread_mutex_lock(&rt_wait_lock); o->signaled = 1; rt_signal(); pthread_mutex_unlock(&rt_wait_lock); }
 // the notifications whose offsets the play position passed going from byte `from` to byte `to` (forward; wrapped:
 // past the end and round to the start)
@@ -132,7 +158,7 @@ static void mix(Cpu *c, float *out, u32 frames, void *ctx) {
   (void)c; (void)ctx;
   for (Buffer *b = buffers; b; b = b->next) {
     if (!b->playing || !b->bytes || !b->block) continue;
-    u32 total = b->bytes / b->block, from = (u32)b->pos * b->block; int wrapped = 0, ended = 0;
+    u32 total = frames_of(b), from = (u32)b->pos * b->block; int wrapped = 0, ended = 0;
     float amp = b->volume <= -10000 ? 0.0f : powf(10.0f, (float)b->volume / 2000.0f);
     float gl = amp * (b->pan > 0 ? powf(10.0f, (float)-b->pan / 2000.0f) : 1.0f), gr = amp * (b->pan < 0 ? powf(10.0f, (float)b->pan / 2000.0f) : 1.0f);
     double shift = 1.0;
@@ -174,7 +200,7 @@ u64 rt_dsound_wait_us(Object *const *os, u32 n) {
   pthread_mutex_lock(&mixer_lock);
   for (Buffer *b = buffers; b; b = b->next) {
     if (!b->playing || !b->notify_count || !b->block) continue;
-    double rate = b->freq ? b->freq : b->rate, total = b->bytes / b->block;
+    double rate = b->freq ? b->freq : b->rate, total = frames_of(b);
     for (u32 k = 0; k < b->notify_count; k++) for (u32 i = 0; i < n; i++) {
       if (b->notify[k].event != os[i] || (b->notify[k].offset == DSBPN_OFFSETSTOP && b->looping)) continue;
       double d = b->notify[k].offset == DSBPN_OFFSETSTOP ? total - b->pos : (double)(b->notify[k].offset / b->block) - b->pos;   // (a buffer played once stops at its end)
@@ -187,18 +213,23 @@ u64 rt_dsound_wait_us(Object *const *os, u32 n) {
 }
 
 // ---- DirectSoundCreate8, DirectSoundCreate, the enumerations; no capture device ----
-static void create(Cpu *c) { // (device GUID or 0, IDirectSound8 **, outer)
+static gptr new_device(int ds8) {
+  Device *d = (Device *)GP(com_new("dsound", &device_interface, sizeof(Device)));
+  d->refs = 1; d->ds8 = ds8;
+  pthread_mutex_lock(&mixer_lock); devices++; pthread_mutex_unlock(&mixer_lock);
+  start_output();
+  return (gptr)(uptr)d;
+}
+static void create(Cpu *c, int ds8) { // (device GUID or 0, IDirectSound8 **, outer)
   u64 out = ARG(1);
   if (!out) { RET(DSERR_INVALIDPARAM); return; }
   MP(out) = 0;
   if (ARG(2)) { RET(CLASS_E_NOAGGREGATION); return; }
-  Device *d = (Device *)GP(com_new("dsound", &device_interface, sizeof(Device)));
-  d->refs = 1; MP(out) = (gptr)(uptr)d;
-  start_output();
+  MP(out) = new_device(ds8);
   RET(DS_OK);
 }
-IMP(dsound, DirectSoundCreate) { create(c); }
-IMP(dsound, DirectSoundCreate8) { create(c); }
+IMP(dsound, DirectSoundCreate) { create(c, 0); }
+IMP(dsound, DirectSoundCreate8) { create(c, 1); }
 // (callback, context): the primary sound driver (no GUID), then the one device. Callback: BOOL (GUID *, description, module, context)
 static void enumerate(Cpu *c, int wide) {
   static u64 strings[2];
@@ -238,7 +269,15 @@ IMP(dsound, IDirectSound_QueryInterface) {
   MP(ARG(2)) = 0; RET(E_NOINTERFACE);
 }
 IMP(dsound, IDirectSound_AddRef) { RET(++DEV->refs); }
-IMP(dsound, IDirectSound_Release) { Device *d = DEV; u32 n = (u32)--d->refs; if (!n) { d->vtable = 0; free(d); } RET(n); }
+IMP(dsound, IDirectSound_Release) {
+  Device *d = DEV; u32 n = (u32)--d->refs;
+  if (!n) {
+    d->vtable = 0; free(d);
+    // the last device: the listener is not kept for the next one (a setting left deferred neither)
+    pthread_mutex_lock(&mixer_lock); if (--devices == 0) listener = listener_set = listener_default; pthread_mutex_unlock(&mixer_lock);
+  }
+  RET(n);
+}
 IMP(dsound, IDirectSound_SetCooperativeLevel) { DEV->hwnd = (u32)ARG(1); DEV->coop = (u32)ARG(2); RET(DS_OK); }
 IMP(dsound, IDirectSound_Compact) { RET(DS_OK); }
 IMP(dsound, IDirectSound_Initialize) { RET(DS_OK); }
@@ -256,7 +295,7 @@ IMP(dsound, IDirectSound_GetCaps) {
 }
 static Buffer *new_buffer(void) {
   Buffer *b = (Buffer *)GP(com_new("dsound", &buffer_interface, sizeof(Buffer)));
-  b->refs = 1;
+  b->refs = b->held = 1;
   return b;
 }
 // a WAVEFORMATEX: tag (PCM 1, float 3, or WAVE_FORMAT_EXTENSIBLE with either as its subformat), channels, rate,
@@ -292,13 +331,18 @@ IMP(dsound, IDirectSound_CreateSoundBuffer) {
   if (GUEST_BITS != 32 && (flags & DSBCAPS_CTRL3D)) { RET(DSERR_UNSUPPORTED); return; }
   u16 channels, bits; u32 rate; int is_float;
   if (!read_format(MP(desc + 16), &channels, &bits, &rate, &is_float)) { com_unsure("DirectSound: a buffer of a format that is not PCM or float of 1 to 8 channels"); RET(DSERR_BADFORMAT); return; }
+  // DirectSound 8's device, as Microsoft says of it: "DSBCAPS_CTRL3D cannot be set on a buffer with a non-mono format,
+  // and DSBCAPS_CTRL3D cannot be combined with DSBCAPS_CTRLPAN"; the older device makes both. (A program that asks
+  // for 3D first takes its plain path on the error.)
+  if (DEV->ds8 && (flags & DSBCAPS_CTRL3D) && (channels != 1 || (flags & DSBCAPS_CTRLPAN))) { RET(DSERR_INVALIDPARAM); return; }
   if (bytes < 4 || bytes > 0x0FFFFFFF) { RET(DSERR_INVALIDPARAM); return; }
   if (rt_trace) rt_log("DirectSound: a buffer of %u bytes, %u Hz, %u bits%s, %u channels, flags 0x%x", bytes, rate, bits, is_float ? " float" : "", channels, flags);
   Buffer *b = new_buffer();
   b->flags = (flags & ~(u32)DSBCAPS_LOCHARDWARE) | DSBCAPS_LOCSOFTWARE;   // (a hardware buffer asked for is a software one)
-  b->bytes = bytes; b->data = calloc(1, bytes);
-  if (bits == 8) memset(b->data, 128, bytes);   // silence
   b->channels = channels; b->bits = bits; b->rate = rate; b->block = channels * bits / 8; b->freq = rate; b->is_float = is_float;
+  b->bytes = bytes; size_t whole = (size_t)frames_of(b) * b->block;   // (the mixer reads whole frames)
+  b->data = calloc(1, whole);
+  if (bits == 8) memset(b->data, 128, whole);   // silence
   b->space = b->space_set = space_default;
   pthread_mutex_lock(&mixer_lock); b->next = buffers; buffers = b; pthread_mutex_unlock(&mixer_lock);
   MP(out) = (gptr)(uptr)b; RET(DS_OK);
@@ -311,27 +355,36 @@ static void notify_free(Buffer *b) {   // (mixer_lock held, or the buffer not in
   for (u32 i = 0; i < b->notify_count; i++) { pthread_mutex_lock(&rt_wait_lock); if (--b->notify[i].event->refs == 0) free(b->notify[i].event); pthread_mutex_unlock(&rt_wait_lock); }
   free(b->notify); b->notify = 0; b->notify_count = 0;
 }
+// The references. Each interface of a buffer (its own, IDirectSoundNotify, the 3D one) counts those to itself, and
+// its AddRef and Release say that count. That is Windows's by Wine's tests of dsound.dll: with a primary buffer and
+// its listener held, the listener's Release says 0 and then the buffer's says 0. The buffer and its other objects
+// are freed when the last reference to any of them goes (`held`). An interface released more often than it is held
+// says 0 and takes nothing from the others: `while (buffer->Release());` leaves alone a 3D interface the app still
+// holds. (That 0 is the runtime's own: Wine's dsound.dll counts on, to 4294967295.)
+static u32 addref(Buffer *b, s32 *refs) { b->held++; return (u32)++*refs; }
+static u32 release(Buffer *b, s32 *refs);
 IMP(dsound, IDirectSoundBuffer_QueryInterface) {
   Buffer *b = BUF;
   if (!ARG(2)) { RET(E_POINTER); return; }
-  if (com_is_iid(ARG(1), IID_IDirectSoundBuffer_text) || com_is_iid(ARG(1), IID_IUnknown_text) || (!b->primary && com_is_iid(ARG(1), IID_IDirectSoundBuffer8_text))) { b->refs++; MP(ARG(2)) = (gptr)ARG(0); RET(DS_OK); return; }
+  if (com_is_iid(ARG(1), IID_IDirectSoundBuffer_text) || com_is_iid(ARG(1), IID_IUnknown_text) || (!b->primary && com_is_iid(ARG(1), IID_IDirectSoundBuffer8_text))) { addref(b, &b->refs); MP(ARG(2)) = (gptr)ARG(0); RET(DS_OK); return; }
   if (com_is_iid(ARG(1), IID_IDirectSoundNotify_text) && (b->flags & DSBCAPS_CTRLPOSITIONNOTIFY) && !b->primary) {
     if (!b->notify_obj) { NotifyObj *n = (NotifyObj *)GP(com_new("dsound", &IDirectSoundNotify_interface, sizeof(NotifyObj))); n->buffer = b; b->notify_obj = (gptr)(uptr)n; }
-    b->refs++;   // the notify object's references are its buffer's
+    addref(b, &((NotifyObj *)GP(b->notify_obj))->refs);
     MP(ARG(2)) = b->notify_obj; RET(DS_OK); return;
   }
   int source = !b->primary && com_is_iid(ARG(1), IID_IDirectSound3DBuffer_text), ear = b->primary && com_is_iid(ARG(1), IID_IDirectSound3DListener_text);
   // (32-bit apps only: a 64-bit one hands the methods their floats in the vector registers, which they do not read)
   if (GUEST_BITS == 32 && (source || ear) && (b->flags & DSBCAPS_CTRL3D)) {
     if (!b->space_obj) { NotifyObj *n = (NotifyObj *)GP(com_new("dsound", ear ? &IDirectSound3DListener_interface : &IDirectSound3DBuffer_interface, sizeof(NotifyObj))); n->buffer = b; b->space_obj = (gptr)(uptr)n; }
-    b->refs++; MP(ARG(2)) = b->space_obj; RET(DS_OK); return;
+    addref(b, &((NotifyObj *)GP(b->space_obj))->refs); MP(ARG(2)) = b->space_obj; RET(DS_OK); return;
   }
   MP(ARG(2)) = 0; RET(E_NOINTERFACE);
 }
-IMP(dsound, IDirectSoundBuffer_AddRef) { RET(++BUF->refs); }
-static u32 release(Buffer *b) {
-  u32 n = (u32)--b->refs;
-  if (!n) {
+IMP(dsound, IDirectSoundBuffer_AddRef) { Buffer *b = BUF; RET(addref(b, &b->refs)); }
+static u32 release(Buffer *b, s32 *refs) {
+  if (*refs <= 0) return 0;
+  u32 n = (u32)--*refs;   // (read before the object it may be in is freed)
+  if (--b->held == 0) {
     pthread_mutex_lock(&mixer_lock);
     for (Buffer **p = &buffers; *p; p = &(*p)->next) if (*p == b) { *p = b->next; break; }
     pthread_mutex_unlock(&mixer_lock);
@@ -342,7 +395,7 @@ static u32 release(Buffer *b) {
   }
   return n;
 }
-IMP(dsound, IDirectSoundBuffer_Release) { RET(release(BUF)); }
+IMP(dsound, IDirectSoundBuffer_Release) { Buffer *b = BUF; RET(release(b, &b->refs)); }
 IMP(dsound, IDirectSoundBuffer_GetCaps) { // DSBCAPS: size 20, flags, bytes, transfer rate, CPU overhead
   Buffer *b = BUF; u64 p = ARG(1);
   if (!p || M32(p) < 20) { RET(DSERR_INVALIDPARAM); return; }
@@ -439,8 +492,9 @@ IMP(dsound, IDirectSoundBuffer_SetFX) { if (ARG(3)) for (u32 i = 0; i < (u32)ARG
 IMP(dsound, IDirectSoundBuffer_AcquireResources) { u64 p = ARG(3); for (u32 i = 0; p && i < (u32)ARG(2); i++) M32(p + 4 * i) = 4; RET(DS_OK); }
 IMP(dsound, IDirectSoundBuffer_GetObjectInPath) { if (ARG(4)) MP(ARG(4)) = 0; RET(DSERR_CONTROLUNAVAIL); }
 
-// ---- IDirectSoundNotify: an interface of the buffer's (its references are the buffer's) ----
-#define NOTIFY_BUF (((NotifyObj *)GP(ARG(0)))->buffer)
+// ---- IDirectSoundNotify: an interface of the buffer's ----
+#define NOTIFY_OBJ ((NotifyObj *)GP(ARG(0)))
+#define NOTIFY_BUF (NOTIFY_OBJ->buffer)
 // the call's first argument changed to the buffer
 #if PTR_SIZE == 4
 #define SET_THIS(b) (M32(R[RSP] + 4) = (u32)(uptr)(b))
@@ -451,8 +505,8 @@ IMP(dsound, IDirectSoundBuffer_GetObjectInPath) { if (ARG(4)) MP(ARG(4)) = 0; RE
 #define NOTIFY_OFFSET(p, i) M32((p) + 2 * PTR_SIZE * (i))
 #define NOTIFY_EVENT(p, i) MP((p) + 2 * PTR_SIZE * (i) + PTR_SIZE)
 IMP(dsound, IDirectSoundNotify_QueryInterface) { SET_THIS(NOTIFY_BUF); imp_dsound_IDirectSoundBuffer_QueryInterface(c); }
-IMP(dsound, IDirectSoundNotify_AddRef) { RET(++NOTIFY_BUF->refs); }
-IMP(dsound, IDirectSoundNotify_Release) { RET(release(NOTIFY_BUF)); }
+IMP(dsound, IDirectSoundNotify_AddRef) { NotifyObj *o = NOTIFY_OBJ; RET(addref(o->buffer, &o->refs)); }
+IMP(dsound, IDirectSoundNotify_Release) { NotifyObj *o = NOTIFY_OBJ; RET(release(o->buffer, &o->refs)); }
 // SetNotificationPositions(count, DSBPOSITIONNOTIFY *: offset, event): while the buffer is stopped; replaces the earlier ones
 IMP(dsound, IDirectSoundNotify_SetNotificationPositions) {
   Buffer *b = NOTIFY_BUF; u32 n = (u32)ARG(1); u64 p = ARG(2);
@@ -471,58 +525,117 @@ IMP(dsound, IDirectSoundNotify_SetNotificationPositions) {
   RET(DS_OK);
 }
 
-// ---- IDirectSound3DBuffer and IDirectSound3DListener: interfaces of a buffer's (their references are the buffer's). A
-// setting is heard at once (DS3D_IMMEDIATE 0) or, deferred (DS3D_DEFERRED 1), with every other one at the listener's
-// CommitDeferredSettings ----
+// ---- IDirectSound3DBuffer and IDirectSound3DListener: interfaces of a buffer's. A setting is heard at once
+// (DS3D_IMMEDIATE 0) or, deferred (DS3D_DEFERRED 1), at the listener's CommitDeferredSettings with every other
+// deferred one: "Settings are not applied until the application calls the CommitDeferredSettings method". So a
+// setting goes into what was set (the getters read that) and, unless deferred, into what is mixed: that value alone,
+// and the object's other deferred settings go on waiting. ("Deferred settings are overwritten by immediate settings"
+// is said of the same setting.) Wine applies them all with any immediate one; Windows was not measured. ----
 static float f32_arg(u64 v) { u32 u = (u32)v; float f; memcpy(&f, &u, 4); return f; }
-static void space_done(Buffer *b, u64 deferred) { if (!deferred) b->space = b->space_set; pthread_mutex_unlock(&mixer_lock); }
-static void ear_done(u64 deferred) { if (!deferred) listener = listener_set; pthread_mutex_unlock(&mixer_lock); }
-static int finite3(Cpu *c) { return isfinite(f32_arg(ARG(1))) && isfinite(f32_arg(ARG(2))) && isfinite(f32_arg(ARG(3))); }
+// `n` bytes at `at` of a Space or a Listener: into the one that was set and, unless they wait (deferred, or a vector
+// that is no number: below), the one that is mixed
+static void put(void *set, void *mixed, size_t at, const void *v, size_t n, u64 wait) {
+  pthread_mutex_lock(&mixer_lock);
+  memcpy((char *)set + at, v, n); if (!wait) memcpy((char *)mixed + at, v, n);
+  pthread_mutex_unlock(&mixer_lock);
+}
 #define SPACE NOTIFY_BUF->space_set
+#define SPACE_PUT(field, v, wait) put(&NOTIFY_BUF->space_set, &NOTIFY_BUF->space, offsetof(Space, field), &(v), sizeof(v), wait)
+#define EAR_PUT(field, v, wait) put(&listener_set, &listener, offsetof(Listener, field), &(v), sizeof(v), wait)
+_Static_assert(offsetof(Space, cone_out) == offsetof(Space, cone_in) + 4 && offsetof(Listener, top) == offsetof(Listener, front) + 12, "the angles and the two vectors are set as one");
+// A position, a velocity or a cone's direction that is no number, or infinite, is taken and read back. For a position
+// that is no number that is Windows's, by Wine's tests of dsound.dll (SetPosition of a buffer and of the listener,
+// then GetPosition); the other vectors and infinity are taken by analogy. Microsoft gives these values no range, and
+// says of a position's and a velocity's coordinates only "DirectSound may adjust these values to prevent
+// floating-point overflow". Such a vector is not heard: the mixer goes on with the last one that was numbers.
+// Unsure what Windows plays then. Wine's dsound.dll plays the source as if it were at the listener.
+static int numbers(const float *v) { return isfinite(v[0]) && isfinite(v[1]) && isfinite(v[2]); }
+static void vec3_arg(Cpu *c, float *v) { for (int i = 0; i < 3; i++) v[i] = f32_arg(ARG(1 + i)); }   // the call's three floats
+static void keep(float *v, const float *last) { if (!numbers(v)) memcpy(v, last, 12); }
+// what was set becomes what is mixed (mixer_lock held)
+static void space_heard(Buffer *b) {
+  Space last = b->space; b->space = b->space_set;
+  keep(b->space.pos, last.pos); keep(b->space.vel, last.vel); keep(b->space.cone_dir, last.cone_dir);
+}
+static void ear_heard(void) { Listener last = listener; listener = listener_set; keep(listener.pos, last.pos); keep(listener.vel, last.vel); }
+// SetAllParameters refuses a structure with what Microsoft gives a range or a set for (on the single setters' pages
+// and DS3DBUFFER's): a cone angle above 360 ("Each angle must be in the range of 0 degrees (no cone) to 360
+// degrees"), an outside volume above 0 or below -10000 ("DirectSound does not support amplification"), a mode that is
+// none of the three; the listener's distance factor not above 0 or infinite, its rolloff or Doppler factor outside 0
+// to 10. And with a front or a top that is no number, which SetOrientation refuses on Windows by Wine's tests.
+// Nothing of a refused structure is kept. A position or a velocity that is no number does not refuse it (above): a
+// program that divides by a frame's time of 0 keeps the rest of what it set.
+// Unsure, and left as it was: a least or greatest distance of 0 or less, and an inside angle above the outside one,
+// are taken here though the single setters refuse them; a distance that is no number is refused by both. Microsoft
+// gives them no range, the mixer is safe with them (space()), and a structure refused is a position lost.
+static int space_ok(const Space *s) {
+  return !isnan(s->min) && !isnan(s->max) && s->cone_in <= 360 && s->cone_out <= 360 && s->cone_volume <= 0 && s->cone_volume >= -10000 && s->mode <= 2;
+}
+static int ear_ok(const Listener *l) {
+  return numbers(l->front) && numbers(l->top) && l->distance > 0 && isfinite(l->distance) && l->rolloff >= 0 && l->rolloff <= 10 && l->doppler >= 0 && l->doppler <= 10;
+}
 IMP(dsound, IDirectSound3DBuffer_QueryInterface) { M32(R[RSP] + 4) = (u32)(uptr)NOTIFY_BUF; imp_dsound_IDirectSoundBuffer_QueryInterface(c); }
-IMP(dsound, IDirectSound3DBuffer_AddRef) { RET(++NOTIFY_BUF->refs); }
-IMP(dsound, IDirectSound3DBuffer_Release) { RET(release(NOTIFY_BUF)); }
+IMP(dsound, IDirectSound3DBuffer_AddRef) { NotifyObj *o = NOTIFY_OBJ; RET(addref(o->buffer, &o->refs)); }
+IMP(dsound, IDirectSound3DBuffer_Release) { NotifyObj *o = NOTIFY_OBJ; RET(release(o->buffer, &o->refs)); }
 IMP(dsound, IDirectSound3DBuffer_GetAllParameters) { u64 p = ARG(1); if (!p || M32(p) < 64) { RET(DSERR_INVALIDPARAM); return; } memcpy((void *)GP(p), &SPACE, 64); RET(DS_OK); }
-IMP(dsound, IDirectSound3DBuffer_SetAllParameters) { u64 p = ARG(1); if (!p || M32(p) < 64) { RET(DSERR_INVALIDPARAM); return; } pthread_mutex_lock(&mixer_lock); SPACE = *(const Space *)GP(p); SPACE.size = 64; space_done(NOTIFY_BUF, ARG(2)); RET(DS_OK); }
+IMP(dsound, IDirectSound3DBuffer_SetAllParameters) {
+  u64 p = ARG(1); Space s;
+  if (!p || M32(p) < 64) { RET(DSERR_INVALIDPARAM); return; }
+  memcpy(&s, (const void *)GP(p), 64); s.size = 64;   // (checked as a copy: the app's can change)
+  if (!space_ok(&s)) { if (rt_trace) rt_log("DirectSound: a 3D buffer's SetAllParameters refused"); RET(DSERR_INVALIDPARAM); return; }
+  Buffer *b = NOTIFY_BUF;
+  pthread_mutex_lock(&mixer_lock); b->space_set = s; if (!ARG(2)) space_heard(b); pthread_mutex_unlock(&mixer_lock);
+  RET(DS_OK);
+}
 IMP(dsound, IDirectSound3DBuffer_GetPosition) { if (!ARG(1)) { RET(DSERR_INVALIDPARAM); return; } memcpy((void *)GP(ARG(1)), SPACE.pos, 12); RET(DS_OK); }
-IMP(dsound, IDirectSound3DBuffer_SetPosition) { if (!finite3(c)) { RET(DSERR_INVALIDPARAM); return; } pthread_mutex_lock(&mixer_lock); for (int i = 0; i < 3; i++) SPACE.pos[i] = f32_arg(ARG(1 + i)); space_done(NOTIFY_BUF, ARG(4)); RET(DS_OK); }
+IMP(dsound, IDirectSound3DBuffer_SetPosition) { float v[3]; vec3_arg(c, v); SPACE_PUT(pos, v, ARG(4) || !numbers(v)); RET(DS_OK); }
 IMP(dsound, IDirectSound3DBuffer_GetVelocity) { if (!ARG(1)) { RET(DSERR_INVALIDPARAM); return; } memcpy((void *)GP(ARG(1)), SPACE.vel, 12); RET(DS_OK); }
-IMP(dsound, IDirectSound3DBuffer_SetVelocity) { if (!finite3(c)) { RET(DSERR_INVALIDPARAM); return; } pthread_mutex_lock(&mixer_lock); for (int i = 0; i < 3; i++) SPACE.vel[i] = f32_arg(ARG(1 + i)); space_done(NOTIFY_BUF, ARG(4)); RET(DS_OK); }
+IMP(dsound, IDirectSound3DBuffer_SetVelocity) { float v[3]; vec3_arg(c, v); SPACE_PUT(vel, v, ARG(4) || !numbers(v)); RET(DS_OK); }
 IMP(dsound, IDirectSound3DBuffer_GetConeOrientation) { if (!ARG(1)) { RET(DSERR_INVALIDPARAM); return; } memcpy((void *)GP(ARG(1)), SPACE.cone_dir, 12); RET(DS_OK); }
-IMP(dsound, IDirectSound3DBuffer_SetConeOrientation) { if (!finite3(c)) { RET(DSERR_INVALIDPARAM); return; } pthread_mutex_lock(&mixer_lock); for (int i = 0; i < 3; i++) SPACE.cone_dir[i] = f32_arg(ARG(1 + i)); space_done(NOTIFY_BUF, ARG(4)); RET(DS_OK); }
+IMP(dsound, IDirectSound3DBuffer_SetConeOrientation) { float v[3]; vec3_arg(c, v); SPACE_PUT(cone_dir, v, ARG(4) || !numbers(v)); RET(DS_OK); }
 IMP(dsound, IDirectSound3DBuffer_GetMinDistance) { if (!ARG(1)) { RET(DSERR_INVALIDPARAM); return; } memcpy((void *)GP(ARG(1)), &SPACE.min, 4); RET(DS_OK); }
-IMP(dsound, IDirectSound3DBuffer_SetMinDistance) { float v = f32_arg(ARG(1)); if (!(v > 0)) { RET(DSERR_INVALIDPARAM); return; } pthread_mutex_lock(&mixer_lock); SPACE.min = v; space_done(NOTIFY_BUF, ARG(2)); RET(DS_OK); }
+IMP(dsound, IDirectSound3DBuffer_SetMinDistance) { float v = f32_arg(ARG(1)); if (!(v > 0)) { RET(DSERR_INVALIDPARAM); return; } SPACE_PUT(min, v, ARG(2)); RET(DS_OK); }
 IMP(dsound, IDirectSound3DBuffer_GetMaxDistance) { if (!ARG(1)) { RET(DSERR_INVALIDPARAM); return; } memcpy((void *)GP(ARG(1)), &SPACE.max, 4); RET(DS_OK); }
-IMP(dsound, IDirectSound3DBuffer_SetMaxDistance) { float v = f32_arg(ARG(1)); if (!(v > 0)) { RET(DSERR_INVALIDPARAM); return; } pthread_mutex_lock(&mixer_lock); SPACE.max = v; space_done(NOTIFY_BUF, ARG(2)); RET(DS_OK); }
+IMP(dsound, IDirectSound3DBuffer_SetMaxDistance) { float v = f32_arg(ARG(1)); if (!(v > 0)) { RET(DSERR_INVALIDPARAM); return; } SPACE_PUT(max, v, ARG(2)); RET(DS_OK); }
 IMP(dsound, IDirectSound3DListener_QueryInterface) { M32(R[RSP] + 4) = (u32)(uptr)NOTIFY_BUF; imp_dsound_IDirectSoundBuffer_QueryInterface(c); }
-IMP(dsound, IDirectSound3DListener_AddRef) { RET(++NOTIFY_BUF->refs); }
-IMP(dsound, IDirectSound3DListener_Release) { RET(release(NOTIFY_BUF)); }
+IMP(dsound, IDirectSound3DListener_AddRef) { NotifyObj *o = NOTIFY_OBJ; RET(addref(o->buffer, &o->refs)); }
+IMP(dsound, IDirectSound3DListener_Release) { NotifyObj *o = NOTIFY_OBJ; RET(release(o->buffer, &o->refs)); }
 IMP(dsound, IDirectSound3DListener_GetAllParameters) { u64 p = ARG(1); if (!p || M32(p) < 64) { RET(DSERR_INVALIDPARAM); return; } memcpy((void *)GP(p), &listener_set, 64); RET(DS_OK); }
-IMP(dsound, IDirectSound3DListener_SetAllParameters) { u64 p = ARG(1); if (!p || M32(p) < 64) { RET(DSERR_INVALIDPARAM); return; } pthread_mutex_lock(&mixer_lock); listener_set = *(const Listener *)GP(p); listener_set.size = 64; ear_done(ARG(2)); RET(DS_OK); }
+IMP(dsound, IDirectSound3DListener_SetAllParameters) {
+  u64 p = ARG(1); Listener l;
+  if (!p || M32(p) < 64) { RET(DSERR_INVALIDPARAM); return; }
+  memcpy(&l, (const void *)GP(p), 64); l.size = 64;
+  if (!ear_ok(&l)) { if (rt_trace) rt_log("DirectSound: the listener's SetAllParameters refused"); RET(DSERR_INVALIDPARAM); return; }
+  pthread_mutex_lock(&mixer_lock); listener_set = l; if (!ARG(2)) ear_heard(); pthread_mutex_unlock(&mixer_lock);
+  RET(DS_OK);
+}
 IMP(dsound, IDirectSound3DListener_GetPosition) { if (!ARG(1)) { RET(DSERR_INVALIDPARAM); return; } memcpy((void *)GP(ARG(1)), listener_set.pos, 12); RET(DS_OK); }
-IMP(dsound, IDirectSound3DListener_SetPosition) { if (!finite3(c)) { RET(DSERR_INVALIDPARAM); return; } pthread_mutex_lock(&mixer_lock); for (int i = 0; i < 3; i++) listener_set.pos[i] = f32_arg(ARG(1 + i)); ear_done(ARG(4)); RET(DS_OK); }
+IMP(dsound, IDirectSound3DListener_SetPosition) { float v[3]; vec3_arg(c, v); EAR_PUT(pos, v, ARG(4) || !numbers(v)); RET(DS_OK); }
 IMP(dsound, IDirectSound3DListener_GetVelocity) { if (!ARG(1)) { RET(DSERR_INVALIDPARAM); return; } memcpy((void *)GP(ARG(1)), listener_set.vel, 12); RET(DS_OK); }
-IMP(dsound, IDirectSound3DListener_SetVelocity) { if (!finite3(c)) { RET(DSERR_INVALIDPARAM); return; } pthread_mutex_lock(&mixer_lock); for (int i = 0; i < 3; i++) listener_set.vel[i] = f32_arg(ARG(1 + i)); ear_done(ARG(4)); RET(DS_OK); }
+IMP(dsound, IDirectSound3DListener_SetVelocity) { float v[3]; vec3_arg(c, v); EAR_PUT(vel, v, ARG(4) || !numbers(v)); RET(DS_OK); }
 IMP(dsound, IDirectSound3DListener_GetDistanceFactor) { if (!ARG(1)) { RET(DSERR_INVALIDPARAM); return; } memcpy((void *)GP(ARG(1)), &listener_set.distance, 4); RET(DS_OK); }
-IMP(dsound, IDirectSound3DListener_SetDistanceFactor) { float v = f32_arg(ARG(1)); if (!(v > 0)) { RET(DSERR_INVALIDPARAM); return; } pthread_mutex_lock(&mixer_lock); listener_set.distance = v; ear_done(ARG(2)); RET(DS_OK); }
+// ("The distance factor has a range of DS3D_MINDISTANCEFACTOR to DS3D_MAXDISTANCEFACTOR", FLT_MIN to FLT_MAX: not infinite)
+IMP(dsound, IDirectSound3DListener_SetDistanceFactor) { float v = f32_arg(ARG(1)); if (!(v > 0) || !isfinite(v)) { RET(DSERR_INVALIDPARAM); return; } EAR_PUT(distance, v, ARG(2)); RET(DS_OK); }
 IMP(dsound, IDirectSound3DListener_GetRolloffFactor) { if (!ARG(1)) { RET(DSERR_INVALIDPARAM); return; } memcpy((void *)GP(ARG(1)), &listener_set.rolloff, 4); RET(DS_OK); }
-IMP(dsound, IDirectSound3DListener_SetRolloffFactor) { float v = f32_arg(ARG(1)); if (!(v >= 0 && v <= 10)) { RET(DSERR_INVALIDPARAM); return; } pthread_mutex_lock(&mixer_lock); listener_set.rolloff = v; ear_done(ARG(2)); RET(DS_OK); }
+IMP(dsound, IDirectSound3DListener_SetRolloffFactor) { float v = f32_arg(ARG(1)); if (!(v >= 0 && v <= 10)) { RET(DSERR_INVALIDPARAM); return; } EAR_PUT(rolloff, v, ARG(2)); RET(DS_OK); }
 IMP(dsound, IDirectSound3DListener_GetDopplerFactor) { if (!ARG(1)) { RET(DSERR_INVALIDPARAM); return; } memcpy((void *)GP(ARG(1)), &listener_set.doppler, 4); RET(DS_OK); }
-IMP(dsound, IDirectSound3DListener_SetDopplerFactor) { float v = f32_arg(ARG(1)); if (!(v >= 0 && v <= 10)) { RET(DSERR_INVALIDPARAM); return; } pthread_mutex_lock(&mixer_lock); listener_set.doppler = v; ear_done(ARG(2)); RET(DS_OK); }
+IMP(dsound, IDirectSound3DListener_SetDopplerFactor) { float v = f32_arg(ARG(1)); if (!(v >= 0 && v <= 10)) { RET(DSERR_INVALIDPARAM); return; } EAR_PUT(doppler, v, ARG(2)); RET(DS_OK); }
 IMP(dsound, IDirectSound3DBuffer_GetConeAngles) { if (!ARG(1) || !ARG(2)) { RET(DSERR_INVALIDPARAM); return; } M32(ARG(1)) = SPACE.cone_in; M32(ARG(2)) = SPACE.cone_out; RET(DS_OK); }
-IMP(dsound, IDirectSound3DBuffer_SetConeAngles) { u32 in = (u32)ARG(1), outer = (u32)ARG(2); if (in > outer || outer > 360) { RET(DSERR_INVALIDPARAM); return; } pthread_mutex_lock(&mixer_lock); SPACE.cone_in = in; SPACE.cone_out = outer; space_done(NOTIFY_BUF, ARG(3)); RET(DS_OK); }
+IMP(dsound, IDirectSound3DBuffer_SetConeAngles) { u32 v[2] = {(u32)ARG(1), (u32)ARG(2)}; if (v[0] > v[1] || v[1] > 360) { RET(DSERR_INVALIDPARAM); return; } SPACE_PUT(cone_in, v, ARG(3)); RET(DS_OK); }
 IMP(dsound, IDirectSound3DBuffer_GetConeOutsideVolume) { if (!ARG(1)) { RET(DSERR_INVALIDPARAM); return; } M32(ARG(1)) = (u32)SPACE.cone_volume; RET(DS_OK); }
-IMP(dsound, IDirectSound3DBuffer_SetConeOutsideVolume) { s32 v = (s32)ARG(1); if (v > 0 || v < -10000) { RET(DSERR_INVALIDPARAM); return; } pthread_mutex_lock(&mixer_lock); SPACE.cone_volume = v; space_done(NOTIFY_BUF, ARG(2)); RET(DS_OK); }
+IMP(dsound, IDirectSound3DBuffer_SetConeOutsideVolume) { s32 v = (s32)ARG(1); if (v > 0 || v < -10000) { RET(DSERR_INVALIDPARAM); return; } SPACE_PUT(cone_volume, v, ARG(2)); RET(DS_OK); }
 IMP(dsound, IDirectSound3DBuffer_GetMode) { if (!ARG(1)) { RET(DSERR_INVALIDPARAM); return; } M32(ARG(1)) = SPACE.mode; RET(DS_OK); }
-IMP(dsound, IDirectSound3DBuffer_SetMode) { if (ARG(1) > 2) { RET(DSERR_INVALIDPARAM); return; } pthread_mutex_lock(&mixer_lock); SPACE.mode = (u32)ARG(1); space_done(NOTIFY_BUF, ARG(2)); RET(DS_OK); }
+IMP(dsound, IDirectSound3DBuffer_SetMode) { u32 v = (u32)ARG(1); if (ARG(1) > 2) { RET(DSERR_INVALIDPARAM); return; } SPACE_PUT(mode, v, ARG(2)); RET(DS_OK); }
 IMP(dsound, IDirectSound3DListener_GetOrientation) { if (!ARG(1) || !ARG(2)) { RET(DSERR_INVALIDPARAM); return; } memcpy((void *)GP(ARG(1)), listener_set.front, 12); memcpy((void *)GP(ARG(2)), listener_set.top, 12); RET(DS_OK); }
+// (Wine's tests expect of Windows that a value that is no number is refused here, and so is a front and a top that
+// are parallel or of no length. Those two are taken here, and every source is then heard in the middle (space()))
 IMP(dsound, IDirectSound3DListener_SetOrientation) { // (front x, y, z, top x, y, z, deferred)
   float v[6]; for (int i = 0; i < 6; i++) { v[i] = f32_arg(ARG(1 + i)); if (!isfinite(v[i])) { RET(DSERR_INVALIDPARAM); return; } }
-  pthread_mutex_lock(&mixer_lock); memcpy(listener_set.front, v, 12); memcpy(listener_set.top, v + 3, 12); ear_done(ARG(7)); RET(DS_OK);
+  EAR_PUT(front, v, ARG(7)); RET(DS_OK);
 }
 IMP(dsound, IDirectSound3DListener_CommitDeferredSettings) {
-  pthread_mutex_lock(&mixer_lock); listener = listener_set;
-  for (Buffer *b = buffers; b; b = b->next) if (b->flags & DSBCAPS_CTRL3D) b->space = b->space_set;
+  pthread_mutex_lock(&mixer_lock); ear_heard();
+  for (Buffer *b = buffers; b; b = b->next) if (b->flags & DSBCAPS_CTRL3D) space_heard(b);
   pthread_mutex_unlock(&mixer_lock); RET(DS_OK);
 }
 
@@ -533,8 +646,6 @@ u32 rt_dsound_class(Cpu *c, u64 clsid, u64 iid, u64 out) {
   (void)c;
   if (!com_is_iid(clsid, "47d4d946-62e8-11cf-93bc-444553540000") && !com_is_iid(clsid, "3901cc3f-84b5-4fa4-ba35-aa8172b8a09b")) return 0x80040154u;
   if (!com_is_iid(iid, IID_IDirectSound_text) && !com_is_iid(iid, IID_IDirectSound8_text) && !com_is_iid(iid, IID_IUnknown_text)) return E_NOINTERFACE;
-  Device *d = (Device *)GP(com_new("dsound", &device_interface, sizeof(Device)));
-  d->refs = 1; MP(out) = (gptr)(uptr)d;
-  start_output();
+  MP(out) = new_device(com_is_iid(clsid, "3901cc3f-84b5-4fa4-ba35-aa8172b8a09b"));   // CLSID_DirectSound8
   return DS_OK;
 }

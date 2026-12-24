@@ -107,11 +107,16 @@ Adding an instruction is one `form(...)` line in `gen.py` and, if the manual's o
 The same test for the lifter's 32-bit path, against this machine's CPU in 32-bit mode, with no prover
 (`tests/run.sh insn32`):
 
-- `gen32.py`: 2,102 forms of 8, 16 and 32 bits (gen.py's helpers; `rcl`, `rcr`, `loop` and `jecxz` among them), 267 of
+- `gen32.py`: 2,110 forms of 8, 16 and 32 bits (gen.py's helpers; `rcl`, `rcr`, `loop` and `jecxz` among them), 267 of
   them x87 (one `x87(...)` line each: the control word the states start from, 0x27F, 0x07F or 0xE7F, and what ST(0) to
   ST(3) and `SLOT`, 16 bytes of the window, hold), 416 on memory: addressing modes, the integer groups on a memory
-  operand, the stack (`push`, `pop`, `pushad`, `popad`, `enter`, `leave`, `call` and `ret`), the string instructions
-  with DF both ways, `xchg`, `xadd`, `cmpxchg` and the `lock` forms. The flags go in by `cmp ebp, 0x80000000; sahf` and
+  operand, the stack (`push`, `pop`, `pushad`, `popad`, `enter`, `leave`, `call` and `ret`, the flags pushed and popped
+  in 16 bits), the string instructions with DF both ways, `xchg`, `xadd`, `cmpxchg` and the `lock` forms. The last 8 are
+  the flags' other bits through `popfw` and `popfd` (the upper half that `popfw` leaves, DF set and cleared, NT popped
+  with bits 12 to 15, the test for an 80286) and a segment register read into a register of 32 and of 16 bits and into
+  memory (GS, whose selector is 0 here as in a Windows program; the other selectors' values are the system's and are not
+  checked). They come last because a form's states are told by its place: one put before another would change that
+  one's. The flags go in by `cmp ebp, 0x80000000; sahf` and
   come out by `mov ebp, eax; lahf; seto al`. `SET` says what a form's registers hold (an address in the memory window, a
   count, a bit offset; the kinds are `native32.c`'s `state`). `le` writes the assembled bytes into a DOS extender's
   program (LE) at the PE32's addresses.

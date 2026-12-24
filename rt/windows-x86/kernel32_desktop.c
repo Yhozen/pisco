@@ -283,17 +283,7 @@ IMP(kernel32, GetProfileStringA) { // win.ini has nothing: the default (app, key
   if (!cap) { RET(0); return; } if (n >= cap) n = cap - 1;
   memcpy(GSTR(ARG(3)), d, n); GSTR(ARG(3))[n] = 0; RET(n);
 }
-IMP(kernel32, CopyFileA) { // (from, to, fail if it exists)
-  u32 err = 0; VFile *in = vfs_open(GSTR(ARG(0)), 0x80000000u, 3, &err);
-  if (!in) { SET_LAST_ERROR(err ? err : 2); RET(0); return; }
-  VFile *out = vfs_open(GSTR(ARG(1)), 0x40000000u, ARG(2) ? 1 : 2, &err);   // CREATE_NEW or CREATE_ALWAYS
-  if (!out) { vfs_close(in); SET_LAST_ERROR(err ? err : 5); RET(0); return; }
-  char buf[65536]; s64 n;
-  int full = 0; while (!full && (n = vfs_read(in, buf, sizeof buf)) > 0) full = vfs_write(out, buf, (u64)n) < 0;
-  vfs_close(in); vfs_close(out);
-  if (full) { SET_LAST_ERROR(112); RET(0); return; }   // ERROR_DISK_FULL: no room for the copy
-  RET(1);
-}
+IMP(kernel32, CopyFileA) { u32 e = vfs_copy(GSTR(ARG(0)), GSTR(ARG(1)), ARG(2) != 0); if (e) SET_LAST_ERROR(e); RET(e == 0); }   // (from, to, fail if it exists)
 IMP(kernel32, SetErrorMode) { static u32 mode; u32 old = mode; mode = (u32)ARG(0); RET(old); }
 IMP(kernel32, SetConsoleCtrlHandler) { RET(1); }
 IMP(kernel32, lstrcatA) { strcat(GSTR(ARG(0)), GSTR(ARG(1))); RET(ARG(0)); }

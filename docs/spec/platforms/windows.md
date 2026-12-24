@@ -42,9 +42,10 @@ folder `GetTempPath` and the environment (`TEMP`, `TMP`) name is outside the use
 `Local Settings\Temp` and `AppData\Local\Temp` are left out of them.
 
 - **When.** A file is kept, whole, when the app closes it after opening it for writing, when the app renames it
-  (under its new name; the old name is kept no longer), and at the process's end when it is still open. A file the
-  app deletes is kept no longer. The app does not wait for the host: a host may store the file after the call
-  returns.
+  or a folder above it (under its new name; the old name is kept no longer), and at the process's end when it is
+  still open. A file renamed onto its own name is kept as it was. A file the app deletes is kept no longer, whether
+  by its name or with its handle (`FILE_FLAG_DELETE_ON_CLOSE`, `FileDispositionInfo`). The app does not wait for the
+  host: a host may store the file after the call returns.
 - **When it cannot be kept** (the browser's storage is full), the app is not told: it has gone on. The page tells the
   player, in a line over the picture that stays, in full screen too, until the file is stored. It tries again before
   the next thing the app writes or removes, and once by itself 20 seconds later. The file kept before stays as it was.
@@ -57,7 +58,9 @@ folder `GetTempPath` and the environment (`TEMP`, `TMP`) name is outside the use
   host: the app's reads are answered from there ([host.md](../host.md): `store_read_at`; small reads from 64 KiB asked
   at once for the open file), and the
   file is copied into the app's memory only when the app opens it for writing without emptying it, or renames it
-  (`store_read`). So a game's many saves cost a 32-bit program no memory for being listed. Node reads from the
+  or a folder above it (`store_read`). When the app's memory has no block for its bytes the host is not asked: the
+  open or the rename fails (`ERROR_NOT_ENOUGH_MEMORY`) and the file stays as it is kept; it can still be read. So a
+  game's many saves cost a 32-bit program no memory for being listed. Node reads from the
   `SW_SAVES` folder, as the file is then: nothing else should write there while the app runs. The page holds the
   bytes itself, once, outside the app's memory.
 - **Its time.** A kept file has the time the host stored it, which is when the app closed or renamed it ([host.md](../host.md):

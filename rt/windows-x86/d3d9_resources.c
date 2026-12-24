@@ -386,7 +386,8 @@ IMP(d3d9, IDirect3DDevice9_GetRenderTargetData) {
   RET(D3D_OK);
 }
 // StretchRect(source, RECT * or null, destination, RECT * or null, filter: none 0, point 1, linear 2): between surfaces
-// of the default pool, onto a render target. (Depth buffers are copied whole only; nothing here has asked for that yet.)
+// of the default pool, onto a render target, or from one off-screen plain surface to another without stretching.
+// (Depth buffers are copied whole only; nothing here has asked for that yet.)
 static int whole_or(const Surface9 *s, u64 rect, Rect9 *r) {
   *r = rect ? *(const Rect9 *)GP(rect) : (Rect9){0, 0, (s32)s->desc.width, (s32)s->desc.height};
   return r->left >= 0 && r->top >= 0 && r->left < r->right && r->top < r->bottom && (u32)r->right <= s->desc.width && (u32)r->bottom <= s->desc.height;
@@ -395,7 +396,18 @@ IMP(d3d9, IDirect3DDevice9_StretchRect) {
   STAT(device_StretchRect); Surface9 *a = (Surface9 *)GP(ARG(1)), *b = (Surface9 *)GP(ARG(3)); Rect9 from, to;
   if (!ARG(1) || !ARG(3) || a == b || a->desc.pool != POOL_DEFAULT || b->desc.pool != POOL_DEFAULT || a->locked || b->locked || ARG(5) > 2 || !whole_or(a, ARG(2), &from) || !whole_or(b, ARG(4), &to)) { RET(D3DERR_INVALIDCALL); return; }
   if ((a->desc.usage | b->desc.usage) & USAGE_DEPTHSTENCIL) { com_unsure("Direct3D 9: StretchRect of a depth buffer is not implemented"); RET(D3DERR_INVALIDCALL); return; }
-  if (!(b->desc.usage & USAGE_RENDERTARGET)) { RET(D3DERR_INVALIDCALL); return; }
+  if (!(b->desc.usage & USAGE_RENDERTARGET)) {
+    // The one copy onto what is no render target that a Direct3D 9 driver has ("IDirect3DDevice9::StretchRect", the
+    // table without stretching): from an off-screen plain surface to another, the two rectangles of one size. Both
+    // keep their pixels in memory, and the copy is of those. Everything else onto such a surface is the app's mistake.
+    int plain = a->o.kind == K_SURFACE && b->o.kind == K_SURFACE && !a->o.container && !b->o.container && !a->desc.usage && !b->desc.usage;
+    u32 w = (u32)(from.right - from.left), h = (u32)(from.bottom - from.top);
+    if (!plain || w != (u32)(to.right - to.left) || h != (u32)(to.bottom - to.top)) { RET(D3DERR_INVALIDCALL); return; }
+    if (a->desc.format != b->desc.format) { com_unsure("Direct3D 9: StretchRect between off-screen plain surfaces of formats %u and %u is not implemented", a->desc.format, b->desc.format); RET(D3DERR_INVALIDCALL); return; }
+    const Format9 *f = d3d9_format(a->desc.format);
+    if (f->block && (((u32)from.left | (u32)from.top | (u32)to.left | (u32)to.top) % f->block || (w % f->block && (u32)from.right != a->desc.width) || (h % f->block && (u32)from.bottom != a->desc.height))) { RET(D3DERR_INVALIDCALL); return; }
+    copy_pixels(b, (u32)to.left, (u32)to.top, a, (u32)from.left, (u32)from.top, w, h); RET(D3D_OK); return;
+  }
   if (rt_gpu_ring && !d3d9_gpu_stretch(a, &from, b, &to, ARG(5) == 2)) com_unsure("Direct3D 9: StretchRect from format %u to format %u is not drawn", a->desc.format, b->desc.format);
   RET(D3D_OK);
 }
@@ -591,8 +603,11 @@ IMP(d3d9, IDirect3DPixelShader9_GetDevice) { STAT(pixelshader_GetDevice); RET(ge
 IMP(d3d9, IDirect3DPixelShader9_GetFunction) { STAT(pixelshader_GetFunction); RET(get_function(c, (Shader9 *)SELF)); }
 
 // ---- the buffers of the UP draws: the device's own, invisible to the app (no reference of its changes), grown
-// as needed and written whole for each draw (a DISCARD: the back end may hand out new storage)
-Buffer9 *d3d9_up_buffer(Device9 *d, int which, const void *src, u32 bytes, u32 format) {
+// as needed. A draw's bytes go after the last draw's (*at: where, a multiple of 4), as an app's own NOOVERWRITE
+// lock would put them: the draws before it in the frame still read theirs. When they no longer fit they go to the
+// start again with a DISCARD (the back end may hand out new storage). Written whole at the start with a DISCARD for
+// every draw, the page made and destroyed a GPU buffer of the buffer's whole size for each draw after a frame's first.
+Buffer9 *d3d9_up_buffer(Device9 *d, int which, const void *src, u32 bytes, u32 format, u32 *at) {
   Buffer9 *b = d->up[which];
   if (!b || b->size < bytes) {
     u32 size = 1u << 16; while (size < bytes) size *= 2;
@@ -600,10 +615,13 @@ Buffer9 *d3d9_up_buffer(Device9 *d, int which, const void *src, u32 bytes, u32 f
     b = (Buffer9 *)GP(com_new("d3d9", which ? &IDirect3DIndexBuffer9_interface : &IDirect3DVertexBuffer9_interface, sizeof(Buffer9)));
     b->o.kind = which ? K_INDEXBUFFER : K_VERTEXBUFFER; b->o.device = d; b->o.refs = 1;
     b->usage = USAGE_DYNAMIC; b->pool = POOL_DEFAULT; b->size = size; b->bits = calloc(1, size);
-    d->up[which] = b;
+    d->up[which] = b; d->up_end[which] = 0;
   }
+  u32 from = (d->up_end[which] + 3) & ~3u, fits = from && from + bytes <= b->size;
+  if (!fits) from = 0;
   b->format = format;
-  memcpy(b->bits, src, bytes); b->dirty++;
-  d3d9_gpu_buffer_locked(b, 0, bytes, LOCK_DISCARD);
+  memcpy(b->bits + from, src, bytes); b->dirty++;
+  d3d9_gpu_buffer_locked(b, from, bytes, fits ? LOCK_NOOVERWRITE : LOCK_DISCARD);
+  d->up_end[which] = from + bytes; *at = from;
   return b;
 }

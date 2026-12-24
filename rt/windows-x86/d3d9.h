@@ -135,6 +135,7 @@ struct Device9 {
   Declaration9 *fvf_declarations;         // the declarations made for FVF codes: the device's, kept until it goes
   u32 software_vp; s32 cursor_x, cursor_y; u32 cursor_shown;
   Buffer9 *up[2];                         // DrawPrimitiveUP's vertices and DrawIndexedPrimitiveUP's indices: the device's own buffers
+  u32 up_end[2];                          // ... and where the last draw's bytes end in each: the next draw's go after them
 };
 
 // ---- shared helpers ----
@@ -175,7 +176,7 @@ void d3d9_gpu_buffer_locked(Buffer9 *b, u32 offset, u32 size, u32 flags);   // a
 void d3d9_gpu_release(Object9 *o);                 // the object is going: so is what it has on the GPU
 int d3d9_gpu_read(Surface9 *s, u8 *dst, u32 pitch);   // a render target's pixels from the GPU into `dst` (0: it has none there)
 // d3d9_resources.c: the device's buffer for a UP draw's vertices (0) or indices (1), holding `bytes` from `src`
-Buffer9 *d3d9_up_buffer(Device9 *d, int which, const void *src, u32 bytes, u32 format);
+Buffer9 *d3d9_up_buffer(Device9 *d, int which, const void *src, u32 bytes, u32 format, u32 *at);   // *at: the offset the bytes are at
 void d3d9_gpu_shot(const char *name);              // a session's checkpoint: the host saves the frame presented last
 void d3d9_gpu_stats(void);                         // logs how many shaders, pipelines and draws there were
 void d3d9_gpu_shader_gone(Shader9 *s);              // it is released

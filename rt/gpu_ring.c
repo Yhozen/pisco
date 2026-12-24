@@ -66,9 +66,20 @@ void rt_gpu_present(u32 resource, u64 token, u32 interval) { // D3D12's PresentX
   // three frames in flight at most (DXGI's default maximum frame latency): wait until the GPU has run the frame three
   // before this one. vkQuake: 2 frames, 653 frames a second; 3, with web/gpu/backend.js's EARLY 24, 746 (1 measured as
   // 2, and 3 with EARLY 8 slower: most of its fences then waited for the GPU)
-  // One, while the GPU is what the app waits for, and long: more than 20 ms in each of the last 4 presents. The GPU has
-  // its next frame either way, and what the player does shows two frames sooner (a third of a second each where a
-  // software renderer draws San Andreas). Three again after 4 presents that waited less than 10 ms
+  // One, while the GPU is what the app waits for, and far behind: more than 100 ms in each of the last 4 presents.
+  // The GPU then has its next frame either way, and what the player does shows two frames sooner (a third of a
+  // second each where a software renderer draws San Andreas). Three again after 4 presents that waited less than
+  // 50 ms. (It was 20 ms and 10 ms. The wait is for the page's work on the frame as well as the GPU's, and where the
+  // app and the page together take longer than the GPU, one in flight leaves the GPU idle between frames: in a model
+  // of the three, app 24 ms, page 15 ms, GPU 25 ms, a spell of slow frames left the app at 38.7 ms a frame where
+  // three in flight gave 25.0, with no way back, since at one in flight the wait holds the page's time too. With
+  // 100 ms and 50 ms no case of 616, page up to 50 ms and GPU up to 300 ms, was more than 3 % slower than with three.
+  // A second model, a reviewer's, where the page begins a frame's work at its present: none of the 616 with times that
+  // vary by 5 % or 15 %; with exact times the 9 whose page takes just 50 ms, the wait then being 50 ms and not less.
+  // There is still no way back where the page itself needs more than 50 ms a frame, the wait at one in flight holding
+  // all of it: of 441 such cases, page 55 to 150 ms, 49 were more than 3 % slower than with three, the worst 137.6 ms
+  // a frame against 100.0 (app 75 ms, page 100, GPU 100). A frame takes 60 ms and more there with three as well.
+  // Neither model is kept in the repository, and no app was measured with these numbers.)
   static u32 ahead = 3, streak; double t0 = 0;
   while (__atomic_load_n(&ring[GPU_H_PRESENTS], __ATOMIC_ACQUIRE) + ahead < presents) {
     u32 e = __atomic_load_n(&ring[GPU_H_EPOCH], __ATOMIC_ACQUIRE);
@@ -77,7 +88,7 @@ void rt_gpu_present(u32 resource, u64 token, u32 interval) { // D3D12's PresentX
     __builtin_wasm_memory_atomic_wait32((int *)&ring[GPU_H_EPOCH], (int)e, 100000000);
   }
   double waited = t0 ? host_now_us() - t0 : 0;
-  streak = (ahead == 3 ? waited > 20000 : waited < 10000) ? streak + 1 : 0;
+  streak = (ahead == 3 ? waited > 100000 : waited < 50000) ? streak + 1 : 0;
   if (streak == 4) { ahead = 4 - ahead; streak = 0; if (rt_trace) rt_log("present %u: %u in flight at most, the GPU %s", presents, ahead, ahead == 1 ? "behind" : "keeping up"); }
 }
 // the word that says how far guest memory is written: a back end that keeps none has written it all when the tail moves.

@@ -1,7 +1,7 @@
 {
  "schema": 1,
  "app": "gta-san-andreas",
- "about": "Start Game, New Game, the first scenes skipped with Return, then forward out of the first alley onto the street. For SW_CLOCK=40000: the game's own frame limiter lets a frame through every 40 ms.",
+ "about": "Start Game, New Game, the first scenes skipped with Return, then forward out of the first alley onto the street. For SW_CLOCK=40000: the game's own frame limiter lets a frame through every 40 ms. Keys and waits only: a checkpoint is logged when its time comes, whatever the game shows, so a person reads its frame and its picture (docs/gta-san-andreas.md, Running it).",
  "steps": [
   {"wait": 12000},
   {"focus": true},

@@ -29,6 +29,25 @@ wchar16 *rt_widen_guest(const char *s) {
   for (size_t i = 0; i <= n; i++) o[i] = (u8)s[i];
   return o;
 }
+// The other way from rt_narrow: UTF-8 as UTF-16 (a name of the file system's, which rt_narrow made of what a W
+// function was given: one unit for each sequence of up to three bytes, a pair for four). A byte that starts no
+// sequence (a name an ANSI program gave as bytes) is a unit by itself. Into `out`, at most `cap` units with the zero
+// that ends it; how many units the text is, without the zero
+size_t rt_widen(const char *s, wchar16 *out, size_t cap) {
+  const u8 *p = (const u8 *)s; size_t n = 0;
+#define UNIT(u) do { if (n + 1 < cap) out[n] = (wchar16)(u); n++; } while (0)
+  while (*p) {
+    u32 b = p[0], cp;
+    if (b >= 0xC2 && b < 0xE0 && (p[1] & 0xC0) == 0x80) { UNIT((b & 0x1F) << 6 | (p[1] & 0x3F)); p += 2; }
+    else if ((b & 0xF0) == 0xE0 && (p[1] & 0xC0) == 0x80 && (p[2] & 0xC0) == 0x80 && (cp = (b & 0x0F) << 12 | (p[1] & 0x3F) << 6 | (p[2] & 0x3F)) >= 0x800) { UNIT(cp); p += 3; }
+    else if ((b & 0xF8) == 0xF0 && (p[1] & 0xC0) == 0x80 && (p[2] & 0xC0) == 0x80 && (p[3] & 0xC0) == 0x80
+             && (cp = (b & 0x07) << 18 | (p[1] & 0x3F) << 12 | (p[2] & 0x3F) << 6 | (p[3] & 0x3F)) >= 0x10000 && cp < 0x110000) { UNIT(0xD800 + ((cp - 0x10000) >> 10)); UNIT(0xDC00 + ((cp - 0x10000) & 0x3FF)); p += 4; }
+    else { UNIT(b); p++; }
+  }
+#undef UNIT
+  if (cap) out[n < cap ? n : cap - 1] = 0;
+  return n;
+}
 
 // ---- files ----
 int rt_file_write(int fd, const void *p, u32 n) { u32 done = 0; while (done < n) { ssize_t k = write(fd, (const char *)p + done, n - done); if (k <= 0) return done ? (int)done : -1; done += (u32)k; } return (int)done; }
@@ -1022,10 +1041,10 @@ IMP(msvcrt, fgets) { // (buffer, size, stream): a line with its '\n', or what is
 IMP(msvcrt, clearerr) { Stream *s = FILEARG(0); if (s) s->eof = s->err = 0; }
 // ---- the process's folder and environment: the current folder is the runtime's (GetCurrentDirectoryW's) ----
 IMP(msvcrt, _wgetcwd) { // (buffer or 0, size)
-  char d[1024]; vfs_cwd(d, sizeof d); u64 l = strlen(d), b = ARG(0);
+  char d[1024]; wchar16 w[1024]; vfs_cwd(d, sizeof d); u64 l = rt_widen(d, w, 1024), b = ARG(0);
   if (!b) b = (uptr)malloc(2 * (l + 1 > ARG(1) ? l + 1 : ARG(1)));
   else if (ARG(1) <= l) { M32(THREAD(c)->teb + TEB_ERRNO) = 34; RET(0); return; }
-  for (u64 i = 0; i <= l; i++) M16(b + 2 * i) = (u8)d[i];
+  memcpy((void *)GP(b), w, 2 * (l + 1));
   RET(b);
 }
 IMP(msvcrt, _wgetenv_s) { if (ARG(0)) M64(ARG(0)) = 0; if (ARG(1) && ARG(2)) M16(ARG(1)) = 0; RET(0); }   // (&length, buffer, size, name): no variables are set

@@ -53,6 +53,9 @@ void start(void) {   // (the entry point: build.sh)
   pp.BackBufferWidth = W; pp.BackBufferHeight = H; pp.BackBufferFormat = D3DFMT_X8R8G8B8; pp.BackBufferCount = 1; pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
   pp.hDeviceWindow = hwnd; pp.Windowed = FALSE; pp.FullScreen_RefreshRateInHz = 60; pp.PresentationInterval = D3DPRESENT_INTERVAL_IMMEDIATE;
   check(IDirect3D9_CreateDevice(d3d, D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, hwnd, D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &dev), "CreateDevice");
+  // (the display's mode is the one the full-screen device set: the back buffer's size)
+  D3DDISPLAYMODE mode = {0}, adapter = {0}; check(IDirect3DDevice9_GetDisplayMode(dev, 0, &mode), "GetDisplayMode"); check(IDirect3D9_GetAdapterDisplayMode(d3d, D3DADAPTER_DEFAULT, &adapter), "GetAdapterDisplayMode");
+  sprintf(line, "d3d9interval: the display's mode %ux%u (the adapter's %ux%u), the back buffer %dx%d\n", mode.Width, mode.Height, adapter.Width, adapter.Height, W, H); out(line);
   run("D3DPRESENT_INTERVAL_IMMEDIATE", D3DPRESENT_INTERVAL_IMMEDIATE, 60, 0);
   run("D3DPRESENT_INTERVAL_DEFAULT", D3DPRESENT_INTERVAL_DEFAULT, 30, 0);
   run("D3DPRESENT_INTERVAL_ONE", D3DPRESENT_INTERVAL_ONE, 30, 0);

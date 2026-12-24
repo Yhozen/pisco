@@ -526,3 +526,6 @@ written from a key): the runtime reads it at the app's first pass and makes the 
 
 A pipeline with a shader of the app's is made when the app creates that shader. `SW_D3D9_PIPELINES=1` logs a run's
 record as it ends, and `node tools/d3d9-record.mjs <log>... > pipelines.txt` makes one record of the logs of many runs.
+
+The page does not read this form, and the runtime does not read the page's. A recipe ships the one that its base
+and libraries read, and a builder refuses a form that nothing of the app reads ([recipe.md](recipe.md#shaders)).

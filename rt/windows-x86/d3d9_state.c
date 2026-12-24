@@ -378,8 +378,8 @@ IMP(d3d9, IDirect3DDevice9_DrawPrimitiveUP) { // (primitive type, primitive coun
   if ((!s->declaration && !s->fvf) || !vertices_of(type, (u32)ARG(2)) || !ARG(2) || !ARG(3) || !ARG(4)) { RET(D3DERR_INVALIDCALL); return; }
   if (d3d9_stats) draw_stats(d, "draw DrawPrimitiveUP fvf", "draw DrawPrimitiveUP vertexblend", "draw DrawPrimitiveUP lights", "draw DrawPrimitiveUP target");
   u32 stride = (u32)ARG(4), bytes = vertices_of(type, (u32)ARG(2)) * stride;
-  Buffer9 *vb = d3d9_up_buffer(d, 0, (const void *)GP(ARG(3)), bytes, FMT_VERTEXDATA);
-  bind((Object9 **)&s->streams[0].buffer, &vb->o); s->streams[0].offset = 0; s->streams[0].stride = stride;
+  u32 at; Buffer9 *vb = d3d9_up_buffer(d, 0, (const void *)GP(ARG(3)), bytes, FMT_VERTEXDATA, &at);
+  bind((Object9 **)&s->streams[0].buffer, &vb->o); s->streams[0].offset = at; s->streams[0].stride = stride;
   d3d9_gpu_draw(d, type, 0, 0, (u32)ARG(2), 0);
   bind((Object9 **)&s->streams[0].buffer, 0); s->streams[0].offset = s->streams[0].stride = 0;
   RET(D3D_OK);
@@ -391,10 +391,11 @@ IMP(d3d9, IDirect3DDevice9_DrawIndexedPrimitiveUP) { // (primitive type, lowest 
   if (d3d9_stats) draw_stats(d, "draw DrawIndexedPrimitiveUP fvf", "draw DrawIndexedPrimitiveUP vertexblend", "draw DrawIndexedPrimitiveUP lights", "draw DrawIndexedPrimitiveUP target");
   // (vertices from index 0: the lowest index plus the count of vertices is how many the indices can reach)
   u32 stride = (u32)ARG(8), isize = ARG(6) == FMT_INDEX16 ? 2 : 4;
-  Buffer9 *vb = d3d9_up_buffer(d, 0, (const void *)GP(ARG(7)), ((u32)ARG(2) + (u32)ARG(3)) * stride, FMT_VERTEXDATA);
-  Buffer9 *ib = d3d9_up_buffer(d, 1, (const void *)GP(ARG(5)), vertices_of(type, (u32)ARG(4)) * isize, (u32)ARG(6));
-  bind((Object9 **)&s->streams[0].buffer, &vb->o); s->streams[0].offset = 0; s->streams[0].stride = stride; bind((Object9 **)&s->indices, &ib->o);
-  d3d9_gpu_draw(d, type, 0, 0, (u32)ARG(4), 1);
+  u32 at, first;   // (where the vertices are, as the stream's offset, and the indices, as the draw's first index: a multiple of 4 bytes is a whole index)
+  Buffer9 *vb = d3d9_up_buffer(d, 0, (const void *)GP(ARG(7)), ((u32)ARG(2) + (u32)ARG(3)) * stride, FMT_VERTEXDATA, &at);
+  Buffer9 *ib = d3d9_up_buffer(d, 1, (const void *)GP(ARG(5)), vertices_of(type, (u32)ARG(4)) * isize, (u32)ARG(6), &first);
+  bind((Object9 **)&s->streams[0].buffer, &vb->o); s->streams[0].offset = at; s->streams[0].stride = stride; bind((Object9 **)&s->indices, &ib->o);
+  d3d9_gpu_draw(d, type, 0, first / isize, (u32)ARG(4), 1);
   bind((Object9 **)&s->streams[0].buffer, 0); s->streams[0].offset = s->streams[0].stride = 0; bind((Object9 **)&s->indices, 0);
   RET(D3D_OK);
 }

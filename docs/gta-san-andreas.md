@@ -68,6 +68,22 @@ SW_STRICT=1 SW_CLOCK=40000 target/release/pisco run out/images/gta-san-andreas -
 `SW_CLOCK=40000` and not 16667: the game's own frame limiter lets a frame through every 40 ms, and on a clock that
 moves less a frame it reads the clock thousands of times.
 
+What that run checks, and what it does not. The session is keys and waits ([spec/sessions.md](spec/sessions.md)):
+Return twice at the menu, Return in each of the first scenes, then forward. A wait ends when the session's clock has
+passed it, and a checkpoint is logged then, with its frame, whatever the game shows. After the last step the runtime
+ends the run with status 0. So a run whose menu was not up after 12 s, or whose new game stopped at a black picture,
+logs the same five checkpoints and `session done: 21 steps`. The run fails in three ways. With `SW_STRICT=1` it stops
+at a call the runtime does not answer. It stops at a trap. And in Node its status after the last step is 119, not 0,
+when the null GPU back end found a Direct3D 9 record that WebGPU would refuse (a pipeline whose vertex layout is not
+its shader's, a draw without its pipeline's bindings): the first ten are logged, each a line `pisco: gpu: ...`, and
+the line `pisco: gpu (null back end): ...` at the end of the run ends `0 of the records were inconsistent` when there
+were none. That check is of the records the game sent, not of its picture: none of the three looks at the picture.
+Whether the game got to the street is read by a person, from the frame of each checkpoint against the numbers above
+(301 and 974, then 2,247 to 2,251, 2,695 to 2,702 and 3,145 to 3,152) and from the pictures in Chrome. Nothing
+records those frames in the recipe (Tag's and Narbacular Drop's sessions have a `traces/` file that a step compares)
+and no step of `tests/run.sh` runs the session: the game's level is "builds" ([status.md](status.md#levels)). The
+waits are for this clock. Without `SW_CLOCK` they are the host's time, and the keys may come before the menu does.
+
 | Measured on 4 cores, with no GPU | |
 |---|---|
 | Node, null GPU, start to `street-later` | 3,148 frames in 13.8 s |
@@ -96,7 +112,9 @@ worth of CPU, with parts left out in turn:
   ([rendering.md](rendering.md#direct3d-9-and-opengl)). A run to the street then had 2 left to make at a draw.
 - **Its shadow volumes**, a third of its triangles, change no colour, and are drawn without writing any.
 - **Its anisotropic filtering**, 16 times in 860 of the draws, is the one costly thing without a GPU: `aniso=1`.
-- **Two frames less of delay** where the GPU is behind (`rt/gpu_ring.c`), at the same frame rate.
+- **Two frames less of delay** where the GPU is far behind, a present waiting more than 100 ms for it
+  (`rt/gpu_ring.c`): at the same frame rate there. It was 20 ms: in a model of the app, the page and the GPU that cost
+  frame rate where the app and the page together take longer than the GPU, with no way back.
 
 ### The frame rate
 
@@ -138,7 +156,7 @@ game's settings as they come (its limiter on), its archives in the browser befor
 | in the game | 26 frames a second, the limiter's |
 | in its menu, which has no limit | 6,000 to 7,200 frames a second |
 | frames more than 50 ms after the one before | 36 of 52,383; the longest 199 ms |
-| pipelines | 491, all asked for ahead of their draw |
+| pipelines | 491 made. (The count then said all were asked for ahead of their draw: it counted one whose record came just before its draw as ahead.) |
 | draws that waited for theirs all the same | 90, for 1.08 s together; the longest 95 ms |
 | WebGPU errors | none |
 

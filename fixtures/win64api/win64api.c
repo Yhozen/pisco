@@ -7,7 +7,9 @@
 // locks, module names, folders, the registry, the debugger's search path, its priority, the memory installed), devices and
 // a network that are not there (HID, WinINet, the IP helper, the Network List Manager), a class COM does not know, what a program with libuv in it or an older one asks for
 // besides (letters made small or large, sockets no one is connected to, WinHTTP's proxy settings, a DLL's name that ends in another's, the folders' ANSI
-// names, a file's times, a shader's input signature), what its start asks of its window and the
+// names, a file's times, a shader's input signature, files by their names: the current folder, full names, a file
+// copied or renamed onto itself, a folder renamed, a file deleted or renamed by its handle), a write at a place as
+// Rust's library asks for it (NtWriteFile's ByteOffset), what its start asks of its window and the
 // devices (a window's placement, an icon, the cursor, raw input's device names, the timer's periods), the screen as
 // DXGI's output and user32's monitor (one screen, by one handle), and its own version resource through version.dll, as
 // the game reads its exe's at its start.
@@ -593,11 +595,120 @@ static void proxy_and_signature(void) {
   if (blob) ID3D10Blob_Release(blob);
 }
 
-// `win64api.exe answers`: these three alone, whose lines are the same on Windows (.github/workflows/answers-windows.yml)
+// What a program asks of the file system by name (rt/vfs.c, rt/files.c): the current folder and the names that depend
+// on it, GetFullPathName, the W forms with a letter beyond ASCII, a file copied or renamed onto itself, a handle that
+// appends, a folder renamed with its file, a file deleted or renamed by its handle. In the current folder and in the
+// user's Documents (on a drive's other folders, for the runtime), every file removed again. From Microsoft's pages:
+// GetCurrentDirectory's and GetFullPathName's return values, "If lpBuffer refers to a directory and not a file,
+// lpFilePart receives zero", "If you specify "U:" the path returned is the current directory on the "U:\" drive",
+// the trimming of dots and spaces (.NET's "File path formats on Windows systems", which names GetFullPathName),
+// "The current directory for a process is locked while the process is executing. That prevents the directory from
+// being deleted, moved, or renamed", RemoveDirectory's "must specify an empty directory", MoveFile "including its
+// children", MoveFileEx's "If lpNewFileName names an existing directory, an error is reported", and of
+// FILE_APPEND_DATA "write operations will not overwrite existing data if this flag is specified without
+// FILE_WRITE_DATA". Not on a page, and as Windows is known to answer: the sharing violation (32) for the current
+// folder and for a file copied onto itself, 0 for an empty name
+static BOOL same_w(const WCHAR *a, const WCHAR *b) { while (*a && *a == *b) { a++; b++; } return *a == *b; }
+static void put_file(const WCHAR *name, const char *text) { DWORD n; HANDLE f = CreateFileW(name, GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0); WriteFile(f, text, lstrlenA(text), &n, 0); CloseHandle(f); }
+static const char *holds(const WCHAR *name, const char *text) {   // whether the file holds this text, or is not there
+  char b[64]; DWORD n = 0; HANDLE f = CreateFileW(name, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0);
+  if (f == INVALID_HANDLE_VALUE) return "not there";
+  ReadFile(f, b, 63, &n, 0); b[n] = 0; CloseHandle(f);
+  return lstrcmpA(b, text) ? "no" : "yes";
+}
+static const char *there(const WCHAR *name) { return GetFileAttributesW(name) == INVALID_FILE_ATTRIBUTES ? "gone" : "there"; }
+static void files(void) {
+  // the current folder, and the names that start there
+  static char s0[MAX_PATH], s1[MAX_PATH], want[MAX_PATH + 40], b[MAX_PATH + 40]; char small[4] = "###", *part = 0; DWORD e1, e2, e3;   // static: no stack probe without a C runtime
+  GetCurrentDirectoryA(MAX_PATH, s0); CreateDirectoryA("w64api-dir", 0); put_file(L"w64api-dir\\in.txt", "inside");
+  BOOL c1 = SetCurrentDirectoryA("w64api-dir"); DWORD n1 = GetCurrentDirectoryA(MAX_PATH, s1), n2 = GetCurrentDirectoryA(4, small);
+  sprintf(want, "%s%sw64api-dir", s0, s0[lstrlenA(s0) - 1] == '\\' ? "" : "\\");
+  WCHAR with_drive[] = L"C:in.txt"; with_drive[0] = (WCHAR)s0[0];
+  sprintf(line, "SetCurrentDirectoryA to a folder made in the current one: %d; GetCurrentDirectoryA: %s, %s; in 4 characters: %s; a file in it by its name alone: %s; with the drive before the name and no separator: %s\n",
+    c1, lstrcmpA(s1, want) ? "another name" : "that folder's full name", (int)n1 == lstrlenA(s1) ? "its length" : "another length", n2 == n1 + 1 ? "the size it needs" : "another size", holds(L"in.txt", "inside"), holds(with_drive, "inside")); out(line);
+  sprintf(want, "%s\\in.txt", s1);
+  DWORD g1 = GetFullPathNameA("in.txt", sizeof b, b, &part); int whole = !lstrcmpA(b, want) && (int)g1 == lstrlenA(want), its_part = part == b + lstrlenA(s1) + 1;
+  DWORD g2 = GetFullPathNameA("in.txt", 4, small, 0); int needs = (int)g2 == lstrlenA(want) + 1;
+  GetFullPathNameA("..\\w64api-dir\\.\\in.txt. .", sizeof b, b, 0); int trimmed = !lstrcmpA(b, want);
+  sprintf(want, "%s\\sub\\", s1); part = b; GetFullPathNameA("sub\\", sizeof b, b, &part); int folder = !lstrcmpA(b, want) && !part;
+  sprintf(want, "%s\\a\\b", s1); GetFullPathNameA("a.\\b", sizeof b, b, 0); int dot = !lstrcmpA(b, want);
+  char drive[3] = {s0[0], ':', 0}, root[4] = {s0[0], ':', '\\', 0}; GetFullPathNameA(drive, sizeof b, b, 0); int current = !lstrcmpA(b, s1);
+  part = b; GetFullPathNameA("\\", sizeof b, b, &part); int rooted = !lstrcmpA(b, root) && !part;
+  sprintf(line, "GetFullPathNameA there: a file's name in full %s, its file part %s, in 4 characters the size it needs %s; \"..\", \".\" and the dots and spaces a name ends with are left out: %s; a part that ends with a dot, without it: %s; a name that ends with a separator: %s; the drive alone: %s; a separator alone: %s; an empty name: %lu\n",
+    whole ? "yes" : "no", its_part ? "yes" : "no", needs ? "yes" : "no", trimmed ? "yes" : "no", dot ? "yes" : "no", folder ? "in full, no file part" : "otherwise", current ? "the current folder" : "otherwise", rooted ? "the drive's root, no file part" : "otherwise", GetFullPathNameA("", sizeof b, b, 0)); out(line);
+  // the current folder is not removed; back above it, its file is not found by its name alone
+  SetLastError(0); BOOL r1 = RemoveDirectoryA(s1); e1 = GetLastError();
+  BOOL c2 = SetCurrentDirectoryA(".."); GetCurrentDirectoryA(MAX_PATH, b); SetLastError(0); HANDLE f = CreateFileA("in.txt", GENERIC_READ, 0, 0, OPEN_EXISTING, 0, 0); e2 = GetLastError();
+  SetLastError(0); BOOL r2 = RemoveDirectoryA("w64api-dir"); e3 = GetLastError(); DeleteFileA("w64api-dir\\in.txt"); BOOL r3 = RemoveDirectoryA("w64api-dir");
+  sprintf(line, "RemoveDirectoryA of the current folder: %d (error %lu); SetCurrentDirectoryA(\"..\"): %d, %s; the file by its name alone: %s (error %lu); RemoveDirectoryA of the folder with its file in it: %d (error %lu); with the file deleted: %d\n",
+    r1, e1, c2, lstrcmpA(b, s0) ? "another folder" : "the folder it started in", f == INVALID_HANDLE_VALUE ? "not found" : "opened", e2, r2, e3, r3); out(line);
+  // the W forms, a letter beyond ASCII in the names: UTF-16 out as it came in
+  static const WCHAR dirw[] = L"w64api-\x00e9t\x00e9", filew[] = L"n\x00e9.txt";
+  static WCHAR w0[MAX_PATH], w1[MAX_PATH], ww[MAX_PATH + 40], wb[MAX_PATH + 40]; WCHAR tiny[3] = {0}, *wpart = 0; static WIN32_FIND_DATAW found;
+  GetCurrentDirectoryW(MAX_PATH, w0); CreateDirectoryW(dirw, 0); BOOL c3 = SetCurrentDirectoryW(dirw); DWORD n3 = GetCurrentDirectoryW(MAX_PATH, w1), n4 = GetCurrentDirectoryW(2, tiny);
+  append(ww, w0); append(ww, L"\\"); append(ww, dirw); int cw = same_w(w1, ww) && (int)n3 == lstrlenW(ww) && n4 == n3 + 1;
+  put_file(filew, "wide"); append(ww, L"\\"); append(ww, filew);
+  DWORD g3 = GetFullPathNameW(filew, MAX_PATH + 40, wb, &wpart), g4 = GetFullPathNameW(filew, 3, tiny, 0); int fw = same_w(wb, ww) && (int)g3 == lstrlenW(ww) && wpart == wb + lstrlenW(w1) + 1 && g4 == g3 + 1;
+  HANDLE find = FindFirstFileW(L"*.txt", &found); int listed = find != INVALID_HANDLE_VALUE && same_w(found.cFileName, filew); if (find != INVALID_HANDLE_VALUE) FindClose(find);
+  const char *opens = holds(wb, "wide"); DeleteFileW(filew); SetCurrentDirectoryW(w0); BOOL r4 = RemoveDirectoryW(dirw);
+  sprintf(line, "SetCurrentDirectoryW to a folder with a letter beyond ASCII in its name: %d; GetCurrentDirectoryW: %s; GetFullPathNameW of a file there: %s; FindFirstFileW gives its name: %s; CreateFileW of its full name: %s; the folder removed after: %d\n",
+    c3, cw ? "its name, its length in characters" : "otherwise", fw ? "its name, its length, its file part" : "otherwise", listed ? "yes" : "no", lstrcmpA(opens, "yes") ? "not the file" : "the file", r4); out(line);
+  // a file onto itself: not copied, and renamed to no effect
+  static const WCHAR cn[] = L"w64api-c.dat", capitals[] = L"W64API-C.DAT", dn[] = L"w64api-d.dat";
+  put_file(cn, "twelve bytes");
+  SetLastError(0); BOOL k1 = CopyFileW(cn, cn, FALSE); e1 = GetLastError(); const char *h1 = holds(cn, "twelve bytes");
+  BOOL k2 = CopyFileW(cn, cn, TRUE), k3 = CopyFileW(cn, dn, FALSE);   // (which error the second has is not on a page: not printed)
+  sprintf(line, "CopyFileW of a file onto itself: %d (error %lu), the file as it was: %s; failing if it exists: %d; onto another name: %d, the copy the same: %s\n", k1, e1, h1, k2, k3, holds(dn, "twelve bytes")); out(line);
+  BOOL m1 = MoveFileExW(cn, cn, MOVEFILE_REPLACE_EXISTING); h1 = holds(cn, "twelve bytes"); BOOL m2 = MoveFileW(cn, capitals); const char *h2 = holds(cn, "twelve bytes");
+  SetLastError(0); BOOL m3 = MoveFileW(cn, dn); e3 = GetLastError(); DeleteFileW(cn); DeleteFileW(dn);
+  sprintf(line, "MoveFileExW of a file onto its own name, replacing: %d, the file as it was: %s; MoveFileW onto its name in capitals: %d, as it was: %s; onto another file: %d (error %lu)\n", m1, h1, m2, h2, m3, e3); out(line);
+  // FILE_APPEND_DATA without FILE_WRITE_DATA: every write is at the end, wherever the file stands
+  static const WCHAR log[] = L"w64api-log.txt"; DWORD wrote; put_file(log, "first line\n");
+  HANDLE a = CreateFileW(log, FILE_APPEND_DATA, FILE_SHARE_READ, 0, OPEN_ALWAYS, 0, 0); WriteFile(a, "2nd\n", 4, &wrote, 0); SetFilePointer(a, 0, 0, FILE_BEGIN); WriteFile(a, "3rd\n", 4, &wrote, 0); DWORD size = GetFileSize(a, 0); CloseHandle(a);
+  sprintf(line, "a file of 11 bytes opened with FILE_APPEND_DATA alone, written, set back to its start and written again: %lu bytes, each write after the last: %s\n", size, holds(log, "first line\n2nd\n3rd\n")); out(line); DeleteFileW(log);
+  // a folder renamed: its file goes with it
+  static const WCHAR old[] = L"w64api-old", new[] = L"w64api-new";
+  CreateDirectoryW(old, 0); put_file(L"w64api-old\\save.dat", "precious"); BOOL mv = MoveFileW(old, new); h1 = holds(L"w64api-new\\save.dat", "precious"); h2 = holds(L"w64api-old\\save.dat", "precious"); const char *t0 = there(old);
+  put_file(cn, "x"); BOOL onto = MoveFileExW(cn, new, MOVEFILE_REPLACE_EXISTING); DeleteFileW(cn); DeleteFileW(L"w64api-new\\save.dat"); BOOL r5 = RemoveDirectoryW(new);
+  sprintf(line, "MoveFileW of a folder with a file in it: %d; the file under the new name: %s, under the old: %s; the old folder: %s; MoveFileExW of a file onto that folder, replacing: %d; the folder emptied and removed: %d\n", mv, h1, h2, t0, onto, r5); out(line);
+  // by its handle, a file outside the program's folder: deleted when it is closed, renamed
+  static WCHAR tmp[MAX_PATH + 40], moved[MAX_PATH + 40], sub[MAX_PATH + 40]; SHGetFolderPathW(0, CSIDL_PERSONAL, 0, 0, tmp); append(moved, tmp); append(sub, tmp);
+  append(tmp, L"\\w64api-tmp.bin"); append(moved, L"\\w64api-new.bin"); append(sub, L"\\w64api-sub"); const DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+  HANDLE h = CreateFileW(tmp, GENERIC_READ | GENERIC_WRITE, 0, 0, CREATE_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE, 0); WriteFile(h, "temporary", 9, &wrote, 0); CloseHandle(h); const char *t1 = there(tmp);
+  FILE_DISPOSITION_INFO gone = {TRUE}; put_file(tmp, "temporary"); h = CreateFileW(tmp, DELETE, share, 0, OPEN_EXISTING, 0, 0); BOOL d1 = SetFileInformationByHandle(h, FileDispositionInfo, &gone, sizeof gone); CloseHandle(h); const char *t2 = there(tmp);
+  static struct { FILE_RENAME_INFO info; WCHAR more[MAX_PATH + 40]; } to; WCHAR *name = (WCHAR *)((char *)&to + FIELD_OFFSET(FILE_RENAME_INFO, FileName));
+  to.info.ReplaceIfExists = TRUE; to.info.RootDirectory = 0; to.info.FileNameLength = 2 * lstrlenW(moved); for (int i = 0; i <= lstrlenW(moved); i++) name[i] = moved[i];
+  put_file(tmp, "temporary"); h = CreateFileW(tmp, DELETE, share, 0, OPEN_EXISTING, 0, 0); BOOL d2 = SetFileInformationByHandle(h, FileRenameInfo, &to, sizeof to); CloseHandle(h); const char *t3 = there(tmp); h1 = holds(moved, "temporary"); DeleteFileW(moved); DeleteFileW(tmp);
+  CreateDirectoryW(sub, 0); h = CreateFileW(sub, DELETE, share, 0, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, 0); BOOL d3 = SetFileInformationByHandle(h, FileDispositionInfo, &gone, sizeof gone); CloseHandle(h); const char *t4 = there(sub); RemoveDirectoryW(sub);
+  sprintf(line, "in the user's Documents, a file opened with FILE_FLAG_DELETE_ON_CLOSE and closed: %s; SetFileInformationByHandle, FileDispositionInfo: %d, and closed: %s; FileRenameInfo: %d, the old name: %s, the new name has the file: %s; FileDispositionInfo for an empty folder: %d, and closed: %s\n", t1, d1, t2, d2, t3, h1, d3, t4); out(line);
+}
+
+#ifdef _WIN64
+// NtWriteFile's ByteOffset, as a program with Rust's library in it writes at a place (rt/files.c). Microsoft's page
+// for ZwWriteFile: an explicit ByteOffset "automatically changes the current file position to that ByteOffset value,
+// performs the write operation, and then updates the position according to the number of bytes actually written"; no
+// ByteOffset, or a high part of -1 with a low part of FILE_USE_FILE_POINTER_POSITION, is "the current file position
+// offset"; with FILE_WRITE_TO_END_OF_FILE the write is "at the current end of file". For 64 bits alone: the runtime
+// reads this call's arguments where a 64-bit program has them. Not among the lines Windows runs
+NTSTATUS NTAPI NtWriteFile(HANDLE, HANDLE, void *, void *, IO_STATUS_BLOCK *, const void *, ULONG, LARGE_INTEGER *, ULONG *);
+static void nt_write(void) {
+  static const WCHAR name[] = L"w64api-nt.bin"; put_file(name, "abcdefgh");
+  HANDLE f = CreateFileW(name, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0); IO_STATUS_BLOCK io = {0}; LARGE_INTEGER at, zero = {0}, p1 = {0};
+  at.QuadPart = 2; NTSTATUS s1 = NtWriteFile(f, 0, 0, 0, &io, "XY", 2, &at, 0); ULONG_PTR n1 = io.Information; SetFilePointerEx(f, zero, &p1, FILE_CURRENT);
+  NTSTATUS s2 = NtWriteFile(f, 0, 0, 0, &io, "Z", 1, 0, 0);
+  at.HighPart = -1; at.LowPart = 0xfffffffe; NTSTATUS s3 = NtWriteFile(f, 0, 0, 0, &io, "P", 1, &at, 0);   // FILE_USE_FILE_POINTER_POSITION
+  at.LowPart = 0xffffffff; NTSTATUS s4 = NtWriteFile(f, 0, 0, 0, &io, "END", 3, &at, 0); ULONG_PTR n4 = io.Information;   // FILE_WRITE_TO_END_OF_FILE
+  CloseHandle(f);
+  sprintf(line, "NtWriteFile of 2 bytes at a ByteOffset of 2, in a file of 8: status 0x%lx, %lu written, the file then stands at %lu; of 1 with no ByteOffset: 0x%lx; of 1 at FILE_USE_FILE_POINTER_POSITION: 0x%lx; of 3 at FILE_WRITE_TO_END_OF_FILE: 0x%lx, %lu written; each where the page says: %s\n",
+    (unsigned long)s1, (unsigned long)n1, (unsigned long)p1.QuadPart, (unsigned long)s2, (unsigned long)s3, (unsigned long)s4, (unsigned long)n4, holds(name, "abXYZPghEND")); out(line); DeleteFileW(name);
+}
+#endif
+
+// `win64api.exe answers`: these four alone, whose lines are the same on Windows (.github/workflows/answers-windows.yml)
 static int asked(const char *word) { const char *s = GetCommandLineA(); int n = lstrlenA(s), w = lstrlenA(word); while (n && s[n - 1] == ' ') n--; if (n <= w || s[n - w - 1] != ' ') return 0; for (int i = 0; i < w; i++) if (s[n - w + i] != word[i]) return 0; return 1; }
 void start(void) {
   if (asked("networks")) { networks(); ExitProcess(0); }
-  if (asked("answers")) { older_programs(); sockets(); proxy_and_signature(); ExitProcess(0); }
+  if (asked("answers")) { older_programs(); sockets(); proxy_and_signature(); files(); ExitProcess(0); }
   versions();
   randomness();
   pipes();
@@ -612,8 +723,12 @@ void start(void) {
   start_window();
   screen();
   resource();
+#ifdef _WIN64
+  nt_write();
+#endif
   older_programs();
   sockets();
   proxy_and_signature();
+  files();
   ExitProcess(0);
 }
