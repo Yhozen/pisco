@@ -533,8 +533,7 @@
 #            array slices as targets and cleared together. Strict in Node: their lines but the GPU's, and in the GPU trace
 #            the arguments' places and the slices each clear names; needs llvm-mingw, and is skipped without it
 #   d3d12gfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): the bytes a clear leaves in a buffer only
-#            the GPU sees, the groups two indirect dispatches ran, the texels of each slice. NOT RUN YET (2026-12-24), and
-#            so not a default step: once it has passed, it belongs in `default` beside d3d11alikegfx
+#            the GPU sees, the groups two indirect dispatches ran, the texels of each slice
 #   uavclear  tests/uavclear.mjs: the bytes a clear of a buffer's view writes, by format (web/gpu/dxbc2wgsl.js bufferClear)
 #   d3d11early  tests/gfx/d3d11-early.sh: pixel shaders tested before they run (docs/spec/shaders.md#the-tests-before-the-shader),
 #              on fixtures/d3d11-early, 64 and 32 bit, in Node: the records alone; needs llvm-mingw, and is skipped without it
@@ -709,7 +708,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard steps build layout gen pagebuild spec store bigapp servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api win64libs seh32 seh32dll ucrt wasapi xaudio2 winaudio ring soundreturn rawinput steer chromeends clockthreads threadsend waits ioport polls dos atari2600 atari800xl linux avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe d3d11draws d3d11drawsgfx pipelines badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11numbers d3d11points d3d11writes d3d11alike d3d12 uavclear d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11writesgfx d3d11alikegfx d3d11earlygfx d3d11viewsgfx floatscangfx userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard steps build layout gen pagebuild spec store bigapp servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api win64libs seh32 seh32dll ucrt wasapi xaudio2 winaudio ring soundreturn rawinput steer chromeends clockthreads threadsend waits ioport polls dos atari2600 atari800xl linux avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe d3d11draws d3d11drawsgfx pipelines badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11numbers d3d11points d3d11writes d3d11alike d3d12 uavclear d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11writesgfx d3d11alikegfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx userfolders userfoldersgfx registrykept registrykeptgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi

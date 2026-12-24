@@ -6,8 +6,7 @@
 # node    strict, in Node (the null back end: it draws nothing and runs no shader): fixtures/d3d12/expected.txt and
 #         expected-lists.txt without the lines that say "gpu", and in the GPU trace the two commands of an
 #         ExecuteIndirect 16 bytes apart, the slices each clear names, and a raw view's flag.
-# chrome  in headless Chrome (WebGPU): all the lines, no WebGPU error. It alone runs the page's clear of a buffer. IT HAS
-#         NOT RUN YET (2026-12-24): what it shows is not known, and it is not a default step until it has passed.
+# chrome  in headless Chrome (WebGPU): all the lines, no WebGPU error. It alone runs the page's clear of a buffer.
 # D3D12_PARTS=node,chrome chooses the parts (default both). A run where no part ran is a FAIL. Wine's words for copy.c
 # are checked by tests/gfx/d3d11.sh; lists.c has not run under Wine or Windows: its numbers are what
 # Microsoft's documentation says, but for the two refusals, whose codes (0x80070057, 0x887a0001) no page gives.
