@@ -198,7 +198,8 @@
 #            functions, a bitmap from a DIB, XInput 1.3 by ordinal, DirectInput's Unicode interface, the UCRT's
 #            start-up tables with 4-byte entries, GOG Galaxy's SDK with no client. What it prints in Node, strict,
 #            must be fixtures/win32api/expected.txt (Windows' documented answers, checked by hand; the path, version
-#            resource and heap lines also as Wine prints them), and built with a recipe whose registry says Windows 7
+#            resource and heap lines also as Wine prints them, but for "C:" alone, to which Wine adds a separator and
+#            Windows does not: .github/workflows/answers-windows.yml), and built with a recipe whose registry says Windows 7
 #            SP1 its version lines must say 6.1.7601.
 #            And high.exe, linked at 0x10900000 as BioShock Remastered's exe is: its regions and heap blocks must lie
 #            in the 257 MiB below the image as well as above it, none on it (fixtures/win32api/expected-high.txt)

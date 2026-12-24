@@ -66,7 +66,7 @@ GetFullPathNameA "a\..\b": 10 "C:\title\b", the last name b
 GetFullPathNameA "a. .": 10 "C:\title\a", the last name a
 GetFullPathNameA "a\b .txt. ": 17 "C:\title\a\b .txt", the last name b .txt
 GetFullPathNameA "C:.": 8 "C:\title", the last name title
-GetFullPathNameA "C:": 9 "C:\title\", the last name none
+GetFullPathNameA "C:": 8 "C:\title", the last name title
 GetFullPathNameA "C:a.txt": 14 "C:\title\a.txt", the last name a.txt
 GetFullPathNameA "C:/x//y/": 7 "C:\x\y\", the last name none
 GetFullPathNameA "C:\x\..\y": 4 "C:\y", the last name y
