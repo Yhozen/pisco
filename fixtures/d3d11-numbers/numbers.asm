@@ -147,3 +147,59 @@ dcl_output o1.x
 mov o0.xyzw, v1.xyzw
 mov o1.x, v2.x
 ret
+
+// the place and the row as in the first, and nothing else
+vs_5_0
+in  v0.x PLACE 0
+in  v1.x TAG 0
+in  v2.x TAG 1
+in  v3.x ROW 0
+in  v4.x TAG 2
+out o0.xyzw SV_Position 0
+dcl_input v0.x
+dcl_input v3.x
+dcl_output_siv o0.xyzw, position
+mov o0.x, v0.x
+mov o0.y, v3.x
+mov o0.zw, l(0.0, 0.0, 0.5, 1.0)
+ret
+
+// an input and a constant
+ps_5_0
+in  v0.xyzw SV_Position 0
+in  v1.xyzw TEXCOORD 0
+out o0.xyzw SV_Target 0
+dcl_input_ps linear v1.xyzw
+dcl_output o0.xyzw
+add o0.xyzw, v1.xyzw, l(1.0, 2.0, 3.0, 4.0)
+ret
+
+// the same, the input the only one: no position in its signature
+ps_5_0
+in  v0.xyzw TEXCOORD 0
+out o0.xyzw SV_Target 0
+dcl_input_ps linear v0.xyzw
+dcl_output o0.xyzw
+add o0.xyzw, v0.xyzw, l(1.0, 2.0, 3.0, 4.0)
+ret
+
+// four inputs, of which the first vertex shader gives two: the others, of floats and an integer, with a constant
+ps_5_0
+in  v0.xyzw SV_Position 0
+in  v1.xyzw TEXCOORD 0
+in  v2.x TEXCOORD 1
+in  v3.xy TEXCOORD 2
+in  v4.x TEXCOORD 3 uint
+out o0.xyzw SV_Target 0
+dcl_input_ps linear v1.xyzw
+dcl_input_ps linear v2.x
+dcl_input_ps linear v3.xy
+dcl_input_ps constant v4.x
+dcl_output o0.xyzw
+dcl_temps 1
+utof r0.x, v4.x
+mov o0.x, v1.z
+mov o0.y, v2.x
+add o0.z, v3.y, l(3.0)
+add o0.w, r0.x, l(4.0)
+ret

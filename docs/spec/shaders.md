@@ -207,6 +207,14 @@ kind and a `bitcast`, so the target gets the shader's bits as a number of its ow
 debug layer has a warning for the pair (`DEVICE_DRAW_PS_OUTPUT_TYPE_MISMATCH`), and what it gives we have not measured.
 `tests/run.sh d3d11numbers d3d11numbersgfx` checks it, and `d3d11viewsgfx` with a texture stored into at the same draw.
 
+## An input the vertex shader does not give
+
+A pixel shader may read an input that the vertex shader it is drawn with does not give: a depth pass whose vertex shader
+gives the position only. Direct3D 11 draws and leaves the value open; its debug layer has a message for the pair
+(`DEVICE_SHADER_LINKAGE_SEMANTICNAME_NOT_FOUND`). WebGPU makes no pipeline of it. The host makes the pixel shader again
+without the input, and reads zeros in its place. The zeros are our choice. `tests/run.sh d3d11numbers d3d11numbersgfx`
+checks it.
+
 ## Volumes of blocks, and many targets
 
 A host asks its device for the feature `texture-compression-bc-sliced-3d` where the adapter has it: without it a 3D
@@ -461,8 +469,10 @@ time (`web/gpu/pipelines.js`; [rendering.md](../rendering.md#pipelines)). A reci
   `:<near>:<far>` after it where the depth is held between other ends than 0 and 1 ([above](#the-tests-before-the-shader)),
   `|f=<register>=<format>,...` when a storage texture it writes has another format than declared,
   `|o=<target>:<f, u or i>,...` when an output is another kind of number than its target
-  ([above](#the-outputs-of-a-pixel-shader)), and `|c=<register>,...` when constant buffers of its are read as storage
-  buffers, in a vertex shader too ([rendering.md](../rendering.md#constants)). The order is `a`, `f`, `e`, `o`, `c`, `s`.
+  ([above](#the-outputs-of-a-pixel-shader)), `|i=<location>,...` when it reads inputs that its vertex shader does not give
+  ([above](#an-input-the-vertex-shader-does-not-give)), and `|c=<register>,...` when constant buffers of its are read as
+  storage buffers, in a vertex shader too ([rendering.md](../rendering.md#constants)). The order is `a`, `f`, `e`, `o`,
+  `i`, `c`, `s`.
 - The lines are most used first, then first met first. A host keeps at most 16,384.
 
 It holds no shader and nothing of the app but its shaders' digests and the state its draws were made with (formats,

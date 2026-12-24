@@ -19,6 +19,8 @@
 // Then two draws whose targets have another kind of number than the pixel shader's outputs: floats into R32G32B32A32_UINT
 // and R32_SINT, integers into R32G32B32A32_FLOAT and R32_FLOAT. PISCO gives the targets their bits. What Direct3D 11
 // gives them we have not measured (its debug layer has a message for it, DEVICE_DRAW_PS_OUTPUT_TYPE_MISMATCH)
+// Then three draws whose pixel shader reads inputs that the vertex shader does not give: its only one, with the position
+// in its signature and without, and two of four. Direct3D 11 leaves their values open; PISCO gives zeros
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -191,6 +193,25 @@ int main(void) {
     for (int k = 1; k < 4; k++) { const float *p = (const float *)m[0].pData + 4 * k, *q = (const float *)m[1].pData + k; right += p[0] == (float)(k - 1) && p[1] == 0 && p[2] == 100 + (float)k && p[3] == 200 + (float)k && *q == 300; }
     printf("numbers: gpu %s: %d of 3 with their bits\n", i ? "integers into targets of floats" : "floats into targets of integers", right);
     if (i) unmap(); else for (int j = 0; j < 2; j++) ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)wb[j], 0);
+  }
+  // the inputs not given: the first case's draw. Each colour has a constant added to what is not given
+  static const struct { const char *name; const unsigned char *code; SIZE_T size; int vs; } less[] = {
+    {"an input not given, and a constant added", ps_one_code, sizeof ps_one_code, 1},
+    {"the same without a position in the signature", ps_alone_code, sizeof ps_alone_code, 1},
+    {"two of four inputs not given, and constants added", ps_four_code, sizeof ps_four_code, 0}};
+  ID3D11VertexShader *vs_place;
+  check(ID3D11Device_CreateVertexShader(dev, vs_place_code, sizeof vs_place_code, 0, &vs_place), "CreateVertexShader");
+  for (int i = 0; i < 3; i++) {
+    ID3D11PixelShader *p3; int right = 0;
+    check(ID3D11Device_CreatePixelShader(dev, less[i].code, less[i].size, 0, &p3), "CreatePixelShader");
+    start(); ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, rtv, 0);
+    ID3D11DeviceContext_VSSetShader(ctx, less[i].vs ? vs_place : vs[BOTH], 0, 0); ID3D11DeviceContext_PSSetShader(ctx, p3, 0, 0); ID3D11DeviceContext_Draw(ctx, 3, 1); map();
+    for (int k = 1; k < 4; k++) {
+      const float *p = (const float *)m[0].pData + 4 * k;
+      right += p[0] == (less[i].vs ? 1 : 100 + (float)k) && p[1] == (less[i].vs ? 2 : 300) && p[2] == 3 && p[3] == 4;
+    }
+    printf("numbers: gpu %s: %d of 3 with zeros\n", less[i].name, right);
+    unmap();
   }
   printf("numbers: done\n"); fflush(stdout);
   return 0;

@@ -86,10 +86,10 @@ export function fromKey(key, modules) {
   for (const st of [d.vertex, d.fragment]) if (st) { const m = modules.get(st.module); if (!m) return null; st.module = m; }
   return d;
 }
-// a module's name: the digest and what was done to its translation, as [digest, {shift, alias, formats, early, kinds, stored}] (all but the first two only where the name has them)
+// a module's name: the digest and what was done to its translation, as [digest, {shift, alias, formats, early, kinds, lacks, stored}] (all but the first two only where the name has them)
 export function parseName(name) {
   const [digest, ...parts] = String(name).split('|'), out = { shift: false, alias: '' };
-  for (const p of parts) { if (p === 's') out.shift = true; else if (p.startsWith('a=')) out.alias = p.slice(2); else if (p.startsWith('f=')) out.formats = p.slice(2); else if (p.startsWith('e=')) out.early = p.slice(2); else if (p.startsWith('o=')) out.kinds = p.slice(2); else if (p.startsWith('c=')) out.stored = p.slice(2); }
+  for (const p of parts) { if (p === 's') out.shift = true; else if (p.startsWith('a=')) out.alias = p.slice(2); else if (p.startsWith('f=')) out.formats = p.slice(2); else if (p.startsWith('e=')) out.early = p.slice(2); else if (p.startsWith('o=')) out.kinds = p.slice(2); else if (p.startsWith('i=')) out.lacks = p.slice(2); else if (p.startsWith('c=')) out.stored = p.slice(2); }
   return [digest, out];
 }
 
