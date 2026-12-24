@@ -1573,7 +1573,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         // end keeps both (a constant buffer has 64 KiB behind it, GPU_RESOURCE_CBV_TAIL) unless the app binds a buffer
         // made for something else. A draw set otherwise would lose the whole list
         if (off % 256 !== 0 || off + c.list[j].need > gpu.size) { lack = 'its constants run past their buffer'; return false; }
-        if (c.bufs[j] !== gpu) { c.bufs[j] = gpu; same = false; }
+        if (c.bufs[j] !== gpu) { c.bufs[j] = gpu; c.leaf = null; same = false; }   // (no group is of them until one is found: a draw left out below leaves them so)
         c.off[j] = off;
       }
       stats.groups.asked++; stats.layouts.set++;

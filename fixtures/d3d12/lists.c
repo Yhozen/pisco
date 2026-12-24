@@ -18,7 +18,7 @@
 //     and by 20,000 rectangles
 //   - a texture's levels, each drawn from the one above through one view of all of them, which a dispatch read before
 //   - constants at new places for each of 40 dispatches: root constants, a root view, a table's, and none
-//   - a read back heap: 8 lists in a row, and what each wrote there once its fence is reached
+//   - a read back heap: 9 lists in a row, and what each wrote there once its fence is reached
 // A line with " gpu " is for a back end that draws (Node's runs no shader and keeps no buffer the CPU does not see).
 #define COBJMACROS
 #define WIDL_C_INLINE_WRAPPERS   // (the methods that return a structure)
@@ -240,26 +240,31 @@ static void moving_constants(void) {
 }
 
 // ---- a read back heap, by its fence ----
-// 8 lists go to the queue one after another, each with a signal after it and a wait of the queue for that signal: each
-// copies its number to a place of its own in a read back buffer, and the last asks for the count of a query with no draws,
-// where the one before it wrote ~0. Once a fence says a list is done, what it copied is there
+// 9 lists go to the queue one after another, each with a signal after it and a wait of the queue for that signal: each
+// copies its number to a place of its own in a read back buffer. The last but one asks for the count of a query with no
+// draws in another one, where ~0 was, and the last copies a texture's two rows around it. Once a fence says a list is
+// done, what it wrote is there, and the count is as it was written
 static void read_back(void) {
-  enum { N = 8 }; ID3D12CommandAllocator *a[N]; ID3D12GraphicsCommandList *l[N]; ID3D12QueryHeap *queries; D3D12_QUERY_HEAP_DESC qd = {D3D12_QUERY_HEAP_TYPE_OCCLUSION, 1, 0};
-  ID3D12Resource *numbers = buffer(D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ), *home = buffer(D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST);
+  enum { N = 9 }; ID3D12CommandAllocator *a[N]; ID3D12GraphicsCommandList *l[N]; ID3D12QueryHeap *queries; D3D12_QUERY_HEAP_DESC qd = {D3D12_QUERY_HEAP_TYPE_OCCLUSION, 1, 0};
+  ID3D12Resource *numbers = buffer(D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ), *home = buffer(D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST), *rows = buffer(D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COPY_DEST), *tex;
+  D3D12_HEAP_PROPERTIES hp = {D3D12_HEAP_TYPE_DEFAULT, 0, 0, 1, 1}; D3D12_RESOURCE_DESC td = {D3D12_RESOURCE_DIMENSION_TEXTURE2D, 0, 8, 2, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0}, D3D12_TEXTURE_LAYOUT_UNKNOWN, 0};
+  check(ID3D12Device_CreateCommittedResource(dev, &hp, D3D12_HEAP_FLAG_NONE, &td, D3D12_RESOURCE_STATE_COPY_SOURCE, 0, &IID_ID3D12Resource, (void **)&tex), "CreateCommittedResource (read back)");
+  D3D12_TEXTURE_COPY_LOCATION to = {.pResource = rows, .Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, .PlacedFootprint = {0, {DXGI_FORMAT_R8G8B8A8_UNORM, 8, 2, 1, 256}}}, from = {.pResource = tex, .Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
   check(ID3D12Device_CreateQueryHeap(dev, &qd, &IID_ID3D12QueryHeap, (void **)&queries), "CreateQueryHeap");
-  u32 *w = mapped(numbers); for (u32 i = 0; i < N; i++) w[i] = 100 + i; w[N] = w[N + 1] = ~0u; const volatile u32 *p = mapped(home); UINT64 first = fence_at + 1;
+  u32 *w = mapped(numbers); for (u32 i = 0; i < N; i++) w[i] = 100 + i; w[N] = w[N + 1] = ~0u; const volatile u32 *p = mapped(home), *q = mapped(rows);
+  ID3D12GraphicsCommandList_CopyBufferRegion(list, rows, 64, numbers, 4 * N, 8); run(); UINT64 first = fence_at + 1;
   for (u32 i = 0; i < N; i++) {
     check(ID3D12Device_CreateCommandAllocator(dev, D3D12_COMMAND_LIST_TYPE_DIRECT, &IID_ID3D12CommandAllocator, (void **)&a[i]), "CreateCommandAllocator (read back)");
     check(ID3D12Device_CreateCommandList(dev, 0, D3D12_COMMAND_LIST_TYPE_DIRECT, a[i], 0, &IID_ID3D12GraphicsCommandList, (void **)&l[i]), "CreateCommandList (read back)");
-    if (i < N - 1) ID3D12GraphicsCommandList_CopyBufferRegion(l[i], home, 4 * i, numbers, 4 * i, 4);
-    if (i == N - 2) ID3D12GraphicsCommandList_CopyBufferRegion(l[i], home, 64, numbers, 4 * N, 8);
-    if (i == N - 1) { ID3D12GraphicsCommandList_BeginQuery(l[i], queries, D3D12_QUERY_TYPE_OCCLUSION, 0); ID3D12GraphicsCommandList_EndQuery(l[i], queries, D3D12_QUERY_TYPE_OCCLUSION, 0); ID3D12GraphicsCommandList_ResolveQueryData(l[i], queries, D3D12_QUERY_TYPE_OCCLUSION, 0, 1, home, 64); }
+    if (i < N - 2) ID3D12GraphicsCommandList_CopyBufferRegion(l[i], home, 4 * i, numbers, 4 * i, 4);
+    if (i == N - 1) ID3D12GraphicsCommandList_CopyTextureRegion(l[i], &to, 0, 0, 0, &from, 0);
+    if (i == N - 2) { ID3D12GraphicsCommandList_BeginQuery(l[i], queries, D3D12_QUERY_TYPE_OCCLUSION, 0); ID3D12GraphicsCommandList_EndQuery(l[i], queries, D3D12_QUERY_TYPE_OCCLUSION, 0); ID3D12GraphicsCommandList_ResolveQueryData(l[i], queries, D3D12_QUERY_TYPE_OCCLUSION, 0, 1, rows, 64); }
     check(ID3D12GraphicsCommandList_Close(l[i]), "Close (read back)");
   }
   for (u32 i = 0; i < N; i++) { ID3D12CommandQueue_ExecuteCommandLists(queue, 1, (ID3D12CommandList **)&l[i]); check(ID3D12CommandQueue_Signal(queue, fence, ++fence_at), "Signal (read back)"); check(ID3D12CommandQueue_Wait(queue, fence, fence_at), "Wait (read back)"); }
-  u32 there = 0; for (u32 i = 0; i < N; i++) { check(ID3D12Fence_SetEventOnCompletion(fence, first + i, 0), "SetEventOnCompletion (read back)"); there += i < N - 1 && p[i] == 100 + i; }
+  u32 there = 0; for (u32 i = 0; i < N; i++) { check(ID3D12Fence_SetEventOnCompletion(fence, first + i, 0), "SetEventOnCompletion (read back)"); there += i < N - 2 && p[i] == 100 + i; }
   printf("lists: read back by a fence: %u of 7 numbers there\n", there);
-  printf("lists: gpu a query of no draws, read back by a fence: %x %x\n", p[16], p[17]);
+  printf("lists: gpu a query of no draws, between a texture's rows, read back by a fence: %x %x\n", q[16], q[17]);
 }
 
 int main(void) {

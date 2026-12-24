@@ -258,7 +258,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_GPU_CAPTURE_AT` | debug | with `SW_GPU_CAPTURE`: the frames after a session's `shot` of this name are captured, in place of `SW_GPU_CAPTURE_FROM`: a moment of a run whose count of presents is not the same twice (the host's clock) |
 | `SW_GPU_CAPTURE_FRAMES` | debug | with `SW_GPU_CAPTURE`: the frames captured (default 1) |
 | `SW_GPU_CAPTURE_FROM` | debug | with `SW_GPU_CAPTURE`: the presents before them (default 0); what makes and fills objects before is kept |
-| `SW_GPU_COUNTS` | debug | the null GPU back end answers occlusion queries, with one sample a draw inside them, this many milliseconds after their list ran (every third list three times as many), and writes what a list copies into a `GPU_RESOURCE_READ_LATE` buffer then too; without it they answer 0 |
+| `SW_GPU_COUNTS` | debug | the null GPU back end answers occlusion queries, with one sample a draw inside them, this many milliseconds after their list ran (every third list three times as many), and writes what a `GPU_EXECUTE_LATE` list copies into a `GPU_RESOURCE_READ_LATE` buffer then too (another list's, Direct3D 12's into a read back heap, at once); without it they answer 0 |
 | `SW_GPU_DRAWS` | debug | `before`: Direct3D 9's and OpenGL's draws and the GPU ring's reader as they were before their rework, in the page and in Node ([rendering.md](../rendering.md#the-switch)) |
 | `SW_GPU_TRACE` | debug | the null GPU back end: every record |
 | `SW_GPU_TRACE_FRAME` | debug | the null GPU back end: the records of this frame |

@@ -574,7 +574,8 @@ waited for those bytes before it read the next record: 13.4 of a frame's 33 ms, 
 - **The page** reads on when a list's only bytes to read back are of staging buffers that the CPU reads. They are put
   into guest memory in the order they were asked for, together with the counts, at most 16 lists of them owed. A copy
   that takes such a buffer's bytes from guest memory waits for them. A buffer destroyed since is not written. A lost
-  device writes nothing and the ring goes on, so no `Map` waits for ever. Direct3D 12's and Vulkan's lists wait as before.
+  device writes nothing and the ring goes on, so no `Map` waits for ever. Vulkan's lists wait as before. For what a
+  Direct3D 12 list writes to a read back heap the next fence waits since 2026-12-24, and not the page.
 - **`Map`** waits until the last batch that used the buffer is settled, and for no later one. Before, it waited for
   everything sent. With `DO_NOT_WAIT` it answers `DXGI_ERROR_WAS_STILL_DRAWING` until then, and never waits; before, it
   could still wait once the batch had been read. `SW_D3D11_STATS=1` says how many frames old the copies are that an app

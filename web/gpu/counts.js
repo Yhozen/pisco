@@ -5,6 +5,7 @@
 // buffer be gone by then. What a list writes to a buffer the app reads (GPU_RESOURCE_READ_LATE) comes home the same way
 // and in the same order: `land`.
 import { GPU } from './cmd.gen.js';
+import { READ_LATE } from './sent.js';
 
 export const EXECUTE_LATE = 0x80000000;   // (GPU_EXECUTE_LATE, rt/d3d12_cmd.h)
 
@@ -47,11 +48,15 @@ export class Counts {
   // and asked for a 17th; the null back end's did, once it read Direct3D 9's records with no promise)
   // land: [its buffers, write()]: the bytes the list wrote to buffers, put into guest memory in the same order, before
   // the counts. Until then a buffer's `owed` is above 0: what is in guest memory of it is old. When the device is lost
-  // nothing lands: guest memory stays as it is, and the app is told that it is settled (it does not wait for ever)
+  // nothing lands: guest memory stays as it is, and the app is told that it is settled (it does not wait for ever).
+  // A count that goes to such a buffer (Direct3D 12's of a read back heap) is owed to it as its bytes are: a list after
+  // it may copy there, or send the buffer's bytes around what it copies
   later(ops, read, land) {
-    if (land) { this.homes++; this.landed++; for (const r of land[0]) r.owed = (r.owed ?? 0) + 1; }
+    const owers = land ? [...land[0]] : []; for (const o of ops) if (o[0] === 2 && o[6]?.flags & READ_LATE) owers.push(o[6]);
+    if (land) this.landed++; if (owers.length) this.homes++; for (const r of owers) r.owed = (r.owed ?? 0) + 1;
     const put = (seen, there) => {
-      if (land) { this.homes--; for (const r of land[0]) r.owed--; if (there) land[1](); }
+      if (owers.length) this.homes--; for (const r of owers) r.owed--;
+      if (land && there) land[1]();
       this.write(ops, seen);
     };
     this.late++; this.due++; if (this.due > this.most) this.most = this.due;
