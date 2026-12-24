@@ -246,6 +246,12 @@ maps was a tenth of the page's work. This and the slabs of small slots that grow
 view where the page's thread is the limit 32 frames a second for 27, and 906 bind groups made a frame for 1,457 (an M1,
 1280x720, one still scene).
 
+**Dispatches that follow each other are in one compute pass.** Each had a pass of its own. WebGPU keeps the order of what
+the dispatches of a pass write and read, so the pass ends only where something else is recorded: a draw, a copy, a clear,
+a texture's copy that a shader reads. The page says it at the end of a run: `gpu compute: <n> dispatches in <n> passes`.
+A captured frame of Shadow of the Tomb Raider's menu, drawn again both ways, is the same byte for byte. What it gives in
+frames a second is not measured alone.
+
 ### Constants
 
 A Direct3D 11 game writes a draw's constants to a new place nearly every time: a buffer written while the GPU may still
