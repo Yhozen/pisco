@@ -90,7 +90,7 @@ typedef struct {
   int pixel, major, minor;
   Ins *ins; size_t n;
   // what the shader uses
-  uint32_t temps, out_tex, inputs_read, tex_regs; int writes_pos, writes_fog, writes_d[2], colors;
+  uint32_t temps, out_tex, inputs_read, tex_regs; int writes_pos, writes_d[2], colors;
   int max_const, relative, uses_a0, uses_p0, max_loop_depth, uses_ib;
   uint8_t def_f[8192 / 8]; float defs[8192][4];  // def'd float constants (by number, CONST2..4 folded in)
   uint8_t def_i[16], def_b[16]; int32_t defi[16][4]; uint32_t defb[16];
@@ -151,7 +151,8 @@ static int decode(Sm *m, const uint32_t *tk, size_t count) {
 // ---- what the shader uses, and the checks that need the whole shader ----
 // the location texture coordinates N travel at between the stages (d3d9_sm.h)
 static uint32_t tex_loc(uint32_t n) { return n == 0 ? 2 : 3 + n; }
-static int is_sampling_ps1(const Sm *m, uint32_t op) { return m->pixel && m->major == 1 && (op == OP_TEX || op == OP_TEXCOORD || op == OP_TEXKILL); }
+// how many registers from its second operand's on a matrix instruction reads, a row each; 1 for any other
+static int matrix_rows(uint32_t op) { return op == OP_M4x4 || op == OP_M3x4 ? 4 : op == OP_M4x3 || op == OP_M3x3 ? 3 : op == OP_M3x2 ? 2 : 1; }
 static int survey(Sm *m) {
   SmInfo *f = m->info;
   int loop_depth = 0;
@@ -182,8 +183,9 @@ static int survey(Sm *m) {
       Dst *d = &in->d;
       switch (d->type) {
       case R_TEMP: if (d->num >= 32) goto bad_reg; m->temps |= 1u << d->num; break;
-      case R_ADDR_TEX: if (m->pixel) { if (d->num >= 8) goto bad_reg; m->tex_regs |= 1u << d->num; } else m->uses_a0 = 1; break;
-      case R_RASTOUT: if (d->num == 0) m->writes_pos = 1; else if (d->num == 1) m->writes_fog = 1; else if (d->num == 2) f->writes_psize = 1; else goto bad_reg; break;
+      // (a pixel shader's t registers begin as the coordinates, which texkill reads though its token is a destination's)
+      case R_ADDR_TEX: if (m->pixel) { if (d->num >= 8) goto bad_reg; m->tex_regs |= 1u << d->num; m->inputs_read |= 1u << tex_loc(d->num); } else m->uses_a0 = 1; break;
+      case R_RASTOUT: if (d->num == 0) m->writes_pos = 1; else if (d->num == 2) f->writes_psize = 1; else if (d->num > 2) goto bad_reg; break;
       case R_ATTROUT: if (d->num >= 2) goto bad_reg; m->writes_d[d->num] = 1; break;
       case R_TEXCRDOUT: if (m->pixel || d->num >= 8) goto bad_reg; m->out_tex |= 1u << d->num; break;
       case R_COLOROUT: if (!m->pixel || d->num >= 4) goto bad_reg; m->colors |= 1 << d->num; break;
@@ -195,11 +197,10 @@ static int survey(Sm *m) {
         uint32_t st = in->d.num;
         if (st < 16 && (m->minor < 4 || in->op == OP_TEX)) f->samplers |= (uint16_t)(1u << st);
       }
-      if (is_sampling_ps1(m, in->op) && m->minor < 4 && in->d.type == R_ADDR_TEX) m->inputs_read |= 1u << tex_loc(in->d.num); // its coordinates
     }
     // sources
-    for (int s = 0; s < in->ns; s++) {
-      Src *x = &in->s[s];
+    for (int s = 0; s < in->ns; s++) for (int row = s == 1 ? matrix_rows(in->op) : 1; row--; ) {
+      Src reg = in->s[s], *x = &reg; x->num += (uint32_t)row;
       if (x->rel) { m->relative = 1; if (x->rel_type == R_ADDR_TEX) m->uses_a0 = 1; }
       switch (x->type) {
       case R_TEMP: if (x->num >= 32) goto bad_reg; m->temps |= 1u << x->num; break;
@@ -425,7 +426,7 @@ static int emit_ins(Sm *m, const Ins *in, int *in_main, int *in_fn) {
   case OP_DSY: snprintf(e, sizeof e, "dpdy(%s)", a); break;
   case OP_SETP: { if (!*cmp_op(in->ctrl)) return 0; snprintf(e, sizeof e, "select(vec4f(0.0), vec4f(1.0), %s %s %s)", a, cmp_op(in->ctrl), b); break; }
   case OP_M4x4: case OP_M4x3: case OP_M3x4: case OP_M3x3: case OP_M3x2: {
-    int rows = in->op == OP_M4x4 || in->op == OP_M3x4 ? 4 : in->op == OP_M4x3 || in->op == OP_M3x3 ? 3 : 2, four = in->op == OP_M4x4 || in->op == OP_M4x3;
+    int rows = matrix_rows(in->op), four = in->op == OP_M4x4 || in->op == OP_M4x3;
     size_t o = 0; o += (size_t)snprintf(e + o, sizeof e - o, "vec4f(");
     for (int r = 0; r < 4; r++) {
       if (r < rows) { Src row = in->s[1]; row.num += (uint32_t)r; char rv[1400]; src_expr(m, &row, rv, sizeof rv);
@@ -619,7 +620,7 @@ size_t sm_wgsl(const uint32_t *tk, size_t count, const SmLinkKey *link, SmInfo *
             "  o.fog = clamp(oFog.x, 0.0, 1.0);\n");
     for (int k = 1; k < 8; k++) put(&t, "  o.tex%d = oT%d;\n", k, k);
     put(&t, "  return o;\n}\n");
-    info->varyings = 0x7FF; info->writes_fog = (uint8_t)m->writes_fog;
+    info->varyings = 0x7FF;
   } else {
     put(&t, "struct FIn {\n");
     int any = 0;
