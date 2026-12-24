@@ -25,7 +25,7 @@ import { isSpirv, shaderDigest, psoTrailer, specValue } from './spirv.js';
 import { passProbe as makePassProbe } from './probe.js';
 import { floatScan as makeFloatScan } from './floatscan.js';
 import { groupCheck } from './group-check.js';
-import { pipelinePolicy, pipelineStats, keyOf, stageNames, parseName, PipelineRecord, FrameBudget, warmUp, pixelIo, vertexFor, commonState, guessDescriptor, isPatches } from './pipelines.js';
+import { pipelinePolicy, pipelineStats, keyOf, stageNames, parseName, PipelineRecord, FrameBudget, KeptModules, collection, warmUp, pixelIo, vertexFor, commonState, guessDescriptor, isPatches } from './pipelines.js';
 // (the name of the fragment stage that has no output: no shader's digest)
 const NO_OUTPUT = 'none';
 
@@ -404,9 +404,13 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // take the one with its bindings moved up, shifted). code(): its WGSL. Once a module of a shader is made, the
   // shader's WGSL is let go (a game's are 8 KB each, of thousands) unless a form of it may still be made that cannot
   // be had again (reload): one translated here and not kept by the page, or one whose textures are aliased per draw
+  // letGo(): the module goes (KeptModules), and is made again if another pipeline needs it. ready(): it is there, or can
+  // be made without waiting for the WGSL (wait); compiled: it was there once
+  const kept = new KeptModules({ collect: collection(), stats: pipeStats });
   const withModule = (o, code, base = o) => {
     let m = null;
-    Object.defineProperty(o, 'module', { get: () => { if (!m) { pipeStats.modules++; m = device.createShaderModule({ code: code() }); o.made = true; if (base.again && !base.aliases) base.code = null; } return m; } });
+    o.ready = () => !!m || o.code != null || base.code != null; o.wait = () => reload(base); o.letGo = () => { const was = m; m = null; return was; };
+    Object.defineProperty(o, 'module', { get: () => { if (!m) { pipeStats.modules++; if (o.compiled) pipeStats.modulesAgain++; m = device.createShaderModule({ code: code() }); o.compiled = true; if (base.again && !base.aliases) base.code = null; } return m; } });
     return o;
   };
   // A form of a shader (how: what its name says was done to its translation, pipelines.js): all the shader says of
@@ -874,7 +878,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     pipeStats.made++;
     if (!warm) for (const st of stages) if (foreMade.delete(st.digest)) pipeStats.foresight.hit++;
     const own = eleven ? ownLayouts.of(stages) : null; if (own) desc.layout = own.pipeline;
-    e.promise = device.createRenderPipelineAsync(desc).then((pl) => {
+    kept.hold(stages);
+    e.promise = device.createRenderPipelineAsync(desc).finally(() => kept.release(stages)).then((pl) => {
       pl.own = own;
       pl.stages = stages; pl.visibility = stages.length > 1 ? [1, 5] : [1]; pl.vertexBuffers = desc.vertex.buffers.length; pl.numbers = stages[0].numbers;   // (D3D12_SHADER_VISIBILITY: vertex, pixel)
       pl.steps = desc.vertex.buffers.map((b) => (!b.attributes.length ? 0 : b.stepMode === 'instance' ? 2 : 1));   // (a slot's data: none read, a vertex's, an instance's)
@@ -888,7 +893,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   const needsViews = (p) => !!p.shaders?.[1]?.aliases || (!p.spirv && !!p.shaders?.[1]?.info.resources.some((r) => r.kind === 'uav' && r.format)) || (p.spirv && !(p.texelFree ??= !p.shaders.some((x) => x && x.info.resources.some((r) => r.texel || (r.kind === 'uav' && r.format)))));
   // A draw's pipeline, its descriptor worked out from the pipeline state, the draw's keys (k: drawKeys) and its
   // shaders: the entry of its key (byKey), made or being made
-  // (a promise of it when a shader's WGSL must be had again first, for a form of it not made yet)
+  // (a promise of it when a shader's WGSL must be had again first, for a form of it not made yet or a module let go)
   function keyed(p, k, colorFormats, depthFormat, samples, ibFormat, alias, texels, vs, ps, ahead) {
     // A pixel shader's bindings move up when the root signature gives the stages parameters of their own (Vulkan's
     // stages share a set's descriptors: never). Always then, not only where the vertex shader's bindings meet its: the
@@ -898,9 +903,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // (the formats of the storage textures the pixel shader writes, where they are not the ones declared)
     const written = ps && texels.includes('~') ? texels.split(',').filter((x) => x.startsWith('1.~')).map((x) => x.slice(3)).join(',') : '';
     const cmp = earlyTest(p, ps, depthFormat, samples, k);   // (its depth test before it)
-    if ((vs.code == null && !vs.made) || (written && ps.code == null && !ps.storage?.has(written)) || (cmp && ps.code == null) || (ps && !alias && ps.code == null && !(shift ? ps.shifted?.made : ps.made))) {
-      return Promise.all([reload(vs), ps && reload(ps)]).then(([a, b]) => (a && (!ps || b) ? keyed(p, k, colorFormats, depthFormat, samples, ibFormat, alias, texels, vs, ps, ahead) : { promise: Promise.resolve(null), pl: null }));
-    }
+    const again = (waits) => Promise.all(waits).then((had) => (had.every(Boolean) ? keyed(p, k, colorFormats, depthFormat, samples, ibFormat, alias, texels, vs, asked, ahead) : { promise: Promise.resolve(null), pl: null })), asked = ps;
+    if ((written && ps.code == null && !ps.storage?.has(written)) || (cmp && ps.code == null)) return again([reload(ps)]);
     if (ps && alias) ps = aliased(ps, alias);
     if (written) ps = storageAs(ps, written);
     if (cmp) ps = testedFirst(ps, cmp);
@@ -956,7 +960,11 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const pk = keyOf(desc);
     const eleven = ofDirect3D11(p.id); let e = byKey.get(keyFor(eleven, pk));
     if (e) { if (e.warm && !e.hit) { e.hit = true; pipeStats.warm.hit++; } }
-    else { e = makeKeyed(pk, desc, ps ? [vs, ps] : desc.fragment ? [vs, noOutput()] : [vs], false, eleven); if (ahead) pipeStats.scouted++; else pipeStats.asked++; }
+    else {
+      const stages = ps ? [vs, ps] : desc.fragment ? [vs, noOutput()] : [vs], gone = stages.filter((x) => x.ready && !x.ready());
+      if (gone.length) return again(gone.map((x) => x.wait()));   // (only for a pipeline not made yet: one that is there needs no module)
+      e = makeKeyed(pk, desc, stages, false, eleven); if (ahead) pipeStats.scouted++; else pipeStats.asked++;
+    }
     return e;
   }
   // A draw's pipeline: the pipeline when it is made (null: none can be), else a promise of it (undefined when it was
@@ -991,7 +999,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     for (const n of stageNames(key)) {
       if (n === NO_OUTPUT) { stages.push(noOutput()); continue; }
       const [digest, v] = parseName(n); let sh = await shaderByDigest(digest); if (!sh) return null;
-      if (!(v.shift ? sh.shifted?.made : sh.made) && !(v.alias && sh.aliased?.get(v.alias)?.made) && !(await reload(sh))) return null;
+      if (!(v.shift ? sh.shifted : sh)?.ready() && !(v.alias && sh.aliased?.get(v.alias)?.ready()) && !(await reload(sh))) return null;
       // (until it is there: another form of it made meanwhile lets its WGSL go again)
       while ((v.formats || v.early) && sh.code == null) if (!(await reload(sh))) return null;
       if (v.alias) sh = aliased(sh, v.alias);
@@ -1001,6 +1009,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (sh.name !== n) return undefined;   // (a name this back end would not make)
       stages.push(sh);
     }
+    // (a stage's module may have been let go while the other's WGSL came)
+    for (let x; (x = stages.find((y) => y.ready && !y.ready()));) if (!(await x.wait())) return null;
     if (byKey.has(keyFor(eleven, key))) return true;
     return makeKeyed(key, JSON.parse(key), stages, true, eleven).promise;
   };
@@ -1047,7 +1057,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     await readRecords();
     recorded ??= new Set(Array.from(given.map.keys(), (k) => stageNames(k).map((n) => parseName(n)[0])).flat());
     let sh = await (shaders.get(digest) ?? shader(digest, bytes));
-    if (!sh || recorded.has(digest) || sh.made || sh.shifted?.made || sh.aliases || (sh.code == null && !(await reload(sh)))) { fore.passed++; return; }
+    if (!sh || recorded.has(digest) || sh.compiled || sh.shifted?.compiled || sh.aliases || (sh.code == null && !(await reload(sh)))) { fore.passed++; return; }
     const io = pixelIo(sh.code);
     if (apart && sh.info.resources.every((b) => b.binding < STAGE_SHIFT)) sh = shifted(sh);
     const n = given.size + used.size;   // (the common state again when the records have grown much, or had none)
@@ -1055,8 +1065,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const desc = guessDescriptor(io, common), vs = vertexFor(io);
     let vm = foreVertex.get(vs); if (!vm) foreVertex.set(vs, vm = device.createShaderModule({ code: vs }));
     desc.vertex.module = vm; desc.fragment.module = sh.module;
-    fore.asked++;
-    try { await device.createRenderPipelineAsync(desc); fore.made++; foreMade.add(digest); }
+    fore.asked++; kept.hold([sh]);
+    try { await device.createRenderPipelineAsync(desc).finally(() => kept.release([sh])); fore.made++; foreMade.add(digest); }
     catch (e) { fore.failed++; if (fore.failed <= 3) log(`gpu: foresight: a pipeline for pixel shader ${digest}: ${e.message}`); }
   };
   const foresee = () => {

@@ -553,12 +553,13 @@ containers copied, the vertex shader's kept; nothing was ever let go.
   39 vertex shaders a run guessed for and then drew with. The game's vertex shaders all take the same 13 inputs, and
   which buffers they come from depends on the mesh: it makes 18 of its 23 input layouts as its first draws come.
 - **The counters**, in both back ends' stats: `stats.pipes` in the page (`made`, `asked` at a draw, `scouted` ahead
-  of their draws, `compute`, `failed`, `waits`, `waited` ms, `longest`, `skipped`, shader `modules`, `translated`
+  of their draws, `compute`, `failed`, `waits`, `waited` ms, `longest`, `skipped`, shader `modules`,
+  `modulesAgain`, `modulesCollected`, `collections`, `translated`
   here, `stored`, and the warm-up's), and `stats.frameGaps` (the longest time between two presents, how many over 50
   and 250 ms). The page says them in a line when the app ends:
   ```
   gpu pipelines: 400 made (20 at a draw, 380 ahead of their draws, 0 compute), 142 waits of 75607 ms in all (the
-  longest 6673 ms), 0 draws skipped (wait), 104 shader modules (104 shaders translated here, 0 from the page's store);
+  longest 6673 ms), 0 draws skipped (wait), 104 shader modules (0 once more, 0 let go and freed, 104 shaders translated here, 0 from the page's store);
   warm-up: 0 of 0 recorded made (0 then used by a draw), 0 drawn with before; foresight: <n> of 100 pixel shaders
   compiled ahead (<n> then drawn with), <n> passed over; frames: the longest gap 6755 ms, ...
   ```
@@ -585,6 +586,18 @@ containers copied, the vertex shader's kept; nothing was ever let go.
   fetched again if another form of it is needed (one translated here is kept unless the store has it). A pipeline
   state's containers are read where the record has them; a shader's bytes are copied only the first time its digest
   is met, and the vertex shader's are not kept.
+- **Modules are let go.** Chrome's GPU process holds much more for a module than for a pipeline (below), and a
+  pipeline does not need its modules once it is made. So the page lets a module go when no pipeline is being made of
+  it, but for the 128 used last (`KeptModules`, `web/gpu/pipelines.js`); every pipeline stays. Another pipeline of
+  that shader makes the module again, from its WGSL in the page's store or the image's files. A pipeline that is
+  there already needs neither. The modules of compute shaders, and those of the explicit front end (Vulkan, Direct3D
+  9), stay as before.
+- **The collector.** WebGPU has no `destroy()` for a module: the memory comes back when JavaScript's garbage is
+  collected. With a small heap that happens within seconds, with a large one it may take minutes. So when 256 modules
+  let go are still there, the page asks for a collection, once until it is answered:
+  `performance.measureUserAgentSpecificMemory()`, a standard function (it needs the page's cross-origin isolation).
+  Chrome answers it after the next collection it does by itself, or does one when none comes. Where the function is
+  missing, the page waits for the browser's own.
 
 ### Direct3D 9 and OpenGL
 
@@ -652,6 +665,29 @@ With the record the ring waited 1.1 s in all, against 8.5 s without. Memory, 3,0
 the GPU process's largest RSS 1,081 MiB before, 724 MiB after (759 shader modules made, where there were 1,509). The
 page's own process: 913 and 949 MiB, most of it the app's memory.
 
+**Modules let go.** The same fixture, 3,000 pipelines of 754 modules, on the M1's GPU, the GPU process's footprint
+(macOS's `footprint`) once all were made:
+
+| | the GPU process |
+|---|---|
+| every module kept (before) | 673 to 678 MB, also after a collection |
+| let go, a page with 25 MB of JavaScript | about 280 MB, within 13 s, by the collector's own run |
+| let go, a page with 250 MB of JavaScript kept alive | 655 to 673 MB for the 75 s watched; 275 MB after a forced collection |
+| the same, the page asking for a collection (as it is now) | 286 MB after 19 s, 268 MB after 94 s |
+
+Large `ArrayBuffer`s that are never written were tried to bring the collector: dropped at once, 8 of 256 MB did
+nothing; kept, 512 MB did nothing and 2 GB did, but V8 then counts them as heap until its next collection, which
+comes later for it. The measuring function answered after 60 s where nothing else collected; the main thread stood
+still for 102 ms once (one run, on battery: not a measurement of speed).
+
+With `--apart` (1,200 pipelines, a shader's next one 300 pipelines later) 900 modules were made again. The times of
+that were not measured on a quiet machine with mains power.
+
+In a game (Rise of the Tomb Raider, 4,637 pipelines warmed up, with a test script in the page and not this code): the
+GPU process's footprint in the menu was 6,285 MB, and 1,328 MB once the 2,594 modules were let go and a collection
+was forced, every pipeline kept. The collector did not run by itself there in two minutes. So a module was about 2
+MB and a pipeline about 57 KB. This code has not run in that game.
+
 The machine was shared with other work while these ran; runs of the same build varied by up to a quarter, so the
 ranges are of three to six runs where there are ranges.
 
@@ -717,8 +753,8 @@ than of the game.
 - **Pipeline states by digest.** A Direct3D 11 pipeline state record still carries its two containers
   ([host.md](spec/host.md#rings)); the back end no longer copies or keeps them. Naming them by digest needs a
   change to the host interface and to the captures of `SW_GPU_CAPTURE`; not done.
-- **Letting pipelines and modules go.** None is dropped while the run goes on. Whether the GPU process frees a
-  module while pipelines made from it live was not measured; dropping pipelines makes a later draw wait again (0.5
-  ms a pipeline from Chrome's cache). The modules made only when needed were the measured saving (above).
+- **Letting go more.** Pipelines are never dropped; at about 57 KB each in a game, thousands of them are some hundred
+  MB. How many modules to keep (128) and when to ask for a collection (256) are guesses: a game's own run would tell
+  how often a module is made again. The explicit front end's modules stay.
 - **The warm-up on a real game.** It runs six at a time whatever the device; on SwiftShader it competes with the
   app's own pipelines (a second run of the fixture there waited about as long as the first).
