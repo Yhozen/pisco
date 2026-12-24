@@ -162,6 +162,32 @@ export function warmUp(record, { make, concurrency = 6, max = 8192, stats, log =
   return done;
 }
 
+// A file's text (or what its JSON says), as { is }, or { why } when it cannot be had: there is none (absent), the server
+// gave another answer, the request failed or was cut short, it is not JSON. get(name): the file's response, or { ok:
+// false, why } when there is none, absent when that is because no such file is there
+async function fileOf(get, name, json = false) {
+  try {
+    const r = await get(name); if (r.ok) return { is: json ? await r.json() : await r.text() };
+    const absent = r.absent || r.status === 404 || r.status === 410;
+    return { why: `${name}: ${r.why ?? (absent ? `no such file (${r.status})` : `the server's answer was ${r.status}`)}`, absent };
+  } catch (e) { return { why: `${name}: ${e instanceof SyntaxError ? 'not JSON' : 'the request failed'}: ${e.message}` }; }
+}
+// A shader's translation from its two files: { code, info }, or { why }
+export async function shaderFiles(get, digest) {
+  const [w, j] = await Promise.all([fileOf(get, `shaders/${digest}.wgsl`), fileOf(get, `shaders/${digest}.json`, true)]);
+  return w.why || j.why ? { why: w.why ?? j.why } : { code: w.is, info: j.is };
+}
+// The text of the record of pipelines an image ships, '' when it has none or it cannot be read (which is said)
+export async function shippedRecord(get, log) {
+  const f = await fileOf(get, 'shaders/pipelines.txt'); if (f.why && !f.absent) log(`gpu: the image's record of pipelines is not used: ${f.why}`);
+  return f.is ?? '';
+}
+// Says a line about a shader once a shader, for the first `most` of them (a server that is gone fails for thousands)
+export function sayFirst(log, most = 5) {
+  const said = new Set();
+  return (digest, line) => { if (said.has(digest) || said.size >= most) return; said.add(digest); log(`${line}${said.size === most ? ' (the next ones are not said)' : ''}`); };
+}
+
 // ---- foresight: a pipeline guessed for a shader as soon as the app makes it (GPU_R_SHADER_MADE) ----
 // Most of a pipeline's first cost is its shaders' first compilation, whatever the rest of its state
 // (docs/rendering.md#pipelines): one pipeline of a shader, made while the app loads, leaves its later pipelines a few
