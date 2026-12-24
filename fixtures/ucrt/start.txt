@@ -29,6 +29,7 @@ its size: 5; too small: 0 (error 122); 30 February: 0 (error 87)
 _access: of a file 0, to read and write it 0 (errno 0), of none -1 (errno 2)
 _rmdir: of a folder with a file in it -1 (errno 41), with the file removed 0
 wcstok_s: "one" "two", then NULL, NULL; no text and no place: NULL (errno 22)
+_mbspbrk: of a path "\a/b", of a bare name NULL, with an empty set NULL
 _wcsnicmp: 0 1 1 0 0; _wcsupr: "MIXED CASE 123"
 a float's class and sign, by _fdtest and _fdsign: 0: 0 not; -1.5: -1 negative; 1e-40: -2 not; infinity: 1 not; a NaN: 2; -0: 0 negative
 strtold: -125.000, then "x"; of no number 0.0

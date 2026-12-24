@@ -24,7 +24,7 @@ W32(u32) GetLastError(void); W32(void) SetLastError(u32);
 __declspec(dllimport) int sprintf(char *, const char *, ...);
 // the version
 W32(int) GetVersionExA(void *); W32(int) GetVersionExW(void *); W32(u32) GetVersion(void);
-W32(u64) VerSetConditionMask(u64, u32, u8); W32(int) VerifyVersionInfoW(void *, u32, u64);
+W32(u64) VerSetConditionMask(u64, u32, u8); W32(int) VerifyVersionInfoW(void *, u32, u64); W32(int) VerifyVersionInfoA(void *, u32, u64);
 // the processors
 W32(void) GetSystemInfo(void *); W32(void *) GetCurrentProcess(void); W32(void *) GetCurrentThread(void); W32(int) GetProcessAffinityMask(void *, u32 *, u32 *);
 W32(u32) SetThreadAffinityMask(void *, u32); W32(u32) GetActiveProcessorCount(u16);
@@ -129,6 +129,13 @@ static void version(void) {
   for (u32 i = 0; i < sizeof at / sizeof at[0]; i++) {
     zero(&w, sizeof w); w.size = 284; w.major = at[i].major; w.minor = at[i].minor; w.spmajor = at[i].sp; SetLastError(0);
     ok = VerifyVersionInfoW(&w, 2 | 1 | 0x20, m); P("at least Windows %s: %d error %u\n", at[i].name, ok, ok ? 0 : GetLastError());
+  }
+  // the A form, its service pack 128 bytes nearer: the same seven answers, and a service pack the system does not have
+  P("VerifyVersionInfoA, the same:");
+  for (u32 i = 0; i <= sizeof at / sizeof at[0]; i++) {
+    int more = i == sizeof at / sizeof at[0];
+    zero(&a, sizeof a); a.size = 156; a.major = more ? v & 0xFF : at[i].major; a.minor = more ? v >> 8 & 0xFF : at[i].minor; a.spmajor = more ? 9 : at[i].sp; SetLastError(0);
+    ok = VerifyVersionInfoA(&a, 2 | 1 | 0x20, m); if (more) P("; its own version with service pack 9: %d error %u\n", ok, ok ? 0 : GetLastError()); else P(" %d", ok);
   }
   zero(&w, sizeof w); w.size = 284; w.platform = 2; w.product = 1;   // VER_PLATFORMID 8 and VER_PRODUCT_TYPE 0x80, equal: an NT workstation
   P("an NT workstation: %d\n", VerifyVersionInfoW(&w, 8 | 0x80, VerSetConditionMask(VerSetConditionMask(0, 8, 1), 0x80, 1)));

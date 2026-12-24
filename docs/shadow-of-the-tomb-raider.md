@@ -155,9 +155,11 @@ rows are of builds before it.
   pair.
 - **The first visit.** With the shaders and the record of pipelines of earlier runs beside the exe
   ([the record](spec/shaders.md#the-pipelines-record)), a new browser profile waited 1.6 s for shaders up to the first
-  step in the first cave, 0.1 s at the longest. Without them it was 11.3 s, and 0.9 s at the longest. The price is a menu
-  that comes after about 35 s and not 23, and a stop of 3.8 s at the start and not 2.4. One run each. The files come from
-  the game's own shaders, so they are not in the repository.
+  step in the first cave, 0.1 s at the longest. Without them it was 11.3 s, and 0.9 s at the longest. The price is a
+  menu that comes after about 35 s and not 23, and a stop of 3.8 s at the start and not 2.4. One run each, both on a
+  Mac that had compiled these shaders before: macOS keeps them whatever the browser profile, so neither is a first
+  visit on another machine, where making the pipelines ahead takes longer: here it took 27 to 37 s (seven runs, about
+  4,240 pipelines). The files come from the game's own shaders, so they are not in the repository.
 - **Seen**: the agent that played looked at pictures all along the way. They were not compared with the game on Windows.
   The faults it found are in the lists above.
 - **Heard**: the menu, the town, the temple, the films and the fights have sound. It was recorded and its level measured,

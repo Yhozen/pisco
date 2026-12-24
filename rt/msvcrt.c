@@ -960,6 +960,13 @@ IMP(msvcrt, mbstowcs) { // (dst, src, count): code page 1252's first 256 charact
 // ---- strings and characters (the "C" locale) ----
 IMP(msvcrt, strspn) { RET(strspn(GSTR(ARG(0)), GSTR(ARG(1)))); }
 IMP(msvcrt, strpbrk) { char *p = strpbrk(GSTR(ARG(0)), GSTR(ARG(1))); RET(p ? ARG(0) + (u64)(p - GSTR(ARG(0))) : 0); }
+// strpbrk for text in the multibyte code page, which is the system's ANSI one: 65001 or 1252 here (GetACP). Neither has a
+// lead byte in the C runtime's sense (_ismbblead), so it goes byte by byte too. Without a text or a
+// set: EINVAL, as the reference has it (a program that did it on Windows, in a code page without lead bytes, ended there)
+IMP(msvcrt, _mbspbrk) {
+  if (!ARG(0) || !ARG(1)) { set_errno(c, 22); RET(0); return; }
+  char *p = strpbrk(GSTR(ARG(0)), GSTR(ARG(1))); RET(p ? ARG(0) + (u64)(p - GSTR(ARG(0))) : 0);
+}
 IMP(msvcrt, ispunct) { s32 v = (s32)ARG(0); RET(v >= 0 && v < 128 && ispunct(v) ? 0x10 : 0); }
 IMP(msvcrt, isgraph) { s32 v = (s32)ARG(0); RET(v >= 0 && v < 128 && isgraph(v) ? 0x157 : 0); }
 IMP(msvcrt, iscntrl) { s32 v = (s32)ARG(0); RET(v >= 0 && v < 128 && iscntrl(v) ? 0x20 : 0); }

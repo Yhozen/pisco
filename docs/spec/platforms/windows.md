@@ -78,6 +78,12 @@ matched without regard to case. A key exists when a value is in it or below it, 
 the values below it, listed by name; every other key is missing. `base/windows-x86` and `base/windows-x64` read the
 same registry.
 
+`CharLowerW`, `CharUpperW`, `CharLowerBuffW` and `CharUpperBuffW` change ASCII's and Latin-1's letters, as
+`LCMapString` does here. U+00FF, whose capital is outside Latin-1, stays as it is, and so does every letter outside
+Latin-1, though Windows changes those. The C runtime's `_mbspbrk` goes byte by byte: the ANSI
+code page is 1252 in `base/windows-x86` and 65001 (UTF-8) in the 64-bit bases, and the C runtime takes no byte of
+either for the first of two.
+
 ## The registry
 
 What an app changes under `HKEY_CURRENT_USER` is there in its next run, in both bases: many programs keep their
@@ -113,7 +119,7 @@ options there.
 `HKLM\Software\Microsoft\Windows NT\CurrentVersion` names: `CurrentVersion` (`"<major>.<minor>"`),
 `CurrentBuildNumber` and `CSDVersion` (the service pack: its text, and its number from the first digits in it).
 `GetVersionEx`, `GetVersion` and `VerifyVersionInfo` answer from those values, so an app that reads the key and an
-app that asks the functions are told the same. The base's values are Windows XP SP3 (5.1, build 2600); a recipe for
+app that asks the functions are told the same. The functions' A and W forms answer alike, in both desktop bases. The base's values are Windows XP SP3 (5.1, build 2600); a recipe for
 an app that needs a later Windows sets the key in its `[registry]`. Without the key the answer is Windows XP SP3.
 The functions take no memory from the app's heap: a C runtime asks for the version before its first block.
 
