@@ -211,7 +211,8 @@
 
 // ---- command list words: [u16 op | u16 words of payload << 16][payload] ----
 // a target's clear: the view's descriptor words (8), of which every slice is cleared (word 7: how many, all ones: to the
-// last), then a colour's four floats; or a depth and stencil view's: which (1 depth, 2 stencil), the depth, the stencil
+// last), then a colour's four floats; or a depth and stencil view's: which (1 depth, 2 stencil), the depth, the stencil.
+// Then, when only parts are cleared: left, top, right, bottom of each rectangle (signed, in the level's pixels)
 #define GPU_L_CLEAR_RTV 1
 #define GPU_L_CLEAR_DSV 2
 #define GPU_L_SET_RTS 3

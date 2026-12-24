@@ -213,7 +213,9 @@
 #            its window and the devices (a window's placement, rectangles, an icon, the cursor, a raw input device's
 #            name, the timer's periods), the screen as DXGI's output and as user32's monitor (one handle), its own
 #            version resource read through version.dll, and NtWriteFile at a ByteOffset (there, at the file's
-#            position, at its end). Then what a program with libuv in it or an older one asks for: MulDiv, letters
+#            position, at its end). The Network List Manager, which says "not connected" and
+#            whose other methods stop a strict run by their names, and a class COM does not know, said once in the log
+#            and counted with SW_TRACE. Then what a program with libuv in it or an older one asks for: MulDiv, letters
 #            made small or large (CharLowerW, CharUpperW and their Buff forms), the
 #            system's folders by their ANSI names, a file's times, the user's folders that are there before they are
 #            asked for, a DLL's name that ends in another's, the ntdll calls libuv looks up, sockets that are not
@@ -600,6 +602,7 @@
 #            the arguments' places and the slices each clear names; needs llvm-mingw, and is skipped without it
 #   d3d12gfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): the bytes a clear leaves in a buffer only
 #            the GPU sees, the groups two indirect dispatches ran, the texels of each slice
+#   viewplaces  tests/viewplaces.mjs: a structured or raw buffer's view that starts anywhere (web/gpu/dxbc2wgsl.js viewsAnywhere)
 #   uavclear  tests/uavclear.mjs: the bytes a clear of a buffer's view writes, by format (web/gpu/dxbc2wgsl.js bufferClear)
 #   d3d11early  tests/gfx/d3d11-early.sh: pixel shaders tested before they run (docs/spec/shaders.md#the-tests-before-the-shader),
 #              on fixtures/d3d11-early, 64 and 32 bit, in Node: the records alone; needs llvm-mingw, and is skipped without it
@@ -785,7 +788,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard steps build layout gen pagebuild spec store bigapp servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput steer chromeends clockthreads threadsend waits ioport polls dos atari2600 atari800xl linux avx ffp glffp glarb opengl sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11numbers d3d11points d3d11writes d3d11alike d3d12 uavclear d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11writesgfx d3d11alikegfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard steps build layout gen pagebuild spec store bigapp servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput steer chromeends clockthreads threadsend waits ioport polls dos atari2600 atari800xl linux avx ffp glffp glarb opengl sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11numbers d3d11points d3d11writes d3d11alike d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11writesgfx d3d11alikegfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx userfolders userfoldersgfx registrykept registrykeptgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -1001,9 +1004,21 @@ $key	CurrentBuildNumber	sz	$build"
   if ! cmp -s $d/got-virtual.txt fixtures/win64api/expected.txt; then echo "win64api: on the virtual clock differs from fixtures/win64api/expected.txt (< ours, > expected):"; diff $d/got-virtual.txt fixtures/win64api/expected.txt | head -12; return 1; fi
   if cmp -s $d/got.txt fixtures/win64api/expected.txt; then echo "win64api: $(wc -l < fixtures/win64api/expected.txt) lines (Windows 10.0.19045 everywhere it is told, random bytes, a pipe's server end, the system's other answers, the window's and the devices', what a window hears when it comes to the front, whose messages a thread gets, the names of keys, the screen as DXGI's output, a version resource through version.dll, what a program with libuv or an older one asks for, files by their names) as expected, on both clocks"
   else echo "win64api: differs from fixtures/win64api/expected.txt (< ours, > expected):"; diff $d/got.txt fixtures/win64api/expected.txt | head -12; return 1; fi
+  # a method of the Network List Manager nothing answers: strict it stops the run by its name, else it is E_NOTIMPL. A class refused again is said with SW_TRACE, counted
+  local n; n=$(timeout 60 node web/run-node.mjs $d/wasm/app.wasm $d/win64api.exe networks 2>&1); grep -q 'import not implemented: ole32.dll!INetworkListManager_GetNetworks ' <<<"$n" || { echo "win64api: GetNetworks does not stop a strict run by its name: $n"; return 1; }
+  n=$(SW_STRICT=0 timeout 60 node web/run-node.mjs $d/wasm/app.wasm $d/win64api.exe networks 2>&1); [ "$(grep -v '^pisco: ' <<<"$n")" = "GetNetworks: 0x80004001, NULL
+GetNetwork: 0x80004001, NULL
+GetNetworkConnections: 0x80004001, NULL
+GetNetworkConnection: 0x80004001, NULL
+SetSimulatedProfileInfo: 0x80004001
+ClearSimulatedProfileInfo: 0x80004001" ] || { echo "win64api: the Network List Manager's other methods, not strict, are not E_NOTIMPL with a null pointer: $n"; return 1; }
+  SW_TRACE=1 timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/win64api.exe > $d/traced.txt 2>&1
+  [ "$(grep -c 'a class not registered here ({12345678-9abc-def0-0123-456789abcdef})' $d/traced.txt)" = 2 ] && grep -q '456789abcdef}), 2 times now$' $d/traced.txt || { echo "win64api: a class refused twice is not counted with SW_TRACE ($d/traced.txt)"; return 1; }
+  grep -q 'the Network List Manager has no interface {0000000c-0000-0000-c000-000000000046} here' $d/traced.txt || { echo "win64api: an interface the Network List Manager refuses is not said with SW_TRACE ($d/traced.txt)"; return 1; }
   # the same program for 32 bits: the lines of functions both bases share. The rest is the 64-bit base's own, so no SW_STRICT
   BASE=windows-x86 tools/build-app.sh $d/win64api-32.exe $d/wasm-32 > out/win64api-32.build.log 2>&1 || { echo "win64api, 32 bits: build failed (out/win64api-32.build.log)"; return 1; }
   SW_STRICT=0 SW_REGISTRY= timeout 120 node web/run-node.mjs $d/wasm-32/app.wasm $d/win64api-32.exe > $d/got-32.txt 2>&1
+  grep -qx 'CoCreateInstance of the Network List Manager: REGDB_E_CLASSNOTREG' $d/got-32.txt || { echo "win64api, 32 bits: Windows XP has no Network List Manager: $(grep 'Network List' $d/got-32.txt)"; return 1; }
   if grep -Fxf $d/got-32.txt fixtures/win64api/shared-32.txt | cmp -s - fixtures/win64api/shared-32.txt; then echo "win64api, 32 bits: the $(($(wc -l < fixtures/win64api/shared-32.txt))) lines of shared functions are the same"
   else echo "win64api, 32 bits: missing of fixtures/win64api/shared-32.txt:"; grep -vFxf $d/got-32.txt fixtures/win64api/shared-32.txt | head -12; return 1; fi
 }
@@ -1441,6 +1456,7 @@ for s in ${*:-$default}; do case $s in
   sent) step sent node tests/sent.mjs ;;
   explicit) step explicit node tests/explicit.mjs ;;
   uavclear) step uavclear node tests/uavclear.mjs ;;
+  viewplaces) step viewplaces node tests/viewplaces.mjs ;;
   pipelines) step pipelines node tests/pipelines.mjs ;;
   explicitdraws) step explicitdraws node tests/explicit-draws.mjs ;;
   badgroup) step badgroup node tests/bad-group.mjs ;;
