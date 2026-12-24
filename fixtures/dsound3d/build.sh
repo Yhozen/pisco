@@ -5,5 +5,5 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); out=${1:-$here/../../out/dsound3d}; mkdir -p "$out"
 MINGW=${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}
-"$MINGW/bin/i686-w64-mingw32-clang" -O1 -Wall "$here/dsound3d.c" -o "$out/dsound3d.exe" -ldsound -luser32
+"$MINGW/bin/i686-w64-mingw32-clang" -O1 -Wall "$here/dsound3d.c" -o "$out/dsound3d.exe" -ldsound -lole32 -luser32
 echo "$out/dsound3d.exe"

@@ -702,13 +702,15 @@
 #            bits, the same lines and tones up to COM's classes; at both widths a stream on the host's clock, which a
 #            thread fills while it plays, recorded whole: 3 seconds of counted frames, none missing, none twice
 #   dsound3d tests/audio/dsound3d.sh: fixtures/dsound3d (DirectSound's 3D sound: a 3D primary buffer and its listener,
-#            mono 3D buffers; the references of each interface, what DirectSound 8's device does not make, the
-#            settings at once and deferred, what the setters and SetAllParameters refuse, DirectSound closed and
-#            opened again, buffers that are not whole frames) as a 32-bit program in Node, strict: its lines
-#            fixtures/dsound3d/expected.txt on the virtual clock and on the host's, and from its recording
-#            (tests/audio/tones.py) each scene's tone with the levels of the two speakers, fixtures/dsound3d/tones.txt:
+#            mono 3D buffers; the references of each interface, what DirectSound 8's device, DirectSoundCreate8's
+#            and COM's, does not make, the settings at once and deferred, what the setters and SetAllParameters
+#            refuse, DirectSound closed and opened again, buffers that are not whole frames) as a 32-bit program in
+#            Node, strict: its lines fixtures/dsound3d/expected.txt on the virtual clock and on the host's, and from
+#            its recording (tests/audio/tones.py) each scene's tone with the levels of the two speakers,
+#            fixtures/dsound3d/tones.txt: a buffer that plays on, and is moved, while only its 3D interface is held,
 #            distance, the greatest distance with and without DSBCAPS_MUTE3DATMAXDISTANCE, the side, the cone, the
-#            Doppler shift; every sample a number, the same samples on two runs. Not compared with Wine yet
+#            Doppler shift, a buffer of 5 frames and a half looped; every sample a number, the same samples on two
+#            runs. Not compared with Wine yet
 #   ring     tests/audio/ring.mjs: web/browser/audio-worklet.js against a mixer in JavaScript that does what
 #            rt/mixer.c's does, on a made-up time: a sound card 200 millionths fast and slow for 20 minutes, no frame
 #            lost, repeated or silent and the frames between the two held; a late mixer, a held clock, a stopped card

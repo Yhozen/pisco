@@ -10,13 +10,20 @@ the primary buffer and its listener held. QueryInterface IDirectSoundBuffer: the
 the same asked of the listener: the buffer, then Release: 1
 the listener's AddRef: 2, Release: 1
 a 3D buffer and its IDirectSound3DBuffer held. The 3D interface's AddRef: 2, Release: 1
-Release of the buffer: 0
-the 3D interface, still held, after it: GetMode 0x0, mode 0
-Release of the 3D interface: 0
+Release of the buffer while it plays, a unit ahead: 0
+3400 Hz: it went on playing, its own loudness. Through the 3D interface, still held, SetPosition: 0x0, SetVelocity: 0x0
+Release of the buffer once more, though it is not held: 0
+the 3D interface after it: GetMode 0x0, mode 0
+6800 Hz: since then 2 ahead and nearing at half the speed of sound: half, heard an octave up
+QueryInterface IDirectSoundBuffer of the 3D interface: 0x0, the buffer
+Release of the buffer: 0, then of the 3D interface: 0
 a buffer and its IDirectSoundNotify held. The notify interface's AddRef: 2, Release: 1
 Release of the notify interface: 0, then of the buffer: 0
 DirectSoundCreate8's device, DSBCAPS_CTRL3D with 2 channels: 0x80070057
 DirectSoundCreate8's device, DSBCAPS_CTRL3D | DSBCAPS_CTRLPAN: 0x80070057
+CoCreateInstance(CLSID_DirectSound8)'s device, DSBCAPS_CTRL3D with 2 channels: 0x80070057
+CoCreateInstance(CLSID_DirectSound8)'s device, DSBCAPS_CTRL3D | DSBCAPS_CTRLPAN: 0x80070057
+CoCreateInstance(CLSID_DirectSound8)'s device, DSBCAPS_CTRL3D with 1 channel: 0x0
 DirectSoundCreate's device, DSBCAPS_CTRL3D with 2 channels: 0x0
 DirectSoundCreate's device, DSBCAPS_CTRL3D | DSBCAPS_CTRLPAN: 0x0
 the listener, its rolloff factor set to 3 before, after that device's release: 0x0, at (0, 0, 0), velocity (0, 0, 0), front (0, 0, 1), top (0, 1, 0), distance factor 1, rolloff 3, Doppler 1
@@ -27,6 +34,8 @@ the listener, its rolloff factor set to 3 before, after that device's release: 0
 a buffer made with DSBCAPS_MUTE3DATMAXDISTANCE: GetCaps has the flag
 800 Hz: with the flag, a greatest distance of 4, 4 ahead: a quarter
 900 Hz: with the flag, 5 ahead: silence
+there, played once, a notification in its middle: 0x0; 80 ms later it is set
+200 ms later its status is 0, its play position 0
 1000 Hz: with the flag, back to 3 ahead: a third
 1100 Hz: without the flag, a greatest distance of 4, 50 ahead: a quarter, as at 4
 1200 Hz: a unit to the right: the right speaker alone
@@ -77,12 +86,16 @@ the listener's SetAllParameters, a rolloff factor of 2: 0x0
 distances of 0 and -1 and an inside angle above the outside one (no range documented; taken): 0x0
 SetPosition(2, -2, 0): 0x0, SetVelocity(3e38, 3e38, 0): 0x0
 3100 Hz: with them, played once, 100 ms: to the right; 150 ms later its status is 0, its play position 0
+SetRolloffFactor(0): 0x0, SetMaxDistance(infinite): 0x0, SetPosition(3e38, 0, 0): 0x0, the listener's SetPosition(-3e38, 0, 0): 0x0
+3150 Hz: with them, played once: silence; 150 ms later its status is 0, its play position 0
 a buffer of 4 bytes of 8 channels of 32 bits (a frame is 32 bytes): 0x0
 3200 Hz: a unit ahead, while that buffer loops: its own loudness
 that buffer's status: 5, its play position: 0
 a buffer of 22 bytes of 2 channels of 16 bits (5 frames and a half): 0x0
 SetCurrentPosition(21): 0x0, the play position: 20
 played once from there, 50 ms later its status: 0
+Lock of the whole of it: 0x0, 22 bytes
+8000 Hz: a wave of 6 frames on the left, written across the 22 bytes and looped: the left speaker alone
 the listener, moved and turned, a velocity deferred: 0x0, at (10, 0, 0), velocity (0, 0, 5), front (1, 0, 0), top (0, 1, 0), distance factor 1, rolloff 2, Doppler 1
 Release of the listener: 0, of the primary buffer: 0, of the device: 0
 DirectSoundCreate8: 0x0

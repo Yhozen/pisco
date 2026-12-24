@@ -5,13 +5,14 @@
 // speed. What is heard is in the recording (SW_AUDIO_WAV): a scene plays 150 ms of a tone of a frequency of its own
 // (a quarter of full scale, -15.1 dB), then 50 ms of silence, and prints "<Hz> Hz: <the scene>". tests/audio/tones.py
 // then lists a scene as one line with the levels of the two speakers, and a silent scene as none
-// (fixtures/dsound3d/tones.txt).
+// (fixtures/dsound3d/tones.txt). The two scenes of the references are one sound of 400 ms, heard at two pitches.
 // Where an answer comes from is said at its part: Microsoft's documentation of DirectSound and, for the reference
 // counts, the two refusals of DirectSound 8's device and the limit of the Doppler shift, what Wine's tests of
-// dsound.dll expect of Windows. The lines have not been compared with Wine (the machine they were made on had none).
+// dsound.dll expect of Windows. Where neither says and the answer is the runtime's own, that is said too. The lines
+// have not been compared with Wine (the machine they were made on had none).
 // Wine's own dsound.dll is known to answer some of them otherwise, from its source: its 3D setters refuse no value
-// but a front and a top that are parallel, any immediate setting applies the object's deferred ones, and it pans by
-// another law.
+// but a front and a top that are parallel, any immediate setting applies the object's deferred ones, it pans by
+// another law, and an interface released once more than it is held says 4294967295.
 #define INITGUID
 #include <windows.h>
 #include <mmsystem.h>
@@ -94,7 +95,10 @@ static void interfaces(void) {
 
 // ---- the references: each interface of a buffer counts its own. Wine's tests of dsound.dll (ds3d.c, dsound8.c)
 // expect of Windows: with a primary buffer and its listener held, QueryInterface for IDirectSoundBuffer then Release
-// says 1, the listener's Release 0 and then the buffer's 0; AddRef of a 3D interface just obtained says 2 ----
+// says 1, the listener's Release 0 and then the buffer's 0; AddRef of a 3D interface just obtained says 2.
+// The buffer lives as long as one of its interfaces is held (COM's rule): released itself while it plays, it goes on
+// playing and its 3D interface still moves it, which the recording shows. The runtime's own, not known of Windows:
+// an interface released once more than it is held says 0 and takes nothing from the others ----
 static void references(void) {
   IDirectSoundBuffer *t = NULL; ULONG n, m;
   IDirectSoundBuffer_QueryInterface(primary, &IID_IDirectSoundBuffer, (void **)&t); n = IDirectSoundBuffer_Release(t);
@@ -106,10 +110,24 @@ static void references(void) {
   IDirectSound3DBuffer *b3; IDirectSoundBuffer *b = source(0, &b3);
   n = IDirectSound3DBuffer_AddRef(b3); m = IDirectSound3DBuffer_Release(b3);
   printf("a 3D buffer and its IDirectSound3DBuffer held. The 3D interface's AddRef: %lu, Release: %lu\n", n, m);
-  printf("Release of the buffer: %lu\n", IDirectSoundBuffer_Release(b));
-  DWORD mode = 9; HRESULT r = IDirectSound3DBuffer_GetMode(b3, &mode);
-  printf("the 3D interface, still held, after it: GetMode 0x%lx, mode %lu\n", r, mode);
-  printf("Release of the 3D interface: %lu\n", IDirectSound3DBuffer_Release(b3));
+  IDirectSound3DBuffer_SetPosition(b3, 0, 0, 1, NOW); tone(b, 3400); IDirectSoundBuffer_Play(b, 0, 0, DSBPLAY_LOOPING);
+  Sleep(100);
+  printf("Release of the buffer while it plays, a unit ahead: %lu\n", IDirectSoundBuffer_Release(b));
+  Sleep(100);
+  HRESULT r = IDirectSound3DBuffer_SetPosition(b3, 0, 0, 2, NOW), r2 = IDirectSound3DBuffer_SetVelocity(b3, 0, 0, -171.5f, NOW);
+  printf("3400 Hz: it went on playing, its own loudness. Through the 3D interface, still held, SetPosition: 0x%lx, SetVelocity: 0x%lx\n", r, r2);
+  Sleep(100);
+  printf("Release of the buffer once more, though it is not held: %lu\n", IDirectSoundBuffer_Release(b));
+  DWORD mode = 9; r = IDirectSound3DBuffer_GetMode(b3, &mode);
+  printf("the 3D interface after it: GetMode 0x%lx, mode %lu\n", r, mode);
+  Sleep(100);
+  IDirectSoundBuffer *same = NULL; r = IDirectSound3DBuffer_QueryInterface(b3, &IID_IDirectSoundBuffer, (void **)&same);
+  printf("6800 Hz: since then 2 ahead and nearing at half the speed of sound: half, heard an octave up\n");
+  printf("QueryInterface IDirectSoundBuffer of the 3D interface: 0x%lx, %s\n", r, same == b ? "the buffer" : "another object");
+  if (same) IDirectSoundBuffer_Stop(same);
+  Sleep(50);
+  n = same ? IDirectSoundBuffer_Release(same) : 9; m = IDirectSound3DBuffer_Release(b3);
+  printf("Release of the buffer: %lu, then of the 3D interface: %lu\n", n, m);
   IDirectSoundNotify *notify; make(ds, DSBCAPS_CTRLPOSITIONNOTIFY, FRAMES * 2, 1, 16, &b);
   IDirectSoundBuffer_QueryInterface(b, &IID_IDirectSoundNotify, (void **)&notify);
   n = IDirectSoundNotify_AddRef(notify); m = IDirectSoundNotify_Release(notify);
@@ -120,13 +138,27 @@ static void references(void) {
 
 // ---- what CreateSoundBuffer makes. Microsoft, of DirectSound 8's device (IDirectSound8): "DSBCAPS_CTRL3D cannot be
 // set on a buffer with a non-mono format, and DSBCAPS_CTRL3D cannot be combined with DSBCAPS_CTRLPAN"; the older
-// device (DirectSoundCreate) makes both. DSERR_INVALIDPARAM is what Wine's tests expect of Windows ----
+// device (DirectSoundCreate) makes both. DSERR_INVALIDPARAM is what Wine's tests expect of Windows. COM's class
+// CLSID_DirectSound8 is the same device as DirectSoundCreate8's ----
 static void made(void) {
   IDirectSoundBuffer *b;
   printf("DirectSoundCreate8's device, DSBCAPS_CTRL3D with 2 channels: 0x%lx\n", make(ds, DSBCAPS_CTRL3D, FRAMES * 4, 2, 16, &b));
   if (b) IDirectSoundBuffer_Release(b);
   printf("DirectSoundCreate8's device, DSBCAPS_CTRL3D | DSBCAPS_CTRLPAN: 0x%lx\n", make(ds, DSBCAPS_CTRL3D | DSBCAPS_CTRLPAN, FRAMES * 2, 1, 16, &b));
   if (b) IDirectSoundBuffer_Release(b);
+  CoInitialize(NULL);
+  IDirectSound8 *com = NULL; HRESULT c = CoCreateInstance(&CLSID_DirectSound8, NULL, CLSCTX_INPROC_SERVER, &IID_IDirectSound8, (void **)&com);
+  if (com) {
+    IDirectSound8_Initialize(com, NULL); IDirectSound8_SetCooperativeLevel(com, GetDesktopWindow(), DSSCL_PRIORITY);
+    printf("CoCreateInstance(CLSID_DirectSound8)'s device, DSBCAPS_CTRL3D with 2 channels: 0x%lx\n", make(com, DSBCAPS_CTRL3D, FRAMES * 4, 2, 16, &b));
+    if (b) IDirectSoundBuffer_Release(b);
+    printf("CoCreateInstance(CLSID_DirectSound8)'s device, DSBCAPS_CTRL3D | DSBCAPS_CTRLPAN: 0x%lx\n", make(com, DSBCAPS_CTRL3D | DSBCAPS_CTRLPAN, FRAMES * 2, 1, 16, &b));
+    if (b) IDirectSoundBuffer_Release(b);
+    printf("CoCreateInstance(CLSID_DirectSound8)'s device, DSBCAPS_CTRL3D with 1 channel: 0x%lx\n", make(com, DSBCAPS_CTRL3D, FRAMES * 2, 1, 16, &b));
+    if (b) IDirectSoundBuffer_Release(b);
+    IDirectSound8_Release(com);
+  } else printf("CoCreateInstance(CLSID_DirectSound8): 0x%lx\n", c);
+  CoUninitialize();
   // (a second device, made and released while the first is in use: the listener is not the second's to take away)
   IDirectSound3DListener_SetRolloffFactor(ear, 3, NOW);
   IDirectSound *old = NULL; HRESULT r = DirectSoundCreate(NULL, &old, NULL);
@@ -152,16 +184,30 @@ static void distance(IDirectSoundBuffer *b, IDirectSound3DBuffer *b3) {
   IDirectSound3DBuffer_SetMinDistance(b3, 1, NOW);
 }
 // ---- the greatest distance: "the distance beyond which the volume of the sound no longer decreases", and with
-// DSBCAPS_MUTE3DATMAXDISTANCE "The sound is reduced to silence at the maximum distance" ----
+// DSBCAPS_MUTE3DATMAXDISTANCE "The sound is reduced to silence at the maximum distance". The runtime's own, not known
+// of Windows (the same page goes on "The buffer will stop playing when the maximum distance is exceeded, so that
+// processor time is not wasted"): unheard, the buffer goes on playing, so its notifications are set, played once it
+// ends, and it is in place when the source is back in range ----
 static void greatest(IDirectSoundBuffer *b, IDirectSound3DBuffer *b3) {
-  IDirectSound3DBuffer *m3; IDirectSoundBuffer *m = source(DSBCAPS_MUTE3DATMAXDISTANCE, &m3);
+  IDirectSound3DBuffer *m3; IDirectSoundBuffer *m = source(DSBCAPS_MUTE3DATMAXDISTANCE | DSBCAPS_CTRLPOSITIONNOTIFY, &m3);
   DSBCAPS caps = {sizeof caps}; IDirectSoundBuffer_GetCaps(m, &caps);
   printf("a buffer made with DSBCAPS_MUTE3DATMAXDISTANCE: GetCaps %s the flag\n", caps.dwFlags & DSBCAPS_MUTE3DATMAXDISTANCE ? "has" : "has not");
   IDirectSound3DBuffer_SetMaxDistance(m3, 4, NOW);
   IDirectSound3DBuffer_SetPosition(m3, 0, 0, 4, NOW); hear(m, 800, "with the flag, a greatest distance of 4, 4 ahead: a quarter");
   IDirectSound3DBuffer_SetPosition(m3, 0, 0, 5, NOW); hear(m, 900, "with the flag, 5 ahead: silence");
+  HANDLE passed = CreateEventA(NULL, FALSE, FALSE, NULL); DSBPOSITIONNOTIFY middle = {FRAMES, passed};   // (byte 4800 of its 9600)
+  IDirectSoundNotify *notify = NULL; IDirectSoundBuffer_QueryInterface(m, &IID_IDirectSoundNotify, (void **)&notify);
+  HRESULT r = IDirectSoundNotify_SetNotificationPositions(notify, 1, &middle);
+  IDirectSoundBuffer_SetCurrentPosition(m, 0); IDirectSoundBuffer_Play(m, 0, 0, 0);
+  Sleep(80);   // (looked at, not waited for: a wait that never ends would not end the test)
+  DWORD status = 9, play = 9; IDirectSoundBuffer_GetCurrentPosition(m, &play, NULL);
+  printf("there, played once, a notification in its middle: 0x%lx; 80 ms later it is %s\n", r, WaitForSingleObject(passed, 0) == WAIT_OBJECT_0 ? "set" : "not set");
+  Sleep(120);
+  IDirectSoundBuffer_GetStatus(m, &status); IDirectSoundBuffer_GetCurrentPosition(m, &play, NULL);
+  printf("200 ms later its status is %lu, its play position %lu\n", status, play);
+  IDirectSoundNotify_Release(notify);
   IDirectSound3DBuffer_SetPosition(m3, 0, 0, 3, NOW); hear(m, 1000, "with the flag, back to 3 ahead: a third");
-  IDirectSound3DBuffer_Release(m3); IDirectSoundBuffer_Release(m);
+  IDirectSound3DBuffer_Release(m3); IDirectSoundBuffer_Release(m); CloseHandle(passed);
   IDirectSound3DBuffer_SetMaxDistance(b3, 4, NOW);
   IDirectSound3DBuffer_SetPosition(b3, 0, 0, 50, NOW); hear(b, 1100, "without the flag, a greatest distance of 4, 50 ahead: a quarter, as at 4");
   IDirectSound3DBuffer_SetMaxDistance(b3, DS3D_DEFAULTMAXDISTANCE, NOW);
@@ -273,7 +319,19 @@ static void overflow(IDirectSoundBuffer *b, IDirectSound3DBuffer *b3) {
   DWORD status = 9, play = 9; IDirectSoundBuffer_GetStatus(b, &status); IDirectSoundBuffer_GetCurrentPosition(b, &play, NULL);
   printf("3100 Hz: with them, played once, 100 ms: to the right; 150 ms later its status is %lu, its play position %lu\n", status, play);
   IDirectSoundBuffer_Stop(b); Sleep(50);
-  IDirectSound3DBuffer_SetVelocity(b3, 0, 0, 0, NOW); IDirectSound3DBuffer_SetPosition(b3, 0, 0, 1, NOW);
+  IDirectSound3DBuffer_SetVelocity(b3, 0, 0, 0, NOW);
+  // (the same on the way to the loudness: no rolloff, times a distance that is past the largest number and that no
+  // greatest distance ends. No range is documented for the greatest distance; an infinite one is taken)
+  HRESULT r1 = IDirectSound3DListener_SetRolloffFactor(ear, 0, NOW), r2 = IDirectSound3DBuffer_SetMaxDistance(b3, PLUS_INFINITY, NOW);
+  HRESULT r3 = IDirectSound3DBuffer_SetPosition(b3, 3e38f, 0, 0, NOW), r4 = IDirectSound3DListener_SetPosition(ear, -3e38f, 0, 0, NOW);
+  printf("SetRolloffFactor(0): 0x%lx, SetMaxDistance(infinite): 0x%lx, SetPosition(3e38, 0, 0): 0x%lx, the listener's SetPosition(-3e38, 0, 0): 0x%lx\n", r1, r2, r3, r4);
+  tone(b, 3150); IDirectSoundBuffer_SetCurrentPosition(b, 0); IDirectSoundBuffer_Play(b, 0, 0, 0);
+  Sleep(150);
+  status = 9; play = 9; IDirectSoundBuffer_GetStatus(b, &status); IDirectSoundBuffer_GetCurrentPosition(b, &play, NULL);
+  printf("3150 Hz: with them, played once: silence; 150 ms later its status is %lu, its play position %lu\n", status, play);
+  IDirectSoundBuffer_Stop(b); Sleep(50);
+  IDirectSound3DListener_SetRolloffFactor(ear, 1, NOW); IDirectSound3DListener_SetPosition(ear, 0, 0, 0, NOW);
+  IDirectSound3DBuffer_SetMaxDistance(b3, DS3D_DEFAULTMAXDISTANCE, NOW); IDirectSound3DBuffer_SetPosition(b3, 0, 0, 1, NOW);
 }
 // ---- buffers that are not whole frames (any size from DSBSIZE_MIN, 4 bytes, is taken) ----
 static void part_frames(IDirectSoundBuffer *b) {
@@ -293,6 +351,18 @@ static void part_frames(IDirectSoundBuffer *b) {
     printf("SetCurrentPosition(21): 0x%lx, the play position: %lu\n", r, play);
     IDirectSoundBuffer_Play(odd, 0, 0, 0); Sleep(50); IDirectSoundBuffer_GetStatus(odd, &status);
     printf("played once from there, 50 ms later its status: %lu\n", status);
+    // (its last frame is whole, silence where the program has no bytes: a wave of 6 frames, written on the left
+    // channel across the 22 bytes, loops as 8000 Hz. Were the half frame left out, 5 frames would loop as 9600 Hz.
+    // The runtime's own, not known of Windows)
+    static const short wave[6] = {0, 7094, 7094, 0, -7094, -7094};   // a quarter of full scale: 8192 sin(n 60 degrees)
+    short frames[11] = {0}; for (int i = 0; i < 6; i++) frames[2 * i] = wave[i];
+    void *p1 = NULL, *p2 = NULL; DWORD n1 = 0, n2 = 0; r = IDirectSoundBuffer_Lock(odd, 0, 0, &p1, &n1, &p2, &n2, DSBLOCK_ENTIREBUFFER);
+    printf("Lock of the whole of it: 0x%lx, %lu bytes\n", r, n1);
+    if (!r) { memcpy(p1, frames, n1 < sizeof frames ? n1 : sizeof frames); IDirectSoundBuffer_Unlock(odd, p1, n1, p2, n2); }
+    IDirectSoundBuffer_SetCurrentPosition(odd, 0); IDirectSoundBuffer_Play(odd, 0, 0, DSBPLAY_LOOPING);
+    Sleep(150);
+    IDirectSoundBuffer_Stop(odd); Sleep(50);
+    printf("8000 Hz: a wave of 6 frames on the left, written across the 22 bytes and looped: the left speaker alone\n");
     IDirectSoundBuffer_Release(odd);
   }
 }
