@@ -153,7 +153,7 @@ share, which is what a real GPU would leave as the cost:
 - A draw is read from the ring's words where they are. It made an object, three arrays and a string before.
 - Its bind group is found by the ids of its bindings in a table on the pipeline's layout: 64 entries, and twice as
   many whenever a draw puts out an entry that was still good, 4,096 at most (with 64 and no more, two textures whose
-  ids are 64 apart, drawn in turn, missed at every draw, and so did 777 of 1,000 draws over 300 textures). The
+  ids are 64 apart, drawn in turn, missed at every draw, and so did 765 of 1,000 draws over 300 textures, the scene of `tests/explicit-draws.mjs`). The
   textures are checked when a group is made, and again after any resource is destroyed.
 - The uniform block is copied word by word, with no view made for it.
 - The pipeline, a vertex buffer at its offset and the index buffer are set only when they differ from what the pass
