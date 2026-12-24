@@ -1,0 +1,66 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The recipe for Shadow of the Tomb Raider: Definitive Edition (2018, Eidos-Montréal, Crystal Dynamics and Nixxes;
+# Direct3D 11 and 12), GOG's build 1.0.1.1, from the person's installed game. What is known of the game on PISCO:
+# docs/shadow-of-the-tomb-raider.md.
+#
+# Level: builds from the installed folder, and ran in Node, strict, on the branch it was brought up on. `pisco build` has
+# not made its 38 GB image yet.
+schema = 1
+name = "shadow-of-the-tomb-raider"
+from = "base/windows-x64:1"
+libraries = ["dsound", "galaxy", "geforce", "tobii", "xess"]
+
+[about]
+display_name = "Shadow of the Tomb Raider"
+version = "1.0.1.1"
+revision = 1
+notes = "GOG's DRM-free build, ported unmodified. GOG's stand-in for Steam's API runs as shipped; the runtime answers GOG Galaxy as on a PC without its client: nobody is signed in."
+
+[[input]]
+id = "game"
+kind = "folder"
+file = "SOTTR"
+unpinned = "not measured yet: the folder's tree digest"
+where = "your own copy from GOG, installed: the folder that holds SOTTR.exe (pisco build --input game=<folder>, or the environment variable SOTTR)"
+
+[[extract]]
+kind = "folder"
+input = "game"
+app = 'C:\GOG Games\Shadow of the Tomb Raider'
+
+[run]
+exe = 'C:\GOG Games\Shadow of the Tomb Raider\SOTTR.exe'
+# the largest mode DXGI offers, which the game takes for its scene; the window and the swap chain are 1920x1080
+display = "1280x720"
+# without the settings window before the game, Epic's services and the warning about the graphics driver
+args = ["-nolauncher", "-noepic", "-nodriverwarning"]
+
+[dll]
+# GOG Galaxy's SDK, which steam_api64.dll (GOG's stand-in for Steam's API, lifted and run as shipped) and the exe import.
+# The base's library `galaxy` answers as the SDK does where the Galaxy client is not installed: nobody is signed in
+"galaxy64.dll" = "builtin"
+# Epic Online Services: not used with -noepic. Nothing answers it, so a strict run would stop at the first call
+"eossdk-win64-shipping.dll" = "builtin"
+# GeForce Experience, Tobii's eye tracker and Intel's XeSS: the base's libraries, which say that the program, the tracker
+# and the device are not there
+"gfesdk.dll" = "builtin"
+"tobii_gameintegration_x64.dll" = "builtin"
+"libxess.dll" = "builtin"
+
+[code]
+# NVIDIA's Ansel, which the exe loads when it first calls it (a delay import): lifted
+load = ["AnselSDK64.dll"]
+
+[registry]
+# Direct3D 11, and no tessellation: WebGPU has no hull and domain shaders. FirstRun at 0, as in Rise of the Tomb Raider,
+# where the first start otherwise writes the game's own choice over these
+'HKCU\Software\Eidos Montreal\Shadow of the Tomb Raider' = { FirstRun = 0 }
+'HKCU\Software\Eidos Montreal\Shadow of the Tomb Raider\Graphics' = { EnableDX12 = 0, Tessellation = 0 }
+
+[hints.pisco]
+# 64-bit addresses, as Rise of the Tomb Raider, whose engine reserves 3 GiB at its start
+width = "wasm64"
+# about 4.9 million instructions: the C in 32 files
+split = 32
+# without GVN's search for the store a load depends on, as BioShock and ezEngine (docs/ezengine.md, With main's lifter)
+opt = "-O2 -mllvm -enable-gvn-memdep=false"
