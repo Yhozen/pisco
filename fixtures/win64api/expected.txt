@@ -7,6 +7,7 @@ RtlGetVersion, RTL_OSVERSIONINFOEXW: 0x0, 10.0.19045, platform 2, suites 0x100, 
 the PEB: 10.0.19045, platform 2
 VerifyVersionInfoW, 10.0 or later: 1
 VerifyVersionInfoW, build 19046 or later: 0 (error 1150)
+VerifyVersionInfoA: equal to 4.0: 0 (error 1150), 6.0 or later: 1, 6.3 or later: 1, 5.1 or earlier: 0 (error 1150), equal to 10.0: 1, 10.0 with service pack 1 or later: 0 (error 1150)
 the registry: 0, CurrentMajorVersionNumber 10, CurrentBuildNumber "19045"
 RtlGenRandom (SystemFunction036) of 37 bytes: 1, 1; the bytes written, the 3 after them untouched; again: other bytes
 CryptAcquireContextW (PROV_RSA_FULL, CRYPT_VERIFYCONTEXT): 1; CryptGenRandom of 37 bytes: 1, 1; the bytes written, the 3 after them untouched; again: other bytes; of none: 1
@@ -57,6 +58,9 @@ VerQueryValueW \StringFileInfo\040904b0\CompanyName: 1, "PISCO", 6 characters
 VerQueryValueW \StringFileInfo\040904b0\Nothing: 0
 GetFileVersionInfoSizeW of a file that is not there: 0 (error 2)
 MulDiv: 4 -4 -4 4 2147483647 3; by 0 -1; too large -1
+CharLowerW: "mixed case 123", where it was, an accented letter too: yes; of one character: 0x61 0x7a 0xe9 0x31
+CharUpperW: "MIXED CASE 123", where it was, an accented letter too: yes; of one character: 0x41 0x5a 0xc9 0x31
+CharLowerBuffW, 6 of 7 characters: 6, "abc" "deF"; CharUpperBuffW: 6, "ABC" "DEf"
 GetSystemDirectoryA: "C:\WINDOWS\system32" (19), in 19 characters 20; GetWindowsDirectoryA: "C:\WINDOWS" (10), to nowhere 11; W: "C:\WINDOWS" (10), in 3 characters 11
 GetTempPathA: the same as GetTempPathW's, its length, ending in a backslash: yes; in 1 character: the size it needs
 GetFileTime: 1, the last writing the same as GetFileAttributesExW's, the other two given yes; none asked for 1; of no file 0 (error 6)

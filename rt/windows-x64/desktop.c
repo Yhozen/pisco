@@ -747,14 +747,15 @@ static int version_holds(u64 have, u64 want, u32 cond) { // VER_EQUAL 1, GREATER
   default: return 0;
   }
 }
-// (OSVERSIONINFOEXW *, type mask, condition mask): major (+4), minor (+8), build (+12), platform (+16), service pack
-// major (+276) and minor (+278), suite (+280), product type (+282). The version is compared as one number (major,
-// minor, service pack major, minor): its parts after the first that differs are not looked at.
-IMP(kernel32, VerifyVersionInfoW) {
-  u64 v = ARG(0), cm = ARG(2); u32 tm = (u32)ARG(1);
+// (OSVERSIONINFOEX *, type mask, condition mask): major (+4), minor (+8), build (+12), platform (+16), then the service
+// pack's name (chars bytes, not looked at) and after it the service pack's major and minor (+0, +2), suite (+4) and
+// product type (+6). The version is compared as one number (major, minor, service pack major, minor): its parts after
+// the first that differs are not looked at.
+static void verify_version(Cpu *c, u32 chars) {
+  u64 v = ARG(0), sp = v + 20 + chars, cm = ARG(2); u32 tm = (u32)ARG(1);
   if (!tm || !cm) { SET_LAST_ERROR(160); RET(0); return; }   // ERROR_BAD_ARGUMENTS
   static const u32 have[8] = {WIN_MINOR, WIN_MAJOR, WIN_BUILD, 2, 0, 0, 0x100, 1};   // minor, major, build, platform, SP minor, SP major, suite (VER_SUITE_SINGLEUSERTS), VER_NT_WORKSTATION
-  u64 want[8] = {M32(v + 8), M32(v + 4), M32(v + 12), M32(v + 16), M16(v + 278), M16(v + 276), M16(v + 280), M8(v + 282)};
+  u64 want[8] = {M32(v + 8), M32(v + 4), M32(v + 12), M32(v + 16), M16(sp + 2), M16(sp), M16(sp + 4), M8(sp + 6)};
   int ok = 1;
   static const int order[4] = {1, 0, 5, 4};   // major, minor, SP major, SP minor
   for (int i = 0; i < 4 && ok; i++) {
@@ -770,6 +771,8 @@ IMP(kernel32, VerifyVersionInfoW) {
   if (!ok) SET_LAST_ERROR(1150);   // ERROR_OLD_WIN_VERSION
   RET(ok);
 }
+IMP(kernel32, VerifyVersionInfoA) { verify_version(c, 128); }
+IMP(kernel32, VerifyVersionInfoW) { verify_version(c, 256); }
 // GetVersionEx(OSVERSIONINFO *, or OSVERSIONINFOEX * by its size): the system as Windows 10 tells an app whose
 // manifest names it (one that does not is told 6.2, build 9200: not modelled). No service pack; the A form is 148 or
 // 156 bytes, the W form 276 or 284. RtlGetVersion (RTL_OSVERSIONINFOW or its EX form) tells every app the same

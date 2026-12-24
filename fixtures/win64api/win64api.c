@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // A 64-bit program that calls the Windows functions a 2016 game's start needed and the 64-bit runtime lacked (Rise
 // of the Tomb Raider, docs/rise-of-the-tomb-raider.md): the version of Windows everywhere it is told (GetVersionEx in
-// both forms and sizes, GetVersion, RtlGetVersion, the PEB's fields, VerifyVersionInfo, the registry), random bytes
+// both forms and sizes, GetVersion, RtlGetVersion, the PEB's fields, VerifyVersionInfo in both forms, the registry), random bytes
 // (RtlGenRandom, CryptGenRandom), a named pipe's server end and the security descriptors it is made with (as its
 // crash reporter serves one), what else its start asks of the system (its heap's settings, where the user is, file
 // locks, module names, folders, the registry, the debugger's search path, its priority, the memory installed), devices and
 // a network that are not there (HID, WinINet, the IP helper), what a program with libuv in it or an older one asks for
-// besides (sockets no one is connected to, WinHTTP's proxy settings, a DLL's name that ends in another's, the folders' ANSI
+// besides (letters made small or large, sockets no one is connected to, WinHTTP's proxy settings, a DLL's name that ends in another's, the folders' ANSI
 // names, a file's times, a shader's input signature), what its start asks of its window and the
 // devices (a window's placement, an icon, the cursor, raw input's device names, the timer's periods), the screen as
 // DXGI's output and user32's monitor (one screen, by one handle), and its own version resource through version.dll, as
@@ -90,6 +90,18 @@ static void versions(void) {
   ok = VerifyVersionInfoW(&want, VER_BUILDNUMBER, VerSetConditionMask(0, VER_BUILDNUMBER, VER_GREATER_EQUAL));
   sprintf(line, "VerifyVersionInfoW, build 19046 or later: %d (error %lu)\n", ok, GetLastError());
   out(line);
+  // the A form (its structure 128 bytes shorter): major, minor and both service pack fields
+  static const struct { BYTE major, minor, pack, cond; const char *name; } ask[] = {{4, 0, 0, VER_EQUAL, "equal to 4.0"}, {6, 0, 0, VER_GREATER_EQUAL, "6.0 or later"}, {6, 3, 0, VER_GREATER_EQUAL, "6.3 or later"},
+    {5, 1, 0, VER_LESS_EQUAL, "5.1 or earlier"}, {10, 0, 0, VER_EQUAL, "equal to 10.0"}, {10, 0, 1, VER_GREATER_EQUAL, "10.0 with service pack 1 or later"}};
+  out("VerifyVersionInfoA:");
+  for (int i = 0; i < 6; i++) {
+    OSVERSIONINFOEXA v = {0}; v.dwOSVersionInfoSize = sizeof v; v.dwMajorVersion = ask[i].major; v.dwMinorVersion = ask[i].minor; v.wServicePackMajor = ask[i].pack;
+    static const DWORD part[] = {VER_MAJORVERSION, VER_MINORVERSION, VER_SERVICEPACKMAJOR, VER_SERVICEPACKMINOR};
+    cm = 0; for (int j = 0; j < 4; j++) cm = VerSetConditionMask(cm, part[j], ask[i].cond);
+    SetLastError(0); ok = VerifyVersionInfoA(&v, VER_MAJORVERSION | VER_MINORVERSION | VER_SERVICEPACKMAJOR | VER_SERVICEPACKMINOR, cm); DWORD le = GetLastError();
+    sprintf(line, "%s %s: %d", i ? "," : "", ask[i].name, ok != 0); out(line); if (!ok) { sprintf(line, " (error %lu)", le); out(line); }
+  }
+  out("\n");
   HKEY k; DWORD major = 0, size = sizeof major; WCHAR build[16] = {0}; DWORD bsize = sizeof build; char b[16];
   LONG e = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", 0, KEY_READ, &k);
   if (!e) { e = RegQueryValueExW(k, L"CurrentMajorVersionNumber", 0, 0, (BYTE *)&major, &size); if (!e) e = RegQueryValueExW(k, L"CurrentBuildNumber", 0, 0, (BYTE *)build, &bsize); RegCloseKey(k); }
@@ -469,8 +481,20 @@ static void resource(void) {
 HRESULT WINAPI D3DGetInputSignatureBlob(const void *, SIZE_T, ID3DBlob **);   // (from d3dcompiler_43.dll: build.sh)
 static const char *same(const FILETIME *a, const FILETIME *b) { return CompareFileTime(a, b) ? "another time" : "the same"; }
 static void append(WCHAR *to, const WCHAR *s) { while (*to) to++; while ((*to++ = *s++)) {} }
+// a text's letters made small or large where it lies, one character alone, and a buffer's (its zeros are characters too)
+#define ONE(f, ch) (unsigned)(ULONG_PTR)f((WCHAR *)(ULONG_PTR)(ch))
+static void letters(void) {
+  WCHAR s[] = L"MiXeD Case 123 \xC9\xD7\xDF", t[] = L"MiXeD Case 123 \xE9\xF7\xDF", b[] = L"AbC\0DeF", u[] = L"aBc\0dEf"; char n[32], m[32];
+  WCHAR *r1 = CharLowerW(s), *r2 = CharUpperW(t); int e1 = s[15] == 0xE9 && s[16] == 0xD7 && s[17] == 0xDF, e2 = t[15] == 0xC9 && t[16] == 0xF7 && t[17] == 0xDF;
+  s[14] = t[14] = 0; narrow(n, s); narrow(m, t);
+  sprintf(line, "CharLowerW: \"%s\", %s, an accented letter too: %s; of one character: 0x%x 0x%x 0x%x 0x%x\n", n, r1 == s ? "where it was" : "elsewhere", e1 ? "yes" : "no", ONE(CharLowerW, 'A'), ONE(CharLowerW, 'z'), ONE(CharLowerW, 0xC9), ONE(CharLowerW, '1')); out(line);
+  sprintf(line, "CharUpperW: \"%s\", %s, an accented letter too: %s; of one character: 0x%x 0x%x 0x%x 0x%x\n", m, r2 == t ? "where it was" : "elsewhere", e2 ? "yes" : "no", ONE(CharUpperW, 'a'), ONE(CharUpperW, 'Z'), ONE(CharUpperW, 0xE9), ONE(CharUpperW, '1')); out(line);
+  DWORD n1 = CharLowerBuffW(b, 6), n2 = CharUpperBuffW(u, 6); narrow(n, b); narrow(m, u); char n4[8], m4[8]; narrow(n4, b + 4); narrow(m4, u + 4);
+  sprintf(line, "CharLowerBuffW, 6 of 7 characters: %lu, \"%s\" \"%s\"; CharUpperBuffW: %lu, \"%s\" \"%s\"\n", n1, n, n4, n2, m, m4); out(line);
+}
 static void older_programs(void) {
   sprintf(line, "MulDiv: %d %d %d %d %d %d; by 0 %d; too large %d\n", MulDiv(7, 1, 2), MulDiv(-7, 1, 2), MulDiv(7, 1, -2), MulDiv(-7, -1, 2), MulDiv(2147483647, 2147483647, 2147483647), MulDiv(10, 1, 3), MulDiv(5, 5, 0), MulDiv(2147483647, 2, 1)); out(line);
+  letters();
   char a[MAX_PATH] = "", b[MAX_PATH] = "", t[MAX_PATH] = ""; WCHAR w[MAX_PATH] = {0};
   UINT n1 = GetSystemDirectoryA(a, MAX_PATH), n2 = GetSystemDirectoryA(b, 19), n3 = GetWindowsDirectoryA(b, MAX_PATH), n4 = GetWindowsDirectoryA(0, 0), n5 = GetWindowsDirectoryW(w, MAX_PATH), n6 = GetWindowsDirectoryW(w, 3);
   sprintf(line, "GetSystemDirectoryA: \"%s\" (%u), in 19 characters %u; GetWindowsDirectoryA: \"%s\" (%u), to nowhere %u; W: \"%ls\" (%u), in 3 characters %u\n", a, n1, n2, b, n3, n4, w, n5, n6); out(line);
