@@ -139,7 +139,8 @@ modelled.
 ## The network
 
 There is none. In `base/windows-x64`: WinINet has no connection and resolves no name, WinHTTP has no proxy, no other
-computer's name is found, there is no network adapter (`GetAdaptersInfo`), and the Network List Manager (COM's class
+computer's name is found, there is no network adapter (`GetAdaptersInfo` and `GetAdaptersAddresses` say
+`ERROR_NO_DATA`), a ping reaches nothing (`IcmpSendEcho`: `ERROR_NETWORK_UNREACHABLE`), and the Network List Manager (COM's class
 `dcb00c01-570f-4a9b-8d69-199fdba5723b`, `INetworkListManager`) is there, as since Windows Vista, and says that the
 computer is connected to no network and not to the internet. Those answers are successes, as on Windows without a
 connection: an app may take one that fails for "connected".
@@ -147,7 +148,11 @@ connection: an app may take one that fails for "connected".
 - Not answered of the Network List Manager: its lists of networks and connections, the simulated profile's two methods
   and `IDispatch`'s four (a call by name). They are `E_NOTIMPL`. It has no connection points, so it tells of no
   change, and no `INetworkCostManager`: `E_NOINTERFACE`, which `SW_TRACE` shows with the interface's id.
-- A network call the base does not have (WinINet's `InternetAttemptConnect`, `GetAdaptersAddresses`) is a stub like any
+- A socket's event (`WSACreateEvent` and its kin) is an event object of the system, reset by hand:
+  `WaitForMultipleObjects` takes it too. `WSAEventSelect` makes the socket one that does not block. Of the network
+  events only `FD_WRITE` of a datagram socket ever happens, at once: what it sends goes nowhere.
+- crypt32's certificate stores open and are empty, the system's too: no certificate is found (`CRYPT_E_NOT_FOUND`).
+- A network call the base does not have (WinINet's `InternetAttemptConnect`) is a stub like any
   other: it is said in the log, `SW_STRICT` stops there, and else its 0 can read as a success.
 - `base/windows-x86` is Windows XP, which has no Network List Manager: the class is not registered.
 
@@ -157,7 +162,8 @@ by its whole id; `SW_TRACE` shows each later time with the count.
 ## Random numbers
 
 An app's random numbers come from one generator of the base, never from the host: the C runtime's `rand_s`, and
-advapi32's `RtlGenRandom` (`SystemFunction036`) and `CryptGenRandom`, in both Windows bases. It answers `SW_RANDOM`'s
+advapi32's `RtlGenRandom` (`SystemFunction036`) and `CryptGenRandom`, in both Windows bases, and in
+`base/windows-x64` bcrypt's `BCryptGenRandom`. It answers `SW_RANDOM`'s
 values first (a session's `random`), then those of a generator seeded by `SW_SEED` (default 1). So a run can be
 repeated, and set against Wine's. They are repeatable by design and not for secrets: a key, a token or an id an app
 makes from them is the same in each run with the same seed. The functions answer as Windows does otherwise: `TRUE`,
