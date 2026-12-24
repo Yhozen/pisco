@@ -1,0 +1,11 @@
+{
+ "schema": 1,
+ "app": "prey",
+ "about": "A fresh retail installation, with no saved key. The engine initialises its ARB2 renderer and shows its game key dialog over the main menu. No key is part of the session.",
+ "steps": [
+  {"wait": 180000},
+  {"focus": true},
+  {"shot": "key-dialog"},
+  {"wait": 5000}
+ ]
+}

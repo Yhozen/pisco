@@ -3,11 +3,18 @@
 // (BioShock Remastered, docs/bioshock.md): the version of Windows three ways, kernel32's lstr* and atoms, times,
 // names and folders, seeking in a file, the wide (W) window functions with class longs, properties and messages, a device-dependent
 // bitmap from a DIB, XInput 1.3 by ordinal, DirectInput's Unicode interface, the Universal C runtime's start-up
-// tables with 4-byte entries, and GOG Galaxy's SDK as it answers with no client installed.
+// tables with 4-byte entries, and GOG Galaxy's SDK as it answers with no client installed. Since: what Prey's demo
+// (docs/prey-demo.md) needed of the same kind, DirectInput 7 and the local and global heaps' ReAlloc, and the full
+// game's (docs/prey.md) Windows Sockets calls by wsock32's ordinals (that line was also printed by a program of
+// its own under Wine 10.0, the same), whole path names, version.dll's ANSI functions on its own resource, clipboard
+// formats, and the video adapter's memory through Windows Management.
+// This program printed those last lines, the heaps' and dinput.dll's (but for GetCapabilities) under Wine 11.22 too
+// (with a stand-in for Galaxy.dll), the same but for two: GetAdaptersInfo with a size is 111 there, on a machine that
+// has an adapter, and CreateInstanceEnum of a class there is not succeeds (Windows documents WBEM_E_INVALID_CLASS).
 // It prints one line per check. expected.txt is what each function is documented to answer on Windows for the
 // machine the runtime describes (Windows XP SP3 unless a recipe's registry says another; the user "player", the
 // computer "PISCO", a classic frame of 3 pixels and a caption of 26); each line was checked by hand against the
-// documentation, and it was not run under Wine (there was none on the machine it was written on). Where the
+// documentation, the older ones without Wine (there was none on the machine they were written on). Where the
 // runtime answers less than Windows the check is left out and the runtime's file says so (DirectInput's ANSI
 // interface from a Unicode object, lstrcmp's word sort beyond ASCII letters). No C runtime of its own (build.sh).
 typedef unsigned int u32; typedef int s32; typedef unsigned short u16; typedef unsigned char u8; typedef unsigned long long u64;
@@ -22,7 +29,9 @@ W32(u64) VerSetConditionMask(u64, u32, u8); W32(int) VerifyVersionInfoW(void *, 
 W32(void) GetSystemInfo(void *); W32(void *) GetCurrentProcess(void); W32(void *) GetCurrentThread(void); W32(int) GetProcessAffinityMask(void *, u32 *, u32 *);
 W32(u32) SetThreadAffinityMask(void *, u32); W32(u32) GetActiveProcessorCount(u16);
 // strings, atoms, times, names
-W32(int) lstrlenA(const char *); W32(int) lstrlenW(const u16 *); W32(int) lstrcmpA(const char *, const char *); W32(int) lstrcmpW(const u16 *, const u16 *);
+W32(int) WSAStartup(u16, void *); W32(int) WSACleanup(void); W32(void *) getservbyname(const char *, const char *); W32(int) WSAGetLastError(void); W32(void) WSASetLastError(int);
+W32(u32) GetAdaptersInfo(void *, u32 *); W32(u32) GetIpForwardTable(void *, u32 *, int);
+W32(int) GetDiskFreeSpaceExA(const char *, u64 *, u64 *, u64 *); W32(int) GetDiskFreeSpaceExW(const u16 *, u64 *, u64 *, u64 *); W32(char *) lstrcpyA(char *, const char *); W32(char *) lstrcatA(char *, const char *); W32(int) lstrlenA(const char *); W32(int) lstrlenW(const u16 *); W32(int) lstrcmpA(const char *, const char *); W32(int) lstrcmpW(const u16 *, const u16 *);
 W32(u16) GlobalAddAtomW(const u16 *); W32(u16) GlobalAddAtomA(const char *); W32(u16) GlobalDeleteAtom(u16);
 W32(int) SystemTimeToFileTime(const u16 *, u64 *); W32(int) LocalFileTimeToFileTime(const u64 *, u64 *);
 W32(int) GetComputerNameA(char *, u32 *); W32(int) GetComputerNameW(u16 *, u32 *);
@@ -60,9 +69,19 @@ W32(void *) GetMenu(void *); W32(int) SetMenu(void *, void *);
 // gdi32
 W32(void *) CreateDIBitmap(void *, const void *, u32, const void *, const void *, u32); W32(int) GetObjectA(void *, int, void *); W32(int) DeleteObject(void *);
 W32(void *) CreateFontW(int, int, int, int, int, u32, u32, u32, u32, u32, u32, u32, u32, const u16 *);
-// XInput 1.3, DirectInput 8
+// whole path names, a version resource, modules by name
+W32(u32) GetFullPathNameA(const char *, u32, char *, char **); W32(u32) GetFullPathNameW(const u16 *, u32, u16 *, u16 **);
+W32(void *) CreateFileA(const char *, u32, u32, void *, u32, u32, void *); W32(int) DeleteFileA(const char *);
+W32(u32) GetFileVersionInfoSizeA(const char *, u32 *); W32(int) GetFileVersionInfoA(const char *, u32, u32, void *); W32(int) VerQueryValueA(const void *, const char *, void **, u32 *);
+W32(u32) GetModuleFileNameA(void *, char *, u32); W32(void *) LoadLibraryA(const char *); W32(void *) GetProcAddress(void *, const char *);
+W32(u32) RegisterClipboardFormatA(const char *);
+// XInput 1.3, DirectInput 8 and 7
 W32(u32) XInputGetState(u32, void *); W32(u32) XInputSetState(u32, void *);
-W32(s32) DirectInput8Create(void *, u32, const u8 *, void **, void *);
+W32(s32) DirectInput8Create(void *, u32, const u8 *, void **, void *); W32(s32) DirectInputCreateA(void *, u32, void **, void *);
+// the local and global heaps, the memory's state
+W32(void *) LocalAlloc(u32, u32); W32(void *) LocalReAlloc(void *, u32, u32); W32(u32) LocalSize(void *); W32(void *) LocalFree(void *);
+W32(void *) GlobalAlloc(u32, u32); W32(void *) GlobalReAlloc(void *, u32, u32); W32(void *) GlobalLock(void *); W32(int) GlobalUnlock(void *); W32(u32) GlobalSize(void *); W32(void *) GlobalFree(void *);
+W32(int) GlobalMemoryStatusEx(void *);
 W32(void *) VirtualAlloc(void *, u32, u32, u32); W32(int) VirtualFree(void *, u32, u32);
 W32(void *) CreateThread(void *, u32, u32 (__stdcall *)(void *), void *, u32, u32 *); W32(u32) WaitForSingleObject(void *, u32);
 W32(void *) OpenThread(u32, int, u32); W32(u32) GetCurrentThreadId(void); W32(u32) GetThreadId(void *); W32(int) CloseHandle(void *);
@@ -123,6 +142,14 @@ static void version(void) {
 
 static void strings(void) {
   P("lstrlenA %d %d %d, lstrlenW %d %d\n", lstrlenA("rapture"), lstrlenA(""), lstrlenA(0), lstrlenW(L"big daddy"), lstrlenW(0));
+  // Windows Sockets by ordinal, as wsock32 numbers them (Prey's network start-up): no services database here
+  { u8 wsa[400]; int up = WSAStartup(0x0101, wsa); void *serv = getservbyname("pisco-no-such-service", "udp"); int e = WSAGetLastError();
+    WSASetLastError(10050); P("wsock32 WSAStartup %d, getservbyname of none %d error %d, WSASetLastError %d\n", up, serv == 0, e, WSAGetLastError()); WSACleanup(); }
+  { u32 size = 0, none = GetAdaptersInfo(0, 0), routes = GetIpForwardTable(0, 0, 0); P("GetAdaptersInfo with no size %u, GetIpForwardTable %u; with one, no adapter: %u\n", none, routes, GetAdaptersInfo(0, &size)); }
+  u64 mine = 0, total = 0, avail = 0, w[3] = {0, 0, 0}; int asked = GetDiskFreeSpaceExA("C:\\", &mine, &total, &avail);
+  P("GetDiskFreeSpaceExA %d, some of it free %d", asked, avail > 0 && avail <= total && mine <= avail);
+  asked = GetDiskFreeSpaceExW(L"C:\\", &w[0], &w[1], &w[2]); P("; GetDiskFreeSpaceExW %d\n", asked && w[0] <= w[1]);
+  char two[32]; char *copied = lstrcpyA(two, "big"); P("lstrcpyA %s %d", two, copied == two); copied = lstrcatA(two, " daddy"); P(", lstrcatA %s %d\n", two, copied == two);
   static const char *pairs[][2] = {{"a", "a"}, {"a", "b"}, {"b", "a"}, {"a", "A"}, {"A", "a"}, {"a", "B"}, {"B", "a"}, {"abc", "abd"}, {"abc", "ab"}, {"", "a"}, {"Adam", "adam"}, {"adam", "Atlas"}, {"10", "9"}};
   char *o = buf; o += sprintf(o, "lstrcmpA");
   for (u32 i = 0; i < sizeof pairs / sizeof pairs[0]; i++) o += sprintf(o, " %s:%s=%d", pairs[i][0], pairs[i][1], lstrcmpA(pairs[i][0], pairs[i][1]));
@@ -162,6 +189,37 @@ static void times_and_names(void) {
   P("waveOutGetNumDevs %u, waveInGetNumDevs %u\n", waveOutGetNumDevs(), waveInGetNumDevs());
 }
 
+// ---- whole path names. The program's folder is C:\title, the current one. The last lines ask that a name and its
+// whole form are one file, also a name that leaves the folder: Windows has that file above it, the runtime in it ----
+static void paths(void) {
+  static const char *const names[] = {"", " ", ".", "...", "a.txt", ".\\a.txt", "a\\", "a\\.", "a\\.\\", "a\\..\\b", "a. .", "a\\b .txt. ", "C:.", "C:", "C:a.txt", "C:/x//y/", "C:\\x\\..\\y", "C:\\..\\z", "\\x"};
+  char full[300], *part;
+  for (u32 i = 0; i < sizeof names / sizeof names[0]; i++) {
+    part = full; full[0] = 0; u32 n = GetFullPathNameA(names[i], 300, full, &part);
+    P("GetFullPathNameA \"%s\": %u \"%s\", the last name %s\n", names[i], n, full, !n ? "not said" : part ? part : "none");
+  }
+  struct { u16 *part; u32 after; } s = {0, 0x7777}; u16 w[64]; u32 n = GetFullPathNameW(L"a\\b.txt", 64, w, &s.part);
+  P("GetFullPathNameW: %u \"%s\", the last name \"%s\", after its pointer 0x%x\n", n, narrow(w), narrow(s.part), s.after);
+  static const char *const files[] = {"pisco-1.tmp", "..\\pisco-2.tmp", "..\\..\\pisco-3.tmp", "C:pisco-4.tmp", "C:\\title\\..\\pisco-5.tmp", "pisco-6.tmp. "};
+  for (u32 i = 0; i < sizeof files / sizeof files[0]; i++) {
+    void *h = CreateFileA(files[i], 0x40000000, 0, 0, 2, 0x80, 0); int made = h != (void *)-1; if (made) CloseHandle(h);   // GENERIC_WRITE, CREATE_ALWAYS
+    GetFullPathNameA(files[i], 300, full, 0); int there = GetFileAttributesA(full) != 0xFFFFFFFFu, gone = DeleteFileA(full);
+    P("\"%s\": made %d, there by its whole name %d, deleted by it %d, then gone %d\n", files[i], made, there, gone, GetFileAttributesA(files[i]) == 0xFFFFFFFFu);
+  }
+}
+
+// ---- version.dll's ANSI functions on the program's own resource (win32api.rc) ----
+static void resource(void) {
+  static u8 block[4096]; char self[300]; GetModuleFileNameA(0, self, 300);
+  u32 handle = 7, size = GetFileVersionInfoSizeA(self, &handle), n = 0; int ok = size && size <= sizeof block && GetFileVersionInfoA(self, 0, size, block);
+  P("GetFileVersionInfoSizeA of its exe: some %d, the handle %u; GetFileVersionInfoA %d\n", size > 0, handle, ok);
+  if (!ok) return;
+  u32 *f = 0; ok = VerQueryValueA(block, "\\", (void **)&f, &n); P("VerQueryValueA \\: %d, %u bytes, file version %u.%u.%u.%u\n", ok, n, f ? f[2] >> 16 : 0, f ? f[2] & 0xFFFF : 0, f ? f[3] >> 16 : 0, f ? f[3] & 0xFFFF : 0);
+  static const char *const names[] = {"\\StringFileInfo\\040904b0\\ProductName", "\\StringFileInfo\\040904b0\\CompanyName", "\\StringFileInfo\\040904b0\\Comments"};
+  for (u32 i = 0; i < 3; i++) { char *v = 0; n = 7; ok = VerQueryValueA(block, names[i], (void **)&v, &n); P("VerQueryValueA %s: %d, \"%s\", %u characters\n", names[i], ok, v ? v : "", n); }
+  SetLastError(0); size = GetFileVersionInfoSizeA("C:\\no such file.dll", &handle); P("GetFileVersionInfoSizeA of nothing: %u error %u\n", size, GetLastError());
+}
+
 static u32 seen[16], seen_n, user_message;
 static s32 __stdcall proc(void *hwnd, u32 msg, u32 wp, s32 lp) {
   if (seen_n < 16 && (msg == 0x81 || msg == 1 || msg == 0x400 || msg == user_message || msg == 0x0A)) seen[seen_n++] = msg;
@@ -191,6 +249,13 @@ static void windows(void) {
   SetWindowLongW(w, -21, 0x5EA); P("GWL_USERDATA 0x%x, GWL_STYLE 0x%08x\n", (u32)GetWindowLongW(w, -21), (u32)GetWindowLongW(w, -16));
   u32 ma = RegisterWindowMessageW(L"WM_BIOSHOCK_TEST"), mb = RegisterWindowMessageA("wm_bioshock_test"), mc = RegisterWindowMessageW(L"WM_ANOTHER");
   P("RegisterWindowMessage: in the registered range %d, the same name the same %d, another differs %d\n", ma >= 0xC000 && ma <= 0xFFFF, ma == mb, mc != ma);
+  // clipboard formats have their numbers from the same table; names of any length to 255, and more of them than MFC has
+  { char name[300]; for (u32 i = 0; i < 299; i++) name[i] = 'n'; name[299] = 0; SetLastError(0); u32 longer = RegisterWindowMessageA(name), le = GetLastError();
+    name[200] = 0; u32 whole = RegisterClipboardFormatA(name); name[199] = 'x'; u32 other = RegisterClipboardFormatA(name); name[199] = 'n'; SetLastError(0); u32 empty = RegisterClipboardFormatA(""), ee = GetLastError();
+    P("RegisterClipboardFormatA: a message's name has the message's number %d; 200 characters, again the same %d, another end differs %d; none %u error %u, 299 %u error %u\n",
+      RegisterClipboardFormatA("wm_bioshock_test") == ma, whole && RegisterWindowMessageA(name) == whole, other != whole, empty, ee, longer, le);
+    static u32 many[100]; int differ = 1; for (u32 i = 0; i < 100; i++) { sprintf(name, "PISCO format %u", i); many[i] = RegisterClipboardFormatA(name); for (u32 j = 0; j < i; j++) differ &= many[j] != many[i]; differ &= many[i] >= 0xC000; }
+    P("100 more names: each its own number %d\n", differ); }
   user_message = ma; seen_n = 0;
   P("SendMessageW %d\n", SendMessageW(w, 0x400, 40, 2));
   u32 res = 0; ok = SendMessageTimeoutW(w, 0x400, 1, 2, 2, 1000, &res); P("SendMessageTimeoutW %d result %u\n", ok, res);
@@ -230,6 +295,32 @@ static void bitmaps(void) {
   n = GetObjectA(f, 60, lf); P("CreateFontW: %d; GetObject %d: height %d weight %d face \"%s\"\n", f != 0, n, *(s32 *)lf, *(s32 *)(lf + 16), (char *)lf + 28); DeleteObject(f);
 }
 
+// how much memory the video adapter has, as id Tech 4 asks at its first start
+W32(s32) CoInitialize(void *); W32(void) CoUninitialize(void); W32(s32) CoCreateInstance(const void *, void *, u32, const void *, void **);
+W32(s32) CoSetProxyBlanket(void *, u32, u32, u16 *, u32, u32, void *, u32); W32(u16 *) SysAllocString(const u16 *); W32(void) SysFreeString(u16 *); W32(s32) VariantClear(void *);
+static void video_memory(void) {
+  static const u8 clsid[16] = {0x11, 0xF8, 0x90, 0x45, 0x3A, 0x1D, 0xD0, 0x11, 0x89, 0x1F, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24};
+  static const u8 iid[16] = {0x87, 0xA6, 0x12, 0xDC, 0x7F, 0x73, 0xCF, 0x11, 0x88, 0x4D, 0x00, 0xAA, 0x00, 0x4B, 0x2E, 0x24};
+  typedef u32 (__stdcall *Rel)(void *); typedef s32 (__stdcall *Connect)(void *, u16 *, u16 *, u16 *, u16 *, s32, u16 *, void *, void **);
+  typedef s32 (__stdcall *Enum)(void *, u16 *, s32, void *, void **); typedef s32 (__stdcall *Next)(void *, s32, u32, void **, u32 *);
+  typedef s32 (__stdcall *Get)(void *, const u16 *, s32, void *, s32 *, s32 *);
+#define VT(o, n) ((*(void ***)(o))[n])
+  void *loc = 0, *srv = 0, *list = 0, *card = 0, *more = 0; u32 n = 9; struct { u16 vt, pad[3]; s32 v, high; } v; zero(&v, sizeof v);
+  CoInitialize(0);
+  s32 a = CoCreateInstance(clsid, 0, 5, iid, &loc); P("WMI's locator: 0x%08x\n", a); if (!loc) return;
+  u16 *ns = SysAllocString(L"\\\\.\\root\\CIMV2"), *cls = SysAllocString(L"Win32_VideoController"), *no = SysAllocString(L"Win32_NoSuchClass");
+  a = ((Connect)VT(loc, 3))(loc, ns, 0, 0, 0, 0, 0, 0, &srv); P("ConnectServer: 0x%08x", a); if (!srv) return;
+  P(", CoSetProxyBlanket 0x%08x\n", CoSetProxyBlanket(srv, 10, 0, 0, 3, 3, 0, 0));
+  a = ((Enum)VT(srv, 18))(srv, cls, 1, 0, &list); P("CreateInstanceEnum(Win32_VideoController): 0x%08x", a); if (!list) return;
+  a = ((Next)VT(list, 4))(list, 10000, 1, &card, &n); P(", Next 0x%08x, %u\n", a, n); if (!card) return;
+  a = ((Get)VT(card, 4))(card, L"AdapterRAM", 0, &v, 0, 0); P("AdapterRAM: 0x%08x, VT_I4 %d, over 64 MB %d\n", a, v.vt == 3, v.v >> 20 > 64); VariantClear(&v);
+  a = ((Get)VT(card, 4))(card, L"NoSuchProperty", 0, &v, 0, 0); P("a property it has not: 0x%08x", a);
+  a = ((Next)VT(list, 4))(list, 10000, 1, &more, &n); P("; the next adapter: 0x%08x, %u", a, n);
+  a = ((Enum)VT(srv, 18))(srv, no, 1, 0, &more); P("; a class there is not: 0x%08x\n", a);
+  u32 left = ((Rel)VT(card, 2))(card); left += ((Rel)VT(list, 2))(list); left += ((Rel)VT(srv, 2))(srv); left += ((Rel)VT(loc, 2))(loc); P("references left: %u\n", left);
+  SysFreeString(ns); SysFreeString(cls); SysFreeString(no); CoUninitialize();
+}
+
 static void input(void) {
   u8 state[16]; u16 vib[2] = {0, 0};
   P("XInputGetState: pad 0 %u, pad 3 %u, pad 4 %u; XInputSetState pad 0 %u\n", XInputGetState(0, state), XInputGetState(3, state), XInputGetState(4, state), XInputSetState(0, vib));
@@ -246,6 +337,42 @@ static void input(void) {
   if (dev) { void **dv = *(void ***)dev; o = 0; qw = ((QI)dv[0])(dev, dev_w, &o); if (o) ((Rel)dv[2])(o);
     P("its QueryInterface for IDirectInputDevice8W: 0x%08x, itself %d; Release %u\n", (u32)qw, o == dev, ((Rel)dv[2])(dev)); }
   P("Release %u\n", ((Rel)vt[2])(di));
+  // DirectInput 7 (Prey's demo): the same devices through the older interfaces
+  static const u8 iid7[16] = {0x84, 0xB6, 0x4C, 0x9A, 0x6D, 0x23, 0xD3, 0x11, 0x8E, 0x9D, 0x00, 0xC0, 0x4F, 0x68, 0x44, 0xAE};
+  static const u8 kbd[16] = {0x61, 0x2B, 0x1D, 0x6F, 0xA0, 0xD5, 0xCF, 0x11, 0xBF, 0xC7, 0x44, 0x45, 0x53, 0x54, 0x00, 0x00};
+  static const u8 dev7[16] = {0xBC, 0xC6, 0xD7, 0x57, 0x56, 0x23, 0xD3, 0x11, 0x8E, 0x9D, 0x00, 0xC0, 0x4F, 0x68, 0x44, 0xAE};
+  P("LoadLibraryA dinput.dll, as an engine finds it: its DirectInputCreateA %d\n", GetProcAddress(LoadLibraryA("dinput.dll"), "DirectInputCreateA") != 0);
+  di = 0; hr = DirectInputCreateA((void *)0x400000, 0x0700, &di, 0); P("DirectInputCreateA (version 7): 0x%08x, an object %d\n", (u32)hr, di != 0);
+  if (!di) return;
+  vt = *(void ***)di; o = 0; qw = ((QI)vt[0])(di, iid7, &o); if (o) ((Rel)vt[2])(o);
+  P("its QueryInterface for IDirectInput7A: 0x%08x, itself %d\n", (u32)qw, o == di);
+  dev = 0; hr = ((Create)vt[3])(di, kbd, &dev, 0); P("CreateDevice (the keyboard): 0x%08x, an object %d\n", (u32)hr, dev != 0);
+  if (dev) { void **dv = *(void ***)dev; o = 0; qw = ((QI)dv[0])(dev, dev7, &o); if (o) ((Rel)dv[2])(o);
+    u32 caps[11] = {44}; s32 gc = ((s32 (__stdcall *)(void *, u32 *))dv[3])(dev, caps); P("its GetCapabilities: 0x%08x, type 0x%x, attached %u, axes %u\n", (u32)gc, caps[2], caps[1] & 1, caps[3]);
+    P("its QueryInterface for IDirectInputDevice7A: 0x%08x, itself %d; Release %u\n", (u32)qw, o == dev, ((Rel)dv[2])(dev)); }
+  P("Release %u\n", ((Rel)vt[2])(di));
+}
+
+// ---- the local and global heaps: a block grown with ReAlloc keeps its bytes, and the new ones are zero when asked
+// (MFC grows its thread-local slots' table so); the memory's state in 64-bit fields ----
+static void heaps(void) {
+  u8 *l = LocalAlloc(0x40, 16); l[0] = 7; l[15] = 9;   // LMEM_ZEROINIT
+  u8 *l2 = LocalReAlloc(l, 4096, 0x42);   // LMEM_MOVEABLE | LMEM_ZEROINIT
+  int zeros = 1; if (l2) for (int i = 16; i < 4096; i++) zeros &= l2[i] == 0;
+  P("LocalReAlloc 16 -> 4096 bytes: a block %d, its bytes kept %d, the new ones zero %d, LocalSize at least 4096 %d\n", l2 != 0, l2 && l2[0] == 7 && l2[15] == 9, zeros, l2 && LocalSize(l2) >= 4096);
+  if (l2) LocalFree(l2);
+  u8 *g = GlobalAlloc(0, 8); g[0] = 5;   // GMEM_FIXED
+  u8 *g2 = GlobalReAlloc(g, 100000, 2); P("GlobalReAlloc 8 -> 100000 bytes, moveable: a block %d, its byte kept %d\n", g2 != 0, g2 && g2[0] == 5);
+  if (g2) GlobalFree(g2);
+  g = GlobalAlloc(2, 8); u8 *at = GlobalLock(g); at[0] = 6; GlobalUnlock(g);   // GMEM_MOVEABLE: it may move without being told so again
+  g2 = GlobalReAlloc(g, 100000, 0); at = g2 ? GlobalLock(g2) : 0; P("of a moveable one, with no flags: a block %d, its byte kept %d", g2 != 0, at && at[0] == 6); if (g2) GlobalFree(g2);
+  g = GlobalAlloc(0, 8); SetLastError(0); g2 = GlobalReAlloc(g, 100000, 0); P("; of a fixed one, with no flags: a block %d, error %u\n", g2 != 0, GetLastError()); GlobalFree(g2 ? g2 : g);
+  l = LocalAlloc(0, 20); for (int i = 0; i < 20; i++) l[i] = 1;
+  l = LocalReAlloc(l, 5, 2); l2 = LocalReAlloc(l, 40, 0x42); zeros = 1; for (int i = 5; i < 40; i++) zeros &= l2[i] == 0;
+  P("LocalReAlloc 20 -> 5 -> 40 bytes: the first kept %d, the ones it gained zero %d\n", l2[4] == 1, zeros); LocalFree(l2);
+  u8 st[64]; zero(st, 64); *(u32 *)st = 64; int ok = GlobalMemoryStatusEx(st);
+  P("GlobalMemoryStatusEx: %d; physical memory, some %d, some of it free %d\n", ok, *(u64 *)(st + 8) > 0, *(u64 *)(st + 16) > 0 && *(u64 *)(st + 16) <= *(u64 *)(st + 8));
+  *(u32 *)st = 32; SetLastError(0); ok = GlobalMemoryStatusEx(st); P("GlobalMemoryStatusEx with a length of 32: %d, error %u\n", ok, GetLastError());
 }
 
 // ---- address space: 2 GiB for a 32-bit program, 4 GiB when its exe is large-address-aware (build.sh links this
@@ -356,6 +483,6 @@ static void files(void) {
 }
 
 void start(void) {
-  version(); strings(); times_and_names(); windows(); bitmaps(); input(); files(); regions(); threads(); ucrt(); galaxy();
+  version(); strings(); times_and_names(); paths(); resource(); windows(); bitmaps(); video_memory(); input(); heaps(); files(); regions(); threads(); ucrt(); galaxy();
   ExitProcess(0);
 }

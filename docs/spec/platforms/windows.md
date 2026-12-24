@@ -21,6 +21,9 @@ GDK's console build, whose kernel is a Windows one).
   user's folders; its own page in `bases/` lists them ([base.md](../base.md)).
 - The app's folder (`{app}`) is the folder of `run.exe` unless the first extract step says otherwise. Its working
   folder at start is that folder.
+- An app is told its folder is `C:\title`, its current directory at the start, and `..` goes no higher from there: a
+  relative name that climbs out of the folder is in it. A relative name and what `GetFullPathName` makes of it are the
+  same file. A name that starts with a separator is not: it is opened in the app's folder, and its whole form is on C:.
 - What the app writes is kept by the host, apart from the image, keyed by the app's `name`: [What is kept](#what-is-kept).
 
 ## What is kept
@@ -116,7 +119,9 @@ The functions take no memory from the app's heap: a C runtime asks for the versi
 `GetVersionEx`, `GetVersion`, `RtlGetVersion`, `VerifyVersionInfo`, the PEB's version fields, and its registry's
 `CurrentMajorVersionNumber`, `CurrentMinorVersionNumber` and `CurrentBuildNumber`. It answers as Windows 10 answers
 an app whose manifest names Windows 10; one that does not would be told 6.2, build 9200 there. That case is not
-modelled. Its `version.dll` reads a file's version resource from the app's drive.
+modelled.
+
+`version.dll` reads a file's version resource from the app's drive, in both desktop bases.
 
 ## Random numbers
 

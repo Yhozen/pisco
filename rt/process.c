@@ -129,7 +129,7 @@ static u32 stub_value(const char *full) {
   if (!strncmp(full, "vulkan-1.dll!", 13)) // VK_ERROR_INITIALIZATION_FAILED: a Vulkan command not implemented never says VK_SUCCESS;
     // but one that answers a VkBool32 or an address answers 0 (false, none)
     return strstr(full, "PresentationSupport") || strstr(full, "Address") ? 0 : 0xFFFFFFFDu;
-  static const char *hresult[] = {"xgameruntime.dll!", "d3d12_xs.dll!", "d3d12.dll!", "dxgi.dll!", "xaudio2_9.dll!", "d3d12_x.dll!", "xg_xs.dll!", "xg_x.dll!", "acphal.dll!", "xapu.dll!", "chad.dll!", "xcrdapi.dll!", "gameinput.dll!", "mfplat.dll!", "d3dcompiler_4", "xaudio2_9.dll!", "libhttpclient.dll!", "xcurl.dll!"};
+  static const char *hresult[] = {"ole32.dll!IWbem", "ole32.dll!IEnumWbem", "xgameruntime.dll!", "d3d12_xs.dll!", "d3d12.dll!", "dxgi.dll!", "xaudio2_9.dll!", "d3d12_x.dll!", "xg_xs.dll!", "xg_x.dll!", "acphal.dll!", "xapu.dll!", "chad.dll!", "xcrdapi.dll!", "gameinput.dll!", "mfplat.dll!", "d3dcompiler_4", "xaudio2_9.dll!", "libhttpclient.dll!", "xcurl.dll!"};
   for (unsigned i = 0; i < sizeof hresult / sizeof hresult[0]; i++) if (!strncmp(full, hresult[i], strlen(hresult[i]))) return 0x80004001u;
   return 0;
 }
@@ -162,6 +162,19 @@ u64 rt_stub_import(const char *full) {
   if (import_total >= IMPORT_MAX) rt_fatal("more than %u imports", IMPORT_MAX);
   unsigned i = import_total++;
   import_fn[i] = 0; import_name_of[i] = strdup(full); import_pop[i] = (short)stdcall_bytes(full);
+  pthread_mutex_unlock(&import_lock);
+  return import_base + 8ull * i;
+}
+// The same with a name that stays where it is (a constant), for a function (0: a stub) and the bytes it removes: nothing
+// is taken from the app's heap, so an app's blocks lie as they would without it (rt/windows-x86/wmi.c)
+u64 rt_kept_import(ImportFn fn, const char *full, int bytes) {
+  pthread_mutex_lock(&import_lock);
+  unsigned i = 0;
+  while (i < import_total && !(fn ? import_fn[i] == fn : !import_fn[i] && import_name_of[i] && !strcmp(import_name_of[i], full))) i++;
+  if (i == import_total) {
+    if (import_total >= IMPORT_MAX) rt_fatal("more than %u imports", IMPORT_MAX);
+    import_fn[i] = fn; import_name_of[i] = (char *)full; import_pop[i] = (short)bytes; import_total++;
+  }
   pthread_mutex_unlock(&import_lock);
   return import_base + 8ull * i;
 }

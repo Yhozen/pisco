@@ -201,6 +201,7 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
   const shaders = new Map(), samplers = new Set(), pipelines = new Map(), count = { records: 0, shaders: 0, samplers: 0, pipelines: 0, passes: 0, draws: 0, indices: 0, bufferWrites: 0, textureWrites: 0, bytes: 0, errors: 0 };
   let target = null;
   const wrong = (s) => { if (count.errors++ < 10) log(`gpu: ${s}`); };
+  const STENCIL = new Set([19, 20, 44, 45]);   // the DXGI formats the page draws with a stencil (backend.js FORMATS)
   const sayOnce = (s) => { if (!said.has(s)) { said.add(s); log(`gpu: ${s}`); } };   // (what the page counts as skipped)
   const VERTEX_BYTES = { 2: 16, 6: 12, 10: 8, 11: 8, 13: 8, 14: 8, 16: 8, 28: 4, 30: 4, 34: 4, 35: 4, 37: 4, 38: 4, 41: 4 };   // DXGI formats of vertex attributes: their sizes
   function explicit(op, at, w) {
@@ -231,6 +232,7 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
       }
       const s = p.stencil, faces = s ? [s.front, s.back] : [];
       if (faces.some((f) => [f.fail, f.depthFail, f.pass, f.func].some((x) => x < 1 || x > 8))) wrong(`pipeline ${p.id}: a stencil operation or comparison that does not exist`);
+      if (s && !STENCIL.has(p.depthFormat)) wrong(`pipeline ${p.id}: a stencil test with depth format ${p.depthFormat}, which has no stencil`);
       if (p.topology < 1 || p.topology > 5 || (!p.colorFormat && !p.depthFormat)) wrong(`pipeline ${p.id}: topology ${p.topology}, no target`);
       break;
     }
@@ -258,7 +260,7 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
     }
     case GPU.R_PASS: {
       const p = readPass(g, at), c = res.get(p.color), d = p.depth ? res.get(p.depth) : null; count.passes++; target = null;
-      if (tracing()) trace(`pass colour ${p.color} level ${p.mip} depth ${p.depth}${p.clearColor ? ' clear colour' : ''}${p.clearDepth != null ? ' clear depth' : ''}`);
+      if (tracing()) trace(`pass colour ${p.color} level ${p.mip} depth ${p.depth}${p.clearColor ? ' clear colour' : ''}${p.clearDepth != null ? ' clear depth' : ''}${p.clearStencil != null ? ' clear stencil' : ''}`);
       if (!c || c.dim === 0 || !(c.flags & 1)) { wrong(`a pass on ${p.color}, which is no render target`); break; }
       // (the depth buffer has the size of the level drawn into: level 1 of a 32x32 texture takes a 16x16 one)
       if (p.depth && (!d || !(d.flags & 2) || d.width !== Math.max(1, c.width >> p.mip) || d.height !== Math.max(1, c.height >> p.mip))) { wrong(`a pass with depth buffer ${p.depth}, which is none or of another size`); break; }

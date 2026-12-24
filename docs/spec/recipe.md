@@ -76,7 +76,7 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 | `input.id` | string | yes | how steps and the command line name it: lower-case letters, digits and `-` |
 | `input.kind` | string | no | `file` (the default) or `folder` |
 | `input.file` | string | yes | where a builder looks for it unless told: a name or path, from the recipe's folder |
-| `input.files` | list of strings | no | a folder input: only these files of it (found without regard to case); without it, all of it |
+| `input.files` | list of strings | no | a folder input: only these files of it, each a path below it (none twice), found without regard to case; what is hashed and placed has these names, not the folder's. Without it, all of the folder |
 | `input.sha256` | string, or list of strings | one of three | the input's sha256 (a folder's: its tree digest), or several accepted ones |
 | `input.built_by` | string | one of three | the input is made on the builder's machine by this script of the repository (its bytes depend on the compiler) |
 | `input.unpinned` | string | one of three | the input is not pinned, and why (any version of a redistributable) |
@@ -93,9 +93,9 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 | `extract.language` | string | no | `innosetup`: which language's files a GOG Galaxy installer gives, as it names them (default `en-US`; [below](#gog-galaxy-installers)) |
 | `extract.root` | string | no | `zip`: only the files under this folder of the archive, without it |
 | `extract.groups` | table of strings | `installshield` | where each file group goes, below `{app}` (`''` the folder itself, `'-'` not installed) |
-| `extract.from` | string | `cab` | the cabinet, or a [WiX Burn bundle](#a-burn-bundles-files), a file an earlier step placed |
-| `extract.files` | list of strings | `cab`; no for `zip` | `cab`: the files taken out of it (of a bundle: by the names its packages install them as). `zip`: only these files and folders of the archive (paths below `root`, `/` between names; a folder takes everything below it), each where the archive has it; one that is not in the archive is an error |
-| `extract.to` | string | `cab`, `copy` | the folder the files go to |
+| `extract.from` | string | `cab` | the cabinet, the zip archive, or a [WiX Burn bundle](#a-burn-bundles-files), a file an earlier step placed |
+| `extract.files` | list of strings | `cab`; no for `zip` | `cab`: the files taken out of it, found without regard to case (of a bundle: by the names its packages install them as); a folder is not taken. `zip`: only these files and folders of the archive (paths below `root`, `/` between names; a folder takes everything below it), each where the archive has it; one that is not in the archive is an error |
+| `extract.to` | string | `cab`, `copy` | the folder the files go to (`cab`: a file in a folder of the archive keeps that folder below it, and the archive's name) |
 | `run.exe` | string | windows, linux | the program the app starts with |
 | `run.display` | string | no | windows: the screen, `<width>x<height>` or `<width>x<height>@<hz>`: its size, and its refresh rate in Hz (1 to 1000; 60 when not said), which a forced vertical sync waits for ([quirks](#quirks)). Its size is the largest mode a DXGI output offers ([Windows](platforms/windows.md)) |
 | `run.args` | list of strings | no | its arguments (a host's own arguments replace them, as a container's command does) |
@@ -132,7 +132,8 @@ Each `[[input]]` is a file or a folder the user supplies. It has exactly one of:
 
 - `sha256`: the input is pinned. A builder must check it before it reads anything else of the input, and stop if
   it is none of the values given. A folder's sha256 is its [tree digest](image.md#the-tree-digest), over `files` when
-  they are named.
+  they are named, under the names the recipe gives them. The digest over the folder's own names for the same files (in
+  another case) is accepted too, so a pin measured so holds.
 - `built_by`: the input is made from sources by a script of the repository on the builder's machine (a local
   recipe: fastfetch, the hellos, Linux). Its bytes depend on the compiler, so the recipe has no lock.
 - `unpinned`: the input is any of several versions, and the recipe says why. Its recipe has no portable lock either.
@@ -247,15 +248,17 @@ steps placed. What the steps place, with `[files]` after them, is the app's file
 | `innosetup` | an Inno Setup installer (and its `.bin` files: [`beside`](#files-beside-an-input)) | its files as innoextract 1.9 gives them with `--extract`: every file the installer carries data for, of every language and component, but its temporary ones (`deleteafterinstall`), and the folders of its `[Dirs]`; a [GOG Galaxy](#gog-galaxy-installers) installer's files rejoined, of one `language`; `{app}` at `app`, its other folders where `map` says (`'-'`: not placed). Every folder but `{app}` must be in `map` |
 | `zip` | a zip archive (stored or deflated) | its files at `app` (with `root`: those under that folder; with `files`: only those), each with its time ([image.md](image.md#files)). A name that leaves the folder is refused |
 | `wise` | a Wise installer, or a zip holding one `.exe` that is one | its files under `%MAINDIR%`, at `app` |
-| `installshield` | the InstallShield 5 or 6 setup a `wise` step just unpacked (`data1.hdr`, `data<N>.cab`) | instead of those files, its file groups, each where `groups` says. Every group must be placed |
+| `installshield-setup` | an InstallShield setup program (one `setup.exe` with its Disk1 folder after its image: each file four strings, its name, path, version and size in decimal, each ended by a zero byte, then its bytes stored, to the program's end; read so far: one of version 11) | its files, at `app`: those of its Disk1 folder without that folder, another with its path |
+| `installshield` | the InstallShield setup a `wise` or `installshield-setup` step just unpacked (`data1.hdr`, `data<N>.cab`; the header's version 5 to 9. Read so far: a 6, and InstallShield 11's, which says 9) | instead of those files, its file groups, each where `groups` says. Every group must be placed |
 | `file` | a file | the file, as `run.exe` |
-| `folder` | a folder | its files, as they are, at `app` (`app = "/"`: the drive's root) |
-| `cab` | a cabinet placed by an earlier step, or a [WiX Burn bundle](#a-burn-bundles-files) (a Visual C++ redistributable since 2012, `vcredist_x86.exe`) | `files` of it, in `to` |
+| `folder` | a folder | its files, as they are, at `app` (`app = "/"`: the drive's root). With the input's `files`, only those files and their parent folders are placed, under the recipe's names for them. Other files, including keys and saves, are left out |
+| `cab` | a cabinet placed by an earlier step, a zip archive placed by one (an id Tech pack, `.pk4`: read when it starts as a zip does, `PK\x03\x04`), or a [WiX Burn bundle](#a-burn-bundles-files) (a Visual C++ redistributable since 2012, `vcredist_x86.exe`) | `files` of it, in `to` |
 | `copy` | a folder input | its `files`, in `to` |
 <!-- /extract-kinds -->
 
-The first step is the one that unpacks the app (`innosetup`, `zip`, `wise`, `file` or `folder`), and there is one
-such step. `pisco` also needs `installshield`, when there is one, to come straight after `wise`, and a `copy` to
+The first step is the one that unpacks the app (`innosetup`, `zip`, `wise`, `installshield-setup`, `file` or
+`folder`), and there is one such step. `pisco` also needs `installshield`, when there is one, to come straight after
+`wise` or `installshield-setup`, and a `copy` to
 place its files in the app's folder or below it (the lifter takes the DLLs it finds beside the exe).
 
 ### GOG Galaxy installers

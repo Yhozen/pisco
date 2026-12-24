@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+schema = 1
+type = "game"
+title = "Prey"
+subtitle = "retail"
+year = 2006
+maker = "Human Head Studios"
+publisher = "2K Games"
+blurb = "The Windows CD release of the 2006 shooter, with the official 1.4 update."
+about = """
+A first-person shooter on a version of Doom 3's engine. This recipe takes the installed Windows game with its
+official 1.4 update. It has been played by hand in Chrome on a Mac, from its start into the Sphere's first levels,
+with saving. Its first level's opening view was compared with the game's under Wine; the later levels were not.
+
+Supply your installation and enter your game key when the game asks. Your key, settings and saves are kept
+apart from the image.
+"""
+devices = ["keyboard", "mouse"]
+controls = [["W A S D", "Move"], ["Mouse", "Look"], ["Left click", "Attack"], ["Space", "Jump"], ["Escape", "Menu"]]
+saves = "Your key, settings and saves are kept in this browser, or on your computer with pisco."
+
+[get.game]
+how = "Your installed Windows CD copy of Prey, with the official SetupPreyPt1.4.exe update applied."
+
+[card]
+colours = ["#1c3550", "#05080f"]
+ink = "#cfe6ff"
+motif = "moon"
+face = "wide"

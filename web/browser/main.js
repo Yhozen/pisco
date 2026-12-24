@@ -324,7 +324,9 @@ function startWin32Input(addr) {
   addEventListener('keyup', (e) => { key(e.code, false); });
   addEventListener('blur', releaseAll);
   const locked = () => document.pointerLockElement === canvas;
-  canvas.addEventListener('click', () => { if (!locked()) canvas.requestPointerLock?.(); });   // (a phone's browser may have no Pointer Lock)
+  // (a phone's browser may have no Pointer Lock.) Chrome refuses the lock for about a second after Escape let it go,
+  // and says so by rejecting the promise: the next click takes it, so the refusal is not an error of the page
+  canvas.addEventListener('click', () => { if (!locked()) canvas.requestPointerLock?.()?.catch?.(() => {}); });
   let wasLocked = false;
   document.addEventListener('pointerlockchange', () => { if (wasLocked && !locked()) { for (const b of [...buttons]) press(b, false); push(1, 0x01, 1); push(1, 0x01, 0); } wasLocked = locked(); });
   addEventListener('mousemove', (e) => { if (locked() && (e.movementX || e.movementY)) push(2, e.movementX, e.movementY); });

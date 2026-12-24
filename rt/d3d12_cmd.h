@@ -35,6 +35,11 @@
 #define GPU_H_SETTLES 8
 #define GPU_H_SETTLED 9
 #define GPU_ANSWERS_DUE 16
+// What the back end's device can do, set before it reads the first record (so it is there once any record was read:
+// rt_gpu_drain); 0 from a back end that does not say
+#define GPU_H_FEATURES 10
+// textures of the block-compressed formats, BC1 to BC7 (WebGPU's texture-compression-bc)
+#define GPU_FEATURE_BC 1
 #define GPU_H_WORDS 16
 
 // The ids in the records (resources, root signatures, pipeline states) are the front end's that makes them, each front
