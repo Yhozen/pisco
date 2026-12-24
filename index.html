@@ -30,6 +30,28 @@ them. Now nine minutes with the benchmark have 21.4 million draws, none skipped,
 </ul>
 <p>The page now says which binding a skipped draw lacked, and why, once for a shader and register.</p>
 
+<h3>The Vulkan fixtures run on every pull request <span class="d">2026-12-24</span><span class="tag">PR #534</span></h3>
+<p><code>tests/run.sh vulkan</code> is a default step: the Vulkan fixtures, drawn on Chrome's SwiftShader by the same C built for the
+machine, then lifted in Node and in Chrome, must print the same and show the same pictures.</p>
+<ul>
+<li><b><code>vkpush</code> also draws</b> with push constants whose fragment block starts at offset 64, as vkQuake's fog does. That block, read from offset 0, once drew every alias model flat red, and no test would have said so.</li>
+<li><b><code>tests/run.sh spirv</code></b> checks the byte each read of such a block ends at. Two layouts naga still gets wrong (a hole between later members, an array with a wider stride) are listed in <code>tests/spirv-known.txt</code>.</li>
+<li><b>The SPIR-V rewrite</b> no longer mistakes a number in a decoration or a type (a member's index, a width) for an id.</li>
+</ul>
+
+<h3>Direct3D 9: 277 pieces of state, drawn and read back <span class="d">2026-12-24</span><span class="tag">PR #534</span></h3>
+<p><code>tests/run.sh d3d9pixels</code>, a default step, draws 277 squares through the Direct3D 9 runtime, each with one piece of state
+(fog, texture stages, lights, blending, the depth and stencil tests, shader instructions, fans and strips), and reads a
+pixel of each back in Chrome. The colours were worked out from Direct3D 9's documentation, not recorded
+from a run.
+<code>picture</code> is a default step now too. Writing the squares found four faults, all fixed:</p>
+<ul>
+<li><b>A shader whose last constants are a matrix</b> (<code>m4x4 oPos, v0, c0</code> and no constant after) was refused by WebGPU, and its draws were lost.</li>
+<li><b><code>texkill</code> in <code>ps_2_0</code></b> on coordinates that nothing else reads: refused the same way.</li>
+<li><b>A vertex shader that writes no fog</b>, with fog on, was drawn with none. It is all fog, which Wine's tests measured on Windows; Microsoft's pages do not say.</li>
+<li><b>Indexed triangle fans</b> made a new GPU buffer for each draw after a frame's first. 23 of them in a frame: 27 buffers before, 6 now.</li>
+</ul>
+
 <h3>The shader compilers on a Mac <span class="d">2026-12-24</span><span class="tag">PR #541</span></h3>
 <p>Programs that compile HLSL while they run (<code>D3DCompile</code>) have their shaders compiled when the image is built, with
 Microsoft's dxc. Microsoft publishes it for Windows and Linux, not for macOS. <code>tools/setup-toolchain.sh dxc-macos</code> builds
