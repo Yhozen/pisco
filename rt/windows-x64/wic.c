@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// ole32.dll's COM start-up (its classes: WIC's factory below, WASAPI's device enumerator in wasapi.c) and the Windows Imaging Component (windowscodecs.dll) for Windows desktop titles: PNG
+// ole32.dll's COM start-up (its classes: WIC's factory below, WASAPI's device enumerator in wasapi.c, the Network List Manager in network.c) and the Windows Imaging Component (windowscodecs.dll) for Windows desktop titles: PNG
 // files read into 32-bit pixels, which is what an app that loads its textures through WIC asks (Desire). The
 // objects: the imaging factory (CoCreateInstance with CLSID_WICImagingFactory or ...2), a decoder made from a file
 // name, its one frame, and a format converter to 32bppRGBA, 32bppBGRA or 32bppPBGRA. PNG is decoded by stb_image
@@ -51,12 +51,29 @@ IMP(ole32, CoInitialize) { RET(com_inits++ ? S_FALSE : S_OK); }
 IMP(ole32, CoUninitialize) { if (com_inits) com_inits--; }
 u64 rt_wic_factory(void);
 u64 rt_mmdevice_enumerator(void);   // wasapi.c
+u32 rt_network_list_manager(u64 iid, u64 out);   // network.c
+void rt_guid_text(u64 g, char *out);   // gdk_pc.c
+// A class not registered here is said once, by its whole id. A program may ask for it again and again: that is counted,
+// and said with the count under SW_TRACE. (Past 64 classes each time is said)
+static void class_refused(const u8 *g) {
+  static struct { u8 id[16]; u32 times; } seen[64]; static u32 known; static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+  u32 times = 1, i = 0;
+  pthread_mutex_lock(&lock);
+  while (i < known && memcmp(seen[i].id, g, 16)) i++;
+  if (i < known) times = ++seen[i].times;
+  else if (known < 64) { memcpy(seen[known].id, g, 16); seen[known++].times = 1; }
+  pthread_mutex_unlock(&lock);
+  if (times > 1 && !rt_trace) return;
+  char again[32] = ""; if (times > 1) snprintf(again, sizeof again, ", %u times now", times);
+  char id[40]; rt_guid_text((uptr)g, id);
+  rt_log("ole32: CoCreateInstance of a class not registered here ({%s})%s", id, again);
+}
 IMP(ole32, CoCreateInstance) { // (clsid, outer, context, iid, ppv)
   u64 ppv = ARG(4); if (!ppv) { RET(E_INVALIDARG); return; }
   if (guid_is(ARG(0), "cacaf262-9370-4615-a13b-9f5539da4c0a") || guid_is(ARG(0), "317d06e8-5f24-433d-bdf7-79ce68d8abc2")) { M64(ppv) = rt_wic_factory(); RET(S_OK); return; }
   if (guid_is(ARG(0), "bcde0395-e52f-467c-8e3d-c4579291692e")) { M64(ppv) = rt_mmdevice_enumerator(); RET(S_OK); return; }   // CLSID_MMDeviceEnumerator
-  const u8 *g = (const u8 *)GP(ARG(0));
-  rt_log("ole32: CoCreateInstance of a class not registered here ({%08x-...})", g[0] | g[1] << 8 | g[2] << 16 | (u32)g[3] << 24);
+  if (guid_is(ARG(0), "dcb00c01-570f-4a9b-8d69-199fdba5723b")) { RET(rt_network_list_manager(ARG(3), ppv)); return; }   // CLSID_NetworkListManager
+  class_refused((const u8 *)GP(ARG(0)));
   M64(ppv) = 0; RET(REGDB_E_CLASSNOTREG);
 }
 

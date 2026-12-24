@@ -40,6 +40,10 @@ SHRegGetUSValueA: 0, type 4, 7; a value not there, a default given: 0, 9; a key 
 HidD_GetHidGuid: GUID_DEVINTERFACE_HID; its devices: a set; SetupDiEnumDeviceInterfaces, the first: 0 (error 259); the set destroyed: 1
 InternetGetConnectedState: 0, flags 0x0; InternetOpenA: a session; InternetOpenUrlA: NULL (error 12007); InternetCloseHandle: 1, again 0 (error 6)
 GetIpForwardTable: 232; with no size: 87
+CoCreateInstance of the Network List Manager: S_OK; connected to the internet: S_OK 0, to a network: S_OK 0, GetConnectivity: S_OK 0x0
+its interfaces: IUnknown S_OK, IDispatch S_OK, its own S_OK, IStream E_NOINTERFACE and made as one E_NOINTERFACE, NULL; the last Release: 0
+pisco: ole32: CoCreateInstance of a class not registered here ({12345678-9abc-def0-0123-456789abcdef})
+CoCreateInstance of a class there is not: REGDB_E_CLASSNOTREG, NULL; again: REGDB_E_CLASSNOTREG, NULL
 240 threads, eight at a time: 240 ended with their code; a new stack not zero: 0; at most 32 places for their stacks: yes (0 too many); the memory between two regions, below 160 MiB: yes (0 too many)
 SetWindowPlacement, shown normal at 10,20 400x300: 1; the window at 10,20 400x300, visible; GetSystemMenu of a window without WS_SYSMENU: NULL
 IntersectRect: 1, 5,5,10,10; inside one: 1, 2,2,3,3; of two that share nothing: 0, 0,0,0,0

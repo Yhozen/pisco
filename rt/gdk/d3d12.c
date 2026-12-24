@@ -764,21 +764,28 @@ IMP(d3d12, CommandList_OMSetRenderTargets) { // (count, handles, single range, d
   for (u32 i = 0; i < n; i++) copy_desc(p + 1 + 8 * i, single ? M64(hs) + GPU_DESC_BYTES * i : M64(hs + 8 * i));
   copy_desc(p + 1 + 8 * n, dsv ? M64(dsv) : 0);
 }
-// Rectangles of a clear, one of which covers the view, are a clear of all of it. Parts have no word in a list: the view
-// is left as it was (view: its descriptor's words)
+// Rectangles of a clear, one of which covers the view, are a clear of all of it; others go after the clear's words (an
+// unordered access view's have no words: it is left as it was). view: its descriptor's words
 static int only_parts(const u32 *view, u32 n, u64 rects) {
   Resource *r = n && rects ? resource_of(view[1]) : 0; if (!r) return 0;
   u64 w = r->dim == 1 ? view[5] : r->width >> view[4], h = r->dim == 1 ? 1 : r->height >> view[4];   // (a buffer's: its elements in a row)
   for (u32 i = 0; i < n; i++) { u64 q = rects + 16ull * i; if ((s32)M32(q) <= 0 && (s32)M32(q + 4) <= 0 && (s32)M32(q + 8) >= (s64)(w ? w : 1) && (s32)M32(q + 12) >= (s64)(h ? h : 1)) return 0; }
   return 1;
 }
+// (a command's length is 16 bits: at most CLEAR_RECTS rectangles in one, the others in more of the same clear)
+enum { CLEAR_RECTS = 16380 };
+static u32 *clear_part(List *l, u32 op, u32 words, const u32 *view, u32 *left, u64 *rects) {
+  u32 n = *left < CLEAR_RECTS ? *left : CLEAR_RECTS, *p = d3d12_emit(l, op, words + 4 * n); memcpy(p, view, 32);
+  if (n) memcpy(p + words, (void *)GP(*rects), 16ull * n);
+  *left -= n; *rects += 16ull * n; return p;
+}
 IMP(d3d12, CommandList_ClearRenderTargetView) { // (handle, color[4], rect count, rects)
-  LIST; u32 view[8]; copy_desc(view, ARG(1)); if (only_parts(view, (u32)ARG(3), ARG(4))) { unanswered("ClearRenderTargetView of %u rectangles, parts of the view: nothing is cleared", (u32)ARG(3)); return; }
-  u32 *p = d3d12_emit(self, GPU_L_CLEAR_RTV, 12); copy_desc(p, ARG(1)); memcpy(p + 8, (void *)GP(ARG(2)), 16);
+  LIST; u32 view[8]; copy_desc(view, ARG(1)); u64 rects = ARG(4); u32 left = only_parts(view, (u32)ARG(3), rects) ? (u32)ARG(3) : 0;
+  do memcpy(clear_part(self, GPU_L_CLEAR_RTV, 12, view, &left, &rects) + 8, (void *)GP(ARG(2)), 16); while (left);
 }
 IMP(d3d12, CommandList_ClearDepthStencilView) { // (handle, flags, depth (xmm3), stencil, rect count, rects)
-  LIST; u32 view[8]; copy_desc(view, ARG(1)); if (only_parts(view, (u32)ARG(5), ARG(6))) { unanswered("ClearDepthStencilView of %u rectangles, parts of the view: nothing is cleared", (u32)ARG(5)); return; }
-  u32 *p = d3d12_emit(self, GPU_L_CLEAR_DSV, 11); copy_desc(p, ARG(1)); p[8] = (u32)ARG(2); { float dz = X[3].ps[0]; memcpy(p + 9, &dz, 4); } p[10] = (u8)ARG(4);
+  LIST; u32 view[8]; copy_desc(view, ARG(1)); u64 rects = ARG(6); u32 left = only_parts(view, (u32)ARG(5), rects) ? (u32)ARG(5) : 0; float dz = X[3].ps[0];
+  do { u32 *p = clear_part(self, GPU_L_CLEAR_DSV, 11, view, &left, &rects); p[8] = (u32)ARG(2); memcpy(p + 9, &dz, 4); p[10] = (u8)ARG(4); } while (left);
 }
 // (GPU handle, CPU handle, resource, values[4], rect count, rects): the whole view (web/gpu: a texture's in passes that
 // clear it, a buffer's filled). The descriptor is copied now, as a render target's: the heap may change

@@ -183,7 +183,26 @@ the fill when `GPU_H_TAIL` passes the record, as with any other: the runtime tak
 there. The page does so (`fillInOrder`, `web/gpu/backend.js`); any other fill waits for the work before it.
 
 A clear of a target (`GPU_L_CLEAR_RTV`, `GPU_L_CLEAR_DSV`) or of a texture's unordered access view (`GPU_L_CLEAR_UAV`) is of
-every slice the view has: its descriptor's last word is how many, all ones to the last.
+every slice the view has: its descriptor's last word is how many, all ones to the last. A target's clear may be of parts:
+after its words come the rectangles, four words each (left, top, right, bottom, signed, in the pixels of the view's
+level). A host clears those of every slice and leaves the rest as it was; without rectangles it clears the whole view.
+
+Four rules for Direct3D 12's views, which a host keeps where WebGPU's differ, and what the page does not do of each:
+
+- A view of no resource, or of one that is gone, reads as zeros and drops what is written. Its descriptor keeps its kind
+  and its other words; the resource's id is 0. Not done: what a shader writes through such a view it can read back.
+- A structured or raw buffer's view may start at any element
+  ([shaders.md](shaders.md#structured-and-raw-buffers-that-start-anywhere)).
+- A dispatch may write one buffer through several views, as long as no two have the same bytes. The ranges the page binds
+  for two views side by side can overlap, which WebGPU refuses: the smaller view is then a buffer of its own, copied there
+  before the dispatch and back after it. A root view has no size: it is taken to end where the next written view of its
+  buffer begins, which is said once. Not done: such views in a draw, and views that do have bytes in common. That draw or
+  dispatch is left out, and said.
+- A draw may read a texture through a view of all its levels while one of them is its target, as long as the shader
+  does not read that one: how an app makes each level from the one above. WebGPU refuses the pair by the view, so the
+  page's view ends above the target's level. Not done: reading a level below the target's (it reads the last one above,
+  said once). A draw whose view begins with its target's level is left out, and said. So is one that reads other slices
+  of that level through a view that has the target's too. The depth of a pass that only reads it can be read.
 
 `GPU_L_CLEAR_UAV` also names a buffer's view (Direct3D 12's). Its bytes are the view's elements, each written with the
 values as its format has them: whole numbers give their low bits, floats are converted by Direct3D's rules, and a raw view
