@@ -420,3 +420,12 @@ IMP(advapi32, RegFlushKey) {   // what the app changed is kept before this retur
   u32 err = key_path((u32)ARG(0)) ? 0 : 6; if (!err) save();
   pthread_mutex_unlock(&reg_lock); RET(err);
 }
+// (key, subkey, type, text, its length): the (default) value of the subkey, made if missing, always a string
+// (REG_SZ 1); another type is ERROR_INVALID_PARAMETER
+IMP(advapi32, RegSetValueA) {
+  if ((u32)ARG(2) != 1) { RET(87); return; }
+  pthread_mutex_lock(&reg_lock); load();
+  const char *base = key_path((u32)ARG(0)), *sub = ARG(1) ? GSTR(ARG(1)) : ""; while (*sub == '\\') sub++;
+  if (base) { char path[1024]; snprintf(path, sizeof path, *sub ? "%s\\%s" : "%s", base, sub); add(path, "", ARG(3) ? GSTR(ARG(3)) : "", 0); touched(path); }
+  pthread_mutex_unlock(&reg_lock); RET(base ? 0 : 6);
+}

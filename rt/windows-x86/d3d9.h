@@ -168,6 +168,8 @@ void d3d9_gpu_clear(Device9 *d, u32 flags, u32 color, float z, u32 stencil);   /
 // DrawPrimitive (indexed 0: `first` is a vertex) or DrawIndexedPrimitive (`first` is an index, `base` is added to
 // every index) of `primitives` primitives of a D3DPRIMITIVETYPE, with the device's state as it is now
 void d3d9_gpu_draw(Device9 *d, u32 type, s32 base, u32 first, u32 primitives, int indexed);
+int d3d9_gpu_stretch(Surface9 *src, const Rect9 *from, Surface9 *dst, const Rect9 *to, int linear);   // StretchRect; 0: not a pair it draws
+void d3d9_gpu_reset(void);                         // after Reset: the device's surfaces are new
 void d3d9_gpu_present(Device9 *d);                 // the back buffer goes to the screen
 void d3d9_gpu_buffer_locked(Buffer9 *b, u32 offset, u32 size, u32 flags);   // a lock for writing: what it may change
 void d3d9_gpu_release(Object9 *o);                 // the object is going: so is what it has on the GPU
@@ -176,6 +178,8 @@ int d3d9_gpu_read(Surface9 *s, u8 *dst, u32 pitch);   // a render target's pixel
 Buffer9 *d3d9_up_buffer(Device9 *d, int which, const void *src, u32 bytes, u32 format);
 void d3d9_gpu_shot(const char *name);              // a session's checkpoint: the host saves the frame presented last
 void d3d9_gpu_stats(void);                         // logs how many shaders, pipelines and draws there were
+void d3d9_gpu_shader_gone(Shader9 *s);              // it is released
+void d3d9_gpu_shader_made(Shader9 *s);              // the app created it: the recorded pipelines that have it are made
 void d3d9_gpu_finish(void);                        // the process ends: returns once the back end has seen everything
 
 // ---- statistics: calls per method under the names Wine's +d3d9 trace gives them. SW_D3D9_STATS=1 prints them when

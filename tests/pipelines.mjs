@@ -26,6 +26,11 @@
 //     place found for it; another address, size or stride alone makes a new one
 //   - the null back end's count: a pipeline each different (state, topology, strides of the slots read, a strip's
 //     index format, targets, depth bias), a draw replayed as state only not counted
+//   - what a back end that waits sees of the ring (web/gpu/ring.js, ahead): the records after the one being run, each
+//     once, those written since, across the ring's end; none when the app has written none; the same when the last
+//     look was 2 GiB or more of the ring ago, or 4 GiB, where its place is between the reader and the writer again
+//   - Direct3D 9's record (tools/d3d9-record.mjs): out of a log and out of a record, the stages and pipelines of two
+//     runs once each with the places put right, a stage no pipeline has left out, another version refused
 const P = await import(new URL('../web/gpu/pipelines.js', import.meta.url));
 const { GPU } = await import(new URL('../web/gpu/cmd.gen.js', import.meta.url));
 const { leave } = await import(new URL('../web/leave.mjs', import.meta.url));
@@ -40,6 +45,59 @@ check(same(P.pipelinePolicy(' Skip '), { name: 'skip', budget: 0 }), 'skip, any 
 check(same(P.pipelinePolicy('8'), { name: '8 ms', budget: 8 }), 'a budget of 8 ms');
 check(P.pipelinePolicy('soon').name === 'wait' && P.pipelinePolicy('soon').unknown === 'soon', 'an unknown policy: wait, and said');
 check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
+
+// ---- the ring, looked at ahead of the record being run ----
+{
+  const { Ring } = await import(new URL('../web/gpu/ring.js', import.meta.url));
+  const pages = Math.ceil((4 * GPU.H_WORDS + GPU.RING_BYTES + GPU.RING_TAIL) / 65536);
+  const memory = new WebAssembly.Memory({ initial: pages, maximum: pages, shared: true }), i32 = new Int32Array(memory.buffer), SIZE = GPU.RING_BYTES;
+  const from = (SIZE - 48) >>> 0;   // (the third record goes past the ring's end: a GPU_R_WRAP fills what is left)
+  i32[GPU.H_HEAD] = i32[GPU.H_TAIL] = from;
+  const ring = new Ring(memory, 0), data = GPU.H_WORDS;
+  let head = from;
+  const put = (op, bytes) => { i32[data + (head % SIZE) / 4] = op; i32[data + (head % SIZE) / 4 + 1] = bytes; head += bytes; };
+  const seen = [], look = () => { const at = seen.length; ring.ahead((op, a, place) => seen.push([op, a, place])); return seen.slice(at).map((x) => x[0]); };
+  put(GPU.R_DRAW, 16); i32[GPU.H_HEAD] = head;
+  check(same(look(), []), 'nothing after the record being run');
+  put(GPU.R_SHADER, 16); i32[GPU.H_HEAD] = head;
+  check(same(look(), [GPU.R_SHADER]) && seen[0][2] === from + 16 && seen[0][1] === 4 * data + SIZE - 32 + 8, 'a record written since, its place and where its words are');
+  put(GPU.R_WRAP, 16); put(GPU.R_PIPELINE, 24); i32[GPU.H_HEAD] = head;
+  check(same(look(), [GPU.R_PIPELINE]) && seen[1][1] === 4 * data + 8, "past the ring's end, the filler left out");
+  check(same(look(), []), 'each record once');
+  put(GPU.R_DRAW, 16); put(GPU.R_SHADER, 16); i32[GPU.H_HEAD] = head; ring.at = from + 16 + 16 + 16 + 24;   // (the reader went on, to the first of these)
+  check(same(look(), [GPU.R_SHADER]), 'from the record after the one being run, not from where the last look ended');
+  // nothing looked at for long: 2 GiB and more of the ring later (a menu at 7,000 frames a second is there in 7 s) the
+  // place the last look ended at is no place to begin from. What the ring holds is old records, without an end
+  for (let k = 0; k < SIZE / 4; k += 2) { i32[data + k] = GPU.R_DRAW; i32[data + k + 1] = 16; }
+  for (const gone of [2 ** 31 - 64, 2 ** 31 + 64, 2 ** 32 - 64]) {
+    ring.at = (ring.looked + gone) >>> 0; i32[GPU.H_HEAD] = ring.at + 48; let n = 0, last = 0;
+    try { ring.ahead((op, a, place) => { last = place; if (++n > 9) throw new Error('without an end'); }); } catch (e) { n = e.message; }
+    check(n === 2 && last === ((ring.at + 32) >>> 0), `${gone} bytes after the last look: the two records there are (${n})`);
+  }
+  // 4 GiB of the ring later that place is between the reader and the writer again, here in the middle of a record,
+  // where the words read as a record of no length. The reader, which got there a record at a time, took it along
+  {
+    const was = 4096 + 32, now = (was + 2 ** 32 - 32) >>> 0, w = data + (now % SIZE) / 4;
+    ring.here(was); ring.looked = was;
+    for (let k = 0; k < 3; k++) { i32[w + 6 * k] = GPU.R_DRAW; i32[w + 6 * k + 1] = 24; i32[w + 6 * k + 2] = GPU.R_DRAW; i32[w + 6 * k + 3] = 0; }
+    for (let k = 1; k < 256; k++) ring.here((was + k * SIZE) >>> 0);
+    ring.here(now); i32[GPU.H_HEAD] = now + 72;
+    let n = 0; try { ring.ahead(() => { if (++n > 9) throw new Error('without an end'); }); } catch (e) { n = e.message; }
+    check(n === 2, `4 GiB after the last look, a record at a time: the two records after the one being run (${n})`);
+  }
+}
+
+// ---- Direct3D 9's record ----
+{
+  const { merge } = await import(new URL('../tools/d3d9-record.mjs', import.meta.url));
+  const head = 'pisco d3d9 pipelines 1 37 49 36 172';
+  const a = [head, 'v 01', 'f 02', 'f 03', 'p 0 1 5700', 'p 0 2 57'].join('\n'), log = ['a game: hello', ...[head, 'v 09', 'v 01', 'f 03', 's 0a 5 -', 'p 1 2 57', 'p 0 2 -'].map((l) => `pisco: d3d9 record: ${l}`), 'exit 0'].join('\r\n');
+  const m = merge([a, log]);
+  check(m.text === [head, 'v 01', 'f 02', 'f 03', 'v 09', 'p 0 1 5700', 'p 0 2 57', 'p 3 2 -', ''].join('\n'), 'two runs: what both have once, the places put right, a stage without a pipeline left out');
+  check(m.pipelines === 3 && m.stages === 4 && merge([m.text]).text === m.text, 'a record of its own is the same record');
+  let said = ''; try { merge([a, a.replace(' 1 37 ', ' 1 38 ')]); } catch (e) { said = e.message; }
+  check(/two versions/.test(said), 'two versions: refused');
+}
 
 // ---- a frame's budget (a clock of our own): until 10 ms after the last present, its own work counted ----
 {

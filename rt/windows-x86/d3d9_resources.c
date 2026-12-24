@@ -6,6 +6,7 @@
 // tools/oracle-wine/d3d9probe.txt, and followed here.
 #include "d3d9.h"
 #include "d3d9_layout.gen.h"
+#include "gpu_ring.h"
 
 #define SELF ((Object9 *)GP(ARG(0)))
 #define DEV ((Device9 *)GP(ARG(0)))
@@ -325,7 +326,9 @@ IMP(d3d9, IDirect3DDevice9_CreateRenderTarget) {
 IMP(d3d9, IDirect3DDevice9_CreateDepthStencilSurface) {
   STAT(device_CreateDepthStencilSurface); const Format9 *f = d3d9_format((u32)ARG(3));
   if (f && !f->depth) { RET(D3DERR_INVALIDCALL); return; }
-  RET(create_surface(c, (u32)ARG(1), (u32)ARG(2), (u32)ARG(3), USAGE_DEPTHSTENCIL, POOL_DEFAULT, (u32)ARG(4), (u32)ARG(5), ARG(7), ARG(8)));
+  u32 hr = create_surface(c, (u32)ARG(1), (u32)ARG(2), (u32)ARG(3), USAGE_DEPTHSTENCIL, POOL_DEFAULT, (u32)ARG(4), (u32)ARG(5), ARG(7), ARG(8));
+  if (hr && rt_trace) rt_log("Direct3D 9: CreateDepthStencilSurface %ux%u format %u, samples %u, quality %u refused: 0x%x", (u32)ARG(1), (u32)ARG(2), (u32)ARG(3), (u32)ARG(4), (u32)ARG(5), hr);
+  RET(hr);
 }
 // CreateOffscreenPlainSurface(width, height, format, pool, IDirect3DSurface9 **, shared handle)
 IMP(d3d9, IDirect3DDevice9_CreateOffscreenPlainSurface) {
@@ -380,6 +383,20 @@ IMP(d3d9, IDirect3DDevice9_GetRenderTargetData) {
       || a->desc.width != b->desc.width || a->desc.height != b->desc.height || a->desc.format != b->desc.format || a->desc.multisample) { RET(D3DERR_INVALIDCALL); return; }
   memcpy(b->bits, a->bits, a->size < b->size ? a->size : b->size);   // what a back end without pixels leaves
   d3d9_gpu_read(a, b->bits, b->pitch); b->dirty++;
+  RET(D3D_OK);
+}
+// StretchRect(source, RECT * or null, destination, RECT * or null, filter: none 0, point 1, linear 2): between surfaces
+// of the default pool, onto a render target. (Depth buffers are copied whole only; nothing here has asked for that yet.)
+static int whole_or(const Surface9 *s, u64 rect, Rect9 *r) {
+  *r = rect ? *(const Rect9 *)GP(rect) : (Rect9){0, 0, (s32)s->desc.width, (s32)s->desc.height};
+  return r->left >= 0 && r->top >= 0 && r->left < r->right && r->top < r->bottom && (u32)r->right <= s->desc.width && (u32)r->bottom <= s->desc.height;
+}
+IMP(d3d9, IDirect3DDevice9_StretchRect) {
+  STAT(device_StretchRect); Surface9 *a = (Surface9 *)GP(ARG(1)), *b = (Surface9 *)GP(ARG(3)); Rect9 from, to;
+  if (!ARG(1) || !ARG(3) || a == b || a->desc.pool != POOL_DEFAULT || b->desc.pool != POOL_DEFAULT || a->locked || b->locked || ARG(5) > 2 || !whole_or(a, ARG(2), &from) || !whole_or(b, ARG(4), &to)) { RET(D3DERR_INVALIDCALL); return; }
+  if ((a->desc.usage | b->desc.usage) & USAGE_DEPTHSTENCIL) { com_unsure("Direct3D 9: StretchRect of a depth buffer is not implemented"); RET(D3DERR_INVALIDCALL); return; }
+  if (!(b->desc.usage & USAGE_RENDERTARGET)) { RET(D3DERR_INVALIDCALL); return; }
+  if (rt_gpu_ring && !d3d9_gpu_stretch(a, &from, b, &to, ARG(5) == 2)) com_unsure("Direct3D 9: StretchRect from format %u to format %u is not drawn", a->desc.format, b->desc.format);
   RET(D3D_OK);
 }
 // ColorFill(surface, RECT * or null, colour): the 32-bit and 16-bit RGB formats
@@ -521,7 +538,7 @@ void d3d9_destroy(Object9 *o) {
   case K_VOLUMETEXTURE: { Texture9 *t = (Texture9 *)o; for (u32 i = 0; i < t->levels; i++) { free(t->volumes[i]->bits); t->volumes[i]->o.vtable = 0; free(t->volumes[i]); } free(t->volumes); break; }
   case K_VERTEXBUFFER: case K_INDEXBUFFER: free(((Buffer9 *)o)->bits); break;
   case K_DECLARATION: free(((Declaration9 *)o)->elements); break;
-  case K_VERTEXSHADER: case K_PIXELSHADER: free(((Shader9 *)o)->tokens); break;
+  case K_VERTEXSHADER: case K_PIXELSHADER: d3d9_gpu_shader_gone((Shader9 *)o); free(((Shader9 *)o)->tokens); break;
   case K_STATEBLOCK: d3d9_stateblock_destroy((StateBlock9 *)o); return;
   default: return;   // the swap chain goes with its device
   }
@@ -551,7 +568,7 @@ static u32 create_shader(Cpu *c, u32 kind) {
   static int show = -1; if (show < 0) { const char *e = getenv("SW_D3D9_SHADERS"); show = e && *e == '1'; }
   if (show) { u64 h = 0xcbf29ce484222325ull; for (size_t i = 0; i < 4 * n; i++) { h ^= ((const u8 *)t)[i]; h *= 0x100000001b3ull; }
     char name[16]; sm_version_name(v, name, sizeof name); rt_log("Direct3D 9 bytecode %s %zu bytes fnv64 %016llx", name, 4 * n, (unsigned long long)h); }
-  M32(out) = (u32)(uptr)s; return D3D_OK;
+  M32(out) = (u32)(uptr)s; d3d9_gpu_shader_made(s); return D3D_OK;
 }
 IMP(d3d9, IDirect3DDevice9_CreateVertexShader) { STAT(device_CreateVertexShader); RET(create_shader(c, K_VERTEXSHADER)); }
 IMP(d3d9, IDirect3DDevice9_CreatePixelShader) { STAT(device_CreatePixelShader); RET(create_shader(c, K_PIXELSHADER)); }

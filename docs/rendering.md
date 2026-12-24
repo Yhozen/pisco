@@ -19,7 +19,7 @@ They are the player's ([player.md](player.md#options-the-query)), experimental:
 | Option | Does | Default |
 |---|---|---|
 | `scale=<1..4>` | a Direct3D 9 or OpenGL app's targets are drawn with that many texels a pixel, each way | 1 |
-| `aniso=<2..16>` | anisotropic filtering of that degree where the app filters a texture linearly | the app's own |
+| `aniso=<1..16>` | anisotropic filtering of that degree where the app filters a texture linearly; 1: none, not even the app's own | the app's own |
 | `present=display` | the canvas has the screen's pixels; the frame is drawn into them by area | with `scale` |
 | `present=frame` | the canvas has the frame's size; the page stretches it (as before) | without `scale` |
 
@@ -82,6 +82,10 @@ Limits:
 when it is made smaller. WebGPU wants the filter between levels linear too, so it is made linear there; the levels
 the sampler may read stay the app's. A sampler that takes the nearest texel either way is left alone: a font, a
 lookup table, a game that wants its pixels square. A sampler that already asks for more keeps what it asks.
+
+`aniso=1` takes away the app's own, for a renderer in software, which takes the samples one by one. San Andreas asks for 16 in most of the street's draws (860 of 1,002 in a captured
+frame). On SwiftShader, 2 cores' worth of CPU, 20 frames of it drawn again (`tools/gpu-replay.mjs --chrome`) take 291 to
+309 ms, and 212 to 215 with `aniso=1`.
 
 On the D3D12-shaped path (`backend.js`: Direct3D 11 and 12, Vulkan) the same rule is applied to a sampler whose
 filter is linear both ways and is not a comparison. That part has not been run: no such app was on the machine.
@@ -442,7 +446,8 @@ make 9 pipeline states, a new game and its loading screen 15, the intro film non
 583 (326 of them in the first 10 s; 204 shaders translated at run time), 90 s on the surface after that 14. Where the
 583 came, a run in Chrome on an M1 showed 41 frames in 11.3 s. A burst of some 300 new states in 10 s is the case.
 This part is `web/gpu/backend.js` and
-`web/gpu/pipelines.js` (Direct3D 11 and 12, Vulkan); Direct3D 9's and OpenGL's explicit records are not touched.
+`web/gpu/pipelines.js` (Direct3D 11 and 12, Vulkan); Direct3D 9's and OpenGL's explicit records are
+[below](#direct3d-9-and-opengl).
 
 ### What a pipeline costs
 
@@ -580,6 +585,33 @@ containers copied, the vertex shader's kept; nothing was ever let go.
   fetched again if another form of it is needed (one translated here is kept unless the store has it). A pipeline
   state's containers are read where the record has them; a shader's bytes are copied only the first time its digest
   is met, and the vertex shader's are not kept.
+
+### Direct3D 9 and OpenGL
+
+(2026-12-22.) Their pipelines come as records of their own (`GPU_R_SHADER`, `GPU_R_PIPELINE`), each just before the
+first draw that needs it. The back end stopped the ring at each: for the shader's messages, then for the pipeline, so a
+frame with 30 new ones waited for 30 compilations one after another. Now (`web/gpu/explicit.js`):
+
+- **A record does not stop the ring.** A shader's messages are logged when they come. A pipeline is put in line and
+  made in the background, six at a time.
+- **A draw waits for its own pipeline only**, by the same policy as Direct3D 11's and 12's (`&pipelines=`). While it
+  does, the records the app has written after it are looked through (`Ring.ahead`), every 4 ms as the app goes on
+  writing: the shaders and pipelines they bring are made at once, and those their draws need are asked for together.
+- **The record** ([its form](spec/shaders.md#direct3d-9s-record)). The app says what a pipeline is only at the draw, but
+  the state of most of them is all the runtime needs to write their shaders. An image can ship the list of a run's
+  (`[shaders] pipelines`): the runtime makes them at the first pass, while the app loads.
+- **A colour that blending does not change is not written.** 0 x the source + 1 x the target is how a game of its time
+  draws into the stencil buffer alone (San Andreas's shadow volumes, a third of its triangles). Such a pipeline has a
+  write mask of 0 and no blending; the picture is the same bytes.
+- **A pixel shader takes only the inputs it reads** (the fixed function's: the second colour, the coordinates and the
+  fog factor are left out where they are not). The picture is the same bytes.
+
+San Andreas, from its start to the street, meets 119 to 152 of them, 118 between its opening scenes and the first
+street. With the record of four runs (393 pipelines of 133 shader stages: the street, weathers, night, cars, aircraft
+and weapons), its menu on SwiftShader had 334 made in the background and none asked for by a draw, with one wait of 190
+ms at the first frame. On an Apple M5 Pro, eight minutes of play made 491, all asked for ahead; 90 draws waited, 1.08 s
+together and 95 ms at most. The same without the record was not measured; for Direct3D 11's, on an M1, see above and
+below. `SW_GPU_DRAWS=before` brings the old way back, to compare.
 
 ### Measured
 

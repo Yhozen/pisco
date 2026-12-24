@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The recipe for Grand Theft Auto: San Andreas (2004; the PC version as Steam ships it, 32-bit, Direct3D 9), from the
+# person's own installed copy. What is known of the game on PISCO: docs/gta-san-andreas.md.
+schema = 1
+name = "gta-san-andreas"
+from = "base/windows-x86:1"
+libraries = ["d3d9", "dinput8", "dsound"]
+
+[about]
+display_name = "Grand Theft Auto: San Andreas"
+version = "Steam build 459558"
+revision = 1
+
+[[input]]
+# the person's own installed game: never stored in the repository, nor in any image that leaves the machine
+id = "game"
+kind = "folder"
+file = "Grand Theft Auto San Andreas"
+unpinned = "not measured yet: the folder's tree digest, on a second copy of the same build"
+where = "Steam: the installed game's folder, steamapps/common/Grand Theft Auto San Andreas (Windows, build 459558)"
+steam = { app = 12120 }
+
+[[extract]]
+kind = "folder"
+input = "game"
+app = 'C:\Program Files\Rockstar Games\GTA San Andreas'
+
+[run]
+exe = 'C:\Program Files\Rockstar Games\GTA San Andreas\gta-sa.exe'
+display = "800x600"   # as the oracle runs it
+
+[registry]
+# what Steam's install script writes for the game (installscript.vdf)
+'HKLM\SOFTWARE\Rockstar Games\GTA San Andreas\Installation' = { exePath = 'C:\Program Files\Rockstar Games\GTA San Andreas\gta-sa.exe', Installed = "1" }
+
+[shaders]
+# the pipelines four runs drew with (the street, weathers, night, cars, aircraft and weapons), made while the game
+# loads instead of at the draw that needs each: state only, and the hashes of the game's vertex shaders
+# (SW_D3D9_PIPELINES=1, then node tools/d3d9-record.mjs; docs/spec/shaders.md#direct3d-9s-record)
+pipelines = "pipelines.txt"
+
+[hints.pisco]
+split = 16

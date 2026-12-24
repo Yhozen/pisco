@@ -58,18 +58,34 @@ IMP(kernel32, CreateFile2) { // (name, access, share, disposition, CREATEFILE2_E
   u32 flags = ARG(4) ? M32(ARG(4) + 8) | M32(ARG(4) + 12) : 0;
   char *n = name_w(ARG(0)); RET(open_file(c, n, (u32)ARG(1), (u32)ARG(3), flags)); free(n);
 }
+// OVERLAPPED: Internal (the status), InternalHigh (the bytes), Offset, OffsetHigh, hEvent. The offset is where the
+// read or write starts, whatever the file's own position, and in one step with it: two threads read one handle at
+// offsets of their own. A write at an offset of all ones is at the end of the file, as Windows has it (VFS_END is that
+// value). It has ended when the call returns, so the status, the bytes and the event say so at once
+#define OV_OFFSET(ov) M64((ov) + 2 * PTR_SIZE)
+static void overlapped_end(u64 ov, u32 status, u64 bytes) {
+  if (!ov) return;
+  MP(ov) = status; MP(ov + PTR_SIZE) = bytes;
+  u64 h = MP(ov + 2 * PTR_SIZE + 8) & ~1ull; Object *e = h ? rt_handle_get(h) : 0;   // (bit 0: no completion packet)
+  if (e) { pthread_mutex_lock(&rt_wait_lock); e->signaled = 1; rt_signal(); pthread_mutex_unlock(&rt_wait_lock); }
+}
 IMP(kernel32, ReadFile) {
   Object *o = file_of(c, ARG(0)); if (!o) { RET(0); return; }
   if (!o->vf && o->fd == -3) { if (ARG(3)) M32(ARG(3)) = 0; SET_LAST_ERROR(536); RET(0); return; }   // a pipe with no client (rt/windows-x64/desktop.c): ERROR_PIPE_LISTENING
-  s64 n = o->vf ? vfs_read(o->vf, (void *)GP(ARG(1)), (u32)ARG(2)) : rt_file_read(o->fd, (void *)GP(ARG(1)), (u32)ARG(2));
+  s64 n = !o->vf ? rt_file_read(o->fd, (void *)GP(ARG(1)), (u32)ARG(2)) : ARG(4) ? vfs_read_at(o->vf, OV_OFFSET(ARG(4)), (void *)GP(ARG(1)), (u32)ARG(2)) : vfs_read(o->vf, (void *)GP(ARG(1)), (u32)ARG(2));
   if (ARG(3)) M32(ARG(3)) = n < 0 ? 0 : (u32)n;
+  int eof = ARG(4) && o->vf && !n && (u32)ARG(2);   // with an OVERLAPPED the end of the file is an error
+  overlapped_end(ARG(4), eof ? 0xC0000011u : n < 0 ? 0xC0000185u : 0, n < 0 ? 0 : (u64)n);   // STATUS_END_OF_FILE, STATUS_IO_DEVICE_ERROR
+  if (eof) { SET_LAST_ERROR(38); RET(0); return; }   // ERROR_HANDLE_EOF
   RET(n >= 0);
 }
 IMP(kernel32, WriteFile) {
   Object *o = file_of(c, ARG(0)); if (!o) { RET(0); return; }
   if (!o->vf && o->fd == -3) { if (ARG(3)) M32(ARG(3)) = 0; SET_LAST_ERROR(536); RET(0); return; }   // a pipe with no client (rt/windows-x64/desktop.c): ERROR_PIPE_LISTENING
-  s64 n = o->vf ? vfs_write(o->vf, (void *)GP(ARG(1)), (u32)ARG(2)) : rt_file_write(o->fd, (void *)GP(ARG(1)), (u32)ARG(2));
+  s64 n = !o->vf ? rt_file_write(o->fd, (void *)GP(ARG(1)), (u32)ARG(2)) : ARG(4) ? vfs_write_at(o->vf, OV_OFFSET(ARG(4)), (void *)GP(ARG(1)), (u32)ARG(2)) : vfs_write(o->vf, (void *)GP(ARG(1)), (u32)ARG(2));
   if (ARG(3)) M32(ARG(3)) = n < 0 ? 0 : (u32)n;
+  overlapped_end(ARG(4), n < 0 ? 0xC000007Fu : 0, n < 0 ? 0 : (u64)n);   // STATUS_DISK_FULL
+  if (n < 0 && o->vf) SET_LAST_ERROR(112);   // ERROR_DISK_FULL: no room for a file that long
   RET(n >= 0);
 }
 IMP(kernel32, FlushFileBuffers) { RET(1); }
@@ -95,7 +111,7 @@ IMP(kernel32, SetFilePointer) {
 }
 IMP(kernel32, GetFileSizeEx) { Object *o = file_of(c, ARG(0)); if (!o || !o->vf) { RET(0); return; } M64(ARG(1)) = vfs_size(o->vf); RET(1); }
 IMP(kernel32, GetFileSize) { Object *o = file_of(c, ARG(0)); u64 s = o && o->vf ? vfs_size(o->vf) : 0; if (ARG(1)) M32(ARG(1)) = (u32)(s >> 32); RET((u32)s); }
-IMP(kernel32, SetEndOfFile) { Object *o = file_of(c, ARG(0)); if (!o || !o->vf) { RET(0); return; } vfs_truncate(o->vf, *vfs_pos(o->vf)); RET(1); }
+IMP(kernel32, SetEndOfFile) { Object *o = file_of(c, ARG(0)); if (!o || !o->vf) { RET(0); return; } if (!vfs_truncate(o->vf, *vfs_pos(o->vf))) { SET_LAST_ERROR(112); RET(0); return; } RET(1); }   // ERROR_DISK_FULL
 IMP(kernel32, SetFileTime) { RET(1); }
 static u32 attrs_of(Object *o) { return o->vf && vfs_is_dir(o->vf) ? ATTR_DIR : ATTR_NORMAL; }
 IMP(kernel32, GetFileInformationByHandle) {
@@ -121,7 +137,7 @@ IMP(kernel32, SetFileInformationByHandle) {
   Object *o = file_of(c, ARG(0)); if (!o || !o->vf) { RET(0); return; }
   u32 cls = (u32)ARG(1); u64 b = ARG(2);
   switch (cls) {
-  case 6: vfs_truncate(o->vf, M64(b)); RET(1); return;                         // FileEndOfFileInfo
+  case 6: if (!vfs_truncate(o->vf, M64(b))) { SET_LAST_ERROR(112); RET(0); return; } RET(1); return;                         // FileEndOfFileInfo
   case 5: RET(1); return;                                                        // FileAllocationInfo
   case 0: RET(1); return;                                                        // FileBasicInfo
   case 4: o->delete_on_close = M8(b) != 0; RET(1); return;                      // FileDispositionInfo
@@ -178,38 +194,34 @@ IMP(kernel32, MoveFileW) { char *a = name_w(ARG(0)), *b = name_w(ARG(1)); result
 IMP(kernel32, CopyFileW) {
   char *a = name_w(ARG(0)), *b = name_w(ARG(1)); u32 e;
   VFile *s = vfs_open(a, 0x80000000u, 3, &e), *d = s ? vfs_open(b, 0x40000000u, ARG(2) ? 1 : 2, &e) : 0;
-  if (s && d) { u8 buf[65536]; s64 n; while ((n = vfs_read(s, buf, sizeof buf)) > 0) vfs_write(d, buf, (u64)n); e = 0; }
+  int full = 0;   // no room for the copy: ERROR_DISK_FULL
+  if (s && d) { u8 buf[65536]; s64 n; while (!full && (n = vfs_read(s, buf, sizeof buf)) > 0) full = vfs_write(d, buf, (u64)n) < 0; e = 0; }
   if (s) vfs_close(s); if (d) vfs_close(d);
-  result(c, s && d ? 0 : e); free(a); free(b);
+  result(c, s && d ? (full ? 112 : 0) : e); free(a); free(b);
 }
 IMP(kernel32, GetFullPathNameW) {
   char *n = name_w(ARG(0)); char full[1100];
-  if (strchr(n, ':') || (n[0] == '\\' && n[1] == '\\')) snprintf(full, sizeof full, "%s", n); else snprintf(full, sizeof full, "C:\\title\\%s", n);
-  for (char *p = full; *p; p++) if (*p == '/') *p = '\\';
+  vfs_full(n, full, sizeof full);
   u32 len = (u32)strlen(full), cap = (u32)ARG(1);
   if (len + 1 > cap) { RET(len + 1); free(n); return; }
   for (u32 i = 0; i <= len; i++) GWSTR(ARG(2))[i] = (u8)full[i];
-  if (ARG(3)) { char *last = strrchr(full, '\\'); M64(ARG(3)) = last ? ARG(2) + 2ull * (u64)(last + 1 - full) : 0; }
+  if (ARG(3)) { char *last = strrchr(full, '\\'); MP(ARG(3)) = last ? ARG(2) + 2ull * (u64)(last + 1 - full) : 0; }
   free(n); RET(len);
 }
-// (name, characters, buffer, &file part): a relative name is under the app's folder, where it runs
+// (name, characters, buffer, &file part): a relative name is under the current folder
 IMP(kernel32, GetFullPathNameA) {
-  const char *n = GSTR(ARG(0)); char full[300];
-  if ((n[0] && n[1] == ':') || (n[0] == '\\' && n[1] == '\\')) snprintf(full, sizeof full, "%s", n);
-  else if (n[0] == '\\') snprintf(full, sizeof full, "C:%s", n);
-  else snprintf(full, sizeof full, "C:\\title\\%s", n[0] == '.' && (n[1] == '\\' || n[1] == '/') ? n + 2 : n);   // the current directory (files.c)
-  for (char *p = full; *p; p++) if (*p == '/') *p = '\\';
+  char full[1100]; vfs_full(GSTR(ARG(0)), full, sizeof full);
   u32 need = (u32)strlen(full) + 1;
   if ((u32)ARG(1) < need) { RET(need); return; }
   strcpy(GSTR(ARG(2)), full);
   if (ARG(3)) { char *s = strrchr(GSTR(ARG(2)), '\\'); MP(ARG(3)) = s ? ARG(2) + (u64)(s + 1 - GSTR(ARG(2))) : 0; }
   RET(need - 1);
 }
-IMP(kernel32, GetCurrentDirectoryW) { const char *d = "C:\\title"; u32 l = (u32)strlen(d); if (ARG(0) <= l) { RET(l + 1); return; } for (u32 i = 0; i <= l; i++) GWSTR(ARG(1))[i] = (u8)d[i]; RET(l); }
-#if GUEST_BITS == 64
-IMP(kernel32, GetCurrentDirectoryA) { const char *d = "C:\\title"; u32 l = (u32)strlen(d); if (ARG(0) <= l) { RET(l + 1); return; } memcpy(GSTR(ARG(1)), d, l + 1); RET(l); } // (size, buffer)
-#endif
-IMP(kernel32, SetCurrentDirectoryW) { RET(1); }
+// (size, buffer): the length, or the size needed with the zero
+IMP(kernel32, GetCurrentDirectoryW) { char d[1024]; vfs_cwd(d, sizeof d); wchar16 *w = rt_widen_guest(d); u32 l = 0; while (w[l]) l++; if (ARG(0) <= l) { free(w); RET(l + 1); return; } memcpy(GWSTR(ARG(1)), w, 2 * (l + 1)); free(w); RET(l); }
+IMP(kernel32, GetCurrentDirectoryA) { char d[1024]; vfs_cwd(d, sizeof d); u32 l = (u32)strlen(d); if (ARG(0) <= l) { RET(l + 1); return; } memcpy(GSTR(ARG(1)), d, l + 1); RET(l); }
+IMP(kernel32, SetCurrentDirectoryW) { char *n = name_w(ARG(0)); result(c, vfs_chdir(n)); free(n); }
+IMP(kernel32, SetCurrentDirectoryA) { result(c, vfs_chdir(GSTR(ARG(0)))); }
 IMP(kernel32, GetTempPathW) { const char *d = "T:\\"; u32 l = 3; if (ARG(0) <= l) { RET(l + 1); return; } for (u32 i = 0; i <= l; i++) GWSTR(ARG(1))[i] = (u8)d[i]; RET(l); }
 IMP(kernel32, GetDiskFreeSpaceExW) {
   u64 total = 64ull << 30, avail = 48ull << 30;
@@ -299,6 +311,7 @@ IMP(ntdll, NtWriteFile) {
   if (!o || o->type != OBJ_FILE) { RET(0xC0000008u); return; } // STATUS_INVALID_HANDLE
   if (off && o->vf) *vfs_pos(o->vf) = M64(off);
   s64 n = o->vf ? vfs_write(o->vf, (void *)GP(buf), len) : rt_file_write(o->fd, (void *)GP(buf), (u32)len);
+  if (n < 0 && o->vf) { io_status(iosb, 0xC000007Fu, 0); RET(0xC000007Fu); return; }   // STATUS_DISK_FULL: no room for a file that long
   io_status(iosb, 0, n < 0 ? 0 : (u64)n); RET(0);
 }
 IMP(ntdll, NtReadFile) {

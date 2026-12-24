@@ -7,14 +7,23 @@ void vfs_close(VFile *f);
 int vfs_is_dir(VFile *f);
 s64 vfs_read(VFile *f, void *dst, u64 n);
 s64 vfs_write(VFile *f, const void *src, u64 n);
+// the same at a place of the caller's, whatever the file's position (which they leave after what they moved, as a read
+// and a write do): one step, so two threads may read one file at places of their own. A write at VFS_END is at the end
+// of the file. A write is -1 when there is no room for a file that long
+#define VFS_END (~0ull)
+s64 vfs_read_at(VFile *f, u64 at, void *dst, u64 n);
+s64 vfs_write_at(VFile *f, u64 at, const void *src, u64 n);
 u64 vfs_size(VFile *f);
 u64 *vfs_pos(VFile *f);
-void vfs_truncate(VFile *f, u64 size);
+int vfs_truncate(VFile *f, u64 size);   // 0, and the file as it was: no room for one that long
 u64 vfs_mtime(VFile *f);                     // a FILETIME: the file's own (rt/vfs.c), or a fixed one
 u64 vfs_time(const char *path);              // a file's FILETIME by name, or 0 when it has none (a folder, a file of no zip)
 const char *vfs_file_path(VFile *f);
 u32 vfs_stat(const char *path, u64 *size);   // 0 nothing, 1 file, 2 directory
 u32 vfs_mkdir(const char *path);
+u32 vfs_chdir(const char *path);                      // the current folder, where relative names start
+void vfs_cwd(char *out, size_t cap);                  // its name, as the app sees it ("C:\\title" at the start)
+void vfs_full(const char *in, char *out, size_t cap); // a name in full (GetFullPathName)
 u32 vfs_remove(const char *path, int dir);
 u32 vfs_rename(const char *from, const char *to, int replace);
 void vfs_list(const char *path, void (*cb)(void *ctx, const char *name, int dir, u64 size), void *ctx);
