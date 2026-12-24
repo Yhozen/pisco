@@ -205,7 +205,7 @@
 #            in the 257 MiB below the image as well as above it, none on it (fixtures/win32api/expected-high.txt)
 #   win64api fixtures/win64api, a 64-bit program (llvm-mingw) that calls the Windows functions Rise of the Tomb
 #            Raider's start needed (docs/rise-of-the-tomb-raider.md): the version of Windows wherever it is told
-#            (GetVersionEx, GetVersion, RtlGetVersion, the PEB, VerifyVersionInfo, and the registry values the base
+#            (GetVersionEx, GetVersion, RtlGetVersion, the PEB, VerifyVersionInfo in both forms, and the registry values the base
 #            gives an image), random bytes (RtlGenRandom, CryptGenRandom: written, and other ones each time), a named
 #            pipe's server end with no client and the security descriptors it is made with, what else the game's start
 #            asks of the system (heap settings, the user's nation, the system's folder, module names, folders made
@@ -213,7 +213,8 @@
 #            its window and the devices (a window's placement, rectangles, an icon, the cursor, a raw input device's
 #            name, the timer's periods), the screen as DXGI's output and as user32's monitor (one handle), its own
 #            version resource read through version.dll, and NtWriteFile at a ByteOffset (there, at the file's
-#            position, at its end). Then what a program with libuv in it or an older one asks for: MulDiv, the
+#            position, at its end). Then what a program with libuv in it or an older one asks for: MulDiv, letters
+#            made small or large (CharLowerW, CharUpperW and their Buff forms), the
 #            system's folders by their ANSI names, a file's times, the user's folders that are there before they are
 #            asked for, a DLL's name that ends in another's, the ntdll calls libuv looks up, sockets that are not
 #            connected, WinHTTP's proxy settings, a shader's input signature. And files by their names: the current
@@ -246,7 +247,7 @@
 #            functions, fgetwc / fputwc, _Getdays, _Gettnames, _Strftime, _Wcsftime and their kin; what it prints in
 #            Node, strict, must be what it prints under Wine (fixtures/ucrt/expected.txt). And start.c, what Rise of
 #            the Tomb Raider's start needed: descriptors that share a file (_dup2), stderr reopened (freopen),
-#            _sprintf_p, _strlwr, swscanf, _beginthread, _access, _rmdir of a folder that holds a file, wcstok_s, _wcsnicmp, _wcsupr, _fdtest, _fdsign, strtold, set_terminate and terminate; its lines must be
+#            _sprintf_p, _strlwr, swscanf, _beginthread, _access, _rmdir of a folder that holds a file, wcstok_s, _mbspbrk, _wcsnicmp, _wcsupr, _fdtest, _fdsign, strtold, set_terminate and terminate; its lines must be
 #            fixtures/ucrt/start.txt (the documentation's answers, checked by hand; not run under Wine)
 #   dos      two small LE programs in Node: a jump and fall-through into a separate lifted entry preserve the flags
 #   atari2600  tests/atari2600.sh: an Atari 2600 cartridge of our own (8 KB, E0 bank switching), made by the test,
@@ -320,8 +321,8 @@
 #              once, the draws with one told from the others
 #   pipelines  tests/pipelines.mjs: web/gpu/pipelines.js without a GPU: the policies for a draw whose pipeline is not
 #            made (wait, skip, a budget a frame), a frame's budget, the pipelines' record (written, read back, added
-#            up, most used first), the warm-up's order, concurrency and counters, the null back end's count (a
-#            resource destroyed forgotten); and
+#            up, most used first), the warm-up's order (those met first first), concurrency and counters, the null back
+#            end's count (a resource destroyed forgotten); and
 #            web/gpu/layouts.js: whose pipelines get a layout of our own, its entries, when WebGPU's own is taken
 #   explicitdraws tests/explicit-draws.mjs: the page's reader of explicit records (web/gpu/explicit.js: Direct3D 9's and
 #            OpenGL's draws) over a device of our own that only counts: a strip's pipeline has the width of its
@@ -938,8 +939,8 @@ win32api() {
   # the same program where the recipe's registry says Windows 7 SP1
   RECIPE=fixtures/win32api/windows7/recipe.toml tools/build-app.sh $d/win32api.exe $d/wasm7 > out/win32api7.build.log 2>&1 || { echo "win32api: build failed (out/win32api7.build.log)"; return 1; }
   SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm7/app.wasm $d/win32api.exe > $d/got7.txt 2>&1
-  if head -15 $d/got7.txt | cmp -s - fixtures/win32api/expected-windows7.txt; then echo "win32api: with a registry that says Windows 7 SP1 and four processors, the version functions say 6.1.7601 and the system's say four"
-  else echo "win32api: its version lines differ from fixtures/win32api/expected-windows7.txt (< ours, > expected):"; head -15 $d/got7.txt | diff - fixtures/win32api/expected-windows7.txt | head -12; return 1; fi
+  if head -16 $d/got7.txt | cmp -s - fixtures/win32api/expected-windows7.txt; then echo "win32api: with a registry that says Windows 7 SP1 and four processors, the version functions say 6.1.7601 and the system's say four"
+  else echo "win32api: its version lines differ from fixtures/win32api/expected-windows7.txt (< ours, > expected):"; head -16 $d/got7.txt | diff - fixtures/win32api/expected-windows7.txt | head -12; return 1; fi
   # the same program marked large-address-aware: its regions go above 2 GiB
   RECIPE=fixtures/win32api/recipe.toml tools/build-app.sh $d/win32api-laa.exe $d/wasm-laa > out/win32api-laa.build.log 2>&1 || { echo "win32api: build failed (out/win32api-laa.build.log)"; return 1; }
   SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm-laa/app.wasm $d/win32api-laa.exe > $d/got-laa.txt 2>&1

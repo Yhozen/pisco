@@ -69,15 +69,15 @@ IMP(kernel32, VerSetConditionMask) {
 static int version_holds(u32 have, u32 want, u32 cond) { // VER_EQUAL 1, GREATER 2, GREATER_EQUAL 3, LESS 4, LESS_EQUAL 5
   switch (cond) { case 1: return have == want; case 2: return have > want; case 3: return have >= want; case 4: return have < want; case 5: return have <= want; default: return 0; }
 }
-// (OSVERSIONINFOEXW *, type mask, ULONGLONG condition mask), as the 64-bit runtime's (rt/windows-x64/desktop.c): the
-// version is compared as one number (major, minor, service pack major and minor), its parts after the first that
-// differs not looked at; the build, the platform and the product type each by its own condition; the suites all
-// (VER_AND, 6) or any (VER_OR, 7). ERROR_OLD_WIN_VERSION (1150) when it does not hold
-IMP(kernel32, VerifyVersionInfoW) {
-  u64 p = ARG(0), cm = ARG(2) | ARG(3) << 32; u32 tm = (u32)ARG(1); const WinVer *v = winver();
+// (OSVERSIONINFOEX *, type mask, ULONGLONG condition mask), the service pack's name chars bytes long, as the 64-bit
+// runtime's (rt/windows-x64/desktop.c): the version is compared as one number (major, minor, service pack major and
+// minor), its parts after the first that differs not looked at; the build, the platform and the product type each by
+// its own condition; the suites all (VER_AND, 6) or any (VER_OR, 7). ERROR_OLD_WIN_VERSION (1150) when it does not hold
+static void verify_version(Cpu *c, u32 chars) {
+  u64 p = ARG(0), sp = p + 20 + chars, cm = ARG(2) | ARG(3) << 32; u32 tm = (u32)ARG(1); const WinVer *v = winver();
   if (!tm || !cm) { SET_LAST_ERROR(160); RET(0); return; }   // ERROR_BAD_ARGUMENTS
   const u32 have[8] = {v->minor, v->major, v->build, 2, 0, v->sp, 0x100, 1};   // the type bits' order: minor, major, build, platform, SP minor, SP major, suites, product type
-  const u32 want[8] = {M32(p + 8), M32(p + 4), M32(p + 12), M32(p + 16), M16(p + 278), M16(p + 276), M16(p + 280), M8(p + 282)};
+  const u32 want[8] = {M32(p + 8), M32(p + 4), M32(p + 12), M32(p + 16), M16(sp + 2), M16(sp), M16(sp + 4), M8(sp + 6)};
   int ok = 1;
   static const int order[4] = {1, 0, 5, 4};
   for (int i = 0; i < 4 && ok; i++) {
@@ -93,6 +93,8 @@ IMP(kernel32, VerifyVersionInfoW) {
   if (!ok) SET_LAST_ERROR(1150);
   RET(ok);
 }
+IMP(kernel32, VerifyVersionInfoA) { verify_version(c, 128); }
+IMP(kernel32, VerifyVersionInfoW) { verify_version(c, 256); }
 
 // One heap: a private heap is the process heap under another handle (the handle is a block of its own)
 IMP(kernel32, SetHandleCount) { RET(ARG(0)); }
