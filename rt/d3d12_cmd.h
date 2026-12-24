@@ -255,8 +255,9 @@
 // a texture's levels made from the level above each, a box filter (Direct3D 11's GenerateMips): texture id, DXGI
 // format of the view, first mip (the one kept), mip count, first slice, slice count
 #define GPU_L_GENERATE_MIPS 34
-// a texture's unordered access view filled with one value (ClearUnorderedAccessViewUint / Float): the view's
-// descriptor words (8), the four values (u32, or float bits), 1 when they are floats
+// an unordered access view filled with one value (ClearUnorderedAccessViewUint / Float): the view's descriptor words
+// (8), the four values (u32, or float bits), 1 when they are floats. A texture's, or a buffer's (Direct3D 12's; Direct3D
+// 11's front end fills a buffer's guest memory instead)
 #define GPU_L_CLEAR_UAV 35
 // a draw whose arguments the GPU reads from a buffer, where a compute shader may have written them (Direct3D 11's
 // DrawInstancedIndirect): buffer resource id, byte offset into it lo, hi (a multiple of 4). There: vertex count,

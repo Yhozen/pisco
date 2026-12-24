@@ -25,7 +25,7 @@ import { GPU } from './cmd.gen.js';
 import { Ring, words } from './ring.js';
 import { memWrite, memFill, memCopy, memWait } from './memops.js';
 import { isExplicit, readShader, readSampler, readPipeline, readPass, readDraw, shaderInterface } from './records.js';
-import { translate, isDxbc } from './dxbc2wgsl.js';
+import { translate, isDxbc, elementBytes, bufferClear } from './dxbc2wgsl.js';
 import { isSpirv, shaderDigest, psoTrailer } from './spirv.js';
 import { nullPipelines, isPatches } from './pipelines.js';
 import { Counts, EXECUTE_LATE } from './counts.js';
@@ -129,7 +129,7 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
             const at = g.gp(arg.table + 32 * (rg.offset + row)); if (at + 32 > g.u8.length) break;
             const d = g.u32.subarray(at / 4, at / 4 + 8); if (d[0] !== kind) continue;
             if (kind === GPU.D_CBV) useVA(u64(d[2], d[3]), d[4] || 65536);
-            else if (d[3] === 1 || d[3] === 11) { const r = res.get(d[1]), e = d[6] || 4; if (r?.dim === 0) { use(r, d[4] * e, d[5] * e || undefined); if (kind === GPU.D_UAV) wrote(r, d[4] * e, d[5] * e || undefined); } }
+            else if (d[3] === 1 || d[3] === 11) { const r = res.get(d[1]), e = elementBytes(d); if (r?.dim === 0) { use(r, d[4] * e, d[5] * e || undefined); if (kind === GPU.D_UAV) wrote(r, d[4] * e, d[5] * e || undefined); } }
           }
         } else if (arg.va) useVA(arg.va, p.type === 2 ? 65536 : undefined);
       });
@@ -169,6 +169,12 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
       case GPU.L_DISPATCH_INDIRECT: reads(1, 0); use(res.get(a[0]), u64(a[1], a[2]), 12); break;
       case GPU.L_COPY_BUFFER: { const d = res.get(a[0]), s = res.get(a[3]), n = u64(a[6], a[7]); use(s, u64(a[4], a[5]), n); if (s?.owed || homes.length) await landed(s); copyLate(d, u64(a[1], a[2]), s, u64(a[4], a[5]), n); wrote(d, u64(a[1], a[2]), n); break; }
       case GPU.L_COPY_RESOURCE: { const d = res.get(a[0]), s = res.get(a[1]); if (d?.dim === 0 && s?.dim === 0) { const n = Math.min(d.size, s.size); use(s, 0, n); if (s?.owed || homes.length) await landed(s); copyLate(d, 0, s, 0, n); wrote(d, 0, n); } break; }
+      case GPU.L_CLEAR_UAV: {   // (a buffer's: written in guest memory where it has some, as a copy's bytes are)
+        const r = res.get(a[1]); if (r?.dim !== 0) break;
+        const { off, n: all, words: v } = bufferClear(a, a.slice(8, 12), a[12] === 1), n = Math.min(all || Infinity, r.size - off); if (n <= 0 || off % 4 || n % 4) break;
+        if (r.backing) { g.refresh(); const at = (r.backing + off) / 4; for (let k = 0; k < n / 4; k++) g.u32[at + k] = v[k % v.length]; }
+        wrote(r, off, n); break;
+      }
       case GPU.L_MEM_WRITE: flush(); memWrite(g, a); homeAt(u64(a[0], a[1]), a[4]); break;
       case GPU.L_MEM_FILL: { const f = findVA(u64(a[0], a[1])), n = u64(a[2], a[3]); if (f && fillsInOrder(f.r, f.offset, n)) { fillInOrder(f.r, f.offset, n, a); break; } } flush(); memFill(g, a); homeAt(u64(a[0], a[1]), u64(a[2], a[3])); break;
       case GPU.L_MEM_COPY: flush(); memCopy(g, a); homeAt(u64(a[0], a[1]), u64(a[4], a[5])); break;

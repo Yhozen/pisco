@@ -20,7 +20,7 @@ import { pipelineLayouts, sampledIn, firstOnly, nearestIn, ofDirect3D11 } from '
 import { startExplicit } from './explicit.js';
 import { viewShape, wrongNumbers } from './view-shape.js';
 import { isExplicit } from './records.js';
-import { translate, isDxbc, withoutClipDistances, typedBytes, typedView, typedFault, texelWords, texelSize, earlyDepth, EARLY_DEPTH } from './dxbc2wgsl.js';
+import { translate, isDxbc, withoutClipDistances, typedView, typedFault, elementBytes, bufferClear, texelWords, texelSize, earlyDepth, EARLY_DEPTH } from './dxbc2wgsl.js';
 import { isSpirv, shaderDigest, psoTrailer, specValue } from './spirv.js';
 import { passProbe as makePassProbe } from './probe.js';
 import { floatScan as makeFloatScan } from './floatscan.js';
@@ -876,7 +876,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // (a typed buffer's view: the range bound, from a multiple of 256 bytes to a whole word, the bytes in it before the
   // first element and those after the last)
   const typedRange = (d) => {
-    const e = typedBytes(d[2]) || d[6] || 4, from = d[4] * e, off = from - from % 256, bytes = d[5] * e, size = bytes && Math.ceil((from + bytes - off) / 4) * 4;
+    const e = elementBytes(d), from = d[4] * e, off = from - from % 256, bytes = d[5] * e, size = bytes && Math.ceil((from + bytes - off) / 4) * 4;
     return { off, size, first: from - off, tail: bytes && off + size - from - bytes };
   };
   const said = new Set();
@@ -2075,9 +2075,30 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         { binding: 1, resource: blitSampler(a[12]) }, { binding: 2, resource: { buffer: u } }] }));
       p.draw(3); p.end();
     };
-    // ClearUnorderedAccessView of a texture: render passes that clear the view's slices (its texture can be rendered to)
+    // ClearUnorderedAccessView of a buffer (Direct3D 12's; Direct3D 11's are fills of guest memory): its bytes on the
+    // GPU, in order with the segment's work. One with guest memory gets them there too, as from any other write
+    const clearBufferUAV = (r, a) => {
+      const { off, n: all, words: w } = bufferClear(a, a.slice(8, 12), a[12] === 1), n = Math.min(all || Infinity, r.size - off);
+      if (n <= 0) return;
+      if (off % 4 || n % 4) return skip('a clear of a part of a buffer that is not whole words');
+      useBuffer(r, off, n);   // (of one with guest memory: what else is sent of it goes first)
+      if (w.every((x) => x === 0)) enc.clearBuffer(r.gpu, off, n);
+      else {
+        let b;
+        if (w.every((x) => x === w[0])) b = filled(w[0], n, temps);
+        else {   // (as many whole elements as fit in 64 KiB)
+          const size = Math.min(n, Math.floor(65536 / (4 * w.length)) * 4 * w.length);
+          b = device.createBuffer({ size, usage: GPUBufferUsage.COPY_SRC, mappedAtCreation: true }); temps.push(b);
+          const to = new Uint32Array(b.getMappedRange()); for (let i = 0; i < to.length; i++) to[i] = w[i % w.length]; b.unmap();
+        }
+        for (let k = 0; k < n; k += b.size) enc.copyBufferToBuffer(b, 0, r.gpu, off + k, Math.min(b.size, n - k));
+      }
+      wrote(r, off, n);
+    };
+    // ... of a texture: render passes that clear the view's slices (its texture can be rendered to)
     const clearUAV = (a) => {
-      const r = res.get(a[1]); if (!r || r.dim === 0) return;
+      const r = res.get(a[1]); if (!r) return;
+      if (r.dim === 0) return clearBufferUAV(r, a);
       const f = viewFormat(r, a[2]);
       if (!renderable(f) || !(r.gpu.usage & GPUTextureUsage.RENDER_ATTACHMENT)) return skip('a clear of an unordered access view WebGPU cannot render to');
       wroteTexture(r);

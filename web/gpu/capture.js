@@ -26,6 +26,7 @@
 // capture.json: the host, the guest's width, the window, the memory a replay needs, counts.
 import { GPU } from './cmd.gen.js';
 import { Guest } from './ring.js';
+import { elementBytes } from './dxbc2wgsl.js';
 import { parseRootSignature } from './backend.js';
 
 export const KIND = { RECORD: 1, BYTES: 2, WINDOW: 3 };
@@ -100,7 +101,7 @@ export function startCapture({ memory, wide = false, from = 0, frames = 1, shot 
       if (p + 32 > lim) return;
       const d = g.u32.subarray(p / 4, p / 4 + 8);
       if (d[0] === GPU.D_CBV) atVA(u64(d[2], d[3]), d[4] || 65536);
-      else if (d[0] >= GPU.D_RTV && d[0] <= GPU.D_UAV) { const r = res.get(d[1]); if (r?.dim === 0) { const e = d[6] || 4; buf(r, d[4] * e, d[5] ? d[5] * e : undefined); } else buf(r); }
+      else if (d[0] >= GPU.D_RTV && d[0] <= GPU.D_UAV) { const r = res.get(d[1]); if (r?.dim === 0) { const e = elementBytes(d); buf(r, d[4] * e, d[5] ? d[5] * e : undefined); } else buf(r); }
     };
     if (op === GPU.R_RESOURCE) { const r = res.get(g.u32[at / 4]); if (r?.dim) buf(r); return; }
     if (op !== GPU.R_EXECUTE) return;
@@ -241,7 +242,7 @@ export function startCapture({ memory, wide = false, from = 0, frames = 1, shot 
       }
       case GPU.L_CLEAR_RTV: case GPU.L_CLEAR_DSV: case GPU.L_CLEAR_UAV: {
         const r = res.get(a[1]); if (!r) break;
-        const k = r.dim === 0 ? parts(r, a[4] * (a[6] || 4), a[5] ? (a[4] + a[5]) * (a[6] || 4) : r.size, false) : r.dim === 3 ? subs(r, a[4], 0, 1) : subs(r, a[4], a[6], Math.max(1, a[7] === 0xFFFFFFFF ? r.depth - a[6] : a[7] || 1));
+        const k = r.dim === 0 ? parts(r, a[4] * elementBytes(a), a[5] ? (a[4] + a[5]) * elementBytes(a) : r.size, false) : r.dim === 3 ? subs(r, a[4], 0, 1) : subs(r, a[4], a[6], Math.max(1, a[7] === 0xFFFFFFFF ? r.depth - a[6] : a[7] || 1));
         keep([list()], { writes: k, covers: r.dim === 3 ? [] : k, ids: [a[1]] }); break;
       }
       case GPU.L_BUFFER_HOME: { const r = res.get(a[0]), off = u64(a[1], a[2]); for (const k of parts(r, off, off + u64(a[3], a[4]), true)) unwrite(k); break; }   // (its bytes are the app's again)

@@ -133,6 +133,41 @@ const TYPED = {
 const classOf = (c) => (c === 'uint' ? 'u' : c === 'sint' ? 'i' : 'f'), bitsOf = (f) => TYPED[f][1].reduce((a, b) => a + b, 0);
 // an element's bytes (0: a format not read here)
 export const typedBytes = (format) => (TYPED[format] ? bitsOf(format) / 8 : 0);
+// a buffer's view, from its descriptor's words (rt/d3d12_cmd.h): the bytes of one element
+export const elementBytes = (d) => typedBytes(d[2]) || d[6] || 4;
+// What GPU_L_CLEAR_UAV writes to a buffer's view: { off, n, words }, the bytes of the view and the words they repeat
+// (one element, or as many as make whole words). d: the view's descriptor; u: the four values, as u32, or a float's
+// bits (isFloat). A raw or structured view repeats the first value. A typed one has a value for each component: a whole
+// number gives its low bits as they are, a float is written as the format has it
+export function bufferClear(d, u, isFloat) {
+  const e = elementBytes(d), at = { off: d[4] * e, n: d[5] * e }, t = TYPED[d[2]];
+  if (!t) return { ...at, words: [u[0]] };
+  const f = new Float32Array(Uint32Array.from(u).buffer), clamp = (x, lo, hi) => (x > lo ? Math.min(x, hi) : lo);   // (NaN: lo)
+  const [cls, bits, order = 'xyzw'] = t, whole = bits.reduce((a, b) => a + b, 0), times = whole < 32 ? 32 / whole : 1;
+  const one = bits.map((b, i) => {
+    const k = 'xyzw'.indexOf(order[i]), x = f[k], most = 2 ** b;
+    if (!isFloat) return BigInt(u[k]) & (BigInt(most) - 1n);
+    if (cls === 'float') return BigInt(u[k]);
+    if (cls === 'half') return BigInt(toHalf(x));
+    if (cls === 'small') return BigInt((toHalf(Math.max(0, x)) & 0x7FFF) >>> (15 - b));   // (no sign; the exponent has 5 bits, as a half's)
+    if (cls === 'unorm') return BigInt(Math.round(clamp(x, 0, 1) * (most - 1)));
+    if (cls === 'uint') return BigInt(Math.trunc(clamp(x, 0, most - 1)));
+    return BigInt.asUintN(b, BigInt(cls === 'snorm' ? Math.round(clamp(x, -1, 1) * (most / 2 - 1)) : Math.trunc(clamp(x, -most / 2, most / 2 - 1))));
+  });
+  let v = 0n, to = 0n;
+  for (let i = 0; i < times; i++) one.forEach((x, k) => { v |= x << to; to += BigInt(bits[k]); });
+  return { ...at, words: Array.from({ length: Number(to) / 32 }, (_, i) => Number(v >> BigInt(32 * i) & 0xFFFFFFFFn)) };
+}
+// a number as the bits of a 16-bit float, to nearest even
+export function toHalf(x) {
+  const s = x < 0 || Object.is(x, -0) ? 0x8000 : 0, a = Math.abs(x);
+  if (Number.isNaN(x)) return 0x7E00;
+  const even = (v) => { const r = Math.round(v); return r - v === 0.5 && r % 2 ? r - 1 : r; };
+  if (a >= 65520) return s | 0x7C00;
+  if (a < 2 ** -14) return s | even(a * 2 ** 24);
+  const e = Math.min(15, Math.floor(Math.log2(a))), k = a < 2 ** e ? e - 1 : a >= 2 ** (e + 1) ? e + 1 : e;
+  return s | ((k + 15) << 10) + even((a / 2 ** k - 1) * 1024);
+}
 export const typedView = (format, first = 0, tail = 0) => (format & 0xff) | (first << 8) | (tail << 16);
 // why a buffer of a translation (its entry in info.resources) cannot be read or written by a view's format ('': it can)
 export const typedFault = (b, format) => (!TYPED[format] ? 'a format that is not read here: its elements are zeros, and nothing is written'

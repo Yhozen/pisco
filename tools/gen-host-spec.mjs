@@ -263,6 +263,12 @@ list has run, as long as that work gets the bytes from before the fill and later
 the fill when \`GPU_H_TAIL\` passes the record, as with any other: the runtime takes the rest of a half-written buffer from
 there. The page does so (\`fillInOrder\`, \`web/gpu/backend.js\`); any other fill waits for the work before it.
 
+A clear of an unordered access view (\`GPU_L_CLEAR_UAV\`) names a texture's view or a buffer's (Direct3D 12's). A buffer's
+bytes are the view's elements, each written with the values as its format has them: whole numbers give their low bits,
+floats are converted, and a raw or structured view repeats the first value in every word (\`bufferClear\`,
+\`web/gpu/dxbc2wgsl.js\`). It runs in order with the list's other work, and a buffer with guest memory has the bytes there
+as after any other write of the GPU's.
+
 Two DXGI formats WebGPU does not have as they are, and what a host does:
 
 - \`DXGI_FORMAT_A8_UNORM\` (65), alpha only: a shader reads it as (0, 0, 0, alpha). The texture is \`r8unorm\`, and a
