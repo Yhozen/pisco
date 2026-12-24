@@ -7,7 +7,7 @@ IMP(xgameruntime, XAsyncGetStatus); IMP(xgameruntime, XAsyncRun); IMP(xgamerunti
 // ---- the PC GDK's XGameRuntime: xgameruntime.lib (linked into a desktop title) loads xgameruntime.dll, checks its
 // version through InitializeApiImpl*, then reaches every API as a method of a COM object it asks QueryApiImpl for
 // (a class id and an interface id per API family). Objects we model are in pc_apis; others are refused. ----
-static void guid_str(u64 g, char *out) {
+void rt_guid_text(u64 g, char *out) {
   snprintf(out, 40, "%08x-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x", M32(g), M16(g + 4), M16(g + 6), M8(g + 8), M8(g + 9), M8(g + 10), M8(g + 11), M8(g + 12), M8(g + 13), M8(g + 14), M8(g + 15));
 }
 IMP(xgameruntime, InitializeApiImpl) { RET(S_OK); }
@@ -25,7 +25,7 @@ static const PcApi pc_apis[] = {
   {"e349bd1a-fc20-4e40-b99c-4178cc6b409f", "1861cf2e-e18b-4834-a9f5-b4a4e6efb4cf", {[4] = "PcSystem_GetXboxLiveSandboxId"}},
 };
 IMP(xgameruntime, QueryApiImpl) { // (class id, interface id, &object)
-  char a[40], b[40]; guid_str(ARG(0), a); guid_str(ARG(1), b);
+  char a[40], b[40]; rt_guid_text(ARG(0), a); rt_guid_text(ARG(1), b);
   static u64 objs[sizeof pc_apis / sizeof *pc_apis];
   for (unsigned k = 0; k < sizeof pc_apis / sizeof *pc_apis; k++) {
     if (strcmp(a, pc_apis[k].clsid) || strcmp(b, pc_apis[k].iid)) continue;
