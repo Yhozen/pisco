@@ -167,7 +167,17 @@ IMP(d3d9, IDirect3D9_EnumAdapterModes) { // D3DDISPLAYMODE: width, height, refre
   }
   RET(D3DERR_INVALIDCALL);
 }
-static void display_mode(u64 p) { M32(p) = oracle_display.width; M32(p + 4) = oracle_display.height; M32(p + 8) = oracle_display.refresh; M32(p + 12) = oracle_display.format; }
+// The display's mode: the one a full-screen device set, its back buffer's size (full_w, full_h: CreateDevice and
+// Reset; none once it is windowed or gone), else the display's size as it is now (ChangeDisplaySettings may have set
+// it: user32.c). With the oracle's refresh rate and format, which CheckDeviceType and CheckDeviceFormat answer for.
+static u32 full_w, full_h; static const void *full_device;
+static void display_set(const void *device, const Present9 *pp) {
+  if (!pp->windowed) { full_device = device; full_w = pp->width; full_h = pp->height; } else if (full_device == device) full_device = 0;
+}
+static void display_mode(u64 p) {
+  s32 w = 0, h = 0; win32_screen_size(&w, &h); if (full_device) { w = (s32)full_w; h = (s32)full_h; }
+  M32(p) = (u32)w; M32(p + 4) = (u32)h; M32(p + 8) = oracle_display.refresh; M32(p + 12) = oracle_display.format;
+}
 IMP(d3d9, IDirect3D9_GetAdapterDisplayMode) {
   STAT(GetAdapterDisplayMode);
   if (ARG(1) >= oracle_adapters || !ARG(2)) { RET(D3DERR_INVALIDCALL); return; }
@@ -230,6 +240,12 @@ static void cover_display(Cpu *c, const Present9 *pp, u32 window) {
   s32 w = 0, h = 0;
   if (!pp->windowed && !(win32_client_size(window, &w, &h) && w == (s32)pp->width && h == (s32)pp->height)) rt_window_fullscreen(c, window, 1, pp->width, pp->height);
 }
+// What the runtime has of D3DPRESENT_PARAMETERS: a back buffer format and an automatic depth format it can make, one
+// back buffer, no multisampling. Asked before the display is given back or covered: a CreateDevice or a Reset that
+// is refused for it leaves the window and the display's mode as they were.
+static int present_known(const Present9 *pp) {
+  return d3d9_format(pp->format ? pp->format : oracle_display.format) && (!pp->auto_depth || d3d9_format(pp->depth_format)) && pp->count <= 1 && !pp->multisample;
+}
 // CreateDevice(adapter, device type, focus window, behaviour flags, D3DPRESENT_PARAMETERS *, IDirect3DDevice9 **).
 // Flags: FPU_PRESERVE 2, MULTITHREADED 4, PUREDEVICE 0x10, SOFTWARE / HARDWARE / MIXED vertex processing 0x20 / 0x40 / 0x80.
 IMP(d3d9, IDirect3D9_CreateDevice) {
@@ -240,22 +256,18 @@ IMP(d3d9, IDirect3D9_CreateDevice) {
   if (ARG(1) >= oracle_adapters || !ARG(5) || !out || !(flags & 0xE0)) { RET(D3DERR_INVALIDCALL); return; }
   if (ARG(2) != 1) { com_unsure("Direct3D 9: CreateDevice of device type %u: only the HAL device (1) exists", (u32)ARG(2)); RET(D3DERR_NOTAVAILABLE); return; }
   u32 window = pp->window ? pp->window : (u32)ARG(3); s32 cw = 0, ch = 0;
-  leave_display(c, pp, window);
-  if (!pp->windowed) {
-    // full screen: the page's canvas is the display, and the mode the app asks for is its back buffer's size (the
-    // refresh rate is the host's). The mode must be named, as on Windows.
-    if (!pp->width || !pp->height || !pp->format || !window) { RET(D3DERR_INVALIDCALL); return; }
-  } else {
-    if (!win32_client_size(window, &cw, &ch)) { RET(D3DERR_INVALIDCALL); return; }
-    // what Direct3D fills in: the window's client area, the display's format, one back buffer
-    if (!pp->width) pp->width = (u32)cw; if (!pp->height) pp->height = (u32)ch;
-  }
-  if (!pp->format) pp->format = oracle_display.format;
-  if (!pp->count) pp->count = 1;
-  if (!d3d9_format(pp->format) || (pp->auto_depth && !d3d9_format(pp->depth_format)) || pp->count != 1 || pp->multisample) {
+  // full screen: the page's canvas is the display, and the mode the app asks for is its back buffer's size (the
+  // refresh rate is the host's). The mode must be named, as on Windows. Windowed: there must be the window
+  if (!pp->windowed ? !pp->width || !pp->height || !pp->format || !window : !win32_client_size(window, &cw, &ch)) { RET(D3DERR_INVALIDCALL); return; }
+  if (!present_known(pp)) {
     com_unsure("Direct3D 9: CreateDevice with back buffer format %u x%u, multisampling %u, depth format %u is not implemented", pp->format, pp->count, pp->multisample, pp->depth_format);
     RET(D3DERR_NOTAVAILABLE); return;
   }
+  leave_display(c, pp, window);
+  // what Direct3D fills in: the window's client area (as it is once the display is given back), the display's format, one back buffer
+  if (pp->windowed) { win32_client_size(window, &cw, &ch); if (!pp->width) pp->width = (u32)cw; if (!pp->height) pp->height = (u32)ch; }
+  if (!pp->format) pp->format = oracle_display.format;
+  if (!pp->count) pp->count = 1;
   Device9 *d = (Device9 *)GP(com_new("d3d9", &IDirect3DDevice9_interface, sizeof(Device9)));
   d->o.kind = K_DEVICE; d->o.refs = 1; d->d3d = d3d; d3d->refs++;
   d->adapter = (u32)ARG(1); d->device_type = (u32)ARG(2); d->focus_window = (u32)ARG(3); d->behavior = flags; d->pp = *pp; d->pp.window = window;
@@ -271,10 +283,11 @@ IMP(d3d9, IDirect3D9_CreateDevice) {
   // Direct3D runs the x87 in single precision unless it is told to leave it alone
   if (!(flags & 2)) c->fcw &= ~0x300;
   if (rt_trace) rt_log("Direct3D 9 device: %ux%u format %u, depth %u (%s), window 0x%x, flags 0x%x%s", pp->width, pp->height, pp->format, pp->depth_format, pp->auto_depth ? "automatic" : "none", window, flags, (flags & 2) ? "" : ", x87 to 24-bit precision");
-  cover_display(c, pp, window);
+  cover_display(c, pp, window); display_set(d, pp);
   M32(out) = (u32)(uptr)d; RET(D3D_OK);
 }
 static void device_destroy(Device9 *d) {
+  if (full_device == d) full_device = 0;   // (the mode it set is no longer Direct3D's answer)
   if (d->recording) { d3d9_stateblock_destroy(d->recording); d->recording = 0; }
   d3d9_state_free(&d->state, 1);
   for (Declaration9 *v = d->fvf_declarations, *next; v; v = next) { next = v->next_fvf; d3d9_unhold(&v->o); }
@@ -355,13 +368,15 @@ IMP(d3d9, IDirect3DDevice9_Reset) {
   STAT(device_Reset); Device9 *d = DEV; Present9 *pp = (Present9 *)GP(ARG(1)); s32 cw = 0, ch = 0;
   if (!ARG(1)) { RET(D3DERR_INVALIDCALL); return; }
   ARGV("device_Reset interval", pp->interval); ARGV("device_Reset refresh", pp->refresh); ARGV("device_Reset swap_effect", pp->swap_effect); ARGV("device_Reset windowed", pp->windowed);
-  leave_display(c, pp, d->pp.window);   // (the window this device covered the display with)
   if (!pp->windowed ? !pp->width || !pp->height || !pp->format : !win32_client_size(d->pp.window, &cw, &ch)) { RET(D3DERR_INVALIDCALL); return; }
+  // (refused before the display is given back: the device stays as it is, and so do its window and the mode)
+  if (!present_known(pp)) {
+    com_unsure("Direct3D 9: Reset to back buffer format %u x%u, multisampling %u, depth format %u is not implemented", pp->format, pp->count, pp->multisample, pp->depth_format); RET(D3DERR_INVALIDCALL); return; }
+  leave_display(c, pp, d->pp.window);   // (the window this device covered the display with)
+  if (pp->windowed) win32_client_size(d->pp.window, &cw, &ch);   // (as it is now: a back buffer of no size takes it)
   if (!pp->width) pp->width = (u32)cw; if (!pp->height) pp->height = (u32)ch;
   if (!pp->format) pp->format = oracle_display.format;
   if (!pp->count) pp->count = 1;
-  if (!d3d9_format(pp->format) || (pp->auto_depth && !d3d9_format(pp->depth_format)) || pp->count != 1 || pp->multisample) {
-    com_unsure("Direct3D 9: Reset to back buffer format %u x%u, multisampling %u, depth format %u is not implemented", pp->format, pp->count, pp->multisample, pp->depth_format); RET(D3DERR_INVALIDCALL); return; }
   if (d->recording) { d3d9_stateblock_destroy(d->recording); d->recording = 0; }
   d3d9_state_free(&d->state, 1); memset(&d->state, 0, sizeof d->state);
   for (unsigned i = 0; i < 4; i++) { d3d9_unhold((Object9 *)d->targets[i]); d->targets[i] = 0; }
@@ -374,7 +389,7 @@ IMP(d3d9, IDirect3DDevice9_Reset) {
   d->depth = d->auto_depth; d3d9_hold((Object9 *)d->auto_depth);
   d3d9_state_init(d); d3d9_gpu_reset(); d->in_scene = 0;
   if (rt_trace) rt_log("Direct3D 9 reset: %ux%u format %u, depth %u (%s), %s", pp->width, pp->height, pp->format, pp->depth_format, pp->auto_depth ? "automatic" : "none", pp->windowed ? "windowed" : "full screen");
-  cover_display(c, pp, d->pp.window);
+  cover_display(c, pp, d->pp.window); display_set(d, pp);
   RET(D3D_OK);
 }
 // ---- the gamma ramp: three curves of 256 16-bit values, kept and given back. A picture is shown as it was drawn: a ramp

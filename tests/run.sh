@@ -308,6 +308,12 @@
 #            up, most used first), the warm-up's order, concurrency and counters, the null back end's count (a
 #            resource destroyed forgotten); and
 #            web/gpu/layouts.js: whose pipelines get a layout of our own, its entries, when WebGPU's own is taken
+#   explicitdraws tests/explicit-draws.mjs: the page's reader of explicit records (web/gpu/explicit.js: Direct3D 9's and
+#            OpenGL's draws) over a device of our own that only counts: a strip's pipeline has the width of its
+#            indices; a pipeline its draw waits for is counted as asked for by a draw; the bind groups' table grows
+#            until no draw of the scene misses it (two textures 64 ids apart, 300 textures), and after a texture is
+#            destroyed each group is looked for once; an append to a buffer the frame's draws use keeps the buffer,
+#            a discard makes a new one
 #   folded   tests/folded.mjs: every record in docs/folded.md names its full text at a commit (found there when the
 #            commit is in this clone), every link to a record finds one, and no Markdown link points to a missing page
 #   chrome   hello, threads and cxx again in headless Chrome (WebGPU on SwiftShader), the 32-bit apps and linux-hello
@@ -736,7 +742,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard steps build layout gen pagebuild spec store bigapp servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api win64libs seh32 seh32dll ucrt wasapi xaudio2 winaudio ring soundreturn rawinput steer chromeends clockthreads threadsend waits ioport polls dos atari2600 atari800xl linux avx ffp glffp glarb opengl sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe vsync9 d3d11draws d3d11drawsgfx pipelines badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11numbers d3d11points d3d11writes d3d11alike d3d12 uavclear d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11writesgfx d3d11alikegfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard steps build layout gen pagebuild spec store bigapp servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api win64libs seh32 seh32dll ucrt wasapi xaudio2 winaudio ring soundreturn rawinput steer chromeends clockthreads threadsend waits ioport polls dos atari2600 atari800xl linux avx ffp glffp glarb opengl sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe vsync9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11numbers d3d11points d3d11writes d3d11alike d3d12 uavclear d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11writesgfx d3d11alikegfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx userfolders userfoldersgfx registrykept registrykeptgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -1392,6 +1398,7 @@ for s in ${*:-$default}; do case $s in
   explicit) step explicit node tests/explicit.mjs ;;
   uavclear) step uavclear node tests/uavclear.mjs ;;
   pipelines) step pipelines node tests/pipelines.mjs ;;
+  explicitdraws) step explicitdraws node tests/explicit-draws.mjs ;;
   badgroup) step badgroup node tests/bad-group.mjs ;;
   folded) step folded node tests/folded.mjs ;;
   d3dx)   if [ -f "$D3DX_DLL" ]; then step d3dx d3dx; else echo "skip  d3dx: no d3dx9_35.dll in D3DX_DLL=$D3DX_DLL (Tag's installer has one)"; fi ;;

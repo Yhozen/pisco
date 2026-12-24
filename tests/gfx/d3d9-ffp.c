@@ -28,7 +28,11 @@ static void fs(FfpFragmentKey k) {
   if (!len) { printf("FAILED fs %s (%s): %s\n", hex, what, text); failed++; return; }
   emit("fs", count[1]++, hex, what, len);
 }
-static void vs_refused(FfpVertexKey k, const char *why) { if (ffp_vertex_wgsl(&k, text, sizeof text)) { printf("FAILED: a vertex key that should be refused was not (%s)\n", why); failed++; } }
+// (described first, as the runtime does with a key from a record before the generator refuses it: rt/windows-x86/d3d9_gpu.c vertex_shader)
+static void vs_refused(FfpVertexKey k, const char *why) {
+  char what[256]; ffp_vertex_describe(&k, what, sizeof what);
+  if (ffp_vertex_wgsl(&k, text, sizeof text)) { printf("FAILED: a vertex key that should be refused was not (%s)\n", why); failed++; }
+}
 // what the runtime asks of a stage past the first before it puts it in a key (rt/windows-x86/d3d9_gpu.c: one the
 // generator does not have ends the list of stages, so that the stages before it are drawn)
 static void covered(FfpFragmentMore m, int want, const char *what) { if (ffp_more_covered(&m) != want) { printf("FAILED: a stage past the first with %s is said %s\n", what, want ? "not to be covered" : "to be covered"); failed++; } }
@@ -115,6 +119,13 @@ int main(int argc, char **argv) {
   k = fvf(0x112); k.lights = 9; vs_refused(k, "nine lights");
   k = fvf(0x112); k.tex = 5; vs_refused(k, "five texture coordinates");
   k = fvf(0x112); k.fog = 4; vs_refused(k, "a fog mode that is none");
+  // a material source out of range (a damaged line of a pipelines' record): refused, and described without reading past the names
+  for (unsigned at = 0; at < 4; at++) for (unsigned v = 3; v < 256; v += v < 9 ? 6 : 123) {
+    k = fvf(0x1D2); k.lights = 1; uint8_t *source[4] = {&k.diffuse_source, &k.ambient_source, &k.specular_source, &k.emissive_source}; *source[at] = (uint8_t)v;
+    vs_refused(k, "a material source out of range");
+    char what[256]; ffp_vertex_describe(&k, what, sizeof what);
+    if (!strstr(what, "?")) { printf("FAILED: a vertex key with a material source of %u is described as %s\n", v, what); failed++; }
+  }
 
   // ---- the fragment stage: one texture stage ----
   FfpFragmentKey f;
@@ -140,6 +151,13 @@ int main(int argc, char **argv) {
   for (unsigned p = 2; p <= 4; p++) { f = (FfpFragmentKey){2, 2, 0, 2, 2, 0, p == 4 ? FFP_TEXTURE_3D : FFP_TEXTURE_2D, .projected = (uint8_t)p}; fs(f); }
   f = (FfpFragmentKey){4, 2, 0, 1, 2, 0, FFP_TEXTURE_2D, .specular_add = 1, .fog = 1, .alpha_test = 7}; fs(f);
   f = (FfpFragmentKey){1, 2, 0, 4, 2, 0, FFP_TEXTURE_2D, .fog = 1, .alpha_test = 5}; fs(f);   // the stage disabled with a texture bound
+  // the first stage disabled as the runtime's key has it: the colour operation and nothing else of the stage, its
+  // alpha operation 0 (rt/windows-x86/d3d9_gpu.c fragment_key). The diffuse colour, with all that comes after it
+  for (unsigned v = 0; v < 64; v++) {
+    static const uint8_t fogs[] = {0, 1, FFP_FOG_TABLE | FFP_FOG_LINEAR, FFP_FOG_TABLE | FFP_FOG_EXP2 | FFP_FOG_TABLE_W};
+    f = (FfpFragmentKey){1, .fog = fogs[v & 3], .alpha_test = (v & 4) ? 5 : 0, .specular_add = (v & 8) != 0, .app_vertex = (v & 16) != 0, .flat = (v & 32) != 0}; fs(f);
+  }
+  fs_refused((FfpFragmentKey){4, 2, 0, 0, 2, 0, FFP_TEXTURE_2D}, "no alpha operation under a colour operation that is on");
   f = (FfpFragmentKey){4, 2, 0, 4, 2, 0, FFP_TEXTURE_2D, .specular_add = 1, .flat = 1}; fs(f);
   k = fvf(0x1C4); k.flat = 1; vs(k); k = fvf(0x112); k.lights = 1; k.flat = 1; vs(k);
   // table fog: each formula, by z and by w, after either vertex stage

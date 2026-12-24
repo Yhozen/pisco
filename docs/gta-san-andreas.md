@@ -96,7 +96,9 @@ worth of CPU, with parts left out in turn:
   ([rendering.md](rendering.md#direct3d-9-and-opengl)). A run to the street then had 2 left to make at a draw.
 - **Its shadow volumes**, a third of its triangles, change no colour, and are drawn without writing any.
 - **Its anisotropic filtering**, 16 times in 860 of the draws, is the one costly thing without a GPU: `aniso=1`.
-- **Two frames less of delay** where the GPU is behind (`rt/gpu_ring.c`), at the same frame rate.
+- **Two frames less of delay** where the GPU is far behind, a present waiting more than 100 ms for it
+  (`rt/gpu_ring.c`): at the same frame rate there. It was 20 ms: in a model of the app, the page and the GPU that cost
+  frame rate where the app and the page together take longer than the GPU, with no way back.
 
 ### The frame rate
 
@@ -138,7 +140,7 @@ game's settings as they come (its limiter on), its archives in the browser befor
 | in the game | 26 frames a second, the limiter's |
 | in its menu, which has no limit | 6,000 to 7,200 frames a second |
 | frames more than 50 ms after the one before | 36 of 52,383; the longest 199 ms |
-| pipelines | 491, all asked for ahead of their draw |
+| pipelines | 491 made. (The count then said all were asked for ahead of their draw: it counted one whose record came just before its draw as ahead.) |
 | draws that waited for theirs all the same | 90, for 1.08 s together; the longest 95 ms |
 | WebGPU errors | none |
 

@@ -3,7 +3,8 @@
 # tests/gfx/picture.sh: the host's picture options (docs/rendering.md: the render scale, the anisotropy, the frame
 # drawn into the display's pixels) on fixtures/d3d9's scene, a Direct3D 9 program of our own: no game files.
 # Built by fixtures/d3d9/build.sh and lifted (tools/build-app.sh), then, each said as PASS or FAIL:
-# node    strict in Node (the null GPU back end): exit 0, its five lines printed, every record consistent; then the
+# node    strict in Node (the null GPU back end): exit 0, its seven lines printed, an off-screen plain surface's copy
+#         the same as the surface, every record consistent; then the
 #         same with SW_GPU_DRAWS=before (the ring read as before, docs/rendering.md#the-switch): the same lines.
 # chrome  in headless Chrome (WebGPU on SwiftShader) with fixtures/d3d9/sessions/d3d9scene.json, once for each row.
 #         Every run must end with exit 0 and no WebGPU error, leave no draw out, and print the lines of
@@ -14,8 +15,8 @@
 #                    back end says nothing about the picture (with no option the canvas keeps the frame's size)
 #   scale=2          pixels between two colours in the target read back and on the triangle's edge; a 640x480 shot
 #                    whose sky (the triangle and the target shown), averaged 2x2, is the plain one but for the edges:
-#                    a mean difference under 1 of 255 in every channel; the back end says 5 targets drawn larger, 1
-#                    write and 3 read-backs in the app's pixels, 1 depth texture added, the frame drawn by area
+#                    a mean difference under 1 of 255 in every channel; the back end says 6 targets drawn larger, 1
+#                    write and 4 read-backs in the app's pixels, 1 depth texture added, the frame drawn by area
 #   scale=4          as scale=2: a 1280x960 shot, and more pixels between two colours than at 2
 #   aniso=16         no pixel between two colours; at least one and a half times plain's white ground pixels (level 0
 #                    of the ground's texture reaches further); the sky of its shot is the plain one's, exactly
@@ -48,7 +49,8 @@ edge() { sed -n "s/^d3d9scene: frame .* the triangle's edge on \([0-9]*\) pixels
 if want node; then
   SW_STRICT=1 SW_CLOCK=16667 timeout 300 node web/run-node.mjs $w $exe > $d/node.txt 2>&1; rc=$?
   if [ $rc != 0 ]; then result node d3d9scene FAIL "exit $rc: $d/node.txt"
-  elif [ "$(grep -c '^d3d9scene: ' $d/node.txt)" != 5 ] || ! grep -q '^d3d9scene: 60 frames' $d/node.txt; then result node d3d9scene FAIL "its five lines are not there: $d/node.txt"
+  elif [ "$(grep -c '^d3d9scene: ' $d/node.txt)" != 7 ] || ! grep -q '^d3d9scene: 60 frames' $d/node.txt; then result node d3d9scene FAIL "its seven lines are not there: $d/node.txt"
+  elif ! grep -q '^d3d9scene: plain 16x16 checksum \([0-9a-f]*\), its copy by StretchRect made (\1), a stretched one refused' $d/node.txt; then result node d3d9scene FAIL "an off-screen plain surface's copy: $(grep '^d3d9scene: plain' $d/node.txt | tr -d '\r')"
   elif ! grep -q '^pisco: gpu (null back end): .* 0 of the records were inconsistent$' $d/node.txt; then result node d3d9scene FAIL "$(grep '^pisco: gpu' $d/node.txt | head -2 | tr '\n' ' ')"
   else result node d3d9scene PASS "$(sed -n 's/^pisco: gpu (null back end): \(.*\); 0 of the records were inconsistent$/\1/p' $d/node.txt), all consistent"; passed="node"; fi
   if [ -n "$passed" ]; then
@@ -95,7 +97,7 @@ if want chrome; then
         if [ "${n:-0}" -le $last ] || [ "${e:-0}" -le 0 ]; then result chrome "scale=$k" FAIL "pixels between two colours: $n in the target, $e on the edge"
         elif [ "$(size $d/shots/scale$k.png)" != $((320 * k))x$((240 * k)) ]; then result chrome "scale=$k" FAIL "the shot is $(size $d/shots/scale$k.png)"
         elif ! awk -v m="${s[0]:-9}" 'BEGIN { exit !(m < 1) }'; then result chrome "scale=$k" FAIL "its sky, averaged, is not plain's: mean difference ${s[0]:-?}"
-        elif ! said scale$k | grep -q "^gpu picture: scale $k (5 targets drawn larger, 1 writes and 3 read-backs in the app's pixels, 1 depth textures added), .* by area"; then result chrome "scale=$k" FAIL "the back end says: $(said scale$k)"
+        elif ! said scale$k | grep -q "^gpu picture: scale $k (6 targets drawn larger, 1 writes and 4 read-backs in the app's pixels, 1 depth textures added), .* by area"; then result chrome "scale=$k" FAIL "the back end says: $(said scale$k)"
         else result chrome "scale=$k" PASS "$n pixels between two colours in the target, $e on the edge; the sky averaged is plain's within ${s[0]}"; ok=$((ok + 1)); last=$n; fi
       fi
     done

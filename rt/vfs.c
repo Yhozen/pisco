@@ -450,7 +450,8 @@ void vfs_list(const char *guest, void (*cb)(void *, const char *, int, u64), voi
     u32 need = host_list(g, (u32)strlen(g), 0, 0);
     if (need) {
       char *buf = malloc(need + 1); host_list(g, (u32)strlen(g), buf, need); buf[need] = 0;
-      for (char *line = strtok(buf, "\n"); line; line = strtok(0, "\n")) {
+      char *rest;   // (strtok_r: strtok keeps its place for the whole process, and other threads read text too)
+      for (char *line = strtok_r(buf, "\n", &rest); line; line = strtok_r(0, "\n", &rest)) {
         size_t l = strlen(line); int dir = l && line[l - 1] == '/'; if (dir) line[--l] = 0;
         char low[512]; snprintf(low, sizeof low, "%s", line); for (char *q = low; *q; q++) *q = (char)tolower((u8)*q);
         int dup = 0; for (int i = 0; i < nseen && !dup; i++) dup = !strcmp(seen[i], low);
