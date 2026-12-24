@@ -63,7 +63,7 @@ typedef struct Res {
   u32 copied, refused; double copied_at;                   // (SW_D3D11_STATS) a buffer the CPU reads: the frame (+ 1) and time of the last copy into it; the frame (+ 1) a Map of it was last answered DXGI_ERROR_WAS_STILL_DRAWING (0: read since)
 } Res;
 typedef struct { D11 o; Res *res; u32 w[8]; u32 format, dim; u64 first, count; } View; // w: the descriptor's words (rt/d3d12_cmd.h)
-typedef struct { D11 o; u8 *code; u32 size, pso, n_t, n_s, told; } Shader; // pso: a compute shader's pipeline state, once made; told: the calls a skipped draw with it was said for (a geometry shader, a vertex shader of patches); n_t, n_s: its highest t and s register + 1
+typedef struct { D11 o; u8 *code; u32 size, pso, n_t, n_s, told, prim; } Shader; // pso: a compute shader's pipeline state, once made; prim: a geometry shader's input primitive (3: triangles); told: the calls a skipped draw with it was said for (a geometry shader, a vertex shader of patches); n_t, n_s: its highest t and s register + 1
 typedef struct { D11 o; u8 *elems; u32 n, bytes; } Layout;                            // D3D11_INPUT_ELEMENT_DESCs, names copied (bytes: theirs)
 typedef struct { D11 o; u8 desc[328]; } State;                                       // the D3D12 form of a blend, rasterizer or depth state; a sampler's descriptor
 typedef struct Query { D11 o; u32 type, misc, done; u64 t; struct Res *buf; } Query; // done: the batch of its End; t: a timestamp's time; buf: an occlusion count's
@@ -420,6 +420,7 @@ IMP(d3d11, Device_CheckFeatureSupport) {
   memset((void *)GP(p), 0, n);
   if (f == 0 && n >= 8) M32(p) = 1;                         // D3D11_FEATURE_THREADING: concurrent creates; no driver command lists
   if (f == 2 && n >= 4) M32(p) = 1;                         // D3D10_X_HARDWARE_OPTIONS: compute shaders on 4.x
+  if (f == 15 && n >= 4) M32(p) = 1;                        // D3D11_OPTIONS3: a vertex shader may choose the target's layer (docs/spec/shaders.md#a-layer-of-the-target)
   RET(S_OK);
 }
 IMP(d3d11, Device_CheckCounterInfo) { if (ARG(1)) memset((void *)GP(ARG(1)), 0, 12); }
@@ -845,6 +846,7 @@ static void shader_regs(Shader *s) {
       u32 tok = w[at], op = tok & 0x7FF, len = tok >> 24 & 0x7F;
       if (op == 0x35 && at + 1 < words) len = w[at + 1];
       if (!len || len > words - at) break;
+      if (op == 0x5D) s->prim = tok >> 11 & 0x3F;
       if ((op == 0x58 || op == 0xA1 || op == 0xA2 || op == 0x5A) && len >= 3) {
         u32 o = at + 1 + (tok >> 31), reg = o + 1 < at + len ? w[o + 1 + (w[o] >> 31)] : 0;
         if (op == 0x5A) { if (reg < 16 && reg + 1 > s->n_s) s->n_s = reg + 1; }
@@ -1267,9 +1269,11 @@ static void not_drawn(Ctx *x, Shader *s, const char *what, int call, u32 n, u32 
   char d[33] = ""; for (u32 i = 0; i < 16 && s->size >= 20; i++) snprintf(d + 2 * i, 3, "%02x", s->code[4 + i]);
   rt_log("d3d11: a draw %s: shader %s, %s, topology %u, %u vertices or indices, %u instances, first %u", what, d, name[call], x->topology, n, inst, first);
 }
-// A draw with a geometry shader is a strip for each point of a plain list (the back end joins the two shaders, and says
-// what other geometry shaders are: docs/spec/shaders.md#a-geometry-shader-of-points). Why this call is not one, or 0
+// A draw with a geometry shader is a strip for each point of a plain list, or triangles that are passed on (the back end
+// joins the two shaders, and says what other geometry shaders are: docs/spec/shaders.md#a-geometry-shader-of-points,
+// #a-geometry-shader-that-passes-a-triangle-on). Why this call is neither, or 0
 static const char *no_strip(Ctx *x, int call) {
+  if (x->st[ST_GS].shader->prim == 3) return x->topology == 4 || x->topology == 5 ? 0 : "with a geometry shader of triangles and no list or strip of them: skipped (WebGPU has no geometry stage)";
   if (x->topology != 1) return "with a geometry shader and no list of points: skipped (WebGPU has no geometry stage)";
   if (call != DRAW && call != DRAW_INSTANCED) return "with a geometry shader, indexed or indirect: skipped (WebGPU has no geometry stage)";
   for (u32 i = 0; x->il && i < x->il->n; i++) if (((u32 *)(x->il->elems + 32 * i))[6]) return "with a geometry shader and a vertex buffer of its instances: skipped (WebGPU has no geometry stage)";

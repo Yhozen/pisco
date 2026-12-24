@@ -202,7 +202,7 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
   let target = null;
   const wrong = (s) => { if (count.errors++ < 10) log(`gpu: ${s}`); };
   const STENCIL = new Set([19, 20, 44, 45]);   // the DXGI formats the page draws with a stencil (backend.js FORMATS)
-  const sayOnce = (s) => { if (!said.has(s)) { said.add(s); log(`gpu: ${s}`); } };   // (what the page counts as skipped)
+  const sayOnce = (s, key = s) => { if (!said.has(key)) { said.add(key); log(`gpu: ${s}`); } };   // (what the page counts as skipped)
   const VERTEX_BYTES = { 2: 16, 6: 12, 10: 8, 11: 8, 13: 8, 14: 8, 16: 8, 28: 4, 30: 4, 34: 4, 35: 4, 37: 4, 38: 4, 41: 4 };   // DXGI formats of vertex attributes: their sizes
   function explicit(op, at, w) {
     count.records++;
@@ -319,7 +319,7 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
         if (name === 'gs' && vertex) {   // (one module with its vertex shader, as backend.js makes it)
           const pair = `${vertex.d}+${d}`; if (atRunTime.has(pair)) continue;
           try { translate(vertex.bytes(), { geometry: g.copy(at + off, size) }); atRunTime.set(pair, true); log(`gpu: shader ${pair} translated at run time`); }
-          catch (e) { atRunTime.set(pair, false); missing++; log(`gpu: shader ${pair} has no translation, and translating it at run time failed: ${e.message}`); }
+          catch (e) { atRunTime.set(pair, false); missing++; sayOnce(`shader ${pair} has no translation, and translating it at run time failed: ${e.message}`, d + e.message); }   // (a reason once, whichever vertex shader it is with)
           continue;
         }
         if (isSpirv(g.bytes(at + off, 20))) {
