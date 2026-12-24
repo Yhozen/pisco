@@ -1,0 +1,11 @@
+SubmitThreadpoolWork, a callback of 100 ms: done
+SubmitThreadpoolWork, a callback that waits for what comes after: not done, the call took its limit
+TrySubmitThreadpoolCallback, a callback of 100 ms: done
+TrySubmitThreadpoolCallback, a callback that waits for what comes after: not done, the call took its limit
+QueueUserWorkItem, a callback of 100 ms: done
+QueueUserWorkItem, a callback that waits for what comes after: not done, the call took its limit
+SubmitThreadpoolWork, a callback that needs its submitter's lock: not done, the call took its limit
+SubmitThreadpoolWork, a callback that closes its work: done
+SubmitThreadpoolWork, a callback that gives work: done
+  the work it gave: done when its call returned
+4 threads that give 25 pieces of work each: 100 ran, 0 not done when their call returned

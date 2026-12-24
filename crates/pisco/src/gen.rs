@@ -217,7 +217,7 @@ const BITS: &[(&str, u32)] = &[("fpu", 1), ("tsc", 2), ("cx8", 4), ("cmov", 8), 
     ("sse4.1", 0x400), ("sse4.2", 0x800), ("popcnt", 0x1000), ("cx16", 0x2000), ("pclmul", 0x4000)];
 /// recipe.gen.c: what an app's recipe says, for the runtime (rt/rt.h has the types): cpu.features (the virtual CPU;
 /// without it, every feature the lifter supports), the registry (key, name, type, value), quirks.heap_fill,
-/// run.display's size and refresh and quirks.vsync. `from` names the recipe's file in the first line; without a recipe, the
+/// run.display's size and refresh, quirks.vsync, quirks.longest_frame and quirks.pool_work_first. `from` names the recipe's file in the first line; without a recipe, the
 /// defaults
 pub fn recipe_c(recipe: Option<&Value>, from: Option<&str>) -> R<String> {
     let null = Value::Null;
@@ -276,6 +276,13 @@ pub fn recipe_c(recipe: Option<&Value>, from: Option<&str>) -> R<String> {
         v => v.as_i64().filter(|n| (1..=1000).contains(n)).ok_or(format!("pisco gen recipe: quirks.longest_frame is 1 to 1000 milliseconds, not {v}"))?,
     };
     c.push_str(&format!("const int rt_longest_frame = {longest};\n"));
+    // [quirks] pool_work_first = <ms>: how long a call that gives work to the thread pool waits for the work's callback
+    // to return (rt/kernel32.c); 0 without it
+    let first = match &r["quirks"]["pool_work_first"] {
+        Value::Null => 0,
+        v => v.as_i64().filter(|n| (1..=1000).contains(n)).ok_or(format!("pisco gen recipe: quirks.pool_work_first is 1 to 1000 milliseconds, not {v}"))?,
+    };
+    c.push_str(&format!("const int rt_pool_work_first = {first};\n"));
     Ok(c)
 }
 fn py_list(v: &[&str]) -> String { format!("[{}]", v.iter().map(|s| format!("'{s}'")).collect::<Vec<_>>().join(", ")) }
@@ -354,6 +361,14 @@ mod tests {
         assert!(recipe_c(None, None).unwrap().contains("rt_longest_frame = 0;"));
         assert!(recipe_c(Some(&serde_json::json!({ "quirks": { "longest_frame": 0 } })), None).is_err());
         assert!(recipe_c(Some(&serde_json::json!({ "quirks": { "longest_frame": 1001 } })), None).is_err());
+    }
+    #[test]
+    fn recipe_pool_work_first() {
+        let c = recipe_c(Some(&serde_json::json!({ "quirks": { "pool_work_first": 100 } })), None).unwrap();
+        assert!(c.contains("rt_pool_work_first = 100;"), "{c}");
+        assert!(recipe_c(None, None).unwrap().contains("rt_pool_work_first = 0;"));
+        assert!(recipe_c(Some(&serde_json::json!({ "quirks": { "pool_work_first": 0 } })), None).is_err());
+        assert!(recipe_c(Some(&serde_json::json!({ "quirks": { "pool_work_first": 1001 } })), None).is_err());
     }
     #[test]
     fn recipe_display() {
