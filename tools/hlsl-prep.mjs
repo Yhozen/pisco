@@ -5,14 +5,15 @@
 // into <app folder>/shaders/hlsl/<key>.cso, the file D3DCompile looks up, then translates them for the GPU
 // back end (tools/shader-prep.mjs). A Vulkan app's run logs each SPIR-V module it made instead ("vulkan-spirv <key>
 // <base64>", rt/windows-x64/vulkan.c with SW_SPIRV_CAPTURE=1): those are translated along with them. Environment: DXC (default ~/winsdk/dxc/dxc-docker, which needs paths
-// under $HOME, or else ~/tools/dxc/dxc: Microsoft's dxc under Wine, tools/setup-toolchain.sh dxc).
+// under $HOME, or else ~/tools/dxc/dxc: Microsoft's dxc under Wine, tools/setup-toolchain.sh dxc; or else
+// ~/tools/dxc-macos/bin/dxc: the same built for a Mac, tools/setup-toolchain.sh dxc-macos).
 import fs from 'node:fs'; import path from 'node:path'; import { execFileSync } from 'node:child_process';
 import { leave } from '../web/leave.mjs';
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const argv = process.argv.slice(2); let app = null; const logs = [];
 for (let i = 0; i < argv.length; i++) if (argv[i] === '--app') app = argv[++i]; else logs.push(argv[i]);
 if (!app || !logs.length) { console.error('usage: hlsl-prep.mjs <run log>... --app <app folder>'); process.exit(2); }
-const dxc = process.env.DXC || [path.join(process.env.HOME, 'winsdk/dxc/dxc-docker'), path.join(process.env.HOME, 'tools/dxc/dxc')].find((p) => fs.existsSync(p)) || 'dxc';
+const dxc = process.env.DXC || [path.join(process.env.HOME, 'winsdk/dxc/dxc-docker'), path.join(process.env.HOME, 'tools/dxc/dxc'), path.join(process.env.HOME, 'tools/dxc-macos/bin/dxc')].find((p) => fs.existsSync(p)) || 'dxc';
 const out = path.resolve(app, 'shaders/hlsl'); fs.mkdirSync(out, { recursive: true });
 const tmp = fs.mkdtempSync(path.join(root, 'out', 'hlsl-prep-'));
 const seen = new Map();
