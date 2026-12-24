@@ -24,6 +24,17 @@ views: gpu read as R32_FLOAT: 64 of 64 texels right, 64 filtered
 views: gpu read as R32_UINT: 64 of 64 texels right, 64 written again
 views: gpu integers of a texture: 64 of 64 texels right, 64 after a shader wrote it as floats
 views: gpu a stencil: 64 of 64 texels right, 64 after another clear
+views: gpu a depth buffer's four levels: 64 of 64 texels right, 64 after a draw into the stencil (64 of 64 of it), 64 after a clear of the stencil, 64 after a clear of one level
+views: gpu a depth buffer's four layers: 64 of 64 texels right, 64 after a clear of one
+views: gpu floats compared as depths, written by UpdateSubresource: 64 of 64 texels right, 64 written again, 64 once more
+views: gpu floats compared as depths, written by CopyResource: 64 of 64 texels right, 64 written again, 64 once more
+views: gpu floats compared as depths, written by CopySubresourceRegion: 64 of 64 texels right, 64 written again, 64 once more
+views: gpu floats compared as depths, written by ClearRenderTargetView: 64 of 64 texels right, 64 written again, 64 once more
+views: gpu floats compared as depths, written by a draw: 64 of 64 texels right, 64 written again, 64 once more
+views: gpu floats compared as depths, written by a compute shader: 64 of 64 texels right, 64 written again, 64 once more
+views: gpu floats compared as depths, written by ClearUnorderedAccessViewFloat: 64 of 64 texels right, 64 written again, 64 once more
+views: gpu floats compared as depths, written by ResolveSubresource: 64 of 64 texels right, 64 written again, 64 once more
+views: gpu floats compared as depths, written by GenerateMips: 64 of 64 texels right, 64 written again, 64 once more
 views: gpu BC1_TYPELESS: 64 of 64 texels right read as UNORM, 64 as UNORM_SRGB
 views: gpu BC2_TYPELESS: 64 of 64 texels right read as UNORM, 64 as UNORM_SRGB
 views: gpu BC3_TYPELESS: 64 of 64 texels right read as UNORM, 64 as UNORM_SRGB
