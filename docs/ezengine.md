@@ -627,8 +627,9 @@ and about 4 GiB of GPU buffers on a real GPU). Now (`rt/windows/d3d11.c`, "const
 - **Slabs.** A constant buffer of up to 64 KiB has no memory of its own. Its one slot is cut from a slab: 4 MiB of
   guest memory, one buffer to the back end, with the 64 KiB past its end. The slabs of slots of up to 64 KiB grow with
   what they hold: a new one is half of all the slabs of its kind so far, from 4 up to 32 MiB. A draw's bind group names the
-  buffers its constants are in, so many small slabs meant many groups. Slots of a size are cut 16 at a time (64 KiB at
-  most), so those that are written together lie together. Default and immutable constant buffers share
+  buffers its constants are in, so many small slabs meant many groups. Slots of a size are cut a run at a time, 64 of
+  them (64 KiB at most), and given in the run's order; a run is given again, after the others of its size, when half of
+  it is free. So what a frame writes lies together, and goes to the GPU in few writes. Default and immutable constant buffers share
   slabs (`GPU_RESOURCE_WRITE_ONLY`: a copy's writes stay on the GPU), dynamic ones share others. A slot is its
   buffer's size, rounded up to 256 bytes.
 - **A slot when first used.** A constant buffer gets its slot when it is first written or bound: its initial data
