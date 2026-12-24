@@ -23,9 +23,12 @@ u32 vfs_stat(const char *path, u64 *size);   // 0 nothing, 1 file, 2 directory
 u32 vfs_mkdir(const char *path);
 u32 vfs_chdir(const char *path);                      // the current folder, where relative names start
 void vfs_cwd(char *out, size_t cap);                  // its name, as the app sees it ("C:\\title" at the start)
-void vfs_full(const char *in, char *out, size_t cap); // a name in full (GetFullPathName)
-u32 vfs_remove(const char *path, int dir);
-u32 vfs_rename(const char *from, const char *to, int replace);
+int vfs_full(const char *in, char *out, size_t cap);  // a name in full (GetFullPathName); 0: it does not fit
+u32 vfs_remove(const char *path, int dir);            // a folder: not the current one (32), not one that holds something (145)
+u32 vfs_rename(const char *from, const char *to, int replace);   // a folder with what the app wrote below it
+u32 vfs_rename_open(VFile *f, const char *to, int replace);      // an open file by its handle, which is the renamed file's then
+void vfs_close_delete(VFile *f);                      // closes a file that goes with its handle (delete on close)
+u32 vfs_copy(const char *from, const char *to, int fail_if_exists);   // CopyFile: 0 or the error; not onto itself (32)
 void vfs_list(const char *path, void (*cb)(void *ctx, const char *name, int dir, u64 size), void *ctx);
 int vfs_path(const char *in, char *out, size_t cap);
 const char *vfs_title_dir(void);   // the exe's folder on C: (SW_EXE), the title's folder by another name; or 0

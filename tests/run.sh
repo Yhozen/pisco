@@ -213,9 +213,20 @@
 #            version resource read through version.dll. Then what a program with libuv in it or an older one asks for: MulDiv, the
 #            system's folders by their ANSI names, a file's times, the user's folders that are there before they are
 #            asked for, a DLL's name that ends in another's, the ntdll calls libuv looks up, sockets that are not
-#            connected, WinHTTP's proxy settings, a shader's input signature. What it prints in Node, strict, must be
+#            connected, WinHTTP's proxy settings, a shader's input signature. And files by their names: the current
+#            folder moved and the names that start there, GetFullPathName, the W forms with a letter beyond ASCII, a
+#            file copied or renamed onto itself, a handle that only appends, a folder renamed with its file, a file
+#            outside the program's folder deleted or renamed by its handle. What it prints in Node, strict, must be
 #            fixtures/win64api/expected.txt (Windows' documented answers, checked by hand; not run under Wine). The last
 #            part's lines are compared with Windows' own (.github/workflows/answers-windows.yml)
+#   vfs      tests/vfs/run.sh: rt/vfs.c, the Windows runtimes' file system, by itself (wasm32, as a 32-bit app has it;
+#            Node, a host of the test's own): what a program of fixtures/ cannot set up. An app from an image whose
+#            exe is in a folder below C:\: wherever the current folder is moved, a name opens what its full name
+#            opens. Files with no block of memory for their bytes (a file of the folder, a kept file, one of 4 GiB):
+#            not opened for writing, error 8, and the host is never asked to copy to no block. A file written a MiB
+#            at a time until there is no room, and a write refused at an offset. What the host is told to keep and
+#            to forget when a file is renamed onto itself and a folder is renamed with its files. Must print
+#            tests/vfs/expected.txt
 #   win64    the 64-bit crt64 app in Node against what it printed under Wine (fixtures/crt64/expected.txt): msvcrt.dll's
 #            printf family with its arguments in the call, more than four and doubles among them, and its qsort
 #   win64libs fixtures/win64libs, 64-bit programs (llvm-mingw) that call a library of base/windows-x64 their recipe
@@ -753,7 +764,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard steps build layout gen pagebuild spec store bigapp servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api win64libs seh32 seh32dll ucrt wasapi xaudio2 winaudio ring soundreturn rawinput steer chromeends clockthreads threadsend waits ioport polls dos atari2600 atari800xl linux avx ffp glffp glarb opengl sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11numbers d3d11points d3d11writes d3d11alike d3d12 uavclear d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11writesgfx d3d11alikegfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard steps build layout gen pagebuild spec store bigapp servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio ring soundreturn rawinput steer chromeends clockthreads threadsend waits ioport polls dos atari2600 atari800xl linux avx ffp glffp glarb opengl sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11numbers d3d11points d3d11writes d3d11alike d3d12 uavclear d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11writesgfx d3d11alikegfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx userfolders userfoldersgfx registrykept registrykeptgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -967,7 +978,7 @@ $key	CurrentBuildNumber	sz	$build"
   # and on the virtual clock: a thread that waits in GetMessage does not hold the others up
   SW_CLOCK=16667 timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/win64api.exe > $d/got-virtual.txt 2>&1
   if ! cmp -s $d/got-virtual.txt fixtures/win64api/expected.txt; then echo "win64api: on the virtual clock differs from fixtures/win64api/expected.txt (< ours, > expected):"; diff $d/got-virtual.txt fixtures/win64api/expected.txt | head -12; return 1; fi
-  if cmp -s $d/got.txt fixtures/win64api/expected.txt; then echo "win64api: $(wc -l < fixtures/win64api/expected.txt) lines (Windows 10.0.19045 everywhere it is told, random bytes, a pipe's server end, the system's other answers, the window's and the devices', what a window hears when it comes to the front, whose messages a thread gets, the names of keys, the screen as DXGI's output, a version resource through version.dll, what a program with libuv or an older one asks for) as expected, on both clocks"
+  if cmp -s $d/got.txt fixtures/win64api/expected.txt; then echo "win64api: $(wc -l < fixtures/win64api/expected.txt) lines (Windows 10.0.19045 everywhere it is told, random bytes, a pipe's server end, the system's other answers, the window's and the devices', what a window hears when it comes to the front, whose messages a thread gets, the names of keys, the screen as DXGI's output, a version resource through version.dll, what a program with libuv or an older one asks for, files by their names) as expected, on both clocks"
   else echo "win64api: differs from fixtures/win64api/expected.txt (< ours, > expected):"; diff $d/got.txt fixtures/win64api/expected.txt | head -12; return 1; fi
   # the same program for 32 bits: the lines of functions both bases share. The rest is the 64-bit base's own, so no SW_STRICT
   BASE=windows-x86 tools/build-app.sh $d/win64api-32.exe $d/wasm-32 > out/win64api-32.build.log 2>&1 || { echo "win64api, 32 bits: build failed (out/win64api-32.build.log)"; return 1; }
@@ -1364,6 +1375,7 @@ for s in ${*:-$default}; do case $s in
   seh32)  if [ -x "$MINGW/bin/clang" ] && [ -x "$MINGW/bin/lld-link" ]; then LINES_SHOWN=3 step seh32 seh32; else echo "skip  seh32: no llvm-mingw in MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   seh32dll) if [ -f "$VC110/msvcr110.dll" ] && [ -f "$VC110/msvcp110.dll" ]; then LINES_SHOWN=4 step seh32dll seh32dll; else echo "skip  seh32dll: no msvcr110.dll and msvcp110.dll in VC110=$VC110 (the x86 files of Microsoft's Visual C++ 2012 redistributable: not ours to ship)"; fi ;;
   win64api) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then LINES_SHOWN=2 step win64api win64api; else echo "skip  win64api: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
+  vfs)    if can vfs tests/vfs/run.sh; then step vfs tests/vfs/run.sh; fi ;;
   win64libs) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then step win64libs win64libs; else echo "skip  win64libs: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   ucrt)   if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then LINES_SHOWN=4 step ucrt ucrt; else echo "skip  ucrt: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   dos)    step dos bash tests/dos.sh ;;

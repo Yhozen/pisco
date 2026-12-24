@@ -1,0 +1,136 @@
+image: an app from an image, its exe in C:\App\Bin
+  SetCurrentDirectory(C:\App\Bin): 0
+    the current folder: C:\App\Bin
+    x.dll is game/x.dll, a file; in full C:\App\Bin\x.dll
+    ..\Data\a.pak is c/app/data/a.pak, a file; in full C:\App\Data\a.pak
+    data\a.txt is game/data/a.txt, a file; in full C:\App\Bin\data\a.txt
+  SetCurrentDirectory(..): 0
+    the current folder: C:\App
+    Data\a.pak is c/app/data/a.pak, a file; in full C:\App\Data\a.pak
+    Bin\x.dll is game/x.dll, a file; in full C:\App\Bin\x.dll
+  SetCurrentDirectory(Bin\data): 0
+    the current folder: C:\App\Bin\data
+    a.txt is game/data/a.txt, a file; in full C:\App\Bin\data\a.txt
+    ..\x.dll is game/x.dll, a file; in full C:\App\Bin\x.dll
+    C:a.txt is game/data/a.txt, a file; in full C:\App\Bin\data\a.txt
+    ..\..\Data\a.pak is c/app/data/a.pak, a file; in full C:\App\Data\a.pak
+  SetCurrentDirectory(\): 0
+    the current folder: C:\
+    readme.txt is c/readme.txt, a file; in full C:\readme.txt
+    App\Data\a.pak is c/app/data/a.pak, a file; in full C:\App\Data\a.pak
+  SetCurrentDirectory(//data): 2
+    the current folder: C:\
+  SetCurrentDirectory(\\?\C:\App\Data): 0
+    the current folder: C:\App\Data
+    a.pak is c/app/data/a.pak, a file; in full C:\App\Data\a.pak
+  SetCurrentDirectory(C:\title\data): 0
+    the current folder: C:\title\data
+    a.txt is game/data/a.txt, a file; in full C:\title\data\a.txt
+    ..\..\x.dll is game/x.dll, a file; in full C:\title\x.dll
+title: an app whose folder is C:\title
+    the current folder: C:\title
+    readme.txt is game/readme.txt, a file; in full C:\title\readme.txt
+    C:readme.txt is game/readme.txt, a file; in full C:\title\readme.txt
+    ..\readme.txt is game/readme.txt, a file; in full C:\title\readme.txt
+  SetCurrentDirectory(data): 0
+    the current folder: C:\title\data
+    a.txt is game/data/a.txt, a file; in full C:\title\data\a.txt
+    C:a.txt is game/data/a.txt, a file; in full C:\title\data\a.txt
+    ..\readme.txt is game/readme.txt, a file; in full C:\title\readme.txt
+    S:a.sav is pls/a.sav, not there; in full S:\a.sav
+    \\?\C:\title\readme.txt is game/readme.txt, a file; in full \\?\C:\title\readme.txt
+  SetCurrentDirectory(..): 0
+    the current folder: C:\title
+    readme.txt is game/readme.txt, a file; in full C:\title\readme.txt
+  SetCurrentDirectory(..): 0
+    the current folder: C:\title
+    data\a.txt is game/data/a.txt, a file; in full C:\title\data\a.txt
+  SetCurrentDirectory(nothing): 2
+    the current folder: C:\title
+  SetCurrentDirectory(readme.txt): 267
+    the current folder: C:\title
+  SetCurrentDirectory(S:\): 0
+    the current folder: S:\
+    a.sav is pls/a.sav, not there; in full S:\a.sav
+    C:readme.txt is c/readme.txt, a file; in full C:\readme.txt
+    S:a.sav is pls/a.sav, not there; in full S:\a.sav
+  SetCurrentDirectory(C:\title\data\): 0
+    the current folder: C:\title\data
+    a.txt is game/data/a.txt, a file; in full C:\title\data\a.txt
+  SetCurrentDirectory(\): 0
+    the current folder: C:\
+    readme.txt is c/readme.txt, a file; in full C:\readme.txt
+  SetCurrentDirectory(//data): 2
+    the current folder: C:\
+    readme.txt is c/readme.txt, a file; in full C:\readme.txt
+room: 200 MiB of the memory's 256 taken; big.dat, a file of the folder, has 104857600 bytes
+  opened to read and write: no handle, error 8
+  opened to read: a handle, error 0; 4 bytes read: ee ee ee ee
+  written through that handle: -1; made 1 byte long: 0
+  renamed to T:\big.dat: error 8; big.dat is a file
+  S:\kept.dat, a kept file of as many bytes, opened to read and write: no handle, error 8
+  opened to read: a handle, error 0; 4 bytes read: 4b 4b 4b 4b
+  huge.dat, 4294967396 bytes, opened to read and write: no handle, error 8
+  big.dat made again (CREATE_ALWAYS): a handle, error 183, 0 bytes
+  3 bytes written to it: 3
+    big.dat: a file, 3 bytes "new"
+fits: 20 MiB of the memory's 256 taken; big.dat, a file of the folder, has 104857600 bytes
+  opened to read and write: a handle, error 0; 4 bytes read: ee ee ee ee
+grow: a file written a MiB at a time, in a memory of at most 256 MiB
+  120 MiB or more written before there was no room: yes
+  the file then has what was written, and stands at its end: yes
+  a write of 1 byte at 1 GiB: -1, the file stands at 4; at 2 GiB less 1: -1, the file stands at 4; it has 4 bytes
+  a write of 2 at 6: 2, the file stands at 8
+    T:\end.bin: a file, 8 bytes "abcd"
+grow: a file written a MiB at a time, in a memory of at most 384 MiB
+  300 MiB or more written before there was no room: yes
+  the file then has what was written, and stands at its end: yes
+  a write of 1 byte at 1 GiB: -1, the file stands at 4; at 2 GiB less 1: -1, the file stands at 4; it has 4 bytes
+  a write of 2 at 6: 2, the file stands at 8
+    T:\end.bin: a file, 8 bytes "abcd"
+kept: what the host is told to keep
+    S:\small.sav: a file, 6 bytes "a save"
+  S:\small.sav renamed onto its own name, replacing: error 0
+    S:\small.sav: a file, 6 bytes "a save"
+  onto its name in capitals, not replacing: error 0
+    S:\small.sav: a file, 6 bytes "a save"
+  host: keep pls/a.dat, 7 bytes "another"
+  host: forget pls/a.dat
+  host: keep pls/small.sav, 7 bytes "another"
+  S:\a.dat written: error 0; renamed onto S:\small.sav, not replacing: error 183; replacing: error 0
+    S:\small.sav: a file, 7 bytes "another"
+    S:\a.dat: not there
+  host: keep pls/profile/notes/n.txt, 6 bytes "a note"
+  host: forget pls/profile/slot1.sav
+  host: keep pls/player/slot1.sav, 8 bytes "slot one"
+  host: forget pls/profile/notes/n.txt
+  host: keep pls/player/notes/n.txt, 6 bytes "a note"
+  the folder S:\profile, with slot1.sav kept in it and notes\n.txt written now (error 0, 0), renamed S:\player: error 0
+    S:\player: a folder
+    S:\player\slot1.sav: a file, 8 bytes "slot one"
+    S:\player\notes\n.txt: a file, 6 bytes "a note"
+    S:\profile: not there
+    S:\profile\slot1.sav: not there
+    S:\profile\notes\n.txt: not there
+  host: forget pls/player/notes/n.txt
+  host: forget pls/player/slot1.sav
+  S:\player renamed T:\player, where nothing is kept: error 0
+    T:\player\slot1.sav: a file, 8 bytes "slot one"
+    S:\player\slot1.sav: not there
+  the folder data, of the app's own files, renamed: error 5
+    data\a.txt: a file, 7 bytes "hello-a"
+    data2: not there
+  an empty folder T:\e made (error 0) and renamed T:\f: error 0
+    T:\e: not there
+    T:\f: a folder
+  T:\f renamed onto the folder T:\player, replacing: error 5; T:\player\slot1.sav onto the folder T:\f, replacing: error 5
+  T:\player renamed into itself: error 5
+  T:\player renamed T:\q with a file in it open for writing: error 5; with it closed: error 0
+    T:\q\notes\n.txt: a file, 6 bytes "a note"
+  SetCurrentDirectory(T:\q\notes): 0; T:\q renamed: error 32; T:\q\notes removed: error 32
+  SetCurrentDirectory(T:\): 0; T:\q removed with what it holds: error 145
+  its file, its folder, its other file, then T:\q: error 0, 0, 0, 0
+    T:\q: not there
+  the folder C:\title\data, which holds a file of the app's own, removed: error 145
+  that file deleted: error 0; then the folder: error 0
+    C:\title\data: not there
