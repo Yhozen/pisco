@@ -81,7 +81,6 @@ IMP(ws2_32, gethostbyname) {
 // for one and uses its own default port without it
 IMP(ws2_32, getservbyname) { wsa_error(c, 11004); RET(0); }
 IMP(ws2_32, getservbyport) { wsa_error(c, 11004); RET(0); }
-IMP(ws2_32, WSASetLastError) { wsa_error(c, (u32)ARG(0)); }
 IMP(ws2_32, htons) { u16 v = (u16)ARG(0); RET((u16)(v << 8 | v >> 8)); }
 IMP(ws2_32, ntohs) { u16 v = (u16)ARG(0); RET((u16)(v << 8 | v >> 8)); }
 IMP(ws2_32, htonl) { RET(__builtin_bswap32((u32)ARG(0))); }
