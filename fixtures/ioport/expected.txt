@@ -34,6 +34,12 @@ a file opened without FILE_FLAG_OVERLAPPED: ERROR_INVALID_PARAMETER
 an event: ERROR_INVALID_HANDLE
 no file, and a port: ERROR_INVALID_PARAMETER
 a file, and an event for a port: ERROR_INVALID_HANDLE
+a file, and no handle at all for a port: ERROR_INVALID_HANDLE
+a file without the flag, and an event for a port: ERROR_INVALID_PARAMETER
+a file without the flag, and no handle at all for a port: ERROR_INVALID_PARAMETER
+a file that has a port, and an event for a port: ERROR_INVALID_HANDLE
+no handle at all, and the port: ERROR_INVALID_HANDLE
+no file, and an event for a port: ERROR_INVALID_PARAMETER
 a file closed before its packet is taken: a packet yes, 90 bytes, key 101, its own OVERLAPPED yes, status 0, the bytes right yes
 SetFileCompletionNotificationModes: skip on success yes, then a read, taken yes: a packet if and only if it was pending yes, the bytes right yes
 a port made with its file yes, a read taken yes

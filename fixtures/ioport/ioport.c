@@ -85,8 +85,16 @@ static void files(void) {
   refused("a file opened without FILE_FLAG_OVERLAPPED", CreateIoCompletionPort(plain, port, 1, 0));
   refused("an event", CreateIoCompletionPort(ev, port, 1, 0));
   refused("no file, and a port", CreateIoCompletionPort(INVALID_HANDLE_VALUE, port, 1, 0));
-  refused("a file, and an event for a port", CreateIoCompletionPort(plain, ev, 1, 0));
-  CloseHandle(plain); CloseHandle(port2);
+  // which of the two is looked at first: the file's flag, then the port, then whether the file has one
+  const HANDLE nothing = (HANDLE)(ULONG_PTR)0x123454, fresh = open_file(2, OPEN_EXISTING, FILE_FLAG_OVERLAPPED);
+  refused("a file, and an event for a port", CreateIoCompletionPort(fresh, ev, 1, 0));
+  refused("a file, and no handle at all for a port", CreateIoCompletionPort(fresh, nothing, 1, 0));
+  refused("a file without the flag, and an event for a port", CreateIoCompletionPort(plain, ev, 1, 0));
+  refused("a file without the flag, and no handle at all for a port", CreateIoCompletionPort(plain, nothing, 1, 0));
+  refused("a file that has a port, and an event for a port", CreateIoCompletionPort(f[0], ev, 1, 0));
+  refused("no handle at all, and the port", CreateIoCompletionPort(nothing, port, 1, 0));
+  refused("no file, and an event for a port", CreateIoCompletionPort(INVALID_HANDLE_VALUE, ev, 1, 0));
+  CloseHandle(fresh); CloseHandle(plain); CloseHandle(port2);
   // a packet outlives its file
   o = at(900, 0); taken(ReadFile(f[1], back, 90, 0, &o)); WaitForSingleObject(never, 100); CloseHandle(f[1]); packet("a file closed before its packet is taken", port, &o, 900);
   // no packet for what ended before the call returned
