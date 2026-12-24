@@ -9,8 +9,9 @@ this page's.
 
 ## The module
 
-- One entry point, `main`, of the shader's stage (vertex, fragment or compute). Geometry, hull and domain shaders
-  are not translated: WebGPU has no such stages.
+- One entry point, `main`, of the shader's stage (vertex, fragment or compute). Hull and domain shaders are not
+  translated: WebGPU has no such stages. A geometry shader is only translated with the vertex shader it is drawn with,
+  and only one kind ([below](#a-geometry-shader-of-points)).
 - Bindings by register: constant buffer `cb<n>` at `@group(0) @binding(n)`, shader resource `t<n>` at group 1,
   sampler `s<n>` at group 2, unordered access view `u<n>` at group 3.
 - Buffers are storage buffers. A shader with more than 10 of them (what Chrome offers a stage on Metal) reads some as
@@ -106,6 +107,36 @@ code does not read), and the host makes them Direct3D's:
   buffer's offset alone does it now, and an indirect draw's would have to be copied outside the render pass.)
 
 Node's null back end draws nothing and counts these draws as any other. `tests/run.sh d3d11numbers d3d11numbersgfx`.
+
+## A geometry shader of points
+
+WebGPU has no geometry stage. One kind of geometry shader is drawn without it: one that takes points and makes at most
+one triangle strip of each. It and its vertex shader become one vertex shader, called once for each vertex that the
+strip may have. M is the shader's greatest number of vertices (`dcl_maxOutputVertexCount`).
+
+- **The draw.** An instance is a point, so the vertex buffers step by instance. A draw of n points and i instances is i
+  draws of M vertices and n instances with topology `triangle-strip`, the k-th from vertex k * M on. In one draw the
+  strips of a point would join. The point's data is read by WebGPU, also from a buffer a compute shader wrote.
+- **The numbers.** `vertex_index % M` is the vertex this call returns, `vertex_index / M` the app's instance
+  (`SV_InstanceID`), and `instance_index` the point (`SV_VertexID`), without the draw's first one: the vertex buffers
+  are bound further on, as [above](#the-number-of-a-vertex-and-of-an-instance).
+- **The code.** A call runs the vertex shader, gives its outputs to the geometry shader by register, and runs that up to
+  its (`vertex_index % M`)-th emit. An emit may be in a loop or a branch. When fewer are emitted, the call returns the
+  last one, so what is left of the strip has no area. When none is, it returns (2, 2, 2, 1), outside the clip volume.
+- **The bindings.** Both stages have a `b0`, a `t0` and an `s0` of their own. The geometry shader's are in the same
+  groups, 200 further (`t3` is `@group(1) @binding(203)`), and in the JSON they have `vis: 4`
+  (`D3D12_SHADER_VISIBILITY_GEOMETRY`): the host takes them from the tables of that stage.
+- **The names.** The translation is named `<vertex shader's digest>+<geometry shader's>`, and its JSON has `points`: M.
+  A builder makes none, as it does not know the pairs. A host translates a pair at its first pipeline and may keep it.
+- **The cost.** The geometry shader runs M times where Direct3D runs it once.
+- **What is left out, and said once** (the draw is skipped, never drawn without its geometry shader): a geometry shader
+  of lines or triangles; one that makes points or lines; one with an emit after a cut; one with instances
+  (`[instance(n)]`), with more than one stream, with stream output; one that writes a slice of the target or a viewport,
+  or reads `SV_PrimitiveID`; one that writes buffers or textures; more than 12 constant buffers, 10 other buffers, 16
+  textures or 16 samplers in both stages together; an indexed or an indirect draw; a draw with a vertex buffer that
+  steps by instance.
+
+`tests/run.sh d3d11points d3d11pointsgfx`.
 
 ## Clip and cull distances
 
@@ -232,7 +263,8 @@ The WGSL gives Direct3D 11's results (the Direct3D 11.3 functional specification
 - A vertex shader without a position (one meant for a geometry or hull shader) gets (2, 2, 2, 1), outside the clip
   volume, as WGSL asks for one. Nothing drawn with it is seen.
 - A draw of patches (topologies 33 to 64), which a hull and a domain shader make triangles of, is left out, as is one
-  with a geometry shader. The log names its vertex shader once, and the statistics count such draws by themselves.
+  with a geometry shader that is not [of points](#a-geometry-shader-of-points). The log names its shader once, and the
+  statistics count such draws by themselves.
 - `DepthClipEnable` off is WebGPU's `unclippedDepth`, which needs the device's `depth-clip-control`. A device without it
   cuts triangles at the near and far planes, and the log says so once.
 - A texel offset on a 1D texture is added to the coordinate (WGSL has no offset there for 1D), in texels of level 0.

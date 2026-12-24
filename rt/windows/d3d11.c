@@ -139,7 +139,7 @@ static u32 give(D11 *o, u64 riid, u64 ppv) {
 
 // ---- the device and its context ----
 typedef struct { D11 o; u32 level, flags; } Dev11;
-#define STAGES 2   // vertex, pixel (the stages with a table in the root signature); compute has its own
+enum { ST_VS, ST_PS, ST_GS, STAGES, ST_CS = STAGES };   // vertex, pixel, geometry (the stages with a table in the root signature); compute has its own
 typedef struct {
   Shader *shader; Res *cb[14]; u32 cb_first[14], cb_count[14]; View *srv[128]; State *smp[16]; View *uav[8];
   u32 n_srv, n_smp;
@@ -171,7 +171,6 @@ typedef struct {
   D11 o;
   Words words; u32 batch, done, settled; u32 batch_head[4096];   // done: the last batch known run; settled: the last whose counts are known written
   Stage st[STAGES], cs; View *cs_uav[64]; u32 n_cs_uav;
-  D11 *gs;   // the geometry shader bound: its draws are not drawn (prepare_draw)
   struct { Res *buf; u32 stride, offset; } vb[32]; u32 n_vb; Res *ib; u32 ib_format, ib_offset;
   Layout *il; u32 topology; State *blend, *rast, *depth; float blend_factor[4]; u32 sample_mask, stencil_ref;
   View *rtv[8], *dsv; u32 n_rtv;
@@ -844,7 +843,7 @@ static void create_shader(Cpu *c, int k, u64 code, u64 size, u64 out) {
 IMP(d3d11, Device_CreateVertexShader) { create_shader(c, K_VS, ARG(1), ARG(2), ARG(4)); }   // (code, size, class linkage, &shader)
 IMP(d3d11, Device_CreatePixelShader) { create_shader(c, K_PS, ARG(1), ARG(2), ARG(4)); }
 // WebGPU has no geometry, hull or domain stage. A hull or domain shader is refused (E_NOTIMPL, and *shader null), once
-// said. A geometry shader is made, and a draw with one bound is not drawn (prepare_draw): refused, ezEngine left its
+// said. A geometry shader is made, and a draw with one is drawn or not (no_strip): refused, ezEngine left its
 // permutation half made (three bind group layouts and a pipeline layout never freed: its allocator's assert at exit).
 static void no_stage(Cpu *c, const char *what, u64 out) {
   static int told; if (!told++) rt_log("d3d11: %s: E_NOTIMPL (WebGPU has no geometry, hull or domain stage)", what);
@@ -1014,34 +1013,34 @@ static void set_smps(Cpu *c, int s) { CTX; Stage *st = stage_of(x, s); set_many(
 static void set_shader(Cpu *c, int s) { CTX; Stage *st = stage_of(x, s); hold(&st->shader, obj(ARG(1))); }
 IMP(d3d11, Context_VSSetConstantBuffers) { set_cbs(c, 0, 0, 0); }
 IMP(d3d11, Context_PSSetConstantBuffers) { set_cbs(c, 1, 0, 0); }
-IMP(d3d11, Context_CSSetConstantBuffers) { set_cbs(c, 2, 0, 0); }
+IMP(d3d11, Context_CSSetConstantBuffers) { set_cbs(c, ST_CS, 0, 0); }
 IMP(d3d11, Context_VSSetConstantBuffers1) { set_cbs(c, 0, ARG(4), ARG(5)); }
 IMP(d3d11, Context_PSSetConstantBuffers1) { set_cbs(c, 1, ARG(4), ARG(5)); }
-IMP(d3d11, Context_CSSetConstantBuffers1) { set_cbs(c, 2, ARG(4), ARG(5)); }
+IMP(d3d11, Context_CSSetConstantBuffers1) { set_cbs(c, ST_CS, ARG(4), ARG(5)); }
 IMP(d3d11, Context_VSSetShaderResources) { set_srvs(c, 0); }
 IMP(d3d11, Context_PSSetShaderResources) { set_srvs(c, 1); }
-IMP(d3d11, Context_CSSetShaderResources) { set_srvs(c, 2); }
+IMP(d3d11, Context_CSSetShaderResources) { set_srvs(c, ST_CS); }
 IMP(d3d11, Context_VSSetSamplers) { set_smps(c, 0); }
 IMP(d3d11, Context_PSSetSamplers) { set_smps(c, 1); }
-IMP(d3d11, Context_CSSetSamplers) { set_smps(c, 2); }
+IMP(d3d11, Context_CSSetSamplers) { set_smps(c, ST_CS); }
 IMP(d3d11, Context_VSSetShader) { set_shader(c, 0); } // (shader, class instances, count)
 IMP(d3d11, Context_PSSetShader) { set_shader(c, 1); }
-IMP(d3d11, Context_CSSetShader) { set_shader(c, 2); }
+IMP(d3d11, Context_CSSetShader) { set_shader(c, ST_CS); }
 // the stages without a table yet (hull, domain): a shader set there is noted once, and its draws go without it
 static void unsupported_stage(Cpu *c, const char *what) { static int told; if (ARG(1) && !told) { told = 1; rt_log("d3d11: %s: the hull and domain stages are not drawn yet", what); } }
-IMP(d3d11, Context_GSSetShader) { CTX; hold(&x->gs, obj(ARG(1))); }   // (shader, class instances, count)
+IMP(d3d11, Context_GSSetShader) { set_shader(c, ST_GS); }   // (its draws: prepare_draw)
 IMP(d3d11, Context_HSSetShader) { unsupported_stage(c, "HSSetShader"); }
 IMP(d3d11, Context_DSSetShader) { unsupported_stage(c, "DSSetShader"); }
-IMP(d3d11, Context_GSSetConstantBuffers) {}
+IMP(d3d11, Context_GSSetConstantBuffers) { set_cbs(c, ST_GS, 0, 0); }
 IMP(d3d11, Context_HSSetConstantBuffers) {}
 IMP(d3d11, Context_DSSetConstantBuffers) {}
-IMP(d3d11, Context_GSSetConstantBuffers1) {}
+IMP(d3d11, Context_GSSetConstantBuffers1) { set_cbs(c, ST_GS, ARG(4), ARG(5)); }
 IMP(d3d11, Context_HSSetConstantBuffers1) {}
 IMP(d3d11, Context_DSSetConstantBuffers1) {}
-IMP(d3d11, Context_GSSetShaderResources) {}
+IMP(d3d11, Context_GSSetShaderResources) { set_srvs(c, ST_GS); }
 IMP(d3d11, Context_HSSetShaderResources) {}
 IMP(d3d11, Context_DSSetShaderResources) {}
-IMP(d3d11, Context_GSSetSamplers) {}
+IMP(d3d11, Context_GSSetSamplers) { set_smps(c, ST_GS); }
 IMP(d3d11, Context_HSSetSamplers) {}
 IMP(d3d11, Context_DSSetSamplers) {}
 IMP(d3d11, Context_CSSetUnorderedAccessViews) { // (start, count, views, initial counts)
@@ -1089,11 +1088,11 @@ IMP(d3d11, Context_GetResourceMinLOD) { FRET(0); }
 static u32 root_ids[2];
 static u32 root_signature(int compute) {
   if (root_ids[compute]) return root_ids[compute];
-  u32 b[128] = {0}, n = 0, np = compute ? 2 : 4;
+  u32 b[128] = {0}, n = 0, np = compute ? 2 : 2 * STAGES;
   b[n++] = 1; b[n++] = np; b[n++] = 24; b[n++] = 0; b[n++] = 0; b[n++] = 1; // version, params, at, static samplers, at, flags
   u32 params = n; n += 3 * np;
   for (u32 p = 0; p < np; p++) {
-    u32 vis = compute ? 0 : p < 2 ? 1 : 5, sampler = p & 1;
+    u32 vis = compute ? 0 : p < 2 ? 1 : p < 4 ? 5 : 4, sampler = p & 1;
     b[params + 3 * p] = 0; b[params + 3 * p + 1] = vis; b[params + 3 * p + 2] = 4 * n;
     u32 *t = b + n; n += 2;
     t[1] = 4 * n;
@@ -1111,7 +1110,7 @@ static u32 root_signature(int compute) {
 // for another the GPU is done with (the last batch that read it has run), or a new one, up to 8 of 4 MiB; only then
 // does the context wait for the GPU (before, at each full arena: a draw that moves a constant buffer writes a table,
 // 3,072 a frame filled one in three frames). The tables are written again in the next.
-#define ARENA_DRAW (2 * 32 * (14 + 64 + 128 + 16) + 256)
+#define ARENA_DRAW (STAGES * 32 * (14 + 64 + 128 + 16) + 256)
 static void arena_room(Ctx *x) {
   if (x->arena_used + ARENA_DRAW <= ARENA_BYTES) return;
   ctx_flush(x); x->arena_last[x->arena_at] = x->batch - 1;
@@ -1171,14 +1170,14 @@ static void use_buffer(Ctx *x, Res *r) { if (r && r->dim == 0) r->busy[r->cur] =
 static void gpu_wrote(Res *r) { if (r && r->dim == 0 && r->held && write_only(r)) r->held[r->cur] = 1; }
 
 // pipeline states: one for each set of shaders, layout, states, targets and topology type
-typedef struct { void *vs, *ps, *il, *blend, *rast, *depth; u32 topo_type, rtv[8], dsv, samples, sample_mask; } PsoKey;
+typedef struct { void *vs, *ps, *gs, *il, *blend, *rast, *depth; u32 topo_type, rtv[8], dsv, samples, sample_mask; } PsoKey;
 typedef struct { PsoKey key; u32 id; } PsoEntry;
 static PsoEntry *psos; static u32 pso_cap, pso_count;
 static u32 topo_type(u32 t) { return t == 1 ? 1 : t == 2 || t == 3 || t == 10 || t == 11 ? 2 : t >= 33 ? 4 : 3; }
 static u32 blob_put(u8 *rec, u32 *at, const void *p, u32 size) { u32 o = *at; if (!p || !size) return 0; memcpy(rec + o, p, size); *at += (size + 7) & ~7u; return o; }
 static u32 make_pso(Ctx *x, const PsoKey *k) {
-  Shader *vs = k->vs, *ps = k->ps; Layout *il = k->il; u32 ne = il ? il->n : 0;
-  u64 bytes = 16 + 656 + 32ull * ne + ((vs->size + 7) & ~7u) + (ps ? (ps->size + 7) & ~7u : 0);
+  Shader *vs = k->vs, *ps = k->ps, *gs = k->gs; Layout *il = k->il; u32 ne = il ? il->n : 0;
+  u64 bytes = 16 + 656 + 32ull * ne + ((vs->size + 7) & ~7u) + (ps ? (ps->size + 7) & ~7u : 0) + (gs ? (gs->size + 7) & ~7u : 0);
   for (u32 i = 0; i < ne; i++) bytes += strlen((char *)(uptr) * (u64 *)(il->elems + 32 * i)) + 8;
   u32 id = new_id(), root = root_signature(0);
   u8 *rec = rec_begin(GPU_R_PSO, (u32)bytes);
@@ -1186,6 +1185,7 @@ static u32 make_pso(Ctx *x, const PsoKey *k) {
   u8 *d = rec + 16; u32 at = 16 + 656 + 32 * ne;
   *(u64 *)(d + 8) = blob_put(rec, &at, vs->code, vs->size); *(u64 *)(d + 16) = vs->size;
   if (ps) { *(u64 *)(d + 24) = blob_put(rec, &at, ps->code, ps->size); *(u64 *)(d + 32) = ps->size; }
+  if (gs) { *(u64 *)(d + 72) = blob_put(rec, &at, gs->code, gs->size); *(u64 *)(d + 80) = gs->size; }
   if (k->blend) memcpy(d + 120, ((State *)k->blend)->desc, 328); else blend_default(d + 120);
   *(u32 *)(d + 448) = k->sample_mask;
   if (k->rast) memcpy(d + 452, ((State *)k->rast)->desc, 44); else rast_default(d + 452);
@@ -1216,7 +1216,7 @@ static u32 pso_for(Ctx *x, const PsoKey *k) {
   u32 at = hsh & (pso_cap - 1);
   for (; psos[at].id; at = (at + 1) & (pso_cap - 1)) if (!memcmp(&psos[at].key, k, sizeof *k)) return psos[at].id;
   // the objects stay alive while a pipeline names them (their pointers are its key)
-  ref((D11 *)k->vs); ref((D11 *)k->ps); ref((D11 *)k->il); ref((D11 *)k->blend); ref((D11 *)k->rast); ref((D11 *)k->depth);
+  ref((D11 *)k->vs); ref((D11 *)k->ps); ref((D11 *)k->gs); ref((D11 *)k->il); ref((D11 *)k->blend); ref((D11 *)k->rast); ref((D11 *)k->depth);
   psos[at].key = *k; psos[at].id = make_pso(x, k); pso_count++;
   return psos[at].id;
 }
@@ -1239,6 +1239,14 @@ static void not_drawn(Ctx *x, Shader *s, const char *what, int call, u32 n, u32 
   char d[33] = ""; for (u32 i = 0; i < 16 && s->size >= 20; i++) snprintf(d + 2 * i, 3, "%02x", s->code[4 + i]);
   rt_log("d3d11: a draw %s: shader %s, %s, topology %u, %u vertices or indices, %u instances, first %u", what, d, name[call], x->topology, n, inst, first);
 }
+// A draw with a geometry shader is a strip for each point of a plain list (the back end joins the two shaders, and says
+// what other geometry shaders are: docs/spec/shaders.md#a-geometry-shader-of-points). Why this call is not one, or 0
+static const char *no_strip(Ctx *x, int call) {
+  if (x->topology != 1) return "with a geometry shader and no list of points: skipped (WebGPU has no geometry stage)";
+  if (call != DRAW && call != DRAW_INSTANCED) return "with a geometry shader, indexed or indirect: skipped (WebGPU has no geometry stage)";
+  for (u32 i = 0; x->il && i < x->il->n; i++) if (((u32 *)(x->il->elems + 32 * i))[6]) return "with a geometry shader and a vertex buffer of its instances: skipped (WebGPU has no geometry stage)";
+  return 0;
+}
 static int prepare_draw(Ctx *x, int call, u32 n, u32 inst, u32 first) {
   Stage *vs = &x->st[0], *ps = &x->st[1];
   if (!vs->shader) { static int told; if (!told++) rt_log("d3d11: a draw without a vertex shader: skipped"); return 0; }
@@ -1249,19 +1257,20 @@ static int prepare_draw(Ctx *x, int call, u32 n, u32 inst, u32 first) {
     if (x->topology != x->topo_sent) { emit(x, GPU_L_TOPOLOGY, 1)[0] = x->topology; x->topo_sent = x->topology; }
     memset(emit(x, GPU_L_DRAW, 4), 0, 16); return 0;
   }
-  if (x->gs) { not_drawn(x, (Shader *)x->gs, "with a geometry shader: skipped (WebGPU has no geometry stage)", call, n, inst, first); return 0; }
+  Shader *gs = x->st[ST_GS].shader; const char *no = gs ? no_strip(x, call) : 0;
+  if (no) { not_drawn(x, gs, no, call, n, inst, first); return 0; }
   arena_room(x);
   batch_start(x);
   if (!(x->tables_sent & SENT_ROOT)) { x->tables_sent |= SENT_ROOT; u32 *p = emit(x, GPU_L_ROOTSIG, 2); p[0] = 0; p[1] = root_signature(0); }
   PsoKey k; memset(&k, 0, sizeof k);
-  k.vs = vs->shader; k.ps = ps->shader; k.il = x->il; k.blend = x->blend; k.rast = x->rast; k.depth = x->depth; k.topo_type = topo_type(x->topology); k.sample_mask = x->sample_mask;
+  k.vs = vs->shader; k.ps = ps->shader; k.gs = gs; k.il = x->il; k.blend = x->blend; k.rast = x->rast; k.depth = x->depth; k.topo_type = topo_type(x->topology); k.sample_mask = x->sample_mask;
   for (u32 i = 0; i < x->n_rtv; i++) k.rtv[i] = x->rtv[i] ? x->rtv[i]->format : 0;
   if (x->dsv) k.dsv = x->dsv->format;
   View *any = x->n_rtv && x->rtv[0] ? x->rtv[0] : x->dsv; k.samples = any ? any->res->samples : 1;
   u32 pso = pso_for(x, &k);
   if (pso != x->pso) { emit(x, GPU_L_PSO, 1)[0] = pso; x->pso = pso; }
   if (x->topology != x->topo_sent) { emit(x, GPU_L_TOPOLOGY, 1)[0] = x->topology; x->topo_sent = x->topology; }
-  for (int s = 0; s < STAGES; s++) {
+  for (int s = 0; s < (gs ? STAGES : ST_GS); s++) {
     Stage *st = &x->st[s];
     if (st->dirty || !st->table || t_rows(st) > st->t_rows || cbs_moved(st, st->uav, 8)) { st->table = stage_table(x, st, st->uav, 8); x->tables_sent &= ~(1 << 2 * s); }
     if (!(x->tables_sent >> 2 * s & 1)) { // (a table written in an earlier batch is still there: an arena is reused only once the batches that read it ran)
@@ -1346,7 +1355,6 @@ static void clear_state(Ctx *x);
 IMP(d3d11, Context_ClearState) { CTX; clear_state(x); }
 static void clear_state(Ctx *x) {
   for (int s = 0; s < STAGES; s++) { Stage *st = &x->st[s]; hold(&st->shader, 0); set_many(st->cb, 14, 0, 14, 0, 0, 0); set_many(st->srv, 128, 0, 128, 0, &st->n_srv, 0); set_many(st->smp, 16, 0, 16, 0, &st->n_smp, 0); set_many(st->uav, 8, 0, 8, 0, 0, 0); st->dirty = st->smp_dirty = 1; }
-  hold(&x->gs, 0);
   hold(&x->cs.shader, 0); set_many(x->cs.cb, 14, 0, 14, 0, 0, 0); set_many(x->cs.srv, 128, 0, 128, 0, &x->cs.n_srv, 0); set_many(x->cs.smp, 16, 0, 16, 0, &x->cs.n_smp, 0); set_many(x->cs_uav, 64, 0, 64, 0, &x->n_cs_uav, 0);
   for (u32 i = 0; i < 32; i++) hold(&x->vb[i].buf, 0);
   x->n_vb = 0; hold(&x->ib, 0); hold(&x->il, 0); hold(&x->blend, 0); hold(&x->rast, 0); hold(&x->depth, 0); set_targets(x, 0, 0, 0);
@@ -1370,10 +1378,10 @@ static void get_none(u64 out, u32 n) { if (out) memset((void *)GP(out), 0, (u64)
 static void get_shader(Cpu *c, void *sh) { give_obj(ARG(1), sh); if (ARG(3)) M32(ARG(3)) = 0; } // (&shader, &class instances, &count)
 IMP(d3d11, Context_VSGetConstantBuffers) { get_cbs(c, 0, 0, 0); }
 IMP(d3d11, Context_PSGetConstantBuffers) { get_cbs(c, 1, 0, 0); }
-IMP(d3d11, Context_CSGetConstantBuffers) { get_cbs(c, 2, 0, 0); }
+IMP(d3d11, Context_CSGetConstantBuffers) { get_cbs(c, ST_CS, 0, 0); }
 IMP(d3d11, Context_VSGetConstantBuffers1) { get_cbs(c, 0, ARG(4), ARG(5)); }
 IMP(d3d11, Context_PSGetConstantBuffers1) { get_cbs(c, 1, ARG(4), ARG(5)); }
-IMP(d3d11, Context_CSGetConstantBuffers1) { get_cbs(c, 2, ARG(4), ARG(5)); }
+IMP(d3d11, Context_CSGetConstantBuffers1) { get_cbs(c, ST_CS, ARG(4), ARG(5)); }
 IMP(d3d11, Context_VSGetShaderResources) { CTX; get_many(x->st[0].srv, 128, (u32)ARG(1), (u32)ARG(2), ARG(3)); }
 IMP(d3d11, Context_PSGetShaderResources) { CTX; get_many(x->st[1].srv, 128, (u32)ARG(1), (u32)ARG(2), ARG(3)); }
 IMP(d3d11, Context_CSGetShaderResources) { CTX; get_many(x->cs.srv, 128, (u32)ARG(1), (u32)ARG(2), ARG(3)); }
@@ -1384,20 +1392,20 @@ IMP(d3d11, Context_VSGetShader) { CTX; get_shader(c, x->st[0].shader); }
 IMP(d3d11, Context_PSGetShader) { CTX; get_shader(c, x->st[1].shader); }
 IMP(d3d11, Context_CSGetShader) { CTX; get_shader(c, x->cs.shader); }
 IMP(d3d11, Context_CSGetUnorderedAccessViews) { CTX; get_many(x->cs_uav, 64, (u32)ARG(1), (u32)ARG(2), ARG(3)); }
-// the stages without shaders here (geometry, hull, domain): nothing bound
-IMP(d3d11, Context_GSGetShader) { CTX; get_shader(c, x->gs); }
+// the stages without shaders here (hull, domain): nothing bound
+IMP(d3d11, Context_GSGetShader) { CTX; get_shader(c, x->st[ST_GS].shader); }
 IMP(d3d11, Context_HSGetShader) { get_shader(c, 0); }
 IMP(d3d11, Context_DSGetShader) { get_shader(c, 0); }
-IMP(d3d11, Context_GSGetConstantBuffers) { get_none(ARG(3), (u32)ARG(2)); }
+IMP(d3d11, Context_GSGetConstantBuffers) { get_cbs(c, ST_GS, 0, 0); }
 IMP(d3d11, Context_HSGetConstantBuffers) { get_none(ARG(3), (u32)ARG(2)); }
 IMP(d3d11, Context_DSGetConstantBuffers) { get_none(ARG(3), (u32)ARG(2)); }
-IMP(d3d11, Context_GSGetConstantBuffers1) { get_none(ARG(3), (u32)ARG(2)); }
+IMP(d3d11, Context_GSGetConstantBuffers1) { get_cbs(c, ST_GS, ARG(4), ARG(5)); }
 IMP(d3d11, Context_HSGetConstantBuffers1) { get_none(ARG(3), (u32)ARG(2)); }
 IMP(d3d11, Context_DSGetConstantBuffers1) { get_none(ARG(3), (u32)ARG(2)); }
-IMP(d3d11, Context_GSGetShaderResources) { get_none(ARG(3), (u32)ARG(2)); }
+IMP(d3d11, Context_GSGetShaderResources) { CTX; get_many(x->st[ST_GS].srv, 128, (u32)ARG(1), (u32)ARG(2), ARG(3)); }
 IMP(d3d11, Context_HSGetShaderResources) { get_none(ARG(3), (u32)ARG(2)); }
 IMP(d3d11, Context_DSGetShaderResources) { get_none(ARG(3), (u32)ARG(2)); }
-IMP(d3d11, Context_GSGetSamplers) { get_none(ARG(3), (u32)ARG(2)); }
+IMP(d3d11, Context_GSGetSamplers) { CTX; get_many(x->st[ST_GS].smp, 16, (u32)ARG(1), (u32)ARG(2), ARG(3)); }
 IMP(d3d11, Context_HSGetSamplers) { get_none(ARG(3), (u32)ARG(2)); }
 IMP(d3d11, Context_DSGetSamplers) { get_none(ARG(3), (u32)ARG(2)); }
 IMP(d3d11, Context_SOGetTargets) { get_none(ARG(2), (u32)ARG(1)); }   // (count, &buffers)
@@ -1904,7 +1912,6 @@ static void copy_state(Ctx *d, Ctx *s) {
     for (int i = 0; i < 8; i++) hold(&a->uav[i], b->uav[i]);
     a->n_srv = b->n_srv; a->n_smp = b->n_smp; a->dirty = a->smp_dirty = 1;
   }
-  hold(&d->gs, s->gs);
   for (int i = 0; i < 64; i++) hold(&d->cs_uav[i], s->cs_uav[i]);
   d->n_cs_uav = s->n_cs_uav;
   for (int i = 0; i < 32; i++) { hold(&d->vb[i].buf, s->vb[i].buf); d->vb[i].stride = s->vb[i].stride; d->vb[i].offset = s->vb[i].offset; }
@@ -2087,15 +2094,19 @@ IMP(d3d11, Deferred_GetContextFlags) { Ctx *x = (Ctx *)obj(ARG(0)); RET(x ? x->f
 // the setters: written down, and the context's own state
 IMP(d3d11, Deferred_VSSetConstantBuffers) { defer(c, imp_d3d11_Context_VSSetConstantBuffers, "iiO2", 1); }
 IMP(d3d11, Deferred_PSSetConstantBuffers) { defer(c, imp_d3d11_Context_PSSetConstantBuffers, "iiO2", 1); }
+IMP(d3d11, Deferred_GSSetConstantBuffers) { defer(c, imp_d3d11_Context_GSSetConstantBuffers, "iiO2", 1); }
 IMP(d3d11, Deferred_CSSetConstantBuffers) { defer(c, imp_d3d11_Context_CSSetConstantBuffers, "iiO2", 1); }
 IMP(d3d11, Deferred_VSSetConstantBuffers1) { defer(c, imp_d3d11_Context_VSSetConstantBuffers1, "iiO2U2U2", 1); }
 IMP(d3d11, Deferred_PSSetConstantBuffers1) { defer(c, imp_d3d11_Context_PSSetConstantBuffers1, "iiO2U2U2", 1); }
+IMP(d3d11, Deferred_GSSetConstantBuffers1) { defer(c, imp_d3d11_Context_GSSetConstantBuffers1, "iiO2U2U2", 1); }
 IMP(d3d11, Deferred_CSSetConstantBuffers1) { defer(c, imp_d3d11_Context_CSSetConstantBuffers1, "iiO2U2U2", 1); }
 IMP(d3d11, Deferred_VSSetShaderResources) { defer(c, imp_d3d11_Context_VSSetShaderResources, "iiO2", 1); }
 IMP(d3d11, Deferred_PSSetShaderResources) { defer(c, imp_d3d11_Context_PSSetShaderResources, "iiO2", 1); }
+IMP(d3d11, Deferred_GSSetShaderResources) { defer(c, imp_d3d11_Context_GSSetShaderResources, "iiO2", 1); }
 IMP(d3d11, Deferred_CSSetShaderResources) { defer(c, imp_d3d11_Context_CSSetShaderResources, "iiO2", 1); }
 IMP(d3d11, Deferred_VSSetSamplers) { defer(c, imp_d3d11_Context_VSSetSamplers, "iiO2", 1); }
 IMP(d3d11, Deferred_PSSetSamplers) { defer(c, imp_d3d11_Context_PSSetSamplers, "iiO2", 1); }
+IMP(d3d11, Deferred_GSSetSamplers) { defer(c, imp_d3d11_Context_GSSetSamplers, "iiO2", 1); }
 IMP(d3d11, Deferred_CSSetSamplers) { defer(c, imp_d3d11_Context_CSSetSamplers, "iiO2", 1); }
 IMP(d3d11, Deferred_VSSetShader) { defer(c, imp_d3d11_Context_VSSetShader, "oxi", 1); }
 IMP(d3d11, Deferred_PSSetShader) { defer(c, imp_d3d11_Context_PSSetShader, "oxi", 1); }

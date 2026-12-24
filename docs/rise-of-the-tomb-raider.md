@@ -216,7 +216,7 @@ Its class names (RTTI) show deferred contexts and command lists on Direct3D 11 (
 resources.
 
 PISCO's Direct3D 11 front end has these interfaces, but it refuses to make hull and domain shaders (`E_NOTIMPL`)
-and leaves out the draws of patches and the draws that use a geometry shader. The DXGI front end answers `IDXGIFactory5`'s
+and leaves out the draws of patches. It draws with the game's geometry shaders ([below](#the-shaders)). The DXGI front end answers `IDXGIFactory5`'s
 `CheckFeatureSupport` (no tearing) and `IDXGISwapChain1` to `4`. What it lacks for this game is in the shaders.
 
 The Direct3D 12 path is not the one to take first. PISCO's Direct3D 12 front end carries only vertex, pixel and
@@ -240,8 +240,11 @@ descriptions (its string: "game pipeline cache"), used only on that path.
 What the shaders ask:
 
 - **Geometry shaders**: the exe's 66 all take points and emit one triangle strip of 4, 6, 8, 10 or 18 vertices, without
-  a cut; 64 give a position and one more register (likely the depth of field's bokeh and sprites). They read 1 to 7
-  constant buffers, and 32 of them a texture. HBAO+ has one more.
+  a cut. 65 are grass (their constant buffers are named so), for more or fewer vertices, with and without wind and
+  clipping; the last makes a square of a point. They read 1 to 7 constant buffers, and 32 of them a texture. HBAO+ has one
+  more. They are drawn as one shader with their vertex shader
+  ([spec/shaders.md](spec/shaders.md#a-geometry-shader-of-points)): all 66 translate, each with one of the exe's vertex
+  shaders. The game has not been run with them yet.
 - **Tessellation**: 88 hull and 146 domain shaders, and 4,643 vertex shaders in the archives (2 in the exe) without
   `SV_Position`, which feed control points to them. The game has a `Tessellation` setting.
 - **Textures**: 26,922 pixel shaders bind more than 16 textures, up to 41; the highest register is `t59` in a pixel
@@ -268,7 +271,7 @@ mountain, 18 different draws have 75,048 vertices between them: 71,590 read elem
 read `SV_VertexID`, and 69 `SV_InstanceID`. In Chrome, in the scene in London (a run where the change was switched off
 for two pictures of every six), mouth and brows move with it, and without it the face goes back to one expression.
 
-The large gaps are tessellation and geometry shaders, which WebGPU does not have.
+The large gap is tessellation, which WebGPU does not have.
 
 On WebGPU, 41 textures a stage is over the default of 16 but under the 48 that Chrome gives on the M1's GPU
 ([ezengine.md](ezengine.md#on-a-macs-gpu)); on an adapter of 16 the back end must fold them as it does for
@@ -460,8 +463,8 @@ on the first mountain:
 ### The three hardest problems
 
 1. **Tessellation and geometry shaders.** WebGPU has neither. The exe's 66 geometry shaders all turn a point into one
-   strip of at most 18 vertices, so each can become a vertex shader that reads its point from a
-   buffer and makes `vertex_index / n` the point: work of days. Tessellation is harder. The game has 88 hull and
+   strip of at most 18 vertices, so each becomes one vertex shader with its own, called for each vertex of the strip
+   ([spec/shaders.md](spec/shaders.md#a-geometry-shader-of-points)): done. Tessellation is harder. The game has 88 hull and
    146 domain shaders and 4,643 vertex shaders that feed them, and only a compute pass that tessellates into a
    vertex buffer could draw them. The first try is the `Tessellation` setting off. **I would stop** if, with it off,
    the game still makes its hull and domain shaders and refuses to go on when `CreateHullShader` fails, or if the

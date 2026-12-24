@@ -409,7 +409,8 @@ file, an exe's constant arrays too), and translates each one to WGSL for the GPU
 `<digest>.json`, named by the container's own digest (its bytes 4 to 20, in hex) or a module's (the first 16 bytes of
 the SHA-256 of its bytes, in hex), in `shaders/` in the folder of the app's exe. They are a layer of their own,
 `shaders`, with what the [warm-up](#warm-up) compiled, never part of the tree digest. A place that holds none of the
-app's files is an error; a container of a stage WebGPU does not have (a geometry, hull or domain shader) is left out.
+app's files is an error; a container of a stage WebGPU does not have (a geometry, hull or domain shader) is left out, and a geometry shader that
+can be drawn is translated by the host ([shaders.md](shaders.md#a-geometry-shader-of-points)).
 `pisco` translates with `tools/shader-prep.mjs` (docs/ezengine.md#the-shaders-sh), and keeps the result by the
 files' sha256 and the tools'. What a DXBC shader's translation is: [shaders.md](shaders.md).
 

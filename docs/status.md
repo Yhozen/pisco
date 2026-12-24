@@ -152,7 +152,7 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   views, slices of arrays and cubes as targets, 4-sample multisampling with a real resolve, queries that do not wait
   (occlusion counted), and the context's `Get` methods: two fixtures more, both within 2 levels of Wine's pictures.
   Deferred contexts record on any thread and are executed on the immediate context (since 2026-12-18); a geometry
-  shader is made and a draw with one bound is skipped. Its shaders translate to WGSL (SH0): 183 of the 185
+  shader is made, and a draw with one is skipped unless it makes one strip of each point (docs/spec/shaders.md). Its shaders translate to WGSL (SH0): 183 of the 185
   different ones, the other two geometry shaders. The image carries them, translated at build time from a recipe's
   `[shaders] translate` (SH1). A DXBC shader the app compiles at run time is translated by the GPU back end, in the
   page and in Node, when it is first used (SH2). What the WGSL computes is checked against a reference interpreter
