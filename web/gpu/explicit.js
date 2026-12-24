@@ -23,7 +23,7 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, sent
   const shaders = new Map(), samplers = new Map(), pipelines = new Map(), layouts = new Map();
   const align = device.limits.minUniformBufferOffsetAlignment;
   const arena = { size: 4 << 20, used: 0, cpu: null, u32: null, gpu: null };
-  const n = stats.explicit = { shaders: 0, pipelines: 0, passes: 0, draws: 0, submits: 0, renames: 0, orderedFlushes: 0, bufferWrites: 0, textureWrites: 0, readbacks: 0, bindGroups: 0, skipped: {} };
+  const n = stats.explicit = { shaders: 0, pipelines: 0, passes: 0, draws: 0, submits: 0, renames: 0, orderedFlushes: 0, bufferWrites: 0, textureWrites: 0, readbacks: 0, bindGroups: 0, bindMisses: 0, skipped: {} };
   const said = new Set(), once = (text) => { if (!said.has(text)) { said.add(text); log(text); } };
   const skip = (why) => { n.skipped[why] = (n.skipped[why] || 0) + 1; };
   let enc = null, pass = null, target = null, viewport = null, current = null, retired = [];
@@ -67,7 +67,7 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, sent
         : b.kind === GPU.BIND_SAMPLER ? { binding: b.binding, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } }
         : { binding: b.binding, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float', viewDimension: viewDim(b.kind) } }));
       const group = device.createBindGroupLayout({ entries });
-      l = { sig, bindings, group, pipeline: device.createPipelineLayout({ bindGroupLayouts: [group] }), plain: null, kinds: bindings.map((b) => b.kind), table: new Array(64) };
+      l = { sig, bindings, group, pipeline: device.createPipelineLayout({ bindGroupLayouts: [group] }), plain: null, kinds: bindings.map((b) => b.kind), table: new Array(64), mask: 63 };
       layouts.set(sig, l);
     }
     return l;
@@ -110,11 +110,13 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, sent
     return undefined;
   }
   // Pipelines asked of the device: `line` holds those whose record came and that nothing has asked for yet. `why`: the
-  // counter it goes to (asked: a draw waits for it; scouted: ahead of its draw)
+  // counter it goes to (asked: a draw waits for it; scouted: ahead of its draw). One asked for ahead that is not made
+  // when its draw comes is counted as asked after all: Direct3D 9 writes a new pipeline's record just before the
+  // draw that needs it, and that draw waits as long as if nothing had been asked.
   const AHEAD = 6, line = []; let making = 0;
   function make(p, why) {
-    if (p.promise) return p.promise;
-    making++; pipes.made++; pipes[why]++;
+    if (p.promise) { if (why === 'asked' && p.why === 'scouted') { pipes.scouted--; pipes.asked++; p.why = 'asked'; } return p.promise; }
+    making++; pipes.made++; pipes[why]++; p.why = why;
     const desc = p.desc; p.desc = null;
     return p.promise = device.createRenderPipelineAsync(desc).then((gpu) => { p.gpu = gpu; }, (e) => { p.gpu = null; pipes.failed++; log(`gpu: pipeline ${p.id}: ${e.message}`); }).then(() => { making--; next(); });
   }
@@ -308,7 +310,14 @@ struct S { origin: vec2f, scale: f32, pad: f32 };
       if (kind !== GPU.BIND_UNIFORM && (!x || (kind !== GPU.BIND_SAMPLER && x.dim === 0))) { skip('a binding is missing'); return null; }
       ids.push(id); items.push(x); if (x && kind !== GPU.BIND_SAMPLER) textures.push(x);
     }
-    return { gone, ids, bg: bindGroup(p, items), textures, usedAt: -1 };
+    return { gone, ids, bg: bindGroup(p, items), textures, usedAt: -1, h: 0 };
+  }
+  // The table of a layout was too small for what the scene binds: a draw put out an entry that was still good (two
+  // textures whose ids are the table's size apart, drawn in turn, did so at every draw; so did most draws of a scene
+  // with hundreds of textures). Twice the size, the good entries at their new places; 4,096 at most
+  function growTable(l) {
+    const old = l.table; l.mask = 2 * old.length - 1; l.table = new Array(2 * old.length);
+    for (const e of old) if (e !== undefined && e.gone === gone) l.table[e.h & l.mask] = e;
   }
   function draw(at) {
     const w = g.u32, i = at / 4, p = pipelines.get(w[i]);
@@ -319,9 +328,14 @@ struct S { origin: vec2f, scale: f32, pad: f32 };
     const vbAt = i + GPU.DRAW_WORDS, bAt = vbAt + 2 * nvb, uniforms = bAt + nb;   // (words: the buffers, the bindings, the uniform block)
     if (nb < nk) return skip('a binding is missing');
     let h = 0; for (let j = 0; j < nk; j++) h = (Math.imul(h, 31) + w[bAt + j]) | 0;
-    let e = l.table[h & 63], hit = e !== undefined && e.gone === gone;
+    let e = l.table[h & l.mask], hit = e !== undefined && e.gone === gone;
     for (let j = 0; hit && j < nk; j++) hit = e.ids[j] === w[bAt + j];
-    if (!hit) { e = bindEntry(p, w, bAt); if (!e) return undefined; l.table[h & 63] = e; }
+    if (!hit) {
+      const out = e; e = bindEntry(p, w, bAt); if (!e) return undefined;
+      e.h = h; n.bindMisses++;
+      if (out !== undefined && out.gone === gone && l.table.length < 4096) growTable(l);
+      l.table[h & l.mask] = e;
+    }
     for (let j = 0; j < e.textures.length; j++) if (e.textures[j] === target.color || e.textures[j] === target.depthOf) return skip('a draw samples its own target');
     if (nvb !== p.buffers.length) return skip('a buffer is missing');
     for (let s = 0; s < nvb; s++) { const b = vbs[s] = res.get(w[vbAt + 2 * s]); if (!b || b.dim !== 0) return skip('a buffer is missing'); }

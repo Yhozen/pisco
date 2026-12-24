@@ -147,8 +147,10 @@ The software GPU is the limit on this machine, so the frame rate hardly moves. W
 share, which is what a real GPU would leave as the cost:
 
 - A draw is read from the ring's words where they are. It made an object, three arrays and a string before.
-- Its bind group is found by the ids of its bindings in a 64-entry table on the pipeline's layout. The textures are
-  checked when a group is made, and again after any resource is destroyed.
+- Its bind group is found by the ids of its bindings in a table on the pipeline's layout: 64 entries, and twice as
+  many whenever a draw puts out an entry that was still good, 4,096 at most (with 64 and no more, two textures whose
+  ids are 64 apart, drawn in turn, missed at every draw, and so did 777 of 1,000 draws over 300 textures). The
+  textures are checked when a group is made, and again after any resource is destroyed.
 - The uniform block is copied word by word, with no view made for it.
 - The pipeline, a vertex buffer at its offset and the index buffer are set only when they differ from what the pass
   has. The dynamic offset goes in a `Uint32Array`, not a new array.
@@ -650,9 +652,10 @@ frame with 30 new ones waited for 30 compilations one after another. Now (`web/g
 
 San Andreas, from its start to the street, meets 119 to 152 of them, 118 between its opening scenes and the first
 street. With the record of four runs (393 pipelines of 133 shader stages: the street, weathers, night, cars, aircraft
-and weapons), its menu on SwiftShader had 334 made in the background and none asked for by a draw, with one wait of 190
-ms at the first frame. On an Apple M5 Pro, eight minutes of play made 491, all asked for ahead; 90 draws waited, 1.08 s
-together and 95 ms at most. The same without the record was not measured; for Direct3D 11's, on an M1, see above and
+and weapons), its menu on SwiftShader had 334 made in the background, with one wait of 190 ms at the first frame. On
+an Apple M5 Pro, eight minutes of play made 491; 90 draws waited, 1.08 s together and 95 ms at most. (Both runs'
+counts said none was asked for by a draw: a pipeline whose record came just before its draw was counted as asked for
+ahead. It is counted as asked for by its draw now, when it is not made by then.) The same without the record was not measured; for Direct3D 11's, on an M1, see above and
 below. `SW_GPU_DRAWS=before` brings the old way back, to compare.
 
 ### Measured

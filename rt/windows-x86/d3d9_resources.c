@@ -603,8 +603,11 @@ IMP(d3d9, IDirect3DPixelShader9_GetDevice) { STAT(pixelshader_GetDevice); RET(ge
 IMP(d3d9, IDirect3DPixelShader9_GetFunction) { STAT(pixelshader_GetFunction); RET(get_function(c, (Shader9 *)SELF)); }
 
 // ---- the buffers of the UP draws: the device's own, invisible to the app (no reference of its changes), grown
-// as needed and written whole for each draw (a DISCARD: the back end may hand out new storage)
-Buffer9 *d3d9_up_buffer(Device9 *d, int which, const void *src, u32 bytes, u32 format) {
+// as needed. A draw's bytes go after the last draw's (*at: where, a multiple of 4), as an app's own NOOVERWRITE
+// lock would put them: the draws before it in the frame still read theirs. When they no longer fit they go to the
+// start again with a DISCARD (the back end may hand out new storage). Written whole at the start with a DISCARD for
+// every draw, the page made and destroyed a GPU buffer of the buffer's whole size for each draw after a frame's first.
+Buffer9 *d3d9_up_buffer(Device9 *d, int which, const void *src, u32 bytes, u32 format, u32 *at) {
   Buffer9 *b = d->up[which];
   if (!b || b->size < bytes) {
     u32 size = 1u << 16; while (size < bytes) size *= 2;
@@ -612,10 +615,13 @@ Buffer9 *d3d9_up_buffer(Device9 *d, int which, const void *src, u32 bytes, u32 f
     b = (Buffer9 *)GP(com_new("d3d9", which ? &IDirect3DIndexBuffer9_interface : &IDirect3DVertexBuffer9_interface, sizeof(Buffer9)));
     b->o.kind = which ? K_INDEXBUFFER : K_VERTEXBUFFER; b->o.device = d; b->o.refs = 1;
     b->usage = USAGE_DYNAMIC; b->pool = POOL_DEFAULT; b->size = size; b->bits = calloc(1, size);
-    d->up[which] = b;
+    d->up[which] = b; d->up_end[which] = 0;
   }
+  u32 from = (d->up_end[which] + 3) & ~3u, fits = from && from + bytes <= b->size;
+  if (!fits) from = 0;
   b->format = format;
-  memcpy(b->bits, src, bytes); b->dirty++;
-  d3d9_gpu_buffer_locked(b, 0, bytes, LOCK_DISCARD);
+  memcpy(b->bits + from, src, bytes); b->dirty++;
+  d3d9_gpu_buffer_locked(b, from, bytes, fits ? LOCK_NOOVERWRITE : LOCK_DISCARD);
+  d->up_end[which] = from + bytes; *at = from;
   return b;
 }

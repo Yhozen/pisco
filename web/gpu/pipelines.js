@@ -29,8 +29,8 @@ export function pipelinePolicy(v) {
 }
 
 // The counters, in both back ends' stats (stats.pipes). made: pipelines asked of the device (in Node: the different
-// ones drawn with), of them compute, and failed; asked: made at a draw's request; scouted: asked for ahead of their
-// draws, from the rest of a list; waits and waited: the times the ring waited for pipelines (or their shaders) and
+// ones drawn with), of them compute, and failed; asked: made at a draw's request, or not made yet when their draw
+// came (explicit.js); scouted: asked for ahead of their draws, from the rest of a list, and made by then; waits and waited: the times the ring waited for pipelines (or their shaders) and
 // the milliseconds in all, longest the longest; skipped: draws not drawn as their pipeline was not made (a policy but
 // wait), skippedSeen of them inside an occlusion query, which counts them as seen; modules: shader modules made, modulesAgain of them made
 // again after they were let go (KeptModules), modulesCollected: those the browser then freed, collections: the times one was
