@@ -60,9 +60,9 @@ load = ["AnselSDK64.dll"]
 [quirks]
 # At its start the game has the thread pool make its list of installed languages, and mounts its archives without waiting
 # for it. A thread takes about 6 ms to start in the page, so the list was always late, the archives with the English
-# speech were left out and nobody was heard. With this the call that gives the task returns when the list is made: 5.7 to
+# speech were left out and nobody was heard. With this the call that gives the task returns when the list is made: 6.4 to
 # 6.9 ms, measured in ten starts in Chrome on an M1, so 100 leaves room for a slower computer. The game gives two such
-# tasks, both at its start.
+# tasks, both at its start; the second took 5.7 to 6.4 ms.
 pool_work_first = 100
 
 [hints.pisco]

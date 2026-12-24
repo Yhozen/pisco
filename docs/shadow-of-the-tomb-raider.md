@@ -175,8 +175,8 @@ Music and effects played, mouths moved, and nobody was heard. The game had left 
   ends in `SubmitThreadpoolWork`). It mounts the base archives at once (0x14062271a), and waits for the task only at the
   end of the function.
 - In the page the list was always late. The game went past the English archives within 1.4 ms of giving the task. The
-  task's thread needs 5.5 to 6.7 ms before its first instruction (26 tasks in 13 starts), most of it to make its
-  WebAssembly instance. The task itself takes 0.6 ms, once 1.2.
+  task's thread took 5.5 to 6.7 ms to its first instruction (26 tasks in 13 starts; 4.1 to 6.6 in the three starts under
+  load below), most of it to make its WebAssembly instance. The task itself takes 0.6 ms, once 1.2.
 - So `bigfile_alltxt_english_allplt.000.tiger` and `bigfile_english_allvo_allplt.000.tiger` were asked for and never
   read. The archives of the three updates are mounted later, when the list is full: the menu's texts are English for that
   reason.
@@ -193,20 +193,23 @@ the game looks at it. Measured in headless Chrome on the M1, each start with a n
 | with it | 10 | 10 |
 | with it, and 16 busy processes on the 8 cores | 3 | 3 |
 
+These starts, and the run below, were of a build that also logged the times of each task. The code as committed, without
+those lines, was started three times more, and each start read both archives.
+
 - The game gives two such tasks, both in the first seconds. In the ten starts the call for the first took 6.4 to 6.9 ms,
   for the second 5.7 to 6.4 ms, and with the busy processes 4.2 to 6.7 ms. None ran into the 100 ms, which leave
   room for a slower computer.
 - No other piece of work was given in a run of 11 minutes (35,000 frames): the menu, a new game, the first film, the
-  crawl out of the rocks and the way to the first wall. So it costs a start 12 to 13 ms and play nothing: at the first
-  prompt in the rocks it ran at 42.5 frames a second, and two earlier builds without the quirk at 41 to 42. Later parts
-  of the game were not counted.
+  crawl out of the rocks and the way to the first wall. So it costs a start 12 to 13 ms and that play nothing. Later
+  parts of the game were not counted.
 - That run's sound was recorded from the first second. In the film and after it the spectrograms show voices where a run
   without the fix shows none, at the same moments of the film and of the same shape as in a run in which each start
   of a thread held the thread that asked for it for 30 ms. Nobody has listened to it.
 
 **In a build without it**: in the main menu, Options, Audio and Languages, set Text Language to another language, confirm,
 and set it back to English the same way. The game mounts its archives again, now with the list full, and a new game has
-speech. It holds until the game is closed: the archives are mounted anew at each start.
+speech. It should hold only until the game is closed, since the archives are mounted anew at each start; a second start
+after it was not tried.
 
 ## Not known
 
