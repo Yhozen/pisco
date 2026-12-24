@@ -305,8 +305,8 @@
 #              once, the draws with one told from the others
 #   pipelines  tests/pipelines.mjs: web/gpu/pipelines.js without a GPU: the policies for a draw whose pipeline is not
 #            made (wait, skip, a budget a frame), a frame's budget, the pipelines' record (written, read back, added
-#            up, most used first), the warm-up's order, concurrency and counters, the null back end's count (a
-#            resource destroyed forgotten); and
+#            up, most used first), the warm-up's order (those met first first), concurrency and counters, the null back
+#            end's count (a resource destroyed forgotten); and
 #            web/gpu/layouts.js: whose pipelines get a layout of our own, its entries, when WebGPU's own is taken
 #   folded   tests/folded.mjs: every record in docs/folded.md names its full text at a commit (found there when the
 #            commit is in this clone), every link to a record finds one, and no Markdown link points to a missing page

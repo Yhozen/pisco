@@ -501,7 +501,9 @@ time (`web/gpu/pipelines.js`; [rendering.md](../rendering.md#pipelines)). A reci
   ([above](#an-input-the-vertex-shader-does-not-give)), and `|c=<register>,...` when constant buffers of its are read as
   storage buffers, in a vertex shader too ([rendering.md](../rendering.md#constants)). The order is `b`, `a`, `f`, `e`,
   `o`, `i`, `c`, `s`.
-- The lines are most used first, then first met first. A host keeps at most 16,384.
+- The lines are most used first, then first met first. A host keeps at most 16,384. In a record of several runs,
+  `first` is the lowest any of them had. A host that makes the pipelines ahead may take them in any order; the page
+  makes those met first first (`first`).
 
 It holds no shader and nothing of the app but its shaders' digests and the state its draws were made with (formats,
 blending, depth, the vertex layout). A host must skip a line it cannot read, and a pipeline whose shaders it does not
