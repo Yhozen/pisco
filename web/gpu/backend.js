@@ -202,6 +202,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   const inflight = new Set();
   const stats = { executes: 0, draws: 0, presents: 0, segments: 0, parts: 0, turns: 0, cuts: 0, readbacks: 0, errors, skipped: {}, settled: () => Promise.all([...inflight, saveRecord(true)]), scale, aniso, frameGaps: { longest: 0, over50: 0, over250: 0 },
     scaled: { targets: 0, depthAlts: 0, writes: 0, reads: 0 },   // (the render scale: targets drawn larger, and what was done for them)
+    compute: { dispatches: 0, passes: 0 },   // (dispatches, and the compute passes they are in)
+    computeLine: () => (stats.compute.dispatches ? `gpu compute: ${stats.compute.dispatches} dispatches in ${stats.compute.passes} passes` : ''),
     // (textures copied for shaders that read or write them as WebGPU does not: texelsOf, bitsAs, numbersAs; and level by level depthAsFloat, floatAsDepth)
     copies: { texels: { copies: 0, bytes: 0 }, bits: { copies: 0, bytes: 0 }, numbers: { copies: 0, bytes: 0 }, floats: { copies: 0, bytes: 0 }, depths: { copies: 0, bytes: 0 } },
     copiesLine: () => {
@@ -1249,7 +1251,10 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       pass = null; passKey = ''; passSize = null; passFormats = null; passDepth = null; passSamples = 1; qs = null; qn = 0;
     };
     begin();
-    const endPass = () => { if (pass) { pass.end(); pass = null; passKey = ''; if (passUse.size) passUse.clear(); } };
+    // (one pass is open at a time: a render pass, or computePass, which the dispatches that follow each other share.
+    // computePl, computeSet: the pipeline and the groups it has)
+    let computePass = null, computePl = null; const computeSet = [];
+    const endPass = () => { if (pass) { pass.end(); pass = null; passKey = ''; if (passUse.size) passUse.clear(); } else if (computePass) { computePass.end(); computePass = null; } };
     // what the segment reads of a buffer in guest memory (offset, bytes; undefined: all of it)
     // (the range asked last is not listed again: a draw after draw asks for the same vertex buffer's)
     // (uploads: the buffers the segment reads; r.uses: the ranges it reads of one, first and past the last byte, whole
@@ -1973,24 +1978,26 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     };
     // the textures of a kind ('srv', 'uav') a stage's bindings are, for the debug aids
     const texturesOf = (stage, bgs, kind) => (stage?.info.resources || []).filter((b) => b.kind === kind && viewOf.has(bgs.groups?.[b.group]?.get(b.binding))).map((b) => { const i = viewOf.get(bgs.groups[b.group].get(b.binding)); return { name: `${kind === 'uav' ? 'u' : 't'}${b.register}`, r: i.r, mip: i.mip, slice: i.slice }; });
-    // a dispatch: its own compute pass, bound through the compute root signature (bind point 1)
+    // a dispatch, bound through the compute root signature (bind point 1). It goes into the open compute pass when nothing
+    // but dispatches was recorded since that began: WebGPU keeps the order of what the dispatches of a pass write and read
     const dispatch = async (a, indirect) => {
       const p = psos.get(st.pso); if (!p || p.kind !== 1) return skip('no compute pipeline state');
       if (indirect && !argsBuffer(indirect, 12)) return skip('an indirect dispatch without its buffer');
       const pl = await computePipeline(p, await storageFormats(p), await texelFormats(p, 1)); if (!pl) return skip('no compute pipeline', await missing(p));
-      endPass(); flushClears();
+      if (pass || clears.size) { endPass(); flushClears(); }
       const bgs = bindGroups(pl, 1); if (!bgs) return skip(lack);
       if (checked.any && checked.has(bgs)) return skip('a bind group WebGPU refused');
-      const texels = texelUse;
+      const texels = texelUse; if (texels.length) endPass();   // (they are copied to and fro outside of a pass)
       for (const t of texels) {
         if (t.gen !== (t.r.gen ?? 0)) { enc.copyTextureToBuffer(t.texture, t.rows, t.extent); countCopy('texels', t.last); }
         enc.clearBuffer(t.words.buffer, t.last, 4);   // (what is outside the texture reads as 0)
       }
-      const cp = enc.beginComputePass(); cp.setPipeline(pl);
-      if (bgs.cbs) cp.setBindGroup(bgs.cbs.group, bgs.cbs.leaf.bg, bgs.cbs.off, 0, bgs.cbs.list.length);
-      for (let j = 0; j < bgs.length; j += 2) cp.setBindGroup(bgs[j], bgs[j + 1]);
+      if (!computePass) { computePass = enc.beginComputePass(); computePl = null; computeSet.length = 0; stats.compute.passes++; }
+      const cp = computePass; if (computePl !== pl) cp.setPipeline(computePl = pl);
+      if (bgs.cbs) { cp.setBindGroup(bgs.cbs.group, bgs.cbs.leaf.bg, bgs.cbs.off, 0, bgs.cbs.list.length); computeSet[bgs.cbs.group] = null; }
+      for (let j = 0; j < bgs.length; j += 2) if (computeSet[bgs[j]] !== bgs[j + 1]) cp.setBindGroup(bgs[j], computeSet[bgs[j]] = bgs[j + 1]);
       if (indirect) cp.dispatchWorkgroupsIndirect(indirect[0].gpu, indirect[1]); else cp.dispatchWorkgroups(a[0], a[1], a[2]);
-      cp.end(); stats.dispatches = (stats.dispatches || 0) + 1;
+      stats.compute.dispatches++; if (texels.length || scan?.active(presents)) endPass();
       for (const t of texels) { enc.copyBufferToTexture(t.rows, t.texture, t.extent); wroteTexture(t.r); t.gen = t.r.gen; countCopy('texels', t.last); }
       if (scan?.active(presents)) scan.after(enc, presents, `cs ${pl.stages[0].digest.slice(0, 8)}`, texturesOf(pl.stages[0], bgs, 'uav'), texturesOf(pl.stages[0], bgs, 'srv'));
     };
