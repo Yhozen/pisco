@@ -20,6 +20,14 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <p>On a first visit, the page makes the pipelines that earlier runs of a game used while the game starts. It made the most used
 ones first, so some of the menu's came near the end of the list. It now makes them in the order the game first met them.</p>
 
+<h3>Three small Windows calls that were missing <span class="d">2026-12-24</span><span class="tag">PR #535</span></h3>
+<p><code>CharLowerW</code>, <code>VerifyVersionInfoA</code> and <code>_mbspbrk</code> answered 0 whatever they were asked. They now do what Microsoft documents,
+in 32-bit and 64-bit programs. The first brought <code>CharUpperW</code> and the two forms for a buffer with it.
+<code>CharLowerW</code> and <code>CharUpperW</code> change the letters of ASCII and Latin-1 only: Greek, Cyrillic and Polish ones stay as they
+are.
+<code>VerifyVersionInfoA</code> is one comparison with <code>VerifyVersionInfoW</code>, so the two cannot disagree. Shadow of the Tomb Raider
+calls all three at its start. It ran without them, and nothing in its play changes.</p>
+
 <h3>Direct3D 9: a present waits for the display <span class="d">2026-12-24</span><span class="tag">PR #528</span></h3>
 <p>A Direct3D 9 game that asks to be held to the display now is: <code>Present</code> waits for the vertical blank by the
 presentation interval of the game's device. Nothing held it before.</p>
