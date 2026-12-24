@@ -357,6 +357,7 @@ Behaviour of the system that one app depends on and others must not get.
 |---|---|---|
 | `vsync` | `"forced"` | every present waits for the display's next vertical blank (`run.display`'s refresh), whatever interval the app asked for: a driver's "vertical sync: force on". Without it a present waits as the app asked ([Windows](platforms/windows.md#a-present-and-the-display)). For an app that asks for no wait and whose timing breaks at a high frame rate (Narbacular Drop's timer counts a frame shorter than a millisecond as 9 ms), or that then runs as fast as the machine lets it (San Andreas with its frame limiter off). `base/windows-x86`'s Direct3D 9; refused on other bases. No wait on a virtual clock, where a frame is its time already |
 | `longest_frame` | milliseconds, 1 to 1000 | the most of the host's clock that passes for the app between two presented frames. What a frame takes beyond it did not pass: not on any clock the app reads, and not for its sound ([Windows](platforms/windows.md#the-time-between-two-frames)). For an app that counts no more than so much of its own time for a frame while another part of it follows the real clock, so that long frames set the two apart (BioShock Remastered's opening: the player drowns). The Windows bases; refused on other bases. Nothing on a virtual clock, where a frame is its time already |
+| `pool_work_first` | milliseconds, 1 to 1000 | a call that gives work to the thread pool (`SubmitThreadpoolWork`, `TrySubmitThreadpoolCallback`, `QueueUserWorkItem`) returns when the work's callback has returned, or after this much time, whichever comes first ([Windows](platforms/windows.md#work-given-to-the-thread-pool)). For an app that gives work and then looks at what it makes without waiting for it, so that the outcome is a race (Shadow of the Tomb Raider's list of installed languages, without which nobody speaks). The Windows bases; refused on other bases. The time is the host's, also where `longest_frame` holds the clock; on a virtual clock it is that clock's |
 | `heap_fill` | a byte, 0 to 255 | what a heap block the app did not ask to be zeroed holds, below 0x7F000 bytes into it (Windows' heap leaves its fill pattern there; above, it gives fresh pages, which are zero). Default: whatever the base's allocator leaves |
 <!-- /quirks -->
 
@@ -423,6 +424,21 @@ each app's runs in its own storage). It goes into the same layer as `shaders/pip
 translations. It holds shader digests and pipeline state only. A host may make its pipelines when the app starts,
 before the app asks for them; one whose shaders are not in the image is passed over. A Direct3D 9 app's has another
 form ([shaders.md](shaders.md#direct3d-9s-record)), and `node tools/d3d9-record.mjs <log>...` writes it.
+
+Each form has one reader. The page reads its own when the app sends its first pipeline state, and only Direct3D 11,
+Direct3D 12 and Vulkan send one: the runtimes of `base/windows-x64` and `base/xbox-series`, and the `d3d11` library
+of `base/windows-x86`. The `d3d9` library of `base/windows-x86` reads Direct3D 9's. That base's `opengl32` draws
+through the same records as Direct3D 9, sends no pipeline state and reads no record. A record that nothing reads is
+shipped for nothing, and every pipeline is still made at its draw. So a builder must refuse a recipe whose file is:
+
+- Direct3D 9's record, when the recipe's base is not `base/windows-x86` or its `libraries` have no `d3d9`;
+- the page's record, when the recipe's base is `base/windows-x86` and its `libraries` have no `d3d11`, or when its
+  base is any other than `base/windows-x64` and `base/xbox-series`;
+- Direct3D 9's record whose first line has anything but the four sizes after `pisco d3d9 pipelines 1`.
+
+A recipe with both `d3d9` and `d3d11` may draw with either (BioShock Remastered asks Direct3D 9 about the adapter
+and draws with Direct3D 11), so either form is taken there. The sizes themselves are the runtime's to judge: it
+leaves a record of another version out and says so in its log.
 
 `[shaders] pipeline_wait` is how long a frame may take, in milliseconds from the last frame shown, while the page
 waits for the pipelines its draws need. Past it, a draw whose pipeline is not made yet is not drawn: that frame

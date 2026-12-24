@@ -13,11 +13,8 @@ static const u64 FT = 133000000000000000ull; // a fixed time for a folder, and a
 
 void rt_file_closed(Object *o) {
   if (!o->vf) return;
-  if (o->delete_on_close) { char p[1024]; snprintf(p, sizeof p, "%s", vfs_file_path(o->vf)); vfs_close(o->vf); o->vf = 0;
-    // vfs paths are already normalised: "mount/a/b"; turn them back into a guest path the VFS accepts
-    char g[1100]; const char *slash = strchr(p, '/'); snprintf(g, sizeof g, "%s:\\%s", !strncmp(p, "game", 4) ? "G" : !strncmp(p, "pls", 3) ? "S" : !strncmp(p, "temp", 4) ? "T" : p, slash ? slash + 1 : "");
-    vfs_remove(g, 0); return; }
-  vfs_close(o->vf); o->vf = 0;
+  if (o->delete_on_close) vfs_close_delete(o->vf); else vfs_close(o->vf);   // (deleted by its path, on whatever drive: vfs.c)
+  o->vf = 0;
 }
 static char *name_w(u64 a) { return a ? rt_narrow(GWSTR(a)) : strdup(""); }
 static Object *file_of(Cpu *c, u64 h) { Object *o = rt_handle_get(h); if (!o || o->type != OBJ_FILE) { SET_LAST_ERROR(6); return 0; } return o; }
@@ -152,12 +149,13 @@ IMP(kernel32, SetFileInformationByHandle) {
   case 4: o->delete_on_close = M8(b) != 0; RET(1); return;                      // FileDispositionInfo
   case 21: o->delete_on_close = (M32(b) & 1) != 0; RET(1); return;              // FileDispositionInfoEx
   case 3: case 22: {                                                             // FileRenameInfo(Ex)
+    // FILE_RENAME_INFO: the flags, a root folder's handle (not read), the name's size in bytes, the name: the size is
+    // after two pointer-sized places (at 16 for a 64-bit program, at 8 for a 32-bit one). The file is renamed by its
+    // path, on whatever drive (vfs.c)
     int replace = cls == 3 ? M8(b) != 0 : (M32(b) & 1) != 0;
-    u32 len = M32(b + 16) / 2; wchar16 *w = calloc(len + 1, 2); memcpy(w, (void *)GP(b + 20), 2ull * len);
+    u64 at = b + 2 * PTR_SIZE; u32 len = M32(at) / 2; wchar16 *w = calloc(len + 1, 2); memcpy(w, (void *)GP(at + 4), 2ull * len);
     char *to = rt_narrow(w); free(w);
-    char from[1100]; const char *p = vfs_file_path(o->vf), *slash = strchr(p, '/');
-    snprintf(from, sizeof from, "%s:\\%s", !strncmp(p, "game", 4) ? "G" : !strncmp(p, "pls", 3) ? "S" : !strncmp(p, "temp", 4) ? "T" : p, slash ? slash + 1 : "");
-    u32 e = vfs_rename(from, to, replace); free(to);
+    u32 e = vfs_rename_open(o->vf, to, replace); free(to);
     if (e) { SET_LAST_ERROR(e); RET(0); } else RET(1);
     return;
   }
@@ -200,45 +198,40 @@ IMP(kernel32, DeleteFileW) { char *n = name_w(ARG(0)); result(c, vfs_remove(n, 0
 IMP(kernel32, DeleteFileA) { result(c, vfs_remove(GSTR(ARG(0)), 0)); }
 IMP(kernel32, MoveFileExW) { char *a = name_w(ARG(0)), *b = name_w(ARG(1)); result(c, vfs_rename(a, b, (ARG(2) & 1) != 0)); free(a); free(b); }
 IMP(kernel32, MoveFileW) { char *a = name_w(ARG(0)), *b = name_w(ARG(1)); result(c, vfs_rename(a, b, 0)); free(a); free(b); }
-IMP(kernel32, CopyFileW) {
-  char *a = name_w(ARG(0)), *b = name_w(ARG(1)); u32 e;
-  VFile *s = vfs_open(a, 0x80000000u, 3, &e), *d = s ? vfs_open(b, 0x40000000u, ARG(2) ? 1 : 2, &e) : 0;
-  int full = 0;   // no room for the copy: ERROR_DISK_FULL
-  if (s && d) { u8 buf[65536]; s64 n; while (!full && (n = vfs_read(s, buf, sizeof buf)) > 0) full = vfs_write(d, buf, (u64)n) < 0; e = 0; }
-  if (s) vfs_close(s); if (d) vfs_close(d);
-  result(c, s && d ? (full ? 112 : 0) : e); free(a); free(b);
+IMP(kernel32, CopyFileW) { char *a = name_w(ARG(0)), *b = name_w(ARG(1)); result(c, vfs_copy(a, b, ARG(2) != 0)); free(a); free(b); }
+// A name made whole as Windows does it (vfs_full), for the runtime's own use (kernel32.c: the path a DLL was loaded
+// by). 0 for a name that is empty or all spaces, or too long.
+int rt_full_path(const char *n, char *out, size_t cap) { return n[strspn(n, " ")] && vfs_full(n, out, cap); }
+// (name, characters, buffer, &file part): a relative name is under the current folder. The file part is the last
+// part's address in the buffer, or 0 for a name that ends in a separator (Microsoft: "If lpBuffer refers to a directory
+// and not a file, lpFilePart receives zero"; the name is not looked for, so a separator is all that says so). An
+// empty name, or one of spaces alone, has no full name: 0, as Windows (ERROR_INVALID_NAME since Windows 7; not on
+// Microsoft's page), and one longer than the runtime's 1100 bytes none either. The W form counts in UTF-16 units, the names being UTF-8 here
+static u32 full_name(Cpu *c, const char *name, char *full, size_t cap) {
+  u32 e = !name[strspn(name, " ")] ? 123 : vfs_full(name, full, cap) ? 0 : 206;   // ERROR_INVALID_NAME, ERROR_FILENAME_EXCED_RANGE
+  if (e) SET_LAST_ERROR(e);
+  return !e;
 }
-// A name made whole as Windows does it: from the current folder, without "." and ".." and doubled separators (vfs_full),
-// and without the dots and spaces it ends with. 0 for an empty name.
-int rt_full_path(const char *n, char *out, size_t cap) {
-  if (!n[strspn(n, " ")]) return 0;
-  char t[1100]; size_t k = strlen(n); if (k >= sizeof t) k = sizeof t - 1;
-  memcpy(t, n, k); t[k] = 0;
-  char *last = t; for (char *p = t; *p; p++) if (*p == '\\' || *p == '/' || *p == ':') last = p + 1;
-  if (strcmp(last, ".") && strcmp(last, "..")) while (t + k > last && (t[k - 1] == '.' || t[k - 1] == ' ')) t[--k] = 0;
-  vfs_full(t, out, cap); return 1;
-}
-// (name, characters, buffer, &file part: where the last name starts, 0 when it ends in a separator)
 IMP(kernel32, GetFullPathNameW) {
-  char *n = name_w(ARG(0)); char full[1100];
-  if (!rt_full_path(n, full, sizeof full)) { RET(0); free(n); return; }
-  u32 len = (u32)strlen(full), cap = (u32)ARG(1);
-  if (len + 1 > cap) { RET(len + 1); free(n); return; }
-  for (u32 i = 0; i <= len; i++) GWSTR(ARG(2))[i] = (u8)full[i];
-  if (ARG(3)) { char *last = strrchr(full, '\\'); MP(ARG(3)) = last && last[1] ? ARG(2) + 2ull * (u64)(last + 1 - full) : 0; }
-  free(n); RET(len);
+  char *n = name_w(ARG(0)); char full[1100]; wchar16 w[1100]; int ok = (int)full_name(c, n, full, sizeof full); free(n);
+  if (!ok) { RET(0); return; }
+  u32 len = (u32)rt_widen(full, w, 1100), cap = (u32)ARG(1), part = len;
+  if (len + 1 > cap) { RET(len + 1); return; }
+  memcpy(GWSTR(ARG(2)), w, 2 * (len + 1));
+  while (part && w[part - 1] != '\\') part--;
+  if (ARG(3)) MP(ARG(3)) = part && part < len ? ARG(2) + 2ull * part : 0;
+  RET(len);
 }
 IMP(kernel32, GetFullPathNameA) {
-  char full[1100];
-  if (!rt_full_path(ARG(0) ? GSTR(ARG(0)) : "", full, sizeof full)) { RET(0); return; }
+  char full[1100]; if (!full_name(c, ARG(0) ? GSTR(ARG(0)) : "", full, sizeof full)) { RET(0); return; }
   u32 need = (u32)strlen(full) + 1;
   if ((u32)ARG(1) < need) { RET(need); return; }
   strcpy(GSTR(ARG(2)), full);
   if (ARG(3)) { char *s = strrchr(GSTR(ARG(2)), '\\'); MP(ARG(3)) = s && s[1] ? ARG(2) + (u64)(s + 1 - GSTR(ARG(2))) : 0; }
   RET(need - 1);
 }
-// (size, buffer): the length, or the size needed with the zero
-IMP(kernel32, GetCurrentDirectoryW) { char d[1024]; vfs_cwd(d, sizeof d); wchar16 *w = rt_widen_guest(d); u32 l = 0; while (w[l]) l++; if (ARG(0) <= l) { free(w); RET(l + 1); return; } memcpy(GWSTR(ARG(1)), w, 2 * (l + 1)); free(w); RET(l); }
+// (size, buffer): the length, or the size needed with the zero; in UTF-16 units
+IMP(kernel32, GetCurrentDirectoryW) { char d[1024]; wchar16 w[1024]; vfs_cwd(d, sizeof d); u32 l = (u32)rt_widen(d, w, 1024); if (ARG(0) <= l) { RET(l + 1); return; } memcpy(GWSTR(ARG(1)), w, 2 * (l + 1)); RET(l); }
 IMP(kernel32, GetCurrentDirectoryA) { char d[1024]; vfs_cwd(d, sizeof d); u32 l = (u32)strlen(d); if (ARG(0) <= l) { RET(l + 1); return; } memcpy(GSTR(ARG(1)), d, l + 1); RET(l); }
 IMP(kernel32, SetCurrentDirectoryW) { char *n = name_w(ARG(0)); result(c, vfs_chdir(n)); free(n); }
 IMP(kernel32, SetCurrentDirectoryA) { result(c, vfs_chdir(GSTR(ARG(0)))); }
@@ -272,7 +265,8 @@ static void fill(u64 b, const Entry *e) {
   u64 t = e->time ? e->time : FT;
   M32(b) = e->dir ? ATTR_DIR : ATTR_NORMAL; M64(b + 4) = t; M64(b + 12) = t; M64(b + 20) = t;
   M32(b + 28) = (u32)(e->size >> 32); M32(b + 32) = (u32)e->size;
-  for (int i = 0; e->name[i] && i < 259; i++) M16(b + 44 + 2ull * (u64)i) = (u8)e->name[i];
+  wchar16 w[260]; size_t l = rt_widen(e->name, w, 260); if (l > 259) l = 259;   // cFileName: the name as UTF-16, as it was given
+  memcpy((void *)GP(b + 44), w, 2 * l);
 }
 static u64 find_first(Cpu *c, const char *spec, u64 out) {
   char dir[1100]; snprintf(dir, sizeof dir, "%s", spec);
@@ -326,11 +320,17 @@ IMP(kernel32, FindClose) { Object *o = rt_handle_get(ARG(0)); if (o && o->view) 
 // ---- ntdll's file calls (Rust's standard library uses them for synchronous I/O) ----
 // (FileHandle, Event, ApcRoutine, ApcContext, IoStatusBlock*, Buffer, Length, ByteOffset*, Key)
 static void io_status(u64 iosb, u32 status, u64 n) { if (iosb) { M64(iosb) = status; M64(iosb + 8) = n; } }
+// NtWriteFile's ByteOffset is where the write starts, in one step with it, and the file's position is after what was
+// written then: a refused write leaves the position where it was (vfs_write_at). Microsoft's page for ZwWriteFile: a
+// high part of -1 with a low part of FILE_WRITE_TO_END_OF_FILE (all ones: VFS_END is that value) starts "at the
+// current end of file", and with FILE_USE_FILE_POINTER_POSITION (all ones but the last bit), as with no ByteOffset,
+// "the current file position offset" is used
+#define NT_USE_POSITION 0xFFFFFFFFFFFFFFFEull
 IMP(ntdll, NtWriteFile) {
   Object *o = rt_handle_get(ARG(0)); u64 buf = M64(R[RSP] + 0x30), len = (u32)M64(R[RSP] + 0x38), off = M64(R[RSP] + 0x40), iosb = ARG(4);
   if (!o || o->type != OBJ_FILE) { RET(0xC0000008u); return; } // STATUS_INVALID_HANDLE
-  if (off && o->vf) *vfs_pos(o->vf) = M64(off);
-  s64 n = o->vf ? vfs_write(o->vf, (void *)GP(buf), len) : rt_file_write(o->fd, (void *)GP(buf), (u32)len);
+  u64 at = off ? M64(off) : NT_USE_POSITION;
+  s64 n = !o->vf ? rt_file_write(o->fd, (void *)GP(buf), (u32)len) : at == NT_USE_POSITION ? vfs_write(o->vf, (void *)GP(buf), len) : vfs_write_at(o->vf, at, (void *)GP(buf), len);
   if (n < 0 && o->vf) { io_status(iosb, 0xC000007Fu, 0); RET(0xC000007Fu); return; }   // STATUS_DISK_FULL: no room for a file that long
   io_status(iosb, 0, n < 0 ? 0 : (u64)n); RET(0);
 }

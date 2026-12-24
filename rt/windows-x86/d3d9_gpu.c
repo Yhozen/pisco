@@ -400,7 +400,7 @@ static u32 sampler(const u32 *st) {
 enum { MAX_VB = 4, MAX_ATTR = 16, MAX_SAMPLERS = 16 };
 typedef struct {
   u32 vs, fs, color_format, depth_format; s32 depth_bias; u32 slope;
-  u8 topology, cull, write_mask, blend, src, dst, op, src_a, dst_a, op_a, depth_compare, depth_write, buffers, attributes, step, pad0;
+  u8 topology, cull, write_mask, blend, src, dst, op, src_a, dst_a, op_a, depth_compare, depth_write, buffers, attributes, step, strip32;   // strip32: a strip drawn with 32-bit indices (GPU_PIPELINE_STRIP32)
   u16 uniform_bytes, sampler_mask;        // sampler N: a texture at binding 1 + 2N (of kind kinds[N]) and its sampler at 2 + 2N
   u16 stride[MAX_VB];
   u8 kinds[MAX_SAMPLERS];
@@ -415,7 +415,7 @@ static u32 pipeline(const PipelineKey *k, u32 drawn) {
   u32 h = 2166136261u; for (size_t i = 0; i < sizeof *k / 4; i++) h = (h ^ ((const u32 *)k)[i]) * 16777619u;
   for (u32 i = 0; i < pipeline_count; i++) if (pipelines[i].hash == h && !memcmp(&pipelines[i].key, k, sizeof *k)) { pipelines[i].drawn |= drawn; return pipelines[i].id; }
   u32 w[GPU_PIPELINE_WORDS + 3 * (1 + 2 * MAX_SAMPLERS) + 2 * MAX_VB + 4 * MAX_ATTR + 3], n = GPU_PIPELINE_WORDS, id = next_id++;
-  u32 head[GPU_PIPELINE_WORDS] = {id, k->vs, k->fs, k->topology, k->cull, 1 /* the front face is the clockwise one */, k->color_format, k->write_mask, k->blend, k->src, k->dst, k->op, k->src_a, k->dst_a, k->op_a,
+  u32 head[GPU_PIPELINE_WORDS] = {id, k->vs, k->fs, k->topology | (k->strip32 ? GPU_PIPELINE_STRIP32 : 0), k->cull, 1 /* the front face is the clockwise one */, k->color_format, k->write_mask, k->blend, k->src, k->dst, k->op, k->src_a, k->dst_a, k->op_a,
     k->depth_format, k->depth_compare, k->depth_write, (u32)k->depth_bias, k->slope, binding_count(k), k->buffers, k->attributes, k->stencil_on};
   memcpy(w, head, sizeof head);
   w[n++] = 0; w[n++] = GPU_BIND_UNIFORM; w[n++] = k->uniform_bytes;
@@ -517,7 +517,11 @@ static void uniforms(const Device9 *d, const FfpVertexKey *vk, FfpUniforms *u) {
   if (s->rs[RS_FOGENABLE]) {
     float start = f32_of(s->rs[RS_FOGSTART]), end = f32_of(s->rs[RS_FOGEND]);
     color_rgba(s->rs[RS_FOGCOLOR], u->fog_color);
-    u->fog[0] = start; u->fog[1] = end; u->fog[2] = end != start ? 1.0f / (end - start) : 0.0f; u->fog[3] = f32_of(s->rs[RS_FOGDENSITY]);
+    // (start and end the same: all in the fog for the vertex's fog. For table fog, which wins over it (pixel_fog) and
+    // reads the same scale: in the fog from that depth on and clear before it, as Wine's tests found Windows drivers,
+    // so a scale that is large, and finite: infinity times the 0 at that depth is no number)
+    u32 table = s->rs[RS_FOGTABLEMODE];
+    u->fog[0] = start; u->fog[1] = end; u->fog[2] = end != start ? 1.0f / (end - start) : table >= 1 && table <= 3 ? 1e30f : 0.0f; u->fog[3] = f32_of(s->rs[RS_FOGDENSITY]);
   }
   if (vk->point) {
     u->point[0] = f32_of(s->rs[RS_POINTSIZE]); u->point[1] = f32_of(s->rs[RS_POINTSIZE_MIN]); u->point[2] = f32_of(s->rs[RS_POINTSIZE_MAX]); u->point[3] = h;
@@ -596,6 +600,8 @@ static void draw_with(Device9 *d, PipelineKey *pkp, const u8 *streams, const Bou
   if (s->rs[RS_FILLMODE] != 3) UNSURE_ONCE("Direct3D 9: fill mode %u is drawn solid", s->rs[RS_FILLMODE]);
   static const u8 topology[7] = {0, 5 /* points: a strip of four vertices for each */, 2, 3, 4, 5, 4 /* fans: indexed lists */};
   pk.topology = topology[type];
+  // (a line strip or a triangle strip drawn with a 32-bit index buffer: the pipeline is made for that width. A fan is a list)
+  pk.strip32 = indexed && (type == PT_LINESTRIP || type == PT_TRIANGLESTRIP) && s->indices && s->indices->format == FMT_INDEX32;
   pk.cull = (u8)(type < PT_TRIANGLELIST ? 0 : s->rs[RS_CULLMODE] == 2 ? 1 : s->rs[RS_CULLMODE] == 3 ? 2 : 0);
   pk.step = type == PT_POINTLIST;
   u32 vb[2 * MAX_VB];
@@ -671,7 +677,8 @@ static void sm_fill(const Device9 *d, const void *ctx, u8 *block) {
   color_rgba(s->rs[RS_FOGCOLOR], u->fx.fog_color);
   u->fx.misc[0] = (float)(s->rs[RS_ALPHAREF] & 255);
   float fog_start = f32_of(s->rs[RS_FOGSTART]), fog_end = f32_of(s->rs[RS_FOGEND]);
-  u->fx.misc[1] = fog_end; u->fx.misc[2] = fog_end != fog_start ? 1.0f / (fog_end - fog_start) : 0.0f; u->fx.misc[3] = f32_of(s->rs[RS_FOGDENSITY]);
+  // (only table fog reads the scale here. Start and end the same: clear before that depth and in the fog from it on, see uniforms())
+  u->fx.misc[1] = fog_end; u->fx.misc[2] = fog_end != fog_start ? 1.0f / (fog_end - fog_start) : 1e30f; u->fx.misc[3] = f32_of(s->rs[RS_FOGDENSITY]);
   u->fx.point[0] = f32_of(s->rs[RS_POINTSIZE]); u->fx.point[1] = f32_of(s->rs[RS_POINTSIZE_MIN]); u->fx.point[2] = f32_of(s->rs[RS_POINTSIZE_MAX]); u->fx.point[3] = h;
   memcpy(u->ps_f, s->ps_float, sizeof u->ps_f);
   for (u32 i = 0; i < 16; i++) { memcpy(u->ps_i[i], s->ps_int[i], 16); u->ps_b[i][0] = s->ps_bool[i] != 0; memcpy(u->vs_i[i], s->vs_int[i], 16); u->vs_b[i][0] = s->vs_bool[i] != 0; }
@@ -832,7 +839,7 @@ static void warm_pipelines(void) {
   }
 }
 static void warm_line(char *line) {
-  char *f[5] = {0}; u32 n = 0; for (char *t = strtok(line, " \r"); t && n < 5; t = strtok(0, " \r")) f[n++] = t;
+  char *f[5] = {0}, *rest; u32 n = 0; for (char *t = strtok_r(line, " \r", &rest); t && n < 5; t = strtok_r(0, " \r", &rest)) f[n++] = t;
   if (n < 2) return;
   if (f[0][0] == 'p') {
     WarmPipeline p; memset(&p, 0, sizeof p); if (n < 4) return;
@@ -1064,12 +1071,9 @@ int d3d9_gpu_stretch(Surface9 *src, const Rect9 *from, Surface9 *dst, const Rect
 void d3d9_gpu_reset(void) { memset(&pass, 0, sizeof pass); memset(&view, 0, sizeof view); }
 
 // ---- the frame's end ----
-// `period`: the present waits for the display, that many microseconds from one to the next (0: it does not). 1: it
-// has waited for the refresh of the display the back end shows it on (rt/gpu_ring.c rt_gpu_refresh_wait)
-int d3d9_gpu_present(Device9 *d, u32 period) {
+void d3d9_gpu_present(Device9 *d, u32 period) {
   u32 mip, id = target(d->back_buffer, &mip);
-  if (!id) return 0;
-  return rt_gpu_refresh_wait(period, rt_gpu_present_at(id, d->frames, 1, period));
+  if (id) rt_gpu_present_every(id, d->frames, 1, period);
 }
 // a session's `shot` step (rt/input.c): the checkpoint line with the Direct3D calls since the last, and the frame
 void rt_session_shot(const char *name, u32 frame) { char title[80]; snprintf(title, sizeof title, "checkpoint %s frame %u", name, frame); d3d9_stats_print(title, 1); d3d9_gpu_shot(name); }
@@ -1079,9 +1083,9 @@ void d3d9_gpu_shot(const char *name) {
   u8 *p = rt_gpu_rec_begin(GPU_R_MARK, (u32)n); memcpy(p, text, (size_t)n); rt_gpu_rec_end();
 }
 void d3d9_gpu_stats(void) {
-  // (what the presents that wait for the display waited for: tests/gfx/d3d9-interval.sh reads the line)
-  u32 waited, late; rt_gpu_refresh_waits(&waited, &late);
-  rt_log("Direct3D 9: of the presents that wait for the display, %u waited for a refresh of the page's, %u were late for theirs and did not, %u waited by the clock", waited, late, rt_clock_vblank_waits());
+  // (tests/gfx/d3d9-interval.sh reads the line)
+  u32 refresh, clock; rt_clock_frame_waits(&refresh, &clock);
+  rt_log("Direct3D 9: of the presents that wait for the display, %u waited until a refresh of the page's, %u by the clock", refresh, clock);
   if (!rt_gpu_ring) return;
   rt_log("== Direct3D 9 on the GPU: %u vertex shaders, %u fragment shaders, %u pipelines, %u samplers; %llu draws (%llu left out) in %llu passes; %u buffers, %llu writes, %llu bytes (%llu not sent: unchanged); %u textures, %llu writes, %llu bytes; %llu bytes of uniforms; %llu read-backs",
          vertex_shader_count, fragment_shader_count, pipeline_count, sampler_count, stat.draws, stat.skipped, stat.passes, stat.buffers, stat.buffer_writes, stat.buffer_bytes, stat.buffer_bytes_kept, stat.textures, stat.texture_writes, stat.texture_bytes, stat.uniform_bytes, stat.readbacks);

@@ -6,7 +6,8 @@
 //      published app (tools/publish.sh --list) is in parts.toml
 //   2. tools/parts.mjs annotate on an image of its own making: the manifest gets the annotations, index.json names it
 //   3. the catalogue tools/catalogue.mjs writes (the official recipes; no listed source is fetched) is what
-//      docs/spec/catalogue.schema.json says, and pisco search (with no checkout) reads it
+//      docs/spec/catalogue.schema.json says, each app's checked.tests is a step of tests/run.sh (the schema takes any
+//      string there), and pisco search (with no checkout) reads it
 //   4. a listing (recipes/<app>/listing.toml) is read strictly: a wrong one is refused, saying why
 // Environment: PISCO (a built pisco; tools/publish.sh --list builds one otherwise), PISCO_RELEASED (another pisco
 // whose search is tried too: a release's, bin/pisco of its kit).
@@ -176,6 +177,10 @@ let catalogueApps = 0;
       hello32: false, desire: false, 'ez-asteroids': false, daggerfall: false, doom: false, cowsay: false }))
       if (tab[app] !== want) fail(`index.json: ${app}: in_tab is ${tab[app]}, ${want} expected`);
     catalogueApps = index.apps.length;
+    // checked.tests are steps of tests/run.sh (docs/spec/catalogue.md): its script's case labels. docs/status.md's
+    // last column gives them, each word in backticks, so a file's path written so there would be listed as a step
+    const steps = new Set([...fs.readFileSync(path.join(root, 'tests/run.sh'), 'utf8').matchAll(/^ *([a-z0-9|-]+)\)/gm)].flatMap((m) => m[1].split('|')));
+    for (const a of index.apps) for (const t of a.checked?.tests ?? []) if (!steps.has(t)) fail(`index.json: ${a.app}: checked.tests has ${JSON.stringify(t)}, which is no step of tests/run.sh (docs/status.md#levels: the last column names steps only)`);
     const cow = index.apps.find((a) => a.app === 'cowsay');
     if (cow?.measured?.first_seconds !== 1.5 || cow?.download?.files !== 2 || cow?.media?.poster !== `/media/cowsay/${version}/poster.txt` || !fs.existsSync(path.join(tmp, 'site', cow.media.poster))) fail(`index.json: cowsay's measurement is not what was recorded: ${JSON.stringify({ measured: cow?.measured, download: cow?.download, media: cow?.media })}`);
     for (const a of index.apps) if (apps[a.app] && a.licences !== licenceOf(a.parts.map((p) => p.licence))) fail(`index.json: ${a.app}: its licences are not its parts'`);

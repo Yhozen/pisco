@@ -19,17 +19,9 @@ void rt_gpu_kick(void);
 void rt_gpu_rec_words(u32 op, const u32 *w, u32 n);
 // GPU_R_PRESENT, then waits while more than two frames are in flight
 void rt_gpu_present(u32 resource, u64 token, u32 interval);
-// The same for a present that waits for the display, `period` microseconds from one to the next (0: it does not).
-// Returns the present's number (the first is 1).
-u32 rt_gpu_present_at(u32 resource, u64 token, u32 interval, u32 period);
-// The wait of such a present, after it (`number`: what rt_gpu_present_at returned). 1: the back end sees the
-// refreshes of a display a whole number of times as fast as the app asks (GPU_H_REFRESH_US), and this has waited for
-// the one the frame is on the display at (not at all when the frame is late for it). 0: there is none, and the
-// caller waits by the clock (rt/clock.c rt_clock_vblank_wait).
-int rt_gpu_refresh_wait(u32 period, u32 number);
-// How many such presents have waited for their refresh, and how many did not, late for it (a test reads them:
-// Direct3D 9's statistics).
-void rt_gpu_refresh_waits(u32 *waited, u32 *late);
+// ... of an app that waits for the display: a frame every `period` microseconds (0: it does not). The caller then
+// waits, rt_clock_frame_wait
+void rt_gpu_present_every(u32 resource, u64 token, u32 interval, u32 period);
 // returns once the back end has consumed every record and written what they ask of guest memory (nothing if the ring was never opened)
 void rt_gpu_drain(void);
 u32 rt_gpu_settled(void);                   // the position in the ring up to which it has (GPU_H_SETTLED)

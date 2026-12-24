@@ -34,25 +34,23 @@
 // time: the back end waits before it reads on. A back end without it (SETTLES 0) has written it all when the tail moves.
 #define GPU_H_SETTLES 8
 #define GPU_H_SETTLED 9
-// The display, as a back end that shows the frames on one sees it (a page: web/gpu/refresh.js). REFRESH_US: what one
-// refresh of it takes, in microseconds, 0 while the back end knows of none (Node; a page that is not shown, or that
-// has only just started). REFRESHES: a count of them. PACED: the number of the last present that waits for the
-// display (GPU_R_PRESENT's period; the first present is 1) the back end has come to, and PACED_AT, written before
-// it: the count of refreshes at which that frame is on the display, which is when its present returns (or a count
-// already past: the frame came after its refresh, or the display is not a whole number of times as fast as the
-// present asks, and its present does not wait for one). The back end wakes those who wait on REFRESHES and on PACED.
-// A front end whose present waits for the display reads them (rt/gpu_ring.c rt_gpu_refresh_wait); a back end that
-// does not know these words leaves them 0, and the present waits by the clock, as before them.
-#define GPU_H_REFRESH_US 10
-#define GPU_H_REFRESHES 11
-#define GPU_H_PACED 12
-#define GPU_H_PACED_AT 13
 #define GPU_ANSWERS_DUE 16
 // What the back end's device can do, set before it reads the first record (so it is there once any record was read:
 // rt_gpu_drain); 0 from a back end that does not say
 #define GPU_H_FEATURES 10
 // textures of the block-compressed formats, BC1 to BC7 (WebGPU's texture-compression-bc)
 #define GPU_FEATURE_BC 1
+// The display's refreshes, from a back end that shows the frames on one and sees them (a page: web/gpu/refresh.js):
+// what one takes, in microseconds (0: none are seen), and when the last one was, on the runtime's clock
+// (host_now_us, its low 32 bits). A present that waits for the display ends its wait at one (rt/clock.c)
+#define GPU_H_REFRESH_US 11
+#define GPU_H_REFRESH_AT 12
+// how many presents the front end has written: a back end that holds one for the display draws it at once when
+// another is there already
+#define GPU_H_MADE 13
+// (The records begin after the header, at GPU_H_WORDS, on both sides: 14 and 15 are free, and a word more than that
+// moves the records for every module and page built before. Each word has a place of its own: tests/refresh.mjs reads
+// this list.)
 #define GPU_H_WORDS 16
 
 // The ids in the records (resources, root signatures, pipeline states) are the front end's that makes them, each front
@@ -134,9 +132,9 @@
 #define GPU_R_SIGNAL 6
 // fence guest address lo, value lo, value hi, fence address hi: later records wait for it
 #define GPU_R_WAIT 7
-// resource id, frame token lo, token hi, sync interval; then, from a front end that knows it, the period: the
-// microseconds from one frame to the next of a present that waits for the display (0: it does not). A back end that
-// sees its display's refreshes gives each such frame one of them, and says which (GPU_H_PACED)
+// resource id, frame token lo, token hi, sync interval, period: the microseconds a frame of a present that waits for
+// the display takes (0, or a record of 4 words: it does not wait). A back end that sees the display's refreshes gives
+// each such frame one of its own
 #define GPU_R_PRESENT 8
 // a mark for traces: bytes of text follow. "shot <name>": the page saves the frame presented last under that name
 #define GPU_R_MARK 9
@@ -152,7 +150,9 @@
 // id, address mode u, v, w (1 repeat, 2 mirror, 3 clamp), magnification filter, minification filter, mip filter
 // (0 nearest, 1 linear), largest anisotropy, largest level of detail (float bits)
 #define GPU_R_SAMPLER 11
-// id, vertex shader id, fragment shader id, topology (GPU_L_TOPOLOGY's numbers: 1 points ... 5 triangle strip),
+// id, vertex shader id, fragment shader id, topology (GPU_L_TOPOLOGY's numbers: 1 points ... 5 triangle strip; with
+// GPU_PIPELINE_STRIP32, a strip whose indexed draws have 32-bit indices: in WebGPU the width of a strip's indices is
+// the pipeline's, and a draw with the other width is refused with its whole pass),
 // cull (0 none, 1 front, 2 back), front face (0 counter-clockwise, 1 clockwise),
 // colour target format (DXGI; 0: none), colour write mask, blending on, source, destination, operation, and the
 // same three for alpha,
@@ -167,6 +167,7 @@
 // The bind layout is exactly these bindings: a draw gives one resource for each, in this order.
 #define GPU_R_PIPELINE 12
 #define GPU_PIPELINE_WORDS 24
+#define GPU_PIPELINE_STRIP32 0x100
 #define GPU_BIND_UNIFORM 1
 #define GPU_BIND_TEXTURE_2D 2
 #define GPU_BIND_TEXTURE_3D 3

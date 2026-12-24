@@ -189,10 +189,14 @@ IMP(ucrtbase, _strnicmp) { RET((s64)strncasecmp(GSTR(ARG(0)), GSTR(ARG(1)), (siz
 IMP(ucrtbase, putchar) { char ch = (char)ARG(0); rt_file_write(1, &ch, 1); RET((u8)ch); }
 IMP(ucrtbase, atof) { double v = atof(GSTR(ARG(0))); DRET(v); }
 IMP(ucrtbase, _mkdir) { u32 e = vfs_mkdir(GSTR(ARG(0))); RET(e && e != 183 ? -1 : 0); }
-// 0, or -1 and errno from the system's error, as the UCRT maps it: ENOENT, EACCES, EEXIST, else EINVAL
+// 0, or -1 and errno from the system's error, as the UCRT maps it: ENOENT, EACCES, EEXIST, ENOTEMPTY, else EINVAL.
+// Microsoft, of _rmdir: "ENOTEMPTY: Given path isn't a directory, the directory isn't empty, or the directory is
+// either the current working directory or the root directory" and "EACCES: A program has an open handle to the
+// directory". A folder that holds something is ERROR_DIR_NOT_EMPTY (145) here; the current folder is a sharing
+// violation (32), which the UCRT is known to map to EACCES (the page names both for it: unsure)
 static s64 file_result(Cpu *c, u32 e) {
   if (!e) return 0;
-  M32(THREAD(c)->teb + TEB_ERRNO) = e == 2 || e == 3 ? 2 : e == 5 ? 13 : e == 80 || e == 183 ? 17 : 22;
+  M32(THREAD(c)->teb + TEB_ERRNO) = e == 2 || e == 3 ? 2 : e == 5 || e == 32 ? 13 : e == 80 || e == 183 ? 17 : e == 145 ? 41 : 22;
   return -1;
 }
 // the wide forms: the name as UTF-8, as the kernel32 W functions take it

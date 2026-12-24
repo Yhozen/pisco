@@ -1,0 +1,112 @@
+DirectSoundCreate8: 0x0
+a primary buffer with DSBCAPS_CTRL3D: 0x0
+its IDirectSound3DListener: 0x0
+the primary buffer's IDirectSound3DBuffer: 0x80004002
+IDirectSound3DBuffer of a buffer made without DSBCAPS_CTRL3D: 0x80004002
+IDirectSound3DListener of a 3D buffer that is not the primary one: 0x80004002
+a new listener: 0x0, at (0, 0, 0), velocity (0, 0, 0), front (0, 0, 1), top (0, 1, 0), distance factor 1, rolloff 1, Doppler 1
+a new 3D buffer: 0x0, at (0, 0, 0), velocity (0, 0, 0), cone 360 and 360 degrees toward (0, 0, 1), outside volume 0, distances 1 to 1000000000, mode 0
+the primary buffer and its listener held. QueryInterface IDirectSoundBuffer: the buffer, then Release: 1
+the same asked of the listener: the buffer, then Release: 1
+the listener's AddRef: 2, Release: 1
+a 3D buffer and its IDirectSound3DBuffer held. The 3D interface's AddRef: 2, Release: 1
+Release of the buffer while it plays, a unit ahead: 0
+3400 Hz: it went on playing, its own loudness. Through the 3D interface, still held, SetPosition: 0x0, SetVelocity: 0x0
+Release of the buffer once more, though it is not held: 0
+the 3D interface after it: GetMode 0x0, mode 0
+6800 Hz: since then 2 ahead and nearing at half the speed of sound: half, heard an octave up
+QueryInterface IDirectSoundBuffer of the 3D interface: 0x0, the buffer
+Release of the buffer: 0, then of the 3D interface: 0
+a buffer and its IDirectSoundNotify held. The notify interface's AddRef: 2, Release: 1
+Release of the notify interface: 0, then of the buffer: 0
+DirectSoundCreate8's device, DSBCAPS_CTRL3D with 2 channels: 0x80070057
+DirectSoundCreate8's device, DSBCAPS_CTRL3D | DSBCAPS_CTRLPAN: 0x80070057
+CoCreateInstance(CLSID_DirectSound8)'s device, DSBCAPS_CTRL3D with 2 channels: 0x80070057
+CoCreateInstance(CLSID_DirectSound8)'s device, DSBCAPS_CTRL3D | DSBCAPS_CTRLPAN: 0x80070057
+CoCreateInstance(CLSID_DirectSound8)'s device, DSBCAPS_CTRL3D with 1 channel: 0x0
+DirectSoundCreate's device, DSBCAPS_CTRL3D with 2 channels: 0x0
+DirectSoundCreate's device, DSBCAPS_CTRL3D | DSBCAPS_CTRLPAN: 0x0
+the listener, its rolloff factor set to 3 before, after that device's release: 0x0, at (0, 0, 0), velocity (0, 0, 0), front (0, 0, 1), top (0, 1, 0), distance factor 1, rolloff 3, Doppler 1
+400 Hz: a unit ahead, its least distance: its own loudness
+500 Hz: 2 ahead: half
+600 Hz: 4 ahead, a rolloff factor of 2: a seventh
+700 Hz: 4 ahead, a least distance of 2: half
+a buffer made with DSBCAPS_MUTE3DATMAXDISTANCE: GetCaps has the flag
+800 Hz: with the flag, a greatest distance of 4, 4 ahead: a quarter
+900 Hz: with the flag, 5 ahead: silence
+there, played once, a notification in its middle: 0x0; 80 ms later it is set
+200 ms later its status is 0, its play position 0
+1000 Hz: with the flag, back to 3 ahead: a third
+1100 Hz: without the flag, a greatest distance of 4, 50 ahead: a quarter, as at 4
+1200 Hz: a unit to the right: the right speaker alone
+1300 Hz: a unit to the left: the left speaker alone
+1400 Hz: ahead and to the right, 45 degrees: more on the right
+1500 Hz: the listener turned to face +x, the source a unit along -z: the right speaker alone
+1600 Hz: DS3DMODE_HEADRELATIVE, the listener elsewhere and turned, a unit to its left: the left speaker alone
+1700 Hz: DS3DMODE_DISABLE, far to the right: both speakers, its own loudness
+1800 Hz: a cone of 90 and 180 degrees turned away, outside volume -600: half
+1900 Hz: the cone toward the listener: its own loudness
+GetConeAngles: 90 and 180, GetConeOutsideVolume: -600
+2000 Hz: 2 ahead and nearing at 240 a second: half, and heard an octave up, at 4000 Hz
+2100 Hz: the same with a Doppler factor of 0: no shift
+2200 Hz: the same with DS3DMODE_DISABLE: no shift, its own loudness
+2300 Hz: a unit ahead, a position 4 ahead deferred: still its own loudness
+GetPosition says the deferred one: (0, 0, 4)
+2400 Hz: after an immediate setting of another of the buffer's values: still its own loudness
+2500 Hz: after CommitDeferredSettings: 4 ahead, a quarter
+2600 Hz: the listener's position 2 nearer deferred, then an immediate setting of another of its values: still a quarter
+2700 Hz: after CommitDeferredSettings: 2 away, half
+2800 Hz: a deferred position of the listener's overwritten by an immediate one, then committed: 4 away, a quarter
+SetPosition(not a number, 0, 0): 0x0, GetPosition: (no number, 0, 0)
+SetVelocity(0, infinite, 0): 0x0, GetVelocity: (0, infinite, 0)
+SetConeOrientation(0, 0, not a number): 0x0, GetConeOrientation: (0, 0, no number)
+the listener's SetPosition(not a number, three times): 0x0, GetPosition: (no number, no number, no number)
+the listener's SetVelocity(0, 0, not a number): 0x0, GetVelocity: (0, 0, no number)
+2820 Hz: after the five, as before them: 2 ahead, the cone turned away: a quarter, heard an octave up, at 5640 Hz
+the buffer's SetAllParameters, 4 ahead, its velocity and its cone's direction as they were set: 0x0, GetAllParameters: at (0, 0, 4), velocity (0, infinite, 0), cone toward (0, 0, no number)
+the listener's SetAllParameters, a rolloff factor of 2, its position and its velocity as they were set: 0x0
+2840 Hz: after the two: 4 ahead, a rolloff factor of 2, the cone turned away: a fourteenth, an octave up, at 5680 Hz
+deferred: SetPosition(0, not a number, 0): 0x0, the listener's SetRolloffFactor(1): 0x0
+2860 Hz: after CommitDeferredSettings: 4 ahead, the cone turned away: an eighth, an octave up, at 5720 Hz
+SetConeAngles(10, 400): 0x80070057
+SetConeOutsideVolume(1): 0x80070057, (-10001): 0x80070057
+SetMode(3): 0x80070057
+the listener's SetOrientation with a top that is no number: 0x80070057
+SetDistanceFactor(0): 0x80070057, (infinite): 0x80070057
+SetRolloffFactor(-1): 0x80070057, (11): 0x80070057
+SetDopplerFactor(-1): 0x80070057, (11): 0x80070057
+the buffer's SetAllParameters, a least distance that is no number: 0x80070057
+an outside angle of 400: 0x80070057
+an outside volume of +2000: 0x80070057
+a mode of 7: 0x80070057
+of the four, kept: nothing
+the listener's SetAllParameters, a top that is no number: 0x80070057
+a distance factor of 0: 0x80070057
+a rolloff factor of -1: 0x80070057
+a Doppler factor of 11: 0x80070057
+of the four, kept: nothing
+2900 Hz: after them, 2 ahead as it was set: half
+the buffer's SetAllParameters, 4 ahead: 0x0
+the listener's SetAllParameters, a rolloff factor of 2: 0x0
+3000 Hz: after the two: a seventh
+distances of 0 and -1 and an inside angle above the outside one (no range documented; taken): 0x0
+SetPosition(2, -2, 0): 0x0, SetVelocity(3e38, 3e38, 0): 0x0
+3100 Hz: with them, played once, 100 ms: to the right; 150 ms later its status is 0, its play position 0
+SetRolloffFactor(0): 0x0, SetMaxDistance(infinite): 0x0, SetPosition(3e38, 0, 0): 0x0, the listener's SetPosition(-3e38, 0, 0): 0x0
+3150 Hz: with them, played once: silence; 150 ms later its status is 0, its play position 0
+a buffer of 4 bytes of 8 channels of 32 bits (a frame is 32 bytes): 0x0
+3200 Hz: a unit ahead, while that buffer loops: its own loudness
+that buffer's status: 5, its play position: 0
+a buffer of 22 bytes of 2 channels of 16 bits (5 frames and a half): 0x0
+SetCurrentPosition(21): 0x0, the play position: 20
+played once from there, 50 ms later its status: 0
+Lock of the whole of it: 0x0, 22 bytes
+8000 Hz: a wave of 6 frames on the left, written across the 22 bytes and looped: the left speaker alone
+the listener, moved and turned, a velocity deferred: 0x0, at (10, 0, 0), velocity (0, 0, 5), front (1, 0, 0), top (0, 1, 0), distance factor 1, rolloff 2, Doppler 1
+Release of the listener: 0, of the primary buffer: 0, of the device: 0
+DirectSoundCreate8: 0x0
+a primary buffer with DSBCAPS_CTRL3D: 0x0
+its IDirectSound3DListener: 0x0
+the new device's listener: 0x0, at (0, 0, 0), velocity (0, 0, 0), front (0, 0, 1), top (0, 1, 0), distance factor 1, rolloff 1, Doppler 1
+3300 Hz: a new buffer 2 ahead of it: half
+Release of the listener: 0, of the primary buffer: 0, of the device: 0

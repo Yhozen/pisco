@@ -8,7 +8,7 @@
 // Windows, on a 60 Hz display: 0 for IMMEDIATE, 1 for DEFAULT and ONE, 2, 3 and 4 for TWO, THREE and FOUR (full
 // screen, where the driver's PresentationIntervals offers them), 2 for the frames of 18 ms and 4 for those of 60,
 // each shown at the blank after it was ready, and 1 again after them. Here the frames of 18 ms are 1: a frame later
-// than its blank is shown at once, and the blanks are counted again from it (rt/clock.c rt_clock_vblank_wait), so
+// than its blank is shown at once, and the blanks are counted again from it (rt/clock.c vblank_due), so
 // the quick frames after the slow ones wait for theirs as before.
 // A Windows program only, built as scene.c is (build.sh): no C runtime of its own.
 #define COBJMACROS
@@ -57,6 +57,9 @@ void start(void) {   // (the entry point: build.sh)
   pp.BackBufferWidth = W; pp.BackBufferHeight = H; pp.BackBufferFormat = D3DFMT_X8R8G8B8; pp.BackBufferCount = 1; pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
   pp.hDeviceWindow = hwnd; pp.Windowed = FALSE; pp.FullScreen_RefreshRateInHz = 60; pp.PresentationInterval = D3DPRESENT_INTERVAL_ONE;
   check(IDirect3D9_CreateDevice(d3d, D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, hwnd, D3DCREATE_SOFTWARE_VERTEXPROCESSING, &pp, &dev), "CreateDevice");
+  // (the display's mode is the one the full-screen device set: the back buffer's size)
+  D3DDISPLAYMODE mode = {0}, adapter = {0}; check(IDirect3DDevice9_GetDisplayMode(dev, 0, &mode), "GetDisplayMode"); check(IDirect3D9_GetAdapterDisplayMode(d3d, D3DADAPTER_DEFAULT, &adapter), "GetAdapterDisplayMode");
+  sprintf(line, "d3d9interval: the display's mode %ux%u (the adapter's %ux%u), the back buffer %dx%d\n", mode.Width, mode.Height, adapter.Width, adapter.Height, W, H); out(line);
   run("as the device was made, with D3DPRESENT_INTERVAL_ONE", 0, 0, 30, 0);
   run("D3DPRESENT_INTERVAL_IMMEDIATE", 1, D3DPRESENT_INTERVAL_IMMEDIATE, 60, 0);
   run("D3DPRESENT_INTERVAL_DEFAULT", 1, D3DPRESENT_INTERVAL_DEFAULT, 30, 0);

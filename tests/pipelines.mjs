@@ -31,9 +31,12 @@
 //     index format, targets, depth bias), a draw replayed as state only not counted
 //   - what a back end that waits sees of the ring (web/gpu/ring.js, ahead): the records after the one being run, each
 //     once, those written since, across the ring's end; none when the app has written none; the same when the last
-//     look was 2 GiB or more of the ring ago, or 4 GiB, where its place is between the reader and the writer again
+//     look was 2 GiB or more of the ring ago, or 4 GiB, where its place is between the reader and the writer again;
+//     and over place 2^32, where a place wraps: the writer at it, the reader before it and the last look after it, one
+//     walk over it
 //   - Direct3D 9's record (tools/d3d9-record.mjs): out of a log and out of a record, the stages and pipelines of two
-//     runs once each with the places put right, a stage no pipeline has left out, another version refused
+//     runs once each with the places put right, a stage no pipeline has left out, another version refused; two runs
+//     in one text as two texts
 const P = await import(new URL('../web/gpu/pipelines.js', import.meta.url));
 const { GPU } = await import(new URL('../web/gpu/cmd.gen.js', import.meta.url));
 const { leave } = await import(new URL('../web/leave.mjs', import.meta.url));
@@ -108,6 +111,27 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
     let n = 0; try { ring.ahead(() => { if (++n > 9) throw new Error('without an end'); }); } catch (e) { n = e.message; }
     check(n === 2, `4 GiB after the last look, a record at a time: the two records after the one being run (${n})`);
   }
+  // The place 2^32 itself, which is the ring's end too (its size divides 2^32): a ring of its own that begins 32 bytes
+  // before it, old records everywhere, so a walk that runs away is seen to
+  {
+    const start = 2 ** 32 - 32, mem = new WebAssembly.Memory({ initial: pages, maximum: pages, shared: true }), w32 = new Int32Array(mem.buffer);
+    for (let k = 0; k < SIZE / 4; k += 2) { w32[data + k] = GPU.R_DRAW; w32[data + k + 1] = 16; }
+    let at = start;
+    const write = (op, bytes) => { const w = data + (at % SIZE) / 4; w32[w] = op; w32[w + 1] = bytes; at = (at + bytes) >>> 0; };
+    const begin = () => { w32[GPU.H_HEAD] = w32[GPU.H_TAIL] = start; at = start; return new Ring(mem, 0); };
+    const places = (r) => { const got = []; try { r.ahead((op, a, place) => { got.push(`${op}@${place}`); if (got.length > 9) throw new Error('without an end'); }); } catch (e) { return e.message; } return got.join(' '); };
+    const S = GPU.R_SHADER, P = GPU.R_PIPELINE, D = GPU.R_DRAW;
+    let r = begin(); write(D, 16); write(S, 16); w32[GPU.H_HEAD] = at;   // (the writer is at place 0 exactly)
+    let got = places(r); check(at === 0 && got === `${S}@${2 ** 32 - 16}`, `the writer at place 2^32: the record before it, once (${got})`);
+    write(P, 24); write(D, 16); w32[GPU.H_HEAD] = at;
+    got = places(r); check(got === `${P}@0 ${D}@24`, `two written past place 2^32, the last look having ended at it: those two alone (${got})`);
+    r.here(2 ** 32 - 16);   // (the reader goes on to the shader: it is before that place, the last look's end after it)
+    got = places(r); check(got === '', `the reader before place 2^32 and the last look's end after it: nothing again (${got})`);
+    write(S, 16); w32[GPU.H_HEAD] = at; r.here(0);
+    got = places(r); check(got === `${S}@40`, `the reader over place 2^32: the one record written since (${got})`);
+    r = begin(); write(D, 16); write(S, 16); write(P, 24); write(D, 16); w32[GPU.H_HEAD] = at;
+    got = places(r); check(got === `${S}@${2 ** 32 - 16} ${P}@0 ${D}@24`, `one walk over place 2^32: each record once (${got})`);
+  }
 }
 
 // ---- Direct3D 9's record ----
@@ -120,6 +144,10 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   check(m.pipelines === 3 && m.stages === 4 && merge([m.text]).text === m.text, 'a record of its own is the same record');
   let said = ''; try { merge([a, a.replace(' 1 37 ', ' 1 38 ')]); } catch (e) { said = e.message; }
   check(/two versions/.test(said), 'two versions: refused');
+  // one text that holds two runs (two logs joined, a console kept over a reload): each header begins its own stages
+  check(merge([`${a}\n${log}`]).text === m.text && merge([`${m.text}${m.text}`]).text === m.text, 'two runs in one text: as two texts');
+  said = ''; try { merge([`${a}\n${a.replace(' 1 37 ', ' 1 38 ')}`]); } catch (e) { said = e.message; }
+  check(/two versions/.test(said), 'two versions in one text: refused');
 }
 
 // ---- a frame's budget (a clock of our own): until 10 ms after the last present, its own work counted ----

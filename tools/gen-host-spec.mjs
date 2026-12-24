@@ -53,7 +53,7 @@ const SW = {
   SW_D3D9_FRAMES: ['debug', 'Direct3D 9\'s calls of every frame'],
   SW_D3D9_PIPELINES: ['debug', '`1`: a run logs the [record](shaders.md#direct3d-9s-record) of the Direct3D 9 pipelines it drew with, as it ends'],
   SW_D3D9_SHADERS: ['debug', 'each Direct3D 9 shader bytecode\'s length and hash'],
-  SW_D3D9_STATS: ['debug', 'Direct3D 9\'s calls between checkpoints, and at the end what its presents waited for'],
+  SW_D3D9_STATS: ['debug', 'Direct3D 9\'s calls between checkpoints'],
   SW_D3D11_STATS: ['debug', '`1`: what Direct3D 11\'s buffers take of guest memory (their own, the slabs of slots) and where the rest of guest memory is, how often dynamic vertex and index buffers are written, how often the context waited for the GPU, and which frame\'s copy a buffer mapped to read holds, at the end and each 1,000 frames'],
   SW_DEBUG_READ: ['debug', 'Node: every file read that finds nothing or less than asked'],
   SW_DUMP_RAW: ['debug', 'Node: every presented frame as packed RGBA, to this file'],
@@ -194,19 +194,6 @@ does not mix what it missed: its sound goes on from where it was.
 An app built before 2026-12-22 does not read word 8, and a page from before does not write it. Either way the app
 mixes by its clock alone, as before.
 
-The GPU ring's header also says what its reader sees of a display, for a present that waits for one
-([platforms/windows.md](platforms/windows.md#a-present-and-the-display)). A host that shows the frames on a display
-whose refreshes it sees (a page) writes \`GPU_H_REFRESH_US\`, what one takes in microseconds (0 while it sees none),
-and counts them in \`GPU_H_REFRESHES\`. A present record whose fifth word, the period, is not 0 waits for the display,
-that many microseconds a frame: the host gives the frame a refresh, shows it so that it is on the display at that one,
-and when it comes to the record writes \`GPU_H_PACED_AT\`, the count of refreshes at which the runtime's present
-returns, then \`GPU_H_PACED\`, the present's number (the first is 1). It wakes those who wait on \`GPU_H_REFRESHES\`
-and on \`GPU_H_PACED\`. The runtime waits so only where the period is a whole number of times \`GPU_H_REFRESH_US\`
-(the nearest whole number n, and n times it within 2 % of the period); else by its clock, and the host, deciding the
-same, gives a count already past. These words came after version 0's, and either side works with an older one: a
-host that does not know them leaves them 0 and ignores the fifth word, and the runtime waits by the clock; a module
-built before writes no fifth word, and its frames are shown as they come.
-
 The GPU ring's header says two things about its reader. \`GPU_H_TAIL\` is how far the records were read: their room in the
 ring is free, and what they ask of guest memory is written, but for one case: an execute record whose queue id has
 \`GPU_EXECUTE_LATE\` (Direct3D 11's front end sets it) lets the host read on while the counts its occlusion queries resolve
@@ -225,6 +212,11 @@ built before does not set it.
 The host also says in the header what its device can do: \`GPU_H_FEATURES\`, set before it reads the first record. Its one bit,
 \`GPU_FEATURE_BC\`, says that textures of the block-compressed formats can be made; OpenGL's S3TC textures are sent as
 their blocks where it is set, and decoded by the runtime where it is not (as with a host that does not know the word).
+
+A host that shows the frames on a display and sees its refreshes says so in \`GPU_H_REFRESH_US\` (what one takes) and
+\`GPU_H_REFRESH_AT\` (when the last one was, on the clock of \`host_now_us\`), and a present that waits for the display ends its
+wait at one. While the first is 0, as with a host that does not know the words, the wait is by the clock. A present's
+record has a fifth word, the microseconds its frame takes, 0 when it does not wait: a record of four words is read as 0.
 
 The ids in the GPU ring's records (resources, root signatures, pipeline states) are given by the front end that makes
 them, and say which one it is: Direct3D 12's and Direct3D 9's begin at 1, Direct3D 11's at \`GPU_ID_D3D11\` (0x40000000),

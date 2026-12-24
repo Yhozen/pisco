@@ -2773,10 +2773,10 @@ impl Emit<'_> {
             // those (Prey's CPUID check saves the registers so around CPUID)
             M::Pusha => "{u16 sp=(u16)R[RSP];PUSH16((u16)R[0]);PUSH16((u16)R[1]);PUSH16((u16)R[2]);PUSH16((u16)R[3]);PUSH16(sp);PUSH16((u16)R[5]);PUSH16((u16)R[6]);PUSH16((u16)R[7]);}".into(),
             M::Popa => "{u16 v;v=POP16();R[7]=(R[7]&~0xFFFFull)|v;v=POP16();R[6]=(R[6]&~0xFFFFull)|v;v=POP16();R[5]=(R[5]&~0xFFFFull)|v;R[RSP]=(u32)(R[RSP]+2);v=POP16();R[3]=(R[3]&~0xFFFFull)|v;v=POP16();R[2]=(R[2]&~0xFFFFull)|v;v=POP16();R[1]=(R[1]&~0xFFFFull)|v;v=POP16();R[0]=(R[0]&~0xFFFFull)|v;}".into(),
-            // EFLAGS: the arithmetic flags and DF from the function's flags, AC and ID (CPU detection toggles them) from the CPU
+            // EFLAGS: the arithmetic flags and DF from the function's flags, AC, ID and NT (CPU detection toggles them) from the CPU
             M::Pushfd => "{u32 t=eflags_get(c,&f);PUSH32(t);}".into(),
             M::Popfd => "{u32 t=POP32();eflags_set(c,&f,t);}".into(),
-            // their 16-bit forms: the low half, which has all the function's flags; popf leaves AC and ID as they were
+            // their 16-bit forms: the low half, which has all the function's flags and NT; popf leaves AC and ID as they were
             M::Pushf => "{u32 t=eflags_get(c,&f);PUSH16(t);}".into(),
             M::Popf => "{u32 t=POP16();eflags_set(c,&f,t|(c->eflags&0xFFFF0000u));}".into(),
             // ---- loops on ECX ----

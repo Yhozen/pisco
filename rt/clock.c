@@ -115,30 +115,51 @@ void rt_clock_polled(void) {
   if (n >= CLOCK_POLLS && !(n & 63)) { __atomic_add_fetch(&clock_virtual, 1000, __ATOMIC_SEQ_CST); clock_moved(); }
 }
 u64 rt_clock_virtual_us(void) { return __atomic_load_n(&clock_virtual, __ATOMIC_SEQ_CST); }   // the virtual clock since it started
-// A present that waits for the display's vertical blank (Direct3D 9's presentation interval, a recipe's [quirks]
-// vsync = "forced", DXGI's WaitForVBlank). rt_clock_vblank_period: the microseconds from one such present to the
-// next, `blanks` of a display of `hz`; 0 where it does not wait: on a virtual clock a frame is its time already, and
-// SW_PACE=off waits for nothing. A back end that shows the frames on a display of its own is asked to hold the
-// present to one of that display's refreshes (rt/gpu_ring.c rt_gpu_present_at). Where there is none,
-// rt_clock_vblank_wait: the blanks are every 1/hz s of the host's clock from the first wait, and a present of
-// `blanks` of them comes that many after the one before. A frame that comes later than its blank is shown at once
-// and the grid starts again from it, so a slow app does not wait a whole period more after every frame (as DXGI's
-// Present, rt/windows/dxgi_swapchain.c). A present waits only when it comes less than its blanks after the one
-// before: an app that holds itself to fewer frames than the display's hardly ever waits here (San Andreas, at 25 a
-// second with one blank: 3 presents in 40 s).
-u32 rt_clock_vblank_period(u32 hz, u32 blanks) {
-  static int off = -1; if (off < 0) { const char *e = getenv("SW_PACE"); off = e && !strcmp(e, "off"); }
-  return rt_clock_virtual() || off || !hz ? 0 : (u32)(1000000ull * blanks / hz);
+// A present that waits for the display: Direct3D 9's presentation interval, a recipe's [quirks] vsync = "forced",
+// DXGI's and Vulkan's sync interval, DXGI's WaitForVBlank. It returns `period` microseconds after the one before did.
+// Where the back end sees the refreshes of a display (a page: GPU_H_REFRESH_US), and a period is a whole number of
+// them, it returns at the refresh nearest that time, as the back end's last one and what one takes foretell it: a
+// wait that only counts the clock drifts through the refreshes, and two frames then come between the same two (the
+// first is never seen) or none does. The app is not told which refresh its frame is shown at, and never waits for the
+// back end here: a page late for a frame does not make the app late for its next.
+// A frame that comes later than its time does not wait, and the next one's is counted from it: a slow app does not
+// wait a whole period more after every frame, and one that holds itself to fewer frames than the display's (San
+// Andreas, to 25 a second) never waits here.
+// The two below are plain arithmetic: tests/refresh.mjs reads them as JavaScript and runs them against displays.
+// (the refreshes a frame takes, where that is a whole number: 2 % of the period allowed, so 59.94 Hz is 60. Else 0:
+// 50, 75 or 144 Hz for 60 frames a second. web/gpu/refresh.js's whole() is the same rule)
+static u64 refreshes_a_frame(u64 period, u64 refresh) {
+  if (!refresh) return 0;
+  u64 n = (2 * period + refresh) / (2 * refresh), all = n * refresh, off = all > period ? all - period : period - all;
+  return off * 50 <= period ? n : 0;
 }
-static u32 vblank_waits;
-u32 rt_clock_vblank_waits(void) { return vblank_waits; }   // the presents that have waited so (a test reads it: Direct3D 9's statistics)
-void rt_clock_vblank_wait(u32 hz, u32 blanks) {
-  u64 period = rt_clock_vblank_period(hz, blanks); if (!period) return;
-  static u64 next; u64 now = (u64)host_now_us();
-  if (!next) next = now;
-  next += period;
-  if (next > now) { struct timespec ts = {(time_t)((next - now) / 1000000), (long)((next - now) % 1000000) * 1000}; vblank_waits++; nanosleep(&ts, 0); }
-  else next = now;
+// (when the present returns: `last`, when the one before did; `at`, a refresh at or before now)
+static u64 vblank_due(u64 last, u64 now, u64 period, u64 refresh, u64 at) {
+  u64 due = last + period;
+  if (now >= due) return now;
+  if (!refreshes_a_frame(period, refresh)) return due;
+  u64 n = (2 * (due - at) + refresh) / (2 * refresh), blank = at + n * refresh;
+  return blank > now ? blank : now;
+}
+int (*rt_clock_display)(u32 *refresh, u32 *at);   // gpu_ring.c, where there is a back end: 1, what a refresh takes and when the last was
+static u32 frame_waits[2];   // the presents that waited: until a refresh, by the clock alone
+void rt_clock_frame_waits(u32 *refresh, u32 *clock) { *refresh = frame_waits[0]; *clock = frame_waits[1]; }
+// the period, or 0 where no present waits: on a virtual clock, whose frame is its time already, and with SW_PACE=off
+u32 rt_clock_frame_period(u32 period) {
+  static int off = -1; if (off < 0) { const char *e = getenv("SW_PACE"); off = e && !strcmp(e, "off"); }
+  return off || rt_clock_virtual() ? 0 : period;
+}
+void rt_clock_frame_wait(u64 *last, u32 period) {   // (*last: the caller's own, 0 before its first)
+  if (!(period = rt_clock_frame_period(period))) return;
+  u64 now = (u64)host_now_us(), at = now; if (!*last) *last = now;
+  u32 refresh = 0, low = 0; int shown = rt_clock_display && rt_clock_display(&refresh, &low);
+  if (shown) { s32 ago = (s32)((u32)now - low); at = ago > 0 ? now - (u64)ago : now; }
+  u64 due = vblank_due(*last, now, period, shown ? refresh : 0, at);
+  if (due > now) {
+    __atomic_add_fetch(&frame_waits[!(shown && refreshes_a_frame(period, refresh))], 1, __ATOMIC_RELAXED);
+    struct timespec ts = {(time_t)((due - now) / 1000000), (long)((due - now) % 1000000) * 1000}; nanosleep(&ts, 0);
+  }
+  *last = due;
 }
 void rt_clock_advance_frame(void) {
   if (rt_clock_held()) { held_frame_shown(); return; }

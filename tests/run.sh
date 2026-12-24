@@ -72,11 +72,12 @@
 #            states a form from PROOFS_SEED (0: the fixed set; the nightly gives the date). No prover (`tests/run.sh
 #            proofs` proves the integer forms). Skipped without x86-64 with AVX2, GNU as, ld and objcopy, clang, or
 #            the built lifter
-#   insn32   tools/proofs/x86/native32.sh: 2,102 forms of 32-bit code (tools/proofs/x86/gen32.py: rcl and rcr,
+#   insn32   tools/proofs/x86/native32.sh: 2,110 forms of 32-bit code (tools/proofs/x86/gen32.py: rcl and rcr,
 #            the #DE cases of div and idiv, loop and jecxz among them; 416 on memory: addressing modes, the integer
 #            groups on memory, push, pop, pushad, enter, leave, call and ret, the string instructions with DF both
 #            ways, xchg, xadd, cmpxchg and lock; 267 x87: loads, stores, arithmetic, compares, the transcendentals,
-#            the environment, at control words 0x27F, 0x07F and 0xE7F) assembled once, lifted as a Windows program
+#            the environment, at control words 0x27F, 0x07F and 0xE7F; 8 of the flags' upper half, DF and NT
+#            through popfw and popfd, and of a segment register read) assembled once, lifted as a Windows program
 #            (PE32) and as a DOS program (LE), and run on this machine's CPU in 32-bit mode from 2,000 states each
 #            (registers, the x87 and a 4 KiB memory window at the same address everywhere: tools/proofs/x86/run32.h),
 #            against both lifted C files with the real rt/cpu.h and against x86spec.h and x87spec.h. The DOS one's
@@ -112,7 +113,7 @@
 #            each of which must still differ. PROOFS_SEQ_SEED, PROOFS_SEQ_COUNT, PROOFS_SEQ_STATES run others. 50 s.
 #            Skipped as insn32 is
 #   cost     tools/perf/cost.py: the cost table, a tripwire for the lifted code's speed (docs/speed.md#the-speed-gate):
-#            insn's 2,909 forms (at -O2) and insn32's 2,102 (as a Windows program, at -O1 and -O2) lifted and compiled
+#            insn's 2,909 forms (at -O2) and insn32's 2,110 (as a Windows program, at -O1 and -O2) lifted and compiled
 #            with an app's flags; each form's count of wasm instructions and the hash of its opcodes must be its line
 #            in tools/perf/cost64.txt and cost32.txt (COST_RECORD=1 records them again). A minute. Skipped when the
 #            clang is not packaging/toolchain.lock's wasi-sdk, or without GNU as, ld and nm, clang and lld-link, or
@@ -209,13 +210,26 @@
 #            asks of the system (heap settings, the user's nation, the system's folder, module names, folders made
 #            with their parents, file locks, the registry's dispositions, the debugger's search path), what it asks of
 #            its window and the devices (a window's placement, rectangles, an icon, the cursor, a raw input device's
-#            name, the timer's periods), the screen as DXGI's output and as user32's monitor (one handle), and its own
-#            version resource read through version.dll. Then what a program with libuv in it or an older one asks for: MulDiv, the
+#            name, the timer's periods), the screen as DXGI's output and as user32's monitor (one handle), its own
+#            version resource read through version.dll, and NtWriteFile at a ByteOffset (there, at the file's
+#            position, at its end). Then what a program with libuv in it or an older one asks for: MulDiv, the
 #            system's folders by their ANSI names, a file's times, the user's folders that are there before they are
 #            asked for, a DLL's name that ends in another's, the ntdll calls libuv looks up, sockets that are not
-#            connected, WinHTTP's proxy settings, a shader's input signature. What it prints in Node, strict, must be
+#            connected, WinHTTP's proxy settings, a shader's input signature. And files by their names: the current
+#            folder moved and the names that start there, GetFullPathName, the W forms with a letter beyond ASCII, a
+#            file copied or renamed onto itself, a handle that only appends, a folder renamed with its file, a file
+#            outside the program's folder deleted or renamed by its handle. What it prints in Node, strict, must be
 #            fixtures/win64api/expected.txt (Windows' documented answers, checked by hand; not run under Wine). The last
 #            part's lines are compared with Windows' own (.github/workflows/answers-windows.yml)
+#   vfs      tests/vfs/run.sh: rt/vfs.c, the Windows runtimes' file system, by itself (wasm32, as a 32-bit app has it;
+#            Node, a host of the test's own): what a program of fixtures/ cannot set up. An app from an image whose
+#            exe is in a folder below C:\: wherever the current folder is moved, a name opens what its full name
+#            opens. Files with no block of memory for their bytes (a file of the folder, a kept file, one of 4 GiB):
+#            not opened for writing, error 8, and the host is never asked to copy to no block. A file written a MiB
+#            at a time until there is no room, and a write refused at an offset. Files written and deleted under new
+#            names. What the host is told to keep and to forget when a file is renamed onto itself and a folder is
+#            renamed with its files; a folder with a file open below it, and a drive's root, stay as they are.
+#            Must print tests/vfs/expected.txt
 #   win64    the 64-bit crt64 app in Node against what it printed under Wine (fixtures/crt64/expected.txt): msvcrt.dll's
 #            printf family with its arguments in the call, more than four and doubles among them, and its qsort
 #   win64libs fixtures/win64libs, 64-bit programs (llvm-mingw) that call a library of base/windows-x64 their recipe
@@ -231,7 +245,7 @@
 #            functions, fgetwc / fputwc, _Getdays, _Gettnames, _Strftime, _Wcsftime and their kin; what it prints in
 #            Node, strict, must be what it prints under Wine (fixtures/ucrt/expected.txt). And start.c, what Rise of
 #            the Tomb Raider's start needed: descriptors that share a file (_dup2), stderr reopened (freopen),
-#            _sprintf_p, _strlwr, swscanf, _beginthread, _access, wcstok_s, _wcsnicmp, _wcsupr, _fdtest, _fdsign, strtold, set_terminate and terminate; its lines must be
+#            _sprintf_p, _strlwr, swscanf, _beginthread, _access, _rmdir of a folder that holds a file, wcstok_s, _wcsnicmp, _wcsupr, _fdtest, _fdsign, strtold, set_terminate and terminate; its lines must be
 #            fixtures/ucrt/start.txt (the documentation's answers, checked by hand; not run under Wine)
 #   dos      two small LE programs in Node: a jump and fall-through into a separate lifted entry preserve the flags
 #   atari2600  tests/atari2600.sh: an Atari 2600 cartridge of our own (8 KB, E0 bank switching), made by the test,
@@ -308,6 +322,12 @@
 #            up, most used first), the warm-up's order, concurrency and counters, the null back end's count (a
 #            resource destroyed forgotten); and
 #            web/gpu/layouts.js: whose pipelines get a layout of our own, its entries, when WebGPU's own is taken
+#   explicitdraws tests/explicit-draws.mjs: the page's reader of explicit records (web/gpu/explicit.js: Direct3D 9's and
+#            OpenGL's draws) over a device of our own that only counts: a strip's pipeline has the width of its
+#            indices; a pipeline its draw waits for is counted as asked for by a draw; the bind groups' table grows
+#            until no draw of the scene misses it (two textures 64 ids apart, 300 textures), and after a texture is
+#            destroyed each group is looked for once; an append to a buffer the frame's draws use keeps the buffer,
+#            a discard makes a new one
 #   folded   tests/folded.mjs: every record in docs/folded.md names its full text at a commit (found there when the
 #            commit is in this clone), every link to a record finds one, and no Markdown link points to a missing page
 #   chrome   hello, threads and cxx again in headless Chrome (WebGPU on SwiftShader), the 32-bit apps and linux-hello
@@ -526,31 +546,34 @@
 #            sleeps 300 ms is 50 ms on the four clocks and for that thread; what the frame thread sleeps, waits out
 #            or reads the clock through passes in full; no clock goes back. The same as a 64-bit program. On a
 #            virtual clock the quirk does nothing
+#   poolfirst  tests/pool-first.sh: a recipe's [quirks] pool_work_first, on fixtures/pool-first: a program of our own, at 32
+#            and 64 bits, that gives work to the thread pool by each of the three calls and says, right after the call,
+#            whether the callback has returned; strict in Node. Built without a recipe it never has. Built with a recipe
+#            that says 1000 ms a callback of 100 ms has, also one that closes its own work and one that gives work itself;
+#            one that needs what its giver does afterwards, or holds, has not, and the call took its 1000 ms; 100 pieces
+#            of work from four threads all have. On a virtual clock the same, and the times to the millisecond, twice
 #   vsync9   tests/gfx/d3d9-interval.sh: Direct3D 9's Present waits for the display as the app asked when its
 #            device was made or reset (PresentationInterval), on fixtures/d3d9's interval.c: a 32-bit program of our
-#            own that presents with its device as it was made, resets it for each interval, presents empty frames
-#            for half a second each time and says how many of a 60 Hz display's vertical blanks a frame took.
-#            Strict in Node on the host's clock: one for the device as made, none for IMMEDIATE, one for DEFAULT
-#            and ONE, two to four for TWO, THREE and FOUR, a frame later than its blank shown at once, and quick
-#            frames after slow ones waiting for their blank again. Built with a recipe that says [quirks] vsync =
-#            "forced": one, whatever it asked. With SW_PACE=off nothing waits, nor on a virtual clock: by the
-#            runtime's own count of the presents that waited (SW_D3D9_STATS=1), none. In headless Chrome, whose
-#            page counts its display's refreshes and gives each frame one: 30 presents and more waited for their
-#            refresh by that count, the frames of TWO, THREE and FOUR held by the page and shown two, three and
-#            four refreshes apart by its count (by the clock, those counts or one more: a busy machine's Chrome
-#            leaves refreshes out); and by the clock with &pace=clock, no present waiting for a refresh. And the
-#            Node host's own output: the program traced into pipes whose reader is busy for its first 3 s ends
-#            with exit code 0, every line read
-#   refresh  tests/refresh.mjs: a present that waits for the display, on displays of several rates, with times of the
-#            test's own: web/gpu/refresh.js gives each frame a refresh, and the app waits as rt/gpu_ring.c has it.
-#            A frame at every refresh at 60, 59.94 and 60.06 Hz (and 58.83 and 61.2, the edges of the 2 % allowed),
-#            at every second at 120 Hz and every fourth at 240 Hz, also with the page's times in whole milliseconds
-#            or a third of one off; no frame unseen, each on the display at the refresh after the app began it; an
-#            app slower than the display never waits, and one whose page needs longer than a refresh has the page's
-#            rate; at 75, 90, 100, 144 and 165 Hz the app keeps its 60 a second by the clock whatever a frame takes
-#            it within the period, and no frame is unseen; on a 50 Hz display it keeps them and a frame in six is;
-#            after the refreshes stopped, a few frames by the clock and then as before. Eight starts of each. The
-#            page's rule for a whole number of refreshes against the runtime's, read from rt/gpu_ring.c. 40 s
+#            own that resets its device for each interval, presents empty frames for half a second and says how
+#            many of a 60 Hz display's vertical blanks a frame took. Strict in Node on the host's clock: none for
+#            IMMEDIATE, one for DEFAULT and ONE, two to four for TWO, THREE and FOUR, and a frame later than its
+#            blank shown at once. Built with a recipe that says [quirks] vsync = "forced": one, whatever it asked.
+#            With SW_PACE=off nothing waits, nor on a virtual clock. And the Node host's own output: the program
+#            traced into pipes whose reader is busy for 3 s ends with exit code 0, every line read. In Chrome the
+#            presents wait for the page's refreshes, and with pace=clock by the clock (skipped without Chrome)
+#   refresh  tests/refresh.mjs: such a wait on displays of 58.9 to 240 Hz, simulated with the runtime's own rule
+#            (rt/clock.c) and the page's (web/gpu/refresh.js): each frame on the display the refreshes asked for
+#   window9  tests/gfx/d3d9-window.sh: a window, the display's mode and the mouse around a full-screen Direct3D 9
+#            device and DirectInput's exclusive mouse, on fixtures/d3d9's window.c: a 32-bit program of our own,
+#            strict in Node on a virtual clock, with a session that moves the mouse. The window CreateWindowEx
+#            makes from AdjustWindowRect's rectangle has the client area asked, with a border or a dialog frame
+#            alone too. A style written while the window is full screen leaves its client area the mode's and is its
+#            frame once the device is windowed. The display's mode is the desktop's again once a full-screen device
+#            is released or its window destroyed. A window that device left has the frame of a style written
+#            then at once, and no mode to put back: a second window's device's mode, or one the app set since,
+#            stays when it is destroyed or gets a device again. The window gets no mouse messages while DirectInput
+#            holds the mouse exclusively, and gets them again once that device is released, unacquired first or
+#            not. Its lines must be fixtures/d3d9/expected-window.txt
 #   d3d11draws  tests/gfx/d3d11-draws.sh: draws of a Direct3D 11 game's first level that WebGPU refused as the back
 #            end gave them, and their neighbours, on fixtures/d3d11-draws (a 32-bit program of our own): depth drawn
 #            with a target bound and no pixel shader, pixel shaders with fewer or more outputs than targets, a write
@@ -688,6 +711,16 @@
 #            recording fixtures/winaudio/tones.txt (tests/audio/tones.py), the same samples on two runs; built for 64
 #            bits, the same lines and tones up to COM's classes; at both widths a stream on the host's clock, which a
 #            thread fills while it plays, recorded whole: 3 seconds of counted frames, none missing, none twice
+#   dsound3d tests/audio/dsound3d.sh: fixtures/dsound3d (DirectSound's 3D sound: a 3D primary buffer and its listener,
+#            mono 3D buffers; the references of each interface, what DirectSound 8's device, DirectSoundCreate8's
+#            and COM's, does not make, the settings at once and deferred, vectors that are no numbers, what the
+#            setters and SetAllParameters refuse, DirectSound closed and opened again, buffers that are not whole
+#            frames) as a 32-bit program in Node, strict: its lines fixtures/dsound3d/expected.txt on the virtual
+#            clock and on the host's, and from its recording (tests/audio/tones.py) each scene's tone with the levels
+#            of the two speakers, fixtures/dsound3d/tones.txt: a buffer that plays on, and is moved, while only its 3D
+#            interface is held, distance, the greatest distance with and without DSBCAPS_MUTE3DATMAXDISTANCE, the
+#            side, the cone, the Doppler shift, what is heard after a vector that is no number, a buffer of 5 frames
+#            and a half looped; every sample a number, the same samples on two runs. Not compared with Wine yet
 #   ring     tests/audio/ring.mjs: web/browser/audio-worklet.js against a mixer in JavaScript that does what
 #            rt/mixer.c's does, on a made-up time: a sound card 200 millionths fast and slow for 20 minutes, no frame
 #            lost, repeated or silent and the frames between the two held; a late mixer, a held clock, a stopped card
@@ -753,7 +786,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard steps build layout gen pagebuild spec store bigapp servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api win64libs seh32 seh32dll ucrt wasapi xaudio2 winaudio ring soundreturn rawinput steer chromeends clockthreads threadsend waits ioport polls dos atari2600 atari800xl linux avx ffp glffp glarb opengl sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe vsync9 refresh d3d11draws d3d11drawsgfx pipelines badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11numbers d3d11points d3d11writes d3d11alike d3d12 uavclear d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11writesgfx d3d11alikegfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard steps build layout gen pagebuild spec store bigapp servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput steer chromeends clockthreads threadsend waits ioport polls dos atari2600 atari800xl linux avx ffp glffp glarb opengl sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst vsync9 refresh window9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11numbers d3d11points d3d11writes d3d11alike d3d12 uavclear d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11writesgfx d3d11alikegfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx userfolders userfoldersgfx registrykept registrykeptgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -967,7 +1000,7 @@ $key	CurrentBuildNumber	sz	$build"
   # and on the virtual clock: a thread that waits in GetMessage does not hold the others up
   SW_CLOCK=16667 timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/win64api.exe > $d/got-virtual.txt 2>&1
   if ! cmp -s $d/got-virtual.txt fixtures/win64api/expected.txt; then echo "win64api: on the virtual clock differs from fixtures/win64api/expected.txt (< ours, > expected):"; diff $d/got-virtual.txt fixtures/win64api/expected.txt | head -12; return 1; fi
-  if cmp -s $d/got.txt fixtures/win64api/expected.txt; then echo "win64api: $(wc -l < fixtures/win64api/expected.txt) lines (Windows 10.0.19045 everywhere it is told, random bytes, a pipe's server end, the system's other answers, the window's and the devices', what a window hears when it comes to the front, whose messages a thread gets, the names of keys, the screen as DXGI's output, a version resource through version.dll, what a program with libuv or an older one asks for) as expected, on both clocks"
+  if cmp -s $d/got.txt fixtures/win64api/expected.txt; then echo "win64api: $(wc -l < fixtures/win64api/expected.txt) lines (Windows 10.0.19045 everywhere it is told, random bytes, a pipe's server end, the system's other answers, the window's and the devices', what a window hears when it comes to the front, whose messages a thread gets, the names of keys, the screen as DXGI's output, a version resource through version.dll, what a program with libuv or an older one asks for, files by their names) as expected, on both clocks"
   else echo "win64api: differs from fixtures/win64api/expected.txt (< ours, > expected):"; diff $d/got.txt fixtures/win64api/expected.txt | head -12; return 1; fi
   # the same program for 32 bits: the lines of functions both bases share. The rest is the 64-bit base's own, so no SW_STRICT
   BASE=windows-x86 tools/build-app.sh $d/win64api-32.exe $d/wasm-32 > out/win64api-32.build.log 2>&1 || { echo "win64api, 32 bits: build failed (out/win64api-32.build.log)"; return 1; }
@@ -1364,6 +1397,7 @@ for s in ${*:-$default}; do case $s in
   seh32)  if [ -x "$MINGW/bin/clang" ] && [ -x "$MINGW/bin/lld-link" ]; then LINES_SHOWN=3 step seh32 seh32; else echo "skip  seh32: no llvm-mingw in MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   seh32dll) if [ -f "$VC110/msvcr110.dll" ] && [ -f "$VC110/msvcp110.dll" ]; then LINES_SHOWN=4 step seh32dll seh32dll; else echo "skip  seh32dll: no msvcr110.dll and msvcp110.dll in VC110=$VC110 (the x86 files of Microsoft's Visual C++ 2012 redistributable: not ours to ship)"; fi ;;
   win64api) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then LINES_SHOWN=2 step win64api win64api; else echo "skip  win64api: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
+  vfs)    if can vfs tests/vfs/run.sh; then step vfs tests/vfs/run.sh; fi ;;
   win64libs) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then step win64libs win64libs; else echo "skip  win64libs: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   ucrt)   if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then LINES_SHOWN=4 step ucrt ucrt; else echo "skip  ucrt: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   dos)    step dos bash tests/dos.sh ;;
@@ -1409,6 +1443,7 @@ for s in ${*:-$default}; do case $s in
   explicit) step explicit node tests/explicit.mjs ;;
   uavclear) step uavclear node tests/uavclear.mjs ;;
   pipelines) step pipelines node tests/pipelines.mjs ;;
+  explicitdraws) step explicitdraws node tests/explicit-draws.mjs ;;
   badgroup) step badgroup node tests/bad-group.mjs ;;
   folded) step folded node tests/folded.mjs ;;
   d3dx)   if [ -f "$D3DX_DLL" ]; then step d3dx d3dx; else echo "skip  d3dx: no d3dx9_35.dll in D3DX_DLL=$D3DX_DLL (Tag's installer has one)"; fi ;;
@@ -1535,6 +1570,7 @@ for s in ${*:-$default}; do case $s in
   soundreturn) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then MINGW=$MINGW step soundreturn tests/audio/after-return.sh; else echo "skip  soundreturn: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   ring)   LINES_SHOWN=2 step ring node tests/audio/ring.mjs ;;
   winaudio) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then LINES_SHOWN=5 MINGW=$MINGW step winaudio tests/audio/winaudio.sh; else echo "skip  winaudio: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
+  dsound3d) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then LINES_SHOWN=2 MINGW=$MINGW step dsound3d tests/audio/dsound3d.sh; else echo "skip  dsound3d: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   fmodex) if [ ! -f "$FMODEX_DLL" ]; then echo "skip  fmodex: no fmodex.dll at FMODEX_DLL=$FMODEX_DLL (BioShock Remastered's Build/Final has one)"
           elif [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  fmodex: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else LINES_SHOWN=4 MINGW=$MINGW FMODEX_DLL=$FMODEX_DLL step fmodex tests/audio/fmodex.sh; fi ;;
@@ -1559,9 +1595,13 @@ for s in ${*:-$default}; do case $s in
           else MINGW=$MINGW USERFOLDERS_PARTS=chrome LINES_SHOWN=3 step userfoldersgfx tests/user-folders.sh; fi ;;
   longestframe) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  longestframe: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW LINES_SHOWN=4 step longestframe tests/longest-frame.sh; fi ;;
+  poolfirst) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  poolfirst: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW LINES_SHOWN=5 step poolfirst tests/pool-first.sh; fi ;;
   vsync9) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  vsync9: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW LINES_SHOWN=6 step vsync9 tests/gfx/d3d9-interval.sh; fi ;;
   refresh) step refresh node tests/refresh.mjs ;;
+  window9) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  window9: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW LINES_SHOWN=2 step window9 tests/gfx/d3d9-window.sh; fi ;;
   memory64) LINES_SHOWN=8 step memory64 bash tests/memory64/run.sh ;;
   x64)    if [ -x "${MUSL:-$HOME/tools/musl-1.2.5}/bin/musl-gcc" ]; then LINES_SHOWN=14 step x64 tests/x64.sh; else echo "skip  x64: no musl (tools/setup-toolchain.sh musl)"; fi ;;
   xcl)    if [ -f out/xcltitle-game/xcl_testtitle.exe ]; then LINES_SHOWN=3 step xcl tests/gfx/xcl.sh; else echo "skip  xcl: out/xcltitle-game/xcl_testtitle.exe is not built"; fi ;;

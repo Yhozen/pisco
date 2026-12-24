@@ -69,6 +69,7 @@ void dos_note_copy(u32 dst, u32 src, u32 bytes) { (void)dst; (void)src; (void)by
 u32 dos_rt, dos_code_delta, dos_blob_delta;
 int dos_budget;
 void dos_poll(Cpu *c) { (void)c; }
+u16 rt_rseg(Cpu *c, unsigned seg) { return seg > 5 ? 0 : c->sel[seg]; }   // (rt/dos/seg.c's: a run begins with every selector 0)
 #endif
 
 static const char *const reg_names[8] = {"eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi"};

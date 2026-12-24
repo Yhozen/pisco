@@ -29,7 +29,7 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | mohaa | windows-x86 | plays (menus and the level) | Wine | `mohaa`, `mohaagfx` |
 | prey-demo | windows-x86 | builds (locked; its menu and first level run; against Wine by eye only) | Wine | `preydemo` |
 | prey | windows-x86 | builds (locked; its key dialog and first levels run; the first level's view beside Wine's) | Wine | `prey` |
-| gta-san-andreas | windows-x86 | builds (played by hand on a real GPU, through its menu into the first streets; not compared with Wine's yet) | none yet | none yet (`recipes/gta-san-andreas/sessions/start.json`, by hand) |
+| gta-san-andreas | windows-x86 | builds (played by hand on a real GPU, through its menu into the first streets; a session of scripted keys, `recipes/gta-san-andreas/sessions/start.json`, run by hand: no step runs it, and nothing is compared with Wine's yet) | none yet | none yet |
 | bioshock-remastered | windows-x86 | builds (its code, from an installed folder; its image not yet made by `pisco build`) | none yet | `bioshock` |
 | hello64 | windows-x64 | starts | Wine | `images` |
 | simple-triangle-desktop | windows-x64 | starts | Wine | `st` |
@@ -273,9 +273,10 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   on 2026-12-24 on a branch of its own. Its eight images build (4.89 million instructions, 38 not lifted), and
   `tests/run.sh sottr` starts it in Node: 900 frames, strict, from main's code. In headless Chrome on an M1, on Direct3D
   11, it was played by keyboard and mouse from its start to the flood after the first temple, two fights with groups
-  of guards among it, at 30 to 35 frames a second at open views. Its pictures were not compared with Windows'. The
-  speed, the memory and what is not known are on its page. On its second renderer, Direct3D 12, it runs 300 frames in
-  Node, strict, with nothing drawn; that was not tried in a browser
+  of guards among it, at 30 to 35 frames a second at open views. Its speech, missing at first, is in the recorded sound
+  (judged by spectrograms) since its recipe has the thread pool's work run first (`pool_work_first`). Its pictures were
+  not compared with Windows'. The speed, the memory and what is not known are on its page. On its second renderer,
+  Direct3D 12, it runs 300 frames in Node, strict, with nothing drawn; that was not tried in a browser
   ([its page](shadow-of-the-tomb-raider.md#direct3d-12)).
 - **Files' times**: a zip step's files keep their times in the image (the `app` layer's tar mtimes, not in the tree
   digest), and the runtime reports them (`host_mtime`; GetFileAttributesExW, FindFirstFile,
@@ -357,8 +358,20 @@ loads itself and Miles Sound System 6.1c beside it ([mohaa.md](mohaa.md)). What 
   sides, and copies of the window into a texture. `tests/gfx/opengl.sh` draws with each in a program of our own and
   reads the pixels back in Chrome: the ones OpenGL's rules give. Not yet: lighting, display lists; vertices kept on
   the GPU ([prey-demo.md](prey-demo.md#not-done)).
-- **DirectSound** (`[libraries.dsound]`): software buffers on the runtime's mixer (no hardware buffers, no 3D). One
-  source for both widths (`rt/windows/dsound.c`); `base/windows-x64` has the library too.
+- **DirectSound** (`[libraries.dsound]`): software buffers on the runtime's mixer (no hardware buffers). For a 32-bit
+  program its 3D sound is mixed too (`DSBCAPS_CTRL3D`, `IDirectSound3DBuffer`, the primary buffer's
+  `IDirectSound3DListener`): distance, the cone, the side as stereo panning, the Doppler shift, deferred settings.
+  `fixtures/dsound3d` prints 112 lines and its recording holds 35 tones, a scene each, at the levels Microsoft's
+  documentation gives where it gives one (`tests/run.sh dsound3d`; not compared with Wine yet). A 64-bit program is
+  refused `DSBCAPS_CTRL3D`. Not measured on Windows, and said so in the source and the fixture: how far to the side
+  a source above or below the listener is; what `SetAllParameters` says of a distance of 0 or less; whether a buffer
+  muted past its greatest distance goes on playing unheard, as it does here (Microsoft: it "will stop playing");
+  what is played of a buffer whose bytes are not whole frames; what an interface released once more than it is held
+  says (0 here); what is heard of a source whose position, velocity or cone direction is no number. Such a vector is
+  taken and read back, which Wine's tests expect of Windows for a position, and the mixer goes on with the last one
+  that was numbers. Known to differ from what Wine's tests expect of Windows: `SetOrientation` takes a front and a
+  top that are parallel or of no length. One source for both widths (`rt/windows/dsound.c`); `base/windows-x64` has
+  the library too.
 - **Direct3D 11 and DXGI** (`[libraries.d3d11]`): the 64-bit base's, from the same sources
   (`rt/windows/d3d11.c`, `rt/windows/dxgi_swapchain.c`, `rt/dxgi.c`), with the display as one DXGI output, its
   modes, `ResizeTarget` and full screen. A program of our own (`fixtures/d3d11-many`: 309 shaders made at run
@@ -474,9 +487,10 @@ What it brought to the runtime so far:
   `shld` by 0, divisions whose quotient does not fit, a 64-bit `idiv` that stops), 5 open. All 29 fixed in
   `rt/cpu.h` and the lifter: then 1,494 proved, 0 wrong, 12 open (divisions and the 64-bit multiplications, which
   the solver does not finish). `tests/run.sh insn`, a default step, runs the forms on the CPU against the lifted C
-  and the specification, no prover needed; `tests/run.sh insn32` does the same for 2,102 forms of 32-bit code
+  and the specification, no prover needed; `tests/run.sh insn32` does the same for 2,110 forms of 32-bit code
   (`rcl`, `rcr`, the #DE cases; 416 on memory: addressing modes, the stack, `enter`, string instructions,
-  `lock`; 267 x87 at control words 0x27F, 0x07F and 0xE7F), lifted as a Windows program and as a DOS program and
+  `lock`; 267 x87 at control words 0x27F, 0x07F and 0xE7F; the flags' upper half, DF and NT through `popfw` and
+  `popfd`, a segment register read), lifted as a Windows program and as a DOS program and
   run on the CPU in 32-bit mode and as wasm: 71 x87 forms differ, by class (arithmetic ignores RC, rounds twice at
   24 bits and has a double's exponent; NaN payloads; 80 and 64-bit values through a double; `fscale` out of range;
   the transcendentals near multiples of pi/2); listed, not fixed (`fisttp` out of range, `fprem`'s partial remainder

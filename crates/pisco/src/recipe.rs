@@ -90,6 +90,9 @@ pub struct Recipe {
     /// [quirks] longest_frame = <ms>: on the host's clock no more than that much of the app's time passes between two
     /// presented frames (the Windows bases; rt/clock.c)
     pub longest_frame: Option<u32>,
+    /// [quirks] pool_work_first = <ms>: a call that gives work to the thread pool returns when the work's callback has
+    /// returned, or after that much time (the Windows bases; rt/kernel32.c)
+    pub pool_work_first: Option<u32>,
     pub shaders: Option<Shaders>,
     /// [shaders] translate: the app's own shader bytecode (an engine's shader cache), by its place on the drive: each
     /// file, or every file below each folder, translated to WGSL when the image is built (docs/spec/recipe.md#shaders)
@@ -213,7 +216,13 @@ pub const STEAM_KEYS: &[&str] = &["app", "depot", "manifest", "path"];
 pub const BESIDE_KEYS: &[&str] = &["file", "size", "sha256"];
 pub const EXTRACT_KINDS: &[&str] = &["innosetup", "zip", "wise", "installshield-setup", "installshield", "file", "folder", "cab", "copy"];
 pub const DLL_CHOICES: &[&str] = &["native", "builtin"];
-pub const QUIRKS: &[&str] = &["heap_fill", "longest_frame", "vsync"];
+pub const QUIRKS: &[&str] = &["heap_fill", "longest_frame", "pool_work_first", "vsync"];
+impl Recipe {
+    /// [quirks] as gen.rs's recipe_c reads it: the one place, for `pisco recipe --json` and for `pisco build`
+    pub fn quirks_json(&self) -> serde_json::Value {
+        serde_json::json!({ "heap_fill": self.heap_fill, "longest_frame": self.longest_frame, "pool_work_first": self.pool_work_first, "vsync": self.vsync_forced.then_some("forced") })
+    }
+}
 /// The CPU features a recipe may name (crates/pisco/src/gen.rs has their bits)
 pub const CPU_FEATURES: &[&str] = &["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "sse3", "ssse3", "sse4.1", "sse4.2", "popcnt", "cx16", "pclmul"];
 
@@ -424,10 +433,10 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
     let mut files = BTreeMap::new();
     for (k, v) in table(&t, "files")?.into_iter().flatten() { files.insert(k.clone(), v.as_str().ok_or(format!("{at}: [files] {k}: a string"))?.to_string()); }
     let network = match table(&t, "permissions")?.and_then(|p| p.get("network")) { None => false, Some(Value::Boolean(b)) => *b, Some(_) => return Err(format!("{at}: permissions.network: true or false")) };
+    let libraries = strs(&t, "libraries")?.unwrap_or_default();
     Ok(Recipe {
         network,
         display_name: s(&about, "display_name"), version: s(&about, "version"), revision: about.get("revision").and_then(|v| v.as_integer()),
-        libraries: strs(&t, "libraries")?.unwrap_or_default(),
         display: match s(run, "display") {
             None => None,
             Some(d) => { display_mode(&d).map_err(|e| format!("{at}: run.display: {e}"))?; Some(d) }
@@ -464,6 +473,13 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
                 Some(v.as_integer().filter(|n| (1..=1000).contains(n)).ok_or(format!("{at}: quirks.longest_frame: milliseconds, 1 to 1000"))? as u32)
             }
         },
+        pool_work_first: match quirks.get("pool_work_first") {
+            None => None,
+            Some(v) => {
+                if !platform.starts_with("windows-") { return Err(format!("{at}: [quirks] pool_work_first: for the Windows bases")); }
+                Some(v.as_integer().filter(|n| (1..=1000).contains(n)).ok_or(format!("{at}: quirks.pool_work_first: milliseconds, 1 to 1000"))? as u32)
+            }
+        },
         heap_fill: match quirks.get("heap_fill") {
             None => None,
             Some(v) => Some(v.as_integer().filter(|n| (0..=255).contains(n)).ok_or(format!("{at}: quirks.heap_fill: a byte, 0 to 255"))? as u8),
@@ -485,8 +501,7 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
             Some(v) => {
                 let f = v.as_str().filter(|f| !f.is_empty() && !f.starts_with('/') && !f.split(['/', '\\']).any(|x| x == "..")).ok_or(format!("{at}: [shaders] pipelines = \"<a file of the recipe's folder>\""))?;
                 let text = std::fs::read_to_string(dir.join(f)).map_err(|e| format!("{at}: shaders.pipelines: {f}: {e}"))?;
-                let first = text.lines().next().unwrap_or("");   // (the page's, or the Direct3D 9 runtime's: docs/spec/shaders.md)
-                if first != "pisco pipelines 1" && !first.starts_with("pisco d3d9 pipelines 1 ") { return Err(format!("{at}: shaders.pipelines: {f} is not a record of pipelines (its first line is neither `pisco pipelines 1` nor `pisco d3d9 pipelines 1 ...`)")); }
+                pipelines_record(text.lines().next().unwrap_or(""), &platform, &libraries).map_err(|e| format!("{at}: shaders.pipelines: {f} {e}"))?;
                 Some(f.to_string())
             }
         },
@@ -494,8 +509,43 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
             None => None,
             Some(v) => Some(v.as_integer().filter(|n| (0..=1000).contains(n)).ok_or(format!("{at}: shaders.pipeline_wait: milliseconds, 0 to 1000"))? as u32),
         },
-        primary, inputs, source, exe, platform, name, from, dir,
+        primary, inputs, source, exe, platform, libraries, name, from, dir,
     })
+}
+
+/// A `[shaders] pipelines` file by its first line (docs/spec/shaders.md), refused when nothing of this app reads that
+/// form: it would be shipped, and every pipeline still made at its draw, without a word.
+/// The page reads its own record at an app's first pipeline state (GPU_R_PSO; web/gpu/backend.js startWarm). Only
+/// Direct3D 11, Direct3D 12 and Vulkan send one: the runtimes of base/windows-x64 and base/xbox-series, and
+/// base/windows-x86's d3d11 library. Direct3D 9's record is read by base/windows-x86's d3d9 library. That base's
+/// OpenGL draws through the explicit records, as Direct3D 9 does, and reads no record. A recipe with d3d9 and d3d11
+/// may draw with either (BioShock Remastered asks Direct3D 9 about the adapter and draws with Direct3D 11): both pass.
+/// The error goes after the file's name.
+fn pipelines_record(first: &str, platform: &str, libraries: &[String]) -> R<()> {
+    let has = |l: &str| libraries.iter().any(|x| x == l);
+    let d3d9 = platform == "windows-x86" && has("d3d9");
+    if first == "pisco pipelines 1" {
+        let head = "is the page's record (`pisco pipelines 1`), which the page reads at an app's first pipeline state";
+        return match platform {
+            "windows-x64" | "xbox-series" => Ok(()),
+            "windows-x86" if has("d3d11") => Ok(()),
+            "windows-x86" if d3d9 => Err(format!("{head}, and on base/windows-x86 only the d3d11 library sends one: nothing would read it. This recipe's d3d9 library reads Direct3D 9's record (`pisco d3d9 pipelines 1 ...`: SW_D3D9_PIPELINES=1, then node tools/d3d9-record.mjs)")),
+            "windows-x86" => Err(format!("{head}, and on base/windows-x86 only the d3d11 library sends one: nothing would read it, and no library of this recipe reads a record of pipelines")),
+            _ => Err(format!("{head} (Direct3D 11 and 12, Vulkan), and base/{platform} sends none: nothing would read it")),
+        };
+    }
+    if let Some(sizes) = first.strip_prefix("pisco d3d9 pipelines 1 ") {
+        // (the runtime takes the record only when the four sizes are its own: rt/windows-x86/d3d9_gpu.c warm_lines)
+        let n: Vec<&str> = sizes.split(' ').collect();
+        if n.len() != 4 || n.iter().any(|x| x.is_empty() || !x.bytes().all(|b| b.is_ascii_digit())) {
+            return Err("is not a record of pipelines: after `pisco d3d9 pipelines 1` its first line has the sizes of the runtime's four keys, as a run writes them, and nothing else".into());
+        }
+        if !d3d9 {
+            return Err("is Direct3D 9's record (`pisco d3d9 pipelines 1 ...`), which only base/windows-x86's d3d9 library reads, and this recipe does not have it: nothing would read it (the page's record begins `pisco pipelines 1`)".into());
+        }
+        return Ok(());
+    }
+    Err("is not a record of pipelines (its first line is neither `pisco pipelines 1` nor `pisco d3d9 pipelines 1 ...`)".into())
 }
 
 /// "base/windows-x86:1" -> <root>/bases/windows-x86/1/base.toml

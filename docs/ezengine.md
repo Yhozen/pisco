@@ -1092,8 +1092,9 @@ that nothing answered. They are answered now, again without building the image:
 
 - **Files by wide name** (api-ms-win-crt-filesystem): `_wremove`, `_wrename`, `_wrmdir` and `_wchdir`, their
   UTF-16 names as UTF-8 as the kernel32 W functions take them. The narrow `_rmdir` and `_chdir` came with them,
-  and `remove` and `rename` now set errno as the UCRT maps the system's errors (ENOENT, EACCES, EEXIST, else
-  EINVAL). `_wchdir` accepts a folder that is there and changes nothing, as `SetCurrentDirectoryW` does here.
+  and `remove` and `rename` now set errno as the UCRT maps the system's errors (ENOENT, EACCES, EEXIST, ENOTEMPTY,
+  else EINVAL). `_wchdir` and `_chdir` move the current folder to a folder that is there, as `SetCurrentDirectoryW`
+  does (`vfs_chdir` in `rt/vfs.c`): names with no drive start there afterwards.
 - **`fgetwc` and `fputwc`**: two bytes a character in a stream opened with `b`, one in a text stream through the
   "C" locale (above 255, `fputwc` fails with EILSEQ). `getwc` and `putwc` are the same functions now.
 - **The time names** (api-ms-win-crt-time, msvcp140's `time_get` and `time_put`), `rt/ucrt_time.c`: `_Getdays` and

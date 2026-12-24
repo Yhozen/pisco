@@ -9,6 +9,11 @@
 //           depth buffer is: the same at any render scale.
 //   target  a 64x64 render target texture with a slanted triangle, read back: a pixel inside, one outside, and how
 //           many pixels are neither colour (none at scale 1; the edge's, averaged, at a larger one).
+//   strips  a 32x32 render target with two squares drawn as indexed triangle strips, one with 32-bit indices and one
+//           with 16-bit ones, and a third drawn with the first texture stage disabled while a texture is bound (the
+//           vertex's colour): its checksum, a pixel of each and one between. The same at any render scale.
+//   plain   an off-screen plain surface copied by StretchRect to another of its size: the two checksums, the same;
+//           and a stretched copy, which Direct3D 9 refuses between such surfaces.
 //   frame   every frame: a ground plane to the horizon with a texture whose seven levels are seven colours (level 0
 //           white), a slanted triangle, and `target` shown. The last frame read back: how many of the ground's pixels
 //           are white (more with anisotropy) and how many pixels of the triangle's box are neither its colour nor the
@@ -134,6 +139,52 @@ void start(void) {   // (the entry point: build.sh)
     projection = {{{1.2990381f, 0, 0, 0, 0, 1.7320508f, 0, 0, 0, 0, 1.001001f, 1, 0, 0, -0.1001001f, 0}}};
   static const Ground plane[4] = {{-30, 0, 0.5f, -15, 0.25f}, {30, 0, 0.5f, 15, 0.25f}, {-30, 0, 60, -15, 30}, {30, 0, 60, 15, 30}};
   static const Shown shown[4] = {{229.5f, 19.5f, 0.5f, 1, 0, 0}, {293.5f, 19.5f, 0.5f, 1, 1, 0}, {229.5f, 83.5f, 0.5f, 1, 0, 1}, {293.5f, 83.5f, 0.5f, 1, 1, 1}};
+
+  // strips: two squares as indexed triangle strips out of one vertex buffer, the first with a 32-bit index buffer and
+  // the second with a 16-bit one, and a third square with the first texture stage disabled while a texture is bound
+  IDirect3DSurface9 *strips; check(IDirect3DDevice9_CreateRenderTarget(dev, 32, 32, D3DFMT_A8R8G8B8, D3DMULTISAMPLE_NONE, 0, FALSE, &strips, 0), "CreateRenderTarget (strips)");
+  static const Flat corners[8] = {{1.5f, 1.5f, 0.5f, 1, 0xFFC020A0}, {9.5f, 1.5f, 0.5f, 1, 0xFFC020A0}, {1.5f, 9.5f, 0.5f, 1, 0xFFC020A0}, {9.5f, 9.5f, 0.5f, 1, 0xFFC020A0},           // pixels 2 to 9
+                                  {19.5f, 1.5f, 0.5f, 1, 0xFF20A0C0}, {27.5f, 1.5f, 0.5f, 1, 0xFF20A0C0}, {19.5f, 9.5f, 0.5f, 1, 0xFF20A0C0}, {27.5f, 9.5f, 0.5f, 1, 0xFF20A0C0}};   // pixels 20 to 27
+  IDirect3DVertexBuffer9 *vb; check(IDirect3DDevice9_CreateVertexBuffer(dev, sizeof corners, 0, D3DFVF_XYZRHW | D3DFVF_DIFFUSE, D3DPOOL_MANAGED, &vb, 0), "CreateVertexBuffer");
+  void *bytes; check(IDirect3DVertexBuffer9_Lock(vb, 0, 0, &bytes, 0), "Lock (vertices)");
+  for (UINT i = 0; i < sizeof corners; i++) ((unsigned char *)bytes)[i] = ((const unsigned char *)corners)[i];
+  IDirect3DVertexBuffer9_Unlock(vb);
+  IDirect3DIndexBuffer9 *wide, *narrow;
+  check(IDirect3DDevice9_CreateIndexBuffer(dev, 4 * sizeof(DWORD), 0, D3DFMT_INDEX32, D3DPOOL_MANAGED, &wide, 0), "CreateIndexBuffer (32-bit)");
+  check(IDirect3DIndexBuffer9_Lock(wide, 0, 0, &bytes, 0), "Lock (32-bit indices)"); for (DWORD i = 0; i < 4; i++) ((DWORD *)bytes)[i] = i; IDirect3DIndexBuffer9_Unlock(wide);
+  check(IDirect3DDevice9_CreateIndexBuffer(dev, 4 * sizeof(WORD), 0, D3DFMT_INDEX16, D3DPOOL_MANAGED, &narrow, 0), "CreateIndexBuffer (16-bit)");
+  check(IDirect3DIndexBuffer9_Lock(narrow, 0, 0, &bytes, 0), "Lock (16-bit indices)"); for (WORD i = 0; i < 4; i++) ((WORD *)bytes)[i] = (WORD)(4 + i); IDirect3DIndexBuffer9_Unlock(narrow);
+  check(IDirect3DDevice9_SetRenderTarget(dev, 0, strips), "SetRenderTarget"); check(IDirect3DDevice9_SetDepthStencilSurface(dev, 0), "SetDepthStencilSurface");
+  check(IDirect3DDevice9_Clear(dev, 0, 0, D3DCLEAR_TARGET, 0xFF102040, 1.0f, 0), "Clear");
+  IDirect3DDevice9_BeginScene(dev); IDirect3DDevice9_SetTexture(dev, 0, 0); stage(D3DTA_DIFFUSE);
+  IDirect3DDevice9_SetStreamSource(dev, 0, vb, 0, sizeof corners[0]); IDirect3DDevice9_SetFVF(dev, D3DFVF_XYZRHW | D3DFVF_DIFFUSE);
+  IDirect3DDevice9_SetIndices(dev, wide); check(IDirect3DDevice9_DrawIndexedPrimitive(dev, D3DPT_TRIANGLESTRIP, 0, 0, 8, 0, 2), "DrawIndexedPrimitive (a strip, 32-bit indices)");
+  IDirect3DDevice9_SetIndices(dev, narrow); check(IDirect3DDevice9_DrawIndexedPrimitive(dev, D3DPT_TRIANGLESTRIP, 0, 0, 8, 0, 2), "DrawIndexedPrimitive (a strip, 16-bit indices)");
+  // (the stage disabled: "To disable texture mapping, set this as the color operation for the first texture stage". The vertex's colour)
+  IDirect3DDevice9_SetTexture(dev, 0, (IDirect3DBaseTexture9 *)ground); IDirect3DDevice9_SetTextureStageState(dev, 0, D3DTSS_COLOROP, D3DTOP_DISABLE);
+  square(12, 18, 20, 26, 0.5f, 0xFFE0E020);
+  IDirect3DDevice9_SetTexture(dev, 0, 0); stage(D3DTA_DIFFUSE);
+  IDirect3DDevice9_EndScene(dev);
+  copy = read_back(strips, 32, 32, D3DFMT_A8R8G8B8, &lr);
+  sprintf(line, "d3d9scene: strips 32x32 checksum %08x 32-bit indices (5,5)=%06lx 16-bit (23,5)=%06lx between (15,5)=%06lx stage off (15,21)=%06lx\n", checksum(&lr, 32, 32),
+          (unsigned long)rgb(&lr, 5, 5), (unsigned long)rgb(&lr, 23, 5), (unsigned long)rgb(&lr, 15, 5), (unsigned long)rgb(&lr, 15, 21)); out(line);
+  IDirect3DSurface9_UnlockRect(copy); IDirect3DSurface9_Release(copy);
+  check(IDirect3DDevice9_SetRenderTarget(dev, 0, back), "SetRenderTarget"); check(IDirect3DDevice9_SetDepthStencilSurface(dev, depth), "SetDepthStencilSurface");
+
+  // plain: an off-screen plain surface copied by StretchRect to another of its size, the one copy it makes onto a
+  // surface that is no render target; stretched, it is refused
+  IDirect3DSurface9 *plain[2];
+  for (int i = 0; i < 2; i++) {
+    check(IDirect3DDevice9_CreateOffscreenPlainSurface(dev, 16, 16, D3DFMT_X8R8G8B8, D3DPOOL_DEFAULT, &plain[i], 0), "CreateOffscreenPlainSurface (plain)");
+    check(IDirect3DSurface9_LockRect(plain[i], &lr, 0, 0), "LockRect (plain)");
+    for (UINT y = 0; y < 16; y++) for (UINT x = 0; x < 16; x++) *(DWORD *)((unsigned char *)lr.pBits + y * lr.Pitch + 4 * x) = i ? 0xFF000000 : 0xFF000000 | (x * 16) << 16 | (y * 16) << 8 | ((x ^ y) * 16);
+    IDirect3DSurface9_UnlockRect(plain[i]);
+  }
+  RECT quarter = {0, 0, 8, 8};
+  HRESULT copied = IDirect3DDevice9_StretchRect(dev, plain[0], 0, plain[1], 0, D3DTEXF_NONE), stretched = IDirect3DDevice9_StretchRect(dev, plain[0], &quarter, plain[1], 0, D3DTEXF_NONE);
+  unsigned sums[2];
+  for (int i = 0; i < 2; i++) { check(IDirect3DSurface9_LockRect(plain[i], &lr, 0, D3DLOCK_READONLY), "LockRect (plain)"); sums[i] = checksum(&lr, 16, 16); IDirect3DSurface9_UnlockRect(plain[i]); }
+  sprintf(line, "d3d9scene: plain 16x16 checksum %08x, its copy by StretchRect %s (%08x), a stretched one %s\n", sums[0], SUCCEEDED(copied) ? "made" : "refused", sums[1], FAILED(stretched) ? "refused" : "made"); out(line);
 
   int white = 0, edge = 0;
   for (int f = 0; f < frames; f++) {

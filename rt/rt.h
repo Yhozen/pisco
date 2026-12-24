@@ -30,9 +30,10 @@ u64 rt_clock_mono_us(void);          // the host's monotonic clock, held as the 
 u64 rt_clock_held_lost_us(void);     // ... the microseconds that did not pass for the app so far
 void rt_clock_advance(u64 us);       // nothing unless the clock is virtual
 void rt_clock_advance_frame(void);   // a frame was presented
-void rt_clock_vblank_wait(u32 hz, u32 blanks);   // a present waits for the display's vertical blank, `blanks` after the last (host clock; none on a virtual one)
-u32 rt_clock_vblank_period(u32 hz, u32 blanks);  // ... the microseconds from one such present to the next (0: it does not wait)
-u32 rt_clock_vblank_waits(void);                 // ... and how many have waited so
+u32 rt_clock_frame_period(u32 period);         // what a present that waits for the display waits, in microseconds a frame: 0 on a virtual clock and with SW_PACE=off
+void rt_clock_frame_wait(u64 *last, u32 period);   // ... and that wait, from `*last` (the caller's, 0 at first), when its last ended
+extern int (*rt_clock_display)(u32 *refresh, u32 *at);   // the display's refreshes, where the back end sees them
+void rt_clock_frame_waits(u32 *refresh, u32 *clock);     // how many of those waits ended at a refresh, how many by the clock
 void rt_clock_polled(void);          // the app read the clock: a virtual one moves on after many reads in a row
 void rt_clock_advance_to(u64 us);    // a virtual clock to `us` since it started, unless it is past it
 u64 rt_clock_virtual_us(void);       // the virtual clock since it started
@@ -308,6 +309,7 @@ enum { CPU_FPU = 1, CPU_TSC = 2, CPU_CX8 = 4, CPU_CMOV = 8, CPU_MMX = 0x10, CPU_
        CPU_SSSE3 = 0x200, CPU_SSE41 = 0x400, CPU_SSE42 = 0x800, CPU_POPCNT = 0x1000, CPU_CX16 = 0x2000, CPU_PCLMUL = 0x4000 };
 extern const unsigned rt_cpu_features;
 extern const int rt_heap_fill;   // [quirks] heap_fill, or -1
+extern const int rt_pool_work_first;   // [quirks] pool_work_first: milliseconds, 0 without the quirk
 extern const int rt_display_hz, rt_vsync_forced;   // run.display's refresh (60 when not said); [quirks] vsync = "forced": 1
 extern const int rt_processors;                      // cpu.processors: the processors the system reports (1 when not said)
 extern const int rt_display_w, rt_display_h;       // run.display's size: the display's largest mode (0 x 0 when not said)
@@ -318,4 +320,5 @@ extern const RegistryValue rt_registry[]; extern const unsigned rt_registry_coun
 // ---- strings ----
 size_t rt_wcslen(const wchar16 *s);
 char *rt_narrow(const wchar16 *s);          // malloc'd UTF-8
-wchar16 *rt_widen_guest(const char *s);     // guest memory (malloc), UTF-16
+wchar16 *rt_widen_guest(const char *s);     // guest memory (malloc), UTF-16: a unit for each byte
+size_t rt_widen(const char *s, wchar16 *out, size_t cap);   // UTF-8 as UTF-16 into `out` (cap units with its zero); its length in units

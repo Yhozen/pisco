@@ -2,6 +2,7 @@
 // tests/replay.mjs: a GPU capture's replay (web/gpu/replay.js) with back ends of our own, on a capture made here (five
 // records: two marks, bytes to put, a mark, a present). Each said as ok or FAIL:
 // - a back end that reads every record gets each once, in order, with the bytes that come before it already there
+// - a present with a period (it waited for the display): the back end gets it with none, and the capture is not changed
 // - a back end that writes to memory later than it reads on (a query's count: Ring.owe): the capture's bytes come after
 // - a back end that stops at a record, and an onPresent that does not come back: the replay throws within its limit and
 //   says where it stands (the record, the tail and the head, the records written)
@@ -47,6 +48,16 @@ async function run({ stopAt = -1, limit = 0.4, owes = false, ...calls } = {}) {
 
 const all = await run();
 say(!all.error && all.seen === 'one 0, two 0, three 7, present', 'every record once, in order, its bytes before it', `${all.seen} ${all.error}`);
+// a present that waited for the display when it was captured (its fifth word, the period in microseconds) is shown at
+// once in a replay; the capture's own bytes stay what they were, and a present of four words is put as it is
+{
+  const shown = [], window = entry(KIND.WINDOW, [0]), held = entry(KIND.RECORD, [GPU.R_PRESENT, 7, 1, 0, 1, 16667]), capture = Buffer.concat([header, window, held, entry(KIND.RECORD, [GPU.R_PRESENT, 7, 2, 0, 1])]);
+  const { memory, ring } = replayMemory({ memoryBytes: 65536 }), r = new Ring(memory, ring);
+  r.run((op, at, n) => { if (op === GPU.R_PRESENT) shown.push(Array.from(r.g.u32.subarray(at / 4, (at + n) / 4)).join(' ')); });
+  let error = ''; try { await replay({ memory, ring, data: capture, limit: 2 }); } catch (e) { error = e.message; }
+  const kept = new DataView(capture.buffer, capture.byteOffset).getUint32(header.length + window.length + held.length - 4, true);
+  say(!error && shown.join(', ') === '7 1 0 1 0, 7 2 0 1' && kept === 16667, 'a present that waited for the display is replayed with no period, the capture left as it was', `${shown.join(', ')}; the capture's period ${kept} ${error}`);
+}
 const later = await run({ owes: true });
 say(!later.error && later.seen === 'one 0, two 0, three 7, present' && later.byte === 7, 'a back end that owes the memory a write: the bytes are put there after it', `${later.seen} ${later.error}; then ${later.byte}`);
 const stop = await run({ stopAt: 2 });
