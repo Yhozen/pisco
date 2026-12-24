@@ -152,6 +152,8 @@ static int decode(Sm *m, const uint32_t *tk, size_t count) {
 // the location texture coordinates N travel at between the stages (d3d9_sm.h)
 static uint32_t tex_loc(uint32_t n) { return n == 0 ? 2 : 3 + n; }
 static int is_sampling_ps1(const Sm *m, uint32_t op) { return m->pixel && m->major == 1 && (op == OP_TEX || op == OP_TEXCOORD || op == OP_TEXKILL); }
+// how many registers from its second operand's on a matrix instruction reads, a row each; 1 for any other
+static int matrix_rows(uint32_t op) { return op == OP_M4x4 || op == OP_M3x4 ? 4 : op == OP_M4x3 || op == OP_M3x3 ? 3 : op == OP_M3x2 ? 2 : 1; }
 static int survey(Sm *m) {
   SmInfo *f = m->info;
   int loop_depth = 0;
@@ -198,8 +200,8 @@ static int survey(Sm *m) {
       if (is_sampling_ps1(m, in->op) && m->minor < 4 && in->d.type == R_ADDR_TEX) m->inputs_read |= 1u << tex_loc(in->d.num); // its coordinates
     }
     // sources
-    for (int s = 0; s < in->ns; s++) {
-      Src *x = &in->s[s];
+    for (int s = 0; s < in->ns; s++) for (int row = s == 1 ? matrix_rows(in->op) : 1; row--; ) {
+      Src reg = in->s[s], *x = &reg; x->num += (uint32_t)row;
       if (x->rel) { m->relative = 1; if (x->rel_type == R_ADDR_TEX) m->uses_a0 = 1; }
       switch (x->type) {
       case R_TEMP: if (x->num >= 32) goto bad_reg; m->temps |= 1u << x->num; break;
@@ -425,7 +427,7 @@ static int emit_ins(Sm *m, const Ins *in, int *in_main, int *in_fn) {
   case OP_DSY: snprintf(e, sizeof e, "dpdy(%s)", a); break;
   case OP_SETP: { if (!*cmp_op(in->ctrl)) return 0; snprintf(e, sizeof e, "select(vec4f(0.0), vec4f(1.0), %s %s %s)", a, cmp_op(in->ctrl), b); break; }
   case OP_M4x4: case OP_M4x3: case OP_M3x4: case OP_M3x3: case OP_M3x2: {
-    int rows = in->op == OP_M4x4 || in->op == OP_M3x4 ? 4 : in->op == OP_M4x3 || in->op == OP_M3x3 ? 3 : 2, four = in->op == OP_M4x4 || in->op == OP_M4x3;
+    int rows = matrix_rows(in->op), four = in->op == OP_M4x4 || in->op == OP_M4x3;
     size_t o = 0; o += (size_t)snprintf(e + o, sizeof e - o, "vec4f(");
     for (int r = 0; r < 4; r++) {
       if (r < rows) { Src row = in->s[1]; row.num += (uint32_t)r; char rv[1400]; src_expr(m, &row, rv, sizeof rv);

@@ -97,6 +97,8 @@ int main(int argc, char **argv) {
   end(a); run(dir, "vs_1_1-arith", a, 0);
   memset(&link, 0, sizeof link); link.input_types[3] = SM_INPUT_UINT; link.input_types[2] = SM_INPUT_SINT;   // UBYTE4 and SHORT4 inputs
   run(dir, "vs_1_1-arith-integer-inputs", a, &link);
+  // the matrix's later rows are the highest constants there are: the block's array holds them too
+  begin(a, 0, 1, 1); dcl(a, usage(0, 0), D(INPUT, 0, 15)); OP(a, M4x4, D(RASTOUT, 0, 15), S(INPUT, 0), S(CONST, 0)); end(a); run(dir, "vs_1_1-matrix-last", a, 0);
 
   // vs_2_0: def'd integers and booleans, loops with aL indexing, rep, if / else, ifc, break, call, callnz, the new arithmetic
   begin(a, 0, 2, 0);
