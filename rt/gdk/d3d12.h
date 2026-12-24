@@ -25,7 +25,7 @@ typedef struct { Obj o; u32 type; u32 *w; u32 n, cap; u32 kick; u64 up_base, up,
 typedef struct { Obj o; u8 *rec; u32 bytes; } Pso; // the PSO record, kept for CreateDerivedPipelineStateX (the console's)
 typedef struct { Obj o; u64 completed; } Fence; // `completed` is 8-aligned: the back end writes it
 _Static_assert(__builtin_offsetof(Fence, completed) == GPU_FENCE_VALUE, "fence layout");
-typedef struct { Obj o; u32 dim, format, height, depth, mips, samples, flags, heap; u64 width, backing, va; u8 desc[56]; } Resource;
+typedef struct Resource { Obj o; u32 dim, format, height, depth, mips, samples, flags, heap; u64 width, backing, va; u8 desc[56]; struct Resource *next; } Resource; // next: in by_id's list (d3d12.c)
 typedef struct { Obj o; u32 type, count, flags; u64 storage; } DescHeap;
 typedef struct { Obj o; u32 type, cpu_page; u64 size, va; } HeapObj; // va: its memory (console: every heap has some)
 typedef struct { Obj o; u32 type, count; } QueryHeap;

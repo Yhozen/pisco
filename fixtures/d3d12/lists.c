@@ -10,7 +10,7 @@
 //   - the event for a changed memory budget: taken with a cookie and given back; without a cookie's place, refused
 //   - a depth buffer of three slices, copied out: each cleared through its own view, all through one, and all through
 //     a view made without a description; the same of a render target and of an unordered access view
-//   - a clear by one rectangle that covers the view: all of it
+//   - clears by one rectangle that covers the view, of each of the three: all of it
 // A line with " gpu " is for a back end that draws (Node's runs no shader and keeps no buffer the CPU does not see).
 #define COBJMACROS
 #define WIDL_C_INLINE_WRAPPERS   // (the methods that return a structure)
@@ -170,7 +170,7 @@ int main(void) {
   ID3D12Resource *depth = layers(DXGI_FORMAT_D32_FLOAT, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, D3D12_RESOURCE_STATE_DEPTH_WRITE, &cv);
   D3D12_DESCRIPTOR_HEAP_DESC zd = {D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 5, 0, 0}; ID3D12DescriptorHeap *dsvs; check(ID3D12Device_CreateDescriptorHeap(dev, &zd, &IID_ID3D12DescriptorHeap, (void **)&dsvs), "CreateDescriptorHeap (depth)");
   UINT dstep = ID3D12Device_GetDescriptorHandleIncrementSize(dev, D3D12_DESCRIPTOR_HEAP_TYPE_DSV); D3D12_CPU_DESCRIPTOR_HANDLE d0 = ID3D12DescriptorHeap_GetCPUDescriptorHandleForHeapStart(dsvs);
-  u32 t[3]; float z[3];
+  u32 t[3]; float z[3]; static const D3D12_RECT all = {0, 0, 4, 4};
   for (u32 i = 0; i < 5; i++) {   // (3: the three slices; 4: no description)
     D3D12_DEPTH_STENCIL_VIEW_DESC v = {.Format = DXGI_FORMAT_D32_FLOAT, .ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2DARRAY, .Texture2DArray = {0, i < 3 ? i : 0, i < 3 ? 1 : 3}};
     ID3D12Device_CreateDepthStencilView(dev, depth, i < 4 ? &v : 0, (D3D12_CPU_DESCRIPTOR_HANDLE){d0.ptr + i * dstep});
@@ -178,7 +178,7 @@ int main(void) {
   for (u32 i = 0; i < 3; i++) ID3D12GraphicsCommandList_ClearDepthStencilView(list, ((D3D12_CPU_DESCRIPTOR_HANDLE){d0.ptr + i * dstep}), D3D12_CLEAR_FLAG_DEPTH, 0.25f * (float)(i + 1), 0, 0, 0);
   first_texels(depth, DXGI_FORMAT_D32_FLOAT, D3D12_RESOURCE_STATE_DEPTH_WRITE, t); memcpy(z, t, sizeof z);
   printf("lists: gpu depth of three slices, cleared to 0.25, 0.50, 0.75: %.2f %.2f %.2f\n", z[0], z[1], z[2]);
-  ID3D12GraphicsCommandList_ClearDepthStencilView(list, ((D3D12_CPU_DESCRIPTOR_HANDLE){d0.ptr + 3 * dstep}), D3D12_CLEAR_FLAG_DEPTH, 0.5f, 0, 0, 0);
+  ID3D12GraphicsCommandList_ClearDepthStencilView(list, ((D3D12_CPU_DESCRIPTOR_HANDLE){d0.ptr + 3 * dstep}), D3D12_CLEAR_FLAG_DEPTH, 0.5f, 0, 1, &all);   // (a rectangle over all of it)
   first_texels(depth, DXGI_FORMAT_D32_FLOAT, D3D12_RESOURCE_STATE_DEPTH_WRITE, t); memcpy(z, t, sizeof z);
   printf("lists: gpu depth of three slices, cleared to 0.50 through one view: %.2f %.2f %.2f\n", z[0], z[1], z[2]);
   ID3D12GraphicsCommandList_ClearDepthStencilView(list, ((D3D12_CPU_DESCRIPTOR_HANDLE){d0.ptr + 4 * dstep}), D3D12_CLEAR_FLAG_DEPTH, 0.125f, 0, 0, 0);
@@ -195,12 +195,12 @@ int main(void) {
   ID3D12GraphicsCommandList_ClearRenderTargetView(list, whole, red, 0, 0);
   first_texels(colour, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_STATE_RENDER_TARGET, t);
   printf("lists: gpu colour of three slices, cleared without a description: %08x %08x %08x\n", t[0], t[1], t[2]);
-  ID3D12GraphicsCommandList_ClearRenderTargetView(list, two, green, 0, 0);
+  ID3D12GraphicsCommandList_ClearRenderTargetView(list, two, green, 1, &all);
   first_texels(colour, DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_STATE_RENDER_TARGET, t);
   printf("lists: gpu colour, the last two cleared through one view: %08x %08x %08x\n", t[0], t[1], t[2]);
 
   // an unordered access view of three slices without a description; then a rectangle that is all of it
-  static const u32 sevens[4] = {7, 0, 0, 0}, nines[4] = {9, 0, 0, 0}; static const D3D12_RECT all = {0, 0, 4, 4};
+  static const u32 sevens[4] = {7, 0, 0, 0}, nines[4] = {9, 0, 0, 0};
   ID3D12Resource *numbers = layers(DXGI_FORMAT_R32_UINT, D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, 0);
   ID3D12Device_CreateUnorderedAccessView(dev, numbers, 0, 0, cpu_at(heap, 14)); ID3D12Device_CreateUnorderedAccessView(dev, numbers, 0, 0, cpu_at(cpu_heap, 14));
   ID3D12GraphicsCommandList_SetDescriptorHeaps(list, 1, &heap); ID3D12GraphicsCommandList_ClearUnorderedAccessViewUint(list, gpu_at(14), cpu_at(cpu_heap, 14), numbers, sevens, 0, 0);

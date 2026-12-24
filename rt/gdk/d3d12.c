@@ -122,6 +122,17 @@ static void *obj_new(int cls, size_t size, int flavour) {
 }
 Obj *d3d12_obj(u64 p) { Obj *o = (Obj *)GP(p); return p && o->magic == OMAGIC ? o : 0; }
 u32 d3d12_id_of(u64 p) { Obj *o = d3d12_obj(p); return o ? o->id : 0; }
+// the resources alive, by id: a view's descriptor says no more of its resource
+static Resource *by_id[1024];
+static void listed(Resource *r, int on) {
+  pthread_mutex_lock(&d3d_lock); Resource **p = &by_id[r->o.id % 1024];
+  if (on) { r->next = *p; *p = r; } else { while (*p && *p != r) p = &(*p)->next; if (*p) *p = r->next; }
+  pthread_mutex_unlock(&d3d_lock);
+}
+static Resource *resource_of(u32 id) {
+  pthread_mutex_lock(&d3d_lock); Resource *r = by_id[id % 1024]; while (r && r->o.id != id) r = r->next;
+  pthread_mutex_unlock(&d3d_lock); return r;
+}
 #define THIS(T) T *self = (T *)GP(ARG(0))
 // a use of a method that is not done here: SW_STRICT=1 stops, as at a method that is not there (rt/process.c); else said once
 #define unanswered(...) do { static int told; const char *e = getenv("SW_STRICT"); \
@@ -156,7 +167,7 @@ IMP(d3d12, Object_AddRef) { Obj *o = d3d12_obj(ARG(0)); RET(o ? ++o->refs : 1); 
 IMP(d3d12, Object_Release) {
   Obj *o = d3d12_obj(ARG(0)); if (!o) { RET(0); return; }
   s32 r = --o->refs;
-  if (r == 0 && o->cls == C_RESOURCE) { u32 w = o->id; rec_words(GPU_R_DESTROY, &w, 1); } // its guest backing is kept: the GPU may still read it
+  if (r == 0 && o->cls == C_RESOURCE) { listed((Resource *)o, 0); u32 w = o->id; rec_words(GPU_R_DESTROY, &w, 1); } // its guest backing is kept: the GPU may still read it
   RET(r < 0 ? 0 : r);
 }
 IMP(d3d12, Object_GetPrivateData) { RET(0x887A0002u); } // DXGI_ERROR_NOT_FOUND
@@ -437,6 +448,7 @@ u32 d3d12_create_resource(Obj *dev, u32 heap, u32 cpu_page, u64 desc, u64 at, u6
   r->heap = heap ? heap : 1;
   if (!r->mips) { u64 m = r->width > r->height ? r->width : r->height; r->mips = 1; while (m > 1) { m >>= 1; r->mips++; } if (r->dim == 1) r->mips = 1; }
   if (!r->depth) r->depth = 1;
+  listed(r, 1);
   u32 cpu = r->heap == 2 || r->heap == 3 || (r->heap == 4 && cpu_page >= 2);
   if (dev->console) {
     if (at) { r->va = at; r->backing = (uptr)at; }  // (uptr: GP's reading, the low 32 bits in wasm32)
@@ -752,23 +764,26 @@ IMP(d3d12, CommandList_OMSetRenderTargets) { // (count, handles, single range, d
   for (u32 i = 0; i < n; i++) copy_desc(p + 1 + 8 * i, single ? M64(hs) + GPU_DESC_BYTES * i : M64(hs + 8 * i));
   copy_desc(p + 1 + 8 * n, dsv ? M64(dsv) : 0);
 }
+// Rectangles of a clear, one of which covers the view, are a clear of all of it. Parts have no word in a list: the view
+// is left as it was (view: its descriptor's words)
+static int only_parts(const u32 *view, u32 n, u64 rects) {
+  Resource *r = n && rects ? resource_of(view[1]) : 0; if (!r) return 0;
+  u64 w = r->dim == 1 ? view[5] : r->width >> view[4], h = r->dim == 1 ? 1 : r->height >> view[4];   // (a buffer's: its elements in a row)
+  for (u32 i = 0; i < n; i++) { u64 q = rects + 16ull * i; if ((s32)M32(q) <= 0 && (s32)M32(q + 4) <= 0 && (s32)M32(q + 8) >= (s64)(w ? w : 1) && (s32)M32(q + 12) >= (s64)(h ? h : 1)) return 0; }
+  return 1;
+}
 IMP(d3d12, CommandList_ClearRenderTargetView) { // (handle, color[4], rect count, rects)
-  LIST; u32 *p = d3d12_emit(self, GPU_L_CLEAR_RTV, 12); copy_desc(p, ARG(1)); memcpy(p + 8, (void *)GP(ARG(2)), 16);
+  LIST; u32 view[8]; copy_desc(view, ARG(1)); if (only_parts(view, (u32)ARG(3), ARG(4))) { unanswered("ClearRenderTargetView of %u rectangles, parts of the view: nothing is cleared", (u32)ARG(3)); return; }
+  u32 *p = d3d12_emit(self, GPU_L_CLEAR_RTV, 12); copy_desc(p, ARG(1)); memcpy(p + 8, (void *)GP(ARG(2)), 16);
 }
 IMP(d3d12, CommandList_ClearDepthStencilView) { // (handle, flags, depth (xmm3), stencil, rect count, rects)
-  LIST; u32 *p = d3d12_emit(self, GPU_L_CLEAR_DSV, 11); copy_desc(p, ARG(1)); p[8] = (u32)ARG(2); { float dz = X[3].ps[0]; memcpy(p + 9, &dz, 4); } p[10] = (u8)ARG(4);
+  LIST; u32 view[8]; copy_desc(view, ARG(1)); if (only_parts(view, (u32)ARG(5), ARG(6))) { unanswered("ClearDepthStencilView of %u rectangles, parts of the view: nothing is cleared", (u32)ARG(5)); return; }
+  u32 *p = d3d12_emit(self, GPU_L_CLEAR_DSV, 11); copy_desc(p, ARG(1)); p[8] = (u32)ARG(2); { float dz = X[3].ps[0]; memcpy(p + 9, &dz, 4); } p[10] = (u8)ARG(4);
 }
 // (GPU handle, CPU handle, resource, values[4], rect count, rects): the whole view (web/gpu: a texture's in passes that
 // clear it, a buffer's filled). The descriptor is copied now, as a render target's: the heap may change
-// Rectangles, one of which covers the view, are a clear of all of it. Parts have no word: the view is left as it was
-static int covers_view(const u32 *view, Resource *r, u64 rects, u32 n) {
-  u64 w = r->dim == 1 ? view[5] : r->width >> view[4], h = r->dim == 1 ? 1 : r->height >> view[4];   // (a buffer's: its elements in a row)
-  for (u32 i = 0; i < n; i++) { u64 q = rects + 16ull * i; if ((s32)M32(q) <= 0 && (s32)M32(q + 4) <= 0 && (s32)M32(q + 8) >= (s64)(w ? w : 1) && (s32)M32(q + 12) >= (s64)(h ? h : 1)) return 1; }
-  return 0;
-}
 static void clear_uav(Cpu *c, u32 is_float) {
-  LIST; u32 n = (u32)ARG(5), view[8]; Resource *r = res(ARG(3)); copy_desc(view, ARG(2));
-  if (n && ARG(6) && r && !covers_view(view, r, ARG(6), n)) { unanswered("ClearUnorderedAccessView of %u rectangles, parts of the view: nothing is cleared", n); return; }
+  LIST; u32 view[8]; copy_desc(view, ARG(2)); if (only_parts(view, (u32)ARG(5), ARG(6))) { unanswered("ClearUnorderedAccessView of %u rectangles, parts of the view: nothing is cleared", (u32)ARG(5)); return; }
   u32 *p = d3d12_emit(self, GPU_L_CLEAR_UAV, 13); copy_desc(p, ARG(2)); memcpy(p + 8, (void *)GP(ARG(4)), 16); p[12] = is_float;
 }
 IMP(d3d12, CommandList_ClearUnorderedAccessViewUint) { clear_uav(c, 0); }
