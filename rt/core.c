@@ -42,8 +42,14 @@ void rt_zero_pages(u64 at, u64 size) {
 // growth. That matters because V8 lets a thread use pages that another has just added in plain loads and stores only:
 // atomics, memory.copy and memory.fill (memcpy, memset, calloc) check against the thread's own note of the memory's
 // size, which it renews when it next calls a function, and trap until then.
+// A Linux app's process has none: it has one thread, so no other's note can be old, and a fork copies the memory whole
+// (web/kernel.mjs), which makes every page of the copy resident, the untouched ones too.
 #ifndef RESERVE_MIB   // (to measure with another: OPT="-O2 -DRESERVE_MIB=512" tools/build-app.sh)
+#ifdef GUEST_LINUX
+#define RESERVE_MIB 0
+#else
 #define RESERVE_MIB 512
+#endif
 #endif
 #define RESERVE ((u64)RESERVE_MIB << 20)
 static pthread_mutex_t end_lock = PTHREAD_MUTEX_INITIALIZER;   // (the last taken: nothing else is locked under it)
