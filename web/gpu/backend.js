@@ -1167,7 +1167,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     return makeKeyed(key, JSON.parse(key), stages, true, eleven).promise;
   };
   // The warm-up: the pipelines of the records given (the page's, from its storage) and of the image's own
-  // (shaders/pipelines.txt, a recipe's `[shaders] pipelines`), made in the background from the start, most used first
+  // (shaders/pipelines.txt, a recipe's `[shaders] pipelines`), made in the background from the start, those the app met first first
   const given = new PipelineRecord();
   // (begun at the first pipeline state: an app drawn through the explicit records, Direct3D 9's, never has one)
   let read = null, warming = null;

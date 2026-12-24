@@ -113,7 +113,7 @@ export class PipelineRecord {
     if (lines[0].trim() !== RECORD) return r;
     for (const l of lines.slice(1)) {
       const m = /^(\d+) (\d+) (\{.*\})\s*$/.exec(l); if (!m) continue;   // (a key that is not JSON fails when it is made)
-      const e = r.map.get(m[3]); if (e) e.frames += +m[1]; else r.map.set(m[3], { frames: +m[1], first: +m[2], last: -1 });
+      const e = r.map.get(m[3]); if (e) { e.frames += +m[1]; e.first = Math.min(e.first, +m[2]); } else r.map.set(m[3], { frames: +m[1], first: +m[2], last: -1 });
     }
     return r;
   }
@@ -140,11 +140,13 @@ export class FrameBudget {
   }
 }
 
-// The warm-up: a record's pipelines made in the background, most used first, at most `concurrency` asked of the
-// device at once (a draw's own request is not held behind many), until `max` are made or stop() says so.
+// The warm-up: a record's pipelines made in the background, at most `concurrency` asked of the device at once (a draw's
+// own request is not held behind many), until the `max` most used are made or stop() says so. In the order the app first
+// met them (then most used first): what a menu draws is there before what a later place draws in more frames. `first` is
+// the lowest frame number of all the runs in the record, so a run that began at a later place puts that place early too.
 // make(key): a promise of the pipeline (or null when its shaders are not there)
 export function warmUp(record, { make, concurrency = 6, max = 8192, stats, log = () => {}, stop = () => false }) {
-  const list = record.sorted(max); stats.records = record.size;
+  const list = record.sorted(max).sort((a, b) => a[1].first - b[1].first); stats.records = record.size;
   let next = 0; const t0 = performance.now();
   const one = async () => {
     while (next < list.length && !stop()) {
