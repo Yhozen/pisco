@@ -21,6 +21,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 memory, so each new process paid for it: neofetch, with 82 forks, took 14.9 GB and was stopped. A Linux process has one thread
 and does not need memory ahead, so it keeps none now.</p>
 
+<h3>Less memory for games with thousands of shaders <span class="d">2026-12-24</span><span class="tag">PR #507</span></h3>
+<p>The page made a WebGPU shader module for each shader and kept them all, and Chrome's GPU process keeps a lot for each.
+A pipeline does not need its modules once it is made, so the page now lets them go, but for the 128 used last. On a test
+program with 3,000 pipelines the GPU process went from about 675 MB to about 280 MB.</p>
+
 <h3>Making the page builder's bundle asks again when a download is refused <span class="d">2026-12-22</span><span class="tag">PR #505</span></h3>
 <p><code>tools/builder-bundle.sh</code> fetches the licences of what it carries, and gave up at the first refusal. GitHub refused one with
 429 (too many requests) twice in one day, and each time a pull request's tests failed at <code>pagebuild</code>. It now asks up to
