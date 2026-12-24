@@ -23,7 +23,7 @@ u32 get_fcw(void); void set_fcw(u32); int fist_d(double); void fistll_d(double, 
 void div_d(double, double, double *); void add_d(double, double, double *); void mul_d(double, double, double *);
 void sqrt_d(double, double *); void rnd_d(double, double *);
 void x87_un(int op, double x, double *out); void x87_bin(int op, double y, double x, double *out);
-u32 fcmp_i(double a, double b); u32 fcmp_sw(double a, double b); u32 fxam_d(double);
+u32 fcmp_i(double a, double b); u32 fcmp_sw(double a, double b); u32 fxam_d(double); u32 fenv_tags(u32 n);
 void fild64(const s64 *in, s64 *out); void std_copy(char *dst_last, const char *src_last, u32 n);
 u32 eflags_id(void); u32 call_std(void *fn, int a, int b, int c); u32 loop_sum(u32 n); u32 pushad_test(void);
 u32 rcl_test(u32 v, u32 carry, u32 n); u32 rcr_test(u32 v, u32 carry, u32 n); u32 enter_test(void);
@@ -51,6 +51,9 @@ __asm__(".intel_syntax noprefix\n.text\n"
   ".globl _fcmp_i\n_fcmp_i: fld qword ptr [esp+12]\n fld qword ptr [esp+4]\n fucomip st, st(1)\n fstp st(0)\n pushfd\n pop eax\n and eax, 0x45\n ret\n"
   ".globl _fcmp_sw\n_fcmp_sw: fld qword ptr [esp+12]\n fld qword ptr [esp+4]\n fucompp\n fnstsw ax\n and eax, 0x4500\n ret\n"
   ".globl _fxam_d\n_fxam_d: fld qword ptr [esp+4]\n fxam\n fnstsw ax\n fstp st(0)\n and eax, 0x4700\n ret\n"
+  // the tag word fnstenv writes with n values on the stack (an engine reads it to see that the stack is empty)
+  ".globl _fenv_tags\n_fenv_tags: sub esp, 28\n mov ecx, [esp+32]\n test ecx, ecx\n jz fenv_store\nfenv_push: fld1\n dec ecx\n jnz fenv_push\nfenv_store: fnstenv [esp]\n fldenv [esp]\n movzx eax, word ptr [esp+8]\n"
+  " mov ecx, [esp+32]\n test ecx, ecx\n jz fenv_done\nfenv_pop: fstp st(0)\n dec ecx\n jnz fenv_pop\nfenv_done: add esp, 28\n ret\n"
   ".globl _fild64\n_fild64: mov eax, [esp+4]\n fild qword ptr [eax]\n mov eax, [esp+8]\n fistp qword ptr [eax]\n ret\n"
   ".globl _std_copy\n_std_copy: push esi\n push edi\n mov edi, [esp+12]\n mov esi, [esp+16]\n mov ecx, [esp+20]\n std\n rep movsb\n cld\n pop edi\n pop esi\n ret\n"
   ".globl _eflags_id\n_eflags_id: pushfd\n pop eax\n mov ecx, eax\n xor eax, 0x200000\n push eax\n popfd\n pushfd\n pop eax\n xor eax, ecx\n shr eax, 21\n and eax, 1\n push ecx\n popfd\n ret\n"
@@ -109,6 +112,7 @@ void start(void) {
   str("fucomip"); h32(fcmp_i(1, 2)); h32(fcmp_i(2, 1)); h32(fcmp_i(2, 2)); h32(fcmp_i(nan, 1)); flush();
   str("fucompp sw"); h32(fcmp_sw(1, 2)); h32(fcmp_sw(2, 1)); h32(fcmp_sw(2, 2)); h32(fcmp_sw(nan, 1)); flush();
   str("fxam"); h32(fxam_d(1.5)); h32(fxam_d(-1.5)); h32(fxam_d(0.0)); h32(fxam_d(nan)); h32(fxam_d(1e308 * 10)); flush();
+  str("fnstenv tags"); h32(fenv_tags(0)); h32(fenv_tags(1)); h32(fenv_tags(2)); flush();
   s64 in = 0x000fedcba9876543ll; fild64(&in, &q); str("fild fistp 64"); h64(q); in = -123456789012345ll; fild64(&in, &q); h64(q); fistll_d(-1e15 - 0.5, &q); h64(q); flush();
   char buf[16] = "0123456789abcde"; std_copy(buf + 12, buf + 9, 8); str("std movsb "); str(buf); flush();
   str("eflags id"); h32(eflags_id()); flush();
