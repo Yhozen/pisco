@@ -275,6 +275,21 @@ accuracy); NaN, infinities and denormals through arithmetic (a GPU may flush a d
 Direct3D gives a NaN); a comparison with a NaN; `sin` and `cos` far past π; which pair of a quad a coarse derivative
 takes; how a level of detail half way between two levels is rounded.
 
+## The same position in two shaders
+
+Direct3D rounds a `mad` as it does a `mul` and an `add`: the product first, then the sum. So two vertex shaders that work
+a position out in the same order place a vertex at the same depth to the last bit, however each says it. Games rest on
+that: they lay the depth down with one shader and draw where the depth is equal with another. WGSL allows a compiler to
+join a multiplication and an addition into one operation, rounded once, and Metal's joins them in one shader and not in
+the other. Triangles then stay black.
+
+So the translation rounds the products (`mul`, and the product of a `mad`) that a vertex shader's `SV_Position` comes
+from, found back from it through the registers' components. A product's bits go through an exclusive or with a zero that
+is worked out from an input (`_p`, `_zero`), which no compiler sees through. The position is `@invariant` too, which
+keeps the order of the sums. The products of other outputs are not rounded, but for a pair with a
+[geometry shader](#a-geometry-shader-of-points), where all are. A dot product stays WGSL's `dot`: the same in both
+shaders, and not the same as three `mad`s.
+
 ## The tests before the shader
 
 A pixel shader may ask for the depth and stencil tests before it runs (`[earlydepthstencil]`,
