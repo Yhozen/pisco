@@ -111,8 +111,8 @@ Three things hold the game's frames, and until 2026-12-24 only the first did:
   the machine lets it. Its recipe says `[quirks] vsync = "forced"`: a present waits for a 60 Hz display whatever the
   game asked ([spec/platforms/windows.md](spec/platforms/windows.md#a-present-and-the-display)).
 
-In Node with the null GPU, on the host's clock and four cores, one run each (`tools/perf/frames.mjs`; the CPU is that
-of all the process's threads):
+In Node with the null GPU, on the host's clock and four cores, two runs each (`tools/perf/frames.mjs`; the CPU is
+that of all the process's threads):
 
 | | no wait (`SW_PACE=off`) | now |
 |---|---|---|

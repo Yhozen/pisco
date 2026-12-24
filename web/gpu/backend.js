@@ -224,7 +224,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // is drawn is shown at that refresh: at once, or after the one before it (after it, not in its callback: what is
   // drawn in the callback is still shown at that same refresh). When none comes for a fifth of a second (the page is
   // no longer shown, or its frame is off the screen), nothing is held and the front end is told there are none,
-  // until 8 have come again.
+  // until 9 have come again.
   // What was seen, in stats.refreshes: seen, the refreshes; us, what one takes; held, the presents that waited for a
   // later one; stops, the times the refreshes stopped; and from one refresh that showed a new frame to the next, how many
   // passed (gaps[0] one, gaps[1] two; the last, that many and more), with the frames never shown, a later one having
@@ -238,7 +238,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     atRefresh = (came) => { clearTimeout(timer); atRefresh = null; resolve(came); };
   });
   const held = async (us) => {
-    const { slot, wake } = refreshes.arrive(us / 1000);
+    const { slot, wake } = refreshes.arrive(us);
     ring.set(GPU.H_PACED_AT, wake); ring.set(GPU.H_PACED, presents + 1);   // (this present's number: the first is 1)
     if (refreshes.count + 1 >= slot) return;
     stats.refreshes.held++;

@@ -31,6 +31,8 @@ const GPU_OPEN = new BroadcastChannel('pisco-gpu'); // an app thread opened the 
 // A write to the terminal's output, all of it. Node makes a pipe it was started with non-blocking, and writeSync on one
 // that is full fails (EAGAIN) or writes a part: a reader that was busy for a moment (tools/perf/frames.mjs, a loaded
 // machine) ended the run with exit code 121 or 123 and lost its last lines. This waits a millisecond and goes on.
+// (Each of the app's threads writes for itself: every byte arrives, and each thread's in its order, but a write longer
+// than a pipe takes whole, 4,096 bytes, may arrive on a full one with another thread's lines inside it.)
 const nap = new Int32Array(new SharedArrayBuffer(4));
 function writeOut(fd, data) {
   const b = typeof data === 'string' ? Buffer.from(data) : data;

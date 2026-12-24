@@ -63,10 +63,11 @@ static u32 presents;
 void rt_gpu_present(u32 resource, u64 token, u32 interval) { rt_gpu_present_at(resource, token, interval, 0); }
 // D3D12's PresentX, DXGI's Present (rt/windows/dxgi_swapchain.c), Direct3D 9's Present. `period`: the present waits
 // for the display, that many microseconds from one to the next (0: it does not); the back end is told, and the
-// caller then waits: rt_gpu_refresh_wait, or by the clock.
-void rt_gpu_present_at(u32 resource, u64 token, u32 interval, u32 period) {
-  u32 w[5] = {resource, (u32)token, (u32)(token >> 32), interval, period}; rt_gpu_rec_words(GPU_R_PRESENT, w, 5);
-  presents++;
+// caller then waits: rt_gpu_refresh_wait, or by the clock. The present's number is returned (the first is 1; counted
+// where its record is written, so that two threads that present each have their own).
+u32 rt_gpu_present_at(u32 resource, u64 token, u32 interval, u32 period) {
+  u32 w[5] = {resource, (u32)token, (u32)(token >> 32), interval, period};
+  u8 *p = rt_gpu_rec_begin(GPU_R_PRESENT, sizeof w); memcpy(p, w, sizeof w); u32 number = ++presents; rt_gpu_rec_end();
   // three frames in flight at most (DXGI's default maximum frame latency): wait until the GPU has run the frame three
   // before this one. vkQuake: 2 frames, 653 frames a second; 3, with web/gpu/backend.js's EARLY 24, 746 (1 measured as
   // 2, and 3 with EARLY 8 slower: most of its fences then waited for the GPU)
@@ -74,46 +75,67 @@ void rt_gpu_present_at(u32 resource, u64 token, u32 interval, u32 period) {
   // its next frame either way, and what the player does shows two frames sooner (a third of a second each where a
   // software renderer draws San Andreas). Three again after 4 presents that waited less than 10 ms
   static u32 ahead = 3, streak; double t0 = 0;
-  while (__atomic_load_n(&ring[GPU_H_PRESENTS], __ATOMIC_ACQUIRE) + ahead < presents) {
+  while ((s32)(number - (__atomic_load_n(&ring[GPU_H_PRESENTS], __ATOMIC_ACQUIRE) + ahead)) > 0) {
     u32 e = __atomic_load_n(&ring[GPU_H_EPOCH], __ATOMIC_ACQUIRE);
-    if (__atomic_load_n(&ring[GPU_H_PRESENTS], __ATOMIC_ACQUIRE) + ahead >= presents) break;
+    if ((s32)(number - (__atomic_load_n(&ring[GPU_H_PRESENTS], __ATOMIC_ACQUIRE) + ahead)) <= 0) break;
     if (!t0) t0 = host_now_us();
     __builtin_wasm_memory_atomic_wait32((int *)&ring[GPU_H_EPOCH], (int)e, 100000000);
   }
   double waited = t0 ? host_now_us() - t0 : 0;
   streak = (ahead == 3 ? waited > 20000 : waited < 10000) ? streak + 1 : 0;
-  if (streak == 4) { ahead = 4 - ahead; streak = 0; if (rt_trace) rt_log("present %u: %u in flight at most, the GPU %s", presents, ahead, ahead == 1 ? "behind" : "keeping up"); }
+  if (streak == 4) { ahead = 4 - ahead; streak = 0; if (rt_trace) rt_log("present %u: %u in flight at most, the GPU %s", number, ahead, ahead == 1 ? "behind" : "keeping up"); }
+  return number;
 }
 // A present that waits for the display, where the back end shows the frames on one and sees its refreshes (a page:
 // web/gpu/refresh.js). A frame the page draws is on the display from the refresh after, wherever between two
 // refreshes it came: a wait counted on the clock drifts through them, and now and then two frames come between the
 // same two refreshes (the first is never seen) or none does. So the back end gives each such frame a refresh of its
 // own and says which (GPU_H_PACED, GPU_H_PACED_AT), and the present returns at that refresh: the app then draws its
-// next frame for the one after. This waits for the back end to come to the present just made, then for that refresh.
-// Not when the app is late: as many refreshes as a frame takes have passed since its last present returned. The
-// present returns at once, and an app slower than the display does not wait for a refresh more after every frame.
+// next frame for the one after. This waits for the back end to come to the present just made (`number`,
+// rt_gpu_present_at's), then for that refresh.
+// Not when the app, or the page, is late: as many refreshes as a frame takes have passed since the app's last
+// present returned, when the present is made, or by the time the page has come to it and shows it at the next
+// refresh. The present returns at once, and an app slower than the display does not wait for a refresh more after
+// every frame.
 // Nor for longer than a quarter of a second: a page whose refreshes stop says so (GPU_H_REFRESH_US 0).
-// 0, and nothing waited: the back end sees no refreshes (Node, a page that is not shown), or those of a display
-// slower than the app asks (50 Hz for 60 frames a second; 2 % allowed, 59.94 Hz is 60): the caller waits by the
-// clock, and some frames are never seen.
-int rt_gpu_refresh_wait(u32 period) {
+// 0, and nothing waited: the back end sees no refreshes (Node, a page that is not shown), or those of a display that
+// is not a whole number of times as fast as the app asks (60 Hz, 120 Hz, 240 Hz for 60 frames a second; 2 % allowed,
+// 59.94 Hz is 60. Not 50 Hz, where some frames are never seen, nor 75 or 144 Hz, where no number of refreshes is a
+// frame): the caller waits by the clock.
+// (the refreshes a frame takes where that is a whole number, else 0: web/gpu/refresh.js's whole(), and the same in
+// whole microseconds, as both sides must decide the same)
+static u32 refreshes_a_frame(u32 period, u32 refresh) {
+  if (!refresh) return 0;
+  u64 n = (2 * (u64)period + refresh) / (2 * (u64)refresh), d = n * refresh > period ? n * refresh - period : period - n * refresh;
+  return d * 50 <= period ? (u32)n : 0;
+}
+static u32 refresh_waited, refresh_late;
+void rt_gpu_refresh_waits(u32 *waited, u32 *late) { *waited = refresh_waited; *late = refresh_late; }
+int rt_gpu_refresh_wait(u32 period, u32 number) {
   if (!ring || !period) return 0;
-  u32 refresh = __atomic_load_n(&ring[GPU_H_REFRESH_US], __ATOMIC_ACQUIRE);
-  if (!refresh || (u64)refresh * 100 > (u64)period * 102) return 0;
+  u32 n = refreshes_a_frame(period, __atomic_load_n(&ring[GPU_H_REFRESH_US], __ATOMIC_ACQUIRE));
+  if (!n) return 0;
   static u32 before;   // the count of refreshes when the last present returned
-  // (the refreshes a frame takes: one on a 60 Hz display for 60 a second, two on a 120 Hz one, three at most on a 144 Hz one)
-  u32 n = (u32)(((u64)period * 98 / 100 + refresh - 1) / refresh), now = __atomic_load_n(&ring[GPU_H_REFRESHES], __ATOMIC_ACQUIRE);
-  if ((s32)(now - (before + (n ? n : 1))) >= 0) { before = now; return 1; }
+  u32 now = __atomic_load_n(&ring[GPU_H_REFRESHES], __ATOMIC_ACQUIRE);
+  if ((s32)(now - (before + n)) >= 0) { before = now; refresh_late++; return 1; }
   double until = host_now_us() + 250000, left;
   for (u32 at; (left = until - host_now_us()) > 0 && __atomic_load_n(&ring[GPU_H_REFRESH_US], __ATOMIC_ACQUIRE);) {
-    if ((s32)((at = __atomic_load_n(&ring[GPU_H_PACED], __ATOMIC_ACQUIRE)) - presents) >= 0) break;
+    if ((s32)((at = __atomic_load_n(&ring[GPU_H_PACED], __ATOMIC_ACQUIRE)) - number) >= 0) break;
     __builtin_wasm_memory_atomic_wait32((int *)&ring[GPU_H_PACED], (int)at, (long long)(left * 1000));
   }
+  // (The page came to it late, its refreshes on time, and shows it at the next one: a page that needs longer than a
+  // refresh for a frame and lets its thread go meanwhile. Waiting for that refresh as well left the app two frames
+  // in three refreshes. Not where the frame is for a later refresh, the page having held the frames before it: the
+  // app would stay a frame ahead of the page, and every frame a refresh longer on its way)
   u32 at = __atomic_load_n(&ring[GPU_H_PACED_AT], __ATOMIC_ACQUIRE);
+  now = __atomic_load_n(&ring[GPU_H_REFRESHES], __ATOMIC_ACQUIRE);
+  if ((s32)(at - now) <= 1 && (s32)(now - (before + n)) >= 0) { before = now; refresh_late++; return 1; }
+  int waited = 0;
   for (; (left = until - host_now_us()) > 0 && __atomic_load_n(&ring[GPU_H_REFRESH_US], __ATOMIC_ACQUIRE);) {
     if ((s32)((now = __atomic_load_n(&ring[GPU_H_REFRESHES], __ATOMIC_ACQUIRE)) - at) >= 0) break;
-    __builtin_wasm_memory_atomic_wait32((int *)&ring[GPU_H_REFRESHES], (int)now, (long long)(left * 1000));
+    waited = 1; __builtin_wasm_memory_atomic_wait32((int *)&ring[GPU_H_REFRESHES], (int)now, (long long)(left * 1000));
   }
+  if (waited) refresh_waited++; else refresh_late++;
   before = __atomic_load_n(&ring[GPU_H_REFRESHES], __ATOMIC_ACQUIRE);
   return 1;
 }

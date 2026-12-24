@@ -39,10 +39,10 @@
 // has only just started). REFRESHES: a count of them. PACED: the number of the last present that waits for the
 // display (GPU_R_PRESENT's period; the first present is 1) the back end has come to, and PACED_AT, written before
 // it: the count of refreshes at which that frame is on the display, which is when its present returns (or a count
-// already past: the frame came after its refresh, and its present does not wait). The back end wakes those who
-// wait on REFRESHES and on PACED. A front end whose present waits for the display reads them (rt/gpu_ring.c
-// rt_gpu_refresh_wait); a back end that does not know these words leaves them 0, and the present waits by the clock,
-// as before them.
+// already past: the frame came after its refresh, or the display is not a whole number of times as fast as the
+// present asks, and its present does not wait for one). The back end wakes those who wait on REFRESHES and on PACED.
+// A front end whose present waits for the display reads them (rt/gpu_ring.c rt_gpu_refresh_wait); a back end that
+// does not know these words leaves them 0, and the present waits by the clock, as before them.
 #define GPU_H_REFRESH_US 10
 #define GPU_H_REFRESHES 11
 #define GPU_H_PACED 12

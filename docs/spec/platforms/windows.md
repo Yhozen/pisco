@@ -229,7 +229,10 @@ A present may wait for the display's vertical blank, as the app asks:
 - **Direct3D 9** (`base/windows-x86`): by the presentation interval of the device's `D3DPRESENT_PARAMETERS`, as it
   was made or last reset. `D3DPRESENT_INTERVAL_IMMEDIATE`: no wait. `D3DPRESENT_INTERVAL_ONE`, and `DEFAULT`, which
   is `ONE`: the next blank. `TWO`, `THREE`, `FOUR`: that many. A recipe's `[quirks] vsync = "forced"` makes it one
-  whatever the app asked ([recipe.md](../recipe.md#quirks)).
+  whatever the app asked ([recipe.md](../recipe.md#quirks)). Windows gives `TWO` to `FOUR` only full screen and
+  where the driver's `PresentationIntervals` offers them; the device's caps here, the oracle's, list `ONE` and
+  `IMMEDIATE` alone, and the three are honoured all the same, in a window too. A value that is none of the six is
+  not refused: it is read by the highest of those bits it has.
 - **DXGI**: by `Present`'s sync interval, 0 to 4.
 
 The blanks are those of a display at `run.display`'s refresh (60 Hz when the recipe names none; DXGI's are always
@@ -238,28 +241,35 @@ is its time already, nor with `SW_PACE=off` (the page's `pace=off`).
 
 **Where the host has no display of its own** (Node), the blanks are counted on the host's clock from the first
 present that waits. A frame that comes later than its blank is shown at once, and the blanks are counted again from
-it: an app slower than the display does not wait a period more after every frame, as it would on a display, and one
-that holds itself to fewer frames a second than the display never waits.
+it: an app slower than the display does not wait a period more after every frame, as it would on a display. A
+present waits only when it comes less than its blanks after the one before: an app that holds itself to fewer
+frames a second than the display's, divided by the interval, hardly ever waits (San Andreas at 25 a second with one
+blank: 3 presents in 40 s).
 
 **In a page** the frames go to a real display, whose refreshes the page counts. What a page draws is on the display
 from the refresh after, wherever between two refreshes it drew it: of two frames drawn between the same two
 refreshes only the second is ever seen, and when none is drawn the one before stays a refresh longer. A wait
 counted on a clock drifts through the display's refreshes and does both. So the page gives each such frame a
-refresh of its own, and the present returns at that refresh ([host.md](../host.md#rings), `GPU_H_PACED`):
+refresh of its own, and where a frame is a whole number of refreshes the present returns at that refresh
+([host.md](../host.md#rings), `GPU_H_PACED`):
 
 | The display | A frame is on it |
 |---|---|
 | a whole number of times as fast as the app asks, 2 % allowed: 60, 59.94 or 60.06 Hz for 60 frames a second; 120 Hz; 240 Hz | at every refresh; every second; every fourth. The app runs at the display's own rate, 59.94 frames a second on a 59.94 Hz one |
-| faster, by another factor: 144 Hz, 2.4 refreshes a frame | at the refresh nearest the frame's time: two refreshes and three in turn, 60 frames a second on average |
-| slower: 50 Hz | whenever it comes. The app waits by the clock, as in Node, and keeps its rate; about a frame in six is never seen |
+| faster, by another factor: 75 Hz, 144 Hz (2.4 refreshes a frame) | at the next refresh no frame has. The app waits by the clock, as in Node, and keeps its rate: no number of refreshes is a frame, and a present that returned at one would leave the app less time than it asked for. Every frame is seen, 2.4 refreshes apart on average |
+| slower: 50 Hz | whenever it comes. The app waits by the clock and keeps its rate; about a frame in six is never seen |
 
 A frame that comes after its refresh is shown at the next, and its present does not wait: an app slower than the
-display is not held to half its rate. The page tells the app nothing of the display while it is not shown (a tab
-in the background, a frame scrolled off the screen), and for the first eight refreshes after: the app then waits by
-the clock. `pace=clock` in the page's address makes it so throughout.
+display is not held to half its rate. Nor does it wait when the page came to the present after the refresh, its
+thread busy with the frame. The page tells the app nothing of the display while it is not shown (a tab in the
+background, a frame scrolled off the screen), and for the first eight refreshes after: the app then waits by the
+clock. `pace=clock` in the page's address makes it so throughout. What a refresh takes is the mean of the last 32
+the page saw, less those far from their median (a refresh it missed counts as two).
 
-`fixtures/d3d9`'s `interval.c` resets a device for each of Direct3D 9's intervals and counts the blanks a frame
-took, with the quirk and without, in Node and in a page (`tests/run.sh vsync9`). `tests/refresh.mjs` runs the page's
+`fixtures/d3d9`'s `interval.c` presents with a device as it was made, resets it for each of Direct3D 9's intervals,
+and counts the blanks a frame took, with the quirk and without, in Node and in a page; the runtime says at its end
+how many presents waited for a refresh and how many by the clock (`SW_D3D9_STATS=1`), and the test reads that too
+(`tests/run.sh vsync9`). `tests/refresh.mjs` runs the page's
 rule against displays of other rates, with times of its own (`tests/run.sh refresh`). A DXGI program in headless
 Chrome, 300 frames of `fixtures/d3d11-many`'s `many64.exe` with a sync interval of 1: 295 of the 297 frames counted
 came one refresh after the one before and 2 were never seen; by the clock (`pace=clock`), 215 of 283, and 16 never

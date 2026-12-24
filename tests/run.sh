@@ -509,21 +509,29 @@
 #            virtual clock the quirk does nothing
 #   vsync9   tests/gfx/d3d9-interval.sh: Direct3D 9's Present waits for the display as the app asked when its
 #            device was made or reset (PresentationInterval), on fixtures/d3d9's interval.c: a 32-bit program of our
-#            own that resets its device for each interval, presents empty frames for half a second and says how
-#            many of a 60 Hz display's vertical blanks a frame took. Strict in Node on the host's clock: none for
-#            IMMEDIATE, one for DEFAULT and ONE, two to four for TWO, THREE and FOUR, and a frame later than its
-#            blank shown at once. Built with a recipe that says [quirks] vsync = "forced": one, whatever it asked.
-#            With SW_PACE=off nothing waits, nor on a virtual clock. In headless Chrome, whose page counts its
-#            display's refreshes and gives each frame one: the frames of TWO, THREE and FOUR held by the page and
-#            shown two, three and four refreshes apart by its count (by the clock, those counts or one more: a
-#            busy machine's Chrome leaves refreshes out); and by the clock with &pace=clock. And the Node host's own output: the
-#            program traced into pipes whose reader is busy for 3 s ends with exit code 0, every line read
+#            own that presents with its device as it was made, resets it for each interval, presents empty frames
+#            for half a second each time and says how many of a 60 Hz display's vertical blanks a frame took.
+#            Strict in Node on the host's clock: one for the device as made, none for IMMEDIATE, one for DEFAULT
+#            and ONE, two to four for TWO, THREE and FOUR, a frame later than its blank shown at once, and quick
+#            frames after slow ones waiting for their blank again. Built with a recipe that says [quirks] vsync =
+#            "forced": one, whatever it asked. With SW_PACE=off nothing waits, nor on a virtual clock: by the
+#            runtime's own count of the presents that waited (SW_D3D9_STATS=1), none. In headless Chrome, whose
+#            page counts its display's refreshes and gives each frame one: 30 presents and more waited for their
+#            refresh by that count, the frames of TWO, THREE and FOUR held by the page and shown two, three and
+#            four refreshes apart by its count (by the clock, those counts or one more: a busy machine's Chrome
+#            leaves refreshes out); and by the clock with &pace=clock, no present waiting for a refresh. And the
+#            Node host's own output: the program traced into pipes whose reader is busy for its first 3 s ends
+#            with exit code 0, every line read
 #   refresh  tests/refresh.mjs: a present that waits for the display, on displays of several rates, with times of the
 #            test's own: web/gpu/refresh.js gives each frame a refresh, and the app waits as rt/gpu_ring.c has it.
-#            A frame at every refresh at 60, 59.94 and 60.06 Hz, at every second at 120 Hz and every fourth at
-#            240 Hz; two and three in turn at 144 and 165 Hz, 60 frames a second on average; no frame unseen, each
-#            on the display at the refresh after the app began it; an app slower than the display never waits; on a
-#            50 Hz display the app keeps its 60 a second. Eight starts of each. A second
+#            A frame at every refresh at 60, 59.94 and 60.06 Hz (and 58.83 and 61.2, the edges of the 2 % allowed),
+#            at every second at 120 Hz and every fourth at 240 Hz, also with the page's times in whole milliseconds
+#            or a third of one off; no frame unseen, each on the display at the refresh after the app began it; an
+#            app slower than the display never waits, and one whose page needs longer than a refresh has the page's
+#            rate; at 75, 90, 100, 144 and 165 Hz the app keeps its 60 a second by the clock whatever a frame takes
+#            it within the period, and no frame is unseen; on a 50 Hz display it keeps them and a frame in six is;
+#            after the refreshes stopped, a few frames by the clock and then as before. Eight starts of each. The
+#            page's rule for a whole number of refreshes against the runtime's, read from rt/gpu_ring.c. 40 s
 #   d3d11draws  tests/gfx/d3d11-draws.sh: draws of a Direct3D 11 game's first level that WebGPU refused as the back
 #            end gave them, and their neighbours, on fixtures/d3d11-draws (a 32-bit program of our own): depth drawn
 #            with a target bound and no pixel shader, pixel shaders with fewer or more outputs than targets, a write
