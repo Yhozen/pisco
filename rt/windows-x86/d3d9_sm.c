@@ -151,7 +151,6 @@ static int decode(Sm *m, const uint32_t *tk, size_t count) {
 // ---- what the shader uses, and the checks that need the whole shader ----
 // the location texture coordinates N travel at between the stages (d3d9_sm.h)
 static uint32_t tex_loc(uint32_t n) { return n == 0 ? 2 : 3 + n; }
-static int is_sampling_ps1(const Sm *m, uint32_t op) { return m->pixel && m->major == 1 && (op == OP_TEX || op == OP_TEXCOORD || op == OP_TEXKILL); }
 // how many registers from its second operand's on a matrix instruction reads, a row each; 1 for any other
 static int matrix_rows(uint32_t op) { return op == OP_M4x4 || op == OP_M3x4 ? 4 : op == OP_M4x3 || op == OP_M3x3 ? 3 : op == OP_M3x2 ? 2 : 1; }
 static int survey(Sm *m) {
@@ -184,7 +183,8 @@ static int survey(Sm *m) {
       Dst *d = &in->d;
       switch (d->type) {
       case R_TEMP: if (d->num >= 32) goto bad_reg; m->temps |= 1u << d->num; break;
-      case R_ADDR_TEX: if (m->pixel) { if (d->num >= 8) goto bad_reg; m->tex_regs |= 1u << d->num; } else m->uses_a0 = 1; break;
+      // (a pixel shader's t registers begin as the coordinates, which texkill reads though its token is a destination's)
+      case R_ADDR_TEX: if (m->pixel) { if (d->num >= 8) goto bad_reg; m->tex_regs |= 1u << d->num; m->inputs_read |= 1u << tex_loc(d->num); } else m->uses_a0 = 1; break;
       case R_RASTOUT: if (d->num == 0) m->writes_pos = 1; else if (d->num == 1) m->writes_fog = 1; else if (d->num == 2) f->writes_psize = 1; else goto bad_reg; break;
       case R_ATTROUT: if (d->num >= 2) goto bad_reg; m->writes_d[d->num] = 1; break;
       case R_TEXCRDOUT: if (m->pixel || d->num >= 8) goto bad_reg; m->out_tex |= 1u << d->num; break;
@@ -197,7 +197,6 @@ static int survey(Sm *m) {
         uint32_t st = in->d.num;
         if (st < 16 && (m->minor < 4 || in->op == OP_TEX)) f->samplers |= (uint16_t)(1u << st);
       }
-      if (is_sampling_ps1(m, in->op) && m->minor < 4 && in->d.type == R_ADDR_TEX) m->inputs_read |= 1u << tex_loc(in->d.num); // its coordinates
     }
     // sources
     for (int s = 0; s < in->ns; s++) for (int row = s == 1 ? matrix_rows(in->op) : 1; row--; ) {

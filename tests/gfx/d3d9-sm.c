@@ -159,6 +159,9 @@ int main(int argc, char **argv) {
   OP(a, CMP, D(TEMP, 0, 15), Sm(TEMP, 2, XYZW, BIAS), S(TEMP, 0), S(CONST, 2));
   end(a); run(dir, "ps_1_4-phase", a, 0);
 
+  // ps_2_0: texkill is all that reads its coordinates
+  begin(a, 1, 2, 0); dcl(a, 0, D(TEXR, 1, 15)); OP(a, TEXKILL, D(TEXR, 1, 15)); OP(a, MOV, D(COLOROUT, 0, 15), S(CONST, 0)); end(a); run(dir, "ps_2_0-texkill-t", a, 0);
+
   // ps_2_0: declarations of every input and sampler kind, texld / texldp / texldb, texkill, the arithmetic, several outputs, depth
   begin(a, 1, 2, 0);
   def(a, 0, 0.5f, 0.25f, 1.0f, 0.0f);
