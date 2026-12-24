@@ -15,6 +15,9 @@
 #                                                          so the Windows build runs under Wine)
 #   dxc-linux  Microsoft's dxc for Linux in ~/tools/dxc-linux  fixtures/doom where glibc is 2.38 or later (DXC=<it>/bin/dxc):
 #                                                          a GitHub runner (tools/publish.sh)
+#   dxc-macos  the same release of dxc for a Mac, which Microsoft does not publish: built from its source at the release's
+#          commit, in ~/tools/dxc-macos (needs cmake, ninja and the command line tools; about 2 GB while it builds)
+#                                                          tools/hlsl-prep.mjs, fixtures/doom
 #   upx    UPX in ~/tools/upx                              tools/oracle-wine: unpacking a packed DLL before +snoop
 #   reuse  the REUSE tool in ~/tools/reuse-venv             `reuse lint`: every file has a licence (LICENSING.md)
 #   stella Stella, through Farama's ale-py 0.12.1, in ~/tools/ale-venv   tools/oracle-stella: the Atari 2600's oracle
@@ -69,6 +72,8 @@ untar() { local dir; dir=$(lock "$1" "$2" dir); local to=${3:-$dir}
 # this machine, as the lock names it (tools/build-app.sh looks for the same folder of wasi-sdk)
 case "$(uname -s)-$(uname -m)" in Darwin-arm64) HOST=arm64-macos ;; Darwin-*) HOST=x86_64-macos ;; *-aarch64|*-arm64) HOST=arm64-linux ;; *) HOST=x86_64-linux ;; esac
 DXIL_SPIRV_COMMIT=7c048638ab59bcdbb1c43c19af2c4a057038435f
+DXC_COMMIT=01b62ad47db7dee3dd33f90e7339cf9e860b3f93   # the tag v1.9.2609: the release packaging/toolchain.lock names
+cores() { getconf _NPROCESSORS_ONLN; }   # (macOS has no nproc)
 NAGA_VERSION=30.0.2
 . "$root/tools/oracle-wine/env.sh"
 for step in ${*:-wasi mingw rust naga spirv dxil wine dxc upx reuse stella atari800 innoextract cabextract musl linux-headers bun}; do case $step in
@@ -144,12 +149,13 @@ for step in ${*:-wasi mingw rust naga spirv dxil wine dxc upx reuse stella atari
       cp "$src/LICENSE" "$to/LICENSE"; rm -rf "$tmp"; echo "have $to"
     fi ;;
   dxil)
-    if [ ! -f "$D/dxil-spirv/build/libdxil-spirv-c-shared.so" ]; then
+    case $HOST in *-macos) lib=libdxil-spirv-c-shared.dylib ;; *) lib=libdxil-spirv-c-shared.so ;; esac
+    if [ ! -f "$D/dxil-spirv/build/$lib" ]; then
       [ -d "$D/dxil-spirv/.git" ] || git clone -q https://github.com/HansKristian-Work/dxil-spirv "$D/dxil-spirv"
       git -C "$D/dxil-spirv" checkout -q "$DXIL_SPIRV_COMMIT"
       git -C "$D/dxil-spirv" submodule update -q --init --recursive
       cmake -S "$D/dxil-spirv" -B "$D/dxil-spirv/build" -DCMAKE_BUILD_TYPE=Release >/dev/null
-      cmake --build "$D/dxil-spirv/build" -j "$(nproc)" --target dxil-spirv-c-shared
+      cmake --build "$D/dxil-spirv/build" -j "$(cores)" --target dxil-spirv-c-shared
     fi
     mkdir -p "$root/target"; "$root/tools/dxil-wgsl/build.sh" ;;
   wine)  "$root/tools/oracle-wine/setup.sh" ;;
@@ -167,5 +173,20 @@ args=(); for a in "\$@"; do case \$a in /*) [ -e "\$(dirname "\$a")" ] && a="Z:\
 exec wine "$T/dxc/bin/x64/dxc.exe" "\${args[@]}"
 WRAP
     chmod +x "$T/dxc/dxc"; echo "have $T/dxc/dxc" ;;
+  dxc-macos)
+    to=$T/dxc-macos
+    if [ -x "$to/bin/dxc" ]; then echo "have $to"; else
+      case $HOST in *-macos) ;; *) echo "dxc-macos is for a Mac; here: dxc-linux, or dxc (under Wine)" >&2; exit 1 ;; esac
+      tmp=$(mktemp -d "$T/.fetch.XXXXXX"); git init -q "$tmp/src"
+      git -C "$tmp/src" fetch -q --depth 1 https://github.com/microsoft/DirectXShaderCompiler "$DXC_COMMIT"
+      git -C "$tmp/src" checkout -q FETCH_HEAD; git -C "$tmp/src" submodule update -q --init --recursive --depth 1
+      # (its cmake files ask for a policy version that cmake 4 no longer has)
+      cmake -S "$tmp/src" -B "$tmp/build" -G Ninja -C "$tmp/src/cmake/caches/PredefinedParams.cmake" -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DLLVM_INCLUDE_TESTS=OFF -DCLANG_INCLUDE_TESTS=OFF -DHLSL_INCLUDE_TESTS=OFF \
+        -DSPIRV_BUILD_TESTS=OFF > "$tmp/cmake.log" 2>&1 || { tail -30 "$tmp/cmake.log" >&2; exit 1; }
+      ninja -C "$tmp/build" dxc > "$tmp/ninja.log" 2>&1 || { tail -30 "$tmp/ninja.log" >&2; exit 1; }
+      mkdir -p "$to/bin" "$to/lib"; cp "$tmp/build/bin/dxc" "$to/bin/"; cp "$tmp"/build/lib/libdxcompiler*.dylib "$to/lib/"
+      cp "$tmp/src/LICENSE.TXT" "$to/"; rm -rf "$tmp"; echo "have $to"
+    fi ;;
   *) echo "unknown step: $step" >&2; exit 2 ;;
 esac; done

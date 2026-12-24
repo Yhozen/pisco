@@ -130,7 +130,8 @@ target/release/pisco build recipes/desire --source ~/Downloads/DESI-Re-v0.1-Wind
 node tools/serve.mjs 8000 web out/images/desire    # then http://127.0.0.1:8000/browser/index.html?image=/files/0/
 ```
 
-The build needs dxc (`tools/setup-toolchain.sh dxc`: Microsoft's, run under the oracle's Wine; or `DXC=`),
+The build needs dxc (`tools/setup-toolchain.sh dxc`: Microsoft's, run under the oracle's Wine; on a Mac `dxc-macos`,
+built from its source; or `DXC=`),
 `target/dxil2spv` (`tools/setup-toolchain.sh dxil`) and naga, for the shaders. The redistributable's DLLs can be
 taken from `vc_redist.x64.exe` (its `vcRuntimeMinimum` cabinet) or from any Windows machine's `System32`.
 
