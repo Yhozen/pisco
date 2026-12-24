@@ -20,6 +20,10 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <p>A game's small numbers for each thing it draws are now put in memory in the order the game writes them. They go to the
 graphics card in fewer pieces: in one place of Shadow of the Tomb Raider 1,269 a frame, where it was 3,263.</p>
 
+<h3>Draws whose pixel shader reads more than it is given <span class="d">2026-12-24</span><span class="tag">PR #524</span></h3>
+<p>A pixel shader can read an input that its vertex shader does not give. Direct3D 11 draws it, and we left the draw out, as
+WebGPU refuses the pair. Now the input reads as zeros. Seen in the depth pass of a game.</p>
+
 <h3>Fewer passes for compute shaders <span class="d">2026-12-24</span><span class="tag">PR #522</span></h3>
 <p>Each compute shader a game ran had a GPU pass of its own. Those that follow each other now share one. The pictures are the
 same. What it gives in frames a second is not measured alone.</p>
