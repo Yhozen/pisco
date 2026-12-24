@@ -16,6 +16,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>The log says why a shader is missing <span class="d">2026-12-24</span><span class="tag">PR #538</span></h3>
+<p>The page counted the pipelines it could not make ahead for want of a shader, but not why. For the first five shaders its log
+now says it: there is no such file, or the request failed, with the browser's message. A shipped list of pipelines that
+breaks off no longer takes the page's own list with it.</p>
+
 <h3>The menu's pipelines before a later level's <span class="d">2026-12-24</span><span class="tag">PR #537</span></h3>
 <p>On a first visit, the page makes the pipelines that earlier runs of a game used while the game starts. It made the most used
 ones first, so some of the menu's came near the end of the list. It now makes them in the order the game first met them.</p>
