@@ -1,0 +1,28 @@
+{
+ "schema": 1,
+ "app": "gta-san-andreas",
+ "about": "Start Game, New Game, the first scenes skipped with Return, then forward out of the first alley onto the street. For SW_CLOCK=40000: the game's own frame limiter lets a frame through every 40 ms.",
+ "steps": [
+  {"wait": 12000},
+  {"focus": true},
+  {"shot": "menu"},
+  {"key": "Return", "ms": 200},
+  {"wait": 1500},
+  {"key": "Return", "ms": 200},
+  {"wait": 25000},
+  {"shot": "intro"},
+  {"key": "Return", "ms": 300},
+  {"wait": 20000},
+  {"key": "Return", "ms": 300},
+  {"wait": 20000},
+  {"key": "Return", "ms": 300},
+  {"wait": 15000},
+  {"shot": "alley"},
+  {"key": "Up", "down": true},
+  {"wait": 20000},
+  {"key": "Up", "down": false},
+  {"shot": "street"},
+  {"wait": 20000},
+  {"shot": "street-later"}
+ ]
+}

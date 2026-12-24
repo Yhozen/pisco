@@ -60,7 +60,7 @@ numbers are from when each was made.
 6. **A vector register copied is a typed value** (`VV`, and the lifter's `movaps` family; both pull requests). A
    union assigned to a union is a 16-byte `memcpy` to the compiler, and no value passes through one. Stockfish's
    evaluation read the `Cpu` 242 times before and 164 after.
-7. **The compiler's memory analysis looks further** (`tools/build-app.sh`, `tools/build-side.sh`,
+7. **The compiler's memory analysis looks further** (`tools/build-app.sh`,
    `crates/pisco/src/build.rs`): its defaults give up after 100 to 150 instructions, and a lifted function is long.
    Stockfish's four hottest functions: 2,048 stores to the `Cpu`, 1,646 with the limits raised; no cost in compile
    time measured on them.
@@ -184,7 +184,7 @@ instructions per division. Narbacular Drop and Tag run well, so no change may ma
 anyone seeing it (rule 9 of [plan.md](plan.md)). Two checks see it:
 
 - **The cost table** (`tests/run.sh cost`, a default step, about a minute): `tools/perf/cost.py` lifts the forms of
-  `insn` (2,909, 64-bit) and `insn32` (2,100, 32-bit, as a Windows program), compiles them with an app's flags
+  `insn` (2,909, 64-bit) and `insn32` (2,102, 32-bit, as a Windows program), compiles them with an app's flags
   (`crates/pisco/src/build.rs` `cflags`; the 64-bit forms at `-O2`, the 32-bit ones at `-O1`, Narbacular Drop's
   level, and `-O2`), and reads `clang -S`. The 32-bit forms include 267 x87 ones and the memory forms: what the
   two games run (their recipes give the CPU only `fpu`, `tsc` and `cx8`), so the table covers the games'
@@ -220,7 +220,12 @@ anyone seeing it (rule 9 of [plan.md](plan.md)). Two checks see it:
     variables, the trace is the same. It moved once more with the same cause (#364): `GetVersion` read the
     version from the registry, whose values are malloc's blocks, so they were made at the C runtime's first call
     and not at D3DX's first registry call, later. The version is now read without loading the registry
-    (`rt/windows/registry.c`), and the trace is the recorded one. A moved Tag trace now says the app did other work, or that the data and the
+    (`rt/windows/registry.c`), and the trace is the recorded one. It moved again when the entries of Direct3D 9's
+    tables of shaders and pipelines grew (San Andreas's texture stages and stencil test, 2026-12-22): the tables were
+    malloc's blocks too. With blocks of the old sizes in their place the trace was the recorded one, so the entries'
+    size was all of it. A table's first 64 entries are now the runtime's own data (`rt/windows-x86/d3d9_gpu.c`), so
+    that an entry can grow, and the trace was recorded again: 4 calls more in 28 million, all of them a texture's
+    `AddRef` and `Release`, the same draws and bytes. A moved Tag trace now says the app did other work, or that the data and the
     environment crossed the next 1 MiB boundary ([memory.md](memory.md#32-bit-apps-an-image-that-must-load-low): the
     runtime's `HeapSize` table depends on absolute addresses), and stops a fix until that is understood.
     In CI the gate runs (`.github/workflows/proofs.yml`, the `speed` jobs) on a pull request that touches any file

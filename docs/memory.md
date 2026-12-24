@@ -49,6 +49,147 @@ read against those there, and stops if a wrapper still cuts a pointer or a size;
 sleeps five times 20 ms and checks the time (0 ms with the old library with the high heap, `tests/run.sh memory64`).
 A new folder name, so the old library is not used by mistake.
 
+## Who may grow the memory (2026-12-21)
+
+Every thread of an app shares one memory. **One function hands out new memory, under one lock: `rt_memory_take`
+(`rt/core.c`).** Nothing else in the runtime calls `memory.grow`, or takes the memory's size for the place of new pages.
+
+| who asks it | for what | what it holds then |
+|---|---|---|
+| `sbrk`, called by `malloc` only (`rt/core.c` for 64-bit apps, `rt/process.c` for 32-bit ones) | the C heap and everything the runtime allocates | `malloc`'s lock |
+| `span_take`, 64-bit apps | regions of 1 MiB and more | `mem_lock` |
+| the loader, by `rt_memory_past` | the place of an image linked above the runtime | nothing: there is one thread yet |
+
+`end_lock` is the last one taken: nothing is locked under it. Two exceptions grow the memory without it, before the
+app has a thread: the host for a snapshot (`web/state.mjs`), and the C library's own `sbrk` in the bases that are
+neither 64-bit nor Windows.
+
+**The end and the size.** `rt_memory_end()` is where the memory handed out ends. The module's memory goes on past it: when
+less than 256 MiB is left there, it is grown to 512 MiB (32 and 64 until 2026-12-22). Near the module's most half of that is
+tried, then a quarter, and so on, and last just what is needed: a request fails only when that fails. The memory figures of the logs (`SW_D3D11_STATS`, a refused allocation) are the end,
+as before. The size a browser or `memory.size` shows is up to 512 MiB more; those pages are untouched.
+
+**A Linux app has no reserve** (`GUEST_LINUX`, since 2026-12-24). Its processes have one thread each, so there is no other thread whose
+note could be old. And a `fork` copies the memory whole, up to `memory.size`: the copy writes every page, so the untouched ones cost memory
+there. With the reserve of 512 MiB, neofetch (82 forks) took Node to 14.9 GB in seven seconds on CI's machine, which has 16, and
+was ended. `tests/run.sh linux` checks the size of each memory that `fixtures/linux-proc` is given.
+
+**Why ahead.** V8 lets a thread use pages that another has just added in plain loads and stores only. Its atomics,
+`memory.copy` and `memory.fill` (`memcpy`, `memset`, `calloc`) check against the thread's own note of the memory's
+size and trap ("memory access out of bounds") until it is renewed. `memory.size` reads the same note. A call to a function
+renews it, and so does `memory.grow(0)`. Measured in Node 24 with 80 lines of C and none of the runtime, a page added on
+one thread and used at once on another, wasm32 and wasm64: 10,000 of 10,000 pages work with a store; an atomic add, a fill
+and a copy trap at the first or second page of every run. In Chrome 159 the same test never traps (18 of 18 runs). With the reserve, a page of a request
+of 256 MiB or less was added by an earlier growth. A larger region may still have pages that are new: the thread that asked for it can use
+them, and another one can after its next call.
+
+**What the reserve does not cover.** A thread that the system stops for as long as others need to take more than the reserve
+comes back with a note older than the reserve. `calloc` was hit by it: between the start of the library's `malloc` and its
+lock nothing renews the note, so the block could lie in memory the thread did not know of, and the fill trapped. (Waiting
+for the lock is safe: the loop looks at every turn.) Seen once in CI on 2026-12-22, in `memgrow` itself, and forced since
+by `fixtures/memgrow/note.c`, the runtime before the fix and 32 MiB of reserve, runs that trapped. Node 24 on CI's machine at wasm32; Chrome
+159.0.8154.113, headless, on one Mac, at wasm32 and wasm64 together:
+
+| what the thread does in the new memory | Node | Chrome | now |
+|---|---|---|---|
+| takes blocks with `calloc`, 16 threads, beside 48 MiB of regions at a time | 15 of 40 | 0 of 20 | covered (0 of 40) |
+| `rep stosb` on a pointer another thread hands it, after a long fill of its own | 5 of 5 | 0 of 20 | not covered |
+| `lock xadd` there | 5 of 5 | 0 of 20 | not covered |
+| the C library's `memset` there, a call | 0 of 5 | 0 of 6 | safe |
+| a plain store there | 0 of 5 | 0 of 6 | safe |
+
+The last four hold the thread in one long fill while 160 MiB are added, so they do not depend on chance. On that Mac Node
+trapped in 12 of 12 runs of `rep stosb` and `lock xadd`, wasm64 included. So Chrome differs, not the machine. Why is not known,
+and another version of Chrome or another browser may do as Node does. Since then the runtime
+compares the end of each block and region it takes with the note, and renews it if it is older (`rt_memory_seen`,
+`rt/rt.h`). **Not covered but by the reserve:** the copy inside the library's `realloc` when it moves a block, and an
+atomic, `rep stosb` or `rep movsb` of the app on memory that another thread took. `malloc`'s own headers are plain stores.
+
+**The reserve's size** (2026-12-22, Node 24.24 on CI's machine, wasm32; what is certain is half of what is grown). Resident is an idle 64-bit app's,
+the time is of one grow with no other thread running:
+
+| certain | `calloc` without the comparison | held cases (160 MiB) | resident | addresses | a grow |
+|---|---|---|---|---|---|
+| 32 MiB | 15 of 40 | 10 of 10 | 80 MiB | 10,265 MiB | 0.013 ms |
+| 256 MiB | 0 of 40 | 0 of 10 | 80 MiB | 10,266 MiB | 0.014 ms |
+| 1,024 MiB | 0 of 40 | 0 of 10 | 80 MiB | 10,266 MiB | 0.017 ms |
+
+In headless Chrome on a Mac (159.0.8154.113) the page's process of an idle app, `VirtualAlloc` of 4 MiB and `malloc` of 2, three
+runs each: 119 to 121 MB with each of the three sizes, wasm32 and wasm64. The page's own figure for the memory was 320, 768
+and 2,304 MiB, so the reserve was there and cost nothing.
+
+It is 256 MiB since then. That makes the cases above rarer in Node and does not end them: a thread that is held while others
+take more than that still traps. Not measured: a large game at work with it, and Windows, where memory that is added and not
+touched may count against the system's limit.
+
+**A known limit: a region larger than the certain part.** Its pages are new when it is taken. The thread that took it knows of them;
+another thread's first atomic or fill there can trap, if it has made no call since, where the engine behaves as Node does.
+Rise of the Tomb Raider takes 3,072 MiB in one piece 1.0 s after its start ([the engine's own
+reservation](rise-of-the-tomb-raider.md)), 84.4 MiB at 1.6 s, and then nothing of 64 MiB or more in the 200 s up to the first
+level. No reserve covers 3 GiB sensibly, and in play nothing came near 256 MiB, so the size stays. Chrome 159 did not trap in the
+held cases above.
+
+**`malloc`'s heap.** wasi-libc's `malloc` assumes that nobody else grows the memory: it asks for a piece in two parts,
+and reads the end of a new piece from `sbrk(0)`. Regions break both. So 64-bit apps have an `sbrk` of their own, under which
+it asks for whole pieces, and which answers with the end of its last piece. A 32-bit app has no such regions: its
+`sbrk` gives the addresses it gave.
+
+**The stack of a thread that has ended** goes back, in 64-bit Windows apps (`thread_main`, `rt/process.c`): the range is a
+region's, so it is released under `mem_lock` and a later thread or region takes it. This is after the last guest code of the
+thread, whether its function returned or it called `ExitThread`, and before anyone who waits for it is told. The runtime has
+no `TerminateThread`; a trap ends the app. A stack taken again is zeroed first, as a new one is. The thread's object,
+its exit code and its thread block (TEB) stay, for a handle or another thread that reads them late. **A known limit:**
+32-bit apps keep their ended threads' stacks: they are blocks of the app's heap, and one given back would move the blocks after it ([where the
+heap starts](#32-bit-apps-an-image-that-must-load-low)). 600 threads, eight at a time: 600 stacks and
+664 MiB before; 32 stacks at most after. The check in `fixtures/win64api` starts 240 ([why not more](#open)).
+
+Until 2026-12-21 `span_take` read the memory's size and took the pages after it, and `malloc` had the C library's `sbrk`.
+`fixtures/memgrow` (`tests/run.sh memgrow`): threads that take blocks and regions at once. With the old code its first
+version failed in each of 10 runs, 64-bit: about 600 of 7,600 pieces lay on another. With one owner but no reserve, 6 of 70
+runs trapped in `calloc`, in Node; with the reserve, none of 60, which was too few: CI saw one
+(above). The program as it is now finds the race in every run too
+(5 of 5), and the missing reserve in 3 of 30 at wasm32 and 5 of 30 at wasm64: a single pass says little about that one. Its
+32-bit build passes on the old code as well.
+
+### Open
+
+- An earlier version of `memgrow`, 32-bit, ended in Node with "Maximum call stack size exceeded" now and then, on the
+  old runtime and the new one. It had two threads that spin while they hand blocks to each other, a part since removed. The same
+  program did not show it in 41 further runs, so there is no trace, and the cause is not known.
+- **Node on Linux stalls when it has started some 430 to 600 workers**, one for each thread of the app. Measured on CI's
+  machine (4 cores, Node 24.24) with 601 threads, eight at a time, twice each, whole runs in seconds:
+
+  | stacks | host's clock | virtual clock |
+  |---|---|---|
+  | given back | 17.0, 62.8 | 15.9, 63.3 |
+  | kept | 83.5, 60.5 | 67.6, 15.4 |
+
+  A round of eight takes 0.15 s, then some rounds take 1 to 31 s, and after them it is mostly fast again. The runtime has
+  asked for the worker by then and Node has not started it; the process is busy (90 to 134 s of kernel time in a
+  slow run). On the virtual clock a stall of a second is answered with "the frame thread has waited a second of the
+  host's time", and the clock moves. Not seen in a run's first 320 threads, nor on a Mac (8 cores). Why: not known.
+
+- **The page keeps 32 workers ready for new threads** (`POOL`, `web/browser/main.js`), and starts the next one only when one
+  is taken. An app that starts more at once is refused some for about 20 ms: `CreateThread` returns 0. Windows would not
+  refuse them. An app that does not ask again goes without the thread. Node refused none of 1,500.
+
+  A refused thread gives back what it had taken since 2026-12-22 (`thread_undo`, `rt/process.c`). Before, its stack stayed.
+  Measured in headless Chrome on a Mac with 1,500 threads, eight at a time, on the runtime before that change:
+
+  | | refused | regions' addresses grew by | the tab's memory, start to end |
+  |---|---|---|---|
+  | asked again after 1 ms | 2,358 | 2,383 MiB | 125 to 1,181 MB |
+  | 60 ms after each round | 0 | 0 | 139 to 268 MB |
+
+  All 1,500 ended with the right code, and no round took longer than 63 ms: the stall of Node on Linux was not seen here.
+  Without refusals 0.09 MB stays for a thread: some 24 KB of it is the app's (its thread object, TEB and TLS blocks), the
+  rest is the browser's. What holds that is not known; a garbage collection did not free it. `tests/run.sh threadsend`
+  starts 64 at once.
+
+**A proposal, not built:** use the worker of a thread that has ended for the next one. On a Mac, Node takes 34 ms from the
+request for a thread to its first instruction (median of 600), nearly all of it the start of the worker. The page has a
+pool of workers made ahead, but ends each with its thread. It may avoid the stall as well; that would have to be measured. The limit of 32 is the same work.
+
 ## In Chrome (MEM1, 2026-12-06)
 
 The page reads the memory import as Node does (`web/browser/main.js`): a 64-bit module gets a 64-bit shared memory

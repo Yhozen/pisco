@@ -180,6 +180,81 @@ mov o2.xyzw, r2.xyzw
 mov o3.xyzw, r3.xyzw
 ret
 
+// a table (an immediate constant buffer) with a NaN, infinities and the largest floats, read at constant places, where
+// WGSL could compute with it while it makes the shader and refuses what is not finite, and at places of a register;
+// rows past its end, by a constant and by a register, read 0
+ps_5_0
+in  v0.xyzw TEXCOORD 0
+in  v1.xyzw TEXCOORD 1 uint
+out o0.xyzw SV_Target 0
+out o1.xyzw SV_Target 1
+out o2.xyzw SV_Target 2 uint
+out o3.xyzw SV_Target 3 uint
+dcl_immediateConstantBuffer { { 1.0, 0, 0x7fc00000, 0x7f800000 }, { 0xff800000, 0x7f7fffff, 0xff7fffff, 0x00000001 }, { -4.0, 0.5, 3, 0xffffffff } }
+dcl_input_ps constant v0.xyzw
+dcl_input_ps constant v1.xyzw
+dcl_output o0.xyzw
+dcl_output o1.xyzw
+dcl_output o2.xyzw
+dcl_output o3.xyzw
+dcl_temps 4
+mov r0.xyzw, icb[0].xyzw
+div r1.x, icb[0].x, icb[0].y
+sqrt r1.y, icb[2].x
+add r1.z, icb[1].y, icb[1].y
+mul r1.w, icb[1].z, icb[1].y
+mad r2.xyzw, icb[0].zwxy, icb[1].xyzw, icb[2].wzyx
+exp r3.x, icb[1].y
+log r3.y, icb[0].y
+ftoi r3.z, icb[0].z
+ftou r3.w, icb[0].w
+udiv r0.z, r0.w, icb[2].w, icb[0].y
+xor r0.xyzw, r0.xyzw, r1.xyzw
+xor r0.xyzw, r0.xyzw, r2.xyzw
+xor o2.xyzw, r0.xyzw, r3.xyzw
+mov r0.xyzw, icb[1].wzyx
+xor r0.xyzw, r0.xyzw, icb[3].xyzw
+xor r0.xyzw, r0.xyzw, icb[4095].xyzw
+and r1.xy, v1.xyxx, l(3, 7, 0, 0)
+xor r0.xyzw, r0.xyzw, icb[r1.x + 0].xyzw
+xor r0.xyzw, r0.xyzw, icb[r1.y + 1].wxyz
+mov o3.xyzw, r0.xyzw
+mov r1.z, l(-1)
+mov o0.xyzw, icb[r1.z + 0].xyzw
+and r1.w, v1.z, l(1)
+mul o1.xyzw, v0.xyzw, icb[r1.w + 2].xyxy
+ret
+
+// the longest table Direct3D 11 takes, 4,096 rows, read at both ends, across it and past it
+cs_5_0
+dcl_immediateConstantBuffer rows(4096)
+dcl_uav_structured u0, 16
+dcl_input vThreadIDInGroupFlattened
+dcl_temps 2
+dcl_thread_group 16, 1, 1
+imul null, r0.x, vThreadIDInGroupFlattened, l(293)
+mov r1.xyzw, icb[r0.x + 0].xyzw
+xor r1.xyzw, r1.xyzw, icb[0].wzyx
+xor r1.xyzw, r1.xyzw, icb[1023].xyzw
+xor r1.xyzw, r1.xyzw, icb[1024].xyzw
+xor r1.xyzw, r1.xyzw, icb[4095].yzwx
+xor r1.xyzw, r1.xyzw, icb[4096].xyzw
+store_structured u0.xyzw, vThreadIDInGroupFlattened, l(0), r1.xyzw
+ret
+
+// a table just longer than one array's constructor takes
+cs_5_0
+dcl_immediateConstantBuffer rows(2048)
+dcl_uav_structured u0, 16
+dcl_input vThreadIDInGroupFlattened
+dcl_temps 1
+dcl_thread_group 16, 1, 1
+imul null, r0.x, vThreadIDInGroupFlattened, l(146)
+mov r0.xyzw, icb[r0.x + 0].xyzw
+xor r0.xyzw, r0.xyzw, icb[2047].xyzw
+store_structured u0.xyzw, vThreadIDInGroupFlattened, l(0), r0.xyzw
+ret
+
 // flow: a switch with a case that falls into the next, discards of both kinds, a loop left by break and continue
 ps_4_0
 in  v0.xyzw TEXCOORD 0
@@ -532,4 +607,49 @@ out o0.xyzw TEXCOORD 0
 dcl_input v0.xyzw
 dcl_output o0.xyzw
 mul o0.xyzw, v0.xyzw, l(2.0, 3.0, 4.0, 5.0)
+ret
+
+// 11 storage buffers: t3, of the largest elements, is read as a uniform buffer; t4's size is asked for, so it is not
+cs_5_0
+dcl_resource_structured t0, 4
+dcl_resource_structured t1, 8
+dcl_resource_structured t2, 24
+dcl_resource_structured t3, 72
+dcl_resource_structured t4, 80
+dcl_resource_structured t5, 4
+dcl_resource_structured t6, 4
+dcl_resource_structured t7, 4
+dcl_resource_raw t8
+dcl_resource_raw t9
+dcl_uav_structured u0, 16
+dcl_input vThreadIDInGroupFlattened
+dcl_temps 3
+dcl_thread_group 16, 1, 1
+and r0.x, vThreadIDInGroupFlattened, l(7)
+ishl r0.y, r0.x, l(2)
+iadd r0.z, r0.y, l(40)
+ishl r0.w, vThreadIDInGroupFlattened, l(2)
+ld_structured r1.xyzw, r0.w, l(56), t3.wzyx
+store_structured u0.xyzw, r0.w, l(0), r1.xyzw
+iadd r0.w, r0.w, l(1)
+ld_structured r1.xyzw, r0.x, r0.z, t3.xyzw
+ld_structured r2.x, r0.x, l(0), t0.xxxx
+xor r1.x, r1.x, r2.x
+ld_structured r2.xy, r0.x, l(0), t1.xyxx
+xor r1.xy, r1.xyxx, r2.xyxx
+ld_structured r2.xyzw, r0.x, l(8), t2.xyzw
+xor r1.xyzw, r1.xyzw, r2.xyzw
+store_structured u0.xyzw, r0.w, l(0), r1.xyzw
+iadd r0.w, r0.w, l(1)
+ld_structured r1.xyzw, r0.x, l(64), t4.xyzw
+ld_structured r2.x, r0.x, l(0), t5.xxxx
+ld_structured r2.y, r0.x, l(0), t6.xxxx
+ld_structured r2.z, r0.x, l(0), t7.xxxx
+ld_raw r2.w, r0.y, t8.xxxx
+xor r1.xyzw, r1.xyzw, r2.xyzw
+ld_raw r2.xyzw, r0.y, t9.xyzw
+xor r1.xyzw, r1.xyzw, r2.xyzw
+bufinfo r2.x, t4.xxxx
+iadd r1.x, r1.x, r2.x
+store_structured u0.xyzw, r0.w, l(0), r1.xyzw
 ret

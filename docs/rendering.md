@@ -19,7 +19,7 @@ They are the player's ([player.md](player.md#options-the-query)), experimental:
 | Option | Does | Default |
 |---|---|---|
 | `scale=<1..4>` | a Direct3D 9 or OpenGL app's targets are drawn with that many texels a pixel, each way | 1 |
-| `aniso=<2..16>` | anisotropic filtering of that degree where the app filters a texture linearly | the app's own |
+| `aniso=<1..16>` | anisotropic filtering of that degree where the app filters a texture linearly; 1: none, not even the app's own | the app's own |
 | `present=display` | the canvas has the screen's pixels; the frame is drawn into them by area | with `scale` |
 | `present=frame` | the canvas has the frame's size; the page stretches it (as before) | without `scale` |
 
@@ -82,6 +82,10 @@ Limits:
 when it is made smaller. WebGPU wants the filter between levels linear too, so it is made linear there; the levels
 the sampler may read stay the app's. A sampler that takes the nearest texel either way is left alone: a font, a
 lookup table, a game that wants its pixels square. A sampler that already asks for more keeps what it asks.
+
+`aniso=1` takes away the app's own, for a renderer in software, which takes the samples one by one. San Andreas asks for 16 in most of the street's draws (860 of 1,002 in a captured
+frame). On SwiftShader, 2 cores' worth of CPU, 20 frames of it drawn again (`tools/gpu-replay.mjs --chrome`) take 291 to
+309 ms, and 212 to 215 with `aniso=1`.
 
 On the D3D12-shaped path (`backend.js`: Direct3D 11 and 12, Vulkan) the same rule is applied to a sampler whose
 filter is linear both ways and is not a comparison. That part has not been run: no such app was on the machine.
@@ -178,6 +182,76 @@ line ends with the GPU buffers the page makes for buffers, now and at most: Dire
 vertex and index buffers share slabs of 4 MiB, one GPU buffer each
 ([ezengine.md](ezengine.md#what-direct3d-11s-dynamic-buffers-cost)).
 
+### The page's garbage
+
+At Rise of the Tomb Raider's ledge (1,231 draws a frame, 35 frames a second) the page's thread allocated 175 MB a second,
+nearly all of it dropped within the frame. V8's sampling heap profiler, what is collected counted too, by function:
+
+| MB a second | before | after |
+|---|---|---|
+| in all, four runs each | 174 to 178 | 42 to 44 |
+| `flush`: the ranges a segment reads, an array each, sorted and merged in new ones | 26.5 | 0.4 |
+| `bindGroups`: the bindings and groups of a draw in new arrays | 17.7 | 7.3 |
+| `execute`, and the views of a list's words (`subarray`) | 21.4 | 5.2 |
+| `constants`, `drawWith`, `draw`: a range listed for the upload, most of it | 30.4 | 5.3 |
+| `sent.js`: a view for each write, a small array for each report | 28.6 | 2.0 |
+| `knownPipeline`: a key made again in each pass | 9.2 | under 0.4 |
+| `view`: a key string for each view asked for | 5.6 | under 0.4 |
+
+(An inlined function's garbage is counted under the one it is inlined into.) What changed, in `web/gpu/`:
+
+- A segment's ranges of a buffer are numbers in one array that the buffer keeps, sorted and merged in place
+  (`sent.js` `mergeSpans`). A buffer whose bytes are all on the GPU is passed before that.
+- `writeBuffer` gets the ArrayBuffer and a place in it. A buffer's copy (`shadow.js`) is filled by a `memory.copy` in the
+  compare's module.
+- A draw's bindings and groups, its arguments and what the pass has set are written over, not made again. The records that
+  only set state are read where they are.
+- The same target formats are the same array in each pass, so a pipeline's last draw is known again there.
+
+Measured on an M1, headless Chrome, 1280x720, no other Chrome of the tests open. The frames in spans of 30 s from 61 s
+on, the footprint from 120 s on:
+
+| run | page | frames a second | median frame | garbage, MB a second | short collections, ms a second | the tab's footprint |
+|---|---|---|---|---|---|---|
+| 1 | after | 36.1 to 36.2 | 24.6 to 24.7 ms | 42.7 | 4.3 | 3.63 to 3.69 GB |
+| 2 | before | 35.0 to 35.4 | 25.3 to 25.4 ms | 178.0 | 12.2 | 3.86 to 3.94 GB |
+| 3 | before | 34.7 to 35.3 | 25.3 to 25.6 ms | 174.4 | 12.9 | 4.41 to 4.89 GB |
+| 4 | after | 35.5 to 36.1 | 24.6 to 25.0 ms | 44.0 | 4.7 | 3.71 to 3.77 GB |
+
+(Load 3 to 6, but in run 4 something else of the Mac's took it to 19 at 91 s: its 35.5.)
+
+The GPU is the limit there (95 to 97 % busy), so the frames gain little: under one a second.
+
+Four runs before those, in turn, had three other headless Chromes open, idle, 1.5 GB together: 34.5 to 35.2 frames and
+175.1 and 175.3 MB a second before, 35.9 to 36.1 and 42.4 and 42.7 after. A run with the first half of the change, in the
+same time, gave only 30.0 to 32.5, with more CPU time a frame in the GPU process too; why is not known.
+
+The tab's memory: the old page's footprint jumps in half of its runs, within about two minutes: over 4.4 GB in 6 of 12
+(up to 4.9), with or without the other Chromes. In the 4 runs with this it stayed at 3.6 to 3.9 GB. Four are too few to say
+that it cannot jump. Where the old page does not jump, the gain is small: 0.25 GB between runs 1 and 2, and five
+shorter runs of it from before lay at 3.6 to 4.0 GB, close to the new page's.
+
+A captured frame drawn again by both pages: the same writes and draws, and 26 of 2,073,600 pixels one step of 255 off. Two
+runs of the old page differ from each other by 47.
+
+What is left, by its size: the bindings worked out again (500 a frame), the list's records, and the descriptors copied out
+of guest memory (`slice`).
+
+**The tables behind it.** A draw whose bindings are not its pipeline's last ones looks two things up. What a descriptor
+is (a view, a buffer's range, a sampler) is found by a hash of its eight words, in one table for each kind of binding
+that all pipelines share. The bind group is found by a hash of the layout and of what it holds, then compared thing by
+thing. Both were maps before: a table of 8,192 places for each binding of each pipeline, and a map in a map for each thing
+a group holds. In Shadow of the Tomb Raider, with 2,000 pipelines of about 15 bindings, making and sweeping the groups'
+maps was a tenth of the page's work. This and the slabs of small slots that grow (changed at the same time, measured together): at a
+view where the page's thread is the limit 32 frames a second for 27, and 906 bind groups made a frame for 1,457 (an M1,
+1280x720, one still scene).
+
+**Dispatches that follow each other are in one compute pass.** Each had a pass of its own. WebGPU keeps the order of what
+the dispatches of a pass write and read, so the pass ends only where something else is recorded: a draw, a copy, a clear,
+a texture's copy that a shader reads. The page says it at the end of a run: `gpu compute: <n> dispatches in <n> passes`.
+A captured frame of Shadow of the Tomb Raider's menu, drawn again both ways, is the same byte for byte. What it gives in
+frames a second is not measured alone.
+
 ### Constants
 
 A Direct3D 11 game writes a draw's constants to a new place nearly every time: a buffer written while the GPU may still
@@ -193,26 +267,45 @@ their constants in the same slabs then have one group, and the page keeps no oth
 where the slot is, whether the shader's declared size from there fits the buffer, and whether anything differs from what
 the pass has.
 
-- **Whose pipelines.** Direct3D 11's, by the id of the pipeline state ([spec/host.md](spec/host.md#rings)). Those of
-  Direct3D 12 stay as they were, whatever kind their shaders are: one with DXBC shaders could have such a layout too,
-  but no such program is here to test it with. Vulkan's and DXIL's shaders declare structs, which this does not read.
-  Direct3D 9 and OpenGL draws always had one group and an offset. Compute pipelines are as they were.
-- **The limit.** A device allows a number of such buffers in one pipeline: 8 at least, 10 on an M1. A pipeline with
-  more has WebGPU's layout, and a group a draw, as before. One with a storage buffer or texture the pixel shader
-  writes has it too.
+- **Whose pipelines.** Direct3D 11's, by the id of the pipeline state ([spec/host.md](spec/host.md#rings)), compute
+  pipelines too. Those of Direct3D 12 stay as they were, whatever kind their shaders are: one with DXBC shaders could
+  have such a layout too, but no such program is here to test it with. Vulkan's and DXIL's shaders declare structs,
+  which this does not read. Direct3D 9 and OpenGL draws always had one group and an offset.
+- **The limit.** A device allows a number of such buffers in one pipeline: 8 uniform and 4 storage buffers at least, 10
+  and 8 on an M1. The materials of Shadow of the Tomb Raider read up to 16 constant buffers in their two shaders. Those
+  over the first number are read as storage buffers: the shader is made again with `var<storage, read>` for them, the
+  largest first (`storedOf`). A stage's other storage buffers count with them (`maxStorageBuffersPerShaderStage`). A
+  pipeline with still more has WebGPU's layout, and a group a draw, as before. One whose pixel shader writes a buffer or
+  a texture has it too.
+- **Samplers.** WebGPU takes no filtering sampler with a texture of whole numbers, which Direct3D gathers from with any.
+  Such a sampler is bound without its filter, and the layout says so. A gather reads the same four texels either way.
+  **A known limit:** when the shader samples a texture of floats through the same sampler, that one is read without its
+  filter too. Of 5,425 shaders of Shadow of the Tomb Raider, 115 use a sampler with a texture of whole numbers, and 9 of
+  those (compute shaders, the light in the mist) sample floats through it as well. The way out would be a second binding
+  of that sampler, made by the translator. That is not done: every page would have to translate its kept shaders again.
 - **The pipelines kept from earlier runs** ([below](#pipelines)) stay good: a pipeline's key does not name its layout,
-  which follows from the shaders. The GPU's own cache of compiled shaders is not asked for anything new either: a first
-  start with the new page after one with the old waited as long for its pipelines as a second start with the old (40
-  times, 48 ms in all, against 38 times, 39 ms).
+  which follows from the shaders. A shader that reads constants from storage buffers has a name of its own, so the
+  pipelines with such shaders are made once more. For the others the GPU's own cache of compiled shaders is not asked for
+  anything new either: a first start with the new page after one with the old waited as long for its pipelines as a
+  second start with the old (40 times, 48 ms in all, against 38 times, 39 ms).
 - **A buffer that is too small.** A constant buffer has 64 KiB behind it on the GPU, so what a shader declares always
   fits, unless the app binds a buffer it made for something else. WebGPU refused such a group, and the whole list of
   draws with it. Now that draw alone is left out, and the page says how many (`gpu skipped:`).
+- **A group WebGPU refuses all the same** (`web/gpu/group-check.js`) makes its whole list of commands invalid. After the
+  device's first error every group but those of constants is made again, each in an error scope of its own. The log then
+  names a refused group's shaders and what each slot held, once, and its draws alone are left out and counted. The lists
+  sent until WebGPU answers are lost, and what they did once (an upload's mipmaps, say) is not done again. No scope is
+  opened before the first error: one costs about 1.3 us on the page's thread and 20 us until its answer (an M1).
 
 The page says it at the end of a run; seven minutes of BioShock Remastered, with a save loaded: `gpu constants: 1712
 pipelines with a layout of their own, at most 10 constant buffers each, 8 with WebGPU's; 1631 bind groups of constants
-made for 25227020 draws`. `tests/run.sh d3d11cbsgfx` checks it on a program of our own (`fixtures/d3d11-many/offs.c`),
-`tests/run.sh pipelines` the layouts without a GPU. What it gives in a game:
+made for 25227020 draws` (before storage buffers were used). `tests/run.sh d3d11cbsgfx` checks it on a program of our own
+(`fixtures/d3d11-many/offs.c`), `d3d11viewsgfx` the compute pipelines (`fixtures/d3d11-views/views.c`), `tests/run.sh
+pipelines` the layouts without a GPU. What it gives in a game:
 [bioshock.md](bioshock.md#the-frame-rate-at-the-dock).
+
+In Shadow of the Tomb Raider (an M1, 1280x720, the same still view) the storage buffers and the compute pipelines took the
+bind groups made a frame from 906 to 224. The GPU is the limit there, 99 % busy: 29.8 frames a second before, 30.3 after.
 
 ### A frame captured and drawn again
 
@@ -292,6 +385,15 @@ Measured on `fixtures/d3d11-many` (`tests/run.sh gpureplay`, and `gpureplaygfx` 
 
 What a back end sends of a buffer it compares page by page can differ from the live run's by a few pages: the app's
 thread writes the buffer while the live back end reads it.
+
+### Which draw first writes a wrong number
+
+Where a picture turns white, black or full of squares, one draw writes a NaN, an infinity or a number far too large, and
+later ones spread it. `&floatscan=<s>[,<limit>[,<frames>[,<all>]]]` (`web/gpu/floatscan.js`; from the console
+`swGpu.floatScan(<limit>, <frames>, <all>)`) counts them on the GPU after each draw and dispatch, over every texel of the
+float textures it wrote, and logs the draws after which a count grew: the shaders, the texture, the first texel with
+each, the largest value, and what the draw read. With `<all>` every draw, clear and copy is logged in order. A replayed
+capture takes it too. A scanned frame is slow: each draw ends its pass. Off, a draw pays one comparison.
 
 ## Measured
 
@@ -373,7 +475,8 @@ make 9 pipeline states, a new game and its loading screen 15, the intro film non
 583 (326 of them in the first 10 s; 204 shaders translated at run time), 90 s on the surface after that 14. Where the
 583 came, a run in Chrome on an M1 showed 41 frames in 11.3 s. A burst of some 300 new states in 10 s is the case.
 This part is `web/gpu/backend.js` and
-`web/gpu/pipelines.js` (Direct3D 11 and 12, Vulkan); Direct3D 9's and OpenGL's explicit records are not touched.
+`web/gpu/pipelines.js` (Direct3D 11 and 12, Vulkan); Direct3D 9's and OpenGL's explicit records are
+[below](#direct3d-9-and-opengl).
 
 ### What a pipeline costs
 
@@ -479,12 +582,13 @@ containers copied, the vertex shader's kept; nothing was ever let go.
   39 vertex shaders a run guessed for and then drew with. The game's vertex shaders all take the same 13 inputs, and
   which buffers they come from depends on the mesh: it makes 18 of its 23 input layouts as its first draws come.
 - **The counters**, in both back ends' stats: `stats.pipes` in the page (`made`, `asked` at a draw, `scouted` ahead
-  of their draws, `compute`, `failed`, `waits`, `waited` ms, `longest`, `skipped`, shader `modules`, `translated`
+  of their draws, `compute`, `failed`, `waits`, `waited` ms, `longest`, `skipped`, shader `modules`,
+  `modulesAgain`, `modulesCollected`, `collections`, `translated`
   here, `stored`, and the warm-up's), and `stats.frameGaps` (the longest time between two presents, how many over 50
   and 250 ms). The page says them in a line when the app ends:
   ```
   gpu pipelines: 400 made (20 at a draw, 380 ahead of their draws, 0 compute), 142 waits of 75607 ms in all (the
-  longest 6673 ms), 0 draws skipped (wait), 104 shader modules (104 shaders translated here, 0 from the page's store);
+  longest 6673 ms), 0 draws skipped (wait), 104 shader modules (0 once more, 0 let go and freed, 104 shaders translated here, 0 from the page's store);
   warm-up: 0 of 0 recorded made (0 then used by a draw), 0 drawn with before; foresight: <n> of 100 pixel shaders
   compiled ahead (<n> then drawn with), <n> passed over; frames: the longest gap 6755 ms, ...
   ```
@@ -511,6 +615,45 @@ containers copied, the vertex shader's kept; nothing was ever let go.
   fetched again if another form of it is needed (one translated here is kept unless the store has it). A pipeline
   state's containers are read where the record has them; a shader's bytes are copied only the first time its digest
   is met, and the vertex shader's are not kept.
+- **Modules are let go.** Chrome's GPU process holds much more for a module than for a pipeline (below), and a
+  pipeline does not need its modules once it is made. So the page lets a module go when no pipeline is being made of
+  it, but for the 128 used last (`KeptModules`, `web/gpu/pipelines.js`); every pipeline stays. Another pipeline of
+  that shader makes the module again, from its WGSL in the page's store or the image's files. A pipeline that is
+  there already needs neither. The modules of compute shaders, and those of the explicit front end (Vulkan, Direct3D
+  9), stay as before.
+- **The collector.** WebGPU has no `destroy()` for a module: the memory comes back when JavaScript's garbage is
+  collected. With a small heap that happens within seconds, with a large one it may take minutes. So when 256 modules
+  let go are still there, the page asks for a collection, once until it is answered:
+  `performance.measureUserAgentSpecificMemory()`, a standard function (it needs the page's cross-origin isolation).
+  Chrome answers it after the next collection it does by itself, or does one when none comes. Where the function is
+  missing, the page waits for the browser's own.
+
+### Direct3D 9 and OpenGL
+
+(2026-12-22.) Their pipelines come as records of their own (`GPU_R_SHADER`, `GPU_R_PIPELINE`), each just before the
+first draw that needs it. The back end stopped the ring at each: for the shader's messages, then for the pipeline, so a
+frame with 30 new ones waited for 30 compilations one after another. Now (`web/gpu/explicit.js`):
+
+- **A record does not stop the ring.** A shader's messages are logged when they come. A pipeline is put in line and
+  made in the background, six at a time.
+- **A draw waits for its own pipeline only**, by the same policy as Direct3D 11's and 12's (`&pipelines=`). While it
+  does, the records the app has written after it are looked through (`Ring.ahead`), every 4 ms as the app goes on
+  writing: the shaders and pipelines they bring are made at once, and those their draws need are asked for together.
+- **The record** ([its form](spec/shaders.md#direct3d-9s-record)). The app says what a pipeline is only at the draw, but
+  the state of most of them is all the runtime needs to write their shaders. An image can ship the list of a run's
+  (`[shaders] pipelines`): the runtime makes them at the first pass, while the app loads.
+- **A colour that blending does not change is not written.** 0 x the source + 1 x the target is how a game of its time
+  draws into the stencil buffer alone (San Andreas's shadow volumes, a third of its triangles). Such a pipeline has a
+  write mask of 0 and no blending; the picture is the same bytes.
+- **A pixel shader takes only the inputs it reads** (the fixed function's: the second colour, the coordinates and the
+  fog factor are left out where they are not). The picture is the same bytes.
+
+San Andreas, from its start to the street, meets 119 to 152 of them, 118 between its opening scenes and the first
+street. With the record of four runs (393 pipelines of 133 shader stages: the street, weathers, night, cars, aircraft
+and weapons), its menu on SwiftShader had 334 made in the background and none asked for by a draw, with one wait of 190
+ms at the first frame. On an Apple M5 Pro, eight minutes of play made 491, all asked for ahead; 90 draws waited, 1.08 s
+together and 95 ms at most. The same without the record was not measured; for Direct3D 11's, on an M1, see above and
+below. `SW_GPU_DRAWS=before` brings the old way back, to compare.
 
 ### Measured
 
@@ -550,6 +693,31 @@ With `pipelines=20` no wait was longer than 23 ms; a frame took up to 13 ms more
 With the record the ring waited 1.1 s in all, against 8.5 s without. Memory, 3,000 pipelines (the app not held):
 the GPU process's largest RSS 1,081 MiB before, 724 MiB after (759 shader modules made, where there were 1,509). The
 page's own process: 913 and 949 MiB, most of it the app's memory.
+
+**Modules let go.** The same fixture, 3,000 pipelines of 754 modules, on the M1's GPU, the GPU process's footprint
+(macOS's `footprint`) once all were made:
+
+| | the GPU process |
+|---|---|
+| every module kept (before) | 673 to 678 MB, also after a collection |
+| let go, a page with 25 MB of JavaScript | about 280 MB, within 13 s, by the collector's own run |
+| let go, a page with 250 MB of JavaScript kept alive | 655 to 673 MB for the 75 s watched; 275 MB after a forced collection |
+| the same, the page asking for a collection (as it is now) | 286 MB after 19 s, 268 MB after 94 s |
+
+Large `ArrayBuffer`s that are never written were tried to bring the collector: dropped at once, 8 of 256 MB did
+nothing; kept, 512 MB did nothing and 2 GB did, but V8 then counts them as heap until its next collection, which
+comes later for it. The measuring function answered after 60 s where nothing else collected; the main thread stood
+still for 94 ms once in one run and for no longer than 8 ms in the other (250 MB of JavaScript; mains power, load 2 to 5).
+
+With `--apart` (1,200 pipelines, a shader's next one 300 pipelines later) 900 modules were made again. Five runs of
+each, by turns, on mains power, load 3 to 6, macOS's cache having the shaders: the ring waited 569 to 592 ms in all,
+where it waited 496 to 527 ms with every module kept. The longest wait (14 to 25 ms) and the longest gap between
+frames (88 to 112 ms) were the same.
+
+In a game (Rise of the Tomb Raider, 4,637 pipelines warmed up, with a test script in the page and not this code): the
+GPU process's footprint in the menu was 6,285 MB, and 1,328 MB once the 2,594 modules were let go and a collection
+was forced, every pipeline kept. The collector did not run by itself there in two minutes. So a module was about 2
+MB and a pipeline about 57 KB. This code has not run in that game.
 
 The machine was shared with other work while these ran; runs of the same build varied by up to a quarter, so the
 ranges are of three to six runs where there are ranges.
@@ -616,8 +784,8 @@ than of the game.
 - **Pipeline states by digest.** A Direct3D 11 pipeline state record still carries its two containers
   ([host.md](spec/host.md#rings)); the back end no longer copies or keeps them. Naming them by digest needs a
   change to the host interface and to the captures of `SW_GPU_CAPTURE`; not done.
-- **Letting pipelines and modules go.** None is dropped while the run goes on. Whether the GPU process frees a
-  module while pipelines made from it live was not measured; dropping pipelines makes a later draw wait again (0.5
-  ms a pipeline from Chrome's cache). The modules made only when needed were the measured saving (above).
+- **Letting go more.** Pipelines are never dropped; at about 57 KB each in a game, thousands of them are some hundred
+  MB. How many modules to keep (128) and when to ask for a collection (256) are guesses: a game's own run would tell
+  how often a module is made again. The explicit front end's modules stay.
 - **The warm-up on a real game.** It runs six at a time whatever the device; on SwiftShader it competes with the
   app's own pipelines (a second run of the fixture there waited about as long as the first).

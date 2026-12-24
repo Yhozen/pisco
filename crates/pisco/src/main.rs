@@ -38,7 +38,6 @@ mod oci;
 mod page;
 mod recipe;
 mod registry;
-mod relay;
 mod runner;
 mod serve;
 mod sources;
@@ -109,7 +108,7 @@ fn main() {
                 let r = store::adopt(&dir, &name, &[("org.pisco.source", format!("oci:{from}@{digest}"))]);
                 if r.is_err() { let _ = std::fs::remove_dir_all(&dir); }
                 r.map(|app| {
-                    if oci::open(&app).is_ok_and(|i| i.config["permissions"]["network"] == true) { println!("{name}: may be given a network ([permissions] network): a run gives it one only when asked (SW_NET=1)"); }
+                    if oci::open(&app).is_ok_and(|i| i.config["permissions"]["network"] == true) { println!("{name}: may be given a network ([permissions] network): no host of this pisco gives one"); }
                     println!("{name}: pulled into {} (pisco run {name})", app.display()) }) }) }
         "remove" => { let a = parse(&args[1..], &[]); let Some(n) = a.pos.first() else { usage() }; store::remove(n).map(|_| println!("{n}: removed")) }
         "run" => run(&root, &parse(&args[1..], &["session", "saves"])),
@@ -137,7 +136,7 @@ fn version(root: &Path) {
     println!("host interface {}", oci::ABI);
     let what = if kit::is_checkout(root) { "a checkout" } else if kit::require(root).is_ok() { "a kit" } else { "missing" };
     println!("files {} ({what})", root.display());
-    if let Ok((_, h)) = kit::host(root, &serde_json::Value::Null, "web/run-node.mjs") { println!("host {h}{}", if h == "node" { "" } else { " (experimental: Bun)" }); }
+    if let Ok((_, h)) = kit::host(root, "web/run-node.mjs") { println!("host {h}{}", if h == "node" { "" } else { " (experimental: Bun)" }); }
 }
 /// The image in Node (web/run-node.mjs) or in headless Chrome (tools/run-chrome.mjs): both read it with web/image.mjs.
 /// Which program runs them is kit::host's (a kit's Bun host, or node)
@@ -154,7 +153,7 @@ fn run(root: &Path, a: &Args) -> R<()> {
         build::say(&format!("{0} draws to a screen, and pisco run has none: it runs unseen, with no keyboard. To see and play it: pisco open {what}", img.config["name"].as_str().unwrap_or("it")));
     }
     let script = if a.flag("chrome") { "tools/run-chrome.mjs" } else { "web/run-node.mjs" };
-    let (mut cmd, host) = kit::host(root, &img.config, script)?;
+    let (mut cmd, host) = kit::host(root, script)?;
     cmd.arg(&image).args(&a.rest);
     if let Some(s) = a.get("session") { cmd.env("SW_SESSION", s); }
     if let Some(s) = saves { std::fs::create_dir_all(&s).map_err(|e| format!("{}: {e}", s.display()))?; cmd.env("SW_SAVES", s); }
@@ -171,11 +170,10 @@ fn app_words(a: &Args, cmd: &str) -> R<()> {
     }
     Ok(())
 }
-/// Whether the app draws to a screen: a Windows or console app with a display, a machine that is one, or an Android
-/// app (web/image.mjs's settings)
+/// Whether the app draws to a screen: a Windows or console app with a display, a machine that is one
+/// (web/image.mjs's settings)
 fn has_screen(config: &serde_json::Value) -> bool {
-    config["run"]["display"].is_string() || matches!(config["platform"].as_str(), Some("atari-2600" | "atari-800xl" | "ps5" | "dos" | "react-native" | "android-x64"))
-        || config["base"].as_str().is_some_and(|b| b.starts_with("base/android-x64:"))
+    config["run"]["display"].is_string() || matches!(config["platform"].as_str(), Some("atari-2600" | "atari-800xl" | "ps5" | "dos" | "react-native"))
 }
 /// `pisco open <image | name>`: the app in the player (web/browser: WebGPU, sound, keyboard, mouse; docs/player.md),
 /// served from this machine by pisco itself until Ctrl-C (serve.rs, web.rs: docs/spec/image.md's tree), or by the
@@ -307,14 +305,14 @@ fn recipe_cmd(a: &Args) -> R<()> {
         "about": { "display_name": r.display_name, "version": r.version, "revision": r.revision },
         "inputs": r.inputs.iter().map(|i| json!({ "id": i.id, "kind": if i.folder { "folder" } else { "file" }, "file": i.file, "files": i.files, "pin": pin(&i.pin), "url": i.urls, "size": i.size, "where": i.where_, "steam": i.steam.as_ref().map(|x| json!({ "app": x.app, "depot": x.depot, "manifest": x.manifest, "path": x.path })),
             "beside": i.beside.iter().map(|b| json!({ "file": b.file, "size": b.size, "sha256": b.sha256 })).collect::<Vec<_>>() })).collect::<Vec<_>>(),
-        "run": { "exe": r.exe, "display": r.display, "args": r.args, "initrd": r.initrd, "cmdline": r.cmdline, "pipeline_wait": r.pipeline_wait },
+        "run": { "exe": r.exe, "display": r.display, "args": r.args, "pipeline_wait": r.pipeline_wait },
         "cpu": { "features": r.cpu, "processors": r.processors }, "dll": r.dll, "files": r.files, "quirks": { "heap_fill": r.heap_fill, "longest_frame": r.longest_frame, "vsync": r.vsync_forced.then_some("forced") }, "permissions": { "network": r.network },
         "registry": r.registry.iter().map(|v| match &v.data {
             recipe::RegData::Dword(n) => json!({ "key": v.key, "name": v.name, "type": "dword", "value": n }),
             recipe::RegData::Sz(s) => json!({ "key": v.key, "name": v.name, "type": "sz", "value": s }) }).collect::<Vec<_>>(),
         "code": { "entries": r.entries.iter().map(|e| format!("{e:x}")).collect::<Vec<_>>(), "base": r.base_address.map(|b| format!("{b:x}")), "load": r.load },
         "warmup": r.shaders.as_ref().map(|w| json!({ "frames": w.frames, "session": w.session })),
-        "hints": { "pisco": { "split": r.split, "opt": r.opt, "programs": r.programs, "modules": r.modules, "width": r.width } },
+        "hints": { "pisco": { "split": r.split, "opt": r.opt, "width": r.width } },
     });
     println!("{}", serde_json::to_string_pretty(&j).map_err(|e| e.to_string())?);
     Ok(())
@@ -345,7 +343,7 @@ fn install(root: &Path, a: &Args) -> R<()> {
     if let Err(e) = res { let _ = std::fs::remove_dir_all(&staging); return Err(e); }
     let source = found.source.clone();
     let app = store::adopt(&staging, &r.name, &[("org.pisco.source", found.source)])?;
-    if r.network { tell(&format!("{}: may be given a network ([permissions] network): a run gives it one only when asked (SW_NET=1)", r.name)); }
+    if r.network { tell(&format!("{}: may be given a network ([permissions] network): no host of this pisco gives one", r.name)); }
     installed(&r.name, &app, &source, &format!("{}: installed in {} (pisco run {})", r.name, app.display(), r.name));
     Ok(())
 }
@@ -360,7 +358,7 @@ fn install_pull(root: &Path, name: &str) -> R<()> {
     let app = store::adopt(&dir, name, &[("org.pisco.source", format!("oci:{from}@{digest}"))]);
     if app.is_err() { let _ = std::fs::remove_dir_all(&dir); }
     let app = app?;
-    if oci::open(&app).is_ok_and(|i| i.config["permissions"]["network"] == true) { tell(&format!("{name}: may be given a network ([permissions] network): a run gives it one only when asked (SW_NET=1)")); }
+    if oci::open(&app).is_ok_and(|i| i.config["permissions"]["network"] == true) { tell(&format!("{name}: may be given a network ([permissions] network): no host of this pisco gives one")); }
     installed(name, &app, &format!("oci:{from}@{digest}"), &format!("{name}: installed in {} from {from} (pisco run {name})", app.display()));
     Ok(())
 }

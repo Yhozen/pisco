@@ -1,7 +1,7 @@
 ---
 date: 2026-11-29
 sources:
-  ours: this branch (conductor/linux-gui): docs/research/linux-gui.md, docs/research/tabc-pisco.md
+  ours: this branch (conductor/linux-gui): docs/research/linux-gui.md, docs/research/tabc-pisco.md (at commit 7f4474159e06; folded since)
   unkernel: https://github.com/pithings/unkernel at df6d726 (248 commits, 25 open issues, 21 open PRs read)
   unkernel-x64: https://github.com/JeremySu0818/unkernel branch x64-main at a95bde5 (issue 92 upstream)
 status: research and a decision; first measurements on the fork in section 8; the upstream base in section 11
@@ -9,10 +9,11 @@ status: research and a decision; first measurements on the fork in section 8; th
 
 # x86-64 in the tab: an emulator underneath, the lifter as an optional cache on top
 
-The GTK runs of [linux-gui.md](linux-gui.md) ([folded](../folded.md#linux-gui-first-tier-fast)) raised four questions. Why is the lifted path rough (a big program's
+The GTK runs of the desktop in a tab ([folded](../folded.md#linux-gui), [folded](../folded.md#linux-gui-first-tier-fast)) raised four questions. Why is the lifted path rough (a big program's
 first run takes minutes to hours, and each new program needed lifter or runtime work, while arm64 on kwemu just
 worked)? Was the lifted kernel (microvm-x64) the answer? What is special about aarch64? How would a random AppImage
-run? This page answers them and records the direction taken.
+run? This page answers them and records the direction taken. The lifted kernel and tabc with PISCO were removed on
+2026-12-21 ([folded](../folded.md#microvm-removed)); paths of theirs named here are paths at commit `7f4474159e06`.
 
 ## Short answer
 
@@ -92,7 +93,7 @@ Where each design sits (unkernel's own table, with ours added):
 
 Lifting translates one binary before it runs. A lifted kernel is the kernel's own logic as wasm, not something
 that executes other code: when it returns to user mode, the bytes there still need an executor. On microvm-x64
-that is a lookup of lifted functions, which is why [status.md](../status.md)'s K10 to K13 read "a program no build
+that is a lookup of lifted functions, which is why its milestones K10 to K13 ([folded](../folded.md#linux-on-the-machine)) read "a program no build
 lifted is lifted when it first runs".
 
 "Lift the base and everything on top runs" is true of an emulator. unkernel's split is the right one: the
@@ -128,7 +129,7 @@ upstream lands its own front end (a per-task ABI), we move to it; if the fork do
 written on the ISA-neutral core.
 
 **Around it: unkernel's SDK and page, not tabc.** tabc was the vehicle for the comparison of
-[tabc-pisco.md](tabc-pisco.md); its supervisor, OCI layers over 9p and RAM-backed root are not needed with
+tabc-pisco ([folded](../folded.md#tabc-pisco)); its supervisor, OCI layers over 9p and RAM-backed root are not needed with
 unkernel's images, data disk and desktop.
 
 **On top, where measured: the lifter as an accelerator.**
@@ -188,7 +189,7 @@ By kind:
 ## 7. Plan
 
 - **Phase 0, measure (days).** The fork's kernel on unkernel's SDK with Debian and Alpine amd64: our instruction
-  fixtures, `tools/tabc-poc/bench.c`, the X and GTK desktop of linux-gui.md, process spawning, system-call tests;
+  fixtures, `tools/x64/bench.c`, the X and GTK desktop of linux-gui.md, process spawning, system-call tests;
   the same binaries run natively as the oracle; box64 on Debian arm64 as baseline; three AppImages; a PC-sample
   profile. Go on only if it passes the fixtures, draws gtk3-demo within 10 s on a fresh page, stays within 2 times
   arm64 on kwemu on the benchmark and beats box64 by 3 on spawning.
@@ -202,7 +203,8 @@ By kind:
 - **Phase 5, the cache**, per user, then hosted for free packages after the licence review.
 
 What stops: extending `translate()`, whole lifts again on a miss, the qemu-user tier, tabc, and Xorg on the
-framebuffer where upstream's desktop is ahead. `tools/tabc-pisco` stays as it is, the reference for lifted speed.
+framebuffer where upstream's desktop is ahead. `tools/tabc-pisco` was kept as the reference for lifted speed until 2026-12-21; its
+numbers are [folded](../folded.md#tabc-pisco).
 
 ## 8. First measurements on the fork (2026-11-29)
 
@@ -215,7 +217,7 @@ system (busybox).
 **What works.** The kernel boots on upstream's SDK unchanged (`uname -m`: x86_64, about 100 to 190 ms) and runs
 x86-64 ELF files with no loader, lift or translation layer of ours. `fixtures/linux-hello` and `fixtures/linux-proc`
 (fork, pipes, exec, signals, a longjmp across a fork) print what they print natively; so do four of the five parts
-of `tools/tabc-poc/bench.c`, and 118 of the 120 AVX checks of `fixtures/avx`.
+of `tools/x64/bench.c`, and 118 of the 120 AVX checks of `fixtures/avx`.
 
 **Two bugs, each reduced to a small program in `tools/x64/repro`:**
 
@@ -244,7 +246,7 @@ still in the program's buffer. One check per line, flushed, puts the faults wher
 | `head -c 4M /dev/zero` into a file | about 2200 ms | under 100 ms | |
 | 40 `true` from a shell loop, above an empty command | about 110 ms | about 50 ms | |
 
-(The aarch64 numbers for `bench.c` are those of [tabc-pisco.md](tabc-pisco.md); lifted there, fib is 72 ms and
+(The aarch64 numbers for `bench.c` are those of tabc-pisco ([folded](../folded.md#tabc-pisco)); lifted there, fib is 72 ms and
 FNV 236 ms.) Plain integer code runs at 1.4 to 2.8 times aarch64's time. The fork advertises SHA-NI, busybox uses it,
 and it runs at about 1 MB/s; `head`'s copy loop is about 20 times slower. The issue's 85 ms for 4 MiB of SHA-256 was
 not what this run saw.

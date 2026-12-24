@@ -4,7 +4,7 @@ title: Android, lifts kept across runs (work in progress)
 ART's threads map memory in another order each run, so a library was at another address each time and every run
 lifted everything again. A lifted program now runs wherever its image is mapped, and a lift is kept by the image's
 code and constants, not its addresses: a run with the lifts kept lifts nothing and shows the app's login screen
-40 s after the start, against 40 to 50 minutes when it lifts them ([docs/android.md](https://github.com/Yhozen/pisco/blob/main/docs/android.md)).
+40 s after the start, against 40 to 50 minutes when it lifts them ([docs/android.md](https://github.com/Yhozen/pisco/blob/7f4474159e06/docs/android.md)).
 
 - **`pic_delta`**: the lifter writes each of the image's addresses as moved by the module's delta, which the machine
   sets when it loads a module lifted at another address. The modules are 12 % larger. The key leaves out the ELF

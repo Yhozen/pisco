@@ -1,0 +1,44 @@
+thread 5
+thread 13
+thread 21
+thread 29
+thread 37
+thread 45
+thread 53
+thread 61
+thread 69
+thread 77
+thread 85
+thread 93
+thread 101
+thread 109
+thread 117
+thread 125
+thread 133
+thread 141
+thread 149
+thread 157
+thread 165
+thread 173
+thread 181
+thread 189
+thread 197
+thread 205
+thread 213
+thread 221
+thread 229
+thread 237
+thread 245
+thread 253
+thread 261
+thread 269
+thread 277
+thread 285
+thread 293
+thread 301
+thread 309
+thread 317
+one after the other: 160 of 160 returned what they should
+up to eight at once: 160 of 160
+their files: 40 of 40; the right sum
+64 at once: 64 of 64; the memory they left behind: no more than their stacks (0 MiB too much)

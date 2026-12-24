@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // A 32-bit program that calls the Windows functions a 2016 game's start needed and the 32-bit runtime lacked
 // (BioShock Remastered, docs/bioshock.md): the version of Windows three ways, kernel32's lstr* and atoms, times,
-// names and folders, the wide (W) window functions with class longs, properties and messages, a device-dependent
+// names and folders, seeking in a file, the wide (W) window functions with class longs, properties and messages, a device-dependent
 // bitmap from a DIB, XInput 1.3 by ordinal, DirectInput's Unicode interface, the Universal C runtime's start-up
 // tables with 4-byte entries, and GOG Galaxy's SDK as it answers with no client installed.
 // It prints one line per check. expected.txt is what each function is documented to answer on Windows for the
@@ -66,6 +66,9 @@ W32(s32) DirectInput8Create(void *, u32, const u8 *, void **, void *);
 W32(void *) VirtualAlloc(void *, u32, u32, u32); W32(int) VirtualFree(void *, u32, u32);
 W32(void *) CreateThread(void *, u32, u32 (__stdcall *)(void *), void *, u32, u32 *); W32(u32) WaitForSingleObject(void *, u32);
 W32(void *) OpenThread(u32, int, u32); W32(u32) GetCurrentThreadId(void); W32(u32) GetThreadId(void *); W32(int) CloseHandle(void *);
+// files (a 64-bit offset is two places among a 32-bit program's arguments)
+W32(void *) CreateFileA(const char *, u32, u32, void *, u32, u32, void *); W32(int) ReadFile(void *, void *, u32, u32 *, void *); W32(int) DeleteFileA(const char *);
+W32(int) SetFilePointerEx(void *, long long, long long *, u32); W32(int) GetFileSizeEx(void *, long long *);
 // winmm
 W32(u32) waveOutGetNumDevs(void); W32(u32) waveInGetNumDevs(void);
 // the Universal C runtime's start-up tables (cdecl)
@@ -324,7 +327,35 @@ static void galaxy(void) {
   GalaxyShutdown(); P("after Shutdown: User %u\n", (u32)GalaxyUser());
 }
 
+// SetFilePointerEx (file, a 64-bit offset, &where it stands then or 0, from where): what it says, and where the next byte comes from
+static void seek_to(void *f, const char *what, long long by, int ask, u32 how) {
+  long long at = -7; char c = '-'; u32 n = 0; SetLastError(0);
+  int ok = SetFilePointerEx(f, by, ask ? &at : 0, how); u32 e = GetLastError(); ReadFile(f, &c, 1, &n, 0);
+  P("SetFilePointerEx, %s: %d error %u, stands at %lld, then reads %u '%c'\n", what, ok, e, at, n, c);
+}
+static void files(void) {
+  char t[9] = "--------"; u32 n; long long size = 0;
+  void *f = CreateFileA("seek.bin", 0xC0000000, 0, 0, 2, 0, 0); WriteFile(f, "abcdefgh", 8, &n, 0);
+  seek_to(f, "to 2, and where", 2, 1, 0); seek_to(f, "to 2", 2, 0, 0); seek_to(f, "0 from here, and where", 0, 1, 1); seek_to(f, "3 before the end, and where", -3, 1, 2);
+  seek_to(f, "1 before the start, and where", -1, 1, 0); seek_to(f, "to 5000000000, and where", 5000000000ll, 1, 0);
+  long long at; SetFilePointerEx(f, -6, &at, 2); WriteFile(f, "XY", 2, &n, 0); GetFileSizeEx(f, &size); SetFilePointerEx(f, 0, 0, 0); ReadFile(f, t, 8, &n, 0);
+  P("written at %lld, 6 before the end: \"%s\", %lld bytes\n", at, t, size); CloseHandle(f); DeleteFileA("seek.bin");
+  // at an OVERLAPPED's offset (Internal, InternalHigh, Offset, OffsetHigh, hEvent): a read or a write starts there,
+  // whatever the file's position, which it leaves after its bytes. A write at an offset of all ones is at the end of
+  // the file. A read at the end is an error there (38, ERROR_HANDLE_EOF)
+  struct { u32 status, bytes, offset, offset_high; void *event; } ov = {0, 0, 2, 0, 0}; char r[10] = "---------";
+  f = CreateFileA("at.bin", 0xC0000000, 0, 0, 2, 0, 0); WriteFile(f, "abcdefgh", 8, &n, 0);
+  int ok = WriteFile(f, "XY", 2, &n, &ov); SetFilePointerEx(f, 0, &at, 1);
+  P("WriteFile at an OVERLAPPED's offset 2: %d, %u bytes, the file stands at %lld\n", ok, n, at);
+  ov.offset = ov.offset_high = 0xFFFFFFFF; ok = WriteFile(f, "ij", 2, &n, &ov); GetFileSizeEx(f, &size); SetFilePointerEx(f, 0, &at, 1);
+  P("WriteFile at an offset of all ones: %d, %u bytes, the file has %lld and stands at %lld\n", ok, n, size, at);
+  ov.offset = 1; ov.offset_high = 0; ok = ReadFile(f, r, 9, &n, &ov);
+  P("ReadFile at offset 1: %d, %u bytes \"%s\", status %u, %u bytes\n", ok, n, r, ov.status, ov.bytes);
+  ov.offset = 10; SetLastError(0); ok = ReadFile(f, r, 1, &n, &ov); u32 e = GetLastError();
+  P("ReadFile at the end: %d error %u, %u bytes\n", ok, e, n); CloseHandle(f); DeleteFileA("at.bin");
+}
+
 void start(void) {
-  version(); strings(); times_and_names(); windows(); bitmaps(); input(); regions(); threads(); ucrt(); galaxy();
+  version(); strings(); times_and_names(); windows(); bitmaps(); input(); files(); regions(); threads(); ucrt(); galaxy();
   ExitProcess(0);
 }

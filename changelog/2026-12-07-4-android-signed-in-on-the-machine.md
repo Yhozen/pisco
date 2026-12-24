@@ -2,7 +2,7 @@
 title: Android, signed in on the machine (work in progress)
 ---
 On the lifted machine, in Node, the app signs in to its service and stays signed in from run to run as one device
-([docs/android.md](https://github.com/Yhozen/pisco/blob/main/docs/android.md)). What it took:
+([docs/android.md](https://github.com/Yhozen/pisco/blob/7f4474159e06/docs/android.md)). What it took:
 
 - **`SW_DISK_KEEP=<file>`**: a machine's disk that keeps the guest's writes in a file. The service knows a device
   by an id the app keeps in its data; with the writes only in memory, each run was a new device.

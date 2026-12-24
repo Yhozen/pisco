@@ -199,7 +199,10 @@ IMP(kernel32, PulseEvent) {   // the threads that wait now, and nobody after the
   Object *o = rt_handle_get(ARG(0)); if (!o) { RET(0); return; }
   pthread_mutex_lock(&rt_wait_lock); o->signaled = 1; rt_signal(); o->signaled = 0; pthread_mutex_unlock(&rt_wait_lock); RET(1);
 }
+// (a maximum below 1, or a first count below 0 or over the maximum: ERROR_INVALID_PARAMETER and no semaphore, as on
+// Windows. Rise of the Tomb Raider asks for a maximum of -1: its wait on no handle then fails at once, and it polls)
 static void create_semaphore(Cpu *c, const char *name) {
+  if ((s32)ARG(2) <= 0 || (s32)ARG(1) < 0 || (s32)ARG(1) > (s32)ARG(2)) { SET_LAST_ERROR(87); RET(0); return; }
   int ex; Object *o = named(OBJ_SEMAPHORE, name, &ex);
   if (!ex) { o->count = (s32)ARG(1); o->max = (s32)ARG(2); }
   SET_LAST_ERROR(ex ? 183 : 0);
@@ -207,6 +210,7 @@ static void create_semaphore(Cpu *c, const char *name) {
 }
 IMP(kernel32, CreateSemaphoreA) { create_semaphore(c, ARG(3) ? GSTR(ARG(3)) : 0); }
 IMP(kernel32, CreateSemaphoreW) { char *n = ARG(3) ? rt_narrow(GWSTR(ARG(3))) : 0; create_semaphore(c, n); free(n); }
+IMP(kernel32, CreateSemaphoreExA) { create_semaphore(c, ARG(3) ? GSTR(ARG(3)) : 0); }
 IMP(kernel32, CreateSemaphoreExW) { char *n = ARG(3) ? rt_narrow(GWSTR(ARG(3))) : 0; create_semaphore(c, n); free(n); } // (attributes, count, max, name, flags, access)
 IMP(kernel32, ReleaseSemaphore) {
   Object *o = rt_handle_get(ARG(0)); s32 n = (s32)ARG(1);
@@ -375,7 +379,7 @@ IMP(kernel32, VirtualAlloc) {
     if (rt_trace) rt_log("VirtualAlloc at a fixed address 0x%llx (+0x%llx): placed elsewhere", addr, size);
   }
   u64 p = rt_valloc(size, 65536);
-  if (!p) { if (rt_trace) rt_log("VirtualAlloc: %llu bytes refused, with %llu MiB of memory (called from 0x%llx)", (unsigned long long)size, (unsigned long long)__builtin_wasm_memory_size(0) / 16, (unsigned long long)MP(R[RSP])); SET_LAST_ERROR(8); RET(0); return; }
+  if (!p) { if (rt_trace) rt_log("VirtualAlloc: %llu bytes refused, with %llu MiB of memory (called from 0x%llx)", (unsigned long long)size, (unsigned long long)(rt_memory_end() >> 20), (unsigned long long)MP(R[RSP])); SET_LAST_ERROR(8); RET(0); return; }
   u64 pages = (size + 4095) >> 12;
   Region *r = malloc(sizeof *r); r->base = p; r->size = pages << 12; r->protect = r->cprotect = prot;
   r->committed = calloc(1, (pages + 7) >> 3); r->dirty = calloc(1, (pages + 7) >> 3);
@@ -508,7 +512,7 @@ static u64 asked_size(void *p) {   // a block the heap functions did not hand ou
 }
 IMP(kernel32, HeapAlloc) { u64 n = ARG(2); void *p = (ARG(1) & 8) ? calloc(1, n ? n : 1) : malloc(n ? n : 1);
   if (!p) {   // said: an app's own "out of memory" comes far from its cause
-    rt_log("HeapAlloc: %llu bytes refused, with %llu MiB of memory (called from 0x%llx)", (unsigned long long)n, (unsigned long long)__builtin_wasm_memory_size(0) / 16, (unsigned long long)MP(R[RSP]));
+    rt_log("HeapAlloc: %llu bytes refused, with %llu MiB of memory (called from 0x%llx)", (unsigned long long)n, (unsigned long long)(rt_memory_end() >> 20), (unsigned long long)MP(R[RSP]));
     SET_LAST_ERROR(8); RET(0); return;   // ERROR_NOT_ENOUGH_MEMORY
   }
   if (!(ARG(1) & 8)) heap_fresh(p, 0, n); asked_put(p, n); RET((uptr)p); }
@@ -638,7 +642,7 @@ void rt_memory_report(void) {
   u32 used = rt_low_heap[1] - rt_low_heap[0];   // of the range below the images (process.c)
   rt_log("memory: %.1f MiB: the runtime's stack %.1f, below the images %.1f (%.1f of it malloc's), images %.1f, the runtime's data %.1f, above it malloc's %.1f; "
          "in malloc's: the app's blocks %.1f in %llu, the runtime's %.1f in %llu, free %.1f in %llu (the largest %.1f)%s; the table of the app's blocks: %u places, %u taken, %llu blocks",
-         (double)__builtin_wasm_memory_size(0) / 16, stack / M, low > stack && low < data ? (low - stack) / M : 0.0, used / M, (high - low) / M,
+         rt_memory_end() / 1048576.0, stack / M, low > stack && low < data ? (low - stack) / M : 0.0, used / M, (high - low) / M,
          (heap - data) / M, (end - heap) / M, sum[0] / M, (unsigned long long)n[0], sum[1] / M, (unsigned long long)n[1],
          walk.free / M, (unsigned long long)walk.free_n, walk.free_most / M, walk.stopped ? " (the walk stopped early)" : "", cap, taken, (unsigned long long)live);
   rt_log("memory: the app's blocks by size, MiB: %s; the sizes that hold the most: %s", text[0], sizes[0]);
@@ -688,21 +692,18 @@ IMP(kernel32, GetTickCount) { if (rt_clock_virtual()) { rt_clock_polled(); RET((
 IMP(kernel32, GetTickCount64) { RET(rt_clock_virtual() ? rt_uptime_us() / 1000 : (u64)(host_now_us() / 1000)); }
 #undef rt_clock_virtual
 #endif
+IMP(kernel32, CompareFileTime) { u64 a = M64(ARG(0)), b = M64(ARG(1)); RET(a < b ? (u64)-1 : a > b); }
 IMP(kernel32, GetSystemTimeAsFileTime) { M64(ARG(0)) = filetime_now(); }
 IMP(kernel32, GetSystemTimePreciseAsFileTime) { M64(ARG(0)) = filetime_now(); }
 IMP(kernel32, GetSystemTimeAdjustment) { M32(ARG(0)) = 156250; M32(ARG(1)) = 156250; M32(ARG(2)) = 1; RET(1); }
 IMP(kernel32, SetSystemTime) { SET_LAST_ERROR(1314); RET(0); }
-// The time zone is UTC: local time is the system time
 static void put_systemtime(u64 ft, u64 out) {
   time_t s = (time_t)((ft - 116444736000000000ull) / 10000000); struct tm tm; gmtime_r(&s, &tm);
   M16(out) = tm.tm_year + 1900; M16(out + 2) = tm.tm_mon + 1; M16(out + 4) = tm.tm_wday; M16(out + 6) = tm.tm_mday;
   M16(out + 8) = tm.tm_hour; M16(out + 10) = tm.tm_min; M16(out + 12) = tm.tm_sec; M16(out + 14) = (ft / 10000) % 1000;
 }
 IMP(kernel32, GetSystemTime) { put_systemtime(filetime_now(), ARG(0)); }
-IMP(kernel32, GetLocalTime) { put_systemtime(filetime_now(), ARG(0)); }
-IMP(kernel32, FileTimeToLocalFileTime) { M64(ARG(1)) = M64(ARG(0)); RET(1); }
-IMP(kernel32, GetTimeZoneInformation) { memset((void *)GP(ARG(0)), 0, 172); RET(0); }   // TIME_ZONE_ID_UNKNOWN: no daylight saving
-IMP(kernel32, SystemTimeToTzSpecificLocalTime) { memcpy((void *)GP(ARG(2)), (void *)GP(ARG(1)), 16); RET(1); }   // (zone, UTC, &local): the same SYSTEMTIME
+IMP(kernel32, GetLocalTime) { put_systemtime(filetime_now() - (s64)rt_zone_bias_now() * 600000000, ARG(0)); }   // (the zone: rt/zone.c)
 IMP(kernel32, FileTimeToSystemTime) {
   u64 ft = M64(ARG(0)), out = ARG(1);
   time_t s = (time_t)((ft - 116444736000000000ull) / 10000000); struct tm tm; gmtime_r(&s, &tm);
@@ -729,24 +730,39 @@ static const struct { const char *name; u64 h; } system_modules[] = {
 #if GUEST_BITS == 32
   // the desktop's DLLs a title looks functions up in (rt/windows-x86/)
   {"gdi32", 0x7FD00000ull}, {"d3d9", 0x7FD10000ull}, {"dinput8", 0x7FD20000ull}, {"winmm", 0x7FD30000ull}, {"ddraw", 0x7FD40000ull}, {"opengl32", 0x7FD50000ull}, {"dsound", 0x7FD60000ull},
+  // two DLLs a program loads to tell which DirectX is installed (the DirectX 9 SDK's GetDXVersion sample: d3d8 is
+  // there from 8.0, dpnhpast from 8.1), and looks no function up in: Windows XP has them, so their names have handles
+  {"d3d8", 0x7FD90000ull}, {"dpnhpast", 0x7FDA0000ull},
 #else
   // the desktop's DLLs a 64-bit app looks functions up in (rt/windows/, rt/windows-x64/)
-  {"gdi32", 0x7FD00000ull}, {"winmm", 0x7FD30000ull}, {"dbghelp", 0x7FD70000ull}, {"ws2_32", 0x7FD80000ull}, {"ole32", 0x7FD90000ull},
+  {"gdi32", 0x7FD00000ull}, {"winmm", 0x7FD30000ull}, {"dsound", 0x7FD60000ull}, {"dbghelp", 0x7FD70000ull}, {"ws2_32", 0x7FD80000ull}, {"ole32", 0x7FD90000ull},
   {"shell32", 0x7FDA0000ull}, {"dwmapi", 0x7FDB0000ull}, {"d3d11", 0x7FDC0000ull}, {"vulkan-1", 0x7FDD0000ull}, {"version", 0x7FDE0000ull},
+  {"libxess", 0x7FDF0000ull},   // (a library: module_handle)
 #endif
   // API sets and console variants: the DLL behind them
   {"ntuser", 0x7FF70000ull}, {"minuser", 0x7FF70000ull}, {"advapi32legacy", 0x7FF80000ull}, {"api-ms-win-core", 0x7FF00000ull},
 };
+u64 rt_method_import(const char *dll, const char *name);   // process.c
 static u64 module_handle(const char *n) {
   const ModuleDef *m = rt_module_named(n);
   if (m) return rt_module_loaded(m) ? m->base : 0;   // an on-demand DLL has no handle until LoadLibrary loads it
+#if GUEST_BITS == 64
+  // libxess.dll (rt/windows-x64/xess.c) is there for an app whose recipe names the library `xess`, and for no other; and
+  // Intel's "libxess_fg.dll" and "libxess_dx11.dll" are other DLLs
+  const char *file = n; for (const char *s = n; *s; s++) if (*s == '\\' || *s == '/') file = s + 1;
+  if (!strncasecmp(file, "libxess", 7)) return (!file[7] || !strcasecmp(file + 7, ".dll")) && rt_method_import("libxess", "xessGetVersion") ? 0x7FDF0000ull : 0;
+#endif
 #if GUEST_BITS == 32
   // a desktop app names a DLL exactly: "d3d9d.dll" (Direct3D's debug build, which D3DX looks for) is not "d3d9.dll"
   const char *base = strrchr(n, '\\'); base = base ? base + 1 : n;
   size_t len = strlen(base); if (len > 4 && !strcasecmp(base + len - 4, ".dll")) len -= 4;
   for (unsigned i = 0; i < sizeof system_modules / sizeof system_modules[0]; i++) if (strlen(system_modules[i].name) == len && !strncasecmp(base, system_modules[i].name, len)) return system_modules[i].h;
 #else
-  for (unsigned i = 0; i < sizeof system_modules / sizeof system_modules[0]; i++) if (strcasestr(n, system_modules[i].name)) return system_modules[i].h;
+  // a DLL's name begins with the one here ("xaudio2_9redist.dll"), an API set's holds it ("ext-ms-win-ntuser-window-l1-1-0").
+  // "GFSDK_SSAO_D3D11.win64.dll" is no Direct3D
+  const char *base = n; for (const char *s = n; *s; s++) if (*s == '\\' || *s == '/') base = s + 1;
+  int set = !strncasecmp(base, "api-ms-", 7) || !strncasecmp(base, "ext-ms-", 7);
+  for (unsigned i = 0; i < sizeof system_modules / sizeof system_modules[0]; i++) if (set ? strcasestr(base, system_modules[i].name) != 0 : !strncasecmp(base, system_modules[i].name, strlen(system_modules[i].name))) return system_modules[i].h;
 #endif
   return 0;
 }
@@ -1062,7 +1078,6 @@ IMP(kernel32, RtlPcToFileHeader) { // (pc, &base): the image holding pc
 #define STARTUPINFO_SIZE (GUEST_BITS == 32 ? 68 : 104)
 IMP(kernel32, GetStartupInfoW) { u64 p = ARG(0); memset((void *)GP(p), 0, STARTUPINFO_SIZE); M32(p) = STARTUPINFO_SIZE; }
 IMP(kernel32, GetStartupInfoA) { u64 p = ARG(0); memset((void *)GP(p), 0, STARTUPINFO_SIZE); M32(p) = STARTUPINFO_SIZE; }
-IMP(kernel32, SetCurrentDirectoryA) { RET(1); } // the app's folder stays the current one (as SetCurrentDirectoryW)
 IMP(kernel32, RoInitialize) { RET(0); }
 IMP(kernel32, RoUninitialize) {}
 
@@ -1097,6 +1112,9 @@ IMP(kernel32, WaitForThreadpoolWorkCallbacks) { // (work, cancel pending): ours 
 IMP(kernel32, CloseThreadpoolWork) {} // kept: a callback still running may name it
 IMP(kernel32, TrySubmitThreadpoolCallback) { TpRun *r = calloc(1, sizeof *r); r->cb = ARG(0); r->ctx = ARG(1); r->simple = 1; rt_spawn_native(tp_main, r); RET(1); }
 IMP(kernel32, CallbackMayRunLong) { RET(1); }
+// (function, context, flags): the older call, a function that takes the context alone and gives a DWORD back
+static void work_item(Cpu *c, void *arg) { TpRun *r = arg; rt_guest_call(c, r->cb, r->ctx, 0, 0, 0); free(r); }
+IMP(kernel32, QueueUserWorkItem) { TpRun *r = calloc(1, sizeof *r); r->cb = ARG(0); r->ctx = ARG(1); rt_spawn_native(work_item, r); RET(1); }
 IMP(kernel32, FreeLibraryWhenCallbackReturns) {} // modules are never unloaded here
 
 // ---- psapi (kernel32's K32 names): the lifted images, for code that looks for its modules' unwind tables ----

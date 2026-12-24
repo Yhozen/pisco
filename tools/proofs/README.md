@@ -107,9 +107,9 @@ Adding an instruction is one `form(...)` line in `gen.py` and, if the manual's o
 The same test for the lifter's 32-bit path, against this machine's CPU in 32-bit mode, with no prover
 (`tests/run.sh insn32`):
 
-- `gen32.py`: 2,100 forms of 8, 16 and 32 bits (gen.py's helpers; `rcl`, `rcr`, `loop` and `jecxz` among them), 267 of
+- `gen32.py`: 2,102 forms of 8, 16 and 32 bits (gen.py's helpers; `rcl`, `rcr`, `loop` and `jecxz` among them), 267 of
   them x87 (one `x87(...)` line each: the control word the states start from, 0x27F, 0x07F or 0xE7F, and what ST(0) to
-  ST(3) and `SLOT`, 16 bytes of the window, hold), 414 on memory: addressing modes, the integer groups on a memory
+  ST(3) and `SLOT`, 16 bytes of the window, hold), 416 on memory: addressing modes, the integer groups on a memory
   operand, the stack (`push`, `pop`, `pushad`, `popad`, `enter`, `leave`, `call` and `ret`), the string instructions
   with DF both ways, `xchg`, `xadd`, `cmpxchg` and the `lock` forms. The flags go in by `cmp ebp, 0x80000000; sahf` and
   come out by `mov ebp, eax; lahf; seto al`. `SET` says what a form's registers hold (an address in the memory window, a
@@ -127,6 +127,8 @@ The same test for the lifter's 32-bit path, against this machine's CPU in 32-bit
   doubles as `rt/cpu.h`'s `f80_load` and `f80_store` do.
 - `call32.s`: runs a test function's bytes in 32-bit mode from a 64-bit process (a far return to Linux's 32-bit code
   segment, 0x23, and back to 0x33). The x87 goes in by `fxrstor` and out by `fxsave`; the host's is put back.
+- `fixed.h`: the fixed addresses of `native32.c` and `seq32.c` (the code at 0x20001000, the window). The program starts
+  itself again once with its addresses not random, and prints its mappings when an address is taken all the same.
 - `native32.c`: each form from `PROOFS_VECTORS` (2000) states on the CPU, through the specification and through
   the lifted C, the window mapped at its address (`MAP_FIXED_NOREPLACE`), filled before each run, compared after it
   and put back; built once on the PE32's C and once (`-DGUEST_DOS`) on the LE's, where a divide error is also run

@@ -9,7 +9,7 @@
 // in the methods that carry text (device and object names), none of which is implemented for either, so an
 // object remembers which it was asked as and answers QueryInterface for that one. (A method that is not
 // implemented is named by its ANSI interface in the log.)
-#include "com.h"
+#include "../windows/com.h"
 #include "win32.h"
 #include "dinput8_layout.gen.h"
 
@@ -149,6 +149,18 @@ IMP(dinput8, IDirectInputDevice8A_Unacquire) {
   Device *d = DEV; u32 was = (u32)d->acquired; d->acquired = 0;
   if (was && d->kind == MOUSE && (d->cooperative & 1) && input_mouse_exclusive > 0) input_mouse_exclusive--;
   RET(was ? DI_OK : S_FALSE);
+}
+// GetCapabilities(DIDEVCAPS *: size 44, or 24 before DirectInput 5; flags, type, axes, buttons, points of view, five
+// numbers of force feedback): both devices are attached and read through the system (DIDC_ATTACHED 1, DIDC_EMULATED 4).
+// The mouse is a traditional one of three axes and eight buttons, the keyboard an enhanced one of 256 keys at most
+IMP(dinput8, IDirectInputDevice8A_GetCapabilities) {
+  Device *d = DEV; u64 p = ARG(1);
+  if (!p) { RET(E_POINTER); return; }
+  u32 size = M32(p); if (size != 44 && size != 24) { RET(DIERR_INVALIDPARAM); return; }
+  memset((void *)GP(p + 4), 0, size - 4);
+  M32(p + 4) = 1 | 4; M32(p + 8) = d->kind == MOUSE ? 0x212 : 0x413;   // DI8DEVTYPE_MOUSE, _KEYBOARD, with their subtypes
+  M32(p + 12) = d->kind == MOUSE ? 3 : 0; M32(p + 16) = d->kind == MOUSE ? 8 : 256;
+  RET(DI_OK);
 }
 IMP(dinput8, IDirectInputDevice8A_Poll) { RET(DEV->acquired ? S_FALSE : DIERR_NOTACQUIRED); }   // neither device needs polling
 // GetDeviceState(size, data): the state now

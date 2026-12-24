@@ -93,7 +93,8 @@ __attribute__((weak)) void rt_clock_threads_moved(void);   // the clock moved: t
 __attribute__((weak)) void rt_clock_threads_frame(void);   // this thread presented a frame
 __attribute__((weak)) int rt_clock_threads_read(void);     // a read of the clock by a thread other than the frame thread: 1
 static u32 clock_polls;   // reads of the clock since it last moved for another reason than being read
-static void clock_moved(void) { if (mixer_clock_moved) mixer_clock_moved(); if (rt_clock_threads_moved) rt_clock_threads_moved(); }
+__attribute__((weak)) void rt_registry_clock_moved(void);  // rt/windows/registry.c: what the app changed there is kept a second later
+static void clock_moved(void) { if (mixer_clock_moved) mixer_clock_moved(); if (rt_clock_threads_moved) rt_clock_threads_moved(); if (rt_registry_clock_moved) rt_registry_clock_moved(); }
 void rt_clock_advance(u64 us) { if (rt_clock_virtual()) { __atomic_store_n(&clock_polls, 0, __ATOMIC_RELAXED); if (!us) return; __atomic_add_fetch(&clock_virtual, us, __ATOMIC_SEQ_CST); clock_moved(); } }
 // to `us` since the clock started, unless it is there already (two threads may ask for the same time)
 void rt_clock_advance_to(u64 us) {
@@ -132,5 +133,11 @@ void rt_clock_advance_frame(void) {
   if (rt_clock_virtual() && rt_clock_threads_frame) rt_clock_threads_frame();
   rt_clock_advance(clock_step);
 }
-// What the system has been up for: it started a minute before the first time anyone asked
-u64 rt_uptime_us(void) { static u64 boot; u64 now = rt_now_us(); if (!boot) boot = now - 60000000; return now - boot; }
+// What the system has been up for: it started a minute before the first time anyone asked. On the host's clock it is the
+// one that only goes forward, to the microsecond: the date, which it was read from before, moves by whole milliseconds
+// in a page and in Node, and a game that measures its frames by QueryPerformanceCounter saw them a millisecond off
+u64 rt_uptime_us(void) { static u64 boot; u64 now = rt_clock_virtual() || rt_clock_held() ? rt_now_us() : (u64)host_now_us(); if (!boot) boot = now - 60000000; return now - boot; }
+// The date the system started at: the date less the time it has been up, taken once. The two are different clocks on
+// the host's (the date moves in whole milliseconds and can be set), so their difference moves: a file's time, which is
+// this date, was a second more or less from one call to the next
+u64 rt_boot_us(void) { static u64 boot; if (!boot) boot = rt_now_us() - rt_uptime_us(); return boot; }

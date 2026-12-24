@@ -69,13 +69,21 @@ first thread until one has. On the Windows platforms:
   `GetData`) while the answer is no.
 - A read of the clock moves nothing, but for an app that waits for time by reading it in a loop: when the frame
   thread has read the clock 16,384 times since the clock last moved for another reason, every 64th read moves it on
-  by a millisecond. Another thread's reads never move it, and do not count the thread as waiting.
+  by a millisecond. A look at a DirectSound buffer's status or position, or its volume set, counts as a read: an app
+  waits for a sound thread by going over its sounds. Another thread's reads never move it, and do not count the thread as waiting.
+- The sound is mixed as the clock moves, by the thread that moves it. XAudio2 then calls no callback, neither its
+  engine's nor a voice's: a program that submits its sound from one plays nothing on this clock.
 - When the frame thread ends, every sleep moves the clock at once, whichever thread sleeps, and a wait's time-out
   is the host's, until a thread presents a frame.
 - The one case decided by the host's time: the frame thread waits, another thread waits for the clock or reads it,
   and nothing changes for a second of the host's time (a thread spins on memory or on the clock, or computes
   without waiting). Then the clock moves to the earliest time a thread waits for (by a millisecond when none
   does). The run's log must say so; that run may differ from the next.
+
+A known limit: a movie that Bink 2 plays through DirectSound loses sound on a virtual clock. Measured on 2026-12-21
+with a movie of Rise of the Tomb Raider: about a second was missing, at other places in each run, also when the app
+presented frames as a game does. On the host's clock nothing was missing. The cause is not known. So a recorded run's
+sound cannot be compared where such a movie plays.
 
 On the other platforms every sleep moves the clock at once, whichever thread sleeps, and the rule for reads holds
 for every thread.
@@ -91,5 +99,5 @@ What it means for an app to work, from the least to the most:
 | **plays** | a session's checkpoints are reached at their frames, and its screenshots are close to the oracle's (the thresholds are the app's, beside its sessions) | the app's sessions against the oracle's run |
 
 A recipe says how far it has been checked in [docs/status.md](../status.md#levels) (one row a recipe). An app's
-level is the platform's oracle's: Wine for the Windows platforms, QEMU for the machine, the same program run on the
+level is the platform's oracle's: Wine for the Windows platforms, the same program run on the
 Linux that built it for a Linux app.

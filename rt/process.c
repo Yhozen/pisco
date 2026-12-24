@@ -103,6 +103,8 @@ static ImportFn find_import(const char *full) {
   if (!strncmp(full, "psapi.dll!", 10)) { snprintf(alt, sizeof alt, "kernel32.dll!K32%s", name); if ((f = find_exact(alt))) return f; }
   // vulkan-1.dll's functions are the runtime's IMP(vulkan_1, ...): a C name has no hyphen
   if (!strncmp(full, "vulkan-1.dll!", 13)) { snprintf(alt, sizeof alt, "vulkan_1.dll!%s", name); if ((f = find_exact(alt))) return f; }
+  // the versions of the HLSL compiler's DLL have the same functions
+  if (!strncmp(full, "d3dcompiler_4", 13)) { snprintf(alt, sizeof alt, "d3dcompiler_47.dll!%s", name); if ((f = find_exact(alt))) return f; }
   // the console's DLLs: kernelx is kernel32 with additions, xmem's functions are kernelx's
   if (!strncmp(full, "xmem.dll!", 9)) { snprintf(alt, sizeof alt, "kernelx.dll!%s", name); if ((f = find_exact(alt))) return f; }
   if (!strncmp(full, "kernelx.dll!", 12) || !strncmp(full, "xmem.dll!", 9) || strstr(full, "legacy.dll!")) {
@@ -127,7 +129,7 @@ static u32 stub_value(const char *full) {
   if (!strncmp(full, "vulkan-1.dll!", 13)) // VK_ERROR_INITIALIZATION_FAILED: a Vulkan command not implemented never says VK_SUCCESS;
     // but one that answers a VkBool32 or an address answers 0 (false, none)
     return strstr(full, "PresentationSupport") || strstr(full, "Address") ? 0 : 0xFFFFFFFDu;
-  static const char *hresult[] = {"xgameruntime.dll!", "d3d12_xs.dll!", "d3d12.dll!", "dxgi.dll!", "xaudio2_9.dll!", "d3d12_x.dll!", "xg_xs.dll!", "xg_x.dll!", "acphal.dll!", "xapu.dll!", "chad.dll!", "xcrdapi.dll!", "gameinput.dll!", "mfplat.dll!", "d3dcompiler_47.dll!", "xaudio2_9.dll!", "libhttpclient.dll!", "xcurl.dll!"};
+  static const char *hresult[] = {"xgameruntime.dll!", "d3d12_xs.dll!", "d3d12.dll!", "dxgi.dll!", "xaudio2_9.dll!", "d3d12_x.dll!", "xg_xs.dll!", "xg_x.dll!", "acphal.dll!", "xapu.dll!", "chad.dll!", "xcrdapi.dll!", "gameinput.dll!", "mfplat.dll!", "d3dcompiler_4", "xaudio2_9.dll!", "libhttpclient.dll!", "xcurl.dll!"};
   for (unsigned i = 0; i < sizeof hresult / sizeof hresult[0]; i++) if (!strncmp(full, hresult[i], strlen(hresult[i]))) return 0x80004001u;
   return 0;
 }
@@ -163,9 +165,9 @@ u64 rt_stub_import(const char *full) {
   pthread_mutex_unlock(&import_lock);
   return import_base + 8ull * i;
 }
-// The same for whoever builds a vtable and gives a missing method a named stub: nothing to report (rt/windows-x86/com.c)
+// The same for whoever builds a vtable and gives a missing method a named stub: nothing to report (rt/windows/com.c)
 u64 rt_method_import(const char *dll, const char *name) { dynamic_quiet = 1; u64 a = rt_dynamic_import(dll, name); dynamic_quiet = 0; return a; }
-// A COM method's argument bytes are known to whoever builds its vtable, not to an import library (rt/windows-x86/com.c)
+// A COM method's argument bytes are known to whoever builds its vtable, not to an import library (rt/windows/com.c)
 void rt_import_set_pop(u64 addr, int bytes) {
   if (addr >= import_base && addr < import_base + 8ull * import_total) import_pop[(addr - import_base) / 8] = (short)bytes;
 }
@@ -458,11 +460,15 @@ Object *rt_handle_get(u64 h) {
   u64 i = (h - 0x1000) / 4;
   return i < 65536 ? handles[i] : 0;
 }
+// rt/windows/ioport.c, in the bases that have completion ports (rt_wait_lock held)
+__attribute__((weak)) void rt_port_closed(Object *port);
+__attribute__((weak)) void rt_port_file_closed(Object *file);
 void rt_handle_close(u64 h) {
   if (h < 0x1000) return;
   pthread_mutex_lock(&rt_wait_lock);
   u64 i = (h - 0x1000) / 4;
-  if (i < 65536 && handles[i]) { Object *o = handles[i]; handles[i] = 0; if (--o->refs == 0 && o->type != OBJ_THREAD) { if (o->type == OBJ_FILE) { extern void rt_file_closed(Object *); rt_file_closed(o); } if (o->type == OBJ_MAPPING) rt_mapping_free(o); else free(o); } }
+  if (i < 65536 && handles[i]) { Object *o = handles[i]; handles[i] = 0; if (--o->refs == 0 && o->type != OBJ_THREAD) { if (o->type == OBJ_FILE) { extern void rt_file_closed(Object *); rt_file_closed(o); if (rt_port_file_closed && o->fd != -2) rt_port_file_closed(o); }   // (-2: a folder's search, files.c)
+    if (o->type == OBJ_MAPPING) rt_mapping_free(o); else if (o->type == OBJ_PORT) rt_port_closed(o); else free(o); } }
   pthread_mutex_unlock(&rt_wait_lock);
 }
 // The clock of the waitable timers: the virtual one, else the host's, as a Sleep's and a time-out's (a recipe's
@@ -484,13 +490,14 @@ static int ready(Object *o, Thread *me) {
   case OBJ_EVENT: case OBJ_THREAD: case OBJ_PROCESS: return o->signaled;
   case OBJ_TIMER: timer_due(o); return o->signaled;
   case OBJ_SEMAPHORE: return o->count > 0;
+  case OBJ_PORT: return o->count > 0 || o->signaled;   // (signaled: closed, the waits on it are over)
   case OBJ_MUTEX: return !o->owner || o->owner == me;
   default: return 1;
   }
 }
 static void take(Object *o, Thread *me) {
   if ((o->type == OBJ_EVENT || o->type == OBJ_TIMER) && !o->manual) o->signaled = 0;
-  else if (o->type == OBJ_SEMAPHORE) o->count--;
+  else if (o->type == OBJ_SEMAPHORE || (o->type == OBJ_PORT && o->count > 0)) o->count--;
   else if (o->type == OBJ_MUTEX) { o->owner = me; o->recursion++; }
 }
 // the objects a wait is satisfied by, taken: the first one's index (0 for all of them), or -1
@@ -503,10 +510,11 @@ static int take_ready(Object *const *os, u32 n, int all, Thread *me) {
   for (u32 i = 0; i < n; i++) if (ready(os[i], me)) { take(os[i], me); return (int)i; }
   return -1;
 }
-// The waits, in the order they began (rt_wait_lock). As on Windows, whoever signals satisfies them: rt_signal takes the
-// objects for each wait that can now end, before the signal's call returns. So a ResetEvent right after a SetEvent
-// takes nothing back from a thread that waits (BioShock Remastered's main thread signals its file reader so), an
-// auto-reset event goes to a thread that waited and not to a later one, and only the threads that go on are woken.
+// The waits, in the order they began (rt_wait_lock), but a completion port's: the last one first, as Windows documents it for
+// ports. As on Windows, whoever signals satisfies them: rt_signal takes the objects for each wait that can now end, before
+// the signal's call returns. So a ResetEvent right after a SetEvent takes nothing back from a thread that waits (BioShock
+// Remastered's main thread signals its file reader so), an auto-reset event goes to a thread that waited and not to a
+// later one, and only the threads that go on are woken.
 // On a virtual clock all are, on rt_wait_cond: the clock counts who waits by it (rt_clock_release).
 typedef struct Waiter {
   struct Waiter *next, **link;      // the list; what points at this one
@@ -563,7 +571,8 @@ u32 rt_wait(Cpu *c, u32 n, const u64 *hs, int all, u32 ms) {
   int got = take_ready(os, n, all, me);
   if (got >= 0 || !ms) { pthread_mutex_unlock(&rt_wait_lock); return got >= 0 ? (u32)got : 0x102; }
   Waiter w = {.link = wait_end, .os = os, .n = n, .all = all, .me = me, .got = -1, .cv = PTHREAD_COND_INITIALIZER};
-  *wait_end = &w; wait_end = &w.next;
+  if (os[0]->type == OBJ_PORT) { w.link = &wait_first; w.next = wait_first; if (w.next) w.next->link = &w.next; else wait_end = &w.next; wait_first = &w; }
+  else { *wait_end = &w; wait_end = &w.next; }
   ClockWait cw = {0}; int slept = 0, timers = 0;
   for (u32 i = 0; i < n; i++) if (os[i]->type == OBJ_TIMER) timers = 1;
   u64 began = timers ? timer_now_us() : 0;
@@ -682,6 +691,18 @@ Thread *rt_thread_new(u64 stack_size) {
   pthread_mutex_unlock(&rt_wait_lock);
   return t;
 }
+// A thread the host refused (the page: no worker is ready, docs/memory.md): none of its code ran and nobody knows it, so
+// all of it goes back. An app that asks again until it gets one would fill its memory with the stacks otherwise
+static void thread_undo(Thread *t) {
+  pthread_mutex_lock(&rt_wait_lock);
+  unsigned i = 0; while (thread_at(i) != t) i++;
+  Thread *last = thread_at(--all_thread_count);
+  if (i < 64) first_threads[i] = last; else more_threads[i - 64] = last;
+  pthread_mutex_unlock(&rt_wait_lock);
+  u64 array = MP(t->teb + TEB_TLS_POINTER);
+  for (unsigned k = 0; k < rt_module_count; k++) if (rt_modules[k].tls_dir) rt_vfree(MP(array + PTR_SIZE * M32(MP(rt_modules[k].tls_dir + 2 * PTR_SIZE))));
+  rt_vfree(array); rt_vfree(t->teb); rt_vfree(t->stack_lo); free(t->handle); free(t);
+}
 
 // TLS callbacks and DllMain of every module (DLLs first, the exe last; in reverse on detach)
 // An on-demand module (MODULE_ON_DEMAND) is attached by LoadLibrary, not at start, and detached when FreeLibrary
@@ -760,6 +781,13 @@ static void *thread_main(void *p) {
     run_guest(t, t->start, t->param);
     if (rt_trace) rt_log("thread %u ends, code %u", t->id, t->exit_code);
   }
+#if GUEST_BITS == 64
+  // No guest code runs on its stack from here on, however it ended (its function returned, ExitThread): the range goes
+  // back, as a region does, before anyone who waits for the thread is told, and is zeroed when it is taken again. The
+  // TEB, the object and the exit code stay: they are what a handle or another thread may still read. A 32-bit app's
+  // stacks are kept: they are blocks of its heap, and one given back would move the blocks after it (docs/memory.md)
+  rt_vfree(t->stack_lo); t->stack_lo = t->stack_hi = 0;
+#endif
   rt_clock_thread_ends();   // (a held clock: the frame thread's end)
   pthread_mutex_lock(&rt_wait_lock);
   t->handle->signaled = 1;
@@ -780,7 +808,10 @@ u64 rt_create_thread(Cpu *c, u64 stack, u64 start, u64 param, int suspended, u32
   u64 h = rt_handle_new(t->handle);
   pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setstacksize(&a, 1 << 20);
   pthread_t pt; vc_thread_start();
-  if (pthread_create(&pt, &a, thread_main, s)) { vc_thread_end(0); rt_handle_close(h); return 0; }
+  if (pthread_create(&pt, &a, thread_main, s)) {
+    vc_thread_end(0); rt_handle_close(h); if (suspended) { resume_events[t->id & 0xFFFF] = 0; free(s->resume); }
+    free(s); thread_undo(t); return 0;
+  }
   pthread_detach(pt);
   return h;
 }
@@ -790,7 +821,7 @@ u64 rt_spawn_native(void (*fn)(Cpu *, void *), void *arg) {
   Start *s = calloc(1, sizeof *s); s->t = t;
   pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setstacksize(&a, 1 << 20);
   pthread_t pt; vc_thread_start();
-  if (pthread_create(&pt, &a, thread_main, s)) { vc_thread_end(0); return 0; }
+  if (pthread_create(&pt, &a, thread_main, s)) { vc_thread_end(0); free(s); thread_undo(t); return 0; }
   pthread_detach(pt);
   return t->id;
 }
@@ -948,7 +979,7 @@ static void load_modules(void) {
 u32 rt_low_heap[3];   // where that range starts, how far malloc took it, its end (rt_memory_report)
 void *sbrk(intptr_t n) {   // under malloc's lock
   static u32 at, end; static int looked;
-  if (!n) return (void *)(__builtin_wasm_memory_size(0) * 65536ul);
+  if (!n) return (void *)(uptr)rt_memory_end();
   if (n < 0 || n & 0xFFFF) abort();   // (as the library's)
   if (!looked) {
     extern char __global_base, __stack_high;
@@ -961,9 +992,9 @@ void *sbrk(intptr_t n) {   // under malloc's lock
     if ((u32)n <= end - at) { u32 p = at; rt_low_heap[1] = at += (u32)n; return (void *)(uptr)p; }
     at = end;
   }
-  size_t old = __builtin_wasm_memory_grow(0, (size_t)n >> 16);
-  if (old == (size_t)-1) { errno = ENOMEM; return (void *)-1; }
-  return (void *)(old << 16);
+  u64 p = rt_memory_take((u64)n, 65536, 0);
+  if (!p) { errno = ENOMEM; return (void *)-1; }
+  return (void *)(uptr)p;
 }
 #endif
 extern void rt_crt_init(void);
@@ -991,7 +1022,7 @@ int main(int argc, char **argv) {
   u64 top = 0;
   for (unsigned k = 0; k < rt_module_count; k++) if (rt_modules[k].base + rt_modules[k].size > top) top = rt_modules[k].base + rt_modules[k].size;
   top = (top + 0xFFFF) & ~0xFFFFull;
-  u64 have = (u64)__builtin_wasm_memory_size(0) * 65536;
+  u64 have = rt_memory_end();
   // Two layouts (tools/build-app.sh picks). An image that must load low (32-bit apps: 0x400000, often with
   // no relocations) sits in a gap the link left for it, between the runtime's stack and its data; nothing of
   // the runtime reaches it. Otherwise the images are above the runtime and its heap has to jump over them.
@@ -1001,10 +1032,8 @@ int main(int argc, char **argv) {
   if (top <= (u64)(uptr)&__global_base) {
     if (low < (u64)(uptr)&__stack_high) rt_fatal("the image at 0x%llx overlaps the runtime's stack (it ends at 0x%llx)", low, (u64)(uptr)&__stack_high);
   } else {
-    if ((u64)(uptr)sbrk(0) > image_base) rt_fatal("the runtime's heap (0x%llx) already reaches the image base 0x%llx", (u64)(uptr)sbrk(0), image_base);
-    if (top > have && __builtin_wasm_memory_grow(0, (top - have) / 65536) == (uptr)-1) rt_fatal("cannot grow memory to 0x%llx", top);
-    // the image's range is taken out of malloc's reach: sbrk moves past it
-    sbrk((intptr_t)(top - (u64)(uptr)sbrk(0)));
+    if (have > image_base) rt_fatal("the runtime's heap (0x%llx) already reaches the image base 0x%llx", have, image_base);
+    if (!rt_memory_past(top)) rt_fatal("cannot grow memory to 0x%llx", top);
   }
   rt_crt_init(); // before the imports are bound: data imports point into it
   load_modules();

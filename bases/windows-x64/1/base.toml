@@ -10,7 +10,7 @@ stability = "stable"
 architecture = "amd64"   # as OCI names it: x86-64
 os = "windows"
 # the DLLs this base answers for without a library (docs/spec/base.md): tests/run.sh layout checks the list
-provides = ["advapi32.dll", "avrt.dll", "d3d11.dll", "d3d12.dll", "d3d12_xs.dll", "d3dcompiler_47.dll", "dbghelp.dll", "dwmapi.dll", "dxgi.dll", "gameinput.dll", "gdi32.dll", "hid.dll", "imm32.dll", "iphlpapi.dll", "kernel32.dll", "mfplat.dll", "mmdevapi.dll", "msvcrt.dll", "ntdll.dll", "ole32.dll", "oleaut32.dll", "rpcrt4.dll", "setupapi.dll", "shell32.dll", "shlwapi.dll", "ucrtbase.dll", "user32.dll", "version.dll", "vulkan-1.dll", "windowscodecs.dll", "wininet.dll", "winmm.dll", "ws2_32.dll", "xaudio2_9.dll", "xgameruntime.dll", "xinput9_1_0.dll"]
+provides = ["advapi32.dll", "avrt.dll", "d3d11.dll", "d3d12.dll", "d3d12_xs.dll", "d3dcompiler_47.dll", "dbghelp.dll", "dwmapi.dll", "dxgi.dll", "gameinput.dll", "gdi32.dll", "hid.dll", "imm32.dll", "iphlpapi.dll", "kernel32.dll", "mfplat.dll", "mmdevapi.dll", "msacm32.dll", "msvcrt.dll", "ntdll.dll", "ole32.dll", "oleaut32.dll", "rpcrt4.dll", "setupapi.dll", "shell32.dll", "shlwapi.dll", "ucrtbase.dll", "user32.dll", "version.dll", "vulkan-1.dll", "windowscodecs.dll", "winhttp.dll", "wininet.dll", "winmm.dll", "ws2_32.dll", "xaudio2_9.dll", "xgameruntime.dll", "xinput9_1_0.dll"]
 
 [cpu]
 # what a recipe without [cpu] gets: every feature the lifter supports
@@ -39,9 +39,30 @@ provides = ["galaxy64.dll"]
 [impl.libraries.galaxy]
 sources = ["rt/windows-x64/galaxy64.c"]
 
+[libraries.dsound]
+description = "DirectSound 8: buffers in guest memory mixed in software into the runtime's mixer, with position notifications (no hardware buffers, no 3D, no capture)"
+provides = ["dsound.dll"]
+
+[impl.libraries.dsound]
+sources = ["rt/windows/dsound.c"]
+
 [libraries.tobii]
-description = "Tobii's Stream Engine (stream_engine.dll), an eye tracker's client library, on a PC with no eye tracker: it starts, and finds no device"
-provides = ["stream_engine.dll"]
+description = "Tobii's Stream Engine (stream_engine.dll) and its Game Integration API (tobii_gameintegration_x64.dll), an eye tracker's client libraries, on a PC with no eye tracker: the first starts and finds no device, the second gives no object"
+provides = ["stream_engine.dll", "tobii_gameintegration_x64.dll"]
 
 [impl.libraries.tobii]
 sources = ["rt/windows-x64/tobii.c"]
+
+[libraries.xess]
+description = "Intel's XeSS (libxess.dll), an upscaler for Direct3D 12, on a device it does not support: it says so"
+provides = ["libxess.dll"]
+
+[impl.libraries.xess]
+sources = ["rt/windows-x64/xess.c"]
+
+[libraries.geforce]
+description = "GeForce Experience's SDK (GfeSDK.dll) on a PC without that program: nothing to connect to"
+provides = ["gfesdk.dll"]
+
+[impl.libraries.geforce]
+sources = ["rt/windows-x64/geforce.c"]

@@ -1,0 +1,58 @@
+views: gpu a pixel shader writes R16G16B16A16_FLOAT: 64 of 64 texels right, 64 pixels drawn
+views: gpu a pixel shader writes R32G32B32A32_FLOAT: 64 of 64 texels right, 64 pixels drawn
+views: gpu a pixel shader writes R8G8B8A8_UNORM: 64 of 64 texels right, 64 pixels drawn
+views: gpu a pixel shader writes R32_FLOAT: 64 of 64 texels right, 64 pixels drawn
+views: gpu a pixel shader writes R10G10B10A2_UNORM: 64 of 64 texels right, 64 pixels drawn
+views: gpu a compute shader's R32_UINT view of R16G16_TYPELESS: 64 of 64 texels right stored, 64 read and stored, 64 added to
+views: gpu a compute shader's R32_UINT view of R8G8B8A8_TYPELESS: 64 of 64 texels right stored, 64 read and stored, 64 added to
+views: gpu a compute shader's R32_UINT view of R10G10B10A2_TYPELESS: 64 of 64 texels right stored, 64 read and stored, 64 added to
+views: gpu a compute shader's R32_UINT view of R32_TYPELESS: 64 of 64 texels right stored, 64 read and stored, 64 added to
+views: gpu a compute shader's unsigned integers in R32_FLOAT: 64 of 64 texels right stored, 64 read and stored, 64 of a constant
+views: gpu a compute shader's unsigned integers in R32_SINT: 64 of 64 texels right stored, 64 read and stored, 64 of a constant
+views: gpu a compute shader's floats in R32G32B32A32_UINT: 64 of 64 texels right
+views: gpu a pixel shader's floats in R32G32B32A32_UINT: 64 of 64 texels right
+views: gpu a pixel shader's floats into a target of R32_UINT: 64 of 64 texels right, 64 stored beside it
+views: gpu a pixel shader's floats into a target of R32_SINT: 64 of 64 texels right, 64 stored beside it
+views: gpu two atomic additions to a level: 64 of 64 texels right, 256 of 256 others kept
+views: gpu two atomic additions to a slice of an array: 64 of 64 texels right, 128 of 128 others kept
+views: gpu read as R16G16_UNORM: 64 of 64 texels right, 64 filtered, 64 written again
+views: gpu read as R16G16_FLOAT: 64 of 64 texels right, 64 filtered
+views: gpu read as R16G16_UINT: 64 of 64 texels right, 64 written again
+views: gpu read as R8G8B8A8_UNORM: 64 of 64 texels right, 64 filtered, 64 written again
+views: gpu read as R8G8B8A8_UINT: 64 of 64 texels right, 64 written again
+views: gpu read as R10G10B10A2_UNORM: 64 of 64 texels right, 64 filtered, 64 written again
+views: gpu read as R10G10B10A2_UINT: 64 of 64 texels right, 64 written again
+views: gpu read as R32_FLOAT: 64 of 64 texels right, 64 filtered
+views: gpu read as R32_UINT: 64 of 64 texels right, 64 written again
+views: gpu integers of a texture: 64 of 64 texels right, 64 after a shader wrote it as floats
+views: gpu a stencil: 64 of 64 texels right, 64 after another clear
+views: gpu gathered from R32_UINT, and a constant added: 64 of 64 texels right, 64 with the constant at another place
+views: gpu a buffer's words, and a constant added: 64 of 64 right, 64 with the constant at another place
+views: gpu a depth buffer's four levels: 64 of 64 texels right, 64 after a draw into the stencil (64 of 64 of it), 64 after a clear of the stencil, 64 after a clear of one level
+views: gpu a depth buffer's four layers: 64 of 64 texels right, 64 after a clear of one
+views: gpu a depth buffer's first component: 64 of 64 texels right, 64 after a clear between two draws, 64 after a draw into it, 64 of the level above the draw's, 64 by a compute shader
+views: gpu a depth buffer's first component, through a copy: 64 of 64 texels right of the draw's own depth, 64 of a view with its level among others, 64 through a sampler
+views: gpu floats compared as depths, written by UpdateSubresource: 64 of 64 texels right, 64 written again, 64 once more
+views: gpu floats compared as depths, written by CopyResource: 64 of 64 texels right, 64 written again, 64 once more
+views: gpu floats compared as depths, written by CopySubresourceRegion: 64 of 64 texels right, 64 written again, 64 once more
+views: gpu floats compared as depths, written by ClearRenderTargetView: 64 of 64 texels right, 64 written again, 64 once more
+views: gpu floats compared as depths, written by a draw: 64 of 64 texels right, 64 written again, 64 once more
+views: gpu floats compared as depths, written by a compute shader: 64 of 64 texels right, 64 written again, 64 once more
+views: gpu floats compared as depths, written by ClearUnorderedAccessViewFloat: 64 of 64 texels right, 64 written again, 64 once more
+views: gpu floats compared as depths, written by ResolveSubresource: 64 of 64 texels right, 64 written again, 64 once more
+views: gpu floats compared as depths, written by GenerateMips: 64 of 64 texels right, 64 written again, 64 once more
+views: gpu BC1_TYPELESS: 64 of 64 texels right read as UNORM, 64 as UNORM_SRGB
+views: gpu BC2_TYPELESS: 64 of 64 texels right read as UNORM, 64 as UNORM_SRGB
+views: gpu BC3_TYPELESS: 64 of 64 texels right read as UNORM, 64 as UNORM_SRGB
+views: gpu BC7_TYPELESS: 64 of 64 texels right read as UNORM, 64 as UNORM_SRGB
+views: gpu BC1_UNORM volume: 64 of 64 texels right read in the first slice, 64 in the second
+views: gpu read a 2D texture as one: 64 of 64 texels are 200
+views: gpu read a 2D texture as a cube: 64 of 64 texels are 0
+views: gpu read a 2D texture as an array of cubes: 64 of 64 texels are 0
+views: gpu read a 2D texture as a volume: 64 of 64 texels are 0
+views: gpu read a texture of floats as one of integers: 64 of 64 texels are 0
+views: gpu read a cube as an array of cubes: 64 of 64 texels are 30
+views: gpu read a cube's first layer as an array of cubes: 64 of 64 texels are 60
+views: gpu read the cubes from layer 6 on: 64 of 64 texels are 70
+views: gpu read the second of two cubes: 64 of 64 texels are 120
+views: done

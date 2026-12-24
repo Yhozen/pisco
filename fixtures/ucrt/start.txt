@@ -6,8 +6,38 @@ swscanf: 2, VID 0x046d PID 0xc52b; 2, "Lara" (wide) "Croft" (narrow); %3c 1, "ab
 strtok: "one" "two" "three", then NULL; strncat of 2 characters: "abcde", of 9: "abcdex"
 _isatty: of a file 0; of a descriptor not open 0 (errno 9)
 wcstoul: "  0x1Fg" base 16: 31, 6 read, errno 0; "077" base 0: 63, 3 read, errno 0; "4294967295" base 10: 4294967295, 10 read, errno 0; "4294967296" base 10: 4294967295, 10 read, errno 34; "-1" base 10: 4294967295, 2 read, errno 0; "xyz" base 10: 0, 0 read, errno 0; "12 3" base 10: 12, 2 read, errno 0
+_itoa_s in bases 16, 10, 2, 36: 0 0 0 0 ff 255 11111111 73 7 7 111 7 ffffff01 -255 11111111111111111111111100000001 1z141s1 80000000 -2147483648 10000000000000000000000000000000 zik0zk
+_itoa_s, two digits in 3 bytes: 0 "ab", three: 34 "" errno 34, base 1: 22 "", no text: 22
+_ltoa_s -9, _ultoa_s 4294967295, _i64toa_s -5000000000, _ui64toa_s 18446744073709551615, _itow_s ffffff01, _ui64tow_s 8000000000000000
+_itoa, _i64toa: fffffff4 -12 -5000000000 ffffffffffffffff; _atoi64: -5000000000 9223372036854775807 0 7
+strtok_s: "one" "two", then NULL, NULL
+wcsncpy_s: 0 "abc"; wcsncat_s, what fits: 80 "abcghij", no room: 34 ""
+wcscmp: -1 0; _wcsicmp: 0 1; wcsncpy and wcscat: "abcd"
+wcsncpy_s, too small: 34 ""; _TRUNCATE: 80 "abc", when all fits: 0 "abc"; no source: 22 ""; no text: 22, size 0: 22
+_itow_s, too small: 34 ""; no text: 22; size 0: 22; base 37: 22 ""
+_i64toa_s, too small for its zero: 34 ""; enough: 0 "-1234"
+mbstowcs_s: 0 "abc" 4; what fits: 80 "abcdefg" 8; no room: 34 "" 0; its size: 0 9
+_ftime64_s: 0, the time is _time64's, milliseconds below 1000; without a place 22
+_waccess: of a file 0, of none -1 (errno 2)
+CompareFileTime: -1 0 1
+OpenFile, is it there: yes (error 0), -1 (error 2, 2)
+GetDateFormatA: 11 "12/21/2026"
+dates: 5 "2026" 3 "26" 11 "2026-01-05" 7 "5/1/26" 23 "Mon Monday Jan January" 14 "day 5 o'clock"
+long: 24 "Monday, January 5, 2026"; wide: 11 "05.01.2026"
+times: 9 "00:07:09" "13:05:30" 9 "12:7:9 A" "1:5:30 P" 6 "12 AM" "01 PM" 2 "0" "13"; none: "1:05:30 PM", no seconds, 24 hours, no marker: "13:05"
+its size: 5; too small: 0 (error 122); 30 February: 0 (error 87)
+_access: of a file 0, to read and write it 0 (errno 0), of none -1 (errno 2)
+wcstok_s: "one" "two", then NULL, NULL; no text and no place: NULL (errno 22)
+_wcsnicmp: 0 1 1 0 0; _wcsupr: "MIXED CASE 123"
+a float's class and sign, by _fdtest and _fdsign: 0: 0 not; -1.5: -1 negative; 1e-40: -2 not; infinity: 1 not; a NaN: 2; -0: 0 negative
+strtold: -125.000, then "x"; of no number 0.0
 a double's class, by _dtest, _finite, _isnan, _dsign: 0: 0 1 0 not; -1.5: -1 1 0 negative; 1e-310: -2 1 0 not; infinity: 1 0 0 not; a NaN: 2 0 1; -0: 0 1 0 negative
 abs: 7 7 2147483647
+_strtoi64 -5000000000, then "x" 8589934591; _strtoui64 18446744073709551615
+_lseeki64: 2 from the start 2 'c', 3 before the end 5 'f', 4 back 2 'c', past 4 GiB 5000000000, before the start -1 errno 22; _filelengthi64 8; no such file -1 errno 9 -1
+_fseeki64: 3 before the end 0, _ftelli64 5, 'f', to 1 0 'b', past 4 GiB 0 5000000000, before the start -1
+_time64: the same both ways; _mktime64, the year 2100: right to a day, 1940: -1; _difftime64 4999999999 -4999999999
+strncpy_s, what fits: 80 "abcd", no room: 34 "", all of it: 0 "abc"
 _beginthread: a handle; the thread ran with its argument: yes
 set_terminate: none before, then the one it was given
 terminate(): the handler ran

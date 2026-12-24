@@ -38,7 +38,7 @@ static void g_meminfo(Buf *b) {
 static void g_uptime(Buf *b) { u64 us = rt_uptime_us(); put(b, "%llu.%02llu %llu.%02llu\n", us / 1000000, us / 10000 % 100, us / 1000000, us / 10000 % 100); }
 static void g_loadavg(Buf *b) { put(b, "0.00 0.00 0.00 1/1 1\n"); }
 static void g_version(Buf *b) { put(b, "Linux version " LINUX_RELEASE " (pisco@pisco) (the lifter) " LINUX_VERSION "\n"); }
-static void g_stat(Buf *b) { u64 j = rt_uptime_us() / 10000; put(b, "cpu  %llu 0 0 0 0 0 0 0 0 0\ncpu0 %llu 0 0 0 0 0 0 0 0 0\nintr 0\nctxt 0\nbtime %llu\nprocesses 1\nprocs_running 1\nprocs_blocked 0\n", j, j, (rt_now_us() - rt_uptime_us()) / 1000000); }
+static void g_stat(Buf *b) { u64 j = rt_uptime_us() / 10000; put(b, "cpu  %llu 0 0 0 0 0 0 0 0 0\ncpu0 %llu 0 0 0 0 0 0 0 0 0\nintr 0\nctxt 0\nbtime %llu\nprocesses 1\nprocs_running 1\nprocs_blocked 0\n", j, j, rt_boot_us() / 1000000); }
 static void g_mounts(Buf *b) { put(b, "pisco / pisco ro,relatime 0 0\nproc /proc proc ro,relatime 0 0\nsysfs /sys sysfs ro,relatime 0 0\n"); }
 static void g_mountinfo(Buf *b) { put(b, "1 0 0:1 / / ro,relatime - pisco pisco ro\n2 1 0:2 / /proc ro,relatime - proc proc ro\n3 1 0:3 / /sys ro,relatime - sysfs sysfs ro\n"); }
 static void g_cmdline(Buf *b) { for (int i = 0; i < linux_argc; i++) { put(b, "%s", linux_argv[i]); b->p = realloc(b->p, b->n + 2); b->p[b->n++] = 0; b->p[b->n] = 0; } }

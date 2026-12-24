@@ -8,7 +8,7 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd); out=$root/out/sm; rm -rf "$out"; mkdir -p "$out"
 command -v naga > /dev/null || { echo "naga is not installed (tools/setup-toolchain.sh naga)"; exit 1; }
-${CC:-cc} -std=c11 -O1 -Wall -Wextra -Werror -Wno-missing-field-initializers -I"$root/rt/windows-x86" "$root/tests/gfx/d3d9-sm.c" "$root/rt/windows-x86/d3d9_sm.c" -lm -o "$out/d3d9-sm"
+${CC:-cc} -std=c11 -O1 -Wall -Wextra -Werror -Wno-missing-field-initializers -I"$root/rt/windows-x86" "$root/tests/gfx/d3d9-sm.c" "$root/rt/windows-x86/d3d9_sm.c" "$root/rt/windows-x86/d3d9_ffp.c" -lm -o "$out/d3d9-sm"
 "$out/d3d9-sm" "$out" "$@" > "$out/list.txt" 2> "$out/summary.txt" || { grep -E 'FAILED|should have' "$out/list.txt" | head -5; cat "$out/summary.txt"; exit 1; }
 bad=0
 for f in "$out"/*.wgsl; do

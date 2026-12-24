@@ -20,7 +20,8 @@
 #         included (but the frame count: they run with --frames 60), and end with exit 0; vktriangle, vktextures,
 #         vkdepth and vkpush also run with a session (fixtures/vulkan/sessions/<name>.json), and the frame presented,
 #         shot, is set against the oracle's picture (tools/oracle-wine/shot-compare.py): no pixel more than 2 levels
-#         apart (its largest difference, not the share it prints rounded). The WGSL is made again each time: a
+#         apart (its largest difference, not the share it prints rounded). No table of constants may be a local array
+#         in the WGSL (docs/spec/shaders.md). The WGSL is made again each time: a
 #         shader-prep that fails is a FAIL, not the last run's WGSL.
 # VULKAN_PARTS=oracle,node,chrome chooses the parts (default all three; another name is an error). A run where no
 # part ran (each skipped: no native programs, no Chrome) is a FAIL. Environment: MINGW (see build.sh), JOBS
@@ -125,6 +126,8 @@ if want chrome; then
     # (made again each time: a shader-prep that fails must not leave the last run's WGSL to be played)
     rm -rf $d/game/shaders
     node "$prep" $d/game/*.exe --out $d/game/shaders > $d/shader-prep.log 2>&1 || result chrome shaders FAIL "shader-prep failed: $d/shader-prep.log: $(tail -1 $d/shader-prep.log)"
+    # (a table of constants is a constant of the module, never glslang's local array, filled again for each read)
+    if grep -l indexable $d/game/shaders/*.wgsl > $d/tables.log || ! grep -q '^fn pisco_table_[0-9]*_at' $d/game/shaders/*.wgsl; then result chrome shaders FAIL "a table of constants is a local array, or the large one is not there: $d/tables.log"; fi
     ok=0
     for p in $progs; do
       [ -f $d/$ww-$p/app.wasm ] || { result chrome $p FAIL "did not lift or compile: $d/build$x-$p.log"; continue; }

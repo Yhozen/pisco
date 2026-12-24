@@ -5,7 +5,9 @@
 // (RtlGenRandom, CryptGenRandom), a named pipe's server end and the security descriptors it is made with (as its
 // crash reporter serves one), what else its start asks of the system (its heap's settings, where the user is, file
 // locks, module names, folders, the registry, the debugger's search path, its priority, the memory installed), devices and
-// a network that are not there (HID, WinINet, the IP helper), what its start asks of its window and the
+// a network that are not there (HID, WinINet, the IP helper), what a program with libuv in it or an older one asks for
+// besides (sockets no one is connected to, WinHTTP's proxy settings, a DLL's name that ends in another's, the folders' ANSI
+// names, a file's times, a shader's input signature), what its start asks of its window and the
 // devices (a window's placement, an icon, the cursor, raw input's device names, the timer's periods), the screen as
 // DXGI's output and user32's monitor (one screen, by one handle), and its own version resource through version.dll, as
 // the game reads its exe's at its start.
@@ -18,6 +20,7 @@
 // sprintf.
 #define WIN32_LEAN_AND_MEAN
 #define COBJMACROS
+#include <winsock2.h>
 #include <windows.h>
 #include <winternl.h>
 #include <wincrypt.h>
@@ -32,10 +35,15 @@
 #include <iphlpapi.h>
 #include <mmsystem.h>
 #include <dxgi.h>
+#include <d3dcommon.h>
 __declspec(dllimport) DWORD WINAPI K32GetModuleFileNameExA(HANDLE, HMODULE, LPSTR, DWORD);
 __declspec(dllimport) DWORD WINAPI K32GetModuleBaseNameA(HANDLE, HMODULE, LPSTR, DWORD);
 
 __declspec(dllimport) int sprintf(char *, const char *, ...);
+// winhttp.h and wininet.h cannot both be included
+typedef struct { BOOL fAutoDetect; WCHAR *lpszAutoConfigUrl, *lpszProxy, *lpszProxyBypass; } WINHTTP_CURRENT_USER_IE_PROXY_CONFIG;
+__declspec(dllimport) BOOL WINAPI WinHttpGetIEProxyConfigForCurrentUser(WINHTTP_CURRENT_USER_IE_PROXY_CONFIG *);
+__declspec(dllimport) BOOL WINAPI WinHttpCloseHandle(void *);
 NTSYSAPI NTSTATUS NTAPI RtlGetVersion(RTL_OSVERSIONINFOW *);
 __declspec(dllimport) BOOLEAN WINAPI SystemFunction036(void *, ULONG);   // RtlGenRandom
 
@@ -235,6 +243,45 @@ static void activation(void) {
   DestroyWindow(front[0]); heard[0] = 0;
 }
 
+// Whose messages a thread gets: those of the windows it created and those posted to it, in order. GetMessage waits
+// for them, and answers 0 for WM_QUIT only
+static HWND mine, theirs; static HANDLE begun; static char worker[300];
+static DWORD WINAPI reads(void *p) {
+  theirs = CreateWindowExW(0, L"hears", L"theirs", WS_POPUP, 0, 0, 64, 48, 0, 0, GetModuleHandleW(0), 0);
+  DWORD t0 = GetTickCount(); MSG m;
+  SetEvent(begun);
+  int n = 0;
+  while (GetMessageW(&m, 0, 0, 0)) {
+    if (!n++) sprintf(worker, "%s", GetTickCount() - t0 >= 25 ? " waited," : " did not wait,");
+    sprintf(worker + lstrlenA(worker), " 0x%x(%d) for %s,", m.message, (int)m.wParam, m.hwnd == theirs ? "its window" : m.hwnd ? "another's window" : "the thread");
+  }
+  sprintf(worker + lstrlenA(worker), " 0x%x(%d) ends it", m.message, (int)m.wParam);
+  return 0;
+}
+static void messages(void) {
+  mine = CreateWindowExW(0, L"hears", L"mine", WS_POPUP, 0, 0, 64, 48, 0, 0, GetModuleHandleW(0), 0);
+  begun = CreateEventW(0, 0, 0, 0); DWORD id; HANDLE t = CreateThread(0, 0, reads, 0, 0, &id);
+  WaitForSingleObject(begun, INFINITE); Sleep(50);
+  PostMessageW(mine, WM_APP, 1, 0); PostMessageW(theirs, WM_APP, 2, 0); PostMessageW(mine, WM_APP, 3, 0); PostMessageW(0, WM_APP, 4, 0);
+  PostThreadMessageW(id, WM_APP + 1, 5, 0); PostThreadMessageW(id, WM_QUIT, 6, 0);
+  DWORD ended = WaitForSingleObject(t, 5000);
+  sprintf(line, "a thread in GetMessageW:%s; %s\n", worker, ended ? "still running" : "ended"); out(line);
+  MSG m; line[0] = 0; while (PeekMessageW(&m, 0, 0, 0, PM_REMOVE)) if (m.message >= WM_APP) sprintf(line + lstrlenA(line), " 0x%x(%d)%s", m.message, (int)m.wParam, m.hwnd == mine ? "" : m.hwnd ? " of another's" : " of the thread");
+  char seen[200]; sprintf(seen, "%s", line);
+  SetLastError(0); BOOL none = PostThreadMessageW(0x7ffffff0, WM_APP, 0, 0); DWORD e = GetLastError();
+  PostQuitMessage(7); BOOL g = GetMessageW(&m, 0, 0, 0);
+  sprintf(line, "PeekMessageW on the first thread:%s; PostThreadMessageW to no thread: %d (error %lu); after PostQuitMessage(7) GetMessageW: %d, 0x%x(%d)\n", seen, none, e, g, m.message, (int)m.wParam); out(line);
+  DestroyWindow(mine);
+}
+
+// The names of keys, as a game shows them to the player: by the scan code in lParam, extended keys apart
+static void key_names(void) {
+  static const LONG keys[] = {0x12 << 16, 0x2A << 16, 0x36 << 16, 0x36 << 16 | 1 << 25, 0x1D << 16, 0x11D << 16, 0x39 << 16, 0x48 << 16, 0x148 << 16, 0x1C << 16, 0x11C << 16, 0x33 << 16, 0x3B << 16, 0x7F << 16};
+  sprintf(line, "GetKeyNameTextW:");
+  for (int i = 0; i < 14; i++) { WCHAR w[32]; int n = GetKeyNameTextW(keys[i], w, 32); sprintf(line + lstrlenA(line), "%s \"%ls\" %d", i ? "," : "", w, n); }
+  WCHAR w[4]; int n = GetKeyNameTextW(0x39 << 16, w, 4); sprintf(line + lstrlenA(line), "; Space in 4 characters: \"%ls\" %d\n", w, n); out(line);
+}
+
 // What came after its swap chain
 static void after_start(void) {
   SetLastError(0); BOOL p1 = SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS), p2 = SetPriorityClass(GetCurrentProcess(), 3);
@@ -260,6 +307,29 @@ static void after_start(void) {
 }
 
 // The HID devices, found as a program looks for pads: none is listed; and a network with no connection
+// 240 threads, eight at a time, that end by returning or by ExitThread: their stacks are used again (kept, they would take
+// 240 MiB), and a handle still says how its thread ended. (Not more: on Linux Node stalls for seconds at a time once it has
+// started some 430 workers, whatever becomes of the stacks)
+static char *stack_of[240]; static volatile LONG not_zero;
+static DWORD WINAPI ends(void *n) {
+  volatile char room[3000]; int used = 0; for (int i = 0; i < 3000; i++) { used |= room[i]; room[i] = (char)(n ? (size_t)n | 1 : 1); }
+  if (used) InterlockedIncrement(&not_zero); stack_of[(size_t)n] = (char *)room;
+  if ((size_t)n % 2) ExitThread(1000 + (DWORD)(size_t)n);
+  return 1000 + (DWORD)(size_t)n + (room[2999] == 0);
+}
+static void ended_threads(void) {
+  int codes = 0, places = 0; void *before = VirtualAlloc(0, 1 << 26, MEM_RESERVE, PAGE_NOACCESS), *after; HANDLE h[8];
+  for (size_t n = 0; n < 240; n += 8) {
+    for (size_t i = 0; i < 8; i++) h[i] = CreateThread(0, 0, ends, (void *)(n + i), 0, 0);
+    WaitForMultipleObjects(8, h, TRUE, INFINITE);
+    for (size_t i = 0; i < 8; i++) { DWORD code = 0; codes += GetExitCodeThread(h[i], &code) && code == 1000 + n + i; CloseHandle(h[i]); }
+  }
+  for (int i = 0; i < 240; i++) { int j = 0; while (stack_of[j] != stack_of[i]) j++; places += j == i; }
+  after = VirtualAlloc(0, 1 << 26, MEM_RESERVE, PAGE_NOACCESS);
+  size_t apart = (size_t)(after > before ? (char *)after - (char *)before : (char *)before - (char *)after) >> 20;
+  sprintf(line, "240 threads, eight at a time: %d ended with their code; a new stack not zero: %ld; at most 32 places for their stacks: %s (%d too many); the memory between two regions, below 160 MiB: %s (%d too many)\n", codes, not_zero, places <= 32 ? "yes" : "no", places <= 32 ? 0 : places - 32, apart < 160 ? "yes" : "no", apart < 160 ? 0 : (int)apart - 160); out(line);
+  VirtualFree(before, 0, MEM_RELEASE); VirtualFree(after, 0, MEM_RELEASE);
+}
 static void nothing_there(void) {
   static const GUID hid = {0x4D1E55B2, 0xF16F, 0x11CF, {0x88, 0xCB, 0x00, 0x11, 0x11, 0x00, 0x00, 0x30}};
   GUID g = {0}; HidD_GetHidGuid(&g); BOOL same = IsEqualGUID(&g, &hid);
@@ -301,7 +371,9 @@ static void start_window(void) {
   out(line);
   HANDLE icon = LoadImageW(0, MAKEINTRESOURCEW(32512), IMAGE_ICON, 0, 0, LR_SHARED | LR_DEFAULTSIZE);
   SetLastError(0); HANDLE none = LoadImageW(0, L"C:\\WINDOWS\\Temp\\nothing.ico", IMAGE_ICON, 0, 0, LR_LOADFROMFILE); DWORD le = GetLastError();
-  POINT pc, pp, pl; GetCursorPos(&pc); BOOL c1 = GetPhysicalCursorPos(&pp); pl = pp; BOOL c2 = PhysicalToLogicalPoint(w, &pl);
+  POINT pc, pp, pl; GetCursorPos(&pc); mouse_event(MOUSEEVENTF_MOVE, 0, 0, 0, 0); GetCursorPos(&pp);
+  sprintf(line, "mouse_event, a motion of 0, 0: the cursor is %s\n", pp.x == pc.x && pp.y == pc.y ? "where it was" : "elsewhere"); out(line);
+  BOOL c1 = GetPhysicalCursorPos(&pp); pl = pp; BOOL c2 = PhysicalToLogicalPoint(w, &pl);
   sprintf(line, "LoadImageW: IDI_APPLICATION %s; a file that is not there %s (error %lu); GetPhysicalCursorPos: %d, %s GetCursorPos's; PhysicalToLogicalPoint: %d, %s\n",
     icon ? "a handle" : "NULL", none ? "a handle" : "NULL", le, c1, pc.x == pp.x && pc.y == pp.y ? "the same as" : "other than", c2, pl.x == pp.x && pl.y == pp.y ? "the same point" : "another point");
   out(line);
@@ -393,16 +465,89 @@ static void resource(void) {
   out(line);
 }
 
+// What a program with libuv in it, or an older one, asks for besides
+HRESULT WINAPI D3DGetInputSignatureBlob(const void *, SIZE_T, ID3DBlob **);   // (from d3dcompiler_43.dll: build.sh)
+static const char *same(const FILETIME *a, const FILETIME *b) { return CompareFileTime(a, b) ? "another time" : "the same"; }
+static void append(WCHAR *to, const WCHAR *s) { while (*to) to++; while ((*to++ = *s++)) {} }
+static void older_programs(void) {
+  sprintf(line, "MulDiv: %d %d %d %d %d %d; by 0 %d; too large %d\n", MulDiv(7, 1, 2), MulDiv(-7, 1, 2), MulDiv(7, 1, -2), MulDiv(-7, -1, 2), MulDiv(2147483647, 2147483647, 2147483647), MulDiv(10, 1, 3), MulDiv(5, 5, 0), MulDiv(2147483647, 2, 1)); out(line);
+  char a[MAX_PATH] = "", b[MAX_PATH] = "", t[MAX_PATH] = ""; WCHAR w[MAX_PATH] = {0};
+  UINT n1 = GetSystemDirectoryA(a, MAX_PATH), n2 = GetSystemDirectoryA(b, 19), n3 = GetWindowsDirectoryA(b, MAX_PATH), n4 = GetWindowsDirectoryA(0, 0), n5 = GetWindowsDirectoryW(w, MAX_PATH), n6 = GetWindowsDirectoryW(w, 3);
+  sprintf(line, "GetSystemDirectoryA: \"%s\" (%u), in 19 characters %u; GetWindowsDirectoryA: \"%s\" (%u), to nowhere %u; W: \"%ls\" (%u), in 3 characters %u\n", a, n1, n2, b, n3, n4, w, n5, n6); out(line);
+  DWORD t1 = GetTempPathA(MAX_PATH, t), t2 = GetTempPathW(MAX_PATH, w), t3 = GetTempPathA(1, a); narrow(b, w);
+  sprintf(line, "GetTempPathA: %s GetTempPathW's, %s, ending in a backslash: %s; in 1 character: %s\n", lstrcmpA(b, t) ? "other than" : "the same as", t1 == t2 && (int)t1 == lstrlenA(t) ? "its length" : "another length", t1 && t[t1 - 1] == '\\' ? "yes" : "no", t3 == t1 + 1 ? "the size it needs" : "another size"); out(line);
+  // a file's times: the last writing's is the one GetFileAttributesExW gives; nothing asked for is an answer too
+  append(w, L"win64api.tmp"); HANDLE f = CreateFileW(w, GENERIC_READ | GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0); DWORD wrote; WriteFile(f, "x", 1, &wrote, 0); CloseHandle(f);
+  FILETIME made = {0}, read = {0}, written = {0}, now; WIN32_FILE_ATTRIBUTE_DATA d; GetFileAttributesExW(w, GetFileExInfoStandard, &d); GetSystemTimeAsFileTime(&now);
+  f = CreateFileW(w, GENERIC_READ, 0, 0, OPEN_EXISTING, 0, 0); BOOL g1 = GetFileTime(f, &made, &read, &written), g2 = GetFileTime(f, 0, 0, 0); CloseHandle(f); DeleteFileW(w);
+  SetLastError(0); BOOL g3 = GetFileTime((HANDLE)(ULONG_PTR)0x123456, &made, 0, 0);
+  sprintf(line, "GetFileTime: %d, the last writing %s as GetFileAttributesExW's, the other two given %s; none asked for %d; of no file %d (error %lu)\n", g1, same(&written, &d.ftLastWriteTime), made.dwHighDateTime && read.dwHighDateTime ? "yes" : "no", g2, g3, GetLastError()); out(line);
+  // the user's folders are there: a program makes its own in one without asking for more
+  WCHAR docs[MAX_PATH] = {0}; HRESULT h = SHGetFolderPathW(0, CSIDL_PERSONAL, 0, 0, docs); DWORD at = GetFileAttributesW(docs); append(docs, L"\\win64api"); BOOL m1 = CreateDirectoryW(docs, 0); RemoveDirectoryW(docs);
+  WCHAR *saved = 0; HRESULT h2 = SHGetKnownFolderPath(&FOLDERID_SavedGames, 0, 0, &saved); BOOL m2 = 0; if (saved) { w[0] = 0; append(w, saved); append(w, L"\\win64api"); m2 = CreateDirectoryW(w, 0); RemoveDirectoryW(w); }
+  sprintf(line, "SHGetFolderPathW, Documents: 0x%lx, %s, a folder made in it %d; SHGetKnownFolderPath, Saved Games: 0x%lx, a folder made in it %d\n", (unsigned long)h, at != INVALID_FILE_ATTRIBUTES && (at & FILE_ATTRIBUTE_DIRECTORY) ? "a folder that is there" : "not there", m1, (unsigned long)h2, m2); out(line);
+  // a DLL is known by its whole name, not by a part of it, in whatever folder and in whatever case
+  SetLastError(0); HMODULE none = LoadLibraryA("GFSDK_SSAO_D3D11.win64.dll"); DWORD e1 = GetLastError(); HMODULE other = GetModuleHandleA("notkernel32.dll"), k = GetModuleHandleA("KERNEL32"), k2 = GetModuleHandleW(L"C:\\WINDOWS\\system32\\kernel32.dll");
+  sprintf(line, "LoadLibraryA of a DLL not there, d3d11 in its name: %s (error %lu); GetModuleHandle: notkernel32.dll %s, KERNEL32 %s, by its path %s; an API set %s\n", none ? "a handle" : "NULL", e1, other ? "a handle" : "NULL", k ? "a handle" : "NULL", k == k2 ? "the same" : "another", LoadLibraryA("api-ms-win-core-synch-l1-2-0.dll") ? "loaded" : "not loaded"); out(line);
+  // what libuv looks up in ntdll as it starts, and does not start without
+  static const char *const nt[] = {"NtDeviceIoControlFile", "NtQueryInformationFile", "NtSetInformationFile", "NtQueryVolumeInformationFile", "NtQueryDirectoryFile", "NtQuerySystemInformation", "RtlNtStatusToDosError"};
+  int found = 0; for (int i = 0; i < 7; i++) found += GetProcAddress(GetModuleHandleA("ntdll.dll"), nt[i]) != 0;
+  sprintf(line, "ntdll: %d of the 7 calls libuv needs found; RtlNtStatusToDosError: 0xC0000002 (not implemented) %lu, 0xC0000011 (end of file) %lu\n", found, RtlNtStatusToDosError((NTSTATUS)0xC0000002), RtlNtStatusToDosError((NTSTATUS)0xC0000011)); out(line);
+}
+static void sockets(void) {
+  WSADATA wsa; int s0 = WSAStartup(MAKEWORD(2, 2), &wsa); SOCKET s = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP, 0, 0, WSA_FLAG_OVERLAPPED), u = WSASocketA(AF_INET, SOCK_DGRAM, IPPROTO_UDP, 0, 0, 0);
+  struct sockaddr_in to = {0}; int len = sizeof to; char byte = 0; WSABUF buf = {1, &byte}; DWORD n = 0, flags = 0;
+  int r1 = getpeername(s, (struct sockaddr *)&to, &len), e1 = WSAGetLastError(), r2 = WSASend(s, &buf, 1, &n, 0, 0, 0), e2 = WSAGetLastError(), r3 = WSARecv(s, &buf, 1, &n, &flags, 0, 0), e3 = WSAGetLastError();
+  sprintf(line, "WSAStartup %d, WSASocketW %s; not connected: getpeername %d (error %d), WSASend %d (error %d), WSARecv %d (error %d)\n", s0, s != INVALID_SOCKET ? "a socket" : "none", r1, e1, r2, e2, r3, e3); out(line);
+  to.sin_family = AF_INET; to.sin_port = 0; to.sin_addr.s_addr = 0x0100007F; u_long on = 1; bind(u, (struct sockaddr *)&to, sizeof to); ioctlsocket(u, FIONBIO, &on);
+  int r4 = WSARecv(u, &buf, 1, &n, &flags, 0, 0), e4 = WSAGetLastError();
+  static WSAPROTOCOL_INFOW info; static WSAPROTOCOL_INFOA info_a; int size = sizeof info, size_a = sizeof info_a, small = 100;
+  int r5 = getsockopt(s, SOL_SOCKET, SO_PROTOCOL_INFOW, (char *)&info, &size), r6 = getsockopt(u, SOL_SOCKET, SO_PROTOCOL_INFOA, (char *)&info_a, &size_a), r7 = getsockopt(s, SOL_SOCKET, SO_PROTOCOL_INFOW, (char *)&info, &small), e7 = WSAGetLastError();
+  sprintf(line, "a non-blocking WSARecv of datagrams: %d (error %d); SO_PROTOCOL_INFOW: %d, %d bytes, family %d, type %d, protocol %d; A, of the other: %d, %d bytes, type %d, protocol %d; too small %d (error %d)\n",
+    r4, e4, r5, size, info.iAddressFamily, info.iSocketType, info.iProtocol, r6, size_a, info_a.iSocketType, info_a.iProtocol, r7, e7); out(line);
+  closesocket(s); closesocket(u); WSASetLastError(10099); int e8 = WSAGetLastError(), r9 = getpeername(s, (struct sockaddr *)&to, &len);
+  sprintf(line, "WSASetLastError(10099): %d; getpeername of a closed socket: %d (error %d)\n", e8, r9, WSAGetLastError()); out(line); WSACleanup();
+}
+static void proxy_and_signature(void) {
+  WINHTTP_CURRENT_USER_IE_PROXY_CONFIG p; for (unsigned i = 0; i < sizeof p; i++) ((BYTE *)&p)[i] = 0xEE;
+  BOOL b1 = WinHttpGetIEProxyConfigForCurrentUser(&p), empty = (unsigned)p.fAutoDetect <= 1 && !p.lpszAutoConfigUrl && !p.lpszProxy && !p.lpszProxyBypass;   // (fAutoDetect is a setting of the machine's)
+   SetLastError(0); BOOL b2 = WinHttpGetIEProxyConfigForCurrentUser(0); DWORD e2 = GetLastError(); SetLastError(0); BOOL b3 = WinHttpCloseHandle(0);
+  sprintf(line, "WinHttpGetIEProxyConfigForCurrentUser: %d, %s; to nowhere %d (error %lu); WinHttpCloseHandle of none: %d (error %lu)\n", b1, empty ? "no proxy and no script" : "a proxy or a script", b2, e2, b3, GetLastError()); out(line);
+  // a DXBC container of three chunks: the blob has the input signature alone, in a container of its own
+  static DWORD c[64]; DWORD k = 11, isgn; c[0] = 0x43425844; c[5] = 1; c[7] = 3;                 // "DXBC", the checksum (below), the version, the size (below), the chunks
+  c[8] = k * 4; c[k++] = 0x46454452; c[k++] = 8; c[k++] = 1; c[k++] = 2;                           // RDEF: 8 bytes
+  c[9] = k * 4; isgn = k; c[k++] = 0x4E475349; c[k++] = 44; c[k++] = 1; c[k++] = 8; c[k++] = 32; c[k++] = 0; c[k++] = 0; c[k++] = 3; c[k++] = 0; c[k++] = 0x0707; c[k++] = 0x49534F50; c[k++] = 0x4E4F4954; c[k++] = 0;   // ISGN: POSITION, float3
+  c[10] = k * 4; c[k++] = 0x58454853; c[k++] = 4; c[k++] = 7; c[6] = k * 4;                       // SHEX: 4 bytes
+  // the format's checksum of these bytes, and of the ones without a signature: Windows refuses a container with another
+  static const DWORD sum[2][4] = {{0x039E3CDC, 0x2D639EF1, 0x4F824049, 0x8E3E1B90}, {0x592B4CD5, 0x42E9B197, 0x7A2A9A44, 0x9953B50F}};
+  for (int i = 0; i < 4; i++) c[1 + i] = sum[0][i];
+  ID3DBlob *blob = 0; HRESULT h = D3DGetInputSignatureBlob(c, k * 4, &blob); const DWORD *q = blob ? ID3D10Blob_GetBufferPointer(blob) : 0; DWORD size = blob ? (DWORD)ID3D10Blob_GetBufferSize(blob) : 0;
+  int right = q && size == 36 + 52 && q[0] == 0x43425844 && q[5] == 1 && q[6] == size && q[7] == 1 && q[8] == 36; for (int i = 0; right && i < 13; i++) right = q[9 + i] == c[isgn + i];
+  c[isgn] = 0x4E47534F; for (int i = 0; i < 4; i++) c[1 + i] = sum[1][i];
+  ID3DBlob *no = 0; HRESULT h2 = D3DGetInputSignatureBlob(c, k * 4, &no), h3 = D3DGetInputSignatureBlob(c, k * 4, 0), h4 = D3DGetInputSignatureBlob(0, 0, &no);   // (OSGN: no input signature left)
+  sprintf(line, "D3DGetInputSignatureBlob, of d3dcompiler_43.dll: 0x%lx, %lu bytes, the signature alone in a container: %s; of a shader without one 0x%lx; to nowhere 0x%lx; of nothing 0x%lx\n", (unsigned long)h, size, right ? "yes" : "no", (unsigned long)h2, (unsigned long)h3, (unsigned long)h4); out(line);
+  if (blob) ID3D10Blob_Release(blob);
+}
+
+// `win64api.exe answers`: these three alone, whose lines are the same on Windows (.github/workflows/answers-windows.yml)
+static int only_answers(void) { const char *s = GetCommandLineA(); int n = lstrlenA(s); while (n && s[n - 1] == ' ') n--; return n > 8 && s[n - 8] == ' ' && s[n - 7] == 'a' && s[n - 6] == 'n' && s[n - 5] == 's'; }
 void start(void) {
+  if (only_answers()) { older_programs(); sockets(); proxy_and_signature(); ExitProcess(0); }
   versions();
   randomness();
   pipes();
   start_system();
   activation();
+  messages();
+  key_names();
   after_start();
   nothing_there();
+  ended_threads();
   start_window();
   screen();
   resource();
+  older_programs();
+  sockets();
+  proxy_and_signature();
   ExitProcess(0);
 }

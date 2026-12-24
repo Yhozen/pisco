@@ -17,3 +17,7 @@ enum { TOBII_ERROR_NO_ERROR = 0 };
 IMP(stream_engine, tobii_initialize) { if (rt_trace) rt_log("tobii: initialised; no eye tracker here"); RET(TOBII_ERROR_NO_ERROR); }
 IMP(stream_engine, tobii_terminate) { RET(TOBII_ERROR_NO_ERROR); }
 IMP(stream_engine, tobii_enumerate_local_device_urls) { RET(TOBII_ERROR_NO_ERROR); }
+
+// Tobii's Game Integration API (tobii_gameintegration_x64.dll), a layer over the Stream Engine:
+// ITobiiGameIntegrationApi *GetApi(the game's name, ...). No object is made without a tracker: NULL, which an app takes for none
+IMP(tobii_gameintegration_x64, GetApi) { if (rt_trace) rt_log("tobii: no eye tracker here"); RET(0); }

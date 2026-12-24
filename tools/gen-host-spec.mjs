@@ -19,9 +19,6 @@ const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => e.
 const SW = {
   SW_REGISTRY: ['config', 'the registry the app sees, from the config\'s `registry`: one value a line, `<key>\\t<name>\\tdword|sz\\t<value>`'],
   SW_EXE: ['config', 'a Linux app: the path of its program from the drive\'s root (`run.exe`), which says the root is the image\'s drive; then each execve\'s. A Windows app: its exe\'s path on C: (`run.exe`), whose folder is the title\'s folder by its own name, and its command line\'s and modules\' paths'],
-  SW_INITRD: ['config', 'the machine: the kernel\'s initramfs, from `run.initrd`'],
-  SW_CMDLINE: ['config', 'the machine: the kernel\'s command line, from `run.cmdline`'],
-  SW_PROGRAMS: ['config', 'the machine: programs in modules of their own to load (the config\'s `side`, and `<name>.wasm` files beside the module)'],
   SW_ARGV0: ['process', 'the first argument of the program an execve starts'],
   SW_CWD: ['process', 'the working folder of the program an execve starts'],
   SW_ENVIRON: ['process', 'the environment of the program an execve starts, its values separated by 0x1e'],
@@ -32,33 +29,17 @@ const SW = {
   SW_RANDOM: ['run', 'the values the app\'s random source answers first (a session\'s `random`)'],
   SW_SEED: ['run', 'the seed of the random source after SW_RANDOM\'s values (default 1)'],
   SW_SAVES: ['run', 'Node: the folder that keeps what the app writes (without SW_STATE)'],
-  SW_STATE: ['run', 'Node: the app\'s state file, an AgentFS database (web/state-node.mjs): what the app writes is kept there, in `/saves/<app>/`; a machine goes on from its last snapshot, and Ctrl-] takes one'],
-  SW_SNAPSHOT_ON: ['run', 'the machine in Node, with SW_STATE: a snapshot when the console prints this text, then the end of the run'],
-  SW_SNAPSHOT_AT: ['run', 'the machine in Node, with SW_STATE: the snapshot to go on from, by its id (default: the last taken)'],
-  SW_FRESH: ['run', 'the machine in Node, with SW_STATE: `1`, boot whatever the file holds'],
-  SW_AUTOSAVE: ['run', 'the machine in Node, with SW_STATE: a snapshot every this many seconds'],
-  SW_AUTOSAVE_KEEP: ['run', 'the machine in Node, with SW_AUTOSAVE: how many autosaves stay (default 30)'],
-  SW_SNAPSHOT_CHUNK: ['debug', 'the machine in Node: a snapshot\'s chunks in KiB, a power of two from 4 to 64 (default 16)'],
-  SW_9P: ['run', 'the machine in Node, with SW_STATE: a folder of the state file shared with the guest over virtio-9p, tag `state`'],
+  SW_STATE: ['run', 'Node: the app\'s state file, an AgentFS database (web/state-node.mjs): what the app writes is kept there, in `/saves/<app>/`'],
   SW_STRICT: ['run', 'stop at the first call the runtime does not answer, instead of going on'],
   SW_PACE: ['run', '`off`: a present does not wait for the next 60 Hz frame (DXGI with an interval, the PS5) or the display\'s refresh (a recipe\'s `[quirks] vsync = "forced"`)'],
   SW_EXIT_FRAMES: ['run', 'end the run after this many presents'],
   SW_MAX_FRAMES: ['run', 'PS5: end the run after this many flips'],
   SW_KEYS: ['run', 'a scripted keyboard: `[[ms, code, keyCode, down], ...]` on the virtual clock'],
   SW_TTY: ['run', 'a Linux app: the standard streams are a terminal (`1`, or `<columns>x<rows>`)'],
-  SW_CONSOLE: ['run', 'the machine: `tty` when someone may type into its console'],
-  SW_NET: ['run', 'the machine: `1`, a virtio network (Node: the guest at 10.0.2.15, its TCP through this machine\'s sockets)'],
-  SW_NET_SOCKS: ['run', 'the machine: `<host>:<port>`, its network\'s TCP through a SOCKS5 proxy there (Node; for a service that refuses this machine\'s address)'],
-  SW_DISK: ['run', 'the machine: a virtio disk, a file or `<n>M` of zeros'],
-  SW_DISK_KEEP: ['run', 'the machine: `<file>`, the disk read from there and what the guest writes to it written there too (a copy of SW_DISK made the first time; Node)'],
-  SW_DATE: ['run', 'the machine: `<seconds since 1970>`, the date its CMOS clock starts at (default 2005-01-01 12:00 UTC; with `SW_NET`, now)'],
-  SW_VIDEO_CODECS: ['run', 'the Android runtime: the video its host decodes, `avc` and `hevc` (default both); the page sets it from what its WebCodecs decodes'],
-  SW_FFMPEG: ['run', 'the Android runtime: the ffmpeg its video decoders run (default `ffmpeg` on the PATH; Node, web/video-node.mjs)'],
-  SW_SCREEN: ['run', 'the Android runtime: the screen\'s size and density, `<w>x<h>@<dpi>`'],
-  SW_INPUT: ['test', 'the Android runtime in Node: a file of input lines (`tap X Y`, `key CODE`, `text ...`) read as it grows'],
-  SW_SHOT: ['test', 'the Android runtime in Node: the last frame presented, as a PNG file'],
-  SW_PROFILE: ['debug', 'the machine in Node: each lifted function of a training run (PISCO_PROFILE) noted in this file as it first runs: its module and its offset in the image'],
-  SW_MEMORY: ['run', 'the machine: its memory'],
+  SW_TZ: ['run', "a Windows app: its local time, as the TZ rule of POSIX (`STD-1DST-2,M3.5.0/2,M10.5.0/3`); empty or absent, UTC. A host gives its computer's when there is no `SW_CLOCK` ([windows.md](platforms/windows.md#local-time))"],
+  SW_SCREEN: ['run', 'a React Native app: the screen\'s size and density, `<w>x<h>@<dpi>`'],
+  SW_INPUT: ['test', 'a React Native app in Node: a file of input lines (`tap X Y`, `key CODE`, `text ...`) read as it grows'],
+  SW_SHOT: ['test', 'a React Native app in Node: the last frame presented, as a PNG file'],
   SW_ROOT: ['run', 'Node: a folder of this machine as a Linux app\'s root (without an image); for pisco, the repository'],
   SW_AUDIO_WAV: ['debug', 'write what the mixer mixes to this WAV file'],
   SW_BREAK: ['debug', 'with a lift traced by pc: the registers when the block at this address is entered'],
@@ -70,15 +51,16 @@ const SW = {
   SW_DOS_DRIVER_LOG: ['debug', 'a DOS app: each call into the HMI music driver (not volume changes), its arguments and what it returned (rt/dos/blob.c)'],
   SW_CALL_STATS: ['debug', 'count every import\'s calls'],
   SW_D3D9_FRAMES: ['debug', 'Direct3D 9\'s calls of every frame'],
+  SW_D3D9_PIPELINES: ['debug', '`1`: a run logs the [record](shaders.md#direct3d-9s-record) of the Direct3D 9 pipelines it drew with, as it ends'],
   SW_D3D9_SHADERS: ['debug', 'each Direct3D 9 shader bytecode\'s length and hash'],
   SW_D3D9_STATS: ['debug', 'Direct3D 9\'s calls between checkpoints'],
-  SW_D3D11_STATS: ['debug', '`1`: what Direct3D 11\'s buffers take of guest memory (their own, the slabs of slots) and where the rest of guest memory is, how often dynamic vertex and index buffers are written and how often the context waited for the GPU, at the end and each 1,000 frames'],
+  SW_D3D11_STATS: ['debug', '`1`: what Direct3D 11\'s buffers take of guest memory (their own, the slabs of slots) and where the rest of guest memory is, how often dynamic vertex and index buffers are written, how often the context waited for the GPU, and which frame\'s copy a buffer mapped to read holds, at the end and each 1,000 frames'],
   SW_DEBUG_READ: ['debug', 'Node: every file read that finds nothing or less than asked'],
   SW_DUMP_RAW: ['debug', 'Node: every presented frame as packed RGBA, to this file'],
   SW_FILES: ['debug', 'every file the app opens'],
   SW_FMOD_TRACE: ['debug', 'every FMOD call, to set against Wine\'s +snoop'],
   SW_GL_STATS: ['debug', 'OpenGL\'s calls between checkpoints'],
-  SW_GPU_COUNTS: ['debug', 'the null GPU back end answers occlusion queries, with one sample a draw inside them, this many milliseconds after their list ran (every third list three times as many); without it they answer 0'],
+  SW_GPU_COUNTS: ['debug', 'the null GPU back end answers occlusion queries, with one sample a draw inside them, this many milliseconds after their list ran (every third list three times as many), and writes what a list copies into a `GPU_RESOURCE_READ_LATE` buffer then too; without it they answer 0'],
   SW_GPU_DRAWS: ['debug', '`before`: Direct3D 9\'s and OpenGL\'s draws and the GPU ring\'s reader as they were before their rework, in the page and in Node ([rendering.md](../rendering.md#the-switch))'],
   SW_GPU_CAPTURE: ['debug', 'a folder under `out/`: the GPU ring\'s records of some frames and the guest bytes they read are written there, for `tools/gpu-replay.mjs` (`web/gpu/capture.js`), in Node and in the page (`tools/run-chrome.mjs`). It holds the app\'s data: never committed'],
   SW_GPU_CAPTURE_AT: ['debug', 'with `SW_GPU_CAPTURE`: the frames after a session\'s `shot` of this name are captured, in place of `SW_GPU_CAPTURE_FROM`: a moment of a run whose count of presents is not the same twice (the host\'s clock)'],
@@ -90,8 +72,7 @@ const SW = {
   SW_HLSL_CAPTURE: ['debug', 'D3DCompile logs each source it has no shader for (pisco\'s warm-up uses it)'],
   SW_SPIRV_CAPTURE: ['debug', 'vkCreateShaderModule logs each SPIR-V module once (pisco\'s warm-up uses it)'],
   SW_SHOT_EVERY: ['debug', 'the page saves every nth flip'],
-  SW_TRACE: ['debug', 'trace system calls, the machine\'s events, side modules'],
-  SW_FAULT_ADDR: ['debug', 'the machine: say the instruction of each page fault at this address (hex)'],
+  SW_TRACE: ['debug', 'trace system calls'],
   SW_TRACE_DLL: ['debug', 'trace the calls into these DLLs'],
   SW_NO_CARGO: ['tool', 'pisco: do not build the lifter first'],
   SW_AUDIO_CODECS: ['none', 'a C macro: the runtime is built with FFmpeg\'s decoders'],
@@ -108,11 +89,9 @@ const NOTES = {
   log: 'a line for the host\'s log',
   now_us: 'the host\'s clock, in microseconds',
   proc_ppid: 'the number of the process that started this one',
-  program_image: 'the machine met code no program it has holds: the program\'s image, read from memory, and its functions\' addresses (u64s); the host may lift it into a module of its own and load it (web/lift.mjs); 1 when it did',
   store_read: 'the bytes of stored file `index`',
   store_remove: 'what the app wrote at a path is gone',
   store_save: 'what the app wrote at a path: kept by the host, apart from the image',
-  snapshot: 'the machine\'s memory, as it is now, kept by the host (the chunks rt_snapshot_plan says), to go on at pc (rt_restore); 1 when taken, 0 when the host keeps no state',
 };
 
 // ---- the host functions: HOST("name") in rt/
@@ -154,8 +133,7 @@ runs the same images as the browser and Node.
 
 A module is WebAssembly with threads: it imports \`env.memory\` (shared, up to 4 GiB), \`wasi.thread-spawn\`, the
 WASI functions below (\`wasi_snapshot_preview1\`) and the \`host\` functions below, and exports \`wasi_thread_start\`,
-\`rt_last_pc\` and \`__heap_base\`. A program in a module of its own (a side module, \`dylink.0\`) imports the first
-module's functions, memory and table ([web/side.mjs](../../web/side.mjs)).
+\`rt_last_pc\` and \`__heap_base\`.
 
 A module built for wasm64 (a recipe's \`[hints.pisco] width = "wasm64"\`, or \`tools/build-app.sh\` with
 \`WIDTH=wasm64\`: a 64-bit Windows app on \`windows-x64\` only; [docs/memory.md](../memory.md)) imports a 64-bit
@@ -198,21 +176,38 @@ ${wasi.map((w) => `\`${w}\``).join(' ')}.
 The GPU, sound and input go through rings in the module's memory, which a host reads and writes from other threads:
 the GPU ring ([rt/gpu_ring.h](../../rt/gpu_ring.h), its records [rt/d3d12_cmd.h](../../rt/d3d12_cmd.h); the host's back
 end [web/gpu/](../../web/gpu/)), the mixer's ring ([rt/mixer.h](../../rt/mixer.h)) and the input block
-([rt/input.h](../../rt/input.h)); a machine's console and network rings (\`ConsoleRing\`, \`NetRing\`:
-[rt/microvm-x64/machine.h](../../rt/microvm-x64/machine.h)). Their layouts are those headers' and are version 0 too. A guest address in a GPU record is two words, lo and hi; a host reads it as
+([rt/input.h](../../rt/input.h)). Their layouts are those headers' and are version 0 too. A guest address in a GPU record is two words, lo and hi; a host reads it as
 \`GP()\` does: in a 32-bit memory the low 32 bits, in a 64-bit one all of it (the high words were added after version 0's
 records, at their ends: a record without one has 0 there).
+
+The mixer's ring has a header of 16 words ([rt/mixer.c](../../rt/mixer.c)). The app writes word 0, the frames it has
+mixed. The host writes two:
+
+- word 1: the frames it has played. Nothing reads it yet.
+- word 8: the frames the app has to mix beyond its clock, signed; 0 at the start. The host changes it slowly, so that
+  the frames between the two stay as many although the sound card's clock is not the computer's. On a virtual clock
+  the app does not read it.
+
+An app that finds itself more than a second behind its clock (the browser stopped the page, the computer slept)
+does not mix what it missed: its sound goes on from where it was.
+
+An app built before 2026-12-22 does not read word 8, and a page from before does not write it. Either way the app
+mixes by its clock alone, as before.
 
 The GPU ring's header says two things about its reader. \`GPU_H_TAIL\` is how far the records were read: their room in the
 ring is free, and what they ask of guest memory is written, but for one case: an execute record whose queue id has
 \`GPU_EXECUTE_LATE\` (Direct3D 11's front end sets it) lets the host read on while the counts its occlusion queries resolve
-are still on the GPU. \`GPU_H_SETTLED\` is how far those are written too. A host that does this sets \`GPU_H_SETTLES\` to 1
+are still on the GPU, and what the list writes to buffers whose record carries \`GPU_RESOURCE_READ_LATE\` (Direct3D 11's
+staging buffers that the CPU reads). \`GPU_H_SETTLED\` is how far those are written too. A host that does this sets \`GPU_H_SETTLES\` to 1
 before it reads the first record and then keeps \`GPU_H_SETTLED\`: never past the tail, at most \`GPU_RING_BYTES\` behind it,
-with at most \`GPU_ANSWERS_DUE\` (16) segments of lists owed at once; at either bound it waits before it reads on. Counts are
-written in the order they were asked for. The runtime answers every Direct3D 11 query, and every wait for the ring to be
-empty, by that word. These were added after version 0's words, and either side works with an older one: a host that does
+with at most \`GPU_ANSWERS_DUE\` (16) segments of lists owed at once; at either bound it waits before it reads on. Counts and
+bytes are written in the order they were asked for; the bytes of a buffer destroyed since are not, and a host whose
+device is lost moves the word on without them. The runtime answers every Direct3D 11 query, every Map of such a buffer,
+and every wait for the ring to be empty, by that word. These were added after version 0's words, and either side works with an older one: a host that does
 not know the bit has written the counts when the tail moves, and leaves \`GPU_H_SETTLES\` at 0, by which the runtime goes by
-the tail; a module built before never sets the bit, and its counts are written before the tail moves.
+the tail; a module built before never sets the bit, and its counts are written before the tail moves. \`GPU_RESOURCE_READ_LATE\`
+came later still, by the same rule: a host that does not know it has written the bytes when the tail moves, and a module
+built before does not set it.
 
 The ids in the GPU ring's records (resources, root signatures, pipeline states) are given by the front end that makes
 them, and say which one it is: Direct3D 12's and Direct3D 9's begin at 1, Direct3D 11's at \`GPU_ID_D3D11\` (0x40000000),
@@ -261,6 +256,12 @@ takes a buffer's bytes from guest memory each time work reads them, as Direct3D 
 no call). Direct3D 11's buffers have it but staging ones (\`rt/windows/d3d11.c\`: at \`Unmap\` and
 \`UpdateSubresource\`); a dynamic one is not \`GPU_RESOURCE_WRITE_ONLY\` (the GPU never writes it). A host that keeps
 bytes may check the reports (\`SW_GPU_VERIFY\`).
+
+A fill (\`GPU_L_MEM_FILL\`) of whole words of a buffer that is both \`GPU_RESOURCE_REPORTED\` and \`GPU_RESOURCE_WRITE_ONLY\`
+(Direct3D 11's \`ClearUnorderedAccessView\` of a buffer) may be written to guest memory before the work before it in the
+list has run, as long as that work gets the bytes from before the fill and later work the filled ones. Guest memory has
+the fill when \`GPU_H_TAIL\` passes the record, as with any other: the runtime takes the rest of a half-written buffer from
+there. The page does so (\`fillInOrder\`, \`web/gpu/backend.js\`); any other fill waits for the work before it.
 
 Two DXGI formats WebGPU does not have as they are, and what a host does:
 

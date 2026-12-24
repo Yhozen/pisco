@@ -17,6 +17,9 @@
 // display's next frame (an interval of 1), as a game's does, rather than none. --queries: an occlusion query around
 // each frame's last draw, whose pipeline is new, and at the end how many of them saw nothing: none, also when a draw
 // is skipped as its pipeline is not made (a game takes a count of 0 for a hidden thing, and stops drawing it).
+// --apart: the four pipelines of a pixel shader come N / 4 pipelines after each other, not one after the other: a
+// shader met long before gets a new pipeline (a back end that let go of its module makes it again). Then each cell of
+// the last frame is compared with its pipeline's colour, and how many are right is said.
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -99,8 +102,8 @@ static ID3D11Buffer *buffer(UINT bytes, UINT bind, int dynamic, const void *data
 }
 
 int main(int argc, char **argv) {
-  int n = 3000, per = 30, tail = 10, vsync = 0, queries = 0;
-  for (int i = 1; i < argc; i++) { if (!strcmp(argv[i], "--vsync")) vsync = 1; if (!strcmp(argv[i], "--queries")) queries = 1; }
+  int n = 3000, per = 30, tail = 10, vsync = 0, queries = 0, apart = 0;
+  for (int i = 1; i < argc; i++) { if (!strcmp(argv[i], "--vsync")) vsync = 1; if (!strcmp(argv[i], "--queries")) queries = 1; if (!strcmp(argv[i], "--apart")) apart = 1; }
   for (int i = 1; i + 1 < argc; i++) {
     if (!strcmp(argv[i], "--pipelines")) n = atoi(argv[i + 1]);
     if (!strcmp(argv[i], "--new")) per = atoi(argv[i + 1]);
@@ -178,8 +181,8 @@ int main(int argc, char **argv) {
     ID3D11DeviceContext_IASetInputLayout(ctx, layout); ID3D11DeviceContext_IASetIndexBuffer(ctx, ib, DXGI_FORMAT_R16_UINT, 0);
     ID3D11DeviceContext_VSSetConstantBuffers(ctx, 0, 1, &vs_cb); ID3D11DeviceContext_PSSetConstantBuffers(ctx, 0, 1, &ps_cb);
     ID3D11DeviceContext_RSSetState(ctx, rs); ID3D11DeviceContext_OMSetDepthStencilState(ctx, ds, 0);
-    for (int j = lo; j < hi; j++) {
-      int i = j / 4, cell = j % CELLS, strip = j / 2 % 2, wide = j / 16 % 2;
+    for (int at = lo; at < hi; at++) {
+      int j = apart ? at % n_ps * 4 + at / n_ps : at, i = j / 4, cell = at % CELLS, strip = j / 2 % 2, wide = j / 16 % 2;
       float sx = 2.0f * CELL / W, sy = -2.0f * CELL / H, place[8] = {sx, sy, -1 + (cell % COLS) * sx, 1 + (cell / COLS) * sy, 0, 0, 0, 0};
       D3D11_MAPPED_SUBRESOURCE m;
       check(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)vs_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &m), "Map (constants)");
@@ -189,9 +192,9 @@ int main(int argc, char **argv) {
       ID3D11DeviceContext_IASetPrimitiveTopology(ctx, strip ? D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP : D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
       ID3D11DeviceContext_OMSetBlendState(ctx, bs[j % 2], 0, 0xFFFFFFFFu);
       ID3D11DeviceContext_VSSetShader(ctx, vs[i % N_VS], 0, 0); ID3D11DeviceContext_PSSetShader(ctx, ps[i], 0, 0);
-      if (queries && j == hi - 1) ID3D11DeviceContext_Begin(ctx, (ID3D11Asynchronous *)seen[f]);
+      if (queries && at == hi - 1) ID3D11DeviceContext_Begin(ctx, (ID3D11Asynchronous *)seen[f]);
       if (strip) ID3D11DeviceContext_Draw(ctx, 4, 0); else ID3D11DeviceContext_DrawIndexed(ctx, 6, 0, 0);
-      if (queries && j == hi - 1) ID3D11DeviceContext_End(ctx, (ID3D11Asynchronous *)seen[f]);
+      if (queries && at == hi - 1) ID3D11DeviceContext_End(ctx, (ID3D11Asynchronous *)seen[f]);
       draws++;
     }
     check(IDXGISwapChain1_Present(swap, (UINT)vsync, 0), "Present");
@@ -224,6 +227,16 @@ int main(int argc, char **argv) {
     printf(" %d=%u,%u,%u,%u", c, q[0], q[1], q[2], q[3]);
   }
   printf("\n");
+  if (apart) {
+    int right = 0, first = n > CELLS ? n - CELLS : 0;
+    for (int at = first; at < n; at++) {
+      int j = at % n_ps * 4 + at / n_ps, c = at % CELLS, want[3], ok = 1; const unsigned char *q = p + (unsigned)(c / COLS * CELL + 8) * m.RowPitch + 4 * (c % COLS * CELL + 8);
+      colour(j / 4 * 4, want);
+      for (int k = 0; k < 3; k++) { int w = want[k] + (j % 2 ? 16 * (k + 1) : 0); ok &= q[k] == (w > 255 ? 255 : w); }   // (blended: added to what the frame was cleared with)
+      right += ok;
+    }
+    printf("pipes: gpu %d of %d cells have their pipeline's colour\n", right, n - first);
+  }
   ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)staging, 0);
   printf("pipes: done\n");
   fflush(stdout);

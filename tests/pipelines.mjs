@@ -11,11 +11,16 @@
 //   - the warm-up: the record's pipelines asked for most used first, at most `concurrency` at once, at most `max` of
 //     them; the counters of those made, failed, drawn with before and without their shaders
 //   - the record's count of keys new since it was last saved
+//   - the shader modules kept: one a pipeline is being made of stays, whatever its age; of the others the last used
+//     stay, and the oldest is let go first, once; a stage without letGo is left alone; when a
+//     collection is asked for
 //   - the null back end's count: one pipeline for each state drawn with; a resource destroyed is forgotten (its id as
 //     a target is unknown after), not kept for the run (six buffers made and destroyed a frame in Narbacular Drop)
 //   - foresight: a translation's pixel inputs and outputs read from its WGSL, a vertex shader that gives those inputs,
 //     the state most drawn with in a record, and a guessed descriptor: the common state's targets where an output's
 //     kind fits, plain ones where not (and one sample), a depth buffer where the shader writes depth or has no target
+//   - what a device is asked for a compute shader's thread group, and which limit a shader is over
+//     (web/gpu/compute-limits.js)
 //   - a Direct3D 11 pipeline's own layout (web/gpu/layouts.js): whose pipelines get one, by the pipeline state's id; the
 //     entry of each kind of binding, the constant buffers at dynamic offsets; the textures read through a sampler;
 //     what both stages read; and when WebGPU's own is taken (no constants, more than the device allows, a binding of
@@ -24,6 +29,11 @@
 //     place found for it; another address, size or stride alone makes a new one
 //   - the null back end's count: a pipeline each different (state, topology, strides of the slots read, a strip's
 //     index format, targets, depth bias), a draw replayed as state only not counted
+//   - what a back end that waits sees of the ring (web/gpu/ring.js, ahead): the records after the one being run, each
+//     once, those written since, across the ring's end; none when the app has written none; the same when the last
+//     look was 2 GiB or more of the ring ago, or 4 GiB, where its place is between the reader and the writer again
+//   - Direct3D 9's record (tools/d3d9-record.mjs): out of a log and out of a record, the stages and pipelines of two
+//     runs once each with the places put right, a stage no pipeline has left out, another version refused
 const P = await import(new URL('../web/gpu/pipelines.js', import.meta.url));
 const { GPU } = await import(new URL('../web/gpu/cmd.gen.js', import.meta.url));
 const { leave } = await import(new URL('../web/leave.mjs', import.meta.url));
@@ -38,6 +48,79 @@ check(same(P.pipelinePolicy(' Skip '), { name: 'skip', budget: 0 }), 'skip, any 
 check(same(P.pipelinePolicy('8'), { name: '8 ms', budget: 8 }), 'a budget of 8 ms');
 check(P.pipelinePolicy('soon').name === 'wait' && P.pipelinePolicy('soon').unknown === 'soon', 'an unknown policy: wait, and said');
 check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
+
+// ---- the shader modules kept ----
+{
+  const gone = [], stage = (name) => ({ letGo: () => { gone.push(name); return {}; } }), [a, b, c, d] = ['a', 'b', 'c', 'd'].map(stage), k = new P.KeptModules({ keep: 2 });
+  k.hold([a, b]); k.hold([a, c]); k.hold([a, d]);
+  k.release([a, b]); k.release([a, c]);
+  check(same(gone, []) && k.recent.size === 2, 'two that are done with stay');
+  k.release([a, d]);
+  check(same(gone, ['b', 'c']), `those used longest ago go, not one with more pipelines (${gone})`);
+  k.hold([c]); k.hold([b]); k.release([b]);
+  check(same(gone, ['b', 'c', 'a']) && k.held.size === 1, 'one a pipeline is being made of is not let go, nor counted among those kept');
+  k.hold([{}, a]); k.release([{}, a]); k.release([c]);
+  check(same(gone, ['b', 'c', 'a', 'd', 'b']) && k.held.size === 0, `then the oldest again, made again meanwhile or not (${gone})`);
+  // a collection is asked for when many are let go and still there, one at a time; not again where it is refused
+  let asked = 0, answer; const m = new P.KeptModules({ keep: 0, many: 2, collect: () => { asked++; return new Promise((ok, no) => { answer = [ok, no]; }); } });
+  const go = () => { m.hold([a]); m.release([a]); };
+  go(); check(asked === 0, 'one let go: no collection'); go(); go(); check(asked === 1 && m.waiting === 3, `asked once while it runs (${asked})`);
+  answer[0](); await new Promise((r) => setTimeout(r)); m.waiting = 0; go(); check(asked === 1, 'not again when they were collected'); go(); check(asked === 2, 'again for the next many');
+  answer[1](new Error('no')); await new Promise((r) => setTimeout(r)); go(); check(asked === 2 && m.waiting === 3, 'refused: not asked again');
+}
+
+// ---- the ring, looked at ahead of the record being run ----
+{
+  const { Ring } = await import(new URL('../web/gpu/ring.js', import.meta.url));
+  const pages = Math.ceil((4 * GPU.H_WORDS + GPU.RING_BYTES + GPU.RING_TAIL) / 65536);
+  const memory = new WebAssembly.Memory({ initial: pages, maximum: pages, shared: true }), i32 = new Int32Array(memory.buffer), SIZE = GPU.RING_BYTES;
+  const from = (SIZE - 48) >>> 0;   // (the third record goes past the ring's end: a GPU_R_WRAP fills what is left)
+  i32[GPU.H_HEAD] = i32[GPU.H_TAIL] = from;
+  const ring = new Ring(memory, 0), data = GPU.H_WORDS;
+  let head = from;
+  const put = (op, bytes) => { i32[data + (head % SIZE) / 4] = op; i32[data + (head % SIZE) / 4 + 1] = bytes; head += bytes; };
+  const seen = [], look = () => { const at = seen.length; ring.ahead((op, a, place) => seen.push([op, a, place])); return seen.slice(at).map((x) => x[0]); };
+  put(GPU.R_DRAW, 16); i32[GPU.H_HEAD] = head;
+  check(same(look(), []), 'nothing after the record being run');
+  put(GPU.R_SHADER, 16); i32[GPU.H_HEAD] = head;
+  check(same(look(), [GPU.R_SHADER]) && seen[0][2] === from + 16 && seen[0][1] === 4 * data + SIZE - 32 + 8, 'a record written since, its place and where its words are');
+  put(GPU.R_WRAP, 16); put(GPU.R_PIPELINE, 24); i32[GPU.H_HEAD] = head;
+  check(same(look(), [GPU.R_PIPELINE]) && seen[1][1] === 4 * data + 8, "past the ring's end, the filler left out");
+  check(same(look(), []), 'each record once');
+  put(GPU.R_DRAW, 16); put(GPU.R_SHADER, 16); i32[GPU.H_HEAD] = head; ring.at = from + 16 + 16 + 16 + 24;   // (the reader went on, to the first of these)
+  check(same(look(), [GPU.R_SHADER]), 'from the record after the one being run, not from where the last look ended');
+  // nothing looked at for long: 2 GiB and more of the ring later (a menu at 7,000 frames a second is there in 7 s) the
+  // place the last look ended at is no place to begin from. What the ring holds is old records, without an end
+  for (let k = 0; k < SIZE / 4; k += 2) { i32[data + k] = GPU.R_DRAW; i32[data + k + 1] = 16; }
+  for (const gone of [2 ** 31 - 64, 2 ** 31 + 64, 2 ** 32 - 64]) {
+    ring.at = (ring.looked + gone) >>> 0; i32[GPU.H_HEAD] = ring.at + 48; let n = 0, last = 0;
+    try { ring.ahead((op, a, place) => { last = place; if (++n > 9) throw new Error('without an end'); }); } catch (e) { n = e.message; }
+    check(n === 2 && last === ((ring.at + 32) >>> 0), `${gone} bytes after the last look: the two records there are (${n})`);
+  }
+  // 4 GiB of the ring later that place is between the reader and the writer again, here in the middle of a record,
+  // where the words read as a record of no length. The reader, which got there a record at a time, took it along
+  {
+    const was = 4096 + 32, now = (was + 2 ** 32 - 32) >>> 0, w = data + (now % SIZE) / 4;
+    ring.here(was); ring.looked = was;
+    for (let k = 0; k < 3; k++) { i32[w + 6 * k] = GPU.R_DRAW; i32[w + 6 * k + 1] = 24; i32[w + 6 * k + 2] = GPU.R_DRAW; i32[w + 6 * k + 3] = 0; }
+    for (let k = 1; k < 256; k++) ring.here((was + k * SIZE) >>> 0);
+    ring.here(now); i32[GPU.H_HEAD] = now + 72;
+    let n = 0; try { ring.ahead(() => { if (++n > 9) throw new Error('without an end'); }); } catch (e) { n = e.message; }
+    check(n === 2, `4 GiB after the last look, a record at a time: the two records after the one being run (${n})`);
+  }
+}
+
+// ---- Direct3D 9's record ----
+{
+  const { merge } = await import(new URL('../tools/d3d9-record.mjs', import.meta.url));
+  const head = 'pisco d3d9 pipelines 1 37 49 36 172';
+  const a = [head, 'v 01', 'f 02', 'f 03', 'p 0 1 5700', 'p 0 2 57'].join('\n'), log = ['a game: hello', ...[head, 'v 09', 'v 01', 'f 03', 's 0a 5 -', 'p 1 2 57', 'p 0 2 -'].map((l) => `pisco: d3d9 record: ${l}`), 'exit 0'].join('\r\n');
+  const m = merge([a, log]);
+  check(m.text === [head, 'v 01', 'f 02', 'f 03', 'v 09', 'p 0 1 5700', 'p 0 2 57', 'p 3 2 -', ''].join('\n'), 'two runs: what both have once, the places put right, a stage without a pipeline left out');
+  check(m.pipelines === 3 && m.stages === 4 && merge([m.text]).text === m.text, 'a record of its own is the same record');
+  let said = ''; try { merge([a, a.replace(' 1 37 ', ' 1 38 ')]); } catch (e) { said = e.message; }
+  check(/two versions/.test(said), 'two versions: refused');
+}
 
 // ---- a frame's budget (a clock of our own): until 10 ms after the last present, its own work counted ----
 {
@@ -90,7 +173,9 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   check(d.vertex.module === mods.get('v1') && d.fragment.module === mods.get('p1|s') && d.fragment.targets[0].format === 'rgba8unorm', 'modules put back by name');
   check(P.fromKey(key, new Map([['v1', {}]])) === null, 'a module not there: none');
   check(same(P.parseName('abc'), ['abc', { shift: false, alias: '' }]) && same(P.parseName('abc|s'), ['abc', { shift: true, alias: '' }])
-    && same(P.parseName('abc|a=17=8,20=8|s'), ['abc', { shift: true, alias: '17=8,20=8' }]), 'a name\'s digest, shift and alias');
+    && same(P.parseName('abc|a=17=8,20=8|s'), ['abc', { shift: true, alias: '17=8,20=8' }])
+    && same(P.parseName('abc|f=5=rgb10a2unorm|s'), ['abc', { shift: true, alias: '', formats: '5=rgb10a2unorm' }])
+    && same(P.parseName('abc|e=less|o=0:u,2:i|i=1,3|c=3,5|s'), ['abc', { shift: true, alias: '', early: 'less', kinds: '0:u,2:i', lacks: '1,3', stored: '3,5' }]), 'a name\'s digest, shift, alias, storage formats, early test, outputs, inputs not given and stored constants');
 }
 
 // ---- the warm-up ----
@@ -178,6 +263,18 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   check(same(gap.fragment.targets.map((t) => t && t.format), [null, null, 'rgba16float']) && !gap.depthStencil, 'guessDescriptor: no target where there is no output');
 }
 
+// ---- a compute shader's thread group (compute-limits.js) ----
+{
+  const C = await import(new URL('../web/gpu/compute-limits.js', import.meta.url)), least = { maxComputeWorkgroupSizeX: 256, maxComputeWorkgroupSizeY: 256, maxComputeWorkgroupSizeZ: 64, maxComputeInvocationsPerWorkgroup: 256, maxComputeWorkgroupStorageSize: 16384 };
+  check(same(C.computeLimits(least), least), 'computeLimits: never more than the adapter has');
+  check(same(C.computeLimits({ ...C.COMPUTE_LIMITS, maxComputeInvocationsPerWorkgroup: 4096, maxComputeWorkgroupStorageSize: 65536 }), C.COMPUTE_LIMITS), "computeLimits: no more than Direct3D 11's");
+  check(same(C.computeLimits({ maxComputeWorkgroupSizeX: 512 }), { maxComputeWorkgroupSizeX: 512 }), 'computeLimits: a limit the adapter does not name is not asked for');
+  check(C.overComputeLimits(C.COMPUTE_LIMITS, [1024, 1, 1], 'var<workgroup> g0: array<u32, 8192>;\n') === '' && C.overComputeLimits(least, [16, 16, 1], '') === '' && C.overComputeLimits(least, undefined, null) === '', "overComputeLimits: Direct3D 11's largest group on a device with its limits; a small one on any");
+  check(C.overComputeLimits(least, [1024, 1, 1], '') === 'maxComputeWorkgroupSizeX is 256 here, it needs 1024, maxComputeInvocationsPerWorkgroup is 256 here, it needs 1024', 'overComputeLimits: 1,024 threads in a row');
+  check(C.overComputeLimits(least, [32, 32, 1], '') === 'maxComputeInvocationsPerWorkgroup is 256 here, it needs 1024', 'overComputeLimits: 1,024 threads in a square');
+  check(C.overComputeLimits(least, [8, 8, 1], 'var<workgroup> g0: array<u32, 4096>;\nvar<workgroup> g1: array<atomic<u32>, 1>;\n') === 'maxComputeWorkgroupStorageSize is 16384 here, it needs 16400', "overComputeLimits: a group's memory, each variable in whole 16 bytes");
+}
+
 // ---- a layout of our own (layouts.js) ----
 {
   const L = await import(new URL('../web/gpu/layouts.js', import.meta.url));
@@ -187,19 +284,31 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
 @group(1) @binding(2) var t2: texture_cube<f32>;
 @group(1) @binding(3) var t3: texture_depth_2d;
 @group(1) @binding(14) var t14: texture_2d<f32>;
+@group(3) @binding(0) var s0: sampler;
+@group(3) @binding(1) var s1: sampler_comparison;
   x = textureSample(t0, s0, v); y = textureLoad(t1, p, 0); z = textureGather(1, t2, s0, v); w = textureSampleCompareLevel( t3, s1, v.xy, v.z); q = textureLoad(t14, p, 0);`;
-  check(same([...L.sampledIn(wgsl)].sort(), ['1/0', '1/2', '1/3']), 'sampledIn: sampled, gathered and compared, not loaded');
+  check(same([...L.sampledIn(wgsl)], [['1/0', ['3/0']], ['1/2', ['3/0']], ['1/3', ['3/1']]]), 'sampledIn: sampled, gathered and compared, not loaded, each with its samplers');
+  // (of the translator's own text: one load a statement)
+  const { translate } = await import(new URL('../web/gpu/dxbc2wgsl.js', import.meta.url)), { assembleAll } = await import(new URL('../tools/dxbc-wgsl/dxbc-asm.mjs', import.meta.url));
+  const loads = (...lines) => { const s = `ps_5_0\nin  v0.xyzw SV_Position 0\nout o0.xyzw SV_Target 0\ndcl_resource_texture2d (float,float,float,float) t3\ndcl_resource_texture2darray (float,float,float,float) t5\ndcl_resource_texture2d (uint,uint,uint,uint) t6\ndcl_output o0.xyzw\ndcl_temps 3\nmov r0.xyzw, l(0.0, 0.0, 0.0, 0.0)\n${lines.join('\n')}\nmov o0.xyzw, r1.xyzw\nret\n`; return [...L.firstOnly(translate(assembleAll(s)[0]).wgsl)]; };
+  check(same(loads('ld r1.x, r0.xyzw, t3.xyzw'), ['1/3']) && same(loads('ld r1.y, r0.xyzw, t3.yxzw', 'ld r1.zw, r0.xyzw, t3.xxxx', 'ld_aoffimmi(0,1,0) r2.z, r0.xyzw, t3.yzxw', 'ld r2.x, r0.xyzw, t5.xyzw'), ['1/3', '1/5']), 'firstOnly: textures loaded for their first component, wherever it goes');
+  check(same(loads('ld r1.x, r0.xyzw, t3.xyzw', 'ld r2.xy, r0.xyzw, t3.xyzw'), []) && same(loads('ld r1.x, r0.xyzw, t3.wxyz'), []) && same(loads('ld r1.xyzw, r0.xyzw, t3.xyzw'), []) && same(loads('ld r1.x, r0.xyzw, t6.xyzw'), []), 'firstOnly: not one of whose loads takes another, nor one of integers');
+  check(same([...L.firstOnly(wgsl)], []), 'firstOnly: not a form it does not know');
   const b = (kind, group, binding) => ({ kind, group, binding }), entry = (kind, type, sampled = false) => L.entryOf(b(kind, 0, 3), type, sampled);
   check(same(entry('cbv', 'array<vec4<u32>, 17>'), { binding: 3, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 272 } }), 'entryOf: a constant buffer, as large as declared');
-  check(entry('cbv', 'CB0') === null && entry('uav', 'array<u32>') === null && entry('srv', 'ptr<storage>') === null, 'entryOf: a struct, a UAV, another type: none');
+  check(entry('cbv', 'CB0') === null && entry('uav', 'ptr<storage>') === null && entry('srv', 'ptr<storage>') === null, 'entryOf: a struct, another type: none');
+  check(same(entry('uav', 'array<atomic<u32>>').buffer, { type: 'storage' }) && same(entry('uav', 'texture_storage_2d_array<rgba16float, write>').storageTexture, { access: 'write-only', format: 'rgba16float', viewDimension: '2d-array' })
+    && same(entry('uav', 'texture_storage_3d<r32uint, read_write>').storageTexture, { access: 'read-write', format: 'r32uint', viewDimension: '3d' }) && same(entry('uavsize', 'vec4<u32>').buffer, { type: 'uniform', minBindingSize: 16 }), 'entryOf: what a compute shader writes, and the size of a texture it has as words');
+  check(same(L.entryOf(b('cbv', 0, 3), 'array<vec4<u32>, 9>', false, true).buffer, { type: 'read-only-storage', hasDynamicOffset: true, minBindingSize: 144 }), 'entryOf: a constant buffer read as a storage buffer');
   check(same(entry('sampler', 'sampler').sampler, { type: 'filtering' }) && same(entry('sampler', 'sampler_comparison').sampler, { type: 'comparison' }), 'entryOf: samplers');
   check(same(entry('srv', 'array<u32>').buffer, { type: 'read-only-storage' }), 'entryOf: a buffer read');
+  check(same(entry('srv', 'array<vec4<u32>, 4096>').buffer, { type: 'uniform', minBindingSize: 65536 }), 'entryOf: a buffer read as a uniform one, at no dynamic offset');
   const texture = (t, s) => { const e = entry('srv', t, s).texture; return [e.sampleType, e.viewDimension, e.multisampled]; };
   check(same(texture('texture_2d<f32>', true), ['float', '2d', false]) && same(texture('texture_2d<f32>'), ['unfilterable-float', '2d', false]), 'entryOf: a float texture, sampled and only loaded');
   check(same(texture('texture_cube_array<f32>', true), ['float', 'cube-array', false]) && same(texture('texture_2d_array<u32>'), ['uint', '2d-array', false]) && same(texture('texture_3d<i32>'), ['sint', '3d', false])
     && same(texture('texture_depth_2d', true), ['depth', '2d', false]) && same(texture('texture_multisampled_2d<f32>'), ['unfilterable-float', '2d', true]), 'entryOf: dimensions, whole numbers, depth, samples');
   // (a vertex shader with a constant buffer and a texture, a pixel shader with constant buffers, a texture and its sampler)
-  const stage = (through, ...l) => ({ through: new Set(through), types: Object.fromEntries(l.map(([x, t]) => [`${x.group}/${x.binding}`, t])), info: { resources: l.map(([x]) => x) } });
+  const stage = (through, ...l) => ({ through: new Map(through.map((k) => (Array.isArray(k) ? k : [k, []]))), types: Object.fromEntries(l.map(([x, t]) => [`${x.group}/${x.binding}`, t])), info: { resources: l.map(([x]) => x) } });
   const vs = stage([], [b('cbv', 0, 0), 'array<vec4<u32>, 4>'], [b('srv', 1, 0), 'texture_2d<f32>']);
   const ps = stage(['1/64'], [b('cbv', 0, 65), 'array<vec4<u32>, 2>'], [b('cbv', 0, 64), 'array<vec4<u32>, 9>'], [b('srv', 1, 64), 'texture_2d<f32>'], [b('sampler', 3, 64), 'sampler']);
   const g = L.groupsOf([vs, ps], 8);
@@ -212,6 +321,19 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   const both = L.groupsOf([stage(['1/0'], [b('cbv', 0, 0), 'array<vec4<u32>, 4>'], [b('srv', 1, 0), 'texture_2d<f32>']), stage([], [b('cbv', 0, 0), 'array<vec4<u32>, 6>'], [b('srv', 1, 0), 'texture_2d<f32>'])], 1);
   check(both && same([both[0].length, both[0][0].visibility, both[0][0].buffer.minBindingSize, both[1][0].texture.sampleType, both[1][0].visibility], [1, 3, 96, 'float', 3]), 'groupsOf: read by both stages: once, the larger size, filtered if one filters');
   check(L.groupsOf([stage([], [b('cbv', 0, 0), 'array<vec4<u32>, 1>'], [b('srv', 1, 0), 'texture_2d<f32>']), stage([], [b('srv', 1, 0), 'texture_2d<u32>'])], 8) === null, "groupsOf: one binding, two types: WebGPU's");
+  const cs = [stage([], [b('cbv', 0, 0), 'array<vec4<u32>, 2>'], [b('srv', 1, 0), 'texture_2d<f32>'], [b('uav', 3, 0), 'texture_storage_2d<rgba16float, write>'])], cg = L.groupsOf(cs, 8, 0, true);
+  check(cg && cg[0][0].visibility === 4 && cg[0][0].buffer.hasDynamicOffset && cg[3][0].visibility === 4 && L.groupsOf(cs, 8) === null, "groupsOf: a compute shader's; a pixel shader that writes: WebGPU's");
+  // a sampler used with whole numbers (a gather) or with depths is none that filters, one that compares stays
+  const gathers = (type, how) => stage([['1/0', ['2/0']]], [b('cbv', 0, 0), 'array<vec4<u32>, 2>'], [b('srv', 1, 0), type], [b('sampler', 2, 0), how]), kind = (type, how) => L.groupsOf([gathers(type, how)], 8, 0, true)[2][0].sampler.type;
+  check(same([kind('texture_2d<f32>', 'sampler'), kind('texture_2d<u32>', 'sampler'), kind('texture_2d_array<i32>', 'sampler'), kind('texture_depth_2d', 'sampler'), kind('texture_depth_2d', 'sampler_comparison')], ['filtering', 'non-filtering', 'non-filtering', 'non-filtering', 'comparison']), "groupsOf: a sampler's kind, by the textures it is used with");
+  // more constant buffers than a device allows at dynamic offsets: some read as storage buffers (storedOf)
+  const cb = (n, big = [], ...more) => stage([], ...Array.from({ length: n }, (_, k) => [b('cbv', 0, k), `array<vec4<u32>, ${big.includes(k) ? 4096 : 8 + k}>`]), ...more), six = cb(6, [3]), seven = cb(7, [3]);
+  check(same(L.storedOf([six, seven], true, 10, 8, 8), ['3', '3,6']) && L.storedOf([six, seven], false, 10, 8, 8) === null, "storedOf: 13 and at most 10: the largest three; 7, as both stages have the same ones: none");
+  check(same(L.storedOf([six, seven], false, 5, 8, 8), ['3', '3,6']) && L.storedOf([six, seven], true, 4, 8, 8) === null, 'storedOf: one that both stages read, for both; more than the device allows: none');
+  const full = Array.from({ length: 7 }, (_, k) => [b('srv', 1, k), 'array<u32>']);
+  check(same(L.storedOf([six, cb(7, [3], ...full)], true, 10, 8, 8), ['3,5', '3']) && L.storedOf([cb(6, [], ...full), cb(6, [], ...full)], true, 8, 8, 8) === null, "storedOf: a stage's own storage buffers count");
+  const two = [{ ...six, stored: new Set([3]) }, { ...seven, stored: new Set([3]) }], tg = L.groupsOf(two, 6, 1);
+  check(tg && same(tg[0].map((e) => e.buffer.type === 'uniform'), [true, true, true, false, true, true, true]) && tg[0][3].visibility === 3 && L.groupsOf(two, 6, 0) === null, 'groupsOf: with a constant buffer read as a storage buffer, and on a device that allows none');
   // the device's: each layout made once
   let made = { group: 0, pipeline: 0 }; const device = { limits: { maxDynamicUniformBuffersPerPipelineLayout: 8 }, createBindGroupLayout: (d) => (made.group++, d), createPipelineLayout: (d) => (made.pipeline++, d) };
   const all = L.pipelineLayouts(device), one = all.of([vs, ps]);

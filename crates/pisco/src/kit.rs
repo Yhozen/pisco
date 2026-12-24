@@ -189,9 +189,8 @@ pub const HOST: &str = "bin/pisco-host";
 /// The program that runs one of the kit's Node scripts (web/run-node.mjs: an image; tools/run-chrome.mjs, ...), and
 /// its name for messages (docs/images.md#the-experimental-bun-host). PISCO_HOST says which (`node`, or a host's
 /// file); otherwise the kit's bin/pisco-host when it has one, else node. The Bun host is web/run-node.mjs compiled,
-/// and runs another script as `bun <script>` (BUN_BE_BUN). It does not run a machine (base/microvm-x64): Bun 1.4.5's
-/// JSPI fails on Linux's task switches. The caller adds the script's arguments
-pub fn host(root: &Path, config: &serde_json::Value, script: &str) -> R<(Command, String)> {
+/// and runs another script as `bun <script>` (BUN_BE_BUN). The caller adds the script's arguments
+pub fn host(root: &Path, script: &str) -> R<(Command, String)> {
     let bun = match std::env::var("PISCO_HOST").ok().filter(|v| !v.is_empty()) {
         Some(v) if v == "node" => None,
         Some(v) => Some(PathBuf::from(v)),
@@ -200,10 +199,6 @@ pub fn host(root: &Path, config: &serde_json::Value, script: &str) -> R<(Command
     let Some(bun) = bun else { let mut c = Command::new("node"); c.arg(root.join(script)); return Ok((c, "node".into())); };
     let mut c = Command::new(&bun);
     if script == "web/run-node.mjs" {
-        let name = config["name"].as_str().unwrap_or("app");
-        if config["base"].as_str().is_some_and(|b| b.starts_with("base/microvm-x64:") || b.starts_with("base/android-x64:")) {
-            return Err(format!("{name}: a machine (base/microvm-x64), which the experimental Bun host does not run: run it with Node 24 (PISCO_HOST=node pisco run {name})"));
-        }
         c.env_remove("BUN_BE_BUN");
     } else { c.env("BUN_BE_BUN", "1").arg(root.join(script)); }
     Ok((c, bun.display().to_string()))

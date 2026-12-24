@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// fixtures/vulkan/vkcompute.c's second shader: tables of constants (docs/spec/shaders.md), read at a row that changes,
+// at one a specialization constant says, inside a loop, two levels deep, and one of more rows (2,560 of 16 bytes)
+// than one WGSL constant may have. Item 62 is read `past` rows further on: past the tables' ends when it is not 0.
+#version 450
+layout(local_size_x = 16) in;
+layout(constant_id = 0) const int ROW = 1;
+layout(set = 0, binding = 0) buffer Data { int v[]; } data;
+layout(push_constant) uniform Push { int offset; uint past; } pc;
+#define V(n) ivec4(n, (n) * 3, -(n), 7)
+#define V4(n) V(n), V(n + 1), V(n + 2), V(n + 3)
+#define V16(n) V4(n), V4(n + 4), V4(n + 8), V4(n + 12)
+#define V64(n) V16(n), V16(n + 16), V16(n + 32), V16(n + 48)
+#define V256(n) V64(n), V64(n + 64), V64(n + 128), V64(n + 192)
+#define V1024(n) V256(n), V256(n + 256), V256(n + 512), V256(n + 768)
+const ivec4 large[2560] = ivec4[2560](V1024(0), V1024(1024), V256(2048), V256(2304));
+const vec4 small[5] = vec4[5](vec4(1, 2, 3, 4), vec4(-5, 6.5, 7, 8), vec4(9, 10, 11, 12), vec4(-0.0, 14, 15, 16), vec4(17, 18, 19, 20));
+const int deep[2][3] = int[2][3](int[3](1, 2, 3), int[3](40, 50, 60));
+void main() {
+  int i = int(gl_GlobalInvocationID.x), n = i + pc.offset, past = i == 62 ? int(pc.past) : 0, r = 0;
+  if (i < 16) r = int(small[n % 5].y * 2.0) + int(small[ROW].x);
+  else if (i < 32) r = deep[n & 1][n % 3] * 100 + deep[1][n % 3];
+  else {
+    for (int k = 0; k <= i - 48; k++) r += int(small[k % 5 + past].x);
+    // (one read: SwiftShader ends with a fault when this table is copied to the function's memory at four of them)
+    ivec4 l = large[(n * 167) % 2560 + past];
+    r += l.x + l.y + l.z * 2 + l.w;
+  }
+  data.v[i] = r;
+}

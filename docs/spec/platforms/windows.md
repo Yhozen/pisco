@@ -42,6 +42,9 @@ folder `GetTempPath` and the environment (`TEMP`, `TMP`) name is outside the use
   (under its new name; the old name is kept no longer), and at the process's end when it is still open. A file the
   app deletes is kept no longer. The app does not wait for the host: a host may store the file after the call
   returns.
+- **When it cannot be kept** (the browser's storage is full), the app is not told: it has gone on. The page tells the
+  player, in a line over the picture that stays, in full screen too, until the file is stored. It tries again before
+  the next thing the app writes or removes, and once by itself 20 seconds later. The file kept before stays as it was.
 - **Whole or not at all.** A host must not leave part of a file: when a run ends while a file is being stored (the
   tab is closed, the process is stopped), the next run finds the file as it was kept before, or not at all if it
   never was. The page writes a file to OPFS through a writable stream, which replaces the file when it is closed;
@@ -68,6 +71,35 @@ folder `GetTempPath` and the environment (`TEMP`, `TMP`) name is outside the use
 matched without regard to case. A key exists when a value is in it or below it, and its subkeys are the keys of
 the values below it, listed by name; every other key is missing. `base/windows-x86` and `base/windows-x64` read the
 same registry.
+
+## The registry
+
+What an app changes under `HKEY_CURRENT_USER` is there in its next run, in both bases: many programs keep their
+options there.
+
+- **What is kept:** how `HKEY_CURRENT_USER` differs from what the app is given: a value the app wrote, a key it made, a
+  value or a key it deleted. A value written as the app was given it is no difference and is not kept: a later image
+  that gives another value then shows its own. What the app writes under another root (`HKEY_LOCAL_MACHINE`) is there
+  for the run only.
+- **Types:** `REG_DWORD`, `REG_SZ`, and `REG_EXPAND_SZ`, which is read back as `REG_SZ`. A value of another type is not
+  taken at all, for the run either: the call succeeds and `SW_TRACE` logs `not kept`.
+- **The order at the start:** the base's values, the recipe's (`SW_REGISTRY`), then what was kept, which wins. What
+  was deleted stays deleted.
+- **When.** One second after the app's last change, ten after its first one that is not yet kept at the latest; in
+  `RegFlushKey`; and at the process's end. On a virtual clock the seconds are that clock's. As with a file, a host
+  may store it after the call returns. A run stopped from outside (a closed tab) loses what it changed after that.
+- **Where.** With the app's other kept files and by the same calls ([host.md](../host.md): `store_save`), as one file,
+  `registry/current-user.txt`: in Node `@registry/current-user.txt` in the `SW_SAVES` folder. So it is stored whole or
+  not at all, a store that fails is handled as a file's is ([what is kept](#what-is-kept)), and it goes when the
+  app's saves are removed. No path of the app's leads to it. A host that keeps nothing (Node without `SW_SAVES`)
+  leaves every run as the first.
+- **Its text**, a line each after the line `pisco registry 1`, with tabs between the fields: `set`, key, name, `dword`
+  or `sz`, value; or `deleted`, key, name. A tab, a line end, a carriage return and a backslash in a
+  field are written `\t`, `\n`, `\r` and `\\`. A key that was made and holds nothing has its default value (an empty
+  name), `dword` 0. A file that begins otherwise is left out, with a line in the log.
+- `RegDeleteKey` deletes a key with its values, and refuses one that has subkeys (`ERROR_ACCESS_DENIED`).
+
+`fixtures/registry-kept` checks it at 32 and 64 bits (`tests/run.sh registrykept registrykeptgfx`).
 
 ## The version of Windows
 
@@ -121,7 +153,8 @@ mutexes and threads' ends, for `WaitForSingleObject` and for `WaitForMultipleObj
 - A wait for all of several objects takes none of them until it can take them all. Here it ends too when the last
   one is set and reset at once; on Windows Server 2025 it did so 1 or 2 times of 10, so no program can count on it.
 - A wait whose time limit ends as the signal comes either has the signal or leaves it for the next wait.
-- Of several threads that wait, the one that began first is taken first. Windows promises no order.
+- Of several threads that wait, the one that began first is taken first. Windows promises no order. A completion port is
+  the exception ([below](#completion-ports)).
 
 A waitable timer (`CreateWaitableTimerA`, `W`) is signalled by its time: at a date or a time from now, once or every
 period. Periods that pass with no wait are not counted: it is signalled once. Setting it again clears its signal;
@@ -131,6 +164,26 @@ that clock's, and passes as a `Sleep`'s does ([sessions.md](../sessions.md)).
 
 `fixtures/waits` checks it at 32 and 64 bits, on the host's clock and on a virtual one (`tests/run.sh waits`), and
 prints the same on Windows (`.github/workflows/waits-windows.yml`).
+
+## Completion ports
+
+`windows-x86` and `windows-x64` have I/O completion ports (`CreateIoCompletionPort`, `PostQueuedCompletionStatus`,
+`GetQueuedCompletionStatus` and `GetQueuedCompletionStatusEx`):
+
+- **Files.** Reads and writes end before their call returns, and the packet of one that succeeds is in the port by
+  then. A call that fails at once (a read at the end of the file, with an `OVERLAPPED`) posts none, nor does one whose event's
+  handle has its low bit set. After `SetFileCompletionNotificationModes` with `FILE_SKIP_COMPLETION_PORT_ON_SUCCESS`
+  a file posts none at all, since every call that succeeds has ended when it returns.
+- **What can be given to a port:** a file or a named pipe opened with `FILE_FLAG_OVERLAPPED`, once, and a socket. Pipes
+  and sockets post nothing: no one is at the other end.
+- **Order.** Packets are taken in the order they came. Of several threads that wait, the one that began last is
+  released first, as Windows documents it for ports. The number of threads that may run at once is taken and not kept.
+- **Closing.** When the port's last handle is closed, the waits on it end with `ERROR_ABANDONED_WAIT_0`, also while a
+  file given to it is open.
+- The time-outs are those of the other [waits](#waits), also on a virtual clock.
+
+`fixtures/ioport` checks it at 32 and 64 bits, on the host's clock and on a virtual one (`tests/run.sh ioport`), and
+prints the same on Windows (`.github/workflows/ioport-windows.yml`).
 
 ## The time between two frames
 
@@ -147,7 +200,8 @@ holds the clock instead:
   first read, and falls behind it by what did not pass.
 - The sound is mixed up to this clock. While it stands nothing more is mixed: the host plays what it has (50 ms),
   then silence, and the sound goes on from where it was. So what an app times by its sound's position (a film's
-  picture) stays in step with what it times by the clock.
+  picture) stays in step with what it times by the clock. (The page then has the mixer mix a little faster, by 2 in
+  1000 at most, until the 50 ms are there again: web/browser/audio-worklet.js.)
 - Time the frame thread asks for passes: its `Sleep`, and a wait of its own that ends by its time-out or by a
   waitable timer, add their time to what may pass in that frame. An app that shows a picture and sleeps two seconds gets its two seconds.
 - An app that waits for time by reading the clock: once the frame thread has read the standing clock 16,384 times
@@ -167,6 +221,26 @@ would wait for ever; none was met). A window's timers (`SetTimer`) are due by th
 BioShock Remastered counts no more than 67 ms of its own time for a frame, and its opening's camera follows the
 real clock: after frames longer than that, 2.5 s in all, the player has not risen as far as the picture and drowns.
 Its recipe says 50.
+
+## Local time
+
+An app's local time is that of the computer it runs on. A host says the zone in `SW_TZ`, as the TZ rule of POSIX:
+`STD-9` is nine hours east of UTC all year, `STD-1DST-2,M3.5.0/2,M10.5.0/3` one hour east, with a summer time from the
+last Sunday of March, 2:00, to that of October, 3:00. Names in the rule are not read.
+
+- **It tells the app something about the person who plays**: roughly where they are, as Windows does. The browser
+  and Node make the rule from the offsets JavaScript gives, and it names no place. A host may leave `SW_TZ` out, or
+  give it empty; then local time is UTC. A rule that cannot be read is said once, and is UTC too.
+- On a virtual clock (`SW_CLOCK`) a host gives none, so a run is the same on every computer.
+- `FileTimeToLocalFileTime` and `LocalFileTimeToFileTime` use the offset of now for every date, as Windows documents
+  them. `SystemTimeToTzSpecificLocalTime` and the C runtime (`_localtime64`, `_mktime64`, `strftime`) use the offset of
+  the date itself.
+- Limits: the rule is this year's, and holds for every year; a zone with more or fewer than two changes this year has
+  the offset of now all year. `GetTimeZoneInformation` leaves the zone's names empty. `_strdate` and `_strtime` tell
+  UTC in a 32-bit app.
+
+`fixtures/zone` checks a northern and a southern zone, one without summer time, none, and a rule that cannot be read
+(`tests/run.sh ucrt`).
 
 ## The address space of a 32-bit app
 

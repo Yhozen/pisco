@@ -1,4 +1,8 @@
-draws: 18 pixel shaders made; targets of R11G11B10_FLOAT, R32_FLOAT, R16_FLOAT, R16G16_FLOAT, R32G32_FLOAT, R32G32B32A32_FLOAT, R16_UNORM; depth buffers of R24G8_TYPELESS, R32_TYPELESS, R16_TYPELESS
+draws: 21 pixel shaders made; targets of R11G11B10_FLOAT, R32_FLOAT, R16_FLOAT, R16G16_FLOAT, R32G32_FLOAT, R32G32B32A32_FLOAT, R16_UNORM; depth buffers of R24G8_TYPELESS, R32_TYPELESS, R16_TYPELESS
+draws: gpu cleared: the stencil alone: 51 102 153 255, 0 255 0 255
+draws: gpu cleared: the depth alone: 0 255 0 255, 51 102 153 255
+draws: gpu cleared, then read: 51, 102; inside a pass: 102, 153; a depth buffer: 255, 204
+draws: gpu five targets of R16G16B16A16_FLOAT: 0.000 0.500 0.000 1.000, 1.000 0.500 0.125 1.000, 2.000 0.500 0.250 1.000, 3.000 0.500 0.375 1.000, 4.000 0.500 0.500 1.000
 draws: gpu targets: no pixel shader, an R11G11B10_FLOAT target bound: 0.250 0.500 0.750, 0.000 1.000 0.000
 draws: gpu targets: no pixel shader, an R8G8B8A8_UNORM target bound: 51 102 153 255, 0 255 0 255
 draws: gpu targets: no pixel shader and no target: 51 102 153 255, 0 255 0 255
@@ -20,5 +24,20 @@ draws: gpu blended: R32_FLOAT: 0.750
 draws: gpu blended: R16_FLOAT: 0.750
 draws: gpu blended: R32G32_FLOAT: 0.750 0.750
 draws: gpu blended: R32G32B32A32_FLOAT: 0.750 0.750 0.875 1.500
+draws: gpu R11G11B10_FLOAT: drawn and blended: 1.500 0.750 0.375, 1.000 0.500 2.125
+draws: gpu R11G11B10_FLOAT: its levels: 1: 1.500 0.750 0.375, 1.000 0.500 2.125; 3: 1.250 0.625 1.250
+draws: gpu R11G11B10_FLOAT: resolved from 4 samples: 1.000 0.500 0.250
+draws: gpu R11G11B10_FLOAT: cleared through an unordered access view: 0.750 1.500 3.000
 draws: gpu 2000 draws while another thread lets go of buffers: 2000.0
+draws: gpu eleven buffers: element 1: 133.0 33.0 10.0 1.0
+draws: gpu eleven buffers: past the view's end: 0.0 0.0 10.0 1.0
+draws: gpu eleven buffers: an offset past 32 bits: 0.0 0.0 10.0 1.0
+draws: gpu eleven buffers: written by the CPU: 233.0 133.0 10.0 1.0
+draws: gpu eleven buffers: drawn once more: 233.0 133.0 10.0 1.0
+draws: gpu eleven buffers: written by the GPU: 333.0 233.0 10.0 1.0
+draws: gpu eleven buffers: a view too large: 0.5 0.5 0.5 0.5
+draws: gpu a quad before the near plane, clipping off: 255 0 0 255, 0 255 0 255
+draws: gpu a quad before the near plane, clipping on: 0 255 0 255, 0 255 0 255
+draws: gpu a quad past the far plane, clipping off: 255 0 0 255, 51 102 153 255
+draws: gpu a quad past the far plane, clipping on: 51 102 153 255, 51 102 153 255
 draws: 4 frames

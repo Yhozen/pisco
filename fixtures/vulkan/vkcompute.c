@@ -3,6 +3,9 @@
 // filled from and read back through host-visible buffers), a uniform buffer, push constants and a specialization
 // constant (MUL = 3, a plain OpSpecConstant used as a multiplier). Two dispatches of 4 groups of 16 with other push
 // constants and a barrier between them; the 64 integers and their sum printed.
+// Last, a second shader (tables.comp) reads tables of constants: 64 integers. Item 62 is not printed, as the program
+// for Windows has it read rows past the tables' ends. Vulkan says that an application must not, so the oracle does not.
+// What is asked of PISCO is that the other items are right all the same.
 // The set is written through a descriptor update template (Vulkan 1.1): the two buffers' infos in a structure.
 // Then, in another submit, the storage buffer is read and written by the copies that may go through its bytes in
 // memory rather than on the GPU (PISCO keeps what the GPU wrote to memory the app cannot map on the GPU): bytes
@@ -12,6 +15,7 @@
 #include <stddef.h>
 #include "common.h"
 #include "compute_comp.h"
+#include "tables_comp.h"
 
 int main(int argc, char **argv) {
   (void)argc; (void)argv;
@@ -113,6 +117,29 @@ int main(int argc, char **argv) {
   int rest = 1;   // the words none of these wrote: as the dispatches left them
   for (int i = 0; i < 64; i++) if (!(i >= 25 && i <= 27) && !(i >= 48 && i <= 51) && !(i >= 55 && i <= 59) && ((const int32_t *)all.map)[i] != v[i]) rest = 0;
   printf("vkcompute: the rest as the dispatches left it: %s\n", rest ? "yes" : "no");
+
+  const int32_t row = 2; spec.pData = &row;
+  pc.stage.module = make_shader(tables_comp, sizeof tables_comp);
+  VkPipeline tables; check(vkCreateComputePipelines(vk.dev, VK_NULL_HANDLE, 1, &pc, 0, &tables), "vkCreateComputePipelines");
+#ifdef _WIN32
+  const int32_t from_row[2] = {3, 5000};
+#else
+  const int32_t from_row[2] = {3, 0};
+#endif
+  cb = cmd_once();
+  vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, tables);
+  vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &set, 0, 0);
+  vkCmdPushConstants(cb, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, 8, from_row);
+  vkCmdDispatch(cb, 4, 1, 1);
+  memory_barrier(cb, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+  vkCmdCopyBuffer(cb, data.buf, all.buf, 1, &whole);
+  memory_barrier(cb, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT);
+  cmd_run(cb);
+  for (int i = 0; i < 64; i++) {
+    if (i % 16 == 0) printf("vkcompute: tables");
+    if (i != 62) printf(" %d:%d", i, ((const int32_t *)all.map)[i]);
+    if (i % 16 == 15) printf("\n");
+  }
   check(vkDeviceWaitIdle(vk.dev), "vkDeviceWaitIdle");
   printf("vkcompute: done\n");
   return 0;

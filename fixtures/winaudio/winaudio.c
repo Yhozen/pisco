@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// fixtures/winaudio: the sound devices a 32-bit Windows program finds, as FMOD Ex, Miles and Bink drive them
-// (tests/run.sh winaudio). Each line it prints is a fact that does not depend on the machine's speed; a line that
+// fixtures/winaudio: the sound devices a Windows program finds, as FMOD Ex, Miles and Bink drive them
+// (tests/run.sh winaudio). Built for 32 and 64 bits; the 64-bit one leaves out COM's classes, which its
+// base does not answer. Each line it prints is a fact that does not depend on the machine's speed; a line that
 // starts with "time:" is one on the app's clock, the same on every run on a virtual clock (SW_CLOCK), which
 // tests/audio/winaudio.sh checks apart. What it plays, in this order (each tone a quarter of full scale):
 //   winmm: 4 x 100 ms at 440 Hz (CALLBACK_FUNCTION), 3 x 100 ms at 550 Hz (CALLBACK_EVENT), 2 x 100 ms at 660 Hz
@@ -15,6 +16,7 @@
 #include <msacm.h>
 #include <dsound.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define RATE 48000
@@ -115,7 +117,7 @@ static void messages(HWND hwnd, const char *name) {
     while (PeekMessageA(&m, NULL, MM_WOM_OPEN, MM_WOM_DONE, PM_REMOVE)) {
       int mine = m.hwnd == hwnd && (HWAVEOUT)m.wParam == w;
       if (m.message == MM_WOM_OPEN) strcat(seen, mine ? " OPEN" : " OPEN?");
-      if (m.message == MM_WOM_DONE) { char t[16]; snprintf(t, sizeof t, " DONE(%lu)", mine ? ((WAVEHDR *)m.lParam)->dwUser : 99); strcat(seen, t); dones++; }
+      if (m.message == MM_WOM_DONE) { char t[16]; snprintf(t, sizeof t, " DONE(%lu)", mine ? (DWORD)((WAVEHDR *)m.lParam)->dwUser : 99); strcat(seen, t); dones++; }
       if (m.message == MM_WOM_CLOSE) { strcat(seen, mine ? " CLOSE" : " CLOSE?"); closed = 1; }
     }
     if (dones == 2 && !closed) { for (int i = 0; i < 2; i++) waveOutUnprepareHeader(w, &h[i], sizeof h[i]); waveOutClose(w); dones = 3; continue; }
@@ -246,6 +248,7 @@ static void directsound(void) {
   IDirectSoundBuffer_Release(primary);
   printf("last Release of the device: %lu\n", IDirectSound8_Release(ds));
 }
+#ifndef _WIN64
 // COM's classes: DirectSound's device (initialised by the app), and Core Audio's device enumerator
 static void classes(void) {
   CoInitialize(NULL);
@@ -259,6 +262,7 @@ static void classes(void) {
   printf("CoCreateInstance(CLSID_MMDeviceEnumerator): 0x%lx\n", r);
   CoUninitialize();
 }
+#endif
 // msacm32: a codec for IMA ADPCM, which FMOD Ex would ask for a WAV file holding it
 static void acm(void) {
   struct { WAVEFORMATEX f; WORD samples; } ima = {{WAVE_FORMAT_IMA_ADPCM, 1, 22050, 11100, 512, 4, 2}, 1017};
@@ -268,11 +272,50 @@ static void acm(void) {
   HACMSTREAM s = (HACMSTREAM)1; MMRESULT r = acmStreamOpen(&s, NULL, &ima.f, &pcm, NULL, 0, 0, 0);
   printf("acmStreamOpen(IMA ADPCM to PCM): %u%s\n", r, r ? (s ? ", a handle" : ", no handle") : "");
   if (!r) acmStreamClose(s, 0);
+  DWORD size = 7; printf("without a stream, acmStreamSize: %u; without a mixer or a capture device, mixerGetDevCapsW: %u, mixerGetLineInfoW: %u, waveInMessage: %u\n",
+                         acmStreamSize(s, 512, &size, ACM_STREAMSIZEF_SOURCE), mixerGetDevCapsW(0, &(MIXERCAPSW){0}, sizeof(MIXERCAPSW)), mixerGetLineInfoW(0, &(MIXERLINEW){sizeof(MIXERLINEW)}, MIXER_OBJECTF_MIXER), waveInMessage(0, 0, 0, 0));
+}
+
+// ---- a stream: a thread fills a looping buffer while it plays, 1.5 s ahead of the play position, with 3 seconds (`stream <n>`: n) of
+// counted frames (1, 2, ... 30000, 1, ... on the left, the same below zero on the right), then with silence.
+// tests/audio/winaudio.sh finds the count in the recording ----
+static IDirectSoundBuffer8 *stream_buffer; static unsigned stream_written, stream_seconds = 3; static volatile LONG stream_done;
+static void stream_put(unsigned frames) {
+  void *p[2]; DWORD n[2];
+  if (IDirectSoundBuffer8_Lock(stream_buffer, stream_written % (2 * RATE) * 4, frames * 4, &p[0], &n[0], &p[1], &n[1], 0) != DS_OK) { printf("stream: Lock failed\n"); return; }
+  for (int k = 0; k < 2; k++) for (DWORD i = 0; p[k] && i < n[k] / 4; i++, stream_written++) {
+    short v = stream_written < stream_seconds * RATE ? (short)(stream_written % 30000 + 1) : 0;
+    ((short *)p[k])[2 * i] = v; ((short *)p[k])[2 * i + 1] = (short)-v;
+  }
+  IDirectSoundBuffer8_Unlock(stream_buffer, p[0], n[0], p[1], n[1]);
+}
+static DWORD WINAPI stream_thread(void *arg) {
+  (void)arg; unsigned long long played = 0; DWORD last = 0;
+  while (played < (stream_seconds + 1ull) * RATE) {   // (a second of the silence after it too)
+    DWORD play; IDirectSoundBuffer8_GetCurrentPosition(stream_buffer, &play, NULL);
+    play /= 4; played += (play + 2 * RATE - last) % (2 * RATE); last = play;
+    if (stream_written < played + 3 * RATE / 2) stream_put((unsigned)(played + 3 * RATE / 2 - stream_written));
+    Sleep(10);
+  }
+  InterlockedExchange(&stream_done, 1);
+  return 0;
+}
+static void stream(void) {
+  IDirectSound8 *ds; DirectSoundCreate8(NULL, &ds, NULL); IDirectSound8_SetCooperativeLevel(ds, GetDesktopWindow(), DSSCL_PRIORITY);
+  WAVEFORMATEX f = {WAVE_FORMAT_PCM, 2, RATE, RATE * 4, 4, 16, 0};
+  DSBUFFERDESC d = {0}; d.dwSize = sizeof d; d.dwFlags = DSBCAPS_GETCURRENTPOSITION2 | DSBCAPS_GLOBALFOCUS; d.dwBufferBytes = 2 * RATE * 4; d.lpwfxFormat = &f;
+  if (IDirectSound8_CreateSoundBuffer(ds, &d, (IDirectSoundBuffer **)&stream_buffer, NULL) != DS_OK) { printf("stream: no buffer\n"); return; }
+  stream_put(3 * RATE / 2);
+  IDirectSoundBuffer8_Play(stream_buffer, 0, 0, DSBPLAY_LOOPING);
+  CloseHandle(CreateThread(NULL, 0, stream_thread, NULL, 0, NULL));
+  while (!stream_done) Sleep(10);
+  IDirectSoundBuffer8_Stop(stream_buffer); IDirectSoundBuffer8_Release(stream_buffer); IDirectSound8_Release(ds);
+  printf("stream: %u frames written\n", stream_written > stream_seconds * RATE ? stream_seconds * RATE : stream_written);
 }
 
 int main(int argc, char **argv) {
-  (void)argc; (void)argv;
   setvbuf(stdout, NULL, _IONBF, 0);
+  if (argc > 1 && !strcmp(argv[1], "stream")) { if (argc > 2) stream_seconds = (unsigned)atoi(argv[2]); stream(); return 0; }
   t0 = timeGetTime();
   devices();
   formats();
@@ -288,7 +331,9 @@ int main(int argc, char **argv) {
   pause_reset();
   unsigned a = now(); Sleep(50); printf("time: Sleep(50) took %u ms of timeGetTime\n", now() - a);
   directsound();
+#ifndef _WIN64
   classes();
+#endif
   acm();
   printf("time: the end at %u ms\n", now());
   return 0;

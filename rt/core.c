@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // What every runtime needs whatever system it imitates: the log, guest memory, the virtual CPU (CPUID, the time
 // stamp counter), the search of the lifted functions, random numbers and the end of the process.
+#include <errno.h>
 #include <stdarg.h>
 #include "rt.h"
 
@@ -34,9 +35,59 @@ void rt_zero_pages(u64 at, u64 size) {
     if (any) memset((void *)(uptr)p, 0, 4096);
   }
 }
+#ifdef __wasm__
+// The one place that takes new memory, for malloc (sbrk) and for the regions below; docs/memory.md, "Who may grow the
+// memory". memory_end is the end of what was handed out. The module's memory goes on past it: when less than half of
+// RESERVE is left there, it is grown to a whole one. So a page of a request up to that half was added by an earlier
+// growth. That matters because V8 lets a thread use pages that another has just added in plain loads and stores only:
+// atomics, memory.copy and memory.fill (memcpy, memset, calloc) check against the thread's own note of the memory's
+// size, which it renews when it next calls a function, and trap until then.
+// A Linux app's process has none: it has one thread, so no other's note can be old, and a fork copies the memory whole
+// (web/kernel.mjs), which makes every page of the copy resident, the untouched ones too.
+#ifndef RESERVE_MIB   // (to measure with another: OPT="-O2 -DRESERVE_MIB=512" tools/build-app.sh)
+#ifdef GUEST_LINUX
+#define RESERVE_MIB 0
+#else
+#define RESERVE_MIB 512
+#endif
+#endif
+#define RESERVE ((u64)RESERVE_MIB << 20)
+static pthread_mutex_t end_lock = PTHREAD_MUTEX_INITIALIZER;   // (the last taken: nothing else is locked under it)
+static u64 memory_end;
+static int reach(u64 end) {   // the module's memory goes past `end`; 0 when it cannot (under end_lock)
+  static u64 refused = ~0ull;   // the lowest end the host has refused: not asked for again, only what a request needs
+  u64 have = (u64)__builtin_wasm_memory_size(0) * 65536;
+  if (end + RESERVE / 2 <= have) return 1;
+  have = (u64)__builtin_wasm_memory_grow(0, 0) * 65536;   // (the size itself: this thread's note of it may be old)
+  for (u64 more = RESERVE; more >= 65536; more /= 2) {   // near the module's most: half of the reserve, a quarter, ...
+    if (end + more / 2 <= have) return 1;
+    if (end + more >= refused) continue;
+    if (__builtin_wasm_memory_grow(0, (end + more - have) / 65536) != (uptr)-1) return 1;
+    refused = end + more;
+  }
+  return end <= have || __builtin_wasm_memory_grow(0, (end - have + 65535) / 65536) != (uptr)-1;
+}
+static u64 end_now(void) { return memory_end ? memory_end : (memory_end = (u64)__builtin_wasm_memory_size(0) * 65536); }   // (at first all there is: malloc starts with it)
+u64 rt_memory_end(void) { pthread_mutex_lock(&end_lock); u64 e = end_now(); pthread_mutex_unlock(&end_lock); return e; }
+u64 rt_memory_take(u64 size, u64 align, u64 *from) {   // whole 64 KiB pages at a multiple of `align`, or 0; *from: where the memory ended before
+  pthread_mutex_lock(&end_lock);
+  u64 start = end_now(), at = (start + align - 1) & ~(align - 1);
+  if (reach(at + size)) memory_end = at + size; else at = 0;
+  pthread_mutex_unlock(&end_lock);
+  if (from) *from = start;
+  return at;
+}
+int rt_memory_past(u64 top) {   // an image lies below `top`: nothing handed out from now on does
+  pthread_mutex_lock(&end_lock);
+  int ok = end_now() >= top || reach(top);
+  if (ok && memory_end < top) memory_end = top;
+  pthread_mutex_unlock(&end_lock);
+  return ok;
+}
+#endif
 #if defined(__wasm64__) || (defined(__wasm__) && GUEST_BITS == 64)
 #define RT_SPANS 1
-// A 64-bit app's region of 1 MiB or more (docs/memory.md) comes straight from memory.grow, above what malloc has
+// A 64-bit app's region of 1 MiB or more (docs/memory.md) comes straight from rt_memory_take, above what malloc has
 // then (malloc's sbrk takes a signed size: in wasm32 it could not give 2 GiB or more at once). Its pages are new, so
 // zero already, and cost no memory until they are touched: a reservation of gigabytes is cheap. Released, its range
 // goes on a list of free ranges, which later regions take first (first fit, merged with their neighbours). Such a
@@ -66,13 +117,30 @@ static u64 span_take(u64 size, u64 align) {   // under mem_lock
     *p = s->next; free(s);
     if (at > start) span_put(start, at - start, dirty);
     if (end > at + size) span_put(at + size, end - at - size, dirty);
+    rt_memory_seen(at, size);   // (another thread may have added it since this one last looked)
     if (dirty) rt_zero_pages(at, size);
     return at;
   }
-  u64 have = (u64)__builtin_wasm_memory_size(0) * 65536, at = (have + align - 1) & ~(align - 1);
-  if (__builtin_wasm_memory_grow(0, (at + size - have) / 65536) == (uptr)-1) return 0;
-  if (at > have) span_put(have, at - have, 0);
+  u64 from, at = rt_memory_take(size, align, &from);
+  if (at > from) span_put(from, at - from, 0);
   return at;
+}
+// The C library's sbrk, which malloc grows its heap with, for apps whose regions grow the memory too (who may grow it:
+// docs/memory.md). wasi-libc's malloc (dlmalloc, sys_alloc) starts out believing that nobody else does: it asks for
+// what is missing beside its last free block, then, when that did not follow its heap, for the rest, and takes the
+// two for one piece. A region another thread took in between would be inside malloc's heap, and both would write
+// there. So its first request is refused: from then on it asks for each piece whole ("noncontiguous"; pieces that do
+// follow each other it still joins). Then it asks sbrk(0) where the piece ends: that is the end of malloc's last piece,
+// which is not the memory's when a region came after it.
+void *sbrk(intptr_t n) {   // under malloc's lock
+  static u64 end; static int asked;
+  if (!n) return (void *)(uptr)(end ? end : rt_memory_end());
+  if (n < 0 || n & 0xFFFF) abort();   // (as the library's)
+  if (!asked) { asked = 1; return (void *)-1; }
+  u64 at = rt_memory_take((u64)n, 65536, 0);
+  if (!at) { errno = ENOMEM; return (void *)-1; }
+  end = at + (u64)n;
+  return (void *)(uptr)at;
 }
 u64 rt_span_alloc(u64 size, u64 align) {   // zeroed, 64 KiB pages; 0 when memory cannot grow so far
   if (align < 65536) align = 65536;
@@ -203,8 +271,7 @@ void rt_pc(Cpu *c, u32 pc) {
 }
 
 // ---- the virtual CPU: what CPUID reports decides which code paths an app takes ----
-// (weak: a machine's runtime, rt/microvm-x64, has its own CPU)
-__attribute__((weak)) void rt_cpuid(Cpu *c) {
+void rt_cpuid(Cpu *c) {
   u32 leaf = (u32)R[RAX], sub = (u32)R[RCX], a = 0, b = 0, d = 0, cx = 0;
   (void)sub;
   switch (leaf) {
@@ -239,6 +306,7 @@ __attribute__((weak)) u64 rt_rdtsc(void) { return rt_clock_held() ? rt_uptime_us
 HOST("exit") __attribute__((noreturn)) void host_exit(u32 code);
 void (*rt_exit_hook)(void);
 __attribute__((weak)) void vfs_sync_open(void) {}   // rt/vfs.c, where a runtime has it: files still open are saved
-void rt_exit_process(u32 code) { void (*hook)(void) = rt_exit_hook; rt_exit_hook = 0; if (hook) hook(); vfs_sync_open(); host_exit(code); }
+__attribute__((weak)) void rt_registry_sync(void) {}   // rt/windows/registry.c: what the app changed in the registry is kept
+void rt_exit_process(u32 code) { void (*hook)(void) = rt_exit_hook; rt_exit_hook = 0; if (hook) hook(); vfs_sync_open(); rt_registry_sync(); host_exit(code); }
 
 u64 rt_random64(void) { u64 v = 0; arc4random_buf(&v, sizeof v); return v; }

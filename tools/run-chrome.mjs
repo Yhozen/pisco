@@ -18,9 +18,8 @@
 //   what the app stored survives), with KEYS2 for the new page; CHROME_PROFILE=<folder> keep the browser's profile
 //   there (OPFS: what apps stored) and use it again next time, with PORT=<n> for the same origin (OPFS is per origin);
 //   SCREENSHOT=<out.png> the page as it is when the app ends (an app that prints: its text, in the page's colours);
-//   TYPE=<text> typed into the page as key presses after TYPE_AT seconds (default 5), a newline as Enter (a machine's
-//   console, rt/microvm-x64); TAPS=<s>:<x>,<y>;... clicks at those times, at those points of the app's screen (its
-//   own pixels; an Android app takes a click as a touch); PRESS=<s>:<key>;... keys pressed at those times, by name
+//   TYPE=<text> typed into the page as key presses after TYPE_AT seconds (default 5), a newline as Enter; TAPS=<s>:<x>,<y>;... clicks at those times, at those points of the app's screen (its
+//   own pixels; a React Native app takes a click as a touch); PRESS=<s>:<key>;... keys pressed at those times, by name
 //   SHOTS_AT=<s>,<s>... screenshots of the page at those times (SHOTS=<path prefix>: <prefix>-<s>.png);
 //   INPUT=<json> real input for the page, [[s, method, params], ...]: DevTools protocol commands (Input.dispatchKeyEvent,
 //   Input.dispatchMouseEvent, Runtime.evaluate, Page.captureScreenshot: <SHOTS>-input-<s>.png, ...) sent that many seconds after the first console line that matches
@@ -31,14 +30,17 @@
 //   GPU=host: WebGPU on the machine's own GPU instead of SwiftShader (a Mac's Metal: frames a second as a person gets them)
 //   CPU_PROFILE=<prefix> CPU_PROFILE_AT=<from>,<to> (s): the page's workers profiled between those times (V8's
 //   sampler), each into <prefix>-<n>.cpuprofile (Chrome's DevTools opens it), and the functions with the most samples
-//   printed (where a machine's worker spends its time)
+//   printed (where the app's worker spends its time)
 //   SW_GPU_CAPTURE=<folder under out/>: the page's GPU capture (web/gpu/capture.js) written there, with the frame it
 //   ends on as <shots>/gpu-capture.png (SW_GPU_CAPTURE_FROM or SW_GPU_CAPTURE_AT, SW_GPU_CAPTURE_FRAMES: which frames)
+//   WORKERS=1: the page's workers as Chrome counts them, said at the end ("workers: <n> started, <n> at once at most, <n>
+//   at the end")
 //   NET=1: what the page and its workers fetched, said at the end ("network: <requests> requests, <bytes> bytes")
 //   PIPELINES=<file>: the GPU back end's pipelines' record (web/gpu/pipelines.js: this run's pipeline keys, with those of
 //   the runs before it in the profile's OPFS) written there when the app ends: what a recipe's `[shaders] pipelines` ships
 //   STEER=1: Chrome's DevTools port is printed when the page is there ("steer: DevTools port <n>"): tools/steer.mjs
 //   sends the open app keys and mouse and takes pictures step by step, tools/where.mjs samples its threads
+//   (Chrome is started so that its page stays in the foreground when the display sleeps: a run's speed does not depend on it)
 //   CHROME_ARGS=<flags> more for Chrome (`--disable-extensions`: a browser whose installed extensions get in the way of
 //   the workers' synchronous requests, which then fail with a NetworkError); CHROME_LOG=1 Chrome's own log on stderr
 import { spawn } from 'node:child_process'; import path from 'node:path'; import fs from 'node:fs'; import os from 'node:os'; import net from 'node:net';
@@ -81,30 +83,84 @@ const gpuFlags = process.env.GPU === 'host' ? ['--enable-unsafe-webgpu', '--auto
   : ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader', '--enable-unsafe-swiftshader', '--use-angle=swiftshader', '--use-gl=angle', '--autoplay-policy=no-user-gesture-required'];
 // Chrome: google-chrome on Linux, the app's binary on macOS, or CHROME=<path>
 const chromeBin = process.env.CHROME || (process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'google-chrome');
-const chrome = spawn(chromeBin, ['--headless=new', `--remote-debugging-port=${dbg}`, `--user-data-dir=${profile}`, '--no-first-run', '--no-sandbox', '--window-size=1100,720', ...gpuFlags, ...(process.env.CHROME_LOG ? ['--enable-logging=stderr', '--v=0'] : []), ...(process.env.CHROME_ARGS ? process.env.CHROME_ARGS.split(' ') : []), 'about:blank'], { stdio: process.env.CHROME_LOG ? ['ignore', 'ignore', 'inherit'] : 'ignore' });
+// On Linux Chrome makes folders of its own in the temporary folder (its lock's socket, a fetcher's), and leaves them when a
+// signal ends it: they go into the temporary profile, and with it. Not where the socket's path would be too long (107 bytes)
+const chromeTmp = process.platform === 'linux' && !keepProfile && profile.length < 60 ? path.join(profile, 'tmp') : null;
+if (chromeTmp) fs.mkdirSync(chromeTmp);
+// The page stays in the foreground: when the display goes to sleep or the screen is locked, Chrome on macOS calls every
+// window hidden, stops the page's frames, slows its timers and gives its process a background priority (measured: a
+// worker's loop at a third of its speed, a game at 8 frames a second where it had 38, with no line about it anywhere).
+// The first flag keeps the page visible, the second keeps the priority if something else hides it.
+const foreground = ['--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'];
+const chrome = spawn(chromeBin, ['--headless=new', `--remote-debugging-port=${dbg}`, `--user-data-dir=${profile}`, '--no-first-run', '--no-sandbox', '--window-size=1100,720', ...foreground, ...gpuFlags, ...(process.env.CHROME_LOG ? ['--enable-logging=stderr', '--v=0'] : []), ...(process.env.CHROME_ARGS ? process.env.CHROME_ARGS.split(' ') : []), 'about:blank'], { env: chromeTmp ? { ...process.env, TMPDIR: chromeTmp } : process.env, stdio: process.env.CHROME_LOG ? ['ignore', 'ignore', 'inherit'] : 'ignore' });
+const chromeEnded = new Promise((r) => chrome.once('exit', r));
+const OPENED = 'the page was opened';
+const fetched = { requests: 0, bytes: 0 };   // (NET)
+const live = { started: 0, now: 0, most: 0 };   // (WORKERS: the page's workers)
 let ending = false;
 const done = async (code) => {
   if (ending) return; ending = true;
+  if (process.env.WORKERS) console.log(`workers: ${live.started} started, ${live.most} at once at most, ${live.now} at the end`);
   if (process.env.NET) console.log(`network: ${fetched.requests} requests, ${fetched.bytes} bytes`);
   if (capture) { try { console.log(await (await fetch(`http://127.0.0.1:${port}/capture/end`, { method: 'POST' })).text()); } catch (e) { console.error(`capture: ${e.message}`); } }
   chrome.kill(); server?.kill();
-  if (keepProfile) await new Promise((r) => (chrome.exitCode !== null ? r() : chrome.on('exit', r)));   // the profile is written when Chrome ends
-  else try { fs.rmSync(profile, { recursive: true, force: true }); } catch {}
+  // Chrome writes its profile while it ends: a kept one is whole only then, and a temporary one deleted before that came
+  // back. One whose profile is not kept has 10 s for it
+  const slow = keepProfile ? null : setTimeout(() => chrome.kill('SIGKILL'), 10000);
+  await chromeEnded; clearTimeout(slow); removeProfile();
   leave(code);
 };
-setTimeout(() => { console.error('timed out'); done(124); }, +(process.env.TIMEOUT || 600) * 1000);
-// ended from outside (a test that has seen enough, Ctrl-C): Chrome and the server end with it, not after it
-for (const [signal, code] of [['SIGTERM', 143], ['SIGINT', 130]]) process.on(signal, () => done(code));
+// Its helpers end a moment after it, and may still write: tried again until the folder is gone, 2 s at most. (Not with
+// rmSync's own maxRetries: it gave up at times while another process made and took away files there)
+const removeProfile = () => {
+  for (const end = Date.now() + 2000; !keepProfile;) {
+    let why = 'it came back'; try { fs.rmSync(profile, { recursive: true, force: true }); } catch (e) { why = e.message; }
+    if (!fs.existsSync(profile)) return;
+    if (Date.now() > end) { console.error(`run-chrome: ${profile} is left: ${why}`); return; }
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+  }
+};
+// However this program ends (an error nobody caught, say), its Chrome does not outlive it: this one, by its handle, no other
+process.on('exit', () => { if (chrome.exitCode === null && chrome.signalCode === null) { chrome.kill('SIGKILL'); removeProfile(); } });
+// Nobody reads the output any more (`| head`): the next line is an error, and the run ends as at a signal
+for (const out of [process.stdout, process.stderr]) out.on('error', () => done(141));
+// how far the run got, for one that TIMEOUT ends: a page that hangs otherwise leaves nothing to look at
+let stage = 'Chrome does not answer', lastLine = null;
+setTimeout(async () => {
+  // (the address Chrome says its page is at: about:blank still, or ours)
+  const at = stage !== OPENED ? '' : await fetch(`http://127.0.0.1:${dbg}/json`, { signal: AbortSignal.timeout(5000) }).then((r) => r.json()).then((t) => `the page is at ${t.find((x) => x.id === page.id)?.url ?? 'no address: it is gone'}`, (e) => `Chrome does not say where the page is (${e.name})`);
+  console.error(`timed out: ${stage}${stage === OPENED ? `${lastLine === null ? ', and printed nothing' : `; its last line: ${lastLine}`}; Page.navigate: ${navigated ?? 'no answer'}; ${at}` : ''}`); done(124);
+}, +(process.env.TIMEOUT || 600) * 1000);
+// ended from outside (a test that has seen enough, Ctrl-C, a closed terminal): Chrome and the server end with it, not after it
+for (const [signal, code] of [['SIGTERM', 143], ['SIGINT', 130], ['SIGHUP', 129]]) process.on(signal, () => done(code));
 if (process.env.DURATION) setTimeout(() => { console.log(`stopping after ${process.env.DURATION} s`); done(0); }, +process.env.DURATION * 1000);
-let targets;
-for (let i = 0; i < 100 && !targets; i++) { await new Promise((r) => setTimeout(r, 200)); try { targets = await (await fetch(`http://127.0.0.1:${dbg}/json`)).json(); } catch {} }
-const page = targets.find((t) => t.type === 'page');
+// Chrome's DevTools answer before it has a page: asked until one of its targets is a page, 60 s at most (a page that is
+// there at once is found at the first answer, as before)
+let page;
+for (let i = 0; i < 300 && !page; i++) {
+  await new Promise((r) => setTimeout(r, 200));
+  try { const targets = await (await fetch(`http://127.0.0.1:${dbg}/json`)).json(); stage = 'Chrome has no page'; page = targets.find((t) => t.type === 'page'); } catch {}
+}
+if (!page) { console.error(`run-chrome: ${stage} after 60 s`); await done(1); }
 if (process.env.STEER) console.log(`steer: DevTools port ${dbg}`);   // (for tools/steer.mjs and tools/where.mjs)
-const ws = new WebSocket(page.webSocketDebuggerUrl);
+const ws = new WebSocket(page.webSocketDebuggerUrl); stage = "Chrome's page does not answer";
 let traceFd = 0, traceN = 0;
 let id = 0, url = '', shotId = 0, exitCode = 0, pipelinesAsked = false; const timed = new Map(); const send = (method, params = {}) => ws.send(JSON.stringify({ id: ++id, method, params }));
 const replies = new Map(); const ask = (method, params = {}) => new Promise((resolve) => { replies.set(id + 1, resolve); send(method, params); });   // (a call whose answer is wanted)
-const workers = [], profiled = new Map(), fetched = { requests: 0, bytes: 0 };
+// The page opened, and what Chrome answers: the loader's id once the server's answer has begun, or an error. A loader's id
+// is said only when the run times out; an error, no answer in 10 s and an answer after that are said at once. The page is
+// not opened again: that would hide why it did not open.
+let navigated = null;
+const navigate = async () => {
+  navigated = null; const t0 = Date.now(), secs = () => ((Date.now() - t0) / 1000).toFixed(1);
+  const late = setTimeout(() => console.error('run-chrome: Page.navigate: no answer from Chrome in 10 s'), 10000);
+  const answer = ask('Page.navigate', { url }); stage = OPENED;
+  const { result, error } = await answer; clearTimeout(late);
+  const failed = error?.message ?? result?.errorText;
+  navigated = `${failed ? `error ${failed}` : `loader ${result?.loaderId}`} after ${secs()} s`;
+  if (failed || Date.now() - t0 >= 10000) console.error(`run-chrome: Page.navigate: ${navigated}`);
+};
+const workers = [], profiled = new Map();
 ws.onmessage = (e) => {
   const m = JSON.parse(e.data);
   // NET: each worker's requests too (a worker the page's worker starts as well: attached in turn)
@@ -113,6 +169,8 @@ ws.onmessage = (e) => {
     ws.send(JSON.stringify({ id: ++id, sessionId: sid, method: 'Network.enable' }));
     ws.send(JSON.stringify({ id: ++id, sessionId: sid, method: 'Target.setAutoAttach', params: { autoAttach: true, waitForDebuggerOnStart: false, flatten: true } }));
   }
+  if (m.method === 'Target.attachedToTarget') { live.started++; live.most = Math.max(live.most, ++live.now); }
+  if (m.method === 'Target.detachedFromTarget') live.now--;
   if (m.method === 'Network.requestWillBeSent') fetched.requests++;
   if (m.method === 'Network.loadingFinished') fetched.bytes += m.params.encodedDataLength || 0;
   // CPU_PROFILE: each worker as it starts, then its profile
@@ -134,7 +192,7 @@ ws.onmessage = (e) => {
     const x = s.match(/^pisco exit (-?\d+)$/);
     if (x && process.env.PIPELINES && !pipelinesAsked) { pipelinesAsked = true; ask('Runtime.evaluate', { expression: 'window.swPipelines ? window.swPipelines() : ""', returnByValue: true }).then((r) => { const t = r.result?.result?.value || ''; fs.writeFileSync(process.env.PIPELINES, t); console.log(`pipelines: ${Math.max(0, t.split("\n").length - 2)} in ${process.env.PIPELINES}`); ws.onmessage({ data: e.data }); }); return; }
     if (x && process.env.SCREENSHOT) { shotId = ++id; exitCode = +x[1]; ws.send(JSON.stringify({ id: shotId, method: 'Page.captureScreenshot', params: { format: 'png', captureBeyondViewport: true } })); }
-    else if (x) done(+x[1]); else console.log(s);
+    else if (x) done(+x[1]); else { lastLine = s.trimEnd().split('\n').at(-1); console.log(s); }
     if (inputAfter && inputAfter.test(s)) { inputAfter = null; playInput(); }
   }
   if (replies.has(m.id)) { replies.get(m.id)(m); replies.delete(m.id); }
@@ -152,10 +210,12 @@ const playInput = () => { for (const [t, method, params] of JSON.parse(process.e
   if (method === 'Page.captureScreenshot') timed.set(id + 1, `${process.env.SHOTS || 'shot'}-input-${t}.png`);   // saved as SHOTS_AT's are
   send(method, params);
 }, t * 1000); };
-ws.onopen = () => {
+ws.onopen = async () => {
   send('Runtime.enable'); send('Inspector.enable');
   if (process.env.NET) { send('Network.enable'); send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }); }
-  if (process.env.INIT_SCRIPT) { send('Page.enable'); send('Page.addScriptToEvaluateOnNewDocument', { source: process.env.INIT_SCRIPT }); }
+  if (process.env.WORKERS) send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
+  // (answered before the page is opened: a page opened at once came without the script in 10 of 16 runs)
+  if (process.env.INIT_SCRIPT) { await ask('Page.enable'); await ask('Page.addScriptToEvaluateOnNewDocument', { source: process.env.INIT_SCRIPT }); }
   if (process.env.CPU_PROFILE) {
     send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
     const [from, to] = (process.env.CPU_PROFILE_AT || '30,60').split(',').map(Number);
@@ -163,7 +223,7 @@ ws.onopen = () => {
     setTimeout(() => { workers.forEach((sid, n) => { profiled.set(++id, n); ws.send(JSON.stringify({ id, sessionId: sid, method: 'Profiler.stop' })); }); }, to * 1000);
   }
   url = given || replayDir && `http://127.0.0.1:${port}/browser/replay.html?cap=/files/0/${settings.map(([k, v]) => `&${k}=${encodeURIComponent(v)}`).join('')}${process.env.PAGE ? '&' + process.env.PAGE : ''}` || `http://127.0.0.1:${port}/${tree ? `play/${version}/` : 'browser/index.html'}?${tree ? `app=${encodeURIComponent(app)}&autostart=1` : image ? 'image=/files/0/' : `wasm=/files/0/${path.basename(wasm)}&exe=/files/1/${path.basename(exe)}`}&args=${encodeURIComponent(args.join(' '))}${process.env.SW_TRACE ? `&trace=${process.env.SW_TRACE}` : ''}${capture ? '&capture=1' : ''}${settings.map(([k, v]) => `&${k}=${encodeURIComponent(v)}`).join('')}${process.env.PAGE ? '&' + process.env.PAGE : ''}`;
-  send('Page.navigate', { url });
+  navigate();
   if (process.env.TRACE) {
     const [at, len] = (process.env.TRACE_AT || '30,10').split(',').map(Number);
     setTimeout(() => { traceFd = fs.openSync(process.env.TRACE, 'w'); fs.writeSync(traceFd, '{"traceEvents":[\n');
@@ -182,7 +242,7 @@ ws.onopen = () => {
       for (const type of ['mousePressed', 'mouseReleased']) await ask('Input.dispatchMouseEvent', { type, x: cx, y: cy, button: 'left', clickCount: 1 });
     }, +t * 1000);
   }
-  // PRESS=<s>:<key>;...: a key pressed at that time, by its name (Escape: an Android app's Back)
+  // PRESS=<s>:<key>;...: a key pressed at that time, by its name (Escape: a React Native app's Back)
   for (const p of (process.env.PRESS || '').split(';').filter(Boolean)) {
     const [t, key] = p.split(':');
     setTimeout(() => { send('Input.dispatchKeyEvent', { type: 'keyDown', key }); send('Input.dispatchKeyEvent', { type: 'keyUp', key }); }, +t * 1000);
@@ -194,7 +254,7 @@ ws.onopen = () => {
   if (process.env.RELOAD_AT) setTimeout(async () => {
     console.log('reloading the page');
     if (capture) await fetch(`http://127.0.0.1:${port}/capture/mark`, { method: 'POST', body: JSON.stringify({ label: 'reload', time: Date.now() }) }).catch(() => {});
-    send('Page.navigate', { url });
+    navigate();
     if (process.env.KEYS2) setTimeout(() => send('Runtime.evaluate', { expression: `window.swKeys && window.swKeys(${process.env.KEYS2})` }), 3000);
   }, +process.env.RELOAD_AT * 1000);
 };

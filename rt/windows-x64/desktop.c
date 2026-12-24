@@ -30,6 +30,24 @@ IMP(user32, GetSystemMetrics) {
   }
 }
 IMP(user32, GetSystemMetricsForDpi) { imp_user32_GetSystemMetrics(c); }
+
+// ---- which windows there are: Bink looks for its program's window this way before it opens DirectSound ----
+// The app's window is the top one, and no other lies next to it. The desktop's own is a handle that is no window here
+void imp_user32_GetForegroundWindow(Cpu *c); void imp_user32_IsWindow(Cpu *c); void imp_user32_GetWindowLongPtrW(Cpu *c);
+IMP(user32, GetDesktopWindow) { RET(0x10010); }
+IMP(user32, GetTopWindow) { if (ARG(0)) { RET(0); return; } imp_user32_GetForegroundWindow(c); }
+IMP(user32, GetWindow) { RET(0); }
+// (hwnd, DWORD *process): the window's thread is taken to be the program's first, since window.c does not note which
+// thread made it; the process is GetCurrentProcessId's
+IMP(user32, GetWindowThreadProcessId) {
+  u64 out = ARG(1); imp_user32_IsWindow(c);
+  if (!R[RAX]) { SET_LAST_ERROR(1400); return; }   // ERROR_INVALID_WINDOW_HANDLE
+  if (out) M32(out) = 4;
+  RET(rt_main_thread->id);
+}
+IMP(user32, GetWindowLongPtrA) { imp_user32_GetWindowLongPtrW(c); }
+IMP(user32, GetWindowLongA) { imp_user32_GetWindowLongPtrW(c); R[RAX] = (u32)R[RAX]; }
+
 // The screen, for rt/gdk/window.c: where a window is maximised, and the largest a framed window becomes
 void rt_window_screen(s32 *w, s32 *h) { *w = SCREEN_W; *h = SCREEN_H; }
 // and for DXGI (rt/windows/dxgi_swapchain.c): the screen user32 tells of is the adapter's one output, with its modes,
@@ -132,6 +150,14 @@ IMP(user32, GetClipCursor) { if (!ARG(0)) { RET(0); return; } pthread_mutex_lock
 IMP(user32, SetCursorPos) {
   pthread_mutex_lock(&input_lock); cursor_x = (s32)ARG(0); cursor_y = (s32)ARG(1); cursor_placed = 1; cursor_clamp(); pthread_mutex_unlock(&input_lock);
   RET(1);
+}
+// (flags, dx, dy, wheel, extra): a program moves the mouse itself. A motion by (dx, dy) moves the cursor; it is not sent
+// on as a message or as raw input, and a button, the wheel or an absolute place is not done and said so. Rise of the
+// Tomb Raider's window calls it with a motion of 0, 0 as it becomes active, after it set the cursor where it was
+IMP(user32, mouse_event) {
+  u32 flags = (u32)ARG(0);
+  if (flags & ~1u) { static u32 said; if (!(said & flags)) { said |= flags; rt_log("mouse_event: flags 0x%x are not done", flags); } return; }
+  if (flags & 1) { pthread_mutex_lock(&input_lock); cursor_x += (s32)ARG(1); cursor_y += (s32)ARG(2); cursor_clamp(); pthread_mutex_unlock(&input_lock); }
 }
 IMP(user32, SetCursor) { RET(0); }
 // Physical and logical points are the same: the process sees the screen at 96 DPI, unscaled
@@ -377,8 +403,34 @@ IMP(user32, GetRawInputBuffer) {
   if (!count && first) { M32(size) = first; SET_LAST_ERROR(122); RET(~0u); return; }   // ERROR_INSUFFICIENT_BUFFER
   RET(count);
 }
-// (lParam's scan code, buffer, size): the key's name, from its scan code: not known, an empty name
-IMP(user32, GetKeyNameTextW) { if (ARG(2)) M16(ARG(1)) = 0; RET(0); }
+// (lParam: the scan code in bits 16 to 23, extended in 24, 25: left or right does not matter; buffer, its size): the
+// key's name as the US layout has it (kbdus.dll): a character's key by that character, the others by these. The
+// length, 0 for a key without a name. A game shows it where it tells the player what to press
+static const char *key_name(u32 lp, char one[2]) {
+  static const char *const plain[128] = {
+    [0x01] = "Esc", [0x0E] = "Backspace", [0x0F] = "Tab", [0x1C] = "Enter", [0x1D] = "Ctrl", [0x2A] = "Shift", [0x36] = "Right Shift", [0x37] = "Num *", [0x38] = "Alt", [0x39] = "Space",
+    [0x3A] = "Caps Lock", [0x3B] = "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "Pause", "Scroll Lock", "Num 7", "Num 8", "Num 9", "Num -", "Num 4", "Num 5", "Num 6", "Num +", "Num 1", "Num 2", "Num 3", "Num 0", "Num Del", "Sys Req",
+    [0x57] = "F11", "F12"};
+  static const char *const extended[128] = {
+    [0x1C] = "Num Enter", "Right Ctrl", [0x35] = "Num /", [0x37] = "Prnt Scrn", "Right Alt", [0x45] = "Num Lock", "Break", "Home", "Up", "Page Up", [0x4B] = "Left", [0x4D] = "Right", [0x4F] = "End", "Down", "Page Down", "Insert", "Delete",
+    [0x5B] = "Left Windows", "Right Windows", "Application"};
+  u32 scan = lp >> 16 & 0xFF, ext = lp >> 24 & 1; if (scan > 0x7F) return 0;
+  if ((lp >> 25 & 1) && scan == 0x36) scan = 0x2A;
+  if ((lp >> 25 & 1) && (scan == 0x1D || scan == 0x38)) ext = 0;
+  if (ext ? extended[scan] != 0 : plain[scan] != 0) return ext ? extended[scan] : plain[scan];
+  u32 ch = ext ? 0 : input_char_of(scan, 0, 0); if (ch <= ' ' || ch > '~') return 0;
+  one[0] = (char)(ch >= 'a' && ch <= 'z' ? ch - 32 : ch); one[1] = 0; return one;
+}
+static u64 key_name_text(Cpu *c, int wide) {
+  char one[2]; const char *n = key_name((u32)ARG(0), one); u64 to = ARG(1); s32 room = (s32)ARG(2);
+  if (!to || room <= 0) return 0;
+  u32 len = n ? (u32)strlen(n) : 0; if (len > (u32)room - 1) len = (u32)room - 1;
+  for (u32 i = 0; i <= len; i++) { u8 ch = i < len ? (u8)n[i] : 0; if (wide) M16(to + 2 * i) = ch; else M8(to + i) = ch; }
+  if (!n) SET_LAST_ERROR(87);
+  return len;
+}
+IMP(user32, GetKeyNameTextW) { RET(key_name_text(c, 1)); }
+IMP(user32, GetKeyNameTextA) { RET(key_name_text(c, 0)); }
 // The keyboard layout: one, US English (HKL 0x04090409), whose keys are rt/input.c's
 IMP(user32, GetKeyboardLayout) { RET(0x04090409); }
 // (BYTE[256]): each virtual key's state, 0x80 when it is down (the toggles' low bits are not kept)
@@ -790,13 +842,18 @@ IMP(kernel32, SetThreadExecutionState) {
 }
 
 // ---- the machine ----
-// The system's folder (GetSystemDirectoryW(buffer, size in characters)): the base's C:\WINDOWS\System32, as Windows
-// writes it. Its length, or the size it needs with its terminator when the buffer is too small
-IMP(kernel32, GetSystemDirectoryW) {
-  static const char dir[] = "C:\\WINDOWS\\system32"; u32 n = sizeof dir - 1;
+// The system's folder and Windows' own (GetSystemDirectoryW(buffer, size in characters)): the base's C:\WINDOWS\System32, as
+// Windows writes it. Its length, or the size it needs with its terminator when the buffer is too small
+static void folder(Cpu *c, const char *dir, int wide) {
+  u32 n = (u32)strlen(dir);
   if (!ARG(0) || (u32)ARG(1) < n + 1) { RET(n + 1); return; }
-  put_wide(ARG(0), dir, n + 1); RET(n);
+  if (wide) put_wide(ARG(0), dir, n + 1); else strcpy(GSTR(ARG(0)), dir);
+  RET(n);
 }
+IMP(kernel32, GetSystemDirectoryA) { folder(c, "C:\\WINDOWS\\system32", 0); }
+IMP(kernel32, GetSystemDirectoryW) { folder(c, "C:\\WINDOWS\\system32", 1); }
+IMP(kernel32, GetWindowsDirectoryA) { folder(c, "C:\\WINDOWS", 0); }
+IMP(kernel32, GetWindowsDirectoryW) { folder(c, "C:\\WINDOWS", 1); }
 // MEMORYSTATUSEX: 8 GB, most of it free; the 128 TB address space of 64-bit Windows
 IMP(kernel32, GlobalMemoryStatusEx) {
   u64 p = ARG(0); if (M32(p) != 64) { SET_LAST_ERROR(87); RET(0); return; }
@@ -900,14 +957,21 @@ IMP(shell32, SHCreateDirectoryExW) {
   }
   free(p); SET_LAST_ERROR(e); RET(e);
 }
+IMP(kernel32, GetTempPathA) { const char *t = "T:\\"; u32 n = (u32)ARG(0); if (n <= strlen(t)) { RET(strlen(t) + 1); return; } strcpy(GSTR(ARG(1)), t); RET(strlen(t)); }
+// A user's folder is there before any program asks for it: an app makes its own below it with CreateDirectoryW, which does
+// not make the ones above
+static void known_folder_made(const char *f) {
+  char p[260]; for (const char *s = f; (s = strchr(s + 1, '\\'));) { snprintf(p, sizeof p, "%.*s", (int)(s - f), f); if (strlen(p) > 2) vfs_mkdir(p); }
+  vfs_mkdir(f);
+}
 // (folder id, flags, token, &path): the path in memory CoTaskMemFree gives back
 IMP(shell32, SHGetKnownFolderPath) {
   const char *f = known_folder(M32(ARG(0)));
   if (!f) { MP(ARG(3)) = 0; RET(0x80070002u); return; }   // HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)
-  MP(ARG(3)) = (uptr)rt_widen_guest(f); RET(0);
+  known_folder_made(f); MP(ARG(3)) = (uptr)rt_widen_guest(f); RET(0);
 }
-// (window, CSIDL with flags, token, flags, path[MAX_PATH]): the folders known_folder has, by their CSIDL;
-// CSIDL_FLAG_CREATE (0x8000) makes the folder
+// (window, CSIDL with flags, token, flags, path[MAX_PATH]): the folders known_folder has, by their CSIDL, each there
+// already, so CSIDL_FLAG_CREATE (0x8000) changes nothing
 IMP(shell32, SHGetFolderPathW) {
   u32 id;
   switch ((u32)ARG(1) & 0xFF) {
@@ -916,7 +980,7 @@ IMP(shell32, SHGetFolderPathW) {
   default: M16(ARG(4)) = 0; RET(E_INVALIDARG); return;
   }
   const char *f = known_folder(id);
-  if ((u32)ARG(1) & 0x8000) { char p[260]; for (const char *s = f; (s = strchr(s + 1, '\\'));) { snprintf(p, sizeof p, "%.*s", (int)(s - f), f); if (strlen(p) > 2) vfs_mkdir(p); } vfs_mkdir(f); }
+  known_folder_made(f);
   put_wide(ARG(4), f, 260); RET(0);
 }
 IMP(rpcrt4, UuidCreate) { // a random (version 4) UUID, as CoCreateGuid's: RPC_S_OK
@@ -937,7 +1001,7 @@ u32 rt_registry_query(const char *path, const char *name, u64 type, u64 data, u6
 IMP(shlwapi, SHRegGetUSValueA) {
   const char *sub = ARG(0) ? GSTR(ARG(0)) : "", *name = ARG(1) ? GSTR(ARG(1)) : "";
   u32 err = 2; int keys = 0;
-  for (int i = ARG(5) ? 1 : 0; i < 2 && err; i++) {
+  for (int i = (u32)ARG(5) ? 1 : 0; i < 2 && err; i++) {
     char path[1024]; int found; snprintf(path, sizeof path, "%s\\%s", i ? "HKEY_LOCAL_MACHINE" : "HKEY_CURRENT_USER", sub);
     err = rt_registry_query(path, name, ARG(2), ARG(3), ARG(4), &found); keys |= found;
   }
@@ -1021,13 +1085,15 @@ IMP(kernel32, TerminateJobObject) { SET_LAST_ERROR(6); RET(0); }
 // The environment is empty (GetEnvironmentVariableW finds nothing): its block is the two zeros that end it
 IMP(kernel32, GetEnvironmentStringsW) { RET((uptr)calloc(1, 4)); }
 IMP(kernel32, FreeEnvironmentStringsW) { free((void *)GP(ARG(0))); RET(1); }
+IMP(kernel32, GetEnvironmentStrings) { RET((uptr)calloc(1, 4)); }
+IMP(kernel32, FreeEnvironmentStringsA) { free((void *)GP(ARG(0))); RET(1); }
 IMP(kernel32, SetEnvironmentVariableW) { RET(1); }   // accepted, not kept
 IMP(kernel32, SetHandleInformation) { RET(1); }
 IMP(kernel32, ReadConsoleW) { SET_LAST_ERROR(6); RET(0); }   // there is no console to read
 IMP(kernel32, FreeLibraryAndExitThread) { rt_thread_exit(c, (u32)ARG(1)); }   // the library stays
 
 // ---- what this machine does not have, answered as Windows answers when it is not there, so the caller's fallback
-// runs: other processes, pipes, completion ports, change notifications for folders, links, the
+// runs: other processes, pipes, change notifications for folders, links, the
 // thread pool's timers and waits, other threads' contexts and the toolhelp list of threads ----
 IMP(kernel32, CreateProcessW) { char *n = ARG(1) ? rt_narrow(GWSTR(ARG(1))) : ARG(0) ? rt_narrow(GWSTR(ARG(0))) : strdup(""); rt_log("kernel32: CreateProcess \"%s\": other programs are not started", n); free(n); SET_LAST_ERROR(2); RET(0); }
 IMP(kernel32, GetExitCodeProcess) { SET_LAST_ERROR(6); RET(0); }
@@ -1042,12 +1108,13 @@ IMP(kernel32, CreatePipe) { SET_LAST_ERROR(50); RET(0); }
 // (ERROR_NOT_SUPPORTED) rather than block the thread for ever; reads and writes find no client (ERROR_PIPE_LISTENING)
 enum { PIPE_FD = -3 };
 IMP(kernel32, CreateNamedPipeW) {   // (name, open mode, pipe mode, instances, out size, in size, timeout, security)
-  Object *o = rt_object_new(OBJ_FILE); o->fd = PIPE_FD;
+  Object *o = rt_object_new(OBJ_FILE); o->fd = PIPE_FD; if ((u32)ARG(1) & 0x40000000) o->modes = FILE_OVERLAPPED;
   char *n = rt_narrow(GWSTR(ARG(0))); snprintf(o->name, sizeof o->name, "%s", n); free(n);
   RET(rt_handle_new(o));
 }
 IMP(kernel32, ConnectNamedPipe) {   // (pipe, OVERLAPPED *)
   Object *o = rt_handle_get(ARG(0)); if (!o || o->type != OBJ_FILE || o->fd != PIPE_FD) { SET_LAST_ERROR(6); RET(0); return; }
+  if (ARG(1)) MP(ARG(1)) = 0x103;   // STATUS_PENDING, which GetOverlappedResult reads
   SET_LAST_ERROR(ARG(1) ? 997 : 50); RET(0);   // ERROR_IO_PENDING, ERROR_NOT_SUPPORTED
 }
 // (pipe, buffer, size, &read, &available, &left): a named pipe with no client, ERROR_BAD_PIPE (Wine's answer for a
@@ -1056,10 +1123,6 @@ IMP(kernel32, PeekNamedPipe) {
   Object *o = rt_handle_get(ARG(0)); int named = o && o->type == OBJ_FILE && o->fd == PIPE_FD;
   SET_LAST_ERROR(named ? 230 : 6); RET(0);
 }
-IMP(kernel32, CreateIoCompletionPort) { SET_LAST_ERROR(50); RET(0); }
-IMP(kernel32, GetQueuedCompletionStatus) { SET_LAST_ERROR(6); RET(0); }
-IMP(kernel32, PostQueuedCompletionStatus) { SET_LAST_ERROR(6); RET(0); }
-IMP(kernel32, GetOverlappedResult) { SET_LAST_ERROR(6); RET(0); }
 IMP(kernel32, CancelIo) { SET_LAST_ERROR(6); RET(0); }
 // no device answers a control code: ERROR_INVALID_FUNCTION, as a file system does for one it does not know
 IMP(kernel32, DeviceIoControl) { SET_LAST_ERROR(1); RET(0); }

@@ -13,9 +13,9 @@ const pisco = process.env["PISCO_LOCAL"] ?? "http://127.0.0.1:7472";
 
 // PISCO answers its own origin only (docs/spec/local.md): the request goes as from a page of it.
 const fromPisco = Object.fromEntries(
-  ["/v1/", "/play/", "/images/", "/files/", "/net/"].map((path) => [
+  ["/v1/", "/play/", "/images/", "/files/"].map((path) => [
     path,
-    { target: pisco, changeOrigin: true, ws: path === "/net/", headers: { Origin: pisco } },
+    { target: pisco, changeOrigin: true, headers: { Origin: pisco } },
   ]),
 );
 

@@ -39,7 +39,7 @@ const word = (r, ty, special) => (ty.includes('l') ? (Math.floor(r() * 9) - 1) >
 
 // ---- the translated WGSL, taken apart: its structs' fields ----
 const fields = (code, name) => { const m = new RegExp(`struct ${name} \\{\\n([^}]*)\\}`).exec(code); return m ? m[1].split('\n').map((l) => l.trim().replace(/,$/, '')).filter(Boolean) : null; };
-const field = (l) => { const m = /^(@\S+(?:\s+@\S+\([^)]*\))*)\s+(\w+): (.+)$/.exec(l.replace(/@interpolate\(([^)]*)\)/, (x, a) => `@interpolate(${a.replace(/ /g, '')})`)); return { attrs: m[1], name: m[2], type: m[3], words: /^vec4/.test(m[3]) ? 4 : /^array<f32, (\d+)>/.test(m[3]) ? +/^array<f32, (\d+)>/.exec(m[3])[1] : 1, scalar: (/<(\w+)>/.exec(m[3]) || [0, m[3].replace(/array<(\w+),.*/, '$1')])[1] }; };
+const field = (l) => { const m = /^(@\S+(?:\s+@\w+(?:\([^)]*\))?)*)\s+(\w+): (.+)$/.exec(l.replace(/@interpolate\(([^)]*)\)/, (x, a) => `@interpolate(${a.replace(/ /g, '')})`)); return { attrs: m[1], name: m[2], type: m[3], words: /^vec4/.test(m[3]) ? 4 : /^array<f32, (\d+)>/.test(m[3]) ? +/^array<f32, (\d+)>/.exec(m[3])[1] : 1, scalar: (/<(\w+)>/.exec(m[3]) || [0, m[3].replace(/array<(\w+),.*/, '$1')])[1] }; };
 const asWords = (expr, f) => f.type === 'bool' ? [`select(0u, 1u, ${expr})`] : /^array/.test(f.type) ? Array.from({ length: f.words }, (_, k) => `bitcast<u32>(${expr}[${k}])`) : f.words === 1 ? [f.scalar === 'u32' ? expr : `bitcast<u32>(${expr})`] : [0, 1, 2, 3].map((c) => `${f.scalar === 'u32' ? '' : 'bitcast<u32>'}(${expr}.${'xyzw'[c]})`);
 const fromWords = (ws, f) => f.words === 1 ? (f.scalar === 'u32' ? ws[0] : `bitcast<${f.scalar}>(${ws[0]})`) : `bitcast<${f.type}>(vec4<u32>(${ws.join(', ')}))`;
 
@@ -48,10 +48,10 @@ const TEXDIM = { '1d': 'tex1d', '2d': 'tex2d', '2d_array': 'tex2darray', '3d': '
 function resources(dev, code, prog, r, opts) {
   const bind = { 0: [], 1: [], 2: [], 3: [] }, ref = { cb: {}, tex: {}, samp: {}, mem: {} }, made = [], bufs = {};
   // a buffer view's words, and how the shader's declaration says it is addressed
-  const buffer = (g, reg, name, d, usage) => {
+  const buffer = (g, reg, name, d, usage, least = 0) => {   // (least: the bytes a uniform one is declared with)
     const how = d.stride ? { stride: d.stride } : d.raw ? {} : { typed: g === 1 ? 4 : 1 }, words = new Uint32Array(d.stride ? (g === 3 ? 512 : 32) * (d.stride >>> 2) : g === 3 ? 4096 : 256);
     for (let i = 0; i < words.length; i++) words[i] = r() < 0.6 ? asU(floatOf(r, false)) : Math.floor(r() * 9) - 1 >>> 0;
-    const buf = dev.createBuffer({ size: words.byteLength, usage: usage | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC }); dev.queue.writeBuffer(buf, 0, words); made.push(buf);
+    const buf = dev.createBuffer({ size: Math.max(least, words.byteLength), usage: usage | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC }); dev.queue.writeBuffer(buf, 0, words); made.push(buf);
     bind[g].push({ binding: reg, resource: { buffer: buf } }); ref.mem[name] = { words, ...how }; bufs[name] = buf;
   };
   for (const m of code.matchAll(/^@group\((\d)\) @binding\((\d+)\) var(<[^>]*>)? (\w+): ([^;]+);$/gm)) {
@@ -71,6 +71,7 @@ function resources(dev, code, prog, r, opts) {
       bind[2].push({ binding: reg, resource: dev.createSampler(d) });
       ref.samp[reg] = { address: [d.addressModeU, d.addressModeV, d.addressModeW].map((a) => ({ 'clamp-to-edge': 'clamp', repeat: 'wrap', 'mirror-repeat': 'mirror' }[a])), compare: d.compare || null };
     } else if (+g === 1 && type === 'array<u32>') buffer(1, reg, name, prog.srv[reg] || {}, GPUBufferUsage.STORAGE);
+    else if (+g === 1 && space === '<uniform>') buffer(1, reg, name, prog.srv[reg] || {}, GPUBufferUsage.UNIFORM, 16 * /, (\d+)>/.exec(type)[1]);
     else if (+g === 1) {
       const t = /^texture_(depth_)?(multisampled_)?(1d|2d_array|2d|3d|cube_array|cube)(?:<(\w+)>)?/.exec(type);
       if (t && t[2] && !t[1]) { const m = multisampled(dev, t[4], r, made); bind[1].push({ binding: reg, resource: m.tex.createView() }); ref.tex[reg] = m.ref; continue; }

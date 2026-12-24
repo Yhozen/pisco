@@ -71,8 +71,8 @@ static u16 *lstr_w(u64 s, int wide) {
 static void lstr_compare(Cpu *c, int wide) { u16 *a = lstr_w(ARG(0), wide), *b = lstr_w(ARG(1), wide); int r = lstr_order(a, b); free(a); free(b); RET((u32)r); }
 IMP(kernel32, lstrcmpA) { lstr_compare(c, 0); }
 IMP(kernel32, lstrcmpW) { lstr_compare(c, 1); }
-// (FILETIME *local, FILETIME *utc): the zone is UTC (GetTimeZoneInformation's), so the same time
-IMP(kernel32, LocalFileTimeToFileTime) { M64(ARG(1)) = M64(ARG(0)); RET(1); }
+// (FILETIME *local, FILETIME *utc): with the offset of now, whatever the date, as FileTimeToLocalFileTime (rt/zone.c)
+IMP(kernel32, LocalFileTimeToFileTime) { M64(ARG(1)) = M64(ARG(0)) + (s64)rt_zone_bias_now() * 600000000; RET(1); }
 // The system's language: US English (0x0409), as GetUserDefaultLCID's (locale.c)
 IMP(kernel32, GetSystemDefaultLangID) { RET(0x0409); }
 // ---- global atoms: a number (0xC000 and up) for a name, counted; the names compare without case. An integer atom
@@ -105,4 +105,20 @@ IMP(kernel32, GlobalDeleteAtom) {
 }
 // (thread, processor): the processor the thread had as its ideal one before: the first
 IMP(kernel32, SetThreadIdealProcessor) { RET(0); }
+// OpenFile(name, OFSTRUCT *, style): only OF_EXIST (0x4000) is answered; OFSTRUCT: cBytes, fFixedDisk, nErrCode, 2 reserved, szPathName
+IMP(kernel32, OpenFile) {
+  u64 of = ARG(1); u32 style = (u32)ARG(2), err = 0;
+  if (!(style & 0x4000)) { rt_log("kernel32: OpenFile %s with style 0x%x: only OF_EXIST is answered", GSTR(ARG(0)), style); SET_LAST_ERROR(2); RET(0xFFFFFFFFu); return; }
+  VFile *f = vfs_open(GSTR(ARG(0)), 0x80000000u, 3, &err);
+  if (of) { memset((void *)GP(of), 0, 136); M8(of) = 136; M8(of + 1) = 1; strncpy(GSTR(of + 8), GSTR(ARG(0)), 127); M16(of + 2) = f ? 0 : 2; }
+  if (!f) { SET_LAST_ERROR(2); RET(0xFFFFFFFFu); return; }
+  vfs_close(f); RET(1);
+}
 
+// (a, b, c): a * b / c to the nearest whole number, halves away from zero; -1 for a division by 0 or a result that does not fit
+IMP(kernel32, MulDiv) {
+  s64 v = (s64)(s32)ARG(0) * (s32)ARG(1), d = (s32)ARG(2);
+  if (!d) { RET(0xFFFFFFFFu); return; }
+  if (d < 0) { v = -v; d = -d; }
+  s64 r = (v < 0 ? v - d / 2 : v + d / 2) / d; RET(r != (s32)r ? 0xFFFFFFFFu : (u32)(s32)r);
+}

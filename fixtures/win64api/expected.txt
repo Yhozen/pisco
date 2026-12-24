@@ -29,6 +29,9 @@ ShowWindow(3, a child, SW_SHOW): nothing; in front 1, active 1, focus 1
 SetWindowPos(2, SWP_NOACTIVATE): nothing; in front 1, active 1, focus 1
 SetWindowPos(2, HWND_TOP): 1:NCACTIVATE(0) 1:ACTIVATE(0, window 2) 2:NCACTIVATE(1) 2:ACTIVATE(1, window 1) 1:KILLFOCUS(window 2) 2:SETFOCUS(window 1); in front 2, active 2, focus 2
 all destroyed, a new window 1 shown: 1:NCACTIVATE(1) 1:ACTIVATE(1, window 0) 1:SETFOCUS(window 0); in front 1, active 1, focus 1
+a thread in GetMessageW: waited, 0x8000(2) for its window, 0x8001(5) for the thread, 0x12(6) ends it; ended
+PeekMessageW on the first thread: 0x8000(1) 0x8000(3) 0x8000(4) of the thread; PostThreadMessageW to no thread: 0 (error 1444); after PostQuitMessage(7) GetMessageW: 0, 0x12(7)
+GetKeyNameTextW: "E" 1, "Shift" 5, "Right Shift" 11, "Shift" 5, "Ctrl" 4, "Right Ctrl" 10, "Space" 5, "Num 8" 5, "Up" 2, "Enter" 5, "Num Enter" 9, "," 1, "F1" 2, "" 0; Space in 4 characters: "Spa" 3
 SetPriorityClass: 1; of a class there is not: 0 (error 87)
 WaitForMultipleObjectsEx of two events, the second set: any 1, all 258
 GetPhysicallyInstalledSystemMemory: 1, not less than GlobalMemoryStatusEx's total: yes; to nowhere: 0 (error 87)
@@ -36,8 +39,10 @@ SHRegGetUSValueA: 0, type 4, 7; a value not there, a default given: 0, 9; a key 
 HidD_GetHidGuid: GUID_DEVINTERFACE_HID; its devices: a set; SetupDiEnumDeviceInterfaces, the first: 0 (error 259); the set destroyed: 1
 InternetGetConnectedState: 0, flags 0x0; InternetOpenA: a session; InternetOpenUrlA: NULL (error 12007); InternetCloseHandle: 1, again 0 (error 6)
 GetIpForwardTable: 232; with no size: 87
+240 threads, eight at a time: 240 ended with their code; a new stack not zero: 0; at most 32 places for their stacks: yes (0 too many); the memory between two regions, below 160 MiB: yes (0 too many)
 SetWindowPlacement, shown normal at 10,20 400x300: 1; the window at 10,20 400x300, visible; GetSystemMenu of a window without WS_SYSMENU: NULL
 IntersectRect: 1, 5,5,10,10; inside one: 1, 2,2,3,3; of two that share nothing: 0, 0,0,0,0
+mouse_event, a motion of 0, 0: the cursor is where it was
 LoadImageW: IDI_APPLICATION a handle; a file that is not there NULL (error 2); GetPhysicalCursorPos: 1, the same as GetCursorPos's; PhysicalToLogicalPoint: 1, the same point
 GetRawInputDeviceInfoW, a mouse's RIDI_DEVICENAME: 82 characters needed, 82 given, the name 81 long and starting \\?\
 SetupDiGetClassDevsW, all classes: a set; SetupDiDestroyDeviceInfoList: 1; timeGetDevCaps: 0, periods 1 to 1000000 ms; with 4 bytes: 97
@@ -51,3 +56,15 @@ VerQueryValueW \stringfileinfo\040904B0\productname: 1, "win64api", 9 characters
 VerQueryValueW \StringFileInfo\040904b0\CompanyName: 1, "PISCO", 6 characters
 VerQueryValueW \StringFileInfo\040904b0\Nothing: 0
 GetFileVersionInfoSizeW of a file that is not there: 0 (error 2)
+MulDiv: 4 -4 -4 4 2147483647 3; by 0 -1; too large -1
+GetSystemDirectoryA: "C:\WINDOWS\system32" (19), in 19 characters 20; GetWindowsDirectoryA: "C:\WINDOWS" (10), to nowhere 11; W: "C:\WINDOWS" (10), in 3 characters 11
+GetTempPathA: the same as GetTempPathW's, its length, ending in a backslash: yes; in 1 character: the size it needs
+GetFileTime: 1, the last writing the same as GetFileAttributesExW's, the other two given yes; none asked for 1; of no file 0 (error 6)
+SHGetFolderPathW, Documents: 0x0, a folder that is there, a folder made in it 1; SHGetKnownFolderPath, Saved Games: 0x0, a folder made in it 1
+LoadLibraryA of a DLL not there, d3d11 in its name: NULL (error 126); GetModuleHandle: notkernel32.dll NULL, KERNEL32 a handle, by its path the same; an API set loaded
+ntdll: 7 of the 7 calls libuv needs found; RtlNtStatusToDosError: 0xC0000002 (not implemented) 1, 0xC0000011 (end of file) 38
+WSAStartup 0, WSASocketW a socket; not connected: getpeername -1 (error 10057), WSASend -1 (error 10057), WSARecv -1 (error 10057)
+a non-blocking WSARecv of datagrams: -1 (error 10035); SO_PROTOCOL_INFOW: 0, 628 bytes, family 2, type 1, protocol 6; A, of the other: 0, 372 bytes, type 2, protocol 17; too small -1 (error 10014)
+WSASetLastError(10099): 10099; getpeername of a closed socket: -1 (error 10038)
+WinHttpGetIEProxyConfigForCurrentUser: 1, no proxy and no script; to nowhere 0 (error 87); WinHttpCloseHandle of none: 0 (error 6)
+D3DGetInputSignatureBlob, of d3dcompiler_43.dll: 0x0, 88 bytes, the signature alone in a container: yes; of a shader without one 0x80004005; to nowhere 0x8876086c; of nothing 0x8876086c

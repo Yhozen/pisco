@@ -8,7 +8,8 @@
 #                      url, sha256; dir: the folder the archive unpacks to; bin: the program in it (when it is not
 #                      found by its place in the folder: wasi-sdk's bin/clang)
 #   wasm32-wasip1 = {...}  a WebAssembly module, the same for every machine: kept as it is in the folder dir
-#   source = {...}     the source's archive, built on the machine (tools/setup-toolchain.sh only)
+#   source = {...}     the source's archive, built on the machine (tools/setup-toolchain.sh only). mirror: a second URL
+#                      of the same bytes, for when the publisher's does not answer
 #   package            where the publisher has no binary for a machine: the system's package that has the tool
 # Each line is one table on one line: tools/setup-toolchain.sh reads it with awk.
 schema = 1
@@ -62,7 +63,7 @@ source = { url = "https://github.com/llvm/llvm-project/releases/download/llvmorg
 
 [musl]
 version = "1.2.5"
-source = { url = "https://musl.libc.org/releases/musl-1.2.5.tar.gz", sha256 = "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4", dir = "musl-1.2.5" }
+source = { url = "https://musl.libc.org/releases/musl-1.2.5.tar.gz", mirror = "https://sources.buildroot.net/musl/musl-1.2.5.tar.gz", sha256 = "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4", dir = "musl-1.2.5" }
 
 # the React Native runtime's engine and layout (base/react-native, docs/react-native.md): built from their sources
 # (tools/setup-toolchain.sh hermes, tools/hermes/build.sh), Hermes's compiler for this machine and its VM for WebAssembly.

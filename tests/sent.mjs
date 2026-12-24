@@ -8,10 +8,11 @@
 //   - bytes the GPU wrote (held) are never sent over; a dynamic buffer (not write-only) the app has written is
 //     compared page by page and only the pages that differ are sent
 //   - the account: bytes and writes by kind, a frame each, the first frame apart
+//   - the spans a segment reads, merged in place (mergeSpans): the same spans as by a list of pairs sorted and merged
 //   - SW_GPU_VERIFY: a write with no report is said once it is still there 6 presents later; a write reported is not,
 //     nor one the front end may still report (the app ahead of the back end by a few frames); a write with no report
 //     is said too when another slot of the same 4 KiB is written and reported every frame (Direct3D 11's slabs)
-const { sentBook, rangesWith, REPORTED, WRITE_ONLY } = await import(new URL('../web/gpu/sent.js', import.meta.url));
+const { sentBook, mergeSpans, rangesWith, REPORTED, WRITE_ONLY } = await import(new URL('../web/gpu/sent.js', import.meta.url));
 const { sameModule } = await import(new URL('../web/gpu/shadow.js', import.meta.url));
 const { leave } = await import(new URL('../web/leave.mjs', import.meta.url));
 if (!WebAssembly.validate(sameModule(false))) { console.log(`skip  sent: Node ${process.version} lacks wasm multi-memory (24 has it)`); process.exit(0); }
@@ -25,9 +26,24 @@ const G = new Uint8Array(memory.buffer);
 const fill = (r, a, e, seed) => { for (let i = a; i < e; i++) G[r.backing + i] = (i * 2654435761 + seed * 97) >>> 24; };
 const make = (book, id, size, flags, backing) => { const r = { id, dim: 0, size, flags, backing, gpu: new Uint8Array(size), writes: 0 }; book.created(r); return r; };
 
+// mergeSpans against pairs sorted and merged: few and many spans, sorted and not, apart, touching and in one another
+{
+  let seed = 1, bad = 0, merged = 0; const rnd = (n) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+  for (let t = 0; t < 3000; t++) {
+    const n = t % 7 === 0 ? 200 + rnd(400) : rnd(24), gap = t % 3 ? 0 : 4096, far = [4096, 1 << 20, 2 ** 32][t % 3], pairs = [];
+    for (let k = 0; k < n; k++) { const a = 4 * Math.floor(rnd(far) * (far > 2 ** 31 ? 2 : 1) / 4); pairs.push([a, a + 4 * (1 + rnd(200))]); }
+    if (t % 5 === 0) pairs.sort((x, y) => x[0] - y[0]);
+    const l = [...pairs.flat(), 7, 7], m = mergeSpans(l, 2 * n, gap), want = [];
+    for (const [a, e] of [...pairs].sort((x, y) => x[0] - y[0])) { const w = want.at(-1); if (w && a <= w[1] + gap) w[1] = Math.max(w[1], e); else want.push([a, e]); }
+    if (want.length < n) merged++;
+    if (l.slice(0, m).join() !== want.flat().join() || l.slice(2 * n).join() !== '7,7') bad++;
+  }
+  check(!bad && merged > 500, `spans merged in place as pairs sorted and merged (${bad} of 3000 lists differ, ${merged} with spans to merge)`);
+}
+
 // two buffers' slots of 256 bytes in one slab: one written with no report at frame 2, its neighbours with one each frame
 {
-  const logged = [], book = sentBook({ memory, wide: false, g, log: (m) => logged.push(m), verify: true, write: (r, off, b) => { r.gpu.set(b, off); } });
+  const logged = [], book = sentBook({ memory, wide: false, g, log: (m) => logged.push(m), verify: true, write: (r, off, buf, at, n) => { r.gpu.set(new Uint8Array(buf, at, n), off); } });
   const slab = make(book, 0x40000010, 65536, REPORTED, 12 << 20); fill(slab, 0, 65536, 21); book.reported(slab, 0, 65536);
   for (let f = 0; f < 12; f++) {
     if (f === 2) G[slab.backing + 10] ^= 0x80;
@@ -40,7 +56,7 @@ const make = (book, id, size, flags, backing) => { const r = { id, dim: 0, size,
 for (const verify of [false, true]) {
   const name = verify ? 'with SW_GPU_VERIFY' : 'plain';
   const logged = [], writes = [];
-  const book = sentBook({ memory, wide: false, g, log: (m) => logged.push(m), verify, write: (r, off, b) => { r.gpu.set(b, off); r.writes++; writes.push([r.id, off, b.length]); } });
+  const book = sentBook({ memory, wide: false, g, log: (m) => logged.push(m), verify, write: (r, off, buf, at, n) => { r.gpu.set(new Uint8Array(buf, at, n), off); r.writes++; writes.push([r.id, off, n]); } });
   const gpuIs = (r, a, e) => { for (let i = a; i < e; i++) if (r.gpu[i] !== G[r.backing + i]) return false; return true; };
 
   // Direct3D 12's: sent each time
@@ -110,6 +126,25 @@ for (const verify of [false, true]) {
   for (let gi = 0; fullOk && gi < blocks.full.length; gi++) { let n = 0; for (let b = gi * 64; b < Math.min(m.length, gi * 64 + 64); b++) n += m[b]; if (n !== blocks.full[gi]) fullOk = false; }
   check(randomOk, `${name}: written and read at random 6,000 times: what is read is on the GPU`);
   check(fullOk && blocks.unsent === m.length - m.reduce((x, y) => x + y, 0), `${name}: and the counts of current blocks are right`);
+
+  // copies of views made on the GPU (r.asUniform, backend.js uniformCopy), as a segment does: the app writes, the draws
+  // take a copy as it is or make one, then what the segment read is sent. A copy taken has the guest's bytes; one whose
+  // view nothing wrote is not made again, though its neighbours in the buffer were written
+  const slab = make(book, 0x40000009, 1 << 16, REPORTED, 5 << 20); fill(slab, 0, 1 << 16, 21);
+  const views = [[4096, 9000], [16384, 72], [40000, 20000]].map(([from, n]) => ({ from, end: from + n, old: false, bytes: null })); slab.asUniform = new Map(views.map((v, k) => [k, v]));
+  const half = () => rnd(1 << 20) >> 19;   // (rnd's low bits repeat soon)
+  let copyOk = true, copies = 0, asked = 0;
+  for (let k = 0; k < 2000; k++) {
+    if (half()) { const a = rnd(1 << 14) * 4, e = Math.min(1 << 16, a + 4 + rnd(64) * 4); fill(slab, a, e, 3000 + k); book.reported(slab, a, e - a); }
+    const taken = views.filter(half), fresh = taken.filter((c) => !c.bytes || c.old || !book.current(slab, c.from, c.end - c.from));
+    if (half()) book.upload(slab, rnd(1 << 13) * 4, 1 << 16);
+    for (const c of taken) book.upload(slab, c.from, c.end);
+    for (const c of fresh) { c.bytes = G.slice(slab.backing + c.from, slab.backing + c.end); c.old = false; copies++; }
+    for (const c of taken) { asked++; if (Buffer.compare(c.bytes, G.subarray(slab.backing + c.from, slab.backing + c.end))) copyOk = false; }
+  }
+  check(copyOk, `${name}: copies of three views over 2,000 segments: each taken has the bytes the app wrote last`);
+  const still = views[1]; book.upload(slab, 0, 1 << 16); still.old = false; fill(slab, 0, 256, 9999); book.reported(slab, 0, 256); book.upload(slab, 0, 256);
+  check(copies * 3 < asked && !still.old && book.current(slab, still.from, 72), `${name}: and a copy is kept while only its neighbours are written (${copies} made for ${asked} asked)`);
 
   // the account
   const f = book.stats.frame; book.present();

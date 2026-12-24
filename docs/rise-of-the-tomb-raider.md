@@ -2,12 +2,14 @@
 
 A 64-bit Windows game of 2016 on Direct3D 11 or 12: Crystal Dynamics' engine (its paths say `cdc`), ported to the PC
 by Nixxes, with FMOD Ex and Scaleform linked into the exe, Bink 2 movies, and GOG's stand-in for Steam's API over
-GOG Galaxy. This page is its census (milestone RT0): what it is made of, what it asks of Windows, what PISCO lacks
-for it, and a plan. Nothing of it has been lifted or built yet. The game's files, Microsoft's DLLs, shader dumps and
+GOG Galaxy. This page is its census (milestone RT0): what it is made of, what it asks of Windows, what PISCO lacked
+for it, and a plan; then what was done: [its code builds](#the-first-lift-rt1-2026-12-21), [it
+starts](#the-start-rt2-2026-12-21), and [it shows frames](#the-first-frames-rt3-under-way), so far in Node with no
+GPU. The game's files, Microsoft's DLLs, shader dumps and
 disassembly stay outside the repository: this page holds names, counts, sizes and hashes only.
 
-Everything here was read from the installed files in place, with llvm-mingw's `llvm-readobj` and `llvm-objdump`,
-small Python scripts and `web/gpu/dxbc2wgsl.js`. Nothing was run.
+The census was read from the installed files in place, with llvm-mingw's `llvm-readobj` and `llvm-objdump`,
+small Python scripts and `web/gpu/dxbc2wgsl.js`; nothing was run for it.
 
 ## The files
 
@@ -167,6 +169,19 @@ So the answers about ownership come from GOG's code, not from Galaxy: a PC witho
 ones. The runtime answers for Galaxy as it does for BioShock: nobody signed in (the library `galaxy` of
 `base/windows-x64`, `rt/windows-x64/galaxy64.c`; `tests/run.sh win64libs` calls it as the wrapper does).
 
+**Saves through the wrapper.** GOG's page on the wrapper says its storage works on the local file system with no
+client and nobody signed in, so `IStorage`'s file methods keep files here; only the shared files' methods, which need
+GOG's servers, are not answered. They are ordinary files in
+`%LocalAppData%\GOG.com\Galaxy\Applications\<client id>\Storage\Shared\Files`, kept between runs with the rest of
+the user's folders ([windows.md](spec/platforms/windows.md#what-is-kept)). The client id is the one the wrapper gives
+`Init`; the secret beside it is not read. Nothing goes to GOG's cloud. What GOG's documents leave open, and what is
+done here:
+- Which error a missing file or a bad name gives: a runtime error, and an invalid argument. `FileExists` of a missing
+  file is false with no error.
+- What a buffer too short for a name gets: an empty name and an invalid argument.
+- A name that is not a relative path of portable parts (`..`, an absolute path, a backslash, `nul.txt`) is refused.
+- `GetFileNameByIndex` gives names in lower case: PISCO's file system keeps no other. A name finds its file in any case.
+
 **`Galaxy64.dll`** is the SDK 1.152.10 (BioShock's was 1.131.1), 4.65 million instructions with its own networking
 and cryptography (WS2_32, bcrypt, CRYPT32; AVX-512, AES-NI and SHA instructions). The wrapper asks for 13 of its
 functions: `Init`, `Shutdown`, `ProcessData`, `GetError`, and the accessors `User`, `Friends`, `Matchmaking`, `Utils`,
@@ -201,7 +216,7 @@ Its class names (RTTI) show deferred contexts and command lists on Direct3D 11 (
 resources.
 
 PISCO's Direct3D 11 front end has these interfaces, but it refuses to make hull and domain shaders (`E_NOTIMPL`)
-and leaves out the draws that use a geometry shader. The DXGI front end answers `IDXGIFactory5`'s
+and leaves out the draws of patches. It draws with the game's geometry shaders ([below](#the-shaders)). The DXGI front end answers `IDXGIFactory5`'s
 `CheckFeatureSupport` (no tearing) and `IDXGISwapChain1` to `4`. What it lacks for this game is in the shaders.
 
 The Direct3D 12 path is not the one to take first. PISCO's Direct3D 12 front end carries only vertex, pixel and
@@ -225,8 +240,11 @@ descriptions (its string: "game pipeline cache"), used only on that path.
 What the shaders ask:
 
 - **Geometry shaders**: the exe's 66 all take points and emit one triangle strip of 4, 6, 8, 10 or 18 vertices, without
-  a cut; 64 give a position and one more register (likely the depth of field's bokeh and sprites). They read 1 to 7
-  constant buffers, and 32 of them a texture. HBAO+ has one more.
+  a cut. 65 are grass (their constant buffers are named so), for more or fewer vertices, with and without wind and
+  clipping; the last makes a square of a point. They read 1 to 7 constant buffers, and 32 of them a texture. HBAO+ has one
+  more. They are drawn as one shader with their vertex shader
+  ([spec/shaders.md](spec/shaders.md#a-geometry-shader-of-points)): all 66 translate, each with one of the exe's vertex
+  shaders. The game has not been run with them yet.
 - **Tessellation**: 88 hull and 146 domain shaders, and 4,643 vertex shaders in the archives (2 in the exe) without
   `SV_Position`, which feed control points to them. The game has a `Tessellation` setting.
 - **Textures**: 26,922 pixel shaders bind more than 16 textures, up to 41; the highest register is `t59` in a pixel
@@ -243,7 +261,17 @@ What the shaders ask:
 - naga 30.0.2 accepts every one of the exe's 44 that are new or changed, the 341, and 554 sampled of the archives'
   new or changed ones. It had refused the 4,643 vertex shaders without a position; these now draw nothing.
 
-The large gaps are tessellation and geometry shaders, which WebGPU does not have.
+**Faces** (2026-12-22) are blend shapes added up on the GPU, and none moved. One compute shader runs once for each mesh
+of a face a frame and writes three elements for each vertex into a typed buffer (`g_vGlobStreamOut`); the vertex
+shaders read them at `SV_VertexID` and an offset (`g_vBShapeVertexDiffs`, `t49`). Those draws have base vertices from
+73,176 to 168,139, which WebGPU's number counts and Direct3D's does not
+([spec/shaders.md](spec/shaders.md#the-number-of-a-vertex-and-of-an-instance)). In a capture of two frames on the
+mountain, 18 different draws have 75,048 vertices between them: 71,590 read elements that no dispatch had written, and
+3,458 another mesh's. By Direct3D's rule each draw reads its own mesh's elements. Of the capture's 82 vertex shaders 16
+read `SV_VertexID`, and 69 `SV_InstanceID`. In Chrome, in the scene in London (a run where the change was switched off
+for two pictures of every six), mouth and brows move with it, and without it the face goes back to one expression.
+
+The large gap is tessellation, which WebGPU does not have.
 
 On WebGPU, 41 textures a stage is over the default of 16 but under the 48 that Chrome gives on the M1's GPU
 ([ezengine.md](ezengine.md#on-a-macs-gpu)); on an adapter of 16 the back end must fold them as it does for
@@ -323,8 +351,8 @@ by ranges, which BioShock's 22 GB already does.
 ## Sound, movies, input, network, saves
 
 - **Sound**: FMOD Ex is linked into the exe (`cdc\3rdparty\fmod_ex`) with its outputs WASAPI, DirectSound, WinMM,
-  ASIO, no sound and a wave writer, and its codecs FSB, FSB5, FSB Vorbis, MPEG, WAV, ASF and tags. Which output it
-  picks was not traced; the base has WASAPI (`mmdevapi`, `fixtures/wasapi`) and WinMM, not DirectSound. The exe
+  ASIO, no sound and a wave writer, and its codecs FSB, FSB5, FSB Vorbis, MPEG, WAV, ASF and tags. It picks
+  WASAPI (`mmdevapi`, `fixtures/wasapi`): 48,000 Hz, 2 channels, 16 bits, seen in the runs of RT3. The exe
   also imports `MSACM32`, which the 32-bit runtime answers already.
 - **Movies**: Bink 2 through `bink2w64.dll`, its sound through `BinkOpenDirectSound`. Its delay imports name
   `mss64.dll` (Miles, not shipped), which Windows' loader also leaves alone.
@@ -334,9 +362,12 @@ by ranges, which BioShock's 22 GB already does.
 - **Network**: WS2_32, WININET's `InternetGetConnectedState` and `InternetOpenUrlA`, Crashpad's uploads (CRYPT32,
   through `crashpad_handler.exe` and named pipes). Nothing the game needs to run.
 - **Saves**: `profile.dat`, `save%d.dat`, `lastauto.dat`, `lastbackup.dat`, `lastcamp.dat`, `replay.dat`,
-  `croftmanor.dat`, `colddarkness.dat`, written by a `SaveFileHelper` under a folder from
-  `SHGetFolderPathW(CSIDL_PERSONAL)` (0x1408c3562), so under Documents; the subfolder was not traced. `CSIDL_APPDATA`
-  is also asked (0x140c96680).
+  `croftmanor.dat`, `colddarkness.dat`, named by a `SaveFileHelper`. The exe has a call for the Documents folder
+  (`SHGetFolderPathW(CSIDL_PERSONAL)`, 0x1408c3562), and this page first said that the saves go there. That was a guess
+  from the code. Run in Node, the game saves through the wrapper and Galaxy's storage ([above](#the-stores)):
+  `Inventory.json` (24 bytes) is written there at the first start, and a second start reads it before it writes
+  anything. No file was made under Documents in 7,200 frames. No `.dat` save was made either: the run does not get as
+  far as a game, so where those go is not seen yet. `CSIDL_APPDATA` is also asked (0x140c96680): Crashpad's settings.
 - **Settings**: the registry key above, with the subkeys `Graphics`, `Input` and `Eyetracking`; among the values
   `Fullscreen`, `ExclusiveFullscreen`, `VSync`, `Tessellation`, `AmbientOcclusionQuality`, `DOFQuality`, `TressFX`,
   `EnableDX12`, `AsyncCompute`, `MaxMultiGPUCount` and `FirstRun`.
@@ -365,14 +396,56 @@ downloads installed) is GOG's code, unchanged ([above](#the-stores)).
 | VXGI, DLSS, `nvapi64`, AMD's ADL, Razer's | absent | they belong to a vendor's driver or GPU; the game checks for them |
 | `openvr_api`, `EOSSDK` | absent | never loaded |
 | `crashpad_handler.exe`, `NvProfileFixer.exe` | not run | `CreateProcessW` fails; the game runs without a crash reporter |
-| `dsound` | to write for 64-bit | Bink's sound; FMOD's if it chooses it. The 32-bit one (`rt/windows-x86/dsound.c`) has the logic, with a 32-bit COM layout |
+| `dsound` | the base's library | Bink's sound (`BinkSetSoundSystem(BinkOpenDirectSound, 0)`, 0x1401f9508); FMOD plays through WASAPI. One source for 32 and 64 bits (`rt/windows/dsound.c`) |
 | `MSACM32` | the 32-bit runtime's, moved to `rt/windows/` | all 6 functions are there |
 | `HID`, `SETUPAPI` | answered: no devices | |
 | `WININET`, `IPHLPAPI` | answered: no connection | |
 | `xinput1_4` | the same answers as `xinput9_1_0` (no pad), and `XInputGetCapabilities` | |
 
-The recipe's registry would hold `EnableDX12 = 0`, `Tessellation = 0`, a plain ambient occlusion, `FirstRun = 0` and
-a window's size; its arguments would hold `-nolauncher`.
+The recipe's registry holds `EnableDX12 = 0`, `Tessellation = 0` and `FirstRun = 0`, and its arguments `-nolauncher`.
+Without `FirstRun` the game takes the start for its first and writes its own choice over all of `Graphics`,
+`Tessellation = 1` with it. Given the three it kept them and wrote the rest itself. What a player changes wins over
+the recipe at the next start: tried with `Tessellation` 1, a size of 1280x720 and lower shadows in the kept registry,
+which two further starts left as they were (in Node, 2026-12-21), and with anti-aliasing off, applied in the game's
+menu 2 s before the tab was closed (in Chrome, 2026-12-22).
+
+**The game draws its scene at 1280x720.** The recipe's `display = "1280x720"` lets DXGI offer the modes that fit in it,
+and the game writes the largest of them as `FullscreenWidth` and `FullscreenHeight`; its RESOLUTION setting offers
+nothing larger. Its window and its swap chain are 1920x1080, the base's screen, and its last pass scales the scene up to
+them. Speeds and memory on this page are for 1280x720 unless they say otherwise. The memory given here
+before 2026-12-22 was called that of 1920x1080, which was the swap chain's size, not the scene's.
+
+Measured on 2026-12-22 in headless Chrome on an M1 with 16 GB, without tessellation, no build running, spans of 30 s
+on the first mountain:
+
+| Scene | Frames a second | Median frame | GPU busy | Tab / GPU process |
+|---|---|---|---|---|
+| 1280x720, on the ridge and climbing, 11 minutes | 27.5 to 32.7 | 31 to 33 ms | 82 to 84 % | 3.7 to 4.1 / 3.3 to 3.6 GiB |
+| 1280x720, hanging on the ledge | 28.5 to 29.8 | 32 ms | 83 % | 3.9 / 3.5 GiB |
+| 1920x1080, hanging on the ledge, 6 minutes | 22.4 to 22.6 | 43 ms | 92 % | 3.8 / 3.8 GiB |
+
+- The memory is highest for about half a minute after a level is loaded: 4.6 / 3.8 GiB at 1280x720, 4.4 / 4.1 GiB at
+  1920x1080. It did not grow over 11 minutes. A computer with less than 16 GB was not tried.
+- 1920x1080 was measured with a module that differs in the display's two numbers only. With them and no size kept, the
+  game takes 1920x1080 by itself.
+- These are from before 2026-12-22's change to buffers read back
+  ([ezengine.md](ezengine.md#a-buffer-read-back-while-the-page-reads-on)). With it the ledge at 1280x720 ran at 33.8
+  frames a second where the same build without it ran at 30.2 to 30.5 (median frame 27 ms, not 31; the GPU 93 % busy).
+  With small default buffers that no longer wait
+  ([ezengine.md](ezengine.md#small-default-buffers-written-many-times-a-frame)) it is 35, and the GPU 96 % busy.
+- With anti-aliasing off (FXAA is what the game chooses) the ridge ran at 33 to 34 frames a second, for a minute and a
+  half.
+- **The ice pillar** (the climb before the rope, 1280x720, anti-aliasing off) ran at 13 frames a second, and runs at 36.6.
+  One full-screen draw of the light took 42 of the frame's 77 ms: its shader has a table of 256 constants, which the
+  translation wrote as a private variable of each pixel
+  ([spec/shaders.md](spec/shaders.md#a-table-of-constants)). Written as a constant the draw takes 0.6 ms; both texts
+  gave the same bits in both targets in 3 frames. The rope's light shader has no table, and the rope was not slow.
+  The film scene after the cave was the same draw, 51 to 68 ms of it: 10.3 to 12.5 frames a second before, 33.5 to 39
+  after. Of a frame at the pillar, the two passes over the scene's 3.9 million triangles are now the most, 3 to 4 ms each.
+- **Without waiting for the list** (a clear and a copy each frame,
+  [ezengine.md](ezengine.md#a-clear-and-a-copy-that-do-not-wait-for-the-list)) the pillar runs at 41.5 frames a second (37
+  before, two starts each) and the film scene at 38 to 52 (35 to 48 before at the same nine moments, one start each).
+  At the rope the GPU was busy 95 to 96 % of the time already: 22.0 to 22.8 ms a frame, 22.9 to 23.5 before.
 
 ## The plan
 
@@ -381,7 +454,7 @@ a window's size; its arguments would hold `-nolauncher`.
 | RT0 | the census: this page | | |
 | RT1 | its code builds | the exe, `msvcp140`, `vcruntime140`, `vcruntime140_1`, `bink2w64` and `steam_api64` lifted together for wasm64 from the installed folder; the count of instructions not lifted and jump tables left | `tests/run.sh rottr`, skipped without the game, as `bioshock` is |
 | RT2 | starts in Node, strict (done: [below](#the-start-rt2-2026-12-21)) | Galaxy for 64-bit; the imports the strict run names, one at a time; the recipe's registry; the archives opened; the file reader thread; HID, SETUPAPI, WININET and `stream_engine` answered as absent | `SW_STRICT=1 node web/run-node.mjs` reaches `D3D11CreateDevice` and the swap chain; the log's `galaxy: OnAuthFailure` |
-| RT3 | the first frames, in Node and then Chrome | the logos' Bink movies (the movie's picture first, its sound when DirectSound is there); Scaleform's menu; the exe's 66 point-to-quad geometry shaders, or their draws left out; `lod`, `sample_pos`, `gather4_po` with a varying offset | frames counted in Node with the null GPU; in headless Chrome on the M1, pictures of the logos and the menu looked at by a person |
+| RT3 | the first frames, in Node and then Chrome | the logos and Scaleform's menu (no Bink movie: by their names the 21 are scenes, level loads and the end, and the first comes with a new game: RT5); the exe's 66 point-to-quad geometry shaders, or their draws left out; `lod`, `sample_pos`, `gather4_po` with a varying offset | frames counted in Node with the null GPU; in headless Chrome on the M1, pictures of the logos and the menu looked at by a person |
 | RT4 | the menu | keyboard and mouse through raw input; FMOD's sound through WASAPI or DirectSound, listened to; the settings kept in the registry | a person moves through the menu in Chrome |
 | RT5 | in the first level | the archives read by ranges in the page; tessellation off, or answered; pipelines made fast enough; the module's memory and Chrome's measured | the first level's opening in headless Chrome without a WebGPU error; the memory of the tab and of the GPU process written down |
 | RT6 | played | saves kept and loaded; the frame rate on the M1 measured | a person plays the first level in their own Chrome |
@@ -390,8 +463,8 @@ a window's size; its arguments would hold `-nolauncher`.
 ### The three hardest problems
 
 1. **Tessellation and geometry shaders.** WebGPU has neither. The exe's 66 geometry shaders all turn a point into one
-   strip of at most 18 vertices, so each can become a vertex shader that reads its point from a
-   buffer and makes `vertex_index / n` the point: work of days. Tessellation is harder. The game has 88 hull and
+   strip of at most 18 vertices, so each becomes one vertex shader with its own, called for each vertex of the strip
+   ([spec/shaders.md](spec/shaders.md#a-geometry-shader-of-points)): done. Tessellation is harder. The game has 88 hull and
    146 domain shaders and 4,643 vertex shaders that feed them, and only a compute pass that tessellates into a
    vertex buffer could draw them. The first try is the `Tessellation` setting off. **I would stop** if, with it off,
    the game still makes its hull and domain shaders and refuses to go on when `CreateHullShader` fails, or if the
@@ -408,8 +481,8 @@ a window's size; its arguments would hold `-nolauncher`.
    (BioShock's measure). **I would stop** if the first level needs more than about 10 GB in Chrome's processes even
    with the lowest texture setting, since the Mac would then page and the frame rate would mean nothing.
 
-Not among the three, but to watch: Galaxy's storage. If the game saves through `ISteamRemoteStorage` and so through
-Galaxy's `IStorage`, the 64-bit Galaxy answer needs a storage that keeps files, which BioShock did not need.
+Not among the three, and done since: Galaxy's storage. The game saves through `ISteamRemoteStorage` and so through
+Galaxy's `IStorage`, which BioShock did not need; the 64-bit Galaxy answer keeps its files ([above](#the-stores)).
 
 ### What already covers parts
 
@@ -472,7 +545,8 @@ shlwapi, iphlpapi, uxtheme and comdlg32. The functions the game loads by name ar
 
 ## The start (RT2, 2026-12-21)
 
-`tests/run.sh rottr` now also starts the build in Node: `SW_STRICT=1`, `SW_CLOCK=16667`, and the recipe's
+This is how far it came at first; [the next section](#the-first-frames-rt3-under-way) is how far it comes now.
+`tests/run.sh rottr` started the build in Node: `SW_STRICT=1`, `SW_CLOCK=16667`, and the recipe's
 `-nolauncher`, which skips the settings window. The game's folder is read in place, and nothing is written to it.
 On the M1, the run takes about a second from Node's start to the stop. In order:
 
@@ -492,12 +566,12 @@ On the M1, the run takes about a second from Node's start to the stop. In order:
 - The window: a popup, 1920x1080 at 0,0. Raw input for the keyboard and the mouse. XInput 1.4 and 9.1.0 are not
   found, so there is no pad.
 - The swap chain: 1920x1080, format 29 (`R8G8B8A8_UNORM_SRGB`), 1 buffer. Then a 1280x720 texture of format 26
-  (`R11G11B10_FLOAT`), a render target that shaders read.
+  (`R11G11B10_FLOAT`), a render target that shaders read: the scene's own size.
 - The stop: `hid.dll!HidD_GetHidGuid`, called from a thread of the exe that lists the HID devices.
 
 Without `SW_STRICT`, the start goes past HID and SETUPAPI's device lists, `SetPriorityClass` and
 `WaitForMultipleObjectsEx`. Then it makes Direct3D 11 pipelines and translates 8 shaders at run time. It ran until a
-300-second timeout, its virtual clock idle at the end. What happens there is RT3's work.
+300-second timeout, its virtual clock idle at the end.
 
 What the start needed, each a pull request of its own with its test:
 - the version of Windows and `version.dll` (#414);
@@ -510,11 +584,39 @@ What the start needed, each a pull request of its own with its test:
 - the C runtime's (#421);
 - Galaxy (#422) and Tobii (#423).
 
+## The first frames (RT3, under way)
+
+**In Node: done** (2026-12-21). The command, to be run after a change to the runtime as well:
+
+```sh
+ROTTR_DIR=<the installed game> ROTTR_FRAMES=18000 tests/run.sh rottr      # 900 frames when ROTTR_FRAMES is not given
+```
+
+It builds the game with its recipe and runs it strict, on the virtual clock, with the back end that has no GPU. The
+first function nothing answers, code that is not lifted, or a GPU record that is not consistent fails it. The
+longest run: 18,000 frames, five minutes of the game's time, in 277 s on the M1.
+
+- 0 of the GPU's records inconsistent; 362 different pipelines drawn with; 755 vertex and 2,265 pixel shaders made.
+- 3.5 MB a frame sent to the GPU, 177 MiB of GPU buffers at most.
+- FMOD opened a WASAPI stream. DirectSound, which Bink's movies use, was not opened.
+- 126 of the 1,326 imports have no answer, and the run called none of them.
+
+**A new game, on the host's clock** (2026-12-21; keys sent by a session, three times Up and three times Enter from the
+menu). The game then opens DirectSound and its first Bink movie, `LevelLoad_14Expedition.bik`. All 81 s of the movie's
+sound are in the recording, at one offset, and equal to ffmpeg's decode of the same file (likeness 0.997 or more). On
+the virtual clock Bink's sound is not whole ([spec/sessions.md](spec/sessions.md)). After the movie the game calls
+`_itoa_s`, `strtok_s` and `GetDateFormatA`, which nothing answered then: a strict run stopped there.
+
+The run gets no input, and Node draws nothing, so it does not say what was on the screen. The game saves through
+Galaxy's storage ([above](#the-stores)), and what it writes to its registry is kept with its saves.
+
+**In Chrome: open.** The milestone asks for pictures of the logos and the menu, from a commit of main, looked at by a
+person. They are not on this page yet, so RT3 is not done.
+
 ## Not found out
 
-- `EnableDX12`'s default, and what the game does on its first run without the registry's values.
+- `EnableDX12`'s default.
 - Whether `SteamAPI_Init` goes on because of `init_always_true` (likely, not traced to the byte).
-- Which output FMOD picks first.
-- The saves' folder under Documents.
+- Where the numbered saves (`save%d.dat`) go: Galaxy's storage, as `Inventory.json` does, or Documents.
 - Whether the game makes hull and domain shaders when `Tessellation` is off.
 - What `lastauto.dat` in the install folder is for.

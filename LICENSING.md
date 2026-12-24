@@ -55,7 +55,6 @@ each **program**:
 | stb_truetype | MIT OR Unlicense | yes, in any build | yes |
 | stb_vorbis | MIT OR Unlicense | yes, in any build (Windows desktop apps) | yes |
 | stb_image | MIT OR Unlicense | yes, in any build (Windows x64 apps) | yes |
-| unkernel's network stack (`web/third_party/unkernel/`) | MIT | yes, in any build (host code: Node's network for a machine, `web/net-node.mjs`) | yes |
 | Hermes, JSI, Yoga, libc++ and libunwind | MIT (Hermes, JSI, Yoga); Apache-2.0 WITH LLVM-exception (libc++, libunwind) | yes, in any build (React Native apps: base/react-native) | yes (`hermesc`) |
 | minimp3 | CC0-1.0 (public domain dedication) | yes, in any build (Windows desktop apps) | yes |
 | Liberation fonts | OFL-1.1 (a font embedded in a program: the OFL allows it with any software, the font itself staying under the OFL) | yes, in any build (Windows desktop apps) | yes |
@@ -73,20 +72,13 @@ licences checkable, an app links only the runtime files of its base (`bases/<run
 them; `pisco sources` prints it): `base/windows-x86` is the core (`rt/*.c`) plus `rt/windows-x86/`;
 `base/windows-x64` the core, `rt/gdk/` and `rt/windows-x64/`; `base/xbox-series` the core, `rt/gdk/` and
 `rt/xbox-series/`; `base/linux-x64` three files of the core (`rt/core.c`, `rt/clock.c`, `rt/builtins.c`) and
-`rt/linux-x64/`, all our own; `base/microvm-x64` the same three files and `rt/microvm-x64/`, all our own too;
+`rt/linux-x64/`, all our own;
 `base/atari-2600` the same three, `rt/input.c`, `rt/gpu_ring.c`, `rt/mixer.c` and `rt/atari-2600/`, our own but for
 Stella's NTSC palette in `rt/atari-2600/palette.c` (GPL-2.0-or-later, `THIRD_PARTY.md`); `base/atari-800xl` the
 same six core files and `rt/atari-800xl/`, our own but for atari800's NTSC palette generator in
 `rt/atari-800xl/frame.c` (GPL-2.0-or-later, `THIRD_PARTY.md`). (A Linux
 app is linked statically with a C library, musl's being MIT; that is the app's code, built outside the repository,
-not the runtime's. A machine's app is a kernel: Linux's is GPL-2.0-only, so a module with it is under GPL-2.0, and
-so are the programs lifted into that module, which must allow it: busybox and hello are GPL-2.0, fastfetch MIT, perl
-GPL-1.0-or-later. (Alpine's busybox, GPL-2.0, and musl's loader, MIT, are lifted when they first run, each into a
-module of its own in the user's cache.) A program whose licence does not, bash's GPL-3.0-or-later, is a module of its own (`[lifter]
-modules`): a separate wasm file the host loads beside the kernel's, which reaches the kernel only through its system
-calls, the boundary Linux's own licence note puts between the kernel and the programs it runs. Whether two modules
-loaded into one host process are separate works is a question of law this page does not answer; PISCO keeps them
-apart so that each file's licence is its own.) A recipe's libraries add files of its base only.
+not the runtime's.) A recipe's libraries add files of its base only.
 
 ## App images
 

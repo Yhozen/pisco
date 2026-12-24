@@ -394,6 +394,10 @@ for name, text, spec, regs in (
     # (clang's Intel syntax makes `push word ptr <n>` a push of 4 bytes: the AT&T one has the operand-size prefix)
     ('push_imm16', ['.att_syntax', 'pushw $0x1234', '.intel_syntax noprefix', 'pop bx'], 'x_push(s,16,0x1234u);' + put('rbx', 16, 'x_pop(s,16)'), None),
     ('pushfd_m', ['pushfd', 'pop dword ptr [esi]'], f'x_push(s,32,{EFLAGS});x_st({r32("rsi")},32,x_pop(s,32));', P),
+    # (the 16-bit forms; the six arithmetic flags only, as popfd's)
+    ('pushfw', ['.att_syntax', 'pushfw', '.intel_syntax noprefix', 'pop bx'], f'x_push(s,16,({EFLAGS})&0xffff);' + put('rbx', 16, 'x_pop(s,16)'), None),
+    ('popfw', ['mov esi, ecx', 'and esi, 0x8d5', 'push si', '.att_syntax', 'popfw', '.intel_syntax noprefix'],
+     put('rsi', 32, f'{g("rcx", 32)}&0x8d5') + f'x_push(s,16,{g("rsi", 16)});' + '{uint64_t v=x_pop(s,16);s->cf=v&1;s->pf=(v>>2)&1;s->af=(v>>4)&1;s->zf=(v>>6)&1;s->sf=(v>>7)&1;s->of=(v>>11)&1;s->undef=0;}', None),
     ('pushad', ['pushad', 'mov ebx, dword ptr [esp+12]', 'add esp, 32'],
      'x_pushad(s);' + put('rbx', 32, f'x_ld((uint32_t)({SP}+12),32)') + put('rsp', 32, f'x_add(s,32,{SP},32,0)'), None),
     ('popad', ['sub esp, 32', 'popad'], put('rsp', 32, f'x_sub(s,32,{SP},32,0)') + 'x_popad(s);', None),
