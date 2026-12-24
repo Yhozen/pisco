@@ -1,0 +1,28 @@
+d3d9window: frame: AdjustWindowRect for 640x480, then CreateWindowEx, WS_OVERLAPPEDWINDOW: the client area 640x480
+d3d9window: frame: AdjustWindowRect for 640x480, then CreateWindowEx, WS_POPUP: the client area 640x480
+d3d9window: frame: AdjustWindowRect for 640x480, then CreateWindowEx, WS_POPUP | WS_CAPTION: the client area 640x480
+d3d9window: frame: AdjustWindowRect for 640x480, then CreateWindowEx, WS_POPUP | WS_BORDER: the client area 640x480
+d3d9window: frame: AdjustWindowRect for 640x480, then CreateWindowEx, WS_POPUP | WS_DLGFRAME: the client area 640x480
+d3d9window: frame: AdjustWindowRectEx with no extended style gives the same rectangles: 1
+d3d9window: style: a captioned window: the screen 1024x768 (the current settings' 1024x768), Direct3D's mode 1024x768, the client area 320x240
+d3d9window: style: full screen at 640x480: the screen 640x480 (the current settings' 640x480), Direct3D's mode 640x480, the client area 640x480
+d3d9window: style: its own style written back: the screen 640x480 (the current settings' 640x480), Direct3D's mode 640x480, the client area 640x480
+d3d9window: style: reset to a window: the screen 1024x768 (the current settings' 1024x768), Direct3D's mode 1024x768, the client area 320x240, the back buffer 320x240
+d3d9window: style: full screen again, a style with no caption written: the screen 640x480 (the current settings' 640x480), Direct3D's mode 640x480, the client area 640x480
+d3d9window: style: reset to a window: the client area is the whole window 1
+d3d9window: style: the captioned style written in a window: the client area 320x240
+d3d9window: mode: full screen at 640x480: the screen 640x480 (the current settings' 640x480), Direct3D's mode 640x480, the client area 640x480
+d3d9window: mode: that device released: the screen 1024x768 (the current settings' 1024x768), Direct3D's mode 1024x768, the client area 640x480
+d3d9window: mode: a full-screen device of the same mode made: the screen 640x480 (the current settings' 640x480), Direct3D's mode 640x480, the client area 640x480
+d3d9window: mode: reset to a window: the screen 1024x768 (the current settings' 1024x768), Direct3D's mode 1024x768, the client area 320x240, the back buffer 320x240
+d3d9window: mode: a full-screen device of 800x600: the screen 800x600 (the current settings' 800x600), Direct3D's mode 800x600, the client area 800x600
+d3d9window: mode: that device released: the screen 1024x768 (the current settings' 1024x768), Direct3D's mode 1024x768, the client area 800x600
+d3d9window: mode: a windowed device made: the screen 1024x768 (the current settings' 1024x768), Direct3D's mode 1024x768, the client area 320x240, the back buffer 320x240
+d3d9window: mode: a second window full screen at 800x600: the screen 800x600 (the current settings' 800x600), Direct3D's mode 800x600, the client area 800x600
+d3d9window: mode: that window destroyed, its device still there: the screen 1024x768 (the current settings' 1024x768), Direct3D's mode 1024x768, the client area 320x240
+d3d9window: mode: the first window full screen at 640x480 and back: the screen 1024x768 (the current settings' 1024x768), Direct3D's mode 1024x768, the client area 320x240
+d3d9window: mouse: no DirectInput: the window gets mouse messages 1
+d3d9window: mouse: held exclusively by DirectInput for 20 frames: mouse messages 0, DirectInput read motion 1
+d3d9window: mouse: that device released while acquired (references left 0): the window gets mouse messages 1
+d3d9window: mouse: a second one held for 20 frames: mouse messages 0; Unacquire 0x0, again 0x1; released (references left 0): the window gets mouse messages 1
+d3d9window: done

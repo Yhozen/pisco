@@ -168,14 +168,15 @@ IMP(d3d9, IDirect3D9_EnumAdapterModes) { // D3DDISPLAYMODE: width, height, refre
   RET(D3DERR_INVALIDCALL);
 }
 // The display's mode: the one a full-screen device set, its back buffer's size (full_w, full_h: CreateDevice and
-// Reset; none once it is windowed or gone), else the display's size as it is now (ChangeDisplaySettings may have set
-// it: user32.c). With the oracle's refresh rate and format, which CheckDeviceType and CheckDeviceFormat answer for.
-static u32 full_w, full_h; static const void *full_device;
-static void display_set(const void *device, const Present9 *pp) {
+// Reset; none once it is windowed or gone, or its window is: one destroyed in full screen takes the mode with it),
+// else the display's size as it is now (ChangeDisplaySettings may have set it: user32.c). With the oracle's refresh
+// rate and format, which CheckDeviceType and CheckDeviceFormat answer for.
+static u32 full_w, full_h; static const Device9 *full_device;
+static void display_set(const Device9 *device, const Present9 *pp) {
   if (!pp->windowed) { full_device = device; full_w = pp->width; full_h = pp->height; } else if (full_device == device) full_device = 0;
 }
 static void display_mode(u64 p) {
-  s32 w = 0, h = 0; win32_screen_size(&w, &h); if (full_device) { w = (s32)full_w; h = (s32)full_h; }
+  s32 w = 0, h = 0, cw, ch; win32_screen_size(&w, &h); if (full_device && win32_client_size(full_device->pp.window, &cw, &ch)) { w = (s32)full_w; h = (s32)full_h; }
   M32(p) = (u32)w; M32(p + 4) = (u32)h; M32(p + 8) = oracle_display.refresh; M32(p + 12) = oracle_display.format;
 }
 IMP(d3d9, IDirect3D9_GetAdapterDisplayMode) {
@@ -233,12 +234,16 @@ IMP(d3d9, IDirect3D9_GetAdapterMonitor) { STAT(GetAdapterMonitor); RET(ARG(1) < 
 // Full screen, Direct3D sets the display's mode to the back buffer's size and puts the app's window over all of it; a
 // window that covers it already is left alone
 int rt_window_fullscreen(Cpu *c, u64 hwnd, int on, u32 w, u32 h);   // user32.c
+void rt_window_fullscreen_mode(u64 hwnd, int on, u32 w, u32 h);     // user32.c: the mode alone, for a window in full screen
 // (and a windowed device after a full-screen one gives the display back first: the mode, and the window's place and
 // frame as they were, which is the window whose size a back buffer of no size takes)
 static void leave_display(Cpu *c, const Present9 *pp, u32 window) { if (pp->windowed) rt_window_fullscreen(c, window, 0, 0, 0); }
+// (and one left in full screen by a device since released, which gave the mode back, has the mode again)
 static void cover_display(Cpu *c, const Present9 *pp, u32 window) {
   s32 w = 0, h = 0;
-  if (!pp->windowed && !(win32_client_size(window, &w, &h) && w == (s32)pp->width && h == (s32)pp->height)) rt_window_fullscreen(c, window, 1, pp->width, pp->height);
+  if (pp->windowed) return;
+  if (win32_client_size(window, &w, &h) && w == (s32)pp->width && h == (s32)pp->height) rt_window_fullscreen_mode(window, 1, pp->width, pp->height);
+  else rt_window_fullscreen(c, window, 1, pp->width, pp->height);
 }
 // What the runtime has of D3DPRESENT_PARAMETERS: a back buffer format and an automatic depth format it can make, one
 // back buffer, no multisampling. Asked before the display is given back or covered: a CreateDevice or a Reset that
@@ -287,7 +292,11 @@ IMP(d3d9, IDirect3D9_CreateDevice) {
   M32(out) = (u32)(uptr)d; RET(D3D_OK);
 }
 static void device_destroy(Device9 *d) {
-  if (full_device == d) full_device = 0;   // (the mode it set is no longer Direct3D's answer)
+  // Released while full screen: the mode it set is no longer Direct3D's answer, nor the display's (Microsoft: "Exclusive
+  // mode is released when the last full-screen device owned by that Direct3D9 object is either reset to windowed mode
+  // or destroyed"). Nothing is said to its window, which stays as it is: what Windows does with it there is not known,
+  // and no window procedure is run from a Release. A windowed device made on it later puts it back (leave_display).
+  if (full_device == d) { full_device = 0; rt_window_fullscreen_mode(d->pp.window, 0, 0, 0); }
   if (d->recording) { d3d9_stateblock_destroy(d->recording); d->recording = 0; }
   d3d9_state_free(&d->state, 1);
   for (Declaration9 *v = d->fvf_declarations, *next; v; v = next) { next = v->next_fvf; d3d9_unhold(&v->o); }

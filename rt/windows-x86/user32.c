@@ -122,8 +122,15 @@ static void create_window(Cpu *c, int wide) {
 IMP(user32, CreateWindowExA) { create_window(c, 0); }
 IMP(user32, CreateWindowExW) { create_window(c, 1); }
 IMP(user32, IsWindowUnicode) { Window *w = window_of(ARG(0)); RET(w && w->wide); }
+// A window that goes while it is in full screen takes the display's mode with it: the mode is put back as it was,
+// which only this window's record knows. (Nothing more is said to the window: it is going.)
+static void destroy(Cpu *c, Window *w) {
+  if (!w->alive) return;
+  send(c, w, WM_DESTROY, 0, 0); send(c, w, WM_NCDESTROY, 0, 0);
+  if (w->full) { w->full = 0; SCREEN_W = w->back_sw; SCREEN_H = w->back_sh; if (rt_trace) rt_log("display mode %dx%d (window 0x%x destroyed in full screen)", SCREEN_W, SCREEN_H, w->hwnd); }
+  w->alive = 0;
+}
 // What a window procedure passes on. WM_NCCREATE must answer TRUE for the window to be created; WM_CLOSE destroys.
-static void destroy(Cpu *c, Window *w) { if (!w->alive) return; send(c, w, WM_DESTROY, 0, 0); send(c, w, WM_NCDESTROY, 0, 0); w->alive = 0; }
 IMP(user32, DefWindowProcA) {
   u32 msg = (u32)ARG(1); Window *w = window_of(ARG(0));
   switch (msg) {
@@ -191,6 +198,18 @@ int rt_window_fullscreen(Cpu *c, u64 hwnd, int on, u32 w, u32 h) {
     moved_or_sized(c, x, x->back_x, x->back_y, x->back_w, x->back_h, 0x14);
   }
   return 1;
+}
+// The display's mode alone, for a window that is in full screen, with no word to the window (Direct3D 9: d3d9.c).
+// Off: the mode as it was before full screen. The device that set it is released, and no window procedure runs from
+// there. The window stays over where the mode was, without its frame, and keeps what to put back for when it leaves
+// full screen (rt_window_fullscreen) or is destroyed. On: the mode is w x h again, for a full-screen device made since
+// on the window as it stayed.
+void rt_window_fullscreen_mode(u64 hwnd, int on, u32 w, u32 h) {
+  Window *x = window_of(hwnd); if (!x || !x->full) return;
+  s32 sw = on ? (s32)w : x->back_sw, sh = on ? (s32)h : x->back_sh;
+  if (sw == SCREEN_W && sh == SCREEN_H) return;
+  SCREEN_W = sw; SCREEN_H = sh;
+  if (rt_trace) rt_log("display mode %dx%d (%s, window 0x%x still in full screen)", SCREEN_W, SCREEN_H, on ? "a full-screen device again" : "its full-screen device released", x->hwnd);
 }
 static void show(Cpu *c, Window *w, int visible) {
   if (w->visible == visible) return;
@@ -542,8 +561,12 @@ IMP(user32, GetWindowTextA) { Window *w = window_of(ARG(0)); u32 cap = (u32)ARG(
 IMP(user32, GetWindowTextW) { Window *w = window_of(ARG(0)); u32 cap = (u32)ARG(2), n = 0; if (!w || !cap) { RET(0); return; } for (; n + 1 < cap && w->title[n]; n++) M16(ARG(1) + 2 * n) = (u8)w->title[n]; M16(ARG(1) + 2 * n) = 0; RET(n); }
 IMP(user32, SetWindowTextW) { Window *w = window_of(ARG(0)); if (!w) { RET(0); return; } narrow(w->title, sizeof w->title, ARG(1)); if (rt_trace) rt_log("window title \"%s\"", w->title); RET(1); }
 IMP(user32, SetWindowTextA) { Window *w = window_of(ARG(0)); if (!w) { RET(0); return; } snprintf(w->title, sizeof w->title, "%s", ARG(1) ? GSTR(ARG(1)) : ""); if (rt_trace) rt_log("window title \"%s\"", w->title); RET(1); }
-IMP(user32, AdjustWindowRect) { // (RECT *, style, menu): the window's rectangle around that client area
-  if ((u32)ARG(1) & 0x00C00000) { u64 r = ARG(0); M32(r) -= FRAME; M32(r + 4) -= FRAME + CAPTION; M32(r + 8) += FRAME; M32(r + 12) += FRAME; }
+// (RECT *, style, menu): the window's rectangle around that client area, so that CreateWindowEx with it makes that
+// client area: the frame a window of that style has here, which is a caption's (both bits of WS_CAPTION) or none.
+// (Windows gives WS_BORDER alone "a thin-line border" and WS_DLGFRAME alone a dialog box's border, in both
+// functions; here neither is a frame, in both.)
+IMP(user32, AdjustWindowRect) {
+  if (((u32)ARG(1) & 0x00C00000) == 0x00C00000) { u64 r = ARG(0); M32(r) -= FRAME; M32(r + 4) -= FRAME + CAPTION; M32(r + 8) += FRAME; M32(r + 12) += FRAME; }
   RET(1);
 }
 IMP(user32, AdjustWindowRectEx) { imp_user32_AdjustWindowRect(c); }   // (RECT *, style, menu, extended style): the same frame
@@ -624,11 +647,14 @@ static u32 *window_long(Window *w, s32 i) {
   }
 }
 IMP(user32, GetWindowLongA) { Window *w = window_of(ARG(0)); u32 *v = w ? window_long(w, (s32)ARG(1)) : 0; if (!v) { SET_LAST_ERROR(w ? 1413 : 1400); RET(0); return; } RET(*v); }
-IMP(user32, SetWindowLongA) { // the style's frame bits change what the client area is
+// The style's frame bits change what the client area is, at once (on Windows, at the next SetWindowPos with
+// SWP_FRAMECHANGED). In full screen the window covers the display whatever its style says: the frame of a style
+// written then is the one it has when it leaves full screen.
+IMP(user32, SetWindowLongA) {
   Window *w = window_of(ARG(0)); u32 *v = w ? window_long(w, (s32)ARG(1)) : 0;
   if (!v) { SET_LAST_ERROR(w ? 1413 : 1400); RET(0); return; }
   u32 old = *v; *v = (u32)ARG(2);
-  if ((s32)ARG(1) == -16) w->has_frame = (w->style & 0x00C00000) == 0x00C00000;
+  if ((s32)ARG(1) == -16) { int frame = (w->style & 0x00C00000) == 0x00C00000; if (w->full) w->back_frame = frame; else w->has_frame = frame; }
   RET(old);
 }
 // ---- class longs: GCL_HBRBACKGROUND -10, GCL_HCURSOR -12, GCL_HICON -14, GCL_HMODULE -16, GCL_CBWNDEXTRA -18, GCL_WNDPROC -24, GCL_STYLE -26, GCW_ATOM -32 ----

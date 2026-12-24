@@ -1,0 +1,2 @@
+{"schema": 1, "app": "d3d9window", "about": "the mouse moves for ten seconds, two pixels right and one down a frame at 60 frames a second: longer than the program runs, so every frame it presents has motion and it prints before the session ends",
+ "steps": [{"move": [1200, 600], "ms": 10000}, {"wait": 500}]}

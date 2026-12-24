@@ -108,7 +108,14 @@ IMP(dinput8, IDirectInputDevice8A_QueryInterface) {
   M32(ARG(2)) = 0; RET(E_NOINTERFACE);
 }
 IMP(dinput8, IDirectInputDevice8A_AddRef) { RET(++DEV->refs); }
-IMP(dinput8, IDirectInputDevice8A_Release) { Device *d = DEV; u32 n = (u32)--d->refs; if (!n) { d->vtable = 0; free(d); } RET(n); }
+// Access to the device given up: Unacquire, and the last Release of a device that is still acquired (a device that
+// is gone holds nothing: an exclusive mouse left counted would keep the mouse from the windows for the rest of the run)
+static u32 unacquire(Device *d) {
+  u32 was = (u32)d->acquired; d->acquired = 0;
+  if (was && d->kind == MOUSE && (d->cooperative & 1) && input_mouse_exclusive > 0) input_mouse_exclusive--;
+  return was;
+}
+IMP(dinput8, IDirectInputDevice8A_Release) { Device *d = DEV; u32 n = (u32)--d->refs; if (!n) { unacquire(d); d->vtable = 0; free(d); } RET(n); }
 // SetDataFormat(DIDATAFORMAT *): size 24, object size 16, flags (DIDF_ABSAXIS 1, DIDF_RELAXIS 2), data size, objects, their list
 IMP(dinput8, IDirectInputDevice8A_SetDataFormat) {
   Device *d = DEV; u64 f = ARG(1);
@@ -159,11 +166,7 @@ IMP(dinput8, IDirectInputDevice8A_Acquire) {
   if (d->kind == MOUSE && (d->cooperative & 1)) input_mouse_exclusive++;   // DISCL_EXCLUSIVE: the windows get no mouse messages
   RET(DI_OK);
 }
-IMP(dinput8, IDirectInputDevice8A_Unacquire) {
-  Device *d = DEV; u32 was = (u32)d->acquired; d->acquired = 0;
-  if (was && d->kind == MOUSE && (d->cooperative & 1) && input_mouse_exclusive > 0) input_mouse_exclusive--;
-  RET(was ? DI_OK : S_FALSE);
-}
+IMP(dinput8, IDirectInputDevice8A_Unacquire) { RET(unacquire(DEV) ? DI_OK : S_FALSE); }
 // GetCapabilities(DIDEVCAPS *: size 44, or 24 before DirectInput 5; flags, type, axes, buttons, points of view, five
 // numbers of force feedback): both devices are attached and read through the system (DIDC_ATTACHED 1, DIDC_EMULATED 4).
 // The mouse is a traditional one of three axes and eight buttons, the keyboard an enhanced one of 256 keys at most
