@@ -246,6 +246,10 @@ says that DirectX 12 is on, and the whole of the game's benchmark. The runs were
   or a WebGPU error.
 - **Its pictures.** One or more of each of the four scenes was compared by eye with Direct3D 11's from an earlier run of
   the benchmark, at nearly the same moment: no difference was seen but the moment's.
+- **The story**, tried once, in Peru, where the player's plane has crashed: Continue loaded a save made on Direct3D 11. A
+  rope was cut, the goal moved on, and the map and the camp's screen were drawn. The save the camp wrote was loaded by both
+  renderers after it, with the same view. Standing at the camp it had 25 frames a second, Direct3D 11 the same there on
+  an earlier build. That run of six minutes left no draw out and took 10.8 GB at the most.
 - **What made it slower.** The first whole run had 16 a second. In the village the page was idle 53 % of the time, at 15
   frames a second where Direct3D 11 had 24. The game copies something to a read back heap once a frame, and the page
   waited there until the GPU was done. Now the fence after the list waits instead ([host.md](spec/host.md#rings)). The page
@@ -264,5 +268,5 @@ says that DirectX 12 is on, and the whole of the game's benchmark. The runs were
 
 `tests/run.sh d3d12gfx` checks these rules on a program of our own, in headless Chrome.
 
-Not known: the story on this renderer, its saves, and its pictures outside the menu and the benchmark. Its swap chain is made
+Not known: the rest of the story on this renderer, a new game from its start and the fights among it. Its swap chain is made
 with 1921x1081 pixels, where Direct3D 11's is 1920x1080: why was not looked into.

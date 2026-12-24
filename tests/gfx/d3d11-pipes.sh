@@ -116,13 +116,13 @@ if has chrome; then
     if ! target/release/pisco build $ir --out $d/image > $d/image-build.log 2>&1; then result chrome image FAIL "pisco build: $(tail -1 $d/image-build.log) ($d/image-build.log)"
     else
       env CHROME="$chrome" SW_STRICT=1 SW_CLOCK=16667 TIMEOUT=240 CHROME_PROFILE=$d/profile2 PORT=$((port + 1)) timeout 300 node tools/run-chrome.mjs $d/image "${args[@]}" --queries > $o 2>&1; rc=$?
-      skipped=$(count $o 'draws skipped'); passed=$(sed -n "s/^gpu: warm-up: .* of the record's \([0-9]*\) pipelines.* \([0-9]*\) without their shaders.*/\2 of \1/p" $o)
+      skipped=$(count $o 'draws skipped'); read=$(sed -n "s/^gpu: warm-up: .* of the record's \([0-9]*\) pipelines made.*/\1/p" $o)
       if [ $rc != 0 ] || ! grep -q '^pipes: done' $o; then result chrome image FAIL "exit $rc: $o"
       elif [ -n "$(refused $o)" ]; then result chrome image FAIL "WebGPU refused something: $(refused $o)"
       elif ! grep -q '^gpu: a draw whose pipeline is not made is waited for until 5 ms after the last frame' $o || [ -z "$skipped" ]; then result chrome image FAIL "the image's pipeline_wait not used, or no count of skipped draws ($o)"
       elif ! grep -q '^pipes: gpu 0 of 30 occlusion queries saw nothing' $o; then result chrome image FAIL "a skipped draw in an occlusion query must count as seen: $(grep 'occlusion queries' $o | head -1) ($o)"
-      elif [ -z "$passed" ] || [ "${passed##* of }" != 400 ]; then result chrome image FAIL "the image's record not read: $(grep '^gpu: warm-up' $o | head -1) ($o)"
-      else result chrome image PASS "its record read (${passed} pipelines passed over: their shaders are made at run time), pipeline_wait 5: $skipped of 6900 draws skipped, none of its 30 occlusion queries saw nothing"; fi
+      elif [ "$read" != 400 ]; then result chrome image FAIL "the image's record not read: $(grep '^gpu: warm-up' $o | head -1) ($o)"
+      else result chrome image PASS "its record of $read pipelines read (the warm-up: $(sed -n 's/^gpu: warm-up: .* s, //p' $o)), pipeline_wait 5: $skipped of 6900 draws skipped, none of its 30 occlusion queries saw nothing"; fi
     fi
     rm -rf $d/profile2 $d/image-app
     rm -rf $prof
