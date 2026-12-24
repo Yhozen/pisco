@@ -20,6 +20,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <p>A game's small numbers for each thing it draws (its place, its colour) now lie together in fewer, larger blocks of memory.
 In a busy place of Shadow of the Tomb Raider the browser prepares a third as many lists of them for each frame.</p>
 
+<h3>Games that look for an upscaler, a recorder or an eye tracker <span class="d">2026-12-24</span><span class="tag">PR #515</span></h3>
+<p>Some 64-bit games come with Intel's XeSS, GeForce Experience's video highlights or Tobii's eye tracking, and ask for them
+at their start. The runtime can answer for these DLLs now, as Tobii's first one before: the graphics device is not
+supported, the program is not installed, there is no eye tracker. The game then goes on without them.</p>
+
 <h3>More of the small things a Windows program asks for <span class="d">2026-12-24</span><span class="tag">PR #514</span></h3>
 <p>Some programs stopped at their start over a small question the runtime had no answer to: which folder Windows is in, when
 a file was written, whether there is a proxy, what a shader takes in. These have answers now, for 32-bit and 64-bit
