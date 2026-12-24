@@ -65,7 +65,11 @@ async function sniff(file, st) {
 async function sendFile(req, res, file, st, head, p, given) {
   const type = types[path.extname(file).toLowerCase()] || (immutable(p) ? await sniff(file, st) : 'application/octet-stream');
   const h = { ...head, 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': immutable(p) ? 'public, max-age=31536000, immutable' : given ? 'no-store' : 'no-cache', 'Vary': 'Accept-Encoding' };
-  const range = req.headers.range?.match(/^bytes=(\d*)-(\d*)$/);
+  // a file named by its hash: the hash as its validator. Without one a browser keeps no range it was sent, and asked for
+  // each piece of a game's archives again (compressed, it is another body, with a validator of its own)
+  const tag = immutable(p) ? p.slice(-64) : null; if (tag) h.ETag = `"${tag}"`;
+  // (If-Range: a range only of the body it names; the rest of a compressed one is not a range of the file)
+  const same = !req.headers['if-range'] || req.headers['if-range'] === h.ETag, range = same && req.headers.range?.match(/^bytes=(\d*)-(\d*)$/);
   if (range && (range[1] || range[2])) {
     let a = range[1] ? +range[1] : Math.max(0, st.size - +range[2]), b = range[1] && range[2] ? Math.min(+range[2], st.size - 1) : st.size - 1;
     if (a >= st.size || a > b) { res.writeHead(416, { ...h, 'Content-Range': `bytes */${st.size}` }).end(); return; }
@@ -77,7 +81,7 @@ async function sendFile(req, res, file, st, head, p, given) {
   const accept = req.headers['accept-encoding'] || '', enc = /\bbr\b/.test(accept) ? 'br' : /\bgzip\b/.test(accept) ? 'gzip' : null;
   const z = enc && !given && st.size >= 1024 && !packed.has(path.extname(file).toLowerCase()) ? await compressed(file, st, enc).catch(() => null) : null;
   res.sent = z ? `${z.length} ${enc} (${st.size})` : `${st.size}`;
-  if (z) { res.writeHead(200, { ...h, 'Content-Encoding': enc, 'Content-Length': z.length }).end(req.method === 'HEAD' ? undefined : z); return; }
+  if (z) { res.writeHead(200, { ...h, ...(tag ? { ETag: `"${tag}-${enc}"` } : {}), 'Content-Encoding': enc, 'Content-Length': z.length }).end(req.method === 'HEAD' ? undefined : z); return; }
   res.writeHead(200, { ...h, 'Content-Length': st.size });
   if (req.method === 'HEAD') res.end(); else fs.createReadStream(file).pipe(res);
 }
