@@ -352,7 +352,7 @@ IMP(d3d12, Device_CreateUnorderedAccessView) { // (resource, counter, desc, hand
   u64 d = ARG(3);
   if (!d) { put_whole(ARG(4), GPU_D_UAV, ARG(1)); return; }
   u32 dim = M32(d + 4);
-  if (dim == 1) put_view(ARG(4), GPU_D_UAV, ARG(1), M32(d), dim, (u32)M64(d + 8), M32(d + 16), M32(d + 20), M32(d + 28));
+  if (dim == 1) put_view(ARG(4), GPU_D_UAV, ARG(1), M32(d), dim, (u32)M64(d + 8), M32(d + 16), M32(d + 20), M32(d + 32)); // buffer: first, count, stride, flags (after the counter's offset, 8 bytes)
   else put_target(ARG(4), GPU_D_UAV, ARG(1), M32(d), dim, d + 8, dim == 3 || dim == 5 || dim == 8, 0, 0);
 }
 IMP(d3d12, Device_CreateConstantBufferView) { // ({va, size}, handle)
