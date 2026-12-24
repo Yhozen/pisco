@@ -6,7 +6,8 @@
 //      published app (tools/publish.sh --list) is in parts.toml
 //   2. tools/parts.mjs annotate on an image of its own making: the manifest gets the annotations, index.json names it
 //   3. the catalogue tools/catalogue.mjs writes (the official recipes; no listed source is fetched) is what
-//      docs/spec/catalogue.schema.json says, and pisco search (with no checkout) reads it
+//      docs/spec/catalogue.schema.json says, each app's checked.tests is a step of tests/run.sh (the schema takes any
+//      string there), and pisco search (with no checkout) reads it
 //   4. a listing (recipes/<app>/listing.toml) is read strictly: a wrong one is refused, saying why
 // Environment: PISCO (a built pisco; tools/publish.sh --list builds one otherwise), PISCO_RELEASED (another pisco
 // whose search is tried too: a release's, bin/pisco of its kit).

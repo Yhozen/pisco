@@ -12,8 +12,8 @@
 #      that nothing of the app reads (the page's where no pipeline state is sent: base/windows-x86 without d3d11, a base
 #      without Direct3D 11, 12 or Vulkan; Direct3D 9's without its library)
 #   5. the catalogue (docs/spec/catalogue.md): an app's fields are the schema's (catalogue.schema.json), and
-#      tests/catalogue.mjs: what tools/catalogue.mjs writes is the schema's, pisco search reads it, parts.toml is what
-#      the build scripts fetch
+#      tests/catalogue.mjs: what tools/catalogue.mjs writes is the schema's, each app's checked.tests is a step of
+#      tests/run.sh, pisco search reads it, parts.toml is what the build scripts fetch
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
 P=target/release/pisco; fail=0; T=out/spec-test; rm -rf $T; mkdir -p $T
