@@ -237,6 +237,15 @@ runs of the old page differ from each other by 47.
 What is left, by its size: the bindings worked out again (500 a frame), the list's records, and the descriptors copied out
 of guest memory (`slice`).
 
+**The tables behind it.** A draw whose bindings are not its pipeline's last ones looks two things up. What a descriptor
+is (a view, a buffer's range, a sampler) is found by a hash of its eight words, in one table for each kind of binding
+that all pipelines share. The bind group is found by a hash of the layout and of what it holds, then compared thing by
+thing. Both were maps before: a table of 8,192 places for each binding of each pipeline, and a map in a map for each thing
+a group holds. In Shadow of the Tomb Raider, with 2,000 pipelines of about 15 bindings, making and sweeping the groups'
+maps was a tenth of the page's work. This and the slabs of small slots that grow (changed at the same time, measured together): at a
+view where the page's thread is the limit 32 frames a second for 27, and 906 bind groups made a frame for 1,457 (an M1,
+1280x720, one still scene).
+
 ### Constants
 
 A Direct3D 11 game writes a draw's constants to a new place nearly every time: a buffer written while the GPU may still
