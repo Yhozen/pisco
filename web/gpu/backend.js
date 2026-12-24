@@ -451,7 +451,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   };
   // A form of a shader (how: what its name says was done to its translation, pipelines.js): all the shader says of
   // itself but the changes. Its WGSL is its own, kept, unless `base` is given: the shader whose WGSL it is worked out from
-  const formOf = (sh, how, code, changes, base) => withModule({ digest: sh.digest, info: sh.info, types: sh.types, buffers: sh.buffers, through: sh.through, aliases: sh.aliases, numbers: sh.numbers, takes: sh.takes, gives: sh.gives, stored: sh.stored, ...changes, name: `${sh.name}|${how}` }, code, base);
+  const formOf = (sh, how, code, changes, base) => withModule({ digest: sh.digest, info: sh.info, types: sh.types, buffers: sh.buffers, through: sh.through, aliases: sh.aliases, numbers: sh.numbers, takes: sh.takes, gives: sh.gives, reads: sh.reads, stored: sh.stored, ...changes, name: `${sh.name}|${how}` }, code, base);
   // (dir: the app's folder's URL, or a function from a name in it to a URL, null when it has none: a drive.json's)
   const fileAt = async (rel) => { const u = typeof dir === 'function' ? dir(rel) : dir + rel; return u ? fetchFile(u).catch(() => ({ ok: false })) : { ok: false }; };
   // A shader's translation: from the page's store when it keeps one (shaderStore: what earlier runs translated here,
@@ -485,6 +485,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // (of a strip for each point: the point's number is WebGPU's instance_index; vertex_index is the back end's own)
     sh.numbers = info.points ? (code.includes('@builtin(instance_index)') ? 2 : 0) : info.spirv ? 0 : (code.includes('@builtin(vertex_index)') ? 1 : 0) | (code.includes('@builtin(instance_index)') ? 2 : 0);
     sh.takes = info.stage === 'vertex' && !info.spirv ? new Map(Array.from(code.matchAll(/@location\((\d+)\) a\d+: vec4<(\w)32>/g), (m) => [+m[1], m[2]])) : null;   // (a vertex shader's inputs: location -> f, u or i)
+    // (what goes from one to the other: a vertex shader's outputs, a pixel shader's inputs, their locations)
+    const between = (name) => { const s = info.spirv ? null : new RegExp(`struct ${name} \\{([^}]*)\\}`).exec(code); return s ? new Set(Array.from(s[1].matchAll(/@location\((\d+)\)/g), (m) => +m[1])) : null; };
+    if (info.stage === 'vertex') sh.feeds = between('VsOut'); else if (info.stage === 'pixel') sh.reads = between('PsIn');
     sh.gives = info.stage === 'pixel' && !info.spirv ? new Map(Array.from(code.matchAll(/@location\((\d+)\) t\d+: vec4<(\w)32>/g), (m) => [+m[1], m[2]])) : null;   // (a pixel shader's outputs, likewise)
     sh.aliases = (sh.sampled = sampledTextures(sh)).length > device.limits.maxSampledTexturesPerShaderStage;
     return withModule(sh, () => sh.code);
@@ -582,6 +585,19 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       for (const [at, k] of kinds.split(',').map((x) => x.split(':'))) code = code.replace(new RegExp(`(@location\\(${at}\\) t${at}: vec4<)\\w32>`), `$1${k}32>`)
         .replace(new RegExp(`\\bo\\.t${at} = (?:bitcast<vec4<\\w32>>\\((.*?)\\)|(.*?));`), (x, cast, plain) => `o.t${at} = ${k === 'u' ? cast ?? plain : `bitcast<vec4<${k}32>>(${cast ?? plain})`};`);
       m.set(kinds, v = formOf(sh, `o=${kinds}`, () => code, { code }));
+    }
+    return v;
+  };
+  // A pixel shader drawn with a vertex shader that does not give all it reads (Shadow of the Tomb Raider: a depth pass's,
+  // with one that gives the position only): what is not given reads as zeros. Direct3D 11 leaves it open and draws;
+  // WebGPU makes no such pipeline. list: the locations, "1,3", '' for none
+  const notFed = (vs, ps) => (ps?.reads && vs.feeds ? [...ps.reads].filter((l) => !vs.feeds.has(l)).join(',') : '');
+  const unfed = (sh, list) => {
+    const m = (sh.unfedForms ??= new Map()); let v = m.get(list);
+    if (!v) {
+      let code = sh.code;
+      for (const l of list.split(',')) { let type = 'vec4<f32>'; code = code.replace(new RegExp(`^\\s*@location\\(${l}\\)[^\\n]*\\bl${l}: ([\\w<>]+),?\\n`, 'm'), (x, t) => { type = t; return ''; }).replace(new RegExp(`\\bi\\.l${l}\\b`, 'g'), `${type}()`); }
+      m.set(list, v = formOf(sh, `i=${list}`, () => code, { code, reads: new Set([...sh.reads].filter((l) => !list.split(',').includes(String(l)))) }));
     }
     return v;
   };
@@ -1017,19 +1033,20 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const written = ps && texels.includes('~') ? texels.split(',').filter((x) => x.startsWith('1.~')).map((x) => x.slice(3)).join(',') : '';
     const cmp = earlyTest(p, ps, depthFormat, samples, k);   // (its depth test before it)
     const again = (waits) => Promise.all(waits).then((had) => (had.every(Boolean) ? keyed(p, k, colorFormats, depthFormat, samples, ibFormat, alias, texels, askedVs, asked, ahead) : { promise: Promise.resolve(null), pl: null })), asked = ps, askedVs = vs;
-    const kinds = otherKinds(ps, colorFormats);
+    const kinds = otherKinds(ps, colorFormats), lacks = notFed(vs, ps);
     // (which constant buffers are read as storage buffers: once for the two shaders, kept with the vertex shader)
     let stored = null;
     if (ps && ofDirect3D11(p.id)) { const m = vs.storedWith ??= new Map(), k2 = `${ps.name}|${shift}`; stored = m.get(k2); if (stored === undefined) m.set(k2, stored = ownLayouts.stored([vs, ps], shift)); }
     const needs = [];
     // (the first form of a chain is made from the shader's own WGSL, each other from the one before it, which keeps its)
-    if (ps && ps.code == null && (written ? !ps.storage?.has(written) || cmp : cmp || (kinds ? !ps.asKinds?.has(kinds) : stored?.[1] && !ps.storedForms?.has(stored[1])))) needs.push(reload(ps));
+    if (ps && ps.code == null && (written ? !ps.storage?.has(written) || cmp : cmp || (kinds ? !ps.asKinds?.has(kinds) : lacks ? !ps.unfedForms?.has(lacks) : stored?.[1] && !ps.storedForms?.has(stored[1])))) needs.push(reload(ps));
     if (stored?.[0] && vs.code == null && !vs.storedForms?.has(stored[0])) needs.push(reload(vs));
     if (needs.length) return again(needs);
     if (ps && alias) ps = aliased(ps, alias);
     if (written) ps = storageAs(ps, written);
     if (cmp) ps = testedFirst(ps, cmp);
     if (kinds) ps = outputsAs(ps, kinds);
+    if (lacks) ps = unfed(ps, lacks);
     if (stored?.[1]) ps = storedConstants(ps, stored[1]);
     if (stored?.[0]) vs = storedConstants(vs, stored[0]);
     if (shift) ps = shifted(ps);
@@ -1128,11 +1145,12 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const [digest, v] = parseName(n); let sh = await shaderByDigest(digest); if (!sh) return null;
       if (!(v.shift ? sh.shifted : sh)?.ready() && !(v.alias && sh.aliased?.get(v.alias)?.ready()) && !(await reload(sh))) return null;
       // (until it is there: another form of it made meanwhile lets its WGSL go again)
-      while ((v.formats || v.early || v.kinds || v.stored) && sh.code == null) if (!(await reload(sh))) return null;
+      while ((v.formats || v.early || v.kinds || v.lacks || v.stored) && sh.code == null) if (!(await reload(sh))) return null;
       if (v.alias) sh = aliased(sh, v.alias);
       if (v.formats) sh = storageAs(sh, v.formats);
       if (v.early) sh = testedFirst(sh, v.early);
       if (v.kinds) sh = outputsAs(sh, v.kinds);
+      if (v.lacks) sh = unfed(sh, v.lacks);
       if (v.stored) sh = storedConstants(sh, v.stored);
       if (v.shift) sh = shifted(sh);
       if (sh.name !== n) return undefined;   // (a name this back end would not make)

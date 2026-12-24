@@ -175,7 +175,7 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   check(same(P.parseName('abc'), ['abc', { shift: false, alias: '' }]) && same(P.parseName('abc|s'), ['abc', { shift: true, alias: '' }])
     && same(P.parseName('abc|a=17=8,20=8|s'), ['abc', { shift: true, alias: '17=8,20=8' }])
     && same(P.parseName('abc|f=5=rgb10a2unorm|s'), ['abc', { shift: true, alias: '', formats: '5=rgb10a2unorm' }])
-    && same(P.parseName('abc|e=less|o=0:u,2:i|c=3,5|s'), ['abc', { shift: true, alias: '', early: 'less', kinds: '0:u,2:i', stored: '3,5' }]), 'a name\'s digest, shift, alias, storage formats, early test, outputs and stored constants');
+    && same(P.parseName('abc|e=less|o=0:u,2:i|i=1,3|c=3,5|s'), ['abc', { shift: true, alias: '', early: 'less', kinds: '0:u,2:i', lacks: '1,3', stored: '3,5' }]), 'a name\'s digest, shift, alias, storage formats, early test, outputs, inputs not given and stored constants');
 }
 
 // ---- the warm-up ----
