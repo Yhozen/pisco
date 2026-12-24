@@ -113,6 +113,11 @@ IMP(kernel32, GetFileSizeEx) { Object *o = file_of(c, ARG(0)); if (!o || !o->vf)
 IMP(kernel32, GetFileSize) { Object *o = file_of(c, ARG(0)); u64 s = o && o->vf ? vfs_size(o->vf) : 0; if (ARG(1)) M32(ARG(1)) = (u32)(s >> 32); RET((u32)s); }
 IMP(kernel32, SetEndOfFile) { Object *o = file_of(c, ARG(0)); if (!o || !o->vf) { RET(0); return; } if (!vfs_truncate(o->vf, *vfs_pos(o->vf))) { SET_LAST_ERROR(112); RET(0); return; } RET(1); }   // ERROR_DISK_FULL
 IMP(kernel32, SetFileTime) { RET(1); }
+IMP(kernel32, GetFileTime) { // (file, &made, &read, &written): the one time the file system keeps
+  Object *o = file_of(c, ARG(0)); if (!o) { RET(0); return; }
+  u64 t = o->vf ? vfs_mtime(o->vf) : FT; for (int i = 1; i < 4; i++) if (ARG(i)) M64(ARG(i)) = t;
+  RET(1);
+}
 static u32 attrs_of(Object *o) { return o->vf && vfs_is_dir(o->vf) ? ATTR_DIR : ATTR_NORMAL; }
 IMP(kernel32, GetFileInformationByHandle) {
   Object *o = file_of(c, ARG(0)); if (!o) { RET(0); return; }
@@ -322,4 +327,13 @@ IMP(ntdll, NtReadFile) {
   if (n <= 0 && len) { io_status(iosb, 0xC0000011u, 0); RET(0xC0000011u); return; } // STATUS_END_OF_FILE
   io_status(iosb, 0, (u64)n); RET(0);
 }
-IMP(ntdll, RtlNtStatusToDosError) { u32 s = (u32)ARG(0); RET(s == 0 ? 0 : s == 0xC0000011u ? 38 : s == 0xC0000034u ? 2 : s == 0xC0000008u ? 6 : 317); }
+// ntdll's calls that libuv looks up when it starts, and stops the program without. Nothing here has more to say than kernel32's
+// functions do: STATUS_NOT_IMPLEMENTED, which libuv gives its caller as an error of that one call
+static void nt_unanswered(Cpu *c, const char *name) { if (rt_trace) rt_log("ntdll: %s is not answered here", name); RET(0xC0000002u); }
+IMP(ntdll, NtDeviceIoControlFile) { nt_unanswered(c, "NtDeviceIoControlFile"); }
+IMP(ntdll, NtQueryInformationFile) { nt_unanswered(c, "NtQueryInformationFile"); }
+IMP(ntdll, NtSetInformationFile) { nt_unanswered(c, "NtSetInformationFile"); }
+IMP(ntdll, NtQueryVolumeInformationFile) { nt_unanswered(c, "NtQueryVolumeInformationFile"); }
+IMP(ntdll, NtQueryDirectoryFile) { nt_unanswered(c, "NtQueryDirectoryFile"); }
+IMP(ntdll, NtQuerySystemInformation) { nt_unanswered(c, "NtQuerySystemInformation"); }
+IMP(ntdll, RtlNtStatusToDosError) { u32 s = (u32)ARG(0); RET(s == 0 ? 0 : s == 0xC0000002u ? 1 : s == 0xC0000011u ? 38 : s == 0xC0000034u ? 2 : s == 0xC0000008u ? 6 : 317); }
