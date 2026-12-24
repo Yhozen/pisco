@@ -3,8 +3,8 @@
 # Direct3D 11 and 12), GOG's build 1.0.1.1, from the person's installed game. What is known of the game on PISCO:
 # docs/shadow-of-the-tomb-raider.md.
 #
-# Level: builds from the installed folder, and ran in Node, strict, on the branch it was brought up on. `pisco build` has
-# not made its 38 GB image yet.
+# Level: builds from the installed folder, and starts in Node, strict (tests/run.sh sottr). `pisco build` has not made
+# its 38 GB image yet.
 schema = 1
 name = "shadow-of-the-tomb-raider"
 from = "base/windows-x64:1"

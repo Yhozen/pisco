@@ -34,7 +34,7 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | simple-pbr | windows-x64 | starts | Wine | `pbr` |
 | desire | windows-x64 | plays | Wine | `desireplay`, `desire` |
 | rise-of-the-tomb-raider | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`), and runs in Node with no GPU | none yet | `rottr` |
-| shadow-of-the-tomb-raider | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`); ran in Node with no GPU on the branch it is brought up on, not yet from main | none yet | `sottr` |
+| shadow-of-the-tomb-raider | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`); and runs in Node with no GPU | none yet | `sottr` |
 | ez-mesh-render | windows-x64 | builds | Wine | none yet |
 | ez-asteroids | windows-x64 | builds | Wine | none yet |
 | ez-testing-chambers | windows-x64 | builds | Wine | none yet |
@@ -270,8 +270,8 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   brought up since 2026-12-24 on a branch of its own. There its eight images build (4.89 million instructions, 38 not
   lifted), it ran 1,500 frames in Node, strict, and its start was played in headless Chrome on an M1, on Direct3D 11.
   The runtime it needs in Node is on main; some of what it needs in the page is not yet
-  ([the list](shadow-of-the-tomb-raider.md#what-main-does-not-have-yet)). `tests/run.sh sottr` builds and starts it; that
-  step has not run yet. The speed, the memory and how far it was played are on its page.
+  ([the list](shadow-of-the-tomb-raider.md#what-main-does-not-have-yet)). `tests/run.sh sottr` builds and starts it: 900
+  frames, strict, from main's code. The speed, the memory and how far it was played are on its page.
 - **Files' times**: a zip step's files keep their times in the image (the `app` layer's tar mtimes, not in the tree
   digest), and the runtime reports them (`host_mtime`; GetFileAttributesExW, FindFirstFile,
   GetFileInformationByHandle, `_stat64`). MeshRenderSample's shader cache stores its sources' times: with every

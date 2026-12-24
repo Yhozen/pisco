@@ -5,9 +5,9 @@ GOG's build of the Definitive Edition. It is the game after [Rise of the Tomb Ra
 same engine, and that page explains more of what the two share. This page says what the game is made of, what it asked of
 PISCO that Rise did not, what was measured, and what is not known.
 
-It is being brought up. **All runs on this page were made on 2026-12-24 on a branch of its own, not on main.** The machine is
-an M1 with 16 GB. The game's files, shader dumps and disassembly stay outside the repository: this page holds names, counts
-and sizes only.
+It is being brought up. **All runs on this page were made on 2026-12-24 on a branch of its own, not on main**, but for
+`tests/run.sh sottr`, which ran on main's code. The machine is an M1 with 16 GB. The game's files, shader dumps and
+disassembly stay outside the repository: this page holds names, counts and sizes only.
 
 ## The files
 
@@ -96,8 +96,8 @@ The branch has these changes to the page besides. They are WebGPU's side, so the
 ## The start in Node
 
 `tests/run.sh sottr` builds the game with its recipe and starts it in Node, strict, on the virtual clock, with the back end
-that has no GPU. It skips without the game (`SOTTR_DIR`). **The step itself has not been run yet**; it makes the run that was
-made by hand:
+that has no GPU. It skips without the game (`SOTTR_DIR`). It passed on 2026-12-24 on main's code (9b52b434) with this recipe: 900
+frames in 9 seconds. The longer run below was made by hand on the branch:
 
 - Tobii finds no tracker. Galaxy's sign-in fails as without a client, and the game goes on. XeSS says that the device is
   not supported, and GeForce Experience that it is not there.
@@ -139,7 +139,7 @@ ran beside most of them. The scene is 1280x720, tessellation is off.
 
 ## Not known
 
-- How the game does from main. No run of it was made there.
+- How the game does in Chrome from main. No run of it was made there.
 - How far it can be played. Nothing after those cliffs was seen.
 - Whether its pictures and its sound are those of the game on Windows: there is no oracle for it.
 - Tessellation on: not tried. WebGPU has no hull and domain shaders.
