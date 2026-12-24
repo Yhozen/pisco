@@ -278,7 +278,11 @@ the pass has.
   pipeline with still more has WebGPU's layout, and a group a draw, as before. One whose pixel shader writes a buffer or
   a texture has it too.
 - **Samplers.** WebGPU takes no filtering sampler with a texture of whole numbers, which Direct3D gathers from with any.
-  Such a sampler is bound without its filter, and the layout says so.
+  Such a sampler is bound without its filter, and the layout says so. A gather reads the same four texels either way.
+  **A known limit:** when the shader samples a texture of floats through the same sampler, that one is read without its
+  filter too. Of 5,425 shaders of Shadow of the Tomb Raider, 115 use a sampler with a texture of whole numbers, and 9 of
+  those (compute shaders, the light in the mist) sample floats through it as well. The way out would be a second binding
+  of that sampler, made by the translator. That is not done: every page would have to translate its kept shaders again.
 - **The pipelines kept from earlier runs** ([below](#pipelines)) stay good: a pipeline's key does not name its layout,
   which follows from the shaders. A shader that reads constants from storage buffers has a name of its own, so the
   pipelines with such shaders are made once more. For the others the GPU's own cache of compiled shaders is not asked for

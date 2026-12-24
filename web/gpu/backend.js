@@ -1209,8 +1209,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       });
     }
   };
-  // (nearest: bound where WebGPU takes no filtering one, layouts.js nearestIn. A gather, all it is used for there, reads
-  // the same four texels with either)
+  // (nearest: bound where WebGPU takes no filtering one, layouts.js nearestIn. A gather reads the same four texels with
+  // either. But a float texture that the shader samples through the same sampler is then read without its filter: a known
+  // limit, docs/rendering.md#constants)
   const sampler = (s, nearest = false) => {
     const key = `${nearest ? s.filter & 0x80 : s.filter}|${s.u}|${s.v}|${s.w}|${s.aniso}|${s.compare}`;
     let v = samplerCache.get(key);
