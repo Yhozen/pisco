@@ -243,7 +243,8 @@ What the shaders ask:
   a cut. 65 are grass (their constant buffers are named so), for more or fewer vertices, with and without wind and
   clipping; the last makes a square of a point. They read 1 to 7 constant buffers, and 32 of them a texture. HBAO+ has one
   more. They are drawn as one shader with their vertex shader
-  ([spec/shaders.md](spec/shaders.md#a-geometry-shader-of-points)): all 66 translate.
+  ([spec/shaders.md](spec/shaders.md#a-geometry-shader-of-points)): all 66 translate, each with one of the exe's vertex
+  shaders. The game has not been run with them yet.
 - **Tessellation**: 88 hull and 146 domain shaders, and 4,643 vertex shaders in the archives (2 in the exe) without
   `SV_Position`, which feed control points to them. The game has a `Tessellation` setting.
 - **Textures**: 26,922 pixel shaders bind more than 16 textures, up to 41; the highest register is `t59` in a pixel
