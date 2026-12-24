@@ -459,9 +459,10 @@ time (`web/gpu/pipelines.js`; [rendering.md](../rendering.md#pipelines)). A reci
   stages parameters of their own), `|a=<register>=<register>,...` when registers of its textures were read through
   another's (more sampled textures than a stage takes), `|e=<comparison>` when the depth test was put into it, with
   `:<near>:<far>` after it where the depth is held between other ends than 0 and 1 ([above](#the-tests-before-the-shader)),
-  `|f=<register>=<format>,...` when a storage texture it writes has another format than declared, and
+  `|f=<register>=<format>,...` when a storage texture it writes has another format than declared,
   `|o=<target>:<f, u or i>,...` when an output is another kind of number than its target
-  ([above](#the-outputs-of-a-pixel-shader)). The order is `a`, `f`, `e`, `o`, `s`.
+  ([above](#the-outputs-of-a-pixel-shader)), and `|c=<register>,...` when constant buffers of its are read as storage
+  buffers, in a vertex shader too ([rendering.md](../rendering.md#constants)). The order is `a`, `f`, `e`, `o`, `c`, `s`.
 - The lines are most used first, then first met first. A host keeps at most 16,384.
 
 It holds no shader and nothing of the app but its shaders' digests and the state its draws were made with (formats,

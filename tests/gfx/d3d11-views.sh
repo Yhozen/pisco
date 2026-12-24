@@ -5,13 +5,15 @@
 # of five formats through an unordered access view; compute shaders store integers into textures of four other formats and
 # add to texels at once (and shaders store numbers of another kind than the view's, and draw them into such targets), and read them through nine views of other formats, by loads and a filter; and a stencil; and
 # four typeless block-compressed textures are read through their UNORM and their UNORM_SRGB views, and a volume of blocks; and a
-# depth buffer's levels and layers are read as floats. fixtures/d3d11-views/build.sh builds it, tools/build-app.sh lifts it
+# depth buffer's levels and layers are read as floats; and two compute shaders read their constants at another place from
+# dispatch to dispatch. fixtures/d3d11-views/build.sh builds it, tools/build-app.sh lifts it
 # on base/windows-x64.
-# node    strict, in Node (the null back end, which runs no shader): the lines without " gpu ", its 25 shaders translated
+# node    strict, in Node (the null back end, which runs no shader): the lines without " gpu ", its 27 shaders translated
 #         at run time, exit 0 (119 where a record is inconsistent).
 # chrome  in headless Chrome (WebGPU): all the lines of fixtures/d3d11-views/expected.txt, no WebGPU error, and
 #         a second start makes the pipelines the first one recorded, none failing. Of the depth buffers only the levels
-#         and layers written since are copied: 13 (all of them each time would be 36). On a device
+#         and layers written since are copied: 13 (all of them each time would be 36). The two
+#         compute shaders with constants have a layout of ours (web/gpu/layouts.js). On a device
 #         without texture-formats-tier1 (SwiftShader) R10G10B10A2_UNORM cannot be written: that draw is skipped and said.
 #         Nor does it have R16G16_UNORM: that view is not read, and the log names it.
 #         SwiftShader reads a block-compressed texture in a compute shader only after a draw has read it, and does not
@@ -41,7 +43,7 @@ if has node; then
   t=$(grep -c 'translated at run time' $o)
   if [ $rc != 0 ]; then result node views FAIL "exit $rc: $o"
   elif ! cmp -s <(lines $o | grep -v ' gpu ') <(grep -v ' gpu ' $want); then result node views FAIL "prints otherwise than $want: $o"; diff <(lines $o | grep -v ' gpu ') <(grep -v ' gpu ' $want) | head -4
-  elif [ "$t" != 25 ] || grep -q 'no translation' $o; then result node views FAIL "$t of its 25 shaders translated at run time: $o"
+  elif [ "$t" != 27 ] || grep -q 'no translation' $o; then result node views FAIL "$t of its 27 shaders translated at run time: $o"
   else result node views PASS "$t shaders translated, all records consistent"; fi
   ran=1
 fi
@@ -59,6 +61,7 @@ if has chrome; then
     elif [ -n "$tier1" ] && ! grep -q '^gpu skipped: {"a rgb10a2unorm texture written as texture_storage_2d<rgba16float, write>":1}' $o; then result chrome views FAIL "the draw left out is not named: $o"
     elif [ -n "$tier1" ] && ! grep -q '^gpu: a texture of rg16float .* has a view of DXGI format 35 (rg16unorm)' $o; then result chrome views FAIL "the view not read is not named: $o"
     elif [ "$(grep -o 'levels of depth buffers read as floats [0-9]*' $o)" != 'levels of depth buffers read as floats 13' ]; then result chrome views FAIL "not 13 levels and layers of depth buffers copied: $(grep -o 'levels of depth buffers read as floats [0-9]*' $o) $o"
+    elif ! grep -q '^gpu constants: 2 pipelines with a layout of their own' $o; then result chrome views FAIL "the two compute shaders with constants have no layout of ours: $(grep '^gpu constants' $o) ($o)"
     else result chrome views PASS "$(lines $o | grep -c ': 64 of 64 texels right, 64 pixels drawn$') formats written by a pixel shader$tier1; $(lines $o | grep -c "compute shader's.*64 .*64 .*64 .*64 ") by a compute shader's integers, $(lines $o | grep -c 'atomic.*: 64 of 64') textures added to; $(lines $o | grep -c 'read as.*: 64 of 64') views of other formats read$soft"; fi
     # again with the same profile: the pipelines of the first run's record, each format's shader among them, made ahead
     rm -rf "$d/profile"; for n in 1 2; do CHROME="$chrome" CHROME_PROFILE=$d/profile PORT=${PORT:-8671} SW_STRICT=1 SW_CLOCK=16667 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $app $d/views.exe > $d/again$n.txt 2>&1; rc=$?; done

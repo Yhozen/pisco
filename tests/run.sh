@@ -452,7 +452,7 @@
 #            two buffers 32 times a frame each; immutable ones and one never written drawn with) and dyn.c (1,400
 #            dynamic vertex and index buffers, 83 MiB, written once; 64 written twice a frame with DISCARD, one a
 #            square at a time with NO_OVERWRITE) and offs.c (the same constant buffers at other places draw by draw,
-#            up to 13 in a draw, one too small), moves.c (small default buffers written 416 times a frame, a draw
+#            up to 13 in a draw, one of 8 KiB, one too small), moves.c (small default buffers written 416 times a frame, a draw
 #            after each: they move to the slabs) and stays.c (copies with one that moved, buffers that must not move,
 #            one of 64 KiB written 1,024 times in a batch) and clears.c (buffers cleared between draws, writes and
 #            copies, three copies a frame read in the next). Both widths, strict in Node with SW_GPU_VERIFY=1 and
@@ -556,7 +556,8 @@
 #            five formats, compute shaders integers into textures of four, and atomics; numbers of another kind than
 #            the view's are stored and read; a volume of blocks is read; nine views of other formats
 #            are read, by loads and through a filter, and a stencil; a depth buffer's levels and layers, of which only
-#            those written since are copied; all read back and compared
+#            those written since are copied; compute shaders with constants at another place each dispatch; all
+#            read back and compared
 #            (needs Chrome too)
 #   d3d11pipes  tests/gfx/d3d11-pipes.sh: a Direct3D 11 program that keeps meeting new pipeline states, as a game does
 #            while it plays (docs/rendering.md#pipelines), on fixtures/d3d11-pipes, for both widths: 400 pipelines

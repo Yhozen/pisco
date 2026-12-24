@@ -16,7 +16,7 @@ import { memWrite, memFill, memCopy, memWait } from './memops.js';
 import { Counts, EXECUTE_LATE } from './counts.js';
 import { sentBook, mergeSpans, rangesWith, rangesWithout, rangesPart, word4, fillsInOrder, WRITE_ONLY, READ_LATE } from './sent.js';
 import { overComputeLimits } from './compute-limits.js';
-import { pipelineLayouts, sampledIn, ofDirect3D11 } from './layouts.js';
+import { pipelineLayouts, sampledIn, nearestIn, ofDirect3D11 } from './layouts.js';
 import { startExplicit } from './explicit.js';
 import { viewShape, wrongNumbers } from './view-shape.js';
 import { isExplicit } from './records.js';
@@ -280,7 +280,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // descriptor and texture dimension it takes, and whether some stage may write it (a UAV; a SPIR-V storage buffer
   // every stage reads only is not read back). groups: [group, its bindings' indices in list], in order
   const bindingsOf = (pl) => pl.bindings ??= (() => {
-    const list = [], groups = [], seen = new Set(), own = pl.own, cbs = own ? [] : null;
+    const list = [], groups = [], seen = new Set(), own = pl.own, cbs = own ? [] : null, unfiltered = nearestIn(pl.stages);
     for (let si = 0; si < pl.stages.length; si++) for (const b of pl.stages[si].info.resources) {
       const stg = pl.stages[si], gkey = `${b.group}/${b.binding}`;
       if (seen.has(gkey)) continue;
@@ -293,10 +293,10 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const descKind = { srv: GPU.D_SRV, uav: GPU.D_UAV, uavsize: GPU.D_UAV, sampler: GPU.D_SAMPLER, cbv: GPU.D_CBV }[b.kind];
       (groups[b.group] ??= [b.group, []])[1].push(list.length);
       const uniform = b.kind === 'srv' && +/^array<vec4<u32>, (\d+)>$/.exec(type)?.[1] * 16 || 0;   // (a buffer read as a uniform one: its bytes)
-      const filtered = !!stg.through?.has(gkey);
+      const filtered = !!stg.through?.has(gkey), nearest = b.kind === 'sampler' && unfiltered.has(gkey);
       // (what a descriptor becomes rests on these, and for a buffer read as a uniform one on the shader's own size of it)
-      const table = descTable([b.kind, type, isBuffer, writes, dimension, filtered, !!b.texels, !!b.texel, !!stg.info.spirv, uniform ? `${stg.digest}/${b.register}` : ''].join('|'));
-      list.push({ b, stg, type, isBuffer, uniform, writes, vis, descKind, dimension, filtered, table, prefix: `|${b.binding}:` });
+      const table = descTable([b.kind, type, isBuffer, writes, dimension, filtered, nearest, !!b.texels, !!b.texel, !!stg.info.spirv, uniform ? `${stg.digest}/${b.register}` : ''].join('|'));
+      list.push({ b, stg, type, isBuffer, uniform, writes, vis, descKind, dimension, filtered, nearest, table, prefix: `|${b.binding}:` });
     }
     cbs?.sort((x, y) => x.b.binding - y.b.binding);   // (the order of the offsets a group is set with)
     const writesBuffers = list.some((x) => x.writes && x.isBuffer);
@@ -449,7 +449,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   };
   // A form of a shader (how: what its name says was done to its translation, pipelines.js): all the shader says of
   // itself but the changes. Its WGSL is its own, kept, unless `base` is given: the shader whose WGSL it is worked out from
-  const formOf = (sh, how, code, changes, base) => withModule({ digest: sh.digest, info: sh.info, types: sh.types, buffers: sh.buffers, through: sh.through, aliases: sh.aliases, numbers: sh.numbers, gives: sh.gives, ...changes, name: `${sh.name}|${how}` }, code, base);
+  const formOf = (sh, how, code, changes, base) => withModule({ digest: sh.digest, info: sh.info, types: sh.types, buffers: sh.buffers, through: sh.through, aliases: sh.aliases, numbers: sh.numbers, takes: sh.takes, gives: sh.gives, stored: sh.stored, ...changes, name: `${sh.name}|${how}` }, code, base);
   // (dir: the app's folder's URL, or a function from a name in it to a URL, null when it has none: a drive.json's)
   const fileAt = async (rel) => { const u = typeof dir === 'function' ? dir(rel) : dir + rel; return u ? fetchFile(u).catch(() => ({ ok: false })) : { ok: false }; };
   // A shader's translation: from the page's store when it keeps one (shaderStore: what earlier runs translated here,
@@ -523,11 +523,12 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // d3d11.c) can bind different resources to the same register in the two stages, where the WGSL of both says the
   // same @group/@binding. The pixel shader's bindings then move up by 500 (shader model 5.0's registers are below
   // 128; WebGPU's limit is 1000): its own module, its resources' bindings and its types' keys.
-  const STAGE_SHIFT = 500;
+  const STAGE_SHIFT = 500, movedUp = (k) => { const [g, b] = k.split('/'); return `${g}/${+b + STAGE_SHIFT}`; };
   const shifted = (sh) => sh.shifted ??= formOf(sh, 's', () => sh.code.replace(/@binding\((\d+)\)/g, (m, b) => `@binding(${+b + STAGE_SHIFT})`), {
     info: { ...sh.info, resources: sh.info.resources.map((b) => ({ ...b, binding: b.binding + STAGE_SHIFT })) },
-    types: Object.fromEntries(Object.entries(sh.types).map(([k, v]) => { const [g, b] = k.split('/'); return [`${g}/${+b + STAGE_SHIFT}`, v]; })),
-    through: sh.through && new Set([...sh.through].map((k) => { const [g, b] = k.split('/'); return `${g}/${+b + STAGE_SHIFT}`; })),
+    types: Object.fromEntries(Object.entries(sh.types).map(([k, v]) => [movedUp(k), v])),
+    through: sh.through && new Map(Array.from(sh.through, ([k, samplers]) => [movedUp(k), samplers.map(movedUp)])),
+    stored: sh.stored && new Set(Array.from(sh.stored, (b) => b + STAGE_SHIFT)),
   }, sh);
   // A pixel shader whose tests come before it ([earlydepthstencil]) with the depth test in it (dxbc2wgsl.js): cmp, the
   // pipeline's comparison, with the ends the depth is held between where they are not 0 and 1. What it is tested against is the pass's own depth, which such a pass only reads (beginPass)
@@ -579,6 +580,16 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       for (const [at, k] of kinds.split(',').map((x) => x.split(':'))) code = code.replace(new RegExp(`(@location\\(${at}\\) t${at}: vec4<)\\w32>`), `$1${k}32>`)
         .replace(new RegExp(`\\bo\\.t${at} = (?:bitcast<vec4<\\w32>>\\((.*?)\\)|(.*?));`), (x, cast, plain) => `o.t${at} = ${k === 'u' ? cast ?? plain : `bitcast<vec4<${k}32>>(${cast ?? plain})`};`);
       m.set(kinds, v = formOf(sh, `o=${kinds}`, () => code, { code }));
+    }
+    return v;
+  };
+  // A shader some of whose constant buffers are read as storage buffers, as its pipeline has more than the device allows
+  // at dynamic offsets (layouts.js storedOf). list: their bindings, "3,5"
+  const storedConstants = (sh, list) => {
+    const m = (sh.storedForms ??= new Map()); let v = m.get(list);
+    if (!v) {
+      const stored = new Set(list.split(',').map(Number)), code = sh.code.replace(/^(@group\(0\) @binding\((\d+)\) )var<uniform>/gm, (x, at, b) => (stored.has(+b) ? `${at}var<storage, read>` : x));
+      m.set(list, v = formOf(sh, `c=${list}`, () => code, { code, stored }));
     }
     return v;
   };
@@ -886,11 +897,12 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     if (formats && !cs.storage?.get(formats) && !(await reload(cs))) { pipelineCache.set(key, null); return null; }
     if (formats) cs = storageAs(cs, formats);
     pipeStats.made++; pipeStats.compute++;
-    try { pl = await device.createComputePipelineAsync({ layout: 'auto', compute: programmable(p, cs, 0, 'compute', -1, texels) }); } catch (e) {
+    const own = ofDirect3D11(p.id) ? ownLayouts.of([cs], true) : null;
+    try { pl = await device.createComputePipelineAsync({ layout: own?.pipeline ?? 'auto', compute: programmable(p, cs, 0, 'compute', -1, texels) }); } catch (e) {
       const over = overComputeLimits(device.limits, cs.info.workgroup, await reload(cs) ? cs.code : '');
       pipeStats.failed++; log(`gpu: compute pipeline ${p.id}, shader ${cs.digest}: ${over ? `not run, over this device's limits: ${over}` : e.message}`); pl = null;
     }
-    pl && (pl.stages = [cs], pl.visibility = [0]);
+    pl && (pl.stages = [cs], pl.visibility = [0], pl.own = own);
     pipelineCache.set(key, pl);
     return pl;
   };
@@ -1001,14 +1013,22 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // (the formats of the storage textures the pixel shader writes, where they are not the ones declared)
     const written = ps && texels.includes('~') ? texels.split(',').filter((x) => x.startsWith('1.~')).map((x) => x.slice(3)).join(',') : '';
     const cmp = earlyTest(p, ps, depthFormat, samples, k);   // (its depth test before it)
-    const again = (waits) => Promise.all(waits).then((had) => (had.every(Boolean) ? keyed(p, k, colorFormats, depthFormat, samples, ibFormat, alias, texels, vs, asked, ahead) : { promise: Promise.resolve(null), pl: null })), asked = ps;
+    const again = (waits) => Promise.all(waits).then((had) => (had.every(Boolean) ? keyed(p, k, colorFormats, depthFormat, samples, ibFormat, alias, texels, askedVs, asked, ahead) : { promise: Promise.resolve(null), pl: null })), asked = ps, askedVs = vs;
     const kinds = otherKinds(ps, colorFormats);
+    // (which constant buffers are read as storage buffers: once for the two shaders, kept with the vertex shader)
+    let stored = null;
+    if (ps && ofDirect3D11(p.id)) { const m = vs.storedWith ??= new Map(), k2 = `${ps.name}|${shift}`; stored = m.get(k2); if (stored === undefined) m.set(k2, stored = ownLayouts.stored([vs, ps], shift)); }
+    const needs = [];
     // (the first form of a chain is made from the shader's own WGSL, each other from the one before it, which keeps its)
-    if (ps && ps.code == null && (written ? !ps.storage?.has(written) || cmp : cmp || (kinds && !ps.asKinds?.has(kinds)))) return again([reload(ps)]);
+    if (ps && ps.code == null && (written ? !ps.storage?.has(written) || cmp : cmp || (kinds ? !ps.asKinds?.has(kinds) : stored?.[1] && !ps.storedForms?.has(stored[1])))) needs.push(reload(ps));
+    if (stored?.[0] && vs.code == null && !vs.storedForms?.has(stored[0])) needs.push(reload(vs));
+    if (needs.length) return again(needs);
     if (ps && alias) ps = aliased(ps, alias);
     if (written) ps = storageAs(ps, written);
     if (cmp) ps = testedFirst(ps, cmp);
     if (kinds) ps = outputsAs(ps, kinds);
+    if (stored?.[1]) ps = storedConstants(ps, stored[1]);
+    if (stored?.[0]) vs = storedConstants(vs, stored[0]);
     if (shift) ps = shifted(ps);
     // vertex buffers: the input layout matched to the shader's inputs by semantic
     const buffers = [], running = {};
@@ -1105,11 +1125,12 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const [digest, v] = parseName(n); let sh = await shaderByDigest(digest); if (!sh) return null;
       if (!(v.shift ? sh.shifted : sh)?.ready() && !(v.alias && sh.aliased?.get(v.alias)?.ready()) && !(await reload(sh))) return null;
       // (until it is there: another form of it made meanwhile lets its WGSL go again)
-      while ((v.formats || v.early || v.kinds) && sh.code == null) if (!(await reload(sh))) return null;
+      while ((v.formats || v.early || v.kinds || v.stored) && sh.code == null) if (!(await reload(sh))) return null;
       if (v.alias) sh = aliased(sh, v.alias);
       if (v.formats) sh = storageAs(sh, v.formats);
       if (v.early) sh = testedFirst(sh, v.early);
       if (v.kinds) sh = outputsAs(sh, v.kinds);
+      if (v.stored) sh = storedConstants(sh, v.stored);
       if (v.shift) sh = shifted(sh);
       if (sh.name !== n) return undefined;   // (a name this back end would not make)
       stages.push(sh);
@@ -1185,12 +1206,14 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       });
     }
   };
-  const sampler = (s) => {
-    const key = `${s.filter}|${s.u}|${s.v}|${s.w}|${s.aniso}|${s.compare}`;
+  // (nearest: bound where WebGPU takes no filtering one, layouts.js nearestIn. A gather, all it is used for there, reads
+  // the same four texels with either)
+  const sampler = (s, nearest = false) => {
+    const key = `${nearest ? s.filter & 0x80 : s.filter}|${s.u}|${s.v}|${s.w}|${s.aniso}|${s.compare}`;
     let v = samplerCache.get(key);
     if (!v) {
       // (the host's anisotropy, startBackend's `aniso`: where the app filters linearly both ways and does not compare)
-      const f = s.filter, forced = aniso > 1 && (f & 0x14) === 0x14 && !(f & 0x80), an = (f & 0x55) === 0x55 || forced, lin = (b) => (b ? 'linear' : 'nearest');
+      const f = nearest ? s.filter & 0x80 : s.filter, forced = aniso > 1 && (f & 0x14) === 0x14 && !(f & 0x80), an = (f & 0x55) === 0x55 || forced, lin = (b) => (b ? 'linear' : 'nearest');
       const d = { addressModeU: ADDRESS[s.u] || 'repeat', addressModeV: ADDRESS[s.v] || 'repeat', addressModeW: ADDRESS[s.w] || 'repeat',
         minFilter: lin(an || f & 0x10), magFilter: lin(an || f & 0x4), mipmapFilter: lin(an || f & 0x1) };
       const most = aniso === 1 ? 1 : Math.max(forced ? aniso : 1, (f & 0x55) === 0x55 ? s.aniso || 1 : 1);
@@ -1537,7 +1560,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         } else if (kind === 'sampler') {
           // (a null sampler is Direct3D 11's default: linear, clamped)
           const s = rr?.sampler ?? (rr?.desc && !rr.desc[0] ? { filter: 0x15, u: 3, v: 3, w: 3 } : rr?.desc ? { filter: rr.desc[1], u: rr.desc[2], v: rr.desc[3], w: rr.desc[4], aniso: rr.desc[5], compare: rr.desc[6] } : { filter: 0x15, u: 1, v: 1, w: 1 });
-          resource = sampler(s);
+          resource = sampler(s, list[k].nearest);
         } else if (kind === 'cbv') {
           if (rr?.constants !== undefined) {
             resource = constantsSlot(rr.constants);
@@ -1962,6 +1985,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         enc.clearBuffer(t.words.buffer, t.last, 4);   // (what is outside the texture reads as 0)
       }
       const cp = enc.beginComputePass(); cp.setPipeline(pl);
+      if (bgs.cbs) cp.setBindGroup(bgs.cbs.group, bgs.cbs.leaf.bg, bgs.cbs.off, 0, bgs.cbs.list.length);
       for (let j = 0; j < bgs.length; j += 2) cp.setBindGroup(bgs[j], bgs[j + 1]);
       if (indirect) cp.dispatchWorkgroupsIndirect(indirect[0].gpu, indirect[1]); else cp.dispatchWorkgroups(a[0], a[1], a[2]);
       cp.end(); stats.dispatches = (stats.dispatches || 0) + 1;

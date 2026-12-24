@@ -175,7 +175,7 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   check(same(P.parseName('abc'), ['abc', { shift: false, alias: '' }]) && same(P.parseName('abc|s'), ['abc', { shift: true, alias: '' }])
     && same(P.parseName('abc|a=17=8,20=8|s'), ['abc', { shift: true, alias: '17=8,20=8' }])
     && same(P.parseName('abc|f=5=rgb10a2unorm|s'), ['abc', { shift: true, alias: '', formats: '5=rgb10a2unorm' }])
-    && same(P.parseName('abc|e=less|o=0:u,2:i|s'), ['abc', { shift: true, alias: '', early: 'less', kinds: '0:u,2:i' }]), 'a name\'s digest, shift, alias, storage formats, early test and outputs');
+    && same(P.parseName('abc|e=less|o=0:u,2:i|c=3,5|s'), ['abc', { shift: true, alias: '', early: 'less', kinds: '0:u,2:i', stored: '3,5' }]), 'a name\'s digest, shift, alias, storage formats, early test, outputs and stored constants');
 }
 
 // ---- the warm-up ----
@@ -284,11 +284,16 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
 @group(1) @binding(2) var t2: texture_cube<f32>;
 @group(1) @binding(3) var t3: texture_depth_2d;
 @group(1) @binding(14) var t14: texture_2d<f32>;
+@group(3) @binding(0) var s0: sampler;
+@group(3) @binding(1) var s1: sampler_comparison;
   x = textureSample(t0, s0, v); y = textureLoad(t1, p, 0); z = textureGather(1, t2, s0, v); w = textureSampleCompareLevel( t3, s1, v.xy, v.z); q = textureLoad(t14, p, 0);`;
-  check(same([...L.sampledIn(wgsl)].sort(), ['1/0', '1/2', '1/3']), 'sampledIn: sampled, gathered and compared, not loaded');
+  check(same([...L.sampledIn(wgsl)], [['1/0', ['3/0']], ['1/2', ['3/0']], ['1/3', ['3/1']]]), 'sampledIn: sampled, gathered and compared, not loaded, each with its samplers');
   const b = (kind, group, binding) => ({ kind, group, binding }), entry = (kind, type, sampled = false) => L.entryOf(b(kind, 0, 3), type, sampled);
   check(same(entry('cbv', 'array<vec4<u32>, 17>'), { binding: 3, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 272 } }), 'entryOf: a constant buffer, as large as declared');
-  check(entry('cbv', 'CB0') === null && entry('uav', 'array<u32>') === null && entry('srv', 'ptr<storage>') === null, 'entryOf: a struct, a UAV, another type: none');
+  check(entry('cbv', 'CB0') === null && entry('uav', 'ptr<storage>') === null && entry('srv', 'ptr<storage>') === null, 'entryOf: a struct, another type: none');
+  check(same(entry('uav', 'array<atomic<u32>>').buffer, { type: 'storage' }) && same(entry('uav', 'texture_storage_2d_array<rgba16float, write>').storageTexture, { access: 'write-only', format: 'rgba16float', viewDimension: '2d-array' })
+    && same(entry('uav', 'texture_storage_3d<r32uint, read_write>').storageTexture, { access: 'read-write', format: 'r32uint', viewDimension: '3d' }) && same(entry('uavsize', 'vec4<u32>').buffer, { type: 'uniform', minBindingSize: 16 }), 'entryOf: what a compute shader writes, and the size of a texture it has as words');
+  check(same(L.entryOf(b('cbv', 0, 3), 'array<vec4<u32>, 9>', false, true).buffer, { type: 'read-only-storage', hasDynamicOffset: true, minBindingSize: 144 }), 'entryOf: a constant buffer read as a storage buffer');
   check(same(entry('sampler', 'sampler').sampler, { type: 'filtering' }) && same(entry('sampler', 'sampler_comparison').sampler, { type: 'comparison' }), 'entryOf: samplers');
   check(same(entry('srv', 'array<u32>').buffer, { type: 'read-only-storage' }), 'entryOf: a buffer read');
   check(same(entry('srv', 'array<vec4<u32>, 4096>').buffer, { type: 'uniform', minBindingSize: 65536 }), 'entryOf: a buffer read as a uniform one, at no dynamic offset');
@@ -297,7 +302,7 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   check(same(texture('texture_cube_array<f32>', true), ['float', 'cube-array', false]) && same(texture('texture_2d_array<u32>'), ['uint', '2d-array', false]) && same(texture('texture_3d<i32>'), ['sint', '3d', false])
     && same(texture('texture_depth_2d', true), ['depth', '2d', false]) && same(texture('texture_multisampled_2d<f32>'), ['unfilterable-float', '2d', true]), 'entryOf: dimensions, whole numbers, depth, samples');
   // (a vertex shader with a constant buffer and a texture, a pixel shader with constant buffers, a texture and its sampler)
-  const stage = (through, ...l) => ({ through: new Set(through), types: Object.fromEntries(l.map(([x, t]) => [`${x.group}/${x.binding}`, t])), info: { resources: l.map(([x]) => x) } });
+  const stage = (through, ...l) => ({ through: new Map(through.map((k) => (Array.isArray(k) ? k : [k, []]))), types: Object.fromEntries(l.map(([x, t]) => [`${x.group}/${x.binding}`, t])), info: { resources: l.map(([x]) => x) } });
   const vs = stage([], [b('cbv', 0, 0), 'array<vec4<u32>, 4>'], [b('srv', 1, 0), 'texture_2d<f32>']);
   const ps = stage(['1/64'], [b('cbv', 0, 65), 'array<vec4<u32>, 2>'], [b('cbv', 0, 64), 'array<vec4<u32>, 9>'], [b('srv', 1, 64), 'texture_2d<f32>'], [b('sampler', 3, 64), 'sampler']);
   const g = L.groupsOf([vs, ps], 8);
@@ -310,6 +315,19 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   const both = L.groupsOf([stage(['1/0'], [b('cbv', 0, 0), 'array<vec4<u32>, 4>'], [b('srv', 1, 0), 'texture_2d<f32>']), stage([], [b('cbv', 0, 0), 'array<vec4<u32>, 6>'], [b('srv', 1, 0), 'texture_2d<f32>'])], 1);
   check(both && same([both[0].length, both[0][0].visibility, both[0][0].buffer.minBindingSize, both[1][0].texture.sampleType, both[1][0].visibility], [1, 3, 96, 'float', 3]), 'groupsOf: read by both stages: once, the larger size, filtered if one filters');
   check(L.groupsOf([stage([], [b('cbv', 0, 0), 'array<vec4<u32>, 1>'], [b('srv', 1, 0), 'texture_2d<f32>']), stage([], [b('srv', 1, 0), 'texture_2d<u32>'])], 8) === null, "groupsOf: one binding, two types: WebGPU's");
+  const cs = [stage([], [b('cbv', 0, 0), 'array<vec4<u32>, 2>'], [b('srv', 1, 0), 'texture_2d<f32>'], [b('uav', 3, 0), 'texture_storage_2d<rgba16float, write>'])], cg = L.groupsOf(cs, 8, 0, true);
+  check(cg && cg[0][0].visibility === 4 && cg[0][0].buffer.hasDynamicOffset && cg[3][0].visibility === 4 && L.groupsOf(cs, 8) === null, "groupsOf: a compute shader's; a pixel shader that writes: WebGPU's");
+  // a sampler used with whole numbers (a gather) or with depths is none that filters, one that compares stays
+  const gathers = (type, how) => stage([['1/0', ['2/0']]], [b('cbv', 0, 0), 'array<vec4<u32>, 2>'], [b('srv', 1, 0), type], [b('sampler', 2, 0), how]), kind = (type, how) => L.groupsOf([gathers(type, how)], 8, 0, true)[2][0].sampler.type;
+  check(same([kind('texture_2d<f32>', 'sampler'), kind('texture_2d<u32>', 'sampler'), kind('texture_2d_array<i32>', 'sampler'), kind('texture_depth_2d', 'sampler'), kind('texture_depth_2d', 'sampler_comparison')], ['filtering', 'non-filtering', 'non-filtering', 'non-filtering', 'comparison']), "groupsOf: a sampler's kind, by the textures it is used with");
+  // more constant buffers than a device allows at dynamic offsets: some read as storage buffers (storedOf)
+  const cb = (n, big = [], ...more) => stage([], ...Array.from({ length: n }, (_, k) => [b('cbv', 0, k), `array<vec4<u32>, ${big.includes(k) ? 4096 : 8 + k}>`]), ...more), six = cb(6, [3]), seven = cb(7, [3]);
+  check(same(L.storedOf([six, seven], true, 10, 8, 8), ['3', '3,6']) && L.storedOf([six, seven], false, 10, 8, 8) === null, "storedOf: 13 and at most 10: the largest three; 7, as both stages have the same ones: none");
+  check(same(L.storedOf([six, seven], false, 5, 8, 8), ['3', '3,6']) && L.storedOf([six, seven], true, 4, 8, 8) === null, 'storedOf: one that both stages read, for both; more than the device allows: none');
+  const full = Array.from({ length: 7 }, (_, k) => [b('srv', 1, k), 'array<u32>']);
+  check(same(L.storedOf([six, cb(7, [3], ...full)], true, 10, 8, 8), ['3,5', '3']) && L.storedOf([cb(6, [], ...full), cb(6, [], ...full)], true, 8, 8, 8) === null, "storedOf: a stage's own storage buffers count");
+  const two = [{ ...six, stored: new Set([3]) }, { ...seven, stored: new Set([3]) }], tg = L.groupsOf(two, 6, 1);
+  check(tg && same(tg[0].map((e) => e.buffer.type === 'uniform'), [true, true, true, false, true, true, true]) && tg[0][3].visibility === 3 && L.groupsOf(two, 6, 0) === null, 'groupsOf: with a constant buffer read as a storage buffer, and on a device that allows none');
   // the device's: each layout made once
   let made = { group: 0, pipeline: 0 }; const device = { limits: { maxDynamicUniformBuffersPerPipelineLayout: 8 }, createBindGroupLayout: (d) => (made.group++, d), createPipelineLayout: (d) => (made.pipeline++, d) };
   const all = L.pipelineLayouts(device), one = all.of([vs, ps]);
