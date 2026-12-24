@@ -1,0 +1,50 @@
+_wtoi: 42 -17 0
+_wtoi of a number too large: 2147483647, errno 34
+_wtoi64: -9000000000000, _wtol: 7
+_wtof: 2500 -0.125
+wcstol base 16: 31, stopped at 4
+wcstol base 0: 511, stopped at 4
+wcstol of no number: 0, stopped at 0
+wcstol past the end: -2147483648, errno 34
+wcstoul of -1: 4294967295, errno 0
+wcstol base 1: 0, errno 22
+_wcstoi64 base 36: 1295, stopped at 2
+_wcstoui64: 18446744073709551615, errno 34
+wcstod: 150, stopped at 6
+wcstod of 1e: 1, stopped at 1
+wcstod past the end: inf, errno 34
+wcstod of infinity: inf, stopped at 8
+wcstof: 0.100000001
+_strtol_l: 11, stopped at 2
+_strtoul_l: 4294967295, _strtoi64_l: -5, _strtoui64_l: 18446744073709551615
+_strtod_l: 0.10000000000000001, _strtof_l: 0.100000001
+div: -3 -1
+logbf: 3 -2 -149, logb: 10
+wcschr: 1, wcsrchr: 3, the end: 5, none: 0
+wcsstr: 2, of nothing: 0, none: 0
+_tzset: the bias is the system's: 1, the daylight's: 1, two names: 1
+getenv_s, not set: 0, 0, ""
+__p__wenviron is a list that ends: 1
+strerror_s: 0 "No such file or directory"
+strerror_s, cut: 0 "Invalid"
+strerror: "Permission denied"
+_getpid is GetCurrentProcessId: 1
+signal: 1
+raise: 0, caught 15
+a handler is called once: 1
+signal of no signal: 1, errno 22
+_aligned_realloc: kept and aligned 1, _aligned_msize at least: 1
+_aligned_realloc to 0: 1
+_aligned_realloc of nothing: 1
+_heapchk: -2, _get_heap_handle is the process's: 1
+_creat: 1
+_write: 6
+_dup: another number 1
+the two share a place: 4 "abcdef"
+one closed, the other reads: 1 "b"
+_unlink: 0
+again: -1, errno 2
+_getcwd: 1
+_getcwd, too small: 0, errno 34
+_getcwd, its own memory: 1
+__initialize_lconv_for_unsigned_char returned

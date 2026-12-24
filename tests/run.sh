@@ -225,6 +225,12 @@
 #            outside the program's folder deleted or renamed by its handle. What it prints in Node, strict, must be
 #            fixtures/win64api/expected.txt (Windows' documented answers, checked by hand; not run under Wine). The last
 #            part's lines are compared with Windows' own (.github/workflows/answers-windows.yml)
+#   unreal64 fixtures/unreal64, a 64-bit program (llvm-mingw) that calls what an Unreal Engine 5 program asks of Windows up
+#            to its first frame, in one run: `crt` (the C runtime's numbers from UTF-16 text, the zone's data, errno's texts,
+#            signals, aligned blocks, file numbers).
+#            Strict, on the host's clock and on
+#            the virtual one, each must print fixtures/unreal64/expected-<part>.txt (what Windows documents, checked by
+#            hand; not run on Windows or under Wine)
 #   vfs      tests/vfs/run.sh: rt/vfs.c, the Windows runtimes' file system, by itself (wasm32, as a 32-bit app has it;
 #            Node, a host of the test's own): what a program of fixtures/ cannot set up. An app from an image whose
 #            exe is in a folder below C:\: wherever the current folder is moved, a name opens what its full name
@@ -800,7 +806,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard steps build layout gen pagebuild spec store bigapp servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput steer chromeends clockthreads threadsend waits ioport polls dos atari2600 atari800xl linux avx ffp glffp glarb opengl sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11numbers d3d11points d3d11writes d3d11alike d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11writesgfx d3d11alikegfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx vulkan picture d3d9pixels userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard steps build layout gen pagebuild spec store bigapp servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput steer chromeends clockthreads threadsend waits ioport polls dos atari2600 atari800xl linux avx ffp glffp glarb opengl sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11numbers d3d11points d3d11writes d3d11alike d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11writesgfx d3d11alikegfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx vulkan picture d3d9pixels userfolders userfoldersgfx registrykept registrykeptgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -999,6 +1005,20 @@ seh32dll() { # the same programs importing Microsoft's msvcr110.dll, lifted besi
   out=$(SW_STRICT=1 timeout 120 node web/run-node.mjs $d/eh/app.wasm $d/eh.exe library 2>&1 | tr -d '\r')
   if [ "$out" = "$(cat fixtures/seh32/expected-library.txt)" ]; then echo "eh.exe library: what msvcp110.dll's code throws is caught in the program"
   else echo "eh.exe library: differs from fixtures/seh32/expected-library.txt:"; tail -6 <<<"$out"; return 1; fi
+}
+unreal64() {
+  local d=out/unreal64 part clock n=0
+  fixtures/unreal64/build.sh $d > /dev/null || { echo "unreal64: does not compile"; return 1; }
+  BASE=windows-x64 tools/build-app.sh $d/unreal64.exe $d/wasm > out/unreal64.build.log 2>&1 || { echo "unreal64: build failed (out/unreal64.build.log)"; return 1; }
+  for part in $(sed -n 's/^PART(\(.*\))$/\1/p' fixtures/unreal64/parts.h); do
+    for clock in "" 16667; do
+      # (the log's lines of what is not done here are not the program's)
+      SW_CLOCK=$clock SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/unreal64.exe $part 2>&1 | grep -v '^pisco: \(gdi32\|user32\|shell32\|kernel32\): ' > $d/got-$part.txt
+      if ! cmp -s $d/got-$part.txt fixtures/unreal64/expected-$part.txt; then echo "unreal64 $part${clock:+, on the virtual clock}: differs from fixtures/unreal64/expected-$part.txt (< ours, > expected):"; diff $d/got-$part.txt fixtures/unreal64/expected-$part.txt | head -12; return 1; fi
+    done
+    n=$((n + $(wc -l < fixtures/unreal64/expected-$part.txt)))
+  done
+  echo "unreal64: $n lines (the C runtime) as documented, on both clocks"
 }
 win64api() {
   local d=out/win64api
@@ -1422,6 +1442,7 @@ for s in ${*:-$default}; do case $s in
   win64)  step win64 win64 ;;
   seh32)  if [ -x "$MINGW/bin/clang" ] && [ -x "$MINGW/bin/lld-link" ]; then LINES_SHOWN=3 step seh32 seh32; else echo "skip  seh32: no llvm-mingw in MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   seh32dll) if [ -f "$VC110/msvcr110.dll" ] && [ -f "$VC110/msvcp110.dll" ]; then LINES_SHOWN=4 step seh32dll seh32dll; else echo "skip  seh32dll: no msvcr110.dll and msvcp110.dll in VC110=$VC110 (the x86 files of Microsoft's Visual C++ 2012 redistributable: not ours to ship)"; fi ;;
+  unreal64) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then step unreal64 unreal64; else echo "skip  unreal64: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   win64api) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then LINES_SHOWN=2 step win64api win64api; else echo "skip  win64api: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   vfs)    if can vfs tests/vfs/run.sh; then step vfs tests/vfs/run.sh; fi ;;
   win64libs) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then step win64libs win64libs; else echo "skip  win64libs: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;

@@ -316,7 +316,8 @@ last Sunday of March, 2:00, to that of October, 3:00. Names in the rule are not 
   them. `SystemTimeToTzSpecificLocalTime` and the C runtime (`_localtime64`, `_mktime64`, `strftime`) use the offset of
   the date itself.
 - Limits: the rule is this year's, and holds for every year; a zone with more or fewer than two changes this year has
-  the offset of now all year. `GetTimeZoneInformation` leaves the zone's names empty. `_strdate` and `_strtime` tell
+  the offset of now all year. `GetTimeZoneInformation`, `GetDynamicTimeZoneInformation` and the C runtime's `__tzname`
+  leave the zone's names empty, but for UTC's. `_strdate` and `_strtime` tell
   UTC in a 32-bit app.
 
 `fixtures/zone` checks a northern and a southern zone, one without summer time, none, and a rule that cannot be read
