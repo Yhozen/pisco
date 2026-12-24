@@ -474,6 +474,14 @@ group. Direct3D 11 allows 1,024 and 32 KiB. The page now asks for that, or for w
 of the Tomb Raider's exe 24 of 196 compute shaders have more than 256 threads a group and 2 more than 16 KiB. Where an
 adapter has less, the log names the shader and the limit.</p>
 
+<h3>pushaw, popaw, and the x87 tag word <span class="d">2026-12-21</span><span class="tag">PR #448</span></h3>
+<p>Two things of the 32-bit CPU that Prey's start asks for:</p>
+<ul>
+<li><b><code>pushaw</code> and <code>popaw</code></b> (<code>pusha</code> and <code>popa</code> with the operand-size prefix) are lifted. Prey saves its registers so around <code>cpuid</code>.</li>
+<li><b>The tag word <code>fnstenv</code> and <code>fnsave</code> write</b> says which x87 registers are in use, from the top of the stack; it said that all were. id Tech 4 reads it each frame to see that the stack is empty.</li>
+</ul>
+<p><code>insn32</code> checks the first against the CPU (2,102 forms now), <code>fixtures/x87</code> the second.</p>
+
 <h3>Direct3D 11 shaders: the size of a view that is written, sample positions, wide gather offsets <span class="d">2026-12-21</span><span class="tag">PR #439</span></h3>
 <p>Found with Rise of the Tomb Raider's shaders. <code>GetDimensions</code> of an unordered access view was translated as if it asked
 the shader resource of the same number: 3 of the exe's compute shaders were refused, and 32 read another texture's
