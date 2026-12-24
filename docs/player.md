@@ -31,7 +31,7 @@ event on its own window (for a page that opens it in a window of its own); it ta
 | `state=<name>` | keep the app's state in a file in this browser ([below](#the-apps-state-version-2)); the player then speaks version 2 |
 | `touch=<controls>` | experimental ([below](#touch)): the gamepad's controls to draw over the picture on a touchscreen, as the catalogue's `play` link gives them from the app's listing |
 | `scale=<1..4>` | experimental ([rendering.md](rendering.md)): a Direct3D 9 or OpenGL app's frame drawn with that many texels a pixel each way, then averaged into the screen's pixels. The app sees the size it asked for. Other apps ignore it |
-| `aniso=<2..16>` | experimental ([rendering.md](rendering.md#anisotropy)): anisotropic filtering of that degree wherever the app filters a texture linearly |
+| `aniso=<1..16>` | experimental ([rendering.md](rendering.md#anisotropy)): anisotropic filtering of that degree wherever the app filters a texture linearly; `1`: none, not even what the app asks for (a slow GPU, or none) |
 | `present=display` or `present=frame` | experimental ([rendering.md](rendering.md#the-frame-into-the-displays-pixels)): `display`, the canvas has the screen's own pixels and the frame is drawn into them by area (the default with `scale`); `frame`, the canvas has the frame's size and the page stretches it (the default without, as before) |
 
 | `pipelines=wait`, `skip` or `<ms>` | experimental ([rendering.md](rendering.md#pipelines)): what a Direct3D 11 or 12 draw whose pipeline is not made yet does. `wait` (the default): the frame waits for it, the rest of the frame's pipelines asked for with it; `skip`: it is not drawn until its pipeline is there (the picture misses it meanwhile); `<ms>`: a frame waits only until that many milliseconds after the last frame, then skips. Without it, the image's recipe may set one (`[shaders] pipeline_wait`) |
@@ -144,6 +144,10 @@ A browser starts sound only after a click or a key. The click on the page around
 has `allow="autoplay"` (checked in headless Chrome: the click on the page around, then `sound` `state: running`).
 Otherwise the player's sound starts at the first click or key in the frame, and says `sound` `state: suspended`
 until then.
+
+When Chrome stopped the page and wakes it with the app still in it (after Back, then Forward; or a tab in the
+background), the player opens its sound anew: Chrome 159 runs the old one at half its speed from then on. `sound` is
+said again.
 
 ## The app's state (version 2)
 

@@ -9,17 +9,27 @@
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
 SF=${SF:-$HOME/untrusted/stockfish19/stockfish/stockfish-windows-x86-64-universal.exe}
-declare -A EXE=( [hello]=fixtures/hello/target/x86_64-pc-windows-msvc/release/hello.exe [threads]=fixtures/threads/target/x86_64-pc-windows-msvc/release/threads.exe
-  [cxx]=fixtures/cxx/eh.exe [dll]=fixtures/dll/game/title.exe [switch]=fixtures/switch/switch.exe [xcl]=out/xcltitle-game/xcl_testtitle.exe [sf]=$SF )
-declare -A ARGS=( [xcl]=--hello [sf]=bench )
-declare -A LOADS=( [dll]="fixtures/dll/game/plugin.dll=plugin.dll fixtures/dll/game/later.dll=later.dll" )   # DLLs the app loads itself (tools/build-app.sh LOAD)
-declare -A BASES=( [xcl]=xbox-series )   # the others are Windows x64 programs (the default base for 64-bit)
-names=${*:-hello threads cxx dll switch xcl sf}; fail=0
+# an app: its exe, arguments, base, and the DLLs it loads itself (tools/build-app.sh LOAD). (Not arrays by name: macOS's bash 3.2 has none)
+app() {
+  exe= args= load= base=windows-x64
+  case $1 in
+    hello|threads) exe=fixtures/$1/target/x86_64-pc-windows-msvc/release/$1.exe ;;
+    cxx) exe=fixtures/cxx/eh.exe ;;
+    dll) exe=fixtures/dll/game/title.exe; load="fixtures/dll/game/plugin.dll=plugin.dll fixtures/dll/game/later.dll=later.dll" ;;
+    switch) exe=fixtures/switch/switch.exe ;;
+    xcl) exe=out/xcltitle-game/xcl_testtitle.exe; args=--hello; base=xbox-series ;;
+    sf) exe=$SF; args=bench ;;
+    *) return 1 ;;
+  esac
+}
+names=${*:-hello threads cxx dll switch xcl sf}; fail=0; ran=0
 for n in $names; do
-  exe=${EXE[$n]}; o=out/regress-$n${HIGH_HEAP:+-high}   # (tools/build-app.sh reads WIDTH and HIGH_HEAP too)
+  app $n || { echo "$n: no such app"; fail=1; continue; }
+  o=out/regress-$n${HIGH_HEAP:+-high}   # (tools/build-app.sh reads WIDTH and HIGH_HEAP too)
   if [ ! -f "$exe" ]; then echo "$n: $exe missing, skipped"; continue; fi
-  if ! LOAD=${LOADS[$n]:-} BASE=${BASES[$n]:-windows-x64} tools/build-app.sh "$exe" "$o" > "$o.build.log" 2>&1; then echo "$n: build failed (see $o.build.log)"; fail=1; continue; fi
-  timeout 1800 node web/run-node.mjs "$o/app.wasm" "$exe" ${ARGS[$n]:-} > "$o.run.log" 2>&1; code=$?
+  ran=1
+  if ! LOAD=$load BASE=$base tools/build-app.sh "$exe" "$o" > "$o.build.log" 2>&1; then echo "$n: build failed (see $o.build.log)"; fail=1; continue; fi
+  timeout 1800 node web/run-node.mjs "$o/app.wasm" "$exe" $args > "$o.run.log" 2>&1; code=$?
   pass=$(grep -c '^\[PASS\]' "$o.run.log"); bad=$(grep -c '^\[FAIL\]' "$o.run.log")
   case $n in
     sf) nodes=$(grep -o 'Nodes searched *: *[0-9]*' "$o.run.log" | grep -o '[0-9]*$'); nps=$(grep -o 'Nodes/second *: *[0-9]*' "$o.run.log" | grep -o '[0-9]*$')
@@ -32,4 +42,5 @@ for n in $names; do
     *) echo "$n: $pass passed, $bad failed (exit $code)"; { [ "$bad" = 0 ] && [ "$code" = 0 ] && [ "$pass" -gt 0 ]; } || fail=1 ;;
   esac
 done
+[ $ran = 1 ] || { echo "none of the apps is there: nothing ran (tests/run.sh build makes them)"; fail=1; }
 exit $fail

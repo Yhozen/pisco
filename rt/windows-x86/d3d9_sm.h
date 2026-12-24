@@ -21,10 +21,12 @@
 
 // what links a shader to the state it runs under; one byte each, like the fixed-function keys
 typedef struct SmLinkKey {
-  uint8_t fog;             // pixel stage: the colour goes toward U.fog_color by the fog factor (location 3) afterwards
+  uint8_t fog;             // pixel stage: the colour goes toward U.fog_color by the fog factor (location 3) afterwards;
+                           // above 1: by the pixel's depth, as FfpFragmentKey.fog says it (d3d9_ffp.h)
   uint8_t alpha_test;      // pixel stage: 0 off, else D3DCMP_* (1 never ... 8 always) against U.misc.x (0 to 255)
   uint8_t sampler_types[16]; // pixel stage: SM_TEX_* for each sampler a ps_1_x shader reads (it declares none)
   uint8_t point;           // vertex stage: a point list, drawn as quads (the size from oPts or U.point.x)
+  uint8_t flat;            // either stage: D3DSHADE_FLAT, the two colours are a triangle's first vertex's
   uint8_t input_types[16]; // vertex stage: how vN arrives (SM_INPUT_*): an integer vertex format (UBYTE4, SHORT2) gives integers
 } SmLinkKey;
 enum { SM_INPUT_FLOAT = 0, SM_INPUT_UINT = 1, SM_INPUT_SINT = 2, SM_INPUT_BGRA = 3 };   // BGRA: D3DCOLOR's bytes as unorm8x4, put in order
@@ -34,7 +36,7 @@ enum { SM_TEX_NONE = 0, SM_TEX_2D = 2, SM_TEX_CUBE = 3, SM_TEX_3D = 4 };   // D3
 typedef struct SmFixedUniforms {
   float half_pixel[4];     // x y: what moves a clip-space position (times its w) by half a pixel
   float fog_color[4];
-  float misc[4];           // the alpha reference (0 to 255)
+  float misc[4];           // the alpha reference (0 to 255); table fog's end, 1 / (end - start), density
   float point[4];          // D3DRS_POINTSIZE, _MIN, _MAX, the viewport's height
 } SmFixedUniforms;
 typedef struct SmUniforms {
@@ -61,6 +63,7 @@ typedef struct SmInfo {
   uint8_t relative;        // it indexes the float constants with a0 or aL
   uint8_t writes_depth;    // pixel: oDepth
   uint8_t writes_psize;    // vertex: oPts
+  uint8_t writes_fog;      // vertex: oFog
   uint8_t colors;          // pixel: the colour outputs it writes (bit N: oCN; ps_1_x: r0, bit 0)
 } SmInfo;
 

@@ -232,9 +232,8 @@ static void env_set(const char *name, const char *value) {
 IMP(kernel32, SetEnvironmentVariableA) { env_set(GSTR(ARG(0)), ARG(1) ? GSTR(ARG(1)) : 0); RET(1); }
 IMP(kernel32, SetEnvironmentVariableW) { char *n = rt_narrow(GWSTR(ARG(0))), *v = ARG(1) ? rt_narrow(GWSTR(ARG(1))) : 0; env_set(n, v); free(n); free(v); RET(1); }
 
-// ---- folders and drives: the system's are C:\WINDOWS's; the current folder is the app's (relative paths are) ----
+// ---- folders and drives: the system's are C:\WINDOWS's (the current folder: rt/files.c) ----
 static u32 copy_out(Cpu *c, const char *s, u64 buf, u32 cap) { u32 n = (u32)strlen(s); if (n + 1 > cap) return n + 1; memcpy(GSTR(buf), s, n + 1); return n; }
-IMP(kernel32, GetCurrentDirectoryA) { RET(copy_out(c, "C:\\title", ARG(1), (u32)ARG(0))); }   // (size, buffer)
 IMP(kernel32, GetSystemDirectoryA) { RET(copy_out(c, "C:\\WINDOWS\\system32", ARG(0), (u32)ARG(1))); }
 IMP(kernel32, GetWindowsDirectoryA) { RET(copy_out(c, "C:\\WINDOWS", ARG(0), (u32)ARG(1))); }
 // the wide forms: the length without the zero, or the size needed with it when the buffer is too small
@@ -247,6 +246,19 @@ IMP(kernel32, GetSystemDirectoryW) { RET(copy_out_w("C:\\WINDOWS\\system32", ARG
 IMP(kernel32, GetWindowsDirectoryW) { RET(copy_out_w("C:\\WINDOWS", ARG(0), (u32)ARG(1))); }
 IMP(kernel32, GetDriveTypeA) { // DRIVE_FIXED for C:, DRIVE_NO_ROOT_DIR for the others
   const char *p = ARG(0) ? GSTR(ARG(0)) : "C:"; RET((p[0] == 'C' || p[0] == 'c') ? 3 : 1);
+}
+// (characters, buffer): the drives' roots, each with its zero, and one more zero: there is C:. The length without the
+// last zero, or the size needed with it
+IMP(kernel32, GetLogicalDriveStringsA) { static const char d[] = "C:\\\0"; if ((u32)ARG(0) < sizeof d) { RET(sizeof d); return; } memcpy(GSTR(ARG(1)), d, sizeof d); RET(sizeof d - 1); }
+// (root, name, its size, &serial number, &longest file name, &flags, file system, its size): C:, a volume with no
+// name, the serial number the wide form gives (rt/files.c), NTFS that keeps names' case. No other drive is there
+IMP(kernel32, GetVolumeInformationA) {
+  const char *p = ARG(0) ? GSTR(ARG(0)) : "C:\\";
+  if (p[0] != 'C' && p[0] != 'c') { SET_LAST_ERROR(3); RET(0); return; }   // ERROR_PATH_NOT_FOUND
+  if (ARG(1) && ARG(2)) M8(ARG(1)) = 0;
+  if (ARG(3)) M32(ARG(3)) = 0x5345524Bu; if (ARG(4)) M32(ARG(4)) = 255; if (ARG(5)) M32(ARG(5)) = 0x3;
+  if (ARG(6)) { if ((u32)ARG(7) < 5) { SET_LAST_ERROR(24); RET(0); return; } memcpy(GSTR(ARG(6)), "NTFS", 5); }   // ERROR_BAD_LENGTH
+  RET(1);
 }
 IMP(kernel32, GetDiskFreeSpaceA) { // (root, sectors per cluster, bytes per sector, free clusters, clusters): 2 GB free of 4
   if (ARG(1)) M32(ARG(1)) = 8; if (ARG(2)) M32(ARG(2)) = 512; if (ARG(3)) M32(ARG(3)) = 524288; if (ARG(4)) M32(ARG(4)) = 1048576; RET(1);
@@ -262,13 +274,28 @@ IMP(kernel32, CopyFileA) { // (from, to, fail if it exists)
   VFile *out = vfs_open(GSTR(ARG(1)), 0x40000000u, ARG(2) ? 1 : 2, &err);   // CREATE_NEW or CREATE_ALWAYS
   if (!out) { vfs_close(in); SET_LAST_ERROR(err ? err : 5); RET(0); return; }
   char buf[65536]; s64 n;
-  while ((n = vfs_read(in, buf, sizeof buf)) > 0) vfs_write(out, buf, (u64)n);
-  vfs_close(in); vfs_close(out); RET(1);
+  int full = 0; while (!full && (n = vfs_read(in, buf, sizeof buf)) > 0) full = vfs_write(out, buf, (u64)n) < 0;
+  vfs_close(in); vfs_close(out);
+  if (full) { SET_LAST_ERROR(112); RET(0); return; }   // ERROR_DISK_FULL: no room for the copy
+  RET(1);
 }
 IMP(kernel32, SetErrorMode) { static u32 mode; u32 old = mode; mode = (u32)ARG(0); RET(old); }
 IMP(kernel32, SetConsoleCtrlHandler) { RET(1); }
-IMP(kernel32, MulDiv) { s32 d = (s32)ARG(2); if (!d) { RET(0xFFFFFFFFu); return; } s64 v = (s64)(s32)ARG(0) * (s32)ARG(1); s64 h = (v < 0) != (d < 0) ? -(llabs(d) / 2) : llabs(d) / 2; RET((u32)(s32)((v + h) / d)); }
 IMP(kernel32, lstrcatA) { strcat(GSTR(ARG(0)), GSTR(ARG(1))); RET(ARG(0)); }
+IMP(kernel32, lstrcpyA) { char *to = GSTR(ARG(0)); const char *from = GSTR(ARG(1)); memmove(to, from, strlen(from) + 1); RET(ARG(0)); }
+IMP(kernel32, GetSystemDefaultLCID) { RET(0x0409); }   // as the language (GetSystemDefaultLangID)
+// (heap, class, information, its size): the low-fragmentation heap (class 0) and an end at corruption (1) are taken;
+// there is one heap here, and neither changes it
+IMP(kernel32, HeapSetInformation) { if ((u32)ARG(1) > 1) { SET_LAST_ERROR(87); RET(0); return; } RET(1); }
+// (thread, exit code): a thread ends itself this way, and one that has ended stays ended. Another one that runs cannot
+// be stopped from outside (a thread here is a worker, which may hold a lock of the runtime): said, and refused
+IMP(kernel32, TerminateThread) {
+  Object *o = ARG(0) == PSEUDO_THREAD ? THREAD(c)->handle : rt_handle_get(ARG(0));
+  if (!o || o->type != OBJ_THREAD) { SET_LAST_ERROR(6); RET(0); return; }
+  if (o == THREAD(c)->handle) rt_thread_exit(c, (u32)ARG(1));
+  if (o->signaled) { RET(1); return; }
+  rt_log("kernel32: TerminateThread of a running thread: refused"); SET_LAST_ERROR(5); RET(0);
+}
 // Other programs are not started: an app that starts one (a settings program, a web page) is told it was not found
 IMP(kernel32, WinExec) { rt_log("kernel32: WinExec \"%s\": other programs are not started", GSTR(ARG(0))); RET(2); }
 IMP(kernel32, CreateProcessA) { rt_log("kernel32: CreateProcess \"%s\": other programs are not started", ARG(1) ? GSTR(ARG(1)) : ARG(0) ? GSTR(ARG(0)) : ""); SET_LAST_ERROR(2); RET(0); }

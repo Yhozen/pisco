@@ -22,13 +22,15 @@
 //          &stats=1 (the GPU back end's counters every 3 s, and the WebGPU errors by kind when there are new ones)
 //          &passprobe=<s>@<u>,<v>;... (log the full-screen passes of the first frame begun <s> seconds in: each
 //          draw's targets, textures and constant buffers at those points; web/gpu/probe.js)
+//          &floatscan=<s>[,<limit>[,<frames>[,<all>]]] (after each draw of 2 frames begun <s> seconds in, count its float
+//          targets' NaN, infinities and values over the limit, 1000: which draw makes them; web/gpu/floatscan.js)
 //          &state=<name> (the app's saves in a file in OPFS; web/browser/state.js,
 //          loaded only then)
 //          &touch=<controls> (experimental, docs/player.md#touch: the app's gamepad drawn over the picture where there
 //          is a touchscreen and no gamepad; touch.js, loaded only then)
 //          The picture (docs/rendering.md): &scale=<1..4> (a Direct3D 9 or OpenGL app's targets drawn with that many
-//          texels a pixel each way), &aniso=<2..16> (anisotropic filtering where the app filters linearly),
-//          &present=display (the canvas has the display's pixels and the back end draws the frame into them by
+//          texels a pixel each way), &aniso=<1..16> (anisotropic filtering where the app filters linearly; 1: none, not
+//          even the app's own), &present=display (the canvas has the display's pixels and the back end draws the frame into them by
 //          area: the default with a render scale) or &present=frame (the canvas has the frame's own size and the
 //          page stretches it: the default without one, as before; the pass by area is not measured on a real GPU
 //          yet, and costs a software one 9 to 22 ms a frame); &SW_GPU_DRAWS=before: Direct3D 9's and OpenGL's
@@ -50,6 +52,7 @@ import { readImage, httpSource, opfsSource, fileUrl, Drive, driveName } from '..
 import { createKernel } from '../kernel.mjs';
 import { memoryImport, appMemory, checkMemory } from '../memory64.mjs';
 import { fetchAhead } from './ahead.js';
+import { zoneRule } from '../zone.mjs';
 import { keeper, noticeLine } from './kept.js';
 const q = new URLSearchParams(location.search);
 const status = document.getElementById('status'), out = document.getElementById('out'), canvas = document.getElementById('screen');
@@ -214,10 +217,11 @@ async function onShot(f) {
   lastShot = { index: f.index + 1, time: performance.now() };
 }
 // ---- audio: the app's mixer ring (rt/gdk/xaudio2.c) -> an AudioWorklet; recordings read the same ring ----
-async function startAudio(addr) {
-  let ctx;
+let soundOpen = Promise.resolve();   // one context after the other: two worklets on one ring would both write its header
+async function openSound(addr) {
   try {
-    ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+    const old = audioCtx; if (old) { old.onstatechange = null; audioCtx = gain = null; await old.close(); }
+    const ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
     await ctx.audioWorklet.addModule(new URL('audio-worklet.js', import.meta.url));
     const node = new AudioWorkletNode(ctx, 'pisco-ring', { outputChannelCount: [2] });
     node.port.postMessage({ buffer: memory.buffer, addr });
@@ -228,10 +232,17 @@ async function startAudio(addr) {
     // is tried until the browser lets the sound play)
     if (ctx.state !== 'running') {
       const types = ['keydown', 'pointerdown', 'pointerup', 'touchend'];
-      const resume = () => { if (ctx.state === 'running') for (const t of types) removeEventListener(t, resume); else ctx.resume().catch(() => {}); };
+      const resume = () => { if (ctx.state === 'running' || ctx.state === 'closed') for (const t of types) removeEventListener(t, resume); else ctx.resume().catch(() => {}); };
       for (const t of types) addEventListener(t, resume);
     }
   } catch (e) { log(`audio: ${e.message}`); }
+}
+async function startAudio(addr) {
+  // Chrome stopped the whole page and wakes it: with Back and then Forward the app is still in it, and a tab in the
+  // background may be stopped too. From then on Chrome 159 runs a context that has a worklet at half its speed, and
+  // resuming the context does not help. A new one is right
+  document.addEventListener('resume', () => { soundOpen = soundOpen.then(() => openSound(addr)); });
+  await (soundOpen = openSound(addr));
   if (capture) {
     const u32 = new Uint32Array(memory.buffer, addr, 16), cap = u32[2], data = new Float32Array(memory.buffer, addr + 64, cap * 2);
     let read = Atomics.load(u32, 0); const rate = u32[3], lead = 2400;
@@ -540,7 +551,7 @@ function heard(m) {
     if (!device) { log('gpu: no WebGPU device: the app cannot draw'); return; }
     drawn = true;
     if (q.get('SW_GPU_CAPTURE')) gpuCapture = startGpuCapture();
-    startBackend({ memory, ring: m.gpu, wide, device, canvas, dir, log, capture: gpuCapture, passProbe: q.get('passprobe'), onFrame: capture || hashFrames || probe !== null ? onFrame : null, keepAll: hashFrames || probe !== null, onShot,
+    startBackend({ memory, ring: m.gpu, wide, device, canvas, dir, log, capture: gpuCapture, passProbe: q.get('passprobe'), floatScan: q.get('floatscan'), onFrame: capture || hashFrames || probe !== null ? onFrame : null, keepAll: hashFrames || probe !== null, onShot,
       scale: q.get('scale') || 1, aniso: q.get('aniso') || 0, displaySize: (q.get('present') || (+q.get('scale') > 1 ? 'display' : 'frame')) === 'display' ? displaySize : null, before: q.get('SW_GPU_DRAWS') === 'before',
       pipelines: q.get('pipelines') || imagePipelines || 'wait', records: pipelinesText.then((t) => [t]), warm: q.get('warmup') !== '0', foresight: q.get('foresight') !== '0', savePipelines: q.get('warmup') === '0' ? null : savePipelines, shaderStore,
       verify: !!q.get('SW_GPU_VERIFY') && q.get('SW_GPU_VERIFY') !== '0', fetchFile, onPresent: (f) => { const size = `${f.width}x${f.height}`; if (canvas.dataset.frame !== size) canvas.dataset.frame = size; screenSize(f.width, f.height); firstFrame({}); } }).then((s) => {
@@ -563,7 +574,7 @@ function heard(m) {
     if (line) { console.log(line); printed(line); }
     // the picture's options, when one is not the default (docs/rendering.md): what the back end did with them
     { const s = window.swGpu, p = s?.present;
-      if (s && (s.scale > 1 || s.aniso > 1 || p)) console.log(`gpu picture: scale ${s.scale} (${s.scaled.targets} targets drawn larger, ${s.scaled.writes} writes and ${s.scaled.reads} read-backs in the app's pixels, ${s.scaled.depthAlts} depth textures added), anisotropy ${s.aniso || 'the app\'s'}, ${p ? `the frame ${p.frame.join('x')} into ${p.canvas.join('x')} by area (${p.samples.join('x')} samples a pixel${p.light ? ', as light' : ''})` : 'the frame as it is'}`); }
+      if (s && (s.scale > 1 || s.aniso || p)) console.log(`gpu picture: scale ${s.scale} (${s.scaled.targets} targets drawn larger, ${s.scaled.writes} writes and ${s.scaled.reads} read-backs in the app's pixels, ${s.scaled.depthAlts} depth textures added), anisotropy ${s.aniso === 1 ? 'off' : s.aniso || 'the app\'s'}, ${p ? `the frame ${p.frame.join('x')} into ${p.canvas.join('x')} by area (${p.samples.join('x')} samples a pixel${p.light ? ', as light' : ''})` : 'the frame as it is'}`); }
     // draws and dispatches the back end did not make, by why (stats.skipped), when there were any
     if (window.swGpu && Object.keys(window.swGpu.skipped).length) console.log(`gpu skipped: ${JSON.stringify(window.swGpu.skipped)}`);
     // the pipelines a Direct3D 11 or 12 app's draws needed: made, waited for, skipped, warmed up (web/gpu/pipelines.js)
@@ -574,6 +585,7 @@ function heard(m) {
     if (window.swGpu?.sent?.frames) console.log(window.swGpu.sentLine());
     if (window.swGpu?.queriesLine?.()) console.log(window.swGpu.queriesLine());
     if (window.swGpu?.copiesLine?.()) console.log(window.swGpu.copiesLine());
+    if (window.swGpu?.computeLine?.()) console.log(window.swGpu.computeLine());
     if (window.swGpu?.constantsLine?.()) console.log(window.swGpu.constantsLine());   // (a Direct3D 11 app's: web/gpu/layouts.js)
     // what the app stored last is written to OPFS first (an app that saves as it quits: Narbacular Drop's system.opt)
     // (and the frames still being read back are given to the page first: hash=1, capture=1)
@@ -692,6 +704,8 @@ async function run(image) {
   status.textContent = 'running';
   ctl = new Int32Array(new SharedArrayBuffer(16 * POOL));
   const env = { ...(image ? image.settings.env : {}) }; for (const [k, v] of q) if (k.startsWith('SW_')) env[k] = k === 'SW_REGISTRY' && env[k] ? `${env[k]}\n${v}` : v;
+  // the zone of this computer, for an app on the host's clock (docs/spec/platforms/windows.md, Local time)
+  if (env.SW_TZ === undefined && !env.SW_CLOCK) { const zone = zoneRule(); if (zone) env.SW_TZ = zone; }
   if (q.get('trace')) env.SW_TRACE = q.get('trace');
   // a Linux app: the page is its terminal, as wide as the text area (&SW_TTY=0: its output is a pipe instead)
   if (image && !image.settings.draws) document.body.classList.add('text');

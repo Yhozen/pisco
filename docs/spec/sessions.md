@@ -69,7 +69,10 @@ first thread until one has. On the Windows platforms:
   `GetData`) while the answer is no.
 - A read of the clock moves nothing, but for an app that waits for time by reading it in a loop: when the frame
   thread has read the clock 16,384 times since the clock last moved for another reason, every 64th read moves it on
-  by a millisecond. Another thread's reads never move it, and do not count the thread as waiting.
+  by a millisecond. A look at a DirectSound buffer's status or position, or its volume set, counts as a read: an app
+  waits for a sound thread by going over its sounds. Another thread's reads never move it, and do not count the thread as waiting.
+- The sound is mixed as the clock moves, by the thread that moves it. XAudio2 then calls no callback, neither its
+  engine's nor a voice's: a program that submits its sound from one plays nothing on this clock.
 - When the frame thread ends, every sleep moves the clock at once, whichever thread sleeps, and a wait's time-out
   is the host's, until a thread presents a frame.
 - The one case decided by the host's time: the frame thread waits, another thread waits for the clock or reads it,

@@ -32,7 +32,9 @@ export function pipelinePolicy(v) {
 // ones drawn with), of them compute, and failed; asked: made at a draw's request; scouted: asked for ahead of their
 // draws, from the rest of a list; waits and waited: the times the ring waited for pipelines (or their shaders) and
 // the milliseconds in all, longest the longest; skipped: draws not drawn as their pipeline was not made (a policy but
-// wait), skippedSeen of them inside an occlusion query, which counts them as seen; modules: shader modules made; translated: shaders translated here (no translation in the image or the
+// wait), skippedSeen of them inside an occlusion query, which counts them as seen; modules: shader modules made, modulesAgain of them made
+// again after they were let go (KeptModules), modulesCollected: those the browser then freed, collections: the times one was
+// asked for; translated: shaders translated here (no translation in the image or the
 // page's store); stored: shaders read from the page's store. warm: the warm-up's: the pipelines in the records (records), asked for, made,
 // asked for by a draw before the warm-up came to them (before), failed, without their shaders in the image (noShader),
 // made by it and then used by a draw (hit), and how long it took (ms)
@@ -40,13 +42,40 @@ export function pipelinePolicy(v) {
 // (asked, made, failed), those passed over (made again, drawn with or in a record before their turn, without a
 // translation, or with too many textures), those then drawn with (hit), and the milliseconds from the first asked to
 // the last made
-export const pipelineStats = (policy = 'wait') => ({ policy, made: 0, compute: 0, failed: 0, asked: 0, scouted: 0, waits: 0, waited: 0, longest: 0, skipped: 0, skippedSeen: 0, modules: 0, translated: 0, stored: 0,
+export const pipelineStats = (policy = 'wait') => ({ policy, made: 0, compute: 0, failed: 0, asked: 0, scouted: 0, waits: 0, waited: 0, longest: 0, skipped: 0, skippedSeen: 0, modules: 0, modulesAgain: 0, modulesCollected: 0, collections: 0, translated: 0, stored: 0,
   warm: { records: 0, asked: 0, made: 0, before: 0, failed: 0, noShader: 0, hit: 0, ms: 0 },
   foresight: { vertex: 0, pixel: 0, asked: 0, made: 0, failed: 0, passed: 0, hit: 0, ms: 0 } });
 export const statsLine = (s) => `${s.made} made (${s.asked} at a draw, ${s.scouted} ahead of their draws, ${s.compute} compute${s.failed ? `, ${s.failed} failed` : ''}), `
-  + `${s.waits} waits of ${Math.round(s.waited)} ms in all (the longest ${Math.round(s.longest)} ms), ${s.skipped} draws skipped (${s.policy}), ${s.modules} shader modules (${s.translated} shaders translated here, ${s.stored} from the page's store); `
+  + `${s.waits} waits of ${Math.round(s.waited)} ms in all (the longest ${Math.round(s.longest)} ms), ${s.skipped} draws skipped (${s.policy}), ${s.modules} shader modules (${s.modulesAgain} once more, ${s.modulesCollected} let go and freed, ${s.translated} shaders translated here, ${s.stored} from the page's store); `
   + `warm-up: ${s.warm.made} of ${s.warm.records} recorded made (${s.warm.hit} then used by a draw), ${s.warm.before} drawn with before${s.warm.failed ? `, ${s.warm.failed} failed` : ''}${s.warm.noShader ? `, ${s.warm.noShader} without their shaders` : ''}`
   + (s.foresight.pixel + s.foresight.vertex ? `; foresight: ${s.foresight.made} of ${s.foresight.pixel} pixel shaders compiled ahead (${s.foresight.hit} then drawn with), ${s.foresight.passed} passed over${s.foresight.failed ? `, ${s.foresight.failed} failed` : ''}` : '');
+
+// The shader modules in use. The browser's GPU process keeps a module's whole translation as long as the page has the
+// module, and a pipeline does not need it once it is made (docs/rendering.md#pipelines, Memory). So a module is let go
+// when no pipeline is being made of it, but for the KEEP_MODULES used last: one vertex shader has many pipelines.
+// hold(stages): a pipeline is asked of the device; release(stages): it is made, or failed. A stage: { letGo() }, which
+// gives the module, or without letGo one whose module stays.
+// WebGPU has no destroy() for a module: its memory comes back when JavaScript's collector finds it, and with a large
+// heap that may take minutes. So when MANY_MODULES let go are still there, collect() asks for a collection: a promise,
+// one at a time (collection below; null: the browser has no way to ask)
+export const KEEP_MODULES = 128, MANY_MODULES = 256;
+export class KeptModules {
+  constructor({ keep = KEEP_MODULES, many = MANY_MODULES, collect = null, stats = null } = {}) {
+    Object.assign(this, { keep, many, collect, stats, held: new Map(), recent: new Set(), waiting: 0, asking: false });   // (held: stage -> pipelines being made of it; waiting: let go and not collected)
+    this.registry = new FinalizationRegistry(() => { this.waiting--; if (stats) stats.modulesCollected++; });
+  }
+  hold(stages) { for (const s of stages) if (s.letGo) { this.held.set(s, (this.held.get(s) ?? 0) + 1); this.recent.delete(s); } }
+  release(stages) {
+    for (const s of stages) if (s.letGo) { const n = this.held.get(s) - 1; if (n) this.held.set(s, n); else { this.held.delete(s); this.recent.add(s); } }
+    for (const s of this.recent) { if (this.recent.size <= this.keep) break; this.recent.delete(s); this.registry.register(s.letGo()); this.waiting++; }
+    if (this.waiting < this.many || this.asking || !this.collect) return;
+    this.asking = true; if (this.stats) this.stats.collections++;
+    this.collect().catch(() => { this.collect = null; }).finally(() => { this.asking = false; });
+  }
+}
+// A collection asked of the browser, by the one standard way there is: to measure the page's memory. Chrome answers
+// after the next collection it does by itself, and does one if none came for a while (60 s where it was tried)
+export const collection = () => { const p = globalThis.performance; return p?.measureUserAgentSpecificMemory && globalThis.crossOriginIsolated ? () => p.measureUserAgentSpecificMemory() : null; };
 
 // a key from a descriptor whose stages' modules are names (strings); the descriptor with the modules put back
 export const keyOf = (desc) => JSON.stringify(desc);
@@ -57,10 +86,10 @@ export function fromKey(key, modules) {
   for (const st of [d.vertex, d.fragment]) if (st) { const m = modules.get(st.module); if (!m) return null; st.module = m; }
   return d;
 }
-// a module's name: the digest and what was done to its translation, as [digest, {shift, alias, formats}] (formats: only where the name has them)
+// a module's name: the digest and what was done to its translation, as [digest, {shift, alias, formats, early, kinds, lacks, stored}] (all but the first two only where the name has them)
 export function parseName(name) {
   const [digest, ...parts] = String(name).split('|'), out = { shift: false, alias: '' };
-  for (const p of parts) { if (p === 's') out.shift = true; else if (p.startsWith('a=')) out.alias = p.slice(2); else if (p.startsWith('f=')) out.formats = p.slice(2); }
+  for (const p of parts) { if (p === 's') out.shift = true; else if (p.startsWith('a=')) out.alias = p.slice(2); else if (p.startsWith('f=')) out.formats = p.slice(2); else if (p.startsWith('e=')) out.early = p.slice(2); else if (p.startsWith('o=')) out.kinds = p.slice(2); else if (p.startsWith('i=')) out.lacks = p.slice(2); else if (p.startsWith('c=')) out.stored = p.slice(2); }
   return [digest, out];
 }
 

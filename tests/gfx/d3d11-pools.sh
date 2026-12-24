@@ -13,7 +13,8 @@
 #         of the GPU (" gpu "), a Map without waiting answered DXGI_ERROR_WAS_STILL_DRAWING, no write the front end did
 #         not report, and the account: the first frame sends the pools (at least 5.5 MiB), the frames after it less
 #         than 2 MiB each (Direct3D 11's buffers sent each time a segment read them: 21 MiB a frame). Then pools32.exe
-#         --late, which writes a vertex of the buffer mapped once with no Map: SW_GPU_VERIFY must say it. Then both
+#         --late, which writes a vertex of the buffer mapped once with no Map, after it has waited for the GPU to have
+#         the first write (else the new value is the first one sent): SW_GPU_VERIFY must say it. Then both
 #         with --deferred (the squares recorded on a deferred context by a second thread, a command list a frame that
 #         the immediate context executes): the lines of expected-pools.txt without the GPU's and the one that counts
 #         the ring's maps, no write not reported.

@@ -74,6 +74,10 @@
 // writes Map and Unmap, UpdateSubresource and the copies report: rt/windows/d3d11.c). Without it a buffer's bytes are
 // sent in each submission that reads them (Direct3D 12's, which an app maps and writes with no call)
 #define GPU_RESOURCE_REPORTED 0x10000000u
+// a buffer with backing whose bytes the front end reads or writes in guest memory only once GPU_H_SETTLED is past the
+// work that used it last: what a GPU_EXECUTE_LATE list writes to it may come home after the tail has moved, as a
+// query's count does. Direct3D 11's staging buffers that the CPU reads
+#define GPU_RESOURCE_READ_LATE 0x08000000u
 // id
 #define GPU_R_DESTROY 2
 // id, bytes, the serialized root signature (RTS0 part or a whole container holding one)
@@ -104,7 +108,8 @@
 #define GPU_PUSH_SPACE 9
 #define GPU_PUSH_BINDING 900
 // queue id, then list words (GPU_L_ ops) up to the record's end. The id with GPU_EXECUTE_LATE: the app waits for the
-// counts its queries resolve by GPU_H_SETTLED, so the back end may read on before they are there
+// counts its queries resolve, and for what the list writes to a GPU_RESOURCE_READ_LATE buffer, by GPU_H_SETTLED, so the
+// back end may read on before they are there
 #define GPU_R_EXECUTE 5
 #define GPU_EXECUTE_LATE 0x80000000u
 // fence guest address lo, value lo, value hi, fence address hi: write it once all work before is done
@@ -132,10 +137,13 @@
 // colour target format (DXGI; 0: none), colour write mask, blending on, source, destination, operation, and the
 // same three for alpha,
 // depth format (DXGI; 0: none), depth comparison, depth write, depth bias (signed), slope-scaled bias (float bits),
-// binding count, vertex buffer count, attribute count; then
+// binding count, vertex buffer count, attribute count, the stencil test on (0 or 1); then
 //   a binding: number in group 0, kind (GPU_BIND_*), least size in bytes (a uniform block)
 //   a vertex buffer: stride, step (0 a vertex, 1 an instance)
 //   an attribute: shader location, vertex buffer, offset, format (DXGI)
+//   with the stencil test on: the front face, the back face (each: what a pixel that fails does to the stencil, one that
+//   passes it and fails the depth test, one that passes both, D3D12_STENCIL_OP's numbers, and the comparison, 4 bits
+//   each from the lowest on), and the read mask | write mask << 8
 // The bind layout is exactly these bindings: a draw gives one resource for each, in this order.
 #define GPU_R_PIPELINE 12
 #define GPU_PIPELINE_WORDS 24
@@ -173,6 +181,8 @@
 #define GPU_DRAW_WORDS 12
 #define GPU_DRAW_INDEXED 1
 #define GPU_DRAW_INDEX32 2
+// the stencil test's reference value, in the flags from this bit on (a pipeline with the test on reads it)
+#define GPU_DRAW_STENCIL_REF_SHIFT 8
 // A texture's pixels back into guest memory (Direct3D 9's GetRenderTargetData): texture id, mip level, layer,
 // width, height, bytes a row in guest memory, guest address lo, hi. Everything recorded before it has run when the back
 // end moves past it, and the bytes are there: the writer waits with rt_gpu_drain. A back end without pixels (null)

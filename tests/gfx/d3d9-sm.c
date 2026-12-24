@@ -6,6 +6,7 @@
 // the repository) as further arguments, those are translated too.
 //   d3d9-sm <out dir> [bytecode files...]
 #include "d3d9_sm.h"
+#include "d3d9_ffp.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -174,6 +175,8 @@ int main(int argc, char **argv) {
   end(a); run(dir, "ps_2_0-samplers", a, 0);
   memset(&link, 0, sizeof link); link.fog = 1; link.alpha_test = 5;
   run(dir, "ps_2_0-samplers-fog-alpha", a, &link);
+  link.fog = FFP_FOG_TABLE | FFP_FOG_LINEAR | FFP_FOG_TABLE_W; run(dir, "ps_2_0-table-fog-w", a, &link);
+  link.flat = 1; link.fog = FFP_FOG_TABLE | FFP_FOG_EXP2; run(dir, "ps_2_0-table-fog-z", a, &link);
 
   // ps_2_x: derivatives, texldd, flow control with booleans and integers, predication
   begin(a, 1, 2, 1);

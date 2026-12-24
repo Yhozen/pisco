@@ -1,0 +1,3 @@
+LIBRARY tobii_gameintegration_x64.dll
+EXPORTS
+GetApi

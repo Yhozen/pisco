@@ -88,16 +88,34 @@ end [web/gpu/](../../web/gpu/)), the mixer's ring ([rt/mixer.h](../../rt/mixer.h
 `GP()` does: in a 32-bit memory the low 32 bits, in a 64-bit one all of it (the high words were added after version 0's
 records, at their ends: a record without one has 0 there).
 
+The mixer's ring has a header of 16 words ([rt/mixer.c](../../rt/mixer.c)). The app writes word 0, the frames it has
+mixed. The host writes two:
+
+- word 1: the frames it has played. Nothing reads it yet.
+- word 8: the frames the app has to mix beyond its clock, signed; 0 at the start. The host changes it slowly, so that
+  the frames between the two stay as many although the sound card's clock is not the computer's. On a virtual clock
+  the app does not read it.
+
+An app that finds itself more than a second behind its clock (the browser stopped the page, the computer slept)
+does not mix what it missed: its sound goes on from where it was.
+
+An app built before 2026-12-22 does not read word 8, and a page from before does not write it. Either way the app
+mixes by its clock alone, as before.
+
 The GPU ring's header says two things about its reader. `GPU_H_TAIL` is how far the records were read: their room in the
 ring is free, and what they ask of guest memory is written, but for one case: an execute record whose queue id has
 `GPU_EXECUTE_LATE` (Direct3D 11's front end sets it) lets the host read on while the counts its occlusion queries resolve
-are still on the GPU. `GPU_H_SETTLED` is how far those are written too. A host that does this sets `GPU_H_SETTLES` to 1
+are still on the GPU, and what the list writes to buffers whose record carries `GPU_RESOURCE_READ_LATE` (Direct3D 11's
+staging buffers that the CPU reads). `GPU_H_SETTLED` is how far those are written too. A host that does this sets `GPU_H_SETTLES` to 1
 before it reads the first record and then keeps `GPU_H_SETTLED`: never past the tail, at most `GPU_RING_BYTES` behind it,
-with at most `GPU_ANSWERS_DUE` (16) segments of lists owed at once; at either bound it waits before it reads on. Counts are
-written in the order they were asked for. The runtime answers every Direct3D 11 query, and every wait for the ring to be
-empty, by that word. These were added after version 0's words, and either side works with an older one: a host that does
+with at most `GPU_ANSWERS_DUE` (16) segments of lists owed at once; at either bound it waits before it reads on. Counts and
+bytes are written in the order they were asked for; the bytes of a buffer destroyed since are not, and a host whose
+device is lost moves the word on without them. The runtime answers every Direct3D 11 query, every Map of such a buffer,
+and every wait for the ring to be empty, by that word. These were added after version 0's words, and either side works with an older one: a host that does
 not know the bit has written the counts when the tail moves, and leaves `GPU_H_SETTLES` at 0, by which the runtime goes by
-the tail; a module built before never sets the bit, and its counts are written before the tail moves.
+the tail; a module built before never sets the bit, and its counts are written before the tail moves. `GPU_RESOURCE_READ_LATE`
+came later still, by the same rule: a host that does not know it has written the bytes when the tail moves, and a module
+built before does not set it.
 
 The ids in the GPU ring's records (resources, root signatures, pipeline states) are given by the front end that makes
 them, and say which one it is: Direct3D 12's and Direct3D 9's begin at 1, Direct3D 11's at `GPU_ID_D3D11` (0x40000000),
@@ -147,6 +165,12 @@ no call). Direct3D 11's buffers have it but staging ones (`rt/windows/d3d11.c`: 
 `UpdateSubresource`); a dynamic one is not `GPU_RESOURCE_WRITE_ONLY` (the GPU never writes it). A host that keeps
 bytes may check the reports (`SW_GPU_VERIFY`).
 
+A fill (`GPU_L_MEM_FILL`) of whole words of a buffer that is both `GPU_RESOURCE_REPORTED` and `GPU_RESOURCE_WRITE_ONLY`
+(Direct3D 11's `ClearUnorderedAccessView` of a buffer) may be written to guest memory before the work before it in the
+list has run, as long as that work gets the bytes from before the fill and later work the filled ones. Guest memory has
+the fill when `GPU_H_TAIL` passes the record, as with any other: the runtime takes the rest of a half-written buffer from
+there. The page does so (`fillInOrder`, `web/gpu/backend.js`); any other fill waits for the work before it.
+
 Two DXGI formats WebGPU does not have as they are, and what a host does:
 
 - `DXGI_FORMAT_A8_UNORM` (65), alpha only: a shader reads it as (0, 0, 0, alpha). The texture is `r8unorm`, and a
@@ -173,8 +197,9 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_CALL_STATS` | debug | count every import's calls |
 | `SW_CLOCK` | run | the virtual clock: microseconds a presented frame (a run is then the same every time) |
 | `SW_CWD` | process | the working folder of the program an execve starts |
-| `SW_D3D11_STATS` | debug | `1`: what Direct3D 11's buffers take of guest memory (their own, the slabs of slots) and where the rest of guest memory is, how often dynamic vertex and index buffers are written and how often the context waited for the GPU, at the end and each 1,000 frames |
+| `SW_D3D11_STATS` | debug | `1`: what Direct3D 11's buffers take of guest memory (their own, the slabs of slots) and where the rest of guest memory is, how often dynamic vertex and index buffers are written, how often the context waited for the GPU, and which frame's copy a buffer mapped to read holds, at the end and each 1,000 frames |
 | `SW_D3D9_FRAMES` | debug | Direct3D 9's calls of every frame |
+| `SW_D3D9_PIPELINES` | debug | `1`: a run logs the [record](shaders.md#direct3d-9s-record) of the Direct3D 9 pipelines it drew with, as it ends |
 | `SW_D3D9_SHADERS` | debug | each Direct3D 9 shader bytecode's length and hash |
 | `SW_D3D9_STATS` | debug | Direct3D 9's calls between checkpoints |
 | `SW_DEBUG_READ` | debug | Node: every file read that finds nothing or less than asked |
@@ -191,7 +216,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_GPU_CAPTURE_AT` | debug | with `SW_GPU_CAPTURE`: the frames after a session's `shot` of this name are captured, in place of `SW_GPU_CAPTURE_FROM`: a moment of a run whose count of presents is not the same twice (the host's clock) |
 | `SW_GPU_CAPTURE_FRAMES` | debug | with `SW_GPU_CAPTURE`: the frames captured (default 1) |
 | `SW_GPU_CAPTURE_FROM` | debug | with `SW_GPU_CAPTURE`: the presents before them (default 0); what makes and fills objects before is kept |
-| `SW_GPU_COUNTS` | debug | the null GPU back end answers occlusion queries, with one sample a draw inside them, this many milliseconds after their list ran (every third list three times as many); without it they answer 0 |
+| `SW_GPU_COUNTS` | debug | the null GPU back end answers occlusion queries, with one sample a draw inside them, this many milliseconds after their list ran (every third list three times as many), and writes what a list copies into a `GPU_RESOURCE_READ_LATE` buffer then too; without it they answer 0 |
 | `SW_GPU_DRAWS` | debug | `before`: Direct3D 9's and OpenGL's draws and the GPU ring's reader as they were before their rework, in the page and in Node ([rendering.md](../rendering.md#the-switch)) |
 | `SW_GPU_TRACE` | debug | the null GPU back end: every record |
 | `SW_GPU_TRACE_FRAME` | debug | the null GPU back end: the records of this frame |
@@ -220,4 +245,5 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_TRACE` | debug | trace system calls |
 | `SW_TRACE_DLL` | debug | trace the calls into these DLLs |
 | `SW_TTY` | run | a Linux app: the standard streams are a terminal (`1`, or `<columns>x<rows>`) |
+| `SW_TZ` | run | a Windows app: its local time, as the TZ rule of POSIX (`STD-1DST-2,M3.5.0/2,M10.5.0/3`); empty or absent, UTC. A host gives its computer's when there is no `SW_CLOCK` ([windows.md](platforms/windows.md#local-time)) |
 | `SW_WATCH` | debug | with a lift traced by pc: a guest byte checked as each block is entered; a change is logged with the blocks before it |

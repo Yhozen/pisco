@@ -61,7 +61,7 @@ IMP(ucrtbase, _W_Gettnames) { imp_ucrtbase__Gettnames(c); }   // the same block,
 // ---- strftime: the format and the names as 16-bit characters; a narrow format's bytes are characters of the "C"
 // locale (each byte its own value), so narrow and wide formats go through the same code. As the UCRT does, the
 // narrow functions use the data's wide names. Given data (`lc`, a guest pointer) or, without it, the "C" locale's.
-enum { SEC, MIN, HOUR, MDAY, MONTH, YEAR, WDAY, YDAY };
+enum { SEC, MIN, HOUR, MDAY, MONTH, YEAR, WDAY, YDAY, ISDST };
 static int in(int v, int lo, int hi) { return v >= lo && v <= hi; }
 typedef struct { const int *tm; u64 lc; u16 *o; size_t len, cap; int bad; } Fmt;
 static void put(Fmt *x, u32 ch) {
@@ -151,8 +151,11 @@ static void conv(Fmt *x, u16 ch, int alt, int depth) {
   case 'W': num(x, (tm[YDAY] + 7 - (tm[WDAY] + 6) % 7) / 7, z); break;
   case 'y': num(x, (tm[YEAR] + 1900) % 100, z); break;
   case 'Y': num(x, tm[YEAR] + 1900, 0); break;
-  case 'z': puts_a(x, "+0000"); break;   // local time is UTC here (GetTimeZoneInformation says so)
-  case 'Z': puts_a(x, "UTC"); break;
+  case 'z': { // the offset, by the tm's own word on summer time
+    s32 west = rt_zone_standard(); if (tm[ISDST] > 0) west += rt_zone_summer(); char b[8];
+    snprintf(b, sizeof b, "%c%02d%02d", west > 0 ? '-' : '+', abs(west) / 60, abs(west) % 60); puts_a(x, b); break;
+  }
+  case 'Z': if (!rt_zone_standard() && !rt_zone_summer()) puts_a(x, "UTC"); break;   // (another zone's name is not known here)
   case '%': put(x, '%'); break;
   default: bad: x->bad = 1;
   }

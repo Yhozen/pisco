@@ -7,7 +7,7 @@ apps, its own next steps and its own goal:
 |---|---|---|---|
 | [Xbox Series](#xbox-series) | Doom as a console app, XCL's console test app (50/50) | D3D12.X shaders from RDNA2 code | Minecraft, the Xbox Series build |
 | [Windows x64](#windows-x64) | Stockfish 19, SimpleTriangleDesktop, SimplePBR; Desire, logo to ending, in Node and headless Chrome | ezEngine's Asteroids played (EZ3) | desktop D3D12 titles |
-| [Windows x86](#windows-x86) | Narbacular Drop, playable; Tag: The Power of Paint, played through level 3 | Tag's later levels; MOHAA played by hand on a real GPU | 32-bit Direct3D 9 games of the 2000s |
+| [Windows x86](#windows-x86) | Narbacular Drop, playable; Tag: The Power of Paint, played through level 3; Grand Theft Auto: San Andreas, played by hand in its first streets | Tag's later levels; MOHAA played by hand on a real GPU | 32-bit Direct3D 9 games of the 2000s |
 | [Linux x64](#linux-x64) | fastfetch 2.71.0; neofetch 7.1.0 (bash, busybox); cowsay 3.8.4 (perl) | threads, signals, writes | statically linked command-line programs |
 | [PS5](ps5.md) | the raymarching tech demo (CPU-drawn, AVX2): its three scenes, pad and music in the browser | more system functions, a GPU (AGC) app | PS5 homebrew |
 | [DOS](daggerfall.md) | Daggerfall through character creation and into Privateer's Hold in Node and headless Chrome, with digital effects and FM music | saving and loading in the page | 32-bit DOS extender apps |
@@ -27,12 +27,14 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | narbacular-drop | windows-x86 | plays | Wine | `nd`, `ndgfx`, `ndplay`, `images` |
 | tag | windows-x86 | plays (into level 2) | Wine | `tag`, `tagplay` |
 | mohaa | windows-x86 | plays (menus and the level) | Wine | `mohaa`, `mohaagfx` |
+| gta-san-andreas | windows-x86 | builds (played by hand on a real GPU, through its menu into the first streets; not compared with Wine's yet) | none yet | none yet (`recipes/gta-san-andreas/sessions/start.json`, by hand) |
 | bioshock-remastered | windows-x86 | builds (its code, from an installed folder; its image not yet made by `pisco build`) | none yet | `bioshock` |
 | hello64 | windows-x64 | starts | Wine | `images` |
 | simple-triangle-desktop | windows-x64 | starts | Wine | `st` |
 | simple-pbr | windows-x64 | starts | Wine | `pbr` |
 | desire | windows-x64 | plays | Wine | `desireplay`, `desire` |
 | rise-of-the-tomb-raider | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`), and runs in Node with no GPU | none yet | `rottr` |
+| shadow-of-the-tomb-raider | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`); and runs in Node with no GPU | none yet | `sottr` |
 | ez-mesh-render | windows-x64 | builds | Wine | none yet |
 | ez-asteroids | windows-x64 | builds | Wine | none yet |
 | ez-testing-chambers | windows-x64 | builds | Wine | none yet |
@@ -109,7 +111,8 @@ apps; Doom; XCL's checks). What is left before and during step 5:
    current `cl.exe` emits, with the real `vcruntime140_1` since Desire (MSVC 14.38) threw and caught through it
    ([desire.md](desire.md#progress), D2).
 5. **Audio**: PCM, XMA2 and Opus voices play (FFmpeg); each XMA buffer is decoded whole when it is submitted,
-   so XMA streamed across buffers is not handled, and XAudio2 has no device callbacks yet.
+   so XMA streamed across buffers is not handled. XAudio2 calls its engine's and its voices' callbacks in passes of
+   10 ms (`tests/run.sh xaudio2`).
 6. **Speed**: lifted code runs ~1–3× native ([speed.md](speed.md), and [the first half of the
    work](folded.md#daisy-speed-196): flags are lazy and their helpers always inlined, registers stay in wasm locals
    across guest memory accesses, long loops reach V8's optimizing compiler). Stockfish 19 is about 2.1× native on the
@@ -151,7 +154,7 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   views, slices of arrays and cubes as targets, 4-sample multisampling with a real resolve, queries that do not wait
   (occlusion counted), and the context's `Get` methods: two fixtures more, both within 2 levels of Wine's pictures.
   Deferred contexts record on any thread and are executed on the immediate context (since 2026-12-18); a geometry
-  shader is made and a draw with one bound is skipped. Its shaders translate to WGSL (SH0): 183 of the 185
+  shader is made, and a draw with one is skipped unless it makes one strip of each point (docs/spec/shaders.md). Its shaders translate to WGSL (SH0): 183 of the 185
   different ones, the other two geometry shaders. The image carries them, translated at build time from a recipe's
   `[shaders] translate` (SH1). A DXBC shader the app compiles at run time is translated by the GPU back end, in the
   page and in Node, when it is first used (SH2). What the WGSL computes is checked against a reference interpreter
@@ -258,11 +261,17 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   others. The engine reserves 3 GiB at start, so it is a wasm64 app. Direct3D 11 first; its Direct3D 12 path is the
   last milestone (RT7). Its start in Node, strict (RT2), with `-nolauncher` and Direct3D 11:
   - Galaxy's sign-in fails as without a client, and Tobii finds no tracker.
-  - The game makes its Direct3D 11 device and a 1920x1080 swap chain.
+  - The game makes its Direct3D 11 device and a 1920x1080 swap chain; the scene itself it draws at 1280x720.
   - It then ran 18,000 frames, five minutes of its time, with no GPU behind it and every GPU record consistent
     (`ROTTR_FRAMES=18000 tests/run.sh rottr`). That is RT3's half in Node.
 
   Next: the pictures of its logos and menu in Chrome, from main, the other half of RT3.
+- **Shadow of the Tomb Raider** ([shadow-of-the-tomb-raider.md](shadow-of-the-tomb-raider.md)), GOG's build: brought up
+  on 2026-12-24 on a branch of its own. Its eight images build (4.89 million instructions, 38 not lifted), and
+  `tests/run.sh sottr` starts it in Node: 900 frames, strict, from main's code. In headless Chrome on an M1, on Direct3D
+  11, it was played by keyboard and mouse from its start to the flood after the first temple, two fights with groups
+  of guards among it, at 30 to 35 frames a second at open views. Its pictures were not compared with Windows'. The
+  speed, the memory and what is not known are on its page.
 - **Files' times**: a zip step's files keep their times in the image (the `app` layer's tar mtimes, not in the tree
   digest), and the runtime reports them (`host_mtime`; GetFileAttributesExW, FindFirstFile,
   GetFileInformationByHandle, `_stat64`). MeshRenderSample's shader cache stores its sources' times: with every
@@ -350,12 +359,14 @@ loads itself and Miles Sound System 6.1c beside it ([mohaa.md](mohaa.md)). What 
   give the same picture ([ezengine.md](ezengine.md#deferred-contexts)). A buffer is sent to the GPU
   once and then where a reported write changed it (`GPU_RESOURCE_REPORTED`; `SW_GPU_VERIFY=1` checks the reports):
   3,072 draws a frame from a 5.5 MiB pool send 1.4 MiB a frame, where they sent 21 MiB; `Map` with `DO_NOT_WAIT` on a
-  staging texture answers `DXGI_ERROR_WAS_STILL_DRAWING` (`tests/run.sh d3d11pools`;
+  staging texture answers `DXGI_ERROR_WAS_STILL_DRAWING`, and the page reads on while a staging buffer's bytes come home
+  (`tests/run.sh d3d11pools`, `d3d11queries`;
   [ezengine.md](ezengine.md#what-a-frame-sends-of-direct3d-11s-buffers)). A constant buffer has no memory until first
   written or bound, then one slot of its size from slabs shared by all, a new one at each write the GPU may still
   read, without waiting: 50,000 constant buffers, a fifth of them written, take 12 MiB where the 32-bit program ran out
   of memory at the 14,087th (`tests/run.sh d3d11cbs`; [ezengine.md](ezengine.md#what-direct3d-11s-constant-buffers-cost)).
-  Dynamic vertex and index buffers take their slots from the slabs too: BioShock Remastered's 1,363 took 1,245 MiB
+  A default vertex or index buffer of up to 64 KiB goes there the first time a write of it would wait. Dynamic vertex and
+  index buffers take their slots from the slabs too: BioShock Remastered's 1,363 took 1,245 MiB
   for 81 MiB asked, and its module's memory at the level's surface is 2,370 MiB where it was 3,677; the batches the
   GPU has run are no longer misjudged after 2 GiB of the ring ([ezengine.md](ezengine.md#what-direct3d-11s-dynamic-buffers-cost)).
   Some frames of an app can be captured in Node or the page and drawn again by either back end (`SW_GPU_CAPTURE`,
@@ -453,7 +464,7 @@ What it brought to the runtime so far:
   `shld` by 0, divisions whose quotient does not fit, a 64-bit `idiv` that stops), 5 open. All 29 fixed in
   `rt/cpu.h` and the lifter: then 1,494 proved, 0 wrong, 12 open (divisions and the 64-bit multiplications, which
   the solver does not finish). `tests/run.sh insn`, a default step, runs the forms on the CPU against the lifted C
-  and the specification, no prover needed; `tests/run.sh insn32` does the same for 2,097 forms of 32-bit code
+  and the specification, no prover needed; `tests/run.sh insn32` does the same for 2,099 forms of 32-bit code
   (`rcl`, `rcr`, the #DE cases; 411 on memory: addressing modes, the stack, `enter`, string instructions,
   `lock`; 267 x87 at control words 0x27F, 0x07F and 0xE7F), lifted as a Windows program and as a DOS program and
   run on the CPU in 32-bit mode and as wasm: 71 x87 forms differ, by class (arithmetic ignores RC, rounds twice at
@@ -503,6 +514,14 @@ What it brought to the runtime so far:
 
 ## Known limits
 
+- `tests/run.sh bigapp` sometimes hangs in CI, in the half with Chrome: a page prints nothing and is stopped after 600 s.
+  Seen three times: twice on 2026-12-21 (runs 50854755758 and 50906494163, two branches with nothing in common), and
+  on 2026-12-22 (run 50973858052, first attempt), the first since the step says which page it was. That was the second
+  of `pisco open`'s three, the one that reads ranges. The server logs each request as it has read it, and had logged
+  none: the page's own address was never asked for, or the request did not reach the server whole. So it was not
+  bigread, nor the reading of large files. The build and the half in Node
+  passed that time, and the same commit passed when run again. Cause not known. Since then `run-chrome` says at a timeout
+  what Chrome answered to `Page.navigate` and which address the page is at: the next hang's log has both.
 - A movie Bink 2 plays through DirectSound loses about a second of its sound on a virtual clock, at other places in
   each run; on the host's clock it is whole. Cause not known ([spec/sessions.md](spec/sessions.md), Time).
 - 64-bit exceptions resume at the landing pads the lifter finds: GCC / LLVM LSDA, C scope tables, MSVC FH3 catch

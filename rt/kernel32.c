@@ -697,17 +697,13 @@ IMP(kernel32, GetSystemTimeAsFileTime) { M64(ARG(0)) = filetime_now(); }
 IMP(kernel32, GetSystemTimePreciseAsFileTime) { M64(ARG(0)) = filetime_now(); }
 IMP(kernel32, GetSystemTimeAdjustment) { M32(ARG(0)) = 156250; M32(ARG(1)) = 156250; M32(ARG(2)) = 1; RET(1); }
 IMP(kernel32, SetSystemTime) { SET_LAST_ERROR(1314); RET(0); }
-// The time zone is UTC: local time is the system time
 static void put_systemtime(u64 ft, u64 out) {
   time_t s = (time_t)((ft - 116444736000000000ull) / 10000000); struct tm tm; gmtime_r(&s, &tm);
   M16(out) = tm.tm_year + 1900; M16(out + 2) = tm.tm_mon + 1; M16(out + 4) = tm.tm_wday; M16(out + 6) = tm.tm_mday;
   M16(out + 8) = tm.tm_hour; M16(out + 10) = tm.tm_min; M16(out + 12) = tm.tm_sec; M16(out + 14) = (ft / 10000) % 1000;
 }
 IMP(kernel32, GetSystemTime) { put_systemtime(filetime_now(), ARG(0)); }
-IMP(kernel32, GetLocalTime) { put_systemtime(filetime_now(), ARG(0)); }
-IMP(kernel32, FileTimeToLocalFileTime) { M64(ARG(1)) = M64(ARG(0)); RET(1); }
-IMP(kernel32, GetTimeZoneInformation) { memset((void *)GP(ARG(0)), 0, 172); RET(0); }   // TIME_ZONE_ID_UNKNOWN: no daylight saving
-IMP(kernel32, SystemTimeToTzSpecificLocalTime) { memcpy((void *)GP(ARG(2)), (void *)GP(ARG(1)), 16); RET(1); }   // (zone, UTC, &local): the same SYSTEMTIME
+IMP(kernel32, GetLocalTime) { put_systemtime(filetime_now() - (s64)rt_zone_bias_now() * 600000000, ARG(0)); }   // (the zone: rt/zone.c)
 IMP(kernel32, FileTimeToSystemTime) {
   u64 ft = M64(ARG(0)), out = ARG(1);
   time_t s = (time_t)((ft - 116444736000000000ull) / 10000000); struct tm tm; gmtime_r(&s, &tm);
@@ -734,24 +730,39 @@ static const struct { const char *name; u64 h; } system_modules[] = {
 #if GUEST_BITS == 32
   // the desktop's DLLs a title looks functions up in (rt/windows-x86/)
   {"gdi32", 0x7FD00000ull}, {"d3d9", 0x7FD10000ull}, {"dinput8", 0x7FD20000ull}, {"winmm", 0x7FD30000ull}, {"ddraw", 0x7FD40000ull}, {"opengl32", 0x7FD50000ull}, {"dsound", 0x7FD60000ull},
+  // two DLLs a program loads to tell which DirectX is installed (the DirectX 9 SDK's GetDXVersion sample: d3d8 is
+  // there from 8.0, dpnhpast from 8.1), and looks no function up in: Windows XP has them, so their names have handles
+  {"d3d8", 0x7FD90000ull}, {"dpnhpast", 0x7FDA0000ull},
 #else
   // the desktop's DLLs a 64-bit app looks functions up in (rt/windows/, rt/windows-x64/)
   {"gdi32", 0x7FD00000ull}, {"winmm", 0x7FD30000ull}, {"dsound", 0x7FD60000ull}, {"dbghelp", 0x7FD70000ull}, {"ws2_32", 0x7FD80000ull}, {"ole32", 0x7FD90000ull},
   {"shell32", 0x7FDA0000ull}, {"dwmapi", 0x7FDB0000ull}, {"d3d11", 0x7FDC0000ull}, {"vulkan-1", 0x7FDD0000ull}, {"version", 0x7FDE0000ull},
+  {"libxess", 0x7FDF0000ull},   // (a library: module_handle)
 #endif
   // API sets and console variants: the DLL behind them
   {"ntuser", 0x7FF70000ull}, {"minuser", 0x7FF70000ull}, {"advapi32legacy", 0x7FF80000ull}, {"api-ms-win-core", 0x7FF00000ull},
 };
+u64 rt_method_import(const char *dll, const char *name);   // process.c
 static u64 module_handle(const char *n) {
   const ModuleDef *m = rt_module_named(n);
   if (m) return rt_module_loaded(m) ? m->base : 0;   // an on-demand DLL has no handle until LoadLibrary loads it
+#if GUEST_BITS == 64
+  // libxess.dll (rt/windows-x64/xess.c) is there for an app whose recipe names the library `xess`, and for no other; and
+  // Intel's "libxess_fg.dll" and "libxess_dx11.dll" are other DLLs
+  const char *file = n; for (const char *s = n; *s; s++) if (*s == '\\' || *s == '/') file = s + 1;
+  if (!strncasecmp(file, "libxess", 7)) return (!file[7] || !strcasecmp(file + 7, ".dll")) && rt_method_import("libxess", "xessGetVersion") ? 0x7FDF0000ull : 0;
+#endif
 #if GUEST_BITS == 32
   // a desktop app names a DLL exactly: "d3d9d.dll" (Direct3D's debug build, which D3DX looks for) is not "d3d9.dll"
   const char *base = strrchr(n, '\\'); base = base ? base + 1 : n;
   size_t len = strlen(base); if (len > 4 && !strcasecmp(base + len - 4, ".dll")) len -= 4;
   for (unsigned i = 0; i < sizeof system_modules / sizeof system_modules[0]; i++) if (strlen(system_modules[i].name) == len && !strncasecmp(base, system_modules[i].name, len)) return system_modules[i].h;
 #else
-  for (unsigned i = 0; i < sizeof system_modules / sizeof system_modules[0]; i++) if (strcasestr(n, system_modules[i].name)) return system_modules[i].h;
+  // a DLL's name begins with the one here ("xaudio2_9redist.dll"), an API set's holds it ("ext-ms-win-ntuser-window-l1-1-0").
+  // "GFSDK_SSAO_D3D11.win64.dll" is no Direct3D
+  const char *base = n; for (const char *s = n; *s; s++) if (*s == '\\' || *s == '/') base = s + 1;
+  int set = !strncasecmp(base, "api-ms-", 7) || !strncasecmp(base, "ext-ms-", 7);
+  for (unsigned i = 0; i < sizeof system_modules / sizeof system_modules[0]; i++) if (set ? strcasestr(base, system_modules[i].name) != 0 : !strncasecmp(base, system_modules[i].name, strlen(system_modules[i].name))) return system_modules[i].h;
 #endif
   return 0;
 }
@@ -1067,7 +1078,6 @@ IMP(kernel32, RtlPcToFileHeader) { // (pc, &base): the image holding pc
 #define STARTUPINFO_SIZE (GUEST_BITS == 32 ? 68 : 104)
 IMP(kernel32, GetStartupInfoW) { u64 p = ARG(0); memset((void *)GP(p), 0, STARTUPINFO_SIZE); M32(p) = STARTUPINFO_SIZE; }
 IMP(kernel32, GetStartupInfoA) { u64 p = ARG(0); memset((void *)GP(p), 0, STARTUPINFO_SIZE); M32(p) = STARTUPINFO_SIZE; }
-IMP(kernel32, SetCurrentDirectoryA) { RET(1); } // the app's folder stays the current one (as SetCurrentDirectoryW)
 IMP(kernel32, RoInitialize) { RET(0); }
 IMP(kernel32, RoUninitialize) {}
 
@@ -1102,6 +1112,9 @@ IMP(kernel32, WaitForThreadpoolWorkCallbacks) { // (work, cancel pending): ours 
 IMP(kernel32, CloseThreadpoolWork) {} // kept: a callback still running may name it
 IMP(kernel32, TrySubmitThreadpoolCallback) { TpRun *r = calloc(1, sizeof *r); r->cb = ARG(0); r->ctx = ARG(1); r->simple = 1; rt_spawn_native(tp_main, r); RET(1); }
 IMP(kernel32, CallbackMayRunLong) { RET(1); }
+// (function, context, flags): the older call, a function that takes the context alone and gives a DWORD back
+static void work_item(Cpu *c, void *arg) { TpRun *r = arg; rt_guest_call(c, r->cb, r->ctx, 0, 0, 0); free(r); }
+IMP(kernel32, QueueUserWorkItem) { TpRun *r = calloc(1, sizeof *r); r->cb = ARG(0); r->ctx = ARG(1); rt_spawn_native(work_item, r); RET(1); }
 IMP(kernel32, FreeLibraryWhenCallbackReturns) {} // modules are never unloaded here
 
 // ---- psapi (kernel32's K32 names): the lifted images, for code that looks for its modules' unwind tables ----

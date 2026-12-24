@@ -1,0 +1,18 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# fixtures/d3d11-points/build.sh [out dir, default out/d3d11-points]: points.c, a Direct3D 11 program of our own whose
+# geometry shaders make a triangle strip of each point (points.asm: no shader compiler, no Wine), as a 64-bit Windows
+# program, points.exe. Nothing it makes goes into the repository.
+# Environment: MINGW (llvm-mingw folder). Needs node (points.asm's shaders).
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd); out=${1:-$here/../../out/d3d11-points}; mkdir -p "$out"
+MINGW=${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}
+[ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ] || { echo "fixtures/d3d11-points: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)" >&2; exit 3; }
+# (the exe is linked again only when a source is newer, so the lifted app stays current)
+e=$out/points.exe; old=
+for f in "$here"/points.c "$here"/points.asm "$here"/build.sh "$here"/../d3d11-draws/header.mjs "$here"/../../tools/dxbc-wgsl/dxbc-asm.mjs; do [ "$e" -nt "$f" ] || old=1; done
+if [ -n "$old" ]; then
+  node "$here/../d3d11-draws/header.mjs" "$here/points.asm" vs_code quad_code sparse_code some_code long_code five_code twice_code ps_code ps_long_code > "$out/points.h"
+  "$MINGW/bin/x86_64-w64-mingw32-clang" -O2 -fno-vectorize -fno-slp-vectorize -Wall -Wextra -I"$out" "$here/points.c" -o "$e" -ld3d11 -ldxgi -ldxguid -luuid
+fi
+echo "$e"

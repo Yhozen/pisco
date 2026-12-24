@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What fixtures/win64libs/xess.c needs said for it: the runtime answers for libxess.dll (there is no such file
+# beside the program), with the 64-bit base's library `xess`. (fixtures/win64libs/recipe.toml is galaxy.c's.)
+schema = 1
+name = "xess"
+from = "base/windows-x64:1"
+libraries = ["xess"]
+
+[about]
+display_name = "xess"
+revision = 1
+
+[[input]]
+# built from source in this repository, so no sha256
+id = "program"
+file = "../../../out/win64libs/xess.exe"
+built_by = "fixtures/win64libs/build.sh"
+
+[[extract]]
+kind = "file"
+input = "program"
+
+[run]
+exe = 'C:\Program Files\xess\xess.exe'
+
+[dll]
+"libxess.dll" = "builtin"

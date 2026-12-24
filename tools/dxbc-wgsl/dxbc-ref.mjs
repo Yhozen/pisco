@@ -293,7 +293,11 @@ export function run(p, setup) {
         for (let c = 0; c < 4; c++) { const s = o.n === 1 ? (o.swz[0]) : o.swz[c], i = r * 4 + s, out = r >= n2 || !buf || i >= buf.length; sb[at + c] = out ? 0 : buf[i] >>> 0; se[at + c] = 0; sf[at + c] = out ? CBOOB | UNKNOWN : 0; }
         return;
       }
-      case 9: { const r = idxOf(o.idx[0], l); for (let c = 0; c < 4; c++) { const s = o.swz[c], i = r * 4 + s, out = r < 0 || !icb || i >= icb.length; sb[at + c] = out ? 0 : icb[i] >>> 0; se[at + c] = 0; sf[at + c] = out ? UNKNOWN | IDX : 0; } return; }
+      case 9: { // the immediate constant buffer: 0 past its end, and its end is known, so that is compared
+        const r = idxOf(o.idx[0], l); if (r < 0) { fill(at, why | UNKNOWN); return; }
+        for (let c = 0; c < 4; c++) { const i = r * 4 + (o.n === 1 ? o.swz[0] : o.swz[c]); sb[at + c] = !icb || i >= icb.length ? 0 : icb[i] >>> 0; se[at + c] = 0; sf[at + c] = 0; }
+        return;
+      }
       case 12: case 38: case 39: F = D; base = l * 4; break;
       case 32: case 33: case 34: case 36: { const v = setup.sys(l, o.type); for (let c = 0; c < 4; c++) { sb[at + c] = v[o.n === 4 ? o.swz[c] : 0]; se[at + c] = 0; sf[at + c] = 0; } return; }
       default: throw new Error(`operand type ${o.type} is not run`);

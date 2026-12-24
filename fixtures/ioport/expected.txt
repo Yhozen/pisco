@@ -1,0 +1,57 @@
+a port: yes
+with nothing there, no wait: FALSE, WAIT_TIMEOUT, OVERLAPPED 0, the bytes and the key left alone: yes
+a wait of 100 ms: FALSE, WAIT_TIMEOUT, OVERLAPPED 0, the bytes and the key left alone: yes
+  it took them: yes
+posted: a packet yes, as it was posted yes
+posted: a packet, 2 bytes, key 0, OVERLAPPED 0
+posted: a packet, 3 bytes, key 33, OVERLAPPED 64
+GetQueuedCompletionStatusEx, 3 at most: TRUE, 3: {key 1, OVERLAPPED -1, 10 bytes} {key 2, OVERLAPPED 0, 20 bytes} {key 3, OVERLAPPED -3, 30 bytes}; the entries after them left alone yes
+GetQueuedCompletionStatusEx, 3 at most: TRUE, 2: {key 4, OVERLAPPED -4, 40 bytes} {key 5, OVERLAPPED -5, 50 bytes}; the entries after them left alone yes
+  with nothing there, no wait: WAIT_TIMEOUT
+  a wait of 60 ms: WAIT_TIMEOUT
+  room for none: ERROR_INVALID_PARAMETER
+file 0 given to the port: its handle back yes
+file 1 given to the port: its handle back yes
+write to file 0, taken yes
+  written: a packet yes, 100000 bytes, key 100, its own OVERLAPPED yes, status 0, the bytes right yes
+write to file 1, taken yes
+  written: a packet yes, 100000 bytes, key 101, its own OVERLAPPED yes, status 0, the bytes right yes
+a read of each file, taken yes: keys 100 and 101, each its OVERLAPPED yes, bytes 1000 and 1000, right yes
+a read past the end, taken yes
+  the 100 bytes there are: a packet yes, 100 bytes, key 100, its own OVERLAPPED yes, status 0, the bytes right yes
+a read of no bytes, taken yes
+  read: a packet yes, 0 bytes, key 100, its own OVERLAPPED yes, status 0, the bytes right yes
+a read at the end of the file: ERROR_HANDLE_EOF, and no packet of a success: yes
+  GetOverlappedResult: ERROR_HANDLE_EOF, 0 bytes
+with an event, taken yes, set yes
+  read: a packet yes, 50 bytes, key 100, its own OVERLAPPED yes, status 0, the bytes right yes
+with the event's low bit set, taken yes, set yes
+  GetOverlappedResult: TRUE, 60 bytes, right yes
+  then the port: FALSE, WAIT_TIMEOUT, OVERLAPPED 0, the bytes and the key left alone: yes
+a file that has a port, to another: ERROR_INVALID_PARAMETER
+a file that has a port, to the same: ERROR_INVALID_PARAMETER
+a file opened without FILE_FLAG_OVERLAPPED: ERROR_INVALID_PARAMETER
+an event: ERROR_INVALID_HANDLE
+no file, and a port: ERROR_INVALID_PARAMETER
+a file, and an event for a port: ERROR_INVALID_HANDLE
+a file, and no handle at all for a port: ERROR_INVALID_HANDLE
+a file without the flag, and an event for a port: ERROR_INVALID_PARAMETER
+a file without the flag, and no handle at all for a port: ERROR_INVALID_PARAMETER
+a file that has a port, and an event for a port: ERROR_INVALID_PARAMETER
+no handle at all, and the port: ERROR_INVALID_HANDLE
+no file, and an event for a port: ERROR_INVALID_PARAMETER
+a file closed before its packet is taken: a packet yes, 90 bytes, key 101, its own OVERLAPPED yes, status 0, the bytes right yes
+SetFileCompletionNotificationModes: skip on success yes, then a read, taken yes: a packet if and only if it was pending yes, the bytes right yes
+a port made with its file yes, a read taken yes
+  read: a packet yes, 4 bytes, key 7, its own OVERLAPPED yes, status 0, the bytes right yes
+a socket given to the port: yes; skip on success: yes
+three threads wait; the packets go to 3 2 1
+2000 packets for 4 threads: 2000 taken, each once yes
+QueueUserWorkItem, 8 of them: taken yes, 8 ran
+one of the port's two handles closed: a thread still waits yes
+the other closed: the waits end yes
+  ERROR_ABANDONED_WAIT_0, OVERLAPPED 0; ERROR_ABANDONED_WAIT_0
+a write to the file afterwards, taken yes
+a post to the closed port: ERROR_INVALID_HANDLE
+a wait on it: FALSE, ERROR_INVALID_HANDLE, OVERLAPPED 0, the bytes and the key left alone: yes
+done

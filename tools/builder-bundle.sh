@@ -50,7 +50,7 @@ case $COMPILER in
     YOWASP=22.0.0-git20695-13 YOWASP_SHA=1fb5582be2ef27b0d2452ea5972b59bbc64b6cbbf99c33c4ac3510c60f3f56d6
     tgz=$cache/yowasp-clang-$YOWASP.tgz
     if [ ! -f "$tgz" ] || ! echo "$YOWASP_SHA  $tgz" | sha256sum -c --status; then
-      curl -fsSL -o "$tgz.part" "https://registry.npmjs.org/@yowasp/clang/-/clang-$YOWASP.tgz"
+      curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 -o "$tgz.part" "https://registry.npmjs.org/@yowasp/clang/-/clang-$YOWASP.tgz"
       echo "$YOWASP_SHA  $tgz.part" | sha256sum -c --status || { echo "builder-bundle: @yowasp/clang $YOWASP: not the sha256 pinned here"; rm -f "$tgz.part"; exit 1; }
       mv "$tgz.part" "$tgz"
     fi ;;
@@ -109,7 +109,8 @@ while read -r to sha url; do
   [ -n "$to" ] || continue
   f=$cache/licenses/$sha
   if [ ! -f "$f" ] || ! echo "$sha  $f" | sha256sum -c --status; then
-    curl -fsSL -o "$f.part" "$url"
+    # (the server refuses now and then with 429, too many requests: twice in one day in CI)
+    curl -fsSL --retry 7 --retry-all-errors --connect-timeout 30 -o "$f.part" "$url"
     echo "$sha  $f.part" | sha256sum -c --status || { echo "builder-bundle: $url: not the sha256 pinned here"; rm -f "$f.part"; exit 1; }
     mv "$f.part" "$f"
   fi

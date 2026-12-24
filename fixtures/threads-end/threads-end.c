@@ -34,6 +34,18 @@ static HANDLE start(int n) {
 }
 static int ended(HANDLE t, int n) { DWORD code = 0; WaitForSingleObject(t, INFINITE); GetExitCodeThread(t, &code); CloseHandle(t); return code == (DWORD)n * 3 + 1; }
 
+// 64 threads at once, more than the page keeps workers ready for: the page refuses some for a moment, and they are asked for
+// again at once. What a refused thread had taken (its stack, 1 MiB) must go back: the memory between a region before and one
+// after says so. (64: in Node on Linux a run that starts more than some 430 threads stalls, docs/memory.md)
+static DWORD WINAPI brief(LPVOID p) { return (DWORD)(INT_PTR)p + 7; }
+static void burst(void) {
+  char *before = VirtualAlloc(0, 1 << 20, MEM_RESERVE, PAGE_NOACCESS), *after; HANDLE t[64]; int right = 0;
+  for (int n = 0; n < 64; n++) { DWORD since = GetTickCount(); while (!(t[n] = CreateThread(0, 0, brief, (LPVOID)(INT_PTR)n, 0, 0))) { if (GetTickCount() - since > 20000) { printf("thread %d was not made\n", n); exit(1); } SwitchToThread(); } }
+  for (int n = 0; n < 64; n++) { DWORD code = 0; WaitForSingleObject(t[n], INFINITE); GetExitCodeThread(t[n], &code); CloseHandle(t[n]); right += code == (DWORD)n + 7; }
+  after = VirtualAlloc(0, 1 << 20, MEM_RESERVE, PAGE_NOACCESS); long long apart = (after > before ? after - before : before - after) >> 20;
+  printf("64 at once: %d of 64; the memory they left behind: %s (%lld MiB too much)\n", right, apart <= 80 ? "no more than their stacks" : "more than their stacks", apart <= 80 ? 0 : apart - 80);
+}
+
 int main(void) {
   int right = 0, sum = 0, files = 0;
   setvbuf(stdout, 0, _IOFBF, 4096);   // (a line in one piece: a thread's may come between)
@@ -54,6 +66,7 @@ int main(void) {
     files += !strcmp(text, want);
   }
   printf("their files: %d of 40; %s\n", files, left == sum ? "the right sum" : "a wrong sum");
+  burst();
   fflush(stdout); Sleep(1500);   // (time for the host to let go of the last ones)
   return 0;
 }
