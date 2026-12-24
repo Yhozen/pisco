@@ -1,0 +1,15 @@
+lists: clear raw: 100 of 100 words written, 924 of 924 others as before
+lists: clear structured, zeros: 72 of 72 words written, 952 of 952 others as before
+lists: clear R32G32B32A32_UINT: 80 of 80 words written, 944 of 944 others as before
+lists: clear R16_UINT: 32 of 32 words written, 992 of 992 others as before
+lists: clear R8G8B8A8_UNORM: 32 of 32 words written, 992 of 992 others as before
+lists: clear gpu raw: 100 of 100 words written, 924 of 924 others as before
+lists: clear gpu structured, zeros: 72 of 72 words written, 952 of 952 others as before
+lists: clear gpu R32G32B32A32_UINT: 80 of 80 words written, 944 of 944 others as before
+lists: clear gpu R16_UINT: 32 of 32 words written, 992 of 992 others as before
+lists: clear gpu R8G8B8A8_UNORM: 32 of 32 words written, 992 of 992 others as before
+lists: three command signatures; one of 16 bytes for an indexed draw: 0x80070057
+lists: gpu dispatches from a buffer, 2 and 6 groups: 8 counted
+lists: gpu depth of three slices, cleared to 0.25, 0.50, 0.75: 0.25 0.50 0.75
+lists: a memory budget, its event with a cookie; without a cookie: 0x887a0001
+lists: done
