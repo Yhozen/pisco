@@ -572,7 +572,11 @@ files being held in memory, and a build needs the disk for one more copy of them
   layer as a stream. The page checks each file against `drive.json`: one of up to 64 MiB is fetched whole and hashed
   in JavaScript, a larger one by its 1 MiB pieces as the app reads them. A worker keeps what it fetched up to
   256 MiB (`worker.js` `HELD`), at most 64 of them pieces (`PIECES`), what was read longest ago going first; what is
-  read again after that is fetched again (from the browser's cache) and checked again. Below `<image>/c/`
+  read again after that is fetched again (from the browser's cache, a piece too: the server sends the hash as its
+  `ETag`) and checked again. A file read a little at a time, with pauses, as a film or music is,
+  has its next pieces (1 to 4, as many as it read in a row) fetched before the app gets to them (`ahead.js`): Prey's
+  television is a film of 100 s in 10 pieces, and each stopped the game for a round trip. A file being loaded is read
+  without pauses and has nothing fetched ahead: the app would wait for the same bytes. Below `<image>/c/`
   (`tools/serve.mjs`) and in an app run from a folder nothing has a hash to check, and each file above 1 MiB is read by
   pieces. An exported image's files of 1 to 64 MiB could be too if `drive.json` had their pieces' hashes: not done, and
   a game that reads a little out of many such files would gain from it

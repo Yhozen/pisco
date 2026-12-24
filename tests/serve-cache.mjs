@@ -17,7 +17,7 @@ const server = spawn(process.execPath, [path.join(root, 'tools/serve.mjs'), Stri
 try {
   const at = `http://127.0.0.1:${port}`;
   for (let i = 0; i < 100; i++) { try { await fetch(at + '/browser/index.html', { method: 'HEAD' }); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
-  const get = async (p, headers = {}) => { const r = await fetch(at + p, { headers }); const b = Buffer.from(await r.arrayBuffer()); return { status: r.status, cache: r.headers.get('cache-control'), encoding: r.headers.get('content-encoding'), isolated: r.headers.get('cross-origin-embedder-policy'), bytes: b.length }; };
+  const get = async (p, headers = {}) => { const r = await fetch(at + p, { headers }); const b = Buffer.from(await r.arrayBuffer()); return { status: r.status, cache: r.headers.get('cache-control'), encoding: r.headers.get('content-encoding'), tag: r.headers.get('etag'), isolated: r.headers.get('cross-origin-embedder-policy'), bytes: b.length }; };
   let r = await get('/files/0/data.bin');
   ok('a file of a given folder: whole, and not kept (no-store)', r.status === 200 && r.bytes === 5000 && r.cache === 'no-store', JSON.stringify(r));
   r = await get('/files/0/data.bin', { Range: 'bytes=10-19' });
@@ -26,6 +26,12 @@ try {
   ok('a file of it that would shrink: sent as it is all the same, and not kept', r.status === 200 && r.bytes === 6000 && r.cache === 'no-store' && r.encoding === null, JSON.stringify(r));
   r = await get(`/files/0/blobs/sha256/${hash}`);
   ok('a file named by its hash: never changes', r.status === 200 && /immutable/.test(r.cache || ''), JSON.stringify(r));
+  r = await get(`/files/0/blobs/sha256/${hash}`, { Range: 'bytes=10-19' });
+  ok('a Range of it: its hash as its validator (a browser keeps no range without one)', r.status === 206 && r.bytes === 10 && /immutable/.test(r.cache || '') && r.tag === `"${hash}"`, JSON.stringify(r));
+  r = await get(`/files/0/blobs/sha256/${hash}`, { Range: 'bytes=10-19', 'If-Range': `"${hash}"` });
+  ok('a Range if it is still that body: the range', r.status === 206 && r.bytes === 10, JSON.stringify(r));
+  r = await get(`/files/0/blobs/sha256/${hash}`, { Range: 'bytes=10-19', 'If-Range': `"${hash}-br"` });
+  ok('a Range of its compressed body: the whole file, not bytes of another body', r.status === 200 && r.bytes === 100, JSON.stringify(r));
   r = await get('/browser/index.html', { 'Accept-Encoding': 'gzip' });
   ok('the page: checked each time (no-cache), compressed, with the isolation headers', r.status === 200 && r.cache === 'no-cache' && r.encoding === 'gzip' && r.isolated === 'require-corp', JSON.stringify(r));
 } finally { server.kill(); fs.rmSync(dir, { recursive: true, force: true }); }

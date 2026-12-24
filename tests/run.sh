@@ -42,11 +42,13 @@
 #            and web-export's; config.ini written and read back. Skipped without llvm-mingw or 3 times its size free
 #   servecache  tests/serve-cache.mjs: what tools/serve.mjs tells the browser to keep: nothing of a folder given to it
 #            (no-store, whole and by Range; and not compressed), a file named by its hash for good, the page checked
-#            each time
+#            each time; a Range of a file named by its hash has the hash as its validator
 #   pagereads  tests/page-reads.sh: what the page asks a web server for when an app run from a folder reads its files:
 #            fixtures/bigread in headless Chrome, with a server between that counts. A file above 1 MiB by ranges, only
 #            the pieces the reads touch and each once; the bytes across two pieces, in the last, past the end; a server
-#            that does not do ranges; a file cut short and one removed while the app runs. Needs Chrome
+#            that does not do ranges; a file cut short and one removed while the app runs; a film read a little at a
+#            time from a server 250 ms away: the program waits where it starts, not at each piece. Before it, in Node,
+#            what web/browser/ahead.js reads ahead and what it refuses. Needs Chrome
 #   node     tests/regress.sh: every app in Node (XCL's app and Stockfish too when their files are there)
 #   bench    the benchmark app's checksums against the same work built natively; its five times said with the load
 #            average, and kept in out/bench.txt

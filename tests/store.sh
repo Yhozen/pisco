@@ -88,6 +88,8 @@ f=$(node -pe 'const e = JSON.parse(require("fs").readFileSync(process.argv[1])).
 [ "$(curl -s "$O/files/sha256/${f% *}" | sha256sum | cut -d' ' -f1)" = "${f% *}" ] || bad "pisco open: a file of the drive is not its sha256's bytes ($f)"
 curl -s -D $T/range.h -H 'Range: bytes=10-19' -o $T/range.bin "$O/files/sha256/${f% *}"; grep -q "^HTTP/1.1 206" $T/range.h && [ "$(wc -c < $T/range.bin)" = 10 ] || bad "pisco open: no Range: $(head -3 $T/range.h)"
 grep -q "public, max-age=31536000, immutable" $T/range.h || bad "pisco open: a file is not said to never change"
+grep -qi "^etag: \"${f% *}\"" $T/range.h || bad "pisco open: a file's Range has no ETag, without which a browser does not keep it: $(cat $T/range.h)"
+curl -s -D $T/range.h -H 'Range: bytes=10-19' -H 'If-Range: "another"' -o $T/range.bin "$O/files/sha256/${f% *}"; grep -q "^HTTP/1.1 200" $T/range.h && [ "$(wc -c < $T/range.bin)" = "${f#* }" ] || bad "pisco open: a Range of another body is answered with bytes of this one: $(head -3 $T/range.h)"
 # the same bytes as tools/web-export.mjs writes for the same image: drive.json and the player's page
 node tools/web-export.mjs $T/export $PISCO_HOME/apps/hello32 > /dev/null || bad "tools/web-export.mjs hello32"
 cmp -s $T/drive.json $T/export/images/hello32/$v/drive.json || bad "pisco open: its drive.json is not tools/web-export.mjs's"
