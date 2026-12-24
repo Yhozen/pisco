@@ -25,7 +25,7 @@ import { isSpirv, shaderDigest, psoTrailer, specValue } from './spirv.js';
 import { passProbe as makePassProbe } from './probe.js';
 import { floatScan as makeFloatScan } from './floatscan.js';
 import { groupCheck } from './group-check.js';
-import { pipelinePolicy, pipelineStats, keyOf, stageNames, parseName, PipelineRecord, FrameBudget, KeptModules, collection, warmUp, pixelIo, vertexFor, commonState, guessDescriptor, isPatches } from './pipelines.js';
+import { pipelinePolicy, pipelineStats, keyOf, stageNames, parseName, PipelineRecord, FrameBudget, KeptModules, collection, warmUp, shaderFiles, shippedRecord, sayFirst, pixelIo, vertexFor, commonState, guessDescriptor, isPatches } from './pipelines.js';
 // (the name of the fragment stage that has no output: no shader's digest)
 const NO_OUTPUT = 'none';
 
@@ -459,15 +459,14 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // itself but the changes. Its WGSL is its own, kept, unless `base` is given: the shader whose WGSL it is worked out from
   const formOf = (sh, how, code, changes, base) => withModule({ digest: sh.digest, info: sh.info, types: sh.types, buffers: sh.buffers, through: sh.through, firsts: sh.firsts, aliases: sh.aliases, numbers: sh.numbers, takes: sh.takes, gives: sh.gives, reads: sh.reads, feeds: sh.feeds, stored: sh.stored, ...changes, name: `${sh.name}|${how}` }, code, base);
   // (dir: the app's folder's URL, or a function from a name in it to a URL, null when it has none: a drive.json's)
-  const fileAt = async (rel) => { const u = typeof dir === 'function' ? dir(rel) : dir + rel; return u ? fetchFile(u).catch(() => ({ ok: false })) : { ok: false }; };
+  const fileAt = async (rel) => { const u = typeof dir === 'function' ? dir(rel) : dir + rel; return u ? fetchFile(u).catch((e) => ({ ok: false, why: `the request failed: ${e.message}` })) : { ok: false, absent: true, why: 'the image has no such file' }; };
   // A shader's translation: from the page's store when it keeps one (shaderStore: what earlier runs translated here,
-  // by this translator, docs/rendering.md#pipelines), else from the image's files, or null when there are none (the
-  // warm-up's: nothing is kept of one that is not there, so that a pipeline state's bytes still translate it)
+  // by this translator, docs/rendering.md#pipelines), else from the image's files, or { why } when it cannot be had
+  // (the warm-up's: nothing is kept of one that is not there, so that a pipeline state's bytes still translate it)
   const fromFiles = async (digest) => {
     const kept = shaderStore && await shaderStore.get(digest).catch(() => null); if (kept) { pipeStats.stored++; return kept; }
-    if (digest.includes('+')) return null;
-    const [w, j] = await Promise.all([fileAt(`shaders/${digest}.wgsl`), fileAt(`shaders/${digest}.json`)]);
-    return w.ok && j.ok ? { code: await w.text(), info: await j.json() } : null;
+    if (digest.includes('+')) return { why: 'joined to a geometry shader, it is only in the page\'s store, and not there' };
+    return shaderFiles(fileAt, digest);
   };
   // (once a shader, for a pipeline state's and the warm-up's at the same time: let go when it is made)
   const fetching = new Map();
@@ -499,10 +498,11 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     return withModule(sh, () => sh.code);
   };
   // a shader's WGSL again, for a form of it not made yet (false: it cannot be had)
+  const sayGone = sayFirst(log);
   const reload = async (sh) => {
     if (sh.code != null) return true;
     const f = await fromFiles(sh.digest);
-    if (f) sh.code ??= prepared(sh.digest, f.code, f.info); else log(`gpu: shader ${sh.digest}: its translation is gone`);
+    if (!f.why) sh.code ??= prepared(sh.digest, f.code, f.info); else sayGone(sh.digest, `gpu: shader ${sh.digest}: its translation is gone: ${f.why}`);
     return sh.code != null;
   };
   // (bytes: the container, which the pipeline state carries; a DXBC one without files is translated here, and kept
@@ -512,8 +512,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   const shader = (digest, bytes, geometry = null) => {
     if (!shaders.has(digest)) shaders.set(digest, (async () => {
       const f = await fetchOnce(digest);
-      if (f) return made(digest, f.code, f.info, true);
-      if (!isDxbc(bytes)) { log(`gpu: shader ${digest} has no translation (tools/shader-prep.mjs)`); return null; }
+      if (!f.why) return made(digest, f.code, f.info, true);
+      if (!isDxbc(bytes)) { log(`gpu: shader ${digest} has no translation (tools/shader-prep.mjs): ${f.why}`); return null; }
       const t0 = performance.now(); let code, info;
       try { ({ wgsl: code, info } = translate(bytes, { clipDistances: true, geometry })); } catch (e) { log(`gpu: shader ${digest} has no translation, and translating it at run time failed: ${e.message}`); return null; }
       pipeStats.translated++;
@@ -523,10 +523,11 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     })());
     return shaders.get(digest);
   };
-  // the warm-up's: a shader by its digest, from the store or the image's files (null: none there)
+  // the warm-up's: a shader by its digest, from the store or the image's files (null: it cannot be had, and the log says why)
+  const noShader = sayFirst(log);
   const shaderByDigest = async (digest) => {
     if (shaders.has(digest)) return shaders.get(digest);
-    const f = await fetchOnce(digest); if (!f) return null;
+    const f = await fetchOnce(digest); if (f.why) { noShader(digest, `gpu: warm-up: no shader ${digest}: ${f.why}`); return null; }
     if (!shaders.has(digest)) shaders.set(digest, Promise.resolve(made(digest, f.code, f.info, true)));
     return shaders.get(digest);
   };
@@ -1214,12 +1215,12 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     return makeKeyed(key, JSON.parse(key), stages, true, eleven).promise;
   };
   // The warm-up: the pipelines of the records given (the page's, from its storage) and of the image's own
-  // (shaders/pipelines.txt, a recipe's `[shaders] pipelines`), made in the background from the start, most used first
+  // (shaders/pipelines.txt, a recipe's `[shaders] pipelines`), made in the background from the start, those the app met first first
   const given = new PipelineRecord();
   // (begun at the first pipeline state: an app drawn through the explicit records, Direct3D 9's, never has one)
   let read = null, warming = null;
   const readRecords = () => (read ??= (async () => {
-    const shipped = await fileAt('shaders/pipelines.txt').then((r) => (r.ok ? r.text() : ''), () => '');
+    const shipped = await shippedRecord(fileAt, log);
     for (const t of [...await records, shipped]) given.add(PipelineRecord.parse(t));
   })());
   const startWarm = () => (warming ??= !warm ? Promise.resolve() : readRecords().then(() => given.size && warmUp(given, { make: warmPipeline, stats: pipeStats.warm, log })));
