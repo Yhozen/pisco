@@ -459,6 +459,15 @@ at its work again. Here it got a semaphore: each release failed, being over the 
 <li>New functions: <code>RegDeleteValue</code>, <code>RegDeleteKey</code>, <code>RegFlushKey</code>, and the wide forms of <code>RegCreateKeyEx</code> and <code>RegSetValueEx</code>.</li>
 </ul>
 
+<h3>Files read ahead in the page <span class="d">2026-12-21</span><span class="tag">PR #453</span></h3>
+<p>The page reads a large file by pieces of 1 MiB as the app gets to them, and the app's thread stands still for each: a
+round trip in the middle of a frame. Prey's television, a film inside a pack, stopped the game that way.</p>
+<ul>
+<li><b>A file read a little at a time, with pauses, has its next pieces fetched before the app gets to them</b> (<code>web/browser/ahead.js</code>): one to four, by the page, which also checks their hashes. A film of 6 MiB from a server 250 ms away: seven waits before, two after, where it starts. By the reads that Prey made in Node, its film's 11 waits are 3, for the same 11 MiB. A file being loaded is read without pauses, and has nothing fetched ahead: up to Prey's first level, 1 MiB more than before.</li>
+<li><b>A piece the browser has had is not downloaded again.</b> Our servers sent no <code>ETag</code>, and Chrome keeps no part of a file without one. Prey's first half minute asked the server for 98 MiB in a first session and 58 MiB in each one after it; now for 101 MiB, then for nothing.</li>
+<li><code>tools/serve.mjs</code> and <code>pisco open</code> answer a <code>Range</code> whose <code>If-Range</code> names another body with the whole file.</li>
+</ul>
+
 <h3>Compute shaders with up to 1,024 threads a group <span class="d">2026-12-21</span><span class="tag">PR #441</span></h3>
 <p>The page took WebGPU's default limits for a compute shader's thread group: 256 threads and 16 KiB of memory for the
 group. Direct3D 11 allows 1,024 and 32 KiB. The page now asks for that, or for what the graphics adapter has. In Rise
