@@ -39,7 +39,7 @@ const word = (r, ty, special) => (ty.includes('l') ? (Math.floor(r() * 9) - 1) >
 
 // ---- the translated WGSL, taken apart: its structs' fields ----
 const fields = (code, name) => { const m = new RegExp(`struct ${name} \\{\\n([^}]*)\\}`).exec(code); return m ? m[1].split('\n').map((l) => l.trim().replace(/,$/, '')).filter(Boolean) : null; };
-const field = (l) => { const m = /^(@\S+(?:\s+@\S+\([^)]*\))*)\s+(\w+): (.+)$/.exec(l.replace(/@interpolate\(([^)]*)\)/, (x, a) => `@interpolate(${a.replace(/ /g, '')})`)); return { attrs: m[1], name: m[2], type: m[3], words: /^vec4/.test(m[3]) ? 4 : /^array<f32, (\d+)>/.test(m[3]) ? +/^array<f32, (\d+)>/.exec(m[3])[1] : 1, scalar: (/<(\w+)>/.exec(m[3]) || [0, m[3].replace(/array<(\w+),.*/, '$1')])[1] }; };
+const field = (l) => { const m = /^(@\S+(?:\s+@\w+(?:\([^)]*\))?)*)\s+(\w+): (.+)$/.exec(l.replace(/@interpolate\(([^)]*)\)/, (x, a) => `@interpolate(${a.replace(/ /g, '')})`)); return { attrs: m[1], name: m[2], type: m[3], words: /^vec4/.test(m[3]) ? 4 : /^array<f32, (\d+)>/.test(m[3]) ? +/^array<f32, (\d+)>/.exec(m[3])[1] : 1, scalar: (/<(\w+)>/.exec(m[3]) || [0, m[3].replace(/array<(\w+),.*/, '$1')])[1] }; };
 const asWords = (expr, f) => f.type === 'bool' ? [`select(0u, 1u, ${expr})`] : /^array/.test(f.type) ? Array.from({ length: f.words }, (_, k) => `bitcast<u32>(${expr}[${k}])`) : f.words === 1 ? [f.scalar === 'u32' ? expr : `bitcast<u32>(${expr})`] : [0, 1, 2, 3].map((c) => `${f.scalar === 'u32' ? '' : 'bitcast<u32>'}(${expr}.${'xyzw'[c]})`);
 const fromWords = (ws, f) => f.words === 1 ? (f.scalar === 'u32' ? ws[0] : `bitcast<${f.scalar}>(${ws[0]})`) : `bitcast<${f.type}>(vec4<u32>(${ws.join(', ')}))`;
 
