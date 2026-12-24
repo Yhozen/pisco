@@ -16,6 +16,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>A Linux app that starts many processes no longer runs out of memory <span class="d">2026-12-24</span><span class="tag">PR #506</span></h3>
+<p>Since 22 December the runtime kept 512 MiB of untouched memory ready for every app. A Linux app's <code>fork</code> copies all of a process's
+memory, so each new process paid for it: neofetch, with 82 forks, took 14.9 GB and was stopped. A Linux process has one thread
+and does not need memory ahead, so it keeps none now.</p>
+
 <h3>An sRGB view of a typeless block-compressed texture decodes its colours <span class="d">2026-12-22</span><span class="tag">PR #504</span></h3>
 <p>A Direct3D texture made as BC1, BC2, BC3 or BC7 TYPELESS can be read through a UNORM view and through a UNORM_SRGB one. The
 sRGB view read the stored values as they are, and the picture came out too light. Now both views read as Direct3D reads
