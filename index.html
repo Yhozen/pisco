@@ -16,6 +16,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Fewer objects for draws with many constant buffers <span class="d">2026-12-24</span><span class="tag">PR #521</span></h3>
+<p>A draw that finds its constants at a new place needs no new object for them. That held for shaders with up to 10 constant
+buffers on an M1. It now holds for up to 18, and for compute shaders. Shadow of the Tomb Raider made 224 bind groups a
+frame instead of 906. Its frame rate hardly changed at that view (29.8 and 30.3 a second): the GPU is the limit there.</p>
+
 <h3>Less work for each draw <span class="d">2026-12-24</span><span class="tag">PR #520</span></h3>
 <p>For each thing a game draws, the page looks up the textures and buffers that go with it. It now keeps them in two plain
 tables. With another
