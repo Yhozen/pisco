@@ -287,15 +287,6 @@ IMP(kernel32, GetSystemDefaultLCID) { RET(0x0409); }   // as the language (GetSy
 // (heap, class, information, its size): the low-fragmentation heap (class 0) and an end at corruption (1) are taken;
 // there is one heap here, and neither changes it
 IMP(kernel32, HeapSetInformation) { if ((u32)ARG(1) > 1) { SET_LAST_ERROR(87); RET(0); return; } RET(1); }
-// (file, OVERLAPPED *, &bytes, wait): reads and writes end before they return, and leave their status and their byte
-// count in the OVERLAPPED (Internal, InternalHigh: rt/files.c); ERROR_IO_INCOMPLETE while one is pending
-IMP(kernel32, GetOverlappedResult) {
-  u64 o = ARG(1); u32 st = M32(o);
-  if (st == 0x103) { SET_LAST_ERROR(996); RET(0); return; }   // STATUS_PENDING
-  if (ARG(2)) M32(ARG(2)) = M32(o + 4);
-  if (st) { SET_LAST_ERROR(st == 0xC0000011u ? 38 : 31); RET(0); return; }   // STATUS_END_OF_FILE: ERROR_HANDLE_EOF; ERROR_GEN_FAILURE
-  RET(1);
-}
 // (thread, exit code): a thread ends itself this way, and one that has ended stays ended. Another one that runs cannot
 // be stopped from outside (a thread here is a worker, which may hold a lock of the runtime): said, and refused
 IMP(kernel32, TerminateThread) {

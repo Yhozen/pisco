@@ -225,21 +225,22 @@ __attribute__((noreturn)) void rt_thread_exit(Cpu *c, u32 code);
 extern u64 rt_peb;
 
 // ---- handles ----
-enum ObjType { OBJ_NONE, OBJ_EVENT, OBJ_SEMAPHORE, OBJ_MUTEX, OBJ_THREAD, OBJ_FILE, OBJ_MAPPING, OBJ_PROCESS, OBJ_TIMER };
+enum ObjType { OBJ_NONE, OBJ_EVENT, OBJ_SEMAPHORE, OBJ_MUTEX, OBJ_THREAD, OBJ_FILE, OBJ_MAPPING, OBJ_PROCESS, OBJ_TIMER, OBJ_PORT };
+enum { FILE_OVERLAPPED = 1, FILE_SKIP_PORT = 2 };   // Object.modes: opened with FILE_FLAG_OVERLAPPED; its completion port gets no packets
 typedef struct Object {
   int type, refs;
   int signaled;            // events, threads
-  int manual;              // manual-reset event
+  union { int manual; int modes; };      // manual-reset event | files: FILE_OVERLAPPED, FILE_SKIP_PORT
   // a waitable timer's three lie in a semaphore's and a mutex's places: an Object is one of malloc's blocks, which lie
   // among a 32-bit app's, so a larger one moves the app's (Tag's recorded trace differed, docs/speed.md)
-  union { s64 count; u64 due; };    // semaphores | timers, while `armed`: when it is signalled next (process.c: timer_now_us)
+  union { s64 count; u64 due; };    // semaphores, completion ports (packets) | timers, while `armed`: when it is signalled next (process.c: timer_now_us)
   union { s64 max; u64 period; };   // semaphores | timers: and again every period (us, or 0)
   Thread *owner;           // mutexes
   union { int recursion; int armed; };   // mutexes | timers
   int fd;                  // files: a host descriptor (standard handles), or
   struct VFile *vf;        // a file of the app's file system (vfs.c)
   int delete_on_close;
-  u64 size, view;          // mappings
+  union { u64 size, key; }; union { u64 view, port; };   // mappings | files: their completion port (windows/ioport.c) and its key
   char name[64];
   Thread *thread;
 } Object;

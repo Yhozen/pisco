@@ -1,0 +1,8 @@
+writes: gpu read through a view: 128 of 128 pixels right, 64 of 64 elements
+writes: gpu read through a view, written after a depth test: 128 of 128 pixels right, 64 of 64 elements
+writes: gpu read as a vertex buffer: 64 of 64 pixels right
+writes: gpu read as an index buffer: 64 of 64 pixels right
+writes: gpu read as an indirect draw's arguments: 64 of 64 pixels right
+writes: gpu bound to be written and read at once: 64 of 64 pixels read zeros, 64 of 64 elements written
+writes: gpu nothing bound to be written: 64 of 64 pixels right, 64 of 64 read zeros where nothing is bound, 64 of 64 elements kept
+writes: done

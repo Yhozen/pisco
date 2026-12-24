@@ -4,8 +4,11 @@
 // output matrix; submix voices pass through. XMA1 / XMA2 and Opus (the console's tag 0x704F, packets each behind
 // a 16-bit length) are decoded to PCM16 when a buffer is submitted (rt/gdk/audio_codec.c, FFmpeg's decoders);
 // ADPCM / WMA are not (the voice stays silent). XAudio2's structures are packed (pack(1)).
-// Voice callbacks (OnBufferStart, OnBufferEnd, OnStreamEnd, OnVoiceProcessingPassStart) run on the mixer thread
-// (none when a virtual clock makes the app's own thread mix: mixer.h).
+// The engine works in passes of 10 ms, as Windows' does. Each pass calls the engine's callbacks (OnProcessingPassStart,
+// OnProcessingPassEnd: Wwise's output thread waits for them) and those of each started voice, whether it has a buffer or
+// not (OnVoiceProcessingPassStart with the bytes it lacks for the pass, OnBufferStart, OnBufferEnd, OnStreamEnd,
+// OnVoiceProcessingPassEnd). They run on the mixer thread, with its lock held (none when a virtual clock makes the app's
+// own thread mix: mixer.h): a callback may submit a buffer, and DestroyVoice on another thread waits for the pass's end.
 #include <math.h>
 #include "rt.h"
 #include "mixer.h"
@@ -25,13 +28,16 @@ typedef struct Voice {
   u64 callback;
   Buf q[QMAX]; u32 qhead, qn;
   double pos;  // frames into q[qhead], from its PlayBegin
-  int started, started_buf, ended;
+  int started, started_buf, ended, in_pass;   // (in_pass: told of the start of the pass under way)
   u64 played;
   struct Voice *next;
 } Voice;
 #define VMAGIC 0x58415632u
 static Voice *voices;
 #define mix_lock mixer_lock
+#define PASS (RATE / 100)
+static u32 pass_left;          // frames of the pass under way that are not mixed yet
+static u64 engine_calls[8]; static u32 engine_calls_n; static int engine_stopped; static u32 engine_refs;
 static u64 engine, vt_engine, vt_source, vt_master, vt_submix;
 
 static Voice *voice(u64 p) { Voice *v = (Voice *)GP(p); return p && v->magic == VMAGIC ? v : 0; }
@@ -50,12 +56,39 @@ static void callback(Cpu *c, Voice *v, int slot, u64 arg) {
   if (fn) rt_guest_call(c, fn, v->callback, arg, 0, 0);
 }
 static u32 buf_frames(Voice *v, Buf *b) { u32 total = v->block ? b->bytes / v->block : 0; if (b->length) return b->length; return total > b->begin ? total - b->begin : 0; }
-// adds `n` frames of every started source voice into out (stereo): the mixer's source (mixer.h)
+static void engine_callback(Cpu *c, int slot) { // IXAudio2EngineCallback: 0 the pass starts, 1 it ends
+  if (!c) return;
+  for (u32 i = 0; i < engine_calls_n; i++) { u64 fn = M64(M64(engine_calls[i]) + 8 * slot); if (fn) rt_guest_call(c, fn, engine_calls[i], 0, 0, 0); }
+}
+// the bytes a voice lacks for the pass about to start: 0 when its buffers hold enough
+static u32 lacks(Voice *v) {
+  double need = (double)PASS * v->rate * v->ratio / RATE, have = -v->pos;
+  for (u32 i = 0; i < v->qn && have < need; i++) { Buf *b = &v->q[(v->qhead + i) % QMAX]; if (b->loop_count) return 0; have += buf_frames(v, b); }
+  return have >= need ? 0 : (u32)ceil(need - have) * v->block;
+}
+static void pass_starts(Cpu *c) {
+  engine_callback(c, 0);
+  for (Voice *v = voices; v; v = v->next) if ((v->in_pass = v->kind == 0 && v->started)) callback(c, v, 0, lacks(v));
+}
+static void pass_ends(Cpu *c) {
+  for (Voice *v = voices; v; v = v->next) if (v->in_pass) { v->in_pass = 0; callback(c, v, 1, 0); }
+  engine_callback(c, 1);
+}
+static void mix_part(Cpu *c, float *out, u32 n);
+// adds `n` frames of every started source voice into out (stereo): the mixer's source (mixer.h). The mixer asks for any
+// number of frames; the passes are 10 ms each
 static void mix(Cpu *c, float *out, u32 n, void *ctx) {
   (void)ctx;
+  while (n && !engine_stopped) {
+    if (!pass_left) { pass_starts(c); pass_left = PASS; }
+    u32 k = n < pass_left ? n : pass_left;
+    mix_part(c, out, k); out += 2 * k; n -= k;
+    if (!(pass_left -= k)) pass_ends(c);
+  }
+}
+static void mix_part(Cpu *c, float *out, u32 n) {
   for (Voice *v = voices; v; v = v->next) {
-    if (v->kind != 0 || !v->started || !v->qn || !v->supported) continue;
-    if (v->callback) callback(c, v, 0, (u64)n * v->block);
+    if (v->kind != 0 || !v->started || !v->in_pass || !v->qn || !v->supported) continue;   // (one started within a pass plays from the next)
     double step = (double)v->rate * v->ratio / RATE;
     float m[2][8];
     for (u32 s = 0; s < v->channels && s < 8; s++) for (u32 d = 0; d < 2; d++) {
@@ -109,16 +142,34 @@ static void tables(void) {
 IMP(xaudio2_9, XAudio2Create) { // (&engine, flags, processor)
   tables();
   if (!engine) { engine = (uptr)calloc(1, 16); M64(engine) = vt_engine; }
+  pthread_mutex_lock(&mix_lock); if (!engine_refs++) engine_stopped = 0; pthread_mutex_unlock(&mix_lock);   // (one engine for all: it is created started)
   M64(ARG(0)) = engine; RET(S_OK);
 }
 IMP(xaudio2_9, XAudio2CreateWithVersionInfo) { imp_xaudio2_9_XAudio2Create(c); }
-IMP(xaudio2_9, Engine_QueryInterface) { M64(ARG(2)) = ARG(0); RET(S_OK); }
-IMP(xaudio2_9, Engine_AddRef) { RET(2); }
-IMP(xaudio2_9, Engine_Release) { RET(1); }
-IMP(xaudio2_9, Engine_RegisterForCallbacks) { RET(S_OK); }
-IMP(xaudio2_9, Engine_UnregisterForCallbacks) {}
-IMP(xaudio2_9, Engine_StartEngine) { RET(S_OK); }
-IMP(xaudio2_9, Engine_StopEngine) {}
+IMP(xaudio2_9, Engine_QueryInterface) { pthread_mutex_lock(&mix_lock); engine_refs++; pthread_mutex_unlock(&mix_lock); M64(ARG(2)) = ARG(0); RET(S_OK); }
+IMP(xaudio2_9, Engine_AddRef) { pthread_mutex_lock(&mix_lock); u32 n = ++engine_refs; pthread_mutex_unlock(&mix_lock); RET(n); }
+IMP(xaudio2_9, Engine_Release) { // the last one: nothing plays and nobody is called any more
+  pthread_mutex_lock(&mix_lock);
+  u32 n = engine_refs ? --engine_refs : 0;
+  if (!n) { engine_calls_n = 0; pass_left = 0; for (Voice *v = voices; v; v = v->next) { v->started = 0; v->callback = 0; } }
+  pthread_mutex_unlock(&mix_lock); RET(n);
+}
+IMP(xaudio2_9, Engine_RegisterForCallbacks) { // (IXAudio2EngineCallback *)
+  if (!ARG(1)) { RET(E_INVALIDARG); return; }
+  pthread_mutex_lock(&mix_lock);
+  int room = engine_calls_n < sizeof engine_calls / sizeof *engine_calls;
+  if (room) engine_calls[engine_calls_n++] = ARG(1);
+  pthread_mutex_unlock(&mix_lock);
+  if (!room) rt_log("xaudio2: more than %u engine callbacks: this one is not called", (u32)(sizeof engine_calls / sizeof *engine_calls));
+  RET(S_OK);
+}
+IMP(xaudio2_9, Engine_UnregisterForCallbacks) {
+  pthread_mutex_lock(&mix_lock);
+  for (u32 i = 0; i < engine_calls_n; i++) if (engine_calls[i] == ARG(1)) { engine_calls_n--; memmove(engine_calls + i, engine_calls + i + 1, (engine_calls_n - i) * sizeof *engine_calls); break; }
+  pthread_mutex_unlock(&mix_lock);
+}
+IMP(xaudio2_9, Engine_StartEngine) { pthread_mutex_lock(&mix_lock); engine_stopped = 0; pthread_mutex_unlock(&mix_lock); RET(S_OK); }
+IMP(xaudio2_9, Engine_StopEngine) { pthread_mutex_lock(&mix_lock); engine_stopped = 1; pthread_mutex_unlock(&mix_lock); }   // no pass, no callback, until StartEngine
 IMP(xaudio2_9, Engine_CommitChanges) { RET(S_OK); }
 IMP(xaudio2_9, Engine_GetPerformanceData) { memset((void *)GP(ARG(1)), 0, 64); }
 IMP(xaudio2_9, Engine_SetDebugConfiguration) {}
