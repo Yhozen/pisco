@@ -85,7 +85,7 @@ static void files(void) {
   refused("a file opened without FILE_FLAG_OVERLAPPED", CreateIoCompletionPort(plain, port, 1, 0));
   refused("an event", CreateIoCompletionPort(ev, port, 1, 0));
   refused("no file, and a port", CreateIoCompletionPort(INVALID_HANDLE_VALUE, port, 1, 0));
-  // which of the two is looked at first: the file's flag, then the port, then whether the file has one
+  // which of the two is looked at first: the file's flag, whether it has a port, then the port
   const HANDLE nothing = (HANDLE)(ULONG_PTR)0x123454, fresh = open_file(2, OPEN_EXISTING, FILE_FLAG_OVERLAPPED);
   refused("a file, and an event for a port", CreateIoCompletionPort(fresh, ev, 1, 0));
   refused("a file, and no handle at all for a port", CreateIoCompletionPort(fresh, nothing, 1, 0));

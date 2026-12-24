@@ -41,9 +41,9 @@ void rt_port_closed(Object *o) { o->signaled = 1; rt_signal(); release(o, 0); }
 IMP(kernel32, CreateIoCompletionPort) {
   u64 file = ARG(0), h = ARG(1); int none = file == NO_FILE; Object *f = none ? 0 : rt_handle_get(file), *o = h ? port_of(h) : 0;
   int sock = !none && !f && file >= 0x100 && file < 0x1000;   // a SOCKET (ws2_32.c)
-  // in Windows' order (fixtures/ioport): the first handle, whether anything is asked for, the file's FILE_FLAG_OVERLAPPED, the
-  // port, and then whether the file has one already, which it keeps for good
-  u32 e = !none && !sock && (!f || f->type != OBJ_FILE || f->fd == -2) ? 6 : (none && h) || (f && !(f->modes & FILE_OVERLAPPED)) ? 87 : h && !o ? 6 : f && f->port ? 87 : 0;   // (-2: a folder's search, rt/files.c)
+  // in Windows' order (fixtures/ioport): the first handle, whether anything is asked for, the file's FILE_FLAG_OVERLAPPED,
+  // whether it has a port already, which it keeps for good, and then the port
+  u32 e = !none && !sock && (!f || f->type != OBJ_FILE || f->fd == -2) ? 6 : (none && h) || (f && (!(f->modes & FILE_OVERLAPPED) || f->port)) ? 87 : h && !o ? 6 : 0;   // (-2: a folder's search, rt/files.c)
   if (e) { SET_LAST_ERROR(e); RET(0); return; }
   if (!o) { o = rt_object_new(OBJ_PORT); Queue *q = calloc(1, sizeof *q); q->end = &q->first; o->view = (uptr)q; h = rt_handle_new(o); }
   if (f) { pthread_mutex_lock(&rt_wait_lock); QUEUE(o)->users++; f->key = ARG(2); f->port = (uptr)o; pthread_mutex_unlock(&rt_wait_lock); }
