@@ -16,6 +16,10 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Fewer passes for compute shaders <span class="d">2026-12-24</span><span class="tag">PR #522</span></h3>
+<p>Each compute shader a game ran had a GPU pass of its own. Those that follow each other now share one. The pictures are the
+same. What it gives in frames a second is not measured alone.</p>
+
 <h3>Fewer objects for draws with many constant buffers <span class="d">2026-12-24</span><span class="tag">PR #521</span></h3>
 <p>A draw that finds its constants at a new place needs no new object for them. That held for shaders with up to 10 constant
 buffers on an M1. It now holds for up to 18, and for compute shaders. Shadow of the Tomb Raider made 224 bind groups a
