@@ -65,6 +65,17 @@ static void hear(IDirectSoundBuffer *b, unsigned f, const char *what) {
   IDirectSoundBuffer_Stop(b); Sleep(50);
   printf("%u Hz: %s\n", f, what);
 }
+// What a buffer played once has done by now is looked at, not waited for: a wait that never ends would not end the
+// test. On the host's clock the mixer may be late on a busy machine: there up to a second more, said in a line of its
+// own, "(late: ...", that tests/audio/dsound3d.sh takes from the host's clock and not from the virtual one.
+static int looks;
+static int look_again(int not_yet) {   // asked with what is not so yet: look again?
+  if (not_yet && looks < 100) { looks++; Sleep(10); return 1; }
+  if (looks) printf("(late: %d ms more)\n", looks * 10);
+  looks = 0; return 0;
+}
+static int is_set(HANDLE event) { int set; do set = WaitForSingleObject(event, 0) == WAIT_OBJECT_0; while (look_again(!set)); return set; }
+static DWORD ended(IDirectSoundBuffer *b) { DWORD status; do { status = 9; IDirectSoundBuffer_GetStatus(b, &status); } while (look_again(status & DSBSTATUS_PLAYING)); return status; }
 // a float as text, one that is no number or infinite by its name (C libraries print those differently); a vector
 static const char *num(float v) {
   static char text[8][24]; static int at; char *t = text[at++ & 7];
@@ -213,11 +224,10 @@ static void greatest(IDirectSoundBuffer *b, IDirectSound3DBuffer *b3) {
   IDirectSoundNotify *notify = NULL; IDirectSoundBuffer_QueryInterface(m, &IID_IDirectSoundNotify, (void **)&notify);
   HRESULT r = IDirectSoundNotify_SetNotificationPositions(notify, 1, &middle);
   IDirectSoundBuffer_SetCurrentPosition(m, 0); IDirectSoundBuffer_Play(m, 0, 0, 0);
-  Sleep(80);   // (looked at, not waited for: a wait that never ends would not end the test)
-  DWORD status = 9, play = 9; IDirectSoundBuffer_GetCurrentPosition(m, &play, NULL);
-  printf("there, played once, a notification in its middle: 0x%lx; 80 ms later it is %s\n", r, WaitForSingleObject(passed, 0) == WAIT_OBJECT_0 ? "set" : "not set");
+  Sleep(80); int set = is_set(passed);
+  printf("there, played once, a notification in its middle: 0x%lx; 80 ms later it is %s\n", r, set ? "set" : "not set");
   Sleep(120);
-  IDirectSoundBuffer_GetStatus(m, &status); IDirectSoundBuffer_GetCurrentPosition(m, &play, NULL);
+  DWORD status = ended(m), play = 9; IDirectSoundBuffer_GetCurrentPosition(m, &play, NULL);
   printf("200 ms later its status is %lu, its play position %lu\n", status, play);
   IDirectSoundNotify_Release(notify);
   IDirectSound3DBuffer_SetPosition(m3, 0, 0, 3, NOW); hear(m, 1000, "with the flag, back to 3 ahead: a third");
@@ -368,7 +378,7 @@ static void overflow(IDirectSoundBuffer *b, IDirectSound3DBuffer *b3) {
   printf("SetPosition(2, -2, 0): 0x%lx, SetVelocity(3e38, 3e38, 0): 0x%lx\n", IDirectSound3DBuffer_SetPosition(b3, 2, -2, 0, NOW), IDirectSound3DBuffer_SetVelocity(b3, 3e38f, 3e38f, 0, NOW));
   tone(b, 3100); IDirectSoundBuffer_SetCurrentPosition(b, 0); IDirectSoundBuffer_Play(b, 0, 0, 0);
   Sleep(150);
-  DWORD status = 9, play = 9; IDirectSoundBuffer_GetStatus(b, &status); IDirectSoundBuffer_GetCurrentPosition(b, &play, NULL);
+  DWORD status = ended(b), play = 9; IDirectSoundBuffer_GetCurrentPosition(b, &play, NULL);
   printf("3100 Hz: with them, played once, 100 ms: to the right; 150 ms later its status is %lu, its play position %lu\n", status, play);
   IDirectSoundBuffer_Stop(b); Sleep(50);
   IDirectSound3DBuffer_SetVelocity(b3, 0, 0, 0, NOW);
@@ -379,7 +389,7 @@ static void overflow(IDirectSoundBuffer *b, IDirectSound3DBuffer *b3) {
   printf("SetRolloffFactor(0): 0x%lx, SetMaxDistance(infinite): 0x%lx, SetPosition(3e38, 0, 0): 0x%lx, the listener's SetPosition(-3e38, 0, 0): 0x%lx\n", r1, r2, r3, r4);
   tone(b, 3150); IDirectSoundBuffer_SetCurrentPosition(b, 0); IDirectSoundBuffer_Play(b, 0, 0, 0);
   Sleep(150);
-  status = 9; play = 9; IDirectSoundBuffer_GetStatus(b, &status); IDirectSoundBuffer_GetCurrentPosition(b, &play, NULL);
+  status = ended(b); play = 9; IDirectSoundBuffer_GetCurrentPosition(b, &play, NULL);
   printf("3150 Hz: with them, played once: silence; 150 ms later its status is %lu, its play position %lu\n", status, play);
   IDirectSoundBuffer_Stop(b); Sleep(50);
   IDirectSound3DListener_SetRolloffFactor(ear, 1, NOW); IDirectSound3DListener_SetPosition(ear, 0, 0, 0, NOW);
@@ -399,9 +409,9 @@ static void part_frames(IDirectSoundBuffer *b) {
   IDirectSoundBuffer *odd; r = make(ds, DSBCAPS_GETCURRENTPOSITION2, 22, 2, 16, &odd);
   printf("a buffer of 22 bytes of 2 channels of 16 bits (5 frames and a half): 0x%lx\n", r);
   if (odd) {
-    DWORD status = 9, play = 9; r = IDirectSoundBuffer_SetCurrentPosition(odd, 21); IDirectSoundBuffer_GetCurrentPosition(odd, &play, NULL);
+    DWORD play = 9; r = IDirectSoundBuffer_SetCurrentPosition(odd, 21); IDirectSoundBuffer_GetCurrentPosition(odd, &play, NULL);
     printf("SetCurrentPosition(21): 0x%lx, the play position: %lu\n", r, play);
-    IDirectSoundBuffer_Play(odd, 0, 0, 0); Sleep(50); IDirectSoundBuffer_GetStatus(odd, &status);
+    IDirectSoundBuffer_Play(odd, 0, 0, 0); Sleep(50); DWORD status = ended(odd);
     printf("played once from there, 50 ms later its status: %lu\n", status);
     // (its last frame is whole, silence where the program has no bytes: a wave of 6 frames, written on the left
     // channel across the 22 bytes, loops as 8000 Hz. Were the half frame left out, 5 frames would loop as 9600 Hz.
