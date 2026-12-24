@@ -90,6 +90,9 @@ pub struct Recipe {
     /// [quirks] longest_frame = <ms>: on the host's clock no more than that much of the app's time passes between two
     /// presented frames (the Windows bases; rt/clock.c)
     pub longest_frame: Option<u32>,
+    /// [quirks] pool_work_first = <ms>: a call that gives work to the thread pool returns when the work's callback has
+    /// returned, or after that much time (the Windows bases; rt/kernel32.c)
+    pub pool_work_first: Option<u32>,
     pub shaders: Option<Shaders>,
     /// [shaders] translate: the app's own shader bytecode (an engine's shader cache), by its place on the drive: each
     /// file, or every file below each folder, translated to WGSL when the image is built (docs/spec/recipe.md#shaders)
@@ -213,7 +216,13 @@ pub const STEAM_KEYS: &[&str] = &["app", "depot", "manifest", "path"];
 pub const BESIDE_KEYS: &[&str] = &["file", "size", "sha256"];
 pub const EXTRACT_KINDS: &[&str] = &["innosetup", "zip", "wise", "installshield-setup", "installshield", "file", "folder", "cab", "copy"];
 pub const DLL_CHOICES: &[&str] = &["native", "builtin"];
-pub const QUIRKS: &[&str] = &["heap_fill", "longest_frame", "vsync"];
+pub const QUIRKS: &[&str] = &["heap_fill", "longest_frame", "pool_work_first", "vsync"];
+impl Recipe {
+    /// [quirks] as gen.rs's recipe_c reads it: the one place, for `pisco recipe --json` and for `pisco build`
+    pub fn quirks_json(&self) -> serde_json::Value {
+        serde_json::json!({ "heap_fill": self.heap_fill, "longest_frame": self.longest_frame, "pool_work_first": self.pool_work_first, "vsync": self.vsync_forced.then_some("forced") })
+    }
+}
 /// The CPU features a recipe may name (crates/pisco/src/gen.rs has their bits)
 pub const CPU_FEATURES: &[&str] = &["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2", "sse3", "ssse3", "sse4.1", "sse4.2", "popcnt", "cx16", "pclmul"];
 
@@ -462,6 +471,13 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
             Some(v) => {
                 if !platform.starts_with("windows-") { return Err(format!("{at}: [quirks] longest_frame: for the Windows bases")); }
                 Some(v.as_integer().filter(|n| (1..=1000).contains(n)).ok_or(format!("{at}: quirks.longest_frame: milliseconds, 1 to 1000"))? as u32)
+            }
+        },
+        pool_work_first: match quirks.get("pool_work_first") {
+            None => None,
+            Some(v) => {
+                if !platform.starts_with("windows-") { return Err(format!("{at}: [quirks] pool_work_first: for the Windows bases")); }
+                Some(v.as_integer().filter(|n| (1..=1000).contains(n)).ok_or(format!("{at}: quirks.pool_work_first: milliseconds, 1 to 1000"))? as u32)
             }
         },
         heap_fill: match quirks.get("heap_fill") {
