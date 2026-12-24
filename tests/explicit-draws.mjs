@@ -118,20 +118,33 @@ function scene(s) { const { w } = s; w.texture(1); w.texture(2, 'depth24plus-ste
   const turn = (a, b, n) => Array.from({ length: n }, (_, i) => (i & 1 ? b : a));
   let r = await frames([100, 101], turn(100, 101, 200), 3);
   check(r.misses.join(' ') === '2 0 0' && r.s.count.bindGroups === 2 && r.s.count.draws === 600, `two textures drawn in turn: a miss for each the first time (${r.misses.join(' ')}; ${r.s.count.bindGroups} groups made)`);
+  // (the hash of a draw's ids is 31 * texture + sampler here: ids 64 apart share a place until the table has 128)
   r = await frames([100, 164], turn(100, 164, 200), 3);
-  check(r.misses[0] <= 3 && r.misses[1] === 0 && r.misses[2] === 0 && r.s.count.bindGroups === 2, `two textures whose ids are 64 apart: the table grows, and no draw misses after (${r.misses.join(' ')}; ${r.s.count.bindGroups} groups made)`);
+  check(r.misses.join(' ') === '2 0 0' && r.s.count.bindGroups === 2, `two textures whose ids are 64 apart: the table grows at the second's first draw, and no draw misses after (${r.misses.join(' ')}; ${r.s.count.bindGroups} groups made)`);
+  r = await frames([100, 2148], turn(100, 2148, 200), 3);
+  check(r.misses.join(' ') === '7 0 0' && r.s.count.bindGroups === 2, `two whose ids are 2,048 apart: the table grows to 4,096, a miss at each size, and no draw misses after (${r.misses.join(' ')})`);
   r = await frames([100, 4196], turn(100, 4196, 200), 3);
-  check(r.misses[2] <= 200 && r.s.count.bindGroups === 2 && r.s.count.draws === 600, `two whose ids are 4,096 apart: the table stops growing, the draws are drawn and no group is made twice (${r.misses.join(' ')})`);
+  check(r.misses.join(' ') === '200 200 200' && r.s.count.bindGroups === 2 && r.s.count.draws === 600, `two whose ids are 4,096 apart: the table stops growing there, so they miss in turn; the draws are drawn and no group is made twice (${r.misses.join(' ')})`);
+  // two draws whose ids have one hash (a texture one more, a sampler 31 less): no size parts them, and the table is left as it is
+  { const s = open(), { w } = s; scene(s); w.texture(100); w.texture(101); w.sampler(43);
+    const first = w.present(); s.run(); await first; await sleep(5);
+    const misses = [], t0 = performance.now();
+    for (let f = 0; f < 3; f++) { const m0 = s.n.bindMisses; w.pass(1, 2); for (let i = 0; i < 200; i++) (i & 1 ? w.draw(20, 3, 101, 12) : w.draw(20, 3, 100, 43)); await w.present(); misses.push(s.n.bindMisses - m0); }
+    check(misses.join(' ') === '200 200 200' && s.count.bindGroups === 2 && s.count.draws === 600 && performance.now() - t0 < 5000, `two draws whose ids have one hash: they miss in turn, drawn all the same with two groups, in ${Math.round(performance.now() - t0)} ms (${misses.join(' ')})`); }
   // 300 textures, objects in the order they come, each a few draws of its own few textures
   const ids = Array.from({ length: 300 }, (_, i) => 100 + 3 * i), order = []; let x = 7;
   while (order.length < 1000) { x = (Math.imul(x, 1103515245) + 12345) >>> 0; const first = (x >>> 8) % ids.length, parts = 1 + ((x >>> 4) & 3); for (let p = 0; p < parts && order.length < 1000; p++) order.push(ids[(first + p) % ids.length]); }
   r = await frames(ids, order, 4);
   const seen = new Set(order).size;
-  check(r.misses[2] === 0 && r.misses[3] === 0 && r.s.count.bindGroups === seen && r.s.count.draws === 4000, `300 textures, 1,000 draws a frame: no draw misses from the third frame on (${r.misses.join(' ')}; ${r.s.count.bindGroups} groups for ${seen} textures drawn with)`);
+  check(r.misses.join(' ') === `${seen} 0 0 0` && r.s.count.bindGroups === seen && r.s.count.draws === 4000, `300 textures, 1,000 draws a frame: a miss for each texture's first draw, and none after (${r.misses.join(' ')}; ${r.s.count.bindGroups} groups for ${seen} textures drawn with)`);
   // a texture is destroyed: every group is looked for again, once, and none is made again
   { const { s } = r, { w } = s, m0 = s.n.bindMisses, g0 = s.count.bindGroups; w.texture(9000); w.destroy(9000);
     for (let f = 0; f < 2; f++) { w.pass(1, 2); for (const id of order) w.draw(20, 3, id, 12); await w.present(); }
     check(s.n.bindMisses - m0 === seen && s.count.bindGroups === g0, `after a texture is destroyed: each group looked for once more (${s.n.bindMisses - m0} misses for ${seen} groups), none made again`); }
+  // a sampler's id given again (no front end does): the draws with it get a group with the new sampler, once
+  { const { s } = r, { w } = s, m0 = s.n.bindMisses, g0 = s.count.bindGroups; w.sampler(12);
+    for (let f = 0; f < 2; f++) { w.pass(1, 2); for (const id of order) w.draw(20, 3, id, 12); await w.present(); }
+    check(s.n.bindMisses - m0 === seen && s.count.bindGroups - g0 === seen, `after a sampler's id is given again: each group made again, once (${s.n.bindMisses - m0} misses, ${s.count.bindGroups - g0} groups made, for ${seen})`); }
 }
 
 // ---- a buffer written while the frame's draws use it ----
