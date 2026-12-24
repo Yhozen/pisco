@@ -13,6 +13,10 @@
 # off      SW_PACE=off: none; the frames of 18 ms are their own time
 # virtual  on a virtual clock (SW_CLOCK=16667) a frame is its time already and nothing waits: one for all, two for
 #          the frames it sleeps in
+# pipe     not about the display: the Node host's own output. The program run with every call traced (SW_TRACE=2,
+#          a thousand lines) into pipes whose reader is busy for 3 s (tests/busy-reader.mjs): it ends with exit
+#          code 0 and the reader gets every byte a file gets. (A write to a full pipe failed: a run under
+#          tools/perf/frames.mjs on a loaded machine ended with exit code 121 after its session was done.)
 # Environment: MINGW (see fixtures/d3d9/build.sh), JOBS (compiles, default 2).
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd); cd "$root"
@@ -44,4 +48,10 @@ part asked interval "0 1 1 2 3 4 1" "IMMEDIATE does not wait; DEFAULT and ONE wa
 part forced interval-forced "1 1 1 1 1 1 1" "with [quirks] vsync = \"forced\" every present waits for one blank, whatever was asked"
 part off interval "0 0 0 0 0 0 1" "SW_PACE=off: nothing waits" SW_PACE=off
 part virtual interval "1 1 1 1 1 1 2" "on a virtual clock a frame is its time and nothing waits" SW_CLOCK=16667
+# pipe: the bytes and lines a file gets (the times in the trace's lines aside: counted, not compared), then through busy pipes
+SW_TRACE=2 SW_CLOCK=16667 timeout 60 node web/run-node.mjs $d/interval/app.wasm $exe > $d/interval.file.txt 2>&1
+want="exit 0; $(wc -c < $d/interval.file.txt | tr -d ' ') bytes, $(wc -l < $d/interval.file.txt | tr -d ' ') lines"
+got=$(SW_TRACE=2 SW_CLOCK=16667 timeout 60 node tests/busy-reader.mjs node web/run-node.mjs $d/interval/app.wasm $exe 2>&1 | tail -1)
+if [ "$got" = "$want" ] && [ "$(wc -l < $d/interval.file.txt)" -gt 500 ]; then result pipe PASS "a reader busy for 3 s gets all $(wc -l < $d/interval.file.txt | tr -d ' ') lines, and the run ends with exit code 0"
+else result pipe FAIL "through pipes: $got; into a file: $want"; fi
 [ $fail = 0 ] && echo PASS || echo FAIL; exit $fail

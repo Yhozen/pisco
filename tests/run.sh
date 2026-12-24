@@ -513,7 +513,8 @@
 #            many of a 60 Hz display's vertical blanks a frame took. Strict in Node on the host's clock: none for
 #            IMMEDIATE, one for DEFAULT and ONE, two to four for TWO, THREE and FOUR, and a frame later than its
 #            blank shown at once. Built with a recipe that says [quirks] vsync = "forced": one, whatever it asked.
-#            With SW_PACE=off nothing waits, nor on a virtual clock
+#            With SW_PACE=off nothing waits, nor on a virtual clock. And the Node host's own output: the program
+#            traced into pipes whose reader is busy for 3 s ends with exit code 0, every line read
 #   d3d11draws  tests/gfx/d3d11-draws.sh: draws of a Direct3D 11 game's first level that WebGPU refused as the back
 #            end gave them, and their neighbours, on fixtures/d3d11-draws (a 32-bit program of our own): depth drawn
 #            with a target bound and no pixel shader, pixel shaders with fewer or more outputs than targets, a write
@@ -1504,7 +1505,7 @@ for s in ${*:-$default}; do case $s in
   longestframe) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  longestframe: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW LINES_SHOWN=4 step longestframe tests/longest-frame.sh; fi ;;
   vsync9) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  vsync9: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
-          else MINGW=$MINGW LINES_SHOWN=4 step vsync9 tests/gfx/d3d9-interval.sh; fi ;;
+          else MINGW=$MINGW LINES_SHOWN=5 step vsync9 tests/gfx/d3d9-interval.sh; fi ;;
   memory64) LINES_SHOWN=8 step memory64 bash tests/memory64/run.sh ;;
   x64)    if [ -x "${MUSL:-$HOME/tools/musl-1.2.5}/bin/musl-gcc" ]; then LINES_SHOWN=14 step x64 tests/x64.sh; else echo "skip  x64: no musl (tools/setup-toolchain.sh musl)"; fi ;;
   xcl)    if [ -f out/xcltitle-game/xcl_testtitle.exe ]; then LINES_SHOWN=3 step xcl tests/gfx/xcl.sh; else echo "skip  xcl: out/xcltitle-game/xcl_testtitle.exe is not built"; fi ;;

@@ -28,6 +28,17 @@ function writePng(file, rgba, w, h) {
   fs.renameSync(file + '.part', file);
 }
 const GPU_OPEN = new BroadcastChannel('pisco-gpu'); // an app thread opened the GPU ring: the supervisor runs the null back end
+// A write to the terminal's output, all of it. Node makes a pipe it was started with non-blocking, and writeSync on one
+// that is full fails (EAGAIN) or writes a part: a reader that was busy for a moment (tools/perf/frames.mjs, a loaded
+// machine) ended the run with exit code 121 or 123 and lost its last lines. This waits a millisecond and goes on.
+const nap = new Int32Array(new SharedArrayBuffer(4));
+function writeOut(fd, data) {
+  const b = typeof data === 'string' ? Buffer.from(data) : data;
+  for (let at = 0; at < b.length;) {
+    try { at += fs.writeSync(fd, b, at, b.length - at); }
+    catch (e) { if (e.code !== 'EAGAIN') throw e; Atomics.wait(nap, 0, 0, 1); }
+  }
+}
 const STACK_MB = +(process.env.PISCO_STACK_MB || 64); // wasm frames of recursive guest code live on the worker's native stack
 // Node's compile cache (in the system's temporary folder) for the host's modules, here and in the workers: about 4 ms
 module.enableCompileCache?.();
@@ -73,7 +84,7 @@ if (isMainThread) {
     if (e.isDirectory() && !rel && e.name.startsWith('@')) walk(p, '', e.name.slice(1)); else if (e.isDirectory()) walk(p, r, mount); else if (!e.name.endsWith('.pisco-part')) { const st = fs.statSync(p); store.push({ name: `${mount}/${r}`, file: p, size: st.size, time: st.mtimeMs }); } } };
   if (saves) walk(saves, '', 'pls');
   // the null GPU back end's account of the explicit records (Direct3D 9): a run in which any was inconsistent fails
-  let gpu = null, state = null; const say = (s) => fs.writeSync(2, `pisco: ${s}\n`);
+  let gpu = null, state = null; const say = (s) => writeOut(2, `pisco: ${s}\n`);
   // SW_GPU_CAPTURE=<folder under out/>: the GPU ring's records of some frames and the bytes they read (web/gpu/capture.js)
   let capDir = null, cap = null;
   if (process.env.SW_GPU_CAPTURE) { try { capDir = captureFolder(process.env.SW_GPU_CAPTURE); } catch (e) { say(e.message); process.exit(2); } }
@@ -160,7 +171,7 @@ if (isMainThread) {
   const getP = (a) => (wide ? Number(dv().getBigUint64(a, true)) : dv().getUint32(a, true));
   const setP = (a, v) => (wide ? dv().setBigUint64(a, BigInt(v), true) : dv().setUint32(a, v, true));
   // the app's state file (SW_STATE): its side of this thread (web/state-node.mjs), loaded only then
-  const ws = state ? (await import('./state-node.mjs')).workerState({ memory, log: (s) => fs.writeSync(2, `pisco: ${s}\n`) }) : null;
+  const ws = state ? (await import('./state-node.mjs')).workerState({ memory, log: (s) => writeOut(2, `pisco: ${s}\n`) }) : null;
   // an app image: its drive, read from the layers (the main thread has checked their digests)
   const drive = imageDir ? (await openImageDir(imageDir, { verify: false, wasm: false })).drive : null;
   const clock = () => performance.timeOrigin + performance.now() - t0; // one monotonic clock for every thread
@@ -179,7 +190,7 @@ if (isMainThread) {
     fd_write: (fd, iovs, n, written) => {
       let total = 0;
       for (let i = 0; i < n; i++) { const p = getP(iovs + 2 * W * i), len = getP(iovs + 2 * W * i + W);
-        if (fd === 1 || fd === 2) { const b = new Uint8Array(memory.buffer, p, len).slice(); fs.writeSync(fd, b); } total += len; }
+        if (fd === 1 || fd === 2) writeOut(fd, new Uint8Array(memory.buffer, p, len).slice()); total += len; }
       setP(written, total); return fd === 1 || fd === 2 ? 0 : 8;
     },
     fd_read: (fd, iovs, n, read) => {
@@ -298,7 +309,7 @@ if (isMainThread) {
       let out = ''; try { for (const e of fs.readdirSync(real, { withFileTypes: true })) out += e.name + (e.isDirectory() ? '/' : '') + '\n'; } catch { return 0; }
       const b = Buffer.from(out); if (buf && cap >= b.length) u8().set(b, buf); return b.length;
     },
-    log: (p, n) => { fs.writeSync(2, `pisco: ${text(p, n)}\n`); },
+    log: (p, n) => { writeOut(2, `pisco: ${text(p, n)}\n`); },
     gpu_open: (ring) => { GPU_OPEN.postMessage(A(ring)); },
     audio_open: () => {}, // no output in Node: the mixer's ring turns on its own
     // SW_AUDIO_WAV=<file> everything mixed, as a 48 kHz stereo 32-bit float WAV. The mixer runs on a thread of its
@@ -370,11 +381,11 @@ if (isMainThread) {
     else if (tid === 0) { instance.exports._start(); exit(0); }
     else instance.exports.wasi_thread_start(tid, data.start);
   } catch (e) {
-    fs.writeSync(2, String(e.stack || e) + "\n");   // (synchronously: a worker's console is flushed by the main thread, maybe too late)
+    writeOut(2, String(e.stack || e) + "\n");   // (synchronously: a worker's console is flushed by the main thread, maybe too late)
     const at = instance.exports.rt_last_pc; // lifted with --trace-pc: the guest block last entered
-    if (at) { const pc = new Uint32Array(memory.buffer, Number(at.value), 1)[0]; fs.writeSync(2, `pisco: the last guest block entered: 0x${pc.toString(16)}\n`); }
+    if (at) { const pc = new Uint32Array(memory.buffer, Number(at.value), 1)[0]; writeOut(2, `pisco: the last guest block entered: 0x${pc.toString(16)}\n`); }
     const ring = instance.exports.rt_pc_ring; // and the 24 before it
-    if (at && ring) { const r = new Uint32Array(memory.buffer, Number(ring.value), 257), n = r[256]; fs.writeSync(2, `pisco: blocks before: ${Array.from({ length: 24 }, (_, k) => r[(n - 24 + k) & 255].toString(16)).join(' ')}\n`); }
+    if (at && ring) { const r = new Uint32Array(memory.buffer, Number(ring.value), 257), n = r[256]; writeOut(2, `pisco: blocks before: ${Array.from({ length: 24 }, (_, k) => r[(n - 24 + k) & 255].toString(16)).join(' ')}\n`); }
     exit(123);
   }
 }
