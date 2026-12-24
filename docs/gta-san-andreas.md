@@ -68,6 +68,18 @@ SW_STRICT=1 SW_CLOCK=40000 target/release/pisco run out/images/gta-san-andreas -
 `SW_CLOCK=40000` and not 16667: the game's own frame limiter lets a frame through every 40 ms, and on a clock that
 moves less a frame it reads the clock thousands of times.
 
+What that run checks, and what it does not. The session is keys and waits ([spec/sessions.md](spec/sessions.md)):
+Return twice at the menu, Return in each of the first scenes, then forward. A wait ends when the session's clock has
+passed it, and a checkpoint is logged then, with its frame, whatever the game shows. After the last step the run ends
+with exit status 0. So a run whose menu was not up after 12 s, or whose new game stopped at a black picture, logs the
+same five checkpoints and `session done: 21 steps`. A run fails only where the game stops: with `SW_STRICT=1` at a
+call the runtime does not answer, and at a trap. Whether the game got to the street is read by a person, from the
+frame of each checkpoint against the numbers above (301 and 974, then 2,247 to 2,251, 2,695 to 2,702 and 3,145 to
+3,152) and from the pictures in Chrome. Nothing records those frames in the recipe (Tag's and Narbacular Drop's
+sessions have a `traces/` file that a step compares) and no step of `tests/run.sh` runs the session: the game's
+level is "builds" ([status.md](status.md#levels)). The waits are for this clock. Without `SW_CLOCK` they are the
+host's time, and the keys may come before the menu does.
+
 | Measured on 4 cores, with no GPU | |
 |---|---|
 | Node, null GPU, start to `street-later` | 3,148 frames in 13.8 s |
