@@ -13,6 +13,9 @@
 //     filter; again when a shader has written it in another way; and a depth buffer's stencil is read
 //   - a typeless block-compressed texture (BC1, BC2, BC3, BC7) is read through its UNORM view and its UNORM_SRGB one
 //   - a volume of blocks (BC1, two slices) is read
+//   - a depth buffer's levels are drawn, each from the one above it (R24_UNORM_X8_TYPELESS), and all read through one
+//     view; again after a draw and a clear of the stencil alone, and after a clear of one level; and the layers of an
+//     array. The host counts the copies it makes for that: one for each level and layer written since
 //   - a shader declares a cube, an array of cubes, a volume or integers where a view of something else is bound (a slot
 //     left as another pass set it): it reads zeros, or the cube where the texture has one, and the draws around it stay
 // The textures are read back and compared with what this program works out by itself. A line a format (" gpu ": Node's
@@ -36,7 +39,7 @@ static ID3D11Device *dev; static ID3D11DeviceContext *ctx;
 
 // ---- the shaders ----
 enum { T_UAV = 30, OP_FTOI = 27, DCL_UAV_TYPED = 156, OP_STORE_UAV = 164,
-       T_THREAD = 32, OP_IADD = 30, OP_LD = 45, OP_UTOF = 86, OP_IMAD = 35, DCL_GLOBAL = 106, DCL_GROUP = 155, OP_AND = 1, OP_LD_UAV = 163, OP_ATOMIC_IADD = 173 };
+       T_THREAD = 32, OP_IADD = 30, OP_LD = 45, OP_UTOF = 86, OP_IMAD = 35, DCL_GLOBAL = 106, DCL_GROUP = 155, OP_AND = 1, OP_LD_UAV = 163, OP_ATOMIC_IADD = 173, OP_USHR = 85 };
 static const Sig vs_in[] = {{"POSITION", 0, 0, 0, 15, 15}}, vs_out[] = {{"SV_Position", 0, 1, 0, 15, 15}};
 static const Sig ps_in[] = {{"SV_Position", 0, 1, 0, 15, 3}}, ps_out[] = {{"SV_Target", 0, 0, 0, 15, 15}};
 static ID3D11VertexShader *vertex_shader(void) {
@@ -316,6 +319,100 @@ static void volume(void) {
   printf("views: gpu BC1_UNORM volume: %d of 64 texels right read in the first slice, %d in the second\n", right[0], right[1]);
   ID3D11ShaderResourceView_Release(srv); ID3D11Texture3D_Release(t);
 }
+// a depth buffer read level by level and layer by layer
+// the pixel shader: the depth is that of t0 at the pixel's place, and an eighth
+static ID3D11PixelShader *deeper(void) {
+  static unsigned char code[2048]; Sm4 s; ID3D11PixelShader *p; static const Sig out[] = {{"SV_Depth", 0, 0, 0xffffffffu, 1, 1}};
+  memset(&s, 0, sizeof s); sm4_begin(&s, 0); s.w[0] = 0x50;
+  sm4_dcl_texture2d(&s, 0);
+  sm4_op(&s, DCL_INPUT_PS_SIV | 4 << 11); sm4_dst(&s, T_IN, 0, 3); sm4_word(&s, 1);
+  sm4_op(&s, DCL_OUTPUT); sm4_word(&s, 0xc001); sm4_dcl_temps(&s, 1);   // oDepth
+  sm4_op(&s, OP_MOV); sm4_dst(&s, T_TEMP, 0, 15); sm4_imm4(&s, 0, 0, 0, 0);
+  sm4_op(&s, OP_FTOI); sm4_dst(&s, T_TEMP, 0, 3); sm4_src(&s, T_IN, 0, XYXX);
+  sm4_op(&s, OP_LD); sm4_dst(&s, T_TEMP, 0, 15); sm4_src(&s, T_TEMP, 0, XYZW); sm4_src(&s, T_TEXTURE, 0, XYZW);
+  sm4_op(&s, OP_ADD); sm4_word(&s, 0xc001); sm4_one(&s, T_TEMP, 0, 0); sm4_imm1(&s, 0.125f);
+  sm4_op(&s, OP_RET); sm4_end(&s);
+  unsigned n = dxbc_build(code, ps_in, 1, out, 1, &s);
+  check(ID3D11Device_CreatePixelShader(dev, code, n, 0, &p), "CreatePixelShader");
+  return p;
+}
+// a thread a texel, 16 x 4: u0[xy] = t0's texel (x & 3, y & 1) of the level x >> 2, or of that layer of an array
+static ID3D11ComputeShader *part_shader(int layers) {
+  static unsigned char code[2048]; Sm4 s; ID3D11ComputeShader *cs;
+  memset(&s, 0, sizeof s); sm4_begin(&s, 0); s.w[0] = 0x00050050;
+  sm4_op(&s, DCL_GLOBAL | 1 << 11);
+  sm4_op(&s, DCL_TEXTURE | (layers ? 8 : 3) << 11); sm4_reg(&s, T_TEXTURE, 0); sm4_word(&s, 0x5555);
+  sm4_op(&s, DCL_UAV_TYPED | 3 << 11); sm4_reg(&s, T_UAV, 0); sm4_word(&s, 0x5555);
+  sm4_op(&s, DCL_INPUT); sm4_word(&s, 0x00020032);
+  sm4_dcl_temps(&s, 2);
+  sm4_op(&s, DCL_GROUP); sm4_word(&s, W); sm4_word(&s, H); sm4_word(&s, 1);
+  for (unsigned r = 0; r < 2; r++) { sm4_op(&s, OP_MOV); sm4_dst(&s, T_TEMP, r, 15); sm4_imm4(&s, 0, 0, 0, 0); }
+  sm4_op(&s, OP_MOV); sm4_dst(&s, T_TEMP, 0, 3); sm4_word(&s, 0x00020046);
+  sm4_op(&s, OP_AND); sm4_dst(&s, T_TEMP, 1, 1); sm4_one(&s, T_TEMP, 0, 0); imm(&s, 3);
+  sm4_op(&s, OP_AND); sm4_dst(&s, T_TEMP, 1, 2); sm4_one(&s, T_TEMP, 0, 1); imm(&s, 1);
+  sm4_op(&s, OP_USHR); sm4_dst(&s, T_TEMP, 1, layers ? 4 : 8); sm4_one(&s, T_TEMP, 0, 0); imm(&s, 2);
+  sm4_op(&s, OP_LD); sm4_dst(&s, T_TEMP, 1, 15); sm4_src(&s, T_TEMP, 1, XYZW); sm4_src(&s, T_TEXTURE, 0, XYZW);
+  sm4_op(&s, OP_STORE_UAV); sm4_dst(&s, T_UAV, 0, 15); sm4_src(&s, T_TEMP, 0, XYZW); sm4_src(&s, T_TEMP, 1, XYZW);
+  sm4_op(&s, OP_RET); sm4_end(&s);
+  unsigned n = dxbc_build(code, 0, 0, 0, 0, &s);
+  check(ID3D11Device_CreateComputeShader(dev, code, n, 0, &cs), "CreateComputeShader");
+  return cs;
+}
+enum { PARTS = 4 };   // levels, and layers
+static int parts_right(ID3D11ComputeShader *cs, ID3D11ShaderResourceView *srv, const float want[PARTS]) {
+  static float got[4 * W * H]; ID3D11ShaderResourceView *none = 0; int right = 0;
+  ID3D11DeviceContext_CSSetShaderResources(ctx, 0, 1, &srv); dispatch(cs, result_view[0]); ID3D11DeviceContext_CSSetShaderResources(ctx, 0, 1, &none);
+  read_back(result[0], DXGI_FORMAT_R32G32B32A32_FLOAT, 16, (unsigned char *)got);
+  for (int k = 0; k < W * H; k++) right += fabsf(got[4 * k] - want[k % W >> 2]) <= 1e-6f;
+  return right;
+}
+static void depth_parts(void) {
+  ID3D11ShaderResourceView *none = 0; ID3D11DepthStencilView *dsv[PARTS]; ID3D11ShaderResourceView *above[PARTS], *all; ID3D11Texture2D *t; D3D11_DEPTH_STENCIL_VIEW_DESC dd; D3D11_SHADER_RESOURCE_VIEW_DESC sd;
+  // ---- levels: 32 x 16 to 4 x 2, a quarter and an eighth more each ----
+  D3D11_TEXTURE2D_DESC d = {32, 16, PARTS, 1, DXGI_FORMAT_R24G8_TYPELESS, {1, 0}, D3D11_USAGE_DEFAULT, D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE, 0, 0}; float want[PARTS] = {0.25f, 0.375f, 0.5f, 0.625f}; int right[4], stencil = 0;
+  check(ID3D11Device_CreateTexture2D(dev, &d, 0, &t), "CreateTexture2D");
+  memset(&dd, 0, sizeof dd); dd.Format = DXGI_FORMAT_D24_UNORM_S8_UINT; dd.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+  memset(&sd, 0, sizeof sd); sd.Format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS; sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; sd.Texture2D.MipLevels = 1;
+  for (UINT m = 0; m < PARTS; m++) {
+    dd.Texture2D.MipSlice = m; check(ID3D11Device_CreateDepthStencilView(dev, (ID3D11Resource *)t, &dd, &dsv[m]), "CreateDepthStencilView");
+    sd.Texture2D.MostDetailedMip = m; check(ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)t, &sd, &above[m]), "CreateShaderResourceView");
+  }
+  sd.Texture2D.MostDetailedMip = 0; sd.Texture2D.MipLevels = PARTS; check(ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)t, &sd, &all), "CreateShaderResourceView");
+  D3D11_DEPTH_STENCIL_DESC state; ID3D11DepthStencilState *written_state, *stencil_state; ID3D11ComputeShader *cs = part_shader(0);
+  memset(&state, 0, sizeof state); state.DepthEnable = TRUE; state.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL; state.DepthFunc = D3D11_COMPARISON_ALWAYS; check(ID3D11Device_CreateDepthStencilState(dev, &state, &written_state), "CreateDepthStencilState");
+  state.DepthEnable = FALSE; state.StencilEnable = TRUE; state.StencilReadMask = state.StencilWriteMask = 255;
+  state.FrontFace.StencilFunc = D3D11_COMPARISON_ALWAYS; state.FrontFace.StencilFailOp = state.FrontFace.StencilDepthFailOp = state.FrontFace.StencilPassOp = D3D11_STENCIL_OP_REPLACE; state.BackFace = state.FrontFace; check(ID3D11Device_CreateDepthStencilState(dev, &state, &stencil_state), "CreateDepthStencilState");
+  ID3D11DeviceContext_ClearDepthStencilView(ctx, dsv[0], D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, want[0], 0);
+  ID3D11DeviceContext_PSSetShader(ctx, deeper(), 0, 0); ID3D11DeviceContext_OMSetDepthStencilState(ctx, written_state, 0);
+  for (UINT m = 1; m < PARTS; m++) {
+    D3D11_VIEWPORT vp = {0, 0, (float)(32 >> m), (float)(16 >> m), 0, 1}; ID3D11DeviceContext_RSSetViewports(ctx, 1, &vp);
+    ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &none); ID3D11DeviceContext_OMSetRenderTargets(ctx, 0, 0, dsv[m]); ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &above[m - 1]); ID3D11DeviceContext_Draw(ctx, 3, 0);
+  }
+  ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &none); ID3D11DeviceContext_OMSetRenderTargets(ctx, 0, 0, 0);
+  right[0] = parts_right(cs, all, want);
+  // the stencil alone: a draw into the first level, then a clear of the second; then the third level's depth
+  D3D11_VIEWPORT vp = {0, 0, 32, 16, 0, 1}; static u32 got4[4 * W * H];
+  ID3D11DeviceContext_RSSetViewports(ctx, 1, &vp); ID3D11DeviceContext_PSSetShader(ctx, 0, 0, 0); ID3D11DeviceContext_OMSetDepthStencilState(ctx, stencil_state, 0x5a);
+  ID3D11DeviceContext_OMSetRenderTargets(ctx, 0, 0, dsv[0]); ID3D11DeviceContext_Draw(ctx, 3, 0); ID3D11DeviceContext_OMSetRenderTargets(ctx, 0, 0, 0); ID3D11DeviceContext_OMSetDepthStencilState(ctx, 0, 0);
+  right[1] = parts_right(cs, all, want); through(t, DXGI_FORMAT_X24_TYPELESS_G8_UINT, 1, got4); for (int k = 0; k < W * H; k++) stencil += got4[4 * k + 1] == 0x5a;
+  ID3D11DeviceContext_ClearDepthStencilView(ctx, dsv[1], D3D11_CLEAR_STENCIL, 1, 7); right[2] = parts_right(cs, all, want);
+  ID3D11DeviceContext_ClearDepthStencilView(ctx, dsv[2], D3D11_CLEAR_DEPTH, want[2] = 0.75f, 0); right[3] = parts_right(cs, all, want);
+  printf("views: gpu a depth buffer's four levels: %d of 64 texels right, %d after a draw into the stencil (%d of 64 of it), %d after a clear of the stencil, %d after a clear of one level\n", right[0], right[1], stencil, right[2], right[3]);
+  for (UINT m = 0; m < PARTS; m++) { ID3D11DepthStencilView_Release(dsv[m]); ID3D11ShaderResourceView_Release(above[m]); } ID3D11ShaderResourceView_Release(all); ID3D11Texture2D_Release(t);
+  // ---- layers ----
+  d.MipLevels = 1; d.ArraySize = PARTS; check(ID3D11Device_CreateTexture2D(dev, &d, 0, &t), "CreateTexture2D");
+  memset(&dd, 0, sizeof dd); dd.Format = DXGI_FORMAT_D24_UNORM_S8_UINT; dd.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2DARRAY; dd.Texture2DArray.ArraySize = 1;
+  memset(&sd, 0, sizeof sd); sd.Format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS; sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DARRAY; sd.Texture2DArray.MipLevels = 1; sd.Texture2DArray.ArraySize = PARTS;
+  check(ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)t, &sd, &all), "CreateShaderResourceView"); cs = part_shader(1);
+  for (UINT l = 0; l < PARTS; l++) {
+    dd.Texture2DArray.FirstArraySlice = l; check(ID3D11Device_CreateDepthStencilView(dev, (ID3D11Resource *)t, &dd, &dsv[l]), "CreateDepthStencilView");
+    ID3D11DeviceContext_ClearDepthStencilView(ctx, dsv[l], D3D11_CLEAR_DEPTH, want[l] = 0.125f + 0.25f * (float)l, 0);
+  }
+  right[0] = parts_right(cs, all, want);
+  ID3D11DeviceContext_ClearDepthStencilView(ctx, dsv[2], D3D11_CLEAR_DEPTH, want[2] = 0.75f, 0); right[1] = parts_right(cs, all, want);
+  printf("views: gpu a depth buffer's four layers: %d of 64 texels right, %d after a clear of one\n", right[0], right[1]);
+  for (UINT l = 0; l < PARTS; l++) ID3D11DepthStencilView_Release(dsv[l]); ID3D11ShaderResourceView_Release(all); ID3D11Texture2D_Release(t);
+}
 // how many of the 64 texels a view gives as words[] has them: loaded (how 0 floats, 1 integers) or filtered (2)
 static int right_through(ID3D11Texture2D *t, DXGI_FORMAT f, int how, const u32 *words, float off) {
   static u32 got[4 * W * H]; int right = 0;
@@ -483,6 +580,7 @@ int main(void) {
       for (int i = 0; i < W * H; i++) right[k] += got4[4 * i] == 0 && got4[4 * i + 1] == (k ? 0xa5u : 0x5au);
     }
     printf("views: gpu a stencil: %d of 64 texels right, %d after another clear\n", right[0], right[1]); }
+  depth_parts();
   blocks();
   volume();
   shapes();

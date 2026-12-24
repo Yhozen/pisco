@@ -195,6 +195,10 @@ since. A 16-bit normalized format that a shader samples with a filter is read th
 does not filter it, and a depth buffer's stencil through a copy with the stencil in green. A pair of formats without a
 copy is read in the texture's own format, and the log names it once. `gpu copies:` in the page's log counts them.
 
+A depth buffer read as floats (`R24_UNORM_X8_TYPELESS`, `R32_FLOAT`), and a float texture compared against as a depth,
+are read through a copy too, a pass for each level and layer. Only those written since are copied: a draw or a clear of a
+view counts for the view's level and layer, any other write for all of them, and a write of the stencil alone for none.
+
 ## Volumes of blocks, and many targets
 
 A host asks its device for the feature `texture-compression-bc-sliced-3d` where the adapter has it: without it a 3D
