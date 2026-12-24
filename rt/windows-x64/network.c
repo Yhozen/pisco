@@ -83,12 +83,14 @@ IMP(ole32, INetworkListManager_get_IsConnected) { not_connected(c); }
 IMP(ole32, INetworkListManager_GetConnectivity) { if (!ARG(1)) { RET(E_POINTER); return; } M32(ARG(1)) = 0; RET(0); }   // NLM_CONNECTIVITY_DISCONNECTED
 // a method that would give an object: SW_STRICT=1 stops at it by its name, as at a stub (rt/process.c). Else it fails as
 // COM asks, with a null pointer, and is said once
-#define NOT_ANSWERED(name, at) IMP(ole32, INetworkListManager_##name) { \
-  static int told; const char *e = getenv("SW_STRICT"); \
-  if (e && *e == '1') rt_fatal("import not implemented: ole32.dll!INetworkListManager_" #name " (called from 0x%llx)", (u64)MP(R[RSP])); \
-  if (!told) { told = 1; rt_log("stub: ole32.dll!INetworkListManager_" #name " (called from 0x%llx) returns 0x%x", (u64)MP(R[RSP]), E_NOTIMPL); } \
-  if (ARG(at)) M64(ARG(at)) = 0; RET(E_NOTIMPL); }
-NOT_ANSWERED(GetNetworks, 2)            // (flags, &list)
-NOT_ANSWERED(GetNetwork, 2)             // (id, by its address, &network)
-NOT_ANSWERED(GetNetworkConnections, 1)  // (&list)
-NOT_ANSWERED(GetNetworkConnection, 2)   // (id, by its address, &connection)
+static void not_answered(Cpu *c, const char *name, u64 out, int *told) {
+  const char *e = getenv("SW_STRICT"); u64 from = MP(R[RSP]);
+  if (e && *e == '1') rt_fatal("import not implemented: ole32.dll!INetworkListManager_%s (called from 0x%llx)", name, from);
+  if (!*told) { *told = 1; rt_log("stub: ole32.dll!INetworkListManager_%s (called from 0x%llx) returns 0x%x", name, from, E_NOTIMPL); }
+  if (out) M64(out) = 0;
+  RET(E_NOTIMPL);
+}
+IMP(ole32, INetworkListManager_GetNetworks) { static int told; not_answered(c, "GetNetworks", ARG(2), &told); }                       // (flags, &list)
+IMP(ole32, INetworkListManager_GetNetwork) { static int told; not_answered(c, "GetNetwork", ARG(2), &told); }                         // (id, by its address, &network)
+IMP(ole32, INetworkListManager_GetNetworkConnections) { static int told; not_answered(c, "GetNetworkConnections", ARG(1), &told); }   // (&list)
+IMP(ole32, INetworkListManager_GetNetworkConnection) { static int told; not_answered(c, "GetNetworkConnection", ARG(2), &told); }     // (id, by its address, &connection)
