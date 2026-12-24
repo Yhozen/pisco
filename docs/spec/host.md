@@ -117,6 +117,12 @@ the tail; a module built before never sets the bit, and its counts are written b
 came later still, by the same rule: a host that does not know it has written the bytes when the tail moves, and a module
 built before does not set it.
 
+A list whose id does not have `GPU_EXECUTE_LATE` may write to such a buffer too: Direct3D 12's front end sets the flag on
+the buffers of a read back heap. An app reads those once a fence says so. So a host may read on, and let `GPU_H_TAIL`
+move, before the bytes and the counts the list writes there are in guest memory, but no fence that a `GPU_R_SIGNAL` after
+the list names is written until they are, nor one of a later signal. A `GPU_R_WAIT` for a value that a signal before it
+in the ring writes has nothing to wait for. A host that has written the bytes when the tail moves is right as well.
+
 The host also says in the header what its device can do: `GPU_H_FEATURES`, set before it reads the first record. Its one bit,
 `GPU_FEATURE_BC`, says that textures of the block-compressed formats can be made; OpenGL's S3TC textures are sent as
 their blocks where it is set, and decoded by the runtime where it is not (as with a host that does not know the word).

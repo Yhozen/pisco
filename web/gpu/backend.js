@@ -2365,8 +2365,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // The segment so far goes to the GPU. What it wrote of guest memory comes back before this returns, but for two
     // things a late list's app waits for by GPU_H_SETTLED, with which the page reads on: the counts of queries, and at
     // the list's end (`end`) the bytes of GPU_RESOURCE_READ_LATE buffers. Only Direct3D 11's front end says a list is
-    // late or marks a buffer so: Direct3D 12's and Vulkan's lists wait here as they did (their fences count on it), and
-    // Direct3D 9 and OpenGL do not come here (explicit.js).
+    // late. In a list that is not, what comes back only to such buffers (Direct3D 12's of a read back heap) is waited for
+    // by a fence: the page reads on, and the signals after the list wait for the bytes (`pending`). Any other list waits
+    // here (Vulkan's too), and Direct3D 9 and OpenGL do not come here (explicit.js).
     // Work of a later segment that takes such a buffer's bytes from guest memory waits until they have landed
     const flush = async (end = false) => {
       endPass(); flushClears();
@@ -2402,7 +2403,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (scan) await scan.flushed();
       const tmp = temps; if (tmp.length) device.queue.onSubmittedWorkDone().then(() => { for (const b of tmp) b.destroy(); });
       const asked = counts.take(), n = qn, homes = back.filter(([r]) => r.backing), owes = end && homes.length > 0 && homes.every(([r]) => r.flags & READ_LATE);
-      if (late && (owes || (!homes.length && asked.length && (staging || counts.due)))) {
+      const fenced = !late && (homes.length || asked.length) && asked.every((o) => o[0] !== 2 || o[6]?.flags & READ_LATE);
+      if ((late || fenced) && (owes || (!homes.length && asked.length && (staging || counts.due)))) {
         // nothing but counts to read back, which the app waits for by GPU_H_SETTLED: the page reads on meanwhile. (It
         // waited here: at BioShock Remastered's dock 8.8 of a frame's 22.5 ms, the GPU idle while the page encoded and
         // the page while the GPU drew)
@@ -2412,7 +2414,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         const s = staging, read = s && s.mapAsync(GPUMapMode.READ).then(() => { stats.readbacks++; got = new Uint8Array(s.getMappedRange().slice(0)); s.unmap(); s.destroy(); return qAt < 0 ? null : new BigUint64Array(got.buffer.slice(qAt, qAt + 8 * n)); });
         const land = owes && [homes.map(([r]) => r), () => { g.refresh(); for (const [r, a, size, to] of homes) if (res.get(r.id) === r) { const b = got.subarray(to, to + size); new Uint8Array(g.buf, r.backing + a, size).set(b); if (r.shadow) copies.put(r.shadow, a, b); } }];
         begin();
-        const full = counts.later(asked, read, land); if (full) await full;
+        const full = counts.later(asked, read, land); if (fenced) pending = [counts.last];   // (the last of them: they land in order)
+        if (full) await full;
         return;
       }
       if ((asked.length && counts.due) || (homes.length && counts.homes)) await counts.last;   // (what was asked first is written first)
@@ -2604,11 +2607,12 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     await flush(true);
     stats.executes++;
   }
-  let pending = []; // (work a fence waits for besides the queue's; readbacks now finish inside execute)
+  let pending = []; // (what a fence waits for besides the queue's work: bytes and counts a list's app reads after it)
   // A fence is signalled once the records before it are handled, not when the GPU has run their work: the app's
   // thread then records its next frame while the page handles this one (vkQuake waited in vkWaitForFences for 83 % of
   // its render thread, the page's main thread idle 23 %). What the app can see of the work is in guest memory by then:
-  // a segment's read backs, a memory operation's and a copy to guest memory finish inside execute; the GPU reads no
+  // a segment's read backs, a memory operation's and a copy to guest memory finish inside execute, but for those of a
+  // read back heap's buffers, for which the next signal waits (`pending`); the GPU reads no
   // guest memory later (writeBuffer and writeTexture take their bytes when called); a resource destroyed is destroyed
   // when the GPU is done (R_DESTROY). At most 24 such signals wait for their work on the GPU (vkQuake signals about 1 a
   // frame; 2 gave less than half the gain; with three frames in flight, rt/gpu_ring.c, 8 let only 671 of 2,723 be
@@ -2616,7 +2620,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // an app pacing itself by its fences cannot queue more. Fences and semaphores are written in the ring's order, all of them: once one waits, those after
   // it wait behind it (vkDeviceWaitIdle's fence must not read as signalled before an earlier fence; a fence the app
   // frees after it must have had its last write).
-  const early = new Set(), EARLY = 24; let waiting = 0, behind = Promise.resolve();   // (behind: the last write that waits)
+  // coming: the value each fence will have once its waiting signals are written. A wait in the ring for a value that a
+  // record before it signals has nothing to wait for: the ring's order is the GPU's
+  const early = new Set(), EARLY = 24, coming = new Map(); let waiting = 0, behind = Promise.resolve();   // (behind: the last write that waits)
   // ---- GenerateMips: a texel of a level is the average of the 2 x 2 texels above it (an odd edge repeats its last) ----
   const mipModule = device.createShaderModule({ code: `
 @group(0) @binding(0) var t: texture_2d<f32>;
@@ -2830,10 +2836,10 @@ ${body}  let sum = ${taps.join('\n    + ')};
       const fence = g.addr(g.u32[at / 4], g.u32[at / 4 + 3]), v = BigInt(g.u32[at / 4 + 1]) | BigInt(g.u32[at / 4 + 2]) << 32n, wait = pending; pending = [];
       const done = device.queue.onSubmittedWorkDone(), set = () => { g.refresh(); g.dv.setBigUint64(fence + GPU.FENCE_VALUE, v, true); ring.bump(); };
       if (!wait.length && !waiting && early.size < EARLY) { set(); const d = done.then(() => early.delete(d)); early.add(d); stats.earlySignals = (stats.earlySignals || 0) + 1; }
-      else { waiting++; behind = Promise.all([behind, done, ...wait]).then(() => { set(); waiting--; }); }
+      else { waiting++; coming.set(fence, v); behind = Promise.all([behind, done, ...wait]).then(() => { set(); waiting--; if (coming.get(fence) === v) coming.delete(fence); }); }
       break;
     }
-    case GPU.R_WAIT: { const fence = g.addr(g.u32[at / 4], g.u32[at / 4 + 3]), v = BigInt(g.u32[at / 4 + 1]) | BigInt(g.u32[at / 4 + 2]) << 32n; while (g.u64(fence + GPU.FENCE_VALUE) < v) await ring.waitEpoch(); break; }
+    case GPU.R_WAIT: { const fence = g.addr(g.u32[at / 4], g.u32[at / 4 + 3]), v = BigInt(g.u32[at / 4 + 1]) | BigInt(g.u32[at / 4 + 2]) << 32n; while (g.u64(fence + GPU.FENCE_VALUE) < v && !(coming.get(fence) >= v)) await ring.waitEpoch(); break; }
     case GPU.R_PRESENT: explicit.flush(); nextGroups(); await present(words(g, at, 4)); break;
     case GPU.R_MARK: explicit.flush(); await mark(new TextDecoder().decode(g.copy(at, n)).replace(/\0+$/, '')); break;
     default: break;

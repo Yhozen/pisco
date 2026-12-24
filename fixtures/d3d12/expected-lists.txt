@@ -22,5 +22,7 @@ lists: gpu numbers of three slices, cleared without a description: 7 7 7
 lists: gpu numbers of three slices, cleared by a rectangle over all of it: 9 9 9
 lists: gpu levels, each drawn from the one above through a view of all: 66666666 99999999, 20 of 20 texels; a dispatch read 0.2 through that view
 lists: gpu constants at new places for each of 40 dispatches: 40 right
+lists: read back by a fence: 7 of 7 numbers there
+lists: gpu a query of no draws, read back by a fence: 0 0
 lists: a memory budget, its event with a cookie; without a cookie: 0x887a0001
 lists: done

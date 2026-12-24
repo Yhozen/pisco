@@ -53,6 +53,7 @@ for p in copy lists; do
       if [ $rc != 0 ]; then result chrome $p FAIL "exit $rc: $o"
       elif grep -q -e '^gpu: WebGPU error' -e 'no translation' -e '^gpu skipped' -e '^page exception' $o; then result chrome $p FAIL "$(grep -e '^gpu: WebGPU error' -e 'no translation' -e '^gpu skipped' -e '^page exception' $o | head -1 | cut -c1-200)"
       elif ! cmp -s <(lines $o) $want; then result chrome $p FAIL "prints otherwise than $want: $o"; diff <(lines $o) $want | head -6
+      elif [ $p = lists ] && ! grep -q '^gpu queries: .* with bytes of buffers' $o; then result chrome $p FAIL "the page waited in the list for what a read back heap gets, not at the fence: $o"
       else result chrome $p PASS "$(lines $o | grep -c ' gpu ') lines from the GPU as expected"; fi
       ran=1
     fi
