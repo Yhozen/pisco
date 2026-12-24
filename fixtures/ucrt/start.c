@@ -3,12 +3,13 @@
 // (docs/rise-of-the-tomb-raider.md): descriptors that share a file (_dup2) and a standard stream reopened on a file
 // (freopen keeps its descriptor), printf's positional forms (_sprintf_p), _strlwr, a thread by _beginthread,
 // swscanf, strtok, strncat, _isatty, wcstoul, the classes of a double (_dtest, _dsign, _finite, _isnan), abs, and
-// _access, wcstok_s, _wcsnicmp, _wcsupr, a float's class and sign, strtold, and set_terminate with the terminate() that calls its handler. It prints one line per check;
+// _access, _rmdir of a folder that holds a file, wcstok_s, _wcsnicmp, _wcsupr, a float's class and sign, strtold, and set_terminate with the terminate() that calls its handler. It prints one line per check;
 // start.txt is what each function is documented to do (Microsoft's C runtime reference), checked by hand: it was not
 // run under Wine or Windows (there was neither on the machine it was written on). Its files are made in the current
 // folder and removed again. The last check ends the program from the terminate handler.
 #include <assert.h>
 #include <io.h>
+#include <direct.h>
 #include <sys/timeb.h>
 #include <time.h>
 #include <float.h>
@@ -141,6 +142,8 @@ __declspec(dllimport) int __cdecl _fdsign(float);
 static void later(void) {
   FILE *there = fopen("there.txt", "w"); fclose(there); errno = 0; int is = _access("there.txt", 0), rw = _access("there.txt", 6), e0 = errno, not = _access("not-there.txt", 0);
   printf("_access: of a file %d, to read and write it %d (errno %d), of none %d (errno %d)\n", is, rw, e0, not, errno); remove("there.txt");
+  _mkdir("there-dir"); there = fopen("there-dir\\in.txt", "w"); fclose(there); errno = 0; int held = _rmdir("there-dir"); e0 = errno; remove("there-dir\\in.txt");   // (ENOTEMPTY is 41)
+  printf("_rmdir: of a folder with a file in it %d (errno %d), with the file removed %d\n", held, e0, _rmdir("there-dir"));
   wchar_t *(__cdecl *volatile tok)(wchar_t *, const wchar_t *, wchar_t **) = wcstok_s; wchar_t list[] = L";one,;two;", *at = 0; const wchar_t *a = tok(list, L",;", &at), *b = tok(0, L",;", &at), *n = tok(0, L",;", &at), *m = tok(0, L",;", &at);
   printf("wcstok_s: \"%ls\" \"%ls\", then %ls, %ls", a, b, n ? n : L"NULL", m ? m : L"NULL"); at = 0; errno = 0; n = tok(0, L",", &at); printf("; no text and no place: %ls (errno %d)\n", n ? n : L"NULL", errno);
   int (__cdecl *volatile nicmp)(const wchar_t *, const wchar_t *, size_t) = _wcsnicmp; wchar_t *(__cdecl *volatile upper)(wchar_t *) = _wcsupr; wchar_t s[] = L"MiXeD Case 123";
