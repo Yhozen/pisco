@@ -16,6 +16,19 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>A Direct3D 12 fence waits for what is read back, not the page <span class="d">2026-12-24</span><span class="tag">PR #540</span></h3>
+<p>A list that copied something to a read back heap held the page until the GPU had finished, and the page prepared nothing
+of the next frame meanwhile. Shadow of the Tomb Raider does so once a frame: the page was idle 53 % of the time in the
+village of its benchmark, at 15 frames a second. The page reads on now, and the fence after the list waits for the bytes.</p>
+<p>With this and the bind groups the game's benchmark went from 16 to 24 frames a second on average (Direct3D 11: 23, with the
+same build).</p>
+
+<h3>Direct3D 12's draws share their bind groups <span class="d">2026-12-24</span><span class="tag">PR #540</span></h3>
+<p>A Direct3D 12 pipeline with DXBC shaders now gets a layout of the page's own, as Direct3D 11's do: its constant buffers are
+in one bind group, and a draw whose constants are at a new place sets offsets instead of making a group. The place may
+come from a table, a root view or root constants. Shadow of the Tomb Raider made about 2,300 groups a frame in the village
+of its benchmark, for 2,180 draws.</p>
+
 <h3>Direct3D 12 draws Shadow of the Tomb Raider <span class="d">2026-12-24</span><span class="tag">PR #539</span></h3>
 <p>The game's second renderer, on Direct3D 12, shows its picture in Chrome: the logos, the menu and the whole of the game's
 benchmark. Its first runs there skipped 1.17 million draws in 100 s, and 15,936 WebGPU errors took whole command lists with
