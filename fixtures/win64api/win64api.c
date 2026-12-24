@@ -5,7 +5,7 @@
 // (RtlGenRandom, CryptGenRandom), a named pipe's server end and the security descriptors it is made with (as its
 // crash reporter serves one), what else its start asks of the system (its heap's settings, where the user is, file
 // locks, module names, folders, the registry, the debugger's search path, its priority, the memory installed), devices and
-// a network that are not there (HID, WinINet, the IP helper), what a program with libuv in it or an older one asks for
+// a network that are not there (HID, WinINet, the IP helper, the Network List Manager), a class COM does not know, what a program with libuv in it or an older one asks for
 // besides (letters made small or large, sockets no one is connected to, WinHTTP's proxy settings, a DLL's name that ends in another's, the folders' ANSI
 // names, a file's times, a shader's input signature), what its start asks of its window and the
 // devices (a window's placement, an icon, the cursor, raw input's device names, the timer's periods), the screen as
@@ -33,6 +33,8 @@
 #include <hidsdi.h>
 #include <wininet.h>
 #include <iphlpapi.h>
+#include <ole2.h>
+#include <netlistmgr.h>
 #include <mmsystem.h>
 #include <dxgi.h>
 #include <d3dcommon.h>
@@ -319,6 +321,36 @@ static void after_start(void) {
 }
 
 // The HID devices, found as a program looks for pads: none is listed; and a network with no connection
+static const char *said(HRESULT hr) { return hr == S_OK ? "S_OK" : hr == E_NOINTERFACE ? "E_NOINTERFACE" : hr == REGDB_E_CLASSNOTREG ? "REGDB_E_CLASSNOTREG" : hr == E_POINTER ? "E_POINTER" : "another error"; }
+// the Network List Manager: there since Windows Vista; of a computer with no network it says so, and none of its answers
+// fails. Then a class no one has, asked for twice (a program that polls for one asks for hours)
+static void network_list(void) {
+  INetworkListManager *m = 0, *same = 0; IUnknown *u = 0; IDispatch *d = 0; void *no = &no;
+  CoInitializeEx(0, COINIT_MULTITHREADED);
+  HRESULT h = CoCreateInstance(&CLSID_NetworkListManager, 0, CLSCTX_ALL, &IID_INetworkListManager, (void **)&m);
+  sprintf(line, "CoCreateInstance of the Network List Manager: %s", said(h)); out(line);
+  if (m) {
+    VARIANT_BOOL net = 0x5555, any = 0x5555; NLM_CONNECTIVITY how = (NLM_CONNECTIVITY)0x5555;
+    HRESULT h1 = INetworkListManager_IsConnectedToInternet(m, &net), h2 = INetworkListManager_IsConnected(m, &any), h3 = INetworkListManager_GetConnectivity(m, &how);
+    sprintf(line, "; connected to the internet: %s %d, to a network: %s %d, GetConnectivity: %s 0x%x\n", said(h1), net, said(h2), any, said(h3), (unsigned)how); out(line);
+    HRESULT q1 = INetworkListManager_QueryInterface(m, &IID_IUnknown, (void **)&u), q2 = INetworkListManager_QueryInterface(m, &IID_IDispatch, (void **)&d), q3 = INetworkListManager_QueryInterface(m, &IID_INetworkListManager, (void **)&same), q4 = INetworkListManager_QueryInterface(m, &IID_IStream, &no);
+    HRESULT c4 = CoCreateInstance(&CLSID_NetworkListManager, 0, CLSCTX_ALL, &IID_IStream, &no);
+    sprintf(line, "its interfaces: IUnknown %s, IDispatch %s, its own %s, IStream %s and made as one %s, %s", said(q1), said(q2), said(q3), said(q4), said(c4), no ? "a pointer" : "NULL"); out(line);
+    if (u) IUnknown_Release(u); if (d) IDispatch_Release(d); if (same) INetworkListManager_Release(same);
+    sprintf(line, "; the last Release: %lu", INetworkListManager_Release(m)); out(line);
+  }
+  out("\n");
+  static const CLSID nobody = {0x12345678, 0x9ABC, 0xDEF0, {0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF}};
+  void *o1 = &o1, *o2 = &o2; HRESULT n1 = CoCreateInstance(&nobody, 0, CLSCTX_ALL, &IID_IUnknown, &o1), n2 = CoCreateInstance(&nobody, 0, CLSCTX_ALL, &IID_IUnknown, &o2);
+  sprintf(line, "CoCreateInstance of a class there is not: %s, %s; again: %s, %s\n", said(n1), o1 ? "a pointer" : "NULL", said(n2), o2 ? "a pointer" : "NULL"); out(line);
+  CoUninitialize();
+}
+// `win64api.exe networks`: a method the base does not answer. Strict, the run stops at it with its name
+static void networks(void) {
+  INetworkListManager *m = 0; IEnumNetworks *e = 0; CoInitializeEx(0, COINIT_MULTITHREADED); CoCreateInstance(&CLSID_NetworkListManager, 0, CLSCTX_ALL, &IID_INetworkListManager, (void **)&m);
+  if (m) { HRESULT h = INetworkListManager_GetNetworks(m, NLM_ENUM_NETWORK_ALL, &e); sprintf(line, "GetNetworks: 0x%lx, %s\n", (unsigned long)h, e ? "a list" : "NULL"); out(line); }
+}
+
 // 240 threads, eight at a time, that end by returning or by ExitThread: their stacks are used again (kept, they would take
 // 240 MiB), and a handle still says how its thread ended. (Not more: on Linux Node stalls for seconds at a time once it has
 // started some 430 workers, whatever becomes of the stacks)
@@ -554,9 +586,10 @@ static void proxy_and_signature(void) {
 }
 
 // `win64api.exe answers`: these three alone, whose lines are the same on Windows (.github/workflows/answers-windows.yml)
-static int only_answers(void) { const char *s = GetCommandLineA(); int n = lstrlenA(s); while (n && s[n - 1] == ' ') n--; return n > 8 && s[n - 8] == ' ' && s[n - 7] == 'a' && s[n - 6] == 'n' && s[n - 5] == 's'; }
+static int asked(const char *word) { const char *s = GetCommandLineA(); int n = lstrlenA(s), w = lstrlenA(word); while (n && s[n - 1] == ' ') n--; if (n <= w || s[n - w - 1] != ' ') return 0; for (int i = 0; i < w; i++) if (s[n - w + i] != word[i]) return 0; return 1; }
 void start(void) {
-  if (only_answers()) { older_programs(); sockets(); proxy_and_signature(); ExitProcess(0); }
+  if (asked("networks")) { networks(); ExitProcess(0); }
+  if (asked("answers")) { older_programs(); sockets(); proxy_and_signature(); ExitProcess(0); }
   versions();
   randomness();
   pipes();
@@ -566,6 +599,7 @@ void start(void) {
   key_names();
   after_start();
   nothing_there();
+  network_list();
   ended_threads();
   start_window();
   screen();
