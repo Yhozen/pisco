@@ -588,15 +588,17 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     }
     return v;
   };
-  // A pixel shader drawn with a vertex shader that does not give all it reads (Shadow of the Tomb Raider: a depth pass's,
-  // with one that gives the position only): what is not given reads as zeros. Direct3D 11 leaves it open and draws;
-  // WebGPU makes no such pipeline. list: the locations, "1,3", '' for none
+  // A pixel shader drawn with a vertex shader that does not give all it reads (docs/spec/shaders.md, "An input the
+  // vertex shader does not give"): what is not given reads as zeros. WebGPU makes no such pipeline.
+  // list: the locations, "1,3", '' for none
   const notFed = (vs, ps) => (ps?.reads && vs.feeds ? [...ps.reads].filter((l) => !vs.feeds.has(l)).join(',') : '');
   const unfed = (sh, list) => {
     const m = (sh.unfedForms ??= new Map()); let v = m.get(list);
     if (!v) {
       let code = sh.code;
       for (const l of list.split(',')) { let type = 'vec4<f32>'; code = code.replace(new RegExp(`^\\s*@location\\(${l}\\)[^\\n]*\\bl${l}: ([\\w<>]+),?\\n`, 'm'), (x, t) => { type = t; return ''; }).replace(new RegExp(`\\bi\\.l${l}\\b`, 'g'), `${type}()`); }
+      // (none left, nor its position: WGSL has no struct without a member)
+      if (/^struct PsIn \{\s*\}/m.test(code)) code = code.replace(/^struct PsIn \{\s*\}\n/m, '').replace('fn main(i: PsIn)', 'fn main()');
       m.set(list, v = formOf(sh, `i=${list}`, () => code, { code, reads: new Set([...sh.reads].filter((l) => !list.split(',').includes(String(l)))) }));
     }
     return v;

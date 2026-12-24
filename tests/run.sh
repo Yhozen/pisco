@@ -530,12 +530,13 @@
 #   floatscangfx  tests/gfx/floatscan.sh: the back end's debug aid ?floatscan= (web/gpu/floatscan.js) in headless Chrome:
 #            the NaN, infinities, values below 0 and over the limit it finds in textures of 7 float formats
 #   d3d11numbers  tests/gfx/d3d11-numbers.sh: SV_VertexID and SV_InstanceID in Direct3D 11's draws (docs/spec/shaders.md),
-#            on fixtures/d3d11-numbers (a program of our own): strict in Node, its lines but the GPU's, its 6 shaders
+#            on fixtures/d3d11-numbers (a program of our own): strict in Node, its lines but the GPU's, its 10 shaders
 #            translated, no record inconsistent
 #   d3d11numbersgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): 18 draws from first and base
 #            vertices and first instances, one with elements of another kind of number than the shader's inputs, one whose
-#            layout names an input twice, two into targets of another kind of number than the pixel shader's outputs;
-#            what each vertex shader had: fixtures/d3d11-numbers/expected.txt
+#            layout names an input twice, two into targets of another kind of number than the pixel shader's outputs,
+#            three whose pixel shader reads inputs the vertex shader does not give; what each vertex shader had:
+#            fixtures/d3d11-numbers/expected.txt; and a second start from the first one's record of pipelines
 #   d3d11points  tests/gfx/d3d11-points.sh: geometry shaders that make a triangle strip of each point (docs/spec/shaders.md),
 #            on fixtures/d3d11-points (a program of our own): strict in Node, its lines but the GPU's, 5 pairs of shaders
 #            translated and a sixth refused by name
