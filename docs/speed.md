@@ -220,7 +220,10 @@ anyone seeing it (rule 9 of [plan.md](plan.md)). Two checks see it:
     variables, the trace is the same. It moved once more with the same cause (#364): `GetVersion` read the
     version from the registry, whose values are malloc's blocks, so they were made at the C runtime's first call
     and not at D3DX's first registry call, later. The version is now read without loading the registry
-    (`rt/windows/registry.c`), and the trace is the recorded one. It moved again when the entries of Direct3D 9's
+    (`rt/windows/registry.c`), and the trace is the recorded one. And a third time (#463): Tag has the DirectX SDK's
+    code that asks Windows Management for the video memory, and the first answer to it left some 70 small blocks in
+    the heap (tables, objects, the names of their methods). They are now in the runtime's data
+    (`rt/windows-x86/wmi.c`), and the trace is the recorded one. It moved again when the entries of Direct3D 9's
     tables of shaders and pipelines grew (San Andreas's texture stages and stencil test, 2026-12-22): the tables were
     malloc's blocks too. With blocks of the old sizes in their place the trace was the recorded one, so the entries'
     size was all of it. A table's first 64 entries are now the runtime's own data (`rt/windows-x86/d3d9_gpu.c`), so

@@ -208,22 +208,33 @@ IMP(kernel32, CopyFileW) {
   if (s) vfs_close(s); if (d) vfs_close(d);
   result(c, s && d ? (full ? 112 : 0) : e); free(a); free(b);
 }
+// A name made whole as Windows does it: from the current folder, without "." and ".." and doubled separators (vfs_full),
+// and without the dots and spaces it ends with. 0 for an empty name.
+int rt_full_path(const char *n, char *out, size_t cap) {
+  if (!n[strspn(n, " ")]) return 0;
+  char t[1100]; size_t k = strlen(n); if (k >= sizeof t) k = sizeof t - 1;
+  memcpy(t, n, k); t[k] = 0;
+  char *last = t; for (char *p = t; *p; p++) if (*p == '\\' || *p == '/' || *p == ':') last = p + 1;
+  if (strcmp(last, ".") && strcmp(last, "..")) while (t + k > last && (t[k - 1] == '.' || t[k - 1] == ' ')) t[--k] = 0;
+  vfs_full(t, out, cap); return 1;
+}
+// (name, characters, buffer, &file part: where the last name starts, 0 when it ends in a separator)
 IMP(kernel32, GetFullPathNameW) {
   char *n = name_w(ARG(0)); char full[1100];
-  vfs_full(n, full, sizeof full);
+  if (!rt_full_path(n, full, sizeof full)) { RET(0); free(n); return; }
   u32 len = (u32)strlen(full), cap = (u32)ARG(1);
   if (len + 1 > cap) { RET(len + 1); free(n); return; }
   for (u32 i = 0; i <= len; i++) GWSTR(ARG(2))[i] = (u8)full[i];
-  if (ARG(3)) { char *last = strrchr(full, '\\'); MP(ARG(3)) = last ? ARG(2) + 2ull * (u64)(last + 1 - full) : 0; }
+  if (ARG(3)) { char *last = strrchr(full, '\\'); MP(ARG(3)) = last && last[1] ? ARG(2) + 2ull * (u64)(last + 1 - full) : 0; }
   free(n); RET(len);
 }
-// (name, characters, buffer, &file part): a relative name is under the current folder
 IMP(kernel32, GetFullPathNameA) {
-  char full[1100]; vfs_full(GSTR(ARG(0)), full, sizeof full);
+  char full[1100];
+  if (!rt_full_path(ARG(0) ? GSTR(ARG(0)) : "", full, sizeof full)) { RET(0); return; }
   u32 need = (u32)strlen(full) + 1;
   if ((u32)ARG(1) < need) { RET(need); return; }
   strcpy(GSTR(ARG(2)), full);
-  if (ARG(3)) { char *s = strrchr(GSTR(ARG(2)), '\\'); MP(ARG(3)) = s ? ARG(2) + (u64)(s + 1 - GSTR(ARG(2))) : 0; }
+  if (ARG(3)) { char *s = strrchr(GSTR(ARG(2)), '\\'); MP(ARG(3)) = s && s[1] ? ARG(2) + (u64)(s + 1 - GSTR(ARG(2))) : 0; }
   RET(need - 1);
 }
 // (size, buffer): the length, or the size needed with the zero
@@ -232,7 +243,7 @@ IMP(kernel32, GetCurrentDirectoryA) { char d[1024]; vfs_cwd(d, sizeof d); u32 l 
 IMP(kernel32, SetCurrentDirectoryW) { char *n = name_w(ARG(0)); result(c, vfs_chdir(n)); free(n); }
 IMP(kernel32, SetCurrentDirectoryA) { result(c, vfs_chdir(GSTR(ARG(0)))); }
 IMP(kernel32, GetTempPathW) { const char *d = "T:\\"; u32 l = 3; if (ARG(0) <= l) { RET(l + 1); return; } for (u32 i = 0; i <= l; i++) GWSTR(ARG(1))[i] = (u8)d[i]; RET(l); }
-IMP(kernel32, GetDiskFreeSpaceExW) {
+IMP(kernel32, GetDiskFreeSpaceExW) { // (folder, &free for the caller, &total, &free)
   u64 total = 64ull << 30, avail = 48ull << 30;
   if (ARG(1)) M64(ARG(1)) = avail; if (ARG(2)) M64(ARG(2)) = total; if (ARG(3)) M64(ARG(3)) = avail; RET(1);
 }
