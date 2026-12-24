@@ -207,7 +207,7 @@ What a server sends:
 
 | Path | `Cache-Control` | Compressed |
 |---|---|---|
-| `blobs/sha256/<d>`, `files/sha256/<hex>` | `public, max-age=31536000, immutable`: they never change | when it makes them smaller (`br` or `gzip`, as the browser asks) |
+| `blobs/sha256/<d>`, `files/sha256/<hex>` | `public, max-age=31536000, immutable`: they never change; with an `ETag` (the hash will do), without which a browser does not keep a `Range` it was sent, and a `Range` with another `If-Range` answered whole | when it makes them smaller (`br` or `gzip`, as the browser asks) |
 | `index.json`, `drive.json`, `builder.json`, the page | short-lived (`no-cache`): a new export replaces them | yes |
 
 A blob or a file whose first four bytes are a WebAssembly module's (`\0asm`) is sent as `Content-Type:

@@ -7,6 +7,7 @@
 import { driveName, Drive, fileUrl } from '../image.mjs';
 import { sha256 } from '../sha256.mjs';
 import { processImports } from '../kernel.mjs';
+import { aheadOfReads } from './ahead.js';
 // to the page, on this worker's own port; `app`: main.js's heard(), not the messages of a process or a machine below
 const bus = { postMessage: (m, transfer) => postMessage({ app: m }, transfer) };
 const gone = new Error('the process has ended');   // (thrown out of the app's code: kernel.mjs's end and exec, below)
@@ -74,8 +75,8 @@ function run(d) {
   // hash; any other by pieces, as it is read (below). Both are kept while they fit in HELD bytes a thread, what was
   // read longest ago going first, and the pieces in PIECES of those: a game of 22 GB reads gigabytes of files in a
   // session, and a worker that kept them all ran out of memory (docs/images.md#large-apps). What went is fetched again
-  // (a file named by its hash is in the browser's HTTP cache: its URL never changes) and checked again. A missing file
-  // is kept as null
+  // (a file named by its hash is in the browser's HTTP cache, a range of it too when the server sends an ETag) and
+  // checked again. A missing file is kept as null
   const PIECE = 1 << 20, HELD = 256 << 20, PIECES = 64 << 20;
   const files = new Map(); let held = 0, heldPieces = 0;
   const kept = (name) => { const f = files.get(name); if (f !== undefined) { files.delete(name); files.set(name, f); } return f; };
@@ -116,10 +117,14 @@ function run(d) {
   // null when it is not to be had (a message says why), or when the server sent the whole file instead of the range: a
   // folder's is then in `files`, kept as a small one is
   const pieces = new Map(), RUN = 16;
+  const hold = (k, part) => { pieces.set(k, part); heldPieces += part.length; };
+  const trimPieces = () => { for (const [k, v] of pieces) { if (heldPieces <= PIECES) break; pieces.delete(k); heldPieces -= v.length; } trim(null); };
+  const ahead = aheadOfReads((list) => bus.postMessage({ ahead: list }), PIECE);   // (the next pieces of what is read a little at a time)
   const piece = (name, url, i, last, size, hashes) => {
     const key = (k) => `${k} ${name}`, have = pieces.get(key(i));
     if (have) { pieces.delete(key(i)); pieces.set(key(i), have); return have; }
-    let n = 1; while (n < RUN && i + n <= last && !pieces.has(key(i + n))) n++;
+    const came = ahead.take(key(i)); if (came) { hold(key(i), came); trimPieces(); return came; }
+    let n = 1; while (n < RUN && i + n <= last && !pieces.has(key(i + n)) && !ahead.coming(key(i + n))) n++;
     const a = i * PIECE, b = Math.min(size, a + n * PIECE) - 1, u = url();
     const x = new XMLHttpRequest(); x.open('GET', u, false); x.responseType = 'arraybuffer'; x.setRequestHeader('Range', `bytes=${a}-${b}`);
     if (!sent(x, hashes?.[i] ?? name)) return null;
@@ -136,10 +141,9 @@ function run(d) {
       const part = data.length === data.buffer.byteLength && data.length <= PIECE ? data : data.slice(k * PIECE, (k + 1) * PIECE);
       if (hashes && sha256(part) !== hashes[i + k]) { bus.postMessage({ out: `pisco: ${u}: its piece ${i + k} does not have its sha256: not read\n` }); break; }
       if (k === 0) first = part;
-      if (part.length === Math.min(PIECE, size - (i + k) * PIECE)) { pieces.set(key(i + k), part); heldPieces += part.length; }   // (not one cut short)
+      if (part.length === Math.min(PIECE, size - (i + k) * PIECE)) hold(key(i + k), part);   // (not one cut short)
     }
-    for (const [k, v] of pieces) { if (heldPieces <= PIECES) break; pieces.delete(k); heldPieces -= v.length; }
-    trim(null);
+    trimPieces();
     return first;
   };
   // a file's size or kind, or a folder's listing, asked once: the server's files never change while the app runs (its
@@ -161,14 +165,14 @@ function run(d) {
         const p = driveIndex ? driveName(n, folder) : null, hashes = p === null ? null : indexed().pieces(p);
         const size = p === null ? +(ask(n, 'stat') ?? 0) : hashes ? indexed().stat(p) : 0;
         if (size > PIECE) {
-          const url = p === null ? () => urlOf(n) : () => fileUrl(filesAt, indexed().sha256(p)), end = Math.min(o + l, size); let k = 0;
+          const began = performance.now(), url = p === null ? () => urlOf(n) : () => fileUrl(filesAt, indexed().sha256(p)), end = Math.min(o + l, size); let k = 0;
           for (let at = o; at < end && !files.has(n);) {
             const i = Math.floor(at / PIECE), b = piece(n, url, i, Math.floor((end - 1) / PIECE), size, hashes), from = at - i * PIECE;
             if (!b) { if (files.has(n)) break; return k; }   // (files.has: the server sent the whole file)
             const m = Math.min(b.length - from, end - at); if (m <= 0) return k;
             u8().set(b.subarray(from, from + m), to + k); k += m; at += m;
           }
-          if (!files.has(n)) return k;
+          if (!files.has(n)) { if (k) ahead.after(n, url, o, o + k, size, hashes, (key) => pieces.has(key), began); return k; }
         }
       }
       const f = file(n); if (!f) return 0;
