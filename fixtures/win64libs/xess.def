@@ -1,0 +1,6 @@
+LIBRARY libxess.dll
+EXPORTS
+xessGetVersion
+xessD3D12CreateContext
+xessDestroyContext
+xessD3D12Init
