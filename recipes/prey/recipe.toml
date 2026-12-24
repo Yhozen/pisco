@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Prey, the Windows CD release with the official 1.4 update. Supply the installed folder.
+# docs/prey.md records the files, the Wine reference and what is checked.
+schema = 1
+name = "prey"
+from = "base/windows-x86:1"
+libraries = ["opengl32", "dsound", "dinput8"]
+
+[about]
+display_name = "Prey"
+version = "1.4"
+revision = 1
+notes = "The retail Windows game. Enter your game key when it asks. Keys and saves are not build inputs."
+
+[[input]]
+id = "game"
+kind = "folder"
+file = "Prey"
+# Only the executable and the thirteen packs. Personal keys, settings, saves and logs stay out of the image.
+files = ["prey.exe", "base/game00.pk4", "base/game01.pk4", "base/game02.pk4", "base/game03.pk4",
+         "base/pak000.pk4", "base/pak001.pk4", "base/pak002.pk4", "base/pak003.pk4", "base/pak004.pk4",
+         "base/pak005.pk4", "base/pak006.pk4", "base/pak020.pk4", "base/pak040.pk4"]
+sha256 = "d63b99224b543adb219c7df84400cc5c920aac113fa5c433a309396f17270ce3"
+where = "Your Windows CD installation of Prey, with the official SetupPreyPt1.4.exe update applied"
+
+[[extract]]
+kind = "folder"
+input = "game"
+app = 'C:\Program Files\Prey'
+
+[[extract]]
+# The engine loads the DLL from the last game pack. Lift that same copy ahead of time.
+kind = "cab"
+from = 'C:\Program Files\Prey\base\game03.pk4'
+files = ["gamex86.dll"]
+to = 'C:\Program Files\Prey\base'
+
+[run]
+exe = 'C:\Program Files\Prey\prey.exe'
+display = "640x480"
+args = ['+set', 'r_fullscreen', '0', '+set', 'r_mode', '3']
+
+[cpu]
+features = ["fpu", "tsc", "cx8", "cmov", "mmx", "fxsr", "sse", "sse2"]
+
+[code]
+load = ['base\gamex86.dll']

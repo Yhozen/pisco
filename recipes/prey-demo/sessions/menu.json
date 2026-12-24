@@ -1,0 +1,11 @@
+{
+ "schema": 1,
+ "app": "prey-demo",
+ "about": "From the start to the demo's main menu, with no input: the engine loads its pack and its menu, then shows the menu over a lit planet that turns slowly. The shot is the menu once its items have slid in.",
+ "steps": [
+  {"wait": 180000},
+  {"focus": true},
+  {"shot": "menu"},
+  {"wait": 5000}
+ ]
+}

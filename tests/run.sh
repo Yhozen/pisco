@@ -196,8 +196,9 @@
 #            start needed (docs/bioshock.md): the version of Windows, lstr*, atoms, names and folders, the wide window
 #            functions, a bitmap from a DIB, XInput 1.3 by ordinal, DirectInput's Unicode interface, the UCRT's
 #            start-up tables with 4-byte entries, GOG Galaxy's SDK with no client. What it prints in Node, strict,
-#            must be fixtures/win32api/expected.txt (Windows' documented answers, checked by hand; not run under
-#            Wine), and built with a recipe whose registry says Windows 7 SP1 its version lines must say 6.1.7601.
+#            must be fixtures/win32api/expected.txt (Windows' documented answers, checked by hand; the path, version
+#            resource and heap lines also as Wine prints them), and built with a recipe whose registry says Windows 7
+#            SP1 its version lines must say 6.1.7601.
 #            And high.exe, linked at 0x10900000 as BioShock Remastered's exe is: its regions and heap blocks must lie
 #            in the 257 MiB below the image as well as above it, none on it (fixtures/win32api/expected-high.txt)
 #   win64api fixtures/win64api, a 64-bit program (llvm-mingw) that calls the Windows functions Rise of the Tomb
@@ -297,6 +298,9 @@
 #   sent     tests/sent.mjs: web/gpu/sent.js, what a GPU back end sends of buffers in guest memory: a reported buffer
 #            once and then what reports name, by blocks, a buffer not reported each time; held bytes never sent over;
 #            the account by kind and frame; SW_GPU_VERIFY says a write with no report, and not one reported late
+#   explicit tests/explicit.mjs: web/gpu/explicit.js on a stand-in for a GPU: a texture written and drawn several times
+#            in a frame (each draw sees its write; whole writes in one submission), bind groups and storage that go with
+#            their textures
 #   badgroup  tests/bad-group.mjs: bind groups WebGPU refuses (web/gpu/group-check.js), on a stand-in for its device: named
 #              once, the draws with one told from the others
 #   pipelines  tests/pipelines.mjs: web/gpu/pipelines.js without a GPU: the policies for a draw whose pipeline is not
@@ -416,6 +420,11 @@
 #            in Node, strict: Galaxy's sign-in fails as without a client, Tobii finds no tracker, the Direct3D 11
 #            device and its swap chain are made, and ROTTR_FRAMES frames are shown (default 900): the first function
 #            nothing answers fails it (5 minutes)
+#   preydemo tests/gfx/prey.sh prey-demo: the demo of Prey (Windows x86, id Tech 4: OpenGL with ARB programs) from the
+#            user's download (PREY_DEMO), in Node, strict, on the virtual clock: from the start to the main menu, drawn
+#            to the end, every record consistent (the first build: half an hour and more)
+#   prey     tests/gfx/prey.sh prey: the same of the retail game with the 1.4 update, from the user's installed folder
+#            (PREY_DIR): from the start to the game key dialog over the menu, no key
 #   sottr    tests/gfx/sottr.sh: Shadow of the Tomb Raider (Windows x64, Direct3D 11) from the user's installed game
 #            (SOTTR_DIR): its code, eight images, lifted and compiled for wasm64 with its recipe's choices, then
 #            started in Node, strict, as rottr: Galaxy, the eye tracker, XeSS and GeForce Experience are not there, the
@@ -423,6 +432,14 @@
 #   mohaagfx tests/gfx/mohaa-chrome.sh: the menu and level sessions in headless Chrome, the still screens against the
 #            oracle's screenshots (needs out/img-mohaa: the mohaa step; about an hour)
 #   glffp    tests/gfx/gl-ffp.sh: OpenGL's fixed-function shader generator, every key validated by naga
+#   glarb    tests/gfx/gl-arb.sh: ARB vertex and fragment programs translated to WGSL, every stage validated by naga,
+#            and texts that are no program refused at the right place
+#   opengl   tests/gfx/opengl.sh: rt/windows-x86/opengl32.c on fixtures/opengl's scene, an OpenGL program of our own
+#            (no game files): the combine environment, cube maps, texture coordinate generation, S3TC, ARB programs
+#            with buffer objects, the stencil test, textures given in parts and levels, and copies of the window into
+#            a texture. Strict in Node, every record consistent; in Chrome, plain, with scale=2 and without
+#            texture-compression-bc, every pixel it reads back is the one OpenGL's rules give
+#            (fixtures/opengl/expected.txt). About a minute once built. Skipped without llvm-mingw
 #   desire   tests/gfx/desire.sh: Desire's sessions in headless Chrome, strict: a PNG at every checkpoint, the still
 #            screens close to the oracle's screenshots (needs out/img-desire: the desireplay step; half an hour)
 #   xcl      tests/gfx/xcl.sh: XCL's console test title in Chrome, when it has been built into out/xcltitle-game
@@ -619,7 +636,8 @@
 #            (tools/gpu-replay.mjs): many64.exe's window has the live run's trace, line for line but for what was sent;
 #            pools32.exe's 9,216 draws, nothing inconsistent; a capture folder outside out/ refused; a replay whose
 #            back end stops says where it stands, and the null back end wakes the ring's writer a few times for 3,000
-#            records that wait for nothing, its trace as it was (tests/replay.mjs)
+#            records that wait for nothing, its trace as it was; pipelines with a stencil test in both back ends
+#            (tests/replay.mjs)
 #   gpureplaygfx  the same captured in headless Chrome and replayed there (tools/gpu-replay.mjs --chrome): the
 #            replay's last frame is the live run's, byte for byte; and the Node capture draws the page's. Not a
 #            default step
@@ -735,7 +753,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard steps build layout gen pagebuild spec store bigapp servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api win64libs seh32 seh32dll ucrt wasapi xaudio2 winaudio ring soundreturn rawinput steer chromeends clockthreads threadsend waits ioport polls dos atari2600 atari800xl linux avx ffp glffp sm dxbcdiff gdi d3dreflect changelog spirv shadow sent folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe vsync9 refresh d3d11draws d3d11drawsgfx pipelines badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11numbers d3d11points d3d11writes d3d11alike d3d12 uavclear d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11writesgfx d3d11alikegfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard steps build layout gen pagebuild spec store bigapp servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api win64libs seh32 seh32dll ucrt wasapi xaudio2 winaudio ring soundreturn rawinput steer chromeends clockthreads threadsend waits ioport polls dos atari2600 atari800xl linux avx ffp glffp glarb opengl sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe vsync9 refresh d3d11draws d3d11drawsgfx pipelines badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11numbers d3d11points d3d11writes d3d11alike d3d12 uavclear d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11writesgfx d3d11alikegfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx userfolders userfoldersgfx registrykept registrykeptgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -810,7 +828,7 @@ win32() {
   # (a call or a thunk's jump through a slot bound to the DLL names its function: gamelib's six, and the plugin's one)
   local named; named=$(cat out/dll32/app*.c | grep -o 'f_[0-9a-f]*(c);\(return;\)\?}\?\(else \)\?rt_call(c,t)' | wc -l | tr -d ' ')
   echo "dll32: $pass passed (slots the app changes, ordinals, a plugin freed and loaded again, --delayload), $named calls through a slot name the DLL's function; the last an exception thrown in the DLL and caught in the exe (DWARF unwinding)"
-  { [ "$pass" = 20 ] && [ "$named" -ge 10 ]; } || { tail -3 <<<"$out"; ok=1; }
+  { [ "$pass" = 21 ] && [ "$named" -ge 10 ]; } || { tail -3 <<<"$out"; ok=1; }
   tools/build-app.sh out/cxx32/eh.exe out/cxx32/wasm > out/cxx32.build.log 2>&1 || { echo "cxx32: build failed (out/cxx32.build.log)"; return 1; }
   out=$(SW_STRICT=1 timeout 120 node web/run-node.mjs out/cxx32/wasm/app.wasm out/cxx32/eh.exe 2>&1); pass=$(grep -c '^\[PASS\]' <<<"$out")
   echo "cxx32: $pass passed (C++ exceptions of a 32-bit llvm-mingw program)"; [ "$pass" = 7 ] || { tail -3 <<<"$out"; ok=1; }
@@ -884,7 +902,7 @@ win32api() {
   fixtures/win32api/build.sh $d > /dev/null || { echo "win32api: does not compile"; return 1; }
   RECIPE=fixtures/win32api/recipe.toml tools/build-app.sh $d/win32api.exe $d/wasm > out/win32api.build.log 2>&1 || { echo "win32api: build failed (out/win32api.build.log)"; return 1; }
   SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/win32api.exe > $d/got.txt 2>&1
-  if cmp -s $d/got.txt fixtures/win32api/expected.txt; then echo "win32api: $(wc -l < fixtures/win32api/expected.txt) lines (version, lstr*, atoms, folders, seeking, wide windows, XInput 1.3, DirectInput W, UCRT tables, Galaxy with no client) as expected"
+  if cmp -s $d/got.txt fixtures/win32api/expected.txt; then echo "win32api: $(wc -l < fixtures/win32api/expected.txt) lines (version, lstr*, atoms, folders, seeking, wide windows, XInput 1.3, DirectInput W and 7, Local/GlobalReAlloc, UCRT tables, Galaxy with no client) as expected"
   else echo "win32api: differs from fixtures/win32api/expected.txt (< ours, > expected):"; diff $d/got.txt fixtures/win32api/expected.txt | head -12; return 1; fi
   # the same program where the recipe's registry says Windows 7 SP1
   RECIPE=fixtures/win32api/windows7/recipe.toml tools/build-app.sh $d/win32api.exe $d/wasm7 > out/win32api7.build.log 2>&1 || { echo "win32api: build failed (out/win32api7.build.log)"; return 1; }
@@ -1388,6 +1406,7 @@ for s in ${*:-$default}; do case $s in
   spirv)  LINES_SHOWN=2 step spirv node tests/spirv.mjs ;;
   shadow) step shadow node tests/shadow.mjs ;;
   sent) step sent node tests/sent.mjs ;;
+  explicit) step explicit node tests/explicit.mjs ;;
   uavclear) step uavclear node tests/uavclear.mjs ;;
   pipelines) step pipelines node tests/pipelines.mjs ;;
   badgroup) step badgroup node tests/bad-group.mjs ;;
@@ -1412,8 +1431,11 @@ for s in ${*:-$default}; do case $s in
   rottr) if [ -f "${ROTTR_DIR:-$HOME/games/rise-of-the-tomb-raider}/ROTTR.exe" ]; then step rottr tests/gfx/rottr.sh; else echo "skip  rottr: no installed game at ROTTR_DIR=${ROTTR_DIR:-$HOME/games/rise-of-the-tomb-raider}"; fi ;;
   sottr) if [ -f "${SOTTR_DIR:-$HOME/games/shadow-of-the-tomb-raider}/SOTTR.exe" ]; then step sottr tests/gfx/sottr.sh; else echo "skip  sottr: no installed game at SOTTR_DIR=${SOTTR_DIR:-$HOME/games/shadow-of-the-tomb-raider}"; fi ;;
   mohaa)  if [ -f "${MOHAA_ZIP:-$HOME/games/mohaaspdemo.zip}" ]; then LINES_SHOWN=4 step mohaa tests/gfx/mohaa.sh; else echo "skip  mohaa: no download at MOHAA_ZIP=${MOHAA_ZIP:-$HOME/games/mohaaspdemo.zip}"; fi ;;
+  prey)   if [ -f "${PREY_DIR:-$HOME/games/Prey}/prey.exe" ]; then step prey tests/gfx/prey.sh prey; else echo "skip  prey: no installed game at PREY_DIR=${PREY_DIR:-$HOME/games/Prey}"; fi ;;
+  preydemo) if [ -f "${PREY_DEMO:-$HOME/games/prey_demo.exe}" ]; then step preydemo tests/gfx/prey.sh prey-demo; else echo "skip  preydemo: no download at PREY_DEMO=${PREY_DEMO:-$HOME/games/prey_demo.exe}"; fi ;;
   mohaagfx) if [ -f out/img-mohaa/index.json ]; then LINES_SHOWN=5 step mohaagfx tests/gfx/mohaa-chrome.sh; else echo "skip  mohaagfx: out/img-mohaa is not built (the mohaa step builds it)"; fi ;;
   glffp)  if command -v naga > /dev/null; then step glffp tests/gfx/gl-ffp.sh; else echo "skip  glffp: naga is not installed (tools/setup-toolchain.sh naga)"; fi ;;
+  glarb)  if command -v naga > /dev/null; then step glarb tests/gfx/gl-arb.sh; else echo "skip  glarb: naga is not installed (tools/setup-toolchain.sh naga)"; fi ;;
   desire) if [ -f out/img-desire/index.json ]; then LINES_SHOWN=12 step desire tests/gfx/desire.sh; else echo "skip  desire: out/img-desire is not built (the desireplay step builds it)"; fi ;;
   desireplay) if [ ! -f "${DESIRE_ZIP:-$HOME/games/DESI-Re-v0.1-Windows-x64.zip}" ]; then echo "skip  desireplay: no zip at DESIRE_ZIP=${DESIRE_ZIP:-$HOME/games/DESI-Re-v0.1-Windows-x64.zip}"
           elif [ ! -f "$REDIST/vcruntime140.dll" ]; then echo "skip  desireplay: no MSVC runtime DLLs in REDIST=$REDIST"
@@ -1503,6 +1525,8 @@ for s in ${*:-$default}; do case $s in
   rtshaders) if [ ! -f "${EZ_ZIP:-$HOME/games/ezEngine.Release.26.9.0.zip}" ]; then echo "skip  rtshaders: no ezEngine release at EZ_ZIP=${EZ_ZIP:-$HOME/games/ezEngine.Release.26.9.0.zip}"
           elif [ ! -x "${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  rtshaders: no llvm-mingw (tools/setup-toolchain.sh mingw)"
           else LINES_SHOWN=4 step rtshaders tests/gfx/runtime-shaders.sh; fi ;;
+  opengl) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  opengl: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW LINES_SHOWN=5 step opengl tests/gfx/opengl.sh; fi ;;
   picture) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  picture: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW LINES_SHOWN=2 step picture tests/gfx/picture.sh; fi ;;
   audio)  step audio tests/audio/run.sh ;;

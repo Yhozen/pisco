@@ -3,13 +3,11 @@
 // at its start and goes on without).
 // - wininet.dll: a session can be opened, as on Windows without a network, but no address is reached; the
 //   connection's state says there is none.
-// - iphlpapi.dll: no routes.
+// (iphlpapi.dll, with no adapters and no routes, is in rt/windows/ws2_32.c.)
 #include "../rt.h"
 
 #define ERROR_INVALID_HANDLE 6
 #define ERROR_NOT_ENOUGH_MEMORY 8
-#define ERROR_INVALID_PARAMETER 87
-#define ERROR_NO_DATA 232
 #define ERROR_INTERNET_NAME_NOT_RESOLVED 12007
 // a session's handles, counted, never used again
 enum { H_FIRST = 0x00CC0004 };
@@ -47,8 +45,3 @@ IMP(wininet, InternetOpenUrlW) { char *u = ARG(1) ? rt_narrow(GWSTR(ARG(1))) : 0
 IMP(wininet, InternetCloseHandle) { if (handle_close(ARG(0))) { RET(1); return; } SET_LAST_ERROR(ERROR_INVALID_HANDLE); RET(0); }
 // (flags *, reserved): no connection, so FALSE, and no flag
 IMP(wininet, InternetGetConnectedState) { if (ARG(0)) M32(ARG(0)) = 0; RET(0); }
-
-// ---- IP Helper ----
-// GetIpForwardTable(table, &size, sorted): ERROR_NO_DATA, "returned if there are no routes present on the local
-// computer"; the size pointer is checked first, as documented
-IMP(iphlpapi, GetIpForwardTable) { RET(ARG(1) ? ERROR_NO_DATA : ERROR_INVALID_PARAMETER); }

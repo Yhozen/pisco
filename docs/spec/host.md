@@ -130,6 +130,10 @@ the tail; a module built before never sets the bit, and its counts are written b
 came later still, by the same rule: a host that does not know it has written the bytes when the tail moves, and a module
 built before does not set it.
 
+The host also says in the header what its device can do: `GPU_H_FEATURES`, set before it reads the first record. Its one bit,
+`GPU_FEATURE_BC`, says that textures of the block-compressed formats can be made; OpenGL's S3TC textures are sent as
+their blocks where it is set, and decoded by the runtime where it is not (as with a host that does not know the word).
+
 The ids in the GPU ring's records (resources, root signatures, pipeline states) are given by the front end that makes
 them, and say which one it is: Direct3D 12's and Direct3D 9's begin at 1, Direct3D 11's at `GPU_ID_D3D11` (0x40000000),
 Vulkan's at `GPU_ID_VULKAN` (0x60000000). A host may go by that, and the page does: a pipeline state in Direct3D 11's range,
@@ -168,7 +172,9 @@ buffer of one level and one layer that a host may make larger than the record sa
 host that does so scales a pass's viewport and scissor, replicates what a write record brings and averages what a read
 record takes. A host may ignore the flag (Node's null back end does). A front end sets it only where nothing its
 shaders do depends on a target's size in texels: Direct3D 9's and OpenGL's targets have it; Direct3D 11's, Direct3D
-12's and Vulkan's do not.
+12's and Vulkan's do not. A fragment stage of a `GPU_R_SHADER` that needs its pixel's place declares
+`override pisco_scale: f32 = 1.0;` and divides by it: a host sets it, when it makes the pipeline, to the texels a pixel
+of the target drawn into then.
 
 A buffer's record may carry `GPU_RESOURCE_REPORTED`: every write of guest memory to its bytes is reported before work
 reads them, a write of the CPU's by `GPU_L_BUFFER_HOME` after it (keep 0), one by the GPU's work by that work. A host
@@ -235,7 +241,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_FDS` | process | the open descriptors an execve passes on |
 | `SW_FILES` | debug | every file the app opens |
 | `SW_FMOD_TRACE` | debug | every FMOD call, to set against Wine's +snoop |
-| `SW_GL_STATS` | debug | OpenGL's calls between checkpoints |
+| `SW_GL_STATS` | debug | OpenGL's calls between checkpoints, and each frame that took longer than 100 ms with what it did |
 | `SW_GPU_CAPTURE` | debug | a folder under `out/`: the GPU ring's records of some frames and the guest bytes they read are written there, for `tools/gpu-replay.mjs` (`web/gpu/capture.js`), in Node and in the page (`tools/run-chrome.mjs`). It holds the app's data: never committed |
 | `SW_GPU_CAPTURE_AT` | debug | with `SW_GPU_CAPTURE`: the frames after a session's `shot` of this name are captured, in place of `SW_GPU_CAPTURE_FROM`: a moment of a run whose count of presents is not the same twice (the host's clock) |
 | `SW_GPU_CAPTURE_FRAMES` | debug | with `SW_GPU_CAPTURE`: the frames captured (default 1) |
