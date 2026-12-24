@@ -16,6 +16,10 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Depth pictures read without a copy <span class="d">2026-12-24</span><span class="tag">PR #525</span></h3>
+<p>pisco copied a depth picture before a shader could read it. Now it does so only where the browser needs it: when the shader
+blends neighbouring points or takes more than the depth, or the draw uses the same picture for its own depth.</p>
+
 <h3>Fewer, larger writes to the graphics card in Direct3D 11 games <span class="d">2026-12-24</span><span class="tag">PR #523</span></h3>
 <p>A game's small numbers for each thing it draws are now put in memory in the order the game writes them. They go to the
 graphics card in fewer pieces: in one place of Shadow of the Tomb Raider 1,269 a frame, where it was 3,263.</p>
