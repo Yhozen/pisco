@@ -614,8 +614,10 @@ containers copied, the vertex shader's kept; nothing was ever let go.
   2,940 modules made instead of 3,650, 29 s instead of 35 to 36 (an M1 that had compiled them before, three runs each
   with no compile beside). Its draws waited as little in either order there. With shaders compiled nowhere before
   (`fixtures/d3d11-pipes`, `--seed`, 1,200 pipelines, three runs each), draws waited 81 to 175 ms in all, by use 244 to
-  375 ms. Only the shaders the record names are fetched and only their modules made. `&warmup=0`: neither read nor kept
-  (a run as the first). A recipe can ship a record as `[shaders] pipelines` ([spec](spec/recipe.md#shaders));
+  375 ms. Only the shaders the record names are fetched and only their modules made; for the first five it cannot have,
+  the log says why (`gpu: warm-up: no shader <digest>:` no such file, or the request failed, with its message). So it
+  does for a shipped record that breaks off: the warm-up then goes on with the page's own. `&warmup=0`: neither read
+  nor kept (a run as the first). A recipe can ship a record as `[shaders] pipelines` ([spec](spec/recipe.md#shaders));
   `PIPELINES=<file> node tools/run-chrome.mjs ...` writes one out at the end of a run.
 - **The shaders the page translates are kept.** A DXBC shader the image has no translation of is translated by the
   page; its translation now goes into the Cache API (`pisco-shaders-<the translator's digest>`, at most 32,768, the

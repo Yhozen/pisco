@@ -11,6 +11,9 @@
 //   - the warm-up: the record's pipelines asked for in the order they were first met, then most used first, at most
 //     `concurrency` at once, at most `max` of them (the least used are left out, however early they were met); the
 //     counters of those made, failed, drawn with before and without their shaders
+//   - a shader from its two files, or why it cannot be had (no such file, another answer, a request that failed or was
+//     cut short, not JSON), said once a shader for the first few; the record of pipelines an image ships: read, none,
+//     one that breaks off
 //   - the record's count of keys new since it was last saved
 //   - the shader modules kept: one a pipeline is being made of stays, whatever its age; of the others the last used
 //     stay, and the oldest is let go first, once; a stage without letGo is left alone; when a
@@ -206,6 +209,28 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   check(same(await order(), ['logo', 'logo, once', 'menu', 'cave', 'cave, less', 'village']), `those met first first, then most used first (${await order()})`);
   check(same(await order(5), ['logo', 'menu', 'cave', 'cave, less', 'village']), `at most max: the least used is left out, though it was met first (${await order(5)})`);
   check(same(met.sorted().map(([k]) => JSON.parse(k).k), ['cave', 'cave, less', 'village', 'menu', 'logo', 'logo, once']), 'the record itself stays most used first');
+}
+
+// ---- a shader's files, and why the warm-up could not have one ----
+{
+  const file = (text) => new Response(text), none = (status) => new Response('', { status });
+  const from = (files) => P.shaderFiles(async (name) => { const f = files[name.slice(name.lastIndexOf('.') + 1)]; if (f instanceof Error) throw f; return f; }, 'abc');
+  check(same(await from({ wgsl: file('fn main() {}'), json: file('{"a":1}') }), { code: 'fn main() {}', info: { a: 1 } }), 'a shader from its two files');
+  const why = async (files, want) => { const r = await from(files); check(same(r, { why: want }), `why: ${want} (${JSON.stringify(r)})`); };
+  await why({ wgsl: none(404), json: none(404) }, 'shaders/abc.wgsl: no such file (404)');
+  await why({ wgsl: file('x'), json: none(503) }, 'shaders/abc.json: the server\'s answer was 503');
+  await why({ wgsl: { ok: false, why: 'the request failed: Failed to fetch' }, json: file('{}') }, 'shaders/abc.wgsl: the request failed: Failed to fetch');
+  await why({ wgsl: new Response(new ReadableStream({ start(c) { c.error(new TypeError('network error')); } })), json: file('{}') }, 'shaders/abc.wgsl: the request failed: network error');
+  check(/^shaders\/abc\.json: not JSON: /.test((await from({ wgsl: file('x'), json: file('{') })).why), 'why: a file that is not JSON');
+  let lines = []; const log = (m) => lines.push(m), say = P.sayFirst(log, 2); for (const d of ['a', 'a', 'b', 'c']) say(d, `no shader ${d}`);
+  check(same(lines, ['no shader a', 'no shader b (the next ones are not said)']), `each shader once, the first few (${lines})`);
+  // the record an image ships: none is no fault; one that breaks off is said, and the warm-up goes on without it
+  const cut = () => new Response(new ReadableStream({ start(c) { c.enqueue(new TextEncoder().encode(P.RECORD)); c.error(new TypeError('network error')); } }));
+  const shipped = async (f) => { lines = []; return P.shippedRecord(async () => f(), log); };
+  check(await shipped(() => file('a record')) === 'a record' && !lines.length, 'the image\'s record');
+  check(await shipped(() => none(404)) === '' && !lines.length && await shipped(() => ({ ok: false, absent: true, why: 'the image has no such file' })) === '' && !lines.length, 'an image without a record: nothing said');
+  check(await shipped(cut) === '' && same(lines, ['gpu: the image\'s record of pipelines is not used: shaders/pipelines.txt: the request failed: network error']), `a record that breaks off (${lines})`);
+  check(await shipped(() => ({ ok: false, why: 'the request failed: Failed to fetch' })) === '' && lines.length === 1, 'a record whose request failed');
 }
 
 // ---- the null back end's count ----
