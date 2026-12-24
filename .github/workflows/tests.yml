@@ -39,11 +39,15 @@ jobs:
           path: |
             ~/tools
             ~/.cargo/bin/naga
-          key: toolchain-${{ hashFiles('tools/setup-toolchain.sh', 'packaging/toolchain.lock') }}
+          # (a set is saved only under a key that is new: a step added to `setup` below that changes neither file needs
+          # another name here, and in proofs.yml, or every run makes what it adds again)
+          key: toolchain-tests-${{ hashFiles('tools/setup-toolchain.sh', 'packaging/toolchain.lock') }}
       - name: setup
         run: |
-          sudo apt-get install -y -q lld   # lld-link: the Rust fixtures' linker
-          tools/setup-toolchain.sh wasi mingw rust naga reuse musl
+          # lld-link: the Rust fixtures' linker; glslangValidator, Vulkan's headers and loader: tests/run.sh vulkan (without
+          # the recommended packages: a driver of Mesa's; Chrome's SwiftShader is the step's oracle here)
+          sudo apt-get install -y -q --no-install-recommends lld glslang-tools libvulkan-dev
+          tools/setup-toolchain.sh wasi mingw rust naga reuse musl spirv
       - name: toolchains saved (main)
         if: env.SAVE == 'true' && steps.toolchain.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4

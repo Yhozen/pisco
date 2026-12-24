@@ -1,1 +1,3 @@
 # tests/spirv.mjs: cases known to differ, one a line: <case> <reason>
+offset-hole a hole between two members: leadingOffsets fills only the one before the first; naga lays the next where WGSL's alignment has it
+offset-stride an array whose stride is more than its element (std140's, in a storage buffer or push constants): naga writes WGSL's stride

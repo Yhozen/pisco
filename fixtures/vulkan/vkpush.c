@@ -4,10 +4,13 @@
 // pixels, 80 a row and 60 rows: 4800 draws, one a cell, in one render pass. A runtime that keeps a fixed number of
 // push constants' values for a submit draws the cells past it wrongly or not at all. Every edge is on a pixel
 // boundary and every colour is k/255, so the picture is exact; read back, its checksum and five pixels, and the colour
-// of nine cells (the first, the last, and those around 1024 and 2048) printed.
+// of nine cells (the first, the last, and those around 1024 and 2048) printed. Then four quarters of the picture with a
+// fragment shader that reads push constants past offset 0 only (fog.frag, as vkQuake's: the block it declares starts at
+// 64), its colour and the bytes before it, which are not the colour, new for each.
 #include "common.h"
 #include "push_vert.h"
 #include "push_frag.h"
+#include "fog_frag.h"
 
 #define COLS (W / 4)
 #define ROWS (H / 4)
@@ -33,8 +36,8 @@ int main(int argc, char **argv) {
   VkFramebufferCreateInfo fc = {VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO, 0, 0, rp, 1, &pic.view, W, H, 1};
   VkFramebuffer fb; check(vkCreateFramebuffer(vk.dev, &fc, 0, &fb), "vkCreateFramebuffer");
 
-  VkShaderModule vs = make_shader(push_vert, sizeof push_vert), fs = make_shader(push_frag, sizeof push_frag);
-  VkPushConstantRange push = {VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 32};
+  VkShaderModule vs = make_shader(push_vert, sizeof push_vert), fs = make_shader(push_frag, sizeof push_frag), fog = make_shader(fog_frag, sizeof fog_frag);
+  VkPushConstantRange push = {VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 80};
   VkPipelineLayoutCreateInfo lc = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, 0, 0, 0, 0, 1, &push};
   VkPipelineLayout layout; check(vkCreatePipelineLayout(vk.dev, &lc, 0, &layout), "vkCreatePipelineLayout");
   VkPipelineShaderStageCreateInfo stages[2] = {
@@ -52,6 +55,8 @@ int main(int argc, char **argv) {
   VkGraphicsPipelineCreateInfo pc = {VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, 0, 0, 2, stages, &vi, &ia, 0, &vp, &rs, &ms, 0, &cb, 0,
     layout, rp, 0, VK_NULL_HANDLE, -1};
   VkPipeline pipe; check(vkCreateGraphicsPipelines(vk.dev, VK_NULL_HANDLE, 1, &pc, 0, &pipe), "vkCreateGraphicsPipelines");
+  stages[1].module = fog;
+  VkPipeline fogpipe; check(vkCreateGraphicsPipelines(vk.dev, VK_NULL_HANDLE, 1, &pc, 0, &fogpipe), "vkCreateGraphicsPipelines (fog)");
 
   VkCommandBuffer scene = cmd_alloc(); cmd_begin(scene, 0);
   VkClearValue clear = {{{0.0f, 0.0f, 0.0f, 1.0f}}};
@@ -90,6 +95,24 @@ int main(int argc, char **argv) {
     }
   }
   printf("; not their colour %d\n", bad);
+
+  // the four quarters: red, green and blue 10, 20 and 30 times the quarter's number and one, alpha 200 and more
+  VkCommandBuffer cb4 = cmd_once();
+  vkCmdBeginRenderPass(cb4, &bi, VK_SUBPASS_CONTENTS_INLINE);
+  vkCmdBindPipeline(cb4, VK_PIPELINE_BIND_POINT_GRAPHICS, fogpipe);
+  for (int i = 0; i < 4; i++) {
+    float x = (float)(i % 2), y = (float)(i / 2), k = (i + 1) / 255.0f, v[20] = {x - 1, y - 1, x, y};
+    for (int j = 4; j < 16; j++) v[j] = 1.0f;
+    v[16] = 10 * k; v[17] = 20 * k; v[18] = 30 * k; v[19] = (200 + i) / 255.0f;
+    vkCmdPushConstants(cb4, layout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0, 80, v);
+    vkCmdDraw(cb4, 4, 1, 0, 0);
+  }
+  vkCmdEndRenderPass(cb4);
+  cmd_run(cb4);
+  p = read_image(&pic, 0);
+  printf("%s: push constants read past offset 0 only:", prog);
+  for (int i = 0; i < 4; i++) { const unsigned char *q = p + 4 * ((H / 4 + i / 2 * (H / 2)) * W + W / 4 + i % 2 * (W / 2)); printf(" %d:%u,%u,%u,%u", i, q[0], q[1], q[2], q[3]); }
+  printf("\n");
   printf("%s: %d frames\n", prog, frames);
   return 0;
 }

@@ -11,10 +11,10 @@
 # Their shaders are GLSL (the .vert, .frag and .comp files here), compiled to SPIR-V for Vulkan 1.1 by glslangValidator
 # into C arrays (<out>/gen/<name>_<stage>.h), checked by spirv-val when it is there. Nothing it makes goes into the
 # repository.
+# `build.sh can` says whether it can run here. On Ubuntu: apt install glslang-tools libvulkan-dev (headers and loader).
 # Environment: MINGW (llvm-mingw folder), VULKAN_HEADERS, VULKAN_LOADER, NATIVE=0 (no native programs).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/../.." && pwd)
-out=$(mkdir -p "${1:-$root/out/vulkan}" && cd "${1:-$root/out/vulkan}" && pwd)
 MINGW=${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}; CC=$MINGW/bin/x86_64-w64-mingw32-clang
 progs="vkcopy vktriangle vkcompute vktextures vkdepth vkpush"
 benches="vkdraws vksets"   # (Windows programs only: they present every frame; tests/gfx/vulkan.sh does not run them)
@@ -24,16 +24,18 @@ if [ -z "$headers" ]; then
     [ -f "$h/vulkan/vulkan_core.h" ] && { headers=$h; break; }
   done
 fi
-[ -n "$headers" ] && [ -f "$headers/vulkan/vulkan_core.h" ] || { echo "fixtures/vulkan: no Vulkan headers (VULKAN_HEADERS=<dir with vulkan/vulkan_core.h>)" >&2; exit 3; }
-command -v glslangValidator > /dev/null || { echo "fixtures/vulkan: no glslangValidator" >&2; exit 3; }
-[ -x "$CC" ] || { echo "fixtures/vulkan: no llvm-mingw at MINGW=$MINGW" >&2; exit 3; }
+[ -n "$headers" ] && [ -f "$headers/vulkan/vulkan_core.h" ] || { echo "no Vulkan headers (Ubuntu's libvulkan-dev, or VULKAN_HEADERS=<dir with vulkan/vulkan_core.h>)" >&2; exit 3; }
+command -v glslangValidator > /dev/null || { echo "no glslangValidator (Ubuntu's glslang-tools, Homebrew's glslang)" >&2; exit 3; }
+[ -x "$CC" ] || { echo "no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)" >&2; exit 3; }
+[ "${1:-}" != can ] || exit 0
+out=$(mkdir -p "${1:-$root/out/vulkan}" && cd "${1:-$root/out/vulkan}" && pwd)
 mkdir -p "$out/gen" "$out/game" "$out/lib" "$out/include"
 # only Vulkan's own folders (a /usr/include must not reach the Windows compiler)
 for d in vulkan vk_video; do [ -d "$headers/$d" ] && ln -sfn "$headers/$d" "$out/include/$d"; done
 
 # the shaders: a header is made again only when its source changed
 for s in triangle.vert triangle.frag compute.comp tables.comp textures.vert textures.frag depth.vert depth.frag push.vert \
-         push.frag sets.vert sets.frag; do
+         push.frag fog.frag sets.vert sets.frag; do
   name=${s%.*}_${s##*.}
   if [ ! -f "$out/gen/$name.h" ] || [ "$here/$s" -nt "$out/gen/$name.h" ]; then
     glslangValidator -V --target-env vulkan1.1 -o "$out/gen/$name.spv" "$here/$s" > "$out/gen/$name.log" 2>&1 \

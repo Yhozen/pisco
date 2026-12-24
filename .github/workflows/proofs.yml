@@ -68,7 +68,7 @@ jobs:
           path: |
             ~/tools
             ~/.cargo/bin/naga
-          key: toolchain-${{ hashFiles('tools/setup-toolchain.sh', 'packaging/toolchain.lock') }}
+          key: toolchain-tests-${{ hashFiles('tools/setup-toolchain.sh', 'packaging/toolchain.lock') }}
       - name: cargo (tests.yml's, restored)
         if: env.CBMC_LEG == 'true'
         uses: actions/cache/restore@v4
@@ -159,7 +159,7 @@ jobs:
           path: |
             ~/tools
             ~/.cargo/bin/naga
-          key: toolchain-${{ hashFiles('tools/setup-toolchain.sh', 'packaging/toolchain.lock') }}
+          key: toolchain-tests-${{ hashFiles('tools/setup-toolchain.sh', 'packaging/toolchain.lock') }}
       - name: cargo (tests.yml's, restored)
         uses: actions/cache/restore@v4
         with:
@@ -242,7 +242,7 @@ jobs:
           path: |
             ~/tools
             ~/.cargo/bin/naga
-          key: toolchain-${{ hashFiles('tools/setup-toolchain.sh', 'packaging/toolchain.lock') }}
+          key: toolchain-tests-${{ hashFiles('tools/setup-toolchain.sh', 'packaging/toolchain.lock') }}
       - name: fetch the installer from DigiPen
         id: fetch
         if: steps.gate.outputs.on == 'true'
