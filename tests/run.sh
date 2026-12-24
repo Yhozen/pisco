@@ -305,7 +305,9 @@
 #            about 11 minutes a side the first time (docs/speed.md#the-speed-gate)
 #   spirv    tests/spirv.mjs: web/gpu/spirv-prep.js's rewrite on SPIR-V modules written word by word (a write of
 #            gl_PointSize removed, the other members of gl_PerVertex kept; a table of constants made a constant of
-#            the module, and what is none left alone); what differs is in tests/spirv-known.txt
+#            the module, and what is none left alone; a struct whose first member is past offset 0, as vkQuake's fog
+#            constants: the byte each read ends at, by WGSL's layout and in the WGSL naga writes); what differs is in
+#            tests/spirv-known.txt
 #   shadow   tests/shadow.mjs: web/gpu/shadow.js, the copies of large mapped Vulkan buffers and their compare with guest
 #            memory (wasm SIMD, and the JS loop it falls back to), with 32- and 64-bit memories; skipped without wasm
 #            multi-memory and Memory64 (Node 24 has both)
@@ -665,16 +667,19 @@
 #            and the fences above 4 GiB. Needs the wasm64 C library (tools/setup-toolchain.sh wasm64). Not a default step
 #   vulkan   tests/gfx/vulkan.sh: the Vulkan fixtures (fixtures/vulkan: buffer copies, fills and updates, fences, an
 #            image cleared and copied through buffers with rows not 256 bytes long; a triangle from a vertex buffer
-#            with push constants, again with a viewport of negative height; a compute shader with storage and
+#            with push constants, again with a viewport of negative height; 4,800 draws with push constants of their
+#            own, and four whose fragment shader reads them from offset 64 only (vkQuake's fog); a compute shader with storage and
 #            uniform buffers, push constants and a specialization constant, then its device-local storage buffer
 #            read and written by copies that go through memory (offsets not multiples of 4, a fill, an image's rows
 #            of 7 and 6 bytes); three levels of two images sampled
 #            through a combined image sampler and a separate sampler), their GLSL compiled by glslangValidator. The
-#            same C built for this machine is the oracle: on its Vulkan (MoltenVK on a Mac) and on Chrome's
-#            SwiftShader it must print fixtures/vulkan/expected.txt. Then the Windows programs lifted (vulkan-1.dll:
-#            rt/windows-x64), strict in Node, and with tools/shader-prep.mjs and Chrome against what they print
-#            and the oracle's pictures; each part and program said PASS or FAIL (VULKAN_PARTS=oracle,node,chrome
-#            chooses). Skipped without glslangValidator or llvm-mingw. Not a default step
+#            same C built for this machine is the oracle: on its Vulkan (MoltenVK on a Mac; a runner has none, which
+#            the line says) and on Chrome's SwiftShader it must print fixtures/vulkan/expected.txt. Then the Windows
+#            programs lifted (vulkan-1.dll: rt/windows-x64), strict in Node, and with tools/shader-prep.mjs and Chrome
+#            against what they print and the oracle's pictures; each part and program said PASS or FAIL
+#            (VULKAN_PARTS=oracle,node,chrome chooses). Skipped without glslangValidator, Vulkan's headers or
+#            llvm-mingw (`fixtures/vulkan/build.sh can`); its Chrome part without spirv-opt (tools/setup-toolchain.sh
+#            spirv), naga or Chrome, which the line says
 #   vulkanw64  the same, the four built as wasm64 with the high heap (VULKAN_WIDTH=wasm64): the memory they allocate,
 #            the GPU ring and the fences above 4 GiB, as No Man's Sky's 8 GB need. Also needs the wasm64 C library
 #            (tools/setup-toolchain.sh wasm64). Not a default step
@@ -783,7 +788,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard steps build layout gen pagebuild spec store bigapp servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput steer chromeends clockthreads threadsend waits ioport polls dos atari2600 atari800xl linux avx ffp glffp glarb opengl sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11numbers d3d11points d3d11writes d3d11alike d3d12 uavclear d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11writesgfx d3d11alikegfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard steps build layout gen pagebuild spec store bigapp servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput steer chromeends clockthreads threadsend waits ioport polls dos atari2600 atari800xl linux avx ffp glffp glarb opengl sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11numbers d3d11points d3d11writes d3d11alike d3d12 uavclear d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11writesgfx d3d11alikegfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx vulkan userfolders userfoldersgfx registrykept registrykeptgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -1547,11 +1552,8 @@ for s in ${*:-$default}; do case $s in
           else MINGW=$MINGW GPU_REPLAY_PARTS=node LINES_SHOWN=5 step gpureplay tests/gfx/gpu-replay.sh; fi ;;
   gpureplaygfx) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  gpureplaygfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW GPU_REPLAY_PARTS=chrome LINES_SHOWN=5 step gpureplaygfx tests/gfx/gpu-replay.sh; fi ;;
-  vulkan) if ! command -v glslangValidator > /dev/null; then echo "skip  vulkan: no glslangValidator (glslang)"
-          elif [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  vulkan: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
-          else MINGW=$MINGW LINES_SHOWN=2 step vulkan tests/gfx/vulkan.sh; fi ;;
-  vulkanw64) if ! command -v glslangValidator > /dev/null; then echo "skip  vulkanw64: no glslangValidator (glslang)"
-          elif [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  vulkanw64: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+  vulkan) if MINGW=$MINGW can vulkan fixtures/vulkan/build.sh; then MINGW=$MINGW LINES_SHOWN=2 step vulkan tests/gfx/vulkan.sh; fi ;;
+  vulkanw64) if ! MINGW=$MINGW can vulkanw64 fixtures/vulkan/build.sh; then :
           elif [ ! -d "${WASM64_SYSROOT:-$HOME/tools/wasm64-sysroot-34.1}" ]; then echo "skip  vulkanw64: no wasm64 C library (tools/setup-toolchain.sh wasm64)"
           else MINGW=$MINGW VULKAN_WIDTH=wasm64 LINES_SHOWN=2 step vulkanw64 tests/gfx/vulkan.sh; fi ;;
   rtshaders) if [ ! -f "${EZ_ZIP:-$HOME/games/ezEngine.Release.26.9.0.zip}" ]; then echo "skip  rtshaders: no ezEngine release at EZ_ZIP=${EZ_ZIP:-$HOME/games/ezEngine.Release.26.9.0.zip}"
