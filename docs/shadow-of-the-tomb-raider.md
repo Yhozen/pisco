@@ -78,20 +78,23 @@ All of this is on main now:
 - A buffer that one draw writes and the next one reads, vertex elements and storage textures of another kind of number,
   and block-compressed volumes ([spec/shaders.md](spec/shaders.md)).
 
-### What main does not have yet
+### What it asked of the page
 
-The branch has these changes to the page besides. They are WebGPU's side, so the run in Node does not need them:
+These are WebGPU's side, so the run in Node does not need them ([spec/shaders.md](spec/shaders.md),
+[rendering.md](rendering.md)):
 
 - A vertex layout that names one input twice: the first counts. WebGPU refuses the pipeline otherwise, and its draws are
   left out.
 - A target of another kind of number than the pixel shader's output gets the bits. Likewise.
+- An input of the pixel shader that the vertex shader does not give reads as zeros. Likewise.
 - More constant buffers than the device allows at dynamic offsets: some are read as storage buffers.
 - A sampler that filters, used with a texture that WebGPU cannot filter: a sampler that does not filter is bound. In one
   build the game's compute shaders were refused for it, and the mist between the trees was gone.
-- Less memory and less work for the page: one table for the bind groups, copies of depth textures level by level, and
-  compute passes shared by the dispatches that follow each other.
+- Less memory and less work for the page: one table for the bind groups, copies of depth textures level by level and only
+  where WebGPU needs one, and compute passes shared by the dispatches that follow each other.
 - The runtime's slots for small buffers, given in order, so that a frame's constants go to the GPU in fewer writes
-  (`rt/windows/d3d11.c`). This is for speed only.
+  (`rt/windows/d3d11.c`): 1,269 a frame at the dig site, where it was 3,263. The frame rate gained little there, 31.2 to
+  31.4 for 30.6 to 30.7.
 
 ## The start in Node
 
