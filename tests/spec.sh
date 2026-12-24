@@ -8,8 +8,9 @@
 #   2b. the local server's routes, events and steps (docs/spec/local.md) are `pisco serve --list`'s
 #   3. docs/spec/host.md is what tools/gen-host-spec.mjs makes of the sources, and every SW_* variable has a kind
 #   4. every recipe in recipes/ is read (schema 1), in the folder of its name; a recipe with a misspelt key in any of its tables, an unknown
-#      schema, an input pinned twice or a name not in a list is refused; so is a [shaders] pipelines record of the form
-#      that no host of the app reads (the page's for an app drawn with Direct3D 9 alone, Direct3D 9's without its library)
+#      schema, an input pinned twice or a name not in a list is refused; so is a [shaders] pipelines record of a form
+#      that nothing of the app reads (the page's where no pipeline state is sent: base/windows-x86 without d3d11, a base
+#      without Direct3D 11, 12 or Vulkan; Direct3D 9's without its library)
 #   5. the catalogue (docs/spec/catalogue.md): an app's fields are the schema's (catalogue.schema.json), and
 #      tests/catalogue.mjs: what tools/catalogue.mjs writes is the schema's, pisco search reads it, parts.toml is what
 #      the build scripts fetch
@@ -122,36 +123,54 @@ s/^where = .*/&\nbeside = { file = "x.bin" }/|a list of tables
 s/^input = "installer"/&\nlanguage = "en US"/|language: a language as the installer names it
 s/^input = "installer"/&\nlanguage = 1/|language: a language as the installer names it
 EOF
-# [shaders] pipelines: a record that no host of the app would read is refused (docs/spec/recipe.md#shaders). Each line
-# the record's first line, a change made to recipes/tag/recipe.toml (base/windows-x86, drawn with Direct3D 9 alone),
-# and `ok` or a word the error must have
+# [shaders] pipelines: a record that nothing of the app would read is refused (docs/spec/recipe.md#shaders).
+# record <what it is, for a message> <the record's first line> <`ok`, or words the error must have>: the recipe is
+# $T/recipe.toml
 records=0
+record() {
+  printf '%s\nv 01\n' "$2" > $T/record.txt
+  if out=$($P recipe $T --json 2>&1 > /dev/null); then [ "$3" = ok ] || { echo "a record that begins '$2' ($1): accepted, and must not be"; fail=1; }
+  elif [ "$3" = ok ]; then echo "a record that begins '$2' ($1): refused, and must not be: $out"; fail=1
+  elif ! echo "$out" | grep -q -- "$3"; then echo "a record that begins '$2' ($1): refused, but the message does not say $3: $out"; fail=1; fi
+  records=$((records + 1))
+}
+# On base/windows-x86, by the libraries. Each line the record's first line, a change made to recipes/tag/recipe.toml
+# (libraries d3d9, dinput8, fmodex), and what is expected. Only d3d11 sends pipeline states there: opengl32 draws
+# through the explicit records, as d3d9 does
 while IFS='|' read -r head change want; do
   [ -z "$head" ] && continue
-  printf '%s\nv 01\n' "$head" > $T/record.txt
   sed "s/^\[registry\]/[shaders]\npipelines = \"record.txt\"\n[registry]/; $change" recipes/tag/recipe.toml > $T/recipe.toml
-  if out=$($P recipe $T --json 2>&1 > /dev/null); then [ "$want" = ok ] || { echo "a record that begins '$head' (sed '$change'): accepted, and must not be"; fail=1; }
-  elif [ "$want" = ok ]; then echo "a record that begins '$head' (sed '$change'): refused, and must not be: $out"; fail=1
-  elif ! echo "$out" | grep -q -- "$want"; then echo "a record that begins '$head' (sed '$change'): refused, but the message does not say $want: $out"; fail=1; fi
-  records=$((records + 1))
+  record "tag's recipe, sed '$change'" "$head" "$want"
 done <<'EOF'
 pisco d3d9 pipelines 1 37 49 36 172||ok
-pisco pipelines 1||the page's record
+pisco pipelines 1||This recipe's d3d9 library reads Direct3D 9's record
 pisco d3d9 pipelines 1 garbage||the sizes of the runtime's four keys
 pisco d3d9 pipelines 1 37 49 36||the sizes of the runtime's four keys
 pisco d3d9 pipelines 2 37 49 36 172||is not a record of pipelines
 pisco pipelines 1|s/"d3d9", /"d3d9", "d3d11", /|ok
 pisco d3d9 pipelines 1 37 49 36 172|s/"d3d9", /"d3d9", "d3d11", /|ok
+pisco pipelines 1|s/"d3d9", /"d3d11", /|ok
+pisco d3d9 pipelines 1 37 49 36 172|s/"d3d9", /"d3d11", /|only base/windows-x86's d3d9 library reads
+pisco pipelines 1|s/"d3d9", /"d3d9", "opengl32", /|This recipe's d3d9 library reads Direct3D 9's record
+pisco d3d9 pipelines 1 37 49 36 172|s/"d3d9", /"d3d9", "opengl32", /|ok
+pisco pipelines 1|s/"d3d9", /"opengl32", /|no library of this recipe reads a record
+pisco d3d9 pipelines 1 37 49 36 172|s/"d3d9", /"opengl32", /|only base/windows-x86's d3d9 library reads
+pisco pipelines 1|s/"d3d9", //|no library of this recipe reads a record
 pisco d3d9 pipelines 1 37 49 36 172|s/"d3d9", //|only base/windows-x86's d3d9 library reads
-pisco pipelines 1|s/"d3d9", //|ok
 EOF
-# and in a recipe of another base (simple-triangle-desktop, base/windows-x64): the page's record, not Direct3D 9's
-{ cat recipes/simple-triangle-desktop/recipe.toml; printf '\n[shaders]\npipelines = "record.txt"\n'; } > $T/recipe.toml
-printf 'pisco pipelines 1\n' > $T/record.txt
-$P recipe $T --json > /dev/null 2> $T/err || { echo "the page's record in a recipe of base/windows-x64: refused, and must not be: $(cat $T/err)"; fail=1; }
-printf 'pisco d3d9 pipelines 1 37 49 36 172\n' > $T/record.txt
-if out=$($P recipe $T --json 2>&1 > /dev/null); then echo "Direct3D 9's record in a recipe of base/windows-x64: accepted, and must not be"; fail=1
-elif ! echo "$out" | grep -q "only base/windows-x86's d3d9 library reads"; then echo "Direct3D 9's record in a recipe of base/windows-x64: refused, but the message does not say why: $out"; fail=1; fi
-records=$((records + 2))
-[ $fail = 0 ] && echo "the spec's lists are pisco's ($(echo "$keys" | wc -l) names); $n recipes read; $bad wrong recipes refused, each saying why; $records records of pipelines taken or refused by the recipe's libraries; $sessions sessions read"
+# On the other bases, by the base. The page's record where the runtime sends pipeline states (simple-triangle-desktop,
+# base/windows-x64; doom, base/xbox-series), and not where it sends none (daggerfall, base/dos); Direct3D 9's in none
+while IFS='|' read -r app head want; do
+  [ -z "$app" ] && continue
+  { cat recipes/$app/recipe.toml; printf '\n[shaders]\npipelines = "record.txt"\n'; } > $T/recipe.toml
+  record "$app's recipe" "$head" "$want"
+done <<'EOF'
+simple-triangle-desktop|pisco pipelines 1|ok
+simple-triangle-desktop|pisco d3d9 pipelines 1 37 49 36 172|only base/windows-x86's d3d9 library reads
+doom|pisco pipelines 1|ok
+doom|pisco d3d9 pipelines 1 37 49 36 172|only base/windows-x86's d3d9 library reads
+daggerfall|pisco pipelines 1|base/dos sends none
+daggerfall|pisco d3d9 pipelines 1 37 49 36 172|only base/windows-x86's d3d9 library reads
+EOF
+[ $fail = 0 ] && echo "the spec's lists are pisco's ($(echo "$keys" | wc -l) names); $n recipes read; $bad wrong recipes refused, each saying why; $records records of pipelines taken or refused by the recipe's base and libraries; $sessions sessions read"
 exit $fail

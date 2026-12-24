@@ -497,20 +497,26 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
     })
 }
 
-/// A `[shaders] pipelines` file by its first line (docs/spec/shaders.md): the page's record, which the page reads for
-/// an app that draws with pipeline states (Direct3D 11 and 12, Vulkan), or Direct3D 9's, which base/windows-x86's
-/// d3d9 library reads. Refused where it is certain that no host of this app reads that form: it would be shipped, and
-/// every pipeline still made at its draw, without a word. A recipe with d3d9 beside another library that draws may
-/// draw with either (BioShock Remastered asks Direct3D 9 about the adapter and draws with Direct3D 11): both pass.
+/// A `[shaders] pipelines` file by its first line (docs/spec/shaders.md), refused when nothing of this app reads that
+/// form: it would be shipped, and every pipeline still made at its draw, without a word.
+/// The page reads its own record at an app's first pipeline state (GPU_R_PSO; web/gpu/backend.js startWarm). Only
+/// Direct3D 11, Direct3D 12 and Vulkan send one: the runtimes of base/windows-x64 and base/xbox-series, and
+/// base/windows-x86's d3d11 library. Direct3D 9's record is read by base/windows-x86's d3d9 library. That base's
+/// OpenGL draws through the explicit records, as Direct3D 9 does, and reads no record. A recipe with d3d9 and d3d11
+/// may draw with either (BioShock Remastered asks Direct3D 9 about the adapter and draws with Direct3D 11): both pass.
 /// The error goes after the file's name.
 fn pipelines_record(first: &str, platform: &str, libraries: &[String]) -> R<()> {
     let has = |l: &str| libraries.iter().any(|x| x == l);
     let d3d9 = platform == "windows-x86" && has("d3d9");
     if first == "pisco pipelines 1" {
-        if d3d9 && !has("d3d11") && !has("opengl32") {
-            return Err("is the page's record (`pisco pipelines 1`), and this app draws with Direct3D 9 alone, whose record is the runtime's (`pisco d3d9 pipelines 1 ...`: SW_D3D9_PIPELINES=1, then node tools/d3d9-record.mjs): nothing would read it".into());
-        }
-        return Ok(());
+        let head = "is the page's record (`pisco pipelines 1`), which the page reads at an app's first pipeline state";
+        return match platform {
+            "windows-x64" | "xbox-series" => Ok(()),
+            "windows-x86" if has("d3d11") => Ok(()),
+            "windows-x86" if d3d9 => Err(format!("{head}, and on base/windows-x86 only the d3d11 library sends one: nothing would read it. This recipe's d3d9 library reads Direct3D 9's record (`pisco d3d9 pipelines 1 ...`: SW_D3D9_PIPELINES=1, then node tools/d3d9-record.mjs)")),
+            "windows-x86" => Err(format!("{head}, and on base/windows-x86 only the d3d11 library sends one: nothing would read it, and no library of this recipe reads a record of pipelines")),
+            _ => Err(format!("{head} (Direct3D 11 and 12, Vulkan), and base/{platform} sends none: nothing would read it")),
+        };
     }
     if let Some(sizes) = first.strip_prefix("pisco d3d9 pipelines 1 ") {
         // (the runtime takes the record only when the four sizes are its own: rt/windows-x86/d3d9_gpu.c warm_lines)

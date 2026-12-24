@@ -424,18 +424,20 @@ translations. It holds shader digests and pipeline state only. A host may make i
 before the app asks for them; one whose shaders are not in the image is passed over. A Direct3D 9 app's has another
 form ([shaders.md](shaders.md#direct3d-9s-record)), and `node tools/d3d9-record.mjs <log>...` writes it.
 
-Each form has one reader: the page reads its own for an app that draws with pipeline states (Direct3D 11 and 12,
-Vulkan), and the Direct3D 9 library of `base/windows-x86` reads Direct3D 9's. A record that neither would read is
+Each form has one reader. The page reads its own when the app sends its first pipeline state, and only Direct3D 11,
+Direct3D 12 and Vulkan send one: the runtimes of `base/windows-x64` and `base/xbox-series`, and the `d3d11` library
+of `base/windows-x86`. The `d3d9` library of `base/windows-x86` reads Direct3D 9's. That base's `opengl32` draws
+through the same records as Direct3D 9, sends no pipeline state and reads no record. A record that nothing reads is
 shipped for nothing, and every pipeline is still made at its draw. So a builder must refuse a recipe whose file is:
 
 - Direct3D 9's record, when the recipe's base is not `base/windows-x86` or its `libraries` have no `d3d9`;
-- the page's record, when the recipe draws with Direct3D 9 alone: its `libraries` have `d3d9` and neither `d3d11`
-  nor `opengl32`;
+- the page's record, when the recipe's base is `base/windows-x86` and its `libraries` have no `d3d11`, or when its
+  base is any other than `base/windows-x64` and `base/xbox-series`;
 - Direct3D 9's record whose first line has anything but the four sizes after `pisco d3d9 pipelines 1`.
 
-A recipe with `d3d9` beside another library that draws may draw with either (BioShock Remastered asks Direct3D 9
-about the adapter and draws with Direct3D 11), so either form is taken there. The sizes themselves are the
-runtime's to judge: it leaves a record of another version out and says so in its log.
+A recipe with both `d3d9` and `d3d11` may draw with either (BioShock Remastered asks Direct3D 9 about the adapter
+and draws with Direct3D 11), so either form is taken there. The sizes themselves are the runtime's to judge: it
+leaves a record of another version out and says so in its log.
 
 `[shaders] pipeline_wait` is how long a frame may take, in milliseconds from the last frame shown, while the page
 waits for the pipelines its draws need. Past it, a draw whose pipeline is not made yet is not drawn: that frame
