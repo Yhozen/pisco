@@ -398,15 +398,25 @@ IMP(user32, SendMessageTimeoutW) {
 }
 IMP(user32, CallWindowProcA) { RET(ARG(0) ? rt_guest_call(c, ARG(0), ARG(1), ARG(2), ARG(3), ARG(4)) : 0); }
 IMP(user32, CallWindowProcW) { imp_user32_CallWindowProcA(c); }
-// a message number for a name: the same number for the same name, as other windows would learn it
-static u32 registered_message(const char *name) {
-  static char names[32][64]; static u32 count;
-  for (u32 i = 0; i < count; i++) if (!strcasecmp(names[i], name)) return 0xC100 + i;
-  if (count == 32) return 0;
-  snprintf(names[count], sizeof names[0], "%s", name); return 0xC100 + count++;
+// a message number for a name of 1 to 255 characters: the same number for the same name, as other windows would learn
+// it. The names lie one after another in the runtime's own data (a block for each would move the app's)
+static u32 registered_message(Cpu *c, const char *name) {
+  static char names[16384]; static u32 count, end; static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+  u32 n = (u32)strlen(name), i = 0;
+  if (!n || n > 255) { SET_LAST_ERROR(n ? 87 : 123); return 0; }   // ERROR_INVALID_PARAMETER, ERROR_INVALID_NAME
+  pthread_mutex_lock(&lock);
+  const char *p = names;
+  for (; i < count && strcasecmp(p, name); i++) p += strlen(p) + 1;
+  int full = i == count && (count == 256 || end + n + 1 > sizeof names);
+  if (i == count && !full) { memcpy(names + end, name, n + 1); end += n + 1; count++; }
+  pthread_mutex_unlock(&lock);
+  if (full) { rt_log("user32: no room for one more registered message or clipboard format: \"%s\"", name); SET_LAST_ERROR(8); return 0; }
+  return 0xC100 + i;
 }
-IMP(user32, RegisterWindowMessageA) { RET(registered_message(GSTR(ARG(0)))); }
-IMP(user32, RegisterWindowMessageW) { char b[64]; narrow(b, sizeof b, ARG(0)); RET(registered_message(b)); }
+IMP(user32, RegisterWindowMessageA) { RET(registered_message(c, GSTR(ARG(0)))); }
+IMP(user32, RegisterWindowMessageW) { char b[257]; narrow(b, sizeof b, ARG(0)); RET(registered_message(c, b)); }
+// a clipboard format's number comes from the same table of names as a message's, as on Windows (MFC registers its own)
+IMP(user32, RegisterClipboardFormatA) { RET(registered_message(c, GSTR(ARG(0)))); }
 // ---- painting: a window's whole client area is what is to paint, from the time it is shown or invalidated until
 // it is validated (BeginPaint, ValidateRect, DefWindowProc's WM_PAINT) ----
 IMP(user32, ValidateRect) { Window *w = window_of(ARG(0)); if (w) w->needs_paint = 0; RET(w != 0); }

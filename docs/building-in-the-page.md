@@ -66,6 +66,7 @@ The contract: what is kept in OPFS, `builder.json` and `/files/sha256/` are in
 - **The apps it builds:** a recipe of pinned, dropped files on a base the bundle has, with no `[warmup]`, no
   `[shaders] translate` or `pipelines`, no `width = "wasm64"`, no `copy` steps and no folder or Steam-only input
   (`tools/in-tab.mjs`): Narbacular Drop, Tag, MOHAA's demo, Stockfish, both Montezuma's Revenges and the PS5 demo.
+  Prey's demo fits the rules and is left out by name: its build is too large for a tab ([prey-demo.md](prey-demo.md)).
   The catalogue derives it as a top-level `in_tab` per app. hello32 is built by the tests as a fixture, its input
   given by the test, outside this rule.
 - **No input is fetched by the page:** DigiPen's URLs are `http` (an `https` page cannot fetch them), and GitHub's

@@ -19,7 +19,7 @@ use crate::oci::{self, Layout, Tree, LAYER, LOCAL, MODULE, ROLE, TITLE};
 use crate::recipe::{self, Base, Pin, RegData, Recipe, R};
 use crate::runner::{Job, Phase, Runner, Then};
 use serde_json::json;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -65,19 +65,33 @@ pub fn ended(_: i32) -> bool { false }
 fn digest_line(rel: &str, p: &Path, modes: bool) -> R<(String, char, String)> {
     Ok(match found(p, modes)? { Found::Link(t) => (rel.to_string(), 'l', t), Found::File(x) => (rel.to_string(), if x { 'x' } else { 'f' }, oci::file_sha256(p)?) })
 }
+/// The files of a folder (`fs`: walk_as) that `names` say, in their order: found by the same name, else without regard
+/// to case. Each with the name it was asked by, the one it is hashed and placed under: a copy of the app whose names
+/// differ only in case is the same input
+fn selected<'a>(dir: &Path, names: &'a [String], fs: &'a [(String, PathBuf)]) -> R<Vec<(&'a String, &'a (String, PathBuf))>> {
+    names.iter().map(|n| fs.iter().find(|(r, _)| r == n).or_else(|| fs.iter().find(|(r, _)| r.eq_ignore_ascii_case(n))).map(|f| (n, f)).ok_or(format!("{}: has no {n}", dir.display()))).collect()
+}
 /// A folder's tree digest (docs/spec/image.md#the-tree-digest), over `only` of its files when they are named; with
 /// `modes`, its links and executable bits count (a Linux drive)
 pub fn folder_digest(dir: &Path, only: Option<&[String]>, modes: bool) -> R<String> {
     let (mut fs, mut ds) = (Vec::new(), Vec::new()); walk_as(dir, "", &mut fs, &mut ds, modes)?;
     let mut e: Vec<(String, char, String)> = Vec::new();
     match only {
-        Some(names) => for n in names {
-            let (rel, p) = fs.iter().find(|(r, _)| r.eq_ignore_ascii_case(n)).ok_or(format!("{}: has no {n}", dir.display()))?;
-            e.push(digest_line(rel, p, modes)?);
-        },
+        Some(names) => for (n, (_, p)) in selected(dir, names, &fs)? { e.push(digest_line(n, p, modes)?); },
         None => { for d in ds { e.push((d, 'd', "-".into())); } for (rel, p) in fs { e.push(digest_line(&rel, &p, modes)?); } }
     }
     Ok(oci::tree_digest(&e))
+}
+/// A folder input's sha256: its tree digest, or the one with its files under the folder's own names for them, when that
+/// is the one the recipe pins
+fn folder_sha(dir: &Path, only: Option<&[String]>, modes: bool, pin: &Pin) -> R<String> {
+    let sha = folder_digest(dir, only, modes)?;
+    let (Some(names), Pin::Sha256(l)) = (only, pin) else { return Ok(sha) };
+    if l.contains(&sha) { return Ok(sha); }
+    let (mut fs, mut ds) = (Vec::new(), Vec::new()); walk_as(dir, "", &mut fs, &mut ds, modes)?;
+    let own: Vec<String> = selected(dir, names, &fs)?.into_iter().map(|(_, (rel, _))| rel.clone()).collect();
+    let own = folder_digest(dir, Some(&own), modes)?;
+    Ok(if l.contains(&own) { own } else { sha })
 }
 /// Whether an input's sha256 is one the recipe accepts; what to say if it is not pinned
 fn check_pin(pin: &Pin, sha: &str, what: &str) -> R<()> {
@@ -243,8 +257,8 @@ pub fn partial_name(p: &Path) -> PathBuf { let mut s = p.as_os_str().to_owned();
 
 // ---- 1. the source ----
 /// `times`: a zip step's files' modification times (seconds since 1970), by their path here; any other file has none.
-/// `dir`: the extraction's folder in the cache
-pub struct Extracted { pub files: BTreeMap<String, PathBuf>, pub dirs: Vec<String>, pub app_guest: String, pub added: Vec<String>, pub times: BTreeMap<PathBuf, u64>, pub dir: PathBuf }
+/// `dir`: the extraction's folder in the cache; `cabinets`: a cab step read a cabinet (not a zip)
+pub struct Extracted { pub cabinets: bool, pub files: BTreeMap<String, PathBuf>, pub dirs: Vec<String>, pub app_guest: String, pub added: Vec<String>, pub times: BTreeMap<PathBuf, u64>, pub dir: PathBuf }
 fn walk(dir: &Path, rel: &str, files: &mut Vec<(String, PathBuf)>, dirs: &mut Vec<String>) -> R<()> { walk_as(dir, rel, files, dirs, false) }
 /// With `links`, a symbolic link is an entry of its own (a Linux drive's), not what it points to
 fn walk_as(dir: &Path, rel: &str, files: &mut Vec<(String, PathBuf)>, dirs: &mut Vec<String>, links: bool) -> R<()> {
@@ -303,7 +317,9 @@ fn zip_time(z: &[u8], o: usize) -> u64 {
 /// Returns each file's modification time (zip_time), by its path below `to`. The archive is read where it is: its
 /// central directory, then each entry (one file's bytes in memory at a time, not the archive's). Zip64 (an archive or
 /// an entry of 4 GiB and more) is refused.
-fn unzip(src: &Path, root: Option<&str>, only: &[String], to: &Path) -> R<Vec<(String, u64)>> {
+fn unzip(src: &Path, root: Option<&str>, only: &[String], to: &Path) -> R<Vec<(String, u64)>> { unzip_as(src, root, only, false, to) }
+/// With `files`, `only` are files alone, found without regard to case (a cab step's, as in a cabinet)
+fn unzip_as(src: &Path, root: Option<&str>, only: &[String], files: bool, to: &Path) -> R<Vec<(String, u64)>> {
     use std::io::{Read, Seek, SeekFrom};
     let mut file = io(std::fs::File::open(src), src)?;
     let len = io(file.metadata(), src)?.len();
@@ -338,7 +354,8 @@ fn unzip(src: &Path, root: Option<&str>, only: &[String], to: &Path) -> R<Vec<(S
         if csize == 0xffff_ffff || size == 0xffff_ffff || local == 0xffff_ffff { return Err(format!("{}: {name}: a zip64 entry (4 GiB or more): not read", src.display())); }
         let rel = match root { Some(r) => match name.strip_prefix(r).and_then(|x| x.strip_prefix('/')) { Some(x) => x.to_string(), None => continue }, None => name.clone() };
         if rel.is_empty() { continue; }
-        if !only.is_empty() && !only.iter().any(|o| rel.trim_end_matches('/') == o || rel.starts_with(&format!("{o}/"))) { continue; }
+        let takes = |o: &String| if files { rel.eq_ignore_ascii_case(o) } else { rel.trim_end_matches('/') == o || rel.starts_with(&format!("{o}/")) };
+        if !only.is_empty() && !only.iter().any(takes) { continue; }
         if rel.starts_with('/') || rel.split('/').any(|p| p == ".." || p.contains(':')) { return Err(format!("{}: {name} leaves the folder", src.display())); }
         let dst = to.join(rel.trim_end_matches('/'));
         if name.ends_with('/') { io(std::fs::create_dir_all(&dst), &dst)?; continue; }
@@ -357,15 +374,22 @@ fn unzip(src: &Path, root: Option<&str>, only: &[String], to: &Path) -> R<Vec<(S
         times.push((rel.clone(), zip_time(&z, rec)));
         n += 1;
     }
-    if let Some(o) = only.iter().find(|o| !to.join(o).exists()) { return Err(format!("{}: files: {o} is not in the archive", src.display())); }
+    if let Some(o) = only.iter().find(|o| if files { !times.iter().any(|(t, _)| t.eq_ignore_ascii_case(o)) } else { !to.join(o).exists() }) { return Err(format!("{}: files: {o} is not {} the archive", src.display(), if files { "a file of" } else { "in" })); }
     if n == 0 { return Err(format!("{}: no files{}", src.display(), root.map(|r| format!(" under {r}/")).unwrap_or_default())); }
     Ok(times)
 }
-/// extract = "wise": a Wise installer (or a zip around one: its one .exe), its files to the app's folder; with
-/// [[extract]] installshield, the InstallShield setup among them is read instead and its file groups go where the
-/// recipe says
+/// extract = "wise": a Wise installer (or a zip around one: its one .exe), its files to the app's folder;
+/// extract = "installshield-setup": an InstallShield setup program, its files to the app's folder, those of its Disk1
+/// folder without it. With [[extract]] installshield, the InstallShield setup among them is read instead and its file
+/// groups go where the recipe says
 fn unwise(r: &Recipe, src: &Path, tmp: &Path) -> R<()> {
     let mut exe = io(std::fs::read(src), src)?;
+    if r.source.extract == "installshield-setup" {
+        let files = crate::installers::installshield_setup(&exe).map_err(|e| format!("{}: {e}", src.display()))?;
+        // (where they are in the program: hundreds of MB, held once)
+        let files: Vec<(String, &[u8])> = files.into_iter().map(|(rel, at)| (if rel.get(..6).is_some_and(|d| d.eq_ignore_ascii_case("Disk1/")) { rel[6..].to_string() } else { rel }, &exe[at])).collect();
+        return place_setup(r, src, tmp, &files);
+    }
     if exe.starts_with(b"PK\x03\x04") {
         let z = tmp.join("zip");
         unzip(src, None, &[], &z)?;
@@ -377,40 +401,44 @@ fn unwise(r: &Recipe, src: &Path, tmp: &Path) -> R<()> {
     }
     let files = crate::installers::wise(&exe).map_err(|e| format!("{}: {e}", src.display()))?;
     drop(exe);
+    place_setup(r, src, tmp, &files.iter().map(|(rel, d)| (rel.clone(), d.as_slice())).collect::<Vec<_>>())
+}
+/// An installer's files (wise, installshield-setup) to the app's folder, or, with [[extract]] installshield, the
+/// file groups of the InstallShield setup among them
+fn place_setup<'a>(r: &Recipe, src: &Path, tmp: &Path, files: &[(String, &'a [u8])]) -> R<()> {
     let app = tmp.join("app");
-    let write = |rel: &str, data: &[u8]| -> R<()> {
+    let create = |rel: &str| -> R<std::fs::File> {
         let dst = app.join(rel);
         if let Some(p) = dst.parent() { io(std::fs::create_dir_all(p), p)?; }
-        io(std::fs::write(&dst, data), &dst)
+        io(std::fs::File::create(&dst), &dst)
     };
     let Some(groups) = &r.source.installshield else {
-        for (rel, data) in &files { write(rel, data)?; }
+        for (rel, data) in files { io(std::io::Write::write_all(&mut create(rel)?, data), &app.join(rel))?; }
         return Ok(());
     };
-    let find = |n: &str| files.iter().find(|(rel, _)| rel.eq_ignore_ascii_case(n)).map(|(_, d)| d);
+    let find = |n: &str| files.iter().find(|(rel, _)| rel.eq_ignore_ascii_case(n)).map(|(_, d)| *d);
     let hdr = find("data1.hdr").ok_or(format!("{}: [[extract]] installshield, but the installer has no data1.hdr", src.display()))?;
-    let vol = |n: u16| -> R<Vec<u8>> { find(&format!("data{n}.cab")).cloned().ok_or(format!("the installer has no data{n}.cab")) };
-    let loose = |n: &str, size: usize| -> R<Vec<u8>> {
+    let vol = |n: u16| -> R<&'a [u8]> { find(&format!("data{n}.cab")).ok_or(format!("the installer has no data{n}.cab")) };
+    let loose = |n: &str, size: usize| -> R<&'a [u8]> {
         // by name: the size the file table gives such a file is not always the size of the file the setup finds
         let m: Vec<_> = files.iter().filter(|(rel, _)| rel.rsplit('/').next().unwrap().eq_ignore_ascii_case(n)).collect();
         let exact: Vec<_> = m.iter().filter(|(_, d)| d.len() == size).collect();
         match (m.as_slice(), exact.as_slice()) {
-            (_, [(_, d)]) | ([(_, d)], _) => Ok(d.clone()),
+            (_, [(_, d)]) | ([(_, d)], _) => Ok(d),
             ([], _) => Err(format!("{n}: a file the setup copies from beside itself, and the installer has none of that name")),
             _ => Err(format!("{n}: the installer has {} files of that name", m.len())),
         }
     };
-    let is = crate::installers::installshield(hdr, &vol, &loose, &|g| groups.get(g).map(|t| t != "-").unwrap_or(true)).map_err(|e| format!("{}: InstallShield: {e}", src.display()))?;
-    let mut unknown = std::collections::BTreeSet::new();
-    for f in &is {
-        let Some(to) = groups.get(&f.group) else { unknown.insert(f.group.clone()); continue };
-        if to == "-" { continue; }
+    let mut unknown = BTreeSet::new();
+    crate::installers::installshield(hdr, &vol, &loose, &mut |f| {
+        let Some(to) = groups.get(&f.group) else { unknown.insert(f.group.clone()); return Ok(None) };
+        if to == "-" { return Ok(None); }
         let mut rel = to.replace('\\', "/");
         for part in [f.dir.as_str(), f.name.as_str()] { if part.is_empty() { continue; } if !rel.is_empty() { rel.push('/'); } rel.push_str(part); }
         let rel = rel.replace('\\', "/");
-        if rel.split('/').any(|p| p.is_empty() || p == ".." || p == "." || p.contains(':')) { return Err(format!("InstallShield: {}: a path that leaves the app's folder", f.name)); }
-        write(&rel, &f.data)?;
-    }
+        if rel.split('/').any(|p| p.is_empty() || p == ".." || p == "." || p.contains(':')) { return Err(format!("{}: a path that leaves the app's folder", f.name)); }
+        create(&rel).map(Some)
+    }).map_err(|e| format!("{}: InstallShield: {e}", src.display()))?;
     if !unknown.is_empty() { return Err(format!("{}: InstallShield file groups the recipe does not place: {} (say where each goes in the installshield step's groups, \"-\" for none)", src.display(), unknown.into_iter().map(|g| format!("\"{g}\"")).collect::<Vec<_>>().join(", "))); }
     Ok(())
 }
@@ -425,7 +453,7 @@ fn added(r: &Recipe, with: &[(String, PathBuf)]) -> R<(Vec<(String, PathBuf)>, S
             .map(|f| { say(&format!("input: {} from Steam: {}", a.from, f.path.display())); f.path });
         let dir = bound(with, &a.from).cloned().or_else(|| std::env::var_os(&var).map(PathBuf::from)).or(file).or_else(steam)
             .ok_or(format!("input {0}: say where its folder is: pisco build --input {0}=<folder> (or the environment variable {var})", a.from))?;
-        check_pin(&a.pin, &folder_digest(&dir, Some(&a.files), modes(r))?, &format!("{} ({})", dir.display(), a.from))?;
+        check_pin(&a.pin, &folder_sha(&dir, Some(&a.files), modes(r), &a.pin)?, &format!("{} ({})", dir.display(), a.from))?;
         let to = recipe::drive_path(&a.to)?;
         let list: Vec<_> = io(std::fs::read_dir(&dir), &dir)?.filter_map(|e| e.ok()).collect();
         for f in &a.files {
@@ -442,12 +470,17 @@ fn extract(r: &Recipe, src: &Path, beside: &[(String, PathBuf)], sha: &str, cach
     // added files go into the extraction (the lifter takes the DLLs it finds beside the exe): its key says which
     let (adds, add_key) = added(r, with)?;
     let suffix = if adds.is_empty() { String::new() } else { format!("-add-{}", &oci::sha256(add_key.as_bytes())[..16]) };
-    // a zip step's root and files choose what is taken: they are in the folder's name, as the added files are
-    let only = if r.source.only.is_empty() { String::new() } else { format!("-only-{}", &oci::sha256(format!("{:?}\n{}", r.source.root, r.source.only.join("\n")).as_bytes())[..16]) };
+    // A file selection is in the cache key too. Folder selections used to be checked but not applied: never
+    // reuse those extractions, which can hold a user's settings or key alongside the selected game files.
+    let only = if r.source.extract == "folder" {
+        r.primary.files.as_ref().map(|f| format!("-only-{}", &oci::sha256(f.join("\n").as_bytes())[..16])).unwrap_or_default()
+    } else if r.source.only.is_empty() { String::new() } else { format!("-only-{}", &oci::sha256(format!("{:?}\n{}", r.source.root, r.source.only.join("\n")).as_bytes())[..16]) };
+    // so are an installshield step's groups: they choose which of the setup's files are placed, and where
+    let groups = r.source.installshield.as_ref().map(|g| format!("-groups-{}", &oci::sha256(format!("{g:?}").as_bytes())[..16])).unwrap_or_default();
     // an innosetup step's language chooses a GOG Galaxy installer's files: it is in the folder's name too
     let language = r.source.language.as_deref().unwrap_or(crate::installers::LANGUAGE);
     let lang = if r.source.extract == "innosetup" { format!("-{language}") } else { String::new() };
-    let dir = cache.join("extract").join(format!("{sha}-{}{lang}{only}{suffix}", r.source.extract));
+    let dir = cache.join("extract").join(format!("{sha}-{}{lang}{only}{groups}{suffix}", r.source.extract));
     let t = Instant::now();
     let step = crate::events::step("unpack", json!({ "kind": r.source.extract }));
     // a zip's files' times are kept beside them, in TIMES ("<seconds>\t<path>" a line); an extraction made before
@@ -471,6 +504,15 @@ fn extract(r: &Recipe, src: &Path, beside: &[(String, PathBuf)], sha: &str, cach
             "folder" => { // the folder's files go to the exe's folder ({app}), as they are
                 if !src.is_dir() { return Err(format!("{}: [[extract]] folder wants a folder", src.display())); }
                 let (mut fs, mut ds) = (Vec::new(), Vec::new()); walk_as(src, "", &mut fs, &mut ds, modes(r))?;
+                if let Some(names) = &r.primary.files {
+                    fs = selected(src, names, &fs)?.into_iter().map(|(n, (_, p))| (n.clone(), p.clone())).collect();
+                    let mut parents = BTreeSet::new();
+                    for (rel, _) in &fs {
+                        let mut parent = rel.as_str();
+                        while let Some((p, _)) = parent.rsplit_once('/') { parents.insert(p.to_string()); parent = p; }
+                    }
+                    ds = parents.into_iter().collect();
+                }
                 for d in ds { io(std::fs::create_dir_all(tmp.join("app").join(&d)), &tmp)?; }
                 io(std::fs::create_dir_all(tmp.join("app")), &tmp)?;
                 let mut copied = 0;
@@ -478,12 +520,17 @@ fn extract(r: &Recipe, src: &Path, beside: &[(String, PathBuf)], sha: &str, cach
                     let dst = tmp.join("app").join(&rel);
                     // a link stays a link on a Linux drive (its target as written); a file is linked where the cache is on
                     // the folder's disk (no second copy of an app of gigabytes: links_current), else copied with its mode
-                    match found(&p, modes(r))? { Found::Link(t) => io(symlink(&t, &dst), &dst)?, Found::File(..) => { if std::fs::hard_link(&p, &dst).is_err() { io(std::fs::copy(&p, &dst), &p)?; copied += 1; } } }
+                    match found(&p, modes(r))? { Found::Link(t) => io(symlink(&t, &dst), &dst)?, Found::File(..) => { if std::fs::hard_link(&p, &dst).is_err() {
+                        // (a file there already, as where two names that differ in case are one, is a link to the
+                        // user's own: replaced, never written through)
+                        let _ = std::fs::remove_file(&dst);
+                        io(std::fs::copy(&p, &dst), &p)?; copied += 1;
+                    } } }
                 }
                 if copied > 0 { say(&format!("extract: {copied} files copied (the cache is not on the folder's disk, so they could not be linked)")); }
             }
             "zip" => { times = unzip(src, r.source.root.as_deref(), &r.source.only, &tmp.join("app"))?; }
-            "wise" => unwise(r, src, &tmp)?,
+            "wise" | "installshield-setup" => unwise(r, src, &tmp)?,
             x => return Err(format!("[[extract]] {x}: not a first step")),
         }
         for (guest, host) in &adds {
@@ -519,8 +566,9 @@ fn extract(r: &Recipe, src: &Path, beside: &[(String, PathBuf)], sha: &str, cach
         dirs.push(join("")); for d in ds { dirs.push(join(&d)); }
         for (rel, host) in fs { files.insert(join(&rel), host); }
     }
-    for c in &r.source.cabs { uncab(c, &mut files, &mut dirs, &dir)?; }
-    Ok(Extracted { files, dirs, app_guest, added: add_key.lines().map(String::from).collect(), times, dir })
+    let mut cabinets = false;
+    for c in &r.source.cabs { cabinets |= uncab(c, &mut files, &mut dirs, &dir)?; }
+    Ok(Extracted { cabinets, files, dirs, app_guest, added: add_key.lines().map(String::from).collect(), times, dir })
 }
 /// The file beside a zip's extraction that keeps its files' times
 const TIMES: &str = ".times";
@@ -535,14 +583,15 @@ fn extraction_bytes(ex: &Extracted) -> u64 {
     ex.files.values().filter(|h| h.starts_with(&ex.dir)).filter_map(|h| std::fs::symlink_metadata(h).ok()).filter(|m| m.is_file()).map(|m| m.len()).sum()
 }
 /// Whether a folder's extraction made of links (extract = "folder") is still the folder's: each file that is a link
-/// there is the same file as the folder's (its device and inode). A copy (the cache on another disk) is not checked
+/// there is the same file as the folder's (its device and inode), which may spell its name in another case (selected).
+/// A copy (the cache on another disk) is not checked
 #[cfg(unix)]
 fn links_current(app: &Path, src: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     let (mut fs, mut ds) = (Vec::new(), Vec::new());
     if walk_as(app, "", &mut fs, &mut ds, true).is_err() { return false; }
     fs.iter().all(|(rel, p)| match std::fs::symlink_metadata(p) {
-        Ok(m) if m.is_file() && m.nlink() > 1 => std::fs::symlink_metadata(src.join(rel)).is_ok_and(|o| o.dev() == m.dev() && o.ino() == m.ino()),
+        Ok(m) if m.is_file() && m.nlink() > 1 => [Some(src.join(rel)), find_ci(src, rel)].into_iter().flatten().any(|p| std::fs::symlink_metadata(p).is_ok_and(|o| o.dev() == m.dev() && o.ino() == m.ino())),
         Ok(_) => true,
         Err(_) => false,
     })
@@ -550,10 +599,10 @@ fn links_current(app: &Path, src: &Path) -> bool {
 #[cfg(not(unix))]
 fn links_current(_: &Path, _: &Path) -> bool { true }
 /// What read this recipe's installers (the config's build.tools: provenance, not identity): the readers inside pisco
-fn tool_versions(r: &Recipe) -> serde_json::Value {
+fn tool_versions(r: &Recipe, ex: &Extracted) -> serde_json::Value {
     let mut m = serde_json::Map::new();
     if r.source.extract == "innosetup" { m.insert("innosetup".into(), json!(format!("pisco {} (the inno crate {})", crate::kit::VERSION, crate::installers::INNO))); }
-    if !r.source.cabs.is_empty() { m.insert("cab".into(), json!(format!("pisco {} (the cab crate {})", crate::kit::VERSION, crate::installers::CAB))); }
+    if ex.cabinets { m.insert("cab".into(), json!(format!("pisco {} (the cab crate {})", crate::kit::VERSION, crate::installers::CAB))); }
     serde_json::Value::Object(m)
 }
 /// recipe.lock (docs/spec/recipe.md#the-lock): checked when it is there; written with --lock, for a recipe whose
@@ -576,31 +625,37 @@ fn lock(r: &Recipe, tree: &str, files: usize, write: bool) -> R<()> {
     say(&format!("lock: the app's files are the lock's ({want})"));
     Ok(())
 }
-/// [[extract]] cab: files taken out of a cabinet the installer carries (read inside pisco: installers::cab), once per
-/// cabinet and list, into a folder of their own beside the extraction's
-fn uncab(c: &recipe::Cab, files: &mut BTreeMap<String, PathBuf>, dirs: &mut Vec<String>, extracted: &Path) -> R<()> {
+/// [[extract]] cab: files taken out of a cabinet the installer carries (read inside pisco: installers::cab), or out of
+/// a zip archive it carries (an id Tech pack), once per archive and list, into a folder of their own beside the
+/// extraction's. Whether it was a cabinet
+fn uncab(c: &recipe::Cab, files: &mut BTreeMap<String, PathBuf>, dirs: &mut Vec<String>, extracted: &Path) -> R<bool> {
     let cab_guest = recipe::drive_path(&c.cab)?;
     let to = recipe::drive_path(&c.to)?;
     let cab = files.iter().find(|(g, _)| g.eq_ignore_ascii_case(&cab_guest)).map(|x| x.1.clone()).ok_or(format!("[[extract]] cab {}: not among the installer's files", c.cab))?;
     let key = oci::sha256(format!("{cab_guest}\n{}\n", c.files.join("\n")).as_bytes());
     let mut name = extracted.as_os_str().to_owned(); name.push(format!("-cab-{}", &key[..16]));
     let dir = PathBuf::from(name);
+    let wanted: Vec<String> = c.files.iter().map(|f| f.replace('\\', "/")).collect();
+    // a zip archive placed by an earlier step (an id Tech pack, .pk3 / .pk4) is read as the zip step reads one
+    let mut head = [0u8; 4];
+    let zip = std::fs::File::open(&cab).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head)).is_ok() && head == *b"PK\x03\x04";
     if !dir.is_dir() {
         let step = crate::events::step("unpack", json!({ "kind": "cab" }));
         let tmp = tmp_name(&dir); let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
-        crate::installers::cab(&cab, &c.files, &tmp).map_err(|e| format!("[[extract]] cab {}: {e}", c.cab))?;
+        if zip { unzip_as(&cab, None, &wanted, true, &tmp).map_err(|e| format!("[[extract]] cab {}: {e}", c.cab))?; }
+        else { crate::installers::cab(&cab, &wanted, &tmp).map_err(|e| format!("[[extract]] cab {}: {e}", c.cab))?; }
         publish(&tmp, &dir)?;
         say(&format!("extract: {} from {}", c.files.join(" "), c.cab));
         step.done();
     }
-    for f in &c.files {
-        let host = io(std::fs::read_dir(&dir), &dir)?.filter_map(|e| e.ok()).find(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(f)).map(|e| e.path())
-            .ok_or(format!("[[extract]] cab {f}: not in {}", c.cab))?;
-        let n = host.file_name().unwrap().to_string_lossy().into_owned();
+    for f in &wanted {
+        // by the archive's name for it, in the archive's folders
+        let host = find_ci(&dir, f).filter(|p| p.is_file()).ok_or(format!("[[extract]] cab {f}: not a file of {}", c.cab))?;
+        let n = host.strip_prefix(&dir).unwrap().to_string_lossy().into_owned();
         files.insert(if to.is_empty() { n } else { format!("{to}/{n}") }, host);
     }
     if !dirs.contains(&to) { dirs.push(to); }
-    Ok(())
+    Ok(!zip)
 }
 /// The extracted files of {app} against another copy of the same installation (a Wine prefix's)
 fn compare(ex: &Extracted, other: &Path) -> R<()> {
@@ -752,7 +807,11 @@ fn lift(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, run: &d
     let mut loads: Vec<String> = Vec::new();
     for l in &r.load {
         let rel = l.replace('\\', "/");
-        let host = find_ci(dir, &rel).ok_or(format!("[code] load: {l}: not in the app's folder"))?;
+        // by its path on the drive first: a file a cab step placed is kept beside the extraction, not in the exe's folder
+        let exe_dir = recipe::drive_path(&r.exe)?.rsplit_once('/').map(|x| x.0.to_string()).unwrap_or_default();
+        let guest = if exe_dir.is_empty() { rel.clone() } else { format!("{exe_dir}/{rel}") };
+        let placed = ex.files.iter().find(|(g, _)| g.eq_ignore_ascii_case(&guest)).map(|(_, h)| h.clone());
+        let host = placed.or_else(|| find_ci(dir, &rel)).ok_or(format!("[code] load: {l}: not in the app's folder"))?;
         loads.extend(["--load".into(), format!("{}={rel}", host.display())]);
         images.push((rel.to_ascii_lowercase(), host));
     }
@@ -941,7 +1000,7 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
     let check = crate::events::step("check", json!({ "input": r.primary.id }));
     let sha = if r.primary.folder {
         if !src.is_dir() { return Err(format!("{}: input {} is a folder", src.display(), r.primary.id)); }
-        folder_digest(&src, r.primary.files.as_deref(), modes(&r))?
+        folder_sha(&src, r.primary.files.as_deref(), modes(&r), &r.primary.pin)?
     } else { crate::toolchain::sha256_file(&src)? };
     check_pin(&r.primary.pin, &sha, &format!("{} ({})", src.display(), r.primary.id))?;
     let beside = beside_files(&r.primary, &src, o.keep_inputs)?;
@@ -1155,7 +1214,7 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
         "permissions": if r.network { json!({ "network": true }) } else { serde_json::Value::Null },
         "programs": if program_map.is_empty() { serde_json::Value::Null } else { json!(program_map) },
         "source": { "sha256": sha, "extract": r.source.extract, "added": ex.added },
-        "build": { "lift": lifted.key, "lifter": t.lifter_hash, "clang": t.clang_version, "opt": r.opt, "runtime_opt": base.opt, "tools": tool_versions(&r),
+        "build": { "lift": lifted.key, "lifter": t.lifter_hash, "clang": t.clang_version, "opt": r.opt, "runtime_opt": base.opt, "tools": tool_versions(&r, &ex),
         },
     });
     // (a 64-bit memory: said only for such an image, as above. The high heap is this builder's own)
@@ -1450,6 +1509,143 @@ fn placeholders(tree: &mut Tree, base: &Base, dlls: &[String], from: &str) {
 #[cfg(test)]
 mod tests {
     use super::unzip;
+    /// a recipe of `d` whose input is a folder of it, `source`, with `files`
+    fn folder_recipe(d: &std::path::Path, files: &str) -> super::R<super::Recipe> {
+        std::fs::write(d.join("recipe.toml"), format!(r#"
+schema = 1
+name = "folder-selection"
+from = "base/windows-x86:1"
+[[input]]
+id = "game"
+kind = "folder"
+file = "source"
+files = {files}
+unpinned = "synthetic files made by this test"
+[[extract]]
+kind = "folder"
+input = "game"
+app = 'C:\Game'
+[run]
+exe = 'C:\Game\Game.exe'
+"#)).unwrap();
+        crate::recipe::load_recipe(d)
+    }
+    #[test]
+    fn folder_selection_leaves_personal_files_out() {
+        use std::os::unix::fs::MetadataExt;
+        let d = tmp("folder-selection");
+        let src = d.join("source"); let cache = d.join("cache");
+        std::fs::create_dir_all(src.join("Base")).unwrap();
+        std::fs::create_dir_all(src.join("saves/empty")).unwrap();
+        for (name, bytes) in [("Game.exe", "program"), ("Base/Pak.dat", "game data"), ("Base/game.key", "personal"), ("saves/one.sav", "save")] {
+            std::fs::write(src.join(name), bytes).unwrap();
+        }
+        let r = folder_recipe(&d, r#"["game.exe", 'base\pak.dat']"#).unwrap();
+        let files = r.primary.files.as_deref();
+        let sha = super::folder_digest(&src, files, false).unwrap();
+        // The old builder cached the whole folder under the selected files' digest. The new extraction must
+        // ignore that cache, match names without regard to case, and keep only the selected files' parents.
+        let old = cache.join("extract").join(format!("{sha}-folder"));
+        std::fs::create_dir_all(old.join("app")).unwrap();
+        std::fs::write(old.join("app/game.key"), "personal").unwrap();
+        let ex = super::extract(&r, &src, &[], &sha, &cache, &[]).unwrap();
+        assert_ne!(ex.dir, old);
+        // by the recipe's names: the folder's may be in another case
+        assert_eq!(ex.files.keys().map(String::as_str).collect::<Vec<_>>(), ["Game/base/pak.dat", "Game/game.exe"]);
+        assert_eq!(ex.dirs, ["Game", "Game/base"]);
+        assert_eq!(std::fs::read(&ex.files["Game/base/pak.dat"]).unwrap(), b"game data");
+        std::fs::write(src.join("Base/game.key"), "changed personal value").unwrap();
+        assert_eq!(sha, super::folder_digest(&src, files, false).unwrap());
+        // the extraction's links are still the folder's files: it is not made again
+        let made = std::fs::metadata(&ex.dir).unwrap().ino();
+        let again = super::extract(&r, &src, &[], &sha, &cache, &[]).unwrap();
+        assert_eq!(again.files.keys().collect::<Vec<_>>(), ex.files.keys().collect::<Vec<_>>());
+        assert_eq!(std::fs::metadata(&again.dir).unwrap().ino(), made);
+        // a copy with the names in another case is the same input; a pin over the folder's own names still holds
+        let other = d.join("other"); std::fs::create_dir_all(other.join("BASE")).unwrap();
+        std::fs::write(other.join("GAME.EXE"), "program").unwrap(); std::fs::write(other.join("BASE/PAK.DAT"), "game data").unwrap();
+        assert_eq!(sha, super::folder_digest(&other, files, false).unwrap());
+        let own = super::folder_digest(&other, None, false).unwrap();
+        let line = |n: &str, s: &str| (n.to_string(), 'f', super::oci::sha256(s.as_bytes()));
+        let by_disk = super::oci::tree_digest(&[line("BASE/PAK.DAT", "game data"), line("GAME.EXE", "program")]);
+        let pin = |s: &str| super::Pin::Sha256(vec![s.to_string()]);
+        assert_eq!(super::folder_sha(&other, files, false, &pin(&by_disk)).unwrap(), by_disk);
+        for p in [pin(&sha), pin(&own)] { assert_eq!(super::folder_sha(&other, files, false, &p).unwrap(), sha); }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    #[test]
+    fn a_folders_file_is_never_written_through() {
+        let d = tmp("folder-twice");
+        let src = d.join("source"); std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("Game.exe"), "the user's own").unwrap();
+        for (files, why) in [(r#"["Game.exe", "game.exe"]"#, "named twice"), (r#"["../x"]"#, "not a path below"), (r#"["/x"]"#, "not a path below")] {
+            assert!(folder_recipe(&d, files).err().unwrap().contains(why), "{files}");
+        }
+        // two files of one name in the extraction (as on a Mac, where Base and base are one folder)
+        let mut r = folder_recipe(&d, r#"["Game.exe"]"#).unwrap();
+        r.primary.files = Some(vec!["Game.exe".into(), "Game.exe".into()]);
+        let ex = super::extract(&r, &src, &[], "0", &d.join("cache"), &[]).unwrap();
+        assert_eq!(std::fs::read(src.join("Game.exe")).unwrap(), b"the user's own");
+        assert_eq!(std::fs::read(&ex.files["Game/Game.exe"]).unwrap(), b"the user's own");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    // an InstallShield setup program made here: its file groups go where the recipe says, and other groups are another
+    // extraction, not the one in the cache
+    #[test]
+    fn installshield_groups_choose_the_extraction() {
+        use crate::installers::tests::{cabinet_set, setup_program};
+        let d = tmp("installshield");
+        let pak: Vec<u8> = (0..100_000u32).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect();   // four chunks
+        let (hdr, cab) = cabinet_set(&[("Program", "game.exe", b"MZ"), ("Data", "pak.dat", &pak)]);
+        let mut setup = setup_program(&[("data1.hdr", &hdr), ("data1.cab", &cab)]);
+        let at = setup.windows(15).position(|w| w == b"Disk1\\data1.cab").unwrap(); setup[at..at + 5].copy_from_slice(b"DISK1");
+        std::fs::write(d.join("setup.exe"), setup).unwrap();
+        let unpack = |groups: &str| {
+            std::fs::write(d.join("recipe.toml"), format!(r#"
+schema = 1
+name = "installshield"
+from = "base/windows-x86:1"
+[[input]]
+id = "installer"
+file = "setup.exe"
+unpinned = "made by this test"
+[[extract]]
+kind = "installshield-setup"
+input = "installer"
+app = 'C:\Game'
+{groups}
+[run]
+exe = 'C:\Game\game.exe'
+"#)).unwrap();
+            let r = crate::recipe::load_recipe(&d).unwrap();
+            super::extract(&r, &d.join("setup.exe"), &[], "0", &d.join("cache"), &[]).map(|ex| ex.files.into_iter().map(|(n, p)| (n, std::fs::read(p).unwrap())).collect::<Vec<_>>())
+        };
+        let step = |groups: &str| format!("[[extract]]\nkind = \"installshield\"\ngroups = {groups}");
+        let game = ("Game/game.exe".to_string(), b"MZ".to_vec());
+        assert_eq!(unpack(&step("{ Program = '', Data = 'base' }")).unwrap(), [("Game/base/pak.dat".to_string(), pak), game.clone()]);
+        assert_eq!(unpack(&step("{ Program = '', Data = '-' }")).unwrap(), [game]);
+        assert_eq!(unpack("").unwrap(), [("Game/data1.cab".to_string(), cab), ("Game/data1.hdr".to_string(), hdr)]);
+        assert!(unpack(&step("{ Program = '' }")).unwrap_err().contains("does not place: \"Data\""));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    #[test]
+    fn cab_step_reads_a_pack() {
+        let d = tmp("cabzip");
+        std::fs::write(d.join("g.pk4"), zip(&[("Game.dll", b"MZ", true), ("maps/", b"", false), ("maps/One.map", b"one", false), ("maps/two.map", b"two", false)])).unwrap();
+        let take = |f: &str| {
+            let mut files = std::collections::BTreeMap::from([("Game/g.pk4".to_string(), d.join("g.pk4"))]);
+            let c = crate::recipe::Cab { cab: r"C:\game\G.pk4".into(), files: vec![f.into()], to: r"C:\Game".into() };
+            let cabinet = super::uncab(&c, &mut files, &mut vec![], &d.join("ex"))?;
+            assert!(!cabinet);
+            files.remove("Game/g.pk4");
+            Ok::<_, String>(files.into_iter().map(|(n, p)| (n, std::fs::read(p).unwrap())).collect::<Vec<_>>())
+        };
+        // found without regard to case, as in a cabinet, and placed as the archive has them
+        assert_eq!(take("game.dll").unwrap(), [("Game/Game.dll".to_string(), b"MZ".to_vec())]);
+        assert_eq!(take(r"maps\one.map").unwrap(), [("Game/maps/One.map".to_string(), b"one".to_vec())]);
+        for f in ["no.dll", "maps", "one.map"] { let e = take(f).unwrap_err(); assert!(e.contains(&format!("{f} is not a file of the archive")), "{e}"); }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
     // a zip of (name, data, deflate?) built here: local headers, the central directory, its end record
     fn zip(entries: &[(&str, &[u8], bool)]) -> Vec<u8> {
         zip_timed(&entries.iter().map(|&(n, d, z)| (n, d, z, 0u16, 0u16, Vec::new())).collect::<Vec<_>>())

@@ -11,6 +11,9 @@ import { parseToml } from './toml.mjs';
 // the bases the bundle's kit carries the runtime of and the page builds for
 export const TAB_BASES = ['windows-x86', 'windows-x64', 'ps5', 'atari-2600', 'atari-800xl'];
 
+// apps the rules below would let through, and why the page does not build them all the same
+const NOT_IN_A_TAB = { 'prey-demo': '8 files of C of 13 to 16 MB: 75 minutes natively, two compilers at a time in 8 GB (docs/prey-demo.md)' };
+
 // why the page does not build it (a list of reasons), or [] when it does
 export function whyNot(recipe) {
   const why = [], platform = /^base\/([a-z0-9-]+):/.exec(recipe.from ?? '')?.[1];
@@ -28,6 +31,7 @@ export function whyNot(recipe) {
   if ((recipe.shaders?.translate ?? []).length) why.push('[shaders] translate');
   if (recipe.hints?.pisco?.width === 'wasm64') why.push('width = "wasm64"');
   if ((recipe.extract ?? []).some((e) => e.kind === 'copy')) why.push('a copy step');
+  if (Object.hasOwn(NOT_IN_A_TAB, recipe.name)) why.push(NOT_IN_A_TAB[recipe.name]);
   return why;
 }
 export const inTab = (recipe) => whyNot(recipe).length === 0;

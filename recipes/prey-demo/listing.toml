@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "game"
+title = "Prey"
+subtitle = "demo"
+year = 2006
+maker = "Human Head Studios"
+publisher = "2K Games"
+blurb = "The demo of a 2006 shooter on Doom 3's engine: its first levels and two multiplayer maps."
+about = """
+The demo of a first-person shooter of 2006, on a derivative of id Software's Doom 3 engine. Its menu and its first
+level run. They have not been compared with the demo under Wine yet, but by eye.
+
+We may not give it to you. If you have the demo's download, PISCO checks it on your computer and builds it there.
+The file never leaves your computer.
+"""
+devices = ["keyboard", "mouse"]
+saves = "Its settings and saves are kept in this browser; with pisco, on your computer."
+
+[get.installer]
+how = "Your copy of the demo's download, prey_demo.exe (470.8 MB), as game sites have kept it since 2006."
+
+# How the launcher draws its title card (docs/spec/catalogue.md#card): a gradient, the title's ink and type, a motif.
+[card]
+colours = ["#1c3550", "#05080f"]
+ink = "#cfe6ff"
+motif = "moon"
+face = "wide"
