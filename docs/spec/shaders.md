@@ -192,6 +192,24 @@ worked out:
 
 The log names each kind once, with the shader, the slot and the view as the program made it.
 
+## A buffer a draw's shader writes
+
+A pixel shader may write buffers (`u<n>`), and the next draw into the same targets may read them: through a view, as a
+vertex or index buffer, or as an indirect draw's arguments. Direct3D runs the draws in order. WebGPU takes a render
+pass as one use of each buffer, and refuses every command of a list in which a pass both writes and reads one.
+
+- **The pass is cut.** Where a draw reads a buffer that an earlier draw of the pass wrote, or writes one that was read,
+  the host ends the render pass and goes on in a new one, which loads the targets. It also ends the pass open at the
+  first write of a buffer by a draw. Draws that only read it, or only write it, stay in one pass.
+- **Written and read in one draw.** A buffer bound at `u<n>` of the draw or dispatch and at `t<m>` too: the read view
+  reads zeros, and the log names the shader and both registers once. Direct3D 11 takes the read view away as soon as
+  the buffer is bound to be written, and its slot stays empty until the app sets it again; here it is only empty for
+  the draws and dispatches that have both. Not done: a buffer that one draw both writes and takes vertices, indices or
+  arguments from. WebGPU refuses that list.
+- **Nothing bound.** An empty `t<n>` reads zeros, also after a shader has stored something at an empty `u<n>`.
+
+`tests/run.sh d3d11writes d3d11writesgfx` checks it.
+
 ## Typed buffers
 
 A typed buffer (`Buffer<float>`, `RWBuffer<uint4>`) says in the shader only whether its elements are floats or
