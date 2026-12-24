@@ -9,7 +9,8 @@
 //   fits     the same file opened with room for it
 //   grow     a file written a MiB at a time, and a write refused at an offset
 //   temp     files written and deleted, each under a new name
-//   kept     what the host is told to keep: a file renamed onto its own name, a folder renamed with a kept file in it
+//   kept     what the host is told to keep: a file renamed onto its own name, a folder renamed with a kept file in it;
+//            a folder with an open file below it and a drive's root, which are not renamed or removed
 #include "rt.h"
 #include "vfs.h"
 #include <stdio.h>
@@ -115,6 +116,8 @@ int main(int argc, char **argv) {
     int w = put("S:\\a.dat", "another"); u32 e1 = vfs_rename("S:\\a.dat", "S:\\small.sav", 0), e2 = vfs_rename("S:\\a.dat", "S:\\small.sav", 1);
     printf("  S:\\a.dat written: error %d; renamed onto S:\\small.sav, not replacing: error %u; replacing: error %u\n", w, e1, e2);
     show("S:\\small.sav"); show("S:\\a.dat");
+    VFile *k = vfs_open("S:\\profile\\slot1.sav", 0x80000000u, 3, &e); e2 = vfs_rename("S:\\profile", "S:\\player", 0); char kb[16] = {0}; s64 kn = k ? vfs_read(k, kb, 15) : -1; if (k) vfs_close(k);
+    printf("  the folder S:\\profile renamed while slot1.sav, kept in it, is open for reading: error %u; that handle then reads %lld bytes \"%s\"\n", e2, kn, kb);
     e1 = vfs_mkdir("S:\\profile\\notes"); w = put("S:\\profile\\notes\\n.txt", "a note"); e = vfs_rename("S:\\profile", "S:\\player", 0);
     printf("  the folder S:\\profile, with slot1.sav kept in it and notes\\n.txt written now (error %u, %d), renamed S:\\player: error %u\n", e1, w, e);
     show("S:\\player"); show("S:\\player\\slot1.sav"); show("S:\\player\\notes\\n.txt"); show("S:\\profile"); show("S:\\profile\\slot1.sav"); show("S:\\profile\\notes\\n.txt");
@@ -124,8 +127,10 @@ int main(int argc, char **argv) {
     e1 = vfs_rename("T:\\f", "T:\\player", 1); e2 = vfs_rename("T:\\player\\slot1.sav", "T:\\f", 1);
     printf("  T:\\f renamed onto the folder T:\\player, replacing: error %u; T:\\player\\slot1.sav onto the folder T:\\f, replacing: error %u\n", e1, e2);
     e = vfs_rename("T:\\player", "T:\\player\\notes\\player", 0); printf("  T:\\player renamed into itself: error %u\n", e);
-    VFile *f = vfs_open("T:\\player\\notes\\n.txt", 0xC0000000u, 3, &e); e1 = vfs_rename("T:\\player", "T:\\q", 0); if (f) vfs_close(f); e2 = vfs_rename("T:\\player", "T:\\q", 0);
-    printf("  T:\\player renamed T:\\q with a file in it open for writing: error %u; with it closed: error %u\n", e1, e2); show("T:\\q\\notes\\n.txt");
+    VFile *f = vfs_open("T:\\player\\notes\\n.txt", 0xC0000000u, 3, &e); e1 = vfs_rename("T:\\player", "T:\\q", 0); if (f) vfs_close(f);
+    f = vfs_open("T:\\player\\notes\\n.txt", 0x80000000u, 3, &e); e2 = vfs_rename("T:\\player", "T:\\q", 0); char rb[16] = {0}; s64 rn = f ? vfs_read(f, rb, 15) : -1; if (f) vfs_close(f);
+    u32 closed = vfs_rename("T:\\player", "T:\\q", 0);
+    printf("  T:\\player renamed T:\\q with a file below it open for writing: error %u; open for reading: error %u, and that handle then reads %lld bytes \"%s\"; with it closed: error %u\n", e1, e2, rn, rb, closed); show("T:\\q\\notes\\n.txt");
     e = vfs_chdir("T:\\q\\notes"); e1 = vfs_rename("T:\\q", "T:\\r", 0); e2 = vfs_remove("T:\\q\\notes", 1);
     printf("  SetCurrentDirectory(T:\\q\\notes): %u; T:\\q renamed: error %u; T:\\q\\notes removed: error %u\n", e, e1, e2);
     e = vfs_chdir("T:\\"); e1 = vfs_remove("T:\\q", 1); printf("  SetCurrentDirectory(T:\\): %u; T:\\q removed with what it holds: error %u\n", e, e1);
@@ -133,6 +138,8 @@ int main(int argc, char **argv) {
     printf("  its file, its folder, its other file, then T:\\q: error %u, %u, %u, %u\n", e, e1, e2, e3); show("T:\\q");
     e = vfs_remove("C:\\title\\data", 1); printf("  the folder C:\\title\\data, which holds a file of the app's own, removed: error %u\n", e);
     e = vfs_remove("C:\\title\\data\\a.txt", 0); e1 = vfs_remove("C:\\title\\data", 1); printf("  that file deleted: error %u; then the folder: error %u\n", e, e1); show("C:\\title\\data");
+    w = put("X:\\one.txt", "here"); e = vfs_remove("X:\\", 1); vfs_remove("X:\\one.txt", 0); e1 = vfs_remove("X:\\", 1); e2 = vfs_rename("X:\\", "S:\\moved", 0); w = put("X:\\two.txt", "here");
+    printf("  X:\\, a drive's root, removed with a file in it: error %u; with nothing in it: error %u; renamed S:\\moved: error %u; X:\\ is then %s; a file made there: error %d\n", e, e1, e2, what("X:\\"), w);
   } else { printf("no case %s\n", c); return 1; }
   return 0;
 }

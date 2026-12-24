@@ -24,8 +24,8 @@ u32 vfs_mkdir(const char *path);
 u32 vfs_chdir(const char *path);                      // the current folder, where relative names start
 void vfs_cwd(char *out, size_t cap);                  // its name, as the app sees it ("C:\\title" at the start)
 int vfs_full(const char *in, char *out, size_t cap);  // a name in full (GetFullPathName); 0: it does not fit
-u32 vfs_remove(const char *path, int dir);            // a folder: not the current one (32), not one that holds something (145)
-u32 vfs_rename(const char *from, const char *to, int replace);   // a folder with what the app wrote below it
+u32 vfs_remove(const char *path, int dir);            // a folder: not the current one (32), not one that holds something (145), not a drive's root (5)
+u32 vfs_rename(const char *from, const char *to, int replace);   // a folder with what the app wrote below it; not with a file open below it, nor a drive's root (5)
 u32 vfs_rename_open(VFile *f, const char *to, int replace);      // an open file by its handle, which is the renamed file's then
 void vfs_close_delete(VFile *f);                      // closes a file that goes with its handle (delete on close)
 u32 vfs_copy(const char *from, const char *to, int fail_if_exists);   // CopyFile: 0 or the error; not onto itself (32)

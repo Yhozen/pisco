@@ -104,6 +104,7 @@ kept: what the host is told to keep
   S:\a.dat written: error 0; renamed onto S:\small.sav, not replacing: error 183; replacing: error 0
     S:\small.sav: a file, 7 bytes "another"
     S:\a.dat: not there
+  the folder S:\profile renamed while slot1.sav, kept in it, is open for reading: error 5; that handle then reads 8 bytes "slot one"
   host: keep pls/profile/notes/n.txt, 6 bytes "a note"
   host: forget pls/profile/slot1.sav
   host: keep pls/player/slot1.sav, 8 bytes "slot one"
@@ -129,7 +130,7 @@ kept: what the host is told to keep
     T:\f: a folder
   T:\f renamed onto the folder T:\player, replacing: error 5; T:\player\slot1.sav onto the folder T:\f, replacing: error 5
   T:\player renamed into itself: error 5
-  T:\player renamed T:\q with a file in it open for writing: error 5; with it closed: error 0
+  T:\player renamed T:\q with a file below it open for writing: error 5; open for reading: error 5, and that handle then reads 6 bytes "a note"; with it closed: error 0
     T:\q\notes\n.txt: a file, 6 bytes "a note"
   SetCurrentDirectory(T:\q\notes): 0; T:\q renamed: error 32; T:\q\notes removed: error 32
   SetCurrentDirectory(T:\): 0; T:\q removed with what it holds: error 145
@@ -138,3 +139,4 @@ kept: what the host is told to keep
   the folder C:\title\data, which holds a file of the app's own, removed: error 145
   that file deleted: error 0; then the folder: error 0
     C:\title\data: not there
+  X:\, a drive's root, removed with a file in it: error 145; with nothing in it: error 5; renamed S:\moved: error 5; X:\ is then a folder; a file made there: error 0

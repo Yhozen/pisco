@@ -226,7 +226,8 @@
 #            not opened for writing, error 8, and the host is never asked to copy to no block. A file written a MiB
 #            at a time until there is no room, and a write refused at an offset. Files written and deleted under new
 #            names. What the host is told to keep and to forget when a file is renamed onto itself and a folder is
-#            renamed with its files. Must print tests/vfs/expected.txt
+#            renamed with its files; a folder with a file open below it, and a drive's root, stay as they are.
+#            Must print tests/vfs/expected.txt
 #   win64    the 64-bit crt64 app in Node against what it printed under Wine (fixtures/crt64/expected.txt): msvcrt.dll's
 #            printf family with its arguments in the call, more than four and doubles among them, and its qsort
 #   win64libs fixtures/win64libs, 64-bit programs (llvm-mingw) that call a library of base/windows-x64 their recipe

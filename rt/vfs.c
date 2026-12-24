@@ -262,8 +262,9 @@ typedef struct { u64 at; u32 len; u8 bytes[KEPT_AHEAD]; } Ahead;
 #define WRITE_APPEND 2   // VFile.write: opened to append alone (1: for writing)
 struct VFile { char path[1024]; int write; Ahead *ahead; u64 pos; VFile *next_open, *prev_open; };
 _Static_assert(sizeof(void *) != 4 || (sizeof(Node) == 48 && sizeof(VFile) == 1048), "a 32-bit app's blocks would move");
-// the files open for writing: the process's end saves them as their closing would (Windows writes what was written)
-static VFile *open_writes;
+// the open files, for reading too: a folder is not renamed while a file below it is open (rename_folder), and the
+// process's end saves those open for writing as their closing would (Windows writes what was written)
+static VFile *open_files;
 VFile *vfs_open(const char *guest, u32 access, u32 disposition, u32 *err) {
   char p[1024]; if (!vfs_path(guest, p, sizeof p)) { *err = 3; return 0; }
   pthread_mutex_lock(&vfs_lock);
@@ -288,18 +289,16 @@ VFile *vfs_open(const char *guest, u32 access, u32 disposition, u32 *err) {
   // "write operations will not overwrite existing data if this flag is specified without FILE_WRITE_DATA"
   if ((access & 4) && !(access & 0x50000002u)) write = WRITE_APPEND;
   VFile *f = calloc(1, sizeof *f); snprintf(f->path, sizeof f->path, "%s", p); f->write = write;
-  if (write) { pthread_mutex_lock(&vfs_lock); f->next_open = open_writes; if (open_writes) open_writes->prev_open = f; open_writes = f; pthread_mutex_unlock(&vfs_lock); }
+  pthread_mutex_lock(&vfs_lock); f->next_open = open_files; if (open_files) open_files->prev_open = f; open_files = f; pthread_mutex_unlock(&vfs_lock);
   return f;
 }
 int vfs_is_dir(VFile *f) { pthread_mutex_lock(&vfs_lock); int k = kind(f->path, 0); pthread_mutex_unlock(&vfs_lock); return k == 2; }
 void vfs_close(VFile *f) {
-  if (f->write) {
-    pthread_mutex_lock(&vfs_lock);
-    if (f->prev_open) f->prev_open->next_open = f->next_open; else open_writes = f->next_open;
-    if (f->next_open) f->next_open->prev_open = f->prev_open;
-    Node *n = persistent(f->path) ? node(f->path) : 0; if (n && !n->gone && !n->dir) host_store_save(f->path, (u32)strlen(f->path), n->data, (u32)n->size);
-    pthread_mutex_unlock(&vfs_lock);
-  }
+  pthread_mutex_lock(&vfs_lock);
+  if (f->prev_open) f->prev_open->next_open = f->next_open; else open_files = f->next_open;
+  if (f->next_open) f->next_open->prev_open = f->prev_open;
+  Node *n = f->write && persistent(f->path) ? node(f->path) : 0; if (n && !n->gone && !n->dir) host_store_save(f->path, (u32)strlen(f->path), n->data, (u32)n->size);
+  pthread_mutex_unlock(&vfs_lock);
   free(f->ahead); free(f);
 }
 // A file the runtime itself keeps with the app's, by the same calls (the registry: rt/windows/registry.c). Its name's
@@ -319,7 +318,7 @@ void rt_own_remove(const char *own) { host_store_remove(own, (u32)strlen(own)); 
 // at the process's end (rt/core.c): what is still open for writing is saved
 void vfs_sync_open(void) {
   pthread_mutex_lock(&vfs_lock);
-  for (VFile *f = open_writes; f; f = f->next_open) { Node *n = persistent(f->path) ? node(f->path) : 0; if (n && !n->gone && !n->dir) host_store_save(f->path, (u32)strlen(f->path), n->data, (u32)n->size); }
+  for (VFile *f = open_files; f; f = f->next_open) { Node *n = f->write && persistent(f->path) ? node(f->path) : 0; if (n && !n->gone && !n->dir) host_store_save(f->path, (u32)strlen(f->path), n->data, (u32)n->size); }
   pthread_mutex_unlock(&vfs_lock);
 }
 // `want` bytes of a kept file at the handle's place (they are there: the caller has cut `want` to the file's size).
@@ -462,7 +461,9 @@ static void held(void *ctx, const char *name, int dir, u64 size) {
 // By a path, for a name and for an open file's (vfs_close_delete). The current folder is not removed (Microsoft, of
 // SetCurrentDirectory: "The current directory for a process is locked while the process is executing. That prevents
 // the directory from being deleted, moved, or renamed"; the error is the one Windows gives, a sharing violation), nor
-// a folder that holds something (RemoveDirectory: "This path must specify an empty directory"; ERROR_DIR_NOT_EMPTY)
+// a folder that holds something (RemoveDirectory: "This path must specify an empty directory"; ERROR_DIR_NOT_EMPTY),
+// nor a drive's root with nothing in it: a root has no node, and one marked gone would take the drive with it, for
+// every file made there after (Windows removes no root; ERROR_ACCESS_DENIED is our choice of error)
 static u32 remove_at(const char *p, int dir) {
   char cwd[1024] = ""; if (dir) cwd_at(cwd, sizeof cwd);
   pthread_mutex_lock(&vfs_lock);
@@ -470,6 +471,7 @@ static u32 remove_at(const char *p, int dir) {
   if (!k) e = 2; else if ((k == 2) != dir) e = dir ? 267 : 5;
   else if (dir && !strcmp(p, cwd)) e = 32;
   else if (dir && (list_at(p, held, &h), h.entries)) e = 145;
+  else if (!strchr(p, '/')) e = 5;
   else {   // (the node stays, to hide a file of the host's; its bytes are given back: a file made again under the name starts with none)
     Node *n = node_new(p); n->gone = 1; n->size = 0; n->kept = 0; free(n->data); n->data = 0; n->cap = 0;
     if (persistent(p) && !dir) host_store_remove(p, (u32)strlen(p));
@@ -481,12 +483,14 @@ u32 vfs_remove(const char *guest, int dir) { char p[1024]; if (!vfs_path(guest, 
 // A folder renamed (vfs_lock held): what the overlay holds below it goes with it, as Windows moves a folder
 // "including its children"; a kept file is forgotten under its old name and kept under the new one. Refused: a folder
 // that holds files of the host's (ERROR_ACCESS_DENIED: they are not the overlay's to move, and are not copied), the
-// current folder or one above it (as remove_at), one with a file open for writing in it, and a folder into itself
+// current folder or one above it (as remove_at), a folder into itself, and one with an open file below it, for
+// reading or for writing (ERROR_ACCESS_DENIED, as Windows is known to answer; not on Microsoft's page): the handle
+// goes by the file's path, which would be no file's after the move
 static u32 rename_folder(const char *a, const char *b, const char *cwd) {
   size_t al = strlen(a), count = 0, room = 0; Node **all = 0; u32 e = 0;
   if (!strncmp(cwd, a, al) && (!cwd[al] || cwd[al] == '/')) return 32;
   if (!strncmp(b, a, al) && b[al] == '/') return 5;
-  for (VFile *f = open_writes; f; f = f->next_open) if (!strncmp(f->path, a, al) && f->path[al] == '/') return 5;
+  for (VFile *f = open_files; f; f = f->next_open) if (!strncmp(f->path, a, al) && f->path[al] == '/') return 5;
   store_load();
   for (int i = 0; i < BUCKETS && !e; i++) for (Node *n = nodes[i]; n && !e; n = n->next) {   // (found first, moved after: a moved file's node joins a list)
     if (n->gone || strncmp(n->path, a, al) || n->path[al] != '/') continue;
@@ -514,12 +518,13 @@ static u32 rename_folder(const char *a, const char *b, const char *cwd) {
 // By paths, for names and for an open file's (vfs_rename_open). Onto its own name, in whatever case, a file or a
 // folder is as it was and nothing is told to the host (Windows renames to another case of a name). Onto a folder
 // that is there nothing is renamed, replacing or not (MoveFileEx: "If lpNewFileName names an existing directory, an
-// error is reported"), nor a folder onto a file
+// error is reported"), nor a folder onto a file, nor a drive's root to anywhere (as remove_at: it would take the
+// drive's files with it and leave no drive)
 static u32 rename_at(const char *a, const char *b, int replace) {
   char cwd[1024]; cwd_at(cwd, sizeof cwd);
   pthread_mutex_lock(&vfs_lock);
   u64 size; int ka = kind(a, &size), kb = kind(b, 0); u32 e = 0;
-  if (!ka) e = 2; else if (!strcmp(a, b)) e = 0; else if (kb && !replace) e = 183; else if (kb == 2 || (kb && ka == 2)) e = 5; else if (!parent_exists(b)) e = 3;
+  if (!ka) e = 2; else if (!strchr(a, '/')) e = 5; else if (!strcmp(a, b)) e = 0; else if (kb && !replace) e = 183; else if (kb == 2 || (kb && ka == 2)) e = 5; else if (!parent_exists(b)) e = 3;
   else if (ka == 2) e = rename_folder(a, b, cwd);
   else {
     Node *src = writable(a, 0);
