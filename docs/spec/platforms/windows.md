@@ -255,6 +255,26 @@ BioShock Remastered counts no more than 67 ms of its own time for a frame, and i
 real clock: after frames longer than that, 2.5 s in all, the player has not risen as far as the picture and drowns.
 Its recipe says 50.
 
+## A present and the display
+
+A present may wait for the display's vertical blank, as the app asks:
+
+- **Direct3D 9** (`base/windows-x86`): by the presentation interval of the device's `D3DPRESENT_PARAMETERS`, as it
+  was made or last reset. `D3DPRESENT_INTERVAL_IMMEDIATE`: no wait. `D3DPRESENT_INTERVAL_ONE`, and `DEFAULT`, which
+  is `ONE`: the next blank. `TWO`, `THREE`, `FOUR`: that many. A recipe's `[quirks] vsync = "forced"` makes it one
+  whatever the app asked ([recipe.md](../recipe.md#quirks)).
+- **DXGI**: by `Present`'s sync interval, 0 to 4.
+
+The blanks are those of a display at `run.display`'s refresh (60 Hz when the recipe names none; DXGI's are always
+60 Hz), counted on the host's clock from the first present that waits. A frame that comes later than its blank is
+shown at once, and the blanks are counted again from it: an app slower than the display does not wait a period more
+after every frame, as it would on a display, and one that holds itself to fewer frames a second than the display
+never waits. Nothing waits on a virtual clock (`SW_CLOCK`), where a frame is its time already, nor with
+`SW_PACE=off` (the page's `pace=off`).
+
+`fixtures/d3d9`'s `interval.c` resets a device for each of Direct3D 9's intervals and counts the blanks a frame
+took, with the quirk and without (`tests/run.sh vsync9`).
+
 ## Local time
 
 An app's local time is that of the computer it runs on. A host says the zone in `SW_TZ`, as the TZ rule of POSIX:

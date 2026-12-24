@@ -1,0 +1,57 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# tests/gfx/d3d9-interval.sh: Direct3D 9's Present waits for the display as the app asked when its device was made
+# or reset (D3DPRESENT_PARAMETERS' PresentationInterval), on fixtures/d3d9's interval.c: a program of our own that
+# resets its device once for each interval, presents empty frames for half a second and says how many of the
+# display's vertical blanks (1/60 s) a frame took, to the nearest whole one; last, frames it sleeps 18 ms in.
+# No game file: fixtures/d3d9/build.sh builds it, tools/build-app.sh lifts it, and it runs strict in Node with the
+# null GPU. Each part is said as PASS or FAIL:
+# asked    on the host's clock: none for D3DPRESENT_INTERVAL_IMMEDIATE, one for DEFAULT and ONE, two, three and
+#          four for TWO, THREE and FOUR; and one for the frames of 18 ms: a frame later than its blank is shown at
+#          once (on a display it would be every second blank)
+# forced   built with fixtures/d3d9/forced/recipe.toml ([quirks] vsync = "forced"): one, whatever it asked
+# off      SW_PACE=off: none; the frames of 18 ms are their own time
+# virtual  on a virtual clock (SW_CLOCK=16667) a frame is its time already and nothing waits: one for all, two for
+#          the frames it sleeps in
+# pipe     not about the display: the Node host's own output. The program run with every call traced (SW_TRACE=2,
+#          a thousand lines) into pipes whose reader is busy for 3 s (tests/busy-reader.mjs): it ends with exit
+#          code 0 and the reader gets every byte a file gets. (A write to a full pipe failed: a run under
+#          tools/perf/frames.mjs on a loaded machine ended with exit code 121 after its session was done.)
+# Environment: MINGW (see fixtures/d3d9/build.sh), JOBS (compiles, default 2).
+set -uo pipefail
+root=$(cd "$(dirname "$0")/../.." && pwd); cd "$root"
+if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; fi
+d=out/d3d9; f=fixtures/d3d9; fail=0; exe=$d/d3d9interval.exe
+result() { printf '%-8s %s%s\n' "$1" "$2" "${3:+ ($3)}"; [ "$2" = PASS ] || fail=1; }
+mkdir -p $d
+$f/build.sh $d > $d.fixture.log 2>&1 || { tail -5 $d.fixture.log; echo "the fixture did not build ($d.fixture.log)"; echo FAIL; exit 1; }
+stale() { [ ! -f $1 ] || [ ! $1 -nt $exe ] || [ -n "$(find rt bases/windows-x86 tools/build-app.sh target/release/lifter target/release/pisco $f/forced/recipe.toml -newer $1 -print 2>/dev/null | head -1)" ]; }
+if stale $d/interval/app.wasm; then
+  env JOBS=${JOBS:-2} tools/build-app.sh $exe $d/interval > $d/interval.build.log 2>&1 || { tail -5 $d/interval.build.log; echo "d3d9interval.exe did not lift or compile ($d/interval.build.log)"; echo FAIL; exit 1; }
+fi
+if stale $d/interval-forced/app.wasm; then
+  env JOBS=${JOBS:-2} RECIPE=$f/forced/recipe.toml tools/build-app.sh $exe $d/interval-forced > $d/interval-forced.build.log 2>&1 || { tail -5 $d/interval-forced.build.log; echo "d3d9interval.exe did not lift or compile with its recipe ($d/interval-forced.build.log)"; echo FAIL; exit 1; }
+fi
+# the blanks a frame took in each of the program's seven runs, in its order, on one line
+blanks() { grep '^d3d9interval: .*: a frame every ' "$1" | tr -d '\r' | sed 's/.*a frame every \([0-9]*\) of.*/\1/' | tr '\n' ' ' | sed 's/ $//'; }
+# part <name> <app folder> <the seven counts> <what a pass says> [VAR=value ...]
+part() {
+  local name=$1 app=$2 want=$3 says=$4 o=$d/interval.$1.txt; shift 4
+  env "$@" SW_STRICT=1 timeout 60 node web/run-node.mjs $d/$app/app.wasm $exe > $o 2>&1; local rc=$?
+  local got; got=$(blanks $o)
+  if [ $rc != 0 ]; then result $name FAIL "exit $rc: $o"
+  elif ! grep -q '^d3d9interval: done' $o; then result $name FAIL "it did not come to its end: $o"
+  elif [ "$got" != "$want" ]; then result $name FAIL "the blanks a frame took were $got, not $want: $o"
+  else result $name PASS "$says"; fi
+}
+part asked interval "0 1 1 2 3 4 1" "IMMEDIATE does not wait; DEFAULT and ONE wait for one blank, TWO, THREE and FOUR for theirs; a frame later than its blank is shown at once"
+part forced interval-forced "1 1 1 1 1 1 1" "with [quirks] vsync = \"forced\" every present waits for one blank, whatever was asked"
+part off interval "0 0 0 0 0 0 1" "SW_PACE=off: nothing waits" SW_PACE=off
+part virtual interval "1 1 1 1 1 1 2" "on a virtual clock a frame is its time and nothing waits" SW_CLOCK=16667
+# pipe: the bytes and lines a file gets (the times in the trace's lines aside: counted, not compared), then through busy pipes
+SW_TRACE=2 SW_CLOCK=16667 timeout 60 node web/run-node.mjs $d/interval/app.wasm $exe > $d/interval.file.txt 2>&1
+want="exit 0; $(wc -c < $d/interval.file.txt | tr -d ' ') bytes, $(wc -l < $d/interval.file.txt | tr -d ' ') lines"
+got=$(SW_TRACE=2 SW_CLOCK=16667 timeout 60 node tests/busy-reader.mjs node web/run-node.mjs $d/interval/app.wasm $exe 2>&1 | tail -1)
+if [ "$got" = "$want" ] && [ "$(wc -l < $d/interval.file.txt)" -gt 500 ]; then result pipe PASS "a reader busy for 3 s gets all $(wc -l < $d/interval.file.txt | tr -d ' ') lines, and the run ends with exit code 0"
+else result pipe FAIL "through pipes: $got; into a file: $want"; fi
+[ $fail = 0 ] && echo PASS || echo FAIL; exit $fail

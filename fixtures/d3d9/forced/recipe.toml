@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# fixtures/d3d9's interval.c built with a recipe that forces the vertical sync: every present waits for the display's
+# next vertical blank, whatever interval the program asked for (tests/run.sh vsync9).
+schema = 1
+name = "d3d9-interval-forced"
+from = "base/windows-x86:1"
+libraries = ["d3d9"]
+
+[about]
+display_name = "d3d9interval, with the vertical sync forced"
+revision = 1
+
+[[input]]
+# built from source in this repository, so no sha256
+id = "program"
+file = "../../../out/d3d9/d3d9interval.exe"
+built_by = "fixtures/d3d9/build.sh"
+
+[[extract]]
+kind = "file"
+input = "program"
+
+[run]
+exe = 'C:\Program Files\d3d9interval\d3d9interval.exe'
+display = "640x480@60"
+
+[quirks]
+vsync = "forced"
