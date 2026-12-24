@@ -29,7 +29,8 @@
 # chrome  each in headless Chrome (WebGPU), 12 frames, SW_GPU_VERIFY=1: all of expected-<program>.txt's lines (every
 #         cell of the frame read back right, its checksum), no WebGPU error, no write not reported. For offs also the
 #         page's counts (web/gpu/layouts.js): the pipelines with a layout of their own are those with no more constant
-#         buffers than the device allows, uniform and storage ones together, at most 4 bind groups more than those are made, and the draws with the buffer
+#         buffers than the device allows, uniform and storage ones together, at most 4 bind groups more than those are made
+#         (and 10 for the pipeline whose buffers change slots: they are in two slabs, in 11 orders), and the draws with the buffer
 #         that is too small are left out and counted.
 #         clears: the lists are cut after two of its three copies a frame.
 #         offs and moves also with --late: a buffer read back every 8 or 16 draws, in a batch of its own, each read back
@@ -85,7 +86,7 @@ places() {
   set -- "$@" ${m:-0 0}; local lim=$(($3 + $8)); [ $lim -lt 13 ] || lim=13
   local own=$((lim + 2 + (lim == 13))) moved=$(($3 < 13 ? lim - $3 + (lim == 13) : 0))
   [ $2 = $own ] && [ $4 = $((16 - own)) ] && [ $7 = $moved ] || { echo "$2 pipelines with a layout of their own ($7 with storage buffers) and $4 without, not $own ($moved) and $((16 - own))"; return; }
-  [ $5 -le $((own + 4)) ] && [ $6 -ge 1400 ] || { echo "$5 bind groups made for $6 draws"; return; }
+  [ $5 -le $((own + 4 + (lim == 13 ? 10 : 0))) ] && [ $6 -ge 1400 ] || { echo "$5 bind groups made for $6 draws"; return; }
   grep -q '^gpu skipped: {"its constants run past their buffer":96}' "$1" || echo "not 96 draws left out: $(grep '^gpu skipped' "$1")"
 }
 # --late: every copy right, and 16 lists owed at once ('': so it is)
