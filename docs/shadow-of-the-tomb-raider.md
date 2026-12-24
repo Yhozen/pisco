@@ -239,8 +239,8 @@ says that DirectX 12 is on, and the whole of the game's benchmark. The runs were
 
 - **The benchmark** went through once, with the settings as found: 3,272 frames, 16 a second on average by its own
   result screen. Direct3D 11 had 20 and 21 on an earlier build. By scene, in steps of 3 s: the night festival 8 to 28, the
-  jungle 11 to 30, the valley up to 41, the village and its market 4 to 17. That run of nine minutes had 21.4 million draws, none left out, and no WebGPU
-  error. The two processes together took 12.4 GB at the most.
+  jungle 11 to 30, the valley up to 41, the village and its market 4 to 17. That run of nine minutes had 21.4 million
+  draws, none left out, and no WebGPU error. The two processes together took 12.4 GB at the most.
 - **Its pictures.** One or more of each of the four scenes was compared by eye with Direct3D 11's from an earlier run of
   the benchmark, at nearly the same moment: no difference was seen but the moment's.
 - **Why it is slower** was not traced. A frame of the village has 5,100 to 6,500 draws in 56 to 67 command lists, and the
