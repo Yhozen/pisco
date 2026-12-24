@@ -3,6 +3,7 @@
 // page uses it, with the app's side as rt/gpu_ring.c's rt_gpu_refresh_wait and rt/clock.c's rt_clock_vblank_wait
 // have it (the same rules, written again here: the C is run by tests/gfx/d3d9-interval.sh in a browser. The one
 // both sides must decide alike, whether a frame is a whole number of refreshes, is read from the C and compared).
+// And the words of the ring's header they talk through each have a place of their own (rt/d3d12_cmd.h).
 // An app's frames take it some milliseconds each. The page comes to a frame's present a little after it was made,
 // or once its own work for the frame is done, and gives it a refresh (Refreshes.arrive): the frame is on the display
 // at that one, and the app's present returns at the one the page says. Where a frame is not a whole number of the
@@ -196,6 +197,19 @@ for (let phase = 0; phase < 8; phase++) {   // eight starts: the app's first fra
   for (let i = 0; i < 40; i++) { t += i % 8 === 7 ? 20 : 10; r.refresh(t); }
   const good = Math.abs(r.ms - 10) < 1e-9;
   console.log(`${good ? 'ok  ' : 'FAIL'} what a refresh takes, one in eight not seen: ${r.ms} ms`);
+  if (!good) fails++;
+}
+// The words of the ring's header the two sides talk through (rt/d3d12_cmd.h's GPU_H_*): each has a place of its own,
+// inside the header. (Two branches each gave a new word the next free place, the same one, and the merge said
+// nothing: the runtime read what the back end's device can do as what a refresh takes, a microsecond, and every
+// present that waits for the display waited a quarter of a second.)
+{
+  const words = [...readFileSync(new URL('../rt/d3d12_cmd.h', import.meta.url), 'utf8').matchAll(/^#define GPU_H_(\w+) (\d+)$/gm)].map((m) => [m[1], +m[2]]);
+  const size = words.find(([n]) => n === 'WORDS')?.[1], places = words.filter(([n]) => n !== 'WORDS');
+  const shared = places.filter(([n, at]) => places.some(([m, other]) => m !== n && other === at)).map(([n, at]) => `${n} ${at}`);
+  const outside = places.filter(([, at]) => !(at < size)).map(([n, at]) => `${n} ${at}`);
+  const good = places.length >= 15 && !shared.length && !outside.length && ['REFRESH_US', 'REFRESHES', 'PACED', 'PACED_AT'].every((n) => places.some(([m]) => m === n));
+  console.log(`${good ? 'ok  ' : 'FAIL'} the ring's header: ${places.length} words, each at a place of its own below ${size}${shared.length ? `; at the same place: ${shared.join(', ')}` : ''}${outside.length ? `; outside it: ${outside.join(', ')}` : ''}`);
   if (!good) fails++;
 }
 console.log(fails ? `FAIL: ${fails} cases` : 'PASS');
