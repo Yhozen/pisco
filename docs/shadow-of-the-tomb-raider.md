@@ -112,35 +112,46 @@ That run had the registry of earlier runs. A run of that length with nothing kep
 
 ## In Chrome: numbers of 2026-12-24
 
-<!-- provisional: the numbers of this section, and of no other, still change. The final ones replace them. -->
+These are of headless Chrome on the M1 (16 GB), with the branch's builds of that night. The scene is 1280x720, tessellation
+is off, and the clock is the real one. Lara stands still. Where two numbers stand, they are two measurements one after
+the other.
 
-**These numbers are provisional.** They are of headless Chrome on the M1, with the branch's builds of that night. Other programs
-ran beside most of them. The scene is 1280x720, tessellation is off.
-
-| Place, standing still | Frames a second | Tab / GPU process |
+| Place | Frames a second | Tab / GPU process |
 |---|---|---|
 | at the stone wheel in the garden, after the town | 33.4 | not noted; 4.6 to 4.7 / 5.3 GB on the build before |
 | the first aim with the bow | 30.1 to 30.3 | 4.7 / 5.3 GB |
+| the cliffs over the sea | 29.4 to 29.9 | not noted |
+| the temple, the steps before the sixth bell | 34.5 to 34.6 | 9.3 GB together after a fresh load |
+| the dig site, above the second group of guards | 31.4 to 31.5 | 5.3 / 6.1 GB |
 
-- At both places the GPU is the limit: it was busy 99 % of the time at the bow, with about 2,270 draws a frame.
+- At the open views the GPU is the limit: it was busy 99 % of the time at the bow, with about 2,270 draws a frame. Caves
+  and small rooms gave 40 to 60.
+- **Memory over time.** The longest run took 57 minutes, from the temple to the dig site. The two processes together took
+  9.3 GB after the load, and 11.8 GB at the most. Five deaths with their reloads cost the GPU process 38 MB. On the build
+  before, each cost about 96 MB: copies of depth textures outlived their textures.
 - **The game's own benchmark** went through twice on an earlier build: 20 and 21 frames a second on average. It took up to
   14.1 GB, the two processes together. On builds before that one it was stopped twice, at 14.4 and 14.5 GB, before its
   end.
 - **Settings.** At the bow, the preset Lowest gave 35 to 41 frames a second where the settings as found gave 30, and
   shadows off gave 35. Volumetric light, ambient occlusion, or depth of field with reflections, each switched off, gave
   no more than 1 frame a second.
-- **Stops.** The longest gap between two frames was 6.1 s, while the benchmark loaded; 3.8 s on the build after it.
-- **Played**, by keyboard and mouse through the browser's debugging port: the opening scene, the first cave, the town, the
-  garden with the stone wheel, a silent takedown, a fight with the bow, a death and a reload, and the climb on the cliffs
-  after it. The game saved at its checkpoints, and Continue took a save up again.
+- **Stops.** The longest gap between two frames was 2.0 s in the run of 57 minutes, and 2.9 s in the one of 52 minutes
+  before it. On earlier builds it was 6.1 s, while the benchmark loaded.
+- **Played**, by keyboard and mouse through the browser's debugging port: from the start through the first caves, the town,
+  the cemetery, the excavation, the garden with the stone wheel (a silent takedown, the bow, a death and a reload), the
+  cliffs, the ruins, the temple with its bells and the dagger, and the dig site: two groups of guards, with bow, pistol,
+  rifle, shotgun and fire bottles. The game saved at its checkpoints, and Continue took a save up again.
+- **Refused there**: one pipeline, whose pixel shader reads a value that its vertex shader does not give. Direct3D 11
+  draws with such a pair and WebGPU does not make it, so its draws were left out, when Lara dodged close to the camera.
 - **Seen**: the agent that played looked at pictures all along the way. They were not compared with the game on Windows.
   The faults it found are in the lists above.
-- **Heard**: the menu, the town and films have sound. It was recorded and its level measured, not compared.
+- **Heard**: the menu, the town, the temple, the films and the fights have sound. It was recorded and its level measured,
+  not compared.
 
 ## Not known
 
 - How the game does in Chrome from main. No run of it was made there.
-- How far it can be played. Nothing after those cliffs was seen.
+- How far it can be played. Nothing after the dig site's second group of guards was seen, and no explosion.
 - Whether its pictures and its sound are those of the game on Windows: there is no oracle for it.
 - Tessellation on: not tried. WebGPU has no hull and domain shaders.
 - Direct3D 12: not tried.
