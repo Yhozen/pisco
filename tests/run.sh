@@ -72,11 +72,12 @@
 #            states a form from PROOFS_SEED (0: the fixed set; the nightly gives the date). No prover (`tests/run.sh
 #            proofs` proves the integer forms). Skipped without x86-64 with AVX2, GNU as, ld and objcopy, clang, or
 #            the built lifter
-#   insn32   tools/proofs/x86/native32.sh: 2,102 forms of 32-bit code (tools/proofs/x86/gen32.py: rcl and rcr,
+#   insn32   tools/proofs/x86/native32.sh: 2,110 forms of 32-bit code (tools/proofs/x86/gen32.py: rcl and rcr,
 #            the #DE cases of div and idiv, loop and jecxz among them; 416 on memory: addressing modes, the integer
 #            groups on memory, push, pop, pushad, enter, leave, call and ret, the string instructions with DF both
 #            ways, xchg, xadd, cmpxchg and lock; 267 x87: loads, stores, arithmetic, compares, the transcendentals,
-#            the environment, at control words 0x27F, 0x07F and 0xE7F) assembled once, lifted as a Windows program
+#            the environment, at control words 0x27F, 0x07F and 0xE7F; 8 of the flags' upper half, DF and NT
+#            through popfw and popfd, and of a segment register read) assembled once, lifted as a Windows program
 #            (PE32) and as a DOS program (LE), and run on this machine's CPU in 32-bit mode from 2,000 states each
 #            (registers, the x87 and a 4 KiB memory window at the same address everywhere: tools/proofs/x86/run32.h),
 #            against both lifted C files with the real rt/cpu.h and against x86spec.h and x87spec.h. The DOS one's
@@ -84,8 +85,9 @@
 #            wasi-sdk and node are there, each program's lifted C built as a 32-bit app's is (wasm32, -O2) and run in
 #            Node from the same states, against the same CPU. Both must agree but for tools/proofs/x86/known32.txt
 #            (59 x87 forms by name: RC ignored, NaN payloads, 80 and 64-bit values through a double, fscale, the
-#            transcendentals; and two classes in any form, told by the value: double rounding at 24 bits, the
-#            exponent's range). PROOFS_VECTORS and PROOFS_SEED (as insn) run others.
+#            transcendentals; two classes in any form, told by the value: double rounding at 24 bits, the
+#            exponent's range; and the two forms that pop NT, which the lifted C drops). PROOFS_VECTORS and
+#            PROOFS_SEED (as insn) run others.
 #            3 to 4.5 minutes, 175 s of CPU. Skipped without x86-64 and a kernel that runs 32-bit code, clang and
 #            lld-link, objcopy, or the built lifter
 #   insnseq  tools/proofs/x86/seq.sh: 202 functions of random sequences of insn's forms (tools/proofs/x86/seq.py: 200
@@ -112,7 +114,7 @@
 #            each of which must still differ. PROOFS_SEQ_SEED, PROOFS_SEQ_COUNT, PROOFS_SEQ_STATES run others. 50 s.
 #            Skipped as insn32 is
 #   cost     tools/perf/cost.py: the cost table, a tripwire for the lifted code's speed (docs/speed.md#the-speed-gate):
-#            insn's 2,909 forms (at -O2) and insn32's 2,102 (as a Windows program, at -O1 and -O2) lifted and compiled
+#            insn's 2,909 forms (at -O2) and insn32's 2,110 (as a Windows program, at -O1 and -O2) lifted and compiled
 #            with an app's flags; each form's count of wasm instructions and the hash of its opcodes must be its line
 #            in tools/perf/cost64.txt and cost32.txt (COST_RECORD=1 records them again). A minute. Skipped when the
 #            clang is not packaging/toolchain.lock's wasi-sdk, or without GNU as, ld and nm, clang and lld-link, or

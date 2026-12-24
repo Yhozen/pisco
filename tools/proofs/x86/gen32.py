@@ -632,6 +632,54 @@ FTOL_SPEC = (f'x_push(s,32,{BP});' + put('rbp', 32, r32('rsp')) + put('rsp', 32,
 for sfx in ('', '_p24'):
     x87('x87idiom', f'ftol{sfx}', FTOL, FTOL_SPEC, CW[sfx], st='i')
 
+# ---- the flags' other bits through POPF, and a segment register read. After every other form: native32.c gives a
+# form its states by its place, so a form put before another would change that one's states. In groups of their
+# own: seq32.py's pool takes the groups it names ----
+PUSHFW, POPFW = ['.att_syntax', 'pushfw', '.intel_syntax noprefix'], ['.att_syntax', 'popfw', '.intel_syntax noprefix']
+E16 = f'(({EFLAGS})&0xffff)'
+
+
+def popf(w):
+    """POPF of w bits in a program (CPL 3, IOPL 0): the six arithmetic flags from the stack (DF and NT too: the forms
+    say where they are)"""
+    return f'{{uint64_t v=x_pop(s,{w});s->cf=v&1;s->pf=(v>>2)&1;s->af=(v>>4)&1;s->zf=(v>>6)&1;s->sf=(v>>7)&1;s->of=(v>>11)&1;s->undef=0;}}'
+
+
+def flags_or(w, bits):
+    """`mov ebx, esi` then `or ebx, bits` (or their 16 bits): the flags' image in ESI, with bits set"""
+    return put('rbx', w, g('rsi', w)) + put('rbx', w, f'x_logic(s,{w},{g("rbx", w)}|{bits:#x})')
+
+
+# POPF of 16 bits leaves the upper half: ID (bit 21) set by popfd is still set after popfw, read by pushfd
+form('eflags', 'popfw_id', ['pushfd', 'pop esi', 'mov ebx, esi', 'or ebx, 0x200000', 'push ebx', 'popfd', 'push si'] + POPFW
+     + ['pushfd', 'pop ebx', 'push esi', 'popfd'],
+     f'x_push(s,32,{EFLAGS});' + put('rsi', 32, 'x_pop(s,32)') + flags_or(32, 0x200000) + f'x_push(s,32,{r32("rbx")});' + popf(32)
+     + f'x_push(s,16,{g("rsi", 16)});' + popf(16) + f'x_push(s,32,({EFLAGS})|0x200000);' + put('rbx', 32, 'x_pop(s,32)')
+     + f'x_push(s,32,{r32("rsi")});' + popf(32))
+# DF (bit 10) set and cleared through popfw, read back by pushfw each time
+form('eflags', 'popfw_df', PUSHFW + ['pop si', 'mov bx, si', 'or bx, 0x400', 'push bx'] + POPFW + PUSHFW + ['pop bx', 'push si'] + POPFW
+     + PUSHFW + ['pop di', 'cld'],
+     f'x_push(s,16,{E16});' + put('rsi', 16, 'x_pop(s,16)') + flags_or(16, 0x400) + f'x_push(s,16,{g("rbx", 16)});' + popf(16)
+     + f'x_push(s,16,{E16}|0x400);' + put('rbx', 16, 'x_pop(s,16)') + f'x_push(s,16,{g("rsi", 16)});' + popf(16)
+     + f'x_push(s,16,{E16});' + put('rdi', 16, 'x_pop(s,16)'))
+# bits 12 to 15 popped, the test that tells an 80286 from a 386: NT (bit 14) is taken from the stack; IOPL (12 and
+# 13) stays as it is at CPL 3 and bit 15 is always 0 (SDM volume 2, POPF: its table of the flags by mode and IOPL).
+# NT is cleared again before the end
+for w, push, pop_, si, bx in ((16, PUSHFW, POPFW, 'si', 'bx'), (32, ['pushfd'], ['popfd'], 'esi', 'ebx')):
+    image = E16 if w == 16 else EFLAGS
+    form('eflags', f'popf{"w" if w == 16 else "d"}_nt', push + [f'pop {si}', f'mov {bx}, {si}', f'or {bx}, 0xf000', f'push {bx}'] + pop_
+         + push + [f'pop {bx}', f'push {si}'] + pop_,
+         f'x_push(s,{w},{image});' + put('rsi', w, f'x_pop(s,{w})') + flags_or(w, 0xf000) + f'x_push(s,{w},{g("rbx", w)});' + popf(w)
+         + f'x_push(s,{w},({image})|0x4000);' + put('rbx', w, f'x_pop(s,{w})') + f'x_push(s,{w},{g("rsi", w)});' + popf(w))
+# MOV r/m, Sreg: a 32-bit register is zero-extended, a 16-bit one (the 66 prefix) keeps its upper half, and memory
+# takes 16 bits with the prefix or without. GS, whose selector is 0 in a Windows program, in a DOS program before it
+# loads one (native32.c's and wasm32.c's rt_rseg) and in this process: the other selectors are the system's, and this
+# CPU's system is not Windows. As bytes: clang's Intel syntax leaves the prefix of `mov bx, gs` out
+form('sreg', 'mov_r32_gs', ['.byte 0x8c, 0xeb'], put('rbx', 32, '0'))
+form('sreg', 'mov_r16_gs', ['.byte 0x66, 0x8c, 0xeb'], put('rbx', 16, '0'))
+form('sreg', 'mov_m16_gs', ['.byte 0x8c, 0x2e'], f'x_st({r32("rsi")},16,0);', regs=P)
+form('sreg', 'mov_m16_gs_66', ['.byte 0x66, 0x8c, 0x2e'], f'x_st({r32("rsi")},16,0);', regs=P)
+
 GROUPS = []
 for f in FORMS:
     if f[0] not in GROUPS:

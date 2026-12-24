@@ -486,9 +486,10 @@ What it brought to the runtime so far:
   `shld` by 0, divisions whose quotient does not fit, a 64-bit `idiv` that stops), 5 open. All 29 fixed in
   `rt/cpu.h` and the lifter: then 1,494 proved, 0 wrong, 12 open (divisions and the 64-bit multiplications, which
   the solver does not finish). `tests/run.sh insn`, a default step, runs the forms on the CPU against the lifted C
-  and the specification, no prover needed; `tests/run.sh insn32` does the same for 2,102 forms of 32-bit code
+  and the specification, no prover needed; `tests/run.sh insn32` does the same for 2,110 forms of 32-bit code
   (`rcl`, `rcr`, the #DE cases; 416 on memory: addressing modes, the stack, `enter`, string instructions,
-  `lock`; 267 x87 at control words 0x27F, 0x07F and 0xE7F), lifted as a Windows program and as a DOS program and
+  `lock`; 267 x87 at control words 0x27F, 0x07F and 0xE7F; the flags' upper half, DF and NT through `popfw` and
+  `popfd`, a segment register read), lifted as a Windows program and as a DOS program and
   run on the CPU in 32-bit mode and as wasm: 71 x87 forms differ, by class (arithmetic ignores RC, rounds twice at
   24 bits and has a double's exponent; NaN payloads; 80 and 64-bit values through a double; `fscale` out of range;
   the transcendentals near multiples of pi/2); listed, not fixed (`fisttp` out of range, `fprem`'s partial remainder
