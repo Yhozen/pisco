@@ -128,6 +128,10 @@ function run(d) {
     let n = 1; while (n < RUN && i + n <= last && !pieces.has(key(i + n)) && !ahead.coming(key(i + n))) n++;
     const a = i * PIECE, b = Math.min(size, a + n * PIECE) - 1, u = url();
     const x = new XMLHttpRequest(); x.open('GET', u, false); x.responseType = 'arraybuffer'; x.setRequestHeader('Range', `bytes=${a}-${b}`);
+    // (a browser sends one request for a URL at a time, for its cache: another thread's read of the same file would wait
+    // for this one. A folder's file is not kept there, so it is asked for past the cache; an image's is. Not of another
+    // origin, which would be asked first whether it takes the header)
+    if (!hashes && new URL(u, location.href).origin === location.origin) x.setRequestHeader('Cache-Control', 'no-cache');
     if (!sent(x, hashes?.[i] ?? name)) return null;
     // (a folder's file that has another size now: the app reads what is there, as it would of a disk)
     const now = hashes ? NaN : parseInt(x.getResponseHeader('Content-Range')?.split('/')[1]);

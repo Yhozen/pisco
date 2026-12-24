@@ -70,8 +70,7 @@ static void overlapped_end(Object *o, u64 ov, u32 status, u64 bytes) {
   if (e) { pthread_mutex_lock(&rt_wait_lock); e->signaled = 1; rt_signal(); pthread_mutex_unlock(&rt_wait_lock); }
   if (!status && !(ev & 1) && rt_port_file_done) rt_port_file_done(o, ov, (u32)bytes);
 }
-IMP(kernel32, ReadFile) {
-  Object *o = file_of(c, ARG(0)); if (!o) { RET(0); return; }
+static void read_file(Cpu *c, Object *o) {
   if (!o->vf && o->fd == -3) { if (ARG(3)) M32(ARG(3)) = 0; SET_LAST_ERROR(536); RET(0); return; }   // a pipe with no client (rt/windows-x64/desktop.c): ERROR_PIPE_LISTENING
   s64 n = !o->vf ? rt_file_read(o->fd, (void *)GP(ARG(1)), (u32)ARG(2)) : ARG(4) ? vfs_read_at(o->vf, OV_OFFSET(ARG(4)), (void *)GP(ARG(1)), (u32)ARG(2)) : vfs_read(o->vf, (void *)GP(ARG(1)), (u32)ARG(2));
   if (ARG(3)) M32(ARG(3)) = n < 0 ? 0 : (u32)n;
@@ -79,6 +78,12 @@ IMP(kernel32, ReadFile) {
   overlapped_end(o, ARG(4), eof ? 0xC0000011u : n < 0 ? 0xC0000185u : 0, n < 0 ? 0 : (u64)n);   // STATUS_END_OF_FILE, STATUS_IO_DEVICE_ERROR
   if (eof) { SET_LAST_ERROR(38); RET(0); return; }   // ERROR_HANDLE_EOF
   RET(n >= 0);
+}
+// (the file is held: another thread may close its handle while the host's read waits)
+IMP(kernel32, ReadFile) {
+  Object *o = rt_handle_hold(ARG(0));
+  if (o && o->type == OBJ_FILE) read_file(c, o); else { SET_LAST_ERROR(6); RET(0); }
+  if (o) rt_object_release(o);
 }
 IMP(kernel32, WriteFile) {
   Object *o = file_of(c, ARG(0)); if (!o) { RET(0); return; }

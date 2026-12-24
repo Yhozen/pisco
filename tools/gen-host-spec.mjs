@@ -158,6 +158,8 @@ below its root folder has a drive with that folder in it ([Windows](platforms/wi
 from a web server asks for a file larger than 1 MiB by pieces of 1 MiB, with a Range, as the app reads them: not the
 whole file for a read of a part of it, and not a request for each read. (A file of a drive that has a \`drive.json\`
 has hashes by piece above 64 MiB only, [image.md](image.md#an-image-over-http): up to that size it is fetched whole.)
+A Windows app's threads read at the same time: \`read_file\` is called on several, for one file too, and one that waits
+keeps no other from its files.
 
 ## \`host\` functions
 

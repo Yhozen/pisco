@@ -1,0 +1,17 @@
+others: read well, 65536 bytes from 0
+together: read well, 65536 bytes from 2101248
+together: read well, 65536 bytes from 3149824
+together: read well, 65536 bytes from 4198400
+together: read well, 65536 bytes from 5246976
+in turn: parts ff, each thread's rising, the file stands at 1572864
+closed: read well, 65536 bytes from 6291464
+closed: 1, then the handle is no file's
+closed and deleted: read well, 65536 bytes from 1048576
+closed and deleted: the file is gone
+renamed: read well, 65536 bytes from 1048576
+renamed: 1, the handle reads on from 65536, the old name is gone, the new there
+deleted: read well, 65536 bytes from 1048576
+deleted: 1, the file is gone
+written: read well, 65536 bytes from 1048576
+written: the next read has 4096 of 'w'
+many at once: 0 of 800 reads wrong, 0 of the other thread's calls
