@@ -11,6 +11,11 @@
 // in slot 2. The pixel keeps both numbers and the three tags; the program reads them back and prints the numbers of
 // each vertex drawn, in order, and how many had the tags Direct3D's rules give them (the lines with " gpu ": Node's
 // null back end draws nothing).
+//
+// Then two input layouts that WebGPU has no pipeline for as they are, each drawn with once:
+//   - elements of 32-bit numbers of another kind than the shader's inputs, which has their bits
+//   - a layout that names an input twice. PISCO takes the first. What Direct3D 11 does is not known to us (its debug
+//     layer has a message for it, CREATEINPUTLAYOUT_DUPLICATESEMANTIC): the line says what PISCO does
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -63,7 +68,23 @@ static const Case cases[] = {
   {"not as Direct3D: base vertex -2, the buffers bound from their start", INDEXED, BOTH, 3, -2, 1, 0, 0, 0, 4},
   {"not as Direct3D: DrawIndexedInstancedIndirect, base vertex 5", INDEXED_INDIRECT, BOTH, 3, 5, 1, 0, 0, 0, 4},
 };
+// slot 3 of the layouts below
+typedef struct { float four[4]; float two[2]; int one; } Kinds;
 static const unsigned short indices[3] = {3, 5, 4};
+
+static ID3D11RenderTargetView *rtv[2]; static ID3D11Texture2D *t[2], *back[2]; static D3D11_MAPPED_SUBRESOURCE m[2];
+static void start(void) {
+  static const D3D11_VIEWPORT vp = {0, 0, W, H, 0, 1}; static const float clear[4] = {-1, -1, -1, -1};
+  ID3D11DeviceContext_OMSetRenderTargets(ctx, 2, rtv, 0); ID3D11DeviceContext_RSSetViewports(ctx, 1, &vp);
+  for (int j = 0; j < 2; j++) ID3D11DeviceContext_ClearRenderTargetView(ctx, rtv[j], clear);
+}
+static void map(void) {
+  for (int j = 0; j < 2; j++) {
+    ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)back[j], (ID3D11Resource *)t[j]);
+    check(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)back[j], 0, D3D11_MAP_READ, 0, &m[j]), "Map");
+  }
+}
+static void unmap(void) { for (int j = 0; j < 2; j++) ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)back[j], 0); }
 
 int main(void) {
   static const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0}; D3D_FEATURE_LEVEL level;
@@ -85,8 +106,7 @@ int main(void) {
 
   ID3D11Buffer *vb[3] = {buffer(D3D11_BIND_VERTEX_BUFFER, 0, slot0, sizeof slot0), buffer(D3D11_BIND_VERTEX_BUFFER, 0, slot1, sizeof slot1), buffer(D3D11_BIND_VERTEX_BUFFER, 0, slot2, sizeof slot2)};
   ID3D11Buffer *none[3] = {0}, *ib = buffer(D3D11_BIND_INDEX_BUFFER, 0, indices, sizeof indices);
-  ID3D11Texture2D *t[2] = {texture(DXGI_FORMAT_R32G32B32A32_FLOAT, 0), texture(DXGI_FORMAT_R32_FLOAT, 0)}, *back[2] = {texture(DXGI_FORMAT_R32G32B32A32_FLOAT, 1), texture(DXGI_FORMAT_R32_FLOAT, 1)};
-  ID3D11RenderTargetView *rtv[2]; const D3D11_VIEWPORT vp = {0, 0, W, H, 0, 1}; const float clear[4] = {-1, -1, -1, -1};
+  for (int k = 0; k < 2; k++) for (int staging = 0; staging < 2; staging++) (staging ? back : t)[k] = texture(k ? DXGI_FORMAT_R32_FLOAT : DXGI_FORMAT_R32G32B32A32_FLOAT, staging);
   for (int k = 0; k < 2; k++) check(ID3D11Device_CreateRenderTargetView(dev, (ID3D11Resource *)t[k], 0, &rtv[k]), "CreateRenderTargetView");
   const int n = sizeof cases / sizeof cases[0];
   printf("numbers: %d draws\n", n);
@@ -94,8 +114,7 @@ int main(void) {
   for (int i = 0; i < n; i++) {
     const Case *k = &cases[i]; const int indexed = k->how == INDEXED || k->how == INDEXED_INSTANCED || k->how == INDEXED_INDIRECT;
     UINT strides[3] = {8, k->stride1, 8}, offsets[3] = {8 * k->from, 4 * k->from1, 0};
-    ID3D11DeviceContext_OMSetRenderTargets(ctx, 2, rtv, 0); ID3D11DeviceContext_RSSetViewports(ctx, 1, &vp);
-    for (int j = 0; j < 2; j++) ID3D11DeviceContext_ClearRenderTargetView(ctx, rtv[j], clear);
+    start();
     ID3D11DeviceContext_IASetPrimitiveTopology(ctx, D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
     ID3D11DeviceContext_IASetInputLayout(ctx, k->shader == ONLY ? 0 : layout);
     ID3D11DeviceContext_IASetVertexBuffers(ctx, 0, 3, k->shader == ONLY ? none : vb, strides, offsets);
@@ -111,11 +130,7 @@ int main(void) {
         ID3D11DeviceContext_DrawIndexedInstancedIndirect(ctx, b, 0); ID3D11Buffer_Release(b);
       }
     }
-    D3D11_MAPPED_SUBRESOURCE m[2];
-    for (int j = 0; j < 2; j++) {
-      ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)back[j], (ID3D11Resource *)t[j]);
-      check(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)back[j], 0, D3D11_MAP_READ, 0, &m[j]), "Map");
-    }
+    map();
     printf("numbers: gpu %s: vertex/instance", k->name);
     int right = 0;
     for (UINT s = 0; s < k->instances; s++) for (UINT j = 0; j < k->count; j++) {
@@ -127,7 +142,34 @@ int main(void) {
       right += k->shader == ONLY ? p[2] == 0 : p[2] == 100 + (float)at && p[3] == tag1 && *q == 300 + (float)inst;
     }
     printf("; %d of %u with their data\n", right, k->instances * k->count);
-    for (int j = 0; j < 2; j++) ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)back[j], 0);
+    unmap();
+  }
+
+  // the two layouts: three points from vertex 1, in row 0
+  static const D3D11_INPUT_ELEMENT_DESC kinds[] = {
+    {"PLACE", 0, DXGI_FORMAT_R32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0}, {"TAG", 0, DXGI_FORMAT_R32_FLOAT, 0, 4, D3D11_INPUT_PER_VERTEX_DATA, 0},
+    {"ROW", 0, DXGI_FORMAT_R32_FLOAT, 2, 0, D3D11_INPUT_PER_INSTANCE_DATA, 1},
+    {"BITS", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 3, 0, D3D11_INPUT_PER_VERTEX_DATA, 0}, {"BITS", 1, DXGI_FORMAT_R32G32_UINT, 3, 16, D3D11_INPUT_PER_VERTEX_DATA, 0}, {"BITS", 2, DXGI_FORMAT_R32_SINT, 3, 24, D3D11_INPUT_PER_VERTEX_DATA, 0}};
+  static const D3D11_INPUT_ELEMENT_DESC twice[] = {
+    {"PLACE", 0, DXGI_FORMAT_R32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0}, {"TAG", 0, DXGI_FORMAT_R32_FLOAT, 0, 4, D3D11_INPUT_PER_VERTEX_DATA, 0}, {"TAG", 0, DXGI_FORMAT_R32_FLOAT, 1, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
+    {"TAG", 1, DXGI_FORMAT_R32_FLOAT, 1, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
+    {"ROW", 0, DXGI_FORMAT_R32_FLOAT, 2, 0, D3D11_INPUT_PER_INSTANCE_DATA, 1}, {"TAG", 2, DXGI_FORMAT_R32_FLOAT, 2, 4, D3D11_INPUT_PER_INSTANCE_DATA, 1}};
+  static Kinds slot3[VERTICES]; ID3D11InputLayout *other[2]; ID3D11VertexShader *vs_kinds;
+  for (int k = 0; k < VERTICES; k++) slot3[k] = (Kinds){{400 + (float)k, 0, 0, -1.5f * (float)k}, {0, 500 + (float)k}, -(k + 1) * 0x1000000};
+  check(ID3D11Device_CreateVertexShader(dev, vs_kinds_code, sizeof vs_kinds_code, 0, &vs_kinds), "CreateVertexShader");
+  check(ID3D11Device_CreateInputLayout(dev, kinds, sizeof kinds / sizeof kinds[0], vs_kinds_code, sizeof vs_kinds_code, &other[0]), "CreateInputLayout");
+  check(ID3D11Device_CreateInputLayout(dev, twice, sizeof twice / sizeof twice[0], vs_code, sizeof vs_code, &other[1]), "CreateInputLayout");
+  ID3D11Buffer *four[4] = {vb[0], vb[1], vb[2], buffer(D3D11_BIND_VERTEX_BUFFER, 0, slot3, sizeof slot3)};
+  for (int i = 0; i < 2; i++) {
+    static const UINT strides[4] = {8, 4, 8, sizeof(Kinds)}, offsets[4] = {0}; int right = 0;
+    start(); ID3D11DeviceContext_IASetInputLayout(ctx, other[i]); ID3D11DeviceContext_IASetVertexBuffers(ctx, 0, 4, four, strides, offsets);
+    ID3D11DeviceContext_VSSetShader(ctx, i ? vs[BOTH] : vs_kinds, 0, 0); ID3D11DeviceContext_Draw(ctx, 3, 1); map();
+    for (int k = 1; k < 4; k++) {
+      const float *p = (const float *)m[0].pData + 4 * k, *q = (const float *)m[1].pData + k, at = (float)k;
+      right += i ? p[2] == 100 + at && p[3] == 200 + at && q[0] == 300 : p[0] == 400 + at && p[1] == -1.5f * at && p[2] == 100 + at && p[3] == 500 + at && q[0] == 255 - at;
+    }
+    printf(i ? "numbers: gpu a layout that names an input twice: %d of 3 with the first element's data\n" : "numbers: gpu elements of another kind of number than the shader's inputs: %d of 3 with their bits\n", right);
+    unmap();
   }
   printf("numbers: done\n"); fflush(stdout);
   return 0;
