@@ -67,7 +67,7 @@ typedef struct { D11 o; Res *res; u32 w[8]; u32 format, dim; u64 first, count; }
 typedef struct { D11 o; u8 *code; u32 size, pso, n_t, n_s, told, prim; } Shader; // pso: a compute shader's pipeline state, once made; prim: a geometry shader's input primitive (3: triangles); told: the calls a skipped draw with it was said for (a geometry shader, a vertex shader of patches); n_t, n_s: its highest t and s register + 1
 typedef struct { D11 o; u8 *elems; u32 n, bytes; } Layout;                            // D3D11_INPUT_ELEMENT_DESCs, names copied (bytes: theirs)
 typedef struct { D11 o; u8 desc[328]; } State;                                       // the D3D12 form of a blend, rasterizer or depth state; a sampler's descriptor
-typedef struct Query { D11 o; u32 type, misc, done; u64 t; struct Res *buf; } Query; // done: the batch of its End; t: a timestamp's time; buf: an occlusion count's
+typedef struct Query { D11 o; u32 type, misc, done; u64 t; struct Res *buf; } Query; // done: the batch of its End; t: a timestamp's time, when it is the CPU's; buf: an occlusion count's, or the GPU's time
 
 // (SW_D3D11_STATS) guest memory by kind, now: buffers' own by usage (default, immutable, dynamic, staging) and their
 // slots' bytes, constant buffers' initial data kept until their first slot, shaders' bytecode, input layouts,
@@ -994,6 +994,9 @@ IMP(d3d11, SamplerState_GetDesc) { State *s = (State *)obj(ARG(0)); memcpy((void
 // D3D11_QUERY_DESC {type, misc}: event 0, occlusion 1, timestamp 2, timestamp disjoint 3, statistics 4, predicate 5
 // An occlusion query or predicate counts its samples on the GPU (Direct3D 12's query records): the back end writes the
 // count into a buffer of its own, in guest memory, when the batch runs.
+// A timestamp is the GPU's time the same way (GPU_L_TIMESTAMP), where the back end has it: an engine measures the card
+// with it (Unreal Engine's benchmark chooses the game's settings so). Else, and on a virtual clock, whose runs send
+// the same records each time, it is the CPU's time at End (timestamps_of_gpu 0).
 static Res *small_buffer(u32 bytes) {
   Res *r = obj_new(K_BUFFER, sizeof(Res)); r->bytes = r->width = bytes; r->height = r->depth = r->mips = r->samples = 1;
   r->slot_bytes = (bytes + 255) & ~255u; r->slots = 1; r->mem = (uptr)aligned_alloc(256, r->slot_bytes); memset((void *)GP(r->mem), 0, r->slot_bytes);
@@ -1001,11 +1004,19 @@ static Res *small_buffer(u32 bytes) {
   r->busy = calloc(1, 4); res_record(r);
   return r;
 }
+static int timestamps_of_gpu(void) {
+  static int has = -1; if (has >= 0) return has;
+  if (rt_clock_virtual()) return has = 0;
+  // (what the device can do is said once any record was read: rt/d3d12_cmd.h)
+  if (!ring || !__atomic_load_n(&ring[GPU_H_HEAD], __ATOMIC_ACQUIRE)) unref(&small_buffer(16)->o), send_ended();
+  rt_gpu_drain();
+  return has = (__atomic_load_n(&ring[GPU_H_FEATURES], __ATOMIC_ACQUIRE) & GPU_FEATURE_TIMESTAMP) != 0;
+}
 IMP(d3d11, Device_CreateQuery) {
   u64 d = ARG(1); if (!d) { RET(E_INVALIDARG); return; }
   if (!ARG(2)) { RET(S_FALSE); return; }
   Query *q = obj_new(K_QUERY, sizeof(Query)); q->type = M32(d); q->misc = M32(d + 4);
-  if (q->type == 1 || q->type == 5) q->buf = small_buffer(16);
+  if (q->type == 1 || q->type == 5 || (q->type == 2 && timestamps_of_gpu())) q->buf = small_buffer(16);
   MP(ARG(2)) = (uptr)q; RET(S_OK);
 }
 IMP(d3d11, Device_CreateQuery1) { imp_d3d11_Device_CreateQuery(c); }
@@ -1131,7 +1142,11 @@ static void set_targets(Ctx *x, u32 n, u64 rtvs, u64 dsv) {
   for (u32 i = 0; i < 8; i++) hold(&x->rtv[i], i < n && rtvs ? obj(MP(rtvs + PTR_SIZE * i)) : 0);
   hold(&x->dsv, obj(dsv)); x->n_rtv = n > 8 ? 8 : n; x->rt_dirty = 1;
 }
-IMP(d3d11, Context_OMSetRenderTargets) { CTX; set_targets(x, (u32)ARG(1), ARG(2), ARG(3)); } // (count, views, depth view)
+// (count, views, depth view): the views the pixel shader writes go too, as with the call below and none of them
+IMP(d3d11, Context_OMSetRenderTargets) {
+  CTX; set_targets(x, (u32)ARG(1), ARG(2), ARG(3));
+  for (u32 i = 0; i < 8; i++) if (x->st[1].uav[i]) { hold(&x->st[1].uav[i], 0); x->st[1].dirty = 1; }
+}
 // (count, views, depth view, first UAV slot, UAV count, UAVs, initial counts): D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL is ~0
 IMP(d3d11, Context_OMSetRenderTargetsAndUnorderedAccessViews) {
   CTX; if ((u32)ARG(1) != 0xFFFFFFFFu) set_targets(x, (u32)ARG(1), ARG(2), ARG(3));
@@ -1302,10 +1317,11 @@ static void not_drawn(Ctx *x, Shader *s, const char *what, int call, u32 n, u32 
   char d[33] = ""; for (u32 i = 0; i < 16 && s->size >= 20; i++) snprintf(d + 2 * i, 3, "%02x", s->code[4 + i]);
   rt_log("d3d11: a draw %s: shader %s, %s, topology %u, %u vertices or indices, %u instances, first %u", what, d, name[call], x->topology, n, inst, first);
 }
-// A draw with a geometry shader is a strip for each point of a plain list, or triangles that are passed on (the back end
-// joins the two shaders, and says what other geometry shaders are: docs/spec/shaders.md#a-geometry-shader-of-points,
-// #a-geometry-shader-that-passes-a-triangle-on). Why this call is neither, or 0
+// A draw with a geometry shader is made from points of a plain list, or from lines or triangles by any call (the back end
+// joins the two shaders, and says of a geometry shader it cannot join why: docs/spec/shaders.md#a-geometry-shader-of-points
+// and the two sections after it). Why this call is none of these, or 0
 static const char *no_strip(Ctx *x, int call) {
+  if (x->st[ST_GS].shader->prim == 2) return x->topology == 2 || x->topology == 3 ? 0 : "with a geometry shader of lines and no list or strip of them: skipped (WebGPU has no geometry stage)";
   if (x->st[ST_GS].shader->prim == 3) return x->topology == 4 || x->topology == 5 ? 0 : "with a geometry shader of triangles and no list or strip of them: skipped (WebGPU has no geometry stage)";
   if (x->topology != 1) return "with a geometry shader and no list of points: skipped (WebGPU has no geometry stage)";
   if (call != DRAW && call != DRAW_INSTANCED) return "with a geometry shader, indexed or indirect: skipped (WebGPU has no geometry stage)";
@@ -1814,22 +1830,22 @@ IMP(d3d11, Context_Unmap) { // (resource, subresource): a buffer's write is repo
 // queries: an occlusion query's Begin and End bracket its draws on the GPU (heap: the query's id, index 0), and its
 // End has the count resolved into the query's buffer
 IMP(d3d11, Context_Begin) {
-  CTX; Query *q = (Query *)obj(ARG(1)); if (!q || !q->buf) return;
+  CTX; Query *q = (Query *)obj(ARG(1)); if (!q || !q->buf || q->type == 2) return;   // (a timestamp has no Begin)
   u32 *p = emit(x, GPU_L_QUERY_BEGIN, 3); p[0] = q->o.id; p[1] = 0; p[2] = 0;
   u32 i = 0; while (i < x->n_counting && x->counting[i] != q) i++;
   if (i == x->n_counting && i < 16) x->counting[x->n_counting++] = q;
 }
 IMP(d3d11, Context_End) {
   CTX; Query *q = (Query *)obj(ARG(1)); if (!q) return;
-  if (q->buf) {
+  if (q->type == 2) {   // in nanoseconds, the disjoint query's frequency
+    if (q->buf) { u32 *p = emit(x, GPU_L_TIMESTAMP, 3); p[0] = q->buf->o.id; p[1] = 0; p[2] = 0; use_buffer(x, q->buf); }
+    else q->t = (u64)host_now_us() * 1000;
+  } else if (q->buf) {
     for (u32 i = 0; i < x->n_counting; i++) if (x->counting[i] == q) { x->counting[i] = x->counting[--x->n_counting]; break; }
     u32 *p = emit(x, GPU_L_QUERY_END, 3); p[0] = q->o.id; p[1] = 0; p[2] = 0;
     p = emit(x, GPU_L_QUERY_RESOLVE, 7); p[0] = q->o.id; p[1] = 0; p[2] = 0; p[3] = 1; p[4] = q->buf->o.id; p[5] = 0; p[6] = 0;
     use_buffer(x, q->buf);
   }
-  // a timestamp: the CPU's time at End, in nanoseconds (the disjoint query's frequency). Not the GPU's: WebGPU's
-  // timestamps are optional and coarse, and an engine's GPU timers only need times that grow
-  if (q->type == 2) q->t = (u64)host_now_us() * 1000;
   // done with the batch that holds its End. A batch with no words is never sent (ctx_flush), so a query ended on
   // one (a fence: an event query with nothing drawn since the last flush) waits for what was sent before it;
   // otherwise GetData would answer S_FALSE for ever (ezEngine's fence did, polling it in a loop)
@@ -1847,7 +1863,7 @@ IMP(d3d11, Context_GetData) { // (query, data, size, flags): D3D11_ASYNC_GETDATA
     case 0: M32(d) = 1; break;                                         // event: done
     case 1: if (n >= 8) M64(d) = count; break;                        // occlusion: the samples that passed
     case 5: case 7: M32(d) = count != 0; break;                       // predicate: something passed
-    case 2: if (n >= 8) M64(d) = q->t; break;                         // timestamp
+    case 2: if (n >= 8) M64(d) = q->buf ? count : q->t; break;        // timestamp
     case 3: if (n >= 16) { M64(d) = 1000000000ull; M32(d + 8) = 0; } break; // disjoint: the frequency, not disjoint
     default: break;                                                   // statistics: zeros
     }

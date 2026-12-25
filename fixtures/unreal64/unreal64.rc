@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include <windows.h>
+7 RCDATA { "seven" }
+notes RCDATA { "by name\0" }

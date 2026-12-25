@@ -10,7 +10,7 @@ points: gpu 18 vertices and a second output, from point 1: ....00000000..../....
 points: gpu shader model 5's streams: 0...1...2...3.../0...1...2...3.../................/................/................/................; 8 of 8 pixels with their data
 points: gpu 4 vertices, by a deferred context: 00..11..22..33../00..11..22..33../00..11..22..33../00..11..22..33../................/................; 32 of 32 pixels with their data
 points: gpu no geometry shader after them: 0...1...2...3.../................/0...1...2...3.../................/................/................; 8 of 8 pixels with their data
-points: gpu left out: two strips of a point: ................/................/................/................/................/................; 0 of 0 pixels with their data
+points: gpu two strips of a point, from point 1: ....00..11..22../....00..11..22../....00..11..22../....00..11..22../................/................; 24 of 24 pixels with their data
 points: gpu left out: indexed: ................/................/................/................/................/................; 0 of 0 pixels with their data
 points: gpu left out: a list of triangles: ................/................/................/................/................/................; 0 of 0 pixels with their data
 points: done

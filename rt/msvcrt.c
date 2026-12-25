@@ -417,7 +417,25 @@ IMP(msvcrt, _cexit) { run_atexit(c); }
 IMP(msvcrt, _amsg_exit) { rt_fatal("runtime error R60%02llu", ARG(0)); }
 IMP(msvcrt, abort) { rt_fatal("abort() called from 0x%llx", (u64)MP(R[RSP])); }
 IMP(msvcrt, _assert) { rt_fatal("assertion failed: %s (%s:%u)", GSTR(ARG(0)), GSTR(ARG(1)), (u32)ARG(2)); }
-IMP(msvcrt, signal) { RET(0); }
+// (signal, handler): the handler before, SIG_DFL (0) at first; -1 and EINVAL for a number that is no signal, and for SIG_SGE (3)
+// and SIG_ACK (4), which the UCRT does not take. SIG_GET (2) asks and changes nothing. Nothing here
+// raises one but raise(), as in the UCRT: the handler is set back and called; without one the process ends with 3
+static u64 signal_handlers[23];
+static int signal_known(s32 s) { return s == 2 || s == 4 || s == 6 || s == 8 || s == 11 || s == 15 || s == 21 || s == 22; }   // SIGINT, ILL, ABRT_COMPAT, FPE, SEGV, TERM, BREAK, ABRT
+IMP(msvcrt, signal) {
+  s32 s = (s32)ARG(0); u64 h = ARG(1);
+  if (!signal_known(s) || h == 3 || h == 4) { M32(THREAD(c)->teb + TEB_ERRNO) = 22; RET(-1); return; }
+  if (h == 2) { RET(__atomic_load_n(&signal_handlers[s == 6 ? 22 : s], __ATOMIC_ACQUIRE)); return; }
+  RET(__atomic_exchange_n(&signal_handlers[s == 6 ? 22 : s], h, __ATOMIC_ACQ_REL));
+}
+IMP(ucrtbase, raise) {
+  s32 s = (s32)ARG(0);
+  if (!signal_known(s)) { M32(THREAD(c)->teb + TEB_ERRNO) = 22; RET(-1); return; }
+  u64 *at = &signal_handlers[s == 6 ? 22 : s], h = __atomic_load_n(at, __ATOMIC_ACQUIRE);
+  if (h == 1) { RET(0); return; }   // SIG_IGN
+  if (!h) { rt_log("raise(%d) without a handler: the process ends with 3", s); rt_exit_process(3); }
+  __atomic_store_n(at, 0, __ATOMIC_RELEASE); rt_guest_call(c, h, (u64)s, 0, 0, 0); RET(0);
+}
 IMP(msvcrt, _errno) { RET(THREAD(c)->teb + TEB_ERRNO); }
 IMP(msvcrt, __iob_func) { RET(iob); }
 IMP(msvcrt, _beginthreadex) { u32 tid = 0; u64 h = rt_create_thread(c, ARG(1), ARG(2), ARG(3), (ARG(4) & 4) != 0, &tid); if (ARG(5)) M32(ARG(5)) = tid; RET(h); }
@@ -511,6 +529,20 @@ IMP(msvcrt, realloc) { RET((uptr)realloc((void *)GP(ARG(0)), ARG(1))); }
 IMP(msvcrt, free) { free((void *)GP(ARG(0))); }
 IMP(msvcrt, _aligned_malloc) { u64 al = ARG(1) < 16 ? 16 : ARG(1); RET((uptr)aligned_alloc(al, (ARG(0) + al - 1) & ~(al - 1))); }
 IMP(msvcrt, _aligned_free) { free((void *)GP(ARG(0))); }
+// (block or 0, size, alignment): another block with what fits of the old one's bytes, which is freed; size 0 frees it
+IMP(ucrtbase, _aligned_realloc) {
+  void *old = (void *)GP(ARG(0)); u64 n = ARG(1), al = ARG(2) < 16 ? 16 : ARG(2);
+  if (al & (al - 1)) { M32(THREAD(c)->teb + TEB_ERRNO) = 22; RET(0); return; }
+  if (ARG(0) && !n) { free(old); RET(0); return; }
+  void *p = aligned_alloc(al, ((n ? n : 1) + al - 1) & ~(al - 1));
+  if (!p) { M32(THREAD(c)->teb + TEB_ERRNO) = 12; RET(0); return; }
+  if (ARG(0)) { u64 had = malloc_usable_size(old); memcpy(p, old, had < n ? had : n); free(old); }
+  RET((uptr)p);
+}
+IMP(ucrtbase, _aligned_msize) { if (!ARG(0)) { M32(THREAD(c)->teb + TEB_ERRNO) = 22; RET(-1); return; } RET(malloc_usable_size((void *)GP(ARG(0)))); }   // (block, alignment, offset): the room it has, at least what was asked for
+IMP(ucrtbase, _heapchk) { RET(-2); }   // _HEAPOK: the allocator keeps nothing it could check
+void imp_kernel32_GetProcessHeap(Cpu *);
+IMP(ucrtbase, _get_heap_handle) { imp_kernel32_GetProcessHeap(c); }
 IMP(msvcrt, _strdup) { RET((uptr)strdup(GSTR(ARG(0)))); }
 IMP(msvcrt, memchr) { RET((uptr)memchr((void *)GP(ARG(0)), (int)ARG(1), ARG(2))); }
 IMP(msvcrt, memcmp) { RET((s64)memcmp((void *)GP(ARG(0)), (void *)GP(ARG(1)), ARG(2))); }
@@ -533,21 +565,12 @@ IMP(msvcrt, _strlwr) { for (char *p = GSTR(ARG(0)); *p; p++) if (*p >= 'A' && *p
 IMP(msvcrt, strstr) { RET((uptr)strstr(GSTR(ARG(0)), GSTR(ARG(1)))); }
 IMP(msvcrt, strcoll) { RET((s64)strcmp(GSTR(ARG(0)), GSTR(ARG(1)))); }
 IMP(msvcrt, strxfrm) { size_t n = strlen(GSTR(ARG(1))); if (ARG(2) > n) strcpy(GSTR(ARG(0)), GSTR(ARG(1))); RET(n); }
-// The texts of Windows' C runtimes for their errno's numbers (the host's numbers and texts are others)
-static const char *error_text(int e) {
-  static const char *const t[] = {"No error", "Operation not permitted", "No such file or directory", "No such process", "Interrupted function call", "Input/output error",
-    "No such device or address", "Arg list too long", "Exec format error", "Bad file descriptor", "No child processes", "Resource temporarily unavailable", "Not enough space",
-    "Permission denied", "Bad address", 0, "Resource device", "File exists", "Improper link", "No such device", "Not a directory", "Is a directory", "Invalid argument",
-    "Too many open files in system", "Too many open files", "Inappropriate I/O control operation", 0, "File too large", "No space left on device", "Invalid seek",
-    "Read-only file system", "Too many links", "Broken pipe", "Domain error", "Result too large", 0, "Resource deadlock avoided", 0, "Filename too long", "No locks available",
-    "Function not implemented", "Directory not empty", "Illegal byte sequence"};
-  return e >= 0 && e < (int)(sizeof t / sizeof *t) && t[e] ? t[e] : "Unknown error";
-}
-IMP(msvcrt, strerror) { RET((uptr)error_text((int)ARG(0))); }
+const char *rt_errno_text(s32 e);   // rt/ucrt.c
+IMP(msvcrt, strerror) { RET((uptr)rt_errno_text((s32)ARG(0))); }
 // (buffer, size, errno's number): 0, the text cut to the buffer; no buffer or no room: EINVAL
 IMP(msvcrt, strerror_s) {
   if (!ARG(0) || !ARG(1)) { RET(22); return; }
-  snprintf(GSTR(ARG(0)), (size_t)ARG(1), "%s", error_text((int)ARG(2))); RET(0);
+  snprintf(GSTR(ARG(0)), (size_t)ARG(1), "%s", rt_errno_text((s32)ARG(2))); RET(0);
 }
 IMP(msvcrt, getenv) { RET(0); }
 // Windows' long is 32 bits, as in wasm32
@@ -592,6 +615,8 @@ IMP(msvcrt, iswctype) {
 // ---- locale: always "C" ----
 IMP(msvcrt, setlocale) { RET(locale_c); }
 IMP(msvcrt, localeconv) { RET(lconv_g); }
+// what a program built with /J (char is unsigned) runs at its start: "not given" in the locale's numbers is 255, not 127
+IMP(ucrtbase, __initialize_lconv_for_unsigned_char) { for (int i = 0; i < 8; i++) { u8 *p = (u8 *)GP(lconv_g + 10 * PTR_SIZE + (u64)i); if (*p == 127) *p = 255; } RET(0); }
 IMP(msvcrt, ___lc_codepage_func) { RET(0); }
 IMP(msvcrt, ___mb_cur_max_func) { RET(1); }
 static void tm_from_guest(struct tm *t, u64 g) { memset(t, 0, sizeof *t); int *f = (int *)GP(g); t->tm_sec = f[0]; t->tm_min = f[1]; t->tm_hour = f[2]; t->tm_mday = f[3]; t->tm_mon = f[4]; t->tm_year = f[5]; t->tm_wday = f[6]; t->tm_yday = f[7]; t->tm_isdst = f[8]; }
@@ -632,6 +657,15 @@ static s64 fd_open(Cpu *c, const char *name, u32 fl) {
 }
 IMP(msvcrt, _open) { RET(fd_open(c, GSTR(ARG(0)), (u32)ARG(1))); }   // (name, flags, permission)
 IMP(msvcrt, _wopen) { char *n = rt_narrow(GWSTR(ARG(0))); RET(fd_open(c, n, (u32)ARG(1))); free(n); }
+IMP(msvcrt, _creat) { RET(fd_open(c, GSTR(ARG(0)), 0x302)); }        // (name, permission): _O_CREAT | _O_TRUNC | _O_RDWR
+// (descriptor): another one for its file, with the same position. As for _dup2, a host's standard descriptor is not
+// duplicated: -1 and EBADF
+IMP(msvcrt, _dup) {
+  s32 a = (s32)ARG(0); VFile *f = fd_file(a);
+  if (!f) { set_errno(c, 9); RET(-1); return; }
+  s64 fd = fd_new(f, fd_append[a]); if (fd < 0) set_errno(c, 24);
+  RET(fd);
+}
 IMP(msvcrt, _close) {
   s64 fd = (s32)ARG(0);
   pthread_mutex_lock(&fd_lock); VFile *f = fd_file(fd); if (f) fds[fd] = 0; pthread_mutex_unlock(&fd_lock);
@@ -710,6 +744,11 @@ IMP(msvcrt, _dup2) {
 }
 IMP(msvcrt, _setmode) { RET(0x4000); }
 u64 rt_std_handle(int fd);
+// (handle, flags): a standard handle's descriptor. A file's handle gets none here: -1 and EBADF
+IMP(msvcrt, _open_osfhandle) {
+  for (int fd = 0; fd < 3; fd++) if (ARG(0) == rt_std_handle(fd)) { RET(fd); return; }
+  rt_log("_open_osfhandle: a descriptor for a file's handle is not made"); set_errno(c, 9); RET(-1);
+}
 IMP(msvcrt, _get_osfhandle) { s32 fd = (s32)ARG(0); RET(fd >= 0 && fd <= 2 ? rt_std_handle(fd) : 0xFFFFFFFFFFFFFFFFull); }
 // from 3 up, the descriptor's file (a regular file, 0x8000, of its size); 0 to 2, a character device
 IMP(msvcrt, _fstat64) {
@@ -1061,6 +1100,12 @@ IMP(msvcrt, _wgetcwd) { // (buffer or 0, size)
   else if (ARG(1) <= l) { M32(THREAD(c)->teb + TEB_ERRNO) = 34; RET(0); return; }
   memcpy((void *)GP(b), w, 2 * (l + 1));
   RET(b);
+}
+IMP(msvcrt, _getcwd) { // (buffer or 0, size): the same in UTF-8, as the narrow file functions take names
+  char d[1024]; vfs_cwd(d, sizeof d); u64 l = strlen(d), b = ARG(0); s64 size = (s32)ARG(1);
+  if (!b) b = (uptr)malloc((s64)l + 1 > size ? l + 1 : (u64)size);
+  else if (size <= (s64)l) { M32(THREAD(c)->teb + TEB_ERRNO) = 34; RET(0); return; }
+  memcpy((void *)GP(b), d, l + 1); RET(b);
 }
 IMP(msvcrt, _wgetenv_s) { if (ARG(0)) M64(ARG(0)) = 0; if (ARG(1) && ARG(2)) M16(ARG(1)) = 0; RET(0); }   // (&length, buffer, size, name): no variables are set
 IMP(msvcrt, _wputenv_s) { RET(0); }

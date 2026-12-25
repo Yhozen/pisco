@@ -10,7 +10,8 @@
 #define WSAEWOULDBLOCK 10035
 #define WSAENOTSOCK 10038
 enum { MAX_SOCKETS = 64 };
-static struct { int used, nonblocking, listening; u16 port; int af, type, protocol; } sockets[MAX_SOCKETS];
+// event, wanted: WSAEventSelect's event object and the FD_* it asked for; told: those the event was set for since WSAEnumNetworkEvents
+static struct { int used, nonblocking, listening; u16 port; int af, type, protocol; Object *event; u32 wanted, told; } sockets[MAX_SOCKETS];
 static u32 sock_of(u64 s) { return (u32)s >= 0x100 && (u32)s < 0x100 + MAX_SOCKETS && sockets[(u32)s - 0x100].used ? (u32)s - 0x100 : ~0u; }
 static void wsa_error(Cpu *c, u32 e) { SET_LAST_ERROR(e); }
 #define INVALID_SOCKET ((u64)-1 >> (64 - 8 * PTR_SIZE))   // ~0 of a SOCKET's width
@@ -29,18 +30,25 @@ IMP(ws2_32, WSACleanup) { RET(0); }
 // iphlpapi.dll on that machine: ERROR_NO_DATA (232), as Windows says on one with no network adapter and no route; the
 // size pointer is checked first, as documented (ERROR_INVALID_PARAMETER)
 IMP(iphlpapi, GetAdaptersInfo) { RET(ARG(1) ? 232 : 87); }     // (list, &size): Prey's start asks for the adapters' addresses
+// (family: 0 any, 2 or 23; flags, reserved, list, &size): the newer question, the same answer
+IMP(iphlpapi, GetAdaptersAddresses) { u32 f = (u32)ARG(0); RET(!ARG(4) || (f && f != 2 && f != 23) ? 87 : 232); }
+// A ping: a handle can be made, and no address is reached (ERROR_NETWORK_UNREACHABLE)
+IMP(iphlpapi, IcmpCreateFile) { RET(0x5E900000u); }
+IMP(iphlpapi, IcmpCloseHandle) { int ok = ARG(0) == 0x5E900000u; if (!ok) SET_LAST_ERROR(6); RET(ok); }
+IMP(iphlpapi, IcmpSendEcho) { SET_LAST_ERROR(ARG(0) == 0x5E900000u ? 1231 : 6); RET(0); }
 IMP(iphlpapi, GetIpForwardTable) { RET(ARG(1) ? 232 : 87); }   // (table, &size, sorted)
 IMP(ws2_32, WSAGetLastError) { RET(M32(THREAD(c)->teb + TEB_LAST_ERROR)); }
 IMP(ws2_32, WSASetLastError) { wsa_error(c, (u32)ARG(0)); }
 IMP(ws2_32, getpeername) { wsa_error(c, sock_of(ARG(0)) == ~0u ? WSAENOTSOCK : 10057); RET(0xFFFFFFFFu); }   // WSAENOTCONN: no socket is ever connected
 IMP(ws2_32, socket) { // (af, type, protocol)
-  for (u32 i = 0; i < MAX_SOCKETS; i++) if (!sockets[i].used) { sockets[i].used = 1; sockets[i].nonblocking = 0; sockets[i].port = 0; sockets[i].listening = 0; sockets[i].af = (int)ARG(0); sockets[i].type = (int)ARG(1); sockets[i].protocol = (int)ARG(2); RET(0x100 + i); return; }
+  for (u32 i = 0; i < MAX_SOCKETS; i++) if (!sockets[i].used) { sockets[i].used = 1; sockets[i].nonblocking = 0; sockets[i].event = 0; sockets[i].wanted = sockets[i].told = 0; sockets[i].port = 0; sockets[i].listening = 0; sockets[i].af = (int)ARG(0); sockets[i].type = (int)ARG(1); sockets[i].protocol = (int)ARG(2); RET(0x100 + i); return; }
   wsa_error(c, 10024); RET(INVALID_SOCKET);   // WSAEMFILE
 }
 // (af, type, protocol, WSAPROTOCOL_INFO *, group, flags)
 IMP(ws2_32, WSASocketW) { imp_ws2_32_socket(c); }
 IMP(ws2_32, WSASocketA) { imp_ws2_32_socket(c); }
-IMP(ws2_32, closesocket) { u32 i = sock_of(ARG(0)); if (i == ~0u) { wsa_error(c, WSAENOTSOCK); RET(0xFFFFFFFFu); return; } sockets[i].used = 0; RET(0); }
+static void select_event(u32 i, Object *event, u32 wanted);
+IMP(ws2_32, closesocket) { u32 i = sock_of(ARG(0)); if (i == ~0u) { wsa_error(c, WSAENOTSOCK); RET(0xFFFFFFFFu); return; } select_event(i, 0, 0); sockets[i].used = 0; RET(0); }
 IMP(ws2_32, bind) { u32 i = sock_of(ARG(0)); if (i == ~0u) { wsa_error(c, WSAENOTSOCK); RET(0xFFFFFFFFu); return; } if (ARG(1)) sockets[i].port = M16(ARG(1) + 2); RET(0); }
 IMP(ws2_32, setsockopt) { RET(sock_of(ARG(0)) == ~0u ? (wsa_error(c, WSAENOTSOCK), 0xFFFFFFFFu) : 0); }
 IMP(ws2_32, ioctlsocket) { // (socket, command, &argument): FIONBIO turns blocking off or on
@@ -191,6 +199,68 @@ IMP(ws2_32, WSARecvFrom) {
   u32 i = sock_of(ARG(0)); if (i == ~0u) { wsa_error(c, WSAENOTSOCK); RET(0xFFFFFFFFu); return; }
   if (!sockets[i].nonblocking) rt_fatal("ws2_32: WSARecvFrom on a blocking socket would wait for ever: there is no network");
   wsa_error(c, WSAEWOULDBLOCK); RET(0xFFFFFFFFu);
+}
+// ---- events: a WSAEVENT is an event object of the system's, reset by hand, so WaitForMultipleObjects takes it too ----
+IMP(ws2_32, WSACreateEvent) { Object *o = rt_object_new(OBJ_EVENT); o->manual = 1; RET(rt_handle_new(o)); }
+static Object *event_of(Cpu *c, u64 h) { Object *o = rt_handle_get(h); if (o && o->type == OBJ_EVENT) return o; wsa_error(c, 6); return 0; }   // WSA_INVALID_HANDLE
+static void event_state(Object *o, int on) { pthread_mutex_lock(&rt_wait_lock); o->signaled = on; if (on) rt_signal(); pthread_mutex_unlock(&rt_wait_lock); }
+IMP(ws2_32, WSACloseEvent) { if (!event_of(c, ARG(0))) { RET(0); return; } rt_handle_close(ARG(0)); RET(1); }
+IMP(ws2_32, WSASetEvent) { Object *o = event_of(c, ARG(0)); if (o) event_state(o, 1); RET(o != 0); }
+IMP(ws2_32, WSAResetEvent) { Object *o = event_of(c, ARG(0)); if (o) event_state(o, 0); RET(o != 0); }
+// (count, events, all, ms, alertable): as WaitForMultipleObjects: the first one set (0..), WSA_WAIT_TIMEOUT (258), or WSA_WAIT_FAILED
+IMP(ws2_32, WSAWaitForMultipleEvents) {
+  u32 n = (u32)ARG(0); u64 hs[64];
+  if (!n || n > 64 || !ARG(1)) { wsa_error(c, 87); RET(0xFFFFFFFFu); return; }   // WSA_INVALID_PARAMETER
+  for (u32 i = 0; i < n; i++) { hs[i] = MP(ARG(1) + PTR_SIZE * i); if (!event_of(c, hs[i])) { RET(0xFFFFFFFFu); return; } }
+  RET(rt_wait(c, n, hs, ARG(2) != 0, (u32)ARG(3)));
+}
+// (socket, event or 0, FD_*): the socket does not block from now on, as documented. Of what an event tells of, only
+// FD_WRITE (2) ever happens, at once, for a socket of datagrams: what is sent goes nowhere. Nothing arrives, nobody connects, and
+// a connect is refused as it is asked for. The socket holds the event: one closed before it stays an object
+static void select_event(u32 i, Object *event, u32 wanted) {
+  pthread_mutex_lock(&rt_wait_lock);
+  Object *old = sockets[i].event; if (event) event->refs++;
+  sockets[i].event = event; sockets[i].wanted = wanted; sockets[i].told = 0;
+  if (old && --old->refs == 0) free(old);
+  if (event && (wanted & 2) && sockets[i].type == 2) { sockets[i].told = 2; event->signaled = 1; rt_signal(); }
+  pthread_mutex_unlock(&rt_wait_lock);
+}
+IMP(ws2_32, WSAEventSelect) {
+  u32 i = sock_of(ARG(0)), want = (u32)ARG(2); Object *o = 0;
+  if (i == ~0u) { wsa_error(c, WSAENOTSOCK); RET(0xFFFFFFFFu); return; }
+  if (ARG(1) && !(o = event_of(c, ARG(1)))) { RET(0xFFFFFFFFu); return; }
+  if (!o && want) { wsa_error(c, 10022); RET(0xFFFFFFFFu); return; }   // WSAEINVAL
+  select_event(i, want ? o : 0, want); sockets[i].nonblocking = 1; RET(0);
+}
+// (socket, event to reset or 0, WSANETWORKEVENTS *: what happened since the last call, then an error for each kind (ten))
+IMP(ws2_32, WSAEnumNetworkEvents) {
+  u32 i = sock_of(ARG(0)); Object *o = 0;
+  if (i == ~0u) { wsa_error(c, WSAENOTSOCK); RET(0xFFFFFFFFu); return; }
+  if (!ARG(2)) { wsa_error(c, 10014); RET(0xFFFFFFFFu); return; }
+  if (ARG(1) && !(o = event_of(c, ARG(1)))) { RET(0xFFFFFFFFu); return; }
+  memset((void *)GP(ARG(2)), 0, 44); if (o) event_state(o, 0);
+  M32(ARG(2)) = sockets[i].told; sockets[i].told = 0; RET(0);
+}
+// (family, address, text in UTF-16, characters): AF_INET, as inet_ntop
+IMP(ws2_32, InetNtopW) {
+  if ((u32)ARG(0) != 2) { wsa_error(c, 10047); RET(0); return; }
+  u64 a = ARG(1); char b[16]; int n = snprintf(b, sizeof b, "%u.%u.%u.%u", M8(a), M8(a + 1), M8(a + 2), M8(a + 3));
+  if (ARG(3) < (u64)n + 1) { wsa_error(c, 87); RET(0); return; }
+  for (int i = 0; i <= n; i++) M16(ARG(2) + 2 * i) = (u8)b[i];
+  RET(ARG(2));
+}
+// (sockaddr *, length, name, bytes, service, bytes, flags): the address and the port as numbers. A name was asked for
+// (NI_NAMEREQD 4): there is none, WSAHOST_NOT_FOUND
+IMP(ws2_32, getnameinfo) {
+  u64 a = ARG(0); u32 e = !a || (s32)ARG(1) < 16 ? 10014 : M16(a) != 2 ? 10047 : (u32)ARG(6) & 4 ? 11001 : 0;
+  char h[16], p[8];
+  if (!e) {
+    snprintf(h, sizeof h, "%u.%u.%u.%u", M8(a + 4), M8(a + 5), M8(a + 6), M8(a + 7)); snprintf(p, sizeof p, "%u", M8(a + 2) << 8 | M8(a + 3));
+    if ((ARG(2) && (u32)ARG(3) && (u32)ARG(3) <= strlen(h)) || (ARG(4) && (u32)ARG(5) && (u32)ARG(5) <= strlen(p))) e = 122;
+    else { if (ARG(2) && (u32)ARG(3)) strcpy(GSTR(ARG(2)), h); if (ARG(4) && (u32)ARG(5)) strcpy(GSTR(ARG(4)), p); }
+  }
+  if (e) wsa_error(c, e);
+  RET(e);
 }
 // ws2_32's ordinals (as its import library numbers them); wsock32's are the same functions but for three (rt/process.c)
 ALIAS(ws2_32, "#1", accept, 12);

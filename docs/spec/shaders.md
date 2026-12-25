@@ -11,8 +11,9 @@ this page's.
 
 - One entry point, `main`, of the shader's stage (vertex, fragment or compute). Hull and domain shaders are not
   translated: WebGPU has no such stages. A geometry shader is only translated with the vertex shader it is drawn with,
-  and only two kinds: [of points](#a-geometry-shader-of-points), and one that
-  [passes a triangle on](#a-geometry-shader-that-passes-a-triangle-on).
+  in one of three ways: [of points](#a-geometry-shader-of-points), one that
+  [passes a triangle on](#a-geometry-shader-that-passes-a-triangle-on), and any other that
+  [makes triangles](#a-geometry-shader-that-makes-triangles).
 - Bindings by register: constant buffer `cb<n>` at `@group(0) @binding(n)`, shader resource `t<n>` at group 1,
   sampler `s<n>` at group 2, unordered access view `u<n>` at group 3.
 - Buffers are storage buffers. A shader with more than 10 of them (what Chrome offers a stage on Metal) reads some
@@ -29,9 +30,9 @@ this page's.
 - A translation is named by its shader only, so an image keeps the WGSL of the translator that built it until it is
   built again.
 - Its JSON (`<digest>.json`) has `stage`, `resources` (each one's `kind`, `space`, `register`, `count`,
-  `resourceKind`, `group`, `binding`; a storage texture's also `format`, below; a typed buffer's also `texel`, `texelClass`, `texelDefault` and `written`, below), `inputs`, `outputs` (a vertex shader's; a pixel shader's are the targets it
+  `resourceKind`, `group`, `binding`; a storage texture's also `format`, below; a typed buffer's also `texel`, `texelClass`, `texelDefault` and `written`, below; that of a buffer, or of a texture with atomics, which the shader both writes and loads from also `loads`, [below](#a-buffer-a-draws-shader-writes)), `inputs`, `outputs` (a vertex shader's; a pixel shader's are the targets it
   writes, each its `location`: a target it has none for is not written), a pixel shader's `varyings` (with their
-  `interpolation`), a compute shader's `workgroup`, `clipDistances` (below), a vertex shader's `layer` ([below](#a-layer-of-the-target)) and `notes`: what was approximated, in
+  `interpolation`), a compute shader's `workgroup`, `clipDistances` (below), a vertex shader's `layer` ([below](#a-layer-of-the-target)), a pair's `points` or `primitives` ([below](#a-geometry-shader-of-points)), a pixel shader's `once` ([below](#a-draw-without-a-target)) and `notes`: what was approximated, in
   words.
 
 ## A compute shader's thread group
@@ -133,7 +134,7 @@ Node's null back end draws nothing and counts these draws as any other. `tests/r
 
 ## A geometry shader of points
 
-WebGPU has no geometry stage. Two kinds of geometry shader are drawn without it. The first takes points and makes at most
+WebGPU has no geometry stage. Three kinds of geometry shader are drawn without it. The first takes points and makes at most
 one triangle strip of each. It and its vertex shader become one vertex shader, called once for each vertex that the
 strip may have. M is the shader's greatest number of vertices (`dcl_maxOutputVertexCount`).
 
@@ -152,12 +153,12 @@ strip may have. M is the shader's greatest number of vertices (`dcl_maxOutputVer
 - **The names.** The translation is named `<vertex shader's digest>+<geometry shader's>`, and its JSON has `points`: M.
   A builder makes none, as it does not know the pairs. A host translates a pair at its first pipeline and may keep it.
 - **The cost.** The geometry shader runs M times where Direct3D runs it once.
-- **What is left out, and said once** (the draw is skipped, never drawn without its geometry shader): a geometry shader
-  of lines, or of triangles that does more than [pass them on](#a-geometry-shader-that-passes-a-triangle-on); one that makes points or lines; one with an emit after a cut; one with instances
-  (`[instance(n)]`), with more than one stream, with stream output; one that writes a slice of the target or a viewport,
-  or reads `SV_PrimitiveID`; one that writes buffers or textures; more than 12 constant buffers, 10 other buffers, 16
-  textures or 16 samplers in both stages together; an indexed or an indirect draw; a draw with a vertex buffer that
-  steps by instance.
+- **Another geometry shader of points** is drawn as [one that makes triangles](#a-geometry-shader-that-makes-triangles):
+  one with an emit after a cut, with instances (`[instance(n)]`), one that writes a slice of the target, or reads or
+  writes `SV_PrimitiveID`.
+- **What is left out, and said once** (the draw is skipped, never drawn without its geometry shader), of both kinds: an
+  indexed or an indirect draw of points; one with a vertex buffer that steps by instance; more than 12 constant
+  buffers, 10 other buffers, 16 textures or 16 samplers in both stages together; and what the other kind leaves out.
 
 `tests/run.sh d3d11points d3d11pointsgfx`.
 
@@ -174,11 +175,75 @@ layer of the target, so many do that and no more. The pair is drawn as its verte
   adjacency is not drawn.)
 - **The module** is the vertex shader's, named `<vertex shader's digest>+<geometry shader's>`, without `points`. An
   output the geometry shader does not write is not there; one the vertex shader does not give reads 0.
-- **What is left out, and said once for each geometry shader, with the reason**: every other one of triangles. One that
-  calculates, reads a constant buffer, a texture or `SV_PrimitiveID`, has a branch or a loop, changes the order of the
-  vertices, leaves one out or makes more, has several streams or instances. The draw is skipped.
+- **Every other one of triangles** is the third kind's: one that calculates, reads a constant buffer, a texture or
+  `SV_PrimitiveID`, has a branch or a loop, changes the order of the vertices, leaves one out or makes more.
 
 `tests/run.sh d3d11layers d3d11layersgfx`.
+
+## A geometry shader that makes triangles
+
+The third kind is any geometry shader of points, lines or triangles that makes triangle strips, with whatever
+calculation, loops, cuts and instances. The pair is one vertex shader again. It is called for each corner of each
+triangle that the geometry shader may make, and reads the vertices itself.
+
+- **The calls.** T triangles is the most that one primitive may give. Where the code shows that every strip has the same length L (each
+  cut stands after L emits with no branch or loop between them, or there is no cut), T is L - 2 for each L of the shader's
+  greatest number of vertices. Otherwise any three emits that follow each other may be a triangle, and T is that number
+  less 2; the shader counts its cuts as it runs. The JSON has `primitives`: `vertices`, how many a primitive has, and `calls`, 3 * T times
+  the geometry shader's instances.
+- **The draw** of p primitives is one of p * `calls` vertices with topology `triangle-list`, without indices, and with
+  the app's instances. A call runs the vertex shader for each vertex of its primitive that the geometry shader reads,
+  then the geometry shader up to the last vertex of its triangle, and returns its own corner. A triangle that is not made
+  is at (2, 2, 2, 1), outside the clip volume.
+- **The order** is Direct3D's: primitive by primitive, and in a primitive as they are emitted. In a strip every other
+  triangle has its last two corners the other way round, so that it faces as the others do and its first vertex stays
+  first. That holds for the strips made and for a strip of triangles drawn.
+- **The numbers.** `SV_VertexID` and `SV_InstanceID` are Direct3D's, for an indirect draw too. `SV_PrimitiveID` counts from 0 in each
+  instance; an index that cuts a strip does not begin it again. `SV_GSInstanceID` is the geometry shader's instance.
+- **The layer** (`SV_RenderTargetArrayIndex`) is the one of the triangle's first vertex, as Direct3D takes it. The pair
+  is then drawn [once for each layer](#a-layer-of-the-target).
+- **The vertices** are read from the app's vertex and index buffers, bound as storage buffers that are only read:
+  the buffers of the slots that the shader has inputs from at `@group(1) @binding(460)` and on, in the order the
+  layout first names them, and the indices at `@binding(476)`. In a translation's file the functions `_primitive` and
+  `_inputs` are empty of this. The host writes them for the topology, the indices' width and the vertex layout
+  (`readingVertices()` of `web/gpu/dxbc2wgsl.js`), so each layout is a module of its own. The formats are those of a
+  [typed buffer](#typed-buffers), and an element of any stride and step is read, from whatever byte it begins at. What is past a buffer's end, and a
+  slot with no buffer, reads zeros.
+- **Where a draw begins** is in a vertex buffer of stride 0 in slot 0, 32 bytes, two `vec4<u32>`: the first index, the base
+  vertex (the first vertex without indices), the first instance and 0; then for each buffer the bytes from the multiple of 256 it is
+  bound from to its first, a byte each. So nothing is made anew for a draw but, where its buffers moved, a bind group. For an
+  indirect draw a small compute pass before it makes these 32 bytes and WebGPU's arguments from the app's. That ends the render
+  pass.
+- **The bindings and names** are those of [a geometry shader of points](#a-geometry-shader-of-points). A host whose
+  adapter gives a stage 10 storage buffers has room for those of both shaders, the indices and the vertex buffers
+  together; where they are more, the shaders' own go [through a texture](#the-module) first.
+- **The cost.** The geometry shader runs `calls` times for a primitive, and the vertex shader up to three times as often, once more for
+  each layer. The two shaders of Gothic 1 Remake: Nyras Prologue that this was made for take 18 and 24 calls.
+- **What is left out, and said once with the reason** (the draw is skipped): a geometry shader of lines or triangles
+  with their neighbours, or of patches; one that makes points or lines; one with more than one stream, with stream
+  output; one that writes buffers or textures; a draw whose topology is not the geometry shader's; one with
+  more storage buffers than the device gives a stage; one with inputs from more than 16 vertex buffers; a strip drawn
+  by more than 1,024 indices, as each call looks for the strip's start among the indices before its own; an
+  indirect draw of an indexed strip; one that writes `SV_IsFrontFace`. `SV_ViewportArrayIndex` is dropped, as [below](#a-layer-of-the-target).
+
+`tests/run.sh d3d11geometry d3d11geometrygfx`; the page's log counts these draws (`gpu geometry: ...`).
+
+## The number of a primitive
+
+A pixel shader may read `SV_PrimitiveID`. Direct3D 11 takes it from the geometry shader where there is one, and else counts
+the primitives of an instance.
+
+- **With a geometry shader that writes it** the pixel shader reads what was written for the triangle's first vertex. The JSON
+  of the pair has `"primitiveId": "<location>:<component>"`: it is an output at its register, whose location is then flat
+  and of `u32`, with what else is in it. The JSON of a pixel shader that reads the number has `"primitiveId": true`, and its WGSL a
+  comment, `// (SV_PrimitiveID)`, at the line that sets it to 0. `primitiveIdFrom()` of `web/gpu/dxbc2wgsl.js` makes the
+  shader again with that location as an input, for each location and component met.
+- **Without one, or with one that does not write it,** it reads 0: WebGPU does not count primitives. The translation's
+  notes say so. The location is not declared then, as the vertex shader may have another output there.
+- **An older translation** of the pixel shader, without the comment, reads 0 in both cases, and the log says so once. It goes with
+  the next build of the image.
+
+`tests/run.sh pipelines d3d11geometrygfx`.
 
 ## A layer of the target
 
@@ -197,7 +262,8 @@ for each layer of the bound view, and the shader leaves out what belongs to anot
   several targets, or a depth buffer, each pass has the same layer of all of them, and there are as many as the view with
   the fewest has.
 - **One layer a triangle.** Direct3D takes the first vertex's number. The module takes each vertex's own, so the three must
-  be the same. A triangle whose vertices disagree is drawn wrong, and nothing says so.
+  be the same. A triangle whose vertices disagree is drawn wrong, and nothing says so. (A pair with
+  [a geometry shader that makes triangles](#a-geometry-shader-that-makes-triangles) takes the first vertex's.)
 - **What stays.** The numbers of vertices and instances, indirect arguments, the tests, and an occlusion query's count:
   each triangle has pixels in one pass only. A pass begins with the layer's clear, as any.
 - **The cost.** The vertex shader runs once a layer for every vertex, and each layer is a pass. Draws one after another into the
@@ -244,13 +310,13 @@ other way round for a load. This is our choice: Direct3D 11's debug layer has a 
 for such a pair (`DEVICE_UNORDEREDACCESSVIEW_RETURN_TYPE_MISMATCH`), and what it gives we have not measured.
 
 WGSL has no atomics on a texture, and WebGPU no view of a texture in another format of the same size, as Direct3D 11's
-`R32_UINT` view of an `R16G16_TYPELESS` texture is. In both cases a compute shader has the texture's texels as a buffer
+`R32_UINT` view of an `R16G16_TYPELESS` texture is. In both cases a compute or a pixel shader has the texture's texels as a buffer
 of words at the texture's binding, `var<storage, read_write> u<n>: array<u32>` (or `array<atomic<u32>>`), and their size at
 binding 64 + n, `var<uniform> u<n>_size: vec4<u32>`: x, y, layers or depth, and the words from a row to the next. The
 buffer's last word is for the places outside the texture. For atomics the translation declares it so, with `texels` in
 the JSON; for the view the host changes the declaration when the view is bound. The host copies the texels to the buffer
-before the dispatch, if the texture was written since, and back after it. This is for formats of 4 bytes a texel; a
-dispatch with another, and a draw, is left out and counted.
+before the dispatch, if the texture was written since, and back after it; for a pixel shader before and after the render
+pass. This is for formats of 4 bytes a texel; a dispatch or a draw with another is left out and counted.
 
 A shader resource view may read a texture's bits in another format too, `R16G16_UNORM` of what was written as `R32_UINT`.
 The host then reads it through a texture of the view's format with the same bits, copied when the texture was written
@@ -271,6 +337,8 @@ An output may be another kind of number than the target it goes to: `float4` int
 `R32_FLOAT` one. WebGPU makes no pipeline of such a pair. The host makes the shader again with the output of the target's
 kind and a `bitcast`, so the target gets the shader's bits as a number of its own kind. This is our choice: Direct3D 11's
 debug layer has a warning for the pair (`DEVICE_DRAW_PS_OUTPUT_TYPE_MISMATCH`), and what it gives we have not measured.
+A depth (`SV_Depth`) without a depth buffer goes nowhere in Direct3D 11, and WebGPU makes no pipeline of that either: the
+host makes the shader again without it (`d3d11targetlessgfx`; not of a SPIR-V shader, whose draw is left out).
 `tests/run.sh d3d11numbers d3d11numbersgfx` checks it, and `d3d11viewsgfx` with a texture stored into at the same draw.
 
 ## An input the vertex shader does not give
@@ -324,7 +392,11 @@ pass as one use of each buffer, and refuses every command of a list in which a p
 
 - **The pass is cut.** Where a draw reads a buffer that an earlier draw of the pass wrote, or writes one that was read,
   the host ends the render pass and goes on in a new one, which loads the targets. It also ends the pass open at the
-  first write of a buffer by a draw. Draws that only read it, or only write it, stay in one pass.
+  first write of a buffer by a draw. Draws that only read it, or only write it, stay in one pass. A Direct3D 11 draw
+  whose shader also loads from the buffer it writes (`loads` in the JSON; an atomic alone is none) begins a pass when a
+  draw before wrote there: WebGPU does not order the draws of a pass by what they store, and Direct3D 11 does.
+  Direct3D 12 has barriers for that, which are not looked at. Not done: two draws of a pass that only store, at the same
+  place: which of them is last is not promised.
 - **Written and read in one draw.** A buffer bound at `u<n>` of the draw or dispatch and at `t<m>` too: the read view
   reads zeros, and the log names the shader and both registers once. Direct3D 11 takes the read view away as soon as
   the buffer is bound to be written, and its slot stays empty until the app sets it again; here it is only empty for
@@ -334,6 +406,59 @@ pass as one use of each buffer, and refuses every command of a list in which a p
 - **Nothing bound.** An empty `t<n>` reads zeros, also after a shader has stored something at an empty `u<n>`.
 
 `tests/run.sh d3d11writes d3d11writesgfx` checks it.
+
+## A texture that is read and written
+
+WebGPU takes a render pass, and each dispatch, as one use of each level and layer of a texture (of a volume: of each
+level, all its slices). It refuses every command of a list in which one is both read and written: by a draw that reads its
+own target, or a level of it, or that reads a texture a shader writes. Direct3D 11 never has such a pair: where a view to
+write is bound (a target, a depth buffer, `u<n>`), it takes away each read view that has a level and layer of it.
+
+- **It reads zeros.** A read view of a Direct3D 11 draw or dispatch that has a level and layer which the same draw or
+  dispatch has as its target or writes through `u<n>` reads zeros, as an empty slot does, and the log names the shader,
+  the register and the texture once. The view is whole or not there: one of all levels reads zeros where one of them is
+  the target. As with buffers, Direct3D 11's slot stays empty until the app sets it again; here it is only empty for the
+  draws that have both. A view of other levels or other layers alone reads what is there.
+- **The depth buffer** of a draw that does not write depth can be read by it, compared or loaded: the pass then only reads
+  its depth. (Direct3D 11 wants a read-only depth view for that. The record does not say which kind it is, so an app that
+  binds the other kind reads the depth, not zeros.) One that does write depth, and reads it as a float, has a copy of the
+  depth from before the draw.
+- **The pass is cut** where a draw reads a level and layer that an earlier draw of the pass wrote through `u<n>`, or
+  writes one that was read, and before a Direct3D 11 draw that both loads and stores where an earlier one did.
+- **A draw that writes its own target through `u<n>`,** or one level through two views, is left out and counted with its
+  reason. Direct3D 11 does not allow the first.
+- **Direct3D 12's rule** is by what the shader reads, not by the view: [host.md](host.md) says what is done there.
+
+All of this holds too for a texture whose texels a shader has as words ([above](#storage-textures)), and for a read view
+that the host reads through a copy in another format. The words are copied from the texture before the pass, and back when
+it ends. Draws of one pass share them, and where the pass is cut before a draw that has the same words, they stay there
+until the next one ends: draws that blend by hand cost a pass each, not a copy each.
+
+## A draw without a target
+
+A Direct3D 11 draw may have neither a colour target nor a depth buffer. It runs over its viewport, and what its pixel
+shader writes to buffers and textures is its result. WebGPU has no render pass without an attachment.
+
+- **What is given to it.** The pass has one colour target of `r8unorm`, as large as the viewport from the corner (up to
+  the next multiple of 128, and no larger than the scissor rectangle asks), which is cleared as the pass begins and not
+  stored. The pipeline's write mask for it is 0, and it has no blending and no alpha to coverage. Draws that follow each
+  other without a target share a pass, when the first one's is large enough. The host keeps the last 8 such textures.
+- **Its samples** are the rasterizer state's `ForcedSampleCount`, or the pipeline state's count, which is 1 in Direct3D
+  11. WebGPU has 1 and 4: more than 1 is 4, said once. Direct3D 11 runs the shader once for a pixel of which any sample
+  is covered. An M1 runs one that writes buffers or textures once for each of the 4 (measured in Chrome 159: 64 pixels, 256
+  runs). A shader for which that matters (`once` in the JSON: it loads from what it stores to, or has atomics other than
+  and, or, min and max) gets 1 sample, so a pixel whose middle is not covered is missed. The log says so.
+- **The layer** a vertex shader chooses ([above](#a-layer-of-the-target)) leaves nothing out: there is none.
+- **Left out** is one whose pixel shader writes nothing, outside of a query: nothing could tell that it ran. The log names
+  each pair of shaders once. An occlusion query counts its samples, also without a pixel shader. Of a viewport that ends
+  past the device's largest texture, what is past it is cut, said once.
+- **A viewport larger than WebGPU has.** Direct3D 11's are up to 32,767 pixels each way, WebGPU's as large as the device's
+  largest texture (16,384 on an M1). A draw with a larger one, with a target or without, is left out and counted, and the
+  log says the size once: WebGPU would refuse the whole list for it.
+- **In the pipelines' record** it is a pipeline like others, with the target `{"format":"r8unorm","writeMask":0}`.
+
+`OMSetRenderTargets` takes the views to write from the pixel stage, as `OMSetRenderTargetsAndUnorderedAccessViews` with
+none does. `tests/run.sh d3d11targetless d3d11targetlessgfx` checks this section and the one before.
 
 ## Typed buffers
 
@@ -435,8 +560,7 @@ The WGSL gives Direct3D 11's results (the Direct3D 11.3 functional specification
 - A vertex shader without a position (one meant for a geometry or hull shader) gets (2, 2, 2, 1), outside the clip
   volume, as WGSL asks for one. Nothing drawn with it is seen.
 - A draw of patches (topologies 33 to 64), which a hull and a domain shader make triangles of, is left out, as is one
-  with a geometry shader that is neither [of points](#a-geometry-shader-of-points) nor one that
-  [passes a triangle on](#a-geometry-shader-that-passes-a-triangle-on). The log names its shader once, and the
+  with a geometry shader that is none of the [three kinds](#a-geometry-shader-that-makes-triangles). The log names its shader once, and the
   statistics count such draws by themselves.
 - `DepthClipEnable` off is WebGPU's `unclippedDepth`, which needs the device's `depth-clip-control`. A device without it
   cuts triangles at the near and far planes, and the log says so once.
@@ -570,7 +694,10 @@ time (`web/gpu/pipelines.js`; [rendering.md](../rendering.md#pipelines)). A reci
 - Then a line a pipeline: `<frames> <first> <key>`. `frames` is how many frames drew with it (summed over the runs
   the record was kept for), `first` the first of them, and `key` the pipeline as WebGPU's `GPURenderPipelineDescriptor`
   in JSON, on one line, with each stage's `module` given by its shader's name: the digest of its translation
-  (`<digest>.wgsl`), then `|b` when its buffers' views may start anywhere
+  (`<digest>.wgsl`), then `|g=<how>` when it has a geometry shader that makes triangles and reads its vertices itself
+  ([above](#a-geometry-shader-that-makes-triangles)): the topology's number, `h` for 16-bit indices or `w` for 32-bit ones,
+  and for each input `,<location>:<slot>:<offset>:<DXGI format>:<stride>:<v, or the instances an element is for>`; `|p=<location>:<component>` when a pixel shader reads the
+  number its geometry shader gives the primitive ([above](#the-number-of-a-primitive)); `|b` when its buffers' views may start anywhere
   ([above](#structured-and-raw-buffers-that-start-anywhere)), `|s` when its bindings were moved up by 500 (a pixel shader whose root signature gives the
   stages parameters of their own), `|a=<register>=<register>,...` when registers of its textures were read through
   another's (more sampled textures than a stage takes), `|e=<comparison>` when the depth test was put into it, with
@@ -582,7 +709,7 @@ time (`web/gpu/pipelines.js`; [rendering.md](../rendering.md#pipelines)). A reci
   interpolated as its pixel shader says ([above](#how-an-input-is-interpolated)): `p` in perspective, `l` linear, `f`
   flat, then `c` for the centroid or `s` for each sample, `-` for an output left out; `|l` when a vertex shader chooses the target's layer
   ([above](#a-layer-of-the-target)), and `|c=<register>,...` when constant buffers of its are read as
-  storage buffers, in a vertex shader too ([rendering.md](../rendering.md#constants)). The order is `b`, `a`, `f`, `e`,
+  storage buffers, in a vertex shader too ([rendering.md](../rendering.md#constants)). The order is `b`, `g`, `p`, `a`, `f`, `e`,
   `o`, `i`, `m`, `l`, `c`, `s`.
 - The lines are most used first, then first met first. A host keeps at most 16,384. In a record of several runs,
   `first` is the lowest any of them had. A host that makes the pipelines ahead may take them in any order; the page
