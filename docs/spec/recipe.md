@@ -319,8 +319,31 @@ A builder reads it as Burn does (WiX's `burn/engine/section.cpp`):
   one), its size and its `Sequence`. Its `Media` table gives the cabinet that holds that sequence: the first row whose
   `LastSequence` is not less. The cabinet is a payload beside the `.msi`, or a stream of the `.msi` when its name
   starts with `#`. In that cabinet the file is named by its `File` key.
-- A file's size must be its `File` table's. A name two packages install with different bytes is an error. A name the
-  packages do not install is an error, as one a cabinet does not hold is.
+- A package the bundle does not install on the PC the base stands for is left out ([below](#a-packages-condition)).
+- A file's size must be its `File` table's. A name two of the packages left install with different bytes is an error. A
+  name they do not install is an error, as one a cabinet does not hold is.
+
+#### A package's condition
+
+A bundle may carry packages for several kinds of PC: the x64 Visual C++ redistributable 14.40 has an ARM64 package
+beside its x64 ones, with files of the same names. Burn installs a package when its `InstallCondition`, in the
+manifest's `<MsiPackage>`, is true (`(VersionNT64) AND NOT (Arm64_Check = "ARM64")`). A builder reads it as Burn does
+(WiX's `burn/engine/condition.cpp`), for the PC the base stands for, and leaves a package out only when its condition is
+certainly false. A package without a condition stays, and so does one whose condition is not known, or cannot be read.
+
+What is known of the PC:
+
+| Variable | `base/windows-x64`, `base/xbox-series` | `base/windows-x86` |
+|---|---|---|
+| `VersionNT` | `v10.0` | set; its number is the recipe's `[registry]`'s to say, so a comparison is not known |
+| `VersionNT64` | `v10.0` | not set |
+| `ProcessorArchitecture` | 9 | 0 |
+| `NativeMachine` | 34404 (`IMAGE_FILE_MACHINE_AMD64`) | not known |
+| one that a `<RegistrySearch>` sets to the text of `PROCESSOR_ARCHITECTURE`, in `HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment` | `AMD64` | `x86` |
+
+Any other variable is not known, and neither is any on a base that is not Windows. `AND`, `OR` and `NOT` of what is
+not known are not known unless the other side decides (`<not known> AND <false>` is false). A payload that two packages
+install is left out when both are.
 
 The `.msi` is read as Windows Installer writes it: a compound file ([MS-CFB](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-cfb/)); its tables are streams named as
 Windows Installer encodes them, written column by column (`_Columns` gives each column's type), their strings in

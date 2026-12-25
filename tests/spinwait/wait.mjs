@@ -3,6 +3,7 @@
 // 200 ms. A loop that still reads the word returns; one whose read was moved out of the loop never does.
 import { Worker, isMainThread, workerData, parentPort } from 'node:worker_threads';
 import { readFileSync } from 'node:fs';
+import { leave } from '../../web/leave.mjs';
 if (isMainThread) {
   const memory = new WebAssembly.Memory({ initial: 32, maximum: 32, shared: true });
   const mod = new WebAssembly.Module(readFileSync(process.argv[2]));
@@ -18,7 +19,7 @@ if (isMainThread) {
     console.log(`${name}: ${r === 'timeout' ? 'HANGS: the word was read once, before the loop' : 'returned ' + r}`);
     if (r === 'timeout') { failed = 1; await w.terminate(); }
   }
-  process.exit(failed);
+  leave(failed);
 } else {
   const e = new WebAssembly.Instance(workerData.mod, { env: { memory: workerData.memory } }).exports;
   parentPort.postMessage(String(e.run(workerData.which)));

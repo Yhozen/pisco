@@ -3,7 +3,7 @@
 // (docs/rise-of-the-tomb-raider.md): descriptors that share a file (_dup2) and a standard stream reopened on a file
 // (freopen keeps its descriptor), printf's positional forms (_sprintf_p), _strlwr, a thread by _beginthread,
 // swscanf, strtok, strncat, _isatty, wcstoul, the classes of a double (_dtest, _dsign, _finite, _isnan), abs, and
-// _access, _rmdir of a folder that holds a file, wcstok_s, _mbspbrk, _wcsnicmp, _wcsupr, a float's class and sign, strtold, and set_terminate with the terminate() that calls its handler. It prints one line per check;
+// _access, _rmdir of a folder that holds a file, wcstok_s, _mbspbrk, _wcsnicmp, _wcsupr, strerror, strerror_s, fprintf_s, a float's class and sign, strtold, and set_terminate with the terminate() that calls its handler. It prints one line per check;
 // start.txt is what each function is documented to do (Microsoft's C runtime reference), checked by hand: it was not
 // run under Wine or Windows (there was neither on the machine it was written on). Its files are made in the current
 // folder and removed again. The last check ends the program from the terminate handler.
@@ -183,6 +183,15 @@ static void wide_numbers(void) {
   strcpy(t, "zzzzzzz"); errno_t cut = strncpy_s(t, 5, "abcdefgh", _TRUNCATE); printf("strncpy_s, what fits: %d \"%s\"", cut, t); errno_t small = strncpy_s(t, 5, "abcdefgh", 6); printf(", no room: %d \"%s\"", small, t); errno_t all = strncpy_s(t, 5, "abc", _TRUNCATE); printf(", all of it: %d \"%s\"\n", all, t);
 }
 
+// errno's texts are Windows' for Windows' numbers; strerror_s cuts one that does not fit; fprintf_s writes as fprintf
+static void error_texts(void) {
+  char b[40]; int n[] = {0, 2, 11, 13, 15, 17, 22, 34, 36, 41, 42, 99};
+  printf("strerror:"); for (int i = 0; i < (int)(sizeof n / sizeof *n); i++) printf(" %d \"%s\"", n[i], strerror(n[i])); printf("\n");
+  int r = strerror_s(b, sizeof b, 2); printf("strerror_s: %d \"%s\"", r, b);
+  r = strerror_s(b, 8, 2); printf("; into 8: %d \"%s\"\n", r, b);
+  int k = fprintf_s(stdout, "fprintf_s: %s %d\n", "text", 7); printf("which is %d characters\n", k);
+}
+
 static HANDLE ran;
 static void __cdecl thread(void *arg) { if (arg == (void *)ran) SetEvent(ran); _endthread(); }
 static void threads(void) {
@@ -205,6 +214,7 @@ int main(int argc, char **argv) {
   later();
   numbers();
   wide_numbers();
+  error_texts();
   threads();
   terminate_handler first = set_terminate(other), second = set_terminate(handler);
   printf("set_terminate: %s before, then the one it was given\n", !first && second == other ? "none" : "another");

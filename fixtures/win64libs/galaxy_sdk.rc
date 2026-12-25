@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// The version resource of a stand-in for a Galaxy64.dll (galaxy_sdk.c): SDK_VERSION from the command line, 1,150,0,0
+#include <winver.h>
+1 VERSIONINFO
+FILEVERSION SDK_VERSION
+PRODUCTVERSION SDK_VERSION
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_DLL
+BEGIN
+END

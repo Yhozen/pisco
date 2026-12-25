@@ -14,6 +14,7 @@ CryptAcquireContextW (PROV_RSA_FULL, CRYPT_VERIFYCONTEXT): 1; CryptGenRandom of 
 ConvertStringSecurityDescriptorToSecurityDescriptorW: 1, revision 1, self-relative, a size given; revision 2: 0 (error 1305)
 BuildExplicitAccessWithNameW: access 0x10000000, mode 1, inheritance 0; trustee: form 1, type 0, the name given, multiple none (0)
 BuildSecurityDescriptorW: 0, self-relative, a size given; LocalFree of both: NULL
+GetFileSecurityW: no room: 0 (error 122), a size given; with it: 1, self-relative, a list present 1; a missing file: 0 (error 2)
 CreateNamedPipeW: a handle, a handle; ConnectNamedPipe, overlapped: 0 (error 997); with no client: ReadFile 0 (error 536, 0 read), WriteFile 0 (error 536, 0 written)
 HeapSetInformation, terminate on corruption: 1; the low-fragmentation heap: 1; SetHandleCount(100): 100
 GetUserGeoID(GEOCLASS_NATION): 244; GetGeoInfoW: GEO_ISO2 "US" (3), GEO_FRIENDLYNAME needs 14, "United States" (14), in 4 characters 0 (error 122); GetLocaleInfoEx LOCALE_IGEOID as a number: 244 (2)

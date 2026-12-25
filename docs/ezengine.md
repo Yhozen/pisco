@@ -702,9 +702,9 @@ was left on. 9,728 constant buffers were given a slot, all in one slab of 4 MiB;
 (its seven dynamic vertex buffers of 1 MiB, two slots each, and the rest); the module's memory 1,312 MiB; no wait for
 the GPU.
 
-Not done: a default buffer keeps a ring of its own (at least two slots), and a write that comes back to a slot the
-GPU may still read waits, as `pools.c`'s default pool does (a small vertex or index buffer no longer:
-[below](#small-default-buffers-written-many-times-a-frame)). Dynamic vertex and index buffers take their slots from the
+Not done: a default buffer keeps memory of its own ([one slot, or two](#one-copy-of-a-buffer-written-once)), and a write
+that comes back to a slot the GPU may still read waits, as `pools.c`'s default pool does (a small vertex or index buffer
+no longer: [below](#small-default-buffers-written-many-times-a-frame)). Dynamic vertex and index buffers take their slots from the
 slabs now ([below](#what-direct3d-11s-dynamic-buffers-cost)).
 
 ## What Direct3D 11's dynamic buffers cost
@@ -788,7 +788,7 @@ the surface, 1,481 in the frame with the most. What the 2,370 MiB are: the game'
 
 ### Small default buffers written many times a frame
 
-A default vertex or index buffer has two slots of its own, which is enough for the many that are written once. Rise of
+A default vertex or index buffer had two slots of its own, which was enough for the many that are written once. Rise of
 the Tomb Raider writes one of 64 bytes with `UpdateSubresource` three times or more in a batch, with draws in between.
 The third write found both slots in use by words not sent yet, so the runtime sent the batch and waited for all of it:
 twice a frame, 11.5 ms each on the first mountain. Since 2026-12-22 (`rt/windows/d3d11.c`, "default vertex and index
@@ -801,6 +801,15 @@ buffers that move to the slabs"):
   the runtime waits for the oldest batch among them, and only for that one.
 - **A wait that is left** (a buffer above 64 KiB, or with another use) is for the batch that used the slot last, not for
   everything sent.
+
+#### One copy of a buffer written once
+
+Since 2026-12-24 a default buffer has one slot, not two. The first write that finds the GPU still reading it moves a small
+vertex or index buffer to the slabs, as above; any other gets its second slot then (`second_slot`): new memory for two, a
+new resource for the back end, and the old one let go as a destroyed buffer's is. Gothic 1 Remake, an Unreal Engine 5 game,
+makes 13,602 default buffers in the first minutes of its world, 380 MiB by their sizes: they take 384 MiB of the module's
+memory instead of 766, and as much less on the GPU. The runtime's line (`SW_D3D11_STATS=1`) says how many got a second slot;
+`d3d11cbs` checks the number.
 
 `fixtures/d3d11-many/moves.c` and `stays.c` check it for both widths (`tests/run.sh d3d11cbs`, `d3d11cbsgfx`): 416 writes a
 frame with a draw after each, and no wait; a buffer of 64 KiB written 1,024 times in a batch, and the slabs stay at 20 MiB.
