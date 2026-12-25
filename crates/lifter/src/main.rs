@@ -1665,8 +1665,8 @@ fn is_table_jump(i: &Instruction) -> bool {
 /// the family's ranges, so a jump between its chunks, and a loop across them, stays a `goto` (LF5).
 /// 32-bit Windows programs: code that runs on into the first entry of a table of addresses, behind the jump that reads
 /// it, ended before it: in a call that does not return (an assertion's, libpng's png_error). Such a function is decoded
-/// again with that known. (Not where an index table starts: its lowest value may be unknown, and its start then lies in
-/// the function's own code.)
+/// again with that known, and so is one that ran into bytes that are no instruction: they may be the table's first.
+/// (Not where an index table starts: its lowest value may be unknown, and its start then lies in the function's own code.)
 fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTreeSet<u64>, BTreeSet<u64>) {
     let found = decode_until(img, entry, entries, &BTreeSet::new());
     if img.bits != 32 || img.dos { return found; }
@@ -1675,7 +1675,7 @@ fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTree
     for (ip, ts) in &f.tables {
         let Some(jmp) = f.insns.get(ip).filter(|i| is_table_jump(i)) else { continue };
         let first = |a: u64| a >= jmp.next_ip() && a.wrapping_sub(jmp.memory_displacement64()) % 4 == 0 && img.u32(a).is_some_and(|t| ts.contains(&u64::from(t)));
-        ends.extend(f.data.iter().map(|d| d.0).filter(|&a| f.insns.contains_key(&a) && first(a)));
+        ends.extend(f.data.iter().map(|d| d.0).filter(|&a| (f.bad || f.insns.contains_key(&a)) && first(a)));
     }
     if ends.is_empty() { found } else { decode_until(img, entry, entries, &ends) }
 }
@@ -5301,6 +5301,18 @@ mod tests {
         assert_eq!(got.insns.keys().copied().collect::<Vec<u64>>(), [0, 3, 5, 0xc, 0xd, 0x12].map(|o| f + o));
         assert_eq!(calls, BTreeSet::from([f + 0x40]));
         assert!(decode_until(&img, f, &BTreeSet::from([f]), &BTreeSet::new()).0.bad, "without the table's start");
+    }
+    /// The same where the table's first bytes are no instruction (SteamWorld Dig): the decoder stops at the table's start
+    #[test]
+    fn a_function_ends_at_its_own_table_that_is_no_instruction() {
+        let f = 0x40_1000u64;
+        // cmp eax,1; ja default (0x40100d); jmp [eax*4+0x401014]; ret; default: call 0x401040; mov edi,edi
+        let mut text = hex("83f8017708ff248514104000c3e82e0000008bff");
+        text.extend(0x40_10feu32.to_le_bytes()); text.extend(0x40_10feu32.to_le_bytes());   // the table: `fe 10`, which is no instruction
+        text.resize(0x40, 0xcc); text.push(0xc3); text.resize(0xfe, 0xcc); text.push(0xc3);
+        let (got, _, _) = decode_func(&image32(text, vec![f + 8, f + 0x14, f + 0x18]), f, &BTreeSet::from([f]));
+        assert!(!got.bad);
+        assert_eq!(got.insns.keys().copied().collect::<Vec<u64>>(), [0, 3, 5, 0xd, 0x12, 0xfe].map(|o| f + o));
     }
     /// The UTF-16 text `./\` in a code section's data, with a function right behind it that only a pointer names
     /// (msvcr120.dll's `L"./\\"` and the destructor its bad_alloc is thrown with): the text's bytes decode, up to the
