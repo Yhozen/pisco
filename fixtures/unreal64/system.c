@@ -24,6 +24,7 @@ void part_system(void) {
     XINPUT_STATE st; XINPUT_VIBRATION v = {0}; line("#2 with no controller: %lu, #3: %lu, user 9: %lu", ((StateFn)by2)(0, &st), ((DWORD(WINAPI *)(DWORD, XINPUT_VIBRATION *))by3)(1, &v), ((StateFn)by2)(9, &st));
     line("XInputGetCapabilities with no controller: %lu", ((DWORD(WINAPI *)(DWORD, DWORD, XINPUT_CAPABILITIES *))GetProcAddress(x, "XInputGetCapabilities"))(0, 1, (XINPUT_CAPABILITIES *)&st));
     IErrorInfo *i = (IErrorInfo *)8; line("oleaut32 #200, imported by its number: GetErrorInfo %ld, %d", GetErrorInfo(0, &i), i != 0); }
+  { HMODULE x = LoadLibraryA("xaudio2_9redist.dll"); line("xaudio2_9redist: loaded %d, #1 is XAudio2Create %d", x != 0, GetProcAddress(x, (LPCSTR)1) != 0 && GetProcAddress(x, (LPCSTR)1) == GetProcAddress(x, "XAudio2Create")); }
   // the process
   { BOOL in = 5; line("IsProcessInJob: %d, %d", IsProcessInJob(GetCurrentProcess(), 0, &in), in);
     JOBOBJECT_BASIC_LIMIT_INFORMATION j; SetLastError(0); BOOL ok = QueryInformationJobObject(0, JobObjectBasicLimitInformation, &j, sizeof j, 0); DWORD e = GetLastError(); line("QueryInformationJobObject of no job: %d, error %lu", ok, e);

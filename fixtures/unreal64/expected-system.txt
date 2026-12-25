@@ -6,6 +6,7 @@ by name the same: 1 1
 #2 with no controller: 1167, #3: 1167, user 9: 160
 XInputGetCapabilities with no controller: 1167
 oleaut32 #200, imported by its number: GetErrorInfo 1, 0
+xaudio2_9redist: loaded 1, #1 is XAudio2Create 1
 IsProcessInJob: 1, 0
 QueryInformationJobObject of no job: 0, error 5
 GetProcessMemoryInfo: 1, a working set 1, no more than its peak 1

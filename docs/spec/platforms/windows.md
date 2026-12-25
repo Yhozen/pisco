@@ -333,7 +333,7 @@ What `base/windows-x64` answers of user32, gdi32 and the DLLs beside them, besid
 ## DLLs and controllers
 
 `GetProcAddress` takes a function's number as well as its name, for the DLLs the base answers for whose numbers it
-knows. In `base/windows-x64`, `xinput1_4.dll` has XInput's functions by name and by number (2 is `XInputGetState`, 3
+knows. `xaudio2_9redist.dll` has `XAudio2Create` by the number 1 too. In `base/windows-x64`, `xinput1_4.dll` has XInput's functions by name and by number (2 is `XInputGetState`, 3
 `XInputSetState`); it and `xinput9_1_0.dll` both answer for the host's first gamepad, and `LoadLibrary` finds both.
 
 ## Local time

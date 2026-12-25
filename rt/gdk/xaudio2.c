@@ -146,6 +146,7 @@ IMP(xaudio2_9, XAudio2Create) { // (&engine, flags, processor)
   M64(ARG(0)) = engine; RET(S_OK);
 }
 IMP(xaudio2_9, XAudio2CreateWithVersionInfo) { imp_xaudio2_9_XAudio2Create(c); }
+ALIAS(xaudio2_9, "#1", XAudio2Create, -1);   // (by its number in xaudio2_9redist.dll: Unreal Engine 5's import of it)
 IMP(xaudio2_9, Engine_QueryInterface) { pthread_mutex_lock(&mix_lock); engine_refs++; pthread_mutex_unlock(&mix_lock); M64(ARG(2)) = ARG(0); RET(S_OK); }
 IMP(xaudio2_9, Engine_AddRef) { pthread_mutex_lock(&mix_lock); u32 n = ++engine_refs; pthread_mutex_unlock(&mix_lock); RET(n); }
 IMP(xaudio2_9, Engine_Release) { // the last one: nothing plays and nobody is called any more
