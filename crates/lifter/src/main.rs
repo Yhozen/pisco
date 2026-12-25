@@ -3626,16 +3626,21 @@ fn discover32(img: &Image, roots: &BTreeSet<u64>, forced: &BTreeSet<u64>) -> Fou
             // an instruction of the other is a number that looked like an address (unless that other one is doubted too)
             let inside_of = |skip: &BTreeSet<u64>| -> BTreeSet<u64> {
                 let mut inner = Cover::new(img);
-                for (e, f) in funcs.iter().filter(|(e, _)| soft.contains(e) && !skip.contains(e)) {
-                    let _ = e;
-                    for (&ip, i) in f.insns.iter().filter(|(ip, _)| !f.in_data(**ip)) {
-                        (ip + 1..i.next_ip()).for_each(|a| inner.set(a, 2));
-                    }
-                    for &(a, e) in &f.data {
-                        (a..e).for_each(|x| inner.set(x, 2));   // its tables: data
+                // the tables of all of them first: what one read past a call that does not return may be the table of
+                // another (a landing pad that ends in _Unwind_Resume, before the table of its function's switch)
+                let of: Vec<&Func> = funcs.iter().filter(|(e, _)| soft.contains(e) && !skip.contains(e)).map(|(_, f)| f).collect();
+                for &(a, e) in of.iter().flat_map(|f| &f.data) {
+                    (a..e).for_each(|x| inner.set(x, 3));
+                }
+                for f in &of {
+                    for (&ip, i) in &f.insns {
+                        if inner.get(ip) == 3 { continue; }
+                        for a in ip + 1..i.next_ip() {
+                            if inner.get(a) != 3 { inner.set(a, 2); }
+                        }
                     }
                 }
-                soft.iter().copied().filter(|s| inner.get(*s) == 2 && !forced.contains(s)).collect()
+                soft.iter().copied().filter(|s| inner.get(*s) >= 2 && !forced.contains(s)).collect()
             };
             let doubted = inside_of(&BTreeSet::new());
             for s in inside_of(&doubted) {
