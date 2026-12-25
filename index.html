@@ -28,6 +28,19 @@ OpenGL programs that read a texture or the window back into rows of their own le
 that used them there stopped. They are lifted now.</p>
 <p>Shadow Warrior Classic Redux needs one of them, <code>pmaddubsw</code>, to decode its films (VP8, by libvpx).</p>
 
+<h3>Hammerwatch, on a .NET Framework runtime <span class="d">2026-12-25</span><span class="tag">PR #583</span></h3>
+<p>Hammerwatch (2013) starts, shows its menus, and its first floor plays, from the files of a user's own Steam copy. It is a
+program of .NET's instructions, with no x86 code to lift. So there is a new experimental base for such programs,
+<code>base/dotnet:1</code>: Mono's interpreter as Microsoft builds it for WebAssembly, .NET 8's libraries, and SDL2, OpenGL and
+FMOD 5 written for PISCO.</p>
+<ul>
+<li><b>Measured</b> in Node on 4 cores, without a GPU: about 20 s to the first screen, 8 to 11 s for a level, 21 ms a frame in play</li>
+<li><b>Checked</b> by a scripted session of 1,046 frames that draws the same on every run, and by a .NET Framework program of our own, in Node and Chrome</li>
+<li><b>Not there</b>: multiplayer (the runtime has no network), Steam's features</li>
+<li><b>Not tried</b>: a real GPU, a gamepad, saving and loading a game, anything past the first floor</li>
+<li><b>Next</b>: Mono's ahead-of-time compiler, for the load and the frame rate</li>
+</ul>
+
 <h3>Steam's ISteamUtils is there for a game that asks for it as Steam's header does <span class="d">2026-12-25</span><span class="tag">PR #586</span></h3>
 <p>Shadow Warrior Classic Redux, on a computer whose signed-in Steam has the game, was accepted and then stopped with
 "indirect call or jump to 0x0". Steam's own header asks for one of its interfaces, <code>ISteamUtils</code>, without naming a user,
