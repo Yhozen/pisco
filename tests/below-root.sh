@@ -14,7 +14,7 @@ set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; fi
 MINGW=${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}
-if [ "${1:-}" = can ]; then [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ] || { echo "no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; exit 1; }; exit 0; fi
+if [ "${1:-}" = can ]; then [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ] || { echo "no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; exit 1; }; command -v python3 > /dev/null || { echo "no python3 (it writes the test's archive)"; exit 1; }; exit 0; fi
 d=out/below-root; rm -rf $d/game $d/given $d/saves $d/profile $d/recipe $d/image; mkdir -p $d/recipe; export MINGW SW_STRICT=1
 fail() { echo "belowroot: $*"; exit 1; }
 exe=$(fixtures/below-root/build.sh $d/game) || fail "fixtures/below-root does not compile"
@@ -72,8 +72,9 @@ recipe $zip 'C:\Games\Below\Below\Binaries\Win64'; build || fail "pisco build fa
 timeout 60 node web/run-node.mjs $d/image > $d/image.txt 2>&1
 same <(sed 1d $d/image.txt) <(sed 1d $want) "an image whose recipe says the folder it starts in"
 node --input-type=module -e 'import { openImageDir } from "./web/image.mjs";
-const [d, zip] = process.argv.slice(1), { config: c } = await openImageDir(d);
-if (c.source.inputs?.content !== zip || c.run.cwd !== "C:\\Games\\Below\\Below\\Binaries\\Win64") { console.log(JSON.stringify([c.source, c.run])); process.exit(1); }' $d/image $zip || fail "the image does not say its second input or its folder"
+const [d, zip] = process.argv.slice(1), { config: c, drive } = await openImageDir(d);
+if (c.source.inputs?.content !== zip || c.run.cwd !== "C:\\Games\\Below\\Below\\Binaries\\Win64") { console.log(JSON.stringify([c.source, c.run])); process.exit(1); }
+if (!drive.node("Games/Below/Below/Content/a.txt") || drive.node("Games/Below/Below/played.sav")) { console.log("a file the recipe does not name is in the image, or one it names is not"); process.exit(1); }' $d/image $zip || fail "the image is not what its recipe says"
 # (the program started in another folder says so: the run above is not what the default gives)
 recipe $zip 'C:\Games\Below\Below'; build || fail "pisco build failed ($d/image.log)"
 out=$(timeout 60 node web/run-node.mjs $d/image 2>&1); grep -qxF 'current folder <root>\Below' <<< "$out" || fail "run.cwd: another folder is not where the program starts: $(sed -n 3p <<< "$out")"
