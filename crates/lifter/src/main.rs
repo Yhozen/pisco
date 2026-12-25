@@ -1565,7 +1565,8 @@ impl Values<'_> {
 ///   was lost: libpng16.dll's png_do_expand compares one register, spills it and jumps by another, 256 entries for 7).
 ///   A 0 does not: a case the source says never comes. Where the first slot is none, or lies before a jump the read goes
 ///   on behind, the index's lower bound may be what is lost: what is read starts in the function's code, and an address
-///   there (the jump's own, a `push offset f`) says nothing about where the table ends;
+///   there (the jump's own, a `push offset f`) says nothing about where the table ends. (Not covered: such a read that starts
+///   behind the jump, on an entry of an earlier table of the function. The lower bound would have to be known for that);
 /// - the same behind `movzx I, byte ptr [J+index_table]`: the bound is the index table's;
 /// - `jmp reg`: the code addresses the register was loaded with in this function, or the position-independent
 ///   table LLVM makes (`call $+5; pop R; add R,[I*4+table]; jmp R`).
