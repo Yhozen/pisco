@@ -24,7 +24,7 @@
 //     the state most drawn with in a record, and a guessed descriptor: the common state's targets where an output's
 //     kind fits, plain ones where not (and one sample), a depth buffer where the shader writes depth or has no target
 //   - what a device is asked for a compute shader's thread group, and which limit a shader is over
-//     (web/gpu/compute-limits.js)
+//     (web/gpu/compute-limits.js); and as large a texture as the adapter has (web/browser/gpu-device.js)
 //   - a Direct3D 11 pipeline's own layout (web/gpu/layouts.js): whose pipelines get one, by the pipeline state's id; the
 //     entry of each kind of binding, the constant buffers at dynamic offsets; the textures read through a sampler;
 //     what both stages read; and when WebGPU's own is taken (no constants, more than the device allows, a binding of
@@ -333,6 +333,10 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   check(same(C.computeLimits(least), least), 'computeLimits: never more than the adapter has');
   check(same(C.computeLimits({ ...C.COMPUTE_LIMITS, maxComputeInvocationsPerWorkgroup: 4096, maxComputeWorkgroupStorageSize: 65536 }), C.COMPUTE_LIMITS), "computeLimits: no more than Direct3D 11's");
   check(same(C.computeLimits({ maxComputeWorkgroupSizeX: 512 }), { maxComputeWorkgroupSizeX: 512 }), 'computeLimits: a limit the adapter does not name is not asked for');
+  // (what the page's device is asked for beside those: the adapter's own of Direct3D's larger numbers)
+  { const { openDevice } = await import('../web/browser/gpu-device.js'); let got = null;
+    await openDevice({ features: new Set(['clip-distances', 'timestamp-query']), limits: { maxTextureDimension2D: 16384, maxTextureArrayLayers: 2048, maxComputeWorkgroupSizeX: 2048, maxBindGroups: 4 }, requestDevice: async (d) => { got = d; return {}; } });
+    check(same(got, { requiredFeatures: ['clip-distances'], requiredLimits: { maxComputeWorkgroupSizeX: 1024, maxTextureArrayLayers: 2048, maxTextureDimension2D: 16384 } }), `openDevice: the adapter's largest textures and layers, and no more than is used (${JSON.stringify(got)})`); }
   check(C.overComputeLimits(C.COMPUTE_LIMITS, [1024, 1, 1], 'var<workgroup> g0: array<u32, 8192>;\n') === '' && C.overComputeLimits(least, [16, 16, 1], '') === '' && C.overComputeLimits(least, undefined, null) === '', "overComputeLimits: Direct3D 11's largest group on a device with its limits; a small one on any");
   check(C.overComputeLimits(least, [1024, 1, 1], '') === 'maxComputeWorkgroupSizeX is 256 here, it needs 1024, maxComputeInvocationsPerWorkgroup is 256 here, it needs 1024', 'overComputeLimits: 1,024 threads in a row');
   check(C.overComputeLimits(least, [32, 32, 1], '') === 'maxComputeInvocationsPerWorkgroup is 256 here, it needs 1024', 'overComputeLimits: 1,024 threads in a square');
