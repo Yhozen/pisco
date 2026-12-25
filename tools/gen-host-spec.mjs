@@ -135,7 +135,9 @@ runs the same images as the browser and Node.
 
 A module is WebAssembly with threads: it imports \`env.memory\` (shared, up to 4 GiB), \`wasi.thread-spawn\`, the
 WASI functions below (\`wasi_snapshot_preview1\`) and the \`host\` functions below, and exports \`wasi_thread_start\`,
-\`rt_last_pc\` and \`__heap_base\`.
+\`rt_last_pc\` and \`__heap_base\`. A host with no thread ready when \`wasi.thread-spawn\` asks for one makes the caller
+wait for it, without needing anything of the module meanwhile (the caller may hold a lock), and answers a negative number
+only when none will come: an app may not ask twice.
 
 A module built for wasm64 (a recipe's \`[hints.pisco] width = "wasm64"\`, or \`tools/build-app.sh\` with
 \`WIDTH=wasm64\`: a 64-bit Windows app on \`windows-x64\` only; [docs/memory.md](../memory.md)) imports a 64-bit

@@ -729,7 +729,7 @@ async function run(image) {
   const argText = nextArgs ?? q.get('args') ?? '';
   const given = argText.split(' ').filter(Boolean), args = given.length || !image ? given : image.settings.args;   // (arguments given replace the image's)
   status.textContent = 'running';
-  ctl = new Int32Array(new SharedArrayBuffer(16 * POOL));
+  ctl = new Int32Array(new SharedArrayBuffer(16 * POOL + 4));   // (four words a worker; the last is worker.js's, spawn)
   const env = { ...(image ? image.settings.env : rooted ? rooted.env : {}) }; for (const [k, v] of q) if (k.startsWith('SW_')) env[k] = k === 'SW_REGISTRY' && env[k] ? `${env[k]}\n${v}` : v;
   // the zone of this computer, for an app on the host's clock (docs/spec/platforms/windows.md, Local time)
   if (env.SW_TZ === undefined && !env.SW_CLOCK) { const zone = zoneRule(); if (zone) env.SW_TZ = zone; }
