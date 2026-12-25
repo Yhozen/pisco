@@ -53,13 +53,18 @@ void state(void) {
   sprintf(line, ", %d of %d %04x %04x, empty %04x\n", (int)depth, (int)most, full | back, over, empty); out(line);
 
   // read back: 3x2 texels, texel i is (10 i + 1, 10 i + 2, 10 i + 3, 10 i + 4): the last (51, 52, 53, 54), 33343536.
-  // As RGB a row is 9 bytes and 3 left alone; as alpha 3 and 1
+  // As RGB a row is 9 bytes and 3 left alone; as alpha 3 and 1. In rows of 5 (GL_PACK_ROW_LENGTH) the texel after the
+  // third is left alone and the fourth, (31, 32, 33, 34), is at byte 20; so is the second row of the window's pixels
   unsigned char six[24]; for (int i = 0; i < 24; i++) six[i] = (unsigned char)(10 * (i / 4) + i % 4 + 1);
   static const unsigned char small[4] = {9, 8, 7, 6}, texel[4] = {200, 100, 50, 25};
   fresh(GL_TEXTURE_2D); glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 3, 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, six); glTexImage2D(GL_TEXTURE_2D, 1, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, small);
   read(GL_TEXTURE_2D, 0, 0x80E1); sprintf(line, "opengl: read back %08x", at(20)); out(line);   // GL_BGRA_EXT
   read(GL_TEXTURE_2D, 0, GL_RGB); sprintf(line, ", %06x %02x", at(18) >> 8, got[9]); out(line);
   read(GL_TEXTURE_2D, 0, GL_ALPHA); sprintf(line, ", %02x %02x", got[6], got[3]); out(line);
+  glPixelStorei(0x0D02, 5); read(GL_TEXTURE_2D, 0, GL_RGBA); sprintf(line, ", rows of 5 %08x %08x", at(12), at(20)); out(line);
+  glClearColor(1, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT); for (int i = 0; i < 256; i++) got[i] = 0xEE;
+  glPixelStorei(0x0D02, 0); glPixelStoref(0x0D02, 5); glPixelStorei(0x0D02, -1); unsigned refused = glGetError();   // (GL_INVALID_VALUE, and 5 stays)
+  glReadPixels(0, 0, 3, 2, GL_RGBA, GL_UNSIGNED_BYTE, got); glPixelStorei(0x0D02, 0); sprintf(line, " %08x %08x %04x", at(12), at(20), refused); out(line);
   read(GL_TEXTURE_2D, 1, GL_RGBA); sprintf(line, ", level %08x", at(0)); out(line);
   fresh(GL_TEXTURE_2D); read(GL_TEXTURE_2D, 0, GL_RGBA); sprintf(line, ", none %08x\n", at(0)); out(line);
 

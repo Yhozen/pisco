@@ -1069,7 +1069,7 @@ win32sdl() {
   BASE=windows-x86 tools/build-app.sh $d/win32sdl.exe $d/wasm > $d/build.log 2>&1 || { echo "win32sdl: build failed ($d/build.log)"; return 1; }
   # (its lines alone: what the runtime says is on stderr)
   SW_STRICT=1 SW_CLOCK=16667 timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/win32sdl.exe > $d/got.txt 2> $d/got.log || { echo "win32sdl: ended with $? ($d/got.log): $(tail -1 $d/got.log)"; return 1; }
-  if cmp -s $d/got.txt fixtures/win32sdl/expected.txt; then echo "win32sdl: $(wc -l < fixtures/win32sdl/expected.txt | tr -d ' ') lines (display modes, icons from bits, a window's class, .ini files, SSE2 maths, a GL window that changes its size) as Windows documents them"
+  if cmp -s $d/got.txt fixtures/win32sdl/expected.txt; then echo "win32sdl: $(wc -l < fixtures/win32sdl/expected.txt | tr -d ' ') lines (display modes, icons from bits, a window's class, .ini files, SSE2 maths, a GL window that changes its size, a command line's words) as Windows documents them"
   else echo "win32sdl: differs from fixtures/win32sdl/expected.txt (< ours, > expected):"; diff $d/got.txt fixtures/win32sdl/expected.txt | head -12; return 1; fi
 }
 # fixtures/seh32 (exceptions of 32-bit Windows programs): seh.exe and eh.exe built for the C runtime DLL $2, lifted
