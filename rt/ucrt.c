@@ -162,6 +162,8 @@ static int wide_format(Cpu *c, u64 buf, u64 cap, u64 wfmt, u64 va) {
   free(f); free((void *)GP(tmp));
   return ok || !buf ? len : -1;
 }
+// the same for msvcrt's _vsnwprintf (rt/windows-x86/msvcrt32.c)
+int rt_wide_format(Cpu *c, u64 buf, u64 cap, u64 fmt, u64 va) { return wide_format(c, buf, cap, fmt, va); }
 IMP(ucrtbase, __stdio_common_vswprintf) { int n = wide_format(c, OA(1), OA(2), OA(3), OA(5)); RET((s64)n); } // (options, buffer, count, format, locale, va_list)
 IMP(ucrtbase, __stdio_common_vswprintf_s) { int n = wide_format(c, OA(1), OA(2), OA(3), OA(5)); RET((s64)n); }
 IMP(ucrtbase, __stdio_common_vsnwprintf_s) { // (options, buffer, count, max, format, locale, va_list)

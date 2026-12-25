@@ -26,7 +26,7 @@ features = ["fpu", "tsc", "..."]
 dirs = ['WINDOWS\Temp', 'WINDOWS\system32', 'Documents and Settings\player']
 
 [libraries.d3d9]
-description = "Direct3D 9 on WebGPU: the fixed-function pipeline and shader models 1.1 to 2.x"
+description = "Direct3D 9 on WebGPU: the fixed-function pipeline and shader models 1.1 to 3.0"
 provides = ["d3d9.dll"]
 
 [impl]

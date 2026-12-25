@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Direct3D 9 shader bytecode (vs_1_1 to vs_2_x, ps_1_1 to ps_2_x) as WGSL: see d3d9_sm.h for how a translated
+// Direct3D 9 shader bytecode (vs_1_1 to vs_3_0, ps_1_1 to ps_3_0) as WGSL: see d3d9_sm.h for how a translated
 // shader meets the pipeline. Two passes: the tokens are decoded into instructions (and what the shader uses is
 // counted), then each instruction becomes WGSL statements. Registers are module-scope `var<private>` vec4fs, so the
 // subroutines a shader calls (label / call / ret) are WGSL functions that read and write the same registers.
@@ -94,6 +94,9 @@ typedef struct {
   int max_const, relative, uses_a0, uses_p0, max_loop_depth, uses_ib;
   uint8_t def_f[8192 / 8]; float defs[8192][4];  // def'd float constants (by number, CONST2..4 folded in)
   uint8_t def_i[16], def_b[16]; int32_t defi[16][4]; uint32_t defb[16];
+  // shader model 3: what the registers between the stages were declared as (a vertex shader's oN, a pixel shader's vN;
+  // one register may hold several, each with its own components), the ones used, vPos and vFace
+  struct { uint8_t usage, index, reg, mask; } sem[32]; int sems; uint32_t regs3; int uses_vpos, uses_vface;
   // emission
   Text *t; int depth; int loop_depth; char err[200];
 } Sm;
@@ -131,7 +134,10 @@ static int decode(Sm *m, const uint32_t *tk, size_t count) {
       if (m->major >= 2) { ns = params_sm1(op, m->pixel, m->minor, &hd); if (op == OP_TEX) ns = 2; if (op == OP_TEXLDD) ns = 4; if (op == OP_TEXLDL) ns = 2; if (op == OP_TEXKILL) { hd = 1; ns = 0; } }
       else ns = params_sm1(op, m->pixel, m->minor, &hd);
       if (ns < 0) { snprintf(m->err, sizeof m->err, "opcode %u is not known", op); return 0; }
-      if (hd && p < end) { in.has_dst = 1; in.d = dst_of(tk[p++]); }
+      if (hd && p < end) {
+        if (m->major >= 3 && ((tk[p] >> 13) & 1)) { snprintf(m->err, sizeof m->err, "instruction %u writes an indexed output register", op); return 0; }
+        in.has_dst = 1; in.d = dst_of(tk[p++]);
+      }
       if (in.predicated && p < end) in.pred = src_of(tk[p++]);
       while (p < end && in.ns < 4) {
         Src s = src_of(tk[p++]);
@@ -151,6 +157,14 @@ static int decode(Sm *m, const uint32_t *tk, size_t count) {
 // ---- what the shader uses, and the checks that need the whole shader ----
 // the location texture coordinates N travel at between the stages (d3d9_sm.h)
 static uint32_t tex_loc(uint32_t n) { return n == 0 ? 2 : 3 + n; }
+// the location a shader model 3 semantic travels at, or -1: the same ones, and 11 to 15 for what those models have no register for
+static int sem_loc(uint32_t usage, uint32_t index) {
+  if (usage == SM_USAGE_COLOR && index < 2) return (int)index;
+  if (usage == SM_USAGE_FOG && index == 0) return 3;
+  if (usage == SM_USAGE_TEXCOORD && index < 10) return index < 8 ? (int)tex_loc(index) : 3 + (int)index;
+  if (index == 0) return usage == SM_USAGE_NORMAL ? 13 : usage == SM_USAGE_TANGENT ? 14 : usage == SM_USAGE_BINORMAL ? 15 : -1;
+  return -1;
+}
 // how many registers from its second operand's on a matrix instruction reads, a row each; 1 for any other
 static int matrix_rows(uint32_t op) { return op == OP_M4x4 || op == OP_M3x4 ? 4 : op == OP_M4x3 || op == OP_M3x3 ? 3 : op == OP_M3x2 ? 2 : 1; }
 static int survey(Sm *m) {
@@ -161,8 +175,8 @@ static int survey(Sm *m) {
     switch (in->op) {
     case OP_TEXBEM: case OP_TEXBEML: case OP_TEXREG2AR: case OP_TEXREG2GB: case OP_TEXM3x2PAD: case OP_TEXM3x2TEX: case OP_TEXM3x3PAD:
     case OP_TEXM3x3TEX: case OP_TEXM3x3SPEC: case OP_TEXM3x3VSPEC: case OP_TEXREG2RGB: case OP_TEXDP3TEX: case OP_TEXM3x2DEPTH: case OP_TEXDP3:
-    case OP_TEXM3x3: case OP_TEXDEPTH: case OP_BEM: case OP_TEXLDL:
-      snprintf(m->err, sizeof m->err, "instruction %u (a ps_1_x texture-addressing or shader model 3 operation) is not translated", in->op); return 0;
+    case OP_TEXM3x3: case OP_TEXDEPTH: case OP_BEM:
+      snprintf(m->err, sizeof m->err, "instruction %u (a ps_1_x texture-addressing operation) is not translated", in->op); return 0;
     case OP_LOOP: case OP_REP: loop_depth++; if (loop_depth > m->max_loop_depth) m->max_loop_depth = loop_depth; if (loop_depth > 4) { snprintf(m->err, sizeof m->err, "loops nested deeper than 4"); return 0; } break;
     case OP_ENDLOOP: case OP_ENDREP: loop_depth--; break;
     case OP_DEF: { uint32_t c = const_num(in->d.type, in->d.num); if (c < 8192) { m->def_f[c >> 3] |= (uint8_t)(1 << (c & 7)); memcpy(m->defs[c], in->lit, 16); } break; }
@@ -172,7 +186,12 @@ static int survey(Sm *m) {
       uint32_t dt = in->lit[0];
       if (in->d.type == R_SAMPLER) { if (in->d.num < 16) f->sampler_types[in->d.num] = (uint8_t)((dt >> 27) & 15); }
       else if (!m->pixel && in->d.type == R_INPUT && in->d.num < 16) { f->usage[in->d.num] = (uint8_t)(dt & 31); f->usage_index[in->d.num] = (uint8_t)((dt >> 16) & 15); }
-      else if (!m->pixel && in->d.type != R_INPUT) { snprintf(m->err, sizeof m->err, "a vertex shader declares register type %u (shader model 3 outputs)", in->d.type); return 0; }
+      else if (m->major >= 3 && in->d.type == (m->pixel ? R_INPUT : R_TEXCRDOUT)) {
+        if (m->sems == 32 || in->d.num >= 12) goto bad_reg;
+        m->sem[m->sems].usage = (uint8_t)(dt & 31); m->sem[m->sems].index = (uint8_t)((dt >> 16) & 15); m->sem[m->sems].reg = (uint8_t)in->d.num; m->sem[m->sems++].mask = (uint8_t)(in->d.mask ? in->d.mask : 15);
+        if (!m->pixel && (dt & 31) == SM_USAGE_PSIZE) f->writes_psize = 1;
+      }
+      else if (!m->pixel && in->d.type != R_INPUT) { snprintf(m->err, sizeof m->err, "a vertex shader declares register type %u", in->d.type); return 0; }
       break;
     }
     default: break;
@@ -187,7 +206,11 @@ static int survey(Sm *m) {
       case R_ADDR_TEX: if (m->pixel) { if (d->num >= 8) goto bad_reg; m->tex_regs |= 1u << d->num; m->inputs_read |= 1u << tex_loc(d->num); } else m->uses_a0 = 1; break;
       case R_RASTOUT: if (d->num == 0) m->writes_pos = 1; else if (d->num == 2) f->writes_psize = 1; else if (d->num > 2) goto bad_reg; break;
       case R_ATTROUT: if (d->num >= 2) goto bad_reg; m->writes_d[d->num] = 1; break;
-      case R_TEXCRDOUT: if (m->pixel || d->num >= 8) goto bad_reg; m->out_tex |= 1u << d->num; break;
+      case R_TEXCRDOUT:
+        if (m->pixel || d->num >= (m->major >= 3 ? 12u : 8u)) goto bad_reg;
+        if (m->major >= 3) m->regs3 |= 1u << d->num; else m->out_tex |= 1u << d->num;
+        break;
+      case R_INPUT: if (in->op != OP_TEXKILL || m->major < 3 || d->num >= 10) goto bad_reg; m->regs3 |= 1u << d->num; break;   // (texkill v#: read)
       case R_COLOROUT: if (!m->pixel || d->num >= 4) goto bad_reg; m->colors |= 1 << d->num; break;
       case R_DEPTHOUT: if (!m->pixel) goto bad_reg; f->writes_depth = 1; break;
       case R_PREDICATE: m->uses_p0 = 1; break;
@@ -201,12 +224,14 @@ static int survey(Sm *m) {
     // sources
     for (int s = 0; s < in->ns; s++) for (int row = s == 1 ? matrix_rows(in->op) : 1; row--; ) {
       Src reg = in->s[s], *x = &reg; x->num += (uint32_t)row;
+      if (x->rel && !is_const(x->type)) { snprintf(m->err, sizeof m->err, "instruction %u reads an indexed input register", in->op); return 0; }
       if (x->rel) { m->relative = 1; if (x->rel_type == R_ADDR_TEX) m->uses_a0 = 1; }
       switch (x->type) {
       case R_TEMP: if (x->num >= 32) goto bad_reg; m->temps |= 1u << x->num; break;
       case R_INPUT:
         if (x->num >= 16) goto bad_reg;
-        if (m->pixel) { if (x->num >= 2) goto bad_reg; m->inputs_read |= 1u << x->num; }
+        if (m->pixel && m->major >= 3) { if (x->num >= 10) goto bad_reg; m->regs3 |= 1u << x->num; }
+        else if (m->pixel) { if (x->num >= 2) goto bad_reg; m->inputs_read |= 1u << x->num; }
         else f->inputs |= (uint16_t)(1u << x->num);
         break;
       case R_CONST: case R_CONST2: case R_CONST3: case R_CONST4: { int c = (int)const_num(x->type, x->num); if (c > m->max_const) m->max_const = c; break; }
@@ -217,7 +242,7 @@ static int survey(Sm *m) {
       case R_CONSTINT: case R_CONSTBOOL: if (x->num >= 16) goto bad_reg; m->uses_ib = 1; break;
       case R_SAMPLER: if (x->num >= 16) goto bad_reg; f->samplers |= (uint16_t)(1u << x->num); break;
       case R_LOOP: case R_LABEL: case R_PREDICATE: break;
-      case R_MISCTYPE: snprintf(m->err, sizeof m->err, "vPos / vFace (shader model 3)"); return 0;
+      case R_MISCTYPE: if (!m->pixel || x->num > 1) goto bad_src; if (x->num) m->uses_vface = 1; else m->uses_vpos = 1; break;
       default: goto bad_src;
       }
     }
@@ -228,6 +253,12 @@ static int survey(Sm *m) {
     snprintf(m->err, sizeof m->err, "instruction %u reads a register of type %u that is not translated", in->op, in->s[0].type); return 0;
   }
   if (loop_depth) { snprintf(m->err, sizeof m->err, "unbalanced loops"); return 0; }
+  // a pixel shader of model 3 reads the locations of what it declared and uses
+  if (m->pixel) for (int k = 0; k < m->sems; k++) if (m->regs3 & (1u << m->sem[k].reg)) {
+    int loc = sem_loc(m->sem[k].usage, m->sem[k].index);
+    if (loc < 0) { snprintf(m->err, sizeof m->err, "v%u is declared as usage %u, index %u: no place between the stages for it", m->sem[k].reg, m->sem[k].usage, m->sem[k].index); return 0; }
+    m->inputs_read |= 1u << loc;
+  }
   // ps_1_x: t registers are texture stage coordinates (1.1 to 1.3: written by tex / texcoord; 1.4: read by texld / texcrd)
   if (m->pixel && m->major == 1) {
     for (int s = 0; s < 8; s++) if (m->tex_regs & (1u << s)) m->inputs_read |= 1u << tex_loc((uint32_t)s);
@@ -258,6 +289,7 @@ static void reg_value(Sm *m, const Src *x, char *o, size_t cap) {
   switch (x->type) {
   case R_TEMP: snprintf(o, cap, "r%u", x->num); return;
   case R_INPUT: snprintf(o, cap, "v%u", x->num); return;
+  case R_MISCTYPE: snprintf(o, cap, x->num ? "vec4f(vFace)" : "vPos"); return;
   case R_ADDR_TEX: if (m->pixel) snprintf(o, cap, "t%u", x->num); else snprintf(o, cap, "vec4f(a0)"); return;
   case R_CONSTINT:
     if (m->def_i[x->num]) snprintf(o, cap, "vec4f(vec4i(%d, %d, %d, %d))", m->defi[x->num][0], m->defi[x->num][1], m->defi[x->num][2], m->defi[x->num][3]);
@@ -284,7 +316,9 @@ static void reg_value(Sm *m, const Src *x, char *o, size_t cap) {
       char a[4][48]; for (int k = 0; k < 4; k++) { float v; memcpy(&v, &m->defs[c][k], 4); flt(a[k], sizeof a[k], v); }
       snprintf(o, cap, "%svec4f(%s, %s, %s, %s)%s", clampl, a[0], a[1], a[2], a[3], clampr); return;
     }
-    snprintf(o, cap, "%su.%s_f[%u]%s", clampl, m->pixel ? "ps" : "vs", c, clampr); return;
+    if (m->pixel && c >= SM_PS_FLOATS) snprintf(o, cap, "u.ps_more[%u]", c - SM_PS_FLOATS);   // (shader model 3 only)
+    else snprintf(o, cap, "%su.%s_f[%u]%s", clampl, m->pixel ? "ps" : "vs", c, clampr);
+    return;
   }
   snprintf(o, cap, "vec4f(0.0)");
 }
@@ -320,7 +354,8 @@ static int dst_name(Sm *m, const Dst *d, char *o, size_t cap) {
   case R_ADDR_TEX: if (m->pixel) snprintf(o, cap, "t%u", d->num); else snprintf(o, cap, "a0"); return 1;
   case R_RASTOUT: snprintf(o, cap, "%s", d->num == 0 ? "oPos" : d->num == 1 ? "oFog" : "oPts"); return 1;
   case R_ATTROUT: snprintf(o, cap, "oD%u", d->num); return 1;
-  case R_TEXCRDOUT: snprintf(o, cap, "oT%u", d->num); return 1;
+  case R_TEXCRDOUT: snprintf(o, cap, m->major >= 3 ? "o%u" : "oT%u", d->num); return 1;
+  case R_INPUT: snprintf(o, cap, "v%u", d->num); return 1;   // (texkill)
   case R_COLOROUT: snprintf(o, cap, "oC%u", d->num); return 1;
   case R_DEPTHOUT: snprintf(o, cap, "oDepth"); return 1;
   case R_PREDICATE: snprintf(o, cap, "p0"); return 1;
@@ -459,7 +494,14 @@ static int emit_ins(Sm *m, const Ins *in, int *in_main, int *in_fn) {
     uint32_t stage = in->s[1].num; if (stage >= 16) return 0;
     char gx[1400], gy[1400]; src_expr(m, &in->s[2], gx, sizeof gx); src_expr(m, &in->s[3], gy, sizeof gy);
     uint8_t ty = f->sampler_types[stage]; const char *cs = coord_swz(ty);
-    snprintf(e, sizeof e, "textureSampleGrad(tex%u, smp%u, (%s).%s, (%s).%s, (%s).%s)", stage, stage, a, cs, gx, cs, gy, cs);
+    char sw[8]; swizzle(in->s[1].swz, sw);
+    snprintf(e, sizeof e, "textureSampleGrad(tex%u, smp%u, (%s).%s, (%s).%s, (%s).%s)%s", stage, stage, a, cs, gx, cs, gy, cs, sw);
+    break;
+  }
+  case OP_TEXLDL: {   // the level of detail is the coordinates' w
+    uint32_t stage = in->s[1].num; if (stage >= 16) return 0;
+    char sw[8]; swizzle(in->s[1].swz, sw);
+    snprintf(e, sizeof e, "textureSampleLevel(tex%u, smp%u, (%s).%s, (%s).w)%s", stage, stage, a, coord_swz(f->sampler_types[stage]), a, sw);
     break;
   }
   case OP_TEXKILL: {
@@ -522,6 +564,7 @@ static void emit_decls(Sm *m) {
   put(t, "struct SmFixed { half_pixel: vec4f, fog_color: vec4f, misc: vec4f, point: vec4f }\n");
   put(t, "struct U {\n  fx: SmFixed,\n  ps_f: array<vec4f, 32>,\n  ps_i: array<vec4i, 16>,\n  ps_b: array<vec4u, 16>,\n");
   if (!m->pixel) put(t, "  vs_i: array<vec4i, 16>,\n  vs_b: array<vec4u, 16>,\n  vs_f: array<vec4f, %u>,\n", f->float_count);
+  else if (f->float_count > SM_PS_FLOATS) put(t, "  vs_i: array<vec4i, 16>,\n  vs_b: array<vec4u, 16>,\n  vs_f: array<vec4f, 256>,\n  ps_more: array<vec4f, %d>,\n", SM_PS_FLOATS3 - SM_PS_FLOATS);
   put(t, "}\n@group(0) @binding(0) var<uniform> u: U;\n");
   for (int s = 0; s < 16; s++) if (f->samplers & (1u << s))
     put(t, "@group(0) @binding(%d) var tex%d: %s;\n@group(0) @binding(%d) var smp%d: sampler;\n", 1 + 2 * s, s, tex_type(f->sampler_types[s]), 2 + 2 * s, s);
@@ -547,15 +590,34 @@ static void emit_decls(Sm *m) {
          "  let e = floor(log2(a));\n  return vec4f(e, a / exp2(e), log2(a), 1.0);\n}\n");
   if (!m->pixel) {
     for (int v = 0; v < 16; v++) if (f->inputs & (1u << v)) put(t, "var<private> v%d: vec4f;\n", v);
+    if (m->major >= 3) { for (int k = 0; k < 12; k++) put(t, "var<private> o%d: vec4f;\n", k); return; }
     put(t, "var<private> oPos: vec4f;\nvar<private> oFog: vec4f;\nvar<private> oPts: vec4f;\nvar<private> oD0: vec4f;\nvar<private> oD1: vec4f;\n");
     for (int k = 0; k < 8; k++) put(t, "var<private> oT%d: vec4f;\n", k);
   } else {
-    for (int v = 0; v < 2; v++) if (m->inputs_read & (1u << v)) put(t, "var<private> v%d: vec4f;\n", v);
+    for (int v = 0; v < 10; v++) if ((m->major >= 3 ? m->regs3 : m->inputs_read & 3) & (1u << v)) put(t, "var<private> v%d: vec4f;\n", v);
+    if (m->uses_vpos) put(t, "var<private> vPos: vec4f;\n");
+    if (m->uses_vface) put(t, "var<private> vFace: f32;\n");
     for (int k = 0; k < 8; k++) if (m->tex_regs & (1u << k)) put(t, "var<private> t%d: vec4f;\n", k);
     if (m->major == 1 && m->minor < 4) for (int k = 0; k < 8; k++) if (m->tex_regs & (1u << k)) put(t, "var<private> tc%d: vec4f;\n", k);
     if (m->major >= 2 || m->minor >= 4) for (int k = 0; k < 4; k++) if (m->colors & (1 << k)) put(t, "var<private> oC%d: vec4f;\n", k);
     if (f->writes_depth) put(t, "var<private> oDepth: vec4f;\n");
   }
+}
+
+// the name of a location's member in VOut and FIn
+static void loc_name(uint32_t loc, int pixel, char *o, size_t cap) {
+  if (loc < 2 || loc == 3) snprintf(o, cap, "%s", loc == 0 ? "diffuse" : loc == 1 ? "specular" : "fog");
+  else if (loc == 2) snprintf(o, cap, pixel ? "tex0" : "tex");
+  else if (loc < 11) snprintf(o, cap, "tex%u", loc - 3);
+  else snprintf(o, cap, "more%u", loc);
+}
+// shader model 3, vertex: what register was declared as this semantic, its components and zeros for the others
+static int sem_value(const Sm *m, uint32_t usage, uint32_t index, char *o, size_t cap) {
+  for (int k = 0; k < m->sems; k++) if (m->sem[k].usage == usage && m->sem[k].index == index) {
+    char c[4][8]; for (int i = 0; i < 4; i++) { if (m->sem[k].mask & (1 << i)) snprintf(c[i], sizeof c[i], "o%u.%c", m->sem[k].reg, comp_ch[i]); else snprintf(c[i], sizeof c[i], "0.0"); }
+    snprintf(o, cap, "vec4f(%s, %s, %s, %s)", c[0], c[1], c[2], c[3]); return 1;
+  }
+  return 0;
 }
 
 size_t sm_length(const uint32_t *tk, size_t max) {
@@ -581,7 +643,7 @@ size_t sm_wgsl(const uint32_t *tk, size_t count, const SmLinkKey *link, SmInfo *
   uint32_t v = tk[0]; int pixel = (v >> 16) == 0xFFFF;
   if ((v >> 16) != 0xFFFE && !pixel) return refuse(out, cap, "0x%08x is no shader version token", v);
   int major = (int)((v >> 8) & 0xFF), minor = (int)(v & 0xFF);
-  if (major < 1 || major > 2 || (major == 1 && minor > (pixel ? 4 : 1))) return refuse(out, cap, "shader model %d.%d (%s) is not translated", major, minor, pixel ? "pixel" : "vertex");
+  if (major < 1 || major > 3 || (major == 3 && minor) || (major == 1 && minor > (pixel ? 4 : 1))) return refuse(out, cap, "shader model %d.%d (%s) is not translated", major, minor, pixel ? "pixel" : "vertex");
   if (link->point && !pixel) return refuse(out, cap, "a point list drawn with a vertex shader");
   Sm *m = calloc(1, sizeof *m);
   m->link = link; m->info = info; m->pixel = pixel; m->major = major; m->minor = minor; m->max_const = -1;
@@ -592,7 +654,7 @@ size_t sm_wgsl(const uint32_t *tk, size_t count, const SmLinkKey *link, SmInfo *
   if (link->fog == 1 && pixel) m->inputs_read |= 1u << 3;
   info->float_count = (uint16_t)(m->relative ? (pixel ? 32 : 256) : (m->max_const + 1 > 0 ? m->max_const + 1 : 1));
   if (m->max_const + 1 > info->float_count) info->float_count = (uint16_t)(m->max_const + 1);
-  if ((pixel && info->float_count > 32) || info->float_count > 256) { result = refuse(out, cap, "float constant c%d is beyond the model's", m->max_const); goto done; }
+  if ((pixel && info->float_count > (major >= 3 && !m->relative ? SM_PS_FLOATS3 : SM_PS_FLOATS)) || info->float_count > 256) { result = refuse(out, cap, "float constant c%d is beyond the model's", m->max_const); goto done; }
   info->relative = (uint8_t)m->relative; info->int_bool = (uint8_t)m->uses_ib;
   if (!pixel) for (int r = 0; r < 16; r++) if ((info->inputs & (1u << r)) && info->usage[r] == 0xFF) { info->usage[r] = r == 0 ? SM_USAGE_POSITION : SM_USAGE_TEXCOORD; info->usage_index[r] = 0; }
   Text t = {out, 0, cap, 0}; m->t = &t;
@@ -613,14 +675,29 @@ size_t sm_wgsl(const uint32_t *tk, size_t count, const SmLinkKey *link, SmInfo *
     put(&t, "}\nstruct VOut {\n  @builtin(position) position: vec4f,\n  @location(0)%s diffuse: vec4f,\n  @location(1)%s specular: vec4f,\n"
             "  @location(2) tex: vec4f,\n  @location(3) fog: f32,\n", flat, flat);
     for (int k = 1; k < 8; k++) put(&t, "  @location(%d) tex%d: vec4f,\n", (int)tex_loc((uint32_t)k), k);
+    uint32_t more = 0;   // model 3: which of the locations after those it writes (a draw's pixel shader must read no other)
+    for (int k = 0; k < m->sems; k++) { int loc = sem_loc(m->sem[k].usage, m->sem[k].index); if (loc > 10) more |= 1u << loc; }
+    for (uint32_t l = 11; l < 16; l++) if (more & (1u << l)) put(&t, "  @location(%u) more%u: vec4f,\n", l, l);
     put(&t, "}\n@vertex fn main(vin: VIn) -> VOut {\n");
     for (int r = 0; r < 16; r++) if (info->inputs & (1u << r)) put(&t, "  v%d = vec4f(vin.v%d)%s;\n", r, r, link->input_types[r] == SM_INPUT_BGRA ? ".zyxw" : "");
+    if (major >= 3) {   // each semantic from the register it was declared for; the colours are not clamped
+      char value[80], name[16];
+      if (!sem_value(m, SM_USAGE_POSITION, 0, value, sizeof value) && !sem_value(m, SM_USAGE_POSITIONT, 0, value, sizeof value)) { result = refuse(out, cap, "a vertex shader declares no position"); goto done; }
+      put(&t, "  shader_main();\n  var o: VOut;\n  let p = %s;\n  o.position = vec4f(p.xy + u.fx.half_pixel.xy * p.w, p.zw);\n", value);
+      for (int k = 0; k < m->sems; k++) {
+        int loc = sem_loc(m->sem[k].usage, m->sem[k].index); if (loc < 0) continue;
+        loc_name((uint32_t)loc, 0, name, sizeof name); sem_value(m, m->sem[k].usage, m->sem[k].index, value, sizeof value);
+        put(&t, "  o.%s = %s%s;\n", name, value, loc == 3 ? ".x" : "");
+      }
+      put(&t, "  return o;\n}\n"); info->varyings = (uint16_t)(0x7FF | more);
+    } else {
     put(&t, "  shader_main();\n  var o: VOut;\n  o.position = vec4f(oPos.xy + u.fx.half_pixel.xy * oPos.w, oPos.zw);\n"
             "  o.diffuse = clamp(oD0, vec4f(0.0), vec4f(1.0));\n  o.specular = clamp(oD1, vec4f(0.0), vec4f(1.0));\n  o.tex = oT0;\n"
             "  o.fog = clamp(oFog.x, 0.0, 1.0);\n");
     for (int k = 1; k < 8; k++) put(&t, "  o.tex%d = oT%d;\n", k, k);
     put(&t, "  return o;\n}\n");
     info->varyings = 0x7FF;
+    }
   } else {
     put(&t, "struct FIn {\n");
     int any = 0;
@@ -628,14 +705,24 @@ size_t sm_wgsl(const uint32_t *tk, size_t count, const SmLinkKey *link, SmInfo *
     if (m->inputs_read & 2) { put(&t, "  @location(1)%s specular: vec4f,\n", flat); any = 1; }
     if (m->inputs_read & 8) { put(&t, "  @location(3) fog: f32,\n"); any = 1; }
     for (int k = 0; k < 8; k++) if (m->inputs_read & (1u << (int)tex_loc((uint32_t)k))) { put(&t, "  @location(%d) tex%d: vec4f,\n", (int)tex_loc((uint32_t)k), k); any = 1; }
+    for (uint32_t l = 11; l < 16; l++) if (m->inputs_read & (1u << l)) { put(&t, "  @location(%u) more%u: vec4f,\n", l, l); any = 1; }
     if (!any) put(&t, "  @builtin(position) frag: vec4f,\n");
     put(&t, "}\nstruct FOut {\n");
     int ps1 = major == 1 && minor < 4, colors = info->colors ? info->colors : 1;
     for (int k = 0; k < 4; k++) if (colors & (1 << k)) put(&t, "  @location(%d) c%d: vec4f,\n", k, k);
     if (info->writes_depth) put(&t, "  @builtin(frag_depth) depth: f32,\n");
-    put(&t, "}\n@fragment fn main(fin: FIn%s) -> FOut {\n", link->fog > 1 && any ? ", @builtin(position) frag: vec4f" : "");
-    if (m->inputs_read & 1) put(&t, "  v0 = fin.diffuse;\n");
-    if (m->inputs_read & 2) put(&t, "  v1 = fin.specular;\n");
+    put(&t, "}\n@fragment fn main(fin: FIn%s%s) -> FOut {\n", (link->fog > 1 || m->uses_vpos) && any ? ", @builtin(position) frag: vec4f" : "",
+        m->uses_vface ? ", @builtin(front_facing) front: bool" : "");
+    // vPos is the pixel's whole coordinates; vFace is above 0 on the clockwise side, the pipelines' front face (d3d9_gpu.c)
+    if (m->uses_vpos) put(&t, "  vPos = vec4f(floor(%s.xy), 0.0, 1.0);\n", any ? "frag" : "fin.frag");
+    if (m->uses_vface) put(&t, "  vFace = select(-1.0, 1.0, front);\n");
+    if (major >= 3) for (int k = 0; k < m->sems; k++) if (m->regs3 & (1u << m->sem[k].reg)) {
+      uint32_t loc = (uint32_t)sem_loc(m->sem[k].usage, m->sem[k].index); char name[16]; loc_name(loc, 1, name, sizeof name);
+      if (loc == 3) { if (m->sem[k].mask & 1) put(&t, "  v%u.x = fin.fog;\n", m->sem[k].reg); continue; }
+      for (int c = 0; c < 4; c++) if (m->sem[k].mask & (1 << c)) put(&t, "  v%u.%c = fin.%s.%c;\n", m->sem[k].reg, comp_ch[c], name, comp_ch[c]);
+    }
+    if (major < 3 && (m->inputs_read & 1)) put(&t, "  v0 = fin.diffuse;\n");
+    if (major < 3 && (m->inputs_read & 2)) put(&t, "  v1 = fin.specular;\n");
     for (int k = 0; k < 8; k++) if (m->tex_regs & (1u << k)) {
       if (ps1) put(&t, "  tc%d = fin.tex%d;\n", k, k);
       else put(&t, "  t%d = fin.tex%d;\n", k, k);

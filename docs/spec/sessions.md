@@ -71,14 +71,16 @@ first thread until one has. On the Windows platforms:
   thread has read the clock 16,384 times since the clock last moved for another reason, every 64th read moves it on
   by a millisecond. A look at a DirectSound buffer's status or position, or its volume set, counts as a read: an app
   waits for a sound thread by going over its sounds. Another thread's reads never move it, and do not count the thread as waiting.
-- The sound is mixed as the clock moves, by the thread that moves it. XAudio2 then calls no callback, neither its
-  engine's nor a voice's: a program that submits its sound from one plays nothing on this clock.
+- The sound is mixed as the clock moves, by the thread that moves it. XAudio2 2.9 then calls no callback, neither its
+  engine's nor a voice's: a program that submits its sound from one plays nothing on this clock. XAudio2 2.7
+  (`base/windows-x86`'s `xaudio2`) calls them, on the thread that moved the clock.
 - When the frame thread ends, every sleep moves the clock at once, whichever thread sleeps, and a wait's time-out
   is the host's, until a thread presents a frame.
 - The one case decided by the host's time: the frame thread waits, another thread waits for the clock or reads it,
   and nothing changes for a second of the host's time (a thread spins on memory or on the clock, or computes
   without waiting). Then the clock moves to the earliest time a thread waits for (by a millisecond when none
-  does). The run's log must say so; that run may differ from the next.
+  does), unless that is an hour away or more: such a wait stands for ever, and the thread that computes is waited for.
+  The run's log must say so; that run may differ from the next.
 
 A known limit: a movie that Bink 2 plays through DirectSound loses sound on a virtual clock. Measured on 2026-12-21
 with a movie of Rise of the Tomb Raider: about a second was missing, at other places in each run, also when the app

@@ -14,3 +14,22 @@ IMP(advapi32, GetUserNameW) { // the same in UTF-16; the size in characters
   for (u32 i = 0; i < need; i++) M16(ARG(0) + 2 * i) = (u8)n[i];
   M32(ARG(1)) = need; RET(1);
 }
+
+// ---- event tracing (ETW's classic providers) on a PC where no session records: a provider registers and its callback is
+// never called, so it is never told to write. Windows has had these since 2000, so Microsoft's concurrency runtime,
+// linked into programs of Visual C++ 2012 and 2013, calls them without a look at whether they are there
+enum { TRACE_PROVIDER = 0x45540001, NO_HANDLE = 6 };
+// (callback, its context, control GUID, GUIDs, their registrations, image, resource, TRACEHANDLE *): ERROR_SUCCESS; each registration's handle is 0
+static void register_guids(Cpu *c) {
+  if (!ARG(0) || !ARG(2) || !ARG(7)) { RET(87); return; }
+  if (ARG(4)) for (u32 i = 0; i < (u32)ARG(3); i++) M32(ARG(4) + 8 * i + 4) = 0;
+  M64(ARG(7)) = TRACE_PROVIDER; RET(0);
+}
+IMP(advapi32, RegisterTraceGuidsA) { register_guids(c); }
+IMP(advapi32, RegisterTraceGuidsW) { register_guids(c); }
+IMP(advapi32, UnregisterTraceGuids) { RET(ARG64(0) == TRACE_PROVIDER ? 0 : NO_HANDLE); }   // (TRACEHANDLE: 64 bits)
+// what a provider asks in its callback, or of a session's handle: there is no session
+IMP(advapi32, GetTraceLoggerHandle) { SET_LAST_ERROR(NO_HANDLE); RET64(~0ull); }   // INVALID_HANDLE_VALUE
+IMP(advapi32, GetTraceEnableLevel) { SET_LAST_ERROR(NO_HANDLE); RET(0); }
+IMP(advapi32, GetTraceEnableFlags) { SET_LAST_ERROR(NO_HANDLE); RET(0); }
+IMP(advapi32, TraceEvent) { RET(NO_HANDLE); }

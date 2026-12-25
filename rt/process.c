@@ -343,7 +343,9 @@ static u64 vc_fallback(void) {
     if (vc_has_frame && !w->spin && pthread_equal(w->self, vc_frame)) frame_waits = 1;
   }
   if (t == CLOCK_NEVER && __atomic_load_n(&vc_readers, __ATOMIC_ACQUIRE)) t = rt_clock_virtual_us() + 1000;
-  if (!frame_waits || t == CLOCK_NEVER) return 0;
+  // (a wait of an hour or more is nobody's next step, as one of 2^31 - 1 ms that stands for ever: a thread computes, and is
+  // waited for. Super Meat Boy's loaders took over a second on a busy machine, and its clock went 24 days on)
+  if (!frame_waits || t == CLOCK_NEVER || t > rt_clock_virtual_us() + 3600000000ull) return 0;
   since = now;
   rt_log("virtual clock: the frame thread has waited a second of the host's time with nothing changing: the clock moves to %llu ms, the next sleeper's time (a run may differ from the next from here)", (unsigned long long)(t / 1000));
   return t;
@@ -655,6 +657,7 @@ u32 rt_wait(Cpu *c, u32 n, const u64 *hs, int all, u32 ms) {
 // ---- threads ----
 static u32 next_tid = 1000;
 static __thread Thread *current;
+Cpu *rt_this_cpu(void) { return current ? &current->cpu : 0; }   // the calling thread's: for a caller that was handed none (mixer.h: a virtual clock)
 
 // implicit TLS: each module with a TLS directory has an index; a thread's TLS array holds a copy of each template
 static u64 new_teb(Thread *t) {
