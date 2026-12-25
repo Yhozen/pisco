@@ -2227,7 +2227,10 @@ fn opsize(i: &Instruction, n: u32) -> usize {
     match i.op_kind(n) {
         OpKind::Register => i.op_register(n).size(),
         OpKind::Memory => i.memory_size().size(),
-        _ => opsize(i, 0),
+        _ if n > 0 => opsize(i, 0),
+        OpKind::Immediate16 => 2,   // (an immediate alone: `out`, `push`, whose slot may be larger)
+        OpKind::Immediate32 | OpKind::Immediate8to32 => 4,
+        _ => 1,
     }
 }
 fn rd(i: &Instruction, n: u32) -> String {
@@ -2813,7 +2816,8 @@ impl Emit<'_> {
             M::Endbr32 | M::Fnop => String::new(),
             // ---- the stack: 4-byte slots (2-byte ones with an operand-size prefix) ----
             M::Push if slot == 4 || slot == 2 => {
-                let v = if is_imm(i.op_kind(0)) && PATCH.with(|p| p.get())[2] == 0 { format!("(u{})0x{:x}ull", slot * 8, i.immediate(0)) } else { rd(i, 0) };
+                let [_, _, pi, pis] = PATCH.with(|p| p.get());
+                let v = if !is_imm(i.op_kind(0)) { rd(i, 0) } else if pi != 0 { patched_field(pi, pis, slot * 8) } else { format!("(u{})0x{:x}ull", slot * 8, i.immediate(0)) };
                 format!("{{u{b} t={v};PUSH{b}(t);}}", b = slot * 8)
             }
             M::Pop if slot == 4 || slot == 2 => format!("{{u{b} t=POP{b}();{}}}", wr(i, 0, "t"), b = slot * 8),
@@ -5176,6 +5180,14 @@ mod tests {
         let entries = BTreeSet::from([f, f + 0x20]);
         let funcs: BTreeMap<u64, Func> = entries.iter().map(|&e| (e, decode_func(&img, e, &entries).0)).collect();
         assert_eq!(written_fields(&img, &funcs), (BTreeSet::from([f + 5, f + 0xb, f + 0xe]), 1));
+    }
+    /// an immediate that is the only operand has its own size (it was asked of itself, for ever, once one was written over)
+    #[test]
+    fn the_size_of_a_lone_immediate() {
+        for (h, n) in [("6844332211", 4), ("6a11", 4), ("66683322", 2), ("e680", 1)] {
+            let b = hex(h); let i = iced_x86::Decoder::with_ip(32, &b, 0x401000, iced_x86::DecoderOptions::NONE).decode();
+            assert_eq!(opsize(&i, 0), n, "{i}");
+        }
     }
     fn hex(h: &str) -> Vec<u8> { (0..h.len()).step_by(2).map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap()).collect() }
     /// A 64-bit PE of one section, at RVA 0x1000: `text`, `n` bytes long, its code the first `text_end` of them

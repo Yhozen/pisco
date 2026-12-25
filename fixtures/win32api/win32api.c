@@ -498,12 +498,15 @@ __asm__(".intel_syntax noprefix\n.text\n.p2align 4\n"
   "_span: mov eax, [esp+4]\nmov ecx, eax\n"
   "and ecx, 0x7eadbeef\n9: .set and_end, 9b\nshr ecx, 31\n9: .set shr_end, 9b\nmovzx eax, byte ptr [ecx+0x7eadbeef]\n9: .set load_end, 9b\nret\n"
   "_span_set: mov eax, [esp+4]\nmov dword ptr [and_end-4], eax\nmov al, [esp+8]\nmov byte ptr [shr_end-1], al\nmov eax, [esp+12]\nmov dword ptr [load_end-4], eax\nret\n"
+  "_pushed: push 0x7eadbeef\n9: .set push_end, 9b\npush 0x11\n9: .set push8_end, 9b\npop eax\npop ecx\nsub eax, ecx\nret\n"
+  "_pushed_set: mov eax, [esp+4]\nmov dword ptr [push_end-4], eax\nmov al, [esp+8]\nmov byte ptr [push8_end-1], al\nret\n"
   ".att_syntax\n");
-int span(u32); void span_set(u32 mask, u32 shift, const char *from); W32(int) VirtualProtect(void *, u32, u32, u32 *);
+int pushed(void); void pushed_set(u32 all, u32 byte); int span(u32); void span_set(u32 mask, u32 shift, const char *from); W32(int) VirtualProtect(void *, u32, u32, u32 *);
 static void own_code(void) {
   u32 was; VirtualProtect((void *)span, 64, 0x40, &was); static const char a[] = "0123456789abcdef", b[] = "ABCDEFGH";
   span_set(0xF00, 8, a); int x = span(0x12345678), y = span(0xFFFFFFFF); span_set(0x70, 4, b);
   P("code written over: %c %c, and again %c %c\n", x, y, span(0x12345678), span(0));
+  pushed_set(1000, 0xFF); x = pushed(); pushed_set(5, 0x7F); P("what it pushes written over: %d, and again %d\n", x, pushed());
 }
 
 void start(void) {

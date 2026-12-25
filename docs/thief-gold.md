@@ -38,9 +38,11 @@ is the same program importing `ddraw.dll`: that is the one lifted, sha256
 - **Free video memory that falls.** It makes a texture and asks what is left, to learn a texture's size. A constant
   answer made it free its textures and try again for ever.
 - **A `Clear` of a part.** It clears the depth of 113x35 pixels each frame, for the gem that shows how lit the player is.
-- **Code that writes over itself.** Its software texture mappers set 274 strides and shifts inside their own
-  instructions, never an instruction itself
-  ([spec/platforms/windows.md](spec/platforms/windows.md#code-that-writes-over-itself)).
+- **Code that writes over itself.** Its software texture mappers write 274 fields inside their own instructions, never
+  an instruction itself. 273 are strides, addresses and shifts, and are followed
+  ([spec/platforms/windows.md](spec/platforms/windows.md#code-that-writes-over-itself)). One is not: the target of a
+  short jump, at 0x53f3ae, in a loop that tests depth in software. The session never runs that loop; what else may was
+  not looked into.
 - **`FindFirstFile` of the program's own folder.** Without an answer it opened none of its resource files.
 - **One processor.** The lock of its heap reads who has it and then writes itself in. Two threads on two processors do
   that at the same time now and then, and the lock is held for ever: about half of the runs that recorded sound

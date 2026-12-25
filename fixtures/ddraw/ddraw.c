@@ -73,7 +73,7 @@ static void blits(void) {
   say("cpu: blit: keyed %04x %04x", get(back, 200, 120), get(back, 203, 123));
   RECT key_to = {240, 120, 248, 128}; IDirectDrawSurface4 *none = surface(DDSCAPS_OFFSCREENPLAIN | DDSCAPS_SYSTEMMEMORY, 8, 8, 0); say("cpu: blit: a key that was not set 0x%08lx", (unsigned long)IDirectDrawSurface4_Blt(back, &key_to, none, 0, DDBLT_WAIT | DDBLT_KEYSRC, 0)); IDirectDrawSurface4_Release(none);
   RECT to = {300, 100, 316, 116}; DO(IDirectDrawSurface4_Blt(back, &to, s, 0, DDBLT_WAIT, 0)); say("cpu: blit: stretched %04x %04x %04x", get(back, 303, 103), get(back, 304, 104), get(back, 312, 112));
-  DDPIXELFORMAT dxt; memset(&dxt, 0, sizeof dxt); dxt.dwSize = sizeof dxt; dxt.dwFlags = DDPF_FOURCC; dxt.dwFourCC = 0x31545844; IDirectDrawSurface4 *small = surface(DDSCAPS_TEXTURE | DDSCAPS_SYSTEMMEMORY, 64, 64, &dxt);
+  DDPIXELFORMAT dxt; memset(&dxt, 0, sizeof dxt); dxt.dwSize = sizeof dxt; dxt.dwFlags = DDPF_FOURCC; dxt.dwFourCC = 0x31545844; dxt.dwRGBBitCount = 16; IDirectDrawSurface4 *small = surface(DDSCAPS_TEXTURE | DDSCAPS_SYSTEMMEMORY, 64, 64, &dxt);
   DDBLTFX fx; memset(&fx, 0, sizeof fx); fx.dwSize = sizeof fx; fx.dwFillColor = 0x5A5A5A; say("cpu: blit: a colour fill of a compressed surface 0x%08lx", (unsigned long)IDirectDrawSurface4_Blt(small, 0, 0, 0, DDBLT_COLORFILL | DDBLT_WAIT, &fx)); IDirectDrawSurface4_Release(small);
   say("cpu: blit: past the edge 0x%08lx", (unsigned long)IDirectDrawSurface4_BltFast(back, 636, 100, s, 0, DDBLTFAST_WAIT));
   IDirectDrawSurface4_Release(s);

@@ -110,14 +110,16 @@ void dd_flush(void) { if (front_written && primary) show(primary, 0); }
 void rt_ddraw_pump(int idle) {
   if (front_written && primary && !primary->locked && (idle || rt_clock_virtual() || rt_uptime_us() - shown_us >= 1000000 / 60)) dd_flush();
 }
+static void front_touched(void) {   // what the front surface shows is another
+  u64 now = rt_uptime_us();
+  if (!front_written) { front_written = 1; written_us = now; }
+  else if (now - written_us >= 50000) dd_flush();   // an app that draws and never looks at the queue (a film, a loading bar)
+}
 static void written(Surface *s) {   // the app's bytes of `s` changed: the GPU's, or the texture's
   if (s->texture9) s->texture9->surfaces[s->level]->dirty++;
   if (!s->target) return;
   send(s, s->replaced); s->replaced = 0;
-  if (s != primary) return;
-  u64 now = rt_uptime_us();
-  if (!front_written) { front_written = 1; written_us = now; }
-  else if (now - written_us >= 50000) dd_flush();   // an app that draws and never looks at the queue (a film, a loading bar)
+  if (s == primary) front_touched();
 }
 
 // ---- surfaces ----
@@ -403,7 +405,7 @@ IMP(ddraw, IDirectDrawSurface4_Blt) { // (this, RECT *, source, RECT *, flags, D
     if (target->desc.width != d->width || target->desc.height != d->height) { UNSURE_ONCE("DirectDraw: a depth fill before Direct3D draws into a target of its size is left out"); RET(DD_OK); return; }
     g->depth = d->depth; d3d9_gpu_clear(g, 2, 0, (float)(M32(fx + 80) & most) / (float)most, 0); g->depth = was; RET(DD_OK); return;
   }
-  if (flags & BLT_COLORFILL) { if (!fx) { RET(DDERR_INVALIDPARAMS); return; } if (!bytes_of(d)) { RET(DDERR_INVALIDPARAMS); return; }   /* a compressed one, as Wine */ fill(d, &to, M32(fx + 80)); written(d); RET(DD_OK); return; }
+  if (flags & BLT_COLORFILL) { if (!fx) { RET(DDERR_INVALIDPARAMS); return; } if (d3d9_format(d->format9)->block) { RET(DDERR_INVALIDPARAMS); return; }   /* a compressed one, as Wine */ fill(d, &to, M32(fx + 80)); written(d); RET(DD_OK); return; }
   if (!s) { RET(DDERR_INVALIDPARAMS); return; }
   if ((flags & BLT_ROP) && fx && M32(fx + 8) != 0x00CC0020) UNSURE_ONCE("DirectDraw: Blt with raster operation 0x%x copies", M32(fx + 8));   // (SRCCOPY)
   Rect9 from = ARG(3) ? *(const Rect9 *)GP(ARG(3)) : (Rect9){0, 0, (s32)s->width, (s32)s->height};
@@ -443,7 +445,7 @@ IMP(ddraw, IDirectDrawSurface4_GetColorKey) {
 static void recolour(void) {
   if (primary->format9 != 41) return;
   Surface *s = primary; do { if (s->target && !s->drawn) send(s, 1); s = s->next; } while (s && s != primary);
-  if (primary->target && !front_written) { front_written = 1; written_us = rt_uptime_us(); }   // shown as what is written there is
+  if (primary->target) front_touched();
 }
 IMP(ddraw, IDirectDrawSurface4_SetPalette) {
   STAT(ddsurface_SetPalette); Surface *s = SURF; Palette *p = ARG(1) ? (Palette *)FACE_OF(ARG(1))->self : 0;
