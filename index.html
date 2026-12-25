@@ -23,6 +23,11 @@ Windows' rules for quotes and backslashes.</p>
 <p>Shadow Warrior Classic Redux went past its question to Steam for the first time, on its owner's computer, to its first film.
 OpenGL programs that read a texture or the window back into rows of their own length (<code>GL_PACK_ROW_LENGTH</code>) get them.</p>
 
+<h3>In Node, a large 32-bit program can list a folder <span class="d">2026-12-25</span><span class="tag">PR #593</span></h3>
+<p>A 32-bit Windows program that uses more than 2 GiB of memory could end in Node with <code>RangeError: offset is out of
+bounds</code>: when it listed a folder or read a saved file, the host took the address of the program's memory for a negative
+number. The browser did not have this fault.</p>
+
 <h3>SSSE3's instructions on MMX registers <span class="d">2026-12-25</span><span class="tag">PR #587</span></h3>
 <p>Sixteen instructions of SSSE3 also work on the old 64-bit MMX registers. The virtual CPU says it has SSSE3, but a program
 that used them there stopped. They are lifted now.</p>
