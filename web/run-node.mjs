@@ -88,7 +88,8 @@ if (isMainThread) {
   const tids = new Int32Array(new SharedArrayBuffer(4)); tids[0] = 1;
   // SW_SAVES=<folder>: what the app keeps between runs (rt/vfs.c) lives there: its persistent storage (S:\) at the
   // top, a Windows desktop app's writes in its own folder (the top layer over it) in <folder>/@game, and what it
-  // writes under its user's folders (C:\Users\player, C:\Documents and Settings\player) in <folder>/@c
+  // writes under its user's folders (C:\Users\player, C:\Documents and Settings\player) and in the folder it is started
+  // in, when that is another (SW_CWD), in <folder>/@c
   const saves = process.env.SW_SAVES ? path.resolve(process.env.SW_SAVES) : null, store = [];
   const walk = (d, rel, mount) => { let es = []; try { es = fs.readdirSync(d, { withFileTypes: true }); } catch {} for (const e of es) {
     const p = path.join(d, e.name), r = rel ? `${rel}/${e.name}` : e.name;
@@ -262,8 +263,8 @@ if (isMainThread) {
     read_file: (name, nlen, off, len, dst) => { const b = drive.read(driveName(text(name, nlen), folder), Number(off), Number(len)); if (!b) return 0; u8().set(b, Number(dst)); return b.length; },
     stat: (name, nlen) => BigInt(drive.stat(driveName(text(name, nlen), folder))),
     mtime: (name, nlen) => BigInt(drive.mtime(driveName(text(name, nlen), folder))),
-    list: (name, nlen, buf, cap) => { const l = drive.list(driveName(text(name, nlen), folder)); if (l === null) return 0; const b = Buffer.from(l); if (buf && cap >= b.length) u8().set(b, buf); return b.length; },
-    link: (name, nlen, buf, cap) => { const t = drive.link(driveName(text(name, nlen), folder)); if (t === null) return -1; const b = Buffer.from(t); if (b.length > cap) return -1; u8().set(b, buf); return b.length; },
+    list: (name, nlen, buf, cap) => { const l = drive.list(driveName(text(name, nlen), folder)); if (l === null) return 0; const b = Buffer.from(l); if (buf && A(cap) >= b.length) u8().set(b, A(buf)); return b.length; },
+    link: (name, nlen, buf, cap) => { const t = drive.link(driveName(text(name, nlen), folder)); if (t === null) return -1; const b = Buffer.from(t); if (b.length > cap) return -1; u8().set(b, A(buf)); return b.length; },
     exec: (name, nlen) => drive.exec(driveName(text(name, nlen), folder)),
   };
   // SW_KEYS=<json>: [[ms, code, keyCode, down], ...] times in milliseconds on the virtual clock (SW_CLOCK)
@@ -320,12 +321,12 @@ if (isMainThread) {
     // a file's time, seconds since 1970 (a folder's: 0, none)
     mtime: (name, nlen) => { const real = resolve(text(name, nlen)); if (!real) return -1n; try { const st = fs.statSync(real); return st.isDirectory() ? 0n : BigInt(Math.max(0, Math.floor(st.mtimeMs / 1000))); } catch { return -1n; } },
     // a folder of this machine's: its links and executable bits as they are here
-    link: (name, nlen, buf, cap) => { const real = resolve(text(name, nlen)); if (!real) return -1; try { if (!fs.lstatSync(real).isSymbolicLink()) return -1; const b = Buffer.from(fs.readlinkSync(real)); if (b.length > cap) return -1; u8().set(b, buf); return b.length; } catch { return -1; } },
+    link: (name, nlen, buf, cap) => { const real = resolve(text(name, nlen)); if (!real) return -1; try { if (!fs.lstatSync(real).isSymbolicLink()) return -1; const b = Buffer.from(fs.readlinkSync(real)); if (b.length > cap) return -1; u8().set(b, A(buf)); return b.length; } catch { return -1; } },
     exec: (name, nlen) => { const real = resolve(text(name, nlen)); if (!real) return -1; try { const st = fs.statSync(real); return st.isDirectory() ? -1 : (st.mode & 0o100 ? 1 : 0); } catch { return -1; } },
     list: (name, nlen, buf, cap) => {
       const real = resolve(text(name, nlen)), top = real ? null : above(text(name, nlen)); if (!real && !top) return 0;
       let out = ''; if (top) out = top.map((n) => `${n}/\n`).join(''); else try { for (const e of fs.readdirSync(real, { withFileTypes: true })) out += e.name + (e.isDirectory() ? '/' : '') + '\n'; } catch { return 0; }
-      const b = Buffer.from(out); if (buf && cap >= b.length) u8().set(b, buf); return b.length;
+      const b = Buffer.from(out); if (buf && A(cap) >= b.length) u8().set(b, A(buf)); return b.length;
     },
     log: (p, n) => { writeOut(2, `pisco: ${text(p, n)}\n`); },
     gpu_open: (ring) => { GPU_OPEN.postMessage(A(ring)); },
@@ -343,20 +344,20 @@ if (isMainThread) {
     },
     // (a kept file of SW_SAVES stays in its folder: `file`, read as the app reads it, and opened for each read, since a
     // file held open could not be replaced on Windows; SW_STATE's are handed over as bytes: `data`)
-    store_info: (i, name, cap) => { const f = store[i]; if (!f) return -1n; const b = Buffer.from(f.name + '\0'); if (b.length <= cap) u8().set(b, name); return BigInt(f.data ? f.data.length : f.size); },
+    store_info: (i, name, cap) => { const f = store[i]; if (!f) return -1n; const b = Buffer.from(f.name + '\0'); if (b.length <= cap) u8().set(b, A(name)); return BigInt(f.data ? f.data.length : f.size); },
     // A file that is gone from the folder meanwhile, or shorter, reads as far as it goes.
-    store_read: (i, dst) => { const f = store[i]; let b = f.data; if (!b) { try { b = fs.readFileSync(f.file).subarray(0, f.size); } catch { return; } } u8().set(b, dst); },
+    store_read: (i, dst) => { const f = store[i]; let b = f.data; if (!b) { try { b = fs.readFileSync(f.file).subarray(0, f.size); } catch { return; } } u8().set(b, A(dst)); },
     store_read_at: (i, off, len, dst) => {
       const f = store[i], at = Number(off);
-      if (f.data) { const b = f.data.subarray(at, at + len); u8().set(b, dst); return b.length; }
+      if (f.data) { const b = f.data.subarray(at, at + len); u8().set(b, A(dst)); return b.length; }
       const b = Buffer.alloc(len); let n = 0, fd;
       try { fd = fs.openSync(f.file, 'r'); } catch { return 0; }
       try { for (let got; n < len && (got = fs.readSync(fd, b, n, len - n, at + n)) > 0;) n += got; } finally { fs.closeSync(fd); }
-      u8().set(b.subarray(0, n), dst); return n;
+      u8().set(b.subarray(0, n), A(dst)); return n;
     },
     store_time: (i) => BigInt(Math.floor(store[i]?.time || 0)),   // (SW_SAVES: the file's own time in the folder; SW_STATE: not known)
     // (written beside the file and renamed over it: a run that is stopped while it saves leaves the file of before, whole)
-    store_save: (name, len, data, n) => { if (!saves) return; const p = savedPath(text(name, len)); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(`${p}.pisco-part`, new Uint8Array(memory.buffer, U(data), n)); fs.renameSync(`${p}.pisco-part`, p); },
+    store_save: (name, len, data, n) => { if (!saves) return; const p = savedPath(text(name, len)); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(`${p}.pisco-part`, new Uint8Array(memory.buffer, U(data), A(n))); fs.renameSync(`${p}.pisco-part`, p); },
     store_remove: (name, len) => { if (saves) fs.rmSync(savedPath(text(name, len)), { force: true }); },
     frame_dump: (pixels, width, height, frame) => {
       // SW_SHOT=<file.png>: the last frame presented, as a PNG (written at most every half second)

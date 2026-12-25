@@ -56,7 +56,8 @@ struct Image {
     elf: bool,
     /// an ELF: the function starts its symbols and its unwind tables (.eh_frame) name
     seeds: Vec<u64>,
-    /// a DOS app: the immediates and displacements its own code writes over (dos.rs), by address; read from memory
+    /// the immediates and displacements the app's own code writes over, by address (a DOS app's: dos.rs; a 32-bit
+    /// Windows app's: written_fields); read from memory
     patched: BTreeSet<u64>,
     /// an ELF: the C library's setjmp (1), sigsetjmp (2) and longjmp (3), by their symbols
     jumps: BTreeMap<u64, u8>,
@@ -296,6 +297,9 @@ impl Image {
         self.ranges.iter_mut().for_each(|r| { mv(&mut r.0); mv(&mut r.1) });
         Ok(())
     }
+    /// Whether a relocation names `va`: the linker says there is an address there. (`relocs` is sorted once the images are
+    /// one, in `lift`.)
+    fn relocated(&self, va: u64) -> bool { self.relocs.binary_search(&va).is_ok() }
     /// The base of the image `va` is in (RVAs in an image's tables are relative to it).
     fn base_of(&self, va: u64) -> u64 {
         self.ranges.iter().find(|(b, e)| va >= *b && va < *e).map(|r| r.0).unwrap_or(self.base)
@@ -1556,7 +1560,14 @@ impl Values<'_> {
 
 /// 32-bit code: the targets of the indirect jumps `pending` of `f`, each with the table bytes read for it.
 /// - `jmp dword ptr [I*4+table]`: a table of code addresses (Visual C++ puts it after the function), read for
-///   the values the index can take; an entry that is no code address is left out (memcpy's LeadVec-4);
+///   the values the index can take; an entry that is no code address is left out (memcpy's LeadVec-4). Where a
+///   relocation names the table's address in the jump, the linker names the table's entries as well: one it does not
+///   name is left out, and where the first slot read is an entry, the first that is none ends the table (its index's bound
+///   was lost: libpng16.dll's png_do_expand compares one register, spills it and jumps by another, 256 entries for 7).
+///   A 0 does not: a case the source says never comes. Where the first slot is none, or lies before a jump the read goes
+///   on behind, the index's lower bound may be what is lost: what is read starts in the function's code, and an address
+///   there (the jump's own, a `push offset f`) says nothing about where the table ends. (Not covered: such a read that starts
+///   behind the jump, on an entry of an earlier table of the function. The lower bound would have to be known for that);
 /// - the same behind `movzx I, byte ptr [J+index_table]`: the bound is the index table's;
 /// - `jmp reg`: the code addresses the register was loaded with in this function, or the position-independent
 ///   table LLVM makes (`call $+5; pop R; add R,[I*4+table]; jmp R`).
@@ -1615,14 +1626,23 @@ fn jump_tables32(img: &Image, f: &Func, pending: &[u64]) -> Vec<(u64, Vec<u64>, 
                 if debug { eprintln!("table without bound: jmp at 0x{ip:x}"); }
                 continue;
             };
+            let named = !img.dos && img.relocated(jmp.next_ip() - 4);   // (the displacement is the jump's last field)
+            let slot = |k: &i64| (table + 4 * k) as u64 & 0xFFFF_FFFF;
+            let (lowest, highest) = (slot(set.first().unwrap()), slot(set.last().unwrap()));
+            let mut held: Option<(u64, u64)> = None;   // from the first entry that is one to the last: the table's bytes
             for &k in &set {
-                let at = (table + 4 * k) as u64 & 0xFFFF_FFFF;
-                match img.u32(at).map(u64::from).filter(|&t| img.is_code(t)) {
-                    Some(t) => targets.push(t),
-                    None => if debug { eprintln!("table at 0x{ip:x}: entry {k} (0x{at:x}) is no code address"); },
+                let at = slot(&k);
+                let entry = img.u32(at).map(u64::from);
+                match entry.filter(|&t| img.is_code(t) && (!named || img.relocated(at))) {
+                    Some(t) => { targets.push(t); held = Some((held.map_or(at, |h| h.0), at + 4)); }
+                    None => {
+                        if debug { eprintln!("table at 0x{ip:x}: entry {k} (0x{at:x}) is no code address"); }
+                        let starts = held.is_some_and(|h| h.0 == lowest) && (lowest >= jmp.next_ip() || highest < ip);
+                        if named && starts && entry != Some(0) { break; }
+                    }
                 }
             }
-            v.data.push(((table + 4 * set.first().unwrap()) as u64 & 0xFFFF_FFFF, (table + 4 * set.last().unwrap() + 4) as u64 & 0xFFFF_FFFF));
+            v.data.extend(if named { held } else { Some((lowest, highest.wrapping_add(4) & 0xFFFF_FFFF)) });
         } else {
             continue; // through a pointer in memory: a tail call (an import, a virtual method, a function pointer)
         }
@@ -1644,7 +1664,24 @@ fn is_table_jump(i: &Instruction) -> bool {
 /// to by a call or a jump (hard ones) and, in 32-bit code, the code addresses it holds as immediates (soft ones).
 /// An entry with an exception-table entry holds that range; a family's root (or a chunk something named) holds all of
 /// the family's ranges, so a jump between its chunks, and a loop across them, stays a `goto` (LF5).
+/// 32-bit Windows programs: code that runs on into the first entry of a table of addresses, behind the jump that reads
+/// it, ended before it: in a call that does not return (an assertion's, libpng's png_error). Such a function is decoded
+/// again with that known, and so is one that ran into bytes that are no instruction: they may be the table's first.
+/// (Not where an index table starts: its lowest value may be unknown, and its start then lies in the function's own code.)
 fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTreeSet<u64>, BTreeSet<u64>) {
+    let found = decode_until(img, entry, entries, &BTreeSet::new());
+    if img.bits != 32 || img.dos { return found; }
+    let f = &found.0;
+    let mut ends = BTreeSet::new();
+    for (ip, ts) in &f.tables {
+        let Some(jmp) = f.insns.get(ip).filter(|i| is_table_jump(i)) else { continue };
+        let first = |a: u64| a >= jmp.next_ip() && a.wrapping_sub(jmp.memory_displacement64()) % 4 == 0 && img.u32(a).is_some_and(|t| ts.contains(&u64::from(t)));
+        ends.extend(f.data.iter().map(|d| d.0).filter(|&a| (f.bad || f.insns.contains_key(&a)) && first(a)));
+    }
+    if ends.is_empty() { found } else { decode_until(img, entry, entries, &ends) }
+}
+/// decode_func's work: no code is read on into an address of `ends` (a jump there is still followed).
+fn decode_until(img: &Image, entry: u64, entries: &BTreeSet<u64>, ends: &BTreeSet<u64>) -> (Func, BTreeSet<u64>, BTreeSet<u64>) {
     let m32 = img.bits == 32;
     // the ranges this function holds: its exception-table entry's, with its family's chunks (LF5); a jump out of them
     // leaves the function. A jump table's own range is the one of them that holds the jump
@@ -1724,7 +1761,7 @@ fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTree
         while let Some(start) = work.pop() {
             let mut ip = start;
             loop {
-                if f.insns.contains_key(&ip) {
+                if f.insns.contains_key(&ip) || (ip != start && ends.contains(&ip)) {
                     break;
                 }
                 if m32 && !img.is_code(ip) {
@@ -2052,14 +2089,38 @@ thread_local! {
     /// A DOS app's self-modifying code (dos.rs `patched`): the instruction being lifted has a displacement or an
     /// immediate the program writes over, (address, size) of each or 0; they are read from memory where it runs
     static PATCH: std::cell::Cell<[u64; 4]> = const { std::cell::Cell::new([0; 4]) };
+    /// the fields patched_field has given since the last instruction with one
+    static PATCH_READ: std::cell::RefCell<BTreeSet<u64>> = const { std::cell::RefCell::new(BTreeSet::new()) };
 }
 /// The value of a patched field (PATCH): `size` bytes at `a`, sign-extended to `bits`
 fn patched_field(a: u64, size: u64, bits: usize) -> String {
+    PATCH_READ.with(|p| p.borrow_mut().insert(a));
     // (+dos_code_delta: where a copy of the routine runs, the copy's own field: rt/dos/irq.c, code a program copies)
     // (an HMI driver's: +dos_blob_delta, where the program loaded it: rt/dos/blob.c)
     let d = if dos::BLOBS.lock().unwrap().iter().any(|(h, n, _)| a >= *h && a < h + n) { "dos_blob_delta" } else { "dos_code_delta" };
-    let load = match size { 1 => format!("(s8)M8((u32)(0x{a:x} + {d}))"), 2 => format!("(s16)M16((u32)(0x{a:x} + {d}))"), _ => format!("(s32)M32((u32)(0x{a:x} + {d}))") };
+    // (a Windows app's code is where it was lifted from, and nothing copies it: no delta)
+    let d = if DOS.with(|x| x.get()) { format!(" + {d}") } else { String::new() };
+    let load = match size { 1 => format!("(s8)M8((u32)(0x{a:x}{d}))"), 2 => format!("(s16)M16((u32)(0x{a:x}{d}))"), _ => format!("(s32)M32((u32)(0x{a:x}{d}))") };
     format!("(u{bits})(s{w})({load})", w = bits.max(8 * size as usize))
+}
+/// A 32-bit Windows app's self-modifying code: the bytes inside its instructions that its code writes at a fixed
+/// address, and how many instructions it writes the first byte of (another instruction, which is not lifted). Thief
+/// Gold's texture mappers have placeholders (`and esi,0xdeadbeef`, `shr esi,0xff`) that a set-up routine writes over
+/// for each surface
+fn written_fields(img: &Image, funcs: &BTreeMap<u64, Func>) -> (BTreeSet<u64>, usize) {
+    let (mut to, mut info) = (BTreeSet::new(), InstructionInfoFactory::new());
+    for i in funcs.values().flat_map(|f| f.insns.values()) {
+        if i.op_count() == 0 || i.op0_kind() != OpKind::Memory || i.memory_base() != Register::None || i.memory_index() != Register::None || i.has_segment_prefix() { continue; }
+        let t = i.memory_displacement32() as u64;
+        if img.is_code(t) && matches!(info.info(i).op0_access(), OpAccess::Write | OpAccess::ReadWrite) { to.insert(t); }
+    }
+    let (mut inside, mut first) = (BTreeSet::new(), 0);
+    for t in to {
+        let own = funcs.range(..=t).next_back().and_then(|(_, f)| f.insns.range(..=t).next_back()).filter(|(_, i)| t < i.next_ip())
+            .or_else(|| funcs.values().find_map(|f| f.insns.range(..=t).next_back().filter(|(_, i)| t < i.next_ip())));
+        match own { Some((&ip, _)) if ip == t => first += 1, Some(_) => { inside.insert(t); } None => {} }
+    }
+    (inside, first)
 }
 /// A DOS app's call: when the callee returned somewhere else, with this call's frame gone from the stack (a "call"
 /// that is a jump out of a loop, its return address and the loop's pushes discarded: Daggerfall's 0x22a949), this
@@ -2202,7 +2263,10 @@ fn opsize(i: &Instruction, n: u32) -> usize {
     match i.op_kind(n) {
         OpKind::Register => i.op_register(n).size(),
         OpKind::Memory => i.memory_size().size(),
-        _ => opsize(i, 0),
+        _ if n > 0 => opsize(i, 0),
+        OpKind::Immediate16 => 2,   // (an immediate alone: `out`, `push`, whose slot may be larger)
+        OpKind::Immediate32 | OpKind::Immediate8to32 => 4,
+        _ => 1,
     }
 }
 fn rd(i: &Instruction, n: u32) -> String {
@@ -2567,11 +2631,18 @@ impl Emit<'_> {
             M::Neg => wr(i, 0, &format!("neg{bits}(&f,{})", rd(i, 0))),
             M::Inc => wr(i, 0, &format!("inc{bits}(&f,{})", rd(i, 0))),
             M::Dec => wr(i, 0, &format!("dec{bits}(&f,{})", rd(i, 0))),
-            M::Shl | M::Shr | M::Sar | M::Rol | M::Ror => {
+            M::Shl | M::Shr | M::Sar | M::Rol | M::Ror | M::Rcl | M::Rcr => {
                 let op = format!("{m:?}").to_lowercase();
                 let n = if i.op_count() == 1 { "1".to_string() } else { format!("(u8){}", rd(i, 1).replace(&format!("(u{bits})"), "")) };
                 wr(i, 0, &format!("{op}{bits}(&f,{},{n})", rd(i, 0)))
             }
+            // RFLAGS as a whole, as 32-bit code's pushfd and popfd (SDL2 toggles ID to see whether CPUID is there)
+            M::Pushfq => "{u64 t=eflags_get(c,&f);PUSH64(t);}".into(),
+            M::Popfq => "{u64 t=POP64();eflags_set(c,&f,(u32)t);}".into(),
+            // (mingw's C library takes a sine and a cosine from the x87 in 64-bit code too: libvorbis makes its tables with them)
+            M::Fsin => "ST(0)=sin(ST(0));c->fsw&=~0x400;".into(),
+            M::Fcos => "ST(0)=cos(ST(0));c->fsw&=~0x400;".into(),
+            M::Fsincos => "{double v=ST(0);ST(0)=sin(v);fpush(c,cos(v));c->fsw&=~0x400;}".into(),
             M::Imul if i.op_count() >= 2 => {
                 let (a, b) = if i.op_count() == 3 { (rd(i, 1), rd(i, 2)) } else { (rd(i, 0), rd(i, 1)) };
                 wr(i, 0, &format!("imul{bits}(&f,{a},{b})"))
@@ -2788,7 +2859,8 @@ impl Emit<'_> {
             M::Endbr32 | M::Fnop => String::new(),
             // ---- the stack: 4-byte slots (2-byte ones with an operand-size prefix) ----
             M::Push if slot == 4 || slot == 2 => {
-                let v = if is_imm(i.op_kind(0)) && PATCH.with(|p| p.get())[2] == 0 { format!("(u{})0x{:x}ull", slot * 8, i.immediate(0)) } else { rd(i, 0) };
+                let [_, _, pi, pis] = PATCH.with(|p| p.get());
+                let v = if !is_imm(i.op_kind(0)) { rd(i, 0) } else if pi != 0 { patched_field(pi, pis, slot * 8) } else { format!("(u{})0x{:x}ull", slot * 8, i.immediate(0)) };
                 format!("{{u{b} t={v};PUSH{b}(t);}}", b = slot * 8)
             }
             M::Pop if slot == 4 || slot == 2 => format!("{{u{b} t=POP{b}();{}}}", wr(i, 0, "t"), b = slot * 8),
@@ -3075,9 +3147,9 @@ impl Emit<'_> {
                 if polls.contains(&ip) { writeln!(s, "REREAD();").unwrap(); }
             }
             if again.contains_key(&ip) { self.lazy = None; writeln!(s, "A_{ip:x}:;").unwrap(); }
-            // a DOS program's code that it writes over (an immediate, a displacement: dos.rs): those fields from memory
+            // code the program writes over (an immediate, a displacement: dos.rs, written_fields): those fields from memory
             let mut patch = [0u64; 4];
-            if self.img.dos && self.img.patched.range(ip..i.next_ip()).next().is_some() {
+            if self.img.patched.range(ip..i.next_ip()).next().is_some() {
                 if let Some((a, d, _)) = self.img.sections.iter().find(|(a, d, _)| ip >= *a && ip < *a + d.len() as u64) {
                     let mut dec = iced_x86::Decoder::with_ip(32, &d[(ip - a) as usize..], ip, iced_x86::DecoderOptions::NONE);
                     let ins = dec.decode();
@@ -3085,12 +3157,16 @@ impl Emit<'_> {
                     let hit = |o: usize, n: usize| n > 0 && self.img.patched.range(ip + o as u64..ip + (o + n) as u64).next().is_some();
                     if co.has_displacement() && hit(co.displacement_offset(), co.displacement_size()) { patch[0] = ip + co.displacement_offset() as u64; patch[1] = co.displacement_size() as u64; }
                     if co.has_immediate() && hit(co.immediate_offset(), co.immediate_size()) { patch[2] = ip + co.immediate_offset() as u64; patch[3] = co.immediate_size() as u64; }
-                    if patch == [0; 4] { eprintln!("dos: the code at 0x{ip:x} ({i}) is written over, not in a displacement or an immediate"); }
+                    if patch == [0; 4] { eprintln!("self-modifying code: the code at 0x{ip:x} ({i}) is written over, not in a displacement or an immediate"); }
                 }
             }
             PATCH.with(|p| p.set(patch));
             let mut body = self.insn(i, f, entries, entry);
             PATCH.with(|p| p.set([0; 4]));
+            if patch != [0; 4] {   // (an instruction whose form does not ask for its field: a branch, `shld`, an MMX shift)
+                let read = PATCH_READ.with(|p| std::mem::take(&mut *p.borrow_mut()));
+                for a in [patch[0], patch[2]] { if a != 0 && !read.contains(&a) { eprintln!("self-modifying code: the field at 0x{a:x} is written over, and the code at 0x{ip:x} ({i}) keeps the one it was lifted with"); } }
+            }
             if i.rflags_modified() != 0 && self.lazy.is_none_or(|l| l.ip != ip) { self.lazy = None; }
             // (a return the program may have written over this instruction: dos.rs)
             if self.img.dos && self.img.patched.contains(&(ip | 1 << 63)) {
@@ -3629,9 +3705,22 @@ fn discover32(img: &Image, roots: &BTreeSet<u64>, forced: &BTreeSet<u64>) -> Fou
             let f = &funcs[s];
             eprintln!("soft 0x{s:x}: {} instructions, {}{}{}{}", f.insns.len(), if known.get(*s) == 1 { "in a hard function" } else { "on its own" }, if f.bad { ", runs into bytes that are no code" } else { "" }, if patterns.contains(s) { ", by pattern" } else { "" }, if in_data.contains(s) { ", in data" } else { "" });
         }
+        // every instruction and table by its address, with the function it is of
+        let mut held: Vec<(u64, u64, u64)> = funcs.iter().flat_map(|(&e, f)| f.insns.values().map(move |i| (i.ip(), i.next_ip(), e)).chain(f.data.iter().map(move |&(a, b)| (a, b, e)))).collect();
+        held.sort_unstable();
+        let holder = |a: u64| held[..held.partition_point(|h| h.0 <= a)].iter().rev().take(64).find(|h| h.0 < a && a < h.1).copied();
         for (s, inside) in &rejected {
-            let by = if *inside { funcs.iter().find_map(|(e, f)| f.insns.values().find(|i| i.ip() < *s && *s < i.next_ip()).map(|i| format!(" (of 0x{:x}'s instruction at 0x{:x}{})", e, i.ip(), if hard.contains(e) { ", a hard entry" } else { "" }))).unwrap_or_default() } else { String::new() };
-            eprintln!("no entry 0x{s:x}: {}{by}", if *inside { "inside an instruction" } else { "does not decode as code" });
+            let by = if *inside { holder(*s).map(|(ip, _, e)| format!(" (of 0x{e:x}'s instruction at 0x{ip:x}{})", if hard.contains(&e) { ", a hard entry" } else { "" })).unwrap_or_default() } else { String::new() };
+            // why it was turned down: in a table, another function's instruction in its way, code that runs into
+            // no code, a first line no compiler writes
+            let why = if *inside { String::new() } else if known.get(*s) == 3 { format!(" (in a table{})", holder(s + 1).map(|(_, _, e)| format!(" of 0x{e:x}")).unwrap_or_default()) } else {
+                let (f, _, _) = decode_func(img, *s, &hard);
+                let clash = f.insns.keys().copied().find(|&a| known.get(a) == 2);
+                if let Some(a) = clash { format!(" (0x{a:x} is inside an instruction{})", holder(a).map(|(_, _, e)| format!(" of 0x{e:x}")).unwrap_or_default()) }
+                else if f.bad { format!(" (runs into bytes that are no code; its last instruction ends at 0x{:x})", f.insns.last_key_value().map(|(_, i)| i.next_ip()).unwrap_or(*s)) }
+                else if !starts_as_code(&f, *s) { " (starts as no compiled function does)".into() } else { String::new() }
+            };
+            eprintln!("no entry 0x{s:x}: {}{by}{why}", if *inside { "inside an instruction" } else { "does not decode as code" });
         }
     }
     // a landing pad is no function: the functions whose code holds it go on there after an exception (the function
@@ -3744,6 +3833,14 @@ fn odd(i: &Instruction) -> bool {
         || (0..i.op_count()).any(|n| i.op_kind(n) == OpKind::Register && i.op_register(n).is_segment_register())
         || (i.len() == 2 && i.mnemonic() == M::Add && i.op_kind(0) == OpKind::Memory && i.memory_base() == Register::EAX && i.op_kind(1) == OpKind::Register && i.op_register(1) == Register::AL && i.memory_displacement64() == 0)
 }
+/// An arithmetic instruction or a `mov` that writes through CS, which Windows never lets a program do: the UTF-16 text
+/// "./" is `add cs:[edi],ch`.
+fn writes_code(i: &Instruction) -> bool {
+    use Mnemonic as M;
+    i.code_size() == iced_x86::CodeSize::Code32 && i.segment_prefix() == Register::CS && i.op_kind(0) == OpKind::Memory
+        && matches!(i.mnemonic(), M::Add | M::Or | M::Adc | M::Sbb | M::And | M::Sub | M::Xor | M::Mov | M::Inc | M::Dec)
+        && !DOS.with(|d| d.get())
+}
 /// The first instructions at a soft candidate, in a straight line: none of them is one only data decodes to.
 /// (The whole function is not asked: a function may end in a call that does not return, with a table behind it.)
 fn starts_as_code(f: &Func, entry: u64) -> bool {
@@ -3758,8 +3855,11 @@ fn starts_as_code(f: &Func, entry: u64) -> bool {
     let saves = f.insns.values().any(|i| i.flow_control() == FlowControl::Return)
         && [Register::DS, Register::ES].iter().map(|&r| count(Mnemonic::Push, r)).sum::<usize>() == [Register::DS, Register::ES].iter().map(|&r| count(Mnemonic::Pop, r)).sum::<usize>();
     let mut ip = entry;
+    let mut called = false;   // behind a call that may not return: perhaps a text
     for _ in 0..24 {
         let Some(i) = f.insns.get(&ip) else { break };
+        if !called && writes_code(i) { return false; }
+        called |= matches!(i.flow_control(), FlowControl::Call | FlowControl::IndirectCall);
         if odd(i) && !(saves && [Register::DS, Register::ES].iter().any(|&r| seg(i, Mnemonic::Push, r) || seg(i, Mnemonic::Pop, r))) {
             return false;
         }
@@ -3960,6 +4060,7 @@ fn lift() {
     }
     img.seeds.sort();
     img.seeds.dedup();
+    if bits == 32 { img.relocs.sort_unstable(); }   // (relocated searches them)
     // function entries: the entry point, the exception table, then every call target, to a fixpoint
     // (a chunk whose unwind information chains it to another entry's is part of that function, not one of its own:
     // LF5. It is an entry only if something else names it: a call, a pointer, an export, a jump from elsewhere)
@@ -4036,6 +4137,11 @@ fn lift() {
             if found.is_subset(&slots) { break; }
             slots.extend(found);
         }
+    }
+    if bits == 32 && !img.dos && !img.elf {
+        let (fields, first) = written_fields(&img, &funcs);
+        if !fields.is_empty() || first > 0 { eprintln!("self-modifying code: {} fields written over, read from memory where no line here says otherwise; {first} instructions' first bytes written, not followed", fields.len()); }
+        img.patched = fields;
     }
     // a fallthrough into another function's entry is emitted as a call to it: make sure it exists
     let cut = found32.as_ref().map(|f| &f.hard).unwrap_or(&entries);
@@ -5122,7 +5228,189 @@ mod tests {
         let cases: BTreeSet<u64> = func.tables.get(&(f + 0x2f)).expect("the jump's table").iter().copied().collect();
         assert_eq!(cases, BTreeSet::from([f + 0x31, f + 0x37, f + 0x3d, f + 0x43]));
     }
+    /// 32-bit code that writes over its own: `span` has an `and`, a `shr` and a `mov al,[..]` whose immediates and
+    /// displacement `set` writes at fixed addresses. The three fields are found, a store to data is none, and one to
+    /// an instruction's first byte is counted
+    #[test]
+    fn fields_the_code_writes_over() {
+        // 401000: mov eax,[esp+4]; and eax,0xdeadbeef; shr eax,0xff; mov al,[eax+0xdeadbeef]; ret; int3 ...
+        let mut text = hex("8b44240425efbeaddec1e8ff8a80efbeaddec3");
+        text.resize(0x20, 0xcc);
+        // 401020: mov [401005],eax; mov byte [40100b],cl; mov [40100e],edx; mov [402000],eax; mov byte [401012],0x90; ret
+        text.extend(hex("a305104000880d0b10400089150e104000a300204000c6051210400090c3"));
+        let (base, n) = (0x40_0000u64, text.len() as u64);
+        let f = base + 0x1000;
+        let img = Image { bits: 32, base, entry: f, sections: vec![(f, text, n)], raw: vec![0x400], dirs: vec![(0, 0); 16], stack_reserve: 1 << 20,
+            fixed: true, orig_base: base, text: vec![(f, f + n)], pdata: BTreeMap::new(), unwind: BTreeMap::new(), imports: Vec::new(),
+            relocs: Vec::new(), size: 0x3000, is_dll: false, exports: Vec::new(), ranges: vec![(base, base + 0x3000)], elf: false, seeds: Vec::new(),
+            jumps: BTreeMap::new(), ordered: BTreeSet::new(), ps5: false, patched: BTreeSet::new(), reloc_values: Vec::new(), dos: false,
+            dos_fixups: Vec::new(), dos_stack: 0 };
+        let entries = BTreeSet::from([f, f + 0x20]);
+        let funcs: BTreeMap<u64, Func> = entries.iter().map(|&e| (e, decode_func(&img, e, &entries).0)).collect();
+        assert_eq!(written_fields(&img, &funcs), (BTreeSet::from([f + 5, f + 0xb, f + 0xe]), 1));
+    }
+    /// an immediate that is the only operand has its own size (it was asked of itself, for ever, once one was written over)
+    #[test]
+    fn the_size_of_a_lone_immediate() {
+        for (h, n) in [("6844332211", 4), ("6a11", 4), ("66683322", 2), ("e680", 1)] {
+            let b = hex(h); let i = iced_x86::Decoder::with_ip(32, &b, 0x401000, iced_x86::DecoderOptions::NONE).decode();
+            assert_eq!(opsize(&i, 0), n, "{i}");
+        }
+    }
     fn hex(h: &str) -> Vec<u8> { (0..h.len()).step_by(2).map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap()).collect() }
+    /// A 32-bit PE at 0x400000 of one section, at 0x401000, where its entry is, with relocations at `relocs`
+    fn image32(text: Vec<u8>, relocs: Vec<u64>) -> Image {
+        let (base, f, n) = (0x40_0000u64, 0x40_1000u64, text.len() as u64);
+        Image { bits: 32, base, entry: f, sections: vec![(f, text, n)], raw: vec![0x400], dirs: vec![(0, 0); 16], stack_reserve: 1 << 20,
+            fixed: false, orig_base: base, text: vec![(f, f + n)], pdata: BTreeMap::new(), unwind: BTreeMap::new(), imports: Vec::new(),
+            relocs, size: 0x2000, is_dll: false, exports: Vec::new(), ranges: vec![(base, base + 0x2000)], elf: false, seeds: Vec::new(),
+            jumps: BTreeMap::new(), ordered: BTreeSet::new(), ps5: false, patched: BTreeSet::new(), reloc_values: Vec::new(), dos: false,
+            dos_fixups: Vec::new(), dos_stack: 0 }
+    }
+    /// A `switch` of two cases whose index was read as a byte, compared in one register and jumped by another: its bound is
+    /// lost (256), and the bytes behind its table are a function with a number in it that is a code address by accident.
+    /// The table is the two entries relocations name; without relocations nothing says so
+    #[test]
+    fn a_table_ends_where_its_relocations_do() {
+        let f = 0x40_1000u64;
+        // movzx edx,byte [ecx]; mov [esp-4],edx; mov edi,[esp-4]; jmp [edi*4+0x401020]
+        let mut text = hex("0fb611895424fc8b7c24fcff24bd20104000");
+        text.resize(0x18, 0xcc);
+        text.extend(hex("c3ccccccc3cccccc"));                                        // the cases, at 0x401018 and 0x40101c
+        text.extend(0x40_1018u32.to_le_bytes()); text.extend(0x40_101cu32.to_le_bytes());
+        text.extend(hex("558bec6890" /* push ebp; mov ebp,esp; push .. */)); text.resize(0x30, 0x90);
+        text.extend(0x40_1005u32.to_le_bytes());                                     // the number: inside an instruction
+        text.resize(0x440, 0x90);
+        let targets = |relocs: Vec<u64>| { let (f, _, _) = decode_func(&image32(text.clone(), relocs), f, &BTreeSet::from([f])); (f.tables.values().next().cloned().unwrap_or_default().into_iter().collect::<BTreeSet<u64>>(), f.data) };
+        let (cases, data) = targets(vec![f + 0xe, f + 0x20, f + 0x24]);
+        assert_eq!(cases, BTreeSet::from([f + 0x18, f + 0x1c]));
+        assert_eq!(data, vec![(f + 0x20, f + 0x28)]);
+        assert!(targets(Vec::new()).0.contains(&(f + 5)));
+        // relocations that do not name the table in the jump (a packer's few, a leftover of a fixed image) say nothing of it
+        assert!(targets(vec![f + 0x400]).0.is_superset(&cases));
+        // another function's table further on, which relocations name too, is no part of this one
+        text[0x38..0x3c].copy_from_slice(&0x40_1030u32.to_le_bytes());
+        let got = decode_func(&image32(text.clone(), vec![f + 0xe, f + 0x20, f + 0x24, f + 0x38]), f, &BTreeSet::from([f])).0;
+        assert_eq!((got.tables[&(f + 0xb)].clone(), got.data), (vec![f + 0x18, f + 0x1c], vec![(f + 0x20, f + 0x28)]));
+        // a 0 between two entries is a case that never comes: the table goes on
+        text[0x28..0x2c].fill(0);
+        text[0x2c..0x30].copy_from_slice(&0x40_101cu32.to_le_bytes());
+        let got = decode_func(&image32(text, vec![f + 0xe, f + 0x20, f + 0x24, f + 0x2c]), f, &BTreeSet::from([f])).0;
+        assert_eq!(got.data, vec![(f + 0x20, f + 0x30)]);
+    }
+    /// A `switch` over '0' to '9' that compares both bounds, by an index table behind its table: the lower bound is not
+    /// known, so the index table seems to start in the function's own code. The function is read to its end
+    #[test]
+    fn an_index_table_that_seems_to_start_in_its_function() {
+        let f = 0x40_1000u64;
+        // push ebp; mov ebp,esp; mov eax,[ebp+8]; cmp eax,30h; jb D; cmp eax,39h; ja D; movzx ecx,byte [eax+(X-30h)]; jmp [ecx*4+T];
+        // case: xor eax,eax; pop ebp; ret; nop*8; D: mov eax,1; pop ebp; ret; nop*6; T; X
+        let mut text = hex("558bec8b450883f830722083f839771b0fb68810104000ff248d3810400033c05dc3");
+        text.resize(0x2b, 0x90);
+        text.extend(hex("b8010000005dc3")); text.resize(0x38, 0x90);
+        text.extend(0x40_101eu32.to_le_bytes()); text.extend(0x40_102bu32.to_le_bytes());
+        text.extend([0, 1, 0, 1, 0, 1, 0, 1, 0, 1]); text.resize(0x60, 0xcc);
+        let got = decode_func(&image32(text, vec![f + 0x13, f + 0x1a, f + 0x38, f + 0x3c]), f, &BTreeSet::from([f])).0;
+        assert!([0x10, 0x17, 0x1e, 0x20, 0x21, 0x2b].iter().all(|o| got.insns.contains_key(&(f + o))));
+        assert!(got.tables[&(f + 0x17)].contains(&(f + 0x1e)) && !got.bad);
+    }
+    /// The same `switch` without an index table: what is read for its table starts in the function's code, where the jump's
+    /// own address, which a relocation names, looks like an entry. The table's cases are found all the same
+    #[test]
+    fn a_table_read_from_before_its_jump() {
+        let f = 0x40_1000u64;
+        // push ebp; mov ebp,esp; push esi; mov eax,[ebp+8]; cmp eax,30h; jb D; cmp eax,39h; ja D; jmp [eax*4+T-0C0h]; D: pop esi; pop ebp; ret; nop*5
+        let mut text = vec![0xcc; 0x100];
+        text.extend(hex("558bec568b450883f830720c83f8397707ff2485801040005e5dc39090909090"));
+        text.extend(hex("33c05e5dc3"));                                              // the case, at f+0x120
+        text.resize(0x140, 0x90);
+        for _ in 0..10 { text.extend(0x40_1120u32.to_le_bytes()); }
+        text.resize(0x180, 0xcc);
+        let relocs = [0x114].into_iter().chain((0..10).map(|k| 0x140 + 4 * k)).map(|o| f + o).collect();
+        let got = decode_func(&image32(text, relocs), f + 0x100, &BTreeSet::from([f + 0x100])).0;
+        assert!(got.tables[&(f + 0x111)].contains(&(f + 0x120)));
+        assert!(got.insns.contains_key(&(f + 0x120)));
+    }
+    /// A `switch` whose default ends in a call that does not return, with alignment and the table right behind it (Visual
+    /// C++'s assertions, libpng's errors): the function is read up to its table, and is no bad one
+    #[test]
+    fn a_table_right_after_a_call_that_does_not_return() {
+        let f = 0x40_1000u64;
+        // mov eax,[esp+4]; cmp eax,1; ja L; jmp [eax*4+T]; ret; ret; L: call g; mov edi,edi; nop*3; T; g: push ebp; mov ebp,esp; pop ebp; ret
+        let mut text = hex("8b44240483f8017709ff24851c104000c3c3e80d0000008bff");
+        text.resize(0x1c, 0x90);
+        text.extend(hex("1010400011104000"));
+        text.extend(hex("558bec5dc3"));
+        let n = text.len() as u64;
+        let mut img = image64(0x40_0000, text, n, n, BTreeMap::new(), BTreeMap::new());
+        img.bits = 32;
+        let (func, _, _) = decode_func(&img, f, &BTreeSet::from([f, f + 0x24]));
+        assert_eq!(func.data, [(f + 0x1c, f + 0x24)]);
+        assert_eq!(func.tables[&(f + 9)], [f + 0x10, f + 0x11]);
+        assert!(func.insns.keys().all(|&a| a < f + 0x1c));
+        assert!(!func.bad);
+    }
+    /// The same in an image with relocations, with bytes behind the table that are no instruction
+    #[test]
+    fn a_function_ends_at_its_own_table() {
+        let f = 0x40_1000u64;
+        // cmp eax,1; ja default (0x40100d); jmp [eax*4+0x401014]; ret; default: call 0x401040; mov edi,edi
+        let mut text = hex("83f8017708ff248514104000c3e82e0000008bff");
+        assert_eq!(text.len(), 0x14);
+        text.extend(0x40_100cu32.to_le_bytes()); text.extend(0x40_100cu32.to_le_bytes());   // the table: `or al,10h; inc eax; ..`
+        text.extend(hex("ffffffff"));                                                       // and what is no instruction
+        text.resize(0x40, 0xcc); text.push(0xc3);
+        let img = image32(text, vec![f + 8, f + 0x14, f + 0x18]);
+        let (got, calls, _) = decode_func(&img, f, &BTreeSet::from([f]));
+        assert!(!got.bad);
+        assert_eq!(got.insns.keys().copied().collect::<Vec<u64>>(), [0, 3, 5, 0xc, 0xd, 0x12].map(|o| f + o));
+        assert_eq!(calls, BTreeSet::from([f + 0x40]));
+        assert!(decode_until(&img, f, &BTreeSet::from([f]), &BTreeSet::new()).0.bad, "without the table's start");
+    }
+    /// The same where the table's first bytes are no instruction (SteamWorld Dig): the decoder stops at the table's start
+    #[test]
+    fn a_function_ends_at_its_own_table_that_is_no_instruction() {
+        let f = 0x40_1000u64;
+        // cmp eax,1; ja default (0x40100d); jmp [eax*4+0x401014]; ret; default: call 0x401040; mov edi,edi
+        let mut text = hex("83f8017708ff248514104000c3e82e0000008bff");
+        text.extend(0x40_10feu32.to_le_bytes()); text.extend(0x40_10feu32.to_le_bytes());   // the table: `fe 10`, which is no instruction
+        text.resize(0x40, 0xcc); text.push(0xc3); text.resize(0xfe, 0xcc); text.push(0xc3);
+        let (got, _, _) = decode_func(&image32(text, vec![f + 8, f + 0x14, f + 0x18]), f, &BTreeSet::from([f]));
+        assert!(!got.bad);
+        assert_eq!(got.insns.keys().copied().collect::<Vec<u64>>(), [0, 3, 5, 0xd, 0x12, 0xfe].map(|o| f + o));
+    }
+    /// The UTF-16 text `./\` in a code section's data, with a function right behind it that only a pointer names
+    /// (msvcr120.dll's `L"./\\"` and the destructor its bad_alloc is thrown with): the text's bytes decode, up to the
+    /// middle of the function's first instruction, and the function is found all the same
+    #[test]
+    fn text_before_a_function_is_no_code() {
+        let f = 0x40_1000u64;
+        let mut text = hex("c3");                                                    // the entry: ret
+        text.resize(0x10, 0xcc);
+        text.extend(hex("2e002f005c000000" /* "./\\" */));
+        text.extend(hex("c70130104000e9ddffffff" /* mov [ecx],0x401030; jmp 0x401000 */));
+        text.resize(0x30, 0xcc);
+        text.extend(0x40_1010u32.to_le_bytes()); text.extend(0x40_1018u32.to_le_bytes());
+        text.resize(0x40, 0xcc);
+        let img = image32(text, vec![f + 0x30, f + 0x34]);
+        let found = discover32(&img, &BTreeSet::from([f]), &BTreeSet::new());
+        assert!(found.soft.contains(&(f + 0x18)), "the function behind the text");
+        assert!(!found.soft.contains(&(f + 0x10)), "the text");
+    }
+    /// The same text right behind a short function that ends in a call that does not return: the function is one
+    #[test]
+    fn a_function_right_before_a_text() {
+        let f = 0x40_1000u64;
+        let mut text = hex("c3");
+        text.resize(0x10, 0xcc);
+        text.extend(hex("6830104000e8e6ffffff" /* push 0x401030; call 0x401000 */));
+        text.extend(hex("2e002f005c000000" /* L"./\\" */)); text.push(0xc3);
+        text.resize(0x30, 0xcc);
+        text.extend(0x40_1010u32.to_le_bytes());
+        text.resize(0x40, 0xcc);
+        let found = discover32(&image32(text, vec![f + 0x11, f + 0x30]), &BTreeSet::from([f]), &BTreeSet::new());
+        assert!(found.soft.contains(&(f + 0x10)));
+    }
     /// A 64-bit PE of one section, at RVA 0x1000: `text`, `n` bytes long, its code the first `text_end` of them
     fn image64(base: u64, text: Vec<u8>, n: u64, text_end: u64, pdata: BTreeMap<u64, u64>, unwind: BTreeMap<u64, u64>) -> Image {
         let f = base + 0x1000;

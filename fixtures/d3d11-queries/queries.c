@@ -263,6 +263,42 @@ int main(int argc, char **argv) {
   printf("queries: a count, a copy and an event in the first part of a batch sent in parts, a count and copies in its last, 3 times, and an event alone: %d of 25 right\n", right);
   printf("queries: order: the first part's were there before the last part's, the event not before them: %d of 18\n", ahead);
 
+  // A texture mapped to be read when the back end is past its copy, with the answers of a query in its batch and of one
+  // in the batch before still due: they are there after the Map, one that asks without waiting until it is given the
+  // texture and one that waits. (A buffer the program writes, used in a batch after the copy, can be written once the
+  // back end has read that batch: the Map that waits comes after that, on any machine. The first Map without waiting
+  // has the texture's copies read back as they are made.)
+  right = 0;
+  for (int i = 0; i < 4; i++) {
+    UINT flags = i % 2 ? 0 : D3D11_MAP_FLAG_DO_NOT_WAIT;
+    counted(other, 9 + i); flush(); counted(q, 4 + i); ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)staging, (ID3D11Resource *)bb);
+    if (i % 2) { copy_buffer(vb3, up); flush(); while (!write_now(up, all)) Sleep(0); }
+    while ((hr = ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)staging, 0, D3D11_MAP_READ, flags, &m)) == (HRESULT)0x887A000A) Sleep(0);
+    check(hr, "Map (a texture)"); ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)staging, 0);
+    right += ask(q, &v, 8, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK && v == (UINT64)(4 + i); right += ask(other, &v, 8, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK && v == (UINT64)(9 + i);
+  }
+  printf("queries: a texture mapped when the back end is past its copy, twice without waiting and twice waiting: %d of 8 answers there after it\n", right);
+  // A layer of a texture mapped to be written, with the read back of a copy into it still due: the read back is done
+  // first (a query before the copy is answered), and does not land on what the program writes.
+  ID3D11Texture2D *layers, *mapped; D3D11_TEXTURE2D_DESC ld = desc2; static unsigned char texels[4 * W * H]; memset(texels, 0x11, sizeof texels);
+  D3D11_SUBRESOURCE_DATA li[2] = {{texels, 4 * W, 0}, {texels, 4 * W, 0}}; ld.ArraySize = 2; check(ID3D11Device_CreateTexture2D(dev, &ld, li, &layers), "CreateTexture2D");
+  ld.Usage = D3D11_USAGE_STAGING; ld.BindFlags = 0; ld.CPUAccessFlags = D3D11_CPU_ACCESS_READ | D3D11_CPU_ACCESS_WRITE; check(ID3D11Device_CreateTexture2D(dev, &ld, 0, &mapped), "CreateTexture2D");
+  while ((hr = ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)mapped, 1, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &m)) == (HRESULT)0x887A000A) Sleep(0);
+  check(hr, "Map (two layers)"); ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)mapped, 1);
+  int kept = 0; right = 0;
+  for (int i = 0; i < 4; i++) {
+    counted(other, 3 + i); flush(); ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)mapped, (ID3D11Resource *)layers);
+    while ((hr = ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)mapped, 1, D3D11_MAP_WRITE, i % 2 ? 0 : D3D11_MAP_FLAG_DO_NOT_WAIT, &m)) == (HRESULT)0x887A000A) Sleep(0);
+    check(hr, "Map (WRITE, a layer)"); right += ask(other, &v, 8, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK && v == (UINT64)(3 + i);
+    for (int y = 0; y < H; y++) memset((char *)m.pData + y * m.RowPitch, 0x70 + i, 4 * W);
+    ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)mapped, 1);
+    check(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)mapped, 1, D3D11_MAP_READ, 0, &m), "Map (a layer)");
+    int same = 1; for (int y = 0; y < H; y++) for (int k = 0; k < 4 * W; k++) same &= ((unsigned char *)m.pData)[y * m.RowPitch + k] == 0x70 + i;
+    kept += same; ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)mapped, 1);
+  }
+  printf("queries: a layer of a texture mapped to be written after a copy into it, twice without waiting and twice waiting: %d of 4 answers there after it\n", right);
+  printf("queries: gpu the layer has the bytes written: %d of 4\n", kept);
+
   // let go before the answer: their memory is the program's again two presents later, and no count is written there then
   for (int i = 0; i < MANY; i++) ID3D11Query_Release(many[i]);
   static ID3D11Query *gone[200]; static unsigned char *block[4000]; int changed = 0;

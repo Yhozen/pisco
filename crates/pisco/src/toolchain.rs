@@ -4,7 +4,8 @@
 // download with another sha256 is refused and not kept). That is wasi-sdk: the installers a recipe's steps take
 // apart are read inside pisco (crates/pisco/src/installers.rs), so no extractor is left to the person.
 // A tool for WebAssembly (clang-wasm: clang and lld for the page's builder, docs/building-in-the-page.md) is one
-// file for every machine (its key wasm32-wasip1), kept as it is in a folder of its own.
+// file for every machine (its key wasm32-wasip1), kept as it is in a folder of its own; a NuGet package under that
+// key (mono) is unpacked.
 // Environment: WASI_SDK (another one); PISCO_TOOLCHAIN_LOCK (another lock: tests).
 // In a checkout, the places tools/setup-toolchain.sh puts them (~/tools, TOOLS) come first.
 use crate::recipe::R;
@@ -44,7 +45,7 @@ pub fn tool(root: &Path, name: &str) -> R<Tool> {
     let (key, a) = match e.get(host()).and_then(|v| v.as_table()) { Some(a) => (host(), Some(a)), None => (WASM, e.get(WASM).and_then(|v| v.as_table())) };
     let archive = match a {
         Some(a) => Some(Archive { url: s(a, "url").ok_or(format!("{}: {name}.{key}: no url", f.display()))?, sha256: s(a, "sha256").ok_or(format!("{}: {name}.{key}: no sha256", f.display()))?,
-            dir: s(a, "dir").ok_or(format!("{}: {name}.{key}: no dir", f.display()))?, module: key == WASM,
+            dir: s(a, "dir").ok_or(format!("{}: {name}.{key}: no dir", f.display()))?, module: key == WASM && !s(a, "url").is_some_and(|u| u.ends_with(".nupkg")),
             size: match a.get("size") { None => None, Some(v) => Some(v.as_integer().and_then(|n| u64::try_from(n).ok()).ok_or(format!("{}: {name}.{key}: size is not a number of bytes", f.display()))?) } }),
         None => None,
     };
@@ -108,6 +109,11 @@ pub fn fetch(t: &Tool) -> R<PathBuf> {
             if got != l.sha256 { let _ = std::fs::remove_dir_all(&tmp); let _ = std::fs::remove_dir_all(&keep); return Err(format!("{}: {} gave sha256 {got}, packaging/toolchain.lock says {}: refused, and not kept", t.name, l.url, l.sha256)); }
         }
         io(std::fs::rename(&keep, &dst), &dst)?;
+    } else if a.url.ends_with(".nupkg") {
+        // (a NuGet package is a zip with no folder of its own at the top)
+        let into = tmp.join(&a.dir); io(std::fs::create_dir_all(&into), &into)?;
+        crate::build::unzip(&file, None, &[], &into)?;
+        io(std::fs::rename(&into, &dst), &dst)?;
     } else {
         let o = Command::new("tar").arg("-xf").arg(&file).arg("-C").arg(&tmp).output().map_err(|e| format!("tar: {e}"))?;
         if !o.status.success() { let _ = std::fs::remove_dir_all(&tmp); return Err(format!("{}: tar could not unpack {}: {}", t.name, a.url, String::from_utf8_lossy(&o.stderr).trim())); }
@@ -141,6 +147,14 @@ pub fn hermes(root: &Path) -> R<PathBuf> {
     if p.join("lib/libhermesvmlean_a.a").is_file() && p.join("bin/hermesc").is_file() { return Ok(p); }
     Err(format!("Hermes {} is not built on this machine ({}): `tools/setup-toolchain.sh hermes` builds it from its source (about 20 minutes), or PISCO_HERMES says where it is", t.version, p.display()))
 }
+/// Mono for WASI and the framework's assemblies, for the .NET runtime (base/dotnet, docs/dotnet.md): PISCO_MONO; or
+/// Microsoft's NuGet package, the same for every machine, fetched when it is not there
+pub fn mono(root: &Path) -> R<PathBuf> {
+    if let Some(m) = std::env::var_os("PISCO_MONO") { return Ok(m.into()); }
+    fetch(&tool(root, "mono")?)
+}
+/// The same release's System.Security.Cryptography for Linux, the one assembly the base takes from there: its folder
+pub fn mono_linux(root: &Path) -> R<PathBuf> { Ok(fetch(&tool(root, "mono-linux")?)?.join("runtimes/linux-x64/lib/net8.0")) }
 /// The C library and compiler-rt's builtins for wasm64 (a recipe's [hints.pisco] width = "wasm64", docs/memory.md):
 /// WASM64_SYSROOT; or where tools/setup-toolchain.sh wasm64 builds them from their sources (wasi-sdk ships wasm32's only)
 pub fn wasm64_sysroot() -> R<PathBuf> {

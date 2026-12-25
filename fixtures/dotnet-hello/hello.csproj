@@ -1,0 +1,9 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType><TargetFramework>net40</TargetFramework><AssemblyName>hello</AssemblyName><PlatformTarget>x86</PlatformTarget>
+    <LangVersion>7.3</LangVersion><AllowUnsafeBlocks>true</AllowUnsafeBlocks><Optimize>true</Optimize><DebugType>none</DebugType><Deterministic>true</Deterministic>
+  </PropertyGroup>
+  <!-- .NET Framework 4's reference assemblies, from NuGet: what the program is compiled against, not shipped with it -->
+  <ItemGroup><PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net40" Version="1.0.3" PrivateAssets="All" /></ItemGroup>
+</Project>

@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "game"
+title = "Hammerwatch"
+year = 2013
+maker = "Crackshell"
+blurb = "A hack and slash game from above, in pixels: fight down through Castle Hammerwatch. The Steam version, for one player."
+about = """
+You pick a hero and fight through a castle's floors, hordes at a time, looking for keys, gold and the way on.
+
+This recipe takes the files of your own Steam copy. The first floor of Castle Hammerwatch has been played by a script
+in Node, and by hand in Chrome on a machine with no graphics card. It has not been played on a real one, nor further
+in. There is no multiplayer yet: the runtime has no network. It loads for about 20 seconds.
+"""
+devices = ["keyboard", "mouse"]
+controls = [
+  ["W A S D", "move"],
+  ["Arrow keys", "the four attacks"],
+  ["Space", "move without turning"],
+  ["Left Shift", "turn without moving"],
+  ["F", "drink a potion"],
+  ["Tab", "the hero's numbers"],
+  ["Esc", "the menu"],
+]
+saves = "Your settings and saves are kept in this browser, or on your computer with pisco."
+
+[get.game]
+how = "Your Steam copy of Hammerwatch: its folder, as a zip"
+page = "https://store.steampowered.com/app/239070/Hammerwatch/"
+
+[card]
+colours = ["#4a2b1c", "#0d0806"]
+ink = "#ffd98a"
+motif = "maze"
+face = "wide"

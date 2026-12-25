@@ -120,6 +120,14 @@ $O run narbacular-drop out/caps32/d3d9probe.exe | tr -d '\r' > tools/oracle-wine
 python3 tools/gen-d3d9-oracle.py > rt/windows-x86/d3d9_oracle.gen.h
 ```
 
+`ddrawprobe.c` asks DirectDraw and Direct3D 6 the same kind of thing (capabilities, texture and depth formats, a new
+device's states) and prints `rt/windows-x86/ddraw_oracle.gen.h` itself:
+
+```sh
+$MINGW/bin/i686-w64-mingw32-clang tools/oracle-wine/ddrawprobe.c -o out/caps32/ddrawprobe.exe -lddraw -ldxguid -luser32
+$O run thief-gold out/caps32/ddrawprobe.exe | tr -d '\r' > rt/windows-x86/ddraw_oracle.gen.h
+```
+
 `d3d9-compare.py` sets a session in our runtime against Wine's `+d3d9` trace of it: the methods called, the
 values of the arguments that matter, and what one frame is made of (the two runs differ in how many frames a
 phase lasts, not in what a frame of a phase calls):

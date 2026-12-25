@@ -13,7 +13,7 @@
 #            A few seconds
 #   steps    tests/steps.sh: tests/step.sh, which runs each step here: a script that breaks fails its step, also when
 #            its exit status is 0 (macOS's bash 3.2 does that) or when it goes on after the error
-#   build    pisco's unit tests; hello, threads, bench (cargo) and cxx, dll, switch (llvm-mingw), where tests/regress.sh looks for them;
+#   build    pisco's and the lifter's unit tests; hello, threads, bench (cargo) and cxx, dll, switch (llvm-mingw), where tests/regress.sh looks for them;
 #            the 32-bit apps: hello again for i686, and fixtures/x87; fixtures/crt64 (64-bit, its C from msvcrt.dll alone)
 #   layout   tests/layout.sh: the runtime's files are listed only by the bases, and every one is in some base
 #   gen      tests/gen.sh: `pisco gen` writes the bytes the three scripts it replaced wrote (taken from git): every
@@ -67,7 +67,7 @@
 #            prints built for this machine (fixtures/loops/expected.txt), also with the compiler flag the recipes of
 #            large programs name; the lifted C must hold a loop that keeps its flags, and the
 #            lifter must say a loop with a call inside counts its rounds
-#   insn     tools/proofs/x86/native.sh: 2,909 instruction forms (tools/proofs/x86/gen.py: 1,506 integer ones,
+#   insn     tools/proofs/x86/native.sh: 2,931 instruction forms (tools/proofs/x86/gen.py: 1,528 integer ones,
 #            1,403 of SSE to SSE4.2, AVX, AVX2 and FMA: moves, bitwise, float arithmetic, compares, conversions, also
 #            under other MXCSR modes, integer arithmetic, shifts, packs, shuffles, permutes, dot products, string
 #            compares, crc32, fused multiply-adds; VEX.128 and VEX.256) assembled, lifted, and run on this machine's CPU from 2,000 states each
@@ -121,7 +121,7 @@
 #            each of which must still differ. PROOFS_SEQ_SEED, PROOFS_SEQ_COUNT, PROOFS_SEQ_STATES run others. 50 s.
 #            Skipped as insn32 is
 #   cost     tools/perf/cost.py: the cost table, a tripwire for the lifted code's speed (docs/speed.md#the-speed-gate):
-#            insn's 2,909 forms (at -O2) and insn32's 2,110 (as a Windows program, at -O1 and -O2) lifted and compiled
+#            insn's 2,931 forms (at -O2) and insn32's 2,110 (as a Windows program, at -O1 and -O2) lifted and compiled
 #            with an app's flags; each form's count of wasm instructions and the hash of its opcodes must be its line
 #            in tools/perf/cost64.txt and cost32.txt (COST_RECORD=1 records them again). A minute. Skipped when the
 #            clang is not packaging/toolchain.lock's wasi-sdk, or without GNU as, ld and nm, clang and lld-link, or
@@ -276,7 +276,8 @@
 #            Node, strict, must be what it prints under Wine (fixtures/ucrt/expected.txt). And start.c, what Rise of
 #            the Tomb Raider's start needed: descriptors that share a file (_dup2), stderr reopened (freopen),
 #            _sprintf_p, _strlwr, swscanf, _beginthread, _access, _rmdir of a folder that holds a file, wcstok_s, _mbspbrk, _wcsnicmp, _wcsupr, _fdtest, _fdsign, strtold, set_terminate and terminate; its lines must be
-#            fixtures/ucrt/start.txt (the documentation's answers, checked by hand; not run under Wine)
+#            fixtures/ucrt/start.txt (the documentation's answers, checked by hand; not run under Wine). And
+#            text.c, text-mode streams in both widths, against Wine (fixtures/ucrt/expected-text.txt)
 #   dos      two small LE programs in Node: a jump and fall-through into a separate lifted entry preserve the flags
 #   atari2600  tests/atari2600.sh: an Atari 2600 cartridge of our own (8 KB, E0 bank switching), made by the test,
 #            lifted and run in Node: its RAM holds the values its code works out (decimal arithmetic, a table of
@@ -299,6 +300,17 @@
 #            built by `pisco build` (its config the spec's), run by `pisco run` in Node and its button tapped twice:
 #            three frames, the count 0, 1 and 2, each the picture recorded in recipes/expo-counter/traces/frames.txt
 #            (EXPO_RECORD=1 records them again); then in headless Chrome, clicked twice: its third frame, and its end
+#   dotnet   tests/dotnet.sh fixture: the .NET Framework runtime (docs/dotnet.md), when the .NET SDK's compiler is there
+#            (tools/setup-toolchain.sh dotnet): the generated table of natives is its sources', the
+#            shader translator alone gives WGSL that Chrome compiles, or refuses (tests/dotnet-glsl.c), then our own program,
+#            fixtures/dotnet-hello, compiled for .NET Framework 4, built by `pisco build` and run in Node and headless
+#            Chrome: its checks (files, XML, hashes, numbers, delegates, SDL2, OpenGL) are ok, what it wrote is
+#            what is kept, and its 30 frames in Chrome are the picture first recorded
+#   hammerwatch  tests/dotnet.sh game: Hammerwatch from its recipe (docs/hammerwatch.md), when the user's zip is there
+#            (HAMMERWATCH_ZIP, default ~/games/hammerwatch.zip): its session in Node, from the first start through the
+#            menus and the first floor of the castle to the pause menu, on the virtual clock: 1,046 frames, the draws
+#            at its 8 checkpoints those of recipes/hammerwatch/traces/first-floor.txt (HAMMERWATCH_RECORD=1 records
+#            them again). About a minute
 #   fastfetch  fastfetch as a Linux app (docs/fastfetch.md), when tools/build-fastfetch.sh has built it into
 #            out/fastfetch: lifted, run in Node in strict mode on the virtual clock with its logo left out and its
 #            output as for a pipe; what it prints must be recipes/fastfetch/traces/pipe.txt (FASTFETCH_RECORD=1
@@ -307,7 +319,7 @@
 #            reductions in tools/x64/repro) on the fork of unkernel with an x86-64 front end, against their native runs
 #            (docs/research/x86-paths.md); tools/x64/setup.sh fetches it (KERNEL=: another build, ours from
 #            tools/x64/build-kernel.sh); not a default step
-#   avx      tests/avx.sh: fixtures/avx (AVX, AVX2, FMA and BMI, built for Zen 2 with musl) and fixtures/sse41 lifted, their results against
+#   avx      tests/avx.sh: fixtures/avx (AVX, AVX2, FMA and BMI, built for Zen 2 with musl) and fixtures/sse41 (the x87's sines too) lifted, their results against
 #            what it printed on the CPU (fixtures/avx/expected.txt); skipped without musl
 #   cowsay   cowsay on perl (docs/cowsay.md), when tools/build-cowsay.sh has built its root into out/cowsay: its image
 #            built by `pisco build`, run by `pisco run` in strict mode with several cows and options; each must print
@@ -317,7 +329,7 @@
 #            the state code (web/state-node.mjs, state.mjs; tests/loaded.mjs sees every module loaded), with it it does
 #   changelog  tools/changelog.mjs: every entry in changelog/ (the changelog on GitHub Pages) is well formed
 #   proofs   (not in the default) tools/proofs/run.sh: the proof of concept of docs/research/formal-verification.md.
-#            1,506 instruction forms, assembled and lifted, proved by CBMC to leave every register and flag as Intel's
+#            1,525 instruction forms, assembled and lifted, proved by CBMC to leave every register and flag as Intel's
 #            manual says (tools/proofs/x86: the forms known to fail are listed there, and the step fails when the list
 #            changes); the RV64 and AArch64 front ends' integer forms against their manuals the same way
 #            (tools/proofs/rv64, tools/proofs/a64); the same facts in Lean and in Rocq; the GPU ring's model checked by
@@ -437,6 +449,8 @@
 #            Steam's app 1, which is no game: no in Node and in pisco open's page (Chrome); its lines after a yes, from a
 #            stand-in in a copy of the hosts; what only looks like a yes is a no; the local server's question. Skipped
 #            without llvm-mingw
+#   vc2010   tests/vc2010.sh: Microsoft's Visual C++ 2010 redistributable (VC2010) read by a cab step: its two DLLs, by
+#            their sha256
 #   galaxy   tests/galaxy.sh: a GOG Galaxy installer (BIOSHOCK_SETUP: BioShock Remastered's, its .bin files beside it)
 #            read by pisco's innosetup into a folder outside the repository, and removed: its 916 files' MD5s,
 #            sizes and paths, its peak memory under 100 MB; then the Visual C++ runtimes out of its two Burn bundles
@@ -561,7 +575,7 @@
 #            block-compressed one of 8 MiB. Strict in Node: fixtures/d3d11-formats/expected.txt's lines but the
 #            GPU's, 4 shaders translated, no record inconsistent; and a capture that a session's shot starts
 #            (SW_GPU_CAPTURE_AT) drawn again by the null back end. And built with a recipe that names a display of 1300x760: the sizes its DXGI output offers
-#            are the listed ones that fit it and its own
+#            are the listed ones that fit it and its own. And a folder listed into memory above 2 GiB
 #   d3d11formatsgfx  the same in headless Chrome (WebGPU): all the lines (22 pixels read back), no
 #            WebGPU error, the large file read by pieces (fewer than 200 requests); and two frames captured there
 #            (SW_GPU_CAPTURE) drawn again in Chrome: no exception, the same picture. GPU=host: on the machine's GPU.
@@ -602,6 +616,10 @@
 #            that says 1000 ms a callback of 100 ms has, also one that closes its own work and one that gives work itself;
 #            one that needs what its giver does afterwards, or holds, has not, and the call took its 1000 ms; 100 pieces
 #            of work from four threads all have. On a virtual clock the same, and the times to the millisecond, twice
+#   oneprocessor  tests/one-processor.sh: a recipe's [quirks] one_processor, on fixtures/one-processor: a 32-bit program of
+#            our own whose lock is a plain read and a plain write. Four threads that take it 20,000 times each are never in
+#            it together, events and callbacks go on, and a thread that computes leaves the others their turn: ten runs,
+#            strict in Node, five on the host's clock and five on a virtual one
 #   vsync9   tests/gfx/d3d9-interval.sh: Direct3D 9's Present waits for the display as the app asked when its
 #            device was made or reset (PresentationInterval), on fixtures/d3d9's interval.c: a 32-bit program of our
 #            own that resets its device for each interval, presents empty frames for half a second and says how
@@ -666,7 +684,8 @@
 #            on fixtures/d3d11-typed (a program of our own that writes its compute shaders): strict in Node, its lines but
 #            the GPU's, its shaders translated, no record inconsistent
 #   d3d11typedgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): 35 formats read through a view
-#            whose first element is the 3rd, 32 written so, one added to: fixtures/d3d11-typed/expected.txt
+#            whose first element is the 3rd, 32 written so, one added to, one of 12 bytes an element after each of three
+#            writes of its buffer: fixtures/d3d11-typed/expected.txt
 #   floatscangfx  tests/gfx/floatscan.sh: the back end's debug aid ?floatscan= (web/gpu/floatscan.js) in headless Chrome:
 #            the NaN, infinities, values below 0 and over the limit it finds in textures of 7 float formats
 #   d3d11numbers  tests/gfx/d3d11-numbers.sh: SV_VertexID and SV_InstanceID in Direct3D 11's draws (docs/spec/shaders.md),
@@ -785,6 +804,10 @@
 #            out from Direct3D 9's documentation, not recorded. Strict in Node, every record consistent; then in
 #            Chrome, where every square must have its colour (PIXELS_PARTS=node,chrome chooses). Skipped without
 #            llvm-mingw
+#   ddraw    tests/gfx/ddraw.sh: DirectDraw 4 and Direct3D 6 on a program of our own (fixtures/ddraw/ddraw.c): a flipping
+#            chain, surfaces locked and copied, a scene drawn, read back and written over. What it prints must be what it
+#            printed under Wine (fixtures/ddraw/expected.txt): strict in Node the lines that need no GPU, then in Chrome
+#            every line (DDRAW_PARTS=node,chrome chooses). Skipped without llvm-mingw
 #   audio    tests/audio/run.sh: the XMA2 / Opus decoders (builds FFmpeg's the first time)
 #   wasapi   tests/audio/wasapi.sh: fixtures/wasapi (WASAPI's shared mode, polled and event-driven) in Node, strict:
 #            what it prints Wine's (fixtures/wasapi/expected.txt) on the virtual and the host's clock, its two tones
@@ -838,9 +861,10 @@
 #            frames) in Node, strict, on the virtual clock: the times it prints are the frames times 16.667 ms plus
 #            what the main thread waited and slept (fixtures/clockthreads/expected.txt), twice
 #   threadsend  tests/threads-end.sh: what a guest thread held goes with it and what it did last is kept, on
-#            fixtures/threads-end (320 threads started and ended, up to eight at once, then 64 at once): in Node its numbers, lines and
+#            fixtures/threads-end (320 threads started and ended, up to eight at once, then 64 at once, then 40, none of them refused): in Node its numbers, lines and
 #            files; in headless Chrome (skipped without) the same, the files stored by the page, and Chrome's count
-#            of the page's workers, which must be back at the pool's and the main thread's at the end
+#            of the page's workers, which must be back at the pool's and the main thread's at the end; and in a page
+#            that gives no more workers, one refusal after some 10 s and the next at once; and none by a page that is busy for 12 s
 #   waits    tests/waits.sh: what a signal does to the threads that wait, on fixtures/waits (a program of our own, at 32
 #            and 64 bits), strict in Node on the host's clock and a virtual one: a thread that waits goes on when
 #            SetEvent is followed at once by ResetEvent, one of four for an auto-reset event and all four for a
@@ -884,7 +908,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard steps build layout gen pagebuild spec store steam bigapp bigfile servecache pagereads node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win32sdl win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput steer chromeends clockthreads threadsend waits slots regions ioport polls dos atari2600 atari800xl linux avx ffp glffp glarb opengl sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx vulkan picture d3d9pixels belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard steps build layout gen pagebuild spec store steam bigapp bigfile servecache pagereads node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win32sdl win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput steer chromeends clockthreads threadsend waits slots regions ioport polls dos atari2600 atari800xl linux dotnet avx ffp glffp glarb opengl sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst oneprocessor vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx vulkan picture d3d9pixels ddraw belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -903,7 +927,7 @@ dllfixture() { # compiler, folder: fixtures/dll's exe, the DLL it ships, a plugi
 }
 build() {
   cargo build -q --release -p pisco-lifter -p pisco-shaders -p pisco || return 1
-  cargo test -q --release -p pisco > out/test-pisco-unit.log 2>&1 || { tail -20 out/test-pisco-unit.log; return 1; }   # pisco's own (the zip reader)
+  cargo test -q --release -p pisco -p pisco-lifter > out/test-pisco-unit.log 2>&1 || { tail -20 out/test-pisco-unit.log; return 1; }   # their own (the zip reader; what the lifter reads as code)
   for t in hello threads bench bench-native; do (cd "fixtures/$t" && cargo build -q --release) || return 1; done
   # one C++ runtime inside each image (-static): nothing but the app's own DLL is shipped beside it
   "$CXX" -O2 -static fixtures/cxx/eh.cpp -o fixtures/cxx/eh.exe || return 1
@@ -1070,7 +1094,7 @@ win32sdl() {
   BASE=windows-x86 tools/build-app.sh $d/win32sdl.exe $d/wasm > $d/build.log 2>&1 || { echo "win32sdl: build failed ($d/build.log)"; return 1; }
   # (its lines alone: what the runtime says is on stderr)
   SW_STRICT=1 SW_CLOCK=16667 timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/win32sdl.exe > $d/got.txt 2> $d/got.log || { echo "win32sdl: ended with $? ($d/got.log): $(tail -1 $d/got.log)"; return 1; }
-  if cmp -s $d/got.txt fixtures/win32sdl/expected.txt; then echo "win32sdl: $(wc -l < fixtures/win32sdl/expected.txt | tr -d ' ') lines (display modes, icons from bits, a window's class, .ini files, SSE2 maths, a GL window that changes its size) as Windows documents them"
+  if cmp -s $d/got.txt fixtures/win32sdl/expected.txt; then echo "win32sdl: $(wc -l < fixtures/win32sdl/expected.txt | tr -d ' ') lines (display modes, icons from bits, a window's class, .ini files, SSE2 maths, a GL window that changes its size, a command line's words) as Windows documents them"
   else echo "win32sdl: differs from fixtures/win32sdl/expected.txt (< ours, > expected):"; diff $d/got.txt fixtures/win32sdl/expected.txt | head -12; return 1; fi
 }
 # fixtures/seh32 (exceptions of 32-bit Windows programs): seh.exe and eh.exe built for the C runtime DLL $2, lifted
@@ -1208,6 +1232,14 @@ ucrt() {
   SW_STRICT=1 timeout 120 node web/run-node.mjs $d/start32-wasm/app.wasm $d/start32.exe > $d/start32-got.txt 2>&1
   if diff <(grep -v '^_isatty' $d/start32-got.txt) <(grep -v '^_isatty' fixtures/ucrt/start.txt) > $d/32.diff; then echo "ucrt start, 32 bits: the same lines"
   else echo "ucrt start, 32 bits: differs (< ours, > expected):"; head -12 $d/32.diff; return 1; fi
+  # text-mode streams, both widths, against Wine
+  for a in 64 32; do
+    exe=$d/text.exe; [ $a = 32 ] && exe=$d/text32.exe
+    BASE=windows-x$([ $a = 64 ] && echo 64 || echo 86) tools/build-app.sh $exe $d/text-$a > out/ucrt-text$a.build.log 2>&1 || { echo "ucrt text, $a bits: build failed (out/ucrt-text$a.build.log)"; return 1; }
+    SW_STRICT=1 timeout 120 node web/run-node.mjs $d/text-$a/app.wasm $exe > $d/text-$a.txt 2>&1
+    cmp -s $d/text-$a.txt fixtures/ucrt/expected-text.txt || { echo "ucrt text, $a bits: differs from what it prints under Wine (< ours, > Wine):"; diff $d/text-$a.txt fixtures/ucrt/expected-text.txt | head -12; return 1; }
+  done
+  echo "ucrt text: $(wc -l < fixtures/ucrt/expected-text.txt) lines (text-mode streams, _set_fmode, _setmode) equal what it prints under Wine, 64 and 32 bits"
   # local time (rt/zone.c): the rule a host makes of its computer's zone, for 2026, then every function that tells local
   # time, for both widths: in a northern zone, a southern one, one without summer time, none, and by a rule that is not one
   local z a
@@ -1566,7 +1598,7 @@ for s in ${*:-$default}; do case $s in
   win64api) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then LINES_SHOWN=2 step win64api win64api; else echo "skip  win64api: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   vfs)    if can vfs tests/vfs/run.sh; then step vfs tests/vfs/run.sh; fi ;;
   win64libs) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then step win64libs win64libs; else echo "skip  win64libs: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
-  ucrt)   if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then LINES_SHOWN=4 step ucrt ucrt; else echo "skip  ucrt: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
+  ucrt)   if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then LINES_SHOWN=5 step ucrt ucrt; else echo "skip  ucrt: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   dos)    step dos bash tests/dos.sh ;;
   atari2600) step atari2600 bash tests/atari2600.sh ;;
   atari800xl) step atari800xl bash tests/atari800xl.sh ;;
@@ -1578,6 +1610,8 @@ for s in ${*:-$default}; do case $s in
   expocounter) if [ ! -f out/expo-counter/root/assets/index.android.bundle ]; then echo "skip  expocounter: out/expo-counter/root is not built (tools/build-expo-counter.sh)"
           elif [ ! -f "${PISCO_HERMES:-${TOOLS:-$HOME/tools}/hermes-$(awk '$0 == "[hermes]" {on = 1} on && $1 == "version" {gsub(/"/, "", $3); print $3; exit}' packaging/toolchain.lock)}/lib/libhermesvmlean_a.a" ]; then echo "skip  expocounter: Hermes is not built (tools/setup-toolchain.sh hermes)"
           else LINES_SHOWN=4 step expocounter expocounter; fi ;;
+  dotnet) if can dotnet tests/dotnet.sh; then step dotnet tests/dotnet.sh fixture; fi ;;
+  hammerwatch) if [ -f "${HAMMERWATCH_ZIP:=$HOME/games/hammerwatch.zip}" ]; then export HAMMERWATCH_ZIP; step hammerwatch tests/dotnet.sh game; else echo "skip  hammerwatch: no zip of the game at HAMMERWATCH_ZIP=$HAMMERWATCH_ZIP"; fi ;;
   fastfetch) if [ -x out/fastfetch/fastfetch ]; then step fastfetch fastfetch; else echo "skip  fastfetch: out/fastfetch/fastfetch is not built (tools/build-fastfetch.sh)"; fi ;;
   saves)  if [ ! -f out/npm/node_modules/agentfs-sdk/dist/index_node.js ]; then echo "skip  saves: no AgentFS SDK in out/npm (tools/setup-agentfs.sh)"
           elif [ -d "${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}" ]; then LINES_SHOWN=2 step saves tests/saves.sh; else echo "skip  saves: no llvm-mingw for fixtures/saves (tools/setup-toolchain.sh mingw)"; fi ;;
@@ -1618,6 +1652,7 @@ for s in ${*:-$default}; do case $s in
   ndgfx)  if [ -f "$ND/Narbacular Drop.exe" ]; then LINES_SHOWN=16 ND=$ND step ndgfx tests/gfx/nd.sh; else echo "skip  ndgfx: the game is not installed (ND=$ND)"; fi ;;
   ndplay) if [ -f "$ND/Narbacular Drop.exe" ]; then LINES_SHOWN=16 ND=$ND step ndplay tests/gfx/ndplay.sh; else echo "skip  ndplay: the game is not installed (ND=$ND)"; fi ;;
   steam)  if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then LINES_SHOWN=3 MINGW=$MINGW step steam tests/steam.sh; else echo "skip  steam: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
+  vc2010) if [ -f "${VC2010:-$HOME/Downloads/vcredist_x86.exe}" ]; then step vc2010 tests/vc2010.sh; else echo "skip  vc2010: no vcredist_x86.exe of 2010 at VC2010=${VC2010:-$HOME/Downloads/vcredist_x86.exe}"; fi ;;
   galaxy) if can galaxy tests/galaxy.sh; then LINES_SHOWN=5 step galaxy tests/galaxy.sh; fi ;;
   tag)    if [ -f "${TAG_SETUP:-$HOME/games/Tag_setup.exe}" ]; then LINES_SHOWN=10 step tag tests/gfx/tag.sh; else echo "skip  tag: no installer at TAG_SETUP=${TAG_SETUP:-$HOME/games/Tag_setup.exe}"; fi ;;
   tagplay) if [ -f out/img-tag/index.json ]; then LINES_SHOWN=4 step tagplay tests/gfx/tagplay.sh; else echo "skip  tagplay: out/img-tag is not built (the tag step builds it)"; fi ;;
@@ -1753,6 +1788,8 @@ for s in ${*:-$default}; do case $s in
           else MINGW=$MINGW LINES_SHOWN=2 step picture tests/gfx/picture.sh; fi ;;
   d3d9pixels) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d9pixels: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW LINES_SHOWN=3 step d3d9pixels tests/gfx/d3d9-pixels.sh; fi ;;
+  ddraw) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  ddraw: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW LINES_SHOWN=3 step ddraw tests/gfx/ddraw.sh; fi ;;
   audio)  step audio tests/audio/run.sh ;;
   wasapi) LINES_SHOWN=3 step wasapi tests/audio/wasapi.sh ;;
   xaudio2) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then MINGW=$MINGW step xaudio2 tests/audio/xaudio2.sh; else echo "skip  xaudio2: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
@@ -1792,6 +1829,8 @@ for s in ${*:-$default}; do case $s in
           else MINGW=$MINGW LINES_SHOWN=4 step longestframe tests/longest-frame.sh; fi ;;
   poolfirst) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  poolfirst: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW LINES_SHOWN=5 step poolfirst tests/pool-first.sh; fi ;;
+  oneprocessor) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  oneprocessor: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW LINES_SHOWN=4 step oneprocessor tests/one-processor.sh; fi ;;
   vsync9) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  vsync9: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW LINES_SHOWN=5 step vsync9 tests/gfx/d3d9-interval.sh; fi ;;
   window9) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  window9: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"

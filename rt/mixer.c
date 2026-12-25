@@ -48,24 +48,28 @@ static void mix_block(Cpu *c, u32 w, u32 n) {
   for (u32 i = 0; i < n; i++) { u32 at = (w + i) % RING_FRAMES; ring_data[2 * at] = tmp[2 * i]; ring_data[2 * at + 1] = tmp[2 * i + 1]; }
   if (dump) host_audio_dump(tmp, n);
 }
-static void mixer_main(Cpu *c, void *arg) {
-  (void)arg;
-  // (the app's clock when a recipe holds it: while it stands nothing is mixed, the host plays what it has and then
-  // silence, and the sound goes on from where it was: it stays in step with what the app times by its clock)
-  // (a page the browser stops, for Back and Forward say, and a computer that sleeps come back minutes behind: nobody
-  // hears what would have been mixed, and an app cannot feed it. The sound goes on from where it was)
-  u64 t0 = rt_clock_mono_us(); s64 mixed = 0, skipped = 0;   // (64 bits: the header's word begins again after a day)
-  for (;;) {
-    s64 target = (s64)((double)(rt_clock_mono_us() - t0) / 1e6 * MIXER_RATE) + LEAD + (s32)__atomic_load_n(&ring[8], __ATOMIC_RELAXED) - skipped;
-    if (target - mixed > LATE) { skipped += target - mixed - LEAD; target = mixed + LEAD; }
-    while (mixed < target) {
-      u32 n = target - mixed > BLOCK ? BLOCK : (u32)(target - mixed);
-      pthread_mutex_lock(&mixer_lock); mix_block(c, (u32)mixed, n); pthread_mutex_unlock(&mixer_lock);
-      mixed += n; __atomic_store_n(&ring[0], (u32)mixed, __ATOMIC_RELEASE);
-    }
-    struct timespec ts = {0, 5000000}; nanosleep(&ts, 0);
+// What the mixer's thread does each time it wakes: mixes up to `lead` frames ahead of the clock.
+// (the app's clock when a recipe holds it: while it stands nothing is mixed, the host plays what it has and then
+// silence, and the sound goes on from where it was: it stays in step with what the app times by its clock)
+// (a page the browser stops, for Back and Forward say, and a computer that sleeps come back minutes behind: nobody
+// hears what would have been mixed, and an app cannot feed it. The sound goes on from where it was)
+static u64 t0; static s64 mixed, skipped;   // (64 bits: the header's word begins again after a day)
+static void mix_ahead(Cpu *c, s64 lead) {
+  s64 target = (s64)((double)(rt_clock_mono_us() - t0) / 1e6 * MIXER_RATE) + lead + (s32)__atomic_load_n(&ring[8], __ATOMIC_RELAXED) - skipped;
+  if (target - mixed > LATE) { skipped += target - mixed - lead; target = mixed + lead; }
+  while (mixed < target) {
+    u32 n = target - mixed > BLOCK ? BLOCK : (u32)(target - mixed);
+    pthread_mutex_lock(&mixer_lock); mix_block(c, (u32)mixed, n); pthread_mutex_unlock(&mixer_lock);
+    mixed += n; __atomic_store_n(&ring[0], (u32)mixed, __ATOMIC_RELEASE);
   }
 }
+static void mixer_main(Cpu *c, void *arg) {
+  (void)arg;
+  for (;;) { mix_ahead(c, LEAD); struct timespec ts = {0, 5000000}; nanosleep(&ts, 0); }
+}
+// A module without threads (rt/dotnet) has no mixer thread: it says so, and calls mixer_pump often while the app runs
+__attribute__((weak)) const int mixer_no_thread = 0;
+void mixer_pump(void) { if (started && !virtual_mix) mix_ahead(0, LEAD + LEAD / 2); }
 void mixer_clock_moved(void) {
   if (!started || !virtual_mix) return;
   u64 target = (rt_clock_virtual_us() - virtual_start_us) * MIXER_RATE / 1000000;
@@ -91,5 +95,5 @@ void mixer_start(void) {
     ring[5] = 1; ring[6] = (u32)virtual_start_us; ring[7] = (u32)(virtual_start_us >> 32);
   }
   host_audio_open((uptr)ring);
-  if (!virtual_mix) rt_spawn_native(mixer_main, 0);
+  if (!virtual_mix) { t0 = rt_clock_mono_us(); if (!mixer_no_thread) rt_spawn_native(mixer_main, 0); }
 }
