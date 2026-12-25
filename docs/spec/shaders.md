@@ -337,6 +337,8 @@ pass as one use of each buffer, and refuses every command of a list in which a p
   WebGPU refuses that list.
 - **Nothing bound.** An empty `t<n>` reads zeros, also after a shader has stored something at an empty `u<n>`.
 
+`tests/run.sh d3d11writes d3d11writesgfx` checks it.
+
 ## A texture that is read and written
 
 WebGPU takes a render pass, and each dispatch, as one use of each level and layer of a texture (of a volume: of each
@@ -383,8 +385,6 @@ shader writes to buffers and textures is its result. WebGPU has no render pass w
 
 `OMSetRenderTargets` takes the views to write from the pixel stage, as `OMSetRenderTargetsAndUnorderedAccessViews` with
 none does. `tests/run.sh d3d11targetless d3d11targetlessgfx` checks this section and the one before.
-
-`tests/run.sh d3d11writes d3d11writesgfx` checks it.
 
 ## Typed buffers
 
