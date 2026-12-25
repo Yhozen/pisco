@@ -296,7 +296,9 @@ Four rules for Direct3D 12's views, which a host keeps where WebGPU's differ, an
   page's view ends above the target's level. Not done: reading a level below the target's (it reads the last one above,
   said once). A draw whose view begins with its target's level is left out, and said. So is one that reads other slices
   of that level through a view that has the target's too. The depth of a pass that only reads it can be read, so a
-  draw that does not write depth may read its own.
+  draw that does not write depth may read its own. The same is done where a draw or dispatch writes a level through an
+  unordered access view and has it in a view it reads: that view ends above the level. One that begins with it reads
+  zeros, said once.
 
 \`GPU_L_CLEAR_UAV\` also names a buffer's view (Direct3D 12's). Its bytes are the view's elements, each written with the
 values as its format has them: whole numbers give their low bits, floats are converted by Direct3D's rules, and a raw view

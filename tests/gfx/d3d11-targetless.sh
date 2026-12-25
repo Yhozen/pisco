@@ -6,10 +6,11 @@
 # textures from pixel shaders and reads them back. fixtures/d3d11-targetless/build.sh builds it, tools/build-app.sh lifts it
 # on base/windows-x64.
 # node    strict, in Node (the null back end, which draws nothing): the lines without " gpu ", exit 0 (119 where a record
-#         is inconsistent), its 20 shaders translated at run time.
+#         is inconsistent), its 28 shaders translated at run time.
 # chrome  in headless Chrome (WebGPU): all the lines of fixtures/d3d11-targetless/expected.txt, no WebGPU error, no draw left
-#         out, draws that follow each other in shared passes, and the log names each view that reads zeros once; and a second
-#         start from the first one's record of pipelines, none failed.
+#         out but the one whose viewport is larger than WebGPU has, as many passes as the order of the draws needs (SwiftShader
+#         runs them in order anyway: that they are cut shows there in the count alone, with GPU=host in what is read back), and
+#         the log names each view that reads zeros once; and a second start from the first one's record of pipelines, none failed.
 # D3D11TARGETLESS_PARTS=node,chrome chooses the parts (default both). A run where no part ran is a FAIL.
 # Environment: MINGW (see build.sh), JOBS (compiles, default 2), CHROME, GPU.
 set -uo pipefail
@@ -32,7 +33,7 @@ if has node; then
   t=$(grep -c 'translated at run time' $o)
   if [ $rc != 0 ]; then result node targetless FAIL "exit $rc: $o"
   elif ! cmp -s <(lines $o | grep -v ' gpu ') <(grep -v ' gpu ' $want); then result node targetless FAIL "prints otherwise than $want: $o"; diff <(lines $o | grep -v ' gpu ') <(grep -v ' gpu ' $want) | head -4
-  elif [ "$t" != 20 ] || grep -q 'no translation' $o; then result node targetless FAIL "$t of its 20 shaders translated at run time: $o"
+  elif [ "$t" != 28 ] || grep -q 'no translation' $o; then result node targetless FAIL "$t of its 28 shaders translated at run time: $o"
   else result node targetless PASS "$t shaders translated, all records consistent"; fi
   ran=1
 fi
@@ -48,9 +49,9 @@ if has chrome; then
       if [ $rc != 0 ]; then result chrome "start $n" FAIL "exit $rc: $o"
       elif [ -n "$bad" ]; then result chrome "start $n" FAIL "$bad"
       elif ! cmp -s <(lines $o) $want; then result chrome "start $n" FAIL "prints otherwise than $want: $o"; diff <(lines $o) $want | head -6
-      elif grep -q '^gpu skipped' $o; then result chrome "start $n" FAIL "$(grep -m 1 '^gpu skipped' $o | cut -c1-200)"
-      elif [ "$said" != 4 ]; then result chrome "start $n" FAIL "views that read zeros are named $said times, not 4: $o"
-      elif ! awk '/^gpu no target: / { ok = $4 == 36 && $(NF - 1) <= 22 } END { exit !ok }' $o; then result chrome "start $n" FAIL "not 36 draws in at most 22 passes: $alone"
+      elif [ "$(grep '^gpu skipped' $o)" != 'gpu skipped: {"a viewport larger than WebGPU has":1}' ]; then result chrome "start $n" FAIL "left out is not the one draw over 32000x32000: $(grep -m 1 '^gpu skipped' $o | cut -c1-200)"
+      elif [ "$said" != 6 ]; then result chrome "start $n" FAIL "views that read zeros are named $said times, not 6: $o"
+      elif [ "$alone" != "110 draws without a render target, in 96 passes" ]; then result chrome "start $n" FAIL "not 110 draws in 96 passes: $alone"
       elif [ $n = 1 ]; then result chrome "start 1" PASS "$alone; what they wrote and what was read as Direct3D's rules give it"
       else
         # (made: by the warm-up; before: a draw asked for one first, which is as good)

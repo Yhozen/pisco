@@ -642,9 +642,9 @@
 #            indices and an indirect draw's arguments; written and read at once; nothing bound: fixtures/d3d11-writes/expected.txt
 #   d3d11targetless  tests/gfx/d3d11-targetless.sh: draws with neither a render target nor a depth buffer, whose pixel shaders
 #            write buffers and textures, and draws that read a texture that is written (docs/spec/shaders.md), on
-#            fixtures/d3d11-targetless (a program of our own): strict in Node, its lines but the GPU's, its 20 shaders translated
+#            fixtures/d3d11-targetless (a program of our own): strict in Node, its lines but the GPU's, its 28 shaders translated
 #   d3d11targetlessgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): buffers and textures of six
-#            kinds and a volume written, read by the next draw, dispatch or copy; a volume, an array and a depth buffer
+#            kinds and a volume written, read by the next draw, dispatch or copy; draws in order; a volume, an array and a depth buffer
 #            read by draws into them: fixtures/d3d11-targetless/expected.txt; and a second start from the first one's record
 #            of pipelines
 #   d3d11alike  tests/gfx/d3d11-alike.sh: a picture drawn where the depth is equal to that of another vertex shader

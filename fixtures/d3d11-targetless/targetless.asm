@@ -317,3 +317,118 @@ ld r1.xyzw, r0.xyzw, t0.xyzw
 add r1.xyzw, r1.xxxx, cb0[0].yyyy
 store_uav_typed u0.xyzw, vThreadID.xyyy, r1.xyzw
 ret
+
+// layered: cover, its layer the instance's number
+vs_5_0
+in  v0.x SV_VertexID 0
+in  v1.x SV_InstanceID 0
+out o0.xyzw SV_Position 0
+out o1.x    SV_RenderTargetArrayIndex 0 uint
+dcl_input_sgv v0.x, vertex_id
+dcl_input_sgv v1.x, instance_id
+dcl_output_siv o0.xyzw, position
+dcl_output_siv o1.x, rendertarget_array_index
+dcl_temps 1
+ishl r0.x, v0.x, l(1)
+and r0.x, r0.x, l(2)
+and r0.y, v0.x, l(2)
+utof r0.xy, r0.xyxx
+mad o0.xy, r0.xyxx, l(2.0, -2.0, 0.0, 0.0), l(-1.0, 1.0, 0.0, 0.0)
+mov o0.zw, l(0.0, 0.0, 0.0, 1.0)
+mov o1.x, v1.x
+ret
+
+// thrice: texel (x, y) of u1 = itself * 3 + number, which rests on the order of the draws
+ps_5_0
+in  v0.xyzw SV_Position 0
+dcl_constantbuffer cb0[2], immediateIndexed
+dcl_uav_typed_texture2d (uint,uint,uint,uint) u1
+dcl_input_ps_siv linear noperspective v0.xy, position
+dcl_temps 3
+ftou r0.xy, v0.xyxx
+mov r0.zw, l(0, 0, 0, 0)
+ld_uav_typed r2.xyzw, r0.xyyy, u1.xyzw
+imad r2.xyzw, r2.xxxx, l(3, 3, 3, 3), cb0[1].xxxx
+store_uav_typed u1.xyzw, r0.xyyy, r2.xyzw
+ret
+
+// thrice_most: the same of a texture it has atomics on too
+ps_5_0
+in  v0.xyzw SV_Position 0
+dcl_constantbuffer cb0[2], immediateIndexed
+dcl_uav_typed_texture2d (uint,uint,uint,uint) u1
+dcl_input_ps_siv linear noperspective v0.xy, position
+dcl_temps 3
+ftou r0.xy, v0.xyxx
+mov r0.zw, l(0, 0, 0, 0)
+ld_uav_typed r2.xyzw, r0.xyyy, u1.xyzw
+imad r2.xyzw, r2.xxxx, l(3, 3, 3, 3), cb0[1].xxxx
+store_uav_typed u1.xyzw, r0.xyyy, r2.xyzw
+atomic_umax u1, r0.xyyy, l(0)
+ret
+
+// deep: count, and a depth of its own
+ps_5_0
+in  v0.xyzw SV_Position 0
+out oDepth SV_Depth 0
+dcl_uav_raw u1
+dcl_output oDepth
+atomic_iadd u1, l(0), l(1)
+mov oDepth, l(0.5)
+ret
+
+// deep_fill: fill, and a depth of its own
+ps_5_0
+in  v0.xyzw SV_Position 0
+out o0.xyzw SV_Target 0
+out oDepth SV_Depth 0
+dcl_constantbuffer cb0[2], immediateIndexed
+dcl_output o0.xyzw
+dcl_output oDepth
+mov o0.xyzw, cb0[0].xxxx
+mov oDepth, l(0.5)
+ret
+
+// more: texel (x, y) of u1 = t0's + number
+ps_5_0
+in  v0.xyzw SV_Position 0
+dcl_constantbuffer cb0[2], immediateIndexed
+dcl_resource_texture2d (uint,uint,uint,uint) t0
+dcl_uav_typed_texture2d (uint,uint,uint,uint) u1
+dcl_input_ps_siv linear noperspective v0.xy, position
+dcl_temps 3
+ftou r0.xy, v0.xyxx
+mov r0.zw, l(0, 0, 0, 0)
+ld r2.xyzw, r0.xyzw, t0.xyzw
+iadd r2.xyzw, r2.xxxx, cb0[1].xxxx
+store_uav_typed u1.xyzw, r0.xyyy, r2.xyzw
+ret
+
+// pair: texel (x, y) of u1 and of u2 = number
+ps_5_0
+in  v0.xyzw SV_Position 0
+dcl_constantbuffer cb0[2], immediateIndexed
+dcl_uav_typed_texture2d (uint,uint,uint,uint) u1
+dcl_uav_typed_texture2d (uint,uint,uint,uint) u2
+dcl_input_ps_siv linear noperspective v0.xy, position
+dcl_temps 3
+ftou r0.xy, v0.xyxx
+mov r0.zw, l(0, 0, 0, 0)
+store_uav_typed u1.xyzw, r0.xyyy, cb0[1].xxxx
+store_uav_typed u2.xyzw, r0.xyyy, cb0[1].xxxx
+ret
+
+// more, a compute shader: texel (x, y) of u0 = t0's + number
+cs_5_0
+dcl_constantbuffer cb0[2], immediateIndexed
+dcl_resource_texture2d (uint,uint,uint,uint) t0
+dcl_uav_typed_texture2d (uint,uint,uint,uint) u0
+dcl_input vThreadID.xy
+dcl_thread_group 16, 4, 1
+dcl_temps 2
+mov r0.xy, vThreadID.xyxx
+mov r0.zw, l(0, 0, 0, 0)
+ld r1.xyzw, r0.xyzw, t0.xyzw
+iadd r1.xyzw, r1.xxxx, cb0[1].xxxx
+store_uav_typed u0.xyzw, vThreadID.xyyy, r1.xyzw
+ret

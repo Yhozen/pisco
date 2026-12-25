@@ -12,7 +12,7 @@ MINGW=${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}
 e=$out/targetless.exe; old=
 for f in "$here"/targetless.c "$here"/targetless.asm "$here"/build.sh "$here"/../d3d11-draws/header.mjs "$here"/../../tools/dxbc-wgsl/dxbc-asm.mjs; do [ "$e" -nt "$f" ] || old=1; done
 if [ -n "$old" ]; then
-  node "$here/../d3d11-draws/header.mjs" "$here/targetless.asm" vs_cover_code ps_items_code ps_two_code ps_carry_code ps_count_code ps_typed_code ps_plus_code ps_image_code ps_whole_code ps_voxels_code ps_most_code ps_fill_code ps_show_code ps_show_whole_code ps_show_volume_code ps_show_array_code ps_both_code ps_compared_code cs_twice_code cs_copied_code > "$out/targetless.h"
+  node "$here/../d3d11-draws/header.mjs" "$here/targetless.asm" vs_cover_code ps_items_code ps_two_code ps_carry_code ps_count_code ps_typed_code ps_plus_code ps_image_code ps_whole_code ps_voxels_code ps_most_code ps_fill_code ps_show_code ps_show_whole_code ps_show_volume_code ps_show_array_code ps_both_code ps_compared_code cs_twice_code cs_copied_code vs_layered_code ps_thrice_code ps_thrice_most_code ps_deep_code ps_deep_fill_code ps_more_code ps_pair_code cs_more_code > "$out/targetless.h"
   "$MINGW/bin/x86_64-w64-mingw32-clang" -O2 -fno-vectorize -fno-slp-vectorize -Wall -Wextra -I"$out" "$here/targetless.c" -o "$e" -ld3d11 -ldxgi -ldxguid -luuid
 fi
 echo "$e"

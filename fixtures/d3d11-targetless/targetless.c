@@ -6,6 +6,7 @@
 //     target"): structured, raw and typed buffers, textures of several formats, a volume, a texture with atomics; from
 //     which slot on; a viewport off the corner, and a large one with scissors; asked for 4 samples; counted by a query
 //   - what it writes is there for the next draw, dispatch and copy, and what a dispatch wrote is there for it
+//   - draws over each other that load what the one before stored come in order; a depth written with no depth buffer
 //   - a read view of a level that the draw has as its target reads zeros, one of another level or layer reads what is there
 //     (docs/spec/shaders.md, "A texture that is read and written")
 // All is read back; a line a case (" gpu ": Node's null back end draws nothing).
@@ -23,7 +24,7 @@ static void check(HRESULT hr, const char *what) {
 }
 static ID3D11Device *dev; static ID3D11DeviceContext *ctx;
 static ID3D11Buffer *constants; static ID3D11Texture2D *target; static ID3D11RenderTargetView *rtv;
-static ID3D11VertexShader *cover;
+static ID3D11VertexShader *cover, *layered;
 #define RES(x) ((ID3D11Resource *)(x))
 
 static ID3D11Buffer *buffer(UINT size, UINT bind, UINT misc, UINT stride) {
@@ -110,13 +111,15 @@ static void look(void) { texels(target, DXGI_FORMAT_R32_FLOAT, (UINT *)seen); }
 int main(void) {
   static const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0}; D3D_FEATURE_LEVEL level; UINT got[BYTES / 4], a, b, right; const float *f = (const float *)got;
   check(D3D11CreateDevice(0, D3D_DRIVER_TYPE_HARDWARE, 0, 0, levels, 1, D3D11_SDK_VERSION, &dev, &level, &ctx), "D3D11CreateDevice");
-  ID3D11PixelShader *items, *two, *carry, *count, *typed, *plus, *image, *whole, *voxels, *most, *fill, *show, *show_whole, *show_volume, *show_array, *both, *compared;
-  ID3D11ComputeShader *twice, *copied;
+  ID3D11PixelShader *items, *two, *carry, *count, *typed, *plus, *image, *whole, *voxels, *most, *fill, *show, *show_whole, *show_volume, *show_array, *both, *compared, *thrice, *thrice_most, *deep, *deep_fill, *more, *pair;
+  ID3D11ComputeShader *twice, *copied, *more_cs;
 #define PS(name) check(ID3D11Device_CreatePixelShader(dev, ps_##name##_code, sizeof ps_##name##_code, 0, &name), "CreatePixelShader")
 #define CS(name) check(ID3D11Device_CreateComputeShader(dev, cs_##name##_code, sizeof cs_##name##_code, 0, &name), "CreateComputeShader")
   check(ID3D11Device_CreateVertexShader(dev, vs_cover_code, sizeof vs_cover_code, 0, &cover), "CreateVertexShader");
   PS(items); PS(two); PS(carry); PS(count); PS(typed); PS(plus); PS(image); PS(whole); PS(voxels); PS(most); PS(fill); PS(show); PS(show_whole); PS(show_volume); PS(show_array); PS(both); PS(compared);
-  CS(twice); CS(copied);
+  PS(thrice); PS(thrice_most); PS(deep); PS(deep_fill); PS(more); PS(pair); CS(twice); CS(copied);
+  check(ID3D11Device_CreateComputeShader(dev, cs_more_code, sizeof cs_more_code, 0, &more_cs), "CreateComputeShader");
+  check(ID3D11Device_CreateVertexShader(dev, vs_layered_code, sizeof vs_layered_code, 0, &layered), "CreateVertexShader");
 
   constants = buffer(32, D3D11_BIND_CONSTANT_BUFFER, 0, 0);
   target = texture(DXGI_FORMAT_R32_FLOAT, 1, 1, D3D11_BIND_RENDER_TARGET); check(ID3D11Device_CreateRenderTargetView(dev, RES(target), 0, &rtv), "CreateRenderTargetView");
@@ -258,6 +261,48 @@ int main(void) {
   viewport(0, 0, W, 2); numbers(0.25f, 7, 0, 0, 0, 0); draw(compared); viewport(0, 2, W, 2); numbers(0.75f, 7, 0, 0, 0, 0); draw(compared); read_from(0); draw_into(0);
   look(); right = 0; for (int n = 0; n < N; n++) right += seen[n] == (n < N / 2 ? 8 : 7);
   printf("targetless: gpu a depth buffer tested against and compared with: %u of 64 pixels right\n", right);
+
+  // many draws over each other that each load what the one before stored: a texture in its own format, one through a view
+  // of another format, one with atomics
+  enum { SIDE = 256, OVER = 24 }; static UINT square[SIDE * SIDE]; UINT end = 0; for (UINT k = 0; k < OVER; k++) end = end * 3 + k + 1;
+  static const struct { DXGI_FORMAT made; const char *name; int atomics; } blends[] = {{DXGI_FORMAT_R32_UINT, "of R32_UINT", 0}, {DXGI_FORMAT_R8G8B8A8_TYPELESS, "of R8G8B8A8_TYPELESS as R32_UINT", 0}, {DXGI_FORMAT_R32_UINT, "with atomics", 1}};
+  viewport(0, 0, SIDE, SIDE);
+  for (int k = 0; k < 3; k++) {
+    D3D11_TEXTURE2D_DESC d = {SIDE, SIDE, 1, 1, blends[k].made, {1, 0}, D3D11_USAGE_DEFAULT, rw, 0, 0}; ID3D11Texture2D *t, *back; D3D11_MAPPED_SUBRESOURCE m; ID3D11UnorderedAccessView *to;
+    check(ID3D11Device_CreateTexture2D(dev, &d, 0, &t), "CreateTexture2D"); d.Usage = D3D11_USAGE_STAGING; d.BindFlags = 0; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ; check(ID3D11Device_CreateTexture2D(dev, &d, 0, &back), "CreateTexture2D");
+    to = stored(t, DXGI_FORMAT_R32_UINT); ID3D11DeviceContext_ClearUnorderedAccessViewUint(ctx, to, none); write_alone(to, 0);
+    for (UINT j = 0; j < OVER; j++) { numbers(0, 0, 0, j + 1, 0, 0); draw(blends[k].atomics ? thrice_most : thrice); }
+    write_alone(0, 0); ID3D11DeviceContext_CopyResource(ctx, RES(back), RES(t)); check(ID3D11DeviceContext_Map(ctx, RES(back), 0, D3D11_MAP_READ, 0, &m), "Map");
+    for (int y = 0; y < SIDE; y++) memcpy(square + y * SIDE, (char *)m.pData + (size_t)y * m.RowPitch, SIDE * 4);
+    ID3D11DeviceContext_Unmap(ctx, RES(back), 0); right = 0; for (int n = 0; n < SIDE * SIDE; n++) right += square[n] == end;
+    printf("targetless: gpu a texture %s, loaded and stored by 24 draws: %u of 65536 texels right\n", blends[k].name, right);
+  }
+  viewport(0, 0, W, H);
+
+  // a pixel shader with a depth of its own and no depth buffer: without a target, and with one
+  ID3D11DeviceContext_ClearUnorderedAccessViewUint(ctx, to_raw, none); write_alone(to_raw, 0); draw(deep); words(raw, got); a = got[0];
+  draw_into(rtv); numbers(6, 0, 0, 0, 0, 0); draw(deep_fill); look(); b = 0; for (int n = 0; n < N; n++) b += seen[n] == 6;
+  printf("targetless: gpu a depth written with no depth buffer: %u of 64 pixels run, %u of 64 drawn into a target\n", a, b);
+
+  // a viewport larger than WebGPU has: that draw is left out, and what the list drew before is there
+  numbers(3, 0, 0, 0, 0, 0); draw(fill); write_alone(to_raw, 0); ID3D11DeviceContext_RSSetState(ctx, cut); { const D3D11_RECT ten = {0, 0, 10, 10}; ID3D11DeviceContext_RSSetScissorRects(ctx, 1, &ten); }
+  viewport(0, 0, 32000, 32000); draw(count); viewport(0, 0, W, H); ID3D11DeviceContext_RSSetState(ctx, plain); look(); right = 0; for (int n = 0; n < N; n++) right += seen[n] == 3;
+  printf("targetless: gpu before a draw over 32000x32000: %u of 64 pixels right\n", right);
+
+  // a texture read, and written at once through a view of another format: by a draw, and by a dispatch
+  ID3D11Texture2D *cells = texture(DXGI_FORMAT_R8G8B8A8_TYPELESS, 1, 1, rw); ID3D11UnorderedAccessView *to_cells = stored(cells, DXGI_FORMAT_R32_UINT); memset(&sd, 0, sizeof sd);
+  sd.Format = DXGI_FORMAT_R32_UINT; sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; sd.Texture2D.MipLevels = 1; ID3D11ShaderResourceView *from_cells = seen_as(cells, &sd); static const UINT sevens[4] = {7, 7, 7, 7};
+  numbers(0, 0, 0, 5, 0, 0); ID3D11DeviceContext_ClearUnorderedAccessViewUint(ctx, to_cells, sevens); write_alone(to_cells, 0); read_from(from_cells); draw(more); read_from(0); write_alone(0, 0);
+  texels(cells, DXGI_FORMAT_R8G8B8A8_TYPELESS, got); a = 0; for (int n = 0; n < N; n++) a += got[n] == 5;
+  ID3D11DeviceContext_ClearUnorderedAccessViewUint(ctx, to_cells, sevens); compute(more_cs, from_cells, to_cells); texels(cells, DXGI_FORMAT_R8G8B8A8_TYPELESS, got); b = 0; for (int n = 0; n < N; n++) b += got[n] == 5;
+  printf("targetless: gpu a texture read and written at once in another format: %u of 64 texels read zeros, %u of 64 by a dispatch\n", a, b);
+
+  // two textures written in another format by a draw into an array's layers, then one of them by a draw that chooses the layer
+  ID3D11Texture2D *other = texture(DXGI_FORMAT_R8G8B8A8_TYPELESS, 1, 1, rw); ID3D11UnorderedAccessView *to_other = stored(other, DXGI_FORMAT_R32_UINT), *two_of[2] = {to_cells, to_other}; ID3D11RenderTargetView *deck = slice_of(cards, 0, 0, 0, 2);
+  numbers(0, 0, 0, 21, 0, 0); ID3D11DeviceContext_OMSetRenderTargetsAndUnorderedAccessViews(ctx, 1, &deck, 0, 1, 2, two_of, 0); draw(pair);
+  numbers(0, 0, 0, 22, 0, 0); ID3D11DeviceContext_VSSetShader(ctx, layered, 0, 0); ID3D11DeviceContext_PSSetShader(ctx, whole, 0, 0); ID3D11DeviceContext_DrawInstanced(ctx, 3, 2, 0, 0); ID3D11DeviceContext_VSSetShader(ctx, cover, 0, 0); draw_into(0);
+  texels(cells, DXGI_FORMAT_R8G8B8A8_TYPELESS, got); a = 0; for (UINT n = 0; n < N; n++) a += got[n] == n + 22; texels(other, DXGI_FORMAT_R8G8B8A8_TYPELESS, got); b = 0; for (int n = 0; n < N; n++) b += got[n] == 21;
+  printf("targetless: gpu two textures written, then one of them by a draw into two layers: %u and %u of 64 texels right\n", a, b);
   printf("targetless: done\n"); fflush(stdout);
   return 0;
 }

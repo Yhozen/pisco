@@ -589,7 +589,7 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
       if (d.ty === 'f' || ![2, 3, 5, 8].includes(d.dim)) throw new Error(`u${r}: atomics on a float or ${d.dim}-dimension texture`);
       Object.assign(d, { atomic: true, texels: true });
       head.push(...texelWords(`u${r}`, +r, true));
-      info.resources.push({ kind: 'uav', space: 0, register: +r, count: 1, resourceKind: KIND[d.dim], group: 3, binding: +r, texels: true }, texelSize(+r));
+      info.resources.push({ kind: 'uav', space: 0, register: +r, count: 1, resourceKind: KIND[d.dim], group: 3, binding: +r, texels: true, ...(uavRead.has(+r) ? { loads: true } : {}) }, texelSize(+r));
       notes.add(`u${r}: a texture with atomics, bound as a buffer of its texels (one word each) and its size at binding ${64 + +r}`);
       continue;
     } else {
