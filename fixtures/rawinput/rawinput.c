@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// fixtures/rawinput: a 64-bit Windows program that reads the keyboard and the mouse as ezEngine does (raw input:
+// fixtures/rawinput: a Windows program, 64-bit and 32-bit, that reads the keyboard and the mouse as ezEngine does (raw input:
 // RegisterRawInputDevices, then WM_INPUT read with GetRawInputData) and prints every input message its window gets,
 // raw and legacy, and the WM_CHAR and WM_SYSCHAR that TranslateMessage makes of its keys. A Direct3D 11 swap chain presents a cleared frame each turn, so a session's steps are played
 // (rt/input.c plays them once a frame). When Q comes up it registers the keyboard again with RIDEV_NOLEGACY and
@@ -45,10 +45,10 @@ static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
   switch (m) {
   case WM_INPUT: raw(lp); break;
   case WM_KEYDOWN: case WM_KEYUP: case WM_SYSKEYDOWN: case WM_SYSKEYUP:
-    out("%s: vk 0x%02llx lParam 0x%08llx\n", m == WM_KEYDOWN ? "WM_KEYDOWN" : m == WM_KEYUP ? "WM_KEYUP" : m == WM_SYSKEYDOWN ? "WM_SYSKEYDOWN" : "WM_SYSKEYUP", (unsigned long long)wp, (unsigned long long)lp);
+    out("%s: vk 0x%02llx lParam 0x%08llx\n", m == WM_KEYDOWN ? "WM_KEYDOWN" : m == WM_KEYUP ? "WM_KEYUP" : m == WM_SYSKEYDOWN ? "WM_SYSKEYDOWN" : "WM_SYSKEYUP", (unsigned long long)wp, (unsigned long long)(ULONG_PTR)lp);
     return 0;
   case WM_CHAR: case WM_SYSCHAR:
-    out("%s: 0x%02llx lParam 0x%08llx\n", m == WM_CHAR ? "WM_CHAR" : "WM_SYSCHAR", (unsigned long long)wp, (unsigned long long)lp);
+    out("%s: 0x%02llx lParam 0x%08llx\n", m == WM_CHAR ? "WM_CHAR" : "WM_SYSCHAR", (unsigned long long)wp, (unsigned long long)(ULONG_PTR)lp);
     return 0;
   case WM_MOUSEMOVE: GetCursorPos(&p); out("WM_MOUSEMOVE: %d,%d keys 0x%llx (cursor %ld,%ld)\n", (short)LOWORD(lp), (short)HIWORD(lp), (unsigned long long)wp, p.x, p.y); return 0;
   case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_RBUTTONDOWN: case WM_RBUTTONUP:
@@ -65,13 +65,13 @@ int main(void) {
   HWND hwnd = CreateWindowExW(0, L"rawinput", L"rawinput", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 0, 0, 320, 240, 0, 0, wc.hInstance, 0);
 
   RAWINPUTDEVICE r[2] = {{0x01, 0x06, 0, 0}, {0x01, 0x02, 0, 0}};   // ezEngine's: the keyboard, the mouse, no window
-  SetLastError(0); BOOL bad = RegisterRawInputDevices(r, 2, 12); DWORD e = GetLastError();
-  out("RegisterRawInputDevices with a size of 12: %d (error %lu)\n", bad, e);
+  SetLastError(0); BOOL bad = RegisterRawInputDevices(r, 2, sizeof *r - 4); DWORD e = GetLastError();
+  out("RegisterRawInputDevices with a size of %d: %d (error %lu)\n", (int)sizeof *r - 4, bad, e);
   out("RegisterRawInputDevices: %d\n", RegisterRawInputDevices(r, 2, sizeof r[0]));
   UINT size = 0; SetLastError(0); UINT none = GetRawInputData((HRAWINPUT)(ULONG_PTR)0x1234, RID_INPUT, NULL, &size, sizeof(RAWINPUTHEADER)); e = GetLastError();
   out("GetRawInputData of a handle that is not one: %d (error %lu)\n", (int)none, e);
-  SetLastError(0); none = GetRawInputData((HRAWINPUT)(ULONG_PTR)0x1234, RID_INPUT, NULL, &size, 16); e = GetLastError();
-  out("GetRawInputData with a header size of 16: %d (error %lu)\n", (int)none, e);
+  SetLastError(0); none = GetRawInputData((HRAWINPUT)(ULONG_PTR)0x1234, RID_INPUT, NULL, &size, sizeof(RAWINPUTHEADER) - 8); e = GetLastError();
+  out("GetRawInputData with a header size of %d: %d (error %lu)\n", (int)sizeof(RAWINPUTHEADER) - 8, (int)none, e);
 
   DXGI_SWAP_CHAIN_DESC sd = {0};
   sd.BufferDesc.Width = 320; sd.BufferDesc.Height = 240; sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;

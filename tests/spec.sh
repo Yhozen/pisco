@@ -84,6 +84,9 @@ s/^id = "installer"/ids = "installer"/|ids is not a key of \[input\]
 s/^where = /wher = /|wher is not a key of \[input\]
 s/^app = /ap = /|ap is not a key of \[extract\]
 s/^kind = "cab"/kind = "cabinet"/|kind = "cabinet"
+s/^kind = "cab"/&\ninput = "installer"/|say exactly one of from
+/^from = 'C:/d|say exactly one of from
+s/^display = "1024x768"/&\ncwd = "gameroot"/|run.cwd: a folder of C:
 s/^to = 'C:.WINDOWS.system32'/too = 'C:\\WINDOWS'/|too is not a key of \[extract\]
 s/^display = /dispay = /|dispay is not a key of \[run\]
 s/^features = \["fpu"/feature = ["fpu"/|feature is not a key of \[cpu\]
