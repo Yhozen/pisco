@@ -14,6 +14,7 @@
 int dn_path(const char *path, char *out, size_t cap);
 // called on the way through: the module has one thread, so the sound is mixed while the app calls the runtime
 void dn_pump(void);
+void dn_sleep(int ms);   // on the app's clock, the sound going on
 
 void rt_exit_process(u32 code);
 // gl.c

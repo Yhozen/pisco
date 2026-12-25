@@ -35,7 +35,7 @@ the same for every app).
 - **`sdl2.c`** is SDL2: one window, the keyboard and mouse, events, the first gamepad.
 - **`gl.c`** and **`glsl.c`** are OpenGL: a 2D game's part of 2.0's compatibility profile on the GPU ring, GLSL 1.10
   translated to WGSL. What the translator does not read is a compile error: `tests/dotnet-glsl.c` has cases of both
-  kinds, and naga checks the WGSL.
+  kinds, and Chrome compiles the WGSL.
 - **`fmod5.c`** is FMOD 5's low-level API on the runtime's mixer. With no thread of its own, the mixer runs when the app
   calls the runtime (`mixer_pump`).
 
@@ -70,7 +70,9 @@ that building an app needs no C# compiler.
 | `fmod` | 30: sounds from memory (WAV, Ogg Vorbis, MP3), channels, streams, the master group | effects, 3D sound |
 | OpenSSL, as .NET calls it | 26: MD5, SHA-1, SHA-256, HMAC, random | SHA-384 and later, ciphers, keys, certificates |
 
-There is no network (`WebRequest`, sockets), no thread and no thread pool (tasks and timers), no Windows Forms, WPF, XNA or registry, and every culture is the invariant one.
+There is no network (`WebRequest`, sockets), no thread and no thread pool (tasks and timers), no Windows Forms, WPF, XNA or registry, and every culture is the
+invariant one. Finalizers do not run: a file the app opens and never closes stays open to the end, and nobody can open it
+again when it was opened for itself alone (`File.Open`, which on Windows a collection would undo).
 
 ## Speed
 

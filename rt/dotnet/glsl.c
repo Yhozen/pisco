@@ -132,14 +132,10 @@ static int shape(Ctx *c, int from, int to) {
   }
   return all == -1 && from >= to ? 0 : compared ? 1 : all;
 }
-static int side(Ctx *c, int at, int step, int from, int to) {   // where the operand of a comparison at `at` ends
-  int d = 0, i = at + step;
-  for (; i >= from && i < to; i += step) {
-    const Tok *t = &c->t[i]; if (t->kind != 'p') continue; char k = t->s[0];
-    if (strchr(step > 0 ? "([" : ")]", k)) d++; else if (strchr(step > 0 ? ")]" : "([", k)) { if (!d--) break; }
-    else if (!d && (k == ',' || k == '&' || k == '|' || (t->n == 2 && t->s[1] == '=') || (k == '=' && t->n == 1))) break;
-  }
-  return i;
+static int last_of(Ctx *c, int from, int to, const char *const *ops) {   // the last of these operators outside every bracket, or -1
+  int d = 0, at = -1;
+  for (int i = from; i < to; i++) { const Tok *t = &c->t[i]; if (t->kind != 'p') continue; if (strchr("([", t->s[0])) d++; else if (strchr(")]", t->s[0])) d--; else if (!d && one_of(t, ops)) at = i; }
+  return at;
 }
 // a call whose arguments' shapes matter: `o` gets it, and the place of its closing bracket is returned; -1: not one
 static int shaped_call(Ctx *c, Buf *o, int i, int to) {
@@ -161,17 +157,31 @@ static int shaped_call(Ctx *c, Buf *o, int i, int to) {
   } else if (n == 1 && s[0] > size && size > 1) { put(o, "%s((", ty); expr(c, o, at[0], e); put(o, ").%.*s)", size, "xyzw"); return e; }
   else if (!(n == 1 && (s[0] == size || s[0] == 1)) && sum != size) { bad(c, "%.*s of %d numbers", t->n, t->s, sum); return e; }
   put(o, "%s(", ty);
-  for (int a = 0; a < n; a++) { int whole = number && s[a] == 1 && size != 1; if (a) put(o, ", "); if (whole) put(o, "f32("); expr(c, o, at[a], at[a + 1] - 1); if (whole) put(o, ")"); }
+  for (int a = 0; a < n; a++) { if (a) put(o, ", "); if (size != 1 && s[a] == 1) put(o, number ? "f32(" : "i32("); else if (size != 1) put(o, number ? "vec%df(" : "vec%di(", s[a]); expr(c, o, at[a], at[a + 1] - 1); if (size != 1) put(o, ")"); }
   put(o, ")"); return e;
 }
+static void list(Ctx *c, Buf *o, int from, int to) {   // what is in a bracket: expressions with commas between them
+  for (int a = from; a < to && !c->bad; ) { int k = comma(c, a, to); if (a > from) put(o, ", "); expr(c, o, a, k); a = k + 1; }
+}
 static void expr(Ctx *c, Buf *o, int from, int to) {
+  // (GLSL ranks == above &&, && above ||, and < above ==. WGSL wants brackets where they meet: every side that has one gets them)
+  static const char *const either[] = {"||", 0}, *const and[] = {"&&", 0}, *const equal[] = {"==", "!=", 0}, *const any[] = {"||", "&&", "==", "!=", "<", ">", "<=", ">=", 0};
+  int at = last_of(c, from, to, either); if (at < 0) at = last_of(c, from, to, and);
+  if (at < 0 && (at = last_of(c, from, to, equal)) >= 0 && (shape(c, from, at) != 1 || shape(c, at + 1, to) != 1)) { bad(c, "'%.*s' of other than two numbers", c->t[at].n, c->t[at].s); return; }
+  if (at >= 0) {
+    for (int k = 0; k < 2 && !c->bad; k++) {
+      int a = k ? at + 1 : from, b = k ? to : at, wrap = last_of(c, a, b, any) >= 0; if (a >= b) { bad(c, "nothing beside '%.*s'", c->t[at].n, c->t[at].s); return; }
+      if (k) put(o, " %.*s ", c->t[at].n, c->t[at].s); if (wrap) put(o, "("); expr(c, o, a, b); if (wrap) put(o, ")");
+    }
+    return;
+  }
   for (int i = from; i < to && !c->bad; i++) {
     const Tok *t = &c->t[i];
     if (t->kind == 'n') { put(o, "%.*s", t->n, t->s); continue; }
     if (t->kind == 'p') {
       if (t->s[0] == '.' && c->t[i + 1].kind == 'i') { swizzle(o, &c->t[++i]); continue; }
       if (t->s[0] == '?' || t->s[0] == '{' || tok_is(t, "++") || tok_is(t, "--") || (t->s[0] == '=' && t->n == 1)) { bad(c, "'%.*s' in an expression", t->n, t->s); return; }
-      if ((tok_is(t, "==") || tok_is(t, "!=")) && (shape(c, side(c, i, -1, from, to) + 1, i) != 1 || shape(c, i + 1, side(c, i, 1, from, to)) != 1)) { bad(c, "'%.*s' of other than two numbers", t->n, t->s); return; }
+      if (t->s[0] == '(' || t->s[0] == '[') { int e = close_of(c, i, to); put(o, "%c", t->s[0]); list(c, o, i + 1, e); put(o, "%c", t->s[0] == '(' ? ')' : ']'); i = e; continue; }
       put(o, t->n == 2 ? " %.*s " : strchr("+-*/<>", t->s[0]) ? " %.*s " : t->s[0] == ',' ? "%.*s " : "%.*s", t->n, t->s); continue;
     }
     int call = i + 1 < to && tok_is(&c->t[i + 1], "(");

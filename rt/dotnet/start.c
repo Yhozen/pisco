@@ -166,12 +166,13 @@ static void patch_icalls(void) {
 }
 const int mixer_no_thread = 1;
 void dn_pump(void) { static double last; double now = host_now_us(); if (now - last > 4000) { last = now; mixer_pump(); } }
-// Thread.Sleep, on the app's clock
-static void thread_sleep(int32_t ms, mono_bool alertable) {
-  (void)alertable; dn_pump();
-  if (rt_clock_virtual()) { rt_clock_advance((u64)(ms > 0 ? ms : 0) * 1000); return; }
-  if (ms > 0) { struct timespec ts = {ms / 1000, (long)(ms % 1000) * 1000000}; nanosleep(&ts, 0); }
+void dn_sleep(int ms) {
+  dn_pump(); if (rt_clock_virtual()) { rt_clock_advance((u64)(ms > 0 ? ms : 0) * 1000); return; }
+  // (in parts: the mixer is fed 75 ms ahead)
+  double end = host_now_us() + ms * 1000.0, left;
+  while ((left = end - host_now_us()) > 0) { struct timespec ts = {0, (long)((left < 20000 ? left : 20000) * 1000)}; nanosleep(&ts, 0); dn_pump(); }
 }
+static void thread_sleep(int32_t ms, mono_bool alertable) { (void)alertable; dn_sleep(ms); }   // Thread.Sleep
 
 // Environment.Exit ends in libc's exit, not in rt_exit_process: files still open are kept all the same
 void vfs_sync_open(void);

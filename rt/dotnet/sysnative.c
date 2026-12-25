@@ -173,7 +173,7 @@ NATIVE(libSystem.Native, void, SystemNative_LowLevelMonitor_Acquire, (void *m)) 
 NATIVE(libSystem.Native, void, SystemNative_LowLevelMonitor_Release, (void *m)) { (void)m; }
 NATIVE(libSystem.Native, void, SystemNative_LowLevelMonitor_Signal_Release, (void *m)) { (void)m; }
 NATIVE(libSystem.Native, void, SystemNative_LowLevelMonitor_Wait, (void *m)) { (void)m; rt_fatal("dotnet: the app's only thread waits for another one"); }
-NATIVE(libSystem.Native, int, SystemNative_LowLevelMonitor_TimedWait, (void *m, int ms)) { (void)m; dn_pump(); if (rt_clock_virtual()) rt_clock_advance((u64)ms * 1000); else { struct timespec ts = {ms / 1000, (long)(ms % 1000) * 1000000}; nanosleep(&ts, 0); } return 0; }
+NATIVE(libSystem.Native, int, SystemNative_LowLevelMonitor_TimedWait, (void *m, int ms)) { (void)m; dn_sleep(ms); return 0; }
 
 // ---- the network: there is none. A socket cannot be made, and the app hears so as it would on a computer without one ----
 NATIVE(libSystem.Native, int, SystemNative_Socket, (int family, int type, int protocol, intptr_t *out)) { (void)family; (void)type; (void)protocol; *out = -1; return 0x10005; }

@@ -13,15 +13,13 @@ image() { # recipe's folder, image, log, input...
   node tools/check-config.mjs "$i" > "$log.config" 2>&1 || { echo "its config does not conform to docs/spec/config.schema.json:"; tail -3 "$log.config"; return 1; }
 }
 fixture() {
-  local d=out/dotnet-hello rc hashes shaders="not checked by naga, which is not here"
+  local d=out/dotnet-hello rc hashes
   node tools/gen-dotnet-natives.mjs --check || return 1
   mkdir -p $d/glsl; rm -f $d/glsl/*
-  # the shader translator alone: what it must translate and what it must refuse; naga reads what it wrote, when it is there
+  # the shader translator alone: what it must translate and what it must refuse; Chrome compiles what it wrote
   ${CC:-cc} -std=gnu2x -w -o $d/glsl/run tests/dotnet-glsl.c -lm > $d/glsl/cc.log 2>&1 || { echo "tests/dotnet-glsl.c did not compile ($d/glsl/cc.log)"; return 1; }
   $d/glsl/run $d/glsl > $d/glsl/run.log || { echo "the shader translator:"; cat $d/glsl/run.log; return 1; }
-  if command -v naga > /dev/null; then
-    for s in $d/glsl/*.wgsl; do naga "$s" > "$s.log" 2>&1 || { echo "$s is not valid WGSL:"; head -5 "$s.log"; return 1; }; done; shaders="valid WGSL by naga"
-  fi
+  node tests/wgsl-chrome.mjs $d/glsl > $d/glsl/chrome.log 2>&1 || { echo "Chrome refuses what the shader translator wrote:"; head -5 $d/glsl/chrome.log; return 1; }
   DOTNET_ROOT=$(dirname "$dotnet") DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 "$dotnet" build fixtures/dotnet-hello/hello.csproj -c Release \
     -o $d/bin "-p:BaseIntermediateOutputPath=$PWD/$d/obj/" -v q > $d/compile.log 2>&1 || { echo "the C# compiler failed ($d/compile.log)"; tail -3 $d/compile.log; return 1; }
   rm -rf $d/root $d/saves; mkdir -p $d/root; cp $d/bin/hello.exe $d/root/; cp -r fixtures/dotnet-hello/data $d/root/
@@ -36,7 +34,7 @@ fixture() {
   grep -q 'all ok' $d/chrome.log || { echo "in Chrome: not every check is ok ($d/chrome.log):"; tail -3 $d/chrome.log; return 1; }
   hashes=$(grep -o 'gpu frame [0-9]* [0-9a-f]*' $d/chrome.log | awk '{print $4}' | sort | uniq -c | awk '{print $1 "x" $2}' | paste -sd' ')
   [ "$hashes" = 30x5fd24885 ] || { echo "in Chrome the frames are ${hashes:-not there}, not 30 of 5fd24885 ($d/chrome.log)"; return 1; }
-  echo "dotnet-hello: $(grep -c ': ok$' $d/node.log) checks ok in Node and in Chrome, 30 frames there as recorded; 13 shaders of the translator's, $shaders"
+  echo "dotnet-hello: $(grep -c ': ok$' $d/node.log) checks ok in Node and in Chrome, 30 frames there as recorded; the shader translator's: $(tail -1 $d/glsl/chrome.log)"
 }
 game() {
   local d=out/hammerwatch want='session done: 50 steps, 1046 frames'
@@ -53,7 +51,8 @@ game() {
   echo "hammerwatch: its first floor's session, 8 checkpoints as recorded, 1,046 frames"
 }
 case ${1:-} in
-  can) [ -x "$dotnet" ] || { echo "no .NET SDK at $dotnet (tools/setup-toolchain.sh dotnet)"; exit 1; } ;;
+  can) [ -x "$dotnet" ] || { echo "no .NET SDK at $dotnet (tools/setup-toolchain.sh dotnet)"; exit 1; }
+       command -v "${CC:-cc}" > /dev/null || { echo "no C compiler for this machine (cc, or CC)"; exit 1; } ;;
   fixture | game) "$1" ;;
   *) echo "usage: tests/dotnet.sh fixture | game"; exit 2 ;;
 esac

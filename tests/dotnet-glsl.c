@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // rt/dotnet/glsl.c on its own, for tests/dotnet.sh: each fragment shader below is linked with one vertex shader. One
-// that must be translated is written to <folder>/<name>.wgsl, for naga to check; one that must be refused has to be.
+// that must be translated is written to <folder>/<name>.wgsl, for Chrome to compile (tests/wgsl-chrome.mjs); one that must be refused has to be.
 //   dotnet-glsl <folder> [<vertex file> <fragment file>]     with two files: those, written to <folder>/given.*.wgsl
 #include "../rt/dotnet/glsl.c"
 static const char *const vertex = "varying vec2 at; varying vec4 color; void main() { at = gl_MultiTexCoord0.xy; color = gl_Color; gl_Position = ftransform(); }";
@@ -16,6 +16,8 @@ static const struct { const char *name; int fine; const char *text; } all[] = {
   {"matrix", 1, HEAD "void main() { mat2 m = mat2(f, 0.0, 0.0, f); vec2 p = m * at; gl_FragColor = vec4(max(m * p, 0.0), clamp(m[0], 0.0, 1.0)); }"},
   {"own_function", 1, HEAD "vec3 twice(vec3 a) { a *= 2.0; return a; }\nvoid main() { gl_FragColor = vec4(min(twice(color.rgb), 1.0), 1.0); }"},
   {"equal", 1, HEAD "void main() { if (f == 1.0 && at.x * 2.0 != f || n == 2) { gl_FragColor = color; } else { discard; } }"},
+  {"logic", 1, HEAD "void main() { bool a = f > 0.5, b = n == 1, d = a && b || a; if ((a || b && d) != (f < 1.0) || f < 2.0 == at.x < 0.5) discard; gl_FragColor = color; }"},
+  {"mixed", 1, HEAD "void main() { ivec2 i = ivec2(n, 1.0); ivec3 k = ivec3(f, 1.0, n); gl_FragColor = vec4(i, 0.0, 1.0) + vec4(vec3(k), 1); }"},
   {"mod", 1, HEAD "void main() { gl_FragColor = vec4(mod(at, 0.5), mod(f, 2.0), mix(at.x, at.y, f)); }"},
   {"bool", 1, HEAD "void main() { bool b = f > 0.5; if (!b) discard; gl_FragColor = max(-color, 0.0); }"},
   {"vectors_equal", 0, HEAD "void main() { if (at == v) discard; gl_FragColor = color; }"},
