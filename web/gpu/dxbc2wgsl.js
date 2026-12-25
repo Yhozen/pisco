@@ -133,6 +133,8 @@ const TYPED = {
   4: ['sint', [32, 32, 32, 32]], 8: ['sint', [32, 32, 32]], 18: ['sint', [32, 32]], 43: ['sint', [32]], 14: ['sint', [16, 16, 16, 16]], 38: ['sint', [16, 16]], 59: ['sint', [16]], 32: ['sint', [8, 8, 8, 8]], 52: ['sint', [8, 8]], 64: ['sint', [8]],
 };
 const classOf = (c) => (c === 'uint' ? 'u' : c === 'sint' ? 'i' : 'f'), bitsOf = (f) => TYPED[f][1].reduce((a, b) => a + b, 0);
+// (whether a shader's elements, f, u or i, are read and written by a format: both floats, or both integers, of either kind)
+const fits = (format, cls) => (classOf(TYPED[format][0]) === 'f') === (cls === 'f');
 // an element's bytes (0: a format not read here)
 export const typedBytes = (format) => (TYPED[format] ? bitsOf(format) / 8 : 0);
 // a buffer's view, from its descriptor's words (rt/d3d12_cmd.h): the bytes of one element
@@ -226,7 +228,7 @@ export const typedView = (format, first = 0, tail = 0) => (format & 0xff) | (fir
 // why a buffer of a translation (its entry in info.resources) cannot be read or written by a view's format ('': it can;
 // compute: by a compute shader, which is made again to write small elements: smallStores)
 export const typedFault = (b, format, compute = false) => (!TYPED[format] ? 'a format that is not read here: its elements are zeros, and nothing is written'
-  : classOf(TYPED[format][0]) !== b.texelClass ? `a format of another type than the shader's (${{ f: 'float', u: 'uint', i: 'int' }[b.texelClass]}): its elements are zeros, and nothing is written`
+  : !fits(format, b.texelClass) ? `a format of another type than the shader's (${{ f: 'float', u: 'uint', i: 'int' }[b.texelClass]}): its elements are zeros, and nothing is written`
   : b.written && bitsOf(format) < 32 && !compute ? 'elements smaller than 4 bytes: they are read, and nothing is written' : '');
 // The typed buffers of a compute shader that it writes and whose views have elements of less than 4 bytes, by the
 // overrides of its pipeline (constants: name to value): their names, which smallStores takes
@@ -244,7 +246,7 @@ export function smallStores(code, info, names) {
 // WGSL for one: its length, and its load and store where the program has them. An element past the view's end reads as
 // zeros in the components its format has, and is not written; a component the format lacks reads as 0, the fourth as 1
 function typedFunctions({ name, cls, atomic, small = false }, body, used) {
-  const has = (f) => body.some((l) => l.includes(`${name}_${f}(`)), out = [], mine = Object.keys(TYPED).filter((f) => classOf(TYPED[f][0]) === cls);
+  const has = (f) => body.some((l) => l.includes(`${name}_${f}(`)), out = [], mine = Object.keys(TYPED).filter((f) => fits(f, cls));
   if (!has('load') && !has('store') && !has('len')) return out;
   const sizes = new Map(); for (const f of mine) sizes.set(bitsOf(f), [...(sizes.get(bitsOf(f)) ?? []), `${f}u`]);
   out.push(`fn ${name}_len() -> u32 {`, '  var size = 4u;', `  switch ${name}_view & 0xffu {`, ...[...sizes].filter(([b]) => b !== 32).map(([b, fs]) => `    case ${fs.join(', ')}: { size = ${b / 8}u; }`), '    default: {}', '  }',

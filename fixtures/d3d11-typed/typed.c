@@ -5,6 +5,8 @@
 //   - each format read: a view of 10 elements, the first the 3rd, of a buffer of 4,096 bytes, read at 16 indices and
 //     asked for its length. Past the 10th a component the format has is 0; one it lacks is 0, the fourth 1
 //   - each format written, at 16 indices of such a view: what is before and after it stays, also in the same word
+//   - an integer format read and written by a shader of the other integers (a view of R32_UINT for a Buffer<int>, as
+//     Unreal Engine binds one): the format says how an element is read, and the shader has its bits
 //   - a draw whose vertex shader and pixel shader each read a typed buffer at t0, through views of different formats:
 //     each stage has its own views in Direct3D 11
 //   - RWBuffer<uint> with an atomic addition at 16 indices of a view of 8, then read by the same shader's kind
@@ -249,9 +251,10 @@ int main(void) {
   const int n = sizeof formats / sizeof formats[0];
   printf("typed: %d formats\n", n);
 
-  // ---- read ----
-  for (int i = 0; i < n; i++) {
-    const Format *f = &formats[i]; const int e = bits_of(f) / 8, k = kind_of(f) == 'f' ? 0 : kind_of(f) == 'u' ? 1 : 2;
+  // ---- read (the second round: the integer formats, by the shader of the other integers) ----
+  for (int i = 0; i < 2 * n; i++) {
+    const Format *f = &formats[i % n]; const int e = bits_of(f) / 8, other = i >= n, k = kind_of(f) == 'f' ? 0 : (kind_of(f) == 'u') != other ? 1 : 2;
+    if (other && !k) continue;
     // bytes of no order, or numbers a float has: k / 4 in 32 bits; in 16 and fewer, exponents that are no infinity
     u32 seed = 12345;
     for (int b = 0; b < SIZE; b++) { seed = seed * 1103515245 + 12345; data[b] = (unsigned char)(seed >> 16); }
@@ -266,12 +269,13 @@ int main(void) {
       u32 a[4], w[4]; memcpy(a, got + 16 * j, 16); decode(f, j < 10 ? data + (3 + j) * e : 0, w);
       right += same(a[0], w[0], !k) && same(a[1], w[1], !k) && same(a[2], w[2], !k) && same(a[3], w[3], !k);
     }
-    printf("typed: gpu %s read: %d of 16 right, its length %u\n", f->name, right, len);
+    printf("typed: gpu %s read%s: %d of 16 right, its length %u\n", f->name, !other ? "" : k == 1 ? " as uint" : " as int", right, len);
     ID3D11ShaderResourceView_Release(srv); ID3D11Buffer_Release(b);
   }
-  // ---- written ----
-  for (int i = 0; i < n; i++) {
-    const Format *f = &formats[i]; const int e = bits_of(f) / 8, k = kind_of(f) == 'f' ? 0 : kind_of(f) == 'u' ? 1 : 2;
+  // ---- written (the same) ----
+  for (int i = 0; i < 2 * n; i++) {
+    const Format *f = &formats[i % n]; const int e = bits_of(f) / 8, other = i >= n, k = kind_of(f) == 'f' ? 0 : (kind_of(f) == 'u') != other ? 1 : 2;
+    if (other && !k) continue;
     if (e == 12 || f->swap) continue;   // (three components and B8G8R8A8: no such UAV in Direct3D 11)
     memset(data, 0xA5, SIZE); memcpy(want, data, SIZE);
     for (int j = 0; j < 10; j++) { u32 w[4]; written(kind_of(f), (u32)j, w); encode(f, w, want + (3 + j) * e); }
@@ -280,7 +284,7 @@ int main(void) {
     int right = 0, outside = 0;
     for (int j = 0; j < 10; j++) right += !memcmp(got + (3 + j) * e, want + (3 + j) * e, (size_t)e);
     for (int j = 0; j < SIZE; j++) if (j < 3 * e || j >= 13 * e) outside += got[j] != 0xA5;
-    printf("typed: gpu %s written: %d of 10 right, %d bytes changed outside the view\n", f->name, right, outside);
+    printf("typed: gpu %s written%s: %d of 10 right, %d bytes changed outside the view\n", f->name, !other ? "" : k == 1 ? " as uint" : " as int", right, outside);
     ID3D11UnorderedAccessView_Release(v); ID3D11Buffer_Release(b);
   }
   // ---- added to, then read as a UAV ----
