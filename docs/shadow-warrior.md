@@ -15,7 +15,9 @@ The game's files, logs and pictures stay outside the repository: this page holds
 - **Its menu and two levels run**, on its owner's computer with Steam signed in, in headless Chrome: the films play, the
   menus answer the keys, and in a level the player walks, turns, throws, looks with the mouse and picks things up
   ([below](#in-the-menu-and-in-a-level-2026-12-25)).
-- **Not played by hand yet.** Its music and a save found again after a reload are fixed, and not yet heard and seen in the game.
+- **Its saves and its music work**: a saved game is there after the page is loaded again, and the music is in the sound
+  Node records.
+- **Not played by hand yet**, and game controllers do not work.
 
 A run past the question is its owner's: no stand-in's yes is used with the game, not even to test. So what comes after is
 tried first with programs of ours that call what the game imports, listed [below](#checked-without-the-game).
