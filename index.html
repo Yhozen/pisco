@@ -21,6 +21,13 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 PISCO refused one and did not have the other, so a program that counts its cores this way found none. Both now answer:
 as many cores as the recipe says, in one package, with the caches of the processor PISCO describes.</p>
 
+<h3>Memory calls that Windows refuses are refused <span class="d">2026-12-25</span><span class="tag">PR #568</span></h3>
+<p>A Windows program takes memory in regions. When it asked for a place that it had already, PISCO said yes and gave it the
+same memory twice. When it gave back a part of a region, PISCO took all of it, and the next region could lie on memory
+the program still used. Windows refuses both, and now PISCO does too, with Windows' error numbers.</p>
+<p>A small test program of ours got 26 lines of answers: 16 were wrong before, as a 32-bit and as a 64-bit program. All
+are right now.</p>
+
 <h3>As many thread-local slots as Windows has, and clean ones <span class="d">2026-12-25</span><span class="tag">PR #567</span></h3>
 <p>A Windows program can keep a value of its own for each thread, in numbered slots. PISCO had 64 of them for each of
 Windows' two kinds. It now has as many as Windows: 1,088 and 4,079. When there are no more, the log says so.</p>
