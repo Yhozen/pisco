@@ -93,7 +93,7 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 | `extract.language` | string | no | `innosetup`: which language's files a GOG Galaxy installer gives, as it names them (default `en-US`; [below](#gog-galaxy-installers)) |
 | `extract.root` | string | no | `zip`: only the files under this folder of the archive, without it |
 | `extract.groups` | table of strings | `installshield` | where each file group goes, below `{app}` (`''` the folder itself, `'-'` not installed) |
-| `extract.from` | string | `cab`, or `input` | the cabinet, the zip archive, or a [WiX Burn bundle](#a-burn-bundles-files), a file an earlier step placed |
+| `extract.from` | string | `cab`, or `input` | the cabinet, the zip archive, a [WiX Burn bundle](#a-burn-bundles-files) or a [setup program of 2010](#a-setup-program-of-2010), a file an earlier step placed |
 | `extract.files` | list of strings | `cab`; no for `zip` | `cab`: the files taken out of it, found without regard to case (of a bundle: by the names its packages install them as); a folder is not taken. `zip`: only these files and folders of the archive (paths below `root`, `/` between names; a folder takes everything below it), each where the archive has it; one that is not in the archive is an error |
 | `extract.to` | string | `cab`, `copy` | the folder the files go to (`cab`: a file in a folder of the archive keeps that folder below it, and the archive's name) |
 | `run.exe` | string | windows, linux | the program the app starts with |
@@ -270,7 +270,7 @@ steps placed. What the steps place, with `[files]` after them, is the app's file
 | `installshield` | the InstallShield setup a `wise` or `installshield-setup` step just unpacked (`data1.hdr`, `data<N>.cab`; the header's version 5 to 9. Read so far: a 6, and InstallShield 11's, which says 9) | instead of those files, its file groups, each where `groups` says. Every group must be placed |
 | `file` | a file | the file, as `run.exe` |
 | `folder` | a folder | its files, as they are, at `app` (`app = "/"`: the drive's root). With the input's `files`, only those files and their parent folders are placed, under the recipe's names for them. Other files, including keys and saves, are left out |
-| `cab` | a file input (`input`), or in place of it a file by its path on the drive (`from`): a cabinet placed by an earlier step, a zip archive placed by one (an id Tech pack, `.pk4`: read when it starts as a zip does, `PK\x03\x04`), or a [WiX Burn bundle](#a-burn-bundles-files) (a Visual C++ redistributable since 2012, `vcredist_x86.exe`) | `files` of it, in `to` |
+| `cab` | a file input (`input`), or in place of it a file by its path on the drive (`from`): a cabinet placed by an earlier step, a zip archive placed by one (an id Tech pack, `.pk4`: read when it starts as a zip does, `PK\x03\x04`), a [WiX Burn bundle](#a-burn-bundles-files) (a Visual C++ redistributable since 2012, `vcredist_x86.exe`), or a [setup program of 2010](#a-setup-program-of-2010) (that year's) | `files` of it, in `to` |
 | `copy` | a folder input | its `files`, in `to` |
 <!-- /extract-kinds -->
 
@@ -366,6 +366,18 @@ install is left out when both are.
 The `.msi` is read as Windows Installer writes it: a compound file ([MS-CFB](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-cfb/)); its tables are streams named as
 Windows Installer encodes them, written column by column (`_Columns` gives each column's type), their strings in
 `_StringPool` and `_StringData`.
+
+### A setup program of 2010
+
+The Visual C++ 2010 redistributable (`vcredist_x86.exe`, `vcredist_x64.exe`) is no Burn bundle but a program of
+Microsoft's own that carries one cabinet, and a `cab` step reads it too, `files` named as its package installs them:
+
+- The cabinet is in the file's bytes of the program's last section, past those the section has in memory: it starts at
+  the section's place in the file plus its virtual size, rounded up to the file's alignment.
+- It holds a Windows Installer package (`vc_red.msi`) and the cabinet that package's `Media` table names (`vc_red.cab`),
+  under names with `.` folders (`./././vc_red.msi`), which are left out. The package is read as a Burn bundle's are.
+- The patch beside them (`.msp`) is not applied: the files are the package's own. Those of the program Microsoft gives
+  today (version 10.0.40219.325) are of version 10.0.40219.1; on a PC the patch brings later ones.
 
 ## CPU features
 
