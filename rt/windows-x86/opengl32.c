@@ -158,7 +158,7 @@ static struct {
   u32 matrix_mode; Stack modelview, projection, texture[UNITS];
   float color[4], tex[UNITS][4], normal[3];   // the current values
   Array vertex, color_array, normal_array, tex_array[UNITS], attrib[ATTRIBS];
-  u32 unpack_alignment, pack_alignment, unpack_row_length;
+  u32 unpack_alignment, pack_alignment, unpack_row_length, pack_row_length;
   float raster[4]; int raster_valid; float zoom_x, zoom_y;
   u32 error;
   // glBegin / glEnd
@@ -1045,7 +1045,7 @@ IMP(opengl32, glTexGenfv) { float v[4] = {0}; memcpy(v, (void *)GP(ARG(2)), (u32
 IMP(opengl32, glTexGeniv) { float v[4]; for (int i = 0; i < 4; i++) v[i] = (float)(s32)M32(ARG(2) + 4 * ((u32)ARG(1) == 0x2500 ? 0 : i)); tex_gen((u32)ARG(0), (u32)ARG(1), v); }
 IMP(opengl32, glTexGendv) { double d[4] = {0}; float v[4]; memcpy(d, (void *)GP(ARG(2)), (u32)ARG(1) == 0x2500 ? 8 : 32); for (int i = 0; i < 4; i++) v[i] = (float)d[i]; tex_gen((u32)ARG(0), (u32)ARG(1), v); }
 IMP(opengl32, glPixelStorei) {
-  switch ((u32)ARG(0)) { case 0x0CF5: gl.unpack_alignment = (u32)ARG(1); break; case 0x0D05: gl.pack_alignment = (u32)ARG(1); break; case 0x0CF2: gl.unpack_row_length = (u32)ARG(1); break;
+  switch ((u32)ARG(0)) { case 0x0CF5: gl.unpack_alignment = (u32)ARG(1); break; case 0x0D05: gl.pack_alignment = (u32)ARG(1); break; case 0x0CF2: gl.unpack_row_length = (u32)ARG(1); break; case 0x0D02: gl.pack_row_length = (u32)ARG(1); break;
                          default: if (ARG(1)) UNSURE_ONCE("OpenGL: pixel store 0x%x = %u", (u32)ARG(0), (u32)ARG(1)); }
 }
 IMP(opengl32, glPixelStoref) { u32 v = (u32)argf(c, 1); if ((u32)ARG(0) == 0x0CF5) gl.unpack_alignment = v; else if ((u32)ARG(0) == 0x0D05) gl.pack_alignment = v; }
@@ -1398,6 +1398,8 @@ IMP(opengl32, glDrawPixels) { // (width, height, format, type, pixels)
   float white[4] = {1, 1, 1, 1};
   own_quad(&o, gl.raster[0], gl.raster[1], gl.raster[0] + (float)w * gl.zoom_x, gl.raster[1] + (float)h * gl.zoom_y, gl.raster[2], white);
 }
+// the bytes from a row that OpenGL writes out to the next (GL_PACK_ROW_LENGTH, GL_PACK_ALIGNMENT): `w` pixels of `n` bytes
+static u32 pack_row(u32 w, u32 n) { u32 a = gl.pack_alignment ? gl.pack_alignment : 1; return ((gl.pack_row_length ? gl.pack_row_length : w) * n + a - 1) / a * a; }
 // glReadPixels: the window's pixels (BGRA on the GPU, rows from the top) as OpenGL gives them (rows from the bottom)
 IMP(opengl32, glReadPixels) { // (x, y, width, height, format, type, pixels)
   s32 x = (s32)ARG(0), y = (s32)ARG(1); u32 w = (u32)ARG(2), h = (u32)ARG(3), format = (u32)ARG(4); u64 out = ARG(6);
@@ -1405,7 +1407,7 @@ IMP(opengl32, glReadPixels) { // (x, y, width, height, format, type, pixels)
   u8 *all = calloc((size_t)gl.width * gl.height, 4);
   u32 wds[8] = {gl.color_tex, 0, 0, gl.width, gl.height, 4 * gl.width, (u32)(uptr)all, 0};
   rec(GPU_R_READ_TEXTURE, wds, 8); rt_gpu_drain();
-  u32 n = format == GL_RGB || format == GL_BGR ? 3 : 4, a = gl.pack_alignment ? gl.pack_alignment : 1, row = (w * n + a - 1) / a * a;
+  u32 n = format == GL_RGB || format == GL_BGR ? 3 : 4, row = pack_row(w, n);
   for (u32 j = 0; j < h; j++) for (u32 i = 0; i < w; i++) {
     s32 sx = x + (s32)i, sy = (s32)gl.height - 1 - (y + (s32)j);
     u8 px[4] = {0, 0, 0, 255};
@@ -1427,7 +1429,7 @@ IMP(opengl32, glGetTexImage) {
   if (!n || (u32)ARG(3) != GL_UNSIGNED_BYTE) { UNSURE_ONCE("OpenGL: glGetTexImage of format 0x%x type 0x%x", format, (u32)ARG(3)); return; }
   if (!gl.current || !t->gpu || level >= t->levels || !(t->defined[face] >> level & 1)) return;   // (no image: nothing is written)
   if (t->blocks && t->cube) { UNSURE_ONCE("OpenGL: glGetTexImage of a cube map of S3TC's blocks"); return; }
-  u32 w = side_of(t->w, level), h = side_of(t->h, level), from = t->gpu, a = gl.pack_alignment ? gl.pack_alignment : 1, row = (w * n + a - 1) / a * a;
+  u32 w = side_of(t->w, level), h = side_of(t->h, level), from = t->gpu, row = pack_row(w, n);
   u8 *all = calloc((size_t)w * h, 4); if (!all) { gl.error = 0x505; return; }   // GL_OUT_OF_MEMORY
   if (t->blocks) { from = resource(2, DXGI_BGRA8, w, h, 1, 1); copy_into(from, 0, 1, 0, 0, (s32)w, (s32)h, t->gpu, level, 0, 0, 1, 1, GL_BASE_RGBA); }
   int bgra = t->drawn || t->blocks;
