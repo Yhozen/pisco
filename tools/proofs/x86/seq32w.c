@@ -18,6 +18,10 @@ void rt_call(Cpu *c, u64 t) { (void)c; (void)t; longjmp(stop, 3); }
 void rt_dispatch(Cpu *c, u64 t) { (void)c; (void)t; longjmp(stop, 3); }
 void rt_again(Cpu *c, void (*fn)(Cpu *)) { fn(c); }   // (rt/core.c's)
 #ifdef GUEST_DOS
+// (pushfd and popfd of a DOS program carry the interrupt flag, which is the runtime's: set, as in a user's program here)
+void rt_cli(Cpu *c) { (void)c; }
+void rt_sti(Cpu *c) { (void)c; }
+int rt_if(Cpu *c) { (void)c; return 1; }
 void dos_divide_error(Cpu *c, u32 ip, u32 next) { (void)c; (void)ip; (void)next; longjmp(stop, 2); }
 void dos_ret_int(Cpu *c, u32 stub) { (void)c; (void)stub; longjmp(stop, 3); }
 void dos_note_copy(u32 dst, u32 src, u32 bytes) { (void)dst; (void)src; (void)bytes; }

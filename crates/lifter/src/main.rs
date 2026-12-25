@@ -58,6 +58,9 @@ struct Image {
     seeds: Vec<u64>,
     /// a DOS app: the immediates and displacements its own code writes over (dos.rs), by address; read from memory
     patched: BTreeSet<u64>,
+    /// a DOS app: the bytes of an instruction, outside its displacement and immediate, that its own code writes over with
+    /// constants (dos.rs patched_code): address -> the values, the file's among them
+    variants: BTreeMap<u64, BTreeSet<u8>>,
     /// an ELF: the C library's setjmp (1), sigsetjmp (2) and longjmp (3), by their symbols
     jumps: BTreeMap<u64, u8>,
     /// a 64-bit PE built by Visual C++ (since 2019): the instructions whose loads and stores other threads rely on the
@@ -78,7 +81,7 @@ impl Image {
         if ps5::is_ps5(data) {
             return Image::from_ps5_elf(data);
         }
-        if dos::is_le(data) {
+        if dos::le_start(data).is_some() {
             return Image::from_le(data);
         }
         if data.starts_with(b"\x7fELF") {
@@ -135,7 +138,7 @@ impl Image {
         let size = u64::from(object::read::pe::ImageOptionalHeader::size_of_image(opt));
         let characteristics = pe.nt_headers().file_header().characteristics.get(LE);
         let mut img = Image { bits, base, entry, sections, text, pdata: BTreeMap::new(), unwind: BTreeMap::new(), imports: Vec::new(), relocs, raw, orig_base: base, dirs, stack_reserve,
-            fixed: characteristics & 1 != 0, size, is_dll: characteristics & 0x2000 != 0, exports: Vec::new(), ranges: vec![(base, base + size)], elf: false, seeds: Vec::new(), jumps: BTreeMap::new(), ordered: BTreeSet::new(), ps5: false, patched: BTreeSet::new(), reloc_values: Vec::new(), dos: false, dos_fixups: Vec::new(), dos_stack: 0 };
+            fixed: characteristics & 1 != 0, size, is_dll: characteristics & 0x2000 != 0, exports: Vec::new(), ranges: vec![(base, base + size)], elf: false, seeds: Vec::new(), jumps: BTreeMap::new(), ordered: BTreeSet::new(), ps5: false, patched: BTreeSet::new(), variants: BTreeMap::new(), reloc_values: Vec::new(), dos: false, dos_fixups: Vec::new(), dos_stack: 0 };
         if let Some(Some(table)) = pe.export_table().ok() {
             if let Ok(list) = table.exports() {
                 for e in list {
@@ -206,7 +209,7 @@ impl Image {
         let base = sections.iter().map(|s| s.0).min().ok_or("no loadable segment")? & !0xFFF;
         let size = ((sections.iter().map(|s| s.0 + s.2).max().unwrap() + 0xFFF) & !0xFFF) - base;
         let mut img = Image { bits: 64, base, entry: h.e_entry(en), sections, text, pdata: BTreeMap::new(), unwind: BTreeMap::new(), imports: Vec::new(), relocs: Vec::new(), raw, orig_base: base,
-            dirs: Vec::new(), stack_reserve: 8 << 20, fixed: true, size, is_dll: false, exports: Vec::new(), ranges: vec![(base, base + size)], elf: true, seeds: Vec::new(), jumps: BTreeMap::new(), ordered: BTreeSet::new(), ps5: false, patched: BTreeSet::new(), reloc_values: Vec::new(), dos: false, dos_fixups: Vec::new(), dos_stack: 0 };
+            dirs: Vec::new(), stack_reserve: 8 << 20, fixed: true, size, is_dll: false, exports: Vec::new(), ranges: vec![(base, base + size)], elf: true, seeds: Vec::new(), jumps: BTreeMap::new(), ordered: BTreeSet::new(), ps5: false, patched: BTreeSet::new(), variants: BTreeMap::new(), reloc_values: Vec::new(), dos: false, dos_fixups: Vec::new(), dos_stack: 0 };
         // symbols: functions, and the labels of hand-written assembly (no type)
         for sym in file.symbols() {
             let a = sym.address();
@@ -1579,7 +1582,9 @@ fn jump_tables32(img: &Image, f: &Func, pending: &[u64]) -> Vec<(u64, Vec<u64>, 
         let jmp = &f.insns[&ip];
         let mut v = Values { img, f, sources: &sources, info: InstructionInfoFactory::new(), budget: 3000, seen: BTreeSet::new(), data: Vec::new(), cut: false };
         let mut targets: Vec<u64> = Vec::new();
-        if jmp.op0_kind() == OpKind::Register {
+        if let Some(t) = if img.dos { dos::stub_jump(img, &f.insns, jmp) } else { None } {
+            targets.extend(t);
+        } else if jmp.op0_kind() == OpKind::Register {
             let Some(s) = v.before(ip, Loc::Reg(jmp.op0_register().full_register()), &Vec::new(), 0) else { continue };
             if !s.iter().all(|&t| t >= 0 && img.is_code(t as u64)) {
                 continue;
@@ -2343,6 +2348,43 @@ impl Emit<'_> {
             && (0..i.op_count()).all(|n| match i.op_kind(n) { OpKind::Register => i.op_register(n).is_gpr(), OpKind::Memory => true, k => is_imm(k) })
             && matches!(opsize(i, 0), 1 | 2 | 4 | 8)
     }
+    /// A DOS program's instruction: the fields its own code writes over are read from memory (dos.rs `patched`), and one
+    /// whose other bytes it writes over is lifted in each of its forms (`variants`), the bytes in memory saying which
+    fn dos_insn(&mut self, i: &Instruction, f: &Func, entries: &BTreeSet<u64>, entry: u64) -> String {
+        let ip = i.ip();
+        let (patched, varied) = (self.img.patched.range(ip..i.next_ip()).next().is_some(), self.img.variants.range(ip..i.next_ip()).next().is_some());
+        if !patched && !varied { return self.insn(i, f, entries, entry); }
+        let Some((a, d, _)) = self.img.sections.iter().find(|(a, d, _)| ip >= *a && ip < *a + d.len() as u64) else { return self.insn(i, f, entries, entry) };
+        let code = d[(ip - a) as usize..(i.next_ip() - a) as usize].to_vec();
+        // the forms: every choice of the values each such byte takes
+        let mut forms: Vec<(Vec<u8>, String)> = vec![(code, String::new())];
+        for (at, values) in self.img.variants.range(ip..i.next_ip()) {
+            forms = forms.into_iter().flat_map(|(code, test)| values.iter().map(move |&v| {
+                let mut c = code.clone(); c[(at - ip) as usize] = v;
+                (c, format!("{test}{}M8((u32)(0x{at:x} + dos_code_delta))==0x{v:x}", if test.is_empty() { "" } else { "&&" }))
+            }).collect::<Vec<_>>()).collect();
+        }
+        let mut out = String::new();
+        for (code, test) in &forms {
+            let mut dec = Decoder::with_ip(32, code, ip, DecoderOptions::NONE);
+            let ins = dec.decode();
+            if ins.is_invalid() || ins.next_ip() != i.next_ip() || (varied && ins.flow_control() != iced_x86::FlowControl::Next) { continue; }
+            let co = dec.get_constant_offsets(&ins);
+            let hit = |o: usize, n: usize| n > 0 && self.img.patched.range(ip + o as u64..ip + (o + n) as u64).next().is_some();
+            let mut patch = [0u64; 4];
+            if co.has_displacement() && hit(co.displacement_offset(), co.displacement_size()) { patch[0] = ip + co.displacement_offset() as u64; patch[1] = co.displacement_size() as u64; }
+            if co.has_immediate() && hit(co.immediate_offset(), co.immediate_size()) { patch[2] = ip + co.immediate_offset() as u64; patch[3] = co.immediate_size() as u64; }
+            if patched && patch == [0; 4] { eprintln!("dos: the code at 0x{ip:x} ({i}) is written over, not in a displacement or an immediate"); }
+            if varied { self.lazy = None; }
+            PATCH.with(|p| p.set(patch));
+            let body = self.insn(&ins, f, entries, entry);
+            PATCH.with(|p| p.set([0; 4]));
+            if !varied { return body; }
+            write!(out, "if({test}){{{body}}}else ").unwrap();
+        }
+        self.lazy = None;
+        format!("{out}rt_trap(0x{ip:x});")
+    }
     fn insn(&mut self, i: &Instruction, f: &Func, entries: &BTreeSet<u64>, entry: u64) -> String {
         NOT_A_REGISTER.with(|b| b.set(false));
         let ordered = !self.img.ordered.is_empty() && self.img.ordered.contains(&i.ip());
@@ -3069,21 +3111,7 @@ impl Emit<'_> {
             }
             if again.contains_key(&ip) { self.lazy = None; writeln!(s, "A_{ip:x}:;").unwrap(); }
             // a DOS program's code that it writes over (an immediate, a displacement: dos.rs): those fields from memory
-            let mut patch = [0u64; 4];
-            if self.img.dos && self.img.patched.range(ip..i.next_ip()).next().is_some() {
-                if let Some((a, d, _)) = self.img.sections.iter().find(|(a, d, _)| ip >= *a && ip < *a + d.len() as u64) {
-                    let mut dec = iced_x86::Decoder::with_ip(32, &d[(ip - a) as usize..], ip, iced_x86::DecoderOptions::NONE);
-                    let ins = dec.decode();
-                    let co = dec.get_constant_offsets(&ins);
-                    let hit = |o: usize, n: usize| n > 0 && self.img.patched.range(ip + o as u64..ip + (o + n) as u64).next().is_some();
-                    if co.has_displacement() && hit(co.displacement_offset(), co.displacement_size()) { patch[0] = ip + co.displacement_offset() as u64; patch[1] = co.displacement_size() as u64; }
-                    if co.has_immediate() && hit(co.immediate_offset(), co.immediate_size()) { patch[2] = ip + co.immediate_offset() as u64; patch[3] = co.immediate_size() as u64; }
-                    if patch == [0; 4] { eprintln!("dos: the code at 0x{ip:x} ({i}) is written over, not in a displacement or an immediate"); }
-                }
-            }
-            PATCH.with(|p| p.set(patch));
-            let mut body = self.insn(i, f, entries, entry);
-            PATCH.with(|p| p.set([0; 4]));
+            let mut body = if self.img.dos { self.dos_insn(i, f, entries, entry) } else { self.insn(i, f, entries, entry) };
             if i.rflags_modified() != 0 && self.lazy.is_none_or(|l| l.ip != ip) { self.lazy = None; }
             // (a return the program may have written over this instruction: dos.rs)
             if self.img.dos && self.img.patched.contains(&(ip | 1 << 63)) {
@@ -4030,6 +4058,7 @@ fn lift() {
             slots.extend(found);
         }
     }
+    if img.dos { let known: BTreeMap<u64, Instruction> = funcs.values().flat_map(|f| f.insns.iter().map(|(a, i)| (*a, *i))).collect(); img.patched_code(&known); }
     // a fallthrough into another function's entry is emitted as a call to it: make sure it exists
     let cut = found32.as_ref().map(|f| &f.hard).unwrap_or(&entries);
     // the entries a jump passes the flags to (LF4); a DOS program passes them to every function already
@@ -4431,7 +4460,7 @@ fn extra(i: &Instruction, elf: bool) -> Option<String> {
         M::Bswap if bits == 64 => wr(i, 0, &format!("__builtin_bswap64({})", rd(i, 0))),
         M::Bswap => wr(i, 0, &format!("__builtin_bswap32({})", rd(i, 0))),
         M::Shld | M::Shrd => {
-            let n = if is_imm(i.op_kind(2)) { format!("{}", i.immediate(2) & (if bits == 64 { 63 } else { 31 })) } else { format!("(R[1]&{})", if bits == 64 { 63 } else { 31 }) };
+            let n = if PATCH.with(|p| p.get())[2] != 0 { format!("({}&31)", rd(i, 2)) } else if is_imm(i.op_kind(2)) { format!("{}", i.immediate(2) & (if bits == 64 { 63 } else { 31 })) } else { format!("(R[1]&{})", if bits == 64 { 63 } else { 31 }) };
             // at 16 bits the two operands are one 32-bit value, so that a count past 16 (its result undefined) is
             // still a defined C shift
             let (e, cf) = match (m == M::Shld, bits == 16) {
@@ -5109,7 +5138,7 @@ mod tests {
         let img = Image { bits: 64, base, entry: f, sections: vec![(f, text, n)], raw: vec![0x400], dirs: vec![(0, 0); 16], stack_reserve: 1 << 20,
             fixed: false, orig_base: base, text: vec![(f, f + n)], pdata: BTreeMap::from([(f, f + n)]), unwind: BTreeMap::new(), imports: Vec::new(),
             relocs: Vec::new(), size: 0x2000, is_dll: false, exports: Vec::new(), ranges: vec![(base, base + 0x2000)], elf: false, seeds: Vec::new(),
-            jumps: BTreeMap::new(), ordered: BTreeSet::new(), ps5: false, patched: BTreeSet::new(), reloc_values: Vec::new(), dos: false,
+            jumps: BTreeMap::new(), ordered: BTreeSet::new(), ps5: false, patched: BTreeSet::new(), variants: BTreeMap::new(), reloc_values: Vec::new(), dos: false,
             dos_fixups: Vec::new(), dos_stack: 0 };
         let (func, _, _) = decode_func(&img, f, &BTreeSet::from([f]));
         let cases: BTreeSet<u64> = func.tables.get(&(f + 0x2f)).expect("the jump's table").iter().copied().collect();
@@ -5122,7 +5151,7 @@ mod tests {
         Image { bits: 64, base, entry: f, sections: vec![(f, text, n)], raw: vec![0x400], dirs: vec![(0, 0); 16], stack_reserve: 1 << 20,
             fixed: false, orig_base: base, text: vec![(f, f + text_end)], pdata, unwind, imports: Vec::new(), relocs: Vec::new(), size: 0x2000,
             is_dll: false, exports: Vec::new(), ranges: vec![(base, base + 0x2000)], elf: false, seeds: Vec::new(),
-            jumps: BTreeMap::new(), ordered: BTreeSet::new(), ps5: false, patched: BTreeSet::new(), reloc_values: Vec::new(), dos: false,
+            jumps: BTreeMap::new(), ordered: BTreeSet::new(), ps5: false, patched: BTreeSet::new(), variants: BTreeMap::new(), reloc_values: Vec::new(), dos: false,
             dos_fixups: Vec::new(), dos_stack: 0 }
     }
     /// A function of two parts at RVA 0x1000, as MSVC splits one: `code` (at most 0x100 bytes), the first part up to

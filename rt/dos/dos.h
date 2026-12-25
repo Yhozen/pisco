@@ -63,6 +63,7 @@ extern u64 dos_ticks;                      // the PIT's channel 0 interrupts so 
 // ---- the VGA (vga.c) ----
 void dos_vga_set_mode(u32 mode);
 u32 dos_vga_mode(void);
+void dos_vbe(Cpu *c, RealRegs *r, u32 info);   // the VESA BIOS extensions, int 10h AH=4Fh; info: ES:(E)DI, linear
 u32 dos_vga_in(u16 port);
 void dos_vga_out(u16 port, u8 v);
 void dos_vga_present(void);                // the frame as it is now in video memory, to the page
@@ -74,6 +75,7 @@ void dos_mouse_poll(void);
 
 // ---- files (int21.c) ----
 void dos_files_init(void);
+extern char dos_home[80];                 // the app's folder on C: ("\DUKE3D")
 void dos_path(const char *in, char *out, size_t cap);   // a DOS path -> the app's file system's (vfs.h)
 
 // ---- sound (sb.c) ----

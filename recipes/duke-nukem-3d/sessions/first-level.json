@@ -1,0 +1,11 @@
+{ "schema": 1, "app": "duke-nukem-3d",
+  "about": "the title, the menu, a new game on the first level: walks, turns by key and by mouse, shoots; saves, loads and quits",
+  "steps": [ {"wait": 9000}, {"shot": "logo"}, {"wait": 2000}, {"key": "space", "ms": 100}, {"wait": 4500}, {"shot": "title"}, {"wait": 500}, {"key": "space", "ms": 100},
+             {"wait": 4000}, {"shot": "episode"}, {"key": "enter", "ms": 150}, {"wait": 1500}, {"shot": "skill"}, {"key": "enter", "ms": 150},
+             {"wait": 1500}, {"key": "enter", "ms": 150}, {"wait": 5000}, {"shot": "level"},
+             {"key": "w", "ms": 2000}, {"key": "KP_4", "ms": 800}, {"key": "w", "ms": 1500}, {"button": "left", "down": true}, {"wait": 500},
+             {"button": "left", "down": false}, {"wait": 1000}, {"move": [300, 0], "ms": 600}, {"wait": 500}, {"shot": "roof"},
+             {"key": "F2", "ms": 100}, {"wait": 1500}, {"key": "enter", "ms": 150}, {"wait": 1000}, {"key": "a", "ms": 80}, {"wait": 200},
+             {"key": "enter", "ms": 150}, {"wait": 2500}, {"key": "w", "ms": 800}, {"key": "F3", "ms": 100}, {"wait": 1500},
+             {"key": "enter", "ms": 150}, {"wait": 1500}, {"key": "y", "ms": 150}, {"wait": 3000}, {"shot": "loaded"},
+             {"key": "F10", "ms": 100}, {"wait": 1500}, {"key": "y", "ms": 150}, {"wait": 2500}, {"shot": "quit"}, {"wait": 500} ] }

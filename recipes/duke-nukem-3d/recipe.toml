@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Duke Nukem 3D: Atomic Edition (1996, 3D Realms), the DOS game that Duke Nukem 3D: Megaton Edition (Steam app 225140)
+# ships beside its own engine, in gameroot/classic (docs/duke-nukem-3d.md). Its program, DUKE3D.EXE (Watcom C bound to
+# DOS/4GW), is lifted. Megaton's own bin/duke3d.exe is not this recipe's: it does not start without Steam's client.
+# Nothing of the game is in the repository.
+schema = 1
+name = "duke-nukem-3d"
+from = "base/dos:1"
+
+[about]
+display_name = "Duke Nukem 3D: Atomic Edition"
+version = "1.5"
+revision = 1
+notes = "The DOS game in Steam's Megaton Edition: its DUKE3D.EXE has sha256 cbcb71b33df0b7ac477746f787a6d5d7e2910a35b257f27a6e4a96b60de83f70"
+
+[[input]]
+# Megaton's classic folder, as it is. Its DUKE3D.CFG asks for 800x600 (VESA), a Sound Blaster at 220h, IRQ 5, DMA 1, and
+# WASD. Not pinned: the DOSBox that Megaton runs writes the player's saved games and settings into the same folder
+id = "folder"
+kind = "folder"
+file = "classic"
+unpinned = "Megaton's classic folder, which holds the player's saved games and settings as well as the game"
+where = "your own copy of Duke Nukem 3D: Megaton Edition on Steam (app 225140): gameroot/classic in the game's folder under steamapps/common. pisco finds it in Steam's libraries itself (pisco steam), or is told: --input folder=<that folder>"
+steam = { app = 225140, path = "gameroot/classic" }
+
+[[extract]]
+kind = "folder"
+input = "folder"
+app = 'C:\DUKE3D'
+
+[run]
+exe = 'C:\DUKE3D\DUKE3D.EXE'

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // DOS (int 21h) as a DOS extender passes it through for a 32-bit program: pointers are selector:offset with 32-bit
-// offsets (DS:EDX, ES:EDI). Files are the app's (rt/vfs.c): its folder is C:\DAGGER (and the CD's D:\DAGGER), what
-// it writes there is kept (the host's saves), the rest of C: and D: is empty. Handles 0-4 are the standard devices;
-// what is written to them goes to the log.
+// offsets (DS:EDX, ES:EDI). Files are the app's (rt/vfs.c): its folder on C: is where its image put its program (SW_EXE,
+// the recipe's run.exe; C:\DAGGER without one: a module run by itself), and the CD's on D: too. What it
+// writes there is kept (the host's saves), the rest of C: and D: is empty. Handles 0-4 are the standard devices; what is
+// written to them goes to the log.
 #include <time.h>
 #include "dos.h"
 #include "vfs.h"
@@ -11,13 +12,27 @@ const int vfs_writable_game = 1;   // the game's saves and settings, in its own 
 
 #define HANDLES 64
 static VFile *files[HANDLES];
-static char cwd[128] = "\\DAGGER";   // the current directory of drive C (the only one)
+static char *unwritten[HANDLES];   // the path of a file open for reading and writing that was not written yet (writing)
+char dos_home[80] = "\\DAGGER";       // the app's folder on drive C, upper case; "" when it is the root
+static char cwd[128];                // the current directory of drive C (the only one)
 static u32 dta = DTA_DEFAULT;
 static u16 last_error;
 
-void dos_files_init(void) {}
+void dos_files_init(void) {
+  const char *e = getenv("SW_EXE"), *end = e ? strrchr(e, '\\') : 0;
+  if (end && (e[0] | 32) == 'c' && e[1] == ':' && e[2] == '\\' && (size_t)(end - e) < sizeof dos_home) {
+    size_t n = 0; for (const char *p = e + 2; p < end; p++) dos_home[n++] = (char)(*p >= 'a' && *p <= 'z' ? *p - 32 : *p);
+    dos_home[n] = 0;
+  }
+  snprintf(cwd, sizeof cwd, "%s", dos_home);
+}
+// what is left of a path from the root of C: below the app's folder ("" or "\..."), or 0: it is not in it
+static const char *below_home(const char *path) {
+  size_t n = strlen(dos_home);
+  return !strncmp(path, dos_home, n) && (!path[n] || path[n] == '\\') ? path + n : 0;
+}
 
-// "C:\DAGGER\ARENA2\X.BSA", "ARENA2\X.BSA", "..\DAGGER\Z.CFG" -> "g:/arena2/x.bsa" (the app's folder), else "c:/..."
+// (in C:\DAGGER) "C:\DAGGER\ARENA2\X.BSA", "ARENA2\X.BSA", "..\DAGGER\Z.CFG" -> "g:/arena2/x.bsa" (the app's folder), else "c:/..."
 void dos_path(const char *in, char *out, size_t cap) {
   char full[300]; const char *p = in;
   if (p[0] && p[1] == ':') p += 2;
@@ -36,7 +51,8 @@ void dos_path(const char *in, char *out, size_t cap) {
     s = e;
   }
   norm[n] = 0;
-  if (!strncmp(norm, "\\DAGGER", 7) && (!norm[7] || norm[7] == '\\')) snprintf(out, cap, "g:%s", norm[7] ? norm + 7 : "\\");
+  const char *below = below_home(norm);
+  if (below) snprintf(out, cap, "g:%s", *below ? below : "\\");
   else snprintf(out, cap, "c:%s", n ? norm : "\\");
 }
 
@@ -51,12 +67,24 @@ static int open_file(const char *dos, u32 access, u32 disposition, u16 *err) {
   char p[300]; dos_path(dos, p, sizeof p);
   int h = 5; while (h < HANDLES && files[h]) h++;
   if (h == HANDLES) { *err = 4; return -1; }
-  u32 e = 0; VFile *v = vfs_open(p, access, disposition, &e);
+  // An existing file opened for reading and writing is only read until its first write (writing): a file open for
+  // writing is copied, and kept with the player's own when it is closed, and Build opens its 44 MB of data so
+  int both = disposition == 3 && access == 0xC0000000u;
+  u32 e = 0; VFile *v = vfs_open(p, both ? 0x80000000u : access, disposition, &e);
   if (!v) { *err = e == 3 ? 3 : e == 5 ? 5 : 2; DOS_LOG("dos: open %s (%s): not found", dos, p); return -1; }
   if (vfs_is_dir(v)) { vfs_close(v); *err = 5; return -1; }
-  files[h] = v;
+  files[h] = v; unwritten[h] = both ? strdup(p) : 0;
   DOS_LOG("dos: open %s -> %d (%llu bytes)", p, h, vfs_size(v));
   return h;
+}
+
+// a handle that is about to be written: open for it now, at the same place
+static VFile *writing(int h) {
+  if (!unwritten[h]) return files[h];
+  u32 e = 0; VFile *v = vfs_open(unwritten[h], 0xC0000000u, 3, &e); if (!v) return 0;
+  *vfs_pos(v) = *vfs_pos(files[h]); vfs_close(files[h]); files[h] = v;
+  free(unwritten[h]); unwritten[h] = 0;
+  return v;
 }
 
 // ---- find first / next: the DTA holds our state (the match list's index) in its reserved bytes ----
@@ -137,7 +165,7 @@ void dos_int21(Cpu *c, Flags *f) {
     char tmp[300]; if (d[0] && d[1] == ':') d += 2;
     if (*d == '\\' || *d == '/') snprintf(tmp, sizeof tmp, "%s", d); else snprintf(tmp, sizeof tmp, "%s\\%s", cwd, d);
     char g[300]; dos_path(tmp, g, sizeof g);   // (normalised, as g:\... or c:\...)
-    if (!strncmp(g, "g:", 2)) snprintf(cwd, sizeof cwd, "\\DAGGER%s", strcmp(g + 2, "\\") ? g + 2 : ""); else snprintf(cwd, sizeof cwd, "%s", strcmp(g + 2, "\\") ? g + 2 : "");
+    if (!strncmp(g, "g:", 2)) snprintf(cwd, sizeof cwd, "%s%s", dos_home, strcmp(g + 2, "\\") ? g + 2 : ""); else snprintf(cwd, sizeof cwd, "%s", strcmp(g + 2, "\\") ? g + 2 : "");
     for (char *q = cwd; *q; q++) if (*q >= 'a' && *q <= 'z') *q -= 32;
     return;
   }
@@ -148,7 +176,7 @@ void dos_int21(Cpu *c, Flags *f) {
   case 0x6C: { u16 e = 0; u32 bx = (u16)R[RBX], dx = (u16)R[RDX]; u32 acc = (bx & 3) == 0 ? 0x80000000u : (bx & 3) == 1 ? 0x40000000u : 0xC0000000u;
     u32 disp = (dx & 0x10) ? ((dx & 3) == 1 ? 4 : (dx & 3) == 2 ? 2 : 1) : ((dx & 3) == 1 ? 3 : 5);
     int h = open_file(gstr(DSX(RSI)), acc, disp, &e); if (h < 0) fail(c, f, e); else { set_ax(c, (u32)h); R[RCX] = (R[RCX] & ~0xFFFFull) | 1; } return; }
-  case 0x3E: { u16 h = (u16)R[RBX]; if (h < 5) return; if (h >= HANDLES || !files[h]) { fail(c, f, 6); return; } vfs_close(files[h]); files[h] = 0; return; }
+  case 0x3E: { u16 h = (u16)R[RBX]; if (h < 5) return; if (h >= HANDLES || !files[h]) { fail(c, f, 6); return; } vfs_close(files[h]); files[h] = 0; free(unwritten[h]); unwritten[h] = 0; return; }
   case 0x3F: {
     u16 h = (u16)R[RBX]; u32 n = (u32)R[RCX], dst = DSX(RDX);
     if (h < 5) { R[RAX] = 0; return; }   // standard input: nothing
@@ -161,8 +189,9 @@ void dos_int21(Cpu *c, Flags *f) {
     if (h == 1 || h == 2) { if (n) host_log(gstr(src), n); R[RAX] = n; return; }
     if (h < 5) { R[RAX] = n; return; }
     if (h >= HANDLES || !files[h]) { fail(c, f, 6); return; }
-    if (!n) { vfs_truncate(files[h], *vfs_pos(files[h])); R[RAX] = 0; return; }
-    s64 put = vfs_write(files[h], gstr(src), n); if (put < 0) { fail(c, f, 5); return; }
+    VFile *v = writing(h); if (!v) { fail(c, f, 5); return; }
+    if (!n) { vfs_truncate(v, *vfs_pos(v)); R[RAX] = 0; return; }
+    s64 put = vfs_write(v, gstr(src), n); if (put < 0) { fail(c, f, 5); return; }
     R[RAX] = (u32)put; return;
   }
   case 0x41: { char p[300]; dos_path(gstr(DSX(RDX)), p, sizeof p); if (vfs_remove(p, 0)) fail(c, f, 2); return; }

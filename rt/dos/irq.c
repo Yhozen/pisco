@@ -25,6 +25,7 @@ void dos_irq_init(void) { for (int i = 0; i < 256; i++) { dos_pm_vec[i].sel = SE
 
 void rt_cli(Cpu *c) { (void)c; dos_if = 0; }
 void rt_sti(Cpu *c) { (void)c; dos_if = 1; }
+int rt_if(Cpu *c) { (void)c; return dos_if != 0; }
 
 // ---- the keyboard controller ----
 static u8 kq[256]; static u32 kq_head, kq_tail; static u8 port60;

@@ -4,6 +4,9 @@
 // program (kept, mostly unused). The picture is what video memory holds: at 60 frames a second of the app's clock
 // (and when the program ends) it goes to the page through the palette as an RGBA texture, as rt/ps5/videoout.c sends
 // a PS5 app's frame buffer.
+// And a VESA BIOS of version 2.0 (int 10h AH=4Fh): the 256-colour modes from 640x400 to 1280x1024, with a linear frame
+// buffer of 4 MiB in the program's memory (its physical address is its linear one: DPMI 0800h maps it where it is). No
+// banks at 0xA0000: each mode says it is not windowed. The buffer is taken when a mode's information is first asked for.
 #include "dos.h"
 #include "gpu_ring.h"
 HOST("frame_dump") void host_frame_dump(u32 pixels, u32 width, u32 height, u32 frame);
@@ -16,12 +19,14 @@ static u8 seq_i, seq[8], gc_i, gc[16], crtc_i, crtc[32], attr_i, attr_flip, misc
 static u32 status_reads;
 static u64 frames, next_frame_us;
 static u32 texture, tex_w, tex_h;
-static u8 *rgba;
+static u8 *rgba; static u32 rgba_size;
+static u32 vbe_mode, vbe_pitch, vbe_start;   // the VBE mode set (0: none), its bytes a line, and where in the buffer the picture starts
+static u32 lfb;
 
 static const u8 ega[16][3] = { {0,0,0},{0,0,42},{0,42,0},{0,42,42},{42,0,0},{42,0,42},{42,21,0},{42,42,42},{21,21,21},{21,21,63},{21,63,21},{21,63,63},{63,21,21},{63,21,63},{63,63,21},{63,63,63} };
 u32 dos_vga_mode(void) { return mode; }
 void dos_vga_set_mode(u32 m) {
-  int keep = m & 0x80; m &= 0x7F;
+  int keep = m & 0x80; m &= 0x7F; vbe_mode = 0;
   mode = m; M8(BDA(0x49)) = (u8)m;
   for (int i = 0; i < 16; i++) memcpy(dos_pal[i], ega[i], 3);
   for (int i = 16; i < 32; i++) dos_pal[i][0] = dos_pal[i][1] = dos_pal[i][2] = (u8)((i - 16) * 63 / 15);
@@ -29,6 +34,79 @@ void dos_vga_set_mode(u32 m) {
   else { width = 640; height = 400; if (!keep) for (u32 i = 0; i < 80 * 25; i++) M16(0xB8000 + 2 * i) = 0x0720; M16(BDA(0x4A)) = 80; }
   seq[4] = m == 0x13 ? 0x0E : 0x02;
   DOS_LOG("dos: video mode 0x%x", m);
+}
+
+// ---- the VESA BIOS extensions ----
+#define LFB_SIZE (4u << 20)
+static const u16 vbe_modes[][3] = { {0x100, 640, 400}, {0x101, 640, 480}, {0x103, 800, 600}, {0x105, 1024, 768}, {0x107, 1280, 1024} };
+#define VBE_MODES (sizeof vbe_modes / sizeof vbe_modes[0])
+static u32 lfb_at(void) { if (!lfb && !(lfb = (u32)rt_valloc(LFB_SIZE, 0x10000))) rt_fatal("dos: no memory for the video card's %u bytes", LFB_SIZE); return lfb; }
+void dos_vbe(Cpu *c, RealRegs *r, u32 info) {
+  (void)c;
+  #define AX(v) (r->eax = (r->eax & ~0xFFFFu) | (v))
+  #define LOW(reg, v) (r->reg = (r->reg & ~0xFFFFu) | (u16)(v))
+  u8 fn = (u8)r->eax, sub = (u8)r->ebx;
+  DOS_LOG("dos: VBE function 0x%02x (bx 0x%x, cx 0x%x, dx 0x%x)", fn, r->ebx & 0xFFFF, r->ecx & 0xFFFF, r->edx & 0xFFFF);
+  u32 at = VBE_MODES;   // the mode a function names
+  if (fn == 1 || fn == 2) for (at = 0; at < VBE_MODES && vbe_modes[at][0] != ((fn == 1 ? r->ecx : r->ebx) & 0x1FF); at++) {}
+  AX(0x004F);
+  switch (fn) {
+  case 0x00: {   // the card: 512 bytes for a program that says VBE2, else 256; the list of modes in the block itself
+    int v2 = M32(info) == 0x32454256;
+    memset((void *)GP(info), 0, v2 ? 512 : 256);
+    memcpy((void *)GP(info), "VESA", 4); M16(info + 4) = 0x0200;
+    // (real-mode pointers, segment:offset: the block is below 1 MiB, as a program that asks through DPMI 0300h has it)
+    #define FAR(p) ((((p) >> 4) << 16) | ((p) & 15))
+    M32(info + 6) = FAR(info + 0x60); strcpy((char *)GP(info + 0x60), "PISCO");
+    M32(info + 0x0E) = FAR(info + 0x22);
+    for (u32 i = 0; i < VBE_MODES; i++) M16(info + 0x22 + 2 * i) = vbe_modes[i][0];
+    M16(info + 0x22 + 2 * VBE_MODES) = 0xFFFF;
+    M16(info + 0x12) = LFB_SIZE >> 16;
+    if (v2) { M16(info + 0x14) = 0x0100; M32(info + 0x16) = M32(info + 0x1A) = M32(info + 0x1E) = FAR(info + 0x60); }
+    return;
+  }
+  case 0x01: {
+    if (at == VBE_MODES) break;
+    u32 w = vbe_modes[at][1], h = vbe_modes[at][2];
+    memset((void *)GP(info), 0, 256);
+    M16(info) = 0x00DB;           // supported, its fields below are there, colour, graphics, not windowed (bit 6), linear (bit 7)
+    M16(info + 0x10) = (u16)w; M16(info + 0x12) = (u16)w; M16(info + 0x14) = (u16)h; M8(info + 0x16) = 8; M8(info + 0x17) = 16;
+    M8(info + 0x18) = 1; M8(info + 0x19) = 8; M8(info + 0x1A) = 1; M8(info + 0x1B) = 4;   // one plane, 8 bits, packed pixels
+    M8(info + 0x1D) = (u8)(LFB_SIZE / (w * h) - 1); M8(info + 0x1E) = 1;
+    M32(info + 0x28) = lfb_at();
+    return;
+  }
+  case 0x02: {
+    u32 m = r->ebx & 0xFFFF;
+    if ((m & 0x1FF) < 0x100) { dos_vga_set_mode((m & 0x7F) | (m >> 8 & 0x80)); return; }
+    if (at == VBE_MODES || !(m & 0x4000)) break;   // (bit 14: the linear buffer; there is no other)
+    vbe_mode = m & 0x1FF; mode = 0; width = vbe_pitch = vbe_modes[at][1]; height = vbe_modes[at][2]; vbe_start = 0;
+    if (!(m & 0x8000)) memset((void *)GP(lfb_at()), 0, LFB_SIZE); else lfb_at();
+    rt_log("dos: VBE mode 0x%x, %ux%u", vbe_mode, width, height);
+    return;
+  }
+  case 0x03: LOW(ebx, vbe_mode ? vbe_mode | 0x4000 : mode); return;
+  case 0x06:   // the length of a line: 0 set in pixels, 2 in bytes (the same here), 1 get, 3 the longest
+    if (!vbe_mode) break;
+    if (sub == 0 || sub == 2) { u32 n = ((r->ecx & 0xFFFF) + 7) & ~7u; if (n < width || n * height > LFB_SIZE) break; vbe_pitch = n; }
+    { u32 n = sub == 3 ? LFB_SIZE / height & ~7u : vbe_pitch, lines = LFB_SIZE / n; LOW(ebx, n); LOW(ecx, n); LOW(edx, lines > 0xFFFF ? 0xFFFF : lines); }
+    return;
+  case 0x07: {   // where the picture starts: BL 0 or 80h (in the vertical retrace) set, 1 get
+    if (!vbe_mode) break;
+    if ((sub & 0x7F) == 1) { LOW(ebx, 0); LOW(ecx, vbe_start % vbe_pitch); LOW(edx, vbe_start / vbe_pitch); return; }
+    u32 s = (r->edx & 0xFFFF) * vbe_pitch + (r->ecx & 0xFFFF);
+    if (s + (height - 1) * vbe_pitch + width > LFB_SIZE) break;
+    vbe_start = s; return;
+  }
+  case 0x08: LOW(ebx, 0x0600); return;   // the palette's width: 6 bits a colour, and no more
+  case 0x09: {   // the palette: BL 0 or 80h set, 1 get; CX colours from DX, each blue, green, red, a byte unused
+    u32 n = r->ecx & 0xFFFF, first = r->edx & 0xFFFF; if (first + n > 256) break;
+    if ((sub & 0x7F) > 1) break;
+    for (u32 i = 0; i < n; i++) for (u32 j = 0; j < 3; j++) { if (sub == 1) M8(info + 4 * i + j) = dos_pal[first + i][2 - j]; else dos_pal[first + i][2 - j] = M8(info + 4 * i + j) & 63; }
+    return;
+  }
+  }
+  AX(0x014F);   // (the function is there, and failed; 04h's state, 05h's banks and 0Ah's protected-mode entries are not)
 }
 
 u32 dos_vga_in(u16 port) {
@@ -78,17 +156,20 @@ static void text_picture(void) {
 }
 static u32 shot_every = ~0u;
 void dos_vga_present(void) {
-  if (!rgba) rgba = malloc(640 * 400 * 4);
-  if (mode == 0x13) {
+  if (rgba_size < width * height * 4) { free(rgba); rgba = malloc(rgba_size = width * height * 4); }
+  if (mode == 0x13 || vbe_mode) {
     u32 lut[256];
     for (int i = 0; i < 256; i++) { const u8 *p = dos_pal[i]; lut[i] = (u32)(p[0] * 255 / 63) | (u32)(p[1] * 255 / 63) << 8 | (u32)(p[2] * 255 / 63) << 16 | 0xFF000000u; }
-    const u8 *src = (const u8 *)GP(0xA0000); u32 *dst = (u32 *)rgba;
-    for (u32 i = 0; i < 320 * 200; i++) dst[i] = lut[src[i]];
+    const u8 *src = (const u8 *)GP(vbe_mode ? lfb + vbe_start : 0xA0000); u32 *dst = (u32 *)rgba, pitch = vbe_mode ? vbe_pitch : 320;
+    for (u32 y = 0; y < height; y++, src += pitch, dst += width) for (u32 x = 0; x < width; x++) dst[x] = lut[src[x]];
   } else text_picture();
-  // the picture is always 640x400, as a VGA shows mode 13h (each pixel doubled across and its lines scanned twice):
-  // one size for the page's canvas and a recording, whatever the mode
-  if (texture == 0) {
-    texture = 0x7001; tex_w = 640; tex_h = 400;
+  // the picture is 640x400, as a VGA shows mode 13h (each pixel doubled across and its lines scanned twice), so that
+  // text and mode 13h are one size on the page's canvas and in a recording; a VBE mode's is its own size
+  u32 want_w = vbe_mode ? width : 640, want_h = vbe_mode ? height : 400;
+  if (texture == 0 || tex_w != want_w || tex_h != want_h) {
+    static u32 made;
+    if (texture) rt_gpu_rec_words(GPU_R_DESTROY, &texture, 1);
+    texture = 0x7001 + made++; tex_w = want_w; tex_h = want_h;
     u32 w[14] = { texture, 2, 28, tex_w, 0, tex_h, 1, 1, 1, 0, 0, 0, 0, 0 };   // a 2D RGBA8 texture (DXGI_FORMAT_R8G8B8A8_UNORM)
     rt_gpu_rec_words(GPU_R_RESOURCE, w, 14);
   }
@@ -104,7 +185,7 @@ void dos_vga_present(void) {
   rt_gpu_present(texture, ++frames, 1);
   static int dump_raw = -1; static u32 max_frames;
   if (dump_raw < 0) { const char *d = getenv("SW_DUMP_RAW"), *m = getenv("SW_MAX_FRAMES"); dump_raw = d && *d; max_frames = m && *m ? (u32)atoi(m) : 0; }
-  if (dump_raw && mode == 0x13) host_frame_dump((u32)(uptr)rgba, width, height, (u32)frames);
+  if (dump_raw && (mode == 0x13 || vbe_mode)) host_frame_dump((u32)(uptr)rgba, width, height, (u32)frames);
   if (shot_every == ~0u) { const char *e = getenv("SW_SHOT_EVERY"); shot_every = e ? (u32)atoi(e) : 0; }
   if (shot_every && frames % shot_every == 0) {
     char text[64]; int n = snprintf(text, sizeof text, "shot flip-%05llu", frames);

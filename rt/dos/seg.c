@@ -2,7 +2,7 @@
 // Selectors: the local descriptor table of a flat DOS program. Its code and data selectors have base 0 and a limit
 // of 4 GiB; the PSP's, the environment's and those DPMI makes (0000h, 0002h, 0100h) have bases of their own, which
 // the lifted code adds where a segment register is used (crates/lifter's dos_seg: ES, FS, GS, and DS in the
-// functions that load it). Only bases and limits are kept: no protection is checked.
+// functions that load it). SS's is in ESP, which is kept linear. Only bases and limits are kept: no protection is checked.
 #include "dos.h"
 
 Desc dos_desc[DESCS];
@@ -32,10 +32,11 @@ void rt_wseg(Cpu *c, unsigned seg, u16 sel) {
   if (seg > 5) return;
   c->sel[seg] = sel;
   u32 base = (sel >> 3) < DESCS ? dos_desc[sel >> 3].base : 0;
+  if (seg == 2) R[RSP] = (u32)(R[RSP] - c->sb[2] + base);   // (ESP is linear: the same offset in the new segment)
   c->sb[seg] = base;
   if (seg == 4) c->fs_base = base;
   if (seg == 5) c->gs_base = base;
-  if (base && (seg == 2 || seg == 1)) rt_log("dos: %s loaded with selector 0x%x, base 0x%x (not modelled: SS and CS are flat)", seg == 2 ? "SS" : "CS", sel, base);
+  if (base && seg == 1) rt_log("dos: CS loaded with selector 0x%x, base 0x%x (not modelled: CS is flat)", sel, base);
 }
 u16 rt_rseg(Cpu *c, unsigned seg) { return seg > 5 ? 0 : c->sel[seg]; }
 

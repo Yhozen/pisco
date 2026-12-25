@@ -33,7 +33,7 @@ void dos_int10(Cpu *c, RealRegs *r, int pm) {
   case 0x11: if (AL(r) == 0x30) { LO16(r->ecx, 16); LO8(r->edx, 24); r->es = 0xC000; LO16(r->ebp, 0); } return;
   case 0x12: if ((u8)r->ebx == 0x10) { LO16(r->ebx, 0x0003); LO16(r->ecx, 0x0009); } return;   // EGA+: colour, 256 KiB
   case 0x1A: if (AL(r) == 0) { LO8(r->eax, 0x1A); LO16(r->ebx, 0x0008); } return;               // a VGA with a colour monitor
-  case 0x4F: LO16(r->eax, 0x014F); return;   // no VESA BIOS extensions
+  case 0x4F: dos_vbe(c, r, ptr(c, r, pm, r->es, pm ? r->edi : (u16)r->edi)); return;
   }
   DOS_LOG("dos: int 10h ax=0x%04x is not answered", r->eax & 0xFFFF);
 }

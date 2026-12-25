@@ -59,6 +59,10 @@ void rt_call(Cpu *c, u64 t) { (void)c; (void)t; siglongjmp(stop, 3); }
 void rt_dispatch(Cpu *c, u64 t) { (void)c; (void)t; siglongjmp(stop, 3); }
 static int dos_resume;
 #ifdef GUEST_DOS
+// (pushfd and popfd of a DOS program carry the interrupt flag, which is the runtime's: set, as in a user's program here)
+void rt_cli(Cpu *c) { (void)c; }
+void rt_sti(Cpu *c) { (void)c; }
+int rt_if(Cpu *c) { (void)c; return 1; }
 // what the lifted C of a DOS program calls here: a divide error stops it as rt_trap does (the runtime's sends it to
 // the program's handler), or, with dos_resume, comes back as a handler that resumes after the instruction does
 // (Daggerfall's): then the lifted C must go on with the registers and flags as they were before the division. A

@@ -92,8 +92,8 @@ static void low_memory(int argc, char **argv) {
   u32 e = ENV_LINEAR;
   memcpy((void *)GP(e), env, sizeof env - 1); e += sizeof env - 1;
   M16(e) = 1; e += 2;
-  char full[80]; const char *base = strrchr(dos_exe, '/'); base = base ? base + 1 : dos_exe;
-  snprintf(full, sizeof full, "C:\\DAGGER\\%s", base);
+  char full[160]; const char *base = strrchr(dos_exe, '/'); base = base ? base + 1 : dos_exe;
+  snprintf(full, sizeof full, "C:%s\\%s", dos_home, base);
   for (char *q = full; *q; q++) if (*q >= 'a' && *q <= 'z') *q -= 32;
   strcpy((char *)GP(e), full);
 }
@@ -110,11 +110,11 @@ int main(int argc, char **argv) {
   dos_exe = m->name;
   load(m);
   dos_smc_init();
+  dos_files_init();
   low_memory(argc, argv);
   Cpu *c = &cpu;
   dos_seg_init(c);
   dos_irq_init();
-  dos_files_init();
   dos_sb_init();
   dos_vga_set_mode(3);
   R[RSP] = rt_dos_stack;

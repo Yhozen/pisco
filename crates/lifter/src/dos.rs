@@ -15,15 +15,32 @@ pub const DOS_SHIFT: u64 = 0x10_0000;
 pub const SEL_CODE: u64 = 0x08;
 pub const SEL_DATA: u64 = 0x10;
 
-pub fn is_le(data: &[u8]) -> bool {
-    if data.len() < 0x40 || !data.starts_with(b"MZ") { return false; }
-    let o = u32::from_le_bytes(data[0x3C..0x40].try_into().unwrap()) as usize;
-    data.get(o..o + 4).is_some_and(|s| s == b"LE\0\0")
+/// Where the LE program starts in the file: its own MZ header, which its data pages count from. 0 for a program behind
+/// a stub; after the extender for one it is bound to (DOS/4GW Professional: Duke Nukem 3D): the extender's MZ image,
+/// then its modules (`BW`, DOS/16M's format), each naming the place of the next one at 0x1C, the last the program.
+pub fn le_start(data: &[u8]) -> Option<usize> {
+    let u16at = |p: usize| data.get(p..p.checked_add(2)?).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize);
+    let u32at = |p: usize| data.get(p..p.checked_add(4)?).map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize);
+    let le = |mz: usize| -> Option<bool> { let o = mz.checked_add(u32at(mz.checked_add(0x3C)?)?)?; Some(data.get(o..o.checked_add(4)?)? == b"LE\0\0") };
+    if !data.starts_with(b"MZ") { return None; }
+    if le(0) == Some(true) { return Some(0); }
+    // the end of the extender's MZ image: its 512-byte pages, and the bytes used of the last (0: all of it)
+    let (last, pages) = (u16at(2)?, u16at(4)?);
+    let mut at = if last == 0 { pages * 512 } else { pages.checked_sub(1)? * 512 + last };
+    loop {
+        match data.get(at..at.checked_add(2)?)? {
+            b"MZ" => return if le(at) == Some(true) { Some(at) } else { None },
+            b"BW" => { let next = u32at(at + 0x1C)?; if next <= at { return None; } at = next; }
+            _ => return None,
+        }
+    }
 }
 
 impl Image {
     pub fn from_le(data: &[u8]) -> Result<Image, String> {
         DOS.with(|d| d.set(true)); // (what `odd` takes for code here)
+        let start = le_start(data).ok_or("not an LE program")?;
+        let data = &data[start..];
         let o = u32::from_le_bytes(data[0x3C..0x40].try_into().unwrap()) as usize;
         let u8at = |p: usize| -> Result<u8, String> { data.get(p).copied().ok_or_else(|| "the file ends early".to_string()) };
         let u16at = |p: usize| -> Result<u16, String> { data.get(p..p + 2).map(|b| u16::from_le_bytes([b[0], b[1]])).ok_or_else(|| "the file ends early".to_string()) };
@@ -62,7 +79,7 @@ impl Image {
             }
             bytes.truncate(vsize as usize);
             sections.push((va + DOS_SHIFT, bytes, vsize.max(1)));
-            raw.push(file_start.unwrap_or(0) as u64);
+            raw.push((start + file_start.unwrap_or(0)) as u64);
             if fl & 4 != 0 { text.push((va + DOS_SHIFT, va + DOS_SHIFT + vsize)); }
         }
         let obj_va = |n: usize| -> Result<u64, String> { objs.get(n.wrapping_sub(1)).map(|o| o.0 + DOS_SHIFT).ok_or_else(|| format!("a fixup to object {n}, which is not there")) };
@@ -117,7 +134,7 @@ impl Image {
         let entry = obj_va(eip_obj)? + eip as u64;
         let mut img = Image { bits: 32, base, entry, sections, text, pdata: BTreeMap::new(), unwind: BTreeMap::new(), imports: Vec::new(), relocs: Vec::new(), raw, orig_base: base,
             dirs: Vec::new(), stack_reserve: 1 << 20, fixed: true, size, is_dll: false, exports: Vec::new(), ranges: vec![(base, base + size)], elf: false, seeds: Vec::new(), jumps: BTreeMap::new(), ordered: BTreeSet::new(),
-            ps5: false, patched: BTreeSet::new(), reloc_values: Vec::new(), dos: true, dos_fixups: Vec::new(), dos_stack: obj_va(esp_obj)? + esp as u64 };
+            ps5: false, patched: BTreeSet::new(), variants: BTreeMap::new(), reloc_values: Vec::new(), dos: true, dos_fixups: Vec::new(), dos_stack: obj_va(esp_obj)? + esp as u64 };
         for &(at, v, w) in &fixups {
             if let Some((a, d, _)) = img.sections.iter_mut().find(|(a, d, _)| at >= *a && at + u64::from(w) <= *a + d.len() as u64) {
                 let o = (at - *a) as usize;
@@ -182,6 +199,50 @@ impl Image {
             }
         }
         seen
+    }
+    /// Self-modifying code anywhere in the program, once its instructions are known (`known`: address -> instruction): a
+    /// store to a fixed address inside one of them (Build's renderer in Duke Nukem 3D sets its shift counts, masks,
+    /// strides and texture addresses so: `mov [machxbits+2], al`). In a displacement or an immediate it is a field, read
+    /// from memory where the instruction runs (`patched`). In another byte (Build's translucency picks which of two
+    /// registers is which by the ModRM byte) the values must be constants, and each gives a form of the instruction to
+    /// lift (`variants`).
+    pub fn patched_code(&mut self, known: &BTreeMap<u64, Instruction>) {
+        use iced_x86::Mnemonic as M;
+        let (mut fields, mut bytes, mut unknown) = (0, 0, 0);
+        for (&ip, i) in known {
+            if i.op_count() == 0 || i.op0_kind() != OpKind::Memory || i.memory_base() != Register::None || i.memory_index() != Register::None { continue; }
+            if !matches!(i.mnemonic(), M::Mov | M::Add | M::Sub | M::Xor | M::Or | M::And | M::Inc | M::Dec | M::Neg | M::Not | M::Xchg) { continue; }
+            let (to, n) = (u64::from(i.memory_displacement32()), i.memory_size().size() as u64);
+            for at in to..to + n {
+                let Some((&s, t)) = known.range(..=at).next_back() else { continue };
+                if at >= t.next_ip() { continue; }
+                let Some((a, d, _)) = self.sections.iter().find(|(a, d, _)| s >= *a && s < *a + d.len() as u64) else { continue };
+                let (o, original) = ((s - *a) as usize, d[(at - *a) as usize]);
+                let mut dec = iced_x86::Decoder::with_ip(32, &d[o..], s, iced_x86::DecoderOptions::NONE);
+                let t = dec.decode();
+                let co = dec.get_constant_offsets(&t);
+                let inside = |off: usize, size: usize| size > 0 && at >= s + off as u64 && at < s + (off + size) as u64;
+                if co.has_displacement() && inside(co.displacement_offset(), co.displacement_size()) { fields += usize::from(self.patched.insert(s + co.displacement_offset() as u64)); }
+                else if co.has_immediate() && inside(co.immediate_offset(), co.immediate_size()) { fields += usize::from(self.patched.insert(s + co.immediate_offset() as u64)); }
+                else if i.mnemonic() == M::Mov && !matches!(i.op1_kind(), OpKind::Register) {
+                    let values = self.variants.entry(at).or_insert_with(|| { bytes += 1; [original].into() });
+                    values.insert((i.immediate(1) >> (8 * (at - to))) as u8);
+                } else { unknown += 1; eprintln!("dos: 0x{ip:x} ({i}) writes a byte of the instruction at 0x{s:x} ({t}) that is not known here"); }
+            }
+        }
+        // and a field whose address the program takes first (Apogee's mixer: `mov eax, offset field; mov [eax], ebx`): a
+        // fixup's value at the start of a displacement or an immediate. (One that is never written only costs the load)
+        let taken: BTreeSet<u64> = self.dos_fixups.iter().filter(|f| f.2 == 4).map(|f| f.1).collect();
+        for &at in &taken {
+            let Some((&s, t)) = known.range(..at).next_back() else { continue };
+            if at >= t.next_ip() { continue; }
+            let Some((a, d, _)) = self.sections.iter().find(|(a, d, _)| s >= *a && s < *a + d.len() as u64) else { continue };
+            let mut dec = iced_x86::Decoder::with_ip(32, &d[(s - *a) as usize..], s, iced_x86::DecoderOptions::NONE);
+            let t = dec.decode();
+            let co = dec.get_constant_offsets(&t);
+            if (co.has_displacement() && at == s + co.displacement_offset() as u64) || (co.has_immediate() && at == s + co.immediate_offset() as u64) { fields += usize::from(self.patched.insert(at)); }
+        }
+        if fields + bytes + unknown > 0 { eprintln!("self-modifying code: {fields} more fields the program writes over, {bytes} other bytes it sets to constants, {unknown} not known"); }
     }
     fn code_spans(&mut self, starts: &[u64], seen: BTreeMap<u64, u64>) {
         // the spans, joined across small gaps (alignment between routines)
@@ -264,6 +325,37 @@ impl Image {
         self.seeds.sort();
         self.seeds.dedup();
     }
+}
+
+/// A jump into a row of code stubs, each of 2^n bytes: `shl R8,n; ...; add R,base; jmp R`, the index a byte whose low
+/// bits the shift cleared (Build's mvlineasm4: which of four pixels to write, 16 stubs of 16 bytes). The stubs that are
+/// code, up to the byte's 256 >> n.
+pub(super) fn stub_jump(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruction) -> Option<Vec<u64>> {
+    use iced_x86::Mnemonic as M;
+    if jmp.op0_kind() != OpKind::Register { return None; }
+    let r = jmp.op0_register();
+    let mut prev = insns.range(..jmp.ip()).rev().map(|(_, i)| i);
+    let add = prev.next().filter(|i| i.next_ip() == jmp.ip() && i.mnemonic() == M::Add && i.op0_kind() == OpKind::Register && i.op0_register() == r && i.op1_kind() == OpKind::Immediate32)?;
+    let base = u64::from(add.immediate32());
+    if !img.is_code(base) { return None; }
+    let mut at = add.ip();
+    // (the shift is of the byte that ends as R's low one: R's own, or one a `mov` copies there)
+    let mut byte = match r { Register::EAX => Register::AL, Register::EBX => Register::BL, Register::ECX => Register::CL, Register::EDX => Register::DL, _ => return None };
+    for i in prev.take(8) {
+        if i.next_ip() != at || i.flow_control() != iced_x86::FlowControl::Next { return None; }
+        at = i.ip();
+        if i.op0_kind() != OpKind::Register || i.op0_register() != byte { continue; }
+        match i.mnemonic() {
+            M::Mov if i.op1_kind() == OpKind::Register => byte = i.op1_register(),
+            M::Shl if i.op1_kind() == OpKind::Immediate8 && (3..8).contains(&i.immediate8()) => {
+                let step = 1u64 << i.immediate8();
+                let stubs: Vec<u64> = (0..256 / step).map(|k| base + k * step).take_while(|&t| img.is_code(t) && img.bytes(t).is_some_and(|b| decodes_to_return(b, t))).collect();
+                return (stubs.len() > 1).then_some(stubs);
+            }
+            _ => return None,
+        }
+    }
+    None
 }
 
 /// Straight-line code from `ip` that reaches a return or a jump within 256 instructions, none of them invalid or one
@@ -389,8 +481,15 @@ pub(super) fn insn(i: &Instruction) -> Option<String> {
         M::Cli => "rt_cli(c);".into(),
         M::Sti => "rt_sti(c);".into(),
         M::Hlt => "rt_hlt(c);".into(),
+        // the flags hold the interrupt flag: `pushfd; cli` and a `popfd` later put it back as it was (Apogee's sound code)
+        M::Pushfd => "{u32 t=(eflags_get(c,&f)&~0x200u)|(u32)rt_if(c)<<9;PUSH32(t);}".into(),
+        M::Popfd => "{u32 t=POP32();eflags_set(c,&f,t);if(t&0x200u)rt_sti(c);else rt_cli(c);}".into(),
         M::Mov if sreg(0) => format!("rt_wseg(c,{},(u16){});", seg_index(i.op0_register()), rd(i, 1)),
         M::Mov if sreg(1) => wr(i, 0, &format!("rt_rseg(c,{})", seg_index(i.op_register(1)))),
+        // a stack of another selector (Apogee's sound driver gives its interrupt handler one: `mov ss,ax; mov esp,edx`): ESP
+        // is kept linear, so an offset the program loads gets SS's base (0 for the program's own stack; rt/dos/seg.c moves
+        // ESP when SS changes). EBP and ESP itself are linear already: `mov esp,ebp`
+        M::Mov if reg(0) && i.op0_register() == Register::ESP && !(reg(1) && i.op_register(1) == Register::EBP) => format!("R[RSP]=(u32)({}+(u32)c->sb[2]);", rd(i, 1)),
         M::Push if sreg(0) => format!("PUSH{b}(rt_rseg(c,{}));", seg_index(i.op_register(0)), b = slot * 8),
         M::Pop if sreg(0) => format!("{{u32 t=POP{b}();rt_wseg(c,{},(u16)t);}}", seg_index(i.op_register(0)), b = slot * 8),
         // a far pointer (offset, then selector) into a register and a segment register

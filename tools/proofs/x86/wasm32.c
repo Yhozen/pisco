@@ -26,6 +26,10 @@ void rt_unimpl(u64 addr) { (void)addr; longjmp(stop, 3); }
 void rt_call(Cpu *c, u64 t) { (void)c; (void)t; longjmp(stop, 3); }
 void rt_dispatch(Cpu *c, u64 t) { (void)c; (void)t; longjmp(stop, 3); }
 #ifdef GUEST_DOS
+// (the interrupt flag of pushfd and popfd: native32.c's)
+void rt_cli(Cpu *c) { (void)c; }
+void rt_sti(Cpu *c) { (void)c; }
+int rt_if(Cpu *c) { (void)c; return 1; }
 // as native32.c's
 static int dos_resume;
 void dos_divide_error(Cpu *c, u32 ip, u32 next) { (void)c; (void)ip; (void)next; if (!dos_resume) longjmp(stop, 2); }

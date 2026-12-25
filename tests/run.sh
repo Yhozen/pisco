@@ -270,7 +270,7 @@
 #            the Tomb Raider's start needed: descriptors that share a file (_dup2), stderr reopened (freopen),
 #            _sprintf_p, _strlwr, swscanf, _beginthread, _access, _rmdir of a folder that holds a file, wcstok_s, _mbspbrk, _wcsnicmp, _wcsupr, _fdtest, _fdsign, strtold, set_terminate and terminate; its lines must be
 #            fixtures/ucrt/start.txt (the documentation's answers, checked by hand; not run under Wine)
-#   dos      two small LE programs in Node: a jump and fall-through into a separate lifted entry preserve the flags
+#   dos      ten small LE programs in Node: the flags into a separate lifted entry, IF, a stack of its own, VBE, code written over
 #   atari2600  tests/atari2600.sh: an Atari 2600 cartridge of our own (8 KB, E0 bank switching), made by the test,
 #            lifted and run in Node: its RAM holds the values its code works out (decimal arithmetic, a table of
 #            return addresses, an indirect indexed load, PHP's flags, a switched slice)
@@ -388,6 +388,9 @@
 #   daggerfall  Daggerfall from its recipe (recipes/daggerfall), when Steam's DAGGER folder is there (DAGGER, default
 #            ~/games/daggerfall/DAGGER) and its FALL.EXE is Steam's 1.07.213: built by pisco build, its config the
 #            spec's, and 900 frames (its logos and intro) run by pisco run on the virtual clock without a fault
+#   duke     Duke Nukem 3D: Atomic Edition from its recipe (recipes/duke-nukem-3d), when Megaton's classic folder is there
+#            (DUKE, default ~/games/duke/gameroot/classic) and its DUKE3D.EXE is Megaton's 1.5: built by pisco build, its
+#            config the spec's, and its session (a new game, a save, a load) played to its end by pisco run
 #   nd       Narbacular Drop, when the installed game is there (ND: its folder; default: the oracle's prefix):
 #            built with its recipe and run in strict mode. Its calls until it asks for Direct3D 9 must be the
 #            ones it makes under Wine (recipes/narbacular-drop/traces/start.txt). Then the menu-to-level session
@@ -1417,6 +1420,17 @@ daggerfall() {
   grep -q 'dos: 900 frames presented' $d/run.log || { echo "it stopped before 900 frames ($d/run.log)"; tail -3 $d/run.log; return 1; }
   echo "900 frames presented"
 }
+duke() {
+  local d=out/duke-image sha n
+  sha=$(sha256sum "$DUKE/DUKE3D.EXE" | cut -c1-64)
+  [ "$sha" = cbcb71b33df0b7ac477746f787a6d5d7e2910a35b257f27a6e4a96b60de83f70 ] || { echo "$DUKE/DUKE3D.EXE is not Megaton's 1.5 (sha256 $sha)"; return 1; }
+  image_of duke-nukem-3d $d --input folder="$DUKE" || return 1
+  SW_CLOCK=16667 SW_SESSION=recipes/duke-nukem-3d/sessions/first-level.json timeout 300 target/release/pisco run $d/image > $d/run.log 2>&1 || { echo "the session did not end well ($d/run.log)"; tail -3 $d/run.log; return 1; }
+  n=$(grep -c '^pisco: checkpoint ' $d/run.log)
+  grep -q '^pisco: session done' $d/run.log && [ "$n" = 8 ] || { echo "the session stopped early, $n of 8 checkpoints ($d/run.log)"; tail -3 $d/run.log; return 1; }
+  grep -q 'VBE mode 0x103, 800x600' $d/run.log || { echo "it did not set 800x600 ($d/run.log)"; return 1; }
+  echo "the session played: a new game, a save, a load ($n checkpoints)"
+}
 nd() {
   RECIPE=recipes/narbacular-drop/recipe.toml SPLIT=16 OPT=-O1 tools/build-app.sh "$ND/Narbacular Drop.exe" out/nd > out/nd.build.log 2>&1 || { echo "build failed (out/nd.build.log)"; return 1; }
   # start-up, every call traced: a session of one empty step ends the run when the first frame has been presented
@@ -1482,6 +1496,7 @@ WINSDK=${WINSDK:-$HOME/winsdk}
 SF_ZIP=${SF_ZIP:-$HOME/untrusted/stockfish19/stockfish-windows-x86-64-universal.zip}
 PS5_ZIP=${PS5_ZIP:-out/ps5-raymarch/raymarch-techdemo-1.4.zip}
 DAGGER=${DAGGER:-$HOME/games/daggerfall/DAGGER}
+DUKE=${DUKE:-$HOME/games/duke/gameroot/classic}
 VC110=${VC110:-$HOME/games/vc110}
 for s in ${*:-$default}; do case $s in
   guard)  LINES_SHOWN=2 step guard guard ;;
@@ -1558,6 +1573,7 @@ for s in ${*:-$default}; do case $s in
   stockfish) if [ -f "$SF_ZIP" ]; then step stockfish stockfish; else echo "skip  stockfish: no release zip at SF_ZIP=$SF_ZIP"; fi ;;
   ps5raymarch) if [ -f "$PS5_ZIP" ]; then step ps5raymarch ps5raymarch; else echo "skip  ps5raymarch: no v1.4 zip at PS5_ZIP=$PS5_ZIP (tools/build-ps5-raymarch.sh downloads it)"; fi ;;
   daggerfall) if [ -f "$DAGGER/FALL.EXE" ]; then step daggerfall daggerfall; else echo "skip  daggerfall: no FALL.EXE in DAGGER=$DAGGER (Steam's DAGGER folder)"; fi ;;
+  duke)   if [ -f "$DUKE/DUKE3D.EXE" ]; then step duke duke; else echo "skip  duke: no DUKE3D.EXE in DUKE=$DUKE (gameroot/classic of Steam's Megaton Edition)"; fi ;;
   nd)     if [ -f "$ND/Narbacular Drop.exe" ]; then LINES_SHOWN=3 step nd nd; else echo "skip  nd: the game is not installed (ND=$ND)"; fi ;;
   ffp)    if command -v naga > /dev/null; then step ffp tests/gfx/d3d9-ffp.sh; else echo "skip  ffp: naga is not installed (tools/setup-toolchain.sh naga)"; fi ;;
   dxbc)   if [ ! -f "${EZ_ZIP:-$HOME/games/ezEngine.Release.26.9.0.zip}" ]; then echo "skip  dxbc: no ezEngine release at EZ_ZIP=${EZ_ZIP:-$HOME/games/ezEngine.Release.26.9.0.zip}"
