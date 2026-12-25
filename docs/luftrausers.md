@@ -35,11 +35,11 @@ nowhere that Steam is there or that the game is owned.
 
 | | |
 |---|---|
-| functions | 48,900 in 7 images, 1,441,337 instructions |
+| functions | 48,920 in 7 images, 1,441,351 instructions |
 | imports | 1,211, of which 430 are between the images |
 | jump tables | 664 recovered |
 | instructions not lifted | 281, in bytes that are most likely no code |
-| the module | 27.9 MB of wasm, wasm32 |
+| the module | 27.8 MB of wasm, wasm32 |
 
 ## What it asked of PISCO
 
