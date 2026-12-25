@@ -311,7 +311,10 @@ contexts; deferred contexts came on 2026-12-18, [below](#deferred-contexts).)
   buffer, from its first element: the view's words are first element, count, element bytes (the structure's, 4 for
   raw, else the format's), flags, as Direct3D 12's front end writes them. Before, only root views were bound.
 - **Slots.** A structured buffer's slots are a whole number of elements, so a view of a dynamic one written with
-  `DISCARD` points at the slot in use: its table is written again when the slot moves.
+  `DISCARD` points at the slot in use: its table is written again when the slot moves. The slots of any other buffer are a
+  multiple of 256 bytes apart, which elements of 12 bytes (`R32G32B32_FLOAT`, `_UINT`, `_SINT`) do not divide. A view of
+  those carries the bytes left beside its first element (`GPU_VIEW_REST_SHIFT` in `rt/d3d12_cmd.h`). Until 2026-12-25
+  they were cut off, and in two of three slots the view began 4 or 8 bytes early. `tests/run.sh d3d11typedgfx` checks it.
 
 Measured: in Chrome the compute fixture prints what it prints under Wine, its 64 items, their sum (49184) and its
 frame's checksum (`tests/run.sh d3d11`). Node runs it strict; the null back end runs no shaders, so its numbers
