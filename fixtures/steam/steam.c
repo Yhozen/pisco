@@ -29,6 +29,10 @@ static int asked;
 static void user_init(void **p) { asked++; *p = SteamInternal_FindOrCreateUserInterface(SteamAPI_GetHSteamUser(), "SteamUser023"); }
 static void *user_ctx[3] = {(void *)user_init, 0, 0};
 static void *SteamUser(void) { return *(void **)SteamInternal_ContextInit(user_ctx); }
+// (and its SteamUtils(), whose interface is no user's: 0 in place of SteamAPI_GetHSteamUser())
+static void utils_init(void **p) { *p = SteamInternal_FindOrCreateUserInterface(0, "SteamUtils010"); }
+static void *utils_ctx[3] = {(void *)utils_init, 0, 0};
+static void *SteamUtils(void) { return *(void **)SteamInternal_ContextInit(utils_ctx); }
 static void *get(const char *v) { return SteamInternal_FindOrCreateUserInterface(SteamAPI_GetHSteamUser(), v); }
 
 void __cdecl start(void) {
@@ -39,7 +43,7 @@ void __cdecl start(void) {
   int r = SteamInternal_SteamAPI_Init(0, err);
   P("SteamAPI_Init: %d \"%s\"\n", r, err);
   if (r) { P("a second time: %d; user %d, SteamUser() %s\n", SteamInternal_SteamAPI_Init(0, 0), SteamAPI_GetHSteamUser(), SteamUser() ? "an object" : "NULL"); ExitProcess(1); }
-  void *u = SteamUser(), *f = get("SteamFriends017"), *s = get("STEAMUSERSTATS_INTERFACE_VERSION013"), *c = get("STEAMREMOTESTORAGE_INTERFACE_VERSION016"), *g = get("STEAMUGC_INTERFACE_VERSION020"), *t = get("SteamUtils010");
+  void *u = SteamUser(), *f = get("SteamFriends017"), *s = get("STEAMUSERSTATS_INTERFACE_VERSION013"), *c = get("STEAMREMOTESTORAGE_INTERFACE_VERSION016"), *g = get("STEAMUGC_INTERFACE_VERSION020"), *t = SteamUtils();
   P("user %d; the six interfaces: %d; SteamUser() again the same: %d, looked up %d time(s)\n", SteamAPI_GetHSteamUser(), u && f && s && c && g && t, SteamUser() == u, asked);
   if (strstr(args, "unanswered")) M(g, 40, int)(g);
   if (strstr(args, "other")) get("SteamUser022");
