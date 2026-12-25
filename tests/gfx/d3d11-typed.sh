@@ -2,13 +2,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # tests/gfx/d3d11-typed.sh: Direct3D 11's typed buffers by their views (docs/spec/shaders.md, "Typed buffers"), on
 # fixtures/d3d11-typed: a program of our own whose compute shaders it writes itself (no game file, no shader compiler).
-# 35 formats are read through a view whose first element is the 3rd, 23 written so, one added to, and a draw reads two, one in each stage; the buffers are read
+# 35 formats are read through a view whose first element is the 3rd, 32 written so, one added to, and a draw reads two, one in each stage; the buffers are read
 # back and compared with what the program works out. fixtures/d3d11-typed/build.sh builds it, tools/build-app.sh lifts
 # it on base/windows-x64.
 # node    strict, in Node (the null back end, which runs no shader): the lines without " gpu ", its 10 shaders translated
 #         at run time, exit 0 (119 where a record is inconsistent).
-# chrome  in headless Chrome (WebGPU): all the lines of fixtures/d3d11-typed/expected.txt, no WebGPU error, and the log
-#         names the one view that is not written (R16_FLOAT, 2 bytes an element), once.
+# chrome  in headless Chrome (WebGPU): all the lines of fixtures/d3d11-typed/expected.txt, no WebGPU error.
 # D3D11TYPED_PARTS=node,chrome chooses the parts (default both). A run where no part ran is a FAIL.
 # Environment: MINGW (see build.sh), JOBS (compiles, default 2), CHROME, GPU.
 set -uo pipefail
@@ -40,12 +39,10 @@ if has chrome; then
   if [ ! -x "$chrome" ] && ! command -v "$chrome" > /dev/null; then echo "chrome: skipped (no $chrome)"
   else
     o=$d/chrome.txt; CHROME="$chrome" SW_STRICT=1 SW_CLOCK=16667 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $app $d/typed.exe > $o 2>&1; rc=$?
-    said=$(grep -c '^gpu: shader .*: u1 is a view of format 54, elements smaller than 4 bytes' $o)
     if [ $rc != 0 ]; then result chrome typed FAIL "exit $rc: $o"
     elif grep -q -e '^gpu: WebGPU error' -e 'no translation' -e '^gpu: compute pipeline ' -e '^page exception' $o; then result chrome typed FAIL "$(grep -e '^gpu: WebGPU error' -e 'no translation' -e '^gpu: compute pipeline ' -e '^page exception' $o | head -1 | cut -c1-200)"
     elif ! cmp -s <(lines $o) $want; then result chrome typed FAIL "prints otherwise than $want: $o"; diff <(lines $o) $want | head -6
-    elif [ "$said" != 1 ]; then result chrome typed FAIL "the view that is not written is named $said times, not once: $o"
-    else result chrome typed PASS "$(lines $o | grep -c ' read: 16 of 16') formats read and $(lines $o | grep -c ' written: 10 of 10') written by their views, one not written and said so"; fi
+    else result chrome typed PASS "$(lines $o | grep -c ' read: 16 of 16') formats read and $(lines $o | grep -c ' written: 10 of 10') written by their views"; fi
     ran=1
   fi
 fi
