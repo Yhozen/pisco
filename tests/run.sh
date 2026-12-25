@@ -307,7 +307,7 @@
 #            reductions in tools/x64/repro) on the fork of unkernel with an x86-64 front end, against their native runs
 #            (docs/research/x86-paths.md); tools/x64/setup.sh fetches it (KERNEL=: another build, ours from
 #            tools/x64/build-kernel.sh); not a default step
-#   avx      tests/avx.sh: fixtures/avx (AVX, AVX2, FMA and BMI, built for Zen 2 with musl) and fixtures/sse41 lifted, their results against
+#   avx      tests/avx.sh: fixtures/avx (AVX, AVX2, FMA and BMI, built for Zen 2 with musl) and fixtures/sse41 (the x87's sines too) lifted, their results against
 #            what it printed on the CPU (fixtures/avx/expected.txt); skipped without musl
 #   cowsay   cowsay on perl (docs/cowsay.md), when tools/build-cowsay.sh has built its root into out/cowsay: its image
 #            built by `pisco build`, run by `pisco run` in strict mode with several cows and options; each must print
