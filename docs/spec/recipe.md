@@ -243,7 +243,7 @@ A game that ends when Steam's API does not start names the library `steam` and h
 ```toml
 libraries = ["steam"]
 [dll]
-"steam_api.dll" = "builtin"
+"steam_api.dll" = "builtin"      # a 64-bit game's is "steam_api64.dll"
 ```
 
 The library asks the Steam client on the player's computer, through the host ([host.md](host.md#steam)), and passes on its

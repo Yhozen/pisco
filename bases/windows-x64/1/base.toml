@@ -39,6 +39,13 @@ provides = ["galaxy64.dll"]
 [impl.libraries.galaxy]
 sources = ["rt/windows-x64/galaxy64.c"]
 
+[libraries.steam]
+description = "Steam's API for 64-bit programs (steam_api64.dll) for a game that asks it at its start: the Steam client on the same computer is asked, and only its yes is one; else as offline (no achievements, no statistics)"
+provides = ["steam_api64.dll"]
+
+[impl.libraries.steam]
+sources = ["rt/windows-x64/steam.c"]
+
 [libraries.dsound]
 description = "DirectSound 8: buffers in guest memory mixed in software into the runtime's mixer, with position notifications (no hardware buffers, no 3D, no capture)"
 provides = ["dsound.dll"]
