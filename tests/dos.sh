@@ -49,8 +49,8 @@ source = '''
   bf<data> 31c0 c605<modrm+1>07 modrm: 8a27 83f85a 0f85>fail
   bd03000000                          ; 3: a field written through a register
   b978563412 b8<field> 8908 ba field: 00000000 81fa78563412 0f85>fail
-  bd04000000                          ; 4: a jump to one of sixteen cases, 16 bytes apart, with no table
-  b202 c0e204 31c0 8ac2 05<cases> ffe0 align: cases: CASES after: 80f902 0f85>fail
+  bd04000000                          ; 4: a jump to one of 32 cases, 8 bytes apart, with no table
+  b202 c0e203 31c0 8ac2 05<cases> ffe0 align: cases: CASES after: 80f902 0f85>fail
   bd05000000                          ; 5: pushfd and popfd keep the interrupt flag
   fb 9c fa 9d 9c 58 a900020000 0f84>fail fa 9c 58 a900020000 0f85>fail fb
   fb 669c fa 669d 9c 58 a900020000 0f84>fail
@@ -70,6 +70,21 @@ source = '''
   31c0 85c0 0f84>jump a3<jump+1> jump: e9>on 90 on:
   bd10000000                          ; 16: a field written through a register that moves
   b978563412 b8<moved> 83c001 48 8908 ba moved: 00000000 81fa78563412 0f85>fail
+  bd11000000                          ; 17: a pushed constant is written, of 4 bytes and of 1
+  c705<push4+1>78563412 push4: 6805000000 58 3d78563412 0f85>fail c605<push1+1>f9 push1: 6a05 58 83f8f9 0f85>fail
+  bd12000000                          ; 18: a field written through a register loaded by lea
+  8d05<byl+1> c60007 31c0 byl: b801000000 83f807 0f85>fail
+  bd13000000                          ; 19: a routine that is written, copied and called there, its field the copy's; it
+                                      ;     calls one that is not copied, with a written jump on a path not taken
+  1e 07 c705<rtn+5>03000000 be<rtn> bf<stack+500> b914000000 f3a4 c705<rtn+5>04000000 b8<stack+500> ffd0 83f808 0f85>fail
+  31c0 85c0 0f84>skip a3<J+1> skip: e9>copied align: rtn: 31db 31d2 b901000000 ba<other> ffd2 01c8 c3 align:
+  other: b805000000 J: e9>back back: c3 copied:
+  bd14000000                          ; 20: the timer's handler, with such a jump, while a copy runs
+  31c0 85c0 0f84>set a3<K+1> set: b805020000 b308 8cc9 ba<isr> cd31 be<wait> bf<stack+600> b910000000 f3a4
+  b8<stack+600> ffd0 833d<save>00 0f84>fail e9>timed align: wait: b900008000 49 75fd c3 align:
+  isr: ff05<save> K: e9>out out: 50 b020 e620 58 cf timed:
+  bd15000000                          ; 21: a routine reached by its address, with a byte of data before it, its first byte written
+  c605<r>90 0fb605<tab> b8<r> ffd0 83f805 0f85>fail e9>last align: c3 tab: 05 r: 90 b805000000 c3 last:
 '''.replace("SELECTOR", selector) + end
 stops = {   # what each writes is no field and no instruction lifted beside the linked one
     "stop-jump": "bd01000000 66c705<L>0f85 31c0 L: 0f84>fail",                                    # je made jne
@@ -77,14 +92,14 @@ stops = {   # what each writes is no field and no instruction lifted beside the 
     "stop-flags": "bd01000000 bf<data> b8005a0000 c605<L+1>27 L: 3a07 0f85>fail",                 # cmp al made cmp ah
     "stop-div": "bd01000000 b80a000000 31d2 b901000000 bb02000000 c605<L+1>f3 L: f7f1 83f805 0f85>fail",
 }
-cases = " ".join(f"b1{k:02x} e9>after align:" for k in range(16))
+cases = " ".join(f"b1{k:02x} e9>after align:" for k in range(32))
 for program, text in {"written": source, **{name: text + end for name, text in stops.items()}}.items():
     words = [w for line in text.splitlines() for w in line.split(";")[0].replace("CASES", cases).split()]
     code, labels, refs = bytearray(), {"stack": 0x800}, []
     for word in words:
         while word:
             if word == "align:":
-                code += b"\x90" * (-len(code) % 16); break
+                code += b"\x90" * (-len(code) % 8); break
             if word.endswith(":"):
                 labels[word[:-1]] = len(code); break
             if word[0] == "<":
@@ -104,6 +119,7 @@ for program, text in {"written": source, **{name: text + end for name, text in s
     image[header + 0xD4:data] = fixups.ljust(data - header - 0xD4, b"\0")
     struct.pack_into("<I", image, header + 0x2C, len(code))
     (out / (program + ".exe")).write_bytes(image + code)
+    if "L" in labels: (out / (program + ".at")).write_text(f"at 0x{0x110000 + labels['L']:x}\n")   # (loaded 1 MiB up)
 PY
 
 for method in jump fallthrough written; do
@@ -117,7 +133,7 @@ echo "DOS: carry flag survives a jump and fall-through into a lifted entry"
 stop() {   # it must trap, not end by itself with what the linked code gives
   tools/build-app.sh "$out/$1.exe" "$out/$1" > "$out/$1.build.log" 2>&1 || { echo "$1: build failed ($out/$1.build.log)"; return 1; }
   SW_STRICT=1 SW_CLOCK=16667 timeout 30 node web/run-node.mjs "$out/$1/app.wasm" "$out/$1.exe" > "$out/$1.log" 2>&1 || true
-  grep -q 'guest trap' "$out/$1.log" && ! grep -q 'the program ends' "$out/$1.log" || { echo "$1: it did not stop where its code changed ($out/$1.log)"; return 1; }
+  grep -qwFf "$out/$1.at" "$out/$1.log" && ! grep -q 'the program ends' "$out/$1.log" || { echo "$1: it did not stop where its code changed ($out/$1.log)"; return 1; }
 }
 for program in stop-jump stop-register stop-flags stop-div; do stop $program & done
 for job in $(jobs -p); do wait "$job"; done

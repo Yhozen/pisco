@@ -196,8 +196,10 @@ extern u32 dos_rt;   // where the last `ret` went (the lifter's dos_unwound)
 static inline void dos_ret(Cpu *c, u32 t) { dos_rt = t; if (__builtin_expect(t < 0xFFFFFFF0u && M8(t) == 0xCD && M8(t + 2) == 0xC3, 0)) dos_ret_int(c, t); }
 // code a program copies and runs where it copied it (Daggerfall's lighting: a routine patched, then copied to the
 // heap, once per light): a `rep movs` from a lifted function's first byte is noted, and a call into the copy runs the
-// function lifted from the original, its patched fields read from the copy (dos_code_delta: copy - original)
-extern u32 dos_code_delta;
+// function lifted from the original, its patched fields read from the copy (dos_code_delta: copy - original, for the
+// functions that lie in what was copied; the others the copy calls run where they are)
+extern u32 dos_code_delta, dos_copy_src, dos_copy_bytes;
+static inline u32 dos_copy(u32 f) { return f - dos_copy_src < dos_copy_bytes ? dos_code_delta : 0; }
 extern u32 dos_blob_delta;   // an HMI driver's patched fields: where the program loaded it - its home (rt/dos/blob.c)
 void dos_note_copy(u32 dst, u32 src, u32 bytes);
 int dos_call_copy(struct Cpu *c, u64 t);

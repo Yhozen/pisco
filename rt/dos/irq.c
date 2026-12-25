@@ -74,12 +74,15 @@ void dos_call_vector(Cpu *c, u32 v) {
   u32 sp = (u32)R[RSP];
   VecFrame vf; vf.sp = sp; vf.prev = vframe;
   Landing *landing = c->landing;
+  // (what it interrupts may be a copy of a routine: the handler is none, and its iretd may leave copies it called)
+  u32 copied = dos_copy_bytes, src = dos_copy_src, delta = dos_code_delta; dos_copy_bytes = 0;
   if (!setjmp(vf.jb)) {
     vframe = &vf;
     PUSH32(c->eflags | (was_if ? 0x200 : 0)); PUSH32(SEL_CODE); PUSH32(0);
     if (dos_is_stub(p.off)) dos_stub(c, p.off); else dos_call_far(c, p.sel, p.off);
   }
   vframe = vf.prev; c->landing = landing;
+  dos_copy_bytes = copied; dos_copy_src = src; dos_code_delta = delta;
   if ((u32)R[RSP] != sp) { rt_log("dos: the handler of interrupt 0x%x left the stack 0x%x off", v, (u32)R[RSP] - sp); R[RSP] = sp; }
   in_irq--; dos_if = was_if;
 }
@@ -247,7 +250,7 @@ void rt_int(Cpu *c, u32 n, Flags *f) {
 }
 
 // ---- code a program copies and runs where it copied it (rt/cpu.h dos_note_copy) ----
-u32 dos_code_delta, dos_rt;
+u32 dos_code_delta, dos_copy_src, dos_copy_bytes, dos_rt;
 int rt_fn_index(u64 t);
 #define COPIES 8192
 static struct { u32 dst, src, bytes; } copies[COPIES];
@@ -268,9 +271,10 @@ int dos_call_copy(Cpu *c, u64 t) {
     int i = rt_fn_index(copies[s].src); if (i < 0) return 0;
     // (the copy still holds the routine: its first bytes are the original's, which its patched fields come after)
     if (M32((u32)t) != M32(copies[s].src)) return 0;
-    u32 saved = dos_code_delta; dos_code_delta = (u32)t - copies[s].src;
+    u32 delta = dos_code_delta, src = dos_copy_src, bytes = dos_copy_bytes;
+    dos_code_delta = (u32)t - copies[s].src; dos_copy_src = copies[s].src; dos_copy_bytes = copies[s].bytes;
     fn_ptrs[i](c);
-    dos_code_delta = saved;
+    dos_code_delta = delta; dos_copy_src = src; dos_copy_bytes = bytes;
     return 1;
   }
   return 0;
