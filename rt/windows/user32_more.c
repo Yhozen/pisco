@@ -17,7 +17,7 @@ int win32_cursor_shows(u32 cursor) {
 // (instance, hot spot x, y, width, height, AND mask, XOR mask): a bit a pixel, the first the highest; a line takes whole 16 bits
 IMP(user32, CreateCursor) {
   s32 w = (s32)ARG(3), h = (s32)ARG(4); u64 and = ARG(5), xor = ARG(6), line = ((u64)(u32)w + 15) / 16 * 2;
-  if (w <= 0 || h <= 0 || !and || !xor) { SET_LAST_ERROR(87); RET(0); return; }   // (a null mask: Windows reads it, and the program ends)
+  if (w <= 0 || h <= 0 || !and || !xor) { if (w >= 0) SET_LAST_ERROR(87); RET(0); return; }   // (Windows says nothing of a width below 0; at a null mask the program ends there)
   int blank = 1;
   for (s32 y = 0; blank && y < h; y++) for (s32 x = 0; blank && x < w; x++) {
     u64 at = (u64)y * line + (u64)(x >> 3); int bit = 7 - (x & 7);
@@ -53,7 +53,7 @@ IMP(user32, SetCaretPos) {
 // (count, INPUTs, size): how many were inserted. None is: input is not made by the program here. Windows says
 // ERROR_ACCESS_DENIED where another thread or a higher program holds input back
 IMP(user32, SendInput) {
-  static int told; u32 e = (u32)ARG(2) != (GUEST_BITS == 32 ? 28 : 40) || !(u32)ARG(0) ? 87 : !ARG(1) ? 998 : 5;
+  static int told; u32 e = (u32)ARG(2) != (GUEST_BITS == 32 ? 28 : 40) || !(u32)ARG(0) || !ARG(1) ? 87 : 5;
   if (e == 5 && !__atomic_exchange_n(&told, 1, __ATOMIC_RELAXED)) rt_log("user32: SendInput: input is not made by the program here");
   SET_LAST_ERROR(e); RET(0);
 }

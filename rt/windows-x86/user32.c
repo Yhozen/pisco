@@ -169,6 +169,7 @@ IMP(user32, GetWindowInfo) {
   u64 p = ARG(1); Window *w = window_of(ARG(0)), *front = focus_window(); s32 x, y, cw, ch;
   if (!w && (u32)ARG(0) != DESKTOP_HWND) { SET_LAST_ERROR(1400); RET(0); return; }
   if (!p) { SET_LAST_ERROR(87); RET(0); return; }
+  if (M32(p) != 60) SET_LAST_ERROR(87);   // (and it is filled all the same)
   memset((void *)GP(p + 4), 0, 56); M16(p + 58) = 0x0501;
   if (!w) { put_rect(p + 4, 0, 0, SCREEN_W, SCREEN_H); put_rect(p + 20, 0, 0, SCREEN_W, SCREEN_H); M32(p + 36) = 0x96000000u; RET(1); return; }   // the desktop: WS_POPUP, WS_VISIBLE, WS_CLIPSIBLINGS, WS_CLIPCHILDREN
   for (int i = 0; front && front->style & 0x40000000 && i < 16; i++) front = window_of(front->parent);   // the active window is the one above a child (WS_CHILD) with the focus
