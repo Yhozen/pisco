@@ -31,7 +31,7 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | prey | windows-x86 | builds (locked; its key dialog and first levels run; the first level's view beside Wine's) | Wine | `prey` |
 | gta-san-andreas | windows-x86 | builds (played by hand on a real GPU, through its menu into the first streets; a session of scripted keys, `recipes/gta-san-andreas/sessions/start.json`, run by hand: no step runs it, and nothing is compared with Wine's yet) | none yet | none yet |
 | bioshock-remastered | windows-x86 | builds (its code, from an installed folder; its image not yet made by `pisco build`) | none yet | `bioshock` |
-| shadow-warrior-classic-redux | windows-x86 | builds (its image; and runs in Node to its question to Steam, which no computer of ours answers yes) | none yet | `win32sdl`, `steam` (programs of our own) |
+| shadow-warrior-classic-redux | windows-x86 | builds (its image; and runs past its question to Steam on its owner's computer, to its first film; no menu seen yet) | none yet | `win32sdl`, `steam` (programs of our own) |
 | hello64 | windows-x64 | starts | Wine | `images` |
 | simple-triangle-desktop | windows-x64 | starts | Wine | `st` |
 | simple-pbr | windows-x64 | starts | Wine | `pbr` |
