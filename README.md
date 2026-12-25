@@ -85,6 +85,7 @@ A game is built the same way from its recipe and your own installer
 - Apps: [Daggerfall](docs/daggerfall.md) · [Narbacular Drop](docs/narbacular-drop.md) · [Tag](docs/tag.md) · [Desire](docs/desire.md) · [MOHAA's demo](docs/mohaa.md) · [Prey](docs/prey.md) and [its demo](docs/prey-demo.md) · [San Andreas](docs/gta-san-andreas.md) · [BioShock Remastered](docs/bioshock.md) ·
   [Shadow Warrior Classic Redux](docs/shadow-warrior.md) ·
   [Montezuma's Revenge (2600, 800XL)](docs/montezumas-revenge.md) ·
+  [Hammerwatch](docs/hammerwatch.md) ([.NET Framework apps](docs/dotnet.md)) ·
   [fastfetch](docs/fastfetch.md) · [neofetch](docs/neofetch.md) · [cowsay](docs/cowsay.md) ·
   [the PS5 demo](docs/ps5.md) · [first run of a console app](docs/first-run.md)
 - [Developing on boat.dev sandboxes](docs/dev-machines.md) · [writing a changelog entry](changelog/README.md)

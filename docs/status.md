@@ -14,6 +14,7 @@ apps, its own next steps and its own goal:
 | [Atari 2600](montezumas-revenge.md) (experimental) | Montezuma's Revenge, playable in the page: its RAM and picture Stella's at every frame through two games to their end | its sound against Stella's | 2600 cartridges of the bank-switching schemes |
 | [Atari 800XL](montezumas-revenge.md) (experimental) | Montezuma's Revenge's cartridge starts, draws and plays in the page, with no OS ROM; its recipe's session against atari800: 19 of 595 pictures equal | ANTIC's DMA, then pictures equal to atari800's | 8-bit cartridges |
 | [React Native](react-native.md) (experimental) | the Expo counter, in Node and headless Chrome: its frames recorded, a touch to a frame in about 9 ms | images, `ScrollView`, `TextInput` | React Native apps without native code of their own |
+| [.NET Framework](dotnet.md) (experimental) | Hammerwatch: its menus and first floor, in Node and headless Chrome, on Mono's interpreter | Mono's ahead-of-time compiler; Hammerwatch on a real GPU | .NET Framework games of the early 2010s |
 
 ## Levels
 
@@ -53,10 +54,11 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | montezumas-revenge-2600 | atari-2600 (experimental) | plays (its session and two games, RAM and picture at every frame) | Stella (ale-py) | `montezuma2600` |
 | montezumas-revenge-800xl | atari-800xl (experimental) | starts (its session to its end; 19 of its 595 pictures atari800's) | atari800 (libatari800, AltirraOS) | `montezuma800xl` |
 | expo-counter | react-native (experimental) | plays (0, then 1 and 2 after two taps; the same frames in Node and Chrome) | none yet (its frames as first recorded, not against Android's) | `expocounter` |
+| hammerwatch | dotnet (experimental) | builds (locked; a session through its menus and the first floor, the draws at its checkpoints as first recorded; seen in Chrome by eye) | none yet | `hammerwatch`; the runtime alone, `dotnet` |
 
-montezumas-revenge-2600, montezumas-revenge-800xl, narbacular-drop, prey, prey-demo, ps5-raymarch, stockfish and tag
+hammerwatch, montezumas-revenge-2600, montezumas-revenge-800xl, narbacular-drop, prey, prey-demo, ps5-raymarch, stockfish and tag
 are locked (narbacular-drop and tag from DigiPen's own download, ps5-raymarch and stockfish from their projects'
-GitHub releases, which their recipes name as `url`; prey and prey-demo from a user's own copies). daggerfall's input,
+GitHub releases, which their recipes name as `url`; hammerwatch, prey and prey-demo from a user's own copies). daggerfall's input,
 Steam's folder, is not pinned: the player's saves are written into it. The two others whose inputs are pinned (mohaa,
 desire's download) are locked with `pisco build --lock` from the user's own copies; desire's C++ runtime input is not
 pinned.

@@ -56,6 +56,7 @@ each **program**:
 | stb_vorbis | MIT OR Unlicense | yes, in any build (Windows desktop apps) | yes |
 | stb_image | MIT OR Unlicense | yes, in any build (Windows x64 apps) | yes |
 | Hermes, JSI, Yoga, libc++ and libunwind | MIT (Hermes, JSI, Yoga); Apache-2.0 WITH LLVM-exception (libc++, libunwind) | yes, in any build (React Native apps: base/react-native) | yes (`hermesc`) |
+| Mono and .NET 8's class libraries | MIT | yes, in any build (.NET Framework apps: base/dotnet; the class libraries are files beside it) | yes |
 | minimp3 | CC0-1.0 (public domain dedication) | yes, in any build (Windows desktop apps) | yes |
 | Liberation fonts | OFL-1.1 (a font embedded in a program: the OFL allows it with any software, the font itself staying under the OFL) | yes, in any build (Windows desktop apps) | yes |
 | XCL | GPL-2.0-only | only in a build with no GPL-3.0 or LGPL-3.0 code | yes (as today: `crates/shaders`) |
