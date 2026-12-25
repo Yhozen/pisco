@@ -1,0 +1,9 @@
+---
+title: Less work for each frame's records
+---
+
+The page's thread turns what a Direct3D game draws into WebGPU's calls. A program of our own draws a frame with a game's counts,
+2,353 draws in 830 passes. What changed, measured on an M1:
+
+- Which buffer an address is in is looked up in a table of numbers, and a buffer made or destroyed is found in it the same way.
+  With 200 buffers made and released in a frame, among 3,000, the thread took 22.0 ms a frame and takes 16.4.

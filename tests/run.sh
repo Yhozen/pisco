@@ -335,7 +335,8 @@
 #            multi-memory and Memory64 (Node 24 has both)
 #   sent     tests/sent.mjs: web/gpu/sent.js, what a GPU back end sends of buffers in guest memory: a reported buffer
 #            once and then what reports name, by blocks, a buffer not reported each time; held bytes never sent over;
-#            the account by kind and frame; SW_GPU_VERIFY says a write with no report, and not one reported late
+#            the account by kind and frame; SW_GPU_VERIFY says a write with no report, and not one reported late; and
+#            web/gpu/addresses.js, which buffer an address is in
 #   explicit tests/explicit.mjs: web/gpu/explicit.js on a stand-in for a GPU: a texture written and drawn several times
 #            in a frame (each draw sees its write; whole writes in one submission), bind groups and storage that go with
 #            their textures

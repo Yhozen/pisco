@@ -9,11 +9,14 @@
 //     compared page by page and only the pages that differ are sent
 //   - the account: bytes and writes by kind, a frame each, the first frame apart
 //   - the spans a segment reads, merged in place (mergeSpans): the same spans as by a list of pairs sorted and merged
+//   - buffers by their addresses (web/gpu/addresses.js): 3,000 made and destroyed in any order, some at the same address,
+//     are found as in a plain list looked through one after another
 //   - SW_GPU_VERIFY: a write with no report is said once it is still there 6 presents later; a write reported is not,
 //     nor one the front end may still report (the app ahead of the back end by a few frames); a write with no report
 //     is said too when another slot of the same 4 KiB is written and reported every frame (Direct3D 11's slabs)
 const { sentBook, mergeSpans, rangesWith, REPORTED, WRITE_ONLY } = await import(new URL('../web/gpu/sent.js', import.meta.url));
 const { sameModule } = await import(new URL('../web/gpu/shadow.js', import.meta.url));
+const { Addresses } = await import(new URL('../web/gpu/addresses.js', import.meta.url));
 const { leave } = await import(new URL('../web/leave.mjs', import.meta.url));
 if (!WebAssembly.validate(sameModule(false))) { console.log(`skip  sent: Node ${process.version} lacks wasm multi-memory (24 has it)`); process.exit(0); }
 let fails = 0, checks = 0;
@@ -39,6 +42,22 @@ const make = (book, id, size, flags, backing) => { const r = { id, dim: 0, size,
     if (l.slice(0, m).join() !== want.flat().join() || l.slice(2 * n).join() !== '7,7') bad++;
   }
   check(!bad && merged > 500, `spans merged in place as pairs sorted and merged (${bad} of 3000 lists differ, ${merged} with spans to merge)`);
+}
+
+// buffers by their addresses, against a list kept in order: made and destroyed, two at one address, past 2^32
+{
+  let seed = 7, bad = 0, found = 0, most = 0; const rnd = (n) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n, t = new Addresses(), plain = [];
+  const at = (va) => { let e = null; for (const x of plain) if (x[0] <= va) e = x; return e && va < e[1] ? e : null; };
+  const base = (k) => (k % 3 ? 65536 * k : 2 ** 40 + 4096 * k);
+  for (let k = 0; k < 6000; k++) {
+    const kill = k > 3000 ? rnd(4) !== 0 : rnd(4) === 0;
+    if (kill && plain.length) { const [x] = plain.splice(rnd(plain.length), 1); if (!t.remove(x[0], x[2])) bad++; }
+    else { const va = base(rnd(2500)), size = 256 * (1 + rnd(400)), r = { k }; t.add(va, size, r); const j = plain.findIndex((e) => e[0] > va); plain.splice(j < 0 ? plain.length : j, 0, [va, va + size, r]); }
+    most = Math.max(most, plain.length);
+    for (let n = 0; n < 4; n++) { const va = base(rnd(2500)) + rnd(110000) - 100, a = at(va), b = t.at(va); if (a) found++; if (a?.[2] !== b?.[2] || a?.[0] !== b?.[0]) bad++; }
+  }
+  check(!bad && found > 2000 && most > 1024, `buffers found by their addresses as in a plain list (${bad} otherwise, ${found} found, ${most} at once at most)`);
+  check(!t.remove(5, {}) && t.at(-1) === null, 'one that is not there is not taken away, and an address before the first is in none');
 }
 
 // two buffers' slots of 256 bytes in one slab: one written with no report at frame 2, its neighbours with one each frame
