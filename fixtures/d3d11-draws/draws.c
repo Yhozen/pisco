@@ -85,6 +85,9 @@
 //    - element 1 after a copy on the GPU (CopySubresourceRegion): 333 and 233
 //    - element 950 of a view of all 1,000, past its first 65,536 bytes: 1250 and 1150
 //    So 4 copies a frame, one for each time the bytes changed and one of the other view.
+//    - and with no pixel shader, a colour target and a depth buffer bound (a depth pass of meshes whose vertex shader
+//      reads buffers): a case as in 1, the left half K, its depth written. The pipeline's fragment stage is then the
+//      back end's own, with no binding; the vertex shader's buffers are asked of every stage
 // 8. Depth clipping (DepthClipEnable), which a sun's shadow map is drawn without. A red quad covers the left half of a
 //    target cleared to K, at depth -0.5 (before the near plane) or 1.5 (past the far one), over a depth buffer cleared
 //    to 1. Without clipping it is drawn, its depth clamped to 0 or 1. Before the near plane the probe of part 1 follows:
@@ -487,6 +490,7 @@ int main(int argc, char **argv) {
     check(ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)hair_buf, &d, &hair_srv), "CreateShaderResourceView (4 elements)");
     d.Buffer.FirstElement = 0; d.Buffer.NumElements = ELEMENTS; check(ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)hair_buf, &d, &hair_all), "CreateShaderResourceView (all)");
     d.Buffer.NumElements = 1; check(ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)ones_buf, &d, &ones_srv), "CreateShaderResourceView (a one)"); }
+  ID3D11Texture2D *bare = texture(4, 4, DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_BIND_RENDER_TARGET); ID3D11RenderTargetView *bare_rtv = rtv_of(bare, DXGI_FORMAT_R8G8B8A8_UNORM);   // (drawn into with no pixel shader)
   ID3D11Texture2D *pulled[PULLS]; ID3D11RenderTargetView *pulled_rtv[PULLS];
   for (int p = 0; p < PULLS; p++) { pulled[p] = texture(1, 1, DXGI_FORMAT_R32G32B32A32_FLOAT, D3D11_BIND_RENDER_TARGET); pulled_rtv[p] = rtv_of(pulled[p], DXGI_FORMAT_R32G32B32A32_FLOAT); }
 
@@ -582,7 +586,15 @@ int main(int argc, char **argv) {
       ID3D11DeviceContext_VSSetShaderResources(ctx, 0, 1, p == 6 ? &hair_all : &hair_srv);
       ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &pulled_rtv[p], 0); ID3D11DeviceContext_ClearRenderTargetView(ctx, pulled_rtv[p], grey); draw(Q_ALL);
     }
+    // ... and the same vertex shader, its buffers bound, with no pixel shader and a target bound (a game's depth pass
+    // of meshes whose vertices are read from buffers): the left half's depth is written, the target left as cleared
+    viewport_at(0, 0, 4, 4); ID3D11DeviceContext_VSSetShaderResources(ctx, 0, 1, &hair_srv);
+    ID3D11DeviceContext_ClearRenderTargetView(ctx, bare_rtv, k); ID3D11DeviceContext_ClearDepthStencilView(ctx, depth4, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1, 0);
+    ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &bare_rtv, depth4); ID3D11DeviceContext_OMSetDepthStencilState(ctx, 0, 0);
+    ID3D11DeviceContext_PSSetShader(ctx, 0, 0, 0); draw(Q_CASE);
     for (UINT t = 0; t <= 10; t++) ID3D11DeviceContext_VSSetShaderResources(ctx, t, 1, &no_srv);
+    // (the probe, behind it: green where no depth was written)
+    ID3D11DeviceContext_VSSetShader(ctx, vs, 0, 0); ID3D11DeviceContext_PSSetShader(ctx, green, 0, 0); draw(Q_PROBE);
     // 8. depth clipping (part 7 left its own vertex shader)
     viewport_at(0, 0, 4, 4); ID3D11DeviceContext_VSSetShader(ctx, vs, 0, 0);
     for (int i = 0; i < 4; i++) {
@@ -631,6 +643,8 @@ int main(int argc, char **argv) {
   printf("draws: gpu R11G11B10_FLOAT: cleared through an unordered access view: %s\n", r11(r11_uav, 0, 3, 1));
   { unsigned short h = 0; read_texel(summed, 0, 0, &h, 2); printf("draws: gpu %d draws while another thread lets go of buffers: %.1f\n", THREAD_DRAWS, half(h)); }
   for (int p = 0; p < PULLS; p++) { float v[4]; read_texel(pulled[p], 0, 0, v, 16); printf("draws: gpu eleven buffers: %s: %.1f %.1f %.1f %.1f\n", pull_name[p], v[0], v[1], v[2], v[3]); }
+  { unsigned char b[2][4]; for (int side = 0; side < 2; side++) read_texel(bare, side ? 3 : 0, 1, b[side], 4);
+    printf("draws: gpu eleven buffers: no pixel shader, a target bound: %u %u %u %u, %u %u %u %u\n", b[0][0], b[0][1], b[0][2], b[0][3], b[1][0], b[1][1], b[1][2], b[1][3]); }
   for (int i = 0; i < 4; i++) {
     unsigned char b[2][4]; for (int side = 0; side < 2; side++) read_texel(plane[i], side ? 3 : 0, 1, b[side], 4);
     printf("draws: gpu a quad %s: %u %u %u %u, %u %u %u %u\n", plane_name[i], b[0][0], b[0][1], b[0][2], b[0][3], b[1][0], b[1][1], b[1][2], b[1][3]);
