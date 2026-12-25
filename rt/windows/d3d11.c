@@ -1735,6 +1735,7 @@ IMP(d3d11, Context_UpdateSubresource) {
   u32 w = box ? M32(box + 12) - x0 : mip_size(r->width, mip), h = box ? M32(box + 16) - y0 : mip_size(r->height, mip), d = box ? M32(box + 20) - z0 : r->dim == 3 ? mip_size(r->depth, mip) : 1;
   if (!w || !h || !d) return;
   write_texture(r, mip, layer, x0, y0, z0, w, h, d, src, (u32)ARG(5), (u32)ARG(6));
+  if (r->reads && sub < subs_of(r) && r->reads[3 * sub + 2]) r->reads[3 * sub + 2] = 2;   // (a read back asked for before is old)
 }
 IMP(d3d11, Context_UpdateSubresource1) { imp_d3d11_Context_UpdateSubresource(c); } // (..., copy flags): DISCARD and NO_OVERWRITE are hints
 static void copied_into(Ctx *x, Res *r, int sub);   // (a texture polled without waiting: its read back asked for)
@@ -1857,7 +1858,7 @@ static u64 tex_bytes(Res *r) {   // (SW_D3D11_STATS) a texture's texels on the G
 }
 static u32 subs_of(Res *r) { return r->mips * (r->dim == 3 ? 1 : r->depth); }
 // A subresource read back into its memory (GPU_R_READ_TEXTURE: a 2D one of uncompressed texels), after the work
-// recorded so far. Its place in the ring and the batch after it are kept (r->reads: head, batch, asked), so a Map can
+// recorded so far. Its place in the ring and the batch after it are kept (r->reads: head, batch, asked: 1, or 2 once the texels are others), so a Map can
 // tell whether it is done (read_due) and whether work since used the texture (r->last: then it asks again).
 static void ask_read(Ctx *x, Res *r, u32 sub) {
   Sub s = sub_of(r, sub);
@@ -1888,7 +1889,7 @@ static int texture_due(Res *r, u32 sub, int no_wait) {
 // for that frame's work and not for what it recorded since (Metro Exodus, whose render thread waited 84 % of the time).
 static int texture_read(Ctx *x, Res *r, u32 sub, int no_wait) {
   u32 *rd = r->reads ? r->reads + 3 * sub : 0;
-  if (!rd || !rd[2] || (s32)(r->last - rd[1]) >= 0) ask_read(x, r, sub);
+  if (!rd || rd[2] != 1 || (s32)(r->last - rd[1]) >= 0) ask_read(x, r, sub);
   r->polled = 1;
   return texture_due(r, sub, no_wait);
 }
