@@ -4,6 +4,7 @@
 // - wininet.dll: a session can be opened, as on Windows without a network, but no address is reached; the
 //   connection's state says there is none.
 // - the Network List Manager (netlistmgr.h), which ole32's CoCreateInstance gives: connected to no network.
+// - netapi32.dll's Netbios: no adapter speaks it.
 // (iphlpapi.dll, with no adapters and no routes, is in rt/windows/ws2_32.c.)
 #include "../rt.h"
 
@@ -94,3 +95,11 @@ IMP(ole32, INetworkListManager_GetNetworks) { static int told; not_answered(c, "
 IMP(ole32, INetworkListManager_GetNetwork) { static int told; not_answered(c, "GetNetwork", ARG(2), &told); }                         // (id, by its address, &network)
 IMP(ole32, INetworkListManager_GetNetworkConnections) { static int told; not_answered(c, "GetNetworkConnections", ARG(1), &told); }   // (&list)
 IMP(ole32, INetworkListManager_GetNetworkConnection) { static int told; not_answered(c, "GetNetworkConnection", ARG(2), &told); }     // (id, by its address, &connection)
+
+// ---- NetBIOS: (NCB *: the command, its answer (+1), the buffer (+8)). NCBENUM (0x37) lists the adapters: none; NCBRESET (0x32),
+// NCBASTAT (0x33) and the rest on one: NRC_BRIDGE (0x23), there is no such adapter ----
+IMP(netapi32, Netbios) {
+  u64 n = ARG(0); if (!n) { RET(0x15); return; }   // NRC_INVADDRESS
+  u32 r = (M8(n) & 0x7F) == 0x37 ? 0 : 0x23; if (!r && M64(n + 8)) M8(M64(n + 8)) = 0;
+  M8(n + 1) = (u8)r; RET(r);
+}

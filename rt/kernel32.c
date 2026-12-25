@@ -227,14 +227,17 @@ IMP(kernel32, DuplicateHandle) {
   if (ARG(6) & 1) rt_handle_close(h); // DUPLICATE_CLOSE_SOURCE
   RET(1);
 }
+static Object *named_list[256]; static int named_count;
+static Object *named_at(int type, const char *name) { for (int i = 0; i < named_count; i++) if (named_list[i]->type == type && !strcmp(named_list[i]->name, name)) return named_list[i]; return 0; }   // (with rt_wait_lock)
+static Object *named_find(int type, const char *name) { pthread_mutex_lock(&rt_wait_lock); Object *o = named_at(type, name); pthread_mutex_unlock(&rt_wait_lock); return o; }
 static Object *named(int type, const char *name, int *existed) {
-  static Object *list[256]; static int n;
   *existed = 0;
   if (!name || !*name) return rt_object_new(type);
   pthread_mutex_lock(&rt_wait_lock);
-  for (int i = 0; i < n; i++) if (list[i]->type == type && !strcmp(list[i]->name, name)) { *existed = 1; pthread_mutex_unlock(&rt_wait_lock); return list[i]; }
-  Object *o = rt_object_new(type); strncpy(o->name, name, 63);
-  if (n < 256) { list[n++] = o; o->refs++; }
+  Object *o = named_at(type, name);
+  if (o) { *existed = 1; pthread_mutex_unlock(&rt_wait_lock); return o; }
+  o = rt_object_new(type); strncpy(o->name, name, 63);
+  if (named_count < 256) { named_list[named_count++] = o; o->refs++; }
   pthread_mutex_unlock(&rt_wait_lock);
   return o;
 }
@@ -311,6 +314,14 @@ static void create_mutex(Cpu *c, int owned, const char *name) {
 }
 IMP(kernel32, CreateMutexA) { create_mutex(c, ARG(1) != 0, ARG(2) ? GSTR(ARG(2)) : 0); }
 IMP(kernel32, CreateMutexW) { char *n = ARG(2) ? rt_narrow(GWSTR(ARG(2))) : 0; create_mutex(c, ARG(1) != 0, n); free(n); }
+// (access, inherit, name): a mutex made here by that name; ERROR_FILE_NOT_FOUND for none, ERROR_INVALID_PARAMETER without a name
+static void open_mutex(Cpu *c, const char *name) {
+  if (!name) { SET_LAST_ERROR(87); RET(0); return; }
+  Object *o = named_find(OBJ_MUTEX, name); if (!o) { SET_LAST_ERROR(2); RET(0); return; }
+  RET(rt_handle_new(o));
+}
+IMP(kernel32, OpenMutexA) { open_mutex(c, ARG(2) ? GSTR(ARG(2)) : 0); }
+IMP(kernel32, OpenMutexW) { char *n = ARG(2) ? rt_narrow(GWSTR(ARG(2))) : 0; open_mutex(c, n); free(n); }
 IMP(kernel32, ReleaseMutex) {
   pthread_mutex_lock(&rt_wait_lock); Object *o = rt_handle_get(ARG(0));
   if (!o || o->type != OBJ_MUTEX || o->owner != THREAD(c)) { pthread_mutex_unlock(&rt_wait_lock); SET_LAST_ERROR(288); RET(0); return; }
