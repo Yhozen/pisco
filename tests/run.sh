@@ -279,8 +279,8 @@
 #            fixtures/ucrt/start.txt (the documentation's answers, checked by hand; not run under Wine)
 #   dos      small LE programs in Node: a jump and fall-through into a separate lifted entry preserve the flags; a
 #            program that writes over its own code (a count, a ModRM byte, a field through a register) runs what it
-#            wrote, jumps to evenly spaced cases, keeps the interrupt flag through popfd and has a stack with a base; four
-#            that make an instruction that was not lifted stop there
+#            wrote, jumps to evenly spaced cases, keeps the interrupt flag through popfd, has a stack with a base and
+#            calls a copy it made of a routine; four that make an instruction that was not lifted stop there
 #   atari2600  tests/atari2600.sh: an Atari 2600 cartridge of our own (8 KB, E0 bank switching), made by the test,
 #            lifted and run in Node: its RAM holds the values its code works out (decimal arithmetic, a table of
 #            return addresses, an indirect indexed load, PHP's flags, a switched slice)

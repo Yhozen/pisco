@@ -16,7 +16,11 @@ finds it in a program's code too, and reads each written field from memory where
 - **A jump to one of many pieces of code of one size**, with no table: its shift says how far apart they are.
 - **`popf` and `popfd`** set the interrupt flag, and a **stack in a selector with a base** is where the program put it.
 
-A store the lifter does not find (its address worked out further away, or a string instruction's) still runs the old
-code; `SW_SMC=1` shows the bytes that changed.
+- **A routine that is copied and run where it was copied** (Daggerfall's lighting): only that routine reads its fields
+  from the copy. A routine it calls, and an interrupt that comes meanwhile, read their own.
+
+A store the lifter does not find still runs the old code: one whose address is worked out further away, has an index, or
+is a string instruction's. `SW_SMC=1` shows the bytes that changed. Where a selector's limit reaches past its own base,
+an ESP can be an offset or a saved address; it is taken as an offset, and the log says so.
 
 Only DOS programs change: Windows programs give the same C as before.

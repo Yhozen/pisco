@@ -1581,7 +1581,7 @@ fn jump_tables32(img: &Image, f: &Func, pending: &[u64]) -> Vec<(u64, Vec<u64>, 
         let mut targets: Vec<u64> = Vec::new();
         if jmp.op0_kind() == OpKind::Register {
             let s = v.before(ip, Loc::Reg(jmp.op0_register().full_register()), &Vec::new(), 0);
-            let Some(s) = s.or_else(|| spaced_cases(f, ip)) else { continue };
+            let Some(s) = s.or_else(|| if img.dos { spaced_cases(f, ip) } else { None }) else { continue };
             if !s.iter().all(|&t| t >= 0 && img.is_code(t as u64)) {
                 continue;
             }
@@ -2089,9 +2089,9 @@ thread_local! {
 }
 /// The value of a patched field (PATCH): `size` bytes at `a`, sign-extended to `bits`
 fn patched_field(a: u64, size: u64, bits: usize) -> String {
-    // (+dos_code_delta: where a copy of the routine runs, the copy's own field: rt/dos/irq.c, code a program copies)
+    // (+copy_: where a copy of the routine runs, the copy's own field. The function's start sets it: Emit::func)
     // (an HMI driver's: +dos_blob_delta, where the program loaded it: rt/dos/blob.c)
-    let d = if dos::BLOBS.lock().unwrap().iter().any(|(h, n, _)| a >= *h && a < h + n) { "dos_blob_delta" } else { "dos_code_delta" };
+    let d = if dos::BLOBS.lock().unwrap().iter().any(|(h, n, _)| a >= *h && a < h + n) { "dos_blob_delta" } else { "copy_" };
     let load = match size { 1 => format!("(s8)M8((u32)(0x{a:x} + {d}))"), 2 => format!("(s16)M16((u32)(0x{a:x} + {d}))"), _ => format!("(s32)M32((u32)(0x{a:x} + {d}))") };
     format!("(u{bits})(s{w})({load})", w = bits.max(8 * size as usize))
 }
@@ -2238,7 +2238,8 @@ fn opsize(i: &Instruction, n: u32) -> usize {
     match i.op_kind(n) {
         OpKind::Register => i.op_register(n).size(),
         OpKind::Memory => i.memory_size().size(),
-        _ => opsize(i, 0),
+        _ if n > 0 => opsize(i, 0),
+        _ => 4,   // (an immediate alone: a push)
     }
 }
 fn rd(i: &Instruction, n: u32) -> String {
@@ -2824,7 +2825,8 @@ impl Emit<'_> {
             M::Endbr32 | M::Fnop => String::new(),
             // ---- the stack: 4-byte slots (2-byte ones with an operand-size prefix) ----
             M::Push if slot == 4 || slot == 2 => {
-                let v = if is_imm(i.op_kind(0)) && PATCH.with(|p| p.get())[2] == 0 { format!("(u{})0x{:x}ull", slot * 8, i.immediate(0)) } else { rd(i, 0) };
+                let [_, _, at, size] = PATCH.with(|p| p.get());
+                let v = if !is_imm(i.op_kind(0)) { rd(i, 0) } else if at != 0 { patched_field(at, size, slot * 8) } else { format!("(u{})0x{:x}ull", slot * 8, i.immediate(0)) };
                 format!("{{u{b} t={v};PUSH{b}(t);}}", b = slot * 8)
             }
             M::Pop if slot == 4 || slot == 2 => format!("{{u{b} t=POP{b}();{}}}", wr(i, 0, "t"), b = slot * 8),
@@ -3173,7 +3175,7 @@ impl Emit<'_> {
             if !guard.is_empty() { body.insert_str(0, &guard); }
             // (a return the program may have written over this instruction: dos.rs)
             if self.img.dos && self.img.patched.contains(&(ip | 1 << 63)) {
-                body = format!("if(M8((u32)(0x{ip:x} + dos_code_delta))==0xC3){{u32 t_=M32(R[RSP]);R[RSP]=(u32)(R[RSP]+4);c->eflags=eflags_get(c,&f);dos_ret(c,t_);return;}}{body}");
+                body = format!("if(M8((u32)(0x{ip:x} + copy_))==0xC3){{u32 t_=M32(R[RSP]);R[RSP]=(u32)(R[RSP]+4);c->eflags=eflags_get(c,&f);dos_ret(c,t_);return;}}{body}");
             }
             // a DOS app: its interrupts (the timer, the keyboard) are taken on each jump back (rt/dos/irq.c), where a
             // loop waiting for a tick the handler counts goes round
@@ -3216,6 +3218,13 @@ impl Emit<'_> {
                 }
                 prev_next = 0;
             }
+        }
+        if self.img.dos && s[head_len..].contains(" + copy_)") {
+            // code the program writes over, read where it runs: how far the copy of this function that runs is from it
+            // (rt/cpu.h dos_copy; 0 for the original, and for what a copy calls or an interrupt runs meanwhile)
+            let first = if s[..head_len].contains(",u64 at){Flags") { format!("at?(u32)at:0x{entry:x}u") } else if s[..head_len].contains(",u64 resume){Flags") { format!("resume?(u32)resume:0x{entry:x}u") } else { format!("0x{entry:x}u") };
+            let at = s[..head_len].find("(void)f;").expect("a function's flags") + "(void)f;".len();
+            s.insert_str(at, &format!("const u32 copy_=dos_copy({first});"));
         }
         // a body too large for clang to compile in reasonable time: in parts (split_body)
         let plain = f.alts.is_empty();
