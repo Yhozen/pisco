@@ -533,7 +533,22 @@ IMP(msvcrt, _strlwr) { for (char *p = GSTR(ARG(0)); *p; p++) if (*p >= 'A' && *p
 IMP(msvcrt, strstr) { RET((uptr)strstr(GSTR(ARG(0)), GSTR(ARG(1)))); }
 IMP(msvcrt, strcoll) { RET((s64)strcmp(GSTR(ARG(0)), GSTR(ARG(1)))); }
 IMP(msvcrt, strxfrm) { size_t n = strlen(GSTR(ARG(1))); if (ARG(2) > n) strcpy(GSTR(ARG(0)), GSTR(ARG(1))); RET(n); }
-IMP(msvcrt, strerror) { RET((uptr)strerror((int)ARG(0))); }
+// The texts of Windows' C runtimes for their errno's numbers (the host's numbers and texts are others)
+static const char *error_text(int e) {
+  static const char *const t[] = {"No error", "Operation not permitted", "No such file or directory", "No such process", "Interrupted function call", "Input/output error",
+    "No such device or address", "Arg list too long", "Exec format error", "Bad file descriptor", "No child processes", "Resource temporarily unavailable", "Not enough space",
+    "Permission denied", "Bad address", 0, "Resource device", "File exists", "Improper link", "No such device", "Not a directory", "Is a directory", "Invalid argument",
+    "Too many open files in system", "Too many open files", "Inappropriate I/O control operation", 0, "File too large", "No space left on device", "Invalid seek",
+    "Read-only file system", "Too many links", "Broken pipe", "Domain error", "Result too large", 0, "Resource deadlock avoided", 0, "Filename too long", "No locks available",
+    "Function not implemented", "Directory not empty", "Illegal byte sequence"};
+  return e >= 0 && e < (int)(sizeof t / sizeof *t) && t[e] ? t[e] : "Unknown error";
+}
+IMP(msvcrt, strerror) { RET((uptr)error_text((int)ARG(0))); }
+// (buffer, size, errno's number): 0, the text cut to the buffer; no buffer or no room: EINVAL
+IMP(msvcrt, strerror_s) {
+  if (!ARG(0) || !ARG(1)) { RET(22); return; }
+  snprintf(GSTR(ARG(0)), (size_t)ARG(1), "%s", error_text((int)ARG(2))); RET(0);
+}
 IMP(msvcrt, getenv) { RET(0); }
 // Windows' long is 32 bits, as in wasm32
 static void set_end(Cpu *c, u64 endp, const char *start, char *end) { if (endp) MP(endp) = (uptr)end; (void)start; }

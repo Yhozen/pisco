@@ -29,10 +29,13 @@ functions and the `host` functions as unsigned.
 
 A file's name (`read_file`, `stat`, `mtime`, `list`) is a path in the app's folder, or `c:/...`: a path on the
 image's C: drive. An app run from a folder, with no image, has no drive: a host reads `c:/...` below that folder
-(`c:/WINDOWS/system32/x.dll` is `WINDOWS/system32/x.dll` there), the page as Node. A host that reads them
+(`c:/WINDOWS/system32/x.dll` is `WINDOWS/system32/x.dll` there), the page as Node. A Windows app whose exe lies
+below its root folder has a drive with that folder in it ([Windows](platforms/windows.md#the-drive)). A host that reads them
 from a web server asks for a file larger than 1 MiB by pieces of 1 MiB, with a Range, as the app reads them: not the
 whole file for a read of a part of it, and not a request for each read. (A file of a drive that has a `drive.json`
 has hashes by piece above 64 MiB only, [image.md](image.md#an-image-over-http): up to that size it is fetched whole.)
+A Windows app's threads read at the same time: `read_file` is called on several, for one file too, and one that waits
+keeps no other from its files.
 
 ## `host` functions
 
@@ -123,9 +126,14 @@ move, before the bytes and the counts the list writes there are in guest memory,
 the list names is written until they are, nor one of a later signal. A `GPU_R_WAIT` for a value that a signal before it
 in the ring writes has nothing to wait for. A host that has written the bytes when the tail moves is right as well.
 
-The host also says in the header what its device can do: `GPU_H_FEATURES`, set before it reads the first record. Its one bit,
-`GPU_FEATURE_BC`, says that textures of the block-compressed formats can be made; OpenGL's S3TC textures are sent as
+The host also says in the header what its device can do: `GPU_H_FEATURES`, set before it reads the first record.
+`GPU_FEATURE_BC` says that textures of the block-compressed formats can be made; OpenGL's S3TC textures are sent as
 their blocks where it is set, and decoded by the runtime where it is not (as with a host that does not know the word).
+`GPU_FEATURE_TIMESTAMP` says that the host writes the GPU's own time for a `GPU_L_TIMESTAMP` in a list: where the work
+before it in the ring is done, in nanoseconds, on one line that never goes back, whose zero is the host's choice. It is
+written as a query's count is, by `GPU_H_SETTLED`. A timestamp with no work since the last one has the last one's time or a
+later one. Without the bit, and on a virtual clock (`SW_CLOCK`), the runtime sends none, and a Direct3D 11 timestamp is
+the CPU's time.
 
 The ids in the GPU ring's records (resources, root signatures, pipeline states) are given by the front end that makes
 them, and say which one it is: Direct3D 12's and Direct3D 9's begin at 1, Direct3D 11's at `GPU_ID_D3D11` (0x40000000),
@@ -213,6 +221,30 @@ ends that share a word of 4 bytes with what is outside it, and a view whose form
 (`TYPED`; 5- and 4-bit colours, alpha only). The clear runs in order with the list's other work, and a buffer with guest
 memory has the bytes there as after any other write of the GPU's.
 
+A copy between textures (`GPU_L_COPY_TEXTURE` of two subresources, `GPU_L_COPY_RESOURCE`) takes the bits as they are,
+whatever the two formats, as Direct3D 11 and 12 and Vulkan do between formats of the same size. What a host keeps:
+
+- The box, and so the size, is in the source's texels; the place it goes to is in the destination's. What is copied is
+  counted in blocks: a texel of `R32G32B32A32_UINT` is a block of BC2, BC3, BC5, BC6H and BC7, one of
+  `R16G16B16A16_UINT` or `R32G32_UINT` a block of BC1 and BC4. A box of 66 x 66 texels fills 264 x 264 of a BC3
+  texture. A level smaller than a block is one block.
+- WebGPU copies between equal formats only (`-srgb` aside). The page takes other pairs through a buffer that all of them
+  share, 16 MiB at the most, a larger copy in bands (`copyThrough`, `web/gpu/backend.js`). Copies within one level of
+  a texture go through the buffer too. Those and a level of depths cannot go in bands: the ones over 16 MiB share a
+  second buffer as large as the largest needs, which is given back after 64 presents without such a copy.
+- Floats into a depth buffer of 32 bits are drawn, as WebGPU has no copy into one. This is the one case that does not keep
+  all bits: a depth of 0 to 1 stays exact, a number outside of that becomes 0 or 1.
+- A depth buffer and a multisampled texture are copied by whole levels only.
+- An empty box copies nothing: one whose right, bottom or back is not past its left, top or front, also where the
+  source is not a volume (its box is 0 to 1 in depth). What a box has outside of either texture is left out, and said once.
+  Direct3D 11 leaves open what such a copy gives. WebGPU would refuse it, and with it every command of its encoder.
+- Not done, and counted: a copy to or from a texture whose bits the page does not have, as it made it in another format
+  (24-bit depths, a target of signed bytes made in floats, below), between the app's format and another one. This
+  holds also where the page's two formats are equal: such a target of `R16G16B16A16_UNORM` and a texture of
+  `R16G16B16A16_FLOAT`.
+
+`tests/run.sh d3d11copies d3d11copiesgfx` checks it. `gpu copies:` in the page's log counts the copies between two formats.
+
 Two DXGI formats WebGPU does not have as they are, and what a host does:
 
 - `DXGI_FORMAT_A8_UNORM` (65), alpha only: a shader reads it as (0, 0, 0, alpha). The texture is `r8unorm`, and a
@@ -238,7 +270,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_BREAK_SKIP` | debug | with SW_BREAK: the first this many times the block is entered are not logged |
 | `SW_CALL_STATS` | debug | count every import's calls |
 | `SW_CLOCK` | run | the virtual clock: microseconds a presented frame (a run is then the same every time) |
-| `SW_CWD` | process | the working folder of the program an execve starts |
+| `SW_CWD` | process | a Linux app: the working folder of the program an execve starts. A Windows app: its current folder at the start, a folder of C: (default `C:\title`); a host sets it for a folder with `SW_ROOT` |
 | `SW_D3D11_STATS` | debug | `1`: what Direct3D 11's buffers take of guest memory (their own, the slabs of slots) and where the rest of guest memory is, how often dynamic vertex and index buffers are written, how often the context waited for the GPU, and which frame's copy a buffer mapped to read holds, at the end and each 1,000 frames |
 | `SW_D3D9_FRAMES` | debug | Direct3D 9's calls of every frame |
 | `SW_D3D9_PIPELINES` | debug | `1`: a run logs the [record](shaders.md#direct3d-9s-record) of the Direct3D 9 pipelines it drew with, as it ends |
@@ -272,7 +304,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_PACE` | run | `off`: a present does not wait for the next 60 Hz frame (DXGI with an interval, the PS5) or the display's refresh (Direct3D 9 with an interval, a recipe's `[quirks] vsync = "forced"`) |
 | `SW_RANDOM` | run | the values the app's random source answers first (a session's `random`) |
 | `SW_REGISTRY` | config | the registry the app sees, from the config's `registry`: one value a line, `<key>\t<name>\tdword\|sz\t<value>` |
-| `SW_ROOT` | run | Node: a folder of this machine as a Linux app's root (without an image); for pisco, the repository |
+| `SW_ROOT` | run | without an image: a folder of this machine as a Linux app's root (Node), or as the root folder of a Windows app whose exe lies below it (Node, `tools/run-chrome.mjs`; the page's `&root=`), which is then `C:\Game`; for pisco, the repository |
 | `SW_SAVES` | run | Node: the folder that keeps what the app writes (without SW_STATE) |
 | `SW_SCREEN` | run | a React Native app: the screen's size and density, `<w>x<h>@<dpi>` |
 | `SW_SEED` | run | the seed of the random source after SW_RANDOM's values (default 1) |

@@ -162,6 +162,14 @@ static void pipes(void) {
   sprintf(line, "BuildSecurityDescriptorW: %lu, %s, a size %s; LocalFree of both: %s\n", e, relative(made), made_size ? "given" : "not given",
     !LocalFree(made) && !LocalFree(sd) ? "NULL" : "not NULL");
   out(line);
+  // a file's descriptor (the program's own): its size first, then with a list that keeps nobody out (or an owner's list, on Windows)
+  BYTE room[1024]; DWORD need = 0; WCHAR self[300]; GetModuleFileNameW(0, self, 300); SetLastError(0);
+  BOOL none = GetFileSecurityW(self, DACL_SECURITY_INFORMATION, 0, 0, &need); DWORD e1 = GetLastError();
+  BOOL got = GetFileSecurityW(self, DACL_SECURITY_INFORMATION, room, sizeof room, &need), present = (*(const WORD *)(room + 2) & SE_DACL_PRESENT) != 0;
+  SetLastError(0); BOOL missing = GetFileSecurityW(L"C:\\no such file", DACL_SECURITY_INFORMATION, room, sizeof room, &need);
+  sprintf(line, "GetFileSecurityW: no room: %d (error %lu), a size %s; with it: %d, %s, a list present %d; a missing file: %d (error %lu)\n",
+    none, e1, need ? "given" : "not given", got, relative(room), present, missing, GetLastError());
+  out(line);
   SECURITY_ATTRIBUTES sa = {sizeof sa, 0, FALSE};
   HANDLE p = CreateNamedPipeW(L"\\\\.\\pipe\\win64api", PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED, PIPE_TYPE_BYTE | PIPE_WAIT, 1, 4096, 4096, 0, &sa);
   OVERLAPPED ov = {0}; ov.hEvent = CreateEventW(0, TRUE, FALSE, 0);

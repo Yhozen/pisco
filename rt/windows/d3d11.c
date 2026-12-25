@@ -10,10 +10,11 @@
 //   visibility. A draw whose stage's bindings changed writes that stage's table into an arena of guest memory.
 // - Buffers live in guest memory (the back end uploads what a submission reads and reads back what it writes). A
 //   buffer the CPU writes again while the GPU may still read it (Map with DISCARD, UpdateSubresource) moves to its
-//   next slot: other buffers have several, each at a 256-byte boundary. A constant buffer, and a dynamic vertex or
-//   index buffer, has one slot at a time, cut from a slab shared by such buffers, and a new one at each such write
-//   ("slots from the slabs"); a small default vertex or index buffer gets the same once its two slots are not enough. Every write of the CPU to a buffer but a staging one is reported to the back end
-//   (GPU_RESOURCE_REPORTED: Unmap, UpdateSubresource), which keeps what it sent of a buffer on the GPU until then. A
+//   next slot: other dynamic buffers have several, each at a 256-byte boundary. A constant buffer, and a dynamic
+//   vertex or index buffer, has one slot at a time, cut from a slab shared by such buffers, and a new one at each such
+//   write ("slots from the slabs"). Another default buffer has one of its own, until such a write comes: a small vertex
+//   or index buffer then has slots from the slabs too, one with another use gets a second (second_slot). Every write of
+//   the CPU to a buffer but a staging one is reported to the back end (GPU_RESOURCE_REPORTED: Unmap, UpdateSubresource), which keeps what it sent of a buffer on the GPU until then. A
 //   buffer made without data has no memory until it is first written or bound.
 // - Textures live on the GPU only: initial data, UpdateSubresource and a mapped dynamic texture's Unmap are
 //   GPU_R_WRITE_TEXTURE records; a staging texture mapped for reading is read back by GPU_R_READ_TEXTURE.
@@ -66,7 +67,7 @@ typedef struct { D11 o; Res *res; u32 w[8]; u32 format, dim; u64 first, count; }
 typedef struct { D11 o; u8 *code; u32 size, pso, n_t, n_s, told, prim; } Shader; // pso: a compute shader's pipeline state, once made; prim: a geometry shader's input primitive (3: triangles); told: the calls a skipped draw with it was said for (a geometry shader, a vertex shader of patches); n_t, n_s: its highest t and s register + 1
 typedef struct { D11 o; u8 *elems; u32 n, bytes; } Layout;                            // D3D11_INPUT_ELEMENT_DESCs, names copied (bytes: theirs)
 typedef struct { D11 o; u8 desc[328]; } State;                                       // the D3D12 form of a blend, rasterizer or depth state; a sampler's descriptor
-typedef struct Query { D11 o; u32 type, misc, done; u64 t; struct Res *buf; } Query; // done: the batch of its End; t: a timestamp's time; buf: an occlusion count's
+typedef struct Query { D11 o; u32 type, misc, done; u64 t; struct Res *buf; } Query; // done: the batch of its End; t: a timestamp's time, when it is the CPU's; buf: an occlusion count's, or the GPU's time
 
 // (SW_D3D11_STATS) guest memory by kind, now: buffers' own by usage (default, immutable, dynamic, staging) and their
 // slots' bytes, constant buffers' initial data kept until their first slot, shaders' bytecode, input layouts,
@@ -643,8 +644,9 @@ IMP(d3d11, Device_CreateBuffer) { // (desc, initial data, &buffer)
     if (data) { r->init = malloc(r->bytes); memcpy(r->init, (void *)GP(MP(init)), r->bytes); mem_add(&mem.init, r->bytes); }
   } else {
     // the CPU writes it again while the GPU reads it: dynamic buffers by Map, a constant buffer of its own by UpdateSubresource
-    u32 many = r->usage == 2 || (r->usage == 0 && (r->bind & 4)) ? (1u << 20) / r->slot_bytes : 1;
-    r->slots = r->usage == 1 || r->usage == 3 ? 1 : many < 2 ? 2 : many > 1024 ? 1024 : many;
+    // (another default buffer has one, and a second from the first such write on: second_slot)
+    int again = r->usage == 2 || (r->usage == 0 && (r->bind & 4)); u32 many = again ? (1u << 20) / r->slot_bytes : 1;
+    r->slots = !again ? 1 : many < 2 ? 2 : many > 1024 ? 1024 : many;
     r->busy = calloc(r->slots, 4); r->held = calloc(r->slots, 1);
     if (data || r->usage == 1 || r->usage == 3) {   // (else its memory comes when it is first written or bound: res_ready)
       size_t n = (size_t)r->slot_bytes * r->slots;
@@ -992,6 +994,9 @@ IMP(d3d11, SamplerState_GetDesc) { State *s = (State *)obj(ARG(0)); memcpy((void
 // D3D11_QUERY_DESC {type, misc}: event 0, occlusion 1, timestamp 2, timestamp disjoint 3, statistics 4, predicate 5
 // An occlusion query or predicate counts its samples on the GPU (Direct3D 12's query records): the back end writes the
 // count into a buffer of its own, in guest memory, when the batch runs.
+// A timestamp is the GPU's time the same way (GPU_L_TIMESTAMP), where the back end has it: an engine measures the card
+// with it (Unreal Engine's benchmark chooses the game's settings so). Else, and on a virtual clock, whose runs send
+// the same records each time, it is the CPU's time at End (timestamps_of_gpu 0).
 static Res *small_buffer(u32 bytes) {
   Res *r = obj_new(K_BUFFER, sizeof(Res)); r->bytes = r->width = bytes; r->height = r->depth = r->mips = r->samples = 1;
   r->slot_bytes = (bytes + 255) & ~255u; r->slots = 1; r->mem = (uptr)aligned_alloc(256, r->slot_bytes); memset((void *)GP(r->mem), 0, r->slot_bytes);
@@ -999,11 +1004,19 @@ static Res *small_buffer(u32 bytes) {
   r->busy = calloc(1, 4); res_record(r);
   return r;
 }
+static int timestamps_of_gpu(void) {
+  static int has = -1; if (has >= 0) return has;
+  if (rt_clock_virtual()) return has = 0;
+  // (what the device can do is said once any record was read: rt/d3d12_cmd.h)
+  if (!ring || !__atomic_load_n(&ring[GPU_H_HEAD], __ATOMIC_ACQUIRE)) unref(&small_buffer(16)->o), send_ended();
+  rt_gpu_drain();
+  return has = (__atomic_load_n(&ring[GPU_H_FEATURES], __ATOMIC_ACQUIRE) & GPU_FEATURE_TIMESTAMP) != 0;
+}
 IMP(d3d11, Device_CreateQuery) {
   u64 d = ARG(1); if (!d) { RET(E_INVALIDARG); return; }
   if (!ARG(2)) { RET(S_FALSE); return; }
   Query *q = obj_new(K_QUERY, sizeof(Query)); q->type = M32(d); q->misc = M32(d + 4);
-  if (q->type == 1 || q->type == 5) q->buf = small_buffer(16);
+  if (q->type == 1 || q->type == 5 || (q->type == 2 && timestamps_of_gpu())) q->buf = small_buffer(16);
   MP(ARG(2)) = (uptr)q; RET(S_OK);
 }
 IMP(d3d11, Device_CreateQuery1) { imp_d3d11_Device_CreateQuery(c); }
@@ -1190,17 +1203,20 @@ static void cbv_words(u32 *w, Stage *st, u32 i) {
   u64 va = slot_va(b) + 16ull * st->cb_first[i]; u32 size = st->cb_count[i] ? 16 * st->cb_count[i] : b->bytes;
   w[0] = GPU_D_CBV; w[2] = (u32)va; w[3] = (u32)(va >> 32); w[4] = size;
 }
-// a view's words in a table; a buffer's first element moved to the slot it is at now (Map's DISCARD renames)
+// a view's words in a table; a buffer's with the number it has now (second_slot gives it another than the view was made
+// with) and the first element moved to the slot it is at now (Map's DISCARD renames)
 static void view_words(u32 *t, View *v) {
   if (!v) { memset(t, 0, 32); return; }
   memcpy(t, v->w, 32);
-  Res *r = v->res; if (r->dim == 0 && r->cur && t[6]) t[4] += (u32)((u64)r->cur * r->slot_bytes / t[6]);
+  Res *r = v->res; if (r->dim == 0) t[1] = r->o.id;
+  if (r->dim == 0 && r->cur && t[6]) t[4] += (u32)((u64)r->cur * r->slot_bytes / t[6]);
 }
 // which slots the buffers a stage's views show are at: their table is written again when one moves
 static u32 slots_sig(Stage *st, View **uav, u32 uavs) {
   u32 h = 2166136261u;
-  for (u32 i = 0; i < st->n_srv; i++) if (st->srv[i] && st->srv[i]->res->slots > 1) h = (h ^ (i << 16 | st->srv[i]->res->cur)) * 16777619u;
-  for (u32 i = 0; i < uavs; i++) if (uav[i] && uav[i]->res->slots > 1) h = (h ^ ((128 + i) << 16 | uav[i]->res->cur)) * 16777619u;
+  // (its number too: one that gets a second slot is a new resource at a new place)
+  for (u32 i = 0; i < st->n_srv; i++) if (st->srv[i] && st->srv[i]->res->slots > 1) h = ((h ^ (i << 16 | st->srv[i]->res->cur)) * 16777619u ^ st->srv[i]->res->o.id) * 16777619u;
+  for (u32 i = 0; i < uavs; i++) if (uav[i] && uav[i]->res->slots > 1) h = ((h ^ ((128 + i) << 16 | uav[i]->res->cur)) * 16777619u ^ uav[i]->res->o.id) * 16777619u;
   return h;
 }
 // a stage's table: b0-b13, the unordered access views, the shader resources up to the last bound
@@ -1516,9 +1532,9 @@ static void buffer_home(Ctx *x, Res *r, u32 lo, u32 hi, int keep) {
   if (held && (keep || (!lo && hi >= r->bytes))) r->held[r->cur] = 0;
 }
 // ---- default vertex and index buffers that move to the slabs ----
-// A default vertex or index buffer has two slots of its own: most are written once, when they are made. An app may also
-// write a small one again and again, with a draw after each write (UpdateSubresource). The third write of a batch then
-// finds both slots in use by words not sent yet, and the CPU would wait for the GPU at every second write. So a buffer of
+// A default vertex or index buffer has one slot of its own: most are written once, when they are made. An app may also
+// write a small one again and again, with a draw after each write (UpdateSubresource). The second write of a batch then
+// finds the slot in use by words not sent yet, and the CPU would wait for the GPU at every write. So a buffer of
 // up to 64 KiB with no other use (no view, no stream output, no misc flag) moves to the slabs the first time it would
 // wait, and has a slot from there at each such write, as a default constant buffer does. Its own memory is let go as a
 // destroyed buffer's is: the words before go on reading it. A draw finds the new place by itself: it compares where its
@@ -1547,6 +1563,24 @@ static u64 move_to_slabs(Ctx *x, Res *r, int keep) {
   if (rt_trace) rt_log("d3d11: buffer %u %u bytes moves to the slabs", r->o.id, r->bytes);
   return r->mem;
 }
+// ---- default buffers with a second slot ----
+// Most default buffers are written once: a game's models and what it streams in. One slot is enough for those, and it is
+// all their memory, here and on the GPU (Gothic 1 Remake: 13,616 of them, 381 MiB, in the first minute of its world; with
+// two slots each 766). One that the CPU writes while the GPU may still read it, and that cannot move to the slabs, gets
+// two then: a new resource for the back end, and its old memory is let go as a destroyed buffer's is
+static u32 second_slots;   // (SW_D3D11_STATS) the buffers that got one
+static void second_slot(Ctx *x, Res *r, int keep) {
+  size_t n = (size_t)r->slot_bytes * 2; u8 *m = aligned_alloc(256, n);
+  if (!m) { wait_write(x, r, 0); return; }
+  if (keep) memcpy(m, (void *)GP(r->mem), r->bytes);
+  memset(m + (keep ? r->bytes : 0), 0, n - (keep ? r->bytes : 0));
+  end_after_words(r->o.id); bury((void *)(uptr)r->mem); own_count(r, -1); own_less(r->slot_bytes);
+  r->o.id = new_id(); r->slots = 2; r->cur = 0; r->mem = (uptr)m;
+  free(r->busy); free(r->held); r->busy = calloc(2, 4); r->held = calloc(2, 1); second_slots++;
+  pthread_mutex_lock(&pool.lock); own_bytes += n; if (own_bytes > own_most) own_most = own_bytes; pthread_mutex_unlock(&pool.lock); own_count(r, 1);
+  res_record(r);
+  if (rt_trace) rt_log("d3d11: buffer %u %u bytes gets a second slot", r->o.id, r->bytes);
+}
 // the buffer's next slot, free of the GPU; `keep`: with the current slot's bytes. One with slots from the slabs: a slot from the
 // slabs, which is not waited for (one it has not had is reported whole: here with `keep`, else by the write that follows)
 static u64 rename_buffer(Ctx *x, Res *r, int keep) {
@@ -1563,7 +1597,11 @@ static u64 rename_buffer(Ctx *x, Res *r, int keep) {
   }
   if (!r->mem) res_ready(r);
   u32 k = (r->cur + 1) % r->slots;
-  if (slot_busy(x, r, k)) { if (can_move(r)) return move_to_slabs(x, r, keep); wait_write(x, r, k); }
+  if (slot_busy(x, r, k)) {
+    if (can_move(r)) return move_to_slabs(x, r, keep);
+    if (r->slots == 1) { second_slot(x, r, keep); return slot_va(r); }
+    wait_write(x, r, k);
+  }
   if (keep) memcpy((void *)GP(r->mem + (u64)k * r->slot_bytes), (void *)GP(slot_va(r)), r->bytes);
   r->cur = k; r->busy[k] = 0;
   return slot_va(r);
@@ -1575,7 +1613,7 @@ IMP(d3d11, Context_UpdateSubresource) {
   if (r->dim == 0) {
     u32 lo = box ? M32(box) : 0, hi = box ? M32(box + 12) : r->bytes; if (hi > r->bytes) hi = r->bytes; if (lo >= hi) return;
     u64 at = slot_va(r);
-    int whole = !lo && hi >= r->bytes, stay = (!r->pooled && r->slots < 2) || (!whole && ((r->held && r->held[r->cur]) || batch_busy(x, r->cleared)));   // (a held slot's other bytes are on the GPU, and a clear's are still to be written: no other slot has them)
+    int whole = !lo && hi >= r->bytes, stay = (!r->pooled && r->slots < 2 && r->usage != 0) || (!whole && ((r->held && r->held[r->cur]) || batch_busy(x, r->cleared)));   // (a held slot's other bytes are on the GPU, and a clear's are still to be written: no other slot has them)
     int moved = 0;   // (a slot moved to with the old one's bytes: all of it is written)
     if (slot_busy(x, r, r->cur)) { if (stay) wait_write(x, r, r->cur); else { at = rename_buffer(x, r, !whole); moved = 1; } }
     memcpy((void *)GP(at + lo), (void *)GP(src), hi - lo);
@@ -1788,22 +1826,22 @@ IMP(d3d11, Context_Unmap) { // (resource, subresource): a buffer's write is repo
 // queries: an occlusion query's Begin and End bracket its draws on the GPU (heap: the query's id, index 0), and its
 // End has the count resolved into the query's buffer
 IMP(d3d11, Context_Begin) {
-  CTX; Query *q = (Query *)obj(ARG(1)); if (!q || !q->buf) return;
+  CTX; Query *q = (Query *)obj(ARG(1)); if (!q || !q->buf || q->type == 2) return;   // (a timestamp has no Begin)
   u32 *p = emit(x, GPU_L_QUERY_BEGIN, 3); p[0] = q->o.id; p[1] = 0; p[2] = 0;
   u32 i = 0; while (i < x->n_counting && x->counting[i] != q) i++;
   if (i == x->n_counting && i < 16) x->counting[x->n_counting++] = q;
 }
 IMP(d3d11, Context_End) {
   CTX; Query *q = (Query *)obj(ARG(1)); if (!q) return;
-  if (q->buf) {
+  if (q->type == 2) {   // in nanoseconds, the disjoint query's frequency
+    if (q->buf) { u32 *p = emit(x, GPU_L_TIMESTAMP, 3); p[0] = q->buf->o.id; p[1] = 0; p[2] = 0; use_buffer(x, q->buf); }
+    else q->t = (u64)host_now_us() * 1000;
+  } else if (q->buf) {
     for (u32 i = 0; i < x->n_counting; i++) if (x->counting[i] == q) { x->counting[i] = x->counting[--x->n_counting]; break; }
     u32 *p = emit(x, GPU_L_QUERY_END, 3); p[0] = q->o.id; p[1] = 0; p[2] = 0;
     p = emit(x, GPU_L_QUERY_RESOLVE, 7); p[0] = q->o.id; p[1] = 0; p[2] = 0; p[3] = 1; p[4] = q->buf->o.id; p[5] = 0; p[6] = 0;
     use_buffer(x, q->buf);
   }
-  // a timestamp: the CPU's time at End, in nanoseconds (the disjoint query's frequency). Not the GPU's: WebGPU's
-  // timestamps are optional and coarse, and an engine's GPU timers only need times that grow
-  if (q->type == 2) q->t = (u64)host_now_us() * 1000;
   // done with the batch that holds its End. A batch with no words is never sent (ctx_flush), so a query ended on
   // one (a fence: an event query with nothing drawn since the last flush) waits for what was sent before it;
   // otherwise GetData would answer S_FALSE for ever (ezEngine's fence did, polling it in a loop)
@@ -1821,7 +1859,7 @@ IMP(d3d11, Context_GetData) { // (query, data, size, flags): D3D11_ASYNC_GETDATA
     case 0: M32(d) = 1; break;                                         // event: done
     case 1: if (n >= 8) M64(d) = count; break;                        // occlusion: the samples that passed
     case 5: case 7: M32(d) = count != 0; break;                       // predicate: something passed
-    case 2: if (n >= 8) M64(d) = q->t; break;                         // timestamp
+    case 2: if (n >= 8) M64(d) = q->buf ? count : q->t; break;        // timestamp
     case 3: if (n >= 16) { M64(d) = 1000000000ull; M32(d + 8) = 0; } break; // disjoint: the frequency, not disjoint
     default: break;                                                   // statistics: zeros
     }
@@ -1838,9 +1876,9 @@ void rt_d3d11_present(void) { if (the_ctx) ctx_flush(the_ctx); frames++; free_bu
 static u64 waits_at; static u64 most_waits; static void (*stats_next)(void);
 static void stats_line(void) {
   pthread_mutex_lock(&pool.lock);
-  rt_log("d3d11: memory: %.1f MiB; buffers: %.1f MiB of guest memory of their own (%.1f at most); buffers in slabs: %u made (%u dynamic vertex and index buffers), %u moved there, %u given a slot, "
+  rt_log("d3d11: memory: %.1f MiB; buffers: %.1f MiB of guest memory of their own (%.1f at most), %u got a second slot; buffers in slabs: %u made (%u dynamic vertex and index buffers), %u moved there, %u given a slot, "
          "%u slots held, %u free, %u let go: %.1f MiB in %u slabs; tables: %u arenas of 4 MiB; waits for the GPU: %llu (%llu to write a buffer) in %u frames, %llu in the most",
-         rt_memory_end() / 1048576.0, own_bytes / 1048576.0, own_most / 1048576.0, pool.made, pool.made_dyn, pool.moved, pool.slotted, pool.in_use, pool.n_free, pool.gn, pool.bytes / 1048576.0, pool.n_slab, the_ctx ? the_ctx->n_arenas : 0,
+         rt_memory_end() / 1048576.0, own_bytes / 1048576.0, own_most / 1048576.0, second_slots, pool.made, pool.made_dyn, pool.moved, pool.slotted, pool.in_use, pool.n_free, pool.gn, pool.bytes / 1048576.0, pool.n_slab, the_ctx ? the_ctx->n_arenas : 0,
          (unsigned long long)waits, (unsigned long long)write_waits, frames, (unsigned long long)most_waits);
   pthread_mutex_unlock(&pool.lock);
   // where the program's memory is: the heap functions', VirtualAlloc's and the file mappings' (kernel32.c), and Direct3D
