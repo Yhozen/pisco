@@ -190,7 +190,8 @@
 #            the right one (the runtime's table of the targets found last, rt/rt.h), then a wrong pointer of each kind,
 #            which must end the app with the address it called
 #   memgrow  fixtures/memgrow (at 64 and 32 bits): eight threads take 4,000 blocks of the C heap; then four take 4,800
-#            blocks while four take 1,600 regions: no piece lies on another, every byte written is still there. Three
+#            blocks while four take 1,600 regions: no piece lies on another, every byte written is still there. Then
+#            3,000 small regions, half of them let go and taken again: zero, side by side, in the places let go. Three
 #            runs each, and three at wasm64 where its C library is (docs/memory.md)
 #            Then fixtures/memgrow/note.c: a thread that is held while others add more memory than the reserve
 #   win32    the 32-bit apps in Node: hello, and the x87 and crt32 apps against what they printed under Wine
