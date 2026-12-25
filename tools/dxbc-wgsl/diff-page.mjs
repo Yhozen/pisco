@@ -18,7 +18,7 @@
 // half floats sampled with nearest filtering and random address modes (one level when the shader samples with an
 // implicit level of detail, three otherwise), comparison samplers with a random function, depth textures of 16-bit
 // unorm values.
-import { translate } from '../../web/gpu/dxbc2wgsl.js';
+import { translate, ROW_TEXELS } from '../../web/gpu/dxbc2wgsl.js';
 import { load, run, UNKNOWN, EVENTS, asF, asU, unf16 } from './dxbc-ref.mjs';
 
 const W = 8, H = 8, NPIX = W * H, NVERT = 64;
@@ -48,9 +48,16 @@ const TEXDIM = { '1d': 'tex1d', '2d': 'tex2d', '2d_array': 'tex2darray', '3d': '
 function resources(dev, code, prog, r, opts) {
   const bind = { 0: [], 1: [], 2: [], 3: [] }, ref = { cb: {}, tex: {}, samp: {}, mem: {} }, made = [], bufs = {};
   // a buffer view's words, and how the shader's declaration says it is addressed
-  const buffer = (g, reg, name, d, usage, least = 0) => {   // (least: the bytes a uniform one is declared with)
+  // (least: the bytes a uniform one is declared with; asTexture: read through a texture, its words in rgba32uint texels)
+  const buffer = (g, reg, name, d, usage, least = 0, asTexture = false) => {
     const how = d.stride ? { stride: d.stride } : d.raw ? {} : { typed: g === 1 ? 4 : 1 }, words = new Uint32Array(d.stride ? (g === 3 ? 512 : 32) * (d.stride >>> 2) : g === 3 ? 4096 : 256);
     for (let i = 0; i < words.length; i++) words[i] = r() < 0.6 ? asU(floatOf(r, false)) : Math.floor(r() * 9) - 1 >>> 0;
+    if (asTexture) {
+      const h = Math.ceil(words.length / 4 / ROW_TEXELS), all = new Uint32Array(4 * ROW_TEXELS * h); all.set(words);
+      const tex = dev.createTexture({ size: [ROW_TEXELS, h], format: 'rgba32uint', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }); made.push(tex);
+      dev.queue.writeTexture({ texture: tex }, all, { bytesPerRow: 16 * ROW_TEXELS, rowsPerImage: h }, [ROW_TEXELS, h]);
+      bind[g].push({ binding: reg, resource: tex.createView() }); ref.mem[name] = { words, ...how }; return;
+    }
     const buf = dev.createBuffer({ size: Math.max(least, words.byteLength), usage: usage | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC }); dev.queue.writeBuffer(buf, 0, words); made.push(buf);
     bind[g].push({ binding: reg, resource: { buffer: buf } }); ref.mem[name] = { words, ...how }; bufs[name] = buf;
   };
@@ -72,6 +79,7 @@ function resources(dev, code, prog, r, opts) {
       ref.samp[reg] = { address: [d.addressModeU, d.addressModeV, d.addressModeW].map((a) => ({ 'clamp-to-edge': 'clamp', repeat: 'wrap', 'mirror-repeat': 'mirror' }[a])), compare: d.compare || null };
     } else if (+g === 1 && type === 'array<u32>') buffer(1, reg, name, prog.srv[reg] || {}, GPUBufferUsage.STORAGE);
     else if (+g === 1 && space === '<uniform>') buffer(1, reg, name, prog.srv[reg] || {}, GPUBufferUsage.UNIFORM, 16 * /, (\d+)>/.exec(type)[1]);
+    else if (+g === 1 && prog.srv[reg]) buffer(1, reg, name, prog.srv[reg], 0, 0, true);
     else if (+g === 1) {
       const t = /^texture_(depth_)?(multisampled_)?(1d|2d_array|2d|3d|cube_array|cube)(?:<(\w+)>)?/.exec(type);
       if (t && t[2] && !t[1]) { const m = multisampled(dev, t[4], r, made); bind[1].push({ binding: reg, resource: m.tex.createView() }); ref.tex[reg] = m.ref; continue; }
