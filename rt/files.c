@@ -60,14 +60,22 @@ IMP(kernel32, CreateFile2) { // (name, access, share, disposition, CREATEFILE2_E
 // read or write starts, whatever the file's own position, and in one step with it: two threads read one handle at
 // offsets of their own. A write at an offset of all ones is at the end of the file, as Windows has it (VFS_END is that
 // value). It has ended when the call returns, so the status, the bytes and the event say so at once, and the file's
-// completion port has its packet: not for a call that failed, nor with bit 0 of the event's handle set
+// completion port has its packet: not for a call that failed, nor with bit 0 of the event's handle set.
+// Another thread may read the status in a loop and, once it says that the call has ended, free the OVERLAPPED or use it
+// again: so the event's handle is read first, the bytes are there before the status, and after it nothing of it is touched
 #define OV_OFFSET(ov) M64((ov) + 2 * PTR_SIZE)
 __attribute__((weak)) void rt_port_file_done(Object *file, u64 ov, u32 bytes);   // rt/windows/ioport.c, in the bases that have it
 static void overlapped_end(Object *o, u64 ov, u32 status, u64 bytes) {
   if (!ov) return;
-  MP(ov) = status; MP(ov + PTR_SIZE) = bytes;
-  u64 ev = MP(ov + 2 * PTR_SIZE + 8), h = ev & ~1ull; Object *e = h ? rt_handle_get(h) : 0;
-  if (e) { pthread_mutex_lock(&rt_wait_lock); e->signaled = 1; rt_signal(); pthread_mutex_unlock(&rt_wait_lock); }
+  u64 ev = MP(ov + 2 * PTR_SIZE + 8), h = ev & ~1ull;
+  MP(ov + PTR_SIZE) = bytes;
+  __atomic_thread_fence(__ATOMIC_RELEASE);   // (and a plain store: an atomic one would trap where a program's OVERLAPPED is not aligned)
+  MP(ov) = status;
+  if (h) {
+    pthread_mutex_lock(&rt_wait_lock); Object *e = rt_handle_get(h);
+    if (e) { e->signaled = 1; rt_signal(); }
+    pthread_mutex_unlock(&rt_wait_lock);
+  }
   if (!status && !(ev & 1) && rt_port_file_done) rt_port_file_done(o, ov, (u32)bytes);
 }
 static void read_file(Cpu *c, Object *o) {

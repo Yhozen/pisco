@@ -222,6 +222,7 @@ mutexes and threads' ends, for `WaitForSingleObject` and for `WaitForMultipleObj
 - A wait for all of several objects takes none of them until it can take them all. Here it ends too when the last
   one is set and reset at once; on Windows Server 2025 it did so 1 or 2 times of 10, so no program can count on it.
 - A wait whose time limit ends as the signal comes either has the signal or leaves it for the next wait.
+- A wait holds what it waits for: when another thread closes the handle meanwhile, the wait goes on.
 - Of several threads that wait, the one that began first is taken first. Windows promises no order. A completion port is
   the exception ([below](#completion-ports)).
 
@@ -240,9 +241,11 @@ prints the same on Windows (`.github/workflows/waits-windows.yml`).
 `GetQueuedCompletionStatus` and `GetQueuedCompletionStatusEx`):
 
 - **Files.** Reads and writes end before their call returns, and the packet of one that succeeds is in the port by
-  then. A call that fails at once (a read at the end of the file, with an `OVERLAPPED`) posts none, nor does one whose event's
-  handle has its low bit set. After `SetFileCompletionNotificationModes` with `FILE_SKIP_COMPLETION_PORT_ON_SUCCESS`
-  a file posts none at all, since every call that succeeds has ended when it returns.
+  then. In the `OVERLAPPED` the status is written last, after the bytes, and nothing of it is read or written after
+  that: a thread that reads the status in a loop may free it as soon as the call has ended. A call that fails at once
+  (a read at the end of the file, with an `OVERLAPPED`) posts none, nor does one whose event's handle has its low bit
+  set. After `SetFileCompletionNotificationModes` with `FILE_SKIP_COMPLETION_PORT_ON_SUCCESS` a file posts none at
+  all, since every call that succeeds has ended when it returns.
 - **What can be given to a port:** a file or a named pipe opened with `FILE_FLAG_OVERLAPPED`, once, and a socket. Pipes
   and sockets post nothing: no one is at the other end.
 - **Order.** Packets are taken in the order they came. Of several threads that wait, the one that began last is

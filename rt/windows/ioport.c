@@ -107,7 +107,7 @@ IMP(kernel32, SetFileCompletionNotificationModes) {
 // (file, OVERLAPPED *, &bytes, wait): reads and writes end before they return, and leave their status and their byte
 // count in the OVERLAPPED (Internal, InternalHigh: rt/files.c); ERROR_IO_INCOMPLETE while one is pending
 IMP(kernel32, GetOverlappedResult) {
-  u64 o = ARG(1); u32 st = M32(o);
+  u64 o = ARG(1); u32 st = M32(o); __atomic_thread_fence(__ATOMIC_ACQUIRE);   // (the bytes are there when the status is: rt/files.c)
   if (st == 0x103) { SET_LAST_ERROR(996); RET(0); return; }   // STATUS_PENDING
   if (ARG(2)) M32(ARG(2)) = M32(o + PTR_SIZE);
   if (st) { SET_LAST_ERROR(st == 0xC0000011u ? 38 : 31); RET(0); return; }   // STATUS_END_OF_FILE: ERROR_HANDLE_EOF; ERROR_GEN_FAILURE

@@ -221,17 +221,22 @@ IMP(kernel32, GetLocaleInfoEx) { // (locale name, type, buffer, size): the invar
   size_t k = strlen(v) + 1; if (!n) { RET(k); return; } if (n < k) { SET_LAST_ERROR(122); RET(0); return; }
   for (size_t i = 0; i < k; i++) M16(ARG(2) + 2 * i) = (u8)v[i]; RET(k);
 }
+// These take a handle's object with rt_wait_lock held and let go of it only when they are done with the object: another
+// thread's CloseHandle, which needs the lock too, frees it before or after, never between
 IMP(kernel32, SetEvent) {
-  Object *o = rt_handle_get(ARG(0)); if (!o) { RET(0); return; }
-  pthread_mutex_lock(&rt_wait_lock); o->signaled = 1; rt_signal(); pthread_mutex_unlock(&rt_wait_lock); RET(1);
+  pthread_mutex_lock(&rt_wait_lock); Object *o = rt_handle_get(ARG(0));
+  if (o) { o->signaled = 1; rt_signal(); }
+  pthread_mutex_unlock(&rt_wait_lock); RET(o != 0);
 }
 IMP(kernel32, ResetEvent) {
-  Object *o = rt_handle_get(ARG(0)); if (!o) { RET(0); return; }
-  pthread_mutex_lock(&rt_wait_lock); o->signaled = 0; pthread_mutex_unlock(&rt_wait_lock); RET(1);
+  pthread_mutex_lock(&rt_wait_lock); Object *o = rt_handle_get(ARG(0));
+  if (o) o->signaled = 0;
+  pthread_mutex_unlock(&rt_wait_lock); RET(o != 0);
 }
 IMP(kernel32, PulseEvent) {   // the threads that wait now, and nobody after them
-  Object *o = rt_handle_get(ARG(0)); if (!o) { RET(0); return; }
-  pthread_mutex_lock(&rt_wait_lock); o->signaled = 1; rt_signal(); o->signaled = 0; pthread_mutex_unlock(&rt_wait_lock); RET(1);
+  pthread_mutex_lock(&rt_wait_lock); Object *o = rt_handle_get(ARG(0));
+  if (o) { o->signaled = 1; rt_signal(); o->signaled = 0; }
+  pthread_mutex_unlock(&rt_wait_lock); RET(o != 0);
 }
 // (a maximum below 1, or a first count below 0 or over the maximum: ERROR_INVALID_PARAMETER and no semaphore, as on
 // Windows. Rise of the Tomb Raider asks for a maximum of -1: its wait on no handle then fails at once, and it polls)
@@ -247,9 +252,9 @@ IMP(kernel32, CreateSemaphoreW) { char *n = ARG(3) ? rt_narrow(GWSTR(ARG(3))) : 
 IMP(kernel32, CreateSemaphoreExA) { create_semaphore(c, ARG(3) ? GSTR(ARG(3)) : 0); }
 IMP(kernel32, CreateSemaphoreExW) { char *n = ARG(3) ? rt_narrow(GWSTR(ARG(3))) : 0; create_semaphore(c, n); free(n); } // (attributes, count, max, name, flags, access)
 IMP(kernel32, ReleaseSemaphore) {
-  Object *o = rt_handle_get(ARG(0)); s32 n = (s32)ARG(1);
-  if (!o || o->type != OBJ_SEMAPHORE) { SET_LAST_ERROR(6); RET(0); return; }
-  pthread_mutex_lock(&rt_wait_lock);
+  s32 n = (s32)ARG(1);
+  pthread_mutex_lock(&rt_wait_lock); Object *o = rt_handle_get(ARG(0));
+  if (!o || o->type != OBJ_SEMAPHORE) { pthread_mutex_unlock(&rt_wait_lock); SET_LAST_ERROR(6); RET(0); return; }
   if (o->count + n > o->max) { pthread_mutex_unlock(&rt_wait_lock); SET_LAST_ERROR(298); RET(0); return; }
   if (ARG(2)) M32(ARG(2)) = (u32)o->count;
   o->count += n; rt_signal(); pthread_mutex_unlock(&rt_wait_lock);
@@ -264,9 +269,8 @@ static void create_mutex(Cpu *c, int owned, const char *name) {
 IMP(kernel32, CreateMutexA) { create_mutex(c, ARG(1) != 0, ARG(2) ? GSTR(ARG(2)) : 0); }
 IMP(kernel32, CreateMutexW) { char *n = ARG(2) ? rt_narrow(GWSTR(ARG(2))) : 0; create_mutex(c, ARG(1) != 0, n); free(n); }
 IMP(kernel32, ReleaseMutex) {
-  Object *o = rt_handle_get(ARG(0));
-  if (!o || o->type != OBJ_MUTEX || o->owner != THREAD(c)) { SET_LAST_ERROR(288); RET(0); return; }
-  pthread_mutex_lock(&rt_wait_lock);
+  pthread_mutex_lock(&rt_wait_lock); Object *o = rt_handle_get(ARG(0));
+  if (!o || o->type != OBJ_MUTEX || o->owner != THREAD(c)) { pthread_mutex_unlock(&rt_wait_lock); SET_LAST_ERROR(288); RET(0); return; }
   if (--o->recursion == 0) { o->owner = 0; rt_signal(); }
   pthread_mutex_unlock(&rt_wait_lock);
   RET(1);
