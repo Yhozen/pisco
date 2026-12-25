@@ -440,9 +440,10 @@ IMP(kernel32, VirtualAlloc) {
 IMP(kernel32, VirtualFree) {
   u64 addr = ARG(0), size = ARG(1), at = addr & ~4095ull; u32 type = (u32)ARG(2), e = 0;
   // the console's graphics memory (rt/xbox-series/xmem.c) is no region: a block is released by its start, whatever the
-  // size says, and what is decommitted in one stays
+  // size says. An address inside one releases and decommits nothing, and the answer is yes: XMemVirtualAlloc gives such
+  // an address as if it had been taken by itself
   if ((type & 0x8000) && rt_gfx_free(addr)) { RET(1); return; }
-  if ((type & 0xC000) == 0x4000 && rt_gfx_inside(addr)) { RET(1); return; }
+  if ((type & 0xC000) && rt_gfx_inside(addr)) { RET(1); return; }
   if (type & 0x8000) { // MEM_RELEASE
     if (size) e = 87;
     else {
