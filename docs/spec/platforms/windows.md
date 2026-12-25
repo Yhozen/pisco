@@ -186,14 +186,26 @@ The library `steam` of `base/windows-x86` answers for `steam_api.dll`, for a gam
 ([recipe.md](../recipe.md#a-game-that-asks-steam)).
 
 - `SteamInternal_SteamAPI_Init` (what the headers' `SteamAPI_Init` calls) asks the host ([host.md](../host.md#steam)).
-  With the Steam client's yes it returns 0, and otherwise 1 with a text that says so: the game then does what it does
-  where Steam did not accept it. A `steam_appid.txt` beside the game is not read.
+  With the Steam client's yes it returns 0, and otherwise 1 with a text that says so. An older DLL's own `SteamAPI_Init`
+  asks the same question, and returns true or false. After a no the game does what it does where Steam did not accept
+  it. A `steam_appid.txt` beside the game is not read.
+- `SteamAPI_RestartAppIfNecessary` asks the host too, about the image's app and not the one the game gives. It returns
+  false (no need to) only with a yes, and starts nothing.
 - After a yes it is as offline. `ISteamUser::BLoggedOn` is false and the user's id is 0. Achievements and statistics,
-  Steam's cloud and the overlay do nothing, and each call says it failed. No Workshop item is asked for.
-- The interfaces are those of one version of the SDK (1.62: `SteamUser023`, `SteamFriends017`,
-  `STEAMUSERSTATS_INTERFACE_VERSION013`, `STEAMREMOTESTORAGE_INTERFACE_VERSION016`, `STEAMUGC_INTERFACE_VERSION020`,
-  `SteamUtils010`), with the methods Shadow Warrior Classic Redux calls. Another interface, or another method, stops the
-  run with its name.
+  Steam's cloud, the overlay and its screenshots do nothing, and each call says it failed. No Workshop item is asked for,
+  and no crash is reported. No packet comes or goes. A lobby or a leaderboard asked for is a call that failed.
+- An older DLL has a function for each interface (`SteamUser()` and its like), which gives NULL before a yes. Which version
+  it gives, only that DLL knows. So the game's own `steam_api.dll` must stay beside the exe in the image: its bytes are
+  read for the one name of a version (`SteamUser017`), and nothing else of it is used. No such file, no name in it, or two
+  names stops the run.
+- Each version of an interface has its own table, with the methods the games so far call. Another version, or another
+  method, stops the run with its name.
+
+| Game | SDK | Interfaces |
+|---|---|---|
+| Shadow Warrior Classic Redux | 1.62 | `SteamUser023`, `SteamFriends017`, `STEAMUSERSTATS_INTERFACE_VERSION013`, `STEAMREMOTESTORAGE_INTERFACE_VERSION016`, `STEAMUGC_INTERFACE_VERSION020`, `SteamUtils010` |
+| Duke Nukem 3D: Megaton Edition | of 2014 | `SteamUser017`, `SteamFriends014`, `STEAMUSERSTATS_INTERFACE_VERSION011`, `STEAMREMOTESTORAGE_INTERFACE_VERSION012`, `STEAMUGC_INTERFACE_VERSION002`, `SteamUtils007`, `SteamNetworking005`, `SteamMatchMaking009` |
+| Volgarr the Viking | of 2015 | `SteamUser018`, `SteamFriends015`, `STEAMUSERSTATS_INTERFACE_VERSION011`, `STEAMSCREENSHOTS_INTERFACE_VERSION002` |
 
 `base/windows-x64` has no such library.
 
