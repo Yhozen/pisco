@@ -4,7 +4,8 @@
 // image from there.
 const q = new URLSearchParams(location.search);
 const $ = (id) => document.getElementById(id);
-const bundle = new URL(q.get('bundle') || '../builder.json', location.href).href;
+// (beside this page and nowhere else: its compiler is code, run as this address's own)
+const bundle = new URL('../builder.json', location.href).href;
 const say = (s) => { $('log').textContent += s + '\n'; };
 const json = await (await fetch(bundle, { cache: 'no-cache' })).json();
 for (const { name: a } of json.apps) $('app').append(new Option(a, a, a === q.get('app'), a === q.get('app')));
