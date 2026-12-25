@@ -270,7 +270,8 @@ pub fn partial_name(p: &Path) -> PathBuf { let mut s = p.as_os_str().to_owned();
 // ---- 1. the source ----
 /// `times`: a zip step's files' modification times (seconds since 1970), by their path here; any other file has none.
 /// `dir`: the extraction's folder in the cache; `cabinets`: a cab step read a cabinet (not a zip)
-pub struct Extracted { pub cabinets: bool, pub files: BTreeMap<String, PathBuf>, pub dirs: Vec<String>, pub app_guest: String, pub added: Vec<String>, pub times: BTreeMap<PathBuf, u64>, pub dir: PathBuf }
+/// (`read`: the inputs `cab` steps read, their sha256 by their ids)
+pub struct Extracted { pub cabinets: bool, pub files: BTreeMap<String, PathBuf>, pub dirs: Vec<String>, pub app_guest: String, pub added: Vec<String>, pub times: BTreeMap<PathBuf, u64>, pub dir: PathBuf, pub read: BTreeMap<String, String> }
 fn walk(dir: &Path, rel: &str, files: &mut Vec<(String, PathBuf)>, dirs: &mut Vec<String>) -> R<()> { walk_as(dir, rel, files, dirs, false) }
 /// With `links`, a symbolic link is an entry of its own (a Linux drive's), not what it points to
 fn walk_as(dir: &Path, rel: &str, files: &mut Vec<(String, PathBuf)>, dirs: &mut Vec<String>, links: bool) -> R<()> {
@@ -580,7 +581,7 @@ fn extract(r: &Recipe, src: &Path, beside: &[(String, PathBuf)], sha: &str, cach
     }
     let mut cabinets = false;
     for c in &r.source.cabs { cabinets |= uncab(c, with, &mut files, &mut dirs, &dir, crate::condition::Pc::of(&r.platform))?; }
-    Ok(Extracted { cabinets, files, dirs, app_guest, added: add_key.lines().map(String::from).collect(), times, dir })
+    Ok(Extracted { cabinets, files, dirs, app_guest, added: add_key.lines().map(String::from).collect(), times, dir, read: BTreeMap::new() })
 }
 /// The file beside a zip's extraction that keeps its files' times
 const TIMES: &str = ".times";
@@ -1040,10 +1041,8 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
     check.done();
     if o.keep_inputs && !r.primary.folder && matches!(r.primary.pin, Pin::Sha256(_)) { keep_input(&src, &sha)?; }
     let with = cab_inputs(&r, o, run)?;
-    // the inputs `cab` steps read, by their ids: the image says which bytes they were (config's source.inputs)
-    let mut second = BTreeMap::new();
-    for id in r.source.cabs.iter().filter_map(|c| c.input.as_ref()) { if let Some(p) = bound(&with, id) { second.insert(id.clone(), crate::toolchain::sha256_file(p)?); } }
     let mut ex = extract(&r, &src, &beside, &sha, &cache, &with)?;
+    for id in r.source.cabs.iter().filter_map(|c| c.input.as_ref()) { if let Some(p) = bound(&with, id) { ex.read.insert(id.clone(), crate::toolchain::sha256_file(p)?); } }
     if let Some(c) = &o.compare { compare(&ex, c)?; }
     // [files]: settings a setup step would write, put in the app's files (a file the installer has is replaced)
     for (place, text) in &r.files {
@@ -1251,7 +1250,7 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
         "imports": lifted.imports,
         "permissions": if r.network { json!({ "network": true }) } else { serde_json::Value::Null },
         "programs": if program_map.is_empty() { serde_json::Value::Null } else { json!(program_map) },
-        "source": { "sha256": sha, "extract": r.source.extract, "added": ex.added },
+        "source": made_from(&r, &sha, &ex),
         "build": { "lift": lifted.key, "lifter": t.lifter_hash, "clang": t.clang_version, "opt": r.opt, "runtime_opt": base.opt, "tools": tool_versions(&r, &ex),
         },
     });
@@ -1260,7 +1259,6 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
     if high_heap { config["build"]["high_heap"] = json!(true); }
     // (the library `steam`: the app the host asks the local Steam client about; said only for such an image)
     if let Some(d) = &r.cwd { config["run"]["cwd"] = json!(d); }
-    if !second.is_empty() { config["source"]["inputs"] = json!(second); }
     if let Some(a) = r.steam_app { config["run"]["steam_app"] = json!(a); }
     let cfg = lay.put_json(oci::CONFIG, &config, &[])?;
     let mut descs: Vec<_> = layers.iter().map(|b| b.descriptor()).collect();
@@ -1418,6 +1416,12 @@ fn react_native(root: &Path, r: &Recipe, base: &Base, t: &Tools, cache: &Path, o
         json!({ "hermes": hermes_id.trim_start_matches("hermes "), "clang": t.clang_version, "runtime_opt": base.opt }), start)
 }
 
+/// An image's `source`, whether its app is lifted or not: which bytes it was made from (docs/spec/image.md#the-config)
+fn made_from(r: &Recipe, sha: &str, ex: &Extracted) -> serde_json::Value {
+    let mut source = json!({ "sha256": sha, "extract": r.source.extract, "added": ex.added });
+    if !ex.read.is_empty() { source["inputs"] = json!(ex.read); }
+    source
+}
 /// The image of an app none of which is lifted (React Native's, .NET's): the base's layer, the app's files, the module
 #[allow(clippy::too_many_arguments)]
 fn unlifted_image(r: &Recipe, base: &Base, base_tree: &Tree, cache: &Path, out: &Path, game: &Tree, tree: &str, tree_files: usize, sha: &str, ex: &Extracted,
@@ -1440,7 +1444,7 @@ fn unlifted_image(r: &Recipe, base: &Base, base_tree: &Tree, cache: &Path, out: 
         "run": run,
         "guest": null, "cpu": { "features": [] }, "dll": {}, "libraries": [], "registry": [], "imports": [],
         "permissions": if r.network { json!({ "network": true }) } else { serde_json::Value::Null },
-        "source": { "sha256": sha, "extract": r.source.extract, "added": ex.added },
+        "source": made_from(r, sha, ex),
         "build": build,
     });
     let cfg = lay.put_json(oci::CONFIG, &config, &[])?;
