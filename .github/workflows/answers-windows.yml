@@ -49,6 +49,12 @@ jobs:
               if [ -s $t.txt ] && diff $t.got $t.txt; then echo "ok    $t, $w bits: the expected lines on Windows"; else echo "FAIL  $t, $w bits: Windows (<) against the expected (>)"; fail=1; fi
             done
           done
+          # text-mode files: every line (the program writes, and takes away, a text.txt of its own)
+          tr -d '\r' < fixtures/ucrt/expected-text.txt > textmode.txt
+          for w in 64 32; do
+            ./exe/text$([ $w = 32 ] && echo 32).exe | tr -d '\r' > textmode.got
+            if [ -s textmode.txt ] && diff textmode.got textmode.txt; then echo "ok    ucrt text, $w bits: $(wc -l < textmode.txt) lines on Windows"; else echo "FAIL  ucrt text, $w bits: Windows (<) against the expected (>)"; fail=1; fi
+          done
           # win32sdl: pixels in and out, icons, a class, .ini files, the C runtime, UUIDs, shared memory, the maths with SSE2
           same='^(  with a wrong size|GetDIBits|CreateIconIndirect|LoadImageW|GetClassInfoW|TrackMouseEvent|MapVirtualKeyW|an \.ini file|_sopen_s|_findfirst64i32|_strupr|UuidToStringA|OpenFileMappingW|SSE2 maths|  [0-9])'
           tr -d '\r' < fixtures/win32sdl/expected.txt | grep -E "$same" > sdl.txt

@@ -167,6 +167,7 @@ IMP(ucrtbase, __stdio_common_vswprintf_s) { int n = wide_format(c, OA(1), OA(2),
 IMP(ucrtbase, __stdio_common_vsnwprintf_s) { // (options, buffer, count, max, format, locale, va_list)
   u64 cap = OA(2), max = OA(3); int n = wide_format(c, OA(1), max + 1 < cap ? max + 1 : cap, OA(4), OA(6)); RET((s64)n);
 }
+u32 rt_ucrt_fmode(void) { return fmode ? M32(fmode) : 0; }
 IMP(ucrtbase, _set_fmode) { init_globals(); M32(fmode) = (u32)ARG(0); RET(0); }
 IMP(ucrtbase, __setusermatherr) {}
 IMP(ucrtbase, _query_app_type) { RET(1); }

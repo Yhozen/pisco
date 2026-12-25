@@ -276,7 +276,8 @@
 #            Node, strict, must be what it prints under Wine (fixtures/ucrt/expected.txt). And start.c, what Rise of
 #            the Tomb Raider's start needed: descriptors that share a file (_dup2), stderr reopened (freopen),
 #            _sprintf_p, _strlwr, swscanf, _beginthread, _access, _rmdir of a folder that holds a file, wcstok_s, _mbspbrk, _wcsnicmp, _wcsupr, _fdtest, _fdsign, strtold, set_terminate and terminate; its lines must be
-#            fixtures/ucrt/start.txt (the documentation's answers, checked by hand; not run under Wine)
+#            fixtures/ucrt/start.txt (the documentation's answers, checked by hand; not run under Wine). And
+#            text.c, text-mode streams in both widths, against Wine (fixtures/ucrt/expected-text.txt)
 #   dos      two small LE programs in Node: a jump and fall-through into a separate lifted entry preserve the flags
 #   atari2600  tests/atari2600.sh: an Atari 2600 cartridge of our own (8 KB, E0 bank switching), made by the test,
 #            lifted and run in Node: its RAM holds the values its code works out (decimal arithmetic, a table of
@@ -1207,6 +1208,14 @@ ucrt() {
   SW_STRICT=1 timeout 120 node web/run-node.mjs $d/start32-wasm/app.wasm $d/start32.exe > $d/start32-got.txt 2>&1
   if diff <(grep -v '^_isatty' $d/start32-got.txt) <(grep -v '^_isatty' fixtures/ucrt/start.txt) > $d/32.diff; then echo "ucrt start, 32 bits: the same lines"
   else echo "ucrt start, 32 bits: differs (< ours, > expected):"; head -12 $d/32.diff; return 1; fi
+  # text-mode streams, both widths, against Wine
+  for a in 64 32; do
+    exe=$d/text.exe; [ $a = 32 ] && exe=$d/text32.exe
+    BASE=windows-x$([ $a = 64 ] && echo 64 || echo 86) tools/build-app.sh $exe $d/text-$a > out/ucrt-text$a.build.log 2>&1 || { echo "ucrt text, $a bits: build failed (out/ucrt-text$a.build.log)"; return 1; }
+    SW_STRICT=1 timeout 120 node web/run-node.mjs $d/text-$a/app.wasm $exe > $d/text-$a.txt 2>&1
+    cmp -s $d/text-$a.txt fixtures/ucrt/expected-text.txt || { echo "ucrt text, $a bits: differs from what it prints under Wine (< ours, > Wine):"; diff $d/text-$a.txt fixtures/ucrt/expected-text.txt | head -12; return 1; }
+  done
+  echo "ucrt text: $(wc -l < fixtures/ucrt/expected-text.txt) lines (text-mode streams, _set_fmode, _setmode) equal what it prints under Wine, 64 and 32 bits"
   # local time (rt/zone.c): the rule a host makes of its computer's zone, for 2026, then every function that tells local
   # time, for both widths: in a northern zone, a southern one, one without summer time, none, and by a rule that is not one
   local z a
@@ -1565,7 +1574,7 @@ for s in ${*:-$default}; do case $s in
   win64api) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then LINES_SHOWN=2 step win64api win64api; else echo "skip  win64api: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   vfs)    if can vfs tests/vfs/run.sh; then step vfs tests/vfs/run.sh; fi ;;
   win64libs) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then step win64libs win64libs; else echo "skip  win64libs: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
-  ucrt)   if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then LINES_SHOWN=4 step ucrt ucrt; else echo "skip  ucrt: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
+  ucrt)   if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then LINES_SHOWN=5 step ucrt ucrt; else echo "skip  ucrt: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   dos)    step dos bash tests/dos.sh ;;
   atari2600) step atari2600 bash tests/atari2600.sh ;;
   atari800xl) step atari800xl bash tests/atari800xl.sh ;;

@@ -1,0 +1,50 @@
+written: 307
+w: 22 o n e 0d 0a 2 0d 0d 0a t h r e e 0d 0a 0d 0a a 0d 0a b
+wt: 3 t 0d 0a
+at: 9 t 0d 0a m o r e 0d 0a
+wb: 2 b 0a
+fputws: 6 w i d e 0d 0a
+fgets: 8 [ P a t h s ] 0a
+fgets: 7 C D   =   . 0a
+fgets: 9 l o n e 0d c r 0d 0a
+fgets: 3 e n d
+eof 1
+fread: 27 [ P a t h s ] 0a C D   =   . 0a l o n e 0d c r 0d 0a e n d
+fgetc: 27 [ P a t h s ] 0a C D   =   . 0a l o n e 0d c r 0d 0a e n d
+fread by 8: 8 [ P a t h s ] 0a
+fread by 8: 8 C D   =   . 0a l
+fread by 8: 8 o n e 0d c r 0d 0a
+fread by 8: 3 e n d
+rb: 30 [ P a t h s ] 0d 0a C D   =   . 0d 0a l o n e 0d c r 0d 0d 0a e n d
+fscanf: 2 "Paths" "."
+after it: 9 l o n e 0d c r 0d 0a
+fseek 9: 7 C D   =   . 0a
+size by ftell: 30
+number 12
+number 34
+ctrl-z: 3 a b 0a
+eof 1
+crs: 5 0d 0d 0a 0a 0d
+_fmode binary: 2 m 0a
+_fmode binary, wt: 3 m 0d 0a
+_setmode: 4000, then 8000
+_setmode: 8 x 0d 0a y 0a z 0d 0a
+freopen wb: 2 r 0a
+_write: 22
+_open: 9 o 0d 0a d 0d 0a s 0d 0a
+_open binary: 4 o 0a s 0a
+_read: 6 a b 0a c 0d 0a
+_read binary: 9 a b 0d 0a c 0d 0d 0a 1a
+_fmode = binary: 2 v 0a
+_dup2: 0
+_dup2 of a text one: 3 2 0d 0a
+r+: 12 a b 0d 0a c d 0d 0a e f 0d 0a
+a+: 12 a b 0a c d 0a e f 0a g h 0a
+fgetwc: 4 a b 0a c
+fputws, wb: 4 w 00 0a 00
+UTF-16: 6 A 00 1a 04 B 00
+at a Ctrl-Z: fscanf -1, then fgetc -1
+fscanf, far on: 12345 67
+after ungetc: 4 o n e 0a
+ftell 5
+two threads: 4000 lines whole, 0 not
