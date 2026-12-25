@@ -23,11 +23,11 @@ struct.pack_into("<I", image, 0x3C, header)
 image[header:header + 4] = b"LE\0\0"
 struct.pack_into("<H", image, header + 8, 2)
 for offset, value in {
-    0x14: 1, 0x18: 1, 0x20: 1, 0x24: 0x1000, 0x28: 0x1000,
+    0x14: 1, 0x18: 1, 0x20: 1, 0x24: 0x2000, 0x28: 0x1000,
     0x40: 0xB0, 0x44: 1, 0x48: 0xC8, 0x68: 0xCC, 0x6C: 0xD4, 0x80: data,
 }.items():
     struct.pack_into("<I", image, header + offset, value)
-struct.pack_into("<6I", image, header + 0xB0, 0x1000, 0x10000, 7, 1, 1, 0)
+struct.pack_into("<6I", image, header + 0xB0, 0x2000, 0x10000, 7, 1, 1, 0)
 image[header + 0xC8:header + 0xCC] = bytes((0, 0, 1, 0))
 
 # JNC skips the exit on the first call. STC must make the next arrival exit with 42.
@@ -41,7 +41,7 @@ for name, entry in {
     (out / (name + ".exe")).write_bytes(image + code)
 
 # The programs below: bytes in hex, `name:` a label, `<name+n>` its address (with a fixup), `>name` a 32-bit distance.
-selector = '''31c0 b901000000 cd31 89c6 89c3 b807000000 b911000000 ba00080000 cd31 b808000000 31c9 baff0f0000 cd31 89e7 8cd1'''
+selector = '''31c0 b901000000 cd31 89c6 89c3 b807000000 b911000000 ba00100000 cd31 b808000000 31c9 baff0f0000 cd31 89e7 8cd1'''
 end = " bd2a000000 fail: 89e8 b44c cd21 data: 5a000000 save: 0000000000000000 name: 542e544d5000 text: 41425a buffer: 0000"
 source = '''
   bd01000000                          ; 1: a double shift's count is written (the engine's flat sprites)
@@ -126,7 +126,7 @@ stops = {   # what each writes is no field and no instruction lifted beside the 
 cases = " ".join(f"b1{k:02x} e9>after align:" for k in range(32))
 for program, text in {"written": source, **{name: text + end for name, text in stops.items()}}.items():
     words = [w for line in text.splitlines() for w in line.split(";")[0].replace("CASES", cases).split()]
-    code, labels, refs = bytearray(), {"stack": 0x800}, []
+    code, labels, refs = bytearray(), {"stack": 0x1000}, []
     for word in words:
         while word:
             if word == "align:":
@@ -145,7 +145,7 @@ for program, text in {"written": source, **{name: text + end for name, text in s
         target = labels[name] + int(add or "0", 16)
         struct.pack_into("<i", code, at, 0 if absolute else target - at - 4)
         if absolute: fixups += struct.pack("<BBHBH", 7, 0, at, 1, target)
-    assert header + 0xD4 + len(fixups) <= data and len(code) <= 0x800
+    assert header + 0xD4 + len(fixups) <= data and len(code) <= 0x1000
     struct.pack_into("<II", image, header + 0xCC, 0, len(fixups))
     image[header + 0xD4:data] = fixups.ljust(data - header - 0xD4, b"\0")
     struct.pack_into("<I", image, header + 0x2C, len(code))
