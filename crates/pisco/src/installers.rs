@@ -831,10 +831,11 @@ fn packages(files: &[String], to: &std::path::Path, names: Vec<String>, out_of: 
 
 // ---- Microsoft's own setup programs of 2010: an exe with a cabinet in its last section ----
 // The Visual C++ 2010 redistributable (vcredist_x86.exe, vcredist_x64.exe; that of 2008 SP1 is made the same way)
-// unpacks a cabinet it carries and starts the Setup.exe in it. The cabinet is in the file's bytes of the program's last section, past those the section has in
-// memory (its virtual size, up to the file's alignment). It holds a Windows Installer package (vc_red.msi), that
-// package's cabinet beside it (vc_red.cab) and a patch (.msp), which is not read: the files are the package's own. Its
-// names have `.` folders: `.\.\.\.\vc_red.msi`. Written from the PE format and from the package as it is found.
+// unpacks a cabinet it carries and starts the Setup.exe in it. The cabinet is in the file's bytes of the program's last
+// section, past those the section has in memory (its virtual size, up to the file's alignment). It holds a Windows
+// Installer package (vc_red.msi), that package's cabinet beside it (vc_red.cab) and a patch (.msp), which is not read:
+// the files are the package's own. Its names have `.` folders: `.\.\.\.\vc_red.msi`. Written from the PE format and from
+// the package as it is found.
 
 /// Where such a program's cabinet starts in its file, and the bytes the section has from there: None when `head` is no
 /// PE, or its last section has nothing past its virtual size
@@ -968,7 +969,7 @@ mod burn_tests {
     fn a_bundles_packages_by_their_conditions() {
         let package = |bytes: &[u8], names: &[&str]| {
             let file = vec![("File", S), ("Component_", S), ("FileName", S), ("FileSize", I4), ("Sequence", I2)];
-            let rows = names.iter().map(|n| vec![Cell::Str(format!("F_{n}")), Cell::Str("C".into()), Cell::Str(n.to_string()), Cell::Int(bytes.len() as i32), Cell::Int(1)]).collect();
+            let rows = names.iter().map(|n| vec![Cell::Str(format!("F_{n}").into()), Cell::Str("C".into()), Cell::Str((*n).into()), Cell::Int(bytes.len() as i32), Cell::Int(1)]).collect();
             let held: Vec<(String, Vec<u8>)> = names.iter().map(|n| (format!("F_{n}"), bytes.to_vec())).collect();
             let inner = cabinet(&held.iter().map(|(n, b)| (n.as_str(), b.clone())).collect::<Vec<_>>());
             msi(&[("File", file, rows), ("Media", vec![("DiskId", I2), ("LastSequence", I4), ("Cabinet", SN)], vec![vec![Cell::Int(1), Cell::Int(1), Cell::Str("#c.cab".into())]])], false, &[("c.cab", inner)])

@@ -68,8 +68,10 @@ impl Cfb {
     fn chain(&self, mut s: u32, len: Option<u64>) -> R<Vec<u8>> {
         let size = 1usize << self.shift;
         let mut out = Vec::new();
-        for _ in 0..=self.fat.len() {
+        // (by the file's size and not the FAT's: a FAT may name one of its sectors many times)
+        for n in 0.. {
             if s == END_OF_CHAIN || s >= MAX_SECTOR || len.is_some_and(|l| out.len() as u64 >= l) { break; }
+            if n >= self.b.len() >> self.shift { return Err("a chain of sectors goes round".into()); }
             let o = (s as usize + 1) << self.shift;
             out.extend_from_slice(self.b.get(o..o + size).ok_or(format!("sector {s} is past the end"))?);
             s = *self.fat.get(s as usize).ok_or(format!("sector {s} is not in the FAT"))?;
@@ -82,7 +84,7 @@ impl Cfb {
         let &(start, len) = self.streams.get(name)?;
         if len >= self.cutoff { return Some(self.chain(start, Some(len))); }
         let (mut s, mut out) = (start, Vec::new());
-        for _ in 0..=self.minifat.len() {
+        for _ in 0..=self.ministream.len() / 64 {   // (as in chain: no more than there are)
             if out.len() as u64 >= len || s >= MAX_SECTOR { break; }
             let Some(b) = self.ministream.get(s as usize * 64..s as usize * 64 + 64) else { return Some(Err(format!("{name}: mini sector {s} is past the end"))) };
             out.extend_from_slice(b);
@@ -113,7 +115,7 @@ pub fn stream_name(units: &[u16]) -> String {
 
 /// A cell of a table: empty, a number, or a string
 #[derive(Clone, Debug, PartialEq)]
-pub enum Cell { Null, Int(i32), Str(String) }
+pub enum Cell { Null, Int(i32), Str(std::rc::Rc<str>) }   // (a string is the pool's own, however many cells name it)
 /// A table: its columns' names, in order, and its rows
 pub struct Table { pub columns: Vec<String>, pub rows: Vec<Vec<Cell>> }
 impl Table {
@@ -124,7 +126,7 @@ impl Table {
 }
 
 /// A Windows Installer database: its streams, its strings, and each table's columns (name, type) from _Columns
-pub struct Msi { pub cfb: Cfb, strings: Vec<String>, wide: bool, columns: BTreeMap<String, Vec<(u16, String, u16)>> }
+pub struct Msi { pub cfb: Cfb, strings: Vec<std::rc::Rc<str>>, wide: bool, columns: BTreeMap<String, Vec<(u16, String, u16)>> }
 // a column's type (msi.h's MSITYPE_*): its low byte its width; a string, or a stream (binary), is a string's number
 const MSITYPE_STRING: u16 = 0x0800;
 const MSITYPE_VALID: u16 = 0x0100;
@@ -140,7 +142,7 @@ impl Msi {
         let t = m.rows(&raw, &[MSITYPE_STRING | MSITYPE_VALID | 64, MSITYPE_VALID | 2, MSITYPE_STRING | MSITYPE_VALID | 64, MSITYPE_VALID | 2])?;
         for r in t {
             let (Cell::Str(table), Cell::Int(n), Cell::Str(name), Cell::Int(ty)) = (&r[0], &r[1], &r[2], &r[3]) else { return Err("a _Columns row that cannot be read".into()) };
-            m.columns.entry(table.clone()).or_default().push((*n as u16, name.clone(), *ty as u16));
+            m.columns.entry(table.to_string()).or_default().push((*n as u16, name.to_string(), *ty as u16));
         }
         for c in m.columns.values_mut() { c.sort(); }
         Ok(m)
@@ -183,20 +185,20 @@ impl Msi {
 /// The strings of _StringPool and _StringData, by their numbers (0: none), and whether a table names one in 3 bytes.
 /// The pool: the code page (its top bit: 3 bytes), then for each string its length and its count of uses (both 0:
 /// a number no string has); a string of 64 KiB or more has a length of 0 and its count, then its length in 4 bytes
-fn string_pool(pool: &[u8], data: &[u8]) -> R<(Vec<String>, bool)> {
+fn string_pool(pool: &[u8], data: &[u8]) -> R<(Vec<std::rc::Rc<str>>, bool)> {
     let w = |k: usize| u16_at(pool, 2 * k);
-    if pool.len() < 4 { return Ok((vec![String::new()], false)); }
+    if pool.len() < 4 { return Ok((vec!["".into()], false)); }
     let (cp, wide) = ((w(0)? as u32 | ((w(1)? as u32 & 0x7FFF) << 16)) as u16, w(1)? & 0x8000 != 0);
     let enc = if cp == 0 { encoding_rs::WINDOWS_1252 } else { codepage::to_encoding(cp).unwrap_or(encoding_rs::WINDOWS_1252) };
-    let (mut out, mut i, mut at) = (vec![String::new()], 1usize, 0usize);
+    let (mut out, mut i, mut at) = (vec!["".into()], 1usize, 0usize);
     let count = pool.len() / 4;
     while i < count {
         let (len, refs) = (w(2 * i)? as usize, w(2 * i + 1)?);
-        let len = if len == 0 && refs == 0 { out.push(String::new()); i += 1; continue }
+        let len = if len == 0 && refs == 0 { out.push("".into()); i += 1; continue }
             else if len == 0 { i += 1; w(2 * i)? as usize | (w(2 * i + 1)? as usize) << 16 } else { len };
         i += 1;
         let b = data.get(at..at + len).ok_or("_StringData is shorter than _StringPool says")?;
-        out.push(enc.decode_without_bom_handling(b).0.into_owned());
+        out.push(enc.decode_without_bom_handling(b).0.into());
         at += len;
     }
     Ok((out, wide))
@@ -303,7 +305,7 @@ pub mod tests {
         let mut streams: Vec<(String, Vec<u8>)> = Vec::new();
         let mut columns: Vec<Vec<Cell>> = Vec::new();
         for (name, cols, rows) in tables {
-            for (k, (c, ty)) in cols.iter().enumerate() { columns.push(vec![Cell::Str(name.to_string()), Cell::Int(k as i32 + 1), Cell::Str(c.to_string()), Cell::Int(*ty as i32)]); }
+            for (k, (c, ty)) in cols.iter().enumerate() { columns.push(vec![Cell::Str((*name).into()), Cell::Int(k as i32 + 1), Cell::Str((*c).into()), Cell::Int(*ty as i32)]); }
             let mut raw = Vec::new();
             for (k, (_, ty)) in cols.iter().enumerate() { for r in rows { raw.extend(cell(&r[k], *ty, &mut id)); } }
             streams.push((format!("!{name}"), raw));
@@ -354,6 +356,16 @@ pub mod tests {
         b[0x44..0x48].copy_from_slice(&me.to_le_bytes());
         b[0x48..0x4C].copy_from_slice(&u32::MAX.to_le_bytes());
         assert!(Cfb::read(b).err().unwrap().contains("goes round"));
+        // a FAT of one sector named 109 times, each of whose entries names itself: the directory's chain never ends
+        let mut b = cfb(&[("one", vec![1; 100])]);
+        let size = 1usize << u16_at(&b, 0x1E).unwrap();
+        let n = b.len().div_ceil(size);
+        b.resize(n * size, 0);
+        for k in 0..size as u32 / 4 { b.extend(k.to_le_bytes()); }
+        for k in 0..109 { b[0x4C + 4 * k..0x50 + 4 * k].copy_from_slice(&(n as u32 - 1).to_le_bytes()); }
+        b[0x2C..0x30].copy_from_slice(&109u32.to_le_bytes());
+        b[0x30..0x34].copy_from_slice(&0u32.to_le_bytes());
+        assert!(Cfb::read(b).err().unwrap().contains("goes round"));
     }
     #[test]
     fn a_databases_tables() {
@@ -368,6 +380,9 @@ pub mod tests {
             let t = m.table("File").unwrap();
             assert_eq!(t.columns, ["File", "Component_", "FileName", "FileSize", "Attributes", "Sequence"]);
             assert_eq!(t.rows, rows);
+            // two cells of one string: the pool's, not a copy each
+            let (Cell::Str(a), Cell::Str(b)) = (&t.rows[0][1], &t.rows[1][1]) else { panic!() };
+            assert!(std::rc::Rc::ptr_eq(a, b));
             assert_eq!(t.str(&t.rows[1], "FileName"), Some("MSVCP1~1.DLL|msvcp110.dll"));
             assert_eq!(t.int(&t.rows[0], "FileSize"), Some(875472));
             let md = m.table("Media").unwrap();
@@ -388,7 +403,7 @@ pub mod tests {
         let data = format!("ab{long}c");
         let (s, wide) = string_pool(&pool, data.as_bytes()).unwrap();
         assert_eq!((s.len(), wide), (5, false));
-        assert_eq!((s[1].as_str(), s[2].len(), s[3].as_str(), s[4].as_str()), ("ab", 70_000, "", "c"));
+        assert_eq!((&*s[1], s[2].len(), &*s[3], &*s[4]), ("ab", 70_000, "", "c"));
         assert!(string_pool(&pool, b"ab").is_err());
     }
 }
