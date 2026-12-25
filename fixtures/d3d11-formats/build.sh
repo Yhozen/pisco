@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # fixtures/d3d11-formats/build.sh [out dir, default out/d3d11-formats]: formats.c as a 32-bit Windows program marked
 # large-address-aware, formats.exe, and the two files it reads: WINDOWS/system32/formats.txt (a file of the system
-# drive, below the folder the program runs from) and formats.big (65 MiB, sparse: text at four places).
+# drive, below the folder the program runs from) and formats.big (65 MiB, sparse: text at four places);
+# and `listed`, a folder of 5 empty files with names of 200 letters, for formats.exe --list.
 # Nothing it makes goes into the repository. Environment: MINGW (llvm-mingw folder).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); out=${1:-$here/../../out/d3d11-formats}; mkdir -p "$out/WINDOWS/system32"
@@ -12,6 +13,7 @@ e=$out/formats.exe
 if [ ! -f "$e" ] || [ ! "$e" -nt "$here/formats.c" ] || [ ! "$e" -nt "$here/../d3d11-many/sm4.h" ] || [ ! "$e" -nt "$here/build.sh" ]; then
   "$MINGW/bin/i686-w64-mingw32-clang" -O2 -Wall -Wextra -Wno-unused-function -Wl,--large-address-aware "$here/formats.c" -o "$e" -ld3d11 -ldxgi -ldxguid -luuid -luser32 -lgdi32
 fi
+rm -rf "$out/listed"; mkdir "$out/listed"; long=$(printf 'n%.0s' $(seq 199)); for i in 1 2 3 4 5; do : > "$out/listed/$long$i"; done
 echo "a file of the system drive" > "$out/WINDOWS/system32/formats.txt"
 # 65 MiB, written at four places only: its start, across the end of its first MiB, at 64 MiB + 100, and its last 4 bytes
 b=$out/formats.big
