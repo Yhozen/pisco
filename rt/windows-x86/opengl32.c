@@ -1044,11 +1044,13 @@ IMP(opengl32, glTexGend) { float v[4] = {(float)argd(c, 2)}; tex_gen((u32)ARG(0)
 IMP(opengl32, glTexGenfv) { float v[4] = {0}; memcpy(v, (void *)GP(ARG(2)), (u32)ARG(1) == 0x2500 ? 4 : 16); tex_gen((u32)ARG(0), (u32)ARG(1), v); }
 IMP(opengl32, glTexGeniv) { float v[4]; for (int i = 0; i < 4; i++) v[i] = (float)(s32)M32(ARG(2) + 4 * ((u32)ARG(1) == 0x2500 ? 0 : i)); tex_gen((u32)ARG(0), (u32)ARG(1), v); }
 IMP(opengl32, glTexGendv) { double d[4] = {0}; float v[4]; memcpy(d, (void *)GP(ARG(2)), (u32)ARG(1) == 0x2500 ? 8 : 32); for (int i = 0; i < 4; i++) v[i] = (float)d[i]; tex_gen((u32)ARG(0), (u32)ARG(1), v); }
-IMP(opengl32, glPixelStorei) {
-  switch ((u32)ARG(0)) { case 0x0CF5: gl.unpack_alignment = (u32)ARG(1); break; case 0x0D05: gl.pack_alignment = (u32)ARG(1); break; case 0x0CF2: gl.unpack_row_length = (u32)ARG(1); break; case 0x0D02: gl.pack_row_length = (u32)ARG(1); break;
-                         default: if (ARG(1)) UNSURE_ONCE("OpenGL: pixel store 0x%x = %u", (u32)ARG(0), (u32)ARG(1)); }
+static void pixel_store(u32 name, s32 v) {
+  if (v < 0) { gl.error = 0x501; return; }   // GL_INVALID_VALUE
+  switch (name) { case 0x0CF5: gl.unpack_alignment = (u32)v; break; case 0x0D05: gl.pack_alignment = (u32)v; break; case 0x0CF2: gl.unpack_row_length = (u32)v; break; case 0x0D02: gl.pack_row_length = (u32)v; break;
+                  default: if (v) UNSURE_ONCE("OpenGL: pixel store 0x%x = %d", name, v); }
 }
-IMP(opengl32, glPixelStoref) { u32 v = (u32)argf(c, 1); if ((u32)ARG(0) == 0x0CF5) gl.unpack_alignment = v; else if ((u32)ARG(0) == 0x0D05) gl.pack_alignment = v; }
+IMP(opengl32, glPixelStorei) { pixel_store((u32)ARG(0), (s32)ARG(1)); }
+IMP(opengl32, glPixelStoref) { pixel_store((u32)ARG(0), (s32)argf(c, 1)); }
 // the base format an internal format names
 static int base_of(u32 internal) {
   switch (internal) {
