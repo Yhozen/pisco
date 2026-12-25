@@ -8,7 +8,8 @@
 # node    strict in Node (the null GPU back end): exit 0, its lines printed, every record consistent. Then with
 #         --mistake, not strict: a program text with a mistake gives GL_INVALID_OPERATION and the mistake's position,
 #         what the texture environment does not take gives GL_INVALID_ENUM or GL_INVALID_VALUE, and a GLSL shader with
-#         a mistake does not compile and has a log.
+#         a mistake does not compile and has a log; the program in use goes on when a link of it fails; and a second
+#         colour attachment is GL_FRAMEBUFFER_UNSUPPORTED until it is taken off.
 #         Then with --states: draws under state that has no effect, and with a program given the text it has, for which
 #         no pipeline is made.
 #         In the first run's trace: S3TC goes to the GPU as blocks, and copies one after another into a texture are
@@ -52,7 +53,9 @@ if want node; then
   elif ! grep -q '^opengl: a mistake: error 0502 at 11' $d/node-mistake.txt || ! grep -q '^opengl: done' $d/node-mistake.txt; then result node --mistake FAIL "not GL_INVALID_OPERATION at 11: $(grep '^opengl: a mistake' $d/node-mistake.txt)"
   elif ! grep -q '^opengl: environment mistakes: errors 0500 0500 0500 0501' $d/node-mistake.txt; then result node --mistake FAIL "not the texture environment's errors: $(grep '^opengl: environment' $d/node-mistake.txt)"
   elif ! grep -q "^opengl: a shader's mistake: compiled 0, with a log" $d/node-mistake.txt; then result node --mistake FAIL "a GLSL shader with a mistake: $(grep "^opengl: a shader's" $d/node-mistake.txt)"
-  else result node --mistake PASS "GL_INVALID_OPERATION, at 11; the texture environment's errors; a GLSL shader's log"; ok=$((ok + 1)); fi
+  elif ! grep -q "^opengl: a link's mistake: 1 then 0, a draw 0000, taken again 0502" $d/node-mistake.txt; then result node --mistake FAIL "a program in use whose link fails: $(grep "^opengl: a link's" $d/node-mistake.txt)"
+  elif ! grep -q "^opengl: a second colour: 8cdd 8cdd, off 8cd5" $d/node-mistake.txt; then result node --mistake FAIL "a second colour attachment: $(grep "^opengl: a second" $d/node-mistake.txt)"
+  else result node --mistake PASS "GL_INVALID_OPERATION, at 11; the texture environment's errors; a GLSL shader's log; a failed link; a second colour attachment"; ok=$((ok + 1)); fi
   SW_STRICT=1 SW_CLOCK=16667 timeout 300 node web/run-node.mjs $w $exe --states > $d/node-states.txt 2>&1; rc=$?
   pipes() { sed -n 's/^pisco: gpu (null back end): .* \([0-9]*\) pipelines, .*/\1/p' "$1"; }
   if [ $rc != 0 ]; then result node --states FAIL "exit $rc: $d/node-states.txt"

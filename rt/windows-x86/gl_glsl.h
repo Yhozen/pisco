@@ -18,8 +18,11 @@
 //
 // Not translated (the shader is refused, with the line): structures, the fixed function's other variables
 // (gl_ModelViewMatrix, gl_TexCoord, gl_FrontColor ...), samplers other than sampler2D and samplerCube, arrays of samplers, textures read
-// in a vertex shader, varying matrices and arrays, assignments inside an expression, and `#if` with an expression other
-// than numbers and defined().
+// in a vertex shader, varying matrices and arrays, assignments and commas inside an expression, `#if` with an expression
+// other than numbers and defined(), arrays given whole (a constructor, a parameter), a uniform with a value, an out
+// argument that is not a whole variable of the function, a matrix and a scalar added, matrices divided or compared,
+// outerProduct, noise1 to 4, and the gl_Max... constants. A constant WGSL has no value for (pow(-1.0, 0.5)) is found by
+// WebGPU only: the program links, and its draws are left out.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>

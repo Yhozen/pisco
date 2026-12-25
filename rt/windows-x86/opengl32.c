@@ -827,8 +827,23 @@ IMP(opengl32, glDrawElements) { // (mode, count, type, indices)
   if (size == 2) READ_INDICES(u16) else if (size == 1) READ_INDICES(u8) else READ_INDICES(u32)
   draw_arrays_range((u32)ARG(0), lo, hi, ix, n); free(ix);
 }
+// What a vertex of glBegin does not keep of its own (GlVertex), as it was at the first one: a GLSL program reads it.
+// `changed`: a later vertex had it otherwise; 1 the normal, 2 the coordinates of units 2 and on, 4 a generic attribute
+static struct { float normal[3], tex[UNITS][4], attrib[ATTRIBS][4]; u32 changed; } begun;
+static void begun_rest(void) {
+  if (!gl_program_in_use()) return;
+  if (!gl.imm_count) { memcpy(begun.normal, gl.normal, sizeof begun.normal); memcpy(begun.tex, gl.tex, sizeof begun.tex); memcpy(begun.attrib, gl.attrib_now, sizeof begun.attrib); begun.changed = 0; return; }
+  if (memcmp(begun.normal, gl.normal, sizeof begun.normal)) begun.changed |= 1;
+  if (memcmp(begun.tex[2], gl.tex[2], sizeof begun.tex - 2 * sizeof *begun.tex)) begun.changed |= 2;
+  if (memcmp(begun.attrib, gl.attrib_now, sizeof begun.attrib)) begun.changed |= 4;
+}
 IMP(opengl32, glArrayElement) { // inside glBegin: one vertex from the arrays
   if (!gl.in_begin || !gl.vertex.on) return;
+  begun_rest();
+  if (gl_program_in_use()) {
+    int more = gl.normal_array.on; for (int i = 2; i < UNITS; i++) more |= gl.tex_array[i].on; for (int i = 0; i < ATTRIBS; i++) more |= gl.attrib[i].on;
+    if (more) UNSURE_ONCE("OpenGL: glArrayElement with a GLSL program and an array of normals, of a unit past 1 or of an attribute (not read)");
+  }
   if (gl.imm_count == gl.imm_cap) { gl.imm_cap = gl.imm_cap ? 2 * gl.imm_cap : 1024; gl.imm = realloc(gl.imm, gl.imm_cap * sizeof *gl.imm); }
   fetch(&gl.imm[gl.imm_count++], (u32)ARG(0), 1);
 }
@@ -839,17 +854,40 @@ IMP(opengl32, glUnlockArraysEXT) {}
 IMP(opengl32, glBegin) { gl.in_begin = 1; gl.begin_mode = (u32)ARG(0); gl.imm_count = 0; }
 static void vertex4(float x, float y, float z, float w) {
   if (!gl.in_begin) return;
+  begun_rest();
   if (gl.imm_count == gl.imm_cap) { gl.imm_cap = gl.imm_cap ? 2 * gl.imm_cap : 1024; gl.imm = realloc(gl.imm, gl.imm_cap * sizeof *gl.imm); }
   GlVertex *v = &gl.imm[gl.imm_count++];
   v->pos[0] = x; v->pos[1] = y; v->pos[2] = z; v->pos[3] = w;
   for (int k = 0; k < 4; k++) v->color[k] = to_byte(gl.color[k]);
   memcpy(v->tex0, gl.tex[0], 16); memcpy(v->tex1, gl.tex[1], 16);
-  for (int u = 0; u < GL_FFP_UNITS; u++) if (gl.texgen[u].on) texgen(u, u ? v->tex1 : v->tex0, v->pos);
+  if (!gl_program_in_use()) for (int u = 0; u < GL_FFP_UNITS; u++) if (gl.texgen[u].on) texgen(u, u ? v->tex1 : v->tex0, v->pos);
+}
+// The vertices of glBegin for a GLSL program: as arrays of what each has of its own, the position, the colour and the
+// coordinates of units 0 and 1. The normal, the other units' and the program's own attributes are the first vertex's
+static void begun_arrays(const GlProgram *glsl, const u32 *ix) {
+  for (int i = 0; i < glsl->info.attributes.count; i++) {
+    const GlGlslVar *v = &glsl->info.attributes.v[i]; u32 kind = v->fixed == GLSL_FIXED_NORMAL ? 1 : v->fixed >= GLSL_FIXED_TEXCOORD + 2 ? 2 : !v->fixed && v->at ? 4 : 0;
+    if (begun.changed & kind) UNSURE_ONCE("OpenGL: glBegin with a GLSL program that reads %s: its value at the first vertex is every vertex's", v->name);
+  }
+  float now_normal[3], now_tex[UNITS][4], now_attrib[ATTRIBS][4];
+  memcpy(now_normal, gl.normal, sizeof now_normal); memcpy(now_tex, gl.tex, sizeof now_tex); memcpy(now_attrib, gl.attrib_now, sizeof now_attrib);
+  memcpy(gl.normal, begun.normal, sizeof now_normal); memcpy(gl.tex, begun.tex, sizeof now_tex); memcpy(gl.attrib_now, begun.attrib, sizeof now_attrib);
+  Array vertex = gl.vertex, color = gl.color_array, normal = gl.normal_array, tex[UNITS], attrib[ATTRIBS]; memcpy(tex, gl.tex_array, sizeof tex); memcpy(attrib, gl.attrib, sizeof attrib);
+  u32 at = (u32)(uptr)gl.imm;
+#define BEGUN(member, n, t) (Array){.size = n, .type = t, .stride = sizeof(GlVertex), .ptr = at + (u32)offsetof(GlVertex, member), .on = 1}
+  gl.normal_array.on = 0; for (int i = 0; i < UNITS; i++) gl.tex_array[i].on = 0; for (int i = 0; i < ATTRIBS; i++) gl.attrib[i].on = 0;
+  gl.vertex = BEGUN(pos, 4, GL_FLOAT); gl.color_array = BEGUN(color, 4, GL_UNSIGNED_BYTE); gl.tex_array[0] = BEGUN(tex0, 4, GL_FLOAT); gl.tex_array[1] = BEGUN(tex1, 4, GL_FLOAT);
+#undef BEGUN
+  draw_arrays_range(gl.begin_mode, 0, gl.imm_count - 1, ix, gl.imm_count);
+  gl.vertex = vertex; gl.color_array = color; gl.normal_array = normal; memcpy(gl.tex_array, tex, sizeof tex); memcpy(gl.attrib, attrib, sizeof attrib);
+  memcpy(gl.normal, now_normal, sizeof now_normal); memcpy(gl.tex, now_tex, sizeof now_tex); memcpy(gl.attrib_now, now_attrib, sizeof now_attrib);
 }
 IMP(opengl32, glEnd) {
   gl.in_begin = 0; if (!gl.imm_count) return;
   u32 *ix = malloc(4 * gl.imm_count); for (u32 i = 0; i < gl.imm_count; i++) ix[i] = i;
-  if (gl.vp_on || gl_program_in_use()) UNSURE_ONCE("OpenGL: glBegin with a vertex program on (drawn by the fixed-function stage)");
+  const GlProgram *glsl = gl_program_ready();
+  if (glsl) { begun_arrays(glsl, ix); free(ix); return; }
+  if (gl.vp_on) UNSURE_ONCE("OpenGL: glBegin with a vertex program on (drawn by the fixed-function stage)");
   draw(gl.begin_mode, gl.imm, sizeof *gl.imm, gl.imm_count, ix, gl.imm_count, 0, 0, 0); free(ix);
 }
 IMP(opengl32, glVertex2f) { vertex4(argf(c, 0), argf(c, 1), 0, 1); }
@@ -1024,13 +1062,14 @@ IMP(opengl32, glRotatef) { rotate(argf(c, 0), argf(c, 1), argf(c, 2), argf(c, 3)
 IMP(opengl32, glRotated) { rotate((float)argd(c, 0), (float)argd(c, 2), (float)argd(c, 4), (float)argd(c, 6)); }
 
 // ---- textures ----
+static void let_go(u32 texture, u32 renderbuffer);
 IMP(opengl32, glGenTextures) { // names past every one in use
   static u32 next = 1; u32 n = (u32)ARG(0); u64 out = ARG(1);
   for (u32 i = 0; i < n; i++) { while (tex_of(next, 0)) next++; tex_of(next, 1); M32(out + 4ull * i) = next++; }
 }
 IMP(opengl32, glDeleteTextures) {
   u32 n = (u32)ARG(0); u64 p = ARG(1);
-  for (u32 i = 0; i < n; i++) { u32 name = M32(p + 4ull * i); Tex *t = name ? tex_of(name, 0) : 0; if (!t) continue; destroy(t->gpu); free(t); texs[name] = 0;
+  for (u32 i = 0; i < n; i++) { u32 name = M32(p + 4ull * i); Tex *t = name ? tex_of(name, 0) : 0; if (!t) continue; let_go(name, 0); destroy(t->gpu); free(t); texs[name] = 0;
     for (int u = 0; u < UNITS; u++) { if (gl.bound[u] == name) gl.bound[u] = 0; if (gl.bound_cube[u] == name) gl.bound_cube[u] = 0; } }
 }
 IMP(opengl32, glBindTexture) {
@@ -1077,7 +1116,7 @@ static float tex_param_value(u32 target, u32 p) {
                case 0x813C: case 0x8191: return 0; case 0x8066: return 1; default: gl.error = 0x500; return 0; }   // GL_TEXTURE_BASE_LEVEL, GL_GENERATE_MIPMAP; GL_TEXTURE_PRIORITY
 }
 IMP(opengl32, glGetTexParameterfv) { M32(ARG(2)) = bits_of(tex_param_value((u32)ARG(0), (u32)ARG(1))); }
-IMP(opengl32, glGetTexParameteriv) { M32(ARG(2)) = (u32)tex_param_value((u32)ARG(0), (u32)ARG(1)); }
+IMP(opengl32, glGetTexParameteriv) { M32(ARG(2)) = (u32)(s32)tex_param_value((u32)ARG(0), (u32)ARG(1)); }
 // The values a parameter of the texture environment takes (GL_ARB_texture_env_combine, _dot3). Another one, such as
 // those of extensions not offered (GL_COMBINE4_NV, GL_MODULATE_ADD_ATI, another unit's texture as a source), is an
 // error and changes nothing
@@ -1434,6 +1473,7 @@ IMP(opengl32, glClear) {
 // Copies into one texture after another are one pass: id Tech 4 copies a frame, then a column and a row at its edges,
 // and a pass loads and stores the whole texture.
 static void copy_into(u32 dst, u32 mip, int whole, s32 dx, s32 dy, s32 w, s32 h, u32 src, u32 level, float u0, float v0, float u1, float v1, int base) {
+  frame_start();   // (not in the middle of it: the window's pass would begin there)
   static u32 fs[2]; if (!fs[base == GL_BASE_RGB]) { GlFragmentKey k = {{1, 0}, {GL_ENV_REPLACE, 0}, {(u8)(base == GL_BASE_RGB ? GL_BASE_RGB : GL_BASE_RGBA), 0}, 0, 0, 0, {0}, {{0}}}; fs[base == GL_BASE_RGB] = fragment_shader(&k); }
   Own o; memset(&o, 0, sizeof o);
   o.texture = src; o.samp = sampler_of((Sampler){.u = 3, .v = 3, .mag = 1, .min = 1, .lod = (u8)level, .aniso = 1});
@@ -1806,7 +1846,7 @@ IMP(opengl32, glFlush) {}
 // ---- GL_EXT_framebuffer_object: textures and renderbuffers drawn into. A framebuffer object has one colour buffer, a
 // texture's level or a renderbuffer, and a depth and stencil buffer, a renderbuffer or a depth texture, whatever its
 // format names (each is D24S8 on the GPU; two of them, one for depth and one for stencil, are the depth's) ----
-typedef struct { u32 texture, level, color_rb, depth_rb, stencil_rb, depth_tx, stencil_tx; int refused; } Fbo;   // refused: what was attached last is not done
+typedef struct { u32 texture, level, color_rb, depth_rb, stencil_rb, depth_tx, stencil_tx; u32 refused; } Fbo;   // refused: the attachment points that have what is not done, a bit each (point)
 typedef struct { u32 format, w, h, gpu; int scalable; } Rbo;
 static Fbo **fbos; static u32 fbo_cap; static Rbo **rbos; static u32 rbo_cap;
 static void *named(void ***table, u32 *cap, u32 name, size_t make) {
@@ -1837,7 +1877,7 @@ static u32 framebuffer_status(void) {
   u32 color, w, h, level = 0; int scalable = 1, no_alpha = 0;
   if (f->texture) {
     Tex *t = tex_of(f->texture, 0);
-    if (!t || !t->gpu || t->cube || t->depth || !(t->defined[0] >> f->level & 1)) return INCOMPLETE_ATTACHMENT;
+    if (!t || !t->gpu || t->cube || t->depth || f->level > 31 || !(t->defined[0] >> f->level & 1)) return INCOMPLETE_ATTACHMENT;
     if (t->lum || t->base == GL_BASE_ALPHA) return UNSUPPORTED;
     if (!t->drawn) drawable(t, t->defined[0] > 1);
     level = f->level; color = t->gpu; w = side_of(t->w, level); h = side_of(t->h, level); scalable = t->levels == 1; no_alpha = t->base == GL_BASE_RGB;
@@ -1859,6 +1899,7 @@ static u32 framebuffer_status(void) {
   return COMPLETE;
 }
 static int target(void) {
+  frame_start();
   if (!gl.fbo) return 1;
   u32 status = framebuffer_status(); if (status == 0x8CD5) return 1;
   gl.error = 0x506; UNSURE_ONCE("OpenGL: a draw into framebuffer object %u, which is not complete (0x%x)", gl.fbo, status); return 0;   // GL_INVALID_FRAMEBUFFER_OPERATION_EXT
@@ -1878,23 +1919,37 @@ IMP(opengl32, glDeleteFramebuffersEXT) {
 }
 IMP(opengl32, glIsFramebufferEXT) { RET(ARG(0) && fbo_of((u32)ARG(0), 0) != 0); }
 IMP(opengl32, glCheckFramebufferStatusEXT) { RET(gl.current ? framebuffer_status() : 0); }
-static Fbo *attaching(Cpu *c) { Fbo *f = gl.fbo ? fbo_of(gl.fbo, 0) : 0; if (!f) { gl.error = 0x502; return 0; } f->refused = 0; (void)c; return f; }
-IMP(opengl32, glFramebufferTexture2DEXT) { // (target, attachment, texture target, texture, level)
-  Fbo *f = attaching(c); u32 at = (u32)ARG(1), name = (u32)ARG(3); if (!f) return;
-  if (at == 0x8CE0) { f->texture = name; f->level = (u32)ARG(4); f->color_rb = 0; if (name && (u32)ARG(2) != GL_TEXTURE_2D) { f->refused = 1; UNSURE_ONCE("OpenGL: a framebuffer object with a texture of target 0x%x", (u32)ARG(2)); } }
-  else if (at == 0x8D00 || at == 0x8D20 || at == 0x821A) {   // GL_DEPTH_ATTACHMENT, GL_STENCIL_ATTACHMENT, both
-    if (at != 0x8D20) { f->depth_tx = name; f->depth_rb = 0; } if (at != 0x8D00) { f->stencil_tx = name; f->stencil_rb = 0; }
-    if (name && ((u32)ARG(2) != GL_TEXTURE_2D || ARG(4))) { f->refused = 1; UNSURE_ONCE("OpenGL: a framebuffer object with a depth texture of target 0x%x, level %u", (u32)ARG(2), (u32)ARG(4)); }
-  }
-  else if (name) { f->refused = 1; UNSURE_ONCE("OpenGL: a framebuffer object with a texture at 0x%x", at); }
+// an attachment point's bits: GL_COLOR_ATTACHMENT0 to 15, GL_DEPTH_ATTACHMENT, GL_STENCIL_ATTACHMENT, both of them, any other
+static u32 point(u32 at) { return at - 0x8CE0 < 16 ? 1u << (at - 0x8CE0) : at == 0x8D00 ? 1u << 16 : at == 0x8D20 ? 2u << 16 : at == 0x821A ? 3u << 16 : 4u << 16; }
+// The framebuffer object bound, with nothing at the point any more; or 0 with GL_INVALID_OPERATION
+static Fbo *attaching(u32 at) {
+  Fbo *f = gl.fbo ? fbo_of(gl.fbo, 0) : 0; u32 bits = point(at); if (!f) { gl.error = 0x502; return 0; }
+  f->refused &= ~bits; if (bits & 1) f->texture = f->level = f->color_rb = 0; if (bits & 1u << 16) f->depth_tx = f->depth_rb = 0; if (bits & 2u << 16) f->stencil_tx = f->stencil_rb = 0;
+  return f;
 }
-IMP(opengl32, glFramebufferTexture1DEXT) { Fbo *f = attaching(c); if (f && ARG(3)) { f->refused = 1; UNSURE_ONCE("OpenGL: a framebuffer object with a 1D texture"); } }
-IMP(opengl32, glFramebufferTexture3DEXT) { Fbo *f = attaching(c); if (f && ARG(3)) { f->refused = 1; UNSURE_ONCE("OpenGL: a framebuffer object with a 3D texture"); } }
+static void not_attached(Fbo *f, u32 at, const char *what) { f->refused |= point(at); UNSURE_ONCE("OpenGL: a framebuffer object with %s at 0x%x", what, at); }
+IMP(opengl32, glFramebufferTexture2DEXT) { // (target, attachment, texture target, texture, level)
+  u32 at = (u32)ARG(1), name = (u32)ARG(3), level = (u32)ARG(4), bits = point(at); Fbo *f = attaching(at); if (!f || !name) return;
+  if ((u32)ARG(2) != GL_TEXTURE_2D) { not_attached(f, at, "a texture of another target than GL_TEXTURE_2D"); return; }
+  if (bits & 1) { f->texture = name; f->level = level; return; }
+  if (!(bits & 3u << 16)) { not_attached(f, at, "a texture"); return; }
+  if (level) { not_attached(f, at, "a depth texture's smaller level"); return; }
+  if (bits & 1u << 16) f->depth_tx = name;
+  if (bits & 2u << 16) f->stencil_tx = name;
+}
+IMP(opengl32, glFramebufferTexture1DEXT) { Fbo *f = attaching((u32)ARG(1)); if (f && ARG(3)) not_attached(f, (u32)ARG(1), "a 1D texture"); }
+IMP(opengl32, glFramebufferTexture3DEXT) { Fbo *f = attaching((u32)ARG(1)); if (f && ARG(3)) not_attached(f, (u32)ARG(1), "a 3D texture"); }
 IMP(opengl32, glFramebufferRenderbufferEXT) { // (target, attachment, GL_RENDERBUFFER_EXT, renderbuffer)
-  Fbo *f = attaching(c); u32 at = (u32)ARG(1), name = (u32)ARG(3); if (!f) return;
-  if (at == 0x8CE0) { f->color_rb = name; f->texture = 0; } else if (at == 0x8D00) { f->depth_rb = name; f->depth_tx = 0; } else if (at == 0x8D20) { f->stencil_rb = name; f->stencil_tx = 0; }
-  else if (at == 0x821A) { f->depth_rb = f->stencil_rb = name; f->depth_tx = f->stencil_tx = 0; }   // GL_DEPTH_STENCIL_ATTACHMENT
-  else { f->refused = name != 0; if (name) UNSURE_ONCE("OpenGL: a framebuffer object with a renderbuffer at 0x%x", at); }
+  u32 at = (u32)ARG(1), name = (u32)ARG(3), bits = point(at); Fbo *f = attaching(at); if (!f || !name) return;
+  if (bits & 1) f->color_rb = name; else if (!(bits & 3u << 16)) not_attached(f, at, "a renderbuffer");
+  if (bits & 1u << 16) f->depth_rb = name;
+  if (bits & 2u << 16) f->stencil_rb = name;
+}
+// what is deleted leaves the framebuffer object bound (and no other one, as OpenGL has it)
+static void let_go(u32 texture, u32 renderbuffer) {
+  Fbo *f = gl.fbo ? fbo_of(gl.fbo, 0) : 0; if (!f) return;
+  if (texture) { if (f->texture == texture) f->texture = 0; if (f->depth_tx == texture) f->depth_tx = 0; if (f->stencil_tx == texture) f->stencil_tx = 0; }
+  if (renderbuffer) { if (f->color_rb == renderbuffer) f->color_rb = 0; if (f->depth_rb == renderbuffer) f->depth_rb = 0; if (f->stencil_rb == renderbuffer) f->stencil_rb = 0; }
 }
 IMP(opengl32, glGetFramebufferAttachmentParameterivEXT) { // (target, attachment, name, out)
   Fbo *f = gl.fbo ? fbo_of(gl.fbo, 0) : 0; u32 at = (u32)ARG(1), p = (u32)ARG(2); if (!f) { gl.error = 0x502; return; }
@@ -1904,7 +1959,7 @@ IMP(opengl32, glGetFramebufferAttachmentParameterivEXT) { // (target, attachment
 IMP(opengl32, glBindRenderbufferEXT) { gl.rbo = (u32)ARG(1); if (gl.rbo) rbo_of(gl.rbo, 1); }
 IMP(opengl32, glGenRenderbuffersEXT) { static u32 next = 1; for (u32 i = 0; i < (u32)ARG(0); i++) { while (rbo_of(next, 0)) next++; rbo_of(next, 1); M32(ARG(1) + 4 * i) = next++; } }
 IMP(opengl32, glDeleteRenderbuffersEXT) {
-  for (u32 i = 0; i < (u32)ARG(0); i++) { u32 name = M32(ARG(1) + 4 * i); Rbo *r = name ? rbo_of(name, 0) : 0; if (!r) continue; destroy(r->gpu); free(r); rbos[name] = 0; if (gl.rbo == name) gl.rbo = 0; }
+  for (u32 i = 0; i < (u32)ARG(0); i++) { u32 name = M32(ARG(1) + 4 * i); Rbo *r = name ? rbo_of(name, 0) : 0; if (!r) continue; let_go(0, name); destroy(r->gpu); free(r); rbos[name] = 0; if (gl.rbo == name) gl.rbo = 0; }
 }
 IMP(opengl32, glIsRenderbufferEXT) { RET(ARG(0) && rbo_of((u32)ARG(0), 0) != 0); }
 IMP(opengl32, glRenderbufferStorageEXT) { // (target, format, width, height)
@@ -1938,7 +1993,7 @@ int gl_logs(void) { return gl_stats; }
 u32 gl_stage_record(const char *wgsl, size_t len) { return shader_record(wgsl, len); }
 void gl_drop(u32 id) { destroy(id); }
 void gl_not_done(const char *name) { com_unsure("OpenGL: %s is not done", name); }
-void gl_attrib_value(u32 i, float x, float y, float z, float w) { if (i >= ATTRIBS) { gl.error = 0x501; return; } gl.attrib_now[i][0] = x; gl.attrib_now[i][1] = y; gl.attrib_now[i][2] = z; gl.attrib_now[i][3] = w; }
+void gl_attrib_value(u32 i, float x, float y, float z, float w) { if (i >= ATTRIBS) { gl.error = 0x501; return; } gl.attrib_now[i][0] = x; gl.attrib_now[i][1] = y; gl.attrib_now[i][2] = z; gl.attrib_now[i][3] = w; if (!i) vertex4(x, y, z, w); }   // (attribute 0 inside glBegin is a vertex)
 const float *gl_attrib_current(u32 i) { return gl.attrib_now[i]; }
 void gl_attrib_info(u32 i, u32 name, u32 *out) {
   const Array *a = &gl.attrib[i];
