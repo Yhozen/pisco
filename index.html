@@ -72,6 +72,11 @@ side by side, and use the places that were let go.</p>
 <p>Gothic 1 Remake: Nyras Prologue, two minutes after the start: the program's memory went from 6,200 to 4,080 MiB,
 383 MiB of that by another change, to Direct3D 11's buffers (docs/memory.md, "Small regions").</p>
 
+<h3>Textures over 8,192 texels wide <span class="d">2026-12-24</span><span class="tag">PR #550</span></h3>
+<p>Direct3D 11 has textures up to 16,384 texels wide and high, and so do most graphics cards. WebGPU gives 8,192 unless a
+page asks for more, and PISCO's page did not ask: a larger texture was refused, and what used it was not drawn. It asks
+now for what the card has. Gothic 1 Remake: Nyras Prologue makes such textures when its world loads.</p>
+
 <h3>Numbers of one and two bytes written by compute shaders <span class="d">2026-12-24</span><span class="tag">PR #549</span></h3>
 <p>A Direct3D 11 compute shader can write a buffer through a view whose elements are one or two bytes. Those writes were
 left out, and the log said so. They are done now. Gothic 1 Remake: Nyras Prologue has such a shader.</p>
