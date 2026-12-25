@@ -110,6 +110,24 @@ IMP(kernel32, GetOverlappedResult) {
   u64 o = ARG(1); u32 st = M32(o);
   if (st == 0x103) { SET_LAST_ERROR(996); RET(0); return; }   // STATUS_PENDING
   if (ARG(2)) M32(ARG(2)) = M32(o + PTR_SIZE);
-  if (st) { SET_LAST_ERROR(st == 0xC0000011u ? 38 : 31); RET(0); return; }   // STATUS_END_OF_FILE: ERROR_HANDLE_EOF; ERROR_GEN_FAILURE
+  if (st) { SET_LAST_ERROR(st == 0xC0000011u ? 38 : st == 0xC0000120u ? 995 : 31); RET(0); return; }   // STATUS_END_OF_FILE: ERROR_HANDLE_EOF; STATUS_CANCELLED: ERROR_OPERATION_ABORTED; ERROR_GEN_FAILURE
+  RET(1);
+}
+// (file, OVERLAPPED *, &bytes, ms, alertable): the same, waiting for at most that long. Only a pipe no client opens is ever
+// pending (ConnectNamedPipe), so a wait for it, on its event or on the file, ends with the time: WAIT_TIMEOUT
+IMP(kernel32, GetOverlappedResultEx) {
+  u64 o = ARG(1); u32 ms = (u32)ARG(3);
+  if (M32(o) == 0x103 && ms) { u64 h = MP(o + 2 * PTR_SIZE + 8); h = (h ? h : ARG(0)) & ~1ull; if (rt_wait(c, 1, &h, 0, ms)) { SET_LAST_ERROR(258); RET(0); return; } }
+  imp_kernel32_GetOverlappedResult(c);
+}
+// (file, OVERLAPPED * or 0): reads and writes have ended before anyone can cancel them: ERROR_NOT_FOUND. A pipe's pending
+// connect ends with STATUS_CANCELLED and sets its event. (With 0 it is not found: the pipe does not keep whose it is)
+IMP(kernel32, CancelIoEx) {
+  Object *o = rt_handle_get(ARG(0)); u64 ov = ARG(1);
+  if (!o || o->type != OBJ_FILE) { SET_LAST_ERROR(6); RET(0); return; }
+  if (!ov || M32(ov) != 0x103) { SET_LAST_ERROR(1168); RET(0); return; }
+  MP(ov) = 0xC0000120u; MP(ov + PTR_SIZE) = 0;
+  Object *e = rt_handle_get(MP(ov + 2 * PTR_SIZE + 8) & ~1ull);
+  if (e && e->type == OBJ_EVENT) { pthread_mutex_lock(&rt_wait_lock); e->signaled = 1; rt_signal(); pthread_mutex_unlock(&rt_wait_lock); }
   RET(1);
 }

@@ -59,6 +59,7 @@ export function entryOf(b, type, sampled, stored = false) {
   const binding = b.binding;
   if (b.kind === 'cbv') { const m = /^array<vec4<u32>, (\d+)>$/.exec(type); return m && { binding, buffer: { type: stored ? 'read-only-storage' : 'uniform', hasDynamicOffset: true, minBindingSize: 16 * m[1] } }; }
   if (b.kind === 'sampler') return type === 'sampler' ? { binding, sampler: { type: 'filtering' } } : type === 'sampler_comparison' ? { binding, sampler: { type: 'comparison' } } : null;
+  if (b.kind === 'vertices' || b.kind === 'indices') return { binding, buffer: { type: 'read-only-storage' } };   // (dxbc2wgsl.js readingVertices)
   if (b.kind === 'srvfirst' || b.kind === 'uavfirst') return { binding, buffer: { type: 'uniform', minBindingSize: 16 } };   // (where a view starts: dxbc2wgsl.js viewsAnywhere)
   if (b.kind === 'uav' || b.kind === 'uavsize') {
     if (type === 'vec4<u32>') return { binding, buffer: { type: 'uniform', minBindingSize: 16 } };   // (a texture's size: dxbc2wgsl.js texelWords)

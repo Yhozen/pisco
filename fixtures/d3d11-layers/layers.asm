@@ -148,7 +148,7 @@ emit
 cut
 ret
 
-// one that works the layer out: not drawn
+// one that works the layer out
 gs_4_0
 in  v0.xyzw SV_Position 0
 in  v1.xy   TEXCOORD 0
@@ -181,7 +181,7 @@ mov o2.x, r0.x
 emit
 ret
 
-// one that turns the triangle round: not drawn
+// one that turns the triangle round
 gs_4_0
 in  v0.xyzw SV_Position 0
 in  v1.xy   TEXCOORD 0

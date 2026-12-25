@@ -340,8 +340,11 @@ static pthread_mutex_t *cs_mutex(u64 cs) {
   return m;
 }
 IMP(kernel32, InitializeCriticalSection) { memset((void *)GP(ARG(0)), 0, CS_BYTES); cs_mutex(ARG(0)); }
-IMP(kernel32, InitializeCriticalSectionAndSpinCount) { memset((void *)GP(ARG(0)), 0, CS_BYTES); cs_mutex(ARG(0)); RET(1); }
-IMP(kernel32, InitializeCriticalSectionEx) { memset((void *)GP(ARG(0)), 0, CS_BYTES); cs_mutex(ARG(0)); RET(1); }
+// The spin count is kept in the structure's last field and changes nothing: a thread that waits sleeps
+#define CS_SPIN(cs) (*(CsCell *)GP((cs) + CS_BYTES - sizeof(CsCell)))
+IMP(kernel32, InitializeCriticalSectionAndSpinCount) { memset((void *)GP(ARG(0)), 0, CS_BYTES); CS_SPIN(ARG(0)) = (u32)ARG(1) & 0xFFFFFF; cs_mutex(ARG(0)); RET(1); }
+IMP(kernel32, InitializeCriticalSectionEx) { memset((void *)GP(ARG(0)), 0, CS_BYTES); CS_SPIN(ARG(0)) = (u32)ARG(1) & 0xFFFFFF; cs_mutex(ARG(0)); RET(1); }
+IMP(kernel32, SetCriticalSectionSpinCount) { RET((u32)__atomic_exchange_n(&CS_SPIN(ARG(0)), (CsCell)((u32)ARG(1) & 0xFFFFFF), __ATOMIC_RELAXED)); }   // (section, count): the count before
 IMP(kernel32, DeleteCriticalSection) {
   pthread_mutex_t *m = (pthread_mutex_t *)GP(MP(ARG(0)));
   if (m) { pthread_mutex_destroy(m); free(m); MP(ARG(0)) = 0; }
@@ -656,7 +659,9 @@ void rt_memory_census(RtMemCensus *m) {
   pthread_mutex_lock(&region_lock);
   for (Region *r = regions; r; r = r->next) {
     m->regions++; m->reserved += r->size;
-    for (u64 i = 0, n = r->size >> 12; i < n; i++) if (PAGE_BIT(r->committed, i)) m->committed += 4096;
+    u64 n = r->size >> 12, i = 0;   // (a bit a page: eight bytes at a time, a 64-bit app reserves gigabytes)
+    for (; i + 64 <= n; i += 64) { u64 bits; memcpy(&bits, r->committed + (i >> 3), 8); m->committed += 4096ull * (u64)__builtin_popcountll(bits); }
+    for (; i < n; i++) if (PAGE_BIT(r->committed, i)) m->committed += 4096;
   }
   pthread_mutex_unlock(&region_lock);
   pthread_mutex_lock(&rt_wait_lock); m->mappings = mappings_now; m->mapped = mapped_now; pthread_mutex_unlock(&rt_wait_lock);
@@ -813,6 +818,7 @@ static const struct { const char *name; u64 h; } system_modules[] = {
   {"gdi32", 0x7FD00000ull}, {"winmm", 0x7FD30000ull}, {"dsound", 0x7FD60000ull}, {"dbghelp", 0x7FD70000ull}, {"ws2_32", 0x7FD80000ull}, {"ole32", 0x7FD90000ull},
   {"shell32", 0x7FDA0000ull}, {"dwmapi", 0x7FDB0000ull}, {"d3d11", 0x7FDC0000ull}, {"vulkan-1", 0x7FDD0000ull}, {"version", 0x7FDE0000ull},
   {"libxess", 0x7FDF0000ull}, {"galaxy64", GALAXY64},   // (libraries: module_handle)
+  {"xinput1_4", 0x7FCF0000ull}, {"xinput9_1_0", 0x7FCE0000ull},
 #endif
   // API sets and console variants: the DLL behind them
   {"ntuser", 0x7FF70000ull}, {"minuser", 0x7FF70000ull}, {"advapi32legacy", 0x7FF80000ull}, {"api-ms-win-core", 0x7FF00000ull},
@@ -844,6 +850,7 @@ static u64 module_handle(const char *n) {
   // a DLL's name begins with the one here ("xaudio2_9redist.dll"), an API set's holds it ("ext-ms-win-ntuser-window-l1-1-0").
   // "GFSDK_SSAO_D3D11.win64.dll" is no Direct3D
   const char *base = n; for (const char *s = n; *s; s++) if (*s == '\\' || *s == '/') base = s + 1;
+  if (!strncasecmp(base, "xinput", 6) && !rt_method_import("xinput1_4", "XInputGetState")) return 0;   // (rt/windows-x64/xinput.c: the console's base has none)
   int set = !strncasecmp(base, "api-ms-", 7) || !strncasecmp(base, "ext-ms-", 7);
   for (unsigned i = 0; i < sizeof system_modules / sizeof system_modules[0]; i++) if (set ? strcasestr(base, system_modules[i].name) != 0 : !strncasecmp(base, system_modules[i].name, strlen(system_modules[i].name))) return system_modules[i].h;
 #endif
@@ -916,6 +923,21 @@ static void module_name_ex(Cpu *c, int base) {
 }
 IMP(kernel32, K32GetModuleFileNameExA) { module_name_ex(c, 0); }
 IMP(kernel32, K32GetModuleBaseNameA) { module_name_ex(c, 1); }
+IMP(kernel32, K32GetModuleFileNameExW) {   // the same in UTF-16
+  u32 n = (u32)ARG(3); const char *p = module_path_of(ARG(1)); wchar16 w[300];
+  if (!p) { SET_LAST_ERROR(126); RET(0); return; }
+  if (!n) { SET_LAST_ERROR(122); RET(0); return; }
+  u32 k = (u32)rt_widen(p, w, 300); if (k > n - 1) k = n - 1;
+  memcpy(GWSTR(ARG(2)), w, 2ull * k); GWSTR(ARG(2))[k] = 0; RET(k);
+}
+// (process, flags: 1 for the name in the kernel's form, name, &characters): the exe's full name, and its length
+IMP(kernel32, QueryFullProcessImageNameW) {
+  Object *o = ARG(0) == PSEUDO_PROCESS ? 0 : rt_handle_get(ARG(0)); wchar16 w[300]; u32 n;
+  if (ARG(0) != PSEUDO_PROCESS && (!o || o->type != OBJ_PROCESS)) { SET_LAST_ERROR(6); RET(0); return; }
+  if (!ARG(2) || !ARG(3)) { SET_LAST_ERROR(87); RET(0); return; }
+  n = (u32)rt_widen(module_path_of(0), w, 300); if (M32(ARG(3)) < n + 1) { SET_LAST_ERROR(122); RET(0); return; }
+  memcpy(GWSTR(ARG(2)), w, 2ull * (n + 1)); M32(ARG(3)) = n; RET(1);
+}
 IMP(kernel32, GetModuleFileNameW) {
   u32 n = (u32)ARG(2), i = 0; const char *p = module_path_of(ARG(0));
   if (!n || !p) { RET(0); return; }
@@ -953,10 +975,13 @@ IMP(kernel32, GetProcAddress) {
   u64 h = ARG(0), name = ARG(1);
   const ModuleDef *m = rt_module_of(h);
   if (m && m->base == h) { u64 a = rt_module_export(m, name < 0x10000 ? (const char *)(uptr)name : GSTR(name)); if (!a) SET_LAST_ERROR(127); RET(a); return; }
-  const char *sys = system_name(h);
-  if (!sys || name < 0x10000) { SET_LAST_ERROR(127); RET(0); return; }
-  u64 a = rt_dynamic_import(sys, GSTR(name));
-  if (!a && !strcmp(sys, "kernel32")) a = rt_dynamic_import("kernelbase", GSTR(name));
+  const char *sys = system_name(h); char ordinal[8];
+  if (!sys) { SET_LAST_ERROR(127); RET(0); return; }
+  // by ordinal: the name "#n", which the runtime's files give to the functions whose numbers they know (ALIAS, rt.h)
+  if (name < 0x10000) snprintf(ordinal, sizeof ordinal, "#%u", (u32)name);
+  const char *what = name < 0x10000 ? ordinal : GSTR(name);
+  u64 a = rt_dynamic_import(sys, what);
+  if (!a && !strcmp(sys, "kernel32")) a = rt_dynamic_import("kernelbase", what);
   if (!a) SET_LAST_ERROR(127);
   RET(a);
 }

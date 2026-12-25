@@ -27,3 +27,4 @@ ALIAS(oleaut32, "#6", SysFreeString, 4);
 ALIAS(oleaut32, "#7", SysStringLen, 4);
 ALIAS(oleaut32, "#8", VariantInit, 4);
 ALIAS(oleaut32, "#9", VariantClear, 4);
+ALIAS(oleaut32, "#200", GetErrorInfo, 8);

@@ -51,3 +51,13 @@ IMP(ole32, StringFromCLSID) {
   u64 w = (uptr)malloc(2 * 39); for (int i = 0; i < 39; i++) M16(w + 2 * i) = (u8)t[i];
   MP(ARG(1)) = w; RET(0);
 }
+// (text, &IID): as CLSIDFromString, but an interface's id has no other name: E_INVALIDARG for any other text
+IMP(ole32, IIDFromString) { imp_ole32_CLSIDFromString(c); if ((u32)R[RAX]) RET(E_INVALIDARG); }
+// (GUID *, text, characters): StringFromCLSID's text in the caller's buffer: 39 characters with its zero, or 0 when they do not fit
+IMP(ole32, StringFromGUID2) {
+  u64 g = ARG(0), out = ARG(1); char t[40]; if (!g || !out || (s32)ARG(2) < 39) { RET(0); return; }
+  snprintf(t, sizeof t, "{%08X-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}", M32(g), M16(g + 4), M16(g + 6), M8(g + 8), M8(g + 9),
+           M8(g + 10), M8(g + 11), M8(g + 12), M8(g + 13), M8(g + 14), M8(g + 15));
+  for (int i = 0; i < 39; i++) M16(out + 2 * i) = (u8)t[i];
+  RET(39);
+}

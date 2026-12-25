@@ -228,7 +228,7 @@ export function startCapture({ memory, wide = false, from = 0, frames = 1, shot 
         const d = res.get(a[0]), s = res.get(a[13]); if (!d || !s) break;
         let writes = [], covers = [], reads = [], src = [];
         if (a[1] === 1) { const off = u64(a[3], a[4]), bytes = a[9] * Math.max(1, a[7]) * Math.max(1, a[8]); writes = parts(d, off, off + bytes, false); covers = parts(d, off, off + bytes, true); }
-        else { const [m, l] = subOf(d, a[2]); writes = subs(d, m, l, 1); const [W, H] = level(d, m); if (!a[10] && !a[11] && !a[12] && !a[23] && (a[14] === 1 ? a[19] >= W && a[20] >= H : level(s, subOf(s, a[15])[0])[0] === W && level(s, subOf(s, a[15])[0])[1] === H)) covers = writes; }
+        else { const [m, l] = subOf(d, a[2]); writes = subs(d, m, l, 1); const [W, H] = level(d, m), blocks = (r, k) => level(r, k).slice(0, 2).map((v) => Math.ceil(v / dxgiBlock(r.format)[0])).join(); if (!a[10] && !a[11] && !a[12] && !a[23] && (a[14] === 1 ? a[19] >= W && a[20] >= H : blocks(s, subOf(s, a[15])[0]) === blocks(d, m))) covers = writes; }
         if (a[14] === 1) { const off = u64(a[16], a[17]), bytes = a[22] * Math.max(1, a[20]) * Math.max(1, a[21]); src = sourceBytes(s, off, bytes); reads = parts(s, off, off + bytes, false); }
         else { const [m, l] = subOf(s, a[15]); reads = subs(s, m, l, 1); }
         keep([...src, list()], { writes, covers, reads, ids: [a[0], a[13]] }); break;

@@ -88,6 +88,14 @@ IMP(kernel32, GetTimeZoneInformation) {
   put_change(i + TZI_STD_DATE, &z->end); put_change(i + TZI_DST_DATE, &z->start); M32(i + TZI_DST_BIAS) = (u32)(z->dst - z->std);
   int summer; rt_zone_bias((s64)(rt_now_us() / 1000000), &summer); RET(summer ? 2 : 1);   // TIME_ZONE_ID_DAYLIGHT, _STANDARD
 }
+// DYNAMIC_TIME_ZONE_INFORMATION (432 bytes): the same, then the zone's key in the registry (+172, 128 characters) and
+// whether summer time is turned off (+428). Only the key of a zone that is UTC all year is known: "UTC", Windows' own
+void imp_kernel32_GetTimeZoneInformation(Cpu *);
+IMP(kernel32, GetDynamicTimeZoneInformation) {
+  const Zone *z = zone(); u64 i = ARG(0); memset((void *)GP(i + 172), 0, 260);
+  if (!z->std && !z->summer) for (int k = 0; k < 3; k++) M16(i + 172 + 2 * k) = (u8)"UTC"[k];
+  imp_kernel32_GetTimeZoneInformation(c);
+}
 // (zone or 0 for the app's, SYSTEMTIME *utc, SYSTEMTIME *local): with the offset of that date. A zone whose dates name a
 // year (one change, not a yearly rule) is taken as one without summer time
 static int read_change(u64 at, Change *c) {
