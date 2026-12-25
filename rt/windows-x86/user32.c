@@ -285,7 +285,7 @@ static u32 message_vk(u32 scan) { u32 vk = input_vk_of_scan(scan); return vk == 
 static u32 input_seen;
 // rt/input.c's events since the last look, as the messages Windows would post for them
 static void pump_input(void) {
-  input_poll();
+  input_poll(); win32_look_at_devices();
   u32 n = input_event_count();
   if (n - input_seen > 1024) input_seen = n - 1024;
   for (; input_seen < n; input_seen++) {
@@ -385,6 +385,33 @@ static void post_message(Cpu *c) {
 }
 IMP(user32, PostMessageA) { post_message(c); }
 IMP(user32, PostMessageW) { post_message(c); }
+// (thread, message, wParam, lParam): the one queue is the first thread's, whose windows these are; another has none here
+IMP(user32, PostThreadMessageW) {
+  if ((u32)ARG(0) != rt_main_thread->id) { SET_LAST_ERROR(1444); RET(0); return; }   // ERROR_INVALID_THREAD_ID
+  post(0, (u32)ARG(1), (u32)ARG(2), (u32)ARG(3)); RET(1);
+}
+// whether PeekMessage would find one (posted, a window to paint, a timer due, WM_QUIT)
+static int message_waits(void) {
+  pump_input();
+  pthread_mutex_lock(&q_lock); int some = q_head != q_tail; pthread_mutex_unlock(&q_lock);
+  if (some || quit_posted) return 1;
+  for (unsigned i = 0; i < window_count; i++) if (windows[i].alive && windows[i].visible && windows[i].needs_paint) return 1;
+  u64 now = rt_uptime_us(); for (unsigned i = 0; i < 16; i++) if (timers[i].used && now >= timers[i].due) return 1;
+  return 0;
+}
+// (count, handles, wait for all, milliseconds, QS_* mask): WAIT_OBJECT_0 + i for a handle, WAIT_OBJECT_0 + count when a
+// message waits (of any kind: the mask is not looked at), WAIT_TIMEOUT; both are looked at every millisecond
+IMP(user32, MsgWaitForMultipleObjects) {
+  u32 n = (u32)ARG(0), all = ARG(2) != 0, ms = (u32)ARG(3); u64 hs[64], from = rt_uptime_us();
+  if (n > 63) { SET_LAST_ERROR(87); RET(0xFFFFFFFFu); return; }
+  for (u32 i = 0; i < n; i++) hs[i] = M32(ARG(1) + 4 * i);
+  for (;;) {
+    if (message_waits()) { RET(n); return; }
+    if (n) { u32 r = rt_wait(c, n, hs, (int)all, 0); if (r != 0x102) { RET(r); return; } }
+    if (ms != 0xFFFFFFFFu && rt_uptime_us() - from >= 1000ull * ms) { RET(0x102); return; }
+    if (rt_clock_virtual()) rt_clock_sleep(1000); else { struct timespec t = {0, 1000000}; nanosleep(&t, 0); }
+  }
+}
 IMP(user32, SetTimer) { // (window, id, ms, procedure): the id (a new one for a window of 0)
   u32 hwnd = (u32)ARG(0), id = (u32)ARG(1);
   int k = -1; for (int i = 0; i < 16; i++) if (timers[i].used && timers[i].hwnd == hwnd && timers[i].id == id && hwnd) k = i;
@@ -570,6 +597,7 @@ IMP(user32, FindWindowExA) { RET(find_window((u32)ARG(0), (u32)ARG(1), ARG(2), A
 IMP(user32, FindWindowExW) { RET(find_window((u32)ARG(0), (u32)ARG(1), ARG(2), ARG(3), 1)); }
 IMP(user32, GetWindowTextA) { Window *w = window_of(ARG(0)); u32 cap = (u32)ARG(2); if (!w || !cap) { RET(0); return; } snprintf(GSTR(ARG(1)), cap, "%s", w->title); RET(strlen(GSTR(ARG(1)))); }
 IMP(user32, GetWindowTextW) { Window *w = window_of(ARG(0)); u32 cap = (u32)ARG(2), n = 0; if (!w || !cap) { RET(0); return; } for (; n + 1 < cap && w->title[n]; n++) M16(ARG(1) + 2 * n) = (u8)w->title[n]; M16(ARG(1) + 2 * n) = 0; RET(n); }
+IMP(user32, GetWindowTextLengthW) { Window *w = window_of(ARG(0)); RET(w ? strlen(w->title) : 0); }
 IMP(user32, SetWindowTextW) { Window *w = window_of(ARG(0)); if (!w) { RET(0); return; } narrow(w->title, sizeof w->title, ARG(1)); if (rt_trace) rt_log("window title \"%s\"", w->title); RET(1); }
 IMP(user32, SetWindowTextA) { Window *w = window_of(ARG(0)); if (!w) { RET(0); return; } snprintf(w->title, sizeof w->title, "%s", ARG(1) ? GSTR(ARG(1)) : ""); if (rt_trace) rt_log("window title \"%s\"", w->title); RET(1); }
 // (RECT *, style, menu): the window's rectangle around that client area, so that CreateWindowEx with it makes that
@@ -609,13 +637,23 @@ IMP(user32, UnregisterHotKey) { RET(1); }
 // ---- the display: the modes a 2001 monitor offers, 32 bits a pixel; a mode change makes it the screen's size ----
 static const u16 modes[][2] = {{640, 480}, {800, 600}, {1024, 768}, {1152, 864}, {1280, 960}, {1280, 1024}, {1600, 1200}};
 // DEVMODEA: dmSize at 36, dmFields at 40, dmBitsPerPel at 104, dmPelsWidth 108, dmPelsHeight 112, dmDisplayFlags 116, dmDisplayFrequency 120
+static int mode_of(u32 i, u32 *w, u32 *h) {
+  if (i == 0xFFFFFFFFu || i == 0xFFFFFFFEu) { *w = (u32)SCREEN_W; *h = (u32)SCREEN_H; return 1; }   // ENUM_CURRENT_SETTINGS, ENUM_REGISTRY_SETTINGS
+  if (i >= sizeof modes / sizeof modes[0]) return 0;
+  *w = modes[i][0]; *h = modes[i][1]; return 1;
+}
 IMP(user32, EnumDisplaySettingsA) {
-  u32 i = (u32)ARG(1); u64 d = ARG(2); u32 w, h;
-  if (i == 0xFFFFFFFFu || i == 0xFFFFFFFEu) { w = (u32)SCREEN_W; h = (u32)SCREEN_H; }   // ENUM_CURRENT_SETTINGS, ENUM_REGISTRY_SETTINGS
-  else if (i < sizeof modes / sizeof modes[0]) { w = modes[i][0]; h = modes[i][1]; }
-  else { RET(0); return; }
+  u64 d = ARG(2); u32 w, h; if (!mode_of((u32)ARG(1), &w, &h)) { RET(0); return; }
   memset((void *)GP(d), 0, 124); strcpy(GSTR(d), "PISCO WebGPU display"); M16(d + 36) = 124;
   M32(d + 40) = 0x40000 | 0x80000 | 0x100000 | 0x400000; M32(d + 104) = 32; M32(d + 108) = w; M32(d + 112) = h; M32(d + 120) = 60;
+  RET(1);
+}
+// DEVMODEW, 220 bytes: dmSize at 68, dmDriverExtra 70, dmFields 72, dmBitsPerPel 168, dmPelsWidth 172, dmPelsHeight 176, dmDisplayFrequency 184
+IMP(user32, EnumDisplaySettingsW) {
+  u64 d = ARG(2); u32 w, h; if (!mode_of((u32)ARG(1), &w, &h)) { RET(0); return; }
+  u32 extra = M16(d + 70); memset((void *)GP(d), 0, 220); const char *n = "PISCO WebGPU display"; for (u32 i = 0; n[i]; i++) M16(d + 2 * i) = (u8)n[i];
+  M16(d + 68) = 220; M16(d + 70) = (u16)extra;   // (the caller's: the room after the structure)
+  M32(d + 72) = 0x40000 | 0x80000 | 0x100000 | 0x400000; M32(d + 168) = 32; M32(d + 172) = w; M32(d + 176) = h; M32(d + 184) = 60;
   RET(1);
 }
 IMP(user32, ChangeDisplaySettingsA) { // (DEVMODEA * or 0 for the registry's mode, flags): DISP_CHANGE_SUCCESSFUL
@@ -624,6 +662,16 @@ IMP(user32, ChangeDisplaySettingsA) { // (DEVMODEA * or 0 for the registry's mod
   u32 fields = M32(d + 40);
   if (fields & 0x80000) SCREEN_W = (s32)M32(d + 108);
   if (fields & 0x100000) SCREEN_H = (s32)M32(d + 112);
+  if (rt_trace) rt_log("display mode %dx%d", SCREEN_W, SCREEN_H);
+  RET(0);
+}
+// (device, DEVMODEW * or 0, window, flags, parameter): CDS_TEST (2) asks whether the mode could be set
+IMP(user32, ChangeDisplaySettingsExW) {
+  u64 d = ARG(1); if ((u32)ARG(3) & 2) { RET(0); return; }
+  u32 fields = d ? M32(d + 72) : 0;
+  if (!d) { SCREEN_W = 1024; SCREEN_H = 768; }
+  if (fields & 0x80000) SCREEN_W = (s32)M32(d + 172);
+  if (fields & 0x100000) SCREEN_H = (s32)M32(d + 176);
   if (rt_trace) rt_log("display mode %dx%d", SCREEN_W, SCREEN_H);
   RET(0);
 }
@@ -739,6 +787,7 @@ IMP(user32, CreateDialogIndirectParamA) { no_dialog(c, 0); }
 IMP(user32, DialogBoxParamA) { no_dialog(c, 0xFFFFFFFFu); }
 IMP(user32, DialogBoxParamW) { no_dialog(c, 0xFFFFFFFFu); }
 // (there is no dialog, so its functions are given a window that is none: ERROR_INVALID_WINDOW_HANDLE)
+IMP(user32, DialogBoxIndirectParamW) { no_dialog(c, 0xFFFFFFFFu); }
 IMP(user32, EndDialog) { SET_LAST_ERROR(1400); RET(0); }
 IMP(user32, GetDlgItem) { SET_LAST_ERROR(window_of(ARG(0)) ? 1421 : 1400); RET(0); }   // ERROR_CONTROL_ID_NOT_FOUND: a window has no controls
 // ---- the system's colours: Windows' classic scheme (COLOR_SCROLLBAR 0 ... COLOR_MENUBAR 30), as 0x00bbggrr ----

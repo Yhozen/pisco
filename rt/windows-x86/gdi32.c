@@ -401,6 +401,47 @@ IMP(gdi32, GetDeviceCaps) {
 IMP(gdi32, GetDeviceGammaRamp) { RET(0); }
 IMP(gdi32, SetDeviceGammaRamp) { RET(0); }
 IMP(gdi32, CreateDCA) { RET(0x01000000u); }   // the screen's DC ("DISPLAY")
+IMP(gdi32, CreateDCW) { RET(0x01000000u); }
+// ---- bitmaps an app makes itself (icons, cursors), and what the screen's are: 32 bits a pixel ----
+static u32 bitmap_new(s32 w, s32 h, u32 bpp) {
+  if (w <= 0 || h <= 0 || w > 16384 || h > 16384) return 0;
+  Gdi *b = make(T_BITMAP); b->width = w; b->height = h; b->top_down = 1; b->bits_per_pixel = bpp;
+  b->pitch = (((u32)w * bpp + 31) / 32) * 4; b->bits = calloc(b->pitch, (size_t)h);
+  if (bpp >= 24) { b->masks[0] = 0xFF0000; b->masks[1] = 0xFF00; b->masks[2] = 0xFF; }
+  return b->handle;
+}
+IMP(gdi32, CreateCompatibleBitmap) { // (dc, width, height): of the screen's format, or of the bitmap a memory DC holds
+  Gdi *d = get(ARG(0), T_DC), *b = d ? get(d->bitmap, T_BITMAP) : 0; RET(bitmap_new((s32)ARG(1), (s32)ARG(2), b ? b->bits_per_pixel : 32));
+}
+IMP(gdi32, CreateBitmap) { // (width, height, planes, bits a pixel, bits or 0): its rows are padded to 2 bytes, the top one first
+  u32 bpp = (u32)ARG(3), h = (u32)ARG(1), row = (((u32)ARG(0) * bpp + 15) / 16) * 2;
+  if ((u32)ARG(2) != 1 || (bpp != 1 && bpp != 4 && bpp != 8 && bpp != 16 && bpp != 24 && bpp != 32)) { SET_LAST_ERROR(87); RET(0); return; }
+  u32 hb = bitmap_new((s32)ARG(0), (s32)h, bpp); Gdi *b = hb ? get(hb, T_BITMAP) : 0;
+  if (b && ARG(4)) for (u32 y = 0; y < h; y++) memcpy(b->bits + (size_t)y * b->pitch, (const u8 *)GP(ARG(4)) + (size_t)y * row, row);
+  RET(hb);
+}
+// (dc, bitmap, first row, rows, bits or 0, BITMAPINFO *, usage). Without bits: a header whose biBitCount is 0 gets the
+// bitmap's own description (32 bits a pixel are BI_BITFIELDS, as a screen's are), and one that says BI_BITFIELDS the three
+// masks after it: how a program learns the screen's format (SDL 2). With them: rows of 32-bit pixels, not converted
+IMP(gdi32, GetDIBits) {
+  Gdi *b = get(ARG(1), T_BITMAP); u64 bi = ARG(5), to = ARG(4); u32 first = (u32)ARG(2), rows = (u32)ARG(3);
+  if (!b || !bi || M32(bi) < 40) { SET_LAST_ERROR(87); RET(0); return; }
+  if (!to) {
+    if (!M16(bi + 14)) {
+      M32(bi + 4) = (u32)b->width; M32(bi + 8) = (u32)b->height; M16(bi + 12) = 1; M16(bi + 14) = (u16)b->bits_per_pixel;
+      M32(bi + 16) = b->bits_per_pixel == 32 ? 3 : 0; M32(bi + 20) = b->pitch * (u32)b->height; M32(bi + 24) = M32(bi + 28) = M32(bi + 32) = M32(bi + 36) = 0;
+    } else if (M32(bi + 16) == 3) memcpy((void *)GP(bi + 40), b->masks, 12);
+    RET(b->height); return;
+  }
+  if (b->bits_per_pixel != 32 || M16(bi + 14) != 32 || (s32)M32(bi + 4) != b->width) { rt_log("gdi32: GetDIBits of %u bits a pixel as %u: not converted", b->bits_per_pixel, M16(bi + 14)); RET(0); return; }
+  int down = (s32)M32(bi + 8) < 0; u32 n = 0;
+  for (; n < rows && first + n < (u32)b->height; n++) {   // row `first + n`, counted from the bottom, or from the top of a top-down one
+    u32 y = down ? first + n : (u32)b->height - 1 - (first + n);
+    memcpy((u8 *)GP(to) + (size_t)n * b->pitch, b->bits + (size_t)(b->top_down ? y : (u32)b->height - 1 - y) * b->pitch, b->pitch);
+  }
+  RET(n);
+}
+IMP(gdi32, GetICMProfileW) { RET(0); }        // the screen has no colour profile of its own
 IMP(gdi32, StretchBlt) { RET(1); }            // a DC that is not a memory DC's bitmap: nothing kept to stretch
 IMP(gdi32, Rectangle) { RET(1); }
 IMP(gdi32, SetROP2) { RET(13); }              // the old mix mode: R2_COPYPEN

@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// xinput9_1_0.dll and xinput1_4.dll: the first controller is the host's first gamepad, the one GameInput reads (rt/gdk/gameinput.c:
+// xinput9_1_0.dll and xinput1_4.dll: the first controller is the host's first gamepad, the one GameInput reads (rt/pad.c:
 // the host's input block, written by the page from the browser's gamepads or its touch controls). The other three
 // are never connected. Vibration is accepted and not played: the host has no rumble.
 #include "rt.h"
+#include "pad.h"
 
-u32 *rt_pad_block(void);
-void rt_pad_snapshot(u32 snap[32]);
 #define ERROR_DEVICE_NOT_CONNECTED 1167
 #define ERROR_BAD_ARGUMENTS 160
 

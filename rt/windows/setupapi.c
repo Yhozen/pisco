@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // setupapi.dll's device enumeration on a machine whose devices are not listed: a device information set can be
-// made, and it is empty (SDL3 looks for its keyboards' and mice's names there, then names them itself).
+// made, and it is empty (SDL3 looks for its keyboards' and mice's names there, then names them itself; SDL2's HIDAPI
+// looks for controllers). For both Windows desktop runtimes (moved from the 64-bit one's folder when a 32-bit app asked:
+// VVVVVV's SDL2).
 #include "../rt.h"
 
 enum { HDEVINFO0 = 0x5E700000 };
@@ -24,7 +26,12 @@ IMP(setupapi, SetupDiDestroyDeviceInfoList) { if (ARG(0) != HDEVINFO0) { SET_LAS
 // What is asked of a device of the set: there is none, so any SP_DEVINFO_DATA is no element of it (ERROR_INVALID_PARAMETER)
 static void no_device(Cpu *c, u64 result) { SET_LAST_ERROR(ARG(0) != HDEVINFO0 ? 6 : 87); RET(result); }
 IMP(setupapi, SetupDiGetDeviceInterfaceDetailW) { no_device(c, 0); }
+IMP(setupapi, SetupDiGetDeviceInterfaceDetailA) { no_device(c, 0); }
 IMP(setupapi, SetupDiGetDevicePropertyW) { no_device(c, 0); }
 IMP(setupapi, SetupDiGetDeviceRegistryPropertyW) { no_device(c, 0); }
+IMP(setupapi, SetupDiGetDeviceRegistryPropertyA) { no_device(c, 0); }
 IMP(setupapi, SetupDiOpenDevRegKey) { no_device(c, ~0ull); }   // INVALID_HANDLE_VALUE
 IMP(setupapi, CM_Get_Device_IDW) { RET(5); }                  // (device, id, characters, flags): CR_INVALID_DEVNODE
+IMP(setupapi, CM_Get_Device_IDA) { RET(5); }
+IMP(setupapi, CM_Get_Parent) { RET(5); }                      // (&parent, device, flags)
+IMP(setupapi, CM_Locate_DevNodeA) { RET(13); }                // (&device, id, flags): CR_NO_SUCH_DEVNODE
