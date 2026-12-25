@@ -357,7 +357,7 @@ The first OpenGL game, on id Tech 3 (Ritual's version of the Quake III engine), 
 loads itself and Miles Sound System 6.1c beside it ([mohaa.md](mohaa.md)). What it brought to the runtime:
 
 - **The lifter**: MMX (eight registers of their own, `c->mm[]`; each operation the SSE2 one on the low half, the
-  high unpacks and the packs arranged to agree; `fixtures/mmx` prints Wine's 63 lines, and two of `cvtpi2ps` added later), `push`/`pop` of DS, ES and SS
+  high unpacks and the packs arranged to agree; `fixtures/mmx` prints Wine's 63 lines, two of `cvtpi2ps` added later, and 28 of SSSE3's on MMX registers, which a real CPU gave), `push`/`pop` of DS, ES and SS
   in a flat address space, and Miles' hand-written mixer found as code (balanced segment saves are not data).
 - **Images**: a `wise` extract step (a Wise installer and the InstallShield 5 / 6 cabinets inside it, read without
   running either), `[code] load` (DLLs an app loads itself from its folder or below it, lifted with it), `[files]`
