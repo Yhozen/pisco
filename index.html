@@ -27,6 +27,18 @@ pack stopped every other thread's file calls; closing the file being read stoppe
 <li><b>Files of more than 4 GiB</b> were right already, and now have a test: 7.66 GB, read around 2 GiB, 4 GiB and the end.</li>
 </ul>
 
+<h3>A switch that picks a global reads it <span class="d">2026-12-24</span><span class="tag">PR #546</span></h3>
+<p>Some functions choose between global values: case 1 loads <code>[a]</code>, case 2 loads <code>[b]</code>. From four such cases on, clang made
+a table of the addresses. An address in lifted code is a symbol plus an offset, and the linker writes 0 for that symbol
+in a table, without the offset. So every case but the default read address 0, and got a zero, with no message.</p>
+<p>Found with Gothic 1 Remake: Nyras Prologue: every widget that is "visible, but not to the mouse" was invisible, the
+main menu among them. Its program had 178 such entries, Shadow of the Tomb Raider's 8.</p>
+<ul>
+<li><code>tools/build-app.sh</code> and <code>pisco build</code> compile lifted code with <code>-switch-to-lookup=false</code>: no switch becomes a table of its answers. A switch that jumps still has its jump table.</li>
+<li><code>fixtures/switch</code> has the form as <code>sw11</code>; it failed before, in 32-bit and 64-bit memory.</li>
+<li><code>pisco build</code> sees the other flags and compiles an app anew. With <code>tools/build-app.sh</code>, delete the app's <code>app*.c.o</code>: it goes by dates, and objects from before keep the tables.</li>
+</ul>
+
 <h3>A program below its game's root folder <span class="d">2026-12-24</span><span class="tag">PR #543</span></h3>
 <p>Unreal Engine's games start a program three folders down, <code>Game\Binaries\Win64</code>, which reads <code>..\..\..\Engine</code> and
 <code>..\..\Content</code>. Run from a folder, without an image, a program saw only the folder it lies in, and <code>..</code> ended there.</p>
