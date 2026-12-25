@@ -53,6 +53,8 @@ back: 1
 00FF00 0000FF
 GetDIBits: 1
 the top row: FF0000
+with the fourth byte: 80112233
+a row of 10 points of one bit: 2 bytes
 SetTextColor: 000000, then 030201
 SetBkMode: 2, SetBkColor: FFFFFF, SetTextAlign: 0
 CreateFontIndirectW and GetObjectW: 92 1
@@ -69,6 +71,7 @@ ChoosePixelFormat: 0 (there is no OpenGL)
 DwmIsCompositionEnabled: 0 1
 DwmGetCompositionTimingInfo: 0x00000000, 60/1 Hz, a period of 16667 us, the last refresh was: 1
 another size: 0x80070057
+of a window: 0x80070057
 six DwmFlush take 80 ms or more: 1, less than 1000: 1
 DwmSetWindowAttribute: 0x00000000, of no window 0x80070006
 SetWindowTheme: 0x00000000

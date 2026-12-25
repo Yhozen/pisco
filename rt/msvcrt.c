@@ -417,13 +417,15 @@ IMP(msvcrt, _cexit) { run_atexit(c); }
 IMP(msvcrt, _amsg_exit) { rt_fatal("runtime error R60%02llu", ARG(0)); }
 IMP(msvcrt, abort) { rt_fatal("abort() called from 0x%llx", (u64)MP(R[RSP])); }
 IMP(msvcrt, _assert) { rt_fatal("assertion failed: %s (%s:%u)", GSTR(ARG(0)), GSTR(ARG(1)), (u32)ARG(2)); }
-// (signal, handler): the handler before, SIG_DFL (0) at first; -1 and EINVAL for a number that is no signal. Nothing here
+// (signal, handler): the handler before, SIG_DFL (0) at first; -1 and EINVAL for a number that is no signal, and for SIG_SGE (3)
+// and SIG_ACK (4), which the UCRT does not take. SIG_GET (2) asks and changes nothing. Nothing here
 // raises one but raise(), as in the UCRT: the handler is set back and called; without one the process ends with 3
 static u64 signal_handlers[23];
 static int signal_known(s32 s) { return s == 2 || s == 4 || s == 6 || s == 8 || s == 11 || s == 15 || s == 21 || s == 22; }   // SIGINT, ILL, ABRT_COMPAT, FPE, SEGV, TERM, BREAK, ABRT
 IMP(msvcrt, signal) {
   s32 s = (s32)ARG(0); u64 h = ARG(1);
-  if (!signal_known(s)) { M32(THREAD(c)->teb + TEB_ERRNO) = 22; RET(-1); return; }
+  if (!signal_known(s) || h == 3 || h == 4) { M32(THREAD(c)->teb + TEB_ERRNO) = 22; RET(-1); return; }
+  if (h == 2) { RET(__atomic_load_n(&signal_handlers[s == 6 ? 22 : s], __ATOMIC_ACQUIRE)); return; }
   RET(__atomic_exchange_n(&signal_handlers[s == 6 ? 22 : s], h, __ATOMIC_ACQ_REL));
 }
 IMP(ucrtbase, raise) {

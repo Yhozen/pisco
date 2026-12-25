@@ -218,6 +218,9 @@ prints the same on Windows (`.github/workflows/waits-windows.yml`).
   a file posts none at all, since every call that succeeds has ended when it returns.
 - **What can be given to a port:** a file or a named pipe opened with `FILE_FLAG_OVERLAPPED`, once, and a socket. Pipes
   and sockets post nothing: no one is at the other end.
+- **Cancelling.** `CancelIoEx` finds nothing to cancel of a file (`ERROR_NOT_FOUND`): it has ended. A pipe's pending
+  `ConnectNamedPipe` ends when its `OVERLAPPED` is named: its event is set, and `GetOverlappedResult` says
+  `ERROR_OPERATION_ABORTED`.
 - **Order.** Packets are taken in the order they came. Of several threads that wait, the one that began last is
   released first, as Windows documents it for ports. The number of threads that may run at once is taken and not kept.
 - **Closing.** When the port's last handle is closed, the waits on it end with `ERROR_ABANDONED_WAIT_0`, also while a

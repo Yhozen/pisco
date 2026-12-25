@@ -230,8 +230,8 @@
 #            signals, aligned blocks, file numbers), `system` (GetProcAddress by number, xinput1_4 with no controller, the
 #            process, .ini files, a file's full name, languages, the program's resources, the registry's values in turn),
 #            `network` (BCryptGenRandom, sockets' events, no adapter, empty certificate stores) and `window` (the window's
-#            data, the clipboard, GDI's bitmaps and regions, the window manager's refresh). Strict, on the host's clock and on
-#            the virtual one, each must print fixtures/unreal64/expected-<part>.txt (what Windows documents, checked by
+#            data, the clipboard, GDI's bitmaps and regions, the window manager's refresh). Strict, on the host's clock, on
+#            the virtual one and in a zone with summer time, each must print fixtures/unreal64/expected-<part>.txt (what Windows documents, checked by
 #            hand; not run on Windows or under Wine)
 #   vfs      tests/vfs/run.sh: rt/vfs.c, the Windows runtimes' file system, by itself (wasm32, as a 32-bit app has it;
 #            Node, a host of the test's own): what a program of fixtures/ cannot set up. An app from an image whose
@@ -1013,14 +1013,16 @@ unreal64() {
   fixtures/unreal64/build.sh $d > /dev/null || { echo "unreal64: does not compile"; return 1; }
   BASE=windows-x64 tools/build-app.sh $d/unreal64.exe $d/wasm > out/unreal64.build.log 2>&1 || { echo "unreal64: build failed (out/unreal64.build.log)"; return 1; }
   for part in $(sed -n 's/^PART(\(.*\))$/\1/p' fixtures/unreal64/parts.h); do
-    for clock in "" 16667; do
+    # (and in a zone with summer time: the C runtime's zone is the system's there too)
+    for run in " " "16667 " " CET-1CEST,M3.5.0,M10.5.0/3"; do
+      local clock=${run%% *} zone=${run#* }
       # (the log's lines of what is not done here are not the program's)
-      SW_CLOCK=$clock SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/unreal64.exe $part 2>&1 | grep -v '^pisco: \(gdi32\|user32\|shell32\|kernel32\): ' > $d/got-$part.txt
-      if ! cmp -s $d/got-$part.txt fixtures/unreal64/expected-$part.txt; then echo "unreal64 $part${clock:+, on the virtual clock}: differs from fixtures/unreal64/expected-$part.txt (< ours, > expected):"; diff $d/got-$part.txt fixtures/unreal64/expected-$part.txt | head -12; return 1; fi
+      SW_TZ=$zone SW_CLOCK=$clock SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/unreal64.exe $part 2>&1 | grep -v '^pisco: \(gdi32\|user32\|shell32\|kernel32\): ' > $d/got-$part.txt
+      if ! cmp -s $d/got-$part.txt fixtures/unreal64/expected-$part.txt; then echo "unreal64 $part${clock:+, on the virtual clock}${zone:+, in $zone}: differs from fixtures/unreal64/expected-$part.txt (< ours, > expected):"; diff $d/got-$part.txt fixtures/unreal64/expected-$part.txt | head -12; return 1; fi
     done
     n=$((n + $(wc -l < fixtures/unreal64/expected-$part.txt)))
   done
-  echo "unreal64: $n lines (the C runtime, the system, a PC without a network, the first window) as documented, on both clocks"
+  echo "unreal64: $n lines (the C runtime, the system, a PC without a network, the first window) as documented, on both clocks and in a zone with summer time"
 }
 win64api() {
   local d=out/win64api

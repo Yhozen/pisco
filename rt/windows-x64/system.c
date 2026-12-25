@@ -6,7 +6,6 @@
 #include "rt.h"
 #include "vfs.h"
 
-static void put_wide(u64 to, const char *s, u32 max) { u32 i = 0; for (; s[i] && i + 1 < max; i++) M16(to + 2 * i) = (u8)s[i]; M16(to + 2 * i) = 0; }
 static int bad(Cpu *c, u32 e) { SET_LAST_ERROR(e); return 0; }
 static int this_process(u64 h) { if (h == PSEUDO_PROCESS) return 1; Object *o = rt_handle_get(h); return o && o->type == OBJ_PROCESS; }
 
@@ -120,7 +119,7 @@ static char *ini_read(const char *name) {   // the whole file as text, or an emp
 typedef struct { const char *at, *end, *next; } IniLine;   // a line without the blanks around it
 static int ini_line(const char *t, IniLine *l) {
   if (!*t) return 0;
-  const char *e = t + strcspn(t, "\r\n"); l->next = e + strspn(e, "\r\n");
+  const char *e = t + strcspn(t, "\r\n"); l->next = e + (*e == '\r' && e[1] == '\n' ? 2 : *e != 0);   // (an empty line is one too: it is written back)
   while (t < e && (*t == ' ' || *t == '\t')) t++;
   while (e > t && (e[-1] == ' ' || e[-1] == '\t')) e--;
   l->at = t; l->end = e; return 1;
@@ -153,8 +152,8 @@ static char *ini_value(const char *file, const char *section, const char *name, 
   if (list) *list = used;
   free(t); return r;
 }
-// (section, name, default, buffer, characters, file): the characters copied. One that does not fit is cut and size - 1; a
-// list that does not fit ends in two zeros and is size - 2
+// (section, name, default, buffer, characters, file): the characters copied, the zero at the end not counted (each name's in a
+// list is). A value that does not fit is cut and size - 1; a list that does not fit ends in two zeros and is size - 2
 IMP(kernel32, GetPrivateProfileStringW) {
   char *s = ARG(0) ? rt_narrow(GWSTR(ARG(0))) : 0, *k = ARG(1) ? rt_narrow(GWSTR(ARG(1))) : 0, *f = ARG(5) ? ini_name(ARG(5)) : strdup("C:\\WINDOWS\\win.ini");
   u64 out = ARG(3); u32 cap = (u32)ARG(4), n = 0; size_t used = 0; char *v = ini_value(f, s, k, &used);
@@ -162,7 +161,6 @@ IMP(kernel32, GetPrivateProfileStringW) {
   if (!s || !k) {
     for (size_t i = 0; i < used && n + 2 < cap;) { wchar16 w[1024]; u32 l = (u32)rt_widen(v + i, w, 1024); for (u32 j = 0; j <= l && n + 2 < cap; j++) M16(out + 2ull * n++) = w[j]; i += strlen(v + i) + 1; }
     M16(out + 2ull * n) = 0; if (n + 1 < cap) M16(out + 2ull * n + 2) = 0;
-    if (n && !M16(out + 2ull * n - 2) && used) n--;   // (the last name's zero is not counted)
   } else {
     if (!v) { v = ARG(2) ? rt_narrow(GWSTR(ARG(2))) : strdup(""); size_t l = strlen(v); while (l && v[l - 1] == ' ') v[--l] = 0; }
     wchar16 *w = malloc(2 * (strlen(v) + 1)); u32 l = (u32)rt_widen(v, w, strlen(v) + 1);

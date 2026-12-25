@@ -55,6 +55,7 @@ void part_crt(void) {
   line("_getpid is GetCurrentProcessId: %d", _getpid() == (int)GetCurrentProcessId());
   line("signal: %d", signal(15, on_signal) == 0); line("raise: %d, caught %d", raise(15), caught); caught = 0;
   line("a handler is called once: %d", signal(15, on_signal) == 0);
+  signal(15, on_signal); line("SIG_GET asks and changes nothing: %d %d", signal(15, (Handler)2) == on_signal, signal(15, 0) == on_signal);
   *err = 0; line("signal of no signal: %d, errno %d", signal(99, on_signal) == (Handler)-1, *err);
   { char *p = _aligned_malloc(100, 64); for (int i = 0; i < 100; i++) p[i] = (char)i; p = _aligned_realloc(p, 5000, 64); int ok = !((uintptr_t)p & 63); for (int i = 0; i < 100; i++) ok &= p[i] == (char)i;
     line("_aligned_realloc: kept and aligned %d, _aligned_msize at least: %d", ok, _aligned_msize(p, 64, 0) >= 5000); p = _aligned_realloc(p, 0, 64); line("_aligned_realloc to 0: %d", p == 0);

@@ -156,17 +156,17 @@ IMP(user32, DestroyAcceleratorTable) { RET(0); }
 // ---- the window manager: composition is on, as on every Windows since 8, with a refresh 60 times a second, counted from the clock's 0 ----
 static u64 counter(Cpu *c) { static __thread u64 at; if (!at) at = (uptr)calloc(1, 8); ask(c, imp_kernel32_QueryPerformanceCounter, at); return M64(at); }   // microseconds (kernel32.c)
 IMP(dwmapi, DwmIsCompositionEnabled) { if (!ARG(0)) { RET(E_INVALIDARG); return; } M32(ARG(0)) = 1; RET(0); }
-// (window or 0, DWM_TIMING_INFO *, 292 bytes, packed): the rates (60/1), the period (+12), the last refresh (+28) and its number (+36, and
-// +84), the last composition (+48), which is at it. What was dropped, missed or waits is 0
+// (0: a window is refused since Windows 8.1; DWM_TIMING_INFO *, 292 bytes, packed): the rates (60/1), the period (+12), the last refresh (+28) and its number (+36,
+// and +68 as the last frame shown, +56), the last composition (+48), which is at it. What was dropped, missed or waits is 0
 IMP(dwmapi, DwmGetCompositionTimingInfo) {
-  u64 p = ARG(1); if (!p || M32(p) != 292) { RET(E_INVALIDARG); return; }
+  u64 p = ARG(1); if (ARG(0) || !p || M32(p) != 292) { RET(E_INVALIDARG); return; }
   u64 n = counter(c) * 60 / 1000000, at = (n * 1000000 + 59) / 60; memset((void *)GP(p + 4), 0, 288);
   M32(p + 4) = 60; M32(p + 8) = 1; M64(p + 12) = 16667; M32(p + 20) = 60; M32(p + 24) = 1; M64(p + 28) = at; M64(p + 36) = n; M64(p + 48) = at; M64(p + 56) = n; M64(p + 68) = n;
   RET(0);
 }
 IMP(dwmapi, DwmFlush) { // until the next refresh
   u64 now = counter(c), next = ((now * 60 / 1000000 + 1) * 1000000 + 59) / 60, us = next > now ? next - now : 0;
-  if (rt_clock_virtual()) rt_clock_sleep(us); else nanosleep(&(struct timespec){0, (long)us * 1000}, 0);
+  if (rt_clock_virtual()) rt_clock_sleep(us); else { nanosleep(&(struct timespec){0, (long)us * 1000}, 0); rt_clock_slept(us); }   // (a held clock: as Sleep)
   RET(0);
 }
 // (window, DWMWA_*, value, bytes): the frame's looks, and the window has no frame: accepted. DwmGetWindowAttribute's own (1, 5, 9, 14) are not set

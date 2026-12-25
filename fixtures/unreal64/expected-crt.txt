@@ -32,6 +32,7 @@ _getpid is GetCurrentProcessId: 1
 signal: 1
 raise: 0, caught 15
 a handler is called once: 1
+SIG_GET asks and changes nothing: 1 1
 signal of no signal: 1, errno 22
 _aligned_realloc: kept and aligned 1, _aligned_msize at least: 1
 _aligned_realloc to 0: 1

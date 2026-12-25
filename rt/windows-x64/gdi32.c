@@ -172,7 +172,8 @@ static void px_put(const Gdi *b, s32 x, s32 y, u32 rgb) {
 static u32 rgb_of(u32 colorref) { return (colorref & 0xFF) << 16 | (colorref & 0xFF00) | (colorref >> 16 & 0xFF); }
 // (dc, bitmap, first line, lines, bits or 0, BITMAPINFO *, DIB_RGB_COLORS 0): with no bits, the format. A header
 // whose biBitCount is 0 gets the bitmap's (32 bits, BI_BITFIELDS); one that says 32 bits and BI_BITFIELDS gets its
-// three masks after it (red 0xFF0000, green, blue). With bits, the pixels in 32 or 24 bits
+// three masks after it (red 0xFF0000, green, blue). With bits, the pixels in 32 or 24 bits; from
+// 32 to 32 with their fourth byte, which may be an icon's alpha
 IMP(gdi32, GetDIBits) {
   Gdi *b = get(ARG(1), T_BITMAP); u64 bi = ARG(5);
   if (!b || !get(ARG(0), T_DC) || !bi || M32(bi) < 40) { RET(0); return; }
@@ -189,7 +190,8 @@ IMP(gdi32, GetDIBits) {
   u32 pitch = ((u32)w * bpp / 8 + 3) & ~3u;
   for (u32 k = 0; k < lines; k++) {   // scan lines are counted from the bottom one, or from the top for a height below zero
     u8 *to = (u8 *)GP(ARG(4) + (u64)pitch * k); s32 y = way < 0 ? (s32)(first + k) : b->h - 1 - (s32)(first + k);
-    memset(to, 0, pitch); for (s32 x = 0; x < w && x < b->w; x++) { u32 v = px_get(b, x, y); memcpy(to + (size_t)x * (bpp / 8), &v, bpp / 8); }
+    memset(to, 0, pitch); if (bpp == 32 && b->bpp == 32 && b->masks[0] == 0xFF0000) { memcpy(to, row_of(b, y), 4 * (size_t)(w < b->w ? w : b->w)); continue; }
+    for (s32 x = 0; x < w && x < b->w; x++) { u32 v = px_get(b, x, y); memcpy(to + (size_t)x * (bpp / 8), &v, bpp / 8); }
   }
   RET(lines);
 }
@@ -198,7 +200,7 @@ IMP(gdi32, GetObjectW) {
   Gdi *o = get(ARG(0), 0); u32 size = (u32)ARG(1), n = 0; u64 out = ARG(2); u8 d[104] = {0};
 #define PUT(at, val) do { u32 v_ = (u32)(val); memcpy(d + (at), &v_, 4); } while (0)
   if (o && o->type == T_BITMAP) {
-    n = 32; PUT(4, o->w); PUT(8, o->h); PUT(12, o->pitch); d[16] = 1; d[18] = (u8)o->bpp;   // type 0, width, height, bytes a row, planes, bits a pixel, the bits
+    n = 32; PUT(4, o->w); PUT(8, o->h); PUT(12, o->dib ? o->pitch : ((u32)o->w * o->bpp + 15) / 16 * 2); d[16] = 1; d[18] = (u8)o->bpp;   // type 0, width, height, bytes a row (whole 32-bit words in a DIB, 16-bit ones else), planes, bits a pixel, the bits
     if (o->dib) {
       u64 at = (uptr)o->bits; memcpy(d + 24, &at, 8);
       if (size >= 104) { n = 104; PUT(32, 40); PUT(36, o->w); PUT(40, o->h); d[44] = 1; d[46] = (u8)o->bpp; PUT(48, o->comp); PUT(52, o->pitch * (u32)o->h); if (o->comp == 3) memcpy(d + 72, o->masks, 12); }   // the BITMAPINFOHEADER, the masks

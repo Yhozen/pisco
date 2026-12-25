@@ -47,6 +47,9 @@ its room without a buffer: 1
 ReOpenFile reads from the start: 5 "hello"
 GetOverlappedResultEx: 1, 5 bytes
 CancelIoEx with nothing under way: 0, error 1168
+a pipe nobody opens: 0, error 258
+CancelIoEx: 1, its event 0
+then: 0, error 995
 MoveFileExA: 1
 moved: 1 1
 an .ini that is not there: missing
@@ -54,6 +57,11 @@ WritePrivateProfileStringW: 1 1
 GetPrivateProfileStringW: 7
 which is changed
 GetPrivateProfileIntW: -42, not there 5
+the sections: 14 1
+a section's names: 11 1
+cut: 8 1
+without its quotes: 2 3
+the rest of the file stays: 1
 FindResourceW by number: 1, 5 bytes, 1
 by name: 1, 8 bytes, 1
 no such name: 0, error 1814
