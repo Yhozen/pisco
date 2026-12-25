@@ -1,0 +1,8 @@
+{ "schema": 1, "app": "crimsonland",
+  "about": "The title screen and the menu; then Play, Quests, the first chapter and its first quest, a few shots fired. The pointer starts at the middle of the 1920x1080 screen.",
+  "steps": [ {"wait": 15000}, {"focus": true}, {"shot": "title"}, {"click": "left"}, {"wait": 8000}, {"shot": "menu"},
+             {"move": [-30, -158], "ms": 400}, {"wait": 600}, {"click": "left"}, {"wait": 3000},
+             {"move": [-330, 400], "ms": 400}, {"wait": 600}, {"click": "left"}, {"wait": 3000}, {"shot": "chapters"},
+             {"move": [657, -507], "ms": 400}, {"wait": 600}, {"click": "left"}, {"wait": 3000}, {"shot": "quests"},
+             {"move": [-583, 140], "ms": 400}, {"wait": 600}, {"click": "left"}, {"wait": 5000},
+             {"move": [583, 125], "ms": 400}, {"button": "left", "down": true}, {"wait": 1500}, {"button": "left", "down": false}, {"shot": "quest"}, {"wait": 2000} ] }

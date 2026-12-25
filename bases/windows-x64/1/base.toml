@@ -10,7 +10,7 @@ stability = "stable"
 architecture = "amd64"   # as OCI names it: x86-64
 os = "windows"
 # the DLLs this base answers for without a library (docs/spec/base.md): tests/run.sh layout checks the list
-provides = ["advapi32.dll", "avrt.dll", "bcrypt.dll", "crypt32.dll", "d3d11.dll", "d3d12.dll", "d3d12_xs.dll", "d3dcompiler_47.dll", "dbghelp.dll", "dwmapi.dll", "dxgi.dll", "gameinput.dll", "gdi32.dll", "hid.dll", "imm32.dll", "iphlpapi.dll", "kernel32.dll", "mfplat.dll", "mmdevapi.dll", "msacm32.dll", "msvcrt.dll", "ntdll.dll", "ole32.dll", "oleaut32.dll", "rpcrt4.dll", "setupapi.dll", "shell32.dll", "shlwapi.dll", "ucrtbase.dll", "uiautomationcore.dll", "user32.dll", "uxtheme.dll", "version.dll", "vulkan-1.dll", "windowscodecs.dll", "winhttp.dll", "wininet.dll", "winmm.dll", "ws2_32.dll", "xaudio2_9.dll", "xgameruntime.dll", "xinput1_4.dll", "xinput9_1_0.dll"]
+provides = ["advapi32.dll", "avrt.dll", "bcrypt.dll", "comdlg32.dll", "crypt32.dll", "d3d11.dll", "d3d12.dll", "d3d12_xs.dll", "d3dcompiler_47.dll", "dbghelp.dll", "dwmapi.dll", "dxgi.dll", "gameinput.dll", "gdi32.dll", "hid.dll", "imm32.dll", "iphlpapi.dll", "kernel32.dll", "mfplat.dll", "mmdevapi.dll", "msacm32.dll", "msvcrt.dll", "netapi32.dll", "ntdll.dll", "ole32.dll", "oleaut32.dll", "rpcrt4.dll", "setupapi.dll", "shell32.dll", "shlwapi.dll", "ucrtbase.dll", "uiautomationcore.dll", "user32.dll", "uxtheme.dll", "version.dll", "vulkan-1.dll", "windowscodecs.dll", "winhttp.dll", "wininet.dll", "winmm.dll", "ws2_32.dll", "xaudio2_9.dll", "xgameruntime.dll", "xinput1_4.dll", "xinput9_1_0.dll"]
 
 [cpu]
 # what a recipe without [cpu] gets: every feature the lifter supports

@@ -132,7 +132,7 @@ A JSON document, written with sorted keys and no white space, that depends only 
 | `architecture` | OCI's name of the CPU: `386`, `amd64`, `6502` (not OCI's: the Atari 2600's and 800XL's CPU), `wasm` (a React Native app: its code is no machine's) |
 | `os` | the system the base imitates: `windows`, `linux`, `ps5`, `dos`, `atari2600`, `atari800xl`, `react-native` |
 | `abi` | the host interface the modules are built for: `pisco.host/0` ([host.md](host.md)) |
-| `run` | `exe`, `args`, and the platform's own: `display`; `pipeline_wait`, the recipe's `[shaders] pipeline_wait` (null without it) |
+| `run` | `exe`, `args`, and the platform's own: `display`; `pipeline_wait`, the recipe's `[shaders] pipeline_wait` (null without it); `steam_app`, for an app with the library `steam` only: the Steam app its host asks the local Steam client about ([host.md](host.md#steam)), from the recipe's pinned input |
 | `libraries` | the libraries the recipe names |
 | `dll` | the recipe's `builtin` DLLs |
 | `registry` | the registry the app sees: the base's and the recipe's, as `{ key, name, type: dword \| sz, value }`, sorted |
