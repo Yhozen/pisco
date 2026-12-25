@@ -5,6 +5,7 @@ version = "0.4.0"
 edition = "2021"
 license = "GPL-2.0-or-later"
 description = "Builds, runs and inspects PISCO app images (docs/images.md)"
+default-run = "pisco"   # (the other program, pisco-steam: src/bin/pisco-steam.rs)
 [dependencies]
 sha2 = "0.10"
 toml = { version = "0.8", default-features = false, features = ["parse"] }
@@ -20,6 +21,6 @@ md5 = { package = "md-5", version = "0.11", default-features = false }
 # a Windows Installer database's strings, in its code page (both already the inno crate's)
 codepage = "0.1"
 encoding_rs = "0.8"
-# kill(2), for a stopped build's leftovers and `pisco serve`'s jobs (none under WASI)
+# kill(2), for a stopped build's leftovers and `pisco serve`'s jobs; dlopen(3) for pisco-steam (none under WASI)
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

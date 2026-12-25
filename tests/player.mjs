@@ -17,7 +17,9 @@
 //      web/state.mjs, npm/); with `state=1` and no bundle in the tree, `no-state` and the app runs as without. With
 //      out/npm/agentfs-browser.js (tools/setup-agentfs.sh page) put into the tree, an app's save goes into the file, and a
 //      snapshot asked for is answered `no-state`: no app has snapshots
-import { spawn } from 'node:child_process'; import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import crypto from 'node:crypto';
+//   6. the code of its own address only: a link that names a script of another one, to the player (`agentfs=`) or to
+//      the builder's page (`bundle=`), fetches nothing from there
+import { spawn } from 'node:child_process'; import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import os from 'node:os'; import crypto from 'node:crypto';
 import { leave } from '../web/leave.mjs';
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const [tree, drawApp = 'doom', textApp = 'fastfetch'] = process.argv.slice(2).map((a, i) => (i === 0 ? path.resolve(a) : a));
@@ -213,6 +215,19 @@ const c = await chrome(gpuFlags);
       ok(no?.asked === type && /no app has snapshots/.test(no.why), `  ${type}: no-state ("${no?.why}")`);
     }
   }
+}
+// 6. another address, which lets any page read it and counts what it is asked
+{
+  const asked = [], other = http.createServer((q, r) => { asked.push(q.url); r.writeHead(200, { 'Content-Type': q.url.endsWith('.json') ? 'application/json' : 'text/javascript', 'Access-Control-Allow-Origin': '*', 'Cross-Origin-Resource-Policy': 'cross-origin' }); r.end(q.url.endsWith('.json') ? '{"apps":[]}' : 'export {}'); });
+  await new Promise((r) => other.listen(0, '127.0.0.1', r)); const at = `http://127.0.0.1:${other.address().port}`;
+  await c.open(`app=${textApp}&more=${encodeURIComponent(`state=1&autostart=1&agentfs=${encodeURIComponent(`${at}/x.js`)}`)}`);
+  const end = await c.until((m) => m.type === 'exit' || m.type === 'crash', 60000);
+  ok(end?.type === 'exit' && !asked.length, `state=1&agentfs=<another address>: ${end?.type}, ${asked.length} requests there`);
+  const before = requests.length;
+  await c.send('Page.navigate', { url: `http://127.0.0.1:${port}/play/${version}/builder/index.html?auto=1&bundle=${encodeURIComponent(`${at}/builder.json`)}` });
+  const own = () => requests.slice(before).some((r) => r.path.endsWith('/builder.json')); for (let i = 0; i < 100 && !own() && !asked.length; i++) await sleep(100);
+  ok(own() && !asked.length, `the builder's page with bundle=<another address>: its own builder.json asked for, ${asked.length} requests there`);
+  other.close();
 }
 c.close(); server.kill(); clearTimeout(timeout);
 console.log(failed ? `${failed} failed` : 'every state and message as docs/player.md says');

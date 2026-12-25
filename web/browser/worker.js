@@ -26,7 +26,7 @@ onmessage = (e) => {
   } else run(e.data);
 };
 function run(d) {
-  const { module, memory, dir, drive = null, driveIndex = null, files: filesAt = null, folder = null, rooted = null, tids, tid, args, env, start, pool, store = [], t0 = 0, kernel = null, programs = null, pid = 1, mode = 'start', wide = false } = d;
+  const { module, memory, dir, drive = null, driveIndex = null, files: filesAt = null, folder = null, rooted = null, steam = null, tids, tid, args, env, start, pool, store = [], t0 = 0, kernel = null, programs = null, pid = 1, mode = 'start', wide = false } = d;
   // one monotonic clock for every thread: each worker's performance.now() counts from its own start
   const clock = () => performance.timeOrigin + performance.now() - t0;
   const u8 = () => new Uint8Array(memory.buffer), dv = () => new DataView(memory.buffer);
@@ -214,6 +214,17 @@ function run(d) {
     input_open: (block) => bus.postMessage({ input: A(block) }), // and writes the keyboard and gamepad here
     win32_input_open: (ring) => bus.postMessage({ win32input: A(ring) }), // a desktop title's keyboard and mouse events (rt/windows-x86/input.c)
     android_input_open: (ring) => bus.postMessage({ androidInput: ring >>> 0 }), // a React Native app's touches, keys and text (rt/react-native/host.c)
+    // the image's Steam app, when the Steam client on this computer accepts it: asked through `pisco open`'s local server
+    // (docs/spec/local.md), which is why `steam` is set on a page of that server only (main.js). 0: no, whatever went wrong
+    steam_app: () => {
+      const say = (s) => bus.postMessage({ out: `pisco: Steam: ${s}\n` });
+      if (!steam) { say('not asked: this page is not of a PISCO on this computer, or the image names no app'); return 0; }
+      try {
+        const call = (method, at, token) => { const x = new XMLHttpRequest(); x.open(method, new URL(at, location.origin).href, false); if (token) x.setRequestHeader('Authorization', `Bearer ${token}`); x.send(); if (x.status !== 200) throw new Error(`${at}: ${x.status}`); return JSON.parse(x.responseText); };
+        const r = call('POST', `/v1/apps/${encodeURIComponent(steam.name)}/steam`, call('GET', '/v1/token').token), yes = r.accepted === true && r.app === steam.app;
+        say(`app ${steam.app}: ${yes ? 'accepted' : `no: ${r.why || 'another app answered for'}`}`); return yes ? steam.app : 0;
+      } catch (e) { say(`app ${steam.app}: no: ${e.message}`); return 0; }
+    },
     exit: (code) => exit(code),
   };
   // a Linux app's process (web/kernel.mjs): the page starts the workers of a fork and of an execve, and makes their

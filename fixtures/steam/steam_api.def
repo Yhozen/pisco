@@ -1,0 +1,10 @@
+LIBRARY steam_api.dll
+EXPORTS
+SteamAPI_GetHSteamUser
+SteamAPI_RegisterCallResult
+SteamAPI_RunCallbacks
+SteamAPI_Shutdown
+SteamAPI_UnregisterCallResult
+SteamInternal_ContextInit
+SteamInternal_FindOrCreateUserInterface
+SteamInternal_SteamAPI_Init

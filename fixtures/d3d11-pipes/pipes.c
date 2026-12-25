@@ -17,6 +17,8 @@
 // display's next frame (an interval of 1), as a game's does, rather than none. --queries: an occlusion query around
 // each frame's last draw, whose pipeline is new, and at the end how many of them saw nothing: none, also when a draw
 // is skipped as its pipeline is not made (a game takes a count of 0 for a hidden thing, and stops drawing it).
+// Its depth state is let go and made again in every frame, and it says whether a state made twice is one object: it is on
+// Direct3D 11, and the number of pipelines stays N.
 // --apart: the four pipelines of a pixel shader come N / 4 pipelines after each other, not one after the other: a
 // shader met long before gets a new pipeline (a back end that let go of its module makes it again). Then each cell of
 // the last frame is compared with its pipeline's colour, and how many are right is said.
@@ -165,6 +167,14 @@ int main(int argc, char **argv) {
   check(ID3D11Device_CreateBlendState(dev, &bd, &bs[1]), "CreateBlendState (add)");
   D3D11_DEPTH_STENCIL_DESC zd = {0}; zd.DepthFunc = D3D11_COMPARISON_ALWAYS;
   check(ID3D11Device_CreateDepthStencilState(dev, &zd, &ds), "CreateDepthStencilState");
+  // a state made again while the first is there is that one, of each kind; another description is another state
+  ID3D11DepthStencilState *ds2, *ds3; ID3D11BlendState *bs2; ID3D11RasterizerState *rs2; ID3D11SamplerState *ss, *ss2;
+  D3D11_SAMPLER_DESC sd = {0}; sd.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR; sd.AddressU = sd.AddressV = sd.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP; sd.MaxAnisotropy = 1; sd.ComparisonFunc = D3D11_COMPARISON_NEVER; sd.MaxLOD = D3D11_FLOAT32_MAX;
+  check(ID3D11Device_CreateDepthStencilState(dev, &zd, &ds2), "CreateDepthStencilState (again)"); check(ID3D11Device_CreateBlendState(dev, &bd, &bs2), "CreateBlendState (again)");
+  check(ID3D11Device_CreateRasterizerState(dev, &rd, &rs2), "CreateRasterizerState (again)"); check(ID3D11Device_CreateSamplerState(dev, &sd, &ss), "CreateSamplerState"); check(ID3D11Device_CreateSamplerState(dev, &sd, &ss2), "CreateSamplerState (again)");
+  D3D11_DEPTH_STENCIL_DESC other = zd; other.DepthFunc = D3D11_COMPARISON_LESS; check(ID3D11Device_CreateDepthStencilState(dev, &other, &ds3), "CreateDepthStencilState (other)");
+  printf("pipes: a state made again is the one there is: depth %s, blend %s, rasterizer %s, sampler %s; one of another description: %s\n", ds2 == ds ? "yes" : "no", bs2 == bs[1] ? "yes" : "no", rs2 == rs ? "yes" : "no", ss2 == ss ? "yes" : "no", ds3 == ds ? "yes" : "no");
+  ID3D11DepthStencilState_Release(ds2); ID3D11DepthStencilState_Release(ds3); ID3D11BlendState_Release(bs2); ID3D11RasterizerState_Release(rs2); ID3D11SamplerState_Release(ss2); ID3D11SamplerState_Release(ss);
 
   // ---- the frames ----
   static const float clear[4] = {16 / 255.0f, 32 / 255.0f, 48 / 255.0f, 1};
@@ -180,6 +190,8 @@ int main(int argc, char **argv) {
     ID3D11DeviceContext_ClearRenderTargetView(ctx, back, clear);
     ID3D11DeviceContext_IASetInputLayout(ctx, layout); ID3D11DeviceContext_IASetIndexBuffer(ctx, ib, DXGI_FORMAT_R16_UINT, 0);
     ID3D11DeviceContext_VSSetConstantBuffers(ctx, 0, 1, &vs_cb); ID3D11DeviceContext_PSSetConstantBuffers(ctx, 0, 1, &ps_cb);
+    // the depth state let go and made again in every frame, as a game does: no new pipeline state comes of it
+    ID3D11DepthStencilState_Release(ds); check(ID3D11Device_CreateDepthStencilState(dev, &zd, &ds), "CreateDepthStencilState (in a frame)");
     ID3D11DeviceContext_RSSetState(ctx, rs); ID3D11DeviceContext_OMSetDepthStencilState(ctx, ds, 0);
     for (int at = lo; at < hi; at++) {
       int j = apart ? at % n_ps * 4 + at / n_ps : at, i = j / 4, cell = at % CELLS, strip = j / 2 % 2, wide = j / 16 % 2;

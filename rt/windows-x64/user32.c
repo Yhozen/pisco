@@ -30,6 +30,7 @@ IMP(user32, BeginPaint) { // (window, PAINTSTRUCT *, 72 bytes: the dc, erase (+8
 }
 IMP(user32, EndPaint) { RET(1); }
 IMP(user32, InvalidateRect) { RET(!ARG(0) || !no_window(c, ARG(0))); }   // (window or 0 for all, RECT *, erase)
+IMP(user32, ValidateRect) { RET(!ARG(0) || !no_window(c, ARG(0))); }   // (window or 0 for all, RECT *)
 IMP(user32, RedrawWindow) { RET(!ARG(0) || !no_window(c, ARG(0))); }
 
 // ---- the clipboard: the program's own, which no other program reads or fills. What is put on it is the clipboard's from then on ----
@@ -62,6 +63,9 @@ IMP(user32, SetClipboardData) { // (format, memory block): the block, or 0. (Dat
 IMP(user32, GetClipboardData) { // (format): the block, which stays the clipboard's
   u64 h = 0; pthread_mutex_lock(&clip_lock); int ok = clip_mine(c); for (int i = 0; ok && i < CLIPS; i++) if (clips[i].format == (u32)ARG(0) && ARG(0)) h = clips[i].data; pthread_mutex_unlock(&clip_lock);
   RET(h);
+}
+IMP(user32, IsClipboardFormatAvailable) { // (format): whether there is such data; the clipboard need not be open
+  int yes = 0; pthread_mutex_lock(&clip_lock); for (int i = 0; i < CLIPS; i++) yes |= ARG(0) && clips[i].format == (u32)ARG(0); pthread_mutex_unlock(&clip_lock); RET(yes);
 }
 IMP(user32, AddClipboardFormatListener) { // (window): WM_CLIPBOARDUPDATE after each change
   if (no_window(c, ARG(0))) { RET(0); return; }
@@ -148,6 +152,10 @@ IMP(user32, CreateDialogParamW) { static int told; if (!told++) rt_log("user32: 
 IMP(user32, GetDlgItem) { RET(no_window(c, ARG(0)) ? 0 : fail(c, 1421)); }   // ERROR_CONTROL_ID_NOT_FOUND
 IMP(user32, GetDlgItemTextW) { if (ARG(2) && (s32)ARG(3) > 0) M16(ARG(2)) = 0; RET(no_window(c, ARG(0)) ? 0 : fail(c, 1421)); }
 IMP(user32, SetDlgItemTextW) { RET(no_window(c, ARG(0)) ? 0 : fail(c, 1421)); }
+IMP(user32, GetDlgItemTextA) { if (ARG(2) && (s32)ARG(3) > 0) M8(ARG(2)) = 0; RET(no_window(c, ARG(0)) ? 0 : fail(c, 1421)); }
+IMP(user32, SetDlgItemTextA) { RET(no_window(c, ARG(0)) ? 0 : fail(c, 1421)); }
+IMP(user32, DialogBoxParamA) { static int told; if (!told++) rt_log("user32: DialogBoxParam: dialogs are not made here"); SET_LAST_ERROR(120); RET((u64)-1); }   // (instance, template, owner, procedure, parameter)
+IMP(user32, EndDialog) { RET(no_window(c, ARG(0)) ? 0 : fail(c, 1400)); }   // no window here is a dialog
 IMP(user32, IsDialogMessageW) { RET(0); }
 IMP(user32, LoadAcceleratorsW) { RET(fail(c, 1814)); }     // ERROR_RESOURCE_NAME_NOT_FOUND
 IMP(user32, TranslateAcceleratorW) { RET(0); }
@@ -183,6 +191,17 @@ static void not_opened(Cpu *c, u64 verb, u64 file) {
   rt_log("shell32: ShellExecute %s \"%s\": other programs are not started", v, f); free(v); free(f); SET_LAST_ERROR(2);
 }
 IMP(shell32, ShellExecuteW) { not_opened(c, ARG(1), ARG(2)); RET(2); }   // (window, verb, file, parameters, folder, show): SE_ERR_FNF
+IMP(shell32, ShellExecuteA) {
+  char *v = ARG(1) ? GSTR(ARG(1)) : "open", *f = strdup(ARG(2) ? GSTR(ARG(2)) : ""); f[strcspn(f, "?")] = 0;
+  rt_log("shell32: ShellExecute %s \"%s\": other programs are not started", v, f); free(f); SET_LAST_ERROR(2); RET(2);
+}
+// files dropped on the window: it may say that it takes them, and none ever comes
+IMP(shell32, DragAcceptFiles) {}
+IMP(shell32, DragQueryFileA) { if (ARG(2) && (u32)ARG(3)) M8(ARG(2)) = 0; RET(0); }   // (drop, index, name, characters)
+IMP(shell32, DragQueryPoint) { if (ARG(1)) M64(ARG(1)) = 0; RET(0); }
+// the system's "open" and "save as" dialogs: not shown, and answered as when the person cancels them (0, and no error for CommDlgExtendedError)
+IMP(comdlg32, GetOpenFileNameW) { rt_log("comdlg32: GetOpenFileName: answered as cancelled"); RET(0); }
+IMP(comdlg32, GetSaveFileNameW) { rt_log("comdlg32: GetSaveFileName: answered as cancelled"); RET(0); }
 IMP(shell32, ShellExecuteExW) { // (SHELLEXECUTEINFOW *, 112 bytes: the verb (+16), the file (+24), the result (+56), a process (+104))
   u64 p = ARG(0); if (!p || M32(p) != 112) { RET(fail(c, 87)); return; }
   not_opened(c, M64(p + 16), M64(p + 24)); M64(p + 56) = 2; M64(p + 104) = 0; RET(0);
