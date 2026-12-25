@@ -712,8 +712,9 @@
 #            104 shaders translated, and the null back end's count of 400 different pipelines
 #   d3d11pipesgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): the frame read back, 400
 #            pipelines made, most asked for ahead of their draws, none skipped; then a second run with the page's
-#            storage kept (the record warmed up, the shaders from the page's store, the same frame), and one of an
-#            image pisco build made from a recipe with [shaders] pipelines and pipeline_wait (both read by the page)
+#            storage kept (the record warmed up, the shaders from the page's store, the same frame), a third with
+#            the store emptied (foresight compiles the record's pixel shaders), and one of an image
+#            pisco build made from a recipe with [shaders] pipelines and pipeline_wait (both read by the page)
 #            measurements are expected-pools.txt's for both, drawn on the immediate context and from deferred
 #            contexts' lists. Not a default step
 #   gpureplay tests/gfx/gpu-replay.sh: GPU captures (SW_GPU_CAPTURE, web/gpu/capture.js) of 3 frames of
