@@ -30,7 +30,8 @@ export class Ring {
   constructor(memory, addr, wide = false, features = GPU.FEATURE_BC) {
     this.g = new Guest(memory, wide); this.addr = addr; this.h = addr / 4;
     this.data = addr + 4 * GPU.H_WORDS; this.size = GPU.RING_BYTES;
-    this.at = this.word(GPU.H_TAIL); this.looked = this.at; this.owed = [];   // at: where the record being run begins; owed: [its place, a promise] for what is still to be written
+    this.at = this.word(GPU.H_TAIL); this.looked = this.at; this.owed = [];   // at: where the record being run begins; owed: [a place, a promise] for what is still to be written
+    this.sent = this.at;   // the place up to which the record being run is sent (mark): its beginning, in a record that is not sent in parts
     this.set(GPU.H_SETTLED, this.at); this.set(GPU.H_SETTLES, 1); this.set(GPU.H_FEATURES, features);
   }
   word(i) { this.g.refresh(); return Atomics.load(this.g.i32, this.h + i) >>> 0; }
@@ -39,16 +40,23 @@ export class Ring {
   bump() { this.g.refresh(); Atomics.add(this.g.i32, this.h + GPU.H_EPOCH, 1); Atomics.notify(this.g.i32, this.h + GPU.H_EPOCH); }
   async waitEpoch(ms = 50) { const e = Atomics.load(this.g.i32, this.h + GPU.H_EPOCH); const r = Atomics.waitAsync(this.g.i32, this.h + GPU.H_EPOCH, e, ms); if (r.async) await r.value; }
   // The record being run owes guest memory something that is written later, when `p` resolves (counts.js): what is asked
-  // first must be written first. Until then the app is told that memory is written up to this record only.
+  // first must be written first. Until then the app is told that memory is written only up to the part of the record
+  // that asks for it: the record's beginning, unless parts before it were sent (mark).
   owe(p) {
-    const o = [this.at, p]; this.owed.push(o);
+    const o = [this.sent, p]; this.owed.push(o);
     const done = () => { this.owed.splice(this.owed.indexOf(o), 1); this.settle(); };
     p.then(done, (e) => { done(); throw e; });   // (the app does not wait for ever)
   }
   // The reader is at the record at `tail`. What the last look ahead ended at goes with it: a place is 32 bits, and one
   // left behind is a place between the reader and the writer again 4 GiB of the ring later, in the middle of a record
-  here(tail) { this.at = tail; if (((this.looked - tail) | 0) < 0) this.looked = tail; }
-  settle() { this.set(GPU.H_SETTLED, this.owed.length ? this.owed[0][0] : this.word(GPU.H_TAIL)); }
+  here(tail) { this.at = tail; this.sent = tail; if (((this.looked - tail) | 0) < 0) this.looked = tail; }
+  // The record being run is sent to the GPU up to its byte `bytes`: a list sent in parts (backend.js). All that the
+  // bytes before asked of guest memory is written by now or owed, so what is owed from here on is owed from this place,
+  // and with nothing owed the app is told at once that memory is written up to it: an answer asked early in a long list
+  // is there when its part's is, not when the list's last is. Never backwards
+  mark(bytes) { const to = (this.at + bytes) >>> 0; if (((to - this.sent) | 0) <= 0) return; this.sent = to; if (!this.owed.length) this.settle(); }
+  // (with nothing owed: up to the last mark in the record being run, or to the tail, which has passed a mark of a record before)
+  settle() { const tail = this.word(GPU.H_TAIL); this.set(GPU.H_SETTLED, this.owed.length ? this.owed[0][0] : ((this.sent - tail) | 0) > 0 ? this.sent : tail); }
   // the oldest of what is owed is written
   paid() { return this.owed[0]?.[1].then(() => {}, () => {}); }
   // before the record of `bytes` at `tail`: what is owed is at most the ring's size behind it

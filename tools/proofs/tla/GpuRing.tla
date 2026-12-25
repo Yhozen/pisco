@@ -9,7 +9,8 @@
    (memory.atomic.wait32 on the tail, Atomics.waitAsync on the head) with their notifies, quiet records.
    What is not: what a record holds, the 32-bit wrap of head and tail (GPU_RING_BYTES is a power of two), the
    presents' throttle and the fences (the epoch word), rt_gpu_drain (the same wait as for room, on GPU_H_SETTLED), and that
-   word itself: how far guest memory is written, behind the tail while a query's counts are on their way (Ring.owe).
+   word itself: how far guest memory is written, behind the tail or inside the record at it (Ring.mark) while a query's
+   counts are on their way (Ring.owe).
 
    A wait is the atomic "sleep if the word still holds this value": the step that tests and the step that sleeps are
    one action (Park, RPark), as the instruction is. The load before it is another action, so a store may fall between. *)
