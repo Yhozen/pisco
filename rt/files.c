@@ -62,46 +62,50 @@ IMP(kernel32, CreateFile2) { // (name, access, share, disposition, CREATEFILE2_E
 // value). It has ended when the call returns, so the status, the bytes and the event say so at once, and the file's
 // completion port has its packet: not for a call that failed, nor with bit 0 of the event's handle set.
 // Another thread may read the status in a loop and, once it says that the call has ended, free the OVERLAPPED or use it
-// again: so the event's handle is read first, the bytes are there before the status, and after it nothing of it is touched
+// again: so the bytes are there before the status, and after it nothing of the OVERLAPPED is touched. The event is held
+// from the call's start, as Windows holds it: its handle may be closed meanwhile, and be another event's by the end
 #define OV_OFFSET(ov) M64((ov) + 2 * PTR_SIZE)
 __attribute__((weak)) void rt_port_file_done(Object *file, u64 ov, u32 bytes);   // rt/windows/ioport.c, in the bases that have it
-static void overlapped_end(Object *o, u64 ov, u32 status, u64 bytes) {
+static Object *overlapped_event(u64 ov) { u64 h = ov ? MP(ov + 2 * PTR_SIZE + 8) & ~1ull : 0; return h ? rt_handle_hold(h) : 0; }
+static void overlapped_end(Object *o, u64 ov, Object *event, u32 status, u64 bytes) { // (lets go of the event)
   if (!ov) return;
-  u64 ev = MP(ov + 2 * PTR_SIZE + 8), h = ev & ~1ull;
+  int packet = !status && !(MP(ov + 2 * PTR_SIZE + 8) & 1);
   MP(ov + PTR_SIZE) = bytes;
   __atomic_thread_fence(__ATOMIC_RELEASE);   // (and a plain store: an atomic one would trap where a program's OVERLAPPED is not aligned)
   MP(ov) = status;
-  if (h) {
-    pthread_mutex_lock(&rt_wait_lock); Object *e = rt_handle_get(h);
-    if (e) { e->signaled = 1; rt_signal(); }
-    pthread_mutex_unlock(&rt_wait_lock);
+  if (event) {
+    pthread_mutex_lock(&rt_wait_lock); event->signaled = 1; rt_signal(); pthread_mutex_unlock(&rt_wait_lock);
+    rt_object_release(event);
   }
-  if (!status && !(ev & 1) && rt_port_file_done) rt_port_file_done(o, ov, (u32)bytes);
+  if (packet && rt_port_file_done) rt_port_file_done(o, ov, (u32)bytes);
 }
 static void read_file(Cpu *c, Object *o) {
   if (!o->vf && o->fd == -3) { if (ARG(3)) M32(ARG(3)) = 0; SET_LAST_ERROR(536); RET(0); return; }   // a pipe with no client (rt/windows-x64/desktop.c): ERROR_PIPE_LISTENING
+  Object *event = overlapped_event(ARG(4));
   s64 n = !o->vf ? rt_file_read(o->fd, (void *)GP(ARG(1)), (u32)ARG(2)) : ARG(4) ? vfs_read_at(o->vf, OV_OFFSET(ARG(4)), (void *)GP(ARG(1)), (u32)ARG(2)) : vfs_read(o->vf, (void *)GP(ARG(1)), (u32)ARG(2));
   if (ARG(3)) M32(ARG(3)) = n < 0 ? 0 : (u32)n;
   int eof = ARG(4) && o->vf && !n && (u32)ARG(2);   // with an OVERLAPPED the end of the file is an error
-  overlapped_end(o, ARG(4), eof ? 0xC0000011u : n < 0 ? 0xC0000185u : 0, n < 0 ? 0 : (u64)n);   // STATUS_END_OF_FILE, STATUS_IO_DEVICE_ERROR
+  overlapped_end(o, ARG(4), event, eof ? 0xC0000011u : n < 0 ? 0xC0000185u : 0, n < 0 ? 0 : (u64)n);   // STATUS_END_OF_FILE, STATUS_IO_DEVICE_ERROR
   if (eof) { SET_LAST_ERROR(38); RET(0); return; }   // ERROR_HANDLE_EOF
   RET(n >= 0);
 }
-// (the file is held: another thread may close its handle while the host's read waits)
-IMP(kernel32, ReadFile) {
-  Object *o = rt_handle_hold(ARG(0));
-  if (o && o->type == OBJ_FILE) read_file(c, o); else { SET_LAST_ERROR(6); RET(0); }
-  if (o) rt_object_release(o);
-}
-IMP(kernel32, WriteFile) {
-  Object *o = file_of(c, ARG(0)); if (!o) { RET(0); return; }
+static void write_file(Cpu *c, Object *o) {
   if (!o->vf && o->fd == -3) { if (ARG(3)) M32(ARG(3)) = 0; SET_LAST_ERROR(536); RET(0); return; }   // a pipe with no client (rt/windows-x64/desktop.c): ERROR_PIPE_LISTENING
+  Object *event = overlapped_event(ARG(4));
   s64 n = !o->vf ? rt_file_write(o->fd, (void *)GP(ARG(1)), (u32)ARG(2)) : ARG(4) ? vfs_write_at(o->vf, OV_OFFSET(ARG(4)), (void *)GP(ARG(1)), (u32)ARG(2)) : vfs_write(o->vf, (void *)GP(ARG(1)), (u32)ARG(2));
   if (ARG(3)) M32(ARG(3)) = n < 0 ? 0 : (u32)n;
-  overlapped_end(o, ARG(4), n < 0 ? 0xC000007Fu : 0, n < 0 ? 0 : (u64)n);   // STATUS_DISK_FULL
+  overlapped_end(o, ARG(4), event, n < 0 ? 0xC000007Fu : 0, n < 0 ? 0 : (u64)n);   // STATUS_DISK_FULL
   if (n < 0 && o->vf) SET_LAST_ERROR(112);   // ERROR_DISK_FULL: no room for a file that long
   RET(n >= 0);
 }
+// (the file is held: another thread may close its handle while the host's read waits, or as soon as it sees the status)
+static void on_file(Cpu *c, void (*call)(Cpu *, Object *)) {
+  Object *o = rt_handle_hold(ARG(0));
+  if (o && o->type == OBJ_FILE) call(c, o); else { SET_LAST_ERROR(6); RET(0); }
+  if (o) rt_object_release(o);
+}
+IMP(kernel32, ReadFile) { on_file(c, read_file); }
+IMP(kernel32, WriteFile) { on_file(c, write_file); }
 IMP(kernel32, FlushFileBuffers) { RET(1); }
 IMP(kernel32, GetFileType) { Object *o = rt_handle_get(ARG(0)); RET(!o || o->type != OBJ_FILE ? 0 : o->vf ? 1 : 2); }
 static int seek(Object *o, s64 d, u32 how, u64 *out) {

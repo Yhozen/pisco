@@ -243,10 +243,11 @@ prints the same on Windows (`.github/workflows/waits-windows.yml`).
 
 - **Files.** Reads and writes end before their call returns, and the packet of one that succeeds is in the port by
   then. In the `OVERLAPPED` the status is written last, after the bytes, and nothing of it is read or written after
-  that: a thread that reads the status in a loop may free it as soon as the call has ended. A call that fails at once
-  (a read at the end of the file, with an `OVERLAPPED`) posts none, nor does one whose event's handle has its low bit
-  set. After `SetFileCompletionNotificationModes` with `FILE_SKIP_COMPLETION_PORT_ON_SUCCESS` a file posts none at
-  all, since every call that succeeds has ended when it returns.
+  that: a thread that reads the status in a loop may free it as soon as the call has ended. The event is the one its
+  handle named when the call began, though the handle is closed meanwhile and given to another event. A call that
+  fails at once (a read at the end of the file, with an `OVERLAPPED`) posts none, nor does one whose event's handle
+  has its low bit set. After `SetFileCompletionNotificationModes` with `FILE_SKIP_COMPLETION_PORT_ON_SUCCESS` a file
+  posts none at all, since every call that succeeds has ended when it returns.
 - **What can be given to a port:** a file or a named pipe opened with `FILE_FLAG_OVERLAPPED`, once, and a socket. Pipes
   and sockets post nothing: no one is at the other end.
 - **Order.** Packets are taken in the order they came. Of several threads that wait, the one that began last is
