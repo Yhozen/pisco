@@ -20,14 +20,18 @@ for (let i = 0; i < 100 && !page; i++) {
 if (!page) end(1, 'Chrome gave no page');
 else {
   const ws = new WebSocket(page.webSocketDebuggerUrl); await new Promise((r) => ws.addEventListener('open', r));
-  const answer = new Promise((r) => ws.addEventListener('message', (m) => { const d = JSON.parse(m.data); if (d.id === 1) r(d.result); }));
+  const waiting = new Map(); let ids = 0;
+  ws.addEventListener('message', (m) => { const d = JSON.parse(m.data); waiting.get(d.id)?.(d.result || { exceptionDetails: { exception: { description: d.error?.message } } }); waiting.delete(d.id); });
+  const ask = (expression) => new Promise((r) => { const id = ++ids; waiting.set(id, r); ws.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } })); });
+  setTimeout(() => end(1, 'Chrome gave no answer in 60 s'), 60000).unref();
+  // The list shows the page's address while its document is still about:blank, which has no navigator.gpu.
+  while (!(await ask("location.protocol === 'http:' && document.readyState === 'complete'")).result?.value) await new Promise((r) => setTimeout(r, 50));
   const inPage = async (code) => {
     const adapter = await navigator.gpu?.requestAdapter(); if (!adapter) throw new Error('no WebGPU adapter'); const device = await adapter.requestDevice(), out = [];
     for (const [name, text] of Object.entries(code)) for (const m of (await device.createShaderModule({ code: text }).getCompilationInfo()).messages) if (m.type === 'error') out.push(`${name}:${m.lineNum}: ${m.message}`);
     return out;
   };
-  ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: `(${inPage})(${JSON.stringify(code)})`, awaitPromise: true, returnByValue: true } }));
-  const r = await answer, bad = r.result?.value;
+  const r = await ask(`(${inPage})(${JSON.stringify(code)})`), bad = r.result?.value;
   if (!Array.isArray(bad)) end(1, r.exceptionDetails?.exception?.description || 'Chrome gave no answer');
   else end(bad.length || !Object.keys(code).length ? 1 : 0, bad.length ? bad.join('\n') : `${Object.keys(code).length} shaders compiled by Chrome`);
 }
