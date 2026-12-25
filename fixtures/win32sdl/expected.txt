@@ -36,3 +36,4 @@ CommandLineToArgvW: 3 [x y] [z] [w]
 CommandLineToArgvW: 3 [] [x] [y]
 CommandLineToArgvW: 7 [x] [a\b] [\\c] [d\e f] [g"h] [i\] [j]
 CommandLineToArgvW: 6 [x] [a"b] [c d "] ["e] [f"] [g h]
+CommandLineToArgvW: 2, characters of more than a byte: 4e2d e9 0

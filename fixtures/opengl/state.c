@@ -63,7 +63,8 @@ void state(void) {
   read(GL_TEXTURE_2D, 0, GL_ALPHA); sprintf(line, ", %02x %02x", got[6], got[3]); out(line);
   glPixelStorei(0x0D02, 5); read(GL_TEXTURE_2D, 0, GL_RGBA); sprintf(line, ", rows of 5 %08x %08x", at(12), at(20)); out(line);
   glClearColor(1, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT); for (int i = 0; i < 256; i++) got[i] = 0xEE;
-  glReadPixels(0, 0, 3, 2, GL_RGBA, GL_UNSIGNED_BYTE, got); glPixelStorei(0x0D02, 0); sprintf(line, " %08x %08x", at(12), at(20)); out(line);
+  glPixelStorei(0x0D02, 0); glPixelStoref(0x0D02, 5); glPixelStorei(0x0D02, -1); unsigned refused = glGetError();   // (GL_INVALID_VALUE, and 5 stays)
+  glReadPixels(0, 0, 3, 2, GL_RGBA, GL_UNSIGNED_BYTE, got); glPixelStorei(0x0D02, 0); sprintf(line, " %08x %08x %04x", at(12), at(20), refused); out(line);
   read(GL_TEXTURE_2D, 1, GL_RGBA); sprintf(line, ", level %08x", at(0)); out(line);
   fresh(GL_TEXTURE_2D); read(GL_TEXTURE_2D, 0, GL_RGBA); sprintf(line, ", none %08x\n", at(0)); out(line);
 
