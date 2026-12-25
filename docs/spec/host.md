@@ -213,6 +213,24 @@ ends that share a word of 4 bytes with what is outside it, and a view whose form
 (`TYPED`; 5- and 4-bit colours, alpha only). The clear runs in order with the list's other work, and a buffer with guest
 memory has the bytes there as after any other write of the GPU's.
 
+A copy between textures (`GPU_L_COPY_TEXTURE` of two subresources, `GPU_L_COPY_RESOURCE`) takes the bits as they are,
+whatever the two formats, as Direct3D 11 and 12 and Vulkan do between formats of the same size. What a host keeps:
+
+- The box, and so the size, is in the source's texels; the place it goes to is in the destination's. What is copied is
+  counted in blocks: a texel of `R32G32B32A32_UINT` is a block of BC2, BC3, BC5, BC6H and BC7, one of
+  `R16G16B16A16_UINT` or `R32G32_UINT` a block of BC1 and BC4. A box of 66 x 66 texels fills 264 x 264 of a BC3
+  texture. A level smaller than a block is one block.
+- WebGPU copies between equal formats only (`-srgb` aside). The page takes other pairs through a buffer that all of them
+  share, 16 MiB at the most, a larger copy in bands (`copyThrough`, `web/gpu/backend.js`), and floats into a depth
+  buffer of 32 bits by drawing them. Copies within one level of a texture go through the buffer too.
+- A depth buffer and a multisampled texture are copied by whole levels only.
+- What a box has outside of either texture is left out, and said once; an empty box copies nothing. Direct3D 11 leaves
+  open what such a copy gives. WebGPU would refuse it, and with it every command of its encoder.
+- Not done, and counted: a copy to or from a texture whose bits the page does not have, as it made it in another format
+  (24-bit depths, a target of signed bytes made in floats, below), between that format and another one.
+
+`tests/run.sh d3d11copies d3d11copiesgfx` checks it. `gpu copies:` in the page's log counts the copies between two formats.
+
 Two DXGI formats WebGPU does not have as they are, and what a host does:
 
 - `DXGI_FORMAT_A8_UNORM` (65), alpha only: a shader reads it as (0, 0, 0, alpha). The texture is `r8unorm`, and a

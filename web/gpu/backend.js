@@ -74,8 +74,6 @@ const renderableAlways = (f) => f && !isDepth(f) && !/snorm|^bc|rg11b10|rgb9e5|1
 const DRAWN_AS = { rgba8snorm: 'rgba16float', rg8snorm: 'rg16float', r8snorm: 'r16float', rgba16snorm: 'rgba16float', rg16snorm: 'rg16float', r16snorm: 'r16float',
   rgba16unorm: 'rgba16float', rg16unorm: 'rg16float', r16unorm: 'r16float' };
 const blockOf = (f) => (f && f.startsWith('bc') ? 4 : 1);
-// a level's width or height as a copy takes it: whole blocks (a 2 x 2 level of a block-compressed texture is one of 4 x 4)
-const inBlocks = (n, f) => Math.ceil(n / blockOf(f)) * blockOf(f);
 const WORK = new Set([GPU.L_DRAW, GPU.L_DRAW_INDEXED, GPU.L_DRAW_INDEXED_X, GPU.L_DRAW_INDIRECT, GPU.L_DRAW_INDEXED_INDIRECT, GPU.L_DISPATCH, GPU.L_DISPATCH_INDIRECT]);
 const L_CONSTANTS = GPU.L_CONSTANTS, L_DRAW = GPU.L_DRAW, L_DRAW_INDEXED = GPU.L_DRAW_INDEXED, L_SCISSORS = GPU.L_SCISSORS, L_VIEWPORTS = GPU.L_VIEWPORTS;
 const L_TABLE = GPU.L_TABLE, L_BLEND_FACTOR = GPU.L_BLEND_FACTOR, L_STENCIL_REF = GPU.L_STENCIL_REF;
@@ -125,6 +123,10 @@ export function parseRootSignature(bytes) {
 const BYTES = { 'rgba32float': 16, 'rgba32uint': 16, 'rgba32sint': 16, 'rgba16float': 8, 'rgba16unorm': 8, 'rgba16uint': 8, 'rgba16snorm': 8, 'rgba16sint': 8, 'rg32float': 8, 'rg32uint': 8, 'rg32sint': 8,
   'rg8unorm': 2, 'rg8uint': 2, 'rg8snorm': 2, 'rg8sint': 2, 'r16float': 2, 'r16unorm': 2, 'r16uint': 2, 'r16snorm': 2, 'r16sint': 2, 'depth16unorm': 2, 'r8unorm': 1, 'r8uint': 1, 'r8snorm': 1, 'r8sint': 1 };
 const texelBytes = (f) => (f.startsWith('bc1') || f.startsWith('bc4') ? 8 : f.startsWith('bc') ? 16 : BYTES[f] ?? 4);
+// the bytes of a texture's texel or block that a copy through a buffer takes as they are; 0: the texture has other bits
+// than the app's (it is made in another format: DRAWN_AS, a depth format in the place of another), or WebGPU does not
+// copy them (depths of 24 bits, depths with a stencil)
+const plainBytes = (r) => (r.format === 'depth32float' || r.format === 'depth16unorm' || (!isDepth(r.format) && r.format === FORMATS[r.dxgi]) ? texelBytes(r.format) : 0);
 export function titleLayout(r) {
   const out = []; let off = 0; const bl = blockOf(r.format), bpe = texelBytes(r.format);
   const layers = r.dim === 3 ? 1 : r.depth;
@@ -221,10 +223,10 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     compute: { dispatches: 0, passes: 0 },   // (dispatches, and the compute passes they are in)
     computeLine: () => (stats.compute.dispatches ? `gpu compute: ${stats.compute.dispatches} dispatches in ${stats.compute.passes} passes` : ''),
     // (textures copied for shaders that read or write them as WebGPU does not: texelsOf, bitsAs, numbersAs; and level by level depthAsFloat, floatAsDepth)
-    copies: { texels: { copies: 0, bytes: 0 }, bits: { copies: 0, bytes: 0 }, numbers: { copies: 0, bytes: 0 }, floats: { copies: 0, bytes: 0 }, depths: { copies: 0, bytes: 0 } },
+    copies: { texels: { copies: 0, bytes: 0 }, bits: { copies: 0, bytes: 0 }, numbers: { copies: 0, bytes: 0 }, floats: { copies: 0, bytes: 0 }, depths: { copies: 0, bytes: 0 }, formats: { copies: 0, bytes: 0 } },   // (formats: copies the app asked for, copyThrough)
     copiesLine: () => {
       const n = Math.max(1, stats.presents), of = ([k, what]) => { const c = stats.copies[k]; return c.copies ? [`${what} ${c.copies} (${(c.copies / n).toFixed(2)} a frame, ${(c.bytes / n / 1048576).toFixed(2)} MiB)`] : []; };
-      const parts = Object.entries({ texels: 'texels as words for compute shaders', bits: "bits read in a view's format", numbers: 'numbers in a format with a filter, or a stencil', floats: 'levels of depth buffers read as floats', depths: 'levels of float textures compared as depths' }).flatMap(of); return parts.length ? `gpu copies: ${parts.join('; ')}` : '';
+      const parts = Object.entries({ texels: 'texels as words for compute shaders', bits: "bits read in a view's format", numbers: 'numbers in a format with a filter, or a stencil', floats: 'levels of depth buffers read as floats', depths: 'levels of float textures compared as depths', formats: 'copies between textures of two formats' }).flatMap(of); return parts.length ? `gpu copies: ${parts.join('; ')}` : '';
     },
     layers: { draws: 0, passes: 0 },   // (draws whose vertex shader chooses the target's layer, of targets of several, and the passes they took: drawLayers)
     layersLine: () => (stats.layers.draws ? `gpu layers: ${stats.layers.draws} draws whose shaders choose the target's layer, in ${stats.layers.passes} passes` : ''),
@@ -780,6 +782,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)); return vec4f(p * vec2f(2, -2) + vec2f(-1, 1), 0, 1); }
 @fragment fn fs(@builtin(position) p: vec4f) -> @builtin(frag_depth) f32 { return textureLoad(t, vec2i(p.xy), 0).r; }` });
   let depthOfFloatPipe = null;
+  // the buffer of the copies between textures of two formats (copyThrough), kept; and the most such a copy takes at once
+  let across = null; const ACROSS = 16777216;
   // The view [off, off + size) of a buffer that a shader reads through a texture (texture: true; dxbc2wgsl.js
   // MAX_STORAGE), or in an image built before as a uniform buffer of `bytes`: a copy, with zeros after the view's end,
   // for a texture then copied into its rows of texels. It is made again when the GPU wrote the buffer since
@@ -813,14 +817,16 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     if (c.gen === (r.gen ?? 0)) return c;
     const parts = writtenSince(r, c); if (!parts.length) return c;
     before();
-    depthOfFloatPipe ??= device.createRenderPipeline({ layout: 'auto', vertex: { module: depthOfFloatModule, entryPoint: 'vs' }, fragment: { module: depthOfFloatModule, entryPoint: 'fs', targets: [] }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'always' }, primitive: { topology: 'triangle-list' } });
-    for (let j = 0; j < parts.length; j += 2) {
-      const m = parts[j], layer = parts[j + 1], p = enc.beginRenderPass({ label: 'float as depth', colorAttachments: [], depthStencilAttachment: { view: view(c, { format: 'depth32float', dim: '2d', mip: m, slice: layer }), depthLoadOp: 'clear', depthClearValue: 0, depthStoreOp: 'store' } });
-      p.setPipeline(depthOfFloatPipe);
-      p.setBindGroup(0, device.createBindGroup({ layout: depthOfFloatPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: view(r, { format: r.format, dim: '2d', mip: m, slice: layer }) }] }));
-      p.draw(3); p.end(); countCopy('depths', Math.max(1, r.gpu.width >> m) * Math.max(1, r.gpu.height >> m) * 4);
-    }
+    for (let j = 0; j < parts.length; j += 2) { const m = parts[j]; drawDepths(enc, r, m, parts[j + 1], c, m, parts[j + 1]); countCopy('depths', Math.max(1, r.gpu.width >> m) * Math.max(1, r.gpu.height >> m) * 4); }
     return c;
+  };
+  // one level and layer of a float texture into one of a depth32float texture c, of the same size
+  const drawDepths = (enc, r, m, layer, c, to, slice) => {
+    depthOfFloatPipe ??= device.createRenderPipeline({ layout: 'auto', vertex: { module: depthOfFloatModule, entryPoint: 'vs' }, fragment: { module: depthOfFloatModule, entryPoint: 'fs', targets: [] }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'always' }, primitive: { topology: 'triangle-list' } });
+    const p = enc.beginRenderPass({ label: 'float as depth', colorAttachments: [], depthStencilAttachment: { view: view(c, { format: 'depth32float', dim: '2d', mip: to, slice }), depthLoadOp: 'clear', depthClearValue: 0, depthStoreOp: 'store' } });
+    p.setPipeline(depthOfFloatPipe);
+    p.setBindGroup(0, device.createBindGroup({ layout: depthOfFloatPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: view(r, { format: r.format, dim: '2d', mip: m, slice: layer }) }] }));
+    p.draw(3); p.end();
   };
   // ---- a texture read through a view as WebGPU cannot read it ----
   // Direct3D 11 reads a typeless texture's bits in the view's format, whatever another view wrote them as: an
@@ -2346,13 +2352,64 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (scan?.active(presents)) scan.after(enc, presents, `cs ${pl.stages[0].digest.slice(0, 8)}`, texturesOf(pl.stages[0], bgs, 'uav'), texturesOf(pl.stages[0], bgs, 'srv'));
     };
     const subOf = (r, x) => ({ mip: x % r.mips, layer: Math.floor(x / r.mips) });
+    // ---- copies from a texture to a texture (docs/spec/host.md) ----
+    // From level sm of s, the box at (sx, sy, sz) of w x h texels, n slices (layers, or a volume's), to (dx, dy, dz) of
+    // level dm of d. The box is in the source's texels, the place in the destination's, and what is copied is counted in
+    // blocks: a block of a compressed texture is a texel of one that is not. What lies outside of either texture is left
+    // out: WebGPU refuses such a copy, and with it every command of its encoder
+    const copyTexels = (s, sm, sx, sy, sz, d, dm, dx, dy, dz, w, h, n) => {
+      const sb = blockOf(s.format), db = blockOf(d.format), x = Math.floor(sx / sb), y = Math.floor(sy / sb), tx = Math.floor(dx / db), ty = Math.floor(dy / db);
+      const sw = Math.ceil(Math.max(1, s.width >> sm) / sb), sh = Math.ceil(Math.max(1, s.height >> sm) / sb), dw = Math.ceil(Math.max(1, d.width >> dm) / db), dh = Math.ceil(Math.max(1, d.height >> dm) / db);
+      const wide = Math.ceil((sx + w) / sb) - x, high = Math.ceil((sy + h) / sb) - y, cols = Math.min(wide, sw - x, dw - tx), rows = Math.min(high, sh - y, dh - ty);
+      const deep = Math.min(n, (s.dim === 3 ? Math.max(1, s.depth >> sm) : s.depth) - sz, (d.dim === 3 ? Math.max(1, d.depth >> dm) : d.depth) - dz);
+      if (cols < wide || rows < high || deep < n) once('copy|outside', 'gpu: a copy between textures that reaches outside of one of them: only what is inside is copied');
+      if (!(cols > 0 && rows > 0 && deep > 0)) return;
+      if ((s.samples || 1) !== (d.samples || 1)) return skip('a copy between textures of different sample counts');
+      // (WebGPU copies depths and samples by whole levels only, as Direct3D 11 does)
+      const whole = isDepth(s.format) || isDepth(d.format) || (s.samples || 1) > 1;
+      if (whole && (x || y || tx || ty || cols !== sw || cols !== dw || rows !== sh || rows !== dh)) return skip('a copy of a part of a depth buffer or a multisampled texture');
+      if (s === d && sm === dm && x === tx && y === ty && sz === dz) return;
+      // (within one level WebGPU copies between different layers only: the same one, or a volume, goes through the buffer)
+      const alike = s.format === d.format || SRGB[s.format] === d.format;
+      if (alike && !(s === d && sm === dm && (s.dim === 3 || (sz < dz + deep && dz < sz + deep))))
+        enc.copyTextureToTexture({ texture: s.gpu, mipLevel: sm, origin: { x: x * sb, y: y * sb, z: sz } }, { texture: d.gpu, mipLevel: dm, origin: { x: tx * db, y: ty * db, z: dz } }, { width: cols * sb, height: rows * sb, depthOrArrayLayers: deep });
+      else copyThrough(s, sm, x * sb, y * sb, sz, d, dm, tx * db, ty * db, dz, cols, rows, deep, whole, alike);
+    };
+    // The same where WebGPU has no such copy, between two formats: through a buffer that all of them share, cols x rows
+    // blocks a slice, in bands of rows or slices no larger than ACROSS. (The copies of an encoder run in order, so the next
+    // may write the buffer again. A larger one, of a level of depths, which is copied whole, has a buffer of its own)
+    const copyThrough = (s, sm, x, y, sz, d, dm, tx, ty, dz, cols, rows, n, whole, alike) => {
+      const bytes = alike ? texelBytes(s.format) : plainBytes(s), sb = blockOf(s.format), db = blockOf(d.format), pitch = Math.ceil(cols * bytes / 256) * 256;
+      const no = () => skip(`a copy from a texture of ${s.format} (DXGI format ${s.dxgi}) to one of ${d.format} (${d.dxgi})`);
+      if (!bytes || (!alike && bytes !== plainBytes(d)) || (s.samples || 1) > 1) return no();
+      if (d.format === 'depth32float') {   // (WebGPU writes these only by drawing)
+        if (s.dim === 3 || isDepth(s.format) || !(d.gpu.usage & GPUTextureUsage.RENDER_ATTACHMENT)) return no();
+        const from = s.format === 'r32float' ? s : bitsAs(s, 'r32float', enc, () => {});
+        for (let k = 0; k < n; k++) drawDepths(enc, from, sm, sz + k, d, dm, dz + k);
+        countCopy('formats', cols * rows * bytes * n); return;
+      }
+      const high = whole ? rows : Math.max(1, Math.min(rows, Math.floor(ACROSS / pitch))), deep = high < rows ? 1 : Math.max(1, Math.min(n, Math.floor(ACROSS / (pitch * rows)))), size = pitch * high * deep;
+      if (size > device.limits.maxBufferSize) return no();
+      let b = across;
+      if (!b || b.size < size) {
+        b = device.createBuffer({ label: 'between two formats', size: Math.max(262144, 2 ** Math.ceil(Math.log2(size))), usage: GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+        if (size > ACROSS) temps.push(b); else { if (across) temps.push(across); across = b; }
+      }
+      const rowsOf = { buffer: b, bytesPerRow: pitch, rowsPerImage: high };
+      for (let k = 0; k < n; k += deep) for (let r = 0; r < rows; r += high) {
+        const some = Math.min(high, rows - r), slices = Math.min(deep, n - k);
+        enc.copyTextureToBuffer({ texture: s.gpu, mipLevel: sm, origin: { x, y: y + r * sb, z: sz + k } }, rowsOf, { width: cols * sb, height: some * sb, depthOrArrayLayers: slices });
+        enc.copyBufferToTexture(rowsOf, { texture: d.gpu, mipLevel: dm, origin: { x: tx, y: ty + r * db, z: dz + k } }, { width: cols * db, height: some * db, depthOrArrayLayers: slices });
+      }
+      countCopy('formats', 2 * pitch * rows * n);
+    };
     // ResolveSubresource: a render pass with the multisampled texture as its attachment and the destination as its
     // resolve target (a destination that cannot be one gets the samples through a texture that can)
     const resolveTexture = (a) => {
       const d = res.get(a[0]), s = res.get(a[2]); if (!d || !s || d.dim === 0 || s.dim === 0) return;
       const ds = subOf(d, a[1]), ss = subOf(s, a[3]); wroteTexture(d);
       const w = Math.max(1, s.width >> ss.mip), h = Math.max(1, s.height >> ss.mip);
-      if ((s.samples || 1) <= 1) { enc.copyTextureToTexture({ texture: s.gpu, mipLevel: ss.mip, origin: { z: ss.layer } }, { texture: d.gpu, mipLevel: ds.mip, origin: { z: ds.layer } }, { width: w, height: h }); return; }
+      if ((s.samples || 1) <= 1) return copyTexels(s, ss.mip, 0, 0, ss.layer, d, ds.mip, 0, 0, ds.layer, w, h, 1);
       const f = viewFormat(s, a[4]);
       if (!renderable(f) || isDepth(f)) return skip('a resolve of a format WebGPU does not resolve');
       const direct = (d.gpu.usage & GPUTextureUsage.RENDER_ATTACHMENT) && viewFormat(d, a[4]) === f;
@@ -2721,16 +2778,14 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
           const d = res.get(dl.id), s = res.get(sl.id); if (!d || !s) break;
           wroteTexture(d);
           scan?.note(() => `copy #${s.id} ${s.gpu.format ?? 'buffer'} part ${sl.sub} to #${d.id} ${d.gpu.format ?? 'buffer'} part ${dl.sub}`);
-          const sub = (r, x) => ({ mipLevel: x % r.mips, layer: Math.floor(x / r.mips) });
           if (dl.type === 0 && sl.type === 1) await bufferToTexture(s, sl, d, dl, box, [a[10], a[11], a[12]]); // buffer footprint -> texture
           else if (dl.type === 1 && sl.type === 0) await textureToBuffer(s, sl, d, dl, box); // texture -> buffer footprint
           else if (dl.type === 0 && sl.type === 0) {
             syncTitleTexture(s);
-            const ms = sub(s, sl.sub), md = sub(d, dl.sub);
-            const wd = Math.max(1, s.width >> ms.mipLevel), ht = Math.max(1, s.height >> ms.mipLevel);
+            const ms = subOf(s, sl.sub), md = subOf(d, dl.sub), at = (r, m, z) => (r.dim === 3 ? z : m.layer);
             // (an array's slice is its subresource's; a 3D texture's depth is the box's)
-            const dep = s.dim === 3 ? (box ? box[5] - box[2] : Math.max(1, s.depth >> ms.mipLevel)) : 1;
-            enc.copyTextureToTexture({ texture: s.gpu, mipLevel: ms.mipLevel, origin: { x: box ? box[0] : 0, y: box ? box[1] : 0, z: s.dim === 3 ? (box ? box[2] : 0) : ms.layer } }, { texture: d.gpu, mipLevel: md.mipLevel, origin: { x: a[10], y: a[11], z: d.dim === 3 ? a[12] : md.layer } }, { width: inBlocks(box ? box[3] - box[0] : wd, s.format), height: inBlocks(box ? box[4] - box[1] : ht, s.format), depthOrArrayLayers: dep });
+            if (box) copyTexels(s, ms.mip, box[0], box[1], at(s, ms, box[2]), d, md.mip, a[10], a[11], at(d, md, a[12]), box[3] - box[0], box[4] - box[1], s.dim === 3 ? box[5] - box[2] : 1);
+            else copyTexels(s, ms.mip, 0, 0, at(s, ms, 0), d, md.mip, a[10], a[11], at(d, md, a[12]), Math.max(1, s.width >> ms.mip), Math.max(1, s.height >> ms.mip), s.dim === 3 ? Math.max(1, s.depth >> ms.mip) : 1);
           }
           break;
         }
@@ -2740,7 +2795,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
           wroteTexture(d);
           scan?.note(() => `copy #${s.id} ${s.gpu.format ?? 'buffer'} to #${d.id}`);
           if (d.dim === 0) { useBuffer(s); const n4 = Math.min(s.gpu.size, d.gpu.size); enc.copyBufferToBuffer(s.gpu, 0, d.gpu, 0, n4); wrote(d, 0, n4); if (late && d.flags & READ_LATE) copiedHome = true; }
-          else { syncTitleTexture(s); for (let m = 0; m < Math.min(s.mips, d.mips); m++) enc.copyTextureToTexture({ texture: s.gpu, mipLevel: m }, { texture: d.gpu, mipLevel: m }, { width: inBlocks(Math.max(1, s.width >> m), s.format), height: inBlocks(Math.max(1, s.height >> m), s.format), depthOrArrayLayers: s.dim === 3 ? Math.max(1, s.depth >> m) : s.depth }); }
+          else if (s.dim) { syncTitleTexture(s); for (let m = 0; m < Math.min(s.mips, d.mips); m++) copyTexels(s, m, 0, 0, 0, d, m, 0, 0, 0, Math.max(1, s.width >> m), Math.max(1, s.height >> m), s.dim === 3 ? Math.max(1, s.depth >> m) : s.depth); }
           break;
         }
         case GPU.L_QUERY_RESOLVE: counts.resolve(a[0], a[1], a[2], a[3], a[4], u64(a[5], a[6])); break;

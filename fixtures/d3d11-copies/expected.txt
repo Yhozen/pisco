@@ -1,0 +1,73 @@
+copies: gpu R32G32B32A32_UINT to BC3_UNORM: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu BC3_UNORM to R32G32B32A32_UINT: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu R32G32B32A32_SINT to BC2_UNORM_SRGB: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu BC2_UNORM_SRGB to R32G32B32A32_SINT: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu R32G32B32A32_FLOAT to BC5_SNORM: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu BC5_SNORM to R32G32B32A32_FLOAT: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu R32G32B32A32_UINT to BC6H_UF16: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu BC6H_UF16 to R32G32B32A32_UINT: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu R32G32B32A32_TYPELESS to BC7_TYPELESS: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu BC7_TYPELESS to R32G32B32A32_TYPELESS: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu R16G16B16A16_UINT to BC1_UNORM: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu BC1_UNORM to R16G16B16A16_UINT: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu R16G16B16A16_FLOAT to BC4_UNORM: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu BC4_UNORM to R16G16B16A16_FLOAT: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu R16G16B16A16_SINT to BC1_UNORM_SRGB: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu BC1_UNORM_SRGB to R16G16B16A16_SINT: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu R32G32_UINT to BC4_SNORM: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu BC4_SNORM to R32G32_UINT: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu R32G32_FLOAT to BC1_TYPELESS: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu BC1_TYPELESS to R32G32_FLOAT: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu R8G8B8A8_UNORM to R8G8B8A8_UINT: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu R8G8B8A8_UINT to R8G8B8A8_UNORM: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu R8G8B8A8_UNORM_SRGB to R8G8B8A8_SINT: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu R8G8B8A8_SINT to R8G8B8A8_UNORM_SRGB: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu R8G8B8A8_TYPELESS to R8G8B8A8_SNORM: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu R8G8B8A8_SNORM to R8G8B8A8_TYPELESS: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu R32_FLOAT to R32_UINT: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu R32_UINT to R32_FLOAT: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu R32_TYPELESS to R32_SINT: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu R32_SINT to R32_TYPELESS: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu R10G10B10A2_UNORM to R10G10B10A2_UINT: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu R10G10B10A2_UINT to R10G10B10A2_UNORM: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu R16G16_FLOAT to R16G16_UINT: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu R16G16_UINT to R16G16_FLOAT: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu R16_FLOAT to R16_SINT: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu R16_SINT to R16_FLOAT: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu R8G8_UNORM to R8G8_UINT: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu R8G8_UINT to R8G8_UNORM: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu R8_UNORM to R8_UINT: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu R8_UINT to R8_UNORM: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu R16G16B16A16_FLOAT to R16G16B16A16_UINT: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu R16G16B16A16_UINT to R16G16B16A16_FLOAT: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu R32G32B32A32_FLOAT to R32G32B32A32_UINT: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu R32G32B32A32_UINT to R32G32B32A32_FLOAT: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu BC3_UNORM to BC3_UNORM_SRGB: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu BC3_UNORM_SRGB to BC3_UNORM: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu BC5_UNORM to BC5_SNORM: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu BC5_SNORM to BC5_UNORM: a box, 96 of 96 right; all, 64 of 64 right
+copies: gpu levels of 16 to 1 texels, of blocks: 23 of 23 right
+copies: gpu levels smaller than a block, read as a texel: 85 of 85 right
+copies: gpu a level whose blocks reach over its edge: 23 of 23 right
+copies: gpu a box that ends at such a level's edge: 24 of 24 right
+copies: gpu slices of an array: 320 of 320 right
+copies: gpu an array, all of it: 240 of 240 right
+copies: gpu slices of a volume: 576 of 576 right
+copies: gpu slices of a volume of blocks: 432 of 432 right
+copies: gpu boxes that reach outside, and empty ones: 64 of 64 right
+copies: gpu within one level: 64 of 64 right
+copies: gpu within one level, onto a part of itself: 64 of 64 right
+copies: gpu within a volume: 256 of 256 right
+copies: gpu a layer of depths into floats: 512 of 512 right
+copies: gpu depths into integers: 512 of 512 right
+copies: gpu floats into a layer of depths: 512 of 512 right
+copies: gpu integers into depths: 512 of 512 right
+copies: gpu depths of 16 bits into integers: 128 of 128 right
+copies: gpu integers into depths of 16 bits, and back: 128 of 128 right
+copies: gpu a target of signed bytes into integers: 64 of 64 right
+copies: gpu the copy after it: 64 of 64 right
+copies: gpu 9 tiles of 66 x 66 blocks in a frame: 39204 of 39204 right
+copies: gpu 256 tiles of 66 x 66 blocks in a frame: 278784 of 278784 right
+copies: gpu 20 MiB at once: 1310720 of 1310720 right
+copies: 668 asked for
+copies: done
