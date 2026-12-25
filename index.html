@@ -16,6 +16,14 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Gothic stands still a third as long for its shaders <span class="d">2026-12-25</span><span class="tag">PR #572</span></h3>
+<p>A game compiles its shaders the first time it draws with them, and the picture waits. PISCO did more of that than it had
+to, in games that keep many small arrays in one buffer, as Unreal Engine does. The place where an array begins was a part
+of the compiled program, so each new place was compiled again. And when it looked ahead in the frame, it prepared programs
+for the wrong kind of numbers, which nothing then used.</p>
+<p>Both are gone. The first walk through the camp of Gothic 1 Remake: Nyras Prologue compiles 838 programs instead of 1,522,
+and waits 9.5 s for them in all instead of 29.8 s, on an M1. The nine seconds without a new picture in the middle of it are gone.</p>
+
 <h3>Gothic 1 Remake: Nyras Prologue, the first game on Unreal Engine 5 <span class="d">2026-12-25</span><span class="tag">PR #571</span></h3>
 <p>A recipe for the demo of the remake of Gothic, from your own installed copy (GOG's build 1.1), unmodified. On a test build
 its films, its menu, the first conversation and the first quest play in Chrome, and a saved game goes on in a new page. An
