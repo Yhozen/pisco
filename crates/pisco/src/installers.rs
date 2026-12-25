@@ -783,11 +783,13 @@ const MOST_PLACES: usize = 100;
 /// The files asked for out of the Windows Installer packages among a bundle's files (`names`; `payload` reads one), each
 /// into `to` under the name it installs as. `out_of`: the packages the bundle does not install here, with why
 fn packages(files: &[String], to: &std::path::Path, names: Vec<String>, out_of: &BTreeMap<String, &String>, payload: &mut dyn FnMut(&str) -> R<Vec<u8>>) -> R<usize> {
+    use sha2::Digest;
     let io = |e: std::io::Error, p: &std::path::Path| format!("{}: {e}", p.display());
-    // the files asked for, by their names in lower case: the bytes, the name as its package writes it, the package. They
-    // are taken from each package while it is read, and nothing else is kept of it
-    let mut taken: BTreeMap<String, (Vec<u8>, String, String)> = BTreeMap::new();
-    let (mut places, mut elsewhere) = (BTreeMap::<String, usize>::new(), BTreeMap::new());
+    // the files asked for, by their names in lower case: the sha256, the place written to, the package. Each is taken and
+    // written while its package is read, and nothing else is kept: neither the packages nor the files' bytes
+    let mut taken: BTreeMap<String, ([u8; 32], std::path::PathBuf, String)> = BTreeMap::new();
+    // (for each: how many rows install it, and its name as the first of them writes it)
+    let (mut places, mut elsewhere) = (BTreeMap::<String, (usize, String)>::new(), BTreeMap::new());
     for m in names.into_iter().filter(|p| p.to_ascii_lowercase().ends_with(".msi")) {
         let db = crate::msi::Msi::read(payload(&m)?).map_err(|e| format!("{m}: {e}"))?;
         let (ft, mt) = (db.table("File").map_err(|e| format!("{m}: {e}"))?, db.table("Media").map_err(|e| format!("{m}: {e}"))?);
@@ -806,9 +808,10 @@ fn packages(files: &[String], to: &std::path::Path, names: Vec<String>, out_of: 
             let cabinet = media.get(media.partition_point(|(last, _)| *last < seq)).ok_or(format!("{m}: {long}: no cabinet in its Media table holds sequence {seq}"))?.1;
             if key.len().max(cabinet.len()) > crate::msi::LONGEST_NAME { return Err(format!("{m}: {long}: its key or its cabinet has a name longer than one can be")); }
             // (each is unpacked and compared)
-            let n = places.entry(want.clone()).or_default(); *n += 1;
+            let n = &mut places.entry(want.clone()).or_insert_with(|| (0, long.to_string())).0; *n += 1;
             if *n > MOST_PLACES { return Err(format!("{m}: {long}: more than {MOST_PLACES} rows of File tables install it")); }
-            from.entry(cabinet).or_default().push((want, long, key, size));
+            let (rows, row) = (from.entry(cabinet).or_default(), (want, long, key, size));
+            if !rows.contains(&row) { rows.push(row); }
         }
         for (cabinet, rows) in from {
             let bytes = if let Some(stream) = cabinet.strip_prefix('#') {
@@ -820,20 +823,25 @@ fn packages(files: &[String], to: &std::path::Path, names: Vec<String>, out_of: 
             for (want, long, key, size) in rows {
                 let data = cab_file(&mut c, key)?.ok_or(format!("{m}: {long}: {key} is not in {cabinet}"))?;
                 if data.len() as i64 != size as i64 { return Err(format!("{m}: {long}: {} bytes in {cabinet}, its File table says {size}", data.len())); }
+                let sum: [u8; 32] = sha2::Sha256::digest(&data).into();
                 match taken.get(&want) {
-                    Some((d, _, other)) if *d != data => return Err(format!("{want}: two of the bundle's packages install it with different bytes ({other}, {m}): which one is not decided here")),
+                    Some((d, dst, other)) if *d != sum => {
+                        let _ = std::fs::remove_file(dst);
+                        return Err(format!("{want}: two of the bundle's packages install it with different bytes ({other}, {m}): which one is not decided here"));
+                    }
                     Some(_) => {}
-                    None => { taken.insert(want, (data, long.to_string(), m.clone())); }
+                    None => {
+                        let name = &places[&want].1;
+                        if name.contains(['/', '\\']) || name == ".." || name == "." { return Err(format!("{name}: a name that leaves the folder")); }
+                        let dst = to.join(name);
+                        std::fs::write(&dst, data).map_err(|e| io(e, &dst))?;
+                        taken.insert(want, (sum, dst, m.clone()));
+                    }
                 }
             }
         }
     }
     if let Some((want, only)) = elsewhere.iter().find(|(w, _)| !taken.contains_key(*w)) { return Err(format!("{want}: the bundle has it only in {only}")); }
-    for (data, name, _) in taken.values() {
-        if name.contains(['/', '\\']) || name == ".." || name == "." { return Err(format!("{name}: a name that leaves the folder")); }
-        let dst = to.join(name);
-        std::fs::write(&dst, data).map_err(|e| io(e, &dst))?;
-    }
     Ok(taken.len())
 }
 
@@ -1056,8 +1064,7 @@ mod burn_tests {
         assert_eq!(take(100, 1, "F"), (Ok(1), Some(b"x".to_vec()), 1));
         assert_eq!(take(50, 2, "F"), (Ok(1), Some(b"x".to_vec()), 2));
         for (rows, n) in [(101, 1), (1, 101)] {
-            let (got, there, _) = take(rows, n, "F");
-            assert!(got.unwrap_err().contains("more than 100 rows") && there.is_none());
+            assert!(take(rows, n, "F").0.unwrap_err().contains("more than 100 rows"));
         }
         assert!(take(1, 1, &"k".repeat(crate::msi::LONGEST_NAME + 1)).0.unwrap_err().contains("longer than one can be"));
     }

@@ -129,6 +129,8 @@ impl Table {
 /// The longest name of a table, a column, a file's key or a cabinet that is taken, in bytes. The format's own are of 64
 /// to 255 characters
 pub const LONGEST_NAME: usize = 255 * 4;
+/// The largest table that is taken, in bytes: a File table of 800,000 rows. Its cells take up to 12 times that in memory
+pub const LARGEST_TABLE: usize = 16 << 20;
 
 /// A Windows Installer database: its streams, its strings, and each table's columns (name, type) from _Columns
 pub struct Msi { pub cfb: Cfb, strings: Vec<std::rc::Rc<str>>, wide: bool, columns: BTreeMap<std::rc::Rc<str>, Vec<(u16, std::rc::Rc<str>, u16)>> }
@@ -164,6 +166,7 @@ impl Msi {
         let widths: Vec<usize> = types.iter().map(|&t| self.width(t)).collect();
         let row: usize = widths.iter().sum();
         if row == 0 || !raw.len().is_multiple_of(row) { return Err(format!("a table of {} bytes, its rows {row} bytes each", raw.len())); }
+        if raw.len() > LARGEST_TABLE { return Err(format!("a table of {} bytes, more than one is taken to have", raw.len())); }
         let n = raw.len() / row;
         let mut cells = vec![Cell::Null; n * types.len()];
         let mut at = 0;
@@ -385,6 +388,12 @@ pub mod tests {
         b[dir + 128 + 0x78..dir + 128 + 0x7C].copy_from_slice(&4000u32.to_le_bytes());
         b[mini + 4 * first as usize..mini + 4 * first as usize + 4].copy_from_slice(&first.to_le_bytes());
         assert!(Cfb::read(b).unwrap().stream("one").unwrap().unwrap_err().contains("cut short"));
+    }
+    #[test]
+    fn a_table_that_is_too_large() {
+        let m = Msi::read(msi(&[("File", vec![("File", S)], vec![])], false, &[])).unwrap();
+        assert!(m.cells(&vec![0; LARGEST_TABLE], &[S]).is_ok());
+        assert!(m.cells(&vec![0; LARGEST_TABLE + 2], &[S]).unwrap_err().contains("more than one is taken to have"));
     }
     #[test]
     fn a_column_with_a_long_name() {
