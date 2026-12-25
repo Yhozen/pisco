@@ -549,6 +549,7 @@
 #            SW_D3D11_STATS=1: expected-<program>.txt's lines, no write not reported, the buffers' guest memory and the
 #            GPU buffers the page would make at most 24 MiB each for cbs, offs and moves, 128 for dyn, 32 for stays,
 #            no wait for the GPU in a frame but for stays and clears
+#            (stays: at most 80 in its 4 frames, 279 when a buffer had two slots at most)
 #   d3d11cbsgfx  the same in headless Chrome (WebGPU): every cell of the frame read back right, its checksum; for offs
 #            the pipelines with a layout of their own, few bind groups, the draws left out. offs and moves again
 #            with --late: drawn while 16 lists' bytes are still to come home. Not a default step
