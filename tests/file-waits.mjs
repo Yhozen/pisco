@@ -7,6 +7,7 @@
 //   - a handle closed while it is read is closed at once.
 //   node tests/file-waits.mjs <app.wasm's folder> <the program's folder> <node|chrome>
 import http from 'node:http'; import net from 'node:net'; import fs from 'node:fs'; import path from 'node:path'; import { spawn } from 'node:child_process';
+import { leave } from '../web/leave.mjs';
 const [wasm, stage] = process.argv.slice(2, 4).map((p) => path.resolve(p)), how = process.argv[4], root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..'), LATE = 600;
 const words = (size) => { const b = Buffer.alloc(size); for (let i = 0; i < size / 4; i++) b.writeUInt32LE((Math.imul(i, 2654435761 | 0) + 7) >>> 0, i * 4); return b; };
 for (const [name, size] of [['slow.bin', 8], ['slow2.bin', 2], ['slow3.bin', 2], ['slow4.bin', 2], ['slow5.bin', 2], ['slow6.bin', 2], ['slow7.bin', 2], ['plain.bin', 4]]) fs.writeFileSync(path.join(stage, name), words(size << 20));
@@ -40,4 +41,4 @@ if (!(ms.together?.[0] < 2 * LATE)) wrong.push(`four reads by one handle took ${
 if (!(ms.closed?.[0] < LATE / 4 && ms.closed[1] === 1)) wrong.push(`a handle closed while it was read took ${ms.closed?.[0]} ms`);
 if (wrong.length) { console.log(`file-waits, ${how}:`); for (const w of wrong) console.log(`  ${w}`); process.exit(1); }
 console.log(`file-waits, ${how}: ${got.length} lines as expected; while a read waited ${wait} ms, the longest of ${rounds} rounds of other threads' calls took ${Math.max(...longest)} ms; four reads by one handle ${ms.together[0]} ms`);
-process.exit(0);
+leave(0);
