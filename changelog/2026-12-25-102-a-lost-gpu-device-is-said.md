@@ -15,3 +15,6 @@ device that does not come back. In OpenGL `glReadPixels` and `glGetTexImage` wri
 
 `tests/run.sh devicelostgfx` takes the device from three programs of our own while they read a texture back, five ways,
 and ends Chrome's GPU process under them, three ways. Before, none of the eight came to its end; now all do.
+
+Also: a Direct3D 11 program that read a texture, gave it new bytes with `UpdateSubresource` and read it again got the old
+bytes, in 4 of 4 tries of `tests/run.sh d3d11queriesgfx`. It gets the new ones.
