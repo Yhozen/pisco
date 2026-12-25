@@ -631,7 +631,7 @@
 #            blending into R32_FLOAT, R16_FLOAT, R32G32_FLOAT and R32G32B32A32_FLOAT targets; draws while another
 #            thread lets go of buffers; draws of patches, left out and counted; an R11G11B10_FLOAT target drawn and blended into, its levels made,
 #            one resolved, one cleared through an unordered access view; a vertex shader that reads 11 storage buffers,
-#            one as a uniform one, also with no pixel shader and a target bound; depth clipping off and on; five targets of 40 bytes a pixel; constant buffers one after another at one address. Strict in Node: fixtures/d3d11-draws/expected.txt's lines but the GPU's, 24
+#            one through a texture (views of whole rows of it and parts of them, written between reads), also with no pixel shader and a target bound; depth clipping off and on; five targets of 40 bytes a pixel; constant buffers one after another at one address. Strict in Node: fixtures/d3d11-draws/expected.txt's lines but the GPU's, 24
 #            shaders translated, no record inconsistent (a draw with no pipeline state in its list is one)
 #   d3d11drawsgfx  the same in headless Chrome (WebGPU): all the lines (its targets read back), no WebGPU error, no
 #            draw skipped but those of patches and of a view too large; then again without float32-blendable (the page's without=). GPU=host: on the machine's
@@ -731,8 +731,9 @@
 #            104 shaders translated, and the null back end's count of 400 different pipelines
 #   d3d11pipesgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): the frame read back, 400
 #            pipelines made, most asked for ahead of their draws, none skipped; then a second run with the page's
-#            storage kept (the record warmed up, the shaders from the page's store, the same frame), and one of an
-#            image pisco build made from a recipe with [shaders] pipelines and pipeline_wait (both read by the page)
+#            storage kept (the record warmed up, the shaders from the page's store, the same frame), a third with
+#            the store emptied (foresight compiles the record's pixel shaders), and one of an image
+#            pisco build made from a recipe with [shaders] pipelines and pipeline_wait (both read by the page)
 #            measurements are expected-pools.txt's for both, drawn on the immediate context and from deferred
 #            contexts' lists. Not a default step
 #   gpureplay tests/gfx/gpu-replay.sh: GPU captures (SW_GPU_CAPTURE, web/gpu/capture.js) of 3 frames of
