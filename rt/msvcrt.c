@@ -74,6 +74,7 @@ enum { MAX_FDS = 256 };
 static VFile *fds[MAX_FDS]; static u8 fd_append[MAX_FDS];
 static pthread_mutex_t fd_lock = PTHREAD_MUTEX_INITIALIZER;
 static VFile *fd_file(s64 fd) { return fd >= 0 && fd < MAX_FDS ? fds[fd] : 0; }
+VFile *rt_msvcrt_file(int fd) { return fd_file(fd); }   // (for rt/windows-x86/msvcrt32.c)
 // a new descriptor for f, or -1 when all are taken
 static int fd_new(VFile *f, int append) {
   pthread_mutex_lock(&fd_lock);

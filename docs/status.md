@@ -32,6 +32,7 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | gta-san-andreas | windows-x86 | builds (played by hand on a real GPU, through its menu into the first streets; a session of scripted keys, `recipes/gta-san-andreas/sessions/start.json`, run by hand: no step runs it, and nothing is compared with Wine's yet) | none yet | none yet |
 | bioshock-remastered | windows-x86 | builds (its code, from an installed folder; its image not yet made by `pisco build`) | none yet | `bioshock` |
 | shadow-warrior-classic-redux | windows-x86 | builds (its image; and runs in Node to its question to Steam, which no computer of ours answers yes) | none yet | `win32sdl`, `steam` (programs of our own) |
+| luftrausers | windows-x86 | plays (the tutorial, fights, missions, the hangar and flights with new parts, by scripted keys in Node and headless Chrome; its pictures and sound beside Wine's) | Wine | `luftrausers` |
 | hello64 | windows-x64 | starts | Wine | `images` |
 | simple-triangle-desktop | windows-x64 | starts | Wine | `st` |
 | simple-pbr | windows-x64 | starts | Wine | `pbr` |

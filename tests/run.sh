@@ -476,6 +476,10 @@
 #            in Node, strict: Galaxy's sign-in fails as without a client, Tobii finds no tracker, the Direct3D 11
 #            device and its swap chain are made, and ROTTR_FRAMES frames are shown (default 900): the first function
 #            nothing answers fails it (5 minutes)
+#   luftrausers  tests/gfx/luftrausers.sh: LUFTRAUSERS (Windows x86, OpenGL 2.1) from the user's installed game
+#            (LUFTRAUSERS_DIR) and Microsoft's C++ redistributable of 2010 (VC2010): its code, seven images, lifted and
+#            compiled with its recipe's choices, then its session played in Node, strict, on the virtual clock: the
+#            notices, the opening scene, the title and a flight, Steam not found, the save written (6 minutes)
 #   crimsonland  tests/gfx/crimsonland.sh: Crimsonland (Windows x64, Direct3D 11) from the user's installed game
 #            (CRIMSONLAND_DIR): its code, four images, lifted and compiled with its recipe's choices, then its session
 #            played in Node, strict: the title, the menu, the quests and the first quest, Steam not found, the profile
@@ -1628,6 +1632,7 @@ for s in ${*:-$default}; do case $s in
           else LINES_SHOWN=3 step pbr tests/gfx/pbr.sh; fi ;;
   images) LINES_SHOWN=9 step images tests/images.sh ;;
   bioshock) if [ -f "${BIOSHOCK_DIR:-$HOME/games/bioshock-remastered}/Build/Final/BioshockHD.exe" ]; then LINES_SHOWN=3 step bioshock tests/gfx/bioshock.sh; else echo "skip  bioshock: no installed game at BIOSHOCK_DIR=${BIOSHOCK_DIR:-$HOME/games/bioshock-remastered}"; fi ;;
+  luftrausers) if [ -f "${LUFTRAUSERS_DIR:-$HOME/games/Luftrausers}/bin/Luftrausers.exe" ]; then step luftrausers tests/gfx/luftrausers.sh; else echo "skip  luftrausers: no installed game at LUFTRAUSERS_DIR=${LUFTRAUSERS_DIR:-$HOME/games/Luftrausers}"; fi ;;
   crimsonland) if [ -f "${CRIMSONLAND_DIR:-$HOME/games/crimsonland}/Crimsonland.exe" ]; then step crimsonland tests/gfx/crimsonland.sh; else echo "skip  crimsonland: no installed game at CRIMSONLAND_DIR=${CRIMSONLAND_DIR:-$HOME/games/crimsonland}"; fi ;;
   rottr) if [ -f "${ROTTR_DIR:-$HOME/games/rise-of-the-tomb-raider}/ROTTR.exe" ]; then step rottr tests/gfx/rottr.sh; else echo "skip  rottr: no installed game at ROTTR_DIR=${ROTTR_DIR:-$HOME/games/rise-of-the-tomb-raider}"; fi ;;
   sottr) if [ -f "${SOTTR_DIR:-$HOME/games/shadow-of-the-tomb-raider}/SOTTR.exe" ]; then step sottr tests/gfx/sottr.sh; else echo "skip  sottr: no installed game at SOTTR_DIR=${SOTTR_DIR:-$HOME/games/shadow-of-the-tomb-raider}"; fi ;;

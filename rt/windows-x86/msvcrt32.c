@@ -7,6 +7,7 @@
 #include <math.h>
 #include <time.h>
 #include "../rt.h"
+#include "../vfs.h"
 
 // ---- the x87 "_CI" functions: ST0 (and ST1 for two arguments) in, ST0 out, nothing on the stack ----
 // (each written out: pisco gen imports collects the IMP(...) names as they are written)
@@ -79,9 +80,16 @@ IMP(msvcrt, _unlock) { pthread_once(&crt_locks_once, crt_locks_init); pthread_mu
 // ---- low-level I/O: the descriptor table code reaches through __pioinfo (blocks of 32 ioinfo entries of 36
 // bytes: the OS handle, flags, ...), and the FILEs of _iob (32 bytes each on x86) ----
 u64 rt_msvcrt_iob(int i);
+u32 rt_windows_major(void);   // kernel32_desktop.c
 static u64 pioinfo, badioinfo;
 u64 rt_msvcrt32_data(const char *name) {
   if (!strcmp(name, "msvcrt.dll!_iob")) return rt_msvcrt_iob(0);
+  // variables a program reads through its import table (MinGW's own start-up code in a DLL reads _winmajor): Windows'
+  // version, and the "C" locale's bytes a character and code page
+  static u32 winmajor, mb_cur_max = 1, lc_codepage;
+  if (!strcmp(name, "msvcrt.dll!_winmajor")) { winmajor = rt_windows_major(); return (uptr)&winmajor; }
+  if (!strcmp(name, "msvcrt.dll!__mb_cur_max")) return (uptr)&mb_cur_max;
+  if (!strcmp(name, "msvcrt.dll!__lc_codepage")) return (uptr)&lc_codepage;
   if (!strcmp(name, "msvcrt.dll!__pioinfo") || !strcmp(name, "msvcrt.dll!__badioinfo")) {
     if (!pioinfo) {
       badioinfo = (uptr)calloc(1, 36); M32(badioinfo) = 0xFFFFFFFFu; M8(badioinfo + 4) = 0x0A;   // FOPEN | FTEXT, no handle
@@ -94,6 +102,31 @@ u64 rt_msvcrt32_data(const char *name) {
   return 0;
 }
 IMP(msvcrt, _isatty) { RET(0); }   // no descriptor is a console here
+
+// ---- time_t of 32 bits, which the names without a number have in msvcrt.dll ----
+IMP(msvcrt, time) { u32 t = (u32)(rt_now_us() / 1000000); if (ARG(0)) M32(ARG(0)) = t; RET(t); }
+IMP(msvcrt, gmtime) { // (&time): the thread's struct tm, or 0 before 1970
+  static __thread u64 b; if (!ARG(0) || (s32)M32(ARG(0)) < 0) { RET(0); return; }
+  if (!b) b = (uptr)calloc(1, 36);
+  time_t v = (time_t)M32(ARG(0)); struct tm t; gmtime_r(&v, &t);
+  const int f[9] = {t.tm_sec, t.tm_min, t.tm_hour, t.tm_mday, t.tm_mon, t.tm_year, t.tm_wday, t.tm_yday, 0};
+  memcpy((void *)GP(b), f, 36); RET(b);
+}
+// struct _stat, 36 bytes: the mode at +6, links +8, size +20, the three times from +24, all of 32 bits. The values are _stat64i32's
+VFile *rt_msvcrt_file(int fd);
+IMP(msvcrt, _stat) {
+  u64 size = 0, st = ARG(1); const char *path = GSTR(ARG(0)); u32 k = vfs_stat(path, &size);
+  if (!k) { M32(THREAD(c)->teb + TEB_ERRNO) = 2; RET(-1); return; }   // ENOENT
+  u64 mt = vfs_time(path); if (!mt) mt = 132000000000000000ull;   // the file's own time, or the fixed one of a folder
+  memset((void *)GP(st), 0, 36);
+  M32(st) = M32(st + 16) = 2; M16(st + 6) = k == 2 ? 0x41FF : 0x81B6; M16(st + 8) = 1; M32(st + 20) = (u32)size;   // drive C:
+  M32(st + 24) = M32(st + 28) = M32(st + 32) = (u32)((mt - 116444736000000000ull) / 10000000); RET(0);
+}
+IMP(msvcrt, _fstat) { // (descriptor, _stat *)
+  VFile *f = rt_msvcrt_file((s32)ARG(0)); u64 st = ARG(1); memset((void *)GP(st), 0, 36);
+  M16(st + 6) = f ? 0x81B6 : 0x2000; if (f) { M16(st + 8) = 1; M32(st + 20) = (u32)vfs_size(f); }
+  RET(0);
+}
 
 // ---- conversions ----
 static void itoa_into(u64 v, int neg, char *dst, u32 radix) {

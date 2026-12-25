@@ -1,0 +1,7 @@
+{ "schema": 1, "app": "luftrausers",
+  "about": "The three notices of a first start, the opening scene, the title; then take off, turn, fire and fly on. For a virtual clock.",
+  "steps": [ {"wait": 13000}, {"focus": true}, {"shot": "notice"}, {"key": "x", "ms": 100}, {"wait": 1500}, {"key": "x", "ms": 100}, {"wait": 1500},
+             {"key": "x", "ms": 100}, {"wait": 5000}, {"shot": "scene"}, {"wait": 11000}, {"shot": "title"},
+             {"key": "up", "ms": 1500}, {"wait": 1000}, {"key": "left", "ms": 500}, {"key": "up", "ms": 900}, {"shot": "flight"},
+             {"key": "x", "ms": 700}, {"key": "right", "ms": 500}, {"key": "up", "ms": 900}, {"key": "x", "ms": 700}, {"wait": 500},
+             {"key": "up", "ms": 900}, {"key": "x", "ms": 1500}, {"shot": "fire"}, {"wait": 1000} ] }
