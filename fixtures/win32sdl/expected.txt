@@ -1,5 +1,5 @@
 EnumDisplaySettingsW: 7 modes, the last 1600x1200
-the current one: 1024x768, 32 bits, 60 Hz, size 220
+the current one: 1024x768, 32 bits, 60 Hz, size 188
 EnumDisplayMonitors: a monitor, 0 0 1024 768, value 7
 GetMonitorInfoA: 1, 1024 x 768, flags 1, \\.\DISPLAY1
   with a wrong size: 0

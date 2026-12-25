@@ -65,7 +65,7 @@ static void pictures(void) {
 static HWND window(void) {
   WNDCLASSW wc; memset(&wc, 0, sizeof wc); wc.style = CS_OWNDC; wc.lpfnWndProc = proc; wc.hInstance = GetModuleHandleW(0); wc.lpszClassName = L"SDL_app"; wc.cbWndExtra = 4;
   RegisterClassW(&wc); memset(&wc, 0, sizeof wc);
-  BOOL ok = GetClassInfoW(GetModuleHandleW(0), L"SDL_app", &wc), no = GetClassInfoW(GetModuleHandleW(0), L"no such class", &wc); printf("GetClassInfoW: %d, style 0x%x, extra %d, procedure %d; of none %d\n", ok, wc.style, wc.cbWndExtra, wc.lpfnWndProc == proc, no);
+  BOOL ok = GetClassInfoW(GetModuleHandleW(0), L"SDL_app", &wc), no = GetClassInfoW(GetModuleHandleW(0), L"no such class", &wc); printf("GetClassInfoW: %d, style 0x%x, extra %d, procedure %d; of none %d\n", ok != 0, wc.style, wc.cbWndExtra, wc.lpfnWndProc == proc, no);
   HWND w = CreateWindowExW(0, L"SDL_app", L"five5", WS_POPUP | WS_VISIBLE, 0, 0, 320, 240, 0, 0, wc.hInstance, 0);
   int all = 0, one = 0; BOOL a = EnumWindows(counted, (LPARAM)&all), b = EnumWindows(first, (LPARAM)&one); printf("GetWindowTextLengthW %d; EnumWindows %d (%d), stopped at the first %d (%d)\n", GetWindowTextLengthW(w), a, all, b, one);
   TRACKMOUSEEVENT t = {sizeof t, TME_LEAVE, w, 0}, bad = {sizeof bad, TME_LEAVE, (HWND)0x77, 0}; printf("TrackMouseEvent %d, of no window %d\n", TrackMouseEvent(&t), TrackMouseEvent(&bad));
@@ -96,12 +96,13 @@ static void files(void) {
   HANDLE m = CreateFileMappingW(INVALID_HANDLE_VALUE, 0, PAGE_READWRITE, 0, 4096, L"shared"), o = OpenFileMappingW(FILE_MAP_READ, FALSE, L"shared"), x = OpenFileMappingW(FILE_MAP_READ, FALSE, L"not there"); printf("OpenFileMappingW: %d, of a name not there %d (error %lu)\n", m && o, x != 0, x ? 0 : GetLastError());
   printf("AttachConsole: %d (error %lu)\n", AttachConsole(ATTACH_PARENT_PROCESS), GetLastError());
 }
-// Visual C++ 2015's calling convention for these: the arguments in XMM0 and XMM1, the result in XMM0
+// Visual C++ 2015's calling convention for these: the arguments in XMM0 and XMM1, the result in XMM0; the other registers
+// are theirs to write (Windows' do)
 #define M(f) __declspec(dllimport) void _libm_sse2_##f##_precise(void);
 M(sin) M(cos) M(tan) M(asin) M(acos) M(atan) M(exp) M(log) M(log10) M(sqrt) M(pow)
 static double sse2(void (*f)(void), double a, double b) {
   register double x __asm__("xmm0") = a, y __asm__("xmm1") = b;
-  __asm__ volatile("call *%2" : "+x"(x), "+x"(y) : "r"(f) : "eax", "ecx", "edx", "memory", "cc"); return x;
+  __asm__ volatile("call *%2" : "+x"(x), "+x"(y) : "r"(f) : "eax", "ecx", "edx", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7", "memory", "cc"); return x;
 }
 #define S(f, a, b) sse2(_libm_sse2_##f##_precise, a, b)
 static void maths(void) {
