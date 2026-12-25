@@ -3626,10 +3626,10 @@ fn discover32(img: &Image, roots: &BTreeSet<u64>, forced: &BTreeSet<u64>) -> Fou
             // an instruction of the other is a number that looked like an address (unless that other one is doubted too)
             let inside_of = |skip: &BTreeSet<u64>| -> BTreeSet<u64> {
                 let mut inner = Cover::new(img);
-                // the tables of all of them first: what one read past a call that does not return may be the table of
-                // another (a landing pad that ends in _Unwind_Resume, before the table of its function's switch)
                 let of: Vec<&Func> = funcs.iter().filter(|(e, _)| soft.contains(e) && !skip.contains(e)).map(|(_, f)| f).collect();
-                for &(a, e) in of.iter().flat_map(|f| &f.data) {
+                // the tables first, the hard functions' too: what one read past a call that does not return may be the
+                // table of another (a landing pad that ends in _Unwind_Resume, before the table of its function's switch)
+                for &(a, e) in of.iter().copied().chain(funcs.iter().filter(|(e, _)| hard.contains(e)).map(|(_, f)| f)).flat_map(|f| &f.data) {
                     (a..e).for_each(|x| inner.set(x, 3));
                 }
                 for f in &of {
