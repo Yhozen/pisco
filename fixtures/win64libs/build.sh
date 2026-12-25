@@ -6,7 +6,7 @@
 # recipe (recipe.toml, tobii/recipe.toml, ...). No C runtime of their own (msvcrt.dll's sprintf).
 # The import libraries are made here from galaxy64.def (the SDK's C++ names) and the other .def files.
 # galaxy_sdk.exe goes in a folder of its own, galaxy_sdk/, with sdk/<version>/Galaxy64.dll: files of ours with that version
-# in their resource and no function.
+# in their resource and no function; 1.150's is beside the exe too.
 # Environment: MINGW (llvm-mingw folder).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); out=${1:-$here/../../out/win64libs}; mkdir -p "$out"
@@ -28,4 +28,5 @@ for v in 1.150 1.151 1.152.10; do
   echo 'int entry(void) { return 1; }' | "$MINGW/bin/x86_64-w64-mingw32-clang" -shared -nostdlib -Wl,--entry=entry -x c - -x none "$sdk/$v.res.o" -o "$sdk/sdk/$v/Galaxy64.dll"
   rm "$sdk/$v.res.o"
 done
+cp "$sdk/sdk/1.150/Galaxy64.dll" "$sdk/Galaxy64.dll"
 echo "$out/galaxy.exe $out/tobii.exe $out/xess.exe $out/geforce.exe $sdk/galaxy_sdk.exe"

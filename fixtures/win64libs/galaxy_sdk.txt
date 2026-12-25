@@ -19,3 +19,14 @@ IStats: 37 of 37 refused
 GetAchievement, slot 10: unlocked 0 at 0; GetAchievementDisplayNameCopy, slot 16: ""
 IFriends: RequestFriendList refused: 1
 after Shutdown: User NULL
+== galaxy_sdk.exe beside
+another DLL's name: not there (error 126)
+by its name: loaded; by its name the same: 1
+SignInGalaxy: its listener 1 failure (reason 1), the registered one 1 (reason 1), 0 success
+with no listener of its own: 1 and 2 failures
+IUser: IsLoggedOn, slot 24: 0 (error -1); the tickets after it refused: 2 of 2
+IApps: GetCurrentGameLanguage, slot 2: "english"
+IStats: 34 of 34 refused
+GetAchievement, slot 7: unlocked 0 at 0; GetAchievementDisplayNameCopy, slot 13: ""
+IFriends: RequestFriendList refused: 1
+after Shutdown: User NULL

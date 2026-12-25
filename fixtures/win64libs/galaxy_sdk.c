@@ -5,7 +5,8 @@
 // version resource and nothing else (build.sh): sdk/1.150/Galaxy64.dll, sdk/1.151/..., sdk/1.152.10/...
 // `galaxy_sdk.exe 1.150` (galaxy_sdk.txt is what GOG's pages of the API document for the calls when nobody is signed
 // in); `1.152.10`: the slots that differ, as that version has them; `1.151`: a version whose interfaces the library
-// does not know, which must stop the run (tests/run.sh win64libs).
+// does not know, which must stop the run (tests/run.sh win64libs). `beside`: by its name alone, so the file is the one beside
+// the exe, of 1.150. 1.152.10's path is relative to a current folder that is another one again at Init.
 // An interface's methods take `this` in RCX and the arguments after it. No C runtime of its own (build.sh).
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -36,8 +37,11 @@ void start(void) {
   const char *v = GetCommandLineA(), *s = v; for (; *s; s++) if (*s == ' ') v = s + 1;
   char path[200]; int now = !lstrcmpA(v, "1.152.10");
   dll = LoadLibraryA("sdk\\Galaxy64_x.dll"); P("another DLL's name: %s (error %lu)\n", dll ? "loaded" : "not there", GetLastError());
-  sprintf(path, "C:\\title/sdk\\%s\\galaxy64.dll", v); dll = LoadLibraryA(path);
-  P("by its path: %s; by its name the same: %d\n", dll ? "loaded" : "not there", LoadLibraryA("Galaxy64.dll") == dll);
+  int beside = !lstrcmpA(v, "beside");
+  if (!beside) LoadLibraryA("C:\\title\\sdk\\none\\Galaxy64.dll");   // no such file: it says nothing about the version
+  if (now) { SetCurrentDirectoryA("C:\\title\\sdk\\1.152.10"); dll = LoadLibraryA(".\\Galaxy64"); SetCurrentDirectoryA("C:\\title"); }
+  else { sprintf(path, "C:\\title/sdk\\%s\\galaxy64.dll", v); dll = LoadLibraryA(beside ? "Galaxy64.dll" : path); }
+  P("by its %s: %s; by its name the same: %d\n", beside ? "name" : "path", dll ? "loaded" : "not there", LoadLibraryA("Galaxy64.dll") == dll);
   if (!dll) ExitProcess(1);
   void (*init)(const void *) = (void (*)(const void *))accessor("?Init@api@galaxy@@YAXAEBUInitOptions@12@@Z");
   void (*process)(void) = (void (*)(void))accessor("?ProcessData@api@galaxy@@YAXXZ"), (*down)(void) = (void (*)(void))accessor("?Shutdown@api@galaxy@@YAXXZ");

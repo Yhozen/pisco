@@ -246,7 +246,7 @@
 #            `unanswered`, a device's context stops the run. xess.exe, Intel's XeSS on a device it does not support, and
 #            geforce.exe, GeForce Experience's SDK on a PC without that program, in the same way.
 #            galaxy_sdk.exe loads Galaxy64.dll by its path, as a wrapper over several stores does: the interfaces are those
-#            of the version in that file's resource, SDK 1.150's and 1.152.10's (galaxy_sdk.txt), and 1.151 stops the run
+#            of the version in that file's resource (or in the one beside the exe), SDK 1.150's and 1.152.10's (galaxy_sdk.txt), and 1.151 stops the run
 #   ucrt     fixtures/ucrt, a 64-bit program (llvm-mingw) that calls the Universal C runtime's API sets: the wide file
 #            functions, fgetwc / fputwc, _Getdays, _Gettnames, _Strftime, _Wcsftime and their kin; what it prints in
 #            Node, strict, must be what it prints under Wine (fixtures/ucrt/expected.txt). And start.c, what Rise of
@@ -1062,11 +1062,11 @@ win64libs() {
   # Galaxy64.dll loaded by its path, of two versions of the SDK: the interfaces are each version's own; a third stops the run with its number
   local sdk="web/run-node.mjs $d/galaxy_sdk-wasm/app.wasm $d/galaxy_sdk/galaxy_sdk.exe"
   RECIPE=fixtures/win64libs/recipe.toml tools/build-app.sh $d/galaxy_sdk/galaxy_sdk.exe $d/galaxy_sdk-wasm > out/win64libs-galaxy_sdk.build.log 2>&1 || { echo "win64libs: galaxy_sdk: build failed (out/win64libs-galaxy_sdk.build.log)"; return 1; }
-  for v in 1.150 1.152.10; do echo "== galaxy_sdk.exe $v"; SW_STRICT=1 timeout 120 node $sdk $v 2>&1; done > $d/galaxy_sdk-got.txt
+  for v in 1.150 1.152.10 beside; do echo "== galaxy_sdk.exe $v"; SW_STRICT=1 timeout 120 node $sdk $v 2>&1; done > $d/galaxy_sdk-got.txt
   cmp -s $d/galaxy_sdk-got.txt fixtures/win64libs/galaxy_sdk.txt || { echo "win64libs: galaxy_sdk differs from fixtures/win64libs/galaxy_sdk.txt (< ours, > expected):"; diff $d/galaxy_sdk-got.txt fixtures/win64libs/galaxy_sdk.txt | head -12; return 1; }
   got=$(SW_STRICT=1 timeout 120 node $sdk 1.151 2>&1) && { echo "win64libs: galaxy_sdk 1.151: the run did not stop"; return 1; }
   grep -qF "the GOG Galaxy SDK 1.151.0, whose interfaces are not known here" <<<"$got" || { echo "win64libs: galaxy_sdk 1.151: not stopped with its number:"; tail -3 <<<"$got"; return 1; }
-  echo "win64libs: galaxy_sdk: $(wc -l < fixtures/win64libs/galaxy_sdk.txt | tr -d ' ') lines (Galaxy64.dll loaded by its path, the interfaces of SDK 1.150 and of 1.152.10 by the file's version) as expected; 1.151 stops the run by its number"
+  echo "win64libs: galaxy_sdk: $(wc -l < fixtures/win64libs/galaxy_sdk.txt | tr -d ' ') lines (Galaxy64.dll loaded by its path and found beside the exe, the interfaces of SDK 1.150 and of 1.152.10 by the file's version) as expected; 1.151 stops the run by its number"
 }
 ucrt() {
   local d=out/ucrt

@@ -10,7 +10,7 @@
 // (tests/run.sh win64libs).
 // From the SDK's headers. Two versions' interfaces are known, and the app's own Galaxy64.dll says which one the app was
 // built with (its file version, the only thing read of it: rt_file_version):
-// - 1.152.10 and later (Rise of the Tomb Raider's), and an app with no such file: the slot counts are those of the interfaces' own
+// - 1.152.10 (Rise of the Tomb Raider's), and an app with no such file; a later one is taken to be the same, unchecked: the slot counts are those of the interfaces' own
 //   vtables in the shipped DLL: IUser 38, IFriends 41, IMatchmaking 34, IStats 38, IUtils 10, IStorage 20, IApps 7,
 //   ILogger 7, IListenerRegistrar 3.
 // - 1.150: the interfaces of GOG's pages of the API (docs.gog.com/galaxyapi) in 2022. IUser has 31 slots: SignInGalaxy takes no
@@ -93,22 +93,23 @@ static u64 error_object(const char *const *names, u32 type, const char *name, co
   o[0] = made[0]; o[1] = type; o[2] = text(name); o[3] = text(msg); free(made);
   return (uptr)o;
 }
-// The version of the SDK the app has, from its Galaxy64.dll: where it loaded the DLL from (the first path it gave), else
-// beside the exe, where an import finds it
+// The version of the SDK the app has, from its Galaxy64.dll: where it loaded the DLL from (the first path with such a file,
+// read at that call, since a path can be relative to a current folder that changes), else beside the exe, where an import finds it
 #define SDK(a, b, c) ((u64)(a) << 48 | (u64)(b) << 32 | (u64)(c) << 16)
 #define SDK_1_152_10 SDK(1, 152, 10)
 u64 rt_file_version(const char *path);   // rt/windows/version.c
 static u64 sdk;
-static char loaded_from[300];
 void rt_galaxy64_loaded(const char *path) {
-  pthread_mutex_lock(&lock); if (!loaded_from[0] && strpbrk(path, "\\/")) snprintf(loaded_from, sizeof loaded_from, "%s", path); pthread_mutex_unlock(&lock);
+  const char *file = 0; for (const char *s = path; *s; s++) if (*s == '\\' || *s == '/') file = s + 1;
+  if (!file) return;
+  char p[300]; snprintf(p, sizeof p, "%s%s", path, strchr(file, '.') ? "" : ".dll");   // (the loader adds it to a name with no dot)
+  pthread_mutex_lock(&lock); if (!sdk) sdk = rt_file_version(p); pthread_mutex_unlock(&lock);
 }
 static void sdk_version(void) {
-  if (loaded_from[0]) sdk = rt_file_version(loaded_from);
   if (!sdk) sdk = rt_file_version("C:\\title\\Galaxy64.dll");
   unsigned a = (unsigned)(sdk >> 48), b = (unsigned)(sdk >> 32) & 0xFFFF, c = (unsigned)(sdk >> 16) & 0xFFFF;
   if (!sdk) { sdk = SDK_1_152_10; if (rt_trace) rt_log("galaxy64: no version of Galaxy64.dll here: the interfaces are SDK 1.152.10's"); return; }
-  if (sdk < SDK_1_152_10 && (a != 1 || b != 150)) rt_fatal("galaxy64.dll: the app has the GOG Galaxy SDK %u.%u.%u, whose interfaces are not known here (1.150 and 1.152.10 on are)", a, b, c);
+  if (sdk < SDK_1_152_10 && (a != 1 || b != 150)) rt_fatal("galaxy64.dll: the app has the GOG Galaxy SDK %u.%u.%u, whose interfaces are not known here (1.150 and 1.152.10 are)", a, b, c);
   if (rt_trace) rt_log("galaxy64: the app has the SDK %u.%u.%u", a, b, c);
 }
 static void files_at(const char *client_id);
@@ -149,7 +150,7 @@ static void objects(void) {
   invalid_state_obj = error_object(error, 2, "InvalidStateError", "The overlay is not initialized");
   runtime_error_obj = error_object(error, 3, "RuntimeError", "The file is not there or cannot be used");
   language = text("english"); language_code = text("en-US"); empty_name = text(""); name_buf = (uptr)calloc(1, 1024);
-  friends_obj = object("IFriends", 41, friends); matchmaking_obj = object("IMatchmaking", 34, matchmaking); 
+  friends_obj = object("IFriends", 41, friends); matchmaking_obj = object("IMatchmaking", 34, matchmaking);
   const char *stats_150[35]; memcpy(stats_150, stats, 7 * sizeof *stats); memcpy(stats_150 + 7, stats + 10, 28 * sizeof *stats);
   stats_obj = old ? object("IStats", 35, stats_150) : object("IStats", 38, stats);
   utils_obj = object("IUtils", 10, utils); storage_obj = object("IStorage", 20, storage); apps_obj = old ? object("IApps", 4, apps_150) : object("IApps", 7, apps);
