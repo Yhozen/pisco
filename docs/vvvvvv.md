@@ -35,8 +35,8 @@ Gold's brought about 40 of the same at the same time, and one copy of each is ke
   with wide names, the screen's pixel format as `GetDIBits` describes it.
 - **The gamepad.** `xinput1_3.dll` said "no controller" to every 32-bit program. It now reads the host's first gamepad,
   as XInput does for 64-bit programs. SDL looks for controllers at its start and when Windows says that a device came,
-  so a window that asked for device notices gets `WM_DEVICECHANGE` when the host's gamepad comes or goes
-  ([Windows](spec/platforms/windows.md#dlls-and-controllers)).
+  so a window that asked for notices of every class of device, or of HID's or XInput's, gets `WM_DEVICECHANGE` when the
+  host's gamepad comes or goes ([Windows](spec/platforms/windows.md#dlls-and-controllers)).
 - **HID and SetupAPI.** They moved from the 64-bit runtime to `rt/windows/`, for both: there are no HID devices. SDL
   looked `hid.dll` up again on every frame (49,469 times in one short run) until each function it asks for was there.
 - **The user's folder** through `userenv.dll`: PhysicsFS does not start without it.

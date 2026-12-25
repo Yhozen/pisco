@@ -6,9 +6,10 @@
 // screen of 1024x768 (tools/oracle-wine/oracle.sh run), but for two answers that are Windows's as Microsoft documents
 // them: an extended key's scan code has 0xE0 above it (VK_LEFT: e04b; Wine 4b), and a message to a thread there is not
 // is ERROR_INVALID_THREAD_ID (1444; Wine 87).
-// With the argument "pad" it does one other thing: it asks for notices of HID devices for one window and of disks for
-// another, waits for a gamepad to come and to go, and prints what each window was told and what XInput 1.3 says
-// (expected-pad.txt; tests/gfx/desktop32-pad.sh is the page with the gamepad).
+// With the argument "pad" it does one other thing: it asks for notices of HID devices for two windows and of disks for
+// a third, and a gamepad comes, goes, comes and goes: once with the queue full, once with room for one window's notice
+// only, and at the end one notice is given up while its message is in the queue. It prints what each window was told and
+// what XInput 1.3 says (expected-pad.txt; tests/gfx/desktop32-pad.sh is the page with the gamepad).
 #define UNICODE
 #define _UNICODE
 #define COBJMACROS
@@ -21,31 +22,51 @@
 #include <hidsdi.h>
 #include <userenv.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 static int calls;
 static BOOL CALLBACK monitor(HMONITOR m, HDC dc, RECT *r, LPARAM p) { (void)m; (void)dc; calls++; printf("a monitor at %ld,%ld to %ld,%ld; its data 0x%lx\n", r->left, r->top, r->right, r->bottom, (long)p); return TRUE; }
-static int came, went, others; static HWND asked;
+static int came[2], went[2], others; static HWND asked[2];
 static LRESULT CALLBACK told(HWND w, UINT m, WPARAM wp, LPARAM lp) {
   if (m == WM_DEVICECHANGE && lp) {
-    DEV_BROADCAST_HDR *h = (DEV_BROADCAST_HDR *)lp;
-    if (w != asked || h->dbch_devicetype != DBT_DEVTYP_DEVICEINTERFACE) others++;
-    else if (wp == DBT_DEVICEARRIVAL) came++; else if (wp == DBT_DEVICEREMOVECOMPLETE) went++; else others++;
+    DEV_BROADCAST_HDR *h = (DEV_BROADCAST_HDR *)lp; int i = w == asked[0] ? 0 : w == asked[1] ? 1 : -1;
+    if (i < 0 || h->dbch_size < sizeof(DEV_BROADCAST_DEVICEINTERFACE_W) || h->dbch_devicetype != DBT_DEVTYP_DEVICEINTERFACE) others++;
+    else if (wp == DBT_DEVICEARRIVAL) came[i]++; else if (wp == DBT_DEVICEREMOVECOMPLETE) went[i]++; else others++;
   }
   return DefWindowProcW(w, m, wp, lp);
 }
-static void until(int *what) { MSG m; for (DWORD from = GetTickCount(); !*what && GetTickCount() - from < 20000;) { while (PeekMessageW(&m, 0, 0, 0, PM_REMOVE)) DispatchMessageW(&m); Sleep(5); } }
+static DWORD (WINAPI *get)(DWORD, void *);
+static struct { DWORD packet; WORD buttons; BYTE left, right; SHORT lx, ly, rx, ry; } st;
+// takes up to so many messages, and gives how many there were
+static int take(int most) { MSG m; int n = 0; while (n < most && PeekMessageW(&m, 0, 0, 0, PM_REMOVE)) { DispatchMessageW(&m); n++; } return n; }
+// fills the queue: how many went in
+static int fill(void) { int n = 0; SetLastError(0); while (n < 20000 && PostMessageW(asked[0], WM_APP, 0, 0)) n++; return n; }
+// waits until XInput says so, and looks at no message meanwhile
+static DWORD until(DWORD what) { DWORD e, from = GetTickCount(); while ((e = get(0, &st)) != what && GetTickCount() - from < 20000) Sleep(5); return e; }
+static void say(const char *when) { printf("%s: the first told %d came %d went, the second %d and %d; other notices %d\n", when, came[0], went[0], came[1], went[1], others); }
 static int pad(void) {
   static const GUID hid = {0x4D1E55B2, 0xF16F, 0x11CF, {0x88, 0xCB, 0x00, 0x11, 0x11, 0x00, 0x00, 0x30}}, disk = {0x53F56307, 0xB6BF, 0x11D0, {0x94, 0xF2, 0x00, 0xA0, 0xC9, 0x1E, 0xFB, 0x8B}};
   WNDCLASSW wc; memset(&wc, 0, sizeof wc); wc.lpfnWndProc = told; wc.lpszClassName = L"desktop32 pad"; wc.hInstance = GetModuleHandleW(0); RegisterClassW(&wc);
-  asked = CreateWindowExW(0, L"desktop32 pad", L"HID", WS_OVERLAPPEDWINDOW, 0, 0, 200, 100, 0, 0, 0, 0); HWND other = CreateWindowExW(0, L"desktop32 pad", L"disks", WS_OVERLAPPEDWINDOW, 0, 0, 200, 100, 0, 0, 0, 0);
-  DEV_BROADCAST_DEVICEINTERFACE_W f; memset(&f, 0, sizeof f); f.dbcc_size = sizeof f; f.dbcc_devicetype = DBT_DEVTYP_DEVICEINTERFACE;
-  f.dbcc_classguid = disk; HDEVNOTIFY d = RegisterDeviceNotificationW(other, &f, DEVICE_NOTIFY_WINDOW_HANDLE); f.dbcc_classguid = hid; HDEVNOTIFY h = RegisterDeviceNotificationW(asked, &f, DEVICE_NOTIFY_WINDOW_HANDLE);
-  HMODULE xi = LoadLibraryW(L"XInput1_3.dll"); DWORD (WINAPI *get)(DWORD, void *) = (void *)GetProcAddress(xi, "XInputGetState"), (WINAPI *key)(DWORD, DWORD, void *) = (void *)GetProcAddress(xi, "XInputGetKeystroke");
-  struct { DWORD packet; WORD buttons; BYTE left, right; SHORT lx, ly, rx, ry; } st; memset(&st, 0, sizeof st); BYTE ks[8];
-  printf("before: XInputGetState %lu, a keystroke %lu\n", get(0, &st), key(0, 0, ks)); printf("waiting\n");
-  until(&came); DWORD e = get(0, &st); printf("a gamepad came: told %d time, XInputGetState %lu, buttons 0x%x, the left stick %d %d, the right trigger %d; a keystroke %lu\n", came, e, st.buttons, st.lx, st.ly, st.right, key(0, 0, ks));
-  until(&went); printf("it went: told %d time, XInputGetState %lu; other notices %d\n", went, get(0, &st), others);
-  printf("given up: %d %d\n", UnregisterDeviceNotification(d), UnregisterDeviceNotification(h)); return 0;
+  HWND w[3]; for (int i = 0; i < 3; i++) w[i] = CreateWindowExW(0, L"desktop32 pad", L"pad", WS_OVERLAPPEDWINDOW, 0, 0, 200, 100, 0, 0, 0, 0);
+  asked[0] = w[0]; asked[1] = w[1];
+  HMODULE xi = LoadLibraryW(L"XInput1_3.dll"); get = (void *)GetProcAddress(xi, "XInputGetState");
+  DWORD (WINAPI *guids)(DWORD, GUID *, GUID *) = (void *)GetProcAddress(xi, (LPCSTR)6), (WINAPI *key)(DWORD, DWORD, void *) = (void *)GetProcAddress(xi, (LPCSTR)8);
+  DEV_BROADCAST_DEVICEINTERFACE_W f; memset(&f, 0, sizeof f); f.dbcc_size = sizeof f; f.dbcc_devicetype = DBT_DEVTYP_DEVICEINTERFACE; HDEVNOTIFY h[3];
+  for (int i = 0; i < 3; i++) { f.dbcc_classguid = i < 2 ? hid : disk; h[i] = RegisterDeviceNotificationW(w[i], &f, DEVICE_NOTIFY_WINDOW_HANDLE); }
+  GUID play = hid, record = hid, none; memset(&none, 0, sizeof none); BYTE ks[8];
+  take(20000); int n = fill(); DWORD e = GetLastError(), t = PostThreadMessageW(GetCurrentThreadId(), WM_APP, 0, 0) ? 0 : GetLastError();
+  printf("the queue is full: PostMessage %lu, PostThreadMessage %lu; XInputGetState %lu, a keystroke %lu, the headset %lu\n", e, t, get(0, &st), key(0, 0, ks), guids(0, &play, &record));
+  e = until(0); printf("a gamepad: XInputGetState %lu, buttons 0x%x, the left stick %d %d, the right trigger %d; a keystroke %lu\n", e, st.buttons, st.lx, st.ly, st.right, key(0, 0, ks));
+  e = guids(0, &play, &record); printf("its headset: %lu, none %d %d\n", e, !memcmp(&play, &none, 16), !memcmp(&record, &none, 16));
+  n = take(20000) - n; printf("messages past those posted: %d\n", n); say("it came");
+  // it goes with the queue full, room is made for one notice, and it is back before the second window's fits
+  fill(); until(1167); take(2); until(0); take(20000); say("it went and came");
+  // it goes: the first window's notice is taken, the second's is in the queue when that window gives its notice up
+  until(1167); take(1); int up = UnregisterDeviceNotification(h[1]); void *b[16]; for (int i = 0; i < 16; i++) if ((b[i] = malloc(32))) memset(b[i], 0xFF, 32);
+  for (DWORD from = GetTickCount(); GetTickCount() - from < 300; Sleep(5)) take(20000);
+  say("it went"); for (int i = 0; i < 16; i++) free(b[i]);
+  int first = UnregisterDeviceNotification(h[0]), third = UnregisterDeviceNotification(h[2]); int again = UnregisterDeviceNotification(h[1]);
+  printf("given up: %d %d %d, and once more %d\n", first, up, third, again); return 0;
 }
 int main(int argc, char **argv) {
   setvbuf(stdout, 0, _IONBF, 0); if (argc > 1 && !strcmp(argv[1], "pad")) return pad();

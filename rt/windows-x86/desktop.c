@@ -57,9 +57,10 @@ IMP(user32, SetWindowsHookExW) { imp_user32_SetWindowsHookExA(c); }
 // XInput again (SDL 2 looks at no other time). A window that asked for another class is told nothing ----
 enum { NOTICES = 8, HDEVNOTIFY0 = 0x00060000 };
 // said: the DEV_BROADCAST_DEVICEINTERFACE_W a message carries, in guest memory. A slot keeps it for good: a message still in
-// the queue when the notice is given up points at it
-static struct { u32 hwnd; int used, pads; u64 said; } notices[NOTICES];
-static pthread_mutex_t notice_lock = PTHREAD_MUTEX_INITIALIZER; static u32 pad_there;   // pad_there is written with the lock
+// the queue when the notice is given up points at it. told: whether the gamepad was there when the window was last told, so
+// that a full queue delays one window's notice and does not repeat another's
+static struct { u32 hwnd, told; int used, pads; u64 said; } notices[NOTICES];
+static pthread_mutex_t notice_lock = PTHREAD_MUTEX_INITIALIZER; static u32 pad_there, notices_behind;   // both written with the lock: the last look's gamepad, and whether a window is not told of it yet
 static const u8 hid_class[16] = {0xB2, 0x55, 0x1E, 0x4D, 0x6F, 0xF1, 0xCF, 0x11, 0x88, 0xCB, 0x00, 0x11, 0x11, 0x00, 0x00, 0x30};    // GUID_DEVINTERFACE_HID
 static const u8 xusb_class[16] = {0xE3, 0xF1, 0x87, 0xEC, 0x3B, 0xC1, 0x00, 0x41, 0xB5, 0xF7, 0x8B, 0x84, 0xD5, 0x42, 0x60, 0xCB};   // XInput's own
 // (window, DEV_BROADCAST_HDR *: size, type, reserved, then the interface's class GUID (+12); flags: a window 0, every class 4)
@@ -72,7 +73,7 @@ IMP(user32, RegisterDeviceNotificationW) {
   if (k < NOTICES) {
     u64 d = notices[k].said; if (!d) d = notices[k].said = (uptr)calloc(1, 32);
     M32(d) = 32; M32(d + 4) = 5; memcpy((void *)GP(d + 12), interface && !all ? of : hid_class, 16);   // (with an empty name)
-    notices[k].hwnd = (u32)ARG(0); notices[k].used = 1; notices[k].pads = interface && (all || !memcmp(of, hid_class, 16) || !memcmp(of, xusb_class, 16));
+    notices[k].hwnd = (u32)ARG(0); notices[k].told = pad_there; notices[k].used = 1; notices[k].pads = interface && (all || !memcmp(of, hid_class, 16) || !memcmp(of, xusb_class, 16));
   }
   pthread_mutex_unlock(&notice_lock);
   if (k < NOTICES) rt_pad_block();   // (opened: from now on the host says whether there is one)
@@ -85,14 +86,18 @@ IMP(user32, UnregisterDeviceNotification) {
 }
 void win32_look_at_devices(void) {   // user32.c, whenever it looks for messages
   if (!rt_pad_opened()) return;
-  if ((__atomic_load_n(&rt_pad_block()[18], __ATOMIC_ACQUIRE) != 0) == __atomic_load_n(&pad_there, __ATOMIC_RELAXED)) return;
-  pthread_mutex_lock(&notice_lock);   // (read again: another thread may have told of it)
   u32 there = __atomic_load_n(&rt_pad_block()[18], __ATOMIC_ACQUIRE) != 0;
-  if (there != pad_there) {
-    int told = 1;
-    for (int k = 0; told && k < NOTICES; k++) if (notices[k].used && notices[k].pads) told = win32_post(notices[k].hwnd, 0x219, there ? 0x8000 : 0x8004, (u32)notices[k].said);   // DBT_DEVICEARRIVAL, DBT_DEVICEREMOVECOMPLETE
-    if (told) { __atomic_store_n(&pad_there, there, __ATOMIC_RELAXED); if (rt_trace) rt_log("user32: the gamepad is %s", there ? "there" : "gone"); }   // (no room in the queue: at the next look)
+  if (there == __atomic_load_n(&pad_there, __ATOMIC_RELAXED) && !__atomic_load_n(&notices_behind, __ATOMIC_RELAXED)) return;
+  pthread_mutex_lock(&notice_lock);   // (read again: another thread may have told of it)
+  there = __atomic_load_n(&rt_pad_block()[18], __ATOMIC_ACQUIRE) != 0;
+  if (there != pad_there && rt_trace) rt_log("user32: the gamepad is %s", there ? "there" : "gone");
+  int behind = 0;
+  for (int k = 0; !behind && k < NOTICES; k++) {
+    if (!notices[k].used || !notices[k].pads || notices[k].told == there) continue;
+    if (win32_post(notices[k].hwnd, 0x219, there ? 0x8000 : 0x8004, (u32)notices[k].said)) notices[k].told = there;   // DBT_DEVICEARRIVAL, DBT_DEVICEREMOVECOMPLETE
+    else behind = 1;   // no room in the queue: this one and those after it at the next look
   }
+  __atomic_store_n(&pad_there, there, __ATOMIC_RELAXED); __atomic_store_n(&notices_behind, behind, __ATOMIC_RELAXED);
   pthread_mutex_unlock(&notice_lock);
 }
 

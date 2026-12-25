@@ -427,10 +427,8 @@ IMP(user32, MsgWaitForMultipleObjects) {
 static void post_message(Cpu *c) {
   u32 hwnd = (u32)ARG(0);
   if (hwnd && hwnd != 0xFFFF && !window_of(hwnd)) { SET_LAST_ERROR(1400); RET(0); return; }
-  pthread_mutex_lock(&q_lock); int full = q_tail - q_head == QUEUE; pthread_mutex_unlock(&q_lock);
-  if (!full) post(hwnd, (u32)ARG(1), (u32)ARG(2), (u32)ARG(3));   // (post takes the lock itself)
-  if (full) SET_LAST_ERROR(1816);   // ERROR_NOT_ENOUGH_QUOTA
-  RET(!full);
+  if (!post(hwnd, (u32)ARG(1), (u32)ARG(2), (u32)ARG(3))) { SET_LAST_ERROR(1816); RET(0); return; }   // ERROR_NOT_ENOUGH_QUOTA
+  RET(1);
 }
 IMP(user32, PostMessageA) { post_message(c); }
 IMP(user32, PostMessageW) { post_message(c); }
