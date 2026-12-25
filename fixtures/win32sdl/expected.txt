@@ -8,7 +8,7 @@ the screen's format: 1 1, 32 bits, compression 3, masks ff0000 00ff00 0000ff
 GetDIBits: 2 rows, 4 5 6 / 1 2 3; from the top 1 2 3 / 4 5 6
 CreateIconIndirect: 1, without a mask 0; DestroyIcon 1; pixels 1
 LoadImageW: an icon 1, a cursor 1, a kind that is none 0
-GetClassInfoW: 1, style 0x20, extra 4, procedure 1; of none 0
+GetClassInfoW: the atom 1, style 0x20, extra 4, procedure 1; of none 0
 GetWindowTextLengthW 5; EnumWindows 1 (1), stopped at the first 0 (1)
 TrackMouseEvent 1, of no window 0
 IsRectEmpty 1 0; the clipboard has text 0, its number the same twice 1; double click 500 ms; extra information 0
@@ -30,3 +30,9 @@ AttachConsole: 0 (error 6)
 SSE2 maths: 0.841470984808 0.540302305868 1.557407724655 0.523598775598 1.047197551197 1.107148717794
   2.718281828459 2.302585092994 3.000000000000 1.414213562373 1.414213562373
 OpenGL's viewport: 320 x 240; after the window became 640 x 400: 320 x 240
+CommandLineToArgvW: 4 [C:\a b\x.exe] [-level1] [-name Lo Wang] [-s3]
+CommandLineToArgvW: 2 [C:\a"b] [c d]
+CommandLineToArgvW: 3 [x y] [z] [w]
+CommandLineToArgvW: 3 [] [x] [y]
+CommandLineToArgvW: 7 [x] [a\b] [\\c] [d\e f] [g"h] [i\] [j]
+CommandLineToArgvW: 6 [x] [a"b] [c d "] ["e] [f"] [g h]
