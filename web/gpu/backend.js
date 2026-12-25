@@ -475,7 +475,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   };
   // A form of a shader (how: what its name says was done to its translation, pipelines.js): all the shader says of
   // itself but the changes. Its WGSL is its own, kept, unless `base` is given: the shader whose WGSL it is worked out from
-  const formOf = (sh, how, code, changes, base) => withModule({ digest: sh.digest, info: sh.info, types: sh.types, buffers: sh.buffers, through: sh.through, firsts: sh.firsts, aliases: sh.aliases, numbers: sh.numbers, takes: sh.takes, gives: sh.gives, reads: sh.reads, feeds: sh.feeds, stored: sh.stored, layerAt: sh.layerAt, ...changes, name: `${sh.name}|${how}` }, code, base);
+  const formOf = (sh, how, code, changes, base) => withModule({ digest: sh.digest, info: sh.info, types: sh.types, buffers: sh.buffers, through: sh.through, firsts: sh.firsts, aliases: sh.aliases, numbers: sh.numbers, takes: sh.takes, gives: sh.gives, reads: sh.reads, feeds: sh.feeds, modes: sh.modes, stored: sh.stored, layerAt: sh.layerAt, ...changes, name: `${sh.name}|${how}` }, code, base);
   // (dir: the app's folder's URL, or a function from a name in it to a URL, null when it has none: a drive.json's)
   const fileAt = async (rel) => { const u = typeof dir === 'function' ? dir(rel) : dir + rel; return u ? fetchFile(u).catch((e) => ({ ok: false, why: `the request failed: ${e.message}` })) : { ok: false, absent: true, why: 'the image has no such file' }; };
   // A shader's translation: from the page's store when it keeps one (shaderStore: what earlier runs translated here,
@@ -512,6 +512,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // (what goes from one to the other: a vertex shader's outputs, a pixel shader's inputs, their locations)
     const between = (name) => { const s = info.spirv ? null : new RegExp(`struct ${name} \\{([^}]*)\\}`).exec(code); return s ? new Set(Array.from(s[1].matchAll(/@location\((\d+)\)/g), (m) => +m[1])) : null; };
     if (info.stage === 'vertex') sh.feeds = between('VsOut'); else if (info.stage === 'pixel') sh.reads = between('PsIn');
+    // (and how each is interpolated: location -> "linear, center", as the WGSL says it)
+    const modes = (name) => { const s = info.spirv ? null : new RegExp(`struct ${name} \\{([^}]*)\\}`).exec(code); return s ? new Map(Array.from(s[1].matchAll(/@location\((\d+)\) @interpolate\(([^)]*)\) l\d+:/g), (m) => [+m[1], m[2]])) : null; };
+    sh.modes = info.stage === 'vertex' ? modes('VsOut') : info.stage === 'pixel' ? modes('PsIn') : null;
     sh.gives = info.stage === 'pixel' && !info.spirv ? new Map(Array.from(code.matchAll(/@location\((\d+)\) t\d+: vec4<(\w)32>/g), (m) => [+m[1], m[2]])) : null;   // (a pixel shader's outputs, likewise)
     sh.aliases = (sh.sampled = sampledTextures(sh)).length > device.limits.maxSampledTexturesPerShaderStage;
     return withModule(sh, () => sh.code);
@@ -645,6 +648,35 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       // (none left, nor its position: WGSL has no struct without a member)
       if (/^struct PsIn \{\s*\}/m.test(code)) code = code.replace(/^struct PsIn \{\s*\}\n/m, '').replace('fn main(i: PsIn)', 'fn main()');
       m.set(list, v = formOf(sh, `i=${list}`, () => code, { code, reads: new Set([...sh.reads].filter((l) => !list.split(',').includes(String(l)))) }));
+    }
+    return v;
+  };
+  // A vertex shader's outputs as the pixel shader it is drawn with reads them (docs/spec/shaders.md, "How an input is
+  // interpolated"): Direct3D says it in the pixel shader alone, WebGPU wants the two to say the same. And with more
+  // outputs than the device passes on, those the pixel shader does not read go.
+  // how: "<location>:<mode>,...", '' for none; the mode a letter for perspective, linear or flat, then c or s for
+  // centroid or sample, or - for an output that goes
+  const MODES = { p: 'perspective, center', pc: 'perspective, centroid', ps: 'perspective, sample', l: 'linear, center', lc: 'linear, centroid', ls: 'linear, sample', f: 'flat' };
+  const MODE_OF = Object.fromEntries(Object.entries(MODES).map(([k, v]) => [v, k]));
+  const modesFor = (vs, ps) => {
+    if (!vs.modes || (ps && !ps.modes)) return '';
+    const m = vs.readBy ??= new Map(), by = ps?.digest ?? ''; let v = m.get(by);
+    if (v === undefined) {
+      const most = device.limits.maxInterStageShaderVariables ?? 16, many = vs.modes.size > most || [...vs.modes.keys()].some((l) => l >= most), out = [];
+      for (const [at, mode] of vs.modes) { const want = ps?.modes.get(at); if (want === undefined) { if (many) out.push(`${at}:-`); } else if (want !== mode && MODE_OF[want]) out.push(`${at}:${MODE_OF[want]}`); }
+      m.set(by, v = out.join(','));
+    }
+    return v;
+  };
+  const givenAs = (sh, how) => {
+    const m = (sh.readForms ??= new Map()); let v = m.get(how);
+    if (!v) {
+      let code = sh.code; const modes = new Map(sh.modes), feeds = sh.feeds && new Set(sh.feeds);
+      for (const [at, k] of how.split(',').map((x) => x.split(':'))) {
+        if (k === '-') { code = code.replace(new RegExp(`^\\s*@location\\(${at}\\) @interpolate\\([^)]*\\) l${at}: [^\\n]*\\n`, 'm'), '').replace(new RegExp(`^\\s*o\\.l${at} = [^\\n]*\\n`, 'm'), ''); modes.delete(+at); feeds?.delete(+at); }
+        else { code = code.replace(new RegExp(`(@location\\(${at}\\) @interpolate\\()[^)]*(\\) l${at}:)`), `$1${MODES[k]}$2`); modes.set(+at, MODES[k]); }
+      }
+      m.set(how, v = formOf(sh, `m=${how}`, () => code, { code, modes, feeds }));
     }
     return v;
   };
@@ -1119,7 +1151,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const again = (waits) => Promise.all(waits).then((had) => (had.every(Boolean) ? keyed(p, k, colorFormats, depthFormat, samples, ibFormat, alias, texels, askedVs, asked, ahead) : { promise: Promise.resolve(null), pl: null })), asked = ps, askedVs = vs;
     if (ofDirect3D12(p)) { const waits = [vs, ps].filter(unplaced); if (waits.length) return again(waits.map(reload)); vs = placed(vs); if (ps) ps = placed(ps); }
     const cmp = earlyTest(p, ps, depthFormat, samples, k);   // (its depth test before it)
-    const kinds = otherKinds(ps, colorFormats), lacks = notFed(vs, ps);
+    const kinds = otherKinds(ps, colorFormats), lacks = notFed(vs, ps), read = modesFor(vs, ps);
     // (which constant buffers are read as storage buffers: once for the two shaders, kept with the vertex shader)
     let stored = null;
     if (ps && !p.spirv) { const m = vs.storedWith ??= new Map(), k2 = `${ps.name}|${shift}`; stored = m.get(k2); if (stored === undefined) m.set(k2, stored = ownLayouts.stored([vs, ps], shift)); }
@@ -1128,7 +1160,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const needs = [];
     // (the first form of a chain is made from the shader's own WGSL, each other from the one before it, which keeps its)
     if (ps && ps.code == null && (written ? !ps.storage?.has(written) || cmp : cmp || (kinds ? !ps.asKinds?.has(kinds) : lacks ? !ps.unfedForms?.has(lacks) : stored?.[1] && !ps.storedForms?.has(stored[1])))) needs.push(reload(ps));
-    if (vs.code == null && (layer && vs.layered === undefined || stored?.[0] && !(layer && vs.layered) && !vs.storedForms?.has(stored[0]))) needs.push(reload(vs));
+    if (vs.code == null && (read ? !vs.readForms?.has(read) : layer && vs.layered === undefined || stored?.[0] && !(layer && vs.layered) && !vs.storedForms?.has(stored[0]))) needs.push(reload(vs));
     if (needs.length) return again(needs);
     if (ps && alias) ps = aliased(ps, alias);
     if (written) ps = storageAs(ps, written);
@@ -1136,6 +1168,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     if (kinds) ps = outputsAs(ps, kinds);
     if (lacks) ps = unfed(ps, lacks);
     if (stored?.[1]) ps = storedConstants(ps, stored[1]);
+    if (read) vs = givenAs(vs, read);
     if (layer && layerForm(vs)) vs = layerForm(vs); else if (vs.info.layer) once(`layers|${vs.digest}`, `gpu: shader ${vs.digest} chooses the target's layer, and all it draws goes to the first: its ${layer ? 'inputs' : 'vertex buffers'} leave no place for the layer`);
     if (stored?.[0]) vs = storedConstants(vs, stored[0]);
     if (shift) ps = shifted(ps);
@@ -1246,12 +1279,13 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         sh = placed(sh);
       }
       // (until it is there: another form of it made meanwhile lets its WGSL go again)
-      while ((v.formats || v.early || v.kinds || v.lacks || v.stored || v.layered) && sh.code == null) if (!(await reload(sh))) return null;
+      while ((v.formats || v.early || v.kinds || v.lacks || v.read || v.stored || v.layered) && sh.code == null) if (!(await reload(sh))) return null;
       if (v.alias) sh = aliased(sh, v.alias);
       if (v.formats) sh = storageAs(sh, v.formats);
       if (v.early) sh = testedFirst(sh, v.early);
       if (v.kinds) sh = outputsAs(sh, v.kinds);
       if (v.lacks) sh = unfed(sh, v.lacks);
+      if (v.read) { if (!sh.modes) return undefined; sh = givenAs(sh, v.read); }
       if (v.layered) { if (!sh.info.layer || !(sh = layerForm(sh))) return undefined; }
       if (v.stored) sh = storedConstants(sh, v.stored);
       if (v.shift) sh = shifted(sh);

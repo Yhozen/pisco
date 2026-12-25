@@ -273,6 +273,17 @@ gives the position only. Direct3D 11 draws and leaves the value open; its debug 
 without the input, and reads zeros in its place. The zeros are our choice. `tests/run.sh d3d11numbers d3d11numbersgfx`
 checks it.
 
+## How an input is interpolated
+
+Direct3D says in the pixel shader alone how an input is interpolated: in perspective or not, at the pixel's centre, its
+centroid or each sample, or not at all. WebGPU wants the vertex shader's output to say the same, and makes no pipeline
+where the two differ. A translation of a vertex shader says `perspective, center` of its floats. So the host makes the
+vertex shader again for a pixel shader that reads an output in another way, with the pixel shader's.
+
+A Direct3D 11 vertex shader may have 31 outputs beside the position; WebGPU passes on 16, or what the adapter allows,
+which a host asks for (`maxInterStageShaderVariables`). Where a vertex shader has more, the same form leaves out the
+outputs that the pixel shader does not read. `tests/run.sh d3d11numbers d3d11numbersgfx` checks both.
+
 ## Volumes of blocks, and many targets
 
 A host asks its device for the feature `texture-compression-bc-sliced-3d` where the adapter has it: without it a 3D
@@ -554,10 +565,12 @@ time (`web/gpu/pipelines.js`; [rendering.md](../rendering.md#pipelines)). A reci
   `|f=<register>=<format>,...` when a storage texture it writes has another format than declared,
   `|o=<target>:<f, u or i>,...` when an output is another kind of number than its target
   ([above](#the-outputs-of-a-pixel-shader)), `|i=<location>,...` when it reads inputs that its vertex shader does not give
-  ([above](#an-input-the-vertex-shader-does-not-give)), `|l` when a vertex shader chooses the target's layer
+  ([above](#an-input-the-vertex-shader-does-not-give)), `|m=<location>:<mode>,...` when a vertex shader's outputs are
+  interpolated as its pixel shader says ([above](#how-an-input-is-interpolated)): `p` in perspective, `l` linear, `f`
+  flat, then `c` for the centroid or `s` for each sample, `-` for an output left out; `|l` when a vertex shader chooses the target's layer
   ([above](#a-layer-of-the-target)), and `|c=<register>,...` when constant buffers of its are read as
   storage buffers, in a vertex shader too ([rendering.md](../rendering.md#constants)). The order is `b`, `a`, `f`, `e`,
-  `o`, `i`, `l`, `c`, `s`.
+  `o`, `i`, `m`, `l`, `c`, `s`.
 - The lines are most used first, then first met first. A host keeps at most 16,384. In a record of several runs,
   `first` is the lowest any of them had. A host that makes the pipelines ahead may take them in any order; the page
   makes those met first first (`first`).

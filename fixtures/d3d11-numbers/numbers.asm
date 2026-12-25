@@ -203,3 +203,134 @@ mov o0.y, v2.x
 add o0.z, v3.y, l(3.0)
 add o0.w, r0.x, l(4.0)
 ret
+
+// a triangle over the whole target, its corners at depths w of 1, 2 and 3, made of the vertex's number; 31 outputs beside
+// the position, more than WebGPU passes on. The second corner has 1 in the first, second and fourth, the others 0
+vs_5_0
+in  v0.x SV_VertexID 0
+out o0.xyzw SV_Position 0
+out o1.x TEXCOORD 0
+out o2.x TEXCOORD 1
+out o3.x TEXCOORD 2
+out o4.x TEXCOORD 3
+out o5.x TEXCOORD 4
+out o6.x TEXCOORD 5
+out o7.x TEXCOORD 6
+out o8.x TEXCOORD 7
+out o9.x TEXCOORD 8
+out o10.x TEXCOORD 9
+out o11.x TEXCOORD 10
+out o12.x TEXCOORD 11
+out o13.x TEXCOORD 12
+out o14.x TEXCOORD 13
+out o15.x TEXCOORD 14
+out o16.x TEXCOORD 15
+out o17.x TEXCOORD 16
+out o18.x TEXCOORD 17
+out o19.x TEXCOORD 18
+out o20.x TEXCOORD 19
+out o21.x TEXCOORD 20
+out o22.x TEXCOORD 21
+out o23.x TEXCOORD 22
+out o24.x TEXCOORD 23
+out o25.x TEXCOORD 24
+out o26.x TEXCOORD 25
+out o27.x TEXCOORD 26
+out o28.x TEXCOORD 27
+out o29.x TEXCOORD 28
+out o30.x TEXCOORD 29
+out o31.x TEXCOORD 30
+dcl_input_sgv v0.x, vertex_id
+dcl_output_siv o0.xyzw, position
+dcl_output o1.x
+dcl_output o2.x
+dcl_output o3.x
+dcl_output o4.x
+dcl_output o5.x
+dcl_output o6.x
+dcl_output o7.x
+dcl_output o8.x
+dcl_output o9.x
+dcl_output o10.x
+dcl_output o11.x
+dcl_output o12.x
+dcl_output o13.x
+dcl_output o14.x
+dcl_output o15.x
+dcl_output o16.x
+dcl_output o17.x
+dcl_output o18.x
+dcl_output o19.x
+dcl_output o20.x
+dcl_output o21.x
+dcl_output o22.x
+dcl_output o23.x
+dcl_output o24.x
+dcl_output o25.x
+dcl_output o26.x
+dcl_output o27.x
+dcl_output o28.x
+dcl_output o29.x
+dcl_output o30.x
+dcl_output o31.x
+dcl_temps 2
+utof r0.x, v0.x
+eq r0.yz, r0.xxxx, l(0.0, 1.0, 2.0, 0.0)
+and r0.yz, r0.yyzy, l(0x3f800000, 0x3f800000, 0x3f800000, 0x3f800000)
+add r0.w, r0.x, l(1.0)
+mad r1.x, r0.z, l(4.0), l(-1.0)
+mad r1.y, r0.y, l(4.0), l(-1.0)
+mul o0.xy, r1.xyxx, r0.wwww
+mul o0.z, r0.w, l(0.5)
+mov o0.w, r0.w
+mov o1.x, r0.y
+mov o2.x, r0.y
+add o3.x, r0.x, l(5.0)
+mov o4.x, r0.y
+mov o5.x, l(5.0)
+mov o6.x, l(6.0)
+mov o7.x, l(7.0)
+mov o8.x, l(8.0)
+mov o9.x, l(9.0)
+mov o10.x, l(10.0)
+mov o11.x, l(11.0)
+mov o12.x, l(12.0)
+mov o13.x, l(13.0)
+mov o14.x, l(14.0)
+mov o15.x, l(15.0)
+mov o16.x, l(16.0)
+mov o17.x, l(17.0)
+mov o18.x, l(18.0)
+mov o19.x, l(19.0)
+mov o20.x, l(20.0)
+mov o21.x, l(21.0)
+mov o22.x, l(22.0)
+mov o23.x, l(23.0)
+mov o24.x, l(24.0)
+mov o25.x, l(25.0)
+mov o26.x, l(26.0)
+mov o27.x, l(27.0)
+mov o28.x, l(28.0)
+mov o29.x, l(29.0)
+mov o30.x, l(30.0)
+mov o31.x, l(31.0)
+ret
+
+// its first four outputs, each interpolated in another way
+ps_5_0
+in  v0.xyzw SV_Position 0
+in  v1.x TEXCOORD 0
+in  v2.x TEXCOORD 1
+in  v3.x TEXCOORD 2
+in  v4.x TEXCOORD 3
+out o0.xyzw SV_Target 0
+dcl_input_ps linear noperspective v1.x
+dcl_input_ps linear centroid v2.x
+dcl_input_ps constant v3.x
+dcl_input_ps linear noperspective centroid v4.x
+dcl_output o0.xyzw
+mov o0.x, v1.x
+mov o0.y, v2.x
+mov o0.z, v3.x
+mov o0.w, v4.x
+ret
