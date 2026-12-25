@@ -1,0 +1,93 @@
+# SteamWorld Dig (2026-12-25)
+
+The Windows version of SteamWorld Dig (Image & Form, 2013), as Steam ships it: 32-bit, version 1.10b, on
+`base/windows-x86:1`. It is the first app here that draws with OpenGL 2: shaders in GLSL, into textures. It starts,
+plays its first mine to the pickaxe and digs, in headless Chrome, with its sound checked in Node. Nobody has played it
+by hand yet. The game's files, logs and screenshots stay outside the repository: this page holds names and counts
+only.
+
+## Build
+
+```sh
+target/release/pisco build recipes/steamworld-dig --input game="<Steam>/steamapps/common/SteamWorld Dig" --input redist=<folder>
+target/release/pisco run out/images/steamworld-dig
+target/release/pisco open out/images/steamworld-dig
+```
+
+- **The game** is the installed folder, all of it, pinned by the digest of its files. Another version is refused: the
+  recipe names places in this one's code. A game Steam has installed here is found without `--input game=`.
+- **`redist`** is a folder with Microsoft's `msvcp100.dll` and `msvcr100.dll` (Visual C++ 2010, 32-bit), which Steam
+  installs apart from the game. They are lifted with it.
+- The image is 104 MB: 81 MB are the game's files, 26 MB the module.
+
+## The program
+
+| | |
+|---|---|
+| `SteamWorldDig.exe` | 3,138,560 bytes, Visual C++ 2010, linked in September 2014, sha256 `cd180f99...69e5e54e`; 692,023 instructions |
+| Beside it | `SDL2.dll` (the window, the keyboard, the pads), `OpenAL32.dll` (OpenAL Soft: the sound), `steam_api.dll` |
+| Lifted | 36,440 functions of six images, 1.2 million instructions; 310 are not lifted (none was reached) |
+| Data | `BundlePC`: 73 MB of PNG, OGG, WAV, XML and text, and 11 GLSL shaders |
+
+The game asks for OpenGL 2.1 through GLEW, and does not start without framebuffer objects. It has no Direct3D path.
+[`[quirks] opengl = "2.1"`](spec/recipe.md) says so: without it the base answers 1.1, as the earlier games were
+measured with.
+
+**Steam** is not there, and nothing here says it is: `steam_api.dll` finds no client, `SteamAPI_Init` fails, and the
+game goes on by itself. Nobody is signed in; there are no achievements and no leaderboards.
+
+## What was missing
+
+- **OpenGL 2.1** ([the platform's page](spec/platforms/windows.md#opengl)): GLSL as WGSL (`gl_glsl.c`), programs,
+  uniforms and attributes, framebuffer objects, blend equations, generated levels, and texels packed in 16 and 32
+  bits. The game links 7 programs. A frame of its first mine is 43 draws in 9 passes, 8 of them into textures or back
+  from one: its light and its bloom.
+- **What SDL 2 asks of Windows**: 29 functions of user32, gdi32, shell32 and kernel32 (window classes, display modes,
+  icons, raw input), and DirectInput 8 as a COM class.
+- **The picture's shape**: the game takes the desktop's size, and the base's desktop is 4:3. The recipe writes the
+  game's own setting (`Screen.FullscreenSize`, 1280x720) into its settings file. A size chosen in the game stays.
+
+### Four functions the lifter did not find
+
+The game stopped in its first mine at a function that was not lifted. The lifter finds functions called through a
+table by reading the bytes at the address: if they do not decode as code, there is no function. This one ends in a
+call that does not return, and its switch's table is right behind the call. The table's bytes were read as code, and
+the function was turned down.
+
+`LIFTER_DEBUG=1` lists the addresses turned down. Of those in the six images, four are functions: three of the game's
+(`0x4aaa00`, `0x4e8e60`, `0x50e180`), and `_except_handler4` in `msvcr100.dll`. The recipe names them (`[code]
+entries`).
+
+Not done: the same in the lifter. It would find such functions in every app, and lift every app again: a change of its
+own, through the speed gate.
+
+## Checked
+
+- **In headless Chrome** (WebGPU on SwiftShader), strict: the menu, the options, the intro, a new game, the pause menu,
+  and the session `first-mine.json`: the first dialogues, over the platforms, the pickaxe taken, two blocks dug. No
+  WebGPU error and no draw left out. Each step was read from its picture: a session of keys ends with status 0
+  wherever the player got to, and the first one written had fallen off a platform.
+- **In Node**, strict, on the host's clock and with no GPU: a new game into the mine, walking and jumping, every record
+  consistent and no call unanswered. In the mine it makes about 240 frames a second on 4 cores, so the game's own code
+  takes about 4 ms of a frame. *Exit* in the menu ends the program with status 0.
+- **The speed in Chrome** here is 5 to 6 frames a second at 1280x720 and 15 to 17 at 640x360: a graphics card done in
+  software. No real one was measured.
+- **Against Wine** 11.22 (Mesa's software OpenGL, 1280x720), the same line of the first dialogue: 95.2 % of the values
+  within 2 of 255, 2.2 % more than 8 apart. All of those are what moves: the speaker breathes, the lamps flicker.
+- **Sound**: the menu's music, recorded from the mixer in Node, is the game's `menu.ogg` in every second of it
+  (correlation 0.98 to 0.999), with no gap over 23 s.
+- **OpenGL by itself**: `tests/run.sh opengl` draws with each new part in a program of our own and reads the pixels
+  back; `tests/run.sh glglsl32` translates shaders of our own, and any given to `tests/gfx/gl-glsl-x86.sh`. The game's 11
+  shaders pass it.
+
+The recipe has two sessions, `menu.json` and `first-mine.json`. The second is for `SW_CLOCK=33333`: its jumps are timed
+for 30 frames a second. In Node a virtual clock runs ahead of the thread that loads the level, so the host's clock is
+the one to use there.
+
+## Not done
+
+- Played by hand: on a real graphics card, past the first mine, with the town's shops and the bosses.
+- A saved game continued. The game writes none in its first mine (under Wine too), and no session gets further yet. The
+  profile and the settings it does write are kept.
+- **A gamepad.** The game knows many, but the 32-bit base answers that none is connected.
+- Sound in Chrome was not recorded; in Node only the menu's music was compared.

@@ -7,6 +7,7 @@
 // to both, and a string a message carries is the caller's own pointer, passed on as it came.
 #include "win32.h"
 #include "../input.h"
+#include "../vfs.h"
 
 enum { WM_CREATE = 1, WM_DESTROY = 2, WM_MOVE = 3, WM_SIZE = 5, WM_ACTIVATE = 6, WM_SETFOCUS = 7, WM_PAINT = 0xF, WM_CLOSE = 0x10, WM_QUIT = 0x12,
        WM_ERASEBKGND = 0x14, WM_SHOWWINDOW = 0x18, WM_ACTIVATEAPP = 0x1C, WM_GETMINMAXINFO = 0x24, WM_WINDOWPOSCHANGING = 0x46,
@@ -88,6 +89,16 @@ static void class_info(Cpu *c, int wide) {
 }
 IMP(user32, GetClassInfoExA) { class_info(c, 0); }
 IMP(user32, GetClassInfoExW) { class_info(c, 1); }
+// (instance, class, WNDCLASS *): the same without the size before it and the small icon after it
+static void class_info_old(Cpu *c, int wide) {
+  WndClass *k = class_named(ARG(1), wide); u64 p = ARG(2);
+  if (!k || !p) { SET_LAST_ERROR(1411); RET(0); return; }
+  M32(p) = k->style; M32(p + 4) = k->proc; M32(p + 8) = 0; M32(p + 12) = k->wnd_extra; M32(p + 16) = k->instance;
+  M32(p + 20) = k->icon; M32(p + 24) = k->cursor; M32(p + 28) = k->brush; M32(p + 32) = 0; M32(p + 36) = (u32)ARG(1);
+  RET(k->atom);
+}
+IMP(user32, GetClassInfoA) { class_info_old(c, 0); }
+IMP(user32, GetClassInfoW) { class_info_old(c, 1); }
 
 // CreateWindowExA(exstyle, class, title, style, x, y, w, h, parent, menu, instance, param). The window procedure
 // sees WM_GETMINMAXINFO, WM_NCCREATE, WM_NCCALCSIZE and WM_CREATE before the call returns, as on Windows.
@@ -501,6 +512,29 @@ IMP(user32, MapVirtualKeyA) {
   if (type == 2) { int s = input_scan_of_vk(code); u32 ch = s < 0 ? 0 : input_char_of((u32)s, 0, 0); RET(ch >= 'a' && ch <= 'z' ? ch - 32 : ch); return; }
   RET(0);
 }
+IMP(user32, MapVirtualKeyW) { imp_user32_MapVirtualKeyA(c); }   // (a character is the same number in both for a US keyboard)
+// (BYTE[256]): each virtual key's state, 0x80 when it is down (the toggles' low bits are not kept)
+IMP(user32, GetKeyboardState) {
+  if (!ARG(0)) { SET_LAST_ERROR(998); RET(0); return; }   // ERROR_NOACCESS
+  pump_input(); const u8 *k = input_keys(), *b = input_mouse_buttons(); u8 *out = (u8 *)GP(ARG(0)); memset(out, 0, 256);
+  for (u32 scan = 0; scan < 256; scan++) if (k[scan]) { u32 vk = input_vk_of_scan(scan); if (vk) out[vk] = out[message_vk(scan)] = 0x80; }   // VK_LSHIFT and VK_SHIFT
+  for (u32 i = 0; i < 5; i++) if (b[i]) out[i < 2 ? i + 1 : i + 2] = 0x80;   // VK_LBUTTON 1, RBUTTON 2, MBUTTON 4, XBUTTON1 5, XBUTTON2 6
+  RET(1);
+}
+// (virtual key, scan code, BYTE[256] key state, buffer, its size, flags): the character the key makes with that
+// state's Shift, Ctrl and Caps Lock (a US keyboard: no dead keys); 1 when there is one, else 0, as for a key going up
+// (the scan code's 0x8000): the 64-bit runtime's (rt/windows-x64/desktop.c)
+IMP(user32, ToUnicode) {
+  u32 vk = (u32)ARG(0) & 0xFF; u64 to = ARG(3); s32 n = (s32)ARG(4);
+  int scan = input_scan_of_vk(vk == 0x10 ? 0xA0 : vk == 0x11 ? 0xA2 : vk == 0x12 ? 0xA4 : vk);
+  if (scan < 0 || ((u32)ARG(1) & 0x8000) || !ARG(2) || n <= 0) { RET(0); return; }
+  const u8 *ks = (const u8 *)GP(ARG(2));
+  int shift = (ks[0x10] | ks[0xA0] | ks[0xA1]) & 0x80, ctrl = (ks[0x11] | ks[0xA2] | ks[0xA3]) & 0x80;
+  if ((ks[0x14] & 1) && vk >= 'A' && vk <= 'Z') shift = !shift;   // Caps Lock: letters only
+  u32 ch = input_char_of((u32)scan, shift != 0, ctrl != 0); if (!ch) { RET(0); return; }
+  M16(to) = (u16)ch; if (n > 1) M16(to + 2) = 0;
+  RET(1);
+}
 // (key): bit 15 while the key (or mouse button) is down now; bit 0 (pressed since the last call) is not kept
 IMP(user32, GetAsyncKeyState) {
   pump_input(); u32 vk = (u32)ARG(0) & 0xFF;
@@ -570,6 +604,7 @@ IMP(user32, FindWindowExA) { RET(find_window((u32)ARG(0), (u32)ARG(1), ARG(2), A
 IMP(user32, FindWindowExW) { RET(find_window((u32)ARG(0), (u32)ARG(1), ARG(2), ARG(3), 1)); }
 IMP(user32, GetWindowTextA) { Window *w = window_of(ARG(0)); u32 cap = (u32)ARG(2); if (!w || !cap) { RET(0); return; } snprintf(GSTR(ARG(1)), cap, "%s", w->title); RET(strlen(GSTR(ARG(1)))); }
 IMP(user32, GetWindowTextW) { Window *w = window_of(ARG(0)); u32 cap = (u32)ARG(2), n = 0; if (!w || !cap) { RET(0); return; } for (; n + 1 < cap && w->title[n]; n++) M16(ARG(1) + 2 * n) = (u8)w->title[n]; M16(ARG(1) + 2 * n) = 0; RET(n); }
+IMP(user32, GetWindowTextLengthW) { Window *w = window_of(ARG(0)); if (!w) SET_LAST_ERROR(1400); RET(w ? strlen(w->title) : 0); }
 IMP(user32, SetWindowTextW) { Window *w = window_of(ARG(0)); if (!w) { RET(0); return; } narrow(w->title, sizeof w->title, ARG(1)); if (rt_trace) rt_log("window title \"%s\"", w->title); RET(1); }
 IMP(user32, SetWindowTextA) { Window *w = window_of(ARG(0)); if (!w) { RET(0); return; } snprintf(w->title, sizeof w->title, "%s", ARG(1) ? GSTR(ARG(1)) : ""); if (rt_trace) rt_log("window title \"%s\"", w->title); RET(1); }
 // (RECT *, style, menu): the window's rectangle around that client area, so that CreateWindowEx with it makes that
@@ -627,6 +662,35 @@ IMP(user32, ChangeDisplaySettingsA) { // (DEVMODEA * or 0 for the registry's mod
   if (rt_trace) rt_log("display mode %dx%d", SCREEN_W, SCREEN_H);
   RET(0);
 }
+// The same in UTF-16: DEVMODEW, 220 bytes: dmSize at 68, dmFields 72, dmBitsPerPel 168, dmPelsWidth 172, dmPelsHeight
+// 176, dmDisplayFrequency 184. run.display's size is a mode too, the last, when it is none of the others (as
+// DXGI's list of modes has it: docs/spec/platforms/windows.md)
+static int display_mode(u32 i, u32 *w, u32 *h) {
+  enum { MODES = sizeof modes / sizeof modes[0] };
+  if (i < MODES) { *w = modes[i][0]; *h = modes[i][1]; return 1; }
+  if (i > MODES || !rt_display_w) return 0;
+  for (u32 k = 0; k < MODES; k++) if (modes[k][0] == rt_display_w && modes[k][1] == rt_display_h) return 0;
+  *w = (u32)rt_display_w; *h = (u32)rt_display_h; return 1;
+}
+IMP(user32, EnumDisplaySettingsW) {
+  u32 i = (u32)ARG(1), w = (u32)SCREEN_W, h = (u32)SCREEN_H; u64 d = ARG(2);
+  if (i < 0xFFFFFFFEu && !display_mode(i, &w, &h)) { RET(0); return; }
+  memset((void *)GP(d), 0, 220); const char *name = "PISCO WebGPU display"; for (u32 k = 0; name[k]; k++) M16(d + 2 * k) = (u8)name[k];
+  M16(d + 68) = 220; M32(d + 72) = 0x40000 | 0x80000 | 0x100000 | 0x400000; M32(d + 168) = 32; M32(d + 172) = w; M32(d + 176) = h; M32(d + 184) = 60;
+  RET(1);
+}
+// (device, DEVMODEW * or 0 for the registry's mode, window, flags, parameter): CDS_TEST (2) changes nothing. A mode the
+// list does not have is DISP_CHANGE_BADMODE (-2)
+IMP(user32, ChangeDisplaySettingsExW) {
+  u64 d = ARG(1); u32 w = 1024, h = 768, flags = (u32)ARG(3);
+  if (d) {
+    u32 fields = M32(d + 72), mw, mh; w = fields & 0x80000 ? M32(d + 172) : (u32)SCREEN_W; h = fields & 0x100000 ? M32(d + 176) : (u32)SCREEN_H;
+    int known = w == (u32)SCREEN_W && h == (u32)SCREEN_H; for (u32 i = 0; !known && display_mode(i, &mw, &mh); i++) known = mw == w && mh == h;
+    if (!known) { RET((u32)-2); return; }
+  }
+  if (!(flags & 2)) { SCREEN_W = (s32)w; SCREEN_H = (s32)h; if (rt_trace) rt_log("display mode %dx%d", SCREEN_W, SCREEN_H); }
+  RET(0);
+}
 IMP(user32, SystemParametersInfoA) { // (action, uint, pointer, flags): what is asked is answered with nothing set
   u32 a = (u32)ARG(0); u64 p = ARG(2);
   if (a == 3 && p) { M32(p) = 6; M32(p + 4) = 10; M32(p + 8) = 1; }   // SPI_GETMOUSE: thresholds and acceleration
@@ -645,6 +709,8 @@ IMP(user32, CloseClipboard) { RET(1); }
 IMP(user32, EmptyClipboard) { RET(1); }
 IMP(user32, GetClipboardData) { RET(0); }
 IMP(user32, SetClipboardData) { RET(ARG(1)); }
+IMP(user32, IsClipboardFormatAvailable) { RET(0); }
+IMP(user32, GetClipboardSequenceNumber) { RET(1); }   // it never changes
 // ---- device contexts: a window's is its handle with the DC bit (gdi32 draws into it) ----
 IMP(user32, GetDC) { RET(window_of(ARG(0)) || !ARG(0) ? 0x01000000u | ((u32)ARG(0) & 0xFFFFFF) : 0); }
 IMP(user32, ReleaseDC) { RET(1); }
@@ -711,6 +777,44 @@ IMP(user32, EnumDisplayDevicesA) {
 }
 // (cursor): the cursor before. Its shape is not drawn: the page shows its own pointer, or none under Pointer Lock
 IMP(user32, SetCursor) { static u32 cursor; u32 old = cursor; cursor = (u32)ARG(0); RET(old); }
+// ---- icons and cursors an app makes: handles nothing draws, as LoadIcon's and LoadCursor's ----
+IMP(user32, CreateIconFromResource) { if (!ARG(0) || !ARG(1)) { SET_LAST_ERROR(87); RET(0); return; } RET(ARG(2) ? 0x0002FFFFu : 0x0003FFFFu); }   // (its bits, their size, icon or cursor, version)
+IMP(user32, CreateIconIndirect) { u64 i = ARG(0); if (!i || !M32(i + 12)) { SET_LAST_ERROR(87); RET(0); return; } RET(M32(i) ? 0x0002FFFFu : 0x0003FFFFu); }   // (ICONINFO *: icon or cursor, the hot spot, the mask (+12), the colours)
+IMP(user32, DestroyIcon) { RET(1); }
+// (instance, name, IMAGE_BITMAP 0 / ICON 1 / CURSOR 2, width, height, LR_* flags): the handle LoadIcon, LoadCursor and
+// LoadBitmap give; from a file (LR_LOADFROMFILE) only when the file is there (else ERROR_FILE_NOT_FOUND), and no bitmap
+IMP(user32, LoadImageW) {
+  u32 type = (u32)ARG(2), id = ARG(1) < 0x10000 ? (u32)ARG(1) : 0xFFFF;
+  if (((u32)ARG(5) & 0x10) && ARG(1)) {
+    char *n = rt_narrow(GWSTR(ARG(1))); u64 size; u32 k = vfs_stat(n, &size); free(n);
+    if (k != 1) { SET_LAST_ERROR(2); RET(0); return; }
+    if (type == 0) { static int told; if (!told++) rt_log("user32: LoadImageW: a bitmap from a file is not made here"); SET_LAST_ERROR(120); RET(0); return; }
+  }
+  RET((type == 1 ? 0x00020000u : type == 2 ? 0x00030000u : 0x00040000u) + id);
+}
+// (TRACKMOUSEEVENT *, 16 bytes: size, TME_* flags, window, time): the cursor never leaves the page's canvas for the app,
+// so no WM_MOUSELEAVE comes
+IMP(user32, TrackMouseEvent) {
+  u64 t = ARG(0); if (!t || M32(t) != 16) { SET_LAST_ERROR(87); RET(0); return; }
+  if (M32(t + 4) & 0x40000000u) { M32(t + 4) = 0; M32(t + 8) = 0; M32(t + 12) = 0; RET(1); return; }   // TME_QUERY: nothing is tracked
+  RET(window_of(M32(t + 8)) != 0);
+}
+// (window, region or 0, redraw): the page shows a window's whole rectangle
+IMP(user32, SetWindowRgn) { if (!window_of(ARG(0))) { SET_LAST_ERROR(1400); RET(0); return; } RET(!ARG(1) || gdi_region_taken((u32)ARG(1))); }
+// Devices that come and go: none does, so nothing is ever said to the window that asked
+IMP(user32, RegisterDeviceNotificationW) { RET(0x00060004u); }
+IMP(user32, UnregisterDeviceNotification) { RET(1); }
+// (thread, message, wParam, lParam): there is one queue, the thread's that reads messages
+IMP(user32, PostThreadMessageA) { post(0, (u32)ARG(1), (u32)ARG(2), (u32)ARG(3)); RET(1); }
+// The raw input devices (RAWINPUTDEVICELIST, 8 bytes: the device, its type): the mouse and the keyboard, as the 64-bit
+// runtime's. (list or 0, &count, its size)
+IMP(user32, GetRawInputDeviceList) {
+  u64 list = ARG(0), count = ARG(1);
+  if ((u32)ARG(2) != 8 || !count) { SET_LAST_ERROR(87); RET(~0u); return; }
+  if (!list) { M32(count) = 2; RET(0); return; }
+  if (M32(count) < 2) { M32(count) = 2; SET_LAST_ERROR(122); RET(~0u); return; }   // ERROR_INSUFFICIENT_BUFFER
+  M32(list) = 0x10041; M32(list + 4) = 0; M32(list + 8) = 0x10043; M32(list + 12) = 1; RET(2);
+}
 IMP(user32, MessageBeep) { RET(1); }   // no sound is made for it
 // the same in UTF-16 (DISPLAY_DEVICEW: 840 bytes, the name at 4, the description at 68, the flags at 324, the id at 328)
 IMP(user32, EnumDisplayDevicesW) {

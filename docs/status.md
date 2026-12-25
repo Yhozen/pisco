@@ -7,7 +7,7 @@ apps, its own next steps and its own goal:
 |---|---|---|---|
 | [Xbox Series](#xbox-series) | Doom as a console app, XCL's console test app (50/50) | D3D12.X shaders from RDNA2 code | Minecraft, the Xbox Series build |
 | [Windows x64](#windows-x64) | Stockfish 19, SimpleTriangleDesktop, SimplePBR; Desire, logo to ending, in Node and headless Chrome | ezEngine's Asteroids played (EZ3) | desktop D3D12 titles |
-| [Windows x86](#windows-x86) | Narbacular Drop, playable; Tag: The Power of Paint, played through level 3; Prey (2006), played by hand from its first level into the Sphere; Grand Theft Auto: San Andreas, played by hand in its first streets | Tag's later levels; MOHAA played by hand on a real GPU; Prey's later levels against Wine's | 32-bit Direct3D 9 games of the 2000s |
+| [Windows x86](#windows-x86) | Narbacular Drop, playable; Tag: The Power of Paint, played through level 3; Prey (2006), played by hand from its first level into the Sphere; Grand Theft Auto: San Andreas, played by hand in its first streets; SteamWorld Dig (2013), its first mine by a session of keys | Tag's later levels; MOHAA played by hand on a real GPU; Prey's later levels against Wine's | 32-bit Direct3D 9 games of the 2000s |
 | [Linux x64](#linux-x64) | fastfetch 2.71.0; neofetch 7.1.0 (bash, busybox); cowsay 3.8.4 (perl) | threads, signals, writes | statically linked command-line programs |
 | [PS5](ps5.md) | the raymarching tech demo (CPU-drawn, AVX2): its three scenes, pad and music in the browser | more system functions, a GPU (AGC) app | PS5 homebrew |
 | [DOS](daggerfall.md) | Daggerfall through character creation and into Privateer's Hold in Node and headless Chrome, with digital effects and FM music | saving and loading in the page | 32-bit DOS extender apps |
@@ -30,6 +30,7 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | prey-demo | windows-x86 | builds (locked; its menu and first level run; against Wine by eye only) | Wine | `preydemo` |
 | prey | windows-x86 | builds (locked; its key dialog and first levels run; the first level's view beside Wine's) | Wine | `prey` |
 | gta-san-andreas | windows-x86 | builds (played by hand on a real GPU, through its menu into the first streets; a session of scripted keys, `recipes/gta-san-andreas/sessions/start.json`, run by hand: no step runs it, and nothing is compared with Wine's yet) | none yet | none yet |
+| steamworld-dig | windows-x86 | builds (its first mine, by a session of scripted keys, run by hand in Node and headless Chrome; one view beside Wine's; no step runs it) | Wine | none yet |
 | bioshock-remastered | windows-x86 | builds (its code, from an installed folder; its image not yet made by `pisco build`) | none yet | `bioshock` |
 | hello64 | windows-x64 | starts | Wine | `images` |
 | simple-triangle-desktop | windows-x64 | starts | Wine | `st` |
@@ -365,7 +366,7 @@ loads itself and Miles Sound System 6.1c beside it ([mohaa.md](mohaa.md)). What 
   sides, and copies of the window into a texture. `tests/gfx/opengl.sh` draws with each in a program of our own and
   reads the pixels back in Chrome: the ones OpenGL's rules give. Not yet: lighting, display lists; vertices kept on
   the GPU ([prey-demo.md](prey-demo.md#not-done)).
-- **OpenGL 2.1**, for an app whose recipe asks for it (`[quirks] opengl = "2.1"`):
+- **OpenGL 2.1**, for an app whose recipe asks for it (`[quirks] opengl = "2.1"`; [SteamWorld Dig](steamworld-dig.md)):
   GLSL 1.10 and 1.20 as WGSL (`gl_glsl.c`, every stage validated by naga in `tests/gfx/gl-glsl-x86.sh`), programs with
   their uniforms and attributes (`opengl21.c`), framebuffer objects, blend equations, generated levels, texels packed
   in 16 and 32 bits. `tests/gfx/opengl.sh` reads their pixels too. What is not done is on

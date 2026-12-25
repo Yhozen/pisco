@@ -39,3 +39,7 @@ IMP(shell32, SHGetFolderPathW) {
   for (size_t i = 0; i <= strlen(f); i++) M16(ARG(4) + 2 * i) = (u8)f[i];
   RET(0);
 }
+// (window, path[MAX_PATH], CSIDL, create): the older question for the same folders: TRUE, or FALSE for one not known here
+IMP(shell32, SHGetSpecialFolderPathA) { const char *f = ARG(1) ? folder_made((u32)ARG(2)) : 0; if (f) strcpy(GSTR(ARG(1)), f); RET(f != 0); }
+// ---- files dropped on a window: the page passes none on, so no WM_DROPFILES comes ----
+IMP(shell32, DragAcceptFiles) {}   // (window, accept)

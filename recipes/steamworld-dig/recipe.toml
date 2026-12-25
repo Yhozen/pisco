@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The recipe for SteamWorld Dig (2013, Image & Form; the PC version 1.10b as Steam ships it, 32-bit, SDL 2, OpenGL 2
+# with GLSL, OpenAL Soft): `pisco build recipes/steamworld-dig --input game=<folder> --input redist=<folder>`
+# makes its image (docs/images.md). What is known of the game on PISCO: docs/steamworld-dig.md.
+schema = 1
+name = "steamworld-dig"
+from = "base/windows-x86:1"
+# loaded at run time, so the census does not see them: dsound by OpenAL Soft (LoadLibrary), dinput8 by SDL (COM)
+libraries = ["opengl32", "dsound", "dinput8"]
+
+[about]
+display_name = "SteamWorld Dig"
+version = "1.10b"
+revision = 1
+notes = "It runs as on a PC without Steam: nobody is signed in, no achievements, no leaderboards."
+
+[[input]]
+# the person's own installed game: never stored in the repository, nor in any image that leaves the machine
+id = "game"
+kind = "folder"
+file = "SteamWorld Dig"
+sha256 = "8f879bf9ee374c3fa4011bf93a769c0878f2cfe3cf593a3f864dcde69a9da8bc"
+where = "Steam: the installed game's folder, steamapps/common/SteamWorld Dig (Windows, version 1.10b)"
+steam = { app = 252410 }
+
+[[input]]
+# Microsoft's C and C++ runtime the exe and OpenAL32.dll are built against (Visual C++ 2010), which Steam installs
+# from its own redistributables: beside the exe, lifted with it
+id = "redist"
+kind = "folder"
+file = "REDIST"
+files = ["msvcp100.dll", "msvcr100.dll"]
+unpinned = "Microsoft's x86 Visual C++ 2010 redistributable: any version of it"
+where = "the user's copy: pisco build --input redist=<folder> (or the environment variable REDIST)"
+
+[[extract]]
+kind = "folder"
+input = "game"
+app = 'C:\Program Files\SteamWorld Dig'
+
+[[extract]]
+kind = "copy"
+input = "redist"
+to = 'C:\Program Files\SteamWorld Dig'
+
+[run]
+exe = 'C:\Program Files\SteamWorld Dig\SteamWorldDig.exe'
+display = "1280x720@60"
+
+[files]
+# the game's own setting: full screen at run.display's size. Its default is the desktop's, which is 4:3 here
+'C:\Documents and Settings\player\My Documents\My Games\SteamWorld Dig\settings.xml' = """
+<?xml version="1.0"?>
+<Settings>
+	<Setting Key="Screen.FullscreenSize" Value="1280,720" />
+</Settings>
+"""
+
+[code]
+# function starts the lifter's discovery turns down: three of the exe's that end in a call that does not return, with
+# their switch's table right behind it, which read as code is none; and msvcr100.dll's _except_handler4 (0x78b2b65a as
+# linked, 10.0's), behind a text that decodes as code into its first byte. The scan that found them, and that there are
+# no more: docs/steamworld-dig.md
+entries = [0x4aaa00, 0x4e8e60, 0x50e180, 0x88b65a]
+
+[quirks]
+opengl = "2.1"   # it asks for OpenGL 2.1 (GLEW) and draws with GLSL programs into framebuffer objects
+
+[hints.pisco]
+split = 16

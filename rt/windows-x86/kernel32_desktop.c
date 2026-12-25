@@ -306,3 +306,6 @@ IMP(kernel32, WinExec) { rt_log("kernel32: WinExec \"%s\": other programs are no
 IMP(kernel32, CreateProcessA) { rt_log("kernel32: CreateProcess \"%s\": other programs are not started", ARG(1) ? GSTR(ARG(1)) : ARG(0) ? GSTR(ARG(0)) : ""); SET_LAST_ERROR(2); RET(0); }
 IMP(shell32, ShellExecuteA) { rt_log("shell32: ShellExecute %s \"%s\": other programs are not started", ARG(1) ? GSTR(ARG(1)) : "open", ARG(2) ? GSTR(ARG(2)) : ""); RET(2); }
 IMP(kernel32, FatalAppExitA) { rt_fatal("FatalAppExit: %s", ARG(1) ? GSTR(ARG(1)) : ""); }
+// ---- named pipes: there is no other process to talk to, so none is made ----
+// (name, open mode, pipe mode, instances, out size, in size, timeout, security): INVALID_HANDLE_VALUE, ERROR_NOT_SUPPORTED
+IMP(kernel32, CreateNamedPipeA) { SET_LAST_ERROR(50); RET(0xFFFFFFFFu); }

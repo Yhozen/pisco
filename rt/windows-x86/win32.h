@@ -11,6 +11,7 @@ void win32_screen_size(s32 *width, s32 *height);
 int gdi_fill_rect(u32 hdc, const s32 *rect, u32 brush);
 // gdi32.c: a brush of a system colour (GetSysColorBrush), which lives as long as the process
 u32 gdi_system_brush(u32 color);
+int gdi_region_taken(u32 region);   // gdi32.c: SetWindowRgn has it: 1, or 0 for no region
 
 #include "../input.h"
 

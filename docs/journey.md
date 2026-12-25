@@ -549,6 +549,20 @@ programs passes naga had given it none without an alpha test, because a zero byt
 that names a file twice emptied the file in the user's own folder, through a link. And the draws read each array again
 for every use: a frame made like a level's took 5.9 ms of the app's thread, 1.2 after.
 
+### 3.44 SteamWorld Dig, and OpenGL 2.1 (2026-12-25)
+
+SteamWorld Dig (2013) is a small game in its files and asks for a lot: SDL 2, OpenAL Soft, and OpenGL 2.1 with GLSL
+into framebuffer objects ([steamworld-dig.md](steamworld-dig.md)). The runtime told every app OpenGL 1.1, and an app
+that is told more takes another path, so 2.1 is a recipe's option and the earlier games are told what they were.
+
+Its first mine stopped at a function the lifter had turned down: it ends in a call that does not return, and the bytes
+behind the call are a table. The log of what was turned down, read against the disassembly, gave three more like it
+before the game met them.
+
+The test program of our own found what the game did not show. A uniform that a shader declares and never reads was
+said to be there; by OpenGL's rules it is not. The expected line had been written by hand from the rules, before the
+first run.
+
 ### What we took out: the lifted Linux and Android (2026-12-21)
 
 The machine of 3.30 grew to K17: a disk, a network, programs lifted when they first ran, snapshots, a demo image. ART
