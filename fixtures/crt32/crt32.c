@@ -38,7 +38,7 @@ static char buf[512];
 static void d1(const char *name, double v) { sprintf(buf, "%s %.15g\n", name, v); out(buf); }
 // A switch's table in the code section, right after code of another function that ends in a call that does not return (as
 // a landing pad ends in _Unwind_Resume), and a function right after the table that only a pointer in data names. What
-// is read past that call is the table. The cases are where their addresses (01 10 40 00, 09 10 40 00, ...) read as
+// is read past that call is the table. The cases are where their addresses (01 10 40 00, 09 10 40 00, ...; 01 11 40 00 the second time) read as
 // instructions, two entries at a time; the last of an odd number takes the next function's first two bytes
 // (twice: the function of the switch named only by a pointer too, and one that is called)
 #define TABLE(n) \
