@@ -66,17 +66,6 @@ static void load(const ModuleDef *m) {
   }
 }
 
-// the app's folder: its exe's in an image (SW_EXE, web/image.mjs), else the one Daggerfall is installed in
-const char *dos_folder(void) {
-  static char dir[80]; static int done;
-  if (!done) {
-    const char *e = getenv("SW_EXE"), *last = e && e[0] && e[1] == ':' ? strrchr(e, '\\') : 0;
-    if (last && last - e - 2 < (int)sizeof dir) { size_t n = (size_t)(last - e - 2); for (size_t i = 0; i < n; i++) dir[i] = (char)(e[2 + i] >= 'a' && e[2 + i] <= 'z' ? e[2 + i] - 32 : e[2 + i]); }
-    else strcpy(dir, "\\DAGGER");
-    done = 1;
-  }
-  return dir;
-}
 void dos_low_memory(int argc, char **argv) {
   memset((void *)GP(0), 0, 0x500);
   // the interrupt table: each real-mode vector points at an iret in the BIOS's segment
@@ -100,9 +89,10 @@ void dos_low_memory(int argc, char **argv) {
   if (n > 126) n = 126;
   M8(p + 0x80) = (u8)n; memcpy((void *)GP(p + 0x81), line, n); M8(p + 0x81 + n) = 0x0D;
   // the environment, then a count of 1 and the program's full name
-  static const char env[] = "COMSPEC=C:\\COMMAND.COM\0PATH=C:\\;C:\\DOS\0PROMPT=$P$G\0DOS4G=QUIET\0BLASTER=A220 I5 D1 H5 T6\0\0";
+  static const char env[] = "COMSPEC=C:\\COMMAND.COM\0PATH=C:\\;C:\\DOS\0PROMPT=$P$G\0DOS4G=QUIET\0BLASTER=";
   u32 e = ENV_LINEAR;
-  memcpy((void *)GP(e), env, sizeof env - 2); e += sizeof env - 2;
+  memcpy((void *)GP(e), env, sizeof env - 1); e += sizeof env - 1;
+  strcpy((char *)GP(e), dos_blaster()); e += (u32)strlen(dos_blaster()) + 1;
   for (const char *v = getenv("SW_DOS_ENV"); v && *v;) {   // the recipe's own (run.env): NAME=value, one a line
     size_t l = strcspn(v, "\n");
     if (e + l > ENV_LINEAR + 1024) { rt_log("dos: the environment is full"); break; }
@@ -131,12 +121,12 @@ int main(int argc, char **argv) {
   if (d16_present()) d16_start(&cpu, argc, argv);
   load(m);
   dos_smc_init();
+  dos_files_init();   // (the app's folder and the sound card: the environment says both)
+  dos_sb_init();
   dos_low_memory(argc, argv);
   Cpu *c = &cpu;
   dos_seg_init(c);
   dos_irq_init();
-  dos_files_init();
-  dos_sb_init();
   dos_vga_set_mode(3);
   R[RSP] = rt_dos_stack;
   c->fcw = 0x037F; c->mxcsr = 0x1F80; c->eflags = 0x202;

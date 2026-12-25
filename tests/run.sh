@@ -196,6 +196,7 @@
 #            which must end the app with the address it called
 #   memgrow  fixtures/memgrow (at 64 and 32 bits): eight threads take 4,000 blocks of the C heap; then four take 4,800
 #            blocks while four take 1,600 regions: no piece lies on another, every byte written is still there. Then
+#            regions of a few pages and larger ones over the same places, each zero to its last byte, and
 #            3,000 small regions, half of them let go and taken again: zero, side by side, in the places let go. Three
 #            runs each, and three at wasm64 where its C library is (docs/memory.md)
 #            Then fixtures/memgrow/note.c: a thread that is held while others add more memory than the reserve
@@ -212,6 +213,12 @@
 #            SP1 its version lines must say 6.1.7601.
 #            And high.exe, linked at 0x10900000 as BioShock Remastered's exe is: its regions and heap blocks must lie
 #            in the 257 MiB below the image as well as above it, none on it (fixtures/win32api/expected-high.txt)
+#   win32sdl fixtures/win32sdl, a 32-bit program (llvm-mingw) that calls what SDL 2 asks of Windows before the first
+#            frame (docs/shadow-warrior.md): display modes, cursors and icons from bits, a window's class and title,
+#            .ini files, a UUID as text, the C runtime's descriptors and searches, the maths Visual C++ calls with SSE2
+#            registers, a window with OpenGL that changes its size. What it prints in Node, strict, must be
+#            fixtures/win32sdl/expected.txt (Windows' documented answers, checked by hand; the lines that do not depend on
+#            the PC are compared with Windows' own: .github/workflows/answers-windows.yml)
 #   win64api fixtures/win64api, a 64-bit program (llvm-mingw) that calls the Windows functions Rise of the Tomb
 #            Raider's start needed (docs/rise-of-the-tomb-raider.md): the version of Windows wherever it is told
 #            (GetVersionEx, GetVersion, RtlGetVersion, the PEB, VerifyVersionInfo in both forms, and the registry values the base
@@ -270,7 +277,10 @@
 #            the Tomb Raider's start needed: descriptors that share a file (_dup2), stderr reopened (freopen),
 #            _sprintf_p, _strlwr, swscanf, _beginthread, _access, _rmdir of a folder that holds a file, wcstok_s, _mbspbrk, _wcsnicmp, _wcsupr, _fdtest, _fdsign, strtold, set_terminate and terminate; its lines must be
 #            fixtures/ucrt/start.txt (the documentation's answers, checked by hand; not run under Wine)
-#   dos      two small LE programs in Node: a jump and fall-through into a separate lifted entry preserve the flags
+#   dos      small LE programs in Node: a jump and fall-through into a separate lifted entry preserve the flags; a
+#            program that writes over its own code (a count, a ModRM byte, a field through a register) runs what it
+#            wrote, jumps to evenly spaced cases, keeps the interrupt flag through popfd, has a stack with a base and
+#            calls a copy it made of a routine; four that make an instruction that was not lifted stop there
 #   dos16    tests/dos16.sh: a 16-bit real-mode program of our own in Node: dropped return addresses, an operand and a
 #            routine it writes as it runs, the clock's interrupt, the retrace, expanded memory, the recipe's environment
 #   atari2600  tests/atari2600.sh: an Atari 2600 cartridge of our own (8 KB, E0 bank switching), made by the test,
@@ -281,8 +291,8 @@
 #   linux    fixtures/linux-hello, a Linux x86-64 program statically linked with musl (tools/setup-toolchain.sh musl;
 #            skipped without it): what it prints of its C library must be what it prints when run here, on Linux,
 #            and what it prints of the machine must be the machine rt/linux-x64/ describes (expected.txt). Then
-#            fixtures/linux-proc (fork, pipes, execve, a script, wait4, a longjmp across a fork; no process given more
-#            than 128 MiB) must print what it
+#            fixtures/linux-proc (fork, pipes, execve, a script, wait4, a longjmp across a fork, a fork with 40,000 blocks
+#            allocated; no process given more than the 64 MiB it starts with and its stack's 8) must print what it
 #            prints run here. Then fixtures/linux-files, as an image: two names that differ by case, links, a script
 #            without its executable bit, as on this machine
 #   neofetch neofetch (docs/neofetch.md), when tools/build-neofetch.sh has built its root into out/neofetch: its image
@@ -394,6 +404,10 @@
 #            ~/games/arena/ARENA) and its ACD.EXE is Steam's 1.07: built by pisco build, its config the spec's, and the
 #            session first-dungeon (a new game, the first cell, its gate, a fight) played twice, strict, on the virtual
 #            clock: every checkpoint, music notes, and two logs that are the same
+#   nam      NAM from its recipe (recipes/nam), when Steam's NAM folder is there (NAM, default ~/games/nam/NAM): built
+#            by pisco build, its config the spec's, and its session (the intro, a new game, the first level: walking,
+#            firing, the mouse, saving, loading, quitting) played twice by pisco run on the virtual clock: the program
+#            ends with code 0, its checkpoints at the frames recorded in recipes/nam/traces/base-camp.txt, both logs the same
 #   nd       Narbacular Drop, when the installed game is there (ND: its folder; default: the oracle's prefix):
 #            built with its recipe and run in strict mode. Its calls until it asks for Direct3D 9 must be the
 #            ones it makes under Wine (recipes/narbacular-drop/traces/start.txt). Then the menu-to-level session
@@ -432,6 +446,10 @@
 #            and the glyph pixels' differences are printed
 #   ndgfx    tests/gfx/nd.sh: Narbacular Drop's session in headless Chrome, drawn (WebGPU on SwiftShader): a PNG at
 #            every checkpoint, and the still screens close to the oracle's screenshots when those are there (minutes)
+#   steam    tests/steam.sh: a game that asks Steam at its start (docs/spec/host.md#steam): fixtures/steam, whose image names
+#            Steam's app 1, which is no game: no in Node and in pisco open's page (Chrome); its lines after a yes, from a
+#            stand-in in a copy of the hosts; what only looks like a yes is a no; the local server's question. Skipped
+#            without llvm-mingw
 #   galaxy   tests/galaxy.sh: a GOG Galaxy installer (BIOSHOCK_SETUP: BioShock Remastered's, its .bin files beside it)
 #            read by pisco's innosetup into a folder outside the repository, and removed: its 916 files' MD5s,
 #            sizes and paths, its peak memory under 100 MB; then the Visual C++ runtimes out of its two Burn bundles
@@ -472,6 +490,10 @@
 #            in Node, strict: Galaxy's sign-in fails as without a client, Tobii finds no tracker, the Direct3D 11
 #            device and its swap chain are made, and ROTTR_FRAMES frames are shown (default 900): the first function
 #            nothing answers fails it (5 minutes)
+#   crimsonland  tests/gfx/crimsonland.sh: Crimsonland (Windows x64, Direct3D 11) from the user's installed game
+#            (CRIMSONLAND_DIR): its code, four images, lifted and compiled with its recipe's choices, then its session
+#            played in Node, strict: the title, the menu, the quests and the first quest, Steam not found, the profile
+#            saved, a handful of pipelines (4 minutes)
 #   preydemo tests/gfx/prey.sh prey-demo: the demo of Prey (Windows x86, id Tech 4: OpenGL with ARB programs) from the
 #            user's download (PREY_DEMO), in Node, strict, on the virtual clock: from the start to the main menu, drawn
 #            to the end, every record consistent (the first build: half an hour and more)
@@ -540,6 +562,7 @@
 #            SW_D3D11_STATS=1: expected-<program>.txt's lines, no write not reported, the buffers' guest memory and the
 #            GPU buffers the page would make at most 24 MiB each for cbs, offs and moves, 128 for dyn, 32 for stays,
 #            no wait for the GPU in a frame but for stays and clears
+#            (stays: at most 80 in its 4 frames, 279 when a buffer had two slots at most)
 #   d3d11cbsgfx  the same in headless Chrome (WebGPU): every cell of the frame read back right, its checksum; for offs
 #            the pipelines with a layout of their own, few bind groups, the draws left out. offs and moves again
 #            with --late: drawn while 16 lists' bytes are still to come home. Not a default step
@@ -559,7 +582,8 @@
 #   belowroot  tests/below-root.sh: a Windows program that lies below its game's root folder and reads the folders
 #            beside it by names that climb there, run from that folder without an image (SW_ROOT), on
 #            fixtures/below-root: in Node twice (what it kept is found again), at another place on the drive and as an
-#            image with SW_CWD; and in headless Chrome twice, when it is there
+#            image whose recipe takes folders by their names and a file out of an archive that is an input of its own,
+#            and says the folder the program starts in; and in headless Chrome, twice and the image, when it is there
 #   filewaits  tests/file-waits.sh: an app's threads use files while one thread's read waits for the disk or the server,
 #            600 ms each time: no other call waits for it, four reads by one handle go on together, and a file closed,
 #            renamed, deleted or written while it is read is read well; in Node and, with Chrome, in the page
@@ -618,7 +642,7 @@
 #            blending into R32_FLOAT, R16_FLOAT, R32G32_FLOAT and R32G32B32A32_FLOAT targets; draws while another
 #            thread lets go of buffers; draws of patches, left out and counted; an R11G11B10_FLOAT target drawn and blended into, its levels made,
 #            one resolved, one cleared through an unordered access view; a vertex shader that reads 11 storage buffers,
-#            one as a uniform one, also with no pixel shader and a target bound; depth clipping off and on; five targets of 40 bytes a pixel; constant buffers one after another at one address. Strict in Node: fixtures/d3d11-draws/expected.txt's lines but the GPU's, 24
+#            one through a texture (views of whole rows of it and parts of them, written between reads), also with no pixel shader and a target bound; depth clipping off and on; five targets of 40 bytes a pixel; constant buffers one after another at one address. Strict in Node: fixtures/d3d11-draws/expected.txt's lines but the GPU's, 24
 #            shaders translated, no record inconsistent (a draw with no pipeline state in its list is one)
 #   d3d11drawsgfx  the same in headless Chrome (WebGPU): all the lines (its targets read back), no WebGPU error, no
 #            draw skipped but those of patches and of a view too large; then again without float32-blendable (the page's without=). GPU=host: on the machine's
@@ -718,8 +742,9 @@
 #            104 shaders translated, and the null back end's count of 400 different pipelines
 #   d3d11pipesgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): the frame read back, 400
 #            pipelines made, most asked for ahead of their draws, none skipped; then a second run with the page's
-#            storage kept (the record warmed up, the shaders from the page's store, the same frame), and one of an
-#            image pisco build made from a recipe with [shaders] pipelines and pipeline_wait (both read by the page)
+#            storage kept (the record warmed up, the shaders from the page's store, the same frame), a third with
+#            the store emptied (foresight compiles the record's pixel shaders), and one of an image
+#            pisco build made from a recipe with [shaders] pipelines and pipeline_wait (both read by the page)
 #            measurements are expected-pools.txt's for both, drawn on the immediate context and from deferred
 #            contexts' lists. Not a default step
 #   gpureplay tests/gfx/gpu-replay.sh: GPU captures (SW_GPU_CAPTURE, web/gpu/capture.js) of 3 frames of
@@ -813,7 +838,7 @@
 #   rawinput tests/rawinput.sh: fixtures/rawinput (raw input as ezEngine reads it) in Node, strict, playing its
 #            session: each key and mouse event as WM_INPUT and as the legacy message (and TranslateMessage's
 #            WM_CHAR), then with RIDEV_NOLEGACY and
-#            the mouse removed; what it prints fixtures/rawinput/expected.txt, twice
+#            the mouse removed; what it prints fixtures/rawinput/expected.txt, twice. Then once as a 32-bit program
 #   steer    tests/steer.sh: the same program kept open in headless Chrome (tools/run-chrome.mjs with STEER=1) and
 #            steered from outside with tools/steer.mjs: a key, relative mouse motion, a click, a screenshot, an
 #            expression; tools/where.mjs samples its threads
@@ -871,7 +896,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard steps build layout gen pagebuild spec store bigapp bigfile servecache pagereads node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput steer chromeends clockthreads threadsend waits slots regions ioport polls dos dos16 atari2600 atari800xl linux avx ffp glffp glarb opengl sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx vulkan picture d3d9pixels belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard steps build layout gen pagebuild spec store steam bigapp bigfile servecache pagereads node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win32sdl win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput steer chromeends clockthreads threadsend waits slots regions ioport polls dos atari2600 atari800xl linux avx ffp glffp glarb opengl sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx vulkan picture d3d9pixels belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -952,8 +977,8 @@ win32() {
   echo "cxx32: $pass passed (C++ exceptions of a 32-bit llvm-mingw program)"; [ "$pass" = 7 ] || { tail -3 <<<"$out"; ok=1; }
   tools/build-app.sh out/mmx/mmx.exe out/mmx/wasm > out/mmx.build.log 2>&1 || { echo "mmx: build failed (out/mmx.build.log)"; return 1; }
   SW_STRICT=1 node web/run-node.mjs out/mmx/wasm/app.wasm out/mmx/mmx.exe > out/mmx/got.txt 2>&1
-  if cmp -s out/mmx/got.txt fixtures/mmx/expected.txt; then echo "mmx: $(wc -l < fixtures/mmx/expected.txt) lines (MMX, and SSE on MMX registers) equal what it prints under Wine"
-  else echo "mmx: differs from what it prints under Wine (< ours, > Wine):"; diff out/mmx/got.txt fixtures/mmx/expected.txt | head -12; ok=1; fi
+  if cmp -s out/mmx/got.txt fixtures/mmx/expected.txt; then echo "mmx: $(wc -l < fixtures/mmx/expected.txt) lines (MMX, and SSE and SSSE3 on MMX registers) equal what it prints under Wine and on a real CPU"
+  else echo "mmx: differs from what it prints under Wine and on a real CPU (< ours, > theirs):"; diff out/mmx/got.txt fixtures/mmx/expected.txt | head -12; ok=1; fi
   tools/build-app.sh out/crt32/crt32.exe out/crt32/wasm > out/crt32.build.log 2>&1 || { echo "crt32: build failed (out/crt32.build.log)"; return 1; }
   SW_STRICT=1 node web/run-node.mjs out/crt32/wasm/app.wasm out/crt32/crt32.exe > out/crt32/got.txt 2>&1
   if cmp -s out/crt32/got.txt fixtures/crt32/expected.txt; then echo "crt32: $(wc -l < fixtures/crt32/expected.txt) lines (msvcrt.dll maths and printf, SList) equal what it prints under Wine"
@@ -1050,6 +1075,15 @@ win32api() {
   SW_STRICT=1 timeout 120 node web/run-node.mjs $d/high/app.wasm $d/high.exe > $d/got-high.txt 2>&1
   if cmp -s $d/got-high.txt fixtures/win32api/expected-high.txt; then echo "win32api: linked at 0x10900000, its regions and heap blocks lie below the image and above it, none on it, every byte right; blocks grown while other threads take some keep their sizes, as one that cannot grow does"
   else echo "win32api: linked high, differs from fixtures/win32api/expected-high.txt (< ours, > expected):"; diff $d/got-high.txt fixtures/win32api/expected-high.txt | head -12; return 1; fi
+}
+win32sdl() {
+  local d=out/win32sdl
+  fixtures/win32sdl/build.sh $d > $d.log 2>&1 || { echo "win32sdl: does not compile ($d.log)"; return 1; }
+  BASE=windows-x86 tools/build-app.sh $d/win32sdl.exe $d/wasm > $d/build.log 2>&1 || { echo "win32sdl: build failed ($d/build.log)"; return 1; }
+  # (its lines alone: what the runtime says is on stderr)
+  SW_STRICT=1 SW_CLOCK=16667 timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/win32sdl.exe > $d/got.txt 2> $d/got.log || { echo "win32sdl: ended with $? ($d/got.log): $(tail -1 $d/got.log)"; return 1; }
+  if cmp -s $d/got.txt fixtures/win32sdl/expected.txt; then echo "win32sdl: $(wc -l < fixtures/win32sdl/expected.txt | tr -d ' ') lines (display modes, icons from bits, a window's class, .ini files, SSE2 maths, a GL window that changes its size) as Windows documents them"
+  else echo "win32sdl: differs from fixtures/win32sdl/expected.txt (< ours, > expected):"; diff $d/got.txt fixtures/win32sdl/expected.txt | head -12; return 1; fi
 }
 # fixtures/seh32 (exceptions of 32-bit Windows programs): seh.exe and eh.exe built for the C runtime DLL $2, lifted
 # in $1 (with the DLLs put there, if any) and run; what they print must be expected-*.txt, and each way to end must
@@ -1224,10 +1258,11 @@ linux() {
   rm -f $p/memories.txt
   MEMORIES=$p/memories.txt SW_STRICT=1 SW_ROOT=$p/root SW_EXE=/bin/proc timeout 120 node --require ./tests/memories.cjs web/run-node.mjs $p/root/bin/proc.wasm $p/root/bin/proc /bin/script > $p/got.txt 2>&1
   cmp -s $p/got.txt $p/native.txt || { echo "linux-proc differs from its run on this machine (< ours, > native):"; diff $p/got.txt $p/native.txt | head -12; return 1; }
-  # a fork copies its process's memory whole, so what the runtime adds ahead of its use is paid for in each (docs/memory.md)
+  # a fork copies its process's memory whole, so what the runtime adds ahead of its use is paid for in each, and the page
+  # gives an ended process's memory only to one of just its size (docs/memory.md): all fit in 64 MiB and the stack's 8
   local copies most; copies=$(wc -l < $p/memories.txt); most=$(sort -n $p/memories.txt | tail -1)
-  [ "$copies" -ge 4 ] && [ "$most" -le 128 ] || { echo "linux-proc: $copies memories made, the largest of $most MiB; at least 4 expected, none above 128 MiB ($p/memories.txt)"; return 1; }
-  echo "linux-proc: $(wc -l < $p/native.txt) lines (fork, pipes, execve, a script, wait4, longjmp) equal its run on this machine; $copies memories, $most MiB at most"
+  [ "$copies" -ge 4 ] && [ "$most" = 72 ] || { echo "linux-proc: $copies memories made, the largest of $most MiB; at least 4 expected, the largest of 72 MiB ($p/memories.txt)"; return 1; }
+  echo "linux-proc: $(wc -l < $p/native.txt) lines (fork, pipes, execve, a script, wait4, longjmp, a fork with many blocks) equal its run on this machine; $copies memories, $most MiB at most"
   # a Linux drive (docs/spec/image.md#files): names by case, links, executable bits, in an image built by pisco
   local f=out/linux-files
   MUSL=$MUSL fixtures/linux-files/build.sh $f/root > /dev/null || { echo "linux-files: does not compile"; return 1; }
@@ -1442,6 +1477,18 @@ arena() {
   cmp -s $d/run1.log $d/run2.log || { echo "two runs of the session differ: $d/run1.log, $d/run2.log"; return 1; }
   echo "a new game to the first rat: $(grep -o 'session done: .*' $d/run1.log), twice the same"
 }
+nam() {
+  local d=out/nam-image want=recipes/nam/traces/base-camp.txt k
+  image_of nam $d --input folder="$NAM" || return 1
+  rm -rf $d/saves.1 $d/saves.2
+  for k in 1 2; do SW_CLOCK=16667 timeout 900 target/release/pisco run $d/image --session recipes/nam/sessions/base-camp.json --saves $d/saves.$k > $d/run.$k.log 2>&1 & done; wait
+  grep -q 'the program ends (int 21h 4Ch, code 0)' $d/run.1.log || { echo "the game did not reach its own end ($d/run.1.log)"; tail -3 $d/run.1.log | cut -c1-300; return 1; }
+  grep '^pisco: checkpoint ' $d/run.1.log | sed 's/^pisco: //' > $d/checkpoints.txt
+  diff <(grep -v '^#' $want) $d/checkpoints.txt > $d/checkpoints.diff || { echo "the session's checkpoints are not the recorded ones (< $want, > this run):"; head -6 $d/checkpoints.diff; return 1; }
+  cmp -s $d/run.1.log $d/run.2.log || { echo "two runs of the session differ: $d/run.1.log, $d/run.2.log"; return 1; }
+  [ -s $d/saves.1/game0.sav ] || [ -n "$(find $d/saves.1 -name game0.sav -size +0)" ] || { echo "no saved game in $d/saves.1"; return 1; }
+  echo "session: $(wc -l < $d/checkpoints.txt) checkpoints as recorded, a game saved and loaded, the game's own end; two runs give the same log"
+}
 nd() {
   RECIPE=recipes/narbacular-drop/recipe.toml SPLIT=16 OPT=-O1 tools/build-app.sh "$ND/Narbacular Drop.exe" out/nd > out/nd.build.log 2>&1 || { echo "build failed (out/nd.build.log)"; return 1; }
   # start-up, every call traced: a session of one empty step ends the run when the first frame has been presented
@@ -1508,6 +1555,7 @@ SF_ZIP=${SF_ZIP:-$HOME/untrusted/stockfish19/stockfish-windows-x86-64-universal.
 PS5_ZIP=${PS5_ZIP:-out/ps5-raymarch/raymarch-techdemo-1.4.zip}
 DAGGER=${DAGGER:-$HOME/games/daggerfall/DAGGER}
 ARENA=${ARENA:-$HOME/games/arena/ARENA}
+NAM=${NAM:-$HOME/games/nam/NAM}
 VC110=${VC110:-$HOME/games/vc110}
 for s in ${*:-$default}; do case $s in
   guard)  LINES_SHOWN=2 step guard guard ;;
@@ -1551,6 +1599,7 @@ for s in ${*:-$default}; do case $s in
   calls)  if [ -x "$MINGW/bin/i686-w64-mingw32-clang++" ]; then step calls calls; else echo "skip  calls: no llvm-mingw in MINGW=$MINGW"; fi ;;
   memgrow) if [ -d "$MINGW" ]; then step memgrow memgrow; else echo "skip  memgrow: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   win32)  LINES_SHOWN=6 step win32 win32 ;;
+  win32sdl) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then step win32sdl win32sdl; else echo "skip  win32sdl: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   win32api) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then LINES_SHOWN=3 step win32api win32api; else echo "skip  win32api: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   win64)  step win64 win64 ;;
   seh32)  if [ -x "$MINGW/bin/clang" ] && [ -x "$MINGW/bin/lld-link" ]; then LINES_SHOWN=3 step seh32 seh32; else echo "skip  seh32: no llvm-mingw in MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
@@ -1586,6 +1635,7 @@ for s in ${*:-$default}; do case $s in
   ps5raymarch) if [ -f "$PS5_ZIP" ]; then step ps5raymarch ps5raymarch; else echo "skip  ps5raymarch: no v1.4 zip at PS5_ZIP=$PS5_ZIP (tools/build-ps5-raymarch.sh downloads it)"; fi ;;
   daggerfall) if [ -f "$DAGGER/FALL.EXE" ]; then step daggerfall daggerfall; else echo "skip  daggerfall: no FALL.EXE in DAGGER=$DAGGER (Steam's DAGGER folder)"; fi ;;
   arena) if [ -f "$ARENA/ACD.EXE" ]; then step arena arena; else echo "skip  arena: no ACD.EXE in ARENA=$ARENA (Steam's ARENA folder)"; fi ;;
+  nam)    if [ -f "$NAM/NAM.EXE" ]; then step nam nam; else echo "skip  nam: no NAM.EXE in NAM=$NAM (Steam's NAM folder)"; fi ;;
   nd)     if [ -f "$ND/Narbacular Drop.exe" ]; then LINES_SHOWN=3 step nd nd; else echo "skip  nd: the game is not installed (ND=$ND)"; fi ;;
   ffp)    if command -v naga > /dev/null; then step ffp tests/gfx/d3d9-ffp.sh; else echo "skip  ffp: naga is not installed (tools/setup-toolchain.sh naga)"; fi ;;
   dxbc)   if [ ! -f "${EZ_ZIP:-$HOME/games/ezEngine.Release.26.9.0.zip}" ]; then echo "skip  dxbc: no ezEngine release at EZ_ZIP=${EZ_ZIP:-$HOME/games/ezEngine.Release.26.9.0.zip}"
@@ -1612,6 +1662,7 @@ for s in ${*:-$default}; do case $s in
   d3dx)   if [ -f "$D3DX_DLL" ]; then step d3dx d3dx; else echo "skip  d3dx: no d3dx9_35.dll in D3DX_DLL=$D3DX_DLL (Tag's installer has one)"; fi ;;
   ndgfx)  if [ -f "$ND/Narbacular Drop.exe" ]; then LINES_SHOWN=16 ND=$ND step ndgfx tests/gfx/nd.sh; else echo "skip  ndgfx: the game is not installed (ND=$ND)"; fi ;;
   ndplay) if [ -f "$ND/Narbacular Drop.exe" ]; then LINES_SHOWN=16 ND=$ND step ndplay tests/gfx/ndplay.sh; else echo "skip  ndplay: the game is not installed (ND=$ND)"; fi ;;
+  steam)  if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then LINES_SHOWN=3 MINGW=$MINGW step steam tests/steam.sh; else echo "skip  steam: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   galaxy) if can galaxy tests/galaxy.sh; then LINES_SHOWN=5 step galaxy tests/galaxy.sh; fi ;;
   tag)    if [ -f "${TAG_SETUP:-$HOME/games/Tag_setup.exe}" ]; then LINES_SHOWN=10 step tag tests/gfx/tag.sh; else echo "skip  tag: no installer at TAG_SETUP=${TAG_SETUP:-$HOME/games/Tag_setup.exe}"; fi ;;
   tagplay) if [ -f out/img-tag/index.json ]; then LINES_SHOWN=4 step tagplay tests/gfx/tagplay.sh; else echo "skip  tagplay: out/img-tag is not built (the tag step builds it)"; fi ;;
@@ -1626,6 +1677,7 @@ for s in ${*:-$default}; do case $s in
           else LINES_SHOWN=3 step pbr tests/gfx/pbr.sh; fi ;;
   images) LINES_SHOWN=9 step images tests/images.sh ;;
   bioshock) if [ -f "${BIOSHOCK_DIR:-$HOME/games/bioshock-remastered}/Build/Final/BioshockHD.exe" ]; then LINES_SHOWN=3 step bioshock tests/gfx/bioshock.sh; else echo "skip  bioshock: no installed game at BIOSHOCK_DIR=${BIOSHOCK_DIR:-$HOME/games/bioshock-remastered}"; fi ;;
+  crimsonland) if [ -f "${CRIMSONLAND_DIR:-$HOME/games/crimsonland}/Crimsonland.exe" ]; then step crimsonland tests/gfx/crimsonland.sh; else echo "skip  crimsonland: no installed game at CRIMSONLAND_DIR=${CRIMSONLAND_DIR:-$HOME/games/crimsonland}"; fi ;;
   rottr) if [ -f "${ROTTR_DIR:-$HOME/games/rise-of-the-tomb-raider}/ROTTR.exe" ]; then step rottr tests/gfx/rottr.sh; else echo "skip  rottr: no installed game at ROTTR_DIR=${ROTTR_DIR:-$HOME/games/rise-of-the-tomb-raider}"; fi ;;
   sottr) if [ -f "${SOTTR_DIR:-$HOME/games/shadow-of-the-tomb-raider}/SOTTR.exe" ]; then step sottr tests/gfx/sottr.sh; else echo "skip  sottr: no installed game at SOTTR_DIR=${SOTTR_DIR:-$HOME/games/shadow-of-the-tomb-raider}"; fi ;;
   mohaa)  if [ -f "${MOHAA_ZIP:-$HOME/games/mohaaspdemo.zip}" ]; then LINES_SHOWN=4 step mohaa tests/gfx/mohaa.sh; else echo "skip  mohaa: no download at MOHAA_ZIP=${MOHAA_ZIP:-$HOME/games/mohaaspdemo.zip}"; fi ;;

@@ -84,6 +84,10 @@ s/^id = "installer"/ids = "installer"/|ids is not a key of \[input\]
 s/^where = /wher = /|wher is not a key of \[input\]
 s/^app = /ap = /|ap is not a key of \[extract\]
 s/^kind = "cab"/kind = "cabinet"/|kind = "cabinet"
+s/^kind = "cab"/&\ninput = "installer"/|say exactly one of from
+/^from = 'C:/d|say exactly one of from
+s/^display = "1024x768"/&\ncwd = "gameroot"/|run.cwd: a folder of C:
+s#^display = "1024x768"#&\ncwd = 'C:\\\\G/..'#|run.cwd: a folder of C:
 s/^to = 'C:.WINDOWS.system32'/too = 'C:\\WINDOWS'/|too is not a key of \[extract\]
 s/^display = /dispay = /|dispay is not a key of \[run\]
 s/^features = \["fpu"/feature = ["fpu"/|feature is not a key of \[cpu\]
@@ -118,6 +122,9 @@ s/^where = .*/&\nsteam = { app = 1, manifest = "12" }/|manifest is a depot's
 s/^where = .*/&\nsteam = { app = 1, depot = 2, manifest = 12 }/|a string of digits
 s/^where = .*/&\nsteam = { app = 1, path = "..\/x" }/|below the app's folder
 s/^where = .*/&\nsteam = 1812390/|a table
+s/^libraries = .*/libraries = ["steam"]/|an input pinned by its sha256 must say which
+/^url = /d;/^size = /d;s/^sha256 = .*/unpinned = "any"/;s/^where = .*/&\nsteam = { app = 1 }/;s/^libraries = .*/libraries = ["steam"]/|an input pinned by its sha256 must say which
+s/^where = .*/&\nsteam = { app = 4294967296 }/;s/^libraries = .*/libraries = ["steam"]/|below 2^32
 s/^where = .*/&\nbeside = [{ file = "Tag_setup-1.bin", size = 1 }]/|sha256, one sha256
 s/^where = .*/&\nbeside = [{ file = "..\/x.bin", size = 1, sha256 = "bb69d916e788c6a658e4b75e945efd6960ce4ddef1f5cc0ce6db86efccbe8113" }]/|a name in the input's folder
 s/^where = .*/&\nbeside = [{ file = "x.bin", size = 1, sha = "x" }]/|sha is not a key of it
@@ -174,6 +181,21 @@ doom|pisco pipelines 1|ok
 doom|pisco d3d9 pipelines 1 37 49 36 172|only base/windows-x86's d3d9 library reads
 daggerfall|pisco pipelines 1|base/dos sends none
 daggerfall|pisco d3d9 pipelines 1 37 49 36 172|only base/windows-x86's d3d9 library reads
+EOF
+# a DOS app's sound card (run.blaster): the settings of a Sound Blaster 16, or refused; on another base, no key
+while IFS='|' read -r app value want; do
+  sed "s/^exe = .*/&\nblaster = \"$value\"/" recipes/$app/recipe.toml > $T/recipe.toml
+  out=$($P recipe $T --json 2>&1); ok=$?
+  if [ "$want" = ok ]; then [ $ok = 0 ] || { echo "$app: blaster = \"$value\" refused: $out"; fail=1; }
+  elif [ $ok = 0 ]; then echo "$app: accepted, and must not be: blaster = \"$value\""; fail=1
+  elif ! echo "$out" | grep -q -- "$want"; then echo "$app: blaster = \"$value\": refused, but the message does not say $want: $out"; fail=1; fi
+done <<'EOF'
+daggerfall|A220 I7 D1 H5 T6|ok
+daggerfall|A240 I10 D3 H7 T6|ok
+daggerfall|A220 I5 D1 T4|a Sound Blaster 16
+daggerfall|A220 I9 D1 H5 T6|a Sound Blaster 16
+daggerfall|a220 i7 d1 h5 t6|a Sound Blaster 16
+tag|A220 I7 D1 H5 T6|blaster: not a key of windows
 EOF
 [ $fail = 0 ] && echo "the spec's lists are pisco's ($(echo "$keys" | wc -l) names); $n recipes read; $bad wrong recipes refused, each saying why; $records records of pipelines taken or refused by the recipe's base and libraries; $sessions sessions read"
 exit $fail

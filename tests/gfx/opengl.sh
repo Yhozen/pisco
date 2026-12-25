@@ -4,7 +4,7 @@
 # files. What an id Tech 4 engine asks past OpenGL 1.1: the combine environment, cube maps, texture coordinate
 # generation, S3TC, ARB vertex and fragment programs with buffer objects, the stencil test (two sides, each operation,
 # the masks, a clear cut by the scissor, glDrawPixels), what a texture is given in parts and levels, and copies of the window into
-# one. Built by fixtures/opengl/build.sh and lifted (tools/build-app.sh), then, each said as PASS or FAIL:
+# one, the state put aside and back, textures read back. Built by fixtures/opengl/build.sh and lifted (tools/build-app.sh), then, each said as PASS or FAIL:
 # node    strict in Node (the null GPU back end): exit 0, its lines printed, every record consistent. Then with
 #         --mistake, not strict: a program text with a mistake gives GL_INVALID_OPERATION and the mistake's position,
 #         and what the texture environment does not take gives GL_INVALID_ENUM or GL_INVALID_VALUE.
@@ -41,10 +41,10 @@ if want node; then
   elif [ "$(grep -c '^opengl: ' $d/node.txt)" != "$lines" ] || ! grep -q '^opengl: done' $d/node.txt; then result node scene FAIL "its $lines lines are not there: $d/node.txt"
   elif ! grep -q '^pisco: gpu (null back end): .* 0 of the records were inconsistent$' $d/node.txt; then result node scene FAIL "$(grep '^pisco: gpu' $d/node.txt | head -2 | tr '\n' ' ')"
   else result node scene PASS "$(sed -n 's/^pisco: gpu (null back end): \(.*\); 0 of the records were inconsistent$/\1/p' $d/node.txt), all consistent"; ok=$((ok + 1)); fi
-  # (DXGI's BC1, BC2 and BC3; textures.c's texture of 16x16: its image and the three copies into it)
+  # (DXGI's BC1, BC2 and BC3, one of them state.c's; textures.c's texture of 16x16: its image and the three copies into it)
   blocks=$(grep -c '^resource [0-9]* dim 2 format \(71\|74\|77\) ' $d/node-trace.txt)
   copies=$(awk '/^resource .* format 87 16x16x1 /{id = $2} /^pass /{into = id && $3 == id; p += into} /^draw /{n += into} END {print p + 0, n + 0}' $d/node-trace.txt)
-  if [ "$blocks" != 8 ] || [ "$copies" != "1 4" ]; then result node trace FAIL "$blocks textures of blocks, not 8; passes and draws into the texture copied into: $copies, not 1 4: $d/node-trace.txt"
+  if [ "$blocks" != 9 ] || [ "$copies" != "1 4" ]; then result node trace FAIL "$blocks textures of blocks, not 9; passes and draws into the texture copied into: $copies, not 1 4: $d/node-trace.txt"
   else result node trace PASS "$blocks textures of blocks; an image and three copies in one pass"; ok=$((ok + 1)); fi
   SW_CLOCK=16667 timeout 300 node web/run-node.mjs $w $exe --mistake > $d/node-mistake.txt 2>&1; rc=$?
   if [ $rc != 0 ]; then result node --mistake FAIL "exit $rc: $d/node-mistake.txt"

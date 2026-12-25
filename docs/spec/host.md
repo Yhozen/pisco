@@ -37,9 +37,33 @@ has hashes by piece above 64 MiB only, [image.md](image.md#an-image-over-http): 
 A Windows app's threads read at the same time: `read_file` is called on several, for one file too, and one that waits
 keeps no other from its files.
 
+## Steam
+
+A game made for Steam asks Steam's API at its start whether it may run, and ends when it may not. `steam_app` passes
+that question to the one who can answer it: the Steam client running on the same computer. A host:
+
+- asks about the app the image's config names (`run.steam_app`, [image.md](image.md#the-config)), never one the app or its
+  files name;
+- answers with that app only when the client accepted it for the account signed in to it. No Steam, nobody signed in, a
+  refusal, an error, an answer about another app and no reply in time are all 0;
+- keeps no answer: each call asks again;
+- has no option, variable or file that gives an answer or names another program to ask, and starts the one it asks with
+  an empty environment;
+- asks only on the player's own computer. A page of a web site has nobody to ask, and answers 0; so does a run from a
+  folder, which has no config;
+- says in its log what the answer was, and nothing of the account.
+
+A host that knows no Steam answers 0. `pisco run`'s hosts start `pisco-steam` ([web/steam-node.mjs](../../web/steam-node.mjs));
+`pisco open`'s page asks the local server, which starts it ([local.md](local.md#steams-answer)). A host tells the app
+what Steam said, so `pisco` runs and serves such an image with the hosts and pages it came with, and refuses when
+`SW_ROOT`, `PISCO_HOST`, `PISCO_LAUNCHER`, `PISCO_STORE_PAGES` or the current folder names others. The Node host gets the
+`SW_*` variables and the few any program needs (`HOME`, `PATH`, `LANG`, ...), and no others: many put code into a program
+(`LD_PRELOAD`, `NODE_OPTIONS`, `PISCO_NPM`). `PATH` still says which `node` runs. Why it is so, and what it cannot prevent:
+[research/steam.md](../research/steam.md#a-game-that-asks-steam).
+
 ## `host` functions
 
-33 functions, by the runtime that imports them (a module imports only its base's).
+34 functions, by the runtime that imports them (a module imports only its base's).
 
 | Function | Signature (C) | Imported by | Means |
 |---|---|---|---|
@@ -69,13 +93,14 @@ keeps no other from its files.
 | `proc_wait` | `s32 host_proc_wait(s32 pid, u32 nohang, u32 *code)` | linux-x64 | the child that ended (0: none yet with nohang; -ECHILD) |
 | `read_file` | `u32 host_read_file(const char *name, u32 name_len, u64 offset, u64 len, u64 dst)` | core | from the app's folder |
 | `stat` | `s64 host_stat(const char *name, u32 len)` | linux-x64, react-native, core | size, -1 missing, -2 directory |
+| `steam_app` | `u32 host_steam_app(void)` | windows-x86 | the image's Steam app when the Steam client on this computer accepts it, else 0 ([Steam](#steam)) |
 | `store_info` | `s64 host_store_info(u32 index, char *name, u32 cap)` | core | size of stored file `index` and its path, -1 after the last |
 | `store_read` | `void host_store_read(u32 index, void *dst)` | core | the bytes of stored file `index` |
 | `store_read_at` | `u32 host_store_read_at(u32 index, u64 offset, u32 len, void *dst)` | core | `len` bytes of stored file `index` from `offset`; how many there were |
 | `store_remove` | `void host_store_remove(const char *name, u32 len)` | core | what the app wrote at a path is gone |
 | `store_save` | `void host_store_save(const char *name, u32 len, const void *data, u32 n)` | core | what the app wrote at a path: kept by the host, apart from the image |
 | `store_time` | `s64 host_store_time(u32 index)` | core | when the host stored file `index`, milliseconds since 1970; 0 when it does not know |
-| `win32_input_open` | `void host_win32_input_open(uptr ring)` | core | from word 4, four words an event: kind, a, b, 0. Kinds: 1 key (a: DirectInput scan code, b: down), 2 motion (a: dx, b: dy, in pixels), 3 button (a: 0 left, 1 right, 2 middle, 3 / 4 the side buttons; b: down), 4 wheel (a: 120 a notch, positive away from the user). Node has no page: its ring stays empty. |
+| `win32_input_open` | `void host_win32_input_open(uptr ring)` | core | the ring the page writes its keyboard and mouse to: words [0] events written (by the page), [1] events read (by the app), [2] how many it holds, [3] the pointer the page draws over the picture while it has the mouse (written by the app: 0 for none, else bit 31, y in bits 14 to 27 and x in bits 0 to 13, each in 16384ths of the picture); from word 4, four words an event: kind, a, b, 0. Kinds: 1 key (a: DirectInput scan code, b: down), 2 motion (a: dx, b: dy, in pixels), 3 button (a: 0 left, 1 right, 2 middle, 3 / 4 the side buttons; b: down), 4 wheel (a: 120 a notch, positive away from the user). Node has no page: its ring stays empty |
 
 ## WASI functions
 
@@ -280,6 +305,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 |---|---|---|
 | `SW_ARGV0` | process | the first argument of the program an execve starts |
 | `SW_AUDIO_WAV` | debug | write what the mixer mixes to this WAV file |
+| `SW_BLASTER` | config | a DOS app: its sound card, a Sound Blaster 16 with these settings, from the config's `run.blaster`: the `BLASTER` line of the app's environment ([dos.md](platforms/dos.md#the-sound-card)). Not said: a Sound Blaster 2.0 at `A220 I5 D1` |
 | `SW_BREAK` | debug | with a lift traced by pc: the registers when the block at this address is entered |
 | `SW_BREAK_DUMP` | debug | with SW_BREAK: memory logged too, <hex address or register>[+/-<hex>],<bytes> |
 | `SW_BREAK_SKIP` | debug | with SW_BREAK: the first this many times the block is entered are not logged |
@@ -296,7 +322,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_DOS_ENV` | config | a DOS app: variables of its environment (`run.env`), `NAME=value`, one a line |
 | `SW_DUMP_RAW` | debug | Node: every presented frame as packed RGBA, to this file |
 | `SW_ENVIRON` | process | the environment of the program an execve starts, its values separated by 0x1e |
-| `SW_EXE` | config | a Linux app: the path of its program from the drive's root (`run.exe`), which says the root is the image's drive; then each execve's. A Windows app: its exe's path on C: (`run.exe`), whose folder is the title's folder by its own name, and its command line's and modules' paths. A DOS app: its program's path on C: (`run.exe`), whose folder is the app's |
+| `SW_EXE` | config | a Linux app: the path of its program from the drive's root (`run.exe`), which says the root is the image's drive; then each execve's. A Windows app: its exe's path on C: (`run.exe`), whose folder is the title's folder by its own name, and its command line's and modules' paths. A DOS app: its program's path on C: (`run.exe`), whose folder is the app's folder (`C:\DAGGER` when not said) |
 | `SW_EXIT_FRAMES` | run | end the run after this many presents |
 | `SW_FDS` | process | the open descriptors an execve passes on |
 | `SW_FILES` | debug | every file the app opens |
@@ -314,7 +340,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_HLSL_CAPTURE` | debug | D3DCompile logs each source it has no shader for (pisco's warm-up uses it) |
 | `SW_INPUT` | test | a React Native app in Node: a file of input lines (`tap X Y`, `key CODE`, `text ...`) read as it grows |
 | `SW_KEYS` | run | a scripted keyboard: `[[ms, code, keyCode, down], ...]` on the virtual clock |
-| `SW_MAX_FRAMES` | run | PS5: end the run after this many flips |
+| `SW_MAX_FRAMES` | run | PS5 and DOS: end the run after this many frames |
 | `SW_NO_CARGO` | tool | pisco: do not build the lifter first |
 | `SW_OPL_LOG` | debug | a DOS app: the OPL3's register writes from the first note on (rt/dos/opl.c) |
 | `SW_PACE` | run | `off`: a present does not wait for the next 60 Hz frame (DXGI with an interval, the PS5) or the display's refresh (Direct3D 9 with an interval, a recipe's `[quirks] vsync = "forced"`) |

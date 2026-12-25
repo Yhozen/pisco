@@ -10,10 +10,11 @@
 | real mode | a 16-bit MZ program, as it is or packed by PKLITE 1.12 (its "large" kind with extra compression) | the first megabyte in paragraphs, the interrupt table at 0, DOS's memory calls (48h, 49h, 4Ah), expanded memory (int 67h) |
 
 Both find DOS and BIOS services, keyboard scan codes, the timer, the clock's periodic interrupt (IRQ 8), an `int 33h`
-mouse, VGA mode 13h, a Sound Blaster at 220h (IRQ 5, DMA 1) and an OPL3 at 388h, which answers at 228h too.
+mouse, VGA mode 13h, a Sound Blaster and an OPL3. A protected-mode program finds [VESA modes](#the-screen) too.
 
 The app's folder is the folder of `run.exe`, on `C:`, and on `D:`, the CD. DOS paths are matched without regard to
-case. A module run without an image (`tools/build-app.sh`) has no `run.exe`: its folder is `C:\DAGGER`.
+case. It is also the current folder at the start. A module run without an image (`tools/build-app.sh`) has no `run.exe`:
+its folder is `C:\DAGGER`.
 
 [The Daggerfall guide](../../daggerfall.md) is about a program of the first kind, [the Arena guide](../../arena.md)
 about one of the second.
@@ -26,7 +27,9 @@ A recipe's `[run]` has:
 - `args`: its command line;
 - `env`: variables of its environment, what a player's setup would `SET`. A name is letters, digits and `_`, and is
   written in capitals, so two that differ only in case are refused; a value is printable ASCII; together they take 800
-  bytes at most. They follow the runtime's own. The host passes them as `SW_DOS_ENV`.
+  bytes at most. They follow the runtime's own. `BLASTER` is not one of them (below). The host passes them as
+  `SW_DOS_ENV`;
+- `blaster`: [the sound card](#the-sound-card).
 
 ```toml
 [[input]]
@@ -49,6 +52,40 @@ env = { ARENADATA = 'C:\ARENA' }
 load = ["SBDIG.ADV", "SBFM.ADV"]
 ```
 
+## The screen
+
+- **VGA mode 13h**, 320x200.
+- **VESA (VBE 2.0)**, for a protected-mode program: 256 colours, with a linear frame buffer only: 320x200, 320x240, 320x400, 320x480, 512x384,
+  640x400, 640x480, 800x600, 1024x768 and 1280x1024, in 4 MiB. The modes say they have no banked window at A000h, and
+  there is no protected-mode interface (4F0Ah). A program that needs either does not run in them.
+
+A host shows the picture at the mode's own size, mode 13h at 640x400.
+
+## The sound card
+
+Without `run.blaster` the card is a Sound Blaster 2.0 (DSP 2.01) at port 220h, IRQ 5, DMA 1.
+
+With it the card is a Sound Blaster 16 (DSP 4.05), at the settings it gives. It is written as the `BLASTER` line of a
+DOS environment, each setting once and in this order:
+
+| | Means | One of |
+|---|---|---|
+| `A` | the port | `220`, `240`, `260`, `280` |
+| `I` | the IRQ | `5`, `7`, `10` |
+| `D` | the 8-bit DMA channel | `0`, `1`, `3` |
+| `H` | the 16-bit DMA channel | `5`, `6`, `7` |
+| `T` | the type | `6` |
+
+The app's environment has the same line. An app that reads its settings from a file of its own must find the same
+ones there; the recipe's [`files`](../recipe.md) can write it. The card plays 8 and 16 bits, mono and stereo, at 4,000
+to 48,000 Hz; it does not record. Both cards have an OPL3 at 388h, which answers at the
+card's own ports too (228h).
+
+## Files
+
+What the app writes in its folder is kept with its saves. A file opened for reading and writing counts as written at
+its first write, not when it is opened.
+
 ## Code the program loads, and code it writes
 
 - **HMI's sound drivers** (protected mode): a builder lifts `HMI*.386`, but `HMIDET.386`, beside the program with it.
@@ -65,4 +102,4 @@ load = ["SBDIG.ADV", "SBFM.ADV"]
 - **Whole routines a real-mode program writes** outside its code are run only in the forms Arena writes (`made()` in
   `rt/dos/real.c`). Any other stops the program, with its address and its bytes in the log.
 
-`recipes/daggerfall` and `recipes/arena` are the apps.
+The apps are `recipes/daggerfall`, `recipes/nam` and `recipes/arena`.

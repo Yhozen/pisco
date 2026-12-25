@@ -30,5 +30,6 @@ static GLuint texture(int w, int h, const unsigned char *rgb) {
 // the parts, each in a file of its own
 void draw_part(void);        // draw.c
 void arb(void);              // arb.c
+void state(void);            // state.c
 void textures(void);         // textures.c
 void records(int mistake);   // records.c

@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "game"
+title = "Crimsonland"
+year = 2014
+maker = "10tons"
+blurb = "A top-down shooter: one gun, one field, and everything that walks towards you."
+about = """
+The top-down shooter of 2003 as its makers made it again in 2014: quests, and survival for as long as you last. It is a 64-bit Windows game on Direct3D 11.
+
+We may not give it to you. If you have it on Steam, PISCO reads your installed game on your computer and builds it
+there. The files never leave your computer, and PISCO never says that Steam is running: the game plays as it does on a
+PC without it, with no achievements and no leaderboards.
+"""
+devices = ["keyboard", "mouse"]
+controls = [
+  ["W A S D", "walk"],
+  ["Mouse", "aim, and choose in the menus"],
+  ["Left button", "fire"],
+]
+saves = "Your profile and the quests you have finished, in this browser; with pisco, on your computer."
+
+[get.game]
+how = "Your own copy on Steam, installed (Windows, version 1.3.5.2): the folder steamapps/common/Crimsonland."
+page = "https://store.steampowered.com/app/262830/Crimsonland/"
+
+# How the launcher draws its title card (docs/spec/catalogue.md#card): a gradient, the title's ink and type, a motif.
+[card]
+colours = ["#7a1512", "#170405"]
+ink = "#ffd9cf"
+motif = "moon"
+face = "wide"

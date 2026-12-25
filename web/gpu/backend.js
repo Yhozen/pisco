@@ -203,7 +203,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   const tier1 = device.features.has('texture-formats-tier1');
   const renderable = (f) => renderableAlways(f) || (tier1 && f && !isDepth(f) && /snorm|16unorm/.test(f)) || (f === 'rg11b10ufloat' && device.features.has('rg11b10ufloat-renderable'));
   const readWritable = (f) => STORAGE_RW.has(f) || (STORAGE_RW_TIER2.has(f) && device.features.has('texture-formats-tier2'));
-  const vas = new Addresses(); // buffers by address
+  const vas = new Addresses(); // buffers by address: those that have one (Direct3D 9's and OpenGL's have none: their records name a buffer by its id)
   // What was worked out from resources and kept (bindGroups, constants) is old when they change. A resource destroyed says so
   // itself (r.gone). resEpoch counts the changes that make all of it old: a resource renamed; one made where something was
   // kept that found none (lacked), with the id of another, or at an address inside one; and DEAD_KEPT destroyed, so that the
@@ -252,7 +252,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     layersLine: () => (stats.layers.draws ? `gpu layers: ${stats.layers.draws} draws whose shaders choose the target's layer, in ${stats.layers.passes} passes${stats.layers.several ? ` (${stats.layers.several} of several layers each)` : ''}` : ''),
     bare: { draws: 0, passes: 0 },   // (draws with neither a colour target nor a depth buffer, and their passes: beginBare)
     bareLine: () => (stats.bare.draws ? `gpu no target: ${stats.bare.draws} draws without a render target, in ${stats.bare.passes} passes` : ''),
-    sent: book.stats, sentLine: () => book.line() + (stats.uniformCopies ? `; ${stats.uniformCopies} copies of views read as uniform buffers or through textures` : ''),   // (what was sent to the GPU, sent.js)
+    viewBytes: { straight: 0, padded: 0 },   // (of the views copied for shaders, uniformCopy)
+    sent: book.stats, sentLine: () => book.line() + (stats.uniformCopies ? `; ${stats.uniformCopies} copies of views read as uniform buffers or through textures, ${stats.viewBytes.straight} bytes straight from the buffer and ${stats.viewBytes.padded} through a padded one` : ''),   // (what was sent to the GPU, sent.js)
     queriesLine: () => counts.line() && `${counts.line()}; ${stats.parts} parts of lists sent before the list's end, ${stats.cuts} after a copy the app reads (${stats.segments} submits of lists in all), ${stats.owedWaits} waits for bytes owed that later work of the list takes, the thread let go ${stats.turns} times in a list`,   // (counts.js)
     timesLine: () => times.line(),   // (times.js)
     get pipelines() { return this.pipes?.made ?? 0; }, shot: (name) => mark(`shot ${name}`) };   // (pipelines made, pipelines.js; the frame presented last, to onShot)
@@ -431,8 +432,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
       // Direct3D 9's buffers are their own size. Only the real size is ever uploaded.
       r.room = Math.ceil(r.size / 4) * 4 + (flags & 0x80000000 ? 65536 : 0);   // (r.gpu.size, which is a call into WebGPU: draws ask each time)
       r.gpu = device.createBuffer({ size: r.room, usage });
-      if (vas.at(r.va)) resEpoch++;
-      vas.add(r.va, r.size, r);
+      if (r.va) { if (vas.at(r.va)) resEpoch++; vas.add(r.va, r.size, r); }
       book.created(r);
     } else {
       let f = r.format;
@@ -573,6 +573,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
     if (!f.why) sh.code ??= prepared(sh.digest, f.code, f.info); else sayGone(sh.digest, `gpu: shader ${sh.digest}: its translation is gone: ${f.why}`);
     return sh.code != null;
   };
+  const translatedHere = new Set();   // (the digests of those this run translated: guess)
   // (bytes: the container, which the pipeline state carries; a DXBC one without files is translated here, and kept
   // in the page's store. name: the shader's name in a pipeline's key, its digest and what was done to its
   // translation, pipelines.js. geometry: the geometry shader joined to it, when bytes are a vertex shader's; the name
@@ -584,7 +585,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
       if (!isDxbc(bytes)) { log(`gpu: shader ${digest} has no translation (tools/shader-prep.mjs): ${f.why}`); return null; }
       const t0 = performance.now(); let code, info;
       try { ({ wgsl: code, info } = translate(bytes, { clipDistances: true, geometry })); } catch (e) { once(`untranslated|${geometry ? digest.split('+')[1] + e.message : digest}`, `gpu: shader ${digest} has no translation, and translating it at run time failed: ${e.message}`); return null; }   // (a geometry shader's reason once, whichever vertex shader it is with)
-      pipeStats.translated++;
+      pipeStats.translated++; translatedHere.add(digest);
       log(`gpu: shader ${digest} translated at run time (${(performance.now() - t0).toFixed(1)} ms)`);
       const again = !!shaderStore && await shaderStore.put(digest, { code, info }).then(() => true, () => false);
       return made(digest, code, info, again);
@@ -913,23 +914,30 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
   // MAX_STORAGE), or in an image built before as a uniform buffer of `bytes`: a copy, with zeros after the view's end,
   // for a texture then copied into its rows of texels. It is made again when the GPU wrote the buffer since
   // (r.gpuWrites) or bytes of the view were sent (c.old, sent.js). What this segment sends goes before its commands, so
-  // a copy made in it has that; a copy of an earlier segment is good when nothing of the view is to be sent
-  const COPIES = 64;   // (views kept of a buffer: one whose place moves at each write makes a new one each time)
+  // a copy made in it has that; a copy of an earlier segment is good when nothing of the view is to be sent.
+  // The whole rows of a view go from the buffer straight into the texture, the rest of it through a buffer of one row
+  // that is zeros after the view's end. (All of it went through a padded buffer: every byte copied twice.) What WebGPU asks
+  // of copyBufferToTexture, and what decides: the offset in the buffer is a multiple of a texel's 16 bytes. A view that
+  // begins elsewhere (elements of 72 bytes) still goes through a padded buffer whole. The other rules hold always: a
+  // row's bytes are a multiple of 256, whole rows of the view end inside the buffer, and every buffer has COPY_SRC
+  const ROW = 16 * ROW_TEXELS, COPIES = 64;   // (COPIES: views kept of a buffer: one whose place moves at each write makes a new one each time)
   const uniformCopy = (r, off, size, bytes, enc, segment, before, temps, texture = false) => {
     if (rec) rec.no = true;
     const all = r.asUniform ??= new Map(), key = `${off}/${size}${texture ? '/t' : ''}`, writes = r.gpuWrites ?? 0;
     let c = all.get(key);
     if (c && c.writes === writes && (c.segment === segment || (!c.old && book.current(r, off, size)))) return c;
+    const straight = texture && off % 16 === 0 ? size - size % ROW : 0, rest = size - straight, top = straight / ROW;
     if (!c) {
-      if (all.size >= COPIES) { for (const x of all.values()) { temps.push(x.buffer); if (x.texels) temps.push(x.texels); } all.clear(); }
-      all.set(key, c = { buffer: device.createBuffer({ size: bytes, usage: (texture ? GPUBufferUsage.COPY_SRC : GPUBufferUsage.UNIFORM) | GPUBufferUsage.COPY_DST }), offset: 0, size: bytes, from: off, end: off + size, old: false });
-      if (texture) { c.texels = device.createTexture({ label: 'a buffer in a texture', size: { width: ROW_TEXELS, height: bytes / (16 * ROW_TEXELS) }, format: 'rgba32uint', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }); c.view = c.texels.createView(); }
+      if (all.size >= COPIES) { for (const x of all.values()) { if (x.buffer) temps.push(x.buffer); if (x.texels) temps.push(x.texels); } all.clear(); }
+      all.set(key, c = { buffer: rest === 0 ? null : device.createBuffer({ size: bytes - straight, usage: (texture ? GPUBufferUsage.COPY_SRC : GPUBufferUsage.UNIFORM) | GPUBufferUsage.COPY_DST }), offset: 0, size: bytes, from: off, end: off + size, old: false });
+      if (texture) { c.texels = device.createTexture({ label: 'a buffer in a texture', size: { width: ROW_TEXELS, height: bytes / ROW }, format: 'rgba32uint', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST }); c.view = c.texels.createView(); }
     }
     before();
-    enc.copyBufferToBuffer(r.gpu, off, c.buffer, 0, size);
-    if (texture) enc.copyBufferToTexture({ buffer: c.buffer, bytesPerRow: 16 * ROW_TEXELS }, { texture: c.texels }, { width: ROW_TEXELS, height: c.texels.height });
+    if (straight) enc.copyBufferToTexture({ buffer: r.gpu, offset: off, bytesPerRow: ROW }, { texture: c.texels }, { width: ROW_TEXELS, height: top });
+    if (rest) enc.copyBufferToBuffer(r.gpu, off + straight, c.buffer, 0, rest);
+    if (texture && rest) enc.copyBufferToTexture({ buffer: c.buffer, bytesPerRow: ROW }, { texture: c.texels, origin: { x: 0, y: top } }, { width: ROW_TEXELS, height: c.texels.height - top });
     c.writes = writes; c.segment = segment; copied.push(c);
-    stats.uniformCopies = (stats.uniformCopies ?? 0) + 1;
+    stats.uniformCopies = (stats.uniformCopies ?? 0) + 1; stats.viewBytes.straight += straight; stats.viewBytes.padded += rest;
     return c;
   };
   let copied = [];   // (this segment's copies: they have what its uploads sent)
@@ -1526,8 +1534,10 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
   // Foresight (pipelines.js): each pixel shader the app makes (GPU_R_SHADER_MADE) compiled once, on a guessed pipeline,
   // in the background: in the order made, FORESIGHT at a time and none while draws have 4 or more pipelines being made,
   // so that a loading screen's frames go on and a draw's own pipeline is not held behind them. Not with foresight false
-  // (&foresight=0). A shader a record has a pipeline of is the warm-up's; one drawn with is passed over. A vertex
-  // shader is only counted: Metal compiles it again for other vertex buffers than the guess's (docs/rendering.md)
+  // (&foresight=0). A shader a record has a pipeline of is the warm-up's, but for one this run translated: the warm-up had
+  // no translation of it (the page's store is empty after a change of the translator) and goes over the record once.
+  // One drawn with is passed over. A vertex shader is only counted: Metal compiles it again for other vertex buffers
+  // than the guess's (docs/rendering.md)
   const FORESIGHT = 2, fore = pipeStats.foresight, foreQueue = [], foreQueued = new Set(), foreMade = new Set(), foreVertex = new Map();
   let foreBusy = 0, foreT0 = 0, foreSaid = 0, recorded = null, common = null, commonAt = -1;
   const shaderMade = (at) => {
@@ -1544,7 +1554,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
     await readRecords();
     recorded ??= new Set(Array.from(given.map.keys(), (k) => stageNames(k).map((n) => parseName(n)[0])).flat());
     let sh = await (shaders.get(digest) ?? shader(digest, bytes));
-    if (!sh || recorded.has(digest) || sh.compiled || sh.shifted?.compiled || sh.aliases || (sh.code == null && !(await reload(sh)))) { fore.passed++; return; }
+    if (!sh || (recorded.has(digest) && !translatedHere.has(digest)) || sh.compiled || sh.shifted?.compiled || sh.aliases || (sh.code == null && !(await reload(sh)))) { fore.passed++; return; }
     const io = pixelIo(sh.code);
     if (apart && sh.info.resources.every((b) => b.binding < STAGE_SHIFT)) sh = shifted(sh);
     const n = given.size + used.size;   // (the common state again when the records have grown much, or had none)
@@ -1989,10 +1999,10 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
     };
     // the same through a texture (dxbc2wgsl.js inTexture): as many rows as the view needs
     const asTexture = (stg, b, r, off, size) => {
-      const row = 16 * ROW_TEXELS, rows = Math.max(1, Math.ceil(size / row));
+      const rows = Math.max(1, Math.ceil(size / ROW));
       if (rows > device.limits.maxTextureDimension2D) { rec = null; lack = `a view larger than the texture it is read through (t${b.register}: ${size} bytes)`; return null; }
       once(`texture ${stg.digest} ${b.register}`, `gpu: shader ${stg.digest} reads t${b.register} through a texture (it has too many storage buffers): a view of ${size} bytes`);
-      return uniformCopy(r, off, size, rows * row, enc, stats.segments, () => { endPass(); flushClears(); }, temps, true).view;
+      return uniformCopy(r, off, size, rows * ROW, enc, stats.segments, () => { endPass(); flushClears(); }, temps, true).view;
     };
     // A texture's texels in a buffer of words, for a dispatch whose shader takes them so (dxbc2wgsl.js texelWords): one
     // a level and range of layers, kept with the texture. The dispatch copies them there, when the texture was written
@@ -2102,7 +2112,6 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
       lack = 'a binding is missing'; if (plan.cbs && !constants(plan.cbs, plan.layouts[plan.cbs.group], bp)) return null;
       for (let k = 0; k < list.length; k++) {
         const w = at ? at[k] : null, m = memo[k]; texAt = k;
-        if (list[k].b.kind === 'places') continue;   // (after the buffers it is about)
         // root constants: their values' slot (no more to work out, and nothing to keep: they change draw to draw)
         if (w && w.constants !== undefined) {
           got[k] = constantsSlot(st.args[bp][w.i]?.block ?? 0);
@@ -2125,6 +2134,9 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
           }
         }
         const { b, stg, type, isBuffer, uniform, writes, vis, descKind, dimension, filtered, alone, anywhere } = list[k], kind = b.kind;
+        // (after the buffers it is about. No root signature has a place for one (locate), and nothing of it is kept: neither
+        // of the ways above, which most bindings take, comes to one, so they do not ask)
+        if (kind === 'places') continue;
         if (kind === 'depth') {   // (the pass's own depth: early)
           const r = st.dsv && st.dsv[0] ? res.get(st.dsv[1]) : null; if (!r) return null;
           got[k] = view(r, { format: r.format, dim: '2d', mip: st.dsv[4], slice: st.dsv[6], aspect: 'depth-only' }); continue;
@@ -2247,7 +2259,8 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
         memo[k] = fx.no || w?.constants !== undefined ? null : { epoch: resEpoch, rs, bp, va: src.va, desc: src.desc, resource, fx, hk, r: fx.length ? fx[1] : null };
         if (memo[k] && hk >= 0) { const t = list[k].table; if (t.epoch === resEpoch) { if (t.all.size >= DESC_PLACES) t.all.clear(); t.all.set(hk, memo[k]); t.places[hk & DESC_PLACES - 1] = memo[k]; } }
       }
-      for (const x of plan.places) {
+      for (let p = 0; p < plan.places.length; p++) {
+        const x = plan.places[p];
         let same = x.row !== null; for (let j = 0; j < x.of.length; j++) { const v = got[x.of[j]]?.place ?? 0; if (x.words[j] !== v) { x.words[j] = v; same = false; } }
         got[x.at] = same ? x.row : (x.row = placeSet(x.words));
       }
@@ -3460,7 +3473,7 @@ ${body}  let sum = ${taps.join('\n    + ')};
   const record = async (op, at, n) => {
     switch (op) {
     case GPU.R_RESOURCE: createResource(words(g, at, Math.min(n >> 2, 15))); break;
-    case GPU.R_DESTROY: { const r = res.get(g.u32[at / 4]); if (r) { res.delete(r.id); r.gone = true; if (++dead >= DEAD_KEPT) { resEpoch++; dead = 0; } book.destroyed(r); if (r.dim === 0) vas.remove(r.va, r); const gpu = r.gpu, uniforms = r.asUniform; if (uniforms) device.queue.onSubmittedWorkDone().then(() => { for (const c of uniforms.values()) { c.buffer.destroy(); c.texels?.destroy(); } }); if (!explicit.retire(r)) device.queue.onSubmittedWorkDone().then(() => { gpu.destroy(); r.asFloat?.gpu.destroy(); r.asDepth?.gpu.destroy(); for (const t of r.texelBuffers?.values() ?? []) { t.words.buffer.destroy(); t.size.buffer.destroy(); } for (const c of r.copies?.values() ?? []) { c.gpu.destroy(); c.words?.destroy(); for (const w of c.copies?.values() ?? []) w.gpu.destroy(); } }); } break; }
+    case GPU.R_DESTROY: { const r = res.get(g.u32[at / 4]); if (r) { res.delete(r.id); r.gone = true; if (++dead >= DEAD_KEPT) { resEpoch++; dead = 0; } book.destroyed(r); if (r.dim === 0 && r.va) vas.remove(r.va, r); const gpu = r.gpu, uniforms = r.asUniform; if (uniforms) device.queue.onSubmittedWorkDone().then(() => { for (const c of uniforms.values()) { c.buffer?.destroy(); c.texels?.destroy(); } }); if (!explicit.retire(r)) device.queue.onSubmittedWorkDone().then(() => { gpu.destroy(); r.asFloat?.gpu.destroy(); r.asDepth?.gpu.destroy(); for (const t of r.texelBuffers?.values() ?? []) { t.words.buffer.destroy(); t.size.buffer.destroy(); } for (const c of r.copies?.values() ?? []) { c.gpu.destroy(); c.words?.destroy(); for (const w of c.copies?.values() ?? []) w.gpu.destroy(); } }); } break; }
     case GPU.R_ROOTSIG: { const id = g.u32[at / 4], len = g.u32[at / 4 + 1]; rootsigs.set(id, parseRootSignature(g.copy(at + 8, len))); break; }
     case GPU.R_PSO: createPSO(at, n); { const p = psos.get(g.u32[at / 4]); if (p && !rootsigs.get(p.rootId) && p.vsBytes && !p.spirv) { p.rootId = -p.id; rootsigs.set(p.rootId, parseRootSignature(p.vsBytes)); } if (p) delete p.vsBytes; } break;
     case GPU.R_EXECUTE: await execute(at + 4, n - 4); break;

@@ -325,6 +325,7 @@ int d16_present(void) { return &rt_dos16 != 0; }
 void d16_start(Cpu *c, int argc, char **argv) {
   dos_real = 1;
   load();
+  dos_files_init(); dos_sb_init();   // (the app's folder and the sound card: the environment says both)
   dos_low_memory(argc, argv);
   // the vectors: each at an address of the runtime's (unused ones at an iret, by which programs know there is no driver)
   for (u32 n = 0; n < 256; n++) {
@@ -333,7 +334,7 @@ void d16_start(Cpu *c, int argc, char **argv) {
   }
   M32(4 * 0x67) = (u32)EMS_SEG << 16 | EMS_ENTRY; memcpy((void *)GP((EMS_SEG << 4) + 0xA), "EMMXXXX0", 8);
   M32(4 * 0x1D) = M32(4 * 0x1E) = M32(4 * 0x1F) = 0;   // (tables, not code)
-  dos_irq_init(); dos_files_init(); dos_sb_init(); dos_vga_set_mode(3);
+  dos_irq_init(); dos_vga_set_mode(3);
   for (int s = 0; s < 6; s++) D16_SEG(c, s, s == 1 ? rt_dos16.cs : s == 2 ? rt_dos16.ss : s > 3 ? 0 : PSP_SEG);
   R[RSP] = rt_dos16.sp; d16_ip = rt_dos16.ip;
   c->fcw = 0x037F; c->mxcsr = 0x1F80; c->eflags = 0;

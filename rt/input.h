@@ -11,6 +11,8 @@ void input_mouse_button(u32 button, int down);
 // What the page sent since the last call (its keyboard, the mouse under Pointer Lock: web/browser/main.js), into
 // the state: DirectInput calls it before it reads. The first call opens the page's event ring.
 void input_poll(void);
+// The system's pointer, for the page to draw: whether it is shown, and where in a picture of w x h
+void input_pointer(int shown, s32 x, s32 y, u32 w, u32 h);
 // The state: 256 keys and 8 buttons, 0x80 where one is down; the mouse's position as the sum of all motion
 const u8 *input_keys(void);
 const u8 *input_mouse_buttons(void);

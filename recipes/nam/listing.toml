@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "game"
+title = "NAM"
+year = 1998
+maker = "TNT Team"
+publisher = "GT Interactive"
+blurb = "A 1998 shooter set in Vietnam, on the Build engine. Its DOS program runs here, without DOSBox."
+about = """
+A first-person shooter of 1998, made with the Build engine and Duke Nukem 3D's code.
+
+Its DOS program is compiled ahead of time to run in a browser; DOSBox is used only to check what it should look
+and sound like. We may not give it to you: PISCO builds it on your computer from your own copy.
+"""
+devices = ["keyboard", "mouse"]
+
+[get.folder]
+how = "Your own copy from Steam (app 329650), installed: the NAM folder, the one that holds NAM.EXE."
+page = "https://store.steampowered.com/app/329650/"
+
+# How the launcher draws its title card (docs/spec/catalogue.md#card): a gradient, the title's ink and type, a motif.
+[card]
+colours = ["#4a4a1c", "#15160a"]
+ink = "#e6cf1a"
+motif = "stripes"
+face = "wide"

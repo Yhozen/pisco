@@ -180,6 +180,14 @@ void rt_cli(struct Cpu *c); void rt_sti(struct Cpu *c); void rt_hlt(struct Cpu *
 void rt_wseg(struct Cpu *c, unsigned seg, u16 sel); u16 rt_rseg(struct Cpu *c, unsigned seg);
 // interrupts (the timer's, the keyboard's) are taken on jumps back, every so many (rt/dos/irq.c)
 extern int dos_budget;
+extern int dos_if;     // the interrupt flag: cli, sti, and pushfd and popfd
+// popfd sets it at ring 0, where a DOS extender's program runs (Apogee's sound library: pushfd, cli, ..., popfd). The
+// proofs compare with this machine's CPU at ring 3, where popfd leaves it as it is: tools/proofs/x86/*32.sh say so
+#ifndef DOS_RING
+#define DOS_RING 0
+#endif
+u32 dos_ss_esp(struct Cpu *c, u32 esp); void dos_ss_alone(struct Cpu *c, u32 ip);   // a stack in a selector (rt/dos/seg.c)
+#define DOS_POPF_IF(t) ((void)(DOS_RING || (dos_if = (t) >> 9 & 1)))
 void dos_poll(struct Cpu *c);
 void dos_ret_int(Cpu *c, u32 stub); void dos_iret(Cpu *c); void dos_divide_error(Cpu *c, u32 ip, u32 next); int dos_is_stub(u32 a); void dos_stub(Cpu *c, u32 a);
 // a `ret` to an `int n; ret` stub (Watcom's int386x pushes the address of one and returns to it): the interrupt, then the
@@ -188,8 +196,10 @@ extern u32 dos_rt;   // where the last `ret` went (the lifter's dos_unwound)
 static inline void dos_ret(Cpu *c, u32 t) { dos_rt = t; if (__builtin_expect(t < 0xFFFFFFF0u && M8(t) == 0xCD && M8(t + 2) == 0xC3, 0)) dos_ret_int(c, t); }
 // code a program copies and runs where it copied it (Daggerfall's lighting: a routine patched, then copied to the
 // heap, once per light): a `rep movs` from a lifted function's first byte is noted, and a call into the copy runs the
-// function lifted from the original, its patched fields read from the copy (dos_code_delta: copy - original)
-extern u32 dos_code_delta;
+// function lifted from the original, its patched fields read from the copy (dos_code_delta: copy - original, for the
+// functions that lie in what was copied; the others the copy calls run where they are)
+extern u32 dos_code_delta, dos_copy_src, dos_copy_bytes;
+static inline u32 dos_copy(u32 f) { return f - dos_copy_src < dos_copy_bytes ? dos_code_delta : 0; }
 extern u32 dos_blob_delta;   // an HMI driver's patched fields: where the program loaded it - its home (rt/dos/blob.c)
 void dos_note_copy(u32 dst, u32 src, u32 bytes);
 int dos_call_copy(struct Cpu *c, u64 t);

@@ -76,7 +76,7 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 | `input.id` | string | yes | how steps and the command line name it: lower-case letters, digits and `-` |
 | `input.kind` | string | no | `file` (the default) or `folder` |
 | `input.file` | string | yes | where a builder looks for it unless told: a name or path, from the recipe's folder |
-| `input.files` | list of strings | no | a folder input: only these files of it, each a path below it (none twice), found without regard to case; what is hashed and placed has these names, not the folder's. Without it, all of the folder |
+| `input.files` | list of strings | no | a folder input: only these files of it, each a path below it (none twice, and none below a folder that is named too), found without regard to case; what is hashed and placed has these names, not the folder's. A name that ends in `/` is a folder: every file below it, by its own path from there; two of them whose names differ in case only are refused (for the first step's input; a `copy` step takes files only). Without `files`, all of the folder |
 | `input.sha256` | string, or list of strings | one of three | the input's sha256 (a folder's: its tree digest), or several accepted ones |
 | `input.built_by` | string | one of three | the input is made on the builder's machine by this script of the repository (its bytes depend on the compiler) |
 | `input.unpinned` | string | one of three | the input is not pinned, and why (any version of a redistributable) |
@@ -87,19 +87,21 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 | `input.steam` | table | no | the Steam app that ships the input, where a builder may find it on the person's computer ([below](#steam)) |
 | `input.beside` | list of tables | no | a file input pinned by `sha256`: the files it reads beside it (an installer's `.bin` files), each `{ file, size, sha256 }` ([below](#files-beside-an-input)) |
 | `extract.kind` | string | yes | what the step does: one of the [extract kinds](#extract-kinds) |
-| `extract.input` | string | some kinds | the input it reads, by `id` |
+| `extract.input` | string | some kinds | the input it reads, by `id`. A `cab` step's is a file input that is itself the cabinet, archive or bundle, in place of `from` (a redistributable its publisher has a `url` for): nothing of it is placed but the step's `files` |
 | `extract.app` | string | no | where the installer's `{app}` goes (default: the folder of `run.exe`) |
 | `extract.map` | table of strings | no | `innosetup`: where the installer's other folders go (`commonappdata = 'C:\...'`; `'-'`: not placed) |
 | `extract.language` | string | no | `innosetup`: which language's files a GOG Galaxy installer gives, as it names them (default `en-US`; [below](#gog-galaxy-installers)) |
 | `extract.root` | string | no | `zip`: only the files under this folder of the archive, without it |
 | `extract.groups` | table of strings | `installshield` | where each file group goes, below `{app}` (`''` the folder itself, `'-'` not installed) |
-| `extract.from` | string | `cab` | the cabinet, the zip archive, or a [WiX Burn bundle](#a-burn-bundles-files), a file an earlier step placed |
+| `extract.from` | string | `cab`, or `input` | the cabinet, the zip archive, or a [WiX Burn bundle](#a-burn-bundles-files), a file an earlier step placed |
 | `extract.files` | list of strings | `cab`; no for `zip` | `cab`: the files taken out of it, found without regard to case (of a bundle: by the names its packages install them as); a folder is not taken. `zip`: only these files and folders of the archive (paths below `root`, `/` between names; a folder takes everything below it), each where the archive has it; one that is not in the archive is an error |
 | `extract.to` | string | `cab`, `copy` | the folder the files go to (`cab`: a file in a folder of the archive keeps that folder below it, and the archive's name) |
 | `run.exe` | string | windows, linux | the program the app starts with |
+| `run.cwd` | string | no | Windows: the current folder at the start, a folder of `C:` (default: `C:\title`, the folder of `run.exe`), for a game its shop starts in another folder than its program's |
 | `run.display` | string | no | windows: the screen, `<width>x<height>` or `<width>x<height>@<hz>`: its size, and its refresh rate in Hz (1 to 1000; 60 when not said), which a Direct3D 9 present that waits for the display waits for ([Windows](platforms/windows.md#a-present-and-the-display)). Its size is the largest mode a DXGI output offers ([Windows](platforms/windows.md)) |
 | `run.args` | list of strings | no | its arguments (a host's own arguments replace them, as a container's command does) |
 | `run.env` | table of strings | no | dos: variables of the environment the program starts with, after the runtime's own: `env = { NAME = 'value' }`, what a player's setup would `SET` ([DOS](platforms/dos.md)) |
+| `run.blaster` | string | no | dos: the app's sound card is a Sound Blaster 16 with these settings, written as the `BLASTER` line of a DOS environment: `A220 I7 D1 H5 T6` ([DOS](platforms/dos.md#the-sound-card)) |
 | `cpu.features` | list of strings | no | the virtual CPU's features: [the list](#cpu-features). Default: the base's |
 | `cpu.processors` | integer | no | windows: the processors the system reports to the app, 1 to 32 (default 1): [Windows](platforms/windows.md#the-processors) |
 | `dll` | table of strings | no | a shipped DLL (lower-case name) and the [choice](#dll-choices) for it |
@@ -236,6 +238,23 @@ knows that Steam has there; the local server says the same (`GET /v1/steam`, [lo
 
 A builder that does not know Steam ignores `[input.steam]`: the person gives the input as any other.
 
+### A game that asks Steam
+
+A game that ends when Steam's API does not start names the library `steam` and has the runtime answer for the DLL:
+
+```toml
+libraries = ["steam"]
+[dll]
+"steam_api.dll" = "builtin"
+```
+
+The library asks the Steam client on the player's computer, through the host ([host.md](host.md#steam)), and passes on its
+answer ([windows.md](platforms/windows.md#steam)). The app it asks about is the `app` of the `[input.steam]` that stands
+beside a `sha256`: the recipe says of the files with that hash which game they are, and that is as good as the recipe. So
+an official recipe names the app Steam ships those files in, which its review checks. A builder refuses a recipe with this
+library when no pinned input names an app (an `unpinned` or `built_by` one does not count), or when the pinned inputs name
+two. The app goes into the image's config (`run.steam_app`). Nothing on the command line sets it.
+
 ## Extract steps
 
 The `[[extract]]` steps run in order and place the app's files on its drive. Each reads an input or the files earlier
@@ -253,7 +272,7 @@ steps placed. What the steps place, with `[files]` after them, is the app's file
 | `installshield` | the InstallShield setup a `wise` or `installshield-setup` step just unpacked (`data1.hdr`, `data<N>.cab`; the header's version 5 to 9. Read so far: a 6, and InstallShield 11's, which says 9) | instead of those files, its file groups, each where `groups` says. Every group must be placed |
 | `file` | a file | the file, as `run.exe` |
 | `folder` | a folder | its files, as they are, at `app` (`app = "/"`: the drive's root). With the input's `files`, only those files and their parent folders are placed, under the recipe's names for them. Other files, including keys and saves, are left out |
-| `cab` | a cabinet placed by an earlier step, a zip archive placed by one (an id Tech pack, `.pk4`: read when it starts as a zip does, `PK\x03\x04`), or a [WiX Burn bundle](#a-burn-bundles-files) (a Visual C++ redistributable since 2012, `vcredist_x86.exe`) | `files` of it, in `to` |
+| `cab` | a file input (`input`), or in place of it a file by its path on the drive (`from`): a cabinet placed by an earlier step, a zip archive placed by one (an id Tech pack, `.pk4`: read when it starts as a zip does, `PK\x03\x04`), or a [WiX Burn bundle](#a-burn-bundles-files) (a Visual C++ redistributable since 2012, `vcredist_x86.exe`) | `files` of it, in `to` |
 | `copy` | a folder input | its `files`, in `to` |
 <!-- /extract-kinds -->
 

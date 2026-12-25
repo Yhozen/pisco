@@ -57,7 +57,7 @@ lift() {
 # build <out> <program>-<config> [native|wasm|both]: for this machine (<out>/<b>) and as wasm (<b>.wasm), as native32.sh builds
 build() {
   local o=$1 b=$2 what=${3:-both} dos= mem= limits
-  case $b in dos-*) dos=-DGUEST_DOS=1; mem=,--initial-memory=545259520,--max-memory=545259520 ;; esac
+  case $b in dos-*) dos="-DGUEST_DOS=1 -DDOS_RING=3"; mem=,--initial-memory=545259520,--max-memory=545259520 ;; esac
   if [ "$what" != wasm ]; then
     clang -O1 -w -no-pie $dos -DGUEST_BITS=32 -I "$o/stub" -I "$R/rt" -I "$H" -DLIFTED="\"$o/$b.c\"" -DGLUE="\"$o/glue.h\"" \
       -DTEXT_BIN="\"$o/seq32.bin\"" -DTEXT_AT=0x20001000u -o "$o/$b" "$H/seq32.c" "$H/call32.s" -lm || return 1

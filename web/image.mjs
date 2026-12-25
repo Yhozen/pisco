@@ -49,8 +49,9 @@ export const blobPath = (digest) => `blobs/sha256/${digest.replace(/^sha256:/, '
 // and the runtime's settings the image makes: SW_REGISTRY, the registry values rt/windows-x86/advapi32.c reads
 // ("<key>\t<name>\tdword|sz\t<value>" a line); for a Linux app SW_EXE, its path from the root, which tells the
 // runtime that its root is the image's drive (rt/linux-x64/fs.c); for a Windows app SW_EXE, its exe's path on C:
-// (`run.exe`), the folder the title's folder is also reached by and its modules' paths (rt/vfs.c); a DOS app's the
-// same way (rt/dos/start.c dos_folder)
+// (`run.exe`), the folder the title's folder is also reached by and its modules' paths (rt/vfs.c); for a DOS app the
+// same, and SW_BLASTER, its sound card (`run.blaster`: rt/dos/sb.c), and SW_DOS_ENV,
+// variables of its environment (`run.env`: rt/dos/start.c)
 export function settings(config) {
   const linux = config.os === 'linux';
   const exe = linux || config.os === 'ps5' || config.os === 'react-native' ? config.run.exe.split('/').filter(Boolean).join('/') : config.run.exe.replace(/^[cC]:\\/, '').split('\\').filter(Boolean).join('/');
@@ -62,6 +63,8 @@ export function settings(config) {
   if ((config.os === 'windows' || config.os === 'dos') && /^[cC]:\\/.test(config.run.exe)) env.SW_EXE = config.run.exe;
   const vars = Object.entries(config.run.env || {});   // (a DOS app's run.env: rt/dos/start.c)
   if (vars.length) env.SW_DOS_ENV = vars.map(([k, v]) => `${k}=${v}`).join('\n');
+  if (config.run.cwd) env.SW_CWD = config.run.cwd;   // (the recipe's [run] cwd; else the runtime's C:\title)
+  if (config.run.blaster) env.SW_BLASTER = config.run.blaster;
   // (text: a Linux app has no screen of its own, what it shows is what it prints.
   // draws: it needs WebGPU. A Windows app draws when it has a display (a console program does not); the consoles'
   // and the PS5's apps always draw, with no display of their own: docs/player.md)
@@ -73,7 +76,9 @@ export function settings(config) {
   // (pipelines: the recipe's [shaders] pipeline_wait, the GPU back end's policy unless the page's &pipelines= says
   // another: web/gpu/pipelines.js)
   const pipelines = config.run.pipeline_wait == null ? null : String(config.run.pipeline_wait);
-  return { name: config.name, text: linux, draws, exe, folder, exeName: exe.slice(folder.length ? folder.length + 1 : 0), args: config.run.args || [], display: config.run.display || null, env, pool, pipelines };
+  // (steamApp: the app a host asks the local Steam client about when the app does, docs/spec/host.md#steam)
+  const steamApp = config.run.steam_app ?? 0;
+  return { name: config.name, steamApp, text: linux, draws, exe, folder, exeName: exe.slice(folder.length ? folder.length + 1 : 0), args: config.run.args || [], display: config.run.display || null, env, pool, pipelines };
 }
 // A name the runtime asks its host for (rt/vfs.c): "c:/<path>" is on the drive, anything else is in the app's folder
 export function driveName(name, folder) {

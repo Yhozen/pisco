@@ -1,0 +1,147 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# NAM (1998, TNT Team, GT Interactive), the copy Steam sells: a game on the Build engine and Duke Nukem 3D's code
+# (docs/nam.md). Its DOS program, NAM.EXE (Watcom C/C++ under DOS/4GW), is lifted; DOSBox is used only as the oracle.
+# Nothing of the game is in the repository.
+schema = 1
+name = "nam"
+from = "base/dos:1"
+
+[about]
+display_name = "NAM"
+version = "1.0"
+revision = 1
+
+[[input]]
+# The game's folder. Named files only: the others are its setup programs and its extender, and NAM.CFG, which the game
+# writes over whenever it ends
+id = "folder"
+kind = "folder"
+file = "NAM"
+files = ["GAME.CON", "NAM.EXE", "NAM.GRP", "NAM.RTS"]
+sha256 = "74fb83658bda3b1259495b51eccdaf900442626a952104977320068efd48c8be"
+where = "Steam, app 329650: NAM, the folder that holds NAM.EXE, in the game's folder under steamapps/common. pisco finds it in Steam's libraries itself (pisco steam), or is told: --input folder=<that folder>"
+# the path is as in the copy this was made from; not checked in a Steam library
+steam = { app = 329650, path = "NAM" }
+
+[[extract]]
+kind = "folder"
+input = "folder"
+app = 'C:\NAM'
+
+[run]
+exe = 'C:\NAM\NAM.EXE'
+# the card NAM.CFG below names
+blaster = "A220 I7 D1 H5 T6"
+
+[files]
+# What the game's SETUP would write: a VESA 2.0 mode, a Sound Blaster 16 for effects and its FM chip for music, the
+# keyboard and the mouse. The game keeps the player's changes in it
+'C:\NAM\NAM.CFG' = """
+[Setup]
+SetupVersion = "1.0"
+
+[Screen Setup]
+ScreenMode = 1
+ScreenWidth = 800
+ScreenHeight = 600
+Shadows = 1
+Detail = 1
+Tilt = 1
+Messages = 1
+Out = 0
+ScreenSize = 8
+ScreenGamma = 23
+
+[Sound Setup]
+FXDevice = 0
+MusicDevice = 0
+FXVolume = 255
+MusicVolume = 255
+NumVoices = 32
+NumChannels = 2
+NumBits = 16
+MixRate = 44000
+MidiPort = 0x330
+BlasterAddress = 0x220
+BlasterType = 6
+BlasterInterrupt = 7
+BlasterDma8 = 1
+BlasterDma16 = 5
+BlasterEmu = 0x620
+ReverseStereo = 0
+SoundToggle = 1
+VoiceToggle = 1
+AmbienceToggle = 1
+MusicToggle = 1
+
+[KeyDefinitions]
+Move_Forward = "Up" "Kpad8"
+Move_Backward = "Down" "Kpad2"
+Turn_Left = "Left" "Kpad4"
+Turn_Right = "Right" "KPad6"
+Strafe = "LAlt" "RAlt"
+Fire = "LCtrl" "RCtrl"
+Open = "Space" ""
+Run = "LShift" "RShift"
+AutoRun = "CapLck" ""
+Jump = "A" "/"
+Crouch = "Z" ""
+Look_Up = "PgUp" "Kpad9"
+Look_Down = "PgDn" "Kpad3"
+Look_Left = "Insert" "Kpad0"
+Look_Right = "Delete" "Kpad."
+Strafe_Left = "," ""
+Strafe_Right = "." ""
+Aim_Up = "Home" "KPad7"
+Aim_Down = "End" "Kpad1"
+Weapon_1 = "1" ""
+Weapon_2 = "2" ""
+Weapon_3 = "3" ""
+Weapon_4 = "4" ""
+Weapon_5 = "5" ""
+Weapon_6 = "6" ""
+Weapon_7 = "7" ""
+Weapon_8 = "8" ""
+Weapon_9 = "9" ""
+Weapon_10 = "0" ""
+Inventory = "Enter" "KpdEnt"
+Inventory_Left = "[" ""
+Inventory_Right = "]" ""
+NightVision = "N" ""
+MedKit = "M" ""
+TurnAround = "BakSpc" ""
+SendMessage = "T" ""
+Map = "Tab" ""
+Shrink_Screen = "-" "Kpad-"
+Enlarge_Screen = "=" "Kpad+"
+Center_View = "KPad5" ""
+Holster_Weapon = "ScrLck" ""
+Map_Follow_Mode = "F" ""
+Mouse_Aiming = "U" ""
+Toggle_Crosshair = "I" ""
+Quick_Kick = "`" ""
+Next_Weapon = "'" ""
+Previous_Weapon = ";" ""
+
+[Controls]
+ControllerType = 1
+MouseSensitivity = 32768
+MouseAiming = 0
+MouseAimingFlipped = 1
+MouseButton0 = "Fire"
+MouseButton1 = "Open"
+MouseButton2 = "Move_Forward"
+MouseAnalogAxes0 = "analog_turning"
+MouseAnalogScale0 = 65536
+MouseAnalogAxes1 = "analog_moving"
+MouseAnalogScale1 = 65536
+
+[Comm Setup]
+RTSName = "NAM.RTS"
+RTSPath = ".\\"
+UserPath = ".\\"
+
+[Misc]
+RunMode = 1
+Crosshairs = 1
+"""

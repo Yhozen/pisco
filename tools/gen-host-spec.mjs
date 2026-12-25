@@ -18,7 +18,8 @@ const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => e.
 //   none     not a variable: a Win32 constant, a C macro
 const SW = {
   SW_REGISTRY: ['config', 'the registry the app sees, from the config\'s `registry`: one value a line, `<key>\\t<name>\\tdword|sz\\t<value>`'],
-  SW_EXE: ['config', 'a Linux app: the path of its program from the drive\'s root (`run.exe`), which says the root is the image\'s drive; then each execve\'s. A Windows app: its exe\'s path on C: (`run.exe`), whose folder is the title\'s folder by its own name, and its command line\'s and modules\' paths. A DOS app: its program\'s path on C: (`run.exe`), whose folder is the app\'s'],
+  SW_EXE: ['config', 'a Linux app: the path of its program from the drive\'s root (`run.exe`), which says the root is the image\'s drive; then each execve\'s. A Windows app: its exe\'s path on C: (`run.exe`), whose folder is the title\'s folder by its own name, and its command line\'s and modules\' paths. A DOS app: its program\'s path on C: (`run.exe`), whose folder is the app\'s folder (`C:\\DAGGER` when not said)'],
+  SW_BLASTER: ['config', 'a DOS app: its sound card, a Sound Blaster 16 with these settings, from the config\'s `run.blaster`: the `BLASTER` line of the app\'s environment ([dos.md](platforms/dos.md#the-sound-card)). Not said: a Sound Blaster 2.0 at `A220 I5 D1`'],
   SW_DOS_ENV: ['config', 'a DOS app: variables of its environment (`run.env`), `NAME=value`, one a line'],
   SW_ARGV0: ['process', 'the first argument of the program an execve starts'],
   SW_CWD: ['process', 'a Linux app: the working folder of the program an execve starts. A Windows app: its current folder at the start, a folder of C: (default `C:\\title`); a host sets it for a folder with `SW_ROOT`'],
@@ -34,7 +35,7 @@ const SW = {
   SW_STRICT: ['run', 'stop at the first call the runtime does not answer, instead of going on'],
   SW_PACE: ['run', '`off`: a present does not wait for the next 60 Hz frame (DXGI with an interval, the PS5) or the display\'s refresh (Direct3D 9 with an interval, a recipe\'s `[quirks] vsync = "forced"`)'],
   SW_EXIT_FRAMES: ['run', 'end the run after this many presents'],
-  SW_MAX_FRAMES: ['run', 'PS5: end the run after this many flips'],
+  SW_MAX_FRAMES: ['run', 'PS5 and DOS: end the run after this many frames'],
   SW_KEYS: ['run', 'a scripted keyboard: `[[ms, code, keyCode, down], ...]` on the virtual clock'],
   SW_TTY: ['run', 'a Linux app: the standard streams are a terminal (`1`, or `<columns>x<rows>`)'],
   SW_TZ: ['run', "a Windows app: its local time, as the TZ rule of POSIX (`STD-1DST-2,M3.5.0/2,M10.5.0/3`); empty or absent, UTC. A host gives its computer's when there is no `SW_CLOCK` ([windows.md](platforms/windows.md#local-time))"],
@@ -88,11 +89,13 @@ const NOTES = {
   fault: 'the module stops: a fault of this kind (a table rt/rt.h has) at this address',
   frame_dump: 'a presented frame, for SW_DUMP_RAW',
   log: 'a line for the host\'s log',
+  steam_app: 'the image\'s Steam app when the Steam client on this computer accepts it, else 0 ([Steam](#steam))',
   now_us: 'the host\'s clock, in microseconds',
   proc_ppid: 'the number of the process that started this one',
   store_read: 'the bytes of stored file `index`',
   store_remove: 'what the app wrote at a path is gone',
   store_save: 'what the app wrote at a path: kept by the host, apart from the image',
+  win32_input_open: 'the ring the page writes its keyboard and mouse to: words [0] events written (by the page), [1] events read (by the app), [2] how many it holds, [3] the pointer the page draws over the picture while it has the mouse (written by the app: 0 for none, else bit 31, y in bits 14 to 27 and x in bits 0 to 13, each in 16384ths of the picture); from word 4, four words an event: kind, a, b, 0. Kinds: 1 key (a: DirectInput scan code, b: down), 2 motion (a: dx, b: dy, in pixels), 3 button (a: 0 left, 1 right, 2 middle, 3 / 4 the side buttons; b: down), 4 wheel (a: 120 a notch, positive away from the user). Node has no page: its ring stays empty',
 };
 
 // ---- the host functions: HOST("name") in rt/
@@ -161,6 +164,30 @@ whole file for a read of a part of it, and not a request for each read. (A file 
 has hashes by piece above 64 MiB only, [image.md](image.md#an-image-over-http): up to that size it is fetched whole.)
 A Windows app's threads read at the same time: \`read_file\` is called on several, for one file too, and one that waits
 keeps no other from its files.
+
+## Steam
+
+A game made for Steam asks Steam's API at its start whether it may run, and ends when it may not. \`steam_app\` passes
+that question to the one who can answer it: the Steam client running on the same computer. A host:
+
+- asks about the app the image's config names (\`run.steam_app\`, [image.md](image.md#the-config)), never one the app or its
+  files name;
+- answers with that app only when the client accepted it for the account signed in to it. No Steam, nobody signed in, a
+  refusal, an error, an answer about another app and no reply in time are all 0;
+- keeps no answer: each call asks again;
+- has no option, variable or file that gives an answer or names another program to ask, and starts the one it asks with
+  an empty environment;
+- asks only on the player's own computer. A page of a web site has nobody to ask, and answers 0; so does a run from a
+  folder, which has no config;
+- says in its log what the answer was, and nothing of the account.
+
+A host that knows no Steam answers 0. \`pisco run\`'s hosts start \`pisco-steam\` ([web/steam-node.mjs](../../web/steam-node.mjs));
+\`pisco open\`'s page asks the local server, which starts it ([local.md](local.md#steams-answer)). A host tells the app
+what Steam said, so \`pisco\` runs and serves such an image with the hosts and pages it came with, and refuses when
+\`SW_ROOT\`, \`PISCO_HOST\`, \`PISCO_LAUNCHER\`, \`PISCO_STORE_PAGES\` or the current folder names others. The Node host gets the
+\`SW_*\` variables and the few any program needs (\`HOME\`, \`PATH\`, \`LANG\`, ...), and no others: many put code into a program
+(\`LD_PRELOAD\`, \`NODE_OPTIONS\`, \`PISCO_NPM\`). \`PATH\` still says which \`node\` runs. Why it is so, and what it cannot prevent:
+[research/steam.md](../research/steam.md#a-game-that-asks-steam).
 
 ## \`host\` functions
 

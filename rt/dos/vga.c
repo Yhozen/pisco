@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// The VGA: the BIOS's modes (3, 80x25 text; 13h, 320x200 in 256 colours at 0xA0000), the DAC's palette (ports
+// The VGA: the BIOS's modes (3, 80x25 text; 13h, 320x200 in 256 colours at 0xA0000; the VESA modes: vbe.c), the DAC's palette (ports
 // 3C7h-3C9h), the status register a program waits on for vertical retrace (3DAh), and the index registers it may
 // program (kept, mostly unused). The picture is what video memory holds: at 60 frames a second of the app's clock
 // (and when the program ends) it goes to the page through the palette as an RGBA texture, as rt/ps5/videoout.c sends
@@ -17,12 +17,17 @@ static u32 status_reads;
 static u64 frames, next_frame_us;
 static u32 texture, tex_w, tex_h;
 static u8 *rgba;
+// a VESA mode's picture (vbe.c): 8 bits a pixel at `vbe_at` in guest memory, vbe_pitch bytes a line; 0: the VGA's own
+static u32 vbe_at, vbe_pitch;
 
 static const u8 ega[16][3] = { {0,0,0},{0,0,42},{0,42,0},{0,42,42},{42,0,0},{42,0,42},{42,21,0},{42,42,42},{21,21,21},{21,21,63},{21,63,21},{21,63,63},{63,21,21},{63,21,63},{63,63,21},{63,63,63} };
 u32 dos_vga_mode(void) { return mode; }
+// a VESA mode set (vbe.c), and where its picture is (a page flip): what the page shows from the next frame on
+void dos_vga_vbe(u32 m, u32 w, u32 h) { mode = m; width = w; height = h; }
+void dos_vga_vbe_start(u32 at, u32 pitch) { vbe_at = at; vbe_pitch = pitch; }
 void dos_vga_set_mode(u32 m) {
   int keep = m & 0x80; m &= 0x7F;
-  mode = m; M8(BDA(0x49)) = (u8)m;
+  vbe_at = 0; mode = m; M8(BDA(0x49)) = (u8)m;
   for (int i = 0; i < 16; i++) memcpy(dos_pal[i], ega[i], 3);
   for (int i = 16; i < 32; i++) dos_pal[i][0] = dos_pal[i][1] = dos_pal[i][2] = (u8)((i - 16) * 63 / 15);
   if (m == 0x13) { width = 320; height = 200; if (!keep) memset((void *)GP(0xA0000), 0, 0x10000); M16(BDA(0x4A)) = 40; }
@@ -87,24 +92,29 @@ static void text_picture(void) {
 }
 static u32 shot_every = ~0u;
 void dos_vga_present(void) {
-  if (!rgba) rgba = malloc(640 * 400 * 4);
-  if (mode == 0x13) {
-    u32 lut[256];
-    for (int i = 0; i < 256; i++) { const u8 *p = dos_pal[i]; lut[i] = (u32)(p[0] * 255 / 63) | (u32)(p[1] * 255 / 63) << 8 | (u32)(p[2] * 255 / 63) << 16 | 0xFF000000u; }
-    const u8 *src = (const u8 *)GP(0xA0000); u32 *dst = (u32 *)rgba;
-    for (u32 i = 0; i < 320 * 200; i++) dst[i] = lut[src[i]];
-  } else text_picture();
-  // the picture is always 640x400, as a VGA shows mode 13h (each pixel doubled across and its lines scanned twice):
-  // one size for the page's canvas and a recording, whatever the mode
-  if (texture == 0) {
-    texture = 0x7001; tex_w = 640; tex_h = 400;
+  // a VESA mode is shown as it is, a pixel for a pixel; the VGA's always as 640x400, as a VGA shows mode 13h (each pixel
+  // doubled across and its lines scanned twice): one size for the page's canvas and a recording in either
+  u32 want_w = vbe_at ? width : 640, want_h = vbe_at ? height : 400;
+  if (!texture || want_w != tex_w || want_h != tex_h) {
+    if (texture) rt_gpu_rec_words(GPU_R_DESTROY, &texture, 1);
+    texture = texture ? texture + 1 : 0x7001; tex_w = want_w; tex_h = want_h;
     u32 w[14] = { texture, 2, 28, tex_w, 0, tex_h, 1, 1, 1, 0, 0, 0, 0, 0 };   // a 2D RGBA8 texture (DXGI_FORMAT_R8G8B8A8_UNORM)
     rt_gpu_rec_words(GPU_R_RESOURCE, w, 14);
+    free(rgba); rgba = malloc(tex_w * tex_h * 4);
   }
+  if (vbe_at || mode == 0x13) {
+    u32 lut[256];
+    for (int i = 0; i < 256; i++) { const u8 *p = dos_pal[i]; lut[i] = (u32)(p[0] * 255 / 63) | (u32)(p[1] * 255 / 63) << 8 | (u32)(p[2] * 255 / 63) << 16 | 0xFF000000u; }
+    u32 pitch = vbe_at ? vbe_pitch : 320;
+    for (u32 y = 0; y < height; y++) {
+      const u8 *src = (const u8 *)GP((vbe_at ? vbe_at : 0xA0000) + y * pitch); u32 *dst = (u32 *)rgba + y * width;
+      for (u32 x = 0; x < width; x++) dst[x] = lut[src[x]];
+    }
+  } else text_picture();
   u32 pitch = tex_w * 4;
   u8 *p = rt_gpu_rec_begin(GPU_R_WRITE_TEXTURE, 36 + tex_h * pitch); u32 *w = (u32 *)p;
   w[0] = texture; w[1] = 0; w[2] = 0; w[3] = 0; w[4] = 0; w[5] = tex_w; w[6] = tex_h; w[7] = 1; w[8] = pitch;
-  if (width == tex_w) memcpy(p + 36, rgba, (size_t)tex_h * pitch);
+  if (width == tex_w && height == tex_h) memcpy(p + 36, rgba, (size_t)tex_h * pitch);
   else {
     const u32 *src = (const u32 *)rgba; u32 *dst = (u32 *)(p + 36);
     for (u32 y = 0; y < tex_h; y++) for (u32 x = 0; x < tex_w; x++) dst[y * tex_w + x] = src[(y * height / tex_h) * width + x * width / tex_w];
@@ -113,7 +123,7 @@ void dos_vga_present(void) {
   rt_gpu_present(texture, ++frames, 1);
   static int dump_raw = -1; static u32 max_frames;
   if (dump_raw < 0) { const char *d = getenv("SW_DUMP_RAW"), *m = getenv("SW_MAX_FRAMES"); dump_raw = d && *d; max_frames = m && *m ? (u32)atoi(m) : 0; }
-  if (dump_raw && mode == 0x13) host_frame_dump((u32)(uptr)rgba, width, height, (u32)frames);
+  if (dump_raw && (vbe_at || mode == 0x13)) host_frame_dump((u32)(uptr)rgba, width, height, (u32)frames);
   if (shot_every == ~0u) { const char *e = getenv("SW_SHOT_EVERY"); shot_every = e ? (u32)atoi(e) : 0; }
   if (shot_every && frames % shot_every == 0) {
     char text[64]; int n = snprintf(text, sizeof text, "shot flip-%05llu", frames);

@@ -1,22 +1,27 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// A Sound Blaster (DSP 2.01) at 220h, IRQ 5, DMA 1, as a game's setup names it, and the DMA controller (8237):
+// A Sound Blaster (DSP 2.01) at 220h, IRQ 5, DMA 1, as a game's setup names it, or the Sound Blaster 16 a recipe's
+// run.blaster names (sb16.c), and the DMA controllers (8237; the second one's channels move 16-bit words):
 // 8-bit unsigned mono, single-cycle and auto-initialized DMA, the time constant, the block size, the speaker, the
 // IRQ a block's end raises (and the one command F2h forces, which drivers detect the card's IRQ with). What it plays
 // goes to the mixer (rt/mixer.h) at 48 kHz: each sample of the card's rate is held until the next.
 #include "dos.h"
 #include "mixer.h"
 
-// ---- the DMA controller: channels 0-3 (8-bit) ----
-static struct { u16 base_addr, base_count, addr, count; u8 page, mode, masked; } ch[4];
-static int flipflop;
-static const u8 page_port[4] = {0x87, 0x83, 0x81, 0x82};
+// ---- the DMA controllers: channels 0-3 (8-bit), and 4-7 at C0h-DFh (16-bit: addresses and counts in words) ----
+static struct { u16 base_addr, base_count, addr, count; u8 page, mode, masked; } ch[8];
+static int flipflop, flipflop2;
+static const u8 page_port[8] = {0x87, 0x83, 0x81, 0x82, 0x8F, 0x8B, 0x89, 0x8A};
 static u8 regs[0x100];
 u32 dos_dma_in(u16 port) {
   if (port < 8) {
     int n = port >> 1; u16 v = port & 1 ? ch[n].count : ch[n].addr;
     u8 b = flipflop ? v >> 8 : v & 0xFF; flipflop ^= 1; return b;
   }
-  if (port == 0x08) return 0;   // status
+  if (port >= 0xC0 && port < 0xD0) {
+    int n = 4 + ((port - 0xC0) >> 2); u16 v = port & 2 ? ch[n].count : ch[n].addr;
+    u8 b = flipflop2 ? v >> 8 : v & 0xFF; flipflop2 ^= 1; return b;
+  }
+  if (port == 0x08 || port == 0xD0) return 0;   // status
   return regs[port & 0xFF];
 }
 void dos_dma_out(u16 port, u8 v) {
@@ -31,19 +36,37 @@ void dos_dma_out(u16 port, u8 v) {
   else if (port == 0x0C) flipflop = 0;
   else if (port == 0x0D) { for (int i = 0; i < 4; i++) ch[i].masked = 1; flipflop = 0; }
   else if (port == 0x0F) for (int i = 0; i < 4; i++) ch[i].masked = (v >> i) & 1;
-  else for (int i = 0; i < 4; i++) if (port == page_port[i]) ch[i].page = v;
+  else if (port >= 0xC0 && port < 0xD0) {
+    int n = 4 + ((port - 0xC0) >> 2);
+    u16 *base = port & 2 ? &ch[n].base_count : &ch[n].base_addr, *cur = port & 2 ? &ch[n].count : &ch[n].addr;
+    *base = flipflop2 ? (u16)((*base & 0xFF) | v << 8) : (u16)((*base & 0xFF00) | v); *cur = *base; flipflop2 ^= 1;
+  } else if (port == 0xD4) ch[4 + (v & 3)].masked = (v >> 2) & 1;
+  else if (port == 0xD6) ch[4 + (v & 3)].mode = v;
+  else if (port == 0xD8) flipflop2 = 0;
+  else if (port == 0xDA) { for (int i = 4; i < 8; i++) ch[i].masked = 1; flipflop2 = 0; }
+  else if (port == 0xDE) for (int i = 0; i < 4; i++) ch[4 + i].masked = (v >> i) & 1;
+  else for (int i = 0; i < 8; i++) if (port == page_port[i]) ch[i].page = v;
   pthread_mutex_unlock(&mixer_lock);
 }
 // the next byte of channel n's transfer (and the transfer's end: the count wraps; auto-init starts it again)
-static int dma_byte(int n, u8 *out) {
-  if (ch[n].masked) return 0;
-  *out = M8((u32)ch[n].page << 16 | ch[n].addr);
+static int dma_next(int n) {
   ch[n].addr += (ch[n].mode & 0x20) ? -1 : 1;
   if (ch[n].count-- == 0) {
     if (ch[n].mode & 0x10) { ch[n].addr = ch[n].base_addr; ch[n].count = ch[n].base_count; }
     else ch[n].masked = 1;
   }
   return 1;
+}
+static int dma_byte(int n, u8 *out) {
+  if (ch[n].masked) return 0;
+  *out = M8((u32)ch[n].page << 16 | ch[n].addr);
+  return dma_next(n);
+}
+int dos_dma_byte(int n, u8 *out) { return dma_byte(n, out); }
+int dos_dma_word(int n, u16 *out) {
+  if (ch[n].masked) return 0;
+  *out = M16((u32)(ch[n].page & 0xFE) << 16 | (u32)ch[n].addr << 1);
+  return dma_next(n);
 }
 
 // ---- the DSP ----
@@ -81,6 +104,7 @@ static int args_of(u8 c) {
   switch (c) { case 0x10: case 0x40: case 0xE0: return 1; case 0x14: case 0x41: case 0x42: case 0x48: return 2; default: return 0; }
 }
 u32 dos_sb_in(u16 port) {
+  if (dos_sb16) return dos_sb16_in(port);
   switch (port & 0xF) {
   case 0x8: return dos_opl_in(0x388);                              // the FM chip at the card's own ports too
   case 0x5: return mixer_regs[mixer_index];
@@ -91,6 +115,7 @@ u32 dos_sb_in(u16 port) {
   return 0xFF;
 }
 void dos_sb_out(u16 port, u8 v) {
+  if (dos_sb16) { dos_sb16_out(port, v); return; }
   if ((port & 0xE) == 8) { dos_opl_out((u16)(0x388 | (port & 1)), v); return; }
   pthread_mutex_lock(&mixer_lock);
   switch (port & 0xF) {
@@ -107,7 +132,7 @@ void dos_sb_out(u16 port, u8 v) {
   }
   pthread_mutex_unlock(&mixer_lock);
 }
-int dos_sb_irq(void) { return __atomic_load_n(&irq_pending, __ATOMIC_SEQ_CST); }
+int dos_sb_irq(void) { return dos_sb16 ? dos_sb16_irq() : __atomic_load_n(&irq_pending, __ATOMIC_SEQ_CST); }
 
 // the mixer's source: the card's samples, each held for 48000/rate output frames
 static void mix(Cpu *c, float *out, u32 frames, void *ctx) {
@@ -135,7 +160,22 @@ static void start_output(void) {
   rt_log("dos: Sound Blaster output at %u Hz (DMA %u)", rate, SB_DMA);
   pthread_mutex_unlock(&mixer_lock); mixer_add_source(mix, 0); mixer_start(); pthread_mutex_lock(&mixer_lock);
 }
-void dos_sb_init(void) {}
+// The card: the environment's BLASTER line, which SW_BLASTER (a recipe's run.blaster) gives: address, IRQ, DMA
+// channels; T6 with an H is a Sound Blaster 16. Without it, the card this file started as, whose line said T6 already
+static char line[64] = "A220 I5 D1 H5 T6";
+const char *dos_blaster(void) { return line; }
+u16 dos_sb_base = 0x220; int dos_sb_line = 5;
+void dos_sb_init(void) {
+  const char *e = getenv("SW_BLASTER"); if (!e || !*e) return;
+  snprintf(line, sizeof line, "%s", e);
+  int dma8 = 1, dma16 = -1, type = 0;
+  for (const char *p = line; *p; p++) {
+    if (p > line && p[-1] != ' ') continue;
+    int k = *p | 32, v = (int)strtol(p + 1, 0, k == 'a' ? 16 : 10);
+    if (k == 'a') dos_sb_base = (u16)v; else if (k == 'i') dos_sb_line = v; else if (k == 'd') dma8 = v; else if (k == 'h') dma16 = v; else if (k == 't') type = v;
+  }
+  if (type == 6) dos_sb16_init(dma8, dma16 < 0 ? dma8 : dma16);
+}
 // the mixer's thread (mixer.c, with the host's clock): a runtime thread; it runs no guest code here
 typedef struct { Cpu cpu; void (*fn)(Cpu *, void *); void *arg; } Native;
 static void *native_main(void *p) { Native *n = p; n->fn(&n->cpu, n->arg); return 0; }

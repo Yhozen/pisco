@@ -1,0 +1,11 @@
+# recipes/nam/sessions/base-camp.json on the virtual clock (SW_CLOCK=16667): each checkpoint and its frame (tests/run.sh nam)
+checkpoint menu frame 1359
+checkpoint episode frame 1456
+checkpoint skill frame 1553
+checkpoint level frame 1920
+checkpoint fired frame 2088
+checkpoint turned frame 2142
+checkpoint saved frame 2543
+checkpoint load frame 2754
+checkpoint loaded frame 3099
+checkpoint quit frame 3196

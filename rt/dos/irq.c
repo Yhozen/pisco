@@ -93,12 +93,18 @@ void dos_call_vector(Cpu *c, u32 v) {
   u32 sp = (u32)R[RSP];
   VecFrame vf; vf.sp = sp; vf.prev = vframe;
   Landing *landing = c->landing;
+  // (what it interrupts may be a copy of a routine, or a driver: the handler is neither, and its iretd jumps out of what
+  // it called, dos_call_far and dos_call_copy among them)
+  u32 home = dos_blob_home, size = dos_blob_size, driver = dos_blob_delta; u16 cs = c->sel[1];
+  u32 copied = dos_copy_bytes, src = dos_copy_src, delta = dos_code_delta; dos_copy_bytes = 0;
   if (!setjmp(vf.jb)) {
     vframe = &vf;
     PUSH32(c->eflags | (was_if ? 0x200 : 0)); PUSH32(SEL_CODE); PUSH32(0);
     if (dos_is_stub(p.off)) dos_stub(c, p.off); else dos_call_far(c, p.sel, p.off);
   }
   vframe = vf.prev; c->landing = landing;
+  dos_blob_home = home; dos_blob_size = size; dos_blob_delta = driver; c->sel[1] = cs;
+  dos_copy_bytes = copied; dos_copy_src = src; dos_code_delta = delta;
   if ((u32)R[RSP] != sp) { rt_log("dos: the handler of interrupt 0x%x left the stack 0x%x off", v, (u32)R[RSP] - sp); R[RSP] = sp; }
   in_irq--; dos_if = was_if;
 }
@@ -176,8 +182,14 @@ void dos_poll(Cpu *c) {
     port60 = kq[kq_head++ % sizeof kq];
     dos_call_vector(c, 9);
   }
-  // the Sound Blaster's (sb.c): IRQ 5, until the handler reads 22Eh
-  if (!(pic_mask & 0x20) && dos_sb_irq() && dos_if && !in_irq) dos_call_vector(c, 0x0D);
+  // the Sound Blaster's (sb.c): its IRQ, until the handler reads 22Eh (a Sound Blaster 16's transfer goes on block by
+  // block, the handler called after each: sb16.c)
+  int line = dos_sb_line, open = line < 8 ? !(pic_mask >> line & 1) : !(pic2_mask >> (line - 8) & 1) && !(pic_mask & 4);
+  for (int k = 0; k < 16; k++) {
+    int more = dos_sb16 && dos_sb16_run(now);
+    if (open && dos_sb_irq() && dos_if && !in_irq) dos_call_vector(c, line < 8 ? 8 + line : 0x68 + line);
+    if (!more) break;
+  }
 }
 void rt_hlt(Cpu *c) {
   // waits for the next interrupt: the next tick
@@ -201,7 +213,7 @@ static u32 in8(Cpu *c, u16 port) {
   case 0x201: return 0xFF;   // no joystick
   }
   if (port >= 0x3B0 && port <= 0x3DF) return dos_vga_in(port);
-  if (port >= 0x220 && port <= 0x22F) return dos_sb_in(port);
+  if ((port & ~0xF) == dos_sb_base) return dos_sb_in(port);
   if (port >= 0x388 && port <= 0x38B) return dos_opl_in(port);   // the FM chip (opl.c)
   if (port <= 0x0F || (port >= 0x80 && port <= 0x8F) || (port >= 0xC0 && port <= 0xDF)) return dos_dma_in(port);
   static u8 told[0x400]; if (port < 0x400 && !told[port]) { told[port] = 1; rt_log("dos: in from port 0x%x (0xFF)", port); }
@@ -227,7 +239,7 @@ static void out8(Cpu *c, u16 port, u8 v) {
   case 0x70: rtc_index = v & 0x7F; return; case 0x71: rtc_out(v); return;
   }
   if (port >= 0x3B0 && port <= 0x3DF) { dos_vga_out(port, v); return; }
-  if (port >= 0x220 && port <= 0x22F) { dos_sb_out(port, v); return; }
+  if ((port & ~0xF) == dos_sb_base) { dos_sb_out(port, v); return; }
   if (port >= 0x388 && port <= 0x38B) { dos_opl_out(port, v); return; }
   if (port <= 0x0F || (port >= 0x80 && port <= 0x8F) || (port >= 0xC0 && port <= 0xDF)) { dos_dma_out(port, v); return; }
   static u8 told[0x400]; if (port < 0x400 && !told[port]) { told[port] = 1; rt_log("dos: out to port 0x%x (0x%x)", port, v); }
@@ -280,17 +292,19 @@ void rt_int(Cpu *c, u32 n, Flags *f) {
 }
 
 // ---- code a program copies and runs where it copied it (rt/cpu.h dos_note_copy) ----
-u32 dos_code_delta, dos_rt;
+u32 dos_code_delta, dos_copy_src, dos_copy_bytes, dos_rt;
 int rt_fn_index(u64 t);
 #define COPIES 8192
 static struct { u32 dst, src, bytes; } copies[COPIES];
 static unsigned copies_noted;
 void dos_note_copy(u32 dst, u32 src, u32 bytes) {
+  // (a routine copied by more than one `rep movs`: the parts that follow the one noted last make it longer)
+  static unsigned last; if (copies[last].bytes && dst - copies[last].dst == copies[last].bytes && src - copies[last].src == copies[last].bytes) { copies[last].bytes += bytes; return; }
   if (dst == src || rt_fn_index(src) < 0) return;
   unsigned h = (dst * 2654435761u) >> 19 & (COPIES - 1);
   for (unsigned k = 0; k < 16; k++) { unsigned s = (h + k) & (COPIES - 1); if (!copies[s].bytes || copies[s].dst == dst) { h = s; break; } }
   if (!copies_noted++) rt_log("dos: code copied and run where it is copied: %u bytes of 0x%x to 0x%x (each copy is noted)", bytes, src, dst);
-  copies[h].dst = dst; copies[h].src = src; copies[h].bytes = bytes;
+  copies[h].dst = dst; copies[h].src = src; copies[h].bytes = bytes; last = h;
 }
 int dos_call_copy(Cpu *c, u64 t) {
   unsigned h = ((u32)t * 2654435761u) >> 19 & (COPIES - 1);
@@ -301,9 +315,10 @@ int dos_call_copy(Cpu *c, u64 t) {
     int i = rt_fn_index(copies[s].src); if (i < 0) return 0;
     // (the copy still holds the routine: its first bytes are the original's, which its patched fields come after)
     if (M32((u32)t) != M32(copies[s].src)) return 0;
-    u32 saved = dos_code_delta; dos_code_delta = (u32)t - copies[s].src;
+    u32 delta = dos_code_delta, src = dos_copy_src, bytes = dos_copy_bytes;
+    dos_code_delta = (u32)t - copies[s].src; dos_copy_src = copies[s].src; dos_copy_bytes = copies[s].bytes;
     fn_ptrs[i](c);
-    dos_code_delta = saved;
+    dos_code_delta = delta; dos_copy_src = src; dos_copy_bytes = bytes;
     return 1;
   }
   return 0;

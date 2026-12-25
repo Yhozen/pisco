@@ -22,7 +22,7 @@ void dos_divide_error(Cpu *c, u32 ip, u32 next) { (void)c; (void)ip; (void)next;
 void dos_ret_int(Cpu *c, u32 stub) { (void)c; (void)stub; longjmp(stop, 3); }
 void dos_note_copy(u32 dst, u32 src, u32 bytes) { (void)dst; (void)src; (void)bytes; }
 u32 dos_rt, dos_code_delta, dos_blob_delta;
-int dos_budget;
+int dos_budget; int dos_if = 1;
 void dos_poll(Cpu *c) { (void)c; }
 #endif
 

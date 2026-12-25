@@ -549,7 +549,15 @@ programs passes naga had given it none without an alpha test, because a zero byt
 that names a file twice emptied the file in the user's own folder, through a link. And the draws read each array again
 for every use: a frame made like a level's took 5.9 ms of the app's thread, 1.2 after.
 
-### 3.44 Arena, a DOS game in real mode (2026-12-25)
+### 3.44 NAM, a second DOS game (2026-12-25)
+
+NAM (1998) is on the Build engine, whose drawing loops are assembly that writes over its own instructions, in the code
+itself. Two faults looked alike from outside. A jump to `base + 16 * n` stopped the game with an address, and was found
+in a minute. A shift count taken from the file and not from memory drew the helicopter's rotor as dashed lines, which
+passed for barbed wire until the same view stood beside DOSBox's. The lifter now checks that what it writes for a
+patched instruction reads the patch. [The NAM guide](nam.md) has the rest.
+
+### 3.45 Arena, a DOS game in real mode (2026-12-25)
 
 The Elder Scrolls: Arena (1994) is 16-bit code, packed by PKLITE. Real-mode code returns where it likes, so a lifted
 function ends by saying where the program goes on, and its caller looks whether that is its own next instruction.
@@ -573,6 +581,23 @@ in the same tab: 4.2 s to the first output against 1.3, twice the memory, forks 
 that had not been lifted before. The owner called it a dead end, and a good lesson. Its two runtimes, its recipes and
 the experiments on it left the tree at the commit tagged `archive/microvm-android`. What they taught is
 [folded](folded.md#microvm-removed).
+
+### 3.44 A game that asks Steam (2026-12-25)
+
+Shadow Warrior Classic Redux came as a Steam copy, and asks Steam before it opens a window. The rule until then left
+no way: PISCO does not answer in Steam's place, and does not change the game. The owner would not have ownership faked
+and asked for proof of it instead. The proof is on the player's computer already: the Steam client they are signed in
+to. `pisco` asks it that one question and passes on the answer ([research/steam.md](research/steam.md#a-game-that-asks-steam)).
+
+A probe came first, on a real Steam. The call that looks made for it, `BIsSubscribedApp`, said yes to an app that does
+not exist, so the question became the one Steam's own library asks: may this account play this app. The reviews then
+found no false yes in the question itself, but several ways to put something else in its place, each through a variable
+of the environment: `SW_ROOT`, `LD_PRELOAD`, `PISCO_LAUNCHER`, `PISCO_NPM`. A list of bad variables was never whole;
+a list of the few allowed ones is.
+
+The port has a limit no other had: the game cannot be run past the question on a machine of ours. So the runtime was
+filled from the other side. What the game and its SDL import was read off, and called by programs of ours whose
+expected lines come from Windows' and OpenGL's own documents ([shadow-warrior.md](shadow-warrior.md)).
 
 ## 4. Roadblocks
 

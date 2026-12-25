@@ -154,7 +154,11 @@ fn run(root: &Path, a: &Args) -> R<()> {
         build::say(&format!("{0} draws to a screen, and pisco run has none: it runs unseen, with no keyboard. To see and play it: pisco open {what}", img.config["name"].as_str().unwrap_or("it")));
     }
     let script = if a.flag("chrome") { "tools/run-chrome.mjs" } else { "web/run-node.mjs" };
+    let asks = kit::asks_steam(&img.config);
+    if asks { kit::only_own(root)?; }
     let (mut cmd, host) = kit::host(root, script)?;
+    // (a page of the headless Chrome's never asks Steam: tools/run-chrome.mjs keeps its options)
+    if asks && !a.flag("chrome") { kit::plain(&mut cmd); }
     cmd.arg(&image).args(&a.rest);
     if let Some(s) = a.get("session") { cmd.env("SW_SESSION", s); }
     if let Some(s) = saves { std::fs::create_dir_all(&s).map_err(|e| format!("{}: {e}", s.display()))?; cmd.env("SW_SAVES", s); }
@@ -186,6 +190,7 @@ fn open(root: &Path, a: &Args) -> R<()> {
     kit::require(root)?;
     let image = store::resolve_image(what)?;
     let img = oci::open(&image)?;
+    if kit::asks_steam(&img.config) { kit::only_own_pages(root)?; }
     let image = image.canonicalize().map_err(|e| format!("{}: {e}", image.display()))?;
     let name = img.config["name"].as_str().unwrap_or("app").to_string();
     let installed = store::home().join("apps").canonicalize().is_ok_and(|apps| image.starts_with(apps));
@@ -301,12 +306,12 @@ fn recipe_cmd(a: &Args) -> R<()> {
     let Some(dir) = a.pos.first() else { usage() };
     let r = recipe::load_recipe(Path::new(dir))?;
     let pin = |p: &recipe::Pin| match p { recipe::Pin::Sha256(l) => json!({ "sha256": l }), recipe::Pin::BuiltBy(b) => json!({ "built_by": b }), recipe::Pin::Unpinned(w) => json!({ "unpinned": w }) };
-    let j = json!({
+    let mut j = json!({
         "schema": 1, "name": r.name, "from": r.from, "platform": r.platform, "libraries": r.libraries,
         "about": { "display_name": r.display_name, "version": r.version, "revision": r.revision },
         "inputs": r.inputs.iter().map(|i| json!({ "id": i.id, "kind": if i.folder { "folder" } else { "file" }, "file": i.file, "files": i.files, "pin": pin(&i.pin), "url": i.urls, "size": i.size, "where": i.where_, "steam": i.steam.as_ref().map(|x| json!({ "app": x.app, "depot": x.depot, "manifest": x.manifest, "path": x.path })),
             "beside": i.beside.iter().map(|b| json!({ "file": b.file, "size": b.size, "sha256": b.sha256 })).collect::<Vec<_>>() })).collect::<Vec<_>>(),
-        "run": { "exe": r.exe, "display": r.display, "args": r.args, "env": r.env, "pipeline_wait": r.pipeline_wait },
+        "run": { "exe": r.exe, "display": r.display, "args": r.args, "env": r.env, "blaster": r.blaster, "pipeline_wait": r.pipeline_wait },
         "cpu": { "features": r.cpu, "processors": r.processors }, "dll": r.dll, "files": r.files, "quirks": r.quirks_json(), "permissions": { "network": r.network },
         "registry": r.registry.iter().map(|v| match &v.data {
             recipe::RegData::Dword(n) => json!({ "key": v.key, "name": v.name, "type": "dword", "value": n }),
@@ -315,6 +320,8 @@ fn recipe_cmd(a: &Args) -> R<()> {
         "warmup": r.shaders.as_ref().map(|w| json!({ "frames": w.frames, "session": w.session })),
         "hints": { "pisco": { "split": r.split, "opt": r.opt, "width": r.width } },
     });
+    if let Some(d) = &r.cwd { j["run"]["cwd"] = json!(d); }
+    if let Some(a) = r.steam_app { j["run"]["steam_app"] = json!(a); }
     println!("{}", serde_json::to_string_pretty(&j).map_err(|e| e.to_string())?);
     Ok(())
 }

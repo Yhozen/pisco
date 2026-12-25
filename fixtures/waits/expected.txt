@@ -10,6 +10,7 @@ a semaphore released by two while four threads wait: two go on every time, the o
 CreateSemaphore(first count, maximum), of the forms A, W, ExA and ExW: (0, -1) error 87, (0, 0) error 87, (1, 0) error 87, (-1, 1) error 87, (2, 1) error 87, (2147483647, 2147483647) made, (1, 1) made, (0, 1) made
 released by more than its maximum: 0, error 298, nothing to take, 0; by one: 1; by one more: 0, error 298, one to take, 1 then 0
 on no handle: a wait without a time limit fails at once, 0xffffffff, error 6; ReleaseSemaphore: 0, error 6
+on no handle beside one that is there: a wait of 5 s fails, 0xffffffff, error 6; one of 0 ms for all, 0xffffffff, error 6; SetEvent, ResetEvent, PulseEvent and ReleaseMutex on no handle: 0 0 0 0
 an auto-reset event, waited for 1 ms at a time by 1: of 1500 signals none is lost to a wait that gave up (some did)
 a semaphore, waited for 1 ms at a time by 3: of 1500 signals none is lost to a wait that gave up (some did)
 a waitable timer, manual reset, 20 ms from now: not signalled before it is set, 258; a wait ends at its time, 0, not before 15 ms yes; still signalled after, 0

@@ -1,9 +1,10 @@
 ---
-date: 2026-12-06
-status: A (a game in the person's Steam library as an input) is built (ST0). B (a publisher lets owners run PISCO's build without building) is a design, not built (ST1): it waits for a publisher who wants it
+date: 2026-12-06, 2026-12-25 (a game that asks Steam)
+status: A (a game in the person's Steam library as an input) is built (ST0). A game that asks Steam at its start is answered by the person's own Steam client (ST2), built for 32-bit Windows games. B (a publisher lets owners run PISCO's build without building) is a design, not built (ST1): it waits for a publisher who wants it
 checked:
   A: tests/store.sh section 13 and crates/pisco/src/steam.rs's tests, against a Steam laid out by the test (two libraries, an app manifest, a depot downloaded with the console). No real Steam, on any system
   Daggerfall's depot: api.steamcmd.net, 2026-12-06 (app 1812390, depot 1812391, public manifest 3944349210736834596, build 8808522)
+  ST2: asked by a probe with the same calls, on Linux x86-64 with a signed-in Steam (2026-12-25): two games of the account accepted, one of them not installed, and a game it does not have refused both times. pisco-steam itself was then run there: the game the account has accepted, one it does not have refused. Without Steam and against a stand-in: its unit tests, tests/run.sh steam. Not on a Mac
 ---
 
 # Steam: a game you own, run with PISCO
@@ -71,8 +72,9 @@ the console's `download_depot` line. The local server says the same to a page of
 one button that installs (`POST /v1/install` with the app's name). The catalogue carries `steam` on each input, and
 the store's app page says that PISCO finds the folder by itself, with a link that opens the game in Steam.
 
-What `pisco` never does: start Steam, read its login or its cookies, talk to Steam's servers, or read more of the
-game's folder than the input. Steam's own files are read, nothing is written to them.
+What `pisco` never does: start Steam, read its login or its cookies, talk to Steam's servers itself, answer in Steam's
+place, or read more of the game's folder than the input. Steam's own files are read, nothing is written to them. It asks
+the Steam client on the computer one question, and only when a game asks it: [below](#a-game-that-asks-steam).
 
 **What it costs.** The build, once, on the person's computer (Narbacular Drop: 93 s on 4 threads since LP). An app
 is kept after that.
@@ -91,6 +93,50 @@ is kept after that.
 - Pinning Daggerfall: Steam's DOSBox writes saves into the same folder, so the input is `unpinned`. A `files` list
   of the game's own files, measured on Steam's copy of manifest 3944349210736834596, would pin it and give it a lock.
 - More recipes of games on Steam. The Elder Scrolls: Arena is free there too.
+
+## A game that asks Steam
+
+Some games ask Steam's API at their start whether they may run, and end when it does not start (`SteamAPI_Init`). Until
+2026-12-25 the rule here left two ways, both ruled out: to answer in Steam's place, or to change the game. The owner
+asked for a third: proof of ownership that opens no door for copies. The one who can give it is on the person's computer
+already, the Steam client they are signed in to. So `pisco` may ask it this one question, and passes on the answer (ST2).
+
+**The rule.**
+
+1. When a game asks Steam whether it may start, `pisco` asks the Steam client running on the same computer, the way
+   Steam's own DLL does. Only its yes is a yes. A refusal, an error and no reply are a no, and the game is told so.
+2. No option, variable or file gives a yes or names another place to ask, and no yes is kept: each start asks again.
+   `pisco`'s own variables that name other files, pages or another host (`SW_ROOT`, `PISCO_HOST`, `PISCO_LAUNCHER`,
+   `PISCO_STORE_PAGES`) stop such a game instead. The host gets a short list of variables, and the program that asks
+   none, so those that load code (`LD_PRELOAD`, `NODE_OPTIONS`, `PISCO_NPM`) reach neither.
+3. The app is the one the game's recipe names beside the sha256 of the game's files
+   ([spec/recipe.md](../spec/recipe.md#a-game-that-asks-steam)). It is not read from the game's folder or the command line.
+4. Only on the player's computer: `pisco run` and `pisco open`. The public site has nobody to ask, and its answer is no.
+5. Achievements, the Workshop, Steam's cloud and the overlay stay off. The game is told it is offline.
+6. `pisco` still never reads a login or a cookie, never talks to Steam's servers, never starts Steam, and never answers
+   for it. No account name or id is shown, kept or given to the game.
+
+**How Steam answers.** `pisco-steam` (crates/pisco/src/bin/pisco-steam.rs) loads the client library of the person's own
+Steam, as `steam_api.dll` does, and connects to the signed-in user as the app (`ISteamClient::ConnectToGlobalUser`, with
+`SteamAppId` set). The client gives no user when it refuses the app for the account. It is then asked which app it took
+the program for (`ISteamUtils::GetAppID`), which must be the same. `ISteamApps::BIsSubscribedApp` is not used: on a real
+Steam it said yes to an app id that does not exist. Valve's Proton passes a Windows game's calls to the Linux client in
+the same way (`lsteamclient`). It is a program of its own because Steam ties an app to a process, and because the Linux
+release of `pisco` is linked statically and cannot load a library.
+
+**What a yes says.** That Steam lets this account play the app now. That is the check the game itself makes, and it may
+be true through Family Sharing or a free weekend, not only a purchase.
+
+**What it does not stop.** PISCO is open source, and the program that asks runs on the person's computer. Someone who
+changes PISCO, puts another program in the place of `pisco-steam`, of `node` (`PATH` finds it) or of Steam's library,
+loads a library into `pisco` itself, or changes the page in their own browser, can make it say yes, as someone who replaces `steam_api.dll` beside the original game can. So can
+someone who writes a recipe or an image of their own that names an app they do have for a game they do not: the app is
+the recipe's word, and only official recipes are reviewed. No check on a person's own computer can prevent these. What
+the rule gives is that PISCO as we ship it has no such switch, ships no such file, and says no when it is not sure. The
+game's files are still the person's to bring.
+
+**Known limits.** 32-bit Windows games only, with the interfaces one game uses. Steam from Flatpak or Snap is not looked
+for. The Linux program needs a glibc of 2.34 or later, unlike `pisco`. On a Mac it is not tried yet.
 
 ## B: a publisher's opt-in (designed, not built)
 

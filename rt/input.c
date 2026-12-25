@@ -62,15 +62,24 @@ const InputEvent *input_event(u32 number) { u32 n = input_event_count(); return 
 // from word 4, four words an event: kind, a, b, 0. Kinds: 1 key (a: DirectInput scan code, b: down), 2 motion
 // (a: dx, b: dy, in pixels), 3 button (a: 0 left, 1 right, 2 middle, 3 / 4 the side buttons; b: down), 4 wheel
 // (a: 120 a notch, positive away from the user). Node has no page: its ring stays empty.
+// Word [3] goes the other way: the pointer the page draws over the picture while it has the mouse, 0 for none, else
+// bit 31, y in bits 14 to 27 and x in bits 0 to 13, each in 16384ths of the picture.
 HOST("win32_input_open") void host_win32_input_open(uptr ring);
 enum { RING_EVENTS = 512 };
 // One reader at a time (DirectInput, user32, GameInput and a present may poll from different threads): a call that
 // finds another one reading returns, as that one is applying the same events.
-static u32 *ring;
+static u32 *ring, pointer;
 static pthread_mutex_t poll_lock = PTHREAD_MUTEX_INITIALIZER;
+void input_pointer(int shown, s32 x, s32 y, u32 w, u32 h) {
+  shown = shown && x >= 0 && y >= 0 && (u32)x < w && (u32)y < h;
+  u32 p = shown ? 1u << 31 | (u32)((u64)y * 16384 / h) << 14 | (u32)((u64)x * 16384 / w) : 0;
+  __atomic_store_n(&pointer, p, __ATOMIC_RELEASE);
+  u32 *r = __atomic_load_n(&ring, __ATOMIC_ACQUIRE);
+  if (r) __atomic_store_n(&r[3], p, __ATOMIC_RELEASE);
+}
 void input_poll(void) {
   if (pthread_mutex_trylock(&poll_lock)) return;
-  if (!ring) { ring = calloc(4 + 4 * RING_EVENTS, 4); ring[2] = RING_EVENTS; host_win32_input_open((uptr)ring); pthread_mutex_unlock(&poll_lock); return; }
+  if (!ring) { u32 *n = calloc(4 + 4 * RING_EVENTS, 4); n[2] = RING_EVENTS; n[3] = __atomic_load_n(&pointer, __ATOMIC_ACQUIRE); __atomic_store_n(&ring, n, __ATOMIC_RELEASE); host_win32_input_open((uptr)ring); pthread_mutex_unlock(&poll_lock); return; }
   u32 w = __atomic_load_n(&ring[0], __ATOMIC_ACQUIRE), r = ring[1];
   for (; r != w; r++) {
     const s32 *e = (const s32 *)&ring[4 + 4 * (r % RING_EVENTS)];

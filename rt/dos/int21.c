@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // DOS (int 21h) as a DOS extender passes it through for a 32-bit program: pointers are selector:offset with 32-bit
 // offsets (DS:EDX, ES:EDI), and as a real-mode program calls it (dos_real: 16-bit offsets, memory in paragraphs).
-// Files are the app's (rt/vfs.c): its folder is its exe's on C: (dos_folder: C:\DAGGER) and on the CD, D:; what
+// Files are the app's (rt/vfs.c): its folder is that of its program on C: (SW_EXE, a recipe's run.exe; without it
+// C:\DAGGER), and the same on D:, the CD's; what
 // it writes there is kept (the host's saves), the rest of C: and D: is empty. Handles 0-4 are the standard devices;
 // what is written to them goes to the log.
 #include <time.h>
@@ -12,11 +13,19 @@ const int vfs_writable_game = 1;   // the game's saves and settings, in its own 
 
 #define HANDLES 64
 static VFile *files[HANDLES];
-static char cwd[128];   // the current directory of drive C (the only one)
+static char *unwritten[HANDLES];   // the path of a file open for writing too, until it is written to (to_write)
+static char folder[72] = "\\DAGGER";   // the app's folder ("" for the drive's root)
+static char cwd[128];                 // the current directory of drive C (the only one)
 static u32 dta = DTA_DEFAULT;
 static u16 last_error;
 
-void dos_files_init(void) { snprintf(cwd, sizeof cwd, "%s", dos_folder()); }
+void dos_files_init(void) {
+  const char *t = vfs_title_dir(), *e = getenv("SW_EXE");
+  if (t || (e && e[0] && e[1] == ':')) snprintf(folder, sizeof folder, "%s%s", t ? "\\" : "", t ? t : "");
+  for (char *q = folder; *q; q++) *q = *q == '/' ? '\\' : *q >= 'a' && *q <= 'z' ? *q - 32 : *q;
+  snprintf(cwd, sizeof cwd, "%s", folder);
+}
+const char *dos_folder(void) { return folder; }
 
 // ---- conventional memory (a real-mode program's: 48h, 49h, 4Ah), in paragraphs: the program's own block, then others ----
 #define MEM_TOP 0x9FC0
@@ -54,8 +63,8 @@ void dos_path(const char *in, char *out, size_t cap) {
     s = e;
   }
   norm[n] = 0;
-  const char *dir = dos_folder(); size_t dl = strlen(dir);
-  if (!strncmp(norm, dir, dl) && (!norm[dl] || norm[dl] == '\\')) snprintf(out, cap, "g:%s", norm[dl] ? norm + dl : "\\");
+  size_t f = strlen(folder);
+  if (!strncmp(norm, folder, f) && (!norm[f] || norm[f] == '\\')) snprintf(out, cap, "g:%s", norm[f] ? norm + f : "\\");
   else snprintf(out, cap, "c:%s", n ? norm : "\\");
 }
 
@@ -73,12 +82,22 @@ static int open_file(const char *dos, u32 access, u32 disposition, u16 *err) {
   if (h == HANDLES) { *err = 4; return -1; }
   size_t dl = strlen(dos);
   if (disposition != 3 && dl && (dos[dl - 1] == '\\' || dos[dl - 1] == '/')) { *err = 3; return -1; }   // a folder's name makes no file
-  u32 e = 0; VFile *v = vfs_open(p, access, disposition, &e);
+  // an existing file opened for reading and writing (Build opens its 43 MB NAM.GRP so, and only reads it): for reading,
+  // until the first write. Open for writing, the file layer copies it whole, and the page stores the copy with the saves
+  int later = disposition == 3 && access == 0xC0000000u;
+  u32 e = 0; VFile *v = vfs_open(p, later ? 0x80000000u : access, disposition, &e);
   if (!v) { *err = e == 3 ? 3 : e == 5 ? 5 : 2; DOS_LOG("dos: open %s (%s): not found", dos, p); return -1; }
   if (vfs_is_dir(v)) { vfs_close(v); *err = 5; return -1; }
-  files[h] = v;
+  files[h] = v; unwritten[h] = later ? strdup(p) : 0;
   DOS_LOG("dos: open %s -> %d (%llu bytes)", p, h, vfs_size(v));
   return h;
+}
+
+static int to_write(int h) {   // 0: it cannot be written
+  if (!unwritten[h]) return 1;
+  u32 e = 0; VFile *v = vfs_open(unwritten[h], 0xC0000000u, 3, &e); if (!v) return 0;
+  *vfs_pos(v) = *vfs_pos(files[h]); vfs_close(files[h]); files[h] = v;
+  free(unwritten[h]); unwritten[h] = 0; return 1;
 }
 
 // ---- find first / next: the DTA holds our state (the match list's index) in its reserved bytes ----
@@ -163,7 +182,7 @@ void dos_int21(Cpu *c, Flags *f) {
     char tmp[300]; if (d[0] && d[1] == ':') d += 2;
     if (*d == '\\' || *d == '/') snprintf(tmp, sizeof tmp, "%s", d); else snprintf(tmp, sizeof tmp, "%s\\%s", cwd, d);
     char g[300]; dos_path(tmp, g, sizeof g);   // (normalised, as g:\... or c:\...)
-    if (!strncmp(g, "g:", 2)) snprintf(cwd, sizeof cwd, "%s%s", dos_folder(), strcmp(g + 2, "\\") ? g + 2 : ""); else snprintf(cwd, sizeof cwd, "%s", strcmp(g + 2, "\\") ? g + 2 : "");
+    if (!strncmp(g, "g:", 2)) snprintf(cwd, sizeof cwd, "%s%s", folder, strcmp(g + 2, "\\") ? g + 2 : ""); else snprintf(cwd, sizeof cwd, "%s", strcmp(g + 2, "\\") ? g + 2 : "");
     for (char *q = cwd; *q; q++) if (*q >= 'a' && *q <= 'z') *q -= 32;
     return;
   }
@@ -174,7 +193,7 @@ void dos_int21(Cpu *c, Flags *f) {
   case 0x6C: { u16 e = 0; u32 bx = (u16)R[RBX], dx = (u16)R[RDX]; u32 acc = (bx & 3) == 0 ? 0x80000000u : (bx & 3) == 1 ? 0x40000000u : 0xC0000000u;
     u32 disp = (dx & 0x10) ? ((dx & 3) == 1 ? 4 : (dx & 3) == 2 ? 2 : 1) : ((dx & 3) == 1 ? 3 : 5);
     int h = open_file(gstr(DSX(RSI)), acc, disp, &e); if (h < 0) fail(c, f, e); else { set_ax(c, (u32)h); R[RCX] = (R[RCX] & ~0xFFFFull) | 1; } return; }
-  case 0x3E: { u16 h = (u16)R[RBX]; if (h < 5) return; if (h >= HANDLES || !files[h]) { fail(c, f, 6); return; } vfs_close(files[h]); files[h] = 0; return; }
+  case 0x3E: { u16 h = (u16)R[RBX]; if (h < 5) return; if (h >= HANDLES || !files[h]) { fail(c, f, 6); return; } vfs_close(files[h]); files[h] = 0; free(unwritten[h]); unwritten[h] = 0; return; }
   case 0x3F: {
     u16 h = (u16)R[RBX]; u32 n = OFF(RCX), dst = DSX(RDX);
     if (h < 5) { set_count(c, 0); return; }   // standard input: nothing
@@ -188,6 +207,7 @@ void dos_int21(Cpu *c, Flags *f) {
     if (h == 1 || h == 2) { if (n) host_log(gstr(src), n); set_count(c, n); return; }
     if (h < 5) { set_count(c, n); return; }
     if (h >= HANDLES || !files[h]) { fail(c, f, 6); return; }
+    if (!to_write(h)) { fail(c, f, 5); return; }
     if (!n) { vfs_truncate(files[h], *vfs_pos(files[h])); set_count(c, 0); return; }
     s64 put = vfs_write(files[h], gstr(src), n); if (put < 0) { fail(c, f, 5); return; }
     set_count(c, (u32)put); return;
