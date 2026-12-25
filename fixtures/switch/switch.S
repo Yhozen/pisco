@@ -404,6 +404,39 @@ sw10:
 tab10:  .long .Lsw10_case4@IMGREL, .Lsw10_case3@IMGREL, .Lsw10_case2@IMGREL, .Lsw10_case1@IMGREL, .Lsw10_case0@IMGREL
 
         .text
+// a switch without a table, each case the load of another global, after which the cases meet again and what is left of
+// x is not kept (Unreal Engine's visibility of a widget). Clang makes a table of the globals' addresses of it, each the
+// symbol of guest memory plus an offset, and wasm-ld writes 0 for that symbol in data (tools/build-app.sh: no switch
+// becomes a table of its answers). A leaf with no unwind information
+        .globl sw11
+        .def sw11; .scl 2; .type 32; .endef
+sw11:
+        test ecx, ecx
+        je .Lsw11_case0
+        sub ecx, 1
+        je .Lsw11_case1
+        sub ecx, 1
+        je .Lsw11_case2
+        sub ecx, 1
+        je .Lsw11_case3
+        cmp ecx, 1
+        jne .Lsw11_case0
+        mov eax, dword ptr [rip + val11 + 16]
+        jmp .Lsw11_end
+.Lsw11_case3: mov eax, dword ptr [rip + val11 + 12]
+        jmp .Lsw11_end
+.Lsw11_case2: mov eax, dword ptr [rip + val11 + 8]
+        jmp .Lsw11_end
+.Lsw11_case1: mov eax, dword ptr [rip + val11 + 4]
+        jmp .Lsw11_end
+.Lsw11_case0: mov eax, dword ptr [rip + val11]
+.Lsw11_end: xor ecx, ecx
+        ret
+        .data
+        .p2align 2
+val11:  .long 1100, 1117, 1134, 1151, 1168
+
+        .text
 // LF4: flags into a chunk. MSVC's shrink-wrapping makes a chunk of a function an entry of its own (its .pdata entry,
 // its unwind information chained to the function's), entered after a compare whose flags it reads: ezFoundation's
 // ReplaceSubString (`cmp ebp,r12d; jne chunk` ... `chunk: mov [rsp+0x70],r14; jbe`). fl1 enters its chunk by a

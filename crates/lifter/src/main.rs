@@ -60,6 +60,9 @@ struct Image {
     patched: BTreeSet<u64>,
     /// an ELF: the C library's setjmp (1), sigsetjmp (2) and longjmp (3), by their symbols
     jumps: BTreeMap<u64, u8>,
+    /// a 64-bit PE built by Visual C++ (since 2019): the instructions whose loads and stores other threads rely on the
+    /// order of (`volatile` and `std::atomic` in its source), by its volatile metadata (volatile_metadata)
+    ordered: BTreeSet<u64>,
     /// a PS5 app (ps5.rs): imports from the system's libraries by NID, relocations whose values the image keeps
     ps5: bool,
     /// a PS5 app: the value each relocation (`relocs`, in the same order) makes, at the image's base
@@ -132,7 +135,7 @@ impl Image {
         let size = u64::from(object::read::pe::ImageOptionalHeader::size_of_image(opt));
         let characteristics = pe.nt_headers().file_header().characteristics.get(LE);
         let mut img = Image { bits, base, entry, sections, text, pdata: BTreeMap::new(), unwind: BTreeMap::new(), imports: Vec::new(), relocs, raw, orig_base: base, dirs, stack_reserve,
-            fixed: characteristics & 1 != 0, size, is_dll: characteristics & 0x2000 != 0, exports: Vec::new(), ranges: vec![(base, base + size)], elf: false, seeds: Vec::new(), jumps: BTreeMap::new(), ps5: false, patched: BTreeSet::new(), reloc_values: Vec::new(), dos: false, dos_fixups: Vec::new(), dos_stack: 0 };
+            fixed: characteristics & 1 != 0, size, is_dll: characteristics & 0x2000 != 0, exports: Vec::new(), ranges: vec![(base, base + size)], elf: false, seeds: Vec::new(), jumps: BTreeMap::new(), ordered: BTreeSet::new(), ps5: false, patched: BTreeSet::new(), reloc_values: Vec::new(), dos: false, dos_fixups: Vec::new(), dos_stack: 0 };
         if let Some(Some(table)) = pe.export_table().ok() {
             if let Ok(list) = table.exports() {
                 for e in list {
@@ -143,6 +146,7 @@ impl Image {
                 }
             }
         }
+        img.ordered = img.volatile_metadata();
         // exception table: 12-byte RUNTIME_FUNCTION entries (x64 only: 32-bit x86 has none)
         if let Some(dir) = pe.data_directory(3).filter(|_| bits == 64) {
             let (rva, size) = (u64::from(dir.virtual_address.get(LE)), u64::from(dir.size.get(LE)));
@@ -202,7 +206,7 @@ impl Image {
         let base = sections.iter().map(|s| s.0).min().ok_or("no loadable segment")? & !0xFFF;
         let size = ((sections.iter().map(|s| s.0 + s.2).max().unwrap() + 0xFFF) & !0xFFF) - base;
         let mut img = Image { bits: 64, base, entry: h.e_entry(en), sections, text, pdata: BTreeMap::new(), unwind: BTreeMap::new(), imports: Vec::new(), relocs: Vec::new(), raw, orig_base: base,
-            dirs: Vec::new(), stack_reserve: 8 << 20, fixed: true, size, is_dll: false, exports: Vec::new(), ranges: vec![(base, base + size)], elf: true, seeds: Vec::new(), jumps: BTreeMap::new(), ps5: false, patched: BTreeSet::new(), reloc_values: Vec::new(), dos: false, dos_fixups: Vec::new(), dos_stack: 0 };
+            dirs: Vec::new(), stack_reserve: 8 << 20, fixed: true, size, is_dll: false, exports: Vec::new(), ranges: vec![(base, base + size)], elf: true, seeds: Vec::new(), jumps: BTreeMap::new(), ordered: BTreeSet::new(), ps5: false, patched: BTreeSet::new(), reloc_values: Vec::new(), dos: false, dos_fixups: Vec::new(), dos_stack: 0 };
         // symbols: functions, and the labels of hand-written assembly (no type)
         for sym in file.symbols() {
             let a = sym.address();
@@ -287,6 +291,7 @@ impl Image {
         self.reloc_values.iter_mut().for_each(mv);
         self.seeds.iter_mut().for_each(mv);
         self.jumps = self.jumps.iter().map(|(a, k)| (a.wrapping_add(d), *k)).collect();
+        self.ordered = self.ordered.iter().map(|a| a.wrapping_add(d)).collect();
         self.exports.iter_mut().for_each(|e| mv(&mut e.2));
         self.ranges.iter_mut().for_each(|r| { mv(&mut r.0); mv(&mut r.1) });
         Ok(())
@@ -306,6 +311,25 @@ impl Image {
     }
     fn u32(&self, va: u64) -> Option<u32> {
         self.bytes(va).filter(|b| b.len() >= 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    }
+    /// The instructions whose loads and stores must stay in their order for other threads. An x86 CPU shows every
+    /// thread's stores in order, so a compiler writes `flag.store(1, std::memory_order_release)` as a plain `mov`: the
+    /// code does not say which of its stores are such. Visual C++ says it beside the code (on by default for x64 since
+    /// Visual Studio 2019 16.10), for Windows on ARM, whose CPUs reorder them: the load configuration's
+    /// VolatileMetadataPointer leads to {size, version, and as RVA and bytes: the instructions' RVAs, the ranges of code
+    /// the list covers}. Code outside the ranges, and a program without the list, says nothing: its accesses are plain
+    fn volatile_metadata(&self) -> BTreeSet<u64> {
+        const POINTER: u64 = 0x100;   // (in IMAGE_LOAD_CONFIG_DIRECTORY64)
+        let list = || -> Option<BTreeSet<u64>> {
+            let at = self.dirs.get(10).filter(|d| self.bits == 64 && d.0 != 0).map(|d| self.base + d.0)?;
+            if u64::from(self.u32(at)?) < POINTER + 8 { return None; }
+            let info = u64::from(self.u32(at + POINTER)?) | u64::from(self.u32(at + POINTER + 4)?) << 32;
+            if info == 0 || self.u32(info)? < 16 { return None; }
+            let (rva, size) = (self.u32(info + 8)?, self.u32(info + 12)?);
+            let table = self.bytes(self.base + u64::from(rva)).filter(|b| rva != 0 && b.len() >= size as usize)?;
+            Some(table[..size as usize].chunks_exact(4).map(|b| self.base + u64::from(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))).filter(|&a| self.is_code(a)).collect())
+        };
+        list().unwrap_or_default()
     }
     fn is_code(&self, va: u64) -> bool {
         self.text.iter().any(|(a, e)| va >= *a && va < *e)
@@ -1952,6 +1976,8 @@ struct Emit<'a> {
     /// 32-bit code: the indirect jumps left unresolved, and the count of jumps through a pointer in memory
     unresolved_at: BTreeSet<u64>,
     pointer_jumps: BTreeSet<u64>,
+    /// the ordered instructions (Image::ordered) that are atomic loads and stores, and those between fences
+    in_order: [u32; 2],
     /// the functions whose loops count their rounds (rare_funcs); None: every function's do
     rare: Option<BTreeSet<u64>>,
     /// what counts its rounds: the functions, their loops, and the loops among those with a call inside
@@ -2072,6 +2098,9 @@ thread_local! {
     /// Set when rreg or wreg is handed an operand that is not a register: an emitter that forgot an instruction's
     /// memory form (`pextrw $0, %xmm6, m16` once wrote AL). insn() then makes the instruction a stop.
     static NOT_A_REGISTER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The instruction is in the image's list of ordered ones (Image::ordered): rd and wr write its loads and stores as
+    /// MA and MR (rt/cpu.h)
+    static ORDERED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 fn rreg(r: Register) -> String {
     if r == Register::None { NOT_A_REGISTER.with(|b| b.set(true)); }
@@ -2179,7 +2208,7 @@ fn opsize(i: &Instruction, n: u32) -> usize {
 fn rd(i: &Instruction, n: u32) -> String {
     match i.op_kind(n) {
         OpKind::Register => rreg(i.op_register(n)),
-        OpKind::Memory => format!("M{}({})", opsize(i, n) * 8, ea(i)),
+        OpKind::Memory => format!("M{}{}({})", if ORDERED.with(|o| o.get()) { "A" } else { "" }, opsize(i, n) * 8, ea(i)),
         _ => {
             let [_, _, pi, pis] = PATCH.with(|p| p.get());
             if pi != 0 { let b = opsize(i, 0) * 8; format!("(u{b})({})", patched_field(pi, pis, b)) } else { format!("(u{})0x{:x}ull", opsize(i, 0) * 8, i.immediate(n)) }
@@ -2189,6 +2218,7 @@ fn rd(i: &Instruction, n: u32) -> String {
 fn wr(i: &Instruction, n: u32, v: &str) -> String {
     match i.op_kind(n) {
         OpKind::Register => wreg(i.op_register(n), v),
+        _ if ORDERED.with(|o| o.get()) => format!("MR{}({},({}));", opsize(i, n) * 8, ea(i), v),
         _ => format!("M{}({})=({});", opsize(i, n) * 8, ea(i), v),
     }
 }
@@ -2315,8 +2345,26 @@ impl Emit<'_> {
     }
     fn insn(&mut self, i: &Instruction, f: &Func, entries: &BTreeSet<u64>, entry: u64) -> String {
         NOT_A_REGISTER.with(|b| b.set(false));
+        let ordered = !self.img.ordered.is_empty() && self.img.ordered.contains(&i.ip());
+        ORDERED.with(|o| o.set(ordered));
         let s = self.insn_emit(i, f, entries, entry);
-        if NOT_A_REGISTER.with(|b| b.get()) { self.not_lifted(i) } else { s }
+        ORDERED.with(|o| o.set(false));
+        if NOT_A_REGISTER.with(|b| b.get()) { return self.not_lifted(i); }
+        if ordered { self.in_order(i, s) } else { s }
+    }
+    /// An ordered instruction's statement. A load written as MA and a store as MR are in order by themselves, and so is a
+    /// locked instruction. Any other access (a vector's, a float's) is a plain one between two fences
+    fn in_order(&mut self, i: &Instruction, s: String) -> String {
+        if s.contains("LK_") || s.contains("X16_LOCK") { return s; }
+        const PLAIN: [&str; 12] = ["M8(", "M16(", "M32(", "M64(", "MF32(", "MF64(", "MV(", "MW8(", "MW16(", "MW32(", "MW64(", "GP("];
+        let word = |at: usize| at == 0 || !s.as_bytes()[at - 1].is_ascii_alphanumeric();
+        if !PLAIN.iter().any(|m| s.match_indices(m).any(|(at, _)| word(at))) {
+            self.in_order[0] += 1;
+            return s;
+        }
+        self.in_order[1] += 1;
+        // (after a jump or a call there is nothing to put a fence into)
+        if i.flow_control() == iced_x86::FlowControl::Next { format!("ORDER();{s}ORDER();") } else { format!("ORDER();{s}") }
     }
     fn insn_emit(&mut self, i: &Instruction, f: &Func, entries: &BTreeSet<u64>, entry: u64) -> String {
         use Mnemonic as M;
@@ -3896,6 +3944,7 @@ fn lift() {
         img.text.extend(m.text.iter().cloned());
         img.pdata.extend(m.pdata.iter());
         img.unwind.extend(m.unwind.iter());
+        img.ordered.extend(m.ordered.iter());
         img.imports.extend(m.imports.iter().cloned());
         img.exports.extend(m.exports.iter().cloned());
         img.ranges.extend(m.ranges.iter().cloned());
@@ -3986,7 +4035,7 @@ fn lift() {
     // the entries a jump passes the flags to (LF4); a DOS program passes them to every function already
     let fl_in = if img.dos { BTreeSet::new() } else { flags_in(&funcs, &entries, cut) };
     if std::env::var_os("LIFTER_LIST_FLAGS").is_some() { for e in &fl_in { eprintln!("flags in at 0x{e:x}"); } }
-    let mut em = Emit { bound: &resolved, trace_pc: args.iter().any(|a| a == "--trace-pc"), img: &img, unimpl: BTreeMap::new(), avx: 0, unresolved: 0, cut, flags_in: &fl_in, counted: BTreeSet::new(), unresolved_at: BTreeSet::new(), pointer_jumps: BTreeSet::new(), rare: None, again: [0; 3], lazy: None };
+    let mut em = Emit { bound: &resolved, trace_pc: args.iter().any(|a| a == "--trace-pc"), img: &img, unimpl: BTreeMap::new(), avx: 0, unresolved: 0, cut, flags_in: &fl_in, counted: BTreeSet::new(), unresolved_at: BTreeSet::new(), pointer_jumps: BTreeSet::new(), in_order: [0; 2], rare: None, again: [0; 3], lazy: None };
     if std::env::var_os("LIFTER_AGAIN_ALL").is_none() && !img.dos && again_span() != 0 { em.rare = Some(rare_funcs(&funcs, cut)); }
     let _ = em.img;
     let parts: usize = args.iter().position(|a| a == "--split").map(|i| args[i + 1].parse().expect("--split N")).unwrap_or(1).max(1);
@@ -4139,6 +4188,9 @@ fn lift() {
         eprintln!("lifted {} functions ({} named by the symbols and the unwind tables) in a Linux program, {} instructions", entries.len(), img.seeds.len(), total);
     } else {
         eprintln!("lifted {} functions ({} from the exception tables) in {} images, {} instructions, {} imports ({} between the images)", entries.len(), img.pdata.len(), mods.len(), total, img.imports.len(), resolved.len());
+    }
+    if !img.ordered.is_empty() {
+        eprintln!("{} instructions whose order other threads rely on (the images' volatile metadata): {} atomic loads and stores, {} between fences", img.ordered.len(), em.in_order[0], em.in_order[1]);
     }
     eprintln!("{} jump tables recovered; {} `jmp reg` left as indirect calls (tail calls through pointers, or switches not recognised)", funcs.values().map(|f| f.tables.len()).sum::<usize>(), em.unresolved);
     eprintln!("{} AVX-or-later instructions avx.rs does not handle become traps (the virtual CPU does not report AVX: code that checks CPUID takes its SSE paths)", em.avx);
@@ -5057,7 +5109,7 @@ mod tests {
         let img = Image { bits: 64, base, entry: f, sections: vec![(f, text, n)], raw: vec![0x400], dirs: vec![(0, 0); 16], stack_reserve: 1 << 20,
             fixed: false, orig_base: base, text: vec![(f, f + n)], pdata: BTreeMap::from([(f, f + n)]), unwind: BTreeMap::new(), imports: Vec::new(),
             relocs: Vec::new(), size: 0x2000, is_dll: false, exports: Vec::new(), ranges: vec![(base, base + 0x2000)], elf: false, seeds: Vec::new(),
-            jumps: BTreeMap::new(), ps5: false, patched: BTreeSet::new(), reloc_values: Vec::new(), dos: false,
+            jumps: BTreeMap::new(), ordered: BTreeSet::new(), ps5: false, patched: BTreeSet::new(), reloc_values: Vec::new(), dos: false,
             dos_fixups: Vec::new(), dos_stack: 0 };
         let (func, _, _) = decode_func(&img, f, &BTreeSet::from([f]));
         let cases: BTreeSet<u64> = func.tables.get(&(f + 0x2f)).expect("the jump's table").iter().copied().collect();
@@ -5070,7 +5122,7 @@ mod tests {
         Image { bits: 64, base, entry: f, sections: vec![(f, text, n)], raw: vec![0x400], dirs: vec![(0, 0); 16], stack_reserve: 1 << 20,
             fixed: false, orig_base: base, text: vec![(f, f + text_end)], pdata, unwind, imports: Vec::new(), relocs: Vec::new(), size: 0x2000,
             is_dll: false, exports: Vec::new(), ranges: vec![(base, base + 0x2000)], elf: false, seeds: Vec::new(),
-            jumps: BTreeMap::new(), ps5: false, patched: BTreeSet::new(), reloc_values: Vec::new(), dos: false,
+            jumps: BTreeMap::new(), ordered: BTreeSet::new(), ps5: false, patched: BTreeSet::new(), reloc_values: Vec::new(), dos: false,
             dos_fixups: Vec::new(), dos_stack: 0 }
     }
     /// A function of two parts at RVA 0x1000, as MSVC splits one: `code` (at most 0x100 bytes), the first part up to

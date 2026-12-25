@@ -24,4 +24,5 @@ numbers: gpu integers into targets of floats: 3 of 3 with their bits
 numbers: gpu an input not given, and a constant added: 3 of 3 with zeros
 numbers: gpu the same without a position in the signature: 3 of 3 with zeros
 numbers: gpu two of four inputs not given, and constants added: 3 of 3 with zeros
+numbers: gpu four inputs, each interpolated in its own way, of 31 outputs: 64 of 64 by Direct3D's rules
 numbers: done

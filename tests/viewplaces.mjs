@@ -2,6 +2,7 @@
 // tests/viewplaces.mjs: a structured or raw buffer's view that starts anywhere (web/gpu/dxbc2wgsl.js viewsAnywhere and
 // rangeFrom; docs/spec/shaders.md, "Structured and raw buffers that start anywhere"): the shader's form, and that the
 // range it is bound to is one WebGPU takes, holds the view, and says by its length where the view starts.
+import { leave } from '../web/leave.mjs';
 const { viewsAnywhere, rangeFrom } = await import(new URL('../web/gpu/dxbc2wgsl.js', import.meta.url));
 let fails = 0, checks = 0;
 const is = (what, got, want) => { checks++; if (got !== want) { fails++; console.log(`FAIL ${what}:\n  ${got}\nnot\n  ${want}`); } };
@@ -41,4 +42,4 @@ for (const size of [256, 4096, 1048576]) for (const stride of [4, 8, 32, 156, 16
 is('a buffer that ends with the view', JSON.stringify(rangeFrom(1024, 512, 512, false)), '{"offset":512,"size":512,"first":0,"pad":0}');
 is('no room for the length', rangeFrom(300, 260, 40, false), null);
 is('room for the view alone', JSON.stringify(rangeFrom(300, 260, 40, true)), '{"offset":256,"size":44,"first":1,"pad":0}');
-console.log(fails ? `FAIL (${fails} of ${checks})` : `PASS (${checks} checks)`); process.exit(fails ? 1 : 0);
+console.log(fails ? `FAIL (${fails} of ${checks})` : `PASS (${checks} checks)`); leave(fails ? 1 : 0);

@@ -256,6 +256,15 @@ int main(int argc, char **argv) {
   check(ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)alpha_tex, 0, &alpha_srv), "CreateShaderResourceView (A8_UNORM)");
   D3D11_TEXTURE2D_DESC got; ID3D11Texture2D_GetDesc(signed_tex, &got);
   printf("formats: a render target of R8G8B8A8_SNORM (format %u) and a texture of A8_UNORM are made\n", (unsigned)got.Format);
+  { static const DXGI_FORMAT ask[] = {DXGI_FORMAT_R32_FLOAT, DXGI_FORMAT_R32_UINT, DXGI_FORMAT_R32_SINT, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_BC3_UNORM, DXGI_FORMAT_D24_UNORM_S8_UINT};
+    printf("formats: what a writable view may do, by format:");
+    for (int i = 0; i < 6; i++) {
+      D3D11_FEATURE_DATA_FORMAT_SUPPORT a = {ask[i], 0}; D3D11_FEATURE_DATA_FORMAT_SUPPORT2 b = {ask[i], 0};
+      check(ID3D11Device_CheckFeatureSupport(dev, D3D11_FEATURE_FORMAT_SUPPORT, &a, sizeof a), "FORMAT_SUPPORT"); check(ID3D11Device_CheckFeatureSupport(dev, D3D11_FEATURE_FORMAT_SUPPORT2, &b, sizeof b), "FORMAT_SUPPORT2");
+      printf(" %u %s 0x%x%s", (unsigned)a.InFormat, a.InFormat == b.InFormat && a.OutFormatSupport & D3D11_FORMAT_SUPPORT_TEXTURE2D ? "a texture" : "none", (unsigned)b.OutFormatSupport2, i < 5 ? "," : "\n");
+    }
+    D3D11_FEATURE_DATA_D3D10_X_HARDWARE_OPTIONS x = {FALSE}; check(ID3D11Device_CheckFeatureSupport(dev, D3D11_FEATURE_D3D10_X_HARDWARE_OPTIONS, &x, sizeof x), "D3D10_X_HARDWARE_OPTIONS");
+    printf("formats: compute shaders of model 4: %d\n", (int)x.ComputeShaders_Plus_RawAndStructuredBuffers_Via_Shader_4_x); }
   // the block-compressed texture: 512 x 1024 blocks of 16 bytes {alpha 0, alpha 1, 6 bytes of indices, colour 0, colour 1
   // (5:6:5), 4 bytes of indices}, each of one colour and one alpha: red left and blue right, alpha 200 above and 100 below
   unsigned char *blocks = calloc(512 * 1024, 16);

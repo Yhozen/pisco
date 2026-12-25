@@ -209,7 +209,9 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
     && same(P.parseName('abc|a=17=8,20=8|s'), ['abc', { shift: true, alias: '17=8,20=8' }])
     && same(P.parseName('abc|f=5=rgb10a2unorm|s'), ['abc', { shift: true, alias: '', formats: '5=rgb10a2unorm' }])
     && same(P.parseName('abc|e=less|o=0:u,2:i|i=1,3|c=3,5|s'), ['abc', { shift: true, alias: '', early: 'less', kinds: '0:u,2:i', lacks: '1,3', stored: '3,5' }])
-    && same(P.parseName('abc|b|a=17=8|s'), ['abc', { shift: true, alias: '17=8', anywhere: true }]), 'a name\'s digest, shift, alias, storage formats, early test, outputs, inputs not given, stored constants and views that start anywhere');
+    && same(P.parseName('abc|m=1:l,2:pc,7:-|l'), ['abc', { shift: false, alias: '', read: '1:l,2:pc,7:-', layered: true }])
+    && same(P.parseName('abc|l|c=3'), ['abc', { shift: false, alias: '', layered: true, stored: '3' }])
+    && same(P.parseName('abc|b|a=17=8|s'), ['abc', { shift: true, alias: '17=8', anywhere: true }]), 'a name\'s digest, shift, alias, storage formats, early test, outputs, inputs not given, the ways outputs are interpolated, stored constants, views that start anywhere and the layer');
 }
 
 // ---- the warm-up ----

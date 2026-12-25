@@ -15,14 +15,16 @@
 // { clipDistances: false }, or withoutClipDistances() on the WGSL, it is dropped instead.
 // WebGPU has no geometry stage. A vertex shader with a geometry shader that makes one triangle strip of each point
 // (`geometry`: its bytes) is one vertex shader, called once for each vertex of the strip (stripOfPoints and besideVertex, below).
+// One that passes each triangle on is the vertex shader with its outputs named again (passedOn). WebGPU has no output for
+// the target's layer either: a vertex shader's SV_RenderTargetArrayIndex is marked for the host (layered, below).
 const STAGES = ['pixel', 'vertex', 'geometry', 'hull', 'domain', 'compute'];
 const SWZ = 'xyzw';
 // DXIL's resource kinds (the numbers dxil2spv writes as `resourceKind`)
 const KIND = { 1: 10, 2: 1, 3: 2, 4: 3, 5: 4, 6: 5, 7: 6, 8: 7, 9: 8, 10: 9, 11: 11, 12: 12 };
-// The most storage buffers a stage may have before some are read as uniform buffers: what Chrome's adapters offer
-// (10 on Metal). And the bytes of such a uniform buffer: the least maxUniformBufferBindingSize a WebGPU device has,
-// so that a translation is the same for every device
-const MAX_STORAGE = 10, UNIFORM_BYTES = 65536;
+// The most storage buffers a stage may have before some are read through textures: what Chrome's adapters offer (10 on
+// Metal), so that a translation is the same for every device
+const MAX_STORAGE = 10;
+export const ROW_TEXELS = 4096;   // (a buffer read through a texture: rgba32uint texels, this many a row)
 const f32 = new Float32Array(1), u32 = new Uint32Array(f32.buffer);
 const hex = (v) => `0x${(v >>> 0).toString(16)}u`;
 
@@ -353,11 +355,72 @@ function stripOfPoints(prog) {
       if (opc !== 0x13 && opc !== 0x75) cuts.push(i);
     }
   });
-  if (prim !== 1) throw new Error(`a geometry shader of ${PRIM[prim] ?? `primitive ${prim}`}: only one of points is drawn (WebGPU has no geometry stage)`);
+  if (prim !== 1) throw new Error(`a geometry shader of ${PRIM[prim] ?? `primitive ${prim}`}: only one of points or triangles is drawn (WebGPU has no geometry stage)`);
   if (topo !== 5) throw new Error(`a geometry shader that makes ${TOPO[topo] ?? `topology ${topo}`}: only triangle strips are drawn`);
   if (!max) throw new Error('a geometry shader without its greatest number of vertices');
   for (const c of cuts) if (emits.some((e) => e > c || loops.some((l) => l.from < c && c < l.to && l.from < e && e < l.to))) throw new Error('a geometry shader that makes more than one strip of a point');
   return max;
+}
+// ---- a geometry shader that passes a triangle on ----
+// (docs/spec/shaders.md#a-geometry-shader-that-passes-a-triangle-on) What the geometry shaders are that only choose a
+// layer of the target: three vertices in, the same three out. Its code is read as copies (a mov from an input, a literal
+// or a temporary that holds one), component by component: where each output component of the three vertices comes from.
+// It is of this kind if they come from the same component of their own vertex, or are the same literal. The layer may come
+// from any of the three: Direct3D takes the first vertex's, and all three have the same (docs/spec/shaders.md#a-layer-of-the-target).
+// Returned: output register -> four of { reg, c } (the vertex shader's output), { imm } or null (never written).
+// Anything else throws, and says what it is
+const PASSES = 'a geometry shader of triangles that does more than pass them on: ';
+export const primitiveOf = (bytes) => { const c = chunks(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes)), code = c.SHEX || c.SHDR; return code ? primitiveIn(decode(code)) : 0; };   // (3: triangles)
+const primitiveIn = (prog) => { const x = prog.insts.find((y) => y.opc === 0x5d); return x ? (x.t >> 11) & 0x3f : 0; };
+function passedOn(prog, osg) {
+  const no = (what) => { throw new Error(PASSES + what); };
+  const at = new Map(), emits = []; let topo = 0, ended = false;   // (at: `<operand type>/<register>` -> its four components, as they are now)
+  const source = (op, k) => {
+    if (op.mod) no('it negates a value or takes its size');
+    if (op.type === 4) return { imm: op.imm[op.imm.length === 1 ? 0 : op.swz[k]] };
+    if (op.idx.some((x) => x.rel)) no('it reads a register by a number it works out');
+    const c = op.comps === 4 ? op.swz[k] : 0;
+    if (op.type === 1 && op.idx.length === 2) return { vertex: op.idx[0].imm, reg: op.idx[1].imm, c };
+    if (op.type === 0) return at.get(`0/${op.idx[0].imm}`)?.[c] ?? null;
+    return no(`it reads ${{ 7: 'a texture', 8: 'a constant buffer', 11: 'SV_PrimitiveID', 37: 'the number of its instance' }[op.type] ?? `an operand of type ${op.type}`}`);
+  };
+  for (const x of prog.insts) {
+    const { opc, t, w, ops } = x;
+    if (opc === 0x5c) topo = (t >> 11) & 0x3f;
+    if (opc === 0xce && w[1] > 1) no(`it has ${w[1]} instances`);
+    if (opc === 0x3a || (opc >= 0x58 && opc <= 0x6a) || opc === 0x8f || opc === 0xce || opc === 0x35) continue;   // (declarations, nop, a table or a comment)
+    if (ended) no('it goes on after its end');
+    if (opc === 0x3e) { ended = true; continue; }
+    if ([0x09, 0x13, 0x14, 0x75, 0x76, 0x77].includes(opc)) {
+      if (ops.some((o) => o.idx[0]?.imm)) no('it has more than one stream');
+      if (opc !== 0x09 && opc !== 0x76) emits.push(new Map(Array.from(at, ([k, v]) => [k, v.slice()])));
+      if (opc !== 0x13 && opc !== 0x75 && emits.length !== 3) no('it cuts its strip');
+      continue;
+    }
+    if (opc !== 0x36) no(`it has an instruction that is no copy (opcode ${opc})`);
+    const [d, src] = ops;
+    if (t & (1 << 13)) no('it saturates a value');
+    if ((d.type !== 0 && d.type !== 2) || d.idx.length !== 1 || d.idx[0].rel) no(`it writes an operand of type ${d.type}`);
+    const k = `${d.type}/${d.idx[0].imm}`, was = at.get(k) ?? [null, null, null, null], now = was.slice();
+    for (let c = 0; c < 4; c++) if ((d.comps === 4 ? d.mask : 1) & (1 << c)) now[c] = source(src, c);
+    at.set(k, now);
+  }
+  if (topo !== 5) no('it does not make a triangle strip');
+  if (emits.length !== 3) no(`it makes ${emits.length} vertices`);
+  const from = new Map();
+  for (const e of osg) {
+    if (![0, 1, 2, 3, 4].includes(e.sysval)) no(`it writes ${e.name}`);
+    const to = from.get(e.register) ?? [null, null, null, null]; from.set(e.register, to);
+    for (let c = 0; c < 4; c++) if (e.mask & (1 << c)) {
+      const [a, b, d] = emits.map((m) => m.get(`2/${e.register}`)?.[c] ?? null);
+      if (!a && !b && !d) { if (e.sysval === 1) no('it leaves the position open'); continue; }
+      if (!a || !b || !d) no(`it leaves ${e.name} open for some of its vertices`);
+      const own = [a, b, d].every((x, j) => x.reg === a.reg && x.c === a.c && x.imm === a.imm && (x.vertex === undefined || (e.sysval === 4 ? x.vertex < 3 : x.vertex === j)));
+      if (!own) no(`${e.name} of a vertex is not that vertex's own`);
+      to[c] = a.imm === undefined ? { reg: a.reg, c: a.c } : { imm: a.imm };
+    }
+  }
+  return from;
 }
 // its declarations and its code beside the vertex shader's: every name of the module `g_`, every binding moved up
 function besideVertex(text, info) {
@@ -378,6 +441,12 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
   const isg = signature(c.ISGN || c.ISG1, c.ISGN ? 'ISGN' : 'ISG1');
   const osg = signature(c.OSGN || c.OSG1 || c.OSG5, c.OSGN ? 'OSGN' : c.OSG1 ? 'OSG1' : 'OSG5');
   const used = {}, notes = new Set(), info = { stage, inputs: [], resources: [], workgroup: [0, 0, 0] };
+  // (a geometry shader that passes a triangle on: what it gives, and where from in the vertex shader's outputs)
+  let passed = null;
+  if (geometry && stage === 'vertex') {
+    const gc = chunks(geometry), gp = decode(gc.SHEX || gc.SHDR || new Uint8Array(8));
+    if (STAGES[gp.type] === 'geometry' && primitiveIn(gp) === 3) { const sig = signature(gc.OSGN || gc.OSG1 || gc.OSG5, gc.OSGN ? 'OSGN' : gc.OSG1 ? 'OSG1' : 'OSG5'); passed = { sig, from: passedOn(gp, sig) }; }
+  }
   const decl = { temps: 0, x: {}, cb: {}, t: {}, s: {}, u: {}, g: {}, icb: null, psIn: {}, sysIn: {}, outs: new Set() };
   // input and output registers as arrays (n: how many), when one is addressed by a register
   const arr = { 1: { on: false, n: 0 }, 2: { on: false, n: 0 } };
@@ -417,14 +486,15 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
     if ([0x46, 0x47, 0x7e, 0x80].includes(opc)) { const r = ops[opc === 0x80 ? 3 : 2], s = ops[opc === 0x80 ? 4 : 3]; cmpTex.add(r.idx[0].imm); cmpSamp.add(s.idx[0].imm); }
     if ([0x45, 0x48, 0x49, 0x4a, 0x6d, 0x7f].includes(opc)) { const r = ops[opc === 0x7f ? 3 : 2], s = ops[opc === 0x7f ? 4 : 3]; plainTex.add(r.idx[0].imm); plainSamp.add(s.idx[0].imm); }
   }
-  // More storage buffers than a stage may have: structured ones that are only read, and whose size is not asked for,
-  // are uniform buffers instead, those of the largest elements first (they are likely to have the fewest)
+  // More storage buffers than a stage may have: structured ones that are only read, and whose size is not asked for, are
+  // read through a texture instead, those of the largest elements first (they are likely to have the fewest). (Until
+  // 2026-12-24 through a uniform buffer of 65,536 bytes: an image built before has such translations)
   const isBuffer = (d) => d.dim === 1 || d.dim === 11 || d.dim === 12;
   let over = Object.values(decl.t).filter(isBuffer).length + Object.entries(decl.u).filter(([r, d]) => isBuffer(d) || atomicRes.has(`30/${r}`)).length - MAX_STORAGE;
   if (over > 0) for (const [r, d] of Object.entries(decl.t).filter(([r, d]) => d.dim === 12 && !sized.has(+r)).sort((a, b) => b[1].stride - a[1].stride)) {
     if (over-- <= 0) break;
-    d.uniform = Math.floor(UNIFORM_BYTES / d.stride);
-    notes.add(`t${r}: a uniform buffer of ${UNIFORM_BYTES} bytes (${d.uniform} elements), as the shader has more than ${MAX_STORAGE} storage buffers`);
+    d.inTexture = true;
+    notes.add(`t${r}: a buffer read through a texture, as the shader has more than ${MAX_STORAGE} storage buffers`);
   }
   for (const s of cmpSamp) if (plainSamp.has(s)) throw new Error(`sampler s${s} is used both for comparison and plain sampling`);
 
@@ -445,10 +515,11 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
   for (const [r, s] of Object.entries(decl.s)) { const cmp = cmpSamp.has(+r); head.push(`@group(2) @binding(${r}) var s${r}: ${cmp ? 'sampler_comparison' : 'sampler'};`); bind('sampler', +r, 2, 14); }
   for (const [r, d] of Object.entries(decl.t)) {
     let ty;
-    if (d.uniform) {
-      // (an element past those it holds is zeros, as one past a view's end is; the bytes past the view are zeros)
-      head.push(`@group(1) @binding(${r}) var<uniform> t${r}: array<vec4<u32>, ${UNIFORM_BYTES / 16}>;`,
-        `fn t${r}_at(i: u32, w: u32) -> u32 { let a = i * ${d.stride >>> 2}u + w; return select(0u, t${r}[(a >> 2u) & ${UNIFORM_BYTES / 16 - 1}u][a & 3u], i < ${d.uniform}u && a < ${UNIFORM_BYTES / 4}u); }`);
+    if (d.inTexture) {
+      // (an element past the view's end is zeros: the texture's texels past it are, and there are none past its last row.
+      // An element whose first byte is past 32 bits is past any view's end)
+      head.push(`@group(1) @binding(${r}) var t${r}: texture_2d<u32>;`,
+        `fn t${r}_at(i: u32, w: u32) -> u32 { let a = i * ${d.stride >>> 2}u + w; let x = a >> 2u; if (i >= ${Math.floor(2 ** 32 / d.stride)}u || x >= ${ROW_TEXELS}u * textureDimensions(t${r}).y) { return 0u; } return textureLoad(t${r}, vec2<u32>(x % ${ROW_TEXELS}u, x / ${ROW_TEXELS}u), 0)[a & 3u]; }`);
     } else if (d.dim === 1 || d.dim === 11 || d.dim === 12) { ty = 'array<u32>'; head.push(`@group(1) @binding(${r}) var<storage, read> t${r}: ${ty};`); }
     else {
       const depth = cmpTex.has(+r), s = vt(d.ty, 1);
@@ -460,7 +531,7 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
       if (d.dim === 9) notes.add(`t${r}: a multisampled 2D array read as a multisampled 2D texture (its first layer)`);
       head.push(`@group(1) @binding(${r}) var t${r}: ${ty};`);
     }
-    bind('srv', +r, 1, KIND[d.dim]); if (d.dim === 1) typedBuffer(`t${r}`, d);
+    bind('srv', +r, 1, KIND[d.dim]); if (d.dim === 1) typedBuffer(`t${r}`, d); else if (d.inTexture) info.resources.at(-1).inTexture = true;
   }
   for (const [r, d] of Object.entries(decl.u)) {
     if (d.dim === 1 || d.dim === 11 || d.dim === 12) {
@@ -845,8 +916,8 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
       // buffers and thread group memory
       case 0xa7: case 0xa5: { // ld_structured (index, offset, res) / ld_raw (offset, res)
         const st = opc === 0xa7, r = ops[st ? 3 : 2], b = bufOf(r), t = `q${tmp++}`;
-        emit(b.d.uniform ? `{ let ${t} = ${U(1, 1)}; let ${t}o = (${U(2, 1)}) >> 2u;` : `{ let ${t} = ${st ? addr(b.name, b.d, U(1, 1), U(2, 1)) : `${U(1, 1)} >> 2u`};`); depth++;
-        const m = maskOf(ops[0]), at = (k) => b.d.uniform ? `${b.name}_at(${t}, ${t}o + ${k}u)` : load(b, `${t} + ${k}u`), parts = [0, 1, 2, 3].map((i) => (m & (1 << i)) ? at(r.swz[i]) : '0u');
+        emit(b.d.inTexture ? `{ let ${t} = ${U(1, 1)}; let ${t}o = (${U(2, 1)}) >> 2u;` : `{ let ${t} = ${st ? addr(b.name, b.d, U(1, 1), U(2, 1)) : `${U(1, 1)} >> 2u`};`); depth++;
+        const m = maskOf(ops[0]), at = (k) => b.d.inTexture ? `${b.name}_at(${t}, ${t}o + ${k}u)` : load(b, `${t} + ${k}u`), parts = [0, 1, 2, 3].map((i) => (m & (1 << i)) ? at(r.swz[i]) : '0u');
         wr(ops[0], `vec4<u32>(${parts.join(', ')})`, 'u', false); depth--; emit('}'); break;
       }
       case 0xa8: case 0xa6: { // store_structured (dst, index, offset, value) / store_raw (dst, offset, value)
@@ -972,7 +1043,7 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
     // (the numbers of the vertex and the instance: only where the code declares them. A signature may name one the code
     // does not read, and the host moves the vertex buffers of a draw whose shader reads one: docs/spec/shaders.md)
     const declared = new Set(prog.insts.filter((x) => x.opc === 0x60).map((x) => x.w[2]));
-    if (geometry) {
+    if (geometry && !passed) {
       const g = translate(geometry, { clipDistances, inner: true });
       joined = { ...g, ...besideVertex(g.text, g.info) };
       ins.push('@builtin(vertex_index) vid: u32');
@@ -990,8 +1061,11 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
     }
     info.outputs = [];
     const clips = [];
-    if (!joined) for (const [r, es] of outRegs) {
-      const pos = es.find((e) => e.sysval === 1), O = (r) => saved(arr[2].on ? `oreg[${r}]` : `o${r}`);
+    // (its outputs, each component from the vertex shader's: a register it does not write has none)
+    if (passed) for (const [r, cs] of passed.from) copyOut.push(`let e${r} = vec4<u32>(${cs.map((x) => (!x ? '0u' : x.imm !== undefined ? hex(x.imm) : os.includes(x.reg) ? `${O(x.reg)}.${SWZ[x.c]}` : '0u')).join(', ')});`);
+    let layer = '';
+    if (!joined) for (const [r, es] of passed ? regs(passed.sig) : outRegs) {
+      const pos = es.find((e) => e.sysval === 1), O = (r) => (passed ? `e${r}` : saved(arr[2].on ? `oreg[${r}]` : `o${r}`));
       // (invariant: two shaders that work a position out alike give the same bits, as Direct3D promises. A game lays depth
       // down with one and tests for equal depth with the other; Metal's compiler may join a multiply and an add in one only)
       if (pos) { outs.push(`@builtin(position) @invariant pos: vec4<f32>`); copyOut.push(`o.pos = bitcast<vec4<f32>>(${O(r)});`); continue; }
@@ -999,8 +1073,11 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
       // a clip distance is a varying too, at its register, which a pixel shader that reads it links to
       for (const e of es) if (e.sysval === 2) for (let c = 0; c < 4; c++) if (e.mask & (1 << c)) clips.push({ index: e.index, at: `${O(r)}.${SWZ[c]}` });
       if (es.some((e) => e.sysval === 3)) notes.add('SV_CullDistance is dropped: WebGPU has no cull distances');
-      if (es.some((e) => e.sysval !== 0 && e.sysval !== 2 && e.sysval !== 3)) { notes.add(`output o${r}'s system value ${es[0].sysval} is dropped`); continue; }
-      const ty = regTy(es);
+      // (the layer: a varying too, for a pixel shader that reads it, as Direct3D gives it: what was written, in range or not)
+      const lay = es.find((e) => e.sysval === 4); if (lay) layer = `${O(r)}.${comp(lay)}`;
+      if (es.some((e) => e.sysval === 5)) notes.add('SV_ViewportArrayIndex is dropped: every triangle goes to the first viewport');
+      if (!lay && es.some((e) => e.sysval !== 0 && e.sysval !== 2 && e.sysval !== 3)) { notes.add(`output o${r}'s system value ${es[0].sysval} is dropped`); continue; }
+      const ty = lay ? 'u' : regTy(es);
       outs.push(`@location(${r}) ${ty === 'f' ? '@interpolate(perspective, center) ' : '@interpolate(flat) '}l${r}: ${vt(ty, 4)}`);
       copyOut.push(`o.l${r} = ${ty === 'u' ? O(r) : `bitcast<${vt(ty, 4)}>(${O(r)})`};`);
       for (const e of es) info.outputs.push({ semantic: e.name, index: e.index, location: r });
@@ -1013,6 +1090,8 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
       if (clipDistances) { outs.push(`@builtin(clip_distances) clip: array<f32, ${clips.length}>`); copyOut.push(`o.clip = array<f32, ${clips.length}>(${clips.map((c) => `bitcast<f32>(${c.at})`).join(', ')});`); }
       else notes.add(CLIP_DROPPED);
     }
+    if (layer) { info.layer = true; copyOut.push(`${LAYER}${layer})`); }
+    if (passed) notes.add('with a geometry shader that passes each triangle on: its outputs are the vertex shader\'s');
     if (joined) { outs.push(...joined.outs); info.outputs = joined.info.outputs; if (joined.info.clipDistances) info.clipDistances = joined.info.clipDistances; }
     else if (!outs.some((x) => x.startsWith('@builtin(position)'))) { // (WGSL asks for one: Direct3D rasterizes nothing, and this is outside the clip volume)
       outs.unshift('@builtin(position) pos: vec4<f32>'); copyOut.push('o.pos = vec4<f32>(2.0f, 2.0f, 2.0f, 1.0f);');
@@ -1028,13 +1107,13 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
         else if (e.sysval === 9) { ins.push('@builtin(front_facing) ff: bool'); copySys.push(`${V(r)}.${c} = select(0u, 0xffffffffu, ff);`); }
         else if (e.sysval === 10) { ins.push('@builtin(sample_index) si: u32'); copySys.push(`${V(r)}.${c} = si;`); }
         else if (e.sysval === 7) { copySys.push(`${V(r)}.${c} = 0u;`); notes.add('SV_PrimitiveID reads 0'); }
-        else if (e.sysval === 4 || e.sysval === 5) { copySys.push(`${V(r)}.${c} = 0u;`); notes.add('SV_RenderTargetArrayIndex and SV_ViewportArrayIndex read 0'); }
-        else if (e.sysval === 2 || e.sysval === 3) continue;   // (a clip or cull distance: the vertex shader's varying, below)
+        else if (e.sysval === 5) { copySys.push(`${V(r)}.${c} = 0u;`); notes.add('SV_ViewportArrayIndex reads 0'); }
+        else if (e.sysval === 2 || e.sysval === 3 || e.sysval === 4) continue;   // (a clip or cull distance, the target's layer: the vertex shader's varying, below)
         else throw new Error(`a pixel input of system value ${e.sysval}`);
       }
-      const user = es.filter((e) => e.sysval === 0 || e.sysval === 2 || e.sysval === 3);
+      const user = es.filter((e) => e.sysval === 0 || (e.sysval >= 2 && e.sysval <= 4));
       if (!user.length || !(r in decl.psIn)) continue;
-      const ty = regTy(user), mode = ty === 'f' ? modes[decl.psIn[r]] || 'perspective, center' : 'flat';
+      const ty = user.some((e) => e.sysval === 4) ? 'u' : regTy(user), mode = ty === 'f' ? modes[decl.psIn[r]] || 'perspective, center' : 'flat';
       ins.push(`@location(${r}) @interpolate(${mode}) l${r}: ${vt(ty, 4)}`);
       copyIn.push(`${V(r)} = ${asU(`l${r}`, ty)};`);
       for (const e of user) info.varyings.push({ semantic: e.name, index: e.index, location: r, interpolation: mode });
@@ -1097,6 +1176,20 @@ export function earlyDepth(wgsl, test) {
   const [cmp, near = 0, far = 1] = test.split(':');
   return wgsl.replace(EARLY, `if (!(${cmp === 'never' ? 'false' : `clamp(i.pos.z, f32(${near}), f32(${far})) ${OP[cmp]} textureLoad(early_depth, vec2<i32>(i.pos.xy), 0)`})) { discard; }`)
     + `\n@group(${EARLY_DEPTH.group}) @binding(${EARLY_DEPTH.binding}) var early_depth: texture_depth_2d;\n`;
+}
+
+// The layer of the target a vertex shader chooses (SV_RenderTargetArrayIndex; docs/spec/shaders.md#a-layer-of-the-target).
+// WebGPU draws into one layer a pass. The translation marks the place (a comment: without the host's part every layer's
+// triangles go where the pass draws); layered() puts there what moves a vertex of another layer out of the clip volume.
+// The host gives a vertex input at `location`: the pass's layer, and how many the view has (Direct3D draws a layer out of
+// range into the first)
+const LAYER = '// (the layer: ';
+export function layered(wgsl, location) {
+  const input = `  @location(${location}) layer: vec2<u32>,`;
+  let code = wgsl.replace(/^  \/\/ \(the layer: (\S+)\)$/m, '  if ($1 != i.layer.x && ($1 < i.layer.y || i.layer.x != 0u)) { o.pos = vec4<f32>(2.0f, 2.0f, 2.0f, 1.0f); }');
+  if (/^struct VsIn \{$/m.test(code)) code = code.replace(/^struct VsIn \{$/m, `struct VsIn {\n${input}`);
+  else code = code.replace(/^struct VsOut \{$/m, `struct VsIn {\n${input}\n}\nstruct VsOut {`).replace(/^fn main\(\) -> VsOut/m, 'fn main(i: VsIn) -> VsOut');
+  return code;
 }
 
 // The WGSL of a vertex shader that writes clip distances, without them (for a device without 'clip-distances'): the

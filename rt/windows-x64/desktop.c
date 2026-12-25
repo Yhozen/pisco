@@ -910,6 +910,17 @@ IMP(advapi32, BuildSecurityDescriptorW) {
   u8 *d = calloc(1, 20); d[0] = 1; d[3] = 0x80;
   MP(out) = (uptr)d; M32(size) = 20; RET(0);
 }
+// GetFileSecurityW(file, SECURITY_INFORMATION, descriptor, its room, &needed): a file's or folder's descriptor, as those above: no
+// owner, no group, and with DACL_SECURITY_INFORMATION (4) no list of who may do what, so everyone may. Not enough room:
+// ERROR_INSUFFICIENT_BUFFER and the size; no such file: ERROR_FILE_NOT_FOUND
+IMP(advapi32, GetFileSecurityW) {
+  char *n = ARG(0) ? rt_narrow(GWSTR(ARG(0))) : 0; int there = n && vfs_stat(n, 0); free(n);
+  if (!there) { SET_LAST_ERROR(2); RET(0); return; }
+  if (ARG(4)) M32(ARG(4)) = 20;
+  if (!ARG(2) || (u32)ARG(3) < 20) { SET_LAST_ERROR(122); RET(0); return; }
+  u8 *d = GP(ARG(2)); memset(d, 0, 20); d[0] = 1; d[2] = ARG(1) & 4 ? 4 : 0; d[3] = 0x80;   // (SE_DACL_PRESENT, SE_SELF_RELATIVE)
+  RET(1);
+}
 // Privileges: the process's token can't be opened (ERROR_ACCESS_DENIED); a caller goes on without large pages
 IMP(advapi32, OpenProcessToken) { SET_LAST_ERROR(5); RET(0); }
 IMP(advapi32, LookupPrivilegeValueW) { SET_LAST_ERROR(1313); RET(0); }   // ERROR_NO_SUCH_PRIVILEGE

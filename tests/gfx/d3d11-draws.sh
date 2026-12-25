@@ -8,15 +8,15 @@
 # comparison); blends into R32_FLOAT, R16_FLOAT, R32G32_FLOAT and R32G32B32A32_FLOAT targets; draws while another
 # thread makes buffers and lets go of them; draws patches, which are left out; draws and blends into an
 # R11G11B10_FLOAT target, makes its levels, resolves one and clears one through an unordered access view; draws
-# with a vertex shader that reads 11 storage buffers, one of them bound as a uniform one; and draws with depth clipping
+# with a vertex shader that reads 11 storage buffers, one of them read through a texture; and draws with depth clipping
 # off and on. Then it reads its targets back. No game file, no shader compiler:
 # fixtures/d3d11-draws/build.sh builds it, tools/build-app.sh lifts it on base/windows-x86. Each part is said as PASS
 # or FAIL:
 # node    strict in Node (the null GPU back end): exit 0, the lines of fixtures/d3d11-draws/expected.txt without
 #         those of the GPU (" gpu "), its 23 shaders translated at run time, no record inconsistent, the 32 draws of
 #         patches said and counted.
-# chrome  in headless Chrome (WebGPU): all of expected.txt's lines, no WebGPU error, no draw skipped but the 32 of patches, the 4 of
-#         a view too large for a uniform buffer and the one without a target, which the log names, 3 copies of such a view a frame, no exception in
+# chrome  in headless Chrome (WebGPU): all of expected.txt's lines, no WebGPU error, no draw skipped but the 32 of patches and
+#         the one without a target, which the log names, 4 copies a frame of buffers read through a texture, no exception in
 #         the page. Then again without float32-blendable (the page's without=): the same, but the three 32-bit float
 #         targets are written without blending (said once), as the back end does on a device without the feature.
 #         With GPU=host the machine's own GPU draws (Metal on a Mac); the lines are the same.
@@ -65,9 +65,9 @@ if has chrome; then
       fi
       CHROME="$chrome" PAGE=$page SW_STRICT=1 SW_CLOCK=16667 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $app $d/draws.exe > $o 2>&1; rc=$?
       if [ $rc != 0 ]; then result chrome $run FAIL "exit $rc: $o"; grep -e '^pisco: [A-Za-z]*Error' -e '^pisco: fatal' $o | head -2 | cut -c1-200
-      elif grep -q -e '^gpu: WebGPU error' -e 'no translation' -e '^gpu: pipeline ' -e '^page exception' $o || [ "$(grep '^gpu skipped' $o)" != 'gpu skipped: {"patches: WebGPU has no tessellation":32,"a view larger than the uniform buffer it is read as (t0: 72000 bytes)":4,"no render target":1}' ]; then result chrome $run FAIL "$(grep -e '^gpu: WebGPU' -e 'no translation' -e '^gpu: pipeline' -e '^page exception' -e '^gpu skipped' $o | head -1 | cut -c1-200)"
+      elif grep -q -e '^gpu: WebGPU error' -e 'no translation' -e '^gpu: pipeline ' -e '^page exception' $o || [ "$(grep '^gpu skipped' $o)" != 'gpu skipped: {"patches: WebGPU has no tessellation":32,"no render target":1}' ]; then result chrome $run FAIL "$(grep -e '^gpu: WebGPU' -e 'no translation' -e '^gpu: pipeline' -e '^page exception' -e '^gpu skipped' $o | head -1 | cut -c1-200)"
       elif [ "$(grep -c '^gpu: a draw without a render target is left out: .*; none bound; its pixel shader writes nothing else; no query counts it$' $o)" != 1 ]; then result chrome $run FAIL "the draw without a target is not named once: $o"
-      elif ! grep -q '^gpu sent: .*; 12 copies of views read as uniform buffers$' $o; then result chrome $run FAIL "not 12 copies of views: $(grep -o '[0-9]* copies of views.*' $o)"
+      elif ! grep -q '^gpu sent: .*; 16 copies of views read as uniform buffers or through textures$' $o; then result chrome $run FAIL "not 16 copies of views: $(grep -o '[0-9]* copies of views.*' $o)"
       elif ! cmp -s <(lines $o) $exp; then result chrome $run FAIL "prints otherwise than $exp: $o"; diff <(lines $o) $exp | head -6
       elif [ $run = without ] && ! grep -q 'on a device without float32-blendable: written without blending' $o; then result chrome $run FAIL "blending into a 32-bit float target is not said to be dropped: $o"
       else result chrome $run PASS "$(lines $o | grep -c ' gpu ') lines read back as Direct3D 11 draws them$([ $run = without ] && echo ', the 32-bit float targets written without blending'); $(sed -n 's/^gpu: *\(.*\) features: .*/\1/p' $o | head -1)"; fi

@@ -35,7 +35,7 @@ draws: gpu eleven buffers: an offset past 32 bits: 0.0 0.0 10.0 1.0
 draws: gpu eleven buffers: written by the CPU: 233.0 133.0 10.0 1.0
 draws: gpu eleven buffers: drawn once more: 233.0 133.0 10.0 1.0
 draws: gpu eleven buffers: written by the GPU: 333.0 233.0 10.0 1.0
-draws: gpu eleven buffers: a view too large: 0.5 0.5 0.5 0.5
+draws: gpu eleven buffers: past 65,536 bytes: 1250.0 1150.0 10.0 1.0
 draws: gpu a quad before the near plane, clipping off: 255 0 0 255, 0 255 0 255
 draws: gpu a quad before the near plane, clipping on: 0 255 0 255, 0 255 0 255
 draws: gpu a quad past the far plane, clipping off: 255 0 0 255, 51 102 153 255

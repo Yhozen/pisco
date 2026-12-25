@@ -4,6 +4,7 @@
 // Microsoft's rules: whole numbers keep their low bits (Direct3D 11.3's functional specification, 5.2.3.2), floats are
 // converted by its data conversion rules (toward zero into a smaller float, the largest finite value for one past it;
 // NaN is 0 in a normalized format; a half goes away from zero there).
+import { leave } from '../web/leave.mjs';
 const { bufferClear } = await import(new URL('../web/gpu/dxbc2wgsl.js', import.meta.url));
 let fails = 0, checks = 0;
 const hex = (w) => w.map((x) => x.toString(16)).join(' ');
@@ -40,4 +41,4 @@ is('half, infinity', clear(R16_FLOAT, 0, 2, [-Infinity, 0, 0, 0], { floats }), 0
 is('11, 11 and 10 bits', clear(R11G11B10, 0, 1, [100000, -1, 1, 0], { floats }), 0, 4, '780007bf');
 console.log(`${checks - fails} of ${checks} checks`);
 console.log(fails ? 'FAIL' : 'PASS');
-process.exit(fails ? 1 : 0);
+leave(fails ? 1 : 0);

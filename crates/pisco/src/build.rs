@@ -567,7 +567,7 @@ fn extract(r: &Recipe, src: &Path, beside: &[(String, PathBuf)], sha: &str, cach
         for (rel, host) in fs { files.insert(join(&rel), host); }
     }
     let mut cabinets = false;
-    for c in &r.source.cabs { cabinets |= uncab(c, &mut files, &mut dirs, &dir)?; }
+    for c in &r.source.cabs { cabinets |= uncab(c, &mut files, &mut dirs, &dir, crate::condition::Pc::of(&r.platform))?; }
     Ok(Extracted { cabinets, files, dirs, app_guest, added: add_key.lines().map(String::from).collect(), times, dir })
 }
 /// The file beside a zip's extraction that keeps its files' times
@@ -628,11 +628,12 @@ fn lock(r: &Recipe, tree: &str, files: usize, write: bool) -> R<()> {
 /// [[extract]] cab: files taken out of a cabinet the installer carries (read inside pisco: installers::cab), or out of
 /// a zip archive it carries (an id Tech pack), once per archive and list, into a folder of their own beside the
 /// extraction's. Whether it was a cabinet
-fn uncab(c: &recipe::Cab, files: &mut BTreeMap<String, PathBuf>, dirs: &mut Vec<String>, extracted: &Path) -> R<bool> {
+fn uncab(c: &recipe::Cab, files: &mut BTreeMap<String, PathBuf>, dirs: &mut Vec<String>, extracted: &Path, pc: Option<crate::condition::Pc>) -> R<bool> {
     let cab_guest = recipe::drive_path(&c.cab)?;
     let to = recipe::drive_path(&c.to)?;
     let cab = files.iter().find(|(g, _)| g.eq_ignore_ascii_case(&cab_guest)).map(|x| x.1.clone()).ok_or(format!("[[extract]] cab {}: not among the installer's files", c.cab))?;
-    let key = oci::sha256(format!("{cab_guest}\n{}\n", c.files.join("\n")).as_bytes());
+    // (the PC too: which of a bundle's packages are read depends on it)
+    let key = oci::sha256(format!("{cab_guest}\n{}\n\n{pc:?}\n", c.files.join("\n")).as_bytes());
     let mut name = extracted.as_os_str().to_owned(); name.push(format!("-cab-{}", &key[..16]));
     let dir = PathBuf::from(name);
     let wanted: Vec<String> = c.files.iter().map(|f| f.replace('\\', "/")).collect();
@@ -643,7 +644,7 @@ fn uncab(c: &recipe::Cab, files: &mut BTreeMap<String, PathBuf>, dirs: &mut Vec<
         let step = crate::events::step("unpack", json!({ "kind": "cab" }));
         let tmp = tmp_name(&dir); let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
         if zip { unzip_as(&cab, None, &wanted, true, &tmp).map_err(|e| format!("[[extract]] cab {}: {e}", c.cab))?; }
-        else { crate::installers::cab(&cab, &wanted, &tmp).map_err(|e| format!("[[extract]] cab {}: {e}", c.cab))?; }
+        else { crate::installers::cab(&cab, &wanted, &tmp, pc).map_err(|e| format!("[[extract]] cab {}: {e}", c.cab))?; }
         publish(&tmp, &dir)?;
         say(&format!("extract: {} from {}", c.files.join(" "), c.cab));
         step.done();
@@ -838,7 +839,8 @@ fn lift(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, run: &d
     let out = cache.join("lift").join(&key);
     let time = Instant::now();
     let program = json!({ "program": exe.file_name().unwrap_or_default().to_string_lossy() });
-    let flags_of = |bits: u32, os: &str| cflags(t, cache, &r.opt, bits, os);
+    // (no switch becomes a table of its answers: guest addresses in one are 0 after the link, tools/build-app.sh says why)
+    let flags_of = |bits: u32, os: &str| { let mut f = cflags(t, cache, &r.opt, bits, os); f.extend(["-mllvm", "-switch-to-lookup=false"].map(String::from)); f };
     let tmp = tmp_name(&out);
     if out.join("ok").is_file() {
         // the objects were compiled with these flags: when they change (they are not in the key), compiled again, as
@@ -1635,7 +1637,7 @@ exe = 'C:\Game\game.exe'
         let take = |f: &str| {
             let mut files = std::collections::BTreeMap::from([("Game/g.pk4".to_string(), d.join("g.pk4"))]);
             let c = crate::recipe::Cab { cab: r"C:\game\G.pk4".into(), files: vec![f.into()], to: r"C:\Game".into() };
-            let cabinet = super::uncab(&c, &mut files, &mut vec![], &d.join("ex"))?;
+            let cabinet = super::uncab(&c, &mut files, &mut vec![], &d.join("ex"), None)?;
             assert!(!cabinet);
             files.remove("Game/g.pk4");
             Ok::<_, String>(files.into_iter().map(|(n, p)| (n, std::fs::read(p).unwrap())).collect::<Vec<_>>())

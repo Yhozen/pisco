@@ -15,6 +15,7 @@
 //     and the page says which file it was.
 //   node tests/page-reads.mjs <app.wasm's folder> <the program's folder>
 import http from 'node:http'; import net from 'node:net'; import fs from 'node:fs'; import path from 'node:path'; import { spawn } from 'node:child_process'; import crypto from 'node:crypto';
+import { leave } from '../web/leave.mjs';
 const [wasm, stage] = process.argv.slice(2).map((p) => path.resolve(p)), root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..'), M = 1 << 20;
 let failed = 0; const ok = (what, good, got = '') => { if (!good) { failed = 1; console.log(`FAIL ${what}: ${got}`); } };
 // the files: half noise, half zeros, so that any of them would shrink if it were compressed
@@ -85,4 +86,4 @@ try {
   fetched += `; a film of 6 MiB ${FAR} ms away: ${waits.length} read${waits.length === 1 ? '' : 's'} waited (${waits.join(', ')} ms)`;
 } finally { server.kill(); between.close(); between.closeAllConnections(); for (const n of Object.keys(data)) fs.rmSync(path.join(stage, n), { force: true }); }
 if (!failed) console.log(`the page: ${fetched}; a whole one in 3 requests; a server without ranges, a file cut short and one removed`);
-process.exit(failed);
+leave(failed);

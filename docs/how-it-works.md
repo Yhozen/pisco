@@ -91,6 +91,12 @@ Imports of a Windows or console app that nothing implements become stubs that lo
   operations of C. So for a plain access clang may assume that no other thread writes that memory: between two calls
   the compiler cannot see into, atomic operations, and stores that may be to the same address, it may read a value
   once and keep it. x86 code counts on more: each `mov` reads memory again.
+  - *Accesses other threads rely on the order of.* An x86 CPU's release store and acquire load are plain `mov`s. An ARM CPU
+    and clang move plain accesses past each other. Visual C++'s x64 images list the instructions this matters for
+    (volatile metadata; what an app gets: [the spec](spec/platforms/windows.md#order-between-threads)). The lifter writes
+    those as `MA` and `MR` (`rt/cpu.h`), an atomic load and an atomic store, and a vector's or a float's between two fences. `fixtures/order`
+    on an M1 (Node 24, 8,192,000 places a run, three runs each): a flag seen without its data 214, 105 and 585 times with plain
+    accesses, 0 times with a list. Gothic 1 Remake's program lists 145,296 instructions.
   - *Loops that wait by reading.* `L: mov rax,[rcx]; cmp rax,rsi; je L` became one load and `loop br 0`, a wait for
     ever. The lifter finds the loops that read memory at the same addresses each round, write none and call nothing
     (`poll_loops`; a `pause` changes nothing), and puts `REREAD()` at their start: an empty `asm` that says memory may
