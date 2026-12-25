@@ -26,6 +26,7 @@ wsprintfW %lld: 2 "ld"
 wsprintfW %Id: 2 "-6"
 wsprintfW %s|%ls|%hs|%S: 22 "wide|long|narrow|other"
 wsprintfW %S and %hs of other letters: as MultiByteToWideChar 1
+wsprintfW %S, a letter of one byte: 12 characters, those after it stay 1
 wsprintfW [%8s] [%-8s] [%.2s] [%8.2s]: 37 "[     abc] [abc     ] [ab] [      ab]"
 wsprintfW %s: 3 "\u0394\u65e5\u00e9"
 wsprintfW %c%c %C %hc %lc: 8 "a\u0394 b c \u65e5"

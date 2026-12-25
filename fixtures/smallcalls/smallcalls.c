@@ -50,6 +50,11 @@ static void cursors(void) {
   { HCURSOR k = CreateCursor(me, 0, 0, 32, 32, and, xor); int d = DestroyIcon(k) != 0, again = DestroyCursor(k) != 0; printf("DestroyIcon of a made cursor: %d, DestroyCursor after it: %d\n", d, again); }
   // the pointer stays as it is while the cursor that is set is destroyed (seen in the runtime's log: tests/smallcalls.sh)
   SetCursor(b); SetCursor(blank); DestroyCursor(blank); SetCursorPos(100, 100); SetCursor(0);
+#ifndef _WIN64
+  { HCURSOR k = CreateCursor(me, 0, 0, 32, 32, and, xor); HBITMAP mask = CreateBitmap(32, 64, 1, 1, NULL); ICONINFO icon = {TRUE, 0, 0, mask, NULL}; int bad = 0;
+    for (int i = 0; i < 33000; i++) { HICON o = CreateIconIndirect(&icon); if (!o || !DestroyIcon(o)) bad++; }
+    printf("33000 icons, made and destroyed in turn: %d failed; a cursor made before them is there still %d\n", bad, DestroyCursor(k) != 0); DeleteObject(mask); }
+#endif
   DestroyCursor(b);
   SetLastError(7777); r = CreateCursor(me, 0, 0, 0, 32, and, xor) != 0; e = GetLastError(); printf("CreateCursor 0 wide: %lld, error %lu\n", r, e);
   SetLastError(7777); r = CreateCursor(me, 0, 0, 32, 0, and, xor) != 0; e = GetLastError(); printf("CreateCursor 0 high: %lld, error %lu\n", r, e);
@@ -134,6 +139,8 @@ static void prints(void) {
   W("%s|%ls|%hs|%S", L"wide", L"long", "narrow", "other");
   { WCHAR b[1100], m[16]; int n = wsprintfW(b, L"%S|%hs", "caf\xC3\xA9", "\xE2\x82\xAC"), k = MultiByteToWideChar(CP_ACP, 0, "caf\xC3\xA9|\xE2\x82\xAC", -1, m, 16);
     printf("wsprintfW %%S and %%hs of other letters: as MultiByteToWideChar %d\n", n == k - 1 && !memcmp(b, m, 2 * k)); }
+  { WCHAR b[1100]; int n = wsprintfW(b, L"%S", "caf\xE9 au lait");   // (no UTF-8, whatever the code page is)
+    printf("wsprintfW %%S, a letter of one byte: %d characters, those after it stay %d\n", n, !memcmp(b, L"caf", 6) && !memcmp(b + 4, L" au lait", 18)); }
   W("[%8s] [%-8s] [%.2s] [%8.2s]", L"abc", L"abc", L"abc", L"abc");
   W("%s", L"\x0394\x65e5\x00e9");
   W("%c%c %C %hc %lc", L'a', L'\x0394', 'b', 'c', L'\x65e5');

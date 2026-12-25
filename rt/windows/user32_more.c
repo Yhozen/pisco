@@ -5,10 +5,10 @@
 
 // ---- cursors a program makes. No picture is kept: the page draws one arrow for any cursor. What is kept is whether the
 // cursor is blank (every AND bit 1, every XOR bit 0), as programs make one to hide the pointer. ----
-#define CURSORS 0x00080000u   // CreateCursor's handles: CURSORS + 4 n, n from 1
+#define CURSORS 0x00080002u   // CreateCursor's handles: CURSORS + 4 n, n from 1. No icon has one: theirs (rt/windows-x86/user32.c) are multiples of 4
 enum { MADE = 1, BLANK = 2, CURSOR_MOST = 0x3FFF };
 static u8 cursors[CURSOR_MOST + 1]; static pthread_mutex_t cursor_lock = PTHREAD_MUTEX_INITIALIZER;
-static u32 made_cursor(u32 h) { u32 n = (h - CURSORS) / 4; return h > CURSORS && !(h & 3) && n <= CURSOR_MOST ? n : 0; }   // its place, 0 for another's handle
+static u32 made_cursor(u32 h) { u32 n = (h - CURSORS) / 4; return h > CURSORS && (h & 3) == 2 && n <= CURSOR_MOST ? n : 0; }   // its place, 0 for another's handle
 int win32_cursor_shows(u32 cursor) {
   u32 n = made_cursor(cursor); if (!n) return cursor != 0;
   pthread_mutex_lock(&cursor_lock); int blank = cursors[n] == (MADE | BLANK); pthread_mutex_unlock(&cursor_lock);
@@ -72,13 +72,14 @@ static u64 arg_at(Cpu *c, int *i, int bits) { // the next argument of the call: 
   return bits == 32 ? (u32)v : v;
 }
 // A string of bytes as at most `most` UTF-16 units: a single-byte code page (1252, read as Latin-1) in a 32-bit app, UTF-8 in
-// a 64-bit one, as GetACP says and MultiByteToWideChar reads them (rt/kernel32.c)
+// a 64-bit one, as GetACP says. A byte that is not UTF-8 is U+FFFD, and what is after it stays
 static s64 widen(u16 *to, u64 s, s64 most) {
   s64 n = 0;
   for (u32 b; n < most && (b = M8(s)); ) {
-    s++; if (GUEST_BITS == 32 || b < 0xC0) { to[n++] = (u16)b; continue; }
-    int more = b >= 0xF0 ? 3 : b >= 0xE0 ? 2 : 1; b &= 0x3F >> more;
-    while (more-- && M8(s)) b = b << 6 | (M8(s++) & 0x3F);
+    s++; if (GUEST_BITS == 32 || b < 0x80) { to[n++] = (u16)b; continue; }
+    int more = b >= 0xF0 ? 3 : b >= 0xE0 ? 2 : 1, i = 0; int lead = b >= 0xC2 && b <= 0xF4; b &= 0x3F >> more;
+    while (lead && i < more && (M8(s + i) & 0xC0) == 0x80) b = b << 6 | (M8(s + i++) & 0x3F);
+    if (i < more) b = 0xFFFD; else s += more;   // (the byte alone, and the next one is read anew)
     if (b >= 0x10000) { if (n + 2 > most) break; to[n++] = (u16)(0xD800 | (b - 0x10000) >> 10); b = 0xDC00 | (b & 0x3FF); }
     to[n++] = (u16)b;
   }
