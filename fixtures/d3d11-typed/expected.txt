@@ -98,4 +98,5 @@ typed: gpu R8G8B8A8_SINT written as uint: 10 of 10 right, 0 bytes changed outsid
 typed: gpu R32_UINT added to: 1024 of 1024 words right
 typed: gpu R32_UINT read as a UAV: 16 of 16 right
 typed: gpu a draw, t0 of another format in each stage: 16 of 16 pixels right
+typed: gpu 16 draws whose views begin at 16 places: 16 of 16 pixels right
 typed: done

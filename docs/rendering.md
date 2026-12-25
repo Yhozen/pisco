@@ -553,11 +553,25 @@ containers copied, the vertex shader's kept; nothing was ever let go.
 
 - **The rest of the list is asked for with the first.** When a draw meets a pipeline that is not made, the back end
   reads the rest of the list (the frame, for Direct3D 11) with a copy of the state a pipeline depends on (pipeline
-  state, topology, vertex buffers' strides, index format, targets, depth bias) and asks for every pipeline its draws
+  state, topology, vertex buffers' strides, index format, targets, depth bias, the views bound) and asks for every pipeline its draws
   will need that is not made or being made, all at once. Then it waits for the draw's. The draws after it find theirs
-  made or nearly. The picture is the same: every draw is drawn, in its order. A draw whose pipeline depends on the
-  views bound (a pixel shader with more textures than a stage takes, a SPIR-V one's texel buffers) is left to its
-  own time.
+  made or nearly. The picture is the same: every draw is drawn, in its order. A draw whose shaders are not translated
+  yet has its pipeline asked for when they are, if the list still runs.
+- **The views bound are read ahead too** (2026-12-25). A pipeline depends on them where a shader reads a typed buffer
+  (its format), where a pixel shader writes a texture or has more textures than a stage takes, and in a SPIR-V shader
+  with texel buffers. Before, a draw of the last three was left to its own time, and one of the first had a pipeline
+  made for a format it did not have. Where a typed buffer's view begins was a part of the pipeline too
+  ([spec](spec/shaders.md#typed-buffers)). Gothic 1 Remake's walk through its first camp, 55 s after a save is loaded, on
+  an M1 with a new browser profile and shaders the system had compiled before, one run each:
+
+  | | before | now |
+  |---|---|---|
+  | pipelines made | 1,522 | 838 |
+  | of them never drawn with | 541 | 0 |
+  | waits | 839 | 358 |
+  | waited in all | 29.8 s | 9.5 s |
+  | frames a second, turning round / walking | 4.4 / 7.5 | 8.0 / 11.3 |
+
 - **Holding only the draws that need a missing pipeline was not done.** The draws after one share its pass, its
   targets and its blending order; drawing them first changes the picture, and keeping them back until the pipeline
   comes is waiting with more code. A frame's time and skipping are the options below.

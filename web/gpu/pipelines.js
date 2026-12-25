@@ -93,6 +93,16 @@ export function parseName(name) {
   return [digest, out];
 }
 
+// A key from a record of before a typed view's place was a uniform's (dxbc2wgsl.js PLACES), as a draw asks for the
+// pipeline now: without the places in that stage's overrides (vertex or fragment; resources: its shader's)
+export function withoutPlaces(key, stage, resources) {
+  if (!key.includes('_view"')) return key;
+  const d = JSON.parse(key), c = d[stage]?.constants; let changed = false; if (!c) return key;
+  for (const b of resources) if (b.place !== undefined && c[b.texel] > 0xff) { changed = true; c[b.texel] &= 0xff; if (c[b.texel] === b.texelDefault) delete c[b.texel]; }
+  if (changed && !Object.keys(c).length) delete d[stage].constants;
+  return changed ? keyOf(d) : key;
+}
+
 // How many layers of its targets a pass may have at once, each layer's targets attachments of their own, for a pipeline
 // whose vertex shader chooses the layer (docs/spec/shaders.md#a-layer-of-the-target): { layers, targets }, targets the
 // attachments a layer. null: one. The pixel shader gives zeros to the layers a triangle does not go to, so each target
@@ -137,6 +147,8 @@ export class PipelineRecord {
     return e;
   }
   add(other) { for (const [k, v] of other.map) { const e = this.map.get(k); if (e) { e.frames += v.frames; e.first = Math.min(e.first, v.first); } else this.map.set(k, { frames: v.frames, first: v.first, last: -1 }); } return this; }
+  // a key goes by another name now: what it was drawn with counts for that one
+  rename(key, now) { const e = this.map.get(key); if (e) { this.map.delete(key); this.add({ map: new Map([[now, e]]) }); } }
   get size() { return this.map.size; }
   // most used first, then the first met first; at most `max` lines
   sorted(max = Infinity) { return [...this.map].sort((a, b) => b[1].frames - a[1].frames || a[1].first - b[1].first || (a[0] < b[0] ? -1 : 1)).slice(0, max); }

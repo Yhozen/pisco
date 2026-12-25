@@ -428,6 +428,18 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   check(table.includes('const x0: array<vec4<u32>, 3> = array<vec4<u32>, 3>(vec4<u32>(0x3f800000u, 0x0u, 0x0u, 0x0u), vec4<u32>(0x0u, 0x0u, 0x0u, 0x0u), vec4<u32>(0x0u, 0x2u, 0x7u, 0x0u));') && !/var x0|x0\[\d+\]\./.test(table), 'an array filled with constants is a constant of the module, 0 where nothing is written');
   const isVar = (...lines) => { const c = array(...lines); return c.includes('var x0: array') && !c.includes('const x0'); };
   check(isVar('mov x0[0].x, r0.x') && isVar('mov x0[r0.x].x, l(1)') && isVar('if_nz r0.x', 'mov x0[0].x, l(1)', 'endif') && isVar('mov x0[0].x, l(1)', 'mov r0.y, x0[0].x', 'mov x0[0].x, l(2)') && isVar('mov_sat x0[0].x, l(2.0)'), 'an array written otherwise, in a branch or after a read is a variable');
+  // (where the views of typed buffers begin: a uniform, where the stage has room for one beside those that may still come)
+  const upTo = (n, f) => Array.from({ length: n }, (_, k) => `${f(k)}\n`).join('');
+  const views = (cbs, raws, typed) => translate(assembleAll(`cs_5_0\n${upTo(cbs, (k) => `dcl_constantbuffer cb${k}[1], immediateIndexed`)}${upTo(typed, (k) => `dcl_resource_buffer (float,float,float,float) t${k}`)}${upTo(raws, (k) => `dcl_uav_raw u${k}`)}dcl_input vThreadID.x\ndcl_temps 1\ndcl_thread_group 1, 1, 1\n`
+    + `${upTo(typed, (k) => `ld r0.xyzw, vThreadID.xxxx, t${k}.xyzw`)}${upTo(raws, (k) => `store_raw u${k}.x, l(${4 * k}), r0.x`)}ret\n`)[0]).info.resources;
+  const placed = (...n) => { const r = views(...n), u = r.filter((b) => b.kind === 'places'); return `${r.filter((b) => b.place !== undefined).length} ${u.length ? `${u[0].group}/${u[0].binding}` : 'none'}`; };
+  check(same([placed(1, 1, 1), placed(11, 0, 1), placed(3, 8, 1), placed(1, 1, 12)], ['1 1/480', '1 1/480', '1 1/480', '12 1/480']), 'where typed views begin: a uniform, up to the twelfth of the stage');
+  check(same([placed(12, 0, 1), placed(4, 8, 1), placed(3, 9, 1), placed(1, 1, 13), placed(1, 1, 0)], ['0 none', '0 none', '0 none', '0 none', '0 none']), 'where typed views begin: none without room beside the buffers written, for more than 12, or without typed buffers');
+  const old = (vs, ps) => P.keyOf({ vertex: { module: 'a', ...(vs && { constants: vs }) }, fragment: { module: 'b', ...(ps && { constants: ps }) }, z: 1 }), res = [{ texel: 't0_view', texelDefault: 2, place: 0 }, { texel: 't1_view', texelDefault: 2, place: 1 }, { texel: 't2_view', texelDefault: 2 }];
+  check(P.withoutPlaces(old({ t0_view: 0x40000 + 0x1002, t1_view: 0x8029, t2_view: 0x1029 }, { t0_view: 0x1029 }), 'vertex', res) === old({ t1_view: 0x29, t2_view: 0x1029 }, { t0_view: 0x1029 })
+    && P.withoutPlaces(old(null, { t0_view: 0x8002 }), 'fragment', res) === old() && P.withoutPlaces(old({ t0_view: 0x29 }), 'vertex', res) === old({ t0_view: 0x29 }), 'withoutPlaces: an old key of a record, as draws ask for it now');
+  const rec = P.PipelineRecord.parse('pisco pipelines 1\n5 9 {"a":1}\n2 4 {"a":2}\n'); rec.rename('{"a":1}', '{"a":2}'); rec.rename('{"a":3}', '{"a":4}');
+  check(rec.size === 1 && same(rec.sorted()[0], ['{"a":2}', { frames: 7, first: 4, last: -1 }]), 'a record: a key by another name counts for that one');
   // (geometry shaders joined to a vertex shader: fixtures/d3d11-geometry's)
   const { readFileSync } = await import('node:fs'), { readingVertices, primitiveIdFrom } = await import(new URL('../web/gpu/dxbc2wgsl.js', import.meta.url)), [ownVs, ...ownGs] = assembleAll(readFileSync(new URL('../fixtures/d3d11-geometry/geometry.asm', import.meta.url), 'utf8'));
   const [psOwn, psShared] = ownGs.splice(8).slice(1).map((x) => translate(x));   // (after the geometry shaders, the pixel shaders)
@@ -451,6 +463,7 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
     && same(entry('uav', 'texture_storage_3d<r32uint, read_write>').storageTexture, { access: 'read-write', format: 'r32uint', viewDimension: '3d' }) && same(entry('uavsize', 'vec4<u32>').buffer, { type: 'uniform', minBindingSize: 16 }), 'entryOf: what a compute shader writes, and the size of a texture it has as words');
   check(same(L.entryOf(b('cbv', 0, 3), 'array<vec4<u32>, 9>', false, true).buffer, { type: 'read-only-storage', hasDynamicOffset: true, minBindingSize: 144 }), 'entryOf: a constant buffer read as a storage buffer');
   check(['srvfirst', 'uavfirst'].every((k) => same(entry(k, 'vec4<u32>').buffer, { type: 'uniform', minBindingSize: 16 })), 'entryOf: where a view starts, at no dynamic offset');
+  check(same(entry('places', 'array<vec4<u32>, 2>'), { binding: 3, buffer: { type: 'uniform', minBindingSize: 32 } }), 'entryOf: where the views of typed buffers begin, at no dynamic offset');
   check(same(entry('sampler', 'sampler').sampler, { type: 'filtering' }) && same(entry('sampler', 'sampler_comparison').sampler, { type: 'comparison' }), 'entryOf: samplers');
   check(['vertices', 'indices'].every((k) => same(entry(k, 'array<u32>'), { binding: 3, buffer: { type: 'read-only-storage' } })), 'entryOf: vertices and indices the shader reads itself');
   check(same(entry('srv', 'array<u32>').buffer, { type: 'read-only-storage' }), 'entryOf: a buffer read');
@@ -484,6 +497,7 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   check(same(L.storedOf([six, seven], false, 5, 8, 8), ['3', '3,6']) && L.storedOf([six, seven], true, 4, 8, 8) === null, 'storedOf: one that both stages read, for both; more than the device allows: none');
   const full = Array.from({ length: 7 }, (_, k) => [b('srv', 1, k), 'array<u32>']);
   check(same(L.storedOf([six, cb(7, [3], ...full)], true, 10, 8, 8), ['3,5', '3']) && L.storedOf([cb(6, [], ...full), cb(6, [], ...full)], true, 8, 8, 8) === null, "storedOf: a stage's own storage buffers count");
+  check(same(L.storedOf([six, cb(7, [3], ...full.slice(1), [b('places', 1, 480), 'array<vec4<u32>, 2>'])], true, 11, 8, 8), ['3', '3']), 'storedOf: the uniform of places is no storage buffer');
   const two = [{ ...six, stored: new Set([3]) }, { ...seven, stored: new Set([3]) }], tg = L.groupsOf(two, 6, 1);
   check(tg && same(tg[0].map((e) => e.buffer.type === 'uniform'), [true, true, true, false, true, true, true]) && tg[0][3].visibility === 3 && L.groupsOf(two, 6, 0) === null, 'groupsOf: with a constant buffer read as a storage buffer, and on a device that allows none');
   // the device's: each layout made once

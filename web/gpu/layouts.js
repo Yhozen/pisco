@@ -61,6 +61,7 @@ export function entryOf(b, type, sampled, stored = false) {
   if (b.kind === 'sampler') return type === 'sampler' ? { binding, sampler: { type: 'filtering' } } : type === 'sampler_comparison' ? { binding, sampler: { type: 'comparison' } } : null;
   if (b.kind === 'vertices' || b.kind === 'indices') return { binding, buffer: { type: 'read-only-storage' } };   // (dxbc2wgsl.js readingVertices)
   if (b.kind === 'srvfirst' || b.kind === 'uavfirst') return { binding, buffer: { type: 'uniform', minBindingSize: 16 } };   // (where a view starts: dxbc2wgsl.js viewsAnywhere)
+  if (b.kind === 'places') return { binding, buffer: { type: 'uniform', minBindingSize: 16 * /^array<vec4<u32>, (\d+)>$/.exec(type)[1] } };   // (where the views of typed buffers begin: dxbc2wgsl.js PLACES)
   if (b.kind === 'uav' || b.kind === 'uavsize') {
     if (type === 'vec4<u32>') return { binding, buffer: { type: 'uniform', minBindingSize: 16 } };   // (a texture's size: dxbc2wgsl.js texelWords)
     if (type.startsWith('array<')) return { binding, buffer: { type: 'storage' } };
@@ -81,7 +82,7 @@ export function entryOf(b, type, sampled, stored = false) {
 // those at the lowest binding. Of each stage at most `perStage` storage buffers, its own with them. null: it cannot be so.
 // apart: the pixel shader's bindings move up, and none is the vertex shader's
 export function storedOf(stages, apart, max, maxStored, perStage) {
-  const all = new Map(), room = stages.map((st) => perStage - st.info.resources.filter((b) => b.kind !== 'cbv' && /^array</.test(st.types?.[`${b.group}/${b.binding}`] ?? '')).length);
+  const all = new Map(), room = stages.map((st) => perStage - st.info.resources.filter((b) => b.kind !== 'cbv' && b.kind !== 'places' && /^array</.test(st.types?.[`${b.group}/${b.binding}`] ?? '')).length);
   stages.forEach((st, s) => { for (const b of st.info.resources) if (b.kind === 'cbv') {
     const key = apart ? `${s}/${b.binding}` : `${b.binding}`, n = +/^array<vec4<u32>, (\d+)>$/.exec(st.types?.[`${b.group}/${b.binding}`] ?? '')?.[1]; if (!n) return;
     const e = all.get(key); if (e) { e.n = Math.max(e.n, n); e.at.push(s); } else all.set(key, { n, at: [s], binding: b.binding, order: all.size });

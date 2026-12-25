@@ -171,14 +171,15 @@ static ID3D11VertexShader *vs_read(void) {
   check(ID3D11Device_CreateInputLayout(dev, &e, 1, code, n, &l), "CreateInputLayout"); ID3D11DeviceContext_IASetInputLayout(ctx, l);
   return v;
 }
-static ID3D11PixelShader *ps_read(void) {
+// (order: the element's components as the target gets them, a swizzle)
+static ID3D11PixelShader *ps_read(u32 order) {
   static const Sig in[] = {{"SV_Position", 0, 1, 0, 15, 1}}, out[] = {{"SV_Target", 0, 0, 0, 15, 15}}; static unsigned char code[2048];
   Sm4 s; memset(&s, 0, sizeof s); sm4_begin(&s, 0); ID3D11PixelShader *p;
   sm4_op(&s, DCL_TEXTURE | 1 << 11); sm4_reg(&s, T_TEXTURE, 0); sm4_word(&s, type_of('f'));
   sm4_op(&s, DCL_INPUT_PS_SIV | 4 << 11); sm4_dst(&s, T_IN, 0, 1); sm4_word(&s, 1);
   sm4_dcl_output(&s, 0, 15); sm4_dcl_temps(&s, 1);
   sm4_op(&s, OP_FTOI); sm4_dst(&s, T_TEMP, 0, 15); sm4_src(&s, T_IN, 0, 0);
-  sm4_op(&s, OP_LD); sm4_dst(&s, T_OUT, 0, 15); sm4_src(&s, T_TEMP, 0, XYZW); sm4_src(&s, T_TEXTURE, 0, XYZW);
+  sm4_op(&s, OP_LD); sm4_dst(&s, T_OUT, 0, 15); sm4_src(&s, T_TEMP, 0, XYZW); sm4_src(&s, T_TEXTURE, 0, order);
   sm4_op(&s, OP_RET); sm4_end(&s);
   unsigned n = dxbc_build(code, in, 1, out, 1, &s);
   check(ID3D11Device_CreatePixelShader(dev, code, n, 0, &p), "CreatePixelShader");
@@ -224,7 +225,7 @@ static void drawn(void) {
   d.Usage = D3D11_USAGE_STAGING; d.BindFlags = 0; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ; check(ID3D11Device_CreateTexture2D(dev, &d, 0, &back), "CreateTexture2D (staging)");
   ID3D11ShaderResourceView *place = srv_of(places, DXGI_FORMAT_R32G32_FLOAT, 1, 3), *colour = srv_of(colours, DXGI_FORMAT_R8G8B8A8_UNORM, 3, 10);
   ID3D11Buffer *vb = buffer(D3D11_BIND_VERTEX_BUFFER, 0, numbers); UINT stride = 4, zero = 0; D3D11_VIEWPORT vp = {0, 0, 16, 1, 0, 1}; const float clear[4] = {9, 9, 9, 9}; int right = 0;
-  ID3D11DeviceContext_VSSetShader(ctx, vs_read(), 0, 0); ID3D11DeviceContext_PSSetShader(ctx, ps_read(), 0, 0);
+  ID3D11DeviceContext_VSSetShader(ctx, vs_read(), 0, 0); ID3D11DeviceContext_PSSetShader(ctx, ps_read(XYZW), 0, 0);
   ID3D11DeviceContext_VSSetShaderResources(ctx, 0, 1, &place); ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &colour);
   ID3D11DeviceContext_IASetVertexBuffers(ctx, 0, 1, &vb, &stride, &zero); ID3D11DeviceContext_IASetPrimitiveTopology(ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
   ID3D11RasterizerState *rs; D3D11_RASTERIZER_DESC rd = {0}; rd.FillMode = D3D11_FILL_SOLID; rd.CullMode = D3D11_CULL_NONE; rd.DepthClipEnable = TRUE;
@@ -239,6 +240,25 @@ static void drawn(void) {
   }
   ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)back, 0);
   printf("typed: gpu a draw, t0 of another format in each stage: %d of 16 pixels right\n", right);
+  // sixteen draws of a pixel each in one list, eight with each of two more shaders, whose views of the colours begin at
+  // 16 places: one pipeline a shader, the second asked for while the first draw waits for its own
+  // (tests/gfx/d3d11-typed.sh counts them)
+  static const u32 orders[2] = {0x1b, 0x39}; ID3D11PixelShader *ps[2] = {ps_read(orders[0]), ps_read(orders[1])};
+  ID3D11DeviceContext_ClearRenderTargetView(ctx, rtv, clear);
+  for (int j = 0; j < 16; j++) {
+    ID3D11ShaderResourceView *v = srv_of(colours, DXGI_FORMAT_R8G8B8A8_UNORM, 3 + 5 * j, 16); D3D11_VIEWPORT one = {(float)j, 0, 1, 1, 0, 1};
+    if (j % 8 == 0) ID3D11DeviceContext_PSSetShader(ctx, ps[j / 8], 0, 0);
+    ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &v); ID3D11DeviceContext_RSSetViewports(ctx, 1, &one); ID3D11DeviceContext_Draw(ctx, 3, 0);
+  }
+  ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)back, (ID3D11Resource *)t);
+  check(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)back, 0, D3D11_MAP_READ, 0, &m), "Map (texture)"); right = 0;
+  for (int j = 0; j < 16; j++) {
+    u32 a[4], w[4]; int all = 1; memcpy(a, (char *)m.pData + 16 * j, 16); decode(&unorm, colours + (3 + 5 * j + j) * 4, w);
+    for (int c = 0; c < 4; c++) all &= same(a[c], w[orders[j / 8] >> 2 * c & 3], 1);
+    right += all;
+  }
+  ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)back, 0);
+  printf("typed: gpu 16 draws whose views begin at 16 places: %d of 16 pixels right\n", right);
 }
 
 int main(void) {
