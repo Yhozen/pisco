@@ -144,6 +144,16 @@ with 1.150 then reached the wrong methods, and its sign-in ended the run. PISCO 
 <code>Galaxy64.dll</code> and answers in that version's order. Two are known, 1.150 and 1.152.10; another one stops with its number.
 A program that loads the DLL by its path finds it too. As before, nobody is signed in, and nothing is said about ownership.</p>
 
+<h3>Switches with holes in their tables, and builds that compile only what changed <span class="d">2026-12-24</span><span class="tag">PR #563</span></h3>
+<p>Two shapes of MSVC's jump tables were left unresolved, and a program that took such a switch stopped at "no lifted
+function". One has an entry of 0 for a case the source says never comes. The other keeps its case on the stack, so the
+lifter took its bound from an older compare and read into the padding after the table. Both are read now. In a program of
+377,432 functions that is 7 more tables, of 2,581.</p>
+<p>With <code>--split</code> of 32 and up a function's file follows from its address, so a change of the lifter that touches a few
+functions changes a few files. Each went to the smallest file so far, and one longer function moved most of those after
+it: all 160 files were compiled again, 21 minutes. <code>tools/build-app.sh</code> keeps an object when the C, the headers, the
+compiler and its flags are the same as when it was made. It went by dates, so other flags made nothing anew.</p>
+
 <h3>A far call through memory in 64-bit code stops the program where it is reached <span class="d">2026-12-24</span><span class="tag">PR #542</span></h3>
 <p>A far call or jump through memory was written as an access of 48 bits, which nothing defines, and the link of the whole
 program failed. No 64-bit Windows program we know uses one: the three met were data read as code. It is a stop like any
