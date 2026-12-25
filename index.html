@@ -52,6 +52,14 @@ main menu among them. Its program had 178 such entries, Shadow of the Tomb Raide
 <p><code>fprintf_s</code> writes, and <code>strerror</code> and <code>strerror_s</code> give the texts of Windows' C runtime for its own error numbers.
 <code>strerror</code> gave another system's before. <code>GetFileSecurityW</code> answers for a file: everyone may use it.</p>
 
+<h3>Inputs interpolated as the pixel shader says <span class="d">2026-12-24</span><span class="tag">PR #547</span></h3>
+<p>In Direct3D only the pixel shader says how its inputs are interpolated. WebGPU wants the vertex shader to say the same,
+and refused the pipeline where a pixel shader had an input that is not in perspective, or read at the centroid. About 25
+of Unreal Engine 5's pipelines in Gothic 1 Remake: Nyras Prologue went missing this way, and their draws with them. The
+vertex shader is now made again with the pixel shader's ways.</p>
+<p>A vertex shader with more outputs than WebGPU passes on is drawn with too: the outputs that the pixel shader does not
+read are left out, and the device is asked for as many as the adapter has.</p>
+
 <h3>Direct3D 11 answers what a format can be used for by CheckFeatureSupport <span class="d">2026-12-24</span><span class="tag">PR #544</span></h3>
 <p><code>CheckFeatureSupport</code> took the question's number 2 for another one: an app that asked what a format supports had its
 format overwritten and got no answer. FORMAT_SUPPORT now says what <code>CheckFormatSupport</code> says. FORMAT_SUPPORT2 says that
