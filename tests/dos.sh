@@ -104,6 +104,18 @@ source = '''
   c705<save>00000000 b900008000 b8<stack+600> ffd0 83fe03 0f85>fail 833d<save>04 0f85>fail e9>ticked align:
   spin: 90909090 49 75fd fld: be01000000 c3 9090909090909090909090909090909090909090
   tick: 60 b901000000 e8>spin 8935<save> b020 e620 61 cf ticked:
+  bd19000000                          ; 25: two routines side by side, each copied by its own, over a third copied there before
+  be<rz> bf<stack+510> b910000000 f3a4 b8<stack+510> ffd0 83f809 0f85>fail be<ra> bf<stack+500> b910000000 f3a4
+  be<rb> bf<stack+510> b910000000 f3a4 b8<stack+500> ffd0 83f803 0f85>fail b8<stack+510> ffd0 83f804 0f85>fail e9>beside
+  align: ra: 53 90909090 b803000000 5b c3 90909090 rb: 53 90909090 b804000000 5b c3 90909090 9090909090909090
+  rz: 53 90909090 b809000000 5b c3 90909090 beside:
+  bd1a000000                          ; 26: a field whose address is also given to a routine that writes there; linked, it looks like a call
+  c705<h+1>07000000 31c9 b8<host> ffd0 83f807 0f85>fail b8<h+1> bb08000000 e8>patch 31c9 b8<host> ffd0 83f808 0f85>fail
+  e9>given align: patch: 8918 c3 align: host: 53 51 31c9 h: b8e8050000 00c9 bb909090b8 59 5b c3 90909090909090 align: given:
+  bd1b000000                          ; 27: CS after an interrupt, in code called through a selector of its own
+  b805020000 b308 8cc9 ba<beat> cd31 8ccb b80a000000 cd31 0f82>fail 66a3<fp+4> c705<fp><far> 31c0 85c0 0f84>k e8>far
+  k: c705<save>00000000 ff1d<fp> e9>back2 align: far: 53 5b 8cc8 89c6 b900008000 lp: 49 0f85>lp 833d<save>00 0f84>fail
+  8cc8 39f0 0f85>fail cb align: beat: ff05<save> 50 b020 e620 58 cf fp: 0000000000000000 back2:
 '''.replace("SELECTOR", selector) + end
 stops = {   # what each writes is no field and no instruction lifted beside the linked one
     "stop-jump": "bd01000000 66c705<L>0f85 31c0 L: 0f84>fail",                                    # je made jne

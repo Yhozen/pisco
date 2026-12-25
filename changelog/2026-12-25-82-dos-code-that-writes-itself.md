@@ -18,7 +18,7 @@ finds it in a program's code too, and reads each written field from memory where
 
 - **A routine that is copied and run where it was copied** (Daggerfall's lighting): only what lies in the copy reads
   its fields there. A routine elsewhere that it calls, and an interrupt that comes meanwhile, read their own. (The copy
-  calling its own original is not told apart.)
+  calling its own original is not told apart, and a part of less than 8 bytes is not seen.)
 
 A store the lifter does not find still runs the old code: one whose address is worked out further away, has an index, or
 is a string instruction's. `SW_SMC=1` shows the bytes that changed. Where a selector's limit reaches past its own base,
