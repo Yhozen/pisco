@@ -393,7 +393,8 @@ last Sunday of March, 2:00, to that of October, 3:00. Names in the rule are not 
 What is refused changes nothing. Two answers are not Windows': an address that is in no region is a wish, and the region is
 given at another place (Windows gives that place or refuses, and refuses `MEM_COMMIT` alone there); and `MEM_RELEASE` and
 `MEM_DECOMMIT` in one call release (Windows refuses, 87). The console's graphics memory (`xbox-series`) is no region: a
-block is released by its start, whatever the size says.
+block is released by its start, whatever the size says, and `VirtualFree` with an address inside one answers `TRUE` and
+does nothing.
 
 ## The address space of a 32-bit app
 
