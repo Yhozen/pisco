@@ -65,7 +65,50 @@ IMP(kernel32, SetThreadAffinityMask) {
 IMP(kernel32, GetProcessGroupAffinity) { u64 n = ARG(1); if (n && M16(n) >= 1) { M16(n) = 1; if (ARG(2)) M16(ARG(2)) = 0; RET(1); } else { if (n) M16(n) = 1; SET_LAST_ERROR(122); RET(0); } }
 IMP(kernel32, GetActiveProcessorCount) { RET(PROCESSORS); }
 IMP(kernel32, GetActiveProcessorGroupCount) { RET(1); }
-IMP(kernel32, GetLogicalProcessorInformationEx) { SET_LAST_ERROR(50); RET(0); }
+// What the processors are to each other: each is a core of its own (no two are threads of one), all of them one package,
+// one NUMA node and one group, with the caches of the processor CPUID names (core.c rt_cpuid: family 6, model 158): the
+// first level's and the second's are each core's, the third is shared. A program counts its cores by this (Unreal Engine
+// 5 does) and starts its threads by the count. `at` 0: only the size
+enum { REL_CORE, REL_NUMA, REL_CACHE, REL_PACKAGE, REL_GROUP, REL_ALL = 0xFFFF };
+typedef struct { u8 level, ways; u32 size, type; int shared; } ProcCache;   // type: 1 instructions, 2 data, 0 both
+static const ProcCache proc_caches[4] = {{1, 8, 32 << 10, 2, 0}, {1, 8, 32 << 10, 1, 0}, {2, 4, 256 << 10, 0, 0}, {3, 16, 12 << 20, 0, 1}};
+static u32 proc_record(u64 at, u32 rel, u64 mask, const ProcCache *k) {   // a SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX
+  u32 masks = rel == REL_CACHE ? 40 : 32, size = masks + (rel == REL_GROUP ? 40 + PTR_SIZE : PTR_SIZE + 8);
+  if (!at) return size;
+  memset((void *)GP(at), 0, size); M32(at) = rel; M32(at + 4) = size;
+  if (rel == REL_GROUP) { M16(at + 8) = M16(at + 10) = 1; M8(at + 32) = M8(at + 33) = (u8)PROCESSORS; MP(at + 72) = mask; return size; }   // (one group, with its PROCESSOR_GROUP_INFO)
+  if (rel == REL_CACHE) { M8(at + 8) = k->level; M8(at + 9) = k->ways; M16(at + 10) = 64; M32(at + 12) = k->size; M32(at + 16) = k->type; }
+  M16(at + masks - 2) = 1; MP(at + masks) = mask;   // GroupCount, and a GROUP_AFFINITY in group 0
+  return size;
+}
+static u32 proc_entry(u64 at, u32 rel, u64 mask, const ProcCache *k) {    // a SYSTEM_LOGICAL_PROCESSOR_INFORMATION
+  u32 size = 2 * PTR_SIZE + 16; u64 u = at + 2 * PTR_SIZE;
+  if (!at || rel == REL_GROUP) return rel == REL_GROUP ? 0 : size;        // (which knows no groups)
+  memset((void *)GP(at), 0, size); MP(at) = mask; M32(at + PTR_SIZE) = rel;
+  if (rel == REL_CACHE) { M8(u) = k->level; M8(u + 1) = k->ways; M16(u + 2) = 64; M32(u + 4) = k->size; M32(u + 8) = k->type; }
+  return size;
+}
+static void proc_relations(Cpu *c, u32 want, u64 buf, u64 len, u32 (*put)(u64, u32, u64, const ProcCache *)) {
+  u64 all = PROCESSORS >= 64 ? ~0ull : (1ull << PROCESSORS) - 1; u32 need = 0;
+  if (!len || (want > REL_GROUP && want != REL_ALL)) { SET_LAST_ERROR(87); RET(0); return; }   // (a die, a module: a later Windows' kinds)
+  for (int write = 0; write < 2; write++) {
+    u32 n = 0;
+    #define PUT(rel, mask, k) do { if (want == (rel) || want == REL_ALL) n += put(write ? buf + n : 0, rel, mask, k); } while (0)
+    for (u32 i = 0; i < PROCESSORS; i++) {
+      PUT(REL_CORE, 1ull << i, 0);
+      for (int k = 0; k < 4; k++) if (!proc_caches[k].shared) PUT(REL_CACHE, 1ull << i, &proc_caches[k]);
+    }
+    for (int k = 0; k < 4; k++) if (proc_caches[k].shared) PUT(REL_CACHE, all, &proc_caches[k]);
+    PUT(REL_PACKAGE, all, 0); PUT(REL_NUMA, all, 0); PUT(REL_GROUP, all, 0);
+    #undef PUT
+    if (write) break;
+    need = n;
+    if (!buf || M32(len) < need) { M32(len) = need; SET_LAST_ERROR(122); RET(0); return; }   // ERROR_INSUFFICIENT_BUFFER
+  }
+  M32(len) = need; RET(1);
+}
+IMP(kernel32, GetLogicalProcessorInformationEx) { proc_relations(c, (u32)ARG(0), ARG(1), ARG(2), proc_record); }   // (relationship, buffer, length)
+IMP(kernel32, GetLogicalProcessorInformation) { proc_relations(c, REL_ALL, ARG(0), ARG(1), proc_entry); }          // (buffer, length)
 IMP(kernel32, GetNumaProcessorNodeEx) { if (ARG(1)) M16(ARG(1)) = 0; RET(1); }
 IMP(kernel32, GetLargePageMinimum) { RET(0); }
 IMP(kernel32, SwitchToThread) { if (rt_clock_virtual()) rt_clock_spun(); else sched_yield(); RET(1); }

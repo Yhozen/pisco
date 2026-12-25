@@ -20,3 +20,6 @@ input = "program"
 
 [run]
 exe = 'C:\Program Files\win64api\win64api.exe'
+
+[cpu]
+processors = 4

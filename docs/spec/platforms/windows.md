@@ -198,6 +198,12 @@ number and the mask), `GetProcessAffinityMask`, `SetThreadAffinityMask` (the mas
 processors is refused) and `GetActiveProcessorCount` say it. The number changes what the app is told and nothing of
 how it runs: each thread of the app is a thread of the host, on whatever processor the host gives it.
 
+`GetLogicalProcessorInformationEx` and `GetLogicalProcessorInformation` say what the processors are to each other: each
+is a core of its own, all are one package, one NUMA node and one group, and the caches are those of the processor
+`CPUID` names (32 KiB of data, 32 KiB of instructions and 256 KiB for each core, 12 MiB for all). A buffer too small, or
+none, fails with `ERROR_INSUFFICIENT_BUFFER` and the size it takes; a kind a later Windows added fails with
+`ERROR_INVALID_PARAMETER`. A program that counts its cores this way counts the recipe's.
+
 An app made for several processors may not work on one. BioShock Remastered starts its four task threads only when
 it is told of more than one, hands a task to them all the same when its first level starts, and waits for that task
 for ever: its recipe says four.

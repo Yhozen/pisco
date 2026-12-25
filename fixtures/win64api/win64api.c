@@ -712,11 +712,56 @@ static void nt_write(void) {
 }
 #endif
 
-// `win64api.exe answers`: these four alone, whose lines are the same on Windows (.github/workflows/answers-windows.yml)
+// What the processors are to each other, in both forms. The first line is the same on any Windows: every record as long as
+// its kind is, and the cores' masks together, the packages', the nodes' and the group's the same processors, none in two
+// cores. The second says how many there are, which is the recipe's cpu.processors
+typedef struct { DWORD n[5], logical, bad; ULONG_PTR cores, packages, nodes, group, twice; DWORD kib[4]; } Relations;
+static void relation(Relations *r, int kind, ULONG_PTR mask, const CACHE_DESCRIPTOR *k) {
+  r->n[kind]++;
+  if (kind == RelationProcessorCore) { r->twice |= r->cores & mask; r->cores |= mask; while (mask) { r->logical++; mask &= mask - 1; } }
+  else if (kind == RelationProcessorPackage) r->packages |= mask; else if (kind == RelationNumaNode) r->nodes |= mask; else if (kind == RelationGroup) r->group |= mask;
+  else if (k->Level > 3 || !k->LineSize || !k->Size) r->bad++; else r->kib[k->Level == 1 ? k->Type == CacheInstruction : k->Level] = k->Size >> 10;
+}
+static Relations told[2];
+static void processors(BOOL say) {
+  RtlSecureZeroMemory(told, sizeof told);
+  static BYTE buf[65536]; const char *w[2]; DWORD len = 0, need, e[3]; BOOL ok[4]; int i = 0;
+  SetLastError(0); ok[0] = GetLogicalProcessorInformationEx(RelationAll, 0, &len); e[0] = GetLastError(); need = len;
+  len = need - 1; SetLastError(0); ok[1] = GetLogicalProcessorInformationEx(RelationAll, (void *)buf, &len); e[1] = GetLastError(); i = len == need;
+  len = sizeof buf; ok[2] = need <= sizeof buf && GetLogicalProcessorInformationEx(RelationAll, (void *)buf, &len);
+  for (DWORD at = 0; ok[2] && at < len;) {
+    SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX *x = (void *)(buf + at); Relations *r = &told[0]; DWORD size = 0;
+    if (x->Relationship == RelationCache) { CACHE_DESCRIPTOR k = {x->Cache.Level, x->Cache.Associativity, x->Cache.LineSize, x->Cache.CacheSize, x->Cache.Type}; relation(r, RelationCache, x->Cache.GroupMask.Mask, &k); size = 8 + sizeof x->Cache; }
+    else if (x->Relationship == RelationGroup) { relation(r, RelationGroup, x->Group.GroupInfo[0].ActiveProcessorMask, 0); size = 8 + sizeof x->Group; }
+    else if (x->Relationship == RelationNumaNode) { relation(r, RelationNumaNode, x->NumaNode.GroupMask.Mask, 0); size = 8 + sizeof x->NumaNode; }
+    else if (x->Relationship == RelationProcessorCore || x->Relationship == RelationProcessorPackage) { relation(r, x->Relationship, x->Processor.GroupMask[0].Mask, 0); size = 8 + sizeof x->Processor; if (x->Processor.GroupCount != 1) r->bad++; }
+    else size = x->Size;   // (a kind of a later Windows)
+    if (x->Size != size) told[0].bad++;
+    if (!x->Size) break;
+    at += x->Size;
+  }
+  DWORD cores = 0; len = 0; GetLogicalProcessorInformationEx(RelationProcessorCore, 0, &cores);
+  SetLastError(0); ok[3] = GetLogicalProcessorInformation(0, &len); e[2] = GetLastError();
+  if (len <= sizeof buf && GetLogicalProcessorInformation((void *)buf, &len)) for (DWORD k = 0; k < len / sizeof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION); k++) {
+    SYSTEM_LOGICAL_PROCESSOR_INFORMATION *x = (SYSTEM_LOGICAL_PROCESSOR_INFORMATION *)(void *)buf + k;
+    if (x->Relationship < RelationGroup) relation(&told[1], x->Relationship, x->ProcessorMask, &x->Cache);
+  }
+  told[1].group = told[0].group;   // (it knows no groups)
+  for (int k = 0; k < 2; k++) { Relations *r = &told[k]; w[k] = !r->bad && !r->twice && r->cores && r->cores == r->group && r->packages == r->group && r->nodes == r->group ? "yes" : "no"; }
+  sprintf(line, "GetLogicalProcessorInformationEx: with no buffer %d (error %u), in a byte too few %d (error %u), the size the same: %s, then %d; every record of its size, each processor in one core, one package and one node: %s; the cores alone: %s; GetLogicalProcessorInformation: with no buffer %d (error %u), then the same: %s\n",
+    ok[0], (unsigned)e[0], ok[1], (unsigned)e[1], i ? "yes" : "no", ok[2], w[0], cores == told[0].n[RelationProcessorCore] * (8 + sizeof(PROCESSOR_RELATIONSHIP)) ? "yes" : "no", ok[3], (unsigned)e[2], w[1]);
+  if (say) out(line);
+}
+static void processor_counts(void) {
+  for (int k = 0; k < 2; k++) { Relations *r = &told[k];
+    sprintf(line, "%s: %u processors in %u cores, %u package, %u node, %u group; %u caches: %u and %u KiB of data and instructions, %u KiB, %u KiB\n", k ? "the older form" : "the processors", (unsigned)r->logical, (unsigned)r->n[0], (unsigned)r->n[3],
+      (unsigned)r->n[1], (unsigned)r->n[4], (unsigned)r->n[2], (unsigned)r->kib[0], (unsigned)r->kib[1], (unsigned)r->kib[2], (unsigned)r->kib[3]); out(line); }
+}
+// `win64api.exe answers`: these alone, whose lines are the same on Windows (.github/workflows/answers-windows.yml)
 static int asked(const char *word) { const char *s = GetCommandLineA(); int n = lstrlenA(s), w = lstrlenA(word); while (n && s[n - 1] == ' ') n--; if (n <= w || s[n - w - 1] != ' ') return 0; for (int i = 0; i < w; i++) if (s[n - w + i] != word[i]) return 0; return 1; }
 void start(void) {
   if (asked("networks")) { networks(); ExitProcess(0); }
-  if (asked("answers")) { older_programs(); sockets(); proxy_and_signature(); files(); ExitProcess(0); }
+  if (asked("answers")) { older_programs(); sockets(); proxy_and_signature(); files(); processors(TRUE); ExitProcess(0); }
   versions();
   randomness();
   pipes();
@@ -734,9 +779,12 @@ void start(void) {
 #ifdef _WIN64
   nt_write();
 #endif
+  processors(FALSE);
+  processor_counts();
   older_programs();
   sockets();
   proxy_and_signature();
   files();
+  processors(TRUE);
   ExitProcess(0);
 }
