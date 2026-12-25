@@ -9,6 +9,7 @@ import { READ_LATE } from './sent.js';
 import { timeOf } from './times.js';
 
 export const EXECUTE_LATE = 0x80000000;   // (GPU_EXECUTE_LATE, rt/d3d12_cmd.h)
+export const PART_DRAWS = 200;   // a late list is sent in parts of that many draws and more, where its targets change (backend.js; null.js)
 
 export class Counts {
   // ring: the reader (ring.js), which says how far guest memory is written; find(id): a resource; wrote(r, offset, bytes)
@@ -48,8 +49,8 @@ export class Counts {
     }
   }
   // Written when `read` (a promise of the counts, or null) is there and every answer before it is: the ring says meanwhile
-  // that guest memory is not written past the record being run (GPU_H_SETTLED). At most GPU_ANSWERS_DUE at a time: the
-  // promise returned is for the caller to wait for, if there is one. (An answer stops being due when the ring stops
+  // that guest memory is not written past the part of the record being run that asked (GPU_H_SETTLED; ring.js owe,
+  // mark). At most GPU_ANSWERS_DUE at a time: the promise returned is for the caller to wait for, if there is one. (An answer stops being due when the ring stops
   // owing it, not a step before: a reader that came between the two waited on the ring for an answer no longer counted,
   // and asked for a 17th; the null back end's did, once it read Direct3D 9's records with no promise)
   // land: [its buffers, write()]: the bytes the list wrote to buffers, put into guest memory in the same order, before
