@@ -572,7 +572,7 @@
 #            block-compressed one of 8 MiB. Strict in Node: fixtures/d3d11-formats/expected.txt's lines but the
 #            GPU's, 4 shaders translated, no record inconsistent; and a capture that a session's shot starts
 #            (SW_GPU_CAPTURE_AT) drawn again by the null back end. And built with a recipe that names a display of 1300x760: the sizes its DXGI output offers
-#            are the listed ones that fit it and its own
+#            are the listed ones that fit it and its own. And a folder listed into memory above 2 GiB
 #   d3d11formatsgfx  the same in headless Chrome (WebGPU): all the lines (22 pixels read back), no
 #            WebGPU error, the large file read by pieces (fewer than 200 requests); and two frames captured there
 #            (SW_GPU_CAPTURE) drawn again in Chrome: no exception, the same picture. GPU=host: on the machine's GPU.
