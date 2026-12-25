@@ -23,6 +23,7 @@
 // The display: the sizes the DXGI output offers. Built with display/recipe.toml, which names a display of 1300x760,
 // they are the listed sizes that fit it and its own (" display:").
 // --frames N (default 8).
+// --list: only lists a folder, into memory above 2 GiB, and ends
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
