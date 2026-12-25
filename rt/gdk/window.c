@@ -12,8 +12,8 @@
 // passes to the procedure. Nothing is sent at creation: the titles seen hand every message but WM_CLOSE to
 // DefWindowProc. Changing the window's place, size, visibility or style sends what Windows sends (below). ----
 // (normal: the rectangle a maximised window is restored to; born: created visible, so nothing need show it;
-// thread: the id of the one that created it, which reads its messages; parent: of a child, or the owner of another)
-typedef struct { u32 magic; u32 style, exstyle; u64 proc; s32 w, h; char *title; u64 user, id; s32 x, y; s32 normal[4]; int born; u32 thread; u64 parent; } Window;
+// thread: the id of the one that created it, which reads its messages; parent: of a child, or the owner of another; atom: its class's)
+typedef struct { u32 magic; u32 style, exstyle; u64 proc; s32 w, h; char *title; u64 user, id; s32 x, y; s32 normal[4]; int born; u32 thread; u64 parent; u16 atom; } Window;
 typedef struct { u16 atom; char name[64]; u64 proc; } WinClass;
 static WinClass classes[32]; static int nclasses;
 static pthread_mutex_t win_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -26,10 +26,10 @@ static u16 class_add(const char *name, u64 proc) {
   pthread_mutex_unlock(&win_lock);
   return atom ? atom : 0xC000;
 }
-static u64 class_proc(u64 name, int wide) { // a class by its atom (below 0x10000) or name
+static u64 class_proc(u64 name, int wide, u16 *atom) { // a class by its atom (below 0x10000) or name: its procedure, and its atom
   char *n = name < 0x10000 ? 0 : wide ? rt_narrow(GWSTR(name)) : strdup(GSTR(name)); u64 proc = 0;
   pthread_mutex_lock(&win_lock);
-  for (int i = 0; i < nclasses; i++) if (n ? !strcasecmp(classes[i].name, n) : classes[i].atom == (u16)name) proc = classes[i].proc;
+  for (int i = 0; i < nclasses; i++) if (n ? !strcasecmp(classes[i].name, n) : classes[i].atom == (u16)name) { proc = classes[i].proc; *atom = classes[i].atom; }
   pthread_mutex_unlock(&win_lock);
   free(n); return proc;
 }
@@ -41,7 +41,7 @@ IMP(user32, RegisterClassA) { u64 k = ARG(0); RET(class_add(M64(k + 64) >= 0x100
 IMP(user32, UnregisterClassW) { RET(1); }
 static u64 make_window(Cpu *c, int wide) { // (exstyle, class, title, style, x, y, w, h, parent, menu, instance, param)
   Window *w = calloc(1, sizeof *w); w->magic = 0x57494E44u; w->style = 0x90000000u; w->exstyle = 0x80;
-  w->proc = class_proc(ARG(1), wide);
+  w->proc = class_proc(ARG(1), wide, &w->atom);
   s32 cw = (s32)ARG(6), ch = (s32)ARG(7);
   w->w = cw > 0 && cw != (s32)0x80000000 ? cw : 1920; w->h = ch > 0 && cw != (s32)0x80000000 ? ch : 1080;
   if (ARG(2)) w->title = wide ? rt_narrow(GWSTR(ARG(2))) : strdup(GSTR(ARG(2)));
@@ -330,15 +330,15 @@ IMP(user32, GetWindowPlacement) {
   M32(p + 28) = (u32)r[0]; M32(p + 32) = (u32)r[1]; M32(p + 36) = (u32)(r[0] + r[2]); M32(p + 40) = (u32)(r[1] + r[3]);
   RET(1);
 }
-// WINDOWINFO (60 bytes): the window's rectangle (+4), its client area (+20), style (+36), extended style (+40), whether it is active
-// (+44), its borders (+48, +52: none), its class's atom (+56: not kept, 0), the Windows it was made for (+58: 0x0500 or later)
+// WINDOWINFO (60 bytes; its size, +0, is the caller's and stays): the window's rectangle (+4), its client area (+20), style (+36), extended style (+40), whether it is active
+// (+44), its borders (+48, +52: none), its class's atom (+56), the Windows it was made for (+58: 0x0500 or later)
 IMP(user32, GetWindowInfo) {
   u64 p = ARG(1); Window *w = window(ARG(0));
   if (!w) { SET_LAST_ERROR(1400); RET(0); return; }
   if (!p) { SET_LAST_ERROR(87); RET(0); return; }
-  memset((void *)GP(p), 0, 60); M32(p) = 60;
+  memset((void *)GP(p + 4), 0, 56);
   for (int k = 0; k < 2; k++) { u64 r = p + 4 + 16 * k; M32(r) = (u32)w->x; M32(r + 4) = (u32)w->y; M32(r + 8) = (u32)(w->x + w->w); M32(r + 12) = (u32)(w->y + w->h); }
-  M32(p + 36) = w->style; M32(p + 40) = w->exstyle; M32(p + 44) = active == ARG(0); M16(p + 58) = 0x0A00; RET(1);
+  M32(p + 36) = w->style; M32(p + 40) = w->exstyle; M32(p + 44) = active == ARG(0); M16(p + 56) = w->atom; M16(p + 58) = 0x0A00; RET(1);
 }
 // (window, enable): the window it was disabled in before. WS_DISABLED, told by WM_ENABLE
 IMP(user32, EnableWindow) {

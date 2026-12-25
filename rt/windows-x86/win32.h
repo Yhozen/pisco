@@ -7,6 +7,8 @@
 int win32_client_size(u32 hwnd, s32 *width, s32 *height);
 // user32.c: the screen's size in the display mode it is in
 void win32_screen_size(s32 *width, s32 *height);
+// rt/windows/user32_more.c: whether a cursor shows anything: 0 for no cursor (0) and for one CreateCursor made blank
+int win32_cursor_shows(u32 cursor);
 // rawinput.c: an input event for the window in front (0: none) as raw input, if the app asked for it; whether the
 // legacy message goes to the window too. A key: its scan code (bit 7: E0), virtual key, legacy message and whether it
 // went down; the mouse: RAWMOUSE's button flags and data, and the motion

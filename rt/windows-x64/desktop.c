@@ -151,14 +151,15 @@ static void cursor_clamp(void) {
 }
 // The pointer the page draws (rt/input.c's input_pointer): the cursor of SetCursor, over the window in front, while
 // the display count is 0 or more and no DirectInput mouse is exclusive. None until the program has set one: no
-// WM_SETCURSOR is sent, and a class's cursor is not looked at. (input_lock held)
+// WM_SETCURSOR is sent, and a class's cursor is not looked at; and none for a cursor made blank. (input_lock held)
+int win32_cursor_shows(u32 cursor);   // rt/windows/user32_more.c
 void rt_window_origin(u64 h, s32 *x, s32 *y);   // rt/gdk/window.c
 void rt_window_size(u64 h, u32 *w, u32 *ht);
 static u64 cursor_now, cursor_front;   // SetCursor's last; the window in front when the input was last delivered
 static void cursor_tell(void) {
   s32 ox = 0, oy = 0; u32 w = 0, h = 0;
   if (cursor_front) { rt_window_origin(cursor_front, &ox, &oy); rt_window_size(cursor_front, &w, &h); }
-  input_pointer(cursor_now && cursor_shown >= 0 && !input_mouse_exclusive, cursor_x - ox, cursor_y - oy, w, h);
+  input_pointer(win32_cursor_shows((u32)cursor_now) && cursor_shown >= 0 && !input_mouse_exclusive, cursor_x - ox, cursor_y - oy, w, h);
 }
 void rt_window_cursor(s32 *x, s32 *y) { pthread_mutex_lock(&input_lock); *x = cursor_x; *y = cursor_y; pthread_mutex_unlock(&input_lock); }
 IMP(user32, ShowCursor) { pthread_mutex_lock(&input_lock); s32 n = cursor_shown += ARG(0) ? 1 : -1; cursor_tell(); pthread_mutex_unlock(&input_lock); RET((u32)n); }   // the display count
@@ -189,7 +190,7 @@ IMP(user32, mouse_event) {
 IMP(user32, SetCursor) { // (cursor, 0 for none): the one before. The page draws an arrow for any
   pthread_mutex_lock(&input_lock);
   u64 was = cursor_now; cursor_now = ARG(0);
-  if (rt_trace && was != cursor_now) rt_log("SetCursor 0x%llx", (unsigned long long)cursor_now);
+  if (rt_trace && was != cursor_now) rt_log("SetCursor 0x%llx%s", (unsigned long long)cursor_now, win32_cursor_shows((u32)cursor_now) ? "" : ": no pointer");
   cursor_tell();
   pthread_mutex_unlock(&input_lock);
   RET(was);
@@ -601,7 +602,6 @@ static u32 register_message(Cpu *c, char *name) {
 }
 IMP(user32, RegisterWindowMessageA) { RET(register_message(c, strdup(GSTR(ARG(0))))); }
 IMP(user32, RegisterWindowMessageW) { RET(register_message(c, rt_narrow(GWSTR(ARG(0))))); }
-IMP(user32, DestroyCursor) { RET(1); }   // cursors are handles nothing draws (LoadCursor's are shared and stay)
 // Clipboard formats registered by name: numbers from the same table as the messages' (Windows' atoms)
 IMP(user32, RegisterClipboardFormatW) { RET(register_message(c, rt_narrow(GWSTR(ARG(0))))); }
 IMP(user32, GetMenu) { RET(0); }   // (window): no window here has a menu

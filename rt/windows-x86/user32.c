@@ -48,6 +48,8 @@ static WndClass *class_named(u64 name, int wide) {
 static WndClass *class_of(u64 name) { return class_named(name, 0); }
 static void show(Cpu *c, Window *w, int visible);
 static u64 send(Cpu *c, Window *w, u32 msg, u64 wp, u64 lp) { return w->proc ? rt_guest_call(c, w->proc, w->hwnd, msg, wp, lp) : 0; }
+static Window *focus_window(void);
+static void client_origin(const Window *w, s32 *x, s32 *y);
 static void client_size(const Window *w, s32 *cw, s32 *ch) {
   *cw = w->w - (w->has_frame ? 2 * FRAME : 0); *ch = w->h - (w->has_frame ? 2 * FRAME + CAPTION : 0);
   if (*cw < 0) *cw = 0; if (*ch < 0) *ch = 0;
@@ -159,6 +161,18 @@ IMP(user32, GetClientRect) {
   if (!w && (u32)ARG(0) != DESKTOP_HWND) { SET_LAST_ERROR(1400); RET(0); return; } // ERROR_INVALID_WINDOW_HANDLE
   if (w) client_size(w, &cw, &ch);
   put_rect(ARG(1), 0, 0, cw, ch); RET(1);
+}
+// WINDOWINFO (60 bytes; its size, +0, is the caller's and stays): the window's rectangle (+4), its client area on the
+// screen (+20), style (+36), extended style (+40), whether it is active (+44), the frame's width and height (+48, +52), its
+// class's atom (+56), the Windows it was made for (+58)
+IMP(user32, GetWindowInfo) {
+  u64 p = ARG(1); Window *w = window_of(ARG(0)); s32 x, y, cw, ch;
+  if (!w) { SET_LAST_ERROR(1400); RET(0); return; }
+  if (!p) { SET_LAST_ERROR(87); RET(0); return; }
+  client_origin(w, &x, &y); client_size(w, &cw, &ch);
+  put_rect(p + 4, w->x, w->y, w->x + w->w, w->y + w->h); put_rect(p + 20, x, y, x + cw, y + ch);
+  M32(p + 36) = w->style; M32(p + 40) = w->exstyle; M32(p + 44) = focus_window() == w;
+  M32(p + 48) = M32(p + 52) = w->has_frame ? FRAME : 0; M16(p + 56) = (u16)w->cls->atom; M16(p + 58) = 0x0501; RET(1);
 }
 IMP(user32, GetWindowRect) {
   Window *w = window_of(ARG(0));

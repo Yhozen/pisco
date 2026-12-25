@@ -28,6 +28,7 @@
 #define DIERR_UNSUPPORTED 0x80004001u
 #define DIERR_DEVICENOTREG 0x80040154u
 #define DIERR_OLDDIRECTINPUTVERSION 0x8007047Eu
+#define DIERR_NOTINITIALIZED 0x80070015u
 #define IID_IUnknown_text "00000000-0000-0000-c000-000000000046"
 #define IID_IDirectInput8A_text "bf798030-483a-4da2-aa99-5d64ed369700"
 #define IID_IDirectInput8W_text "bf798031-483a-4da2-aa99-5d64ed369700"
@@ -36,6 +37,9 @@
 #define IID_IDirectInputA_text "89521360-aa8a-11cf-bfc7-444553540000"
 #define IID_IDirectInput2A_text "5944e662-aa8a-11cf-bfc7-444553540000"
 #define IID_IDirectInput7A_text "9a4cb684-236d-11d3-8e9d-00c04f6844ae"
+#define IID_IDirectInput7W_text "9a4cb685-236d-11d3-8e9d-00c04f6844ae"
+#define IID_IDirectInput2W_text "5944e663-aa8a-11cf-bfc7-444553540000"
+#define IID_IDirectInputW_text "89521361-aa8a-11cf-bfc7-444553540000"
 #define IID_IDirectInputDeviceA_text "5944e680-c92e-11cf-bfc7-444553540000"
 #define IID_IDirectInputDevice2A_text "5944e682-c92e-11cf-bfc7-444553540000"
 #define IID_IDirectInputDevice7A_text "57d7c6bc-2356-11d3-8e9d-00c04f6844ae"
@@ -226,14 +230,31 @@ IMP(dinput8, IDirectInputDevice8A_GetDeviceData) {
 }
 
 // ---- DirectInput 7: dinput.dll ----
+static u32 old_object(void) {
+  DirectInput *d = (DirectInput *)GP(com_new("dinput8", &IDirectInput7A_interface, sizeof(DirectInput)));
+  d->refs = 1; d->as = OLD; return (u32)(uptr)d;
+}
 // DirectInputCreateA(instance, version, IDirectInputA **, outer): versions up to 7
 IMP(dinput, DirectInputCreateA) {
   u64 out = ARG(2);
   if (!out) { RET(E_POINTER); return; }
   M32(out) = 0;
   if ((u32)ARG(1) > 0x0700) { com_unsure("DirectInputCreateA: version 0x%x is past DirectInput 7's", (u32)ARG(1)); RET(DIERR_OLDDIRECTINPUTVERSION); return; }
-  DirectInput *d = (DirectInput *)GP(com_new("dinput8", &IDirectInput7A_interface, sizeof(DirectInput)));
-  d->refs = 1; d->as = OLD; M32(out) = (u32)(uptr)d; RET(DI_OK);
+  M32(out) = old_object(); RET(DI_OK);
+}
+// DirectInputCreateEx(instance, version, interface, void **, outer): the same object, by an interface of DirectInput 7 or
+// before. Windows refuses a version of 0 and one past 7 too; the wide interfaces it has are not here, which is said
+IMP(dinput, DirectInputCreateEx) {
+  u64 out = ARG(3);
+  if (!com_is_iid(ARG(2), IID_IDirectInputA_text) && !com_is_iid(ARG(2), IID_IDirectInput2A_text) && !com_is_iid(ARG(2), IID_IDirectInput7A_text)) {
+    if (com_is_iid(ARG(2), IID_IDirectInputW_text) || com_is_iid(ARG(2), IID_IDirectInput2W_text) || com_is_iid(ARG(2), IID_IDirectInput7W_text)) com_unsure("DirectInputCreateEx: the wide interfaces are not here");
+    RET(E_NOINTERFACE); return;
+  }
+  if (!out) { RET(E_POINTER); return; }
+  M32(out) = 0;
+  if (!(u32)ARG(1)) { RET(DIERR_NOTINITIALIZED); return; }
+  if ((u32)ARG(1) > 0x0700) { RET(DIERR_OLDDIRECTINPUTVERSION); return; }
+  M32(out) = old_object(); RET(DI_OK);
 }
 IMP(dinput8, IDirectInput7A_QueryInterface) {
   if (!ARG(2)) { RET(E_POINTER); return; }

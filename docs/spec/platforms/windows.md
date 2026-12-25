@@ -452,6 +452,8 @@ What `base/windows-x64` answers of user32, gdi32 and the DLLs beside them, besid
 - **There is no font.** `TextOutW`, `DrawTextW` and `GetTextExtentPoint32W` fail, and the log says so once.
 - **No menus, dialogs, touch screen, input method or OpenGL**: what makes one fails with Windows' error for it.
 - A hook (`SetWindowsHookExW`) is accepted and never called; the log says so.
+- **A program makes no input** (in a 32-bit app too): `SendInput` inserts none and fails with `ERROR_ACCESS_DENIED`; the log
+  says so once. There is no caret: `SetCaretPos` fails the same way.
 - The clipboard is the app's own: no other program reads or fills it.
 - `ShellExecute` starts nothing and opens no page (`SE_ERR_FNF`). The log says what was asked for, up to a `?`.
 - The window manager composes (`DwmIsCompositionEnabled`), at 60 Hz: `DwmFlush` waits for the next refresh, on a virtual
@@ -466,6 +468,8 @@ the program's cursor. The runtime says where it is in the input ring ([host.md](
 - It is drawn in `base/windows-x64` only.
 - No `WM_SETCURSOR` is sent and a class's cursor is not looked at: a program that sets its cursor nowhere else has none.
 - `SetCursor` gives the cursor before. Cursors have no picture: `LoadCursor` gives one handle for all.
+- `CreateCursor` gives each its own handle. One made blank (every AND bit 1, every XOR bit 0), as a program makes to hide
+  the pointer, has no arrow drawn for it. `DestroyCursor` leaves the pointer as it is until the next `SetCursor`.
 - None is drawn while a DirectInput mouse is held exclusively, or where the cursor is outside the window in front.
 
 ## DLLs and controllers

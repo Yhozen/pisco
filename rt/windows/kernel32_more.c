@@ -50,6 +50,12 @@ IMP(kernel32, GetDriveTypeW) {
 // ---- lstr*: kernel32's own string functions. A null pointer is an empty string to them (lstrlen answers 0) ----
 IMP(kernel32, lstrlenA) { RET(ARG(0) ? strlen(GSTR(ARG(0))) : 0); }
 IMP(kernel32, lstrlenW) { u64 s = ARG(0); u32 n = 0; if (s) while (M16(s + 2ull * n)) n++; RET(n); }
+// (to, from, size): at most size - 1 characters and a zero; a size of 0 or less writes nothing. 0 when a pointer is null
+IMP(kernel32, lstrcpynA) {
+  u64 to = ARG(0), from = ARG(1); s32 n = (s32)ARG(2); if (!to || !from) { RET(0); return; }
+  if (n > 0) { s32 i = 0; for (u8 ch; i < n - 1 && (ch = M8(from + i)); i++) M8(to + i) = ch; M8(to + i) = 0; }
+  RET(to);
+}
 // lstrcmp compares as CompareString does with the user's locale and no flags (a word sort). Here, for the letters
 // of ASCII: by the letter first, and between two strings that differ only in case the one whose first such letter
 // is the small one is less ("a" < "A" < "b", as Windows orders them); every other character by its code. Not
