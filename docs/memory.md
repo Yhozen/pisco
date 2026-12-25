@@ -218,8 +218,11 @@ VirtualAlloc gave, a bit a page (4 KiB) for committed and one for decommitted si
   of it is committed. Either way the pages cost no memory until they are written.
 - `VirtualAlloc(a, n, MEM_COMMIT)` inside a region marks its pages committed and returns `a` rounded down to its
   page. A page decommitted before is zeroed then (Windows gives it back zero).
-- `VirtualFree(a, n, MEM_DECOMMIT)` marks the pages reserved (size 0: from `a` to the region's end). `MEM_RELEASE`
-  gives the whole region back.
+- `VirtualFree(a, n, MEM_DECOMMIT)` marks the pages reserved (size 0, with the region's start: all of them).
+  `MEM_RELEASE` gives the whole region back.
+- What Windows refuses is refused since 2026-12-25: a place reserved twice, a release with a size or by an address inside
+  a region, a decommit where no region is ([spec](spec/platforms/windows.md#regions)). Until then a second reservation
+  got the first one's memory, and a release with a size gave the region back while the program still used it.
 - `VirtualQuery` answers the run of pages in the same state from the address: `MEM_COMMIT` with the commit's
   protection, or `MEM_RESERVE` with none. Protection is one for the reservation and one for its commits;
   `VirtualProtect` is not kept.

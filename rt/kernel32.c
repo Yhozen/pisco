@@ -447,8 +447,16 @@ IMP(kernel32, VirtualAlloc) {
   if (type & 0x20000000) { SET_LAST_ERROR(1314); RET(0); return; } // MEM_LARGE_PAGES
   if (!size) { SET_LAST_ERROR(87); RET(0); return; }
   if (addr) {
-    // inside a reservation of ours: commit there (MEM_COMMIT), or nothing to do (MEM_RESET, ...)
     pthread_mutex_lock(&region_lock);
+    if (type & 0x2000) {   // MEM_RESERVE: a place of which any part is reserved already is refused (from its 64 KiB on: no region starts between)
+      u64 at = addr & ~0xFFFFull; Region *r = regions; while (r && !(at < r->base + r->size && r->base < addr + size)) r = r->next;
+      if (r) {
+        pthread_mutex_unlock(&region_lock);
+        if (rt_trace) rt_log("VirtualAlloc: 0x%llx (+0x%llx) refused, it is reserved already", (unsigned long long)addr, (unsigned long long)size);
+        SET_LAST_ERROR(487); RET(0); return;   // ERROR_INVALID_ADDRESS
+      }
+    }
+    // inside a reservation of ours: commit there (MEM_COMMIT), or nothing to do (MEM_RESET, ...)
     Region *r = region_at(addr);
     if (r && addr + size <= r->base + r->size) {
       u64 at = addr & ~4095ull;
@@ -467,22 +475,39 @@ IMP(kernel32, VirtualAlloc) {
   pthread_mutex_lock(&region_lock); r->next = regions; regions = r; pthread_mutex_unlock(&region_lock);
   RET(p);
 }
+// (address, size, type). MEM_RELEASE takes a region's first page and size 0, and gives all of the region back.
+// MEM_DECOMMIT takes pages of one region, or its first page and size 0 for all of it. Anything else is refused as on
+// Windows: no region there, or not its start where that is asked for, 487 (ERROR_INVALID_ADDRESS); a size that must be 0,
+// or one that goes past the region's end, 87 (ERROR_INVALID_PARAMETER).
 IMP(kernel32, VirtualFree) {
-  u64 addr = ARG(0), size = ARG(1); u32 type = (u32)ARG(2);
-  if ((type & 0x8000) && rt_gfx_free(addr)) { RET(1); return; } // graphics memory (gdk.c)
+  u64 addr = ARG(0), size = ARG(1), at = addr & ~4095ull; u32 type = (u32)ARG(2), e = 0;
+  // the console's graphics memory (rt/xbox-series/xmem.c) is no region: a block is released by its start, whatever the
+  // size says. An address inside one releases and decommits nothing, and the answer is yes: XMemVirtualAlloc gives such
+  // an address as if it had been taken by itself
+  if ((type & 0x8000) && rt_gfx_free(addr)) { RET(1); return; }
+  if ((type & 0xC000) && rt_gfx_inside(addr)) { RET(1); return; }
   if (type & 0x8000) { // MEM_RELEASE
-    pthread_mutex_lock(&region_lock);
-    for (Region **pr = &regions; *pr; pr = &(*pr)->next) if ((*pr)->base == addr) {
-      Region *r = *pr; *pr = r->next; free(r->committed); free(r->dirty); free(r); rt_vfree(addr); break;
+    if (size) e = 87;
+    else {
+      pthread_mutex_lock(&region_lock);
+      Region **pr = &regions; while (*pr && (*pr)->base != at) pr = &(*pr)->next;
+      Region *r = *pr;
+      if (r) { *pr = r->next; free(r->committed); free(r->dirty); free(r); rt_vfree(at); } else e = 487;
+      pthread_mutex_unlock(&region_lock);
     }
-    pthread_mutex_unlock(&region_lock);
-  } else if (type & 0x4000) { // MEM_DECOMMIT: size 0, from the address to the region's end
+  } else if (type & 0x4000) { // MEM_DECOMMIT
     pthread_mutex_lock(&region_lock);
-    Region *r = region_at(addr);
-    if (r) { u64 at = addr & ~4095ull, end = size ? addr + size : r->base + r->size; region_decommit(r, at, (end > r->base + r->size ? r->base + r->size : end) - at); }
+    Region *r = region_at(at);
+    if (!r || (!size && at != r->base)) e = 487;
+    else if (size > r->base + r->size - addr) e = 87;
+    else region_decommit(r, at, size ? addr + size - at : r->size);
     pthread_mutex_unlock(&region_lock);
   }
-  RET(1);
+  if (e) {
+    if (rt_trace) rt_log("VirtualFree: 0x%llx (+0x%llx), type 0x%x: refused, error %u", (unsigned long long)addr, (unsigned long long)size, type, e);
+    SET_LAST_ERROR(e);
+  }
+  RET(!e);
 }
 IMP(kernel32, VirtualProtect) { if (ARG(3)) M32(ARG(3)) = 4; RET(1); }
 IMP(kernel32, VirtualLock) { RET(1); }     // (address, bytes): no page of an app's memory is ever paged out
