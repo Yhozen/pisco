@@ -1796,9 +1796,8 @@ static u64 tex_bytes(Res *r) {   // (SW_D3D11_STATS) a texture's texels on the G
 }
 static u32 subs_of(Res *r) { return r->mips * (r->dim == 3 ? 1 : r->depth); }
 // A subresource read back into its memory (GPU_R_READ_TEXTURE: a 2D one of uncompressed texels), after the work
-// recorded so far: it is there once the back end has moved past the record. Its place in the ring and the batch after
-// it are kept (r->reads: head, batch, asked), so a Map can tell whether it is done and whether work since used the
-// texture (r->last: then it asks again).
+// recorded so far. Its place in the ring and the batch after it are kept (r->reads: head, batch, asked), so a Map can
+// tell whether it is done (read_due) and whether work since used the texture (r->last: then it asks again).
 static void ask_read(Ctx *x, Res *r, u32 sub) {
   Sub s = sub_of(r, sub);
   if (!r->reads) r->reads = calloc(subs_of(r), 12);
@@ -1806,17 +1805,23 @@ static void ask_read(Ctx *x, Res *r, u32 sub) {
   if (r->dim == 2 && s.block == 1) { u32 wd[8] = {r->o.id, s.mip, s.layer, s.w, s.h, s.pitch, (u32)r->maps[sub], (u32)(r->maps[sub] >> 32)}; rec_words(GPU_R_READ_TEXTURE, wd, 8); }
   u32 *rd = r->reads + 3 * sub; rd[0] = __atomic_load_n(&ring[GPU_H_HEAD], __ATOMIC_ACQUIRE); rd[1] = x->batch; rd[2] = 1;
 }
+// The texels are there once the back end has moved past the record, but a Map is done only when all that was asked of
+// guest memory before it is settled too: the GPU has then run the work before the copy, and a program finds the answers
+// of the queries that ended there. (It went by the texels alone. The answers were there when the app had to wait, and not
+// when the back end had passed the record before the app looked, as on a machine with other work.) A place between the
+// settled word and the head is still to come; any other is behind, one from 4 GiB of the ring ago too.
+static int read_due(u32 at) { u32 now = rt_gpu_settled(); return at - now - 1u < __atomic_load_n(&ring[GPU_H_HEAD], __ATOMIC_ACQUIRE) - now; }
 // Map for reading: the read asked for before, if no work used the texture since, else one asked now. Waiting: until
-// the back end has done it. Without waiting (D3D11_MAP_FLAG_DO_NOT_WAIT, as a game polls a measurement of a frame
+// it is done. Without waiting (D3D11_MAP_FLAG_DO_NOT_WAIT, as a game polls a measurement of a frame
 // before): 1 (DXGI_ERROR_WAS_STILL_DRAWING) until then. A texture mapped so once has its read asked for at each copy
 // into it (copied_into): a game that copies a frame's measurement and maps it a frame later finds it there.
 static int texture_read(Ctx *x, Res *r, u32 sub, int no_wait) {
   u32 *rd = r->reads ? r->reads + 3 * sub : 0;
   if (!rd || !rd[2] || (s32)(r->last - rd[1]) >= 0) { ask_read(x, r, sub); rd = r->reads + 3 * sub; }
   if (no_wait) r->polled = 1;
-  if (ring_passed(rd[0])) return 0;
+  if (!read_due(rd[0])) return 0;
   if (no_wait) { rt_clock_host_busy(); return 1; }
-  rt_gpu_drain(); waits++;
+  rt_gpu_wait_settled(rd[0]); waits++;
   return 0;
 }
 static void copied_into(Ctx *x, Res *r, int sub) {
