@@ -437,6 +437,8 @@
 #            Steam's app 1, which is no game: no in Node and in pisco open's page (Chrome); its lines after a yes, from a
 #            stand-in in a copy of the hosts; what only looks like a yes is a no; the local server's question. Skipped
 #            without llvm-mingw
+#   vc2010   tests/vc2010.sh: Microsoft's Visual C++ 2010 redistributable (VC2010) read by a cab step: its two DLLs, by
+#            their sha256
 #   galaxy   tests/galaxy.sh: a GOG Galaxy installer (BIOSHOCK_SETUP: BioShock Remastered's, its .bin files beside it)
 #            read by pisco's innosetup into a folder outside the repository, and removed: its 916 files' MD5s,
 #            sizes and paths, its peak memory under 100 MB; then the Visual C++ runtimes out of its two Burn bundles
@@ -1617,6 +1619,7 @@ for s in ${*:-$default}; do case $s in
   ndgfx)  if [ -f "$ND/Narbacular Drop.exe" ]; then LINES_SHOWN=16 ND=$ND step ndgfx tests/gfx/nd.sh; else echo "skip  ndgfx: the game is not installed (ND=$ND)"; fi ;;
   ndplay) if [ -f "$ND/Narbacular Drop.exe" ]; then LINES_SHOWN=16 ND=$ND step ndplay tests/gfx/ndplay.sh; else echo "skip  ndplay: the game is not installed (ND=$ND)"; fi ;;
   steam)  if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then LINES_SHOWN=3 MINGW=$MINGW step steam tests/steam.sh; else echo "skip  steam: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
+  vc2010) if [ -f "${VC2010:-$HOME/Downloads/vcredist_x86.exe}" ]; then step vc2010 tests/vc2010.sh; else echo "skip  vc2010: no vcredist_x86.exe of 2010 at VC2010=${VC2010:-$HOME/Downloads/vcredist_x86.exe}"; fi ;;
   galaxy) if can galaxy tests/galaxy.sh; then LINES_SHOWN=5 step galaxy tests/galaxy.sh; fi ;;
   tag)    if [ -f "${TAG_SETUP:-$HOME/games/Tag_setup.exe}" ]; then LINES_SHOWN=10 step tag tests/gfx/tag.sh; else echo "skip  tag: no installer at TAG_SETUP=${TAG_SETUP:-$HOME/games/Tag_setup.exe}"; fi ;;
   tagplay) if [ -f out/img-tag/index.json ]; then LINES_SHOWN=4 step tagplay tests/gfx/tagplay.sh; else echo "skip  tagplay: out/img-tag is not built (the tag step builds it)"; fi ;;

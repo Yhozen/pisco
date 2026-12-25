@@ -375,9 +375,12 @@ Microsoft's own that carries one cabinet, and a `cab` step reads it too, `files`
 - The cabinet is in the file's bytes of the program's last section, past those the section has in memory: it starts at
   the section's place in the file plus its virtual size, rounded up to the file's alignment.
 - It holds a Windows Installer package (`vc_red.msi`) and the cabinet that package's `Media` table names (`vc_red.cab`),
-  under names with `.` folders (`./././vc_red.msi`), which are left out. The package is read as a Burn bundle's are.
+  under names with `.` folders (`.\.\.\.\vc_red.msi`), which are left out. The package is read as a Burn bundle's are.
+- The PC of the app's platform is not asked, as a bundle's conditions ask it: `vcredist_x64.exe` gives its 64-bit files
+  to a 32-bit app too.
 - The patch beside them (`.msp`) is not applied: the files are the package's own. Those of the program Microsoft gives
   today (version 10.0.40219.325) are of version 10.0.40219.1; on a PC the patch brings later ones.
+- The redistributable of 2008 SP1 is made the same way, and its files are read too. That of 2005 is refused.
 
 ## CPU features
 
