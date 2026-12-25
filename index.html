@@ -27,6 +27,20 @@ card yet. What was measured and what is not known is in
 <li><b>Direct3D 11:</b> a state made again in every frame no longer brings a new pipeline with it.</li>
 </ul>
 
+<h3>A game that asks Steam gets your Steam's answer <span class="d">2026-12-25</span><span class="tag">PR #575</span></h3>
+<p>Some games ask Steam at their start whether they may run, and end when they may not. PISCO had no answer to give, and
+would not make one up. Now <code>pisco run</code> and <code>pisco open</code> ask the Steam client running on your computer, the way Steam's
+own DLL does, and pass its answer on.</p>
+<p>Only Steam's yes is a yes. No Steam, nobody signed in, a refusal, an error and no reply are all a no, and the game is
+told so. There is no option that says yes, and no yes is kept: each start asks again. The game asked about is the one
+its recipe names beside the sha256 of its files. A web site has nobody to ask, so there the answer is no.</p>
+<p>PISCO still reads no login and never talks to Steam's servers itself. Achievements, the Workshop and Steam's cloud stay
+off.</p>
+<p>It is built for 32-bit Windows games, with the parts of Steam's API that Shadow Warrior Classic Redux calls. The
+question was tried with a probe on a signed-in Steam on Linux: two games of the account were accepted, and one it does
+not have was refused. The program in this release was tested without Steam and against a stand-in, and has not been
+tried on a Mac.</p>
+
 <h3>An answer asked early in a long frame comes when its part has run <span class="d">2026-12-25</span><span class="tag">PR #574</span></h3>
 <p>Direct3D 11's occlusion counts, and the bytes of buffers a game copies to and reads back, are written to the game's
 memory while the page reads on. The page sends a long list of commands to the graphics card in parts. But the game was
