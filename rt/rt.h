@@ -249,6 +249,8 @@ u64 rt_handle_new(Object *o);
 Object *rt_handle_get(u64 h);
 Object *rt_object_new(int type);
 void rt_handle_close(u64 h);
+Object *rt_handle_hold(u64 h);        // the object, which a CloseHandle meanwhile leaves alone until
+void rt_object_release(Object *o);    // this
 void rt_mapping_free(Object *o);   // kernel32.c: a mapping no handle or view holds, and its bytes (rt_wait_lock held)
 #if GUEST_BITS == 32
 #define PSEUDO_PROCESS 0xFFFFFFFFull

@@ -8,6 +8,9 @@
 // SW_MAX_FRAMES is the runtime's (videoout). SW_STATE=<file>: the app's state file, an AgentFS database
 // (web/state-node.mjs, imported only then: an app's saves in it). SW_ROOT=<folder> (a Linux app): the folder is the root of its file system and every program
 // in it has its module beside it (bin/bash -> bin/bash.wasm), for execve; with SW_EXE=<path of the first program>.
+// SW_ROOT=<folder> (a Windows app whose exe lies below its game's root: <folder>/G1R/Binaries/Win64/x.exe): the folder is
+// C:\Game, and the app's paths and its current folder are where its exe is there, as in an image (SW_EXE='C:\...\x.exe':
+// another place on the drive).
 // The main thread only supervises: the app's threads (its main thread too) run in workers, so an exit
 // from any of them ends the process even while others are blocked.
 import fs from 'node:fs'; import zlib from 'node:zlib';
@@ -46,7 +49,7 @@ module.enableCompileCache?.();
 // 33 ms to start, which then overlaps the main thread's imports and compile (docs/speed.md, change 10; docs/folded.md#daisy-speed-196).
 const early = isMainThread ? new Worker(new URL(import.meta.url), { workerData: { early: true }, resourceLimits: { stackSizeMb: STACK_MB } }) : null;
 // (imported after that start, in both threads)
-const [{ sessionEnv, sessionSteps }, { isImageDir, openImageDir, driveName, blobPath }, { createKernel, processImports }] =
+const [{ sessionEnv, sessionSteps }, { isImageDir, openImageDir, driveName, blobPath, rootedApp, rootedName, isWindowsExe }, { createKernel, processImports }] =
   await Promise.all([import('./session.mjs'), import('./image.mjs'), import('./kernel.mjs')]);
 
 if (isMainThread) {
@@ -59,7 +62,7 @@ if (isMainThread) {
   // a wasm64 build's memory (web/memory64.mjs): only this thread makes the app's memory
   const { memoryImport, appMemory, checkMemory } = await import('./memory64.mjs');
   const [first, ...rest] = process.argv.slice(2);
-  let image = null, module, args, dir = null, mem = null;
+  let image = null, module, args, dir = null, mem = null, rooted = null;
   if (await isImageDir(first)) {
     image = await openImageDir(first);
     mem = checkMemory(image.config, memoryImport(image.wasm)); module = await WebAssembly.compile(image.wasm); image.wasm = null;
@@ -67,7 +70,15 @@ if (isMainThread) {
   } else {
     const [exePath, ...more] = rest; args = more;
     const bytes = fs.readFileSync(first); mem = memoryImport(bytes); module = await WebAssembly.compile(bytes);
-    dir = process.env.SW_ROOT ? path.resolve(process.env.SW_ROOT) : path.dirname(path.resolve(exePath)); // the app's folder: its exe and the DLLs it ships
+    const exe = path.resolve(exePath), root = process.env.SW_ROOT ? path.resolve(process.env.SW_ROOT) : null, start = Buffer.alloc(4096);
+    dir = root ?? path.dirname(exe); // the app's folder: its exe and the DLLs it ships
+    if (root) { try { const fd = fs.openSync(exe, 'r'); fs.readSync(fd, start, 0, 4096, 0); fs.closeSync(fd); } catch {} }
+    if (root && isWindowsExe(start)) {   // (its root is a folder of C:, and the exe's folder the app's: web/image.mjs)
+      const below = path.relative(root, exe).split(path.sep);
+      if (below[0] === '..' || path.isAbsolute(below[0])) { console.error(`run-node: ${exePath} is not below SW_ROOT=${process.env.SW_ROOT}`); process.exit(2); }
+      try { rooted = { root, ...rootedApp(below.join('/'), process.env.SW_EXE) }; } catch (e) { console.error(`run-node: ${e.message}`); process.exit(2); }
+      dir = path.dirname(exe);
+    }
   }
   // a Linux app: its processes (web/kernel.mjs), each in a worker of its own
   const kernel = WebAssembly.Module.exports(module).some((e) => e.name === 'rt_fork_resume') ? createKernel() : null;
@@ -96,6 +107,7 @@ if (isMainThread) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k.startsWith('SW_')));
   // the image's settings for the runtime (its registry values: SW_REGISTRY), with the environment's after them
   if (image) for (const [k, v] of Object.entries(image.settings.env)) env[k] = k === 'SW_REGISTRY' && env[k] ? `${v}\n${env[k]}` : env[k] ?? v;
+  if (rooted) for (const [k, v] of Object.entries(rooted.env)) env[k] ??= v;
   const imageDir = image ? path.resolve(first) : null, folder = image ? image.settings.folder : null;
   if (process.env.SW_SESSION) { const s = JSON.parse(fs.readFileSync(process.env.SW_SESSION, 'utf8')); env.SW_SESSION_STEPS = sessionSteps(s); for (const [k, v] of Object.entries(sessionEnv(s))) if (!(k in env)) env[k] = v; }
   // the zone of this computer, for an app on the host's clock (docs/spec/platforms/windows.md, Local time)
@@ -145,7 +157,7 @@ if (isMainThread) {
     }, 100).unref();
   };
   const startProcess = (data) => {
-    const all = { t0: performance.timeOrigin, exitFlag, dir, imageDir, folder, saves, store, kernel, programs, tid: 0, wide, ...state?.workerData, ...data };
+    const all = { t0: performance.timeOrigin, exitFlag, dir, rooted, imageDir, folder, saves, store, kernel, programs, tid: 0, wide, ...state?.workerData, ...data };
     const w = data.pid === 1 && data.mode === 'start' ? early : new Worker(new URL(import.meta.url), { workerData: all, resourceLimits: { stackSizeMb: STACK_MB } });
     if (w === early) early.postMessage(all);
     w.on('error', (e) => { console.error(e); process.exit(121); });
@@ -163,7 +175,7 @@ if (isMainThread) {
   startProcess({ module, memory, tids, args, env, pid: 1, mode: 'start' });
 } else {
   const data = workerData.early ? await new Promise((go) => parentPort.once('message', go)) : workerData;
-  const { exitFlag, module, memory, dir, imageDir, folder, tids, tid, args, env, saves, store, t0, kernel, programs, pid = 1, mode = 'start', state = null, wide = false } = data;
+  const { exitFlag, module, memory, dir, rooted = null, imageDir, folder, tids, tid, args, env, saves, store, t0, kernel, programs, pid = 1, mode = 'start', state = null, wide = false } = data;
   // an address from the app: wasm32's come as i32s (past 2 GiB negative), a wasm64 build's as i64s (BigInts); a number either way
   const U = wide ? (x) => Number(x) : (x) => Number(x) >>> 0;
   const A = wide ? (x) => x : (x) => x >>> 0;   // an address the runtime gives (a ring, a block): a number by now, past 4 GiB in wasm64
@@ -224,7 +236,9 @@ if (isMainThread) {
   for (const [k, f] of Object.entries(wasi)) wasi[k] = wide ? (...a) => f(...a.map((x) => (typeof x === 'bigint' ? Number(x) : x))) : (...a) => f(...a.map((x) => (typeof x === 'number' ? x >>> 0 : x)));
   // a path in the app's folder, matched without regard to case as Windows does: the real path or null
   const resolve = (name) => {
-    let p = dir; name = name.replace(/^c:(\/|$)/i, '');   // (SW_ROOT: a Linux app's root is the folder)
+    let p = dir;
+    if (rooted) { const w = rootedName(name, rooted); if (w?.path === undefined) return null; p = rooted.root; name = w.path; }
+    else name = name.replace(/^c:(\/|$)/i, '');   // (SW_ROOT: a Linux app's root is the folder)
     for (const part of name.split(/[\\/]/).filter(Boolean)) {
       let list; try { list = fs.readdirSync(p); } catch { return null; }
       const real = list.find((f) => f.toLowerCase() === part.toLowerCase()); if (!real) return null;
@@ -232,6 +246,8 @@ if (isMainThread) {
     }
     return p;
   };
+  // a folder of the drive above the app's root (C:\): what it holds, or null
+  const above = (name) => { const w = rooted && rootedName(name, rooted); return w?.holds ? [w.holds, ...(w.top && resolve('c:/windows') ? ['WINDOWS'] : [])] : null; };
   const fds = new Map(); let wav = null;
   // a stored file's name (its mount, then its path: "pls/...", "game/...") -> where it is kept in SW_SAVES
   const savedPath = (name) => { const [mount, ...rest] = name.split('/'); return path.join(saves, ...(mount === 'pls' ? [] : [`@${mount}`]), ...rest); };
@@ -298,15 +314,15 @@ if (isMainThread) {
       if (got < Number(len) && process.env.SW_DEBUG_READ) console.error(`read_file ${text(name, nlen)} off ${off} len ${len} dst ${dst} -> ${got}`);
       return got;
     },
-    stat: (name, nlen) => { const real = resolve(text(name, nlen)); if (!real) return -1n; try { const st = fs.statSync(real); return st.isDirectory() ? -2n : BigInt(st.size); } catch { return -1n; } },
+    stat: (name, nlen) => { const real = resolve(text(name, nlen)); if (!real) return above(text(name, nlen)) ? -2n : -1n; try { const st = fs.statSync(real); return st.isDirectory() ? -2n : BigInt(st.size); } catch { return -1n; } },
     // a file's time, seconds since 1970 (a folder's: 0, none)
     mtime: (name, nlen) => { const real = resolve(text(name, nlen)); if (!real) return -1n; try { const st = fs.statSync(real); return st.isDirectory() ? 0n : BigInt(Math.max(0, Math.floor(st.mtimeMs / 1000))); } catch { return -1n; } },
     // a folder of this machine's: its links and executable bits as they are here
     link: (name, nlen, buf, cap) => { const real = resolve(text(name, nlen)); if (!real) return -1; try { if (!fs.lstatSync(real).isSymbolicLink()) return -1; const b = Buffer.from(fs.readlinkSync(real)); if (b.length > cap) return -1; u8().set(b, buf); return b.length; } catch { return -1; } },
     exec: (name, nlen) => { const real = resolve(text(name, nlen)); if (!real) return -1; try { const st = fs.statSync(real); return st.isDirectory() ? -1 : (st.mode & 0o100 ? 1 : 0); } catch { return -1; } },
     list: (name, nlen, buf, cap) => {
-      const real = resolve(text(name, nlen)); if (!real) return 0;
-      let out = ''; try { for (const e of fs.readdirSync(real, { withFileTypes: true })) out += e.name + (e.isDirectory() ? '/' : '') + '\n'; } catch { return 0; }
+      const real = resolve(text(name, nlen)), top = real ? null : above(text(name, nlen)); if (!real && !top) return 0;
+      let out = ''; if (top) out = top.map((n) => `${n}/\n`).join(''); else try { for (const e of fs.readdirSync(real, { withFileTypes: true })) out += e.name + (e.isDirectory() ? '/' : '') + '\n'; } catch { return 0; }
       const b = Buffer.from(out); if (buf && cap >= b.length) u8().set(b, buf); return b.length;
     },
     log: (p, n) => { writeOut(2, `pisco: ${text(p, n)}\n`); },
@@ -371,7 +387,7 @@ if (isMainThread) {
     } }), pid === 1 ? { exit: host.exit } : {});
   const spawn = (arg) => {
     const t = Atomics.add(tids, 0, 1);
-    new Worker(new URL(import.meta.url), { workerData: { t0, exitFlag, module, memory, dir, imageDir, folder, tids, tid: t, args, env, saves, store, state, wide, start: arg }, resourceLimits: { stackSizeMb: STACK_MB } })
+    new Worker(new URL(import.meta.url), { workerData: { t0, exitFlag, module, memory, dir, rooted, imageDir, folder, tids, tid: t, args, env, saves, store, state, wide, start: arg }, resourceLimits: { stackSizeMb: STACK_MB } })
       .on('error', (e) => { console.error(e); exit(122); });
     return t;
   };

@@ -335,12 +335,44 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   check(same(C.computeLimits({ maxComputeWorkgroupSizeX: 512 }), { maxComputeWorkgroupSizeX: 512 }), 'computeLimits: a limit the adapter does not name is not asked for');
   // (what the page's device is asked for beside those: the adapter's own of Direct3D's larger numbers)
   { const { openDevice } = await import('../web/browser/gpu-device.js'); let got = null;
-    await openDevice({ features: new Set(['clip-distances', 'timestamp-query']), limits: { maxTextureDimension2D: 16384, maxTextureArrayLayers: 2048, maxComputeWorkgroupSizeX: 2048, maxBindGroups: 4 }, requestDevice: async (d) => { got = d; return {}; } });
+    await openDevice({ features: new Set(['clip-distances', 'shader-f16']), limits: { maxTextureDimension2D: 16384, maxTextureArrayLayers: 2048, maxComputeWorkgroupSizeX: 2048, maxBindGroups: 4 }, requestDevice: async (d) => { got = d; return {}; } });
     check(same(got, { requiredFeatures: ['clip-distances'], requiredLimits: { maxComputeWorkgroupSizeX: 1024, maxTextureArrayLayers: 2048, maxTextureDimension2D: 16384 } }), `openDevice: the adapter's largest textures and layers, and no more than is used (${JSON.stringify(got)})`); }
   check(C.overComputeLimits(C.COMPUTE_LIMITS, [1024, 1, 1], 'var<workgroup> g0: array<u32, 8192>;\n') === '' && C.overComputeLimits(least, [16, 16, 1], '') === '' && C.overComputeLimits(least, undefined, null) === '', "overComputeLimits: Direct3D 11's largest group on a device with its limits; a small one on any");
   check(C.overComputeLimits(least, [1024, 1, 1], '') === 'maxComputeWorkgroupSizeX is 256 here, it needs 1024, maxComputeInvocationsPerWorkgroup is 256 here, it needs 1024', 'overComputeLimits: 1,024 threads in a row');
   check(C.overComputeLimits(least, [32, 32, 1], '') === 'maxComputeInvocationsPerWorkgroup is 256 here, it needs 1024', 'overComputeLimits: 1,024 threads in a square');
   check(C.overComputeLimits(least, [8, 8, 1], 'var<workgroup> g0: array<u32, 4096>;\nvar<workgroup> g1: array<atomic<u32>, 1>;\n') === 'maxComputeWorkgroupStorageSize is 16384 here, it needs 16400', "overComputeLimits: a group's memory, each variable in whole 16 bytes");
+}
+
+// ---- the GPU's time at timestamps (times.js), over a device of our own whose passes take the times it is given ----
+{
+  const { Times, timeOf } = await import(new URL('../web/gpu/times.js', import.meta.url));
+  globalThis.GPUBufferUsage ??= { QUERY_RESOLVE: 512, COPY_SRC: 4, COPY_DST: 8, MAP_READ: 1 }; globalThis.GPUMapMode ??= { READ: 1 }; globalThis.GPUTextureUsage ??= { RENDER_ATTACHMENT: 16 };
+  const device = (has = true, full = false) => ({ features: new Set(has ? ['timestamp-query'] : []), pushErrorScope() {}, popErrorScope: async () => full && { message: 'full' }, createQuerySet: () => ({ t: [] }), createTexture: () => ({ createView() {} }),
+    createBuffer: () => ({ mapAsync: async function () { if (this.lost) throw new Error('lost'); }, getMappedRange: function (o, n) { return new BigUint64Array(Array.from({ length: n / 8 }, (_, i) => this.t[i] ?? 0n)).buffer; }, unmap() {} }) });
+  // a submission: a pass is [begin, end] in milliseconds, null a timestamp; the times of its timestamps, in milliseconds
+  const send = async (times, list, lost = false) => {
+    const give = [...list.filter(Boolean)], begun = (d) => { const w = d?.timestampWrites, t = give.shift() ?? [0, 0]; if (w) { w.querySet.t[w.beginningOfPassWriteIndex] = BigInt(t[0] * 1e6); w.querySet.t[w.endOfPassWriteIndex] = BigInt(t[1] * 1e6); } return { end() {} }; };
+    const enc = times.encoder({ beginRenderPass: begun, beginComputePass: begun, resolveQuerySet: (set, f, n, b) => { b.t = set.t.slice(0, n); }, copyBufferToBuffer: (a, x, b) => { b.t = a.t; b.lost = lost; } }), marks = [];
+    for (const p of list) if (p) enc.beginRenderPass({}).end(); else marks.push(times.mark());
+    const w = times.take(enc); if (w) await times.read(w);
+    return marks.map((m) => Number(timeOf(m)) / 1e6);
+  };
+  const near = (a, b) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 0.01), from = (v) => v.map((x) => x - v[0]);
+  const T = new Times(device()); const first = T.first(); await T.start(); check(first && !T.first(), 'times: the first timestamp is said to be the first, once');
+  const a = await send(T, [null, [100, 110], null, [108, 130], null, null]);
+  check(near(from(a), [0, 10, 30, 30]), `times: a pass that begins before the last ends adds what it takes longer; nothing between two: 0 (${from(a)})`);
+  const b = await send(T, [null, [200, 220], [0, 0], null, [219, 210], null]);
+  check(near(b.map((x) => x - a[0]), [100, 120, 120]), `times: after a wait, the time the work began; a pass with no times, and one that ends before the last, change nothing (${b.map((x) => x - a[0])})`);
+  check((await send(T, [[220, 230]])).length === 0 && near((await send(T, [null, [225, 260], null])).map((x) => x - a[0]), [130, 160]), 'times: a submission with no timestamp is not read back, and the next knows when its passes ended');
+  const c = await send(T, [null, [5, 7], null]);   // (the GPU's clock from 0 again: less than a minute off, the line stands)
+  check(near(c.map((x) => x - a[0]), [160, 160]), `times: never back (${c.map((x) => x - a[0])})`);
+  const d = await send(T, [null, [1e6, 1e6 + 5], null]);
+  check(d[0] >= c[1] && near(from(d), [0, 5]) && d[1] - a[0] < 1e5, `times: a clock that jumps: the line goes on (${d.map((x) => x - a[0])})`);
+  const e = await send(T, [null, [1e6 + 9, 1e6 + 12], null], true);
+  check(e.length === 2 && e[0] >= d[1] && e[1] >= e[0], 'times: the device lost: the page\'s time, not before the last');
+  for (let i = 0; i < 65; i++) T.presented(); const plain = {}; check(!T.on && T.encoder(plain) === plain && !Object.keys(plain).length && T.first(), 'times: 65 presents without a timestamp: no pass is timed, and the next timestamp is a first one again');
+  const no = new Times(device(true, true)); await no.start(); check(!no.on && !no.first() && timeOf(no.mark()) > 0n, 'times: no room for a query set: the page\'s time');
+  const none = new Times(device(false)); check(!none.first() && none.encoder(plain) === plain && !Object.keys(plain).length && timeOf(none.mark()) > 0n, 'times: a device without timestamp-query: the page\'s time');
 }
 
 // ---- a layout of our own (layouts.js) ----

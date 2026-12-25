@@ -20,7 +20,7 @@ const SW = {
   SW_REGISTRY: ['config', 'the registry the app sees, from the config\'s `registry`: one value a line, `<key>\\t<name>\\tdword|sz\\t<value>`'],
   SW_EXE: ['config', 'a Linux app: the path of its program from the drive\'s root (`run.exe`), which says the root is the image\'s drive; then each execve\'s. A Windows app: its exe\'s path on C: (`run.exe`), whose folder is the title\'s folder by its own name, and its command line\'s and modules\' paths'],
   SW_ARGV0: ['process', 'the first argument of the program an execve starts'],
-  SW_CWD: ['process', 'the working folder of the program an execve starts'],
+  SW_CWD: ['process', 'a Linux app: the working folder of the program an execve starts. A Windows app: its current folder at the start, a folder of C: (default `C:\\title`); a host sets it for a folder with `SW_ROOT`'],
   SW_ENVIRON: ['process', 'the environment of the program an execve starts, its values separated by 0x1e'],
   SW_FDS: ['process', 'the open descriptors an execve passes on'],
   SW_CLOCK: ['run', 'the virtual clock: microseconds a presented frame (a run is then the same every time)'],
@@ -40,7 +40,7 @@ const SW = {
   SW_SCREEN: ['run', 'a React Native app: the screen\'s size and density, `<w>x<h>@<dpi>`'],
   SW_INPUT: ['test', 'a React Native app in Node: a file of input lines (`tap X Y`, `key CODE`, `text ...`) read as it grows'],
   SW_SHOT: ['test', 'a React Native app in Node: the last frame presented, as a PNG file'],
-  SW_ROOT: ['run', 'Node: a folder of this machine as a Linux app\'s root (without an image); for pisco, the repository'],
+  SW_ROOT: ['run', 'without an image: a folder of this machine as a Linux app\'s root (Node), or as the root folder of a Windows app whose exe lies below it (Node, `tools/run-chrome.mjs`; the page\'s `&root=`), which is then `C:\\Game`; for pisco, the repository'],
   SW_AUDIO_WAV: ['debug', 'write what the mixer mixes to this WAV file'],
   SW_BREAK: ['debug', 'with a lift traced by pc: the registers when the block at this address is entered'],
   SW_BREAK_SKIP: ['debug', 'with SW_BREAK: the first this many times the block is entered are not logged'],
@@ -153,10 +153,13 @@ functions and the \`host\` functions as unsigned.
 
 A file's name (\`read_file\`, \`stat\`, \`mtime\`, \`list\`) is a path in the app's folder, or \`c:/...\`: a path on the
 image's C: drive. An app run from a folder, with no image, has no drive: a host reads \`c:/...\` below that folder
-(\`c:/WINDOWS/system32/x.dll\` is \`WINDOWS/system32/x.dll\` there), the page as Node. A host that reads them
+(\`c:/WINDOWS/system32/x.dll\` is \`WINDOWS/system32/x.dll\` there), the page as Node. A Windows app whose exe lies
+below its root folder has a drive with that folder in it ([Windows](platforms/windows.md#the-drive)). A host that reads them
 from a web server asks for a file larger than 1 MiB by pieces of 1 MiB, with a Range, as the app reads them: not the
 whole file for a read of a part of it, and not a request for each read. (A file of a drive that has a \`drive.json\`
 has hashes by piece above 64 MiB only, [image.md](image.md#an-image-over-http): up to that size it is fetched whole.)
+A Windows app's threads read at the same time: \`read_file\` is called on several, for one file too, and one that waits
+keeps no other from its files.
 
 ## \`host\` functions
 
@@ -215,9 +218,14 @@ move, before the bytes and the counts the list writes there are in guest memory,
 the list names is written until they are, nor one of a later signal. A \`GPU_R_WAIT\` for a value that a signal before it
 in the ring writes has nothing to wait for. A host that has written the bytes when the tail moves is right as well.
 
-The host also says in the header what its device can do: \`GPU_H_FEATURES\`, set before it reads the first record. Its one bit,
-\`GPU_FEATURE_BC\`, says that textures of the block-compressed formats can be made; OpenGL's S3TC textures are sent as
+The host also says in the header what its device can do: \`GPU_H_FEATURES\`, set before it reads the first record.
+\`GPU_FEATURE_BC\` says that textures of the block-compressed formats can be made; OpenGL's S3TC textures are sent as
 their blocks where it is set, and decoded by the runtime where it is not (as with a host that does not know the word).
+\`GPU_FEATURE_TIMESTAMP\` says that the host writes the GPU's own time for a \`GPU_L_TIMESTAMP\` in a list: where the work
+before it in the ring is done, in nanoseconds, on one line that never goes back, whose zero is the host's choice. It is
+written as a query's count is, by \`GPU_H_SETTLED\`. A timestamp with no work since the last one has the last one's time or a
+later one. Without the bit, and on a virtual clock (\`SW_CLOCK\`), the runtime sends none, and a Direct3D 11 timestamp is
+the CPU's time.
 
 The ids in the GPU ring's records (resources, root signatures, pipeline states) are given by the front end that makes
 them, and say which one it is: Direct3D 12's and Direct3D 9's begin at 1, Direct3D 11's at \`GPU_ID_D3D11\` (0x40000000),

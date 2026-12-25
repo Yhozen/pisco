@@ -195,6 +195,9 @@ int main(void) {
       acc = _mm_add_epi32(_mm_shuffle_epi32(back, 0x39), _mm_xor_si128(t, _mm_set1_epi32(i))); acc = _mm_insert_epi16(acc, i, 3); }
     union { __m128i v; u32 d[4]; } o; o.v = acc;
     printf("sse %08x differ %u copies %08x %08x %08x %08x\n", hh, bad, o.d[0], o.d[1], o.d[2], o.d[3]); }
+  // code no program runs, as data read as code looks: a far call and a far jump through memory. The lifter makes a stop
+  // of each, so the program links (it wrote an access of 48 bits, which nothing defines)
+  { volatile int never = 0; if (never) __asm__ volatile("lcall *(%0)\n ljmp *(%0)\n" : : "r"(&never) : "memory"); }
   printf("done\n");
   return 0;
 }

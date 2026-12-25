@@ -28,6 +28,7 @@
 #![allow(clippy::disallowed_methods)]   // (denied in the modules `pisco page` runs: crates/pisco/clippy.toml)
 mod build;
 mod census;
+mod condition;
 mod events;
 mod gen;
 mod installers;

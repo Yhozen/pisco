@@ -6,7 +6,7 @@ typedef unsigned int u32;
 __declspec(dllimport) void *__stdcall GetStdHandle(u32);
 __declspec(dllimport) int __stdcall WriteFile(void *, const void *, u32, u32 *, void *);
 __declspec(dllimport) void __stdcall ExitProcess(u32);
-int sw1(int), sw2(int), sw3(int), sw4(int), sw5(int), sw6(int), sw7(int), sw8(int), sw9(int), sw10(int);
+int sw1(int), sw2(int), sw3(int), sw4(int), sw5(int), sw6(int), sw7(int), sw8(int), sw9(int), sw10(int), sw11(int);
 int fl1(int), fl2(int), fl3(int), fl4(int), lp1(int);
 
 // the index tables of switch.S, by the formulas they were written from
@@ -19,6 +19,7 @@ static int ref6(int x) { static const int t[10] = { 600, 601, 602, 603, 604, -1,
 static int ref8(int x) { if (x == 1000) return -2; return (unsigned)x > 0x30 ? -1 : 800 + (x * 3) % 5; }
 static int ref9(int x) { return (unsigned)x > 4 ? -1 : 900 + x; }
 static int ref10(int x) { return (unsigned)x > 4 ? -1 : 1004 - x; }
+static int ref11(int x) { return (unsigned)x > 4 ? 1100 : 1100 + 17 * x; }
 // flags into a chunk (LF4)
 static int rfl1(int x) { return x == 500 ? 1100 : (unsigned)x < 500 ? 1102 : 1101; }
 static int rfl2(int x) { return x < 1000 ? 1200 : 1201; }
@@ -59,6 +60,7 @@ void start(void) {
     bad += check("index table reached by a branch, another path's compare above it (d3dcompiler_47 at 0x40d59)", sw8, ref8);
     bad += check("two switches, each with its own lea of the image base: their cases kept apart", sw9, ref9);
     bad += check("the sum in the base register, the table in another section, cases after a ret (MSVC's memset)", sw10, ref10);
+    bad += check("a switch without a table, each case the load of another global (Unreal Engine's visibility)", sw11, ref11);
     bad += check("flags into a chained chunk by a jne, read by its jbe (ezFoundation's ReplaceSubString)", fl1, rfl1);
     bad += check("flags by a jmp into a chunk that jumps on to another chunk, read by its jl", fl2, rfl2);
     bad += check("flags of a comiss by a jmp into a chunk, read by its seta (ezTerrainPlugin)", fl3, rfl3);

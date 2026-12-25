@@ -1,0 +1,23 @@
+root C:\Game
+module <root>\Below\Binaries\Win64\below.exe
+current folder <root>\Below\Binaries\Win64
+the command line starts with the module's path
+beside.txt (<root>\Below\Binaries\Win64\beside.txt): a file beside the exe
+../../../Below/Content/a.txt (<root>\Below\Content\a.txt): the content's file
+..\..\..\Engine\Config\base.ini (<root>\Engine\Config\base.ini): the engine's file
+..\..\Content\Deep\..\a.txt (<root>\Below\Content\a.txt): the content's file
+<root>\Engine\Config\base.ini (<root>\Engine\Config\base.ini): the engine's file
+<root>\BELOW\binaries\WIN64\Beside.TXT (<root>\BELOW\binaries\WIN64\Beside.TXT): a file beside the exe
+../../../Engine/nothing.txt (<root>\Engine\nothing.txt): error 2
+../../../../../../../../Below/Content/a.txt (C:\Below\Content\a.txt): error 3
+big.bin: 3000000 bytes, sum 54955a90e6137299
+be*: below.exe beside.txt
+..\*: Win64\
+../../*: Binaries\ Content\
+../../../*: Below\ Engine\
+the folder above the root holds the root
+SetCurrentDirectory: 1
+../../../Below/Content/a.txt (<root>\Below\Content\a.txt): the content's file
+..\..\Saved.log (<root>\Below\Saved.log): written below the root
+beside the exe: run 1
+the user's folder: run 1

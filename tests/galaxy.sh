@@ -67,7 +67,7 @@ burn() { # bundle below app/__redist, then each DLL's name, size and sha256
   local bundle=$1 files="" want="" got; shift
   while [ $# -gt 0 ]; do files="$files${files:+,}$1"; want="$want$1 $2 $3"$'\n'; shift 3; done
   rm -rf "$dir/burn"
-  PISCO_BURN="$dir/x/app/__redist/$bundle" PISCO_BURN_FILES=$files PISCO_BURN_OUT=$dir/burn "$bin" --ignored --exact installers::burn_tests::burn_bundle > "$dir/burn.log" 2>&1 \
+  PISCO_BURN_PC=windows-x86 PISCO_BURN="$dir/x/app/__redist/$bundle" PISCO_BURN_FILES=$files PISCO_BURN_OUT=$dir/burn "$bin" --ignored --exact installers::burn_tests::burn_bundle > "$dir/burn.log" 2>&1 \
     || { tail -5 "$dir/burn.log"; echo "galaxy: $bundle: the cab step failed"; fail=1; return; }
   got=$(for f in ${files//,/ }; do echo "$f $(wc -c < "$dir/burn/$f" | tr -d ' ') $(python3 -I -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$dir/burn/$f")"; done)
   [ "$got"$'\n' = "$want" ] || { echo "galaxy: $bundle gave"; echo "$got"; fail=1; return; }
