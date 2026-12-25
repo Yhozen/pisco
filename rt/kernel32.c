@@ -1095,7 +1095,7 @@ u32 rt_utf8_next(const u8 *s, s64 n, s64 *at) {
   int more = b >= 0xF0 ? 3 : b >= 0xE0 ? 2 : 1; u32 cp = b & (0x3F >> more);
   u8 lo = b == 0xE0 ? 0xA0 : b == 0xF0 ? 0x90 : 0x80, hi = b == 0xED ? 0x9F : b == 0xF4 ? 0x8F : 0xBF;   // (no longer form, no surrogate, none past U+10FFFF)
   for (; more; more--, lo = 0x80, hi = 0xBF) {
-    if (i >= n || s[i] < lo || s[i] > hi) { *at = i; return 0xFFFD; }
+    if (i >= n || s[i] < lo || s[i] > hi) { *at = i + (i < n && (s[i] & 0xC0) == 0x80); return 0xFFFD; }   // (a second byte that makes one of these goes with the lead)
     cp = cp << 6 | (s[i++] & 0x3F);
   }
   *at = i; return cp;
