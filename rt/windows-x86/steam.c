@@ -16,6 +16,8 @@
 //   1 a failure, 2 no Steam client, 3 the client is too old.
 // - SteamInternal_ContextInit(p): p[0] is a function, p[1] a counter, p + 2 an interface's pointer. When the API was
 //   started or ended since p[1], the function is called with p + 2 (it asks SteamInternal_FindOrCreateUserInterface).
+// - SteamInternal_FindOrCreateUserInterface(HSteamUser, version): the headers give SteamAPI_GetHSteamUser()'s user, and
+//   0 for ISteamUtils, which is no user's.
 // - An interface's methods are thiscall: `this` in ECX, the arguments on the stack, removed by the method.
 #include "../rt.h"
 
@@ -25,7 +27,7 @@ void rt_import_set_pop(u64 addr, int bytes);            // process.c
 u64 rt_method_import(const char *dll, const char *name);
 
 typedef struct { const char *name; unsigned slot; int bytes; } Method;
-typedef struct { const char *version, *iface; unsigned slots; const Method *m; unsigned count; u32 object; } Interface;
+typedef struct { const char *version, *iface; unsigned slots; const Method *m; unsigned count; u32 object; int of_no_user; } Interface;
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static u32 app, turn;                                    // the app Steam accepted (0: not started), and how often that changed
@@ -42,7 +44,7 @@ static Interface interfaces[] = {
   {"STEAMUSERSTATS_INTERFACE_VERSION013", "ISteamUserStats", 44, stats, COUNT(stats), 0},
   {"STEAMREMOTESTORAGE_INTERFACE_VERSION016", "ISteamRemoteStorage", 59, storage, COUNT(storage), 0},
   {"STEAMUGC_INTERFACE_VERSION020", "ISteamUGC", 94, 0, 0, 0},
-  {"SteamUtils010", "ISteamUtils", 39, utils, COUNT(utils), 0},
+  {"SteamUtils010", "ISteamUtils", 39, utils, COUNT(utils), 0, 1},
 };
 // An interface's object: its methods in `m` are the runtime's (IMP(steam_api, <iface>_<name>)), the rest stop the run
 static u32 object(const Interface *f) {
@@ -80,11 +82,11 @@ IMP(steam_api, SteamInternal_ContextInit) {
 // (HSteamUser, version)
 IMP(steam_api, SteamInternal_FindOrCreateUserInterface) {
   const char *v = ARG(1) ? GSTR(ARG(1)) : ""; u32 o = 0;
-  if (!now(&app) || ARG(0) != 1) { RET(0); return; }
-  pthread_mutex_lock(&lock);
-  for (unsigned i = 0; i < COUNT(interfaces); i++) if (!strcmp(interfaces[i].version, v)) { if (!interfaces[i].object) interfaces[i].object = object(&interfaces[i]); o = interfaces[i].object; }
-  pthread_mutex_unlock(&lock);
-  if (!o) rt_fatal("steam_api.dll: the interface %s is not known here (rt/windows-x86/steam.c)", v);
+  if (!now(&app)) { RET(0); return; }
+  Interface *f = 0; for (unsigned i = 0; i < COUNT(interfaces); i++) if (!strcmp(interfaces[i].version, v)) f = &interfaces[i];
+  if (!f) rt_fatal("steam_api.dll: the interface %s is not known here (rt/windows-x86/steam.c)", v);
+  if (ARG(0) != 1 && !(f->of_no_user && !ARG(0))) { rt_log("steam_api: %s asked for the user %u, who is not there", v, (u32)ARG(0)); RET(0); return; }
+  pthread_mutex_lock(&lock); if (!f->object) f->object = object(f); o = f->object; pthread_mutex_unlock(&lock);
   RET(o);
 }
 // (CCallbackBase *, SteamAPICall_t: 64 bits). No call is ever made to Steam, so no result comes
