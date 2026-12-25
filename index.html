@@ -47,6 +47,14 @@ of 2012 and later. A person no longer has to look for the two files.</p>
 bounds</code>: when it listed a folder or read a saved file, the host took the address of the program's memory for a negative
 number. The browser did not have this fault.</p>
 
+<h3>Text files have Windows' line ends <span class="d">2026-12-25</span><span class="tag">PR #595</span></h3>
+<p>A Windows app that opens a file in text mode now gets what Windows gives it: CR LF is read as a line feed, a line feed
+is written as CR LF, and Ctrl-Z ends the file. <code>fopen</code>, <code>_open</code>, <code>_setmode</code>, <code>_set_fmode</code> and <code>freopen</code> choose the mode,
+in 32 and 64 bits. Until now every file was binary, and an app that read a settings file's lines got a CR at the end of
+each (POSTAL looked for its files in folders whose names ended in one). <code>fputws</code> is there too.</p>
+<p>A file an app wrote in text mode before this has bare line feeds, which read as before. If it holds a CR LF or a Ctrl-Z
+as data, it is now read as Windows would read it: shorter, or up to the Ctrl-Z.</p>
+
 <h3>Seven more instructions in 64-bit code <span class="d">2026-12-25</span><span class="tag">PR #594</span></h3>
 <p>The recompiler takes <code>pushfq</code>, <code>popfq</code>, <code>rcl</code>, <code>rcr</code>, <code>fsin</code>, <code>fcos</code> and <code>fsincos</code> in 64-bit code. 32-bit code had them. SDL2 looks for
 CPUID with the first two, and programs built with mingw take their sines and cosines from the last three.</p>
