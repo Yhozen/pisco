@@ -60,12 +60,13 @@ static void cursors(void) {
 
 // ---- windows ----
 static int same(const RECT *a, const RECT *b) { return !memcmp(a, b, sizeof *a); }
+// (Windows sets two bits in the extended style that it documents nowhere, 0x20000800: not looked at)
 static void window_info(const char *name, HWND h, ATOM atom) {
   union { WINDOWINFO w; BYTE b[72]; } u; memset(&u, 0xCD, sizeof u); u.w.cbSize = sizeof(WINDOWINFO);
   SetLastError(7777); BOOL r = GetWindowInfo(h, &u.w); DWORD e = GetLastError();
   RECT rw, rc; POINT o = {0, 0}; GetWindowRect(h, &rw); GetClientRect(h, &rc); ClientToScreen(h, &o); rc.left += o.x; rc.right += o.x; rc.top += o.y; rc.bottom += o.y;
-  printf("GetWindowInfo of %s: %d, error %lu; size %lu; its rectangle GetWindowRect's %d, its client area GetClientRect's %d; style GetWindowLong's %d, extended style %lx, GetWindowLong's %lx; active %lu; borders those of its client area %d; its class's atom %d; made for Windows 5 or later %d; nothing written after it %d\n",
-    name, r, e, u.w.cbSize, same(&u.w.rcWindow, &rw), same(&u.w.rcClient, &rc), u.w.dwStyle == (DWORD)GetWindowLongA(h, GWL_STYLE), u.w.dwExStyle, (DWORD)GetWindowLongA(h, GWL_EXSTYLE),
+  printf("GetWindowInfo of %s: %d, error %lu; size %lu; its rectangle GetWindowRect's %d, its client area GetClientRect's %d; styles GetWindowLong's %d %d; active %lu; borders those of its client area %d; its class's atom %d; made for Windows 5 or later %d; nothing written after it %d\n",
+    name, r, e, u.w.cbSize, same(&u.w.rcWindow, &rw), same(&u.w.rcClient, &rc), u.w.dwStyle == (DWORD)GetWindowLongA(h, GWL_STYLE), !((u.w.dwExStyle ^ (DWORD)GetWindowLongA(h, GWL_EXSTYLE)) & ~0x20000800u),
     u.w.dwWindowStatus, (LONG)u.w.cxWindowBorders == rc.left - rw.left && (LONG)u.w.cyWindowBorders == rw.bottom - rc.bottom, u.w.atomWindowType == atom, u.w.wCreatorVersion >= 0x0400, u.b[60] == 0xCD && u.b[71] == 0xCD);
 }
 static void windows_(void) {

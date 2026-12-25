@@ -851,7 +851,7 @@
 #   smallcalls tests/smallcalls.sh: fixtures/smallcalls, nine small Windows functions (DirectInputCreateEx, lstrcpynA, CreateCursor,
 #            DestroyCursor, GetWindowInfo, OffsetRect, SendInput, SetCaretPos, wsprintfW) and what each says of a wrong
 #            argument, as a 64-bit and a 32-bit program in Node, strict; which cursors are blank; what is refused is logged once.
-#            The lines are Wine's but for three (the script says which); .github/workflows/answers-windows.yml asks Windows
+#            The lines are Windows' own but for SendInput's (.github/workflows/answers-windows.yml compares them there)
 #   steer    tests/steer.sh: the same program kept open in headless Chrome (tools/run-chrome.mjs with STEER=1) and
 #            steered from outside with tools/steer.mjs: a key, relative mouse motion, a click, a screenshot, an
 #            expression; tools/where.mjs samples its threads

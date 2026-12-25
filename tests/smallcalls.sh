@@ -2,11 +2,10 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # tests/run.sh smallcalls: fixtures/smallcalls (nine small Windows functions, a 64-bit and a 32-bit program) built with
 # llvm-mingw, lifted and run in Node in strict mode. What it prints must be fixtures/smallcalls/expected.txt
-# (expected32.txt: a shorter %p, and DirectInputCreateEx). The lines are the ones Wine 11.22 prints, but for these:
-# - SendInput, given a right call: Wine inserts the input. Here none is made, and it fails.
-# - SetCaretPos with no caret: Wine says it moved it. Windows documents that only the owner of a caret moves it; it fails.
-# - wsprintfW of more than 1023 characters: both write 1023 and a zero; Wine returns 1024. Windows documents the count of
-#   the characters stored, and wsprintfA here gives it.
+# (expected32.txt: a shorter %p, and DirectInputCreateEx). The lines are the ones Windows itself prints
+# (.github/workflows/answers-windows.yml runs the program there), but for SendInput given a right call: Windows inserts the
+# input, here none is made and it fails. Wine 11.22 is not the reference: it differs in wsprintfW (a negative number's
+# precision, %hd, a null string, the length of a text that is cut), in SetCaretPos without a caret and in some errors.
 # Then the log: of the cursors made the blank ones are known as blank, and SendInput and SetCaretPos, called twice,
 # are said once.
 set -uo pipefail

@@ -53,7 +53,7 @@ IMP(user32, SetCaretPos) {
 // (count, INPUTs, size): how many were inserted. None is: input is not made by the program here. Windows says
 // ERROR_ACCESS_DENIED where another thread or a higher program holds input back
 IMP(user32, SendInput) {
-  static int told; u32 e = (u32)ARG(2) != (GUEST_BITS == 32 ? 28 : 40) || !(u32)ARG(0) || !ARG(1) ? 87 : 5;
+  static int told; u32 e = (u32)ARG(2) != (GUEST_BITS == 32 ? 28 : 40) || !(u32)ARG(0) ? 87 : !ARG(1) ? (GUEST_BITS == 32 ? 87 : 998) : 5;
   if (e == 5 && !__atomic_exchange_n(&told, 1, __ATOMIC_RELAXED)) rt_log("user32: SendInput: input is not made by the program here");
   SET_LAST_ERROR(e); RET(0);
 }
