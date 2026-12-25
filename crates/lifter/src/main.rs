@@ -1561,9 +1561,11 @@ impl Values<'_> {
 /// - `jmp dword ptr [I*4+table]`: a table of code addresses (Visual C++ puts it after the function), read for
 ///   the values the index can take; an entry that is no code address is left out (memcpy's LeadVec-4). Where a
 ///   relocation names the table's address in the jump, the linker names the table's entries as well: one it does not
-///   name is left out, and the first of those behind an entry ends the table (its index's bound was lost: libpng16.dll's
-///   png_do_expand compares one register, spills it and jumps by another, 256 entries for 7). A 0 does not: a case the
-///   source says never comes;
+///   name is left out, and where the first slot read is an entry, the first that is none ends the table (its index's bound
+///   was lost: libpng16.dll's png_do_expand compares one register, spills it and jumps by another, 256 entries for 7).
+///   A 0 does not: a case the source says never comes. Where the first slot is none, or lies before a jump the read goes
+///   on behind, the index's lower bound may be what is lost: what is read starts in the function's code, and an address
+///   there (the jump's own, a `push offset f`) says nothing about where the table ends;
 /// - the same behind `movzx I, byte ptr [J+index_table]`: the bound is the index table's;
 /// - `jmp reg`: the code addresses the register was loaded with in this function, or the position-independent
 ///   table LLVM makes (`call $+5; pop R; add R,[I*4+table]; jmp R`).
@@ -1623,20 +1625,22 @@ fn jump_tables32(img: &Image, f: &Func, pending: &[u64]) -> Vec<(u64, Vec<u64>, 
                 continue;
             };
             let named = !img.dos && img.relocated(jmp.next_ip() - 4);   // (the displacement is the jump's last field)
+            let slot = |k: &i64| (table + 4 * k) as u64 & 0xFFFF_FFFF;
+            let (lowest, highest) = (slot(set.first().unwrap()), slot(set.last().unwrap()));
             let mut held: Option<(u64, u64)> = None;   // from the first entry that is one to the last: the table's bytes
             for &k in &set {
-                let at = (table + 4 * k) as u64 & 0xFFFF_FFFF;
+                let at = slot(&k);
                 let entry = img.u32(at).map(u64::from);
                 match entry.filter(|&t| img.is_code(t) && (!named || img.relocated(at))) {
                     Some(t) => { targets.push(t); held = Some((held.map_or(at, |h| h.0), at + 4)); }
                     None => {
                         if debug { eprintln!("table at 0x{ip:x}: entry {k} (0x{at:x}) is no code address"); }
-                        if named && held.is_some() && entry != Some(0) { break; }
+                        let starts = held.is_some_and(|h| h.0 == lowest) && (lowest >= jmp.next_ip() || highest < ip);
+                        if named && starts && entry != Some(0) { break; }
                     }
                 }
             }
-            let read = ((table + 4 * set.first().unwrap()) as u64 & 0xFFFF_FFFF, (table + 4 * set.last().unwrap() + 4) as u64 & 0xFFFF_FFFF);
-            v.data.extend(if named { held } else { Some(read) });
+            v.data.extend(if named { held } else { Some((lowest, highest.wrapping_add(4) & 0xFFFF_FFFF)) });
         } else {
             continue; // through a pointer in memory: a tail call (an import, a virtual method, a function pointer)
         }
@@ -3666,7 +3670,7 @@ fn discover32(img: &Image, roots: &BTreeSet<u64>, forced: &BTreeSet<u64>) -> Fou
         let holder = |a: u64| held[..held.partition_point(|h| h.0 <= a)].iter().rev().take(64).find(|h| h.0 < a && a < h.1).copied();
         for (s, inside) in &rejected {
             let by = if *inside { holder(*s).map(|(ip, _, e)| format!(" (of 0x{e:x}'s instruction at 0x{ip:x}{})", if hard.contains(&e) { ", a hard entry" } else { "" })).unwrap_or_default() } else { String::new() };
-            // why it was turned down: in a table, another function's instruction or table in its way, code that runs into
+            // why it was turned down: in a table, another function's instruction in its way, code that runs into
             // no code, a first line no compiler writes
             let why = if *inside { String::new() } else if known.get(*s) == 3 { format!(" (in a table{})", holder(s + 1).map(|(_, _, e)| format!(" of 0x{e:x}")).unwrap_or_default()) } else {
                 let (f, _, _) = decode_func(img, *s, &hard);
@@ -5235,6 +5239,23 @@ mod tests {
         assert!([0x10, 0x17, 0x1e, 0x20, 0x21, 0x2b].iter().all(|o| got.insns.contains_key(&(f + o))));
         assert!(got.tables[&(f + 0x17)].contains(&(f + 0x1e)) && !got.bad);
     }
+    /// The same `switch` without an index table: what is read for its table starts in the function's code, where the jump's
+    /// own address, which a relocation names, looks like an entry. The table's cases are found all the same
+    #[test]
+    fn a_table_read_from_before_its_jump() {
+        let f = 0x40_1000u64;
+        // push ebp; mov ebp,esp; push esi; mov eax,[ebp+8]; cmp eax,30h; jb D; cmp eax,39h; ja D; jmp [eax*4+T-0C0h]; D: pop esi; pop ebp; ret; nop*5
+        let mut text = vec![0xcc; 0x100];
+        text.extend(hex("558bec568b450883f830720c83f8397707ff2485801040005e5dc39090909090"));
+        text.extend(hex("33c05e5dc3"));                                              // the case, at f+0x120
+        text.resize(0x140, 0x90);
+        for _ in 0..10 { text.extend(0x40_1120u32.to_le_bytes()); }
+        text.resize(0x180, 0xcc);
+        let relocs = [0x114].into_iter().chain((0..10).map(|k| 0x140 + 4 * k)).map(|o| f + o).collect();
+        let got = decode_func(&image32(text, relocs), f + 0x100, &BTreeSet::from([f + 0x100])).0;
+        assert!(got.tables[&(f + 0x111)].contains(&(f + 0x120)));
+        assert!(got.insns.contains_key(&(f + 0x120)));
+    }
     /// A `switch` whose default ends in a call that does not return, with alignment and the table right behind it (Visual
     /// C++'s assertions, libpng's errors): the function is read up to its table, and is no bad one
     #[test]
@@ -5254,7 +5275,7 @@ mod tests {
         assert!(func.insns.keys().all(|&a| a < f + 0x1c));
         assert!(!func.bad);
     }
-
+    /// The same in an image with relocations, with bytes behind the table that are no instruction
     #[test]
     fn a_function_ends_at_its_own_table() {
         let f = 0x40_1000u64;
