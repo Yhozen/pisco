@@ -13,7 +13,7 @@
 # fixtures/d3d11-draws/build.sh builds it, tools/build-app.sh lifts it on base/windows-x86. Each part is said as PASS
 # or FAIL:
 # node    strict in Node (the null GPU back end): exit 0, the lines of fixtures/d3d11-draws/expected.txt without
-#         those of the GPU (" gpu "), its 23 shaders translated at run time, no record inconsistent, the 32 draws of
+#         those of the GPU (" gpu "), its 24 shaders translated at run time, no record inconsistent, the 32 draws of
 #         patches said and counted.
 # chrome  in headless Chrome (WebGPU): all of expected.txt's lines, no WebGPU error, no draw skipped but the 32 of patches and
 #         the one without a target, which the log names, 4 copies a frame of buffers read through a texture, no exception in
@@ -44,10 +44,10 @@ if has node; then
   t=$(grep -c 'translated at run time' $o)
   if [ $rc != 0 ]; then result node draws FAIL "exit $rc: $o"
   elif ! cmp -s <(lines $o | grep -v ' gpu ') <(grep -v ' gpu ' $want); then result node draws FAIL "prints otherwise than $want: $o"; diff <(lines $o | grep -v ' gpu ') <(grep -v ' gpu ' $want) | head -4
-  elif [ "$t" != 23 ] || grep -q 'no translation' $o; then result node draws FAIL "$t of its 23 shaders translated at run time: $o"
-  elif ! grep -q '^pisco: gpu (null back end): .* 4 presents; 0 of the records were inconsistent$' $o; then result node draws FAIL "$(grep '^pisco: gpu (null' $o | head -1)"
+  elif [ "$t" != 24 ] || grep -q 'no translation' $o; then result node draws FAIL "$t of its 24 shaders translated at run time: $o"
+  elif ! grep -q '^pisco: gpu (null back end): .* 20 presents; 0 of the records were inconsistent$' $o; then result node draws FAIL "$(grep '^pisco: gpu (null' $o | head -1)"
   elif [ "$(grep -c 'd3d11: a draw of patches: skipped' $o)" != 1 ] || ! grep -q '; 32 draws of patches left out' $o; then result node draws FAIL "the draws of patches are not said once and counted as 32: $o"
-  else result node draws PASS "23 shaders translated, 4 presents, all records consistent"; fi
+  else result node draws PASS "24 shaders translated, 20 presents, all records consistent"; fi
   ran=1
 fi
 
