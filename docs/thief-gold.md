@@ -8,8 +8,9 @@ counts, sizes and hashes only.
 Where it stands: its code builds from the folder Steam installed, and it runs in Node and in Chrome. **It draws its
 menu, starts a new game, and gives the player the first mission**: the training room, its door, the corridor behind
 it, with sound. A game saved there is loaded again in another run, in Node and in Chrome. From the start to the game's
-own menu it runs in strict mode with nothing left unanswered, and its ten checkpoints come at the same frame, after
-the same number of calls, in each run on the virtual clock, in Node and in Chrome.
+own menu it runs in strict mode with nothing left unanswered, and its ten checkpoints come at the same frames on the
+virtual clock, in Node and in Chrome. The number of Direct3D calls is the same too in 11 of 12 runs in Node, three at a
+time; a run now and then has some tens fewer, of three million.
 
 All of that is driven by scripted keys, on a machine without a GPU. Nobody has played it by hand yet, nor on a real
 GPU, and no mission after the first was tried.
