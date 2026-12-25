@@ -16,6 +16,13 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Threads see each other's writes in the order the program relies on <span class="d">2026-12-25</span><span class="tag">PR #554</span></h3>
+<p>An x86 processor shows a thread's writes to the others in their order, and programs count on that without a special
+instruction. Apple's and other ARM processors do not keep that order for plain writes, so a program could, rarely, see that
+something is ready before it was. Programs made with Visual Studio 2019 (16.10) or later list the places where it
+matters. PISCO now reads that list and keeps the order there.</p>
+<p>A test of two threads on an M1 saw it go wrong 105 to 585 times in 8 million tries without the list, and never with it.</p>
+
 <h3>A read that waits holds up no other thread <span class="d">2026-12-24</span><span class="tag">PR #543</span></h3>
 <p>A Windows app's files had one lock, held while a read waited for the disk or the server. A thread that streamed a large
 pack stopped every other thread's file calls; closing the file being read stopped every thread that waited for anything.</p>
