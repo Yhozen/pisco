@@ -94,7 +94,8 @@ static void frame_stats(u32 frame) {
   frame_flush();
   Text swap = frame_last; frame_last = frame_text; frame_text = swap; frame_first = frame_end = frame;
 }
-static void at_exit(void) { frame_flush(); if (d3d9_stats) { d3d9_stats_print("== Direct3D 9", 0); d3d9_gpu_stats(); } d3d9_gpu_finish(); }
+static void (*exit_next)(void);
+static void at_exit(void) { frame_flush(); if (d3d9_stats) { d3d9_stats_print("== Direct3D 9", 0); d3d9_gpu_stats(); } if (exit_next) exit_next(); d3d9_gpu_finish(); }
 
 // ---- references ----
 static void device_destroy(Device9 *d);
@@ -132,7 +133,7 @@ static u32 query(Cpu *c, Object9 *o, const char *iid_a, const char *iid_b, const
   M32(out) = 0; return E_NOINTERFACE;
 }
 Object9 *d3d9_direct3d(void) {
-  if (!rt_exit_hook) { const char *e = getenv("SW_D3D9_STATS"); d3d9_stats = e && *e == '1'; e = getenv("SW_D3D9_FRAMES"); frame_log = e && *e == '1'; rt_exit_hook = at_exit; }
+  static int hooked; if (!hooked) { hooked = 1; const char *e = getenv("SW_D3D9_STATS"); d3d9_stats = e && *e == '1'; e = getenv("SW_D3D9_FRAMES"); frame_log = e && *e == '1'; exit_next = rt_exit_hook; rt_exit_hook = at_exit; }
   Object9 *o = (Object9 *)GP(com_new("d3d9", &IDirect3D9_interface, sizeof(Object9)));
   o->kind = K_DIRECT3D; o->refs = 1;
   return o;
