@@ -16,6 +16,19 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Direct3D 11 answers what a format can be used for by CheckFeatureSupport <span class="d">2026-12-24</span><span class="tag">PR #544</span></h3>
+<p><code>CheckFeatureSupport</code> took the question's number 2 for another one: an app that asked what a format supports had its
+format overwritten and got no answer. FORMAT_SUPPORT now says what <code>CheckFormatSupport</code> says. FORMAT_SUPPORT2 says that
+a writable view of a colour format can be written, and that R32_FLOAT, R32_UINT and R32_SINT can also be read there and
+have atomics, which every WebGPU device can do. Checked by <code>fixtures/d3d11-formats</code>.</p>
+
+<h3>Shaders that choose a slice to draw into <span class="d">2026-12-24</span><span class="tag">PR #544</span></h3>
+<p>A Direct3D 11 vertex shader can now choose which slice of a volume, an array or a cube it draws into. Unreal Engine 5 fills its
+volumes of light and its colour table that way. WebGPU cannot do it, so such a draw is made once for each slice, and
+draws that follow each other share the passes. Geometry
+shaders that only pass a triangle on are drawn too. A target's view made without a description now has every slice, and
+a view asked for its description names its slices. Tested with a program of our own, not yet with a game.</p>
+
 <h3>A Direct3D 12 fence waits for what is read back, not the page <span class="d">2026-12-24</span><span class="tag">PR #540</span></h3>
 <p>A list that copied something to a read back heap held the page until the GPU had finished, and the page prepared nothing
 of the next frame meanwhile. Shadow of the Tomb Raider does so once a frame: the page was idle 53 % of the time in the
