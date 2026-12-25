@@ -44,6 +44,12 @@ CPUID with the first two, and programs built with mingw take their sines and cos
 that used them there stopped. They are lifted now.</p>
 <p>Shadow Warrior Classic Redux needs one of them, <code>pmaddubsw</code>, to decode its films (VP8, by libvpx).</p>
 
+<h3>A game with an older Steam API can ask your Steam too <span class="d">2026-12-25</span><span class="tag">PR #591</span></h3>
+<p>The library <code>steam</code> answered games built with a recent Steam SDK. It now also answers ones built with an SDK of 2014 or
+2015, whose <code>steam_api.dll</code> has a function for each interface. The game's own DLL says which versions those are. The
+question and the rule are the same: the Steam client on your computer is asked, only its yes is one, and nothing is kept.</p>
+<p>After a yes such a game is offline: no achievements, no leaderboards, no cloud, no Workshop, and no other players.</p>
+
 <h3>Hammerwatch, on a .NET Framework runtime <span class="d">2026-12-25</span><span class="tag">PR #583</span></h3>
 <p>Hammerwatch (2013) starts, shows its menus, and its first floor plays, from the files of a user's own Steam copy. It is a
 program of .NET's instructions, with no x86 code to lift. So there is a new experimental base for such programs,
