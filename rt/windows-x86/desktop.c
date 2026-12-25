@@ -52,21 +52,27 @@ IMP(user32, GetClipCursor) { if (!ARG(0)) { RET(fail(c, 998)); return; } screen_
 void imp_user32_SetWindowsHookExA(Cpu *c);
 IMP(user32, SetWindowsHookExW) { imp_user32_SetWindowsHookExA(c); }
 
-// ---- notices of devices: the one that comes and goes is the host's gamepad. A window that asked is told of it with
-// WM_DEVICECHANGE (0x219), which its program answers by looking at XInput again (SDL 2 looks at no other time) ----
+// ---- notices of devices: the one that comes and goes is the host's gamepad. A window that asked for it (for every class
+// of device, or for HID's or XInput's) is told with WM_DEVICECHANGE (0x219), which its program answers by looking at
+// XInput again (SDL 2 looks at no other time). A window that asked for another class is told nothing ----
 enum { NOTICES = 8, HDEVNOTIFY0 = 0x00060000 };
-static struct { u32 hwnd; u64 said; } notices[NOTICES];   // said: a DEV_BROADCAST_DEVICEINTERFACE_W in guest memory
-static pthread_mutex_t notice_lock = PTHREAD_MUTEX_INITIALIZER; static u32 pad_there;
+// said: the DEV_BROADCAST_DEVICEINTERFACE_W a message carries, in guest memory. A slot keeps it for good: a message still in
+// the queue when the notice is given up points at it
+static struct { u32 hwnd; int used, pads; u64 said; } notices[NOTICES];
+static pthread_mutex_t notice_lock = PTHREAD_MUTEX_INITIALIZER; static u32 pad_there;   // pad_there is written with the lock
+static const u8 hid_class[16] = {0xB2, 0x55, 0x1E, 0x4D, 0x6F, 0xF1, 0xCF, 0x11, 0x88, 0xCB, 0x00, 0x11, 0x11, 0x00, 0x00, 0x30};    // GUID_DEVINTERFACE_HID
+static const u8 xusb_class[16] = {0xE3, 0xF1, 0x87, 0xEC, 0x3B, 0xC1, 0x00, 0x41, 0xB5, 0xF7, 0x8B, 0x84, 0xD5, 0x42, 0x60, 0xCB};   // XInput's own
 // (window, DEV_BROADCAST_HDR *: size, type, reserved, then the interface's class GUID (+12); flags: a window 0, every class 4)
 IMP(user32, RegisterDeviceNotificationW) {
   u64 f = ARG(1); int all = ((u32)ARG(2) & 4) != 0; int k = 0;
   if (!f || M32(f) < 12 || ((u32)ARG(2) & 1)) { RET(fail(c, 87)); return; }   // (a service's handle, 1: no service is here)
+  int interface = M32(f + 4) == 5 && M32(f) >= 28; const u8 *of = interface ? (const u8 *)GP(f + 12) : 0;   // DBT_DEVTYP_DEVICEINTERFACE
   pthread_mutex_lock(&notice_lock);
-  while (k < NOTICES && notices[k].said) k++;
+  while (k < NOTICES && notices[k].used) k++;
   if (k < NOTICES) {
-    u64 d = notices[k].said = (uptr)calloc(1, 32); notices[k].hwnd = (u32)ARG(0);
-    M32(d) = 32; M32(d + 4) = 5;   // DBT_DEVTYP_DEVICEINTERFACE, with an empty name
-    if (!all && M32(f + 4) == 5 && M32(f) >= 28) memcpy((void *)GP(d + 12), (void *)GP(f + 12), 16);
+    u64 d = notices[k].said; if (!d) d = notices[k].said = (uptr)calloc(1, 32);
+    M32(d) = 32; M32(d + 4) = 5; memcpy((void *)GP(d + 12), interface && !all ? of : hid_class, 16);   // (with an empty name)
+    notices[k].hwnd = (u32)ARG(0); notices[k].used = 1; notices[k].pads = interface && (all || !memcmp(of, hid_class, 16) || !memcmp(of, xusb_class, 16));
   }
   pthread_mutex_unlock(&notice_lock);
   if (k < NOTICES) rt_pad_block();   // (opened: from now on the host says whether there is one)
@@ -74,17 +80,19 @@ IMP(user32, RegisterDeviceNotificationW) {
 }
 IMP(user32, UnregisterDeviceNotification) {
   u32 k = ((u32)ARG(0) - HDEVNOTIFY0) / 4 - 1; int had = 0;
-  pthread_mutex_lock(&notice_lock); if (k < NOTICES && notices[k].said) { had = 1; notices[k].hwnd = 0; free((void *)GP(notices[k].said)); notices[k].said = 0; } pthread_mutex_unlock(&notice_lock);
+  pthread_mutex_lock(&notice_lock); if (k < NOTICES && notices[k].used) { had = 1; notices[k].used = 0; } pthread_mutex_unlock(&notice_lock);
   RET(had ? 1 : fail(c, 6));
 }
-void rt_window_post(u64 hwnd, u32 msg, u64 wp, u64 lp);
 void win32_look_at_devices(void) {   // user32.c, whenever it looks for messages
   if (!rt_pad_opened()) return;
+  if ((__atomic_load_n(&rt_pad_block()[18], __ATOMIC_ACQUIRE) != 0) == __atomic_load_n(&pad_there, __ATOMIC_RELAXED)) return;
+  pthread_mutex_lock(&notice_lock);   // (read again: another thread may have told of it)
   u32 there = __atomic_load_n(&rt_pad_block()[18], __ATOMIC_ACQUIRE) != 0;
-  if (there == __atomic_load_n(&pad_there, __ATOMIC_RELAXED) || there == __atomic_exchange_n(&pad_there, there, __ATOMIC_ACQ_REL)) return;
-  if (rt_trace) rt_log("user32: the gamepad is %s", there ? "there" : "gone");
-  pthread_mutex_lock(&notice_lock);
-  for (int k = 0; k < NOTICES; k++) if (notices[k].said) rt_window_post(notices[k].hwnd, 0x219, there ? 0x8000 : 0x8004, notices[k].said);   // DBT_DEVICEARRIVAL, DBT_DEVICEREMOVECOMPLETE
+  if (there != pad_there) {
+    int told = 1;
+    for (int k = 0; told && k < NOTICES; k++) if (notices[k].used && notices[k].pads) told = win32_post(notices[k].hwnd, 0x219, there ? 0x8000 : 0x8004, (u32)notices[k].said);   // DBT_DEVICEARRIVAL, DBT_DEVICEREMOVECOMPLETE
+    if (told) { __atomic_store_n(&pad_there, there, __ATOMIC_RELAXED); if (rt_trace) rt_log("user32: the gamepad is %s", there ? "there" : "gone"); }   // (no room in the queue: at the next look)
+  }
   pthread_mutex_unlock(&notice_lock);
 }
 

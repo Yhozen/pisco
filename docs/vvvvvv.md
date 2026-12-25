@@ -1,8 +1,8 @@
 # VVVVVV, from a person's own Steam copy (2026-12-25)
 
-VVVVVV (Terry Cavanagh, 2010), the 32-bit Windows version 2.4.4 as Steam ships it, on `base/windows-x86:1`. It is the
-first app here on SDL 2: SDL's own DLL is lifted with the game, and asks the system for its window, keys, sound and
-gamepad.
+VVVVVV (Terry Cavanagh, 2010), the 32-bit Windows version 2.4.4 as Steam ships it, on `base/windows-x86:1`. Like
+Shadow Warrior's port it is on SDL 2: SDL's own DLL is lifted with the game, and asks the system for its window, keys,
+sound and gamepad.
 
 **Where it is:** it starts, plays from its first screen through the intro into the game, saves and loads, in Node and in
 headless Chrome, and its pictures are Wine's at 14 checkpoints. Nobody has played it by hand on a real GPU yet.
@@ -42,7 +42,7 @@ Gold's brought about 40 of the same at the same time, and one copy of each is ke
 - **The user's folder** through `userenv.dll`: PhysicsFS does not start without it.
 
 `fixtures/desktop32` asks the same things in 27 lines, and the runtime answers as Wine 11.22 does, but for two answers
-that are Microsoft's documented ones (`tests/run.sh desktop32`).
+that are Microsoft's documented ones. In Chrome it is also given a gamepad that comes and goes (`tests/run.sh desktop32`).
 
 Five imports have no answer: `CombineRgn`, `CreateRectRgn`, `SetLayeredWindowAttributes`, `DrawTextW`,
 `GetTextExtentPoint32A`. SDL uses them for drawing without a GPU, shaped windows and its message box. No

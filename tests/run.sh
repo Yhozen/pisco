@@ -222,7 +222,8 @@
 #            first frame (docs/vvvvvv.md): the monitor, the keyboard's layout, the screen's pixel format, a wait for
 #            messages, notices of devices, HID and SetupAPI with no device, XInput 1.3 with no pad, DirectInput through
 #            COM. What it prints in Node, strict, must be fixtures/desktop32/expected.txt: Wine's lines but for two
-#            answers Microsoft documents (the program's header names them)
+#            answers Microsoft documents (the program's header names them). Then tests/gfx/desktop32-pad.sh, with Chrome:
+#            a gamepad that comes and goes while the program runs, told with WM_DEVICECHANGE and read through XInput 1.3
 #   win64api fixtures/win64api, a 64-bit program (llvm-mingw) that calls the Windows functions Rise of the Tomb
 #            Raider's start needed (docs/rise-of-the-tomb-raider.md): the version of Windows wherever it is told
 #            (GetVersionEx, GetVersion, RtlGetVersion, the PEB, VerifyVersionInfo in both forms, and the registry values the base
@@ -1057,9 +1058,11 @@ desktop32() {
   local d=out/desktop32
   fixtures/desktop32/build.sh $d > /dev/null || { echo "desktop32: does not compile"; return 1; }
   RECIPE=fixtures/desktop32/recipe.toml tools/build-app.sh $d/desktop32.exe $d/wasm > out/desktop32.build.log 2>&1 || { echo "desktop32: build failed (out/desktop32.build.log)"; return 1; }
-  SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/desktop32.exe 2> $d/err.txt | tr -d '\r' > $d/got.txt
+  SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/desktop32.exe 2> $d/err.txt | tr -d '\r' > $d/got.txt; local rc=${PIPESTATUS[0]}
+  [ $rc = 0 ] || { echo "desktop32: exit code $rc ($d/err.txt)"; tail -4 $d/err.txt | cut -c1-300; return 1; }
   if cmp -s $d/got.txt fixtures/desktop32/expected.txt; then echo "desktop32: $(wc -l < fixtures/desktop32/expected.txt) lines as expected (the monitor, the keyboard's layout, pixels, messages, devices, XInput 1.3)"
   else echo "desktop32: differs from fixtures/desktop32/expected.txt (< ours, > expected; $d/err.txt):"; diff $d/got.txt fixtures/desktop32/expected.txt | head -12; return 1; fi
+  tests/gfx/desktop32-pad.sh
 }
 win32api() {
   local d=out/win32api
@@ -1578,7 +1581,7 @@ for s in ${*:-$default}; do case $s in
   memgrow) if [ -d "$MINGW" ]; then step memgrow memgrow; else echo "skip  memgrow: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   win32)  LINES_SHOWN=6 step win32 win32 ;;
   win32sdl) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then step win32sdl win32sdl; else echo "skip  win32sdl: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
-  desktop32) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then step desktop32 desktop32; else echo "skip  desktop32: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
+  desktop32) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then LINES_SHOWN=2 step desktop32 desktop32; else echo "skip  desktop32: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   win32api) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then LINES_SHOWN=3 step win32api win32api; else echo "skip  win32api: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   win64)  step win64 win64 ;;
   seh32)  if [ -x "$MINGW/bin/clang" ] && [ -x "$MINGW/bin/lld-link" ]; then LINES_SHOWN=3 step seh32 seh32; else echo "skip  seh32: no llvm-mingw in MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;

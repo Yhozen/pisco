@@ -1,0 +1,5 @@
+before: XInputGetState 1167, a keystroke 1167
+waiting
+a gamepad came: told 1 time, XInputGetState 0, buttons 0x1001, the left stick 32767 0, the right trigger 255; a keystroke 4306
+it went: told 1 time, XInputGetState 1167; other notices 0
+given up: 1 1

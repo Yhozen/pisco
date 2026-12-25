@@ -6,6 +6,9 @@
 // screen of 1024x768 (tools/oracle-wine/oracle.sh run), but for two answers that are Windows's as Microsoft documents
 // them: an extended key's scan code has 0xE0 above it (VK_LEFT: e04b; Wine 4b), and a message to a thread there is not
 // is ERROR_INVALID_THREAD_ID (1444; Wine 87).
+// With the argument "pad" it does one other thing: it asks for notices of HID devices for one window and of disks for
+// another, waits for a gamepad to come and to go, and prints what each window was told and what XInput 1.3 says
+// (expected-pad.txt; tests/gfx/desktop32-pad.sh is the page with the gamepad).
 #define UNICODE
 #define _UNICODE
 #define COBJMACROS
@@ -18,10 +21,34 @@
 #include <hidsdi.h>
 #include <userenv.h>
 #include <stdio.h>
+#include <string.h>
 static int calls;
 static BOOL CALLBACK monitor(HMONITOR m, HDC dc, RECT *r, LPARAM p) { (void)m; (void)dc; calls++; printf("a monitor at %ld,%ld to %ld,%ld; its data 0x%lx\n", r->left, r->top, r->right, r->bottom, (long)p); return TRUE; }
-int main(void) {
-  setvbuf(stdout, 0, _IONBF, 0);
+static int came, went, others; static HWND asked;
+static LRESULT CALLBACK told(HWND w, UINT m, WPARAM wp, LPARAM lp) {
+  if (m == WM_DEVICECHANGE && lp) {
+    DEV_BROADCAST_HDR *h = (DEV_BROADCAST_HDR *)lp;
+    if (w != asked || h->dbch_devicetype != DBT_DEVTYP_DEVICEINTERFACE) others++;
+    else if (wp == DBT_DEVICEARRIVAL) came++; else if (wp == DBT_DEVICEREMOVECOMPLETE) went++; else others++;
+  }
+  return DefWindowProcW(w, m, wp, lp);
+}
+static void until(int *what) { MSG m; for (DWORD from = GetTickCount(); !*what && GetTickCount() - from < 20000;) { while (PeekMessageW(&m, 0, 0, 0, PM_REMOVE)) DispatchMessageW(&m); Sleep(5); } }
+static int pad(void) {
+  static const GUID hid = {0x4D1E55B2, 0xF16F, 0x11CF, {0x88, 0xCB, 0x00, 0x11, 0x11, 0x00, 0x00, 0x30}}, disk = {0x53F56307, 0xB6BF, 0x11D0, {0x94, 0xF2, 0x00, 0xA0, 0xC9, 0x1E, 0xFB, 0x8B}};
+  WNDCLASSW wc; memset(&wc, 0, sizeof wc); wc.lpfnWndProc = told; wc.lpszClassName = L"desktop32 pad"; wc.hInstance = GetModuleHandleW(0); RegisterClassW(&wc);
+  asked = CreateWindowExW(0, L"desktop32 pad", L"HID", WS_OVERLAPPEDWINDOW, 0, 0, 200, 100, 0, 0, 0, 0); HWND other = CreateWindowExW(0, L"desktop32 pad", L"disks", WS_OVERLAPPEDWINDOW, 0, 0, 200, 100, 0, 0, 0, 0);
+  DEV_BROADCAST_DEVICEINTERFACE_W f; memset(&f, 0, sizeof f); f.dbcc_size = sizeof f; f.dbcc_devicetype = DBT_DEVTYP_DEVICEINTERFACE;
+  f.dbcc_classguid = disk; HDEVNOTIFY d = RegisterDeviceNotificationW(other, &f, DEVICE_NOTIFY_WINDOW_HANDLE); f.dbcc_classguid = hid; HDEVNOTIFY h = RegisterDeviceNotificationW(asked, &f, DEVICE_NOTIFY_WINDOW_HANDLE);
+  HMODULE xi = LoadLibraryW(L"XInput1_3.dll"); DWORD (WINAPI *get)(DWORD, void *) = (void *)GetProcAddress(xi, "XInputGetState"), (WINAPI *key)(DWORD, DWORD, void *) = (void *)GetProcAddress(xi, "XInputGetKeystroke");
+  struct { DWORD packet; WORD buttons; BYTE left, right; SHORT lx, ly, rx, ry; } st; memset(&st, 0, sizeof st); BYTE ks[8];
+  printf("before: XInputGetState %lu, a keystroke %lu\n", get(0, &st), key(0, 0, ks)); printf("waiting\n");
+  until(&came); DWORD e = get(0, &st); printf("a gamepad came: told %d time, XInputGetState %lu, buttons 0x%x, the left stick %d %d, the right trigger %d; a keystroke %lu\n", came, e, st.buttons, st.lx, st.ly, st.right, key(0, 0, ks));
+  until(&went); printf("it went: told %d time, XInputGetState %lu; other notices %d\n", went, get(0, &st), others);
+  printf("given up: %d %d\n", UnregisterDeviceNotification(d), UnregisterDeviceNotification(h)); return 0;
+}
+int main(int argc, char **argv) {
+  setvbuf(stdout, 0, _IONBF, 0); if (argc > 1 && !strcmp(argv[1], "pad")) return pad();
   // the monitor and its mode
   int ok = EnumDisplayMonitors(0, 0, monitor, 0x1234); printf("EnumDisplayMonitors %d: called %d times\n", ok, calls);
   WNDCLASSW wc; memset(&wc, 0, sizeof wc); wc.lpfnWndProc = DefWindowProcW; wc.lpszClassName = L"desktop32 window"; wc.hInstance = GetModuleHandleW(0); RegisterClassW(&wc);

@@ -4,7 +4,8 @@
 // three are never connected, and neither is the first while the host has none: ERROR_DEVICE_NOT_CONNECTED, and an app
 // goes on with its keyboard and mouse. An index past 3, or a null pointer, is ERROR_BAD_ARGUMENTS. Vibration is accepted
 // and not played. Apps import these by name or by ordinal: 2 XInputGetState, 3 XInputSetState, 4 XInputGetCapabilities,
-// 5 XInputEnable, 7 XInputGetBatteryInformation (the DLL's export table).
+// 5 XInputEnable, 6 XInputGetDSoundAudioDeviceGuids, 7 XInputGetBatteryInformation, 8 XInputGetKeystroke (the DLL's export
+// table).
 #include "../rt.h"
 #include "../pad.h"
 #define ERROR_DEVICE_NOT_CONNECTED 1167
@@ -48,8 +49,18 @@ IMP(xinput1_3, XInputGetBatteryInformation) {
   if (e) { RET(e); return; }
   M8(p) = (u8)ARG(1) ? 0 : 0xFF; M8(p + 1) = 0; RET(0);
 }
+// (user or 0xFF for any, reserved, XINPUT_KEYSTROKE *): the buttons are not made into keystrokes: none waits, ERROR_EMPTY
+IMP(xinput1_3, XInputGetKeystroke) { u32 snap[32], user = (u32)ARG(0), e = !ARG(2) ? ERROR_BAD_ARGUMENTS : pad(user == 0xFF ? 0 : user, snap); RET(e ? e : 4306); }
+// (user, GUID *playing, GUID *recording): the controller has no headset: GUID_NULL for both
+IMP(xinput1_3, XInputGetDSoundAudioDeviceGuids) {
+  u32 snap[32], e = !ARG(1) || !ARG(2) ? ERROR_BAD_ARGUMENTS : pad((u32)ARG(0), snap);
+  if (!e) { memset((void *)GP(ARG(1)), 0, 16); memset((void *)GP(ARG(2)), 0, 16); }
+  RET(e);
+}
 ALIAS(xinput1_3, "#2", XInputGetState, 8);
 ALIAS(xinput1_3, "#3", XInputSetState, 8);
 ALIAS(xinput1_3, "#4", XInputGetCapabilities, 12);
 ALIAS(xinput1_3, "#5", XInputEnable, 4);
+ALIAS(xinput1_3, "#6", XInputGetDSoundAudioDeviceGuids, 12);
 ALIAS(xinput1_3, "#7", XInputGetBatteryInformation, 12);
+ALIAS(xinput1_3, "#8", XInputGetKeystroke, 12);

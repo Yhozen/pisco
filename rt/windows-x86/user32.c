@@ -274,14 +274,17 @@ enum { QUEUE = 256 };
 static Msg queue[QUEUE]; static unsigned q_head, q_tail;   // q_head: the next to take
 static pthread_mutex_t q_lock = PTHREAD_MUTEX_INITIALIZER;
 static s32 cursor_x = 512, cursor_y = 384;                 // the cursor, in screen coordinates
-static void post(u32 hwnd, u32 msg, u32 wp, u32 lp) {
+static int post(u32 hwnd, u32 msg, u32 wp, u32 lp) {   // whether the queue had room
   if (rt_trace > 2) rt_log("post 0x%x to 0x%x: 0x%x 0x%x", msg, hwnd, wp, lp);
   pthread_mutex_lock(&q_lock);
-  if (q_tail - q_head < QUEUE) queue[q_tail++ % QUEUE] = (Msg){hwnd, msg, wp, lp, (u32)(rt_uptime_us() / 1000), cursor_x, cursor_y};   // full: Windows drops input too when a queue is not read
+  int room = q_tail - q_head < QUEUE;
+  if (room) queue[q_tail++ % QUEUE] = (Msg){hwnd, msg, wp, lp, (u32)(rt_uptime_us() / 1000), cursor_x, cursor_y};   // full: Windows drops input too when a queue is not read
   pthread_mutex_unlock(&q_lock);
+  return room;
 }
 // a message posted from elsewhere in the runtime (winmm's MM_WOM_DONE); a window of 0 is the thread's queue, which is this one
 void rt_window_post(u64 hwnd, u32 msg, u64 wp, u64 lp) { post((u32)hwnd, msg, (u32)wp, (u32)lp); }
+int win32_post(u32 hwnd, u32 msg, u32 wp, u32 lp) { return post(hwnd, msg, wp, lp); }   // whether there was room for it
 static Window *focus_window(void) {
   Window *w = window_of(focus_hwnd);
   if (!w) for (unsigned i = 0; i < window_count; i++) if (windows[i].alive && windows[i].visible) { w = &windows[i]; break; }
@@ -433,8 +436,14 @@ IMP(user32, PostMessageA) { post_message(c); }
 IMP(user32, PostMessageW) { post_message(c); }
 // (thread, message, wParam, lParam): the one queue is the first thread's, whose windows these are; another has none here
 IMP(user32, PostThreadMessageW) {
-  if ((u32)ARG(0) != rt_main_thread->id) { SET_LAST_ERROR(1444); RET(0); return; }   // ERROR_INVALID_THREAD_ID
-  post(0, (u32)ARG(1), (u32)ARG(2), (u32)ARG(3)); RET(1);
+  if ((u32)ARG(0) != rt_main_thread->id) {
+    extern Object *rt_thread_object(u32 id);   // process.c
+    Object *o = rt_thread_object((u32)ARG(0)); static int told;
+    if (o && !o->signaled && !told++) rt_log("user32: PostThreadMessage to thread %u: only the first thread has a message queue here, so message 0x%x is refused", (u32)ARG(0), (u32)ARG(1));
+    SET_LAST_ERROR(1444); RET(0); return;   // ERROR_INVALID_THREAD_ID
+  }
+  if (!post(0, (u32)ARG(1), (u32)ARG(2), (u32)ARG(3))) { SET_LAST_ERROR(1816); RET(0); return; }   // ERROR_NOT_ENOUGH_QUOTA
+  RET(1);
 }
 IMP(user32, SetTimer) { // (window, id, ms, procedure): the id (a new one for a window of 0)
   u32 hwnd = (u32)ARG(0), id = (u32)ARG(1);

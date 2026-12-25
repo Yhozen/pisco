@@ -18,5 +18,6 @@ int gdi_fill_rect(u32 hdc, const s32 *rect, u32 brush);
 u32 gdi_system_brush(u32 color);
 
 #include "../input.h"
+int win32_post(u32 hwnd, u32 msg, u32 wp, u32 lp);   // user32.c: whether the queue had room for the message
 // desktop.c: whether the host's gamepad came or went since the last look, said to the windows that asked for notices
 void win32_look_at_devices(void);

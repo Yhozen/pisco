@@ -6,7 +6,8 @@
 # Passes when the session ends with exit code 0, every checkpoint of it was reached, the null back end finds every
 # record consistent, and the game's save (qsave.vvv) is in the saves folder. The clock moves 8.333 ms a frame: SDL gives
 # DirectSound 10 ms at a time, and with a longer step the recorded sound has holes (docs/vvvvvv.md#sound). Not checked:
-# the pictures and the sound against Wine's (done by hand, docs/vvvvvv.md).
+# what Continue loads (the last checkpoint is reached by time), and the pictures and the sound against Wine's (done by
+# hand, docs/vvvvvv.md).
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd); cd "$root"
 img=out/img-vvvvvv; log=out/vvvvvv.play.log; saves=out/vvvvvv-saves-play; session=recipes/vvvvvv/sessions/play.json

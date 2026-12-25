@@ -453,7 +453,7 @@ What it brought to the runtime so far:
 - **user32**: the wide forms of the window functions, 64 window classes, class and window data, properties, the
   system's colours, posted messages, the focus and the parent functions; dialogs answer that they are not made.
 - **Others**: the user's folders (`SHGetFolderPath`), `CreateDIBitmap`, global atoms, `lstrlen` and `lstrcmp`,
-  XInput 1.3 (no pad), DirectInput's Unicode interfaces, `COMCTL32`, `IMM32` and `ole32`'s small functions for
+  XInput 1.3 (the host's gamepad since [VVVVVV](vvvvvv.md)), DirectInput's Unicode interfaces, `COMCTL32`, `IMM32` and `ole32`'s small functions for
   32-bit apps too (`rt/windows/`), a library `galaxy`; the video adapter's memory through Windows Management
   (`rt/windows-x86/wmi.c`). `fixtures/win32api` calls them (`tests/run.sh win32api`).
 - **Pipelines as a game meets them** ([rendering.md](rendering.md#pipelines)): the page asks for the rest of a
