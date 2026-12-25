@@ -21,10 +21,10 @@ const STAGES = ['pixel', 'vertex', 'geometry', 'hull', 'domain', 'compute'];
 const SWZ = 'xyzw';
 // DXIL's resource kinds (the numbers dxil2spv writes as `resourceKind`)
 const KIND = { 1: 10, 2: 1, 3: 2, 4: 3, 5: 4, 6: 5, 7: 6, 8: 7, 9: 8, 10: 9, 11: 11, 12: 12 };
-// The most storage buffers a stage may have before some are read as uniform buffers: what Chrome's adapters offer
-// (10 on Metal). And the bytes of such a uniform buffer: the least maxUniformBufferBindingSize a WebGPU device has,
-// so that a translation is the same for every device
-const MAX_STORAGE = 10, UNIFORM_BYTES = 65536;
+// The most storage buffers a stage may have before some are read through textures: what Chrome's adapters offer (10 on
+// Metal), so that a translation is the same for every device
+const MAX_STORAGE = 10;
+export const ROW_TEXELS = 4096;   // (a buffer read through a texture: rgba32uint texels, this many a row)
 const f32 = new Float32Array(1), u32 = new Uint32Array(f32.buffer);
 const hex = (v) => `0x${(v >>> 0).toString(16)}u`;
 
@@ -486,14 +486,15 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
     if ([0x46, 0x47, 0x7e, 0x80].includes(opc)) { const r = ops[opc === 0x80 ? 3 : 2], s = ops[opc === 0x80 ? 4 : 3]; cmpTex.add(r.idx[0].imm); cmpSamp.add(s.idx[0].imm); }
     if ([0x45, 0x48, 0x49, 0x4a, 0x6d, 0x7f].includes(opc)) { const r = ops[opc === 0x7f ? 3 : 2], s = ops[opc === 0x7f ? 4 : 3]; plainTex.add(r.idx[0].imm); plainSamp.add(s.idx[0].imm); }
   }
-  // More storage buffers than a stage may have: structured ones that are only read, and whose size is not asked for,
-  // are uniform buffers instead, those of the largest elements first (they are likely to have the fewest)
+  // More storage buffers than a stage may have: structured ones that are only read, and whose size is not asked for, are
+  // read through a texture instead, those of the largest elements first (they are likely to have the fewest). (Until
+  // 2026-12-24 through a uniform buffer of 65,536 bytes: an image built before has such translations)
   const isBuffer = (d) => d.dim === 1 || d.dim === 11 || d.dim === 12;
   let over = Object.values(decl.t).filter(isBuffer).length + Object.entries(decl.u).filter(([r, d]) => isBuffer(d) || atomicRes.has(`30/${r}`)).length - MAX_STORAGE;
   if (over > 0) for (const [r, d] of Object.entries(decl.t).filter(([r, d]) => d.dim === 12 && !sized.has(+r)).sort((a, b) => b[1].stride - a[1].stride)) {
     if (over-- <= 0) break;
-    d.uniform = Math.floor(UNIFORM_BYTES / d.stride);
-    notes.add(`t${r}: a uniform buffer of ${UNIFORM_BYTES} bytes (${d.uniform} elements), as the shader has more than ${MAX_STORAGE} storage buffers`);
+    d.inTexture = true;
+    notes.add(`t${r}: a buffer read through a texture, as the shader has more than ${MAX_STORAGE} storage buffers`);
   }
   for (const s of cmpSamp) if (plainSamp.has(s)) throw new Error(`sampler s${s} is used both for comparison and plain sampling`);
 
@@ -514,10 +515,11 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
   for (const [r, s] of Object.entries(decl.s)) { const cmp = cmpSamp.has(+r); head.push(`@group(2) @binding(${r}) var s${r}: ${cmp ? 'sampler_comparison' : 'sampler'};`); bind('sampler', +r, 2, 14); }
   for (const [r, d] of Object.entries(decl.t)) {
     let ty;
-    if (d.uniform) {
-      // (an element past those it holds is zeros, as one past a view's end is; the bytes past the view are zeros)
-      head.push(`@group(1) @binding(${r}) var<uniform> t${r}: array<vec4<u32>, ${UNIFORM_BYTES / 16}>;`,
-        `fn t${r}_at(i: u32, w: u32) -> u32 { let a = i * ${d.stride >>> 2}u + w; return select(0u, t${r}[(a >> 2u) & ${UNIFORM_BYTES / 16 - 1}u][a & 3u], i < ${d.uniform}u && a < ${UNIFORM_BYTES / 4}u); }`);
+    if (d.inTexture) {
+      // (an element past the view's end is zeros: the texture's texels past it are, and there are none past its last row.
+      // An element whose first byte is past 32 bits is past any view's end)
+      head.push(`@group(1) @binding(${r}) var t${r}: texture_2d<u32>;`,
+        `fn t${r}_at(i: u32, w: u32) -> u32 { let a = i * ${d.stride >>> 2}u + w; let x = a >> 2u; if (i >= ${Math.floor(2 ** 32 / d.stride)}u || x >= ${ROW_TEXELS}u * textureDimensions(t${r}).y) { return 0u; } return textureLoad(t${r}, vec2<u32>(x % ${ROW_TEXELS}u, x / ${ROW_TEXELS}u), 0)[a & 3u]; }`);
     } else if (d.dim === 1 || d.dim === 11 || d.dim === 12) { ty = 'array<u32>'; head.push(`@group(1) @binding(${r}) var<storage, read> t${r}: ${ty};`); }
     else {
       const depth = cmpTex.has(+r), s = vt(d.ty, 1);
@@ -529,7 +531,7 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
       if (d.dim === 9) notes.add(`t${r}: a multisampled 2D array read as a multisampled 2D texture (its first layer)`);
       head.push(`@group(1) @binding(${r}) var t${r}: ${ty};`);
     }
-    bind('srv', +r, 1, KIND[d.dim]); if (d.dim === 1) typedBuffer(`t${r}`, d);
+    bind('srv', +r, 1, KIND[d.dim]); if (d.dim === 1) typedBuffer(`t${r}`, d); else if (d.inTexture) info.resources.at(-1).inTexture = true;
   }
   for (const [r, d] of Object.entries(decl.u)) {
     if (d.dim === 1 || d.dim === 11 || d.dim === 12) {
@@ -914,8 +916,8 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
       // buffers and thread group memory
       case 0xa7: case 0xa5: { // ld_structured (index, offset, res) / ld_raw (offset, res)
         const st = opc === 0xa7, r = ops[st ? 3 : 2], b = bufOf(r), t = `q${tmp++}`;
-        emit(b.d.uniform ? `{ let ${t} = ${U(1, 1)}; let ${t}o = (${U(2, 1)}) >> 2u;` : `{ let ${t} = ${st ? addr(b.name, b.d, U(1, 1), U(2, 1)) : `${U(1, 1)} >> 2u`};`); depth++;
-        const m = maskOf(ops[0]), at = (k) => b.d.uniform ? `${b.name}_at(${t}, ${t}o + ${k}u)` : load(b, `${t} + ${k}u`), parts = [0, 1, 2, 3].map((i) => (m & (1 << i)) ? at(r.swz[i]) : '0u');
+        emit(b.d.inTexture ? `{ let ${t} = ${U(1, 1)}; let ${t}o = (${U(2, 1)}) >> 2u;` : `{ let ${t} = ${st ? addr(b.name, b.d, U(1, 1), U(2, 1)) : `${U(1, 1)} >> 2u`};`); depth++;
+        const m = maskOf(ops[0]), at = (k) => b.d.inTexture ? `${b.name}_at(${t}, ${t}o + ${k}u)` : load(b, `${t} + ${k}u`), parts = [0, 1, 2, 3].map((i) => (m & (1 << i)) ? at(r.swz[i]) : '0u');
         wr(ops[0], `vec4<u32>(${parts.join(', ')})`, 'u', false); depth--; emit('}'); break;
       }
       case 0xa8: case 0xa6: { // store_structured (dst, index, offset, value) / store_raw (dst, offset, value)
