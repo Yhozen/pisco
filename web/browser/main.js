@@ -588,6 +588,7 @@ function heard(m) {
     if (window.swGpu?.queriesLine?.()) console.log(window.swGpu.queriesLine());
     if (window.swGpu?.copiesLine?.()) console.log(window.swGpu.copiesLine());
     if (window.swGpu?.computeLine?.()) console.log(window.swGpu.computeLine());
+    if (window.swGpu?.layersLine?.()) console.log(window.swGpu.layersLine());
     if (window.swGpu?.constantsLine?.()) console.log(window.swGpu.constantsLine());   // (a Direct3D 11 app's: web/gpu/layouts.js)
     // what the app stored last is written to OPFS first (an app that saves as it quits: Narbacular Drop's system.opt)
     // (and the frames still being read back are given to the page first: hash=1, capture=1)
