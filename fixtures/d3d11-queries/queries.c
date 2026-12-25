@@ -239,7 +239,7 @@ int main(int argc, char **argv) {
     right += ask(q, &v, 8, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK && v == (UINT64)(4 + i); right += ask(other, &v, 8, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK && v == (UINT64)(9 + i);
   }
   printf("queries: a texture mapped when the back end is past its copy, twice without waiting and twice waiting: %d of 8 answers there after it\n", right);
-  // The same texture's other layer mapped to be written, with its copy's read back still due: the read back is done
+  // A layer of a texture mapped to be written, with the read back of a copy into it still due: the read back is done
   // first (a query before the copy is answered), and does not land on what the program writes.
   ID3D11Texture2D *layers, *mapped; D3D11_TEXTURE2D_DESC ld = desc2; static unsigned char texels[4 * W * H]; memset(texels, 0x11, sizeof texels);
   D3D11_SUBRESOURCE_DATA li[2] = {{texels, 4 * W, 0}, {texels, 4 * W, 0}}; ld.ArraySize = 2; check(ID3D11Device_CreateTexture2D(dev, &ld, li, &layers), "CreateTexture2D");

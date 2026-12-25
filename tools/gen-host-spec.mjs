@@ -234,7 +234,8 @@ bytes are written in the order they were asked for; the bytes of a buffer destro
 device is lost moves the word on without them. The runtime answers every Direct3D 11 query, every Map of such a buffer,
 and every wait for the ring to be empty, by that word. So it does a Map that reads a texture: its texels are
 there when the tail has passed its \`GPU_R_READ_TEXTURE\`, the answers of the queries before it when this word has (until
-2026-12-25 it went by the tail, and those answers were there or not as the threads happened to run).
+2026-12-25 it went by the tail, and those answers were there or not as the threads happened to run). A Map that writes a
+texture waits in the same way for a read of it that is still due.
 
 A host that sends such a list to the GPU in parts may move the word into the list's record while it reads it: to the
 first word of one of the list's commands, once everything the commands before it ask is written. What a list asks early
