@@ -27,7 +27,8 @@ A recipe's `[run]` has:
 - `args`: its command line;
 - `env`: variables of its environment, what a player's setup would `SET`. A name is letters, digits and `_`, and is
   written in capitals, so two that differ only in case are refused; a value is printable ASCII; together they take 800
-  bytes at most. They follow the runtime's own. `BLASTER` is not one of them (below). The host passes them as
+  bytes at most. They follow the runtime's own (`COMSPEC`, `PATH`, `PROMPT`, `DOS4G`), and one of the same name takes its
+  place. `BLASTER` is not one of them (below). The host passes them as
   `SW_DOS_ENV`;
 - `blaster`: [the sound card](#the-sound-card).
 

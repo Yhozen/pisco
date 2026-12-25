@@ -446,6 +446,7 @@ pub fn insn(i: &Instruction) -> Option<String> {
         M::Popa => "R16_SET(7,POP16S());R16_SET(6,POP16S());R16_SET(5,POP16S());(void)POP16S();R16_SET(3,POP16S());R16_SET(2,POP16S());R16_SET(1,POP16S());R16_SET(0,POP16S());".into(),
         M::Pushad => "{u32 sp=(u32)R[RSP];PUSH32S(R[0]);PUSH32S(R[1]);PUSH32S(R[2]);PUSH32S(R[3]);PUSH32S(sp);PUSH32S(R[5]);PUSH32S(R[6]);PUSH32S(R[7]);}".into(),
         M::Popad => "R[7]=POP32S();R[6]=POP32S();R[5]=POP32S();(void)POP32S();R[3]=POP32S();R[2]=POP32S();R[1]=POP32S();R[0]=POP32S();".into(),
+        M::Leave if i.code() == iced_x86::Code::Leaved => "R16_SET(4,R[RBP]);R[5]=POP32S();".into(),
         M::Leave => "R16_SET(4,R[RBP]);R16_SET(5,POP16S());".into(),
         M::Enter if i.immediate(1) & 31 == 0 => format!("PUSH16S(R[RBP]);R16_SET(5,R[RSP]);R16_SET(4,R[RSP]-0x{:x});", i.immediate(0) & 0xFFFF),
         M::Enter => {
@@ -589,7 +590,15 @@ impl Unit16<'_> {
             let pop = |n: u64| format!("R16_SET(4,R[RSP]+{n});");
             let extra = if i.op_count() == 1 { i.immediate(0) } else { 0 };
             let wide = i.op_count() > 0 && i.op0_kind() == OpKind::Memory && i.memory_size().size() > 4;
+            // (with an operand-size prefix a call pushes 4 bytes for each part of its return address, and a return pops them)
+            use iced_x86::Code as C;
+            let big = matches!(i.code(), C::Call_rel32_32 | C::Call_rm32 | C::Call_ptr1632 | C::Call_m1632 | C::Retnd | C::Retnd_imm16 | C::Retfd | C::Retfd_imm16);
+            let pushed = |far: bool| if big { format!("{}PUSH32S(0x{next:x});", if far { format!("PUSH32S({csb});") } else { String::new() }) } else { format!("{}PUSH16S(0x{next:x});", if far { format!("PUSH16S({csb});") } else { String::new() }) };
+            let popped = if big { "POP32S()" } else { "POP16S()" };
             let body = match m {
+                // (`call far` and `jmp far` to an address of 48 bits in the code: none met)
+                _ if i.op_count() > 0 && i.op0_kind() == OpKind::FarBranch32 => { *em.unimpl.entry(format!("{m:?}")).or_insert(0) += 1; format!("c->jf=f;rt_unimpl(0x{ip:x});") }
+                M::Aam if i.immediate(0) == 0 => format!("{{c->jf=f;d16_int(c,0,0x{ip:x});return;}}"),
                 M::Int if patch[2] != 0 => format!("{{c->jf=f;d16_int(c,M8({}),0x{next:x});{}}}", code_at(patch[2]), back(next)),
                 _ if ends(i, before.as_ref()) => format!("c->jf=f;d16_int(c,0x{:x},0x{next:x});return;", i.immediate8()),
                 M::Int | M::Int3 | M::Into => {
@@ -597,26 +606,26 @@ impl Unit16<'_> {
                     format!("{}{{c->jf=f;d16_int(c,0x{n:x},0x{next:x});{}}}", if m == M::Into { "if(f.of)" } else { "" }, back(next))
                 }
                 M::Call | M::Jmp if selector != 0 && (patch[2] != 0 || written.iter().any(|b| u64::from(ip + b) >= selector)) => {
-                    let push = if m == M::Call { format!("PUSH16S({csb});PUSH16S(0x{next:x});") } else { format!("D16_POLL(0x{ip:x});") };
+                    let push = if m == M::Call { pushed(true) } else { format!("D16_POLL(0x{ip:x});") };
                     format!("{{{push}u16 o_=M16({}),s_=M16({});c->jf=f;D16_SEG(c,1,s_);d16_ip=o_;D16_ENTER(c);{}}}", code_at(selector - 2), code_at(selector), if m == M::Call { back(next) } else { "return;".into() })
                 }
                 M::Call if i.op0_kind() == OpKind::FarBranch16 => {
                     let (s1, o) = t.unwrap();
                     let call = if self.k.entries.contains(&(s1, o)) { format!("D16_TAIL(f_{:x});", key(self.n, s1, o)) } else { "D16_ENTER(c);".into() };
-                    format!("PUSH16S({csb});PUSH16S(0x{next:x});c->jf=f;D16_SEG(c,1,0x{s1:x});d16_ip=0x{o:x};{call}{}", back(next))
+                    format!("{}c->jf=f;D16_SEG(c,1,0x{s1:x});d16_ip=0x{o:x};{call}{}", pushed(true), back(next))
                 }
-                M::Call if moved.is_some() => format!("{{u16 t_={};PUSH16S(0x{next:x});c->jf=f;d16_ip=t_;D16_ENTER(c);{}}}", moved.as_ref().unwrap(), back(next)),
+                M::Call if moved.is_some() => format!("{{u16 t_={};{}c->jf=f;d16_ip=t_;D16_ENTER(c);{}}}", moved.as_ref().unwrap(), pushed(false), back(next)),
                 M::Call if t.is_some() => {
                     let o = t.unwrap().1;
                     let call = if self.k.entries.contains(&(cs, o)) { format!("D16_TAIL(f_{:x});", key(self.n, cs, o)) } else { "D16_ENTER(c);".into() };
-                    format!("PUSH16S(0x{next:x});c->jf=f;d16_ip=0x{o:x};{call}{}", back(next))
+                    format!("{}c->jf=f;d16_ip=0x{o:x};{call}{}", pushed(false), back(next))
                 }
                 M::Call | M::Jmp if i.is_call_far_indirect() || i.is_jmp_far_indirect() => {
                     let ptr = if wide { "u32 o_=M32(a_);u16 s_=M16(a_+4);" } else { "u32 o_=M16(a_);u16 s_=M16(a_+2);" };
-                    let push = if m == M::Call { format!("PUSH16S({csb});PUSH16S(0x{next:x});") } else { format!("D16_POLL(0x{ip:x});") };
+                    let push = if m == M::Call { pushed(true) } else { format!("D16_POLL(0x{ip:x});") };
                     format!("{{u32 a_={};{ptr}{push}c->jf=f;D16_SEG(c,1,s_);d16_ip=(u16)o_;D16_ENTER(c);{}}}", ea(i), if m == M::Call { back(next) } else { "return;".into() })
                 }
-                M::Call => format!("{{u16 t_=(u16){};PUSH16S(0x{next:x});c->jf=f;d16_ip=t_;D16_ENTER(c);{}}}", rd(i, 0), back(next)),
+                M::Call => format!("{{u16 t_=(u16){};{}c->jf=f;d16_ip=t_;D16_ENTER(c);{}}}", rd(i, 0), pushed(false), back(next)),
                 M::Jmp if i.op0_kind() == OpKind::FarBranch16 => {
                     let (s1, o) = t.unwrap();
                     let call = if self.k.entries.contains(&(s1, o)) { format!("D16_TAIL(f_{:x});", key(self.n, s1, o)) } else { "D16_ENTER(c);".into() };
@@ -624,8 +633,8 @@ impl Unit16<'_> {
                 }
                 M::Jmp if t.is_some() => near(t.unwrap().1),
                 M::Jmp => format!("{{D16_POLL(0x{ip:x});u16 t_=(u16){};c->jf=f;d16_ip=t_;D16_ENTER(c);return;}}", rd(i, 0)),
-                M::Ret => format!("d16_ip=POP16S();{}c->jf=f;return;", if extra != 0 { pop(extra) } else { String::new() }),
-                M::Retf => format!("d16_ip=POP16S();{{u16 s_=POP16S();D16_SEG(c,1,s_);}}{}c->jf=f;return;", if extra != 0 { pop(extra) } else { String::new() }),
+                M::Ret => format!("d16_ip=(u16){popped};{}c->jf=f;return;", if extra != 0 { pop(extra) } else { String::new() }),
+                M::Retf => format!("d16_ip=(u16){popped};{{u16 s_=(u16){popped};D16_SEG(c,1,s_);}}{}c->jf=f;return;", if extra != 0 { pop(extra) } else { String::new() }),
                 M::Iret => "d16_ip=POP16S();{u16 s_=POP16S();D16_SEG(c,1,s_);u32 t=POP16S();d16_set_flags(c,&f,t);}c->jf=f;return;".into(),
                 M::Loop | M::Loope | M::Loopne | M::Jcxz | M::Jecxz => {
                     let e = m == M::Jecxz || (m != M::Jcxz && format!("{:?}", i.code()).ends_with("_ECX"));

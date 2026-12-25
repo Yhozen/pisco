@@ -91,9 +91,14 @@ void dos_low_memory(int argc, char **argv) {
   // the environment, then a count of 1 and the program's full name
   static const char env[] = "COMSPEC=C:\\COMMAND.COM\0PATH=C:\\;C:\\DOS\0PROMPT=$P$G\0DOS4G=QUIET\0BLASTER=";
   u32 e = ENV_LINEAR;
-  memcpy((void *)GP(e), env, sizeof env - 1); e += sizeof env - 1;
+  const char *own = getenv("SW_DOS_ENV");   // the recipe's own (run.env): NAME=value, one a line
+  for (const char *v = env; v < env + sizeof env - 1; v += strlen(v) + 1) {   // the runtime's, but those the recipe sets
+    size_t l = strcspn(v, "=") + 1; int set = 0;
+    for (const char *o = own; o && *o; o += strcspn(o, "\n"), o += *o == '\n') set |= !strncmp(o, v, l);
+    if (!set) { memcpy((void *)GP(e), v, strlen(v)); e += (u32)strlen(v); if (v[l]) M8(e++) = 0; }   // (BLASTER, the last, has its value next)
+  }
   strcpy((char *)GP(e), dos_blaster()); e += (u32)strlen(dos_blaster()) + 1;
-  for (const char *v = getenv("SW_DOS_ENV"); v && *v;) {   // the recipe's own (run.env): NAME=value, one a line
+  for (const char *v = own; v && *v;) {
     size_t l = strcspn(v, "\n");
     if (e + l > ENV_LINEAR + 1024) { rt_log("dos: the environment is full"); break; }
     if (l) { memcpy((void *)GP(e), v, l); e += (u32)l; M8(e++) = 0; }

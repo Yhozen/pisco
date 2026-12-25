@@ -76,7 +76,8 @@ A driver's test leaves the card's output at a constant level. A card's output ca
 runtime's Sound Blaster does too (at about 16 Hz).
 
 Daggerfall gets some of these changes: the sound card's, the clock's interrupt, a file search that asks for volume
-labels among others (it finds files now), and a wait for a key, which turns interrupts on. It was not run again with
+labels among others (it finds files now), a file made with a name that ends in `\` (an error now), and a wait for a
+key, which turns interrupts on. It was not run again with
 them.
 
 ## Checks
@@ -84,8 +85,9 @@ them.
 - `tests/run.sh arena` (`ARENA`: the folder, default `~/games/arena/ARENA`) checks the program's sum, builds the
   recipe, and runs the session twice in Node: every checkpoint, the rat's sound, music, the same log.
 - `tests/run.sh dos16` needs no game: a small real-mode program of our own, its bytes with their source in
-  `tests/dos16.sh`. Its 12 checks: `run.env`, dropped return addresses, operands, a far jump and an interrupt's number
-  written over, a row of written code, a loop over two functions, a jump's table, the clock's interrupt, the VGA's
+  `tests/dos16.sh`. Its 13 checks: `run.env`, dropped return addresses, operands, a far jump and an interrupt's number
+  written over, a row of written code, a loop over two functions, a jump's table, calls with 32-bit
+  returns, the clock's interrupt, the VGA's
   retrace bit and expanded memory.
 
 ## Licensing
