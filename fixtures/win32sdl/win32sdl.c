@@ -64,8 +64,8 @@ static void pictures(void) {
 }
 static HWND window(void) {
   WNDCLASSW wc; memset(&wc, 0, sizeof wc); wc.style = CS_OWNDC; wc.lpfnWndProc = proc; wc.hInstance = GetModuleHandleW(0); wc.lpszClassName = L"SDL_app"; wc.cbWndExtra = 4;
-  RegisterClassW(&wc); memset(&wc, 0, sizeof wc);
-  BOOL ok = GetClassInfoW(GetModuleHandleW(0), L"SDL_app", &wc), no = GetClassInfoW(GetModuleHandleW(0), L"no such class", &wc); printf("GetClassInfoW: %d, style 0x%x, extra %d, procedure %d; of none %d\n", ok != 0, wc.style, wc.cbWndExtra, wc.lpfnWndProc == proc, no);
+  ATOM atom = RegisterClassW(&wc); memset(&wc, 0, sizeof wc);
+  int ok = GetClassInfoW(GetModuleHandleW(0), L"SDL_app", &wc), no = GetClassInfoW(GetModuleHandleW(0), L"no such class", &wc); printf("GetClassInfoW: the atom %d, style 0x%x, extra %d, procedure %d; of none %d\n", ok != 0 && ok == atom, wc.style, wc.cbWndExtra, wc.lpfnWndProc == proc, no);
   HWND w = CreateWindowExW(0, L"SDL_app", L"five5", WS_POPUP | WS_VISIBLE, 0, 0, 320, 240, 0, 0, wc.hInstance, 0);
   int all = 0, one = 0; BOOL a = EnumWindows(counted, (LPARAM)&all), b = EnumWindows(first, (LPARAM)&one); printf("GetWindowTextLengthW %d; EnumWindows %d (%d), stopped at the first %d (%d)\n", GetWindowTextLengthW(w), a, all, b, one);
   TRACKMOUSEEVENT t = {sizeof t, TME_LEAVE, w, 0}, bad = {sizeof bad, TME_LEAVE, (HWND)0x77, 0}; printf("TrackMouseEvent %d, of no window %d\n", TrackMouseEvent(&t), TrackMouseEvent(&bad));
