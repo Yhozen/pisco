@@ -448,6 +448,30 @@ does nothing.
 `IMAGE_FILE_LARGE_ADDRESS_AWARE` is given them up to 4 GiB, as on 64-bit Windows. The exe's flag decides, not a
 DLL's.
 
+## OpenGL
+
+The library `opengl32` of `base/windows-x86` draws with the page's WebGPU. What an app is told, and what is there:
+
+| | without a quirk | `[quirks] opengl = "2.1"` |
+|---|---|---|
+| `GL_VERSION`, `GL_SHADING_LANGUAGE_VERSION` | `1.1.0`, none (`GL_INVALID_ENUM`) | `2.1.0`, `1.20` |
+| `GL_EXTENSIONS` | the extensions id Tech 3 and id Tech 4 draw with | those, `GL_EXT_framebuffer_object`, `GL_EXT_blend_func_separate`, `GL_EXT_blend_minmax`, `GL_EXT_blend_subtract`, `GL_EXT_draw_range_elements` |
+| `wglGetProcAddress` | every function of OpenGL 1.1 to 2.1 and of these extensions | the same |
+
+- **GLSL** 1.10 and 1.20: a vertex and a fragment shader. A shader with a mistake, or with what is not done, does not
+  compile, and `glGetShaderInfoLog` says the line. Of the fixed function's variables a vertex shader has its inputs
+  (`gl_Vertex`, `gl_Normal`, `gl_Color`, `gl_MultiTexCoord0` to `7`); the matrices and `gl_TexCoord` are not there. A sampler is read by the fragment shader only; 8 textures, 16
+  attributes, 15 rows of varyings, 1,022 rows of uniforms.
+- **A framebuffer object** has one colour buffer (a level of a 2D texture, or a renderbuffer) and one depth and stencil
+  buffer (a renderbuffer or a depth texture, whatever its format: 24 and 8 bits). `glCheckFramebufferStatusEXT` answers
+  `GL_FRAMEBUFFER_UNSUPPORTED_EXT` for a cube map's face, a 3D texture, a second colour buffer, and a depth buffer
+  alone; a draw into one that is not complete is left out, with `GL_INVALID_FRAMEBUFFER_OPERATION_EXT`.
+- **A depth texture** is only drawn into. It has one level and starts without pixels; a draw that reads one is said in
+  the log and reads black.
+- An occlusion query's counter has 0 bits (`GL_QUERY_COUNTER_BITS_ARB`), OpenGL's way to say there is none.
+- **Not done** (each said once in the log; `SW_STRICT` stops there): 3D textures, fog coordinates and secondary colours from arrays,
+  `glStencilFuncSeparate` and its kin, the attribute forms no app here has used (`glVertexAttrib4sv`...), and what `rt/windows-x86/opengl32.c`'s header lists.
+
 ## Direct3D 11 and DXGI
 
 `base/windows-x64` answers for `d3d11.dll` and `dxgi.dll` itself. `base/windows-x86` has them as the library

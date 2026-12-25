@@ -41,4 +41,15 @@ opengl: at the reference 204080 00ff00
 opengl: operations ff0000 ff0000, 00ff00, 0000ff
 opengl: masks ff0000 204080, 00ff00 204080, 0000ff 0000ff
 opengl: copy ff0000 0000ff 204080, into a part ff0000 0a141e
+opengl: glsl 336699 204080, by columns 336699 204080, by rows 336699 204080, at 146400 641400, front 00ff00, back ff0000, image ff0000 00ff00 0000ff ffff00
+opengl: asked -1, 2, errors 0000 0502
+opengl: target 336699 ff0000 0000ff ff0000, at 280a00, front 00ff00, back ff0000, depth 336699 00ff00
+opengl: in the window 336699 ff0000 0000ff 00ff00, copied 336699 ff0000, beside 204080
+opengl: no alpha 336699 ff, 000000 ff, incomplete 8cd7 8cd9, complete 8cd5
+opengl: equations 102050 402020 304080 203030, two functions 102030 ff
+opengl: levels made 606060, the first 404040 808080
+opengl: fixed 336699 66cc33, at -1 3, errors 0000
+opengl: depth texture 8cd5, 336699 00ff00 ff0000, off 00ff00, asked 0203 (a wrong one 0500) 1902 24
+opengl: lod 808080, at most 0 404040, drawn into 8cd5 336699 00ff00, errors 0000
+opengl: packed 336699 336699 336699 336699 336699 ff0084 ff0084 ff8200, errors 0000
 opengl: done

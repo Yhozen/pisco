@@ -1,0 +1,214 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// fixtures/opengl/glsl.c: a part of scene.c: what OpenGL 2.1 and GL_EXT_framebuffer_object add. Colours a byte holds
+// exactly: 0.2 is 33, 0.4 66, 0.6 99, 0.8 cc. The clear's colour is 204080.
+//   glsl       a program of two GLSL shaders: an attribute at a place of our own, a matrix given by rows and by columns,
+//              an element of an array of uniforms, gl_FragCoord, gl_FrontFacing, a sampler on unit 1
+//   asked      a uniform no code names, how many there are, one set with no program
+//   target     a texture drawn into: its lowest row is the first; the scissor, gl_FragCoord, gl_FrontFacing, culling, a
+//              depth buffer; the texture drawn into the window; a part of it copied into another
+//   no alpha   a GL_RGB texture drawn into: its alpha stays 1
+//   incomplete nothing attached; two sizes
+//   equations  what is there less what is drawn, the other way round, the greatest, the least; two functions at once
+//   levels     glGenerateMipmapEXT: the middle of four texels
+//   fixed      a program that reads gl_Vertex, gl_Color and two units' coordinates beside an attribute of its own: from
+//              the arrays of glVertexPointer and its kin, then from the current values; a varying it only declares
+//   depth texture  one as a framebuffer object's depth buffer, then taken off; a depth function there is none of changes nothing
+//   lod        a smaller level of a texture, and the first where GL_TEXTURE_MAX_LOD is 0; levels and a depth texture
+//   packed     a texel as one 32-bit number, its first component in the highest byte or the lowest
+#include "scene.h"
+static GLuint (APIENTRY *create_shader)(GLenum), (APIENTRY *create_program)(void);
+static void (APIENTRY *shader_source)(GLuint, GLsizei, const char *const *, const GLint *), (APIENTRY *compile_shader)(GLuint), (APIENTRY *attach_shader)(GLuint, GLuint), (APIENTRY *link_program)(GLuint), (APIENTRY *use_program)(GLuint);
+static void (APIENTRY *get_shader)(GLuint, GLenum, GLint *), (APIENTRY *get_program)(GLuint, GLenum, GLint *), (APIENTRY *shader_log)(GLuint, GLsizei, GLsizei *, char *);
+static void (APIENTRY *bind_attribute)(GLuint, GLuint, const char *);
+static GLint (APIENTRY *uniform_location)(GLuint, const char *);
+static void (APIENTRY *uniform4f)(GLint, GLfloat, GLfloat, GLfloat, GLfloat), (APIENTRY *uniform1i)(GLint, GLint), (APIENTRY *uniform_matrix)(GLint, GLsizei, GLboolean, const GLfloat *);
+static void (APIENTRY *attribute_pointer)(GLuint, GLint, GLenum, GLboolean, GLsizei, const void *), (APIENTRY *attribute_on)(GLuint), (APIENTRY *attribute_off)(GLuint);
+static void (APIENTRY *active_texture)(GLenum);
+static void (APIENTRY *gen_framebuffers)(GLsizei, GLuint *), (APIENTRY *bind_framebuffer)(GLenum, GLuint), (APIENTRY *framebuffer_texture)(GLenum, GLenum, GLenum, GLuint, GLint);
+static void (APIENTRY *gen_renderbuffers)(GLsizei, GLuint *), (APIENTRY *bind_renderbuffer)(GLenum, GLuint), (APIENTRY *renderbuffer_storage)(GLenum, GLenum, GLsizei, GLsizei), (APIENTRY *framebuffer_renderbuffer)(GLenum, GLenum, GLenum, GLuint);
+static GLenum (APIENTRY *framebuffer_status)(GLenum);
+static void (APIENTRY *generate_mipmap)(GLenum);
+static void (APIENTRY *blend_equation)(GLenum), (APIENTRY *blend_separate)(GLenum, GLenum, GLenum, GLenum);
+enum { FRAMEBUFFER = 0x8D40, RENDERBUFFER = 0x8D41, COLOR = 0x8CE0, DEPTH = 0x8D00 };
+
+static GLuint shader(GLenum kind, const char *text) { GLuint s = create_shader(kind); shader_source(s, 1, &text, 0); compile_shader(s); return s; }
+static GLuint program(const char *vertex, const char *fragment) {
+  GLuint p = create_program(); GLint ok = 0;
+  attach_shader(p, shader(0x8B31, vertex)); attach_shader(p, shader(0x8B30, fragment)); bind_attribute(p, 3, "place"); link_program(p); get_program(p, 0x8B82, &ok);   // GL_LINK_STATUS
+  if (!ok) { out("opengl: a program does not link\n"); ExitProcess(1); }
+  return p;
+}
+// a square of -1..1 cut to x0..x1, y0..y1 (parts of the target from 0 to 1), z the third coordinate, counter-clockwise
+static void square(float x0, float y0, float x1, float y1, float z) {
+  float v[4][3] = {{2 * x0 - 1, 2 * y0 - 1, z}, {2 * x1 - 1, 2 * y0 - 1, z}, {2 * x1 - 1, 2 * y1 - 1, z}, {2 * x0 - 1, 2 * y1 - 1, z}};
+  attribute_pointer(3, 3, GL_FLOAT, 0, 0, v); attribute_on(3); glDrawArrays(GL_TRIANGLE_FAN, 0, 4); attribute_off(3);
+}
+static unsigned alpha(int x, int y) { unsigned char p[4] = {0}; glReadPixels(x, y, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, p); return p[3]; }
+static void nearest(void) { glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST); }
+
+static const char vertex[] =
+  "#version 120\n"
+  "attribute vec3 place; uniform mat4 where; varying vec2 at;\n"
+  "void main() { at = place.xy * 0.5 + 0.5; gl_Position = where * vec4(place, 1.0); }\n";
+static const char colors[] =
+  "uniform vec4 color[3]; uniform float unused;\n"
+  "void main() { gl_FragColor = color[1] + color[2]; }\n";
+static const char coordinates[] = "void main() { gl_FragColor = vec4(floor(gl_FragCoord.xy) / 255.0, 0.0, 1.0); }\n";
+static const char facing[] = "void main() { gl_FragColor = gl_FrontFacing ? vec4(0.0, 1.0, 0.0, 1.0) : vec4(1.0, 0.0, 0.0, 1.0); }\n";
+static const char fixed[] =
+  "attribute vec3 place; varying vec4 mixed;\n"
+  "void main() { gl_Position = gl_Vertex; mixed = vec4(gl_MultiTexCoord0.x + place.x, gl_MultiTexCoord4.y, gl_Color.b, 1.0); }\n";
+static const char mixed[] = "varying vec4 mixed; varying vec2 nowhere; void main() { gl_FragColor = mixed; }\n";
+static const char textured[] = "#version 110\nuniform sampler2D image; varying vec2 at;\nvoid main() { gl_FragColor = texture2D(image, at); }\n";
+
+void glsl(int mistake) {
+  create_shader = ext("glCreateShader"); create_program = ext("glCreateProgram"); shader_source = ext("glShaderSource"); compile_shader = ext("glCompileShader"); attach_shader = ext("glAttachShader");
+  link_program = ext("glLinkProgram"); use_program = ext("glUseProgram"); get_shader = ext("glGetShaderiv"); get_program = ext("glGetProgramiv"); shader_log = ext("glGetShaderInfoLog"); bind_attribute = ext("glBindAttribLocation");
+  uniform_location = ext("glGetUniformLocation"); uniform4f = ext("glUniform4f"); uniform1i = ext("glUniform1i"); uniform_matrix = ext("glUniformMatrix4fv");
+  attribute_pointer = ext("glVertexAttribPointer"); attribute_on = ext("glEnableVertexAttribArray"); attribute_off = ext("glDisableVertexAttribArray"); active_texture = ext("glActiveTexture");
+  gen_framebuffers = ext("glGenFramebuffersEXT"); bind_framebuffer = ext("glBindFramebufferEXT"); framebuffer_texture = ext("glFramebufferTexture2DEXT"); framebuffer_status = ext("glCheckFramebufferStatusEXT");
+  gen_renderbuffers = ext("glGenRenderbuffersEXT"); bind_renderbuffer = ext("glBindRenderbufferEXT"); renderbuffer_storage = ext("glRenderbufferStorageEXT"); framebuffer_renderbuffer = ext("glFramebufferRenderbufferEXT");
+  generate_mipmap = ext("glGenerateMipmapEXT"); blend_equation = ext("glBlendEquation"); blend_separate = ext("glBlendFuncSeparate");
+  glDisable(GL_TEXTURE_2D); glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); glDisable(GL_ALPHA_TEST); glColor4ub(255, 255, 255, 255);
+  while (glGetError()) {}
+
+  // glsl: the matrix moves by half the window to the right, given by columns (its last four), then by rows
+  static const float same[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}, columns[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 1}, rows[16] = {1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  GLuint flat = program(vertex, colors), places = program(vertex, coordinates), sides = program(vertex, facing), image = program(vertex, textured), all[4] = {flat, places, sides, image};
+  for (int i = 0; i < 4; i++) { use_program(all[i]); uniform_matrix(uniform_location(all[i], "where"), 1, 0, same); }
+  clear(); use_program(flat);
+  GLint where = uniform_location(flat, "where"), color = uniform_location(flat, "color[1]");
+  uniform4f(color, 0.2f, 0.2f, 0.2f, 0.5f); uniform4f(uniform_location(flat, "color[2]"), 0, 0.2f, 0.4f, 0.5f);   // 0.2 0.4 0.6
+  square(0, 0, 0.25f, 0.25f, 0);
+  uniform_matrix(where, 1, 0, columns); square(0, 0.25f, 0.25f, 0.5f, 0);   // at x 64..95, y 32..63
+  uniform_matrix(where, 1, 1, rows); square(0, 0.5f, 0.25f, 0.75f, 0);      // at x 64..95, y 64..95
+  sprintf(line, "opengl: glsl %06x %06x, by columns %06x %06x, by rows %06x %06x", px(8, 8), px(40, 8), px(72, 40), px(8, 40), px(72, 72), px(8, 72)); out(line);
+  use_program(places); square(0, 0, 1, 1, 0); sprintf(line, ", at %06x %06x", px(20, 100), px(100, 20)); out(line);
+  use_program(sides); square(0, 0, 1, 1, 0); sprintf(line, ", front %06x", px(8, 8)); out(line);
+  glFrontFace(GL_CW); square(0, 0, 1, 1, 0); glFrontFace(GL_CCW); sprintf(line, ", back %06x", px(8, 8)); out(line);
+  // four texels: ff0000 and 00ff00 in the first row, the lowest, 0000ff and ffff00 above
+  static const unsigned char four[12] = {255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 0};
+  active_texture(0x84C1); texture(2, 2, four); active_texture(0x84C0);
+  use_program(image); uniform1i(uniform_location(image, "image"), 1); square(0, 0, 1, 1, 0);
+  sprintf(line, ", image %06x %06x %06x %06x\n", px(8, 8), px(100, 8), px(8, 100), px(100, 100)); out(line);
+
+  // asked: "unused" is no uniform of the program; it has two, the matrix and the array
+  GLint count = 0;
+  use_program(flat); GLint none = uniform_location(flat, "unused"); get_program(flat, 0x8B86, &count);   // GL_ACTIVE_UNIFORMS
+  uniform4f(-1, 1, 1, 1, 1); GLenum quiet = glGetError();
+  use_program(0); uniform4f(color, 1, 1, 1, 1); GLenum error = glGetError();
+  sprintf(line, "opengl: asked %d, %d, errors %04x %04x\n", (int)none, (int)count, quiet, error); out(line);
+  if (mistake) {
+    GLint ok = 1; char text[128] = ""; GLsizei n = 0;
+    GLuint wrong = shader(0x8B30, "void main() { gl_FragColor = nothing; }\n"); get_shader(wrong, 0x8B81, &ok); shader_log(wrong, sizeof text, &n, text);   // GL_COMPILE_STATUS
+    sprintf(line, "opengl: a shader's mistake: compiled %d, %s\n", (int)ok, n > 0 && text[0] ? "with a log" : "without a log"); out(line);
+  }
+
+  // target: 64x64, red, its lower half 336699, blue where the scissor lets a clear through
+  GLuint target, copy, plain, framebuffer[2], depth;
+  glGenTextures(1, &target); glBindTexture(GL_TEXTURE_2D, target); glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 64, 64, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0); nearest();
+  gen_framebuffers(2, framebuffer); bind_framebuffer(FRAMEBUFFER, framebuffer[0]);
+  GLenum empty = framebuffer_status(FRAMEBUFFER);
+  framebuffer_texture(FRAMEBUFFER, COLOR, GL_TEXTURE_2D, target, 0); GLenum complete = framebuffer_status(FRAMEBUFFER);
+  glViewport(0, 0, 64, 64); glClearColor(1, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT);
+  use_program(flat); uniform_matrix(where, 1, 0, same); square(0, 0, 1, 0.5f, 0);
+  glEnable(GL_SCISSOR_TEST); glScissor(0, 48, 16, 16); glClearColor(0, 0, 1, 1); glClear(GL_COLOR_BUFFER_BIT); glDisable(GL_SCISSOR_TEST);
+  sprintf(line, "opengl: target %06x %06x %06x %06x", px(8, 8), px(56, 56), px(8, 60), px(8, 40)); out(line);
+  // the lower right quarter of it by a front face, with back faces culled, and where a pixel is; then the other way round
+  glEnable(GL_CULL_FACE); use_program(places); square(0.5f, 0, 1, 0.5f, 0); sprintf(line, ", at %06x", px(40, 10)); out(line);
+  use_program(sides); square(0.5f, 0.5f, 1, 1, 0); glDisable(GL_CULL_FACE); sprintf(line, ", front %06x", px(40, 40)); out(line);
+  glFrontFace(GL_CW); square(0.5f, 0.5f, 1, 1, 0); glFrontFace(GL_CCW); sprintf(line, ", back %06x", px(40, 40)); out(line);
+  // a depth buffer: the nearer square stays (z -0.5), the farther one is seen beside it
+  gen_renderbuffers(1, &depth); bind_renderbuffer(RENDERBUFFER, depth); renderbuffer_storage(RENDERBUFFER, 0x81A6, 64, 64); framebuffer_renderbuffer(FRAMEBUFFER, DEPTH, RENDERBUFFER, depth);   // GL_DEPTH_COMPONENT24
+  glClear(GL_DEPTH_BUFFER_BIT); glEnable(GL_DEPTH_TEST); use_program(flat); square(0.5f, 0.5f, 0.75f, 1, -0.5f); use_program(sides); square(0.5f, 0.5f, 1, 1, 0.5f); glDisable(GL_DEPTH_TEST);
+  sprintf(line, ", depth %06x %06x\n", px(40, 40), px(56, 40)); out(line);
+  // its lower 32x32 left corner and what is above it copied: 336699 below, ff0000 above
+  glGenTextures(1, &copy); glBindTexture(GL_TEXTURE_2D, copy); glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 0, 16, 32, 32, 0); nearest();
+  bind_framebuffer(FRAMEBUFFER, 0); use_program(0); glViewport(0, 0, N, N); clear();
+  glEnable(GL_TEXTURE_2D); glBindTexture(GL_TEXTURE_2D, target); quad(0, 0, 64, 64); glBindTexture(GL_TEXTURE_2D, copy); quad(64, 0, 96, 32); glDisable(GL_TEXTURE_2D);
+  sprintf(line, "opengl: in the window %06x %06x %06x %06x, copied %06x %06x, beside %06x\n", px(8, 8), px(8, 40), px(8, 60), px(56, 40), px(72, 8), px(72, 24), px(100, 100)); out(line);
+
+  // no alpha: a GL_RGB target cleared to an alpha of 0 and drawn into with one of 0.4
+  glGenTextures(1, &plain); glBindTexture(GL_TEXTURE_2D, plain); glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, 32, 32, 0, GL_RGB, GL_UNSIGNED_BYTE, 0); nearest();
+  bind_framebuffer(FRAMEBUFFER, framebuffer[1]); framebuffer_texture(FRAMEBUFFER, COLOR, GL_TEXTURE_2D, plain, 0); glViewport(0, 0, 32, 32);
+  glClearColor(0, 0, 0, 0); glClear(GL_COLOR_BUFFER_BIT); use_program(flat); uniform4f(color, 0.2f, 0.2f, 0.2f, -0.1f); square(0, 0, 0.5f, 1, 0);
+  sprintf(line, "opengl: no alpha %06x %02x, %06x %02x", px(8, 8), alpha(8, 8), px(24, 8), alpha(24, 8)); out(line);
+  framebuffer_renderbuffer(FRAMEBUFFER, DEPTH, RENDERBUFFER, depth); GLenum sizes = framebuffer_status(FRAMEBUFFER);
+  sprintf(line, ", incomplete %04x %04x, complete %04x\n", empty, sizes, complete); out(line);
+  bind_framebuffer(FRAMEBUFFER, 0); glViewport(0, 0, N, N);
+
+  // equations, on 204080: 102030 taken from it; 204080 taken from 6060a0; the greater of it and 303030; the lesser.
+  // Then the colour by (1, 0) and the alpha by (0, 1): the colour drawn, 102030
+  clear(); use_program(0); glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE);
+  blend_equation(0x800B); glColor3ub(0x10, 0x20, 0x30); quad(0, 0, 16, 16);     // GL_FUNC_REVERSE_SUBTRACT
+  blend_equation(0x800A); glColor3ub(0x60, 0x60, 0xA0); quad(16, 0, 32, 16);    // GL_FUNC_SUBTRACT
+  glBlendFunc(GL_ZERO, GL_ZERO); glColor3ub(0x30, 0x30, 0x30);                   // (which the next two do not read)
+  blend_equation(0x8008); quad(32, 0, 48, 16); blend_equation(0x8007); quad(48, 0, 64, 16);   // GL_MAX, GL_MIN
+  blend_equation(0x8006); blend_separate(GL_ONE, GL_ZERO, GL_ZERO, GL_ONE); glColor4ub(0x10, 0x20, 0x30, 0x40); quad(64, 0, 80, 16);
+  glDisable(GL_BLEND); glBlendFunc(GL_ONE, GL_ZERO); glColor4ub(255, 255, 255, 255);
+  sprintf(line, "opengl: equations %06x %06x %06x %06x, two functions %06x %02x\n", px(8, 8), px(24, 8), px(40, 8), px(56, 8), px(72, 8), alpha(72, 8)); out(line);
+
+  // levels: 40 40 80 80 is 60 in the middle, on a quarter of the texture's size
+  static const unsigned char gray[12] = {0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80};
+  texture(2, 2, gray); generate_mipmap(GL_TEXTURE_2D); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_NEAREST);
+  glEnable(GL_TEXTURE_2D); quad(8, 8, 9, 9); quad(16, 0, 32, 16);
+  sprintf(line, "opengl: levels made %06x, the first %06x %06x\n", px(8, 8), px(20, 4), px(20, 12)); out(line);
+
+  // fixed: 0.2 of unit 0, 0.4 of unit 4 and the colour's blue 99; then 0.2 and the attribute's 0.2, and the current 0.8
+  // and 33. gl_Vertex is attribute 0 without being one a program can ask for
+  void (APIENTRY *client_active)(GLenum) = ext("glClientActiveTexture"), (APIENTRY *coordinates_of)(GLenum, GLfloat, GLfloat) = ext("glMultiTexCoord2f");
+  GLint (APIENTRY *attribute_location)(GLuint, const char *) = ext("glGetAttribLocation");
+  static const float corners[8] = {-1, -1, 1, -1, 1, 1, -1, 1}, unit0[8] = {0.2f, 0, 0.2f, 0, 0.2f, 0, 0.2f, 0}, unit4[8] = {0, 0.4f, 0, 0.4f, 0, 0.4f, 0, 0.4f};
+  static const unsigned char blue[16] = {0, 0, 0x99, 255, 0, 0, 0x99, 255, 0, 0, 0x99, 255, 0, 0, 0x99, 255};
+  static const float own[12] = {0.2f, 0, 0, 0.2f, 0, 0, 0.2f, 0, 0, 0.2f, 0, 0};
+  GLuint fixes = program(fixed, mixed); clear(); use_program(fixes);
+  glVertexPointer(2, GL_FLOAT, 0, corners); glEnableClientState(GL_VERTEX_ARRAY); glColorPointer(4, GL_UNSIGNED_BYTE, 0, blue); glEnableClientState(GL_COLOR_ARRAY);
+  client_active(0x84C4); glTexCoordPointer(2, GL_FLOAT, 0, unit4); glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+  client_active(0x84C0); glTexCoordPointer(2, GL_FLOAT, 0, unit0); glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+  glDrawArrays(GL_TRIANGLE_FAN, 0, 4); sprintf(line, "opengl: fixed %06x", px(8, 8)); out(line);
+  client_active(0x84C4); glDisableClientState(GL_TEXTURE_COORD_ARRAY); client_active(0x84C0); glDisableClientState(GL_COLOR_ARRAY);
+  coordinates_of(0x84C4, 0, 0.8f); glColor3ub(0, 0, 0x33); attribute_pointer(3, 3, GL_FLOAT, 0, 0, own); attribute_on(3);
+  glDrawArrays(GL_TRIANGLE_FAN, 0, 4); attribute_off(3); glDisableClientState(GL_TEXTURE_COORD_ARRAY); glDisableClientState(GL_VERTEX_ARRAY);
+  sprintf(line, " %06x, at %d %d, errors %04x\n", px(8, 8), (int)attribute_location(fixes, "gl_Vertex"), (int)attribute_location(fixes, "place"), glGetError()); out(line);
+  use_program(0); glColor4ub(255, 255, 255, 255); coordinates_of(0x84C4, 0, 0);
+
+  // depth texture: 64x64, no pixels given. The nearer square stays; without it the farther one, drawn last, does
+  GLuint deep[2]; GLint asked[3] = {0}; glGenTextures(2, deep);
+  glBindTexture(GL_TEXTURE_2D, deep[0]); glTexImage2D(GL_TEXTURE_2D, 0, 0x1902, 64, 64, 0, 0x1902, GL_UNSIGNED_INT, 0); nearest();   // GL_DEPTH_COMPONENT
+  bind_framebuffer(FRAMEBUFFER, framebuffer[0]); framebuffer_texture(FRAMEBUFFER, DEPTH, GL_TEXTURE_2D, deep[0], 0); complete = framebuffer_status(FRAMEBUFFER);
+  glViewport(0, 0, 64, 64); glClearColor(1, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT); glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LEQUAL); glDepthFunc(0); GLenum no_function = glGetError(); glGetIntegerv(GL_DEPTH_FUNC, &asked[0]);
+  use_program(flat); uniform4f(color, 0.2f, 0.2f, 0.2f, 0.5f); square(0, 0, 0.5f, 1, -0.5f); use_program(sides); square(0, 0, 1, 0.5f, 0.5f);
+  sprintf(line, "opengl: depth texture %04x, %06x %06x %06x", complete, px(8, 8), px(56, 8), px(56, 56)); out(line);
+  framebuffer_texture(FRAMEBUFFER, DEPTH, GL_TEXTURE_2D, 0, 0); square(0, 0, 1, 0.5f, 0.5f);
+  glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_INTERNAL_FORMAT, &asked[1]); glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, 0x884A, &asked[2]);   // GL_TEXTURE_DEPTH_SIZE
+  sprintf(line, ", off %06x, asked %04x (a wrong one %04x) %04x %d\n", px(8, 8), (unsigned)asked[0], no_function, (unsigned)asked[1], (int)asked[2]); out(line);
+  // lod: 4x4 of 404040 with levels of 808080 under it, on one pixel (or 2x2 of a host that draws larger: a smaller level
+  // either way); then that texture drawn into, with a depth texture of its size
+  unsigned char dark[64], light[16]; GLuint levels; GLfloat most = 0; for (int i = 0; i < 64; i++) dark[i] = 0x40; for (int i = 0; i < 16; i++) light[i] = 0x80;
+  glDisable(GL_DEPTH_TEST); use_program(0); bind_framebuffer(FRAMEBUFFER, 0); glViewport(0, 0, N, N); clear();
+  glGenTextures(1, &levels); glBindTexture(GL_TEXTURE_2D, levels); glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, 4, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, dark);
+  for (int i = 1; i < 3; i++) glTexImage2D(GL_TEXTURE_2D, i, GL_RGB8, 4 >> i, 4 >> i, 0, GL_RGBA, GL_UNSIGNED_BYTE, light);
+  nearest(); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_NEAREST);
+  glTexParameteri(GL_TEXTURE_2D, 0x813A, 0); glTexParameteri(GL_TEXTURE_2D, 0x813C, 0); glTexParameteri(GL_TEXTURE_2D, 0x813D, 2);   // GL_TEXTURE_MIN_LOD, _BASE_LEVEL, _MAX_LEVEL
+  glEnable(GL_TEXTURE_2D); quad(8, 8, 9, 9); glTexParameteri(GL_TEXTURE_2D, 0x813B, 0); quad(16, 8, 17, 9); glGetTexParameterfv(GL_TEXTURE_2D, 0x813B, &most); glDisable(GL_TEXTURE_2D);   // GL_TEXTURE_MAX_LOD
+  sprintf(line, "opengl: lod %06x, at most %d %06x", px(8, 8), (int)most, px(16, 8)); out(line);
+  glBindTexture(GL_TEXTURE_2D, deep[1]); glTexImage2D(GL_TEXTURE_2D, 0, 0x81A6, 4, 4, 0, 0x1902, GL_UNSIGNED_INT, 0);   // GL_DEPTH_COMPONENT24
+  bind_framebuffer(FRAMEBUFFER, framebuffer[0]); framebuffer_texture(FRAMEBUFFER, COLOR, GL_TEXTURE_2D, levels, 0); framebuffer_texture(FRAMEBUFFER, DEPTH, GL_TEXTURE_2D, deep[1], 0);
+  glViewport(0, 0, 4, 4); glClearColor(1, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT); glEnable(GL_DEPTH_TEST); use_program(flat); square(0, 0, 0.5f, 1, -0.5f); use_program(sides); square(0, 0, 1, 1, 0.5f);
+  glDisable(GL_DEPTH_TEST); glDepthFunc(GL_LESS); use_program(0); sprintf(line, ", drawn into %04x %06x %06x, errors %04x\n", framebuffer_status(FRAMEBUFFER), px(0, 0), px(3, 3), glGetError()); out(line);
+  bind_framebuffer(FRAMEBUFFER, 0); glViewport(0, 0, N, N); clear(); glEnable(GL_TEXTURE_2D);
+
+  // packed: 0xff336699 is alpha, red, green, blue from the top (GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV); 0x336699ff red,
+  // green, blue, alpha (GL_RGBA, GL_UNSIGNED_INT_8_8_8_8)
+  static const unsigned int high = 0xFF336699, low = 0x336699FF; GLuint two[2]; glGenTextures(2, two);
+  glBindTexture(GL_TEXTURE_2D, two[0]); glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, 0x80E1, 0x8367, &high); nearest(); quad(0, 32, 16, 48);
+  glBindTexture(GL_TEXTURE_2D, two[1]); glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, 0x8035, &low); nearest(); quad(16, 32, 32, 48);
+  sprintf(line, "opengl: packed %06x %06x", px(8, 40), px(24, 40)); out(line);
+  // as one 16-bit number, 336699 (alpha ff) in four bits each: 369f, bgra 963f, and turned f963. ff0000 with blue's top
+  // bit, 5 bits each: 10000 is 84. 6 bits of green: 100000 is 82
+  static const struct { unsigned short v; GLenum format, type; } six[6] = {{0x369F, GL_RGBA, 0x8033}, {0x963F, 0x80E1, 0x8033}, {0xF963, GL_RGBA, 0x8365},
+    {0xF821, GL_RGBA, 0x8034}, {0xC01F, GL_RGBA, 0x8366}, {0xFC00, GL_RGB, 0x8363}};
+  for (int i = 0; i < 6; i++) { glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, six[i].format, six[i].type, &six[i].v); quad(32, 32, 48, 48); sprintf(line, " %06x", px(40, 40)); out(line); }
+  glDisable(GL_TEXTURE_2D);
+  sprintf(line, ", errors %04x\n", glGetError()); out(line);
+}

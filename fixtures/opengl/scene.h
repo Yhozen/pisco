@@ -32,3 +32,4 @@ void draw_part(void);        // draw.c
 void arb(void);              // arb.c
 void textures(void);         // textures.c
 void records(int mistake);   // records.c
+void glsl(int mistake);             // glsl.c
