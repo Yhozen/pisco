@@ -59,6 +59,12 @@ main menu among them. Its program had 178 such entries, Shadow of the Tomb Raide
 <p><code>fprintf_s</code> writes, and <code>strerror</code> and <code>strerror_s</code> give the texts of Windows' C runtime for its own error numbers.
 <code>strerror</code> gave another system's before. <code>GetFileSecurityW</code> answers for a file: everyone may use it.</p>
 
+<h3>Direct3D 11 keeps one copy of a buffer that is written once <span class="d">2026-12-24</span><span class="tag">PR #553</span></h3>
+<p>A Direct3D 11 buffer of the default kind, such as a game's models, had room for two copies, so that the program could
+write it again while the graphics card reads the old bytes. Most are never written again. They now have one, and get
+the second at the first such write.</p>
+<p>Gothic 1 Remake: Nyras Prologue: 13,602 such buffers take 384 MiB instead of 766, and as much less on the graphics card.</p>
+
 <h3>Small memory regions lie side by side <span class="d">2026-12-24</span><span class="tag">PR #552</span></h3>
 <p>A 64-bit Windows program that takes its memory in blocks of 64 KiB, as Unreal Engine does, used nearly twice as much of
 it: PISCO lost up to 64 KiB between two such blocks, and blocks could not go where a larger one had been. Now they lie
