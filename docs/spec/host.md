@@ -75,7 +75,7 @@ keeps no other from its files.
 | `store_remove` | `void host_store_remove(const char *name, u32 len)` | core | what the app wrote at a path is gone |
 | `store_save` | `void host_store_save(const char *name, u32 len, const void *data, u32 n)` | core | what the app wrote at a path: kept by the host, apart from the image |
 | `store_time` | `s64 host_store_time(u32 index)` | core | when the host stored file `index`, milliseconds since 1970; 0 when it does not know |
-| `win32_input_open` | `void host_win32_input_open(uptr ring)` | core | from word 4, four words an event: kind, a, b, 0. Kinds: 1 key (a: DirectInput scan code, b: down), 2 motion (a: dx, b: dy, in pixels), 3 button (a: 0 left, 1 right, 2 middle, 3 / 4 the side buttons; b: down), 4 wheel (a: 120 a notch, positive away from the user). Node has no page: its ring stays empty. |
+| `win32_input_open` | `void host_win32_input_open(uptr ring)` | core | the ring the page writes its keyboard and mouse to: words [0] events written (by the page), [1] events read (by the app), [2] how many it holds, [3] the pointer the page draws over the picture while it has the mouse (written by the app: 0 for none, else bit 31, y in bits 14 to 27 and x in bits 0 to 13, each in 16384ths of the picture); from word 4, four words an event: kind, a, b, 0. Kinds: 1 key (a: DirectInput scan code, b: down), 2 motion (a: dx, b: dy, in pixels), 3 button (a: 0 left, 1 right, 2 middle, 3 / 4 the side buttons; b: down), 4 wheel (a: 120 a notch, positive away from the user). Node has no page: its ring stays empty |
 
 ## WASI functions
 

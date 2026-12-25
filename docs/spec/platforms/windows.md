@@ -396,6 +396,17 @@ What `base/windows-x64` answers of user32, gdi32 and the DLLs beside them, besid
 - The window manager composes (`DwmIsCompositionEnabled`), at 60 Hz: `DwmFlush` waits for the next refresh, on a virtual
   clock too.
 
+### The pointer
+
+A program that sets a cursor (`SetCursor`) has it over its window while `ShowCursor`'s count is 0 or more, as on Windows.
+A browser hides its own pointer while a page has the mouse, so the page draws one: an arrow, whatever the cursor's shape, at
+the program's cursor. The runtime says where it is in the input ring ([host.md](../host.md), `win32_input_open`, word 3).
+
+- It is drawn in `base/windows-x64` only.
+- No `WM_SETCURSOR` is sent and a class's cursor is not looked at: a program that sets its cursor nowhere else has none.
+- `SetCursor` gives the cursor before. Cursors have no picture: `LoadCursor` gives one handle for all.
+- None is drawn while a DirectInput mouse is held exclusively, or where the cursor is outside the window in front.
+
 ## DLLs and controllers
 
 `GetProcAddress` takes a function's number as well as its name, for the DLLs the base answers for whose numbers it
@@ -461,6 +472,8 @@ by name finds it then. Both give the same Direct3D 11:
   area, at creation and in `ResizeBuffers`.
 - Shaders are DXBC (shader models 4 and 5). An image may carry their translation ([recipe.md](../recipe.md#shaders));
   a host translates the others when the app makes them.
+- A blend, depth, rasterizer or sampler state made again while one of the same description is there is that object, with a
+  reference more.
 - Deferred contexts are refused: `CreateDeferredContext` fails with `E_NOTIMPL` and gives no context.
 
 Direct3D 12 is `base/windows-x64`'s only: on `base/windows-x86` a swap chain is made for a Direct3D 11 device.

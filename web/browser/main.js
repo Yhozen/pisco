@@ -336,6 +336,20 @@ function startWin32Input(addr) {
   addEventListener('mouseup', (e) => { press(button[e.button] ?? 0, false); });
   canvas.addEventListener('wheel', (e) => { if (locked()) { push(4, e.deltaY < 0 ? 120 : -120, 0); e.preventDefault(); } }, { passive: false });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  // the system's pointer, which the runtime says in word 3 (0: none; else y and x in 16384ths of the picture): the
+  // browser hides its own under Pointer Lock, so an arrow is drawn here, over the picture as it is fitted in its box
+  const arrow = document.createElement('div'); arrow.id = 'pointer'; arrow.hidden = true; canvas.after(arrow);
+  arrow.innerHTML = '<svg width="19" height="28" viewBox="0 0 19 28"><path d="M1 1v22l5-5 4 9 4-2-4-8h7z" fill="#fff" stroke="#000" stroke-width="1.5"/></svg>';
+  const point = () => {
+    const p = locked() ? Atomics.load(i32, 3) >>> 0 : 0; arrow.hidden = !p;
+    if (p) {
+      const [fw, fh] = (canvas.dataset.frame || `${canvas.width}x${canvas.height}`).split('x').map(Number), scale = Math.min(canvas.clientWidth / fw, canvas.clientHeight / fh);
+      const x = canvas.offsetLeft + (canvas.clientWidth - fw * scale) / 2 + (p & 16383) / 16384 * fw * scale, y = canvas.offsetTop + (canvas.clientHeight - fh * scale) / 2 + (p >>> 14 & 16383) / 16384 * fh * scale;
+      arrow.style.transform = `translate(${x}px,${y}px)`;
+    }
+    requestAnimationFrame(point);
+  };
+  point();
   // scripted input (window.swKeys) for a title that reads only this ring (a DOS game, rt/dos/irq.c): the same list, as scan codes
   playWin32 = (list) => { for (const [ms, code, , down, label] of list) setTimeout(() => {
     key(code, !!down);

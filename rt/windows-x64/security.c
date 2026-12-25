@@ -1,18 +1,68 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Random numbers as Windows Vista and later give them (bcrypt.dll), and the certificate stores of a PC whose stores are
+// Random numbers as Windows Vista and later give them (bcrypt.dll), the security descriptors a program makes for its own
+// objects (advapi32.dll), and the certificate stores of a PC whose stores are
 // empty (crypt32.dll): every store opens and holds nothing, so a program that wants the system's root certificates gets none.
 #include "../rt.h"
 enum { STATUS_INVALID_HANDLE = (int)0xC0000008u, STATUS_INVALID_PARAMETER = (int)0xC000000Du };
 
 u32 rt_random32(void);   // rt/ucrt.c
 // (algorithm or 0, buffer, bytes, flags): from the base's generator (rt_random32), as RtlGenRandom's. No algorithm needs
-// BCRYPT_USE_SYSTEM_PREFERRED_RNG (2). BCRYPT_RNG_ALG_HANDLE (0x81) is the only one there is: no provider is ever opened
+// BCRYPT_USE_SYSTEM_PREFERRED_RNG (2). An algorithm is BCRYPT_RNG_ALG_HANDLE (0x81) or the provider of "RNG", RNG_PROVIDER
+#define STATUS_NOT_FOUND 0xC0000225u
+enum { RNG_PROVIDER = 0x5E900010 };
+// (&provider, algorithm's name, implementation, flags): "RNG" only, whose provider is one for all
+IMP(bcrypt, BCryptOpenAlgorithmProvider) {
+  if (!ARG(0) || !ARG(1)) { RET((u32)STATUS_INVALID_PARAMETER); return; }
+  char *n = rt_narrow(GWSTR(ARG(1))); int rng = !strcmp(n, "RNG");
+  if (!rng) rt_log("bcrypt: algorithm %s is not answered", n);
+  free(n); M64(ARG(0)) = rng ? RNG_PROVIDER : 0; RET(rng ? 0 : STATUS_NOT_FOUND);
+}
+IMP(bcrypt, BCryptCloseAlgorithmProvider) { RET(ARG(0) == RNG_PROVIDER ? 0 : (u32)STATUS_INVALID_HANDLE); }
 IMP(bcrypt, BCryptGenRandom) {
   u64 p = ARG(1); u32 n = (u32)ARG(2);
-  if (ARG(0) ? ARG(0) != 0x81 : !((u32)ARG(3) & 2)) { RET((u32)STATUS_INVALID_HANDLE); return; }
+  if (ARG(0) ? ARG(0) != 0x81 && ARG(0) != RNG_PROVIDER : !((u32)ARG(3) & 2)) { RET((u32)STATUS_INVALID_HANDLE); return; }
   if (!p && n) { RET((u32)STATUS_INVALID_PARAMETER); return; }
   for (u32 i = 0; i < n; i += 4) { u32 v = rt_random32(); memcpy((void *)GP(p + i), &v, n - i < 4 ? n - i : 4); }
   RET(0);
+}
+
+// ---- security descriptors: made as Windows lays them out, and never looked at: no object here refuses anyone ----
+// a SID: revision 1, the count of its numbers, the authority (6 bytes), the numbers
+IMP(advapi32, AllocateAndInitializeSid) { // (authority, count of 1 to 8, eight numbers, &SID)
+  u32 n = (u8)ARG(1); if (!ARG(0) || !ARG(10) || n < 1 || n > 8) { SET_LAST_ERROR(ARG(0) && ARG(10) ? 1337 : 87); RET(0); return; }   // ERROR_INVALID_SID
+  u8 *s = calloc(1, 8 + 4 * n); s[0] = 1; s[1] = (u8)n; memcpy(s + 2, GP(ARG(0)), 6);
+  for (u32 i = 0; i < n; i++) { u32 v = (u32)ARG(2 + i); memcpy(s + 8 + 4 * i, &v, 4); }
+  M64(ARG(10)) = (uptr)s; RET(1);
+}
+IMP(advapi32, FreeSid) { free((void *)GP(ARG(0))); RET(0); }
+// (descriptor, revision 1): the absolute form, 40 bytes: revision, control (+2), owner (+8), group (+16), audit list (+24), access list (+32)
+IMP(advapi32, InitializeSecurityDescriptor) {
+  if (!ARG(0) || (u32)ARG(1) != 1) { SET_LAST_ERROR(1305); RET(0); return; }   // ERROR_UNKNOWN_REVISION
+  memset((void *)GP(ARG(0)), 0, 40); M8(ARG(0)) = 1; RET(1);
+}
+IMP(advapi32, SetSecurityDescriptorDacl) { // (descriptor, is there a list, the list, was it a default): SE_DACL_PRESENT 4, SE_DACL_DEFAULTED 8
+  u64 d = ARG(0); if (!d || M8(d) != 1) { SET_LAST_ERROR(1305); RET(0); return; }
+  if (M16(d + 2) & 0x8000) { SET_LAST_ERROR(1338); RET(0); return; }   // self-relative: ERROR_INVALID_SECURITY_DESCR
+  M16(d + 2) = (u16)((M16(d + 2) & ~12) | ((u32)ARG(1) ? 4 : 0) | ((u32)ARG(1) && (u32)ARG(3) ? 8 : 0)); M64(d + 32) = (u32)ARG(1) ? ARG(2) : 0; RET(1);
+}
+// (count, EXPLICIT_ACCESS_A *, old list, &new list): the list (8 bytes: revision 2, its bytes, its entries), given to LocalFree. An entry
+// (48 bytes) is the access, GRANT 1, SET 2 or DENY 3, the inheritance (+8), and whom: a SID (form 0 at +28, the pointer at +40). Denied
+// ones come first, then the granted, then the old list's. Names, revoked and audited access are not answered
+IMP(advapi32, SetEntriesInAclA) {
+  u32 n = ARG(1) ? (u32)ARG(0) : 0; u64 e = ARG(1), old = ARG(2); if (!ARG(3)) { RET(87); return; }
+  u32 size = old ? M16(old + 2) : 8, count = old ? M16(old + 4) : 0;
+  for (u32 i = 0; i < n; i++) {
+    u64 x = e + 48 * i; u32 mode = M32(x + 4);
+    if (mode < 1 || mode > 3 || M32(x + 28) || !M64(x + 40)) { rt_log("advapi32: SetEntriesInAcl: mode %u for a trustee of form %u is not answered", mode, M32(x + 28)); RET(87); return; }
+    size += 16 + 4 * M8(M64(x + 40) + 1);
+  }
+  u8 *l = calloc(1, size); u32 at = 8; l[0] = 2; l[2] = (u8)size; l[3] = (u8)(size >> 8); l[4] = (u8)(count + n); l[5] = (u8)((count + n) >> 8);
+  for (int deny = 1; deny >= 0; deny--) for (u32 i = 0; i < n; i++) {
+    u64 x = e + 48 * i, sid = M64(x + 40); if ((M32(x + 4) == 3) != deny) continue;
+    u32 b = 16 + 4 * M8(sid + 1), mask = M32(x); l[at] = (u8)deny; l[at + 1] = (u8)M32(x + 8); l[at + 2] = (u8)b; memcpy(l + at + 4, &mask, 4); memcpy(l + at + 8, GP(sid), b - 8); at += b;
+  }
+  if (old) memcpy(l + at, GP(old + 8), M16(old + 2) - 8u);
+  M64(ARG(3)) = (uptr)l; RET(0);
 }
 
 // ---- stores. A handle is a small number of ours; what a store of a file or of a message would hold cannot be read ----

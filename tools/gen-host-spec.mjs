@@ -92,6 +92,7 @@ const NOTES = {
   store_read: 'the bytes of stored file `index`',
   store_remove: 'what the app wrote at a path is gone',
   store_save: 'what the app wrote at a path: kept by the host, apart from the image',
+  win32_input_open: 'the ring the page writes its keyboard and mouse to: words [0] events written (by the page), [1] events read (by the app), [2] how many it holds, [3] the pointer the page draws over the picture while it has the mouse (written by the app: 0 for none, else bit 31, y in bits 14 to 27 and x in bits 0 to 13, each in 16384ths of the picture); from word 4, four words an event: kind, a, b, 0. Kinds: 1 key (a: DirectInput scan code, b: down), 2 motion (a: dx, b: dy, in pixels), 3 button (a: 0 left, 1 right, 2 middle, 3 / 4 the side buttons; b: down), 4 wheel (a: 120 a notch, positive away from the user). Node has no page: its ring stays empty',
 };
 
 // ---- the host functions: HOST("name") in rt/
