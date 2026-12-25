@@ -51,7 +51,7 @@ keeps no other from its files.
 | `fault` | `void host_fault(u32 kind, u64 addr)` | core | the module stops: a fault of this kind (a table rt/rt.h has) at this address |
 | `frame_dump` | `void host_frame_dump(u32 pixels, u32 width, u32 height, u32 frame)` | atari-2600, atari-800xl, dos, ps5, react-native | a presented frame, for SW_DUMP_RAW |
 | `gpu_open` | `void host_gpu_open(uptr ring)` | core | the GPU back end starts reading this ring (rt/d3d12_cmd.h) |
-| `input_open` | `void host_input_open(uptr block)` | gdk, ps5 | the host writes the first gamepad and the keys held into this block of 32 words: 0 a sequence, odd while the host writes, 1 the number of keys, 2..17 the keys (virtual key \| scan code << 8), 18 gamepad connected, 19 its buttons (GameInputGamepadButtons), 20..25 floats (left trigger, right trigger, left x, left y, right x, right y) |
+| `input_open` | `void host_input_open(uptr block)` | dotnet, gdk, ps5 | ---- the gamepad: the host's input block (rt/gdk/gameinput.c has its layout: 18 connected, 19 buttons, 20..25 floats: the triggers, the left stick, the right one) ---- |
 | `link` | `s32 host_link(const char *name, u32 len, char *buf, u32 cap)` | linux-x64 | A Linux drive has symbolic links and executable bits (docs/spec/image.md#files): the target of the link at a name (its length; -1: not a link), and whether the file at a name is executable (1, 0; -1: the host does not know) |
 | `list` | `u32 host_list(const char *name, u32 len, char *buf, u32 cap)` | linux-x64, core | "name\n" lines, directories end in '/' |
 | `log` | `void host_log(const char *text, u32 len)` | core | a line for the host's log |
@@ -314,6 +314,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_INPUT` | test | a React Native app in Node: a file of input lines (`tap X Y`, `key CODE`, `text ...`) read as it grows |
 | `SW_KEYS` | run | a scripted keyboard: `[[ms, code, keyCode, down], ...]` on the virtual clock |
 | `SW_MAX_FRAMES` | run | PS5: end the run after this many flips |
+| `SW_MONO_LOG` | debug | a .NET app: the level of Mono's own log (`error`, `warning`, `info`, `debug`), which goes to the run's |
 | `SW_NO_CARGO` | tool | pisco: do not build the lifter first |
 | `SW_OPL_LOG` | debug | a DOS app: the OPL3's register writes from the first note on (rt/dos/opl.c) |
 | `SW_PACE` | run | `off`: a present does not wait for the next 60 Hz frame (DXGI with an interval, the PS5) or the display's refresh (Direct3D 9 with an interval, a recipe's `[quirks] vsync = "forced"`) |

@@ -317,7 +317,7 @@ fn zip_time(z: &[u8], o: usize) -> u64 {
 /// Returns each file's modification time (zip_time), by its path below `to`. The archive is read where it is: its
 /// central directory, then each entry (one file's bytes in memory at a time, not the archive's). Zip64 (an archive or
 /// an entry of 4 GiB and more) is refused.
-fn unzip(src: &Path, root: Option<&str>, only: &[String], to: &Path) -> R<Vec<(String, u64)>> { unzip_as(src, root, only, false, to) }
+pub fn unzip(src: &Path, root: Option<&str>, only: &[String], to: &Path) -> R<Vec<(String, u64)>> { unzip_as(src, root, only, false, to) }
 /// With `files`, `only` are files alone, found without regard to case (a cab step's, as in a cabinet)
 fn unzip_as(src: &Path, root: Option<&str>, only: &[String], files: bool, to: &Path) -> R<Vec<(String, u64)>> {
     use std::io::{Read, Seek, SeekFrom};
@@ -1048,6 +1048,7 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
     let exe_guest = recipe::drive_path(&r.exe)?;
     let exe = ex.files.iter().find(|(g, _)| g.eq_ignore_ascii_case(&exe_guest)).map(|x| x.1.clone()).ok_or(format!("{}: not among the installer's files", r.exe))?;
     if base.os == "react-native" { return react_native(root, &r, &base, &t, &cache, &out, &ex, &game, &tree, tree_files, &sha, &exe, start, run).map(Some); }
+    if base.os == "dotnet" { return dotnet(root, &r, &base, &t, &cache, &out, &ex, &game, &tree, tree_files, &sha, &exe, start, run).map(Some); }
     if end_of(run, Phase::Prepare, stop)? { return Ok(None); }
 
     // 2. lifted: the exe, or every program of a Linux app (each ELF among its files: execve starts them; the same
@@ -1373,26 +1374,35 @@ fn react_native(root: &Path, r: &Recipe, base: &Base, t: &Tools, cache: &Path, o
         say(&format!("link: {} objects and Hermes", objs.len()));
     }
 
-    // the image: the base's layer, the app's files, the module
+    let base_tree = base_layer(root, base, &Census::new(root, base, &[], &[])?)?;
+    unlifted_image(r, base, &base_tree, cache, out, game, tree, tree_files, sha, ex, &wasm, pack,
+        json!({ "hermes": hermes_id.trim_start_matches("hermes "), "clang": t.clang_version, "runtime_opt": base.opt }), start)
+}
+
+/// The image of an app none of which is lifted (React Native's, .NET's): the base's layer, the app's files, the module
+#[allow(clippy::too_many_arguments)]
+fn unlifted_image(r: &Recipe, base: &Base, base_tree: &Tree, cache: &Path, out: &Path, game: &Tree, tree: &str, tree_files: usize, sha: &str, ex: &Extracted,
+                  wasm: &Path, pack: crate::events::Step, build: serde_json::Value, start: Instant) -> R<String> {
     let local = !r.inputs.iter().all(|i| matches!(i.pin, Pin::BuiltBy(_)));
     let tmp_out = tmp_name(out);
     let lay = Layout::create(&tmp_out)?;
-    let base_tree = base_layer(root, base, &Census::new(root, base, &[], &[])?)?;
-    let base_blob = file_layer(&lay, &base_tree, cache, out, &[(ROLE, "base"), (TITLE, &base.reference())], None)?;
+    let base_blob = file_layer(&lay, base_tree, cache, out, &[(ROLE, "base"), (TITLE, &base.reference())], None)?;
     let own = |role: &'static str, title: String| -> Vec<(&'static str, String)> { let mut a = vec![(ROLE, role.to_string()), (TITLE, title)]; if local { a.push((LOCAL, "true".into())); } a };
     let put = |media: &str, data: &[u8], a: Vec<(&'static str, String)>| { let v: Vec<(&str, &str)> = a.iter().map(|(k, v)| (*k, v.as_str())).collect(); lay.put(media, data, &v) };
     let app = { let a = own("app", r.name.clone()); let v: Vec<(&str, &str)> = a.iter().map(|(k, v)| (*k, v.as_str())).collect(); file_layer(&lay, game, cache, out, &v, None)? };
-    let module = put(MODULE, &io(std::fs::read(&wasm), &wasm)?, own("module", "app.wasm".into()))?;
+    let module = put(MODULE, &io(std::fs::read(wasm), wasm)?, own("module", "app.wasm".into()))?;
+    let mut run = json!({ "exe": r.exe, "args": r.args });
+    if let Some(d) = &r.display { run["display"] = json!(d); }
     let config = json!({
         "schema": 1, "name": r.name, "platform": r.platform, "abi": oci::ABI,
         "about": { "display_name": r.display_name, "version": r.version, "revision": r.revision },
         "architecture": base.architecture, "os": base.os, "base": base.reference(),
         "tree": { "digest": format!("sha256:{tree}"), "files": tree_files },
-        "run": { "exe": r.exe, "args": r.args },
+        "run": run,
         "guest": null, "cpu": { "features": [] }, "dll": {}, "libraries": [], "registry": [], "imports": [],
         "permissions": if r.network { json!({ "network": true }) } else { serde_json::Value::Null },
         "source": { "sha256": sha, "extract": r.source.extract, "added": ex.added },
-        "build": { "hermes": hermes_id.trim_start_matches("hermes "), "clang": t.clang_version, "runtime_opt": base.opt },
+        "build": build,
     });
     let cfg = lay.put_json(oci::CONFIG, &config, &[])?;
     let manifest = json!({ "schemaVersion": 2, "mediaType": oci::MANIFEST, "artifactType": oci::ARTIFACT, "config": cfg.descriptor(),
@@ -1411,6 +1421,79 @@ fn react_native(root: &Path, r: &Recipe, base: &Base, t: &Tools, cache: &Path, o
     if crate::events::json() { crate::events::emit(json!({ "event": "built", "app": r.name, "image": out, "manifest": format!("sha256:{digest}"), "seconds": (start.elapsed().as_secs_f64() * 10.0).round() / 10.0 })); }
     else { println!("sha256:{digest}"); }
     Ok(digest)
+}
+
+/// A .NET Framework app (base/dotnet, docs/dotnet.md): nothing of it is lifted. Its module is the base's runtime, the
+/// same for every app of the base: Mono's interpreter as Microsoft builds it for WASI, and rt/dotnet (what .NET's own
+/// libraries and the app P/Invoke). The app is its files, assemblies among them; the framework's own are in the base's
+/// layer, in C:\\dotnet.
+#[allow(clippy::too_many_arguments)]
+fn dotnet(root: &Path, r: &Recipe, base: &Base, t: &Tools, cache: &Path, out: &Path, ex: &Extracted, game: &Tree, tree: &str, tree_files: usize,
+          sha: &str, exe: &Path, start: Instant, run: &dyn Runner) -> R<String> {
+    if !is_assembly(&io(std::fs::read(exe), exe)?) { return Err(format!("[run] exe = \"{}\": not a .NET assembly of IL only (docs/spec/platforms/dotnet.md)", r.exe)); }
+    let pkg = crate::toolchain::mono(root)?;
+    let (native, managed) = (pkg.join("runtimes/wasi-wasm/native"), pkg.join("runtimes/wasi-wasm/lib/net8.0"));
+    let system = crate::events::step("system", json!({ "base": base.reference(), "libraries": [] }));
+    let t3 = Instant::now();
+    let deps = rt_deps(root)?;
+    // One thread: Mono's build for WASI is for wasm32-wasip1, whose errno is a plain variable. The objects are for that
+    // C library; atomics stay, for the rings the host's threads read
+    let mut target: Vec<String> = TARGET.iter().map(|s| s.to_string()).collect(); target[0] = "--target=wasm32-wasip1".into();
+    let mut c_flags = target.clone();
+    c_flags.extend(cflags(t, cache, &base.opt, 32, &base.os).into_iter().skip(TARGET.len()));
+    c_flags.extend(["-std=gnu23", "-mllvm", "-wasm-use-legacy-eh=false", "-D_Thread_local=", "-D__thread=", "-D_WASI_EMULATED_PROCESS_CLOCKS", "-D_WASI_EMULATED_SIGNAL", "-D_WASI_EMULATED_MMAN"].map(String::from));
+    c_flags.extend([format!("-I{}", native.join("include/mono-2.0").display()), format!("-ffile-prefix-map={}=/mono", pkg.display())]);
+    let libs: Vec<PathBuf> = ["component-debugger-stub-static", "component-diagnostics_tracing-stub-static", "component-hot_reload-stub-static", "component-marshal-ilgen-static", "ee-interp", "icall-table", "sgen-2.0", "wasm-simd"]
+        .iter().map(|l| native.join(if *l == "sgen-2.0" { "libmonosgen-2.0.a".to_string() } else { format!("libmono-{l}.a") })).collect();
+    let mono_id = format!("mono {}", crate::toolchain::tool(root, "mono")?.version);
+    let items = base.sources.iter().map(|s| { let p = root.join(s); let c = std::fs::read(&p).map(|d| oci::sha256(&d)).unwrap_or_default(); (s.clone(), p, format!("source {s} {c}\ndeps {deps}\n{mono_id}")) }).collect();
+    let (objs, n) = compile_cached(t, cache, "rt", items, &c_flags, Some(&system), run)?;
+    say(&format!("runtime: {} sources, {n} compiled ({:.1} s)", base.sources.len(), t3.elapsed().as_secs_f64()));
+    if n == 0 { system.cached(); } else { system.done(); }
+
+    // the module. Mono's objects do not say they have atomics, and the memory is shared with the host's threads:
+    // --no-check-features; no thread of the module's own runs them. Mono finds its stack between the data's end and
+    // the heap's start: --no-stack-first
+    let pack = crate::events::step("pack", json!({}));
+    let tail: Vec<String> = ["-lsetjmp", "-lwasi-emulated-mman", "-lwasi-emulated-signal", "-lwasi-emulated-process-clocks", "-lwasi-emulated-getpid",
+        "-Wl,--strip-debug,--no-check-features", "-Wl,--import-memory,--shared-memory,--initial-memory=134217728,--max-memory=4294967296,--export=rt_last_pc,--no-stack-first,-z,stack-size=8388608", "-Wl,--export=__heap_base"]
+        .iter().map(|s| s.to_string()).collect();
+    let mut key = format!("link dotnet 1 (as app.wasm)\nclang {}\nflags {} {}\n", t.clang_version, target.join(" "), tail.join(" "));
+    for o in objs.iter().chain(&libs) { key.push_str(&format!("{}\n", oci::sha256(&io(std::fs::read(o), o)?))); }
+    let wasm = cache.join("link").join(format!("{}.wasm", oci::sha256(key.as_bytes())));
+    if wasm.is_file() { say("link: cached"); } else {
+        io(std::fs::create_dir_all(cache.join("link")), cache)?;
+        let tmp = tmp_name(&wasm); let _ = std::fs::remove_dir_all(&tmp); io(std::fs::create_dir_all(&tmp), &tmp)?;
+        let o = run.run(Job::new("clang", &t.clang.with_file_name("clang++"), "app.wasm").args(&target).args(&objs).args(&libs).arg("-o").arg(tmp.join("app.wasm")).args(&tail))?;
+        if !o.ok { return Err(format!("link failed: {}", String::from_utf8_lossy(&o.stderr).lines().take(12).collect::<Vec<_>>().join("\n"))); }
+        io(std::fs::rename(tmp.join("app.wasm"), &wasm), &wasm)?;
+        let _ = std::fs::remove_dir_all(&tmp);
+        say(&format!("link: {} objects and Mono", objs.len()));
+    }
+    let mut base_tree = base_layer(root, base, &Census::new(root, base, &[], &[])?)?;
+    base_tree.dir("dotnet");
+    let (mut fs, mut ds) = (Vec::new(), Vec::new()); walk(&managed, "", &mut fs, &mut ds)?;
+    fs.push(("System.Private.CoreLib.dll".into(), native.join("System.Private.CoreLib.dll")));
+    let hashing = "System.Security.Cryptography.dll"; fs.retain(|(n, _)| n != hashing); fs.push((hashing.into(), crate::toolchain::mono_linux(root)?.join(hashing)));
+    for (f, note) in [("LICENSE.TXT", "LICENSE.TXT"), ("THIRD-PARTY-NOTICES.TXT", "THIRD-PARTY-NOTICES.TXT")] { fs.push((f.into(), pkg.join(note))); }
+    fs.sort();
+    for (n, h) in fs { if n.ends_with(".dll") || n.ends_with(".TXT") { base_tree.file(&format!("dotnet/{n}"), io(std::fs::read(&h), &h)?); } }
+    unlifted_image(r, base, &base_tree, cache, out, game, tree, tree_files, sha, ex, &wasm, pack,
+        json!({ "mono": mono_id.trim_start_matches("mono "), "clang": t.clang_version, "runtime_opt": base.opt }), start)
+}
+/// Whether a PE file is a .NET assembly with no machine code: it has a CLI header, whose flags say ILONLY
+fn is_assembly(b: &[u8]) -> bool {
+    let u32at = |at: usize| b.get(at..at + 4).map(|x| u32::from_le_bytes(x.try_into().unwrap()) as usize);
+    let u16at = |at: usize| b.get(at..at + 2).map(|x| u16::from_le_bytes(x.try_into().unwrap()) as usize);
+    (|| {
+        let pe = u32at(0x3C)?; if b.get(pe..pe + 4)? != b"PE\0\0" { return None; }
+        let (sections, opt) = (u16at(pe + 6)?, pe + 24);
+        let dirs = opt + if u16at(opt)? == 0x20B { 112 } else { 96 };
+        let cli = u32at(dirs + 14 * 8)?; if cli == 0 { return None; }
+        let table = opt + u16at(pe + 20)?;
+        let at = (0..sections).find_map(|i| { let s = table + 40 * i; let (size, rva, raw) = (u32at(s + 16)?, u32at(s + 12)?, u32at(s + 20)?); (cli >= rva && cli < rva + size).then_some(raw + cli - rva) })?;
+        Some(u32at(at + 16)? & 1 != 0)
+    })().unwrap_or(false)
 }
 
 /// [shaders] translate: the app's files below each place it names (an engine's shader cache), every shader container
