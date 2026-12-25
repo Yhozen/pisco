@@ -336,6 +336,7 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
             // (a name that ends in "/" is a folder, everything below it)
             if f.strip_suffix('/').unwrap_or(f).split('/').any(|p| p.is_empty() || p == "." || p == "..") { return Err(format!("{at}: input {id}: files: \"{f}\" is not a path below the folder")); }
             if files.iter().flatten().take(n).any(|o| o.eq_ignore_ascii_case(f)) { return Err(format!("{at}: input {id}: files: {f} is named twice")); }
+            if let Some(o) = files.iter().flatten().find(|o| o.ends_with('/') && f.len() > o.len() && f.get(..o.len()).is_some_and(|p| p.eq_ignore_ascii_case(o))) { return Err(format!("{at}: input {id}: files: {f} is below {o}, which is named too")); }
         }
         if files.is_some() && kind != "folder" { return Err(format!("{at}: input {id}: files are for a folder input (kind = \"folder\")")); }
         let pins = ["sha256", "built_by", "unpinned"].iter().filter(|k| i.contains_key(**k)).count();
@@ -472,7 +473,7 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
         args: strs(run, "args")?.unwrap_or_default(),
         cwd: match run.get("cwd") {
             None => None,
-            Some(Value::String(d)) if d.starts_with("C:\\") && !d[3..].split('\\').any(|p| p.is_empty() || p == "." || p == "..") => Some(d.clone()),
+            Some(Value::String(d)) if d.starts_with("C:\\") && !d.contains('/') && !d[3..].split('\\').any(|p| p.is_empty() || p == "." || p == "..") => Some(d.clone()),
             Some(_) => return Err(format!("{at}: run.cwd: a folder of C:, as 'C:\\Games\\X'")),
         },
         cpu, processors, dll, files,

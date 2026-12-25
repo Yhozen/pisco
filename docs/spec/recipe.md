@@ -76,7 +76,7 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 | `input.id` | string | yes | how steps and the command line name it: lower-case letters, digits and `-` |
 | `input.kind` | string | no | `file` (the default) or `folder` |
 | `input.file` | string | yes | where a builder looks for it unless told: a name or path, from the recipe's folder |
-| `input.files` | list of strings | no | a folder input: only these files of it, each a path below it (none twice), found without regard to case; what is hashed and placed has these names, not the folder's. A name that ends in `/` is a folder: every file below it, by its own path from there (for the first step's input; a `copy` step takes files only). Without `files`, all of the folder |
+| `input.files` | list of strings | no | a folder input: only these files of it, each a path below it (none twice, and none below a folder that is named too), found without regard to case; what is hashed and placed has these names, not the folder's. A name that ends in `/` is a folder: every file below it, by its own path from there; two of them whose names differ in case only are refused (for the first step's input; a `copy` step takes files only). Without `files`, all of the folder |
 | `input.sha256` | string, or list of strings | one of three | the input's sha256 (a folder's: its tree digest), or several accepted ones |
 | `input.built_by` | string | one of three | the input is made on the builder's machine by this script of the repository (its bytes depend on the compiler) |
 | `input.unpinned` | string | one of three | the input is not pinned, and why (any version of a redistributable) |

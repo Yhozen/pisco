@@ -59,7 +59,8 @@
       "properties": {
         "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
         "extract": { "enum": ["innosetup", "zip", "wise", "installshield-setup", "file", "folder"] },
-        "added": { "type": "array", "items": { "type": "string" } }
+        "added": { "type": "array", "items": { "type": "string" } },
+        "inputs": { "type": "object", "additionalProperties": { "type": "string", "pattern": "^[0-9a-f]{64}$" } }
       }
     },
     "guest": {

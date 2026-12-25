@@ -75,7 +75,10 @@ fn selected<'a>(dir: &Path, names: &[String], fs: &'a [(String, PathBuf)]) -> R<
         if n.ends_with('/') {
             let mut below: Vec<_> = fs.iter().filter(|(r, _)| r.get(..n.len()).is_some_and(|p| p.eq_ignore_ascii_case(n))).map(|f| (format!("{n}{}", &f.0[n.len()..]), f)).collect();
             if below.is_empty() { return Err(format!("{}: has no file in {n}", dir.display())); }
-            below.sort_by(|a, b| a.0.cmp(&b.0)); out.extend(below);
+            below.sort_by(|a, b| a.0.cmp(&b.0));
+            let mut seen = BTreeMap::new();   // (a disk that tells case apart may hold both; Windows' has one of them)
+            for (r, _) in &below { if let Some(o) = seen.insert(r.to_ascii_lowercase(), r) { return Err(format!("{}: {o} and {r} are one name on Windows", dir.display())); } }
+            out.extend(below);
         } else { out.push((n.clone(), fs.iter().find(|(r, _)| r == n).or_else(|| fs.iter().find(|(r, _)| r.eq_ignore_ascii_case(n))).ok_or(format!("{}: has no {n}", dir.display()))?)); }
     }
     Ok(out)
@@ -1036,7 +1039,11 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
     let beside = beside_files(&r.primary, &src, o.keep_inputs)?;
     check.done();
     if o.keep_inputs && !r.primary.folder && matches!(r.primary.pin, Pin::Sha256(_)) { keep_input(&src, &sha)?; }
-    let mut ex = extract(&r, &src, &beside, &sha, &cache, &cab_inputs(&r, o, run)?)?;
+    let with = cab_inputs(&r, o, run)?;
+    // the inputs `cab` steps read, by their ids: the image says which bytes they were (config's source.inputs)
+    let mut second = BTreeMap::new();
+    for id in r.source.cabs.iter().filter_map(|c| c.input.as_ref()) { if let Some(p) = bound(&with, id) { second.insert(id.clone(), crate::toolchain::sha256_file(p)?); } }
+    let mut ex = extract(&r, &src, &beside, &sha, &cache, &with)?;
     if let Some(c) = &o.compare { compare(&ex, c)?; }
     // [files]: settings a setup step would write, put in the app's files (a file the installer has is replaced)
     for (place, text) in &r.files {
@@ -1252,6 +1259,7 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
     if high_heap { config["build"]["high_heap"] = json!(true); }
     // (the library `steam`: the app the host asks the local Steam client about; said only for such an image)
     if let Some(d) = &r.cwd { config["run"]["cwd"] = json!(d); }
+    if !second.is_empty() { config["source"]["inputs"] = json!(second); }
     if let Some(a) = r.steam_app { config["run"]["steam_app"] = json!(a); }
     let cfg = lay.put_json(oci::CONFIG, &config, &[])?;
     let mut descs: Vec<_> = layers.iter().map(|b| b.descriptor()).collect();
@@ -1597,6 +1605,11 @@ exe = 'C:\Game\Game.exe'
         let was = super::folder_digest(&src, Some(&whole), false).unwrap();
         std::fs::write(src.join("Base/new.dat"), "new").unwrap(); assert_ne!(was, super::folder_digest(&src, Some(&whole), false).unwrap());
         std::fs::remove_file(src.join("Base/new.dat")).unwrap(); assert_eq!(was, super::folder_digest(&src, Some(&whole), false).unwrap());
+        assert!(folder_recipe(&d, r#"["Base/", 'base\pak.dat']"#).err().unwrap().contains("is below Base/, which is named too"));
+        assert!(folder_recipe(&d, r#"["Base/", "baser/x.dat"]"#).is_ok());
+        // two files whose names differ in case only (made up here: this disk may not hold both)
+        let mut two = fs.clone(); two.push(("BASE/pak.DAT".into(), src.join("Base/Pak.dat")));
+        assert!(super::selected(&src, &whole, &two).unwrap_err().contains("are one name on Windows"));
         assert!(super::folder_digest(&src, Some(&["maps/".to_string()]), false).unwrap_err().contains("has no file in maps/"));
         // the extraction's links are still the folder's files: it is not made again
         let made = std::fs::metadata(&ex.dir).unwrap().ino();
