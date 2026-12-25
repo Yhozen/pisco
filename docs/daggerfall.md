@@ -59,6 +59,8 @@ province, race, gender, class, name, face, stats, skills, reflexes, then the int
   - The lighting routines are patched, then copied to the heap, once for each light. A `rep movs` from a lifted
     function's first byte is noted. A call into the copy runs the original's lifted code, with its fields read from
     the copy.
+  - A written byte that is no such field is compared, where the instruction runs, with the byte that was lifted; the app
+    stops when it is another. This came with NAM and has not been run on Daggerfall yet.
 - **Overlapping instructions.** Watcom's `test ax, imm` hides a `mov edi, ecx` that a jump reaches. Falling into an
   instruction that is already lifted goes to its label.
 - **Calls that are jumps.** The span loop "calls" a sentinel whose code discards the call's return address and the

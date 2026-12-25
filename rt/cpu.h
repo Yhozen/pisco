@@ -186,6 +186,7 @@ extern int dos_if;     // the interrupt flag: cli, sti, and pushfd and popfd
 #ifndef DOS_RING
 #define DOS_RING 0
 #endif
+u32 dos_ss_esp(struct Cpu *c, u32 esp); void dos_ss_alone(struct Cpu *c, u32 ip);   // a stack in a selector (rt/dos/seg.c)
 #define DOS_POPF_IF(t) ((void)(DOS_RING || (dos_if = (t) >> 9 & 1)))
 void dos_poll(struct Cpu *c);
 void dos_ret_int(Cpu *c, u32 stub); void dos_iret(Cpu *c); void dos_divide_error(Cpu *c, u32 ip, u32 next); int dos_is_stub(u32 a); void dos_stub(Cpu *c, u32 a);

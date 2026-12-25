@@ -2095,6 +2095,8 @@ fn patched_field(a: u64, size: u64, bits: usize) -> String {
     let load = match size { 1 => format!("(s8)M8((u32)(0x{a:x} + {d}))"), 2 => format!("(s16)M16((u32)(0x{a:x} + {d}))"), _ => format!("(s32)M32((u32)(0x{a:x} + {d}))") };
     format!("(u{bits})(s{w})({load})", w = bits.max(8 * size as usize))
 }
+/// A written byte as it is where the instruction runs: in the copy of a routine or a driver, that one's (patched_field)
+fn patched_byte(a: u64) -> String { format!("(u8){}", patched_field(a, 1, 8)) }
 /// A DOS app's call: when the callee returned somewhere else, with this call's frame gone from the stack (a "call"
 /// that is a jump out of a loop, its return address and the loop's pushes discarded: Daggerfall's 0x22a949), this
 /// function is done too (its own return already happened in the guest): it returns, and its caller checks the same
@@ -2896,6 +2898,8 @@ impl Emit<'_> {
             M::Pushfd => "{u32 t=eflags_get(c,&f);PUSH32(t);}".into(),
             M::Popfd => "{u32 t=POP32();eflags_set(c,&f,t);}".into(),
             // their 16-bit forms: the low half, which has all the function's flags and NT; popf leaves AC and ID as they were
+            M::Pushf if self.img.dos => "{u32 t=(eflags_get(c,&f)&~0x200u)|(dos_if?0x200u:0);PUSH16(t);}".into(),
+            M::Popf if self.img.dos => "{u32 t=POP16();eflags_set(c,&f,t|(c->eflags&0xFFFF0000u));DOS_POPF_IF(t);}".into(),
             M::Pushf => "{u32 t=eflags_get(c,&f);PUSH16(t);}".into(),
             M::Popf => "{u32 t=POP16();eflags_set(c,&f,t|(c->eflags&0xFFFF0000u));}".into(),
             // ---- loops on ECX ----
@@ -3115,8 +3119,7 @@ impl Emit<'_> {
             // a DOS program's code that it writes over (an immediate, a displacement: dos.rs): those fields from memory;
             // another byte of it: each instruction the program makes of this one, by the byte it wrote (dos::variants)
             let mut patch = [0u64; 4];
-            let mut others = Vec::new();
-            let mut unknown = false;
+            let mut linked: Vec<u8> = Vec::new();   // the instruction's bytes, when the program writes one of them
             if self.img.dos && self.img.patched.range(ip..i.next_ip()).next().is_some() {
                 if let Some((a, d, _)) = self.img.sections.iter().find(|(a, d, _)| ip >= *a && ip < *a + d.len() as u64) {
                     let bytes = &d[(ip - a) as usize..];
@@ -3126,46 +3129,38 @@ impl Emit<'_> {
                     let hit = |o: usize, n: usize| n > 0 && self.img.patched.range(ip + o as u64..ip + (o + n) as u64).next().is_some();
                     if co.has_displacement() && hit(co.displacement_offset(), co.displacement_size()) { patch[0] = ip + co.displacement_offset() as u64; patch[1] = co.displacement_size() as u64; }
                     if co.has_immediate() && hit(co.immediate_offset(), co.immediate_size()) { patch[2] = ip + co.immediate_offset() as u64; patch[3] = co.immediate_size() as u64; }
-                    let field = |k: usize| (co.has_displacement() && (co.displacement_offset()..co.displacement_offset() + co.displacement_size()).contains(&k))
-                        || (co.has_immediate() && (co.immediate_offset()..co.immediate_offset() + co.immediate_size()).contains(&k));
-                    match dos::variants(&self.img.patched, i, &bytes[..i.len()], &field) {
-                        Some(v) => others = v,
-                        None => { unknown = true; eprintln!("dos: the code at 0x{ip:x} ({i}) is written over, not in a displacement or an immediate"); }
-                    }
+                    linked = bytes[..i.len()].to_vec();
                 }
             }
             PATCH.with(|p| p.set(patch));
             let mut body = self.insn(i, f, entries, entry);
-            // (a field the instruction's own case took as it was linked: said here, and it stops the app)
-            if [patch[0], patch[2]].iter().any(|&a| a != 0 && !body.contains(&format!("0x{a:x} + "))) {
-                eprintln!("dos: the code at 0x{ip:x} ({i}) is written over, in a field its translation does not read");
-                body = format!("rt_trap(0x{ip:x});{body}");
-            }
-            if !others.is_empty() {
-                // (what is neither the code as it was linked nor one of the variants stops the app)
-                let when = |w: &[(u64, u8)]| w.iter().map(|(a, v)| format!("M8((u32)(0x{a:x} + dos_code_delta))==0x{v:x}")).collect::<Vec<_>>().join("&&");
-                let first: Vec<(u64, u8)> = others[0].0.iter().map(|&(a, _)| { let (b, d, _) = self.img.sections.iter().find(|(b, d, _)| a >= *b && a < *b + d.len() as u64).unwrap(); (a, d[(a - b) as usize]) }).collect();
-                let mut s = format!("if({}){{{body}}}", when(&first));
-                for (w, j) in &others { let b = self.insn(j, f, entries, entry); write!(s, "else if({}){{{b}}}", when(w)).unwrap(); }
-                body = format!("{s}else rt_trap(0x{ip:x});");
-            } else if unknown {
-                // (the bytes as they were linked run as lifted; written over, they stop the app)
-                let (a, d, _) = self.img.sections.iter().find(|(a, d, _)| ip >= *a && ip < *a + d.len() as u64).unwrap();
-                let field = |k: u64| (patch[1] > 0 && k >= patch[0] && k < patch[0] + patch[1]) || (patch[3] > 0 && k >= patch[2] && k < patch[2] + patch[3]);
-                let same: Vec<String> = (ip..i.next_ip()).filter(|&k| self.img.patched.contains(&k) && !field(k)).map(|k| format!("M8(0x{k:x})!=0x{:x}", d[(k - a) as usize])).collect();
-                if !same.is_empty() { body = format!("if({})rt_trap(0x{ip:x});{body}", same.join("||")); }
+            let mut guard = String::new();   // what stops the app where the program wrote what was not lifted
+            if !linked.is_empty() {
+                // the written bytes the C does not read: all but the fields it has from memory (a jump's distance is a
+                // field it does not read)
+                let reads = |body: &str, a: u64| a != 0 && body.contains(&format!("0x{a:x} + "));
+                let read = [(reads(&body, patch[0]), patch[0], patch[1]), (reads(&body, patch[2]), patch[2], patch[3])];
+                let at: Vec<usize> = (0..linked.len()).filter(|&k| { let a = ip + k as u64; self.img.patched.contains(&a) && !read.iter().any(|&(r, b, n)| r && a >= b && a < b + n) }).collect();
+                let when = |w: &[(u64, u8)]| w.iter().map(|&(a, v)| format!("{}==0x{v:x}", patched_byte(a))).collect::<Vec<_>>().join("&&");
+                if !at.is_empty() {
+                    let was = when(&at.iter().map(|&k| (ip + k as u64, linked[k])).collect::<Vec<_>>());
+                    let mut others = dos::variants(i, &linked, &at).into_iter().map(|(w, j)| (w, self.insn(&j, f, entries, entry))).collect::<Vec<_>>();
+                    others.retain(|(_, b)| read.iter().all(|&(r, a, _)| !r || reads(b, a)));
+                    if others.is_empty() {
+                        eprintln!("dos: the code at 0x{ip:x} ({i}) is written over, not in a field its translation reads: it runs as it was linked, and stops the app when it is not");
+                        guard = format!("if(!({was}))rt_trap(0x{ip:x});");
+                    } else {
+                        let mut s = format!("if({was}){{{body}}}");
+                        for (w, b) in &others { write!(s, "else if({}){{{b}}}", when(w)).unwrap(); }
+                        body = format!("{s}else rt_trap(0x{ip:x});");
+                    }
+                }
             }
             PATCH.with(|p| p.set([0; 4]));
-            // (ESP loaded right after SS: that stack's base, dos::SS_BASE)
-            if self.img.dos && i.mnemonic() == Mnemonic::Mov && i.op0_register() == Register::ESP
-                && f.insns.range(..ip).next_back().is_some_and(|(_, p)| p.next_ip() == ip && p.mnemonic() == Mnemonic::Mov && p.op0_register() == Register::SS) {
-                body.push_str(dos::SS_BASE);
+            if self.img.dos {
+                body.push_str(&dos::stack_load(f.insns.range(..ip).next_back().map(|(_, p)| p), i, f.insns.range(ip + 1..).next().map(|(_, n)| n)));
             }
             if i.rflags_modified() != 0 && self.lazy.is_none_or(|l| l.ip != ip) { self.lazy = None; }
-            // (a return the program may have written over this instruction: dos.rs)
-            if self.img.dos && self.img.patched.contains(&(ip | 1 << 63)) {
-                body = format!("if(M8((u32)(0x{ip:x} + dos_code_delta))==0xC3){{u32 t_=M32(R[RSP]);R[RSP]=(u32)(R[RSP]+4);c->eflags=eflags_get(c,&f);dos_ret(c,t_);return;}}{body}");
-            }
             // a DOS program's divide error goes to its exception handler (Daggerfall's skips the instruction with EAX
             // and EDX 0: its faction simulation divides by zero)
             if self.img.dos && matches!(i.mnemonic(), Mnemonic::Div | Mnemonic::Idiv) {
@@ -3174,6 +3169,11 @@ impl Emit<'_> {
                     body.replace_range(k..k + trap.len(), &format!("{{dos_divide_error(c,0x{:x}u,0x{:x}u);}}else{{", i.ip(), i.next_ip()));
                     body.insert(body.len() - 1, '}');
                 }
+            }
+            if !guard.is_empty() { body.insert_str(0, &guard); }
+            // (a return the program may have written over this instruction: dos.rs)
+            if self.img.dos && self.img.patched.contains(&(ip | 1 << 63)) {
+                body = format!("if(M8((u32)(0x{ip:x} + dos_code_delta))==0xC3){{u32 t_=M32(R[RSP]);R[RSP]=(u32)(R[RSP]+4);c->eflags=eflags_get(c,&f);dos_ret(c,t_);return;}}{body}");
             }
             // a DOS app: its interrupts (the timer, the keyboard) are taken on each jump back (rt/dos/irq.c), where a
             // loop waiting for a tick the handler counts goes round

@@ -1,7 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Build and run small LE programs. Two must carry CF into a separate lifted entry. The third writes over its own code
-# as the Build engine and Apogee's sound library do; it ends with 42, or with the number of the check that failed.
+# as the Build engine and Apogee's sound library do; it ends with 42, or with the number of the check that failed. The
+# others make an instruction the lifter did not lift: each must stop where it is, and not run what was linked.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
@@ -14,7 +15,7 @@ import sys
 
 out = Path(sys.argv[1])
 header = 0x40
-data = 0x200
+data = 0x400
 image = bytearray(data)
 image[:2] = b"MZ"
 struct.pack_into("<I", image, 0x3C, header)
@@ -38,7 +39,9 @@ for name, entry in {
     struct.pack_into("<I", image, header + 0x2C, len(code))
     (out / (name + ".exe")).write_bytes(image + code)
 
-# The program below: bytes in hex, `name:` a label, `<name+n>` its address (with a fixup), `>name` a 32-bit distance.
+# The programs below: bytes in hex, `name:` a label, `<name+n>` its address (with a fixup), `>name` a 32-bit distance.
+selector = '''31c0 b901000000 cd31 89c6 89c3 b807000000 b911000000 ba00080000 cd31 b808000000 31c9 baff0f0000 cd31 89e7 8cd1'''
+end = " bd2a000000 fail: 89e8 b44c cd21 data: 5a000000 save: 0000000000000000"
 source = '''
   bd01000000                          ; 1: a double shift's count is written (the engine's flat sprites)
   c605<count>08 b811000000 ba000000ab 0fa4d0 count: 04 3dab110000 0f85>fail
@@ -50,38 +53,57 @@ source = '''
   b202 c0e204 31c0 8ac2 05<cases> ffe0 align: cases: CASES after: 80f902 0f85>fail
   bd05000000                          ; 5: pushfd and popfd keep the interrupt flag
   fb 9c fa 9d 9c 58 a900020000 0f84>fail fa 9c 58 a900020000 0f85>fail fb
-  bd06000000                          ; 6: a stack in a selector with a base
-  31c0 b901000000 cd31 89c6 89c3 b807000000 b911000000 ba00080000 cd31 b808000000 31c9 baff0f0000 cd31
-  89e7 8cd1 8ed6 bc00010000 6867452301 8ed1 89fc 813d<stack+fc>67452301 0f85>fail
-  bd2a000000 fail: 89e8 b44c cd21
-  data: 5a
-'''
+  fb 669c fa 669d 9c 58 a900020000 0f84>fail
+  bd06000000                          ; 6: a stack in a selector with a base: mov ss, mov esp
+  SELECTOR 8ed6 bc00010000 6867452301 8ed1 89fc 813d<stack+fc>67452301 0f85>fail
+  bd0a000000                          ; 10: the same by pop ss
+  56 17 bc00020000 6867452301 8ed1 89fc 813d<stack+1fc>67452301 0f85>fail
+  bd0b000000                          ; 11: the same with ESP first
+  bc00030000 8ed6 6867452301 8ed1 89fc 813d<stack+2fc>67452301 0f85>fail
+  bd0c000000                          ; 12: saved on that stack, loaded again by lss
+  8ed6 bc00040000 6867452301 8cd0 a3<save+4> 8925<save> 8ed1 89fc 0fb225<save> 5b 8ed1 89fc 81fb67452301 0f85>fail
+  bd0d000000                          ; 13: a word written from the opcode on, over the immediate
+  66c705<word>b02a word: b000 3c2a 0f85>fail
+  bd0e000000                          ; 14: four bytes written over two instructions' fields
+  31c0 c705<two+1>2ab42b90 two: b000 b400 90 3d2a2b0000 0f85>fail
+  bd0f000000                          ; 15: a jump's distance written on a path not taken
+  31c0 85c0 0f84>jump a3<jump+1> jump: e9>on 90 on:
+  bd10000000                          ; 16: a field written through a register that moves
+  b978563412 b8<moved> 83c001 48 8908 ba moved: 00000000 81fa78563412 0f85>fail
+'''.replace("SELECTOR", selector) + end
+stops = {   # what each writes is no field and no instruction lifted beside the linked one
+    "stop-jump": "bd01000000 66c705<L>0f85 31c0 L: 0f84>fail",                                    # je made jne
+    "stop-register": "bd01000000 bf<data> b007 a2<L+1> 31c0 L: 8a27 83f85a 0f85>fail c605<L+1>27", # ModRM from a register
+    "stop-flags": "bd01000000 bf<data> b8005a0000 c605<L+1>27 L: 3a07 0f85>fail",                 # cmp al made cmp ah
+    "stop-div": "bd01000000 b80a000000 31d2 b901000000 bb02000000 c605<L+1>f3 L: f7f1 83f805 0f85>fail",
+}
 cases = " ".join(f"b1{k:02x} e9>after align:" for k in range(16))
-words = [w for line in source.splitlines() for w in line.split(";")[0].replace("CASES", cases).split()]
-code, labels, refs = bytearray(), {"stack": 0x800}, []
-for word in words:
-    while word:
-        if word == "align:":
-            code += b"\x90" * (-len(code) % 16); break
-        if word.endswith(":"):
-            labels[word[:-1]] = len(code); break
-        if word[0] == "<":
-            name, word = word[1:].split(">", 1); refs.append((len(code), name, True)); code += bytes(4)
-        elif word[0] == ">":
-            refs.append((len(code), word[1:], False)); code += bytes(4); break
-        else:
-            code.append(int(word[:2], 16)); word = word[2:]
-fixups = b""
-for at, name, absolute in refs:
-    name, _, add = name.partition("+")
-    target = labels[name] + int(add or "0", 16)
-    struct.pack_into("<i", code, at, 0 if absolute else target - at - 4)
-    if absolute: fixups += struct.pack("<BBHBH", 7, 0, at, 1, target)
-assert header + 0xD4 + len(fixups) <= data and len(code) <= 0x800
-struct.pack_into("<II", image, header + 0xCC, 0, len(fixups))
-image[header + 0xD4:header + 0xD4 + len(fixups)] = fixups
-struct.pack_into("<I", image, header + 0x2C, len(code))
-(out / "written.exe").write_bytes(image + code)
+for program, text in {"written": source, **{name: text + end for name, text in stops.items()}}.items():
+    words = [w for line in text.splitlines() for w in line.split(";")[0].replace("CASES", cases).split()]
+    code, labels, refs = bytearray(), {"stack": 0x800}, []
+    for word in words:
+        while word:
+            if word == "align:":
+                code += b"\x90" * (-len(code) % 16); break
+            if word.endswith(":"):
+                labels[word[:-1]] = len(code); break
+            if word[0] == "<":
+                name, word = word[1:].split(">", 1); refs.append((len(code), name, True)); code += bytes(4)
+            elif word[0] == ">":
+                refs.append((len(code), word[1:], False)); code += bytes(4); break
+            else:
+                code.append(int(word[:2], 16)); word = word[2:]
+    fixups = b""
+    for at, name, absolute in refs:
+        name, _, add = name.partition("+")
+        target = labels[name] + int(add or "0", 16)
+        struct.pack_into("<i", code, at, 0 if absolute else target - at - 4)
+        if absolute: fixups += struct.pack("<BBHBH", 7, 0, at, 1, target)
+    assert header + 0xD4 + len(fixups) <= data and len(code) <= 0x800
+    struct.pack_into("<II", image, header + 0xCC, 0, len(fixups))
+    image[header + 0xD4:data] = fixups.ljust(data - header - 0xD4, b"\0")
+    struct.pack_into("<I", image, header + 0x2C, len(code))
+    (out / (program + ".exe")).write_bytes(image + code)
 PY
 
 for method in jump fallthrough written; do
@@ -92,4 +114,12 @@ for method in jump fallthrough written; do
   [ "$status" = 42 ] || { echo "$method: got exit $status, expected 42" >&2; exit 1; }
 done
 echo "DOS: carry flag survives a jump and fall-through into a lifted entry"
+stop() {   # it must trap, not end by itself with what the linked code gives
+  tools/build-app.sh "$out/$1.exe" "$out/$1" > "$out/$1.build.log" 2>&1 || { echo "$1: build failed ($out/$1.build.log)"; return 1; }
+  SW_STRICT=1 SW_CLOCK=16667 timeout 30 node web/run-node.mjs "$out/$1/app.wasm" "$out/$1.exe" > "$out/$1.log" 2>&1 || true
+  grep -q 'guest trap' "$out/$1.log" && ! grep -q 'the program ends' "$out/$1.log" || { echo "$1: it did not stop where its code changed ($out/$1.log)"; return 1; }
+}
+for program in stop-jump stop-register stop-flags stop-div; do stop $program & done
+for job in $(jobs -p); do wait "$job"; done
+echo "DOS: code written into what was not lifted stops the app (4 programs)"
 echo "DOS: written code (a count, a ModRM byte, a field through a register), spaced cases, popfd, a based stack"
