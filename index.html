@@ -72,6 +72,17 @@ side by side, and use the places that were let go.</p>
 <p>Gothic 1 Remake: Nyras Prologue, two minutes after the start: the program's memory went from 6,200 to 4,080 MiB,
 383 MiB of that by another change, to Direct3D 11's buffers (docs/memory.md, "Small regions").</p>
 
+<h3>A shader's array of constants is a table of the module <span class="d">2026-12-24</span><span class="tag">PR #551</span></h3>
+<p>Some shaders fill an array with constants before they read it, such as the weights of a blur. PISCO's translation filled
+the array again for every pixel. It is now a constant of the shader, as the bytecode's own table of constants already was.</p>
+<p>Gothic 1 Remake: Nyras Prologue has such a blur, with 198 values, drawn five times a frame over 1024x1024 texels. On an
+M1 each pass took 165 to 360 ms and takes 0.7 to 2.4 ms now. A frame in the game's world took 1,011 ms of the graphics
+card's time and takes 236 ms or less.</p>
+<ul>
+<li>An array that also takes other values, or is written inside a branch or after it is read, stays a variable.</li>
+<li>The random shaders of <code>tests/dxbcdiff.sh</code> now have arrays of both kinds; every value is compared with a reference.</li>
+</ul>
+
 <h3>Textures over 8,192 texels wide <span class="d">2026-12-24</span><span class="tag">PR #550</span></h3>
 <p>Direct3D 11 has textures up to 16,384 texels wide and high, and so do most graphics cards. WebGPU gives 8,192 unless a
 page asks for more, and PISCO's page did not ask: a larger texture was refused, and what used it was not drawn. It asks
