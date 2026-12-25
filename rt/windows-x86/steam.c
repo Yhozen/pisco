@@ -27,7 +27,7 @@ void rt_import_set_pop(u64 addr, int bytes);            // process.c
 u64 rt_method_import(const char *dll, const char *name);
 
 typedef struct { const char *name; unsigned slot; int bytes; } Method;
-typedef struct { const char *version, *iface; unsigned slots; const Method *m; unsigned count; u32 object; int of_no_user; } Interface;
+typedef struct { const char *version, *iface; unsigned slots; const Method *m; unsigned count; u32 object; int of_no_user, told; } Interface;
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static u32 app, turn;                                    // the app Steam accepted (0: not started), and how often that changed
@@ -85,8 +85,11 @@ IMP(steam_api, SteamInternal_FindOrCreateUserInterface) {
   if (!now(&app)) { RET(0); return; }
   Interface *f = 0; for (unsigned i = 0; i < COUNT(interfaces); i++) if (!strcmp(interfaces[i].version, v)) f = &interfaces[i];
   if (!f) rt_fatal("steam_api.dll: the interface %s is not known here (rt/windows-x86/steam.c)", v);
-  if (ARG(0) != 1 && !(f->of_no_user && !ARG(0))) { rt_log("steam_api: %s asked for the user %u, who is not there", v, (u32)ARG(0)); RET(0); return; }
-  pthread_mutex_lock(&lock); if (!f->object) f->object = object(f); o = f->object; pthread_mutex_unlock(&lock);
+  int there = ARG(0) == 1 || (f->of_no_user && !ARG(0)), say = 0;
+  pthread_mutex_lock(&lock);
+  if (!there) { say = !f->told; f->told = 1; } else { if (!f->object) f->object = object(f); o = f->object; }
+  pthread_mutex_unlock(&lock);
+  if (say) rt_log("steam_api: %s asked for the user %u, who is not there", v, (u32)ARG(0));   // (once for each interface)
   RET(o);
 }
 // (CCallbackBase *, SteamAPICall_t: 64 bits). No call is ever made to Steam, so no result comes
