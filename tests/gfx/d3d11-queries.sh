@@ -7,7 +7,7 @@
 # as long with a buffer to read back, a count and a copy in the first part of such a batch (there with that part's
 # answers, before the last part's, a Map that waits for the copy too; an event ended there done only with the whole
 # batch, and a buffer used before it then written without waiting: the line with " order "), before a texture mapped
-# when the back end is past its copy (there after the Map, one that waits or not), let go before it, 40
+# when the back end is past its copy (there after the Map, one that waits or not, and one that writes), let go before it, 40
 # batches of them at once, events and timestamps ended after one, GetData with and without
 # D3D11_ASYNC_GETDATA_DONOTFLUSH, a predicate, a read back and a ResizeBuffers while answers are due, and frames that
 # ask for an answer two frames later.

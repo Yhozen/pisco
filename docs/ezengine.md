@@ -560,7 +560,8 @@ dynamic buffer mapped once; each draw's vertex shader constants by `Map` with `D
   the buffer's last report. `pools.c --late` writes a vertex of the buffer mapped once with no `Map`; it is said.
 - **`DO_NOT_WAIT` on a staging texture.** `Map` for reading waited for the GPU in every case. Now a read back is asked
   for (`GPU_R_READ_TEXTURE`) and the place in the ring after it kept; without waiting, `Map` answers
-  `DXGI_ERROR_WAS_STILL_DRAWING` until the back end has passed it. A texture mapped so once has its read back asked for
+  `DXGI_ERROR_WAS_STILL_DRAWING` until the back end has passed it and
+  the answers of the queries before it are written. A texture mapped so once has its read back asked for
   at each copy into it, so a game that copies a frame's measurement and maps it a frame later finds it there; one that
   maps it right after the copy waits, as on Windows.
 

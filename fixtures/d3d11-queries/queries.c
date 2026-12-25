@@ -239,6 +239,26 @@ int main(int argc, char **argv) {
     right += ask(q, &v, 8, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK && v == (UINT64)(4 + i); right += ask(other, &v, 8, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK && v == (UINT64)(9 + i);
   }
   printf("queries: a texture mapped when the back end is past its copy, twice without waiting and twice waiting: %d of 8 answers there after it\n", right);
+  // The same texture's other layer mapped to be written, with its copy's read back still due: the read back is done
+  // first (a query before the copy is answered), and does not land on what the program writes.
+  ID3D11Texture2D *layers, *mapped; D3D11_TEXTURE2D_DESC ld = desc2; static unsigned char texels[4 * W * H]; memset(texels, 0x11, sizeof texels);
+  D3D11_SUBRESOURCE_DATA li[2] = {{texels, 4 * W, 0}, {texels, 4 * W, 0}}; ld.ArraySize = 2; check(ID3D11Device_CreateTexture2D(dev, &ld, li, &layers), "CreateTexture2D");
+  ld.Usage = D3D11_USAGE_STAGING; ld.BindFlags = 0; ld.CPUAccessFlags = D3D11_CPU_ACCESS_READ | D3D11_CPU_ACCESS_WRITE; check(ID3D11Device_CreateTexture2D(dev, &ld, 0, &mapped), "CreateTexture2D");
+  while ((hr = ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)mapped, 1, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &m)) == (HRESULT)0x887A000A) Sleep(0);
+  check(hr, "Map (two layers)"); ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)mapped, 1);
+  int kept = 0; right = 0;
+  for (int i = 0; i < 4; i++) {
+    counted(other, 3 + i); flush(); ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)mapped, (ID3D11Resource *)layers);
+    while ((hr = ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)mapped, 1, D3D11_MAP_WRITE, i % 2 ? 0 : D3D11_MAP_FLAG_DO_NOT_WAIT, &m)) == (HRESULT)0x887A000A) Sleep(0);
+    check(hr, "Map (WRITE, a layer)"); right += ask(other, &v, 8, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK && v == (UINT64)(3 + i);
+    for (int y = 0; y < H; y++) memset((char *)m.pData + y * m.RowPitch, 0x70 + i, 4 * W);
+    ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)mapped, 1);
+    check(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)mapped, 1, D3D11_MAP_READ, 0, &m), "Map (a layer)");
+    int same = 1; for (int y = 0; y < H; y++) for (int k = 0; k < 4 * W; k++) same &= ((unsigned char *)m.pData)[y * m.RowPitch + k] == 0x70 + i;
+    kept += same; ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)mapped, 1);
+  }
+  printf("queries: a layer of a texture mapped to be written after a copy into it, twice without waiting and twice waiting: %d of 4 answers there after it\n", right);
+  printf("queries: gpu the layer has the bytes written: %d of 4\n", kept);
 
   // let go before the answer: their memory is the program's again two presents later, and no count is written there then
   for (int i = 0; i < MANY; i++) ID3D11Query_Release(many[i]);

@@ -1824,18 +1824,24 @@ static void ask_read(Ctx *x, Res *r, u32 sub) {
 // when the back end had passed the record before the app looked, as on a machine with other work.) A place between the
 // settled word and the head is still to come; any other is behind, one from 4 GiB of the ring ago too.
 static int read_due(u32 at) { u32 now = rt_gpu_settled(); return at - now - 1u < __atomic_load_n(&ring[GPU_H_HEAD], __ATOMIC_ACQUIRE) - now; }
+// A Map of the subresource while a read of it is due: it waits for that read, or (no_wait) says 1. One that only writes
+// does so too: the read's bytes would land on what the program writes.
+static int texture_due(Res *r, u32 sub, int no_wait) {
+  u32 *rd = r->reads ? r->reads + 3 * sub : 0;
+  if (!rd || !rd[2] || !read_due(rd[0])) return 0;
+  if (no_wait) { rt_clock_host_busy(); return 1; }
+  rt_gpu_wait_settled(rd[0]); waits++;
+  return 0;
+}
 // Map for reading: the read asked for before, if no work used the texture since, else one asked now. Waiting: until
 // it is done. Without waiting (D3D11_MAP_FLAG_DO_NOT_WAIT, as a game polls a measurement of a frame
 // before): 1 (DXGI_ERROR_WAS_STILL_DRAWING) until then. A texture mapped so once has its read asked for at each copy
 // into it (copied_into): a game that copies a frame's measurement and maps it a frame later finds it there.
 static int texture_read(Ctx *x, Res *r, u32 sub, int no_wait) {
   u32 *rd = r->reads ? r->reads + 3 * sub : 0;
-  if (!rd || !rd[2] || (s32)(r->last - rd[1]) >= 0) { ask_read(x, r, sub); rd = r->reads + 3 * sub; }
+  if (!rd || !rd[2] || (s32)(r->last - rd[1]) >= 0) ask_read(x, r, sub);
   if (no_wait) r->polled = 1;
-  if (!read_due(rd[0])) return 0;
-  if (no_wait) { rt_clock_host_busy(); return 1; }
-  rt_gpu_wait_settled(rd[0]); waits++;
-  return 0;
+  return texture_due(r, sub, no_wait);
 }
 static void copied_into(Ctx *x, Res *r, int sub) {
   if (!r || r->dim == 0 || !r->polled) return;
@@ -1874,7 +1880,8 @@ IMP(d3d11, Context_Map) {
   // a texture: memory of its own for the subresource; reading it back from the GPU first
   if (sub >= subs_of(r)) { RET(E_INVALIDARG); return; }
   Sub s = sub_of(r, sub);
-  if ((type == 1 || type == 3) && texture_read(x, r, sub, ARG(4) & 0x100000)) { RET(DXGI_ERROR_WAS_STILL_DRAWING); return; }
+  int no_wait = (ARG(4) & 0x100000) != 0;   // D3D11_MAP_FLAG_DO_NOT_WAIT
+  if (type == 1 || type == 3 ? texture_read(x, r, sub, no_wait) : texture_due(r, sub, no_wait)) { RET(DXGI_ERROR_WAS_STILL_DRAWING); return; }
   if (out) { MP(out) = r->maps[sub]; M32(out + PTR_SIZE) = s.pitch; M32(out + PTR_SIZE + 4) = s.pitch * s.rows; }
   RET(S_OK);
 }
