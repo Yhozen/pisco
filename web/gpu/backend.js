@@ -13,7 +13,7 @@
 import { GPU } from './cmd.gen.js';
 import { Ring, words } from './ring.js';
 import { memWrite, memFill, memCopy, memWait } from './memops.js';
-import { Counts, EXECUTE_LATE } from './counts.js';
+import { Counts, EXECUTE_LATE, PART_DRAWS } from './counts.js';
 import { Times } from './times.js';
 import { sentBook, mergeSpans, rangesWith, rangesWithout, rangesPart, word4, fillsInOrder, WRITE_ONLY, READ_LATE } from './sent.js';
 import { overComputeLimits } from './compute-limits.js';
@@ -231,13 +231,13 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   catch (e) { if (!canvasLight) throw e; canvasLight = null; ctx.configure({ device, format: canvasFormat, alphaMode: 'opaque' }); }
   let samplerCache = new Map(), pipelineCache = new Map(), presents = 0, lastPresent = 0;
   // (a turn of the thread's loop: what waits to run, as a count read back, runs before it comes back)
-  const PART_DRAWS = 200, PART_MS = 2, CUT_WORDS = 4096, bell = new MessageChannel(); let rung = null; bell.port1.onmessage = () => rung();
+  const PART_MS = 2, CUT_WORDS = 4096, bell = new MessageChannel(); let rung = null; bell.port1.onmessage = () => rung();
   const turn = () => new Promise((r) => { rung = r; bell.port2.postMessage(0); });
   const counts = new Counts(ring, (id) => res.get(id), (r, offset, n) => book.stale(r, offset, n)), times = new Times(device);   // (occlusion queries; timestamps)
   // settled(): when the frames read back for onFrame so far have been given to it (the page waits for it before it
   // says the app ended: an app that ends at a frame, SW_EXIT_FRAMES, would lose its last one)
   const inflight = new Set();
-  const stats = { executes: 0, draws: 0, presents: 0, segments: 0, parts: 0, turns: 0, cuts: 0, readbacks: 0, errors, skipped: {}, settled: () => Promise.all([...inflight, saveRecord(true)]), scale, aniso, frameGaps: { longest: 0, over50: 0, over250: 0 },
+  const stats = { executes: 0, draws: 0, presents: 0, segments: 0, parts: 0, turns: 0, cuts: 0, owedWaits: 0, readbacks: 0, errors, skipped: {}, settled: () => Promise.all([...inflight, saveRecord(true)]), scale, aniso, frameGaps: { longest: 0, over50: 0, over250: 0 },
     scaled: { targets: 0, depthAlts: 0, writes: 0, reads: 0 },   // (the render scale: targets drawn larger, and what was done for them)
     compute: { dispatches: 0, passes: 0 },   // (dispatches, and the compute passes they are in)
     computeLine: () => (stats.compute.dispatches ? `gpu compute: ${stats.compute.dispatches} dispatches in ${stats.compute.passes} passes` : ''),
@@ -254,7 +254,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     bareLine: () => (stats.bare.draws ? `gpu no target: ${stats.bare.draws} draws without a render target, in ${stats.bare.passes} passes` : ''),
     viewBytes: { straight: 0, padded: 0 },   // (of the views copied for shaders, uniformCopy)
     sent: book.stats, sentLine: () => book.line() + (stats.uniformCopies ? `; ${stats.uniformCopies} copies of views read as uniform buffers or through textures, ${stats.viewBytes.straight} bytes straight from the buffer and ${stats.viewBytes.padded} through a padded one` : ''),   // (what was sent to the GPU, sent.js)
-    queriesLine: () => counts.line() && `${counts.line()}; ${stats.parts} parts of lists sent before the list's end, ${stats.cuts} after a copy the app reads (${stats.segments} submits of lists in all), the thread let go ${stats.turns} times in a list`,   // (counts.js)
+    queriesLine: () => counts.line() && `${counts.line()}; ${stats.parts} parts of lists sent before the list's end, ${stats.cuts} after a copy the app reads (${stats.segments} submits of lists in all), ${stats.owedWaits} waits for bytes owed that later work of the list takes, the thread let go ${stats.turns} times in a list`,   // (counts.js)
     timesLine: () => times.line(),   // (times.js)
     get pipelines() { return this.pipes?.made ?? 0; }, shot: (name) => mark(`shot ${name}`) };   // (pipelines made, pipelines.js; the frame presented last, to onShot)
   // bind groups: each pipeline's layouts kept, and a group of the same objects made once (a draw each made one, at
@@ -2977,16 +2977,22 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
       else { const b = filled(a[4], n, temps); for (let k = 0; k < n; k += b.size) enc.copyBufferToBuffer(b, 0, r.gpu, off + k, Math.min(b.size, n - k)); }
       wrote(r, off, n); r.held = rangesWith(r.held || [], off, off + n);
     };
+    // The word the record being run begins at. What is sent while it runs ends before it: flush tells the ring so, in a
+    // late list, and the ring tells the app, which then has what the words before asked of guest memory (GPU_H_SETTLED,
+    // ring.js mark). Not at the list's end: the tail says that, when the record is read
+    let begun = 0;
+    const sentSoFar = () => { if (late && begun < w.length) ring.mark(12 + 4 * begun); };
     // The segment so far goes to the GPU. What it wrote of guest memory comes back before this returns, but for two
-    // things a late list's app waits for by GPU_H_SETTLED, with which the page reads on: the counts of queries, and at
-    // the list's end (`end`) the bytes of GPU_RESOURCE_READ_LATE buffers. Only Direct3D 11's front end says a list is
-    // late. In a list that is not, what comes back only to such buffers (Direct3D 12's of a read back heap) is waited for
-    // by a fence: the page reads on, and the signals after the list wait for the bytes (`pending`). Any other list waits
-    // here (Vulkan's too), and Direct3D 9 and OpenGL do not come here (explicit.js).
+    // things a late list's app waits for by GPU_H_SETTLED, with which the page reads on: the counts of queries, and where
+    // `end` is set (the list's end, a part, a cut after a copy) the bytes of GPU_RESOURCE_READ_LATE buffers. Only
+    // Direct3D 11's front end says a list is late. In a list that is not, what comes back only to such buffers (Direct3D
+    // 12's of a read back heap) is waited for by a fence: the page reads on, and the signals after the list wait for the
+    // bytes (`pending`). Any other list waits here (Vulkan's too), and Direct3D 9 and OpenGL do not come here
+    // (explicit.js).
     // Work of a later segment that takes such a buffer's bytes from guest memory waits until they have landed
     const flush = async (end = false) => {
       endPass(); flushClears();
-      if (counts.homes) for (const r of uploads) if (r.owed) { await counts.last; break; }
+      if (counts.homes) for (const r of uploads) if (r.owed) { stats.owedWaits++; await counts.last; break; }
       if (uniforms) for (let b = 0; b * UNIFORMS < cTop; b++) { const n = Math.min(UNIFORMS, cTop - b * UNIFORMS) * 64; device.queue.writeBuffer(uniformBuffer(b), 0, cWords, b * UNIFORMS * 64, n); book.count('constants', 4 * n); }
       // each buffer's ranges merged first: they all read guest memory now, so overlaps carry the same bytes (a root
       // CBV has no size and reads 64 KiB from its offset; one draw each into a constant ring made that 48 MB a frame)
@@ -3033,6 +3039,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
         const land = owes && [homes.map(([r]) => r), () => { g.refresh(); for (const [r, a, size, to] of homes) if (res.get(r.id) === r) { const b = got.subarray(to, to + size); new Uint8Array(g.buf, r.backing + a, size).set(b); if (r.shadow) copies.put(r.shadow, a, b); } }];
         begin();
         const full = counts.later(asked, read, land); if (fenced) pending = [counts.last];   // (the last of them: they land in order)
+        sentSoFar();
         if (full) await full;
         return;
       }
@@ -3048,6 +3055,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
       if (clocked) await clocked;
       if (asked.length) counts.write(asked, seen);
       begin();
+      sentSoFar();
     };
     // ... and everything owed has landed: before the CPU's side of the back end reads or writes guest memory itself
     const flushHome = async () => { await flush(); if (counts.homes) await counts.last; };
@@ -3056,13 +3064,20 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
     // late to the screen; of 500, fewer frames a second); and while counts are owed the thread is let go each PART_MS,
     // so that they are written when they come and not after the list (docs/bioshock.md#the-frame-rate-at-the-dock).
     // Nothing to do, as in a list of few draws: nothing is waited for. Nor is a part sent while the segment has written
-    // something the app reads: a part would wait for the GPU in the middle of the list, the list waits once at its end
+    // something whose bytes the page would wait for here: a part would wait for the GPU in the middle of the list, the
+    // list waits once at its end. What it wrote only to buffers the app reads late (GPU_RESOURCE_READ_LATE) lands as the
+    // counts do, with the part and no wait. (No part was sent then either, unless the list was cut at that copy: Gothic
+    // 1 Remake copies 1,796 bytes twice near the start of a frame's list of 108,000 words, too close to a copy before
+    // for a cut, and the frame from there on went to the GPU at once, when the page had encoded all of it.)
+    // One wait such a part can add: work later in the list that takes that buffer's bytes from guest memory (a copy out
+    // of it) waits in flush until they have landed, as it did after a cut (stats.owedWaits counts those waits)
     let sentAt = stats.draws, letGo = performance.now();
     const letGoNow = () => counts.due && performance.now() - letGo >= PART_MS;
-    const partNow = () => stats.draws - sentAt >= PART_DRAWS && !written.size;
+    const landsLate = () => { for (const r of written.keys()) if (!(r.flags & READ_LATE)) return false; return counts.due < GPU.ANSWERS_DUE - 1; };
+    const partNow = () => stats.draws - sentAt >= PART_DRAWS && (!written.size || landsLate());
     const between = () => (partNow() || letGoNow() ? sendPart() : null);
     const sendPart = async () => {
-      if (partNow()) { await flush(); sentAt = stats.draws; stats.parts++; }
+      if (partNow()) { await flush(true); sentAt = stats.draws; stats.parts++; }
       if (letGoNow()) { await turn(); letGo = performance.now(); stats.turns++; }
     };
     // The list copied into a buffer the app reads (GPU_RESOURCE_READ_LATE): the work up to the copy is sent on its own at
@@ -3075,7 +3090,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
       copiedHome = false;
       if (!written.size || w.length - i < CUT_WORDS || i - cutAt < CUT_WORDS || counts.due >= GPU.ANSWERS_DUE - 1) return;
       for (const r of written.keys()) if (!(r.flags & READ_LATE)) return;   // (the page would wait for its bytes here)
-      cutAt = i; await flush(true); sentAt = stats.draws; stats.cuts++;
+      cutAt = i; begun = i; await flush(true); sentAt = stats.draws; stats.cuts++;
     };
     const drawArgs = [0, 0, 0, 0, 0];   // (a draw's: written over by the next, which begins when it is done)
     let replay = 0; // words still to replay as state only (KickoffX ran them)
@@ -3111,7 +3126,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
       if (op === L_VIEWPORTS) { if (w[i + 1]) st.vp = [f32[i + 2], f32[i + 3], f32[i + 4], f32[i + 5], f32[i + 6], f32[i + 7]]; replay -= 1 + len; i += 1 + len; continue; }
       if (op === L_DRAW || op === L_DRAW_INDEXED) {   // (the next most frequent: no view made either)
         const o = i + 1, work = replay <= 0; replay -= 1 + len; i += 1 + len;
-        if (work) { cursor = i; drawArgs[0] = w[o]; drawArgs[1] = w[o + 1]; drawArgs[2] = w[o + 2]; if (op === L_DRAW) drawArgs[3] = w[o + 3]; else { drawArgs[3] = w[o + 3] | 0; drawArgs[4] = w[o + 4]; } const d = draw(op !== L_DRAW, drawArgs); if (d) await d; }
+        if (work) { cursor = i; begun = o - 1; drawArgs[0] = w[o]; drawArgs[1] = w[o + 1]; drawArgs[2] = w[o + 2]; if (op === L_DRAW) drawArgs[3] = w[o + 3]; else { drawArgs[3] = w[o + 3] | 0; drawArgs[4] = w[o + 4]; } const d = draw(op !== L_DRAW, drawArgs); if (d) await d; }
         continue;
       }
       // (the other records that only set state, and the reports of writes: no view made)
@@ -3144,7 +3159,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
       if (state) { replay -= 1 + len; i += 1 + len; cursor = i; continue; }
       const a = w.subarray(i + 1, i + 1 + len);
       const work = replay <= 0;
-      replay -= 1 + len; i += 1 + len; cursor = i;
+      begun = i; replay -= 1 + len; i += 1 + len; cursor = i;
       switch (op) {
       case GPU.L_REPLAY: replay = a[0]; break;
       case GPU.L_SET_RTS: {
@@ -3230,7 +3245,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
         }
       }
     }
-    await flush(true); done = true;
+    begun = w.length; await flush(true); done = true;
     stats.executes++;
   }
   let pending = []; // (what a fence waits for besides the queue's work: bytes and counts a list's app reads after it)
