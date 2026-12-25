@@ -2510,6 +2510,8 @@ impl Emit<'_> {
             M::Xchg => format!("{{u{bits} t={};{}{}}}", rd(i, 0), wr(i, 0, &rd(i, 1)), wr(i, 1, "t")),
             M::Push => format!("{{u64 t={};PUSH64(t);}}", if is_imm(i.op_kind(0)) { format!("0x{:x}ull", i.immediate(0)) } else { rd(i, 0) }),
             M::Pop => format!("{{u64 t=POP64();{}}}", wr(i, 0, "t")),
+            // (a far one goes through a selector, which no 64-bit Windows program does: data read as code)
+            M::Call | M::Jmp if i.is_call_far_indirect() || i.is_jmp_far_indirect() => self.not_lifted(i),
             M::Call if i.op_kind(0) == OpKind::NearBranch64 && entries.contains(&i.near_branch_target()) => format!("PUSH64(0x{:x}ull);f_{:x}(c);", i.next_ip(), i.near_branch_target()),
             M::Call if i.op_kind(0) == OpKind::NearBranch64 => format!("PUSH64(0x{:x}ull);rt_call(c,0x{:x}ull);", i.next_ip(), i.near_branch_target()),
             // a call through an import slot the lifter bound to a function of another image lifted with this one: that
@@ -3689,6 +3691,18 @@ fn starts_as_code(f: &Func, entry: u64) -> bool {
     true
 }
 
+/// The declarations of the lifted functions a file's code names (`f_<address>`), in the order of their addresses
+fn declarations(code: &str, table: &BTreeSet<u64>) -> String {
+    let b = code.as_bytes();
+    let mut named = BTreeSet::new();
+    for (i, _) in code.match_indices("f_") {
+        if i > 0 && (b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_') { continue; }
+        let hex = &code[i + 2..][..b[i + 2..].iter().take_while(|c| c.is_ascii_hexdigit()).count()];
+        if let Some(e) = u64::from_str_radix(hex, 16).ok().filter(|e| table.contains(e)) { named.insert(e); }
+    }
+    named.iter().map(|e| format!("void f_{e:x}(Cpu*c);\n")).collect()
+}
+
 #[cfg(not(target_family = "wasm"))]
 fn main() {
     // (the backwards walk to a jump table's bound is recursive: give it room whatever the function's length)
@@ -3953,17 +3967,16 @@ fn lift() {
     let parts: usize = args.iter().position(|a| a == "--split").map(|i| args[i + 1].parse().expect("--split N")).unwrap_or(1).max(1);
     // (a 64-bit app's files stay as they were: cpu.h takes GUEST_BITS as 64 when it is not defined)
     // (LIFTED_CODE: guest memory as the runtime's own code cannot see it, rt/cpu.h GM)
-    let mut header = String::from(if bits == 32 { "#define LIFTED_CODE 1\n#define GUEST_BITS 32\n#include \"cpu.h\"\n" } else { "#define LIFTED_CODE 1\n#include \"cpu.h\"\n" });
+    let header = String::from(if bits == 32 { "#define LIFTED_CODE 1\n#define GUEST_BITS 32\n#include \"cpu.h\"\n" } else { "#define LIFTED_CODE 1\n#include \"cpu.h\"\n" });
     // (32-bit code's landing pads: stubs, below)
     let stubs: BTreeSet<u64> = if bits == 32 && !img.dos {
         let own: BTreeSet<u64> = funcs.iter().flat_map(|(e, f)| std::iter::once(*e).chain(f.alts.iter().copied())).collect();
         funcs.values().flat_map(|f| f.pads.iter().copied()).chain(found32.iter().flat_map(|f| f.pads.iter().copied())).filter(|p| !own.contains(p) && !cut.contains(p)).collect()
     } else { BTreeSet::new() };
     let table: BTreeSet<u64> = entries.union(&stubs).copied().collect();
-    for e in &table {
-        writeln!(header, "void f_{e:x}(Cpu*c);").unwrap();
-    }
     let mut bodies: Vec<String> = vec![header.clone(); parts];
+    // (the first file has the table of them all, so it declares them all; another declares what it names, below)
+    for e in &table { writeln!(bodies[0], "void f_{e:x}(Cpu*c);").unwrap(); }
     let mut total = 0;
     let mut sizes = vec![0usize; parts];
     for (e, f) in &funcs {
@@ -4067,6 +4080,10 @@ fn lift() {
     writeln!(out, "const u64 import_slots[]={{{}0}};", import_slots.iter().map(|(s, _, _)| format!("0x{s:x}ull,")).collect::<String>()).unwrap();
     writeln!(out, "const u64 import_targets[]={{{}0}};", import_slots.iter().map(|(_, _, t)| format!("0x{t:x}ull,")).collect::<String>()).unwrap();
     writeln!(out, "const char*const import_names[]={{{}0}};", import_slots.iter().map(|(_, n, _)| format!("\"{n}\",")).collect::<String>()).unwrap();
+    for b in &mut bodies[1..] {
+        let named = declarations(&b[header.len()..], &table);
+        b.insert_str(header.len(), &named);
+    }
     // a part is rewritten only when it changed, so an unchanged part is not compiled again
     let write = |path: &str, text: &str| {
         if std::fs::read(path).map(|old| old != text.as_bytes()).unwrap_or(true) {
@@ -4968,6 +4985,15 @@ fn gcc_lsda(img: &Image, at: u64, start: u64, end: u64) -> Option<Vec<u64>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A file declares the lifted functions its code names, once each and in the order of their addresses; not a part of
+    /// another name, and not an address that is no function
+    #[test]
+    fn a_file_declares_what_it_names() {
+        let table: BTreeSet<u64> = [0x1000, 0x10ab, 0x2000, 0x3000].into();
+        let code = "void f_2000(Cpu*__restrict c){f_10ab(c);f_2000(c);rt_f_3000(c);b_1000(c,0x1000ull);f_4000(c);}\n";
+        assert_eq!(declarations(code, &table), "void f_10ab(Cpu*c);\nvoid f_2000(Cpu*c);\n");
+        assert_eq!(declarations("", &table), "");
+    }
     /// Doom's EV_DoFloor (doomgeneric, llvm-mingw, -O2), 0x14001df20..0x14001dffa: `cmp edx,9; setne r13b` on the
     /// switch's index first, its guard `cmp r12d,0xc; ja` later on another copy, the index reloaded from the stack.
     /// The table has 13 entries; taking the first compare read 10, and case 10 (a turbo floor, met in Doom's attract
