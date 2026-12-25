@@ -3635,6 +3635,7 @@ fn discover32(img: &Image, roots: &BTreeSet<u64>, forced: &BTreeSet<u64>) -> Fou
                 known.add(f);
             }
             // the soft candidates against that code
+            let mut later: BTreeMap<u64, (_, _)> = BTreeMap::new();   // (dos::DOUBTED: calls and references of theirs)
             for &s in &cand.clone() {
                 // a candidate turned down for lying inside an instruction of code that is no longer known (that code
                 // was found from an entry since dropped) is looked at again, once
@@ -3662,6 +3663,7 @@ fn discover32(img: &Image, roots: &BTreeSet<u64>, forced: &BTreeSet<u64>) -> Fou
                     continue;
                 }
                 soft.insert(s);
+                if img.dos && dos::DOUBTED.lock().unwrap().contains(&s) { later.insert(s, (calls, refs)); funcs.insert(s, f); continue; }
                 hard.extend(calls.into_iter().filter(|&t| img.is_code(t) && known.get(t) != 2));
                 cand.extend(refs);
                 funcs.insert(s, f);
@@ -3687,6 +3689,11 @@ fn discover32(img: &Image, roots: &BTreeSet<u64>, forced: &BTreeSet<u64>) -> Fou
                 rejected.insert(s, true);
                 soft.remove(&s);
                 funcs.remove(&s);
+            }
+            for (s, (calls, refs)) in later {
+                if !soft.contains(&s) { continue; }
+                hard.extend(calls.into_iter().filter(|&t| img.is_code(t)));
+                cand.extend(refs);
             }
             if (hard.len(), soft.len(), cand.len(), rejected.len()) == before {
                 break;
