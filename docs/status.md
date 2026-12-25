@@ -45,6 +45,7 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | rise-of-the-tomb-raider | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`), and runs in Node with no GPU | none yet | `rottr` |
 | shadow-of-the-tomb-raider | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`); and runs in Node with no GPU | none yet | `sottr` |
 | crimsonland | windows-x64 | starts (its title beside Wine's; its menu and first quest, played by scripted keys in headless Chrome, by eye only) | Wine | `crimsonland` |
+| world-of-goo | windows-x64 | builds (from an installed folder; it asks the local Steam client, and without its yes ends before its window; not run with a yes yet) | none yet | none yet (`steam64` checks the library it asks Steam with; `opengl64`, `glglsl64` and `sdl64` what it is drawn and heard with) |
 | ez-mesh-render | windows-x64 | builds | Wine | none yet |
 | ez-asteroids | windows-x64 | builds | Wine | none yet |
 | ez-testing-chambers | windows-x64 | builds | Wine | none yet |
@@ -299,6 +300,10 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   headless Chrome with no graphics card its first quest was played to its end, and the profile is kept; Steam's library
   runs as shipped and finds no Steam. `tests/run.sh crimsonland` plays its session in Node. It was not run on a graphics
   card, and nothing past the first quest was seen.
+- **World of Goo** ([world-of-goo.md](world-of-goo.md)), Steam's build: SDL2 and OpenGL 2.1. Its six images build (1.02 million
+  instructions, none left out). It asks the Steam client on the computer at its start (ST2), and
+  without a yes it ends before its window. **It was not run with a yes yet**, so nothing after that is known. The base has an OpenGL for 64-bit programs now (the library `opengl32`: GLSL shaders to WGSL, framebuffer objects), checked on a program
+  of our own, and the game's SDL2 and mixer open a window, show frames and play its music when a small program of ours drives them.
 - **Files' times**: a zip step's files keep their times in the image (the `app` layer's tar mtimes, not in the tree
   digest), and the runtime reports them (`host_mtime`; GetFileAttributesExW, FindFirstFile,
   GetFileInformationByHandle, `_stat64`). MeshRenderSample's shader cache stores its sources' times: with every
