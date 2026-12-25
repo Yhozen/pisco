@@ -16,6 +16,17 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Crimsonland, from your own Steam copy <span class="d">2026-12-25</span><span class="tag">PR #576</span></h3>
+<p>A recipe for Crimsonland (10tons, 2014; Steam's version 1.3.5.2), from your own installed copy, unmodified. In headless
+Chrome its menus work, its first quest was played to its end, and the next one is open when the page is loaded again. Steam's
+library runs as shipped and finds no Steam, so there are no achievements or leaderboards. It was not run on a real graphics
+card yet. What was measured and what is not known is in
+<a href="https://github.com/Yhozen/pisco/blob/main/docs/crimsonland.md">docs/crimsonland.md</a>.</p>
+<ul>
+<li><b>The mouse pointer</b> of a 64-bit Windows program is drawn in the page while the program shows one.</li>
+<li><b>Direct3D 11:</b> a state made again in every frame no longer brings a new pipeline with it.</li>
+</ul>
+
 <h3>An answer asked early in a long frame comes when its part has run <span class="d">2026-12-25</span><span class="tag">PR #574</span></h3>
 <p>Direct3D 11's occlusion counts, and the bytes of buffers a game copies to and reads back, are written to the game's
 memory while the page reads on. The page sends a long list of commands to the graphics card in parts. But the game was
