@@ -149,7 +149,106 @@ impl Image {
             if padded && decodes_to_return(&sec.1[o..], t) { code_in_data.push(t); }
         }
         img.code_in_data(&code_in_data);
+        img.stores_into_code(entry);
         Ok(img)
+    }
+
+    /// Self-modifying code in the code objects (the Build engine's A.ASM: its texture-mapping loops hold their shift
+    /// counts, strides and addresses as immediates and displacements, written before each run): an instruction that
+    /// writes memory at a fixup's target in the program's code writes over the instructions there, every byte of its
+    /// width. main.rs reads a field (a displacement, an immediate) from memory where the instruction runs (PATCH), and
+    /// compares any other written byte with what it lifted: the app stops where the program made another instruction.
+    fn stores_into_code(&mut self, entry: u64) {
+        use iced_x86::{Decoder, DecoderOptions, InstructionInfoFactory, OpAccess, OpKind};
+        let code: Vec<(u64, u64)> = self.text.clone();
+        let in_code = |a: u64| code.iter().any(|&(lo, hi)| a >= lo && a < hi);
+        let targets: BTreeMap<u64, u64> = self.dos_fixups.iter().filter(|&&(at, v, w)| w == 4 && in_code(v) && self.relocs.binary_search(&at).is_ok()).map(|&(at, v, _)| (at, v)).collect();
+        // (every address of code a fixup holds starts code here, a written field's too: what those decode to can only add
+        // a field that is read from memory without need)
+        let starts: Vec<u64> = targets.values().copied().chain([entry]).collect();
+        let seen = self.flood(&starts);
+        let mut info = InstructionInfoFactory::new();
+        let mut found: BTreeSet<u64> = BTreeSet::new();   // where the stores begin
+        let mut bytes: BTreeSet<u64> = BTreeSet::new();   // every byte they write
+        let mut data: BTreeSet<u64> = BTreeSet::new();    // what instructions read or write at a fixup's target: no code by that
+        let mut loaded: BTreeSet<u64> = BTreeSet::new();  // what a register is loaded with, and nothing found written through it
+        for (&at, &v) in &targets {
+            // the instructions whose displacement is this fixup
+            for (&ip, _) in seen.range(at.saturating_sub(11)..at) {
+                let Some((a, d, _)) = self.sections.iter().find(|(a, d, _)| ip >= *a && ip < *a + d.len() as u64) else { continue };
+                let mut dec = Decoder::with_ip(32, &d[(ip - a) as usize..], ip, DecoderOptions::NONE);
+                let i = dec.decode();
+                let co = dec.get_constant_offsets(&i);
+                if !co.has_displacement() || ip + co.displacement_offset() as u64 != at || !(0..i.op_count()).any(|k| i.op_kind(k) == OpKind::Memory) { continue; }
+                if i.mnemonic() != iced_x86::Mnemonic::Lea { data.insert(at); }
+                let Some(size) = info.info(&i).used_memory().iter().filter(|m| m.displacement() as u32 == v as u32
+                    && matches!(m.access(), OpAccess::Write | OpAccess::CondWrite | OpAccess::ReadWrite | OpAccess::ReadCondWrite)).map(|m| m.memory_size().size()).max() else { continue };
+                found.insert(v);
+                bytes.extend((0..size.max(1) as u64).map(|k| v + k));
+                // (`mov byte [code], n`: the values the program writes there, for a byte that is no field: `variants`)
+                if i.mnemonic() == iced_x86::Mnemonic::Mov && co.has_immediate() && i.memory_base() == iced_x86::Register::None && i.memory_index() == iced_x86::Register::None {
+                    let mut written = WRITTEN.lock().unwrap();
+                    for (k, b) in i.immediate(1).to_le_bytes().iter().take(i.memory_size().size()).enumerate() { written.entry(v + k as u64).or_default().insert(*b); }
+                }
+            }
+        }
+        // the same with the address in a register first, by mov or lea (Apogee's sound library: `mov eax, offset field`,
+        // `mov [eax], ebx`):
+        // what is written through the register in the 8 instructions that follow, up to a branch, its next value, or
+        // a change that is no constant. A store further on, by a string instruction, or with an index (of which only the
+        // address without it is known) is not found: the linked code runs there, and SW_SMC=1 (rt/dos/start.c) shows the bytes that changed
+        for (&at, &v) in &targets {
+            let Some((&ip, _)) = seen.range(..at).next_back() else { continue };
+            let Some((a, d, _)) = self.sections.iter().find(|(a, d, _)| ip >= *a && ip < *a + d.len() as u64) else { continue };
+            let mut dec = Decoder::with_ip(32, &d[(ip - a) as usize..], ip, DecoderOptions::NONE);
+            let i = dec.decode();
+            let reg = i.op0_register();
+            let loads = i.mnemonic() == iced_x86::Mnemonic::Mov && i.op0_kind() == OpKind::Register && i.op1_kind() == OpKind::Immediate32 && i.immediate32() == v as u32
+                || i.mnemonic() == iced_x86::Mnemonic::Lea && i.memory_base() == iced_x86::Register::None && i.memory_index() == iced_x86::Register::None && i.memory_displacement32() == v as u32;
+            if !loads || !reg.is_gpr32() { continue; }
+            let address = v;
+            let mut v = v;   // the register's value
+            let mut stored = false;
+            for _ in 0..8 {
+                use iced_x86::Mnemonic as M;
+                let j = dec.decode();
+                if j.is_invalid() || j.flow_control() != iced_x86::FlowControl::Next { break; }
+                let used = info.info(&j);
+                for m in used.used_memory() {
+                    if m.base() == reg && m.index() == iced_x86::Register::None && matches!(m.access(), OpAccess::Write | OpAccess::CondWrite | OpAccess::ReadWrite | OpAccess::ReadCondWrite) {
+                        let to = v.wrapping_add(m.displacement()) & 0xFFFF_FFFF;
+                        if !in_code(to) || matches!(j.mnemonic(), M::Stosb | M::Stosw | M::Stosd | M::Movsb | M::Movsw | M::Movsd) { continue; }
+                        found.insert(to);
+                        stored = true;
+                        bytes.extend((0..m.memory_size().size().max(1) as u64).map(|k| to + k));
+                    }
+                }
+                if used.used_registers().iter().any(|r| r.register().full_register32() == reg && r.access() != OpAccess::Read && r.access() != OpAccess::CondRead) {
+                    let by = match j.mnemonic() {
+                        M::Inc => 1, M::Dec => -1,
+                        M::Add if j.op1_kind() != OpKind::Register && j.op1_kind() != OpKind::Memory => j.immediate(1) as i32 as i64,
+                        M::Sub if j.op1_kind() != OpKind::Register && j.op1_kind() != OpKind::Memory => -(j.immediate(1) as i32 as i64),
+                        M::Lea if j.memory_base() == reg && j.memory_index() == iced_x86::Register::None => j.memory_displacement32() as i32 as i64,
+                        _ => break,
+                    };
+                    if j.op0_kind() != OpKind::Register || j.op0_register() != reg { break; }
+                    v = v.wrapping_add(by as u64) & 0xFFFF_FFFF;
+                }
+            }
+            if !stored { loaded.insert(address); }
+        }
+        if found.is_empty() { return; }
+        eprintln!("self-modifying code in the code objects: {} places written by their address", found.len());
+        // those inside an instruction of the code the other addresses reach are no entries: what they decode to is no
+        // code. (An address some instruction reads or writes is data's: a variable before a routine is no code either.
+        // And a written place whose address the program loads for something else than to write there may be a routine's
+        // first byte: it is looked at as any other address)
+        let others: Vec<u64> = targets.iter().filter(|&(at, v)| !data.contains(at) && !found.contains(v)).map(|(_, &v)| v).chain([entry]).collect();
+        let code = self.flood(&others);
+        let (doubted, fields): (Vec<u64>, Vec<u64>) = found.iter().copied().filter(|&v| code.range(..v).next_back().is_some_and(|(_, &e)| v < e)).partition(|v| loaded.contains(v));
+        FIELDS.lock().unwrap().extend(fields);
+        DOUBTED.lock().unwrap().extend(doubted);
+        self.patched.extend(bytes);
     }
 
     /// The code reached from `starts` (in a data object): followed through its branches and calls, and what it spans
@@ -164,8 +263,8 @@ impl Image {
         let mut seen: BTreeMap<u64, u64> = BTreeMap::new(); // instruction -> its end
         let mut work: Vec<u64> = starts.to_vec();
         while let Some(mut ip) = work.pop() {
-            let Some(sec) = self.sections.iter().find(|(a, d, _)| ip >= *a && ip < *a + d.len() as u64) else { continue };
-            let (a, d) = (sec.0, sec.1.clone());
+            let Some((a, d, _)) = self.sections.iter().find(|(a, d, _)| ip >= *a && ip < *a + d.len() as u64) else { continue };
+            let a = *a;
             loop {
                 if seen.contains_key(&ip) || ip < a || ip >= a + d.len() as u64 { break; }
                 let mut dec = Decoder::with_ip(32, &d[(ip - a) as usize..], ip, DecoderOptions::NONE);
@@ -266,6 +365,66 @@ impl Image {
     }
 }
 
+/// After ESP is loaded with SS (`lss esp`; `mov ss` or `pop ss` beside `mov esp`, in either order: a stack of a
+/// selector's own, as Apogee's sound library's interrupt handler has in DOS memory): in lifted code ESP is a linear
+/// address, SS's base in it (rt/dos/seg.c)
+pub const SS_BASE: &str = "R[RSP]=dos_ss_esp(c,(u32)R[RSP]);";
+/// Whether `i` loads SS, or ESP by a mov
+fn loads_ss(i: &Instruction) -> bool { matches!(i.mnemonic(), iced_x86::Mnemonic::Mov | iced_x86::Mnemonic::Pop) && i.op0_kind() == iced_x86::OpKind::Register && i.op0_register() == Register::SS }
+fn moves_esp(i: &Instruction) -> bool { i.mnemonic() == iced_x86::Mnemonic::Mov && i.op0_kind() == iced_x86::OpKind::Register && i.op0_register() == Register::ESP }
+/// What follows `i` for the stack it loads: its base for the second of the two; an SS loaded alone is said (rt/dos/seg.c)
+pub fn stack_load(prev: Option<&Instruction>, i: &Instruction, next: Option<&Instruction>) -> String {
+    let prev = prev.filter(|p| p.next_ip() == i.ip());
+    let next = next.filter(|n| i.next_ip() == n.ip());
+    if moves_esp(i) && prev.is_some_and(loads_ss) || loads_ss(i) && prev.is_some_and(moves_esp) { SS_BASE.into() }
+    else if loads_ss(i) && !next.is_some_and(moves_esp) { format!("dos_ss_alone(c,0x{:x}u);", i.ip()) }
+    else { String::new() }
+}
+
+/// The constant bytes the program writes into its own code, by address (Image::stores_into_code)
+pub static WRITTEN: std::sync::Mutex<BTreeMap<u64, BTreeSet<u8>>> = std::sync::Mutex::new(BTreeMap::new());
+
+/// The written places that lie inside an instruction (Image::stores_into_code): addresses in fixups, but no entries
+pub static FIELDS: std::sync::Mutex<BTreeSet<u64>> = std::sync::Mutex::new(BTreeSet::new());
+
+/// Those that may be a routine's first byte all the same, their address loaded for something else than a store found:
+/// candidates for entries, whose calls count once they are accepted (main.rs discover32)
+pub static DOUBTED: std::sync::Mutex<BTreeSet<u64>> = std::sync::Mutex::new(BTreeSet::new());
+
+/// The other instructions the program makes of the one at `ip` (its bytes `b`) by writing the bytes at `at`, which are
+/// neither its displacement nor its immediate: Build's `settransreverse` turns `mov ah,[edi]` into `mov al,[edi]` by its
+/// ModRM byte. Each is (the values of those bytes; the instruction). Only what the program writes as constants, and only
+/// instructions of one kind and form that touch no flag (what follows may use the flags of the one that was linked):
+/// where the bytes are anything else, main.rs stops the app.
+#[allow(clippy::type_complexity)]
+pub fn variants(i: &Instruction, b: &[u8], at: &[usize]) -> Vec<(Vec<(u64, u8)>, Instruction)> {
+    use iced_x86::{Decoder, DecoderOptions, FlowControl};
+    let ip = i.ip();
+    let decode = |b: &[u8]| { let mut d = Decoder::with_ip(32, b, ip, DecoderOptions::NONE); let i = d.decode(); let c = d.get_constant_offsets(&i);
+        (i, (c.displacement_offset(), c.displacement_size(), c.immediate_offset(), c.immediate_size())) };
+    let flagless = |i: &Instruction| i.rflags_modified() == 0 && i.rflags_read() == 0;
+    if at.is_empty() || !flagless(i) || i.flow_control() != FlowControl::Next { return Vec::new(); }
+    let written = WRITTEN.lock().unwrap();
+    let mut made: Vec<Vec<u8>> = vec![Vec::new()];
+    for &k in at {
+        let mut values = written.get(&(ip + k as u64)).cloned().unwrap_or_default();
+        values.insert(b[k]);
+        made = made.iter().flat_map(|m| values.iter().map(move |&v| { let mut m = m.clone(); m.push(v); m })).collect();
+        if made.len() > 16 { return Vec::new(); }
+    }
+    let fields = decode(b).1;
+    let mut out = Vec::new();
+    for m in made {
+        let mut bytes = b.to_vec();
+        for (&k, &v) in at.iter().zip(&m) { bytes[k] = v; }
+        if bytes == b { continue; }
+        let (j, f) = decode(&bytes);
+        if j.is_invalid() || j.len() != b.len() || f != fields || j.mnemonic() != i.mnemonic() || !flagless(&j) || j.flow_control() != FlowControl::Next { continue; }
+        out.push((at.iter().zip(&m).map(|(&k, &v)| (ip + k as u64, v)).collect(), j));
+    }
+    out
+}
+
 /// Straight-line code from `ip` that reaches a return or a jump within 256 instructions, none of them invalid or one
 /// only data decodes to.
 fn decodes_to_return(bytes: &[u8], ip: u64) -> bool {
@@ -344,7 +503,7 @@ impl Image {
                     }
                 }
                 // its own selector, which its initialization writes over a `mov r16, 0FFFFh` before a segment load:
-                // a patched field (main.rs), read where the program loaded it (rt/dos/blob.c sets dos_code_delta)
+                // a patched field (main.rs), read where the program loaded it (rt/dos/blob.c sets dos_blob_delta)
                 for (&ip, _) in &flood {
                     let mut dec = iced_x86::Decoder::with_ip(32, &code[(ip - home) as usize..], ip, iced_x86::DecoderOptions::NONE);
                     let i = dec.decode();
@@ -397,7 +556,7 @@ pub(super) fn insn(i: &Instruction) -> Option<String> {
         M::Les | M::Lds | M::Lfs | M::Lgs | M::Lss => {
             let s = match i.mnemonic() { M::Les => 0, M::Lss => 2, M::Lds => 3, M::Lfs => 4, _ => 5 };
             let w = i.op0_register().size();
-            format!("{{u32 a_={};u16 s_=M16(a_+{w});{}rt_wseg(c,{s},s_);}}", ea(i), wr(i, 0, &format!("M{}(a_)", w * 8)))
+            format!("{{u32 a_={};u16 s_=M16(a_+{w});{}rt_wseg(c,{s},s_);{}}}", ea(i), wr(i, 0, &format!("M{}(a_)", w * 8)), if i.mnemonic() == M::Lss { SS_BASE } else { "" })
         }
         // far calls and returns: the selector is pushed and popped beside the offset; the code is all one segment
         M::Call if i.is_call_far_indirect() => format!("{{u32 a_={};u32 t=M32(a_);u16 s_=M16(a_+4);PUSH32(rt_rseg(c,1));PUSH32(0x{next:x}u);dos_call_far(c,s_,t);}}", ea(i)),

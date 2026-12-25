@@ -1,6 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Build and run two small LE programs. Both must carry CF into a separate lifted entry.
+# Build and run small LE programs. Two must carry CF into a separate lifted entry. The third writes over its own code
+# as the Build engine and Apogee's sound library do; it ends with 42, or with the number of the check that failed. The
+# others make an instruction the lifter did not lift: each must stop where it is, and not run what was linked.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
@@ -13,18 +15,18 @@ import sys
 
 out = Path(sys.argv[1])
 header = 0x40
-data = 0x200
+data = 0x400
 image = bytearray(data)
 image[:2] = b"MZ"
 struct.pack_into("<I", image, 0x3C, header)
 image[header:header + 4] = b"LE\0\0"
 struct.pack_into("<H", image, header + 8, 2)
 for offset, value in {
-    0x14: 1, 0x18: 1, 0x20: 1, 0x24: 0x1000, 0x28: 0x1000,
+    0x14: 1, 0x18: 1, 0x20: 1, 0x24: 0x2000, 0x28: 0x1000,
     0x40: 0xB0, 0x44: 1, 0x48: 0xC8, 0x68: 0xCC, 0x6C: 0xD4, 0x80: data,
 }.items():
     struct.pack_into("<I", image, header + offset, value)
-struct.pack_into("<6I", image, header + 0xB0, 0x1000, 0x10000, 7, 1, 1, 0)
+struct.pack_into("<6I", image, header + 0xB0, 0x2000, 0x10000, 7, 1, 1, 0)
 image[header + 0xC8:header + 0xCC] = bytes((0, 0, 1, 0))
 
 # JNC skips the exit on the first call. STC must make the next arrival exit with 42.
@@ -36,9 +38,113 @@ for name, entry in {
     code = entry + check_carry
     struct.pack_into("<I", image, header + 0x2C, len(code))
     (out / (name + ".exe")).write_bytes(image + code)
+
+# The programs below: bytes in hex, `name:` a label, `<name+n>` its address (with a fixup), `>name` a 32-bit distance.
+selector = '''31c0 b901000000 cd31 89c6 89c3 b807000000 b911000000 ba00100000 cd31 b808000000 31c9 baff0f0000 cd31 89e7 8cd1'''
+end = " bd2a000000 fail: 89e8 b44c cd21 data: 5a000000 save: 0000000000000000"
+source = '''
+  bd01000000                          ; 1: a double shift's count is written (the engine's flat sprites)
+  c605<count>08 b811000000 ba000000ab 0fa4d0 count: 04 3dab110000 0f85>fail
+  bd02000000                          ; 2: a ModRM byte is written: mov ah,[edi] made mov al,[edi]
+  bf<data> 31c0 c605<modrm+1>07 modrm: 8a27 83f85a 0f85>fail
+  bd03000000                          ; 3: a field written through a register
+  b978563412 b8<field> 8908 ba field: 00000000 81fa78563412 0f85>fail
+  bd04000000                          ; 4: a jump to one of 32 cases, 8 bytes apart, with no table
+  b202 c0e203 31c0 8ac2 05<cases> ffe0 align: cases: CASES after: 80f902 0f85>fail
+  bd05000000                          ; 5: pushfd and popfd keep the interrupt flag
+  fb 9c fa 9d 9c 58 a900020000 0f84>fail fa 9c 58 a900020000 0f85>fail fb
+  fb 669c fa 669d 9c 58 a900020000 0f84>fail
+  bd06000000                          ; 6: a stack in a selector with a base: mov ss, mov esp
+  SELECTOR 8ed6 bc00010000 6867452301 8ed1 89fc 813d<stack+fc>67452301 0f85>fail
+  bd0a000000                          ; 10: the same by pop ss
+  56 17 bc00020000 6867452301 8ed1 89fc 813d<stack+1fc>67452301 0f85>fail
+  bd0b000000                          ; 11: the same with ESP first
+  bc00030000 8ed6 6867452301 8ed1 89fc 813d<stack+2fc>67452301 0f85>fail
+  bd0c000000                          ; 12: saved on that stack, loaded again by lss
+  8ed6 bc00040000 6867452301 8cd0 a3<save+4> 8925<save> 8ed1 89fc 0fb225<save> 5b 8ed1 89fc 81fb67452301 0f85>fail
+  bd0d000000                          ; 13: a word written from the opcode on, over the immediate
+  66c705<word>b02a word: b000 3c2a 0f85>fail
+  bd0e000000                          ; 14: four bytes written over two instructions' fields
+  31c0 c705<two+1>2ab42b90 two: b000 b400 90 3d2a2b0000 0f85>fail
+  bd0f000000                          ; 15: a jump's distance written on a path not taken
+  31c0 85c0 0f84>jump a3<jump+1> jump: e9>on 90 on:
+  bd10000000                          ; 16: a field written through a register that moves
+  b978563412 b8<moved> 83c001 48 8908 ba moved: 00000000 81fa78563412 0f85>fail
+  bd11000000                          ; 17: a pushed constant is written, of 4 bytes and of 1
+  c705<push4+1>78563412 push4: 6805000000 58 3d78563412 0f85>fail c605<push1+1>f9 push1: 6a05 58 83f8f9 0f85>fail
+  bd12000000                          ; 18: a field written through a register loaded by lea
+  8d05<byl+1> c60007 31c0 byl: b801000000 83f807 0f85>fail
+  bd13000000                          ; 19: a routine that is written, copied and called there, its field the copy's; it
+                                      ;     calls one that is not copied, with a written jump on a path not taken
+  1e 07 c705<rtn+5>03000000 be<rtn> bf<stack+500> b914000000 f3a4 c705<rtn+5>04000000 b8<stack+500> ffd0 83f808 0f85>fail
+  31c0 85c0 0f84>skip a3<J+1> skip: e9>copied align: rtn: 31db 31d2 b901000000 ba<other> ffd2 01c8 c3 align:
+  other: b805000000 J: e9>back back: c3 copied:
+  bd14000000                          ; 20: the timer's handler, with such a jump, while a copy runs
+  31c0 85c0 0f84>set a3<K+1> set: b805020000 b308 8cc9 ba<isr> cd31 be<wait> bf<stack+600> b910000000 f3a4
+  c705<save>00000000 b8<stack+600> ffd0 833d<save>00 0f84>fail e9>timed align: wait: b900008000 49 75fd c3 align:
+  isr: ff05<save> K: e9>out out: 50 b020 e620 58 cf timed:
+  bd15000000                          ; 21: a routine reached by its address, with a byte of data before it, its first byte written
+  c605<r>90 0fb605<tab> b8<r> ffd0 83f805 0f85>fail e9>last align: c3 tab: 05 r: 90 b805000000 c3 last:
+  bd16000000                          ; 22: the same, the byte read through a register
+  c605<s>90 be<bab> 0fb606 b8<s> ffd0 83f805 0f85>fail e9>read align: c3 bab: 05 s: 90 b805000000 c3 read:
+  bd17000000                          ; 23: a routine copied in two parts, a function of its own in the second
+  c705<p2+1>03000000 be<p1> bf<stack+500> b910000000 f3a4 b910000000 f3a4 c705<p2+1>04000000 31f6 e8>p2 b8<stack+500>
+  ffd0 83f807 0f85>fail e9>parts align: p1: 90909090 31c0 e8>p2 83c004 c3 90 p2: b801000000 c3 909090909090909090909090 parts:
+  bd18000000                          ; 24: the timer's handler calls the original while its copy runs
+  b805020000 b308 8cc9 ba<tick> cd31 c705<fld+1>03000000 be<spin> bf<stack+600> b920000000 f3a4 c705<fld+1>04000000
+  c705<save>00000000 b900008000 b8<stack+600> ffd0 83fe03 0f85>fail 833d<save>04 0f85>fail e9>ticked align:
+  spin: 90909090 49 75fd fld: be01000000 c3 9090909090909090909090909090909090909090
+  tick: 60 b901000000 e8>spin 8935<save> b020 e620 61 cf ticked:
+  bd19000000                          ; 25: two routines side by side, each copied by its own, over a third copied there before
+  be<rz> bf<stack+510> b910000000 f3a4 b8<stack+510> ffd0 83f809 0f85>fail be<ra> bf<stack+500> b910000000 f3a4
+  be<rb> bf<stack+510> b910000000 f3a4 b8<stack+500> ffd0 83f803 0f85>fail b8<stack+510> ffd0 83f804 0f85>fail e9>beside
+  align: ra: 53 90909090 b803000000 5b c3 90909090 rb: 53 90909090 b804000000 5b c3 90909090 9090909090909090
+  rz: 53 90909090 b809000000 5b c3 90909090 beside:
+  bd1a000000                          ; 26: a field whose address is also given to a routine that writes there; linked, it looks like a call
+  c705<h+1>07000000 31c9 b8<host> ffd0 83f807 0f85>fail b8<h+1> bb08000000 e8>patch 31c9 b8<host> ffd0 83f808 0f85>fail
+  e9>given align: patch: 8918 c3 align: host: 53 51 31c9 h: b8e8050000 00c9 bb909090b8 59 5b c3 90909090909090 align: given:
+  bd1b000000                          ; 27: CS after an interrupt, in code called through a selector of its own
+  b805020000 b308 8cc9 ba<beat> cd31 8ccb b80a000000 cd31 0f82>fail 66a3<fp+4> c705<fp><far> 31c0 85c0 0f84>k e8>far
+  k: c705<save>00000000 ff1d<fp> e9>back2 align: far: 53 5b 8cc8 89c6 b900008000 lp: 49 0f85>lp 833d<save>00 0f84>fail
+  8cc8 39f0 0f85>fail cb align: beat: ff05<save> 50 b020 e620 58 cf fp: 0000000000000000 back2:
+'''.replace("SELECTOR", selector) + end
+stops = {   # what each writes is no field and no instruction lifted beside the linked one
+    "stop-jump": "bd01000000 66c705<L>0f85 31c0 L: 0f84>fail",                                    # je made jne
+    "stop-register": "bd01000000 bf<data> b007 a2<L+1> 31c0 L: 8a27 83f85a 0f85>fail c605<L+1>27", # ModRM from a register
+    "stop-flags": "bd01000000 bf<data> b8005a0000 c605<L+1>27 L: 3a07 0f85>fail",                 # cmp al made cmp ah
+    "stop-div": "bd01000000 b80a000000 31d2 b901000000 bb02000000 c605<L+1>f3 L: f7f1 83f805 0f85>fail",
+}
+cases = " ".join(f"b1{k:02x} e9>after align:" for k in range(32))
+for program, text in {"written": source, **{name: text + end for name, text in stops.items()}}.items():
+    words = [w for line in text.splitlines() for w in line.split(";")[0].replace("CASES", cases).split()]
+    code, labels, refs = bytearray(), {"stack": 0x1000}, []
+    for word in words:
+        while word:
+            if word == "align:":
+                code += b"\x90" * (-len(code) % 8); break
+            if word.endswith(":"):
+                labels[word[:-1]] = len(code); break
+            if word[0] == "<":
+                name, word = word[1:].split(">", 1); refs.append((len(code), name, True)); code += bytes(4)
+            elif word[0] == ">":
+                refs.append((len(code), word[1:], False)); code += bytes(4); break
+            else:
+                code.append(int(word[:2], 16)); word = word[2:]
+    fixups = b""
+    for at, name, absolute in refs:
+        name, _, add = name.partition("+")
+        target = labels[name] + int(add or "0", 16)
+        struct.pack_into("<i", code, at, 0 if absolute else target - at - 4)
+        if absolute: fixups += struct.pack("<BBHBH", 7, 0, at, 1, target)
+    assert header + 0xD4 + len(fixups) <= data and len(code) <= 0x1000
+    struct.pack_into("<II", image, header + 0xCC, 0, len(fixups))
+    image[header + 0xD4:data] = fixups.ljust(data - header - 0xD4, b"\0")
+    struct.pack_into("<I", image, header + 0x2C, len(code))
+    (out / (program + ".exe")).write_bytes(image + code)
+    if "L" in labels: (out / (program + ".at")).write_text(f"at 0x{0x110000 + labels['L']:x}\n")   # (loaded 1 MiB up)
 PY
 
-for method in jump fallthrough; do
+for method in jump fallthrough written; do
   exe=$out/$method.exe
   tools/build-app.sh "$exe" "$out/$method"
   status=0
@@ -46,3 +152,12 @@ for method in jump fallthrough; do
   [ "$status" = 42 ] || { echo "$method: got exit $status, expected 42" >&2; exit 1; }
 done
 echo "DOS: carry flag survives a jump and fall-through into a lifted entry"
+stop() {   # it must trap, not end by itself with what the linked code gives
+  tools/build-app.sh "$out/$1.exe" "$out/$1" > "$out/$1.build.log" 2>&1 || { echo "$1: build failed ($out/$1.build.log)"; return 1; }
+  SW_STRICT=1 SW_CLOCK=16667 timeout 30 node web/run-node.mjs "$out/$1/app.wasm" "$out/$1.exe" > "$out/$1.log" 2>&1 || true
+  grep -qwFf "$out/$1.at" "$out/$1.log" && ! grep -q 'the program ends' "$out/$1.log" || { echo "$1: it did not stop where its code changed ($out/$1.log)"; return 1; }
+}
+for program in stop-jump stop-register stop-flags stop-div; do stop $program & done
+for job in $(jobs -p); do wait "$job"; done
+echo "DOS: code written into what was not lifted stops the app (4 programs)"
+echo "DOS: written code (a count, a ModRM byte, a field through a register), spaced cases, popfd, a based stack"

@@ -35,8 +35,19 @@ void rt_wseg(Cpu *c, unsigned seg, u16 sel) {
   c->sb[seg] = base;
   if (seg == 4) c->fs_base = base;
   if (seg == 5) c->gs_base = base;
-  if (base && (seg == 2 || seg == 1)) rt_log("dos: %s loaded with selector 0x%x, base 0x%x (not modelled: SS and CS are flat)", seg == 2 ? "SS" : "CS", sel, base);
+  if (base && seg == 1) rt_log("dos: CS loaded with selector 0x%x, base 0x%x (not modelled: CS is flat)", sel, base);
 }
+// ESP is a linear address in lifted code: where a program loads SS and ESP (the lifter's dos.rs, stack_load), SS's base
+// is added to an offset. What is beyond the selector's limit is no offset of that stack: it is an ESP the program saved
+// while it was on it, linear already. A selector whose limit reaches past its own base has values that can be either:
+// they are taken as offsets, and that is said
+u32 dos_ss_esp(Cpu *c, u32 esp) {
+  u32 base = c->sb[2], limit = dos_desc[(c->sel[2] >> 3) % DESCS].limit; static int said;
+  if (!base || esp > limit) return esp;
+  if (esp >= base && esp - base <= limit && !said++) rt_log("dos: ESP 0x%x loaded with SS 0x%x (base 0x%x, limit 0x%x): an offset or a saved linear address; taken as an offset", esp, c->sel[2], base, limit);
+  return esp + base;
+}
+void dos_ss_alone(Cpu *c, u32 ip) { if (c->sb[2]) rt_log("dos: SS loaded with selector 0x%x, base 0x%x, and no ESP beside it (0x%x): its base is not modelled", c->sel[2], c->sb[2], ip); }
 u16 rt_rseg(Cpu *c, unsigned seg) { return seg > 5 ? 0 : c->sel[seg]; }
 
 void dos_seg_init(Cpu *c) {
