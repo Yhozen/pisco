@@ -351,7 +351,7 @@ IMP(d3d12, Device_CreateShaderResourceView) { // desc: format, dim, 4-component 
   }
   if (!d) { put_whole(ARG(3), GPU_D_SRV, ARG(1)); return; }
   u32 dim = M32(d + 4);
-  if (dim == 1) { put_view(ARG(3), GPU_D_SRV, ARG(1), M32(d), dim, (u32)M64(d + 16), M32(d + 24), M32(d + 28), M32(d + 32)); return; } // buffer: first, count, stride, flags
+  if (dim == 1) { put_view(ARG(3), GPU_D_SRV, ARG(1), M32(d), dim, (u32)M64(d + 16), M32(d + 24), M32(d + 28), M32(d + 32) & 0xFF); return; } // buffer: first, count, stride, flags (above them: GPU_VIEW_REST_SHIFT)
   u32 mip = M32(d + 16), mips = M32(d + 20), slice = 0, slices = 1;
   if (dim == 6 || dim == 7) { if (dim == 7) { slice = mip; slices = mips; } mip = 0; mips = 1; } // multisampled: no mip; its arrays have the slices there
   if (dim == 3 || dim == 5) { slice = M32(d + 24); slices = M32(d + 28); } // 1D and 2D arrays
@@ -363,7 +363,7 @@ IMP(d3d12, Device_CreateUnorderedAccessView) { // (resource, counter, desc, hand
   u64 d = ARG(3);
   if (!d) { put_whole(ARG(4), GPU_D_UAV, ARG(1)); return; }
   u32 dim = M32(d + 4);
-  if (dim == 1) put_view(ARG(4), GPU_D_UAV, ARG(1), M32(d), dim, (u32)M64(d + 8), M32(d + 16), M32(d + 20), M32(d + 32)); // buffer: first, count, stride, flags (after the counter's offset, 8 bytes)
+  if (dim == 1) put_view(ARG(4), GPU_D_UAV, ARG(1), M32(d), dim, (u32)M64(d + 8), M32(d + 16), M32(d + 20), M32(d + 32) & 0xFF); // buffer: first, count, stride, flags (after the counter's offset, 8 bytes)
   else put_target(ARG(4), GPU_D_UAV, ARG(1), M32(d), dim, d + 8, dim == 3 || dim == 5 || dim == 8, 0, 0);
 }
 IMP(d3d12, Device_CreateConstantBufferView) { // ({va, size}, handle)

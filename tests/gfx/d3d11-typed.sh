@@ -3,7 +3,8 @@
 # tests/gfx/d3d11-typed.sh: Direct3D 11's typed buffers by their views (docs/spec/shaders.md, "Typed buffers"), on
 # fixtures/d3d11-typed: a program of our own whose compute shaders it writes itself (no game file, no shader compiler).
 # 35 formats are read through a view whose first element is the 3rd, 32 written so, the integer ones also by a shader of the other integers, one added to, and a draw reads two, one in each stage; the buffers are read
-# back and compared with what the program works out. fixtures/d3d11-typed/build.sh builds it, tools/build-app.sh lifts
+# back and compared with what the program works out. A view of twelve-byte elements is read after each of three writes of its
+# buffer. fixtures/d3d11-typed/build.sh builds it, tools/build-app.sh lifts
 # it on base/windows-x64.
 # node    strict, in Node (the null back end, which runs no shader): the lines without " gpu ", its 12 shaders translated
 #         at run time, exit 0 (119 where a record is inconsistent).
@@ -41,7 +42,8 @@ if has chrome; then
     o=$d/chrome.txt; CHROME="$chrome" SW_STRICT=1 SW_CLOCK=16667 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $app $d/typed.exe > $o 2>&1; rc=$?
     if [ $rc != 0 ]; then result chrome typed FAIL "exit $rc: $o"
     elif grep -q -e '^gpu: WebGPU error' -e 'no translation' -e '^gpu: compute pipeline ' -e '^page exception' $o; then result chrome typed FAIL "$(grep -e '^gpu: WebGPU error' -e 'no translation' -e '^gpu: compute pipeline ' -e '^page exception' $o | head -1 | cut -c1-200)"
-    # (its 17 draws have three pixel shaders, and views that begin at 17 places: three pipelines, and 98 of its dispatches)
+    # (its 17 draws have three pixel shaders, and views that begin at 17 places: three pipelines, and 98 of its dispatches;
+    # the six that read a buffer written again take the pipeline R32G32B32_UINT has)
     elif ! grep -q '^gpu pipelines: 101 made (.* 98 compute)' $o; then result chrome typed FAIL "not the 101 pipelines it needs: $(grep -o '^gpu pipelines: [^)]*)' $o)"
     elif ! cmp -s <(lines $o) $want; then result chrome typed FAIL "prints otherwise than $want: $o"; diff <(lines $o) $want | head -6
     else result chrome typed PASS "$(lines $o | grep -c ' read: 16 of 16') formats read and $(lines $o | grep -c ' written: 10 of 10') written by their views, $(lines $o | grep -c -E ' as u?int: (16 of 16|10 of 10)') times by a shader of the other integers"; fi

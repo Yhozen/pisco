@@ -1252,12 +1252,14 @@ static void cbv_words(u32 *w, Stage *st, u32 i) {
   w[0] = GPU_D_CBV; w[2] = (u32)va; w[3] = (u32)(va >> 32); w[4] = size;
 }
 // a view's words in a table; a buffer's with the number it has now (more_slots gives it another than the view was made
-// with) and the first element moved to the slot it is at now (Map's DISCARD renames)
+// with) and the first element moved to the slot it is at now (Map's DISCARD renames). A slot need not begin at a whole
+// element: 12 bytes (R32G32B32) do not divide a multiple of 256. The bytes left go beside it (GPU_VIEW_REST_SHIFT)
 static void view_words(u32 *t, View *v) {
   if (!v) { memset(t, 0, 32); return; }
   memcpy(t, v->w, 32);
-  Res *r = v->res; if (r->dim == 0) t[1] = r->o.id;
-  if (r->dim == 0 && r->cur && t[6]) t[4] += (u32)((u64)r->cur * r->slot_bytes / t[6]);
+  Res *r = v->res; if (r->dim) return;
+  t[1] = r->o.id; t[7] &= (1u << GPU_VIEW_REST_SHIFT) - 1;
+  if (r->cur && t[6]) { u64 at = (u64)r->cur * r->slot_bytes; t[4] += (u32)(at / t[6]); t[7] |= (u32)(at % t[6]) << GPU_VIEW_REST_SHIFT; }
 }
 // which slots the buffers a stage's views show are at: their table is written again when one moves
 static u32 slots_sig(Stage *st, View **uav, u32 uavs) {
