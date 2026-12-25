@@ -21,6 +21,17 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 PISCO refused one and did not have the other, so a program that counts its cores this way found none. Both now answer:
 as many cores as the recipe says, in one package, with the caches of the processor PISCO describes.</p>
 
+<h3>Less work for each frame's records <span class="d">2026-12-25</span><span class="tag">PR #565</span></h3>
+<p>The page's thread turns what a Direct3D game draws into WebGPU's calls. A program of our own draws a frame with a game's counts,
+2,353 draws in 830 passes. What changed, measured on an M1:</p>
+<ul>
+<li>Which buffer an address is in is looked up in a table of numbers, and a buffer made or destroyed is found in it the same way. With 200 buffers made and released in a frame, among 3,000, the thread took 22.0 ms a frame and takes 16.4.</li>
+<li>A target's view and its place in a pass are made once and kept with the texture, not made for each pass: 11.5 ms a frame, now 10.8.</li>
+<li>The blend constant and the stencil reference are set for a draw that reads them, not at the start of every pass: 10.6 ms.</li>
+<li>A buffer's size and the largest texture's are kept, not asked of WebGPU at each draw: 10.3 ms.</li>
+<li>What a draw's bindings were worked out to is kept when other textures and buffers are made or destroyed. A frame that makes and releases 20 buffers between its draws took 12.6 ms and takes 11.0; one with 200 took 14.9 and takes 13.7.</li>
+</ul>
+
 <h3>Integers of either kind <span class="d">2026-12-25</span><span class="tag">PR #559</span></h3>
 <p>A Direct3D 11 shader says of a buffer only that its elements are floats, signed or unsigned integers; the format is the
 view's. PISCO read zeros where the two differ, also between the two kinds of integers, which have the same bits: a graphics
