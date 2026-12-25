@@ -196,6 +196,7 @@
 #            which must end the app with the address it called
 #   memgrow  fixtures/memgrow (at 64 and 32 bits): eight threads take 4,000 blocks of the C heap; then four take 4,800
 #            blocks while four take 1,600 regions: no piece lies on another, every byte written is still there. Then
+#            regions of a few pages and larger ones over the same places, each zero to its last byte, and
 #            3,000 small regions, half of them let go and taken again: zero, side by side, in the places let go. Three
 #            runs each, and three at wasm64 where its C library is (docs/memory.md)
 #            Then fixtures/memgrow/note.c: a thread that is held while others add more memory than the reserve
@@ -285,8 +286,8 @@
 #   linux    fixtures/linux-hello, a Linux x86-64 program statically linked with musl (tools/setup-toolchain.sh musl;
 #            skipped without it): what it prints of its C library must be what it prints when run here, on Linux,
 #            and what it prints of the machine must be the machine rt/linux-x64/ describes (expected.txt). Then
-#            fixtures/linux-proc (fork, pipes, execve, a script, wait4, a longjmp across a fork; no process given more
-#            than 128 MiB) must print what it
+#            fixtures/linux-proc (fork, pipes, execve, a script, wait4, a longjmp across a fork, a fork with 40,000 blocks
+#            allocated; no process given more than the 64 MiB it starts with and its stack's 8) must print what it
 #            prints run here. Then fixtures/linux-files, as an image: two names that differ by case, links, a script
 #            without its executable bit, as on this machine
 #   neofetch neofetch (docs/neofetch.md), when tools/build-neofetch.sh has built its root into out/neofetch: its image
@@ -548,6 +549,7 @@
 #            SW_D3D11_STATS=1: expected-<program>.txt's lines, no write not reported, the buffers' guest memory and the
 #            GPU buffers the page would make at most 24 MiB each for cbs, offs and moves, 128 for dyn, 32 for stays,
 #            no wait for the GPU in a frame but for stays and clears
+#            (stays: at most 80 in its 4 frames, 279 when a buffer had two slots at most)
 #   d3d11cbsgfx  the same in headless Chrome (WebGPU): every cell of the frame read back right, its checksum; for offs
 #            the pipelines with a layout of their own, few bind groups, the draws left out. offs and moves again
 #            with --late: drawn while 16 lists' bytes are still to come home. Not a default step
@@ -1244,10 +1246,11 @@ linux() {
   rm -f $p/memories.txt
   MEMORIES=$p/memories.txt SW_STRICT=1 SW_ROOT=$p/root SW_EXE=/bin/proc timeout 120 node --require ./tests/memories.cjs web/run-node.mjs $p/root/bin/proc.wasm $p/root/bin/proc /bin/script > $p/got.txt 2>&1
   cmp -s $p/got.txt $p/native.txt || { echo "linux-proc differs from its run on this machine (< ours, > native):"; diff $p/got.txt $p/native.txt | head -12; return 1; }
-  # a fork copies its process's memory whole, so what the runtime adds ahead of its use is paid for in each (docs/memory.md)
+  # a fork copies its process's memory whole, so what the runtime adds ahead of its use is paid for in each, and the page
+  # gives an ended process's memory only to one of just its size (docs/memory.md): all fit in 64 MiB and the stack's 8
   local copies most; copies=$(wc -l < $p/memories.txt); most=$(sort -n $p/memories.txt | tail -1)
-  [ "$copies" -ge 4 ] && [ "$most" -le 128 ] || { echo "linux-proc: $copies memories made, the largest of $most MiB; at least 4 expected, none above 128 MiB ($p/memories.txt)"; return 1; }
-  echo "linux-proc: $(wc -l < $p/native.txt) lines (fork, pipes, execve, a script, wait4, longjmp) equal its run on this machine; $copies memories, $most MiB at most"
+  [ "$copies" -ge 4 ] && [ "$most" = 72 ] || { echo "linux-proc: $copies memories made, the largest of $most MiB; at least 4 expected, the largest of 72 MiB ($p/memories.txt)"; return 1; }
+  echo "linux-proc: $(wc -l < $p/native.txt) lines (fork, pipes, execve, a script, wait4, longjmp, a fork with many blocks) equal its run on this machine; $copies memories, $most MiB at most"
   # a Linux drive (docs/spec/image.md#files): names by case, links, executable bits, in an image built by pisco
   local f=out/linux-files
   MUSL=$MUSL fixtures/linux-files/build.sh $f/root > /dev/null || { echo "linux-files: does not compile"; return 1; }
