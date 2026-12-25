@@ -1,0 +1,40 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# tests/gfx/device-lost.sh: a program whose GPU device is lost while a texture is read back gets an answer that says so,
+# and does not wait for ever (docs/spec/host.md, GPU_H_LOST). Three programs of our own (fixtures/device-lost) in headless
+# Chrome, first with a page script that ends the device at the second texture read back:
+#   map, query, drain  Direct3D 11, waiting in a Map, for an event query, and for all that was sent
+#   d3d9, opengl       Direct3D 9 in GetRenderTargetData, OpenGL in glReadPixels and glGetTexImage
+# then, for a Map, Direct3D 9 and OpenGL, with Chrome's GPU process ended while they read again and again (crash: what
+# the page waits for then fails, where a device ended by its page has it done).
+# Each prints its lines of fixtures/device-lost/expected.txt, ends with exit 0, and the page has no exception.
+# Environment: MINGW (see build.sh), JOBS (compiles, default 2), CHROME, GPU.
+set -uo pipefail
+root=$(cd "$(dirname "$0")/../.." && pwd); cd "$root"
+if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; fi
+d=out/device-lost; fail=0
+chrome=${CHROME:-}; [ -n "$chrome" ] || { [ "$(uname)" = Darwin ] && chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" || chrome=google-chrome; }
+if [ ! -x "$chrome" ] && ! command -v "$chrome" > /dev/null; then echo "chrome: skipped (no $chrome)"; echo FAIL; exit 1; fi
+mkdir -p $d
+fixtures/device-lost/build.sh $d > $d.fixture.log 2>&1 || { tail -5 $d.fixture.log; echo "the fixture did not build ($d.fixture.log)"; echo FAIL; exit 1; }
+for w in d3d11:windows-x64 d3d9:windows-x86 opengl:windows-x86; do p=${w%%:*}; app=$d/$p/app.wasm
+  if [ ! -f $app ] || [ ! $app -nt $d/$p.exe ] || [ -n "$(find rt bases/${w##*:} tools/build-app.sh target/release/lifter -newer $app -print 2>/dev/null | head -1)" ]; then
+    env JOBS=${JOBS:-2} BASE=${w##*:} tools/build-app.sh $d/$p.exe $d/$p > $d/build-$p.log 2>&1 || { tail -5 $d/build-$p.log; echo "$p.exe did not lift or compile ($d/build-$p.log)"; echo FAIL; exit 1; }
+  fi
+done
+lose='const ask = GPUAdapter.prototype.requestDevice, copy = GPUCommandEncoder.prototype.copyTextureToBuffer, map = GPUBuffer.prototype.mapAsync; let n = 0, now = false, dev;
+GPUAdapter.prototype.requestDevice = async function (d) { return dev = await ask.call(this, d); };
+GPUCommandEncoder.prototype.copyTextureToBuffer = function (...a) { if (++n === 2) now = true; return copy.apply(this, a); };
+GPUBuffer.prototype.mapAsync = function (...a) { const p = map.apply(this, a); if (now) { now = false; dev.destroy(); } return p; };'
+for w in map:d3d11:--map query:d3d11:--query drain:d3d11:--drain d3d9:d3d9: opengl:opengl: map:d3d11:--map:crash d3d9:d3d9::crash opengl:opengl::crash; do
+  IFS=: read -r name p how crash <<< "$w"; o=$d/chrome-$name${crash:+-crash}.txt
+  if [ -n "$crash" ]; then way=(INPUT='[[0,"Browser.crashGpuProcess",{}]]' INPUT_AFTER='^lost: before'); else way=(INIT_SCRIPT="$lose"); fi
+  env CHROME="$chrome" "${way[@]}" TIMEOUT=60 timeout 90 node tools/run-chrome.mjs $d/$p/app.wasm $d/$p.exe $how > $o 2>&1; rc=$?
+  why=""
+  if [ $rc != 0 ]; then why="exit $rc"
+  elif ! grep -q '^gpu: device lost' $o; then why="the device was not lost"
+  elif grep -q '^page exception' $o; then why=$(grep -m1 '^page exception' $o | cut -c1-200)
+  elif ! cmp -s <(grep '^lost: ' $o | tr -d '\r') <(sed -n "s/^$name //p" fixtures/device-lost/expected.txt); then why="prints otherwise than fixtures/device-lost/expected.txt"; fi
+  if [ -n "$why" ]; then fail=1; printf 'chrome %-13s FAIL (%s: %s)\n' "$name${crash:+ $crash}" "$why" $o; else printf 'chrome %-13s PASS (told that the device is lost, and it ends)\n' "$name${crash:+ $crash}"; fi
+done
+[ $fail = 0 ] && echo PASS || { echo FAIL; exit 1; }

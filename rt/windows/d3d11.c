@@ -42,6 +42,7 @@
 #define rec_words rt_gpu_rec_words
 #define DXGI_ERROR_NOT_FOUND 0x887A0002u
 #define DXGI_ERROR_WAS_STILL_DRAWING 0x887A000Au
+#define DXGI_ERROR_DEVICE_REMOVED 0x887A0005u
 #define E_POINTER 0x80004003u
 
 enum { K_DEVICE, K_CONTEXT, K_BUFFER, K_TEX1D, K_TEX2D, K_TEX3D, K_SRV, K_RTV, K_DSV, K_UAV, K_VS, K_PS, K_GS, K_HS, K_DS, K_CS,
@@ -382,6 +383,7 @@ static int pick_level(u64 levels, u32 n, u32 *out) {
   return 0;
 }
 static u32 create_device(u64 levels, u32 n, u32 flags, u64 ppdev, u64 plevel, u64 ppctx) {
+  if (rt_gpu_lost()) { if (ppdev) MP(ppdev) = 0; if (ppctx) MP(ppctx) = 0; return DXGI_ERROR_DEVICE_REMOVED; }   // (there is no other: a program that makes its device anew is told)
   u32 level; if (!pick_level(levels, n, &level)) return E_INVALIDARG;
   Dev11 *d = make_device(level, flags);
   if (plevel) M32(plevel) = d->level;
@@ -395,7 +397,7 @@ u64 rt_dxgi_swapchain_d3d11(Cpu *c, u64 device, u64 desc);   // dxgi_swapchain.c
 // (adapter, driver type, software, flags, levels, level count, SDK version, swap chain desc, &swap chain, &device, &level, &context)
 IMP(d3d11, D3D11CreateDeviceAndSwapChain) {
   u32 hr = create_device(ARG(4), (u32)ARG(5), (u32)ARG(3), ARG(9), ARG(10), ARG(11));
-  if (hr & 0x80000000u) { RET(hr); return; }
+  if (hr & 0x80000000u) { if (ARG(8)) MP(ARG(8)) = 0; RET(hr); return; }
   if (ARG(8)) { if (!ARG(7)) { RET(E_INVALIDARG); return; } MP(ARG(8)) = rt_dxgi_swapchain_d3d11(c, (uptr)the_device, ARG(7)); }
   RET(hr);
 }
@@ -417,7 +419,7 @@ IMP(d3d11, Device_AddRef) { RET(++the_device->o.refs); }
 IMP(d3d11, Device_Release) { RET(the_device->o.refs > 1 ? --the_device->o.refs : 1); }
 IMP(d3d11, Device_GetFeatureLevel) { RET(the_device->level); }
 IMP(d3d11, Device_GetCreationFlags) { RET(the_device->flags); }
-IMP(d3d11, Device_GetDeviceRemovedReason) { RET(S_OK); }
+IMP(d3d11, Device_GetDeviceRemovedReason) { RET(rt_gpu_lost() ? DXGI_ERROR_DEVICE_REMOVED : S_OK); }
 IMP(d3d11, Device_SetExceptionMode) { RET(S_OK); }
 IMP(d3d11, Device_GetExceptionMode) { RET(0); }
 static void give_context(u64 pp) { if (pp) { ref(&the_ctx->o); MP(pp) = (uptr)the_ctx; } }
@@ -1919,6 +1921,7 @@ IMP(d3d11, Context_Map) {
         }
       }
     }
+    if ((type == 1 || type == 3) && read_late(r) && rt_gpu_lost()) { if (out) { MP(out) = 0; M32(out + PTR_SIZE) = M32(out + PTR_SIZE + 4) = 0; } RET(DXGI_ERROR_DEVICE_REMOVED); return; }   // (the copy's bytes may not have come)
     if (type != 1) r->wmapped = 1;   // (what it writes is reported at Unmap, once it is written)
     if (type >= 4) dvb_write(r, type);
     if (out) { MP(out) = at; M32(out + PTR_SIZE) = r->bytes; M32(out + PTR_SIZE + 4) = r->bytes; }
@@ -1929,6 +1932,7 @@ IMP(d3d11, Context_Map) {
   Sub s = sub_of(r, sub);
   int no_wait = (ARG(4) & 0x100000) != 0;   // D3D11_MAP_FLAG_DO_NOT_WAIT
   if (type == 1 || type == 3 ? texture_read(x, r, sub, no_wait) : texture_due(r, sub, no_wait)) { RET(DXGI_ERROR_WAS_STILL_DRAWING); return; }
+  if ((type == 1 || type == 3) && rt_gpu_lost()) { if (out) { MP(out) = 0; M32(out + PTR_SIZE) = M32(out + PTR_SIZE + 4) = 0; } RET(DXGI_ERROR_DEVICE_REMOVED); return; }
   if (out) { MP(out) = r->maps[sub]; M32(out + PTR_SIZE) = s.pitch; M32(out + PTR_SIZE + 4) = s.pitch * s.rows; }
   RET(S_OK);
 }

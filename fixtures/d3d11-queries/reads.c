@@ -43,10 +43,15 @@ static HRESULT map(ID3D11Buffer *b, D3D11_MAP type, UINT flags, unsigned **p) {
 }
 static void unmap(ID3D11Buffer *b) { ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)b, 0); }
 static int is(const unsigned *p, unsigned v, unsigned first, unsigned end) { int r = 1; for (unsigned i = first; i < end; i++) r &= p[i] == v * 1000 + i; return r; }
-static int holds(ID3D11Buffer *b, unsigned v) { unsigned *p; check(map(b, D3D11_MAP_READ, 0, &p), "Map"); int r = is(p, v, 0, N); unmap(b); return r; }
+static int gone;   // (Maps that said the device is lost: --frames in tests/gfx/d3d11-queries.sh)
+static int holds(ID3D11Buffer *b, unsigned v) {
+  unsigned *p; HRESULT hr = map(b, D3D11_MAP_READ, 0, &p); if (hr == (HRESULT)0x887A0005) { gone++; return 0; }
+  check(hr, "Map"); int r = is(p, v, 0, N); unmap(b); return r;
+}
 // asked without waiting until it is there: its bytes are right then
 static int polled(ID3D11Buffer *b, unsigned v) {
   unsigned *p; HRESULT hr; while ((hr = map(b, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &p)) == STILL) Sleep(0);
+  if (hr == (HRESULT)0x887A0005) { gone++; return 0; }
   check(hr, "Map (DO_NOT_WAIT)"); int r = is(p, v, 0, N); unmap(b); return r;
 }
 static int there(ID3D11Buffer *b) { unsigned *p; HRESULT hr = map(b, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &p); if (hr == STILL) return 0; check(hr, "Map (DO_NOT_WAIT)"); unmap(b); return 1; }
@@ -150,6 +155,7 @@ frames:
   printf("reads: 60 frames, each copy mapped two frames later: %d of 58 right\n", right);
   right = 0; for (unsigned f = 0; f < 60; f++) { if (f > 1) right += polled(ring[f % 3], 700 + f - 2); set(src, 700 + f); copy(ring[(f + 2) % 3], src); present(); }
   printf("reads: 60 frames, without waiting: %d of 58 right\n", right);
+  if (gone) printf("reads: the device is lost, said %d Maps\n", gone);
   if (leave) for (int i = 0; i < 6; i++) { copy(i & 1 ? to : to2, src); flush(); }
   printf("reads: done%s\n", leave ? ", 6 copies due" : "");
   fflush(stdout);

@@ -1,0 +1,26 @@
+map lost: before: ffff00ff, the device 00000000
+map lost: Map: 887a0005
+map lost: Map once more: 887a0005, the device 887a0005
+map lost: a new device: 887a0005, none
+map lost: five frames more, done
+query lost: before: ffff00ff, the device 00000000
+query lost: GetData of an event: an answer
+query lost: Map without waiting, in the end: 887a0005
+query lost: Map once more: 887a0005, the device 887a0005
+query lost: a new device: 887a0005, none
+query lost: five frames more, done
+drain lost: before: ffff00ff, the device 00000000
+drain lost: CreateQuery of the first timestamp: an answer
+drain lost: Map without waiting, in the end: 887a0005
+drain lost: Map once more: 887a0005, the device 887a0005
+drain lost: a new device: 887a0005, none
+drain lost: five frames more, done
+d3d9 lost: before: ff204060, the device 00000000
+d3d9 lost: GetRenderTargetData: 88760868
+d3d9 lost: once more: 88760868, the device 88760827
+d3d9 lost: Reset: 88760868, a new device: 88760868, none
+d3d9 lost: five frames more, done
+opengl lost: before: ffff00ff, error 0
+opengl lost: glReadPixels: 11111111, error 507, then 0
+opengl lost: glGetTexImage: 11111111, error 507, then 0
+opengl lost: five frames more, done
