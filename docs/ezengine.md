@@ -1058,7 +1058,7 @@ answered. They are answered now, without building either image (each takes the m
   app reads the base's and the recipe's `[registry]` too; an `HKEY` is pointer-sized there. A key's subkeys are
   the keys of the values below it.
 - **XInput** (`ezGameEngine.dll`), `rt/windows-x64/xinput.c`: `XInputGetState` reads controller 0 from the host's
-  first gamepad, the block GameInput reads (`rt/gdk/gameinput.c` opens it once for both), as XInput's buttons,
+  first gamepad, the block GameInput reads (`rt/pad.c` opens it once for all), as XInput's buttons,
   triggers and sticks; without a gamepad, or for controllers 1 to 3, `ERROR_DEVICE_NOT_CONNECTED`.
   `XInputSetState` accepts a vibration and plays nothing. Nothing loads XInput by name, so it has no module handle.
 - **The CRT**: `_open`, `_wopen` and `_close` (zlib's `gzopen`), with descriptors from 3 up that `_read`, `_write`,

@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The recipe for VVVVVV (2010; version 2.4.4, the 32-bit Windows build as Steam ships it), from the person's own
+# installed copy. What is known of the game on PISCO: docs/vvvvvv.md.
+schema = 1
+name = "vvvvvv"
+from = "base/windows-x86:1"
+libraries = ["d3d9", "dinput8", "dsound"]
+
+[about]
+display_name = "VVVVVV"
+version = "2.4.4"
+revision = 1
+
+[[input]]
+# the person's own installed game: never stored in the repository, nor in any image that leaves the machine
+id = "game"
+kind = "folder"
+file = "VVVVVV"
+sha256 = "85a5c5333984fa5805fce6445489d138b7079a403885aa03e3310c2d3bd7758f"
+where = "Steam: the installed game's folder, steamapps/common/VVVVVV (Windows)"
+steam = { app = 70300, depot = 70301 }
+
+[[extract]]
+kind = "folder"
+input = "game"
+app = 'C:\Program Files\VVVVVV'
+
+[run]
+exe = 'C:\Program Files\VVVVVV\VVVVVV.exe'
+display = "1280x960"

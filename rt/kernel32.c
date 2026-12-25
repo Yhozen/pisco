@@ -903,7 +903,9 @@ static const struct { const char *name; u64 h; } system_modules[] = {
   {"gdi32", 0x7FD00000ull}, {"d3d9", 0x7FD10000ull}, {"dinput8", 0x7FD20000ull}, {"winmm", 0x7FD30000ull}, {"ddraw", 0x7FD40000ull}, {"opengl32", 0x7FD50000ull}, {"dsound", 0x7FD60000ull}, {"dinput", 0x7FD70000ull},
   // two DLLs a program loads to tell which DirectX is installed (the DirectX 9 SDK's GetDXVersion sample: d3d8 is
   // there from 8.0, dpnhpast from 8.1), and looks no function up in: Windows XP has them, so their names have handles
-  {"d3d8", 0x7FD90000ull}, {"dpnhpast", 0x7FDA0000ull},
+  {"d3d8", 0x7FD90000ull}, {"dpnhpast", 0x7FDA0000ull}, {"userenv", 0x7FDB0000ull},
+  // the controllers a program looks for by name (SDL 2): XInput as the DirectX runtime installs it, and HID's, of which there is none
+  {"xinput1_3", 0x7FDC0000ull}, {"hid", 0x7FDD0000ull},
 #else
   // the desktop's DLLs a 64-bit app looks functions up in (rt/windows/, rt/windows-x64/)
   {"gdi32", 0x7FD00000ull}, {"winmm", 0x7FD30000ull}, {"dsound", 0x7FD60000ull}, {"dbghelp", 0x7FD70000ull}, {"ws2_32", 0x7FD80000ull}, {"ole32", 0x7FD90000ull},

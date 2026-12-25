@@ -460,7 +460,17 @@ the program's cursor. The runtime says where it is in the input ring ([host.md](
 
 `GetProcAddress` takes a function's number as well as its name, for the DLLs the base answers for whose numbers it
 knows. `xaudio2_9redist.dll` has `XAudio2Create` by the number 1 too. In `base/windows-x64`, `xinput1_4.dll` has XInput's functions by name and by number (2 is `XInputGetState`, 3
-`XInputSetState`); it and `xinput9_1_0.dll` both answer for the host's first gamepad, and `LoadLibrary` finds both.
+`XInputSetState`); it and `xinput9_1_0.dll` both answer for the host's first gamepad, and `LoadLibrary` finds both. In
+`base/windows-x86`, `xinput1_3.dll` answers for it too, by name and by number (2 `XInputGetState`, 3 `XInputSetState`,
+4 `XInputGetCapabilities`, 5 `XInputEnable`, 6 `XInputGetDSoundAudioDeviceGuids`, 7 `XInputGetBatteryInformation`,
+8 `XInputGetKeystroke`, which has none to give). Every other controller is not connected.
+
+In `base/windows-x86`, a window that asked for notices of every class of device, or of HID's or
+XInput's (`RegisterDeviceNotificationW`), is sent `WM_DEVICECHANGE` when the host's first gamepad comes
+(`DBT_DEVICEARRIVAL`) or goes (`DBT_DEVICEREMOVECOMPLETE`), the next time its program looks for messages; the notice names
+no device. When the message queue is full, the notice waits until there is room; a change that is over by then is not told.
+
+`hid.dll` and `setupapi.dll` are in both bases: there are no HID devices, and every list of devices is empty.
 
 ## Local time
 

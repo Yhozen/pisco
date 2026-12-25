@@ -198,7 +198,7 @@ load here either, and `LoadLibrary` of a DLL that is not there already answers 0
 
 ### Input
 
-- `XINPUT1_3.dll` (ordinals 2 and 3, `XInputGetState` and `XInputSetState`): no pad is connected
+- `XINPUT1_3.dll` (ordinals 2 and 3, `XInputGetState` and `XInputSetState`): the host's first gamepad since VVVVVV's port ([vvvvvv.md](vvvvvv.md)); no pad was connected in the runs here
   (`ERROR_DEVICE_NOT_CONNECTED`), as the 64-bit runtime answers. The start asked three times.
 - `DINPUT8.dll`: the game asks for the Unicode interface (`IDirectInput8W`), which the runtime refused; the game
   did not check and called through a null pointer. The Unicode interfaces are now served by the same objects as

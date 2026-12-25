@@ -452,6 +452,7 @@ IMP(gdi32, GetDeviceGammaRamp) { RET(0); }
 IMP(gdi32, SetDeviceGammaRamp) { RET(0); }
 IMP(gdi32, CreateDCA) { RET(0x01000000u); }   // the screen's DC ("DISPLAY")
 IMP(gdi32, CreateDCW) { RET(0x01000000u); }
+IMP(gdi32, GetICMProfileW) { RET(0); }        // the screen has no colour profile of its own
 IMP(gdi32, StretchBlt) { RET(1); }            // a DC that is not a memory DC's bitmap: nothing kept to stretch
 IMP(gdi32, Rectangle) { RET(1); }
 IMP(gdi32, SetROP2) { RET(13); }              // the old mix mode: R2_COPYPEN

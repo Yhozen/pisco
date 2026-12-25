@@ -260,7 +260,7 @@ async function startAudio(addr) {
     }, 100);
   }
 }
-// ---- input: keys held and the first gamepad, into the app's input block (rt/gdk/gameinput.c) ----
+// ---- input: keys held and the first gamepad, into the app's input block (rt/pad.c) ----
 function startInput(addr) {
   const u32 = new Uint32Array(memory.buffer, addr, 32), f32 = new Float32Array(memory.buffer, addr, 32);
   // word 0 is odd while the page writes (a reader that sees it change, or odd, takes its copy again)

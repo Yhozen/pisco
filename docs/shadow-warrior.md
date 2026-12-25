@@ -103,5 +103,7 @@ window and OpenGL context, went to full screen at 640x480 and back, and read key
 - A run past the first film: menus, a level, sound, saves.
 - Imports without an answer: none of the game's exe's own from Windows. SDL has five: its software frame buffer
   (`BitBlt`, `CreateRectRgn`, `CombineRgn`), the size of a message box's text and the text of a sound error.
-- Game controllers. SDL looks for DirectInput 8 through COM, which the base does not have, and goes on without.
+- Game controllers: not tried. The base now has what SDL needs for one ([vvvvvv.md](vvvvvv.md#what-it-asked-for)): XInput
+  1.3 with the host's gamepad, and notices when it comes or goes. DirectInput 8 through COM needs the library `dinput8`,
+  which this recipe does not name; SDL goes on without it.
 - `glPolygonMode` is drawn filled. The game's MIDI music has no device; its Ogg music does not need one.

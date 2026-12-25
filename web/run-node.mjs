@@ -304,7 +304,7 @@ if (isMainThread) {
     const list = [...held.values()].slice(0, 16);
     view.setUint32(4, list.length, true);
     for (let i = 0; i < 16; i++) view.setUint32(8 + i * 4, i < list.length ? list[i] : 0, true);
-    view.setUint32(0, view.getUint32(0, true) + 2, true);   // even: whole (odd is a write going on, rt/gdk/gameinput.c)
+    view.setUint32(0, view.getUint32(0, true) + 2, true);   // even: whole (odd is a write going on, rt/pad.c)
   };
 
   const host = {
