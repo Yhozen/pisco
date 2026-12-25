@@ -31,7 +31,8 @@ GDK's console build, whose kernel is a Windows one).
   root's `WINDOWS`, if it has one, and `C:` holds nothing else. The app's folder, its module's path and what is kept
   are an image's whose `run.exe` is that path. One thing is not: the current directory at the start is the exe's
   folder by its own name (`SW_CWD`), as Windows starts a program, so `..` climbs from there. An app of an image that
-  climbs before it calls `SetCurrentDirectory` needs `SW_CWD` too.
+  climbs before it calls `SetCurrentDirectory`, or that is started in another folder than its exe's, says it in its
+  recipe (`run.cwd`), and the host sets `SW_CWD` to it.
 - What the app writes is kept by the host, apart from the image, keyed by the app's `name`: [What is kept](#what-is-kept).
 
 ## What is kept

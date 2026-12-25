@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// .ini files, for the profile functions of kernel32 (rt/windows-x64/system.c, rt/windows-x86/kernel32_desktop.c):
+// .ini files, for the profile functions of kernel32 (ini.c; an ANSI app's: rt/windows-x86/kernel32_desktop.c):
 // [section], name=value, ';' starts a comment line. Names compare without case; a value loses the blanks around it and
 // one pair of quotes. The text is UTF-8, or UTF-16 with its mark, or the bytes of an ANSI app as they are.
 #pragma once
