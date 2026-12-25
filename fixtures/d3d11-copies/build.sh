@@ -11,6 +11,6 @@ MINGW=${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}
 # (the exe is linked again only when a source is newer, so the lifted app stays current)
 e=$out/copies.exe
 if [ ! -f "$e" ] || [ ! "$e" -nt "$here/copies.c" ] || [ ! "$e" -nt "$here/build.sh" ]; then
-  "$MINGW/bin/x86_64-w64-mingw32-clang" -O2 -Wall -Wextra -Wno-unused-function "$here/copies.c" -o "$e" -ld3d11 -ldxgi -ldxguid -luuid
+  "$MINGW/bin/x86_64-w64-mingw32-clang" -O2 -Wall -Wextra -Wno-unused-function "$here/copies.c" -o "$e" -ld3d11 -ldxgi -ldxguid -luuid -luser32
 fi
 echo "$e"

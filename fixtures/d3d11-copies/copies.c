@@ -4,10 +4,10 @@
 //   - between a block-compressed format and one whose texel is as large as a block, both ways: a texel is a block
 //   - between the formats of a typeless family
 //   - to and from levels smaller than a block, a level whose blocks reach over its edge, a slice of an array, slices of a volume
-//   - of a box that reaches outside of a texture, and of an empty one
+//   - of a box that reaches outside of a texture, and of an empty one (in depth too)
 //   - within one level of one texture
 //   - of a depth buffer into floats, and of floats into a depth buffer
-//   - many in a frame, and one of 20 MiB
+//   - many in a frame, one of 20 MiB, one of 20 MiB within one level, and depth buffers of 21 MiB, before and after 80 frames
 // Each texture begins with bytes of its own, from a random number. The program makes each copy in its own memory too, then
 // reads the whole texture back, every level and slice, and compares all blocks: the ones copied and the ones that must be as
 // they were. Lines with " gpu " are of the texels: Node's null back end has none.
@@ -15,6 +15,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <d3d11_1.h>
+#include <dxgi1_2.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,7 +41,7 @@ static BYTE *part(const Tex *t, UINT sub) {
   return t->mem + at;
 }
 static UINT seed = 1;
-static UINT next(void) { seed = seed * 1664525u + 1013904223u; return seed >> 8; }
+static UINT next(void) { seed = seed * 1664525u + 1013904223u; return seed >> 20; }   // (its low bits come again after a few KiB: every row of a large texture was the same)
 
 static ID3D11Resource *create(const Tex *t, D3D11_USAGE usage, UINT bind, const D3D11_SUBRESOURCE_DATA *init) {
   ID3D11Resource *r; const UINT cpu = usage == D3D11_USAGE_STAGING ? D3D11_CPU_ACCESS_READ : 0;
@@ -166,7 +167,13 @@ static void outside(void) {
   const D3D11_BOX past = {6, 6, 0, 12, 9, 1}, empty = {3, 3, 0, 3, 5, 1}, turned = {5, 5, 0, 2, 7, 1}, two = {0, 0, 0, 2, 2, 1}, blocks = {24, 0, 0, 40, 4, 1};
   region(&b, 0, 0, 0, 0, &a, 0, &two); region(&b, 0, 8, 8, 0, &a, 0, &past); region(&b, 0, 28, 28, 0, &a, 0, &two); region(&b, 0, 64, 0, 0, &a, 0, &two);
   region(&b, 0, 4, 20, 0, &a, 0, &empty); region(&b, 0, 4, 20, 0, &a, 0, &turned); region(&b, 0, 0, 16, 0, &a, 0, &two); region(&b, 0, 20, 12, 0, &c, 0, &blocks);
-  told("boxes that reach outside, and empty ones", &b); drop(&a); drop(&b); drop(&c);
+  told("boxes that reach outside, and empty ones", &b);
+  // (empty in depth: a texture that is not a volume is 0 to 1 there)
+  { const D3D11_BOX flat = {0, 0, 0, 4, 4, 0}, flat1 = {0, 0, 1, 4, 4, 1}, back = {0, 0, 1, 4, 4, 0}; Tex e = make(RGBA32U, 2, 8, 8, 1, 1), v = make(RGBA32U, 3, 8, 8, 4, 1);
+    const D3D11_BOX *of[3] = {&flat, &flat1, &back};
+    for (int k = 0; k < 3; k++) { region(&b, 0, 0, 16, 0, &a, 0, of[k]); region(&e, 0, 2, 2, 0, &a, 0, of[k]); region(&v, 0, 1, 1, 1, &v, 0, of[k]); region(&e, 0, 4, 0, 0, &v, 0, of[k]); }
+    told("boxes empty in depth, into blocks", &b); told("boxes empty in depth, into the same format", &e); told("boxes empty in depth, of a volume", &v); drop(&e); drop(&v); }
+  drop(&a); drop(&b); drop(&c);
 }
 static void within(void) {
   Tex a = make(BC1, 2, 32, 32, 1, 1), v = make(RG32U, 3, 8, 8, 4, 1); const D3D11_BOX box = {0, 0, 0, 16, 12, 1}, over = {4, 4, 0, 24, 24, 1}, up = {0, 0, 0, 4, 4, 2};
@@ -195,6 +202,41 @@ static void depths(void) {
   whole(&u, &z); told("depths of 16 bits into integers", &u); whole(&z, &f); whole(&u, &z); told("integers into depths of 16 bits, and back", &u);
   drop(&z); drop(&u); drop(&f);
 }
+// floats outside of 0 to 1 into a depth buffer: Direct3D 11 keeps their bits. A host that can write depths only by drawing has
+// the nearest of 0 and 1 (docs/spec/host.md), which is what this asks for
+static void clamped(void) {
+  static const Format D32 = F(R32_TYPELESS, 1, 4), R32F = F(R32_FLOAT, 1, 4); float x[256]; UINT of, bad;
+  Tex z = make_bound(D32, 2, 16, 16, 1, 1, D3D11_BIND_DEPTH_STENCIL), f = make(R32F, 2, 16, 16, 1, 1), g = make(R32F, 2, 16, 16, 1, 1);
+  for (int i = 0; i < 256; i++) x[i] = (float)(i - 64) / 64;
+  memcpy(g.mem, x, sizeof x); ID3D11DeviceContext_UpdateSubresource(ctx, g.r, 0, 0, g.mem, 64, 0);
+  whole(&z, &g); whole(&f, &z);
+  for (int i = 0; i < 256; i++) x[i] = x[i] < 0 ? 0 : x[i] > 1 ? 1 : x[i];
+  memcpy(f.mem, x, sizeof x); bad = wrong(&f, &of); printf("copies: gpu floats of -1 to 3 into depths: %u of %u as 0 to 1\n", of - bad, of);
+  drop(&z); drop(&f); drop(&g);
+}
+// depth buffers of 21 MiB, two slices, cleared and copied over and over: what the copies go through is made once
+static void large_depths(const char *what, UINT times) {
+  enum { SIDE = 2304 }; static const Format D32 = F(R32_TYPELESS, 1, 4), R32F = F(R32_FLOAT, 1, 4); ID3D11DepthStencilView *v[2];
+  Tex z = make_bound(D32, 2, SIDE, SIDE, 2, 1, D3D11_BIND_DEPTH_STENCIL), f = make(R32F, 2, SIDE, SIDE, 2, 1);
+  D3D11_DEPTH_STENCIL_VIEW_DESC d; memset(&d, 0, sizeof d); d.Format = DXGI_FORMAT_D32_FLOAT; d.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2DARRAY; d.Texture2DArray.ArraySize = 1;
+  for (UINT k = 0; k < 2; k++) { d.Texture2DArray.FirstArraySlice = k; check(ID3D11Device_CreateDepthStencilView(dev, z.r, &d, &v[k]), "CreateDepthStencilView"); }
+  for (UINT i = 0; i < times; i++) {
+    const float depth = (float)(i + 1) / 16; const UINT k = i & 1; float *to = (float *)part(&z, k);
+    ID3D11DeviceContext_ClearDepthStencilView(ctx, v[k], D3D11_CLEAR_DEPTH, depth, 0); for (UINT j = 0; j < SIDE * SIDE; j++) to[j] = depth;
+    region(&f, k, 0, 0, 0, &z, k, 0);
+  }
+  told(what, &f); for (UINT k = 0; k < 2; k++) ID3D11DepthStencilView_Release(v[k]);
+  drop(&z); drop(&f);
+}
+// n frames shown, with no copy in them
+static void frames(UINT n) {
+  WNDCLASSA wc = {0}; wc.lpfnWndProc = DefWindowProcA; wc.hInstance = GetModuleHandleA(0); wc.lpszClassName = "d3d11copies"; RegisterClassA(&wc);
+  HWND w = CreateWindowExA(0, "d3d11copies", "copies", WS_POPUP | WS_VISIBLE, 0, 0, 64, 64, 0, 0, wc.hInstance, 0); IDXGIFactory2 *factory; IDXGISwapChain1 *swap;
+  check(CreateDXGIFactory1(&IID_IDXGIFactory2, (void **)&factory), "CreateDXGIFactory1");
+  DXGI_SWAP_CHAIN_DESC1 sd = {0}; sd.Width = sd.Height = 64; sd.Format = DXGI_FORMAT_R8G8B8A8_UNORM; sd.SampleDesc.Count = 1; sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT; sd.BufferCount = 1;
+  check(IDXGIFactory2_CreateSwapChainForHwnd(factory, (IUnknown *)dev, w, &sd, 0, 0, &swap), "CreateSwapChainForHwnd");
+  while (n--) { MSG m; while (PeekMessageA(&m, 0, 0, 0, PM_REMOVE)) DispatchMessageA(&m); check(IDXGISwapChain1_Present(swap, 0, 0), "Present"); }
+}
 // a target of signed bytes: a host may make it in a format of floats, and then has not its bits
 static void drawn(void) {
   static const Format S8 = F(R8G8B8A8_SNORM, 1, 4), U8 = F(R8G8B8A8_UINT, 1, 4); static const float colour[4] = {1, -1, 0, 1}; static const BYTE texel[4] = {127, 129, 0, 127};
@@ -202,15 +244,23 @@ static void drawn(void) {
   check(ID3D11Device_CreateRenderTargetView(dev, t.r, 0, &v), "CreateRenderTargetView"); ID3D11DeviceContext_ClearRenderTargetView(ctx, v, colour); ID3D11RenderTargetView_Release(v);
   for (UINT i = 0; i < 64; i++) memcpy(t.mem + 4 * i, texel, 4);
   whole(&u, &t); whole(&b, &after); told("a target of signed bytes into integers", &u); told("the copy after it", &b); drop(&t); drop(&u); drop(&after); drop(&b);
+  // (the same for one of 16-bit normalized numbers: made in floats it has the format of the texture it is copied into, not its bits)
+  { static const Format U16 = F(R16G16B16A16_UNORM, 1, 8), F16 = F(R16G16B16A16_FLOAT, 1, 8); static const WORD bits[4] = {0x4000, 0x2000, 0, 0x1000};
+    static const float numbers[4] = {0x4000 / 65535.0f, 0x2000 / 65535.0f, 0, 0x1000 / 65535.0f}; Tex n = make_bound(U16, 2, 8, 8, 1, 1, D3D11_BIND_RENDER_TARGET), f = make(F16, 2, 8, 8, 1, 1);
+    check(ID3D11Device_CreateRenderTargetView(dev, n.r, 0, &v), "CreateRenderTargetView"); ID3D11DeviceContext_ClearRenderTargetView(ctx, v, numbers); ID3D11RenderTargetView_Release(v);
+    for (UINT i = 0; i < 64; i++) memcpy(n.mem + 8 * i, bits, 8);
+    whole(&f, &n); told("a target of 16-bit normalized numbers into floats", &f); drop(&n); drop(&f); }
 }
 
 int main(void) {
   static const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
   setvbuf(stdout, 0, _IONBF, 0);
   check(D3D11CreateDevice(0, D3D_DRIVER_TYPE_HARDWARE, 0, 0, &level, 1, D3D11_SDK_VERSION, &dev, 0, &ctx), "D3D11CreateDevice");
-  pairs(); levels(); slices(); outside(); within(); depths(); drawn();
+  pairs(); levels(); slices(); outside(); within(); depths(); clamped(); drawn(); large_depths("depths of 21 MiB, 8 times", 8);
   tiles(9, 3); tiles(256, 8);
-  { Tex a = make(RGBA32U, 2, 2048, 640, 1, 1), b = make(BC3, 2, 8192, 2560, 1, 1); whole(&b, &a); told("20 MiB at once", &b); drop(&a); drop(&b); }
+  { Tex a = make(RGBA32U, 2, 2048, 640, 1, 1), b = make(BC3, 2, 8192, 2560, 1, 1); whole(&b, &a); told("20 MiB at once", &b);
+    { const D3D11_BOX all_but_a_row = {0, 0, 0, 8192, 2556, 1}; region(&b, 0, 0, 4, 0, &b, 0, &all_but_a_row); told("20 MiB within one level, a row down", &b); } drop(&a); drop(&b); }
+  frames(80); large_depths("depths of 21 MiB after 80 frames", 2);
   printf("copies: %d asked for\ncopies: done\n", asked);
   return 0;
 }

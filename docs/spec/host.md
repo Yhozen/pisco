@@ -221,13 +221,19 @@ whatever the two formats, as Direct3D 11 and 12 and Vulkan do between formats of
   `R16G16B16A16_UINT` or `R32G32_UINT` a block of BC1 and BC4. A box of 66 x 66 texels fills 264 x 264 of a BC3
   texture. A level smaller than a block is one block.
 - WebGPU copies between equal formats only (`-srgb` aside). The page takes other pairs through a buffer that all of them
-  share, 16 MiB at the most, a larger copy in bands (`copyThrough`, `web/gpu/backend.js`), and floats into a depth
-  buffer of 32 bits by drawing them. Copies within one level of a texture go through the buffer too.
+  share, 16 MiB at the most, a larger copy in bands (`copyThrough`, `web/gpu/backend.js`). Copies within one level of
+  a texture go through the buffer too. Those and a level of depths cannot go in bands: the ones over 16 MiB share a
+  second buffer as large as the largest needs, which is given back after 64 presents without such a copy.
+- Floats into a depth buffer of 32 bits are drawn, as WebGPU has no copy into one. This is the one case that does not keep
+  all bits: a depth of 0 to 1 stays exact, a number outside of that becomes 0 or 1.
 - A depth buffer and a multisampled texture are copied by whole levels only.
-- What a box has outside of either texture is left out, and said once; an empty box copies nothing. Direct3D 11 leaves
-  open what such a copy gives. WebGPU would refuse it, and with it every command of its encoder.
+- An empty box copies nothing: one whose right, bottom or back is not past its left, top or front, also where the
+  source is not a volume (its box is 0 to 1 in depth). What a box has outside of either texture is left out, and said once.
+  Direct3D 11 leaves open what such a copy gives. WebGPU would refuse it, and with it every command of its encoder.
 - Not done, and counted: a copy to or from a texture whose bits the page does not have, as it made it in another format
-  (24-bit depths, a target of signed bytes made in floats, below), between that format and another one.
+  (24-bit depths, a target of signed bytes made in floats, below), between the app's format and another one. This
+  holds also where the page's two formats are equal: such a target of `R16G16B16A16_UNORM` and a texture of
+  `R16G16B16A16_FLOAT`.
 
 `tests/run.sh d3d11copies d3d11copiesgfx` checks it. `gpu copies:` in the page's log counts the copies between two formats.
 

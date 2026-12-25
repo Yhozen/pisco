@@ -648,7 +648,7 @@
 #            (a program of our own): strict in Node, its lines but the GPU's, all records consistent; needs llvm-mingw
 #   d3d11copiesgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): between block-compressed formats and
 #            ones with a texel as large as a block, in typeless families, small levels, slices, volumes, boxes that reach
-#            outside, depths, 256 tiles in a frame: every block read back: fixtures/d3d11-copies/expected.txt
+#            outside or are empty, depths, 256 tiles in a frame: every block read back: fixtures/d3d11-copies/expected.txt
 #   d3d11views  tests/gfx/d3d11-views.sh: Direct3D 11's textures seen through views (docs/spec/shaders.md), a program of
 #            our own, in Node (needs llvm-mingw and the built tools)
 #   d3d11viewsgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): a pixel shader writes textures of

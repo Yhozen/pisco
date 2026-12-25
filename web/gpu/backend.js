@@ -782,8 +782,18 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)); return vec4f(p * vec2f(2, -2) + vec2f(-1, 1), 0, 1); }
 @fragment fn fs(@builtin(position) p: vec4f) -> @builtin(frag_depth) f32 { return textureLoad(t, vec2i(p.xy), 0).r; }` });
   let depthOfFloatPipe = null;
-  // the buffer of the copies between textures of two formats (copyThrough), kept; and the most such a copy takes at once
-  let across = null; const ACROSS = 16777216;
+  // the buffer of the copies between textures of two formats (copyThrough), kept; and the most such a copy takes at once.
+  // A copy that cannot go in bands (a level of depths, a copy onto a part of itself) may be larger: those share `large`,
+  // which goes when no copy used it for 64 presents (largeAt: the present of the last one)
+  let across = null, large = null, largeAt = 0; const ACROSS = 16777216;
+  const acrossBuffer = (size, old) => {
+    const big = size > ACROSS; let b = big ? large : across; if (big) largeAt = presents;
+    if (b && b.size >= size) return b;
+    if (b) old.push(b);
+    b = device.createBuffer({ label: 'between two formats', size: big ? Math.ceil(size / 1048576) * 1048576 : Math.max(262144, 2 ** Math.ceil(Math.log2(size))), usage: GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+    if (big) large = b; else across = b;
+    return b;
+  };
   // The view [off, off + size) of a buffer that a shader reads through a texture (texture: true; dxbc2wgsl.js
   // MAX_STORAGE), or in an image built before as a uniform buffer of `bytes`: a copy, with zeros after the view's end,
   // for a texture then copied into its rows of texels. It is made again when the GPU wrote the buffer since
@@ -2353,6 +2363,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     };
     const subOf = (r, x) => ({ mip: x % r.mips, layer: Math.floor(x / r.mips) });
     // ---- copies from a texture to a texture (docs/spec/host.md) ----
+    const reachesOutside = () => once('copy|outside', 'gpu: a copy between textures that reaches outside of one of them: only what is inside is copied');
     // From level sm of s, the box at (sx, sy, sz) of w x h texels, n slices (layers, or a volume's), to (dx, dy, dz) of
     // level dm of d. The box is in the source's texels, the place in the destination's, and what is copied is counted in
     // blocks: a block of a compressed texture is a texel of one that is not. What lies outside of either texture is left
@@ -2362,7 +2373,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const sw = Math.ceil(Math.max(1, s.width >> sm) / sb), sh = Math.ceil(Math.max(1, s.height >> sm) / sb), dw = Math.ceil(Math.max(1, d.width >> dm) / db), dh = Math.ceil(Math.max(1, d.height >> dm) / db);
       const wide = Math.ceil((sx + w) / sb) - x, high = Math.ceil((sy + h) / sb) - y, cols = Math.min(wide, sw - x, dw - tx), rows = Math.min(high, sh - y, dh - ty);
       const deep = Math.min(n, (s.dim === 3 ? Math.max(1, s.depth >> sm) : s.depth) - sz, (d.dim === 3 ? Math.max(1, d.depth >> dm) : d.depth) - dz);
-      if (cols < wide || rows < high || deep < n) once('copy|outside', 'gpu: a copy between textures that reaches outside of one of them: only what is inside is copied');
+      if (cols < wide || rows < high || deep < n) reachesOutside();
       if (!(cols > 0 && rows > 0 && deep > 0)) return;
       if ((s.samples || 1) !== (d.samples || 1)) return skip('a copy between textures of different sample counts');
       // (WebGPU copies depths and samples by whole levels only, as Direct3D 11 does)
@@ -2370,32 +2381,31 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (whole && (x || y || tx || ty || cols !== sw || cols !== dw || rows !== sh || rows !== dh)) return skip('a copy of a part of a depth buffer or a multisampled texture');
       if (s === d && sm === dm && x === tx && y === ty && sz === dz) return;
       // (within one level WebGPU copies between different layers only: the same one, or a volume, goes through the buffer)
-      const alike = s.format === d.format || SRGB[s.format] === d.format;
+      // (equal formats here may hold the bits of two of the app's: a target of R16G16B16A16_UNORM that is made in floats,
+      // and a texture of floats)
+      const alike = (s.format === d.format || SRGB[s.format] === d.format) && (s.dxgi === d.dxgi || isDepth(s.format) || FORMATS[s.dxgi] === FORMATS[d.dxgi] || (plainBytes(s) > 0 && plainBytes(d) > 0));
       if (alike && !(s === d && sm === dm && (s.dim === 3 || (sz < dz + deep && dz < sz + deep))))
         enc.copyTextureToTexture({ texture: s.gpu, mipLevel: sm, origin: { x: x * sb, y: y * sb, z: sz } }, { texture: d.gpu, mipLevel: dm, origin: { x: tx * db, y: ty * db, z: dz } }, { width: cols * sb, height: rows * sb, depthOrArrayLayers: deep });
       else copyThrough(s, sm, x * sb, y * sb, sz, d, dm, tx * db, ty * db, dz, cols, rows, deep, whole, alike);
     };
     // The same where WebGPU has no such copy, between two formats: through a buffer that all of them share, cols x rows
     // blocks a slice, in bands of rows or slices no larger than ACROSS. (The copies of an encoder run in order, so the next
-    // may write the buffer again. A larger one, of a level of depths, which is copied whole, has a buffer of its own)
+    // may write the buffer again. Not in bands: depths, which WebGPU copies by whole levels, and a copy within one level,
+    // whose next band could read what the last one wrote)
     const copyThrough = (s, sm, x, y, sz, d, dm, tx, ty, dz, cols, rows, n, whole, alike) => {
       const bytes = alike ? texelBytes(s.format) : plainBytes(s), sb = blockOf(s.format), db = blockOf(d.format), pitch = Math.ceil(cols * bytes / 256) * 256;
       const no = () => skip(`a copy from a texture of ${s.format} (DXGI format ${s.dxgi}) to one of ${d.format} (${d.dxgi})`);
       if (!bytes || (!alike && bytes !== plainBytes(d)) || (s.samples || 1) > 1) return no();
-      if (d.format === 'depth32float') {   // (WebGPU writes these only by drawing)
+      if (d.format === 'depth32float') {   // (WebGPU writes these only by drawing, which keeps depths of 0 to 1 and no other bits)
         if (s.dim === 3 || isDepth(s.format) || !(d.gpu.usage & GPUTextureUsage.RENDER_ATTACHMENT)) return no();
         const from = s.format === 'r32float' ? s : bitsAs(s, 'r32float', enc, () => {});
         for (let k = 0; k < n; k++) drawDepths(enc, from, sm, sz + k, d, dm, dz + k);
         countCopy('formats', cols * rows * bytes * n); return;
       }
-      const high = whole ? rows : Math.max(1, Math.min(rows, Math.floor(ACROSS / pitch))), deep = high < rows ? 1 : Math.max(1, Math.min(n, Math.floor(ACROSS / (pitch * rows)))), size = pitch * high * deep;
+      const within = s === d && sm === dm, high = whole || within ? rows : Math.max(1, Math.min(rows, Math.floor(ACROSS / pitch)));
+      const deep = within ? n : high < rows ? 1 : Math.max(1, Math.min(n, Math.floor(ACROSS / (pitch * rows)))), size = pitch * high * deep;
       if (size > device.limits.maxBufferSize) return no();
-      let b = across;
-      if (!b || b.size < size) {
-        b = device.createBuffer({ label: 'between two formats', size: Math.max(262144, 2 ** Math.ceil(Math.log2(size))), usage: GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
-        if (size > ACROSS) temps.push(b); else { if (across) temps.push(across); across = b; }
-      }
-      const rowsOf = { buffer: b, bytesPerRow: pitch, rowsPerImage: high };
+      const rowsOf = { buffer: acrossBuffer(size, temps), bytesPerRow: pitch, rowsPerImage: high };
       for (let k = 0; k < n; k += deep) for (let r = 0; r < rows; r += high) {
         const some = Math.min(high, rows - r), slices = Math.min(deep, n - k);
         enc.copyTextureToBuffer({ texture: s.gpu, mipLevel: sm, origin: { x, y: y + r * sb, z: sz + k } }, rowsOf, { width: cols * sb, height: some * sb, depthOrArrayLayers: slices });
@@ -2783,8 +2793,10 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
           else if (dl.type === 0 && sl.type === 0) {
             syncTitleTexture(s);
             const ms = subOf(s, sl.sub), md = subOf(d, dl.sub), at = (r, m, z) => (r.dim === 3 ? z : m.layer);
-            // (an array's slice is its subresource's; a 3D texture's depth is the box's)
-            if (box) copyTexels(s, ms.mip, box[0], box[1], at(s, ms, box[2]), d, md.mip, a[10], a[11], at(d, md, a[12]), box[3] - box[0], box[4] - box[1], s.dim === 3 ? box[5] - box[2] : 1);
+            // (an array's slice is its subresource's; a 3D texture's depth is the box's. Another texture is one slice deep: a
+            // box whose front is not before its back is empty there too)
+            if (box && s.dim !== 3 && box[5] > box[2] && (box[2] || box[5] > 1)) reachesOutside();
+            if (box) copyTexels(s, ms.mip, box[0], box[1], at(s, ms, box[2]), d, md.mip, a[10], a[11], at(d, md, a[12]), box[3] - box[0], box[4] - box[1], s.dim === 3 ? box[5] - box[2] : box[2] === 0 && box[5] > 0 ? 1 : 0);
             else copyTexels(s, ms.mip, 0, 0, at(s, ms, 0), d, md.mip, a[10], a[11], at(d, md, a[12]), Math.max(1, s.width >> ms.mip), Math.max(1, s.height >> ms.mip), s.dim === 3 ? Math.max(1, s.depth >> ms.mip) : 1);
           }
           break;
@@ -3001,6 +3013,7 @@ ${body}  let sum = ${taps.join('\n    + ')};
       }
     }
     presents++; stats.presents = presents; probe?.present(presents); scan?.present(presents); book.present();
+    if (large && presents - largeAt > 64) { large.destroy(); large = null; }
     // (the time between presents, as the page sees it: how long a frame stalled while its pipelines were made)
     { const t = performance.now(), gap = lastPresent ? t - lastPresent : 0; lastPresent = t; const fg = stats.frameGaps;
       if (gap > fg.longest) fg.longest = gap; if (gap > 50) fg.over50++; if (gap > 250) fg.over250++; }

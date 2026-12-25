@@ -55,6 +55,9 @@ copies: gpu an array, all of it: 240 of 240 right
 copies: gpu slices of a volume: 576 of 576 right
 copies: gpu slices of a volume of blocks: 432 of 432 right
 copies: gpu boxes that reach outside, and empty ones: 64 of 64 right
+copies: gpu boxes empty in depth, into blocks: 64 of 64 right
+copies: gpu boxes empty in depth, into the same format: 64 of 64 right
+copies: gpu boxes empty in depth, of a volume: 256 of 256 right
 copies: gpu within one level: 64 of 64 right
 copies: gpu within one level, onto a part of itself: 64 of 64 right
 copies: gpu within a volume: 256 of 256 right
@@ -64,10 +67,15 @@ copies: gpu floats into a layer of depths: 512 of 512 right
 copies: gpu integers into depths: 512 of 512 right
 copies: gpu depths of 16 bits into integers: 128 of 128 right
 copies: gpu integers into depths of 16 bits, and back: 128 of 128 right
+copies: gpu floats of -1 to 3 into depths: 256 of 256 as 0 to 1
 copies: gpu a target of signed bytes into integers: 64 of 64 right
 copies: gpu the copy after it: 64 of 64 right
+copies: gpu a target of 16-bit normalized numbers into floats: 64 of 64 right
+copies: gpu depths of 21 MiB, 8 times: 10616832 of 10616832 right
 copies: gpu 9 tiles of 66 x 66 blocks in a frame: 39204 of 39204 right
 copies: gpu 256 tiles of 66 x 66 blocks in a frame: 278784 of 278784 right
 copies: gpu 20 MiB at once: 1310720 of 1310720 right
-copies: 668 asked for
+copies: gpu 20 MiB within one level, a row down: 1310720 of 1310720 right
+copies: gpu depths of 21 MiB after 80 frames: 10616832 of 10616832 right
+copies: 694 asked for
 copies: done

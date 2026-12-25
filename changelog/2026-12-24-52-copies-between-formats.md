@@ -9,6 +9,6 @@ refused such a copy, and everything else sent with it was lost too: every draw o
 PISCO now makes these copies through a buffer. Copies between the formats of one family (`R32_FLOAT` to `R32_UINT`) go
 the same way. A copy that reaches past a texture's edge no longer takes the draws around it with it.
 
-- A test program makes 668 copies and reads every block back. Before, WebGPU reported 47 errors and the program did not
-  get to its end. Now it reports none, and every block is right.
+- A test program makes 694 copies and reads every block back. Before, WebGPU reported 47 errors in its first form, of 668
+  copies, and the program did not get to its end. Now it reports none, and every block is right.
 - Gothic 1 Remake: Nyras Prologue fills its large textures so, 66 x 66 blocks at a time.
