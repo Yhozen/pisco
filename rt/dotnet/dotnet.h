@@ -2,6 +2,7 @@
 // What the parts of the .NET runtime (rt/dotnet/, docs/dotnet.md) share.
 #pragma once
 #include "rt.h"
+#include "glsl.h"
 
 // A function managed code calls by P/Invoke: NATIVE(library, result, name, (arguments)) { ... } is a plain C function.
 // tools/gen-dotnet-natives.mjs reads these lines (one line each) and writes natives.gen.h: the table a DllImport is
@@ -20,9 +21,3 @@ void rt_gpu_drain_if_open(void);          // the frames given to the GPU are dra
 void gl_window(u32 width, u32 height);       // the window's drawing area is this large from now on
 void gl_swap(int interval);                  // SwapBuffers
 void gl_cursor(const u8 *rgba, u32 w, u32 h, s32 x, s32 y);   // drawn over the picture at the next swap; null: none
-// glsl.c: GLSL 1.10 (one vertex and one fragment shader) as WGSL
-enum { GLSL_UNIFORMS = 32, GLSL_VARYINGS = 16 };
-typedef struct { char name[48]; int comps, integer, sampler, offset; } GlslUniform;   // offset: bytes from the block's program part; sampler: its number, or -1
-typedef struct { GlslUniform u[GLSL_UNIFORMS]; int count, samplers, bytes; char *vs, *fs; char error[256]; } GlslProgram;
-int glsl_check(const char *source, char *error, size_t cap);              // 1: it can be translated
-int glsl_link(const char *vertex, const char *fragment, GlslProgram *p);  // 1: p's vs and fs are WGSL (the caller's to free)

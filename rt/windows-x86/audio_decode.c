@@ -35,14 +35,15 @@ static int wav_open(AudioFile *f) {
     uint32_t id = le32(d + at), len = le32(d + at + 4), body = at + 8;
     if (id == 0x20746d66 && len >= 16 && body + 16 <= n) { // "fmt "
       uint16_t tag = le16(d + body);
-      if (tag == 0xFFFE && len >= 40) tag = le16(d + body + 24);   // WAVE_FORMAT_EXTENSIBLE: the sub-format
+      if (tag == 0xFFFE && len >= 40 && body + 26 <= n) tag = le16(d + body + 24);   // WAVE_FORMAT_EXTENSIBLE: the sub-format
       f->channels = le16(d + body + 2); f->rate = (int)le32(d + body + 4); f->block = le16(d + body + 12); f->bits = le16(d + body + 14);
       if (tag != 1 || (f->bits != 8 && f->bits != 16 && f->bits != 24) || !f->channels || f->block != f->channels * f->bits / 8) return 0;
       have_fmt = 1;
     } else if (id == 0x61746164 && have_fmt) { // "data"
-      f->pcm_at = body; f->pcm_bytes = body + len <= n ? len : n - body; f->pcm_bytes -= f->pcm_bytes % f->block;
+      f->pcm_at = body; f->pcm_bytes = len <= n - body ? len : n - body; f->pcm_bytes -= f->pcm_bytes % f->block;
       return 1;
     }
+    if (len > n - body) return 0;   // (a chunk past the end; the sum below would begin again at 0)
     at = body + len + (len & 1);
   }
   return 0;

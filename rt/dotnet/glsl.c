@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // GLSL 1.10 (OpenGL 2.0's shading language, as games of 2013 write it for the compatibility profile) as WGSL: one
 // vertex and one fragment shader of a program, with the fixed-function attributes and matrices they read. Written
-// from the GLSL 1.10 specification. Nothing here knows the runtime but dotnet.h's types.
+// from the GLSL 1.10 specification. Nothing here knows the runtime.
 //
 // A shader is read into tokens and written out again declaration by declaration, statement by statement; WGSL's
 // expressions are GLSL's but for the names of types and functions, swizzles as the target of an assignment, mod, and
 // the ?: operator. What it does not read is an error, given as GLSL compilers give theirs, never a wrong shader:
-// structures, loops, ?:, preprocessor lines but #version and a #define of a name without arguments, attributes and
+// structures, loops, ?:, two functions of one name, vectors compared with ==, a matrix made of a number, preprocessor lines but #version and a #define of a name without arguments, attributes and
 // matrices of the shader's own.
 //
 // The uniform block: mvp, modelview, projection (64 bytes each), `misc` (x: +1, or -1 for a target that is a texture,
@@ -14,12 +14,15 @@
 // then the program's own from GLSL_BLOCK on (gl.c fills it).
 #include <ctype.h>
 #include <stdarg.h>
-#include "dotnet.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "glsl.h"
 
 enum { MOST = 8192, NAMES = 256 };
 typedef struct { char *s; int n; char kind; } Tok;   // kind: i a name, n a number, p punctuation, 0 the end
 typedef struct { char *p; size_t n, cap; } Buf;
-typedef struct { char name[48], type[16]; int global; } Name;   // global: 1 a uniform, 2 a varying, 3 a constant or variable of the file, 4 a function; 0 a local
+typedef struct { char name[48], type[16]; int global, gives; } Name;   // global: 1 a uniform, 2 a varying, 3 a constant or variable of the file, 4 a function (gives: the shape of what it returns, below); 0 a local
 typedef struct {
   char *text; Tok t[MOST]; int n, at; Buf out; char *err; size_t err_cap; int bad;
   Name names[NAMES]; int count; int fragment;
@@ -39,7 +42,7 @@ static int read_tokens(Ctx *c, const char *src) {
   c->text = strdup(src); char *p = c->text;
   struct { Tok name, t[16]; int n; } macro[32]; int macros = 0, defining = 0, from = 0; char *line = 0;   // a #define: its tokens are read as any, then taken back at its line's end
   for (;;) {
-    while (isspace((u8)*p) && !(defining && p == line)) p++;
+    while (isspace((unsigned char)*p) && !(defining && p == line)) p++;
     if (defining && (!*p || p >= line)) {
       int n = c->n - from; if (n > 16) { bad(c, "a long #define"); return 0; }
       memcpy(macro[macros].t, c->t + from, (size_t)n * sizeof(Tok)); macro[macros++].n = n; c->n = from; defining = 0; continue;
@@ -49,15 +52,15 @@ static int read_tokens(Ctx *c, const char *src) {
     if (p[0] == '/' && p[1] == '*') { char *e = strstr(p + 2, "*/"); if (!e) { bad(c, "a comment does not end"); return 0; } p = e + 2; continue; }
     if (!strncmp(p, "#define ", 8) && !defining) {
       p += 8; while (*p == ' ') p++;
-      Tok *m = &macro[macros].name; m->s = p; while (isalnum((u8)*p) || *p == '_') p++; m->n = (int)(p - m->s);
+      Tok *m = &macro[macros].name; m->s = p; while (isalnum((unsigned char)*p) || *p == '_') p++; m->n = (int)(p - m->s);
       if (macros == 31 || !m->n || *p == '(') { bad(c, "a #define with arguments, or too many"); return 0; }
       line = p + strcspn(p, "\n"); from = c->n; defining = 1; continue;
     }
     if (*p == '#') { if (strncmp(p, "#version", 8)) { bad(c, "a preprocessor line: %.20s", p); return 0; } while (*p && *p != '\n') p++; continue; }
     if (c->n >= MOST - 1) { bad(c, "too long"); return 0; }
     Tok *t = &c->t[c->n++]; t->s = p;
-    if (isalpha((u8)*p) || *p == '_') { while (isalnum((u8)*p) || *p == '_') p++; t->kind = 'i'; }
-    else if (isdigit((u8)*p) || (*p == '.' && isdigit((u8)p[1]))) { while (isalnum((u8)*p) || *p == '.' || ((*p == '+' || *p == '-') && (p[-1] == 'e' || p[-1] == 'E'))) p++; t->kind = 'n'; }
+    if (isalpha((unsigned char)*p) || *p == '_') { while (isalnum((unsigned char)*p) || *p == '_') p++; t->kind = 'i'; }
+    else if (isdigit((unsigned char)*p) || (*p == '.' && isdigit((unsigned char)p[1]))) { while (isalnum((unsigned char)*p) || *p == '.' || ((*p == '+' || *p == '-') && (p[-1] == 'e' || p[-1] == 'E'))) p++; t->kind = 'n'; }
     else { static const char *two[] = {"+=", "-=", "*=", "/=", "==", "!=", "<=", ">=", "&&", "||", "++", "--"}; int l = 1; for (int i = 0; i < 12; i++) if (!strncmp(p, two[i], 2)) l = 2; p += l; t->kind = 'p'; }
     t->n = (int)(p - t->s);
     for (int i = 0; t->kind == 'i' && i < macros; i++) if (macro[i].name.n == t->n && !strncmp(macro[i].name.s, t->s, (size_t)t->n)) {
@@ -92,6 +95,75 @@ static int close_of(Ctx *c, int open, int to) {   // the bracket that closes the
 static int comma(Ctx *c, int from, int to) { int d = 0; for (int i = from; i < to; i++) { char k = c->t[i].kind == 'p' ? c->t[i].s[0] : 0; if (k == '(' || k == '[') d++; else if (k == ')' || k == ']') d--; else if (k == ',' && !d) return i; } return to; }
 static int tok_is(const Tok *t, const char *s) { return (int)strlen(s) == t->n && !strncmp(t->s, s, (size_t)t->n); }
 static void swizzle(Buf *o, const Tok *t) { put(o, "."); for (int i = 0; i < t->n; i++) { static const char from[] = "stpqrgba", to[] = "xyzwxyzw"; const char *k = strchr(from, t->s[i]); put(o, "%c", k ? to[k - from] : t->s[i]); } }
+
+// ---- shapes: how many numbers an expression has (1 to 4), a matrix's size as a negative number, 0 when not known.
+// GLSL's built-in functions take a number where WGSL's want a vector like the other arguments, and a constructor cuts
+// a longer vector: with the shapes those are written so, and what is left over is an error
+static int shape_of(const char *type) { return !type ? 0 : !strncmp(type, "vec", 3) ? type[3] - '0' : !strncmp(type, "mat", 3) ? -(type[3] - '0') : !strcmp(type, "f32") || !strcmp(type, "i32") || !strcmp(type, "bool") ? 1 : 0; }
+static int both(int a, int b) { return !a || !b ? 0 : a < 0 ? (b > 1 ? b : a) : b < 0 ? (a > 1 ? a : b) : a > b ? a : b; }
+static int one_of(const Tok *t, const char *const *l) { while (*l && !tok_is(t, *l)) l++; return *l != 0; }
+static int shape(Ctx *c, int from, int to) {
+  int all = -1, compared = 0;   // -1 here: nothing yet
+  for (int i = from, have = 0; i < to && !c->bad; ) {
+    const Tok *t = &c->t[i]; int s = 0;
+    if (t->kind == 'p' && t->s[0] != '(') {
+      if (t->s[0] == ',' || (t->s[0] == '=' && t->n == 1)) return 0;
+      if (strchr("<>&|=", t->s[0]) || (t->s[0] == '!' && t->n == 2)) compared = 1;
+      i++; continue;
+    }
+    if (t->kind == 'n') { s = 1; i++; }
+    else {
+      int open = t->kind == 'p' ? i : i + 1 < to && tok_is(&c->t[i + 1], "(") ? i + 1 : -1, e = open < 0 ? i : close_of(c, open, to);
+      static const char *const one[] = {"dot", "length", "distance", "true", "false", 0}, *const three[] = {"cross", "gl_Normal", 0}, *const four[] = {"texture2D", "ftransform", "gl_Vertex", "gl_Color", "gl_SecondaryColor", "gl_MultiTexCoord0", "gl_Position", "gl_FragCoord", "gl_FragColor", 0};
+      static const char *const matrix[] = {"gl_ModelViewProjectionMatrix", "gl_ModelViewMatrix", "gl_ProjectionMatrix", 0}; Name *m;
+      if (t->kind == 'p') s = shape(c, i + 1, e);
+      else if (type_of(t)) s = shape_of(type_of(t));
+      else if ((m = find(c, t))) s = m->global == 4 ? m->gives : shape_of(m->type);
+      else if (one_of(t, one)) s = 1; else if (one_of(t, three)) s = 3; else if (one_of(t, four)) s = 4; else if (one_of(t, matrix)) s = -4;
+      else if (open >= 0) for (int a = open + 1, first = 1; a < e; first = 0) { int k = comma(c, a, e), q = shape(c, a, k); s = first ? q : both(s, q); a = k + 1; }
+      i = e + 1;
+    }
+    for (;;) {
+      if (i < to && tok_is(&c->t[i], "[")) { s = s < 0 ? -s : s ? 1 : 0; i = close_of(c, i, to) + 1; }
+      else if (i + 1 < to && tok_is(&c->t[i], ".")) { s = c->t[i + 1].n; i += 2; }
+      else break;
+    }
+    all = have ? both(all, s) : s; have = 1;
+  }
+  return all == -1 && from >= to ? 0 : compared ? 1 : all;
+}
+static int side(Ctx *c, int at, int step, int from, int to) {   // where the operand of a comparison at `at` ends
+  int d = 0, i = at + step;
+  for (; i >= from && i < to; i += step) {
+    const Tok *t = &c->t[i]; if (t->kind != 'p') continue; char k = t->s[0];
+    if (strchr(step > 0 ? "([" : ")]", k)) d++; else if (strchr(step > 0 ? ")]" : "([", k)) { if (!d--) break; }
+    else if (!d && (k == ',' || k == '&' || k == '|' || (t->n == 2 && t->s[1] == '=') || (k == '=' && t->n == 1))) break;
+  }
+  return i;
+}
+// a call whose arguments' shapes matter: `o` gets it, and the place of its closing bracket is returned; -1: not one
+static int shaped_call(Ctx *c, Buf *o, int i, int to) {
+  const Tok *t = &c->t[i]; int e = close_of(c, i + 1, to), at[17], n = 0, s[16], sum = 0, most = 0; const char *ty = type_of(t);
+  static const char *const widened[] = {"min", "max", "clamp", "step", "smoothstep", 0};
+  if (!ty && (find(c, t) || (!one_of(t, widened) && !tok_is(t, "atan")))) return -1;
+  for (int a = i + 2; a < e && !c->bad; ) { if (n == 16) { bad(c, "%.*s with too many arguments", t->n, t->s); return e; } int k = comma(c, a, e); at[n] = a; s[n] = shape(c, a, k); if (!s[n]) { bad(c, "%.*s of something whose type is not known here", t->n, t->s); return e; } sum += s[n]; if (s[n] > most) most = s[n]; n++; a = k + 1; }
+  at[n] = e + 1; if (c->bad) return e;
+  if (!ty) {
+    int two = tok_is(t, "atan") && n == 2;
+    if (two) put(o, "atan2("); else put(o, "%.*s(", t->n, t->s);
+    for (int a = 0; a < n; a++) { int wide = most > 1 && s[a] == 1; if (s[a] != 1 && s[a] != most) { bad(c, "%.*s of vectors of two lengths", t->n, t->s); return e; } if (a) put(o, ", "); if (wide) put(o, "vec%df(", most); expr(c, o, at[a], at[a + 1] - 1); if (wide) put(o, ")"); }
+    put(o, ")"); return e;
+  }
+  int size = shape_of(ty), number = ty[strlen(ty) - 1] == 'f';
+  if (size < 0) {   // a matrix: of its columns, or of its numbers
+    int columns = n == -size, numbers = n == size * size; for (int a = 0; a < n; a++) { if (s[a] != -size) columns = 0; if (s[a] != 1) numbers = 0; }
+    if (!columns && !numbers) { bad(c, "a matrix of other than its columns or its numbers"); return e; }
+  } else if (n == 1 && s[0] > size && size > 1) { put(o, "%s((", ty); expr(c, o, at[0], e); put(o, ").%.*s)", size, "xyzw"); return e; }
+  else if (!(n == 1 && (s[0] == size || s[0] == 1)) && sum != size) { bad(c, "%.*s of %d numbers", t->n, t->s, sum); return e; }
+  put(o, "%s(", ty);
+  for (int a = 0; a < n; a++) { int whole = number && s[a] == 1 && size != 1; if (a) put(o, ", "); if (whole) put(o, "f32("); expr(c, o, at[a], at[a + 1] - 1); if (whole) put(o, ")"); }
+  put(o, ")"); return e;
+}
 static void expr(Ctx *c, Buf *o, int from, int to) {
   for (int i = from; i < to && !c->bad; i++) {
     const Tok *t = &c->t[i];
@@ -99,11 +171,12 @@ static void expr(Ctx *c, Buf *o, int from, int to) {
     if (t->kind == 'p') {
       if (t->s[0] == '.' && c->t[i + 1].kind == 'i') { swizzle(o, &c->t[++i]); continue; }
       if (t->s[0] == '?' || t->s[0] == '{' || tok_is(t, "++") || tok_is(t, "--") || (t->s[0] == '=' && t->n == 1)) { bad(c, "'%.*s' in an expression", t->n, t->s); return; }
+      if ((tok_is(t, "==") || tok_is(t, "!=")) && (shape(c, side(c, i, -1, from, to) + 1, i) != 1 || shape(c, i + 1, side(c, i, 1, from, to)) != 1)) { bad(c, "'%.*s' of other than two numbers", t->n, t->s); return; }
       put(o, t->n == 2 ? " %.*s " : strchr("+-*/<>", t->s[0]) ? " %.*s " : t->s[0] == ',' ? "%.*s " : "%.*s", t->n, t->s); continue;
     }
     int call = i + 1 < to && tok_is(&c->t[i + 1], "(");
-    const char *ty = type_of(t);
-    if (ty) { put(o, "%s", ty); continue; }
+    if (call) { int e = shaped_call(c, o, i, to); if (e >= 0) { i = e; continue; } }
+    if (type_of(t)) { bad(c, "'%.*s' in an expression", t->n, t->s); return; }
     if (call && (tok_is(t, "texture2D") || tok_is(t, "mod"))) {
       int e = close_of(c, i + 1, to), k = comma(c, i + 2, e); if (k == e || comma(c, k + 1, e) != e) { bad(c, "%.*s with other than two arguments", t->n, t->s); return; }
       if (t->s[0] == 't') {
@@ -207,7 +280,8 @@ static void file(Ctx *c, Stage *s, GlslProgram *p) {
     if (!ty && !nothing) { bad(c, "'%.*s' where a declaration begins", T->n, T->s); return; }
     c->at++;
     if (!tok_is(T + 1, "(")) { declaration(c, &s->body, ty, constant, 3); continue; }
-    Tok name = *T; declare(c, &name, "fn", 4); c->at += 2; int names = c->count; Buf copies = {0};
+    Tok name = *T; Name *other = find(c, &name); if (other) { bad(c, "a second '%.*s'", name.n, name.s); return; }
+    declare(c, &name, "fn", 4)->gives = nothing ? 0 : shape_of(ty); c->at += 2; int names = c->count; Buf copies = {0};
     put(&s->body, "fn z_%.*s(", name.n, name.s);
     while (!c->bad && !is(c, ")")) {
       take(c, "in"); if (is(c, "out") || is(c, "inout")) { bad(c, "an out parameter"); return; }

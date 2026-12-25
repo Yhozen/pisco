@@ -39,9 +39,12 @@ static u32 mods(void) {
   return m;
 }
 
-// ---- the gamepad: the host's input block (rt/gdk/gameinput.c has its layout: 18 connected, 19 buttons, 20..25 floats:
-// the triggers, the left stick, the right one) ----
+// ---- the gamepad ----
+
 HOST("input_open") void host_input_open(uptr block);
+
+// (the block's layout is in rt/gdk/gameinput.c: 18 connected, 19 buttons, 20..25 floats: the triggers, the left stick,
+// the right one)
 static u32 *pad_block; static int pad_there;
 static void pad_read(u32 *snap) {
   if (!pad_block) { u32 *b = aligned_alloc(64, 128); memset(b, 0, 128); host_input_open((uptr)b); pad_block = b; }
@@ -137,7 +140,7 @@ NATIVE(SDL2, void *, SDL_GetClipboardText, (void)) { return strdup(""); }
 NATIVE(SDL2, void, SDL_free, (void *p)) { free(p); }
 
 // ---- surfaces and the cursor ----
-typedef struct { int w, h; u8 *rgba; } Surface;
+typedef struct { int w, h; u8 *rgba; int hot_x, hot_y; } Surface;   // (hot: a cursor's point)
 static u32 field(u32 v, u32 mask) { return mask ? (v & mask) / (mask & -mask) * 255 / (mask / (mask & -mask)) : 255; }
 NATIVE(SDL2, void *, SDL_CreateRGBSurfaceFrom, (const u8 *pixels, int w, int h, int depth, int pitch, u32 r, u32 g, u32 b, u32 a)) {
   if (w < 1 || h < 1 || w > 4096 || h > 4096 || !pixels) return 0;
@@ -147,7 +150,7 @@ NATIVE(SDL2, void *, SDL_CreateRGBSurfaceFrom, (const u8 *pixels, int w, int h, 
 }
 NATIVE(SDL2, void, SDL_FreeSurface, (Surface *s)) { if (s) { free(s->rgba); free(s); } }
 static Surface arrow, *cursor = &arrow;
-NATIVE(SDL2, void *, SDL_CreateColorCursor, (Surface *s, int hot_x, int hot_y)) { (void)hot_x; (void)hot_y; if (!s) return 0; Surface *c = calloc(1, sizeof *c); *c = *s; c->rgba = malloc((size_t)(4 * s->w * s->h)); memcpy(c->rgba, s->rgba, (size_t)(4 * s->w * s->h)); return c; }
+NATIVE(SDL2, void *, SDL_CreateColorCursor, (Surface *s, int hot_x, int hot_y)) { if (!s) return 0; Surface *c = calloc(1, sizeof *c); *c = *s; c->hot_x = hot_x; c->hot_y = hot_y; c->rgba = malloc((size_t)(4 * s->w * s->h)); memcpy(c->rgba, s->rgba, (size_t)(4 * s->w * s->h)); return c; }
 NATIVE(SDL2, void *, SDL_GetCursor, (void)) { return cursor; }
 NATIVE(SDL2, void, SDL_SetCursor, (Surface *c)) { if (c) cursor = c; }
 NATIVE(SDL2, void, SDL_FreeCursor, (Surface *c)) { if (!c || c == &arrow) return; if (cursor == c) cursor = &arrow; free(c->rgba); free(c); }
@@ -161,7 +164,7 @@ NATIVE(SDL2, void *, SDL_GL_GetProcAddress, (const char *name)) { (void)name; re
 NATIVE(SDL2, int, SDL_GL_GetSwapInterval, (void)) { return win.interval; }
 NATIVE(SDL2, int, SDL_GL_SetSwapInterval, (int interval)) { win.interval = interval; return 0; }
 NATIVE(SDL2, void, SDL_GL_SwapWindow, (void *w)) {
-  (void)w; if (cursor_shown && cursor->rgba) gl_cursor(cursor->rgba, (u32)cursor->w, (u32)cursor->h, mouse_x, mouse_y); else gl_cursor(0, 0, 0, 0, 0);
+  (void)w; if (cursor_shown && cursor->rgba) gl_cursor(cursor->rgba, (u32)cursor->w, (u32)cursor->h, mouse_x - cursor->hot_x, mouse_y - cursor->hot_y); else gl_cursor(0, 0, 0, 0, 0);
   gl_swap(win.interval); dn_pump(); session_frame(frames = ++frame);
   static s64 last = -1; if (last < 0) { const char *e = getenv("SW_EXIT_FRAMES"); last = e ? atoll(e) : 0; }
   if (last && frame >= last) { rt_log("dotnet: exit after %u frames (SW_EXIT_FRAMES)", frame); rt_gpu_drain_if_open(); rt_exit_process(0); }

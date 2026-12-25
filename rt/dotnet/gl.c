@@ -38,9 +38,9 @@ static void write_texture(u32 id, u32 width, u32 height, const u8 *rgba) {
 }
 
 // ---- objects, by name ----
-typedef struct { int used; u32 gpu, w, h; u8 rgb, drawn, fresh; u32 min, mag, wrap_s, wrap_t; } Tex;   // drawn: it may be a target; fresh: nothing was written into it yet
+typedef struct { int used; u32 gpu, w, h; u8 rgb, fresh; u32 min, mag, wrap_s, wrap_t; } Tex;   // fresh: nothing was written into it yet
 typedef struct { int used; u32 color[4]; u32 buffer; } Fbo;
-typedef struct { int used, vertex, compiled; char *source; char log[256]; } Shader;
+typedef struct { int used, vertex, compiled, deleted; char *source; char log[256]; } Shader;
 typedef struct { int used; u32 vs, fs; GlslProgram p; u32 vs_gpu, fs_gpu; u8 data[1024]; int units[4]; char log[300]; } Program;
 #define TABLE(T, name) static T *name; static u32 name##_n; static T *name##_at(u32 i) { return i && i < name##_n && name[i].used ? &name[i] : 0; } \
   static u32 name##_new(void) { u32 i = 1; while (i < name##_n && name[i].used) i++; if (i >= name##_n) { u32 n = name##_n ? 2 * name##_n : 64; name = realloc(name, n * sizeof *name); memset(name + name##_n, 0, (n - name##_n) * sizeof *name); name##_n = n; } memset(&name[i], 0, sizeof *name); name[i].used = 1; return i; }
@@ -101,13 +101,13 @@ NATIVE(opengl32, void, glGenTextures, (int n, u32 *out)) { for (int i = 0; i < n
 NATIVE(opengl32, void, glDeleteTextures, (int n, const u32 *names)) { for (int i = 0; i < n; i++) { Tex *t = texs_at(names[i]); if (!t) continue; if (gl.pass == t->gpu) gl.pass = 0; destroy(t->gpu); t->used = 0; if (gl.bound == names[i]) gl.bound = 0; } }
 NATIVE(opengl32, void, glBindTexture, (u32 target, u32 name)) { if (target != GL_TEXTURE_2D) { fail(GL_INVALID_ENUM); return; } gl.bound = name; }
 NATIVE(opengl32, void, glTexParameteri, (u32 target, u32 name, int v)) { (void)target; Tex *t = texs_at(gl.bound); if (!t) return; switch (name) { case 0x2800: t->mag = (u32)v; break; case 0x2801: t->min = (u32)v; break; case 0x2802: t->wrap_s = (u32)v; break; case 0x2803: t->wrap_t = (u32)v; break; default: ONCE("glTexParameteri 0x%x", name); } }
-static void make_texture(Tex *t, u32 w, u32 h, int rgb, int drawn) { if (t->gpu && gl.pass == t->gpu) gl.pass = 0; destroy(t->gpu); t->w = w; t->h = h; t->rgb = (u8)rgb; t->drawn = (u8)drawn; t->fresh = 1; t->gpu = resource(2, RGBA8, w, h, drawn ? 1 : 0); }
+static void make_texture(Tex *t, u32 w, u32 h, int rgb) { if (t->gpu && gl.pass == t->gpu) gl.pass = 0; destroy(t->gpu); t->w = w; t->h = h; t->rgb = (u8)rgb; t->fresh = 1; t->gpu = resource(2, RGBA8, w, h, 1); }   // (1: any may become a framebuffer's, with what is in it)
 NATIVE(opengl32, void, glTexImage2D, (u32 target, int level, int internal, int w, int h, int border, u32 format, u32 type, const u8 *p)) {
   (void)target; (void)border; Tex *t = texs_at(gl.bound); if (!t) { fail(GL_INVALID_OPERATION); return; }
   if (level) { ONCE("a texture's level %d", level); return; }
   int rgb = internal == 0x1907 || internal == 3 || internal == 0x8051, from = format == 0x1908 || format == 0x80E1 ? 4 : format == 0x1907 || format == 0x80E0 ? 3 : 0;
   if (type != 0x1401 || !from || w < 1 || h < 1 || w > 8192 || h > 8192) { rt_log("OpenGL: glTexImage2D %dx%d of 0x%x, format 0x%x, type 0x%x: not done", w, h, (u32)internal, format, type); fail(GL_INVALID_ENUM); return; }
-  make_texture(t, (u32)w, (u32)h, rgb, !p); dn_pump();
+  make_texture(t, (u32)w, (u32)h, rgb); dn_pump();
   if (!p) return;
   int swap = format == 0x80E1 || format == 0x80E0; size_t pitch = ((size_t)w * (size_t)from + 3) & ~(size_t)3;   // (rows start at multiples of 4: GL_UNPACK_ALIGNMENT's default)
   u8 *out = malloc((size_t)w * (size_t)h * 4), *o = out;
@@ -121,9 +121,8 @@ NATIVE(opengl32, void, glGenFramebuffers, (int n, u32 *out)) { for (int i = 0; i
 NATIVE(opengl32, void, glDeleteFramebuffers, (int n, const u32 *names)) { for (int i = 0; i < n; i++) { Fbo *f = fbos_at(names[i]); if (f) f->used = 0; if (gl.fbo == names[i]) gl.fbo = 0; } }
 NATIVE(opengl32, void, glBindFramebuffer, (u32 target, u32 name)) { (void)target; gl.fbo = name; }
 NATIVE(opengl32, void, glFramebufferTexture2D, (u32 target, u32 attachment, u32 textarget, u32 texture, int level)) {
-  (void)target; (void)textarget; (void)level; Fbo *f = fbos_at(gl.fbo); u32 i = attachment - GL_COLOR_ATTACHMENT0; Tex *t = texs_at(texture);
+  (void)target; (void)textarget; (void)level; Fbo *f = fbos_at(gl.fbo); u32 i = attachment - GL_COLOR_ATTACHMENT0;
   if (!f || i > 3) { fail(GL_INVALID_ENUM); return; }
-  if (t && !t->drawn) make_texture(t, t->w, t->h, t->rgb, 1);
   f->color[i] = texture;
 }
 NATIVE(opengl32, u32, glCheckFramebufferStatus, (u32 target)) { (void)target; Fbo *f = fbos_at(gl.fbo); return !gl.fbo || (f && (texs_at(f->color[0]) || texs_at(f->color[1]))) ? 0x8CD5 : 0x8CD6; }
@@ -161,7 +160,12 @@ NATIVE(opengl32, void, glShaderSource, (u32 name, int n, const char *const *text
 NATIVE(opengl32, void, glCompileShader, (u32 name)) { Shader *s = shaders_at(name); if (!s) { fail(GL_INVALID_VALUE); return; } s->compiled = glsl_check(s->source ? s->source : "", s->log, sizeof s->log); if (!s->compiled) rt_log("OpenGL: a shader: %s", s->log); }
 NATIVE(opengl32, void, glGetShaderiv, (u32 name, u32 what, int *out)) { Shader *s = shaders_at(name); *out = !s ? 0 : what == 0x8B81 ? s->compiled : what == 0x8B84 ? (s->log[0] ? (int)strlen(s->log) + 1 : 0) : 0; }
 NATIVE(opengl32, void, glGetShaderInfoLog, (u32 name, int cap, int *length, char *out)) { Shader *s = shaders_at(name); int n = snprintf(out, (size_t)cap, "%s", s ? s->log : ""); if (length) *length = n; }
-NATIVE(opengl32, void, glDeleteShader, (u32 name)) { Shader *s = shaders_at(name); if (s) { free(s->source); s->used = 0; } }
+NATIVE(opengl32, void, glDeleteShader, (u32 name)) {
+  // (one a program holds goes with the program: it may be linked yet)
+  Shader *s = shaders_at(name); if (!s) return;
+  s->deleted = 1; for (u32 i = 1; i < programs_n; i++) if (programs[i].used && (programs[i].vs == name || programs[i].fs == name)) return;
+  free(s->source); s->used = 0;
+}
 NATIVE(opengl32, u32, glCreateProgram, (void)) { return programs_new(); }
 NATIVE(opengl32, void, glAttachShader, (u32 program, u32 shader)) { Program *p = programs_at(program); Shader *s = shaders_at(shader); if (!p || !s) { fail(GL_INVALID_VALUE); return; } if (s->vertex) p->vs = shader; else p->fs = shader; }
 NATIVE(opengl32, void, glDetachShader, (u32 program, u32 shader)) { (void)program; (void)shader; }
@@ -175,7 +179,10 @@ static void link(Program *p, const char *vs, const char *fs) {
 NATIVE(opengl32, void, glLinkProgram, (u32 name)) { Program *p = programs_at(name); if (!p) { fail(GL_INVALID_VALUE); return; } Shader *v = shaders_at(p->vs), *f = shaders_at(p->fs); if (v && f && v->source && f->source) link(p, v->source, f->source); }
 NATIVE(opengl32, void, glGetProgramiv, (u32 name, u32 what, int *out)) { Program *p = programs_at(name); *out = !p ? 0 : what == 0x8B82 ? p->vs_gpu != 0 : what == 0x8B84 && p->log[0] ? (int)strlen(p->log) + 1 : 0; }
 NATIVE(opengl32, void, glGetProgramInfoLog, (u32 name, int cap, int *length, char *out)) { Program *p = programs_at(name); int n = snprintf(out, (size_t)cap, "%s", p ? p->log : ""); if (length) *length = n; }
-NATIVE(opengl32, void, glDeleteProgram, (u32 name)) { Program *p = programs_at(name); if (p) p->used = 0; if (gl.program == name) gl.program = 0; }
+NATIVE(opengl32, void, glDeleteProgram, (u32 name)) {
+  Program *p = programs_at(name); if (gl.program == name) gl.program = 0; if (!p) return;
+  p->used = 0; u32 held[2] = {p->vs, p->fs}; for (int i = 0; i < 2; i++) { Shader *s = shaders_at(held[i]); if (s && s->deleted) glDeleteShader(held[i]); }
+}
 NATIVE(opengl32, void, glUseProgram, (u32 name)) { gl.program = name; }
 NATIVE(opengl32, int, glGetUniformLocation, (u32 name, const char *what)) { Program *p = programs_at(name); if (p) for (int i = 0; i < p->p.count; i++) if (!strcmp(p->p.u[i].name, what)) return i; return -1; }
 static void uniform(int at, const void *v, int comps, int integer) {
@@ -253,7 +260,7 @@ static void emit(const Vertex *v, u32 n, u32 mode, int clip) {
   Target t; if (!n || !target(&t)) return;
   Tex *x = texs_at(gl.bound); int textured = gl.tex2d && x && x->gpu;
   Program *p = gl.program ? programs_at(gl.program) : 0; if (!p || !p->vs_gpu) p = fixed(textured);
-  if (p->p.samplers && (!x || !x->gpu)) { static u32 black; if (!black) { black = texs_new(); Tex *b = &texs[black]; make_texture(b, 1, 1, 0, 0); b->wrap_s = b->wrap_t = 0x812F; u8 px[4] = {0, 0, 0, 255}; write_texture(b->gpu, 1, 1, px); } x = &texs[black]; }
+  if (p->p.samplers && (!x || !x->gpu)) { static u32 black; if (!black) { black = texs_new(); Tex *b = &texs[black]; make_texture(b, 1, 1, 0); b->wrap_s = b->wrap_t = 0x812F; u8 px[4] = {0, 0, 0, 255}; write_texture(b->gpu, 1, 1, px); } x = &texs[black]; }
   if (gl.pass != t.gpu) begin_pass(&t, 0);
   set_view(&t);
   u32 at = stream(v, n); if (at == ~0u) { ONCE("a draw of %u vertices", n); return; }
@@ -309,7 +316,7 @@ static void draw_cursor(void) {   // as the window system would, over the finish
   if (!cur.rgba) return;
   u32 hash = cur.w; for (u32 i = 0; i < cur.w * cur.h * 4; i++) hash = (hash ^ cur.rgba[i]) * 16777619u;
   if (!cur_tex) cur_tex = texs_new();
-  if (hash != cur_hash || !texs[cur_tex].gpu) { cur_hash = hash; Tex *t = &texs[cur_tex]; t->min = t->mag = 0x2600; t->wrap_s = t->wrap_t = 0x812F; make_texture(t, cur.w, cur.h, 0, 0); write_texture(t->gpu, cur.w, cur.h, cur.rgba); }
+  if (hash != cur_hash || !texs[cur_tex].gpu) { cur_hash = hash; Tex *t = &texs[cur_tex]; t->min = t->mag = 0x2600; t->wrap_s = t->wrap_t = 0x812F; make_texture(t, cur.w, cur.h, 0); write_texture(t->gpu, cur.w, cur.h, cur.rgba); }
   u32 bound = gl.bound, program = gl.program, fbo = gl.fbo, src = gl.src, dst = gl.dst; int tex2d = gl.tex2d, blend = gl.blend; s32 vp[4]; memcpy(vp, gl.vp, 16);
   gl.bound = cur_tex; gl.program = 0; gl.fbo = 0; gl.src = 5; gl.dst = 6; gl.tex2d = gl.blend = 1; gl.vp[0] = gl.vp[1] = 0; gl.vp[2] = (s32)gl.w; gl.vp[3] = (s32)gl.h;
   float x0 = 2.0f * (float)cur.x / (float)gl.w - 1, x1 = x0 + 2.0f * (float)cur.w / (float)gl.w, y0 = 1 - 2.0f * (float)cur.y / (float)gl.h, y1 = y0 - 2.0f * (float)cur.h / (float)gl.h;

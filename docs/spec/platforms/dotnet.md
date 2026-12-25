@@ -44,11 +44,14 @@ module is `app.wasm`, as for every base; a host runs it with the app's folder th
   framework's is `/dotnet`. A `\` in a path it asks for is read as a `/`.
 - **Assemblies** are looked for by name in `C:\dotnet`, then the app's folder (`.dll`, then `.exe`), then
   `C:\dotnet\standin`, whose assemblies stand in for ones an app refers to and does not bring.
-- **One thread.** A program that starts a thread gets .NET's exception for a platform without them. A delegate's
+- **One thread.** A program that starts a `Thread` gets .NET's exception for a platform without them. The thread pool
+  (`ThreadPool`, `Task.Run`, `Parallel`, `Timer`) is not built: the first call it would run ends the app with a message. A delegate's
   `BeginInvoke` runs it to its end before it returns; its callback is not called, and `EndInvoke` has no result to give.
 - **P/Invoke** finds the runtime's functions, by the library's name without `.dll` or `.so` and in any case; a library
   or a function it has not gives .NET's own exceptions (`DllNotFoundException`, `EntryPointNotFoundException`).
-- **Kept.** The program may write in its own folder; what it writes is kept as a Windows app's files are.
+- **Kept.** The program may write in its own folder; what it writes is kept as a Windows app's files are,
+  also a file still open when it ends. A path finds a file whatever its case. A file the app made is listed in lower
+  case, and .NET compares names with a pattern (`GetFiles("*.SAV")`) by case: such a pattern does not find it.
 - `SW_MONO_LOG` is the level of Mono's own log.
 
 ## Not in the specification

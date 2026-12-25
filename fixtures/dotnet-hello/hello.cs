@@ -20,14 +20,17 @@ static class Hello {
   static void Files() {
     Directory.SetCurrentDirectory(Path.GetDirectoryName(typeof(Hello).Assembly.Location));
     Check("a file of the app's", File.ReadAllText("data/words.txt").Trim(), "one two three");
-    using (var f = File.Open("data/words.txt", FileMode.Open)) Check("opened to write too, and only read", f.ReadByte(), (int)'o');   // (tests/dotnet.sh: it is not among what is kept)
+    string said; using (var f = File.Open("data/words.txt", FileMode.Open)) Check("opened to write too, and only read", f.ReadByte(), (int)'o');   // (tests/dotnet.sh: it is not among what is kept)
     Directory.CreateDirectory("kept/deep"); File.WriteAllText("kept/deep/a.txt", "first"); File.AppendAllText("kept/deep/a.txt", ", second");
     using (var f = File.Open("kept/deep/a.txt", FileMode.Open)) { f.Seek(2, SeekOrigin.Begin); f.WriteByte((byte)'R'); }
     Check("written, added to, changed", File.ReadAllText("kept/deep/a.txt"), "fiRst, second");
     File.Copy("kept/deep/a.txt", "kept/b.txt"); File.Move("kept/b.txt", "kept/c.txt"); File.WriteAllText("kept/gone.txt", ""); File.Delete("kept/gone.txt");
     Check("listed", string.Join(" ", new DirectoryInfo("kept").GetFileSystemInfos().Select(i => i.Name).OrderBy(n => n)), "c.txt deep");
+    File.WriteAllText("kept/x", "new"); said = ""; try { File.Move("kept/x", "kept/c.txt"); } catch (IOException) { said = "there is one"; } Check("moved onto another", said + " " + File.ReadAllText("kept/c.txt"), "there is one fiRst, second");
+    File.WriteAllText("kept/y", "old"); File.Replace("kept/x", "kept/y", "kept/z"); Check("replaced, the old one kept", File.ReadAllText("kept/y") + " " + File.ReadAllText("kept/z") + " " + File.Exists("kept/x"), "new old False");
+    said = ""; try { File.Copy("kept/y", "kept/y", true); } catch (IOException) { said = "in use"; } Check("copied onto itself", said + " " + File.ReadAllText("kept/y"), "in use new"); File.Delete("kept/y"); File.Delete("kept/z");
     Check("its size", new FileInfo("kept/c.txt").Length, 13L);
-    string said = ""; try { File.ReadAllText("kept/none.txt"); } catch (FileNotFoundException) { said = "not found"; } Check("a file that is not there", said, "not found");
+    said = ""; try { File.ReadAllText("kept/none.txt"); } catch (FileNotFoundException) { said = "not found"; } Check("a file that is not there", said, "not found");
     Check("XML", XDocument.Parse("<a><b n='4'/></a>").Root.Element("b").Attribute("n").Value, "4");
   }
   static void Hashes() {
@@ -41,6 +44,8 @@ static class Hello {
   static void Calls() {
     int sum = 0; Func<int, string, int> add = (n, s) => sum += n + s.Length;
     IAsyncResult r = add.BeginInvoke(4, "abc", null, null); Check("BeginInvoke", r.AsyncWaitHandle.WaitOne(1000) && r.IsCompleted, true); Check("what it did", sum, 7);
+    for (int i = 0; i < 20000; i++) GC.KeepAlive(new byte[1024]); GC.Collect();   // (what BeginInvoke gives back is an object like others: the collector moves it)
+    r = add.BeginInvoke(1, "", null, null); Check("BeginInvoke after a collection", r.IsCompleted && r.GetType().IsClass, true);
     Action fails = () => { throw new InvalidOperationException("on purpose"); }; fails.BeginInvoke(null, null);
     var w = Stopwatch.StartNew(); Thread.Sleep(30); Check("Sleep(30)", w.ElapsedMilliseconds >= 29 && w.ElapsedMilliseconds < 1000, true);
     Check("a number", 1234.5.ToString("N2", CultureInfo.InvariantCulture), "1,234.50"); Check("ModF", Math.Round(-2.5) + Math.Truncate(3.7), 1.0);
@@ -74,6 +79,7 @@ static class Hello {
   [DllImport(GL)] static extern void glGetShaderiv(uint shader, uint what, out int v);
   [DllImport(GL)] static extern uint glCreateProgram();
   [DllImport(GL)] static extern void glAttachShader(uint program, uint shader);
+  [DllImport(GL)] static extern void glDeleteShader(uint shader);
   [DllImport(GL)] static extern void glLinkProgram(uint program);
   [DllImport(GL)] static extern void glUseProgram(uint program);
   [DllImport(GL)] static extern int glGetUniformLocation(uint program, string name);
@@ -103,10 +109,15 @@ static class Hello {
     // red, green / blue, half-clear white: the first row is the one a texture coordinate of 0 reads
     uint four = Texture(2, 2, new byte[] { 255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 128 }), small = Texture(32, 32, null), fbo;
     glGenFramebuffers(1, out fbo); glBindFramebuffer(0x8D40, fbo); glFramebufferTexture2D(0x8D40, 0x8CE0, 0xDE1, small, 0); Check("a framebuffer", glCheckFramebufferStatus(0x8D40), 0x8CD5u);
+    // a texture with a picture in it is a framebuffer's too, and keeps it; also when it is given another one
+    uint seen = Texture(2, 2, new byte[16]), other; glGenFramebuffers(1, out other); glBindFramebuffer(0x8D40, other); glFramebufferTexture2D(0x8D40, 0x8CE0, 0xDE1, seen, 0);
+    glTexImage2D(0xDE1, 0, 0x1908, 2, 2, 0, 0x1908, 0x1401, new byte[] { 0, 255, 255, 255, 255, 0, 255, 255, 255, 255, 0, 255, 0, 0, 0, 255 }); uint held = Texture(1, 1, new byte[] { 255, 128, 0, 255 });
+    glFramebufferTexture2D(0x8D40, 0x8CE0, 0xDE1, held, 0);
     uint program = glCreateProgram();
-    glAttachShader(program, Shader(0x8B31, "varying vec2 at; varying vec4 color;\nvoid main() { at = gl_MultiTexCoord0.xy; color = gl_Color; gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex; }"));
-    glAttachShader(program, Shader(0x8B30, "uniform sampler2D tex; uniform vec3 tint; varying vec2 at; varying vec4 color; vec4 px;\n#define HALF 0.5\nvoid darker(float by) { px.rgb *= by; }\n" +
-      "void main() { px = texture2D(tex, at); if (at.x > HALF) { px.rgb = px.gbr; } darker(HALF * 2.0); gl_FragColor = vec4(px.rgb * tint, px.a) * color; }"));
+    uint vertex = Shader(0x8B31, "varying vec2 at; varying vec4 color;\nvoid main() { at = gl_MultiTexCoord0.xy; color = gl_Color; gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex; }");
+    uint fragment = Shader(0x8B30, "uniform sampler2D tex; uniform vec3 tint; varying vec2 at; varying vec4 color; vec4 px;\n#define HALF 0.5\nvoid darker(float by) { px.rgb *= by; }\n" +
+      "void main() { px = texture2D(tex, at); if (at.x > HALF) { px.rgb = px.gbr; } darker(HALF * 2.0); gl_FragColor = vec4(px.rgb * tint, px.a) * color; }");
+    glAttachShader(program, vertex); glAttachShader(program, fragment); glDeleteShader(vertex); glDeleteShader(fragment);   // (they live as long as the program)
     glLinkProgram(program); int tint = glGetUniformLocation(program, "tint"); Check("a uniform", tint >= 0 && glGetUniformLocation(program, "none") == -1, true);
     for (int frame = 0; frame < 30; frame++) {
       // into the texture, whose row 0 is at the bottom: its lower half yellow
@@ -115,12 +126,15 @@ static class Hello {
       Quad(16, 16, 96, 96, 1, 1, 1, 1);                                                    // the four texels, upright
       glUseProgram(program); glUniform3fv(tint, 1, new[] { 1f, 0.5f, 1f }); Quad(128, 16, 96, 96, 1, 1, 1, 1);
       glUseProgram(0); glBindTexture(0xDE1, small); Quad(16, 128, 96, 96, 1, 1, 1, 1);     // what was drawn, its row 0 at the top here
-      Quad(128, 128, 96, 96, 1, 1, 1, 0.5f); SDL_GL_SwapWindow(window);
+      Quad(128, 128, 96, 96, 1, 1, 1, 0.5f);
+      glBindTexture(0xDE1, seen); Quad(240, 16, 64, 64, 1, 1, 1, 1); glBindTexture(0xDE1, held); Quad(240, 96, 64, 64, 1, 1, 1, 1); SDL_GL_SwapWindow(window);
     }
     Check("glGetError", glGetError(), 0u);
   }
   static int Main(string[] args) {
     Console.WriteLine("hello " + string.Join(" ", args)); Files(); Hashes(); Calls(); Picture();
-    Console.WriteLine(wrong == 0 ? "all ok" : wrong + " wrong"); return wrong == 0 ? 7 : 1;
+    Console.WriteLine(wrong == 0 ? "all ok" : wrong + " wrong");
+    var open = File.Create("kept/open.txt"); open.Write(Encoding.ASCII.GetBytes("open"), 0, 4); open.Flush();   // (never closed: kept all the same)
+    Environment.Exit(wrong == 0 ? 7 : 1); return 0;
   }
 }

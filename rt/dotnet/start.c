@@ -129,9 +129,8 @@ static void trace_logger(const char *domain, const char *level, const char *mess
 // ---- BeginInvoke and EndInvoke: Mono's generated stubs call these two by the runtime's table of helpers ----
 extern u32 mono_jit_icall_info[];
 void mono_delegate_begin_invoke(void), mono_delegate_end_invoke(void);   // (only their addresses are used)
-static MonoObject *finished;   // Task.CompletedTask: an IAsyncResult whose handle is signalled
 static MonoObject *begin_invoke(MonoObject *del, void **params) {
-  static uint32_t keep;
+  static uint32_t finished;   // Task.CompletedTask, an IAsyncResult whose handle is signalled: by its handle, as the collector moves it
   MonoClass *k = mono_object_get_class(del);
   MonoMethod *inv = mono_get_delegate_invoke(k);
   uint32_t n = mono_signature_get_param_count(mono_method_signature(inv));
@@ -150,9 +149,9 @@ static MonoObject *begin_invoke(MonoObject *del, void **params) {
   if (!finished) {
     MonoClass *task = mono_class_from_name(mono_get_corlib(), "System.Threading.Tasks", "Task");
     MonoMethod *get = mono_class_get_method_from_name(task, "get_CompletedTask", 0);
-    finished = mono_runtime_invoke(get, 0, 0, 0); keep = mono_gchandle_new(finished, 0); (void)keep;
+    finished = mono_gchandle_new(mono_runtime_invoke(get, 0, 0, 0), 0);
   }
-  return finished;
+  return mono_gchandle_get_target(finished);
 }
 static MonoObject *end_invoke(MonoObject *del, void **params) { (void)del; (void)params; return 0; }
 static void patch_icalls(void) {
@@ -174,7 +173,12 @@ static void thread_sleep(int32_t ms, mono_bool alertable) {
   if (ms > 0) { struct timespec ts = {ms / 1000, (long)(ms % 1000) * 1000000}; nanosleep(&ts, 0); }
 }
 
+// Environment.Exit ends in libc's exit, not in rt_exit_process: files still open are kept all the same
+void vfs_sync_open(void);
+static void at_exit(void) { void (*hook)(void) = rt_exit_hook; rt_exit_hook = 0; if (hook) hook(); vfs_sync_open(); }
+
 int main(int argc, char **argv) {
+  atexit(at_exit);
   const char *exe = getenv("SW_EXE"), *slash = exe ? strrchr(exe, '\\') : 0;
   const char *tr = getenv("SW_TRACE"); rt_trace = tr ? atoi(tr) : 0;
   if (!exe) rt_fatal("dotnet: SW_EXE does not say which assembly to run");

@@ -7,7 +7,7 @@
 #include <time.h>
 #include <unistd.h>
 
-enum { E_ACCES = 0x10002, E_BADF = 0x10008, E_EXIST = 0x10014, E_INVAL = 0x1001C, E_IO = 0x1001D, E_ISDIR = 0x1001F, E_MFILE = 0x10021, E_NOENT = 0x1002D, E_NOTDIR = 0x10039, E_NOTEMPTY = 0x1003A, E_NOTSUP = 0x1003D };
+enum { E_ACCES = 0x10002, E_AGAIN = 0x10006, E_BADF = 0x10008, E_EXIST = 0x10014, E_INVAL = 0x1001C, E_IO = 0x1001D, E_ISDIR = 0x1001F, E_MFILE = 0x10021, E_NOENT = 0x1002D, E_NOTDIR = 0x10039, E_NOTEMPTY = 0x1003A, E_NOTSUP = 0x1003D };
 static int last_error;
 static int fail(int e) { last_error = e; return -1; }
 static int of_win32(u32 e) {
@@ -24,7 +24,7 @@ NATIVE(libSystem.Native, void *, SystemNative_StrErrorR, (int e, char *buf, int 
 
 // ---- files ----
 enum { FILES = 256 };
-typedef struct { VFile *f; int used, append, dir, reading; char path[1100]; } File;   // reading: opened to read and write, and so far only for reading (to_write)
+typedef struct { VFile *f; int used, append, dir, reading, lock; char path[1100]; } File;   // reading: opened to read and write, and so far only for reading (to_write)
 static File files[FILES];
 static File *file(intptr_t fd) { return fd >= 3 && fd < FILES && files[fd].used ? &files[fd] : 0; }
 NATIVE(libSystem.Native, int, SystemNative_Open, (const char *path, int flags, int mode)) {
@@ -68,7 +68,14 @@ NATIVE(libSystem.Native, s64, SystemNative_LSeek, (intptr_t fd, s64 at, int when
 NATIVE(libSystem.Native, int, SystemNative_FTruncate, (intptr_t fd, s64 size)) { File *f = to_write(fd); return f && f->f && vfs_truncate(f->f, (u64)size) ? 0 : fail(E_IO); }
 NATIVE(libSystem.Native, int, SystemNative_FAllocate, (intptr_t fd, s64 at, s64 n)) { (void)fd; (void)at; (void)n; return 0; }
 NATIVE(libSystem.Native, int, SystemNative_FSync, (intptr_t fd)) { (void)fd; return 0; }
-NATIVE(libSystem.Native, int, SystemNative_FLock, (intptr_t fd, int op)) { (void)fd; (void)op; return 0; }
+// A file by its name as a number: .NET takes two paths with the same one (and device) for one file
+static s64 file_id(const char *path) { char n[1200]; if (!vfs_path(path, n, sizeof n)) snprintf(n, sizeof n, "%s", path); u64 h = 14695981039346656037ull; for (char *p = n; *p; p++) h = (h ^ (u8)*p) * 1099511628211ull; return (s64)(h >> 1 | 1); }
+// flock (1 shared, 2 for itself, 4 not to wait, 8 let go): how .NET keeps FileShare.None, and a copy of a file onto itself from emptying it
+NATIVE(libSystem.Native, int, SystemNative_FLock, (intptr_t fd, int op)) {
+  File *f = file(fd); if (!f) return fail(E_BADF); int how = op & 3; if (op & 8) { f->lock = 0; return 0; }
+  s64 id = file_id(f->path); for (int i = 3; i < FILES; i++) if (&files[i] != f && files[i].used && files[i].lock && (how == 2 || files[i].lock == 2) && file_id(files[i].path) == id) return fail(E_AGAIN);
+  f->lock = how; return 0;
+}
 NATIVE(libSystem.Native, int, SystemNative_LockFileRegion, (intptr_t fd, s64 at, s64 n, int type)) { (void)fd; (void)at; (void)n; (void)type; return 0; }
 NATIVE(libSystem.Native, int, SystemNative_PosixFAdvise, (intptr_t fd, s64 at, s64 n, int advice)) { (void)fd; (void)at; (void)n; (void)advice; return 0; }
 NATIVE(libSystem.Native, int, SystemNative_FChMod, (intptr_t fd, int mode)) { (void)fd; (void)mode; return 0; }
@@ -78,20 +85,20 @@ NATIVE(libSystem.Native, int, SystemNative_UTimensat, (const char *path, void *t
 NATIVE(libSystem.Native, u32, SystemNative_GetFileSystemType, (intptr_t fd)) { (void)fd; return 0xEF53; }   // ext
 
 typedef struct { int flags, mode; u32 uid, gid; s64 size, atime, atime_ns, mtime, mtime_ns, ctime, ctime_ns, birth, birth_ns, dev, rdev, ino; u32 user_flags; } FileStatus;
-static void status(FileStatus *s, u32 kind, u64 size, u64 ft) {
-  memset(s, 0, sizeof *s); s->mode = kind == 2 ? 0040755 : 0100644; s->size = (s64)size; s->ino = 1; s->flags = 1;   // (it has a birth time)
+static void status(FileStatus *s, u32 kind, u64 size, u64 ft, s64 id) {
+  memset(s, 0, sizeof *s); s->mode = kind == 2 ? 0040755 : 0100644; s->size = (s64)size; s->ino = id; s->flags = 1;   // (it has a birth time)
   s64 t = ft ? (s64)((ft - 116444736000000000ull) / 10000000) : 0; s->atime = s->mtime = s->ctime = s->birth = t;
 }
 static int stat_at(const char *path, FileStatus *s) {
   char v[1200]; u64 size = 0; if (!dn_path(path, v, sizeof v)) return fail(E_NOENT);
   u32 k = vfs_stat(v, &size); if (!k) return fail(E_NOENT);
-  status(s, k, k == 1 ? size : 0, k == 1 ? vfs_time(v) : 0); return 0;
+  status(s, k, k == 1 ? size : 0, k == 1 ? vfs_time(v) : 0, file_id(v)); return 0;
 }
 NATIVE(libSystem.Native, int, SystemNative_Stat, (const char *path, FileStatus *s)) { return stat_at(path, s); }
 NATIVE(libSystem.Native, int, SystemNative_LStat, (const char *path, FileStatus *s)) { return stat_at(path, s); }
 NATIVE(libSystem.Native, int, SystemNative_FStat, (intptr_t fd, FileStatus *s)) {
-  File *f = file(fd); if (!f) { if (fd >= 0 && fd < 3) { status(s, 1, 0, 0); s->mode = 0020620; return 0; } return fail(E_BADF); }
-  if (f->dir) status(s, 2, 0, 0); else status(s, 1, vfs_size(f->f), vfs_mtime(f->f));
+  File *f = file(fd); if (!f) { if (fd >= 0 && fd < 3) { status(s, 1, 0, 0, 1 + fd); s->mode = 0020620; return 0; } return fail(E_BADF); }
+  if (f->dir) status(s, 2, 0, 0, file_id(f->path)); else status(s, 1, vfs_size(f->f), vfs_mtime(f->f), file_id(f->path));
   return 0;
 }
 NATIVE(libSystem.Native, int, SystemNative_Access, (const char *path, int mode)) { FileStatus s; (void)mode; return stat_at(path, &s); }
@@ -166,7 +173,7 @@ NATIVE(libSystem.Native, void, SystemNative_LowLevelMonitor_Acquire, (void *m)) 
 NATIVE(libSystem.Native, void, SystemNative_LowLevelMonitor_Release, (void *m)) { (void)m; }
 NATIVE(libSystem.Native, void, SystemNative_LowLevelMonitor_Signal_Release, (void *m)) { (void)m; }
 NATIVE(libSystem.Native, void, SystemNative_LowLevelMonitor_Wait, (void *m)) { (void)m; rt_fatal("dotnet: the app's only thread waits for another one"); }
-NATIVE(libSystem.Native, int, SystemNative_LowLevelMonitor_TimedWait, (void *m, int ms)) { (void)m; if (rt_clock_virtual()) rt_clock_advance((u64)ms * 1000); else { struct timespec ts = {ms / 1000, (long)(ms % 1000) * 1000000}; nanosleep(&ts, 0); } return 0; }
+NATIVE(libSystem.Native, int, SystemNative_LowLevelMonitor_TimedWait, (void *m, int ms)) { (void)m; dn_pump(); if (rt_clock_virtual()) rt_clock_advance((u64)ms * 1000); else { struct timespec ts = {ms / 1000, (long)(ms % 1000) * 1000000}; nanosleep(&ts, 0); } return 0; }
 
 // ---- the network: there is none. A socket cannot be made, and the app hears so as it would on a computer without one ----
 NATIVE(libSystem.Native, int, SystemNative_Socket, (int family, int type, int protocol, intptr_t *out)) { (void)family; (void)type; (void)protocol; *out = -1; return 0x10005; }

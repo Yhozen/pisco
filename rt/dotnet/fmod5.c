@@ -10,7 +10,7 @@
 #include "../mixer.h"
 #include "../windows-x86/audio_decode.h"
 
-enum { OK = 0, ERR_CHANNEL_ALLOC = 1, ERR_FORMAT = 19, ERR_INVALID_HANDLE = 30, ERR_INVALID_PARAM = 31 };
+enum { OK = 0, ERR_CHANNEL_ALLOC = 2, ERR_FORMAT = 19, ERR_INVALID_HANDLE = 30, ERR_INVALID_PARAM = 31, ERR_MEMORY = 38 };
 enum { LOOP_OFF = 1, LOOP_NORMAL = 2, LOOP_BIDI = 4, CREATESTREAM = 0x80, OPENMEMORY = 0x800 };
 enum { CHANNELS = 512, CHUNK = 1024 };
 typedef struct { u8 *file; u32 size; s16 *pcm; u64 frames; int channels, rate; u32 mode; int uses, released; } Sound;
@@ -57,7 +57,7 @@ static void mix(Cpu *cpu, float *out, u32 n, void *ctx) {
 
 // ---- the system ----
 NATIVE(fmod, int, FMOD_System_Create, (void **out)) { *out = &system_object; return OK; }
-NATIVE(fmod, int, FMOD_System_Init, (void *s, int channels, u32 flags, void *extra)) { (void)s; (void)flags; (void)extra; most = channels < 1 ? 1 : channels > CHANNELS ? CHANNELS : (u32)channels; mixer_add_source(mix, 0); mixer_start(); return OK; }
+NATIVE(fmod, int, FMOD_System_Init, (void *s, int channels, u32 flags, void *extra)) { (void)s; (void)flags; (void)extra; most = channels < 1 ? 1 : channels > CHANNELS ? CHANNELS : (u32)channels; static int started; if (!started++) { mixer_add_source(mix, 0); mixer_start(); } return OK; }
 NATIVE(fmod, int, FMOD_System_Close, (void *s)) { if (!s) return ERR_INVALID_HANDLE; for (u32 i = 0; i < CHANNELS; i++) stop(&ch[i]); return OK; }
 NATIVE(fmod, int, FMOD_System_Release, (void *s)) { return s ? OK : ERR_INVALID_HANDLE; }
 NATIVE(fmod, int, FMOD_System_Update, (void *s)) { (void)s; for (u32 i = 0; i < most; i++) if (ch[i].ended) { ch[i].ended = 0; stop(&ch[i]); } return OK; }
@@ -66,11 +66,13 @@ NATIVE(fmod, int, FMOD_System_GetMasterChannelGroup, (void *s, void **out)) { (v
 // ---- sounds ----
 NATIVE(fmod, int, FMOD_System_CreateSound, (void *sys, const u8 *data, u32 mode, const u32 *info, void **out)) {
   (void)sys; *out = 0; if (!(mode & OPENMEMORY) || !info || !info[1] || !data) return ERR_INVALID_PARAM;   // info: FMOD_CREATESOUNDEXINFO, its second word the length
-  Sound *s = calloc(1, sizeof *s); s->size = info[1]; s->mode = mode; s->file = malloc(s->size); memcpy(s->file, data, s->size);
+  Sound *s = calloc(1, sizeof *s); s->size = info[1]; s->mode = mode; s->file = malloc(s->size); if (!s->file) { free(s); return ERR_MEMORY; } memcpy(s->file, data, s->size);
   AudioFile *f = audio_open(s->file, s->size); if (!f) { sound_free(s); return ERR_FORMAT; }
   s->channels = audio_channels(f); s->rate = audio_rate(f); s->frames = audio_length(f);
   if (!(mode & CREATESTREAM) || s->frames * (u64)s->channels * 2 <= 1u << 20) {
-    s->pcm = malloc(s->frames * (u64)s->channels * 2 + 4); s->frames = audio_read(f, s->pcm, (u32)s->frames);
+    u64 bytes = s->frames * (u64)s->channels * 2 + 4; s->pcm = s->frames < 1u << 30 && bytes < 1u << 30 ? malloc((size_t)bytes) : 0;
+    if (!s->pcm) { audio_close(f); sound_free(s); return ERR_MEMORY; }
+    s->frames = audio_read(f, s->pcm, (u32)s->frames);
     audio_close(f); free(s->file); s->file = 0;
   } else audio_close(f);
   dn_pump(); *out = s; return OK;

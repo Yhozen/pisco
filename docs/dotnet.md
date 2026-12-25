@@ -29,12 +29,13 @@ the same for every app).
 - **`BeginInvoke`.** .NET Framework programs use it to run a delegate on a thread pool. .NET has not had it since .NET Core.
   Here it runs the delegate to its end at once and gives back a finished `IAsyncResult`. Not done: the callback
   `BeginInvoke` may be given is not called, and `EndInvoke` gives back neither the delegate's result nor its exception
-  (an exception is logged). The two functions Mono has for it are replaced in its table, by their addresses.
+  (an exception is logged; for a delegate that returns a number or another value, `EndInvoke` throws). The two functions Mono has for it are replaced in its table, by their addresses.
 - **`sysnative.c`** is `libSystem.Native`, what .NET's libraries ask of a Unix: files on `rt/vfs.c`, the clock,
   memory. A file opened to read and write, .NET's default, is only made a writable copy at the first write.
 - **`sdl2.c`** is SDL2: one window, the keyboard and mouse, events, the first gamepad.
 - **`gl.c`** and **`glsl.c`** are OpenGL: a 2D game's part of 2.0's compatibility profile on the GPU ring, GLSL 1.10
-  translated to WGSL. What a shader has that the translator does not read is a compile error, never a wrong shader.
+  translated to WGSL. What the translator does not read is a compile error: `tests/dotnet-glsl.c` has cases of both
+  kinds, and naga checks the WGSL.
 - **`fmod5.c`** is FMOD 5's low-level API on the runtime's mixer. With no thread of its own, the mixer runs when the app
   calls the runtime (`mixer_pump`).
 
@@ -69,7 +70,7 @@ that building an app needs no C# compiler.
 | `fmod` | 30: sounds from memory (WAV, Ogg Vorbis, MP3), channels, streams, the master group | effects, 3D sound |
 | OpenSSL, as .NET calls it | 26: MD5, SHA-1, SHA-256, HMAC, random | SHA-384 and later, ciphers, keys, certificates |
 
-There is no network (`WebRequest`, sockets), no thread, no Windows Forms, WPF, XNA or registry, and every culture is the invariant one.
+There is no network (`WebRequest`, sockets), no thread and no thread pool (tasks and timers), no Windows Forms, WPF, XNA or registry, and every culture is the invariant one.
 
 ## Speed
 
@@ -88,6 +89,6 @@ tools/setup-toolchain.sh dotnet     # the C# compiler, for the test only (Linux 
 tests/run.sh dotnet                 # fixtures/dotnet-hello, compiled for .NET Framework 4: in Node and Chrome
 ```
 
-`fixtures/dotnet-hello` checks files, XML, hashes (the RFCs' vectors), numbers and delegates, then draws 30
+`tests/dotnet-glsl.c` runs the shader translator alone. `fixtures/dotnet-hello` checks files, XML, hashes (the RFCs' vectors), numbers and delegates, then draws 30
 frames. The picture was checked by eye against what the program asks for, and its hash is what the test compares from then on.
 There is no oracle yet: nothing was compared with Windows' own .NET Framework or with Wine.

@@ -299,7 +299,8 @@
 #            three frames, the count 0, 1 and 2, each the picture recorded in recipes/expo-counter/traces/frames.txt
 #            (EXPO_RECORD=1 records them again); then in headless Chrome, clicked twice: its third frame, and its end
 #   dotnet   tests/dotnet.sh fixture: the .NET Framework runtime (docs/dotnet.md), when the .NET SDK's compiler is there
-#            (tools/setup-toolchain.sh dotnet): the generated table of natives is its sources', then our own program,
+#            (tools/setup-toolchain.sh dotnet): the generated table of natives is its sources', the
+#            shader translator alone gives WGSL naga reads or refuses (tests/dotnet-glsl.c), then our own program,
 #            fixtures/dotnet-hello, compiled for .NET Framework 4, built by `pisco build` and run in Node and headless
 #            Chrome: its checks (files, XML, hashes, numbers, delegates, SDL2, OpenGL) are ok, what it wrote is
 #            what is kept, and its 30 frames in Chrome are the picture first recorded
