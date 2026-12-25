@@ -179,6 +179,23 @@ nobody is signed in, a sign-in fails, and what needs a user is refused. It says 
   nothing else of that file. Versions 1.150 and 1.152.10 are known, and a later one is taken to be as 1.152.10; without a
   file, or without a version in it, it is 1.152.10. Another version stops the run at `Init`, with its number.
 
+## Steam
+
+The library `steam` of `base/windows-x86` answers for `steam_api.dll`, for a game that will not start without it
+([recipe.md](../recipe.md#a-game-that-asks-steam)).
+
+- `SteamInternal_SteamAPI_Init` (what the headers' `SteamAPI_Init` calls) asks the host ([host.md](../host.md#steam)).
+  With the Steam client's yes it returns 0, and otherwise 1 with a text that says so: the game then does what it does
+  where Steam did not accept it. A `steam_appid.txt` beside the game is not read.
+- After a yes it is as offline. `ISteamUser::BLoggedOn` is false and the user's id is 0. Achievements and statistics,
+  Steam's cloud and the overlay do nothing, and each call says it failed. No Workshop item is asked for.
+- The interfaces are those of one version of the SDK (1.62: `SteamUser023`, `SteamFriends017`,
+  `STEAMUSERSTATS_INTERFACE_VERSION013`, `STEAMREMOTESTORAGE_INTERFACE_VERSION016`, `STEAMUGC_INTERFACE_VERSION020`,
+  `SteamUtils010`), with the methods Shadow Warrior Classic Redux calls. Another interface, or another method, stops the
+  run with its name.
+
+`base/windows-x64` has no such library.
+
 ## Random numbers
 
 An app's random numbers come from one generator of the base, never from the host: the C runtime's `rand_s`, and

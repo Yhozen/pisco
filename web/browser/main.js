@@ -748,7 +748,11 @@ async function run(image) {
   try { store = pageState ? await pageState.readSaves() : await openStore(image ? `image:${image.settings.name}` : new URL(q.get('exe'), location.href).pathname); if (store.length) console.log(`storage: ${store.length} file(s) from earlier sessions`); } catch (e) { log(`storage: ${e.message} (saves will not survive a reload)`); }
   // a Linux app: its processes (web/kernel.mjs), each a worker this page starts (the first, a fork's, an execve's)
   const kernel = WebAssembly.Module.exports(module).some((e) => e.name === 'rt_fork_resume') ? createKernel() : null, programs = image?.config.programs || null;
-  boot = { module, memory, dir: typeof dir === 'function' ? null : dir, drive, driveIndex: image?.driveIndex || null, files: image?.files || null, folder, rooted, tids, args, env, store,
+  // a game that asks Steam (docs/spec/host.md#steam): only a page of a PISCO on this computer can have it asked, by the
+  // name `pisco open` serves the image under. On any other site, and for an image from elsewhere, the answer is no
+  const here = ['127.0.0.1', 'localhost'].includes(location.hostname) && q.get('app') && !q.get('image');
+  const steam = here && image?.settings.steamApp ? { app: image.settings.steamApp, name: q.get('app') } : null;
+  boot = { module, memory, dir: typeof dir === 'function' ? null : dir, drive, driveIndex: image?.driveIndex || null, files: image?.files || null, folder, rooted, steam, tids, args, env, store,
     t0: performance.timeOrigin, kernel, programs, wide: !!memInfo?.memory64 };
   for (let i = 0; i < (image?.settings.pool ?? POOL); i++) startPooled(i);
   const compiled = new Map();

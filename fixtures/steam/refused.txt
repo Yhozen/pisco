@@ -1,0 +1,4 @@
+steam_appid.txt beside the program: there
+before: user 0, SteamUser() NULL
+SteamAPI_Init: 1 "The Steam client on this computer did not accept this app"
+a second time: 1; user 0, SteamUser() NULL

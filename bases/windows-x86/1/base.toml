@@ -69,6 +69,10 @@ provides = ["dsound.dll"]
 description = "GOG Galaxy's SDK (Galaxy.dll) as it answers where the GOG Galaxy client is not installed: nobody is signed in, and a sign-in fails"
 provides = ["galaxy.dll"]
 
+[libraries.steam]
+description = "Steam's API (steam_api.dll) for a game that asks it at its start: the Steam client on the same computer is asked, and only its yes is one; else as offline (no achievements, no Workshop, no cloud)"
+provides = ["steam_api.dll"]
+
 # ---- pisco's: each library's sources (they leave the core's)
 [impl.libraries.d3d9]
 sources = ["rt/windows-x86/d3d9*.c"]
@@ -86,3 +90,5 @@ sources = ["rt/dxgi.c", "rt/windows/d3d11.c", "rt/windows/dxgi_swapchain.c"]
 sources = ["rt/windows/dsound.c"]
 [impl.libraries.galaxy]
 sources = ["rt/windows-x86/galaxy.c"]
+[impl.libraries.steam]
+sources = ["rt/windows-x86/steam.c"]

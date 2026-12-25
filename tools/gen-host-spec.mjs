@@ -87,6 +87,7 @@ const NOTES = {
   fault: 'the module stops: a fault of this kind (a table rt/rt.h has) at this address',
   frame_dump: 'a presented frame, for SW_DUMP_RAW',
   log: 'a line for the host\'s log',
+  steam_app: 'the image\'s Steam app when the Steam client on this computer accepts it, else 0 ([Steam](#steam))',
   now_us: 'the host\'s clock, in microseconds',
   proc_ppid: 'the number of the process that started this one',
   store_read: 'the bytes of stored file `index`',
@@ -161,6 +162,30 @@ whole file for a read of a part of it, and not a request for each read. (A file 
 has hashes by piece above 64 MiB only, [image.md](image.md#an-image-over-http): up to that size it is fetched whole.)
 A Windows app's threads read at the same time: \`read_file\` is called on several, for one file too, and one that waits
 keeps no other from its files.
+
+## Steam
+
+A game made for Steam asks Steam's API at its start whether it may run, and ends when it may not. \`steam_app\` passes
+that question to the one who can answer it: the Steam client running on the same computer. A host:
+
+- asks about the app the image's config names (\`run.steam_app\`, [image.md](image.md#the-config)), never one the app or its
+  files name;
+- answers with that app only when the client accepted it for the account signed in to it. No Steam, nobody signed in, a
+  refusal, an error, an answer about another app and no reply in time are all 0;
+- keeps no answer: each call asks again;
+- has no option, variable or file that gives an answer or names another program to ask, and starts the one it asks with
+  an empty environment;
+- asks only on the player's own computer. A page of a web site has nobody to ask, and answers 0; so does a run from a
+  folder, which has no config;
+- says in its log what the answer was, and nothing of the account.
+
+A host that knows no Steam answers 0. \`pisco run\`'s hosts start \`pisco-steam\` ([web/steam-node.mjs](../../web/steam-node.mjs));
+\`pisco open\`'s page asks the local server, which starts it ([local.md](local.md#steams-answer)). A host tells the app
+what Steam said, so \`pisco\` runs and serves such an image with the hosts and pages it came with, and refuses when
+\`SW_ROOT\`, \`PISCO_HOST\`, \`PISCO_LAUNCHER\`, \`PISCO_STORE_PAGES\` or the current folder names others. The Node host gets the
+\`SW_*\` variables and the few any program needs (\`HOME\`, \`PATH\`, \`LANG\`, ...), and no others: many put code into a program
+(\`LD_PRELOAD\`, \`NODE_OPTIONS\`, \`PISCO_NPM\`). \`PATH\` still says which \`node\` runs. Why it is so, and what it cannot prevent:
+[research/steam.md](../research/steam.md#a-game-that-asks-steam).
 
 ## \`host\` functions
 
