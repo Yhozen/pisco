@@ -64,6 +64,19 @@ that used them there stopped. They are lifted now.</p>
 question and the rule are the same: the Steam client on your computer is asked, only its yes is one, and nothing is kept.</p>
 <p>After a yes such a game is offline: no achievements, no leaderboards, no cloud, no Workshop, and no other players.</p>
 
+<h3>Functions that hid behind a table or a text in 32-bit programs <span class="d">2026-12-25</span><span class="tag">PR #598</span></h3>
+<p>A 32-bit Windows program keeps the tables of its <code>switch</code>es, and short texts, between its functions. Three cases made
+PISCO read such bytes as code, or as more of a table than there is, and leave out the function behind them. The program
+then stopped when it called that function ("no lifted function").</p>
+<ul>
+<li><b>A text before a function.</b> The bytes of a short text can read as instructions. A function that starts with a write into its own code segment does not exist in these programs, so a text that reads so is no longer taken for one.</li>
+<li><b>A table's end.</b> A program that can be moved lists every address in it. A table whose first slot is in that list now ends at the first slot that is not. MinGW's <code>printf</code> has a table of 91 slots that was read as 256, on into the table of the function behind it. (A slot of 0 does not end a table, and a program whose list does not name the table is read as before.)</li>
+<li><b>A call that does not return, right before the function's own table.</b> The function now ends where the table starts.</li>
+</ul>
+<p>Found with Strife, LUFTRAUSERS and SteamWorld Dig. Strife's <code>cgame.dll</code> with the DLLs it loads has 159,235 functions,
+20 more than before, and none is lost; of its 1,468 tables two have fewer cases, <code>printf</code>'s, which were another's.
+DOS and 64-bit programs are read as before.</p>
+
 <h3>Hammerwatch, on a .NET Framework runtime <span class="d">2026-12-25</span><span class="tag">PR #583</span></h3>
 <p>Hammerwatch (2013) starts, shows its menus, and its first floor plays, from the files of a user's own Steam copy. It is a
 program of .NET's instructions, with no x86 code to lift. So there is a new experimental base for such programs,
