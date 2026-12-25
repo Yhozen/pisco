@@ -105,7 +105,10 @@ already, the Steam client they are signed in to. So `pisco` may ask it this one 
 
 1. When a game asks Steam whether it may start, `pisco` asks the Steam client running on the same computer, the way
    Steam's own DLL does. Only its yes is a yes. A refusal, an error and no reply are a no, and the game is told so.
-2. No option, variable or file gives a yes or names another place to ask, and no yes is kept: each start asks again.
+   An older game may ask twice: before `SteamAPI_Init` it calls `SteamAPI_RestartAppIfNecessary`, whether it must end so
+   that Steam can start it. That goes to the same client, and only its yes gives "no need": saying so unasked would claim
+   that Steam started the game. After a no the game ends there. `pisco` does not have Steam start it.
+2. No option, variable or file gives a yes or names another place to ask, and no yes is kept: each question is asked again.
    `pisco`'s own variables that name other files, pages or another host (`SW_ROOT`, `PISCO_HOST`, `PISCO_LAUNCHER`,
    `PISCO_STORE_PAGES`) stop such a game instead. The host gets a short list of variables, and the program that asks
    none, so those that load code (`LD_PRELOAD`, `NODE_OPTIONS`, `PISCO_NPM`) reach neither.
@@ -135,7 +138,7 @@ the recipe's word, and only official recipes are reviewed. No check on a person'
 the rule gives is that PISCO as we ship it has no such switch, ships no such file, and says no when it is not sure. The
 game's files are still the person's to bring.
 
-**Known limits.** 32-bit Windows games only, with the interfaces one game uses. Steam from Flatpak or Snap is not looked
+**Known limits.** 32-bit Windows games only, with the interfaces three games use. Steam from Flatpak or Snap is not looked
 for. The Linux program needs a glibc of 2.34 or later, unlike `pisco`. On a Mac it is not tried yet.
 
 ## B: a publisher's opt-in (designed, not built)

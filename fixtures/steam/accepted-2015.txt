@@ -1,0 +1,9 @@
+to be started again by Steam: 0; SteamUser() NULL
+SteamAPI_Init: 1
+the four interfaces: 4
+the user's id: 0, returned in place: 1; the name: ""
+achievement read: 0 (7), set: 0; stored: 0
+leaderboards: calls 0 0 0 0 0; entries: 0, one read: 0
+a screenshot written: 0
+the overlay, the screenshots' key and a crash's report: nothing; the callback: 0
+after: SteamUser() NULL

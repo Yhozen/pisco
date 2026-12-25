@@ -165,7 +165,8 @@ keeps no other from its files.
 
 ## Steam
 
-A game made for Steam asks Steam's API at its start whether it may run, and ends when it may not. \`steam_app\` passes
+A game made for Steam asks Steam's API at its start whether it may run, and ends when it may not. An older one may first
+ask whether Steam has to start it again (\`SteamAPI_RestartAppIfNecessary\`): that is a question too. \`steam_app\` passes
 that question to the one who can answer it: the Steam client running on the same computer. A host:
 
 - asks about the app the image's config names (\`run.steam_app\`, [image.md](image.md#the-config)), never one the app or its

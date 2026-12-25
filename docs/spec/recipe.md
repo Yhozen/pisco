@@ -253,6 +253,10 @@ an official recipe names the app Steam ships those files in, which its review ch
 library when no pinned input names an app (an `unpinned` or `built_by` one does not count), or when the pinned inputs name
 two. The app goes into the image's config (`run.steam_app`). Nothing on the command line sets it.
 
+A game with an older SDK, whose program imports `SteamUser` and its like, must keep its own `steam_api.dll` beside the exe
+in the image. It is not run, but only that file says which versions of the interfaces the game was built for
+([windows.md](platforms/windows.md#steam)).
+
 ## Extract steps
 
 The `[[extract]]` steps run in order and place the app's files on its drive. Each reads an input or the files earlier
