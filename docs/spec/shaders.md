@@ -57,6 +57,12 @@ A shader's immediate constant buffer (`dcl_immediateConstantBuffer`, up to 4,096
   function's argument is known only when it runs.
 - **A row past the end gives zeros**, as in any constant buffer (the Direct3D 11.3 functional specification, 7.5 and
   7.5.1).
+- **An array that holds constants is one too** (`dcl_indexableTemp`, `x0[96]`): every value a constant, written
+  outside control flow and before the array is read. It is a `const` named after it (`x0`), read through `_x0(<row>)`, and
+  the instructions that fill it are left out; an element nothing writes reads 0. Any other array stays a variable of
+  the function. Measured on 2026-12-24 in Chrome on an M1, in Gothic 1 Remake: a blur with two arrays of 96 weights and
+  one of 6, drawn over 1024x1024 texels: 165 to 360 ms a pass as variables, 0.7 to 2.4 ms as constants, five
+  passes a frame.
 - **A table of more than 2,047 rows** is constants of 1,024 rows, `icb0`, `icb1` and on: an array's constructor may
   have 2,047 elements in WGSL, and Tint refuses to read a constant of more than 32,768 bytes. (It refuses a private
   variable of that size too, so Chrome did not take these shaders before.)

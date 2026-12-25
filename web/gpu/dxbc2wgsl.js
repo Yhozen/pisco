@@ -284,6 +284,33 @@ function typedFunctions({ name, cls, atomic, small = false }, body, used) {
   return out;
 }
 
+// ---- arrays that hold constants ----
+// (docs/spec/shaders.md#a-table-of-constants) The arrays of a shader (x0[96]) that it only fills with constants, outside
+// control flow and before it reads them: a table, as an immediate constant buffer is. `rows`: by array, the four words of
+// each element (0 where nothing is written); `fills`: the instructions that fill them, which are then left out
+function constantArrays(insts, sizes) {
+  const rows = new Map(Object.entries(sizes).map(([x, n]) => [+x, new Array(4 * n).fill(0)])), fills = new Map([...rows.keys()].map((x) => [x, []])), read = new Set();
+  const no = (x) => { rows.delete(x); fills.delete(x); };
+  // (an operand, and the registers its places are worked out from)
+  const each = (op, f) => { f(op); for (const ix of op.idx || []) if (ix.rel) each(ix.rel, f); };
+  let depth = 0;
+  for (const ins of rows.size ? insts : []) {
+    const { opc, ops } = ins, [to, from] = ops, x = to?.type === 3 ? to.idx[0].imm : -1, at = x < 0 || to.idx[1].rel ? -1 : to.idx[1].imm;
+    if (opc === 0x15 || opc === 0x16 || opc === 0x17) depth--;
+    if (opc === 0x1f || opc === 0x30 || opc === 0x4c) depth++;
+    if (opc === 0x36 && !depth && at >= 0 && at < sizes[x] && !read.has(x) && from.type === 4 && !from.mod && !(ins.t & (1 << 13))) {
+      if (!rows.has(x)) continue;
+      const m = to.comps === 4 ? to.mask : 1;
+      for (let c = 0; c < 4; c++) if (m & (1 << c)) rows.get(x)[4 * at + c] = from.imm[from.imm.length === 1 ? 0 : from.swz[c]];
+      fills.get(x).push(ins);
+    } else {
+      for (const op of ops) each(op, (o) => { if (o.type === 3) read.add(o.idx[0].imm); });
+      for (const op of ops.slice(0, TWO_DST.has(opc) ? 2 : 1)) if (op.type === 3) no(op.idx[0].imm);
+    }
+  }
+  return { rows, fills: new Set([...fills.values()].flat()) };
+}
+
 // Barriers inside control flow. WGSL lets a barrier be only where it can see that every invocation of the workgroup
 // comes, and it sees nothing in a register (a private variable) or in shared memory; Direct3D's compiler has checked
 // it (a group sync in varying flow is its error X3663). So each condition that decides whether, or how often, a group
@@ -574,20 +601,23 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
     bind('uav', +r, 3, KIND[d.dim]); if (d.dim === 1) typedBuffer(`u${r}`, d);
   }
   for (const [r, d] of Object.entries(decl.g)) { const a = atomicRes.has(`31/${r}`); d.atomic = a; head.push(`var<workgroup> g${r}: array<${a ? 'atomic<u32>' : 'u32'}, ${Math.max(1, d.words)}>;`); }
-  // the immediate constant buffer: a constant of the module, not a private variable, which a GPU may fill for each
-  // pixel (docs/spec/shaders.md#a-table-of-constants). Read through a function: WGSL evaluates a constant's element at a
+  // the immediate constant buffer, and an array that holds constants: a constant of the module, not a variable, which a
+  // GPU may fill for each pixel (docs/spec/shaders.md#a-table-of-constants). Read through a function: WGSL evaluates a constant's element at a
   // constant index while the shader is made, and refuses one that is no finite float, or is not there. A row past the
   // end reads 0, as in any constant buffer. An array's constructor takes 2,047 elements, and Tint reads no constant of
   // more than 32 KiB: a longer table (Direct3D 11 has up to 4,096 rows) is constants of 1,024 rows
-  if (decl.icb) {
-    const n = decl.icb.length >> 2, rows = [], part = n > 2047 ? 1024 : n, names = [];
-    for (let i = 0; i < n; i++) rows.push(`vec4<u32>(${decl.icb.slice(4 * i, 4 * i + 4).map(hex).join(', ')})`);
+  const table = (name, words) => {
+    const n = words.length >> 2, rows = [], part = n > 2047 ? 1024 : n, names = [];
+    for (let i = 0; i < n; i++) rows.push(`vec4<u32>(${words.slice(4 * i, 4 * i + 4).map(hex).join(', ')})`);
     for (let at = 0; at < n; at += part) {
-      const l = rows.slice(at, at + part), name = part < n ? `icb${names.length}` : 'icb'; names.push([name, at, l.length]);
-      head.push(`const ${name}: array<vec4<u32>, ${l.length}> = array<vec4<u32>, ${l.length}>(${l.join(', ')});`);
+      const l = rows.slice(at, at + part), one = part < n ? `${name}${name === 'icb' ? '' : '_'}${names.length}` : name; names.push([one, at, l.length]);
+      head.push(`const ${one}: array<vec4<u32>, ${l.length}> = array<vec4<u32>, ${l.length}>(${l.join(', ')});`);
     }
-    head.push(`fn _icb(i: u32) -> vec4<u32> { ${names.map(([name, at, len]) => `if (i < ${at + len}u) { return ${name}[${at ? `i - ${at}u` : 'i'}]; } `).join('')}return vec4<u32>(); }`);
-  }
+    head.push(`fn _${name}(i: u32) -> vec4<u32> { ${names.map(([one, at, len]) => `if (i < ${at + len}u) { return ${one}[${at ? `i - ${at}u` : 'i'}]; } `).join('')}return vec4<u32>(); }`);
+  };
+  if (decl.icb) table('icb', decl.icb);
+  const tables = constantArrays(prog.insts, decl.x);
+  for (const [x, words] of tables.rows) table(`x${x}`, words);
 
   // ---- reading and writing operands ----
   const scalarReg = new Set([11, 35, 36, 37, 12, 15, 38, 39]);
@@ -605,7 +635,7 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
         const ix = op.idx.at(-1); if (!ix.rel) (op.type === 1 ? vRegs : oRegs).add(ix.imm);
         return (op.type === 1 ? V : O)(index(ix));
       }
-      case 3: return `x${op.idx[0].imm}[${index(op.idx[1])}]`;
+      case 3: return tables.rows.has(op.idx[0].imm) ? `_x${op.idx[0].imm}(${index(op.idx[1])})` : `x${op.idx[0].imm}[${index(op.idx[1])}]`;
       case 8: return `cb${op.idx[0].imm}[${index(op.idx[1])}]`;
       case 9: return `_icb(${index(op.idx[0])})`;
       default: if (special[op.type]) { if (strip) throw new Error(`a geometry shader that reads ${op.type === 11 ? 'SV_PrimitiveID' : special[op.type]}`); if (op.type === 11) notes.add('SV_PrimitiveID reads 0'); usedSpecial.add(op.type); return special[op.type]; }
@@ -704,6 +734,7 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
   // ---- the program ----
   const sw = [];
   for (const ins of prog.insts) {
+    if (tables.fills.has(ins)) continue;
     const { opc, ops } = ins;
     // literals that WGSL would compute while compiling (where an overflow, a division by zero or a logarithm of a
     // negative number is an error, and Direct3D gives an infinity, a NaN or a wrapped integer): read through a function
@@ -1046,7 +1077,7 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
   if (used.p) out.push('var<private> _zero: u32;', 'fn _p(v: vec4<f32>) -> vec4<f32> { return bitcast<vec4<f32>>(bitcast<vec4<u32>>(v) ^ vec4<u32>(_zero)); }');
   out.push('', 'fn run() {');
   if (used.p && seed !== undefined) out.push(`  _zero = u32(saturate(f32(${V(seed)}.x)) * 0.5f);`);
-  for (const [x, n] of Object.entries(decl.x)) out.push(`  var x${x}: array<vec4<u32>, ${n}>;`);
+  for (const [x, n] of Object.entries(decl.x)) if (!tables.rows.has(+x)) out.push(`  var x${x}: array<vec4<u32>, ${n}>;`);
   out.push(...body, '}', '');
 
   const ins = [], copyIn = [], copySys = [], outs = [], copyOut = [];
