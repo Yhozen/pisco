@@ -171,6 +171,7 @@ impl Image {
         let mut found: BTreeSet<u64> = BTreeSet::new();   // where the stores begin
         let mut bytes: BTreeSet<u64> = BTreeSet::new();   // every byte they write
         let mut data: BTreeSet<u64> = BTreeSet::new();    // what instructions read or write at a fixup's target: no code by that
+        let mut loaded: BTreeSet<u64> = BTreeSet::new();  // what a register is loaded with, and nothing found written through it
         for (&at, &v) in &targets {
             // the instructions whose displacement is this fixup
             for (&ip, _) in seen.range(at.saturating_sub(11)..at) {
@@ -205,7 +206,9 @@ impl Image {
             let loads = i.mnemonic() == iced_x86::Mnemonic::Mov && i.op0_kind() == OpKind::Register && i.op1_kind() == OpKind::Immediate32 && i.immediate32() == v as u32
                 || i.mnemonic() == iced_x86::Mnemonic::Lea && i.memory_base() == iced_x86::Register::None && i.memory_index() == iced_x86::Register::None && i.memory_displacement32() == v as u32;
             if !loads || !reg.is_gpr32() { continue; }
+            let address = v;
             let mut v = v;   // the register's value
+            let mut stored = false;
             for _ in 0..8 {
                 use iced_x86::Mnemonic as M;
                 let j = dec.decode();
@@ -216,6 +219,7 @@ impl Image {
                         let to = v.wrapping_add(m.displacement()) & 0xFFFF_FFFF;
                         if !in_code(to) || matches!(j.mnemonic(), M::Stosb | M::Stosw | M::Stosd | M::Movsb | M::Movsw | M::Movsd) { continue; }
                         found.insert(to);
+                        stored = true;
                         bytes.extend((0..m.memory_size().size().max(1) as u64).map(|k| to + k));
                     }
                 }
@@ -231,14 +235,17 @@ impl Image {
                     v = v.wrapping_add(by as u64) & 0xFFFF_FFFF;
                 }
             }
+            if !stored { loaded.insert(address); }
         }
         if found.is_empty() { return; }
         eprintln!("self-modifying code in the code objects: {} places written by their address", found.len());
         // those inside an instruction of the code the other addresses reach are no entries: what they decode to is no
-        // code (an address some instruction reads or writes is data's: a variable before a routine is no code either)
+        // code. (An address some instruction reads or writes is data's: a variable before a routine is no code either.
+        // And a written place whose address the program loads for something else than to write there may be a routine's
+        // first byte: it is looked at as any other address)
         let others: Vec<u64> = targets.iter().filter(|&(at, v)| !data.contains(at) && !found.contains(v)).map(|(_, &v)| v).chain([entry]).collect();
         let code = self.flood(&others);
-        FIELDS.lock().unwrap().extend(found.iter().copied().filter(|&v| code.range(..v).next_back().is_some_and(|(_, &e)| v < e)));
+        FIELDS.lock().unwrap().extend(found.iter().copied().filter(|&v| !loaded.contains(&v) && code.range(..v).next_back().is_some_and(|(_, &e)| v < e)));
         self.patched.extend(bytes);
     }
 

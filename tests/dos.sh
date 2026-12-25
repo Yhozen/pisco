@@ -81,10 +81,20 @@ source = '''
   other: b805000000 J: e9>back back: c3 copied:
   bd14000000                          ; 20: the timer's handler, with such a jump, while a copy runs
   31c0 85c0 0f84>set a3<K+1> set: b805020000 b308 8cc9 ba<isr> cd31 be<wait> bf<stack+600> b910000000 f3a4
-  b8<stack+600> ffd0 833d<save>00 0f84>fail e9>timed align: wait: b900008000 49 75fd c3 align:
+  c705<save>00000000 b8<stack+600> ffd0 833d<save>00 0f84>fail e9>timed align: wait: b900008000 49 75fd c3 align:
   isr: ff05<save> K: e9>out out: 50 b020 e620 58 cf timed:
   bd15000000                          ; 21: a routine reached by its address, with a byte of data before it, its first byte written
   c605<r>90 0fb605<tab> b8<r> ffd0 83f805 0f85>fail e9>last align: c3 tab: 05 r: 90 b805000000 c3 last:
+  bd16000000                          ; 22: the same, the byte read through a register
+  c605<s>90 be<bab> 0fb606 b8<s> ffd0 83f805 0f85>fail e9>read align: c3 bab: 05 s: 90 b805000000 c3 read:
+  bd17000000                          ; 23: a routine copied in two parts, a function of its own in the second
+  c705<p2+1>03000000 be<p1> bf<stack+500> b910000000 f3a4 b910000000 f3a4 c705<p2+1>04000000 31f6 e8>p2 b8<stack+500>
+  ffd0 83f807 0f85>fail e9>parts align: p1: 90909090 31c0 e8>p2 83c004 c3 90 p2: b801000000 c3 909090909090909090909090 parts:
+  bd18000000                          ; 24: the timer's handler calls the original while its copy runs
+  b805020000 b308 8cc9 ba<tick> cd31 c705<fld+1>03000000 be<spin> bf<stack+600> b920000000 f3a4 c705<fld+1>04000000
+  c705<save>00000000 b900008000 b8<stack+600> ffd0 83fe03 0f85>fail 833d<save>04 0f85>fail e9>ticked align:
+  spin: 90909090 49 75fd fld: be01000000 c3 9090909090909090909090909090909090909090
+  tick: 60 b901000000 e8>spin 8935<save> b020 e620 61 cf ticked:
 '''.replace("SELECTOR", selector) + end
 stops = {   # what each writes is no field and no instruction lifted beside the linked one
     "stop-jump": "bd01000000 66c705<L>0f85 31c0 L: 0f84>fail",                                    # je made jne
