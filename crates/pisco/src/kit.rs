@@ -2,7 +2,7 @@
 // Where pisco's own files are (docs/images.md#the-kit): a checkout of this repository, or a kit.
 //   A checkout: the repository, found from this program's place (target/release/pisco) or the current folder, or
 //   SW_ROOT. The lifter is built from its sources (cargo) and hashed from them.
-//   A kit: what packaging/kit.toml lists, copied from a checkout by `pisco kit <folder>`, with the two programs in
+//   A kit: what packaging/kit.toml lists, copied from a checkout by `pisco kit <folder>`, with the three programs in
 //   bin/ and kit.json (pisco's version, the lifter's hash). A release's archive is one kit; packaging/install.sh
 //   unpacks it into $PISCO_HOME/kit/<version>. Outside a checkout pisco looks for the kit around itself
 //   (<kit>/bin/pisco), then in $PISCO_HOME/kit/<its version>. No cargo there: the lifter's hash is kit.json's.
@@ -123,7 +123,7 @@ fn copy_tree(src: &Path, dst: &Path) -> R<usize> {
 }
 
 /// `pisco kit <folder> [--bin <folder>] [--host <file>] [--launcher <folder>] [--store <folder>]`: a kit made from this checkout: packaging/kit.toml's files,
-/// the two programs (from --bin, default target/release), the 32-bit import libraries' stdcall sizes (apis/i686,
+/// the three programs (from --bin, default target/release), the 32-bit import libraries' stdcall sizes (apis/i686,
 /// from llvm-mingw: MINGW) and kit.json; with --host, the experimental run host as bin/pisco-host, and Bun's licence
 /// notice beside it (<file>.LICENSE.md, which tools/build-host.sh writes); with --launcher, the launcher's built pages
 /// as launcher/; with --store, the store's built pages as store/. The folder must not exist, or be empty
@@ -138,7 +138,7 @@ pub fn make(root: &Path, out: &Path, bin: Option<&Path>, host: Option<&Path>, la
     let mut n = 0;
     for p in &l.files { n += copy_tree(&root.join(p), &out.join(p))?; }
     let bin = bin.map(Path::to_path_buf).unwrap_or(root.join("target/release"));
-    for (want, name) in [("bin/pisco", "pisco"), ("bin/lifter", "lifter")] {
+    for (want, name) in [("bin/pisco", "pisco"), ("bin/lifter", "lifter"), ("bin/pisco-steam", "pisco-steam")] {
         if !l.made.iter().any(|m| m == want) { return Err(format!("packaging/kit.toml: made has no {want}")); }
         n += copy_tree(&bin.join(name), &out.join(want))?;
     }

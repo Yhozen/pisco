@@ -22,8 +22,9 @@ files = [
 
 # made when the kit is made (pisco kit)
 made = [
-  "bin/pisco",                 # the two programs, for one OS and CPU
+  "bin/pisco",                 # the three programs, for one OS and CPU
   "bin/lifter",
+  "bin/pisco-steam",           # asks the local Steam client when a game does (crates/pisco/src/bin/pisco-steam.rs)
   "bin/pisco-host",            # the experimental Bun host (tools/build-host.sh): only in a kit made with --host; pisco
                                # run uses it instead of node (docs/images.md#the-experimental-bun-host)
   "bin/pisco-host.LICENSE.md", # with it, Bun's licence notice (JavaScriptCore's LGPL-2, the libraries Bun links)

@@ -301,7 +301,7 @@ fn recipe_cmd(a: &Args) -> R<()> {
     let Some(dir) = a.pos.first() else { usage() };
     let r = recipe::load_recipe(Path::new(dir))?;
     let pin = |p: &recipe::Pin| match p { recipe::Pin::Sha256(l) => json!({ "sha256": l }), recipe::Pin::BuiltBy(b) => json!({ "built_by": b }), recipe::Pin::Unpinned(w) => json!({ "unpinned": w }) };
-    let j = json!({
+    let mut j = json!({
         "schema": 1, "name": r.name, "from": r.from, "platform": r.platform, "libraries": r.libraries,
         "about": { "display_name": r.display_name, "version": r.version, "revision": r.revision },
         "inputs": r.inputs.iter().map(|i| json!({ "id": i.id, "kind": if i.folder { "folder" } else { "file" }, "file": i.file, "files": i.files, "pin": pin(&i.pin), "url": i.urls, "size": i.size, "where": i.where_, "steam": i.steam.as_ref().map(|x| json!({ "app": x.app, "depot": x.depot, "manifest": x.manifest, "path": x.path })),
@@ -315,6 +315,7 @@ fn recipe_cmd(a: &Args) -> R<()> {
         "warmup": r.shaders.as_ref().map(|w| json!({ "frames": w.frames, "session": w.session })),
         "hints": { "pisco": { "split": r.split, "opt": r.opt, "width": r.width } },
     });
+    if let Some(a) = r.steam_app { j["run"]["steam_app"] = json!(a); }
     println!("{}", serde_json::to_string_pretty(&j).map_err(|e| e.to_string())?);
     Ok(())
 }

@@ -42,9 +42,15 @@ jobs:
           sudo apt-get install -y musl-tools
           echo "CC_$(echo '${{ matrix.target }}' | tr '-' '_')=musl-gcc" >> "$GITHUB_ENV"
       - run: cargo build --release --locked --target ${{ matrix.target }} -p pisco -p pisco-lifter
+      # pisco-steam loads Steam's client library, which a static program cannot: on Linux, the runner's own glibc target
+      - if: ${{ matrix.os == 'linux' }}
+        run: |
+          t=$(rustc -vV | sed -n 's/^host: //p'); cargo build --release --locked --target "$t" -p pisco --bin pisco-steam
+          cp "target/$t/release/pisco-steam" target/${{ matrix.target }}/release/pisco-steam
+          file target/${{ matrix.target }}/release/pisco-steam | grep 'dynamically linked'
       - run: target/${{ matrix.target }}/release/pisco --version
       - uses: actions/upload-artifact@v4
-        with: { name: "bin-${{ matrix.os }}", path: "target/${{ matrix.target }}/release/pisco\ntarget/${{ matrix.target }}/release/lifter", if-no-files-found: error }
+        with: { name: "bin-${{ matrix.os }}", path: "target/${{ matrix.target }}/release/pisco\ntarget/${{ matrix.target }}/release/lifter\ntarget/${{ matrix.target }}/release/pisco-steam", if-no-files-found: error }
   kits:
     # on Linux for both, as release.yml makes its kits: apis/i686 needs llvm-mingw's import libraries
     needs: [ui, binaries]
@@ -74,7 +80,7 @@ jobs:
         run: |
           mkdir -p dist
           for n in linux macos; do
-            chmod +x bins/bin-$n/pisco bins/bin-$n/lifter
+            chmod +x bins/bin-$n/pisco bins/bin-$n/lifter bins/bin-$n/pisco-steam
             target/release/pisco kit kits/$n --bin bins/bin-$n --launcher ui --store store-ui
             tar -czf dist/kit-$n.tar.gz -C kits/$n .
           done

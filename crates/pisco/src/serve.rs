@@ -24,7 +24,7 @@ pub const API: u32 = 1;
 /// The API's routes, as docs/spec/local.md lists them (tests/spec.sh checks the two are the same; Server::handle
 /// answers them)
 pub const ROUTES: &[&str] = &["GET /v1/version", "GET /v1/token", "GET /v1/apps", "GET /v1/apps/<name>", "DELETE /v1/apps/<name>", "GET /v1/space", "GET /v1/catalogue", "GET /v1/steam",
-    "POST /v1/install", "PUT /v1/inputs", "GET /v1/jobs", "GET /v1/jobs/<id>", "GET /v1/jobs/<id>/events", "POST /v1/jobs/<id>/cancel"];
+    "POST /v1/apps/<name>/steam", "POST /v1/install", "PUT /v1/inputs", "GET /v1/jobs", "GET /v1/jobs/<id>", "GET /v1/jobs/<id>/events", "POST /v1/jobs/<id>/cancel"];
 
 // ---- HTTP ----
 pub struct Req { pub method: String, pub path: String, pub query: String, pub headers: Vec<(String, String)>, pub length: u64 }
@@ -257,6 +257,16 @@ impl Server {
             ("DELETE", ["apps", name]) => {
                 if self.busy_with(name) { error(w, 409, &format!("{name}: being installed: cancel that first"))?; }
                 else { match store::remove(name) { Ok(()) => send_json(w, 200, &json!({ "removed": name, "saves": "kept: what the app saved is not removed with it" }))?, Err(e) => error(w, 404, &e)? } }
+            }
+            // the game asks Steam whether it may start: the app is the image's (its config), never the request's
+            ("POST", ["apps", name, "steam"]) => {
+                if req.length > 0 { error(w, 400, "no body: the app is the image's")?; return Ok(false); }
+                let config = self.image_of(name).and_then(|d| oci::open(&d).ok()).map(|i| i.config);
+                match config.as_ref().map(|c| c["run"]["steam_app"].as_u64().and_then(|a| u32::try_from(a).ok())) {
+                    None => error(w, 404, &format!("{name}: not installed"))?,
+                    Some(None) => error(w, 404, &format!("{name}: it does not ask Steam (no run.steam_app in its config)"))?,
+                    Some(Some(app)) => { let r = crate::steam::accepted(app); send_json(w, 200, &json!({ "app": app, "accepted": r.is_ok(), "why": r.err() }))? }
+                }
             }
             ("GET", ["space"]) => send_json(w, 200, &space(&self.root))?,
             // the apps whose input Steam ships, and where Steam's libraries on this computer have them

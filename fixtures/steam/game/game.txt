@@ -1,0 +1,2 @@
+What stands for a game's files in this fixture: an input pinned by its sha256, beside which the recipe names the Steam
+app (docs/spec/recipe.md#a-game-that-asks-steam). App 1 is no game.

@@ -77,6 +77,7 @@ the status. A path or field may be added in version 1; none is removed or change
 | `GET /v1/space` | no | what PISCO keeps on this computer, in bytes: `apps`, `compiler` (the toolchain `pisco` fetched), `cache` (the build's), `inputs` (the files installs were given or fetched), `saves`, and `home`, the one folder all of it is in |
 | `GET /v1/catalogue` | no | the catalogue's `index.json`, as `pisco search` reads it (read again at most once a minute); `502` when it cannot be read |
 | `GET /v1/steam` | no | `{ libraries, apps }`: Steam's libraries on this computer (their folders), and each app whose input Steam ships ([`[input.steam]`](recipe.md#steam): this checkout's recipes, else the catalogue's), `{ app, input, steam, depot, found, install, depot_line }`: `found` is where Steam has it (`path`, `library`, `how`: `installed` or `depot`, `build`, `manifest`, `complete`, `same_manifest`: whether that manifest is the recipe's, null when either is not known) or null; `install` is the `steam://` link that installs the app, `depot_line` the console's line that downloads its depot (or null). `POST /v1/install` with the app's name then finds the input there. `502` when the catalogue cannot be read |
+| `POST /v1/apps/<name>/steam` | yes | whether the Steam client on this computer accepts the app's game: `{ app, accepted, why }` ([below](#steams-answer)); no body. `404` when the app is not here, or does not ask Steam |
 | `POST /v1/install` | yes | an install, queued: the body is `{ "app": "<name>", "inputs": { "<id>": "<path>" }, "fetch": true }` or `{ "file": "<path>" }`; the answer is its events as a stream (below), or with `?stream=0` the job (`202`) |
 | `PUT /v1/inputs` | yes | the body is a file's bytes (a file dropped on the page), kept in the store's inputs by its sha256 if a recipe PISCO knows names it; answers `{ sha256, size, kept, apps: [{ app, input }] }`. A file no recipe names is not kept |
 | `GET /v1/jobs` | no | `{ jobs: [...] }`: every install since the server started, each `{ id, app, state, events, seconds }` |
@@ -94,6 +95,25 @@ recipe names that file's sha256. A page, which cannot know a dropped file's path
 `PUT /v1/inputs` and then installs by the app's name: the build finds the file in the store's inputs.
 
 Installs run one at a time, in the order they were asked for. Two installs of one app are refused (`400`).
+
+### Steam's answer
+
+`POST /v1/apps/<name>/steam` is how a page of `pisco open` passes on a game's question to Steam ([host.md](host.md#steam)).
+The server starts `pisco-steam <app>`, the program beside `pisco`, with the app of the image's config. That program
+loads the client library of the person's own Steam (`~/.steam/sdk64/steamclient.so`, or
+`~/.local/share/Steam/linux64/steamclient.so`; on a Mac the one in `Steam.AppBundle`; the home folder is the system's
+record of it, not `$HOME`), connects to the signed-in user as that app, and lets go. The client refuses the connection
+when the account may not play the app.
+
+- `accepted` is true only when `pisco-steam` ended with code 0 and its last line is `pisco-steam: accepted <app>`. It
+  prints that when the client gave it a user and says it took the program for that app. Otherwise `accepted` is false,
+  and `why` says what is known.
+- It ends itself after 15 s, and the server ends it after 20.
+- Nothing is kept, and the request names no app: a request with a body is refused (`400`).
+- It never starts Steam, reads no login or cookie, and prints nothing of the account. Steam's own library talks to
+  Steam's own client on the computer; PISCO sends nothing to Steam's servers.
+
+A Steam from Flatpak or Snap is not looked for yet: the answer is then no.
 
 ### Stopping is safe
 

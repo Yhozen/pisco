@@ -235,6 +235,22 @@ knows that Steam has there; the local server says the same (`GET /v1/steam`, [lo
 
 A builder that does not know Steam ignores `[input.steam]`: the person gives the input as any other.
 
+### A game that asks Steam
+
+A game that ends when Steam's API does not start names the library `steam` and has the runtime answer for the DLL:
+
+```toml
+libraries = ["steam"]
+[dll]
+"steam_api.dll" = "builtin"
+```
+
+The library asks the Steam client on the player's computer, through the host ([host.md](host.md#steam)), and passes on its
+answer ([windows.md](platforms/windows.md#steam)). The app it asks about is the `app` of the `[input.steam]` that stands
+beside a `sha256`: the recipe says of the game's own files, by their hash, which game they are. So a builder refuses a
+recipe with this library when no pinned input names an app (an `unpinned` or `built_by` one does not count), or when the
+pinned inputs name two. The app goes into the image's config (`run.steam_app`). Nothing on the command line sets it.
+
 ## Extract steps
 
 The `[[extract]]` steps run in order and place the app's files on its drive. Each reads an input or the files earlier
