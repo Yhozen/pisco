@@ -17,6 +17,6 @@ navigator.getGamepads = () => { const now = performance.now(); first ||= now; co
     buttons: Array.from({ length: 17 }, (_, i) => button(i === 0 || i === 7 || i === 12 ? 1 : 0)), axes: [1, 0, 0, 0] }]; };'
 CHROME="$chrome" INIT_SCRIPT="$pad" SW_STRICT=1 TIMEOUT=60 timeout 80 node tools/run-chrome.mjs $d/wasm/app.wasm $d/desktop32.exe pad > $d/pad.txt 2>&1; rc=$?
 [ $rc = 0 ] || { echo "the gamepad: exit $rc ($d/pad.txt)"; tail -4 $d/pad.txt | cut -c1-300; exit 1; }
-tr -d '\r' < $d/pad.txt | grep -E '^(the queue is full:|a gamepad:|its headset:|messages past|it came:|it went|given up:)' > $d/pad-lines.txt
+tr -d '\r' < $d/pad.txt | grep -E '^(the queue is full:|a gamepad:|its headset:|messages past|it came:|it went|the window that asked late:|given up:)' > $d/pad-lines.txt
 if cmp -s $d/pad-lines.txt fixtures/desktop32/expected-pad.txt; then echo "a gamepad that comes and goes in Chrome: two windows told once of each change, also with the queue full; read through XInput 1.3 between"
 else echo "the gamepad: differs from fixtures/desktop32/expected-pad.txt (< ours, > expected; $d/pad.txt):"; diff $d/pad-lines.txt fixtures/desktop32/expected-pad.txt; exit 1; fi

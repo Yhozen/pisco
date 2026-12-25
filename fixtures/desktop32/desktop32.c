@@ -26,10 +26,10 @@
 #include <string.h>
 static int calls;
 static BOOL CALLBACK monitor(HMONITOR m, HDC dc, RECT *r, LPARAM p) { (void)m; (void)dc; calls++; printf("a monitor at %ld,%ld to %ld,%ld; its data 0x%lx\n", r->left, r->top, r->right, r->bottom, (long)p); return TRUE; }
-static int came[2], went[2], others; static HWND asked[2];
+static int came[3], went[3], others; static HWND asked[3];   // the third: the window of the disks, once it asks for HID too
 static LRESULT CALLBACK told(HWND w, UINT m, WPARAM wp, LPARAM lp) {
   if (m == WM_DEVICECHANGE && lp) {
-    DEV_BROADCAST_HDR *h = (DEV_BROADCAST_HDR *)lp; int i = w == asked[0] ? 0 : w == asked[1] ? 1 : -1;
+    DEV_BROADCAST_HDR *h = (DEV_BROADCAST_HDR *)lp; int i = w == asked[0] ? 0 : w == asked[1] ? 1 : w == asked[2] ? 2 : -1;
     if (i < 0 || h->dbch_size < sizeof(DEV_BROADCAST_DEVICEINTERFACE_W) || h->dbch_devicetype != DBT_DEVTYP_DEVICEINTERFACE) others++;
     else if (wp == DBT_DEVICEARRIVAL) came[i]++; else if (wp == DBT_DEVICEREMOVECOMPLETE) went[i]++; else others++;
   }
@@ -62,9 +62,11 @@ static int pad(void) {
   // it goes with the queue full, room is made for one notice, and it is back before the second window's fits
   fill(); until(1167); take(2); until(0); take(20000); say("it went and came");
   // it goes: the first window's notice is taken, the second's is in the queue when that window gives its notice up
+  // The third window asks while the gamepad is there: it is told that it went, and not that it came
+  asked[2] = w[2]; f.dbcc_classguid = hid; HDEVNOTIFY late = RegisterDeviceNotificationW(w[2], &f, DEVICE_NOTIFY_WINDOW_HANDLE); take(20000);
   until(1167); take(1); int up = UnregisterDeviceNotification(h[1]); void *b[16]; for (int i = 0; i < 16; i++) if ((b[i] = malloc(32))) memset(b[i], 0xFF, 32);
   for (DWORD from = GetTickCount(); GetTickCount() - from < 300; Sleep(5)) take(20000);
-  say("it went"); for (int i = 0; i < 16; i++) free(b[i]);
+  say("it went"); printf("the window that asked late: told %d came %d went\n", came[2], went[2]); UnregisterDeviceNotification(late); for (int i = 0; i < 16; i++) free(b[i]);
   int first = UnregisterDeviceNotification(h[0]), third = UnregisterDeviceNotification(h[2]); int again = UnregisterDeviceNotification(h[1]);
   printf("given up: %d %d %d, and once more %d\n", first, up, third, again); return 0;
 }

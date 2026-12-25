@@ -5,4 +5,5 @@ messages past those posted: 2
 it came: the first told 1 came 0 went, the second 1 and 0; other notices 0
 it went and came: the first told 2 came 1 went, the second 1 and 0; other notices 0
 it went: the first told 2 came 2 went, the second 1 and 1; other notices 0
+the window that asked late: told 0 came 1 went
 given up: 1 1 1, and once more 0
