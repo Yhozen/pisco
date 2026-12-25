@@ -48,9 +48,12 @@ d3d9pixels: ps_2_0: mad 527ad6ff; dp3 70707070; dp2add cccccccc; cmp 996666cc; f
 d3d9pixels: ps_2_0: log 99999999; exp 66666666; texld 3c64c8ff; texldp 3c64c8ff; cube 786400ff; volume 8c64c8ff
 d3d9pixels: ps_2_0: texkill, kept 336699cc; texkill 99336666; alpha test, kept 336699cc; alpha test 99336666; oDepth 336699cc
 d3d9pixels: ps_2_x: if b0 336699cc; rep i0 cc669933
+d3d9pixels: ps_3_0: color0 336699cc; color1 in v5 66339933; texcoord1 3366cc99; texcoord5 993366ff; vPos 6040ffff; vFace, front 336699cc
+d3d9pixels: ps_3_0: vFace, back 993366ff; texldl 3c64c8ff; sampler's swizzle ffc8643c; c200 339966cc; no texture 000000ff; no cube texture 000000ff
+d3d9pixels: ps_3_0: fog is the shader's own 336699cc
 d3d9pixels: draw: first 604033ff; first indexed 604033ff; first indexed fan 604033ff; list 604033ff; fan 604033ff; list, 16-bit 604033ff
 d3d9pixels: draw: list, 32-bit 604033ff; strip, 16-bit 604033ff; strip, 32-bit 604033ff; fan of one, 16-bit 604033ff; fan, 32-bit 604033ff; first vertex 604033ff
 d3d9pixels: draw: fan, first vertex 604033ff; stream offset 604033ff; base vertex, first index 604033ff; the same, 32-bit 604033ff; fan, base, first 604033ff; fan, the same, 32-bit 604033ff
 d3d9pixels: draw: point 336699cc; vertex's point size 336699cc; point scale 336699cc; point sprite 643cc8ff; line list 336699cc; line strip 336699cc
 d3d9pixels: draw: before 604033ff; before, indexed 604033ff; before, indexed fan 604033ff; after 604033ff; after, indexed 604033ff; after, indexed fan 604033ff
-d3d9pixels: 277 squares
+d3d9pixels: 290 squares

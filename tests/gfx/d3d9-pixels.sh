@@ -1,12 +1,12 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # tests/gfx/d3d9-pixels.sh: what Direct3D 9's state looks like once it is drawn, on fixtures/d3d9's pixels.c: a program
-# of our own (no game files) that draws 277 squares, each with one piece of state (fog of every kind with the fixed
+# of our own (no game files) that draws 290 squares, each with one piece of state (fog of every kind with the fixed
 # function and with shaders, texture stages, lights, transforms, blending, the alpha, depth and stencil tests, shader
-# instructions from vs_1_1 to ps_2_x, fans, strips, points and lines), and prints a pixel of each. The lines must be
+# instructions from vs_1_1 to ps_3_0, fans, strips, points and lines), and prints a pixel of each. The lines must be
 # fixtures/d3d9/expected-pixels.txt, whose colours were worked out from Direct3D 9's documentation (the comments in
 # pixels.c), not recorded. Lifted (tools/build-app.sh), then, each said as PASS or FAIL:
-# node    strict in Node (the null GPU back end, which draws nothing): exit 0, 277 squares, every record consistent
+# node    strict in Node (the null GPU back end, which draws nothing): exit 0, 290 squares, every record consistent
 # chrome  in headless Chrome (WebGPU on SwiftShader): exit 0, no WebGPU error, no draw left out, and those lines
 # PIXELS_PARTS=node,chrome chooses the parts (default both). A run without Chrome says so; where no part ran is a FAIL.
 # Environment: MINGW (see build.sh), JOBS (compiles, default 2), CHROME.

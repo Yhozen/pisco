@@ -23,6 +23,7 @@ input = "program"
 
 [run]
 exe = 'C:\Program Files\win32api\win32api.exe'
+display = "1280x720"
 
 [cpu]
 processors = 4

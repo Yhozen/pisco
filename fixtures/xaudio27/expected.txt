@@ -1,0 +1,19 @@
+CoCreateInstance: 0x00000000
+Initialize: 0x00000000
+GetDeviceDetails: 0x00000000
+devices: 1, of 2 channels
+a source voice before the mastering voice: 0x88960001
+CreateMasteringVoice: 0x00000000
+the mastering voice: 2 channels
+PCM, 440 Hz: 0x00000000, buffers 1 started, 1 ended, 0 loops, 1 stream ends, 0 queued
+ADPCM, 550 Hz: 0x00000000, buffers 1 started, 1 ended, 0 loops, 1 stream ends, 0 queued
+ADPCM in three buffers cut inside a block, 1100 Hz: 0x00000000, buffers 3 started, 3 ended, 0 loops, 1 stream ends, 0 queued
+a loop of 668 frames, 660 Hz: 0x00000000, buffers 1 started, 1 ended, 9 loops, 1 stream ends, 0 queued
+a stream fed from OnBufferEnd, 770 Hz: 0x00000000, buffers 5 started, 5 ended, 0 loops, 1 stream ends, 0 queued
+CreateSubmixVoice: 0x00000000
+SetOutputMatrix: 0x00000000
+a submix voice, 880 Hz: 0x00000000, buffers 1 started, 1 ended, 0 loops, 1 stream ends, 0 queued
+the volume: 0.25
+twice the rate, 990 Hz: 0x00000000, buffers 1 started, 1 ended, 0 loops, 1 stream ends, 0 queued
+a buffer that begins past its end: 0x88960001
+Release: 0

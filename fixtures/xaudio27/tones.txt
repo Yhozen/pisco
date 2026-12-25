@@ -1,0 +1,7 @@
+0.00 0.50 s: 440 Hz, left -15.1 dB, right -15.1 dB, worst step -68 dB
+0.61 1.11 s: 550 Hz, left -15.1 dB, right -15.1 dB, worst step -25 dB
+1.21 1.70 s: 1100 Hz, left -15.1 dB, right -15.1 dB, worst step -22 dB
+1.81 1.99 s: 660 Hz, left -15.1 dB, right -15.1 dB, worst step -37 dB
+2.10 2.60 s: 770 Hz, left -15.1 dB, right -15.1 dB, worst step -60 dB
+2.71 3.21 s: 880 Hz, left -21.1 dB, right -180.0 dB, worst step -58 dB
+3.32 3.82 s: 990 Hz, left -27.1 dB, right -27.1 dB, worst step -62 dB
