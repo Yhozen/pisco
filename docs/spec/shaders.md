@@ -487,8 +487,10 @@ a `u32`:
   `R8_UINT`) needs atomics, and a buffer of them has another type in WGSL. A translation has no such stores: the host
   makes the shader again for the view (`smallStores` in `web/gpu/dxbc2wgsl.js`), with the buffer as atomics and a loop
   that puts the element into its word.
-- **Not done**: such a store in a pixel shader writes nothing. A view whose format is of another class than the shader's, or not known
-  here, reads as zeros. `pisco`'s page says each once for a shader and a format.
+- A shader of signed integers may have a view of unsigned ones, and the other way round (a `Buffer<int>` with a view of
+  `R32_UINT`): the format says how an element is read and stored, and the shader has its bits.
+- **Not done**: such a store in a pixel shader writes nothing. A view of floats for a shader of integers, one of integers
+  for a shader of floats, and a format not known here read as zeros. `pisco`'s page says each once for a shader and a format.
 
 ## Structured and raw buffers that start anywhere
 

@@ -235,7 +235,8 @@ mod tests {
     fn finds_a_path_without_regard_to_case() {
         let d = std::env::temp_dir().join(format!("pisco-steam-test-{}", std::process::id()));
         std::fs::create_dir_all(d.join("DF/DAGGER/ARENA2")).unwrap();
-        assert_eq!(below(&d, "df/dagger/arena2"), Some(d.join("DF/DAGGER/ARENA2")));
+        // (the same folder: a disk that does not tell cases apart, as a Mac's, finds the name as it is asked)
+        assert_eq!(below(&d, "df/dagger/arena2").unwrap().canonicalize().unwrap(), d.join("DF/DAGGER/ARENA2").canonicalize().unwrap());
         assert_eq!(below(&d, ""), Some(d.clone()));
         assert_eq!(below(&d, "DF/NOT"), None);
         std::fs::remove_dir_all(&d).unwrap();
