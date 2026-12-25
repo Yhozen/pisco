@@ -16,6 +16,14 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Shadow Warrior in its levels; saves beside the program's folder are kept <span class="d">2026-12-25</span><span class="tag">PR #597</span></h3>
+<p>Shadow Warrior Classic Redux runs past its films into its menu and the first levels of both episodes, on its owner's
+computer with Steam signed in. Scripted keys and the mouse walked, threw, picked things up, saved and loaded. Nobody played it by hand yet.</p>
+<ul>
+<li><b>Saves:</b> some games lie in a <code>bin</code> folder and save in the folder beside it that they are started in. What such a game writes there (its recipe's <code>run.cwd</code>) is kept between runs now. It was lost with the page.</li>
+<li><b>Music:</b> the recipe left the game's 14 tracks out. They are in the image. <b>Install the game again</b> to get them (<code>pisco install shadow-warrior-classic-redux</code>).</li>
+</ul>
+
 <h3>32-bit games on SDL take options <span class="d">2026-12-25</span><span class="tag">PR #589</span></h3>
 <p>A 32-bit game built on SDL stopped before its first line when it was started with an option (<code>pisco run &lt;game&gt; -- -level1</code>).
 Windows' function that splits a command line gave it pointers of the wrong size. It gives the right ones now, and follows
