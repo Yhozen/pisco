@@ -64,7 +64,7 @@ installs them apart. The recipe takes them out of Microsoft's own installers, ea
 
 ## Past Steam's question (2026-12-25)
 
-Four rounds on Linux with a signed-in Steam, each in Node (strict) and in the page. Steam accepted the game each time.
+Five rounds on Linux with a signed-in Steam, each in Node (strict) and in the page. Steam accepted the game each time.
 The first two stopped at the first two lines here:
 
 | It stopped at | Why | Now |
@@ -75,7 +75,7 @@ The first two stopped at the first two lines here:
 
 ## In the menu and in a level (2026-12-25)
 
-The other two of the four, in Node, strict, and in the page, in headless Chrome, whose WebGPU draws on the processor (SwiftShader).
+The other three of the five, in Node, strict, and in the page, in headless Chrome, whose WebGPU draws on the processor (SwiftShader).
 None met an import without an answer.
 
 | Run | What was seen |
@@ -84,9 +84,12 @@ None met an import without an answer.
 | the menus | New Game, the two episodes, the four difficulties; Options and its video settings, at 1024x768; the first level of Code of Honor |
 | `-level1`, 175 s | the first level of Enter the Wang. Nobody played: its enemies killed the player within 30 s, and the game asked for Space |
 | a level played by scripted keys | the game's own god mode by its cheat, the player out of the dojo and into the street, shuriken thrown, shells and a medkit picked up, the view turned by the mouse under Pointer Lock |
-| the sound, in Node | the game's effects, in both channels. No music |
+| the sound, in Node | the game's effects, in both channels; from the fifth round on also its music. In the menu it is track 15, in step (correlation 1.000), at 0.117 of its level, which is what the game's own formula gives for its volume of 160. In the level, track 4 lies under the effects at about that level |
+| a game saved in the level, the page loaded again | the menu lists it with its picture, and it goes on at the same place |
+| another video mode | 1280x1024, drawn, and the game's question whether to keep it. The script answered no, and the game went back to 1024x768 |
+| Quit Game, in the page | the program ends (exit 0), and its settings are saved |
 
-What did not work, and why:
+What did not work in the fourth round, and why. Both worked in the fifth:
 
 | What | Why | Now |
 |---|---|---|
@@ -124,7 +127,8 @@ window and OpenGL context, went to full screen at 640x480 and back, and read key
 
 ## Not done
 
-- Played by hand; and in the game: its music, a save loaded after a reload, another video mode, leaving by its menu.
+- Played by hand, and its speed on a computer with a graphics card: the page ran on SwiftShader.
+- In the game: another video mode kept over a start.
 - Imports without an answer: none of the game's exe's own from Windows. SDL has five: its software frame buffer
   (`BitBlt`, `CreateRectRgn`, `CombineRgn`), the size of a message box's text and the text of a sound error.
 - Game controllers. SDL looks for DirectInput 8 through COM, which the base does not have, and goes on without.

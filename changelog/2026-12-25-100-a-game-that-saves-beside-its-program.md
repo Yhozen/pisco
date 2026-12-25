@@ -3,7 +3,7 @@ title: Shadow Warrior in its levels; saves beside the program's folder are kept
 ---
 
 Shadow Warrior Classic Redux runs past its films into its menu and the first levels of both episodes, on its owner's
-computer with Steam signed in. Scripted keys and the mouse walked, threw and picked things up. Nobody played it by hand yet.
+computer with Steam signed in. Scripted keys and the mouse walked, threw, picked things up, saved and loaded. Nobody played it by hand yet.
 
 - **Saves:** some games lie in a `bin` folder and save in the folder beside it that they are started in. What such a game
   writes there (its recipe's `run.cwd`) is kept between runs now. It was lost with the page.
