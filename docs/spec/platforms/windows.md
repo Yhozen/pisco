@@ -97,6 +97,15 @@ either for the first of two.
 `LCIDToLocaleName`, `LocaleNameToLCID`), and the invariant one. Any other name or id is one it does not know
 (`ERROR_INVALID_PARAMETER`), though Windows knows it.
 
+A file the C runtime opens is in text mode unless its mode has `b` (`fopen`), its flags have `_O_BINARY` (`_open`), or
+`_fmode` says binary (`_set_fmode`, `__p__fmode`) and neither says text. In text mode a line feed is written as CR LF,
+CR LF is read as a line feed, and Ctrl-Z (0x1A) read is the end of the file; positions are the file's. The mode belongs
+to the descriptor: a stream, `_read` and `_write` on it share it, `_dup` and `_dup2` copy it, `_fdopen` keeps it, and
+`_setmode` changes it and returns the one before. The host's standard streams are never translated, whatever `_setmode`
+says. UTF-8 (`_O_U8TEXT`, `ccs=UTF-8`) is text mode like any other; UTF-16 (`_O_U16TEXT`, `_O_WTEXT`, `ccs=UTF-16LE`,
+`ccs=UNICODE`) is read and written as it is, without translation. A byte order mark is neither written nor looked for,
+and no encoding is converted. A Ctrl-Z at the end of a file opened to append (`a+`) is not taken away.
+
 ## The registry
 
 What an app changes under `HKEY_CURRENT_USER` is there in its next run, in both bases: many programs keep their
