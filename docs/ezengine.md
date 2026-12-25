@@ -805,7 +805,7 @@ buffers that move to the slabs"):
 #### One copy of a buffer written once
 
 Since 2026-12-24 a default buffer has one slot, not two. The first write that finds the GPU still reading it moves a small
-vertex or index buffer to the slabs, as above; any other gets its second slot then (`second_slot`): new memory for two, a
+vertex or index buffer to the slabs, as above; any other gets its second slot then (`more_slots`): new memory for two, a
 new resource for the back end, and the old one let go as a destroyed buffer's is. Gothic 1 Remake, an Unreal Engine 5 game,
 makes 13,602 default buffers in the first minutes of its world, 380 MiB by their sizes: they take 384 MiB of the module's
 memory instead of 766, and as much less on the GPU. The runtime's line (`SW_D3D11_STATS=1`) says how many got a second slot;
@@ -820,6 +820,19 @@ The tab's footprint there was 3.5 to 4.1 GB in five runs of 150 s with this, aga
 JavaScript heap gave 0.7 GB of that back at once; for the 8 minutes after it the footprint stayed at 4.05 to 4.13 GB. The
 page allocates 175 MB a second in this scene, and its thread is almost never idle now (1 % of the time, 13 to 19 before).
 That V8 collects later for that reason is a guess.
+
+#### More than two slots
+
+Two slots are too few for a buffer that shaders read through a view and that is written many times a frame: every second
+write waited for the back end, and sent the batch for it. Since 2026-12-25 such a buffer gets twice as many each time a
+write finds all of them in use (`more_slots`), up to 2 MiB of them (`SLOTS_MOST`): 32 slots of 64 KiB. At the limit it
+waits for the slot used longest ago. A buffer of more than 512 KiB keeps its two. Dynamic buffers have the slots they
+had. What it gave Gothic 1 Remake is in [gothic.md](gothic.md#the-speed). The runtime's line says how many times a buffer
+got more than two. `stays.c` writes three buffers of 64 bytes with another use 16 times a frame each, and one of 64 KiB 64
+times: with two slots a buffer its four frames wait 279 times to write a buffer, with more 64 times. Of the 16 a
+frame that are left, one is the large buffer's, at its limit. What it costs: the GPU's buffer grows with the guest's
+memory (the page makes it the same size), a buffer keeps its slots until it is released, and the limit is each buffer's:
+nothing limits the sum over all of them.
 
 A frame of a game can be captured and drawn again without the game (`SW_GPU_CAPTURE`, `tools/gpu-replay.mjs`:
 [rendering.md](rendering.md#a-frame-captured-and-drawn-again)), in Node and in the page, to measure what it costs each
