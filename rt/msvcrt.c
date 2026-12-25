@@ -913,26 +913,34 @@ IMP(msvcrt, sprintf) { Sink o = {GSTR(ARG(0)), (size_t)-1, 0, 0}; Args a = {c, 2
 IMP(msvcrt, vsprintf) { Sink o = {GSTR(ARG(0)), (size_t)-1, 0, 0}; Args a = {c, 0, ARG(2), 1}; format(&o, GSTR(ARG(1)), &a); GSTR(ARG(0))[o.len] = 0; RET(o.len); }
 
 // ---- shell32 ----
+// (line, &count): a block with the pointers, a null one after them, and the words. The program's name ends at its closing quote
+// or at a blank, and backslashes in it are nothing special. After it, blanks end a word outside quotes; of 2n backslashes
+// before a quote n stay, and one more makes the quote a character; the third of quotes in a row is a character and closes them
+static int blank(u32 u) { return u == ' ' || u == '\t'; }
 IMP(shell32, CommandLineToArgvW) {
-  char *cl = rt_narrow(GWSTR(ARG(0)));
-  char *words[64]; int n = 0; char *p = cl;
-  while (*p && n < 64) {
-    while (*p == ' ') p++;
-    if (!*p) break;
-    char *s = p, *o = p; int q = 0;
-    while (*p && (q || *p != ' ')) { if (*p == '"') q = !q; else *o++ = *p; p++; }
-    if (*p) p++;
-    *o = 0; words[n++] = s;
+  if (!ARG(0) || !ARG(1)) { SET_LAST_ERROR(87); RET(0); return; }   // ERROR_INVALID_PARAMETER
+  const wchar16 *s = GWSTR(ARG(0)); wchar16 *own = 0;
+  if (!*s) s = own = rt_widen_guest(rt_command_line);   // (an empty line is this program's name)
+  size_t len = 0; while (s[len]) len++;
+  size_t most = len / 2 + 2; u32 n = 1;                 // (each word after the name has a character and a blank or two quotes)
+  u8 *blk = calloc(1, PTR_SIZE * (most + 1) + 2 * (len + 2)); if (!blk) { free(own); SET_LAST_ERROR(8); RET(0); return; }
+  wchar16 *w = (wchar16 *)(blk + PTR_SIZE * (most + 1)); MP((uptr)blk) = (uptr)w;
+  if (*s == '"') { for (s++; *s && *s != '"';) *w++ = *s++; if (*s) s++; } else while (*s && !blank(*s)) *w++ = *s++;
+  for (w++; !own; w++) {
+    while (blank(*s)) s++;
+    if (!*s) break;
+    MP((uptr)blk + PTR_SIZE * n++) = (uptr)w;
+    for (int quoted = 0; *s && (quoted || !blank(*s));) {
+      u32 back = 0, run = (u32)quoted; for (; *s == '\\'; s++) back++;
+      if (*s != '"') { while (back--) *w++ = '\\'; if (*s && (quoted || !blank(*s))) *w++ = *s++; continue; }
+      for (u32 k = back / 2; k; k--) *w++ = '\\';
+      if (back & 1) *w++ = *s++;
+      for (; *s == '"'; s++) if (++run == 3) { *w++ = '"'; run = 0; }
+      quoted = run == 1;
+    }
   }
-  size_t size = 8 * (size_t)(n + 1);
-  for (int i = 0; i < n; i++) size += 2 * (strlen(words[i]) + 1);
-  u8 *blk = calloc(1, size); u64 *v = (u64 *)blk; wchar16 *w = (wchar16 *)(blk + 8 * (n + 1));
-  for (int i = 0; i < n; i++) { v[i] = (uptr)w; for (char *q = words[i]; *q; q++) *w++ = (u8)*q; *w++ = 0; }
-  free(cl);
-  M32(ARG(1)) = (u32)n;
-  RET((uptr)blk);
+  free(own); M32(ARG(1)) = n; RET((uptr)blk);
 }
-
 
 // ---- the rest of the C math library (DA / FA / DRET / FRET in rt.h: the argument and result registers of each width) ----
 // (written out: tools/build-app.sh finds runtime functions by their IMP lines)
