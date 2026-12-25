@@ -8,7 +8,8 @@
 #   nothing it wrote elsewhere below the root; at another place on the drive (SW_EXE); as an image (pisco build)
 #   whose files are the same: folders taken by their names, one file out of an archive that is an input of its own
 #   (another sha256 than the recipe's is refused), started in the recipe's run.cwd; started in another folder than the
-#   exe's, twice with SW_SAVES: what it writes there is kept as well, and nothing below the root but that. An exe that is not below the root, and an SW_EXE that ends otherwise, are refused.
+#   exe's, twice with SW_SAVES: what it writes there is kept as well, and nothing below the root but that; not when that
+#   is C:\. An exe that is not below the root, and an SW_EXE that ends otherwise, are refused.
 #   Chrome, twice with one profile (skipped without it): the page's &root=.
 # Environment: MINGW, CHROME.
 set -uo pipefail
@@ -16,7 +17,7 @@ root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; fi
 MINGW=${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}
 if [ "${1:-}" = can ]; then [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ] || { echo "no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; exit 1; }; command -v python3 > /dev/null || { echo "no python3 (it writes the test's archive)"; exit 1; }; exit 0; fi
-d=out/below-root; rm -rf $d/game $d/given $d/saves $d/saves-start $d/profile $d/recipe $d/image; mkdir -p $d/recipe; export MINGW SW_STRICT=1
+d=out/below-root; rm -rf $d/game $d/given $d/saves $d/saves-start $d/saves-root $d/profile $d/recipe $d/image; mkdir -p $d/recipe; export MINGW SW_STRICT=1
 fail() { echo "belowroot: $*"; exit 1; }
 exe=$(fixtures/below-root/build.sh $d/game) || fail "fixtures/below-root does not compile"
 BASE=windows-x64 tools/build-app.sh "$exe" $d/wasm > $d/build.log 2>&1 || fail "does not build ($d/build.log)"
@@ -84,6 +85,9 @@ for n in 1 2; do SW_SAVES=$d/saves-start timeout 60 node web/run-node.mjs $d/ima
 kept=$(cd $d/saves-start && find . -type f | LC_ALL=C sort | tr '\n' ' ')
 [ "$kept" = "./@c/games/below/below/saved.log ./@c/games/below/below/start.ini ./@c/users/player/appdata/local/below/user.ini ./@game/kept.ini " ] || fail "run.cwd: other files are kept: $kept"
 recipe $zip 'C:\Games\Below\Below\Binaries\Win64'; build || fail "pisco build failed ($d/image.log)"
+# (a drive's root is no such folder: it would be the whole drive)
+SW_CWD='C:\' SW_SAVES=$d/saves-root timeout 60 node web/run-node.mjs $d/image > $d/root.txt 2>&1; grep -qxF 'the folder it started in: run 1' $d/root.txt || fail "started in C:\\, it does not write there: $(tail -3 $d/root.txt)"
+[ -z "$(find $d/saves-root -name start.ini)" ] && [ -n "$(find $d/saves-root -name kept.ini)" ] || fail "started in C:\\: $(cd $d/saves-root && find . -type f | tr '\n' ' ')"
 line="belowroot: $(wc -l < $want | tr -d ' ') lines as expected in Node, twice (what is kept is found again), at another place on the drive and as an image (folders by name, an archive as an input, run.cwd, whose folder's files are kept); two wrong roots refused"
 
 chrome=${CHROME:-}; [ -n "$chrome" ] || { [ "$(uname)" = Darwin ] && chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" || chrome=$(command -v google-chrome || true); }
