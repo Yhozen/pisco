@@ -614,10 +614,12 @@ fn join_part(r: &mut impl std::io::Read, w: &mut impl std::io::Write, sum: &mut 
 }
 
 /// [[extract]] cab: the named files of a Microsoft cabinet (MSZIP, LZX or stored) into `to`, each found without
-/// regard to case, as cabextract -F gives them; or of a WiX Burn bundle's packages (burn, below). Returns how many
+/// regard to case, as cabextract -F gives them; or of a WiX Burn bundle's packages (burn, below), or of those of a setup
+/// program of 2010 (setup_2010). Returns how many
 pub fn cab(src: &std::path::Path, files: &[String], to: &std::path::Path, pc: Option<crate::condition::Pc>) -> R<usize> {
     let io = |e: std::io::Error, p: &std::path::Path| format!("{}: {e}", p.display());
     if let Some(n) = burn(src, files, to, pc)? { return Ok(n); }
+    if let Some(n) = setup_2010(src, files, to)? { return Ok(n); }
     let f = std::fs::File::open(src).map_err(|e| io(e, src))?;
     let mut c = cab::Cabinet::new(std::io::BufReader::new(f)).map_err(|e| format!("{}: not a cabinet that can be read: {e}", src.display()))?;
     let names: Vec<String> = c.folder_entries().flat_map(|f| f.file_entries().map(|e| e.name().to_string()).collect::<Vec<_>>()).collect();
@@ -771,10 +773,17 @@ fn burn(src: &std::path::Path, files: &[String], to: &std::path::Path, pc: Optio
         if let std::collections::btree_map::Entry::Vacant(e) = cabs.entry(*k) { e.insert(open(*k)?); }
         cab_file(cabs.get_mut(k).unwrap(), name)?.ok_or(format!("{p}: {name} is not in container {k}"))
     };
+    packages(files, to, payloads.iter().map(|(p, ..)| p.clone()).collect(), &out_of, &mut payload).map(Some)
+}
+
+/// The files asked for out of the Windows Installer packages among a bundle's files (`names`; `payload` reads one), each
+/// into `to` under the name it installs as. `out_of`: the packages the bundle does not install here, with why
+fn packages(files: &[String], to: &std::path::Path, names: Vec<String>, out_of: &BTreeMap<String, &String>, payload: &mut dyn FnMut(&str) -> R<Vec<u8>>) -> R<usize> {
+    let io = |e: std::io::Error, p: &std::path::Path| format!("{}: {e}", p.display());
     // each file asked for, as each package installs it
     struct Found { msi: String, long: String, key: String, size: i32, cabinet: String }
     let mut found: BTreeMap<String, Vec<Found>> = BTreeMap::new();
-    let msis: Vec<String> = payloads.iter().filter(|(p, ..)| p.to_ascii_lowercase().ends_with(".msi")).map(|(p, ..)| p.clone()).collect();
+    let msis: Vec<String> = names.into_iter().filter(|p| p.to_ascii_lowercase().ends_with(".msi")).collect();
     let (mut dbs, mut elsewhere) = (BTreeMap::new(), BTreeMap::new());
     for m in &msis {
         let db = crate::msi::Msi::read(payload(m)?).map_err(|e| format!("{m}: {e}"))?;
@@ -817,7 +826,54 @@ fn burn(src: &std::path::Path, files: &[String], to: &std::path::Path, pc: Optio
         std::fs::write(&dst, data).map_err(|e| io(e, &dst))?;
         n += 1;
     }
-    Ok(Some(n))
+    Ok(n)
+}
+
+// ---- Microsoft's own setup programs of 2010: an exe with a cabinet in its last section ----
+// The Visual C++ 2010 redistributable (vcredist_x86.exe, vcredist_x64.exe; that of 2008 SP1 is made the same way)
+// unpacks a cabinet it carries and starts the Setup.exe in it. The cabinet is in the file's bytes of the program's last section, past those the section has in
+// memory (its virtual size, up to the file's alignment). It holds a Windows Installer package (vc_red.msi), that
+// package's cabinet beside it (vc_red.cab) and a patch (.msp), which is not read: the files are the package's own. Its
+// names have `.` folders: `.\.\.\.\vc_red.msi`. Written from the PE format and from the package as it is found.
+
+/// Where such a program's cabinet starts in its file, and the bytes the section has from there: None when `head` is no
+/// PE, or its last section has nothing past its virtual size
+pub fn section_rest(head: &[u8]) -> Option<(u64, u64)> {
+    let u16_at = |o: usize| head.get(o..o.checked_add(2)?).map(|x| u16::from_le_bytes([x[0], x[1]]) as usize);
+    let u32_at = |o: usize| head.get(o..o.checked_add(4)?).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]) as u64);
+    if !head.starts_with(b"MZ") { return None; }
+    let pe = u32_at(0x3C)? as usize;
+    if head.get(pe..pe.checked_add(4)?) != Some(b"PE\0\0") { return None; }
+    let last = pe + 24 + u16_at(pe + 20)? + 40 * u16_at(pe + 6)?.checked_sub(1)?;
+    let (used, size, raw, align) = (u32_at(last + 8)?, u32_at(last + 16)?, u32_at(last + 20)?, u32_at(pe + 24 + 36)?.max(1));
+    let used = used.div_ceil(align) * align;
+    (used < size).then(|| (raw + used, size - used))
+}
+/// [[extract]] cab of such a program: the named files of its packages, as of a Burn bundle's. None when `src` is not one
+/// (it carries no cabinet, or none with a package in it)
+fn setup_2010(src: &std::path::Path, files: &[String], to: &std::path::Path) -> R<Option<usize>> {
+    use std::io::{Read, Seek};
+    let io = |e: std::io::Error| format!("{}: {e}", src.display());
+    let mut f = std::fs::File::open(src).map_err(io)?;
+    let len = f.metadata().map_err(io)?.len();
+    let mut head = vec![0u8; len.min(1 << 20) as usize];
+    f.read_exact(&mut head).map_err(io)?;
+    let Some((start, rest)) = section_rest(&head).filter(|(at, n)| at + n <= len) else { return Ok(None) };
+    // (a cabinet's header: its mark, four zero bytes, its size)
+    let mut h = [0u8; 12];
+    if f.seek(std::io::SeekFrom::Start(start)).and_then(|_| f.read_exact(&mut h)).is_err() || h[..8] != *b"MSCF\0\0\0\0" { return Ok(None); }
+    let len = u32::from_le_bytes([h[8], h[9], h[10], h[11]]) as u64;
+    if len > rest { return Err(format!("{}: its cabinet says {len} bytes, {rest} are there", src.display())); }
+    let mut c = cab::Cabinet::new(std::io::BufReader::new(Window { f, start, len, pos: 0 })).map_err(|e| format!("{}: the cabinet it carries cannot be read: {e}", src.display()))?;
+    // (each by its path without the `.` folders, `\` between names as a package's Media table has them)
+    let held: Vec<(String, String)> = c.folder_entries().flat_map(|f| f.file_entries().map(|e| e.name().to_string()).collect::<Vec<_>>())
+        .map(|n| (n.split(['/', '\\']).filter(|p| !p.is_empty() && *p != ".").collect::<Vec<_>>().join("\\"), n)).collect();
+    if !held.iter().any(|(p, _)| p.to_ascii_lowercase().ends_with(".msi")) { return Ok(None); }
+    let mut payload = |path: &str| -> R<Vec<u8>> {
+        let (p, name) = held.iter().find(|(p, _)| p.eq_ignore_ascii_case(path)).ok_or(format!("{path}: not in the setup program's cabinet"))?;
+        cab_file(&mut c, name)?.ok_or(format!("{p}: not in the setup program's cabinet"))
+    };
+    packages(files, to, held.iter().map(|(p, _)| p.clone()).collect(), &BTreeMap::new(), &mut payload).map(Some)
 }
 
 #[cfg(test)]
@@ -936,6 +992,40 @@ mod burn_tests {
         // conditions that do not say (none, or one that is not known): both packages stay, and nothing is chosen
         for b in [make("", ""), make("", r#"InstallCondition="Found""#), make(x64, r#"InstallCondition="Found AND VersionNT64""#)] { assert!(take(&b, "r.dll", "windows-x64").unwrap_err().contains("with different bytes")); }
         assert!(take(&make(x64, arm), "r.dll", "linux-x64").unwrap_err().contains("with different bytes"));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    /// A setup program as Visual C++ 2010's: a cabinet in its last section past the bytes the section has in memory, the
+    /// package and its cabinet in it under `.` folders
+    #[test]
+    fn a_setup_program_of_2010() {
+        let dll = b"the C runtime".to_vec();
+        let package = msi(&[("File", vec![("File", S), ("Component_", S), ("FileName", S), ("FileSize", I4), ("Sequence", I2)],
+                vec![vec![Cell::Str("F_CENTRAL_r".into()), Cell::Str("C".into()), Cell::Str("r.dll".into()), Cell::Int(dll.len() as i32), Cell::Int(1)]]),
+            ("Media", vec![("DiskId", I2), ("LastSequence", I4), ("Cabinet", SN)], vec![vec![Cell::Int(1), Cell::Int(1), Cell::Str("vc_red.cab".into())]])], false, &[]);
+        let program = |held: &[u8]| {
+            let mut b = bundle(&[], &[], 0);
+            let sec = 0x58 + 224;
+            b[sec..sec + 8].copy_from_slice(b".rsrc\0\0\0");
+            b[0x58 + 36..0x58 + 40].copy_from_slice(&0x200u32.to_le_bytes());                     // the file's alignment
+            b[sec + 8..sec + 12].copy_from_slice(&0x123u32.to_le_bytes());                         // in memory: up to 0x200
+            b[sec + 16..sec + 20].copy_from_slice(&(0x200 + held.len() as u32).to_le_bytes());
+            b.extend(held); b
+        };
+        let held = cabinet(&[(r".\.\.\Setup.exe", b"MZ".to_vec()), (r".\.\.\.\vc_red.cab", cabinet(&[("F_CENTRAL_r", dll.clone())])), (r".\.\.\.\vc_red.msi", package)]);
+        let b = program(&held);
+        assert_eq!(section_rest(&b), Some((0x400, held.len() as u64)));
+        let d = std::env::temp_dir().join(format!("pisco-test-2010-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("out")).unwrap();
+        let take = |b: &[u8], f: &str| { std::fs::write(d.join("v.exe"), b).unwrap(); cab(&d.join("v.exe"), &[f.into()], &d.join("out"), None) };
+        assert_eq!(take(&b, "R.DLL").unwrap(), 1);
+        assert_eq!(std::fs::read(d.join("out/r.dll")).unwrap(), dll);
+        assert_eq!(take(&b, "other.dll").unwrap(), 0);
+        // no package in the cabinet, no cabinet there, a file cut short: not such a program
+        for b in [program(&cabinet(&[("a", b"x".to_vec())])), program(b"something else in there"), b[..b.len() - 1].to_vec()] { assert!(take(&b, "r.dll").unwrap_err().contains("not a cabinet that can be read")); }
+        // a cabinet that says it is longer than what is there
+        let mut long = b.clone(); long[0x408..0x40C].copy_from_slice(&(held.len() as u32 + 1).to_le_bytes());
+        assert!(take(&long, "r.dll").unwrap_err().contains("are there"));
         std::fs::remove_dir_all(&d).unwrap();
     }
     /// tests/galaxy.sh: the named files (PISCO_BURN_FILES, `,` between) of a bundle (PISCO_BURN) into PISCO_BURN_OUT,
