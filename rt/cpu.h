@@ -36,7 +36,7 @@ typedef struct Cpu {
   u32 mxcsr;
   u16 fcw, fsw;   // x87 control and status
   u32 ftop;       // x87 stack top (0..7)
-  u32 eflags;     // 32-bit guests: the EFLAGS bits pushfd / popfd carry beside the function's flags (AC, ID, NT)
+  u32 eflags;     // the EFLAGS bits pushfd / popfd (pushfq / popfq) carry beside the function's flags (AC, ID, NT)
   fpx st[8];      // x87 registers: doubles, or for a Linux app 64 bits of precision (fpx, below)
   struct Landing *landing; // the innermost frame an exception can resume in (rt/seh.c)
   u64 resume;     // a Linux app: the return address the function entered next goes on from (0: its entry)
@@ -460,8 +460,8 @@ static inline s64 fint(fpx r, int bits) {
 }
 static inline s64 fist(Cpu *c, fpx v, int bits) { return fint(fround(c, v), bits); }
 
-// ---- 32-bit code: EFLAGS as a whole, string operations with a direction, the rest of x87 ----
-// pushfd / popfd. The arithmetic flags and DF are the function's; AC, ID and NT round-trip through the CPU state
+// ---- EFLAGS as a whole; 32-bit code: string operations with a direction, the rest of x87 ----
+// pushfd / popfd, and 64-bit code's pushfq / popfq. The arithmetic flags and DF are the function's; AC, ID and NT round-trip through the CPU state
 // (programs toggle AC and ID to tell a 486 from a 386 and to see whether CPUID exists, and pop bits 12 to 15 to tell
 // an 80286 from a 386: at CPL 3 POPF takes NT from the stack and leaves IOPL, and bit 15 is always 0). NT does
 // nothing here but come back: no task switch is imitated, and a DOS program's interrupt handler sees it as the
