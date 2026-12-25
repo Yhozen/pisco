@@ -10,3 +10,4 @@ thread could read its start values after the next one's were written over them.
 
 All were found by reading the code and with small programs of our own, not by a program that failed. Signals and waits
 take as long as before: an event set and waited for is 38 to 42 ns in Node on an M1, before and after.
+A read of 64 bytes with an event takes 93 ns instead of 77, a write 228 instead of 190: the event is held meanwhile.
