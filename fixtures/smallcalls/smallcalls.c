@@ -26,6 +26,16 @@ static void copies(void) {
   r = lstrcpynA(NULL, "viking", 8); printf("lstrcpynA to NULL: %s\n", r ? "a pointer" : "NULL");
 }
 
+// ---- UTF-8 that is broken: MultiByteToWideChar, which wsprintfW reads as where the code page is UTF-8 ----
+static void broken(void) {
+  static const char *const t[] = {"caf\xE9 au lait", "\xE2\x82" "A", "\xE2\x82", "\xF0\x9F\x98" "A", "\xF0\x9F" "\xC3\xA9", "\x82\x82" "A", "\xC0\x80" "A", "\xE0\x80\x80" "A", "\xED\xA0\x80" "A",
+    "\xF4\x90\x80\x80" "A", "\xF5\x80" "A", "\xFF" "A", "\xF0\x9F\x98\x80\xE2\x82\xAC\xC3\xA9"};
+  for (int i = 0; i < 13; i++) {
+    WCHAR w[32]; int need = MultiByteToWideChar(CP_UTF8, 0, t[i], -1, 0, 0), n = MultiByteToWideChar(CP_UTF8, 0, t[i], -1, w, 32);
+    printf("UTF-8"); for (const char *p = t[i]; *p; p++) printf(" %02x", (BYTE)*p); printf(": %d %d,", need, n); for (int k = 0; k + 1 < n; k++) printf(" %04x", w[k]); printf("\n");
+  }
+}
+
 // ---- cursors ----
 static void cursors(void) {
   BYTE and[128], xor[128], none[128];
@@ -140,6 +150,7 @@ static void prints(void) {
   { WCHAR b[1100], m[16]; int n = wsprintfW(b, L"%S|%hs", "caf\xC3\xA9", "\xE2\x82\xAC"), k = MultiByteToWideChar(CP_ACP, 0, "caf\xC3\xA9|\xE2\x82\xAC", -1, m, 16);
     printf("wsprintfW %%S and %%hs of other letters: as MultiByteToWideChar %d\n", n == k - 1 && !memcmp(b, m, 2 * k)); }
   { WCHAR b[1100]; int n = wsprintfW(b, L"%S", "caf\xE9 au lait");   // (no UTF-8, whatever the code page is)
+    int k = MultiByteToWideChar(CP_ACP, 0, "caf\xE9 au lait", -1, 0, 0); if (k != n + 1) printf("MultiByteToWideChar gives another length: %d\n", k);
     printf("wsprintfW %%S, a letter of one byte: %d characters, those after it stay %d\n", n, !memcmp(b, L"caf", 6) && !memcmp(b + 4, L" au lait", 18)); }
   W("[%8s] [%-8s] [%.2s] [%8.2s]", L"abc", L"abc", L"abc", L"abc");
   W("%s", L"\x0394\x65e5\x00e9");
@@ -189,7 +200,7 @@ static void dinput(void) {
 
 int main(int argc, char **argv) {
   setvbuf(stdout, 0, _IONBF, 0);
-  copies(); rects(); prints(); cursors(); windows_(); inputs();
+  copies(); rects(); prints(); broken(); cursors(); windows_(); inputs();
 #ifndef _WIN64
   dinput();
 #endif

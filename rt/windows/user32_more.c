@@ -72,16 +72,13 @@ static u64 arg_at(Cpu *c, int *i, int bits) { // the next argument of the call: 
   return bits == 32 ? (u32)v : v;
 }
 // A string of bytes as at most `most` UTF-16 units: a single-byte code page (1252, read as Latin-1) in a 32-bit app, UTF-8 in
-// a 64-bit one, as GetACP says. A byte that is not UTF-8 is U+FFFD, and what is after it stays
-static s64 widen(u16 *to, u64 s, s64 most) {
-  s64 n = 0;
-  for (u32 b; n < most && (b = M8(s)); ) {
-    s++; if (GUEST_BITS == 32 || b < 0x80) { to[n++] = (u16)b; continue; }
-    int more = b >= 0xF0 ? 3 : b >= 0xE0 ? 2 : 1, i = 0; int lead = b >= 0xC2 && b <= 0xF4; b &= 0x3F >> more;
-    while (lead && i < more && (M8(s + i) & 0xC0) == 0x80) b = b << 6 | (M8(s + i++) & 0x3F);
-    if (i < more) b = 0xFFFD; else s += more;   // (the byte alone, and the next one is read anew)
-    if (b >= 0x10000) { if (n + 2 > most) break; to[n++] = (u16)(0xD800 | (b - 0x10000) >> 10); b = 0xDC00 | (b & 0x3FF); }
-    to[n++] = (u16)b;
+// a 64-bit one, as GetACP says and MultiByteToWideChar reads them (rt/kernel32.c)
+static s64 widen(u16 *to, const u8 *s, s64 most) {
+  s64 n = 0, at = 0;
+  while (n < most && s[at]) {
+    u32 ch = GUEST_BITS == 32 ? s[at++] : rt_utf8_next(s, INT64_MAX, &at);   // (a zero ends a sequence too)
+    if (ch >= 0x10000) { if (n + 2 > most) break; to[n++] = (u16)(0xD800 | (ch - 0x10000) >> 10); ch = 0xDC00 | (ch & 0x3FF); }
+    to[n++] = (u16)ch;
   }
   return n;
 }
@@ -108,7 +105,7 @@ IMP(user32, wsprintfW) { // (buffer, format, ...): the characters written, witho
     } else if (k == 's' || k == 'S') {
       u64 s = arg_at(c, &next, GUEST_BITS); int bytes = s && (size == 'h' || (k == 'S' && size != 'l')); s64 n = 0;   // (a null one is empty)
       u16 text[1024]; s64 most = !s ? 0 : precision < 0 || precision > 1024 ? 1024 : precision;   // (more is never written)
-      if (bytes) n = widen(text, s, most); else while (n < most && M16(s + 2 * n)) n++;
+      if (bytes) n = widen(text, (const u8 *)GP(s), most); else while (n < most && M16(s + 2 * n)) n++;
       if (!left) pad(&o, width - n, ' ');
       for (s64 i = 0; i < n; i++) put(&o, bytes ? text[i] : M16(s + 2 * i));
       if (left) pad(&o, width - n, ' ');

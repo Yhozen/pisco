@@ -331,6 +331,7 @@ extern const RegistryValue rt_registry[]; extern const unsigned rt_registry_coun
 
 // ---- strings ----
 size_t rt_wcslen(const wchar16 *s);
+u32 rt_utf8_next(const u8 *s, s64 n, s64 *at);   // kernel32.c: the code point at s[*at] of n bytes, U+FFFD for what is no UTF-8; *at goes past it
 char *rt_narrow(const wchar16 *s);          // malloc'd UTF-8
 wchar16 *rt_widen_guest(const char *s);     // guest memory (malloc), UTF-16: a unit for each byte
 size_t rt_widen(const char *s, wchar16 *out, size_t cap);   // UTF-8 as UTF-16 into `out` (cap units with its zero); its length in units
