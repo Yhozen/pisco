@@ -52,11 +52,11 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | montezumas-revenge-2600 | atari-2600 (experimental) | plays (its session and two games, RAM and picture at every frame) | Stella (ale-py) | `montezuma2600` |
 | montezumas-revenge-800xl | atari-800xl (experimental) | starts (its session to its end; 19 of its 595 pictures atari800's) | atari800 (libatari800, AltirraOS) | `montezuma800xl` |
 | expo-counter | react-native (experimental) | plays (0, then 1 and 2 after two taps; the same frames in Node and Chrome) | none yet (its frames as first recorded, not against Android's) | `expocounter` |
-| hammerwatch | dotnet (experimental) | builds (a session through its menus and the first floor, the draws at its checkpoints as first recorded; seen in Chrome by eye) | none yet | `hammerwatch`; the runtime alone, `dotnet` |
+| hammerwatch | dotnet (experimental) | builds (locked; a session through its menus and the first floor, the draws at its checkpoints as first recorded; seen in Chrome by eye) | none yet | `hammerwatch`; the runtime alone, `dotnet` |
 
-montezumas-revenge-2600, montezumas-revenge-800xl, narbacular-drop, prey, prey-demo, ps5-raymarch, stockfish and tag
+hammerwatch, montezumas-revenge-2600, montezumas-revenge-800xl, narbacular-drop, prey, prey-demo, ps5-raymarch, stockfish and tag
 are locked (narbacular-drop and tag from DigiPen's own download, ps5-raymarch and stockfish from their projects'
-GitHub releases, which their recipes name as `url`; prey and prey-demo from a user's own copies). daggerfall's input,
+GitHub releases, which their recipes name as `url`; hammerwatch, prey and prey-demo from a user's own copies). daggerfall's input,
 Steam's folder, is not pinned: the player's saves are written into it. The two others whose inputs are pinned (mohaa,
 desire's download) are locked with `pisco build --lock` from the user's own copies; desire's C++ runtime input is not
 pinned.
