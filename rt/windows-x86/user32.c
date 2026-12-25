@@ -667,13 +667,13 @@ IMP(user32, EnumDisplaySettingsA) {
   M32(d + 40) = 0x40000 | 0x80000 | 0x100000 | 0x400000; M32(d + 104) = 32; M32(d + 108) = w; M32(d + 112) = h; M32(d + 120) = 60;
   RET(1);
 }
-// DEVMODEW: dmSize at 68, dmFields at 72, dmBitsPerPel at 168, dmPelsWidth 172, dmPelsHeight 176, dmDisplayFrequency 184; 220 bytes,
-// 212 or 188 in older programs: the caller's dmSize says how many there are, and no more are written
+// DEVMODEW: dmSize at 68, dmFields at 72, dmBitsPerPel at 168, dmPelsWidth 172, dmPelsHeight 176, dmDisplayFrequency 184. A program's
+// has 220 bytes, or 212 or 188 in older ones; Windows writes 188 and says so in dmSize, whatever the caller's says
 IMP(user32, EnumDisplaySettingsW) {
   u64 d = ARG(2); u32 w, h; if (!display_mode((u32)ARG(1), &w, &h)) { RET(0); return; }
-  static const char name[] = "PISCO WebGPU display"; u32 size = M16(d + 68); if (size < 188 || size > 220) size = 188;
-  memset((void *)GP(d), 0, size); for (u32 i = 0; name[i]; i++) M16(d + 2 * i) = (u8)name[i];
-  M16(d + 68) = (u16)size; M32(d + 72) = 0x40000 | 0x80000 | 0x100000 | 0x400000; M32(d + 168) = 32; M32(d + 172) = w; M32(d + 176) = h; M32(d + 184) = 60;
+  static const char name[] = "PISCO WebGPU display";
+  memset((void *)GP(d), 0, 188); for (u32 i = 0; name[i]; i++) M16(d + 2 * i) = (u8)name[i];
+  M16(d + 68) = 188; M32(d + 72) = 0x40000 | 0x80000 | 0x100000 | 0x400000; M32(d + 168) = 32; M32(d + 172) = w; M32(d + 176) = h; M32(d + 184) = 60;
   RET(1);
 }
 // (device, DEVMODEW * or 0 for the registry's mode, window, flags: CDS_TEST 2 only asks, parameter): DISP_CHANGE_SUCCESSFUL
