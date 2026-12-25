@@ -16,6 +16,11 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>SSSE3's instructions on MMX registers <span class="d">2026-12-25</span><span class="tag">PR #587</span></h3>
+<p>Sixteen instructions of SSSE3 also work on the old 64-bit MMX registers. The virtual CPU says it has SSSE3, but a program
+that used them there stopped. They are lifted now.</p>
+<p>Shadow Warrior Classic Redux needs one of them, <code>pmaddubsw</code>, to decode its films (VP8, by libvpx).</p>
+
 <h3>Steam's ISteamUtils is there for a game that asks for it as Steam's header does <span class="d">2026-12-25</span><span class="tag">PR #586</span></h3>
 <p>Shadow Warrior Classic Redux, on a computer whose signed-in Steam has the game, was accepted and then stopped with
 "indirect call or jump to 0x0". Steam's own header asks for one of its interfaces, <code>ISteamUtils</code>, without naming a user,
