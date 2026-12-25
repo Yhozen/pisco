@@ -65,7 +65,7 @@ installs them apart. The recipe takes them out of Microsoft's own installers, ea
 ## Past Steam's question (2026-12-25)
 
 Four rounds on Linux with a signed-in Steam, each in Node (strict) and in the page. Steam accepted the game each time.
-The first two stopped:
+The first two stopped at the first two lines here:
 
 | It stopped at | Why | Now |
 |---|---|---|
@@ -75,7 +75,7 @@ The first two stopped:
 
 ## In the menu and in a level (2026-12-25)
 
-Two rounds more, in Node, strict, and in the page, in headless Chrome, whose WebGPU draws on the processor (SwiftShader).
+The other two of the four, in Node, strict, and in the page, in headless Chrome, whose WebGPU draws on the processor (SwiftShader).
 None met an import without an answer.
 
 | Run | What was seen |

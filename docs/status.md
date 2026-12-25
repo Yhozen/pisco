@@ -609,6 +609,6 @@ What it brought to the runtime so far:
   `fbld` and `fbstp` are not lifted. `fnstenv` writes a tag word made from the stack's top (empty or valid: no
   zero or special tags), which is what an engine reads to see that the stack is empty (fixtures/x87, Wine's line).
 - Memory protection, guard pages and write watches do not exist; the VFS keeps S:\ and (Windows desktop apps) what an
-  app writes in its own folder and under its user's folders ([what is kept](spec/platforms/windows.md#what-is-kept)), not
+  app writes in its own folder, in the one it is started in and under its user's folders ([what is kept](spec/platforms/windows.md#what-is-kept)), not
   deletions of the image's files.
 - One wait list serves all waits (events, semaphores, mutexes, address waits): correct, not fast with many threads.
