@@ -126,6 +126,27 @@ static volatile u32 v32[] = {0, 1, 2, 0x7ffffffe, 0x7fffffff, 0x80000000u, 0x800
 static volatile u64 v64[] = {0, 1, 2, 0x7ffffffffffffffeull, 0x7fffffffffffffffull, 0x8000000000000000ull, 0x8000000000000001ull, 0xfffffffffffffffeull, 0xffffffffffffffffull,
                              0x4000000000000000ull, 0xc000000000000000ull, 0xffffffffull, 0x100000000ull, 0x7fffffffull, 0x80000000ull};
 
+// ---- the first lane above zero, by masks (rt/cpu.h mask_of): x > 0, and 0 > x, for each width ----
+// As compilers write it: a register made zero with xorps, another copied, 16 bytes compared with the zero, the mask of
+// the answer; then a loop over the next 16 with the same zero. (With the copy between, the compiler of the lifted code,
+// told -enable-gvn-memdep=false, saw only at its very end that the register is zero, and there took x > 0 for x < 0.)
+// The list ends with a lane that answers yes.
+#define FIRST(T, CMPGT, MOVMSK) \
+  __attribute__((noinline)) static u32 above_##T(const void *p, u32 *mask) { u32 m, at; const void *q; \
+    __asm__ volatile("xorps %%xmm1, %%xmm1\n mov %[from], %[p]\n xorl %[at], %[at]\n movdqu (%[p]), %%xmm0\n " CMPGT " %%xmm1, %%xmm0\n " MOVMSK " %%xmm0, %[m]\n testl %[m], %[m]\n jne 2f\n" \
+                     "1:\n movdqu 16(%[p]), %%xmm0\n lea 16(%[p]), %[p]\n addl $16, %[at]\n " CMPGT " %%xmm1, %%xmm0\n " MOVMSK " %%xmm0, %[m]\n testl %[m], %[m]\n je 1b\n2:\n" \
+                     : [m] "=&r"(m), [at] "=&r"(at), [p] "=&r"(q) : [from] "r"(p) : "xmm0", "xmm1", "memory", "cc"); *mask = m; return at; } \
+  __attribute__((noinline)) static u32 below_##T(const void *p, u32 *mask) { u32 m, at; const void *q; \
+    __asm__ volatile("xorps %%xmm1, %%xmm1\n mov %[from], %[p]\n xorl %[at], %[at]\n movdqu (%[p]), %%xmm2\n movdqa %%xmm1, %%xmm0\n " CMPGT " %%xmm2, %%xmm0\n " MOVMSK " %%xmm0, %[m]\n testl %[m], %[m]\n jne 2f\n" \
+                     "1:\n movdqu 16(%[p]), %%xmm2\n lea 16(%[p]), %[p]\n addl $16, %[at]\n movdqa %%xmm1, %%xmm0\n " CMPGT " %%xmm2, %%xmm0\n " MOVMSK " %%xmm0, %[m]\n testl %[m], %[m]\n je 1b\n2:\n" \
+                     : [m] "=&r"(m), [at] "=&r"(at), [p] "=&r"(q) : [from] "r"(p) : "xmm0", "xmm1", "xmm2", "memory", "cc"); *mask = m; return at; } \
+  static u32 check_##T(unsigned char *x, u32 n, u32 *h) { u32 bad = 0; for (int up = 0; up < 2; up++) { \
+    T end = up ? 1 : -1; memcpy(x + n, &end, sizeof end); u32 at = 0, m = 0; \
+    for (;; at += 16) { for (u32 k = 0; k < 16 / sizeof(T); k++) { T v; memcpy(&v, x + at + k * sizeof(T), sizeof v); m |= (u32)(up ? v > 0 : v < 0) << k; } if (m) break; } \
+    u32 gm, g = up ? above_##T(x, &gm) : below_##T(x, &gm); *h = (*h * 31 + g) * 31 + gm; bad += (g != at) + (gm != m); } return bad; }
+typedef signed char i8;
+FIRST(i8, "pcmpgtb", "pmovmskb") FIRST(i32, "pcmpgtd", "movmskps") FIRST(i64, "pcmpgtq", "movmskpd")
+
 int main(void) {
   u32 s = seed;
   // 1. the carry through 100,000 words: all ones plus one is all zeros and a carry out, and a random sum
@@ -195,6 +216,11 @@ int main(void) {
       acc = _mm_add_epi32(_mm_shuffle_epi32(back, 0x39), _mm_xor_si128(t, _mm_set1_epi32(i))); acc = _mm_insert_epi16(acc, i, 3); }
     union { __m128i v; u32 d[4]; } o; o.v = acc;
     printf("sse %08x differ %u copies %08x %08x %08x %08x\n", hh, bad, o.d[0], o.d[1], o.d[2], o.d[3]); }
+  // 8. the first lane above and below zero, against each lane looked at by itself
+  { u32 bad = 0, hh = 0; static unsigned char bytes[96], *volatile hidden = bytes; unsigned char *x = hidden;   // (an address the compiler does not know)
+    for (int i = 0; i < 4000; i++) { for (int k = 0; k < 80; k++) { u32 r = rnd(&s); x[k] = r & (i & 1 ? 0x700 : 0x7f00) ? 0 : (unsigned char)(r >> 16); }
+      memset(x + 80, 0, 16); bad += check_i8(x, 80, &hh) + check_i32(x, 80, &hh) + check_i64(x, 80, &hh); }
+    printf("above zero %08x differ %u\n", hh, bad); }
   // code no program runs, as data read as code looks: a far call and a far jump through memory. The lifter makes a stop
   // of each, so the program links (it wrote an access of 48 bits, which nothing defines)
   { volatile int never = 0; if (never) __asm__ volatile("lcall *(%0)\n ljmp *(%0)\n" : : "r"(&never) : "memory"); }

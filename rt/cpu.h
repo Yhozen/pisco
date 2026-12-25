@@ -594,7 +594,17 @@ W2(packsswb, wasm_i8x16_narrow_i16x8) W2(packssdw, wasm_i16x8_narrow_i32x4)
 W2(packusdw, wasm_u16x8_narrow_i32x4)
 W2(pmaddwd, wasm_i32x4_dot_i16x8)
 W2(packuswb, wasm_u8x16_narrow_i16x8)
-static inline u32 pmovmskb(V a) { return (u32)wasm_i8x16_bitmask(TOV(a)); }
+// The mask of a comparison is taken from a value the compiler does not look into (an empty line of assembly, no
+// instruction): LLVM 23 takes the mask of 0 < x for that of x < 0, x's sign bits (WebAssemblyISelLowering.cpp
+// performBitmaskCombine: the two sides either way round). fixtures/loops "above zero"
+static inline v128_t mask_of(V a) {
+  v128_t v = TOV(a);
+#ifdef __wasm__   // (the proofs build this header for the machine they run on)
+  __asm__("" : "+r"(v));
+#endif
+  return v;
+}
+static inline u32 pmovmskb(V a) { return (u32)wasm_i8x16_bitmask(mask_of(a)); }
 static inline V pmuludq(V a, V b) { return FROMV(wasm_u64x2_extmul_low_u32x4(wasm_i32x4_shuffle(TOV(a), TOV(a), 0, 2, 0, 2), wasm_i32x4_shuffle(TOV(b), TOV(b), 0, 2, 0, 2))); }
 W2(pminsw, wasm_i16x8_min) W2(pmaxsw, wasm_i16x8_max) W2(pminub, wasm_u8x16_min) W2(pmaxub, wasm_u8x16_max)
 W2(pminsb, wasm_i8x16_min) W2(pmaxsb, wasm_i8x16_max) W2(pminuw, wasm_u16x8_min) W2(pmaxuw, wasm_u16x8_max)
@@ -712,8 +722,8 @@ static inline V pmovsxwq(V s) { return pmovsxdq(pmovsxwd(s)); }
 static inline V pmovzxbd(V s) { return pmovzxwd(pmovzxbw(s)); }
 static inline V pmovzxbq(V s) { return pmovzxdq(pmovzxwd(pmovzxbw(s))); }
 static inline V pmovzxwq(V s) { return pmovzxdq(pmovzxwd(s)); }
-static inline u32 movmskps(V a) { return (u32)wasm_i32x4_bitmask(TOV(a)); }
-static inline u32 movmskpd(V a) { return (u32)wasm_i64x2_bitmask(TOV(a)); }
+static inline u32 movmskps(V a) { return (u32)wasm_i32x4_bitmask(mask_of(a)); }
+static inline u32 movmskpd(V a) { return (u32)wasm_i64x2_bitmask(mask_of(a)); }
 // SSE4.2 string compares (pcmp[ei]str[im]), Intel SDM vol. 2 "PCMPxSTRx": the intermediate result IntRes2 as a
 // bit mask, flags set. la / lb: explicit lengths (absolute value, saturated), or -1 for implicit (up to a zero element).
 static inline s64 pcmp_elem(V v, int i, int fmt) { switch (fmt) { case 0: return v.b[i]; case 1: return v.w[i]; case 2: return v.sb[i]; default: return v.sw[i]; } }

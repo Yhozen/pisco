@@ -63,8 +63,9 @@
 #            A carry and a direction flag kept across a loop that enters its function again, with and without a
 #            call inside the loop, loops in a loop with a call, a loop through a switch, qsort with the program's
 #            comparison, calls through pointers, comparisons of each width, the high half of a product, SSE's
-#            multiply-adds and register copies: each line must be what the same source prints built for this
-#            machine (fixtures/loops/expected.txt), the lifted C must hold a loop that keeps its flags, and the
+#            multiply-adds and register copies, the masks of comparisons with zero: each line must be what the same source
+#            prints built for this machine (fixtures/loops/expected.txt), also with the compiler flag the recipes of
+#            large programs name; the lifted C must hold a loop that keeps its flags, and the
 #            lifter must say a loop with a call inside counts its rounds
 #   insn     tools/proofs/x86/native.sh: 2,909 instruction forms (tools/proofs/x86/gen.py: 1,506 integer ones,
 #            1,403 of SSE to SSE4.2, AVX, AVX2 and FMA: moves, bitwise, float arithmetic, compares, conversions, also
@@ -1333,6 +1334,11 @@ loops() {
     SW_STRICT=1 timeout 300 node web/run-node.mjs $d/wasm$w/app.wasm $exe > $d/got$w.txt 2>&1
     if grep -v "^$other:" fixtures/loops/expected.txt | cmp -s - $d/got$w.txt; then echo "$w-bit: $(wc -l < $d/got$w.txt) lines equal the native build's"
     else echo "$w-bit: differs from the native build (< ours, > native):"; grep -v "^$other:" fixtures/loops/expected.txt | diff $d/got$w.txt - | head -12; ok=1; fi
+    # again with the flag the recipes of large programs give the compiler, which then takes other ways (recipes/*/recipe.toml, opt)
+    OPT="-O2 -mllvm -enable-gvn-memdep=false" tools/build-app.sh $exe $d/opt$w > $d/opt$w.build.log 2>&1 || { echo "$w-bit, the recipes' flag: build failed ($d/opt$w.build.log)"; return 1; }
+    SW_STRICT=1 timeout 300 node web/run-node.mjs $d/opt$w/app.wasm $exe > $d/got-opt$w.txt 2>&1
+    if grep -v "^$other:" fixtures/loops/expected.txt | cmp -s - $d/got-opt$w.txt; then echo "$w-bit, the recipes' flag: the same"
+    else echo "$w-bit, the recipes' flag: differs from the native build (< ours, > native):"; grep -v "^$other:" fixtures/loops/expected.txt | diff $d/got-opt$w.txt - | head -12; ok=1; fi
   done
   return $ok
 }
