@@ -50,6 +50,7 @@ enum { K_DEVICE, K_CONTEXT, K_BUFFER, K_TEX1D, K_TEX2D, K_TEX3D, K_SRV, K_RTV, K
 typedef struct D11 { gptr vtbl; u32 magic, kind; s32 refs; u32 id; } D11;
 typedef struct Res {
   D11 o; u32 dim, format, width, height, depth, mips, samples, usage, bind, cpu, misc, stride; // dim: 0 buffer, 1, 2, 3
+  u32 late_b, late_at;                                     // a buffer the CPU reads: the batch whose copy used it last (0: none, or something else used it since), and that batch's words up to the copy
   u64 mem; u32 bytes, slot_bytes, slots, cur; u32 *busy;   // a buffer: `slots` copies of `bytes` in guest memory (0: none yet); busy: the batch that last used a slot
   u8 *held;                                                // ... and a slot's: the GPU wrote it, and its bytes are not in guest memory (gpu_wrote)
   u32 cleared;                                             // ... and the batch that last cleared a view of the current slot (clear_uav; 0: none): until it has run, guest memory has the bytes before
@@ -67,7 +68,7 @@ typedef struct { D11 o; Res *res; u32 w[8]; u32 format, dim; u64 first, count; }
 typedef struct { D11 o; u8 *code; u32 size, pso, n_t, n_s, told, prim; } Shader; // pso: a compute shader's pipeline state, once made; prim: a geometry shader's input primitive (3: triangles); told: the calls a skipped draw with it was said for (a geometry shader, a vertex shader of patches); n_t, n_s: its highest t and s register + 1
 typedef struct { D11 o; u8 *elems; u32 n, bytes; } Layout;                            // D3D11_INPUT_ELEMENT_DESCs, names copied (bytes: theirs)
 typedef struct { D11 o; u8 desc[328]; } State;                                       // the D3D12 form of a blend, rasterizer or depth state; a sampler's descriptor
-typedef struct Query { D11 o; u32 type, misc, done; u64 t; struct Res *buf; } Query; // done: the batch of its End; t: a timestamp's time, when it is the CPU's; buf: an occlusion count's, or the GPU's time
+typedef struct Query { D11 o; u32 type, misc, done, at; u64 t; struct Res *buf; } Query; // done: the batch of its End, at: that batch's words up to it (~0u: all of them); t: a timestamp's time, when it is the CPU's; buf: an occlusion count's, or the GPU's time
 
 // (SW_D3D11_STATS) guest memory by kind, now: buffers' own by usage (default, immutable, dynamic, staging) and their
 // slots' bytes, constant buffers' initial data kept until their first slot, shaders' bytecode, input layouts,
@@ -170,7 +171,7 @@ typedef struct {
 typedef struct { D11 o; u32 flags; Rec rec; } CmdList;
 typedef struct {
   D11 o;
-  Words words; u32 batch, done, settled; u32 batch_head[4096];   // done: the last batch known run; settled: the last whose counts are known written
+  Words words; u32 batch, done, settled; u32 batch_head[4096], batch_at[4096];   // done: the last batch known run; settled: the last whose counts are known written; batch_head, batch_at: the ring's place after a batch's record, and of its first word
   Stage st[STAGES], cs; View *cs_uav[64]; u32 n_cs_uav;
   struct { Res *buf; u32 stride, offset; } vb[32]; u32 n_vb; Res *ib; u32 ib_format, ib_offset;
   Layout *il; u32 topology; State *blend, *rast, *depth; float blend_factor[4]; u32 sample_mask, stencil_ref;
@@ -202,20 +203,32 @@ static int batch_busy(Ctx *x, u32 b) {
   if (!ring_passed(x->batch_head[b & 4095])) return 1;
   x->done = b; return 0;
 }
-// A query's answer is there when the batch of its End and all before it are settled: counts are read back from the GPU
-// after the batch has run. Every kind of query waits for that, so none is answered before one that ended earlier
-static int answer_due(Ctx *x, u32 b) {
+// A query's answer is there when the words of its batch up to its End, and all the batches before, are settled: counts
+// are read back from the GPU after their work has run. Every kind of query waits for that, so none is answered before
+// one that ended earlier. A back end that sends a long batch in parts says how far the parts' answers are written by a
+// place inside the batch's record (GPU_H_SETTLED): what a batch asks early is there before its last part has run. (It
+// was there only with the whole batch. Gothic 1 Remake asks for 880 counts a quarter into a frame's batch and waits
+// for them at the start of its next frame: it waited for the rest of the frame's work as well.)
+// An event query is the one kind that waits for all of its batch (Context_End): a program takes it as a fence, and
+// once it is done writes the buffers used before it without waiting (Map with D3D11_MAP_FLAG_DO_NOT_WAIT), which goes
+// by the batch being read (slot_busy). So in a batch sent in parts a count ended after an event can be there before it
+// k: the batch's words up to the answer's record and with it; ~0u: all of them
+static u32 answer_at(Ctx *x, u32 b, u32 k) { return k == ~0u ? x->batch_head[b & 4095] : x->batch_at[b & 4095] + 4 * k; }   // (the ring's place that is settled then; b: a batch sent)
+static int answer_due(Ctx *x, u32 b, u32 k) {
   if (!b || !x) return 0;
   if (b == x->batch) return 1;
   if ((s32)(b - x->settled) <= 0) return 0;
-  if (!ring_settled(x->batch_head[b & 4095])) return 1;
-  x->settled = b; return 0;
+  if (ring_settled(x->batch_head[b & 4095])) { x->settled = b; return 0; }
+  return k == ~0u || !ring_settled(answer_at(x, b, k));
 }
 static void send_ended(void);
 static void ctx_flush(Ctx *x) {
   if (x && x->words.n) {
     words_send(x->words.w, x->words.n);
     x->batch_head[x->batch & 4095] = __atomic_load_n(&ring[GPU_H_HEAD], __ATOMIC_ACQUIRE);
+    // (the record ends with the batch's words. Another thread's record between the two calls makes both places later:
+    // an answer is then asked for later, never sooner)
+    x->batch_at[x->batch & 4095] = x->batch_head[x->batch & 4095] - 4 * x->words.n;
     __atomic_fetch_add(&ring[GPU_H_SUBMITTED], 1, __ATOMIC_RELAXED);
     x->batch++; x->words.n = 0; x->fresh = 1;
     while (x->settled + 1 < x->batch && ring_settled(x->batch_head[(x->settled + 1) & 4095])) x->settled++;
@@ -234,15 +247,21 @@ static u32 *emit(Ctx *x, u32 op, u32 n) { return words_emit(&x->words, op, n); }
 static int read_late(Res *r) { return r->dim == 0 && r->usage == 3 && r->cpu & 0x20000; }
 // the batch that used the slot last (0: none). One with no words yet is never sent: the one before it, then
 static u32 slot_batch(Ctx *x, Res *r, u32 k) { u32 b = r->busy[k]; return x && b == x->batch && !x->words.n ? b - 1 : b; }
-static int slot_busy(Ctx *x, Res *r, u32 k) { u32 b = slot_batch(x, r, k); return read_late(r) ? answer_due(x, b) : batch_busy(x, b); }
-// waits for that batch, and for no later one
-static void slot_wait(Ctx *x, Res *r, u32 k) {
+static int slot_busy(Ctx *x, Res *r, u32 k) { u32 b = slot_batch(x, r, k); return read_late(r) ? answer_due(x, b, ~0u) : batch_busy(x, b); }
+// ... to read it only. What a copy wrote to a buffer the CPU reads is there once the batch's words up to that copy are
+// settled, as a query's count is: late_use() after the copy's record keeps them. Any other use of the buffer since
+// (use_buffer) leaves all of its batch to wait for
+static void late_use(Ctx *x, Res *r) { if (r && read_late(r)) { r->late_b = x->batch; r->late_at = x->words.n; } }
+static u32 slot_words(Res *r, u32 b) { return r->late_b == b ? r->late_at : ~0u; }
+static int slot_due(Ctx *x, Res *r, u32 k) { u32 b = slot_batch(x, r, k); return read_late(r) ? answer_due(x, b, slot_words(r, b)) : batch_busy(x, b); }
+// waits for that batch, and for no later one (read: for what a read of the slot needs of it, slot_due)
+static void slot_wait(Ctx *x, Res *r, u32 k, int read) {
   if (slot_batch(x, r, k) == x->batch) ctx_flush(x);
-  if (!slot_busy(x, r, k)) return;
-  waits++; u32 at = x->batch_head[slot_batch(x, r, k) & 4095];
-  while (slot_busy(x, r, k)) if (read_late(r)) rt_gpu_wait_settled(at); else rt_gpu_wait_read(at);
+  if (!(read ? slot_due(x, r, k) : slot_busy(x, r, k))) return;
+  waits++; u32 b = slot_batch(x, r, k), at = answer_at(x, b, read ? slot_words(r, b) : ~0u);
+  while (read ? slot_due(x, r, k) : slot_busy(x, r, k)) if (read_late(r)) rt_gpu_wait_settled(at); else rt_gpu_wait_read(at);
 }
-static void wait_write(Ctx *x, Res *r, u32 k) { write_waits++; slot_wait(x, r, k); }   // (to write the buffer's slot k)
+static void wait_write(Ctx *x, Res *r, u32 k) { write_waits++; slot_wait(x, r, k, 0); }   // (to write the buffer's slot k)
 
 // ---- references, and the end of objects ----
 typedef struct Dead { void *p; u32 frame; struct Dead *next; } Dead;
@@ -1242,7 +1261,7 @@ static u64 sampler_table(Ctx *x, Stage *st) {
   return (uptr)t;
 }
 static int cbs_moved(Stage *st, View **uav, u32 uavs) { for (u32 i = 0; i < 14; i++) if ((st->cb[i] ? slot_va(st->cb[i]) : 0) != st->cb_va[i]) return 1; return slots_sig(st, uav, uavs) != st->slots_sig; }
-static void use_buffer(Ctx *x, Res *r) { if (r && r->dim == 0) r->busy[r->cur] = x->batch; else if (r) r->last = x->batch; }
+static void use_buffer(Ctx *x, Res *r) { if (r && r->dim == 0) { r->busy[r->cur] = x->batch; if (r->late_b) r->late_b = 0; } else if (r) r->last = x->batch; }
 // What the GPU writes to a buffer the app cannot read (GPU_RESOURCE_WRITE_ONLY) stays on the GPU: the back end holds
 // those bytes, and guest memory has them no more. gpu_wrote(): the GPU writes the buffer's current slot.
 static void gpu_wrote(Res *r) { if (r && r->dim == 0 && r->held && write_only(r)) r->held[r->cur] = 1; }
@@ -1642,7 +1661,7 @@ IMP(d3d11, Context_CopyResource) { // (dst, src)
     u32 *p = emit(x, GPU_L_COPY_BUFFER, 8);
     p[0] = gpu_id(d); p[1] = (u32)a; p[2] = (u32)(a >> 32); p[3] = gpu_id(s); p[4] = (u32)b; p[5] = (u32)(b >> 32); p[6] = (u32)n; p[7] = 0;
   } else { u32 *p = emit(x, GPU_L_COPY_RESOURCE, 2); p[0] = d->o.id; p[1] = s->o.id; }
-  use_buffer(x, d); use_buffer(x, s);
+  use_buffer(x, d); use_buffer(x, s); late_use(x, d); late_use(x, s);
   copied_into(x, d, -1);
 }
 // (dst, dst subresource, x, y, z, src, src subresource, box)
@@ -1660,7 +1679,7 @@ IMP(d3d11, Context_CopySubresourceRegion) {
     p[13] = s->o.id; p[14] = 0; p[15] = (u32)ARG(7);
     if (box) { p[23] = 1; for (int i = 0; i < 6; i++) p[24 + i] = M32(box + 4 * i); }
   }
-  use_buffer(x, d); use_buffer(x, s);
+  use_buffer(x, d); use_buffer(x, s); late_use(x, d); late_use(x, s);
   if (d->dim) copied_into(x, d, (int)(u32)ARG(2));
 }
 IMP(d3d11, Context_CopySubresourceRegion1) { imp_d3d11_Context_CopySubresourceRegion(c); }
@@ -1794,12 +1813,12 @@ IMP(d3d11, Context_Map) {
       if (type == 4) { if (slot_busy(x, r, r->cur)) wait_write(x, r, r->cur); }
       else if (type != 1 && r->held && r->held[r->cur]) buffer_home(x, r, 0, r->bytes, 1);   // (it writes some bytes, which ones is not known: all of them are in guest memory first)
       else if (type != 5) { // the GPU's writes are there, its reads done: those of the batch that used the buffer last, and of no later one
-        int due = slot_busy(x, r, r->cur), no_wait = (ARG(4) & 0x100000) != 0;   // D3D11_MAP_FLAG_DO_NOT_WAIT
+        int rd = type == 1, due = rd ? slot_due(x, r, r->cur) : slot_busy(x, r, r->cur), no_wait = (ARG(4) & 0x100000) != 0;   // D3D11_MAP_FLAG_DO_NOT_WAIT
         if (type != 2) count_read(r, no_wait, due);
         if (due && no_wait) { ctx_flush(x); rt_clock_host_busy(); RET(DXGI_ERROR_WAS_STILL_DRAWING); return; }
         if (due) {
           double from = stats_on && type != 2 ? host_now_us() : 0;
-          slot_wait(x, r, r->cur);
+          slot_wait(x, r, r->cur, rd);
           if (from) reads.waited += host_now_us() - from;
         }
       }
@@ -1849,13 +1868,14 @@ IMP(d3d11, Context_End) {
   // done with the batch that holds its End. A batch with no words is never sent (ctx_flush), so a query ended on
   // one (a fence: an event query with nothing drawn since the last flush) waits for what was sent before it;
   // otherwise GetData would answer S_FALSE for ever (ezEngine's fence did, polling it in a loop)
-  q->done = x->words.n ? x->batch : x->batch - 1;
+  // (an event waits for all of its batch: see answer_at)
+  q->done = x->words.n ? x->batch : x->batch - 1; q->at = x->words.n && q->type != 0 ? x->words.n : ~0u;
 }
 IMP(d3d11, Context_GetData) { // (query, data, size, flags): D3D11_ASYNC_GETDATA_DONOTFLUSH is 1
   CTX; Query *q = (Query *)obj(ARG(1)); u64 d = ARG(2); u32 n = (u32)ARG(3);
   if (!q) { RET(E_INVALIDARG); return; }
   // not done: on a virtual clock the thread that asks again in a loop waits for the host, not for time (process.c)
-  if (answer_due(x, q->done)) { if (q->done == x->batch && !(ARG(4) & 1)) ctx_flush(x); rt_clock_host_busy(); RET(S_FALSE); return; }
+  if (answer_due(x, q->done, q->at)) { if (q->done == x->batch && !(ARG(4) & 1)) ctx_flush(x); rt_clock_host_busy(); RET(S_FALSE); return; }
   if (d && n) {
     memset((void *)GP(d), 0, n);
     u64 count = q->buf ? *(u64 *)(uptr)q->buf->mem : 0;
