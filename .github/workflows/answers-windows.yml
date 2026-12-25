@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # The oracle of the lines fixtures/win64api and fixtures/ucrt have for what a program with libuv in it or an older one asks
-# for. The programs, built on Linux for 32 and for 64 bits as tests/run.sh builds them, are run on Windows itself, and
+# for, and of those of fixtures/win32sdl that do not depend on the PC. The programs, built on Linux for 32 and for 64 bits as tests/run.sh builds them, are run on Windows itself, and
 # those lines there must be the ones our own runs are compared with. Runs when the fixtures or this file change; no game
 # file, no SDK.
 name: answers on Windows
 on:
   pull_request:
-    paths: ['fixtures/win64api/**', 'fixtures/ucrt/**', '.github/workflows/answers-windows.yml']
+    paths: ['fixtures/win64api/**', 'fixtures/ucrt/**', 'fixtures/win32sdl/**', '.github/workflows/answers-windows.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,7 +20,7 @@ jobs:
       - name: llvm-mingw (packaging/toolchain.lock's, fetched; this runs only when the fixtures change)
         run: tools/setup-toolchain.sh mingw
       - name: the fixtures' build.sh
-        run: fixtures/win64api/build.sh out/exe && fixtures/ucrt/build.sh out/exe
+        run: fixtures/win64api/build.sh out/exe && fixtures/ucrt/build.sh out/exe && fixtures/win32sdl/build.sh out/exe
       - uses: actions/upload-artifact@v4
         with: { name: answers-exe, path: "out/exe/*.exe", retention-days: 7 }
   windows:
@@ -49,4 +49,10 @@ jobs:
               if [ -s $t.txt ] && diff $t.got $t.txt; then echo "ok    $t, $w bits: the expected lines on Windows"; else echo "FAIL  $t, $w bits: Windows (<) against the expected (>)"; fail=1; fi
             done
           done
+          # win32sdl: pixels in and out, icons, a class, .ini files, the C runtime, UUIDs, shared memory, the maths with SSE2
+          same='^(  with a wrong size|GetDIBits|CreateIconIndirect|LoadImageW|GetClassInfoW|TrackMouseEvent|MapVirtualKeyW|an \.ini file|_sopen_s|_findfirst64i32|_strupr|UuidToStringA|OpenFileMappingW|SSE2 maths|  [0-9])'
+          tr -d '\r' < fixtures/win32sdl/expected.txt | grep -E "$same" > sdl.txt
+          exe/win32sdl.exe > sdl.all || echo "win32sdl: exit status $?"; tr -d '\r' < sdl.all | grep -E "$same" > sdl.got || true
+          if [ -s sdl.txt ] && diff sdl.got sdl.txt; then echo "ok    win32sdl: $(wc -l < sdl.txt) lines on Windows"; else echo "FAIL  win32sdl: Windows (<) against the expected (>)"; fail=1; fi
+          echo "win32sdl, all of it on this PC:"; cat sdl.all
           exit $fail

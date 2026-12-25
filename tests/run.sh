@@ -216,7 +216,8 @@
 #            frame (docs/shadow-warrior.md): display modes, cursors and icons from bits, a window's class and title,
 #            .ini files, a UUID as text, the C runtime's descriptors and searches, the maths Visual C++ calls with SSE2
 #            registers, a window with OpenGL that changes its size. What it prints in Node, strict, must be
-#            fixtures/win32sdl/expected.txt (Windows' documented answers, checked by hand)
+#            fixtures/win32sdl/expected.txt (Windows' documented answers, checked by hand; the lines that do not depend on
+#            the PC are compared with Windows' own: .github/workflows/answers-windows.yml)
 #   win64api fixtures/win64api, a 64-bit program (llvm-mingw) that calls the Windows functions Rise of the Tomb
 #            Raider's start needed (docs/rise-of-the-tomb-raider.md): the version of Windows wherever it is told
 #            (GetVersionEx, GetVersion, RtlGetVersion, the PEB, VerifyVersionInfo in both forms, and the registry values the base
@@ -562,7 +563,8 @@
 #   belowroot  tests/below-root.sh: a Windows program that lies below its game's root folder and reads the folders
 #            beside it by names that climb there, run from that folder without an image (SW_ROOT), on
 #            fixtures/below-root: in Node twice (what it kept is found again), at another place on the drive and as an
-#            image with SW_CWD; and in headless Chrome twice, when it is there
+#            image whose recipe takes folders by their names and a file out of an archive that is an input of its own,
+#            and says the folder the program starts in; and in headless Chrome, twice and the image, when it is there
 #   filewaits  tests/file-waits.sh: an app's threads use files while one thread's read waits for the disk or the server,
 #            600 ms each time: no other call waits for it, four reads by one handle go on together, and a file closed,
 #            renamed, deleted or written while it is read is read well; in Node and, with Chrome, in the page
