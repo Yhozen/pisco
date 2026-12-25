@@ -640,7 +640,8 @@
 #            back and a ResizeBuffers while answers are due, a count and a copy in the first part of a batch sent in
 #            parts (there before the last part's; an event there done only with the whole batch). Strict in Node, the
 #            null back end answering 0, 5 and 40 ms late (SW_GPU_COUNTS): the lines of
-#            fixtures/d3d11-queries/expected.txt, at most 16 answers owed at once.
+#            fixtures/d3d11-queries/expected.txt, at most 16 answers owed at once. A loop that asks until the answer is
+#            there asks 20,000 times at most (the thread sleeps between the asks), and asks made once each or 10 us apart never sleep.
 #            And buffers read back (reads.c, expected-reads.txt), whose bytes come so late too: mapped at once, frames
 #            later, copied into twice, without waiting, written by the CPU or let go meanwhile
 #   d3d11queriesgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host), with its read backs held so that

@@ -68,7 +68,7 @@ typedef struct { D11 o; Res *res; u32 w[8]; u32 format, dim; u64 first, count; }
 typedef struct { D11 o; u8 *code; u32 size, pso, n_t, n_s, told, prim; } Shader; // pso: a compute shader's pipeline state, once made; prim: a geometry shader's input primitive (3: triangles); told: the calls a skipped draw with it was said for (a geometry shader, a vertex shader of patches); n_t, n_s: its highest t and s register + 1
 typedef struct { D11 o; u8 *elems; u32 n, bytes; } Layout;                            // D3D11_INPUT_ELEMENT_DESCs, names copied (bytes: theirs)
 typedef struct State { D11 o; u8 desc[328]; struct State *next; } State;             // the D3D12 form of a blend, rasterizer or depth state; a sampler's descriptor; next: in its list of the states alive (state_made)
-typedef struct Query { D11 o; u32 type, misc, done, at; u64 t; struct Res *buf; } Query; // done: the batch of its End, at: that batch's words up to it (~0u: all of them); t: a timestamp's time, when it is the CPU's; buf: an occlusion count's, or the GPU's time
+typedef struct Query { D11 o; u32 type, misc, done, at; u64 t; struct Res *buf; GpuAsks asks; } Query; // done: the batch of its End, at: that batch's words up to it (~0u: all of them); t: a timestamp's time, when it is the CPU's; buf: an occlusion count's, or the GPU's time; asks: GetData's before the answer
 
 // (SW_D3D11_STATS) guest memory by kind, now: buffers' own by usage (default, immutable, dynamic, staging) and their
 // slots' bytes, constant buffers' initial data kept until their first slot, shaders' bytecode, input layouts,
@@ -1907,13 +1907,22 @@ IMP(d3d11, Context_End) {
   // one (a fence: an event query with nothing drawn since the last flush) waits for what was sent before it;
   // otherwise GetData would answer S_FALSE for ever (ezEngine's fence did, polling it in a loop)
   // (an event waits for all of its batch: see answer_at)
-  q->done = x->words.n ? x->batch : x->batch - 1; q->at = x->words.n && q->type != 0 ? x->words.n : ~0u;
+  q->done = x->words.n ? x->batch : x->batch - 1; q->at = x->words.n && q->type != 0 ? x->words.n : ~0u; q->asks = (GpuAsks){0};
 }
+static u64 early_asks, ask_sleeps;   // (SW_D3D11_STATS) GetData before the answer was there; those that slept for it
 IMP(d3d11, Context_GetData) { // (query, data, size, flags): D3D11_ASYNC_GETDATA_DONOTFLUSH is 1
   CTX; Query *q = (Query *)obj(ARG(1)); u64 d = ARG(2); u32 n = (u32)ARG(3);
   if (!q) { RET(E_INVALIDARG); return; }
   // not done: on a virtual clock the thread that asks again in a loop waits for the host, not for time (process.c)
-  if (answer_due(x, q->done, q->at)) { if (q->done == x->batch && !(ARG(4) & 1)) ctx_flush(x); rt_clock_host_busy(); RET(S_FALSE); return; }
+  if (answer_due(x, q->done, q->at)) {
+    if (q->done == x->batch && !(ARG(4) & 1)) ctx_flush(x);
+    rt_clock_host_busy(); early_asks++;
+    // (a loop that only asks sleeps here. In a batch not sent, with DONOTFLUSH, nothing is on its way to sleep for)
+    if (q->done == x->batch || !rt_gpu_asked_again(&q->asks, answer_at(x, q->done, q->at))) { RET(S_FALSE); return; }
+    ask_sleeps++;
+    if (answer_due(x, q->done, q->at)) { RET(S_FALSE); return; }
+  }
+  q->asks = (GpuAsks){0};
   if (d && n) {
     memset((void *)GP(d), 0, n);
     u64 count = q->buf ? *(u64 *)(uptr)q->buf->mem : 0;
@@ -1962,6 +1971,7 @@ static void stats_line(void) {
          "%.1f a frame in the last %u frames, %llu in the most", (unsigned long long)dvb.made, (unsigned long long)dvb.again, (unsigned long long)w,
          (unsigned long long)dvb.maps[0], (unsigned long long)dvb.maps[1], window ? (double)(w - dvb.window_at) / window : 0.0, window, (unsigned long long)dvb.most);
   if (frames % 1000 == 0) dvb.window_at = w;
+  if (early_asks) rt_log("d3d11: queries: asked %llu times before the answer was there, slept %llu times for it", (unsigned long long)early_asks, (unsigned long long)ask_sleeps);
   u64 n = reads.age[0] + reads.age[1] + reads.age[2] + reads.age[3] + reads.age[4];
   if (n + reads.never + reads.no_wait)
     rt_log("d3d11: buffers mapped to read: %llu, of a copy of the same frame %llu, 1 frame before %llu, 2 %llu, 3 %llu, more %llu, never copied into %llu; %.2f ms from the copy to the Map, %.2f ms waited, on average; "
