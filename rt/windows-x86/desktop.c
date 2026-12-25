@@ -97,10 +97,6 @@ IMP(user32, CopyImage) {
 IMP(user32, FlashWindowEx) { RET(1); }   // (FLASHWINFO *): there is no caption to flash; the window is the active one
 
 // ---- rectangles ----
-IMP(user32, PtInRect) { // (RECT *, POINT by value)
-  u64 r = ARG(0); s32 x = (s32)ARG(1), y = (s32)ARG(2);
-  RET(r && x >= (s32)M32(r) && x < (s32)M32(r + 8) && y >= (s32)M32(r + 4) && y < (s32)M32(r + 12));
-}
 IMP(user32, IntersectRect) { // (RECT *out, RECT *a, RECT *b): what both cover; all zero and FALSE when they share nothing
   u64 o = ARG(0), a = ARG(1), b = ARG(2); s32 r[4]; if (!o || !a || !b) { RET(0); return; }
   for (int i = 0; i < 4; i++) { s32 p = (s32)M32(a + 4 * i), q = (s32)M32(b + 4 * i); r[i] = i < 2 ? (p > q ? p : q) : (p < q ? p : q); }

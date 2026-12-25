@@ -187,6 +187,9 @@ static void times_and_names(void) {
   u32 data[9]; ok = GetFileAttributesExA(p, 0, data); P("GetFileAttributesExA of it: %d, a folder %d\n", ok, data[0] == 0x10);
   SetLastError(0); ok = GetFileAttributesExA("C:\\no such file", 0, data); P("GetFileAttributesExA of nothing: %d error %u\n", ok, GetLastError());
   u8 fd[320]; void *h = FindFirstFileExA("C:\\Documents and Settings\\player\\Applic*", 0, fd, 0, 0, 0); P("FindFirstFileExA finds it by a pattern: %d, a folder %d\n", h != (void *)-1, h != (void *)-1 && (*(u32 *)fd & 0x10) != 0); if (h != (void *)-1) FindClose(h);
+  // the folder the program is in, looked for by its name (Thief Gold does for each folder of its resource path)
+  char own[260]; u32 cut = GetModuleFileNameA(0, own, 260); while (cut && own[cut] != '\\') cut--; own[cut] = 0;
+  h = FindFirstFileExA(own, 0, fd, 0, 0, 0); P("FindFirstFileExA finds the program's own folder: %d, a folder %d\n", h != (void *)-1, h != (void *)-1 && (*(u32 *)fd & 0x10) != 0); if (h != (void *)-1) FindClose(h);
   P("GetDriveTypeW C: %u\n", GetDriveTypeW(L"C:\\"));
   u8 g[16], g2[16]; hr = CLSIDFromString(L"{BF798031-483A-4DA2-AA99-5D64ED369700}", g);
   P("CLSIDFromString 0x%08x: %02x%02x%02x%02x %02x%02x %02x%02x %02x%02x...%02x\n", (u32)hr, g[0], g[1], g[2], g[3], g[4], g[5], g[6], g[7], g[8], g[9], g[15]);
@@ -489,7 +492,21 @@ static void files(void) {
   P("ReadFile at the end: %d error %u, %u bytes\n", ok, e, n); CloseHandle(f); DeleteFileA("at.bin");
 }
 
+// Code that writes over its own instructions: a displacement, an immediate and a shift's count are placeholders until
+// written, by an instruction with a fixed address (Thief Gold's texture mappers do this for each surface)
+__asm__(".intel_syntax noprefix\n.text\n.p2align 4\n"
+  "_span: mov eax, [esp+4]\nmov ecx, eax\n"
+  "and ecx, 0x7eadbeef\n9: .set and_end, 9b\nshr ecx, 31\n9: .set shr_end, 9b\nmovzx eax, byte ptr [ecx+0x7eadbeef]\n9: .set load_end, 9b\nret\n"
+  "_span_set: mov eax, [esp+4]\nmov dword ptr [and_end-4], eax\nmov al, [esp+8]\nmov byte ptr [shr_end-1], al\nmov eax, [esp+12]\nmov dword ptr [load_end-4], eax\nret\n"
+  ".att_syntax\n");
+int span(u32); void span_set(u32 mask, u32 shift, const char *from); W32(int) VirtualProtect(void *, u32, u32, u32 *);
+static void own_code(void) {
+  u32 was; VirtualProtect((void *)span, 64, 0x40, &was); static const char a[] = "0123456789abcdef", b[] = "ABCDEFGH";
+  span_set(0xF00, 8, a); int x = span(0x12345678), y = span(0xFFFFFFFF); span_set(0x70, 4, b);
+  P("code written over: %c %c, and again %c %c\n", x, y, span(0x12345678), span(0));
+}
+
 void start(void) {
-  version(); strings(); times_and_names(); paths(); resource(); windows(); bitmaps(); video_memory(); input(); heaps(); files(); regions(); threads(); ucrt(); galaxy();
+  version(); strings(); times_and_names(); paths(); resource(); windows(); bitmaps(); video_memory(); input(); heaps(); files(); regions(); threads(); ucrt(); galaxy(); own_code();
   ExitProcess(0);
 }

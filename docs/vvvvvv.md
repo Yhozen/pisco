@@ -27,7 +27,9 @@ target/release/pisco open out/images/vvvvvv
 ## What it asked for
 
 The game itself draws, reads files and mixes its sound; nearly all it asks of Windows, SDL 2 asks. 74 of the imports
-were missing. They are in `rt/windows-x86/desktop.c`, `user32.c`, `gdi32.c`, and:
+were missing when the port began. Shadow Warrior's port ([shadow-warrior.md](shadow-warrior.md), SDL 2 too) and Thief
+Gold's brought about 40 of the same at the same time, and one copy of each is kept. They are in
+`rt/windows-x86/desktop.c`, `user32.c`, `gdi32.c`, and:
 
 - **The keyboard and the screen.** The layout as `MapVirtualKeyW` and `ToUnicode` tell it, the monitor and its modes
   with wide names, the screen's pixel format as `GetDIBits` describes it.
@@ -42,8 +44,8 @@ were missing. They are in `rt/windows-x86/desktop.c`, `user32.c`, `gdi32.c`, and
 `fixtures/desktop32` asks the same things in 27 lines, and the runtime answers as Wine 11.22 does, but for two answers
 that are Microsoft's documented ones (`tests/run.sh desktop32`).
 
-Seven imports have no answer: `BitBlt`, `CombineRgn`, `CreateRectRgn`, `SetWindowRgn`, `SetLayeredWindowAttributes`,
-`DrawTextW`, `GetTextExtentPoint32A`. SDL uses them for drawing without a GPU, shaped windows and its message box. No
+Five imports have no answer: `CombineRgn`, `CreateRectRgn`, `SetLayeredWindowAttributes`, `DrawTextW`,
+`GetTextExtentPoint32A`. SDL uses them for drawing without a GPU, shaped windows and its message box. No
 run has reached one: the `play` session passes with `SW_STRICT=1`, which stops at the first.
 
 ## Against Wine

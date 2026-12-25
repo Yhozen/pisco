@@ -315,6 +315,9 @@ enum { CPU_FPU = 1, CPU_TSC = 2, CPU_CX8 = 4, CPU_CMOV = 8, CPU_MMX = 0x10, CPU_
 extern const unsigned rt_cpu_features;
 extern const int rt_heap_fill;   // [quirks] heap_fill, or -1
 extern const int rt_pool_work_first;   // [quirks] pool_work_first: milliseconds, 0 without the quirk
+extern const int rt_one_processor;     // [quirks] one_processor: 1: the app's code runs in one thread at a time (process.c)
+int rt_turn_enter(void);               // for a caller of the app's code other than rt_guest_call: the turn is this thread's; whether it took it
+void rt_turn_leave(int took);          // and after the code returned
 extern const int rt_display_hz, rt_vsync_forced;   // run.display's refresh (60 when not said); [quirks] vsync = "forced": 1
 extern const int rt_processors;                      // cpu.processors: the processors the system reports (1 when not said)
 extern const int rt_display_w, rt_display_h;       // run.display's size: the display's largest mode (0 x 0 when not said)

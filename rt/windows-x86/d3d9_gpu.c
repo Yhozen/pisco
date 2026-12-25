@@ -278,10 +278,26 @@ int d3d9_gpu_read(Surface9 *s, u8 *dst, u32 pitch) {
   rec(GPU_R_READ_TEXTURE, w, 8); rt_gpu_drain(); stat.readbacks++;
   return 1;
 }
+static void end_pass(void);
+// A rectangle of a target's bytes the app changed (a locked DirectDraw surface), sent in order with what was drawn.
+// The bytes outside it are not what the GPU has: `dirty` stays as it is, or the next draw would send them all
+void d3d9_gpu_write(Surface9 *s, const Rect9 *r) {
+  u32 mip, id = target(s, &mip), bpp = d3d9_format(s->desc.format)->bytes, w = (u32)(r->right - r->left), pitch = w * bpp, most = (4u << 20) / pitch;
+  if (!id) return;
+  for (u32 y = (u32)r->top; y < (u32)r->bottom;) {
+    u32 n = (u32)r->bottom - y < most ? (u32)r->bottom - y : most;
+    u8 *p = rt_gpu_rec_begin(GPU_R_WRITE_TEXTURE, 36 + n * pitch); u32 *k = (u32 *)p;
+    k[0] = id; k[1] = mip; k[2] = (u32)r->left; k[3] = y; k[4] = 0; k[5] = w; k[6] = n; k[7] = 1; k[8] = pitch;
+    for (u32 i = 0; i < n; i++) memcpy(p + 36 + i * pitch, s->bits + (size_t)(y + i) * s->pitch + (size_t)r->left * bpp, pitch);
+    rt_gpu_rec_end_quiet(); stat.texture_writes++; stat.texture_bytes += n * pitch; y += n;
+  }
+  end_pass();
+}
 
 // ---- passes ----
 static struct { int open, stale; u32 color, mip, depth, color_format, depth_format, width, height; Surface9 *part; } pass;
 static struct { int sent; Viewport9 vp; Rect9 scissor; } view;
+static void end_pass(void) { pass.open = 0; view.sent = 0; }   // the next draw begins its own pass, and says its viewport again
 // The pass draws go to: the device's target and depth buffer. With `flags` (D3DCLEAR_*) it starts with a clear.
 // Direct3D 9 lets a depth buffer be larger than the target (its top left corner is used); WebGPU wants the two of
 // one size, so such a pair draws with a target-sized depth texture of the buffer's own. That is the same as long as
@@ -1062,7 +1078,7 @@ int d3d9_gpu_stretch(Surface9 *src, const Rect9 *from, Surface9 *dst, const Rect
   u32 st[SAMP_COUNT] = {0}; st[SAMP_ADDRESSU] = st[SAMP_ADDRESSV] = st[SAMP_ADDRESSW] = 3; st[SAMP_MAGFILTER] = st[SAMP_MINFILTER] = linear ? 2 : 1; st[SAMP_MIPFILTER] = 1;
   u32 samp = sampler(st);
   u32 p[10] = {did, dmip}; rec(GPU_R_PASS, p, 10); stat.passes++;
-  pass.open = 0; view.sent = 0;   // the next draw begins its own pass, and says its viewport again
+  end_pass();
   u32 x = (u32)to->left, y = (u32)to->top, w = (u32)(to->right - to->left), h = (u32)(to->bottom - to->top);
   u32 v[10] = {bits_of((float)x), bits_of((float)y), bits_of((float)w), bits_of((float)h), bits_of(0.0f), bits_of(1.0f), x, y, w, h}; rec(GPU_R_VIEWPORT, v, 10);
   u32 dr[GPU_DRAW_WORDS + 3 + 8] = {id, 0, 4, 1, 0, 0, 0, 0, 0, 0, 3, 32, 0, sid, samp}; float sw = (float)src->desc.width, sh = (float)src->desc.height;
@@ -1074,8 +1090,8 @@ int d3d9_gpu_stretch(Surface9 *src, const Rect9 *from, Surface9 *dst, const Rect
 void d3d9_gpu_reset(void) { memset(&pass, 0, sizeof pass); memset(&view, 0, sizeof view); }
 
 // ---- the frame's end ----
-void d3d9_gpu_present(Device9 *d) {
-  u32 mip, id = target(d->back_buffer, &mip);
+void d3d9_gpu_present(Device9 *d, Surface9 *s) {
+  u32 mip, id = target(s, &mip);
   if (id) rt_gpu_present(id, d->frames, 1);
 }
 // a session's `shot` step (rt/input.c): the checkpoint line with the Direct3D calls since the last, and the frame

@@ -104,6 +104,14 @@ IMP(d3d9, IDirect3DSurface9_UnlockRect) { STAT(surface_UnlockRect); Surface9 *s 
 // ---- textures ----
 static u32 full_chain(u32 w, u32 h, u32 d) { u32 n = 1; while (w > 1 || h > 1 || d > 1) { w >>= 1; h >>= 1; d >>= 1; n++; } return n; }
 static u32 dim(u32 v, u32 level) { v >>= level; return v ? v : 1; }
+Texture9 *d3d9_texture_new(Device9 *d, u32 w, u32 h, u32 levels, u32 usage, u32 format, u32 pool) {
+  Texture9 *t = (Texture9 *)GP(com_new("d3d9", &IDirect3DTexture9_interface, sizeof(Texture9)));
+  d3d9_object_init(&t->o, K_TEXTURE, d, 0);
+  t->format = format; t->usage = usage; t->pool = pool; t->width = w; t->height = h; t->depth = 1; t->levels = levels; t->autogen_filter = 2; // D3DTEXF_LINEAR
+  t->surfaces = calloc(levels, sizeof *t->surfaces);
+  for (u32 i = 0; i < levels; i++) t->surfaces[i] = d3d9_surface_new(d, &t->o, i, dim(w, i), dim(h, i), format, usage, pool, 0, 0);
+  return t;
+}
 // CreateTexture(width, height, levels, usage, format, pool, IDirect3DTexture9 **, shared handle)
 IMP(d3d9, IDirect3DDevice9_CreateTexture) {
   STAT(device_CreateTexture); Device9 *d = DEV;
@@ -117,12 +125,7 @@ IMP(d3d9, IDirect3DDevice9_CreateTexture) {
   u32 chain = full_chain(w, h, 1);
   if (usage & USAGE_AUTOGENMIPMAP) { if (levels > 1) { RET(D3DERR_INVALIDCALL); return; } levels = 1; }
   if (!levels) levels = chain; if (levels > chain) { RET(D3DERR_INVALIDCALL); return; }
-  Texture9 *t = (Texture9 *)GP(com_new("d3d9", &IDirect3DTexture9_interface, sizeof(Texture9)));
-  d3d9_object_init(&t->o, K_TEXTURE, d, 0);
-  t->format = format; t->usage = usage; t->pool = pool; t->width = w; t->height = h; t->depth = 1; t->levels = levels; t->autogen_filter = 2; // D3DTEXF_LINEAR
-  t->surfaces = calloc(levels, sizeof *t->surfaces);
-  for (u32 i = 0; i < levels; i++) t->surfaces[i] = d3d9_surface_new(d, &t->o, i, dim(w, i), dim(h, i), format, usage, pool, 0, 0);
-  M32(out) = (u32)(uptr)t; RET(D3D_OK);
+  M32(out) = (u32)(uptr)d3d9_texture_new(d, w, h, levels, usage, format, pool); RET(D3D_OK);
 }
 #define TEX ((Texture9 *)GP(ARG(0)))
 IMP(d3d9, IDirect3DTexture9_QueryInterface) { STAT(texture_2d_QueryInterface); RET(query(c, SELF, IDirect3DTexture9_interface.iid, IID_IDirect3DBaseTexture9_text, IID_IDirect3DResource9_text)); }
