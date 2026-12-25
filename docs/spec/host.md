@@ -305,6 +305,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 |---|---|---|
 | `SW_ARGV0` | process | the first argument of the program an execve starts |
 | `SW_AUDIO_WAV` | debug | write what the mixer mixes to this WAV file |
+| `SW_BLASTER` | config | a DOS app: its sound card, a Sound Blaster 16 with these settings, from the config's `run.blaster`: the `BLASTER` line of the app's environment ([dos.md](platforms/dos.md#the-sound-card)). Not said: a Sound Blaster 2.0 at `A220 I5 D1` |
 | `SW_BREAK` | debug | with a lift traced by pc: the registers when the block at this address is entered |
 | `SW_BREAK_DUMP` | debug | with SW_BREAK: memory logged too, <hex address or register>[+/-<hex>],<bytes> |
 | `SW_BREAK_SKIP` | debug | with SW_BREAK: the first this many times the block is entered are not logged |
@@ -320,7 +321,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_DOS_DRIVER_LOG` | debug | a DOS app: each call into the HMI music driver (not volume changes), its arguments and what it returned (rt/dos/blob.c) |
 | `SW_DUMP_RAW` | debug | Node: every presented frame as packed RGBA, to this file |
 | `SW_ENVIRON` | process | the environment of the program an execve starts, its values separated by 0x1e |
-| `SW_EXE` | config | a Linux app: the path of its program from the drive's root (`run.exe`), which says the root is the image's drive; then each execve's. A Windows app: its exe's path on C: (`run.exe`), whose folder is the title's folder by its own name, and its command line's and modules' paths |
+| `SW_EXE` | config | a Linux app: the path of its program from the drive's root (`run.exe`), which says the root is the image's drive; then each execve's. A Windows app: its exe's path on C: (`run.exe`), whose folder is the title's folder by its own name, and its command line's and modules' paths. A DOS app: its program's path on C: (`run.exe`), whose folder is the app's folder (`C:\DAGGER` when not said) |
 | `SW_EXIT_FRAMES` | run | end the run after this many presents |
 | `SW_FDS` | process | the open descriptors an execve passes on |
 | `SW_FILES` | debug | every file the app opens |
@@ -338,7 +339,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_HLSL_CAPTURE` | debug | D3DCompile logs each source it has no shader for (pisco's warm-up uses it) |
 | `SW_INPUT` | test | a React Native app in Node: a file of input lines (`tap X Y`, `key CODE`, `text ...`) read as it grows |
 | `SW_KEYS` | run | a scripted keyboard: `[[ms, code, keyCode, down], ...]` on the virtual clock |
-| `SW_MAX_FRAMES` | run | PS5: end the run after this many flips |
+| `SW_MAX_FRAMES` | run | PS5 and DOS: end the run after this many frames |
 | `SW_NO_CARGO` | tool | pisco: do not build the lifter first |
 | `SW_OPL_LOG` | debug | a DOS app: the OPL3's register writes from the first note on (rt/dos/opl.c) |
 | `SW_PACE` | run | `off`: a present does not wait for the next 60 Hz frame (DXGI with an interval, the PS5) or the display's refresh (Direct3D 9 with an interval, a recipe's `[quirks] vsync = "forced"`) |

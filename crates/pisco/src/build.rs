@@ -1261,6 +1261,8 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
     if let Some(d) = &r.cwd { config["run"]["cwd"] = json!(d); }
     if !second.is_empty() { config["source"]["inputs"] = json!(second); }
     if let Some(a) = r.steam_app { config["run"]["steam_app"] = json!(a); }
+    // (a DOS app's sound card: said only where the recipe says it, so that no other image's digest changes)
+    if let Some(b) = &r.blaster { config["run"]["blaster"] = json!(b); }
     let cfg = lay.put_json(oci::CONFIG, &config, &[])?;
     let mut descs: Vec<_> = layers.iter().map(|b| b.descriptor()).collect();
     descs.push(module.descriptor());

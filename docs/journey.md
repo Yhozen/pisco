@@ -549,6 +549,14 @@ programs passes naga had given it none without an alpha test, because a zero byt
 that names a file twice emptied the file in the user's own folder, through a link. And the draws read each array again
 for every use: a frame made like a level's took 5.9 ms of the app's thread, 1.2 after.
 
+### 3.44 NAM, a second DOS game (2026-12-25)
+
+NAM (1998) is on the Build engine, whose drawing loops are assembly that writes over its own instructions, in the code
+itself. Two faults looked alike from outside. A jump to `base + 16 * n` stopped the game with an address, and was found
+in a minute. A shift count taken from the file and not from memory drew the helicopter's rotor as dashed lines, which
+passed for barbed wire until the same view stood beside DOSBox's. The lifter now checks that what it writes for a
+patched instruction reads the patch. [The NAM guide](nam.md) has the rest.
+
 ### What we took out: the lifted Linux and Android (2026-12-21)
 
 The machine of 3.30 grew to K17: a disk, a network, programs lifted when they first ran, snapshots, a demo image. ART

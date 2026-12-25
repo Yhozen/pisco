@@ -145,8 +145,14 @@ void dos_poll(Cpu *c) {
     port60 = kq[kq_head++ % sizeof kq];
     dos_call_vector(c, 9);
   }
-  // the Sound Blaster's (sb.c): IRQ 5, until the handler reads 22Eh
-  if (!(pic_mask & 0x20) && dos_sb_irq() && dos_if && !in_irq) dos_call_vector(c, 0x0D);
+  // the Sound Blaster's (sb.c): its IRQ, until the handler reads 22Eh (a Sound Blaster 16's transfer goes on block by
+  // block, the handler called after each: sb16.c)
+  int line = dos_sb_line, open = line < 8 ? !(pic_mask >> line & 1) : !(pic2_mask >> (line - 8) & 1) && !(pic_mask & 4);
+  for (int k = 0; k < 16; k++) {
+    int more = dos_sb16 && dos_sb16_run(now);
+    if (open && dos_sb_irq() && dos_if && !in_irq) dos_call_vector(c, line < 8 ? 8 + line : 0x68 + line);
+    if (!more) break;
+  }
 }
 void rt_hlt(Cpu *c) {
   // waits for the next interrupt: the next tick
@@ -169,7 +175,7 @@ static u32 in8(Cpu *c, u16 port) {
   case 0x201: return 0xFF;   // no joystick
   }
   if (port >= 0x3B0 && port <= 0x3DF) return dos_vga_in(port);
-  if (port >= 0x220 && port <= 0x22F) return dos_sb_in(port);
+  if ((port & ~0xF) == dos_sb_base) return dos_sb_in(port);
   if (port >= 0x388 && port <= 0x38B) return dos_opl_in(port);   // the FM chip (opl.c)
   if (port <= 0x0F || (port >= 0x80 && port <= 0x8F) || (port >= 0xC0 && port <= 0xDF)) return dos_dma_in(port);
   static u8 told[0x400]; if (port < 0x400 && !told[port]) { told[port] = 1; rt_log("dos: in from port 0x%x (0xFF)", port); }
@@ -194,7 +200,7 @@ static void out8(Cpu *c, u16 port, u8 v) {
   case 0x60: case 0x61: case 0x64: return;
   }
   if (port >= 0x3B0 && port <= 0x3DF) { dos_vga_out(port, v); return; }
-  if (port >= 0x220 && port <= 0x22F) { dos_sb_out(port, v); return; }
+  if ((port & ~0xF) == dos_sb_base) { dos_sb_out(port, v); return; }
   if (port >= 0x388 && port <= 0x38B) { dos_opl_out(port, v); return; }
   if (port <= 0x0F || (port >= 0x80 && port <= 0x8F) || (port >= 0xC0 && port <= 0xDF)) { dos_dma_out(port, v); return; }
   static u8 told[0x400]; if (port < 0x400 && !told[port]) { told[port] = 1; rt_log("dos: out to port 0x%x (0x%x)", port, v); }

@@ -74,6 +74,8 @@ pub struct Recipe {
     pub exe: String, pub display: Option<String>, pub args: Vec<String>,
     /// [run] cwd: a Windows app's current folder at its start, a folder of C: (none: C:\title, the exe's folder)
     pub cwd: Option<String>,
+    /// run.blaster (dos): the sound card, as the DOS environment's BLASTER says it
+    pub blaster: Option<String>,
     pub cpu: Option<Vec<String>>, pub dll: BTreeMap<String, String>, pub registry: Vec<RegValue>,
     pub processors: Option<u32>, // cpu.processors: the processors Windows reports to the app (one when not said)
     pub split: usize, pub entries: Vec<u64>, pub base_address: Option<u64>, pub opt: String,
@@ -188,7 +190,7 @@ pub const KEYS: &[&str] = &["schema", "name", "from", "libraries",
     "about.display_name", "about.version", "about.revision", "about.notes",
     "input.id", "input.kind", "input.file", "input.files", "input.sha256", "input.built_by", "input.unpinned", "input.url", "input.size", "input.where", "input.steam", "input.beside",
     "extract.kind", "extract.input", "extract.app", "extract.map", "extract.language", "extract.root", "extract.groups", "extract.from", "extract.files", "extract.to",
-    "run.exe", "run.cwd", "run.display", "run.args",
+    "run.exe", "run.cwd", "run.display", "run.args", "run.blaster",
     "cpu.features", "cpu.processors", "dll", "registry", "files", "quirks",
     "code.entries", "code.base", "code.load", "warmup.frames", "warmup.session", "shaders.translate", "shaders.pipelines", "shaders.pipeline_wait", "permissions.network", "hints"];
 /// [hints.pisco] opt as clang's arguments: its level (-O0 to -O3, -Os, -Oz), then any of LLVM's own options, each as
@@ -213,6 +215,12 @@ pub fn display_mode(d: &str) -> R<(u32, u32, u32)> {
     let hz = match hz { None => 60, Some(x) => num(x).ok_or_else(form)? };
     if !(1..=1000).contains(&hz) { return Err(format!("\"{d}\": a refresh of 1 to 1000 Hz")); }
     Ok((w, h, hz))
+}
+/// run.blaster: the settings of a Sound Blaster 16, each once and in this order, as Creative's setup writes them
+pub fn sound_blaster_16(b: &str) -> bool {
+    let w: Vec<&str> = b.split(' ').collect();
+    let one = |k: usize, of: &[&str]| of.contains(&w[k]);
+    w.len() == 5 && one(0, &["A220", "A240", "A260", "A280"]) && one(1, &["I5", "I7", "I10"]) && one(2, &["D0", "D1", "D3"]) && one(3, &["H5", "H6", "H7"]) && w[4] == "T6"
 }
 /// pisco's own options, [hints.pisco] (docs/spec/recipe.md)
 pub const HINTS: &[&str] = &["split", "opt", "width"];
@@ -434,7 +442,7 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
 
     // [run], by platform
     let run = table(&t, "run")?.ok_or(format!("{at}: no [run]"))?;
-    let run_keys: &[&str] = match platform.as_str() { "linux-x64" | "linux-a64" | "linux-rv64" | "ps5" | "dos" => &["exe", "args"], "atari-2600" | "atari-800xl" | "react-native" => &["exe"], "windows-x86" | "windows-x64" => &["exe", "cwd", "display", "args"], _ => &["exe", "display", "args"] };
+    let run_keys: &[&str] = match platform.as_str() { "linux-x64" | "linux-a64" | "linux-rv64" | "ps5" => &["exe", "args"], "dos" => &["exe", "args", "blaster"], "atari-2600" | "atari-800xl" | "react-native" => &["exe"], "windows-x86" | "windows-x64" => &["exe", "cwd", "display", "args"], _ => &["exe", "display", "args"] };
     if let Some(k) = run.keys().find(|k| !run_keys.contains(&k.as_str())) { return Err(format!("{at}: [run] {k}: not a key of {platform}'s [run] ({}; docs/spec/platforms/)", run_keys.join(", "))); }
     let exe = s(run, "exe").ok_or(format!("{at}: [run] exe"))?;
 
@@ -475,6 +483,10 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
             None => None,
             Some(Value::String(d)) if d.starts_with("C:\\") && !d.contains('/') && !d[3..].split('\\').any(|p| p.is_empty() || p == "." || p == "..") => Some(d.clone()),
             Some(_) => return Err(format!("{at}: run.cwd: a folder of C:, as 'C:\\Games\\X'")),
+        },
+        blaster: match run.get("blaster") {
+            None => None,
+            Some(v) => Some(v.as_str().filter(|b| sound_blaster_16(b)).ok_or(format!("{at}: run.blaster: a Sound Blaster 16, \"A220 I7 D1 H5 T6\": port 220 to 280, IRQ 5, 7 or 10, DMA 0, 1 or 3, 16-bit DMA 5 to 7, type 6"))?.to_string()),
         },
         cpu, processors, dll, files,
         registry: registry(table(&t, "registry")?)?,

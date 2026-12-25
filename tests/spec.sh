@@ -182,5 +182,20 @@ doom|pisco d3d9 pipelines 1 37 49 36 172|only base/windows-x86's d3d9 library re
 daggerfall|pisco pipelines 1|base/dos sends none
 daggerfall|pisco d3d9 pipelines 1 37 49 36 172|only base/windows-x86's d3d9 library reads
 EOF
+# a DOS app's sound card (run.blaster): the settings of a Sound Blaster 16, or refused; on another base, no key
+while IFS='|' read -r app value want; do
+  sed "s/^exe = .*/&\nblaster = \"$value\"/" recipes/$app/recipe.toml > $T/recipe.toml
+  out=$($P recipe $T --json 2>&1); ok=$?
+  if [ "$want" = ok ]; then [ $ok = 0 ] || { echo "$app: blaster = \"$value\" refused: $out"; fail=1; }
+  elif [ $ok = 0 ]; then echo "$app: accepted, and must not be: blaster = \"$value\""; fail=1
+  elif ! echo "$out" | grep -q -- "$want"; then echo "$app: blaster = \"$value\": refused, but the message does not say $want: $out"; fail=1; fi
+done <<'EOF'
+daggerfall|A220 I7 D1 H5 T6|ok
+daggerfall|A240 I10 D3 H7 T6|ok
+daggerfall|A220 I5 D1 T4|a Sound Blaster 16
+daggerfall|A220 I9 D1 H5 T6|a Sound Blaster 16
+daggerfall|a220 i7 d1 h5 t6|a Sound Blaster 16
+tag|A220 I7 D1 H5 T6|blaster: not a key of windows
+EOF
 [ $fail = 0 ] && echo "the spec's lists are pisco's ($(echo "$keys" | wc -l) names); $n recipes read; $bad wrong recipes refused, each saying why; $records records of pipelines taken or refused by the recipe's base and libraries; $sessions sessions read"
 exit $fail

@@ -68,12 +68,17 @@ void dos_vga_out(u16 port, u8 v);
 void dos_vga_present(void);                // the frame as it is now in video memory, to the page
 void dos_vga_frame_due(void);              // called from the poll: presents at 60 frames a second of the app's clock
 extern u8 dos_pal[256][3];
+void dos_vga_vbe(u32 mode, u32 w, u32 h);        // a VESA mode's picture, and where it is in guest memory
+void dos_vga_vbe_start(u32 at, u32 pitch);
+void dos_vbe(RealRegs *r, u32 at);         // int 10h AH = 4Fh (vbe.c)
+void dos_vbe_off(void);
 
 // ---- the mouse (bios.c) ----
 void dos_mouse_poll(void);
 
 // ---- files (int21.c) ----
 void dos_files_init(void);
+const char *dos_folder(void);              // the app's folder on C:, "\\DAGGER"
 void dos_path(const char *in, char *out, size_t cap);   // a DOS path -> the app's file system's (vfs.h)
 
 // ---- sound (sb.c) ----
@@ -82,8 +87,17 @@ void dos_sb_out(u16 port, u8 v);
 u32 dos_dma_in(u16 port);
 void dos_dma_out(u16 port, u8 v);
 void dos_sb_init(void);
-int dos_sb_irq(void);
-u32 dos_opl_in(u16 port); void dos_opl_out(u16 port, u8 v);   // the FM chip at 388h (opl.c)   // an IRQ the card raised that its handler has not acknowledged
+int dos_sb_irq(void);                      // an IRQ the card raised that its handler has not acknowledged
+extern u16 dos_sb_base; extern int dos_sb_line;   // the card's port and IRQ
+const char *dos_blaster(void);             // the environment's BLASTER
+int dos_dma_byte(int channel, u8 *out); int dos_dma_word(int channel, u16 *out);   // the next one of a channel's transfer; 0: masked
+u32 dos_opl_in(u16 port); void dos_opl_out(u16 port, u8 v);   // the FM chip at 388h (opl.c)
+// the Sound Blaster 16 (sb16.c), when the recipe's run.blaster names one
+extern int dos_sb16;
+void dos_sb16_init(int dma8, int dma16);
+u32 dos_sb16_in(u16 port); void dos_sb16_out(u16 port, u8 v);
+int dos_sb16_run(u64 now); int dos_sb16_irq(void);
+float dos_sb16_fm_gain(int right);         // what its mixer leaves of the FM chip's sound
 
 extern const char *dos_exe;                // the program's file in the app's folder
 void dos_exit(u32 code) __attribute__((noreturn));

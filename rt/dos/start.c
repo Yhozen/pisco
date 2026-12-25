@@ -88,12 +88,13 @@ static void low_memory(int argc, char **argv) {
   if (n > 126) n = 126;
   M8(p + 0x80) = (u8)n; memcpy((void *)GP(p + 0x81), line, n); M8(p + 0x81 + n) = 0x0D;
   // the environment, then a count of 1 and the program's full name
-  static const char env[] = "COMSPEC=C:\\COMMAND.COM\0PATH=C:\\;C:\\DOS\0PROMPT=$P$G\0DOS4G=QUIET\0BLASTER=A220 I5 D1 H5 T6\0\0";
+  static const char env[] = "COMSPEC=C:\\COMMAND.COM\0PATH=C:\\;C:\\DOS\0PROMPT=$P$G\0DOS4G=QUIET\0BLASTER=";
   u32 e = ENV_LINEAR;
   memcpy((void *)GP(e), env, sizeof env - 1); e += sizeof env - 1;
+  strcpy((char *)GP(e), dos_blaster()); e += (u32)strlen(dos_blaster()) + 1; M8(e++) = 0;
   M16(e) = 1; e += 2;
-  char full[80]; const char *base = strrchr(dos_exe, '/'); base = base ? base + 1 : dos_exe;
-  snprintf(full, sizeof full, "C:\\DAGGER\\%s", base);
+  char full[160]; const char *base = strrchr(dos_exe, '/'); base = base ? base + 1 : dos_exe;
+  snprintf(full, sizeof full, "C:%s\\%s", dos_folder(), base);
   for (char *q = full; *q; q++) if (*q >= 'a' && *q <= 'z') *q -= 32;
   strcpy((char *)GP(e), full);
 }
@@ -110,12 +111,12 @@ int main(int argc, char **argv) {
   dos_exe = m->name;
   load(m);
   dos_smc_init();
+  dos_files_init();   // (the app's folder and the sound card: the environment says both)
+  dos_sb_init();
   low_memory(argc, argv);
   Cpu *c = &cpu;
   dos_seg_init(c);
   dos_irq_init();
-  dos_files_init();
-  dos_sb_init();
   dos_vga_set_mode(3);
   R[RSP] = rt_dos_stack;
   c->fcw = 0x037F; c->mxcsr = 0x1F80; c->eflags = 0x202;

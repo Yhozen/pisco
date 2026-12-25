@@ -1,7 +1,8 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Build and run small LE programs. Two must carry CF into a separate lifted entry. The third writes over its own code
-# as the Build engine and Apogee's sound library do; it ends with 42, or with the number of the check that failed. The
+# as the Build engine and Apogee's sound library do, and uses a VESA mode, a Sound Blaster 16 and a file opened for
+# reading and writing; it ends with 42, or with the number of the check that failed. The
 # others make an instruction the lifter did not lift: each must stop where it is, and not run what was linked.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -41,7 +42,7 @@ for name, entry in {
 
 # The programs below: bytes in hex, `name:` a label, `<name+n>` its address (with a fixup), `>name` a 32-bit distance.
 selector = '''31c0 b901000000 cd31 89c6 89c3 b807000000 b911000000 ba00080000 cd31 b808000000 31c9 baff0f0000 cd31 89e7 8cd1'''
-end = " bd2a000000 fail: 89e8 b44c cd21 data: 5a000000 save: 0000000000000000"
+end = " bd2a000000 fail: 89e8 b44c cd21 data: 5a000000 save: 0000000000000000 name: 542e544d5000 text: 41425a buffer: 0000"
 source = '''
   bd01000000                          ; 1: a double shift's count is written (the engine's flat sprites)
   c605<count>08 b811000000 ba000000ab 0fa4d0 count: 04 3dab110000 0f85>fail
@@ -70,6 +71,14 @@ source = '''
   31c0 85c0 0f84>jump a3<jump+1> jump: e9>on 90 on:
   bd10000000                          ; 16: a field written through a register that moves
   b978563412 b8<moved> 83c001 48 8908 ba moved: 00000000 81fa78563412 0f85>fail
+  bd07000000                          ; 7: VESA mode 103h with a linear frame buffer, set and asked for
+  b8024f0000 bb03410000 cd10 6683f84f 0f85>fail b8034f0000 31db cd10 6681fb0341 0f85>fail
+  bd08000000                          ; 8: a Sound Blaster 16 answers: AAh after a reset, version 4
+  66ba2602 b001 ee b000 ee b22a ec 3caa 0f85>fail b22c b0e1 ee b22a ec 3c04 0f85>fail
+  bd09000000                          ; 9: a file open for reading and writing: the first write goes where the reading was
+  b43c 31c9 ba<name> cd21 0f82>fail 89c3 b440 b902000000 ba<text> cd21 b43e cd21
+  b8023d0000 ba<name> cd21 0f82>fail 89c3 b43f b901000000 ba<buffer> cd21 b440 b901000000 ba<text+2> cd21
+  b442 b000 31c9 31d2 cd21 b43f b902000000 ba<buffer> cd21 b43e cd21 66813d<buffer>415a 0f85>fail
 '''.replace("SELECTOR", selector) + end
 stops = {   # what each writes is no field and no instruction lifted beside the linked one
     "stop-jump": "bd01000000 66c705<L>0f85 31c0 L: 0f84>fail",                                    # je made jne
@@ -110,6 +119,7 @@ for method in jump fallthrough written; do
   exe=$out/$method.exe
   tools/build-app.sh "$exe" "$out/$method"
   status=0
+  [ $method = written ] && export SW_BLASTER='A220 I7 D1 H5 T6'
   SW_STRICT=1 SW_CLOCK=16667 timeout 30 node web/run-node.mjs "$out/$method/app.wasm" "$exe" || status=$?
   [ "$status" = 42 ] || { echo "$method: got exit $status, expected 42" >&2; exit 1; }
 done
@@ -122,4 +132,4 @@ stop() {   # it must trap, not end by itself with what the linked code gives
 for program in stop-jump stop-register stop-flags stop-div; do stop $program & done
 for job in $(jobs -p); do wait "$job"; done
 echo "DOS: code written into what was not lifted stops the app (4 programs)"
-echo "DOS: written code (a count, a ModRM byte, a field through a register), spaced cases, popfd, a based stack"
+echo "DOS: written code (a count, a ModRM byte, a field through a register), spaced cases, popfd, a based stack, VESA, an SB16, a file read then written"

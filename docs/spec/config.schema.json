@@ -27,6 +27,7 @@
         "exe": { "type": "string" },
         "args": { "type": "array", "items": { "type": "string" } },
         "display": { "type": ["string", "null"], "pattern": "^[0-9]+x[0-9]+(@[0-9]+)?$" },
+        "blaster": { "type": "string", "pattern": "^A2[2468]0 I(5|7|10) D[013] H[567] T6$" },
         "pipeline_wait": { "type": ["integer", "null"], "minimum": 0, "maximum": 1000 },
         "cwd": { "type": "string", "pattern": "^C:\\\\" },
         "steam_app": { "type": "integer", "minimum": 1, "maximum": 4294967295 }
