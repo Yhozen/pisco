@@ -1100,16 +1100,17 @@ u32 rt_utf8_next(const u8 *s, s64 n, s64 *at) {
   }
   *at = i; return cp;
 }
+// A code page of one byte a character: any but UTF-8. CP_ACP 0, CP_OEMCP 1, CP_MACCP 2 and CP_THREAD_ACP 3 are the
+// process's own (GetACP), which is UTF-8 in a 64-bit app
+static int single_byte(u32 page) { return page != 65001 && (GUEST_BITS == 32 || page > 3); }
 // UTF-8 or ASCII <-> UTF-16
 IMP(kernel32, MultiByteToWideChar) {
   const u8 *s = (const u8 *)GP(ARG(2)); s32 n = (s32)ARG(3); wchar16 *out = GWSTR(ARG(4)); s32 cap = (s32)ARG(5);
   if (n < 0) n = (s32)strlen((const char *)s) + 1;
-#if GUEST_BITS == 32
-  if ((u32)ARG(0) != 65001) { // a single-byte code page (1252, read as Latin-1): one character a byte
+  if (single_byte((u32)ARG(0))) { // a single-byte code page (1252, read as Latin-1): one character a byte
     if (cap) { if (n > cap) { SET_LAST_ERROR(122); RET(0); return; } for (s32 i = 0; i < n; i++) out[i] = s[i]; }
     RET(n); return;
   }
-#endif
   s32 o = 0;
   for (s64 i = 0; i < n;) {
     u32 cp = rt_utf8_next(s, n, &i);
@@ -1121,12 +1122,10 @@ IMP(kernel32, MultiByteToWideChar) {
 IMP(kernel32, WideCharToMultiByte) {
   const wchar16 *s = GWSTR(ARG(2)); s32 n = (s32)ARG(3); u8 *out = (u8 *)GP(ARG(4)); s32 cap = (s32)ARG(5);
   if (n < 0) n = (s32)rt_wcslen(s) + 1;
-#if GUEST_BITS == 32
-  if ((u32)ARG(0) != 65001) { // a single-byte code page: one byte a character, '?' for what it lacks
+  if (single_byte((u32)ARG(0))) { // a single-byte code page: one byte a character, '?' for what it lacks
     if (cap) { if (n > cap) { SET_LAST_ERROR(122); RET(0); return; } for (s32 i = 0; i < n; i++) out[i] = s[i] < 0x100 ? (u8)s[i] : '?'; }
     RET(n); return;
   }
-#endif
   s32 o = 0;
   for (s32 i = 0; i < n; i++) {
     u32 cp = s[i];

@@ -34,6 +34,12 @@ static void broken(void) {
     WCHAR w[32]; int need = MultiByteToWideChar(CP_UTF8, 0, t[i], -1, 0, 0), n = MultiByteToWideChar(CP_UTF8, 0, t[i], -1, w, 32);
     printf("UTF-8"); for (const char *p = t[i]; *p; p++) printf(" %02x", (BYTE)*p); printf(": %d %d,", need, n); for (int k = 0; k + 1 < n; k++) printf(" %04x", w[k]); printf("\n");
   }
+  // a code page named by its number: one byte a character, there and back
+  for (int i = 0; i < 2; i++) {
+    UINT page = i ? 28591 : 1252; WCHAR w[32]; char b[32]; int n = MultiByteToWideChar(page, 0, "\xA9 caf\xE9 \xC3\xA9", -1, w, 32), m = WideCharToMultiByte(page, 0, w, -1, b, 32, 0, 0);
+    int cut = MultiByteToWideChar(page, 0, "caf\xE9 au lait", 4, w + 16, 16), lost = WideCharToMultiByte(page, 0, L"a\x65e5" L"b", -1, b + 16, 16, 0, 0);
+    printf("code page %u: %d", page, n); for (int k = 0; k + 1 < n; k++) printf(" %04x", w[k]); printf("; back %d, the same %d; 4 bytes %d %04x; a letter it lacks %d %s\n", m, !strcmp(b, "\xA9 caf\xE9 \xC3\xA9"), cut, w[19], lost, b + 16);
+  }
 }
 
 // ---- cursors ----
