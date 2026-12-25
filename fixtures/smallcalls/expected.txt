@@ -22,6 +22,7 @@ wsprintfW %I64d %I64u %I64x %I32d: 39 "-5000000000 10000000000 123456789abc -3"
 wsprintfW %lld: 2 "ld"
 wsprintfW %Id: 2 "-6"
 wsprintfW %s|%ls|%hs|%S: 22 "wide|long|narrow|other"
+wsprintfW %S and %hs of other letters: as MultiByteToWideChar 1
 wsprintfW [%8s] [%-8s] [%.2s] [%8.2s]: 37 "[     abc] [abc     ] [ab] [      ab]"
 wsprintfW %s: 3 "\u0394\u65e5\u00e9"
 wsprintfW %c%c %C %hc %lc: 8 "a\u0394 b c \u65e5"
@@ -40,11 +41,14 @@ DestroyCursor: 1, error 7777
 DestroyCursor again: 0, error 7777
 DestroyCursor of 0: 0, error 7777
 DestroyCursor of the system's arrow: 1, error 7777
+DestroyIcon of a made cursor: 1, DestroyCursor after it: 0
 CreateCursor 0 wide: 1, error 7777
 CreateCursor with no AND mask: 1, error 7777
 CreateCursor with no XOR mask: 1, error 7777
 GetWindowInfo of a window with a caption: 1, error 7777; size 60; its rectangle GetWindowRect's 1, its client area GetClientRect's 1; styles GetWindowLong's 1 1; active 1; borders those of its client area 1; its class's atom 1; made for Windows 5 or later 1; nothing written after it 1
 GetWindowInfo of a plain one: 1, error 7777; size 60; its rectangle GetWindowRect's 1, its client area GetClientRect's 1; styles GetWindowLong's 1 1; active 0; borders those of its client area 1; its class's atom 1; made for Windows 5 or later 1; nothing written after it 1
+GetWindowInfo with the keyboard at a child: the window active 1, the child 0
+GetWindowInfo of the desktop: 1, the screen's size 1, no borders 1
 GetWindowInfo with cbSize 0: 1, error 7777, cbSize then 0
 GetWindowInfo of no window: 0, error 1400
 SetCaretPos with no caret: 0, error 5

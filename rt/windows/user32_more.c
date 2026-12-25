@@ -37,6 +37,7 @@ IMP(user32, DestroyCursor) {
   pthread_mutex_lock(&cursor_lock); int was = cursors[n] != 0; cursors[n] = 0; pthread_mutex_unlock(&cursor_lock);
   RET(was);
 }
+IMP(user32, DestroyIcon) { imp_user32_DestroyCursor(c); }   // (Windows takes either for both)
 
 IMP(user32, OffsetRect) { // (RECT *, x, y)
   u64 r = ARG(0); if (!r) { RET(0); return; }
@@ -68,6 +69,19 @@ static u64 arg_at(Cpu *c, int *i, int bits) { // the next argument of the call: 
 #endif
   return bits == 32 ? (u32)v : v;
 }
+// A string of bytes as at most `most` UTF-16 units: a single-byte code page (1252, read as Latin-1) in a 32-bit app, UTF-8 in
+// a 64-bit one, as GetACP says and MultiByteToWideChar reads them (rt/kernel32.c)
+static s64 widen(u16 *to, u64 s, s64 most) {
+  s64 n = 0;
+  for (u32 b; n < most && (b = M8(s)); ) {
+    s++; if (GUEST_BITS == 32 || b < 0xC0) { to[n++] = (u16)b; continue; }
+    int more = b >= 0xF0 ? 3 : b >= 0xE0 ? 2 : 1; b &= 0x3F >> more;
+    while (more-- && M8(s)) b = b << 6 | (M8(s++) & 0x3F);
+    if (b >= 0x10000) { if (n + 2 > most) break; to[n++] = (u16)(0xD800 | (b - 0x10000) >> 10); b = 0xDC00 | (b & 0x3FF); }
+    to[n++] = (u16)b;
+  }
+  return n;
+}
 IMP(user32, wsprintfW) { // (buffer, format, ...): the characters written, without the zero
   Wide o = {ARG(0), 0}; u64 f = ARG(1); int next = 2;
   for (u32 ch; (ch = M16(f)); ) {
@@ -90,9 +104,10 @@ IMP(user32, wsprintfW) { // (buffer, format, ...): the characters written, witho
       if (!left) pad(&o, width - 1, ' '); put(&o, v); if (left) pad(&o, width - 1, ' ');
     } else if (k == 's' || k == 'S') {
       u64 s = arg_at(c, &next, GUEST_BITS); int bytes = s && (size == 'h' || (k == 'S' && size != 'l')); static const char null[] = "(null)"; s64 n = 0;
-      while ((precision < 0 || n < precision) && (!s ? null[n] : bytes ? M8(s + n) : M16(s + 2 * n))) n++;
+      u16 text[1023]; s64 most = precision < 0 || precision > 1023 ? 1023 : precision;   // (more is never written)
+      if (bytes) n = widen(text, s, most); else while (n < most && (s ? M16(s + 2 * n) : (u8)null[n])) n++;
       if (!left) pad(&o, width - n, ' ');
-      for (s64 i = 0; i < n; i++) put(&o, !s ? (u8)null[i] : bytes ? M8(s + i) : M16(s + 2 * i));
+      for (s64 i = 0; i < n; i++) put(&o, !s ? (u8)null[i] : bytes ? text[i] : M16(s + 2 * i));
       if (left) pad(&o, width - n, ' ');
     } else if (k == 'd' || k == 'i' || k == 'u' || k == 'x' || k == 'X' || k == 'p') {
       if (k == 'p') { bits = GUEST_BITS; precision = GUEST_BITS / 4; prefix = zero = 0; }

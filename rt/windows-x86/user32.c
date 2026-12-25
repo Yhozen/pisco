@@ -166,13 +166,16 @@ IMP(user32, GetClientRect) {
 // screen (+20), style (+36), extended style (+40), whether it is active (+44), the frame's width and height (+48, +52), its
 // class's atom (+56), the Windows it was made for (+58)
 IMP(user32, GetWindowInfo) {
-  u64 p = ARG(1); Window *w = window_of(ARG(0)); s32 x, y, cw, ch;
-  if (!w) { SET_LAST_ERROR(1400); RET(0); return; }
+  u64 p = ARG(1); Window *w = window_of(ARG(0)), *front = focus_window(); s32 x, y, cw, ch;
+  if (!w && (u32)ARG(0) != DESKTOP_HWND) { SET_LAST_ERROR(1400); RET(0); return; }
   if (!p) { SET_LAST_ERROR(87); RET(0); return; }
+  memset((void *)GP(p + 4), 0, 56); M16(p + 58) = 0x0501;
+  if (!w) { put_rect(p + 4, 0, 0, SCREEN_W, SCREEN_H); put_rect(p + 20, 0, 0, SCREEN_W, SCREEN_H); M32(p + 36) = 0x96000000u; RET(1); return; }   // the desktop: WS_POPUP, WS_VISIBLE, WS_CLIPSIBLINGS, WS_CLIPCHILDREN
+  for (int i = 0; front && front->style & 0x40000000 && i < 16; i++) front = window_of(front->parent);   // the active window is the one above a child (WS_CHILD) with the focus
   client_origin(w, &x, &y); client_size(w, &cw, &ch);
   put_rect(p + 4, w->x, w->y, w->x + w->w, w->y + w->h); put_rect(p + 20, x, y, x + cw, y + ch);
-  M32(p + 36) = w->style; M32(p + 40) = w->exstyle; M32(p + 44) = focus_window() == w;
-  M32(p + 48) = M32(p + 52) = w->has_frame ? FRAME : 0; M16(p + 56) = (u16)w->cls->atom; M16(p + 58) = 0x0501; RET(1);
+  M32(p + 36) = w->style; M32(p + 40) = w->exstyle; M32(p + 44) = front == w;
+  M32(p + 48) = M32(p + 52) = w->has_frame ? FRAME : 0; M16(p + 56) = (u16)w->cls->atom; RET(1);
 }
 IMP(user32, GetWindowRect) {
   Window *w = window_of(ARG(0));
@@ -770,7 +773,6 @@ IMP(user32, SystemParametersInfoW) { imp_user32_SystemParametersInfoA(c); }   //
 static u32 made_icon(void) { static u32 next = 0x00060000; return next += 4; }
 IMP(user32, CreateIconIndirect) { u64 i = ARG(0); if (!i || !M32(i + 12)) { SET_LAST_ERROR(87); RET(0); return; } RET(made_icon()); }   // (ICONINFO *: icon or cursor, the hot spot, the mask (+12), the colours (+16))
 IMP(user32, CreateIconFromResource) { if (!ARG(0) || !(u32)ARG(1)) { SET_LAST_ERROR(87); RET(0); return; } RET(made_icon()); }   // (bits, size, icon, version)
-IMP(user32, DestroyIcon) { RET(ARG(0) != 0); }
 // (module, name, IMAGE_BITMAP 0, _ICON 1 or _CURSOR 2, width, height, LR_* flags): as LoadBitmap, LoadIcon and LoadCursor;
 // none from a file (LR_LOADFROMFILE 0x10)
 IMP(user32, LoadImageW) {

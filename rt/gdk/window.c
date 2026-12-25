@@ -334,11 +334,13 @@ IMP(user32, GetWindowPlacement) {
 // (+44), its borders (+48, +52: none), its class's atom (+56), the Windows it was made for (+58: 0x0500 or later)
 IMP(user32, GetWindowInfo) {
   u64 p = ARG(1); Window *w = window(ARG(0));
-  if (!w) { SET_LAST_ERROR(1400); RET(0); return; }
+  int desk = !w && ARG(0) == 0x10010;   // GetDesktopWindow's (rt/windows-x64/desktop.c): the screen, WS_POPUP, WS_VISIBLE, WS_CLIPSIBLINGS, WS_CLIPCHILDREN
+  if (!w && !desk) { SET_LAST_ERROR(1400); RET(0); return; }
   if (!p) { SET_LAST_ERROR(87); RET(0); return; }
-  memset((void *)GP(p + 4), 0, 56);
+  memset((void *)GP(p + 4), 0, 56); M16(p + 58) = 0x0A00;
+  if (desk) { M32(p + 12) = M32(p + 28) = 1920; M32(p + 16) = M32(p + 32) = 1080; M32(p + 36) = 0x96000000u; RET(1); return; }
   for (int k = 0; k < 2; k++) { u64 r = p + 4 + 16 * k; M32(r) = (u32)w->x; M32(r + 4) = (u32)w->y; M32(r + 8) = (u32)(w->x + w->w); M32(r + 12) = (u32)(w->y + w->h); }
-  M32(p + 36) = w->style; M32(p + 40) = w->exstyle; M32(p + 44) = active == ARG(0); M16(p + 56) = w->atom; M16(p + 58) = 0x0A00; RET(1);
+  M32(p + 36) = w->style; M32(p + 40) = w->exstyle; M32(p + 44) = active == ARG(0); M16(p + 56) = w->atom; RET(1);
 }
 // (window, enable): the window it was disabled in before. WS_DISABLED, told by WM_ENABLE
 IMP(user32, EnableWindow) {

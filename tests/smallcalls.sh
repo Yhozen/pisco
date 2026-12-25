@@ -20,11 +20,11 @@ one() { # base, "" or 32
   grep -v '^pisco: ' $d/got$2.log > $d/got$2.txt
   cmp -s $d/got$2.txt fixtures/smallcalls/expected$2.txt || { echo "smallcalls$2 differs from fixtures/smallcalls/expected$2.txt (< ours, > expected):"; diff $d/got$2.txt fixtures/smallcalls/expected$2.txt | head -12; exit 1; }
   local made; made=$(sed -n 's/^pisco: CreateCursor \([0-9x]*\): 0x[0-9a-f]*/\1/p' $d/got$2.log | tr '\n' ';')
-  [ "$made" = "32x32;32x32;32x32, blank;10x2, blank;10x2;0x32, blank;32x32;32x32;" ] || fail "smallcalls$2: the made cursors are: $made"
+  [ "$made" = "32x32;32x32;32x32, blank;10x2, blank;10x2;32x32;0x32, blank;32x32;32x32;" ] || fail "smallcalls$2: the made cursors are: $made"
   for f in SendInput SetCaretPos; do [ "$(grep -c "^pisco: user32: $f: " $d/got$2.log)" = 1 ] || fail "smallcalls$2: $f is not said once ($d/got$2.log)"; done
 }
 one windows-x64 "" & a=$!; one windows-x86 32 & b=$!
 wait $a; ra=$?; wait $b; rb=$?; [ $ra = 0 ] && [ $rb = 0 ] || exit 1
-# the pointer of the 64-bit base: the blank cursor and none have no arrow, the two others have one
-[ "$(sed -n 's/^pisco: SetCursor 0x[0-9a-f]*//p' $d/got.log | tr '\n' ';')" = ";;: no pointer;: no pointer;" ] || fail "smallcalls: which cursors have a pointer: $(grep '^pisco: SetCursor' $d/got.log)"
+# the pointer of the 64-bit base: drawn for a cursor with a picture; not for the blank one, also once that is destroyed while it is set
+[ "$(sed -n 's/^pisco: the pointer is //p' $d/got.log | tr '\n' ';')" = "drawn;not drawn;drawn;not drawn;" ] || fail "smallcalls: the pointer is, in turn: $(grep '^pisco: the pointer is' $d/got.log | tr '\n' ';')"
 echo "$(wc -l < fixtures/smallcalls/expected.txt) lines of a 64-bit and $(wc -l < fixtures/smallcalls/expected32.txt) of a 32-bit program as expected; the blank cursors are known, and have no pointer"

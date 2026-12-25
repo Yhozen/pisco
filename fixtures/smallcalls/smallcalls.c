@@ -47,8 +47,10 @@ static void cursors(void) {
   SetLastError(7777); r = DestroyCursor(a); e = GetLastError(); printf("DestroyCursor again: %lld, error %lu\n", r, e);
   SetLastError(7777); r = DestroyCursor(0); e = GetLastError(); printf("DestroyCursor of 0: %lld, error %lu\n", r, e);
   SetLastError(7777); r = DestroyCursor(LoadCursorA(0, (LPCSTR)IDC_ARROW)); e = GetLastError(); printf("DestroyCursor of the system's arrow: %lld, error %lu\n", r, e);
+  { HCURSOR k = CreateCursor(me, 0, 0, 32, 32, and, xor); int d = DestroyIcon(k) != 0, again = DestroyCursor(k) != 0; printf("DestroyIcon of a made cursor: %d, DestroyCursor after it: %d\n", d, again); }
+  // the pointer stays as it is while the cursor that is set is destroyed (seen in the runtime's log: tests/smallcalls.sh)
+  SetCursor(b); SetCursor(blank); DestroyCursor(blank); SetCursorPos(100, 100); SetCursor(0);
   DestroyCursor(b);
-  DestroyCursor(blank);
   SetLastError(7777); r = CreateCursor(me, 0, 0, 0, 32, and, xor) != 0; e = GetLastError(); printf("CreateCursor 0 wide: %lld, error %lu\n", r, e);
   SetLastError(7777); r = CreateCursor(me, 0, 0, 32, 32, NULL, xor) != 0; e = GetLastError(); printf("CreateCursor with no AND mask: %lld, error %lu\n", r, e);
   SetLastError(7777); r = CreateCursor(me, 0, 0, 32, 32, and, NULL) != 0; e = GetLastError(); printf("CreateCursor with no XOR mask: %lld, error %lu\n", r, e);
@@ -72,6 +74,11 @@ static void windows_(void) {
   for (MSG m; PeekMessageA(&m, 0, 0, 0, PM_REMOVE);) DispatchMessageA(&m);
   window_info("a window with a caption", h, atom);
   window_info("a plain one", p, atom);
+  HWND k1 = CreateWindowExA(0, "smallcalls", "child", WS_CHILD | WS_VISIBLE, 5, 5, 50, 40, h, (HMENU)7, k.hInstance, 0);
+  SetFocus(k1); WINDOWINFO i1 = {sizeof i1}, i2 = {sizeof i2}; GetWindowInfo(h, &i1); GetWindowInfo(k1, &i2);
+  printf("GetWindowInfo with the keyboard at a child: the window active %lu, the child %lu\n", i1.dwWindowStatus, i2.dwWindowStatus); DestroyWindow(k1);
+  WINDOWINFO d = {sizeof d}; BOOL dr = GetWindowInfo(GetDesktopWindow(), &d);
+  printf("GetWindowInfo of the desktop: %d, the screen's size %d, no borders %d\n", dr, d.rcWindow.left == 0 && d.rcWindow.top == 0 && d.rcWindow.right == GetSystemMetrics(SM_CXSCREEN) && d.rcWindow.bottom == GetSystemMetrics(SM_CYSCREEN) && same(&d.rcWindow, &d.rcClient), !d.cxWindowBorders && !d.cyWindowBorders);
   WINDOWINFO w; memset(&w, 0, sizeof w); w.cbSize = 0;
   SetLastError(7777); BOOL r = GetWindowInfo(h, &w); DWORD e = GetLastError(); printf("GetWindowInfo with cbSize 0: %d, error %lu, cbSize then %lu\n", r, e, w.cbSize);
   SetLastError(7777); r = GetWindowInfo((HWND)(ULONG_PTR)0x7770, &w); e = GetLastError(); printf("GetWindowInfo of no window: %d, error %lu\n", r, e);
@@ -119,6 +126,8 @@ static void prints(void) {
   W("%lld", -5000000000LL);
   W("%Id", (INT_PTR)-6);
   W("%s|%ls|%hs|%S", L"wide", L"long", "narrow", "other");
+  { WCHAR b[1100], m[16]; int n = wsprintfW(b, L"%S|%hs", "caf\xC3\xA9", "\xE2\x82\xAC"), k = MultiByteToWideChar(CP_ACP, 0, "caf\xC3\xA9|\xE2\x82\xAC", -1, m, 16);
+    printf("wsprintfW %%S and %%hs of other letters: as MultiByteToWideChar %d\n", n == k - 1 && !memcmp(b, m, 2 * k)); }
   W("[%8s] [%-8s] [%.2s] [%8.2s]", L"abc", L"abc", L"abc", L"abc");
   W("%s", L"\x0394\x65e5\x00e9");
   W("%c%c %C %hc %lc", L'a', L'\x0394', 'b', 'c', L'\x65e5');
