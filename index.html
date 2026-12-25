@@ -22,6 +22,16 @@ its films, its menu, the first conversation and the first quest play in Chrome, 
 M1 draws 8 to 13 frames a second at 1920x1080 and medium settings; its graphics card is the limit. What it is made of,
 what was measured and what is not known is in <a href="https://github.com/Yhozen/pisco/blob/main/docs/gothic.md">docs/gothic.md</a>.</p>
 
+<h3>The mask of what is above zero is right in every build <span class="d">2026-12-25</span><span class="tag">PR #570</span></h3>
+<p>Programs often ask which of 16 bytes are above zero, and get the answer as a mask of bits: compressors, searches in text,
+video decoders. In a build with the compiler flag that our recipes for large programs name
+(<code>-enable-gvn-memdep=false</code>), some of these masks said which bytes are below zero instead. The lifted code was right;
+the compiler (LLVM 23.1, in wasi-sdk 34) has a rule that turns the mask of <code>x &lt; 0</code> into the sign bits of <code>x</code>, and it
+took <code>0 &lt; x</code> for the same thing. PISCO now hands it the mask in a way the rule does not apply to.</p>
+<p>Found in Gothic 1 Remake: Nyras Prologue: it packs the map its people walk by while you play and unpacks it again, and
+every larger piece came out broken. A new line in the <code>loops</code> test asks for the first byte, 32-bit and 64-bit number
+above and below zero in 4,000 lists. With the flag and without this change, 3,189 of its checks failed.</p>
+
 <h3>A program is told how its processors belong together <span class="d">2026-12-25</span><span class="tag">PR #564</span></h3>
 <p>Windows has two functions that say which processors are cores, which caches they have and which package they are in.
 PISCO refused one and did not have the other, so a program that counts its cores this way found none. Both now answer:
