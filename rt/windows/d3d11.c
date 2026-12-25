@@ -67,7 +67,7 @@ typedef struct Res {
 typedef struct { D11 o; Res *res; u32 w[8]; u32 format, dim; u64 first, count; } View; // w: the descriptor's words (rt/d3d12_cmd.h)
 typedef struct { D11 o; u8 *code; u32 size, pso, n_t, n_s, told, prim; } Shader; // pso: a compute shader's pipeline state, once made; prim: a geometry shader's input primitive (3: triangles); told: the calls a skipped draw with it was said for (a geometry shader, a vertex shader of patches); n_t, n_s: its highest t and s register + 1
 typedef struct { D11 o; u8 *elems; u32 n, bytes; } Layout;                            // D3D11_INPUT_ELEMENT_DESCs, names copied (bytes: theirs)
-typedef struct { D11 o; u8 desc[328]; } State;                                       // the D3D12 form of a blend, rasterizer or depth state; a sampler's descriptor
+typedef struct State { D11 o; u8 desc[328]; struct State *next; } State;             // the D3D12 form of a blend, rasterizer or depth state; a sampler's descriptor; next: in its list of the states alive (state_made)
 typedef struct Query { D11 o; u32 type, misc, done, at; u64 t; struct Res *buf; } Query; // done: the batch of its End, at: that batch's words up to it (~0u: all of them); t: a timestamp's time, when it is the CPU's; buf: an occlusion count's, or the GPU's time
 
 // (SW_D3D11_STATS) guest memory by kind, now: buffers' own by usage (default, immutable, dynamic, staging) and their
@@ -300,7 +300,7 @@ static s32 unref(D11 *o) {
   return r < 0 ? 0 : r;
 }
 static void let_go(D11 *o);   // a command list's or a deferred context's (below)
-static void slot_gone(struct Res *r); static void own_less(u64 n);
+static void slot_gone(struct Res *r); static void own_less(u64 n); static void state_gone(State *s);
 static void destroy(D11 *o) {
   if (o->kind == K_CMDLIST || (o->kind == K_CONTEXT && ((Ctx *)o)->deferred)) { o->magic = 0; let_go(o); bury(o); return; }   // (no words use them)
   if (o->kind == K_DEVICE || o->kind == K_CONTEXT) { o->refs = 1; return; } // kept: one device for the process
@@ -316,6 +316,7 @@ static void destroy(D11 *o) {
   } else if (o->kind >= K_SRV && o->kind <= K_UAV) unref(&((View *)o)->res->o);
   else if (o->kind >= K_VS && o->kind <= K_CS) { bury(((Shader *)o)->code); mem_add(&mem.shaders, -(s64)((Shader *)o)->size); mem_add(&mem.n_shaders, -1); }
   else if (o->kind == K_IL) { bury(((Layout *)o)->elems); mem_add(&mem.layouts, -(s64)((Layout *)o)->bytes); }
+  else if (o->kind >= K_BLEND && o->kind <= K_SAMPLER) state_gone((State *)o);
   else if (o->kind == K_QUERY && ((Query *)o)->buf) {
     Ctx *x = the_ctx; for (u32 i = 0; i < x->n_counting; i++) if (x->counting[i] == (Query *)o) { x->counting[i] = x->counting[--x->n_counting]; break; }
     unref(&((Query *)o)->buf->o);
@@ -955,6 +956,30 @@ IMP(d3d11, Device_CreateInputLayout) {
 }
 
 // ---- state objects, kept in Direct3D 12's layout ----
+// A state made again while one with the same description is alive is that one, with a reference more, as Direct3D 11
+// has it. (Crimsonland makes its depth state again each frame: a pipeline state is kept for the objects it names, and
+// two more came with every frame.)
+static State *states[256];   // the states alive, by their kind and description (under d11_lock)
+static u32 state_hash(const State *s) { u32 h = 2166136261u ^ s->o.kind; for (u32 i = 0; i < sizeof s->desc; i += 4) { u32 w; memcpy(&w, s->desc + i, 4); h = (h ^ w) * 16777619u; } return (h ^ h >> 16) & 255; }
+static State *state_made(State *s) {   // s, just made and nobody's yet, or the one alive like it
+  State **list = &states[state_hash(s)], *t;
+  pthread_mutex_lock(&d11_lock);
+  for (t = *list; t; t = t->next) {
+    if (t->o.kind != s->o.kind || memcmp(t->desc, s->desc, sizeof s->desc)) continue;
+    s32 n = __atomic_load_n(&t->o.refs, __ATOMIC_RELAXED);   // (0: another thread let go of it last, and it ends)
+    while (n > 0 && !__atomic_compare_exchange_n(&t->o.refs, &n, n + 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {}
+    if (n > 0) break;
+  }
+  if (!t) { s->next = *list; *list = s; }
+  pthread_mutex_unlock(&d11_lock);
+  if (t) free(s);
+  return t ? t : s;
+}
+static void state_gone(State *s) {
+  pthread_mutex_lock(&d11_lock);
+  for (State **p = &states[state_hash(s)]; *p; p = &(*p)->next) if (*p == s) { *p = s->next; break; }
+  pthread_mutex_unlock(&d11_lock);
+}
 // D3D12_BLEND_DESC (328 bytes): a2c, independent, 8 x {enable, logic enable, src, dst, op, src a, dst a, op a, logic op, mask}
 static void blend_default(u8 *b) { memset(b, 0, 328); for (int i = 0; i < 8; i++) { u32 *t = (u32 *)(b + 8 + 40 * i); t[2] = 2; t[3] = 1; t[4] = 1; t[5] = 2; t[6] = 1; t[7] = 1; t[8] = 4; t[9] = 0xF; } }
 static void create_blend(Cpu *c, int one) { // (desc, &state): D3D11_BLEND_DESC's targets are 32 bytes, D3D11_BLEND_DESC1's 40 (D3D12's)
@@ -967,7 +992,7 @@ static void create_blend(Cpu *c, int one) { // (desc, &state): D3D11_BLEND_DESC'
     if (one) memcpy(t, (void *)GP(d + 8 + 40 * i), 40);
     else { u64 q = d + 8 + 32 * i; t[0] = M32(q); t[1] = 0; for (int k = 0; k < 6; k++) t[2 + k] = M32(q + 4 + 4 * k); t[8] = 4; t[9] = M8(q + 28); }
   }
-  MP(ARG(2)) = (uptr)s; RET(S_OK);
+  MP(ARG(2)) = (uptr)state_made(s); RET(S_OK);
 }
 IMP(d3d11, Device_CreateBlendState) { create_blend(c, 0); }
 IMP(d3d11, Device_CreateBlendState1) { create_blend(c, 1); }
@@ -979,7 +1004,7 @@ static void create_rast(Cpu *c, int version) { // D3D11_RASTERIZER_DESC {fill, c
   State *s = obj_new(K_RAST, sizeof(State)); u32 *r = (u32 *)s->desc; rast_default(s->desc);
   for (int i = 0; i < 7; i++) r[i] = M32(d + 4 * i);
   r[7] = M32(d + 32); r[8] = M32(d + 36); r[9] = version >= 1 ? M32(d + 40) : 0; r[10] = version >= 2 ? M32(d + 44) : 0; r[11] = M32(d + 28);
-  MP(ARG(2)) = (uptr)s; RET(S_OK);
+  MP(ARG(2)) = (uptr)state_made(s); RET(S_OK);
 }
 IMP(d3d11, Device_CreateRasterizerState) { create_rast(c, 0); }
 IMP(d3d11, Device_CreateRasterizerState1) { create_rast(c, 1); }
@@ -990,7 +1015,7 @@ IMP(d3d11, Device_CreateDepthStencilState) {
   u64 d = ARG(1); if (!d) { RET(E_INVALIDARG); return; }
   if (!ARG(2)) { RET(S_FALSE); return; }
   State *s = obj_new(K_DEPTH, sizeof(State)); memcpy(s->desc, (void *)GP(d), 52);
-  MP(ARG(2)) = (uptr)s; RET(S_OK);
+  MP(ARG(2)) = (uptr)state_made(s); RET(S_OK);
 }
 // D3D11_SAMPLER_DESC is D3D12's: its descriptor's words
 IMP(d3d11, Device_CreateSamplerState) {
@@ -999,7 +1024,7 @@ IMP(d3d11, Device_CreateSamplerState) {
   State *s = obj_new(K_SAMPLER, sizeof(State)); u32 *w = (u32 *)s->desc;
   w[0] = GPU_D_SAMPLER; w[1] = M32(d); w[2] = M32(d + 4); w[3] = M32(d + 8); w[4] = M32(d + 12); w[5] = M32(d + 20); w[6] = M32(d + 24); w[7] = M32(d + 48);
   memcpy(s->desc + 32, (void *)GP(d), 52);
-  MP(ARG(2)) = (uptr)s; RET(S_OK);
+  MP(ARG(2)) = (uptr)state_made(s); RET(S_OK);
 }
 IMP(d3d11, BlendState_GetDesc) { State *s = (State *)obj(ARG(0)); u64 d = ARG(1); memcpy((void *)GP(d), s->desc, 8); for (int i = 0; i < 8; i++) { u32 *t = (u32 *)(s->desc + 8 + 40 * i); u64 q = d + 8 + 32 * i; M32(q) = t[0]; for (int k = 0; k < 6; k++) M32(q + 4 + 4 * k) = t[2 + k]; M32(q + 28) = t[9] & 0xFF; } }
 IMP(d3d11, BlendState_GetDesc1) { State *s = (State *)obj(ARG(0)); memcpy((void *)GP(ARG(1)), s->desc, 328); }
