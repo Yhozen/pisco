@@ -30,7 +30,7 @@ const SW = {
   SW_SEED: ['run', 'the seed of the random source after SW_RANDOM\'s values (default 1)'],
   SW_SAVES: ['run', 'Node: the folder that keeps what the app writes (without SW_STATE)'],
   SW_STATE: ['run', 'Node: the app\'s state file, an AgentFS database (web/state-node.mjs): what the app writes is kept there, in `/saves/<app>/`'],
-  SW_STRICT: ['run', 'stop at the first call the runtime does not answer, instead of going on'],
+  SW_STRICT: ['run', 'stop at the first call the runtime does not answer, instead of going on (one to Steam\'s API always stops)'],
   SW_PACE: ['run', '`off`: a present does not wait for the next 60 Hz frame (DXGI with an interval, the PS5) or the display\'s refresh (Direct3D 9 with an interval, a recipe\'s `[quirks] vsync = "forced"`)'],
   SW_EXIT_FRAMES: ['run', 'end the run after this many presents'],
   SW_MAX_FRAMES: ['run', 'PS5: end the run after this many flips'],
@@ -166,8 +166,8 @@ keeps no other from its files.
 
 ## Steam
 
-A game made for Steam asks Steam's API at its start whether it may run, and ends when it may not. An older one may first
-ask whether Steam has to start it again (\`SteamAPI_RestartAppIfNecessary\`): that is a question too. \`steam_app\` passes
+A game made for Steam asks Steam's API at its start whether it may run, and ends when it may not. Some first ask
+whether Steam has to start them again (\`SteamAPI_RestartAppIfNecessary\`): that is a question too. \`steam_app\` passes
 that question to the one who can answer it: the Steam client running on the same computer. A host:
 
 - asks about the app the image's config names (\`run.steam_app\`, [image.md](image.md#the-config)), never one the app or its
@@ -180,6 +180,9 @@ that question to the one who can answer it: the Steam client running on the same
 - asks only on the player's own computer. A page of a web site has nobody to ask, and answers 0; so does a run from a
   folder, which has no config;
 - says in its log what the answer was, and nothing of the account.
+
+On the Windows bases a function of Steam's API that the runtime does not answer stops the run, with or without \`SW_STRICT\`: a stub's 0 can be a yes
+(\`SteamAPI_InitFlat\`: Steam started; \`BeginAuthSession\`: the ticket is valid).
 
 A host that knows no Steam answers 0. \`pisco run\`'s hosts start \`pisco-steam\` ([web/steam-node.mjs](../../web/steam-node.mjs));
 \`pisco open\`'s page asks the local server, which starts it ([local.md](local.md#steams-answer)). A host tells the app

@@ -55,7 +55,7 @@ An app may refer to an assembly it does not bring, and a type that uses it then 
 refers to, and `SteamAPI.Init()` that says no, as Valve's does when Steam is not running. An app then takes its own way
 for that. Everything else in it throws. It does not say that anything is owned, and an app that insists on Steam ends as
 it would without Steam. An assembly the app does bring is used first. (`pisco` can ask the
-user's own Steam for a 32-bit Windows game; this base does not have that yet, so its answer is always no.)
+user's own Steam for a Windows game; this base does not have that yet, so its answer is always no.)
 
 The stand-in is compiled by `tools/build-dotnet-standins.sh` and kept in the repository (6.5 KB, in `guard.toml`), so
 that building an app needs no C# compiler.

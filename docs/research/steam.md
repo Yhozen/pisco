@@ -1,6 +1,6 @@
 ---
 date: 2026-12-06, 2026-12-25 (a game that asks Steam)
-status: A (a game in the person's Steam library as an input) is built (ST0). A game that asks Steam at its start is answered by the person's own Steam client (ST2), built for 32-bit Windows games. B (a publisher lets owners run PISCO's build without building) is a design, not built (ST1): it waits for a publisher who wants it
+status: A (a game in the person's Steam library as an input) is built (ST0). A game that asks Steam at its start is answered by the person's own Steam client (ST2), built for Windows games of 32 and 64 bits. B (a publisher lets owners run PISCO's build without building) is a design, not built (ST1): it waits for a publisher who wants it
 checked:
   A: tests/store.sh section 13 and crates/pisco/src/steam.rs's tests, against a Steam laid out by the test (two libraries, an app manifest, a depot downloaded with the console). No real Steam, on any system
   Daggerfall's depot: api.steamcmd.net, 2026-12-06 (app 1812390, depot 1812391, public manifest 3944349210736834596, build 8808522)
@@ -105,7 +105,7 @@ already, the Steam client they are signed in to. So `pisco` may ask it this one 
 
 1. When a game asks Steam whether it may start, `pisco` asks the Steam client running on the same computer, the way
    Steam's own DLL does. Only its yes is a yes. A refusal, an error and no reply are a no, and the game is told so.
-   An older game may ask twice: before `SteamAPI_Init` it calls `SteamAPI_RestartAppIfNecessary`, whether it must end so
+   Some games ask twice: before `SteamAPI_Init` it calls `SteamAPI_RestartAppIfNecessary`, whether it must end so
    that Steam can start it. That goes to the same client, and only its yes gives "no need": saying so unasked would claim
    that Steam started the game. After a no the game ends there. `pisco` does not have Steam start it.
 2. No option, variable or file gives a yes or names another place to ask, and no yes is kept: each start of the API asks
@@ -139,7 +139,8 @@ the recipe's word, and only official recipes are reviewed. No check on a person'
 the rule gives is that PISCO as we ship it has no such switch, ships no such file, and says no when it is not sure. The
 game's files are still the person's to bring.
 
-**Known limits.** 32-bit Windows games only, with the interfaces three games use. Steam from Flatpak or Snap is not looked
+**Known limits.** Windows games only, with the interfaces three 32-bit games and one 64-bit game use, and only for a program
+that imports Steam's DLL, not one that loads it by itself. Steam from Flatpak or Snap is not looked
 for. The Linux program needs a glibc of 2.34 or later, unlike `pisco`. On a Mac it is not tried yet.
 
 ## B: a publisher's opt-in (designed, not built)

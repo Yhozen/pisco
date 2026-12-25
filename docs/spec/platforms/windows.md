@@ -182,7 +182,7 @@ nobody is signed in, a sign-in fails, and what needs a user is refused. It says 
 
 ## Steam
 
-The library `steam` of `base/windows-x86` answers for `steam_api.dll`, for a game that will not start without it
+The library `steam` answers for `steam_api.dll` (`base/windows-x86`) and `steam_api64.dll` (`base/windows-x64`), for a game that will not start without it
 ([recipe.md](../recipe.md#a-game-that-asks-steam)).
 
 - `SteamInternal_SteamAPI_Init` (what the headers' `SteamAPI_Init` calls) asks the host ([host.md](../host.md#steam)).
@@ -199,15 +199,21 @@ The library `steam` of `base/windows-x86` answers for `steam_api.dll`, for a gam
   read for the one name of a version (`SteamUser017`), and nothing else of it is used. No such file, no name in it, or two
   names stops the run.
 - Each version of an interface has its own table, with the methods the games so far call. Another version, or another
-  method, stops the run with its name.
+  method, stops the run with its name. So does a function of the DLL the library does not have, and any function of
+  Steam's in an app without the library ([host.md](../host.md#steam)).
+- Only a program that imports the DLL gets the library. One that loads it itself (`LoadLibrary`) is told there is no such
+  DLL, and nothing is asked: what it does then is what it does on Windows without the DLL.
 
 | Game | SDK | Interfaces |
 |---|---|---|
 | Shadow Warrior Classic Redux | 1.62 | `SteamUser023`, `SteamFriends017`, `STEAMUSERSTATS_INTERFACE_VERSION013`, `STEAMREMOTESTORAGE_INTERFACE_VERSION016`, `STEAMUGC_INTERFACE_VERSION020`, `SteamUtils010` |
 | Duke Nukem 3D: Megaton Edition | of 2014 | `SteamUser017`, `SteamFriends014`, `STEAMUSERSTATS_INTERFACE_VERSION011`, `STEAMREMOTESTORAGE_INTERFACE_VERSION012`, `STEAMUGC_INTERFACE_VERSION002`, `SteamUtils007`, `SteamNetworking005`, `SteamMatchMaking009` |
 | Volgarr the Viking | of 2015 | `SteamUser018`, `SteamFriends015`, `STEAMUSERSTATS_INTERFACE_VERSION011`, `STEAMSCREENSHOTS_INTERFACE_VERSION002` |
+| World of Goo (`base/windows-x64`) | 1.62 | `SteamUser023`, `SteamUtils010`, `STEAMUSERSTATS_INTERFACE_VERSION013`, `STEAMAPPS_INTERFACE_VERSION008` |
 
-`base/windows-x64` has no such library.
+`base/windows-x64` answers for `steam_api64.dll` in the same way, for recent SDKs only: the functions of an older DLL are not
+there. The game's language is English: Steam is not asked for it. A callback can be registered, and none comes.
+`SteamAPI_RestartAppIfNecessary` may be a game's only check there; after its no the game ends, and nothing starts it again.
 
 ## Random numbers
 
