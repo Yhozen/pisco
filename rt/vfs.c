@@ -8,9 +8,10 @@
 // listings merge the overlay with the folder. Nothing in the app's folder is ever changed.
 // What persists (the host keeps it between runs, below): S:\ for every app; for a Windows desktop app
 // (the desktop runtimes' glue.c set vfs_writable_game) also what it writes in its own folder, the top layer over its files
-// (Narbacular Drop's system.opt), and under its user's folders, where a game keeps its saves and settings
-// (user_folder below; not their Temp): the files it changed or made there, whole. A file it deletes there is gone from
-// what is kept; a file of the image it deletes is not recorded, and is there again in the next run.
+// (Narbacular Drop's system.opt), in the folder it is started in (start_folder below), and under its user's folders,
+// where a game keeps its saves and settings (user_folder below; not their Temp): the files it changed or made there,
+// whole. A file it deletes there is gone from what is kept; a file of the image it deletes is not recorded, and is
+// there again in the next run.
 #include <ctype.h>
 #include <stdint.h>
 #include <time.h>
@@ -55,11 +56,19 @@ static int user_folder(const char *p) {
     if (!strncmp(p, roots[i], strlen(roots[i]))) return !strstr(p, "/local settings/temp/") && !strstr(p, "/appdata/local/temp/");
   return 0;
 }
-static int persistent(const char *p) { return !strncmp(p, "pls/", 4) || (vfs_writable_game && (!strncmp(p, "game/", 5) || user_folder(p))); }
+// The folder a Windows app is started in, as the host names it (SW_CWD: a recipe's run.cwd), with '/' at its end: a game
+// whose exe lies in bin\ keeps its saves and settings there, beside bin\ (Shadow Warrior Classic Redux). "" without
+// one, and for a drive's root, which would be the whole drive. Not where the app moves to later
+static char start_folder[1024];
+static int persistent(const char *p) {
+  return !strncmp(p, "pls/", 4) || (vfs_writable_game && (!strncmp(p, "game/", 5) || user_folder(p) || (start_folder[0] && !strncmp(p, start_folder, strlen(start_folder)))));
+}
 static int store_loaded;
 static void store_load(void) {
   if (store_loaded) return;
   store_loaded = 1;
+  const char *cwd = getenv("SW_CWD");
+  if (cwd && cwd[0] && vfs_path(cwd, start_folder, sizeof start_folder - 1) && strchr(start_folder, '/')) strcat(start_folder, "/"); else start_folder[0] = 0;
   char name[1024];
   for (u32 i = 0;; i++) {
     s64 size = host_store_info(i, name, sizeof name);
