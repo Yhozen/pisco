@@ -16,6 +16,16 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Three small costs in the page, taken out again <span class="d">2026-12-25</span><span class="tag">PR #580</span></h3>
+<p>A review of the changes made for Gothic 1 Remake found three places where the page did more than it had to for other
+games.</p>
+<ul>
+<li><b>The first run after an update.</b> The page keeps the shaders it translated, and begins again when its translator changes. In that one run it prepared almost nothing ahead: one part of it had no translations, and the other left the shaders to the first. The second now takes them. In <code>fixtures/d3d11-pipes</code>, 40 of 100 pixel shaders are compiled ahead in such a run, as many as in a first one, where it was none. No draw of the fixture then used one of the 40 (on SwiftShader they were ready too late); what a game gains was not measured.</li>
+<li><b>Each binding of each draw</b> was asked whether it is one that only shaders with typed buffers have. It is asked only when nothing kept answers for the binding. In a loop of the same shape in Node on an M1, not the page itself, 2,270 draws of 15 bindings take 1.0 ms where they took 1.7.</li>
+<li><b>Buffers without an address</b>, which Direct3D 9 and OpenGL games have, were kept in the list of addresses, where nothing looks for them. 5,000 of them destroyed, oldest first, took 30 ms, and 1,000 took 1.2. Now they take nothing.</li>
+</ul>
+<p><code>tests/gfx/d3d11-pipes.sh</code> runs the first case in Chrome, and fails without the change.</p>
+
 <h3>Crimsonland, from your own Steam copy <span class="d">2026-12-25</span><span class="tag">PR #576</span></h3>
 <p>A recipe for Crimsonland (10tons, 2014; Steam's version 1.3.5.2), from your own installed copy, unmodified. In headless
 Chrome its menus work, its first quest was played to its end, and the next one is open when the page is loaded again. Steam's
