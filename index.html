@@ -16,6 +16,15 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Integers of either kind <span class="d">2026-12-25</span><span class="tag">PR #559</span></h3>
+<p>A Direct3D 11 shader says of a buffer only that its elements are floats, signed or unsigned integers; the format is the
+view's. PISCO read zeros where the two differ, also between the two kinds of integers, which have the same bits: a graphics
+card gives the shader those. It does so now.</p>
+<ul>
+<li>Three shaders of Gothic 1 Remake: Nyras Prologue read up to three buffers of <code>R32_UINT</code> as signed integers. They had zeros.</li>
+<li>The test of typed buffers reads 15 integer formats, and writes 14, with a shader of the other kind.</li>
+</ul>
+
 <h3>Threads see each other's writes in the order the program relies on <span class="d">2026-12-25</span><span class="tag">PR #554</span></h3>
 <p>An x86 processor shows a thread's writes to the others in their order, and programs count on that without a special
 instruction. Apple's and other ARM processors do not keep that order for plain writes, so a program could, rarely, see that
