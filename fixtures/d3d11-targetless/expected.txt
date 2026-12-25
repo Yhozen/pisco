@@ -1,0 +1,22 @@
+targetless: gpu two buffers, from slot 1 on: 64 and 64 of 64 elements right
+targetless: gpu a typed buffer: 64 of 64 elements right
+targetless: gpu a viewport of 8x2 at (4, 1): 16 of 16 elements right, 48 of 48 not written
+targetless: gpu in order: 64 of 64 elements from the draw before, 64 of 64 through draws and dispatches
+targetless: gpu pixels run: 20 by ten draws of 2, 64 with alpha to coverage, 64 with 4 samples forced, 100 in the corner of 6000x5000
+targetless: gpu pixels covered in part: 4 of 8 run, 8 with 4 samples forced
+targetless: gpu a query counts samples: yes
+targetless: gpu a texture of R8G8B8A8_UNORM: 64 of 64 texels right
+targetless: gpu a texture of R32_FLOAT: 64 of 64 texels right
+targetless: gpu a texture of R32_UINT: 64 of 64 texels right
+targetless: gpu a texture of R8G8B8A8_TYPELESS as R32_UINT: 64 of 64 texels right
+targetless: gpu a texture of R32_UINT, with atomics: 64 of 64 texels right
+targetless: gpu a texture of R16G16B16A16_FLOAT: 64 of 64 texels right
+targetless: gpu a volume: 256 of 256 texels right
+targetless: gpu a texture written beside a target, read by the next draw: 64 of 64 pixels right
+targetless: gpu a texture written beside a target with atomics, read by the next draw: 64 of 64 pixels right
+targetless: gpu a texture read and written at once: 64 of 64 pixels read zeros, 64 of 64 texels written; 64 of 64 by a dispatch
+targetless: gpu the view to write goes with OMSetRenderTargets: 64 of 64 texels kept
+targetless: gpu a volume that is read and drawn into: 64 of 64 pixels right in its slices, 64 of 64 from the level below, 16 and 16 of 16 from the one above
+targetless: gpu an array that is read and drawn into: 64 of 64 pixels right in its slices, 64 of 64 from the level below, 16 and 16 of 16 from the one above
+targetless: gpu a depth buffer tested against and compared with: 64 of 64 pixels right
+targetless: done

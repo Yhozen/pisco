@@ -492,7 +492,7 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
   const decl = { temps: 0, x: {}, cb: {}, t: {}, s: {}, u: {}, g: {}, icb: null, psIn: {}, sysIn: {}, outs: new Set() };
   // input and output registers as arrays (n: how many), when one is addressed by a register
   const arr = { 1: { on: false, n: 0 }, 2: { on: false, n: 0 } };
-  const atomicRes = new Set(), cmpTex = new Set(), plainTex = new Set(), cmpSamp = new Set(), plainSamp = new Set(), uavRead = new Set(), sized = new Set();
+  const atomicRes = new Set(), cmpTex = new Set(), plainTex = new Set(), cmpSamp = new Set(), plainSamp = new Set(), uavRead = new Set(), sized = new Set();   // (uavRead: the unordered access views it loads from, not by an atomic alone)
   // first pass: declarations, and how resources are used
   for (const ins of prog.insts) {
     const { opc, t, w, ops } = ins, o0 = () => operand(w, ins.q)[0];
@@ -523,8 +523,12 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
     }
     for (const o of ops) if (arr[o.type] && o.idx.some((ix) => ix.rel)) arr[o.type].on = true;
     if (opc >= 0xa9 && opc <= 0xbd) { const r = ops[opc >= 0xb4 ? 1 : 0]; atomicRes.add(`${r.type}/${r.idx[0].imm}`); }
+    // (once: run twice for a pixel, it leaves something else: it loads what it stores, or its atomics count: all but and,
+    // or, min and max. backend.js bareSamples)
+    if (stage === 'pixel' && ((opc >= 0xab && opc <= 0xad) || (opc >= 0xb4 && opc <= 0xbd))) info.once = true;
     if (opc === 0x79 && ops[1].type === 7) sized.add(ops[1].idx[0].imm);
-    if (opc === 0xa3) uavRead.add(ops[2].idx[0].imm);
+    if (opc === 0xa3) uavRead.add(ops[2].idx[0].imm); else if (opc === 0xa5 || opc === 0xa7) { const r = ops[opc === 0xa5 ? 2 : 3]; if (r.type === 30) uavRead.add(r.idx[0].imm); }
+    if (stage === 'pixel' && uavRead.size) info.once = true;
     if ([0x46, 0x47, 0x7e, 0x80].includes(opc)) { const r = ops[opc === 0x80 ? 3 : 2], s = ops[opc === 0x80 ? 4 : 3]; cmpTex.add(r.idx[0].imm); cmpSamp.add(s.idx[0].imm); }
     if ([0x45, 0x48, 0x49, 0x4a, 0x6d, 0x7f].includes(opc)) { const r = ops[opc === 0x7f ? 3 : 2], s = ops[opc === 0x7f ? 4 : 3]; plainTex.add(r.idx[0].imm); plainSamp.add(s.idx[0].imm); }
   }
@@ -598,7 +602,7 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
       notes.add(`u${r}: a storage texture declared ${fmt}; the view's format may differ (the back end rewrites the declaration)`);
       continue;
     }
-    bind('uav', +r, 3, KIND[d.dim]); if (d.dim === 1) typedBuffer(`u${r}`, d);
+    bind('uav', +r, 3, KIND[d.dim]); if (uavRead.has(+r)) info.resources.at(-1).loads = true; if (d.dim === 1) typedBuffer(`u${r}`, d);
   }
   for (const [r, d] of Object.entries(decl.g)) { const a = atomicRes.has(`31/${r}`); d.atomic = a; head.push(`var<workgroup> g${r}: array<${a ? 'atomic<u32>' : 'u32'}, ${Math.max(1, d.words)}>;`); }
   // the immediate constant buffer, and an array that holds constants: a constant of the module, not a variable, which a

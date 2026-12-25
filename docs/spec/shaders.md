@@ -29,9 +29,9 @@ this page's.
 - A translation is named by its shader only, so an image keeps the WGSL of the translator that built it until it is
   built again.
 - Its JSON (`<digest>.json`) has `stage`, `resources` (each one's `kind`, `space`, `register`, `count`,
-  `resourceKind`, `group`, `binding`; a storage texture's also `format`, below; a typed buffer's also `texel`, `texelClass`, `texelDefault` and `written`, below), `inputs`, `outputs` (a vertex shader's; a pixel shader's are the targets it
+  `resourceKind`, `group`, `binding`; a storage texture's also `format`, below; a typed buffer's also `texel`, `texelClass`, `texelDefault` and `written`, below; a buffer's that the shader both writes and loads from also `loads`, [below](#a-buffer-a-draws-shader-writes)), `inputs`, `outputs` (a vertex shader's; a pixel shader's are the targets it
   writes, each its `location`: a target it has none for is not written), a pixel shader's `varyings` (with their
-  `interpolation`), a compute shader's `workgroup`, `clipDistances` (below), a vertex shader's `layer` ([below](#a-layer-of-the-target)) and `notes`: what was approximated, in
+  `interpolation`), a compute shader's `workgroup`, `clipDistances` (below), a vertex shader's `layer` ([below](#a-layer-of-the-target)), a pixel shader's `once` ([below](#a-draw-without-a-target)) and `notes`: what was approximated, in
   words.
 
 ## A compute shader's thread group
@@ -244,13 +244,13 @@ other way round for a load. This is our choice: Direct3D 11's debug layer has a 
 for such a pair (`DEVICE_UNORDEREDACCESSVIEW_RETURN_TYPE_MISMATCH`), and what it gives we have not measured.
 
 WGSL has no atomics on a texture, and WebGPU no view of a texture in another format of the same size, as Direct3D 11's
-`R32_UINT` view of an `R16G16_TYPELESS` texture is. In both cases a compute shader has the texture's texels as a buffer
+`R32_UINT` view of an `R16G16_TYPELESS` texture is. In both cases a compute or a pixel shader has the texture's texels as a buffer
 of words at the texture's binding, `var<storage, read_write> u<n>: array<u32>` (or `array<atomic<u32>>`), and their size at
 binding 64 + n, `var<uniform> u<n>_size: vec4<u32>`: x, y, layers or depth, and the words from a row to the next. The
 buffer's last word is for the places outside the texture. For atomics the translation declares it so, with `texels` in
 the JSON; for the view the host changes the declaration when the view is bound. The host copies the texels to the buffer
-before the dispatch, if the texture was written since, and back after it. This is for formats of 4 bytes a texel; a
-dispatch with another, and a draw, is left out and counted.
+before the dispatch, if the texture was written since, and back after it; for a pixel shader before and after the render
+pass. This is for formats of 4 bytes a texel; a dispatch or a draw with another is left out and counted.
 
 A shader resource view may read a texture's bits in another format too, `R16G16_UNORM` of what was written as `R32_UINT`.
 The host then reads it through a texture of the view's format with the same bits, copied when the texture was written
@@ -324,7 +324,11 @@ pass as one use of each buffer, and refuses every command of a list in which a p
 
 - **The pass is cut.** Where a draw reads a buffer that an earlier draw of the pass wrote, or writes one that was read,
   the host ends the render pass and goes on in a new one, which loads the targets. It also ends the pass open at the
-  first write of a buffer by a draw. Draws that only read it, or only write it, stay in one pass.
+  first write of a buffer by a draw. Draws that only read it, or only write it, stay in one pass. A Direct3D 11 draw
+  whose shader also loads from the buffer it writes (`loads` in the JSON; an atomic alone is none) begins a pass when a
+  draw before wrote there: WebGPU does not order the draws of a pass by what they store, and Direct3D 11 does.
+  Direct3D 12 has barriers for that, which are not looked at. Not done: two draws of a pass that only store, at the same
+  place: which of them is last is not promised.
 - **Written and read in one draw.** A buffer bound at `u<n>` of the draw or dispatch and at `t<m>` too: the read view
   reads zeros, and the log names the shader and both registers once. Direct3D 11 takes the read view away as soon as
   the buffer is bound to be written, and its slot stays empty until the app sets it again; here it is only empty for
@@ -332,6 +336,53 @@ pass as one use of each buffer, and refuses every command of a list in which a p
   it may be written. Not done: a buffer that one draw both writes and takes vertices, indices or arguments from.
   WebGPU refuses that list.
 - **Nothing bound.** An empty `t<n>` reads zeros, also after a shader has stored something at an empty `u<n>`.
+
+## A texture that is read and written
+
+WebGPU takes a render pass, and each dispatch, as one use of each level and layer of a texture (of a volume: of each
+level, all its slices). It refuses every command of a list in which one is both read and written: by a draw that reads its
+own target, or a level of it, or that reads a texture a shader writes. Direct3D 11 never has such a pair: where a view to
+write is bound (a target, a depth buffer, `u<n>`), it takes away each read view that has a level and layer of it.
+
+- **It reads zeros.** A read view of a Direct3D 11 draw or dispatch that has a level and layer which the same draw or
+  dispatch has as its target or writes through `u<n>` reads zeros, as an empty slot does, and the log names the shader,
+  the register and the texture once. The view is whole or not there: one of all levels reads zeros where one of them is
+  the target. As with buffers, Direct3D 11's slot stays empty until the app sets it again; here it is only empty for the
+  draws that have both. A view of other levels or other layers alone reads what is there.
+- **The depth buffer** of a draw that does not write depth can be read by it, compared or loaded: the pass then only reads
+  its depth. (Direct3D 11 wants a read-only depth view for that. The record does not say which kind it is, so an app that
+  binds the other kind reads the depth, not zeros.)
+- **The pass is cut** where a draw reads a level and layer that an earlier draw of the pass wrote through `u<n>`, or
+  writes one that was read, and before a Direct3D 11 draw that both loads and stores where an earlier one did.
+- **A draw that writes its own target through `u<n>`,** or one level through two views, is left out and counted with its
+  reason. Direct3D 11 does not allow the first.
+- **Direct3D 12's rule** is by what the shader reads, not by the view: [host.md](host.md) says what is done there.
+
+A texture whose texels a pixel shader has as words ([above](#storage-textures)) is copied there before the pass, and back
+when it ends. Draws of one pass share the words.
+
+## A draw without a target
+
+A Direct3D 11 draw may have neither a colour target nor a depth buffer. It runs over its viewport, and what its pixel
+shader writes to buffers and textures is its result. WebGPU has no render pass without an attachment.
+
+- **What is given to it.** The pass has one colour target of `r8unorm`, as large as the viewport from the corner (up to
+  the next multiple of 128, and no larger than the scissor rectangle asks), which is cleared as the pass begins and not
+  stored. The pipeline's write mask for it is 0, and it has no blending and no alpha to coverage. Draws that follow each
+  other without a target share a pass, when the first one's is large enough. The host keeps the last 8 such textures.
+- **Its samples** are the rasterizer state's `ForcedSampleCount`, or the pipeline state's count, which is 1 in Direct3D
+  11. WebGPU has 1 and 4: more than 1 is 4, said once. Direct3D 11 runs the shader once for a pixel of which any sample
+  is covered. An M1 runs one that writes buffers or textures once for each of the 4 (measured in Chrome 159: 64 pixels, 256
+  runs). A shader for which that matters (`once` in the JSON: it loads from what it stores to, or has atomics other than
+  and, or, min and max) gets 1 sample, so a pixel whose middle is not covered is missed. The log says so.
+- **The layer** a vertex shader chooses ([above](#a-layer-of-the-target)) leaves nothing out: there is none.
+- **Left out** is one whose pixel shader writes nothing, outside of a query: nothing could tell that it ran. The log names
+  each pair of shaders once. An occlusion query counts its samples, also without a pixel shader. A viewport larger than
+  the device's largest texture is cut there, said once.
+- **In the pipelines' record** it is a pipeline like others, with the target `{"format":"r8unorm","writeMask":0}`.
+
+`OMSetRenderTargets` takes the views to write from the pixel stage, as `OMSetRenderTargetsAndUnorderedAccessViews` with
+none does. `tests/run.sh d3d11targetless d3d11targetlessgfx` checks this section and the one before.
 
 `tests/run.sh d3d11writes d3d11writesgfx` checks it.
 

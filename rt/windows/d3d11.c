@@ -1129,7 +1129,11 @@ static void set_targets(Ctx *x, u32 n, u64 rtvs, u64 dsv) {
   for (u32 i = 0; i < 8; i++) hold(&x->rtv[i], i < n && rtvs ? obj(MP(rtvs + PTR_SIZE * i)) : 0);
   hold(&x->dsv, obj(dsv)); x->n_rtv = n > 8 ? 8 : n; x->rt_dirty = 1;
 }
-IMP(d3d11, Context_OMSetRenderTargets) { CTX; set_targets(x, (u32)ARG(1), ARG(2), ARG(3)); } // (count, views, depth view)
+// (count, views, depth view): the views the pixel shader writes go too, as with the call below and none of them
+IMP(d3d11, Context_OMSetRenderTargets) {
+  CTX; set_targets(x, (u32)ARG(1), ARG(2), ARG(3));
+  for (u32 i = 0; i < 8; i++) if (x->st[1].uav[i]) { hold(&x->st[1].uav[i], 0); x->st[1].dirty = 1; }
+}
 // (count, views, depth view, first UAV slot, UAV count, UAVs, initial counts): D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL is ~0
 IMP(d3d11, Context_OMSetRenderTargetsAndUnorderedAccessViews) {
   CTX; if ((u32)ARG(1) != 0xFFFFFFFFu) set_targets(x, (u32)ARG(1), ARG(2), ARG(3));

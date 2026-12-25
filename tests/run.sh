@@ -640,6 +640,13 @@
 #            translated
 #   d3d11writesgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): read through a view, as vertices,
 #            indices and an indirect draw's arguments; written and read at once; nothing bound: fixtures/d3d11-writes/expected.txt
+#   d3d11targetless  tests/gfx/d3d11-targetless.sh: draws with neither a render target nor a depth buffer, whose pixel shaders
+#            write buffers and textures, and draws that read a texture that is written (docs/spec/shaders.md), on
+#            fixtures/d3d11-targetless (a program of our own): strict in Node, its lines but the GPU's, its 20 shaders translated
+#   d3d11targetlessgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): buffers and textures of six
+#            kinds and a volume written, read by the next draw, dispatch or copy; a volume, an array and a depth buffer
+#            read by draws into them: fixtures/d3d11-targetless/expected.txt; and a second start from the first one's record
+#            of pipelines
 #   d3d11alike  tests/gfx/d3d11-alike.sh: a picture drawn where the depth is equal to that of another vertex shader
 #            (docs/spec/shaders.md), on fixtures/d3d11-alike (a program of our own): strict in Node, 4 shaders translated
 #   d3d11alikegfx  the same in headless Chrome (WebGPU; a Mac's GPU with GPU=host is the one that differed): 9 pairs of
@@ -805,7 +812,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard steps build layout gen pagebuild spec store bigapp servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput steer chromeends clockthreads threadsend waits ioport polls dos atari2600 atari800xl linux avx ffp glffp glarb opengl sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11writes d3d11alike d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11writesgfx d3d11alikegfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx vulkan picture d3d9pixels userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard steps build layout gen pagebuild spec store bigapp servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput steer chromeends clockthreads threadsend waits ioport polls dos atari2600 atari800xl linux avx ffp glffp glarb opengl sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11writes d3d11targetless d3d11alike d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx vulkan picture d3d9pixels userfolders userfoldersgfx registrykept registrykeptgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -1566,6 +1573,10 @@ for s in ${*:-$default}; do case $s in
           else MINGW=$MINGW D3D11WRITES_PARTS=node LINES_SHOWN=2 step d3d11writes tests/gfx/d3d11-writes.sh; fi ;;
   d3d11writesgfx) if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  d3d11writesgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW D3D11WRITES_PARTS=chrome LINES_SHOWN=2 step d3d11writesgfx tests/gfx/d3d11-writes.sh; fi ;;
+  d3d11targetless) if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  d3d11targetless: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11TARGETLESS_PARTS=node LINES_SHOWN=2 step d3d11targetless tests/gfx/d3d11-targetless.sh; fi ;;
+  d3d11targetlessgfx) if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  d3d11targetlessgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11TARGETLESS_PARTS=chrome LINES_SHOWN=2 step d3d11targetlessgfx tests/gfx/d3d11-targetless.sh; fi ;;
   d3d11alike) if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  d3d11alike: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW D3D11ALIKE_PARTS=node LINES_SHOWN=2 step d3d11alike tests/gfx/d3d11-alike.sh; fi ;;
   d3d11alikegfx) if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  d3d11alikegfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
