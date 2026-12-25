@@ -1223,6 +1223,8 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
     // (a 64-bit memory: said only for such an image, as above. The high heap is this builder's own)
     if t.wasm64.is_some() { config["guest"]["memory64"] = json!(true); config["build"]["width"] = json!("wasm64"); }
     if high_heap { config["build"]["high_heap"] = json!(true); }
+    // (the library `steam`: the app the host asks the local Steam client about; said only for such an image)
+    if let Some(a) = r.steam_app { config["run"]["steam_app"] = json!(a); }
     let cfg = lay.put_json(oci::CONFIG, &config, &[])?;
     let mut descs: Vec<_> = layers.iter().map(|b| b.descriptor()).collect();
     descs.push(module.descriptor());

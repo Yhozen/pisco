@@ -38,6 +38,7 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | desire | windows-x64 | plays | Wine | `desireplay`, `desire` |
 | rise-of-the-tomb-raider | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`), and runs in Node with no GPU | none yet | `rottr` |
 | shadow-of-the-tomb-raider | windows-x64 | builds (its code, from an installed folder; its image not yet made by `pisco build`); and runs in Node with no GPU | none yet | `sottr` |
+| crimsonland | windows-x64 | starts (its title beside Wine's; its menu and first quest, played by scripted keys in headless Chrome, by eye only) | Wine | `crimsonland` |
 | ez-mesh-render | windows-x64 | builds | Wine | none yet |
 | ez-asteroids | windows-x64 | builds | Wine | none yet |
 | ez-testing-chambers | windows-x64 | builds | Wine | none yet |
@@ -287,6 +288,11 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   from the save in a new page. At 1920x1080 it draws 4.6 to 5 frames a second at the settings it picks by itself and 8 to
   13 at medium: the graphics card is the limit. Nothing past the first camp was seen, `pisco build` has not made its image,
   and its pictures were not compared with Windows'.
+- **Crimsonland** ([crimsonland.md](crimsonland.md)), Steam's version 1.3.5.2: its four images build (796,814
+  instructions, 6 not lifted) into a module of 13.7 MB, and `pisco build` makes its image from an installed copy. In
+  headless Chrome with no graphics card its first quest was played to its end, and the profile is kept; Steam's library
+  runs as shipped and finds no Steam. `tests/run.sh crimsonland` plays its session in Node. It was not run on a graphics
+  card, and nothing past the first quest was seen.
 - **Files' times**: a zip step's files keep their times in the image (the `app` layer's tar mtimes, not in the tree
   digest), and the runtime reports them (`host_mtime`; GetFileAttributesExW, FindFirstFile,
   GetFileInformationByHandle, `_stat64`). MeshRenderSample's shader cache stores its sources' times: with every
@@ -307,6 +313,10 @@ Wine at run time). Wine is the oracle it is compared with. What the game needs, 
   installer by sha256, CPU features, registry values, DLL choices) built into an OCI image layout: ordered
   file layers that map onto `rt/vfs.c`'s overlay, the module, content-addressed so lifting and compiling are
   cached. An app's own layers are built locally and never published.
+- **A game that asks Steam** (the library `steam`, `rt/windows-x86/steam.c`): the Steam client on the player's computer is
+  asked and its answer passed on, in Node and in `pisco open`'s page ([research/steam.md](research/steam.md#a-game-that-asks-steam);
+  `tests/run.sh steam`). Next: `pisco-steam` itself on a signed-in Steam, on Linux and on a Mac; the same for
+  `base/windows-x64`.
 
 M0 to M7 are done (2026-11-24 to 2026-11-25): the census and the Wine oracle, the 32-bit lifter, the Win32 process,
 the session on a virtual clock in Node, Direct3D 9 on WebGPU and GDI text, FMOD 3 with input and saves, the image

@@ -47,7 +47,7 @@ which naga already turns into WGSL in `tools/shader-prep.mjs`'s DXIL route. The 
 | VKQ | vkQuake 1.37 (a public Vulkan game, [vkquake.md](vkquake.md)) as the stand-in: its recipe, the Win32 its SDL3 start needs | the image `pisco build recipes/vkquake` makes plays the three demos in Node, strict (no stub called) |
 | VKQ2 | vkQuake's picture: the SPIR-V naga refused (input attachments, texel buffers, arrays of images, specialization constants in types, struct offsets); full screen (Windows' window messages) | Chrome shows the first demo's world; full screen presents in Node, strict |
 | NMS1 | The Windows build's census and recipe | needs depot 275851 and the space for it |
-| NMS2 | The game starts | needs a way past `SteamAPI_Init` that does not fake ownership (a publisher's opt-in, [research/steam.md](research/steam.md)) |
+| NMS2 | The game starts | needs `SteamAPI_Init` answered without faking ownership: `pisco` can ask the local Steam client now ([research/steam.md](research/steam.md#a-game-that-asks-steam)), for 32-bit games; the 64-bit library is not written |
 
 ## Progress
 

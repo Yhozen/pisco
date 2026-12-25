@@ -70,7 +70,9 @@ export function settings(config) {
   // (pipelines: the recipe's [shaders] pipeline_wait, the GPU back end's policy unless the page's &pipelines= says
   // another: web/gpu/pipelines.js)
   const pipelines = config.run.pipeline_wait == null ? null : String(config.run.pipeline_wait);
-  return { name: config.name, text: linux, draws, exe, folder, exeName: exe.slice(folder.length ? folder.length + 1 : 0), args: config.run.args || [], display: config.run.display || null, env, pool, pipelines };
+  // (steamApp: the app a host asks the local Steam client about when the app does, docs/spec/host.md#steam)
+  const steamApp = config.run.steam_app ?? 0;
+  return { name: config.name, steamApp, text: linux, draws, exe, folder, exeName: exe.slice(folder.length ? folder.length + 1 : 0), args: config.run.args || [], display: config.run.display || null, env, pool, pipelines };
 }
 // A name the runtime asks its host for (rt/vfs.c): "c:/<path>" is on the drive, anything else is in the app's folder
 export function driveName(name, folder) {

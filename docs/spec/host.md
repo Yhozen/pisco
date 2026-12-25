@@ -37,9 +37,33 @@ has hashes by piece above 64 MiB only, [image.md](image.md#an-image-over-http): 
 A Windows app's threads read at the same time: `read_file` is called on several, for one file too, and one that waits
 keeps no other from its files.
 
+## Steam
+
+A game made for Steam asks Steam's API at its start whether it may run, and ends when it may not. `steam_app` passes
+that question to the one who can answer it: the Steam client running on the same computer. A host:
+
+- asks about the app the image's config names (`run.steam_app`, [image.md](image.md#the-config)), never one the app or its
+  files name;
+- answers with that app only when the client accepted it for the account signed in to it. No Steam, nobody signed in, a
+  refusal, an error, an answer about another app and no reply in time are all 0;
+- keeps no answer: each call asks again;
+- has no option, variable or file that gives an answer or names another program to ask, and starts the one it asks with
+  an empty environment;
+- asks only on the player's own computer. A page of a web site has nobody to ask, and answers 0; so does a run from a
+  folder, which has no config;
+- says in its log what the answer was, and nothing of the account.
+
+A host that knows no Steam answers 0. `pisco run`'s hosts start `pisco-steam` ([web/steam-node.mjs](../../web/steam-node.mjs));
+`pisco open`'s page asks the local server, which starts it ([local.md](local.md#steams-answer)). A host tells the app
+what Steam said, so `pisco` runs and serves such an image with the hosts and pages it came with, and refuses when
+`SW_ROOT`, `PISCO_HOST`, `PISCO_LAUNCHER`, `PISCO_STORE_PAGES` or the current folder names others. The Node host gets the
+`SW_*` variables and the few any program needs (`HOME`, `PATH`, `LANG`, ...), and no others: many put code into a program
+(`LD_PRELOAD`, `NODE_OPTIONS`, `PISCO_NPM`). `PATH` still says which `node` runs. Why it is so, and what it cannot prevent:
+[research/steam.md](../research/steam.md#a-game-that-asks-steam).
+
 ## `host` functions
 
-33 functions, by the runtime that imports them (a module imports only its base's).
+34 functions, by the runtime that imports them (a module imports only its base's).
 
 | Function | Signature (C) | Imported by | Means |
 |---|---|---|---|
@@ -69,13 +93,14 @@ keeps no other from its files.
 | `proc_wait` | `s32 host_proc_wait(s32 pid, u32 nohang, u32 *code)` | linux-x64 | the child that ended (0: none yet with nohang; -ECHILD) |
 | `read_file` | `u32 host_read_file(const char *name, u32 name_len, u64 offset, u64 len, u64 dst)` | core | from the app's folder |
 | `stat` | `s64 host_stat(const char *name, u32 len)` | linux-x64, react-native, core | size, -1 missing, -2 directory |
+| `steam_app` | `u32 host_steam_app(void)` | windows-x86 | the image's Steam app when the Steam client on this computer accepts it, else 0 ([Steam](#steam)) |
 | `store_info` | `s64 host_store_info(u32 index, char *name, u32 cap)` | core | size of stored file `index` and its path, -1 after the last |
 | `store_read` | `void host_store_read(u32 index, void *dst)` | core | the bytes of stored file `index` |
 | `store_read_at` | `u32 host_store_read_at(u32 index, u64 offset, u32 len, void *dst)` | core | `len` bytes of stored file `index` from `offset`; how many there were |
 | `store_remove` | `void host_store_remove(const char *name, u32 len)` | core | what the app wrote at a path is gone |
 | `store_save` | `void host_store_save(const char *name, u32 len, const void *data, u32 n)` | core | what the app wrote at a path: kept by the host, apart from the image |
 | `store_time` | `s64 host_store_time(u32 index)` | core | when the host stored file `index`, milliseconds since 1970; 0 when it does not know |
-| `win32_input_open` | `void host_win32_input_open(uptr ring)` | core | from word 4, four words an event: kind, a, b, 0. Kinds: 1 key (a: DirectInput scan code, b: down), 2 motion (a: dx, b: dy, in pixels), 3 button (a: 0 left, 1 right, 2 middle, 3 / 4 the side buttons; b: down), 4 wheel (a: 120 a notch, positive away from the user). Node has no page: its ring stays empty. |
+| `win32_input_open` | `void host_win32_input_open(uptr ring)` | core | the ring the page writes its keyboard and mouse to: words [0] events written (by the page), [1] events read (by the app), [2] how many it holds, [3] the pointer the page draws over the picture while it has the mouse (written by the app: 0 for none, else bit 31, y in bits 14 to 27 and x in bits 0 to 13, each in 16384ths of the picture); from word 4, four words an event: kind, a, b, 0. Kinds: 1 key (a: DirectInput scan code, b: down), 2 motion (a: dx, b: dy, in pixels), 3 button (a: 0 left, 1 right, 2 middle, 3 / 4 the side buttons; b: down), 4 wheel (a: 120 a notch, positive away from the user). Node has no page: its ring stays empty |
 
 ## WASI functions
 
