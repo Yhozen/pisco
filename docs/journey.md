@@ -549,6 +549,14 @@ programs passes naga had given it none without an alpha test, because a zero byt
 that names a file twice emptied the file in the user's own folder, through a link. And the draws read each array again
 for every use: a frame made like a level's took 5.9 ms of the app's thread, 1.2 after.
 
+### 3.44 VVVVVV, and a tune that was only as loud as the tune (2026-12-25)
+
+The first app on SDL 2 ([vvvvvv.md](vvvvvv.md)) asked for 74 functions that were not there, nearly all of them SDL's,
+and then played as under Wine. Its sound was compared by loudness, as each game's before it: 0.94 correlation. A gap of
+2.4 dB made us look again, with the game's own music file beside the recording, and what we had recorded was not the
+music. On the host's clock it was, to a tenth of a dB. The virtual clock's step was longer than SDL's piece of sound.
+Loudness over a second says that something plays, not that it is right.
+
 ### What we took out: the lifted Linux and Android (2026-12-21)
 
 The machine of 3.30 grew to K17: a disk, a network, programs lifted when they first ran, snapshots, a demo image. ART

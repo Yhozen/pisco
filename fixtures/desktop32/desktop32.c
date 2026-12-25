@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// A 32-bit program that asks what SDL 2 asks of the desktop before its first frame (VVVVVV, docs/vvvvvv.md): the
+// monitor and its mode, the keyboard's layout, rectangles, the screen's pixel format through GetDIBits, messages to a
+// thread and the wait for them, notices of devices, HID and SetupAPI with no device, XInput 1.3 with no pad, DirectInput
+// through COM, the clipboard, a file that is no device. One line a check. expected.txt is what Wine 11.22 prints on a
+// screen of 1024x768 (tools/oracle-wine/oracle.sh run), but for two answers that are Windows's as Microsoft documents
+// them: an extended key's scan code has 0xE0 above it (VK_LEFT: e04b; Wine 4b), and a message to a thread there is not
+// is ERROR_INVALID_THREAD_ID (1444; Wine 87).
+#define UNICODE
+#define _UNICODE
+#define COBJMACROS
+#define INITGUID
+#include <windows.h>
+#include <initguid.h>
+#include <dinput.h>
+#include <dbt.h>
+#include <setupapi.h>
+#include <hidsdi.h>
+#include <userenv.h>
+#include <stdio.h>
+static int calls;
+static BOOL CALLBACK monitor(HMONITOR m, HDC dc, RECT *r, LPARAM p) { (void)m; (void)dc; calls++; printf("a monitor at %ld,%ld to %ld,%ld; its data 0x%lx\n", r->left, r->top, r->right, r->bottom, (long)p); return TRUE; }
+int main(void) {
+  setvbuf(stdout, 0, _IONBF, 0);
+  // the monitor and its mode
+  int ok = EnumDisplayMonitors(0, 0, monitor, 0x1234); printf("EnumDisplayMonitors %d: called %d times\n", ok, calls);
+  WNDCLASSW wc; memset(&wc, 0, sizeof wc); wc.lpfnWndProc = DefWindowProcW; wc.lpszClassName = L"desktop32 window"; wc.hInstance = GetModuleHandleW(0); RegisterClassW(&wc);
+  HWND w = CreateWindowExW(0, L"desktop32 window", L"desktop32", WS_OVERLAPPEDWINDOW, 10, 20, 300, 200, 0, 0, 0, 0);
+  POINT p = {5, 5}; RECT at = {0, 0, 9, 9}; HMONITOR m = MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST);
+  printf("MonitorFromWindow, FromPoint and FromRect: the same %d\n", m && m == MonitorFromPoint(p, MONITOR_DEFAULTTOPRIMARY) && m == MonitorFromRect(&at, MONITOR_DEFAULTTOPRIMARY));
+  MONITORINFOEXW mi; memset(&mi, 0, sizeof mi); mi.cbSize = sizeof mi; ok = GetMonitorInfoW(m, (MONITORINFO *)&mi);
+  printf("GetMonitorInfoW %d: %ldx%ld, primary %lu, \"%ls\"\n", ok, mi.rcMonitor.right, mi.rcMonitor.bottom, mi.dwFlags & 1, mi.szDevice);
+  mi.cbSize = 12; printf("of a wrong size: %d\n", GetMonitorInfoW(m, (MONITORINFO *)&mi));
+  SetLastError(0); mi.cbSize = 40; ok = GetMonitorInfoW((HMONITOR)0x7777, (MONITORINFO *)&mi); printf("of no monitor: %d, error %lu\n", ok, GetLastError());
+  DEVMODEW dm; memset(&dm, 0, sizeof dm); dm.dmSize = sizeof dm; ok = EnumDisplaySettingsW(0, ENUM_CURRENT_SETTINGS, &dm);
+  printf("EnumDisplaySettingsW, the current one %d: %lux%lu, %lu bits\n", ok, dm.dmPelsWidth, dm.dmPelsHeight, dm.dmBitsPerPel);
+  printf("one past the last: %d\n", EnumDisplaySettingsW(0, 100000, &dm));
+  // the keyboard's layout
+  static const UINT keys[] = {'A', '1', VK_RETURN, VK_ESCAPE, VK_SHIFT, VK_LCONTROL, VK_RCONTROL, VK_LEFT, VK_OEM_COMMA, 0x07};
+  printf("MapVirtualKeyW, to scan codes:"); for (int i = 0; i < 10; i++) printf(" %x", MapVirtualKeyW(keys[i], MAPVK_VK_TO_VSC));
+  printf("; extended:"); for (int i = 0; i < 10; i++) printf(" %x", MapVirtualKeyW(keys[i], MAPVK_VK_TO_VSC_EX));
+  printf("; to characters:"); for (int i = 0; i < 10; i++) printf(" %x", MapVirtualKeyW(keys[i], MAPVK_VK_TO_CHAR)); printf("\n");
+  static const UINT scans[] = {0x1E, 0x39, 0x2A, 0x36, 0x1D, 0x38, 0x4B, 0x53};
+  printf("from scan codes:"); for (int i = 0; i < 8; i++) printf(" %x/%x", MapVirtualKeyW(scans[i], MAPVK_VSC_TO_VK), MapVirtualKeyW(scans[i], MAPVK_VSC_TO_VK_EX)); printf("\n");
+  BYTE ks[256] = {0}; WCHAR ch[4] = {0}; int n = ToUnicode('A', 0x1E, ks, ch, 4, 0); printf("ToUnicode: a %d '%c'", n, ch[0]);
+  ks[VK_SHIFT] = 0x80; n = ToUnicode('A', 0x1E, ks, ch, 4, 0); printf(", with shift %d '%c'", n, ch[0]);
+  n = ToUnicode('1', 2, ks, ch, 4, 0); printf(", 1 with shift %d '%c'", n, ch[0]);
+  ks[VK_SHIFT] = 0; ks[VK_CAPITAL] = 1; n = ToUnicode('A', 0x1E, ks, ch, 4, 0); printf(", with caps lock %d '%c'", n, ch[0]);
+  n = ToUnicode(VK_F1, 0x3B, ks, ch, 4, 0); printf(", F1 %d\n", n);
+  ok = GetKeyboardState(ks); n = 0; for (int i = 0; i < 256; i++) n += ks[i] >> 7; printf("GetKeyboardState %d: %d keys down\n", ok, n);
+  // rectangles
+  RECT a = {0, 0, 10, 10}, b = {5, 6, 20, 20}, c = {10, 0, 20, 10}, r; POINT in = {9, 9}, out = {10, 9};
+  printf("PtInRect: %d %d", PtInRect(&a, in), PtInRect(&a, out)); ok = IntersectRect(&r, &a, &b); printf("; IntersectRect %d: %ld,%ld to %ld,%ld", ok, r.left, r.top, r.right, r.bottom);
+  ok = IntersectRect(&r, &a, &c); printf("; of two that touch %d: %ld,%ld to %ld,%ld\n", ok, r.left, r.top, r.right, r.bottom);
+  // the screen's pixels, asked as SDL asks: a bitmap of its format, its header, then its masks; and its bits
+  HDC dc = GetDC(0); HBITMAP bm = CreateCompatibleBitmap(dc, 1, 1); struct { BITMAPINFOHEADER h; DWORD masks[256]; } bi; memset(&bi, 0, sizeof bi); bi.h.biSize = sizeof bi.h;
+  ok = GetDIBits(dc, bm, 0, 1, 0, (BITMAPINFO *)&bi, DIB_RGB_COLORS); printf("GetDIBits of the screen's format %d: %ldx%ld, %u bits, compression %lu", ok != 0, bi.h.biWidth, bi.h.biHeight, bi.h.biBitCount, bi.h.biCompression);
+  ok = GetDIBits(dc, bm, 0, 1, 0, (BITMAPINFO *)&bi, DIB_RGB_COLORS); printf("; its masks %d: %lx %lx %lx\n", ok != 0, bi.masks[0], bi.masks[1], bi.masks[2]);
+  DWORD px[6] = {1, 2, 3, 4, 5, 6}, got[6] = {0}; HBITMAP six = CreateBitmap(2, 3, 1, 32, px); memset(&bi, 0, sizeof bi); bi.h.biSize = sizeof bi.h; bi.h.biWidth = 2; bi.h.biHeight = -3; bi.h.biPlanes = 1; bi.h.biBitCount = 32;
+  ok = GetDIBits(dc, six, 0, 3, got, (BITMAPINFO *)&bi, DIB_RGB_COLORS); printf("GetDIBits, 2x3, the top row first %d: %lu %lu %lu %lu %lu %lu", ok, got[0], got[1], got[2], got[3], got[4], got[5]);
+  bi.h.biHeight = 3; ok = GetDIBits(dc, six, 0, 3, got, (BITMAPINFO *)&bi, DIB_RGB_COLORS); printf("; the bottom row first %d: %lu %lu %lu %lu %lu %lu\n", ok, got[0], got[1], got[2], got[3], got[4], got[5]);
+  DeleteObject(bm); DeleteObject(six); ReleaseDC(0, dc);
+  // messages to a thread, and the wait for them
+  MSG msg; while (PeekMessageW(&msg, 0, 0, 0, PM_REMOVE)) {}
+  HANDLE ev = CreateEventW(0, TRUE, FALSE, 0); printf("MsgWaitForMultipleObjects: nothing 0x%lx", MsgWaitForMultipleObjects(1, &ev, FALSE, 20, QS_ALLINPUT));
+  printf("; PostThreadMessageW %d", PostThreadMessageW(GetCurrentThreadId(), WM_APP + 1, 2, 3)); printf(", a message waits 0x%lx", MsgWaitForMultipleObjects(1, &ev, FALSE, 1000, QS_ALLINPUT));
+  ok = PeekMessageW(&msg, 0, 0, 0, PM_REMOVE); printf(", it is %x %u %ld, window %d", msg.message - WM_APP, (unsigned)msg.wParam, (long)msg.lParam, msg.hwnd != 0); SetEvent(ev); printf("; the event 0x%lx\n", MsgWaitForMultipleObjects(1, &ev, FALSE, 1000, QS_ALLINPUT));
+  SetLastError(0); ok = PostThreadMessageW(0x7FFFFFF0, WM_APP, 0, 0); printf("PostThreadMessageW to no thread: %d, error %lu\n", ok, GetLastError());
+  // devices: a notice asked for and given up; none of HID's; a file is none
+  DEV_BROADCAST_DEVICEINTERFACE_W f; memset(&f, 0, sizeof f); f.dbcc_size = sizeof f; f.dbcc_devicetype = DBT_DEVTYP_DEVICEINTERFACE;
+  HDEVNOTIFY dn = RegisterDeviceNotificationW(w, &f, DEVICE_NOTIFY_WINDOW_HANDLE | DEVICE_NOTIFY_ALL_INTERFACE_CLASSES); printf("RegisterDeviceNotificationW: a handle %d", dn != 0); printf(", given up %d\n", UnregisterDeviceNotification(dn));
+  GUID hid; HidD_GetHidGuid(&hid); printf("HidD_GetHidGuid: %08lx-%04x-%04x\n", hid.Data1, hid.Data2, hid.Data3);
+  HIDD_ATTRIBUTES ha; ha.Size = sizeof ha; ok = HidD_GetAttributes((HANDLE)(LONG_PTR)-1, &ha); printf("HidD_GetAttributes of no device: %d\n", ok);
+  GUID none = {0x12345678, 1, 2, {3}}; HDEVINFO di = SetupDiGetClassDevsA(&none, 0, 0, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE); SP_DEVINFO_DATA dd; dd.cbSize = sizeof dd; SetLastError(0);
+  ok = SetupDiEnumDeviceInfo(di, 0, &dd); printf("SetupDiGetClassDevsA of a class nothing has: a list %d; its first device %d, error %lu", di != INVALID_HANDLE_VALUE, ok, GetLastError()); printf("; destroyed %d\n", SetupDiDestroyDeviceInfoList(di));
+  HMODULE xi = LoadLibraryW(L"XInput1_3.dll"); DWORD (WINAPI *get)(DWORD, void *) = (void *)GetProcAddress(xi, "XInputGetState"), (WINAPI *get2)(DWORD, void *) = (void *)GetProcAddress(xi, (char *)2), (WINAPI *caps)(DWORD, DWORD, void *) = (void *)GetProcAddress(xi, "XInputGetCapabilities");
+  BYTE st[32]; printf("XInput 1.3, no pad: by name and by number 2 the same %d, state %lu, of pad 4 %lu, capabilities %lu\n", get && get == get2, get(0, st), get(4, st), caps(0, 0, st));
+  HRESULT hr = CoInitialize(0); IDirectInput8W *d8 = 0; hr = CoCreateInstance(&CLSID_DirectInput8, 0, CLSCTX_INPROC_SERVER, &IID_IDirectInput8W, (void **)&d8); printf("DirectInput 8 through COM: 0x%08lx", hr);
+  if (d8) { hr = IDirectInput8_Initialize(d8, GetModuleHandleW(0), DIRECTINPUT_VERSION); printf(", Initialize 0x%08lx, Release %lu", hr, IDirectInput8_Release(d8)); } printf("\n");
+  // the rest
+  WCHAR me[MAX_PATH]; GetModuleFileNameW(0, me, MAX_PATH); HANDLE h = CreateFileW(me, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0); DWORD got_bytes = 0; ok = DeviceIoControl(h, 0x000B0193, 0, 0, st, sizeof st, &got_bytes, 0); printf("DeviceIoControl on a file: %d\n", ok); CloseHandle(h);
+  HANDLE tok = 0; ok = OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &tok); DWORD len = 0; BOOL small = GetUserProfileDirectoryW(tok, 0, &len); printf("OpenProcessToken %d; GetUserProfileDirectoryW without room %d, a length %d", ok, small, len > 3);
+  WCHAR prof[MAX_PATH]; len = MAX_PATH; ok = GetUserProfileDirectoryW(tok, prof, &len); printf(", with it %d, on drive %c:, its length %d\n", ok, prof[0], len == wcslen(prof) + 1);
+  printf("IsClipboardFormatAvailable (a format nobody has): %d; GetWindowTextLengthW %d\n", IsClipboardFormatAvailable(0xC777), GetWindowTextLengthW(w));
+  EXECUTION_STATE was = SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED); printf("SetThreadExecutionState: %d, then 0x%lx\n", was != 0, SetThreadExecutionState(ES_CONTINUOUS));
+  return 0;
+}

@@ -212,6 +212,11 @@
 #            SP1 its version lines must say 6.1.7601.
 #            And high.exe, linked at 0x10900000 as BioShock Remastered's exe is: its regions and heap blocks must lie
 #            in the 257 MiB below the image as well as above it, none on it (fixtures/win32api/expected-high.txt)
+#   desktop32  fixtures/desktop32, a 32-bit program (llvm-mingw) that asks what SDL 2 asks of the desktop before its
+#            first frame (docs/vvvvvv.md): the monitor, the keyboard's layout, the screen's pixel format, a wait for
+#            messages, notices of devices, HID and SetupAPI with no device, XInput 1.3 with no pad, DirectInput through
+#            COM. What it prints in Node, strict, must be fixtures/desktop32/expected.txt: Wine's lines but for two
+#            answers Microsoft documents (the program's header names them)
 #   win64api fixtures/win64api, a 64-bit program (llvm-mingw) that calls the Windows functions Rise of the Tomb
 #            Raider's start needed (docs/rise-of-the-tomb-raider.md): the version of Windows wherever it is told
 #            (GetVersionEx, GetVersion, RtlGetVersion, the PEB, VerifyVersionInfo in both forms, and the registry values the base
@@ -471,6 +476,9 @@
 #            to the end, every record consistent (the first build: half an hour and more)
 #   prey     tests/gfx/prey.sh prey: the same of the retail game with the 1.4 update, from the user's installed folder
 #            (PREY_DIR): from the start to the game key dialog over the menu, no key
+#   vvvvvv   tests/gfx/vvvvvv.sh: VVVVVV (Windows x86, SDL 2 on Direct3D 9) from the user's installed folder
+#            (VVVVVV_DIR), in Node, strict, on the virtual clock: from its first start through the intro to a save and
+#            back into it, every record consistent (the first build: about 3 minutes)
 #   sottr    tests/gfx/sottr.sh: Shadow of the Tomb Raider (Windows x64, Direct3D 11) from the user's installed game
 #            (SOTTR_DIR): its code, eight images, lifted and compiled for wasm64 with its recipe's choices, then
 #            started in Node, strict, as rottr: Galaxy, the eye tracker, XeSS and GeForce Experience are not there, the
@@ -865,7 +873,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard steps build layout gen pagebuild spec store bigapp bigfile servecache pagereads node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput steer chromeends clockthreads threadsend waits slots regions ioport polls dos atari2600 atari800xl linux avx ffp glffp glarb opengl sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx vulkan picture d3d9pixels belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard steps build layout gen pagebuild spec store bigapp bigfile servecache pagereads node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api desktop32 win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput steer chromeends clockthreads threadsend waits slots regions ioport polls dos atari2600 atari800xl linux avx ffp glffp glarb opengl sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx vulkan picture d3d9pixels belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -1020,6 +1028,14 @@ memgrow() { # fixtures/memgrow, several times: what it looks for depends on when
   done
   echo "memgrow: 64-bit and 32-bit, three runs each: $last; an old note of the memory's size and a small reserve, runs that trapped$said"
   return $ok
+}
+desktop32() {
+  local d=out/desktop32
+  fixtures/desktop32/build.sh $d > /dev/null || { echo "desktop32: does not compile"; return 1; }
+  RECIPE=fixtures/desktop32/recipe.toml tools/build-app.sh $d/desktop32.exe $d/wasm > out/desktop32.build.log 2>&1 || { echo "desktop32: build failed (out/desktop32.build.log)"; return 1; }
+  SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm/app.wasm $d/desktop32.exe 2> $d/err.txt | tr -d '\r' > $d/got.txt
+  if cmp -s $d/got.txt fixtures/desktop32/expected.txt; then echo "desktop32: $(wc -l < fixtures/desktop32/expected.txt) lines as expected (the monitor, the keyboard's layout, pixels, messages, devices, XInput 1.3)"
+  else echo "desktop32: differs from fixtures/desktop32/expected.txt (< ours, > expected; $d/err.txt):"; diff $d/got.txt fixtures/desktop32/expected.txt | head -12; return 1; fi
 }
 win32api() {
   local d=out/win32api
@@ -1528,6 +1544,7 @@ for s in ${*:-$default}; do case $s in
   calls)  if [ -x "$MINGW/bin/i686-w64-mingw32-clang++" ]; then step calls calls; else echo "skip  calls: no llvm-mingw in MINGW=$MINGW"; fi ;;
   memgrow) if [ -d "$MINGW" ]; then step memgrow memgrow; else echo "skip  memgrow: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   win32)  LINES_SHOWN=6 step win32 win32 ;;
+  desktop32) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then step desktop32 desktop32; else echo "skip  desktop32: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   win32api) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then LINES_SHOWN=3 step win32api win32api; else echo "skip  win32api: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   win64)  step win64 win64 ;;
   seh32)  if [ -x "$MINGW/bin/clang" ] && [ -x "$MINGW/bin/lld-link" ]; then LINES_SHOWN=3 step seh32 seh32; else echo "skip  seh32: no llvm-mingw in MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
@@ -1605,6 +1622,7 @@ for s in ${*:-$default}; do case $s in
   sottr) if [ -f "${SOTTR_DIR:-$HOME/games/shadow-of-the-tomb-raider}/SOTTR.exe" ]; then step sottr tests/gfx/sottr.sh; else echo "skip  sottr: no installed game at SOTTR_DIR=${SOTTR_DIR:-$HOME/games/shadow-of-the-tomb-raider}"; fi ;;
   mohaa)  if [ -f "${MOHAA_ZIP:-$HOME/games/mohaaspdemo.zip}" ]; then LINES_SHOWN=4 step mohaa tests/gfx/mohaa.sh; else echo "skip  mohaa: no download at MOHAA_ZIP=${MOHAA_ZIP:-$HOME/games/mohaaspdemo.zip}"; fi ;;
   prey)   if [ -f "${PREY_DIR:-$HOME/games/Prey}/prey.exe" ]; then step prey tests/gfx/prey.sh prey; else echo "skip  prey: no installed game at PREY_DIR=${PREY_DIR:-$HOME/games/Prey}"; fi ;;
+  vvvvvv) if [ -f "${VVVVVV_DIR:-$HOME/games/VVVVVV}/VVVVVV.exe" ]; then step vvvvvv tests/gfx/vvvvvv.sh; else echo "skip  vvvvvv: no installed game at VVVVVV_DIR=${VVVVVV_DIR:-$HOME/games/VVVVVV}"; fi ;;
   preydemo) if [ -f "${PREY_DEMO:-$HOME/games/prey_demo.exe}" ]; then step preydemo tests/gfx/prey.sh prey-demo; else echo "skip  preydemo: no download at PREY_DEMO=${PREY_DEMO:-$HOME/games/prey_demo.exe}"; fi ;;
   mohaagfx) if [ -f out/img-mohaa/index.json ]; then LINES_SHOWN=5 step mohaagfx tests/gfx/mohaa-chrome.sh; else echo "skip  mohaagfx: out/img-mohaa is not built (the mohaa step builds it)"; fi ;;
   glffp)  if command -v naga > /dev/null; then step glffp tests/gfx/gl-ffp.sh; else echo "skip  glffp: naga is not installed (tools/setup-toolchain.sh naga)"; fi ;;

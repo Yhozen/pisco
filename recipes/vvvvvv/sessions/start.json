@@ -1,0 +1,16 @@
+{
+ "schema": 1,
+ "app": "vvvvvv",
+ "about": "the first start: the language list, the title, the menu. For a first start: no saves",
+ "steps": [
+  {"wait": 3000},
+  {"focus": true},
+  {"shot": "language"},
+  {"key": "space", "ms": 100},
+  {"wait": 2000},
+  {"shot": "title"},
+  {"key": "space", "ms": 100},
+  {"wait": 1500},
+  {"shot": "menu"}
+ ]
+}
