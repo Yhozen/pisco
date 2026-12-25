@@ -166,7 +166,7 @@ void dos_poll(Cpu *c) {
   }
   if (rtc_on() && dos_if && !in_irq) {
     double each = rtc_us();
-    if (!rtc_last_us || now - rtc_last_us > 200000) rtc_last_us = now - (u64)each;   // (just turned on, or far behind)
+    if (!rtc_last_us || now - rtc_last_us > 200000 + 2 * (u64)each) rtc_last_us = now - (u64)each;   // (just turned on, or far behind)
     for (int n = 0; n < 8 && now >= rtc_last_us + (u64)each; n++) {                   // a poll may be some periods later
       rtc_last_us += (u64)each; rtc_c = 0xC0;
       dos_call_vector(c, 0x70);

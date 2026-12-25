@@ -442,10 +442,15 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
             Some(d) => { display_mode(&d).map_err(|e| format!("{at}: run.display: {e}"))?; Some(d) }
         },
         args: strs(run, "args")?.unwrap_or_default(),
-        env: table(run, "env")?.into_iter().flatten().map(|(k, v)| match v.as_str() {
-            Some(v) if !k.is_empty() && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') && v.bytes().all(|b| (0x20..0x7F).contains(&b)) => Ok((k.to_ascii_uppercase(), v.to_string())),
+        env: table(run, "env")?.into_iter().flatten().try_fold((BTreeMap::new(), 0), |(mut all, size), (k, v)| match v.as_str() {
+            Some(v) if !k.is_empty() && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') && v.bytes().all(|b| (0x20..0x7F).contains(&b)) => {
+                let size = size + k.len() + v.len() + 2;   // (rt/dos/start.c has room for so much after its own)
+                if size > 800 { return Err(format!("{at}: run.env: more than 800 bytes")); }
+                if all.insert(k.to_ascii_uppercase(), v.to_string()).is_some() { return Err(format!("{at}: run.env.{k}: named twice (DOS's names have no case)")); }
+                Ok((all, size))
+            }
             _ => Err(format!("{at}: run.env.{k}: NAME = \"a value\", printable ASCII")),
-        }).collect::<R<_>>()?,
+        })?.0,
         cpu, processors, dll, files,
         registry: registry(table(&t, "registry")?)?,
         split: ours.get("split").map(|v| v.as_integer().filter(|n| *n >= 1).ok_or(format!("{at}: hints.pisco.split: a number from 1"))).transpose()?.unwrap_or(8) as usize,

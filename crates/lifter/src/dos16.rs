@@ -25,7 +25,8 @@ pub fn is_mz16(d: &[u8]) -> bool {
     // (another format's header behind the stub: PE, NE, LE, LX)
     let o = u32::from_le_bytes(d[0x3C..0x40].try_into().unwrap()) as usize;
     let relocs = u16::from_le_bytes([d[0x18], d[0x19]]);
-    !(relocs >= 0x40 && d.get(o..o + 2).is_some_and(|s| matches!(s, b"PE" | b"NE" | b"LE" | b"LX")))
+    // (Windows looks for a PE header whatever the relocations' place says; the others' loaders look at it)
+    d.get(o..o + 4) != Some(b"PE\0\0") && !(relocs >= 0x40 && d.get(o..o + 2).is_some_and(|s| matches!(s, b"PE" | b"NE" | b"LE" | b"LX")))
 }
 
 /// The program in memory: its image at LOAD, relocated, where it starts and its stack (paragraphs from LOAD)
@@ -39,16 +40,18 @@ fn load(d: &[u8]) -> Result<Program, String> {
     let body = d.get(hdr..end).ok_or("the MZ header's sizes are not the file's")?;
     if d.get(0x1E..0x24) == Some(b"PKLITE") { return pklite(d, body); }
     let mut p = Program { image: body.to_vec(), relocs: BTreeSet::new(), ss: w(d, 0x0E)?, sp: w(d, 0x10)?, ip: w(d, 0x14)?, cs: w(d, 0x16)? };
+    let mut list = Vec::new();   // (as DOS does: one named twice is moved twice)
     for k in 0..nrel {
         let at = w(d, 0x18)? as usize + 4 * k;
-        p.relocs.insert((u32::from(w(d, at + 2)?) << 4) + u32::from(w(d, at)?));
+        list.push((u32::from(w(d, at + 2)?) << 4) + u32::from(w(d, at)?));
     }
-    p.relocate()?;
+    p.relocate(&list)?;
     Ok(p)
 }
 impl Program {
-    fn relocate(&mut self) -> Result<(), String> {
-        for &r in &self.relocs {
+    fn relocate(&mut self, list: &[u32]) -> Result<(), String> {
+        for &r in list {
+            self.relocs.insert(r);
             let v = w(&self.image, r as usize)?.wrapping_add(LOAD as u16);
             self.image[r as usize..r as usize + 2].copy_from_slice(&v.to_le_bytes());
         }
@@ -111,17 +114,17 @@ fn pklite(d: &[u8], body: &[u8]) -> Result<Program, String> {
         if back == 0 || back > out.len() { return Err("the packed program refers to before its start".into()); }
         for _ in 0..n { out.push(out[out.len() - back]); }
     }
-    let (mut relocs, mut seg) = (BTreeSet::new(), 0u32);
+    let (mut relocs, mut seg) = (Vec::new(), 0u32);
     loop {
         let n = i.word()?;
         if n == 0xFFFF { break; }
         if n == 0 { continue; }
-        for _ in 0..n { relocs.insert((seg << 4) + u32::from(i.word()?)); }
+        for _ in 0..n { relocs.push((seg << 4) + u32::from(i.word()?)); }
         seg += 0xFFF;
     }
     let (ss, sp, cs, ip) = (i.word()?, i.word()?, i.word()?, i.word()?);
-    let mut p = Program { image: out, relocs, cs, ip, ss, sp };
-    p.relocate()?;
+    let mut p = Program { image: out, relocs: BTreeSet::new(), cs, ip, ss, sp };
+    p.relocate(&relocs)?;
     Ok(p)
 }
 
@@ -213,7 +216,7 @@ fn all_code(k: &Known) -> Vec<((u32, u32), Instruction)> { k.code.iter().map(|(a
 
 /// What discovery knows of a unit
 #[derive(Default)]
-struct Known { code: BTreeMap<(u32, u32), Instruction>, entries: BTreeSet<(u32, u32)>, cover: Vec<u8> /* 1: an instruction starts, 2: goes on */, invalid: BTreeSet<(u32, u32)> }
+struct Known { code: BTreeMap<(u32, u32), Instruction>, entries: BTreeSet<(u32, u32)>, cover: Vec<u8> /* 1: an instruction starts, 2: goes on */, cases: BTreeSet<(u32, u32)> /* where a table of a jump's goes, inside a function */, invalid: BTreeSet<(u32, u32)> }
 
 impl Known {
     fn flood(&mut self, u: &Unit, start: (u32, u32)) {
@@ -281,6 +284,25 @@ impl Known {
         self.flood(u, (cs, ip));
         true
     }
+    /// The tables of `jmp cs:[table+bx]`: offsets, up to the first code after them or a word that is none. One whose code
+    /// is known already (the case before it falls into it) is a place to enter its function at
+    fn tables(&mut self, u: &Unit) -> bool {
+        let found: Vec<(u32, u32)> = self.code.iter().filter(|(_, i)| i.flow_control() == FlowControl::IndirectBranch && i.op0_kind() == OpKind::Memory && i.memory_size().size() == 2
+            && i.memory_segment() == Register::CS && (i.memory_base() != Register::None || i.memory_index() != Register::None)).map(|((cs, _), i)| (*cs, i.memory_displacement32() & 0xFFFF)).collect();
+        let mut any = false;
+        for (cs, table) in found {
+            let mut end = 0x1_0000;
+            for p in (table..table + 1024).step_by(2) {
+                let (Some(a), Some(_)) = (u.at(cs, p), u.at(cs, p + 1)) else { break };
+                if p >= end || self.cover[a] != 0 || self.cover[a + 1] != 0 { break; }
+                let t = (cs, u32::from(u16::from_le_bytes([u.bytes[a], u.bytes[a + 1]])));
+                if self.code.contains_key(&t) { if !self.entries.contains(&t) { any |= self.cases.insert(t); } }
+                else if u.at(cs, t.1).is_some_and(|a| self.cover[a] == 0) && u.insn(cs, t.1).is_some() && self.reads_as_code(u, cs, t.1) { self.entries.insert(t); self.flood(u, t); any = true; } else { break; }
+                if t.1 > table { end = end.min(t.1); }
+            }
+        }
+        any
+    }
 }
 
 fn discover(u: &Unit, relocs: &BTreeSet<u32>, hints: &[(u32, u32)]) -> Known {
@@ -295,13 +317,14 @@ fn discover(u: &Unit, relocs: &BTreeSet<u32>, hints: &[(u32, u32)]) -> Known {
         loop {
             let ends_code = |v: u32| v > 0x40 && (v as usize) < u.bytes.len() && matches!(u.bytes[v as usize - 1], 0xC3 | 0xCB | 0xCF);
             let found: Vec<u32> = k.code.values().filter(|i| i.mnemonic() == Mnemonic::Mov && i.op1_kind() == OpKind::Immediate16).map(|i| u32::from(i.immediate16())).filter(|v| ends_code(*v)).collect();
-            if !found.into_iter().fold(false, |any, v| k.try_entry(u, 0, v) || any) { return k; }
+            let more = k.tables(u);
+            if !found.into_iter().fold(false, |any, v| k.try_entry(u, 0, v) || any) && !more { return k; }
         }
     }
     let segments: BTreeSet<u32> = relocs.iter().map(|&r| word(r as usize)).filter(|s| s << 4 >= u.base.unwrap()).collect();
     for &(cs, ip) in hints { k.entries.insert((cs, ip)); k.flood(u, (cs, ip)); }
     loop {
-        let mut any = false;
+        let mut any = k.tables(u);
         let code_segments: BTreeSet<u32> = k.code.keys().map(|c| c.0).collect();
         // far pointers in data (an offset, then a relocated segment), and in code: an offset among the immediates near
         // the relocated one (`push seg; push off`, `mov [p+2],seg; mov [p],off`)
@@ -340,7 +363,7 @@ fn discover(u: &Unit, relocs: &BTreeSet<u32>, hints: &[(u32, u32)]) -> Known {
             while a < last && k.cover[a] == 0 && matches!(u.bytes[a], 0 | 0x90) && skipped < 16 { a += 1; skipped += 1; }
             if a >= last || k.cover[a] != 0 { continue; }
             let linear = a as u32 + u.base.unwrap();
-            let seg = segments.range(cs + 1..=linear >> 4).next_back().copied().unwrap_or(cs);
+            let seg = if linear >> 4 > cs { segments.range(cs + 1..=linear >> 4).next_back().copied().unwrap_or(cs) } else { cs };
             if linear - (seg << 4) >= 0x1_0000 { continue; }
             let ip = linear - (seg << 4);
             // (a routine that is only a return, which is too little for plausible(): what follows it is next)
@@ -374,9 +397,11 @@ fn seg_base(r: Register) -> String {
 }
 /// The base a 16-bit instruction's memory operand adds (main.rs ea32)
 pub fn segment(i: &Instruction) -> String { if i.mnemonic() == Mnemonic::Lea { String::new() } else { seg_base(i.memory_segment()) } }
+/// The address of a byte of the code, at offset `a` of its segment
+fn code_at(a: u64) -> String { format!("({}+0x{a:x}u)", seg_base(Register::CS)) }
 /// An immediate or a displacement the program writes over (main.rs patched_field), `a` its offset in the code segment
 pub fn patched(a: u64, size: u64, bits: usize) -> String {
-    let at = format!("({}+0x{a:x}u)", seg_base(Register::CS));
+    let at = code_at(a);
     let n = 8 * size as usize;
     format!("(u{bits})(s{})((s{n})M{n}({at}))", bits.max(n))
 }
@@ -513,6 +538,7 @@ impl Unit16<'_> {
             }
         }
         resumes.retain(|r| code.contains_key(r));
+        for ip in code.keys().filter(|ip| self.k.cases.contains(&(cs, **ip))) { resumes.insert(*ip); leaders.insert(*ip); }
         let me = key(self.n, cs, entry);
         let csb = self.csb(cs);
         CODE.with(|c| c.set(self.u.base.map(|_| cs << 4)));
@@ -539,40 +565,65 @@ impl Unit16<'_> {
             let next = i.next_ip() as u32;
             use Mnemonic as M;
             let m = i.mnemonic();
-            let near = |t: u32| { let g = go(t); if t <= ip && g.starts_with("goto") { format!("{{D16_POLL(0x{t:x});{g}}}") } else { g } };
+            // what the program writes over of this instruction: its displacement and its immediate (or where it goes) are
+            // read from memory, and any other byte must be what it was
+            let a = self.u.at(cs, ip).unwrap() as u32;
+            let written: Vec<u32> = self.patched.range(a..a + i.len() as u32).map(|b| b - a).collect();
+            let (mut patch, mut selector) = ([0u64; 4], 0u64);
+            if !written.is_empty() {
+                let (_, co) = self.u.insn(cs, ip).unwrap();
+                let hit = |o: usize, n: usize| written.iter().any(|b| (o..o + n).contains(&(*b as usize)));
+                if co.has_displacement() && hit(co.displacement_offset(), co.displacement_size()) { patch[0] = u64::from(ip) + co.displacement_offset() as u64; patch[1] = co.displacement_size() as u64; }
+                if co.has_immediate() && hit(co.immediate_offset(), co.immediate_size()) { patch[2] = u64::from(ip) + co.immediate_offset() as u64; patch[3] = co.immediate_size() as u64; }
+                if i.op_count() > 0 && i.op0_kind() == OpKind::FarBranch16 { selector = u64::from(ip) + co.immediate_offset2() as u64; }
+            }
             let t = target(i, cs);
+            // (a direct jump's distance, written over: where it goes now)
+            let moved = (patch[2] != 0 && t.is_some() && selector == 0).then(|| format!("(u16)(0x{next:x}u+{})", patched(patch[2], patch[3], 32)));
+            let near = |t: u32| {
+                let g = go(t);
+                let g = if t <= ip { format!("{{D16_POLL(0x{t:x});{g}}}") } else { g };
+                match &moved { Some(m) => format!("{{u16 t_={m};if(t_!=0x{t:x}){{D16_POLL(0x{ip:x});c->jf=f;d16_ip=t_;D16_ENTER(c);return;}}}}{g}"), None => g }
+            };
+            PATCH.with(|p| p.set(patch));
             let pop = |n: u64| format!("R16_SET(4,R[RSP]+{n});");
             let extra = if i.op_count() == 1 { i.immediate(0) } else { 0 };
             let wide = i.op_count() > 0 && i.op0_kind() == OpKind::Memory && i.memory_size().size() > 4;
             let body = match m {
-                _ if ends(i, before.as_ref()) => format!("c->jf=f;d16_int(c,0x{:x},0x{next:x});rt_unimpl(0);", i.immediate8()),
+                M::Int if patch[2] != 0 => format!("{{c->jf=f;d16_int(c,M8({}),0x{next:x});{}}}", code_at(patch[2]), back(next)),
+                _ if ends(i, before.as_ref()) => format!("c->jf=f;d16_int(c,0x{:x},0x{next:x});return;", i.immediate8()),
                 M::Int | M::Int3 | M::Into => {
                     let n = match m { M::Int => i.immediate8(), M::Int3 => 3, _ => 4 };
                     format!("{}{{c->jf=f;d16_int(c,0x{n:x},0x{next:x});{}}}", if m == M::Into { "if(f.of)" } else { "" }, back(next))
                 }
+                M::Call | M::Jmp if selector != 0 && (patch[2] != 0 || written.iter().any(|b| u64::from(ip + b) >= selector)) => {
+                    let push = if m == M::Call { format!("PUSH16S({csb});PUSH16S(0x{next:x});") } else { format!("D16_POLL(0x{ip:x});") };
+                    format!("{{{push}u16 o_=M16({}),s_=M16({});c->jf=f;D16_SEG(c,1,s_);d16_ip=o_;D16_ENTER(c);{}}}", code_at(selector - 2), code_at(selector), if m == M::Call { back(next) } else { "return;".into() })
+                }
                 M::Call if i.op0_kind() == OpKind::FarBranch16 => {
                     let (s1, o) = t.unwrap();
-                    let call = if self.k.entries.contains(&(s1, o)) { format!("f_{:x}(c);", key(self.n, s1, o)) } else { "d16_enter(c);".into() };
+                    let call = if self.k.entries.contains(&(s1, o)) { format!("D16_TAIL(f_{:x});", key(self.n, s1, o)) } else { "D16_ENTER(c);".into() };
                     format!("PUSH16S({csb});PUSH16S(0x{next:x});c->jf=f;D16_SEG(c,1,0x{s1:x});d16_ip=0x{o:x};{call}{}", back(next))
                 }
+                M::Call if moved.is_some() => format!("{{u16 t_={};PUSH16S(0x{next:x});c->jf=f;d16_ip=t_;D16_ENTER(c);{}}}", moved.as_ref().unwrap(), back(next)),
                 M::Call if t.is_some() => {
                     let o = t.unwrap().1;
-                    let call = if self.k.entries.contains(&(cs, o)) { format!("f_{:x}(c);", key(self.n, cs, o)) } else { "d16_enter(c);".into() };
+                    let call = if self.k.entries.contains(&(cs, o)) { format!("D16_TAIL(f_{:x});", key(self.n, cs, o)) } else { "D16_ENTER(c);".into() };
                     format!("PUSH16S(0x{next:x});c->jf=f;d16_ip=0x{o:x};{call}{}", back(next))
                 }
                 M::Call | M::Jmp if i.is_call_far_indirect() || i.is_jmp_far_indirect() => {
                     let ptr = if wide { "u32 o_=M32(a_);u16 s_=M16(a_+4);" } else { "u32 o_=M16(a_);u16 s_=M16(a_+2);" };
-                    let push = if m == M::Call { format!("PUSH16S({csb});PUSH16S(0x{next:x});") } else { String::new() };
+                    let push = if m == M::Call { format!("PUSH16S({csb});PUSH16S(0x{next:x});") } else { format!("D16_POLL(0x{ip:x});") };
                     format!("{{u32 a_={};{ptr}{push}c->jf=f;D16_SEG(c,1,s_);d16_ip=(u16)o_;D16_ENTER(c);{}}}", ea(i), if m == M::Call { back(next) } else { "return;".into() })
                 }
-                M::Call => format!("{{u16 t_=(u16){};PUSH16S(0x{next:x});c->jf=f;d16_ip=t_;d16_enter(c);{}}}", rd(i, 0), back(next)),
+                M::Call => format!("{{u16 t_=(u16){};PUSH16S(0x{next:x});c->jf=f;d16_ip=t_;D16_ENTER(c);{}}}", rd(i, 0), back(next)),
                 M::Jmp if i.op0_kind() == OpKind::FarBranch16 => {
                     let (s1, o) = t.unwrap();
                     let call = if self.k.entries.contains(&(s1, o)) { format!("D16_TAIL(f_{:x});", key(self.n, s1, o)) } else { "D16_ENTER(c);".into() };
-                    format!("c->jf=f;D16_SEG(c,1,0x{s1:x});d16_ip=0x{o:x};{call}return;")
+                    format!("D16_POLL(0x{ip:x});c->jf=f;D16_SEG(c,1,0x{s1:x});d16_ip=0x{o:x};{call}return;")
                 }
                 M::Jmp if t.is_some() => near(t.unwrap().1),
-                M::Jmp => format!("{{u16 t_=(u16){};c->jf=f;d16_ip=t_;D16_ENTER(c);return;}}", rd(i, 0)),
+                M::Jmp => format!("{{D16_POLL(0x{ip:x});u16 t_=(u16){};c->jf=f;d16_ip=t_;D16_ENTER(c);return;}}", rd(i, 0)),
                 M::Ret => format!("d16_ip=POP16S();{}c->jf=f;return;", if extra != 0 { pop(extra) } else { String::new() }),
                 M::Retf => format!("d16_ip=POP16S();{{u16 s_=POP16S();D16_SEG(c,1,s_);}}{}c->jf=f;return;", if extra != 0 { pop(extra) } else { String::new() }),
                 M::Iret => "d16_ip=POP16S();{u16 s_=POP16S();D16_SEG(c,1,s_);u32 t=POP16S();d16_set_flags(c,&f,t);}c->jf=f;return;".into(),
@@ -589,23 +640,21 @@ impl Unit16<'_> {
                 }
                 _ if i.flow_control() == FlowControl::ConditionalBranch => format!("if({}){{{}}}", em.cond_of(i.condition_code()), near(t.unwrap().1)),
                 _ => {
-                    let a = self.u.at(cs, ip).unwrap() as u32;
-                    let mut patch = [0u64; 4];
-                    if self.patched.range(a..a + i.len() as u32).next().is_some() {
-                        let (_, co) = self.u.insn(cs, ip).unwrap();
-                        let hit = |o: usize, n: usize| n > 0 && self.patched.range(a + o as u32..a + (o + n) as u32).next().is_some();
-                        if co.has_displacement() && hit(co.displacement_offset(), co.displacement_size()) { patch[0] = u64::from(ip) + co.displacement_offset() as u64; patch[1] = co.displacement_size() as u64; }
-                        if co.has_immediate() && hit(co.immediate_offset(), co.immediate_size()) { patch[2] = u64::from(ip) + co.immediate_offset() as u64; patch[3] = co.immediate_size() as u64; }
-                        if patch == [0; 4] { eprintln!("dos16: the code at {cs:x}:{ip:x} ({i}) is written over, not in a displacement or an immediate"); }
-                    }
-                    PATCH.with(|p| p.set(patch));
                     let mut b = em.insn(i, &empty, &none, u64::MAX);
-                    PATCH.with(|p| p.set([0; 4]));
                     // a divide error is interrupt 0, which returns to the instruction (or where its handler says)
                     if matches!(m, M::Div | M::Idiv) { b = b.replace(&format!("rt_trap(0x{ip:x});"), &format!("{{c->jf=f;d16_int(c,0,0x{ip:x});return;}}")); }
                     b
                 }
             };
+            PATCH.with(|p| p.set([0; 4]));
+            // (a field counts as read when the C reads its place)
+            let read: Vec<(u64, u64)> = [(patch[0], patch[1]), (patch[2], patch[3]), (selector.max(2) - 2, 2), (selector, 2)].into_iter().filter(|(at, n)| *at != 0 && *n != 0 && body.contains(&code_at(*at))).collect();
+            let fixed: Vec<u32> = written.iter().copied().filter(|b| !read.iter().any(|(at, n)| (*at..at + n).contains(&u64::from(ip + b)))).collect();
+            if !fixed.is_empty() {
+                eprintln!("dos16: the code at {cs:x}:{ip:x} ({i}) is written over where it is not read from memory: the program stops there if it has changed");
+                let changed: Vec<String> = fixed.iter().map(|b| format!("M8({})!=0x{:x}", code_at(u64::from(ip + b)), self.u.bytes[(a + b) as usize])).collect();
+                writeln!(s, "if({})d16_changed(c,0x{ip:x});", changed.join("||")).unwrap();
+            }
             if (i.rflags_modified() != 0 && em.lazy.is_none_or(|l| l.ip != u64::from(ip))) || i.flow_control() == FlowControl::Call { em.lazy = None; }
             if !body.is_empty() { writeln!(s, "{body}").unwrap(); }
             prev = (goes_on(i) && !ends(i, before.as_ref())).then_some(next);
@@ -640,7 +689,10 @@ pub fn lift(exe: &std::path::Path, out: &str, args: &[String]) -> Result<(), Str
         units.push(Unit { name: name.to_string(), bytes: d, base: None, seeds, head: head.min(HEAD) });
     }
     DOS.with(|d| d.set(true));
-    let known: Vec<Known> = units.iter().enumerate().map(|(n, u)| discover(u, &p.relocs, if n == 0 { &hints } else { &[] })).collect();
+    let mut known: Vec<Known> = units.iter().enumerate().map(|(n, u)| discover(u, &p.relocs, if n == 0 { &hints } else { &[] })).collect();
+    // (what is called and is no code: the runtime says so when the program gets there)
+    for k in &mut known { let code = &k.code; k.entries.retain(|e| code.contains_key(e)); }
+    for (cs, ip) in hints.iter().filter(|h| !known[0].code.contains_key(h)) { eprintln!("dos16: [code] entries 0x{:04x}{ip:04x}: no instruction there", cs - LOAD); }
     let img = Image { bits: 32, base: 0, entry: 0, sections: Vec::new(), raw: Vec::new(), dirs: Vec::new(), stack_reserve: 0, fixed: true, orig_base: 0, text: Vec::new(), pdata: BTreeMap::new(), unwind: BTreeMap::new(),
         imports: Vec::new(), relocs: Vec::new(), size: 0, is_dll: false, exports: Vec::new(), ranges: Vec::new(), elf: false, seeds: Vec::new(), patched: BTreeSet::new(), jumps: BTreeMap::new(), ordered: BTreeSet::new(),
         ps5: false, reloc_values: Vec::new(), dos: true, dos_fixups: Vec::new(), dos_stack: 0 };
@@ -712,6 +764,28 @@ mod tests {
         assert!(is_mz16(&mz(&[0xCB])));
         let mut pe = mz(&[0; 0x40]); pe[0x3C] = 0x40; pe[0x40..0x42].copy_from_slice(b"PE");
         assert!(!is_mz16(&pe));
+        pe[0x18] = 0x1C;   // (Windows does not look at it)
+        assert!(!is_mz16(&pe));
+    }
+    #[test]
+    fn a_relocation_named_twice_is_moved_twice() {
+        let mut d = mz(&[0; 8]); d[8] = 5; d[6] = 2; d.splice(0x40..0x40, [2, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]); d[2] += 16;
+        assert_eq!(load(&d).unwrap().image, [0, 0, 0x20, 2, 0, 0, 0, 0]);
+    }
+    #[test]
+    fn a_gap_in_the_first_paragraph_of_a_program_with_relocations() {
+        // call 6; jmp 9 | 6: ret | 7: inc ax; ret | 9: mov ax,<relocated>; retf
+        let p = load(&mz(&[0xE8, 3, 0, 0xE9, 3, 0, 0xC3, 0x40, 0xC3, 0xB8, 0, 0, 0xCB])).unwrap();
+        let u = Unit { name: String::new(), bytes: p.image, base: Some(LOAD << 4), seeds: vec![LOAD << 16], head: 0 };
+        assert!(discover(&u, &BTreeSet::from([10]), &[]).entries.contains(&(LOAD, 7)));
+    }
+    #[test]
+    fn a_case_the_one_before_falls_into_can_be_entered() {
+        // jmp cs:[bx+0Ah] | 5: inc ax; inc ax | 7: inc cx; retf | the table: 5, 6
+        let p = load(&mz(&[0x2E, 0xFF, 0xA7, 0x0A, 0, 0x40, 0x40, 0x41, 0xCB, 0x90, 5, 0, 6, 0])).unwrap();
+        let u = Unit { name: String::new(), bytes: p.image, base: Some(LOAD << 4), seeds: vec![LOAD << 16], head: 0 };
+        let k = discover(&u, &p.relocs, &[(LOAD, 5)]);
+        assert!(k.cases.contains(&(LOAD, 6)) && k.entries.contains(&(LOAD, 5)));
     }
     #[test]
     fn a_routine_only_a_table_names_is_found_after_the_one_before_it() {

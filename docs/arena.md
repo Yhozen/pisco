@@ -22,7 +22,7 @@ target/release/pisco build recipes/arena --input folder=".../steamapps/common/<t
 target/release/pisco open out/images/arena
 ```
 
-A build takes about 50 seconds on four cores. The module is 4.9 MB, the app's layer 51.1 MB. The input is not pinned:
+A build takes about 50 seconds on four cores. The module is 5.3 MB, the app's layer 51.1 MB. The input is not pinned:
 Steam's DOSBox writes the player's saved games into that folder.
 
 The arrow keys walk and turn, the mouse points. The right button held while the mouse moves swings the weapon, as in
@@ -33,12 +33,12 @@ the original. A swing needs a quick flick: the game asks for 64 mouse counts wit
 - **Real mode** (`crates/lifter/src/dos16.rs`). Code here returns where it likes: it pops return addresses, returns
   far from near calls and chains interrupt vectors. A lifted function ends by saying where the program goes on, CS
   and IP. A caller goes on if that is its own next instruction; else it ends too, up to the runtime's loop, which
-  enters the code at that address. 2,599 functions and 75,401 instructions are lifted with the two drivers; none is
-  left out.
+  enters the code at that address. 2,782 functions and 81,415 instructions are lifted, the two drivers' among
+  them; none is left out.
 - **PKLITE.** The lifter and the runtime both unpack the program (`rt/dos/real.c`). The runtime compares a sum of what
   it unpacked with the lifter's, and stops when they differ.
-- **Interrupts** go through the table at 0, which the game and its drivers write. A loop looks for one at each jump
-  back.
+- **Interrupts** go through the table at 0, which the game and its drivers write. The lifted code looks for one at
+  each jump back, in a function or into another.
 - **Operands written over.** Arena writes numbers into its own instructions through CS. Those fields are read from
   memory where the instruction runs.
 - **Code written as it runs.** To scale a wall or a creature, Arena writes the code of one row into its data and calls
@@ -73,15 +73,20 @@ DMA 1, and its FM chip for the music. Steam's DOSBox plays the music on a Genera
 does not have, so the music sounds different from Steam's.
 
 A driver's test leaves the card's output at a constant level. A card's output capacitor lets such a level fade, so the
-runtime's Sound Blaster does too (at about 16 Hz). Daggerfall gets the same change; it was not run again with it.
+runtime's Sound Blaster does too (at about 16 Hz).
+
+Daggerfall gets some of these changes: the sound card's, the clock's interrupt, a file search that asks for volume
+labels among others (it finds files now), and a wait for a key, which turns interrupts on. It was not run again with
+them.
 
 ## Checks
 
 - `tests/run.sh arena` (`ARENA`: the folder, default `~/games/arena/ARENA`) checks the program's sum, builds the
   recipe, and runs the session twice in Node: every checkpoint, the rat's sound, music, the same log.
 - `tests/run.sh dos16` needs no game: a small real-mode program of our own, its bytes with their source in
-  `tests/dos16.sh`. It checks `run.env`, a dropped return address, a patched operand, a row of written code, the
-  clock's interrupt, the VGA's retrace bit and expanded memory.
+  `tests/dos16.sh`. Its 12 checks: `run.env`, dropped return addresses, operands, a far jump and an interrupt's number
+  written over, a row of written code, a loop over two functions, a jump's table, the clock's interrupt, the VGA's
+  retrace bit and expanded memory.
 
 ## Licensing
 

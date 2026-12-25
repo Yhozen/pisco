@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # The Elder Scrolls: Arena (1994, Bethesda Softworks), the copy Steam gives away (app 1812290): the first real-mode DOS
 # game (docs/arena.md). Its program, ACD.EXE (16-bit code packed by PKLITE), is unpacked and lifted with Miles' sound
-# drivers it loads; DOSBox is used only as an oracle. Nothing of the game is in the repository.
+# drivers it loads. Nothing of the game is in the repository.
 schema = 1
 name = "arena"
 from = "base/dos:1"

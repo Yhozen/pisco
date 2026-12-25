@@ -97,6 +97,8 @@ void d16_vector(Cpu *c, u32 n);            // the program's handler of an interr
 void dos_irq_default(Cpu *c, u32 n);       // what the BIOS does at a vector nobody set (irq.c)
 void dos_low_memory(int argc, char **argv);   // the BIOS's data area, the PSP, the environment (start.c)
 void dos_smc_init(void);
+void dos_mem_program(u32 paragraphs);      // the program's own block of memory, its PSP in it (int21.c)
+u16 dos_mem_end(void);                     // the first paragraph after it
 #define OFF(r) (dos_real ? (u32)(u16)R[r] : (u32)R[r])   // an offset in a register
 void dos_exit(u32 code) __attribute__((noreturn));
 int dos_strict(void);                      // SW_STRICT=1: a service not answered stops the app

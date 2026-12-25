@@ -2129,7 +2129,8 @@ fn wreg(r: Register, v: &str) -> String {
 /// whatever the registers' upper halves hold. FS and GS add the thread's segment bases.
 fn ea32(i: &Instruction) -> String {
     let (b, x, d) = (i.memory_base(), i.memory_index(), i.memory_displacement64());
-    let a16 = b.size() == 2 || x.size() == 2; // 16-bit addressing (prefix 67h): the sum wraps at 64 KiB
+    // 16-bit addressing (prefix 67h): the sum wraps at 64 KiB. (Of 16-bit code, a lone displacement read from memory too)
+    let a16 = b.size() == 2 || x.size() == 2 || (i.code_size() == CodeSize::Code16 && b == Register::None && x == Register::None && i.memory_displ_size() == 2 && PATCH.with(|p| p.get())[0] != 0);
     // (a DOS app's LEA: an offset, no segment's base, whatever DS-based code adds to its memory operands)
     let real = if i.code_size() == CodeSize::Code16 { dos16::segment(i) } else { String::new() };
     let seg = if i.code_size() == CodeSize::Code16 { real.as_str() } else if DOS.with(|d| d.get()) { if i.mnemonic() == Mnemonic::Lea { "" } else { dos_seg(i) } } else { match i.segment_prefix() {

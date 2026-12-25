@@ -41,8 +41,11 @@ void dos_int10(Cpu *c, RealRegs *r, int pm) {
 void dos_int16(Cpu *c, RealRegs *r) {
   u8 ah = AH(r);
   switch (ah) {
-  case 0x00: case 0x10:
+  case 0x00: case 0x10: {
+    int was = dos_if; dos_if = 1;   // (a BIOS turns interrupts on, or the key would never come)
     while (M16(BDA(0x1A)) == M16(BDA(0x1C))) dos_poll(c);   // waits for a key, taking interrupts
+    dos_if = was;
+  }
     /* fallthrough */
   case 0x01: case 0x11: {
     u16 head = M16(BDA(0x1A)), tail = M16(BDA(0x1C));
@@ -68,7 +71,7 @@ void dos_int1a(Cpu *c, RealRegs *r) {
 }
 
 // ---- the mouse ----
-static s32 mx = 320, my = 100, xmin = 0, xmax = 639, ymin = 0, ymax = 199, mick_x, mick_y, read_x = -1, read_y; static s32 last_x, last_y; static int seen, mouse_shown;
+static s32 mx = 320, my = 100, xmin = 0, xmax = 639, ymin = 0, ymax = 199, mick_x, mick_y, read_x, read_y, was_read; static s32 last_x, last_y; static int seen, mouse_shown;
 static u32 press_count[3], release_count[3]; static u8 last_buttons;
 void dos_mouse_poll(void) {
   s32 x, y, w; input_mouse_position(&x, &y, &w);
@@ -88,11 +91,11 @@ void dos_int33(Cpu *c, RealRegs *r, int pm) {
   case 0x00: case 0x21: LO16(r->eax, 0xFFFF); LO16(r->ebx, 2); mouse_shown = 0; return;
   case 0x01: mouse_shown = 1; return;
   case 0x02: mouse_shown = 0; return;
-  case 0x03: LO16(r->ebx, last_buttons); LO16(r->ecx, mx); LO16(r->edx, my); read_x = mx; read_y = my; return;
+  case 0x03: LO16(r->ebx, last_buttons); LO16(r->ecx, mx); LO16(r->edx, my); read_x = mx; read_y = my; was_read = 1; return;
   // (Arena sets the place it has just read, its x halved and doubled, after drawing its pointer there: what the mouse
   // moved meanwhile stays, or it would hardly move)
-  case 0x04: if (((s16)r->ecx | 1) == (read_x | 1) && (s16)r->edx == read_y) return;
-    mx = read_x = (s16)r->ecx; my = read_y = (s16)r->edx; DOS_LOG("dos: the mouse at %d,%d", mx, my); return;
+  case 0x04: if (dos_real && was_read && ((s16)r->ecx | 1) == (read_x | 1) && (s16)r->edx == read_y) return;
+    was_read = 0; mx = (s16)r->ecx; my = (s16)r->edx; DOS_LOG("dos: the mouse at %d,%d", mx, my); return;
   case 0x05: case 0x06: {
     u32 b = (u16)r->ebx; if (b > 2) b = 0;
     LO16(r->eax, last_buttons); LO16(r->ebx, (u16)r->eax == 5 ? press_count[b] : release_count[b]); LO16(r->ecx, mx); LO16(r->edx, my);

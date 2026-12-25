@@ -93,7 +93,7 @@ void dos_low_memory(int argc, char **argv) {
   u32 p = PSP_LINEAR;
   if (dos_real) M16(BDA(0x13)) = 639;
   memset((void *)GP(p), 0, 256);
-  M16(p) = 0x20CD; M16(p + 2) = dos_real ? 0x9FC0 : 0x9FFF; M16(p + 0x2C) = dos_real ? ENV_LINEAR >> 4 : SEL_ENV; M8(p + 0x50) = 0xCD; M8(p + 0x51) = 0x21; M8(p + 0x52) = 0xCB;
+  M16(p) = 0x20CD; M16(p + 2) = dos_real ? dos_mem_end() : 0x9FFF; M16(p + 0x2C) = dos_real ? ENV_LINEAR >> 4 : SEL_ENV; M8(p + 0x50) = 0xCD; M8(p + 0x51) = 0x21; M8(p + 0x52) = 0xCB;
   M16(p + 0x32) = 20; M32(p + 0x34) = dos_real ? (p >> 4) << 16 | 0x18 : p + 0x18; memset((void *)GP(p + 0x18), 0xFF, 20);   // the job file table
   char line[128] = ""; size_t n = 0;
   for (int i = 1; i < argc && n < 120; i++) n += (size_t)snprintf(line + n, sizeof line - n, " %s", argv[i]);

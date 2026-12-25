@@ -53,16 +53,16 @@ static void iret(Cpu *c) { d16_ip = POP16S(); u16 cs = POP16S(); D16_SEG(c, 1, c
 // stops the program with its bytes. A `jz` may use the zero flag of any of them, so each keeps it as the CPU would.
 static int made(Cpu *c) {
   const u8 *code = (const u8 *)GP(c->sb[1]); const u64 ds = c->sb[3], es = c->sb[0], fs = c->sb[4];
-  u16 ip = (u16)d16_ip, ax = (u16)R[RAX], bx = (u16)R[RBX], si = (u16)R[RSI], di = (u16)R[RDI]; int zf = (int)c->jf.zf, n = 0;
+  u16 ip = (u16)d16_ip, ax = (u16)R[RAX], bx = (u16)R[RBX], si = (u16)R[RSI], di = (u16)R[RDI]; int zf = (int)c->jf.zf, n = 0; const int step = c->jf.df ? -1 : 1;
   #define AT(k) code[(u16)(ip + (k))]
   #define IMM16 ((u16)(AT(2) | AT(3) << 8))
   #define SET_AL(v) (ax = (u16)((ax & 0xFF00) | (u8)(v)))
   #define SET_BH(v) (bx = (u16)((bx & 0xFF) | (u8)(v) << 8))
   for (;; n++) {
     switch (AT(0)) {
-    case 0xAC: SET_AL(M8(ds + si)); si++; ip++; continue;                                   // lodsb
-    case 0xAA: M8(es + di) = (u8)ax; di++; ip++; continue;                                  // stosb
-    case 0xAB: M16(es + di) = ax; di += 2; ip++; continue;                                  // stosw
+    case 0xAC: SET_AL(M8(ds + si)); si = (u16)(si + step); ip++; continue;                               // lodsb
+    case 0xAA: M8(es + di) = (u8)ax; di = (u16)(di + step); ip++; continue;                                // stosb
+    case 0xAB: M16(es + di) = ax; di = (u16)(di + 2 * step); ip++; continue;                                 // stosw
     case 0x46: zf = !++si; ip++; continue;
     case 0x4E: zf = !--si; ip++; continue;
     case 0x47: zf = !++di; ip++; continue;
@@ -117,6 +117,7 @@ void d16_enter(Cpu *c) {
   u32 at = (u32)c->sel[1] << 16 | (u16)d16_ip, h = (at ^ at >> 13) & 4095;
   int k = fast[h].at == at ? fast[h].entry - 1 : -1;
   if (k < 0) {
+    if (at == (u32)PSP_SEG << 16) dos_exit(0);   // (a far return to the PSP's first bytes, int 20h: how a program of DOS 1 ends)
     if (c->sel[1] == BIOS_SEG && d16_ip >= BIOS_VEC(0) && d16_ip < BIOS_VEC(256)) { bios(c, (d16_ip - BIOS_VEC(0)) / 4); return; }
     if (c->sel[1] == EMS_SEG && d16_ip == EMS_ENTRY) { ems(c); iret(c); return; }
     k = find(at);
@@ -161,7 +162,11 @@ void d16_int(Cpu *c, u32 n, u32 next) {
   if (v == ((u32)BIOS_SEG << 16 | BIOS_VEC(n)) && answered(n)) { d16_ip = next; service(c, n); return; }   // (nobody between: no frame)
   PUSH16S(d16_flags(c, &c->jf)); PUSH16S(c->sel[1]); PUSH16S(next);
   dos_if = 0; D16_SEG(c, 1, v >> 16); d16_ip = (u16)v;
-  d16_enter(c);
+  D16_ENTER(c);
+}
+void d16_changed(Cpu *c, u32 ip) {
+  const u8 *b = (const u8 *)GP(c->sb[1] + ip);
+  rt_fatal("dos: the program has written over the instruction at %04x:%04x (in the program: %04x:%04x), and it is lifted as it was: now %02x %02x %02x %02x %02x %02x %02x %02x", c->sel[1], ip, (u16)(c->sel[1] - D16_LOAD), ip, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]);
 }
 // an interrupt of the hardware's (irq.c): the handler runs to its iret, which returns to a place of the runtime's
 void d16_vector(Cpu *c, u32 n) {
@@ -309,6 +314,9 @@ static void load(void) {
     }
   }
   free(body);
+  // the memory DOS gives it: its file's image and what its header asks for at most (nothing asked: all there is)
+  u32 most = H(0xC) > H(0xA) ? H(0xC) : H(0xA);
+  if (most) dos_mem_program((end - head + 15) / 16 + 0x10 + most);
   u32 sum = 0x811C9DC5u; for (u32 i = 0; i < size; i++) sum = (sum ^ to[i]) * 0x01000193u;
   if (size != rt_dos16.size || sum != rt_dos16.sum) rt_fatal("dos: %s is not the program this was lifted from", dos_exe);
 }
@@ -331,5 +339,5 @@ void d16_start(Cpu *c, int argc, char **argv) {
   c->fcw = 0x037F; c->mxcsr = 0x1F80; c->eflags = 0;
   if (rt_trace) rt_log("dos: %s, real mode: %u bytes at %04x:0000, starts at %04x:%04x, stack %04x:%04x, %u places to enter, %u drivers", dos_exe, rt_dos16.size, D16_LOAD, rt_dos16.cs, rt_dos16.ip, rt_dos16.ss, rt_dos16.sp, d16_entry_count, d16_unit_count);
   dos_smc_init();
-  for (;;) { d16_depth = 0; d16_enter(c); }
+  for (;;) { d16_depth = 0; if (--dos_budget < 0) d16_poll(c, d16_ip); d16_enter(c); }
 }

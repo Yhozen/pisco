@@ -31,6 +31,8 @@ static u16 mem_alloc(u16 size, u16 *most) {
   }
   return 0;
 }
+void dos_mem_program(u32 paragraphs) { mem_init(); if (paragraphs < block[0].size) block[0].size = (u16)paragraphs; }
+u16 dos_mem_end(void) { mem_init(); return (u16)(block[0].at + block[0].size); }
 static int mem_find(u16 at) { mem_init(); for (u32 i = 0; i < blocks; i++) if (block[i].at == at) return (int)i; return -1; }
 
 // "C:\DAGGER\ARENA2\X.BSA", "ARENA2\X.BSA", "..\DAGGER\Z.CFG" -> "g:/arena2/x.bsa" (the app's folder), else "c:/..."
@@ -176,6 +178,7 @@ void dos_int21(Cpu *c, Flags *f) {
   case 0x3F: {
     u16 h = (u16)R[RBX]; u32 n = OFF(RCX), dst = DSX(RDX);
     if (h < 5) { set_count(c, 0); return; }   // standard input: nothing
+    if (dos_real && dst + n > 0x110000) n = 0x110000 - dst;   // (past the memory there is)
     if (h >= HANDLES || !files[h]) { fail(c, f, 6); return; }
     s64 got = vfs_read(files[h], gstr(dst), n); if (got < 0) { fail(c, f, 5); return; }
     set_count(c, (u32)got); return;

@@ -17,6 +17,7 @@ typedef struct { u32 cs, ip, ss, sp, size, sum; } D16Def;               // the p
 void d16_enter(Cpu *c);                       // the code at CS:d16_ip: lifted, or the BIOS's
 void d16_int(Cpu *c, u32 n, u32 next);        // int n, which returns to CS:next
 void d16_poll(Cpu *c, u32 ip);                // takes the interrupts that are due before CS:ip
+void d16_changed(Cpu *c, u32 ip) __attribute__((noreturn));   // the program wrote over an instruction the lifter could only take as it was
 
 #define D16_SEG(c, s, v) do { u16 seg_v_ = (u16)(v); (c)->sel[s] = seg_v_; (c)->sb[s] = (u32)seg_v_ << 4; } while (0)
 #define R16_SET(r, v) (R[r] = (R[r] & ~0xFFFFull) | (u16)(v))
@@ -25,8 +26,10 @@ void d16_poll(Cpu *c, u32 ip);                // takes the interrupts that are d
 #define POP16S() ({ u32 pop_s_ = (u16)R[RSP]; R16_SET(RSP, pop_s_ + 2); M16(c->sb[2] + pop_s_); })
 #define POP32S() ({ u32 pop_s_ = (u16)R[RSP]; R16_SET(RSP, pop_s_ + 4); M32(c->sb[2] + pop_s_); })
 
-// a jump into another function: a call that comes back only to end too. A chain of them (a loop over functions) would
-// fill the C stack: past a depth it ends instead, and real.c's loop goes on from there with an empty one
+// a call, or a jump into another function (a call that comes back only to end too). A chain of them (a loop over
+// functions, calls whose return address is dropped) would fill the C stack: past a depth nothing is called, each
+// function on it finds that the guest is not at its next instruction and ends, and real.c's loop goes on from there with
+// an empty one
 #define D16_TAIL(fn) do { if (__builtin_expect(d16_depth < 200, 1)) { d16_depth++; fn(c); d16_depth--; } } while (0)
 #define D16_ENTER(c) do { if (__builtin_expect(d16_depth < 200, 1)) { d16_depth++; d16_enter(c); d16_depth--; } } while (0)
 // a jump back: where interrupts are taken (irq.c)
