@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // A 32-bit app that leans on msvcrt.dll and kernel32's interlocked lists the way the DLLs of old Windows games do:
 // the C math functions (cdecl: doubles on the stack, the result on the x87 stack) and the "_CI" ones (on the x87
-// stack both ways), sprintf with doubles and 64-bit integers among 32-bit arguments, strtod, _setjmp3 / longjmp, and
-// the SList functions on an 8-byte header. It prints one line per check;
+// stack both ways), sprintf with doubles and 64-bit integers among 32-bit arguments, strtod, _setjmp3 / longjmp,
+// the SList functions on an 8-byte header, and a function behind another one's jump table. It prints one line per check;
 // the expected output (expected.txt) is what it prints under Wine:
 //   tools/oracle-wine/oracle.sh run fixtures out/crt32/crt32.exe > fixtures/crt32/expected.txt
 // No C runtime of its own: the entry point is ours and every C function comes from msvcrt.dll (build.sh).
@@ -36,6 +36,22 @@ __declspec(dllimport) int _snprintf(char *, u32, const char *, ...);
 static void out(const char *s) { u32 n = 0, w; while (s[n]) n++; WriteFile(GetStdHandle((u32)-11), s, n, &w, 0); }
 static char buf[512];
 static void d1(const char *name, double v) { sprintf(buf, "%s %.15g\n", name, v); out(buf); }
+// A switch's table in the code section, right after code of another function that ends in a call that does not return (as
+// a landing pad ends in _Unwind_Resume), and a function right after the table that only a pointer in data names. What
+// is read past that call is the table. The cases are where their addresses (01 10 40 00, 09 10 40 00, ...; 01 11 40 00 the second time) read as
+// instructions, two entries at a time; the last of an odd number takes the next function's first two bytes
+// (twice: the function of the switch named only by a pointer too, and one that is called)
+#define TABLE(n) \
+  __asm__(".text\n .p2align 8, 0x90\n nop\n1: movl $10, %eax\n ret\n .p2align 3, 0x90\n nop\n2: movl $20, %eax\n ret\n .p2align 3, 0x90\n nop\n9: orl $-1, %eax\n ret\n" \
+  "_pick" #n ": movl 4(%esp), %eax\n cmpl $6, %eax\n ja 9b\n jmp *_picks" #n "(,%eax,4)\n" \
+  "_gives_up" #n ": pushl $3\n call _leave\n" \
+  "_picks" #n ": .long 1b, 2b, 1b, 9b, 2b, 1b, 2b\n" \
+  "_behind" #n ": pushl %ebx\n movl 8(%esp), %ebx\n leal 5(%ebx,%ebx), %eax\n popl %ebx\n ret\n"); \
+  int pick##n(int); __attribute__((noreturn)) void gives_up##n(void); int behind##n(int);
+TABLE(1)
+TABLE(2)
+__attribute__((noreturn, used)) void leave(int code) { ExitProcess((u32)code); for (;;) {} }
+static struct { int (*pick)(int); void (*gives_up)(void); int (*behind)(int); } volatile const by_pointer[2] = {{pick1, gives_up1, behind1}, {pick2, gives_up2, behind2}};
 static volatile double one = 1.0, two = 2.0, half = 0.5; // not folded by the compiler
 
 __attribute__((noinline)) static void deeper(int *jb, int v) { longjmp(jb, v); }
@@ -78,5 +94,7 @@ void start(void) {
     __asm__ volatile("fldl %1\n\tfldl %2\n\tcall *%3\n\tfstpl %0" : "=m"(r4) : "m"(y), "m"(x), "m"(imp_CIfmod) : "memory", "st", "eax", "ecx", "edx");
     __asm__ volatile("fldl %1\n\tcall *%2\n\tfstpl %0" : "=m"(r5) : "m"(y), "m"(imp_CIsqrt) : "memory", "st", "eax", "ecx", "edx");
     sprintf(buf, "_CI sin %.15g pow %.15g atan2 %.15g fmod %.15g sqrt %.15g\n", r1, r2, r3, r4, r5); out(buf); }
+  { int k = (int)one; sprintf(buf, "behind a table: pick %d %d %d %d, then %d\n", by_pointer[0].pick(k - 1), by_pointer[0].pick(k), by_pointer[0].pick(3), by_pointer[0].pick(9), by_pointer[0].behind(k)); out(buf);
+    sprintf(buf, "behind the table of one that is called: pick %d %d %d %d, then %d\n", pick2(k - 1), pick2(k), pick2(3), pick2(9), by_pointer[1].behind(k + 1)); out(buf); }
   ExitProcess(0);
 }
