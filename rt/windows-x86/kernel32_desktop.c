@@ -6,6 +6,7 @@
 #include <ctype.h>
 #include "../rt.h"
 #include "../vfs.h"
+#include "../windows/ini.h"
 
 // OpenThread(access, inherit, thread id): a handle of its own to a thread that runs, or that has ended and still has a
 // handle. (The 64-bit runtime refuses it: rt/windows-x64/desktop.c)
@@ -283,6 +284,39 @@ IMP(kernel32, GetProfileStringA) { // win.ini has nothing: the default (app, key
   const char *d = ARG(2) ? GSTR(ARG(2)) : ""; u32 cap = (u32)ARG(4), n = (u32)strlen(d);
   if (!cap) { RET(0); return; } if (n >= cap) n = cap - 1;
   memcpy(GSTR(ARG(3)), d, n); GSTR(ARG(3))[n] = 0; RET(n);
+}
+// (section, name, default, buffer, size, file): the characters copied; with no name, the section's names, with no section
+// every section's, each with its zero and one more at the end
+static char *profile_file(u64 file) {
+  const char *n = file ? GSTR(file) : "win.ini"; if (strpbrk(n, "\\/:")) return strdup(n);
+  char *f = malloc(strlen(n) + 16); sprintf(f, "C:\\WINDOWS\\%s", n); return f;
+}
+IMP(kernel32, GetPrivateProfileStringA) {
+  const char *s = ARG(0) ? GSTR(ARG(0)) : 0, *k = ARG(1) ? GSTR(ARG(1)) : 0; char *f = profile_file(ARG(5)), *to = GSTR(ARG(3)); u32 cap = (u32)ARG(4), n;
+  size_t used = 0; char *v = ini_value(f, s, k, &used); free(f);
+  if (!ARG(3) || !cap) { free(v); RET(0); return; }
+  if (!s || !k) {
+    int cut = used + 1 > cap; n = cut ? (cap > 2 ? cap - 2 : 0) : (u32)used; memcpy(to, v, n); to[n] = 0; if (n + 1 < cap) to[n + 1] = 0;
+  } else {
+    if (!v) { v = strdup(ARG(2) ? GSTR(ARG(2)) : ""); size_t l = strlen(v); while (l && v[l - 1] == ' ') v[--l] = 0; }
+    n = (u32)strlen(v); if (n >= cap) n = cap - 1; memcpy(to, v, n); to[n] = 0;
+  }
+  free(v); RET(n);
+}
+IMP(kernel32, GetPrivateProfileIntA) { // (section, name, default, file): decimal, or hexadecimal after 0x
+  char *f = profile_file(ARG(3)), *v = ini_value(f, GSTR(ARG(0)), GSTR(ARG(1)), 0);
+  RET(v ? (u32)strtoll(v, 0, !strncasecmp(v, "0x", 2) ? 16 : 10) : (u32)ARG(2)); free(f); free(v);
+}
+IMP(kernel32, HeapCompact) { RET(256u << 20); }   // (heap, flags): the largest free block; there is nothing to join
+IMP(kernel32, DebugBreak) { rt_fatal("DebugBreak() called from 0x%x: no debugger is here to take it", M32(R[RSP])); }
+// there is no console: what is asked of one fails (ERROR_INVALID_HANDLE)
+IMP(kernel32, ReadConsoleInputA) { SET_LAST_ERROR(6); if (ARG(3)) M32(ARG(3)) = 0; RET(0); }
+IMP(kernel32, FileTimeToDosDateTime) { // (FILETIME *, date *, time *): from 1980, in steps of two seconds
+  u64 s = M64(ARG(0)) / 10000000, days = s / 86400, t = s % 86400, z = days + 584694, era, doe, yoe, doy, mp;   // days since 1601-01-01, then civil from days (March-based years)
+  era = z / 146097; doe = z - era * 146097; yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365; doy = doe - (365 * yoe + yoe / 4 - yoe / 100); mp = (5 * doy + 2) / 153;
+  u32 day = (u32)(doy - (153 * mp + 2) / 5 + 1), month = (u32)(mp < 10 ? mp + 3 : mp - 9), year = (u32)(yoe + era * 400 + (month <= 2));
+  if (year < 1980 || year > 2107) { SET_LAST_ERROR(87); RET(0); return; }
+  M16(ARG(1)) = (u16)((year - 1980) << 9 | month << 5 | day); M16(ARG(2)) = (u16)(t / 3600 << 11 | t / 60 % 60 << 5 | t % 60 / 2); RET(1);
 }
 IMP(kernel32, CopyFileA) { u32 e = vfs_copy(GSTR(ARG(0)), GSTR(ARG(1)), ARG(2) != 0); if (e) SET_LAST_ERROR(e); RET(e == 0); }   // (from, to, fail if it exists)
 IMP(kernel32, SetErrorMode) { static u32 mode; u32 old = mode; mode = (u32)ARG(0); RET(old); }

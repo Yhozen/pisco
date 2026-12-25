@@ -1937,7 +1937,7 @@ void rt_d3d11_present(void) { if (the_ctx) ctx_flush(the_ctx); frames++; free_bu
 
 // ---- SW_D3D11_STATS=1: what buffers cost and how often the context waited for the GPU, at the end and each 1,000
 // frames (memory: all the program's, the module's memory)
-static u64 waits_at; static u64 most_waits; static void (*stats_next)(void);
+static u64 waits_at; static u64 most_waits; static void (*exit_next)(void);
 static void stats_line(void) {
   pthread_mutex_lock(&pool.lock);
   rt_log("d3d11: memory: %.1f MiB; buffers: %.1f MiB of guest memory of their own (%.1f at most), %u got a second slot (more than two %u times); buffers in slabs: %u made (%u dynamic vertex and index buffers), %u moved there, %u given a slot, "
@@ -1972,10 +1972,11 @@ static void stats_line(void) {
            n ? reads.since / 1000 / n : 0.0, n + reads.never ? reads.waited / 1000 / (n + reads.never) : 0.0,
            (unsigned long long)reads.due, (unsigned long long)reads.no_wait, (unsigned long long)reads.refused, (unsigned long long)reads.again, (unsigned long long)reads.later, (unsigned long long)reads.dropped);
 }
-static void stats_exit(void) { stats_line(); if (stats_next) stats_next(); }
+// the process ends once the back end has read all the app sent, as Direct3D 9 has it: its last present was lost now and then
+static void at_exit(void) { if (stats_on) stats_line(); if (exit_next) exit_next(); rt_gpu_finish(); }
 static void stats_start(void) {
   const char *e = getenv("SW_D3D11_STATS"); stats_on = e && *e == '1';
-  if (stats_on) { stats_next = rt_exit_hook; rt_exit_hook = stats_exit; }
+  static int hooked; if (!hooked) { hooked = 1; exit_next = rt_exit_hook; rt_exit_hook = at_exit; }
 }
 static void stats_frame(void) {
   if (!stats_on) return;

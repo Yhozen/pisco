@@ -56,7 +56,8 @@ struct Image {
     elf: bool,
     /// an ELF: the function starts its symbols and its unwind tables (.eh_frame) name
     seeds: Vec<u64>,
-    /// a DOS app: the immediates and displacements its own code writes over (dos.rs), by address; read from memory
+    /// the immediates and displacements the app's own code writes over, by address (a DOS app's: dos.rs; a 32-bit
+    /// Windows app's: written_fields); read from memory
     patched: BTreeSet<u64>,
     /// an ELF: the C library's setjmp (1), sigsetjmp (2) and longjmp (3), by their symbols
     jumps: BTreeMap<u64, u8>,
@@ -2052,14 +2053,38 @@ thread_local! {
     /// A DOS app's self-modifying code (dos.rs `patched`): the instruction being lifted has a displacement or an
     /// immediate the program writes over, (address, size) of each or 0; they are read from memory where it runs
     static PATCH: std::cell::Cell<[u64; 4]> = const { std::cell::Cell::new([0; 4]) };
+    /// the fields patched_field has given since the last instruction with one
+    static PATCH_READ: std::cell::RefCell<BTreeSet<u64>> = const { std::cell::RefCell::new(BTreeSet::new()) };
 }
 /// The value of a patched field (PATCH): `size` bytes at `a`, sign-extended to `bits`
 fn patched_field(a: u64, size: u64, bits: usize) -> String {
+    PATCH_READ.with(|p| p.borrow_mut().insert(a));
     // (+dos_code_delta: where a copy of the routine runs, the copy's own field: rt/dos/irq.c, code a program copies)
     // (an HMI driver's: +dos_blob_delta, where the program loaded it: rt/dos/blob.c)
     let d = if dos::BLOBS.lock().unwrap().iter().any(|(h, n, _)| a >= *h && a < h + n) { "dos_blob_delta" } else { "dos_code_delta" };
-    let load = match size { 1 => format!("(s8)M8((u32)(0x{a:x} + {d}))"), 2 => format!("(s16)M16((u32)(0x{a:x} + {d}))"), _ => format!("(s32)M32((u32)(0x{a:x} + {d}))") };
+    // (a Windows app's code is where it was lifted from, and nothing copies it: no delta)
+    let d = if DOS.with(|x| x.get()) { format!(" + {d}") } else { String::new() };
+    let load = match size { 1 => format!("(s8)M8((u32)(0x{a:x}{d}))"), 2 => format!("(s16)M16((u32)(0x{a:x}{d}))"), _ => format!("(s32)M32((u32)(0x{a:x}{d}))") };
     format!("(u{bits})(s{w})({load})", w = bits.max(8 * size as usize))
+}
+/// A 32-bit Windows app's self-modifying code: the bytes inside its instructions that its code writes at a fixed
+/// address, and how many instructions it writes the first byte of (another instruction, which is not lifted). Thief
+/// Gold's texture mappers have placeholders (`and esi,0xdeadbeef`, `shr esi,0xff`) that a set-up routine writes over
+/// for each surface
+fn written_fields(img: &Image, funcs: &BTreeMap<u64, Func>) -> (BTreeSet<u64>, usize) {
+    let (mut to, mut info) = (BTreeSet::new(), InstructionInfoFactory::new());
+    for i in funcs.values().flat_map(|f| f.insns.values()) {
+        if i.op_count() == 0 || i.op0_kind() != OpKind::Memory || i.memory_base() != Register::None || i.memory_index() != Register::None || i.has_segment_prefix() { continue; }
+        let t = i.memory_displacement32() as u64;
+        if img.is_code(t) && matches!(info.info(i).op0_access(), OpAccess::Write | OpAccess::ReadWrite) { to.insert(t); }
+    }
+    let (mut inside, mut first) = (BTreeSet::new(), 0);
+    for t in to {
+        let own = funcs.range(..=t).next_back().and_then(|(_, f)| f.insns.range(..=t).next_back()).filter(|(_, i)| t < i.next_ip())
+            .or_else(|| funcs.values().find_map(|f| f.insns.range(..=t).next_back().filter(|(_, i)| t < i.next_ip())));
+        match own { Some((&ip, _)) if ip == t => first += 1, Some(_) => { inside.insert(t); } None => {} }
+    }
+    (inside, first)
 }
 /// A DOS app's call: when the callee returned somewhere else, with this call's frame gone from the stack (a "call"
 /// that is a jump out of a loop, its return address and the loop's pushes discarded: Daggerfall's 0x22a949), this
@@ -2202,7 +2227,10 @@ fn opsize(i: &Instruction, n: u32) -> usize {
     match i.op_kind(n) {
         OpKind::Register => i.op_register(n).size(),
         OpKind::Memory => i.memory_size().size(),
-        _ => opsize(i, 0),
+        _ if n > 0 => opsize(i, 0),
+        OpKind::Immediate16 => 2,   // (an immediate alone: `out`, `push`, whose slot may be larger)
+        OpKind::Immediate32 | OpKind::Immediate8to32 => 4,
+        _ => 1,
     }
 }
 fn rd(i: &Instruction, n: u32) -> String {
@@ -2795,7 +2823,8 @@ impl Emit<'_> {
             M::Endbr32 | M::Fnop => String::new(),
             // ---- the stack: 4-byte slots (2-byte ones with an operand-size prefix) ----
             M::Push if slot == 4 || slot == 2 => {
-                let v = if is_imm(i.op_kind(0)) && PATCH.with(|p| p.get())[2] == 0 { format!("(u{})0x{:x}ull", slot * 8, i.immediate(0)) } else { rd(i, 0) };
+                let [_, _, pi, pis] = PATCH.with(|p| p.get());
+                let v = if !is_imm(i.op_kind(0)) { rd(i, 0) } else if pi != 0 { patched_field(pi, pis, slot * 8) } else { format!("(u{})0x{:x}ull", slot * 8, i.immediate(0)) };
                 format!("{{u{b} t={v};PUSH{b}(t);}}", b = slot * 8)
             }
             M::Pop if slot == 4 || slot == 2 => format!("{{u{b} t=POP{b}();{}}}", wr(i, 0, "t"), b = slot * 8),
@@ -3082,9 +3111,9 @@ impl Emit<'_> {
                 if polls.contains(&ip) { writeln!(s, "REREAD();").unwrap(); }
             }
             if again.contains_key(&ip) { self.lazy = None; writeln!(s, "A_{ip:x}:;").unwrap(); }
-            // a DOS program's code that it writes over (an immediate, a displacement: dos.rs): those fields from memory
+            // code the program writes over (an immediate, a displacement: dos.rs, written_fields): those fields from memory
             let mut patch = [0u64; 4];
-            if self.img.dos && self.img.patched.range(ip..i.next_ip()).next().is_some() {
+            if self.img.patched.range(ip..i.next_ip()).next().is_some() {
                 if let Some((a, d, _)) = self.img.sections.iter().find(|(a, d, _)| ip >= *a && ip < *a + d.len() as u64) {
                     let mut dec = iced_x86::Decoder::with_ip(32, &d[(ip - a) as usize..], ip, iced_x86::DecoderOptions::NONE);
                     let ins = dec.decode();
@@ -3092,12 +3121,16 @@ impl Emit<'_> {
                     let hit = |o: usize, n: usize| n > 0 && self.img.patched.range(ip + o as u64..ip + (o + n) as u64).next().is_some();
                     if co.has_displacement() && hit(co.displacement_offset(), co.displacement_size()) { patch[0] = ip + co.displacement_offset() as u64; patch[1] = co.displacement_size() as u64; }
                     if co.has_immediate() && hit(co.immediate_offset(), co.immediate_size()) { patch[2] = ip + co.immediate_offset() as u64; patch[3] = co.immediate_size() as u64; }
-                    if patch == [0; 4] { eprintln!("dos: the code at 0x{ip:x} ({i}) is written over, not in a displacement or an immediate"); }
+                    if patch == [0; 4] { eprintln!("self-modifying code: the code at 0x{ip:x} ({i}) is written over, not in a displacement or an immediate"); }
                 }
             }
             PATCH.with(|p| p.set(patch));
             let mut body = self.insn(i, f, entries, entry);
             PATCH.with(|p| p.set([0; 4]));
+            if patch != [0; 4] {   // (an instruction whose form does not ask for its field: a branch, `shld`, an MMX shift)
+                let read = PATCH_READ.with(|p| std::mem::take(&mut *p.borrow_mut()));
+                for a in [patch[0], patch[2]] { if a != 0 && !read.contains(&a) { eprintln!("self-modifying code: the field at 0x{a:x} is written over, and the code at 0x{ip:x} ({i}) keeps the one it was lifted with"); } }
+            }
             if i.rflags_modified() != 0 && self.lazy.is_none_or(|l| l.ip != ip) { self.lazy = None; }
             // (a return the program may have written over this instruction: dos.rs)
             if self.img.dos && self.img.patched.contains(&(ip | 1 << 63)) {
@@ -4043,6 +4076,11 @@ fn lift() {
             if found.is_subset(&slots) { break; }
             slots.extend(found);
         }
+    }
+    if bits == 32 && !img.dos && !img.elf {
+        let (fields, first) = written_fields(&img, &funcs);
+        if !fields.is_empty() || first > 0 { eprintln!("self-modifying code: {} fields written over, read from memory where no line here says otherwise; {first} instructions' first bytes written, not followed", fields.len()); }
+        img.patched = fields;
     }
     // a fallthrough into another function's entry is emitted as a call to it: make sure it exists
     let cut = found32.as_ref().map(|f| &f.hard).unwrap_or(&entries);
@@ -5128,6 +5166,35 @@ mod tests {
         let (func, _, _) = decode_func(&img, f, &BTreeSet::from([f]));
         let cases: BTreeSet<u64> = func.tables.get(&(f + 0x2f)).expect("the jump's table").iter().copied().collect();
         assert_eq!(cases, BTreeSet::from([f + 0x31, f + 0x37, f + 0x3d, f + 0x43]));
+    }
+    /// 32-bit code that writes over its own: `span` has an `and`, a `shr` and a `mov al,[..]` whose immediates and
+    /// displacement `set` writes at fixed addresses. The three fields are found, a store to data is none, and one to
+    /// an instruction's first byte is counted
+    #[test]
+    fn fields_the_code_writes_over() {
+        // 401000: mov eax,[esp+4]; and eax,0xdeadbeef; shr eax,0xff; mov al,[eax+0xdeadbeef]; ret; int3 ...
+        let mut text = hex("8b44240425efbeaddec1e8ff8a80efbeaddec3");
+        text.resize(0x20, 0xcc);
+        // 401020: mov [401005],eax; mov byte [40100b],cl; mov [40100e],edx; mov [402000],eax; mov byte [401012],0x90; ret
+        text.extend(hex("a305104000880d0b10400089150e104000a300204000c6051210400090c3"));
+        let (base, n) = (0x40_0000u64, text.len() as u64);
+        let f = base + 0x1000;
+        let img = Image { bits: 32, base, entry: f, sections: vec![(f, text, n)], raw: vec![0x400], dirs: vec![(0, 0); 16], stack_reserve: 1 << 20,
+            fixed: true, orig_base: base, text: vec![(f, f + n)], pdata: BTreeMap::new(), unwind: BTreeMap::new(), imports: Vec::new(),
+            relocs: Vec::new(), size: 0x3000, is_dll: false, exports: Vec::new(), ranges: vec![(base, base + 0x3000)], elf: false, seeds: Vec::new(),
+            jumps: BTreeMap::new(), ordered: BTreeSet::new(), ps5: false, patched: BTreeSet::new(), reloc_values: Vec::new(), dos: false,
+            dos_fixups: Vec::new(), dos_stack: 0 };
+        let entries = BTreeSet::from([f, f + 0x20]);
+        let funcs: BTreeMap<u64, Func> = entries.iter().map(|&e| (e, decode_func(&img, e, &entries).0)).collect();
+        assert_eq!(written_fields(&img, &funcs), (BTreeSet::from([f + 5, f + 0xb, f + 0xe]), 1));
+    }
+    /// an immediate that is the only operand has its own size (it was asked of itself, for ever, once one was written over)
+    #[test]
+    fn the_size_of_a_lone_immediate() {
+        for (h, n) in [("6844332211", 4), ("6a11", 4), ("66683322", 2), ("e680", 1)] {
+            let b = hex(h); let i = iced_x86::Decoder::with_ip(32, &b, 0x401000, iced_x86::DecoderOptions::NONE).decode();
+            assert_eq!(opsize(&i, 0), n, "{i}");
+        }
     }
     fn hex(h: &str) -> Vec<u8> { (0..h.len()).step_by(2).map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap()).collect() }
     /// A 64-bit PE of one section, at RVA 0x1000: `text`, `n` bytes long, its code the first `text_end` of them

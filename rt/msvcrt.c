@@ -481,6 +481,7 @@ IMP(msvcrt, longjmp) {
   R[RBP] = M32(b); R[RBX] = M32(b + 4); R[RDI] = M32(b + 8); R[RSI] = M32(b + 12); R[RSP] = M32(b + 16); R[RAX] = v;
   c->landing = l; l->resume = M32(b + 20);
   if (rt_trace) rt_log("longjmp to 0x%x (%u)", M32(b + 20), v);
+  rt_turn_enter();   // (it does not come back to the call: [quirks] one_processor)
   longjmp(*(jmp_buf *)l->jb, 1);
 }
 #else
