@@ -116,7 +116,7 @@ impl Image {
         let size = ((sections.iter().map(|s| s.0 + s.2).max().unwrap() + 0xFFFF) & !0xFFFF) - base;
         let entry = obj_va(eip_obj)? + eip as u64;
         let mut img = Image { bits: 32, base, entry, sections, text, pdata: BTreeMap::new(), unwind: BTreeMap::new(), imports: Vec::new(), relocs: Vec::new(), raw, orig_base: base,
-            dirs: Vec::new(), stack_reserve: 1 << 20, fixed: true, size, is_dll: false, exports: Vec::new(), ranges: vec![(base, base + size)], elf: false, seeds: Vec::new(), jumps: BTreeMap::new(),
+            dirs: Vec::new(), stack_reserve: 1 << 20, fixed: true, size, is_dll: false, exports: Vec::new(), ranges: vec![(base, base + size)], elf: false, seeds: Vec::new(), jumps: BTreeMap::new(), ordered: BTreeSet::new(),
             ps5: false, patched: BTreeSet::new(), reloc_values: Vec::new(), dos: true, dos_fixups: Vec::new(), dos_stack: obj_va(esp_obj)? + esp as u64 };
         for &(at, v, w) in &fixups {
             if let Some((a, d, _)) = img.sections.iter_mut().find(|(a, d, _)| at >= *a && at + u64::from(w) <= *a + d.len() as u64) {

@@ -219,7 +219,7 @@ int main(void) {
   CLEAR(v_volume); begin(1, &v_volume, 0, W); ID3D11DeviceContext_VSSetShader(ctx, vs_plain, 0, 0); constants(0, 1, 0.5f, 0, 0, W, 1); ID3D11DeviceContext_DrawInstanced(ctx, 6, 1, 0, 0);
   show("no layer named, and read", &volume, 0, 0, 0);
 
-  // geometry shaders that pass a triangle on: a list, and a strip; and two that do more
+  // geometry shaders that pass a triangle on: a list, and a strip; and two that make another of it
   CLEAR(v_volume); begin(1, &v_volume, 0, W); ID3D11DeviceContext_VSSetShader(ctx, vs_gs, 0, 0); ID3D11DeviceContext_GSSetShader(ctx, gs[0], 0, 0);
   constants(0, 1, 0.5f, 0, 0, W, 1); ID3D11DeviceContext_DrawInstanced(ctx, 6, 4, 0, 0);
   show("a geometry shader that passes the layer on", &volume, 0, 0, 0);
@@ -227,8 +227,11 @@ int main(void) {
   constants(1, 1, 0.5f, 0, 1, W, 1); ID3D11DeviceContext_DrawInstanced(ctx, 4, 3, 0, 0);
   show("another, of a strip, slices 1 to 3", &volume, 0, 0, 0);
   CLEAR(v_volume); ID3D11DeviceContext_IASetPrimitiveTopology(ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST); constants(0, 1, 0.5f, 0, 0, W, 1);
-  for (int k = 2; k < 4; k++) { ID3D11DeviceContext_GSSetShader(ctx, gs[k], 0, 0); ID3D11DeviceContext_DrawInstanced(ctx, 6, 4, 0, 0); ID3D11DeviceContext_DrawInstanced(ctx, 6, 2, 0, 0); }
-  show("left out: two that do more", &volume, 0, 0, 0);
+  ID3D11DeviceContext_GSSetShader(ctx, gs[2], 0, 0); ID3D11DeviceContext_DrawInstanced(ctx, 6, 4, 0, 0);
+  show("one that adds 1 to the layer: the last goes to the first", &volume, 0, 0, 1);
+  static const D3D11_RASTERIZER_DESC round = {D3D11_FILL_SOLID, D3D11_CULL_FRONT, FALSE, 0, 0, 0, TRUE, FALSE, FALSE, FALSE}; ID3D11RasterizerState *faces; check(ID3D11Device_CreateRasterizerState(dev, &round, &faces), "CreateRasterizerState");
+  CLEAR(v_volume); ID3D11DeviceContext_GSSetShader(ctx, gs[3], 0, 0); ID3D11DeviceContext_RSSetState(ctx, faces); ID3D11DeviceContext_DrawInstanced(ctx, 6, 4, 0, 0);
+  show("one that turns the triangle round, front faces culled", &volume, 0, 0, 0);
 
   printf("layers: done\n"); fflush(stdout);
   return 0;

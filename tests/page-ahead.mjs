@@ -7,6 +7,7 @@
 // asked for twice, and no more than 16 at once, in 16 buffers; a piece without a hash in the list is not asked for.
 import crypto from 'node:crypto';
 import { aheadOfReads, fetchAhead } from '../web/browser/ahead.js';
+import { leave } from '../web/leave.mjs';
 let failed = 0; const ok = (what, good, got = '') => { if (!good) { failed = 1; console.log(`FAIL ${what}: ${got}`); } };
 const M = 1 << 20, HERE = 1, NONE = 2, LEFT = 3; globalThis.location = { href: 'http://h/browser/' };
 
@@ -56,4 +57,4 @@ r = thread({ streams: 20, pause: 40 }); ok('twenty in turn: no more than without
 r = thread({ streams: 1, pause: 40, hashes: Array(5).fill('0'.repeat(64)) }); ok('a piece without a hash: not asked for', r.asked.join() === '1,2,3,4', r.asked.join());
 r = thread({ streams: 8, pause: 40 }); ok('eight played in turn', r.good && !r.twice && r.blocked + r.asked.length <= 8 * 9 + 16, JSON.stringify(r));
 if (!failed) console.log(`ahead.js: a film of 9 pieces waits for ${played}; 8 films in turn: ${r.blocked} waited for, ${r.asked.length} ahead, ${r.buffers} buffers; what is wrong, short or of another file is not given`);
-process.exit(failed);
+leave(failed);

@@ -33,9 +33,9 @@ The machine has 8 GB and no swap: Linux's overcommit check refuses Wine a 12 GiB
 
 A wasm64 build needs a C library for wasm64 (`tools/wasm64/build-sysroot.sh` after `tools/wasm64/port-wasi-libc.py`;
 `tools/setup-toolchain.sh wasm64` puts it in `~/tools/wasm64-sysroot-34.1`) and hosts that make a 64-bit memory and take
-BigInt pointers ([spec/host.md](spec/host.md), `web/memory64.mjs`). A 64-bit app's regions of 1 MiB or more come
-straight from `memory.grow` (`rt/core.c`, `RT_SPANS`) and are not written to zero them; a released one is reused and
-zeroed only where a page is not zero (`rt_zero_pages`). In wasm32 a request of 4 GiB or more fails. `lock cmpxchg16b`
+BigInt pointers ([spec/host.md](spec/host.md), `web/memory64.mjs`). A 64-bit app's regions of 64 KiB or more (until
+2026-12-24, of 1 MiB) come straight from `memory.grow` (`rt/core.c`, `RT_SPANS`) and are not written to zero them; a
+released one is reused and zeroed only where a page is not zero (`rt_zero_pages`): [below](#small-regions-2026-12-24). In wasm32 a request of 4 GiB or more fails. `lock cmpxchg16b`
 runs under one of 64 spin locks (`rt/cpu.h` `X16_LOCK`). How it was built and the bugs it found:
 [folded](folded.md#memory-mem0-what-it-took).
 
@@ -57,7 +57,7 @@ Every thread of an app shares one memory. **One function hands out new memory, u
 | who asks it | for what | what it holds then |
 |---|---|---|
 | `sbrk`, called by `malloc` only (`rt/core.c` for 64-bit apps, `rt/process.c` for 32-bit ones) | the C heap and everything the runtime allocates | `malloc`'s lock |
-| `span_take`, 64-bit apps | regions of 1 MiB and more | `mem_lock` |
+| `span_take`, 64-bit apps | regions of 64 KiB and more, and all at multiples of that | `mem_lock` |
 | the loader, by `rt_memory_past` | the place of an image linked above the runtime | nothing: there is one thread yet |
 
 `end_lock` is the last one taken: nothing is locked under it. Two exceptions grow the memory without it, before the
@@ -245,10 +245,35 @@ Wine refuses a 12 GiB `MEM_COMMIT` on this machine (above) but takes a 12 GiB re
 is mostly Node itself.
 
 A wasm32 build could not reserve 2 GiB or more at once before. The C library's `sbrk` takes a signed 32-bit size,
-so it refused 2 GiB or more. A 64-bit app's regions of 1 MiB or more now come from `memory.grow` in wasm32 too, as in
+so it refused 2 GiB or more. A 64-bit app's regions of 1 MiB or more (of 64 KiB since 2026-12-24) now come from `memory.grow` in wasm32 too, as in
 wasm64 (`rt/core.c`, `RT_SPANS`). A region that malloc gave is no longer zeroed with `memset`: only pages that are
 not zero are written. The wasm32 apps run as before: `tests/run.sh node chrome doom` pass. Doom's 7,123 frames equal
 native's, and frame 1817 differs as it did before (journey.md §3).
+
+## Small regions (2026-12-24)
+
+`VirtualAlloc` places a region at a multiple of 64 KiB, and some allocators take all their memory in regions of just that
+size (Unreal Engine's: 13,580 in the first minute of Gothic 1 Remake's world, and 8,000 more of up to 1 MiB). Until now
+`malloc` gave those of less than 1 MiB. It writes a header before each block, so the next block of 64 KiB cannot start
+where the last one ends: up to 64 KiB were lost between two of them. And what a large region left when it was released, only
+other large ones took.
+
+All regions of a 64-bit app that are 64 KiB or more, or at a multiple of that, are now kept in units of 64 KiB: a bit for
+each unit that is free, and a tree over the bits' words that knows the longest free run in each half, quarter, ... of the
+memory. A region gets the lowest place that is long enough. Finding it, and giving one back, takes one way through the
+tree (12 steps for 16 GiB) and no `malloc`.
+
+Measured in Chrome on an M1 with 16 GB, two minutes after the start, in the same place of the game's world:
+
+| | before | after |
+|---|---|---|
+| the app's regions | 2,414 MiB | 2,431 MiB |
+| free between them, or after large ones | 958 MiB in ranges of 64 KiB and more, and what `malloc` lost | 87 MiB |
+| the module's memory (383 MiB of the difference are Direct3D 11's: its default buffers have one copy now) | 6,200 MiB | 4,080 MiB |
+| the page's process | 9.0 GB | 7.1 GB |
+
+`tests/run.sh memgrow` takes 3,000 small regions, lets every second one go and takes 1,500 more: each is zero when it is
+given, nothing lies on another, nine in ten lie beside each other, and nine in ten of the later ones are in places let go.
 
 ## wasm64 images and the high heap (MEM3, 2026-12-06)
 

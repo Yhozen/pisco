@@ -18,9 +18,9 @@ from concurrent.futures import ThreadPoolExecutor
 
 R = os.path.realpath(os.path.join(os.path.dirname(__file__), '..', '..'))
 HERE = os.path.join(R, 'tools', 'perf')
-# crates/pisco/src/build.rs: TARGET, then cflags (the memory analysis limits, -fno-strict-aliasing)
+# crates/pisco/src/build.rs: TARGET, then cflags (the memory analysis limits, -fno-strict-aliasing) and flags_of's switch
 FLAGS = ['--target=wasm32-wasip1-threads', '-matomics', '-mbulk-memory', '-msimd128', '-mnontrapping-fptoint', '-msign-ext',
-         '-mllvm', '-wasm-enable-sjlj', '-fno-strict-aliasing', '-Wno-everything']
+         '-mllvm', '-wasm-enable-sjlj', '-fno-strict-aliasing', '-Wno-everything', '-mllvm', '-switch-to-lookup=false']
 for limit in ['-memdep-block-scan-limit=2000', '-memdep-block-number-limit=5000', '-dse-memoryssa-scanlimit=2000',
               '-dse-memoryssa-walklimit=1000', '-dse-memoryssa-defs-per-block-limit=50000', '-earlycse-mssa-optimization-cap=5000']:
     FLAGS += ['-mllvm', limit]

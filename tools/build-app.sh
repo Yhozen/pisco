@@ -99,8 +99,10 @@ fi
 if [ "$OS" = dos ]; then LAYOUT="-z,stack-size=8388608,--no-stack-first,--global-base=$(( (IMAGE_HIGH + 0xFFFFF) & ~0xFFFFF ))"; fi
 # the high heap: the runtime's data at 4 GiB, its heap after it; the images in the gap below, as a 32-bit app's
 if [ -n "${HIGH_HEAP:-}" ]; then LAYOUT="--stack-first,-z,stack-size=8388608,--global-base=4294967296"; INITIAL_MEMORY=4362076160; fi   # (4 GiB + 64 MiB)
-# lifted code: freestanding, no libc. Compiled again when the C or a header it reads (rt/cpu.h, rt/avx.h, rt/modules.h) is newer than its object
-for f in "$out"/app*.c; do [ "$f.o" -nt "$f" ] && [ "$f.o" -nt "$root/rt/cpu.h" ] && [ "$f.o" -nt "$root/rt/avx.h" ] && [ "$f.o" -nt "$root/rt/modules.h" ] || echo "$f"; done | xargs -r -P "$JOBS" -I{} sh -c '"$0"/clang $1 -ffreestanding -c "{}" -o "{}.o"' "$W" "$CF"
+# lifted code: freestanding, no libc. No switch becomes a table of its answers: where they are guest addresses (one case loads
+# [a], the next [b]) the table's entries are rt_gm_base + a, and wasm-ld writes 0 for an undefined weak symbol in data,
+# without the + a: each case but the default then read address 0 (fixtures/switch's sw11). Compiled again when the C or a header it reads (rt/cpu.h, rt/avx.h, rt/modules.h) is newer than its object
+for f in "$out"/app*.c; do [ "$f.o" -nt "$f" ] && [ "$f.o" -nt "$root/rt/cpu.h" ] && [ "$f.o" -nt "$root/rt/avx.h" ] && [ "$f.o" -nt "$root/rt/modules.h" ] || echo "$f"; done | xargs -r -P "$JOBS" -I{} sh -c '"$0"/clang $1 -ffreestanding -c "{}" -o "{}.o"' "$W" "$CF -mllvm -switch-to-lookup=false"
 # XMA2 / Opus decoding: FFmpeg's decoders when tools/build-ffmpeg-audio.sh has built them (else silent voices)
 FF="$root/out/ffmpeg"; AUDIO_LIBS=""
 if [ -f "$FF/lib/libavcodec.a" ]; then AUDIO_LIBS="$FF/lib/libavcodec.a $FF/lib/libswresample.a $FF/lib/libavutil.a -lm"; fi

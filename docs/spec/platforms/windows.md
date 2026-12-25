@@ -24,6 +24,14 @@ GDK's console build, whose kernel is a Windows one).
 - An app is told its folder is `C:\title`, its current directory at the start, and `..` goes no higher from there: a
   relative name that climbs out of the folder is in it. A relative name and what `GetFullPathName` makes of it are the
   same file. A name that starts with a separator is not: it is opened in the app's folder, and its whole form is on C:.
+- **From a folder, without an image** (a host's own option, for a program under work): the folder of the exe is the
+  app's folder. When the exe lies below its game's root (`G1R\Binaries\Win64\x.exe`) and reads the folders beside its
+  own, a host is told the root (`SW_ROOT` in Node and `tools/run-chrome.mjs`, `&root=` for the page). The root is then
+  `C:\Game`, or what `SW_EXE` (the exe's path on `C:`) leaves of itself above the exe's place; `C:\WINDOWS` is the
+  root's `WINDOWS`, if it has one, and `C:` holds nothing else. The app's folder, its module's path and what is kept
+  are an image's whose `run.exe` is that path. One thing is not: the current directory at the start is the exe's
+  folder by its own name (`SW_CWD`), as Windows starts a program, so `..` climbs from there. An app of an image that
+  climbs before it calls `SetCurrentDirectory` needs `SW_CWD` too.
 - What the app writes is kept by the host, apart from the image, keyed by the app's `name`: [What is kept](#what-is-kept).
 
 ## What is kept
@@ -150,6 +158,18 @@ connection: an app may take one that fails for "connected".
 A COM class a base does not have is `REGDB_E_CLASSNOTREG`. `base/windows-x64` says it in the log once for each class,
 by its whole id; `SW_TRACE` shows each later time with the count.
 
+## GOG Galaxy
+
+The library `galaxy` of `base/windows-x64` answers for `galaxy64.dll` as GOG's SDK does on a PC without the Galaxy client:
+nobody is signed in, a sign-in fails, and what needs a user is refused. It says nothing about ownership.
+
+- An app finds the DLL by its import table or by `LoadLibrary`, with any path. Without the library, or for another name
+  (`galaxy64_x.dll`), `LoadLibrary` fails with error 126.
+- The methods' places in the SDK's interfaces changed between its versions. The library takes them from the file version of
+  the app's own `Galaxy64.dll`: the first one `LoadLibrary` was given a path to, else the one beside the exe. It reads
+  nothing else of that file. Versions 1.150 and 1.152.10 are known, and a later one is taken to be as 1.152.10; without a
+  file, or without a version in it, it is 1.152.10. Another version stops the run at `Init`, with its number.
+
 ## Random numbers
 
 An app's random numbers come from one generator of the base, never from the host: the C runtime's `rand_s`, and
@@ -171,6 +191,23 @@ how it runs: each thread of the app is a thread of the host, on whatever process
 An app made for several processors may not work on one. BioShock Remastered starts its four task threads only when
 it is told of more than one, hands a task to them all the same when its first level starts, and waits for that task
 for ever: its recipe says four.
+
+## Order between threads
+
+On an x86 processor every thread sees another's stores in their order, and no load takes effect before an earlier one.
+Compilers count on it: `flag.store(1, std::memory_order_release)` is a plain `mov`. The hosts' processors may be ARM ones,
+which keep no such order for plain loads and stores. What an app gets:
+
+- An instruction with a `lock` prefix and an `xchg` with memory are atomic and in order with all others. So is what the
+  system does for threads: events, critical sections, slim locks, `Interlocked` lists.
+- **A 64-bit program or DLL that lists its ordered instructions** has them in order: a load that is listed takes effect before
+  what follows it, a store after what comes before it. Visual C++ writes the list for `volatile` and `std::atomic`
+  accesses into x64 images by default since Visual Studio 2019 16.10 (`/volatileMetadata`): the load configuration's
+  `VolatileMetadataPointer`. The build says how many it found.
+- **Any other plain load or store** has no order to rely on: a 32-bit program's, one built earlier or by another compiler, and code of a
+  listed program that its list does not cover. Such a program may, rarely, see a flag before the data it stands for.
+
+`tests/run.sh order` checks a list of our own.
 
 ## Waits
 

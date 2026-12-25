@@ -246,7 +246,7 @@ endloop
 cut_stream m0
 ret
 
-// twice: two strips of a point, which is not drawn
+// twice: two strips of a point
 gs_4_0
 in  v0.xyzw SV_Position 0
 in  v1.xyz  TEXCOORD 0

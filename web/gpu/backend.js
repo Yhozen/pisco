@@ -14,13 +14,14 @@ import { GPU } from './cmd.gen.js';
 import { Ring, words } from './ring.js';
 import { memWrite, memFill, memCopy, memWait } from './memops.js';
 import { Counts, EXECUTE_LATE } from './counts.js';
+import { Times } from './times.js';
 import { sentBook, mergeSpans, rangesWith, rangesWithout, rangesPart, word4, fillsInOrder, WRITE_ONLY, READ_LATE } from './sent.js';
 import { overComputeLimits } from './compute-limits.js';
 import { pipelineLayouts, sampledIn, firstOnly, nearestIn, ofDirect3D11 } from './layouts.js';
 import { startExplicit } from './explicit.js';
 import { viewShape, wrongNumbers } from './view-shape.js';
 import { isExplicit } from './records.js';
-import { translate, isDxbc, withoutClipDistances, typedView, typedFault, smallWritten, smallStores, elementBytes, bufferClear, texelWords, texelSize, earlyDepth, layered, primitiveOf, viewsAnywhere, rangeFrom, FIRST_SHIFT, EARLY_DEPTH, ROW_TEXELS } from './dxbc2wgsl.js';
+import { translate, isDxbc, withoutClipDistances, typedView, typedFault, smallWritten, smallStores, typedBytes, elementBytes, bufferClear, texelWords, texelSize, earlyDepth, layered, primitiveIdFrom, primitiveOf, viewsAnywhere, rangeFrom, readingVertices, FETCH, FIRST_SHIFT, EARLY_DEPTH, ROW_TEXELS } from './dxbc2wgsl.js';
 import { isSpirv, shaderDigest, psoTrailer, specValue } from './spirv.js';
 import { passProbe as makePassProbe } from './probe.js';
 import { floatScan as makeFloatScan } from './floatscan.js';
@@ -64,6 +65,10 @@ const BLEND = [null, 'zero', 'one', 'src', 'one-minus-src', 'src-alpha', 'one-mi
 const BLEND_OP = [null, 'add', 'subtract', 'reverse-subtract', 'min', 'max'];
 const COMPARE = [null, 'never', 'less', 'equal', 'less-equal', 'greater', 'not-equal', 'greater-equal', 'always'];
 const STENCIL_OP = [null, 'keep', 'zero', 'replace', 'increment-clamp', 'decrement-clamp', 'invert', 'increment-wrap', 'decrement-wrap'];
+// how many primitives n vertices make, by topology (points, lines, a strip of them, triangles, a strip of them), and the
+// vertices of one: for a geometry shader that makes triangles
+const primitives = (topology, n) => ({ 1: n, 2: n >> 1, 3: Math.max(0, n - 1), 4: Math.floor(n / 3), 5: Math.max(0, n - 2) }[topology] ?? 0), VERTICES_OF = { 1: 1, 2: 2, 3: 2, 4: 3, 5: 3 };
+const LONGEST_STRIP = 1024;   // (indices: each vertex of such a draw looks for the strip's start among those before it)
 const TOPOLOGY = { 1: 'point-list', 2: 'line-list', 3: 'line-strip', 4: 'triangle-list', 5: 'triangle-strip' };
 const ADDRESS = [null, 'repeat', 'mirror-repeat', 'clamp-to-edge', 'clamp-to-edge', 'clamp-to-edge'];
 const isDepth = (f) => f && f.startsWith('depth');
@@ -74,8 +79,6 @@ const renderableAlways = (f) => f && !isDepth(f) && !/snorm|^bc|rg11b10|rgb9e5|1
 const DRAWN_AS = { rgba8snorm: 'rgba16float', rg8snorm: 'rg16float', r8snorm: 'r16float', rgba16snorm: 'rgba16float', rg16snorm: 'rg16float', r16snorm: 'r16float',
   rgba16unorm: 'rgba16float', rg16unorm: 'rg16float', r16unorm: 'r16float' };
 const blockOf = (f) => (f && f.startsWith('bc') ? 4 : 1);
-// a level's width or height as a copy takes it: whole blocks (a 2 x 2 level of a block-compressed texture is one of 4 x 4)
-const inBlocks = (n, f) => Math.ceil(n / blockOf(f)) * blockOf(f);
 const WORK = new Set([GPU.L_DRAW, GPU.L_DRAW_INDEXED, GPU.L_DRAW_INDEXED_X, GPU.L_DRAW_INDIRECT, GPU.L_DRAW_INDEXED_INDIRECT, GPU.L_DISPATCH, GPU.L_DISPATCH_INDIRECT]);
 const L_CONSTANTS = GPU.L_CONSTANTS, L_DRAW = GPU.L_DRAW, L_DRAW_INDEXED = GPU.L_DRAW_INDEXED, L_SCISSORS = GPU.L_SCISSORS, L_VIEWPORTS = GPU.L_VIEWPORTS;
 const L_TABLE = GPU.L_TABLE, L_BLEND_FACTOR = GPU.L_BLEND_FACTOR, L_STENCIL_REF = GPU.L_STENCIL_REF;
@@ -125,6 +128,10 @@ export function parseRootSignature(bytes) {
 const BYTES = { 'rgba32float': 16, 'rgba32uint': 16, 'rgba32sint': 16, 'rgba16float': 8, 'rgba16unorm': 8, 'rgba16uint': 8, 'rgba16snorm': 8, 'rgba16sint': 8, 'rg32float': 8, 'rg32uint': 8, 'rg32sint': 8,
   'rg8unorm': 2, 'rg8uint': 2, 'rg8snorm': 2, 'rg8sint': 2, 'r16float': 2, 'r16unorm': 2, 'r16uint': 2, 'r16snorm': 2, 'r16sint': 2, 'depth16unorm': 2, 'r8unorm': 1, 'r8uint': 1, 'r8snorm': 1, 'r8sint': 1 };
 const texelBytes = (f) => (f.startsWith('bc1') || f.startsWith('bc4') ? 8 : f.startsWith('bc') ? 16 : BYTES[f] ?? 4);
+// the bytes of a texture's texel or block that a copy through a buffer takes as they are; 0: the texture has other bits
+// than the app's (it is made in another format: DRAWN_AS, a depth format in the place of another), or WebGPU does not
+// copy them (depths of 24 bits, depths with a stencil)
+const plainBytes = (r) => (r.format === 'depth32float' || r.format === 'depth16unorm' || (!isDepth(r.format) && r.format === FORMATS[r.dxgi]) ? texelBytes(r.format) : 0);
 export function titleLayout(r) {
   const out = []; let off = 0; const bl = blockOf(r.format), bpe = texelBytes(r.format);
   const layers = r.dim === 3 ? 1 : r.depth;
@@ -173,7 +180,7 @@ for (const what of ['setPipeline', 'setVertexBuffer', 'setIndexBuffer', 'setView
 export async function startBackend({ memory, ring: ringAddr, wide = false, device, canvas, dir, log = console.log, onFrame = null, keepAll = false, onShot = null, onPresent = null, fetchFile = fetch, passProbe = null, floatScan = null, scale = 1, aniso = 0, displaySize = null, before = false, verify = false, capture = null,
   pipelines = 'wait', records = [], warm = true, foresight = true, savePipelines = null, shaderStore = null }) {
   scale = Math.max(1, Math.min(4, Math.floor(+scale || 1))); aniso = Math.max(0, Math.min(16, Math.floor(+aniso || 0)));
-  const ring = new Ring(memory, ringAddr, wide, device.features.has('texture-compression-bc') ? GPU.FEATURE_BC : 0), g = ring.g;
+  const ring = new Ring(memory, ringAddr, wide, (device.features.has('texture-compression-bc') ? GPU.FEATURE_BC : 0) | (device.features.has('timestamp-query') ? GPU.FEATURE_TIMESTAMP : 0)), g = ring.g;
   // what is sent of buffers in guest memory, and the account of all that is sent (sent.js); copies: what was sent of
   // large buffers compared page by page
   const book = sentBook({ memory, wide, g, log, verify, write: (r, off, buf, from, n) => writeFrom(r.gpu, off, buf, from, n) }), copies = book.copies;
@@ -212,7 +219,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // (a turn of the thread's loop: what waits to run, as a count read back, runs before it comes back)
   const PART_DRAWS = 200, PART_MS = 2, CUT_WORDS = 4096, bell = new MessageChannel(); let rung = null; bell.port1.onmessage = () => rung();
   const turn = () => new Promise((r) => { rung = r; bell.port2.postMessage(0); });
-  const counts = new Counts(ring, (id) => res.get(id), (r, offset, n) => book.stale(r, offset, n));   // (occlusion queries)
+  const counts = new Counts(ring, (id) => res.get(id), (r, offset, n) => book.stale(r, offset, n)), times = new Times(device);   // (occlusion queries; timestamps)
   // settled(): when the frames read back for onFrame so far have been given to it (the page waits for it before it
   // says the app ended: an app that ends at a frame, SW_EXIT_FRAMES, would lose its last one)
   const inflight = new Set();
@@ -221,17 +228,19 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     compute: { dispatches: 0, passes: 0 },   // (dispatches, and the compute passes they are in)
     computeLine: () => (stats.compute.dispatches ? `gpu compute: ${stats.compute.dispatches} dispatches in ${stats.compute.passes} passes` : ''),
     // (textures copied for shaders that read or write them as WebGPU does not: texelsOf, bitsAs, numbersAs; and level by level depthAsFloat, floatAsDepth)
-    copies: { texels: { copies: 0, bytes: 0 }, bits: { copies: 0, bytes: 0 }, numbers: { copies: 0, bytes: 0 }, floats: { copies: 0, bytes: 0 }, depths: { copies: 0, bytes: 0 } },
+    copies: { texels: { copies: 0, bytes: 0 }, bits: { copies: 0, bytes: 0 }, numbers: { copies: 0, bytes: 0 }, floats: { copies: 0, bytes: 0 }, depths: { copies: 0, bytes: 0 }, formats: { copies: 0, bytes: 0 } },   // (formats: copies the app asked for, copyThrough)
     copiesLine: () => {
       const n = Math.max(1, stats.presents), of = ([k, what]) => { const c = stats.copies[k]; return c.copies ? [`${what} ${c.copies} (${(c.copies / n).toFixed(2)} a frame, ${(c.bytes / n / 1048576).toFixed(2)} MiB)`] : []; };
-      const parts = Object.entries({ texels: 'texels as words for shaders', bits: "bits read in a view's format", numbers: 'numbers in a format with a filter, or a stencil', floats: 'levels of depth buffers read as floats', depths: 'levels of float textures compared as depths' }).flatMap(of); return parts.length ? `gpu copies: ${parts.join('; ')}` : '';
+      const parts = Object.entries({ texels: 'texels as words for shaders', bits: "bits read in a view's format", numbers: 'numbers in a format with a filter, or a stencil', floats: 'levels of depth buffers read as floats', depths: 'levels of float textures compared as depths', formats: 'copies between textures of two formats' }).flatMap(of); return parts.length ? `gpu copies: ${parts.join('; ')}` : '';
     },
     layers: { draws: 0, passes: 0 },   // (draws whose vertex shader chooses the target's layer, of targets of several, and the passes they took: drawLayers)
+    geometryLine: () => (stats.primitives ? `gpu geometry: ${stats.primitives.draws} draws whose geometry shader makes triangles, ${stats.primitives.calls} calls of it${stats.primitives.indirect ? `, and those of ${stats.primitives.indirect} indirect ones` : ''}` : ''),
     layersLine: () => (stats.layers.draws ? `gpu layers: ${stats.layers.draws} draws whose shaders choose the target's layer, in ${stats.layers.passes} passes` : ''),
     bare: { draws: 0, passes: 0 },   // (draws with neither a colour target nor a depth buffer, and their passes: beginBare)
     bareLine: () => (stats.bare.draws ? `gpu no target: ${stats.bare.draws} draws without a render target, in ${stats.bare.passes} passes` : ''),
     sent: book.stats, sentLine: () => book.line() + (stats.uniformCopies ? `; ${stats.uniformCopies} copies of views read as uniform buffers or through textures` : ''),   // (what was sent to the GPU, sent.js)
     queriesLine: () => counts.line() && `${counts.line()}; ${stats.parts} parts of lists sent before the list's end, ${stats.cuts} after a copy the app reads (${stats.segments} submits of lists in all), the thread let go ${stats.turns} times in a list`,   // (counts.js)
+    timesLine: () => times.line(),   // (times.js)
     get pipelines() { return this.pipes?.made ?? 0; }, shot: (name) => mark(`shot ${name}`) };   // (pipelines made, pipelines.js; the frame presented last, to onShot)
   // bind groups: each pipeline's layouts kept, and a group of the same objects made once (a draw each made one, at
   // hundreds of draws a frame). Kept across segments and frames: a group is keyed by its objects, and a destroyed
@@ -333,7 +342,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     return { list, writesBuffers, writesTextures, writesTwo, groups: groups.filter(Boolean), layouts: own ? own.groups.slice() : [], cbs: cbs && { list: cbs, group: cbs[0].b.group, rs: null, at: null, from: new Array(cbs.length).fill(null), epoch: -1, bufs: new Array(cbs.length).fill(null), off: new Uint32Array(cbs.length), leaf: null } };
   })();
   // what a binding of a kind takes of a root signature: [root parameter type, descriptor range type]
-  const WANT = { depth: [-1, -1], cbv: [2, 2], srv: [3, 0], uav: [4, 1], uavsize: [4, 1], srvfirst: [3, 0], uavfirst: [4, 1], sampler: [-1, 3] };
+  const WANT = { depth: [-1, -1], vertices: [-1, -1], indices: [-1, -1], cbv: [2, 2], srv: [3, 0], uav: [4, 1], uavsize: [4, 1], srvfirst: [3, 0], uavfirst: [4, 1], sampler: [-1, 3] };
   // Root constants (a uniform block, or a SPIR-V shader's push constants, which it reads as a storage buffer): 256
   // bytes each in buffers of 1024 kept for the run, so the groups that hold them are kept too. A segment's n-th set of
   // values is the (n % 1024)-th of the (n / 1024)-th buffer, made when a segment first has that many (a draw each
@@ -341,9 +350,24 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // A segment writes them before its submit (queue.writeBuffer), and the queue runs that after the work of the
   // segments submitted before
   const UNIFORMS = 1024, uniformBuffers = [];
-  const uniformBuffer = (k) => uniformBuffers[k] ??= device.createBuffer({ size: 256 * UNIFORMS, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  const uniformBuffer = (k) => uniformBuffers[k] ??= device.createBuffer({ size: 256 * UNIFORMS, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
   // (the binding of the n-th set, made once; uniformWords: what a segment writes, kept for the next)
   const uniformSlots = [], uniformSlot = (n) => uniformSlots[n] ??= { buffer: uniformBuffer(Math.floor(n / UNIFORMS)), offset: (n % UNIFORMS) * 256, size: 256, slot: true, n };
+  // An indirect draw with a geometry shader that makes triangles (rowOf): from the app's arguments, its own and its row,
+  // 256 bytes apart in buffers kept for the run, the n-th of a segment's always in the same place
+  const argBuffers = [], argRow = (n) => ({ buffer: argBuffers[n >> 8] ??= device.createBuffer({ size: 65536, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.VERTEX }), offset: (n & 255) * 256, size: 48 });
+  let argPipeline = null;
+  const argPipe = () => (argPipeline ??= device.createComputePipeline({ label: 'arguments', layout: 'auto', compute: { entryPoint: 'main', module: device.createShaderModule({ code: `
+struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, less: u32, calls: u32, first: u32 }
+@group(0) @binding(0) var<storage, read> args: array<u32>;
+@group(0) @binding(1) var<storage, read_write> made: array<vec4<u32>, 3>;
+@group(0) @binding(2) var<uniform> say: Say;
+@compute @workgroup_size(1) fn main() {
+  let n = args[say.at]; let k = say.at + 2u + say.indexed;
+  made[0] = vec4<u32>(select(0u, (n - say.less) / say.per, n > say.less) * say.calls, args[say.at + 1u], 0u, 0u);
+  made[1] = vec4<u32>(select(0u, args[say.at + 2u], say.indexed == 1u) + say.first, args[k], args[k + 1u], 0u);
+  made[2] = say.rem;
+}` }) } }));
   // the root constants' values as a list's records set them: blocks of 64 words in one array kept for the run (block 0
   // all zeros: a parameter not set), made again by each list. A record that sets some words makes a new block, so a
   // block a draw has is never changed. (A typed array of 256 bytes each record was a quarter of the page's time at
@@ -512,7 +536,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // (which of the vertex's and the instance's number a Direct3D vertex shader reads: 1, 2. There they do not count
     // the draw's first ones, WebGPU's do: movedOf. Vulkan's count them, as WebGPU's)
     // (of a strip for each point: the point's number is WebGPU's instance_index; vertex_index is the back end's own)
-    sh.numbers = info.points ? (code.includes('@builtin(instance_index)') ? 2 : 0) : info.spirv ? 0 : (code.includes('@builtin(vertex_index)') ? 1 : 0) | (code.includes('@builtin(instance_index)') ? 2 : 0);
+    sh.numbers = info.primitives ? 0 : info.points ? (code.includes('@builtin(instance_index)') ? 2 : 0) : info.spirv ? 0 : (code.includes('@builtin(vertex_index)') ? 1 : 0) | (code.includes('@builtin(instance_index)') ? 2 : 0);
     sh.takes = info.stage === 'vertex' && !info.spirv ? new Map(Array.from(code.matchAll(/@location\((\d+)\) a\d+: vec4<(\w)32>/g), (m) => [+m[1], m[2]])) : null;   // (a vertex shader's inputs: location -> f, u or i)
     // (what goes from one to the other: a vertex shader's outputs, a pixel shader's inputs, their locations)
     const between = (name) => { const s = info.spirv ? null : new RegExp(`struct ${name} \\{([^}]*)\\}`).exec(code); return s ? new Set(Array.from(s[1].matchAll(/@location\((\d+)\)/g), (m) => +m[1])) : null; };
@@ -701,6 +725,41 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     }
     return v;
   };
+  // A vertex shader joined to a geometry shader that makes triangles, with the reading of its vertices for a pipeline state
+  // and a draw's keys (dxbc2wgsl.js readingVertices). How: what its name says of it, '' for a draw of other primitives
+  const fetchOf = (p, vs, k, ibFormat) => {
+    if (VERTICES_OF[k.topo] !== vs.info.primitives.vertices) return '';
+    let how = `${k.topo}${ibFormat ? (ibFormat === 'uint16' ? 'h' : 'w') : ''}`; const met = new Set(), running = {};
+    for (let i = 0; i < p.elements.length; i++) {
+      const e = p.elements[i], input = vs.info.inputs.find((x) => x.semantic.toUpperCase() === e.name.toUpperCase() && x.index === e.index), off = e.offset === 0xFFFFFFFF ? (running[e.slot] ?? 0) : e.offset;
+      running[e.slot] = off + (typedBytes(e.format) || 4);
+      if (!input || met.has(input.location)) continue;   // (an input named twice: the first counts, as in keyed)
+      met.add(input.location); how += `,${input.location}:${e.slot}:${off}:${e.format}:${k.strides[i]}:${e.instance ? e.step : 'v'}`;
+    }
+    return how;
+  };
+  // A pixel shader whose SV_PrimitiveID is the geometry shader's, joined to the vertex shader it is drawn with
+  // (dxbc2wgsl.js primitiveIdFrom). from: that one's info.primitiveId. Also one that reads its location as another type
+  const numberFrom = (vs) => vs.info.primitiveId, takesNumber = (vs, ps) => !!ps && !!numberFrom(vs) && (!!ps.info.primitiveId || !!ps.reads?.has(parseInt(numberFrom(vs), 10)));
+  const primitiveIdForm = (sh, from) => {
+    const m = (sh.idForms ??= new Map()); let v = m.get(from);
+    if (!v) { const code = primitiveIdFrom(sh.code, from), at = parseInt(from, 10); m.set(from, v = formOf(sh, `p=${from}`, () => code, { code, reads: new Set([...(sh.reads ?? []), at]), modes: new Map([...(sh.modes ?? []), [at, 'flat']]) })); }
+    return v;
+  };
+  // (null: more buffers than a stage may have, which is said once)
+  const fetched = (sh, how) => {
+    const m = (sh.fetchForms ??= new Map()); let v = m.get(how);
+    if (v === undefined) {
+      const f = readingVertices(sh.code, sh.info.inputs, how), n = f && (f.code.match(/ var<storage/g) || []).length, most = device.limits.maxStorageBuffersPerShaderStage;
+      if (!f || n > most) { v = null; once(`fetched|${sh.digest}`, `gpu: shader ${sh.digest} is not drawn: it reads ${f ? `${n} buffers, with those of its vertices and indices` : 'more than 16 vertex buffers'}, and the device allows a stage ${most}`); }
+      else {
+        const more = f.slots.map((slot, i) => ({ kind: 'vertices', space: 0, register: slot, count: 1, resourceKind: 0, group: 1, binding: FETCH + i, nth: i })); if (/^\d+[hw]/.test(how)) more.push({ kind: 'indices', space: 0, register: 0, count: 1, resourceKind: 0, group: 1, binding: FETCH + 16 });
+        v = formOf(sh, `g=${how}`, () => f.code, { code: f.code, info: { ...sh.info, resources: [...sh.info.resources, ...more] }, types: { ...sh.types, ...Object.fromEntries(more.map((b) => [`1/${b.binding}`, 'array<u32>'])) }, takes: new Map([[0, 'u'], [1, 'u']]) });
+      }
+      m.set(how, v);
+    }
+    return v;
+  };
   // A vertex shader that chooses the layer of the target, with the pass's layer as an input at a location of its own
   // (dxbc2wgsl.js layered): the first one it has no input at. The input is a vertex buffer of one element (layerRow), in
   // the first slot the pipeline leaves free, so it takes no binding and no pipeline a layer. Null: no room for it
@@ -792,6 +851,18 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f { let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)); return vec4f(p * vec2f(2, -2) + vec2f(-1, 1), 0, 1); }
 @fragment fn fs(@builtin(position) p: vec4f) -> @builtin(frag_depth) f32 { return textureLoad(t, vec2i(p.xy), 0).r; }` });
   let depthOfFloatPipe = null;
+  // the buffer of the copies between textures of two formats (copyThrough), kept; and the most such a copy takes at once.
+  // A copy that cannot go in bands (a level of depths, a copy onto a part of itself) may be larger: those share `large`,
+  // which goes when no copy used it for 64 presents (largeAt: the present of the last one)
+  let across = null, large = null, largeAt = 0; const ACROSS = 16777216;
+  const acrossBuffer = (size, old) => {
+    const big = size > ACROSS; let b = big ? large : across; if (big) largeAt = presents;
+    if (b && b.size >= size) return b;
+    if (b) old.push(b);
+    b = device.createBuffer({ label: 'between two formats', size: big ? Math.ceil(size / 1048576) * 1048576 : Math.max(262144, 2 ** Math.ceil(Math.log2(size))), usage: GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+    if (big) large = b; else across = b;
+    return b;
+  };
   // The view [off, off + size) of a buffer that a shader reads through a texture (texture: true; dxbc2wgsl.js
   // MAX_STORAGE), or in an image built before as a uniform buffer of `bytes`: a copy, with zeros after the view's end,
   // for a texture then copied into its rows of texels. It is made again when the GPU wrote the buffer since
@@ -825,14 +896,16 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     if (c.gen === (r.gen ?? 0)) return c;
     const parts = writtenSince(r, c); if (!parts.length) return c;
     before();
-    depthOfFloatPipe ??= device.createRenderPipeline({ layout: 'auto', vertex: { module: depthOfFloatModule, entryPoint: 'vs' }, fragment: { module: depthOfFloatModule, entryPoint: 'fs', targets: [] }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'always' }, primitive: { topology: 'triangle-list' } });
-    for (let j = 0; j < parts.length; j += 2) {
-      const m = parts[j], layer = parts[j + 1], p = enc.beginRenderPass({ label: 'float as depth', colorAttachments: [], depthStencilAttachment: { view: view(c, { format: 'depth32float', dim: '2d', mip: m, slice: layer }), depthLoadOp: 'clear', depthClearValue: 0, depthStoreOp: 'store' } });
-      p.setPipeline(depthOfFloatPipe);
-      p.setBindGroup(0, device.createBindGroup({ layout: depthOfFloatPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: view(r, { format: r.format, dim: '2d', mip: m, slice: layer }) }] }));
-      p.draw(3); p.end(); countCopy('depths', Math.max(1, r.gpu.width >> m) * Math.max(1, r.gpu.height >> m) * 4);
-    }
+    for (let j = 0; j < parts.length; j += 2) { const m = parts[j]; drawDepths(enc, r, m, parts[j + 1], c, m, parts[j + 1]); countCopy('depths', Math.max(1, r.gpu.width >> m) * Math.max(1, r.gpu.height >> m) * 4); }
     return c;
+  };
+  // one level and layer of a float texture into one of a depth32float texture c, of the same size
+  const drawDepths = (enc, r, m, layer, c, to, slice) => {
+    depthOfFloatPipe ??= device.createRenderPipeline({ layout: 'auto', vertex: { module: depthOfFloatModule, entryPoint: 'vs' }, fragment: { module: depthOfFloatModule, entryPoint: 'fs', targets: [] }, depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'always' }, primitive: { topology: 'triangle-list' } });
+    const p = enc.beginRenderPass({ label: 'float as depth', colorAttachments: [], depthStencilAttachment: { view: view(c, { format: 'depth32float', dim: '2d', mip: to, slice }), depthLoadOp: 'clear', depthClearValue: 0, depthStoreOp: 'store' } });
+    p.setPipeline(depthOfFloatPipe);
+    p.setBindGroup(0, device.createBindGroup({ layout: depthOfFloatPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: view(r, { format: r.format, dim: '2d', mip: m, slice: layer }) }] }));
+    p.draw(3); p.end();
   };
   // ---- a texture read through a view as WebGPU cannot read it ----
   // Direct3D 11 reads a typeless texture's bits in the view's format, whatever another view wrote them as: an
@@ -1079,9 +1152,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const digestOf = shaderDigest;
     const p = { id, rootId, kind };
     if (kind === 1) { const cs = blob(8); p.cs = cs && stage(cs, p.csDigest = digestOf(cs)); if (isSpirv(cs)) { p.spirv = true; p.trailer = psoTrailer(g, at, n, d + GPU.PSO_TRAILER_COMPUTE); } psos.set(id, p); return; }
-    // (a geometry shader is one module with its vertex shader: a strip for each point, triangles passed on, or no translation)
+    // (a geometry shader is one module with its vertex shader: a strip for each point, triangles passed on or made, or no translation)
     const vs = blob(8), ps = blob(24), gs = isSpirv(vs) ? null : blob(72), joined = (v, g2, digest) => shaders.get(digest) ?? shader(digest, v.slice(), g2.slice());
-    p.triangles = !!gs && primitiveOf(gs.slice()) === 3; p.strip = !!gs && !p.triangles;   // (one that passes triangles on, or not translated: drawn as triangles are)
+    p.strip = !!gs && primitiveOf(gs.slice()) === 1;   // (of points. Of others, translated or not: drawn as without one, or as pl.primitives says)
     if (isSpirv(vs)) { p.spirv = true; p.trailer = psoTrailer(g, at, n, d + GPU.PSO_TRAILER_GRAPHICS); }
     p.vsBytes = vs; p.vs = vs && (gs ? joined(vs, gs, p.vsDigest = `${digestOf(vs)}+${digestOf(gs)}`) : stage(vs, p.vsDigest = digestOf(vs))); p.ps = ps && stage(ps, p.psDigest = digestOf(ps));
     p.blend = { a2c: r32(120), independent: r32(124), rt: [] };
@@ -1181,6 +1254,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       pl.steps = desc.vertex.buffers.map((b) => (!b.attributes.length ? 0 : b.stepMode === 'instance' ? 2 : 1));   // (a slot's data: none read, a vertex's, an instance's)
       // (the slot of the pass's layer, -1 for a shader that chooses none: no buffer of the app's goes there)
       pl.layerSlot = stages[0].layerAt === undefined ? -1 : desc.vertex.buffers.findIndex((b) => b.attributes.some((a) => a.shaderLocation === stages[0].layerAt)); if (pl.layerSlot >= 0) pl.steps[pl.layerSlot] = 0;
+      pl.primitives = stages[0].info.primitives ?? null;   // (a geometry shader that makes triangles: slot 0 is where the draw begins, rowOf)
       pl.key = key; pl.frame = -1; pl.early = stages.some((x) => x.name.includes('|e='));   // (its pass only reads the depth)
       return (e.pl = pl);
     }, (err) => { pipeStats.failed++; log(`gpu: pipeline (shaders ${stages.map((x) => x.name).join(' ')}): ${err.message}`); return (e.pl = null); });
@@ -1202,6 +1276,16 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const written = ps && texels.includes('~') ? texels.split(',').filter((x) => x.startsWith('1.~')).map((x) => x.slice(3)).join(',') : '';
     const again = (waits) => Promise.all(waits).then((had) => (had.every(Boolean) ? keyed(p, k, colorFormats, depthFormat, samples, ibFormat, alias, texels, askedVs, asked, ahead) : { promise: Promise.resolve(null), pl: null })), asked = ps, askedVs = vs;
     if (ofDirect3D12(p)) { const waits = [vs, ps].filter(unplaced); if (waits.length) return again(waits.map(reload)); vs = placed(vs); if (ps) ps = placed(ps); }
+    if (vs.info.primitives) {   // (it reads its vertices itself)
+      const how = fetchOf(p, vs, k, ibFormat); if (!how) once(`fetched|${vs.digest}|${k.topo}`, `gpu: shader ${vs.digest} is not drawn from topology ${k.topo}: its geometry shader takes ${['', 'points', 'lines', 'triangles'][vs.info.primitives.vertices]}`);
+      if (how && vs.code == null && !vs.fetchForms?.has(how)) return again([reload(vs)]);
+      if (!how || !(vs = fetched(vs, how))) return { promise: Promise.resolve(null), pl: null };
+    }
+    if (takesNumber(vs, ps)) {
+      const from = numberFrom(vs); if (ps.code == null && !ps.idForms?.has(from)) return again([reload(ps)]);
+      ps = primitiveIdForm(ps, from);
+    }
+    if (numberFrom(vs) && ps?.info.notes?.includes('SV_PrimitiveID reads 0')) once(`number|${ps.digest}`, `gpu: shader ${ps.digest} reads SV_PrimitiveID as 0, not its geometry shader's: the image has an older translation of it`);
     const cmp = earlyTest(p, ps, depthFormat, samples, k);   // (its depth test before it)
     const bare = colorFormats === BARE, formats = bare ? BARE_TARGETS : colorFormats;   // (a draw without a target: beginBare)
     const kinds = otherKinds(ps, formats, depthFormat), lacks = notFed(vs, ps), read = modesFor(vs, ps);
@@ -1209,7 +1293,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     let stored = null;
     if (ps && !p.spirv) { const m = vs.storedWith ??= new Map(), k2 = `${ps.name}|${shift}`; stored = m.get(k2); if (stored === undefined) m.set(k2, stored = ownLayouts.stored([vs, ps], shift)); }
     // (whether it is told the pass's layer: a vertex buffer of the pipeline's must be free for that)
-    const layer = !!vs.info.layer && new Set(p.elements.map((e) => e.slot)).size < device.limits.maxVertexBuffers;
+    const layer = !!vs.info.layer && (!!vs.info.primitives || new Set(p.elements.map((e) => e.slot)).size < device.limits.maxVertexBuffers);
     const needs = [];
     // (the first form of a chain is made from the shader's own WGSL, each other from the one before it, which keeps its)
     if (ps && ps.code == null && (written ? !ps.storage?.has(written) || cmp : cmp || (kinds ? !ps.asKinds?.has(kinds) : lacks ? !ps.unfedForms?.has(lacks) : stored?.[1] && !ps.storedForms?.has(stored[1])))) needs.push(reload(ps));
@@ -1227,7 +1311,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     if (shift) ps = shifted(ps);
     // vertex buffers: the input layout matched to the shader's inputs by semantic
     const buffers = [], running = {};
-    for (let i = 0; i < p.elements.length; i++) {
+    if (vs.info.primitives) buffers[0] = { arrayStride: 0, stepMode: 'instance', attributes: [0, 1].map((x) => ({ shaderLocation: x, offset: 16 * x, format: 'uint32x4' })) };   // (where the draw begins: rowOf)
+    else for (let i = 0; i < p.elements.length; i++) {
       const e = p.elements[i], loc = vs.info.inputs.find((x) => x.semantic.toUpperCase() === e.name.toUpperCase() && x.index === e.index);
       const format = VERTEX_FORMATS[e.format] || 'float32x4', size = VERTEX_SIZE[format] || 4;
       const off = e.offset === 0xFFFFFFFF ? (running[e.slot] ?? 0) : e.offset;
@@ -1262,7 +1347,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       }
       return t;
     });
-    const topology = vs.info.points ? 'triangle-strip' : TOPOLOGY[k.topo] || 'triangle-list';
+    const topology = vs.info.points ? 'triangle-strip' : vs.info.primitives ? 'triangle-list' : TOPOLOGY[k.topo] || 'triangle-list';
     // (each stage's module by its name: the key is the descriptor as JSON, pipelines.js)
     const named = (sh) => ({ module: sh.name, info: sh.info, digest: sh.digest });
     const desc = {
@@ -1333,7 +1418,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         sh = placed(sh);
       }
       // (until it is there: another form of it made meanwhile lets its WGSL go again)
-      while ((v.formats || v.early || v.kinds || v.lacks || v.read || v.stored || v.layered) && sh.code == null) if (!(await reload(sh))) return null;
+      while ((v.fetch || v.primitiveId || v.formats || v.early || v.kinds || v.lacks || v.read || v.stored || v.layered) && sh.code == null) if (!(await reload(sh))) return null;
+      if (v.fetch) { if (!sh.info.primitives || !(sh = fetched(sh, v.fetch))) return undefined; }
+      if (v.primitiveId) sh = primitiveIdForm(sh, v.primitiveId);
       if (v.alias) sh = aliased(sh, v.alias);
       if (v.formats) sh = storageAs(sh, v.formats);
       if (v.early) sh = testedFirst(sh, v.early);
@@ -1454,10 +1541,10 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // one before reads the same, so its groups can be the same)
     let useR = null, useOff = 0, useSize = 0;   // (useBuffer's last range)
     let passRead = false;   // (whether the pass only reads its depth)
-    let enc, uniforms, uniformAt, uploads, written, holding, temps, pass, passKey, passSize, passFormats, passDepth, passSamples, qs, qn;
+    let enc, uniforms, uniformAt, uploads, written, holding, temps, pass, passKey, passSize, passFormats, passDepth, passSamples, qs, qn, rowsMade;   // (rowsMade: how many of argRow this segment used)
     const begin = () => {
-      enc = device.createCommandEncoder(); uniforms = false; uploads = []; segment++; useR = null; written = new Map(); holding = new Map(); temps = [];
-      pass = null; passKey = ''; passSize = null; passFormats = null; passDepth = null; passSamples = 1; qs = null; qn = 0;
+      enc = times.encoder(device.createCommandEncoder()); uniforms = false; uploads = []; segment++; useR = null; written = new Map(); holding = new Map(); temps = [];
+      pass = null; passKey = ''; passSize = null; passFormats = null; passDepth = null; passSamples = 1; qs = null; qn = 0; rowsMade = 0;
     };
     begin();
     // (one pass is open at a time: a render pass, or computePass, which the dispatches that follow each other share.
@@ -1912,6 +1999,14 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       }
       return true;
     };
+    // A vertex or index buffer read as a storage buffer: `size` bytes from f, bound from the multiple of 256 below, the bytes
+    // between kept for the row of the draw (rems, its last: the indices'). Null, or past its buffer's end: zeros
+    const rems = new Uint32Array(17); let drawIb = null;   // (drawIb: the draw's index buffer)
+    const fromMultiple = (f, size, n) => {
+      const all = f ? f.r.gpu.size - f.offset : 0, rem = all > 0 ? f.offset % 256 : 0; rems[n < 0 ? 16 : n] = rem;
+      if (all <= 0) return { buffer: nullResource('srv', 'array').buffer, offset: 0, size: 65536 };
+      return { buffer: f.r.gpu, offset: f.offset - rem, size: Math.min(Math.ceil((Math.min(size, all) + rem) / 4) * 4, f.r.gpu.size - f.offset + rem, Math.floor(device.limits.maxStorageBufferBindingSize / 4) * 4) };
+    };
     const bindGroups = (pl, bp) => {
       if (texelUse.length) texelUse = [];
       if (aside.length) aside = [];
@@ -1954,6 +2049,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
           const r = st.dsv && st.dsv[0] ? res.get(st.dsv[1]) : null; if (!r) return null;
           got[k] = view(r, { format: r.format, dim: '2d', mip: st.dsv[4], slice: st.dsv[6], aspect: 'depth-only' }); continue;
         }
+        if (kind === 'vertices') { got[k] = fromMultiple(st.vbs[b.register] && vertexPlace(st.vbs[b.register]), st.vbs[b.register]?.size, b.nth); continue; }   // (what a geometry shader that makes triangles reads)
+        if (kind === 'indices') { got[k] = fromMultiple(drawIb.at, drawIb.size, -1); continue; }
         rec = []; stats.bindings.worked++;
         let rr = fetch(w, bp);
         const src = sourceOf(w, bp, rr);
@@ -2074,9 +2171,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       // (a buffer bound to be written is not bound to be read at the same time: Direct3D 11 takes the read view away, which
       // then reads zeros, and WebGPU refuses the two together)
       if (plan.writesBuffers && !pl.stages[0].info.spirv) for (let k = 0; k < list.length; k++) {
-        const buf = list[k].b.kind === 'srv' ? got[k]?.buffer : null; if (!buf) continue;
+        const buf = list[k].b.kind === 'srv' || list[k].b.kind === 'vertices' || list[k].b.kind === 'indices' ? got[k]?.buffer : null; if (!buf) continue;
         for (let j = 0; j < list.length; j++) if (list[j].writes && got[j]?.buffer === buf) {
-          once(`both|${list[k].stg.digest}|${list[k].b.register}`, `gpu: shader ${list[k].stg.digest} reads t${list[k].b.register} from the buffer u${list[j].b.register} writes: it reads zeros`);
+          once(`both|${list[k].stg.digest}|${list[k].b.binding}`, `gpu: shader ${list[k].stg.digest} reads ${list[k].b.kind === 'srv' ? `t${list[k].b.register}` : `its ${list[k].b.kind}`} from the buffer u${list[j].b.register} writes: it reads zeros`);
           got[k] = nullResource('srv', 'array'); break;
         }
       }
@@ -2348,7 +2445,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const use = (b, how) => { if (!b || !drawWrites.has(b)) return; const was = passUse.get(b); if (was && (was !== how || how === 3)) cut = true; uses[n++] = b; uses[n++] = how; };
       for (let k = 0; k < list.length; k++) use(got[k]?.buffer, list[k].loads ? 3 : list[k].writes ? 2 : 1);
       if (cbs) for (const b of cbs.bufs) use(b, 1);
-      for (let s = 0; s < pl.vertexBuffers && s < st.vbs.length; s++) { const vb = st.vbs[s]; if (!vb || s === pl.layerSlot) continue; const f = vb.epoch === resEpoch && vb.f ? vb.f : vertexPlace(vb); if (f) use(f.r.gpu, 1); }   // (one bound since the last draw has no place yet)
+      for (let s = 0; s < pl.vertexBuffers && s < st.vbs.length && !pl.primitives; s++) { const vb = st.vbs[s]; if (!vb || s === pl.layerSlot) continue; const f = vb.epoch === resEpoch && vb.f ? vb.f : vertexPlace(vb); if (f) use(f.r.gpu, 1); }   // (one bound since the last draw has no place yet)
       if (indexed) use(ib.at.r.gpu, 1);
       if (indirect) use(indirect[0].gpu, 1);
       if (cut) { if (pass) stats.bufferCuts = (stats.bufferCuts || 0) + 1; endPass(); }
@@ -2356,6 +2453,26 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       uses.fill(null, 0, n);
     };
     const uses = [];
+    // What a draw with a geometry shader that makes triangles is drawn by (docs/spec/shaders.md
+    // #a-geometry-shader-that-makes-triangles): how many vertices and instances, or where on the GPU that is said, and the
+    // row that says where in its buffers it begins (readingVertices), a vertex buffer of one element. The row is a block of root
+    // constants; an indirect draw's is made on the GPU, from the app's arguments, by a dispatch before the pass goes on
+    const row = { buffer: null, offset: 0, count: 0, instances: 0, args: null };
+    const rowOf = (pl, indexed, args, ib, indirect) => {
+      const { calls, vertices } = pl.primitives, b = cBlock(), w = b * 64, slot = constantsSlot(b), first = indexed ? rems[16] / (ib.format === 'uint16' ? 2 : 4) : 0, strip = st.topo === 3 || st.topo === 5;
+      cWords.fill(0, w, w + 64); for (let n = 0; n < 16; n++) cWords[w + 4 + (n >> 2)] |= rems[n] << 8 * (n & 3);
+      const s = stats.primitives ??= { draws: 0, calls: 0, indirect: 0 }; s.draws++;
+      if (!indirect) {
+        cWords[w] = first + (indexed ? args[2] : 0); cWords[w + 1] = indexed ? args[3] : args[2]; cWords[w + 2] = indexed ? args[4] : args[3];
+        row.buffer = slot.buffer; row.offset = slot.offset; row.args = null; row.count = calls * primitives(st.topo, args[0]); row.instances = args[1]; s.calls += row.count * row.instances; return;
+      }
+      const [r, at] = indirect, from = at - at % 256, out = argRow(rowsMade++); s.indirect++;
+      cWords.set([(at - from) / 4, indexed ? 1 : 0, strip ? 1 : vertices, strip ? vertices - 1 : 0, calls, first], w + 8);
+      endPass(); const pipe = argPipe(), cp = enc.beginComputePass({ label: 'arguments' });
+      cp.setPipeline(pipe); cp.setBindGroup(0, device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: r.gpu, offset: from, size: Math.min(512, r.gpu.size - from) } }, { binding: 1, resource: out }, { binding: 2, resource: { buffer: slot.buffer, offset: slot.offset, size: 64 } }] }));
+      cp.dispatchWorkgroups(1); cp.end();
+      row.buffer = row.args = out.buffer; row.offset = out.offset + 16;
+    };
     // The same of the textures (touch), by level and layer: the pass ends before a draw that reads what one of it writes,
     // or writes what one of it reads, and before one that loads what one of it stored. texels: the textures the draw has as
     // words, copied there before its pass
@@ -2380,6 +2497,11 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     };
     const noteTextures = () => { for (let i = 0; i < texN; i++) { const r = texR[i], v = texV[i]; if (!v || v.apart || v.words || !r.drawStored) continue; const l = passTex.get(r); if (!l) passTex.set(r, [v]); else if (!l.includes(v)) l.push(v); } };
     const drawWith = (p, pl, indexed, args, ib, indirect) => {
+      if (pl.primitives && indexed && (st.topo === 3 || st.topo === 5) && (indirect || args[0] > LONGEST_STRIP)) {
+        const why = `a geometry shader that makes triangles, not drawn from an indexed strip ${indirect ? 'of an indirect draw' : `of more than ${LONGEST_STRIP} indices`}`;
+        once(`strip|${pl.stages[0].digest}|${!!indirect}`, `gpu: shader ${pl.stages[0].digest}: ${why}`); if (st.active.size) counts.draw(-1, st.active); return skip(why);
+      }
+      drawIb = ib;
       const bgs = bindGroups(pl, 0); if (!bgs) return skip(lack);
       if (checked.any && checked.has(bgs)) return skip('a bind group WebGPU refused');
       // (a pass that only reads its depth goes on until a draw writes it, and ends before this draw's buffers are noted)
@@ -2387,6 +2509,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const n = pl.layerSlot >= 0 ? layersBound() : 1, together = n > 1 && layersTogether(pl), reads = pl.early || ownDepth, texels = texelUse;
       const read = reads || (passRead && (together || (p.depth.enable && p.depth.write)) ? false : null);
       if (pass && ((read !== null && read !== passRead) || (pass.layers && !(together && pass.layers === n)))) endPass();
+      if (pl.primitives) rowOf(pl, indexed, args, ib, indirect);   // (it may end the pass: before this draw's buffers are noted)
       if (texN || texels.length) cutTextures(texels);
       useBuffers(pl, indexed, ib, indirect);
       if (texN) noteTextures();
@@ -2442,7 +2565,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       // (a slot past the pipeline's is not set: a buffer left there, as Direct3D 11's records leave one the app took away,
       // would count as read, and this draw may write it)
       if (pl.layerSlot >= 0) { setVertex(bd, pl.layerSlot, layerRow(n), 8 * layer, 8); vbSet = 1 << pl.layerSlot; }
-      for (let s = 0; s < pl.vertexBuffers && s < st.vbs.length; s++) {
+      if (pl.primitives) { setVertex(bd, 0, row.buffer, row.offset, 32); vbSet |= 1; }
+      else for (let s = 0; s < pl.vertexBuffers && s < st.vbs.length; s++) {
         const vb = st.vbs[s]; if (!vb || s === pl.layerSlot) continue;
         const f = vertexPlace(vb); if (!f) continue;
         const size = Math.min(vb.size, f.r.gpu.size - f.offset), step = pl.steps[s], d = step ? moved[step - 1] * vb.stride : 0;
@@ -2476,7 +2600,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       // occlusion queries: each draw inside any gets its own WebGPU query (D3D12 nests them, WebGPU does not)
       const q = st.active.size && qs && qn < 4096 ? qn++ : -1;
       if (q >= 0) { pass.beginOcclusionQuery(q); counts.draw(q, st.active); }
-      if (indexed) {
+      if (pl.primitives) { if (row.args) pass.drawIndirect(row.args, row.offset - 16); else pass.draw(row.count, row.instances); }   // (its indices are among its bindings)
+      else if (indexed) {
         const at = ib.at, gpu = at.r.gpu, size = Math.min(ib.size, gpu.size - at.offset);
         if (kept(bd.ib !== gpu || bd.ibFormat !== ib.format || bd.ibOff !== at.offset || bd.ibSize !== size)) { pass.setIndexBuffer(gpu, ib.format, at.offset, size); bd.ib = gpu; bd.ibFormat = ib.format; bd.ibOff = at.offset; bd.ibSize = size; }
         if (indirect) pass.drawIndexedIndirect(indirect[0].gpu, indirect[1]); else pass.drawIndexed(args[0], args[1], args[2], (args[3] | 0) - moved[0], args[4] - moved[1]);
@@ -2528,13 +2653,64 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (scan?.active(presents)) scan.after(enc, presents, `cs ${pl.stages[0].digest.slice(0, 8)}`, texturesOf(pl.stages[0], bgs, 'uav'), texturesOf(pl.stages[0], bgs, 'srv'));
     };
     const subOf = (r, x) => ({ mip: x % r.mips, layer: Math.floor(x / r.mips) });
+    // ---- copies from a texture to a texture (docs/spec/host.md) ----
+    const reachesOutside = () => once('copy|outside', 'gpu: a copy between textures that reaches outside of one of them: only what is inside is copied');
+    // From level sm of s, the box at (sx, sy, sz) of w x h texels, n slices (layers, or a volume's), to (dx, dy, dz) of
+    // level dm of d. The box is in the source's texels, the place in the destination's, and what is copied is counted in
+    // blocks: a block of a compressed texture is a texel of one that is not. What lies outside of either texture is left
+    // out: WebGPU refuses such a copy, and with it every command of its encoder
+    const copyTexels = (s, sm, sx, sy, sz, d, dm, dx, dy, dz, w, h, n) => {
+      const sb = blockOf(s.format), db = blockOf(d.format), x = Math.floor(sx / sb), y = Math.floor(sy / sb), tx = Math.floor(dx / db), ty = Math.floor(dy / db);
+      const sw = Math.ceil(Math.max(1, s.width >> sm) / sb), sh = Math.ceil(Math.max(1, s.height >> sm) / sb), dw = Math.ceil(Math.max(1, d.width >> dm) / db), dh = Math.ceil(Math.max(1, d.height >> dm) / db);
+      const wide = Math.ceil((sx + w) / sb) - x, high = Math.ceil((sy + h) / sb) - y, cols = Math.min(wide, sw - x, dw - tx), rows = Math.min(high, sh - y, dh - ty);
+      const deep = Math.min(n, (s.dim === 3 ? Math.max(1, s.depth >> sm) : s.depth) - sz, (d.dim === 3 ? Math.max(1, d.depth >> dm) : d.depth) - dz);
+      if (cols < wide || rows < high || deep < n) reachesOutside();
+      if (!(cols > 0 && rows > 0 && deep > 0)) return;
+      if ((s.samples || 1) !== (d.samples || 1)) return skip('a copy between textures of different sample counts');
+      // (WebGPU copies depths and samples by whole levels only, as Direct3D 11 does)
+      const whole = isDepth(s.format) || isDepth(d.format) || (s.samples || 1) > 1;
+      if (whole && (x || y || tx || ty || cols !== sw || cols !== dw || rows !== sh || rows !== dh)) return skip('a copy of a part of a depth buffer or a multisampled texture');
+      if (s === d && sm === dm && x === tx && y === ty && sz === dz) return;
+      // (within one level WebGPU copies between different layers only: the same one, or a volume, goes through the buffer)
+      // (equal formats here may hold the bits of two of the app's: a target of R16G16B16A16_UNORM that is made in floats,
+      // and a texture of floats)
+      const alike = (s.format === d.format || SRGB[s.format] === d.format) && (s.dxgi === d.dxgi || isDepth(s.format) || FORMATS[s.dxgi] === FORMATS[d.dxgi] || (plainBytes(s) > 0 && plainBytes(d) > 0));
+      if (alike && !(s === d && sm === dm && (s.dim === 3 || (sz < dz + deep && dz < sz + deep))))
+        enc.copyTextureToTexture({ texture: s.gpu, mipLevel: sm, origin: { x: x * sb, y: y * sb, z: sz } }, { texture: d.gpu, mipLevel: dm, origin: { x: tx * db, y: ty * db, z: dz } }, { width: cols * sb, height: rows * sb, depthOrArrayLayers: deep });
+      else copyThrough(s, sm, x * sb, y * sb, sz, d, dm, tx * db, ty * db, dz, cols, rows, deep, whole, alike);
+    };
+    // The same where WebGPU has no such copy, between two formats: through a buffer that all of them share, cols x rows
+    // blocks a slice, in bands of rows or slices no larger than ACROSS. (The copies of an encoder run in order, so the next
+    // may write the buffer again. Not in bands: depths, which WebGPU copies by whole levels, and a copy within one level,
+    // whose next band could read what the last one wrote)
+    const copyThrough = (s, sm, x, y, sz, d, dm, tx, ty, dz, cols, rows, n, whole, alike) => {
+      const bytes = alike ? texelBytes(s.format) : plainBytes(s), sb = blockOf(s.format), db = blockOf(d.format), pitch = Math.ceil(cols * bytes / 256) * 256;
+      const no = () => skip(`a copy from a texture of ${s.format} (DXGI format ${s.dxgi}) to one of ${d.format} (${d.dxgi})`);
+      if (!bytes || (!alike && bytes !== plainBytes(d)) || (s.samples || 1) > 1) return no();
+      if (d.format === 'depth32float') {   // (WebGPU writes these only by drawing, which keeps depths of 0 to 1 and no other bits)
+        if (s.dim === 3 || isDepth(s.format) || !(d.gpu.usage & GPUTextureUsage.RENDER_ATTACHMENT)) return no();
+        const from = s.format === 'r32float' ? s : bitsAs(s, 'r32float', enc, () => {});
+        for (let k = 0; k < n; k++) drawDepths(enc, from, sm, sz + k, d, dm, dz + k);
+        countCopy('formats', cols * rows * bytes * n); return;
+      }
+      const within = s === d && sm === dm, high = whole || within ? rows : Math.max(1, Math.min(rows, Math.floor(ACROSS / pitch)));
+      const deep = within ? n : high < rows ? 1 : Math.max(1, Math.min(n, Math.floor(ACROSS / (pitch * rows)))), size = pitch * high * deep;
+      if (size > device.limits.maxBufferSize) return no();
+      const rowsOf = { buffer: acrossBuffer(size, temps), bytesPerRow: pitch, rowsPerImage: high };
+      for (let k = 0; k < n; k += deep) for (let r = 0; r < rows; r += high) {
+        const some = Math.min(high, rows - r), slices = Math.min(deep, n - k);
+        enc.copyTextureToBuffer({ texture: s.gpu, mipLevel: sm, origin: { x, y: y + r * sb, z: sz + k } }, rowsOf, { width: cols * sb, height: some * sb, depthOrArrayLayers: slices });
+        enc.copyBufferToTexture(rowsOf, { texture: d.gpu, mipLevel: dm, origin: { x: tx, y: ty + r * db, z: dz + k } }, { width: cols * db, height: some * db, depthOrArrayLayers: slices });
+      }
+      countCopy('formats', 2 * pitch * rows * n);
+    };
     // ResolveSubresource: a render pass with the multisampled texture as its attachment and the destination as its
     // resolve target (a destination that cannot be one gets the samples through a texture that can)
     const resolveTexture = (a) => {
       const d = res.get(a[0]), s = res.get(a[2]); if (!d || !s || d.dim === 0 || s.dim === 0) return;
       const ds = subOf(d, a[1]), ss = subOf(s, a[3]); wroteTexture(d);
       const w = Math.max(1, s.width >> ss.mip), h = Math.max(1, s.height >> ss.mip);
-      if ((s.samples || 1) <= 1) { enc.copyTextureToTexture({ texture: s.gpu, mipLevel: ss.mip, origin: { z: ss.layer } }, { texture: d.gpu, mipLevel: ds.mip, origin: { z: ds.layer } }, { width: w, height: h }); return; }
+      if ((s.samples || 1) <= 1) return copyTexels(s, ss.mip, 0, 0, ss.layer, d, ds.mip, 0, 0, ds.layer, w, h, 1);
       const f = viewFormat(s, a[4]);
       if (!renderable(f) || isDepth(f)) return skip('a resolve of a format WebGPU does not resolve');
       const direct = (d.gpu.usage & GPUTextureUsage.RENDER_ATTACHMENT) && viewFormat(d, a[4]) === f;
@@ -2728,21 +2904,24 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       if (qn) { const qb = device.createBuffer({ size: 8 * qn, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC }); enc.resolveQuerySet(qs, 0, qn, qb, 0); temps.push(qb); qAt = total; total += 8 * qn; back.push([{ gpu: qb }, 0, 8 * qn, qAt]); }
       let staging = null, seen = null;
       if (total) { staging = device.createBuffer({ size: total, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }); for (const [r, a, s, to] of back) enc.copyBufferToBuffer(r.gpu, a, staging, to, s); }
+      const timed = times.take(enc);
       device.queue.submit([enc.finish()]);
+      const clocked = timed && times.read(timed);   // (a promise: the times of this segment's timestamps are known)
+      if (timed) { const t = times.room(); if (t) await t; }
       stats.segments++;
       if (probe) await probe.flushed();
       if (scan) await scan.flushed();
       const tmp = temps; if (tmp.length) device.queue.onSubmittedWorkDone().then(() => { for (const b of tmp) b.destroy(); });
       const asked = counts.take(), n = qn, homes = back.filter(([r]) => r.backing), owes = end && homes.length > 0 && homes.every(([r]) => r.flags & READ_LATE);
       const fenced = !late && (homes.length || asked.length) && asked.every((o) => o[0] !== 2 || o[6]?.flags & READ_LATE);
-      if ((late || fenced) && (owes || (!homes.length && asked.length && (staging || counts.due)))) {
+      if ((late || fenced) && (owes || (!homes.length && asked.length && (staging || clocked || counts.due)))) {
         // nothing but counts to read back, which the app waits for by GPU_H_SETTLED: the page reads on meanwhile. (It
         // waited here: at BioShock Remastered's dock 8.8 of a frame's 22.5 ms, the GPU idle while the page encoded and
         // the page while the GPU drew)
         // The bytes of buffers the same: a game that copied 24 bytes to read held the page up for 13.5 of a frame's 32 ms.
         // A buffer destroyed since is not written (its memory may be another's by now)
         let got = null;
-        const s = staging, read = s && s.mapAsync(GPUMapMode.READ).then(() => { stats.readbacks++; got = new Uint8Array(s.getMappedRange().slice(0)); s.unmap(); s.destroy(); return qAt < 0 ? null : new BigUint64Array(got.buffer.slice(qAt, qAt + 8 * n)); });
+        const s = staging, bytes = s && s.mapAsync(GPUMapMode.READ).then(() => { stats.readbacks++; got = new Uint8Array(s.getMappedRange().slice(0)); s.unmap(); s.destroy(); return qAt < 0 ? null : new BigUint64Array(got.buffer.slice(qAt, qAt + 8 * n)); }), read = clocked ? Promise.all([bytes, clocked]).then(([seen]) => seen) : bytes;
         const land = owes && [homes.map(([r]) => r), () => { g.refresh(); for (const [r, a, size, to] of homes) if (res.get(r.id) === r) { const b = got.subarray(to, to + size); new Uint8Array(g.buf, r.backing + a, size).set(b); if (r.shadow) copies.put(r.shadow, a, b); } }];
         begin();
         const full = counts.later(asked, read, land); if (fenced) pending = [counts.last];   // (the last of them: they land in order)
@@ -2758,6 +2937,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         if (qAt >= 0) seen = new BigUint64Array(src.buffer.slice(qAt, qAt + 8 * n));
         staging.unmap(); staging.destroy();
       }
+      if (clocked) await clocked;
       if (asked.length) counts.write(asked, seen);
       begin();
     };
@@ -2907,16 +3087,16 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
           const d = res.get(dl.id), s = res.get(sl.id); if (!d || !s) break;
           wroteTexture(d);
           scan?.note(() => `copy #${s.id} ${s.gpu.format ?? 'buffer'} part ${sl.sub} to #${d.id} ${d.gpu.format ?? 'buffer'} part ${dl.sub}`);
-          const sub = (r, x) => ({ mipLevel: x % r.mips, layer: Math.floor(x / r.mips) });
           if (dl.type === 0 && sl.type === 1) await bufferToTexture(s, sl, d, dl, box, [a[10], a[11], a[12]]); // buffer footprint -> texture
           else if (dl.type === 1 && sl.type === 0) await textureToBuffer(s, sl, d, dl, box); // texture -> buffer footprint
           else if (dl.type === 0 && sl.type === 0) {
             syncTitleTexture(s);
-            const ms = sub(s, sl.sub), md = sub(d, dl.sub);
-            const wd = Math.max(1, s.width >> ms.mipLevel), ht = Math.max(1, s.height >> ms.mipLevel);
-            // (an array's slice is its subresource's; a 3D texture's depth is the box's)
-            const dep = s.dim === 3 ? (box ? box[5] - box[2] : Math.max(1, s.depth >> ms.mipLevel)) : 1;
-            enc.copyTextureToTexture({ texture: s.gpu, mipLevel: ms.mipLevel, origin: { x: box ? box[0] : 0, y: box ? box[1] : 0, z: s.dim === 3 ? (box ? box[2] : 0) : ms.layer } }, { texture: d.gpu, mipLevel: md.mipLevel, origin: { x: a[10], y: a[11], z: d.dim === 3 ? a[12] : md.layer } }, { width: inBlocks(box ? box[3] - box[0] : wd, s.format), height: inBlocks(box ? box[4] - box[1] : ht, s.format), depthOrArrayLayers: dep });
+            const ms = subOf(s, sl.sub), md = subOf(d, dl.sub), at = (r, m, z) => (r.dim === 3 ? z : m.layer);
+            // (an array's slice is its subresource's; a 3D texture's depth is the box's. Another texture is one slice deep: a
+            // box whose front is not before its back is empty there too)
+            if (box && s.dim !== 3 && box[5] > box[2] && (box[2] || box[5] > 1)) reachesOutside();
+            if (box) copyTexels(s, ms.mip, box[0], box[1], at(s, ms, box[2]), d, md.mip, a[10], a[11], at(d, md, a[12]), box[3] - box[0], box[4] - box[1], s.dim === 3 ? box[5] - box[2] : box[2] === 0 && box[5] > 0 ? 1 : 0);
+            else copyTexels(s, ms.mip, 0, 0, at(s, ms, 0), d, md.mip, a[10], a[11], at(d, md, a[12]), Math.max(1, s.width >> ms.mip), Math.max(1, s.height >> ms.mip), s.dim === 3 ? Math.max(1, s.depth >> ms.mip) : 1);
           }
           break;
         }
@@ -2926,10 +3106,13 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
           wroteTexture(d);
           scan?.note(() => `copy #${s.id} ${s.gpu.format ?? 'buffer'} to #${d.id}`);
           if (d.dim === 0) { useBuffer(s); const n4 = Math.min(s.gpu.size, d.gpu.size); enc.copyBufferToBuffer(s.gpu, 0, d.gpu, 0, n4); wrote(d, 0, n4); if (late && d.flags & READ_LATE) copiedHome = true; }
-          else { syncTitleTexture(s); for (let m = 0; m < Math.min(s.mips, d.mips); m++) enc.copyTextureToTexture({ texture: s.gpu, mipLevel: m }, { texture: d.gpu, mipLevel: m }, { width: inBlocks(Math.max(1, s.width >> m), s.format), height: inBlocks(Math.max(1, s.height >> m), s.format), depthOrArrayLayers: s.dim === 3 ? Math.max(1, s.depth >> m) : s.depth }); }
+          else if (s.dim) { syncTitleTexture(s); for (let m = 0; m < Math.min(s.mips, d.mips); m++) copyTexels(s, m, 0, 0, 0, d, m, 0, 0, 0, Math.max(1, s.width >> m), Math.max(1, s.height >> m), s.dim === 3 ? Math.max(1, s.depth >> m) : s.depth); }
           break;
         }
         case GPU.L_QUERY_RESOLVE: counts.resolve(a[0], a[1], a[2], a[3], a[4], u64(a[5], a[6])); break;
+        // the pass ends: a time is the end of the passes before it. (The first one: from here on the passes are timed, and
+        // what the GPU still has to do of those before it is waited for, once)
+        case GPU.L_TIMESTAMP: if (times.first()) { await times.start(); await flush(); await device.queue.onSubmittedWorkDone().catch(() => {}); } endPass(); counts.time(times.mark(), a[0], u64(a[1], a[2])); break;
         case GPU.L_MEM_WRITE: await flushHome(); memWrite(g, a); await homeAt(u64(a[0], a[1]), a[4]); break;
         case GPU.L_MEM_FILL: { const f = findVA(u64(a[0], a[1])); if (f && fillsInOrder(f.r, f.offset, u64(a[2], a[3]))) { fillInOrder(f.r, f.offset, a); break; } } await flushHome(); memFill(g, a); await homeAt(u64(a[0], a[1]), u64(a[2], a[3])); break;
         case GPU.L_MEM_COPY: await flushHome(); memCopy(g, a); await homeAt(u64(a[0], a[1]), u64(a[4], a[5])); break;
@@ -3132,6 +3315,7 @@ ${body}  let sum = ${taps.join('\n    + ')};
       }
     }
     presents++; stats.presents = presents; probe?.present(presents); scan?.present(presents); book.present();
+    if (large && presents - largeAt > 64) { large.destroy(); large = null; }
     // (the time between presents, as the page sees it: how long a frame stalled while its pipelines were made)
     { const t = performance.now(), gap = lastPresent ? t - lastPresent : 0; lastPresent = t; const fg = stats.frameGaps;
       if (gap > fg.longest) fg.longest = gap; if (gap > 50) fg.over50++; if (gap > 250) fg.over250++; }
@@ -3175,7 +3359,7 @@ ${body}  let sum = ${taps.join('\n    + ')};
       break;
     }
     case GPU.R_WAIT: { const fence = g.addr(g.u32[at / 4], g.u32[at / 4 + 3]), v = BigInt(g.u32[at / 4 + 1]) | BigInt(g.u32[at / 4 + 2]) << 32n; while (g.u64(fence + GPU.FENCE_VALUE) < v && !(coming.get(fence) >= v)) await ring.waitEpoch(); break; }
-    case GPU.R_PRESENT: explicit.flush(); nextGroups(); await present(words(g, at, 4)); break;
+    case GPU.R_PRESENT: explicit.flush(); nextGroups(); times.presented(); await present(words(g, at, 4)); break;
     case GPU.R_MARK: explicit.flush(); await mark(new TextDecoder().decode(g.copy(at, n)).replace(/\0+$/, '')); break;
     default: break;
     }
