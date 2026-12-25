@@ -16,6 +16,24 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>Steam's ISteamUtils is there for a game that asks for it as Steam's header does <span class="d">2026-12-25</span><span class="tag">PR #586</span></h3>
+<p>Shadow Warrior Classic Redux, on a computer whose signed-in Steam has the game, was accepted and then stopped with
+"indirect call or jump to 0x0". Steam's own header asks for one of its interfaces, <code>ISteamUtils</code>, without naming a user,
+and the runtime gave none back. It does now: a test program of ours that asks the same way gets past it. The game has not
+been run again yet. An interface asked for a user who is not there is said in the log.</p>
+<p>The question itself is unchanged. It was tried for the first time with <code>pisco-steam</code> on a signed-in Steam, on Linux: the
+game the account has was accepted, and one it does not have was refused.</p>
+
+<h3>A buffer written many times a frame no longer makes the game wait <span class="d">2026-12-25</span><span class="tag">PR #582</span></h3>
+<p>Gothic 1 Remake, an Unreal Engine 5 game, keeps some of what it draws with in one small buffer and writes that buffer again
+and again within a frame.
+PISCO had two places for such a buffer. Every second write waited until the page had read what was there, and the frame
+was sent in pieces for it. Now the buffer gets twice as many places each time all of them are in use, up to 2 MiB.</p>
+<p>In Gothic 1 Remake: Nyras Prologue, at one place of one save on an M1, the game waited 10.4 times a frame, 8 to 11 ms in
+all, and waits 0.4 times. A frame is sent in 1.7 pieces instead of 11.7. The buffers take 473 MiB instead of 463. The
+frame rate is the same, 19.7 to 19.8: the graphics card is the limit there.</p>
+<p><code>tests/gfx/d3d11-cbs.sh</code> counts the waits of a program that writes such buffers: 64 in four frames, where it was 279.</p>
+
 <h3>Large buffers read through a texture are copied once, not twice <span class="d">2026-12-25</span><span class="tag">PR #581</span></h3>
 <p>A browser on a Mac lets a shader read ten buffers. A shader that reads more gets some of them through a texture, which the
 page fills with a copy of the buffer each time its bytes changed. That copy was made twice: into a buffer with zeros after
