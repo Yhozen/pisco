@@ -150,6 +150,18 @@ connection: an app may take one that fails for "connected".
 A COM class a base does not have is `REGDB_E_CLASSNOTREG`. `base/windows-x64` says it in the log once for each class,
 by its whole id; `SW_TRACE` shows each later time with the count.
 
+## GOG Galaxy
+
+The library `galaxy` of `base/windows-x64` answers for `galaxy64.dll` as GOG's SDK does on a PC without the Galaxy client:
+nobody is signed in, a sign-in fails, and what needs a user is refused. It says nothing about ownership.
+
+- An app finds the DLL by its import table or by `LoadLibrary`, with any path. Without the library, or for another name
+  (`galaxy64_x.dll`), `LoadLibrary` fails with error 126.
+- The methods' places in the SDK's interfaces changed between its versions. The library takes them from the file version of
+  the app's own `Galaxy64.dll`: the first one `LoadLibrary` was given a path to, else the one beside the exe. It reads
+  nothing else of that file. Versions 1.150 and 1.152.10 are known, and a later one is taken to be as 1.152.10; without a
+  file, or without a version in it, it is 1.152.10. Another version stops the run at `Init`, with its number.
+
 ## Random numbers
 
 An app's random numbers come from one generator of the base, never from the host: the C runtime's `rand_s`, and
