@@ -33,6 +33,12 @@ of 2012 and later. A person no longer has to look for the two files.</p>
 bounds</code>: when it listed a folder or read a saved file, the host took the address of the program's memory for a negative
 number. The browser did not have this fault.</p>
 
+<h3>Seven more instructions in 64-bit code <span class="d">2026-12-25</span><span class="tag">PR #594</span></h3>
+<p>The recompiler takes <code>pushfq</code>, <code>popfq</code>, <code>rcl</code>, <code>rcr</code>, <code>fsin</code>, <code>fcos</code> and <code>fsincos</code> in 64-bit code. 32-bit code had them. SDL2 looks for
+CPUID with the first two, and programs built with mingw take their sines and cosines from the last three.</p>
+<p>22 instruction forms with the flags or a rotate through the carry joined the tests: each runs on the CPU and as lifted code, natively and as WebAssembly, from
+2,000 random states. The rotates among them, 19, are proved for every input. The sines and cosines are compared with the CPU's at three angles. What the other instructions cost has not changed.</p>
+
 <h3>SSSE3's instructions on MMX registers <span class="d">2026-12-25</span><span class="tag">PR #587</span></h3>
 <p>Sixteen instructions of SSSE3 also work on the old 64-bit MMX registers. The virtual CPU says it has SSSE3, but a program
 that used them there stopped. They are lifted now.</p>
