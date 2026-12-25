@@ -149,7 +149,7 @@ static int text_default(void) { return !((rt_ucrt_fmode() | (data_fmode ? M32(da
 static int text_flags(u32 fl, int other) { return fl & (0x8000 | 0x10000 | 0x20000) ? 0 : fl & (0x4000 | 0x40000) ? 1 : other; }   // _O_BINARY, _O_WTEXT, _O_U16TEXT; _O_TEXT, _O_U8TEXT
 static int text_mode(const char *mode) { // "rt", "w+b", "r, ccs=UTF-8": what the letters before a comma say, then the encoding
   const char *ccs = strchr(mode, ','); size_t n = ccs ? (size_t)(ccs - mode) : strlen(mode);
-  for (; ccs && *ccs; ccs++) if (!strncasecmp(ccs, "utf-16", 6) || !strncasecmp(ccs, "unicode", 7)) return 0; else if (!strncasecmp(ccs, "utf-8", 5)) return 1;
+  for (; ccs && *ccs; ccs++) if (!strncasecmp(ccs, "utf-16", 6) || !strncasecmp(ccs, "unicode", 7)) return 0; else if (!strncasecmp(ccs, "utf-8", 5)) return !memchr(mode, 'b', n);
   return !memchr(mode, 'b', n) && (memchr(mode, 't', n) || text_default());
 }
 static u64 stream_open(Cpu *c, const char *name, const char *mode) {

@@ -62,6 +62,7 @@ int main(void) {
   PUT("ab\r\nc"); f = fopen("text.txt", "r"); for (n = 0; (v = fgetwc(f)) != WEOF; n++) b[n] = (char)v; hex("fgetwc", b, n); fclose(f);
   f = fopen("text.txt", "wb"); fputws(L"w\n", f); fclose(f); file("fputws, wb");
   put("A\0\x1a\4B\0", 6); f = fopen("text.txt", "r, ccs=UTF-16LE"); n = (int)fread(b, 1, sizeof b, f); hex("UTF-16", b, n); fclose(f);
+  PUT("a\r\nb"); f = fopen("text.txt", "rb, ccs=UTF-8"); n = (int)fread(b, 1, sizeof b, f); hex("UTF-8, rb", b, n); fclose(f);
   // fscanf at a Ctrl-Z stays there, and reads a line end that lies across what it reads at a time
   static char big[9000]; memset(big, 'X', sizeof big); big[0] = 26; put(big, sizeof big); f = fopen("text.txt", "r"); n = fscanf(f, "%99s", b); v = fgetc(f); printf("at a Ctrl-Z: fscanf %d, then fgetc %d\n", n, v); fclose(f);
   memset(big, ' ', sizeof big); memcpy(big + 4090, "12345\r\n67\r\n", 11); put(big, 4101); f = fopen("text.txt", "r"); n = v = -1; fscanf(f, "%d", &n); fscanf(f, "%d", &v); printf("fscanf, far on: %d %d\n", n, v); fclose(f);

@@ -43,6 +43,7 @@ a+: 12 a b 0a c d 0a e f 0a g h 0a
 fgetwc: 4 a b 0a c
 fputws, wb: 4 w 00 0a 00
 UTF-16: 6 A 00 1a 04 B 00
+UTF-8, rb: 4 a 0d 0a b
 at a Ctrl-Z: fscanf -1, then fgetc -1
 fscanf, far on: 12345 67
 after ungetc: 4 o n e 0a
