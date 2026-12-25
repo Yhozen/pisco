@@ -47,13 +47,18 @@ that question to the one who can answer it: the Steam client running on the same
 - answers with that app only when the client accepted it for the account signed in to it. No Steam, nobody signed in, a
   refusal, an error, an answer about another app and no reply in time are all 0;
 - keeps no answer: each call asks again;
-- has no option, variable or file that gives an answer or names another program to ask;
+- has no option, variable or file that gives an answer or names another program to ask, and starts the one it asks with
+  an empty environment;
 - asks only on the player's own computer. A page of a web site has nobody to ask, and answers 0; so does a run from a
   folder, which has no config;
 - says in its log what the answer was, and nothing of the account.
 
 A host that knows no Steam answers 0. `pisco run`'s hosts start `pisco-steam` ([web/steam-node.mjs](../../web/steam-node.mjs));
-`pisco open`'s page asks the local server, which starts it ([local.md](local.md#steams-answer)). Why it is so:
+`pisco open`'s page asks the local server, which starts it ([local.md](local.md#steams-answer)). A host tells the app
+what Steam said, so `pisco` runs and serves such an image with the hosts and pages it came with, and refuses when
+`SW_ROOT`, `PISCO_HOST`, `PISCO_LAUNCHER`, `PISCO_STORE_PAGES` or the current folder names others. The Node host gets the
+`SW_*` variables and the few any program needs (`HOME`, `PATH`, `LANG`, ...), and no others: many put code into a program
+(`LD_PRELOAD`, `NODE_OPTIONS`, `PISCO_NPM`). `PATH` still says which `node` runs. Why it is so, and what it cannot prevent:
 [research/steam.md](../research/steam.md#a-game-that-asks-steam).
 
 ## `host` functions

@@ -106,6 +106,9 @@ already, the Steam client they are signed in to. So `pisco` may ask it this one 
 1. When a game asks Steam whether it may start, `pisco` asks the Steam client running on the same computer, the way
    Steam's own DLL does. Only its yes is a yes. A refusal, an error and no reply are a no, and the game is told so.
 2. No option, variable or file gives a yes or names another place to ask, and no yes is kept: each start asks again.
+   `pisco`'s own variables that name other files, pages or another host (`SW_ROOT`, `PISCO_HOST`, `PISCO_LAUNCHER`,
+   `PISCO_STORE_PAGES`) stop such a game instead. The host gets a short list of variables, and the program that asks
+   none, so those that load code (`LD_PRELOAD`, `NODE_OPTIONS`, `PISCO_NPM`) reach neither.
 3. The app is the one the game's recipe names beside the sha256 of the game's files
    ([spec/recipe.md](../spec/recipe.md#a-game-that-asks-steam)). It is not read from the game's folder or the command line.
 4. Only on the player's computer: `pisco run` and `pisco open`. The public site has nobody to ask, and its answer is no.
@@ -125,10 +128,12 @@ release of `pisco` is linked statically and cannot load a library.
 be true through Family Sharing or a free weekend, not only a purchase.
 
 **What it does not stop.** PISCO is open source, and the program that asks runs on the person's computer. Someone who
-changes PISCO, or puts another program in the place of `pisco-steam` or of Steam's library, can make it say yes, as
-someone who replaces `steam_api.dll` beside the original game can. No check on a person's own computer can prevent that.
-What the rule gives is that PISCO as we ship it has no such switch, ships no such file, and says no when it is not sure.
-The game's files are still the person's to bring.
+changes PISCO, puts another program in the place of `pisco-steam`, of `node` (`PATH` finds it) or of Steam's library,
+loads a library into `pisco` itself, or changes the page in their own browser, can make it say yes, as someone who replaces `steam_api.dll` beside the original game can. So can
+someone who writes a recipe or an image of their own that names an app they do have for a game they do not: the app is
+the recipe's word, and only official recipes are reviewed. No check on a person's own computer can prevent these. What
+the rule gives is that PISCO as we ship it has no such switch, ships no such file, and says no when it is not sure. The
+game's files are still the person's to bring.
 
 **Known limits.** 32-bit Windows games only, with the interfaces one game uses. Steam from Flatpak or Snap is not looked
 for. The Linux program needs a glibc of 2.34 or later, unlike `pisco`. On a Mac it is not tried yet.

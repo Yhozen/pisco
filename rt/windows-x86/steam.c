@@ -57,10 +57,11 @@ static u32 object(const Interface *f) {
   return (u32)(uptr)o;
 }
 
+static u32 now(const u32 *v) { u32 x; pthread_mutex_lock(&lock); x = *v; pthread_mutex_unlock(&lock); return x; }
 // (versions, SteamErrMsg *)
 IMP(steam_api, SteamInternal_SteamAPI_Init) {
   u32 err = (u32)ARG(1);
-  pthread_mutex_lock(&lock); u32 on = app; pthread_mutex_unlock(&lock);
+  u32 on = now(&app);
   if (!on) {
     on = host_steam_app();
     pthread_mutex_lock(&lock); if (on && !app) { app = on; turn++; } pthread_mutex_unlock(&lock);
@@ -70,16 +71,16 @@ IMP(steam_api, SteamInternal_SteamAPI_Init) {
   RET(on ? 0 : 1);
 }
 IMP(steam_api, SteamAPI_Shutdown) { pthread_mutex_lock(&lock); if (app) { app = 0; turn++; } pthread_mutex_unlock(&lock); }
-IMP(steam_api, SteamAPI_GetHSteamUser) { RET(app ? 1 : 0); }
+IMP(steam_api, SteamAPI_GetHSteamUser) { RET(now(&app) ? 1 : 0); }
 IMP(steam_api, SteamInternal_ContextInit) {
-  u32 p = (u32)ARG(0);
-  if (M32(p + 4) != turn) { rt_guest_call(c, M32(p), p + 8, 0, 0, 0); M32(p + 4) = turn; }
+  u32 p = (u32)ARG(0), t = now(&turn);
+  if (M32(p + 4) != t) { rt_guest_call(c, M32(p), p + 8, 0, 0, 0); M32(p + 4) = t; }
   RET(p + 8);
 }
 // (HSteamUser, version)
 IMP(steam_api, SteamInternal_FindOrCreateUserInterface) {
   const char *v = ARG(1) ? GSTR(ARG(1)) : ""; u32 o = 0;
-  if (!app || ARG(0) != 1) { RET(0); return; }
+  if (!now(&app) || ARG(0) != 1) { RET(0); return; }
   pthread_mutex_lock(&lock);
   for (unsigned i = 0; i < COUNT(interfaces); i++) if (!strcmp(interfaces[i].version, v)) { if (!interfaces[i].object) interfaces[i].object = object(&interfaces[i]); o = interfaces[i].object; }
   pthread_mutex_unlock(&lock);

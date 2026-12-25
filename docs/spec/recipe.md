@@ -248,9 +248,10 @@ libraries = ["steam"]
 
 The library asks the Steam client on the player's computer, through the host ([host.md](host.md#steam)), and passes on its
 answer ([windows.md](platforms/windows.md#steam)). The app it asks about is the `app` of the `[input.steam]` that stands
-beside a `sha256`: the recipe says of the game's own files, by their hash, which game they are. So a builder refuses a
-recipe with this library when no pinned input names an app (an `unpinned` or `built_by` one does not count), or when the
-pinned inputs name two. The app goes into the image's config (`run.steam_app`). Nothing on the command line sets it.
+beside a `sha256`: the recipe says of the files with that hash which game they are, and that is as good as the recipe. So
+an official recipe names the app Steam ships those files in, which its review checks. A builder refuses a recipe with this
+library when no pinned input names an app (an `unpinned` or `built_by` one does not count), or when the pinned inputs name
+two. The app goes into the image's config (`run.steam_app`). Nothing on the command line sets it.
 
 ## Extract steps
 
