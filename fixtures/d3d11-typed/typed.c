@@ -4,8 +4,7 @@
 // compute shaders itself (../d3d11-many/sm4.h): no shader compiler, no game file.
 //   - each format read: a view of 10 elements, the first the 3rd, of a buffer of 4,096 bytes, read at 16 indices and
 //     asked for its length. Past the 10th a component the format has is 0; one it lacks is 0, the fourth 1
-//   - each format of 4 bytes and more written, at 16 indices of such a view: what is before and after it stays
-//   - a view of R16_FLOAT written: not done by the page (docs/spec/shaders.md); its line says what is there
+//   - each format written, at 16 indices of such a view: what is before and after it stays, also in the same word
 //   - a draw whose vertex shader and pixel shader each read a typed buffer at t0, through views of different formats:
 //     each stage has its own views in Direct3D 11
 //   - RWBuffer<uint> with an atomic addition at 16 indices of a view of 8, then read by the same shader's kind
@@ -273,7 +272,7 @@ int main(void) {
   // ---- written ----
   for (int i = 0; i < n; i++) {
     const Format *f = &formats[i]; const int e = bits_of(f) / 8, k = kind_of(f) == 'f' ? 0 : kind_of(f) == 'u' ? 1 : 2;
-    if ((e < 4 && f->format != DXGI_FORMAT_R16_FLOAT) || e == 12 || f->swap) continue;   // (three components and B8G8R8A8: no such UAV in Direct3D 11)
+    if (e == 12 || f->swap) continue;   // (three components and B8G8R8A8: no such UAV in Direct3D 11)
     memset(data, 0xA5, SIZE); memcpy(want, data, SIZE);
     for (int j = 0; j < 10; j++) { u32 w[4]; written(kind_of(f), (u32)j, w); encode(f, w, want + (3 + j) * e); }
     ID3D11Buffer *b = buffer(D3D11_BIND_UNORDERED_ACCESS, 0, data); ID3D11UnorderedAccessView *v = uav(b, f->format, 3, 10, 0);

@@ -40,6 +40,8 @@
 #define GPU_H_FEATURES 10
 // textures of the block-compressed formats, BC1 to BC7 (WebGPU's texture-compression-bc)
 #define GPU_FEATURE_BC 1
+// GPU_L_TIMESTAMP writes the GPU's own time (WebGPU's timestamp-query)
+#define GPU_FEATURE_TIMESTAMP 2
 #define GPU_H_WORDS 16
 
 // The ids in the records (resources, root signatures, pipeline states) are the front end's that makes them, each front
@@ -291,6 +293,10 @@
 // x0, y0, x1, y1, source id, subresource, x0, y0, x1, y1 (signed; x1 < x0 or y1 < y0 mirrors), filter (0 nearest, 1
 // linear). The destination's format can be drawn into; the source's is sampled as a float
 #define GPU_L_BLIT 40
+// the GPU's time once the work before this in the ring is done (Direct3D 11's timestamp query; only to a back end with
+// GPU_FEATURE_TIMESTAMP): destination buffer id, offset lo, hi. Nanoseconds (u64) on one line that never goes back,
+// written as a query's count is (GPU_H_SETTLED)
+#define GPU_L_TIMESTAMP 41
 
 // ---- descriptors: 32-byte records the front end writes into descriptor heaps in guest memory ----
 #define GPU_DESC_BYTES 32

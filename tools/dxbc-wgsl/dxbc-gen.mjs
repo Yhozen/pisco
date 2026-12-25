@@ -3,7 +3,7 @@
 // arithmetic of every kind the translator knows on inputs, constants and literals (modifiers and saturation
 // included), comparisons and their masks, integer and bit operations, conversions, branches, loops with counters,
 // switches, discards, register-indexed constants, inputs and outputs (dcl_indexRange), an immediate constant buffer,
-// sampling of 2D, 3D, cube and array textures (with offsets, levels, comparisons), lod, ld, resinfo and derivatives.
+// arrays (x0[8]: some of constants alone, some not), sampling of 2D, 3D, cube and array textures (with offsets, levels, comparisons), lod, ld, resinfo and derivatives.
 // generate(seed) -> { text, stage }: the same seed, the same shader.
 
 function rng(seed) { let s = (seed >>> 0) || 1; return () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; }
@@ -73,6 +73,7 @@ export function generate(seed) {
   // initial values
   for (let k = 0; k < 4; k++) body.push(`mov r${k}.xyzw, ${stage === 'ps' ? `v${1 + (k % (nIn - 1))}.${pick(['xyzw', 'yzwx', 'wzyx'])}` : `v${k % (nIn - 1)}.xyzw`}`);
   body.push(`mov r4.xyzw, ${stage === 'ps' ? `v${nIn}.xyzw` : `v${nIn - 1}.xyzw`}`, 'mov r5.xyzw, l(0, 0, 0, 0)');
+  const filled = body.length;   // (where an array is filled, below)
   let depth = 0, loops = 0;
   const arith = () => {
     const k = r();
@@ -154,6 +155,20 @@ export function generate(seed) {
     }
   };
   block(int(6, 24));
+  // an array of eight rows, from a sequence of its own (a seed without one gives the shader it gave before there were
+  // any): filled with constants, all or some of it, in place 1 to 3 also from a register, in a branch, or after a read
+  const rx = rng(seed * 1597334677 + 99), of = (a) => a[Math.floor(rx() * a.length)];
+  if (rx() < 0.3) {
+    decls.push('dcl_indexabletemp x0[8], 4');
+    const kind = of([0, 0, 0, 1, 2, 3]), sw = () => '.' + Array.from({ length: 4 }, () => of([...C])).join(''), val = () => of(['0.5', '1.0', '-2.0', '7', '-3', '0.25', '100.0', '0']);
+    const row = () => (rx() < 0.2 ? `l(${val()})` : `l(${[0, 1, 2, 3].map(val).join(', ')})`), at = () => Math.floor(rx() * 8);
+    const read = () => (rx() < 0.7 ? [`and r5.w, r4.${of([...C])}, l(7)`, `${of(['mov', 'mov_sat'])} r${of([0, 1, 2, 3])}.${of(['xyzw', 'x', 'yw', 'xyz'])}, ${of(['', '-'])}x0[r5.w + 0]${sw()}`] : [`mov r${of([0, 1, 2, 3])}.xyzw, x0[${at()}]${sw()}`]);
+    const fill = []; for (let k = 0; k < 8; k++) if (rx() < 0.85) fill.push(`mov x0[${k}].${of(['xyzw', 'xyzw', 'x', 'yz', 'w'])}, ${row()}`);
+    if (kind === 1) fill.push(`mov x0[${at()}].${of(['xyzw', 'y'])}, r${of([0, 1, 2, 3])}${sw()}`);
+    if (kind === 2) fill.push(`if_nz r4.${of([...C])}`, `mov x0[${at()}].xyzw, ${row()}`, 'endif');
+    if (kind === 3) fill.push(...read(), `mov x0[${at()}].xyzw, ${row()}`);
+    body.splice(filled, 0, ...fill); body.push(...read(), ...read());
+  }
   // the outputs
   if (stage === 'ps') { body.push(`mov${sat()} o0.xyzw, r${int(0, 3)}.xyzw`, `${chance(0.3) ? 'mov o1.xyzw, r4.xyzw' : `add o1.xyzw, r${int(0, 3)}.xyzw, ${src()}`}`); }
   else {

@@ -623,6 +623,11 @@
 #            And buffers read back (reads.c, expected-reads.txt), whose bytes come so late too: mapped at once, frames
 #            later, copied into twice, without waiting, written by the CPU or let go meanwhile
 #   d3d11queriesgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host), and with the device lost
+#   d3d11times  tests/gfx/d3d11-times.sh: Direct3D 11's timestamp queries, on fixtures/d3d11-times (a program of our own that
+#            measures its draws with them), for both widths: strict in Node, where a timestamp is the CPU's time:
+#            fixtures/d3d11-times/expected.txt; on a virtual clock the same records twice
+#   d3d11timesgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host), where they are the GPU's: twice the
+#            work takes about twice the time, nothing next to none; without timestamp-query; with the device lost
 #   d3d12    tests/gfx/d3d12.sh: Direct3D 12's front end (rt/gdk/d3d12.c) on two programs of our own (fixtures/d3d12): copy.c,
 #            buffers copied and fences; lists.c, unordered access views cleared, command signatures and ExecuteIndirect,
 #            array slices as targets and cleared together. Strict in Node: their lines but the GPU's, and in the GPU trace
@@ -638,8 +643,7 @@
 #            on fixtures/d3d11-typed (a program of our own that writes its compute shaders): strict in Node, its lines but
 #            the GPU's, its shaders translated, no record inconsistent
 #   d3d11typedgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): 35 formats read through a view
-#            whose first element is the 3rd, 23 written so (one, of 2 bytes an element, is not and the log says so),
-#            one added to: fixtures/d3d11-typed/expected.txt
+#            whose first element is the 3rd, 32 written so, one added to: fixtures/d3d11-typed/expected.txt
 #   floatscangfx  tests/gfx/floatscan.sh: the back end's debug aid ?floatscan= (web/gpu/floatscan.js) in headless Chrome:
 #            the NaN, infinities, values below 0 and over the limit it finds in textures of 7 float formats
 #   d3d11numbers  tests/gfx/d3d11-numbers.sh: SV_VertexID and SV_InstanceID in Direct3D 11's draws (docs/spec/shaders.md),
@@ -651,25 +655,43 @@
 #            three whose pixel shader reads inputs the vertex shader does not give; what each vertex shader had:
 #            fixtures/d3d11-numbers/expected.txt; and a second start from the first one's record of pipelines
 #   d3d11points  tests/gfx/d3d11-points.sh: geometry shaders that make a triangle strip of each point (docs/spec/shaders.md),
-#            on fixtures/d3d11-points (a program of our own): strict in Node, its lines but the GPU's, 5 pairs of shaders
-#            translated and a sixth refused by name
-#   d3d11pointsgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): 13 draws, 3 of them left out and
+#            on fixtures/d3d11-points (a program of our own): strict in Node, its lines but the GPU's, its 6 pairs of
+#            shaders translated
+#   d3d11pointsgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): 13 draws, 2 of them left out and
 #            named; what was drawn: fixtures/d3d11-points/expected.txt
 #   d3d11layers  tests/gfx/d3d11-layers.sh: shaders that choose the layer of the target, and geometry shaders that pass a
 #            triangle on (docs/spec/shaders.md), on fixtures/d3d11-layers (a program of our own): strict in Node, its lines
-#            but the GPU's, its shaders translated, two geometry shaders refused by name
+#            but the GPU's, its shaders translated
 #   d3d11layersgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): instanced triangles into the slices
 #            of volumes, arrays, a cube's level and a depth array: fixtures/d3d11-layers/expected.txt; and a second start
 #            from the first one's record of pipelines
+#   d3d11geometry  tests/gfx/d3d11-geometry.sh: geometry shaders that make triangles of triangles and lines
+#            (docs/spec/shaders.md), on fixtures/d3d11-geometry (a program of our own): strict in Node, its lines but the
+#            GPU's, 7 pairs of shaders translated and an eighth refused by name
+#   d3d11geometrygfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): lists and strips, indices,
+#            instances, the GPU's arguments, packed vertices, into the slices of an array, and the primitives' numbers: fixtures/d3d11-geometry/expected.txt; and a
+#            second start from the first one's record of pipelines
 #   d3d11writes  tests/gfx/d3d11-writes.sh: buffers a draw's pixel shader writes and the next draw reads (docs/spec/shaders.md),
 #            on fixtures/d3d11-writes (a program of our own): strict in Node, its lines but the GPU's, its 11 shaders
 #            translated
 #   d3d11writesgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): read through a view, as vertices,
 #            indices and an indirect draw's arguments; written and read at once; nothing bound: fixtures/d3d11-writes/expected.txt
+#   d3d11targetless  tests/gfx/d3d11-targetless.sh: draws with neither a render target nor a depth buffer, whose pixel shaders
+#            write buffers and textures, and draws that read a texture that is written (docs/spec/shaders.md), on
+#            fixtures/d3d11-targetless (a program of our own): strict in Node, its lines but the GPU's, its 28 shaders translated
+#   d3d11targetlessgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): buffers and textures of six
+#            kinds and a volume written, read by the next draw, dispatch or copy; draws in order; a volume, an array and a depth buffer
+#            read by draws into them: fixtures/d3d11-targetless/expected.txt; and a second start from the first one's record
+#            of pipelines
 #   d3d11alike  tests/gfx/d3d11-alike.sh: a picture drawn where the depth is equal to that of another vertex shader
 #            (docs/spec/shaders.md), on fixtures/d3d11-alike (a program of our own): strict in Node, 4 shaders translated
 #   d3d11alikegfx  the same in headless Chrome (WebGPU; a Mac's GPU with GPU=host is the one that differed): 9 pairs of
 #            shaders, every pixel drawn: fixtures/d3d11-alike/expected.txt
+#   d3d11copies  tests/gfx/d3d11-copies.sh: copies between textures of two formats (docs/spec/host.md), on fixtures/d3d11-copies
+#            (a program of our own): strict in Node, its lines but the GPU's, all records consistent; needs llvm-mingw
+#   d3d11copiesgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): between block-compressed formats and
+#            ones with a texel as large as a block, in typeless families, small levels, slices, volumes, boxes that reach
+#            outside or are empty, depths, 256 tiles in a frame: every block read back: fixtures/d3d11-copies/expected.txt
 #   d3d11views  tests/gfx/d3d11-views.sh: Direct3D 11's textures seen through views (docs/spec/shaders.md), a program of
 #            our own, in Node (needs llvm-mingw and the built tools)
 #   d3d11viewsgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): a pixel shader writes textures of
@@ -831,7 +853,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard steps build layout gen pagebuild spec store bigapp bigfile servecache pagereads node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput steer chromeends clockthreads threadsend waits ioport polls dos atari2600 atari800xl linux avx ffp glffp glarb opengl sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11writes d3d11alike d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11writesgfx d3d11alikegfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx vulkan picture d3d9pixels belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard steps build layout gen pagebuild spec store bigapp bigfile servecache pagereads node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput steer chromeends clockthreads threadsend waits ioport polls dos atari2600 atari800xl linux avx ffp glffp glarb opengl sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx vulkan picture d3d9pixels belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -1628,14 +1650,26 @@ for s in ${*:-$default}; do case $s in
           else MINGW=$MINGW D3D11LAYERS_PARTS=node LINES_SHOWN=2 step d3d11layers tests/gfx/d3d11-layers.sh; fi ;;
   d3d11layersgfx) if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  d3d11layersgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW D3D11LAYERS_PARTS=chrome LINES_SHOWN=3 step d3d11layersgfx tests/gfx/d3d11-layers.sh; fi ;;
+  d3d11geometry) if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  d3d11geometry: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11GEOMETRY_PARTS=node LINES_SHOWN=2 step d3d11geometry tests/gfx/d3d11-geometry.sh; fi ;;
+  d3d11geometrygfx) if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  d3d11geometrygfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11GEOMETRY_PARTS=chrome LINES_SHOWN=3 step d3d11geometrygfx tests/gfx/d3d11-geometry.sh; fi ;;
   d3d11writes) if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  d3d11writes: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW D3D11WRITES_PARTS=node LINES_SHOWN=2 step d3d11writes tests/gfx/d3d11-writes.sh; fi ;;
   d3d11writesgfx) if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  d3d11writesgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW D3D11WRITES_PARTS=chrome LINES_SHOWN=2 step d3d11writesgfx tests/gfx/d3d11-writes.sh; fi ;;
+  d3d11targetless) if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  d3d11targetless: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11TARGETLESS_PARTS=node LINES_SHOWN=2 step d3d11targetless tests/gfx/d3d11-targetless.sh; fi ;;
+  d3d11targetlessgfx) if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  d3d11targetlessgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11TARGETLESS_PARTS=chrome LINES_SHOWN=2 step d3d11targetlessgfx tests/gfx/d3d11-targetless.sh; fi ;;
   d3d11alike) if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  d3d11alike: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW D3D11ALIKE_PARTS=node LINES_SHOWN=2 step d3d11alike tests/gfx/d3d11-alike.sh; fi ;;
   d3d11alikegfx) if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  d3d11alikegfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW D3D11ALIKE_PARTS=chrome LINES_SHOWN=2 step d3d11alikegfx tests/gfx/d3d11-alike.sh; fi ;;
+  d3d11copies) if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  d3d11copies: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11COPIES_PARTS=node LINES_SHOWN=2 step d3d11copies tests/gfx/d3d11-copies.sh; fi ;;
+  d3d11copiesgfx) if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  d3d11copiesgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11COPIES_PARTS=chrome LINES_SHOWN=2 step d3d11copiesgfx tests/gfx/d3d11-copies.sh; fi ;;
   d3d11views) if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  d3d11views: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW D3D11VIEWS_PARTS=node LINES_SHOWN=2 step d3d11views tests/gfx/d3d11-views.sh; fi ;;
   d3d11viewsgfx) if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  d3d11viewsgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
@@ -1644,6 +1678,10 @@ for s in ${*:-$default}; do case $s in
           else MINGW=$MINGW D3D11QUERIES_PARTS=node LINES_SHOWN=8 step d3d11queries tests/gfx/d3d11-queries.sh; fi ;;
   d3d11queriesgfx) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11queriesgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW D3D11QUERIES_PARTS=chrome LINES_SHOWN=6 step d3d11queriesgfx tests/gfx/d3d11-queries.sh; fi ;;
+  d3d11times) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11times: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11TIMES_PARTS=node LINES_SHOWN=8 step d3d11times tests/gfx/d3d11-times.sh; fi ;;
+  d3d11timesgfx) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11timesgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW D3D11TIMES_PARTS=chrome LINES_SHOWN=4 step d3d11timesgfx tests/gfx/d3d11-times.sh; fi ;;
   d3d11pipes) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11pipes: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW D3D11PIPES_PARTS=node LINES_SHOWN=2 step d3d11pipes tests/gfx/d3d11-pipes.sh; fi ;;
   d3d11pipesgfx) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d11pipesgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
