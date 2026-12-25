@@ -314,7 +314,7 @@ Wine at run time). Wine is the oracle it is compared with. What the game needs, 
   cached. An app's own layers are built locally and never published.
 - **A game that asks Steam** (the library `steam`, `rt/windows-x86/steam.c`): the Steam client on the player's computer is
   asked and its answer passed on, in Node and in `pisco open`'s page ([research/steam.md](research/steam.md#a-game-that-asks-steam);
-  `tests/run.sh steam`). Next: `pisco-steam` itself on a signed-in Steam, on Linux and on a Mac; the same for
+  `tests/run.sh steam`). `pisco-steam` itself was run on a signed-in Steam on Linux (one yes, one no, both right). Next: on a Mac; the same for
   `base/windows-x64`.
 
 M0 to M7 are done (2026-11-24 to 2026-11-25): the census and the Wine oracle, the 32-bit lifter, the Win32 process,
@@ -357,7 +357,7 @@ The first OpenGL game, on id Tech 3 (Ritual's version of the Quake III engine), 
 loads itself and Miles Sound System 6.1c beside it ([mohaa.md](mohaa.md)). What it brought to the runtime:
 
 - **The lifter**: MMX (eight registers of their own, `c->mm[]`; each operation the SSE2 one on the low half, the
-  high unpacks and the packs arranged to agree; `fixtures/mmx` prints Wine's 63 lines, and two of `cvtpi2ps` added later), `push`/`pop` of DS, ES and SS
+  high unpacks and the packs arranged to agree; `fixtures/mmx` prints Wine's 63 lines, two of `cvtpi2ps` added later, and 28 of SSSE3's on MMX registers, which a real CPU gave), `push`/`pop` of DS, ES and SS
   in a flat address space, and Miles' hand-written mixer found as code (balanced segment saves are not data).
 - **Images**: a `wise` extract step (a Wise installer and the InstallShield 5 / 6 cabinets inside it, read without
   running either), `[code] load` (DLLs an app loads itself from its folder or below it, lifted with it), `[files]`

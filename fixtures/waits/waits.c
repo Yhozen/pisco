@@ -93,21 +93,35 @@ static DWORD WINAPI locker(void *p) {
 static HANDLE ping, pong; static int trips;
 static DWORD WINAPI answer(void *p) { (void)p; for (int i = 0; i < trips; i++) { WaitForSingleObject(ping, INFINITE); SetEvent(pong); } return 0; }
 static double now(void) { LARGE_INTEGER t, f; QueryPerformanceCounter(&t); QueryPerformanceFrequency(&f); return (double)t.QuadPart * 1e9 / (double)f.QuadPart; }
+// a thread that polls: Rise of the Tomb Raider waits on no handle in a loop. That must not hold up the threads that signal
+static volatile LONG polling; static LONG turns[2];
+static DWORD WINAPI poll(void *p) { LONG n = 0; while (polling) { WaitForSingleObject(0, INFINITE); n++; } *(LONG *)p = n; return 0; }
 static void speed(void) {
+  static const struct { int idle, polls; } rows[] = {{0, 0}, {0, 1}, {0, 2}, {40, 0}};
   HANDLE e = CreateEventA(0, FALSE, FALSE, 0); ping = CreateEventA(0, FALSE, FALSE, 0); pong = CreateEventA(0, FALSE, FALSE, 0);
-  for (int idle = 0; idle <= 40; idle += 40) {
-    Job j = {{never}, 1, FALSE, INFINITE, 0, 0};
+  int n = 1000000; double t = now();
+  for (int i = 0; i < n; i++) WaitForSingleObject(0, INFINITE);
+  double w = (now() - t) / n; t = now(); for (int i = 0; i < n; i++) WaitForSingleObject(0, 5);
+  double l = (now() - t) / n; t = now(); for (int i = 0; i < n; i++) SetEvent(0);
+  double s = (now() - t) / n; t = now(); for (int i = 0; i < n; i++) ReleaseSemaphore(0, 1, 0);
+  printf("speed, on no handle: a wait %.0f ns, one of 5 ms %.0f ns, SetEvent %.0f ns, ReleaseSemaphore %.0f ns\n", w, l, s, (now() - t) / n); fflush(stdout);
+  for (int r = 0; r < 4; r++) {
+    Job j = {{never}, 1, FALSE, INFINITE, 0, 0}; int idle = rows[r].idle, polls = rows[r].polls; HANDLE p[2];
     arrived = 0; for (int i = 0; i < idle; i++) CloseHandle(CreateThread(0, 0, waiter, &j, 0, 0));
     until(&arrived, idle, 5000); settle();
-    int n = 1000000; double t = now();
+    polling = 1; for (int i = 0; i < polls; i++) p[i] = CreateThread(0, 0, poll, &turns[i], 0, 0);
+    settle(); double began = t = now();
     for (int i = 0; i < n; i++) { SetEvent(e); WaitForSingleObject(e, INFINITE); }
     double a = (now() - t) / n;
     t = now(); for (int i = 0; i < n; i++) WaitForSingleObject(e, 0);
     double b = (now() - t) / n;
     trips = 20000; HANDLE h = CreateThread(0, 0, answer, 0, 0, 0); settle();
     t = now(); for (int i = 0; i < trips; i++) { SetEvent(ping); WaitForSingleObject(pong, INFINITE); }
-    double c = (now() - t) / trips; WaitForSingleObject(h, INFINITE);
-    printf("speed, %2d threads waiting for something else: SetEvent and a wait on it %.0f ns, a wait of 0 ms %.0f ns, there and back between two threads %.1f us\n", idle, a, b, c / 1000); fflush(stdout);
+    double c = (now() - t) / trips; WaitForSingleObject(h, INFINITE); CloseHandle(h);
+    double most = 0, took = now() - began; polling = 0; for (int i = 0; i < polls; i++) { WaitForSingleObject(p[i], INFINITE); CloseHandle(p[i]); if (turns[i] > most) most = turns[i]; }
+    printf("speed, %2d threads waiting for something else, %d polling on no handle: SetEvent and a wait on it %.0f ns, a wait of 0 ms %.0f ns, there and back between two threads %.1f us", idle, polls, a, b, c / 1000);
+    if (polls) printf("; a poll %.0f ns", took / most);
+    printf("\n"); fflush(stdout);
   }
   ExitProcess(0);
 }
@@ -205,6 +219,8 @@ int main(int argc, char **argv) {
   printf("\nreleased by more than its maximum: %d, error %lu, nothing to take, %d; by one: %d; by one more: %d, error %lu, one to take, %d then %d\n", r1, e1, t1, r2, r3, e3, t2, t3);
   SetLastError(0); DWORD w0 = WaitForSingleObject(0, INFINITE), e0 = GetLastError(); SetLastError(0); BOOL r0 = ReleaseSemaphore(0, 1, 0); DWORD e4 = GetLastError();
   printf("on no handle: a wait without a time limit fails at once, %#lx, error %lu; ReleaseSemaphore: %d, error %lu\n", w0, e0, r0, e4); fflush(stdout);
+  HANDLE some[2] = {never, 0}; SetLastError(0); DWORD w1 = WaitForMultipleObjects(2, some, FALSE, 5000), e5 = GetLastError(); SetLastError(0); DWORD w2 = WaitForMultipleObjects(2, some, TRUE, 0), e6 = GetLastError();
+  printf("on no handle beside one that is there: a wait of 5 s fails, %#lx, error %lu; one of 0 ms for all, %#lx, error %lu; SetEvent, ResetEvent, PulseEvent and ReleaseMutex on no handle: %d %d %d %d\n", w1, e5, w2, e6, SetEvent(0), ResetEvent(0), PulseEvent(0), ReleaseMutex(0)); fflush(stdout);
 
   // time limits
   for (int k = 0; k < 2; k++) {

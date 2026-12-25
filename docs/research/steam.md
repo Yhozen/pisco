@@ -4,7 +4,7 @@ status: A (a game in the person's Steam library as an input) is built (ST0). A g
 checked:
   A: tests/store.sh section 13 and crates/pisco/src/steam.rs's tests, against a Steam laid out by the test (two libraries, an app manifest, a depot downloaded with the console). No real Steam, on any system
   Daggerfall's depot: api.steamcmd.net, 2026-12-06 (app 1812390, depot 1812391, public manifest 3944349210736834596, build 8808522)
-  ST2: asked by a probe with the same calls, on Linux x86-64 with a signed-in Steam (2026-12-25): two games of the account accepted, one of them not installed, and a game it does not have refused both times. pisco-steam itself is tried without Steam and against a stand-in (its unit tests, tests/run.sh steam); not on a Mac
+  ST2: asked by a probe with the same calls, on Linux x86-64 with a signed-in Steam (2026-12-25): two games of the account accepted, one of them not installed, and a game it does not have refused both times. pisco-steam itself was then run there: the game the account has accepted, one it does not have refused. Without Steam and against a stand-in: its unit tests, tests/run.sh steam. Not on a Mac
 ---
 
 # Steam: a game you own, run with PISCO
