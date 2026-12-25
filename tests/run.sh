@@ -620,7 +620,8 @@
 #   d3d11queries  tests/gfx/d3d11-queries.sh: the answers of Direct3D 11's queries, which the back end writes while it
 #            reads on, on fixtures/d3d11-queries (a program of our own), for both widths: a query over several batches,
 #            begun again or let go before its answer, 40 batches of them at once, events and timestamps after one, a read
-#            back and a ResizeBuffers while answers are due. Strict in Node, the null back end answering 0, 5 and 40 ms
+#            back and a ResizeBuffers while answers are due, a count and a copy in the first part of a batch sent in
+#            parts (there before the last part's). Strict in Node, the null back end answering 0, 5 and 40 ms
 #            late (SW_GPU_COUNTS): the lines of fixtures/d3d11-queries/expected.txt, at most 16 answers owed at once.
 #            And buffers read back (reads.c, expected-reads.txt), whose bytes come so late too: mapped at once, frames
 #            later, copied into twice, without waiting, written by the CPU or let go meanwhile

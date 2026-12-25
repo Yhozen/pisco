@@ -342,15 +342,18 @@ there are zeros and are not compared.
   source as its attachment and the destination as its resolve target, through a texture of its own when the
   destination cannot be rendered to. Direct3D 12's `ResolveSubresource` writes it too (it was a copy). A
   multisampled swap chain is not made.
-- **Queries, without waiting.** `GetData` answers `S_FALSE` until the batch with the query's `End` has run and the
-  counts asked for up to it are in guest memory (it flushes the batch unless `D3D11_ASYNC_GETDATA_DONOTFLUSH`), then the
-  data; so no query is answered before one that ended earlier. The back end reads on while counts are on their way
+- **Queries, without waiting.** `GetData` answers `S_FALSE` until the commands of its batch up to the query's `End`
+  have run and the counts asked for up to it are in guest memory (it flushes the batch unless
+  `D3D11_ASYNC_GETDATA_DONOTFLUSH`), then the data; so no query is answered before one that ended earlier. Until
+  2026-12-25 it was the whole batch that had to have run: a count asked early in a frame was answered with the frame's
+  last ([gothic.md](gothic.md#the-speed)). The back end reads on while counts are on their way
   ([spec/host.md](spec/host.md#rings), `GPU_H_SETTLED`; `web/gpu/counts.js`): until 2026-12-20 it waited for them before
   the next record, and the page and the GPU worked in turns
   ([bioshock.md](bioshock.md#the-frame-rate-at-the-dock)). At most `GPU_ANSWERS_DUE` (16) are owed at once: until
   2026-12-21 an answer stopped counting a step before the ring stopped owing it, and a reader that read on in between
   (the null back end, once it read Direct3D 9's records with no promise) owed 17. A long list is sent to the GPU in
-  parts, where its targets change (2026-12-20). An event is done then too. A timestamp is the
+  parts, where its targets change (2026-12-20), and the ring says how far the parts' answers are written (2026-12-25).
+  An event is done then too. A timestamp is the
   GPU's time since 2026-12-24 ([below](#timestamps)). An occlusion query or predicate
   counts for real: `Begin` and `End` are Direct3D 12's `L_QUERY_BEGIN` / `L_QUERY_END` around the draws, and `End`
   resolves the count into a 16-byte buffer of the query's in guest memory. The back end keeps the counts across
@@ -599,7 +602,9 @@ waited for those bytes before it read the next record: 13.4 of a frame's 33 ms, 
   device writes nothing and the ring goes on, so no `Map` waits for ever. Vulkan's lists wait as before. For what a
   Direct3D 12 list writes to a read back heap the next fence waits since 2026-12-24, and not the page.
 - **`Map`** waits until the last batch that used the buffer is settled, and for no later one. Before, it waited for
-  everything sent. With `DO_NOT_WAIT` it answers `DXGI_ERROR_WAS_STILL_DRAWING` until then, and never waits; before, it
+  everything sent. A `Map` that only reads waits, since 2026-12-25, for the batch's commands up to the last copy that
+  used the buffer, and not for the rest of a batch sent in parts; after any other use of the buffer, and to write, it
+  waits for the whole batch as before. With `DO_NOT_WAIT` it answers `DXGI_ERROR_WAS_STILL_DRAWING` until then, and never waits; before, it
   could still wait once the batch had been read. `SW_D3D11_STATS=1` says how many frames old the copies are that an app
   maps, and how long it waited.
 

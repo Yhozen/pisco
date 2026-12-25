@@ -4,20 +4,24 @@
 # (docs/ezengine.md, "Queries, without waiting"), on fixtures/d3d11-queries: a program of our own for both widths, with
 # shaders it writes itself (no game file, no shader compiler, no Wine). Its lines are fixtures/d3d11-queries/expected.txt:
 # a query over three batches, begun again before its answer, in the same batch too, over a batch sent in parts, over one
-# as long with a buffer to read back, let go before it, 40 batches of them at once, events and timestamps ended after
-# one, GetData with and without D3D11_ASYNC_GETDATA_DONOTFLUSH, a predicate, a read back and a ResizeBuffers while
-# answers are due, and frames that ask for an answer two frames later.
+# as long with a buffer to read back, a count and a copy in the first part of such a batch (there with that part's
+# answers, before the last part's: the line with " order "), let go before it, 40 batches of them at once, events and
+# timestamps ended after one, GetData with and without D3D11_ASYNC_GETDATA_DONOTFLUSH, a predicate, a read back and a
+# ResizeBuffers while answers are due, and frames that ask for an answer two frames later.
 # fixtures/d3d11-queries/reads.c is the same for buffers read back (Map of a staging buffer), whose bytes come the same
 # way: expected-reads.txt. Copied and mapped at once, twice, in parts, frames later, without waiting, never copied into,
 # written by the CPU meanwhile, let go meanwhile, copied on meanwhile, 40 due at once; and that a Map waits for no later
 # work than the copy it asks for.
 # fixtures/d3d11-queries/build.sh builds it, tools/build-app.sh lifts it on base/windows-x64 and base/windows-x86.
 # node    both, strict, in Node: the null back end gives a query one sample a draw (each draws one pixel) 0, 5 and 40 ms
-#         after its list ran (SW_GPU_COUNTS): the lines without " gpu ", and at most 16 answers owed at once, reached.
+#         after its list ran (SW_GPU_COUNTS), and sends a long batch in parts as the page does, each part's answers
+#         that long after the part before: the lines without " gpu ", and at most 16 answers owed at once, reached.
 #         Then --leave, which ends the program with 6 answers due: exit 0. The bytes of buffers come so late too; the
-#         line with " order " is asked for at 40 ms only.
-# chrome  both in headless Chrome (WebGPU): all the lines, no WebGPU error, at most 16 answers owed at once, the batch of
-#         1,070 draws sent in 3 parts and the one with a read back sent up to its copy, then in 3 parts; --leave; and --frames with the device lost at its 20th read back: the program
+#         lines with " order " are asked for at 40 ms only.
+# chrome  both in headless Chrome (WebGPU): all the lines but the queries' with " order " (a GPU answers its parts as
+#         fast as it likes), no WebGPU error, at most 16 answers owed at once, the batch of 1,070 draws sent in 3 parts,
+#         the one with a read back sent up to its copy, then in 3 parts, and so each of the three whose first part is
+#         asked for first; --leave; and --frames with the device lost at its 20th read back: the program
 #         gets its answers and ends. The reads the same, each read back held for 40 ms more, so that 16 are owed however fast the GPU is. With GPU=host the machine's own GPU draws.
 # D3D11QUERIES_PARTS=node,chrome chooses the parts (default both). A run where no part ran is a FAIL.
 # Environment: MINGW (see build.sh), JOBS (compiles, default 2), CHROME, GPU.
@@ -45,8 +49,8 @@ judge() { # part, name, exit code, output, filter
   elif [ -n "$(grep -e '^gpu: WebGPU error' -e '^page exception' "$4" | head -1)" ]; then result $1 "$2" FAIL "$(grep -e '^gpu: WebGPU error' -e '^page exception' "$4" | head -1 | cut -c1-200)"
   elif ! cmp -s <(lines "$4" | grep -v "$5") <(grep -v "$5" $want); then result $1 "$2" FAIL "prints otherwise than $want: $4"; diff <(lines "$4" | grep -v "$5") <(grep -v "$5" $want) | head -6
   elif [ "$(most "$4")" != 16 ]; then result $1 "$2" FAIL "answers owed at once at most: \"$(most "$4")\", not 16: $4"
-  elif [ $1 = chrome ] && ! grep -q 'gpu queries: .*; 4 parts of lists sent before the list.s end, 1 after a copy the app reads' "$4"; then result $1 "$2" FAIL "not the batch of 1,070 draws in 3 parts, the one with a read back in 3 after its copy, and the others whole: $(grep -o '[0-9]* parts of lists.*app reads' "$4") ($4)"
-  else result $1 "$2" PASS "$(lines "$4" | grep -vc "$5") lines; 16 answers owed at once at most$([ $1 = chrome ] && echo "; a batch in 3 parts, one with a read back cut after its copy and in 3 parts")"; fi
+  elif [ $1 = chrome ] && ! grep -q 'gpu queries: .*; 10 parts of lists sent before the list.s end, 4 after a copy the app reads' "$4"; then result $1 "$2" FAIL "not the batch of 1,070 draws in 3 parts, the four with a copy to read in 3 after their copy, and the others whole: $(grep -o '[0-9]* parts of lists.*app reads' "$4") ($4)"
+  else result $1 "$2" PASS "$(lines "$4" | grep -vc "$5") lines; 16 answers owed at once at most$([ $1 = chrome ] && echo "; a batch in 3 parts, four with a copy to read cut after it and in 3 parts")"; fi
 }
 judge_reads() { # part, name, exit code, output, filter
   local want=fixtures/d3d11-queries/expected-reads.txt
@@ -63,7 +67,7 @@ if has node; then
   for n in 64 32; do
     for ms in 0 5 40; do
       o=$d/node$n-$ms.txt; SW_GPU_COUNTS=$ms SW_STRICT=1 SW_CLOCK=16667 timeout 120 node web/run-node.mjs $d/app$n/app.wasm $d/queries$n.exe > $o 2>&1
-      judge node "queries$n, $ms ms" $? $o ' gpu '
+      judge node "queries$n, $ms ms" $? $o "$([ $ms = 40 ] && echo ' gpu ' || echo ' gpu \| order: ')"
       o=$d/node-reads$n-$ms.txt; SW_GPU_COUNTS=$ms SW_STRICT=1 SW_CLOCK=16667 timeout 120 node web/run-node.mjs $d/reads$n/app.wasm $d/reads$n.exe > $o 2>&1
       judge_reads node "reads$n, $ms ms" $? $o "$([ $ms = 40 ] && echo ' gpu ' || echo ' gpu \| order: ')"
     done
@@ -78,7 +82,7 @@ if has chrome; then
   else
     for n in 64 32; do for a in "" --leave; do
       o=$d/chrome$n$a.txt; env CHROME="$chrome" SW_STRICT=1 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $d/app$n/app.wasm $d/queries$n.exe $a > $o 2>&1; rc=$?
-      if [ -z "$a" ]; then judge chrome queries$n $rc $o ' no such line '; else left chrome "queries$n --leave" $rc $o; fi
+      if [ -z "$a" ]; then judge chrome queries$n $rc $o ' order: '; else left chrome "queries$n --leave" $rc $o; fi
       # (a page script that holds each read back for 40 ms more: 16 lists are then owed however fast the GPU is)
       hold='const map = GPUBuffer.prototype.mapAsync; GPUBuffer.prototype.mapAsync = function (...a) { return map.apply(this, a).then(() => new Promise((r) => setTimeout(r, 40))); };'
       o=$d/chrome-reads$n$a.txt; env CHROME="$chrome" INIT_SCRIPT="$hold" SW_STRICT=1 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $d/reads$n/app.wasm $d/reads$n.exe $a > $o 2>&1; rc=$?

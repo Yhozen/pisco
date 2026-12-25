@@ -202,11 +202,20 @@ ring is free, and what they ask of guest memory is written, but for one case: an
 \`GPU_EXECUTE_LATE\` (Direct3D 11's front end sets it) lets the host read on while the counts its occlusion queries resolve
 are still on the GPU, and what the list writes to buffers whose record carries \`GPU_RESOURCE_READ_LATE\` (Direct3D 11's
 staging buffers that the CPU reads). \`GPU_H_SETTLED\` is how far those are written too. A host that does this sets \`GPU_H_SETTLES\` to 1
-before it reads the first record and then keeps \`GPU_H_SETTLED\`: never past the tail, at most \`GPU_RING_BYTES\` behind it,
+before it reads the first record and then keeps \`GPU_H_SETTLED\`: never past the record at the tail, at most \`GPU_RING_BYTES\` behind the tail,
 with at most \`GPU_ANSWERS_DUE\` (16) segments of lists owed at once; at either bound it waits before it reads on. Counts and
 bytes are written in the order they were asked for; the bytes of a buffer destroyed since are not, and a host whose
 device is lost moves the word on without them. The runtime answers every Direct3D 11 query, every Map of such a buffer,
-and every wait for the ring to be empty, by that word. These were added after version 0's words, and either side works with an older one: a host that does
+and every wait for the ring to be empty, by that word.
+
+A host that sends such a list to the GPU in parts may move the word into the list's record while it reads it: to the
+first word of one of the list's commands, once everything the commands before it ask is written. What a list asks early
+is then there before its last part has run. The runtime asks for a query by the place after its \`End\`'s commands in
+its batch's record, and for a Map that only reads by the place after the last copy that used the buffer; any other use
+of the buffer since, and a Map that writes, wait for the whole record (since 2026-12-25; a host that keeps the word at
+the ends of records answers as before, and so does a module that asks only for those).
+
+These were added after version 0's words, and either side works with an older one: a host that does
 not know the bit has written the counts when the tail moves, and leaves \`GPU_H_SETTLES\` at 0, by which the runtime goes by
 the tail; a module built before never sets the bit, and its counts are written before the tail moves. \`GPU_RESOURCE_READ_LATE\`
 came later still, by the same rule: a host that does not know it has written the bytes when the tail moves, and a module

@@ -9,6 +9,7 @@ import { READ_LATE } from './sent.js';
 import { timeOf } from './times.js';
 
 export const EXECUTE_LATE = 0x80000000;   // (GPU_EXECUTE_LATE, rt/d3d12_cmd.h)
+export const PART_DRAWS = 200;   // a late list is sent in parts of that many draws and more, where its targets change (backend.js; null.js)
 
 export class Counts {
   // ring: the reader (ring.js), which says how far guest memory is written; find(id): a resource; wrote(r, offset, bytes)

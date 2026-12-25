@@ -129,6 +129,24 @@ The graphics card is the limit on an M1. At 1920x1080:
 
 In play, after the first conversation, medium settings gave 8 to 13 frames a second.
 
+At 1280x720, medium settings, the upscaler off, standing where the save of the first camp puts the player:
+
+| | frames a second | a frame | the graphics card busy, a frame |
+|---|---|---|---|
+| answers when the whole frame has run | 16.0 | 62 ms | 42 ms |
+| answers part by part (2026-12-25) | 19.7 | 51 ms | 44 ms |
+
+With the view turned there: 15.7 and 18.5 frames a second, the card busy 46 and 48 ms. Both were measured in one run, the
+page switched between the two ways every 15 seconds, twice each.
+
+The card stood idle for a third of each frame. The game asks about 880 occlusion counts a frame, all in the first half of
+the frame's one long list of commands (108,500 words), and waits for last frame's counts before it draws the next frame.
+The page sent that list to the card in one piece: two copies of 1,796 bytes that the game reads back come early in it, and
+a list that had made such a copy was not sent in parts. And the runtime called a count there only once the whole list had
+run. Now such a list is sent in parts too, the page says after each part how far the answers are written, and the runtime
+asks for a count by its own place in the list ([ezengine.md](ezengine.md), "Queries, without waiting"). What is left
+is the card's own work: 44 to 48 ms a frame at this size.
+
 The first turn of the view in a browser that has not run the game stood still for 45 seconds: 160 shaders were translated and
 320 draws waited for theirs. With what the first run left in the browser, a run waited 8 seconds in all, 2.2 at the longest.
 
