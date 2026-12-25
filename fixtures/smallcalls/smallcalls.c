@@ -52,8 +52,10 @@ static void cursors(void) {
   SetCursor(b); SetCursor(blank); DestroyCursor(blank); SetCursorPos(100, 100); SetCursor(0);
   DestroyCursor(b);
   SetLastError(7777); r = CreateCursor(me, 0, 0, 0, 32, and, xor) != 0; e = GetLastError(); printf("CreateCursor 0 wide: %lld, error %lu\n", r, e);
-  SetLastError(7777); r = CreateCursor(me, 0, 0, 32, 32, NULL, xor) != 0; e = GetLastError(); printf("CreateCursor with no AND mask: %lld, error %lu\n", r, e);
-  SetLastError(7777); r = CreateCursor(me, 0, 0, 32, 32, and, NULL) != 0; e = GetLastError(); printf("CreateCursor with no XOR mask: %lld, error %lu\n", r, e);
+  SetLastError(7777); r = CreateCursor(me, 0, 0, 32, 0, and, xor) != 0; e = GetLastError(); printf("CreateCursor 0 high: %lld, error %lu\n", r, e);
+  SetLastError(7777); r = CreateCursor(me, 0, 0, -32, 32, and, xor) != 0; e = GetLastError(); printf("CreateCursor -32 wide: %lld, error %lu\n", r, e);
+  SetLastError(7777); r = DestroyIcon(0); e = GetLastError(); printf("DestroyIcon of 0: %lld, error %lu\n", r, e);
+  // (Windows reads the masks without a look: a null one ends the program there)
 }
 
 // ---- windows ----
@@ -122,6 +124,9 @@ static void prints(void) {
   W("%#x %x", 0, 0);
   W("[%#10x] [%-#10x] [%#.6x] [%-05d] [%8.4x]", 0xBEEF, 0xBEEF, 0xBEEF, 42, 0xBE);
   W("%ld %lu %lx %hd %hu", -7L, 7UL, 0xABCDL, 0x12345, 0x1FFFF);
+  W("%hi %hx %hX %#hx", 0x1FFFF, 0x12345, 0x1BEEF, 0x12345);
+  W("[%8.5d] [%08.5d] [%-8.5d] [%.5I64d]", -42, -42, -42, -42LL);
+  W("[%0#8x] [%0-5d] [%#08.6x] [%.0x]", 0xBEEF, 42, 0xBEEF, 0);
   W("%I64d %I64u %I64x %I32d", -5000000000LL, 10000000000ULL, 0x123456789ABCLL, -3);
   W("%lld", -5000000000LL);
   W("%Id", (INT_PTR)-6);
@@ -133,8 +138,10 @@ static void prints(void) {
   W("%c%c %C %hc %lc", L'a', L'\x0394', 'b', 'c', L'\x65e5');
   W("[%3c] [%-3c]", L'a', L'b');
   W("%s %S", (WCHAR *)NULL, (char *)NULL);
+  W("[%8s] [%-8hs] [%.3s]", (WCHAR *)NULL, (char *)NULL, (WCHAR *)NULL);
   W("100%% %");
   W("%k %d", 5);
+  W("%hhd|%wd|%ws|%I32u|%z", 0x12345, 0x12345, L"wide", -1);
   W("[%+d] [% d]", 5, 5);
   W("[%*d]", 5, 42);
   { WCHAR b[1100], big[1201]; for (int i = 0; i < 1200; i++) big[i] = L'a' + i % 26; big[1200] = 0;
