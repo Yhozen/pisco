@@ -13,7 +13,7 @@
 #            A few seconds
 #   steps    tests/steps.sh: tests/step.sh, which runs each step here: a script that breaks fails its step, also when
 #            its exit status is 0 (macOS's bash 3.2 does that) or when it goes on after the error
-#   build    pisco's unit tests; hello, threads, bench (cargo) and cxx, dll, switch (llvm-mingw), where tests/regress.sh looks for them;
+#   build    pisco's and the lifter's unit tests; hello, threads, bench (cargo) and cxx, dll, switch (llvm-mingw), where tests/regress.sh looks for them;
 #            the 32-bit apps: hello again for i686, and fixtures/x87; fixtures/crt64 (64-bit, its C from msvcrt.dll alone)
 #   layout   tests/layout.sh: the runtime's files are listed only by the bases, and every one is in some base
 #   gen      tests/gen.sh: `pisco gen` writes the bytes the three scripts it replaced wrote (taken from git): every
@@ -924,7 +924,7 @@ dllfixture() { # compiler, folder: fixtures/dll's exe, the DLL it ships, a plugi
 }
 build() {
   cargo build -q --release -p pisco-lifter -p pisco-shaders -p pisco || return 1
-  cargo test -q --release -p pisco > out/test-pisco-unit.log 2>&1 || { tail -20 out/test-pisco-unit.log; return 1; }   # pisco's own (the zip reader)
+  cargo test -q --release -p pisco -p pisco-lifter > out/test-pisco-unit.log 2>&1 || { tail -20 out/test-pisco-unit.log; return 1; }   # their own (the zip reader; what the lifter reads as code)
   for t in hello threads bench bench-native; do (cd "fixtures/$t" && cargo build -q --release) || return 1; done
   # one C++ runtime inside each image (-static): nothing but the app's own DLL is shipped beside it
   "$CXX" -O2 -static fixtures/cxx/eh.cpp -o fixtures/cxx/eh.exe || return 1
