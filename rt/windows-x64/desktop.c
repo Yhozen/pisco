@@ -107,6 +107,14 @@ IMP(user32, EnumDisplaySettingsW) {
   M32(d + 72) = 0x40000 | 0x80000 | 0x100000 | 0x400000; M32(d + 168) = 32; M32(d + 172) = SCREEN_W; M32(d + 176) = SCREEN_H; M32(d + 184) = 60;
   RET(1);
 }
+// The same with a DEVMODEA: size (+36), fields (+40), bits per pixel (+104), width (+108), height (+112), frequency (+120); 156 bytes
+IMP(user32, EnumDisplaySettingsA) {
+  u32 i = (u32)ARG(1); u64 d = ARG(2);
+  if (i != 0 && i < 0xFFFFFFFEu) { RET(0); return; }
+  memset((void *)GP(d), 0, 156); strcpy(GSTR(d), "PISCO WebGPU display"); M16(d + 36) = 156;
+  M32(d + 40) = 0x40000 | 0x80000 | 0x100000 | 0x400000; M32(d + 104) = 32; M32(d + 108) = SCREEN_W; M32(d + 112) = SCREEN_H; M32(d + 120) = 60;
+  RET(1);
+}
 IMP(user32, EnumDisplaySettingsExW) { imp_user32_EnumDisplaySettingsW(c); }
 // (DEVMODEW * or 0, flags) and (device, DEVMODEW * or 0, window, flags, parameter): DISP_CHANGE_SUCCESSFUL (0) for any
 // mode, and the display keeps its one mode (the canvas takes the frame's size). Windows answers a mode the display
@@ -141,8 +149,19 @@ static void cursor_clamp(void) {
   if (cursor_x < clip[0]) cursor_x = clip[0]; if (cursor_x >= clip[2]) cursor_x = clip[2] - 1;
   if (cursor_y < clip[1]) cursor_y = clip[1]; if (cursor_y >= clip[3]) cursor_y = clip[3] - 1;
 }
+// The pointer the page draws (rt/input.c's input_pointer): the cursor of SetCursor, over the window in front, while
+// the display count is 0 or more and no DirectInput mouse is exclusive. None until the program has set one: no
+// WM_SETCURSOR is sent, and a class's cursor is not looked at. (input_lock held)
+void rt_window_origin(u64 h, s32 *x, s32 *y);   // rt/gdk/window.c
+void rt_window_size(u64 h, u32 *w, u32 *ht);
+static u64 cursor_now, cursor_front;   // SetCursor's last; the window in front when the input was last delivered
+static void cursor_tell(void) {
+  s32 ox = 0, oy = 0; u32 w = 0, h = 0;
+  if (cursor_front) { rt_window_origin(cursor_front, &ox, &oy); rt_window_size(cursor_front, &w, &h); }
+  input_pointer(cursor_now && cursor_shown >= 0 && !input_mouse_exclusive, cursor_x - ox, cursor_y - oy, w, h);
+}
 void rt_window_cursor(s32 *x, s32 *y) { pthread_mutex_lock(&input_lock); *x = cursor_x; *y = cursor_y; pthread_mutex_unlock(&input_lock); }
-IMP(user32, ShowCursor) { RET((u32)(cursor_shown += ARG(0) ? 1 : -1)); }   // the display count
+IMP(user32, ShowCursor) { pthread_mutex_lock(&input_lock); s32 n = cursor_shown += ARG(0) ? 1 : -1; cursor_tell(); pthread_mutex_unlock(&input_lock); RET((u32)n); }   // the display count
 // (RECT * or 0): the rectangle, within the screen, the cursor is kept in; 0 frees it
 IMP(user32, ClipCursor) {
   pthread_mutex_lock(&input_lock);
@@ -156,7 +175,7 @@ IMP(user32, ClipCursor) {
 }
 IMP(user32, GetClipCursor) { if (!ARG(0)) { RET(0); return; } pthread_mutex_lock(&input_lock); for (int i = 0; i < 4; i++) M32(ARG(0) + 4 * i) = (u32)clip[i]; pthread_mutex_unlock(&input_lock); RET(1); }
 IMP(user32, SetCursorPos) {
-  pthread_mutex_lock(&input_lock); cursor_x = (s32)ARG(0); cursor_y = (s32)ARG(1); cursor_placed = 1; cursor_clamp(); pthread_mutex_unlock(&input_lock);
+  pthread_mutex_lock(&input_lock); cursor_x = (s32)ARG(0); cursor_y = (s32)ARG(1); cursor_placed = 1; cursor_clamp(); cursor_tell(); pthread_mutex_unlock(&input_lock);
   RET(1);
 }
 // (flags, dx, dy, wheel, extra): a program moves the mouse itself. A motion by (dx, dy) moves the cursor; it is not sent
@@ -167,7 +186,14 @@ IMP(user32, mouse_event) {
   if (flags & ~1u) { static u32 said; if (!(said & flags)) { said |= flags; rt_log("mouse_event: flags 0x%x are not done", flags); } return; }
   if (flags & 1) { pthread_mutex_lock(&input_lock); cursor_x += (s32)ARG(1); cursor_y += (s32)ARG(2); cursor_clamp(); pthread_mutex_unlock(&input_lock); }
 }
-IMP(user32, SetCursor) { RET(0); }
+IMP(user32, SetCursor) { // (cursor, 0 for none): the one before. The page draws an arrow for any
+  pthread_mutex_lock(&input_lock);
+  u64 was = cursor_now; cursor_now = ARG(0);
+  if (rt_trace && was != cursor_now) rt_log("SetCursor 0x%llx", (unsigned long long)cursor_now);
+  cursor_tell();
+  pthread_mutex_unlock(&input_lock);
+  RET(was);
+}
 // Physical and logical points are the same: the process sees the screen at 96 DPI, unscaled
 void imp_user32_GetCursorPos(Cpu *c); static int is_window(Cpu *c, u64 h);
 IMP(user32, GetPhysicalCursorPos) { imp_user32_GetCursorPos(c); }
@@ -178,8 +204,6 @@ IMP(user32, PhysicalToLogicalPoint) { RET(is_window(c, ARG(0))); }   // (window,
 // (RAWINPUT at 64-bit Windows' layout) sent as WM_INPUT (wParam RIM_INPUT, lParam the record's handle) to the window
 // that asked (hwndTarget) or the one in front; GetRawInputData reads it. The legacy messages (WM_KEYDOWN,
 // WM_MOUSEMOVE, ...) go to the window in front after it, unless the usage was registered with RIDEV_NOLEGACY. ----
-void rt_window_origin(u64 h, s32 *x, s32 *y);   // rt/gdk/window.c
-void rt_window_size(u64 h, u32 *w, u32 *ht);
 void rt_window_post(u64 hwnd, u32 msg, u64 wp, u64 lp);
 void rt_window_post_key(u64 hwnd, u32 msg, u64 wp, u64 lp, u32 ch);   // with the character TranslateMessage makes of it
 enum { RIDEV_REMOVE = 1, RIDEV_EXCLUDE = 0x10, RIDEV_PAGEONLY = 0x20, RIDEV_NOLEGACY = 0x30, RIDEV_MODE = 0x30 };
@@ -338,6 +362,7 @@ static void deliver(u64 fg) {
     }
     if (legacy) rt_window_post(fg, msg, wp, lp);
   }
+  cursor_front = fg; cursor_tell();
 }
 // The window in front (rt/gdk/window.c's GetForegroundWindow)
 void imp_user32_GetForegroundWindow(Cpu *c);
@@ -474,6 +499,7 @@ IMP(user32, MapVirtualKeyW) {
   default: RET(0); return;
   }
 }
+IMP(user32, MapVirtualKeyA) { imp_user32_MapVirtualKeyW(c); }   // (its characters are ASCII)
 // (virtual key, scan code, BYTE[256] key state, buffer, its size, flags): the character the key makes with that
 // state's Shift, Ctrl and Caps Lock (a US keyboard: no dead keys); 1 when there is one, else 0. A key going up (the
 // scan code's 0x8000) makes none.
@@ -562,6 +588,7 @@ IMP(user32, RemovePropW) { // the value it had, and the property gone
 }
 // (procedure, window, message, wParam, lParam): the procedure called as the window's would be
 IMP(user32, CallWindowProcW) { RET(ARG(0) ? rt_guest_call(c, ARG(0), ARG(1), ARG(2), ARG(3), ARG(4)) : 0); }
+IMP(user32, CallWindowProcA) { RET(ARG(0) ? rt_guest_call(c, ARG(0), ARG(1), ARG(2), ARG(3), ARG(4)) : 0); }
 // Messages registered by name: each name its own number from 0xC000 up, the same for every call
 static char *message_names[256]; static u32 message_count;
 static u32 register_message(Cpu *c, char *name) {
@@ -587,6 +614,7 @@ IMP(user32, PtInRect) {
   RET(r && x >= (s32)M32(r) && x < (s32)M32(r + 8) && y >= (s32)M32(r + 4) && y < (s32)M32(r + 12));
 }
 // (RECT *out, RECT *a, RECT *b): the rectangle both cover, or an empty one (all zero) and FALSE when they share none
+IMP(user32, SetRect) { u64 r = ARG(0); if (!r) { RET(0); return; } for (int i = 0; i < 4; i++) M32(r + 4 * i) = (u32)ARG(1 + i); RET(1); }   // (RECT *, left, top, right, bottom)
 IMP(user32, IntersectRect) {
   u64 o = ARG(0), a = ARG(1), b = ARG(2); if (!o || !a || !b) { RET(0); return; }
   s32 r[4];
@@ -866,6 +894,7 @@ IMP(kernel32, GetSystemTimes) {
   RET(1);
 }
 IMP(kernel32, SetConsoleTextAttribute) { RET(1); }
+IMP(kernel32, GetConsoleCP) { RET(65001); }   // as GetConsoleOutputCP (rt/files.c)
 IMP(kernel32, SetConsoleCtrlHandler) { RET(1); }
 IMP(kernel32, AttachConsole) { SET_LAST_ERROR(6); RET(0); }   // there is no parent console
 // (buffer, &size): the user, "player" (the base's C:\Users\player); the size with the zero
@@ -1096,6 +1125,7 @@ IMP(kernel32, FreeEnvironmentStringsW) { free((void *)GP(ARG(0))); RET(1); }
 IMP(kernel32, GetEnvironmentStrings) { RET((uptr)calloc(1, 4)); }
 IMP(kernel32, FreeEnvironmentStringsA) { free((void *)GP(ARG(0))); RET(1); }
 IMP(kernel32, SetEnvironmentVariableW) { RET(1); }   // accepted, not kept
+IMP(kernel32, SetEnvironmentVariableA) { RET(1); }
 IMP(kernel32, SetHandleInformation) { RET(1); }
 IMP(kernel32, ReadConsoleW) { SET_LAST_ERROR(6); RET(0); }   // there is no console to read
 IMP(kernel32, FreeLibraryAndExitThread) { rt_thread_exit(c, (u32)ARG(1)); }   // the library stays

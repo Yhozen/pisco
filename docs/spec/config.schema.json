@@ -27,7 +27,9 @@
         "exe": { "type": "string" },
         "args": { "type": "array", "items": { "type": "string" } },
         "display": { "type": ["string", "null"], "pattern": "^[0-9]+x[0-9]+(@[0-9]+)?$" },
-        "pipeline_wait": { "type": ["integer", "null"], "minimum": 0, "maximum": 1000 }
+        "pipeline_wait": { "type": ["integer", "null"], "minimum": 0, "maximum": 1000 },
+        "cwd": { "type": "string", "pattern": "^C:\\\\" },
+        "steam_app": { "type": "integer", "minimum": 1, "maximum": 4294967295 }
       }
     },
     "libraries": { "type": "array", "items": { "type": "string" } },
@@ -57,7 +59,8 @@
       "properties": {
         "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
         "extract": { "enum": ["innosetup", "zip", "wise", "installshield-setup", "file", "folder"] },
-        "added": { "type": "array", "items": { "type": "string" } }
+        "added": { "type": "array", "items": { "type": "string" } },
+        "inputs": { "type": "object", "additionalProperties": { "type": "string", "pattern": "^[0-9a-f]{64}$" } }
       }
     },
     "guest": {

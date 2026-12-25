@@ -1,4 +1,4 @@
-stays: 4 frames: 4560 writes with UpdateSubresource, 4608 draws
+stays: 4 frames: 4816 writes with UpdateSubresource, 4864 draws
 stays: gpu row 0: 64 of 64 right
 stays: gpu row 1: 64 of 64 right
 stays: gpu row 2: 64 of 64 right
@@ -17,4 +17,5 @@ stays: gpu row 14: 64 of 64 right
 stays: gpu row 15: 64 of 64 right
 stays: gpu row 16: 64 of 64 right
 stays: gpu row 17: 64 of 64 right
+stays: gpu row 18: 64 of 64 right
 stays: done

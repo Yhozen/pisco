@@ -212,6 +212,7 @@ void start(void) {   // (the entry point: build.sh)
 
   draw_part();
   arb();
+  state();
   textures();
   records(mistake);
 

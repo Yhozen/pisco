@@ -27,6 +27,15 @@ IMP(winmm, midiOutShortMsg) { RET(MMSYSERR_BADDEVICEID); }
 IMP(winmm, midiOutLongMsg) { RET(MMSYSERR_BADDEVICEID); }
 IMP(winmm, midiOutPrepareHeader) { RET(MMSYSERR_BADDEVICEID); }
 IMP(winmm, midiOutUnprepareHeader) { RET(MMSYSERR_BADDEVICEID); }
+// (a MIDI stream: events with their times, played by the device)
+IMP(winmm, midiStreamOpen) { if (ARG(0)) MP(ARG(0)) = 0; RET(MMSYSERR_BADDEVICEID); }   // (&stream, &device, 1, callback, its value, flags)
+IMP(winmm, midiStreamClose) { RET(MMSYSERR_INVALHANDLE); }   // no stream was ever given out
+IMP(winmm, midiStreamOut) { RET(MMSYSERR_INVALHANDLE); }
+IMP(winmm, midiStreamPause) { RET(MMSYSERR_INVALHANDLE); }
+IMP(winmm, midiStreamPosition) { RET(MMSYSERR_INVALHANDLE); }
+IMP(winmm, midiStreamProperty) { RET(MMSYSERR_INVALHANDLE); }
+IMP(winmm, midiStreamRestart) { RET(MMSYSERR_INVALHANDLE); }
+IMP(winmm, midiStreamStop) { RET(MMSYSERR_INVALHANDLE); }
 IMP(winmm, auxGetNumDevs) { RET(0); }
 IMP(winmm, auxGetDevCapsA) { RET(MMSYSERR_BADDEVICEID); }
 IMP(winmm, auxGetVolume) { RET(MMSYSERR_BADDEVICEID); }

@@ -1,0 +1,11 @@
+steam_appid.txt beside the program: there
+before: user 0, SteamUser() NULL
+SteamAPI_Init: 0 ""
+user 1; the six interfaces: 1; SteamUser() again the same: 1, looked up 1 time(s)
+SteamUtils() for the user: the same object: 1, for another user: NULL; SteamUser() for no user: NULL, for another: NULL
+signed in to Steam's servers: 0; the user's id: 0, returned in place: 1
+achievement: 0; its progress: 0; stat set: 0, read: 0 (7); stored: 0
+cloud for the account: 0, for the app: 0; written: 0, there: 0, its size: 0, read: 0 (abc), removed: 0
+the overlay and the callbacks: nothing
+started again while started: 0
+after: user 0, SteamUser() NULL

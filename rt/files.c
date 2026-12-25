@@ -360,6 +360,31 @@ IMP(kernel32, FindNextFileA) {
 }
 IMP(kernel32, FindClose) { Object *o = rt_handle_get(ARG(0)); if (o && o->view) { Find *f = (Find *)GP(o->view); free(f->e); free(f); o->view = 0; } rt_handle_close(ARG(0)); RET(1); }
 
+// ---- the C runtime's: _findfirst64i32(spec, info), _findnext64i32(handle, info), _findclose(handle) ----
+// _finddata64i32_t: attrib (_A_NORMAL 0, _A_SUBDIR 0x10), the times of its making, last use and last write as time_t at
+// +8, +16 and +24, its size in 32 bits at +32, its name at +36 (260). -1 and ENOENT when there is none (left)
+static void fill_c(u64 b, const Entry *e) {
+  u64 t = ((e->time ? e->time : FT) - 116444736000000000ull) / 10000000;
+  memset((void *)GP(b), 0, 36 + 260);
+  M32(b) = e->dir ? ATTR_DIR : 0; M64(b + 8) = t; M64(b + 16) = t; M64(b + 24) = t; M32(b + 32) = (u32)e->size;
+  strncpy(GSTR(b + 36), e->name, 259);
+}
+IMP(msvcrt, _findfirst64i32) {
+  void *w = malloc(592); u64 h = find_first(c, GSTR(ARG(0)), (uptr)w); free(w);
+  if (h == INVALID) { M32(THREAD(c)->teb + TEB_ERRNO) = 2; RET(-1); return; }
+  Find *f = (Find *)GP(rt_handle_get(h)->view); fill_c(ARG(1), &f->e[0]); RET(h);
+}
+IMP(msvcrt, _findnext64i32) {
+  Object *o = rt_handle_get(ARG(0)); Find *f = o ? (Find *)GP(o->view) : 0;
+  if (!f || f->at >= f->n) { M32(THREAD(c)->teb + TEB_ERRNO) = f ? 2 : 22; RET(-1); return; }
+  fill_c(ARG(1), &f->e[f->at++]); RET(0);
+}
+IMP(msvcrt, _findclose) {
+  Object *o = rt_handle_get(ARG(0));
+  if (!o || !o->view) { M32(THREAD(c)->teb + TEB_ERRNO) = 22; RET(-1); return; }
+  Find *f = (Find *)GP(o->view); free(f->e); free(f); o->view = 0; rt_handle_close(ARG(0)); RET(0);
+}
+
 // ---- ntdll's file calls (Rust's standard library uses them for synchronous I/O) ----
 // (FileHandle, Event, ApcRoutine, ApcContext, IoStatusBlock*, Buffer, Length, ByteOffset*, Key)
 static void io_status(u64 iosb, u32 status, u64 n) { if (iosb) { M64(iosb) = status; M64(iosb + 8) = n; } }

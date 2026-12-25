@@ -139,6 +139,9 @@ void glsl(int mistake) {
 
   // equations, on 204080: 102030 taken from it; 204080 taken from 6060a0; the greater of it and 303030; the lesser.
   // Then the colour by (1, 0) and the alpha by (0, 1): the colour drawn, 102030
+  // First, what glPushAttrib(GL_COLOR_BUFFER_BIT) keeps of them: an equation and the alpha's function
+  GLint kept[2] = {0};
+  glPushAttrib(GL_COLOR_BUFFER_BIT); blend_equation(0x8008); blend_separate(GL_ONE, GL_ZERO, GL_ZERO, GL_ONE); glPopAttrib(); glGetIntegerv(0x8009, &kept[0]); glGetIntegerv(0x80CA, &kept[1]);   // GL_BLEND_EQUATION, GL_BLEND_DST_ALPHA
   clear(); use_program(0); glEnable(GL_BLEND); glBlendFunc(GL_ONE, GL_ONE);
   blend_equation(0x800B); glColor3ub(0x10, 0x20, 0x30); quad(0, 0, 16, 16);     // GL_FUNC_REVERSE_SUBTRACT
   blend_equation(0x800A); glColor3ub(0x60, 0x60, 0xA0); quad(16, 0, 32, 16);    // GL_FUNC_SUBTRACT
@@ -146,7 +149,7 @@ void glsl(int mistake) {
   blend_equation(0x8008); quad(32, 0, 48, 16); blend_equation(0x8007); quad(48, 0, 64, 16);   // GL_MAX, GL_MIN
   blend_equation(0x8006); blend_separate(GL_ONE, GL_ZERO, GL_ZERO, GL_ONE); glColor4ub(0x10, 0x20, 0x30, 0x40); quad(64, 0, 80, 16);
   glDisable(GL_BLEND); glBlendFunc(GL_ONE, GL_ZERO); glColor4ub(255, 255, 255, 255);
-  sprintf(line, "opengl: equations %06x %06x %06x %06x, two functions %06x %02x\n", px(8, 8), px(24, 8), px(40, 8), px(56, 8), px(72, 8), alpha(72, 8)); out(line);
+  sprintf(line, "opengl: equations %06x %06x %06x %06x, two functions %06x %02x, kept %04x %x\n", px(8, 8), px(24, 8), px(40, 8), px(56, 8), px(72, 8), alpha(72, 8), (unsigned)kept[0], (unsigned)kept[1]); out(line);
 
   // levels: 40 40 80 80 is 60 in the middle, on a quarter of the texture's size
   static const unsigned char gray[12] = {0x40, 0x40, 0x40, 0x40, 0x40, 0x40, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80};
