@@ -157,7 +157,8 @@ fn run(root: &Path, a: &Args) -> R<()> {
     let asks = kit::asks_steam(&img.config);
     if asks { kit::only_own(root)?; }
     let (mut cmd, host) = kit::host(root, script)?;
-    if asks { kit::plain(&mut cmd); }
+    // (a page of the headless Chrome's never asks Steam: tools/run-chrome.mjs keeps its options)
+    if asks && !a.flag("chrome") { kit::plain(&mut cmd); }
     cmd.arg(&image).args(&a.rest);
     if let Some(s) = a.get("session") { cmd.env("SW_SESSION", s); }
     if let Some(s) = saves { std::fs::create_dir_all(&s).map_err(|e| format!("{}: {e}", s.display()))?; cmd.env("SW_SAVES", s); }
@@ -189,7 +190,7 @@ fn open(root: &Path, a: &Args) -> R<()> {
     kit::require(root)?;
     let image = store::resolve_image(what)?;
     let img = oci::open(&image)?;
-    if kit::asks_steam(&img.config) { kit::only_own(root)?; }
+    if kit::asks_steam(&img.config) { kit::only_own_pages(root)?; }
     let image = image.canonicalize().map_err(|e| format!("{}: {e}", image.display()))?;
     let name = img.config["name"].as_str().unwrap_or("app").to_string();
     let installed = store::home().join("apps").canonicalize().is_ok_and(|apps| image.starts_with(apps));

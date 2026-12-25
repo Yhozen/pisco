@@ -41,8 +41,7 @@ pub fn asks_steam(config: &serde_json::Value) -> bool { !config["run"]["steam_ap
 /// Such an app runs with the hosts and pages this program came with, and no others: it is they who tell the app what
 /// Steam said. So the files SW_ROOT or the current folder names, and a host PISCO_HOST names, do not run it
 pub fn only_own(root: &Path) -> R<()> {
-    let real = |p: &Path| p.canonicalize().ok();
-    let refuse = |what: &str| Err(format!("this app asks Steam at its start, so it runs only with the files this pisco came with: {what}"));
+    let refuse = |what: &str| Err(format!("{OWN}: {what}"));
     let Some(own) = own_root() else { return refuse("this program is in no checkout and no kit (run the one packaging/install.sh installs)") };
     if real(&own) != real(root) { return refuse(&format!("they are in {}, not in {} (SW_ROOT)", own.display(), root.display())); }
     match std::env::var_os("PISCO_HOST").filter(|v| !v.is_empty() && v != "node") {
@@ -50,12 +49,26 @@ pub fn only_own(root: &Path) -> R<()> {
         _ => Ok(()),
     }
 }
-/// And without the variables that put code into another program: the loader's, Node's and Bun's (BUN_BE_BUN is host()'s own)
-pub fn plain(cmd: &mut Command) {
-    for (k, _) in std::env::vars_os() {
-        let n = k.to_string_lossy();
-        if n != "BUN_BE_BUN" && ["LD_", "DYLD_", "NODE_", "BUN_"].iter().any(|p| n.starts_with(p)) { cmd.env_remove(&k); }
+const OWN: &str = "this app asks Steam at its start, so it runs only with the files this pisco came with";
+fn real(p: &Path) -> Option<PathBuf> { p.canonicalize().ok() }
+/// The same for a server of such an app: every page of its address may read the image and stand in for the player, so
+/// it has no pages of another's, which PISCO_LAUNCHER and PISCO_STORE_PAGES may name
+pub fn only_own_pages(root: &Path) -> R<()> {
+    only_own(root)?;
+    for (k, own) in [("PISCO_LAUNCHER", own_launcher(root)), ("PISCO_STORE_PAGES", own_store_pages(root))] {
+        let Some(d) = std::env::var_os(k).map(PathBuf::from) else { continue };
+        if real(&d).is_none() || real(&d) != real(&own) { return Err(format!("{OWN}: {k} names other pages, {}", d.display())); }
     }
+    Ok(())
+}
+/// And its host (web/run-node.mjs) gets the variables it reads and what any program needs, no others: many put code into
+/// a program (LD_PRELOAD, NODE_OPTIONS, OPENSSL_CONF, PISCO_NPM), and a list of those would never be whole
+pub fn plain(cmd: &mut Command) {
+    for (k, _) in std::env::vars_os() { if !k.to_str().is_some_and(is_plain) { cmd.env_remove(&k); } }
+}
+fn is_plain(k: &str) -> bool {
+    // (SW_*: the runtime's and the host's, docs/spec/host.md; none names code. BUN_BE_BUN is host()'s own)
+    k.starts_with("SW_") || k.starts_with("LC_") || ["HOME", "PATH", "PWD", "TMPDIR", "TERM", "LANG", "TZ", "NO_COLOR", "FORCE_COLOR", "PISCO_STACK_MB", "BUN_BE_BUN"].contains(&k)
 }
 /// What a command that builds or runs needs: a checkout or a kit at `root`
 pub fn require(root: &Path) -> R<()> {
@@ -195,9 +208,10 @@ pub const LAUNCHER: &str = "launcher";
 /// Where the launcher's pages are: PISCO_LAUNCHER (a folder, as the launcher's app gives its own), else a kit's
 /// launcher/, else in a checkout cloud/apps/launcher/dist (pnpm --filter @pisco-cloud/launcher build in cloud/)
 pub fn launcher(root: &Path) -> Option<PathBuf> {
-    let d = match std::env::var_os("PISCO_LAUNCHER") { Some(d) => PathBuf::from(d), None if is_checkout(root) => root.join("cloud/apps/launcher/dist"), None => root.join(LAUNCHER) };
+    let d = std::env::var_os("PISCO_LAUNCHER").map(PathBuf::from).unwrap_or_else(|| own_launcher(root));
     d.join("index.html").is_file().then_some(d)
 }
+fn own_launcher(root: &Path) -> PathBuf { root.join(if is_checkout(root) { "cloud/apps/launcher/dist" } else { LAUNCHER }) }
 /// The store's built pages in a kit (made with pisco kit --store), served at the addresses that are not pisco's own
 /// roots (docs/spec/local.md)
 pub const STORE: &str = "store";
@@ -205,9 +219,10 @@ pub const STORE: &str = "store";
 /// checkout cloud/apps/store/dist (pnpm --filter @pisco-cloud/store build in cloud/), else a kit's store/. None when
 /// that folder has no index.html
 pub fn store_pages(root: &Path) -> Option<PathBuf> {
-    let d = match std::env::var_os("PISCO_STORE_PAGES") { Some(d) => PathBuf::from(d), None if is_checkout(root) => root.join("cloud/apps/store/dist"), None => root.join(STORE) };
+    let d = std::env::var_os("PISCO_STORE_PAGES").map(PathBuf::from).unwrap_or_else(|| own_store_pages(root));
     d.join("index.html").is_file().then_some(d)
 }
+fn own_store_pages(root: &Path) -> PathBuf { root.join(if is_checkout(root) { "cloud/apps/store/dist" } else { STORE }) }
 /// The experimental run host in a kit (made with pisco kit --host)
 pub const HOST: &str = "bin/pisco-host";
 /// The program that runs one of the kit's Node scripts (web/run-node.mjs: an image; tools/run-chrome.mjs, ...), and

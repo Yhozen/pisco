@@ -31,7 +31,7 @@ installed on this computer, so that the store's pages and the player are of one 
 | `/launcher/` | the launcher's built pages ([launcher/README.md](../../launcher/README.md)), when this `pisco` has them (`PISCO_LAUNCHER`, a kit made with `--launcher`, or a checkout's `cloud/apps/launcher/dist`; else `404`). An address below it with no file is its `index.html` (the page reads the address), except a name with a dot, which is `404` |
 | `/`, and every address below no other root here (`/v1/`, `/play/`, `/images/`, `/files/`, `/launcher/`, `/catalogue/`, `/media/`) | the store's built pages ([cloud/apps/store](../../cloud/apps/store/AGENTS.md)), when this `pisco` has them (`PISCO_STORE_PAGES`, a checkout's `cloud/apps/store/dist`, or a kit made with `--store`); else `/` is a line of text and the rest `404`. The addresses are the site's: `/` is `index.html`, an address whose last segment has no dot is that `.html` (`/apps/doom` is `apps/doom.html`, `/library` is `library.html`), one with a dot is that file (`/assets/index-1a2b.js`); the query is not part of it. A segment is `[A-Za-z0-9][A-Za-z0-9._~+-]*`, or the answer is `404`. A page that is not there is the store's `404.html` with status `404`; a file that is not there is `404`. Files under `assets/` are `Cache-Control: public, max-age=31536000, immutable` (named by their content), the rest `no-cache` |
 | `/catalogue/index.json` | the catalogue as this `pisco` reads it (the same as `GET /v1/catalogue`), for the store's pages, which read it from their own origin as on the web |
-| `/media/<app>/<version>/<name>` | a picture or a recording of the catalogue (its `media`), fetched once from the store's site (`PISCO_STORE`) and kept in the cache; `404` when the site has not it |
+| `/media/<app>/<version>/<name>` | a picture or a recording of the catalogue (its `media`), fetched once from the store's site (`PISCO_STORE`) and kept in the cache; `404` when the site has not it. Opened as a page it is no page of this origin (`Content-Security-Policy: sandbox`) |
 
 `drive.json` and the files are made from the image's layers when first asked for, the same bytes as
 `tools/web-export.mjs` writes. Blobs and files are `Cache-Control: public, max-age=31536000, immutable` and answer
@@ -110,7 +110,8 @@ when the account may not play the app.
   and `why` says what is known.
 - It ends itself after 15 s, and the server ends it after 20. It is asked one question at a time.
 - App 480, Valve's example, is always a no: every account has it.
-- A server whose pages are not those its `pisco` came with (`SW_ROOT`) answers no, and does not serve the image (`403`).
+- A server with pages its `pisco` did not come with (`SW_ROOT`; `PISCO_LAUNCHER` and `PISCO_STORE_PAGES`, unless they name
+  its own) answers no, and does not serve the image (`403`): a page of the same address could stand in for the player.
 - Nothing is kept, and the request names no app: a request with a body is refused (`400`).
 - It never starts Steam, reads no login or cookie, and prints nothing of the account. Steam's own library talks to
   Steam's own client on the computer; PISCO sends nothing to Steam's servers.

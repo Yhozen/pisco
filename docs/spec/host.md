@@ -56,8 +56,9 @@ that question to the one who can answer it: the Steam client running on the same
 A host that knows no Steam answers 0. `pisco run`'s hosts start `pisco-steam` ([web/steam-node.mjs](../../web/steam-node.mjs));
 `pisco open`'s page asks the local server, which starts it ([local.md](local.md#steams-answer)). A host tells the app
 what Steam said, so `pisco` runs and serves such an image with the hosts and pages it came with, and refuses when
-`SW_ROOT`, `PISCO_HOST` or the current folder names others. It starts the host without the variables that put code into a
-program (`LD_*`, `DYLD_*`, `NODE_*`, `BUN_*`). Why it is so, and what it cannot prevent:
+`SW_ROOT`, `PISCO_HOST`, `PISCO_LAUNCHER`, `PISCO_STORE_PAGES` or the current folder names others. The Node host gets the
+`SW_*` variables and the few any program needs (`HOME`, `PATH`, `LANG`, ...), and no others: many put code into a program
+(`LD_PRELOAD`, `NODE_OPTIONS`, `PISCO_NPM`). `PATH` still says which `node` runs. Why it is so, and what it cannot prevent:
 [research/steam.md](../research/steam.md#a-game-that-asks-steam).
 
 ## `host` functions

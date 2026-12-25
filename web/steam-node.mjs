@@ -4,8 +4,8 @@
 // this only finds that program and reads what it says. A yes is its exact last line for this app together with exit code
 // 0. No program, a refusal, an error, a crash and no reply are all a no. Nothing is kept, and nothing sets the answer:
 // the program is looked for in fixed places beside this file, and no variable or option names another. It gets an empty
-// environment, so none of the caller's puts code into it; and pisco starts a host for such an app without Node's and the
-// loader's variables, and no other host than its own (crates/pisco/src/kit.rs only_own, plain).
+// environment, so none of the caller's puts code into it; and pisco gives a host of such an app a short list of variables
+// (none that names code), and runs no other host than its own (crates/pisco/src/kit.rs only_own, plain).
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url';
 

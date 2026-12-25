@@ -265,7 +265,7 @@ impl Server {
                 match config.as_ref().map(|c| c["run"]["steam_app"].as_u64().and_then(|a| u32::try_from(a).ok())) {
                     None => error(w, 404, &format!("{name}: not installed"))?,
                     Some(None) => error(w, 404, &format!("{name}: it does not ask Steam (no run.steam_app in its config)"))?,
-                    Some(Some(app)) => { let r = kit::only_own(&self.root).and_then(|()| crate::steam::accepted(app)); send_json(w, 200, &json!({ "app": app, "accepted": r.is_ok(), "why": r.err() }))? }
+                    Some(Some(app)) => { let r = kit::only_own_pages(&self.root).and_then(|()| crate::steam::accepted(app)); send_json(w, 200, &json!({ "app": app, "accepted": r.is_ok(), "why": r.err() }))? }
                 }
             }
             ("GET", ["space"]) => send_json(w, 200, &space(&self.root))?,
@@ -666,14 +666,14 @@ impl Server {
             // reads them as it does on the web
             ["catalogue", "index.json"] => match self.catalogue() { Ok(c) => self.document(req, w, "index.json", serde_json::to_vec(&c).unwrap_or_default())?, Err(e) => error(w, 502, &e)? },
             ["media", rest @ ..] if !rest.is_empty() && rest.iter().all(|p| segment(p)) => match self.media(&rest.join("/")) {
-                Ok(f) => { let len = std::fs::metadata(&f).map(|m| m.len()).unwrap_or(0); self.ranged(req, w, &f, 0, len, crate::web::content_type(rest.last().copied().unwrap_or("")), "no-cache")?; }
+                Ok(f) => { let len = std::fs::metadata(&f).map(|m| m.len()).unwrap_or(0); self.ranged(req, w, &f, 0, len, crate::web::content_type(rest.last().copied().unwrap_or("")), "no-cache", ALONE)?; }
                 Err(e) => error(w, 404, &e)?,
             },
             ["images", app, iv, rest @ ..] => {
                 let Some(dir) = self.image_of(app).filter(|_| *iv == v) else { error(w, 404, &format!("no image of {app} for pisco {iv} here (pisco {v}; pisco list)"))?; return Ok(true) };
                 let img = match oci::open(&dir) { Ok(i) => i, Err(e) => { error(w, 500, &e)?; return Ok(true) } };
                 // (an app that asks Steam: not with another PISCO's page, which would tell it what Steam said)
-                if let Err(e) = if kit::asks_steam(&img.config) { kit::only_own(&self.root) } else { Ok(()) } { error(w, 403, &format!("{app}: {e}"))?; return Ok(true); }
+                if let Err(e) = if kit::asks_steam(&img.config) { kit::only_own_pages(&self.root) } else { Ok(()) } { error(w, 403, &format!("{app}: {e}"))?; return Ok(true); }
                 if img.config["abi"] != oci::ABI { error(w, 404, &format!("{app}: built for the host interface {}, and this page is for {}", img.config["abi"], oci::ABI))?; return Ok(true); }
                 match rest {
                     ["index.json"] => match std::fs::read(dir.join("index.json")) { Ok(b) => self.document(req, w, "index.json", b)?, Err(e) => error(w, 500, &e.to_string())? },
@@ -685,13 +685,13 @@ impl Server {
                         if !ok.iter().any(|x| x.trim_start_matches("sha256:") == *d) { error(w, 404, "not a blob of this image served here (its file layers are its files: drive.json)")?; return Ok(true); }
                         let f = dir.join("blobs/sha256").join(d);
                         let len = std::fs::metadata(&f).map(|m| m.len()).unwrap_or(0);
-                        self.ranged(req, w, &f, 0, len, sniff(&f, 0, len), immutable)?;
+                        self.ranged(req, w, &f, 0, len, sniff(&f, 0, len), immutable, &[])?;
                     }
                     _ => error(w, 404, "not found")?,
                 }
             }
             ["files", "sha256", hex] if hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) => match self.file(hex) {
-                Some(p) => self.ranged(req, w, &p.blob, p.offset, p.size, sniff(&p.blob, p.offset, p.size), immutable)?,
+                Some(p) => self.ranged(req, w, &p.blob, p.offset, p.size, sniff(&p.blob, p.offset, p.size), immutable, &[])?,
                 None => error(w, 404, "no file of that sha256 in the images here")?,
             },
             _ => error(w, 404, "not found")?,
@@ -743,9 +743,11 @@ impl Server {
         respond(w, status, &h, &body)
     }
     /// Bytes of a file (all, or a Range of them), read from where they are, in pieces
-    fn ranged(&self, req: &Req, w: &mut TcpStream, f: &Path, offset: u64, size: u64, ctype: &str, cache: &str) -> std::io::Result<()> {
+    #[allow(clippy::too_many_arguments)]
+    fn ranged(&self, req: &Req, w: &mut TcpStream, f: &Path, offset: u64, size: u64, ctype: &str, cache: &str, more: &[(&'static str, &str)]) -> std::io::Result<()> {
         use std::io::{Seek, SeekFrom};
         let mut h: Vec<(&str, String)> = vec![("Content-Type", ctype.into()), ("Cache-Control", cache.into()), ("Accept-Ranges", "bytes".into())];
+        h.extend(more.iter().map(|(k, v)| (*k, v.to_string())));
         // a file named by its hash: the hash as its validator. Without one a browser keeps no range it was sent
         let tag = cache.ends_with("immutable").then(|| format!("\"{}\"", req.path.rsplit('/').next().unwrap_or("")));
         if let Some(t) = &tag { h.push(("ETag", t.clone())); }
@@ -772,6 +774,8 @@ fn sniff(f: &Path, offset: u64, size: u64) -> &'static str {
     let read = size >= 4 && std::fs::File::open(f).and_then(|mut file| { file.seek(SeekFrom::Start(offset))?; file.read_exact(&mut magic) }).is_ok();
     if read && magic == *b"\0asm" { "application/wasm" } else { "application/octet-stream" }
 }
+/// A file of the catalogue opened as a page of its own is no page of this origin: it runs nothing and reads nothing here
+const ALONE: &[(&str, &str)] = &[("Content-Security-Policy", "sandbox"), ("X-Content-Type-Options", "nosniff")];
 /// pisco's own roots: what is not below one of them is the store's, when this pisco has its pages
 const ROOTS: &[&str] = &["v1", "play", "images", "files", "net", "launcher", "catalogue", "media"];
 /// A segment of an address the site's Worker takes (cloud/apps/site/src/paths.ts): no `..`, no empty one, no `\`
