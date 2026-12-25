@@ -839,7 +839,8 @@ fn lift(t: &Tools, r: &Recipe, exe: &Path, ex: &Extracted, cache: &Path, run: &d
     let out = cache.join("lift").join(&key);
     let time = Instant::now();
     let program = json!({ "program": exe.file_name().unwrap_or_default().to_string_lossy() });
-    let flags_of = |bits: u32, os: &str| cflags(t, cache, &r.opt, bits, os);
+    // (no switch becomes a table of its answers: guest addresses in one are 0 after the link, tools/build-app.sh says why)
+    let flags_of = |bits: u32, os: &str| { let mut f = cflags(t, cache, &r.opt, bits, os); f.extend(["-mllvm", "-switch-to-lookup=false"].map(String::from)); f };
     let tmp = tmp_name(&out);
     if out.join("ok").is_file() {
         // the objects were compiled with these flags: when they change (they are not in the key), compiled again, as
