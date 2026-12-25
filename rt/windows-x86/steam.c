@@ -48,7 +48,7 @@ static const Method stats[] = {{"GetStat", 1, 8}, {"SetStat", 3, 8}, {"SetAchiev
 static const Method storage[] = {{"FileWrite", 0, 12}, {"FileRead", 1, 12}, {"FileDelete", 6, 4}, {"FileExists", 13, 4}, {"GetFileSize", 15, 4}, {"IsCloudEnabledForAccount", 21, 0}, {"IsCloudEnabledForApp", 22, 0}};
 static const Method utils[] = {{"SetOverlayNotificationPosition", 10, 4}};
 // the SDKs of 2014 and 2015: the same methods at other places, and a web page of the overlay without its mode
-static const Method friends014[] = {{"ActivateGameOverlay", 22, 4}, {"ActivateGameOverlayToWebPage014", 24, 4}};
+static const Method friends014[] = {{"GetPersonaName", 0, 0}, {"GetFriendPersonaName", 7, 8}, {"ActivateGameOverlay", 22, 4}, {"ActivateGameOverlayToWebPage014", 24, 4}};
 static const Method friends015[] = {{"GetFriendPersonaName", 7, 8}, {"ActivateGameOverlayToUser", 29, 12}};
 static const Method stats011[] = {{"GetStat", 2, 8}, {"SetStat", 4, 8}, {"GetAchievement", 6, 8}, {"SetAchievement", 7, 4}, {"StoreStats", 10, 0}, {"IndicateAchievementProgress", 13, 12},
   {"FindOrCreateLeaderboard", 22, 12}, {"FindLeaderboard", 23, 4}, {"GetLeaderboardEntryCount", 25, 8}, {"DownloadLeaderboardEntries", 28, 20},
@@ -221,8 +221,10 @@ IMP(steam_api, ISteamFriends_ActivateGameOverlay) {}
 IMP(steam_api, ISteamFriends_ActivateGameOverlayToWebPage) {}
 IMP(steam_api, ISteamFriends_ActivateGameOverlayToWebPage014) {}
 IMP(steam_api, ISteamFriends_ActivateGameOverlayToUser) {}
-// (CSteamID): never NULL; the empty name of somebody not known
-IMP(steam_api, ISteamFriends_GetFriendPersonaName) { static char none[1]; RET((u32)(uptr)none); }
+// The player's name, and a friend's (CSteamID): never NULL; the empty name of somebody not known
+static char no_name[1];
+IMP(steam_api, ISteamFriends_GetPersonaName) { RET((u32)(uptr)no_name); }
+IMP(steam_api, ISteamFriends_GetFriendPersonaName) { RET((u32)(uptr)no_name); }
 IMP(steam_api, ISteamUtils_SetOverlayNotificationPosition) {}
 
 // ---- ISteamUserStats: false, the call failed ----

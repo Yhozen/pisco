@@ -37,6 +37,11 @@ static char line[1200], err[1024];
 #define P(...) do { DWORD n_; sprintf(line, __VA_ARGS__); WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), line, lstrlenA(line), &n_, 0); } while (0)
 // a method by its place in the interface's table; `this` in ECX
 #define M(o, slot, ret, ...) ((ret(__thiscall *)(void *, ##__VA_ARGS__))(*(void ***)(o))[slot])
+// the same for one that returns 64 bits: EDX holds something else before it, so that a result of 32 bits shows
+void *method;
+extern char dirty[];
+__asm__(".globl _dirty\n_dirty:\n movl $0x7777, %edx\n jmp *_method\n");
+#define M64(o, slot, ...) (method = (*(void ***)(o))[slot], (unsigned long long(__thiscall *)(void *, ##__VA_ARGS__))dirty)
 
 // what the headers' SteamUser() does: a function, a counter, the interface's pointer
 static int asked;
@@ -72,8 +77,9 @@ static void sdk2014(const char *args) {
     M(c, 10, char, const char *)(c, "f") & 1, M(c, 12, int, const char *)(c, "f"), M(c, 1, int, const char *, void *, int)(c, "f", b, 3), b, M(c, 3, char, const char *)(c, "f") & 1);
   int sent = M(n, 0, char, unsigned long long, const void *, unsigned, int, int)(n, 1, "x", 1, 0, 0) & 1, there = M(n, 1, char, unsigned *, int)(n, &size, 0) & 1;
   P("a packet sent: %d, one there: %d (%u bytes), read: %d, ended: %d\n", sent, there, size, M(n, 2, char, void *, unsigned, unsigned *, void *, int)(n, b, 3, &size, &id, 0) & 1, M(n, 4, char, unsigned long long)(n, 1) & 1);
-  call = M(m, 4, unsigned long long)(m); P("the lobbies asked for: call %llu", call);
-  call = M(m, 13, unsigned long long, int, int)(m, 2, 8); P(", one made: call %llu\n", call);
+  call = M64(m, 4)(m); P("the lobbies asked for: call %llu", call);
+  call = M64(m, 13, int, int)(m, 2, 8); P(", one made: call %llu\n", call);
+  P("the player's name: \"%s\", a friend's: \"%s\"\n", M(f, 0, const char *)(f), M(f, 7, const char *, unsigned long long)(f, 1));
   M(f, 22, void, const char *)(f, "Friends"); M(f, 24, void, const char *)(f, "https://example.com/"); M(t, 10, void, int)(t, 1);
   SteamAPI_RunCallbacks(); SteamAPI_UnregisterCallback(&back);
   P("the overlay and the callbacks: nothing; the callback: %d\n", back.flags);
@@ -99,11 +105,11 @@ static void sdk2015(void) {
   P("the user's id: %llu, returned in place: %d; the name: \"%s\"\n", id, to == &id, M(f, 7, const char *, unsigned long long)(f, id));
   int read = M(s, 6, char, const char *, char *)(s, "A", &got) & 1, set = M(s, 7, char, const char *)(s, "A") & 1;
   P("achievement read: %d (%d), set: %d; stored: %d\n", read, got, set, M(s, 10, char)(s) & 1);
-  call[0] = M(s, 22, unsigned long long, const char *, int, int)(s, "L", 2, 1);
-  call[1] = M(s, 23, unsigned long long, const char *)(s, "L");
-  call[2] = M(s, 28, unsigned long long, unsigned long long, int, int, int)(s, 1, 0, 1, 10);
-  call[3] = M(s, 29, unsigned long long, unsigned long long, void *, int)(s, 1, &id, 1);
-  call[4] = M(s, 31, unsigned long long, unsigned long long, int, int, const int *, int)(s, 1, 1, 100, 0, 0);
+  call[0] = M64(s, 22, const char *, int, int)(s, "L", 2, 1);
+  call[1] = M64(s, 23, const char *)(s, "L");
+  call[2] = M64(s, 28, unsigned long long, int, int, int)(s, 1, 0, 1, 10);
+  call[3] = M64(s, 29, unsigned long long, void *, int)(s, 1, &id, 1);
+  call[4] = M64(s, 31, unsigned long long, int, int, const int *, int)(s, 1, 1, 100, 0, 0);
   P("leaderboards: calls %llu %llu %llu %llu %llu; entries: %d, one read: %d\n", call[0], call[1], call[2], call[3], call[4],
     M(s, 25, int, unsigned long long)(s, 1), M(s, 30, char, unsigned long long, int, void *, int *, int)(s, 1, 0, entry, 0, 0) & 1);
   P("a screenshot written: %d\n", M(p, 0, int, void *, unsigned, int, int)(p, b2, 3, 1, 1));
