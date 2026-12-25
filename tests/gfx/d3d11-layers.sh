@@ -8,7 +8,8 @@
 # node    strict, in Node (the null back end, which draws nothing): the lines without " gpu ", exit 0 (119 where a record
 #         is inconsistent), its 8 shaders and 4 pairs translated at run time.
 # chrome  in headless Chrome (WebGPU): all the lines of fixtures/d3d11-layers/expected.txt, no WebGPU error, draws
-#         that follow each other in shared passes; and a second start from the first one's record of pipelines, none failed.
+#         that follow each other in shared passes; and a second start from the first one's record of pipelines, none failed,
+#         with several layers in one pass where draws add to them: 80 times the same draws, each time the same bits.
 # D3D11LAYERS_PARTS=node,chrome chooses the parts (default both). A run where no part ran is a FAIL.
 # Environment: MINGW (see build.sh), JOBS (compiles, default 2), CHROME, GPU.
 set -uo pipefail
@@ -48,13 +49,15 @@ if has chrome; then
       if [ $rc != 0 ]; then result chrome "start $n" FAIL "exit $rc: $o"
       elif [ -n "$bad" ]; then result chrome "start $n" FAIL "$bad"
       elif ! cmp -s <(lines $o | counted) <(counted < $want); then result chrome "start $n" FAIL "prints otherwise than $want: $o"; diff <(lines $o | counted) <(counted < $want) | head -6
-      elif ! awk '/^gpu layers: / { ok = $3 == 24 && $(NF - 1) <= 83 } END { exit !ok }' $o; then result chrome "start $n" FAIL "not 24 draws in at most 83 passes (each in its own: 95 or more): $(grep '^gpu layers: ' $o)"
+      elif ! awk '/^gpu layers: / { ok = $3 == 504 && $12 <= 1683 } END { exit !ok }' $o; then result chrome "start $n" FAIL "not 504 draws in at most 1683 passes (each in its own: more): $(grep '^gpu layers: ' $o)"
+      # (the pipelines for several layers a pass are made in the background: the second start has them from the record)
+      elif [ $n = 2 ] && ! grep -q '^gpu layers: .*([1-9][0-9]* of several layers each)' $o; then result chrome "start $n" FAIL "no pass of several layers: $(grep '^gpu layers: ' $o)"
       elif [ $n = 1 ]; then result chrome "start 1" PASS "$(sed -n 's/^gpu layers: //p' $o); every slice as Direct3D's rules give it"
       else
         # (made: by the warm-up; before: a draw asked for one first, which is as good)
         w=$(grep -o 'warm-up: [0-9]* of [0-9]* recorded made.*; foresight' $o); k=$(grep -c '"vertex"' $d/pipelines1.txt)
         made=$(sed -n 's/^warm-up: \([0-9]*\) of.*/\1/p' <<< "$w"); before=$(sed -n 's/.*, \([0-9]*\) drawn with before.*/\1/p' <<< "$w")
-        if [ "$k" = 0 ] || [ "$((made + before))" != "$k" ] || grep -q failed <<< "$w" || ! grep -q '|l' $d/pipelines1.txt; then result chrome "start 2" FAIL "$w, $k in the record: $o"
+        if [ "$k" = 0 ] || [ "$((made + before))" != "$k" ] || grep -q failed <<< "$w" || ! grep -q '|l"' $d/pipelines1.txt || ! grep -q '|l=' $d/pipelines1.txt; then result chrome "start 2" FAIL "$w, $k in the record: $o"
         else result chrome "start 2" PASS "the first's $k recorded pipelines made, none failed; the same slices"; fi
       fi
     done

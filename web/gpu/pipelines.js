@@ -86,11 +86,30 @@ export function fromKey(key, modules) {
   for (const st of [d.vertex, d.fragment]) if (st) { const m = modules.get(st.module); if (!m) return null; st.module = m; }
   return d;
 }
-// a module's name: the digest and what was done to its translation, as [digest, {shift, alias, formats, early, kinds, lacks, read, stored, anywhere, layered, fetch, primitiveId}] (all but the first two only where the name has them)
+// a module's name: the digest and what was done to its translation, as [digest, {shift, alias, formats, early, kinds, lacks, read, stored, anywhere, layered, fetch, primitiveId}] (all but the first two only where the name has them; layered: true, or for a pass of several layers what `l=` says)
 export function parseName(name) {
   const [digest, ...parts] = String(name).split('|'), out = { shift: false, alias: '' };
-  for (const p of parts) { if (p === 's') out.shift = true; else if (p === 'b') out.anywhere = true; else if (p === 'l') out.layered = true; else if (p.startsWith('a=')) out.alias = p.slice(2); else if (p.startsWith('f=')) out.formats = p.slice(2); else if (p.startsWith('e=')) out.early = p.slice(2); else if (p.startsWith('o=')) out.kinds = p.slice(2); else if (p.startsWith('i=')) out.lacks = p.slice(2); else if (p.startsWith('m=')) out.read = p.slice(2); else if (p.startsWith('p=')) out.primitiveId = p.slice(2); else if (p.startsWith('g=')) out.fetch = p.slice(2); else if (p.startsWith('c=')) out.stored = p.slice(2); }
+  for (const p of parts) { if (p === 's') out.shift = true; else if (p === 'b') out.anywhere = true; else if (p === 'l') out.layered = true; else if (p.startsWith('l=')) out.layered = p.slice(2); else if (p.startsWith('a=')) out.alias = p.slice(2); else if (p.startsWith('f=')) out.formats = p.slice(2); else if (p.startsWith('e=')) out.early = p.slice(2); else if (p.startsWith('o=')) out.kinds = p.slice(2); else if (p.startsWith('i=')) out.lacks = p.slice(2); else if (p.startsWith('m=')) out.read = p.slice(2); else if (p.startsWith('p=')) out.primitiveId = p.slice(2); else if (p.startsWith('g=')) out.fetch = p.slice(2); else if (p.startsWith('c=')) out.stored = p.slice(2); }
   return [digest, out];
+}
+
+// How many layers of its targets a pass may have at once, each layer's targets attachments of their own, for a pipeline
+// whose vertex shader chooses the layer (docs/spec/shaders.md#a-layer-of-the-target): { layers, targets }, targets the
+// attachments a layer. null: one. The pixel shader gives zeros to the layers a triangle does not go to, so each target
+// must be left as it is by them: blended by adding to (or taking from) what is there, that taken once, or not written.
+// limits: the device's
+const NO_CHANGE = new Set(['one', 'one-minus-src', 'one-minus-src-alpha']), OF_SOURCE = new Set(['zero', 'one', 'src', 'one-minus-src', 'src-alpha', 'one-minus-src-alpha', 'constant', 'one-minus-constant']);
+const targetBytes = (f) => (/^(rgba16|rg32)/.test(f) || /^(rgba8|bgra8|rgb10|rg11)/.test(f) ? 8 : f.startsWith('rgba32') ? 16 : 4);   // (at least what WebGPU counts for it)
+export function layersAPass(desc, limits) {
+  const all = desc.fragment?.targets ?? []; let targets = all.length, bytes = 0; while (targets && !all[targets - 1]) targets--;
+  if (!targets || desc.depthStencil || desc.multisample.count > 1) return null;
+  const leaves = (b) => (b.operation === 'add' || b.operation === 'reverse-subtract') && NO_CHANGE.has(b.dstFactor) && OF_SOURCE.has(b.srcFactor);
+  for (const t of all.slice(0, targets)) if (t) {
+    bytes += targetBytes(t.format);
+    if (t.writeMask && !(t.blend && (!(t.writeMask & 7) || leaves(t.blend.color)) && (!(t.writeMask & 8) || leaves(t.blend.alpha)))) return null;
+  }
+  const layers = Math.min(Math.floor((limits.maxColorAttachments ?? 8) / targets), Math.floor((limits.maxColorAttachmentBytesPerSample ?? 32) / bytes));
+  return layers > 1 ? { layers, targets } : null;
 }
 
 // The record of a run: key -> { frames, first }. use(key, frame): a pipeline drawn with in that frame

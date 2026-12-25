@@ -215,7 +215,24 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
     && same(P.parseName('d+e|g=4h,0:0:0:16:12:v,3:1:8:42:16:1|l'), ['d+e', { shift: false, alias: '', fetch: '4h,0:0:0:16:12:v,3:1:8:42:16:1', layered: true }])
     && same(P.parseName('abc|p=2:x|e=less|s'), ['abc', { shift: true, alias: '', primitiveId: '2:x', early: 'less' }])
     && same(P.parseName('abc|l|c=3'), ['abc', { shift: false, alias: '', layered: true, stored: '3' }])
-    && same(P.parseName('abc|b|a=17=8|s'), ['abc', { shift: true, alias: '17=8', anywhere: true }]), 'a name\'s digest, shift, alias, storage formats, early test, outputs, inputs not given, the ways outputs are interpolated, stored constants, views that start anywhere, vertices read by the shader, the primitive\'s number and the layer');
+    && same(P.parseName('abc|m=1:l|l=4:2|c=3'), ['abc', { shift: false, alias: '', read: '1:l', layered: '4:2', stored: '3' }]) && same(P.parseName('abc|l=4:2:2|s'), ['abc', { shift: true, alias: '', layered: '4:2:2' }])
+    && same(P.parseName('abc|b|a=17=8|s'), ['abc', { shift: true, alias: '17=8', anywhere: true }]), 'a name\'s digest, shift, alias, storage formats, early test, outputs, inputs not given, the ways outputs are interpolated, stored constants, views that start anywhere, vertices read by the shader, the primitive\'s number, the layer, and the layers of a pass of several');
+}
+
+// ---- several layers of the targets in one pass (docs/spec/shaders.md#a-layer-of-the-target) ----
+{
+  const part = (srcFactor, dstFactor, operation = 'add') => ({ srcFactor, dstFactor, operation }), blend = (c, a = c) => ({ color: c, alpha: a }), add = blend(part('one', 'one'));
+  const t = (format, b = add, writeMask = 15) => ({ format, writeMask, ...(b ? { blend: b } : {}) }), of = (targets, limits = { maxColorAttachments: 8, maxColorAttachmentBytesPerSample: 128 }, more = {}) => P.layersAPass({ fragment: { targets }, multisample: { count: 1 }, ...more }, limits), F = 'rgba16float';
+  check(same(of([t(F), t(F)]), { layers: 4, targets: 2 }) && same(of([t(F), null, t(F), null]), { layers: 2, targets: 3 }) && same(of([t(F), t(F)], { maxColorAttachments: 8, maxColorAttachmentBytesPerSample: 32 }), { layers: 2, targets: 2 }) && of([t('rgba32float'), t('rgba32float')], {}) === null, 'as many layers a pass as the device has attachments and bytes a pixel for');
+  check(of([t(F, blend(part('src-alpha', 'one-minus-src-alpha')))])?.layers === 8 && of([t(F, blend(part('one', 'one', 'reverse-subtract')))])?.layers === 8 && of([t(F, null, 0), t(F)])?.layers === 4 && of([t(F, blend(part('one', 'one'), part('one', 'zero')), 7)])?.layers === 8, 'blending that zeros change nothing by, and targets that are not written');
+  check([[t(F, null)], [t(F), t(F, null)], [t(F, blend(part('one', 'one'), part('one', 'zero')))], [t(F, blend(part('one', 'one', 'subtract')))], [t(F, blend(part('one', 'one', 'max')))], [t(F, blend(part('dst', 'one')))], [t(F, blend(part('zero', 'src')))], []].every((x) => of(x) === null)
+    && of([t(F)], undefined, { depthStencil: {} }) === null && of([t(F)], undefined, { multisample: { count: 4 } }) === null, 'none for a target that zeros would change, a depth buffer or several samples');
+  const { layered, severalLayers } = await import(new URL('../web/gpu/dxbc2wgsl.js', import.meta.url));
+  const vs = 'struct VsOut {\n  @builtin(position) pos: vec4<f32>,\n}\n@vertex\nfn main() -> VsOut {\n  var o: VsOut;\n  // (the layer: o1.x)\n  return o;\n}\n', v = layered(vs, 3, { layers: 4, slot: 5 });
+  check(v.includes('@location(3) layer: vec2<u32>,') && v.includes('@location(5) @interpolate(flat) slot: u32,') && v.includes('o.slot = select(0u, o1.x, o1.x < i.layer.y) - i.layer.x;') && v.includes('if (o.slot >= 4u)') && !layered(vs, 3).includes('slot'), 'a vertex shader that says which of the pass\'s layers it is');
+  const ps = (at, type = 'vec4<f32>') => `struct PsOut {\n  @location(0) t0: vec4<f32>,\n  @location(${at}) t${at}: ${type},\n}\n@fragment\nfn main() -> PsOut {\n  run();\n  var o: PsOut;\n  return o;\n}\n`, q = severalLayers(ps(1), { layers: 2, slot: 5, targets: 2 });
+  check(q.includes('@location(3) t3: vec4<f32>,') && q.includes('o.t3 = select(vec4<f32>(), o.t1, i.slot == 1u);') && q.indexOf('o.t2 = ') < q.indexOf('o.t0 = ') && q.includes('struct PsIn {\n  @location(5) @interpolate(flat) slot: u32,\n}') && q.includes('fn main(i: PsIn)'), 'a pixel shader that gives each layer its outputs or zeros');
+  check(severalLayers(ps(2), { layers: 2, slot: 5, targets: 2 }) === null && severalLayers(ps(1, 'vec4<u32>'), { layers: 2, slot: 5, targets: 2 }) === null, 'none of an output past the targets, or of whole numbers');
 }
 
 // ---- the warm-up ----

@@ -21,12 +21,12 @@ import { pipelineLayouts, sampledIn, firstOnly, nearestIn, ofDirect3D11 } from '
 import { startExplicit } from './explicit.js';
 import { viewShape, wrongNumbers } from './view-shape.js';
 import { isExplicit } from './records.js';
-import { translate, isDxbc, withoutClipDistances, typedView, typedFault, smallWritten, smallStores, typedBytes, elementBytes, bufferClear, texelWords, texelSize, earlyDepth, layered, primitiveIdFrom, primitiveOf, viewsAnywhere, rangeFrom, readingVertices, FETCH, FIRST_SHIFT, EARLY_DEPTH, ROW_TEXELS } from './dxbc2wgsl.js';
+import { translate, isDxbc, withoutClipDistances, typedView, typedFault, smallWritten, smallStores, typedBytes, elementBytes, bufferClear, texelWords, texelSize, earlyDepth, layered, severalLayers, primitiveIdFrom, primitiveOf, viewsAnywhere, rangeFrom, readingVertices, FETCH, FIRST_SHIFT, EARLY_DEPTH, ROW_TEXELS } from './dxbc2wgsl.js';
 import { isSpirv, shaderDigest, psoTrailer, specValue } from './spirv.js';
 import { passProbe as makePassProbe } from './probe.js';
 import { floatScan as makeFloatScan } from './floatscan.js';
 import { groupCheck } from './group-check.js';
-import { pipelinePolicy, pipelineStats, keyOf, stageNames, parseName, PipelineRecord, FrameBudget, KeptModules, collection, warmUp, shaderFiles, shippedRecord, sayFirst, pixelIo, vertexFor, commonState, guessDescriptor, isPatches } from './pipelines.js';
+import { pipelinePolicy, pipelineStats, keyOf, stageNames, parseName, PipelineRecord, FrameBudget, KeptModules, collection, warmUp, shaderFiles, shippedRecord, sayFirst, pixelIo, vertexFor, commonState, guessDescriptor, isPatches, layersAPass } from './pipelines.js';
 // (the name of the fragment stage that has no output: no shader's digest)
 const NO_OUTPUT = 'none';
 
@@ -147,15 +147,37 @@ export function titleLayout(r) {
 
 // A render pass that is drawn into each layer of its targets (docs/spec/shaders.md#a-layer-of-the-target): what is set and
 // drawn is kept, and played at its end into `first`, an open pass into the first layer, and into a pass of each of `descs`,
-// the other layers'. row: the vertex buffer that says which layer it is, 8 bytes each
+// the other layers'. row: the vertex buffer that says which layer it is, 8 bytes each. Where every pipeline has one for
+// several layers a pass (several: made beside it, in the background) and the draws are small, it is played once for so
+// many layers. size: the pixels of a layer; again: the first layer's pass once more, as `first` left it; count: stats.layers;
+// drawn: told each pipeline for several layers that is drawn with
+// (FEW_PIXELS: what the draws may cover of a layer at most. Each pixel is blended into the other layers' attachments too:
+// on an M1 about 0.1 ns, and a pass saved is about 60 us)
+const FEW_PIXELS = 1 << 19;
 class LayerPass {
-  constructor(enc, first, descs, row) { this.enc = enc; this.first = first; this.descs = descs; this.row = row; this.layers = descs.length + 1; this.ops = []; }
+  constructor(enc, first, descs, row, size, again, count, drawn) { Object.assign(this, { enc, first, descs, row, size, again, count, drawn, layers: descs.length + 1, ops: [] }); }
   setBindGroup(i, bg, off, start, n) { if (off) this.ops.push(['setBindGroup', [i, bg, off.slice(start, start + n), 0, n]]); else this.ops.push(['setBindGroup', [i, bg]]); }   // (the places are in an array that is written again)
+  // { layers, targets } a pass, null: a pass for each layer. (a draw covers a layer at most once a triangle of its)
+  together() {
+    let how = null, covered = 0; const n = this.layers;
+    for (const [what, a] of this.ops) {
+      if (what === 'setPipeline') { const s = a[0].several; if (!s) return null; how = s; }
+      else if (what === 'draw' || what === 'drawIndexed') covered += Math.min(n, Math.ceil(a[0] * a[1] / 3)); else if (what === 'drawIndirect' || what === 'drawIndexedIndirect') covered += n;
+    }
+    return how && n >= how.layers && covered * this.size <= n * FEW_PIXELS ? how : null;
+  }
+  play(p, k, several) {
+    for (const [what, a] of this.ops) if (what === 'setVertexBuffer' && a[1] === this.row) p.setVertexBuffer(a[0], this.row, 8 * k, 8); else if (several && what === 'setPipeline') { p.setPipeline(a[0].several.pl); this.drawn(a[0].several.pl); } else p[what](...a);
+    p.end(); this.count.passes++;
+  }
   end() {
-    for (let k = 0; k < this.layers; k++) {
-      const p = k ? this.enc.beginRenderPass(this.descs[k - 1]) : this.first;
-      for (const [what, a] of this.ops) if (what === 'setVertexBuffer' && a[1] === this.row) p.setVertexBuffer(a[0], this.row, 8 * k, 8); else p[what](...a);
-      p.end();
+    const how = this.together(), n = this.layers, m = how?.layers, desc = (k) => (k ? this.descs[k - 1] : this.again());
+    // (from the first layer on, or, where fewer are left over so, from the second: the first's pass is open already)
+    let k = 0; if (how && 1 + Math.floor(n / m) + n % m <= 1 + Math.floor((n - 1) / m) + (n - 1) % m) { this.first.end(); this.count.passes++; } else this.play(this.first, k++, false);
+    while (k < n) {
+      if (!how || k + m > n) { this.play(this.enc.beginRenderPass(desc(k)), k++, false); continue; }
+      const colorAttachments = []; for (let j = 0; j < m; j++) { const c = desc(k + j).colorAttachments; for (let i = 0; i < how.targets; i++) colorAttachments.push(c[i]); }
+      this.play(this.enc.beginRenderPass({ label: 'layers', colorAttachments }), k, true); this.count.several++; k += m;
     }
   }
 }
@@ -233,9 +255,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const n = Math.max(1, stats.presents), of = ([k, what]) => { const c = stats.copies[k]; return c.copies ? [`${what} ${c.copies} (${(c.copies / n).toFixed(2)} a frame, ${(c.bytes / n / 1048576).toFixed(2)} MiB)`] : []; };
       const parts = Object.entries({ texels: 'texels as words for shaders', bits: "bits read in a view's format", numbers: 'numbers in a format with a filter, or a stencil', floats: 'levels of depth buffers read as floats', depths: 'levels of float textures compared as depths', formats: 'copies between textures of two formats' }).flatMap(of); return parts.length ? `gpu copies: ${parts.join('; ')}` : '';
     },
-    layers: { draws: 0, passes: 0 },   // (draws whose vertex shader chooses the target's layer, of targets of several, and the passes they took: drawLayers)
+    layers: { draws: 0, passes: 0, several: 0 },   // (draws whose vertex shader chooses the target's layer, of targets of several, and the passes they took, several of those of more than one layer: drawLayers, LayerPass)
     geometryLine: () => (stats.primitives ? `gpu geometry: ${stats.primitives.draws} draws whose geometry shader makes triangles, ${stats.primitives.calls} calls of it${stats.primitives.indirect ? `, and those of ${stats.primitives.indirect} indirect ones` : ''}` : ''),
-    layersLine: () => (stats.layers.draws ? `gpu layers: ${stats.layers.draws} draws whose shaders choose the target's layer, in ${stats.layers.passes} passes` : ''),
+    layersLine: () => (stats.layers.draws ? `gpu layers: ${stats.layers.draws} draws whose shaders choose the target's layer, in ${stats.layers.passes} passes${stats.layers.several ? ` (${stats.layers.several} of several layers each)` : ''}` : ''),
     bare: { draws: 0, passes: 0 },   // (draws with neither a colour target nor a depth buffer, and their passes: beginBare)
     bareLine: () => (stats.bare.draws ? `gpu no target: ${stats.bare.draws} draws without a render target, in ${stats.bare.passes} passes` : ''),
     sent: book.stats, sentLine: () => book.line() + (stats.uniformCopies ? `; ${stats.uniformCopies} copies of views read as uniform buffers or through textures` : ''),   // (what was sent to the GPU, sent.js)
@@ -769,6 +791,36 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
     if (at >= device.limits.maxVertexAttributes) return (sh.layered = null);
     const code = layered(sh.code, at);
     return (sh.layered = formOf(sh, 'l', () => code, { code, layerAt: at }));
+  };
+  // The two shaders of a pipeline that draws into several layers a pass (layersAPass). how: "<layers>:<location>" of the
+  // vertex shader (the output that says which of them a triangle goes to), with ":<targets>" of the pixel shader. Null: it cannot be so
+  const severalForm = (sh, how) => {
+    const m = (sh.severalForms ??= new Map()); let v = m.get(how);
+    if (v === undefined) {
+      const [layers, slot, targets] = how.split(':').map(Number);
+      if (targets) { const code = severalLayers(sh.code, { layers, slot, targets }); v = code && formOf(sh, `l=${how}`, () => code, { code }); }
+      else { let at = 0; while (sh.takes.has(at)) at++; v = null; if (at < device.limits.maxVertexAttributes) { const code = layered(sh.code, at, { layers, slot }); v = formOf(sh, `l=${how}`, () => code, { code, layerAt: at }); } }
+      m.set(how, v);
+    }
+    return v;
+  };
+  // ... and that pipeline, made in the background beside the one for a layer a pass (e: its entry; key; vs, ps: its shaders
+  // before the forms whose names come after l=, which `last` makes): what its passes are drawn with once it is there. Only
+  // where the two take the same bind groups, which a layout of our own says (layouts.js)
+  const besideIt = async (e, key, eleven, vs, ps, last) => {
+    const desc = JSON.parse(key), fit = layersAPass(desc, device.limits); if (!fit || !vs.feeds) return;
+    let slot = 0; while (vs.feeds.has(slot) || ps.reads?.has(slot)) slot++;
+    if (slot + 4 > (device.limits.maxInterStageShaderVariables ?? 16)) return;   // (clip distances and built-in inputs count too)
+    const how = `${fit.layers}:${slot}`, howPs = `${how}:${fit.targets}`;
+    while ((vs.code == null && !vs.severalForms?.has(how)) || (ps.code == null && !ps.severalForms?.has(howPs))) for (const sh of [vs, ps]) if (!(await reload(sh))) return;
+    const v = severalForm(vs, how), q = severalForm(ps, howPs); if (!v || !q) return;
+    const stages = last(v, q); desc.vertex.module = stages[0].name; desc.fragment.module = stages[1].name;
+    desc.fragment.targets = Array.from({ length: fit.layers }, () => desc.fragment.targets.slice(0, fit.targets)).flat();
+    const k = keyOf(desc); let e2 = byKey.get(keyFor(eleven, k));
+    if (!e2) { for (let x; (x = stages.find((y) => y.ready && !y.ready()));) if (!(await x.wait())) return; e2 = byKey.get(keyFor(eleven, k)) ?? makeKeyed(k, desc, stages, false, eleven); }
+    else if (e2.warm && !e2.hit) { e2.hit = true; pipeStats.warm.hit++; }
+    const [pl, wide] = await Promise.all([e.promise, e2.promise]);
+    if (pl && wide && pl.own && pl.own === wide.own) { pl.several = { ...fit, pl: wide }; used.use(wide.key, presents); }
   };
   // (its buffer: for each layer of a view of n layers a row (layer, n); of each n met, a buffer. Without a target, n is
   // 0, and its row (0, 0) leaves nothing out)
@@ -1304,8 +1356,9 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
     if (cmp) ps = testedFirst(ps, cmp);
     if (kinds) ps = outputsAs(ps, kinds);
     if (lacks) ps = unfed(ps, lacks);
-    if (stored?.[1]) ps = storedConstants(ps, stored[1]);
+    const givenPs = ps; if (stored?.[1]) ps = storedConstants(ps, stored[1]);
     if (read) vs = givenAs(vs, read);
+    const givenVs = vs;
     if (layer && layerForm(vs)) vs = layerForm(vs); else if (vs.info.layer) once(`layers|${vs.digest}`, `gpu: shader ${vs.digest} chooses the target's layer, and all it draws goes to the first: its ${layer ? 'inputs' : 'vertex buffers'} leave no place for the layer`);
     if (stored?.[0]) vs = storedConstants(vs, stored[0]);
     if (shift) ps = shifted(ps);
@@ -1374,6 +1427,10 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
       if (gone.length) return again(gone.map((x) => x.wait()));   // (only for a pipeline not made yet: one that is there needs no module)
       e = makeKeyed(pk, desc, stages, false, eleven); if (ahead) pipeStats.scouted++; else pipeStats.asked++;
     }
+    if (ps && vs.layerAt !== undefined && !e.beside) {
+      e.beside = true; besideIt(e, pk, eleven, givenVs, givenPs, (v, q) => { if (stored?.[0]) v = storedConstants(v, stored[0]); if (stored?.[1]) q = storedConstants(q, stored[1]); return [v, shift ? shifted(q) : q]; })
+        .catch((err) => log(`gpu: several layers a pass (shaders ${vs.name} ${ps.name}): ${err.message}`));
+    }
     return e;
   }
   // A draw's pipeline: the pipeline when it is made (null: none can be), else a promise of it (undefined when it was
@@ -1427,7 +1484,10 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
       if (v.kinds) sh = outputsAs(sh, v.kinds);
       if (v.lacks) sh = unfed(sh, v.lacks);
       if (v.read) { if (!sh.modes) return undefined; sh = givenAs(sh, v.read); }
-      if (v.layered) { if (!sh.info.layer || !(sh = layerForm(sh))) return undefined; }
+      if (typeof v.layered === 'string') {   // (of a device that has as many attachments)
+        const [layers, , targets] = v.layered.split(':').map(Number); if (targets && !(layersAPass({ ...JSON.parse(key), fragment: { targets: JSON.parse(key).fragment.targets.slice(0, targets) } }, device.limits)?.layers >= layers)) { given.map.delete(key); return undefined; }
+        if ((!targets && !sh.info.layer) || !(sh = severalForm(sh, v.layered))) return undefined;
+      } else if (v.layered) { if (!sh.info.layer || !(sh = layerForm(sh))) return undefined; }
       if (v.stored) sh = storedConstants(sh, v.stored);
       if (v.shift) sh = shifted(sh);
       if (sh.name !== n) return undefined;   // (a name this back end would not make)
@@ -1706,9 +1766,11 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
     };
     // The open pass, which has the first layer of its targets, goes on as a pass of n layers: what is drawn is kept, and
     // drawn into each layer when the pass ends (LayerPass)
+    const drawnWith = (pl) => { if (pl.frame !== presents) { pl.frame = presents; used.use(pl.key, presents); } };   // (this run's record: the frames it was drawn in)
     const openLayers = (n) => {
       const descs = []; for (let k = 1; k < n; k++) descs.push(passOf(st.rts.map((d) => rtView(d && sliceOf(d, k))), st.dsv && st.dsv[0] ? dsView(sliceOf(st.dsv, k)) : null));
-      pass = new LayerPass(enc, pass, descs, layerRow(n)); stats.layers.passes += n;
+      const rts = st.rts, again = () => ({ colorAttachments: rts.map(rtView).map((c) => c && { view: c.v, depthSlice: c.depthSlice, loadOp: 'load', storeOp: 'store' }) });
+      pass = new LayerPass(enc, pass, descs, layerRow(n), passSize[0] * passSize[1], again, stats.layers, drawnWith);
       pass.setBlendConstant(st.blend); pass.setStencilReference(st.stencil);
     };
     const flushClears = () => {
@@ -2514,7 +2576,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
       useBuffers(pl, indexed, ib, indirect);
       if (texN) noteTextures();
       if (texels.length) { if (!pass) { texelsIn(texels); passTexels = texels; } for (const t of texels) wroteTexture(t.r); }
-      if (pl.frame !== presents) { pl.frame = presents; used.use(pl.key, presents); }   // (this run's record: the frames it was drawn in)
+      drawnWith(pl);
       if (n > 1 && !together) return drawLayers(p, pl, bgs, indexed, args, ib, indirect, n, reads, texels);
       if (!pass || reads !== passRead) beginPass(read);
       if (st.bare) stats.bare.draws++;
