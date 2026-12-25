@@ -39,9 +39,9 @@ export function pipelinePolicy(v) {
 // asked for by a draw before the warm-up came to them (before), failed, without their shaders in the image (noShader),
 // made by it and then used by a draw (hit), and how long it took (ms)
 // foresight: the shaders the app made (GPU_R_SHADER_MADE: vertex, pixel), the pipelines guessed for the pixel ones
-// (asked, made, failed), those passed over (made again, drawn with or in a record before their turn, without a
-// translation, or with too many textures), those then drawn with (hit), and the milliseconds from the first asked to
-// the last made
+// (asked, made, failed), those passed over (made again, drawn with, in a record before their turn and not translated
+// in this run, without a translation, or with too many textures), those then drawn with (hit), and the milliseconds
+// from the first asked to the last made
 export const pipelineStats = (policy = 'wait') => ({ policy, made: 0, compute: 0, failed: 0, asked: 0, scouted: 0, waits: 0, waited: 0, longest: 0, skipped: 0, skippedSeen: 0, modules: 0, modulesAgain: 0, modulesCollected: 0, collections: 0, translated: 0, stored: 0,
   warm: { records: 0, asked: 0, made: 0, before: 0, failed: 0, noShader: 0, hit: 0, ms: 0 },
   foresight: { vertex: 0, pixel: 0, asked: 0, made: 0, failed: 0, passed: 0, hit: 0, ms: 0 } });

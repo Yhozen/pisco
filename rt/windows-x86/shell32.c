@@ -33,6 +33,16 @@ IMP(shell32, SHGetFolderPathA) {
   if (!f) { if (ARG(4)) M8(ARG(4)) = 0; RET(0x80070057u); return; }
   strcpy(GSTR(ARG(4)), f); RET(0);
 }
+// (window, path[MAX_PATH], CSIDL, make it): whether it is known
+IMP(shell32, SHGetSpecialFolderPathW) {
+  const char *f = folder_made((u32)ARG(2)); if (!f || !ARG(1)) { RET(0); return; }
+  for (size_t i = 0; i <= strlen(f); i++) M16(ARG(1) + 2 * i) = (u8)f[i];
+  RET(1);
+}
+// files dropped on a window: none ever is
+IMP(shell32, DragAcceptFiles) {}
+IMP(shell32, DragQueryFileW) { RET(0); }
+IMP(shell32, DragFinish) {}
 IMP(shell32, SHGetFolderPathW) {
   const char *f = folder_made((u32)ARG(1));
   if (!f) { if (ARG(4)) M16(ARG(4)) = 0; RET(0x80070057u); return; }

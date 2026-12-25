@@ -132,13 +132,13 @@ A JSON document, written with sorted keys and no white space, that depends only 
 | `architecture` | OCI's name of the CPU: `386`, `amd64`, `6502` (not OCI's: the Atari 2600's and 800XL's CPU), `wasm` (a React Native or a .NET app: its code is no machine's) |
 | `os` | the system the base imitates: `windows`, `linux`, `ps5`, `dos`, `atari2600`, `atari800xl`, `react-native`, `dotnet` |
 | `abi` | the host interface the modules are built for: `pisco.host/0` ([host.md](host.md)) |
-| `run` | `exe`, `args`, and the platform's own: `display`; `pipeline_wait`, the recipe's `[shaders] pipeline_wait` (null without it); `steam_app`, for an app with the library `steam` only: the Steam app its host asks the local Steam client about ([host.md](host.md#steam)), from the recipe's pinned input |
+| `run` | `exe`, `args`, and the platform's own: `display`; `pipeline_wait`, the recipe's `[shaders] pipeline_wait` (null without it); `cwd`, the recipe's `run.cwd`, when it has one (the host sets `SW_CWD` to it); `steam_app`, for an app with the library `steam` only: the Steam app its host asks the local Steam client about ([host.md](host.md#steam)), from the recipe's pinned input |
 | `libraries` | the libraries the recipe names |
 | `dll` | the recipe's `builtin` DLLs |
 | `registry` | the registry the app sees: the base's and the recipe's, as `{ key, name, type: dword \| sz, value }`, sorted |
 | `cpu` | `features`: the virtual CPU's |
 | `tree` | `digest`: the `app` layer's tree digest; `files`: how many files it has |
-| `source` | what the app was made from: the first input's `sha256` and the first step's `extract` kind, the `added` files (path and sha256) |
+| `source` | what the app was made from: the first input's `sha256` and the first step's `extract` kind, the `added` files (path and sha256), and, when a `cab` step reads an input of its own, `inputs`: the sha256 of each by its `id` |
 | `guest` | `bits` (32 or 64) and `image` (the lowest and highest address of the app's code, hex): what a host needs to lay out memory; `memory64`: `true` when the module imports a 64-bit memory (Memory64, up to 16 GiB: [host.md](host.md)), absent for a 32-bit one; null when nothing of the app is machine code (a React Native or a .NET app) |
 | `imports` | the functions the app imports (`dll!name`), for a census |
 | `permissions` | what the app may be given beyond its drive ([recipe.md](recipe.md#permissions)): `network`; null for none |

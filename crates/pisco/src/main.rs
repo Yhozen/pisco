@@ -320,6 +320,7 @@ fn recipe_cmd(a: &Args) -> R<()> {
         "warmup": r.shaders.as_ref().map(|w| json!({ "frames": w.frames, "session": w.session })),
         "hints": { "pisco": { "split": r.split, "opt": r.opt, "width": r.width } },
     });
+    if let Some(d) = &r.cwd { j["run"]["cwd"] = json!(d); }
     if let Some(a) = r.steam_app { j["run"]["steam_app"] = json!(a); }
     println!("{}", serde_json::to_string_pretty(&j).map_err(|e| e.to_string())?);
     Ok(())

@@ -59,6 +59,7 @@ export function settings(config) {
   if (reg.length) env.SW_REGISTRY = reg.join('\n');
   if (linux) env.SW_EXE = `/${exe}`;
   if ((config.os === 'windows' || config.os === 'dotnet') && /^[cC]:\\/.test(config.run.exe)) env.SW_EXE = config.run.exe;
+  if (config.run.cwd) env.SW_CWD = config.run.cwd;   // (the recipe's [run] cwd; else the runtime's C:\title)
   // (text: a Linux app has no screen of its own, what it shows is what it prints.
   // draws: it needs WebGPU. A Windows app draws when it has a display (a console program does not); the consoles'
   // and the PS5's apps always draw, with no display of their own: docs/player.md)
