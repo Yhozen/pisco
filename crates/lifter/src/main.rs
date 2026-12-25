@@ -1580,7 +1580,8 @@ fn jump_tables32(img: &Image, f: &Func, pending: &[u64]) -> Vec<(u64, Vec<u64>, 
         let mut v = Values { img, f, sources: &sources, info: InstructionInfoFactory::new(), budget: 3000, seen: BTreeSet::new(), data: Vec::new(), cut: false };
         let mut targets: Vec<u64> = Vec::new();
         if jmp.op0_kind() == OpKind::Register {
-            let Some(s) = v.before(ip, Loc::Reg(jmp.op0_register().full_register()), &Vec::new(), 0) else { continue };
+            let s = v.before(ip, Loc::Reg(jmp.op0_register().full_register()), &Vec::new(), 0);
+            let Some(s) = s.or_else(|| spaced_cases(f, ip)) else { continue };
             if !s.iter().all(|&t| t >= 0 && img.is_code(t as u64)) {
                 continue;
             }
@@ -1633,6 +1634,39 @@ fn jump_tables32(img: &Image, f: &Func, pending: &[u64]) -> Vec<(u64, Vec<u64>, 
         }
     }
     out
+}
+/// Cases of one size, one after the other, with no table (hand-written code: the Build engine's masked column loop,
+/// four pixels at a time, a case for each set of them): `shl J8,n; xor R,R; mov R8,J8; add R,first; jmp R`, in one
+/// straight line. J8 is a byte, so there are 256 >> n cases, 1 << n bytes apart.
+fn spaced_cases(f: &Func, ip: u64) -> Option<BTreeSet<i64>> {
+    let reg = f.insns[&ip].op0_register();
+    let (mut first, mut index, mut zero) = (None, None, false);
+    let mut next = ip;
+    for (&at, i) in f.insns.range(..ip).rev().take(12) {
+        if at + i.len() as u64 != next || i.flow_control() != FlowControl::Next { return None; }
+        next = at;
+        let to = if i.op0_kind() == OpKind::Register { i.op0_register() } else { Register::None };
+        match (first, index) {
+            (None, _) => {
+                if i.mnemonic() != Mnemonic::Add || to != reg || i.op1_kind() != OpKind::Immediate32 { return None; }
+                first = Some(i.immediate32() as i64);
+            }
+            (_, None) => {
+                if i.mnemonic() != Mnemonic::Mov || !to.is_gpr8() || to.full_register32() != reg || i.op1_kind() != OpKind::Register { return None; }
+                if format!("{to:?}").ends_with('H') { return None; }
+                index = Some(i.op1_register());
+            }
+            (Some(first), Some(index)) => {
+                if i.mnemonic() == Mnemonic::Xor && to == reg && i.op1_kind() == OpKind::Register && i.op1_register() == reg { zero = true; continue; }
+                if to == index && i.mnemonic() == Mnemonic::Shl && is_imm(i.op1_kind()) {
+                    let n = i.immediate(1);
+                    return (zero && (2..8).contains(&n)).then(|| (0..256 >> n).map(|k| first + (k << n)).collect());
+                }
+                if to != Register::None && matches!(to.full_register32(), r if r == reg || r == index.full_register32()) { return None; }
+            }
+        }
+    }
+    None
 }
 /// `jmp dword ptr [I*4+table]`: the form of a `switch` in 32-bit code.
 fn is_table_jump(i: &Instruction) -> bool {
@@ -2856,6 +2890,9 @@ impl Emit<'_> {
             M::Pusha => "{u16 sp=(u16)R[RSP];PUSH16((u16)R[0]);PUSH16((u16)R[1]);PUSH16((u16)R[2]);PUSH16((u16)R[3]);PUSH16(sp);PUSH16((u16)R[5]);PUSH16((u16)R[6]);PUSH16((u16)R[7]);}".into(),
             M::Popa => "{u16 v;v=POP16();R[7]=(R[7]&~0xFFFFull)|v;v=POP16();R[6]=(R[6]&~0xFFFFull)|v;v=POP16();R[5]=(R[5]&~0xFFFFull)|v;R[RSP]=(u32)(R[RSP]+2);v=POP16();R[3]=(R[3]&~0xFFFFull)|v;v=POP16();R[2]=(R[2]&~0xFFFFull)|v;v=POP16();R[1]=(R[1]&~0xFFFFull)|v;v=POP16();R[0]=(R[0]&~0xFFFFull)|v;}".into(),
             // EFLAGS: the arithmetic flags and DF from the function's flags, AC, ID and NT (CPU detection toggles them) from the CPU
+            // (a DOS program's interrupt flag is the runtime's: `pushfd; cli; ...; popfd` puts back what it was)
+            M::Pushfd if self.img.dos => "{u32 t=(eflags_get(c,&f)&~0x200u)|(dos_if?0x200u:0);PUSH32(t);}".into(),
+            M::Popfd if self.img.dos => "{u32 t=POP32();eflags_set(c,&f,t);DOS_POPF_IF(t);}".into(),
             M::Pushfd => "{u32 t=eflags_get(c,&f);PUSH32(t);}".into(),
             M::Popfd => "{u32 t=POP32();eflags_set(c,&f,t);}".into(),
             // their 16-bit forms: the low half, which has all the function's flags and NT; popf leaves AC and ID as they were
@@ -3075,22 +3112,55 @@ impl Emit<'_> {
                 if polls.contains(&ip) { writeln!(s, "REREAD();").unwrap(); }
             }
             if again.contains_key(&ip) { self.lazy = None; writeln!(s, "A_{ip:x}:;").unwrap(); }
-            // a DOS program's code that it writes over (an immediate, a displacement: dos.rs): those fields from memory
+            // a DOS program's code that it writes over (an immediate, a displacement: dos.rs): those fields from memory;
+            // another byte of it: each instruction the program makes of this one, by the byte it wrote (dos::variants)
             let mut patch = [0u64; 4];
+            let mut others = Vec::new();
+            let mut unknown = false;
             if self.img.dos && self.img.patched.range(ip..i.next_ip()).next().is_some() {
                 if let Some((a, d, _)) = self.img.sections.iter().find(|(a, d, _)| ip >= *a && ip < *a + d.len() as u64) {
-                    let mut dec = iced_x86::Decoder::with_ip(32, &d[(ip - a) as usize..], ip, iced_x86::DecoderOptions::NONE);
+                    let bytes = &d[(ip - a) as usize..];
+                    let mut dec = iced_x86::Decoder::with_ip(32, bytes, ip, iced_x86::DecoderOptions::NONE);
                     let ins = dec.decode();
                     let co = dec.get_constant_offsets(&ins);
                     let hit = |o: usize, n: usize| n > 0 && self.img.patched.range(ip + o as u64..ip + (o + n) as u64).next().is_some();
                     if co.has_displacement() && hit(co.displacement_offset(), co.displacement_size()) { patch[0] = ip + co.displacement_offset() as u64; patch[1] = co.displacement_size() as u64; }
                     if co.has_immediate() && hit(co.immediate_offset(), co.immediate_size()) { patch[2] = ip + co.immediate_offset() as u64; patch[3] = co.immediate_size() as u64; }
-                    if patch == [0; 4] { eprintln!("dos: the code at 0x{ip:x} ({i}) is written over, not in a displacement or an immediate"); }
+                    let field = |k: usize| (co.has_displacement() && (co.displacement_offset()..co.displacement_offset() + co.displacement_size()).contains(&k))
+                        || (co.has_immediate() && (co.immediate_offset()..co.immediate_offset() + co.immediate_size()).contains(&k));
+                    match dos::variants(&self.img.patched, i, &bytes[..i.len()], &field) {
+                        Some(v) => others = v,
+                        None => { unknown = true; eprintln!("dos: the code at 0x{ip:x} ({i}) is written over, not in a displacement or an immediate"); }
+                    }
                 }
             }
             PATCH.with(|p| p.set(patch));
             let mut body = self.insn(i, f, entries, entry);
+            // (a field the instruction's own case took as it was linked: said here, and it stops the app)
+            if [patch[0], patch[2]].iter().any(|&a| a != 0 && !body.contains(&format!("0x{a:x} + "))) {
+                eprintln!("dos: the code at 0x{ip:x} ({i}) is written over, in a field its translation does not read");
+                body = format!("rt_trap(0x{ip:x});{body}");
+            }
+            if !others.is_empty() {
+                // (what is neither the code as it was linked nor one of the variants stops the app)
+                let when = |w: &[(u64, u8)]| w.iter().map(|(a, v)| format!("M8((u32)(0x{a:x} + dos_code_delta))==0x{v:x}")).collect::<Vec<_>>().join("&&");
+                let first: Vec<(u64, u8)> = others[0].0.iter().map(|&(a, _)| { let (b, d, _) = self.img.sections.iter().find(|(b, d, _)| a >= *b && a < *b + d.len() as u64).unwrap(); (a, d[(a - b) as usize]) }).collect();
+                let mut s = format!("if({}){{{body}}}", when(&first));
+                for (w, j) in &others { let b = self.insn(j, f, entries, entry); write!(s, "else if({}){{{b}}}", when(w)).unwrap(); }
+                body = format!("{s}else rt_trap(0x{ip:x});");
+            } else if unknown {
+                // (the bytes as they were linked run as lifted; written over, they stop the app)
+                let (a, d, _) = self.img.sections.iter().find(|(a, d, _)| ip >= *a && ip < *a + d.len() as u64).unwrap();
+                let field = |k: u64| (patch[1] > 0 && k >= patch[0] && k < patch[0] + patch[1]) || (patch[3] > 0 && k >= patch[2] && k < patch[2] + patch[3]);
+                let same: Vec<String> = (ip..i.next_ip()).filter(|&k| self.img.patched.contains(&k) && !field(k)).map(|k| format!("M8(0x{k:x})!=0x{:x}", d[(k - a) as usize])).collect();
+                if !same.is_empty() { body = format!("if({})rt_trap(0x{ip:x});{body}", same.join("||")); }
+            }
             PATCH.with(|p| p.set([0; 4]));
+            // (ESP loaded right after SS: that stack's base, dos::SS_BASE)
+            if self.img.dos && i.mnemonic() == Mnemonic::Mov && i.op0_register() == Register::ESP
+                && f.insns.range(..ip).next_back().is_some_and(|(_, p)| p.next_ip() == ip && p.mnemonic() == Mnemonic::Mov && p.op0_register() == Register::SS) {
+                body.push_str(dos::SS_BASE);
+            }
             if i.rflags_modified() != 0 && self.lazy.is_none_or(|l| l.ip != ip) { self.lazy = None; }
             // (a return the program may have written over this instruction: dos.rs)
             if self.img.dos && self.img.patched.contains(&(ip | 1 << 63)) {
@@ -3526,6 +3596,8 @@ fn discover32(img: &Image, roots: &BTreeSet<u64>, forced: &BTreeSet<u64>) -> Fou
     cand.extend(eh.pads.iter().copied());
     let mut soft: BTreeSet<u64> = BTreeSet::new();
     let mut rejected: BTreeMap<u64, bool> = BTreeMap::new(); // -> it is inside an instruction
+    // (a DOS program's fixups to the fields it writes in its own code: dos.rs)
+    if img.dos { rejected.extend(dos::FIELDS.lock().unwrap().iter().map(|&a| (a, false))); }
     let mut patterns: BTreeSet<u64> = BTreeSet::new();
     let mut tried: BTreeSet<u64> = BTreeSet::new();
     let mut reconsidered: BTreeSet<u64> = BTreeSet::new();
@@ -4438,7 +4510,8 @@ fn extra(i: &Instruction, elf: bool) -> Option<String> {
         M::Bswap if bits == 64 => wr(i, 0, &format!("__builtin_bswap64({})", rd(i, 0))),
         M::Bswap => wr(i, 0, &format!("__builtin_bswap32({})", rd(i, 0))),
         M::Shld | M::Shrd => {
-            let n = if is_imm(i.op_kind(2)) { format!("{}", i.immediate(2) & (if bits == 64 { 63 } else { 31 })) } else { format!("(R[1]&{})", if bits == 64 { 63 } else { 31 }) };
+            let n = if is_imm(i.op_kind(2)) && PATCH.with(|p| p.get())[2] != 0 { format!("({}&31)", rd(i, 2)) }   // (a count the program writes)
+                else if is_imm(i.op_kind(2)) { format!("{}", i.immediate(2) & (if bits == 64 { 63 } else { 31 })) } else { format!("(R[1]&{})", if bits == 64 { 63 } else { 31 }) };
             // at 16 bits the two operands are one 32-bit value, so that a count past 16 (its result undefined) is
             // still a defined C shift
             let (e, cf) = match (m == M::Shld, bits == 16) {

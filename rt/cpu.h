@@ -180,6 +180,13 @@ void rt_cli(struct Cpu *c); void rt_sti(struct Cpu *c); void rt_hlt(struct Cpu *
 void rt_wseg(struct Cpu *c, unsigned seg, u16 sel); u16 rt_rseg(struct Cpu *c, unsigned seg);
 // interrupts (the timer's, the keyboard's) are taken on jumps back, every so many (rt/dos/irq.c)
 extern int dos_budget;
+extern int dos_if;     // the interrupt flag: cli, sti, and pushfd and popfd
+// popfd sets it at ring 0, where a DOS extender's program runs (Apogee's sound library: pushfd, cli, ..., popfd). The
+// proofs compare with this machine's CPU at ring 3, where popfd leaves it as it is: tools/proofs/x86/*32.sh say so
+#ifndef DOS_RING
+#define DOS_RING 0
+#endif
+#define DOS_POPF_IF(t) ((void)(DOS_RING || (dos_if = (t) >> 9 & 1)))
 void dos_poll(struct Cpu *c);
 void dos_ret_int(Cpu *c, u32 stub); void dos_iret(Cpu *c); void dos_divide_error(Cpu *c, u32 ip, u32 next); int dos_is_stub(u32 a); void dos_stub(Cpu *c, u32 a);
 // a `ret` to an `int n; ret` stub (Watcom's int386x pushes the address of one and returns to it): the interrupt, then the

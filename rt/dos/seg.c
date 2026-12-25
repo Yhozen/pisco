@@ -35,7 +35,8 @@ void rt_wseg(Cpu *c, unsigned seg, u16 sel) {
   c->sb[seg] = base;
   if (seg == 4) c->fs_base = base;
   if (seg == 5) c->gs_base = base;
-  if (base && (seg == 2 || seg == 1)) rt_log("dos: %s loaded with selector 0x%x, base 0x%x (not modelled: SS and CS are flat)", seg == 2 ? "SS" : "CS", sel, base);
+  // (SS's base is added to ESP where the program loads both, dos.rs SS_BASE: ESP is a linear address)
+  if (base && seg == 1) rt_log("dos: CS loaded with selector 0x%x, base 0x%x (not modelled: CS is flat)", sel, base);
 }
 u16 rt_rseg(Cpu *c, unsigned seg) { return seg > 5 ? 0 : c->sel[seg]; }
 
