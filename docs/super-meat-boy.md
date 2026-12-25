@@ -52,6 +52,11 @@ and another thread computes for a second, the clock goes to the earliest time a 
 waiting for ever, that was 24 days away. A sleep of an hour or more no longer counts
 ([sessions.md](spec/sessions.md#time)). 30 runs of 30 ended after that.
 
+A second one stopped it in Chrome only, just after the title: 3 runs of 3 of one session, where an earlier one had got to
+level 1-2. The game starts some 45 loaders at once. The page keeps 32 workers ready and refused 6 of the game's
+starts, which Windows does not do. The game does not ask again, so its music waited for ever for a loader that was not
+there. Now a start waits for the next worker ([memory.md](memory.md)).
+
 ## Play it
 
 Microsoft's `directx_Jun2010_redist.exe` has to be unpacked into a folder first (it is a self-extracting cabinet).
@@ -62,7 +67,7 @@ node tools/serve.mjs 8000 web out/images/super-meat-boy   # then http://127.0.0.
 ```
 
 In a desktop browser with WebGPU. The keys are the game's: the arrows move, Space jumps and chooses, Shift runs, Esc goes
-back. A gamepad reaches it through XInput; that was not tried with a pad.
+back. A gamepad reaches it through XInput: tried with a scripted stand-in, not with a real one.
 
 ## Running it
 
@@ -81,7 +86,7 @@ level is "builds" ([status.md](status.md#levels)).
 | Node, null GPU, the whole session, strict | 13,284 frames, 2,113,942 draws in 35,443 passes (the draws of the loading screens differ from run to run), 21 shaders, 24 pipelines, 0 records inconsistent |
 | Node, null GPU, the host's clock, 15 s in level 1-1 | 900 frames, 60.0 a second; one core busy |
 | Node's memory | 2.5 GB at most |
-| headless Chrome on SwiftShader | 3.3 to 8.7 frames a second, in the menus and in level 1-2; 1,272,685 draws, none skipped, no WebGPU error |
+| headless Chrome on SwiftShader | 3 to 16 frames a second; from the start to the end of level 1-1 with a stand-in gamepad for the menus and the walking and keys for the jumps, its save written, and read back at the next start; 1,443,429 draws, none skipped, no WebGPU error |
 
 Its 24 pipelines are made while it loads: `pipelines.txt`.
 

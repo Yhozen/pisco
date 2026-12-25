@@ -559,6 +559,10 @@ would have caught it were written after.
 Three runs of 27 also stopped for good, only on the virtual clock. It looked like a deadlock of the game's threads. It was
 our clock: with one thread computing and the rest waiting for ever, it jumped 24 days.
 
+In Chrome it stopped too, at its title: not in the first session tried, then in 3 runs of 3. The first guess was the clock again. It was the page: it had 32 workers
+ready, the game wanted some 45 at once, and those over were refused. A fixture that asked again until it got its threads had
+passed over the same refusals since it was written.
+
 ### What we took out: the lifted Linux and Android (2026-12-21)
 
 The machine of 3.30 grew to K17: a disk, a network, programs lifted when they first ran, snapshots, a demo image. ART
