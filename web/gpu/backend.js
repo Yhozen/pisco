@@ -413,7 +413,8 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
       // A D3D12 buffer (flag 0x80000000) gets 64 KiB past the end: a constant buffer view near the end still has
       // the 64 KiB its translated shader declares (D3D12's limit; WebGPU checks the bound range against it).
       // Direct3D 9's buffers are their own size. Only the real size is ever uploaded.
-      r.gpu = device.createBuffer({ size: Math.ceil(r.size / 4) * 4 + (flags & 0x80000000 ? 65536 : 0), usage });
+      r.room = Math.ceil(r.size / 4) * 4 + (flags & 0x80000000 ? 65536 : 0);   // (r.gpu.size, which is a call into WebGPU: draws ask each time)
+      r.gpu = device.createBuffer({ size: r.room, usage });
       vas.add(r.va, r.size, r);
       book.created(r);
     } else {
@@ -1527,6 +1528,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
   // ranges it reads before it runs and reads back the ranges it writes before anything later runs. A segment
   // ends where a memory operation (Write/Fill/Copy/Wait...X) has to see the work before it.
   const formatLists = [];   // (formatsOf's)
+  const maxTexture = device.limits.maxTextureDimension2D;   // (asked once: a call into WebGPU)
   const COLOURS = -1, DEPTHS = -2;   // (rtView's and dsView's lists among a texture's views, whose keys are its levels and layers)
   let targetSets = 0;   // (a number for each set of targets of any list: st.own)
   let segment = 0;   // (a number for each segment of any list: useBuffer)
@@ -1877,8 +1879,8 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
       if (c.epoch !== resEpoch) { c.from.fill(null); c.epoch = resEpoch; }
       const u = g.u32, args = st.args[bp]; let same = c.leaf !== null;
       for (let j = 0; j < c.list.length; j++) {
-        const w = c.at[j], a = w ? args[w.i] : null; let gpu, off = 0;
-        if (w && w.constants !== undefined) { const s = constantsSlot(a?.block ?? 0); gpu = s.buffer; off = s.offset; }
+        const w = c.at[j], a = w ? args[w.i] : null; let gpu, off = 0, room;
+        if (w && w.constants !== undefined) { const s = constantsSlot(a?.block ?? 0); gpu = s.buffer; off = s.offset; room = 256 * UNIFORMS; }
         else {
           if (!a) return false;
           let va = a.va, size = c.list[j].need;
@@ -1886,7 +1888,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
           if (!va) gpu = nullResource('cbv', '').buffer;   // (an empty slot reads zeros)
           else {
             let e = c.from[j]; if (e === null || va < e[0] || va >= e[1]) e = c.from[j] = vaEntry(va);
-            if (e !== null) { gpu = e[2].gpu; off = va - e[0]; useBuffer(e[2], off, size); }
+            if (e !== null) { gpu = e[2].gpu; room = e[2].room; off = va - e[0]; useBuffer(e[2], off, size); }
             else if (isGuest(va)) gpu = guestBuffer(va, c.list[j].need).r.gpu;   // (memory that is in no resource: a buffer for this draw)
             else return false;
           }
@@ -1894,7 +1896,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
         // WebGPU wants all a shader declares inside the buffer, and the place a multiple of 256: Direct3D 11's front
         // end keeps both (a constant buffer has 64 KiB behind it, GPU_RESOURCE_CBV_TAIL) unless the app binds a buffer
         // made for something else. A draw set otherwise would lose the whole list
-        if (off % 256 !== 0 || off + c.list[j].need > gpu.size) { lack = 'its constants run past their buffer'; return false; }
+        if (off % 256 !== 0 || off + c.list[j].need > (room ?? gpu.size)) { lack = 'its constants run past their buffer'; return false; }
         if (c.bufs[j] !== gpu) { c.bufs[j] = gpu; c.leaf = null; same = false; }   // (no group is of them until one is found: a draw left out below leaves them so)
         c.off[j] = off;
       }
@@ -2312,8 +2314,8 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
     let vpSeen = null, vpFits = true;
     const viewportFits = (vp) => {
       if (!vp) return true;
-      const most = device.limits.maxTextureDimension2D, h = Math.abs(vp[3]), y = Math.min(vp[1], vp[1] + vp[3]), inside = (a, n) => n <= most && a >= -2 * most && a + n <= 2 * most - 1;
-      if (inside(vp[0], Math.max(0, vp[2])) && inside(y, h)) return true;
+      const most = maxTexture, w = Math.max(0, vp[2]), h = Math.abs(vp[3]), x = vp[0], y = Math.min(vp[1], vp[1] + vp[3]);
+      if (w <= most && x >= -2 * most && x + w <= 2 * most - 1 && h <= most && y >= -2 * most && y + h <= 2 * most - 1) return true;
       once('viewport', `gpu: a viewport of ${vp[2]}x${h} at (${vp[0]}, ${y}): WebGPU has ${most} each way here, so what is drawn with it is left out`); return false;
     };
     // A draw returns nothing when it is done, or a promise when it had to wait (the first draws of a pipeline: its
@@ -2582,7 +2584,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
       else for (let s = 0; s < pl.vertexBuffers && s < st.vbs.length; s++) {
         const vb = st.vbs[s]; if (!vb || s === pl.layerSlot) continue;
         const f = vertexPlace(vb); if (!f) continue;
-        const size = Math.min(vb.size, f.r.gpu.size - f.offset), step = pl.steps[s], d = step ? moved[step - 1] * vb.stride : 0;
+        const size = Math.min(vb.size, (f.r.room ?? f.r.gpu.size) - f.offset), step = pl.steps[s], d = step ? moved[step - 1] * vb.stride : 0;
         if (d > size) continue;   // (past its end: zeros, below)
         setVertex(bd, s, f.r.gpu, f.offset + d, size - d); vbSet |= 1 << s;
       }
@@ -2615,7 +2617,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
       if (q >= 0) { pass.beginOcclusionQuery(q); counts.draw(q, st.active); }
       if (pl.primitives) { if (row.args) pass.drawIndirect(row.args, row.offset - 16); else pass.draw(row.count, row.instances); }   // (its indices are among its bindings)
       else if (indexed) {
-        const at = ib.at, gpu = at.r.gpu, size = Math.min(ib.size, gpu.size - at.offset);
+        const at = ib.at, gpu = at.r.gpu, size = Math.min(ib.size, (at.r.room ?? gpu.size) - at.offset);
         if (kept(bd.ib !== gpu || bd.ibFormat !== ib.format || bd.ibOff !== at.offset || bd.ibSize !== size)) { pass.setIndexBuffer(gpu, ib.format, at.offset, size); bd.ib = gpu; bd.ibFormat = ib.format; bd.ibOff = at.offset; bd.ibSize = size; }
         if (indirect) pass.drawIndexedIndirect(indirect[0].gpu, indirect[1]); else pass.drawIndexed(args[0], args[1], args[2], (args[3] | 0) - moved[0], args[4] - moved[1]);
       } else if (indirect) pass.drawIndirect(indirect[0].gpu, indirect[1]);
