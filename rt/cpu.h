@@ -131,6 +131,15 @@ extern unsigned char rt_gm_base[] __attribute__((weak));
 #define MF32(a) (*(f32a *)GM(a))
 #define MF64(a) (*(f64a *)GM(a))
 #define MV(a)  (*(Va *)GM(a))
+// ---- a load and a store in the order other threads rely on (the lifter's Image::ordered) ----
+// An x86 CPU's loads are never seen before earlier loads, nor its stores before earlier loads and stores; an ARM CPU and
+// a compiler move plain ones. MA is a load nothing after it moves before, MR a store nothing before it moves after. A
+// wasm atomic traps at an address that is not aligned to its size: such an access is a plain one with a fence.
+#define ORDER() __atomic_thread_fence(__ATOMIC_SEQ_CST)
+#define MA_MR(N) \
+  FI u##N MA##N(u64 a) { if (N == 8 || __builtin_expect((a & (N / 8 - 1)) == 0, 1)) return __atomic_load_n((u##N *)GP(a), __ATOMIC_ACQUIRE); u##N v = M##N(a); ORDER(); return v; } \
+  FI void MR##N(u64 a, u##N v) { if (N == 8 || __builtin_expect((a & (N / 8 - 1)) == 0, 1)) __atomic_store_n((u##N *)GP(a), v, __ATOMIC_RELEASE); else { ORDER(); M##N(a) = v; } }
+MA_MR(8) MA_MR(16) MA_MR(32) MA_MR(64)
 // A whole vector register copied (movdqa, movups: register to register, from memory, to memory) is written
 // X[5]=VV(X[2]): its two 64-bit lanes, one typed value. A union assigned to a union is a 16-byte memcpy to the
 // compiler, and no value passes through one: a register copied that way stayed in the Cpu's memory, read again by
