@@ -1542,8 +1542,8 @@ If a scene needed one: this kind of geometry shader (one triangle in, the same t
 its three vertices) can be answered without a geometry stage. A compute pass runs the vertex shader for every vertex
 of the draw into a buffer (the indices expanded), a second runs the geometry shader, translated as a function of
 three vertices, for each triangle, and the draw is then a non-indexed draw of the output with a vertex shader that
-reads it. (A geometry shader that makes one strip of each point needs no such pass, and is drawn since 2026-12-22:
-spec/shaders.md.) For the flat normal alone (not the barycentric coordinates), the pixel shader could instead take
+reads it. (A geometry shader that makes one strip of each point needs no such pass, and is drawn since 2026-12-22;
+one that passes the triangle on unchanged, since 2026-12-24: spec/shaders.md.) For the flat normal alone (not the barycentric coordinates), the pixel shader could instead take
 `cross(dpdx(WorldPos), dpdy(WorldPos))`. Neither is built.
 
 ### The fixture
