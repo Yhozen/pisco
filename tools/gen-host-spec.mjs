@@ -110,7 +110,7 @@ for (const f of walk(path.join(root, 'rt')).filter((f) => /\.(c|h)$/.test(f)).so
     host.push({ name: m[1], sig: m[2].replace(/__attribute__\(\(noreturn\)\)\s*/, '').trim(), note, file: rel(f) });
   });
 }
-const byName = new Map(); for (const h of host) { if (!byName.has(h.name)) byName.set(h.name, { ...h, files: [] }); byName.get(h.name).files.push(h.file); }
+const byName = new Map(); for (const h of host) { if (!byName.has(h.name)) byName.set(h.name, { ...h, files: [] }); const b = byName.get(h.name); b.files.push(h.file); b.note ||= h.note; }
 const folder = (f) => { const p = f.split('/'); return p.length > 2 ? p[1] : 'core'; };
 
 // ---- the WASI functions the Node host answers
