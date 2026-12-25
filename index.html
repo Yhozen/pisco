@@ -89,6 +89,16 @@ with 1.150 then reached the wrong methods, and its sign-in ended the run. PISCO 
 <code>Galaxy64.dll</code> and answers in that version's order. Two are known, 1.150 and 1.152.10; another one stops with its number.
 A program that loads the DLL by its path finds it too. As before, nobody is signed in, and nothing is said about ownership.</p>
 
+<h3>A far call through memory in 64-bit code stops the program where it is reached <span class="d">2026-12-24</span><span class="tag">PR #542</span></h3>
+<p>A far call or jump through memory was written as an access of 48 bits, which nothing defines, and the link of the whole
+program failed. No 64-bit Windows program we know uses one: the three met were data read as code. It is a stop like any
+other instruction the lifter has no code for.</p>
+
+<h3>A lifted file declares only the functions it names <span class="d">2026-12-24</span><span class="tag">PR #542</span></h3>
+<p>With <code>--split</code> every C file declared every lifted function. For a program of 377,432 functions that is 9 MB in each file,
+a third of the C at 64 files and more than half at 160. Each file but the first now declares the functions its code names. The first
+has the table of them all.</p>
+
 <h3>A Direct3D 12 fence waits for what is read back, not the page <span class="d">2026-12-24</span><span class="tag">PR #540</span></h3>
 <p>A list that copied something to a read back heap held the page until the GPU had finished, and the page prepared nothing
 of the next frame meanwhile. Shadow of the Tomb Raider does so once a frame: the page was idle 53 % of the time in the
