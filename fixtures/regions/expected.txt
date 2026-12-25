@@ -1,0 +1,26 @@
+reserve and commit inside a region: refused, error 487
+reserve inside it: refused, error 487
+reserve all of it: refused, error 487
+reserve across its end: refused, error 487
+commit inside it: given that place
+its bytes: 1 7 9
+release with its size: refused, error 87
+release with a smaller size: refused, error 87
+release by an address inside: refused, error 487
+its bytes: 1 7 9, committed
+decommit a page: done
+decommit it again: done
+decommit past the end: refused, error 87
+decommit with size 0 from inside: refused, error 487
+the page reserved, the one before committed, the last one committed
+commit the page again: given that place
+its bytes: 1 0 9
+decommit two bytes across two pages: done
+the first page committed, the second reserved, the third reserved, the fourth committed
+decommit all with size 0: done
+the first page reserved, the last reserved
+release by an address in its first page: done
+release it again: refused, error 487
+decommit where no region is: refused, error 487
+another region: given
+release it: done

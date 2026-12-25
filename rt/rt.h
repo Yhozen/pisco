@@ -172,6 +172,7 @@ void rt_memory_report(void);   // logs what fills the module's memory (kernel32.
 // the console's GPU-visible region (gdk.c): zeroed blocks whose addresses carry a tag above 4 GiB (window 0..3)
 u64 rt_gfx_alloc(u64 size, u64 align, u32 window);
 int rt_gfx_free(u64 addr);   // 1 when addr starts a block (or an address-space-only reservation)
+int rt_gfx_inside(u64 addr); // 1 when addr is in one
 u8 *rt_phys_page(u64 num);   // XMem physical page `num`: where its bytes are now
 // a vtable of `n` methods named "<prefix><names[i]>" in `dll`'s imports (named stubs for the missing ones)
 u64 rt_com_vtable(const char *dll, const char *prefix, const char *const *names, unsigned n);

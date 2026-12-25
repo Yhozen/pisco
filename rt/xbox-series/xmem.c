@@ -91,6 +91,14 @@ static int gfx_inside(u64 a, u64 n) {
   pthread_mutex_unlock(&gfx_lock);
   return in;
 }
+int rt_gfx_inside(u64 a) {
+  if (a >> 32 < 8) return gfx_inside(a, 1);
+  int in = 0;
+  pthread_mutex_lock(&gfx_lock);
+  for (Range *r = gfx_reserved; r && !in; r = r->next) in = a >= r->at && a - r->at < r->size;
+  pthread_mutex_unlock(&gfx_lock);
+  return in;
+}
 static int is_graphics(u64 attrs) { return ((attrs >> 29) & 0xF) != 0; } // XALLOC_ATTRIBUTES' memory type
 IMP(kernelx, XMemAlloc) {
   u64 al = xmem_align(ARG(1)), n = ARG(0) ? ARG(0) : 1;

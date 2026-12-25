@@ -377,6 +377,24 @@ last Sunday of March, 2:00, to that of October, 3:00. Names in the rule are not 
 `fixtures/zone` checks a northern and a southern zone, one without summer time, none, and a rule that cannot be read
 (`tests/run.sh ucrt`).
 
+## Regions
+
+`VirtualAlloc` gives a region at a multiple of 64 KiB, and refuses as Windows does (`fixtures/regions`, at 32 and 64 bits:
+`tests/run.sh regions`):
+
+| Call | Error |
+|---|---|
+| `MEM_RESERVE` at a place of which any part is in a region, with `MEM_COMMIT` or without | 487 (`ERROR_INVALID_ADDRESS`) |
+| `VirtualFree` with `MEM_RELEASE` and a size that is not 0 | 87 (`ERROR_INVALID_PARAMETER`) |
+| ... with `MEM_RELEASE` and an address outside a region's first page | 487 |
+| ... with `MEM_DECOMMIT` where no region is, or with size 0 and an address outside a region's first page | 487 |
+| ... with `MEM_DECOMMIT` past the region's end | 87 |
+
+What is refused changes nothing. Two answers are not Windows': an address that is in no region is a wish, and the region is
+given at another place (Windows gives that place or refuses, and refuses `MEM_COMMIT` alone there); and `MEM_RELEASE` and
+`MEM_DECOMMIT` in one call release (Windows refuses, 87). The console's graphics memory (`xbox-series`) is no region: a
+block is released by its start, whatever the size says.
+
 ## The address space of a 32-bit app
 
 `base/windows-x86` gives an app the regions it asks for (`VirtualAlloc`) below 2 GiB. An exe whose header is marked
