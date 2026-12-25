@@ -421,7 +421,7 @@ loads itself and Miles Sound System 6.1c beside it ([mohaa.md](mohaa.md)). What 
 The Build engine on OpenGL 1.1 and SDL 2, from the folder Steam installs ([shadow-warrior.md](shadow-warrior.md)). Its
 image builds, and it starts in Node, strict, through its crash reporter and both of Microsoft's C++ runtimes to its
 question to Steam ([research/steam.md](research/steam.md#a-game-that-asks-steam)). There it ends on a computer without
-Steam, as on Windows. Past it the game has not been run: that is for a computer whose Steam has it, and no stand-in's
+Steam. Past it the game has not been run: that is for a computer whose Steam has it, and no stand-in's
 yes is used with the game. What it imports for later was checked with programs of our own (`tests/run.sh win32sdl`,
 `rawinput`, `opengl`). Still to do: its menus, a level, sound, saves; game controllers.
 

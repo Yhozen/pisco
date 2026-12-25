@@ -11,7 +11,7 @@ The game's files, logs and pictures stay outside the repository: this page holds
 
 - **It builds** from the folder Steam installs, with Microsoft's two C++ runtimes.
 - **It starts**, strict, in Node: its crash reporter, both C++ runtimes and its log, up to its question to Steam.
-  On a computer with no Steam it says so in its own words and ends, as on Windows.
+  On a computer with no Steam it says that Steam did not start, and ends.
 - **Past the question it has not been run yet.** That needs a computer whose Steam is signed in to an account that has
   the game. No stand-in's yes is used with it, not even to test: a run past the question is its owner's.
 
@@ -44,17 +44,17 @@ Steam's build 16799383 (December 2024), version 1.1.9.
 | `gameroot/SW.GRP`, `stuff.dat`, `data/`, `tiles/`, `hires/`, `maps/`, `addons/`, `video/` | | the 1997 game's data, the Redux art, the two add-ons |
 | `gameroot/classic/`, `launcher/`, `bin/build.exe`, `bin/sw.pdb` | | the 1997 game in a DOSBox, Steam's launcher, the level editor, the debug symbols: left out |
 
-The game writes its settings, log and saves into `gameroot/`, so the recipe names the files it takes, and its hash is of
-those alone: a played copy is the same input. Visual C++ 2013's runtime (libRocket's and CrashRpt's) and 2015's (the
-game's) are not in the folder, because Steam installs them apart. The recipe takes them out of Microsoft's own
-installers, each named by its sha256.
+The game writes its settings, log and saves into `gameroot/`, so the recipe names the files it takes, and its hash
+is of those alone: what is written beside them does not change the input, a file added to one of the folders does.
+Visual C++ 2013's runtime (libRocket's and CrashRpt's) and 2015's (the game's) are not in the folder, because Steam
+installs them apart. The recipe takes them out of Microsoft's own installers, each named by its sha256.
 
 ## The first run (2026-12-25)
 
 - **Built:** 85 objects, a module of 25.2 MB, the game's layer 166.8 MB.
 - **Steam's question** comes before the game opens a window or reads its data. With no Steam installed the log says
-  `Steam: app 225160: no: no Steam client is installed for this user`, and the game shows "Could not initialize Steam.
-  Please check that your Steam client is up and running." and ends.
+  `Steam: app 225160: no: no Steam client is installed for this user`, and the game shows its
+  own message that Steam could not be started, and ends.
 - **Off on purpose:** achievements, the Workshop, Steam's cloud and its overlay. The game is told it is offline.
 - **Kept out of it:** `gameroot/steam_appid.txt` is not read. The app asked about is the recipe's.
 
@@ -75,7 +75,8 @@ installers, each named by its sha256.
 
 | Test | What it checks |
 |---|---|
-| `tests/run.sh win32sdl` | what SDL 2 asks of Windows before the first frame, against what Windows documents |
+| `tests/run.sh win32sdl` | what SDL 2 asks of Windows before the first frame, against what Windows documents; the lines that do not depend on the PC also against Windows itself (`.github/workflows/answers-windows.yml`) |
+| `tests/run.sh belowroot` | an image whose recipe takes folders by name and a file out of an archive of its own, started in its `run.cwd` |
 | `tests/run.sh rawinput` | raw input as a 64-bit and as a 32-bit program reads it |
 | `tests/run.sh opengl` | OpenGL's state put aside and back, and textures read back, in Node and in Chrome |
 | `tests/run.sh steam` | the question to Steam, with a program and an app id that are no game's |
@@ -86,5 +87,7 @@ window and OpenGL context, went to full screen at 640x480 and back, and read key
 ## Not done
 
 - A run past Steam's question: menus, a level, sound, saves.
+- Imports without an answer: none of the game's exe's own from Windows. SDL has five: its software frame buffer
+  (`BitBlt`, `CreateRectRgn`, `CombineRgn`), the size of a message box's text and the text of a sound error.
 - Game controllers. SDL looks for DirectInput 8 through COM, which the base does not have, and goes on without.
 - `glPolygonMode` is drawn filled. The game's MIDI music has no device; its Ogg music does not need one.
