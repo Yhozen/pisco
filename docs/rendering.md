@@ -188,6 +188,14 @@ line ends with the GPU buffers the page makes for buffers, now and at most: Dire
 vertex and index buffers share slabs of 4 MiB, one GPU buffer each
 ([ezengine.md](ezengine.md#what-direct3d-11s-dynamic-buffers-cost)).
 
+In the page the line then has the copies of buffer views that shaders read through a texture
+([spec/shaders.md](spec/shaders.md#the-module)), when there are any: how many, how many bytes went straight from the
+buffer into the texture, and how many through a padded buffer first, which is a second copy of them. Whole rows
+(65,536 bytes) of a view go straight when the view begins at a multiple of 16 bytes, a texel's size, which WebGPU asks of
+`copyBufferToTexture`. The part of a row at a view's end goes through the padded buffer, for the zeros after it, and so
+does all of a view that begins elsewhere. Views read as uniform buffers (images translated before 2026-12-24) are in the
+count too: their bytes are counted as through the padded buffer, and are copied once.
+
 ### The page's garbage
 
 At Rise of the Tomb Raider's ledge (1,231 draws a frame, 35 frames a second) the page's thread allocated 175 MB a second,
