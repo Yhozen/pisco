@@ -344,6 +344,9 @@ A builder reads it as Burn does (WiX's `burn/engine/section.cpp`):
 - A package the bundle does not install on the PC the base stands for is left out ([below](#a-packages-condition)).
 - A file's size must be its `File` table's. A name two of the packages left install with different bytes is an error. A
   name they do not install is an error, as one a cabinet does not hold is.
+- What a sound package does not have is an error too: a chain of sectors that goes round; a table's, a column's, a file
+  key's or a cabinet's name of more than 1,020 bytes; a table of more than 16 MiB; more than 100 rows, in all the
+  packages together, that install one of the `files` (each is unpacked and compared).
 
 #### A package's condition
 

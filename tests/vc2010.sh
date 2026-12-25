@@ -3,14 +3,22 @@
 # tests/vc2010.sh: a cab step's reading of Microsoft's Visual C++ 2010 redistributable
 # (docs/spec/recipe.md#a-setup-program-of-2010), by pisco's own code (the ignored unit test
 # installers::burn_tests::burn_bundle): the C and C++ runtime out of the real program, each DLL of the size and sha256
-# cabextract gives for it.
+# cabextract gives for it. `can`: why it cannot run (no such file, or another year's, which has the same name), else
+# nothing.
 #   VC2010  vcredist_x86.exe, 10.0.40219.325 (default ~/Downloads/vcredist_x86.exe; from https://download.microsoft.com/
 #           download/1/6/5/165255E7-1014-4D0A-B094-B6A430A6BFFC/vcredist_x86.exe)
 set -euo pipefail
 cd "$(dirname "$0")/.."
-setup=$(realpath "${VC2010:-$HOME/Downloads/vcredist_x86.exe}")
+setup=${VC2010:-$HOME/Downloads/vcredist_x86.exe}
 sha() { if command -v sha256sum > /dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
-[ "$(sha "$setup")" = 99dce3c841cc6028560830f7866c9ce2928c98cf3256892ef8e6cf755147b0d8 ] || { echo "vc2010: $setup is not the program this test is for"; exit 1; }
+why() {
+  [ -f "$setup" ] || { echo "no vcredist_x86.exe at VC2010=$setup"; return; }
+  [ "$(sha "$setup")" = 99dce3c841cc6028560830f7866c9ce2928c98cf3256892ef8e6cf755147b0d8 ] || echo "VC2010=$setup is not that of 2010 (10.0.40219.325)"
+}
+w=$(why)
+if [ "${1:-}" = can ]; then [ -z "$w" ] || { echo "$w"; exit 1; }; exit 0; fi
+[ -z "$w" ] || { echo "vc2010: $w"; exit 1; }
+setup=$(realpath "$setup")
 dir=$(mktemp -d "${TMPDIR:-/tmp}/pisco-vc2010.XXXXXX"); trap 'rm -rf "$dir"' EXIT
 PISCO_BURN_PC=windows-x86 PISCO_BURN=$setup PISCO_BURN_FILES=msvcr100.dll,msvcp100.dll PISCO_BURN_OUT=$dir/out \
   cargo test --release -p pisco --bin pisco -- --ignored --exact installers::burn_tests::burn_bundle > "$dir/log" 2>&1 || { tail -5 "$dir/log"; echo "vc2010: the cab step failed"; exit 1; }
