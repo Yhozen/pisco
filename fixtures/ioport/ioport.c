@@ -171,6 +171,28 @@ static void threads(void) {
   show("a wait on it", next(twice, 0));
 }
 
+// a port waited for as an event is, alone and with an event, and closed meanwhile. Whether that ends the wait or its time
+// limit does is not said: the handle is gone, and what is made afterwards is whole
+typedef struct { HANDLE port, event; int all; } Plain;
+static DWORD WINAPI wait_plain(void *p) {
+  Plain *w = p; const HANDLE h[2] = {w->event, w->port}; InterlockedIncrement(&arrived);
+  if (w->event) WaitForMultipleObjects(2, h, w->all, 300); else WaitForSingleObject(w->port, 300);
+  return 0;
+}
+static void plain(void) {
+  int whole = 1; static HANDLE made[9][8];
+  for (int round = 0; round < 9; round++) {
+    Plain w = {new_port(), round % 3 ? CreateEventA(0, TRUE, FALSE, 0) : 0, round % 3 == 2}; const LONG n = arrived;
+    const HANDLE t = CreateThread(0, 0, wait_plain, &w, 0, 0); while (arrived == n) WaitForSingleObject(never, 1);
+    settle(); CloseHandle(w.port); settle();
+    for (int i = 0; i < 8; i++) made[round][i] = CreateEventA(0, TRUE, i & 1, 0);
+    if (w.event) SetEvent(w.event);
+    whole &= WaitForSingleObject(t, 5000) == WAIT_OBJECT_0; CloseHandle(t); if (w.event) CloseHandle(w.event);
+  }
+  for (int round = 0; round < 9; round++) for (int i = 0; i < 8; i++) { whole &= WaitForSingleObject(made[round][i], 0) == (i & 1 ? WAIT_OBJECT_0 : WAIT_TIMEOUT); CloseHandle(made[round][i]); }
+  printf("a port waited for as an event is, and closed meanwhile, 9 times: the waits end, and events made then are whole %s\n", yes(whole));
+}
+
 int main(void) {
   never = CreateEventA(0, TRUE, FALSE, 0);
   const HANDLE port = new_port(); printf("a port: %s\n", yes(port != 0));
@@ -185,7 +207,7 @@ int main(void) {
   // a socket
   WSADATA wsa; WSAStartup(MAKEWORD(2, 2), &wsa); const SOCKET s = socket(AF_INET, SOCK_DGRAM, 0);
   printf("a socket given to the port: %s; skip on success: %s\n", yes(CreateIoCompletionPort((HANDLE)s, port, 3, 0) == port), yes(SetFileCompletionNotificationModes((HANDLE)s, FILE_SKIP_COMPLETION_PORT_ON_SUCCESS | FILE_SKIP_SET_EVENT_ON_HANDLE)));
-  closesocket(s); CloseHandle(port); threads();
+  closesocket(s); CloseHandle(port); threads(); fflush(stdout); plain();
   printf("done\n"); fflush(stdout);
   return 0;
 }

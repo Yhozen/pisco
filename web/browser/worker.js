@@ -19,9 +19,10 @@ onmessage = (e) => {
     const { ctl, slot } = pool, at = slot * 4;
     Atomics.store(ctl, at, 1);
     while (Atomics.load(ctl, at) !== 2) Atomics.wait(ctl, at, 1);
-    bus.postMessage({ refill: slot }); // the page starts a new worker for this slot
     // (a wasm64 build's start argument is 64 bits: its two halves)
-    run({ ...e.data, tid: ctl[at + 1], start: e.data.wide ? BigInt(ctl[at + 2] >>> 0) | (BigInt(ctl[at + 3] >>> 0) << 32n) : ctl[at + 2] });
+    const tid = ctl[at + 1], start = e.data.wide ? BigInt(ctl[at + 2] >>> 0) | (BigInt(ctl[at + 3] >>> 0) << 32n) : ctl[at + 2];
+    bus.postMessage({ refill: slot }); // the page starts a new worker for this slot: from here on the slot is that one's
+    run({ ...e.data, tid, start });
   } else run(e.data);
 };
 function run(d) {

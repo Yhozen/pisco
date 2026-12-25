@@ -36,6 +36,8 @@ void rt_port_file_done(Object *file, u64 ov, u32 bytes) { if (file->port && !(fi
 void rt_port_file_closed(Object *file) { if (file->port) release((Object *)GP(file->port), 1); }
 // the port's last handle is closed: the waits on it end (ERROR_ABANDONED_WAIT_0), files given to it or not (rt_wait_lock held)
 void rt_port_closed(Object *o) { o->signaled = 1; rt_signal(); release(o, 0); }
+// a wait on the port begins, and is over: any wait, WaitForSingleObject's too (rt/process.c rt_wait, rt_wait_lock held)
+void rt_port_held(Object *o, int held) { if (held) QUEUE(o)->users++; else release(o, 1); }
 
 // (file or INVALID_HANDLE_VALUE, port or 0, key, threads)
 IMP(kernel32, CreateIoCompletionPort) {
@@ -107,7 +109,7 @@ IMP(kernel32, SetFileCompletionNotificationModes) {
 // (file, OVERLAPPED *, &bytes, wait): reads and writes end before they return, and leave their status and their byte
 // count in the OVERLAPPED (Internal, InternalHigh: rt/files.c); ERROR_IO_INCOMPLETE while one is pending
 IMP(kernel32, GetOverlappedResult) {
-  u64 o = ARG(1); u32 st = M32(o);
+  u64 o = ARG(1); u32 st = M32(o); __atomic_thread_fence(__ATOMIC_ACQUIRE);   // (the bytes are there when the status is: rt/files.c)
   if (st == 0x103) { SET_LAST_ERROR(996); RET(0); return; }   // STATUS_PENDING
   if (ARG(2)) M32(ARG(2)) = M32(o + PTR_SIZE);
   if (st) { SET_LAST_ERROR(st == 0xC0000011u ? 38 : st == 0xC0000120u ? 995 : 31); RET(0); return; }   // STATUS_END_OF_FILE: ERROR_HANDLE_EOF; STATUS_CANCELLED: ERROR_OPERATION_ABORTED; ERROR_GEN_FAILURE

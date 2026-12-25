@@ -6,6 +6,7 @@ together: read well, 65536 bytes from 5246976
 by ntdll: read well, 65536 bytes from 4096
 by ntdll: read well, 65536 bytes from 1056768
 in turn: parts ff, each thread's rising, the file stands at 1572864
+its event closed: read well, 65536 bytes from 1572864; of 8 events made meanwhile 1 has its handle, 0 set
 closed: read well, 65536 bytes from 6291464
 closed: 1, then the handle is no file's
 closed and deleted: read well, 65536 bytes from 1048576

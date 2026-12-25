@@ -478,6 +478,7 @@ u32 rt_handle_count(void) { u32 n = 0; pthread_mutex_lock(&rt_wait_lock); for (u
 // rt/windows/ioport.c, in the bases that have completion ports (rt_wait_lock held)
 __attribute__((weak)) void rt_port_closed(Object *port);
 __attribute__((weak)) void rt_port_file_closed(Object *file);
+__attribute__((weak)) void rt_port_held(Object *port, int held);
 static void object_drop(Object *o) {   // (rt_wait_lock held)
   if (--o->refs == 0 && o->type != OBJ_THREAD) { if (o->type == OBJ_FILE) { extern void rt_file_closed(Object *); rt_file_closed(o); if (rt_port_file_closed && o->fd != -2) rt_port_file_closed(o); }   // (-2: a folder's search, files.c)
     if (o->type == OBJ_MAPPING) rt_mapping_free(o); else if (o->type == OBJ_PORT) rt_port_closed(o); else free(o); }
@@ -585,18 +586,20 @@ u32 rt_wait(Cpu *c, u32 n, const u64 *hs, int all, u32 ms) {
   Thread *me = THREAD(c);
   Object *os[64];
   if (n == 0 || n > 64) return 0xFFFFFFFF;
-  for (u32 i = 0; i < n; i++) {
-    u64 h = hs[i];
-    os[i] = h == PSEUDO_THREAD ? me->handle : rt_handle_get(h);
-    if (!os[i]) { SET_LAST_ERROR(6); return 0xFFFFFFFF; }
-  }
   struct timespec until; int timed = ms != 0xFFFFFFFF, virt = rt_clock_virtual();
   u64 wake = CLOCK_NEVER; int clock_timed = timed && ms && rt_clock_threads();
   if (clock_timed) wake = rt_clock_virtual_us() + 1000ull * ms;
   else if (timed && ms) { clock_gettime(CLOCK_REALTIME, &until); until.tv_sec += ms / 1000; until.tv_nsec += (long)(ms % 1000) * 1000000; if (until.tv_nsec >= 1000000000) { until.tv_sec++; until.tv_nsec -= 1000000000; } }
   pthread_mutex_lock(&rt_wait_lock);
+  for (u32 i = 0; i < n; i++) {
+    os[i] = hs[i] == PSEUDO_THREAD ? me->handle : rt_handle_get(hs[i]);
+    if (!os[i]) { pthread_mutex_unlock(&rt_wait_lock); SET_LAST_ERROR(6); return 0xFFFFFFFF; }
+  }
   int got = take_ready(os, n, all, me);
   if (got >= 0 || !ms) { pthread_mutex_unlock(&rt_wait_lock); return got >= 0 ? (u32)got : 0x102; }
+  // the wait lets go of the lock from here on: it holds its objects, as rt_handle_hold does, so that a CloseHandle meanwhile
+  // frees none. A completion port has a count of its own for this: the end of its last handle ends the waits on it
+  for (u32 i = 0; i < n; i++) if (os[i]->type == OBJ_PORT) rt_port_held(os[i], 1); else os[i]->refs++;
   Waiter w = {.link = wait_end, .os = os, .n = n, .all = all, .me = me, .got = -1, .cv = PTHREAD_COND_INITIALIZER};
   if (os[0]->type == OBJ_PORT) { w.link = &wait_first; w.next = wait_first; if (w.next) w.next->link = &w.next; else wait_end = &w.next; wait_first = &w; }
   else { *wait_end = &w; wait_end = &w.next; }
@@ -640,10 +643,12 @@ u32 rt_wait(Cpu *c, u32 n, const u64 *hs, int all, u32 ms) {
     else pthread_cond_wait(&w.cv, &rt_wait_lock);
   }
   if ((got = w.got) < 0) wait_leave(&w);   // it gave up: a signal from now on is another wait's
+  int by_timer = timers && got >= 0 && !all && os[got]->type == OBJ_TIMER;
+  for (u32 i = 0; i < n; i++) if (os[i]->type == OBJ_PORT) rt_port_held(os[i], 0); else object_drop(os[i]);
   rt_clock_wait_end(&cw);
   pthread_mutex_unlock(&rt_wait_lock);
   if (slept) rt_clock_slept(1000ull * ms);   // (a held clock: the frame thread's time-out passes)
-  else if (timers && got >= 0 && !all && os[got]->type == OBJ_TIMER) rt_clock_slept(timer_now_us() - began);   // (and so does its wait for a timer)
+  else if (by_timer) rt_clock_slept(timer_now_us() - began);   // (and so does its wait for a timer)
   return got >= 0 ? (u32)got : 0x102;
 }
 

@@ -66,6 +66,10 @@ static DWORD WINAPI many_reads(void *arg) {
   HeapFree(GetProcessHeap(), 0, b); InterlockedDecrement(m->left); return 0;
 }
 
+// a read with an event in its OVERLAPPED
+typedef struct { HANDLE h, begun; OVERLAPPED o; BOOL ok; } Evented;
+static DWORD WINAPI evented(void *arg) { Evented *v = arg; SetEvent(v->begun); v->ok = ReadFile(v->h, reads[0].b, 64 * K, 0, &v->o); return 0; }
+
 int main(void) {
   DWORD n; double t;
   // the others: the longest of each call while a read waits. (Every file is opened and read once before: what a host
@@ -109,6 +113,15 @@ int main(void) {
   int parts = 0, rising = 1; for (int i = 0; i < 2; i++) for (int k = 0; k < 4; k++) { long long at = reads[i].from[k] - M; if (at >= 0 && at % (64 * K) == 0 && at < 512 * K) parts |= 1 << at / (64 * K); if (k && reads[i].from[k] <= reads[i].from[k - 1]) rising = 0; }
   to.QuadPart = 0; SetFilePointerEx(turn, to, &stands, FILE_CURRENT); printf("in turn: parts %02x, each thread's %s, the file stands at %lld\n", parts, rising ? "rising" : "OUT OF ORDER", stands.QuadPart);
   CloseHandle(turn);
+
+  // its event closed while it is read, and others made, one with the same handle: the read's end sets none of them
+  { static Evented v; HANDLE other[8]; int same = 0, set = 0;
+    v.h = file("slow3.bin", GENERIC_READ, OPEN_EXISTING, FILE_FLAG_OVERLAPPED); v.begun = CreateEventA(0, TRUE, FALSE, 0); v.o.Offset = M + 512 * K; v.o.hEvent = CreateEventA(0, TRUE, FALSE, 0);
+    HANDLE thread = CreateThread(0, 0, evented, &v, 0, 0); WaitForSingleObject(v.begun, INFINITE); Sleep(60); CloseHandle(v.o.hEvent);
+    for (int i = 0; i < 8; i++) { other[i] = CreateEventA(0, TRUE, FALSE, 0); same += other[i] == v.o.hEvent; }
+    WaitForSingleObject(thread, INFINITE); CloseHandle(thread); CloseHandle(v.begun); CloseHandle(v.h);
+    for (int i = 0; i < 8; i++) { set += WaitForSingleObject(other[i], 0) == WAIT_OBJECT_0; CloseHandle(other[i]); }
+    printf("its event closed: read %s, %lu bytes from %lld; of 8 events made meanwhile %d has its handle, %d set\n", v.ok ? "well" : "ill", (DWORD)v.o.InternalHigh, place(reads[0].b, 64 * K), same, set); }
 
   // closed by another thread while it is read; and closed with a deletion to do
   HANDLE h = file("slow.bin", GENERIC_READ, OPEN_EXISTING, 0); r = start(0, h, 6 * M + 8, 1); under_way(r);
