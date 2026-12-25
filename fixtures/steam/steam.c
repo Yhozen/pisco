@@ -45,6 +45,8 @@ void __cdecl start(void) {
   if (r) { P("a second time: %d; user %d, SteamUser() %s\n", SteamInternal_SteamAPI_Init(0, 0), SteamAPI_GetHSteamUser(), SteamUser() ? "an object" : "NULL"); ExitProcess(1); }
   void *u = SteamUser(), *f = get("SteamFriends017"), *s = get("STEAMUSERSTATS_INTERFACE_VERSION013"), *c = get("STEAMREMOTESTORAGE_INTERFACE_VERSION016"), *g = get("STEAMUGC_INTERFACE_VERSION020"), *t = SteamUtils();
   P("user %d; the six interfaces: %d; SteamUser() again the same: %d, looked up %d time(s)\n", SteamAPI_GetHSteamUser(), u && f && s && c && g && t, SteamUser() == u, asked);
+  P("SteamUtils() for the user: the same object: %d, for another user: %s; SteamUser() for no user: %s, for another: %s\n", get("SteamUtils010") == t, SteamInternal_FindOrCreateUserInterface(2, "SteamUtils010") ? "an object" : "NULL",
+    SteamInternal_FindOrCreateUserInterface(0, "SteamUser023") ? "an object" : "NULL", SteamInternal_FindOrCreateUserInterface(2, "SteamUser023") ? "an object" : "NULL");
   if (strstr(args, "unanswered")) M(g, 40, int)(g);
   if (strstr(args, "other")) get("SteamUser022");
   unsigned long long id = 5; int n = 7; char b[4] = "abc";
