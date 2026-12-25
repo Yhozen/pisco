@@ -12,4 +12,5 @@ Nine functions that games for Windows ask for and the runtime did not have. Volg
   caret). They fail with Windows' error, and the log says so once
 
 32-bit and 64-bit games get the same answers. In 64-bit games `GetWindowInfo` now also gives the window's class.
-A test program prints 80 lines, and Windows itself prints the same but for the two where `SendInput` does its work.
+Text in broken UTF-8 no longer loses the letters after the broken one when a game turns it into Windows' own.
+A test program prints 94 lines, and Windows itself prints the same but for the two where `SendInput` does its work.

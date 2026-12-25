@@ -43,6 +43,20 @@ wsprintfW [%+d] [% d]: 9 "[+d] [ d]"
 wsprintfW [%*d]: 4 "[*d]"
 wsprintfW of 1200 characters: 1024, 1024 written, a zero after them 1
 wsprintfW %p: 16 "00001234ABCD5678"
+UTF-8 63 61 66 e9 20 61 75 20 6c 61 69 74: 13 13, 0063 0061 0066 fffd 0020 0061 0075 0020 006c 0061 0069 0074
+UTF-8 e2 82 41: 3 3, fffd 0041
+UTF-8 e2 82: 2 2, fffd
+UTF-8 f0 9f 98 41: 3 3, fffd 0041
+UTF-8 f0 9f c3 a9: 3 3, fffd 00e9
+UTF-8 82 82 41: 4 4, fffd fffd 0041
+UTF-8 c0 80 41: 4 4, fffd fffd 0041
+UTF-8 e0 80 80 41: 4 4, fffd fffd 0041
+UTF-8 ed a0 80 41: 4 4, fffd fffd 0041
+UTF-8 f4 90 80 80 41: 5 5, fffd fffd fffd 0041
+UTF-8 f0 8f bf bf 41: 5 5, fffd fffd fffd 0041
+UTF-8 f5 80 41: 4 4, fffd fffd 0041
+UTF-8 ff 41: 3 3, fffd 0041
+UTF-8 f0 9f 98 80 e2 82 ac c3 a9: 5 5, d83d de00 20ac 00e9
 CreateCursor: 1 1, one with nothing drawn 1; each its own 1
 CreateCursor 10 wide: 1, with its last pixel drawn 1
 SetCursor: the first after none 1, the second after the first 1, the blank one 1, none 1
