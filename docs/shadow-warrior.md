@@ -13,8 +13,9 @@ The game's files, logs and pictures stay outside the repository: this page holds
 - **It starts**, strict, in Node: its crash reporter, both C++ runtimes and its log, up to its question to Steam.
   On a computer with no Steam it says that Steam did not start, and ends.
 - **Its menu and two levels run**, on its owner's computer with Steam signed in, in headless Chrome: the films play, the
-  menus answer the keys, and the first levels of both episodes are drawn ([below](#in-the-menu-and-in-a-level-2026-12-25)).
-- **Not played by hand yet**, and sound, saves and the mouse are not checked in the game.
+  menus answer the keys, and in a level the player walks, turns, throws, looks with the mouse and picks things up
+  ([below](#in-the-menu-and-in-a-level-2026-12-25)).
+- **Not played by hand yet.** Its music and a save found again after a reload are fixed, and not yet heard and seen in the game.
 
 A run past the question is its owner's: no stand-in's yes is used with the game, not even to test. So what comes after is
 tried first with programs of ours that call what the game imports, listed [below](#checked-without-the-game).
@@ -39,12 +40,13 @@ Steam's build 16799383 (December 2024), version 1.1.9.
 | `bin/sw.exe` | 2,220,032 | the game: PE32, Visual C++ 14.29, not packed; sha256 `4c04867e...d8011d0` |
 | `bin/SDL2.dll` | 779,776 | SDL 2.0.4: the window, the input, the OpenGL context |
 | `bin/RocketCore.dll`, `RocketControls.dll`, `RocketDebugger.dll` | 930,304, 233,472, 190,976 | libRocket, which draws the menus |
-| `bin/libvorbisfile.dll`, `libvorbis.dll`, `libogg.dll` | | the music (Ogg Vorbis) |
+| `bin/libvorbisfile.dll`, `libvorbis.dll`, `libogg.dll` | | Ogg Vorbis (the game also has it in its exe, and plays its music with that) |
 | `bin/CrashRpt1402.dll` | 147,968 | a crash reporter. Its sender (`CrashSender1402.exe`) is not in the image, so no report leaves the computer |
 | `bin/steam_api.dll` | 266,336 | Steam's API: not lifted, the library `steam` answers for it |
 | `bin/msvcr100.dll`, `msvcp100.dll` | | Visual C++ 2010's runtime, for the Vorbis libraries |
 | `gameroot/SW.GRP`, `stuff.dat`, `data/`, `tiles/`, `hires/`, `maps/`, `addons/`, `video/` | | the 1997 game's data, the Redux art, the two add-ons |
-| `gameroot/classic/`, `launcher/`, `bin/build.exe`, `bin/sw.pdb` | | the 1997 game in a DOSBox, Steam's launcher, the level editor, the debug symbols: left out |
+| `gameroot/classic/MUSIC/Track02.ogg` to `Track15.ogg` | 66.7 MB | the music, 14 tracks |
+| the rest of `gameroot/classic/`, `launcher/`, `bin/build.exe`, `bin/sw.pdb` | | the 1997 game in a DOSBox, Steam's launcher, the level editor, the debug symbols: left out |
 
 The game writes its settings, log and saves into `gameroot/`, so the recipe names the files it takes, and its hash
 is of those alone: what is written beside them does not change the input, a file added to one of the folders does.
@@ -53,7 +55,7 @@ installs them apart. The recipe takes them out of Microsoft's own installers, ea
 
 ## The first run (2026-12-25)
 
-- **Built:** 85 objects, a module of 25.2 MB, the game's layer 166.8 MB.
+- **Built:** 85 objects, a module of 25.2 MB, the game's layer 166.8 MB (233.5 MB since its music is in it).
 - **Steam's question** comes before the game opens a window or reads its data. With no Steam installed the log says
   `Steam: app 225160: no: no Steam client is installed for this user`, and the game shows its
   own message that Steam could not be started, and ends.
@@ -62,7 +64,7 @@ installs them apart. The recipe takes them out of Microsoft's own installers, ea
 
 ## Past Steam's question (2026-12-25)
 
-Three rounds on Linux with a signed-in Steam, each in Node (strict) and in the page. Steam accepted the game each time.
+Four rounds on Linux with a signed-in Steam, each in Node (strict) and in the page. Steam accepted the game each time.
 The first two stopped:
 
 | It stopped at | Why | Now |
@@ -73,14 +75,23 @@ The first two stopped:
 
 ## In the menu and in a level (2026-12-25)
 
-The third round: two runs of 120 s in Node, strict, and three of 175 s in the page, in headless Chrome, whose WebGPU draws on
-the processor (SwiftShader). All five were still running when their time was over. None met an import without an answer.
+Two rounds more, in Node, strict, and in the page, in headless Chrome, whose WebGPU draws on the processor (SwiftShader).
+None met an import without an answer.
 
 | Run | What was seen |
 |---|---|
-| no keys | two films (139 and 276 frames), then the main menu, whose background moves, until the end |
-| keys: Escape, Enter, the arrows | the second film ends at Escape; New Game, the two episodes, the four difficulties, then the first level of Code of Honor, whose music track the game starts |
-| `-level1` | one film, then the first level of Enter the Wang. Nobody played: its enemies killed the player within 30 s, and the game asked for Space |
+| no keys, 175 s | two films (139 and 276 frames), then the main menu, whose background moves, until the end |
+| the menus | New Game, the two episodes, the four difficulties; Options and its video settings, at 1024x768; the first level of Code of Honor |
+| `-level1`, 175 s | the first level of Enter the Wang. Nobody played: its enemies killed the player within 30 s, and the game asked for Space |
+| a level played by scripted keys | the game's own god mode by its cheat, the player out of the dojo and into the street, shuriken thrown, shells and a medkit picked up, the view turned by the mouse under Pointer Lock |
+| the sound, in Node | the game's effects, in both channels. No music |
+
+What did not work, and why:
+
+| What | Why | Now |
+|---|---|---|
+| a game saved in a level was gone after the page was loaded again | the game lies in `bin/` and saves in `gameroot/`, the folder it is started in; only what is written beside the exe was kept | what an app writes in its `run.cwd` is kept ([the rule](spec/platforms/windows.md#what-is-kept)) |
+| no music | the recipe left it out with the 1997 game it lies beside | the 14 tracks are in the image |
 
 The films' black is a dark grey (`#101010`). That is the game's own: it turns their colours to RGB by a formula that
 leaves video's black, 16, as it is.
@@ -103,7 +114,7 @@ leaves video's black, 16, as it is.
 | Test | What it checks |
 |---|---|
 | `tests/run.sh win32sdl` | what SDL 2 asks of Windows before the first frame, against what Windows documents; the lines that do not depend on the PC also against Windows itself (`.github/workflows/answers-windows.yml`) |
-| `tests/run.sh belowroot` | an image whose recipe takes folders by name and a file out of an archive of its own, started in its `run.cwd` |
+| `tests/run.sh belowroot` | an image whose recipe takes folders by name and a file out of an archive of its own, started in its `run.cwd`; what it writes there is there in its next run |
 | `tests/run.sh rawinput` | raw input as a 64-bit and as a 32-bit program reads it |
 | `tests/run.sh opengl` | OpenGL's state put aside and back, and textures read back, in Node and in Chrome |
 | `tests/run.sh steam` | the question to Steam, with a program and an app id that are no game's |
@@ -113,7 +124,7 @@ window and OpenGL context, went to full screen at 640x480 and back, and read key
 
 ## Not done
 
-- Played by hand; and in the game: sound, saves, the mouse, the video settings, leaving by its menu.
+- Played by hand; and in the game: its music, a save loaded after a reload, another video mode, leaving by its menu.
 - Imports without an answer: none of the game's exe's own from Windows. SDL has five: its software frame buffer
   (`BitBlt`, `CreateRectRgn`, `CombineRgn`), the size of a message box's text and the text of a sound error.
 - Game controllers. SDL looks for DirectInput 8 through COM, which the base does not have, and goes on without.

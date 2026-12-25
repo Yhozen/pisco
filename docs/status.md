@@ -429,7 +429,8 @@ image builds, and it starts in Node, strict, through its crash reporter and both
 question to Steam ([research/steam.md](research/steam.md#a-game-that-asks-steam)). There it ends on a computer without
 Steam. With its owner's Steam signed in it was accepted, and in headless Chrome its films, its menu and the first levels
 of both episodes ran. No stand-in's yes is used with the game. What it imports was checked with programs of our own
-(`tests/run.sh win32sdl`, `rawinput`, `opengl`). Still to do: played by hand; its sound, saves and mouse; game controllers.
+(`tests/run.sh win32sdl`, `rawinput`, `opengl`). Still to do: played by hand; its music and
+its saves seen to work in the game; game controllers.
 
 ### BioShock Remastered (2016), the first Direct3D 11 game
 
