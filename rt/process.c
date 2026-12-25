@@ -681,6 +681,10 @@ static u64 new_teb(Thread *t) {
 // app after it (Tag's recorded trace differed, docs/speed.md)
 static Thread *first_threads[64], **more_threads; static unsigned all_thread_count;
 static Thread *thread_at(unsigned i) { return i < 64 ? first_threads[i] : more_threads[i - 64]; }
+Thread *rt_thread_next(unsigned *i) {
+  while (*i < all_thread_count) { Thread *t = thread_at((*i)++); if (!t->handle->signaled) return t; }
+  return 0;
+}
 Object *rt_thread_object(u32 id) {
   Object *o = 0;
   pthread_mutex_lock(&rt_wait_lock);
@@ -815,6 +819,12 @@ static void *thread_main(void *p) {
   rt_vfree(t->stack_lo); t->stack_lo = t->stack_hi = 0;
 #endif
   rt_clock_thread_ends();   // (a held clock: the frame thread's end)
+  pthread_mutex_lock(&rt_wait_lock);
+  u64 tls = MP(t->teb + TEB_TLS_MORE), fls = MP(t->teb + TEB_FLS_MORE);   // its blocks of slots, if it made them (kernel32.c)
+  MP(t->teb + TEB_TLS_MORE) = MP(t->teb + TEB_FLS_MORE) = 0;
+  pthread_mutex_unlock(&rt_wait_lock);
+  if (tls) rt_vfree(tls);
+  if (fls) rt_vfree(fls);
   pthread_mutex_lock(&rt_wait_lock);
   t->handle->signaled = 1;
   rt_signal();

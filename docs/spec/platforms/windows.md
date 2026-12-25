@@ -254,6 +254,24 @@ prints the same on Windows (`.github/workflows/waits-windows.yml`).
 `fixtures/ioport` checks it at 32 and 64 bits, on the host's clock and on a virtual one (`tests/run.sh ioport`), and
 prints the same on Windows (`.github/workflows/ioport-windows.yml`).
 
+## Thread-local slots
+
+`windows-x86`, `windows-x64` and `xbox-series` give a program 1,088 slots with `TlsAlloc` and 4,079 with `FlsAlloc`, as
+Windows does (the FLS ones since version 1903; slot 0 of those is given to nobody). One more is refused, and the log says
+so once.
+
+- A slot that is freed is 0 in every thread: what is allocated there next starts at 0, also in a thread that lived
+  meanwhile.
+- The first 64 TLS slots are in the thread's block (TEB) where programs read them: `gs:[0x1480 + 8 * slot]` in 64-bit
+  code, `fs:[0xE10 + 4 * slot]` in 32-bit code. The others are in a block that a thread gets when it first sets one of
+  them; `TlsExpansionSlots` (`gs:[0x1780]`, `fs:[0xF94]`) points at it.
+- `FlsFree` calls the slot's callback on the thread that frees, with the value of each thread that lives and has one
+  that is not 0.
+- **Not as on Windows:** when a thread ends, the callbacks of its FLS slots are not called, and neither is a DLL's
+  `DllMain` with `DLL_THREAD_DETACH`. There are no fibers.
+
+`fixtures/slots` checks it at 32 and 64 bits (`tests/run.sh slots`).
+
 ## Work given to the thread pool
 
 Work given to the thread pool runs on a thread of its own, started when the work is given: `SubmitThreadpoolWork`,

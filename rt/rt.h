@@ -191,6 +191,7 @@ typedef struct Thread {
 #define THREAD(c) ((Thread *)(c))
 extern Thread *rt_main_thread;
 Thread *rt_thread_new(u64 stack_size);
+Thread *rt_thread_next(unsigned *i);          // the threads that have not ended, from *i = 0 on, then 0 (rt_wait_lock held)
 void rt_thread_attach(Thread *t, int reason); // runs the image's TLS callbacks
 __attribute__((noreturn)) void rt_thread_exit(Cpu *c, u32 code);
 
@@ -205,7 +206,8 @@ __attribute__((noreturn)) void rt_thread_exit(Cpu *c, u32 code);
 #define TEB_TLS_POINTER 0x2C
 #define TEB_PEB 0x30
 #define TEB_LAST_ERROR 0x34
-#define TEB_TLS_SLOTS 0xE10
+#define TEB_TLS_SLOTS 0xE10    // TlsSlots: 64 pointers
+#define TEB_TLS_MORE 0xF94     // TlsExpansionSlots: 0, or the thread's block of 1,024 more
 #define PEB_IMAGE_BASE 0x08
 #else
 #define TEB_STACK_BASE 0x08
@@ -216,10 +218,13 @@ __attribute__((noreturn)) void rt_thread_exit(Cpu *c, u32 code);
 #define TEB_TLS_POINTER 0x58
 #define TEB_PEB 0x60
 #define TEB_LAST_ERROR 0x68
-#define TEB_TLS_SLOTS 0x1480
+#define TEB_TLS_SLOTS 0x1480   // (as above)
+#define TEB_TLS_MORE 0x1780
 #define PEB_IMAGE_BASE 0x10
 #endif
 #define TEB_ERRNO 0x1900 // ours: msvcrt's per-thread errno
+#define TEB_FLS_MORE 0x1910 // ours: the block with FlsAlloc's slots from the 64th on, or 0 (kernel32.c)
+#define TEB_FLS_SLOTS 0x1A00 // ours: the first 64 of them
 #define TEB_SIZE 0x2000
 #define SET_LAST_ERROR(e) (M32(THREAD(c)->teb + TEB_LAST_ERROR) = (e))
 extern u64 rt_peb;

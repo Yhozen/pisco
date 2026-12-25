@@ -1,0 +1,19 @@
+TlsAlloc: more than 1,000 slots: yes; the last one is 1087; then refused
+two new slots, one of the first 64 and the last: 0 0
+set here: aaaa bbbb, in the other thread: 0 0
+set there: yes, 1111 2222, and here still: aaaa bbbb
+in the thread's block: slot by slot yes, the others' block yes
+both freed: yes, and allocated again: the same ones yes
+here they are: 0 0, in the other thread: 0 0
+a slot that cannot be: TlsSetValue 0, error 87, TlsGetValue 0, error 87, TlsFree 0, error 87
+a slot freed twice: 0, error 87
+allocated, set and freed 3,000 times: 0 at first 3000 times
+FlsAlloc: more than 4,000 slots: yes; the last one is 4079, none is 0 yes; then refused
+two new slots: 0 0
+set here: 12 100, in the other thread: 30 300
+the first freed: yes, its callback called 2 times, the values' sum 42, on the thread that freed yes
+the second: yes, 2 times, 400
+allocated again: the same ones yes; here: 0 0, in the other thread: 0 0
+freed with 0 in it: yes, its callback called 0 times
+one without a callback freed: yes, 0 calls
+a slot freed twice: 0, error 87; slot 0: FlsSetValue 0, error 87, slot 4080: FlsGetValue 0, error 87
