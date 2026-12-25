@@ -586,6 +586,7 @@ function heard(m) {
     // what was sent to the GPU, a frame (web/gpu/sent.js)
     if (window.swGpu?.sent?.frames) console.log(window.swGpu.sentLine());
     if (window.swGpu?.queriesLine?.()) console.log(window.swGpu.queriesLine());
+    if (window.swGpu?.timesLine?.()) console.log(window.swGpu.timesLine());
     if (window.swGpu?.copiesLine?.()) console.log(window.swGpu.copiesLine());
     if (window.swGpu?.computeLine?.()) console.log(window.swGpu.computeLine());
     if (window.swGpu?.layersLine?.()) console.log(window.swGpu.layersLine());

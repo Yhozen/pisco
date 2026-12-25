@@ -215,9 +215,14 @@ move, before the bytes and the counts the list writes there are in guest memory,
 the list names is written until they are, nor one of a later signal. A \`GPU_R_WAIT\` for a value that a signal before it
 in the ring writes has nothing to wait for. A host that has written the bytes when the tail moves is right as well.
 
-The host also says in the header what its device can do: \`GPU_H_FEATURES\`, set before it reads the first record. Its one bit,
-\`GPU_FEATURE_BC\`, says that textures of the block-compressed formats can be made; OpenGL's S3TC textures are sent as
+The host also says in the header what its device can do: \`GPU_H_FEATURES\`, set before it reads the first record.
+\`GPU_FEATURE_BC\` says that textures of the block-compressed formats can be made; OpenGL's S3TC textures are sent as
 their blocks where it is set, and decoded by the runtime where it is not (as with a host that does not know the word).
+\`GPU_FEATURE_TIMESTAMP\` says that the host writes the GPU's own time for a \`GPU_L_TIMESTAMP\` in a list: where the work
+before it in the ring is done, in nanoseconds, on one line that never goes back, whose zero is the host's choice. It is
+written as a query's count is, by \`GPU_H_SETTLED\`. A timestamp with no work since the last one has the last one's time or a
+later one. Without the bit, and on a virtual clock (\`SW_CLOCK\`), the runtime sends none, and a Direct3D 11 timestamp is
+the CPU's time.
 
 The ids in the GPU ring's records (resources, root signatures, pipeline states) are given by the front end that makes
 them, and say which one it is: Direct3D 12's and Direct3D 9's begin at 1, Direct3D 11's at \`GPU_ID_D3D11\` (0x40000000),

@@ -350,9 +350,8 @@ there are zeros and are not compared.
   ([bioshock.md](bioshock.md#the-frame-rate-at-the-dock)). At most `GPU_ANSWERS_DUE` (16) are owed at once: until
   2026-12-21 an answer stopped counting a step before the ring stopped owing it, and a reader that read on in between
   (the null back end, once it read Direct3D 9's records with no promise) owed 17. A long list is sent to the GPU in
-  parts, where its targets change (2026-12-20). An event is done then too. A timestamp is the CPU's
-  time at `End` in nanoseconds; the disjoint query's frequency is 10^9 and it is never disjoint: ezEngine's GPU timers get
-  times that grow, not the GPU's own (WebGPU's timestamps are an optional feature). An occlusion query or predicate
+  parts, where its targets change (2026-12-20). An event is done then too. A timestamp is the
+  GPU's time since 2026-12-24 ([below](#timestamps)). An occlusion query or predicate
   counts for real: `Begin` and `End` are Direct3D 12's `L_QUERY_BEGIN` / `L_QUERY_END` around the draws, and `End`
   resolves the count into a 16-byte buffer of the query's in guest memory. The back end keeps the counts across
   submissions now (a fourth word on `L_QUERY_BEGIN` says "go on counting": a query still open when a batch is
@@ -360,6 +359,29 @@ there are zeros and are not compared.
   query used twice in one batch answered with the sum of both until 2026-12-20. When the device is lost, every draw in a
   query counts as one sample seen and the program goes on. `tests/run.sh d3d11queries d3d11queriesgfx`. Pipeline
   statistics answer zeros. `SetPredication` is still ignored.
+- <a id="timestamps"></a>**Timestamps.** Until 2026-12-24 a timestamp was the CPU's time at `End`. An engine that measures
+  the card with them saw almost nothing between two: Unreal Engine's benchmark at a game's first start gave 10,331 on an
+  M1, where a card has some 50 to 500, and chose the highest settings. `End` is now a record in the list
+  (`GPU_L_TIMESTAMP`), and the value is the GPU's, in nanoseconds; the disjoint query's frequency is 10^9 and it is never
+  disjoint. WebGPU writes times only where a pass begins and ends, so (`web/gpu/times.js`):
+  - From the first timestamp on every pass is timed, until 64 presents have come without one. At that first one the page
+    waits once for what the GPU still has to do. An app without timestamps has none of it.
+  - `End` ends the open pass. The time is the latest end of the passes before it: on an M1 a pass's vertices are worked
+    on while the last pass's pixels are, so a pass's begin says little.
+  - A timestamp with no pass before it in its submission is no earlier than the begin of the first pass after it: what
+    the GPU waited between two frames is then not in the second one's time. A submission without a pass gets one that
+    clears a texel (a pass with nothing in it has the time 0 on an M1).
+  - The values never go back. Two with nothing between them are the same.
+  - The time of copies, and of the page's own drawing of the frame, shows only as far as a pass waits for it.
+    Chrome rounds each time to about 0.1 ms, unless it was started for development.
+
+  It is the CPU's time as before where the device has no `timestamp-query`, on a virtual clock (`SW_CLOCK`: its runs send
+  the same records each time) and in Node. Direct3D 12's timestamps are not done: `ResolveQueryData` writes 0 for them.
+  `tests/run.sh d3d11times d3d11timesgfx`.
+
+  Measured on an M1 (`fixtures/d3d11-times`): 32 triangles over 1024 x 1024 pixels 19.8 ms, 64 of them 39.4 ms, nothing
+  0.0 ms. A frame of 20 passes of 50 small draws took 1.44 and 1.48 ms with no timestamp, 1.61 and 1.64 ms with 2, 2.00
+  and 2.06 ms with 20 (two runs of 1,500 frames each; `D3D11TIMES_PARTS=cost GPU=host tests/gfx/d3d11-times.sh`).
 - **The state read back.** The `Get` methods of the context (`IAGetInputLayout`, `IAGetVertexBuffers`,
   `OMGetRenderTargets`, `RSGetViewports`, `PSGetShaderResources` and the rest, for the vertex, pixel and compute
   stages) answer what is bound, each object with a reference; the geometry, hull and domain stages answer nothing
