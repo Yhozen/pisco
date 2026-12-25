@@ -362,6 +362,12 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   check(same(loads('ld r1.x, r0.xyzw, t3.xyzw'), ['1/3']) && same(loads('ld r1.y, r0.xyzw, t3.yxzw', 'ld r1.zw, r0.xyzw, t3.xxxx', 'ld_aoffimmi(0,1,0) r2.z, r0.xyzw, t3.yzxw', 'ld r2.x, r0.xyzw, t5.xyzw'), ['1/3', '1/5']), 'firstOnly: textures loaded for their first component, wherever it goes');
   check(same(loads('ld r1.x, r0.xyzw, t3.xyzw', 'ld r2.xy, r0.xyzw, t3.xyzw'), []) && same(loads('ld r1.x, r0.xyzw, t3.wxyz'), []) && same(loads('ld r1.xyzw, r0.xyzw, t3.xyzw'), []) && same(loads('ld r1.x, r0.xyzw, t6.xyzw'), []), 'firstOnly: not one of whose loads takes another, nor one of integers');
   check(same([...L.firstOnly(wgsl)], []), 'firstOnly: not a form it does not know');
+  // (an array filled with constants, a table; and the forms that are none)
+  const array = (...lines) => translate(assembleAll(`ps_5_0\nin  v0.xyzw SV_Position 0\nout o0.xyzw SV_Target 0\ndcl_input_ps_siv linear noperspective v0.xyzw, position\ndcl_output o0.xyzw\ndcl_temps 1\ndcl_indexabletemp x0[3], 4\nftou r0.xyzw, v0.xyzw\n${lines.join('\n')}\nmov o0.xyzw, x0[r0.x + 1].xyzw\nret\n`)[0]).wgsl;
+  const table = array('mov x0[0].x, l(1.0)', 'mov x0[2].yz, l(1, 2, 3, 4)', 'mov x0[2].z, l(7)');
+  check(table.includes('const x0: array<vec4<u32>, 3> = array<vec4<u32>, 3>(vec4<u32>(0x3f800000u, 0x0u, 0x0u, 0x0u), vec4<u32>(0x0u, 0x0u, 0x0u, 0x0u), vec4<u32>(0x0u, 0x2u, 0x7u, 0x0u));') && !/var x0|x0\[\d+\]\./.test(table), 'an array filled with constants is a constant of the module, 0 where nothing is written');
+  const isVar = (...lines) => { const c = array(...lines); return c.includes('var x0: array') && !c.includes('const x0'); };
+  check(isVar('mov x0[0].x, r0.x') && isVar('mov x0[r0.x].x, l(1)') && isVar('if_nz r0.x', 'mov x0[0].x, l(1)', 'endif') && isVar('mov x0[0].x, l(1)', 'mov r0.y, x0[0].x', 'mov x0[0].x, l(2)') && isVar('mov_sat x0[0].x, l(2.0)'), 'an array written otherwise, in a branch or after a read is a variable');
   const b = (kind, group, binding) => ({ kind, group, binding }), entry = (kind, type, sampled = false) => L.entryOf(b(kind, 0, 3), type, sampled);
   check(same(entry('cbv', 'array<vec4<u32>, 17>'), { binding: 3, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 272 } }), 'entryOf: a constant buffer, as large as declared');
   check(entry('cbv', 'CB0') === null && entry('uav', 'ptr<storage>') === null && entry('srv', 'ptr<storage>') === null, 'entryOf: a struct, another type: none');
