@@ -5,7 +5,7 @@
   353
  ],
  "imports": [
-  1245,
+  1248,
   1269
  ],
  "xcl": [
@@ -41,21 +41,21 @@
   {
    "name": "SimpleTriangleDesktop (clang-cl)",
    "runtime": "Windows x64",
-   "done": 252,
+   "done": 255,
    "total": 265,
    "shipped": 0
   },
   {
    "name": "SimpleTriangleDesktop (MSVC)",
    "runtime": "Windows x64",
-   "done": 253,
+   "done": 256,
    "total": 266,
    "shipped": 0
   },
   {
    "name": "SimplePBR (clang-cl)",
    "runtime": "Windows x64",
-   "done": 267,
+   "done": 270,
    "total": 280,
    "shipped": 0
   },
