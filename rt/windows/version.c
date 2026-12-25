@@ -53,6 +53,14 @@ done:
   vfs_close(f);
   return out;
 }
+// The file version of the PE file at `path`, its four numbers in 16 bits each, the first on top (VS_FIXEDFILEINFO); 0: it
+// has none (the runtime's own question: rt/windows-x64/galaxy64.c)
+u64 rt_file_version(const char *path) {
+  u32 len = 0, err = 0; u8 *r = version_resource(path, &len, &err); u64 v = 0;
+  if (r && len >= 56 && *(u32 *)(r + 40) == 0xFEEF04BD) v = (u64)*(u32 *)(r + 48) << 32 | *(u32 *)(r + 52);   // (after the block's 6 bytes and its name)
+  free(r);
+  return v;
+}
 static char *path_of(u64 w) { return w ? rt_narrow(GWSTR(w)) : strdup(""); }
 
 // (file name, DWORD *handle): the size a version block of it needs, or 0 with the error

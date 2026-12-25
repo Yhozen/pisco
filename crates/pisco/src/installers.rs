@@ -615,9 +615,9 @@ fn join_part(r: &mut impl std::io::Read, w: &mut impl std::io::Write, sum: &mut 
 
 /// [[extract]] cab: the named files of a Microsoft cabinet (MSZIP, LZX or stored) into `to`, each found without
 /// regard to case, as cabextract -F gives them; or of a WiX Burn bundle's packages (burn, below). Returns how many
-pub fn cab(src: &std::path::Path, files: &[String], to: &std::path::Path) -> R<usize> {
+pub fn cab(src: &std::path::Path, files: &[String], to: &std::path::Path, pc: Option<crate::condition::Pc>) -> R<usize> {
     let io = |e: std::io::Error, p: &std::path::Path| format!("{}: {e}", p.display());
-    if let Some(n) = burn(src, files, to)? { return Ok(n); }
+    if let Some(n) = burn(src, files, to, pc)? { return Ok(n); }
     let f = std::fs::File::open(src).map_err(|e| io(e, src))?;
     let mut c = cab::Cabinet::new(std::io::BufReader::new(f)).map_err(|e| format!("{}: not a cabinet that can be read: {e}", src.display()))?;
     let names: Vec<String> = c.folder_entries().flat_map(|f| f.file_entries().map(|e| e.name().to_string()).collect::<Vec<_>>()).collect();
@@ -701,7 +701,7 @@ pub fn burn_containers(head: &[u8], file_len: u64) -> R<Option<Vec<(u64, u64)>>>
 }
 
 /// An element's attributes in XML: each `name="value"` (or '...') of every `<tag ...>`, entities replaced
-fn xml_elements(xml: &str, tag: &str) -> Vec<BTreeMap<String, String>> {
+pub fn xml_elements(xml: &str, tag: &str) -> Vec<BTreeMap<String, String>> {
     let mut out = Vec::new();
     let open = format!("<{tag}");
     let mut rest = xml;
@@ -735,9 +735,10 @@ fn cab_file<F: std::io::Read + std::io::Seek>(c: &mut cab::Cabinet<F>, name: &st
 }
 
 /// [[extract]] cab of a WiX Burn bundle: the named files of its Windows Installer packages, each found by the name it
-/// installs as (without regard to case), into `to` under that name. A name two packages install with different
-/// bytes is refused. None when `src` is not a bundle
-fn burn(src: &std::path::Path, files: &[String], to: &std::path::Path) -> R<Option<usize>> {
+/// installs as (without regard to case), into `to` under that name. A package the bundle certainly does not install on
+/// this PC is left out (condition.rs); a name two of the others install with different bytes is refused. None when
+/// `src` is not a bundle
+fn burn(src: &std::path::Path, files: &[String], to: &std::path::Path, pc: Option<crate::condition::Pc>) -> R<Option<usize>> {
     use std::io::Read;
     let io = |e: std::io::Error, p: &std::path::Path| format!("{}: {e}", p.display());
     let mut f = std::fs::File::open(src).map_err(|e| io(e, src))?;
@@ -755,9 +756,13 @@ fn burn(src: &std::path::Path, files: &[String], to: &std::path::Path) -> R<Opti
     let index: BTreeMap<String, usize> = xml_elements(&manifest, "Container").into_iter()
         .filter_map(|c| Some((c.get("Id")?.clone(), c.get("AttachedIndex")?.parse().ok()?))).collect();
     // each payload in an attached container: its path in the bundle, its container and its name there
+    let left_out = crate::condition::left_out(&manifest, pc);
+    let mut out_of: BTreeMap<String, &String> = BTreeMap::new();   // (the .msi files of the packages left out, with why)
     let payloads: Vec<(String, usize, String)> = xml_elements(&manifest, "Payload").into_iter().filter_map(|p| {
         let k = *index.get(p.get("Container")?)?;
-        Some((p.get("FilePath")?.replace('/', "\\"), k, p.get("SourcePath")?.clone()))
+        let path = p.get("FilePath")?.replace('/', "\\");
+        if let Some(c) = p.get("Id").and_then(|id| left_out.get(id)) { out_of.insert(path.clone(), c); }
+        Some((path, k, p.get("SourcePath")?.clone()))
     }).collect();
     let mut cabs: BTreeMap<usize, cab::Cabinet<std::io::BufReader<Window<std::fs::File>>>> = BTreeMap::new();
     let mut payload = |path: &str| -> R<Vec<u8>> {
@@ -770,7 +775,7 @@ fn burn(src: &std::path::Path, files: &[String], to: &std::path::Path) -> R<Opti
     struct Found { msi: String, long: String, key: String, size: i32, cabinet: String }
     let mut found: BTreeMap<String, Vec<Found>> = BTreeMap::new();
     let msis: Vec<String> = payloads.iter().filter(|(p, ..)| p.to_ascii_lowercase().ends_with(".msi")).map(|(p, ..)| p.clone()).collect();
-    let mut dbs = BTreeMap::new();
+    let (mut dbs, mut elsewhere) = (BTreeMap::new(), BTreeMap::new());
     for m in &msis {
         let db = crate::msi::Msi::read(payload(m)?).map_err(|e| format!("{m}: {e}"))?;
         let (ft, mt) = (db.table("File").map_err(|e| format!("{m}: {e}"))?, db.table("Media").map_err(|e| format!("{m}: {e}"))?);
@@ -780,11 +785,13 @@ fn burn(src: &std::path::Path, files: &[String], to: &std::path::Path) -> R<Opti
             let (Some(key), Some(name), Some(size), Some(seq)) = (ft.str(r, "File"), ft.str(r, "FileName"), ft.int(r, "FileSize"), ft.int(r, "Sequence")) else { continue };
             let long = name.rsplit('|').next().unwrap_or(name);
             let Some(want) = files.iter().find(|w| w.eq_ignore_ascii_case(long)) else { continue };
+            if let Some(c) = out_of.get(m) { elsewhere.entry(want.to_lowercase()).or_insert_with(|| format!("{m}, which it does not install on this base's PC ({c})")); continue; }
             let cabinet = media.iter().find(|(last, _)| *last >= seq).map(|x| x.1.clone()).ok_or(format!("{m}: {long}: no cabinet in its Media table holds sequence {seq}"))?;
             found.entry(want.to_lowercase()).or_default().push(Found { msi: m.clone(), long: long.to_string(), key: key.to_string(), size, cabinet });
         }
         dbs.insert(m.clone(), db);
     }
+    if let Some((want, only)) = elsewhere.iter().find(|(w, _)| !found.contains_key(*w)) { return Err(format!("{want}: the bundle has it only in {only}")); }
     let mut n = 0;
     for (want, at) in &found {
         let mut first: Option<(Vec<u8>, String)> = None;
@@ -884,13 +891,13 @@ mod burn_tests {
             let c = burn_containers(&b, b.len() as u64).unwrap().unwrap();
             assert_eq!(c, [(0x400, ux.len() as u64), ((0x400 + ux.len() + signature) as u64, attached.len() as u64)]);
             std::fs::write(d.join("vcredist_x86.exe"), &b).unwrap();
-            let n = cab(&d.join("vcredist_x86.exe"), &["X.DLL".into(), "y.dll".into(), "z.dll".into()], &d.join("out")).unwrap();
+            let n = cab(&d.join("vcredist_x86.exe"), &["X.DLL".into(), "y.dll".into(), "z.dll".into()], &d.join("out"), None).unwrap();
             assert_eq!(n, 2);
             assert_eq!([std::fs::read(d.join("out/x.dll")).unwrap(), std::fs::read(d.join("out/y.dll")).unwrap()].concat(), xy);
         }
         // a cabinet is still read as one; an exe that is not a bundle is not one
         std::fs::write(d.join("plain.cab"), &ux).unwrap();
-        assert_eq!(cab(&d.join("plain.cab"), &["0".into()], &d.join("out")).unwrap(), 1);
+        assert_eq!(cab(&d.join("plain.cab"), &["0".into()], &d.join("out"), None).unwrap(), 1);
         let mut pe = bundle(&ux, &attached, 0);
         pe[0x58 + 224..0x58 + 232].copy_from_slice(b".text\0\0\0");
         assert_eq!(burn_containers(&pe, pe.len() as u64).unwrap(), None);
@@ -899,7 +906,40 @@ mod burn_tests {
         assert!(burn_containers(&b[..b.len() - 1], b.len() as u64 - 1).unwrap_err().contains("past the end"));
         std::fs::remove_dir_all(&d).unwrap();
     }
-    /// tests/galaxy.sh: the named files (PISCO_BURN_FILES, `,` between) of a bundle (PISCO_BURN) into PISCO_BURN_OUT
+    /// A Visual C++ redistributable's packages for two kinds of PC in one bundle (14.40's: an x64 one and an ARM64 one),
+    /// each installing r.dll with bytes of its own: the one the bundle installs on the base's PC is read
+    #[test]
+    fn a_bundles_packages_by_their_conditions() {
+        let package = |bytes: &[u8], names: &[&str]| {
+            let file = vec![("File", S), ("Component_", S), ("FileName", S), ("FileSize", I4), ("Sequence", I2)];
+            let rows = names.iter().map(|n| vec![Cell::Str(format!("F_{n}")), Cell::Str("C".into()), Cell::Str(n.to_string()), Cell::Int(bytes.len() as i32), Cell::Int(1)]).collect();
+            let held: Vec<(String, Vec<u8>)> = names.iter().map(|n| (format!("F_{n}"), bytes.to_vec())).collect();
+            let inner = cabinet(&held.iter().map(|(n, b)| (n.as_str(), b.clone())).collect::<Vec<_>>());
+            msi(&[("File", file, rows), ("Media", vec![("DiskId", I2), ("LastSequence", I4), ("Cabinet", SN)], vec![vec![Cell::Int(1), Cell::Int(1), Cell::Str("#c.cab".into())]])], false, &[("c.cab", inner)])
+        };
+        let make = |x64: &str, arm: &str| {
+            let manifest = format!(r#"<BurnManifest><RegistrySearch Id="s" Variable="Arm64_Check" Root="HKLM" Key="SYSTEM\CurrentControlSet\Control\Session Manager\Environment" Value="PROCESSOR_ARCHITECTURE" Type="value" VariableType="string" />
+                <Container Id="A" AttachedIndex="1" /><Payload Id="arm64" FilePath="a\arm64.msi" SourcePath="a0" Container="A" /><Payload Id="x64" FilePath="x\x64.msi" SourcePath="a1" Container="A" />
+                <Chain><MsiPackage Id="x64" {x64}><PayloadRef Id="x64" /></MsiPackage><MsiPackage Id="arm64" {arm}><PayloadRef Id="arm64" /></MsiPackage></Chain></BurnManifest>"#);
+            bundle(&cabinet(&[("0", manifest.into_bytes())]), &cabinet(&[("a0", package(b"for ARM64", &["r.dll", "arm.dll"])), ("a1", package(b"for x64", &["r.dll"]))]), 0)
+        };
+        let d = std::env::temp_dir().join(format!("pisco-test-burn-pc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let take = |b: &[u8], f: &str, base: &str| { std::fs::write(d.join("b.exe"), b).unwrap(); let _ = std::fs::remove_file(d.join(f)); cab(&d.join("b.exe"), &[f.into()], &d, crate::condition::Pc::of(base)).map(|n| (n, std::fs::read(d.join(f)).ok())) };
+        let (x64, arm) = (r#"InstallCondition="(VersionNT64) AND NOT (Arm64_Check = &quot;ARM64&quot;)""#, r#"InstallCondition="Arm64_Check = &quot;ARM64&quot;""#);
+        let b = make(x64, arm);
+        assert_eq!(take(&b, "r.dll", "windows-x64").unwrap(), (1, Some(b"for x64".to_vec())));
+        // a 32-bit PC gets neither, and a file only the ARM64 package has is not there for an x64 one
+        assert!(take(&b, "r.dll", "windows-x86").unwrap_err().contains("does not install on this base's PC"));
+        assert!(take(&b, "arm.dll", "windows-x64").unwrap_err().contains("arm.dll: the bundle has it only in a\\arm64.msi"));
+        // conditions that do not say (none, or one that is not known): both packages stay, and nothing is chosen
+        for b in [make("", ""), make("", r#"InstallCondition="Found""#), make(x64, r#"InstallCondition="Found AND VersionNT64""#)] { assert!(take(&b, "r.dll", "windows-x64").unwrap_err().contains("with different bytes")); }
+        assert!(take(&make(x64, arm), "r.dll", "linux-x64").unwrap_err().contains("with different bytes"));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    /// tests/galaxy.sh: the named files (PISCO_BURN_FILES, `,` between) of a bundle (PISCO_BURN) into PISCO_BURN_OUT,
+    /// for the PC of a platform (PISCO_BURN_PC)
     #[test]
     #[ignore = "tests/galaxy.sh runs it, with a bundle"]
     fn burn_bundle() {
@@ -907,7 +947,8 @@ mod burn_tests {
         let to = std::path::PathBuf::from(std::env::var("PISCO_BURN_OUT").expect("PISCO_BURN_OUT"));
         let files: Vec<String> = std::env::var("PISCO_BURN_FILES").expect("PISCO_BURN_FILES").split(',').map(String::from).collect();
         std::fs::create_dir_all(&to).unwrap();
-        assert_eq!(cab(&src, &files, &to).unwrap(), files.len());
+        let pc = std::env::var("PISCO_BURN_PC").ok().and_then(|p| crate::condition::Pc::of(&p));
+        assert_eq!(cab(&src, &files, &to, pc).unwrap(), files.len());
     }
     #[test]
     fn manifest_elements() {
