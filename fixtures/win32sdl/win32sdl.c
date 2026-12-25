@@ -4,7 +4,8 @@
 // its one monitor in the wide forms, cursors and icons made from bits, the screen's pixel format as GetDIBits tells it,
 // a window's class and title, the mouse's leaving, .ini files, a UUID as text, folders by CSIDL, descriptors and
 // searches of the C runtime, and the maths functions Visual C++ 2015 calls with SSE2 registers. Then a window drawn
-// into with OpenGL that changes its size: the buffers follow it at the next frame, the viewport does not.
+// into with OpenGL that changes its size: the buffers follow it at the next frame, the viewport does not. Last, a
+// command line's words, which SDL's WinMain gives the program as its arguments.
 // It prints one line per check. expected.txt is what each function is documented to answer, for the machine the
 // runtime describes (a screen of 1024 x 768 at 60 Hz with 32 bits a pixel, one mouse, no IME, no MIDI device).
 #define WIN32_LEAN_AND_MEAN
@@ -116,7 +117,20 @@ static void gl(HWND w) {
   SetWindowPos(w, 0, 0, 0, 640, 400, SWP_NOZORDER); glClear(GL_COLOR_BUFFER_BIT); glGetIntegerv(GL_VIEWPORT, v); printf("; after the window became 640 x 400: %d x %d\n", v[2], v[3]); SwapBuffers(dc);
   wglMakeCurrent(0, 0); wglDeleteContext(c); ReleaseDC(w, dc);
 }
+// a command line's words, each in [ ]: SDL's WinMain asks for them. The name's own rule, then quotes and backslashes
+static void words(const wchar_t *line) {
+  int n = -1; LPWSTR *v = CommandLineToArgvW(line, &n); printf("CommandLineToArgvW: %d", n);
+  for (int i = 0; v && i < n; i++) printf(" [%ls]", v[i] ? v[i] : L"(null)");
+  printf("%s\n", v && !v[n] ? "" : ", no end"); LocalFree(v);
+}
+static void command_lines(void) {
+  words(L"\"C:\\a b\\x.exe\" -level1  \"-name Lo Wang\"\t-s3 ");
+  words(L"C:\\a\"b c\" d"); words(L"\"x y\"z w"); words(L" x y");
+  words(L"x a\\b \\\\c d\\\\\"e f\" g\\\"h \"i\\\\\" j");
+  words(L"x \"a\"\"b c\" d \"\" \"\"\"e f\"\"\" \"g h");
+}
+
 int main(void) {
   setvbuf(stdout, 0, _IONBF, 0); CreateDirectoryW(L"C:\\sdl", 0);
-  display(); pictures(); HWND w = window(); files(); maths(); gl(w); DestroyWindow(w); return 0;
+  display(); pictures(); HWND w = window(); files(); maths(); gl(w); DestroyWindow(w); command_lines(); return 0;
 }

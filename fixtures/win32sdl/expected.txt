@@ -30,3 +30,9 @@ AttachConsole: 0 (error 6)
 SSE2 maths: 0.841470984808 0.540302305868 1.557407724655 0.523598775598 1.047197551197 1.107148717794
   2.718281828459 2.302585092994 3.000000000000 1.414213562373 1.414213562373
 OpenGL's viewport: 320 x 240; after the window became 640 x 400: 320 x 240
+CommandLineToArgvW: 4 [C:\a b\x.exe] [-level1] [-name Lo Wang] [-s3]
+CommandLineToArgvW: 2 [C:\a"b] [c d]
+CommandLineToArgvW: 3 [x y] [z] [w]
+CommandLineToArgvW: 3 [] [x] [y]
+CommandLineToArgvW: 7 [x] [a\b] [\\c] [d\e f] [g"h] [i\] [j]
+CommandLineToArgvW: 6 [x] [a"b] [c d "] ["e] [f"] [g h]
