@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// xinput9_1_0.dll: the first controller is the host's first gamepad, the one GameInput reads (rt/gdk/gameinput.c:
+// xinput9_1_0.dll and xinput1_4.dll: the first controller is the host's first gamepad, the one GameInput reads (rt/gdk/gameinput.c:
 // the host's input block, written by the page from the browser's gamepads or its touch controls). The other three
 // are never connected. Vibration is accepted and not played: the host has no rumble.
 #include "rt.h"
@@ -40,3 +40,47 @@ IMP(xinput9_1_0, XInputSetState) {
   u32 snap[32]; rt_pad_snapshot(snap);
   RET(!user && snap[18] ? 0 : ERROR_DEVICE_NOT_CONNECTED);
 }
+// ---- xinput1_4.dll (Windows 8's and later): the same controller. Programs look its functions up by name or by number: 2 XInputGetState,
+// 3 XInputSetState, 4 XInputGetCapabilities, 5 XInputEnable, 7 XInputGetBatteryInformation, 8 XInputGetKeystroke, 10
+// XInputGetAudioDeviceIds, and 100, XInputGetState that also has the Guide button, which no host tells of ----
+// XInputEnable(FALSE): until it is turned on again a connected controller is at rest
+static u32 disabled;
+static u32 connected(u32 user) { u32 snap[32]; if (user > 3) return ERROR_BAD_ARGUMENTS; if (user) return ERROR_DEVICE_NOT_CONNECTED; rt_pad_snapshot(snap); return snap[18] ? 0 : ERROR_DEVICE_NOT_CONNECTED; }
+IMP(xinput1_4, XInputEnable) { __atomic_store_n(&disabled, ARG(0) == 0, __ATOMIC_RELAXED); }
+IMP(xinput1_4, XInputGetState) {
+  u64 st = ARG(1); imp_xinput9_1_0_XInputGetState(c);
+  if (!R[RAX] && __atomic_load_n(&disabled, __ATOMIC_RELAXED)) memset((void *)GP(st + 4), 0, 12);
+}
+IMP(xinput1_4, XInputSetState) { imp_xinput9_1_0_XInputSetState(c); }
+// (user, flags: 0 or XINPUT_FLAG_GAMEPAD 1, XINPUT_CAPABILITIES *, 20 bytes): a gamepad (type 1, subtype 1) with every button and
+// the full range of its triggers and sticks; no rumble (its two motors 0)
+IMP(xinput1_4, XInputGetCapabilities) {
+  u64 p = ARG(2); u32 e = (u32)ARG(1) > 1 || !p ? ERROR_BAD_ARGUMENTS : connected((u32)ARG(0));
+  if (e) { RET(e); return; }
+  memset((void *)GP(p), 0, 20); M8(p) = 1; M8(p + 1) = 1; M16(p + 4) = 0xF3FF; M8(p + 6) = M8(p + 7) = 0xFF;
+  for (int i = 0; i < 4; i++) M16(p + 8 + 2 * i) = 0xFFC0;   // (the sticks' resolution, as Windows gives it)
+  RET(0);
+}
+// (user, 0 the gamepad or 1 the headset, XINPUT_BATTERY_INFORMATION *): the gamepad's is not known (0xFF, level 0); there is no headset (0)
+IMP(xinput1_4, XInputGetBatteryInformation) {
+  u64 p = ARG(2); u32 e = (u8)ARG(1) > 1 || !p ? ERROR_BAD_ARGUMENTS : connected((u32)ARG(0));
+  if (e) { RET(e); return; }
+  M8(p) = (u8)ARG(1) ? 0 : 0xFF; M8(p + 1) = 0; RET(0);
+}
+// (user or XUSER_INDEX_ANY 0xFF, reserved, XINPUT_KEYSTROKE *): no keystrokes are made of the buttons: ERROR_EMPTY
+IMP(xinput1_4, XInputGetKeystroke) { u32 user = (u32)ARG(0), e = !ARG(2) ? ERROR_BAD_ARGUMENTS : connected(user == 0xFF ? 0 : user); RET(e ? e : 4306); }
+// (user, output's id, &its characters, input's id, &its characters): no headset: empty names
+IMP(xinput1_4, XInputGetAudioDeviceIds) {
+  u32 e = connected((u32)ARG(0)); if (e) { RET(e); return; }
+  if (ARG(1) && ARG(2) && M32(ARG(2))) M16(ARG(1)) = 0;
+  if (ARG(3) && ARG(4) && M32(ARG(4))) M16(ARG(3)) = 0;
+  if (ARG(2)) M32(ARG(2)) = 0; if (ARG(4)) M32(ARG(4)) = 0; RET(0);
+}
+ALIAS(xinput1_4, "#2", XInputGetState, -1);
+ALIAS(xinput1_4, "#3", XInputSetState, -1);
+ALIAS(xinput1_4, "#4", XInputGetCapabilities, -1);
+ALIAS(xinput1_4, "#5", XInputEnable, -1);
+ALIAS(xinput1_4, "#7", XInputGetBatteryInformation, -1);
+ALIAS(xinput1_4, "#8", XInputGetKeystroke, -1);
+ALIAS(xinput1_4, "#10", XInputGetAudioDeviceIds, -1);
+ALIAS(xinput1_4, "#100", XInputGetState, -1);

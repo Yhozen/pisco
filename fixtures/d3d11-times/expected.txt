@@ -1,0 +1,6 @@
+times: a timestamp is 8 bytes, 1000000000 a second, disjoint 0
+times: with nothing drawn yet: a time; ended twice, then read: not before it
+times: 800 in 40 frames, read after them: 0 of them 0; the last after the first
+times: 100 let go before their answers; one not sent, asked 1,000 times with DONOTFLUSH: answered 0 times
+times: 0 behind the one before
+times: done

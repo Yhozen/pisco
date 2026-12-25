@@ -7,6 +7,8 @@ enum { HDEVINFO0 = 0x5E700000 };
 // (class GUID or 0, enumerator, window, DIGCF_* flags): an empty set
 IMP(setupapi, SetupDiGetClassDevsA) { RET(HDEVINFO0); }
 IMP(setupapi, SetupDiGetClassDevsW) { RET(HDEVINFO0); }
+// (.., a set to add to or 0, a computer's name or 0, reserved)
+IMP(setupapi, SetupDiGetClassDevsExW) { RET(HDEVINFO0); }
 // (set, index, SP_DEVINFO_DATA *): there is no device at any index
 IMP(setupapi, SetupDiEnumDeviceInfo) {
   if (ARG(0) != HDEVINFO0) { SET_LAST_ERROR(6); RET(0); return; }   // ERROR_INVALID_HANDLE
@@ -19,3 +21,10 @@ IMP(setupapi, SetupDiEnumDeviceInterfaces) {
   SET_LAST_ERROR(259); RET(0);
 }
 IMP(setupapi, SetupDiDestroyDeviceInfoList) { if (ARG(0) != HDEVINFO0) { SET_LAST_ERROR(6); RET(0); return; } RET(1); }
+// What is asked of a device of the set: there is none, so any SP_DEVINFO_DATA is no element of it (ERROR_INVALID_PARAMETER)
+static void no_device(Cpu *c, u64 result) { SET_LAST_ERROR(ARG(0) != HDEVINFO0 ? 6 : 87); RET(result); }
+IMP(setupapi, SetupDiGetDeviceInterfaceDetailW) { no_device(c, 0); }
+IMP(setupapi, SetupDiGetDevicePropertyW) { no_device(c, 0); }
+IMP(setupapi, SetupDiGetDeviceRegistryPropertyW) { no_device(c, 0); }
+IMP(setupapi, SetupDiOpenDevRegKey) { no_device(c, ~0ull); }   // INVALID_HANDLE_VALUE
+IMP(setupapi, CM_Get_Device_IDW) { RET(5); }                  // (device, id, characters, flags): CR_INVALID_DEVNODE

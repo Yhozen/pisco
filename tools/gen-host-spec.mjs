@@ -218,9 +218,14 @@ move, before the bytes and the counts the list writes there are in guest memory,
 the list names is written until they are, nor one of a later signal. A \`GPU_R_WAIT\` for a value that a signal before it
 in the ring writes has nothing to wait for. A host that has written the bytes when the tail moves is right as well.
 
-The host also says in the header what its device can do: \`GPU_H_FEATURES\`, set before it reads the first record. Its one bit,
-\`GPU_FEATURE_BC\`, says that textures of the block-compressed formats can be made; OpenGL's S3TC textures are sent as
+The host also says in the header what its device can do: \`GPU_H_FEATURES\`, set before it reads the first record.
+\`GPU_FEATURE_BC\` says that textures of the block-compressed formats can be made; OpenGL's S3TC textures are sent as
 their blocks where it is set, and decoded by the runtime where it is not (as with a host that does not know the word).
+\`GPU_FEATURE_TIMESTAMP\` says that the host writes the GPU's own time for a \`GPU_L_TIMESTAMP\` in a list: where the work
+before it in the ring is done, in nanoseconds, on one line that never goes back, whose zero is the host's choice. It is
+written as a query's count is, by \`GPU_H_SETTLED\`. A timestamp with no work since the last one has the last one's time or a
+later one. Without the bit, and on a virtual clock (\`SW_CLOCK\`), the runtime sends none, and a Direct3D 11 timestamp is
+the CPU's time.
 
 The ids in the GPU ring's records (resources, root signatures, pipeline states) are given by the front end that makes
 them, and say which one it is: Direct3D 12's and Direct3D 9's begin at 1, Direct3D 11's at \`GPU_ID_D3D11\` (0x40000000),
@@ -298,7 +303,10 @@ Four rules for Direct3D 12's views, which a host keeps where WebGPU's differ, an
   does not read that one: how an app makes each level from the one above. WebGPU refuses the pair by the view, so the
   page's view ends above the target's level. Not done: reading a level below the target's (it reads the last one above,
   said once). A draw whose view begins with its target's level is left out, and said. So is one that reads other slices
-  of that level through a view that has the target's too. The depth of a pass that only reads it can be read.
+  of that level through a view that has the target's too. The depth of a pass that only reads it can be read, so a
+  draw that does not write depth may read its own. The same is done where a draw or dispatch writes a level through an
+  unordered access view and has it in a view it reads: that view ends above the level. One that begins with it reads
+  zeros, said once.
 
 \`GPU_L_CLEAR_UAV\` also names a buffer's view (Direct3D 12's). Its bytes are the view's elements, each written with the
 values as its format has them: whole numbers give their low bits, floats are converted by Direct3D's rules, and a raw view
@@ -307,6 +315,30 @@ repeats the first value in every word (a structured one too, which Direct3D 12 d
 ends that share a word of 4 bytes with what is outside it, and a view whose format is not among the typed buffers' there
 (\`TYPED\`; 5- and 4-bit colours, alpha only). The clear runs in order with the list's other work, and a buffer with guest
 memory has the bytes there as after any other write of the GPU's.
+
+A copy between textures (\`GPU_L_COPY_TEXTURE\` of two subresources, \`GPU_L_COPY_RESOURCE\`) takes the bits as they are,
+whatever the two formats, as Direct3D 11 and 12 and Vulkan do between formats of the same size. What a host keeps:
+
+- The box, and so the size, is in the source's texels; the place it goes to is in the destination's. What is copied is
+  counted in blocks: a texel of \`R32G32B32A32_UINT\` is a block of BC2, BC3, BC5, BC6H and BC7, one of
+  \`R16G16B16A16_UINT\` or \`R32G32_UINT\` a block of BC1 and BC4. A box of 66 x 66 texels fills 264 x 264 of a BC3
+  texture. A level smaller than a block is one block.
+- WebGPU copies between equal formats only (\`-srgb\` aside). The page takes other pairs through a buffer that all of them
+  share, 16 MiB at the most, a larger copy in bands (\`copyThrough\`, \`web/gpu/backend.js\`). Copies within one level of
+  a texture go through the buffer too. Those and a level of depths cannot go in bands: the ones over 16 MiB share a
+  second buffer as large as the largest needs, which is given back after 64 presents without such a copy.
+- Floats into a depth buffer of 32 bits are drawn, as WebGPU has no copy into one. This is the one case that does not keep
+  all bits: a depth of 0 to 1 stays exact, a number outside of that becomes 0 or 1.
+- A depth buffer and a multisampled texture are copied by whole levels only.
+- An empty box copies nothing: one whose right, bottom or back is not past its left, top or front, also where the
+  source is not a volume (its box is 0 to 1 in depth). What a box has outside of either texture is left out, and said once.
+  Direct3D 11 leaves open what such a copy gives. WebGPU would refuse it, and with it every command of its encoder.
+- Not done, and counted: a copy to or from a texture whose bits the page does not have, as it made it in another format
+  (24-bit depths, a target of signed bytes made in floats, below), between the app's format and another one. This
+  holds also where the page's two formats are equal: such a target of \`R16G16B16A16_UNORM\` and a texture of
+  \`R16G16B16A16_FLOAT\`.
+
+\`tests/run.sh d3d11copies d3d11copiesgfx\` checks it. \`gpu copies:\` in the page's log counts the copies between two formats.
 
 Two DXGI formats WebGPU does not have as they are, and what a host does:
 

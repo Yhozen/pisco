@@ -22,6 +22,22 @@ enum { ABDAY = 0, DAY = 7, ABMON = 14, MON = 26, AM = 38, PM = 39, SDATE = 40, L
 
 static void set_errno(Cpu *c, u32 e) { M32(THREAD(c)->teb + TEB_ERRNO) = e; }
 
+// ---- the zone, as rt/zone.c has it: read once, so _tzset finds nothing new. __timezone, __daylight, __dstbias and
+// __tzname give the address of the C runtime's own: seconds west of UTC, whether there is a summer time, what it adds, and
+// the two names. Only UTC's name is known; without a summer time the second name is empty ----
+static u64 zone_at; static pthread_once_t zone_once = PTHREAD_ONCE_INIT;   // two pointers, three 32-bit numbers, the texts
+static void zone_make(void) {
+  u64 p = (uptr)calloc(1, 64); s32 west = rt_zone_standard(), summer = rt_zone_summer();
+  MP(p) = p + 32; MP(p + PTR_SIZE) = p + 48; if (!west && !summer) strcpy(GSTR(p + 32), "UTC");
+  M32(p + 16) = (u32)(west * 60); M32(p + 20) = summer != 0; M32(p + 24) = (u32)(summer * 60); zone_at = p;
+}
+static u64 zone_data(void) { pthread_once(&zone_once, zone_make); return zone_at; }
+IMP(ucrtbase, _tzset) { zone_data(); }
+IMP(ucrtbase, __tzname) { RET(zone_data()); }
+IMP(ucrtbase, __timezone) { RET(zone_data() + 16); }
+IMP(ucrtbase, __daylight) { RET(zone_data() + 20); }
+IMP(ucrtbase, __dstbias) { RET(zone_data() + 24); }
+
 // ---- the names, malloc'd in the guest's heap (the app frees them) ----
 // ":Sun:Sunday:Mon:Monday:..." from `first`, `n` pairs
 static u64 pairs(int first, int n, int wide) {

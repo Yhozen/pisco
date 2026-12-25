@@ -28,6 +28,8 @@ IMP(ucrtbase, __p__fmode) { init_globals(); RET(fmode); }
 IMP(ucrtbase, __p___argc) { init_globals(); RET(argc_g); }
 IMP(ucrtbase, __p___argv) { init_globals(); RET(argv_g); }
 IMP(ucrtbase, __p__environ) { init_globals(); RET(environ_g); }
+// the environment has no variables: a list that ends at once
+IMP(ucrtbase, __p__wenviron) { static u64 list, at; if (!at) { list = (uptr)calloc(1, 8); u64 p = (uptr)calloc(1, 8); MP(p) = list; at = p; } RET(at); }
 IMP(ucrtbase, _configure_narrow_argv) { init_globals(); RET(0); }
 IMP(ucrtbase, _configure_wide_argv) { RET(0); }
 IMP(ucrtbase, _initialize_narrow_environment) { init_globals(); RET(0); }
@@ -207,6 +209,8 @@ static u32 crt_error(Cpu *c, u32 e) { if (e) M32(THREAD(c)->teb + TEB_ERRNO) = e
 // (path, 0: is it there, 2, 4 and 6: to write, to read, both): every file there is can be read and written
 IMP(ucrtbase, _access) { u64 size; int there = vfs_stat(GSTR(ARG(0)), &size) != 0; if (!there) crt_error(c, 2); RET(there ? 0 : -1); }
 IMP(ucrtbase, _waccess) { char *n = rt_narrow(GWSTR(ARG(0))); u64 size; int there = vfs_stat(n, &size) != 0; free(n); if (!there) crt_error(c, 2); RET(there ? 0 : -1); }
+IMP(ucrtbase, _unlink) { RET(file_result(c, vfs_remove(GSTR(ARG(0)), 0))); }
+IMP(ucrtbase, _wunlink) { WIDE_NAME(vfs_remove(n, 0)); }
 IMP(ucrtbase, _wremove) { WIDE_NAME(vfs_remove(n, 0)); }
 IMP(ucrtbase, _rmdir) { RET(file_result(c, vfs_remove(GSTR(ARG(0)), 1))); }
 IMP(ucrtbase, _wrmdir) { WIDE_NAME(vfs_remove(n, 1)); }
@@ -533,3 +537,33 @@ IMP(ucrtbase, __intrinsic_setjmp) { rt_save_jmp(c, ARG(0)); RET(0); }   // (jmp_
 #else
 IMP(ucrtbase, __intrinsic_setjmp) { RET(0); }
 #endif
+
+// ---- what an Unreal Engine 5 program asks for besides (tests/run.sh unreal64) ----
+// the texts of errno, as Microsoft lists them (_sys_errlist): the host's numbers are not Windows'
+static const char *const error_texts[] = {
+  "No error", "Operation not permitted", "No such file or directory", "No such process", "Interrupted function call", "Input/output error",
+  "No such device or address", "Arg list too long", "Exec format error", "Bad file descriptor", "No child processes", "Resource temporarily unavailable",
+  "Not enough space", "Permission denied", "Bad address", "Unknown error", "Resource device", "File exists", "Improper link", "No such device",
+  "Not a directory", "Is a directory", "Invalid argument", "Too many open files in system", "Too many open files", "Inappropriate I/O control operation",
+  "Unknown error", "File too large", "No space left on device", "Invalid seek", "Read-only file system", "Too many links", "Broken pipe", "Domain error",
+  "Result too large", "Unknown error", "Resource deadlock avoided", "Unknown error", "Filename too long", "No locks available",
+  "Function not implemented", "Directory not empty", "Illegal byte sequence", "Unknown error",
+};
+enum { ERROR_TEXTS = sizeof error_texts / sizeof error_texts[0] };   // the last one is every other number's
+const char *rt_errno_text(s32 e) { return error_texts[e >= 0 && e < ERROR_TEXTS ? e : ERROR_TEXTS - 1]; }
+// (buffer, size, number): cut to the room there is; EINVAL without any
+IMP(ucrtbase, strerror_s) {
+  if (!ARG(0) || !ARG(1)) { RET(crt_error(c, 22)); return; }
+  const char *t = rt_errno_text((s32)ARG(2)); u64 n = strlen(t); if (n > ARG(1) - 1) n = ARG(1) - 1;
+  memcpy(GSTR(ARG(0)), t, n); GSTR(ARG(0))[n] = 0; RET(0);
+}
+IMP(ucrtbase, __sys_nerr) { static u64 at; if (!at) { u64 p = (uptr)calloc(1, 8); M32(p) = ERROR_TEXTS - 1; at = p; } RET(at); }
+IMP(ucrtbase, __sys_errlist) {
+  static u64 at; if (!at) { u64 p = (uptr)calloc(ERROR_TEXTS, PTR_SIZE); for (int i = 0; i < ERROR_TEXTS; i++) MP(p + (u64)i * PTR_SIZE) = (uptr)error_texts[i]; at = p; }
+  RET(at);
+}
+void imp_kernel32_GetCurrentProcessId(Cpu *);
+IMP(ucrtbase, _getpid) { imp_kernel32_GetCurrentProcessId(c); }
+// (&length, buffer, size, name): no variables are set, as getenv says: a length of 0 and an empty text
+IMP(ucrtbase, getenv_s) { if (!ARG(0) || (!ARG(1) && ARG(2))) { RET(crt_error(c, 22)); return; } MP(ARG(0)) = 0; if (ARG(1) && ARG(2)) M8(ARG(1)) = 0; RET(0); }
+IMP(ucrtbase, _cputs) { const char *s = GSTR(ARG(0)); rt_file_write(1, s, (u32)strlen(s)); RET(0); }   // (the console is standard output here)
