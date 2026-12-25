@@ -78,6 +78,35 @@ export function driveName(name, folder) {
   return folder ? (name ? `${folder}/${name}` : folder) : name;
 }
 
+// ---- a Windows app's folder on this machine whose exe lies below its root ('G1R/Binaries/Win64/x.exe'), run without an
+// image (SW_ROOT in Node and tools/run-chrome.mjs, the page's &root=): the drive an image would give it ----
+// The root is a folder of C: (`C:\Game`, or what SW_EXE, the exe's path there, says is above the exe), and the exe's
+// folder is the app's folder, as in an image. `exe`: its path below the root, `/` between names. What comes back: that
+// folder, the root's place on the drive, and the runtime's settings: SW_EXE (the module's path) and SW_CWD (the current
+// folder at the start: the exe's, as Windows' shell starts a program, so `..` leads from there)
+export function rootedApp(exe, given) {
+  const back = exe.split('/').filter(Boolean).join('\\'), at = given ?? `C:\\Game\\${back}`;
+  if (!/^c:\\/i.test(at) || !at.toLowerCase().endsWith(`\\${back.toLowerCase()}`)) throw new Error(`SW_EXE=${given}: not a path on C: that ends in ${back}, the exe's place below the root`);
+  const place = at.slice(3, Math.max(3, at.length - back.length - 1)).split('\\').filter(Boolean), up = at.slice(0, at.lastIndexOf('\\'));
+  return { folder: exe.split('/').filter(Boolean).slice(0, -1).join('/'), place, env: { SW_EXE: at, SW_CWD: up.length === 2 ? `${up}\\` : up } };
+}
+// Where a name the runtime asks for is: `path` below the root; or, for a folder of the drive above the root, `holds`, the
+// one folder in it (C:\ holds WINDOWS too, when the root has one: the system's DLLs lifted with the app are read from
+// WINDOWS/system32 below the root). null: nowhere
+export function rootedName(name, { folder, place }) {
+  if (!/^c:(\/|$)/i.test(name)) return { path: driveName(name, folder) };
+  const parts = name.slice(3).split('/').filter(Boolean), same = parts.findIndex((p, i) => p.toLowerCase() !== place[i]?.toLowerCase());
+  if (same < 0 && parts.length < place.length) return { holds: place[parts.length], top: !parts.length };
+  if (same < 0 || same >= place.length) return { path: parts.slice(place.length).join('/') };
+  return same === 0 && parts[0].toLowerCase() === 'windows' ? { path: parts.join('/') } : null;
+}
+// Whether these first bytes (4 KiB) of a file are a Windows program's, and not a DOS one's
+export function isWindowsExe(b) {
+  if (b.length < 64 || b[0] !== 0x4D || b[1] !== 0x5A) return false;
+  const pe = new DataView(b.buffer, b.byteOffset, b.length).getUint32(60, true);
+  return pe + 4 <= b.length && b[pe] === 0x50 && b[pe + 1] === 0x45 && !b[pe + 2] && !b[pe + 3];
+}
+
 // ---- tar ----
 // The entries of a tar: read(offset, length) -> Uint8Array. Plain ustar, with pax and GNU long names; a file's
 // executable bit and a symbolic link's target (a Linux drive's: docs/spec/image.md#files), and a file's time (mtime,

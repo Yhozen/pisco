@@ -586,19 +586,20 @@ IMP(kernel32, LocalFree) { free((void *)GP(ARG(0))); RET(0); }
 static u64 mapped_now, mappings_now;   // (rt_memory_census) the file mappings' bytes, the mappings
 static void create_mapping(Cpu *c, const char *name) {
   u64 fh = ARG(0), size = (ARG(3) << 32) | (u32)ARG(4);
-  VFile *vf = 0;
+  VFile *vf = 0; Object *file = 0;
   if (fh != PSEUDO_PROCESS) {   // INVALID_HANDLE_VALUE: the pagefile, at the guest's width
-    Object *f = rt_handle_get(fh);
-    if (!f || f->type != OBJ_FILE || !f->vf) { SET_LAST_ERROR(6); RET(0); return; }
-    vf = f->vf; if (!size) size = vfs_size(vf);
-    if (!size) { SET_LAST_ERROR(1006); RET(0); return; }   // ERROR_FILE_INVALID: an empty file cannot be mapped
+    file = rt_handle_hold(fh);   // (until its bytes are read)
+    if (!file || file->type != OBJ_FILE || !file->vf) { if (file) rt_object_release(file); SET_LAST_ERROR(6); RET(0); return; }
+    vf = file->vf; if (!size) size = vfs_size(vf);
+    if (!size) { rt_object_release(file); SET_LAST_ERROR(1006); RET(0); return; }   // ERROR_FILE_INVALID: an empty file cannot be mapped
   }
   int ex; Object *o = named(OBJ_MAPPING, name, &ex);
   if (!ex) {
     o->size = size; o->view = rt_valloc(o->size, 65536);
     if (o->view) { pthread_mutex_lock(&rt_wait_lock); mapped_now += size; mappings_now++; pthread_mutex_unlock(&rt_wait_lock); }
-    if (vf && o->view) { u64 *pos = vfs_pos(vf), keep = *pos; *pos = 0; u64 n = vfs_size(vf); vfs_read(vf, (void *)GP(o->view), n < size ? n : size); *pos = keep; }
+    if (vf && o->view) { u64 *pos = vfs_pos(vf), keep = *pos; u64 n = vfs_size(vf); vfs_read_at(vf, 0, (void *)GP(o->view), n < size ? n : size); *pos = keep; }
   }
+  if (file) rt_object_release(file);
   SET_LAST_ERROR(ex ? 183 : 0);
   RET(o->view ? rt_handle_new(o) : 0);
 }

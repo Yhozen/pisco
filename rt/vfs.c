@@ -265,6 +265,14 @@ _Static_assert(sizeof(void *) != 4 || (sizeof(Node) == 48 && sizeof(VFile) == 10
 // the open files, for reading too: a folder is not renamed while a file below it is open (rename_folder), and the
 // process's end saves those open for writing as their closing would (Windows writes what was written)
 static VFile *open_files;
+// The reads under way, the last first, each on its thread's stack (read_from): vfs_lock is not held while the host
+// reads, so that a read that waits for the disk or a server keeps no other thread from the files. (No list in the VFile:
+// its size is fixed, above.) `placed`: at the file's own position, which it moves
+typedef struct Reading { VFile *f; int placed; struct Reading *next; } Reading;
+static Reading *readings;
+static pthread_cond_t read_over = PTHREAD_COND_INITIALIZER;
+// whether one of `r` and those before it reads f; of those that move its position alone, when asked
+static int being_read(Reading *r, VFile *f, int placed_only) { for (; r; r = r->next) if (r->f == f && (r->placed || !placed_only)) return 1; return 0; }
 VFile *vfs_open(const char *guest, u32 access, u32 disposition, u32 *err) {
   char p[1024]; if (!vfs_path(guest, p, sizeof p)) { *err = 3; return 0; }
   pthread_mutex_lock(&vfs_lock);
@@ -295,6 +303,7 @@ VFile *vfs_open(const char *guest, u32 access, u32 disposition, u32 *err) {
 int vfs_is_dir(VFile *f) { pthread_mutex_lock(&vfs_lock); int k = kind(f->path, 0); pthread_mutex_unlock(&vfs_lock); return k == 2; }
 void vfs_close(VFile *f) {
   pthread_mutex_lock(&vfs_lock);
+  while (being_read(readings, f, 0)) pthread_cond_wait(&read_over, &vfs_lock);   // (a C library's file: a handle's lives until its read is over, files.c)
   if (f->prev_open) f->prev_open->next_open = f->next_open; else open_files = f->next_open;
   if (f->next_open) f->next_open->prev_open = f->prev_open;
   Node *n = f->write && persistent(f->path) ? node(f->path) : 0; if (n && !n->gone && !n->dir) host_store_save(f->path, (u32)strlen(f->path), n->data, (u32)n->size);
@@ -346,11 +355,17 @@ static u64 kept_read(VFile *f, Node *nd, u8 *dst, u64 want) {
   }
   return at;
 }
-// `at`: where it starts, whatever the file's position (null: at the position), in one step with the read itself
+// `at`: where it starts, whatever the file's position (null: at the position), in one step with the read itself: of
+// two threads that read one file at its position each has its own part, one after the other, as Windows does, while
+// reads at offsets of their own go on together. The host's read is outside the lock. It needs nothing of the file but
+// its name, copied here (a rename changes the VFile's), and a file of the host's never changes: one that is opened to
+// write, deleted or renamed meanwhile is so in the overlay, and the read has the bytes that were there as it began
 static s64 read_from(VFile *f, const u64 *at, void *dst, u64 n) {
   pthread_mutex_lock(&vfs_lock);
+  Reading r = {f, !at, readings}; readings = &r;
+  while (being_read(r.next, f, at != 0)) pthread_cond_wait(&read_over, &vfs_lock);   // (those that came before it)
   if (at) f->pos = *at;
-  Node *nd = node(f->path); s64 got = 0; u64 from = f->pos;
+  Node *nd = node(f->path); s64 got = 0; u64 from = f->pos; int overlay = nd != 0; char path[1024];
   if (nd && !nd->gone) {
     if (f->pos < nd->size) {
       got = (s64)((nd->size - f->pos) < n ? nd->size - f->pos : n);
@@ -358,10 +373,19 @@ static s64 read_from(VFile *f, const u64 *at, void *dst, u64 n) {
       else got = (s64)kept_read(f, nd, dst, (u64)got);
     }
   }
-  else { char gb[1100]; const char *g = game_rel(f->path, gb, sizeof gb); if (g) got = host_read_file(g, (u32)strlen(g), f->pos, n, (u64)(uptr)dst); }
-  f->pos += (u64)got;
+  else {
+    char gb[1100]; strcpy(path, f->path); const char *g = game_rel(path, gb, sizeof gb);
+    if (g) {
+      pthread_mutex_unlock(&vfs_lock);
+      got = host_read_file(g, (u32)strlen(g), from, n, (u64)(uptr)dst);
+      pthread_mutex_lock(&vfs_lock);
+    }
+  }
+  f->pos = from + (u64)got;
+  Reading **p = &readings; while (*p != &r) p = &(*p)->next;
+  *p = r.next; pthread_cond_broadcast(&read_over);
+  if ((u64)got < n && rt_trace) rt_log("vfs: read of %llu at %llu from %s gave %lld (%s)", n, from, f->path, got, overlay ? "overlay" : "host");
   pthread_mutex_unlock(&vfs_lock);
-  if ((u64)got < n && rt_trace) rt_log("vfs: read of %llu at %llu from %s gave %lld (%s)", n, from, f->path, got, nd ? "overlay" : "host");
   return got;
 }
 s64 vfs_read(VFile *f, void *dst, u64 n) { return read_from(f, 0, dst, n); }
