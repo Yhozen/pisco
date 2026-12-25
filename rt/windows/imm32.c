@@ -14,9 +14,9 @@ IMP(imm32, ImmGetCompositionStringW) { RET(0); }      // (context, index, buffer
 IMP(imm32, ImmGetDescriptionW) { RET(0); }
 IMP(imm32, ImmGetIMEFileNameW) { RET(0); }
 IMP(imm32, ImmGetIMEFileNameA) { RET(0); }
+IMP(imm32, ImmGetCandidateListW) { RET(0); }       // (context, index, list, bytes): no list
+IMP(imm32, ImmSetCompositionStringW) { RET(0); }   // (context, ...): FALSE, there is no context
 IMP(imm32, ImmGetProperty) { RET(0); }
 IMP(imm32, ImmNotifyIME) { RET(0); }                // (context, ...): FALSE, there is no context
 IMP(imm32, ImmSetCandidateWindow) { RET(0); }
 IMP(imm32, ImmSetCompositionWindow) { RET(0); }
-IMP(imm32, ImmGetCandidateListW) { RET(0); }        // (context, index, buffer, bytes): no candidates, 0 bytes
-IMP(imm32, ImmSetCompositionStringW) { RET(0); }

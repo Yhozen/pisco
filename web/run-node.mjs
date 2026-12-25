@@ -157,7 +157,7 @@ if (isMainThread) {
     }, 100).unref();
   };
   const startProcess = (data) => {
-    const all = { t0: performance.timeOrigin, exitFlag, dir, rooted, imageDir, folder, saves, store, kernel, programs, tid: 0, wide, ...state?.workerData, ...data };
+    const all = { t0: performance.timeOrigin, exitFlag, dir, rooted, imageDir, folder, steamApp: image?.settings.steamApp ?? 0, saves, store, kernel, programs, tid: 0, wide, ...state?.workerData, ...data };
     const w = data.pid === 1 && data.mode === 'start' ? early : new Worker(new URL(import.meta.url), { workerData: all, resourceLimits: { stackSizeMb: STACK_MB } });
     if (w === early) early.postMessage(all);
     w.on('error', (e) => { console.error(e); process.exit(121); });
@@ -175,7 +175,7 @@ if (isMainThread) {
   startProcess({ module, memory, tids, args, env, pid: 1, mode: 'start' });
 } else {
   const data = workerData.early ? await new Promise((go) => parentPort.once('message', go)) : workerData;
-  const { exitFlag, module, memory, dir, rooted = null, imageDir, folder, tids, tid, args, env, saves, store, t0, kernel, programs, pid = 1, mode = 'start', state = null, wide = false } = data;
+  const { exitFlag, module, memory, dir, rooted = null, imageDir, folder, steamApp = 0, tids, tid, args, env, saves, store, t0, kernel, programs, pid = 1, mode = 'start', state = null, wide = false } = data;
   // an address from the app: wasm32's come as i32s (past 2 GiB negative), a wasm64 build's as i64s (BigInts); a number either way
   const U = wide ? (x) => Number(x) : (x) => Number(x) >>> 0;
   const A = wide ? (x) => x : (x) => x >>> 0;   // an address the runtime gives (a ring, a block): a number by now, past 4 GiB in wasm64
@@ -184,6 +184,8 @@ if (isMainThread) {
   const setP = (a, v) => (wide ? dv().setBigUint64(a, BigInt(v), true) : dv().setUint32(a, v, true));
   // the app's state file (SW_STATE): its side of this thread (web/state-node.mjs), loaded only then
   const ws = state ? (await import('./state-node.mjs')).workerState({ memory, log: (s) => writeOut(2, `pisco: ${s}\n`) }) : null;
+  // a game that asks Steam: the question to the client on this computer (web/steam-node.mjs), loaded only for one
+  const askSteam = steamApp ? (await import('./steam-node.mjs')).askSteam : null;
   // an app image: its drive, read from the layers (the main thread has checked their digests)
   const drive = imageDir ? (await openImageDir(imageDir, { verify: false, wasm: false })).drive : null;
   const clock = () => performance.timeOrigin + performance.now() - t0; // one monotonic clock for every thread
@@ -372,6 +374,12 @@ if (isMainThread) {
     // a Windows desktop app's ring of events (rt/input.c; its sessions come from SW_SESSION); a DOS game reads only this, so SW_KEYS goes here too
     win32_input_open: (ring) => { win32Ring = A(ring); },
     android_input_open: (ring) => parentPort.postMessage({ androidInput: ring >>> 0 }),   // rt/react-native/host.c: SW_INPUT's events go there
+    // the image's Steam app, when the Steam client on this computer accepts it (web/steam-node.mjs); 0: no, or no image
+    steam_app: () => {
+      if (!askSteam) { writeOut(2, 'pisco: Steam: not asked: no image, or its recipe names no app\n'); return 0; }
+      const { accepted, why } = askSteam(steamApp); writeOut(2, `pisco: Steam: app ${steamApp}: ${accepted ? 'accepted' : `no: ${why}`}\n`);
+      return accepted ? steamApp : 0;
+    },
     exit: (code) => exit(code),
     ...imageFiles,
     ...ws?.host,
@@ -387,7 +395,7 @@ if (isMainThread) {
     } }), pid === 1 ? { exit: host.exit } : {});
   const spawn = (arg) => {
     const t = Atomics.add(tids, 0, 1);
-    new Worker(new URL(import.meta.url), { workerData: { t0, exitFlag, module, memory, dir, rooted, imageDir, folder, tids, tid: t, args, env, saves, store, state, wide, start: arg }, resourceLimits: { stackSizeMb: STACK_MB } })
+    new Worker(new URL(import.meta.url), { workerData: { t0, exitFlag, module, memory, dir, rooted, imageDir, folder, steamApp, tids, tid: t, args, env, saves, store, state, wide, start: arg }, resourceLimits: { stackSizeMb: STACK_MB } })
       .on('error', (e) => { console.error(e); exit(122); });
     return t;
   };

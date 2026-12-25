@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "game"
+title = "Shadow Warrior"
+subtitle = "Classic Redux"
+year = 2013
+maker = "3D Realms; this edition by General Arcade"
+publisher = "Devolver Digital"
+blurb = "A 1997 shooter in its 2013 edition, from your Steam copy. It builds and starts; playing it is not checked yet."
+about = """
+A first-person shooter of 1997 in its edition of 2013, a 32-bit Windows game on OpenGL.
+
+We may not give it to you. If you own it on Steam, PISCO builds it from the folder Steam installed, on your computer.
+The game asks Steam at its start whether it may run: Steam must be open there, signed in to your account. PISCO passes
+the question on, and never answers for Steam.
+"""
+devices = ["keyboard", "mouse"]
+saves = "Achievements and Steam's cloud are off: what you save stays on your computer."
+
+[get.game]
+how = "Your own copy, installed by Steam: the folder steamapps/common/Shadow Warrior Classic."
+page = "https://store.steampowered.com/app/225160/"
+
+[get.vc2013]
+how = "Microsoft's Visual C++ 2013 runtime: PISCO fetches it from Microsoft"
+
+[get.vc2015]
+how = "Microsoft's Visual C++ 2015 to 2022 runtime: PISCO fetches it from Microsoft"
+
+# How the launcher draws its title card (docs/spec/catalogue.md#card): a gradient, the title's ink and type, a motif.
+[card]
+colours = ["#4a1210", "#140606"]
+ink = "#f0c23c"
+motif = "stripes"
+face = "wide"

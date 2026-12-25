@@ -20,9 +20,9 @@ target/release/pisco open out/images/vvvvvv
 - `VVVVVV.exe` is 2,321,408 bytes, `SDL2.dll` 1,369,088. FAudio, PhysicsFS and tinyxml2 are linked into the exe.
 - The first build takes 168 s on 4 cores: 13,283 functions, 590,875 instructions, 10 of them not lifted (8 prefetches
   and 2 `aaa`; none reached so far).
-- `steam_api.dll` is in the folder and is lifted with the rest. The game loads it itself, finds no Steam and goes on
-  without it, as it does on a computer where Steam is not running. No achievements, and nothing says the game is owned:
-  the person's own files are what the recipe asks for.
+- `steam_api.dll` is in the folder but not lifted: the game loads it itself, and the recipe does not name it. The game
+  logs "steam_api.dll not found!" and goes on without Steam, by its own design. No achievements, and nothing says the
+  game is owned: the person's own files are what the recipe asks for.
 
 ## What it asked for
 
