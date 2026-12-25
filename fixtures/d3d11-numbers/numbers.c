@@ -21,12 +21,15 @@
 // gives them we have not measured (its debug layer has a message for it, DEVICE_DRAW_PS_OUTPUT_TYPE_MISMATCH)
 // Then three draws whose pixel shader reads inputs that the vertex shader does not give: its only one, with the position
 // in its signature and without, and two of four. Direct3D 11 leaves their values open; PISCO gives zeros
+// Then a triangle whose pixel shader reads four of its vertex shader's 31 outputs, each interpolated in another way
+// (noperspective, centroid, constant, both of the first two): the values are Direct3D's rules'
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <d3d11.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <math.h>
 #include "numbers.h"
 
 static void check(HRESULT hr, const char *what) {
@@ -211,6 +214,23 @@ int main(void) {
       right += p[0] == (less[i].vs ? 1 : 100 + (float)k) && p[1] == (less[i].vs ? 2 : 300) && p[2] == 3 && p[3] == 4;
     }
     printf("numbers: gpu %s: %d of 3 with zeros\n", less[i].name, right);
+    unmap();
+  }
+  // each input interpolated in its own way, which Direct3D has from the pixel shader alone; and more outputs than are read
+  {
+    ID3D11VertexShader *many; ID3D11PixelShader *ways; int right = 0;
+    check(ID3D11Device_CreateVertexShader(dev, vs_many_code, sizeof vs_many_code, 0, &many), "CreateVertexShader");
+    check(ID3D11Device_CreatePixelShader(dev, ps_ways_code, sizeof ps_ways_code, 0, &ways), "CreatePixelShader");
+    start(); ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, rtv, 0); ID3D11DeviceContext_IASetInputLayout(ctx, 0);
+    ID3D11DeviceContext_IASetPrimitiveTopology(ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    ID3D11DeviceContext_VSSetShader(ctx, many, 0, 0); ID3D11DeviceContext_PSSetShader(ctx, ways, 0, 0); ID3D11DeviceContext_Draw(ctx, 3, 0); map();
+    for (int y = 0; y < H; y++) for (int x = 0; x < W; x++) {
+      // (the pixel's shares of the corners; in perspective each is divided by its corner's w)
+      const float *p = (const float *)((const char *)m[0].pData + (size_t)y * m[0].RowPitch) + 4 * x;
+      const double c = ((double)x + 0.5) / W / 2, b = (1 - ((double)y + 0.5) / H) / 2, a = 1 - b - c, persp = b / 2 / (a + b / 2 + c / 3);
+      right += fabs(p[0] - b) < 1e-4 && fabs(p[1] - persp) < 1e-4 && p[2] == 5 && fabs(p[3] - b) < 1e-4;
+    }
+    printf("numbers: gpu four inputs, each interpolated in its own way, of 31 outputs: %d of %d by Direct3D's rules\n", right, W * H);
     unmap();
   }
   printf("numbers: done\n"); fflush(stdout);
