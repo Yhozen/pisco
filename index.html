@@ -72,6 +72,10 @@ side by side, and use the places that were let go.</p>
 <p>Gothic 1 Remake: Nyras Prologue, two minutes after the start: the program's memory went from 6,200 to 4,080 MiB,
 383 MiB of that by another change, to Direct3D 11's buffers (docs/memory.md, "Small regions").</p>
 
+<h3>Numbers of one and two bytes written by compute shaders <span class="d">2026-12-24</span><span class="tag">PR #549</span></h3>
+<p>A Direct3D 11 compute shader can write a buffer through a view whose elements are one or two bytes. Those writes were
+left out, and the log said so. They are done now. Gothic 1 Remake: Nyras Prologue has such a shader.</p>
+
 <h3>Large buffers past the tenth <span class="d">2026-12-24</span><span class="tag">PR #548</span></h3>
 <p>Chrome lets a shader have 10 storage buffers on a Mac. A Direct3D 11 shader with more read the others as uniform
 buffers, which end at 64 KB: a draw with a larger one was left out. Gothic 1 Remake: Nyras Prologue has a compute shader
