@@ -15,4 +15,5 @@ then stopped when it called that function ("no lifted function").
 - **A call that does not return, right before the function's own table.** The function now ends where the table starts.
 
 Found with Strife, LUFTRAUSERS and SteamWorld Dig. Strife's `cgame.dll` with the DLLs it loads has 159,235 functions,
-20 more than before, and none is lost; of its 1,468 tables two have fewer cases, `printf`'s, which were another's. DOS and 64-bit programs are read as before.
+20 more than before, and none is lost; of its 1,468 tables two have fewer cases, `printf`'s, which were another's.
+DOS and 64-bit programs are read as before.
