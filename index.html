@@ -99,6 +99,19 @@ twice, as WebGPU takes no other place to begin.</p>
 Chrome: 3.5 to 4.9 ms a frame on the GPU instead of 7.9 to 8.1 (three runs each). <code>tests/gfx/d3d11-draws.sh</code> reads five
 such views after the program and the GPU wrote them, and counts the bytes that go straight.</p>
 
+<h3>Thief Gold: Direct3D 6 <span class="d">2026-12-25</span><span class="tag">PR #579</span></h3>
+<p>A game of 1999, the oldest Windows game here so far: from the folder Steam installed, it draws its menu, starts a new
+game and gives the player the first mission, with sound, in Node and in Chrome. It saves there, and loads it in another
+run. So far only scripted keys have played it, on a machine without a GPU.</p>
+<ul>
+<li><b>DirectDraw 4 and Direct3D 6</b> are new in the Windows x86 runtime, on its Direct3D 9. A program of our own prints the same lines on them as under Wine (<code>tests/run.sh ddraw</code>).</li>
+<li><b>Code that writes over itself</b>: the game's texture mappers put their strides and shifts inside their own instructions while they run. The lifter finds those places and reads them from memory.</li>
+<li><b>One processor</b>: the lock in the game's heap fails now and then where two threads really run at once, and the game stops for ever. A recipe can say <code>one_processor</code>: the app's threads then take turns.</li>
+<li><b>Against Wine</b>: the same session, the same pictures by eye. Two of the menus are within 1 of 255; the first room is 3.4 off on average, mostly because Wine draws it in 16 bits and we draw it in 32.</li>
+<li><b>Not there</b>: the films, and the brightness setting.</li>
+</ul>
+<p>What it asked for, and what was measured: <a href="https://github.com/Yhozen/pisco/blob/main/docs/thief-gold.md">docs/thief-gold.md</a>.</p>
+
 <h3>Three small costs in the page, taken out again <span class="d">2026-12-25</span><span class="tag">PR #580</span></h3>
 <p>A review of the changes made for Gothic 1 Remake found three places where the page did more than it had to for other
 games.</p>
