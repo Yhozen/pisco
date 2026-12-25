@@ -48,16 +48,16 @@ static void burst(void) {
   printf("64 at once: %d of 64, %d refused; the memory they left behind: %s (%lld MiB too much)\n", right, refused, apart <= 80 ? "no more than their stacks" : "more than their stacks", apart <= 80 ? 0 : apart - 80);
 }
 
-// 64 more at once, started by a thread that holds a lock each of them takes first: the start of one may not need another
-// to have gone on
+// 40 more at once, started by a thread that holds a lock each of them takes first: the start of one may not need another
+// to have gone on. (40: more than the page's 32, and the run stays below the 430 above)
 static DWORD WINAPI locked(LPVOID p) { EnterCriticalSection(&lock); LeaveCriticalSection(&lock); return (DWORD)(INT_PTR)p + 9; }
 static void under_lock(void) {
-  HANDLE t[64]; int right = 0, refused = 0;
+  HANDLE t[40]; int right = 0, refused = 0;
   EnterCriticalSection(&lock);
-  for (int n = 0; n < 64; n++) if (!(t[n] = CreateThread(0, 0, locked, (LPVOID)(INT_PTR)n, 0, 0))) refused++;
+  for (int n = 0; n < 40; n++) if (!(t[n] = CreateThread(0, 0, locked, (LPVOID)(INT_PTR)n, 0, 0))) refused++;
   LeaveCriticalSection(&lock);
-  for (int n = 0; n < 64; n++) if (t[n]) { DWORD code = 0; WaitForSingleObject(t[n], INFINITE); GetExitCodeThread(t[n], &code); CloseHandle(t[n]); right += code == (DWORD)n + 9; }
-  printf("64 at once under a lock they take: %d of 64, %d refused\n", right, refused);
+  for (int n = 0; n < 40; n++) if (t[n]) { DWORD code = 0; WaitForSingleObject(t[n], INFINITE); GetExitCodeThread(t[n], &code); CloseHandle(t[n]); right += code == (DWORD)n + 9; }
+  printf("40 at once under a lock they take: %d of 40, %d refused\n", right, refused);
 }
 // `most <n>`: threads that all stay, until one is refused or there are n; then five more, and how long the refusals took
 static DWORD WINAPI stays(LPVOID p) { WaitForSingleObject(all, INFINITE); return (DWORD)(INT_PTR)p + 11; }

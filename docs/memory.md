@@ -183,8 +183,11 @@ runs trapped in `calloc`, in Node; with the reserve, none of 60, which was too f
   for that, and an app that did not ask again went without the thread. Node refused none of 1,500.
 
   32 is not the most an app can have: 256 threads that all stay were given (headless Chrome, 4 cores, 8 GB), for about
-  1 GB of the computer's memory. When no worker comes for 10 s the page has no more to give: that start is refused, and the
-  next ones at once, until a worker is ready again. So an app is held 10 s once, not for each thread.
+  1 GB of the computer's memory. When the page has asked the browser for every worker and none is ready after some 10 s, it has no
+  more to give: that start is refused, and the next ones at once, until a worker is ready again. So an app is held 10 s for
+  each time the page runs out, not for each thread. `pthread_create` holds the C library's lock of the thread list
+  meanwhile, and a thread needs it to end. In a browser that queues new workers until old ones go, a start at that limit
+  waits its 10 s and is refused, though threads were about to end. Chrome was not seen to do that.
 
   A refused thread gives back what it had taken since 2026-12-22 (`thread_undo`, `rt/process.c`). Before, its stack stayed.
   Measured in headless Chrome on a Mac with 1,500 threads, eight at a time, on the runtime before that change:
@@ -197,8 +200,8 @@ runs trapped in `calloc`, in Node; with the reserve, none of 60, which was too f
   All 1,500 ended with the right code, and no round took longer than 63 ms: the stall of Node on Linux was not seen here.
   Without refusals 0.09 MB stays for a thread: some 24 KB of it is the app's (its thread object, TEB and TLS blocks), the
   rest is the browser's. What holds that is not known; a garbage collection did not free it. `tests/run.sh threadsend`
-  starts 64 at once, then 64 while the starter holds a lock they take, and fails if one is refused: before the change
-  5,411 and more requests for the first 64 were (each asked again until it was given), and 63 of the second.
+  starts 64 at once, then 40 while the starter holds a lock they take, and fails if one is refused: before the change
+  5,411 and more requests for the first 64 were (each asked again until it was given).
 
 **A proposal, not built:** use the worker of a thread that has ended for the next one. On a Mac, Node takes 34 ms from the
 request for a thread to its first instruction (median of 600), nearly all of it the start of the worker. The page has a

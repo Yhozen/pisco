@@ -12,12 +12,13 @@ import { aheadOfReads } from './ahead.js';
 const bus = { postMessage: (m, transfer) => postMessage({ app: m }, transfer) };
 const gone = new Error('the process has ended');   // (thrown out of the app's code: kernel.mjs's end and exec, below)
 const kinds = ['trap', 'instruction not lifted', 'import not implemented', 'indirect call to unknown code', 'image does not fit', 'fatal'];
-// A pooled worker waits on its slot of `ctl` (state, tid, start argument): 1 = idle, 2 = claimed.
+// A pooled worker waits on its slot of `ctl` (state, tid, start argument): 1 = idle, 3 = claimed, 2 = to start;
+// the page makes it 0 when it starts the slot's next worker (main.js, startPooled).
 onmessage = (e) => {
   const { pool } = e.data;
   if (pool && pool.slot >= 0) {
     const { ctl, slot } = pool, at = slot * 4;
-    Atomics.store(ctl, ctl.length - 1, 0); Atomics.store(ctl, at, 1);
+    Atomics.store(ctl, at, 1);
     while (Atomics.load(ctl, at) !== 2) Atomics.wait(ctl, at, 1);
     // (a wasm64 build's start argument is 64 bits: its two halves)
     const tid = ctl[at + 1], start = e.data.wide ? BigInt(ctl[at + 2] >>> 0) | (BigInt(ctl[at + 3] >>> 0) << 32n) : ctl[at + 2];
@@ -238,25 +239,31 @@ function run(d) {
     program: (name) => { const p = '/' + name.replace(/^c:\//i, ''); return programs && programs[p] ? { blob: programs[p] } : null; } }), pid === 1 ? { exit: host.exit } : {});
   // a new guest thread: claim an idle pooled worker (the page cannot start one for us while we block). With none idle, as
   // when an app starts more at once than the pool holds, this waits for the next one the page has ready (some 20 ms):
-  // Windows refuses no thread for that, and an app may not ask twice. The next one needs nothing of the caller, nor of
-  // any lock it holds: the worker that took a slot asks the page for it before it runs the app's code. After 10 s with
-  // none the page has no more to give: refused, and so are all the next at once (ctl's last word) until one is ready
+  // Windows refuses no thread for that, and an app may not ask twice. No lock of the app's can hold the next one up: the
+  // worker that took a slot asks the page for it before it runs the app's code. When the page has answered for every slot
+  // and none is ready for 10 s, it has no more to give: refused, and so are the next at once (ctl's last word) until one
+  // is taken again. (A slot at 2 or 3: the page is too busy to answer yet, which is not a no. One nap counts for 100 ms
+  // at most: the clock may go on while a computer sleeps.) The C library holds its lock of the thread list meanwhile, so
+  // no thread ends: where only an ended thread's worker would make room, this waits in vain, and is refused
   const nap = new Int32Array(new SharedArrayBuffer(4));   // (never notified: a wait on it is a sleep)
   const spawn = (arg) => {
-    const { ctl } = pool, none = ctl.length - 1, since = performance.now();
-    for (;;) {
+    const { ctl } = pool, none = ctl.length - 1;
+    for (let waited = 0; ;) {
+      let asked = 0;
       for (let i = 0; i < none / 4; i++) {
-        if (Atomics.compareExchange(ctl, 4 * i, 1, 3) === 1) {
-          const t = Atomics.add(tids, 0, 1);
-          ctl[4 * i + 1] = t;
-          if (wide) { ctl[4 * i + 2] = Number(BigInt.asUintN(32, arg)); ctl[4 * i + 3] = Number(arg >> 32n); } else ctl[4 * i + 2] = arg;
-          Atomics.store(ctl, 4 * i, 2); Atomics.notify(ctl, 4 * i);
-          return t;
-        }
+        const state = Atomics.compareExchange(ctl, 4 * i, 1, 3);
+        if (state > 1) asked++;
+        if (state !== 1) continue;
+        const t = Atomics.add(tids, 0, 1);
+        ctl[4 * i + 1] = t;
+        if (wide) { ctl[4 * i + 2] = Number(BigInt.asUintN(32, arg)); ctl[4 * i + 3] = Number(arg >> 32n); } else ctl[4 * i + 2] = arg;
+        Atomics.store(ctl, none, 0); Atomics.store(ctl, 4 * i, 2); Atomics.notify(ctl, 4 * i);
+        return t;
       }
-      if (performance.now() - since > 10000) Atomics.store(ctl, none, 1);
       if (Atomics.load(ctl, none)) return -6; // EAGAIN: no idle worker
-      Atomics.wait(nap, 0, 0, 1);
+      if (waited > 10000) { Atomics.store(ctl, none, 1); continue; }   // (and looks once more)
+      const since = performance.now(); Atomics.wait(nap, 0, 0, 1);
+      if (!asked) waited += Math.min(performance.now() - since, 100);
     }
   };
   // a wasm64 build: its pointers and sizes come as BigInts, numbers here (fault's address is the guest's)
