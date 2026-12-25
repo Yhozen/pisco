@@ -28,6 +28,7 @@ import { Ring, words } from './ring.js';
 import { memWrite, memFill, memCopy, memWait } from './memops.js';
 import { isExplicit, readShader, readSampler, readPipeline, readPass, readDraw, shaderInterface } from './records.js';
 import { translate, isDxbc, elementBytes, bufferClear } from './dxbc2wgsl.js';
+import { viewFrom } from './view-shape.js';
 import { isSpirv, shaderDigest, psoTrailer } from './spirv.js';
 import { nullPipelines, isPatches } from './pipelines.js';
 import { Counts, EXECUTE_LATE, PART_DRAWS } from './counts.js';
@@ -132,7 +133,7 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
             const at = g.gp(arg.table + 32 * (rg.offset + row)); if (at + 32 > g.u8.length) break;
             const d = g.u32.subarray(at / 4, at / 4 + 8); if (d[0] !== kind) continue;
             if (kind === GPU.D_CBV) useVA(u64(d[2], d[3]), d[4] || 65536);
-            else if (d[3] === 1 || d[3] === 11) { const r = res.get(d[1]), e = elementBytes(d); if (r?.dim === 0) { use(r, d[4] * e, d[5] * e || undefined); if (kind === GPU.D_UAV) wrote(r, d[4] * e, d[5] * e || undefined); } }
+            else if (d[3] === 1 || d[3] === 11) { const r = res.get(d[1]), e = elementBytes(d); if (r?.dim === 0) { const from = viewFrom(d, e); use(r, from, d[5] * e || undefined); if (kind === GPU.D_UAV) wrote(r, from, d[5] * e || undefined); } }
           }
         } else if (arg.va) useVA(arg.va, p.type === 2 ? 65536 : undefined);
       });

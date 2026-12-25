@@ -186,14 +186,26 @@ The library `steam` of `base/windows-x86` answers for `steam_api.dll`, for a gam
 ([recipe.md](../recipe.md#a-game-that-asks-steam)).
 
 - `SteamInternal_SteamAPI_Init` (what the headers' `SteamAPI_Init` calls) asks the host ([host.md](../host.md#steam)).
-  With the Steam client's yes it returns 0, and otherwise 1 with a text that says so: the game then does what it does
-  where Steam did not accept it. A `steam_appid.txt` beside the game is not read.
+  With the Steam client's yes it returns 0, and otherwise 1 with a text that says so. An older DLL's own `SteamAPI_Init`
+  asks the same question, and returns true or false. After a no the game does what it does where Steam did not accept
+  it. A `steam_appid.txt` beside the game is not read.
+- `SteamAPI_RestartAppIfNecessary` asks the host too, about the image's app and not the one the game gives. It returns
+  false (no need to) only with a yes, and starts nothing.
 - After a yes it is as offline. `ISteamUser::BLoggedOn` is false and the user's id is 0. Achievements and statistics,
-  Steam's cloud and the overlay do nothing, and each call says it failed. No Workshop item is asked for.
-- The interfaces are those of one version of the SDK (1.62: `SteamUser023`, `SteamFriends017`,
-  `STEAMUSERSTATS_INTERFACE_VERSION013`, `STEAMREMOTESTORAGE_INTERFACE_VERSION016`, `STEAMUGC_INTERFACE_VERSION020`,
-  `SteamUtils010`), with the methods Shadow Warrior Classic Redux calls. Another interface, or another method, stops the
-  run with its name.
+  Steam's cloud, the overlay and its screenshots do nothing, and each call says it failed. No Workshop item is asked for,
+  and no crash is reported. No packet comes or goes. A lobby or a leaderboard asked for is a call that failed.
+- An older DLL has a function for each interface (`SteamUser()` and its like), which gives NULL before a yes. Which version
+  it gives, only that DLL knows. So the game's own `steam_api.dll` must stay beside the exe in the image: its bytes are
+  read for the one name of a version (`SteamUser017`), and nothing else of it is used. No such file, no name in it, or two
+  names stops the run.
+- Each version of an interface has its own table, with the methods the games so far call. Another version, or another
+  method, stops the run with its name.
+
+| Game | SDK | Interfaces |
+|---|---|---|
+| Shadow Warrior Classic Redux | 1.62 | `SteamUser023`, `SteamFriends017`, `STEAMUSERSTATS_INTERFACE_VERSION013`, `STEAMREMOTESTORAGE_INTERFACE_VERSION016`, `STEAMUGC_INTERFACE_VERSION020`, `SteamUtils010` |
+| Duke Nukem 3D: Megaton Edition | of 2014 | `SteamUser017`, `SteamFriends014`, `STEAMUSERSTATS_INTERFACE_VERSION011`, `STEAMREMOTESTORAGE_INTERFACE_VERSION012`, `STEAMUGC_INTERFACE_VERSION002`, `SteamUtils007`, `SteamNetworking005`, `SteamMatchMaking009` |
+| Volgarr the Viking | of 2015 | `SteamUser018`, `SteamFriends015`, `STEAMUSERSTATS_INTERFACE_VERSION011`, `STEAMSCREENSHOTS_INTERFACE_VERSION002` |
 
 `base/windows-x64` has no such library.
 
@@ -215,6 +227,13 @@ the host's own count, so that an app does the same on every host. `GetSystemInfo
 number and the mask), `GetProcessAffinityMask`, `SetThreadAffinityMask` (the mask before; a mask with none of these
 processors is refused) and `GetActiveProcessorCount` say it. The number changes what the app is told and nothing of
 how it runs: each thread of the app is a thread of the host, on whatever processor the host gives it.
+
+A recipe's `[quirks] one_processor = true` changes how a 32-bit app runs too: its threads take turns, as on one
+processor. A thread gives up its turn while it is in a call of the system, a wait or any other, and nowhere else. While
+others wait it takes the turn back until it has had it for a millisecond, and then the one that waited longest has it.
+So an app's own lock made of a plain read and a plain write holds, which on one processor fails about never and on
+several now and then. A thread that waits for another in a loop with no call in it would wait for ever.
+`tests/run.sh oneprocessor` checks it.
 
 `GetLogicalProcessorInformationEx` and `GetLogicalProcessorInformation` say what the processors are to each other: each
 is a core of its own, all are one package, one NUMA node and one group, and the caches are those of the processor
@@ -399,6 +418,30 @@ never waits. Nothing waits on a virtual clock (`SW_CLOCK`), where a frame is its
 `fixtures/d3d9`'s `interval.c` resets a device for each of Direct3D 9's intervals and counts the blanks a frame
 took, with the quirk and without (`tests/run.sh vsync9`).
 
+## DirectDraw and Direct3D 6
+
+The `ddraw` library of `base/windows-x86` is DirectDraw's interfaces 1 and 4 and Direct3D 6's (`IDirect3D3`,
+`IDirect3DDevice3`), on the runtime's Direct3D 9. A recipe that does not name it gets a DirectDraw object that answers
+only what a program asks about the graphics card.
+
+- **A surface's bytes are the app's to write.** What it changed between `Lock` and `Unlock` is sent to the GPU, pixel by
+  pixel, so what Direct3D drew beside it stays. A `Lock` of a surface Direct3D has drawn into since waits for the GPU
+  and reads it back.
+- **What is written on the front surface is shown** when the app next looks at its message queue, or after 50 ms of
+  writing without doing so. A program that draws its menus there never calls `Flip`.
+- **`Blt` and `BltFast`** run on the CPU, with colour keys, between surfaces of one format.
+- **256 colours**: a surface with no palette of its own has the primary's, and a new palette there recolours its back
+  buffers and what is shown.
+- **Modes**: five are listed, 640x480 to 1600x1200, each in 8, 16 and 32 bits; one of any size up to 4096x4096 can be
+  set. Direct3D draws in 32 bits whatever the mode is; a 16-bit surface is read back in 16.
+- **Video memory**: 240 MiB free at the start, less what the surfaces take. An app may make a texture to see what it
+  takes.
+- **A gamma ramp** is kept and given back. The picture is not changed by it.
+- **Not there**: `GetDC` of a surface, overlays, execute buffers, vertex buffers, and the interfaces 2 and 7. A call
+  of one is logged, and stops the app in strict mode.
+
+`fixtures/ddraw` prints the same lines as under Wine (`tests/run.sh ddraw`).
+
 ## The window of a 64-bit app
 
 What `base/windows-x64` answers of user32, gdi32 and the DLLs beside them, besides the window itself:
@@ -470,6 +513,15 @@ given at another place (Windows gives that place or refuses, and refuses `MEM_CO
 `MEM_DECOMMIT` in one call release (Windows refuses, 87). The console's graphics memory (`xbox-series`) is no region: a
 block is released by its start, whatever the size says, and `VirtualFree` with an address inside one answers `TRUE` and
 does nothing.
+
+## Code that writes over itself
+
+Lifted code does not follow what an app writes over its own instructions, with one exception. In a 32-bit app, a store
+to a fixed address that lies inside a lifted instruction marks that instruction's displacement or immediate: it is then
+read from memory each time the instruction runs. Thief Gold's software texture mappers set their strides and shifts
+this way. The lifter says how many fields there are (`self-modifying code: ...`), and how many instructions have their
+first byte written, which is not followed. A field it does not read is named in a line of its own: the target of a jump
+or a call, the count of an MMX shift, of `shld` and of `shrd`. A store through a register is not seen.
 
 ## The address space of a 32-bit app
 

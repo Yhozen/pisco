@@ -1,0 +1,8 @@
+checkpoint name frame 25: 8230 draws
+checkpoint menu frame 123: 40262 draws
+checkpoint single frame 188: 62005 draws
+checkpoint prison frame 390: 89451 draws
+checkpoint bridge frame 667: 132540 draws
+checkpoint swing frame 782: 158160 draws
+checkpoint walk frame 1013: 211019 draws
+checkpoint pause frame 1046: 218939 draws

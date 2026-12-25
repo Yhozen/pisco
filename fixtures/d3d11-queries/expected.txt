@@ -11,6 +11,9 @@ queries: gpu the pixel read back: 255,128,64,255
 queries: a buffer copied to be read, then 250, 260 and 20 draws in its batch: 530; the copy is the same
 queries: a count, a copy and an event in the first part of a batch sent in parts, a count and copies in its last, 3 times, and an event alone: 25 of 25 right
 queries: order: the first part's were there before the last part's, the event not before them: 18 of 18
+queries: a texture mapped when the back end is past its copy, twice without waiting and twice waiting: 8 of 8 answers there after it
+queries: a layer of a texture mapped to be written after a copy into it, twice without waiting and twice waiting: 4 of 4 answers there after it
+queries: gpu the layer has the bytes written: 4 of 4
 queries: 200 let go before their answers: 0 of 4000 blocks of memory taken since changed; the next query: 2
 queries: ResizeBuffers with 8 answers due: 8 of 8 right; the next query: 3
 queries: 60 frames, each answer asked for two frames later: 58 of 58 right

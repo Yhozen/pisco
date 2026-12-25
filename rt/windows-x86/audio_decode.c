@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Sound files to 16-bit PCM (audio_decode.h). WAV: uncompressed PCM, 8 bits (unsigned) or 16 (signed), any rate and
-// channel count; every WAV in Narbacular Drop's File.ore is PCM (69 at 44,100 Hz / 16 bits, one at 11,025 Hz /
+// Sound files to 16-bit PCM (audio_decode.h). WAV: uncompressed PCM, 8 bits (unsigned), 16 or 24 (signed; of 24 the
+// high 16 are kept), any rate and channel count; every WAV in Narbacular Drop's File.ore is PCM (69 at 44,100 Hz / 16 bits, one at 11,025 Hz /
 // 8 bits), so ADPCM is not decoded and such a file is refused. Ogg Vorbis with stb_vorbis, MP3 with minimp3
 // (third_party/, unchanged), each decoding as it is read.
 #include <stdlib.h>
@@ -35,14 +35,15 @@ static int wav_open(AudioFile *f) {
     uint32_t id = le32(d + at), len = le32(d + at + 4), body = at + 8;
     if (id == 0x20746d66 && len >= 16 && body + 16 <= n) { // "fmt "
       uint16_t tag = le16(d + body);
-      if (tag == 0xFFFE && len >= 40) tag = le16(d + body + 24);   // WAVE_FORMAT_EXTENSIBLE: the sub-format
+      if (tag == 0xFFFE && len >= 40 && body + 26 <= n) tag = le16(d + body + 24);   // WAVE_FORMAT_EXTENSIBLE: the sub-format
       f->channels = le16(d + body + 2); f->rate = (int)le32(d + body + 4); f->block = le16(d + body + 12); f->bits = le16(d + body + 14);
-      if (tag != 1 || (f->bits != 8 && f->bits != 16) || !f->channels || f->block != f->channels * f->bits / 8) return 0;
+      if (tag != 1 || (f->bits != 8 && f->bits != 16 && f->bits != 24) || !f->channels || f->block != f->channels * f->bits / 8) return 0;
       have_fmt = 1;
     } else if (id == 0x61746164 && have_fmt) { // "data"
-      f->pcm_at = body; f->pcm_bytes = body + len <= n ? len : n - body; f->pcm_bytes -= f->pcm_bytes % f->block;
+      f->pcm_at = body; f->pcm_bytes = len <= n - body ? len : n - body; f->pcm_bytes -= f->pcm_bytes % f->block;
       return 1;
     }
+    if (len > n - body) return 0;   // (a chunk past the end; the sum below would begin again at 0)
     at = body + len + (len & 1);
   }
   return 0;
@@ -84,7 +85,7 @@ uint32_t audio_read(AudioFile *f, int16_t *out, uint32_t frames) {
     uint64_t total = f->pcm_bytes / f->block;
     while (done < frames && f->wav_frame < total) {
       const uint8_t *p = f->data + f->pcm_at + f->wav_frame * f->block;
-      for (uint32_t c = 0; c < ch; c++) out[done * ch + c] = f->bits == 8 ? (int16_t)((p[c] - 128) << 8) : (int16_t)le16(p + 2 * c);
+      for (uint32_t c = 0; c < ch; c++) out[done * ch + c] = f->bits == 8 ? (int16_t)((p[c] - 128) << 8) : f->bits == 24 ? (int16_t)le16(p + 3 * c + 1) : (int16_t)le16(p + 2 * c);
       done++; f->wav_frame++;
     }
   } else if (f->format == AUDIO_OGG) {

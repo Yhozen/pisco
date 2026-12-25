@@ -49,8 +49,9 @@ jobs:
               if [ -s $t.txt ] && diff $t.got $t.txt; then echo "ok    $t, $w bits: the expected lines on Windows"; else echo "FAIL  $t, $w bits: Windows (<) against the expected (>)"; fail=1; fi
             done
           done
-          # win32sdl: pixels in and out, icons, a class, .ini files, the C runtime, UUIDs, shared memory, the maths with SSE2
-          same='^(  with a wrong size|GetDIBits|CreateIconIndirect|LoadImageW|GetClassInfoW|TrackMouseEvent|MapVirtualKeyW|an \.ini file|_sopen_s|_findfirst64i32|_strupr|UuidToStringA|OpenFileMappingW|SSE2 maths|  [0-9])'
+          # win32sdl: pixels in and out, icons, a class, .ini files, the C runtime, UUIDs, shared memory, the maths with SSE2,
+          # the words of a command line
+          same='^(  with a wrong size|GetDIBits|CreateIconIndirect|LoadImageW|GetClassInfoW|TrackMouseEvent|MapVirtualKeyW|an \.ini file|_sopen_s|_findfirst64i32|_strupr|UuidToStringA|OpenFileMappingW|SSE2 maths|CommandLineToArgvW|  [0-9])'
           tr -d '\r' < fixtures/win32sdl/expected.txt | grep -E "$same" > sdl.txt
           exe/win32sdl.exe > sdl.all || echo "win32sdl: exit status $?"; tr -d '\r' < sdl.all | grep -E "$same" > sdl.got || true
           if [ -s sdl.txt ] && diff sdl.got sdl.txt; then echo "ok    win32sdl: $(wc -l < sdl.txt) lines on Windows"; else echo "FAIL  win32sdl: Windows (<) against the expected (>)"; fail=1; fi

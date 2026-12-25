@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# fixtures/one-processor built with a recipe that has the app's threads take turns (tests/run.sh oneprocessor).
+schema = 1
+name = "one-processor"
+from = "base/windows-x86:1"
+
+[about]
+display_name = "one-processor, whose threads are only safe on one"
+revision = 1
+
+[[input]]
+# built from source in this repository, so no sha256
+id = "program"
+file = "../../out/one-processor/turns.exe"
+built_by = "fixtures/one-processor/build.sh"
+
+[[extract]]
+kind = "file"
+input = "program"
+
+[run]
+exe = 'C:\Program Files\turns\turns.exe'
+
+[quirks]
+one_processor = true

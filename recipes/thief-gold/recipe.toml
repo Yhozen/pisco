@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The recipe for Thief Gold (1999; Looking Glass Studios' Dark Engine, 32-bit, DirectDraw 4 and Direct3D 6), from the
+# person's own copy as Steam installs it. What is known of the game on PISCO: docs/thief-gold.md.
+schema = 1
+name = "thief-gold"
+from = "base/windows-x86:1"
+libraries = ["ddraw", "dinput8", "dsound"]
+
+[about]
+display_name = "Thief Gold"
+version = "Steam's Windows depot 211601"
+revision = 1
+
+[[input]]
+# the person's own installed game: never stored in the repository, nor in any image that leaves the machine
+id = "game"
+kind = "folder"
+file = "Thief Gold"
+unpinned = "the installed folder holds the player's saved games and settings as well as the game"
+where = "Steam: the installed game's folder, steamapps/common/Thief Gold (Windows)"
+steam = { app = 211600, depot = 211601 }
+
+[[extract]]
+kind = "folder"
+input = "game"
+app = 'C:\Program Files\Thief Gold'
+
+[run]
+# Steam ships the program twice, 2,240,000 bytes each. THIEF.EXE imports ddfix.dll, a fan's patch that writes over the
+# program's code in memory when it starts; the other is the same program importing ddraw.dll itself
+exe = 'C:\Program Files\Thief Gold\THIEF_no_ddfix.EXE'
+display = "800x600"   # cam.cfg's game_screen_size
+
+[code]
+# the engine loads these itself: the script modules, one for each mission and two for all of them, and its dialogs
+load = ["CONVICT.OSM", "GEN.OSM", "MISS01.OSM", "MISS02.OSM", "MISS03.OSM", "MISS04.OSM", "MISS05.OSM", "MISS06.OSM", "MISS07.OSM", "MISS09.OSM", "MISS10.OSM", "MISS11.OSM", "MISS12.OSM", "MISS13.OSM", "MISS14.OSM", "MISS16.OSM", "DARKDLGS.DLL"]
+
+[quirks]
+# its heap's lock reads who has it and then writes itself in, which two processors do at the same time now and then: the
+# lock is then held for ever, and the game stops (people give the game one processor for this on Windows)
+one_processor = true
+
+[registry]
+# what Steam's install script writes for the game (211600_install.vdf)
+'HKLM\SOFTWARE\Looking Glass Studios\Thief Gold\1.0' = { NeverAgain = 0 }
+
+[files]
+# what Steam's install script makes of Steam_install.cfg: where the game is
+'C:\Program Files\Thief Gold\install.cfg' = """
+install_path C:\\Program Files\\Thief Gold
+language english
+resname_base C:\\Program Files\\Thief Gold\\RES
+load_path C:\\Program Files\\Thief Gold
+script_module_path C:\\Program Files\\Thief Gold
+movie_path C:\\Program Files\\Thief Gold\\MOVIES
+"""
+
+[hints.pisco]
+split = 16

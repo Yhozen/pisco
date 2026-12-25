@@ -23,6 +23,7 @@
 // The display: the sizes the DXGI output offers. Built with display/recipe.toml, which names a display of 1300x760,
 // they are the listed sizes that fit it and its own (" display:").
 // --frames N (default 8).
+// --list: only lists a folder, into memory above 2 GiB, and ends
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -84,6 +85,20 @@ static DWORD WINAPI worker(void *arg) {
   CloseHandle(f);
   snprintf(said[3], sizeof said[3], "and 1,000 reads of 64 bytes in a row: %lu bytes, %lu of them not zero", (unsigned long)all, (unsigned long)marks);
   return 7;
+}
+
+// --list: a folder's names, once the heap has no free block of 64 bytes or more below 2 GiB (blocks are taken, and kept, until
+// 64 in a row lie above): the block the runtime has the host write them into lies above it then, as the two of its
+// size taken here do. In Node the address came as a negative number
+static int list(void) {
+  HANDLE heap = GetProcessHeap(); int above = 0;
+  for (DWORD size = 64 << 10; size >= 64; size /= 2)
+    for (int i = 0, run = 0; i < 65536 && run < 64; i++) { void *b = HeapAlloc(heap, 0, size); if (!b) break; run = (UINT_PTR)b >= 0x80000000u ? run + 1 : 0; }
+  for (int i = 0; i < 2; i++) above += (UINT_PTR)HeapAlloc(heap, 0, 5 * 201 + 1) >= 0x80000000u;
+  WIN32_FIND_DATAA found; int names = 0, whole = 0; HANDLE l = FindFirstFileA("listed\\*", &found);
+  if (l != INVALID_HANDLE_VALUE) { do if (found.cFileName[0] != '.') { names++; whole += strlen(found.cFileName) == 200; } while (FindNextFileA(l, &found)); FindClose(l); }
+  printf("formats: a folder listed: %d names, %d of them of 200 letters; blocks of the list's size above 2 GiB: %d of 2\n", names, whole, above);
+  return 0;
 }
 
 // ---- the shaders ----
@@ -209,6 +224,7 @@ int main(int argc, char **argv) {
   printf("formats: memory: 512 MiB reserved at a time until a region is above 2 GiB: %s, and its first MiB can be written: %d\n",
          (UINT_PTR)region >= 0x80000000u ? "there is one" : "there is none", high ? (high[0] = 1, high[(1 << 20) - 1] = 2, high[0] + high[(1 << 20) - 1] == 3) : 0);
   if (!high) high = VirtualAlloc(0, 1 << 20, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+  if (argc > 1 && !strcmp(argv[1], "--list")) return list();
   never = CreateEventA(0, TRUE, FALSE, 0);
   DWORD tid = 0, code = 0; HANDLE th = CreateThread(0, 1 << 20, worker, 0, 0, &tid);
   WaitForSingleObject(th, INFINITE); GetExitCodeThread(th, &code); CloseHandle(th);

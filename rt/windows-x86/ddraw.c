@@ -20,7 +20,9 @@ static u64 dd_object(void) {
   obj = (uptr)calloc(1, 16); MP(obj) = vt;
   return obj;
 }
-IMP(ddraw, DirectDrawCreate) { if (!ARG(1)) { RET(0x80070057u); return; } MP(ARG(1)) = dd_object(); RET(0); }     // (guid, IDirectDraw **, outer)
+// The ddraw library (directdraw.c), where a recipe names it: a DirectDraw that draws
+__attribute__((weak)) u32 rt_ddraw_create(u64 out);
+IMP(ddraw, DirectDrawCreate) { if (!ARG(1)) { RET(0x80070057u); return; } if (rt_ddraw_create) { RET(rt_ddraw_create(ARG(1))); return; } MP(ARG(1)) = dd_object(); RET(0); }     // (guid, IDirectDraw **, outer)
 IMP(ddraw, DirectDrawCreateEx) { if (!ARG(1)) { RET(0x80070057u); return; } MP(ARG(1)) = dd_object(); RET(0); }   // (guid, void **, iid, outer)
 IMP(ddraw, DirectDraw_QueryInterface) { if (ARG(2)) MP(ARG(2)) = ARG(0); RET(0); }   // every DirectDraw interface: the same object
 IMP(ddraw, DirectDraw_AddRef) { RET(2); }

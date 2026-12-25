@@ -30,10 +30,10 @@ int main(void) {
   setvbuf(stdin, 0, _IOFBF, 1 << 20); setvbuf(stdout, 0, _IOFBF, 1 << 20);   // (a call into the host per buffer, not per run)
   while (fread(&io, sizeof io, 1, stdin) == 1) {
     if (io.form >= COUNT) return 2;
-    memset(&c, 0, sizeof c); run_to_cpu(&io, &c);
+    memset(&c, 0, sizeof c); run_to_cpu(&io, &c); stack_on(&c);
     int s = setjmp(stop);
     if (!s) lifted_forms[io.form](&c);
-    cpu_to_run(&c, &io); io.stopped = (u32)s;
+    stack_off(&c, &io); cpu_to_run(&c, &io); io.stopped = (u32)s;
     if (fwrite(&io, sizeof io, 1, stdout) != 1) return 2;
   }
   fflush(stdout);

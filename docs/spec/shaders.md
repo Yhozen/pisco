@@ -508,6 +508,9 @@ have. So a translation takes the view's format (`DXGI_FORMAT`) as a pipeline ove
 - The JSON names it (`"texel": "t1_view"`) with the shader's class (`texelClass`: `f`, `u` or `i`), the value it has
   when a host does not set it (`texelDefault`: four words an element for a `t`, one for a `u`) and, for a `u`, whether
   the shader stores to it (`written`). A translation without `texel` reads four words and one, whatever the view.
+- The view's first element is at its number times the bytes of an element, plus the bytes the view's words carry beside
+  it (`GPU_VIEW_REST_SHIFT`, [rt/d3d12_cmd.h](../../rt/d3d12_cmd.h)): 0, or 4 or 8 for elements of 12 bytes in a Direct3D 11
+  buffer with several copies. An app built before 2026-12-25 has 0 there.
 - A host binds the view's range from a multiple of 256 bytes, in whole words, and sets the uniform and the override. It
   leaves out an override that has its default value, so the key of a pipeline (below) is the same as without typed buffers. An override
   that is set is in the key, in its stage's `constants`.

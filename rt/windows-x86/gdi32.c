@@ -8,7 +8,7 @@
 #include "win32.h"
 #include "font.h"
 
-enum { T_DC = 1, T_BITMAP, T_FONT, T_BRUSH, T_PEN };
+enum { T_DC = 1, T_BITMAP, T_FONT, T_BRUSH, T_PEN, T_PALETTE };
 typedef struct {
   u8 type, stock; u32 handle;
   // a bitmap: a DIB section's pixels, or the 1x1 one a new memory DC holds
@@ -455,3 +455,22 @@ IMP(gdi32, CreateDCW) { RET(0x01000000u); }
 IMP(gdi32, StretchBlt) { RET(1); }            // a DC that is not a memory DC's bitmap: nothing kept to stretch
 IMP(gdi32, Rectangle) { RET(1); }
 IMP(gdi32, SetROP2) { RET(13); }              // the old mix mode: R2_COPYPEN
+
+// ---- palettes: the screen has none (a mode of 256 colours is DirectDraw's, with a palette of its own) ----
+IMP(gdi32, CreatePalette) { RET(ARG(0) ? make(T_PALETTE)->handle : 0); }
+IMP(gdi32, SelectPalette) { static u32 held; init_stock(); Gdi *p = get(ARG(1), T_PALETTE); if (!p) { RET(0); return; } u32 old = held ? held : STOCK + 15; held = p->handle; RET(old); }   // (dc, palette, background): the one before, DEFAULT_PALETTE at first
+IMP(gdi32, RealizePalette) { RET(0); }            // no entry changed
+IMP(gdi32, GetSystemPaletteUse) { RET(1); }       // SYSPAL_STATIC
+IMP(gdi32, SetSystemPaletteUse) { RET(1); }
+IMP(gdi32, SetDIBColorTable) { RET(0); }          // (no bitmap here keeps a colour table)
+IMP(gdi32, GdiFlush) { RET(1); }
+IMP(gdi32, BitBlt) { // (dc, x, y, width, height, source dc, x, y, operation): between two memory DCs of one format; else nothing is kept
+  Gdi *d = get(ARG(0), T_DC), *s = get(ARG(5), T_DC), *a = d ? get(d->bitmap, T_BITMAP) : 0, *b = s ? get(s->bitmap, T_BITMAP) : 0;
+  if (a && b && a->bits_per_pixel == b->bits_per_pixel && a->bits_per_pixel >= 8 && (u32)ARG(8) == 0x00CC0020) {   // SRCCOPY
+    s32 x = (s32)ARG(1), y = (s32)ARG(2), w = (s32)ARG(3), h = (s32)ARG(4), sx = (s32)ARG(6), sy = (s32)ARG(7); u32 n = a->bits_per_pixel / 8;
+    if (x < 0) { w += x; sx -= x; x = 0; } if (y < 0) { h += y; sy -= y; y = 0; } if (sx < 0) { w += sx; x -= sx; sx = 0; } if (sy < 0) { h += sy; y -= sy; sy = 0; }
+    if (w > a->width - x) w = a->width - x; if (h > a->height - y) h = a->height - y; if (w > b->width - sx) w = b->width - sx; if (h > b->height - sy) h = b->height - sy;
+    for (s32 i = 0; w > 0 && i < h; i++) memmove(a->bits + (size_t)(a->top_down ? y + i : a->height - 1 - y - i) * a->pitch + (size_t)x * n, b->bits + (size_t)(b->top_down ? sy + i : b->height - 1 - sy - i) * b->pitch + (size_t)sx * n, (size_t)w * n);
+  }
+  RET(1);
+}

@@ -93,7 +93,7 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 | `extract.language` | string | no | `innosetup`: which language's files a GOG Galaxy installer gives, as it names them (default `en-US`; [below](#gog-galaxy-installers)) |
 | `extract.root` | string | no | `zip`: only the files under this folder of the archive, without it |
 | `extract.groups` | table of strings | `installshield` | where each file group goes, below `{app}` (`''` the folder itself, `'-'` not installed) |
-| `extract.from` | string | `cab`, or `input` | the cabinet, the zip archive, or a [WiX Burn bundle](#a-burn-bundles-files), a file an earlier step placed |
+| `extract.from` | string | `cab`, or `input` | the cabinet, the zip archive, a [WiX Burn bundle](#a-burn-bundles-files) or a [setup program of 2010](#a-setup-program-of-2010), a file an earlier step placed |
 | `extract.files` | list of strings | `cab`; no for `zip` | `cab`: the files taken out of it, found without regard to case (of a bundle: by the names its packages install them as); a folder is not taken. `zip`: only these files and folders of the archive (paths below `root`, `/` between names; a folder takes everything below it), each where the archive has it; one that is not in the archive is an error |
 | `extract.to` | string | `cab`, `copy` | the folder the files go to (`cab`: a file in a folder of the archive keeps that folder below it, and the archive's name) |
 | `run.exe` | string | windows, linux | the program the app starts with |
@@ -253,6 +253,10 @@ an official recipe names the app Steam ships those files in, which its review ch
 library when no pinned input names an app (an `unpinned` or `built_by` one does not count), or when the pinned inputs name
 two. The app goes into the image's config (`run.steam_app`). Nothing on the command line sets it.
 
+A game with an older SDK, whose program imports `SteamUser` and its like, must keep its own `steam_api.dll` beside the exe
+in the image. It is not run, but only that file says which versions of the interfaces the game was built for
+([windows.md](platforms/windows.md#steam)).
+
 ## Extract steps
 
 The `[[extract]]` steps run in order and place the app's files on its drive. Each reads an input or the files earlier
@@ -270,7 +274,7 @@ steps placed. What the steps place, with `[files]` after them, is the app's file
 | `installshield` | the InstallShield setup a `wise` or `installshield-setup` step just unpacked (`data1.hdr`, `data<N>.cab`; the header's version 5 to 9. Read so far: a 6, and InstallShield 11's, which says 9) | instead of those files, its file groups, each where `groups` says. Every group must be placed |
 | `file` | a file | the file, as `run.exe` |
 | `folder` | a folder | its files, as they are, at `app` (`app = "/"`: the drive's root). With the input's `files`, only those files and their parent folders are placed, under the recipe's names for them. Other files, including keys and saves, are left out |
-| `cab` | a file input (`input`), or in place of it a file by its path on the drive (`from`): a cabinet placed by an earlier step, a zip archive placed by one (an id Tech pack, `.pk4`: read when it starts as a zip does, `PK\x03\x04`), or a [WiX Burn bundle](#a-burn-bundles-files) (a Visual C++ redistributable since 2012, `vcredist_x86.exe`) | `files` of it, in `to` |
+| `cab` | a file input (`input`), or in place of it a file by its path on the drive (`from`): a cabinet placed by an earlier step, a zip archive placed by one (an id Tech pack, `.pk4`: read when it starts as a zip does, `PK\x03\x04`), a [WiX Burn bundle](#a-burn-bundles-files) (a Visual C++ redistributable since 2012, `vcredist_x86.exe`), or a [setup program of 2010](#a-setup-program-of-2010) (that year's) | `files` of it, in `to` |
 | `copy` | a folder input | its `files`, in `to` |
 <!-- /extract-kinds -->
 
@@ -367,6 +371,21 @@ The `.msi` is read as Windows Installer writes it: a compound file ([MS-CFB](htt
 Windows Installer encodes them, written column by column (`_Columns` gives each column's type), their strings in
 `_StringPool` and `_StringData`.
 
+### A setup program of 2010
+
+The Visual C++ 2010 redistributable (`vcredist_x86.exe`, `vcredist_x64.exe`) is no Burn bundle but a program of
+Microsoft's own that carries one cabinet, and a `cab` step reads it too, `files` named as its package installs them:
+
+- The cabinet is in the file's bytes of the program's last section, past those the section has in memory: it starts at
+  the section's place in the file plus its virtual size, rounded up to the file's alignment.
+- It holds a Windows Installer package (`vc_red.msi`) and the cabinet that package's `Media` table names (`vc_red.cab`),
+  under names with `.` folders (`.\.\.\.\vc_red.msi`), which are left out. The package is read as a Burn bundle's are.
+- The PC of the app's platform is not asked, as a bundle's conditions ask it: `vcredist_x64.exe` gives its 64-bit files
+  to a 32-bit app too.
+- The patch beside them (`.msp`) is not applied: the files are the package's own. Those of the program Microsoft gives
+  today (version 10.0.40219.325) are of version 10.0.40219.1; on a PC the patch brings later ones.
+- The redistributable of 2008 SP1 is made the same way, and its files are read too. That of 2005 is refused.
+
 ## CPU features
 
 The features the virtual CPU reports (`cpuid`, `IsProcessorFeaturePresent`, `/proc/cpuinfo`). An old app may need
@@ -399,6 +418,7 @@ Behaviour of the system that one app depends on and others must not get.
 | `vsync` | `"forced"` | every present waits for the display's next vertical blank (`run.display`'s refresh), whatever interval the app asked for: a driver's "vertical sync: force on". Without it a present waits as the app asked ([Windows](platforms/windows.md#a-present-and-the-display)). For an app that asks for no wait and whose timing breaks at a high frame rate (Narbacular Drop's timer counts a frame shorter than a millisecond as 9 ms), or that then runs as fast as the machine lets it (San Andreas with its frame limiter off). `base/windows-x86`'s Direct3D 9; refused on other bases. No wait on a virtual clock, where a frame is its time already |
 | `longest_frame` | milliseconds, 1 to 1000 | the most of the host's clock that passes for the app between two presented frames. What a frame takes beyond it did not pass: not on any clock the app reads, and not for its sound ([Windows](platforms/windows.md#the-time-between-two-frames)). For an app that counts no more than so much of its own time for a frame while another part of it follows the real clock, so that long frames set the two apart (BioShock Remastered's opening: the player drowns). The Windows bases; refused on other bases. Nothing on a virtual clock, where a frame is its time already |
 | `pool_work_first` | milliseconds, 1 to 1000 | a call that gives work to the thread pool (`SubmitThreadpoolWork`, `TrySubmitThreadpoolCallback`, `QueueUserWorkItem`) returns when the work's callback has returned, or after this much time, whichever comes first ([Windows](platforms/windows.md#work-given-to-the-thread-pool)). For an app that gives work and then looks at what it makes without waiting for it, so that the outcome is a race (Shadow of the Tomb Raider's list of installed languages, without which nobody speaks). The Windows bases; refused on other bases. The time is the host's, also where `longest_frame` holds the clock; on a virtual clock it is that clock's |
+| `one_processor` | `true` | the app's code runs in one of its threads at a time: a thread runs until it calls the system, and what it does between two calls is one step to the others ([Windows](platforms/windows.md#the-processors)). For an app whose threads are only safe on one processor (Thief Gold: the lock of its heap is a read and then a write, and with two processors it is sometimes held for ever). `base/windows-x86`; refused on other bases, and with `cpu.processors` above 1 |
 | `heap_fill` | a byte, 0 to 255 | what a heap block the app did not ask to be zeroed holds, below 0x7F000 bytes into it (Windows' heap leaves its fill pattern there; above, it gives fresh pages, which are zero). Default: whatever the base's allocator leaves |
 <!-- /quirks -->
 
