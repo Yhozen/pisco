@@ -36,6 +36,7 @@ static u64 class_proc(u64 name, int wide) { // a class by its atom (below 0x1000
 // WNDCLASS(EX)W: the procedure at +8 (+8 in both: cbSize and style, or style and padding), the name at +64 (EX) or +64
 IMP(user32, RegisterClassW) { u64 k = ARG(0); char *n = M64(k + 64) >= 0x10000 ? rt_narrow(GWSTR(M64(k + 64))) : strdup("#"); RET(class_add(n, M64(k + 8))); free(n); }
 IMP(user32, RegisterClassExW) { u64 k = ARG(0); char *n = M64(k + 64) >= 0x10000 ? rt_narrow(GWSTR(M64(k + 64))) : strdup("#"); RET(class_add(n, M64(k + 8))); free(n); }
+IMP(user32, RegisterClassExA) { u64 k = ARG(0); RET(class_add(M64(k + 64) >= 0x10000 ? GSTR(M64(k + 64)) : "#", M64(k + 8))); }
 IMP(user32, RegisterClassA) { u64 k = ARG(0); RET(class_add(M64(k + 64) >= 0x10000 ? GSTR(M64(k + 64)) : "#", M64(k + 8))); }
 IMP(user32, UnregisterClassW) { RET(1); }
 static u64 make_window(Cpu *c, int wide) { // (exstyle, class, title, style, x, y, w, h, parent, menu, instance, param)
@@ -136,6 +137,7 @@ IMP(user32, PostThreadMessageW) { RET(post_thread(c)); }
 IMP(user32, PostThreadMessageA) { RET(post_thread(c)); }
 IMP(user32, PostMessageW) { if (ARG(0)) rt_window_post(ARG(0), (u32)ARG(1), ARG(2), ARG(3)); else post(THREAD(c)->id, 0, (u32)ARG(1), ARG(2), ARG(3), 0); RET(1); }
 IMP(user32, SendMessageW) { RET(send(c, ARG(0), (u32)ARG(1), ARG(2), ARG(3))); }
+IMP(user32, SendMessageA) { RET(send(c, ARG(0), (u32)ARG(1), ARG(2), ARG(3))); }
 IMP(user32, DestroyWindow) { u64 h = ARG(0); send(c, h, 0x2, 0, 0); if (h == active) active = 0; if (h == main_window) main_window = 0; RET(1); } // WM_DESTROY
 IMP(user32, UpdateWindow) { RET(1); }
 
@@ -395,6 +397,7 @@ IMP(user32, GetWindowLongW) { RET((u32)get_long(ARG(0), (s32)ARG(1))); }
 IMP(user32, SetWindowLongW) { RET((u32)set_long(c, ARG(0), (s32)ARG(1), (u32)ARG(2))); }
 IMP(user32, GetWindowLongPtrW) { RET(get_long(ARG(0), (s32)ARG(1))); }
 IMP(user32, SetWindowLongPtrW) { RET(set_long(c, ARG(0), (s32)ARG(1), ARG(2))); }
+IMP(user32, SetWindowLongPtrA) { RET(set_long(c, ARG(0), (s32)ARG(1), ARG(2))); }
 // Focus, activation and capture: the window in front has the first two; asking for them changes nothing (only showing
 // a window does). Each returns the window that had it
 IMP(user32, SetForegroundWindow) { RET(1); }
@@ -444,11 +447,9 @@ IMP(user32, GetActiveWindow) { RET(main_window); }
 IMP(user32, IsIconic) { RET(0); }
 IMP(user32, GetCursorPos) { if (rt_window_cursor) { s32 x, y; rt_window_cursor(&x, &y); M32(ARG(0)) = (u32)x; M32(ARG(0) + 4) = (u32)y; RET(1); return; } Window *w = window(main_window); M32(ARG(0)) = w ? (u32)(w->w / 2) : 960; M32(ARG(0) + 4) = w ? (u32)(w->h / 2) : 540; RET(1); }
 // The window's title: kept, and each new one logged ("window title: ..."), for a title that shows its state there
-IMP(user32, SetWindowTextW) {
-  Window *w = window(ARG(0)); char *t = ARG(1) ? rt_narrow(GWSTR(ARG(1))) : strdup("");
-  if (w && (!w->title || strcmp(w->title, t))) { rt_log("window title: %s", t); free(w->title); w->title = t; } else free(t);
-  RET(1);
-}
+static void set_title(Window *w, char *t) { if (w && (!w->title || strcmp(w->title, t))) { rt_log("window title: %s", t); free(w->title); w->title = t; } else free(t); }
+IMP(user32, SetWindowTextW) { set_title(window(ARG(0)), ARG(1) ? rt_narrow(GWSTR(ARG(1))) : strdup("")); RET(1); }
+IMP(user32, SetWindowTextA) { set_title(window(ARG(0)), strdup(ARG(1) ? GSTR(ARG(1)) : "")); RET(1); }
 // (window, text, characters): the title, cut to the room there is; its length
 IMP(user32, GetWindowTextW) {
   Window *w = window(ARG(0)); u64 out = ARG(1); s32 cap = (s32)ARG(2);
@@ -457,6 +458,12 @@ IMP(user32, GetWindowTextW) {
   const char *t = w->title ? w->title : ""; size_t n = strlen(t); wchar16 *u = malloc(2 * (n + 1)); u32 k = (u32)rt_widen(t, u, n + 1);
   if (k > (u32)cap - 1) k = (u32)cap - 1;
   memcpy((void *)GP(out), u, 2ull * k); M16(out + 2ull * k) = 0; free(u); RET(k);
+}
+IMP(user32, GetWindowTextA) {
+  Window *w = window(ARG(0)); s32 cap = (s32)ARG(2);
+  if (!w) { SET_LAST_ERROR(1400); RET(0); return; }
+  if (!ARG(1) || cap <= 0) { RET(0); return; }
+  snprintf(GSTR(ARG(1)), (size_t)cap, "%s", w->title ? w->title : ""); RET(strlen(GSTR(ARG(1))));
 }
 IMP(user32, GetWindowTextLengthW) {
   Window *w = window(ARG(0)); if (!w) { SET_LAST_ERROR(1400); RET(0); return; }
