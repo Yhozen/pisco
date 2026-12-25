@@ -549,6 +549,16 @@ programs passes naga had given it none without an alpha test, because a zero byt
 that names a file twice emptied the file in the user's own folder, through a link. And the draws read each array again
 for every use: a frame made like a level's took 5.9 ms of the app's thread, 1.2 after.
 
+### 3.44 Super Meat Boy, and a check that heard nothing wrong (2026-12-25)
+
+Super Meat Boy ([super-meat-boy.md](super-meat-boy.md)) asked for shader model 3 and for XAudio2 2.7. Its music played
+at the right loudness and was noise: its ADPCM blocks run over the ends of its buffers, and each buffer was read from
+its start. A check of the loudness passed it; the spectrum showed it. The lines of `tests/audio/xaudio27.sh` that
+would have caught it were written after.
+
+Three runs of 27 also stopped for good, only on the virtual clock. It looked like a deadlock of the game's threads. It was
+our clock: with one thread computing and the rest waiting for ever, it jumped 24 days.
+
 ### What we took out: the lifted Linux and Android (2026-12-21)
 
 The machine of 3.30 grew to K17: a disk, a network, programs lifted when they first ran, snapshots, a demo image. ART

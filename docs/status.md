@@ -7,7 +7,7 @@ apps, its own next steps and its own goal:
 |---|---|---|---|
 | [Xbox Series](#xbox-series) | Doom as a console app, XCL's console test app (50/50) | D3D12.X shaders from RDNA2 code | Minecraft, the Xbox Series build |
 | [Windows x64](#windows-x64) | Stockfish 19, SimpleTriangleDesktop, SimplePBR; Desire, logo to ending, in Node and headless Chrome | ezEngine's Asteroids played (EZ3) | desktop D3D12 titles |
-| [Windows x86](#windows-x86) | Narbacular Drop, playable; Tag: The Power of Paint, played through level 3; Prey (2006), played by hand from its first level into the Sphere; Grand Theft Auto: San Andreas, played by hand in its first streets | Tag's later levels; MOHAA played by hand on a real GPU; Prey's later levels against Wine's | 32-bit Direct3D 9 games of the 2000s |
+| [Windows x86](#windows-x86) | Narbacular Drop, playable; Tag: The Power of Paint, played through level 3; Prey (2006), played by hand from its first level into the Sphere; Grand Theft Auto: San Andreas, played by hand in its first streets; Super Meat Boy, its first level by scripted keys | Tag's later levels; MOHAA played by hand on a real GPU; Prey's later levels against Wine's | 32-bit Direct3D 9 games of the 2000s |
 | [Linux x64](#linux-x64) | fastfetch 2.71.0; neofetch 7.1.0 (bash, busybox); cowsay 3.8.4 (perl) | threads, signals, writes | statically linked command-line programs |
 | [PS5](ps5.md) | the raymarching tech demo (CPU-drawn, AVX2): its three scenes, pad and music in the browser | more system functions, a GPU (AGC) app | PS5 homebrew |
 | [DOS](daggerfall.md) | Daggerfall through character creation and into Privateer's Hold in Node and headless Chrome, with digital effects and FM music | saving and loading in the page | 32-bit DOS extender apps |
@@ -30,6 +30,7 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | prey-demo | windows-x86 | builds (locked; its menu and first level run; against Wine by eye only) | Wine | `preydemo` |
 | prey | windows-x86 | builds (locked; its key dialog and first levels run; the first level's view beside Wine's) | Wine | `prey` |
 | gta-san-andreas | windows-x86 | builds (played by hand on a real GPU, through its menu into the first streets; a session of scripted keys, `recipes/gta-san-andreas/sessions/start.json`, run by hand: no step runs it, and nothing is compared with Wine's yet) | none yet | none yet |
+| super-meat-boy | windows-x86 | builds (locked; a session of scripted keys plays its first level to the end and saves, `recipes/super-meat-boy/sessions/level1.json`, run by hand: no step runs it, and nothing is compared with Wine's yet) | none yet | none yet |
 | bioshock-remastered | windows-x86 | builds (its code, from an installed folder; its image not yet made by `pisco build`) | none yet | `bioshock` |
 | hello64 | windows-x64 | starts | Wine | `images` |
 | simple-triangle-desktop | windows-x64 | starts | Wine | `st` |
@@ -52,9 +53,9 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | montezumas-revenge-800xl | atari-800xl (experimental) | starts (its session to its end; 19 of its 595 pictures atari800's) | atari800 (libatari800, AltirraOS) | `montezuma800xl` |
 | expo-counter | react-native (experimental) | plays (0, then 1 and 2 after two taps; the same frames in Node and Chrome) | none yet (its frames as first recorded, not against Android's) | `expocounter` |
 
-montezumas-revenge-2600, montezumas-revenge-800xl, narbacular-drop, prey, prey-demo, ps5-raymarch, stockfish and tag
-are locked (narbacular-drop and tag from DigiPen's own download, ps5-raymarch and stockfish from their projects'
-GitHub releases, which their recipes name as `url`; prey and prey-demo from a user's own copies). daggerfall's input,
+montezumas-revenge-2600, montezumas-revenge-800xl, narbacular-drop, prey, prey-demo, ps5-raymarch, stockfish,
+super-meat-boy and tag are locked (narbacular-drop and tag from DigiPen's own download, ps5-raymarch and stockfish from their projects'
+GitHub releases, which their recipes name as `url`; prey, prey-demo and super-meat-boy from a user's own copies). daggerfall's input,
 Steam's folder, is not pinned: the player's saves are written into it. The two others whose inputs are pinned (mohaa,
 desire's download) are locked with `pisco build --lock` from the user's own copies; desire's C++ runtime input is not
 pinned.
@@ -409,6 +410,13 @@ loads itself and Miles Sound System 6.1c beside it ([mohaa.md](mohaa.md)). What 
 | M2 | OpenGL's pixels in Chrome | **done** (2026-11-27): the menu within 0.4 of 255 of Wine's screenshot on average, the menus and the briefing within 0.1 |
 | M3 | Sound: Miles on DirectSound | **done** (2026-11-27): the level session's sound within 0.3 dB of Wine's recording on average, the same course (correlation 0.93) |
 | M4 | Played by hand | under way: how to play it is in [mohaa.md](mohaa.md#play-it); by hand on a real GPU still to do |
+
+### Super Meat Boy (2010), the first with shader model 3
+
+Built from the folder Steam installed and two of Microsoft's cabinets ([super-meat-boy.md](super-meat-boy.md)). It brought
+Direct3D 9's shader model 3, XAudio2 2.7 with ADPCM, the display's modes, and registered waits and timer queues. Scripted
+keys play level 1-1 to its end in strict mode, and its save is read back at the next start. Still to do: played by hand on
+a real GPU, a gamepad, and a comparison with Wine.
 
 ### BioShock Remastered (2016), the first Direct3D 11 game
 
