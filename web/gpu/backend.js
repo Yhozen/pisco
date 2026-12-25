@@ -2177,7 +2177,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       stats.layers.draws++; stats.layers.passes += n;
       for (let k = 0; k < n; k++) {
         if (k && pl.early) {   // (what it tests against is the layer's own depth: a group for each)
-          const all = st.dsv; st.dsv = sliceOf(all, k); const own = bindGroups(pl, 0); st.dsv = all; if (!own) return skip(lack); bgs = own;
+          const all = st.dsv; st.dsv = sliceOf(all, k); const own = bindGroups(pl, 0); st.dsv = all; if (!own) { endPass(); return skip(lack); } bgs = own;
         }
         beginPass(!!pl.early, k); drawInPass(p, pl, bgs, indexed, args, ib, indirect, k, n);
       }
