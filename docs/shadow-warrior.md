@@ -12,10 +12,12 @@ The game's files, logs and pictures stay outside the repository: this page holds
 - **It builds** from the folder Steam installs, with Microsoft's two C++ runtimes.
 - **It starts**, strict, in Node: its crash reporter, both C++ runtimes and its log, up to its question to Steam.
   On a computer with no Steam it says that Steam did not start, and ends.
-- **Past the question it has not been run yet.** That needs a computer whose Steam is signed in to an account that has
-  the game. No stand-in's yes is used with it, not even to test: a run past the question is its owner's.
+- **Past the question it goes as far as its first film.** On its owner's computer, with Steam signed in, it was accepted,
+  read its data, set 1024x768 and stopped at an instruction the lifter did not have
+  ([below](#past-steams-question-2026-12-25)). No menu and no level was seen yet.
 
-So what comes after was tried with programs of ours that call what the game imports, listed [below](#checked-without-the-game).
+A run past the question is its owner's: no stand-in's yes is used with the game, not even to test. So what comes after is
+tried first with programs of ours that call what the game imports, listed [below](#checked-without-the-game).
 
 ## Play it
 
@@ -58,6 +60,18 @@ installs them apart. The recipe takes them out of Microsoft's own installers, ea
 - **Off on purpose:** achievements, the Workshop, Steam's cloud and its overlay. The game is told it is offline.
 - **Kept out of it:** `gameroot/steam_appid.txt` is not read. The app asked about is the recipe's.
 
+## Past Steam's question (2026-12-25)
+
+Two rounds on Linux with a signed-in Steam, each in Node (strict) and in the page. Steam accepted the game each time.
+
+| It stopped at | Why | Now |
+|---|---|---|
+| `SteamUtils()`, a null pointer | the headers ask for that interface as no user's (user 0), and the runtime gave it to user 1 only | fixed (#586): the next start went on |
+| `0x413d4b`, `pmaddubsw` on MMX registers | the films are VP8, and libvpx takes SSSE3's instructions, which the lifter had on XMM registers only | lifted (#587); the game was not started with it yet |
+| nothing: no line at all, with an option such as `-level1` (seen without Steam) | `CommandLineToArgvW` gave a 32-bit program pointers of 8 bytes, and SDL's loop over them never ended | fixed: it gets to its question |
+
+Before the film it had read `SW.GRP`, found its mouse and its OpenGL, and presented 12 frames. The one picture taken of them is black.
+
 ## What it brought to the runtime
 
 - **SDL 2 on 32 bits:** the display's modes and monitor in the wide forms, raw input (a mouse kept in the window moves
@@ -86,7 +100,7 @@ window and OpenGL context, went to full screen at 640x480 and back, and read key
 
 ## Not done
 
-- A run past Steam's question: menus, a level, sound, saves.
+- A run past the first film: menus, a level, sound, saves.
 - Imports without an answer: none of the game's exe's own from Windows. SDL has five: its software frame buffer
   (`BitBlt`, `CreateRectRgn`, `CombineRgn`), the size of a message box's text and the text of a sound error.
 - Game controllers. SDL looks for DirectInput 8 through COM, which the base does not have, and goes on without.

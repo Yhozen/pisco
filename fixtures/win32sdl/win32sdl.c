@@ -128,6 +128,7 @@ static void command_lines(void) {
   words(L"C:\\a\"b c\" d"); words(L"\"x y\"z w"); words(L" x y");
   words(L"x a\\b \\\\c d\\\\\"e f\" g\\\"h \"i\\\\\" j");
   words(L"x \"a\"\"b c\" d \"\" \"\"\"e f\"\"\" \"g h");
+  int n = 0; LPWSTR *v = CommandLineToArgvW(L"x \x4E2D\x00E9", &n); printf("CommandLineToArgvW: %d, characters of more than a byte: %x %x %x\n", n, v[1][0], v[1][1], v[1][2]); LocalFree(v);
 }
 
 int main(void) {
