@@ -129,3 +129,18 @@ void rt_gpu_drain(void) {
     __builtin_wasm_memory_atomic_wait32((int *)word, (int)at, 50000000);
   }
 }
+void rt_gpu_finish(void) {
+  static int gave_up; if (!ring || gave_up) return;   // (an app of two Direct3Ds asks twice)
+  const u32 end = __atomic_load_n(&ring[GPU_H_HEAD], __ATOMIC_ACQUIRE); u32 last = ~end; double since = 0;
+  for (;;) {
+    u32 at, *word = settled_word(&at); double now = host_now_us();
+    if (past(end, at)) return;
+    if (at != last) { last = at; since = now; }
+    else {   // (a back end that has begun may take long over one record: the pipelines of a software renderer)
+      int begun = at || __atomic_load_n(&ring[GPU_H_SETTLES], __ATOMIC_ACQUIRE); double most = begun ? 60e6 : 10e6;
+      if (now - since > most) { gave_up = 1; rt_log(begun ? "gpu: the back end has got no further for 60 s: the process ends without it" : "gpu: nothing has read the ring for 10 s: the process ends without it"); return; }
+    }
+    __builtin_wasm_memory_atomic_notify((int *)&ring[GPU_H_HEAD], 4);
+    __builtin_wasm_memory_atomic_wait32((int *)word, (int)at, 50000000);
+  }
+}

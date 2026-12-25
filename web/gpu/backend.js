@@ -20,7 +20,7 @@ import { overComputeLimits } from './compute-limits.js';
 import { Addresses } from './addresses.js';
 import { pipelineLayouts, sampledIn, firstOnly, nearestIn, ofDirect3D11 } from './layouts.js';
 import { startExplicit } from './explicit.js';
-import { viewShape, wrongNumbers } from './view-shape.js';
+import { viewShape, viewFrom, wrongNumbers } from './view-shape.js';
 import { isExplicit } from './records.js';
 import { translate, isDxbc, withoutClipDistances, typedView, typedFault, smallWritten, smallStores, typedBytes, elementBytes, bufferClear, texelWords, texelSize, earlyDepth, layered, severalLayers, primitiveIdFrom, primitiveOf, viewsAnywhere, rangeFrom, readingVertices, FETCH, FIRST_SHIFT, EARLY_DEPTH, ROW_TEXELS } from './dxbc2wgsl.js';
 import { isSpirv, shaderDigest, psoTrailer, specValue } from './spirv.js';
@@ -1119,7 +1119,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
   // (a typed buffer's view: the range bound, from a multiple of 256 bytes to a whole word, the bytes in it before the
   // first element and those after the last)
   const typedRange = (d) => {
-    const e = elementBytes(d), from = d[4] * e, off = from - from % 256, bytes = d[5] * e, size = bytes && Math.ceil((from + bytes - off) / 4) * 4;
+    const e = elementBytes(d), from = viewFrom(d, e), off = from - from % 256, bytes = d[5] * e, size = bytes && Math.ceil((from + bytes - off) / 4) * 4;
     return { off, size, first: from - off, tail: bytes && off + size - from - bytes };
   };
   // The uniforms beside the buffers bound 'exact' (viewsAnywhere): the words before a view's first in its range, 0 to 63,
@@ -2045,7 +2045,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
       const d = rr?.desc; let r, from, bytes, root = false;
       if (d) {
         if (d[0] !== descKind || (d[3] !== 1 && d[3] !== 11)) return null;
-        const e = d[6] || 4; r = res.get(d[1]); from = d[4] * e; if (!r || r.dim !== 0 || from >= r.size) return null;
+        const e = d[6] || 4; r = res.get(d[1]); from = viewFrom(d, e); if (!r || r.dim !== 0 || from >= r.size) return null;
         bytes = Math.min(d[5] * e || r.size - from, r.size - from); useBuffer(r, from, bytes);
       } else {
         const f = rr?.va ? bufferAt(rr.va) : null; if (!f) return null;
@@ -2235,7 +2235,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
           // read 4-byte words)
           // (one that takes the view's format: its range starts at a multiple of 256 and says where the first element is)
           const at = b.texel && !stg.info.spirv ? typedRange(rr.desc) : null;
-          const r = res.get(rr.desc[1]), e = rr.desc[6] || (stg.info.spirv ? RGB32[rr.desc[2]] ?? (FORMATS[rr.desc[2]] ? texelBytes(FORMATS[rr.desc[2]]) : 4) : 4), off = at ? at.off : rr.desc[4] * e, size = at ? at.size : rr.desc[5] * e;
+          const r = res.get(rr.desc[1]), e = rr.desc[6] || (stg.info.spirv ? RGB32[rr.desc[2]] ?? (FORMATS[rr.desc[2]] ? texelBytes(FORMATS[rr.desc[2]]) : 4) : 4), off = at ? at.off : viewFrom(rr.desc, e), size = at ? at.size : rr.desc[5] * e;
           if (r && r.dim === 0 && (off % 256 === 0 || uniform || b.inTexture) && off < r.size) {
             useBuffer(r, off, size || undefined); if (writes) wrote(r, off, size || undefined);
             resource = { buffer: r.gpu, offset: off, size: Math.ceil(Math.min(size || r.size - off, r.size - off) / 4) * 4 }; if (at) resource.place = placeOf(at);

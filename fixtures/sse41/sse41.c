@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // fixtures/sse41: the SSE3, SSSE3, SSE4.1, SSE4.2 (crc32) and PCLMULQDQ instructions Android's x86-64 libraries use (the lifter
-// took them on for the Android runtime, docs/folded.md#microvm-removed), and movbe. Each result is printed; the lifted program must print what the CPU prints.
+// took them on for the Android runtime, docs/folded.md#microvm-removed), and movbe; and the x87's fsin, fcos and fsincos. Each result is printed; the lifted program must print what the CPU prints.
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
@@ -72,5 +72,12 @@ int main(void) {
   static unsigned char bytes[4] = { 0x11, 0x22, 0x33, 0x44 };
   unsigned long r = (1ul << 32) | (unsigned)(unsigned long)(bytes + 2); unsigned a32;
   __asm__("movzbl -1(%k1), %0" : "=r"(a32) : "r"(r)); printf("addr32 %02x\n", a32);
+  // the x87's sines and cosines, which mingw's sin and cos are in 64-bit code; fsincos leaves the cosine on top
+  volatile double angles[] = { 0.5, 3, -7.25 };
+  for (int i = 0; i < 3; i++) {
+    double v = angles[i], s1, c1, s2, c2;
+    __asm__("fldl %4\n fsin\n fstpl %0\n fldl %4\n fcos\n fstpl %1\n fldl %4\n fsincos\n fstpl %2\n fstpl %3" : "=m"(s1), "=m"(c1), "=m"(c2), "=m"(s2) : "m"(v) : "st", "st(1)");
+    printf("x87 %g: fsin %.12g fcos %.12g fsincos %.12g %.12g\n", v, s1, c1, s2, c2);
+  }
   return 0;
 }

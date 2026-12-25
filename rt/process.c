@@ -11,6 +11,47 @@ int rt_trace;
 u64 rt_peb;
 Thread *rt_main_thread;
 
+// ---- one processor ([quirks] one_processor, docs/spec/platforms/windows.md#the-processors) ----
+// The app's code runs in the thread that has the turn. A thread gives it up for the time of each call into the runtime
+// (call_other) and takes it again before it goes on, so that no thread waits for the turn with a lock of the runtime's
+// held, and none has it while it waits for something else. What an app does between two calls is thus one step to its other
+// threads, as good as always so on one processor: a lock made of a read and then a write (Thief Gold's heap has one)
+// holds. While others wait, a thread takes its turn back for a millisecond in all, then it goes to who came first.
+typedef struct Turn { struct Turn *next; pthread_cond_t cv; int given; } Turn;
+enum { TURN_US = 1000 };
+static pthread_mutex_t turn_lock = PTHREAD_MUTEX_INITIALIZER;
+static Turn *turn_first, **turn_end = &turn_first;   // who waits, in order (turn_lock)
+static int turn_taken; static u32 turn_waiting;
+static u64 turn_since; static const void *turn_last;   // when the last one to have it began (written by who has the turn)
+static __thread int turn_mine;
+static u64 turn_now(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return (u64)ts.tv_sec * 1000000 + (u64)ts.tv_nsec / 1000; }
+static int turn_try(void) { int none = 0; return __atomic_compare_exchange_n(&turn_taken, &none, 1, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); }
+static void turn_begins(void) { turn_mine = 1; if (__atomic_load_n(&turn_last, __ATOMIC_RELAXED) != &turn_mine) { __atomic_store_n(&turn_since, turn_now(), __ATOMIC_RELAXED); __atomic_store_n(&turn_last, &turn_mine, __ATOMIC_RELAXED); } }
+static void turn_take(void) {
+  if (!__atomic_load_n(&turn_waiting, __ATOMIC_SEQ_CST) || (__atomic_load_n(&turn_last, __ATOMIC_RELAXED) == &turn_mine && turn_now() - __atomic_load_n(&turn_since, __ATOMIC_RELAXED) < TURN_US))
+    if (turn_try()) { turn_begins(); return; }
+  Turn t = {.cv = PTHREAD_COND_INITIALIZER};
+  pthread_mutex_lock(&turn_lock);
+  *turn_end = &t; turn_end = &t.next; __atomic_add_fetch(&turn_waiting, 1, __ATOMIC_SEQ_CST);
+  while (!t.given && !(turn_first == &t && turn_try())) pthread_cond_wait(&t.cv, &turn_lock);
+  if (!(turn_first = t.next)) turn_end = &turn_first;   // (only the first is given it, and only the first tries)
+  __atomic_sub_fetch(&turn_waiting, 1, __ATOMIC_SEQ_CST);
+  turn_begins(); __atomic_store_n(&turn_since, turn_now(), __ATOMIC_RELAXED);
+  pthread_mutex_unlock(&turn_lock);
+}
+static void turn_give(void) {
+  turn_mine = 0;
+  if (__atomic_load_n(&turn_waiting, __ATOMIC_SEQ_CST) && turn_now() - __atomic_load_n(&turn_since, __ATOMIC_RELAXED) >= TURN_US) {
+    pthread_mutex_lock(&turn_lock); Turn *t = turn_first;
+    if (t) { t->given = 1; pthread_cond_signal(&t->cv); }   // handed over: it stays taken
+    pthread_mutex_unlock(&turn_lock); if (t) return;
+  }
+  __atomic_store_n(&turn_taken, 0, __ATOMIC_SEQ_CST);
+  if (__atomic_load_n(&turn_waiting, __ATOMIC_SEQ_CST)) { pthread_mutex_lock(&turn_lock); if (turn_first) pthread_cond_signal(&turn_first->cv); pthread_mutex_unlock(&turn_lock); }
+}
+int rt_turn_enter(void) { if (!rt_one_processor || turn_mine) return 0; turn_take(); return 1; }
+void rt_turn_leave(int took) { if (took && turn_mine) turn_give(); }
+
 // ---- guest calls ----
 // The lifted function at a guest address (0: none there, an import for one), for a caller that calls it many times
 void (*rt_lifted_at(u64 fn))(Cpu *) { int i = rt_fn_index(fn); return i >= 0 ? fn_ptrs[i] : 0; }
@@ -22,7 +63,9 @@ u64 rt_guest_call_at(Cpu *c, u64 fn, void (*at)(Cpu *), u64 a0, u64 a1, u64 a2, 
   R[RSP] = (sp - 16) & ~3u;
   M32(R[RSP]) = (u32)a0; M32(R[RSP] + 4) = (u32)a1; M32(R[RSP] + 8) = (u32)a2; M32(R[RSP] + 12) = (u32)a3;
   PUSH32(0); // return address: nothing returns to it, the lifted callee returns to us
+  int turn = rt_turn_enter();
   if (at) at(c); else rt_call(c, (u32)fn);
+  rt_turn_leave(turn);
   R[RSP] = sp; // whoever was to remove the arguments
   return (u32)R[RAX];
 #else
@@ -256,6 +299,7 @@ static __attribute__((noinline)) void call_other(Cpu *c, u64 t) {   // an import
     if (rt_trace > 1) rt_log("[%u] %s ret=%08llx", THREAD(c)->id, import_name_of[i], (u64)MP(R[RSP])); // as Wine's relay trace names the caller
     if (call_counts) __atomic_add_fetch(&call_counts[i], 1, __ATOMIC_RELAXED);
 #if GUEST_BITS == 32
+    if (rt_one_processor && turn_mine) turn_give();
     if (snooped(i)) {   // SW_TRACE_DLL: the call as Wine's +snoop prints it once it returns (the stack's words, the result)
       u32 n = (u32)import_pop[i] / 4, w[16], at = (u32)R[RSP], caller = M32(at);
       for (u32 k = 0; k < n && k < 16; k++) w[k] = M32(at + 4 + 4 * k);
@@ -263,12 +307,15 @@ static __attribute__((noinline)) void call_other(Cpu *c, u64 t) {   // an import
       char line[400]; int len = snprintf(line, sizeof line, "RET  %s(", strchr(import_name_of[i], '!') ? strchr(import_name_of[i], '!') + 1 : import_name_of[i]);
       for (u32 k = 0; k < n && k < 16 && len < 300; k++) len += snprintf(line + len, sizeof line - len, "%s%08x", k ? "," : "", w[k]);
       rt_log("snoop: %s) retval=%08x ret=%08x", line, (u32)R[RAX], caller);
-      R[RSP] += pop;
+      R[RSP] += pop; rt_turn_enter();
       return;
     }
 #endif
     import_fn[i](c);
     R[RSP] += pop;
+#if GUEST_BITS == 32
+    rt_turn_enter();   // (also where it was not given up here: the code before it ran after an exception, which took it)
+#endif
     return;
   }
   rt_dispatch(c, t);
@@ -1102,6 +1149,7 @@ int main(int argc, char **argv) {
 #else
     PUSH64(0);
 #endif
+    rt_turn_enter();
     rt_call(c, rt_modules[0].entry);
     t->exit_code = (u32)R[RAX];
   }
