@@ -65,6 +65,10 @@ struct Image {
     ordered: BTreeSet<u64>,
     /// a PS5 app (ps5.rs): imports from the system's libraries by NID, relocations whose values the image keeps
     ps5: bool,
+    /// in a merged view of a 32-bit app: the images (base, end) that are not where they were linked, and the places of
+    /// every image's relocated pointers (pointer_at)
+    moved: Vec<(u64, u64)>,
+    relocated: BTreeSet<u64>,
     /// a PS5 app: the value each relocation (`relocs`, in the same order) makes, at the image's base
     reloc_values: Vec<u64>,
     /// a DOS app (dos.rs): an LE program a DOS extender ran; its fixups (address, value, width) and its first stack
@@ -135,7 +139,7 @@ impl Image {
         let size = u64::from(object::read::pe::ImageOptionalHeader::size_of_image(opt));
         let characteristics = pe.nt_headers().file_header().characteristics.get(LE);
         let mut img = Image { bits, base, entry, sections, text, pdata: BTreeMap::new(), unwind: BTreeMap::new(), imports: Vec::new(), relocs, raw, orig_base: base, dirs, stack_reserve,
-            fixed: characteristics & 1 != 0, size, is_dll: characteristics & 0x2000 != 0, exports: Vec::new(), ranges: vec![(base, base + size)], elf: false, seeds: Vec::new(), jumps: BTreeMap::new(), ordered: BTreeSet::new(), ps5: false, patched: BTreeSet::new(), reloc_values: Vec::new(), dos: false, dos_fixups: Vec::new(), dos_stack: 0 };
+            fixed: characteristics & 1 != 0, size, is_dll: characteristics & 0x2000 != 0, exports: Vec::new(), ranges: vec![(base, base + size)], elf: false, seeds: Vec::new(), moved: Vec::new(), relocated: BTreeSet::new(), jumps: BTreeMap::new(), ordered: BTreeSet::new(), ps5: false, patched: BTreeSet::new(), reloc_values: Vec::new(), dos: false, dos_fixups: Vec::new(), dos_stack: 0 };
         if let Some(Some(table)) = pe.export_table().ok() {
             if let Ok(list) = table.exports() {
                 for e in list {
@@ -206,7 +210,7 @@ impl Image {
         let base = sections.iter().map(|s| s.0).min().ok_or("no loadable segment")? & !0xFFF;
         let size = ((sections.iter().map(|s| s.0 + s.2).max().unwrap() + 0xFFF) & !0xFFF) - base;
         let mut img = Image { bits: 64, base, entry: h.e_entry(en), sections, text, pdata: BTreeMap::new(), unwind: BTreeMap::new(), imports: Vec::new(), relocs: Vec::new(), raw, orig_base: base,
-            dirs: Vec::new(), stack_reserve: 8 << 20, fixed: true, size, is_dll: false, exports: Vec::new(), ranges: vec![(base, base + size)], elf: true, seeds: Vec::new(), jumps: BTreeMap::new(), ordered: BTreeSet::new(), ps5: false, patched: BTreeSet::new(), reloc_values: Vec::new(), dos: false, dos_fixups: Vec::new(), dos_stack: 0 };
+            dirs: Vec::new(), stack_reserve: 8 << 20, fixed: true, size, is_dll: false, exports: Vec::new(), ranges: vec![(base, base + size)], elf: true, seeds: Vec::new(), moved: Vec::new(), relocated: BTreeSet::new(), jumps: BTreeMap::new(), ordered: BTreeSet::new(), ps5: false, patched: BTreeSet::new(), reloc_values: Vec::new(), dos: false, dos_fixups: Vec::new(), dos_stack: 0 };
         // symbols: functions, and the labels of hand-written assembly (no type)
         for sym in file.symbols() {
             let a = sym.address();
@@ -265,6 +269,13 @@ impl Image {
         img.seeds.sort();
         img.seeds.dedup();
         Ok(img)
+    }
+    /// The word at `at` may be the pointer `t`. One into an image that was moved was relocated with it, or it would
+    /// still hold the address the image was linked at; any other word there is a number that looks like an address. DLLs
+    /// moved to low addresses need it: beside an exe at 0x400000, UTF-16 text and small numbers do (SDL2.dll at 0x600000:
+    /// 304 false entries inside instructions, and a function of 24 instructions grown to 34,149 through its jump table).
+    fn pointer_at(&self, at: u64, t: u64) -> bool {
+        !self.moved.iter().any(|&(b, e)| t >= b && t < e) || self.relocated.contains(&at)
     }
     /// Moves the image to `to`: every address it holds and every address we keep.
     fn rebase(&mut self, to: u64) -> Result<(), String> {
@@ -1617,7 +1628,7 @@ fn jump_tables32(img: &Image, f: &Func, pending: &[u64]) -> Vec<(u64, Vec<u64>, 
             };
             for &k in &set {
                 let at = (table + 4 * k) as u64 & 0xFFFF_FFFF;
-                match img.u32(at).map(u64::from).filter(|&t| img.is_code(t)) {
+                match img.u32(at).map(u64::from).filter(|&t| img.is_code(t) && img.pointer_at(at, t)) {
                     Some(t) => targets.push(t),
                     None => if debug { eprintln!("table at 0x{ip:x}: entry {k} (0x{at:x}) is no code address"); },
                 }
@@ -1750,7 +1761,8 @@ fn decode_func(img: &Image, entry: u64, entries: &BTreeSet<u64>) -> (Func, BTree
                 // 32-bit code has no RIP-relative `lea`: an address is taken as an immediate (`push offset f`, `mov [x], offset f`)
                 if m32 && matches!(ins.mnemonic(), Mnemonic::Push | Mnemonic::Mov) {
                     for n in 0..ins.op_count() {
-                        if ins.op_kind(n) == OpKind::Immediate32 && img.is_code(u64::from(ins.immediate32())) {
+                        // (the immediate is the instruction's last four bytes)
+                        if ins.op_kind(n) == OpKind::Immediate32 && img.is_code(u64::from(ins.immediate32())) && img.pointer_at(ins.next_ip() - 4, u64::from(ins.immediate32())) {
                             refs.insert(u64::from(ins.immediate32()));
                         }
                         // the function's handler thunk (`push offset __ehhandler`) or its scope table
@@ -3492,7 +3504,7 @@ fn discover32(img: &Image, roots: &BTreeSet<u64>, forced: &BTreeSet<u64>) -> Fou
         }
         for (k, w) in d.chunks_exact(4).enumerate() {
             let t = u64::from(u32::from_le_bytes(w.try_into().unwrap()));
-            if img.is_code(t) && !slots.contains(&(va + 4 * k as u64)) {
+            if img.is_code(t) && !slots.contains(&(va + 4 * k as u64)) && img.pointer_at(va + 4 * k as u64, t) {
                 cand.insert(t);
             }
         }
@@ -3953,6 +3965,10 @@ fn lift() {
     }
     img.seeds.sort();
     img.seeds.dedup();
+    if bits == 32 {
+        img.moved = mods.iter().filter(|(_, m)| m.base != m.orig_base && !m.relocs.is_empty()).map(|(_, m)| (m.base, m.base + m.size)).collect();
+        if !img.moved.is_empty() { img.relocated = img.relocs.iter().copied().collect(); }
+    }
     // function entries: the entry point, the exception table, then every call target, to a fixpoint
     // (a chunk whose unwind information chains it to another entry's is part of that function, not one of its own:
     // LF5. It is an entry only if something else names it: a call, a pointer, an export, a jump from elsewhere)
@@ -5109,7 +5125,7 @@ mod tests {
         let img = Image { bits: 64, base, entry: f, sections: vec![(f, text, n)], raw: vec![0x400], dirs: vec![(0, 0); 16], stack_reserve: 1 << 20,
             fixed: false, orig_base: base, text: vec![(f, f + n)], pdata: BTreeMap::from([(f, f + n)]), unwind: BTreeMap::new(), imports: Vec::new(),
             relocs: Vec::new(), size: 0x2000, is_dll: false, exports: Vec::new(), ranges: vec![(base, base + 0x2000)], elf: false, seeds: Vec::new(),
-            jumps: BTreeMap::new(), ordered: BTreeSet::new(), ps5: false, patched: BTreeSet::new(), reloc_values: Vec::new(), dos: false,
+            moved: Vec::new(), relocated: BTreeSet::new(), jumps: BTreeMap::new(), ordered: BTreeSet::new(), ps5: false, patched: BTreeSet::new(), reloc_values: Vec::new(), dos: false,
             dos_fixups: Vec::new(), dos_stack: 0 };
         let (func, _, _) = decode_func(&img, f, &BTreeSet::from([f]));
         let cases: BTreeSet<u64> = func.tables.get(&(f + 0x2f)).expect("the jump's table").iter().copied().collect();
@@ -5122,7 +5138,7 @@ mod tests {
         Image { bits: 64, base, entry: f, sections: vec![(f, text, n)], raw: vec![0x400], dirs: vec![(0, 0); 16], stack_reserve: 1 << 20,
             fixed: false, orig_base: base, text: vec![(f, f + text_end)], pdata, unwind, imports: Vec::new(), relocs: Vec::new(), size: 0x2000,
             is_dll: false, exports: Vec::new(), ranges: vec![(base, base + 0x2000)], elf: false, seeds: Vec::new(),
-            jumps: BTreeMap::new(), ordered: BTreeSet::new(), ps5: false, patched: BTreeSet::new(), reloc_values: Vec::new(), dos: false,
+            moved: Vec::new(), relocated: BTreeSet::new(), jumps: BTreeMap::new(), ordered: BTreeSet::new(), ps5: false, patched: BTreeSet::new(), reloc_values: Vec::new(), dos: false,
             dos_fixups: Vec::new(), dos_stack: 0 }
     }
     /// A function of two parts at RVA 0x1000, as MSVC splits one: `code` (at most 0x100 bytes), the first part up to
@@ -5203,6 +5219,29 @@ mod tests {
         let img = image64(base, text, 0x100, 0x100, BTreeMap::from([(f, f + end)]), BTreeMap::new());
         let (func, _, _) = decode_func(&img, f, &BTreeSet::from([f]));
         func.tables.get(&(f + jmp)).map(|t| t.iter().map(|a| a - f).collect())
+    }
+    /// In a DLL that was moved, only a relocated word is a pointer: `and eax,7; jmp [eax*4+T]` with a table of two cases
+    /// (`mov eax,10; ret` and `mov eax,11; ret`) and, behind it, six words that look like addresses of its code; then
+    /// `push` of a function's address and of a number in the same range
+    #[test]
+    fn a_word_that_was_not_relocated_is_no_pointer_into_a_moved_dll() {
+        let base = 0x60_0000u64;
+        let f = base + 0x1000;
+        let mut text = hex("83e007ff248580106000b80a000000c3b80b000000c3");
+        text.resize(0x40, 0xcc);
+        text.extend(hex("6850106000680c106000c3"));   // at 0x1040: push 0x601050; push 0x60100c; ret
+        text.resize(0x80, 0xcc);
+        for v in [0x60_100au32, 0x60_1010, 0x60_1001, 0x60_1002, 0x60_1004, 0x60_1005, 0x60_1006, 0x60_1007] { text.extend(v.to_le_bytes()); }
+        text.resize(0x100, 0xcc);
+        let mut img = Image { bits: 32, ..image64(base, text, 0x100, 0x80, BTreeMap::new(), BTreeMap::new()) };
+        let cases = |img: &Image| decode_func(img, f, &BTreeSet::from([f])).0.tables.get(&(f + 3)).map(|t| t.iter().map(|a| a - f).collect::<BTreeSet<u64>>());
+        let pushed = |img: &Image| decode_func(img, f + 0x40, &BTreeSet::from([f + 0x40])).2;
+        assert_eq!(cases(&img).map(|t| t.len()), Some(8));
+        assert_eq!(pushed(&img), BTreeSet::from([f + 0x0c, f + 0x50]));
+        img.moved = vec![(base, base + 0x2000)];
+        img.relocated = BTreeSet::from([f + 6, f + 0x41, f + 0x80, f + 0x84]);
+        assert_eq!(cases(&img), Some(BTreeSet::from([0x0a, 0x10])));
+        assert_eq!(pushed(&img), BTreeSet::from([f + 0x50]));
     }
     /// Functions 16 bytes apart spread over the files about evenly: 160,000 of them over 160 files, 1,000 each on average
     #[test]
