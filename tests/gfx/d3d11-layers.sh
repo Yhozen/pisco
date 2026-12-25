@@ -50,7 +50,7 @@ if has chrome; then
       elif [ -n "$bad" ]; then result chrome "start $n" FAIL "$bad"
       elif ! cmp -s <(lines $o) $want; then result chrome "start $n" FAIL "prints otherwise than $want: $o"; diff <(lines $o) $want | head -6
       elif [ "$(refused $o)" != '2 1 1' ]; then result chrome "start $n" FAIL "the two geometry shaders left out are named $(refused $o) times: $o"
-      elif ! awk '/^gpu layers: / { ok = $3 == 20 && $(NF - 1) <= 75 } END { exit !ok }' $o; then result chrome "start $n" FAIL "not 20 draws in at most 75 passes (each in its own: 83): $(grep '^gpu layers: ' $o)"
+      elif ! awk '/^gpu layers: / { ok = $3 == 22 && $(NF - 1) <= 79 } END { exit !ok }' $o; then result chrome "start $n" FAIL "not 22 draws in at most 79 passes (each in its own: 91): $(grep '^gpu layers: ' $o)"
       elif [ $n = 1 ]; then result chrome "start 1" PASS "$(sed -n 's/^gpu layers: //p' $o); every slice as Direct3D's rules give it"
       else
         # (made: by the warm-up; before: a draw asked for one first, which is as good)

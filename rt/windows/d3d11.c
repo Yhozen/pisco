@@ -819,14 +819,26 @@ IMP(d3d11, SRV_GetResource) { View *v = (View *)obj(ARG(0)); ref(&v->res->o); MP
 IMP(d3d11, RTV_GetResource) { imp_d3d11_SRV_GetResource(c); }
 IMP(d3d11, DSV_GetResource) { imp_d3d11_SRV_GetResource(c); }
 IMP(d3d11, UAV_GetResource) { imp_d3d11_SRV_GetResource(c); }
-static void view_desc(Cpu *c, u32 bytes) { View *v = (View *)obj(ARG(0)); u64 d = ARG(1); memset((void *)GP(d), 0, bytes); M32(d) = v->format; M32(d + 4) = v->dim; if (v->dim == 1) { M32(d + 8) = (u32)v->first; M32(d + 12) = (u32)v->count; } else { M32(d + 8) = v->w[4]; M32(d + 12) = v->w[5]; } }
+// (view, &desc) What the view was made with, or, made without a description, what it is of: D3D11_*_VIEW_DESC, whose union
+// has by dimension a buffer's first element, count and flags, or the level (a shader resource view's: and how many), and of
+// an array or a volume the first slice and how many. bytes: the structure's (the desc1's end with a plane slice, 0)
+static void view_desc(Cpu *c, u32 bytes) {
+  View *v = (View *)obj(ARG(0)); const u32 *w = v->w, dim = v->dim, k = v->o.kind, ms = k == K_DSV ? 5 : 6; u64 d = ARG(1), u = d + (k == K_DSV ? 12 : 8);
+  memset((void *)GP(d), 0, bytes); M32(d) = v->format; M32(d + 4) = dim;
+  if (k != K_DSV && (dim == 1 || dim == 11)) { M32(u) = (u32)v->first; M32(u + 4) = (u32)v->count; if (k == K_UAV || dim == 11) M32(u + 8) = w[7]; return; }
+  if (dim == ms) return;                                                                  // several samples: nothing to say
+  if (dim == ms + 1) { M32(u) = w[6]; M32(u + 4) = w[7]; return; }                        // an array of such
+  M32(u) = w[4];
+  if (k == K_SRV) { M32(u + 4) = w[5]; if (dim == 3 || dim == 5 || dim == 10) { M32(u + 8) = w[6]; M32(u + 12) = dim == 10 ? w[7] / 6 : w[7]; } } // (10: an array of cubes)
+  else if (k == K_DSV ? dim == 2 || dim == 4 : dim == 3 || dim == 5 || dim == 8) { M32(u + 4) = w[6]; M32(u + 8) = w[7]; }
+}
 IMP(d3d11, SRV_GetDesc) { view_desc(c, 24); }
-IMP(d3d11, SRV_GetDesc1) { view_desc(c, 24); }
+IMP(d3d11, SRV_GetDesc1) { view_desc(c, 28); }
 IMP(d3d11, RTV_GetDesc) { view_desc(c, 20); }
-IMP(d3d11, RTV_GetDesc1) { view_desc(c, 20); }
+IMP(d3d11, RTV_GetDesc1) { view_desc(c, 24); }
 IMP(d3d11, UAV_GetDesc) { view_desc(c, 20); }
-IMP(d3d11, UAV_GetDesc1) { view_desc(c, 20); }
-IMP(d3d11, DSV_GetDesc) { View *v = (View *)obj(ARG(0)); u64 d = ARG(1); memset((void *)GP(d), 0, 24); M32(d) = v->format; M32(d + 4) = v->dim; M32(d + 12) = v->w[4]; }
+IMP(d3d11, UAV_GetDesc1) { view_desc(c, 24); }
+IMP(d3d11, DSV_GetDesc) { view_desc(c, 24); }
 
 // ---- shaders and input layouts: the bytecode kept (the pipeline states carry it) ----
 // the t and s registers a shader declares (dcl_resource, _raw, _structured; dcl_sampler in SHEX or SHDR): a stage's
