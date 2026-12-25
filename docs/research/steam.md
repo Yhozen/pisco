@@ -4,7 +4,7 @@ status: A (a game in the person's Steam library as an input) is built (ST0). A g
 checked:
   A: tests/store.sh section 13 and crates/pisco/src/steam.rs's tests, against a Steam laid out by the test (two libraries, an app manifest, a depot downloaded with the console). No real Steam, on any system
   Daggerfall's depot: api.steamcmd.net, 2026-12-06 (app 1812390, depot 1812391, public manifest 3944349210736834596, build 8808522)
-  ST2: asked by a probe with the same calls, on Linux x86-64 with a signed-in Steam (2026-12-25): two games of the account accepted, one of them not installed, and a game it does not have refused both times. pisco-steam itself is tried without Steam and against a stand-in (its unit tests, tests/run.sh steam); not on a Mac
+  ST2: asked by a probe with the same calls, on Linux x86-64 with a signed-in Steam (2026-12-25): two games of the account accepted, one of them not installed, and a game it does not have refused both times. pisco-steam itself was then run there: the game the account has accepted, one it does not have refused. Without Steam and against a stand-in: its unit tests, tests/run.sh steam. Not on a Mac
 ---
 
 # Steam: a game you own, run with PISCO
@@ -105,10 +105,14 @@ already, the Steam client they are signed in to. So `pisco` may ask it this one 
 
 1. When a game asks Steam whether it may start, `pisco` asks the Steam client running on the same computer, the way
    Steam's own DLL does. Only its yes is a yes. A refusal, an error and no reply are a no, and the game is told so.
-2. No option, variable or file gives a yes or names another place to ask, and no yes is kept: each start asks again.
-   `pisco`'s own variables that name other files, pages or another host (`SW_ROOT`, `PISCO_HOST`, `PISCO_LAUNCHER`,
-   `PISCO_STORE_PAGES`) stop such a game instead. The host gets a short list of variables, and the program that asks
-   none, so those that load code (`LD_PRELOAD`, `NODE_OPTIONS`, `PISCO_NPM`) reach neither.
+   An older game may ask twice: before `SteamAPI_Init` it calls `SteamAPI_RestartAppIfNecessary`, whether it must end so
+   that Steam can start it. That goes to the same client, and only its yes gives "no need": saying so unasked would claim
+   that Steam started the game. After a no the game ends there. `pisco` does not have Steam start it.
+2. No option, variable or file gives a yes or names another place to ask, and no yes is kept: each start of the API asks
+   again, and so does each question before it. `pisco`'s own variables that name other files, pages or another host
+   (`SW_ROOT`, `PISCO_HOST`, `PISCO_LAUNCHER`, `PISCO_STORE_PAGES`) stop such a game instead. The host gets a short list
+   of variables, and the program that asks none, so those that load code (`LD_PRELOAD`, `NODE_OPTIONS`, `PISCO_NPM`)
+   reach neither.
 3. The app is the one the game's recipe names beside the sha256 of the game's files
    ([spec/recipe.md](../spec/recipe.md#a-game-that-asks-steam)). It is not read from the game's folder or the command line.
 4. Only on the player's computer: `pisco run` and `pisco open`. The public site has nobody to ask, and its answer is no.
@@ -135,7 +139,7 @@ the recipe's word, and only official recipes are reviewed. No check on a person'
 the rule gives is that PISCO as we ship it has no such switch, ships no such file, and says no when it is not sure. The
 game's files are still the person's to bring.
 
-**Known limits.** 32-bit Windows games only, with the interfaces one game uses. Steam from Flatpak or Snap is not looked
+**Known limits.** 32-bit Windows games only, with the interfaces three games use. Steam from Flatpak or Snap is not looked
 for. The Linux program needs a glibc of 2.34 or later, unlike `pisco`. On a Mac it is not tried yet.
 
 ## B: a publisher's opt-in (designed, not built)

@@ -24,6 +24,8 @@
 #         Then again without float32-blendable (the page's without=): the same, but the three 32-bit float
 #         targets are written without blending (said once), as the back end does on a device without the feature.
 #         With GPU=host the machine's own GPU draws (Metal on a Mac); the lines are the same.
+#         Then --leave, two frames and the end of the process: both are shown, and it ends with exit code 0; and in a
+#         page without WebGPU, where nothing reads what the app draws, it ends too, after 10 s.
 # D3D11DRAWS_PARTS=node,chrome chooses the parts (default both). A run where no part ran is a FAIL.
 # Environment: MINGW (see build.sh), JOBS (compiles, default 2), CHROME, GPU.
 set -uo pipefail
@@ -76,6 +78,11 @@ if has chrome; then
       elif [ $run = without ] && ! grep -q 'on a device without float32-blendable: written without blending' $o; then result chrome $run FAIL "blending into a 32-bit float target is not said to be dropped: $o"
       else result chrome $run PASS "$(lines $o | grep -c ' gpu ') lines read back as Direct3D 11 draws them$([ $run = without ] && echo ', the 32-bit float targets written without blending'); $(sed -n 's/^gpu: *\(.*\) features: .*/\1/p' $o | head -1)"; fi
     done
+    o=$d/chrome-leave.txt; CHROME="$chrome" SW_STRICT=1 SW_CLOCK=16667 TIMEOUT=60 timeout 80 node tools/run-chrome.mjs $app $d/draws.exe --leave > $o 2>&1; rc=$?
+    if [ $rc != 0 ] || ! grep -q '^draws: left after 2 frames' $o || ! grep -q '^gpu sent: 2 frames;' $o; then result chrome leave FAIL "exit $rc, $(grep -o '^gpu sent: [0-9]* frames' $o): $o"; else result chrome leave PASS "2 frames of 2 shown"; fi
+    o=$d/chrome-nogpu.txt; CHROME="$chrome" CHROME_ARGS="${CHROME_ARGS:+$CHROME_ARGS }--disable-gpu --disable-software-rasterizer" SW_STRICT=1 SW_CLOCK=16667 TIMEOUT=60 timeout 80 node tools/run-chrome.mjs $app $d/draws.exe --leave > $o 2>&1; rc=$?
+    if ! grep -q 'gpu: no WebGPU device' $o; then result chrome no-gpu FAIL "the page has WebGPU: $o"
+    elif [ $rc != 0 ] || ! grep -q '^draws: left after 2 frames' $o || ! grep -q 'gpu: nothing has read the ring for 10 s' $o; then result chrome no-gpu FAIL "exit $rc: $o"; else result chrome no-gpu PASS "it ends"; fi
     ran=1
   fi
 fi

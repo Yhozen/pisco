@@ -2,16 +2,26 @@
 // A 32-bit app for MMX, as the games of 2000 to 2005 used it (Quake III's engines, Miles' mixer): every
 // operation on 64-bit registers, with values that reach the edges (wrap-around, saturation, sign), the moves
 // between MMX, general registers and memory, EMMS before x87 code again, and the SSE instructions that work on
-// MMX registers (pshufw, pinsrw, pextrw, pmovmskb, pavgb, pminub, pmaxsw, psadbw, pmulhuw, cvtpi2ps). Written in
+// MMX registers (pshufw, pinsrw, pextrw, pmovmskb, pavgb, pminub, pmaxsw, psadbw, pmulhuw, cvtpi2ps), and SSSE3's
+// (pmaddubsw and the rest: libvpx's VP8 decoder, as Shadow Warrior Classic Redux has it). Written in
 // assembly: a compiler of today turns MMX's intrinsics into SSE2. It prints one line
 // per check; expected.txt is what the same program prints under Wine on a real CPU:
 //   tools/oracle-wine/oracle.sh run fixtures out/mmx/mmx.exe > fixtures/mmx/expected.txt
 // (but its two cvtpi2ps lines, added later on a machine without Wine: they are Intel's conversion of the inputs,
-// rounded to nearest, as Python's struct makes them; the line for memory is the instruction FMOD Ex's resamplers use)
+// rounded to nearest, as Python's struct makes them; the line for memory is the instruction FMOD Ex's resamplers use;
+// and its SSSE3 lines, which a real CPU gave without Wine: fixtures/mmx/native.sh builds this file as a Linux program,
+// and its other lines are Wine's)
 typedef unsigned int u32; typedef unsigned long long u64;
+#ifdef _WIN32
 __declspec(dllimport) void *__stdcall GetStdHandle(u32);
 __declspec(dllimport) int __stdcall WriteFile(void *, const void *, u32, u32 *, void *);
 __declspec(dllimport) void __stdcall ExitProcess(u32);
+#else
+#include <unistd.h>
+static void *GetStdHandle(u32 h) { (void)h; return 0; }
+static int WriteFile(void *h, const void *p, u32 n, u32 *w, void *o) { (void)h; (void)o; *w = (u32)write(1, p, n); return 1; }
+#define ExitProcess(n) _exit(n)
+#endif
 
 static char line[256]; static u32 at;
 static void flush(void) { u32 w; line[at++] = '\n'; WriteFile(GetStdHandle((u32)-11), line, at, &w, 0); at = 0; }
@@ -45,6 +55,28 @@ static u64 movd_in(u32 v) { u64 r; __asm__ volatile("pcmpeqb %%mm0, %%mm0\n\tmov
 // to nearest: 0x89abcdef and 0x80ff7f01 are rounded), its high half left as it was
 static u64 cvtpi2ps_mm(u64 a) { u64 r; __asm__ volatile("movq %1, %%mm1\n\tcvtpi2ps %%mm1, %%xmm0\n\tmovlps %%xmm0, %0" : "=m"(r) : "m"(a) : "mm1"); return r; }
 static u64 cvtpi2ps_mem(u64 a) { u64 r; __asm__ volatile("cvtpi2ps %1, %%xmm0\n\tmovlps %%xmm0, %0" : "=m"(r) : "m"(a)); return r; }
+// SSSE3 on MMX registers. Each on a few pairs, then a checksum of 4,096 pairs, half of whose bytes are 00, 01, 7f, 80 or ff
+OP2(pmaddubsw, "pmaddubsw") OP2(pmulhrsw, "pmulhrsw") OP2(psignb, "psignb") OP2(psignw, "psignw") OP2(psignd, "psignd") OP2(pshufb, "pshufb")
+OP2(phaddw, "phaddw") OP2(phaddd, "phaddd") OP2(phaddsw, "phaddsw") OP2(phsubw, "phsubw") OP2(phsubd, "phsubd") OP2(phsubsw, "phsubsw")
+OP2(pabsb, "pabsb") OP2(pabsw, "pabsw") OP2(pabsd, "pabsd") OPM(pmaddubsw_mem, "pmaddubsw") OPM(pshufb_mem, "pshufb") OPM(phaddw_mem, "phaddw")
+OP2(palignr0, "palignr $0,") OP2(palignr1, "palignr $1,") OP2(palignr5, "palignr $5,") OP2(palignr8, "palignr $8,") OP2(palignr11, "palignr $11,")
+OP2(palignr15, "palignr $15,") OP2(palignr16, "palignr $16,") OP2(palignr200, "palignr $200,") OPM(palignr3_mem, "palignr $3,")
+static u64 pshufb_same(u64 a, u64 b) { u64 r; (void)b; __asm__ volatile("movq %1, %%mm0\n\tpshufb %%mm0, %%mm0\n\tmovq %%mm0, %0" : "=m"(r) : "m"(a) : "mm0"); return r; }
+static u64 seed;
+static u32 next(void) { seed = seed * 6364136223846793005ull + 1442695040888963407ull; return (u32)(seed >> 33); }
+static u64 value(void) {
+  static const unsigned char edge[8] = {0x00, 0x01, 0x7f, 0x80, 0xff, 0x80, 0x7f, 0xff}; u64 v = 0;
+  for (int i = 0; i < 8; i++) { u32 x = next(); v = v << 8 | (x & 0x800 ? edge[x & 7] : x >> 16 & 0xff); }
+  return v;
+}
+static void ssse3(const char *name, u64 (*f)(u64, u64)) {
+  static const u64 P[3][2] = {{0x80ff7f0100fe8001ull, 0x7f01ff80ff0280ffull}, {0x0123456789abcdefull, 0x80000000ffff0001ull}, {0xffffffff80008000ull, 0x7f7f7f7f80008000ull}};
+  str(name); for (int i = 0; i < 3; i++) h64(f(P[i][0], P[i][1]));
+  u64 h = 14695981039346656037ull; seed = 1;
+  for (int i = 0; i < 4096; i++) { u64 a = value(), b = value(); h = (h ^ f(a, b)) * 1099511628211ull; }
+  h64(h); flush();
+}
+#define SSSE3(f) ssse3(#f, f)
 static void emms(void) { __asm__ volatile("emms"); }
 
 void start(void) {
@@ -69,9 +101,16 @@ void start(void) {
   show("pshufw", pshufw1b(c)); show("pinsrw", pinsrw2(c, 0xbeef)); show("pextrw", pextrw3(c)); show("pmovmskb", pmovmskb(a));
   show("pavgb", pavgb(a, b)); show("pminub", pminub(a, b)); show("pmaxsw", pmaxsw(a, b)); show("psadbw", psadbw(a, b)); show("pmulhuw", pmulhuw(a, c));
   show("cvtpi2ps mm", cvtpi2ps_mm(c)); show("cvtpi2ps mem", cvtpi2ps_mem(a));
+  SSSE3(pmaddubsw); SSSE3(pmulhrsw); SSSE3(psignb); SSSE3(psignw); SSSE3(psignd); SSSE3(pshufb); SSSE3(pshufb_same);
+  SSSE3(phaddw); SSSE3(phaddd); SSSE3(phaddsw); SSSE3(phsubw); SSSE3(phsubd); SSSE3(phsubsw); SSSE3(pabsb); SSSE3(pabsw); SSSE3(pabsd);
+  SSSE3(palignr0); SSSE3(palignr1); SSSE3(palignr5); SSSE3(palignr8); SSSE3(palignr11); SSSE3(palignr15); SSSE3(palignr16); SSSE3(palignr200);
+  SSSE3(pmaddubsw_mem); SSSE3(pshufb_mem); SSSE3(phaddw_mem); SSSE3(palignr3_mem);
   emms();
   // the x87 after EMMS: its registers are its own again
   volatile double x = 1.5, y = 2.25; double z = x * y + 0.125;
   u64 zb; __builtin_memcpy(&zb, &z, 8); show("x87 after emms", zb);
   ExitProcess(0);
 }
+#ifndef _WIN32
+int main(void) { start(); }
+#endif

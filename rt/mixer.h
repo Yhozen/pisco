@@ -21,3 +21,6 @@ void mixer_start(void);
 extern pthread_mutex_t mixer_lock;
 // clock.c calls it when the virtual clock moves (a frame presented, a Sleep): mixes up to the clock
 void mixer_clock_moved(void);
+// In a module of one thread (mixer_no_thread = 1, rt/dotnet): what the mixer's thread would do, called often by the app's
+void mixer_pump(void);
+extern const int mixer_no_thread;

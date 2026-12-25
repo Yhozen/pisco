@@ -4,7 +4,8 @@
 // its one monitor in the wide forms, cursors and icons made from bits, the screen's pixel format as GetDIBits tells it,
 // a window's class and title, the mouse's leaving, .ini files, a UUID as text, folders by CSIDL, descriptors and
 // searches of the C runtime, and the maths functions Visual C++ 2015 calls with SSE2 registers. Then a window drawn
-// into with OpenGL that changes its size: the buffers follow it at the next frame, the viewport does not.
+// into with OpenGL that changes its size: the buffers follow it at the next frame, the viewport does not. Last, a
+// command line's words, which SDL's WinMain gives the program as its arguments.
 // It prints one line per check. expected.txt is what each function is documented to answer, for the machine the
 // runtime describes (a screen of 1024 x 768 at 60 Hz with 32 bits a pixel, one mouse, no IME, no MIDI device).
 #define WIN32_LEAN_AND_MEAN
@@ -64,8 +65,8 @@ static void pictures(void) {
 }
 static HWND window(void) {
   WNDCLASSW wc; memset(&wc, 0, sizeof wc); wc.style = CS_OWNDC; wc.lpfnWndProc = proc; wc.hInstance = GetModuleHandleW(0); wc.lpszClassName = L"SDL_app"; wc.cbWndExtra = 4;
-  RegisterClassW(&wc); memset(&wc, 0, sizeof wc);
-  BOOL ok = GetClassInfoW(GetModuleHandleW(0), L"SDL_app", &wc), no = GetClassInfoW(GetModuleHandleW(0), L"no such class", &wc); printf("GetClassInfoW: %d, style 0x%x, extra %d, procedure %d; of none %d\n", ok != 0, wc.style, wc.cbWndExtra, wc.lpfnWndProc == proc, no);
+  ATOM atom = RegisterClassW(&wc); memset(&wc, 0, sizeof wc);
+  int ok = GetClassInfoW(GetModuleHandleW(0), L"SDL_app", &wc), no = GetClassInfoW(GetModuleHandleW(0), L"no such class", &wc); printf("GetClassInfoW: the atom %d, style 0x%x, extra %d, procedure %d; of none %d\n", ok != 0 && ok == atom, wc.style, wc.cbWndExtra, wc.lpfnWndProc == proc, no);
   HWND w = CreateWindowExW(0, L"SDL_app", L"five5", WS_POPUP | WS_VISIBLE, 0, 0, 320, 240, 0, 0, wc.hInstance, 0);
   int all = 0, one = 0; BOOL a = EnumWindows(counted, (LPARAM)&all), b = EnumWindows(first, (LPARAM)&one); printf("GetWindowTextLengthW %d; EnumWindows %d (%d), stopped at the first %d (%d)\n", GetWindowTextLengthW(w), a, all, b, one);
   TRACKMOUSEEVENT t = {sizeof t, TME_LEAVE, w, 0}, bad = {sizeof bad, TME_LEAVE, (HWND)0x77, 0}; printf("TrackMouseEvent %d, of no window %d\n", TrackMouseEvent(&t), TrackMouseEvent(&bad));
@@ -116,7 +117,21 @@ static void gl(HWND w) {
   SetWindowPos(w, 0, 0, 0, 640, 400, SWP_NOZORDER); glClear(GL_COLOR_BUFFER_BIT); glGetIntegerv(GL_VIEWPORT, v); printf("; after the window became 640 x 400: %d x %d\n", v[2], v[3]); SwapBuffers(dc);
   wglMakeCurrent(0, 0); wglDeleteContext(c); ReleaseDC(w, dc);
 }
+// a command line's words, each in [ ]: SDL's WinMain asks for them. The name's own rule, then quotes and backslashes
+static void words(const wchar_t *line) {
+  int n = -1; LPWSTR *v = CommandLineToArgvW(line, &n); printf("CommandLineToArgvW: %d", n);
+  for (int i = 0; v && i < n; i++) printf(" [%ls]", v[i] ? v[i] : L"(null)");
+  printf("%s\n", v && !v[n] ? "" : ", no end"); LocalFree(v);
+}
+static void command_lines(void) {
+  words(L"\"C:\\a b\\x.exe\" -level1  \"-name Lo Wang\"\t-s3 ");
+  words(L"C:\\a\"b c\" d"); words(L"\"x y\"z w"); words(L" x y");
+  words(L"x a\\b \\\\c d\\\\\"e f\" g\\\"h \"i\\\\\" j");
+  words(L"x \"a\"\"b c\" d \"\" \"\"\"e f\"\"\" \"g h");
+  int n = 0; LPWSTR *v = CommandLineToArgvW(L"x \x4E2D\x00E9", &n); printf("CommandLineToArgvW: %d, characters of more than a byte: %x %x %x\n", n, v[1][0], v[1][1], v[1][2]); LocalFree(v);
+}
+
 int main(void) {
   setvbuf(stdout, 0, _IONBF, 0); CreateDirectoryW(L"C:\\sdl", 0);
-  display(); pictures(); HWND w = window(); files(); maths(); gl(w); DestroyWindow(w); return 0;
+  display(); pictures(); HWND w = window(); files(); maths(); gl(w); DestroyWindow(w); command_lines(); return 0;
 }

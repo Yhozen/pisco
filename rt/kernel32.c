@@ -268,18 +268,22 @@ IMP(kernel32, GetLocaleInfoEx) { // (locale name, type, buffer, size): the invar
   for (size_t i = 0; i < k; i++) M16(ARG(2) + 2 * i) = (u8)v[i]; RET(k);
 }
 // These take a handle's object with rt_wait_lock held and let go of it only when they are done with the object: another
-// thread's CloseHandle, which needs the lock too, frees it before or after, never between
+// thread's CloseHandle, which needs the lock too, frees it before or after, never between. A number that can be no handle
+// (rt_handle_never) has no object, and fails without the lock
 IMP(kernel32, SetEvent) {
+  if (rt_handle_never(ARG(0))) { RET(0); return; }
   pthread_mutex_lock(&rt_wait_lock); Object *o = rt_handle_get(ARG(0));
   if (o) { o->signaled = 1; rt_signal(); }
   pthread_mutex_unlock(&rt_wait_lock); RET(o != 0);
 }
 IMP(kernel32, ResetEvent) {
+  if (rt_handle_never(ARG(0))) { RET(0); return; }
   pthread_mutex_lock(&rt_wait_lock); Object *o = rt_handle_get(ARG(0));
   if (o) o->signaled = 0;
   pthread_mutex_unlock(&rt_wait_lock); RET(o != 0);
 }
 IMP(kernel32, PulseEvent) {   // the threads that wait now, and nobody after them
+  if (rt_handle_never(ARG(0))) { RET(0); return; }
   pthread_mutex_lock(&rt_wait_lock); Object *o = rt_handle_get(ARG(0));
   if (o) { o->signaled = 1; rt_signal(); o->signaled = 0; }
   pthread_mutex_unlock(&rt_wait_lock); RET(o != 0);
@@ -299,6 +303,7 @@ IMP(kernel32, CreateSemaphoreExA) { create_semaphore(c, ARG(3) ? GSTR(ARG(3)) : 
 IMP(kernel32, CreateSemaphoreExW) { char *n = ARG(3) ? rt_narrow(GWSTR(ARG(3))) : 0; create_semaphore(c, n); free(n); } // (attributes, count, max, name, flags, access)
 IMP(kernel32, ReleaseSemaphore) {
   s32 n = (s32)ARG(1);
+  if (rt_handle_never(ARG(0))) { SET_LAST_ERROR(6); RET(0); return; }
   pthread_mutex_lock(&rt_wait_lock); Object *o = rt_handle_get(ARG(0));
   if (!o || o->type != OBJ_SEMAPHORE) { pthread_mutex_unlock(&rt_wait_lock); SET_LAST_ERROR(6); RET(0); return; }
   if (o->count + n > o->max) { pthread_mutex_unlock(&rt_wait_lock); SET_LAST_ERROR(298); RET(0); return; }
@@ -323,6 +328,7 @@ static void open_mutex(Cpu *c, const char *name) {
 IMP(kernel32, OpenMutexA) { open_mutex(c, ARG(2) ? GSTR(ARG(2)) : 0); }
 IMP(kernel32, OpenMutexW) { char *n = ARG(2) ? rt_narrow(GWSTR(ARG(2))) : 0; open_mutex(c, n); free(n); }
 IMP(kernel32, ReleaseMutex) {
+  if (rt_handle_never(ARG(0))) { SET_LAST_ERROR(288); RET(0); return; }
   pthread_mutex_lock(&rt_wait_lock); Object *o = rt_handle_get(ARG(0));
   if (!o || o->type != OBJ_MUTEX || o->owner != THREAD(c)) { pthread_mutex_unlock(&rt_wait_lock); SET_LAST_ERROR(288); RET(0); return; }
   if (--o->recursion == 0) { o->owner = 0; rt_signal(); }

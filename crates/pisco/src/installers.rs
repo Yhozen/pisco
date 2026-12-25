@@ -830,11 +830,11 @@ fn packages(files: &[String], to: &std::path::Path, names: Vec<String>, out_of: 
 }
 
 // ---- Microsoft's own setup programs of 2010: an exe with a cabinet in its last section ----
-// The Visual C++ 2010 redistributable (vcredist_x86.exe, vcredist_x64.exe) unpacks a cabinet it carries and starts the
-// Setup.exe in it. The cabinet is in the file's bytes of the program's last section, past those the section has in
+// The Visual C++ 2010 redistributable (vcredist_x86.exe, vcredist_x64.exe; that of 2008 SP1 is made the same way)
+// unpacks a cabinet it carries and starts the Setup.exe in it. The cabinet is in the file's bytes of the program's last section, past those the section has in
 // memory (its virtual size, up to the file's alignment). It holds a Windows Installer package (vc_red.msi), that
 // package's cabinet beside it (vc_red.cab) and a patch (.msp), which is not read: the files are the package's own. Its
-// names have `.` folders: `./././vc_red.msi`. Written from the PE format and from the package as it is found.
+// names have `.` folders: `.\.\.\.\vc_red.msi`. Written from the PE format and from the package as it is found.
 
 /// Where such a program's cabinet starts in its file, and the bytes the section has from there: None when `head` is no
 /// PE, or its last section has nothing past its virtual size
@@ -1011,7 +1011,7 @@ mod burn_tests {
             b[sec + 16..sec + 20].copy_from_slice(&(0x200 + held.len() as u32).to_le_bytes());
             b.extend(held); b
         };
-        let held = cabinet(&[("./././Setup.exe", b"MZ".to_vec()), ("././././vc_red.cab", cabinet(&[("F_CENTRAL_r", dll.clone())])), ("././././vc_red.msi", package)]);
+        let held = cabinet(&[(r".\.\.\Setup.exe", b"MZ".to_vec()), (r".\.\.\.\vc_red.cab", cabinet(&[("F_CENTRAL_r", dll.clone())])), (r".\.\.\.\vc_red.msi", package)]);
         let b = program(&held);
         assert_eq!(section_rest(&b), Some((0x400, held.len() as u64)));
         let d = std::env::temp_dir().join(format!("pisco-test-2010-{}", std::process::id()));

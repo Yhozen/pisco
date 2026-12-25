@@ -6,7 +6,7 @@
 # Exit status 1 when a leg's result is not the one expected.
 #
 #   x86   crates/lifter and rt/cpu.h against Intel's manual, instruction by instruction, from bytes (x86/):
-#         gen.py's 1,506 test functions are assembled (as, ld), lifted by target/release/lifter as any program is,
+#         gen.py's integer test functions are assembled (as, ld), lifted by target/release/lifter as any program is,
 #         and for each one CBMC proves that the C the lifter wrote, with the real rt/cpu.h, leaves every register and
 #         flag as x86/x86spec.h says, from every state of the registers and flags. Before that the same bytes run on
 #         this machine's CPU against x86spec.h (the proofs are only as good as that file) and the lifted C, 2,000

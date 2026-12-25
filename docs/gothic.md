@@ -151,7 +151,14 @@ The first turn of the view in a browser that has not run the game stood still fo
 320 draws waited for theirs. With what the first run left in the browser, a run waited 8 seconds in all, 2.2 at the longest.
 
 The page's own thread took 57 ms a frame and takes 22 since buffers are found by their addresses in one array. That did not
-change the frame rate. Without any draw or dispatch a frame takes 38 ms.
+change the frame rate. Without any draw or dispatch a frame took 38 ms then (1920x1080, another run than the one below).
+
+The game writes one buffer of 64 KiB about 21 times a frame. The runtime waited for the page at every second write, 8 to 11 ms
+a frame in all, and sent the frame in 11.7 pieces. A buffer like that gets more memory to write into now
+([ezengine.md](ezengine.md#more-than-two-slots)). In the demo at 1280x720, medium settings, at one place of one save, the waits went
+from 10.4 a frame to 0.4, the pieces to 1.7, and the buffers' memory from 463.1 to 473.3 MiB. The frame rate stayed at
+19.7 to 19.8, because the graphics card is the limit there. With the full-screen draws left out a frame took 37.5 ms and
+takes 34.7; with every draw left out 27.8 and 24.8.
 
 The game does its benchmark again at each start until its settings file says `IsInstallationInitialized=True`. Whether the
 game sets that by itself after a normal first start was not seen yet.
