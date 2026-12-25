@@ -237,7 +237,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // settled(): when the frames read back for onFrame so far have been given to it (the page waits for it before it
   // says the app ended: an app that ends at a frame, SW_EXIT_FRAMES, would lose its last one)
   const inflight = new Set();
-  const stats = { executes: 0, draws: 0, presents: 0, segments: 0, parts: 0, turns: 0, cuts: 0, readbacks: 0, errors, skipped: {}, settled: () => Promise.all([...inflight, saveRecord(true)]), scale, aniso, frameGaps: { longest: 0, over50: 0, over250: 0 },
+  const stats = { executes: 0, draws: 0, presents: 0, segments: 0, parts: 0, turns: 0, cuts: 0, owedWaits: 0, readbacks: 0, errors, skipped: {}, settled: () => Promise.all([...inflight, saveRecord(true)]), scale, aniso, frameGaps: { longest: 0, over50: 0, over250: 0 },
     scaled: { targets: 0, depthAlts: 0, writes: 0, reads: 0 },   // (the render scale: targets drawn larger, and what was done for them)
     compute: { dispatches: 0, passes: 0 },   // (dispatches, and the compute passes they are in)
     computeLine: () => (stats.compute.dispatches ? `gpu compute: ${stats.compute.dispatches} dispatches in ${stats.compute.passes} passes` : ''),
@@ -253,7 +253,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     bare: { draws: 0, passes: 0 },   // (draws with neither a colour target nor a depth buffer, and their passes: beginBare)
     bareLine: () => (stats.bare.draws ? `gpu no target: ${stats.bare.draws} draws without a render target, in ${stats.bare.passes} passes` : ''),
     sent: book.stats, sentLine: () => book.line() + (stats.uniformCopies ? `; ${stats.uniformCopies} copies of views read as uniform buffers or through textures` : ''),   // (what was sent to the GPU, sent.js)
-    queriesLine: () => counts.line() && `${counts.line()}; ${stats.parts} parts of lists sent before the list's end, ${stats.cuts} after a copy the app reads (${stats.segments} submits of lists in all), the thread let go ${stats.turns} times in a list`,   // (counts.js)
+    queriesLine: () => counts.line() && `${counts.line()}; ${stats.parts} parts of lists sent before the list's end, ${stats.cuts} after a copy the app reads (${stats.segments} submits of lists in all), ${stats.owedWaits} waits for bytes owed that later work of the list takes, the thread let go ${stats.turns} times in a list`,   // (counts.js)
     timesLine: () => times.line(),   // (times.js)
     get pipelines() { return this.pipes?.made ?? 0; }, shot: (name) => mark(`shot ${name}`) };   // (pipelines made, pipelines.js; the frame presented last, to onShot)
   // bind groups: each pipeline's layouts kept, and a group of the same objects made once (a draw each made one, at
@@ -2971,18 +2971,20 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
     };
     // The word the record being run begins at. What is sent while it runs ends before it: flush tells the ring so, in a
     // late list, and the ring tells the app, which then has what the words before asked of guest memory (GPU_H_SETTLED,
-    // ring.js mark)
+    // ring.js mark). Not at the list's end: the tail says that, when the record is read
     let begun = 0;
+    const sentSoFar = () => { if (late && begun < w.length) ring.mark(12 + 4 * begun); };
     // The segment so far goes to the GPU. What it wrote of guest memory comes back before this returns, but for two
-    // things a late list's app waits for by GPU_H_SETTLED, with which the page reads on: the counts of queries, and at
-    // the list's end (`end`) the bytes of GPU_RESOURCE_READ_LATE buffers. Only Direct3D 11's front end says a list is
-    // late. In a list that is not, what comes back only to such buffers (Direct3D 12's of a read back heap) is waited for
-    // by a fence: the page reads on, and the signals after the list wait for the bytes (`pending`). Any other list waits
-    // here (Vulkan's too), and Direct3D 9 and OpenGL do not come here (explicit.js).
+    // things a late list's app waits for by GPU_H_SETTLED, with which the page reads on: the counts of queries, and where
+    // `end` is set (the list's end, a part, a cut after a copy) the bytes of GPU_RESOURCE_READ_LATE buffers. Only
+    // Direct3D 11's front end says a list is late. In a list that is not, what comes back only to such buffers (Direct3D
+    // 12's of a read back heap) is waited for by a fence: the page reads on, and the signals after the list wait for the
+    // bytes (`pending`). Any other list waits here (Vulkan's too), and Direct3D 9 and OpenGL do not come here
+    // (explicit.js).
     // Work of a later segment that takes such a buffer's bytes from guest memory waits until they have landed
     const flush = async (end = false) => {
       endPass(); flushClears();
-      if (counts.homes) for (const r of uploads) if (r.owed) { await counts.last; break; }
+      if (counts.homes) for (const r of uploads) if (r.owed) { stats.owedWaits++; await counts.last; break; }
       if (uniforms) for (let b = 0; b * UNIFORMS < cTop; b++) { const n = Math.min(UNIFORMS, cTop - b * UNIFORMS) * 64; device.queue.writeBuffer(uniformBuffer(b), 0, cWords, b * UNIFORMS * 64, n); book.count('constants', 4 * n); }
       // each buffer's ranges merged first: they all read guest memory now, so overlaps carry the same bytes (a root
       // CBV has no size and reads 64 KiB from its offset; one draw each into a constant ring made that 48 MB a frame)
@@ -3029,7 +3031,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
         const land = owes && [homes.map(([r]) => r), () => { g.refresh(); for (const [r, a, size, to] of homes) if (res.get(r.id) === r) { const b = got.subarray(to, to + size); new Uint8Array(g.buf, r.backing + a, size).set(b); if (r.shadow) copies.put(r.shadow, a, b); } }];
         begin();
         const full = counts.later(asked, read, land); if (fenced) pending = [counts.last];   // (the last of them: they land in order)
-        if (late) ring.mark(12 + 4 * begun);
+        sentSoFar();
         if (full) await full;
         return;
       }
@@ -3045,7 +3047,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
       if (clocked) await clocked;
       if (asked.length) counts.write(asked, seen);
       begin();
-      if (late) ring.mark(12 + 4 * begun);
+      sentSoFar();
     };
     // ... and everything owed has landed: before the CPU's side of the back end reads or writes guest memory itself
     const flushHome = async () => { await flush(); if (counts.homes) await counts.last; };
@@ -3056,9 +3058,11 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
     // Nothing to do, as in a list of few draws: nothing is waited for. Nor is a part sent while the segment has written
     // something whose bytes the page would wait for here: a part would wait for the GPU in the middle of the list, the
     // list waits once at its end. What it wrote only to buffers the app reads late (GPU_RESOURCE_READ_LATE) lands as the
-    // counts do, with the part and no wait. (No part was sent then either: Gothic 1 Remake copies 1,796 bytes twice near
-    // the start of a frame's list of 108,000 words, too close to a copy before for a cut, and the whole frame went to
-    // the GPU at once, when the page had encoded all of it.)
+    // counts do, with the part and no wait. (No part was sent then either, unless the list was cut at that copy: Gothic
+    // 1 Remake copies 1,796 bytes twice near the start of a frame's list of 108,000 words, too close to a copy before
+    // for a cut, and the frame from there on went to the GPU at once, when the page had encoded all of it.)
+    // One wait such a part can add: work later in the list that takes that buffer's bytes from guest memory (a copy out
+    // of it) waits in flush until they have landed, as it did after a cut (stats.owedWaits counts those waits)
     let sentAt = stats.draws, letGo = performance.now();
     const letGoNow = () => counts.due && performance.now() - letGo >= PART_MS;
     const landsLate = () => { for (const r of written.keys()) if (!(r.flags & READ_LATE)) return false; return counts.due < GPU.ANSWERS_DUE - 1; };

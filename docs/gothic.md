@@ -141,9 +141,9 @@ page switched between the two ways every 15 seconds, twice each.
 
 The card stood idle for a third of each frame. The game asks about 880 occlusion counts a frame, all in the first half of
 the frame's one long list of commands (108,500 words), and waits for last frame's counts before it draws the next frame.
-The page sent that list to the card in one piece: two copies of 1,796 bytes that the game reads back come early in it, and
-a list that had made such a copy was not sent in parts. And the runtime called a count there only once the whole list had
-run. Now such a list is sent in parts too, the page says after each part how far the answers are written, and the runtime
+The page sent that list to the card in one piece from its second copy on: two copies of 1,796 bytes that the game reads
+back come early in it, and after such a copy a list was sent in parts only if it had been cut there, which the second,
+close behind the first, was not. And the runtime called a count there only once the whole list had run. Now such a list is sent in parts too, the page says after each part how far the answers are written, and the runtime
 asks for a count by its own place in the list ([ezengine.md](ezengine.md), "Queries, without waiting"). What is left
 is the card's own work: 44 to 48 ms a frame at this size.
 

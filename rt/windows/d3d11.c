@@ -209,6 +209,9 @@ static int batch_busy(Ctx *x, u32 b) {
 // place inside the batch's record (GPU_H_SETTLED): what a batch asks early is there before its last part has run. (It
 // was there only with the whole batch. Gothic 1 Remake asks for 880 counts a quarter into a frame's batch and waits
 // for them at the start of its next frame: it waited for the rest of the frame's work as well.)
+// An event query is the one kind that waits for all of its batch (Context_End): a program takes it as a fence, and
+// once it is done writes the buffers used before it without waiting (Map with D3D11_MAP_FLAG_DO_NOT_WAIT), which goes
+// by the batch being read (slot_busy). So in a batch sent in parts a count ended after an event can be there before it
 // k: the batch's words up to the answer's record and with it; ~0u: all of them
 static u32 answer_at(Ctx *x, u32 b, u32 k) { return k == ~0u ? x->batch_head[b & 4095] : x->batch_at[b & 4095] + 4 * k; }   // (the ring's place that is settled then; b: a batch sent)
 static int answer_due(Ctx *x, u32 b, u32 k) {
@@ -1865,7 +1868,8 @@ IMP(d3d11, Context_End) {
   // done with the batch that holds its End. A batch with no words is never sent (ctx_flush), so a query ended on
   // one (a fence: an event query with nothing drawn since the last flush) waits for what was sent before it;
   // otherwise GetData would answer S_FALSE for ever (ezEngine's fence did, polling it in a loop)
-  q->done = x->words.n ? x->batch : x->batch - 1; q->at = x->words.n ? x->words.n : ~0u;
+  // (an event waits for all of its batch: see answer_at)
+  q->done = x->words.n ? x->batch : x->batch - 1; q->at = x->words.n && q->type != 0 ? x->words.n : ~0u;
 }
 IMP(d3d11, Context_GetData) { // (query, data, size, flags): D3D11_ASYNC_GETDATA_DONOTFLUSH is 1
   CTX; Query *q = (Query *)obj(ARG(1)); u64 d = ARG(2); u32 n = (u32)ARG(3);

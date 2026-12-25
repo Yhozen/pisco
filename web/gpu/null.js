@@ -19,7 +19,7 @@
 //   SW_GPU_TRACE=<file>   one line per record and command;  SW_GPU_TRACE_FRAME=<n>: only between presents n and n+1
 //   SW_GPU_VERIFY=1       what is counted as on the GPU of a buffer is compared with guest memory at each use (sent.js)
 //   SW_GPU_COUNTS=<ms>    an occlusion query is answered, with one sample a draw inside it, that long after its list ran
-//                         (every third list three times as long: they do not come in order); without it nothing is written (0).
+//                         (every third answer three times as long: they do not come in order); without it nothing is written (0).
 //                         A late list is sent in parts as the page's, where its targets change after PART_DRAWS draws: a
 //                         part's answers come that long after those of the part before, and the ring says how far (mark)
 import fs from 'node:fs'; import path from 'node:path';
@@ -204,7 +204,7 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
       default: break;
       }
     }
-    await answer(); if (late) ring.mark(8 + 4 * w.length);
+    await answer();   // (no mark at the list's end: the tail says that)
   }
   const writeFence = (fence, v) => { g.refresh(); g.dv.setBigUint64(fence + GPU.FENCE_VALUE, v, true); ring.bump(); };
   // ---- the explicit records ----

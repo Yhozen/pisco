@@ -32,8 +32,10 @@
 // it keeps SETTLED, a position like the tail, up to which everything the records ask of guest memory is there. It is
 // never past the record at the tail, and inside that record only in a GPU_EXECUTE_LATE list that the back end sends to
 // the GPU in parts: at the first word of one of the list's commands, once all that the commands before it ask is
-// there. So what a list asks early is there before its last part has run. It stays at most GPU_RING_BYTES behind the
-// tail, and at most GPU_ANSWERS_DUE segments of lists are owed at a time: the back end waits before it reads on. A back
+// there. So what a list asks early is there before its last part has run. It is at the record's end only when the tail
+// is, and it stays at such a place after the tail has left the record, until what the part from there asked is written:
+// behind the tail it need not be a record's beginning (compare it with a place; do not step records from it). It stays
+// at most GPU_RING_BYTES behind the tail, and at most GPU_ANSWERS_DUE segments of lists are owed at a time: the back end waits before it reads on. A back
 // end without it (SETTLES 0) has written it all when the tail moves.
 #define GPU_H_SETTLES 8
 #define GPU_H_SETTLED 9

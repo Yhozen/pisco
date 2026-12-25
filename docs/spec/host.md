@@ -118,10 +118,13 @@ and every wait for the ring to be empty, by that word.
 
 A host that sends such a list to the GPU in parts may move the word into the list's record while it reads it: to the
 first word of one of the list's commands, once everything the commands before it ask is written. What a list asks early
-is then there before its last part has run. The runtime asks for a query by the place after its `End`'s commands in
-its batch's record, and for a Map that only reads by the place after the last copy that used the buffer; any other use
-of the buffer since, and a Map that writes, wait for the whole record (since 2026-12-25; a host that keeps the word at
-the ends of records answers as before, and so does a module that asks only for those).
+is then there before its last part has run. The word is at the record's end only when the tail is. It stays at such a
+place after the tail has left the record, until what the part from there asked is written: behind the tail it need
+not be a record's beginning, so a reader compares it with a place and does not step records from it. The runtime asks
+for a query by the place after its `End`'s commands in its batch's record, and for a Map that only reads by the place
+after the last copy that used the buffer; an event query, any other use of the buffer since, and a Map that writes,
+wait for the whole record (since 2026-12-25; a host that keeps the word at the ends of records answers as before, and
+so does a module that asks only for those).
 
 These were added after version 0's words, and either side works with an older one: a host that does
 not know the bit has written the counts when the tail moves, and leaves `GPU_H_SETTLES` at 0, by which the runtime goes by
@@ -302,7 +305,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_GPU_CAPTURE_AT` | debug | with `SW_GPU_CAPTURE`: the frames after a session's `shot` of this name are captured, in place of `SW_GPU_CAPTURE_FROM`: a moment of a run whose count of presents is not the same twice (the host's clock) |
 | `SW_GPU_CAPTURE_FRAMES` | debug | with `SW_GPU_CAPTURE`: the frames captured (default 1) |
 | `SW_GPU_CAPTURE_FROM` | debug | with `SW_GPU_CAPTURE`: the presents before them (default 0); what makes and fills objects before is kept |
-| `SW_GPU_COUNTS` | debug | the null GPU back end answers occlusion queries, with one sample a draw inside them, this many milliseconds after their list ran (every third list three times as many), and writes what a `GPU_EXECUTE_LATE` list copies into a `GPU_RESOURCE_READ_LATE` buffer then too (another list's, Direct3D 12's into a read back heap, at once); without it they answer 0 |
+| `SW_GPU_COUNTS` | debug | the null GPU back end answers occlusion queries, with one sample a draw inside them, this many milliseconds after their list ran (every third answer three times as many; a `GPU_EXECUTE_LATE` list is answered in parts, where its targets change after 200 draws, each part that long after the part before), and writes what a `GPU_EXECUTE_LATE` list copies into a `GPU_RESOURCE_READ_LATE` buffer then too (another list's, Direct3D 12's into a read back heap, at once); without it they answer 0 |
 | `SW_GPU_DRAWS` | debug | `before`: Direct3D 9's and OpenGL's draws and the GPU ring's reader as they were before their rework, in the page and in Node ([rendering.md](../rendering.md#the-switch)) |
 | `SW_GPU_TRACE` | debug | the null GPU back end: every record |
 | `SW_GPU_TRACE_FRAME` | debug | the null GPU back end: the records of this frame |

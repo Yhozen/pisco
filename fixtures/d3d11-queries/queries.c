@@ -73,10 +73,17 @@ static UINT64 wait_count(ID3D11Query *q) { UINT64 v; HRESULT hr; while ((hr = as
 static void flush(void) { ID3D11DeviceContext_Flush(ctx); }
 // buffers of 24 bytes the program reads: copied into, there without waiting (D3D11_MAP_FLAG_DO_NOT_WAIT), their bytes
 static void copy_buffer(ID3D11Buffer *to, ID3D11Buffer *from) { ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)to, (ID3D11Resource *)from); }
-static int is_there(ID3D11Buffer *b) {
+// (1: there, with the bytes wanted; -1: there, with others; 0: not yet)
+static int is_there(ID3D11Buffer *b, const float *want) {
   D3D11_MAPPED_SUBRESOURCE m; HRESULT hr = ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)b, 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &m);
   if (hr == (HRESULT)0x887A000A) return 0;   // (DXGI_ERROR_WAS_STILL_DRAWING)
-  check(hr, "Map (DO_NOT_WAIT)"); ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)b, 0); return 1;
+  check(hr, "Map (DO_NOT_WAIT)"); int r = memcmp(m.pData, want, 24) ? -1 : 1; ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)b, 0); return r;
+}
+// a buffer the program writes: written without waiting, if the GPU is past its last use (0: it is not)
+static int write_now(ID3D11Buffer *b, const float *bytes) {
+  D3D11_MAPPED_SUBRESOURCE m; HRESULT hr = ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)b, 0, D3D11_MAP_WRITE, D3D11_MAP_FLAG_DO_NOT_WAIT, &m);
+  if (hr == (HRESULT)0x887A000A) return 0;
+  check(hr, "Map (WRITE, DO_NOT_WAIT)"); memcpy(m.pData, bytes, 24); ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)b, 0); return 1;
 }
 static int holds(ID3D11Buffer *b, const float *want) {
   D3D11_MAPPED_SUBRESOURCE m; check(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)b, 0, D3D11_MAP_READ, 0, &m), "Map");
@@ -182,23 +189,40 @@ int main(int argc, char **argv) {
   ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)copy, 0);
 
   // A batch sent in parts: what its first part asks, a count and a copy, is there with that part's answers, while the
-  // last part's are still due (a game asks for the counts of a frame's start at the start of its next frame). A buffer
-  // copied into in the first part and again in the last has the last copy's bytes, and not before they are there
-  static const float others[6] = {9, 8, 7, 6, 5, 4}; D3D11_SUBRESOURCE_DATA init2 = {others, 0, 0}; ID3D11Buffer *vb2, *copy2, *twice;
-  check(ID3D11Device_CreateBuffer(dev, &bd, &init2, &vb2), "CreateBuffer"); check(ID3D11Device_CreateBuffer(dev, &sb, 0, &copy2), "CreateBuffer"); check(ID3D11Device_CreateBuffer(dev, &sb, 0, &twice), "CreateBuffer");
-  ID3D11Query *first = make(D3D11_QUERY_OCCLUSION), *last = make(D3D11_QUERY_OCCLUSION); int ahead = 0; right = 0;
+  // last part's are still due (a game asks for the counts of a frame's start at the start of its next frame). A Map
+  // that waits for the first part's copy returns with that part. A buffer copied into in the first part and again in
+  // the last has the last copy's bytes, and not before they are there. An event ended in the first part is done with
+  // the whole batch, not with its part: a buffer used before it is then written without waiting.
+  // (The draw between the first two copies: the page sends the work up to a copy on its own, and the second copy,
+  // too close to the first for that, is then in a part of 351 draws.)
+  static const float others[6] = {9, 8, 7, 6, 5, 4}; D3D11_SUBRESOURCE_DATA init2 = {others, 0, 0}; ID3D11Buffer *vb2, *vb3, *copy2, *twice, *up;
+  check(ID3D11Device_CreateBuffer(dev, &bd, &init2, &vb2), "CreateBuffer"); check(ID3D11Device_CreateBuffer(dev, &bd, 0, &vb3), "CreateBuffer");
+  check(ID3D11Device_CreateBuffer(dev, &sb, 0, &copy2), "CreateBuffer"); check(ID3D11Device_CreateBuffer(dev, &sb, 0, &twice), "CreateBuffer");
+  D3D11_BUFFER_DESC ub = sb; ub.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE; check(ID3D11Device_CreateBuffer(dev, &ub, &init, &up), "CreateBuffer");
+  ID3D11Query *first = make(D3D11_QUERY_OCCLUSION), *last = make(D3D11_QUERY_OCCLUSION), *fence = make(D3D11_QUERY_EVENT); int ahead = 0; right = 0;
   for (int i = 0; i < 3; i++) {
-    const float *at_last = i % 2 ? all : others;
-    counted(first, 2 + i); copy_buffer(copy, vb); copy_buffer(twice, vb);
+    const float *at_first = i % 2 ? all : others, *at_last = i % 2 ? all : others; BOOL done = 0;
+    counted(first, 2 + i); copy_buffer(vb3, up); end(fence); copy_buffer(copy, i % 2 ? vb : vb2); draw(1); copy_buffer(twice, vb);
     draw(350); ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &rt2, 0); draw(400); ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &back, 0); draw(320);
     counted(last, 5 + i); copy_buffer(copy2, i % 2 ? vb : vb2); copy_buffer(twice, vb2); flush();
+    right += holds(copy, at_first); ahead += ask(last, &t[0], 8, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_FALSE;   // (the Map waited for its part only)
     while ((hr = ask(first, &v, 8, D3D11_ASYNC_GETDATA_DONOTFLUSH)) == S_FALSE) Sleep(0);
     check(hr, "GetData (the first part's)");
-    ahead += ask(last, &t[0], 8, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_FALSE; ahead += is_there(copy); ahead += !is_there(copy2); ahead += !is_there(twice);
-    right += v == (UINT64)(2 + i); right += wait_count(last) == (UINT64)(5 + i); right += holds(copy, all); right += holds(copy2, at_last); right += holds(twice, others);
+    ahead += ask(fence, &done, sizeof done, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_FALSE; ahead += ask(last, &t[0], 8, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_FALSE;
+    int c = is_there(copy, at_first), c2 = is_there(copy2, at_last), tw = is_there(twice, others);
+    ahead += c > 0; ahead += !c2; ahead += !tw; right += c >= 0 && c2 >= 0 && tw >= 0;   // (what is there has the bytes it should)
+    while ((hr = ask(fence, &done, sizeof done, 0)) == S_FALSE) Sleep(0);
+    check(hr, "GetData (the event's)"); right += done == 1 && write_now(up, at_first);
+    right += v == (UINT64)(2 + i); right += wait_count(last) == (UINT64)(5 + i); right += holds(copy, at_first); right += holds(copy2, at_last); right += holds(twice, others);
   }
-  printf("queries: a count and a copy in the first part of a batch sent in parts, and in its last, 3 times: %d of 15 right\n", right);
-  printf("queries: order: the first part's were there before the last part's: %d of 12\n", ahead);
+  // (an event in a first part that asks for nothing back: that part's answers are there at once, the event is not
+  // done while the back end still reads the batch, and the buffer used before it is written without waiting after it)
+  { BOOL done = 0; copy_buffer(vb3, up); end(fence);
+    draw(350); ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &rt2, 0); draw(400); ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &back, 0); draw(320); flush();
+    while ((hr = ask(fence, &done, sizeof done, D3D11_ASYNC_GETDATA_DONOTFLUSH)) == S_FALSE) Sleep(0);
+    check(hr, "GetData (the event's)"); right += done == 1 && write_now(up, all); }
+  printf("queries: a count, a copy and an event in the first part of a batch sent in parts, a count and copies in its last, 3 times, and an event alone: %d of 25 right\n", right);
+  printf("queries: order: the first part's were there before the last part's, the event not before them: %d of 18\n", ahead);
 
   // let go before the answer: their memory is the program's again two presents later, and no count is written there then
   for (int i = 0; i < MANY; i++) ID3D11Query_Release(many[i]);

@@ -353,7 +353,8 @@ there are zeros and are not compared.
   2026-12-21 an answer stopped counting a step before the ring stopped owing it, and a reader that read on in between
   (the null back end, once it read Direct3D 9's records with no promise) owed 17. A long list is sent to the GPU in
   parts, where its targets change (2026-12-20), and the ring says how far the parts' answers are written (2026-12-25).
-  An event is done then too. A timestamp is the
+  An event is done when its whole batch has run, as before: a program takes it as a fence and then writes the buffers
+  used before it without waiting, and a write goes by the batch. A timestamp is the
   GPU's time since 2026-12-24 ([below](#timestamps)). An occlusion query or predicate
   counts for real: `Begin` and `End` are Direct3D 12's `L_QUERY_BEGIN` / `L_QUERY_END` around the draws, and `End`
   resolves the count into a 16-byte buffer of the query's in guest memory. The back end keeps the counts across
