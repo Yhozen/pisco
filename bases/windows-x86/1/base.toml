@@ -41,6 +41,10 @@ system32 = 'WINDOWS\system32'
 description = "Direct3D 9 on the GPU ring's explicit records (WebGPU): the fixed-function pipeline; d3d9_sm.c translates vs/ps 1.1 to 2.x to WGSL, not yet drawn with"
 provides = ["d3d9.dll"]
 
+[libraries.ddraw]
+description = "DirectDraw 1 and 4 and Direct3D 6 on the d3d9 library's device: flipping chains and locked surfaces with the GPU's pixels read back, transformed vertices, two texture stages; no lights, no vertex buffers"
+provides = ["d3d9.dll", "ddraw.dll"]
+
 [libraries.dinput8]
 description = "DirectInput 8, and 7 (dinput.dll): the keyboard and the mouse from the host's input ring"
 provides = ["dinput8.dll", "dinput.dll"]
@@ -72,6 +76,8 @@ provides = ["galaxy.dll"]
 # ---- pisco's: each library's sources (they leave the core's)
 [impl.libraries.d3d9]
 sources = ["rt/windows-x86/d3d9*.c"]
+[impl.libraries.ddraw]
+sources = ["rt/windows-x86/directdraw.c", "rt/windows-x86/direct3d6.c", "rt/windows-x86/d3d9*.c"]
 [impl.libraries.dinput8]
 sources = ["rt/windows-x86/dinput8.c"]
 [impl.libraries.fmod3]

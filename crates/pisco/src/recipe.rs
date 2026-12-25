@@ -93,6 +93,8 @@ pub struct Recipe {
     /// [quirks] pool_work_first = <ms>: a call that gives work to the thread pool returns when the work's callback has
     /// returned, or after that much time (the Windows bases; rt/kernel32.c)
     pub pool_work_first: Option<u32>,
+    /// [quirks] one_processor = true: the app's code runs in one of its threads at a time (base/windows-x86; rt/process.c)
+    pub one_processor: bool,
     pub shaders: Option<Shaders>,
     /// [shaders] translate: the app's own shader bytecode (an engine's shader cache), by its place on the drive: each
     /// file, or every file below each folder, translated to WGSL when the image is built (docs/spec/recipe.md#shaders)
@@ -216,11 +218,11 @@ pub const STEAM_KEYS: &[&str] = &["app", "depot", "manifest", "path"];
 pub const BESIDE_KEYS: &[&str] = &["file", "size", "sha256"];
 pub const EXTRACT_KINDS: &[&str] = &["innosetup", "zip", "wise", "installshield-setup", "installshield", "file", "folder", "cab", "copy"];
 pub const DLL_CHOICES: &[&str] = &["native", "builtin"];
-pub const QUIRKS: &[&str] = &["heap_fill", "longest_frame", "pool_work_first", "vsync"];
+pub const QUIRKS: &[&str] = &["heap_fill", "longest_frame", "one_processor", "pool_work_first", "vsync"];
 impl Recipe {
     /// [quirks] as gen.rs's recipe_c reads it: the one place, for `pisco recipe --json` and for `pisco build`
     pub fn quirks_json(&self) -> serde_json::Value {
-        serde_json::json!({ "heap_fill": self.heap_fill, "longest_frame": self.longest_frame, "pool_work_first": self.pool_work_first, "vsync": self.vsync_forced.then_some("forced") })
+        serde_json::json!({ "heap_fill": self.heap_fill, "longest_frame": self.longest_frame, "one_processor": self.one_processor.then_some(true), "pool_work_first": self.pool_work_first, "vsync": self.vsync_forced.then_some("forced") })
     }
 }
 /// The CPU features a recipe may name (crates/pisco/src/gen.rs has their bits)
@@ -479,6 +481,15 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
                 if !platform.starts_with("windows-") { return Err(format!("{at}: [quirks] pool_work_first: for the Windows bases")); }
                 Some(v.as_integer().filter(|n| (1..=1000).contains(n)).ok_or(format!("{at}: quirks.pool_work_first: milliseconds, 1 to 1000"))? as u32)
             }
+        },
+        one_processor: match quirks.get("one_processor") {
+            None => false,
+            Some(v) if v.as_bool() == Some(true) => {
+                if platform != "windows-x86" { return Err(format!("{at}: [quirks] one_processor: for base/windows-x86")); }
+                if t.get("cpu").and_then(|c| c.get("processors")).and_then(|n| n.as_integer()).is_some_and(|n| n != 1) { return Err(format!("{at}: [quirks] one_processor: cpu.processors says there are more")); }
+                true
+            }
+            Some(_) => return Err(format!("{at}: quirks.one_processor: true (the app's threads take turns)")),
         },
         heap_fill: match quirks.get("heap_fill") {
             None => None,

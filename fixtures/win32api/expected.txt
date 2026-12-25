@@ -49,6 +49,7 @@ SHGetFolderPathA APPDATA: 0x00000000, there: 1
 GetFileAttributesExA of it: 1, a folder 1
 GetFileAttributesExA of nothing: 0 error 2
 FindFirstFileExA finds it by a pattern: 1, a folder 1
+FindFirstFileExA finds the program's own folder: 1, a folder 1
 GetDriveTypeW C: 3
 CLSIDFromString 0x00000000: 318079bf 3a48 a24d aa99...00
 CLSIDFromString of a word: 0x800401f3
@@ -178,3 +179,4 @@ GetGalaxyID: no id 1, the result's own address back 1
 GetCurrentGameLanguage: "english"
 a sign-in with no listener left: failures still 2
 after Shutdown: User 0
+code written over: 6 f, and again H A

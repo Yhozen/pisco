@@ -322,6 +322,9 @@ static u64 find_first(Cpu *c, const char *spec, u64 out) {
     collect(f, ".", 1, 0); collect(f, "..", 1, 0);
   }
   vfs_list(dir[0] ? dir : ".", collect, f);
+  // the folder an app is in is a mount: no listing of the folder above holds it, and an app may look for its own
+  // (Thief Gold does for each folder of its resource path)
+  if (!f->n && f->pattern[0] && !strpbrk(f->pattern, "*?:") && vfs_stat(spec, 0) == 2) collect(f, f->pattern, 1, 0);
   if (!f->n) { free(f->e); free(f); SET_LAST_ERROR(2); return INVALID; }
   // each file's own time (ezEngine's shader cache compares its sources' times with those it was built with)
   for (int i = 0; i < f->n; i++) if (!f->e[i].dir) { char full[1400]; snprintf(full, sizeof full, "%s%s", dir, f->e[i].name); f->e[i].time = vfs_time(full); }
