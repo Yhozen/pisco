@@ -5,7 +5,8 @@ Shadow Warrior's port it is on SDL 2: SDL's own DLL is lifted with the game, and
 sound and gamepad.
 
 **Where it is:** it starts, plays from its first screen through the intro into the game, saves and loads, in Node and in
-headless Chrome, and its pictures are Wine's at 14 checkpoints. Nobody has played it by hand on a real GPU yet.
+headless Chrome, and its pictures are Wine's at 14 checkpoints. Nobody has played it by hand yet: every run was by a
+script, without a real GPU or gamepad.
 
 ## Build
 
