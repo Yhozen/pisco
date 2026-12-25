@@ -124,8 +124,11 @@ export const texelSize = (register) => ({ kind: 'uavsize', space: 0, register, c
 
 // ---- typed buffers ----
 // What a typed buffer's view says, in the override tN_view or uN_view of the translation: its format (DXGI_FORMAT) in
-// the low 8 bits, then the bytes from the bound range's start to the view's first element (0 to 255: WebGPU binds at
-// multiples of 256), then the bytes of the range past the view's end (0 to 3: a range is whole words).
+// the low 8 bits, then its place: the bytes from the bound range's start to the view's first element (0 to 255: WebGPU
+// binds at multiples of 256), then the bytes of the range past the view's end (0 to 3: a range is whole words).
+// The place changes from draw to draw, and a value of an override is a pipeline of its own. So a shader with room for one
+// more uniform buffer has the places there (PLACES: `_places`, a word a typed buffer, in the order of `place` in
+// info.resources), and the override only says the format. Without room, and in one of a geometry shader's, it says both
 // DXGI_FORMAT: [class, bits of each component, order of the components in the element (default x y z w)]
 const TYPED = {
   2: ['float', [32, 32, 32, 32]], 6: ['float', [32, 32, 32]], 16: ['float', [32, 32]], 41: ['float', [32]], 10: ['half', [16, 16, 16, 16]], 34: ['half', [16, 16]], 54: ['half', [16]], 26: ['small', [11, 11, 10]],
@@ -232,6 +235,10 @@ export const typedView = (format, first = 0, tail = 0) => (format & 0xff) | (fir
 export const typedFault = (b, format, compute = false) => (!TYPED[format] ? 'a format that is not read here: its elements are zeros, and nothing is written'
   : !fits(format, b.texelClass) ? `a format of another type than the shader's (${{ f: 'float', u: 'uint', i: 'int' }[b.texelClass]}): its elements are zeros, and nothing is written`
   : b.written && bitsOf(format) < 32 && !compute ? 'elements smaller than 4 bytes: they are read, and nothing is written' : '');
+// Where the places are: at a binding of each stage's own, as the stages of a pipeline may share their groups
+export const PLACES = { group: 1, vertex: 480, compute: 480, pixel: 481 }, MAX_PLACES = 12;
+// a typed buffer's place in the shader: `& 0xffu` the first element's byte, `>> 8u` the bytes past the last
+const placeIn = (name, place) => (place === undefined ? `(${name}_view >> 8u)` : `_places[${place >> 2}].${'xyzw'[place & 3]}`);
 // The typed buffers of a compute shader that it writes and whose views have elements of less than 4 bytes, by the
 // overrides of its pipeline (constants: name to value): their names, which smallStores takes
 export const smallWritten = (info, constants) => info.resources.filter((b) => b.texel && b.written && TYPED[constants[b.texel] & 0xff] && bitsOf(constants[b.texel] & 0xff) < 32).map((b) => b.texel.replace('_view', ''));
@@ -239,8 +246,8 @@ export const smallWritten = (info, constants) => info.resources.filter((b) => b.
 // and a store puts its bits into the word as it is then (a loop, until no other thread wrote in between)
 export function smallStores(code, info, names) {
   for (const name of names) {
-    const cls = info.resources.find((b) => b.texel === `${name}_view`).texelClass, old = (f) => new RegExp(`^fn ${name}_${f}\\([^]*?^}\\n`, 'm');
-    const made = typedFunctions({ name, cls, atomic: true, small: true }, [`${name}_store(`, ...(old('load').test(code) ? [`${name}_load(`] : [])], {}).join('\n') + '\n';
+    const { texelClass: cls, place } = info.resources.find((b) => b.texel === `${name}_view`), old = (f) => new RegExp(`^fn ${name}_${f}\\([^]*?^}\\n`, 'm');
+    const made = typedFunctions({ name, cls, atomic: true, small: true, res: { place } }, [`${name}_store(`, ...(old('load').test(code) ? [`${name}_load(`] : [])], {}).join('\n') + '\n';
     code = code.replace(old('len'), '').replace(old('load'), '').replace(old('store'), () => made).replace(new RegExp(`(var<storage, read_write> ${name}: )array<u32>;`), '$1array<atomic<u32>>;');
   }
   return code;
@@ -266,18 +273,19 @@ function elementOf(f, cls, word, from = '') {
 }
 // WGSL for one: its length, and its load and store where the program has them. An element past the view's end reads as
 // zeros in the components its format has, and is not written; a component the format lacks reads as 0, the fourth as 1
-function typedFunctions({ name, cls, atomic, small = false }, body, used) {
+function typedFunctions({ name, cls, atomic, small = false, res }, body, used) {
+  const place = placeIn(name, res.place);
   const has = (f) => body.some((l) => l.includes(`${name}_${f}(`)), out = [], mine = Object.keys(TYPED).filter((f) => fits(f, cls));
   if (!has('load') && !has('store') && !has('len')) return out;
   const sizes = new Map(); for (const f of mine) sizes.set(bitsOf(f), [...(sizes.get(bitsOf(f)) ?? []), `${f}u`]);
   out.push(`fn ${name}_len() -> u32 {`, '  var size = 4u;', `  switch ${name}_view & 0xffu {`, ...[...sizes].filter(([b]) => b !== 32).map(([b, fs]) => `    case ${fs.join(', ')}: { size = ${b / 8}u; }`), '    default: {}', '  }',
-    `  return (arrayLength(&${name}) * 4u - ((${name}_view >> 8u) & 0xffu) - (${name}_view >> 16u)) / size;`, '}');
+    `  return (arrayLength(&${name}) * 4u - (${place} & 0xffu) - (${place} >> 8u)) / size;`, '}');
   if (has('load')) {
     const lines = mine.map((f) => {
       const eb = bitsOf(f);
       return `    case ${f}u: { ${eb < 32 ? `let b = (i * ${eb / 8}u + o) * 8u;` : `let w = i * ${eb / 32}u + (o >> 2u);`} return ${elementAt(name, f, cls, atomic)}; }`;
     });
-    out.push(`fn ${name}_load(i: u32) -> vec4<u32> {`, `  let ok = i < ${name}_len();`, `  let o = (${name}_view >> 8u) & 0xffu;`, `  switch ${name}_view & 0xffu {`, ...lines, '    default: { return vec4<u32>(0u); }', '  }', '}');
+    out.push(`fn ${name}_load(i: u32) -> vec4<u32> {`, `  let ok = i < ${name}_len();`, `  let o = ${place} & 0xffu;`, `  switch ${name}_view & 0xffu {`, ...lines, '    default: { return vec4<u32>(0u); }', '  }', '}');
   }
   if (has('store')) {
     const lines = mine.filter((f) => small || bitsOf(f) >= 32).map((f) => {
@@ -291,11 +299,11 @@ function typedFunctions({ name, cls, atomic, small = false }, body, used) {
           : c === 'unorm' ? `u32(_sat1(${fl}) * ${2 ** b - 1}.0f + 0.5f)` : `(bitcast<u32>(i32(round(clamp(${fl}, -1.0f, 1.0f) * ${2 ** (b - 1) - 1}.0f))) & ${mask})`;
         (words[at >> 5] ??= []).push(at & 31 ? `(${u} << ${at & 31}u)` : u);
       }
-      if (eb < 32) return `    case ${f}u: { let b = (i * ${eb / 8}u + ((${name}_view >> 8u) & 0xffu)) * 8u; let e = ${words[0].join(' | ')}; var was = atomicLoad(&${name}[b >> 5u]); loop { let r = atomicCompareExchangeWeak(&${name}[b >> 5u], was, insertBits(was, e, b & 31u, ${eb}u)); if (r.exchanged) { break; } was = r.old_value; } }`;
+      if (eb < 32) return `    case ${f}u: { let b = (i * ${eb / 8}u + (${place} & 0xffu)) * 8u; let e = ${words[0].join(' | ')}; var was = atomicLoad(&${name}[b >> 5u]); loop { let r = atomicCompareExchangeWeak(&${name}[b >> 5u], was, insertBits(was, e, b & 31u, ${eb}u)); if (r.exchanged) { break; } was = r.old_value; } }`;
       const put = (k, e) => (atomic ? `atomicStore(&${name}[w + ${k}u], ${e});` : `${name}[w + ${k}u] = ${e};`);
       return `    case ${f}u: { let w = i * ${words.length}u + o; ${words.map((e, k) => put(k, e.join(' | '))).join(' ')} }`;
     });
-    out.push(`fn ${name}_store(i: u32, v: vec4<u32>) {`, `  if (i >= ${name}_len()) { return; }`, `  let o = (${name}_view >> 10u) & 0x3fu;`, `  switch ${name}_view & 0xffu {`, ...lines, '    default: {}', '  }', '}');
+    out.push(`fn ${name}_store(i: u32, v: vec4<u32>) {`, `  if (i >= ${name}_len()) { return; }`, `  let o = (${place} >> 2u) & 0x3fu;`, `  switch ${name}_view & 0xffu {`, ...lines, '    default: {}', '  }', '}');
   }
   return out;
 }
@@ -609,10 +617,14 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
   const head = [], body = [];
   // a typed buffer (Buffer<float>, RWBuffer<uint4>): its view's format and place are an override (typedView), which the
   // back end sets from the view bound; its elements are read and written by functions made for the declared class
-  const typed = [];
+  // (inPlaces: whether there is a uniform buffer left for where the views begin, beside those that may still come: a
+  // texture that is written may become words, which have one for their size (texelWords), and a structured or raw buffer
+  // that is written or asked for its size may have one (viewsAnywhere). And whether they are few enough for it)
+  const typed = [], isTyped = (d) => d.dim === 1, others = Object.values(decl.u).filter((d) => !isTyped(d)).length + Object.entries(decl.t).filter(([r, d]) => (d.dim === 11 || d.dim === 12) && sized.has(+r)).length;
+  const inPlaces = !inner && !joined && Object.keys(decl.cb).length + others < MAX_UNIFORM && [...Object.values(decl.t), ...Object.values(decl.u)].filter(isTyped).length <= MAX_PLACES;
   const typedBuffer = (name, d) => {
     const cls = d.ty === 'i' ? 'i' : d.ty === 'u' ? 'u' : 'f', view = { f: 2, u: 3, i: 4 }[cls] + (name[0] === 'u' ? 39 : 0);
-    Object.assign(info.resources.at(-1), { texel: `${name}_view`, texelClass: cls, texelDefault: view, ...(name[0] === 'u' ? { written: false } : {}) });
+    Object.assign(info.resources.at(-1), { texel: `${name}_view`, texelClass: cls, texelDefault: view, ...(name[0] === 'u' ? { written: false } : {}), ...(inPlaces ? { place: typed.length } : {}) });
     head.push(`override ${name}_view: u32 = ${view}u;`);
     typed.push({ name, cls, atomic: d.atomic, res: info.resources.at(-1) });
     notes.add(`${name}: a typed buffer, its elements by the view's format (the override ${name}_view)`);
@@ -664,6 +676,11 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
       continue;
     }
     bind('uav', +r, 3, KIND[d.dim]); if (uavRead.has(+r)) info.resources.at(-1).loads = true; if (d.dim === 1) typedBuffer(`u${r}`, d);
+  }
+  if (inPlaces && typed.length) {
+    const binding = PLACES[stage], rows = Math.ceil(typed.length / 4);
+    head.push(`@group(${PLACES.group}) @binding(${binding}) var<uniform> _places: array<vec4<u32>, ${rows}>;`);
+    info.resources.push({ kind: 'places', space: 0, register: 0, count: 1, resourceKind: 0, group: PLACES.group, binding });
   }
   for (const [r, d] of Object.entries(decl.g)) { const a = atomicRes.has(`31/${r}`); d.atomic = a; head.push(`var<workgroup> g${r}: array<${a ? 'atomic<u32>' : 'u32'}, ${Math.max(1, d.words)}>;`); }
   // the immediate constant buffer, and an array that holds constants: a constant of the module, not a variable, which a
@@ -1071,7 +1088,7 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
       }
       default:
         if (opc >= 0xa9 && opc <= 0xbd) { // atomics
-          const imm = opc >= 0xb4, dst = imm ? ops[0] : null, r = ops[imm ? 1 : 0], b = bufOf(r), tb = b.d.dim === 1 && b.name[0] === 'u', ti = tb ? `q${tmp++}` : '', a = tb ? `${ti} + ((${b.name}_view >> 10u) & 0x3fu)` : atomicAddr(b, ops[imm ? 2 : 1]);
+          const imm = opc >= 0xb4, dst = imm ? ops[0] : null, r = ops[imm ? 1 : 0], b = bufOf(r), tb = b.d.dim === 1 && b.name[0] === 'u', ti = tb ? `q${tmp++}` : '', a = tb ? `${ti} + ((${placeIn(b.name, typed.find((x) => x.name === b.name).res.place)} >> 2u) & 0x3fu)` : atomicAddr(b, ops[imm ? 2 : 1]);
           // (a typed buffer's: an element past the view's end is left alone)
           if (tb) { emit(`{ let ${ti} = ${atomicAddr(b, ops[imm ? 2 : 1])}; if (${ti} < ${b.name}_len()) {`); depth++; }
           const done = () => { if (tb) { depth--; emit('} }'); } };

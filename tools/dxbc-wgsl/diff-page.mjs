@@ -78,6 +78,7 @@ function resources(dev, code, prog, r, opts) {
       bind[2].push({ binding: reg, resource: dev.createSampler(d) });
       ref.samp[reg] = { address: [d.addressModeU, d.addressModeV, d.addressModeW].map((a) => ({ 'clamp-to-edge': 'clamp', repeat: 'wrap', 'mirror-repeat': 'mirror' }[a])), compare: d.compare || null };
     } else if (+g === 1 && type === 'array<u32>') buffer(1, reg, name, prog.srv[reg] || {}, GPUBufferUsage.STORAGE);
+    else if (name === '_places') { const b = dev.createBuffer({ size: 16 * /, (\d+)>/.exec(type)[1], usage: GPUBufferUsage.UNIFORM }); made.push(b); bind[1].push({ binding: reg, resource: { buffer: b } }); }   // (where the typed buffers' views begin: zeros, as the reference reads them)
     else if (+g === 1 && space === '<uniform>') buffer(1, reg, name, prog.srv[reg] || {}, GPUBufferUsage.UNIFORM, 16 * /, (\d+)>/.exec(type)[1]);
     else if (+g === 1 && prog.srv[reg]) buffer(1, reg, name, prog.srv[reg], 0, 0, true);
     else if (+g === 1) {

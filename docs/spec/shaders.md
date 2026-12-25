@@ -30,7 +30,7 @@ this page's.
 - A translation is named by its shader only, so an image keeps the WGSL of the translator that built it until it is
   built again.
 - Its JSON (`<digest>.json`) has `stage`, `resources` (each one's `kind`, `space`, `register`, `count`,
-  `resourceKind`, `group`, `binding`; a storage texture's also `format`, below; a typed buffer's also `texel`, `texelClass`, `texelDefault` and `written`, below; that of a buffer, or of a texture with atomics, which the shader both writes and loads from also `loads`, [below](#a-buffer-a-draws-shader-writes)), `inputs`, `outputs` (a vertex shader's; a pixel shader's are the targets it
+  `resourceKind`, `group`, `binding`; a storage texture's also `format`, below; a typed buffer's also `texel`, `texelClass`, `texelDefault`, `written` and `place`, below; that of a buffer, or of a texture with atomics, which the shader both writes and loads from also `loads`, [below](#a-buffer-a-draws-shader-writes)), `inputs`, `outputs` (a vertex shader's; a pixel shader's are the targets it
   writes, each its `location`: a target it has none for is not written), a pixel shader's `varyings` (with their
   `interpolation`), a compute shader's `workgroup`, `clipDistances` (below), a vertex shader's `layer` ([below](#a-layer-of-the-target)), a pair's `points` or `primitives` ([below](#a-geometry-shader-of-points)), a pixel shader's `once` ([below](#a-draw-without-a-target)) and `notes`: what was approximated, in
   words.
@@ -487,20 +487,29 @@ none does. `tests/run.sh d3d11targetless d3d11targetlessgfx` checks this section
 
 A typed buffer (`Buffer<float>`, `RWBuffer<uint4>`) says in the shader only whether its elements are floats or
 integers. What an element is, where the first one is and how many there are is the view's, which the shader does not
-have. So a translation takes the view as a pipeline override, one for each typed buffer: `t<n>_view` or `u<n>_view`,
-a `u32`:
+have. So a translation takes the view's format (`DXGI_FORMAT`) as a pipeline override, one for each typed buffer:
+`t<n>_view` or `u<n>_view`, a `u32`. The place of the elements it takes from a uniform, a word for each typed buffer:
 
 | Bits | |
 |---|---|
-| 0 to 7 | the view's format (`DXGI_FORMAT`) |
-| 8 to 15 | the bytes from the start of the range the host binds to the view's first element (0 to 255) |
-| 16 to 17 | the bytes of that range past the view's last element (0 to 3) |
+| 0 to 7 | the bytes from the start of the range the host binds to the view's first element (0 to 255) |
+| 8 to 9 | the bytes of that range past the view's last element (0 to 3) |
+
+- The uniform is `_places`, an array of `vec4<u32>`, the resource of kind `places` in the JSON, at group 1, binding 480
+  (481 in a pixel shader: stages may share their groups). A typed buffer's `place` is the number of its word.
+- The place is not in the override because a pipeline is compiled for each value of one, and an app that keeps many
+  arrays in one buffer has a view at another place for each draw. (Until 2026-12-25 it was: in Gothic 1 Remake 1,277 of
+  1,624 pipelines had overrides, and were 898 without the places.)
+- A stage without room for one more uniform buffer (it has 12, and one is kept for each texture it writes and for each
+  structured or raw buffer it writes or asks for its size, [below](#structured-and-raw-buffers-that-start-anywhere)), one
+  with more than 12 typed buffers, and a shader joined to a geometry shader have no such uniform and no `place`: the word is in the override, from bit 8 on. So it is
+  in a translation of before.
 
 - The JSON names it (`"texel": "t1_view"`) with the shader's class (`texelClass`: `f`, `u` or `i`), the value it has
   when a host does not set it (`texelDefault`: four words an element for a `t`, one for a `u`) and, for a `u`, whether
   the shader stores to it (`written`). A translation without `texel` reads four words and one, whatever the view.
-- A host binds the view's range from a multiple of 256 bytes, in whole words, and sets the override. It leaves out
-  one that has its default value, so the key of a pipeline (below) is the same as without typed buffers. An override
+- A host binds the view's range from a multiple of 256 bytes, in whole words, and sets the uniform and the override. It
+  leaves out an override that has its default value, so the key of a pipeline (below) is the same as without typed buffers. An override
   that is set is in the key, in its stage's `constants`.
 - An element past the view's last reads as 0 in the components its format has; a component the format lacks reads as 0,
   the fourth as 1. A store or an atomic there does nothing. `bufinfo` gives the view's count.
