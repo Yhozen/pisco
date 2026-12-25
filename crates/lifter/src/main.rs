@@ -66,7 +66,8 @@ struct Image {
     ordered: BTreeSet<u64>,
     /// a PS5 app (ps5.rs): imports from the system's libraries by NID, relocations whose values the image keeps
     ps5: bool,
-    /// in a merged view of a 32-bit app: the images (base, end) that are not where they were linked (pointer_at)
+    /// in a merged view of a 32-bit app: the images (base, end) that are not where they were linked and list their
+    /// relocations (pointer_at)
     moved: Vec<(u64, u64)>,
     /// a PS5 app: the value each relocation (`relocs`, in the same order) makes, at the image's base
     reloc_values: Vec<u64>,
@@ -269,10 +270,11 @@ impl Image {
         img.seeds.dedup();
         Ok(img)
     }
-    /// The word at `at` may be the pointer `t`. One into an image that was moved was relocated with it, or it would
-    /// still hold the address the image was linked at; any other word there is a number that looks like an address. DLLs
-    /// moved to low addresses need it: beside an exe at 0x400000, UTF-16 text and tables of small numbers do (SDL2.dll at
-    /// 0x800000: 46 false entries, and five functions lost because such an entry one byte before them read over them).
+    /// The word at `at` (in data, or the immediate of a push or mov) may be the pointer `t`. One into an image that was
+    /// moved was relocated with it, or it would still hold the address the image was linked at; any other word there is
+    /// a number that looks like an address. Images moved to low addresses need it: tables of small numbers hold such
+    /// words, and at 0x410000 to 0x7affff so does UTF-16 text (SDL2.dll moved to 0x800000: 46 false entries, and five
+    /// functions lost because such an entry one byte before them read over them).
     fn pointer_at(&self, at: u64, t: u64) -> bool {
         !self.moved.iter().any(|&(b, e)| t >= b && t < e) || self.relocated(at)
     }
@@ -5512,28 +5514,34 @@ mod tests {
         let (func, _, _) = decode_func(&img, f, &BTreeSet::from([f]));
         func.tables.get(&(f + jmp)).map(|t| t.iter().map(|a| a - f).collect())
     }
-    /// In a DLL that was moved, only a relocated word is a pointer: `and eax,7; jmp [eax*4+T]` with a table of two cases
-    /// (`mov eax,10; ret` and `mov eax,11; ret`) and, behind it, six words that look like addresses of its code; then
-    /// `push` of a function's address and of a number in the same range
+    /// Into a DLL that was moved, only a relocated immediate is a pointer: `push` of a function's address, and of a
+    /// number in the same range
     #[test]
-    fn a_word_that_was_not_relocated_is_no_pointer_into_a_moved_dll() {
-        let base = 0x60_0000u64;
-        let f = base + 0x1000;
-        let mut text = hex("83e007ff248580106000b80a000000c3b80b000000c3");
-        text.resize(0x40, 0xcc);
-        text.extend(hex("6850106000680c106000c3"));   // at 0x1040: push 0x601050; push 0x60100c; ret
-        text.resize(0x80, 0xcc);
-        for v in [0x60_100au32, 0x60_1010, 0x60_1001, 0x60_1002, 0x60_1004, 0x60_1005, 0x60_1006, 0x60_1007] { text.extend(v.to_le_bytes()); }
-        text.resize(0x100, 0xcc);
-        let mut img = Image { bits: 32, ..image64(base, text, 0x100, 0x80, BTreeMap::new(), BTreeMap::new()) };
-        let cases = |img: &Image| decode_func(img, f, &BTreeSet::from([f])).0.tables.get(&(f + 3)).map(|t| t.iter().map(|a| a - f).collect::<BTreeSet<u64>>());
-        let pushed = |img: &Image| decode_func(img, f + 0x40, &BTreeSet::from([f + 0x40])).2;
-        assert_eq!(cases(&img).map(|t| t.len()), Some(8));
-        assert_eq!(pushed(&img), BTreeSet::from([f + 0x0c, f + 0x50]));
-        img.moved = vec![(base, base + 0x2000)];
-        img.relocs = vec![f + 6, f + 0x41, f + 0x80, f + 0x84];
-        assert_eq!(cases(&img), Some(BTreeSet::from([0x0a, 0x10])));
-        assert_eq!(pushed(&img), BTreeSet::from([f + 0x50]));
+    fn an_immediate_that_was_not_relocated_is_no_pointer_into_a_moved_dll() {
+        let f = 0x40_1000u64;
+        let mut text = hex("6820104000680c104000c3");   // push 0x401020; push 0x40100c; ret
+        text.resize(0x20, 0xcc); text.push(0xc3);
+        let mut img = image32(text, vec![f + 1]);
+        let pushed = |img: &Image| decode_func(img, f, &BTreeSet::from([f])).2;
+        assert_eq!(pushed(&img), BTreeSet::from([f + 0x0c, f + 0x20]), "a DLL that stays where it was linked");
+        img.moved = vec![(img.base, img.base + img.size)];
+        assert_eq!(pushed(&img), BTreeSet::from([f + 0x20]));
+    }
+    /// The same for the words of a data section, as in SDL2.dll: a function that only a pointer names, and a number
+    /// that is the address one byte before it, where the last 0 of the padding reads over its first two instructions
+    #[test]
+    fn a_number_in_data_does_not_hide_a_function_of_a_moved_dll() {
+        let f = 0x40_1000u64;
+        let mut text = hex("c3"); text.resize(0x19, 0xcc);
+        // lea esi,[esi+0]; then the function: push edi; push esi; mov eax,5; pop esi; pop edi; ret
+        text.extend(hex("8db426000000005756b8050000005e5fc3"));
+        let mut img = image32(text, vec![f + 0x800]);
+        let data: Vec<u8> = [0x40_1020u32, 0x40_101f].iter().flat_map(|v| v.to_le_bytes()).collect();
+        img.sections.push((f + 0x800, data, 8));
+        let soft = |img: &Image| discover32(img, &BTreeSet::from([f]), &BTreeSet::new()).soft;
+        assert_eq!(soft(&img), BTreeSet::from([f + 0x1f]), "a DLL that stays where it was linked");
+        img.moved = vec![(img.base, img.base + img.size)];
+        assert_eq!(soft(&img), BTreeSet::from([f + 0x20]));
     }
     /// Functions 16 bytes apart spread over the files about evenly: 160,000 of them over 160 files, 1,000 each on average
     #[test]

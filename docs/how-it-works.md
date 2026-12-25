@@ -122,8 +122,9 @@ Imports of a Windows or console app that nothing implements become stubs that lo
     once. How to see one: [hosts.md](hosts.md#a-thread-that-never-ends-its-wait). `fixtures/polls` runs three waits
     (`tests/run.sh polls`).
 - **32-bit apps**: the same lifter in a 32-bit mode. Without an exception table, functions come from the
-  entry point and call targets, then from code addresses in data and immediates; `jmp [reg*4+table]`
-  switches are recovered; x87 keeps its control word (rounding, 24-bit precision). The runtime is built for
+  entry point and call targets, then from code addresses in data and immediates (into an image that was moved, only
+  those its relocations name: another word there is a number); `jmp [reg*4+table]` switches are recovered;
+  x87 keeps its control word (rounding, 24-bit precision). The runtime is built for
   the guest's width (stdcall arguments on the stack, the TEB on `fs`). MMX has eight registers of its own,
   SSE's and SSSE3's instructions on them too; 3DNow is not lifted. The recipe gives an app its virtual CPU's
   features, so an old app can be kept on its x87 paths.
