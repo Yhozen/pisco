@@ -1247,6 +1247,8 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
     kept.hold(stages);
     e.promise = device.createRenderPipelineAsync(desc).finally(() => kept.release(stages)).then((pl) => {
       pl.own = own; pl.eleven = eleven; pl.depthWrites = !!desc.depthStencil?.depthWriteEnabled;
+      // (whether it reads the pass's blend constant and its stencil reference: a draw sets those it reads, drawInPass)
+      pl.blendsConstant = !!desc.fragment?.targets?.some((t) => t?.blend && [t.blend.color, t.blend.alpha].some((c) => /constant/.test(`${c.srcFactor} ${c.dstFactor}`))); pl.stencils = !!desc.depthStencil?.stencilFront;
       pl.stages = stages; pl.visibility = stages.length > 1 ? [1, 5] : [1]; pl.vertexBuffers = desc.vertex.buffers.length; pl.numbers = stages[0].numbers; pl.points = stages[0].info.points ?? 0;   // (D3D12_SHADER_VISIBILITY: vertex, pixel)
       pl.steps = desc.vertex.buffers.map((b) => (!b.attributes.length ? 0 : b.stepMode === 'instance' ? 2 : 1));   // (a slot's data: none read, a vertex's, an instance's)
       // (the slot of the pass's layer, -1 for a shader that chooses none: no buffer of the app's goes there)
@@ -1675,7 +1677,6 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
       pass = enc.beginRenderPass(passOf(colors, depth)); passKey = key; passRts = st.rts; passDsv = st.dsv; passLayer = layer;
       const sz = any.r; passSize = [Math.max(1, sz.width >> any.mip), Math.max(1, sz.height >> any.mip)];
       passFormats = formatsOf(colors); passDepth = depth?.f ?? null; passSamples = any.r.samples || 1;
-      pass.setBlendConstant(st.blend); pass.setStencilReference(st.stencil);
       return true;
     };
     // The pass of draws with neither a colour target nor a depth buffer. Direct3D runs such a draw, over its viewport, for
@@ -1700,7 +1701,6 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
       const most = device.limits.maxTextureDimension2D, w = Math.min(most, Math.ceil(bare.w / 128) * 128), h = Math.min(most, Math.ceil(bare.h / 128) * 128);
       const desc = { label: 'no target', colorAttachments: [{ view: bareTexture(w, h, bare.n, temps), loadOp: 'clear', clearValue: [0, 0, 0, 0], storeOp: 'discard' }] }; if (qs) desc.occlusionQuerySet = qs;
       pass = enc.beginRenderPass(desc); stats.bare.passes++; passKey = 'none'; passRts = st.rts; passDsv = st.dsv; passLayer = 0; passSize = [w, h];
-      pass.setBlendConstant(st.blend); pass.setStencilReference(st.stencil);
       return true;
     };
     // a pass into these targets, with the clears they wait for, which it makes
@@ -2290,7 +2290,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
     // What the pass has set (WebGPU keeps it for the pass): a draw sets only what differs from it. vkQuake's frame is
     // about 110 draws, and each set its pipeline, groups, vertex buffers, viewport and scissor again.
     let bound = { pass: null }; const setOff = new Uint32Array(64);   // (setOff: drawWith's)
-    const boundOf = () => (bound.pass === pass ? bound : (bound = { pass, pl: null, bg: [], vb: [], ib: null, ibFormat: '', ibOff: 0, ibSize: 0, vp: null, sc: null }));
+    const boundOf = () => (bound.pass === pass ? bound : (bound = { pass, pl: null, bg: [], vb: [], ib: null, ibFormat: '', ibOff: 0, ibSize: 0, vp: null, sc: null, blend: null, stencil: null }));
     const same = (a, b) => { if (!a || a.length !== b.length) return false; for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; return true; };
     const passState = stats.passState ??= { set: 0, kept: 0 };
     const kept = (did) => { if (did) passState.set++; else passState.kept++; return did; };
@@ -2561,6 +2561,8 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
     const drawInPass = (p, pl, bgs, indexed, args, ib, indirect, layer, n) => {
       const bd = boundOf();
       if (kept(bd.pl !== pl)) { pass.setPipeline(pl); bd.pl = pl; }
+      if (pl.blendsConstant && bd.blend !== st.blend) { pass.setBlendConstant(st.blend); bd.blend = st.blend; }
+      if (pl.stencils && bd.stencil !== st.stencil) { pass.setStencilReference(st.stencil); bd.stencil = st.stencil; }
       // (an indexed loop: for-of with a destructured pair was 1.9 % of vkdraws' page)
       const c = bgs.cbs;
       if (c) {   // (their group is set again when it, or a place in it, is not the one the pass has: setOff)
@@ -3006,10 +3008,10 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
       }
       if (op === L_BLEND_FACTOR) {
         const b = st.blend;
-        if (f32[i + 1] !== b[0] || f32[i + 2] !== b[1] || f32[i + 3] !== b[2] || f32[i + 4] !== b[3]) { st.blend = [f32[i + 1], f32[i + 2], f32[i + 3], f32[i + 4]]; if (pass) pass.setBlendConstant(st.blend); }
+        if (f32[i + 1] !== b[0] || f32[i + 2] !== b[1] || f32[i + 3] !== b[2] || f32[i + 4] !== b[3]) { st.blend = [f32[i + 1], f32[i + 2], f32[i + 3], f32[i + 4]]; }
         replay -= 1 + len; i += 1 + len; continue;
       }
-      if (op === L_STENCIL_REF) { if (w[i + 1] !== st.stencil) { st.stencil = w[i + 1]; if (pass) pass.setStencilReference(w[i + 1]); } replay -= 1 + len; i += 1 + len; continue; }
+      if (op === L_STENCIL_REF) { st.stencil = w[i + 1]; replay -= 1 + len; i += 1 + len; continue; }
       if (op === L_SCISSORS) { if (w[i + 1]) st.sc = [w32[i + 2], w32[i + 3], w32[i + 4], w32[i + 5]]; replay -= 1 + len; i += 1 + len; continue; }
       if (op === L_VIEWPORTS) { if (w[i + 1]) st.vp = [f32[i + 2], f32[i + 3], f32[i + 4], f32[i + 5], f32[i + 6], f32[i + 7]]; replay -= 1 + len; i += 1 + len; continue; }
       if (op === L_DRAW || op === L_DRAW_INDEXED) {   // (the next most frequent: no view made either)

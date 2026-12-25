@@ -9,3 +9,4 @@ The page's thread turns what a Direct3D game draws into WebGPU's calls. A progra
   With 200 buffers made and released in a frame, among 3,000, the thread took 22.0 ms a frame and takes 16.4.
 - A target's view and its place in a pass are made once and kept with the texture, not made for each pass: 11.5 ms a frame,
   now 10.8.
+- The blend constant and the stencil reference are set for a draw that reads them, not at the start of every pass: 10.6 ms.

@@ -57,6 +57,8 @@
 // 3. Blending. WebGPU blends into 32-bit float targets only with its feature float32-blendable; Direct3D 11 always.
 //    R32_FLOAT, R16_FLOAT, R32G32_FLOAT and R32G32B32A32_FLOAT targets are cleared to (0.25, 0.5, 0.75, 1) and
 //    (0.5, 0.25, 0.125, 0.5) is added (ONE + ONE): (0.75, 0.75, 0.875, 1.5), as many channels as the format has.
+//    Blend factors (blend_factors, once, before the frames): green times the factor, of 0.2 and then of 0.6 in one pass that
+//    a draw without blending began, and of the same 0.6 in the next pass: 51, 153, 153.
 // 4. Another thread. Direct3D 11's objects may be let go on any thread; the immediate context's words are the drawing
 //    thread's. While a second thread makes a buffer and lets go of it, over and over, 2,000 draws each add 1 to a
 //    1 x 1 R16_FLOAT target (ONE + ONE: every sum to 2,048 is exact in 16 bits), each with another pipeline state
@@ -285,6 +287,19 @@ static void half_clears(void) {
   }
   ID3D11DeviceContext_OMSetDepthStencilState(ctx, 0, 0);
 }
+static void blend_factors(void) {
+  static const float black[4] = {0, 0, 0, 1}, f[2][4] = {{0.2f, 0.2f, 0.2f, 0.2f}, {0.6f, 0.6f, 0.6f, 0.6f}}; unsigned char b[2][2][4];
+  D3D11_BLEND_DESC d = {0}; d.RenderTarget[0].BlendEnable = TRUE; d.RenderTarget[0].SrcBlend = d.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_BLEND_FACTOR; d.RenderTarget[0].DestBlend = d.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ZERO;
+  d.RenderTarget[0].BlendOp = d.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD; d.RenderTarget[0].RenderTargetWriteMask = 15; ID3D11BlendState *factor; check(ID3D11Device_CreateBlendState(dev, &d, &factor), "CreateBlendState (a factor)");
+  ID3D11Texture2D *t[2]; ID3D11RenderTargetView *rtv[2]; for (int i = 0; i < 2; i++) { t[i] = texture(4, 4, DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_BIND_RENDER_TARGET); rtv[i] = rtv_of(t[i], DXGI_FORMAT_R8G8B8A8_UNORM); ID3D11DeviceContext_ClearRenderTargetView(ctx, rtv[i], black); }
+  viewport_at(0, 0, 4, 4); ID3D11DeviceContext_PSSetShader(ctx, green, 0, 0);
+  ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &rtv[0], 0); ID3D11DeviceContext_OMSetBlendState(ctx, 0, 0, ~0u); draw(Q_RIGHT_LO);   // (a draw that blends with nothing begins the pass)
+  ID3D11DeviceContext_OMSetBlendState(ctx, factor, f[0], ~0u); draw(Q_CASE); ID3D11DeviceContext_OMSetBlendState(ctx, factor, f[1], ~0u); draw(Q_RIGHT_LO);
+  ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &rtv[1], 0); draw(Q_CASE);   // (another pass, the factor as it was)
+  ID3D11DeviceContext_OMSetBlendState(ctx, 0, 0, ~0u);
+  for (int i = 0; i < 2; i++) for (int side = 0; side < 2; side++) read_texel(t[i], side ? 3 : 0, 1, b[i][side], 4);
+  printf("draws: gpu blend factors: 0.2 and 0.6 in one pass: %u, %u; 0.6 in the next: %u, %u\n", b[0][0][1], b[0][1][1], b[1][0][1], b[1][1][1]);
+}
 static void five_targets(ID3D11PixelShader *ps) {
   ID3D11Texture2D *t[5]; ID3D11RenderTargetView *rtv[5]; static const float none[4] = {0};
   for (int i = 0; i < 5; i++) { t[i] = texture(4, 4, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D11_BIND_RENDER_TARGET); rtv[i] = rtv_of(t[i], DXGI_FORMAT_R16G16B16A16_FLOAT); ID3D11DeviceContext_ClearRenderTargetView(ctx, rtv[i], none); }
@@ -468,7 +483,7 @@ int main(int argc, char **argv) {
   static const float black[4] = {0, 0, 0, 1}; UINT stride = 20, zero = 0; ID3D11ShaderResourceView *no_srv = 0;
   ID3D11DeviceContext_IASetInputLayout(ctx, layout); ID3D11DeviceContext_IASetPrimitiveTopology(ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
   ID3D11DeviceContext_IASetVertexBuffers(ctx, 0, 1, &vb, &stride, &zero); ID3D11DeviceContext_VSSetShader(ctx, vs, 0, 0);
-  half_clears(); cleared_then_read(load_ps); five_targets(ps_five);
+  half_clears(); blend_factors(); cleared_then_read(load_ps); five_targets(ps_five);
   for (int f = 0; f < frames; f++) {
     pump();
     int last = f + 1 == frames;   // (the frames before write the maps' two texels the other way round)

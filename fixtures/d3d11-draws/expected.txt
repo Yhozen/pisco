@@ -1,6 +1,7 @@
 draws: 21 pixel shaders made; targets of R11G11B10_FLOAT, R32_FLOAT, R16_FLOAT, R16G16_FLOAT, R32G32_FLOAT, R32G32B32A32_FLOAT, R16_UNORM; depth buffers of R24G8_TYPELESS, R32_TYPELESS, R16_TYPELESS
 draws: gpu cleared: the stencil alone: 51 102 153 255, 0 255 0 255
 draws: gpu cleared: the depth alone: 0 255 0 255, 51 102 153 255
+draws: gpu blend factors: 0.2 and 0.6 in one pass: 51, 153; 0.6 in the next: 153, 0
 draws: gpu cleared, then read: 51, 102; inside a pass: 102, 153; a depth buffer: 255, 204
 draws: gpu five targets of R16G16B16A16_FLOAT: 0.000 0.500 0.000 1.000, 1.000 0.500 0.125 1.000, 2.000 0.500 0.250 1.000, 3.000 0.500 0.375 1.000, 4.000 0.500 0.500 1.000
 draws: gpu targets: no pixel shader, an R11G11B10_FLOAT target bound: 0.250 0.500 0.750, 0.000 1.000 0.000
