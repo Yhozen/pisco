@@ -13,11 +13,14 @@ OffsetRect of NULL: 0, error 7777
 wsprintfW _crash_%4d_%02d_%02dT%02d_%02d_%02d: 26 "_crash_2026_03_09T04_05_59"
 wsprintfW %d %i %u: 24 "-5 2147483647 4294967295"
 wsprintfW [%5d] [%-5d] [%05d] [%.3d] [%5.3d] [%-5.3d]: 45 "[   42] [42   ] [00042] [042] [  042] [042  ]"
-wsprintfW [%05d] [%5d] [%.3d] [%.0d]: 25 "[-0042] [  -42] [-42] [0]"
+wsprintfW [%05d] [%5d] [%.3d] [%.0d]: 26 "[-0042] [  -42] [-042] [0]"
 wsprintfW %x %X %#x %#X %08x %#08x: 43 "beef BEEF 0xbeef 0XBEEF 0000beef 0x0000beef"
 wsprintfW %#x %x: 5 "0x0 0"
 wsprintfW [%#10x] [%-#10x] [%#.6x] [%-05d] [%8.4x]: 59 "[      0xbeef] [0xbeef      ] [0x00beef] [42   ] [    00be]"
-wsprintfW %ld %lu %lx %hd %hu: 22 "-7 7 abcd 74565 131071"
+wsprintfW %ld %lu %lx %hd %hu: 21 "-7 7 abcd 9029 131071"
+wsprintfW %hi %hx %hX %#hx: 22 "-1 12345 1BEEF 0x12345"
+wsprintfW [%8.5d] [%08.5d] [%-8.5d] [%.5I64d]: 41 "[  -00042] [  -00042] [-00042  ] [-00042]"
+wsprintfW [%0#8x] [%0-5d] [%#08.6x] [%.0x]: 29 "[#8x] [-5d] [  0x00beef] [2a]"
 wsprintfW %I64d %I64u %I64x %I32d: 39 "-5000000000 10000000000 123456789abc -3"
 wsprintfW %lld: 2 "ld"
 wsprintfW %Id: 2 "-6"
@@ -27,29 +30,35 @@ wsprintfW [%8s] [%-8s] [%.2s] [%8.2s]: 37 "[     abc] [abc     ] [ab] [      ab]
 wsprintfW %s: 3 "\u0394\u65e5\u00e9"
 wsprintfW %c%c %C %hc %lc: 8 "a\u0394 b c \u65e5"
 wsprintfW [%3c] [%-3c]: 11 "[  a] [b  ]"
-wsprintfW %s %S: 13 "(null) (null)"
+wsprintfW %s %S: 1 " "
+wsprintfW [%8s] [%-8hs] [%.3s]: 24 "[        ] [        ] []"
 wsprintfW 100%% %: 5 "100% "
 wsprintfW %k %d: 3 "k 5"
+wsprintfW %hhd: 2 "hd"
+wsprintfW %wd|%ws|%I32u: 21 "74565|wide|4294967295"
+wsprintfW %z|%d: 3 "z|5"
+wsprintfW [%08.0d] [%08.d] [%#8.0x] [%5%]: 38 "[     -42] [     -42] [    0xbeef] [%]"
 wsprintfW [%+d] [% d]: 9 "[+d] [ d]"
 wsprintfW [%*d]: 4 "[*d]"
-wsprintfW of 1200 characters: 1023, 1023 written, a zero after them 1
+wsprintfW of 1200 characters: 1024, 1024 written, a zero after them 1
 wsprintfW %p: 16 "00001234ABCD5678"
 CreateCursor: 1 1, one with nothing drawn 1; each its own 1
 CreateCursor 10 wide: 1, with its last pixel drawn 1
 SetCursor: the first after none 1, the second after the first 1, the blank one 1, none 1
 DestroyCursor: 1, error 7777
-DestroyCursor again: 0, error 7777
-DestroyCursor of 0: 0, error 7777
+DestroyCursor again: 0, error 1402
+DestroyCursor of 0: 0, error 1402
 DestroyCursor of the system's arrow: 1, error 7777
 DestroyIcon of a made cursor: 1, DestroyCursor after it: 0
-CreateCursor 0 wide: 1, error 7777
-CreateCursor with no AND mask: 1, error 7777
-CreateCursor with no XOR mask: 1, error 7777
+CreateCursor 0 wide: 0, error 87
+CreateCursor 0 high: 0, error 87
+CreateCursor -32 wide: 0, error 7777
+DestroyIcon of 0: 0, error 1402
 GetWindowInfo of a window with a caption: 1, error 7777; size 60; its rectangle GetWindowRect's 1, its client area GetClientRect's 1; styles GetWindowLong's 1 1; active 1; borders those of its client area 1; its class's atom 1; made for Windows 5 or later 1; nothing written after it 1
 GetWindowInfo of a plain one: 1, error 7777; size 60; its rectangle GetWindowRect's 1, its client area GetClientRect's 1; styles GetWindowLong's 1 1; active 0; borders those of its client area 1; its class's atom 1; made for Windows 5 or later 1; nothing written after it 1
 GetWindowInfo with the keyboard at a child: the window active 1, the child 0
 GetWindowInfo of the desktop: 1, the screen's size 1, no borders 1
-GetWindowInfo with cbSize 0: 1, error 7777, cbSize then 0
+GetWindowInfo with cbSize 0: 1, error 87, cbSize then 0
 GetWindowInfo of no window: 0, error 1400
 SetCaretPos with no caret: 0, error 5
 SendInput, the mouse by 0, 0: 0, error 5
