@@ -36,13 +36,17 @@ static const struct { short x, y; unsigned short unread, mark; } instances[4] = 
 static const unsigned short shorts[] = {60000, 60000, 60000, 60000, 0, 1, 2, 6, 7, 8,   // (LIST's first and last)
   0, 1, 2, 3, 0xFFFF, 3, 0xFFFF, 4, 5, 6, 7};                                           // (STRIP's: a square, one alone, a square)
 static const UINT words[] = {LINE, LINE + 1, 0xFFFFFFFF, LINE + 1, LINE + 2, LINE + 3, 3, 4, 5};
+// (LIST's values and the instances again, packed: a byte a value; 5 bytes a vertex, the value the last but one, as blue is
+// first; 6 bytes an instance)
+static unsigned char bytes[9], fives[9 * 5];
+static const short sixes[] = {0, 0, 0, 0, 4, 2, 4, 0, 4, 4, 4, 6};
 enum { FROM_LIST = 1, FROM_STRIP = 7, OF_LINES = 0, OF_TRIANGLE = 6 };                    // (first indices; the short ones' buffer begins 6 bytes on)
 // (an indirect draw's: 4 words that are none, then one's without indices and one's with)
 static const UINT arguments[] = {77, 77, 77, 77, 6, 2, LIST + 3, 1, 6, 2, FROM_LIST, 0, 1};
 
 static ID3D11Texture2D *target, *back; static ID3D11RenderTargetView *view;
 static ID3D11Buffer *vb, *vb_instances, *ib_shorts, *ib_words, *args, *cb_vs, *cb_gs, *cb_ps;
-static ID3D11InputLayout *layout, *layout_two; static ID3D11VertexShader *vs; static ID3D11PixelShader *ps; static ID3D11ShaderResourceView *on;
+static ID3D11InputLayout *layout, *layout_two, *layout_bytes, *layout_between, *layout_plain; static ID3D11VertexShader *vs; static ID3D11PixelShader *ps, *ps_own, *ps_shared; static ID3D11ShaderResourceView *on;
 static ID3D11RasterizerState *faces[2];
 
 enum { VALUE, NUMBER, PRIMITIVE, INSTANCE };
@@ -81,10 +85,11 @@ int main(void) {
   for (int k = 0; k < 8; k++) vertices.v[STRIP + k] = (Vertex){(float)(k / 2 * 4), k & 1 ? 0.0f : 4.0f, {(unsigned char)(1 + k), 99, 99, 99}};
   for (int k = 0; k < 4; k++) vertices.v[LINE + k] = (Vertex){(float)(4 * k), 2, {(unsigned char)(1 + k), 99, 99, 99}};
 
-  enum { COPIES, SLICE, MIXED, LINES, TWICE, POINTS, SHADERS }; ID3D11GeometryShader *gs[SHADERS];
-  static const struct { const unsigned char *code; SIZE_T size; } made[SHADERS] = {{copies_code, sizeof copies_code}, {slices_code, sizeof slices_code}, {mixed_code, sizeof mixed_code}, {lines_code, sizeof lines_code}, {twice_code, sizeof twice_code}, {points_code, sizeof points_code}};
+  enum { COPIES, SLICE, MIXED, LINES, TWICE, PASSED, COUNTED, POINTS, SHADERS }; ID3D11GeometryShader *gs[SHADERS];
+  static const struct { const unsigned char *code; SIZE_T size; } made[SHADERS] = {{copies_code, sizeof copies_code}, {slices_code, sizeof slices_code}, {mixed_code, sizeof mixed_code}, {lines_code, sizeof lines_code}, {twice_code, sizeof twice_code}, {passed_code, sizeof passed_code}, {counted_code, sizeof counted_code}, {points_code, sizeof points_code}};
   for (int k = 0; k < SHADERS; k++) check(ID3D11Device_CreateGeometryShader(dev, made[k].code, made[k].size, 0, &gs[k]), "CreateGeometryShader");
   check(ID3D11Device_CreateVertexShader(dev, vs_code, sizeof vs_code, 0, &vs), "CreateVertexShader"); check(ID3D11Device_CreatePixelShader(dev, ps_code, sizeof ps_code, 0, &ps), "CreatePixelShader");
+  check(ID3D11Device_CreatePixelShader(dev, ps_own_code, sizeof ps_own_code, 0, &ps_own), "CreatePixelShader"); check(ID3D11Device_CreatePixelShader(dev, ps_shared_code, sizeof ps_shared_code, 0, &ps_shared), "CreatePixelShader");
   D3D11_INPUT_ELEMENT_DESC elements[] = {
     {"PLACE", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0}, {"VALUE", 0, DXGI_FORMAT_R8G8B8A8_UNORM, 0, D3D11_APPEND_ALIGNED_ELEMENT, D3D11_INPUT_PER_VERTEX_DATA, 0},
     {"UNREAD", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
@@ -92,6 +97,14 @@ int main(void) {
   check(ID3D11Device_CreateInputLayout(dev, elements, 5, vs_code, sizeof vs_code, &layout), "CreateInputLayout");
   elements[3].InstanceDataStepRate = elements[4].InstanceDataStepRate = 2;   // (an element for two instances)
   check(ID3D11Device_CreateInputLayout(dev, elements, 5, vs_code, sizeof vs_code, &layout_two), "CreateInputLayout");
+  elements[3].InstanceDataStepRate = elements[4].InstanceDataStepRate = 1;
+  elements[4].Format = DXGI_FORMAT_R16G16_UINT; elements[4].AlignedByteOffset = 4;   // (for draws whose vertices WebGPU reads: it has a mark of two numbers)
+  check(ID3D11Device_CreateInputLayout(dev, elements, 5, vs_code, sizeof vs_code, &layout_plain), "CreateInputLayout");
+  elements[4].Format = DXGI_FORMAT_R16_UINT; elements[4].AlignedByteOffset = 6; elements[1].InputSlot = 2; elements[1].AlignedByteOffset = 0; elements[1].Format = DXGI_FORMAT_R8_UNORM;
+  check(ID3D11Device_CreateInputLayout(dev, elements, 5, vs_code, sizeof vs_code, &layout_bytes), "CreateInputLayout");
+  elements[1].AlignedByteOffset = 1; elements[1].Format = DXGI_FORMAT_B8G8R8A8_UNORM; elements[3].InputSlot = elements[4].InputSlot = 3; elements[4].AlignedByteOffset = 4;
+  check(ID3D11Device_CreateInputLayout(dev, elements, 5, vs_code, sizeof vs_code, &layout_between), "CreateInputLayout");
+  for (int k = 0; k < 9; k++) { memset(fives + 5 * k, 99, 5); bytes[k] = fives[5 * k + 3] = (unsigned char)(1 + k); }
   vb = buffer(D3D11_BIND_VERTEX_BUFFER, 0, 0, &vertices, sizeof vertices); vb_instances = buffer(D3D11_BIND_VERTEX_BUFFER, 0, 0, instances, sizeof instances);
   ib_shorts = buffer(D3D11_BIND_INDEX_BUFFER, 0, 0, shorts, sizeof shorts); ib_words = buffer(D3D11_BIND_INDEX_BUFFER, 0, 0, words, sizeof words); args = buffer(0, D3D11_RESOURCE_MISC_DRAWINDIRECT_ARGS, 0, arguments, sizeof arguments);
   static const float pixels[4] = {2.0f / W, -2.0f / H, 0, 0}; static const struct { int first, last; float x, y; } turns = {0, 3, 2.0f / W, -2.0f / H};
@@ -117,6 +130,15 @@ int main(void) {
   begin(gs[COPIES], VALUE, STRIPS); ID3D11DeviceContext_Draw(ctx, 8, STRIP); show("a strip, back faces culled");
   begin(gs[COPIES], VALUE, LISTS); ID3D11DeviceContext_IASetVertexBuffers(ctx, 1, 1, &(ID3D11Buffer *){0}, &(UINT){0}, &(UINT){0}); ID3D11DeviceContext_Draw(ctx, 9, LIST); show("no buffer of instances: zeros");
 
+
+  // elements of a byte, and ones that begin between two words
+  ID3D11Buffer *const packed[3] = {buffer(D3D11_BIND_VERTEX_BUFFER, 0, 0, bytes, sizeof bytes), buffer(D3D11_BIND_VERTEX_BUFFER, 0, 0, fives, sizeof fives), buffer(D3D11_BIND_VERTEX_BUFFER, 0, 0, sixes, sizeof sixes)};
+  begin(gs[COPIES], VALUE, LISTS); ID3D11DeviceContext_IASetInputLayout(ctx, layout_bytes); ID3D11DeviceContext_IASetVertexBuffers(ctx, 2, 1, &packed[0], &(UINT){1}, &(UINT){0}); ID3D11DeviceContext_Draw(ctx, 9, LIST); show("a byte a vertex");
+  for (int shown = VALUE; shown <= INSTANCE; shown += INSTANCE - VALUE) {
+    begin(gs[COPIES], shown, LISTS); ID3D11DeviceContext_IASetInputLayout(ctx, layout_between); ID3D11DeviceContext_IASetVertexBuffers(ctx, 2, 2, &packed[1], ((const UINT[]){5, 6}), ((const UINT[]){0, 0}));
+    ID3D11DeviceContext_DrawInstanced(ctx, 6, 2, LIST + 3, 1); show(shown == VALUE ? "5 bytes a vertex, 6 an instance, instances 1 and 2" : "the same, the instances' numbers and marks");
+  }
+
   // draws after one another with nothing changed but where a buffer begins
   const UINT stride = sizeof(Vertex), next = BEFORE + 3 * sizeof(Vertex);
   begin(gs[COPIES], VALUE, LISTS); ID3D11DeviceContext_Draw(ctx, 3, LIST); ID3D11DeviceContext_IASetVertexBuffers(ctx, 0, 1, &vb, &stride, &next); ID3D11DeviceContext_Draw(ctx, 3, LIST + 3); show("the vertex buffer moved between two draws");
@@ -137,6 +159,12 @@ int main(void) {
   begin(gs[LINES], PRIMITIVE, D3D11_PRIMITIVE_TOPOLOGY_LINESTRIP); WORDS(); ID3D11DeviceContext_DrawIndexed(ctx, 6, OF_LINES, 0); show("an indexed one, cut once, their numbers");
   // instances of the geometry shader
   begin(gs[TWICE], VALUE, LISTS); ID3D11DeviceContext_Draw(ctx, 9, LIST); show("two instances of the geometry shader");
+
+  // the primitive's number as the geometry shader gives it to the pixel shader, with the value
+  begin(gs[PASSED], VALUE, LISTS); ID3D11DeviceContext_IASetInputLayout(ctx, layout_plain); ID3D11DeviceContext_PSSetShader(ctx, ps_own, 0, 0); ID3D11DeviceContext_Draw(ctx, 9, LIST); show("a triangle passed on, 5 as its number, and the value");
+  begin(gs[COUNTED], VALUE, LISTS); ID3D11DeviceContext_PSSetShader(ctx, ps_shared, 0, 0); ID3D11DeviceContext_Draw(ctx, 9, LIST); show("numbers worked out, 1, 3 and 5, and the value");
+  begin(gs[COUNTED], VALUE, LISTS); ID3D11DeviceContext_Draw(ctx, 9, LIST); show("the same shader, its number not read");
+  begin(0, VALUE, LISTS); ID3D11DeviceContext_IASetInputLayout(ctx, layout_plain); ID3D11DeviceContext_PSSetShader(ctx, ps_own, 0, 0); ID3D11DeviceContext_Draw(ctx, 9, LIST); show("no geometry shader, the value: the number is 0, where Direct3D counts");
 
   // the GPU's arguments, and a query over two draws
   begin(gs[COPIES], NUMBER, LISTS); ID3D11DeviceContext_DrawInstancedIndirect(ctx, args, 16); show("an indirect draw, the vertices' numbers");

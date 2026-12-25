@@ -26,6 +26,8 @@ if [ ! -f $app ] || [ ! $app -nt $d/layers.exe ] || [ -n "$(find rt bases/window
   env JOBS=${JOBS:-2} BASE=windows-x64 tools/build-app.sh $d/layers.exe $d/app > $d/build.log 2>&1 || { tail -5 $d/build.log; echo "layers.exe did not lift or compile ($d/build.log)"; echo FAIL; exit 1; }
 fi
 lines() { grep '^layers: ' "$1" | tr -d '\r'; }
+# (WebGPU says of a query only whether samples passed, and Chrome on a GPU of Apple's gives no more: with GPU=host the count is not compared)
+counted() { if [ "${GPU:-}" = host ]; then sed 's/\(samples that passed: \)[1-9][0-9]*$/\1some/'; else cat; fi; }
 if has node; then
   o=$d/node.txt; SW_STRICT=1 SW_CLOCK=16667 timeout 120 node web/run-node.mjs $app $d/layers.exe > $o 2>&1; rc=$?
   t="$(grep -c '^\(pisco: \)*gpu: shader [0-9a-f]* translated at run time' $o) $(grep -c '^\(pisco: \)*gpu: shader [0-9a-f]*+[0-9a-f]* translated at run time' $o)"
@@ -45,7 +47,7 @@ if has chrome; then
       bad=$(grep -e '^gpu: WebGPU error' -e 'no translation' -e '^gpu: pipeline ' -e '^page exception' $o | head -1 | cut -c1-200)
       if [ $rc != 0 ]; then result chrome "start $n" FAIL "exit $rc: $o"
       elif [ -n "$bad" ]; then result chrome "start $n" FAIL "$bad"
-      elif ! cmp -s <(lines $o) $want; then result chrome "start $n" FAIL "prints otherwise than $want: $o"; diff <(lines $o) $want | head -6
+      elif ! cmp -s <(lines $o | counted) <(counted < $want); then result chrome "start $n" FAIL "prints otherwise than $want: $o"; diff <(lines $o | counted) <(counted < $want) | head -6
       elif ! awk '/^gpu layers: / { ok = $3 == 24 && $(NF - 1) <= 83 } END { exit !ok }' $o; then result chrome "start $n" FAIL "not 24 draws in at most 83 passes (each in its own: 95 or more): $(grep '^gpu layers: ' $o)"
       elif [ $n = 1 ]; then result chrome "start 1" PASS "$(sed -n 's/^gpu layers: //p' $o); every slice as Direct3D's rules give it"
       else

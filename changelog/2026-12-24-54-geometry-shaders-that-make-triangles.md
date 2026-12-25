@@ -12,4 +12,6 @@ the scene's meshes into the slices of its fog. Their draws, 226 and 948 in a min
 
 - Lists and strips, indexed, instanced and indirect draws work. An indexed strip of more than 1,024 indices, or drawn
   indirectly, is left out, and the log says so.
+- A number that a geometry shader gives a primitive (`SV_PrimitiveID`) reaches the pixel shader. Without a geometry shader it
+  still reads 0 there. An image built before has to be built again for it.
 - Geometry shaders that make points or lines, or that take a primitive's neighbours, are still left out.

@@ -311,6 +311,72 @@ loop
 endloop
 ret
 
+// passed: the triangle as it is, with a number of the shader's own for the primitive
+gs_4_0
+in  v0.xyzw SV_Position 0
+in  v1.xy   TEXCOORD 0
+in  v2.x    TEXCOORD 1 uint
+out o0.xyzw SV_Position 0
+out o1.xy   TEXCOORD 0
+out o2.x    SV_PrimitiveID 0
+dcl_input_siv v[3][0].xyzw, position
+dcl_input v[3][1].xy
+dcl_inputprimitive triangle
+dcl_outputtopology trianglestrip
+dcl_output_siv o0.xyzw, position
+dcl_output o1.xy
+dcl_output_sgv o2.x, primitive_id
+dcl_maxout 3
+mov o0.xyzw, v[0][0].xyzw
+mov o1.xy, v[0][1].xyxx
+mov o2.x, l(5)
+emit
+mov o0.xyzw, v[1][0].xyzw
+mov o1.xy, v[1][1].xyxx
+mov o2.x, l(5)
+emit
+mov o0.xyzw, v[2][0].xyzw
+mov o1.xy, v[2][1].xyxx
+mov o2.x, l(5)
+emit
+ret
+
+// counted: twice the primitive's number and 1 as the number, in one register with floats. The shader's own number of the
+// primitive is first in the signature and has no register; the first input it reads is one by a number it works out
+gs_4_0
+in  vPrim   SV_PrimitiveID 0
+in  v0.xyzw SV_Position 0
+in  v1.xy   TEXCOORD 0
+in  v2.x    TEXCOORD 1 uint
+out o0.xyzw SV_Position 0
+out o1.xyz  TEXCOORD 0
+out o1.w    SV_PrimitiveID 0
+dcl_input vPrim
+dcl_input_siv v[3][0].xyzw, position
+dcl_input v[3][1].xy
+dcl_indexrange v[3][0].xyzw, 2
+dcl_temps 2
+dcl_inputprimitive triangle
+dcl_outputtopology trianglestrip
+dcl_output_siv o0.xyzw, position
+dcl_output o1.xyz
+dcl_output_sgv o1.w, primitive_id
+dcl_maxout 3
+mov r0.x, l(0)
+loop
+  uge r0.y, r0.x, l(3)
+  breakc_nz r0.y
+  mov r1.x, l(0)
+  mov r1.xy, v[r0.x][r1.x + 1].xyxx
+  mul o1.xyz, r1.xyxx, l(1.0, 1.0, 0.0, 0.0)
+  mov o0.xyzw, v[r0.x][0].xyzw
+  ishl r1.z, vPrim, l(1)
+  iadd o1.w, r1.z, l(1)
+  emit
+  iadd r0.x, r0.x, l(1)
+endloop
+ret
+
 // points: it makes points, which is not drawn
 gs_4_0
 in  v0.xyzw SV_Position 0
@@ -349,5 +415,35 @@ dcl_temps 1
 mov r0.xyz, v1.xyzx
 utof r0.w, v2.x
 dp4 o0.x, r0.xyzw, cb0[0].xyzw
+mov o0.yzw, l(0.0, 0.0, 0.0, 1.0)
+ret
+
+// a pixel shader of the value and the number that the geometry shader gives the primitive: in a register of its own
+ps_5_0
+in  v0.xyzw SV_Position 0
+in  v1.xy   TEXCOORD 0
+in  v2.x    SV_PrimitiveID 0
+out o0.xyzw SV_Target 0
+dcl_input_ps_sgv constant v2.x, primitive_id
+dcl_input_ps constant v1.xy
+dcl_output o0.xyzw
+dcl_temps 1
+utof r0.x, v2.x
+add o0.x, v1.x, r0.x
+mov o0.yzw, l(0.0, 0.0, 0.0, 1.0)
+ret
+
+// the same, the number in a register with floats
+ps_5_0
+in  v0.xyzw SV_Position 0
+in  v1.xyz  TEXCOORD 0
+in  v1.w    SV_PrimitiveID 0
+out o0.xyzw SV_Target 0
+dcl_input_ps_sgv constant v1.w, primitive_id
+dcl_input_ps constant v1.xy
+dcl_output o0.xyzw
+dcl_temps 1
+utof r0.x, v1.w
+add o0.x, v1.x, r0.x
 mov o0.yzw, l(0.0, 0.0, 0.0, 1.0)
 ret

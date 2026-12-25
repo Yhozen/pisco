@@ -20,7 +20,7 @@ import { pipelineLayouts, sampledIn, firstOnly, nearestIn, ofDirect3D11 } from '
 import { startExplicit } from './explicit.js';
 import { viewShape, wrongNumbers } from './view-shape.js';
 import { isExplicit } from './records.js';
-import { translate, isDxbc, withoutClipDistances, typedView, typedFault, smallWritten, smallStores, typedBytes, elementBytes, bufferClear, texelWords, texelSize, earlyDepth, layered, primitiveOf, viewsAnywhere, rangeFrom, readingVertices, FETCH, FIRST_SHIFT, EARLY_DEPTH, ROW_TEXELS } from './dxbc2wgsl.js';
+import { translate, isDxbc, withoutClipDistances, typedView, typedFault, smallWritten, smallStores, typedBytes, elementBytes, bufferClear, texelWords, texelSize, earlyDepth, layered, primitiveIdFrom, primitiveOf, viewsAnywhere, rangeFrom, readingVertices, FETCH, FIRST_SHIFT, EARLY_DEPTH, ROW_TEXELS } from './dxbc2wgsl.js';
 import { isSpirv, shaderDigest, psoTrailer, specValue } from './spirv.js';
 import { passProbe as makePassProbe } from './probe.js';
 import { floatScan as makeFloatScan } from './floatscan.js';
@@ -723,6 +723,14 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
     }
     return how;
   };
+  // A pixel shader whose SV_PrimitiveID is the geometry shader's, joined to the vertex shader it is drawn with
+  // (dxbc2wgsl.js primitiveIdFrom). from: that one's info.primitiveId. Also one that reads its location as another type
+  const numberFrom = (vs) => vs.info.primitiveId, takesNumber = (vs, ps) => !!ps && !!numberFrom(vs) && (!!ps.info.primitiveId || !!ps.reads?.has(parseInt(numberFrom(vs), 10)));
+  const primitiveIdForm = (sh, from) => {
+    const m = (sh.idForms ??= new Map()); let v = m.get(from);
+    if (!v) { const code = primitiveIdFrom(sh.code, from), at = parseInt(from, 10); m.set(from, v = formOf(sh, `p=${from}`, () => code, { code, reads: new Set([...(sh.reads ?? []), at]), modes: new Map([...(sh.modes ?? []), [at, 'flat']]) })); }
+    return v;
+  };
   // (null: more buffers than a stage may have, which is said once)
   const fetched = (sh, how) => {
     const m = (sh.fetchForms ??= new Map()); let v = m.get(how);
@@ -1216,6 +1224,11 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
       if (how && vs.code == null && !vs.fetchForms?.has(how)) return again([reload(vs)]);
       if (!how || !(vs = fetched(vs, how))) return { promise: Promise.resolve(null), pl: null };
     }
+    if (takesNumber(vs, ps)) {
+      const from = numberFrom(vs); if (ps.code == null && !ps.idForms?.has(from)) return again([reload(ps)]);
+      ps = primitiveIdForm(ps, from);
+    }
+    if (numberFrom(vs) && ps?.info.notes?.includes('SV_PrimitiveID reads 0')) once(`number|${ps.digest}`, `gpu: shader ${ps.digest} reads SV_PrimitiveID as 0, not its geometry shader's: the image has an older translation of it`);
     const cmp = earlyTest(p, ps, depthFormat, samples, k);   // (its depth test before it)
     const kinds = otherKinds(ps, colorFormats), lacks = notFed(vs, ps), read = modesFor(vs, ps);
     // (which constant buffers are read as storage buffers: once for the two shaders, kept with the vertex shader)
@@ -1346,8 +1359,9 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
         sh = placed(sh);
       }
       // (until it is there: another form of it made meanwhile lets its WGSL go again)
-      while ((v.fetch || v.formats || v.early || v.kinds || v.lacks || v.read || v.stored || v.layered) && sh.code == null) if (!(await reload(sh))) return null;
+      while ((v.fetch || v.primitiveId || v.formats || v.early || v.kinds || v.lacks || v.read || v.stored || v.layered) && sh.code == null) if (!(await reload(sh))) return null;
       if (v.fetch) { if (!sh.info.primitives || !(sh = fetched(sh, v.fetch))) return undefined; }
+      if (v.primitiveId) sh = primitiveIdForm(sh, v.primitiveId);
       if (v.alias) sh = aliased(sh, v.alias);
       if (v.formats) sh = storageAs(sh, v.formats);
       if (v.early) sh = testedFirst(sh, v.early);

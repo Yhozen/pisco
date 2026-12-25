@@ -12,7 +12,7 @@ MINGW=${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}
 e=$out/geometry.exe; old=
 for f in "$here"/geometry.c "$here"/geometry.asm "$here"/build.sh "$here"/../d3d11-draws/header.mjs "$here"/../../tools/dxbc-wgsl/dxbc-asm.mjs; do [ "$e" -nt "$f" ] || old=1; done
 if [ -n "$old" ]; then
-  node "$here/../d3d11-draws/header.mjs" "$here/geometry.asm" vs_code copies_code slices_code mixed_code lines_code twice_code points_code ps_code > "$out/geometry.h"
+  node "$here/../d3d11-draws/header.mjs" "$here/geometry.asm" vs_code copies_code slices_code mixed_code lines_code twice_code passed_code counted_code points_code ps_code ps_own_code ps_shared_code > "$out/geometry.h"
   "$MINGW/bin/x86_64-w64-mingw32-clang" -O2 -fno-vectorize -fno-slp-vectorize -Wall -Wextra -I"$out" "$here/geometry.c" -o "$e" -ld3d11 -ldxgi -ldxguid -luuid
 fi
 echo "$e"

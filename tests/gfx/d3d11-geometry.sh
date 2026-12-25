@@ -4,9 +4,9 @@
 # triangles"), on fixtures/d3d11-geometry: a program of our own (no game file, no shader compiler) that draws lists and
 # strips of triangles and lines, with and without indices, instanced and by the GPU's arguments, through geometry shaders
 # with literals, loops, conditions, buffers and instances of their own, into the slices of an array, and reads every slice
-# back. fixtures/d3d11-geometry/build.sh builds it, tools/build-app.sh lifts it on base/windows-x64.
+# back. Also the primitive's number that a geometry shader gives the pixel shader, and vertices packed at any byte. fixtures/d3d11-geometry/build.sh builds it, tools/build-app.sh lifts it on base/windows-x64.
 # node    strict, in Node (the null back end, which draws nothing): the lines without " gpu ", exit 0 (119 where a record
-#         is inconsistent), its five pairs translated at run time, and the one that makes points refused with the reason.
+#         is inconsistent), its seven pairs translated at run time, and the one that makes points refused with the reason.
 # chrome  in headless Chrome (WebGPU): all the lines of fixtures/d3d11-geometry/expected.txt, no WebGPU error, the three
 #         draws left out named once each with the reason; and a second start from the first one's record of pipelines, none failed.
 # D3D11GEOMETRY_PARTS=node,chrome chooses the parts (default both). A run where no part ran is a FAIL.
@@ -27,13 +27,15 @@ if [ ! -f $app ] || [ ! $app -nt $d/geometry.exe ] || [ -n "$(find rt bases/wind
 fi
 no='no translation, and translating it at run time failed: a geometry shader that makes points: only triangle strips are drawn'
 lines() { grep '^geometry: ' "$1" | tr -d '\r'; }
+# (WebGPU says of a query only whether samples passed, and Chrome on a GPU of Apple's gives no more: with GPU=host the count is not compared)
+counted() { if [ "${GPU:-}" = host ]; then sed 's/\(samples that passed: \)[1-9][0-9]*$/\1some/'; else cat; fi; }
 if has node; then
   o=$d/node.txt; SW_STRICT=1 SW_CLOCK=16667 timeout 120 node web/run-node.mjs $app $d/geometry.exe > $o 2>&1; rc=$?
   t=$(grep -c '^\(pisco: \)*gpu: shader [0-9a-f]*+[0-9a-f]* translated at run time' $o)
   if [ $rc != 0 ]; then result node geometry FAIL "exit $rc: $o"
   elif ! cmp -s <(lines $o | grep -v ' gpu ') <(grep -v ' gpu ' $want); then result node geometry FAIL "prints otherwise than $want: $o"; diff <(lines $o | grep -v ' gpu ') <(grep -v ' gpu ' $want) | head -4
-  elif [ "$t" != 5 ] || [ "$(grep -c "$no" $o)" != 1 ]; then result node geometry FAIL "pairs translated: $t, not 5, refused by name: $(grep -c "$no" $o), not 1: $o"
-  else result node geometry PASS "5 pairs translated, one refused by name, all records consistent"; fi
+  elif [ "$t" != 7 ] || [ "$(grep -c "$no" $o)" != 1 ]; then result node geometry FAIL "pairs translated: $t, not 7, refused by name: $(grep -c "$no" $o), not 1: $o"
+  else result node geometry PASS "7 pairs translated, one refused by name, all records consistent"; fi
   ran=1
 fi
 if has chrome; then
@@ -46,14 +48,14 @@ if has chrome; then
       bad=$(grep -e '^gpu: WebGPU error' -e 'no translation' -e '^gpu: pipeline ' -e '^page exception' $o | grep -v "$no" | head -1 | cut -c1-200)
       if [ $rc != 0 ]; then result chrome "start $n" FAIL "exit $rc: $o"
       elif [ -n "$bad" ]; then result chrome "start $n" FAIL "$bad"
-      elif ! cmp -s <(lines $o) $want; then result chrome "start $n" FAIL "prints otherwise than $want: $o"; diff <(lines $o) $want | head -6
+      elif ! cmp -s <(lines $o | counted) <(counted < $want); then result chrome "start $n" FAIL "prints otherwise than $want: $o"; diff <(lines $o | counted) <(counted < $want) | head -6
       elif [ "$(grep -c "$no" $o) $(grep -c 'not drawn from an indexed strip of an indirect draw$' $o) $(grep -c 'not drawn from an indexed strip of more than 1024 indices$' $o)" != '1 1 1' ]; then result chrome "start $n" FAIL "the three draws left out are not named once each: $o"
       elif [ $n = 1 ]; then result chrome "start 1" PASS "$(sed -n 's/^gpu layers: //p' $o); every slice as Direct3D's rules give it"
       else
         # (made: by the warm-up; before: a draw asked for one first, which is as good)
         w=$(grep -o 'warm-up: [0-9]* of [0-9]* recorded made.*; foresight' $o); k=$(grep -c '"vertex"' $d/pipelines1.txt)
         made=$(sed -n 's/^warm-up: \([0-9]*\) of.*/\1/p' <<< "$w"); before=$(sed -n 's/.*, \([0-9]*\) drawn with before.*/\1/p' <<< "$w")
-        if [ "$k" = 0 ] || [ "$((made + before))" != "$k" ] || grep -q failed <<< "$w" || ! grep -q '|g=' $d/pipelines1.txt; then result chrome "start 2" FAIL "$w, $k in the record: $o"
+        if [ "$k" = 0 ] || [ "$((made + before))" != "$k" ] || grep -q failed <<< "$w" || ! grep -q '|g=' $d/pipelines1.txt || ! grep -q '|p=2:x' $d/pipelines1.txt; then result chrome "start 2" FAIL "$w, $k in the record: $o"
         else result chrome "start 2" PASS "the first's $k recorded pipelines made, none failed; the same slices"; fi
       fi
     done

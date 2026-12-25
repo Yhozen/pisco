@@ -248,9 +248,14 @@ const fields = (f) => { let at = 0; return TYPED[f][1].map((b, k) => { const o =
 // an element of buffer `name` as a vec4<u32>, for a shader's f, u or i (cls: what a missing fourth component is): from
 // word w on, or for one of less than 4 bytes from bit b on; zeros in the components it has where `ok` is false
 function elementAt(name, f, cls, atomic = false) {
-  const c = TYPED[f][0], eb = bitsOf(f), v = { x: '0u', y: '0u', z: '0u', w: cls === 'f' ? '0x3f800000u' : '1u' };
+  const word = (k) => (atomic ? `atomicLoad(&${name}[${k}])` : `${name}[${k}]`);
+  return bitsOf(f) < 32 ? elementOf(f, cls, () => word('b >> 5u'), '(b & 31u) + ') : elementOf(f, cls, (k) => word(`w + ${k}u`));
+}
+// (word: the k-th word it is in; from: what is added to a bit's place in it)
+function elementOf(f, cls, word, from = '') {
+  const c = TYPED[f][0], v = { x: '0u', y: '0u', z: '0u', w: cls === 'f' ? '0x3f800000u' : '1u' };
   for (const { b, at, c: k } of fields(f)) {
-    const word = eb < 32 ? 'b >> 5u' : `w + ${at >> 5}u`, x = atomic ? `atomicLoad(&${name}[${word}])` : `${name}[${word}]`, sh = eb < 32 ? `(b & 31u) + ${at}u` : `${at & 31}u`;
+    const x = word(at >> 5), sh = `${from}${at & 31}u`;
     const u = b === 32 ? x : c === 'snorm' || c === 'sint' ? `extractBits(bitcast<i32>(${x}), ${sh}, ${b}u)` : `extractBits(${x}, ${sh}, ${b}u)`;
     v[k] = `select(0u, ${b === 32 || c === 'uint' ? u : c === 'sint' ? `bitcast<u32>(${u})` : `bitcast<u32>(${c === 'half' ? `unpack2x16float(${u}).x` : c === 'small' ? `unpack2x16float(${u} << ${15 - b}u).x`
       : c === 'unorm' ? `f32(${u}) / ${2 ** b - 1}.0f` : `max(f32(${u}) / ${2 ** (b - 1) - 1}.0f, -1.0f)`})`}, ok)`;
@@ -460,7 +465,7 @@ function passedOn(prog, osg) {
   if (emits.length !== 3) no(`it makes ${emits.length} vertices`);
   const from = new Map();
   for (const e of osg) {
-    if (![0, 1, 2, 3, 4].includes(e.sysval)) no(`it writes ${e.name}`);
+    if (![0, 1, 2, 3, 4, 7].includes(e.sysval)) no(`it writes ${e.name}`);
     const to = from.get(e.register) ?? [null, null, null, null]; from.set(e.register, to);
     for (let c = 0; c < 4; c++) if (e.mask & (1 << c)) {
       const [a, b, d] = emits.map((m) => m.get(`2/${e.register}`)?.[c] ?? null);
@@ -682,7 +687,7 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
   // (of a primitive of several vertices: v<vertex>_<register>, or vin[vertex][register] when either is worked out)
   const vertsRead = new Map();   // (vertex -> its registers that are read)
   const vertexIn = ([vx, ix]) => {
-    for (let k = 0; k < makes.vertices; k++) if (vx.rel || vx.imm === k) { const l = vertsRead.get(k) ?? new Set(); vertsRead.set(k, l); if (ix.rel) for (const e of isg) l.add(e.register); else l.add(ix.imm); }
+    for (let k = 0; k < makes.vertices; k++) if (vx.rel || vx.imm === k) { const l = vertsRead.get(k) ?? new Set(); vertsRead.set(k, l); if (ix.rel) { for (const e of isg) if (e.register !== 0xffffffff) l.add(e.register); } else l.add(ix.imm); }   // (SV_PrimitiveID has an entry and no register)
     return arr[1].on ? `vin[${index(vx)}][${index(ix)}]` : `v${vx.imm}_${ix.imm}`;
   };
   const index = (ix) => { if (!ix.rel) return `${ix.imm}`; const r = rd(ix.rel, 'u', 1); return ix.imm ? `(${r} + ${ix.imm}u)` : r; };
@@ -1200,9 +1205,13 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
       if (es.some((e) => e.sysval === 3)) notes.add('SV_CullDistance is dropped: WebGPU has no cull distances');
       // (the layer: a varying too, for a pixel shader that reads it, as Direct3D gives it: what was written, in range or not)
       const lay = es.find((e) => e.sysval === 4); if (lay) layer = makes ? '_lead' : `${O(r)}.${comp(lay)}`;
+      // (a geometry shader's SV_PrimitiveID: a varying too, which the pixel shader's is read from, primitiveIdFrom)
+      const prim = es.find((e) => e.sysval === 7), other = es.find((e) => e.sysval > 7 || e.sysval === 6);
+      if (makes && other) throw new Error(`a geometry shader that writes ${other.name}`);
       if (es.some((e) => e.sysval === 5)) notes.add('SV_ViewportArrayIndex is dropped: every triangle goes to the first viewport');
-      if (!lay && !es.some((e) => e.sysval === 0 || e.sysval === 2 || e.sysval === 3)) { notes.add(`output o${r}'s system value ${es[0].sysval} is dropped`); continue; }
-      const ty = lay ? 'u' : regTy(es);
+      if (!lay && !prim && !es.some((e) => e.sysval === 0 || e.sysval === 2 || e.sysval === 3)) { notes.add(`output o${r}'s system value ${es[0].sysval} is dropped`); continue; }
+      const ty = lay || prim ? 'u' : regTy(es);
+      if (prim) info.primitiveId = `${r}:${comp(prim)}`;
       outs.push(`@location(${r}) ${ty === 'f' ? '@interpolate(perspective, center) ' : '@interpolate(flat) '}l${r}: ${vt(ty, 4)}`);
       copyOut.push(`o.l${r} = ${ty === 'u' ? O(r) : `bitcast<${vt(ty, 4)}>(${O(r)})`};`);
       for (const e of es) info.outputs.push({ semantic: e.name, index: e.index, location: r });
@@ -1217,7 +1226,7 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
     }
     if (layer) { info.layer = true; copyOut.push(`${LAYER}${layer})`); }
     if (passed) notes.add('with a geometry shader that passes each triangle on: its outputs are the vertex shader\'s');
-    if (joined) { outs.push(...joined.outs); info.outputs = joined.info.outputs; if (joined.info.clipDistances) info.clipDistances = joined.info.clipDistances; if (joined.info.layer) info.layer = true; }
+    if (joined) { outs.push(...joined.outs); info.outputs = joined.info.outputs; if (joined.info.clipDistances) info.clipDistances = joined.info.clipDistances; if (joined.info.layer) info.layer = true; if (joined.info.primitiveId) info.primitiveId = joined.info.primitiveId; }
     else if (!outs.some((x) => x.startsWith('@builtin(position)'))) { // (WGSL asks for one: Direct3D rasterizes nothing, and this is outside the clip volume)
       outs.unshift('@builtin(position) pos: vec4<f32>'); copyOut.push('o.pos = vec4<f32>(2.0f, 2.0f, 2.0f, 1.0f);');
       notes.add('a vertex shader without a position (for a geometry or hull shader): nothing it draws is seen');
@@ -1231,7 +1240,10 @@ export function translate(bytes, { clipDistances = true, geometry = null, inner 
         if (e.sysval === 1) { ins.push('@builtin(position) pos: vec4<f32>'); copyIn.push(`${V(r)} = bitcast<vec4<u32>>(vec4<f32>(pos.xyz, 1.0f / pos.w));`); }
         else if (e.sysval === 9) { ins.push('@builtin(front_facing) ff: bool'); copySys.push(`${V(r)}.${c} = select(0u, 0xffffffffu, ff);`); }
         else if (e.sysval === 10) { ins.push('@builtin(sample_index) si: u32'); copySys.push(`${V(r)}.${c} = si;`); }
-        else if (e.sysval === 7) { copySys.push(`${V(r)}.${c} = 0u;`); notes.add('SV_PrimitiveID reads 0'); }
+        else if (e.sysval === 7) {
+          if (r in decl.psIn) { info.primitiveId = true; copySys.push(`${V(r)}.${c} = 0u;${PRIMITIVE_ID}`); }
+          notes.add('SV_PrimitiveID reads 0, but where a geometry shader writes it');
+        }
         else if (e.sysval === 5) { copySys.push(`${V(r)}.${c} = 0u;`); notes.add('SV_ViewportArrayIndex reads 0'); }
         else if (e.sysval === 2 || e.sysval === 3 || e.sysval === 4) continue;   // (a clip or cull distance, the target's layer: the vertex shader's varying, below)
         else throw new Error(`a pixel input of system value ${e.sysval}`);
@@ -1343,6 +1355,20 @@ export function layered(wgsl, location) {
   return code;
 }
 
+// SV_PrimitiveID in a pixel shader (docs/spec/shaders.md#the-number-of-a-primitive): Direct3D takes it from the geometry
+// shader, where there is one, and else counts, which WebGPU does not: 0. The translation marks the place; primitiveIdFrom()
+// puts there the output of the vertex shader joined to a geometry shader that writes it. from: that one's info.primitiveId,
+// "<location>:<component>". The whole location is of u32 there, and is read so
+const PRIMITIVE_ID = '   // (SV_PrimitiveID)';
+export function primitiveIdFrom(wgsl, from) {
+  const [at, c] = from.split(':'), input = `  @location(${at}) @interpolate(flat) l${at}: vec4<u32>,\n`, own = new RegExp(`^  @location\\(${at}\\) @interpolate\\([^)]*\\) l${at}: [^\\n]*\\n`, 'm');
+  let code = wgsl.replace(new RegExp(`^(  \\S+ = )(?:bitcast<vec4<u32>>\\()?i\\.l${at}\\)?;$`, 'm'), (x, to) => `${to}i.l${at};`)
+    .replace(new RegExp(`= 0u;${PRIMITIVE_ID.replace(/[()]/g, '\\$&')}`), () => `= i.l${at}.${c};`);
+  if (own.test(code)) return code.replace(own, () => input);
+  if (/^struct PsIn \{$/m.test(code)) return code.replace(/^struct PsIn \{\n/m, (x) => x + input);
+  return code.replace(/^@fragment$/m, () => `struct PsIn {\n${input}}\n@fragment`).replace(/^fn main\(\)/m, 'fn main(i: PsIn)');
+}
+
 // A vertex shader joined to a geometry shader that makes triangles reads its vertices itself (docs/spec/shaders.md
 // #a-geometry-shader-that-makes-triangles): readingVertices() puts in the two functions that do, for a draw's kind of primitives,
 // width of indices and layout of vertices. how: "<topology><h, w or nothing>", h for indices of 16 bits, w of 32, then
@@ -1359,11 +1385,13 @@ export function readingVertices(wgsl, inputs, how) {
   for (const e of elements) {
     const [location, slot, offset, dxgi, stride, rate] = e.split(':'), format = TYPED[dxgi] ? dxgi : 2, cls = inputs.find((x) => x.location === +location).type;
     let n = slots.indexOf(+slot); if (n < 0) { n = slots.push(+slot) - 1; heads.push(`@group(1) @binding(${FETCH + n}) var<storage, read> vb${n}: array<u32>;`); }
-    const bits = bitsOf(format), last = Math.max(1, bits / 32) - 1;
-    fns.push(`fn _element${location}(at: u32) -> vec4<u32> { ${bits < 32 ? `let b = at * 8u; let ok = (b >> 5u) < arrayLength(&vb${n});` : `let w = at >> 2u; let ok = w + ${last}u < arrayLength(&vb${n});`} return ${elementAt(`vb${n}`, format, cls)}; }`);
+    const bits = bitsOf(format), n4 = Math.max(1, bits / 32), words = Array.from({ length: n4 }, (_, j) => j), vb = (j) => `vb${n}[w${j ? ` + ${j}u` : ''}]`;
+    // (an element may begin at any byte. One that is no multiple of 4 has its words from two of the buffer's each)
+    const split = bits < 32 ? `${vb(0)} >> s; ${bits > 8 ? `if (s > ${32 - bits}u) { e0 |= ${vb(1)} << (32u - s); } ` : ''}` : `${vb(0)}; ${words.slice(1).map((j) => `var e${j} = ${vb(j)}; `).join('')}if (s != 0u) { ${words.map((j) => `e${j} = (e${j} >> s) | (${j + 1 < n4 ? `e${j + 1}` : vb(n4)} << (32u - s)); `).join('')}} `;
+    fns.push(`fn _element${location}(at: u32) -> vec4<u32> { let w = at >> 2u; let s = (at & 3u) * 8u; let ok = ((at + ${bits / 8 - 1}u) >> 2u) < arrayLength(&vb${n}); var e0 = ${split}return ${elementOf(format, cls, (j) => `e${j}`)}; }`);
     const k = rate === 'v' ? 'vertex' : rate === '0' ? '_draw.z' : rate === '1' ? '_draw.z + instance' : `_draw.z + instance / ${rate}u`;
-    // (an element so far on that its place is past 32 bits is past any buffer's end)
-    reads.push(`  ${array ? `vreg[${location}]` : `v${location}`} = _element${location}(${+stride ? `select(0xfffffffcu, (${k}) * ${stride}u + ((_rem[${n >> 2}] >> ${8 * (n & 3)}u) & 0xffu) + ${offset}u, (${k}) < ${Math.floor(2 ** 32 / stride)}u)` : `((_rem[${n >> 2}] >> ${8 * (n & 3)}u) & 0xffu) + ${offset}u`});`);
+    // (an element so far on that its last byte's place is past 32 bits is past any buffer's end)
+    reads.push(`  ${array ? `vreg[${location}]` : `v${location}`} = _element${location}(${+stride ? `select(0xfffffff0u, (${k}) * ${stride}u + ((_rem[${n >> 2}] >> ${8 * (n & 3)}u) & 0xffu) + ${offset}u, (${k}) < ${Math.floor((2 ** 32 - 272 - offset) / stride)}u)` : `((_rem[${n >> 2}] >> ${8 * (n & 3)}u) & 0xffu) + ${offset}u`});`);
   }
   if (slots.length > 16) return null;
   if (indexed) {

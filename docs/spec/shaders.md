@@ -154,8 +154,8 @@ strip may have. M is the shader's greatest number of vertices (`dcl_maxOutputVer
   A builder makes none, as it does not know the pairs. A host translates a pair at its first pipeline and may keep it.
 - **The cost.** The geometry shader runs M times where Direct3D runs it once.
 - **Another geometry shader of points** is drawn as [one that makes triangles](#a-geometry-shader-that-makes-triangles):
-  one with an emit after a cut, with instances (`[instance(n)]`), one that writes a slice of the target or reads
-  `SV_PrimitiveID`.
+  one with an emit after a cut, with instances (`[instance(n)]`), one that writes a slice of the target, or reads or
+  writes `SV_PrimitiveID`.
 - **What is left out, and said once** (the draw is skipped, never drawn without its geometry shader), of both kinds: an
   indexed or an indirect draw of points; one with a vertex buffer that steps by instance; more than 12 constant
   buffers, 10 other buffers, 16 textures or 16 samplers in both stages together; and what the other kind leaves out.
@@ -207,7 +207,7 @@ triangle that the geometry shader may make, and reads the vertices itself.
   layout first names them, and the indices at `@binding(476)`. In a translation's file the functions `_primitive` and
   `_inputs` are empty of this. The host writes them for the topology, the indices' width and the vertex layout
   (`readingVertices()` of `web/gpu/dxbc2wgsl.js`), so each layout is a module of its own. The formats are those of a
-  [typed buffer](#typed-buffers), and an element of any stride and step is read. What is past a buffer's end, and a
+  [typed buffer](#typed-buffers), and an element of any stride and step is read, from whatever byte it begins at. What is past a buffer's end, and a
   slot with no buffer, reads zeros.
 - **Where a draw begins** is in a vertex buffer of stride 0 in slot 0, 32 bytes, two `vec4<u32>`: the first index, the base
   vertex (the first vertex without indices), the first instance and 0; then for each buffer the bytes from the multiple of 256 it is
@@ -224,9 +224,26 @@ triangle that the geometry shader may make, and reads the vertices itself.
   output; one that writes buffers or textures; a draw whose topology is not the geometry shader's; one with
   more storage buffers than the device gives a stage; one with inputs from more than 16 vertex buffers; a strip drawn
   by more than 1,024 indices, as each call looks for the strip's start among the indices before its own; an
-  indirect draw of an indexed strip. `SV_ViewportArrayIndex` is dropped, as [below](#a-layer-of-the-target).
+  indirect draw of an indexed strip; one that writes `SV_IsFrontFace`. `SV_ViewportArrayIndex` is dropped, as [below](#a-layer-of-the-target).
 
 `tests/run.sh d3d11geometry d3d11geometrygfx`; the page's log counts these draws (`gpu geometry: ...`).
+
+## The number of a primitive
+
+A pixel shader may read `SV_PrimitiveID`. Direct3D 11 takes it from the geometry shader where there is one, and else counts
+the primitives of an instance.
+
+- **With a geometry shader that writes it** the pixel shader reads what was written for the triangle's first vertex. The JSON
+  of the pair has `"primitiveId": "<location>:<component>"`: it is an output at its register, whose location is then flat
+  and of `u32`, with what else is in it. The JSON of a pixel shader that reads the number has `"primitiveId": true`, and its WGSL a
+  comment, `// (SV_PrimitiveID)`, at the line that sets it to 0. `primitiveIdFrom()` of `web/gpu/dxbc2wgsl.js` makes the
+  shader again with that location as an input, for each location and component met.
+- **Without one, or with one that does not write it,** it reads 0: WebGPU does not count primitives. The translation's
+  notes say so. The location is not declared then, as the vertex shader may have another output there.
+- **An older translation** of the pixel shader, without the comment, reads 0 in both cases, and the log says so once. It goes with
+  the next build of the image.
+
+`tests/run.sh pipelines d3d11geometrygfx`.
 
 ## A layer of the target
 
@@ -618,7 +635,8 @@ time (`web/gpu/pipelines.js`; [rendering.md](../rendering.md#pipelines)). A reci
   in JSON, on one line, with each stage's `module` given by its shader's name: the digest of its translation
   (`<digest>.wgsl`), then `|g=<how>` when it has a geometry shader that makes triangles and reads its vertices itself
   ([above](#a-geometry-shader-that-makes-triangles)): the topology's number, `h` for 16-bit indices or `w` for 32-bit ones,
-  and for each input `,<location>:<slot>:<offset>:<DXGI format>:<stride>:<v, or the instances an element is for>`; `|b` when its buffers' views may start anywhere
+  and for each input `,<location>:<slot>:<offset>:<DXGI format>:<stride>:<v, or the instances an element is for>`; `|p=<location>:<component>` when a pixel shader reads the
+  number its geometry shader gives the primitive ([above](#the-number-of-a-primitive)); `|b` when its buffers' views may start anywhere
   ([above](#structured-and-raw-buffers-that-start-anywhere)), `|s` when its bindings were moved up by 500 (a pixel shader whose root signature gives the
   stages parameters of their own), `|a=<register>=<register>,...` when registers of its textures were read through
   another's (more sampled textures than a stage takes), `|e=<comparison>` when the depth test was put into it, with
@@ -630,7 +648,7 @@ time (`web/gpu/pipelines.js`; [rendering.md](../rendering.md#pipelines)). A reci
   interpolated as its pixel shader says ([above](#how-an-input-is-interpolated)): `p` in perspective, `l` linear, `f`
   flat, then `c` for the centroid or `s` for each sample, `-` for an output left out; `|l` when a vertex shader chooses the target's layer
   ([above](#a-layer-of-the-target)), and `|c=<register>,...` when constant buffers of its are read as
-  storage buffers, in a vertex shader too ([rendering.md](../rendering.md#constants)). The order is `g`, `b`, `a`, `f`, `e`,
+  storage buffers, in a vertex shader too ([rendering.md](../rendering.md#constants)). The order is `b`, `g`, `p`, `a`, `f`, `e`,
   `o`, `i`, `m`, `l`, `c`, `s`.
 - The lines are most used first, then first met first. A host keeps at most 16,384. In a record of several runs,
   `first` is the lowest any of them had. A host that makes the pipelines ahead may take them in any order; the page

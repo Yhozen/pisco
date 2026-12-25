@@ -4,7 +4,8 @@
 // fxc's disassembly, with the signatures written as lines of their own:
 //   ps_4_0
 //   in  v0.xy   TEXCOORD 0            (ISGN: register and mask, semantic name and index, then optionally the
-//   in  v1.x    SV_IsFrontFace 0 uint  component type, float by default; the system value from the name)
+//   in  v1.x    SV_IsFrontFace 0 uint  component type, float by default; the system value from the name; vPrim for a
+//                                      geometry shader's SV_PrimitiveID, which has no register)
 //   out o0.xyzw SV_Target 0
 //   dcl_input_ps linear v0.xy
 //   dcl_output o0.xyzw
@@ -158,7 +159,7 @@ export function assemble(text) {
     if (sig) {
       const [, dir, reg, name, index, ty, used] = sig;
       let register, mask = 0;
-      if (reg === 'oDepth') { register = 0xffffffff; mask = 1; }
+      if (reg === 'oDepth' || reg === 'vPrim') { register = 0xffffffff; mask = 1; }
       else { const r = /^[vo](\d+)\.([xyzw]+)$/.exec(reg); if (!r) throw new Error(`register ${reg}`); register = +r[1]; for (const ch of r[2]) mask |= 1 << XYZW[ch]; }
       let rw = mask; if (used !== undefined) { rw = 0; for (const ch of used) rw |= 1 << XYZW[ch]; }
       const svName = SV[name.toLowerCase()];
