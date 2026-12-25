@@ -1426,9 +1426,11 @@ IMP(opengl32, glGetTexImage) {
   if (!t) { gl.error = 0x500; return; }
   if (!n || (u32)ARG(3) != GL_UNSIGNED_BYTE) { UNSURE_ONCE("OpenGL: glGetTexImage of format 0x%x type 0x%x", format, (u32)ARG(3)); return; }
   if (!gl.current || !t->gpu || level >= t->levels || !(t->defined[face] >> level & 1)) return;   // (no image: nothing is written)
+  if (t->blocks && t->cube) { UNSURE_ONCE("OpenGL: glGetTexImage of a cube map of S3TC's blocks"); return; }
   u32 w = side_of(t->w, level), h = side_of(t->h, level), from = t->gpu, a = gl.pack_alignment ? gl.pack_alignment : 1, row = (w * n + a - 1) / a * a;
+  u8 *all = calloc((size_t)w * h, 4); if (!all) { gl.error = 0x505; return; }   // GL_OUT_OF_MEMORY
   if (t->blocks) { from = resource(2, DXGI_BGRA8, w, h, 1, 1); copy_into(from, 0, 1, 0, 0, (s32)w, (s32)h, t->gpu, level, 0, 0, 1, 1, GL_BASE_RGBA); }
-  u8 *all = calloc((size_t)w * h, 4); int bgra = t->drawn || t->blocks;
+  int bgra = t->drawn || t->blocks;
   u32 wds[8] = {from, t->blocks ? 0 : level, t->blocks ? 0 : face, w, h, 4 * w, (u32)(uptr)all, 0};
   rec(GPU_R_READ_TEXTURE, wds, 8); rt_gpu_drain();
   if (t->blocks) destroy(from);
@@ -1470,7 +1472,7 @@ enum { KEPT = 16 };   // GL_MAX_ATTRIB_STACK_DEPTH
 static Kept *kept; static u32 kept_count;
 IMP(opengl32, glPushAttrib) { // (the groups)
   if (kept_count == KEPT) { gl.error = 0x503; return; }
-  if (!kept) kept = calloc(KEPT, sizeof *kept);
+  if (!kept && !(kept = calloc(KEPT, sizeof *kept))) { gl.error = 0x505; return; }   // GL_OUT_OF_MEMORY
   Kept *k = &kept[kept_count++]; k->mask = (u32)ARG(0);
 #define KEEP(bits, f) memcpy(&k->f, &gl.f, sizeof k->f);
   ATTRIB_FIELDS(KEEP)

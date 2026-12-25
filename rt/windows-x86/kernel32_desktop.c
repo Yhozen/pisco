@@ -287,7 +287,7 @@ IMP(kernel32, GetProfileStringA) { // win.ini has nothing: the default (app, key
 IMP(kernel32, CopyFileA) { u32 e = vfs_copy(GSTR(ARG(0)), GSTR(ARG(1)), ARG(2) != 0); if (e) SET_LAST_ERROR(e); RET(e == 0); }   // (from, to, fail if it exists)
 IMP(kernel32, SetErrorMode) { static u32 mode; u32 old = mode; mode = (u32)ARG(0); RET(old); }
 IMP(kernel32, SetConsoleCtrlHandler) { RET(1); }
-IMP(kernel32, lstrcatW) { u64 d = ARG(0), s = ARG(1); u16 ch; while (M16(d)) d += 2; do { ch = M16(s); M16(d) = ch; d += 2; s += 2; } while (ch); RET(ARG(0)); }
+IMP(kernel32, lstrcatW) { u64 d = ARG(0), s = ARG(1); u16 ch; if (!d || !s) { RET(0); return; } while (M16(d)) d += 2; do { ch = M16(s); M16(d) = ch; d += 2; s += 2; } while (ch); RET(ARG(0)); }
 IMP(kernel32, lstrcatA) { strcat(GSTR(ARG(0)), GSTR(ARG(1))); RET(ARG(0)); }
 IMP(kernel32, lstrcpyA) { char *to = GSTR(ARG(0)); const char *from = GSTR(ARG(1)); memmove(to, from, strlen(from) + 1); RET(ARG(0)); }
 IMP(kernel32, GetSystemDefaultLCID) { RET(0x0409); }   // as the language (GetSystemDefaultLangID)

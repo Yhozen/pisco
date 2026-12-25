@@ -110,9 +110,10 @@ IMP(gdi32, CreateDIBSection) {
   if (out) M32(out) = (u32)(uptr)b->bits;
   RET(b->handle);
 }
-// a bitmap of w x h, its rows from the bottom up, black
-static Gdi *bitmap(s32 w, s32 h, u32 bpp) {
-  Gdi *b = make(T_BITMAP); b->width = w; b->height = h; b->bits_per_pixel = bpp; b->pitch = (((u32)w * bpp + 31) / 32) * 4; b->bits = calloc(b->pitch, (size_t)h);
+// a bitmap of w x h, its rows from the bottom up, black; 0 with ERROR_NOT_ENOUGH_MEMORY
+static Gdi *bitmap(Cpu *c, s32 w, s32 h, u32 bpp) {
+  u32 pitch = (((u32)w * bpp + 31) / 32) * 4; u8 *bits = calloc(pitch, (size_t)h); if (!bits) { SET_LAST_ERROR(8); return 0; }
+  Gdi *b = make(T_BITMAP); b->width = w; b->height = h; b->bits_per_pixel = bpp; b->pitch = pitch; b->bits = bits;
   if (bpp == 16) { b->masks[0] = 0x7C00; b->masks[1] = 0x3E0; b->masks[2] = 0x1F; }
   else if (bpp >= 24) { b->masks[0] = 0xFF0000; b->masks[1] = 0xFF00; b->masks[2] = 0xFF; }
   return b;
@@ -122,14 +123,15 @@ static int bitmap_size(s32 *w, s32 *h) { if (*w < 0) *w = -*w; if (*h < 0) *h = 
 IMP(gdi32, CreateCompatibleBitmap) {
   s32 w = (s32)ARG(1), h = (s32)ARG(2); Gdi *d = get(ARG(0), T_DC), *held = d ? get(d->bitmap, T_BITMAP) : 0;
   if (!bitmap_size(&w, &h)) { RET(w && h ? 0 : STOCK + 20); return; }
-  RET(bitmap(w, h, held ? held->bits_per_pixel : 32)->handle);
+  Gdi *b = bitmap(c, w, h, held ? held->bits_per_pixel : 32); RET(b ? b->handle : 0);
 }
 // (width, height, planes, bits a pixel, bits or 0): rows from the top, each a whole number of 16-bit words
 IMP(gdi32, CreateBitmap) {
   s32 w = (s32)ARG(0), h = (s32)ARG(1); u32 bpp = (u32)ARG(3); u64 in = ARG(4);
   if (!bitmap_size(&w, &h)) { RET(w && h ? 0 : STOCK + 20); return; }
   if ((u32)ARG(2) != 1 || (bpp != 1 && bpp != 4 && bpp != 8 && bpp != 16 && bpp != 24 && bpp != 32)) { SET_LAST_ERROR(87); RET(0); return; }
-  Gdi *b = bitmap(w, h, bpp); b->top_down = 1; u32 row = (((u32)w * bpp + 15) / 16) * 2;
+  Gdi *b = bitmap(c, w, h, bpp); if (!b) { RET(0); return; }
+  b->top_down = 1; u32 row = (((u32)w * bpp + 15) / 16) * 2;
   if (in) for (s32 y = 0; y < h; y++) memcpy(b->bits + (size_t)b->pitch * (size_t)y, (void *)GP(in + (u64)row * (u64)y), row);
   RET(b->handle);
 }
