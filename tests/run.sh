@@ -67,7 +67,7 @@
 #            prints built for this machine (fixtures/loops/expected.txt), also with the compiler flag the recipes of
 #            large programs name; the lifted C must hold a loop that keeps its flags, and the
 #            lifter must say a loop with a call inside counts its rounds
-#   insn     tools/proofs/x86/native.sh: 2,909 instruction forms (tools/proofs/x86/gen.py: 1,506 integer ones,
+#   insn     tools/proofs/x86/native.sh: 2,931 instruction forms (tools/proofs/x86/gen.py: 1,528 integer ones,
 #            1,403 of SSE to SSE4.2, AVX, AVX2 and FMA: moves, bitwise, float arithmetic, compares, conversions, also
 #            under other MXCSR modes, integer arithmetic, shifts, packs, shuffles, permutes, dot products, string
 #            compares, crc32, fused multiply-adds; VEX.128 and VEX.256) assembled, lifted, and run on this machine's CPU from 2,000 states each
@@ -121,7 +121,7 @@
 #            each of which must still differ. PROOFS_SEQ_SEED, PROOFS_SEQ_COUNT, PROOFS_SEQ_STATES run others. 50 s.
 #            Skipped as insn32 is
 #   cost     tools/perf/cost.py: the cost table, a tripwire for the lifted code's speed (docs/speed.md#the-speed-gate):
-#            insn's 2,909 forms (at -O2) and insn32's 2,110 (as a Windows program, at -O1 and -O2) lifted and compiled
+#            insn's 2,931 forms (at -O2) and insn32's 2,110 (as a Windows program, at -O1 and -O2) lifted and compiled
 #            with an app's flags; each form's count of wasm instructions and the hash of its opcodes must be its line
 #            in tools/perf/cost64.txt and cost32.txt (COST_RECORD=1 records them again). A minute. Skipped when the
 #            clang is not packaging/toolchain.lock's wasi-sdk, or without GNU as, ld and nm, clang and lld-link, or
@@ -317,7 +317,7 @@
 #            the state code (web/state-node.mjs, state.mjs; tests/loaded.mjs sees every module loaded), with it it does
 #   changelog  tools/changelog.mjs: every entry in changelog/ (the changelog on GitHub Pages) is well formed
 #   proofs   (not in the default) tools/proofs/run.sh: the proof of concept of docs/research/formal-verification.md.
-#            1,506 instruction forms, assembled and lifted, proved by CBMC to leave every register and flag as Intel's
+#            1,525 instruction forms, assembled and lifted, proved by CBMC to leave every register and flag as Intel's
 #            manual says (tools/proofs/x86: the forms known to fail are listed there, and the step fails when the list
 #            changes); the RV64 and AArch64 front ends' integer forms against their manuals the same way
 #            (tools/proofs/rv64, tools/proofs/a64); the same facts in Lean and in Rocq; the GPU ring's model checked by

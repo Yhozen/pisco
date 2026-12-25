@@ -2567,11 +2567,18 @@ impl Emit<'_> {
             M::Neg => wr(i, 0, &format!("neg{bits}(&f,{})", rd(i, 0))),
             M::Inc => wr(i, 0, &format!("inc{bits}(&f,{})", rd(i, 0))),
             M::Dec => wr(i, 0, &format!("dec{bits}(&f,{})", rd(i, 0))),
-            M::Shl | M::Shr | M::Sar | M::Rol | M::Ror => {
+            M::Shl | M::Shr | M::Sar | M::Rol | M::Ror | M::Rcl | M::Rcr => {
                 let op = format!("{m:?}").to_lowercase();
                 let n = if i.op_count() == 1 { "1".to_string() } else { format!("(u8){}", rd(i, 1).replace(&format!("(u{bits})"), "")) };
                 wr(i, 0, &format!("{op}{bits}(&f,{},{n})", rd(i, 0)))
             }
+            // RFLAGS as a whole, as 32-bit code's pushfd and popfd (SDL2 toggles ID to see whether CPUID is there)
+            M::Pushfq => "{u64 t=eflags_get(c,&f);PUSH64(t);}".into(),
+            M::Popfq => "{u64 t=POP64();eflags_set(c,&f,(u32)t);}".into(),
+            // (mingw's C library takes a sine and a cosine from the x87 in 64-bit code too: libvorbis makes its tables with them)
+            M::Fsin => "ST(0)=sin(ST(0));c->fsw&=~0x400;".into(),
+            M::Fcos => "ST(0)=cos(ST(0));c->fsw&=~0x400;".into(),
+            M::Fsincos => "{double v=ST(0);ST(0)=sin(v);fpush(c,cos(v));c->fsw&=~0x400;}".into(),
             M::Imul if i.op_count() >= 2 => {
                 let (a, b) = if i.op_count() == 3 { (rd(i, 1), rd(i, 2)) } else { (rd(i, 0), rd(i, 1)) };
                 wr(i, 0, &format!("imul{bits}(&f,{a},{b})"))

@@ -37,7 +37,7 @@ FORMS = []   # (group, name, asm lines, spec statements, tail, options)
 
 def form(group, name, asm, spec, tail='flags', **opts):
     """opts: vec=True, a form on the vector unit (x86sse.h; run on the CPU, not proved); mxcsr=<value>, the MXCSR its
-    states start from (else 0x1f80)"""
+    states start from (else 0x1f80); stack=True, a form that pushes and pops (run on the CPU, not proved)"""
     FORMS.append((group, name, asm if isinstance(asm, list) else [asm], spec, tail, opts))
 
 
@@ -108,14 +108,21 @@ for w in W:
     for op in ('shl', 'shr', 'sar'):
         form('shift', f'{op}{w}_cl', *shift(op, w))
         form('shift', f'{op}{w}_1', *shift(op, w, 1))
-    # (RCL and RCR are not here: the lifter does not lift them in 64-bit code, and says so in its report)
-    for op in ('rol', 'ror'):
+    for op in ('rol', 'ror', 'rcl', 'rcr'):
         form('rotate', f'{op}{w}_cl', *shift(op, w))
         form('rotate', f'{op}{w}_1', *shift(op, w, 1))
 for op, w, n in (('shl', 64, 63), ('shl', 32, 31), ('shr', 16, 15), ('sar', 8, 7), ('sar', 64, 33), ('shr', 32, 4)):
     form('shift', f'{op}{w}_{n}', *shift(op, w, n))
-for op, w, n in (('rol', 8, 8), ('ror', 16, 16), ('rol', 32, 31), ('ror', 64, 63), ('rol', 16, 17), ('ror', 8, 9)):
+for op, w, n in (('rol', 8, 8), ('ror', 16, 16), ('rol', 32, 31), ('ror', 64, 63), ('rol', 16, 17), ('ror', 8, 9), ('rcl', 64, 63), ('rcr', 32, 2), ('rcr', 16, 17)):
     form('rotate', f'{op}{w}_{n}', *shift(op, w, n))
+# RFLAGS through the stack: IF is set in a program, DF clear (the six arithmetic flags only are popped: TF would trap, AC check alignment);
+# then ID (bit 21) toggled, which a program does to see whether there is CPUID, and put back
+RFLAGS = '(s->cf|2|s->pf<<2|s->af<<4|s->zf<<6|s->sf<<7|0x200|s->of<<11)'
+form('rflags', 'pushfq', ['pushfq', 'pop rbx'], put('rbx', 64, RFLAGS), stack=True)
+form('rflags', 'popfq', ['mov rsi, rcx', 'and esi, 0x8d5', 'push rsi', 'popfq'],
+     put('rsi', 64, f'{g("rcx", 64)}&0x8d5') + 's->cf=s->r[X_RSI]&1;s->pf=(s->r[X_RSI]>>2)&1;s->af=(s->r[X_RSI]>>4)&1;s->zf=(s->r[X_RSI]>>6)&1;s->sf=(s->r[X_RSI]>>7)&1;s->of=(s->r[X_RSI]>>11)&1;', stack=True)
+form('rflags', 'popfq_id', ['pushfq', 'pop rsi', 'mov rbx, rsi', 'or rbx, 0x200000', 'push rbx', 'popfq', 'pushfq', 'pop rbx', 'push rsi', 'popfq'],
+     put('rsi', 64, RFLAGS) + put('rbx', 64, f'{RFLAGS}|0x200000'), stack=True)
 for w in (16, 32, 64):
     for op in ('shld', 'shrd'):
         form('shiftd', f'{op}{w}_cl', *shiftd(op, w))
@@ -771,7 +778,7 @@ assert len({f[1] for f in FORMS}) == len(FORMS), 'two forms with one name'
 HARD = ('muldiv', 'muldiv64')
 UNITS = []
 for grp in GROUPS:
-    names = [f[1] for f in FORMS if f[0] == grp and not f[5].get('vec')]
+    names = [f[1] for f in FORMS if f[0] == grp and not (f[5].get('vec') or f[5].get('stack'))]
     if grp in HARD:
         UNITS += [(f'{grp}_{n}', [n]) for n in names]
     else:
@@ -812,8 +819,8 @@ def glue(nm, path):
             w = tail[2]
             end = f'{{uint8_t m;unsigned v=x_cc(s,{tail[1]},&m);x_set(s,X_RSI,{w},v?{g("rdi", w)}:{g("rsi", w)});if(s->undef&m)s->any[X_RSI]=~(uint64_t)0;s->r[X_RSP]+=8;}}'
         line = f'static void spec_{name}(X86*s){{x_before(s);{spec}{end}}}'
-        # (a form on the vector unit is not proved: CBMC reads no x86sse.h)
-        out += ['#ifndef __CPROVER__', line, '#endif'] if opts.get('vec') else [line]
+        # (a form on the vector unit is not proved: CBMC reads no x86sse.h; nor one that uses the stack, which harness.c has none of)
+        out += ['#ifndef __CPROVER__', line, '#endif'] if opts.get('vec') or opts.get('stack') else [line]
     out.append('#endif')
     out.append('#ifdef FORM_TABLE')
     out.append('extern void ' + ','.join(f't_{f[1]}(void)' for f in FORMS) + ';')
