@@ -579,8 +579,8 @@ What it brought to the runtime so far:
 - A movie Bink 2 plays through DirectSound loses about a second of its sound on a virtual clock, at other places in
   each run; on the host's clock it is whole. Cause not known ([spec/sessions.md](spec/sessions.md), Time).
 - A malformed cabinet can stop `pisco` with a panic of the `cab` library (0.6.0) where an error should be said: a file
-  whose place is past its folder's data. Seen with cabinets made for it, in a recipe's `cab` step; an input is checked
-  by its sha256 first, so it takes a recipe that names such a file.
+  whose place is past its folder's data. Seen with cabinets made for it, in a recipe's `cab` step. An input's sha256 is
+  checked first, so it takes a recipe that names such a file, or an `unpinned` input that is one.
 - 64-bit exceptions resume at the landing pads the lifter finds: GCC / LLVM LSDA, C scope tables, MSVC FH3 catch
   and cleanup funclets and catch continuations, and FH4's compressed tables (handlers named by a local
   `__GSHandlerCheck_EH4` too).
