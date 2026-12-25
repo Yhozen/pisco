@@ -38,6 +38,8 @@
 #   hermes  Hermes hermes-v260318099.0.5 (its compiler for this machine, its VM for WebAssembly), JSI and Yoga 3.2.1, built from their
 #          sources in ~/tools/hermes-<version> (tools/hermes/build.sh; needs cmake, ninja and a C++ compiler; about
 #          20 minutes)                                     pisco build of a React Native app (base/react-native)
+#   dotnet  the .NET 8 SDK 8.0.428 (Linux x86-64) in ~/tools/dotnet   tests/run.sh dotnet, tools/build-dotnet-standins.sh: the
+#          C# compiler. pisco build of a .NET app (base/dotnet) does not need it
 #   bun    Bun 1.4.5 for this machine in ~/tools/bun-1.4.5-<os-cpu>, and its licence notice  tools/build-host.sh: the
 #          experimental run host
 #   clang-wasm  clang and lld for WebAssembly (wasm32-wasip1), one module built from wasi-sdk 34's LLVM by
@@ -129,6 +131,7 @@ for step in ${*:-wasi mingw rust naga spirv dxil wine dxc upx reuse stella atari
   mingw) untar llvm-mingw x86_64-linux ;;
   dxc-linux) [ -x "$T/dxc-linux/bin/dxc" ] && echo "have $T/dxc-linux" || untar dxc x86_64-linux dxc-linux ;;
   rust)  rustup target add x86_64-pc-windows-msvc i686-pc-windows-msvc wasm32-wasip1 ;;
+  dotnet) [ -x "$T/dotnet/dotnet" ] && echo "have $T/dotnet" || untar dotnet-sdk x86_64-linux dotnet ;;
   naga)  command -v naga >/dev/null && echo "have naga" || cargo install naga-cli --version "$NAGA_VERSION" --locked ;;
   spirv)
     v=$(lock spirv-tools version); to=$T/spirv-tools-$v
