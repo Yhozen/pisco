@@ -1,14 +1,17 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # tests/threads-end.sh: what a guest thread held goes with it, and what it did last is kept, on fixtures/threads-end (a
-# 64-bit Windows program of our own that starts and ends 320 threads, at most 8 at once, then 64 at once). Each part is said:
+# 64-bit Windows program of our own that starts and ends 320 threads, at most 8 at once, then 64 at once, twice). Each part is said:
 # node    strict in Node: what every thread returned, the sum they added to, and the files and lines that every eighth
 #         wrote as its last acts (fixtures/threads-end/expected.txt)
 # chrome  the same in headless Chrome; the page stored each of the 40 files; and Chrome's own count of the page's
-#         workers: more than 384 are started (one for each thread, and the pool that waits for threads), no more than
+#         workers: more than 448 are started (one for each thread, and the pool that waits for threads), no more than
 #         97 live at once (the 64, the pool and the main thread), and at the end the pool and the app's main thread (33). The worker of an ended thread that
 #         stays is some 15 MB each time. The page opens no BroadcastChannel: every worker would get each message of
 #         the others, and one that is blocked in the app's code keeps them (20,000 lines printed: 2.5 GB in the tab).
+#         No start is refused: Windows refuses none, though the page has 32 workers ready. Then a page that gives no
+#         worker after its 48th (a stand-in for one with no memory left): a start is refused after some 10 s, once, the
+#         next five within a second, and the threads that were made all end right.
 # THREADSEND_PARTS=node,chrome chooses the parts (default both). Environment: MINGW (see build.sh), JOBS, CHROME.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
@@ -28,7 +31,7 @@ same() {
 said=
 case ",$parts," in *,node,*)
   SW_STRICT=1 timeout 120 node web/run-node.mjs $app $d/threads-end.exe > $d/node.txt 2>&1 || fail "node: did not end well ($d/node.txt)"
-  same $d/node.txt; said="node: 384 threads ended, the right sum, 40 files and lines";; esac
+  same $d/node.txt; said="node: 448 threads ended, the right sum, 40 files and lines";; esac
 case ",$parts," in *,chrome,*)
   chrome=${CHROME:-}; [ -n "$chrome" ] || { [ "$(uname)" = Darwin ] && chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" || chrome=google-chrome; }
   if [ ! -x "$chrome" ] && ! command -v "$chrome" > /dev/null; then said="$said${said:+; }chrome: skipped (no $chrome)"
@@ -40,8 +43,12 @@ case ",$parts," in *,chrome,*)
     stored=$(grep -oE '^storage: saved .*threads-end/[0-9]+\.txt' $d/chrome.txt | sort -u | wc -l | tr -d ' ')
     [ "$stored" = 40 ] || fail "chrome: the page stored $stored of the 40 files ($d/chrome.txt)"
     read -r started most now < <(sed -n 's/^workers: \([0-9]*\) started, \([0-9]*\) at once at most, \([0-9]*\) at the end$/\1 \2 \3/p' $d/chrome.txt)
-    [ "${started:-0}" -gt 384 ] || fail "chrome: ${started:-no} workers counted for 384 threads ($d/chrome.txt)"
+    [ "${started:-0}" -gt 448 ] || fail "chrome: ${started:-no} workers counted for 448 threads ($d/chrome.txt)"
     [ "$most" -le 97 ] && [ "$now" -le 34 ] || fail "chrome: the workers of ended threads stay: $started started, $most at once at most, $now at the end (the pool and the main thread are 33)"
-    said="$said${said:+; }chrome: the same, stored by the page; $started workers started, $most at once at most, $now at the end"
+    CHROME=$chrome SW_STRICT=1 INIT_SCRIPT='if (globalThis.window) { const W = Worker; let n = 0; globalThis.Worker = function (...a) { return ++n > 48 ? { postMessage() {}, terminate() {} } : new W(...a); }; }' TIMEOUT=60 timeout 90 node tools/run-chrome.mjs $app $d/threads-end.exe most 200 > $d/most.txt 2>&1 || fail "chrome: a page with 48 workers: did not end well ($d/most.txt)"
+    read -r made right first again next < <(tr -d '\r' < $d/most.txt | sed -n 's/^most: \([0-9]*\) made, \([0-9]*\) right; the first refused after \([0-9]*\) ms; of five more \([0-9]*\) made, in \([0-9]*\) ms$/\1 \2 \3 \4 \5/p')
+    [ "${made:-0}" -ge 32 ] && [ "$made" -lt 48 ] && [ "$right" = "$made" ] && [ "$again" = 0 ] || fail "chrome: a page with 48 workers: $(grep '^most' $d/most.txt || echo no answer) ($d/most.txt)"
+    [ "$first" -ge 9000 ] && [ "$first" -le 15000 ] && [ "$next" -le 1000 ] || fail "chrome: a page with 48 workers: the first refusal took $first ms (some 10,000), five more $next (at most 1,000)"
+    said="$said${said:+; }chrome: the same, stored by the page; $started workers started, $most at once at most, $now at the end; with no more workers to come refused after $first ms, five more in $next"
   fi;; esac
 echo "$said"

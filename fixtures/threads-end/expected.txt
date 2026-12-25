@@ -41,4 +41,5 @@ thread 317
 one after the other: 160 of 160 returned what they should
 up to eight at once: 160 of 160
 their files: 40 of 40; the right sum
-64 at once: 64 of 64; the memory they left behind: no more than their stacks (0 MiB too much)
+64 at once: 64 of 64, 0 refused; the memory they left behind: no more than their stacks (0 MiB too much)
+64 at once under a lock they take: 64 of 64, 0 refused
