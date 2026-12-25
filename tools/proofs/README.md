@@ -26,7 +26,7 @@ a unit's key hashes.
 
 | Leg | What is proved | About | By |
 |---|---|---|---|
-| `x86/` | 1,506 instruction forms leave every register and flag as Intel's manual says, from every state | the C `crates/lifter` writes for the instruction's bytes, with the real `rt/cpu.h` | CBMC 6.11 (a SAT solver under a C front end) |
+| `x86/` | 1,525 instruction forms leave every register and flag as Intel's manual says, from every state; three that push and pop RFLAGS run on the CPU, not proved | the C `crates/lifter` writes for the instruction's bytes, with the real `rt/cpu.h` | CBMC 6.11 (a SAT solver under a C front end) |
 | `rv64/` | 298 integer forms of the RV64 front end (RV64IMAC, the compressed forms at their fields' edges, loads, stores, atomics) leave every register, the next pc and memory as the RISC-V manual says, from every state; 152 floating-point forms run against it in Unicorn, not proved | the C `crates/lifter/src/rv64.rs` writes for the instruction's bytes (`lifter --rv64-one`), with the real `rt/linux-rv64/rv64.h` | CBMC 6.11; Unicorn 2.1 for the oracle |
 | `a64/` | 1,403 AArch64 integer, load, store and system forms (but for the 16 indirect branches, run only) leave X0-X30, SP, NZCV, the next pc and the memory as the Arm ARM says, from every state; 1,507 floating-point, vector and SIMD&FP load and store forms run against it in Unicorn, not proved | the C `crates/lifter/src/a64.rs` writes for the instruction's word (`lifter --a64-one`), with the real `rt/linux-a64/a64.h` | CBMC 6.11; Unicorn 2.1 for the oracle |
 | `lean/Pisco.lean` | `rt/cpu.h`'s flag formulas and the lifter's lazy conditions at 8, 16, 32, 64 bits; `mulhu64` is the high half of the product | a transcription of the C and the Rust | Lean 4.36: `bv_decide`, `omega`, `grind` |

@@ -70,7 +70,7 @@ __attribute__((noreturn)) void rt_land32(Cpu *c, u32 pad, u32 x) {
   if (!l) rt_fatal("cannot resume at 0x%x: no lifted function with a landing has 0x%x in its frame", pad, x);
   if (rt_trace) rt_log("resume at 0x%x (frame entered at ESP 0x%x)", pad, (u32)l->entry_rsp);
   c->landing = l; l->resume = pad;
-  longjmp(*(jmp_buf *)l->jb, 1);
+  rt_turn_enter(); longjmp(*(jmp_buf *)l->jb, 1);
 }
 // The body resumed in does not hold the pad (the default of its switch): the landing taken was a callee's. A callee
 // entered after its caller dropped a call's arguments has its entry above the stack pointer the caller resumes
@@ -80,7 +80,7 @@ __attribute__((noreturn)) void rt_land_miss(Cpu *c, u64 pad) {
   if (!l) rt_fatal("cannot resume at 0x%llx: no lifted function on the stack holds that landing pad (ESP 0x%x)", pad, (u32)R[RSP]);
   if (rt_trace) rt_log("  0x%llx is not in that function: the next landing out (entered at ESP 0x%x)", pad, (u32)l->entry_rsp);
   c->landing = l; l->resume = pad;
-  longjmp(*(jmp_buf *)l->jb, 1);
+  rt_turn_enter(); longjmp(*(jmp_buf *)l->jb, 1);
 }
 
 // ---- the guest stack, for what the dispatcher keeps while guest code runs ----
@@ -91,7 +91,7 @@ static u32 call_funclet(Cpu *c, u32 fn, u32 ebp, u32 ecx) {
   u64 save[8]; memcpy(save, c->r, sizeof save);
   R[RBP] = ebp; R[RCX] = ecx; R[RBX] = R[RDX] = R[RSI] = R[RDI] = 0;
   PUSH32(0);
-  rt_call(c, fn);
+  int turn = rt_turn_enter(); rt_call(c, fn); rt_turn_leave(turn);
   u32 r = (u32)R[RAX];
   memcpy(c->r, save, sizeof save);
   return r;
@@ -126,7 +126,7 @@ static u32 execute_handler(Cpu *c, u32 rec, u32 frame, u32 ctx, u32 dc, u32 hand
   M32(args) = rec; M32(args + 4) = frame; M32(args + 8) = ctx; M32(args + 12) = dc;
   R[RBX] = R[RSI] = R[RDI] = 0;
   PUSH32(0);
-  rt_call(c, handler);
+  int turn = rt_turn_enter(); rt_call(c, handler); rt_turn_leave(turn);
   u32 r = (u32)R[RAX];
   SEH_HEAD(c) = M32(SEH_HEAD(c));   // (as ExecuteHandler: whatever is at the head is taken for its own)
   memcpy(c->r, save, sizeof save);
@@ -157,6 +157,7 @@ static void continue_at(Cpu *c, u32 ctx, u32 ret, u32 pop) {
   // elsewhere: only a landing pad can be reached from here (its stub does not return)
   R[RSP] = esp;
   if (rt_trace) rt_log("an exception handler continues at 0x%x", eip);
+  rt_turn_enter();   // (it does not come back here)
   if (rt_fn_index(eip) >= 0) rt_call(c, eip);
   rt_fatal("an exception handler continued at 0x%x, which is not where the exception was raised and not a landing pad the lifter found", eip);
 }
@@ -312,7 +313,7 @@ IMP(msvcrt, _except_handler3) {
     local_unwind(c, frame, level, ebp);
     M32(frame + 12) = M32(r);
     R[RBP] = ebp; R[RAX] = R[RBX] = R[RCX] = R[RDX] = R[RSI] = R[RDI] = 0;
-    rt_call(c, handler);
+    rt_turn_enter(); rt_call(c, handler);
     rt_fatal("the __except block at 0x%x is not a landing pad the lifter found", handler);
   }
   R[RSP] = sp; RET(1);
@@ -347,7 +348,7 @@ static void call_this(Cpu *c, u32 fn, u32 self, int n, u32 a0, u32 a1) {
   if (n > 0) PUSH32(a0);
   PUSH32(0);
   R[RCX] = self;
-  rt_call(c, fn);
+  int turn = rt_turn_enter(); rt_call(c, fn); rt_turn_leave(turn);
   memcpy(c->r, save, sizeof save);
 }
 // The catch blocks under way are found in the chain itself: each runs behind a registration of the handler's own,
@@ -420,7 +421,7 @@ static void catch_it(Cpu *c, u32 rec, u32 ctx, u32 frame, u32 fi, u32 try_, u32 
   M32(frame - 4) = M32(g + G_ESP);
   destroy_exception(c, rec, g);
   R[RSP] = M32(frame - 4); R[RBP] = frame + 12;
-  rt_call(c, go);
+  rt_turn_enter(); rt_call(c, go);
   rt_fatal("the catch block at 0x%x returned 0x%x, which is not a landing pad the lifter found", M32(h + 12), go);
 }
 // `outer`: the guard of a catch block under way in this frame (only the try blocks inside that block are looked

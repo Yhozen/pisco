@@ -21,8 +21,8 @@ built_by = "fixtures/steam/build.sh"
 id = "game"
 kind = "folder"
 file = "game"
-files = ["game.txt", "steam_appid.txt"]
-sha256 = "c4c43527d8ad78ceef2ba0758abe905b21d985cb055a3231c65d99bb42d6a141"
+files = ["game.txt", "sdk-2014.txt", "sdk-2015.txt", "steam_appid.txt"]
+sha256 = "de7a58490d76ef2a719435140baa1d2e85f8a29dc6f437b41863cef9de58c140"
 where = "beside this recipe"
 steam = { app = 1 }
 
