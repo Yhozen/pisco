@@ -5,6 +5,7 @@
 // so a frame lost, repeated or replaced by silence is seen in what the worklet gives out.
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { leave } from '../../web/leave.mjs';
 
 const root = new URL('../../', import.meta.url), text = (f) => fs.readFileSync(new URL(f, root), 'utf8');
 const c = text('rt/mixer.c'), number = (n) => +c.match(new RegExp(`#define ${n} (\\d+)`))[1];
@@ -82,4 +83,4 @@ for (const batch of [128, 512, 2048]) for (const ppm of [200, -200]) {
 { const r = run({ seconds: 900, ppm: 200, again: 600 }), m = r.rows.filter((q) => q.t > 605).map((q) => q.sum / q.n);
   check(whole(r) && Math.min(...m) > LEAD - 240 && Math.max(...m) < LEAD + 240, `a new worklet on the same ring: none lost, repeated or silent after it; the ring holds ${ms(Math.min(...m))} to ${ms(Math.max(...m))}`); }
 { const r = run({ seconds: 60, ppm: 200, virtual: 1 }); check(r.more === 0, 'a virtual clock: nothing is asked of the mixer'); }
-process.exit(failed);
+leave(failed);

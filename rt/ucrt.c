@@ -106,6 +106,7 @@ IMP(ucrtbase, wcstoul) {
 #endif
 // option bit 1 (_CRT_INTERNAL_PRINTF_STANDARD_SNPRINTF_BEHAVIOR): C99 snprintf results
 IMP(ucrtbase, __stdio_common_vfprintf) { int n; rt_msvcrt_format(c, OA(1), 0, 0, OA(2), OA(4), &n); RET(n); }
+IMP(ucrtbase, __stdio_common_vfprintf_s) { int n; rt_msvcrt_format(c, OA(1), 0, 0, OA(2), OA(4), &n); RET(n); }   // (as above; the checks of its arguments are not made)
 IMP(ucrtbase, __stdio_common_vsprintf) {
   u64 opt = OPT, buf = OA(1), cap = OA(2); int n;
   rt_msvcrt_format(c, 0, buf, cap, OA(3), OA(5), &n);

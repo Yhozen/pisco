@@ -43,6 +43,9 @@
 #   servecache  tests/serve-cache.mjs: what tools/serve.mjs tells the browser to keep: nothing of a folder given to it
 #            (no-store, whole and by Range; and not compressed), a file named by its hash for good, the page checked
 #            each time; a Range of a file named by its hash has the hash as its validator
+#   bigfile  tests/big-file.sh: a file of 7.66 GB (a hole with marks, under 1 MiB on the disk; made here, removed after)
+#            in an app run from a folder: read around 2 GiB, 4 GiB and its end by position and by overlapped reads,
+#            and its size and place by each call that tells them; in Node and, with Chrome, in the page
 #   pagereads  tests/page-reads.sh: what the page asks a web server for when an app run from a folder reads its files:
 #            fixtures/bigread in headless Chrome, with a server between that counts. A file above 1 MiB by ranges, only
 #            the pieces the reads touch and each once; the bytes across two pieces, in the last, past the end; a server
@@ -52,6 +55,10 @@
 #   node     tests/regress.sh: every app in Node (XCL's app and Stockfish too when their files are there)
 #   bench    the benchmark app's checksums against the same work built natively; its five times said with the load
 #            average, and kept in out/bench.txt
+#   order    fixtures/order: two threads, one writes data and then a flag, the other reads the flag and then the data. The
+#            program lists the instructions that rely on their order, as Visual C++'s do (docs/spec/platforms/windows.md):
+#            the data is never older than the flag, every form such an instruction can have gives what it did, and the
+#            lifter says how many it wrote as atomic ones. Without the list it is said how often it goes wrong here
 #   loops    fixtures/loops, as a 64-bit and a 32-bit program: what the speed work must keep right (docs/speed.md).
 #            A carry and a direction flag kept across a loop that enters its function again, with and without a
 #            call inside the loop, loops in a loop with a call, a loop through a switch, qsort with the program's
@@ -187,7 +194,8 @@
 #            the right one (the runtime's table of the targets found last, rt/rt.h), then a wrong pointer of each kind,
 #            which must end the app with the address it called
 #   memgrow  fixtures/memgrow (at 64 and 32 bits): eight threads take 4,000 blocks of the C heap; then four take 4,800
-#            blocks while four take 1,600 regions: no piece lies on another, every byte written is still there. Three
+#            blocks while four take 1,600 regions: no piece lies on another, every byte written is still there. Then
+#            3,000 small regions, half of them let go and taken again: zero, side by side, in the places let go. Three
 #            runs each, and three at wasm64 where its C library is (docs/memory.md)
 #            Then fixtures/memgrow/note.c: a thread that is held while others add more memory than the reserve
 #   win32    the 32-bit apps in Node: hello, and the x87 and crt32 apps against what they printed under Wine
@@ -252,7 +260,9 @@
 #            And tobii.exe, Tobii's Stream Engine as the game's exe calls it, with no eye tracker: it starts, finds
 #            none, and stops, and its Game Integration API gives no object (fixtures/win64libs/tobii.txt); with
 #            `unanswered`, a device's context stops the run. xess.exe, Intel's XeSS on a device it does not support, and
-#            geforce.exe, GeForce Experience's SDK on a PC without that program, in the same way
+#            geforce.exe, GeForce Experience's SDK on a PC without that program, in the same way.
+#            galaxy_sdk.exe loads Galaxy64.dll by its path, as a wrapper over several stores does: the interfaces are those
+#            of the version in that file's resource (or in the one beside the exe), SDK 1.150's and 1.152.10's (galaxy_sdk.txt), and 1.151 stops the run
 #   ucrt     fixtures/ucrt, a 64-bit program (llvm-mingw) that calls the Universal C runtime's API sets: the wide file
 #            functions, fgetwc / fputwc, _Getdays, _Gettnames, _Strftime, _Wcsftime and their kin; what it prints in
 #            Node, strict, must be what it prints under Wine (fixtures/ucrt/expected.txt). And start.c, what Rise of
@@ -538,6 +548,13 @@
 #            WebGPU error, the large file read by pieces (fewer than 200 requests); and two frames captured there
 #            (SW_GPU_CAPTURE) drawn again in Chrome: no exception, the same picture. GPU=host: on the machine's GPU.
 #            Not a default step
+#   belowroot  tests/below-root.sh: a Windows program that lies below its game's root folder and reads the folders
+#            beside it by names that climb there, run from that folder without an image (SW_ROOT), on
+#            fixtures/below-root: in Node twice (what it kept is found again), at another place on the drive and as an
+#            image with SW_CWD; and in headless Chrome twice, when it is there
+#   filewaits  tests/file-waits.sh: an app's threads use files while one thread's read waits for the disk or the server,
+#            600 ms each time: no other call waits for it, four reads by one handle go on together, and a file closed,
+#            renamed, deleted or written while it is read is read well; in Node and, with Chrome, in the page
 #   userfolders  tests/user-folders.sh: what a Windows program writes under its user's folders is kept between runs
 #            (docs/spec/platforms/windows.md#what-is-kept), on fixtures/user-folders: a program of our own, 32-bit
 #            and 64-bit, that counts its runs in the folders the shell names (application data, documents, saved
@@ -814,7 +831,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard steps build layout gen pagebuild spec store bigapp servecache pagereads node bench loops insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput steer chromeends clockthreads threadsend waits ioport polls dos atari2600 atari800xl linux avx ffp glffp glarb opengl sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11writes d3d11alike d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11writesgfx d3d11alikegfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx vulkan picture d3d9pixels userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard steps build layout gen pagebuild spec store bigapp bigfile servecache pagereads node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput steer chromeends clockthreads threadsend waits ioport polls dos atari2600 atari800xl linux avx ffp glffp glarb opengl sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11writes d3d11alike d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11writesgfx d3d11alikegfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx vulkan picture d3d9pixels belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -917,6 +934,19 @@ calls() { # fixtures/calls in both widths: the table of targets under four threa
   done
   [ $ok = 0 ] && echo "calls: 64-bit and 32-bit: 10 million calls to 3,000 functions, each the right one, with four threads; a null pointer, one inside a function, one to data and (64-bit) one 4 GiB too high are said as no lifted function"
   return $ok
+}
+order() { # fixtures/order: what the lifter says of the list, two runs with it, one without
+  local d=out/order got said plain; mkdir -p $d
+  "$MINGW/bin/x86_64-w64-mingw32-clang" -O1 -Wall fixtures/order/order.c fixtures/order/listed.s -o $d/order.exe || return 1
+  BASE=windows-x64 tools/build-app.sh $d/order.exe $d/app > $d/build.log 2>&1 || { echo "order: build failed ($d/build.log)"; return 1; }
+  said=$(grep -o "[0-9]* instructions whose order.*" $d/build.log)
+  [ "$said" = "22 instructions whose order other threads rely on (the images' volatile metadata): 14 atomic loads and stores, 6 between fences" ] || { echo "order: the lifter says: ${said:-nothing of a list}"; return 1; }
+  for _ in 1 2; do
+    got=$(SW_STRICT=1 timeout 300 node web/run-node.mjs $d/app/app.wasm $d/order.exe 2>&1 | tr -d '\r')
+    [ "$got" = "$(tr -d '\r' < fixtures/order/expected.txt)" ] || { echo "order: prints otherwise than fixtures/order/expected.txt: $(head -3 <<<"$got" | tr '\n' ' ')"; return 1; }
+  done
+  plain=$(SW_STRICT=1 timeout 300 node web/run-node.mjs $d/app/app.wasm $d/order.exe plain 2>&1 | grep -o "older than the flag.*")
+  echo "order: 22 listed instructions, 8,192,000 places twice: never older than the flag; without the list ${plain#older than the flag }"
 }
 memgrow() { # fixtures/memgrow, several times: what it looks for depends on when the threads meet
   local d=out/memgrow k w a got ok=0 kinds="windows-x64:x86_64:wasm32 windows-x86:i686:wasm32"; mkdir -p $d
@@ -1065,7 +1095,7 @@ ClearSimulatedProfileInfo: 0x80004001" ] || { echo "win64api: the Network List M
   else echo "win64api, 32 bits: missing of fixtures/win64api/shared-32.txt:"; grep -vFxf $d/got-32.txt fixtures/win64api/shared-32.txt | head -12; return 1; fi
 }
 win64libs() {
-  local d=out/win64libs got
+  local d=out/win64libs got v
   fixtures/win64libs/build.sh $d > /dev/null || { echo "win64libs: does not compile"; return 1; }
   # each program: its recipe, its lines, and the import whose call must stop it
   for t in "galaxy|recipe.toml|galaxy64.dll!IFriends_#40|nobody signed in, a sign-in that fails once to each listener, the unauthorized error on its thread, its storage's files found again by a second run" \
@@ -1087,6 +1117,14 @@ win64libs() {
     fi
     echo "win64libs: $n: $(wc -l < fixtures/win64libs/$n.txt | tr -d ' ') lines ($what) as expected; a call nothing answers stops the run by its name"
   done
+  # Galaxy64.dll loaded by its path, of two versions of the SDK: the interfaces are each version's own; a third stops the run with its number
+  local sdk="web/run-node.mjs $d/galaxy_sdk-wasm/app.wasm $d/galaxy_sdk/galaxy_sdk.exe"
+  RECIPE=fixtures/win64libs/recipe.toml tools/build-app.sh $d/galaxy_sdk/galaxy_sdk.exe $d/galaxy_sdk-wasm > out/win64libs-galaxy_sdk.build.log 2>&1 || { echo "win64libs: galaxy_sdk: build failed (out/win64libs-galaxy_sdk.build.log)"; return 1; }
+  for v in 1.150 1.152.10 beside; do echo "== galaxy_sdk.exe $v"; SW_STRICT=1 timeout 120 node $sdk $v 2>&1; done > $d/galaxy_sdk-got.txt
+  cmp -s $d/galaxy_sdk-got.txt fixtures/win64libs/galaxy_sdk.txt || { echo "win64libs: galaxy_sdk differs from fixtures/win64libs/galaxy_sdk.txt (< ours, > expected):"; diff $d/galaxy_sdk-got.txt fixtures/win64libs/galaxy_sdk.txt | head -12; return 1; }
+  got=$(SW_STRICT=1 timeout 120 node $sdk 1.151 2>&1) && { echo "win64libs: galaxy_sdk 1.151: the run did not stop"; return 1; }
+  grep -qF "the GOG Galaxy SDK 1.151.0, whose interfaces are not known here" <<<"$got" || { echo "win64libs: galaxy_sdk 1.151: not stopped with its number:"; tail -3 <<<"$got"; return 1; }
+  echo "win64libs: galaxy_sdk: $(wc -l < fixtures/win64libs/galaxy_sdk.txt | tr -d ' ') lines (Galaxy64.dll loaded by its path and found beside the exe, the interfaces of SDK 1.150 and of 1.152.10 by the file's version) as expected; 1.151 stops the run by its number"
 }
 ucrt() {
   local d=out/ucrt
@@ -1419,11 +1457,13 @@ for s in ${*:-$default}; do case $s in
   store) step store tests/store.sh ;;
   bigapp) LINES_SHOWN=3 step bigapp tests/bigapp.sh ;;
   servecache) step servecache node tests/serve-cache.mjs ;;
+  bigfile) if can bigfile tests/big-file.sh; then MINGW=$MINGW step bigfile tests/big-file.sh; fi ;;
   pagereads) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then LINES_SHOWN=2 MINGW=$MINGW step pagereads tests/page-reads.sh
              else echo "skip  pagereads: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   node)   LINES_SHOWN=8 step node tests/regress.sh ;;
   bench)  step bench bench ;;
   loops)  LINES_SHOWN=2 step loops loops ;;
+  order)  if [ -d "$MINGW" ]; then step order order; else echo "skip  order: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   insn)   if can insn tools/proofs/x86/native.sh; then step insn tools/proofs/x86/native.sh test out/insn; fi ;;
   insn32) if can insn32 tools/proofs/x86/native32.sh; then LINES_SHOWN=4 step insn32 tools/proofs/x86/native32.sh test out/insn32; fi ;;
   insnseq) if can insnseq tools/proofs/x86/seq.sh; then step insnseq tools/proofs/x86/seq.sh test out/insnseq; fi ;;
@@ -1650,6 +1690,8 @@ for s in ${*:-$default}; do case $s in
           else MINGW=$MINGW REGISTRY_PARTS=node LINES_SHOWN=3 step registrykept tests/registry-kept.sh; fi ;;
   registrykeptgfx) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  registrykeptgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW REGISTRY_PARTS=chrome LINES_SHOWN=3 step registrykeptgfx tests/registry-kept.sh; fi ;;
+  belowroot) if can belowroot tests/below-root.sh; then MINGW=$MINGW step belowroot tests/below-root.sh; fi ;;
+  filewaits) if can filewaits tests/file-waits.sh; then LINES_SHOWN=2 MINGW=$MINGW step filewaits tests/file-waits.sh; fi ;;
   userfolders) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  userfolders: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW USERFOLDERS_PARTS=node LINES_SHOWN=3 step userfolders tests/user-folders.sh; fi ;;
   userfoldersgfx) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  userfoldersgfx: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"

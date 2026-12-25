@@ -15,12 +15,14 @@ this page's.
   [passes a triangle on](#a-geometry-shader-that-passes-a-triangle-on).
 - Bindings by register: constant buffer `cb<n>` at `@group(0) @binding(n)`, shader resource `t<n>` at group 1,
   sampler `s<n>` at group 2, unordered access view `u<n>` at group 3.
-- Buffers are storage buffers. A shader with more than 10 of them (what Chrome offers a stage on Metal) reads some as
-  uniform buffers of 65,536 bytes, the least that every WebGPU device allows: structured ones that are only read and
-  whose size is not asked for, those of the largest elements first, as many as are over. The WGSL then says
-  `var<uniform> t<n>: array<vec4<u32>, 4096>`, and an element past those that fit gives zeros. The host binds a copy
-  of the view with zeros after its end, made again when the view's bytes changed. A view that does not fit is not
-  drawn with, and the log and the statistics say its size.
+- Buffers are storage buffers. A shader with more than 10 of them (what Chrome offers a stage on Metal) reads some
+  through a texture: structured ones that are only read and whose size is not asked for, those of the largest elements
+  first, as many as are over. The WGSL then says `var t<n>: texture_2d<u32>`, and the resource in the JSON has
+  `inTexture`. The host binds a texture of `rgba32uint` with a copy of the view in it, 4,096 texels (65,536 bytes) a
+  row, zeros after the view's end, made again when the view's bytes changed. An element past the view's end gives
+  zeros. A translation made before 2026-12-24 says `var<uniform> t<n>: array<vec4<u32>, 4096>` instead, and the host
+  binds the copy as a uniform buffer: a view of more than 65,536 bytes is then not drawn with, and the log and the
+  statistics say its size.
 - A vertex shader's inputs are at their register as `@location`. A vertex shader's outputs and a pixel shader's
   inputs are at their register too, one `vec4` each: `f32`, or `u32` or `i32` and `@interpolate(flat)` when an
   element of the register is an integer.
@@ -272,6 +274,17 @@ gives the position only. Direct3D 11 draws and leaves the value open; its debug 
 (`DEVICE_SHADER_LINKAGE_SEMANTICNAME_NOT_FOUND`). WebGPU makes no pipeline of it. The host makes the pixel shader again
 without the input, and reads zeros in its place. The zeros are our choice. `tests/run.sh d3d11numbers d3d11numbersgfx`
 checks it.
+
+## How an input is interpolated
+
+Direct3D says in the pixel shader alone how an input is interpolated: in perspective or not, at the pixel's centre, its
+centroid or each sample, or not at all. WebGPU wants the vertex shader's output to say the same, and makes no pipeline
+where the two differ. A translation of a vertex shader says `perspective, center` of its floats. So the host makes the
+vertex shader again for a pixel shader that reads an output in another way, with the pixel shader's.
+
+A Direct3D 11 vertex shader may have 31 outputs beside the position; WebGPU passes on 16, or what the adapter allows,
+which a host asks for (`maxInterStageShaderVariables`). Where a vertex shader has more, the same form leaves out the
+outputs that the pixel shader does not read. `tests/run.sh d3d11numbers d3d11numbersgfx` checks both.
 
 ## Volumes of blocks, and many targets
 
@@ -554,10 +567,12 @@ time (`web/gpu/pipelines.js`; [rendering.md](../rendering.md#pipelines)). A reci
   `|f=<register>=<format>,...` when a storage texture it writes has another format than declared,
   `|o=<target>:<f, u or i>,...` when an output is another kind of number than its target
   ([above](#the-outputs-of-a-pixel-shader)), `|i=<location>,...` when it reads inputs that its vertex shader does not give
-  ([above](#an-input-the-vertex-shader-does-not-give)), `|l` when a vertex shader chooses the target's layer
+  ([above](#an-input-the-vertex-shader-does-not-give)), `|m=<location>:<mode>,...` when a vertex shader's outputs are
+  interpolated as its pixel shader says ([above](#how-an-input-is-interpolated)): `p` in perspective, `l` linear, `f`
+  flat, then `c` for the centroid or `s` for each sample, `-` for an output left out; `|l` when a vertex shader chooses the target's layer
   ([above](#a-layer-of-the-target)), and `|c=<register>,...` when constant buffers of its are read as
   storage buffers, in a vertex shader too ([rendering.md](../rendering.md#constants)). The order is `b`, `a`, `f`, `e`,
-  `o`, `i`, `l`, `c`, `s`.
+  `o`, `i`, `m`, `l`, `c`, `s`.
 - The lines are most used first, then first met first. A host keeps at most 16,384. In a record of several runs,
   `first` is the lowest any of them had. A host that makes the pipelines ahead may take them in any order; the page
   makes those met first first (`first`).

@@ -5,6 +5,7 @@
 #include <stdarg.h>
 #include <unistd.h>
 #include "rt.h"
+#include "vfs.h"
 
 int rt_trace;
 u64 rt_peb;
@@ -477,14 +478,26 @@ u32 rt_handle_count(void) { u32 n = 0; pthread_mutex_lock(&rt_wait_lock); for (u
 // rt/windows/ioport.c, in the bases that have completion ports (rt_wait_lock held)
 __attribute__((weak)) void rt_port_closed(Object *port);
 __attribute__((weak)) void rt_port_file_closed(Object *file);
+static void object_drop(Object *o) {   // (rt_wait_lock held)
+  if (--o->refs == 0 && o->type != OBJ_THREAD) { if (o->type == OBJ_FILE) { extern void rt_file_closed(Object *); rt_file_closed(o); if (rt_port_file_closed && o->fd != -2) rt_port_file_closed(o); }   // (-2: a folder's search, files.c)
+    if (o->type == OBJ_MAPPING) rt_mapping_free(o); else if (o->type == OBJ_PORT) rt_port_closed(o); else free(o); }
+}
 void rt_handle_close(u64 h) {
   if (h < 0x1000) return;
   pthread_mutex_lock(&rt_wait_lock);
   u64 i = (h - 0x1000) / 4;
-  if (i < 65536 && handles[i]) { Object *o = handles[i]; handles[i] = 0; if (--o->refs == 0 && o->type != OBJ_THREAD) { if (o->type == OBJ_FILE) { extern void rt_file_closed(Object *); rt_file_closed(o); if (rt_port_file_closed && o->fd != -2) rt_port_file_closed(o); }   // (-2: a folder's search, files.c)
-    if (o->type == OBJ_MAPPING) rt_mapping_free(o); else if (o->type == OBJ_PORT) rt_port_closed(o); else free(o); } }
+  if (i < 65536 && handles[i]) { Object *o = handles[i]; handles[i] = 0; object_drop(o); }
   pthread_mutex_unlock(&rt_wait_lock);
 }
+// a handle's object, held for a call that may wait (a read): it lives until rt_object_release though another thread
+// closes the handle meanwhile, and is closed then, as Windows keeps a file open for a read under way
+Object *rt_handle_hold(u64 h) {
+  pthread_mutex_lock(&rt_wait_lock);
+  Object *o = rt_handle_get(h); if (o) o->refs++;
+  pthread_mutex_unlock(&rt_wait_lock);
+  return o;
+}
+void rt_object_release(Object *o) { pthread_mutex_lock(&rt_wait_lock); object_drop(o); pthread_mutex_unlock(&rt_wait_lock); }
 // The clock of the waitable timers: the virtual one, else the host's, as a Sleep's and a time-out's (a recipe's
 // longest_frame does not hold it: a thread that waits for a timer goes on while the frames' clock stands)
 static u64 timer_now_us(void) {
@@ -1050,6 +1063,8 @@ int main(int argc, char **argv) {
     if (!rt_memory_past(top)) rt_fatal("cannot grow memory to 0x%llx", top);
   }
   rt_crt_init(); // before the imports are bound: data imports point into it
+  // the current folder at the start, where the host says one (SW_CWD, a folder of C:; else C:\title: vfs.c)
+  { const char *d = getenv("SW_CWD"); if (d && d[0] && vfs_chdir(d)) rt_log("SW_CWD=%s: no folder of the app's drive", d); }
   load_modules();
 #if GUEST_BITS == 32
   { // an exe marked IMAGE_FILE_LARGE_ADDRESS_AWARE takes addresses above 2 GiB, as it does on 64-bit Windows

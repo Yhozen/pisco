@@ -567,6 +567,11 @@ IMP(msvcrt, strcoll) { RET((s64)strcmp(GSTR(ARG(0)), GSTR(ARG(1)))); }
 IMP(msvcrt, strxfrm) { size_t n = strlen(GSTR(ARG(1))); if (ARG(2) > n) strcpy(GSTR(ARG(0)), GSTR(ARG(1))); RET(n); }
 const char *rt_errno_text(s32 e);   // rt/ucrt.c
 IMP(msvcrt, strerror) { RET((uptr)rt_errno_text((s32)ARG(0))); }
+// (buffer, size, errno's number): 0, the text cut to the buffer; no buffer or no room: EINVAL
+IMP(msvcrt, strerror_s) {
+  if (!ARG(0) || !ARG(1)) { RET(22); return; }
+  snprintf(GSTR(ARG(0)), (size_t)ARG(1), "%s", rt_errno_text((s32)ARG(2))); RET(0);
+}
 IMP(msvcrt, getenv) { RET(0); }
 // Windows' long is 32 bits, as in wasm32
 static void set_end(Cpu *c, u64 endp, const char *start, char *end) { if (endp) MP(endp) = (uptr)end; (void)start; }

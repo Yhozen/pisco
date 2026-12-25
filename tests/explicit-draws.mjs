@@ -11,6 +11,7 @@
 //   - a buffer written with GPU_WRITE_APPEND while the frame's draws use it stays the buffer it is (Direct3D 9's
 //     DrawPrimitiveUP: rt/windows-x86/d3d9_resources.c d3d9_up_buffer); with GPU_WRITE_DISCARD it is a new one
 //   node tests/explicit-draws.mjs
+import { leave } from '../web/leave.mjs';
 const { GPU } = await import(new URL('../web/gpu/cmd.gen.js', import.meta.url));
 const { Ring } = await import(new URL('../web/gpu/ring.js', import.meta.url));
 const { startExplicit } = await import(new URL('../web/gpu/explicit.js', import.meta.url));
@@ -160,4 +161,4 @@ function scene(s) { const { w } = s; w.texture(1); w.texture(2, 'depth24plus-ste
 }
 
 console.log(`${fails ? 'FAIL' : 'PASS'} explicit draws: ${checks - fails} of ${checks} checks`);
-process.exit(fails ? 1 : 0);
+leave(fails ? 1 : 0);

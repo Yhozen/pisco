@@ -6,6 +6,7 @@
 // of a game on the disk, and never used it: the server sends no validator, so each read was asked again.
 //   node tests/serve-cache.mjs
 import net from 'node:net'; import { spawn } from 'node:child_process'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+import { leave } from '../web/leave.mjs';
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 let fail = 0; const ok = (what, good, got) => { console.log(`${good ? 'ok  ' : 'FAIL'} ${what}${good ? '' : `: ${got}`}`); if (!good) fail = 1; };
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pisco-serve-cache-')), hash = 'ab'.repeat(32);
@@ -36,4 +37,4 @@ try {
   ok('the page: checked each time (no-cache), compressed, with the isolation headers', r.status === 200 && r.cache === 'no-cache' && r.encoding === 'gzip' && r.isolated === 'require-corp', JSON.stringify(r));
 } finally { server.kill(); fs.rmSync(dir, { recursive: true, force: true }); }
 console.log(fail ? 'serve-cache: FAILED' : 'serve-cache: ok');
-process.exit(fail);
+leave(fail);

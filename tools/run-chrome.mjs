@@ -6,6 +6,9 @@
 //   or a page another server serves: URL=<address> node tools/run-chrome.mjs (`pisco open --no-browser`'s address)
 //   or a GPU capture drawn again (web/gpu/capture.js; tools/gpu-replay.mjs --chrome): node tools/run-chrome.mjs <capture
 //   folder>, the page web/browser/replay.html, its last frame saved as <capture folder>/shots/gpu-replay.png
+// SW_ROOT=<folder>: a Windows app whose exe lies below its game's root (<folder>/G1R/Binaries/Win64/x.exe): the folder is
+// served, and is C:\Game to the app, whose paths and current folder are where its exe is there, as in an image and as
+// web/run-node.mjs does (SW_EXE='C:\...\x.exe': another place on the drive).
 // Starts tools/serve.mjs and Chrome, follows the page console through the DevTools protocol. WebGPU runs on
 // SwiftShader (Chrome's CPU Vulkan), as in Horizon's WEB.md, so no GPU is needed.
 // Environment: CHROME (its binary; by default google-chrome, or Chrome's app on macOS), TIMEOUT (s, default 600), PAGE ('pace=off&hash=1': more page options), and the runtime's own SW_*
@@ -45,7 +48,7 @@
 //   the workers' synchronous requests, which then fail with a NetworkError); CHROME_LOG=1 Chrome's own log on stderr
 import { spawn } from 'node:child_process'; import path from 'node:path'; import fs from 'node:fs'; import os from 'node:os'; import net from 'node:net';
 import { sessionEnv, sessionSteps } from '../web/session.mjs';
-import { isImageDir } from '../web/image.mjs';
+import { isImageDir, isWindowsExe, rootedApp } from '../web/image.mjs';
 import { captureFolder } from '../web/gpu/capture-node.mjs';
 import { leave } from '../web/leave.mjs';
 const given = process.env.URL, argv = process.argv.slice(2), image = !given && (await isImageDir(argv[0])) ? path.resolve(argv[0]) : null;
@@ -56,6 +59,15 @@ try { gpuCapture = process.env.SW_GPU_CAPTURE ? captureFolder(process.env.SW_GPU
 const version = tree && (process.env.VERSION || fs.readdirSync(path.join(tree, 'play'))[0]), app = tree && argv[1];
 const [wasm, exe, ...args] = image || replayDir ? [null, null, ...argv.slice(1)] : tree ? [null, null, ...argv.slice(2)] : argv;
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+// SW_ROOT: the exe's path below it, `/` between names
+let below = null;
+if (process.env.SW_ROOT && exe && !given) {
+  const b = Buffer.alloc(4096), fd = fs.openSync(exe, 'r'); fs.readSync(fd, b, 0, 4096, 0); fs.closeSync(fd);
+  if (isWindowsExe(b)) {
+    const parts = path.relative(process.env.SW_ROOT, exe).split(path.sep); below = parts.join('/');
+    try { if (parts[0] === '..' || path.isAbsolute(below)) throw new Error(`${exe} is not below SW_ROOT=${process.env.SW_ROOT}`); rootedApp(below, process.env.SW_EXE); } catch (e) { console.error(`run-chrome: ${e.message}`); process.exit(2); }
+  }
+}
 // the server's port and Chrome's debugging port (1000 above it): the first pair from 8000 to 8999, from a random one on,
 // where both are free (a server still holding a port answered with its own app)
 const free = (p) => new Promise((ok) => { const s = net.createServer(); s.once('error', () => ok(false)); s.listen(p, '127.0.0.1', () => s.close(() => ok(true))); });
@@ -64,12 +76,12 @@ for (let i = 0, at = Math.floor(Math.random() * 1000); !port && i < 1000; i++) {
 if (!port) { console.error('run-chrome: no free port pair from 8000 to 8999 (and 1000 above)'); process.exit(1); }
 const dbg = port + 1000;
 const capture = process.env.CAPTURE ? path.resolve(process.env.CAPTURE) : null;
-const dirs = given ? [] : image ? [image] : replayDir ? [replayDir] : tree ? [] : [path.dirname(path.resolve(wasm)), path.dirname(path.resolve(exe))];
+const dirs = given ? [] : image ? [image] : replayDir ? [replayDir] : tree ? [] : [path.dirname(path.resolve(wasm)), below ? path.resolve(process.env.SW_ROOT) : path.dirname(path.resolve(exe))];
 const shots = given ? null : image ? `${image}-shots` : replayDir ? path.join(replayDir, 'shots') : tree ? path.join(tree, `${app}-shots`) : path.join(path.dirname(path.resolve(wasm)), 'shots');
 const server = given ? null : spawn(process.execPath, [path.join(root, 'tools/serve.mjs'), port, tree || path.join(root, 'web'), ...dirs, ...(capture ? ['--capture', capture] : []), ...(gpuCapture ? ['--gpu-capture', gpuCapture] : []),
   '--shots', shots, '--parent', String(process.pid)], { stdio: 'inherit' });
 // the runtime's settings for the page: every SW_* of the environment (SW_TRACE has its own, older, page option), the session as its steps
-const settings = Object.entries(process.env).filter(([k]) => k.startsWith('SW_') && k !== 'SW_TRACE' && k !== 'SW_SESSION');
+const settings = Object.entries(process.env).filter(([k]) => k.startsWith('SW_') && k !== 'SW_TRACE' && k !== 'SW_SESSION' && k !== 'SW_ROOT');
 if (process.env.SW_SESSION) {
   const s = JSON.parse(fs.readFileSync(process.env.SW_SESSION, 'utf8'));
   settings.push(['SW_SESSION_STEPS', sessionSteps(s)]);
@@ -222,7 +234,7 @@ ws.onopen = async () => {
     setTimeout(() => { for (const sid of workers) ws.send(JSON.stringify({ id: ++id, sessionId: sid, method: 'Profiler.start' })); console.log(`profiling ${workers.length} workers`); }, from * 1000);
     setTimeout(() => { workers.forEach((sid, n) => { profiled.set(++id, n); ws.send(JSON.stringify({ id, sessionId: sid, method: 'Profiler.stop' })); }); }, to * 1000);
   }
-  url = given || replayDir && `http://127.0.0.1:${port}/browser/replay.html?cap=/files/0/${settings.map(([k, v]) => `&${k}=${encodeURIComponent(v)}`).join('')}${process.env.PAGE ? '&' + process.env.PAGE : ''}` || `http://127.0.0.1:${port}/${tree ? `play/${version}/` : 'browser/index.html'}?${tree ? `app=${encodeURIComponent(app)}&autostart=1` : image ? 'image=/files/0/' : `wasm=/files/0/${path.basename(wasm)}&exe=/files/1/${path.basename(exe)}`}&args=${encodeURIComponent(args.join(' '))}${process.env.SW_TRACE ? `&trace=${process.env.SW_TRACE}` : ''}${capture ? '&capture=1' : ''}${settings.map(([k, v]) => `&${k}=${encodeURIComponent(v)}`).join('')}${process.env.PAGE ? '&' + process.env.PAGE : ''}`;
+  url = given || replayDir && `http://127.0.0.1:${port}/browser/replay.html?cap=/files/0/${settings.map(([k, v]) => `&${k}=${encodeURIComponent(v)}`).join('')}${process.env.PAGE ? '&' + process.env.PAGE : ''}` || `http://127.0.0.1:${port}/${tree ? `play/${version}/` : 'browser/index.html'}?${tree ? `app=${encodeURIComponent(app)}&autostart=1` : image ? 'image=/files/0/' : `wasm=/files/0/${path.basename(wasm)}&exe=/files/1/${below ? `${encodeURIComponent(below.split('/').map(encodeURIComponent).join('/'))}&root=/files/1/` : path.basename(exe)}`}&args=${encodeURIComponent(args.join(' '))}${process.env.SW_TRACE ? `&trace=${process.env.SW_TRACE}` : ''}${capture ? '&capture=1' : ''}${settings.map(([k, v]) => `&${k}=${encodeURIComponent(v)}`).join('')}${process.env.PAGE ? '&' + process.env.PAGE : ''}`;
   navigate();
   if (process.env.TRACE) {
     const [at, len] = (process.env.TRACE_AT || '30,10').split(',').map(Number);
