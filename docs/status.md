@@ -279,6 +279,12 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   not compared with Windows'. The speed, the memory and what is not known are on its page. Its second renderer,
   Direct3D 12, draws its menu and its benchmark in headless Chrome, at 24 frames a second on average where Direct3D 11
   had 23 ([its page](shadow-of-the-tomb-raider.md#direct3d-12)).
+- **Gothic 1 Remake: Nyras Prologue** ([gothic.md](gothic.md)), GOG's build: the first game on Unreal Engine 5 (5.4,
+  Direct3D 11). Its twelve images build (29.9 million instructions, 46,399 not lifted) into one module of 510 MB. In
+  headless Chrome on an M1 it plays its films, its menu, the first conversation and the first quest; it saves, and goes on
+  from the save in a new page. At 1920x1080 it draws 4.6 to 5 frames a second at the settings it picks by itself and 8 to
+  13 at medium: the graphics card is the limit. Nothing past the first camp was seen, `pisco build` has not made its image,
+  and its pictures were not compared with Windows'.
 - **Files' times**: a zip step's files keep their times in the image (the `app` layer's tar mtimes, not in the tree
   digest), and the runtime reports them (`host_mtime`; GetFileAttributesExW, FindFirstFile,
   GetFileInformationByHandle, `_stat64`). MeshRenderSample's shader cache stores its sources' times: with every

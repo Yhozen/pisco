@@ -1,0 +1,147 @@
+# Gothic 1 Remake: Nyras Prologue (2026-12-25)
+
+A 64-bit Windows game of 2025 on Unreal Engine 5.4.3, by Alkimia Interactive for THQ Nordic: the demo of the remake of
+Gothic, GOG's build 1.1. It is the first Unreal Engine 5 game PISCO runs. This page says what the game is made of, what
+it asked of PISCO, what was measured, and what is not known.
+
+It plays: the first conversation, the first quest, walking about, saving, and going on from the save. The machine is an M1 with 16 GB; every picture and speed here is from headless Chrome on its own
+graphics card. The game's files, shaders and disassembly stay outside the repository: this page holds names, counts and
+sizes only.
+
+## The files
+
+Installed, it is 2,390 files, 9,114,621,238 bytes; 7,661,212,320 of them are one archive, `G1R-Windows.ucas`. Every file
+had the MD5 that GOG's installer gives for it. The programs:
+
+| File | Size | What | Choice |
+|---|---|---|---|
+| `G1R-Win64-Shipping.exe` | 164,169,728 | the game and the engine: 64-bit, not packed or wrapped | lifted |
+| `msvcp140.dll`, `vcruntime140.dll` and six more | | Microsoft's C++ runtime, from the installer's own redistributable | lifted |
+| `fmod.dll`, `fmodstudio.dll` | 1,854,464, 1,521,664 | FMOD, the sound | lifted, loaded on demand |
+| `libogg_64.dll`, `libvorbis_64.dll`, `libvorbisfile_64.dll` | 49,152, 1,714,176, 37,888 | Ogg Vorbis | lifted, loaded on demand |
+| `OpenColorIO_2_3.dll` | 4,274,688 | colour tables | lifted |
+| `steam_api64.dll` | 9,455,616 | the publisher's own wrapper of Steam's API | lifted, run as shipped |
+| `THQGDSCore_x64_Release.dll` | 525,312 | the publisher's online service | lifted, run as shipped |
+| `Galaxy64.dll` | 14,158,336 | GOG Galaxy's SDK | the library `galaxy`: nobody is signed in |
+| `D3D12Core.dll` and others | | Direct3D 12's own runtime, layers for Vulkan, tools | not there for the game |
+
+Bink, which plays the three opening films, is inside the exe. The game is run unmodified. What it is told of the store is
+what a PC without its client is told; the wrapper then says by itself that the game may start.
+
+## The recipe
+
+[recipes/gothic-nyras-prologue](../recipes/gothic-nyras-prologue/recipe.toml) holds the choices above, and:
+
+- `-dx11`: Direct3D 11 with shader model 5. The game's Direct3D 12 path was not tried.
+- `processors = 8` ([below](#the-crash-that-came-rarely)).
+- wasm64, the C in 160 files, and `-enable-gvn-memdep=false`: with it a file of 30 MB compiles in 46 seconds, without it
+  not in 420.
+
+The installed folder is not pinned yet, and `pisco build` has not made the image: the runs here are of a module built with
+the same choices.
+
+## The lift
+
+| | |
+|---|---|
+| functions | 418,352 in 12 images, 29,911,494 instructions |
+| imports | 2,839, of which 772 are between the images |
+| jump tables | 3,157 recovered; 1,723 `jmp reg` left as indirect calls |
+| instructions not lifted | 46,399 (0.16 %) |
+| AVX and later, lifted as traps | 19,535: the virtual CPU does not report AVX |
+| places whose order other threads rely on | 155,246, from the images' own list |
+| the module | 510 MB of wasm, one module |
+
+Six times Shadow of the Tomb Raider's. The lift takes 63 seconds and 5.9 GB of memory, the compile 21 minutes with four
+jobs.
+
+## What it asked of PISCO
+
+Each is a change of its own in the [changelog](../changelog/README.md), and none is for this game only:
+
+- a lifted file declares only what it names, and switches with holes are read (2026-12-24-30 and -32);
+- a switch that picks a global had a table of zeros: the menu could not be seen (-64);
+- the Windows functions Unreal Engine 5 calls (-40), and a program three folders below its game's root (-63);
+- pictures: draws that choose the target's layer (-42), arrays of constants (-49), textures over 8,192 (-48), elements of
+  one and two bytes (-47), copies between formats, which made the textures sharp (-52), draws without a target (-53),
+  geometry shaders that make triangles (-54), integers of either kind (2026-12-25-02);
+- memory: small regions side by side (2026-12-24-50), one copy of a model (-51). The module's memory went from 6,200 to
+  4,080 MiB;
+- the time of the graphics card, which the game's own benchmark asks for (-55);
+- the processors a program counts (2026-12-25-54), and masks of what is above zero (2026-12-25-55): the two faults
+  below;
+- the order between threads that the images' own lists ask for (2026-12-25-01).
+
+## What runs
+
+The three opening films with their sound, the menu with its music, a new game, the two pages of text, and the first camp.
+Diego comes up to the player and talks, with the camera's cuts, moving faces, subtitles and answers to choose from (the
+number keys choose, Space skips a line). His last answer brings the first quest, "A Place to Sleep"; he walks away and the
+player goes where they like. The quest log, picking a thing up, the pause menu and "Save Game" work; the save (480 KB) is
+kept by the browser, and in a new page "Continue" goes on from it. The menu is there about 35 seconds after the page is
+opened.
+
+## The crash that came rarely
+
+About one or two world runs in ten ended with a memory fault or a jump to nowhere, between 80 and 130 seconds after the
+start; with the processor kept busy by other programs, one in five. The address it jumped to was text, `EUni` or
+`SlateUI`. A recorder around the engine's allocator and its command lists showed a 16-byte command and a 16-byte name at the
+same place of one list's memory, and that memory taken by one thread while another executed the list.
+
+The game had been told of one processor: the recipe named none, and `GetLogicalProcessorInformationEx`, which Unreal Engine
+counts the cores with, was refused. Then the engine makes no render thread, and its game thread executes the commands.
+Told of four or eight, "RenderThread 0" does it, as on a PC of today. The recipe says eight.
+
+| processors | executes the commands | frames a second | the tab and the GPU process at most |
+|---|---|---|---|
+| 1 | GameThread | 9.7 | 7.1 + 5.9 GB |
+| 4 | RenderThread 0 | 10.8 | 8.4 + 5.5 GB |
+| 8 | RenderThread 0 | 10.7 | 8.8 + 5.2 GB |
+
+(1920x1080, the medium settings, the first camp, one run each; the speed scatters by one frame a second from run to run.)
+
+Since then 23 runs went into the world, most of two to three minutes, one of eight and one of twelve and a half, and none
+crashed.
+
+## The people who walked on the spot
+
+Diego started towards the player, stood still after a few steps, and moved his legs without getting anywhere. So the first
+conversation never began, and the game could not go on.
+
+The engine keeps a map of where people can walk, in tiles, and makes the tiles around the player again as things move. It
+packs each layer of a tile when it is made and unpacks it to use it. Every layer that packed to more than about 1,380
+bytes failed to unpack, the tile was left empty, and whoever stood on it had no floor.
+
+The program's own x86 code, run beside the lifted code on the same tile, packed it to 4,113 bytes; PISCO's WebAssembly made
+4,099, which the x86 code could not unpack either. The same lifted C compiled for the Mac itself made the right 4,113. So
+the fault was in the compiler that makes the WebAssembly: LLVM 23.1 took the mask of "above zero" for that of "below zero"
+in the function that counts runs of code lengths. With the change (2026-12-25-55) all 268 layers of an eight-minute run
+unpacked without a wrong byte, 70 of them above 1,380 bytes.
+
+## The speed
+
+The graphics card is the limit on an M1. At 1920x1080:
+
+| settings | frames a second | the graphics card, a frame |
+|---|---|---|
+| highest, which the game picks by its own benchmark | 4.6 to 5 | 154 to 184 ms |
+| medium | about 10 | 72 ms |
+
+In play, after the first conversation, medium settings gave 8 to 13 frames a second.
+
+The first turn of the view in a browser that has not run the game stood still for 45 seconds: 160 shaders were translated and
+320 draws waited for theirs. With what the first run left in the browser, a run waited 8 seconds in all, 2.2 at the longest.
+
+The page's own thread took 57 ms a frame and takes 22 since buffers are found by their addresses in one array. That did not
+change the frame rate. Without any draw or dispatch a frame takes 38 ms.
+
+The game does its benchmark again at each start until its settings file says `IsInstallationInitialized=True`. Whether the
+game sets that by itself after a normal first start was not seen yet.
+
+## What is not known
+
+- Anything past the first camp.
+- Its pictures were not compared with Windows'. Five of 1,200 made-up pixel shaders give another picture on the M1's
+  graphics card than on the reference (`tools/diffcheck`).
+- Its sound was recorded and measured, not compared with Windows'.
+- Direct3D 12.
