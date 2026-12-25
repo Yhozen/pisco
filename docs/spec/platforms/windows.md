@@ -92,6 +92,10 @@ Latin-1, though Windows changes those. The C runtime's `_mbspbrk` goes byte by b
 code page is 1252 in `base/windows-x86` and 65001 (UTF-8) in the 64-bit bases, and the C runtime takes no byte of
 either for the first of two.
 
+`base/windows-x64` has one locale, US English, for the user and the system (`GetUserPreferredUILanguages`,
+`LCIDToLocaleName`, `LocaleNameToLCID`), and the invariant one. Any other name or id is one it does not know
+(`ERROR_INVALID_PARAMETER`), though Windows knows it.
+
 ## The registry
 
 What an app changes under `HKEY_CURRENT_USER` is there in its next run, in both bases: many programs keep their
@@ -143,7 +147,8 @@ modelled.
 ## The network
 
 There is none. In `base/windows-x64`: WinINet has no connection and resolves no name, WinHTTP has no proxy, no other
-computer's name is found, there is no network adapter (`GetAdaptersInfo`), and the Network List Manager (COM's class
+computer's name is found, there is no network adapter (`GetAdaptersInfo` and `GetAdaptersAddresses` say
+`ERROR_NO_DATA`), a ping reaches nothing (`IcmpSendEcho`: `ERROR_NETWORK_UNREACHABLE`), and the Network List Manager (COM's class
 `dcb00c01-570f-4a9b-8d69-199fdba5723b`, `INetworkListManager`) is there, as since Windows Vista, and says that the
 computer is connected to no network and not to the internet. Those answers are successes, as on Windows without a
 connection: an app may take one that fails for "connected".
@@ -151,7 +156,11 @@ connection: an app may take one that fails for "connected".
 - Not answered of the Network List Manager: its lists of networks and connections, the simulated profile's two methods
   and `IDispatch`'s four (a call by name). They are `E_NOTIMPL`. It has no connection points, so it tells of no
   change, and no `INetworkCostManager`: `E_NOINTERFACE`, which `SW_TRACE` shows with the interface's id.
-- A network call the base does not have (WinINet's `InternetAttemptConnect`, `GetAdaptersAddresses`) is a stub like any
+- A socket's event (`WSACreateEvent` and its kin) is an event object of the system, reset by hand:
+  `WaitForMultipleObjects` takes it too. `WSAEventSelect` makes the socket one that does not block. Of the network
+  events only `FD_WRITE` of a datagram socket ever happens, at once: what it sends goes nowhere.
+- crypt32's certificate stores open and are empty, the system's too: no certificate is found (`CRYPT_E_NOT_FOUND`).
+- A network call the base does not have (WinINet's `InternetAttemptConnect`) is a stub like any
   other: it is said in the log, `SW_STRICT` stops there, and else its 0 can read as a success.
 - `base/windows-x86` is Windows XP, which has no Network List Manager: the class is not registered.
 
@@ -173,7 +182,8 @@ nobody is signed in, a sign-in fails, and what needs a user is refused. It says 
 ## Random numbers
 
 An app's random numbers come from one generator of the base, never from the host: the C runtime's `rand_s`, and
-advapi32's `RtlGenRandom` (`SystemFunction036`) and `CryptGenRandom`, in both Windows bases. It answers `SW_RANDOM`'s
+advapi32's `RtlGenRandom` (`SystemFunction036`) and `CryptGenRandom`, in both Windows bases, and in
+`base/windows-x64` bcrypt's `BCryptGenRandom`. It answers `SW_RANDOM`'s
 values first (a session's `random`), then those of a generator seeded by `SW_SEED` (default 1). So a run can be
 repeated, and set against Wine's. They are repeatable by design and not for secrets: a key, a token or an id an app
 makes from them is the same in each run with the same seed. The functions answer as Windows does otherwise: `TRUE`,
@@ -245,6 +255,9 @@ prints the same on Windows (`.github/workflows/waits-windows.yml`).
   a file posts none at all, since every call that succeeds has ended when it returns.
 - **What can be given to a port:** a file or a named pipe opened with `FILE_FLAG_OVERLAPPED`, once, and a socket. Pipes
   and sockets post nothing: no one is at the other end.
+- **Cancelling.** `CancelIoEx` finds nothing to cancel of a file (`ERROR_NOT_FOUND`): it has ended. A pipe's pending
+  `ConnectNamedPipe` ends when its `OVERLAPPED` is named: its event is set, and `GetOverlappedResult` says
+  `ERROR_OPERATION_ABORTED`.
 - **Order.** Packets are taken in the order they came. Of several threads that wait, the one that began last is
   released first, as Windows documents it for ports. The number of threads that may run at once is taken and not kept.
 - **Closing.** When the port's last handle is closed, the waits on it end with `ERROR_ABANDONED_WAIT_0`, also while a
@@ -339,6 +352,27 @@ never waits. Nothing waits on a virtual clock (`SW_CLOCK`), where a frame is its
 `fixtures/d3d9`'s `interval.c` resets a device for each of Direct3D 9's intervals and counts the blanks a frame
 took, with the quirk and without (`tests/run.sh vsync9`).
 
+## The window of a 64-bit app
+
+What `base/windows-x64` answers of user32, gdi32 and the DLLs beside them, besides the window itself:
+
+- **What GDI draws is shown nowhere.** The window shows the frames of Direct3D and Vulkan. Drawing on the screen or in a
+  window succeeds. A bitmap has pixels: `FillRect`, `Rectangle`, `LineTo` and `BitBlt` between bitmaps are done, and a
+  DIB section's are the app's to read. Regions are real.
+- **There is no font.** `TextOutW`, `DrawTextW` and `GetTextExtentPoint32W` fail, and the log says so once.
+- **No menus, dialogs, touch screen, input method or OpenGL**: what makes one fails with Windows' error for it.
+- A hook (`SetWindowsHookExW`) is accepted and never called; the log says so.
+- The clipboard is the app's own: no other program reads or fills it.
+- `ShellExecute` starts nothing and opens no page (`SE_ERR_FNF`). The log says what was asked for, up to a `?`.
+- The window manager composes (`DwmIsCompositionEnabled`), at 60 Hz: `DwmFlush` waits for the next refresh, on a virtual
+  clock too.
+
+## DLLs and controllers
+
+`GetProcAddress` takes a function's number as well as its name, for the DLLs the base answers for whose numbers it
+knows. `xaudio2_9redist.dll` has `XAudio2Create` by the number 1 too. In `base/windows-x64`, `xinput1_4.dll` has XInput's functions by name and by number (2 is `XInputGetState`, 3
+`XInputSetState`); it and `xinput9_1_0.dll` both answer for the host's first gamepad, and `LoadLibrary` finds both.
+
 ## Local time
 
 An app's local time is that of the computer it runs on. A host says the zone in `SW_TZ`, as the TZ rule of POSIX:
@@ -353,7 +387,8 @@ last Sunday of March, 2:00, to that of October, 3:00. Names in the rule are not 
   them. `SystemTimeToTzSpecificLocalTime` and the C runtime (`_localtime64`, `_mktime64`, `strftime`) use the offset of
   the date itself.
 - Limits: the rule is this year's, and holds for every year; a zone with more or fewer than two changes this year has
-  the offset of now all year. `GetTimeZoneInformation` leaves the zone's names empty. `_strdate` and `_strtime` tell
+  the offset of now all year. `GetTimeZoneInformation`, `GetDynamicTimeZoneInformation` and the C runtime's `__tzname`
+  leave the zone's names empty, but for UTC's. `_strdate` and `_strtime` tell
   UTC in a 32-bit app.
 
 `fixtures/zone` checks a northern and a southern zone, one without summer time, none, and a rule that cannot be read

@@ -4,14 +4,16 @@
 // fxc's disassembly, with the signatures written as lines of their own:
 //   ps_4_0
 //   in  v0.xy   TEXCOORD 0            (ISGN: register and mask, semantic name and index, then optionally the
-//   in  v1.x    SV_IsFrontFace 0 uint  component type, float by default; the system value from the name)
+//   in  v1.x    SV_IsFrontFace 0 uint  component type, float by default; the system value from the name; vPrim for a
+//                                      geometry shader's SV_PrimitiveID, which has no register)
 //   out o0.xyzw SV_Target 0
 //   dcl_input_ps linear v0.xy
 //   dcl_output o0.xyzw
 //   dcl_temps 1
 //   mul_sat r0.xy, -|v0.xyxx|, l(0.5, 2.0, 0, 0)
 //   ...
-// (a geometry shader's: dcl_inputprimitive point, dcl_outputtopology trianglestrip, dcl_maxout 4, its inputs v[0][1])
+// (a geometry shader's: dcl_inputprimitive point, dcl_outputtopology trianglestrip, dcl_maxout 4, dcl_gsinstancecount 2, its inputs v[0][1],
+// vPrim and vGSInstanceID)
 // Operands: r0 v0 o0 x0[i] cb0[i] icb[i] t0 s0 u0 g0 l(...) oDepth null vThreadID and its kin, an index as [r0.x + 2]; a source's components a
 // swizzle (.x is .xxxx), a destination's a mask. A literal with a point, an exponent, inf or nan is a float, else an
 // integer, and 0x... its bits. Opcode suffixes: _sat, _z/_nz, _aoffimmi(u,v,w), resinfo's _uint/_rcpFloat,
@@ -84,6 +86,7 @@ function operand(text, kind) {
   }
   if (s === 'null') return [(13 << 12) >>> 0];
   if (s === 'm0') return [(16 << 12 | 1 << 20) >>> 0, 0];   // (a geometry shader's stream)
+  if (s === 'vPrim' || s === 'vGSInstanceID') return [(1 | (s === 'vPrim' ? 11 : 37) << 12) >>> 0];   // (a geometry shader's primitive, and which of its instances)
   if (s === 'oDepth') return [(1 | (12 << 12)) >>> 0];
   const th = /^(vThread\w+)(?:\.([xyzw]+))?$/.exec(s);
   if (th) {
@@ -156,7 +159,7 @@ export function assemble(text) {
     if (sig) {
       const [, dir, reg, name, index, ty, used] = sig;
       let register, mask = 0;
-      if (reg === 'oDepth') { register = 0xffffffff; mask = 1; }
+      if (reg === 'oDepth' || reg === 'vPrim') { register = 0xffffffff; mask = 1; }
       else { const r = /^[vo](\d+)\.([xyzw]+)$/.exec(reg); if (!r) throw new Error(`register ${reg}`); register = +r[1]; for (const ch of r[2]) mask |= 1 << XYZW[ch]; }
       let rw = mask; if (used !== undefined) { rw = 0; for (const ch of used) rw |= 1 << XYZW[ch]; }
       const svName = SV[name.toLowerCase()];

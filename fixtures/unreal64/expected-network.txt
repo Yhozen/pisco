@@ -1,0 +1,41 @@
+BCryptGenRandom: 0x00000000, not zeros 1, not twice the same 1, not past the end 1
+with no algorithm and no flag: 0xC0000008
+with no buffer: 0xC000000D
+WSAStartup: 0
+GetAdaptersAddresses: 232
+without the size: 87
+WSACreateEvent: 1
+not set: 258
+WSASetEvent: 1
+the second is set: 1
+it stays set: 1, as WaitForSingleObject says: 0
+all of them: 258
+WSAResetEvent: 1
+not set: 258
+set by another thread: 0
+WSAEventSelect: 0
+a datagram socket can be written: 0
+WSAEnumNetworkEvents: 0, 0x2, error 0
+then nothing: 258
+0x0
+the socket does not block now: -1 10035
+a stream socket: 0
+nothing happened to it: 258
+no more events: 0
+no socket: -1 10038
+closed: 0
+WSACloseEvent: 1 1
+a closed one: 4294967295, error 6
+InetNtopW: 127.0.0.1
+getnameinfo: 0 127.0.0.1 8080
+IcmpSendEcho: 0, error 1231
+IcmpCloseHandle: 1
+WinHttpGetDefaultProxyConfiguration: 1
+access 1, a proxy 0, a bypass 0
+CertOpenSystemStoreW: 1
+nothing in it: 1, error 0x80092004
+nothing found: 1, error 0x80092004
+CertFreeCertificateContext of none: 1
+CertCloseStore: 1
+a store in memory: 1
+WSACleanup: 0
