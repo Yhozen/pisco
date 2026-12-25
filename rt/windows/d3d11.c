@@ -1192,11 +1192,13 @@ static void cbv_words(u32 *w, Stage *st, u32 i) {
   u64 va = slot_va(b) + 16ull * st->cb_first[i]; u32 size = st->cb_count[i] ? 16 * st->cb_count[i] : b->bytes;
   w[0] = GPU_D_CBV; w[2] = (u32)va; w[3] = (u32)(va >> 32); w[4] = size;
 }
-// a view's words in a table; a buffer's first element moved to the slot it is at now (Map's DISCARD renames)
+// a view's words in a table; a buffer's with the number it has now (second_slot gives it another than the view was made
+// with) and the first element moved to the slot it is at now (Map's DISCARD renames)
 static void view_words(u32 *t, View *v) {
   if (!v) { memset(t, 0, 32); return; }
   memcpy(t, v->w, 32);
-  Res *r = v->res; if (r->dim == 0 && r->cur && t[6]) t[4] += (u32)((u64)r->cur * r->slot_bytes / t[6]);
+  Res *r = v->res; if (r->dim == 0) t[1] = r->o.id;
+  if (r->dim == 0 && r->cur && t[6]) t[4] += (u32)((u64)r->cur * r->slot_bytes / t[6]);
 }
 // which slots the buffers a stage's views show are at: their table is written again when one moves
 static u32 slots_sig(Stage *st, View **uav, u32 uavs) {
