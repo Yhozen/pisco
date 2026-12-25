@@ -222,7 +222,8 @@ mutexes and threads' ends, for `WaitForSingleObject` and for `WaitForMultipleObj
 - A wait for all of several objects takes none of them until it can take them all. Here it ends too when the last
   one is set and reset at once; on Windows Server 2025 it did so 1 or 2 times of 10, so no program can count on it.
 - A wait whose time limit ends as the signal comes either has the signal or leaves it for the next wait.
-- A wait holds what it waits for: when another thread closes the handle meanwhile, the wait goes on.
+- A wait holds what it waits for: when another thread closes the handle meanwhile, the wait goes on. Only a completion
+  port's last handle ends the waits on it.
 - Of several threads that wait, the one that began first is taken first. Windows promises no order. A completion port is
   the exception ([below](#completion-ports)).
 

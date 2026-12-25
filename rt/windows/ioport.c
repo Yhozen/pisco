@@ -36,6 +36,8 @@ void rt_port_file_done(Object *file, u64 ov, u32 bytes) { if (file->port && !(fi
 void rt_port_file_closed(Object *file) { if (file->port) release((Object *)GP(file->port), 1); }
 // the port's last handle is closed: the waits on it end (ERROR_ABANDONED_WAIT_0), files given to it or not (rt_wait_lock held)
 void rt_port_closed(Object *o) { o->signaled = 1; rt_signal(); release(o, 0); }
+// a wait on the port begins, and is over: any wait, WaitForSingleObject's too (rt/process.c rt_wait, rt_wait_lock held)
+void rt_port_held(Object *o, int held) { if (held) QUEUE(o)->users++; else release(o, 1); }
 
 // (file or INVALID_HANDLE_VALUE, port or 0, key, threads)
 IMP(kernel32, CreateIoCompletionPort) {
