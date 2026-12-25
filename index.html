@@ -16,6 +16,26 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>A read that waits holds up no other thread <span class="d">2026-12-24</span><span class="tag">PR #543</span></h3>
+<p>A Windows app's files had one lock, held while a read waited for the disk or the server. A thread that streamed a large
+pack stopped every other thread's file calls; closing the file being read stopped every thread that waited for anything.</p>
+<ul>
+<li><b>The lock is let go during the read.</b> With reads that take 600 ms, another thread's longest file call went from 539 ms to 2 ms, and four reads by one handle from 2,472 ms to 661 ms (Node; 660 ms in Chrome).</li>
+<li><b>A file that is closed, renamed, deleted or written while it is read</b> is read well: a handle's file lives until its read is over, as on Windows.</li>
+<li><b><code>NtReadFile</code></b>, which Rust's standard library uses, starts at the offset it is given though another thread reads the same file. Two such reads at once could give one of them the other's place.</li>
+<li><b>In the page</b> a folder's files are asked for past the browser's cache, which sends one request for a file at a time.</li>
+<li><b>Files of more than 4 GiB</b> were right already, and now have a test: 7.66 GB, read around 2 GiB, 4 GiB and the end.</li>
+</ul>
+
+<h3>A program below its game's root folder <span class="d">2026-12-24</span><span class="tag">PR #543</span></h3>
+<p>Unreal Engine's games start a program three folders down, <code>Game\Binaries\Win64</code>, which reads <code>..\..\..\Engine</code> and
+<code>..\..\Content</code>. Run from a folder, without an image, a program saw only the folder it lies in, and <code>..</code> ended there.</p>
+<ul>
+<li><b><code>SW_ROOT=&lt;folder&gt;</code></b> names the game's root, for Node (<code>web/run-node.mjs</code>) and for the page (<code>tools/run-chrome.mjs</code>). The root is a folder of <code>C:</code>, and the program's path and current directory are where it lies there, as Windows has them.</li>
+<li><b>What it keeps</b> stays where it was: files beside the exe and in the user's folders.</li>
+<li><b>Checked</b> with a program of our own (<code>tests/run.sh belowroot</code>): the same 23 lines in Node, in Chrome and from an image.</li>
+</ul>
+
 <h3>Three functions a 64-bit store wrapper starts with <span class="d">2026-12-24</span><span class="tag">PR #545</span></h3>
 <p><code>fprintf_s</code> writes, and <code>strerror</code> and <code>strerror_s</code> give the texts of Windows' C runtime for its own error numbers.
 <code>strerror</code> gave another system's before. <code>GetFileSecurityW</code> answers for a file: everyone may use it.</p>
@@ -25,6 +45,16 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 format overwritten and got no answer. FORMAT_SUPPORT now says what <code>CheckFormatSupport</code> says. FORMAT_SUPPORT2 says that
 a writable view of a colour format can be written, and that R32_FLOAT, R32_UINT and R32_SINT can also be read there and
 have atomics, which every WebGPU device can do. Checked by <code>fixtures/d3d11-formats</code>.</p>
+
+<h3>The right packages of a Visual C++ redistributable <span class="d">2026-12-24</span><span class="tag">PR #543</span></h3>
+<p>A recipe takes Microsoft's C++ runtime DLLs out of the redistributable a game's installer carries. Newer ones for x64
+have an ARM64 package beside the x64 ones, with files of the same names, and <code>pisco build</code> stopped: two packages, one
+name, different bytes.</p>
+<ul>
+<li><b>The bundle says which package is for which PC</b>, in a condition Burn (its installer) evaluates. <code>pisco</code> now reads these conditions as Burn does, for the PC the base stands for, and leaves out the packages that are not for it.</li>
+<li><b>Only a sure answer counts.</b> A condition that asks for something a base does not say changes nothing.</li>
+<li><b>Checked</b> with redistributable 14.40 for x64: the eight DLLs asked for are the bytes taken out by hand.</li>
+</ul>
 
 <h3>Shaders that choose a slice to draw into <span class="d">2026-12-24</span><span class="tag">PR #544</span></h3>
 <p>A Direct3D 11 vertex shader can now choose which slice of a volume, an array or a cube it draws into. Unreal Engine 5 fills its
