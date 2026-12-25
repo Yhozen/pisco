@@ -776,66 +776,65 @@ fn burn(src: &std::path::Path, files: &[String], to: &std::path::Path, pc: Optio
     packages(files, to, payloads.iter().map(|(p, ..)| p.clone()).collect(), &out_of, &mut payload).map(Some)
 }
 
+/// The most rows of a bundle's File tables that may install one of the files asked for (a package has one for each folder
+/// the file goes to)
+const MOST_PLACES: usize = 100;
+
 /// The files asked for out of the Windows Installer packages among a bundle's files (`names`; `payload` reads one), each
 /// into `to` under the name it installs as. `out_of`: the packages the bundle does not install here, with why
 fn packages(files: &[String], to: &std::path::Path, names: Vec<String>, out_of: &BTreeMap<String, &String>, payload: &mut dyn FnMut(&str) -> R<Vec<u8>>) -> R<usize> {
     let io = |e: std::io::Error, p: &std::path::Path| format!("{}: {e}", p.display());
-    // each file asked for, as each package installs it. (A package may name one long string in many rows: none is
-    // copied or searched for each)
-    struct Found { msi: usize, long: String, key: std::rc::Rc<str>, size: i32, cabinet: std::rc::Rc<str> }
-    let mut found: BTreeMap<String, Vec<Found>> = BTreeMap::new();
-    let msis: Vec<String> = names.into_iter().filter(|p| p.to_ascii_lowercase().ends_with(".msi")).collect();
-    let mut elsewhere = BTreeMap::new();
-    // (one package in memory at a time)
-    for (at, m) in msis.iter().enumerate() {
-        let db = crate::msi::Msi::read(payload(m)?).map_err(|e| format!("{m}: {e}"))?;
+    // the files asked for, by their names in lower case: the bytes, the name as its package writes it, the package. They
+    // are taken from each package while it is read, and nothing else is kept of it
+    let mut taken: BTreeMap<String, (Vec<u8>, String, String)> = BTreeMap::new();
+    let (mut places, mut elsewhere) = (BTreeMap::<String, usize>::new(), BTreeMap::new());
+    for m in names.into_iter().filter(|p| p.to_ascii_lowercase().ends_with(".msi")) {
+        let db = crate::msi::Msi::read(payload(&m)?).map_err(|e| format!("{m}: {e}"))?;
         let (ft, mt) = (db.table("File").map_err(|e| format!("{m}: {e}"))?, db.table("Media").map_err(|e| format!("{m}: {e}"))?);
-        let mut media: Vec<(i32, &std::rc::Rc<str>)> = mt.rows().filter_map(|r| Some((mt.int(r, "LastSequence")?, mt.text(r, "Cabinet")?))).collect();
+        let mut media: Vec<(i32, &str)> = mt.rows().filter_map(|r| Some((mt.int(r, "LastSequence")?, mt.str(r, "Cabinet")?))).collect();
         media.sort_by_key(|x| x.0);
-        let mut places = 0;
+        // what to take from each of its cabinets: the name asked for, the one it installs as, its key and its size
+        let mut from: BTreeMap<&str, Vec<(String, &str, &str, i32)>> = BTreeMap::new();
         for r in ft.rows() {
-            let (Some(key), Some(name), Some(size), Some(seq)) = (ft.text(r, "File"), ft.str(r, "FileName"), ft.int(r, "FileSize"), ft.int(r, "Sequence")) else { continue };
-            // ("SHORT~1.DLL|the long name.dll", or one name)
+            let (Some(key), Some(name), Some(size), Some(seq)) = (ft.str(r, "File"), ft.str(r, "FileName"), ft.int(r, "FileSize"), ft.int(r, "Sequence")) else { continue };
+            // ("SHORT~1.DLL|the long name.dll", or one name. Only its end is looked at: many rows may name one long string)
             let Some((want, long)) = files.iter().find_map(|w| {
                 let (rest, long) = name.split_at_checked(name.len().checked_sub(w.len())?)?;
-                (w.eq_ignore_ascii_case(long) && (rest.is_empty() || rest.ends_with('|'))).then_some((w, long))
+                (w.eq_ignore_ascii_case(long) && (rest.is_empty() || rest.ends_with('|'))).then_some((w.to_lowercase(), long))
             }) else { continue };
-            if let Some(c) = out_of.get(m) { elsewhere.entry(want.to_lowercase()).or_insert_with(|| format!("{m}, which it does not install on this base's PC ({c})")); continue; }
-            // (for each its cabinet is unpacked: a package says a name a few times at most, one for each folder it is in)
-            places += 1;
-            if places > 100 * files.len() { return Err(format!("{m}: more than {} of its files have the names asked for", 100 * files.len())); }
-            let cabinet = media.get(media.partition_point(|(last, _)| *last < seq)).map(|x| x.1.clone()).ok_or(format!("{m}: {long}: no cabinet in its Media table holds sequence {seq}"))?;
-            found.entry(want.to_lowercase()).or_default().push(Found { msi: at, long: long.to_string(), key: key.clone(), size, cabinet });
+            if let Some(c) = out_of.get(&m) { elsewhere.entry(want).or_insert_with(|| format!("{m}, which it does not install on this base's PC ({c})")); continue; }
+            let cabinet = media.get(media.partition_point(|(last, _)| *last < seq)).ok_or(format!("{m}: {long}: no cabinet in its Media table holds sequence {seq}"))?.1;
+            if key.len().max(cabinet.len()) > crate::msi::LONGEST_NAME { return Err(format!("{m}: {long}: its key or its cabinet has a name longer than one can be")); }
+            // (each is unpacked and compared)
+            let n = places.entry(want.clone()).or_default(); *n += 1;
+            if *n > MOST_PLACES { return Err(format!("{m}: {long}: more than {MOST_PLACES} rows of File tables install it")); }
+            from.entry(cabinet).or_default().push((want, long, key, size));
         }
-    }
-    if let Some((want, only)) = elsewhere.iter().find(|(w, _)| !found.contains_key(*w)) { return Err(format!("{want}: the bundle has it only in {only}")); }
-    let mut n = 0;
-    for (want, at) in &found {
-        let mut first: Option<(Vec<u8>, &String)> = None;
-        for Found { msi, long, key, size, cabinet } in at {
-            let m = &msis[*msi];
-            let cab_bytes = if let Some(stream) = cabinet.strip_prefix('#') {
-                crate::msi::Cfb::read(payload(m)?).map_err(|e| format!("{m}: {e}"))?.stream(stream).ok_or(format!("{m}: its cabinet {stream} is not a stream in it"))??
+        for (cabinet, rows) in from {
+            let bytes = if let Some(stream) = cabinet.strip_prefix('#') {
+                db.cfb.stream(stream).ok_or(format!("{m}: its cabinet {stream} is not a stream in it"))??
             } else {
                 payload(&format!("{}{cabinet}", m.rfind('\\').map(|i| &m[..=i]).unwrap_or("")))?
             };
-            let mut c = cab::Cabinet::new(std::io::Cursor::new(cab_bytes)).map_err(|e| format!("{m}: {cabinet}: not a cabinet that can be read: {e}"))?;
-            let data = cab_file(&mut c, key)?.ok_or(format!("{m}: {long}: {key} is not in {cabinet}"))?;
-            if data.len() as i64 != *size as i64 { return Err(format!("{m}: {long}: {} bytes in {cabinet}, its File table says {size}", data.len())); }
-            match &first {
-                Some((d, other)) if *d != data => return Err(format!("{want}: two of the bundle's packages install it with different bytes ({other}, {m}): which one is not decided here")),
-                Some(_) => {}
-                None => first = Some((data, m)),
+            let mut c = cab::Cabinet::new(std::io::Cursor::new(bytes)).map_err(|e| format!("{m}: {cabinet}: not a cabinet that can be read: {e}"))?;
+            for (want, long, key, size) in rows {
+                let data = cab_file(&mut c, key)?.ok_or(format!("{m}: {long}: {key} is not in {cabinet}"))?;
+                if data.len() as i64 != size as i64 { return Err(format!("{m}: {long}: {} bytes in {cabinet}, its File table says {size}", data.len())); }
+                match taken.get(&want) {
+                    Some((d, _, other)) if *d != data => return Err(format!("{want}: two of the bundle's packages install it with different bytes ({other}, {m}): which one is not decided here")),
+                    Some(_) => {}
+                    None => { taken.insert(want, (data, long.to_string(), m.clone())); }
+                }
             }
         }
-        let (data, _) = first.unwrap();
-        let name = &at[0].long;
+    }
+    if let Some((want, only)) = elsewhere.iter().find(|(w, _)| !taken.contains_key(*w)) { return Err(format!("{want}: the bundle has it only in {only}")); }
+    for (data, name, _) in taken.values() {
         if name.contains(['/', '\\']) || name == ".." || name == "." { return Err(format!("{name}: a name that leaves the folder")); }
         let dst = to.join(name);
         std::fs::write(&dst, data).map_err(|e| io(e, &dst))?;
-        n += 1;
     }
-    Ok(n)
+    Ok(taken.len())
 }
 
 // ---- Microsoft's own setup programs of 2010: an exe with a cabinet in its last section ----
@@ -1040,21 +1039,27 @@ mod burn_tests {
     }
     #[test]
     fn a_name_in_many_rows() {
-        // a package that says the name asked for in 101 rows: its cabinet would be unpacked for each
-        let take = |n: usize| {
-            let row = vec![Cell::Str("F".into()), Cell::Str("C".into()), Cell::Str("SHORT~1.DLL|r.dll".into()), Cell::Int(1), Cell::Int(1)];
-            let package = msi(&[("File", vec![("File", S), ("Component_", S), ("FileName", S), ("FileSize", I4), ("Sequence", I2)], vec![row; n]),
+        // `rows` rows of each of `n` packages install the file asked for, under this key
+        let take = |rows: usize, n: usize, key: &str| {
+            let row = vec![Cell::Str(key.into()), Cell::Str("C".into()), Cell::Str("SHORT~1.DLL|r.dll".into()), Cell::Int(1), Cell::Int(1)];
+            let package = msi(&[("File", vec![("File", S), ("Component_", S), ("FileName", S), ("FileSize", I4), ("Sequence", I2)], vec![row; rows]),
                 ("Media", vec![("DiskId", I2), ("LastSequence", I4), ("Cabinet", SN)], vec![vec![Cell::Int(1), Cell::Int(1), Cell::Str("#c.cab".into())]])], false, &[("c.cab", cabinet(&[("F", b"x".to_vec())]))]);
-            let d = std::env::temp_dir().join(format!("pisco-test-rows-{n}-{}", std::process::id()));
+            let d = std::env::temp_dir().join(format!("pisco-test-rows-{rows}-{n}-{}-{}", key.len(), std::process::id()));
             std::fs::create_dir_all(&d).unwrap();
-            let got = packages(&["R.dll".into()], &d, vec!["a.msi".into()], &BTreeMap::new(), &mut |_| Ok(package.clone()));
+            let mut reads = 0;
+            let got = packages(&["R.dll".into(), "other.dll".into()], &d, (0..n).map(|k| format!("{k}.msi")).collect(), &BTreeMap::new(), &mut |_| { reads += 1; Ok(package.clone()) });
             let there = std::fs::read(d.join("r.dll")).ok();
             std::fs::remove_dir_all(&d).unwrap();
-            (got, there)
+            (got, there, reads)
         };
-        assert_eq!(take(100), (Ok(1), Some(b"x".to_vec())));
-        let (got, there) = take(101);
-        assert!(got.unwrap_err().contains("more than 100 of its files") && there.is_none());
+        // each package is read once, however many rows it has
+        assert_eq!(take(100, 1, "F"), (Ok(1), Some(b"x".to_vec()), 1));
+        assert_eq!(take(50, 2, "F"), (Ok(1), Some(b"x".to_vec()), 2));
+        for (rows, n) in [(101, 1), (1, 101)] {
+            let (got, there, _) = take(rows, n, "F");
+            assert!(got.unwrap_err().contains("more than 100 rows") && there.is_none());
+        }
+        assert!(take(1, 1, &"k".repeat(crate::msi::LONGEST_NAME + 1)).0.unwrap_err().contains("longer than one can be"));
     }
     /// tests/galaxy.sh, tests/vc2010.sh: the named files (PISCO_BURN_FILES, `,` between) of a bundle (PISCO_BURN) into PISCO_BURN_OUT,
     /// for the PC of a platform (PISCO_BURN_PC)

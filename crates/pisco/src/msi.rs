@@ -123,10 +123,12 @@ impl Table {
     /// The cell of `row` in the column of that name
     pub fn get<'a>(&self, row: &'a [Cell], column: &str) -> Option<&'a Cell> { self.columns.iter().position(|c| **c == *column).and_then(|k| row.get(k)) }
     pub fn str<'a>(&self, row: &'a [Cell], column: &str) -> Option<&'a str> { match self.get(row, column) { Some(Cell::Str(s)) => Some(s), _ => None } }
-    /// The same string, shared with the table and not copied
-    pub fn text<'a>(&self, row: &'a [Cell], column: &str) -> Option<&'a std::rc::Rc<str>> { match self.get(row, column) { Some(Cell::Str(s)) => Some(s), _ => None } }
     pub fn int(&self, row: &[Cell], column: &str) -> Option<i32> { match self.get(row, column) { Some(Cell::Int(n)) => Some(*n), _ => None } }
 }
+
+/// The longest name of a table, a column, a file's key or a cabinet that is taken, in bytes. The format's own are of 64
+/// to 255 characters
+pub const LONGEST_NAME: usize = 255 * 4;
 
 /// A Windows Installer database: its streams, its strings, and each table's columns (name, type) from _Columns
 pub struct Msi { pub cfb: Cfb, strings: Vec<std::rc::Rc<str>>, wide: bool, columns: BTreeMap<std::rc::Rc<str>, Vec<(u16, std::rc::Rc<str>, u16)>> }
@@ -145,8 +147,8 @@ impl Msi {
         let t = m.cells(&raw, &[MSITYPE_STRING | MSITYPE_VALID | 64, MSITYPE_VALID | 2, MSITYPE_STRING | MSITYPE_VALID | 64, MSITYPE_VALID | 2])?;
         for r in t.chunks(4) {
             let (Cell::Str(table), Cell::Int(n), Cell::Str(name), Cell::Int(ty)) = (&r[0], &r[1], &r[2], &r[3]) else { return Err("a _Columns row that cannot be read".into()) };
-            // (both are of 64 characters at most: a long one would be compared again for every row)
-            if table.len().max(name.len()) > 256 { return Err("a _Columns row with a name longer than one can be".into()); }
+            // (a long one would be compared again for every row)
+            if table.len().max(name.len()) > LONGEST_NAME { return Err("a _Columns row with a name longer than one can be".into()); }
             m.columns.entry(table.clone()).or_default().push((*n as u16, name.clone(), *ty as u16));
         }
         for c in m.columns.values_mut() { c.sort(); }
@@ -386,7 +388,7 @@ pub mod tests {
     }
     #[test]
     fn a_column_with_a_long_name() {
-        let long = "n".repeat(300);
+        let long = "n".repeat(LONGEST_NAME + 1);
         assert!(Msi::read(msi(&[("File", vec![(long.as_str(), S)], vec![])], false, &[])).err().unwrap().contains("longer than one can be"));
     }
     #[test]
