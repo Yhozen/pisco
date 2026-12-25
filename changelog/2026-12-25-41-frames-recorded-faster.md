@@ -11,3 +11,5 @@ The page's thread turns what a Direct3D game draws into WebGPU's calls. A progra
   now 10.8.
 - The blend constant and the stencil reference are set for a draw that reads them, not at the start of every pass: 10.6 ms.
 - A buffer's size and the largest texture's are kept, not asked of WebGPU at each draw: 10.3 ms.
+- What a draw's bindings were worked out to is kept when other textures and buffers are made or destroyed. A frame that makes
+  and releases 20 buffers between its draws took 12.6 ms and takes 11.0; one with 200 took 14.9 and takes 13.7.
