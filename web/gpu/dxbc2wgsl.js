@@ -223,13 +223,27 @@ export function toHalf(x) {
   return s | ((k + 15) << 10) + Math.floor((a / 2 ** k - 1) * 1024);
 }
 export const typedView = (format, first = 0, tail = 0) => (format & 0xff) | (first << 8) | (tail << 16);
-// why a buffer of a translation (its entry in info.resources) cannot be read or written by a view's format ('': it can)
-export const typedFault = (b, format) => (!TYPED[format] ? 'a format that is not read here: its elements are zeros, and nothing is written'
+// why a buffer of a translation (its entry in info.resources) cannot be read or written by a view's format ('': it can;
+// compute: by a compute shader, which is made again to write small elements: smallStores)
+export const typedFault = (b, format, compute = false) => (!TYPED[format] ? 'a format that is not read here: its elements are zeros, and nothing is written'
   : classOf(TYPED[format][0]) !== b.texelClass ? `a format of another type than the shader's (${{ f: 'float', u: 'uint', i: 'int' }[b.texelClass]}): its elements are zeros, and nothing is written`
-  : b.written && bitsOf(format) < 32 ? 'elements smaller than 4 bytes: they are read, and nothing is written' : '');
+  : b.written && bitsOf(format) < 32 && !compute ? 'elements smaller than 4 bytes: they are read, and nothing is written' : '');
+// The typed buffers of a compute shader that it writes and whose views have elements of less than 4 bytes, by the
+// overrides of its pipeline (constants: name to value): their names, which smallStores takes
+export const smallWritten = (info, constants) => info.resources.filter((b) => b.texel && b.written && TYPED[constants[b.texel] & 0xff] && bitsOf(constants[b.texel] & 0xff) < 32).map((b) => b.texel.replace('_view', ''));
+// A translation that writes them too. Two threads may write halves of one word, so the buffer is one of atomics here,
+// and a store puts its bits into the word as it is then (a loop, until no other thread wrote in between)
+export function smallStores(code, info, names) {
+  for (const name of names) {
+    const cls = info.resources.find((b) => b.texel === `${name}_view`).texelClass, old = (f) => new RegExp(`^fn ${name}_${f}\\([^]*?^}\\n`, 'm');
+    const made = typedFunctions({ name, cls, atomic: true, small: true }, [`${name}_store(`, ...(old('load').test(code) ? [`${name}_load(`] : [])], {}).join('\n') + '\n';
+    code = code.replace(old('len'), '').replace(old('load'), '').replace(old('store'), () => made).replace(new RegExp(`(var<storage, read_write> ${name}: )array<u32>;`), '$1array<atomic<u32>>;');
+  }
+  return code;
+}
 // WGSL for one: its length, and its load and store where the program has them. An element past the view's end reads as
 // zeros in the components its format has, and is not written; a component the format lacks reads as 0, the fourth as 1
-function typedFunctions({ name, cls, atomic }, body, used) {
+function typedFunctions({ name, cls, atomic, small = false }, body, used) {
   const has = (f) => body.some((l) => l.includes(`${name}_${f}(`)), out = [], mine = Object.keys(TYPED).filter((f) => classOf(TYPED[f][0]) === cls);
   if (!has('load') && !has('store') && !has('len')) return out;
   const sizes = new Map(); for (const f of mine) sizes.set(bitsOf(f), [...(sizes.get(bitsOf(f)) ?? []), `${f}u`]);
@@ -250,8 +264,8 @@ function typedFunctions({ name, cls, atomic }, body, used) {
     out.push(`fn ${name}_load(i: u32) -> vec4<u32> {`, `  let ok = i < ${name}_len();`, `  let o = (${name}_view >> 8u) & 0xffu;`, `  switch ${name}_view & 0xffu {`, ...lines, '    default: { return vec4<u32>(0u); }', '  }', '}');
   }
   if (has('store')) {
-    const lines = mine.filter((f) => bitsOf(f) >= 32).map((f) => {
-      const c = TYPED[f][0], words = [];
+    const lines = mine.filter((f) => small || bitsOf(f) >= 32).map((f) => {
+      const c = TYPED[f][0], eb = bitsOf(f), words = [];
       for (const { b, at, c: k } of fields(f)) {
         const x = `v.${k}`, fl = `bitcast<f32>(${x})`, mask = `0x${(2 ** b - 1).toString(16)}u`;
         if (c === 'unorm') used.sat = used.nan = true;
@@ -261,6 +275,7 @@ function typedFunctions({ name, cls, atomic }, body, used) {
           : c === 'unorm' ? `u32(_sat1(${fl}) * ${2 ** b - 1}.0f + 0.5f)` : `(bitcast<u32>(i32(round(clamp(${fl}, -1.0f, 1.0f) * ${2 ** (b - 1) - 1}.0f))) & ${mask})`;
         (words[at >> 5] ??= []).push(at & 31 ? `(${u} << ${at & 31}u)` : u);
       }
+      if (eb < 32) return `    case ${f}u: { let b = (i * ${eb / 8}u + ((${name}_view >> 8u) & 0xffu)) * 8u; let e = ${words[0].join(' | ')}; var was = atomicLoad(&${name}[b >> 5u]); loop { let r = atomicCompareExchangeWeak(&${name}[b >> 5u], was, insertBits(was, e, b & 31u, ${eb}u)); if (r.exchanged) { break; } was = r.old_value; } }`;
       const put = (k, e) => (atomic ? `atomicStore(&${name}[w + ${k}u], ${e});` : `${name}[w + ${k}u] = ${e};`);
       return `    case ${f}u: { let w = i * ${words.length}u + o; ${words.map((e, k) => put(k, e.join(' | '))).join(' ')} }`;
     });

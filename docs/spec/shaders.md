@@ -352,8 +352,11 @@ a `u32`:
   the fourth as 1. A store or an atomic there does nothing. `bufinfo` gives the view's count.
 - A stored integer too large for its component becomes the largest it holds; floats are converted as for a render
   target. Atomics are for the formats of one 32-bit integer, as in Direct3D.
-- **Not done**: a store to a format of less than 4 bytes an element (`R16_FLOAT`, `R8_UINT`) writes nothing, since
-  two threads could write halves of one word. A view whose format is of another class than the shader's, or not known
+- Two threads may write halves of one word, so a store to a format of less than 4 bytes an element (`R16_FLOAT`,
+  `R8_UINT`) needs atomics, and a buffer of them has another type in WGSL. A translation has no such stores: the host
+  makes the shader again for the view (`smallStores` in `web/gpu/dxbc2wgsl.js`), with the buffer as atomics and a loop
+  that puts the element into its word.
+- **Not done**: such a store in a pixel shader writes nothing. A view whose format is of another class than the shader's, or not known
   here, reads as zeros. `pisco`'s page says each once for a shader and a format.
 
 ## Structured and raw buffers that start anywhere

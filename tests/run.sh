@@ -613,8 +613,7 @@
 #            on fixtures/d3d11-typed (a program of our own that writes its compute shaders): strict in Node, its lines but
 #            the GPU's, its shaders translated, no record inconsistent
 #   d3d11typedgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): 35 formats read through a view
-#            whose first element is the 3rd, 23 written so (one, of 2 bytes an element, is not and the log says so),
-#            one added to: fixtures/d3d11-typed/expected.txt
+#            whose first element is the 3rd, 32 written so, one added to: fixtures/d3d11-typed/expected.txt
 #   floatscangfx  tests/gfx/floatscan.sh: the back end's debug aid ?floatscan= (web/gpu/floatscan.js) in headless Chrome:
 #            the NaN, infinities, values below 0 and over the limit it finds in textures of 7 float formats
 #   d3d11numbers  tests/gfx/d3d11-numbers.sh: SV_VertexID and SV_InstanceID in Direct3D 11's draws (docs/spec/shaders.md),

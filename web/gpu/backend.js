@@ -20,7 +20,7 @@ import { pipelineLayouts, sampledIn, firstOnly, nearestIn, ofDirect3D11 } from '
 import { startExplicit } from './explicit.js';
 import { viewShape, wrongNumbers } from './view-shape.js';
 import { isExplicit } from './records.js';
-import { translate, isDxbc, withoutClipDistances, typedView, typedFault, elementBytes, bufferClear, texelWords, texelSize, earlyDepth, layered, primitiveOf, viewsAnywhere, rangeFrom, FIRST_SHIFT, EARLY_DEPTH, ROW_TEXELS } from './dxbc2wgsl.js';
+import { translate, isDxbc, withoutClipDistances, typedView, typedFault, smallWritten, smallStores, elementBytes, bufferClear, texelWords, texelSize, earlyDepth, layered, primitiveOf, viewsAnywhere, rangeFrom, FIRST_SHIFT, EARLY_DEPTH, ROW_TEXELS } from './dxbc2wgsl.js';
 import { isSpirv, shaderDigest, psoTrailer, specValue } from './spirv.js';
 import { passProbe as makePassProbe } from './probe.js';
 import { floatScan as makeFloatScan } from './floatscan.js';
@@ -1009,9 +1009,10 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const want = { f: 'float32', u: 'uint32', i: 'sint32' }[vs.takes?.get(location)], m = /^(float32|uint32|sint32)(x\d)?$/.exec(format);
     return want && m && m[1] !== want ? want + (m[2] ?? '') : format;
   };
+  const viewsOf = (texels, slot) => Object.fromEntries((texels ? texels.split(',') : []).map((kv) => kv.split('=')).filter(([k]) => k.startsWith(`${slot}.`) && k[2] !== '~').map(([k, f]) => [k.slice(2), +f]));   // (the overrides of a stage's typed buffers)
   const programmable = (p, sh, slot, stage, ysign = -1, texels = '') => {
-    const out = { module: sh.module, entryPoint: 'main' }, constants = {};
-    for (const kv of texels ? texels.split(',') : []) { const [k, f] = kv.split('='), [s, name] = k.split('.'); if (+s === slot && name[0] !== '~') (out.constants = constants)[name] = +f; }
+    const out = { module: sh.module, entryPoint: 'main' }, constants = viewsOf(texels, slot);
+    if (Object.keys(constants).length) out.constants = constants;
     if (!sh.info.spirv) return out;
     const t = p.trailer?.[slot], e = t?.entry ? sh.info.entries?.find((x) => x.name === t.entry && x.stage === stage) : null;
     if (t?.entry && !e) once(`entry|${sh.digest}|${t.entry}`, `gpu: shader ${sh.digest} has no ${stage} entry point "${t.entry}"; using its first`);
@@ -1026,12 +1027,21 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     if (Object.keys(constants).length) out.constants = constants;
     return out;
   };
+  // (a compute shader with the stores of smallStores in it, once for each set of its buffers)
+  const storesSmall = (sh, names) => {
+    const m = (sh.smalls ??= new Map()), k = names.join(','); let v = m.get(k);
+    if (!v) { const code = smallStores(sh.code, sh.info, names); m.set(k, v = formOf(sh, `n=${k}`, () => code, { code, types: typesOf(code) })); }
+    return v;
+  };
   // a compute pipeline state's WebGPU pipeline, once (and once for each set of storage formats it is bound with)
   const computePipeline = async (p, formats = '', texels = '') => {
     const key = `c${p.id}|${formats}|${texels}`; let pl = pipelineCache.get(key);
     if (pl !== undefined) return pl;
     let cs = p.cs ? await p.cs : null; if (!cs) { pipelineCache.set(key, null); return null; }
     if (ofDirect3D12(p)) { if (unplaced(cs) && !(await reload(cs))) { pipelineCache.set(key, null); return null; } cs = placed(cs); }
+    // (a typed buffer written through a view of small elements: dxbc2wgsl.js smallStores)
+    const small = p.spirv || !texels ? [] : smallWritten(cs.info, viewsOf(texels, 0));
+    if (small.length) { if (!(await reload(cs))) { pipelineCache.set(key, null); return null; } cs = storesSmall(cs, small); }
     if (formats && !cs.storage?.get(formats) && !(await reload(cs))) { pipelineCache.set(key, null); return null; }
     if (formats) cs = storageAs(cs, formats);
     pipeStats.made++; pipeStats.compute++;
@@ -2026,7 +2036,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
           if (!d || d[0] !== (r.kind === 'uav' ? GPU.D_UAV : GPU.D_SRV)) continue;
           if (sh.info.spirv) { out.push(`${slot}.${r.texel}=${d[2]}`); continue; }
           // (the view the translation is made for says nothing: such a pipeline is keyed as one without typed buffers)
-          const fault = typedFault(r, d[2]), at = typedRange(d);
+          const fault = typedFault(r, d[2], !!bp), at = typedRange(d);
           if (fault) once(`typed|${sh.digest}|${r.texel}|${d[2]}`, `gpu: shader ${sh.digest}: ${r.texel.replace('_view', '')} is a view of format ${d[2]}, ${fault}`);
           const v = typedView(d[2], at.first, at.tail); if (v !== r.texelDefault) out.push(`${slot}.${r.texel}=${v}`);
         }
