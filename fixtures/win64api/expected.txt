@@ -63,6 +63,14 @@ VerQueryValueW \StringFileInfo\040904b0\CompanyName: 1, "PISCO", 6 characters
 VerQueryValueW \StringFileInfo\040904b0\Nothing: 0
 GetFileVersionInfoSizeW of a file that is not there: 0 (error 2)
 NtWriteFile of 2 bytes at a ByteOffset of 2, in a file of 8: status 0x0, 2 written, the file then stands at 4; of 1 with no ByteOffset: 0x0; of 1 at FILE_USE_FILE_POINTER_POSITION: 0x0; of 3 at FILE_WRITE_TO_END_OF_FILE: 0x0, 3 written; each where the page says: yes
+OpenMutex of a name no one made: NULL (error 2); of one made: A a handle, W a handle, waited for by one handle 0 and let go by another 1
+BCryptOpenAlgorithmProvider(RNG): 0x0, 32 bytes 0x0, not all zero, closed 0x0
+an access list for everyone: SID 1, list 0 (revision 2, 28 bytes, 1 entry), its entry of type 0 and 20 bytes, access 0x1f0003, to S-1-1-0; in a descriptor 1 1, control 0x4, the list in it: yes
+an event with that descriptor: a handle; FreeSid NULL, LocalFree of the list NULL
+EnumDisplaySettingsA: 1, W: 1, the same mode: yes, 32 bits; MapVirtualKeyA('A') 0x1e
+pisco: window title: second title
+a window by the ANSI functions: class yes, title "first" (5), then 1 "second" (6 in 7 characters); a message 42; its procedure replaced, the one before: ours, called through CallWindowProcA 43, the new one's 77
+a control it has not: text of 0 characters "" (error 1421), set 0 (error 1421); ValidateRect 1; a format no one put on the clipboard 0; SetRect 1: 1 -2 3 4; SetCursor's one before: none, the arrow, none
 the processors: 4 processors in 4 cores, 1 package, 1 node, 1 group; 13 caches: 32 and 32 KiB of data and instructions, 256 KiB, 12288 KiB
 the older form: 4 processors in 4 cores, 1 package, 1 node, 0 group; 13 caches: 32 and 32 KiB of data and instructions, 256 KiB, 12288 KiB
 MulDiv: 4 -4 -4 4 2147483647 3; by 0 -1; too large -1

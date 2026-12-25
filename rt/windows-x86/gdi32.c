@@ -106,11 +106,61 @@ IMP(gdi32, CreateDIBSection) {
   Gdi *b = make(T_BITMAP);
   b->width = w; b->height = h < 0 ? -h : h; b->top_down = h < 0; b->bits_per_pixel = bpp; b->compression = comp;
   b->pitch = (((u32)w * bpp + 31) / 32) * 4; b->bits = calloc(b->pitch, (size_t)b->height);
-  if (comp == 3) memcpy(b->masks, (void *)GP(bi + M32(bi)), 12);
+  if (comp == 3) memcpy(b->masks, (void *)GP(bi + 40), 12);   // after a BITMAPINFOHEADER, and in the same place inside a V4 or V5 one
   else if (bpp == 16) { b->masks[0] = 0x7C00; b->masks[1] = 0x3E0; b->masks[2] = 0x1F; }
   else if (bpp >= 24) { b->masks[0] = 0xFF0000; b->masks[1] = 0xFF00; b->masks[2] = 0xFF; }
   if (out) M32(out) = (u32)(uptr)b->bits;
   RET(b->handle);
+}
+// a bitmap of w x h, its rows from the bottom up, black; 0 with ERROR_NOT_ENOUGH_MEMORY
+static Gdi *bitmap(Cpu *c, s32 w, s32 h, u32 bpp) {
+  u32 pitch = (((u32)w * bpp + 31) / 32) * 4; u8 *bits = calloc(pitch, (size_t)h); if (!bits) { SET_LAST_ERROR(8); return 0; }
+  Gdi *b = make(T_BITMAP); b->width = w; b->height = h; b->bits_per_pixel = bpp; b->pitch = pitch; b->bits = bits;
+  if (bpp == 16) { b->masks[0] = 0x7C00; b->masks[1] = 0x3E0; b->masks[2] = 0x1F; }
+  else if (bpp >= 24) { b->masks[0] = 0xFF0000; b->masks[1] = 0xFF00; b->masks[2] = 0xFF; }
+  return b;
+}
+static int bitmap_size(s32 *w, s32 *h) { if (*w < 0) *w = -*w; if (*h < 0) *h = -*h; return *w && *h && *w <= 16384 && *h <= 16384; }
+// (dc, width, height): the screen's format, or that of the bitmap a memory DC holds (a new one's is of one bit, as documented)
+IMP(gdi32, CreateCompatibleBitmap) {
+  s32 w = (s32)ARG(1), h = (s32)ARG(2); Gdi *d = get(ARG(0), T_DC), *held = d ? get(d->bitmap, T_BITMAP) : 0;
+  if (!bitmap_size(&w, &h)) { RET(w && h ? 0 : STOCK + 20); return; }
+  Gdi *b = bitmap(c, w, h, held ? held->bits_per_pixel : 32); RET(b ? b->handle : 0);
+}
+// (width, height, planes, bits a pixel, bits or 0): rows from the top, each a whole number of 16-bit words
+IMP(gdi32, CreateBitmap) {
+  s32 w = (s32)ARG(0), h = (s32)ARG(1); u32 bpp = (u32)ARG(3); u64 in = ARG(4);
+  if (!bitmap_size(&w, &h)) { RET(w && h ? 0 : STOCK + 20); return; }
+  if ((u32)ARG(2) != 1 || (bpp != 1 && bpp != 4 && bpp != 8 && bpp != 16 && bpp != 24 && bpp != 32)) { SET_LAST_ERROR(87); RET(0); return; }
+  Gdi *b = bitmap(c, w, h, bpp); if (!b) { RET(0); return; }
+  b->top_down = 1; u32 row = (((u32)w * bpp + 15) / 16) * 2;
+  if (in) for (s32 y = 0; y < h; y++) memcpy(b->bits + (size_t)b->pitch * (size_t)y, (void *)GP(in + (u64)row * (u64)y), row);
+  RET(b->handle);
+}
+// (dc, bitmap, first row, rows, bits or 0, BITMAPINFO *, usage). With no bits: the bitmap's size and format, when the
+// header's bit count is 0 (32 and 16 bits a pixel as BI_BITFIELDS, as Windows says of the screen's), or the masks of
+// that format, when it is one of masks. The pixels themselves are copied in the bitmap's own format alone.
+IMP(gdi32, GetDIBits) {
+  Gdi *b = get(ARG(1), T_BITMAP); u64 bits = ARG(4), bi = ARG(5);
+  if (!b || !bi || M32(bi) < 40) { SET_LAST_ERROR(87); RET(0); return; }
+  if (!bits) {
+    if (!M16(bi + 14)) {
+      M32(bi + 4) = (u32)b->width; M32(bi + 8) = (u32)b->height; M16(bi + 12) = 1; M16(bi + 14) = (u16)b->bits_per_pixel;
+      M32(bi + 16) = b->bits_per_pixel == 16 || b->bits_per_pixel == 32 ? 3 : 0; M32(bi + 20) = b->pitch * (u32)b->height;
+      M32(bi + 24) = M32(bi + 28) = M32(bi + 32) = M32(bi + 36) = 0;
+    } else if (M32(bi + 16) == 3) memcpy((void *)GP(bi + 40), b->masks, 12);
+    RET(1); return;
+  }
+  s32 h = (s32)M32(bi + 8), top = h < 0; if (top) h = -h;
+  if ((s32)M32(bi + 4) != b->width || h != b->height || M16(bi + 14) != b->bits_per_pixel || b->bits_per_pixel < 16) {
+    rt_log("gdi32: GetDIBits: %d x %d of %u bits asked of a bitmap of %d x %d of %u: not converted", (s32)M32(bi + 4), h, M16(bi + 14), b->width, b->height, b->bits_per_pixel); SET_LAST_ERROR(87); RET(0); return;
+  }
+  u32 n = 0;
+  for (s64 y = (u32)ARG(2); n < (u32)ARG(3) && y < h; y++, n++) {   // (rows are counted from the bottom, whichever way they lie)
+    s64 from = b->top_down ? h - 1 - y : y, to = top ? (s64)(u32)ARG(3) - 1 - n : n;
+    memcpy((void *)GP(bits + (u64)b->pitch * (u64)to), b->bits + (size_t)b->pitch * (size_t)from, b->pitch);
+  }
+  RET(n);
 }
 // CreateDIBitmap(dc, BITMAPINFOHEADER *, CBM_INIT (4) or 0, bits, BITMAPINFO *, DIB_RGB_COLORS): a bitmap of the
 // screen's format (32 bits a pixel, bottom-up) of the header's size, holding the DIB's picture when CBM_INIT gives
@@ -146,69 +196,6 @@ IMP(gdi32, CreateDIBitmap) {
   }
   RET(b->handle);
 }
-// A bitmap an app fills by itself: 32 bits a pixel for the screen's (black), or what is asked, its rows from the top,
-// each a whole number of 16-bit words
-static Gdi *plain_bitmap(s32 w, s32 h, u32 bpp) {
-  if (w <= 0 || h <= 0 || w > 16384 || h > 16384) return 0;
-  Gdi *b = make(T_BITMAP); b->width = w; b->height = h; b->bits_per_pixel = bpp; b->pitch = (((u32)w * bpp + 31) / 32) * 4; b->bits = calloc(b->pitch, (size_t)h);
-  if (bpp == 16) { b->masks[0] = 0x7C00; b->masks[1] = 0x3E0; b->masks[2] = 0x1F; } else if (bpp >= 24) { b->masks[0] = 0xFF0000; b->masks[1] = 0xFF00; b->masks[2] = 0xFF; }
-  return b;
-}
-IMP(gdi32, CreateCompatibleBitmap) { // (dc, width, height): a new memory DC's is of one bit, as documented
-  Gdi *d = get(ARG(0), T_DC), *held = d ? get(d->bitmap, T_BITMAP) : 0, *b = plain_bitmap((s32)ARG(1), (s32)ARG(2), held ? held->bits_per_pixel : 32);
-  if (!b) SET_LAST_ERROR(87); RET(b ? b->handle : 0);
-}
-IMP(gdi32, CreateBitmap) { // (width, height, planes, bits a pixel, bits or 0)
-  s32 w = (s32)ARG(0), h = (s32)ARG(1); u32 bpp = (u32)ARG(3); u64 in = ARG(4); int known = (u32)ARG(2) == 1 && (bpp == 1 || bpp == 4 || bpp == 8 || bpp == 16 || bpp == 24 || bpp == 32);
-  Gdi *b = known ? plain_bitmap(w, h, bpp) : 0; if (!b) { SET_LAST_ERROR(87); RET(0); return; }
-  b->top_down = 1; u32 row = (((u32)w * bpp + 15) / 16) * 2;
-  if (in) for (s32 y = 0; y < h; y++) memcpy(b->bits + (size_t)b->pitch * (size_t)y, (void *)GP(in + (u64)row * (u64)y), row);
-  RET(b->handle);
-}
-// (dc, bitmap, first line, lines, bits or 0, BITMAPINFO *, usage): without bits, the bitmap's format: a header whose
-// bits a pixel are 0 gets its size and 32 bits, BI_BITFIELDS; one that says those gets the three masks after it. With
-// bits: not done (said once), no lines
-IMP(gdi32, GetDIBits) {
-  Gdi *b = get(ARG(1), T_BITMAP); u64 bi = ARG(5);
-  if (!b || !bi || M32(bi) < 40) { RET(0); return; }
-  if (ARG(4)) { static int told; if (!told++) rt_log("gdi32: GetDIBits: a bitmap's pixels are not read here"); RET(0); return; }
-  if (M16(bi + 14) == 0) {
-    M32(bi + 4) = (u32)b->width; M32(bi + 8) = (u32)b->height; M16(bi + 12) = 1; M16(bi + 14) = 32; M32(bi + 16) = 3; M32(bi + 20) = (u32)(b->width * b->height * 4);
-    for (u32 i = 24; i < 40; i += 4) M32(bi + i) = 0;
-  } else if (M16(bi + 14) == 32 && M32(bi + 16) == 3) { M32(bi + 40) = 0xFF0000; M32(bi + 44) = 0xFF00; M32(bi + 48) = 0xFF; }
-  RET(1);
-}
-// ---- regions: a window's shape, which the page does not show. One rectangle, and what combining gives ----
-static void region_box(Gdi *g, s32 l, s32 t, s32 r, s32 b) { if (l >= r || t >= b) return; g->boxes = realloc(g->boxes, (g->box_count + 1) * sizeof *g->boxes); s32 v[4] = {l, t, r, b}; memcpy(g->boxes[g->box_count++], v, 16); }
-IMP(gdi32, CreateRectRgn) { Gdi *g = make(T_REGION); s32 l = (s32)ARG(0), t = (s32)ARG(1), r = (s32)ARG(2), b = (s32)ARG(3); region_box(g, l < r ? l : r, t < b ? t : b, l < r ? r : l, t < b ? b : t); RET(g->handle); }
-// what is left of a region when this rectangle is taken away
-static void region_less(Gdi *g, const s32 *k) {
-  Gdi out = {0};
-  for (u32 i = 0; i < g->box_count; i++) {
-    s32 b[4]; memcpy(b, g->boxes[i], 16);
-    if (b[0] >= k[2] || b[2] <= k[0] || b[1] >= k[3] || b[3] <= k[1]) { region_box(&out, b[0], b[1], b[2], b[3]); continue; }
-    s32 t = b[1] > k[1] ? b[1] : k[1], d = b[3] < k[3] ? b[3] : k[3];
-    region_box(&out, b[0], b[1], b[2], t); region_box(&out, b[0], t, k[0], d); region_box(&out, k[2], t, b[2], d); region_box(&out, b[0], d, b[2], b[3]);
-  }
-  free(g->boxes); g->boxes = out.boxes; g->box_count = out.box_count;
-}
-IMP(gdi32, CombineRgn) { // (result, a, b, RGN_AND 1 / OR 2 / XOR 3 / DIFF 4 / COPY 5): the result's kind (NULLREGION 1, SIMPLEREGION 2, COMPLEXREGION 3), or ERROR (0)
-  Gdi *to = get(ARG(0), T_REGION), *a = get(ARG(1), T_REGION), *b = get(ARG(2), T_REGION), out = {0}; u32 mode = (u32)ARG(3);
-  if (!to || !a || mode < 1 || mode > 5 || (mode != 5 && !b)) { SET_LAST_ERROR(6); RET(0); return; }
-  if (mode == 1) { for (u32 i = 0; i < a->box_count; i++) for (u32 k = 0; k < b->box_count; k++) { const s32 *p = a->boxes[i], *q = b->boxes[k]; region_box(&out, p[0] > q[0] ? p[0] : q[0], p[1] > q[1] ? p[1] : q[1], p[2] < q[2] ? p[2] : q[2], p[3] < q[3] ? p[3] : q[3]); } }
-  else {
-    for (u32 i = 0; i < a->box_count; i++) region_box(&out, a->boxes[i][0], a->boxes[i][1], a->boxes[i][2], a->boxes[i][3]);
-    if (mode != 5) for (u32 k = 0; k < b->box_count; k++) region_less(&out, b->boxes[k]);   // a without b
-    if (mode == 2) for (u32 k = 0; k < b->box_count; k++) region_box(&out, b->boxes[k][0], b->boxes[k][1], b->boxes[k][2], b->boxes[k][3]);
-    if (mode == 3) { Gdi rest = {0}; for (u32 k = 0; k < b->box_count; k++) region_box(&rest, b->boxes[k][0], b->boxes[k][1], b->boxes[k][2], b->boxes[k][3]);
-                     for (u32 i = 0; i < a->box_count; i++) region_less(&rest, a->boxes[i]);
-                     for (u32 i = 0; i < rest.box_count; i++) region_box(&out, rest.boxes[i][0], rest.boxes[i][1], rest.boxes[i][2], rest.boxes[i][3]); free(rest.boxes); }
-  }
-  free(to->boxes); to->boxes = out.boxes; to->box_count = out.box_count; RET(out.box_count > 1 ? 3 : out.box_count + 1);
-}
-// SetWindowRgn: the region is the system's from then on (user32.c)
-int gdi_region_taken(u32 h) { Gdi *g = get(h, T_REGION); if (!g) return 0; objects[(g->handle - FIRST) / 4] = 0; free(g->boxes); free(g); return 1; }
-
 // A solid rectangle in the bitmap a DC holds (FillRect). COLORREF is 0x00bbggrr; a 32- or 24-bit DIB pixel is b, g, r.
 int gdi_fill_rect(u32 hdc, const s32 *r, u32 hbrush) {
   init_stock();
@@ -467,6 +454,34 @@ IMP(gdi32, GetDeviceGammaRamp) { RET(0); }
 IMP(gdi32, SetDeviceGammaRamp) { RET(0); }
 IMP(gdi32, CreateDCA) { RET(0x01000000u); }   // the screen's DC ("DISPLAY")
 IMP(gdi32, CreateDCW) { RET(0x01000000u); }
+// ---- regions: a window's shape, which the page does not show. One rectangle, and what combining gives ----
+static void region_box(Gdi *g, s32 l, s32 t, s32 r, s32 b) { if (l >= r || t >= b) return; g->boxes = realloc(g->boxes, (g->box_count + 1) * sizeof *g->boxes); s32 v[4] = {l, t, r, b}; memcpy(g->boxes[g->box_count++], v, 16); }
+IMP(gdi32, CreateRectRgn) { Gdi *g = make(T_REGION); s32 l = (s32)ARG(0), t = (s32)ARG(1), r = (s32)ARG(2), b = (s32)ARG(3); region_box(g, l < r ? l : r, t < b ? t : b, l < r ? r : l, t < b ? b : t); RET(g->handle); }
+// what is left of a region when this rectangle is taken away
+static void region_less(Gdi *g, const s32 *k) {
+  Gdi out = {0};
+  for (u32 i = 0; i < g->box_count; i++) {
+    s32 b[4]; memcpy(b, g->boxes[i], 16);
+    if (b[0] >= k[2] || b[2] <= k[0] || b[1] >= k[3] || b[3] <= k[1]) { region_box(&out, b[0], b[1], b[2], b[3]); continue; }
+    s32 t = b[1] > k[1] ? b[1] : k[1], d = b[3] < k[3] ? b[3] : k[3];
+    region_box(&out, b[0], b[1], b[2], t); region_box(&out, b[0], t, k[0], d); region_box(&out, k[2], t, b[2], d); region_box(&out, b[0], d, b[2], b[3]);
+  }
+  free(g->boxes); g->boxes = out.boxes; g->box_count = out.box_count;
+}
+IMP(gdi32, CombineRgn) { // (result, a, b, RGN_AND 1 / OR 2 / XOR 3 / DIFF 4 / COPY 5): the result's kind (NULLREGION 1, SIMPLEREGION 2, COMPLEXREGION 3), or ERROR (0)
+  Gdi *to = get(ARG(0), T_REGION), *a = get(ARG(1), T_REGION), *b = get(ARG(2), T_REGION), out = {0}; u32 mode = (u32)ARG(3);
+  if (!to || !a || mode < 1 || mode > 5 || (mode != 5 && !b)) { SET_LAST_ERROR(6); RET(0); return; }
+  if (mode == 1) { for (u32 i = 0; i < a->box_count; i++) for (u32 k = 0; k < b->box_count; k++) { const s32 *p = a->boxes[i], *q = b->boxes[k]; region_box(&out, p[0] > q[0] ? p[0] : q[0], p[1] > q[1] ? p[1] : q[1], p[2] < q[2] ? p[2] : q[2], p[3] < q[3] ? p[3] : q[3]); } }
+  else {
+    for (u32 i = 0; i < a->box_count; i++) region_box(&out, a->boxes[i][0], a->boxes[i][1], a->boxes[i][2], a->boxes[i][3]);
+    if (mode != 5) for (u32 k = 0; k < b->box_count; k++) region_less(&out, b->boxes[k]);   // a without b
+    if (mode == 2) for (u32 k = 0; k < b->box_count; k++) region_box(&out, b->boxes[k][0], b->boxes[k][1], b->boxes[k][2], b->boxes[k][3]);
+    if (mode == 3) { Gdi rest = {0}; for (u32 k = 0; k < b->box_count; k++) region_box(&rest, b->boxes[k][0], b->boxes[k][1], b->boxes[k][2], b->boxes[k][3]);
+                     for (u32 i = 0; i < a->box_count; i++) region_less(&rest, a->boxes[i]);
+                     for (u32 i = 0; i < rest.box_count; i++) region_box(&out, rest.boxes[i][0], rest.boxes[i][1], rest.boxes[i][2], rest.boxes[i][3]); free(rest.boxes); }
+  }
+  free(to->boxes); to->boxes = out.boxes; to->box_count = out.box_count; RET(out.box_count > 1 ? 3 : out.box_count + 1);
+}
 IMP(gdi32, StretchBlt) { RET(1); }            // a DC that is not a memory DC's bitmap: nothing kept to stretch
 IMP(gdi32, Rectangle) { RET(1); }
 IMP(gdi32, SetROP2) { RET(13); }              // the old mix mode: R2_COPYPEN

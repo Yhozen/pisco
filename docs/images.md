@@ -243,6 +243,8 @@ Steam does not install a Windows game on a Mac. There, a game you own can still 
 put it. `pisco` only reads Steam's files: it never starts Steam, never reads your login, and fetches nothing from
 Steam. What it finds is checked as any input is, and the game is built on your computer; nothing of it is sent
 anywhere. `PISCO_STEAM` names Steam's folder when it is not in one of Steam's usual places.
+A game that itself asks Steam at its start needs Steam running and signed in: `pisco run` and `pisco open` then ask the
+Steam client on your computer whether it accepts the game, and pass on its answer. Without a yes the game does not start.
 ([research/steam.md](research/steam.md) has why it works this way, and what a publisher could add.)
 
 ### PISCO on this computer, for a page
@@ -328,7 +330,7 @@ The experimental release (the Bun host, [below](#the-experimental-bun-host)) is 
 
 What `pisco` reads besides its recipe and inputs (the bases, the runtimes' sources, the hosts, the scripts a build
 runs) is a checkout's, or a **kit**'s: the files `packaging/kit.toml` lists, copied from a checkout by
-`pisco kit <folder> [--bin <folder>]`, with `bin/pisco`, `bin/lifter`, `apis/i686` (the 32-bit import libraries'
+`pisco kit <folder> [--bin <folder>]`, with `bin/pisco`, `bin/lifter`, `bin/pisco-steam`, `apis/i686` (the 32-bit import libraries'
 functions, so that no llvm-mingw is needed) and `kit.json` (the version, and the lifter's hash, which every lift
 key holds). A release's archive is one kit. `pisco` uses, in order: `SW_ROOT`; the checkout it is in
 (`target/release/pisco`); the kit it is in (`<kit>/bin/pisco`); the checkout of the current folder;

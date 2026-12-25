@@ -3,10 +3,54 @@
 // that says which Steam app ships it ([input.steam], docs/spec/recipe.md#steam). pisco reads two kinds of Steam's own
 // files, libraryfolders.vdf and appmanifest_<app>.acf, and then the input's folder or file. It never reads Steam's
 // login, never talks to Steam's servers, and starts nothing of Steam's. What it finds is checked as any input is.
+// And one question to the Steam client that runs here, when a game asks it at its start: does Steam accept the account
+// signed in to it for this app (accepted(), below; docs/spec/local.md#steams-answer)? pisco passes the answer on.
 #![deny(clippy::disallowed_methods)]
 use crate::recipe::{SteamRef, R};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+
+/// How long pisco-steam may take: it ends itself after 15 seconds, and is ended here after this many
+const ANSWER_WITHIN: std::time::Duration = std::time::Duration::from_secs(20);
+/// The program that asks (crates/pisco/src/bin/pisco-steam.rs): beside this one, in a kit and in target/release. No
+/// setting names another
+pub fn helper() -> Option<PathBuf> {
+    let me = std::env::current_exe().ok()?;
+    Some(std::fs::canonicalize(&me).unwrap_or(me).with_file_name("pisco-steam")).filter(|p| p.is_file())
+}
+/// Whether the Steam client on this computer accepts the account signed in to it for `app`; Err says why not. Asked
+/// anew each time, nothing kept. Whatever is not exactly a yes is a no. One question at a time
+pub fn accepted(app: u32) -> R<()> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    ask(&helper().ok_or("this pisco has no pisco-steam beside it (cargo build --release -p pisco makes both)")?, app, ANSWER_WITHIN)
+}
+#[allow(clippy::disallowed_methods)] // (a program of this computer: under WASI helper() finds none)
+fn ask(helper: &Path, app: u32, within: std::time::Duration) -> R<()> {
+    use std::process::{Command, Stdio};
+    // (an empty environment: what it needs it finds out itself, and nothing of the caller's reaches it, LD_PRELOAD included)
+    let mut child = Command::new(helper).arg(app.to_string()).env_clear().stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("{}: {e}", helper.display()))?;
+    let mut pipe = child.stdout.take().ok_or("pisco-steam: no output")?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || { let mut s = Vec::new(); let _ = std::io::Read::read_to_end(&mut pipe, &mut s); let _ = tx.send(s); });
+    let end = std::time::Instant::now() + within;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break s,
+            Ok(None) if std::time::Instant::now() < end => std::thread::sleep(std::time::Duration::from_millis(10)),
+            _ => { let _ = child.kill(); let _ = child.wait(); return Err("Steam did not answer in time".into()) }
+        }
+    };
+    // (the output ends with the process; a second is for a child of it that would hold the pipe open)
+    let out = rx.recv_timeout(std::time::Duration::from_secs(1)).unwrap_or_default();
+    answer(&String::from_utf8_lossy(&out), status.code(), app)
+}
+/// pisco-steam's answer: a yes is its exact last line for this app and exit code 0, both
+fn answer(out: &str, code: Option<i32>, app: u32) -> R<()> {
+    let last = out.trim_end_matches('\n').rsplit('\n').next().unwrap_or("");
+    if code == Some(0) && last == format!("pisco-steam: accepted {app}") { return Ok(()); }
+    Err(match last.strip_prefix(&format!("pisco-steam: no {app}: ")) { Some(why) if code != Some(0) => why.to_string(), _ => format!("no answer from Steam (pisco-steam ended with {})", code.map_or("a signal".into(), |c| format!("code {c}"))) })
+}
 
 /// Steam's text KeyValues ("VDF"): `"key" "value"` and `"key" { ... }`, with // comments
 #[derive(Clone, Debug, PartialEq)]
@@ -210,6 +254,37 @@ pub fn report(apps: &[(String, String, SteamRef)]) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn takes_only_an_exact_yes() {
+        assert_eq!(answer("pisco-steam: accepted 7\n", Some(0), 7), Ok(()));
+        assert_eq!(answer("[S_API] a line of Steam's library\npisco-steam: accepted 7\n", Some(0), 7), Ok(()));
+        // another app's, another code's, a signal's, a line that only begins so, one that is not the last, none
+        for (out, code) in [("pisco-steam: accepted 70\n", Some(0)), ("pisco-steam: accepted 7\n", Some(1)), ("pisco-steam: accepted 7\n", None), ("pisco-steam: accepted 7 \n", Some(0)),
+            ("pisco-steam: accepted 7\nmore\n", Some(0)), ("x pisco-steam: accepted 7\n", Some(0)), ("pisco-steam: no 7: refused\n", Some(0)), ("accepted", Some(0)), ("", Some(0))] {
+            assert!(answer(out, code, 7).is_err(), "{out:?} {code:?}");
+        }
+        assert_eq!(answer("pisco-steam: no 7: Steam is not running\n", Some(2), 7), Err("Steam is not running".into()));
+        assert_eq!(answer("", None, 7), Err("no answer from Steam (pisco-steam ended with a signal)".into()));
+    }
+    #[cfg(unix)]
+    #[test]
+    fn asks_the_program_and_does_not_wait_for_ever() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("pisco-steam-ask-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        // (a stand-in for pisco-steam, which this test alone runs: it says yes to app 1, which is no game)
+        let p = d.join("pisco-steam");
+        std::fs::write(&p, "#!/bin/sh\n[ \"$1\" = 3 ] && exec sleep 30\n[ \"$1\" = 1 ] && { echo 'pisco-steam: accepted 1'; exit 0; }\necho \"pisco-steam: no $1: refused\"; exit 1\n").unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let s = std::time::Duration::from_secs;
+        assert_eq!(ask(&p, 1, s(20)), Ok(()));
+        assert_eq!(ask(&p, 2, s(20)), Err("refused".into()));
+        let t = std::time::Instant::now();
+        assert_eq!(ask(&p, 3, std::time::Duration::from_millis(200)), Err("Steam did not answer in time".into()));
+        assert!(t.elapsed() < s(10));
+        assert!(ask(&d.join("none"), 1, s(20)).is_err());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
     #[test]
     fn reads_vdf() {
         let kv = parse(r#""libraryfolders"

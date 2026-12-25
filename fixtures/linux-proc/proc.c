@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // fixtures/linux-proc: processes, as a shell uses them. fork, a pipe from the child to the parent, execve of this
-// program again, wait4 and the child's exit code, a script run through its #! line, and a longjmp to before a
-// fork. It prints the same run natively and under the runtime (tests/run.sh linux).
+// program again, wait4 and the child's exit code, a script run through its #! line, a longjmp to before a fork, and a
+// fork with 40,000 small blocks allocated. It prints the same run natively and
+// under the runtime (tests/run.sh linux).
 #include <errno.h>
 #include <fcntl.h>
 #include <setjmp.h>
@@ -59,5 +60,11 @@ int main(int argc, char **argv) {
   for (int i = 1; i <= 3; i++) if (fork() == 0) _exit(10 * i);
   for (int i = 0; i < 3; i++) { int s; if (wait(&s) > 0) codes += WEXITSTATUS(s); }
   printf("three children: their codes add up to %d; wait then says %s\n", codes, wait(0) < 0 && errno == ECHILD ? "no children" : "something else");
+  // many small blocks: musl's malloc then asks for some memory 64 KiB at a time, which must not make the process's larger
+  static char *block[40000]; int kept = 0;
+  for (int i = 0; i < 40000; i++) if ((block[i] = malloc(16 + i * 7 % 240))) *block[i] = (char)i;
+  if (fork() == 0) { for (int i = 0; i < 40000; i++) kept += block[i] && *block[i] == (char)i; _exit(kept == 40000 ? 4 : 1); }
+  int b; wait(&b); for (int i = 0; i < 40000; i++) free(block[i]);
+  printf("40,000 blocks: the child finds them all, exit code %d\n", WEXITSTATUS(b));
   return 0;
 }

@@ -31,7 +31,7 @@ installed on this computer, so that the store's pages and the player are of one 
 | `/launcher/` | the launcher's built pages ([launcher/README.md](../../launcher/README.md)), when this `pisco` has them (`PISCO_LAUNCHER`, a kit made with `--launcher`, or a checkout's `cloud/apps/launcher/dist`; else `404`). An address below it with no file is its `index.html` (the page reads the address), except a name with a dot, which is `404` |
 | `/`, and every address below no other root here (`/v1/`, `/play/`, `/images/`, `/files/`, `/launcher/`, `/catalogue/`, `/media/`) | the store's built pages ([cloud/apps/store](../../cloud/apps/store/AGENTS.md)), when this `pisco` has them (`PISCO_STORE_PAGES`, a checkout's `cloud/apps/store/dist`, or a kit made with `--store`); else `/` is a line of text and the rest `404`. The addresses are the site's: `/` is `index.html`, an address whose last segment has no dot is that `.html` (`/apps/doom` is `apps/doom.html`, `/library` is `library.html`), one with a dot is that file (`/assets/index-1a2b.js`); the query is not part of it. A segment is `[A-Za-z0-9][A-Za-z0-9._~+-]*`, or the answer is `404`. A page that is not there is the store's `404.html` with status `404`; a file that is not there is `404`. Files under `assets/` are `Cache-Control: public, max-age=31536000, immutable` (named by their content), the rest `no-cache` |
 | `/catalogue/index.json` | the catalogue as this `pisco` reads it (the same as `GET /v1/catalogue`), for the store's pages, which read it from their own origin as on the web |
-| `/media/<app>/<version>/<name>` | a picture or a recording of the catalogue (its `media`), fetched once from the store's site (`PISCO_STORE`) and kept in the cache; `404` when the site has not it |
+| `/media/<app>/<version>/<name>` | a picture or a recording of the catalogue (its `media`), fetched once from the store's site (`PISCO_STORE`) and kept in the cache; `404` when the site has not it. Opened as a page it is no page of this origin (`Content-Security-Policy: sandbox`) |
 
 `drive.json` and the files are made from the image's layers when first asked for, the same bytes as
 `tools/web-export.mjs` writes. Blobs and files are `Cache-Control: public, max-age=31536000, immutable` and answer
@@ -77,6 +77,7 @@ the status. A path or field may be added in version 1; none is removed or change
 | `GET /v1/space` | no | what PISCO keeps on this computer, in bytes: `apps`, `compiler` (the toolchain `pisco` fetched), `cache` (the build's), `inputs` (the files installs were given or fetched), `saves`, and `home`, the one folder all of it is in |
 | `GET /v1/catalogue` | no | the catalogue's `index.json`, as `pisco search` reads it (read again at most once a minute); `502` when it cannot be read |
 | `GET /v1/steam` | no | `{ libraries, apps }`: Steam's libraries on this computer (their folders), and each app whose input Steam ships ([`[input.steam]`](recipe.md#steam): this checkout's recipes, else the catalogue's), `{ app, input, steam, depot, found, install, depot_line }`: `found` is where Steam has it (`path`, `library`, `how`: `installed` or `depot`, `build`, `manifest`, `complete`, `same_manifest`: whether that manifest is the recipe's, null when either is not known) or null; `install` is the `steam://` link that installs the app, `depot_line` the console's line that downloads its depot (or null). `POST /v1/install` with the app's name then finds the input there. `502` when the catalogue cannot be read |
+| `POST /v1/apps/<name>/steam` | yes | whether the Steam client on this computer accepts the app's game: `{ app, accepted, why }` ([below](#steams-answer)); no body. `404` when the app is not here, or does not ask Steam |
 | `POST /v1/install` | yes | an install, queued: the body is `{ "app": "<name>", "inputs": { "<id>": "<path>" }, "fetch": true }` or `{ "file": "<path>" }`; the answer is its events as a stream (below), or with `?stream=0` the job (`202`) |
 | `PUT /v1/inputs` | yes | the body is a file's bytes (a file dropped on the page), kept in the store's inputs by its sha256 if a recipe PISCO knows names it; answers `{ sha256, size, kept, apps: [{ app, input }] }`. A file no recipe names is not kept |
 | `GET /v1/jobs` | no | `{ jobs: [...] }`: every install since the server started, each `{ id, app, state, events, seconds }` |
@@ -94,6 +95,28 @@ recipe names that file's sha256. A page, which cannot know a dropped file's path
 `PUT /v1/inputs` and then installs by the app's name: the build finds the file in the store's inputs.
 
 Installs run one at a time, in the order they were asked for. Two installs of one app are refused (`400`).
+
+### Steam's answer
+
+`POST /v1/apps/<name>/steam` is how a page of `pisco open` passes on a game's question to Steam ([host.md](host.md#steam)).
+The server starts `pisco-steam <app>`, the program beside `pisco`, with the app of the image's config. That program
+loads the client library of the person's own Steam (`~/.steam/sdk64/steamclient.so`, or
+`~/.local/share/Steam/linux64/steamclient.so`; on a Mac the one in `Steam.AppBundle`; the home folder is the system's
+record of it, not `$HOME`), connects to the signed-in user as that app, and lets go. The client refuses the connection
+when the account may not play the app.
+
+- `accepted` is true only when `pisco-steam` ended with code 0 and its last line is `pisco-steam: accepted <app>`. It
+  prints that when the client gave it a user and says it took the program for that app. Otherwise `accepted` is false,
+  and `why` says what is known.
+- It ends itself after 15 s, and the server ends it after 20. It is asked one question at a time.
+- App 480, Valve's example, is always a no: every account has it.
+- A server with pages its `pisco` did not come with (`SW_ROOT`; `PISCO_LAUNCHER` and `PISCO_STORE_PAGES`, unless they name
+  its own) answers no, and does not serve the image (`403`): a page of the same address could stand in for the player.
+- Nothing is kept, and the request names no app: a request with a body is refused (`400`).
+- It never starts Steam, reads no login or cookie, and prints nothing of the account. Steam's own library talks to
+  Steam's own client on the computer; PISCO sends nothing to Steam's servers.
+
+A Steam from Flatpak or Snap is not looked for yet: the answer is then no.
 
 ### Stopping is safe
 

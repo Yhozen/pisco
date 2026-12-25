@@ -549,7 +549,35 @@ programs passes naga had given it none without an alpha test, because a zero byt
 that names a file twice emptied the file in the user's own folder, through a link. And the draws read each array again
 for every use: a frame made like a level's took 5.9 ms of the app's thread, 1.2 after.
 
-### 3.44 SteamWorld Dig, and OpenGL 2.1 (2026-12-25)
+### What we took out: the lifted Linux and Android (2026-12-21)
+
+The machine of 3.30 grew to K17: a disk, a network, programs lifted when they first ran, snapshots, a demo image. ART
+ran on it, and one Android app reached its live channel. Then it was measured against an emulator doing the same work
+in the same tab: 4.2 s to the first output against 1.3, twice the memory, forks 4 to 15 times slower, and nothing ran
+that had not been lifted before. The owner called it a dead end, and a good lesson. Its two runtimes, its recipes and
+the experiments on it left the tree at the commit tagged `archive/microvm-android`. What they taught is
+[folded](folded.md#microvm-removed).
+
+### 3.44 A game that asks Steam (2026-12-25)
+
+Shadow Warrior Classic Redux came as a Steam copy, and asks Steam before it opens a window. The rule until then left
+no way: PISCO does not answer in Steam's place, and does not change the game. The owner would not have ownership faked
+and asked for proof of it instead. The proof is on the player's computer already: the Steam client they are signed in
+to. `pisco` asks it that one question and passes on the answer ([research/steam.md](research/steam.md#a-game-that-asks-steam)).
+
+A probe came first, on a real Steam. The call that looks made for it, `BIsSubscribedApp`, said yes to an app that does
+not exist, so the question became the one Steam's own library asks: may this account play this app. The reviews then
+found no false yes in the question itself, but several ways to put something else in its place, each through a variable
+of the environment: `SW_ROOT`, `LD_PRELOAD`, `PISCO_LAUNCHER`, `PISCO_NPM`. A list of bad variables was never whole;
+a list of the few allowed ones is.
+
+The port has a limit no other had: the game cannot be run past the question on a machine of ours. So the runtime was
+filled from the other side. What the game and its SDL import was read off, and called by programs of ours whose
+expected lines come from Windows' and OpenGL's own documents ([shadow-warrior.md](shadow-warrior.md)).
+
+## 4. Roadblocks
+
+### 3.45 SteamWorld Dig, and OpenGL 2.1 (2026-12-25)
 
 SteamWorld Dig (2013) is a small game in its files and asks for a lot: SDL 2, OpenAL Soft, and OpenGL 2.1 with GLSL
 into framebuffer objects ([steamworld-dig.md](steamworld-dig.md)). The runtime told every app OpenGL 1.1, and an app
@@ -562,17 +590,6 @@ before the game met them.
 The test program of our own found what the game did not show. A uniform that a shader declares and never reads was
 said to be there; by OpenGL's rules it is not. The expected line had been written by hand from the rules, before the
 first run.
-
-### What we took out: the lifted Linux and Android (2026-12-21)
-
-The machine of 3.30 grew to K17: a disk, a network, programs lifted when they first ran, snapshots, a demo image. ART
-ran on it, and one Android app reached its live channel. Then it was measured against an emulator doing the same work
-in the same tab: 4.2 s to the first output against 1.3, twice the memory, forks 4 to 15 times slower, and nothing ran
-that had not been lifted before. The owner called it a dead end, and a good lesson. Its two runtimes, its recipes and
-the experiments on it left the tree at the commit tagged `archive/microvm-android`. What they taught is
-[folded](folded.md#microvm-removed).
-
-## 4. Roadblocks
 
 ### Resolved
 | # | Roadblock | What it was | Resolution |

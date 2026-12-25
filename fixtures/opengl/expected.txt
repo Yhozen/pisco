@@ -23,6 +23,11 @@ opengl: arb back 336699cc, own 336699cc, clamped 66666666, alpha ffffffff, fog 1
 opengl: arb exp2 278976cc, fogcoord 990000ff, fogcoord 99000000, fogcoord 14c23dcc, clip 204080ff, clip 204080ff
 opengl: arb clip 204080ff, clip 204080ff, clip 336699cc, clip 336699cc
 opengl: arb limits enough
+opengl: kept ff0000 00ff00 0a141e 204080, matrix mode 1700
+opengl: groups 0a141e 204080, 0a141e 14283c, 16 of 16 0000 0503, empty 0504
+opengl: read back 35343336, 333435 ee, 36 ee, level 09080706, none eeeeeeee
+opengl: read as luminance c80000ff c8, and alpha c8000019, intensity c80000ff, alpha 00000019, rgb c86432ff
+opengl: read blocks ff0000ff 0000ffff, the window's ff0000ff 204080ff, a face 01020304, refused 0500
 opengl: part c86432 0a141e, refused 0501 0a141e, in a copy c86432 204080, given again 010203
 opengl: dxt3 5500aa aa0055, alpha 555555 aaaaaa, dxt5 f0f0f0 d2d2d2 b4b4b4 3c3c3c, 141414 3c3c3c 000000 ffffff
 opengl: dxt1 420084 6300a5 000000, alpha ffffff 000000, without 000000 ffffff, 6x5 ff0000 00ff00 0000ff ffffff, short 0501, cube 00ff00
@@ -46,7 +51,7 @@ opengl: asked -1, 2, errors 0000 0502
 opengl: target 336699 ff0000 0000ff ff0000, at 280a00, front 00ff00, back ff0000, depth 336699 00ff00
 opengl: in the window 336699 ff0000 0000ff 00ff00, copied 336699 ff0000, beside 204080
 opengl: no alpha 336699 ff, 000000 ff, incomplete 8cd7 8cd9, complete 8cd5
-opengl: equations 102050 402020 304080 203030, two functions 102030 ff
+opengl: equations 102050 402020 304080 203030, two functions 102030 ff, kept 8006 0
 opengl: levels made 606060, the first 404040 808080
 opengl: fixed 336699 66cc33, at -1 3, errors 0000
 opengl: depth texture 8cd5, 336699 00ff00 ff0000, off 00ff00, asked 0203 (a wrong one 0500) 1902 24

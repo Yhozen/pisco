@@ -42,8 +42,9 @@ game goes on by itself. Nobody is signed in; there are no achievements and no le
   uniforms and attributes, framebuffer objects, blend equations, generated levels, and texels packed in 16 and 32
   bits. The game links 7 programs. A frame of its first mine is 43 draws in 9 passes, 8 of them into textures or back
   from one: its light and its bloom.
-- **What SDL 2 asks of Windows**: 29 functions of user32, gdi32, shell32 and kernel32 (window classes, display modes,
-  icons, raw input), and DirectInput 8 as a COM class.
+- **What SDL 2 asks of Windows**: most of it was there since [Shadow Warrior Classic Redux](shadow-warrior.md). New are
+  9 functions of user32, gdi32, shell32 and kernel32 (the keyboard's state, a character for a key, regions), and
+  DirectInput 8 as a COM class.
 - **The picture's shape**: the game takes the desktop's size, and the base's desktop is 4:3. The recipe writes the
   game's own setting (`Screen.FullscreenSize`, 1280x720) into its settings file. A size chosen in the game stays.
 

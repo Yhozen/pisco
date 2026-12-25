@@ -158,7 +158,8 @@ there (`/saves/<app>/`) instead of the OPFS folder. Without `state=` the player 
 `tests/player.mjs`). The player's code for it (`web/browser/state.js`) needs AgentFS and Turso's wasm build, one
 module of 16 MB (`npm/agentfs-browser.js` beside `browser/`: `tools/setup-agentfs.sh page`, then
 `tools/web-export.mjs --state`, or `tools/serve.mjs`, which serves `out/npm` at `/npm/`). Where it is not served
-(`pisco serve`), the player says `no-state` and runs the app without a state file.
+(`pisco serve`), the player says `no-state` and runs the app without a state file. It is loaded from there and nowhere
+else: no option of the player names code to run.
 
 With `state=` every message the player says is `{ player: 2, type, ... }`, and it takes messages of version 1 and 2.
 It says, besides version 1's:
@@ -180,7 +181,8 @@ image fetched), Doom from the click on the page around to its first picture, the
 started again and quit from its menu (`exit` 0), a program's arguments, its exit and `restart`, a save and a crash
 (an image made by the test whose module saves a file, then traps), an app that is not there; that none of it
 fetched anything of the state, and `state=1` where the bundle is not served (`no-state`, the app runs as without).
-With `out/npm/agentfs-browser.js` built, an app's save in its state file, and `no-state` for a snapshot. Not checked
+With `out/npm/agentfs-browser.js` built, an app's save in its state file, and `no-state` for a snapshot. A link that
+names a script of another address, to the player or to the builder's page, fetches nothing from there. Not checked
 there: `isolation` (the test's server always sends the headers), full screen and the keyboard lock (headless Chrome), a
 gamepad.
 
