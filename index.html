@@ -32,6 +32,15 @@ as many cores as the recipe says, in one package, with the caches of the process
 <li>What a draw's bindings were worked out to is kept when other textures and buffers are made or destroyed. A frame that makes and releases 20 buffers between its draws took 12.6 ms and takes 11.0; one with 200 took 14.9 and takes 13.7.</li>
 </ul>
 
+<h3>Several layers in a pass <span class="d">2026-12-25</span><span class="tag">PR #566</span></h3>
+<p>A game may draw into the slices of a volume at once, as Unreal Engine does with the light in its fog. The browser draws
+into one slice a pass, and each pass has a price even when little is drawn in it. Draws that only add to what is there
+now go into up to 8 slices a pass, four with two volumes at once.</p>
+<ul>
+<li>Measured on an M1 with a test of our own, 14 draws into two volumes of 320x180x200: 12.1 to 16.3 ms on the graphics card before, 2.9 to 4.3 ms now. Of 64x64x64: 4.5 to 4.9 ms before, 1.2 ms now.</li>
+<li>Draws that replace what is there, have a depth buffer, or could cover many pixels are drawn as before.</li>
+</ul>
+
 <h3>Integers of either kind <span class="d">2026-12-25</span><span class="tag">PR #559</span></h3>
 <p>A Direct3D 11 shader says of a buffer only that its elements are floats, signed or unsigned integers; the format is the
 view's. PISCO read zeros where the two differ, also between the two kinds of integers, which have the same bits: a graphics
