@@ -23,6 +23,11 @@ Windows' rules for quotes and backslashes.</p>
 <p>Shadow Warrior Classic Redux went past its question to Steam for the first time, on its owner's computer, to its first film.
 OpenGL programs that read a texture or the window back into rows of their own length (<code>GL_PACK_ROW_LENGTH</code>) get them.</p>
 
+<h3>A recipe can take the C++ runtime of 2010 from Microsoft's own setup program <span class="d">2026-12-25</span><span class="tag">PR #590</span></h3>
+<p>A game built with Visual C++ 2010 needs <code>msvcr100.dll</code> and <code>msvcp100.dll</code>, which Steam installs apart from the game. A
+recipe's <code>cab</code> step now reads them from Microsoft's <code>vcredist_x86.exe</code> of 2010, fetched from Microsoft, as it reads those
+of 2012 and later. A person no longer has to look for the two files.</p>
+
 <h3>In Node, a large 32-bit program can list a folder <span class="d">2026-12-25</span><span class="tag">PR #593</span></h3>
 <p>A 32-bit Windows program that uses more than 2 GiB of memory could end in Node with <code>RangeError: offset is out of
 bounds</code>: when it listed a folder or read a saved file, the host took the address of the program's memory for a negative
