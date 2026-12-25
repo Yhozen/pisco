@@ -120,6 +120,9 @@ s/^where = .*/&\nsteam = { app = 1, manifest = "12" }/|manifest is a depot's
 s/^where = .*/&\nsteam = { app = 1, depot = 2, manifest = 12 }/|a string of digits
 s/^where = .*/&\nsteam = { app = 1, path = "..\/x" }/|below the app's folder
 s/^where = .*/&\nsteam = 1812390/|a table
+s/^libraries = .*/libraries = ["steam"]/|an input pinned by its sha256 must say which
+/^url = /d;/^size = /d;s/^sha256 = .*/unpinned = "any"/;s/^where = .*/&\nsteam = { app = 1 }/;s/^libraries = .*/libraries = ["steam"]/|an input pinned by its sha256 must say which
+s/^where = .*/&\nsteam = { app = 4294967296 }/;s/^libraries = .*/libraries = ["steam"]/|below 2^32
 s/^where = .*/&\nbeside = [{ file = "Tag_setup-1.bin", size = 1 }]/|sha256, one sha256
 s/^where = .*/&\nbeside = [{ file = "..\/x.bin", size = 1, sha256 = "bb69d916e788c6a658e4b75e945efd6960ce4ddef1f5cc0ce6db86efccbe8113" }]/|a name in the input's folder
 s/^where = .*/&\nbeside = [{ file = "x.bin", size = 1, sha = "x" }]/|sha is not a key of it

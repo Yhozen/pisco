@@ -107,6 +107,9 @@ pub struct Recipe {
     /// pipelines its draws need; past it, a draw whose pipeline is not made is not drawn (0: never waited for). The
     /// image's default for the page's &pipelines= (web/gpu/pipelines.js); none: a frame waits for all of them
     pub pipeline_wait: Option<u32>,
+    /// the library `steam`: the app the game asks the local Steam client about, the `app` of the [input.steam] beside a
+    /// sha256 (docs/spec/recipe.md#a-game-that-asks-steam). The image's config carries it as run.steam_app
+    pub steam_app: Option<u32>,
 }
 /// [warmup]: the HLSL an app compiles at run time (D3DCompile), compiled when the image is built: the image is run
 /// once in Node for `frames` frames (with the `session`, if one is given), the sources it logged are compiled with
@@ -262,6 +265,17 @@ fn steam_ref(v: &Value, what: &str) -> R<SteamRef> {
     let path = match t.get("path") { None => String::new(), Some(Value::String(p)) => p.clone(), Some(_) => return Err(format!("{what}: path: a string")) };
     if path.starts_with('/') || path.contains('\\') || path.split('/').any(|c| c == "..") { return Err(format!("{what}: path = \"{path}\": below the app's folder, names with / between them")); }
     Ok(SteamRef { app, depot, manifest, path: path.trim_end_matches('/').to_string() })
+}
+/// The app a recipe with the library `steam` is about: the one its pinned inputs name. It stands beside the sha256 of
+/// the game's own files, so an image built from them asks Steam about that game and no other
+fn steam_app(inputs: &[Input]) -> R<u32> {
+    let mut apps: Vec<u64> = inputs.iter().filter(|i| matches!(i.pin, Pin::Sha256(_))).filter_map(|i| i.steam.as_ref()).map(|s| s.app).collect();
+    apps.sort_unstable(); apps.dedup();
+    match apps[..] {
+        [a] => u32::try_from(a).map_err(|_| format!("app {a}: an app's id on Steam is below 2^32")),
+        [] => Err("the game asks Steam about its app: an input pinned by its sha256 must say which, steam = { app = <id> }".into()),
+        _ => Err(format!("the pinned inputs name more than one Steam app ({}): the game asks about one", apps.iter().map(u64::to_string).collect::<Vec<_>>().join(", "))),
+    }
 }
 /// [[input.beside]]: { file, size, sha256 }, each required: a file by its name beside the input (no folder), its size in
 /// bytes and its one sha256
@@ -436,8 +450,9 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
     for (k, v) in table(&t, "files")?.into_iter().flatten() { files.insert(k.clone(), v.as_str().ok_or(format!("{at}: [files] {k}: a string"))?.to_string()); }
     let network = match table(&t, "permissions")?.and_then(|p| p.get("network")) { None => false, Some(Value::Boolean(b)) => *b, Some(_) => return Err(format!("{at}: permissions.network: true or false")) };
     let libraries = strs(&t, "libraries")?.unwrap_or_default();
+    let steam_app = if libraries.iter().any(|l| l == "steam") { Some(steam_app(&inputs).map_err(|e| format!("{at}: libraries: steam: {e}"))?) } else { None };
     Ok(Recipe {
-        network,
+        network, steam_app,
         display_name: s(&about, "display_name"), version: s(&about, "version"), revision: about.get("revision").and_then(|v| v.as_integer()),
         display: match s(run, "display") {
             None => None,
