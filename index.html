@@ -24,6 +24,15 @@ computer with Steam signed in. Scripted keys and the mouse walked, threw, picked
 <li><b>Music:</b> the recipe left the game's 14 tracks out. They are in the image. <b>Install the game again</b> to get them (<code>pisco install shadow-warrior-classic-redux</code>).</li>
 </ul>
 
+<h3>A page no longer refuses an app its threads <span class="d">2026-12-25</span><span class="tag">PR #592</span></h3>
+<p>The page keeps 32 workers ready for an app's threads. An app that started more than that at once was refused some of them:
+<code>CreateThread</code> returned 0, which Windows does not do for that. An app that did not ask again went without the thread, and a
+game whose loader was refused waited for it for ever. It never happened in Node.</p>
+<p>Now the start waits for the next worker, some 20 ms. If the browser gives none for some 10 s, the page has no more to give: that start is
+refused, and the next ones at once.</p>
+<p><code>tests/run.sh threadsend</code> starts 64 threads at once, then 40 while the starter holds a lock they take, and fails if one is
+refused.</p>
+
 <h3>32-bit games on SDL take options <span class="d">2026-12-25</span><span class="tag">PR #589</span></h3>
 <p>A 32-bit game built on SDL stopped before its first line when it was started with an option (<code>pisco run &lt;game&gt; -- -level1</code>).
 Windows' function that splits a command line gave it pointers of the wrong size. It gives the right ones now, and follows
