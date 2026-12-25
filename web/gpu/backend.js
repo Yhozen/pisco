@@ -20,7 +20,7 @@ import { pipelineLayouts, sampledIn, firstOnly, nearestIn, ofDirect3D11 } from '
 import { startExplicit } from './explicit.js';
 import { viewShape, wrongNumbers } from './view-shape.js';
 import { isExplicit } from './records.js';
-import { translate, isDxbc, withoutClipDistances, typedView, typedFault, smallWritten, smallStores, elementBytes, bufferClear, texelWords, texelSize, earlyDepth, layered, primitiveOf, viewsAnywhere, rangeFrom, FIRST_SHIFT, EARLY_DEPTH, ROW_TEXELS } from './dxbc2wgsl.js';
+import { translate, isDxbc, withoutClipDistances, typedView, typedFault, smallWritten, smallStores, typedBytes, elementBytes, bufferClear, texelWords, texelSize, earlyDepth, layered, primitiveOf, viewsAnywhere, rangeFrom, readingVertices, FETCH, FIRST_SHIFT, EARLY_DEPTH, ROW_TEXELS } from './dxbc2wgsl.js';
 import { isSpirv, shaderDigest, psoTrailer, specValue } from './spirv.js';
 import { passProbe as makePassProbe } from './probe.js';
 import { floatScan as makeFloatScan } from './floatscan.js';
@@ -64,6 +64,10 @@ const BLEND = [null, 'zero', 'one', 'src', 'one-minus-src', 'src-alpha', 'one-mi
 const BLEND_OP = [null, 'add', 'subtract', 'reverse-subtract', 'min', 'max'];
 const COMPARE = [null, 'never', 'less', 'equal', 'less-equal', 'greater', 'not-equal', 'greater-equal', 'always'];
 const STENCIL_OP = [null, 'keep', 'zero', 'replace', 'increment-clamp', 'decrement-clamp', 'invert', 'increment-wrap', 'decrement-wrap'];
+// how many primitives n vertices make, by topology (points, lines, a strip of them, triangles, a strip of them), and the
+// vertices of one: for a geometry shader that makes triangles
+const primitives = (topology, n) => ({ 1: n, 2: n >> 1, 3: Math.max(0, n - 1), 4: Math.floor(n / 3), 5: Math.max(0, n - 2) }[topology] ?? 0), VERTICES_OF = { 1: 1, 2: 2, 3: 2, 4: 3, 5: 3 };
+const LONGEST_STRIP = 1024;   // (indices: each vertex of such a draw looks for the strip's start among those before it)
 const TOPOLOGY = { 1: 'point-list', 2: 'line-list', 3: 'line-strip', 4: 'triangle-list', 5: 'triangle-strip' };
 const ADDRESS = [null, 'repeat', 'mirror-repeat', 'clamp-to-edge', 'clamp-to-edge', 'clamp-to-edge'];
 const isDepth = (f) => f && f.startsWith('depth');
@@ -227,6 +231,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const parts = Object.entries({ texels: 'texels as words for compute shaders', bits: "bits read in a view's format", numbers: 'numbers in a format with a filter, or a stencil', floats: 'levels of depth buffers read as floats', depths: 'levels of float textures compared as depths' }).flatMap(of); return parts.length ? `gpu copies: ${parts.join('; ')}` : '';
     },
     layers: { draws: 0, passes: 0 },   // (draws whose vertex shader chooses the target's layer, of targets of several, and the passes they took: drawLayers)
+    geometryLine: () => (stats.primitives ? `gpu geometry: ${stats.primitives.draws} draws whose geometry shader makes triangles, ${stats.primitives.calls} calls of it${stats.primitives.indirect ? `, and those of ${stats.primitives.indirect} indirect ones` : ''}` : ''),
     layersLine: () => (stats.layers.draws ? `gpu layers: ${stats.layers.draws} draws whose shaders choose the target's layer, in ${stats.layers.passes} passes` : ''),
     sent: book.stats, sentLine: () => book.line() + (stats.uniformCopies ? `; ${stats.uniformCopies} copies of views read as uniform buffers or through textures` : ''),   // (what was sent to the GPU, sent.js)
     queriesLine: () => counts.line() && `${counts.line()}; ${stats.parts} parts of lists sent before the list's end, ${stats.cuts} after a copy the app reads (${stats.segments} submits of lists in all), the thread let go ${stats.turns} times in a list`,   // (counts.js)
@@ -328,7 +333,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     return { list, writesBuffers, writesTwo, groups: groups.filter(Boolean), layouts: own ? own.groups.slice() : [], cbs: cbs && { list: cbs, group: cbs[0].b.group, rs: null, at: null, from: new Array(cbs.length).fill(null), epoch: -1, bufs: new Array(cbs.length).fill(null), off: new Uint32Array(cbs.length), leaf: null } };
   })();
   // what a binding of a kind takes of a root signature: [root parameter type, descriptor range type]
-  const WANT = { depth: [-1, -1], cbv: [2, 2], srv: [3, 0], uav: [4, 1], uavsize: [4, 1], srvfirst: [3, 0], uavfirst: [4, 1], sampler: [-1, 3] };
+  const WANT = { depth: [-1, -1], vertices: [-1, -1], indices: [-1, -1], cbv: [2, 2], srv: [3, 0], uav: [4, 1], uavsize: [4, 1], srvfirst: [3, 0], uavfirst: [4, 1], sampler: [-1, 3] };
   // Root constants (a uniform block, or a SPIR-V shader's push constants, which it reads as a storage buffer): 256
   // bytes each in buffers of 1024 kept for the run, so the groups that hold them are kept too. A segment's n-th set of
   // values is the (n % 1024)-th of the (n / 1024)-th buffer, made when a segment first has that many (a draw each
@@ -336,9 +341,24 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // A segment writes them before its submit (queue.writeBuffer), and the queue runs that after the work of the
   // segments submitted before
   const UNIFORMS = 1024, uniformBuffers = [];
-  const uniformBuffer = (k) => uniformBuffers[k] ??= device.createBuffer({ size: 256 * UNIFORMS, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  const uniformBuffer = (k) => uniformBuffers[k] ??= device.createBuffer({ size: 256 * UNIFORMS, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
   // (the binding of the n-th set, made once; uniformWords: what a segment writes, kept for the next)
   const uniformSlots = [], uniformSlot = (n) => uniformSlots[n] ??= { buffer: uniformBuffer(Math.floor(n / UNIFORMS)), offset: (n % UNIFORMS) * 256, size: 256, slot: true, n };
+  // An indirect draw with a geometry shader that makes triangles (rowOf): from the app's arguments, its own and its row,
+  // 256 bytes apart in buffers kept for the run, the n-th of a segment's always in the same place
+  const argBuffers = [], argRow = (n) => ({ buffer: argBuffers[n >> 8] ??= device.createBuffer({ size: 65536, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.VERTEX }), offset: (n & 255) * 256, size: 48 });
+  let argPipeline = null;
+  const argPipe = () => (argPipeline ??= device.createComputePipeline({ label: 'arguments', layout: 'auto', compute: { entryPoint: 'main', module: device.createShaderModule({ code: `
+struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, less: u32, calls: u32, first: u32 }
+@group(0) @binding(0) var<storage, read> args: array<u32>;
+@group(0) @binding(1) var<storage, read_write> made: array<vec4<u32>, 3>;
+@group(0) @binding(2) var<uniform> say: Say;
+@compute @workgroup_size(1) fn main() {
+  let n = args[say.at]; let k = say.at + 2u + say.indexed;
+  made[0] = vec4<u32>(select(0u, (n - say.less) / say.per, n > say.less) * say.calls, args[say.at + 1u], 0u, 0u);
+  made[1] = vec4<u32>(select(0u, args[say.at + 2u], say.indexed == 1u) + say.first, args[k], args[k + 1u], 0u);
+  made[2] = say.rem;
+}` }) } }));
   // the root constants' values as a list's records set them: blocks of 64 words in one array kept for the run (block 0
   // all zeros: a parameter not set), made again by each list. A record that sets some words makes a new block, so a
   // block a draw has is never changed. (A typed array of 256 bytes each record was a quarter of the page's time at
@@ -507,7 +527,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // (which of the vertex's and the instance's number a Direct3D vertex shader reads: 1, 2. There they do not count
     // the draw's first ones, WebGPU's do: movedOf. Vulkan's count them, as WebGPU's)
     // (of a strip for each point: the point's number is WebGPU's instance_index; vertex_index is the back end's own)
-    sh.numbers = info.points ? (code.includes('@builtin(instance_index)') ? 2 : 0) : info.spirv ? 0 : (code.includes('@builtin(vertex_index)') ? 1 : 0) | (code.includes('@builtin(instance_index)') ? 2 : 0);
+    sh.numbers = info.primitives ? 0 : info.points ? (code.includes('@builtin(instance_index)') ? 2 : 0) : info.spirv ? 0 : (code.includes('@builtin(vertex_index)') ? 1 : 0) | (code.includes('@builtin(instance_index)') ? 2 : 0);
     sh.takes = info.stage === 'vertex' && !info.spirv ? new Map(Array.from(code.matchAll(/@location\((\d+)\) a\d+: vec4<(\w)32>/g), (m) => [+m[1], m[2]])) : null;   // (a vertex shader's inputs: location -> f, u or i)
     // (what goes from one to the other: a vertex shader's outputs, a pixel shader's inputs, their locations)
     const between = (name) => { const s = info.spirv ? null : new RegExp(`struct ${name} \\{([^}]*)\\}`).exec(code); return s ? new Set(Array.from(s[1].matchAll(/@location\((\d+)\)/g), (m) => +m[1])) : null; };
@@ -687,6 +707,33 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     if (!v) {
       const stored = new Set(list.split(',').map(Number)), code = sh.code.replace(/^(@group\(0\) @binding\((\d+)\) )var<uniform>/gm, (x, at, b) => (stored.has(+b) ? `${at}var<storage, read>` : x));
       m.set(list, v = formOf(sh, `c=${list}`, () => code, { code, stored }));
+    }
+    return v;
+  };
+  // A vertex shader joined to a geometry shader that makes triangles, with the reading of its vertices for a pipeline state
+  // and a draw's keys (dxbc2wgsl.js readingVertices). How: what its name says of it, '' for a draw of other primitives
+  const fetchOf = (p, vs, k, ibFormat) => {
+    if (VERTICES_OF[k.topo] !== vs.info.primitives.vertices) return '';
+    let how = `${k.topo}${ibFormat ? (ibFormat === 'uint16' ? 'h' : 'w') : ''}`; const met = new Set(), running = {};
+    for (let i = 0; i < p.elements.length; i++) {
+      const e = p.elements[i], input = vs.info.inputs.find((x) => x.semantic.toUpperCase() === e.name.toUpperCase() && x.index === e.index), off = e.offset === 0xFFFFFFFF ? (running[e.slot] ?? 0) : e.offset;
+      running[e.slot] = off + (typedBytes(e.format) || 4);
+      if (!input || met.has(input.location)) continue;   // (an input named twice: the first counts, as in keyed)
+      met.add(input.location); how += `,${input.location}:${e.slot}:${off}:${e.format}:${k.strides[i]}:${e.instance ? e.step : 'v'}`;
+    }
+    return how;
+  };
+  // (null: more buffers than a stage may have, which is said once)
+  const fetched = (sh, how) => {
+    const m = (sh.fetchForms ??= new Map()); let v = m.get(how);
+    if (v === undefined) {
+      const f = readingVertices(sh.code, sh.info.inputs, how), n = f && (f.code.match(/ var<storage/g) || []).length, most = device.limits.maxStorageBuffersPerShaderStage;
+      if (!f || n > most) { v = null; once(`fetched|${sh.digest}`, `gpu: shader ${sh.digest} is not drawn: it reads ${f ? `${n} buffers, with those of its vertices and indices` : 'more than 16 vertex buffers'}, and the device allows a stage ${most}`); }
+      else {
+        const more = f.slots.map((slot, i) => ({ kind: 'vertices', space: 0, register: slot, count: 1, resourceKind: 0, group: 1, binding: FETCH + i, nth: i })); if (/^\d+[hw]/.test(how)) more.push({ kind: 'indices', space: 0, register: 0, count: 1, resourceKind: 0, group: 1, binding: FETCH + 16 });
+        v = formOf(sh, `g=${how}`, () => f.code, { code: f.code, info: { ...sh.info, resources: [...sh.info.resources, ...more] }, types: { ...sh.types, ...Object.fromEntries(more.map((b) => [`1/${b.binding}`, 'array<u32>'])) }, takes: new Map([[0, 'u'], [1, 'u']]) });
+      }
+      m.set(how, v);
     }
     return v;
   };
@@ -1067,9 +1114,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const digestOf = shaderDigest;
     const p = { id, rootId, kind };
     if (kind === 1) { const cs = blob(8); p.cs = cs && stage(cs, p.csDigest = digestOf(cs)); if (isSpirv(cs)) { p.spirv = true; p.trailer = psoTrailer(g, at, n, d + GPU.PSO_TRAILER_COMPUTE); } psos.set(id, p); return; }
-    // (a geometry shader is one module with its vertex shader: a strip for each point, triangles passed on, or no translation)
+    // (a geometry shader is one module with its vertex shader: a strip for each point, triangles passed on or made, or no translation)
     const vs = blob(8), ps = blob(24), gs = isSpirv(vs) ? null : blob(72), joined = (v, g2, digest) => shaders.get(digest) ?? shader(digest, v.slice(), g2.slice());
-    p.triangles = !!gs && primitiveOf(gs.slice()) === 3; p.strip = !!gs && !p.triangles;   // (one that passes triangles on, or not translated: drawn as triangles are)
+    p.strip = !!gs && primitiveOf(gs.slice()) === 1;   // (of points. Of others, translated or not: drawn as without one, or as pl.primitives says)
     if (isSpirv(vs)) { p.spirv = true; p.trailer = psoTrailer(g, at, n, d + GPU.PSO_TRAILER_GRAPHICS); }
     p.vsBytes = vs; p.vs = vs && (gs ? joined(vs, gs, p.vsDigest = `${digestOf(vs)}+${digestOf(gs)}`) : stage(vs, p.vsDigest = digestOf(vs))); p.ps = ps && stage(ps, p.psDigest = digestOf(ps));
     p.blend = { a2c: r32(120), independent: r32(124), rt: [] };
@@ -1142,6 +1189,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       pl.steps = desc.vertex.buffers.map((b) => (!b.attributes.length ? 0 : b.stepMode === 'instance' ? 2 : 1));   // (a slot's data: none read, a vertex's, an instance's)
       // (the slot of the pass's layer, -1 for a shader that chooses none: no buffer of the app's goes there)
       pl.layerSlot = stages[0].layerAt === undefined ? -1 : desc.vertex.buffers.findIndex((b) => b.attributes.some((a) => a.shaderLocation === stages[0].layerAt)); if (pl.layerSlot >= 0) pl.steps[pl.layerSlot] = 0;
+      pl.primitives = stages[0].info.primitives ?? null;   // (a geometry shader that makes triangles: slot 0 is where the draw begins, rowOf)
       pl.key = key; pl.frame = -1; pl.early = stages.some((x) => x.name.includes('|e='));   // (its pass only reads the depth)
       return (e.pl = pl);
     }, (err) => { pipeStats.failed++; log(`gpu: pipeline (shaders ${stages.map((x) => x.name).join(' ')}): ${err.message}`); return (e.pl = null); });
@@ -1163,13 +1211,18 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     const written = ps && texels.includes('~') ? texels.split(',').filter((x) => x.startsWith('1.~')).map((x) => x.slice(3)).join(',') : '';
     const again = (waits) => Promise.all(waits).then((had) => (had.every(Boolean) ? keyed(p, k, colorFormats, depthFormat, samples, ibFormat, alias, texels, askedVs, asked, ahead) : { promise: Promise.resolve(null), pl: null })), asked = ps, askedVs = vs;
     if (ofDirect3D12(p)) { const waits = [vs, ps].filter(unplaced); if (waits.length) return again(waits.map(reload)); vs = placed(vs); if (ps) ps = placed(ps); }
+    if (vs.info.primitives) {   // (it reads its vertices itself)
+      const how = fetchOf(p, vs, k, ibFormat); if (!how) once(`fetched|${vs.digest}|${k.topo}`, `gpu: shader ${vs.digest} is not drawn from topology ${k.topo}: its geometry shader takes ${['', 'points', 'lines', 'triangles'][vs.info.primitives.vertices]}`);
+      if (how && vs.code == null && !vs.fetchForms?.has(how)) return again([reload(vs)]);
+      if (!how || !(vs = fetched(vs, how))) return { promise: Promise.resolve(null), pl: null };
+    }
     const cmp = earlyTest(p, ps, depthFormat, samples, k);   // (its depth test before it)
     const kinds = otherKinds(ps, colorFormats), lacks = notFed(vs, ps), read = modesFor(vs, ps);
     // (which constant buffers are read as storage buffers: once for the two shaders, kept with the vertex shader)
     let stored = null;
     if (ps && !p.spirv) { const m = vs.storedWith ??= new Map(), k2 = `${ps.name}|${shift}`; stored = m.get(k2); if (stored === undefined) m.set(k2, stored = ownLayouts.stored([vs, ps], shift)); }
     // (whether it is told the pass's layer: a vertex buffer of the pipeline's must be free for that)
-    const layer = !!vs.info.layer && new Set(p.elements.map((e) => e.slot)).size < device.limits.maxVertexBuffers;
+    const layer = !!vs.info.layer && (!!vs.info.primitives || new Set(p.elements.map((e) => e.slot)).size < device.limits.maxVertexBuffers);
     const needs = [];
     // (the first form of a chain is made from the shader's own WGSL, each other from the one before it, which keeps its)
     if (ps && ps.code == null && (written ? !ps.storage?.has(written) || cmp : cmp || (kinds ? !ps.asKinds?.has(kinds) : lacks ? !ps.unfedForms?.has(lacks) : stored?.[1] && !ps.storedForms?.has(stored[1])))) needs.push(reload(ps));
@@ -1187,7 +1240,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     if (shift) ps = shifted(ps);
     // vertex buffers: the input layout matched to the shader's inputs by semantic
     const buffers = [], running = {};
-    for (let i = 0; i < p.elements.length; i++) {
+    if (vs.info.primitives) buffers[0] = { arrayStride: 0, stepMode: 'instance', attributes: [0, 1].map((x) => ({ shaderLocation: x, offset: 16 * x, format: 'uint32x4' })) };   // (where the draw begins: rowOf)
+    else for (let i = 0; i < p.elements.length; i++) {
       const e = p.elements[i], loc = vs.info.inputs.find((x) => x.semantic.toUpperCase() === e.name.toUpperCase() && x.index === e.index);
       const format = VERTEX_FORMATS[e.format] || 'float32x4', size = VERTEX_SIZE[format] || 4;
       const off = e.offset === 0xFFFFFFFF ? (running[e.slot] ?? 0) : e.offset;
@@ -1221,7 +1275,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       }
       return t;
     });
-    const topology = vs.info.points ? 'triangle-strip' : TOPOLOGY[k.topo] || 'triangle-list';
+    const topology = vs.info.points ? 'triangle-strip' : vs.info.primitives ? 'triangle-list' : TOPOLOGY[k.topo] || 'triangle-list';
     // (each stage's module by its name: the key is the descriptor as JSON, pipelines.js)
     const named = (sh) => ({ module: sh.name, info: sh.info, digest: sh.digest });
     const desc = {
@@ -1292,7 +1346,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
         sh = placed(sh);
       }
       // (until it is there: another form of it made meanwhile lets its WGSL go again)
-      while ((v.formats || v.early || v.kinds || v.lacks || v.read || v.stored || v.layered) && sh.code == null) if (!(await reload(sh))) return null;
+      while ((v.fetch || v.formats || v.early || v.kinds || v.lacks || v.read || v.stored || v.layered) && sh.code == null) if (!(await reload(sh))) return null;
+      if (v.fetch) { if (!sh.info.primitives || !(sh = fetched(sh, v.fetch))) return undefined; }
       if (v.alias) sh = aliased(sh, v.alias);
       if (v.formats) sh = storageAs(sh, v.formats);
       if (v.early) sh = testedFirst(sh, v.early);
@@ -1412,10 +1467,10 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
     // one before reads the same, so its groups can be the same)
     let useR = null, useOff = 0, useSize = 0;   // (useBuffer's last range)
     let passRead = false;   // (whether the pass only reads its depth)
-    let enc, uniforms, uniformAt, uploads, written, holding, temps, pass, passKey, passSize, passFormats, passDepth, passSamples, qs, qn;
+    let enc, uniforms, uniformAt, uploads, written, holding, temps, pass, passKey, passSize, passFormats, passDepth, passSamples, qs, qn, rowsMade;   // (rowsMade: how many of argRow this segment used)
     const begin = () => {
       enc = device.createCommandEncoder(); uniforms = false; uploads = []; segment++; useR = null; written = new Map(); holding = new Map(); temps = [];
-      pass = null; passKey = ''; passSize = null; passFormats = null; passDepth = null; passSamples = 1; qs = null; qn = 0;
+      pass = null; passKey = ''; passSize = null; passFormats = null; passDepth = null; passSamples = 1; qs = null; qn = 0; rowsMade = 0;
     };
     begin();
     // (one pass is open at a time: a render pass, or computePass, which the dispatches that follow each other share.
@@ -1786,6 +1841,14 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       }
       return true;
     };
+    // A vertex or index buffer read as a storage buffer: `size` bytes from f, bound from the multiple of 256 below, the bytes
+    // between kept for the row of the draw (rems, its last: the indices'). Null, or past its buffer's end: zeros
+    const rems = new Uint32Array(17); let drawIb = null;   // (drawIb: the draw's index buffer)
+    const fromMultiple = (f, size, n) => {
+      const all = f ? f.r.gpu.size - f.offset : 0, rem = all > 0 ? f.offset % 256 : 0; rems[n < 0 ? 16 : n] = rem;
+      if (all <= 0) return { buffer: nullResource('srv', 'array').buffer, offset: 0, size: 65536 };
+      return { buffer: f.r.gpu, offset: f.offset - rem, size: Math.min(Math.ceil((Math.min(size, all) + rem) / 4) * 4, f.r.gpu.size - f.offset + rem, Math.floor(device.limits.maxStorageBufferBindingSize / 4) * 4) };
+    };
     const bindGroups = (pl, bp) => {
       if (texelUse.length) texelUse = [];
       if (aside.length) aside = [];
@@ -1828,6 +1891,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
           const r = st.dsv && st.dsv[0] ? res.get(st.dsv[1]) : null; if (!r) return null;
           got[k] = view(r, { format: r.format, dim: '2d', mip: st.dsv[4], slice: st.dsv[6], aspect: 'depth-only' }); continue;
         }
+        if (kind === 'vertices') { got[k] = fromMultiple(st.vbs[b.register] && vertexPlace(st.vbs[b.register]), st.vbs[b.register]?.size, b.nth); continue; }   // (what a geometry shader that makes triangles reads)
+        if (kind === 'indices') { got[k] = fromMultiple(drawIb.at, drawIb.size, -1); continue; }
         rec = []; stats.bindings.worked++;
         let rr = fetch(w, bp);
         const src = sourceOf(w, bp, rr);
@@ -1940,9 +2005,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       // (a buffer bound to be written is not bound to be read at the same time: Direct3D 11 takes the read view away, which
       // then reads zeros, and WebGPU refuses the two together)
       if (plan.writesBuffers && !pl.stages[0].info.spirv) for (let k = 0; k < list.length; k++) {
-        const buf = list[k].b.kind === 'srv' ? got[k]?.buffer : null; if (!buf) continue;
+        const buf = list[k].b.kind === 'srv' || list[k].b.kind === 'vertices' || list[k].b.kind === 'indices' ? got[k]?.buffer : null; if (!buf) continue;
         for (let j = 0; j < list.length; j++) if (list[j].writes && got[j]?.buffer === buf) {
-          once(`both|${list[k].stg.digest}|${list[k].b.register}`, `gpu: shader ${list[k].stg.digest} reads t${list[k].b.register} from the buffer u${list[j].b.register} writes: it reads zeros`);
+          once(`both|${list[k].stg.digest}|${list[k].b.binding}`, `gpu: shader ${list[k].stg.digest} reads ${list[k].b.kind === 'srv' ? `t${list[k].b.register}` : `its ${list[k].b.kind}`} from the buffer u${list[j].b.register} writes: it reads zeros`);
           got[k] = nullResource('srv', 'array'); break;
         }
       }
@@ -2192,7 +2257,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const use = (b, how) => { if (!b || !drawWrites.has(b)) return; const was = passUse.get(b); if (was && was !== how) cut = true; uses[n++] = b; uses[n++] = how; };
       for (let k = 0; k < list.length; k++) use(got[k]?.buffer, list[k].writes ? 2 : 1);
       if (cbs) for (const b of cbs.bufs) use(b, 1);
-      for (let s = 0; s < pl.vertexBuffers && s < st.vbs.length; s++) { const vb = st.vbs[s]; if (!vb || s === pl.layerSlot) continue; const f = vb.epoch === resEpoch && vb.f ? vb.f : vertexPlace(vb); if (f) use(f.r.gpu, 1); }   // (one bound since the last draw has no place yet)
+      for (let s = 0; s < pl.vertexBuffers && s < st.vbs.length && !pl.primitives; s++) { const vb = st.vbs[s]; if (!vb || s === pl.layerSlot) continue; const f = vb.epoch === resEpoch && vb.f ? vb.f : vertexPlace(vb); if (f) use(f.r.gpu, 1); }   // (one bound since the last draw has no place yet)
       if (indexed) use(ib.at.r.gpu, 1);
       if (indirect) use(indirect[0].gpu, 1);
       if (cut) { if (pass) stats.bufferCuts = (stats.bufferCuts || 0) + 1; endPass(); }
@@ -2200,13 +2265,39 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       uses.fill(null, 0, n);
     };
     const uses = [];
+    // What a draw with a geometry shader that makes triangles is drawn by (docs/spec/shaders.md
+    // #a-geometry-shader-that-makes-triangles): how many vertices and instances, or where on the GPU that is said, and the
+    // row that says where in its buffers it begins (readingVertices), a vertex buffer of one element. The row is a block of root
+    // constants; an indirect draw's is made on the GPU, from the app's arguments, by a dispatch before the pass goes on
+    const row = { buffer: null, offset: 0, count: 0, instances: 0, args: null };
+    const rowOf = (pl, indexed, args, ib, indirect) => {
+      const { calls, vertices } = pl.primitives, b = cBlock(), w = b * 64, slot = constantsSlot(b), first = indexed ? rems[16] / (ib.format === 'uint16' ? 2 : 4) : 0, strip = st.topo === 3 || st.topo === 5;
+      cWords.fill(0, w, w + 64); for (let n = 0; n < 16; n++) cWords[w + 4 + (n >> 2)] |= rems[n] << 8 * (n & 3);
+      const s = stats.primitives ??= { draws: 0, calls: 0, indirect: 0 }; s.draws++;
+      if (!indirect) {
+        cWords[w] = first + (indexed ? args[2] : 0); cWords[w + 1] = indexed ? args[3] : args[2]; cWords[w + 2] = indexed ? args[4] : args[3];
+        row.buffer = slot.buffer; row.offset = slot.offset; row.args = null; row.count = calls * primitives(st.topo, args[0]); row.instances = args[1]; s.calls += row.count * row.instances; return;
+      }
+      const [r, at] = indirect, from = at - at % 256, out = argRow(rowsMade++); s.indirect++;
+      cWords.set([(at - from) / 4, indexed ? 1 : 0, strip ? 1 : vertices, strip ? vertices - 1 : 0, calls, first], w + 8);
+      endPass(); const pipe = argPipe(), cp = enc.beginComputePass({ label: 'arguments' });
+      cp.setPipeline(pipe); cp.setBindGroup(0, device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: r.gpu, offset: from, size: Math.min(512, r.gpu.size - from) } }, { binding: 1, resource: out }, { binding: 2, resource: { buffer: slot.buffer, offset: slot.offset, size: 64 } }] }));
+      cp.dispatchWorkgroups(1); cp.end();
+      row.buffer = row.args = out.buffer; row.offset = out.offset + 16;
+    };
     const drawWith = (p, pl, indexed, args, ib, indirect) => {
+      if (pl.primitives && indexed && (st.topo === 3 || st.topo === 5) && (indirect || args[0] > LONGEST_STRIP)) {
+        const why = `a geometry shader that makes triangles, not drawn from an indexed strip ${indirect ? 'of an indirect draw' : `of more than ${LONGEST_STRIP} indices`}`;
+        once(`strip|${pl.stages[0].digest}|${!!indirect}`, `gpu: shader ${pl.stages[0].digest}: ${why}`); if (st.active.size) counts.draw(-1, st.active); return skip(why);
+      }
+      drawIb = ib;
       const bgs = bindGroups(pl, 0); if (!bgs) return skip(lack);
       if (checked.any && checked.has(bgs)) return skip('a bind group WebGPU refused');
       // (a pass that only reads its depth goes on until a draw writes it, and ends before this draw's buffers are noted)
       const n = pl.layerSlot >= 0 ? layersBound() : 1, together = n > 1 && layersTogether(pl);
       const read = pl.early || (passRead && (together || (p.depth.enable && p.depth.write)) ? false : null);
       if (pass && ((read !== null && read !== passRead) || (pass.layers && !(together && pass.layers === n)))) endPass();
+      if (pl.primitives) rowOf(pl, indexed, args, ib, indirect);   // (it may end the pass: before this draw's buffers are noted)
       useBuffers(pl, indexed, ib, indirect);
       if (pl.frame !== presents) { pl.frame = presents; used.use(pl.key, presents); }   // (this run's record: the frames it was drawn in)
       if (n > 1 && !together) return drawLayers(p, pl, bgs, indexed, args, ib, indirect, n);
@@ -2257,7 +2348,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       // (a slot past the pipeline's is not set: a buffer left there, as Direct3D 11's records leave one the app took away,
       // would count as read, and this draw may write it)
       if (pl.layerSlot >= 0) { setVertex(bd, pl.layerSlot, layerRow(n), 8 * layer, 8); vbSet = 1 << pl.layerSlot; }
-      for (let s = 0; s < pl.vertexBuffers && s < st.vbs.length; s++) {
+      if (pl.primitives) { setVertex(bd, 0, row.buffer, row.offset, 32); vbSet |= 1; }
+      else for (let s = 0; s < pl.vertexBuffers && s < st.vbs.length; s++) {
         const vb = st.vbs[s]; if (!vb || s === pl.layerSlot) continue;
         const f = vertexPlace(vb); if (!f) continue;
         const size = Math.min(vb.size, f.r.gpu.size - f.offset), step = pl.steps[s], d = step ? moved[step - 1] * vb.stride : 0;
@@ -2291,7 +2383,8 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       // occlusion queries: each draw inside any gets its own WebGPU query (D3D12 nests them, WebGPU does not)
       const q = st.active.size && qs && qn < 4096 ? qn++ : -1;
       if (q >= 0) { pass.beginOcclusionQuery(q); counts.draw(q, st.active); }
-      if (indexed) {
+      if (pl.primitives) { if (row.args) pass.drawIndirect(row.args, row.offset - 16); else pass.draw(row.count, row.instances); }   // (its indices are among its bindings)
+      else if (indexed) {
         const at = ib.at, gpu = at.r.gpu, size = Math.min(ib.size, gpu.size - at.offset);
         if (kept(bd.ib !== gpu || bd.ibFormat !== ib.format || bd.ibOff !== at.offset || bd.ibSize !== size)) { pass.setIndexBuffer(gpu, ib.format, at.offset, size); bd.ib = gpu; bd.ibFormat = ib.format; bd.ibOff = at.offset; bd.ibSize = size; }
         if (indirect) pass.drawIndexedIndirect(indirect[0].gpu, indirect[1]); else pass.drawIndexed(args[0], args[1], args[2], (args[3] | 0) - moved[0], args[4] - moved[1]);

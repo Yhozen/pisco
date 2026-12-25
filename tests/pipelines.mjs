@@ -29,6 +29,8 @@
 //     entry of each kind of binding, the constant buffers at dynamic offsets; the textures read through a sampler;
 //     what both stages read; and when WebGPU's own is taken (no constants, more than the device allows, a binding of
 //     another kind, constants in a group with something else)
+//   - geometry shaders joined to a vertex shader that make triangles (web/gpu/dxbc2wgsl.js): how many calls a primitive
+//     takes, and the vertex and index buffers they read
 //   - a vertex buffer's slot (web/gpu/backend.js, vertexSlot): one told what it has stays the same object, with the
 //     place found for it; another address, size or stride alone makes a new one
 //   - the null back end's count: a pipeline each different (state, topology, strides of the slots read, a strip's
@@ -210,8 +212,9 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
     && same(P.parseName('abc|f=5=rgb10a2unorm|s'), ['abc', { shift: true, alias: '', formats: '5=rgb10a2unorm' }])
     && same(P.parseName('abc|e=less|o=0:u,2:i|i=1,3|c=3,5|s'), ['abc', { shift: true, alias: '', early: 'less', kinds: '0:u,2:i', lacks: '1,3', stored: '3,5' }])
     && same(P.parseName('abc|m=1:l,2:pc,7:-|l'), ['abc', { shift: false, alias: '', read: '1:l,2:pc,7:-', layered: true }])
+    && same(P.parseName('d+e|g=4h,0:0:0:16:12:v,3:1:8:42:16:1|l'), ['d+e', { shift: false, alias: '', fetch: '4h,0:0:0:16:12:v,3:1:8:42:16:1', layered: true }])
     && same(P.parseName('abc|l|c=3'), ['abc', { shift: false, alias: '', layered: true, stored: '3' }])
-    && same(P.parseName('abc|b|a=17=8|s'), ['abc', { shift: true, alias: '17=8', anywhere: true }]), 'a name\'s digest, shift, alias, storage formats, early test, outputs, inputs not given, the ways outputs are interpolated, stored constants, views that start anywhere and the layer');
+    && same(P.parseName('abc|b|a=17=8|s'), ['abc', { shift: true, alias: '17=8', anywhere: true }]), 'a name\'s digest, shift, alias, storage formats, early test, outputs, inputs not given, the ways outputs are interpolated, stored constants, views that start anywhere, vertices read by the shader and the layer');
 }
 
 // ---- the warm-up ----
@@ -368,6 +371,14 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   check(table.includes('const x0: array<vec4<u32>, 3> = array<vec4<u32>, 3>(vec4<u32>(0x3f800000u, 0x0u, 0x0u, 0x0u), vec4<u32>(0x0u, 0x0u, 0x0u, 0x0u), vec4<u32>(0x0u, 0x2u, 0x7u, 0x0u));') && !/var x0|x0\[\d+\]\./.test(table), 'an array filled with constants is a constant of the module, 0 where nothing is written');
   const isVar = (...lines) => { const c = array(...lines); return c.includes('var x0: array') && !c.includes('const x0'); };
   check(isVar('mov x0[0].x, r0.x') && isVar('mov x0[r0.x].x, l(1)') && isVar('if_nz r0.x', 'mov x0[0].x, l(1)', 'endif') && isVar('mov x0[0].x, l(1)', 'mov r0.y, x0[0].x', 'mov x0[0].x, l(2)') && isVar('mov_sat x0[0].x, l(2.0)'), 'an array written otherwise, in a branch or after a read is a variable');
+  // (geometry shaders joined to a vertex shader: fixtures/d3d11-geometry's)
+  const { readFileSync } = await import('node:fs'), { readingVertices } = await import(new URL('../web/gpu/dxbc2wgsl.js', import.meta.url)), [ownVs, ...ownGs] = assembleAll(readFileSync(new URL('../fixtures/d3d11-geometry/geometry.asm', import.meta.url), 'utf8')).slice(0, 7);
+  const pairs = ownGs.map((geometry) => { try { return translate(ownVs, { geometry }); } catch (e) { return e.message; } });
+  check(same(pairs.slice(0, 5).map((x) => [x.info.primitives, !!x.info.layer]), [[{ vertices: 3, calls: 9 }, true], [{ vertices: 3, calls: 12 }, true], [{ vertices: 3, calls: 15 }, false], [{ vertices: 2, calls: 6 }, false], [{ vertices: 3, calls: 6 }, true]]) && pairs[5] === 'a geometry shader that makes points: only triangle strips are drawn', `geometry shaders that make triangles: the vertices of a primitive and the calls for it: ${JSON.stringify(pairs.map((x) => x.info?.primitives ?? x))}`);
+  const inputs = pairs[0].info.inputs, at = (name) => inputs.find((x) => x.semantic === name).location, how = (first, stride = 12) => `${first},${at('PLACE')}:2:0:16:${stride}:v,${at('VALUE')}:2:8:28:${stride}:v,${at('SHIFT')}:0:0:38:8:1,${at('MARK')}:0:6:57:8:2`;
+  const list = readingVertices(pairs[0].wgsl, inputs, how('4')), strip = readingVertices(pairs[0].wgsl, inputs, how('5h')), seventeen = readingVertices(pairs[0].wgsl, inputs, `4${Array.from({ length: 17 }, (_, k) => `,0:${k}:0:16:12:v`).join('')}`);
+  check(same(list.slots, [2, 0]) && list.code.includes('@group(1) @binding(460) var<storage, read> vb0: array<u32>;') && list.code.includes('@binding(461) var<storage, read> vb1') && !list.code.includes('@binding(476)') && strip.code.includes('@group(1) @binding(476) var<storage, read> ib: array<u32>;') && strip.code.includes('0xffffu') && !list.code.includes('cut'), 'its vertices read from the slots its inputs are in, its indices where there are any, a strip\'s cuts looked for');
+  check(seventeen === null, 'more than 16 vertex buffers: none');
   const b = (kind, group, binding) => ({ kind, group, binding }), entry = (kind, type, sampled = false) => L.entryOf(b(kind, 0, 3), type, sampled);
   check(same(entry('cbv', 'array<vec4<u32>, 17>'), { binding: 3, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 272 } }), 'entryOf: a constant buffer, as large as declared');
   check(entry('cbv', 'CB0') === null && entry('uav', 'ptr<storage>') === null && entry('srv', 'ptr<storage>') === null, 'entryOf: a struct, another type: none');
@@ -376,6 +387,7 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   check(same(L.entryOf(b('cbv', 0, 3), 'array<vec4<u32>, 9>', false, true).buffer, { type: 'read-only-storage', hasDynamicOffset: true, minBindingSize: 144 }), 'entryOf: a constant buffer read as a storage buffer');
   check(['srvfirst', 'uavfirst'].every((k) => same(entry(k, 'vec4<u32>').buffer, { type: 'uniform', minBindingSize: 16 })), 'entryOf: where a view starts, at no dynamic offset');
   check(same(entry('sampler', 'sampler').sampler, { type: 'filtering' }) && same(entry('sampler', 'sampler_comparison').sampler, { type: 'comparison' }), 'entryOf: samplers');
+  check(['vertices', 'indices'].every((k) => same(entry(k, 'array<u32>'), { binding: 3, buffer: { type: 'read-only-storage' } })), 'entryOf: vertices and indices the shader reads itself');
   check(same(entry('srv', 'array<u32>').buffer, { type: 'read-only-storage' }), 'entryOf: a buffer read');
   check(same(entry('srv', 'array<vec4<u32>, 4096>').buffer, { type: 'uniform', minBindingSize: 65536 }), 'entryOf: a buffer read as a uniform one, at no dynamic offset');
   const texture = (t, s) => { const e = entry('srv', t, s).texture; return [e.sampleType, e.viewDimension, e.multisampled]; };

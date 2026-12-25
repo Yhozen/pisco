@@ -26,5 +26,6 @@ layers: gpu an indirect draw, and one into the right half: 1...5... 22..66.. 333
 layers: gpu no layer named, and read: 1....... ........ ........ ........; each row the same, 8 of 8 pixels read their layer
 layers: gpu a geometry shader that passes the layer on: 1....... 22...... 333..... 4444....; each row the same, 80 of 80 pixels read their layer
 layers: gpu another, of a strip, slices 1 to 3: ........ 1....... 22...... 333.....; each row the same, 48 of 48 pixels read their layer
-layers: gpu left out: two that do more: ........ ........ ........ ........; each row the same, 0 of 0 pixels read their layer
+layers: gpu one that adds 1 to the layer: the last goes to the first: 4444.... 1....... 22...... 333.....; each row the same, 80 of 80 pixels read their layer
+layers: gpu one that turns the triangle round, front faces culled: 1....... 22...... 333..... 4444....; each row the same, 80 of 80 pixels read their layer
 layers: done

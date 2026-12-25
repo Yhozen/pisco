@@ -11,7 +11,8 @@
 //   dcl_temps 1
 //   mul_sat r0.xy, -|v0.xyxx|, l(0.5, 2.0, 0, 0)
 //   ...
-// (a geometry shader's: dcl_inputprimitive point, dcl_outputtopology trianglestrip, dcl_maxout 4, its inputs v[0][1])
+// (a geometry shader's: dcl_inputprimitive point, dcl_outputtopology trianglestrip, dcl_maxout 4, dcl_gsinstancecount 2, its inputs v[0][1],
+// vPrim and vGSInstanceID)
 // Operands: r0 v0 o0 x0[i] cb0[i] icb[i] t0 s0 u0 g0 l(...) oDepth null vThreadID and its kin, an index as [r0.x + 2]; a source's components a
 // swizzle (.x is .xxxx), a destination's a mask. A literal with a point, an exponent, inf or nan is a float, else an
 // integer, and 0x... its bits. Opcode suffixes: _sat, _z/_nz, _aoffimmi(u,v,w), resinfo's _uint/_rcpFloat,
@@ -84,6 +85,7 @@ function operand(text, kind) {
   }
   if (s === 'null') return [(13 << 12) >>> 0];
   if (s === 'm0') return [(16 << 12 | 1 << 20) >>> 0, 0];   // (a geometry shader's stream)
+  if (s === 'vPrim' || s === 'vGSInstanceID') return [(1 | (s === 'vPrim' ? 11 : 37) << 12) >>> 0];   // (a geometry shader's primitive, and which of its instances)
   if (s === 'oDepth') return [(1 | (12 << 12)) >>> 0];
   const th = /^(vThread\w+)(?:\.([xyzw]+))?$/.exec(s);
   if (th) {

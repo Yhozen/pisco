@@ -1297,10 +1297,11 @@ static void not_drawn(Ctx *x, Shader *s, const char *what, int call, u32 n, u32 
   char d[33] = ""; for (u32 i = 0; i < 16 && s->size >= 20; i++) snprintf(d + 2 * i, 3, "%02x", s->code[4 + i]);
   rt_log("d3d11: a draw %s: shader %s, %s, topology %u, %u vertices or indices, %u instances, first %u", what, d, name[call], x->topology, n, inst, first);
 }
-// A draw with a geometry shader is a strip for each point of a plain list, or triangles that are passed on (the back end
-// joins the two shaders, and says what other geometry shaders are: docs/spec/shaders.md#a-geometry-shader-of-points,
-// #a-geometry-shader-that-passes-a-triangle-on). Why this call is neither, or 0
+// A draw with a geometry shader is made from points of a plain list, or from lines or triangles by any call (the back end
+// joins the two shaders, and says of a geometry shader it cannot join why: docs/spec/shaders.md#a-geometry-shader-of-points
+// and the two sections after it). Why this call is none of these, or 0
 static const char *no_strip(Ctx *x, int call) {
+  if (x->st[ST_GS].shader->prim == 2) return x->topology == 2 || x->topology == 3 ? 0 : "with a geometry shader of lines and no list or strip of them: skipped (WebGPU has no geometry stage)";
   if (x->st[ST_GS].shader->prim == 3) return x->topology == 4 || x->topology == 5 ? 0 : "with a geometry shader of triangles and no list or strip of them: skipped (WebGPU has no geometry stage)";
   if (x->topology != 1) return "with a geometry shader and no list of points: skipped (WebGPU has no geometry stage)";
   if (call != DRAW && call != DRAW_INSTANCED) return "with a geometry shader, indexed or indirect: skipped (WebGPU has no geometry stage)";
