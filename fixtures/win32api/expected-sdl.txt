@@ -1,0 +1,26 @@
+EnumDisplaySettingsW, now: 1, 1024x768, 32 bits, the screen's 1; mode 100000: 0
+ChangeDisplaySettingsExW, 640x480, only asked: 0, the screen as it was: 1
+GetClassInfoA: 1, as registered 1; W: 1 style 32; of none: 0 error 1411
+GetWindowTextLengthW: 6
+TrackMouseEvent: 1; of another size: 0 error 87
+GetDoubleClickTime 500
+MapVirtualKeyW: A 0x1e, back 0x41, its character 0x41, Return 0x1c
+ToUnicode a: 1 0x61
+ToUnicode A: 1 0x41
+ToUnicode a, Caps Lock: 1 0x41
+ToUnicode A, Caps Lock: 1 0x61
+ToUnicode 1, Shift: 1 0x21
+ToUnicode 1, Caps Lock: 1 0x31
+ToUnicode Ctrl A: 1 0x1
+ToUnicode Return: 1 0xd
+ToUnicode F1: 0 0x0
+ToUnicode a, going up: 0 0x0
+GetKeyboardState: 1, 0 keys down
+IsRectEmpty: 1 0 1
+lstrcatW: 1, 5 characters
+CreateCompatibleBitmap: 24, 5x3, 1 planes, 32 bits, 20 bytes a row
+GetDIBits, the format: 3, 5x3, 32 bits, compression 3; again: 1, masks ff0000 ff00 ff
+CreateBitmap: 1, 5x2, 1 bit, 2 bytes a row
+CreateIconIndirect: 1, DestroyIcon 1; LoadImageW, the arrow: 1
+DrawTextW, DT_CALCRECT: two lines high 1, as wide as the longer 1, from 10,20 to its foot 1
+WSASetBlockingHook: 0, version 101, one was there 1, then ours 1; WSAUnhookBlockingHook 0

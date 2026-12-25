@@ -395,6 +395,10 @@
 #   daggerfall  Daggerfall from its recipe (recipes/daggerfall), when Steam's DAGGER folder is there (DAGGER, default
 #            ~/games/daggerfall/DAGGER) and its FALL.EXE is Steam's 1.07.213: built by pisco build, its config the
 #            spec's, and 900 frames (its logos and intro) run by pisco run on the virtual clock without a fault
+#   postal   POSTAL from its recipe (recipes/postal), when Steam's folder of the game is there (POSTAL, default
+#            ~/games/postal): its program built by tools/build-postal.sh, the image by pisco build, its config the
+#            spec's, and its three sessions run by pisco run, strict, in Node: each checkpoint at its frame
+#            (recipes/postal/traces/), a game saved, the settings written and the program ended (minutes the first time)
 #   nd       Narbacular Drop, when the installed game is there (ND: its folder; default: the oracle's prefix):
 #            built with its recipe and run in strict mode. Its calls until it asks for Direct3D 9 must be the
 #            ones it makes under Wine (recipes/narbacular-drop/traces/start.txt). Then the menu-to-level session
@@ -1057,6 +1061,14 @@ win32api() {
   SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm-laa/app.wasm $d/win32api-laa.exe > $d/got-laa.txt 2>&1
   if grep -qx 'VirtualAlloc, 512 MiB reserved at a time: four or more 1, one of them above 2 GiB 1' $d/got-laa.txt && [ "$(diff $d/got.txt $d/got-laa.txt | grep -c '^[<>]')" = 2 ]; then echo "win32api: marked large-address-aware, it is given regions above 2 GiB, and nothing else differs"
   else echo "win32api: marked large-address-aware (< as it is, > marked):"; diff $d/got.txt $d/got-laa.txt | head -12; return 1; fi
+  # what SDL 2's start calls, against Wine; and a dialog made in memory, told in the log and answered by its default button
+  BASE=windows-x86 tools/build-app.sh $d/sdl.exe $d/sdl > out/win32api-sdl.build.log 2>&1 || { echo "win32api: build failed (out/win32api-sdl.build.log)"; return 1; }
+  SW_STRICT=1 timeout 120 node web/run-node.mjs $d/sdl/app.wasm $d/sdl.exe > $d/got-sdl.txt 2>&1
+  SW_STRICT=1 timeout 120 node web/run-node.mjs $d/sdl/app.wasm $d/sdl.exe dialog > $d/got-dialog.txt 2>&1
+  if cmp -s $d/got-sdl.txt fixtures/win32api/expected-sdl.txt; then echo "win32api: $(wc -l < fixtures/win32api/expected-sdl.txt) lines of what SDL 2 calls (display modes, keys as characters, bitmaps, a text measured, Winsock 1's hook) equal what it prints under Wine"
+  else echo "win32api: sdl.exe differs from what it prints under Wine (< ours, > Wine):"; diff $d/got-sdl.txt fixtures/win32api/expected-sdl.txt | head -12; return 1; fi
+  if grep -q 'message box: The title: The text' $d/got-dialog.txt && grep -qx 'DialogBoxIndirectParamW: 102' $d/got-dialog.txt; then echo "win32api: a dialog from a template is told in the log and answered by its default button"
+  else echo "win32api: the dialog from a template:"; tail -5 $d/got-dialog.txt; return 1; fi
   # a program linked high (0x10900000): the addresses below its image are malloc's too (rt/process.c, sbrk)
   BASE=windows-x86 tools/build-app.sh $d/high.exe $d/high > out/win32api-high.build.log 2>&1 || { echo "win32api: build failed (out/win32api-high.build.log)"; return 1; }
   SW_STRICT=1 timeout 120 node web/run-node.mjs $d/high/app.wasm $d/high.exe > $d/got-high.txt 2>&1
@@ -1448,6 +1460,24 @@ daggerfall() {
   grep -q 'dos: 900 frames presented' $d/run.log || { echo "it stopped before 900 frames ($d/run.log)"; tail -3 $d/run.log; return 1; }
   echo "900 frames presented"
 }
+postal() {
+  local d=out/postal-image s want got
+  tools/build-postal.sh > out/postal.build.log 2>&1 || { echo "its program does not build (out/postal.build.log)"; return 1; }
+  image_of postal $d --input game="$POSTAL" || return 1
+  # a level played and a game saved, the menu, and the way out, side by side: strict, each checkpoint at its frame
+  for s in menu level exit; do rm -rf $d/saves-$s; done
+  for s in menu level exit; do
+    SW_STRICT=1 SW_CLOCK=16667 timeout 300 target/release/pisco run $d/image --saves $d/saves-$s --session recipes/postal/sessions/$s.json > $d/$s.log 2>&1 &
+  done; wait
+  for s in menu level exit; do
+    got=$(sed -n 's/^pisco: checkpoint \([^ ]*\) frame \([0-9]*\):.*/\1 \2/p' $d/$s.log); want=$(cat recipes/postal/traces/$s.txt)
+    [ "$got" = "$want" ] || { echo "$s: its checkpoints differ from recipes/postal/traces/$s.txt (< ours, > expected; $d/$s.log)"; diff <(echo "$got") <(echo "$want"); tail -2 $d/$s.log; return 1; }
+  done
+  [ -n "$(find $d/saves-level -iname 0.gme -size +0)" ] || { echo "level: no game was saved in $d/saves-level"; return 1; }
+  grep -q 'session done' $d/exit.log && { echo "exit: the game did not end ($d/exit.log)"; return 1; }
+  [ -n "$(find $d/saves-exit -iname postal.ini -size +0)" ] || { echo "exit: the settings were not written ($d/saves-exit)"; return 1; }
+  echo "strict, in Node: the menu, the first level played and a game saved, and the way out: $(cat recipes/postal/traces/*.txt | wc -l) checkpoints at their frames"
+}
 nd() {
   RECIPE=recipes/narbacular-drop/recipe.toml SPLIT=16 OPT=-O1 tools/build-app.sh "$ND/Narbacular Drop.exe" out/nd > out/nd.build.log 2>&1 || { echo "build failed (out/nd.build.log)"; return 1; }
   # start-up, every call traced: a session of one empty step ends the run when the first frame has been presented
@@ -1512,6 +1542,7 @@ REDIST=${REDIST:-$HOME/untrusted/vcredist/x/Contents/VC/Redist/MSVC/14.44.35112/
 WINSDK=${WINSDK:-$HOME/winsdk}
 SF_ZIP=${SF_ZIP:-$HOME/untrusted/stockfish19/stockfish-windows-x86-64-universal.zip}
 PS5_ZIP=${PS5_ZIP:-out/ps5-raymarch/raymarch-techdemo-1.4.zip}
+POSTAL=${POSTAL:-$HOME/games/postal}
 DAGGER=${DAGGER:-$HOME/games/daggerfall/DAGGER}
 VC110=${VC110:-$HOME/games/vc110}
 for s in ${*:-$default}; do case $s in
@@ -1557,7 +1588,7 @@ for s in ${*:-$default}; do case $s in
   memgrow) if [ -d "$MINGW" ]; then step memgrow memgrow; else echo "skip  memgrow: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   win32)  LINES_SHOWN=6 step win32 win32 ;;
   win32sdl) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then step win32sdl win32sdl; else echo "skip  win32sdl: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
-  win32api) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then LINES_SHOWN=3 step win32api win32api; else echo "skip  win32api: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
+  win32api) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then LINES_SHOWN=5 step win32api win32api; else echo "skip  win32api: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   win64)  step win64 win64 ;;
   seh32)  if [ -x "$MINGW/bin/clang" ] && [ -x "$MINGW/bin/lld-link" ]; then LINES_SHOWN=3 step seh32 seh32; else echo "skip  seh32: no llvm-mingw in MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   seh32dll) if [ -f "$VC110/msvcr110.dll" ] && [ -f "$VC110/msvcp110.dll" ]; then LINES_SHOWN=4 step seh32dll seh32dll; else echo "skip  seh32dll: no msvcr110.dll and msvcp110.dll in VC110=$VC110 (the x86 files of Microsoft's Visual C++ 2012 redistributable: not ours to ship)"; fi ;;
@@ -1589,6 +1620,9 @@ for s in ${*:-$default}; do case $s in
           else LINES_SHOWN=8 step montezuma2600 montezuma2600; fi ;;
   stockfish) if [ -f "$SF_ZIP" ]; then step stockfish stockfish; else echo "skip  stockfish: no release zip at SF_ZIP=$SF_ZIP"; fi ;;
   ps5raymarch) if [ -f "$PS5_ZIP" ]; then step ps5raymarch ps5raymarch; else echo "skip  ps5raymarch: no v1.4 zip at PS5_ZIP=$PS5_ZIP (tools/build-ps5-raymarch.sh downloads it)"; fi ;;
+  postal) if [ ! -f "$POSTAL/POSTAL.INI" ]; then echo "skip  postal: no POSTAL.INI in POSTAL=$POSTAL (Steam's folder of the game, app 232770)"
+          elif [ ! -x "$MINGW/bin/i686-w64-mingw32-clang++" ]; then echo "skip  postal: no llvm-mingw (tools/setup-toolchain.sh mingw)"
+          else step postal postal; fi ;;
   daggerfall) if [ -f "$DAGGER/FALL.EXE" ]; then step daggerfall daggerfall; else echo "skip  daggerfall: no FALL.EXE in DAGGER=$DAGGER (Steam's DAGGER folder)"; fi ;;
   nd)     if [ -f "$ND/Narbacular Drop.exe" ]; then LINES_SHOWN=3 step nd nd; else echo "skip  nd: the game is not installed (ND=$ND)"; fi ;;
   ffp)    if command -v naga > /dev/null; then step ffp tests/gfx/d3d9-ffp.sh; else echo "skip  ffp: naga is not installed (tools/setup-toolchain.sh naga)"; fi ;;

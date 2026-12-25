@@ -86,14 +86,16 @@ static void class_info(Cpu *c, int wide) {
   M32(p + 24) = k->icon; M32(p + 28) = k->cursor; M32(p + 32) = k->brush; M32(p + 36) = 0; M32(p + 40) = (u32)ARG(1); M32(p + 44) = 0;
   RET(k->atom);
 }
-// (instance, class, WNDCLASSW *): the same without the size before it and the small icon after it
-IMP(user32, GetClassInfoW) {
-  WndClass *k = class_named(ARG(1), 1); u64 p = ARG(2);
+// (instance, class, WNDCLASS *): the same without the size before it and the small icon after it
+static void class_info_old(Cpu *c, int wide) {
+  WndClass *k = class_named(ARG(1), wide); u64 p = ARG(2);
   if (!k || !p) { SET_LAST_ERROR(1411); RET(0); return; }
   M32(p) = k->style; M32(p + 4) = k->proc; M32(p + 8) = 0; M32(p + 12) = k->wnd_extra; M32(p + 16) = k->instance;
   M32(p + 20) = k->icon; M32(p + 24) = k->cursor; M32(p + 28) = k->brush; M32(p + 32) = 0; M32(p + 36) = (u32)ARG(1);
   RET(1);
 }
+IMP(user32, GetClassInfoA) { class_info_old(c, 0); }
+IMP(user32, GetClassInfoW) { class_info_old(c, 1); }
 IMP(user32, GetClassInfoExA) { class_info(c, 0); }
 IMP(user32, GetClassInfoExW) { class_info(c, 1); }
 
@@ -646,6 +648,28 @@ IMP(user32, WindowFromPoint) {
   RET(x >= 0 && y >= 0 && x < SCREEN_W && y < SCREEN_H ? DESKTOP_HWND : 0);
 }
 IMP(user32, IsRectEmpty) { u64 r = ARG(0); RET(!r || (s32)M32(r + 8) <= (s32)M32(r) || (s32)M32(r + 12) <= (s32)M32(r + 4)); }
+// (577)
+// (BYTE[256]): 0x80 for each virtual key that is down (the toggles' low bits are not kept), as the 64-bit runtime's
+IMP(user32, GetKeyboardState) {
+  pump_input(); const u8 *k = input_keys(), *b = input_mouse_buttons(); u8 *out = (u8 *)GP(ARG(0));
+  if (!ARG(0)) { SET_LAST_ERROR(998); RET(0); return; }   // ERROR_NOACCESS
+  memset(out, 0, 256);
+  for (u32 scan = 0; scan < 256; scan++) if (k[scan]) { u32 vk = input_vk_of_scan(scan); if (vk) out[vk & 0xFF] = out[message_vk(scan) & 0xFF] = 0x80; }   // VK_LSHIFT and VK_SHIFT
+  for (u32 i = 0; i < 5; i++) if (b[i]) out[i < 2 ? i + 1 : i + 2] = 0x80;   // VK_LBUTTON 1, RBUTTON 2, MBUTTON 4, XBUTTON1 5, XBUTTON2 6
+  RET(1);
+}
+// (virtual key, scan code, BYTE[256] key state, buffer, its size, flags): the character the key makes with that
+// state's Shift, Ctrl and Caps Lock (a US keyboard: no dead keys): 1, or 0 for none. A key going up (0x8000) makes none
+IMP(user32, ToUnicode) {
+  u32 vk = (u32)ARG(0) & 0xFF; const u8 *ks = (const u8 *)GP(ARG(2)); s32 n = (s32)ARG(4);
+  int scan = input_scan_of_vk(vk == 0x10 ? 0xA0 : vk == 0x11 ? 0xA2 : vk == 0x12 ? 0xA4 : vk);
+  if (scan < 0 || ((u32)ARG(1) & 0x8000) || !ARG(2) || n <= 0) { RET(0); return; }
+  int shift = ((ks[0x10] | ks[0xA0] | ks[0xA1]) & 0x80) != 0, ctrl = ((ks[0x11] | ks[0xA2] | ks[0xA3]) & 0x80) != 0;
+  if ((ks[0x14] & 1) && vk >= 'A' && vk <= 'Z') shift = !shift;   // Caps Lock: letters only
+  u32 ch = input_char_of((u32)scan, shift, ctrl); if (!ch) { RET(0); return; }
+  M16(ARG(3)) = (u16)ch; if (n > 1) M16(ARG(3) + 2) = 0;
+  RET(1);
+}
 IMP(user32, SetRect) { if (!ARG(0)) { RET(0); return; } put_rect(ARG(0), (s32)ARG(1), (s32)ARG(2), (s32)ARG(3), (s32)ARG(4)); RET(1); }
 // ---- hooks and hot keys: kept, never called (no other program's input passes through this one) ----
 IMP(user32, SetWindowsHookExA) { static u32 next = 0x00050000; RET(next += 4); }

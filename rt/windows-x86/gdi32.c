@@ -344,6 +344,33 @@ static u32 text_call(Cpu *c, int wide, int ext) {   // TextOutA(dc, x, y, text, 
   n = str ? glyphs_of(f, str, n, wide, wide && (options & 0x10), glyphs) : 0;
   return (u32)text_out(c, ARG(0), (s32)ARG(1), (s32)ARG(2), options, ext ? ARG(4) : 0, glyphs, n, ext ? ARG(7) : 0);
 }
+static void text_extent(Cpu *c, int wide) { // (dc, text, characters, SIZE *)
+  Gdi *f = font_of(ARG(0)); u32 glyphs[TEXT_MAX]; s32 w = 0; if (!f || !ARG(3)) { RET(0); return; }
+  u32 k = glyphs_of(f, ARG(1), (u32)ARG(2), wide, 0, glyphs); for (u32 i = 0; i < k; i++) w += font_advance(&f->fs, glyphs[i]);
+  M32(ARG(3)) = (u32)w; M32(ARG(3) + 4) = (u32)f->fs.height; RET(1);
+}
+IMP(gdi32, GetTextExtentPoint32A) { text_extent(c, 0); }
+IMP(gdi32, GetTextExtentPoint32W) { text_extent(c, 1); }
+// DrawTextW(dc, text, characters or -1, RECT *, DT_*): lines split at each line feed, from the rectangle's left and
+// top (DT_CENTER, DT_WORDBREAK and the others that place or break lines are not done). DT_CALCRECT (0x400): the
+// rectangle is made the text's size and nothing is drawn. The height of the text
+IMP(user32, DrawTextW) {
+  Gdi *f = font_of(ARG(0)); u64 str = ARG(1), r = ARG(3); s32 n = (s32)ARG(2), wide = 0, lines = 0; u32 flags = (u32)ARG(4), glyphs[TEXT_MAX];
+  if (!f || !str || !r) { RET(0); return; }
+  if (n < 0) for (n = 0; M16(str + 2 * n); n++) {}
+  s32 x = (s32)M32(r), y = (s32)M32(r + 4), high = f->fs.height;
+  for (s32 at = 0; at < n; lines++) {
+    s32 end = at; while (end < n && M16(str + 2 * end) != '\n') end++;
+    s32 len = end - at; if (len && M16(str + 2 * (end - 1)) == '\r') len--;
+    u32 k = glyphs_of(f, str + 2 * at, (u32)len, 1, 0, glyphs); s32 w = 0;
+    for (u32 i = 0; i < k; i++) w += font_advance(&f->fs, glyphs[i]);
+    if (w > wide) wide = w;
+    if (!(flags & 0x400) && k) text_out(c, ARG(0), x, y + lines * high, 0, 0, glyphs, k, 0);
+    at = end + 1;
+  }
+  if (flags & 0x400) { M32(r + 8) = (u32)(x + wide); M32(r + 12) = (u32)(y + lines * high); }
+  RET(lines * high);
+}
 IMP(gdi32, TextOutA) { RET(text_call(c, 0, 0)); }
 IMP(gdi32, ExtTextOutA) { RET(text_call(c, 0, 1)); }
 IMP(gdi32, ExtTextOutW) { RET(text_call(c, 1, 1)); }
