@@ -71,15 +71,15 @@
 //    mean, (1.25, 0.625, 1.25). Another is resolved from a target of 4 samples, and a third, which has an unordered
 //    access view only, is cleared through it. Every number is exact in the format.
 // 7. Eleven buffers. A vertex shader reads 11 structured buffers, one more than Chrome's adapters let a stage have: the
-//    one of 72-byte elements goes as a uniform buffer, a copy of its view. Its element e holds 100 + e in its third word
+//    one of 72-byte elements goes through a texture, a copy of its view. Its element e holds 100 + e in its third word
 //    and e in its last; the view is elements 32 to 35 of 40. A target each:
 //    - element 1 of the view: 133 and 33, and 10, the sum of the ten others' ones
 //    - element 4, past the view's end (the buffer has one there): zeros
 //    - element 2^31, whose byte offset is 0 in 32 bits: zeros
 //    - element 1 after UpdateSubresource: 233 and 133, then once more
 //    - element 1 after a copy on the GPU (CopySubresourceRegion): 333 and 233
-//    - a view of 1,000 elements, more than a uniform buffer's 65,536 bytes: skipped, and said with its size
-//    So 3 copies a frame, one for each time the bytes changed.
+//    - element 950 of a view of all 1,000, past its first 65,536 bytes: 1250 and 1150
+//    So 4 copies a frame, one for each time the bytes changed and one of the other view.
 // 8. Depth clipping (DepthClipEnable), which a sun's shadow map is drawn without. A red quad covers the left half of a
 //    target cleared to K, at depth -0.5 (before the near plane) or 1.5 (past the far one), over a depth buffer cleared
 //    to 1. Without clipping it is drawn, its depth clamped to 0 or 1. Before the near plane the probe of part 1 follows:
@@ -435,8 +435,8 @@ int main(int argc, char **argv) {
   ID3D11PixelShader *ones[2] = {ps_colour(1, 1, 1, 1), ps_colour(1, 1, 1, 1)};
   // ---- 6. eleven buffers: 1 x 1 targets ----
   enum { PULLS = 7, ELEMENTS = 1000, WORDS = 18 };
-  static const char *const pull_name[PULLS] = {"element 1", "past the view's end", "an offset past 32 bits", "written by the CPU", "drawn once more", "written by the GPU", "a view too large"};
-  static const UINT pull_at[PULLS] = {1, 4, 0x80000000u, 1, 1, 1, 1};
+  static const char *const pull_name[PULLS] = {"element 1", "past the view's end", "an offset past 32 bits", "written by the CPU", "drawn once more", "written by the GPU", "past 65,536 bytes"};
+  static const UINT pull_at[PULLS] = {1, 4, 0x80000000u, 1, 1, 1, 950};
   static float hair[3][ELEMENTS][WORDS];
   for (int v = 0; v < 3; v++) for (int e = 0; e < ELEMENTS; e++) for (int w = 0; w < WORDS; w++) hair[v][e][w] = w == 2 ? 100.0f * (v + 1) + e : w == 17 ? 100.0f * v + e : 7;
   ID3D11VertexShader *pull_vs; check(ID3D11Device_CreateVertexShader(dev, pull_vs_code, sizeof pull_vs_code, 0, &pull_vs), "CreateVertexShader (pull)");

@@ -15,12 +15,14 @@ this page's.
   [passes a triangle on](#a-geometry-shader-that-passes-a-triangle-on).
 - Bindings by register: constant buffer `cb<n>` at `@group(0) @binding(n)`, shader resource `t<n>` at group 1,
   sampler `s<n>` at group 2, unordered access view `u<n>` at group 3.
-- Buffers are storage buffers. A shader with more than 10 of them (what Chrome offers a stage on Metal) reads some as
-  uniform buffers of 65,536 bytes, the least that every WebGPU device allows: structured ones that are only read and
-  whose size is not asked for, those of the largest elements first, as many as are over. The WGSL then says
-  `var<uniform> t<n>: array<vec4<u32>, 4096>`, and an element past those that fit gives zeros. The host binds a copy
-  of the view with zeros after its end, made again when the view's bytes changed. A view that does not fit is not
-  drawn with, and the log and the statistics say its size.
+- Buffers are storage buffers. A shader with more than 10 of them (what Chrome offers a stage on Metal) reads some
+  through a texture: structured ones that are only read and whose size is not asked for, those of the largest elements
+  first, as many as are over. The WGSL then says `var t<n>: texture_2d<u32>`, and the resource in the JSON has
+  `inTexture`. The host binds a texture of `rgba32uint` with a copy of the view in it, 4,096 texels (65,536 bytes) a
+  row, zeros after the view's end, made again when the view's bytes changed. An element past the view's end gives
+  zeros. A translation made before 2026-12-24 says `var<uniform> t<n>: array<vec4<u32>, 4096>` instead, and the host
+  binds the copy as a uniform buffer: a view of more than 65,536 bytes is then not drawn with, and the log and the
+  statistics say its size.
 - A vertex shader's inputs are at their register as `@location`. A vertex shader's outputs and a pixel shader's
   inputs are at their register too, one `vec4` each: `f32`, or `u32` or `i32` and `@interpolate(flat)` when an
   element of the register is an integer.
