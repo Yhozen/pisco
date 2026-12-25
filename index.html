@@ -68,6 +68,50 @@ main menu among them. Its program had 178 such entries, Shadow of the Tomb Raide
 <p><code>fprintf_s</code> writes, and <code>strerror</code> and <code>strerror_s</code> give the texts of Windows' C runtime for its own error numbers.
 <code>strerror</code> gave another system's before. <code>GetFileSecurityW</code> answers for a file: everyone may use it.</p>
 
+<h3>A game that measures the graphics card gets the card's time <span class="d">2026-12-24</span><span class="tag">PR #561</span></h3>
+<p>A Direct3D 11 game can ask when the graphics card reached a point in its work. PISCO answered with the processor's time,
+so the work between two such points seemed to take no time at all. Unreal Engine measures the card this way when a game
+starts for the first time, and chooses the game's settings by it: every computer looked faster than any there is, and got
+the highest ones. The answers are now the card's own times, where the browser gives them.</p>
+<ul>
+<li>A game that has chosen its settings already keeps them: choose them again in its menu, or delete its settings.</li>
+<li>On a virtual clock, as in PISCO's scripted sessions, and in Node the answer is the processor's time, as before.</li>
+</ul>
+
+<h3>Geometry shaders that make triangles <span class="d">2026-12-24</span><span class="tag">PR #561</span></h3>
+<p>WebGPU has no geometry shaders. PISCO drew two kinds of Direct3D's without them: one that makes a strip of each point, and one
+that passes a triangle on. It now draws any that makes triangle strips of points, lines or triangles, with calculations,
+loops, cuts and instances of its own. The vertex and the geometry shader become one vertex shader, which reads the app's
+vertices and indices itself and is called for each corner of each triangle.</p>
+<p>Gothic 1 Remake: Nyras Prologue has two such shaders. One copies a rectangle to the six faces of a cube, the other cuts
+the scene's meshes into the slices of its fog. Their draws, 226 and 948 in a minute, were left out.</p>
+<ul>
+<li>Lists and strips, indexed, instanced and indirect draws work. An indexed strip of more than 1,024 indices, or drawn indirectly, is left out, and the log says so.</li>
+<li>A number that a geometry shader gives a primitive (<code>SV_PrimitiveID</code>) reaches the pixel shader. Without a geometry shader it still reads 0 there. An image built before has to be built again for it.</li>
+<li>Geometry shaders that make points or lines, or that take a primitive's neighbours, are still left out.</li>
+</ul>
+
+<h3>Draws without a target <span class="d">2026-12-24</span><span class="tag">PR #561</span></h3>
+<p>Some games draw into no picture at all: the shader writes its results into buffers and textures, such as the cells of a
+volume. The browser has no such draw, and PISCO left them out. They now run, in a pass with a small picture that nothing
+is written to and that is not kept. Gothic 1 Remake: Nyras Prologue has 18 a frame.</p>
+<ul>
+<li>A draw that reads the picture it draws into made the browser refuse a whole part of the frame. It now reads zeros there, as with Direct3D 11. Another level or layer of the same texture reads what is in it.</li>
+<li>A texture that one draw's shader writes can be read by the next draw into the same picture, and draws that blend by hand in a texture come in order.</li>
+<li>A shader that writes a depth is drawn without a depth buffer too. A draw over more pixels than the browser has is left out alone, not with all that was sent beside it.</li>
+</ul>
+
+<h3>Copies between textures of two formats <span class="d">2026-12-24</span><span class="tag">PR #561</span></h3>
+<p>Direct3D 11 can copy a texture of plain numbers into a block-compressed one: a texel of the first is a block of 4 x 4
+texels of the second. Games compress pictures on the graphics card that way. WebGPU copies between equal formats only. It
+refused such a copy, and everything else sent with it was lost too: every draw of the list.</p>
+<p>PISCO now makes these copies through a buffer. Copies between the formats of one family (<code>R32_FLOAT</code> to <code>R32_UINT</code>) go
+the same way. A copy that reaches past a texture's edge no longer takes the draws around it with it.</p>
+<ul>
+<li>A test program makes 694 copies and reads every block back. Before, WebGPU reported 47 errors in its first form, of 668 copies, and the program did not get to its end. Now it reports none, and every block is right.</li>
+<li>Gothic 1 Remake: Nyras Prologue fills its large textures so, 66 x 66 blocks at a time.</li>
+</ul>
+
 <h3>Direct3D 11 keeps one copy of a buffer that is written once <span class="d">2026-12-24</span><span class="tag">PR #553</span></h3>
 <p>A Direct3D 11 buffer of the default kind, such as a game's models, had room for two copies, so that the program could
 write it again while the graphics card reads the old bytes. Most are never written again. They now have one, and get
@@ -143,6 +187,17 @@ a view asked for its description names its slices. Tested with a program of our 
 with 1.150 then reached the wrong methods, and its sign-in ended the run. PISCO now looks at the version of the game's own
 <code>Galaxy64.dll</code> and answers in that version's order. Two are known, 1.150 and 1.152.10; another one stops with its number.
 A program that loads the DLL by its path finds it too. As before, nobody is signed in, and nothing is said about ownership.</p>
+
+<h3>Windows functions for Unreal Engine 5 <span class="d">2026-12-24</span><span class="tag">PR #561</span></h3>
+<p>A 64-bit Unreal Engine 5 program calls many Windows functions before its first frame. <code>base/windows-x64</code> answered some 280 of them
+with a silent 0. Most have an answer now, checked by a program of our own (<code>fixtures/unreal64</code>):</p>
+<ul>
+<li><b>The C runtime:</b> numbers read from UTF-16 text, the time zone's data, signals, aligned blocks, <code>strerror</code> in Microsoft's words</li>
+<li><b>The system:</b> functions looked up by number, <code>xinput1_4.dll</code>, jobs, memory, <code>.ini</code> files, a file's full name, a program's resources</li>
+<li><b>A PC without a network:</b> sockets' events, no adapter, empty certificate stores; and <code>BCryptGenRandom</code></li>
+<li><b>The first window:</b> its data, the clipboard, GDI bitmaps and regions, the window manager's refresh</li>
+</ul>
+<p>Text drawn with GDI is still missing: the 64-bit base has no font.</p>
 
 <h3>Switches with holes in their tables, and builds that compile only what changed <span class="d">2026-12-24</span><span class="tag">PR #563</span></h3>
 <p>Two shapes of MSVC's jump tables were left unresolved, and a program that took such a switch stopped at "no lifted
