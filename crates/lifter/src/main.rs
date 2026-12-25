@@ -1159,6 +1159,7 @@ fn jump_table_nth(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruc
     };
     let in_func = |t: u64| parts.iter().any(|&(a, b)| t >= a && t < b);
     let spec_code = |t: u64| parts.iter().any(|&(a, b)| t >= a && t < b && sweep_starts(img, a, b).contains(&t));
+    let mut padded = false;   // (the table ended at the padding after it, short of its bound)
     let limit = if extend { bound.unwrap_or(0).max(256) } else { bound.unwrap_or(1024) };
     for k in 0..limit.min(4096) {
         let width = if load.memory_index_scale() == 8 { 8 } else { 4 };
@@ -1176,6 +1177,10 @@ fn jump_table_nth(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruc
             u64::from_le_bytes(b[..8].try_into().unwrap())   // (absolute: the image's relocations applied)
         } else {
             let Some(e) = img.u32(table + k * 4) else { break };
+            // a hole: MSVC writes offset 0 for a case the source says never comes (`__assume(0)`), in a table of
+            // offsets from the image base (Gothic 1 Remake's switch at 0x144846a90: its second of seven). No jump
+            // goes there; the entries after it are the table's
+            if e == 0 && img.is_base(rebase) { continue; }
             if load.mnemonic() == Mnemonic::Movsxd { rebase.wrapping_add(e as i32 as i64 as u64) } else { rebase.wrapping_add(u64::from(e)) }
         };
         if out.len() >= 2 && spec && !spec_code(t) { break; }
@@ -1184,6 +1189,11 @@ fn jump_table_nth(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruc
             // (Lua's 83 opcodes in 128): its entries up to the first that is not code
             if load.memory_index_scale() == 8 && out.len() >= 2 { break; }
             if bit_index && out.len() >= 2 { break; }
+            // the bound was another value's compare, and the entry is the padding after the table (MSVC puts its tables
+            // behind the function, `int3` after them: Gothic 1 Remake's texture block decoder at 0x144a5dd42, eight
+            // modes, the case kept on the stack, and an `and eax,0x3f` of another value before it): the entries
+            // before it are the table when each is an instruction of the function
+            if out.len() >= 2 && img.is_base(rebase) && t == rebase.wrapping_add(0xcccc_cccc) && all_in_function(img, jmp.ip(), &out) { padded = true; break; }
             if dbg { eprintln!("  entry {k}: 0x{t:x} is no code of the function: no table"); }
             if bound.is_some() { return None; }
             break;
@@ -1200,9 +1210,24 @@ fn jump_table_nth(img: &Image, insns: &BTreeMap<u64, Instruction>, jmp: &Instruc
         if std::env::var_os("LIFTER_DEBUG").is_some() { eprintln!("table bounded by a register the function keeps a constant in: jmp at 0x{:x}, table 0x{table:x}, {} entries", jmp.ip(), out.len()); }
     }
     if unbounded && std::env::var_os("LIFTER_DEBUG").is_some() { eprintln!("table read without bound: jmp at 0x{:x}, table 0x{table:x}, function 0x{lo:x}..0x{hi:x}: {:x?}", jmp.ip(), out); }
-    let sure = !unbounded && !bit_index;
+    let sure = !unbounded && !bit_index && !padded;
     if sure && !out.is_empty() && !img.elf { bounded_tables(|m| m.insert(jmp.ip(), out.clone())); }
     (!out.is_empty()).then_some((out, sure))
+}
+
+/// The file, of `parts`, of the `n`th piece of the function at `entry` (by_address, in main).
+fn file_of(entry: u64, n: usize, parts: usize) -> usize {
+    let h = (entry ^ (n as u64) << 48).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    ((h ^ h >> 29).wrapping_mul(0xbf58_476d_1ce4_e5b9) >> 33) as usize % parts
+}
+
+/// Whether each of `ts` is where an instruction starts in a sweep of the function `at` is in (64-bit PE: its exception-table
+/// entry's code and its chained chunks').
+fn all_in_function(img: &Image, at: u64, ts: &[u64]) -> bool {
+    if img.elf || img.bits != 64 { return false; }
+    let Some((&chunk, _)) = img.pdata.range(..=at).next_back().filter(|(_, &e)| at < e) else { return false };
+    let Some(parts) = func_ranges(img, chunk_root(img, chunk).unwrap_or(chunk)) else { return false };
+    ts.iter().all(|t| parts.iter().any(|&(a, b)| *t >= a && *t < b && sweep_starts(img, a, b).contains(t)))
 }
 
 /// Where the instructions of the code from `a` to `b` (at most 1 MiB) start in a sweep of it, up to the first bytes that
@@ -4028,6 +4053,9 @@ fn lift() {
     for e in &table { writeln!(bodies[0], "void f_{e:x}(Cpu*c);").unwrap(); }
     let mut total = 0;
     let mut sizes = vec![0usize; parts];
+    // a large app (32 files and up): a function's file follows from its address, so a change of the lifter that touches a
+    // few functions changes a few files, and tools/build-app.sh compiles those alone. The others go to the smallest file
+    let by_address = parts >= 32;
     for (e, f) in &funcs {
         total += f.insns.len();
         // a Linux app's sigsetjmp is its setjmp (no signal is ever delivered, so there is no mask to keep) and its
@@ -4038,8 +4066,8 @@ fn lift() {
             _ => em.func(*e, f, &entries),
         };
         // (a body in parts: each part may go to another file)
-        for piece in body.split(PIECE) {
-            let k = (0..parts).min_by_key(|&k| sizes[k]).unwrap();
+        for (n, piece) in body.split(PIECE).enumerate() {
+            let k = if by_address { file_of(*e, n, parts) } else { (0..parts).min_by_key(|&k| sizes[k]).unwrap() };
             sizes[k] += piece.len();
             bodies[k].push_str(piece);
         }
@@ -5163,6 +5191,42 @@ mod tests {
         text.extend(hex("401000001a10000021100000281000002f1000001a10000021100000281000002f10000040100000361000001a10000021100000281000002f10000036100000"));
         let cases: BTreeSet<u64> = [0x40u64, 0x1a, 0x21, 0x28, 0x2f, 0x36].iter().map(|o| f + o).collect();
         assert_eq!(two_part_table(base, text, 0x47, 0x48, 0x18), Some(cases));
+    }
+    /// A function of one part at RVA 0x1000, `code` up to 0x40, with a table of RVAs behind it and `int3` after that
+    fn table_behind(base: u64, code: &str, table: &[u32], jmp: u64) -> Option<BTreeSet<u64>> {
+        let mut text = hex(code);
+        let end = text.len() as u64;
+        text.resize(0x40, 0xcc);
+        for v in table { text.extend(v.to_le_bytes()); }
+        text.resize(0x100, 0xcc);
+        let f = base + 0x1000;
+        let img = image64(base, text, 0x100, 0x100, BTreeMap::from([(f, f + end)]), BTreeMap::new());
+        let (func, _, _) = decode_func(&img, f, &BTreeSet::from([f]));
+        func.tables.get(&(f + jmp)).map(|t| t.iter().map(|a| a - f).collect())
+    }
+    /// Functions 16 bytes apart spread over the files about evenly: 160,000 of them over 160 files, 1,000 each on average
+    #[test]
+    fn functions_spread_over_the_files_by_address() {
+        let mut files = [0usize; 160];
+        for k in 0..160_000u64 { files[file_of(0x1_4000_1000 + 16 * k, 0, 160)] += 1; }
+        assert!(files.iter().all(|&n| n > 850 && n < 1150), "{files:?}");
+        assert_ne!(file_of(0x1_4000_1000, 0, 160), file_of(0x1_4000_1000, 1, 160));   // (a large function's pieces go apart)
+    }
+    /// A case the source says never comes is an entry of 0 in MSVC's table: `movzx eax,byte [rcx]; lea r8,[base]; mov
+    /// ecx,[r8+rax*4+T]; add rcx,r8; jmp rcx`, and three cases. The entries after the hole are the table's too
+    #[test]
+    fn a_table_with_a_hole() {
+        let code = "0fb6014c8d05f6efffff418b8c80401000004c01c1ffe1b80a000000c3b80b000000c3b80c000000c3";
+        assert_eq!(table_behind(0x1_4600_0000, code, &[0x1017, 0, 0x101d, 0x1023, 0x101d], 0x15), Some(BTreeSet::from([0x17, 0x1d, 0x23])));
+    }
+    /// A table whose case comes from the stack, after `and eax,0x3f` of another value: `mov eax,edx; and eax,0x3f; mov
+    /// [rsp+0x10],eax; mov eax,[rsp+8]; lea r8,[base]; mov ecx,[r8+rax*4+T]; add rcx,r8; jmp rcx`. Read up to the padding
+    /// after its three entries; with an entry outside the function before the padding it is no table
+    #[test]
+    fn a_table_that_ends_at_the_padding_after_it() {
+        let code = "89d083e03f894424108b4424084c8d05ecefffff418b8c80401000004c01c1ffe1b80a000000c3b80b000000c3b80c000000c3";
+        assert_eq!(table_behind(0x1_4700_0000, code, &[0x1021, 0x1027, 0x102d], 0x1f), Some(BTreeSet::from([0x21, 0x27, 0x2d])));
+        assert_eq!(table_behind(0x1_4800_0000, code, &[0x1021, 0x1027, 0x1050], 0x1f), None);
     }
     /// A loop that waits for another thread by reading memory takes REREAD (fixtures/polls runs such loops): the offsets
     /// poll_loops gives for a function of these bytes
