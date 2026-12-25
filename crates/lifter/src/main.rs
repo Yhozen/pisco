@@ -2053,9 +2053,12 @@ thread_local! {
     /// A DOS app's self-modifying code (dos.rs `patched`): the instruction being lifted has a displacement or an
     /// immediate the program writes over, (address, size) of each or 0; they are read from memory where it runs
     static PATCH: std::cell::Cell<[u64; 4]> = const { std::cell::Cell::new([0; 4]) };
+    /// the fields patched_field has given since the last instruction with one
+    static PATCH_READ: std::cell::RefCell<BTreeSet<u64>> = const { std::cell::RefCell::new(BTreeSet::new()) };
 }
 /// The value of a patched field (PATCH): `size` bytes at `a`, sign-extended to `bits`
 fn patched_field(a: u64, size: u64, bits: usize) -> String {
+    PATCH_READ.with(|p| p.borrow_mut().insert(a));
     // (+dos_code_delta: where a copy of the routine runs, the copy's own field: rt/dos/irq.c, code a program copies)
     // (an HMI driver's: +dos_blob_delta, where the program loaded it: rt/dos/blob.c)
     let d = if dos::BLOBS.lock().unwrap().iter().any(|(h, n, _)| a >= *h && a < h + n) { "dos_blob_delta" } else { "dos_code_delta" };
@@ -3113,6 +3116,10 @@ impl Emit<'_> {
             PATCH.with(|p| p.set(patch));
             let mut body = self.insn(i, f, entries, entry);
             PATCH.with(|p| p.set([0; 4]));
+            if patch != [0; 4] {   // (an instruction whose form does not ask for its field: a branch, `shld`, an MMX shift)
+                let read = PATCH_READ.with(|p| std::mem::take(&mut *p.borrow_mut()));
+                for a in [patch[0], patch[2]] { if a != 0 && !read.contains(&a) { eprintln!("self-modifying code: the field at 0x{a:x} is written over, and the code at 0x{ip:x} ({i}) keeps the one it was lifted with"); } }
+            }
             if i.rflags_modified() != 0 && self.lazy.is_none_or(|l| l.ip != ip) { self.lazy = None; }
             // (a return the program may have written over this instruction: dos.rs)
             if self.img.dos && self.img.patched.contains(&(ip | 1 << 63)) {
@@ -4061,7 +4068,7 @@ fn lift() {
     }
     if bits == 32 && !img.dos && !img.elf {
         let (fields, first) = written_fields(&img, &funcs);
-        if !fields.is_empty() || first > 0 { eprintln!("self-modifying code: {} fields written over, read from memory; {first} instructions' first bytes written, not followed", fields.len()); }
+        if !fields.is_empty() || first > 0 { eprintln!("self-modifying code: {} fields written over, read from memory where no line here says otherwise; {first} instructions' first bytes written, not followed", fields.len()); }
         img.patched = fields;
     }
     // a fallthrough into another function's entry is emitted as a call to it: make sure it exists

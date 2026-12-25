@@ -57,6 +57,7 @@ typedef struct Surface {
   // a surface drawn into and shown (the primary, its back buffers, a 3D target): the GPU has it as X8R8G8B8
   Surface9 *target; u8 *sent;  // sent: `bits` as they were when they and the target last agreed
   u8 drawn;                    // Direct3D drew into the target since: `bits` are old
+  u8 replaced;                 // all of `bits` is being written over what it drew: send every pixel
   Surface9 *depth;             // a depth buffer
   Texture9 *texture9; u32 level;   // a texture: all of its levels, and which of them this surface is
   struct Surface *next;        // the next of a flipping chain (the last one's is the first), or a texture's next level

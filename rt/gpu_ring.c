@@ -129,3 +129,15 @@ void rt_gpu_drain(void) {
     __builtin_wasm_memory_atomic_wait32((int *)word, (int)at, 50000000);
   }
 }
+void rt_gpu_finish(void) {
+  if (!ring) return;
+  const u32 end = __atomic_load_n(&ring[GPU_H_HEAD], __ATOMIC_ACQUIRE); u32 last = ~end; double since = 0;
+  for (;;) {
+    u32 at, *word = settled_word(&at); double now = host_now_us();
+    if (past(end, at)) return;
+    if (at != last) { last = at; since = now; }
+    else if (now - since > 10e6) { rt_log("gpu: nothing has read the ring for 10 s: the process ends without it"); return; }
+    __builtin_wasm_memory_atomic_notify((int *)&ring[GPU_H_HEAD], 4);
+    __builtin_wasm_memory_atomic_wait32((int *)word, (int)at, 50000000);
+  }
+}

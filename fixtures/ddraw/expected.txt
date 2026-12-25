@@ -14,6 +14,7 @@ ddraw: cpu: blit: fast with a key that was not set 0x00000000
 ddraw: cpu: blit: keyed 001f 07e0
 ddraw: cpu: blit: a key that was not set 0x80070057
 ddraw: cpu: blit: stretched f81f 07e0 f81f
+ddraw: cpu: blit: a colour fill of a compressed surface 0x80070057
 ddraw: cpu: blit: past the edge 0x88760096
 ddraw: cpu: device: HAL 1, RGB 1, a 16-bit depth format 1
 ddraw: cpu: device: 16-bit textures with alpha 2; it starts with depth 1, the stages' operations 4 and 1
@@ -28,8 +29,9 @@ ddraw: gpu: texture: two stages f800 0000
 ddraw: gpu: fog: a vertex of factor 0 001f, of factor 1 f800
 ddraw: gpu: flip: the scene is on the front f800, the back is what the front was 3333
 ddraw: gpu: flip: a clear goes to the new back buffer f81f, not the front f800
-ddraw: gpu: clear: a part 07e0 07e0, beside it f81f f81f, at the edge 001f
-ddraw: gpu: clear: the depth of a part: drawn there ffff ffff, not beside it f81f f81f
+ddraw: gpu: replaced: a fill over what was drawn 001f, a copy over it 001f, what was drawn after ffff
+ddraw: gpu: clear: a part 07e0 07e0, beside it 001f 001f, at the edge 001f
+ddraw: gpu: clear: the depth of a part: drawn there ffff ffff, not beside it 001f 001f
 ddraw: cpu: device: references left 0
 ddraw: cpu: memory: a texture takes its 128 KiB or more 1, all back after it 1
 ddraw: cpu: end: the chain's references left 0

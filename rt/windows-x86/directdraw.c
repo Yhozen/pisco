@@ -47,8 +47,11 @@ Device9 *dd_device_get(void) {
 }
 
 // ---- pixels: the app's format and the target's X8R8G8B8 ----
+static Surface *primary;
+// (a surface with no palette of its own has the primary's, which is the display's: its back buffers are written so)
+static const Palette *palette_of(const Surface *s) { return s->palette ? s->palette : primary ? primary->palette : 0; }
 static u32 palette_rgb(const Surface *s, u32 i) {
-  const Palette *p = s->palette; if (!p) return i * 0x010101u;
+  const Palette *p = palette_of(s); if (!p) return i * 0x010101u;
   return (u32)p->entries[i][0] << 16 | (u32)p->entries[i][1] << 8 | p->entries[i][2];
 }
 static u32 widen(const Surface *s, const u8 *p) {
@@ -100,7 +103,6 @@ static void send(Surface *s, int all) {
 }
 
 // ---- what is shown ----
-static Surface *primary;
 static int front_written; static u64 written_us, shown_us;
 static void show(Surface *s, u32 blanks) { front_written = 0; shown_us = rt_uptime_us(); d3d9_present(dd_device_get(), s->target, blanks); }
 void dd_flush(void) { if (front_written && primary) show(primary, 0); }
@@ -111,7 +113,7 @@ void rt_ddraw_pump(int idle) {
 static void written(Surface *s) {   // the app's bytes of `s` changed: the GPU's, or the texture's
   if (s->texture9) s->texture9->surfaces[s->level]->dirty++;
   if (!s->target) return;
-  send(s, 0);
+  send(s, s->replaced); s->replaced = 0;
   if (s != primary) return;
   u64 now = rt_uptime_us();
   if (!front_written) { front_written = 1; written_us = now; }
@@ -353,8 +355,11 @@ static int clip_rect(const Surface *s, const Rect9 *r) { return r->left >= 0 && 
 static int whole(const Surface *s, const Rect9 *r) { return !r->left && !r->top && (u32)r->right == s->width && (u32)r->bottom == s->height; }
 static u32 pixel_at(const u8 *p, u32 n) { return n == 1 ? *p : n == 2 ? *(const u16 *)p : n == 4 ? *(const u32 *)p : (u32)(p[0] | p[1] << 8 | p[2] << 16); }
 static void pixel_put(u8 *p, u32 n, u32 v) { if (n == 1) *p = (u8)v; else if (n == 2) *(u16 *)p = (u16)v; else if (n == 4) *(u32 *)p = v; else { p[0] = (u8)v; p[1] = (u8)(v >> 8); p[2] = (u8)(v >> 16); } }
+// all of the surface is about to be written: nothing of what Direct3D drew is left, and the target gets every pixel, also
+// those that are what it was last given
+static void replace(Surface *s) { if (s->drawn) s->replaced = 1; s->drawn = 0; }
 static void fill(Surface *s, const Rect9 *r, u32 color) {
-  if (whole(s, r)) s->drawn = 0; else read_back(s);   // (nothing of what was drawn is left)
+  if (whole(s, r)) replace(s); else read_back(s);
   u32 n = bytes_of(s);
   for (s32 y = r->top; y < r->bottom; y++) for (s32 x = r->left; x < r->right; x++) pixel_put(s->bits + (size_t)y * s->pitch + (size_t)x * n, n, color);
 }
@@ -365,7 +370,7 @@ static u32 copy(Surface *d, const Rect9 *to, Surface *s, const Rect9 *from, cons
     if (!whole(s, from) || !whole(d, to) || s->size != d->size) { com_unsure("DirectDraw: a Blt of a part of a compressed surface is not implemented"); return DDERR_UNSUPPORTED; }
     memcpy(d->bits, s->bits, s->size); return DD_OK;
   }
-  read_back(s); if (key || !whole(d, to)) read_back(d); else d->drawn = 0;
+  read_back(s); if (key || !whole(d, to)) read_back(d); else replace(d);
   if (w == sw && h == sh && !key) {
     int down = s == d && to->top > from->top;   // (within one surface, rows that overlap)
     for (s32 i = 0; i < h; i++) { s32 y = down ? h - 1 - i : i; memmove(d->bits + (size_t)(to->top + y) * d->pitch + (size_t)to->left * n, s->bits + (size_t)(from->top + y) * s->pitch + (size_t)from->left * n, (size_t)w * n); }
@@ -398,7 +403,7 @@ IMP(ddraw, IDirectDrawSurface4_Blt) { // (this, RECT *, source, RECT *, flags, D
     if (target->desc.width != d->width || target->desc.height != d->height) { UNSURE_ONCE("DirectDraw: a depth fill before Direct3D draws into a target of its size is left out"); RET(DD_OK); return; }
     g->depth = d->depth; d3d9_gpu_clear(g, 2, 0, (float)(M32(fx + 80) & most) / (float)most, 0); g->depth = was; RET(DD_OK); return;
   }
-  if (flags & BLT_COLORFILL) { if (!fx) { RET(DDERR_INVALIDPARAMS); return; } fill(d, &to, M32(fx + 80)); written(d); RET(DD_OK); return; }
+  if (flags & BLT_COLORFILL) { if (!fx) { RET(DDERR_INVALIDPARAMS); return; } if (!bytes_of(d)) { RET(DDERR_INVALIDPARAMS); return; }   /* a compressed one, as Wine */ fill(d, &to, M32(fx + 80)); written(d); RET(DD_OK); return; }
   if (!s) { RET(DDERR_INVALIDPARAMS); return; }
   if ((flags & BLT_ROP) && fx && M32(fx + 8) != 0x00CC0020) UNSURE_ONCE("DirectDraw: Blt with raster operation 0x%x copies", M32(fx + 8));   // (SRCCOPY)
   Rect9 from = ARG(3) ? *(const Rect9 *)GP(ARG(3)) : (Rect9){0, 0, (s32)s->width, (s32)s->height};
@@ -434,11 +439,17 @@ IMP(ddraw, IDirectDrawSurface4_GetColorKey) {
 }
 
 // ---- palettes and clippers ----
+// the display's palette is another: the primary and its back buffers have other colours, and what is on the screen too
+static void recolour(void) {
+  if (primary->format9 != 41) return;
+  Surface *s = primary; do { if (s->target && !s->drawn) send(s, 1); s = s->next; } while (s && s != primary);
+  if (primary->target && !front_written) { front_written = 1; written_us = rt_uptime_us(); }   // shown as what is written there is
+}
 IMP(ddraw, IDirectDrawSurface4_SetPalette) {
   STAT(ddsurface_SetPalette); Surface *s = SURF; Palette *p = ARG(1) ? (Palette *)FACE_OF(ARG(1))->self : 0;
   if (p) p->refs++;
   palette_release(s->palette); s->palette = p;
-  if (s->format9 == 41 && s->target) { send(s, 1); if (s == primary) dd_flush(); }
+  if (s == primary) recolour(); else if (s->format9 == 41 && s->target) send(s, 1);
   RET(DD_OK);
 }
 IMP(ddraw, IDirectDrawSurface4_GetPalette) { STAT(ddsurface_GetPalette); Surface *s = SURF; if (!ARG(1)) { RET(DDERR_INVALIDPARAMS); return; } M32(ARG(1)) = 0; if (!s->palette) { RET(DDERR_NOPALETTEATTACHED); return; } s->palette->refs++; M32(ARG(1)) = ADDRESS(s->palette->v1); RET(DD_OK); }
@@ -455,7 +466,7 @@ IMP(ddraw, IDirectDrawPalette_GetEntries) { // (this, flags, first, count, PALET
 IMP(ddraw, IDirectDrawPalette_SetEntries) {
   STAT(ddpalette_SetEntries); Palette *p = PAL; u32 first = (u32)ARG(2), n = (u32)ARG(3); if (!ARG(4) || first > 256 || n > 256 - first) { RET(DDERR_INVALIDPARAMS); return; }
   memcpy(p->entries[first], (const void *)GP(ARG(4)), 4 * n);
-  if (primary && primary->palette == p && primary->format9 == 41) { send(primary, 1); dd_flush(); }
+  if (primary && primary->palette == p) recolour();
   RET(DD_OK);
 }
 #define CLIP ((Clipper *)FACE_OF(ARG(0))->self)

@@ -418,6 +418,8 @@ only what a program asks about the graphics card.
 - **What is written on the front surface is shown** when the app next looks at its message queue, or after 50 ms of
   writing without doing so. A program that draws its menus there never calls `Flip`.
 - **`Blt` and `BltFast`** run on the CPU, with colour keys, between surfaces of one format.
+- **256 colours**: a surface with no palette of its own has the primary's, and a new palette there recolours its back
+  buffers and what is shown.
 - **Modes**: five are listed, 640x480 to 1600x1200, each in 8, 16 and 32 bits; one of any size up to 4096x4096 can be
   set. Direct3D draws in 32 bits whatever the mode is; a 16-bit surface is read back in 16.
 - **Video memory**: 240 MiB free at the start, less what the surfaces take. An app may make a texture to see what it
@@ -506,7 +508,8 @@ Lifted code does not follow what an app writes over its own instructions, with o
 to a fixed address that lies inside a lifted instruction marks that instruction's displacement or immediate: it is then
 read from memory each time the instruction runs. Thief Gold's software texture mappers set their strides and shifts
 this way. The lifter says how many fields there are (`self-modifying code: ...`), and how many instructions have their
-first byte written, which is not followed. A store through a register is not seen.
+first byte written, which is not followed. A field it does not read is named in a line of its own: the target of a jump
+or a call, the count of an MMX shift, of `shld` and of `shrd`. A store through a register is not seen.
 
 ## The address space of a 32-bit app
 

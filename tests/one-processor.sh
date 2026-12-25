@@ -5,7 +5,7 @@
 # fixtures/one-processor/build.sh builds it, tools/build-app.sh lifts it with its recipe, and it runs strict in Node.
 # turns    ten runs, five on the host's clock and five on a virtual one (SW_CLOCK): four threads that take the lock
 #          20,000 times each are never in it together, events and callbacks go on, a thread that computes leaves the
-#          others their turn (fixtures/one-processor/expected.txt)
+#          others their turn, what runs after C's longjmp has it too (fixtures/one-processor/expected.txt)
 # Environment: MINGW (see build.sh), JOBS (compiles, default 2).
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
@@ -22,4 +22,4 @@ for i in 1 2 3 4 5; do for clock in host 16667; do
   [ $rc = 0 ] || { echo "turns FAIL (exit $rc: $o)"; tail -3 $o; echo FAIL; exit 1; }
   cmp -s <(tr -d '\r' < $o) $f/expected.txt || { echo "turns FAIL ($o is not $f/expected.txt)"; tr -d '\r' < $o | diff - $f/expected.txt | head -6 | cut -c1-200; echo FAIL; exit 1; }
 done; done
-echo "turns PASS (ten runs on two clocks: 80,000 holds of a lock made of a read and a write, never two at once; events, callbacks, a thread's end)"; echo PASS
+echo "turns PASS (ten runs on two clocks: 80,000 holds of a lock made of a read and a write, never two at once; events, callbacks, a thread's end, longjmp)"; echo PASS

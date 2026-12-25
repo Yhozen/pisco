@@ -1958,7 +1958,7 @@ static void stats_line(void) {
            (unsigned long long)reads.due, (unsigned long long)reads.no_wait, (unsigned long long)reads.refused, (unsigned long long)reads.again, (unsigned long long)reads.later, (unsigned long long)reads.dropped);
 }
 // the process ends once the back end has read all the app sent, as Direct3D 9 has it: its last present was lost now and then
-static void at_exit(void) { if (stats_on) stats_line(); if (exit_next) exit_next(); rt_gpu_drain(); }
+static void at_exit(void) { if (stats_on) stats_line(); if (exit_next) exit_next(); rt_gpu_finish(); }
 static void stats_start(void) {
   const char *e = getenv("SW_D3D11_STATS"); stats_on = e && *e == '1';
   static int hooked; if (!hooked) { hooked = 1; exit_next = rt_exit_hook; rt_exit_hook = at_exit; }
