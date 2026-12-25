@@ -63,6 +63,9 @@ jobs:
           t=$(rustc -vV | sed -n 's/^host: //p'); cargo build --release --locked --target "$t" -p pisco --bin pisco-steam
           cp "target/$t/release/pisco-steam" target/${{ matrix.target }}/release/pisco-steam
           file target/${{ matrix.target }}/release/pisco-steam | grep 'dynamically linked'
+          # the C library it needs is the one the docs say (docs/research/steam.md), and it starts and answers: no Steam here
+          objdump -T target/${{ matrix.target }}/release/pisco-steam | grep -o 'GLIBC_[0-9.]*' | sort -Vu | tail -1 | tee glibc.txt; printf '%s\nGLIBC_2.34\n' "$(cat glibc.txt)" | sort -V | tail -1 | grep -qx GLIBC_2.34
+          answer=$(target/${{ matrix.target }}/release/pisco-steam 1 || true); echo "$answer" | grep '^pisco-steam: no 1: '
       - name: the programs say their version
         run: |
           v=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/pisco/Cargo.toml)

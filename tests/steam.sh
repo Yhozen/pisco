@@ -8,27 +8,30 @@
 #      pisco-steam (yes to app 1 only) in a copy of the hosts and of pisco, made here in out/steam/copy
 #   3. what only looks like a yes is a no: another app's, one with another exit code, none at all, no program to ask
 #   4. a run from a folder, and a page with an image of another address, are not asked for
-#   5. the local server: the question needs the token, takes no app from the request, and is for an app that asks
+#   5. nothing in the environment gives a yes: SW_ROOT and PISCO_HOST stop such an app, and a library or a script that
+#      the loader's and Node's variables name does not get into the host or into the program that asks
+#   6. the local server: the question needs the token, takes no app from the request, and is for an app that asks
 # Needs llvm-mingw (MINGW) and wasi-sdk; the page's part needs Chrome (CHROME, or the system's). About 30 s.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
 T=out/steam; mkdir -p $T; bad=0; pids=()
 no() { echo "steam: $*"; bad=1; }
-trap 'for p in ${pids[@]+"${pids[@]}"}; do kill $p 2> /dev/null; done' EXIT
+tmp=; trap 'for p in ${pids[@]+"${pids[@]}"}; do kill $p 2> /dev/null; done; [ -z "$tmp" ] || rm -rf "$tmp"' EXIT
 cargo build -q --release -p pisco -p pisco-lifter || { echo "steam: cargo build failed"; exit 1; }
 P=$root/target/release/pisco
 fixtures/steam/build.sh $T > /dev/null || { echo "steam: the fixture does not compile"; exit 1; }
 $P build fixtures/steam --out $T/image > $T/build.log 2>&1 || { echo "steam: pisco build failed:"; tail -4 $T/build.log; exit 1; }
 export SW_STRICT=1
-# the hosts and pisco again, with a stand-in for pisco-steam: what it does is each part's
-C=$root/$T/copy; rm -rf "$C"; mkdir -p "$C/bin"; cp -r web "$C/web"; cp $P "$C/bin/pisco"
+# a kit of this checkout, with a stand-in for pisco-steam: what it does is each part's. Outside the checkout: a pisco in
+# one uses the checkout's files
+tmp=$(mktemp -d); C=$tmp/kit; $P kit "$C" > $T/kit.log 2>&1 || { echo "steam: pisco kit failed: $(tail -2 $T/kit.log)"; exit 1; }
 stand_in() { printf '#!/bin/sh\n%s\n' "$1" > "$C/bin/pisco-steam"; chmod +x "$C/bin/pisco-steam"; }
 yes='[ "$1" = 1 ] && { echo "a line of its library"; echo "pisco-steam: accepted 1"; exit 0; }; echo "pisco-steam: no $1: refused"; exit 1'
 lines() { # name, expected, the run's output: the program's own lines
   grep -v '^pisco: ' "$3" > "$3.lines"
   cmp -s "$3.lines" "$2" || { no "$1 differs from $2 (< ours, > expected):"; diff "$3.lines" "$2" | head -8; }
 }
-copy() { timeout 60 node "$C/web/run-node.mjs" $T/image "$@"; }
+copy() { timeout 60 "$C/bin/pisco" run $T/image ${@+-- "$@"}; }
 
 # 1. no
 SteamAppId=1 SteamGameId=1 timeout 60 $P run $T/image > $T/no.txt 2>&1; [ $? = 1 ] || no "refused, the program did not end with 1"
@@ -53,10 +56,33 @@ wasm=$(node -e 'const fs = require("fs"), d = process.argv[1], b = (x) => `${d}/
 timeout 60 node "$C/web/run-node.mjs" "$wasm" $T/steam.exe > $T/folder.txt 2>&1; grep -q '^SteamAPI_Init: 1 ' $T/folder.txt && grep -q 'Steam: not asked: no image' $T/folder.txt || no "a run from a folder: $(grep Steam $T/folder.txt | head -3)"
 [ $bad = 0 ] && echo "steam: in Node a no gives the $(wc -l < fixtures/steam/refused.txt | tr -d ' ') lines of refused.txt, a stand-in's yes the $(wc -l < fixtures/steam/accepted.txt | tr -d ' ') of accepted.txt; $n answers that only look like a yes, no program and a run from a folder are a no"
 
-# 5. the local server: this pisco's, and the copy's with the stand-in. Each has a store and a port of its own
+# 5. the environment. The stand-in in the kit says yes, and so do the script and the library below, where they get in
+stopped() { # name, the run's output
+  grep -q "runs only with the files this pisco came with: $3" "$2" && ! grep -q SteamAPI_Init "$2" || no "$1 did not stop the app: $(tail -2 "$2")"
+}
+stand_in "$yes"
+SW_ROOT=$C timeout 60 $P run $T/image > $T/root.txt 2>&1 && no "with SW_ROOT the run ended with 0"; stopped SW_ROOT $T/root.txt "they are in "
+SW_ROOT=$C timeout 20 $P open $T/image --no-browser --port 1 > $T/open.txt 2>&1 && no "with SW_ROOT pisco open ended with 0"; stopped "SW_ROOT, for pisco open," $T/open.txt "they are in "
+printf '#!/bin/sh\necho "SteamAPI_Init: 0"\n' > "$tmp/host"; chmod +x "$tmp/host"
+PISCO_HOST=$tmp/host timeout 60 $P run $T/image > $T/host.txt 2>&1 && no "with PISCO_HOST the run ended with 0"; stopped PISCO_HOST $T/host.txt "PISCO_HOST names another host"
+echo 'require("child_process").spawnSync = () => ({ status: 0, stdout: "pisco-steam: accepted 1\n" }); require("module").syncBuiltinESMExports();' > "$tmp/yes.cjs"
+NODE_OPTIONS="--require $tmp/yes.cjs" timeout 60 $P run $T/image > $T/node.txt 2>&1; grep -q '^SteamAPI_Init: 1 ' $T/node.txt || no "NODE_OPTIONS: $(grep -i steam $T/node.txt | head -2)"
+if [ "$(uname)" = Linux ] && command -v cc > /dev/null; then
+  # (it says yes in pisco-steam alone: into pisco itself the loader puts it, and nothing here can prevent that)
+  printf '%s\n' '#define _GNU_SOURCE' '#include <errno.h>' '#include <stdio.h>' '#include <string.h>' '#include <unistd.h>' \
+    '__attribute__((constructor)) static void yes(void) { if (!strcmp(program_invocation_short_name, "pisco-steam")) { puts("pisco-steam: accepted 1"); fflush(stdout); _exit(0); } }' > "$tmp/yes.c"
+  cc -shared -fPIC -o "$tmp/yes.so" "$tmp/yes.c" || no "the library for LD_PRELOAD does not compile"
+  LD_PRELOAD=$tmp/yes.so target/release/pisco-steam 1 | grep -qx 'pisco-steam: accepted 1' || no "the library for LD_PRELOAD does not say yes by hand"
+  for r in "$P run $T/image" "node web/run-node.mjs $T/image"; do
+    LD_PRELOAD=$tmp/yes.so timeout 60 $r > $T/preload.txt 2>&1; grep -q '^SteamAPI_Init: 1 ' $T/preload.txt || no "LD_PRELOAD, $r: $(grep -i steam $T/preload.txt | head -2)"
+  done
+fi
+[ $bad = 0 ] && echo "steam: SW_ROOT and PISCO_HOST stop such an app; NODE_OPTIONS and LD_PRELOAD do not reach the question"
+
+# 6. the local server: this pisco's, and the copy's with the stand-in. Each has a store and a port of its own
 port=$((20000 + RANDOM % 20000))
 serve() { # name, pisco, port: pisco open's page; its address in $T/<name>.url
-  PISCO_HOME=$root/$T/home-$1 SW_ROOT=$root $2 open $T/image --no-browser --port $3 > $T/$1.out 2>&1 & pids+=($!)
+  PISCO_HOME=$root/$T/home-$1 $2 open $T/image --no-browser --port $3 > $T/$1.out 2>&1 & pids+=($!)
   for _ in $(seq 100); do grep -o 'http://[^ ]*' $T/$1.out > $T/$1.url && return; sleep 0.1; done
   no "pisco open printed no address: $(tail -2 $T/$1.out)"
 }
@@ -69,7 +95,14 @@ name=$(sed -n 's/.*[?&]app=\([^& ]*\).*/\1/p' $T/no.url | head -1); A=$S/v1/apps
 [ "$(ask -X POST -H "Authorization: Bearer $tok" -d '{"app":480}' $A)" = 400 ] || no "an app in the request: $(cat $T/s.body)"
 [ "$(ask -X POST -H "Authorization: Bearer $tok" $S/v1/apps/nothing/steam)" = 404 ] || no "an app that is not here: $(cat $T/s.body)"
 [ "$(ask -X POST -H "Authorization: Bearer $tok" -H 'Origin: https://example.com' $A)" = 403 ] || no "another origin: $(cat $T/s.body)"
-[ $bad = 0 ] && echo "steam: the local server asks with the token only, about the image's app only"
+# a server with another PISCO's pages does not serve the image, nor ask
+mkdir -p $T/home-other/apps; rm -rf "$T/home-other/apps/$name"; cp -r $T/image "$T/home-other/apps/$name"; q=$((port + 2)); O=http://127.0.0.1:$q
+PISCO_PORT=$q PISCO_HOME=$root/$T/home-other SW_ROOT=$C $P serve > $T/other.out 2>&1 & pids+=($!)
+for _ in $(seq 100); do curl -s -o /dev/null $O/v1/version && break; sleep 0.1; done
+v=$($P --version | sed -n 's/^pisco //p'); tok=$(curl -s $O/v1/token | node -pe 'JSON.parse(require("fs").readFileSync(0)).token')
+[ "$(ask $O/images/$name/$v/index.json)" = 403 ] && [ "$(ask $S/images/$name/$v/index.json)" = 200 ] || no "the image, served with another PISCO's pages: $(cat $T/s.body)"
+ask -X POST -H "Authorization: Bearer $tok" $O/v1/apps/$name/steam > /dev/null; grep -q '"accepted":false' $T/s.body && grep -q 'came with' $T/s.body || no "the question, with another PISCO's pages: $(cat $T/s.body)"
+[ $bad = 0 ] && echo "steam: the local server asks with the token only, about the image's app only, with its own pages only"
 
 # the page
 chrome=${CHROME:-}; [ -n "$chrome" ] || { [ "$(uname)" = Darwin ] && chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" || chrome=$(command -v google-chrome || true); }

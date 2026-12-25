@@ -108,7 +108,9 @@ when the account may not play the app.
 - `accepted` is true only when `pisco-steam` ended with code 0 and its last line is `pisco-steam: accepted <app>`. It
   prints that when the client gave it a user and says it took the program for that app. Otherwise `accepted` is false,
   and `why` says what is known.
-- It ends itself after 15 s, and the server ends it after 20.
+- It ends itself after 15 s, and the server ends it after 20. It is asked one question at a time.
+- App 480, Valve's example, is always a no: every account has it.
+- A server whose pages are not those its `pisco` came with (`SW_ROOT`) answers no, and does not serve the image (`403`).
 - Nothing is kept, and the request names no app: a request with a body is refused (`400`).
 - It never starts Steam, reads no login or cookie, and prints nothing of the account. Steam's own library talks to
   Steam's own client on the computer; PISCO sends nothing to Steam's servers.

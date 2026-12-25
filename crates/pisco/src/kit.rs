@@ -25,13 +25,37 @@ fn is_kit(root: &Path) -> bool { root.join("kit.json").is_file() && root.join("b
 /// is in, or $PISCO_HOME/kit/<version>. When there is none, the last (which `require` says is missing)
 pub fn root() -> PathBuf {
     if let Ok(r) = std::env::var("SW_ROOT") { return r.into(); }
-    let exe = std::env::current_exe().ok().and_then(|e| e.canonicalize().ok());
-    let checkout = |s: Option<PathBuf>| s.and_then(|s| s.ancestors().find(|a| is_checkout(a)).map(Path::to_path_buf));
-    if let Some(r) = checkout(exe.clone()) { return r; }
     // a kit's own program uses its kit, wherever it is run; another (a copy) the checkout it is run in, if any
-    if let Some(k) = exe.as_ref().and_then(|e| e.parent()?.parent().map(Path::to_path_buf)).filter(|k| is_kit(k) && info(k).is_ok_and(|i| i.version == VERSION)) { return k; }
-    if let Some(r) = checkout(std::env::current_dir().ok()) { return r; }
+    if let Some(r) = own_root() { return r; }
+    if let Some(r) = std::env::current_dir().ok().and_then(|d| d.ancestors().find(|a| is_checkout(a)).map(Path::to_path_buf)) { return r; }
     store::home().join("kit").join(VERSION)
+}
+/// The files this program came with, by its own place alone: the checkout around it, or the kit it is in
+fn own_root() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
+    if let Some(r) = exe.ancestors().find(|a| is_checkout(a)) { return Some(r.to_path_buf()); }
+    exe.parent()?.parent().filter(|k| is_kit(k) && info(k).is_ok_and(|i| i.version == VERSION)).map(Path::to_path_buf)
+}
+/// Whether an image's app asks Steam at its start (docs/spec/host.md#steam)
+pub fn asks_steam(config: &serde_json::Value) -> bool { !config["run"]["steam_app"].is_null() }
+/// Such an app runs with the hosts and pages this program came with, and no others: it is they who tell the app what
+/// Steam said. So the files SW_ROOT or the current folder names, and a host PISCO_HOST names, do not run it
+pub fn only_own(root: &Path) -> R<()> {
+    let real = |p: &Path| p.canonicalize().ok();
+    let refuse = |what: &str| Err(format!("this app asks Steam at its start, so it runs only with the files this pisco came with: {what}"));
+    let Some(own) = own_root() else { return refuse("this program is in no checkout and no kit (run the one packaging/install.sh installs)") };
+    if real(&own) != real(root) { return refuse(&format!("they are in {}, not in {} (SW_ROOT)", own.display(), root.display())); }
+    match std::env::var_os("PISCO_HOST").filter(|v| !v.is_empty() && v != "node") {
+        Some(h) if real(Path::new(&h)).is_none() || real(Path::new(&h)) != real(&own.join(HOST)) => refuse(&format!("PISCO_HOST names another host, {}", Path::new(&h).display())),
+        _ => Ok(()),
+    }
+}
+/// And without the variables that put code into another program: the loader's, Node's and Bun's (BUN_BE_BUN is host()'s own)
+pub fn plain(cmd: &mut Command) {
+    for (k, _) in std::env::vars_os() {
+        let n = k.to_string_lossy();
+        if n != "BUN_BE_BUN" && ["LD_", "DYLD_", "NODE_", "BUN_"].iter().any(|p| n.starts_with(p)) { cmd.env_remove(&k); }
+    }
 }
 /// What a command that builds or runs needs: a checkout or a kit at `root`
 pub fn require(root: &Path) -> R<()> {

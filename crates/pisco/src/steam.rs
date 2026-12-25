@@ -19,12 +19,17 @@ pub fn helper() -> Option<PathBuf> {
     Some(std::fs::canonicalize(&me).unwrap_or(me).with_file_name("pisco-steam")).filter(|p| p.is_file())
 }
 /// Whether the Steam client on this computer accepts the account signed in to it for `app`; Err says why not. Asked
-/// anew each time, nothing kept. Whatever is not exactly a yes is a no
-pub fn accepted(app: u32) -> R<()> { ask(&helper().ok_or("this pisco has no pisco-steam beside it (cargo build --release -p pisco makes both)")?, app, ANSWER_WITHIN) }
+/// anew each time, nothing kept. Whatever is not exactly a yes is a no. One question at a time
+pub fn accepted(app: u32) -> R<()> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    ask(&helper().ok_or("this pisco has no pisco-steam beside it (cargo build --release -p pisco makes both)")?, app, ANSWER_WITHIN)
+}
 #[allow(clippy::disallowed_methods)] // (a program of this computer: under WASI helper() finds none)
 fn ask(helper: &Path, app: u32, within: std::time::Duration) -> R<()> {
     use std::process::{Command, Stdio};
-    let mut child = Command::new(helper).arg(app.to_string()).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("{}: {e}", helper.display()))?;
+    // (an empty environment: what it needs it finds out itself, and nothing of the caller's reaches it, LD_PRELOAD included)
+    let mut child = Command::new(helper).arg(app.to_string()).env_clear().stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| format!("{}: {e}", helper.display()))?;
     let mut pipe = child.stdout.take().ok_or("pisco-steam: no output")?;
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || { let mut s = Vec::new(); let _ = std::io::Read::read_to_end(&mut pipe, &mut s); let _ = tx.send(s); });

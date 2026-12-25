@@ -8,7 +8,9 @@
 //   - "accepted" is printed only when Steam gave a user and says it took this program for that app;
 //   - everything else (no Steam, not running, nobody signed in, refused, an interface missing, a crash, a time-out) is a no;
 //   - nothing is kept, so the next start asks again; and nothing sets the answer: no option, no variable, no file. The
-//     library is looked for in the home folder the system gives the user, not in $HOME, and no other can be named.
+//     library is looked for in the home folder the system gives the user, not in $HOME, and no other can be named;
+//   - an app every account has (480, Valve's example) is a no: a yes to it says nothing of any game.
+// Its callers start it with an empty environment, so that no variable of theirs (LD_PRELOAD) puts code into it.
 // It reads no password, cookie or file of Steam's, never starts Steam, and prints no account name or id.
 //
 // It is a program of its own, not a part of pisco: Steam ties an app to a process, so each question needs its own; and
@@ -67,8 +69,11 @@ mod steam {
     /// C++ ABI of Linux and macOS has it. The places are those of Valve's public Steamworks headers
     unsafe fn method(o: Obj, slot: usize) -> *const c_void { *(*(o as *const *const *const c_void)).add(slot) }
 
+    /// Spacewar, the example of Valve's Steamworks: in every account's library
+    const EVERYONES: u32 = 480;
     /// Asks. Called once in a process
     pub fn ask(home: &Path, lib: &Path, app: u32) -> Result<(), No> {
+        if app == EVERYONES { return unasked("app 480 is Valve's example, which every account has: it is no game's own"); }
         // Steam's library reads which app this is from its environment, as Steam's launcher gives it. Nothing of another
         // game's start is left there, and no steam_appid.txt of the folder this was started in is found
         for (k, _) in std::env::vars_os() { if k.as_bytes().starts_with(b"Steam") { std::env::remove_var(k); } }
@@ -83,14 +88,18 @@ mod steam {
             // no answer in 15 seconds ends the process (SIGALRM); 1 in the tests
             libc::alarm(if cfg!(test) { 1 } else { 15 });
             let so = libc::dlopen(path.as_ptr(), libc::RTLD_NOW);
-            if so.is_null() { let e = libc::dlerror(); return unasked(format!("Steam's client library does not load: {}", if e.is_null() { "?".into() } else { CStr::from_ptr(e).to_string_lossy() })); }
+            if so.is_null() {
+                // (the loader's words have the home folder in them: for a person who runs this by hand, not in the answer)
+                let e = libc::dlerror(); if !e.is_null() { eprintln!("pisco-steam: {}", CStr::from_ptr(e).to_string_lossy()); }
+                return unasked("Steam's client library does not load");
+            }
             let make = libc::dlsym(so, c"CreateInterface".as_ptr());
             if make.is_null() { return unasked("Steam's client library has no CreateInterface"); }
             let make: extern "C" fn(*const c_char, *mut c_int) -> Obj = std::mem::transmute(make);
             let client = make(c"SteamClient021".as_ptr(), std::ptr::null_mut());
             if client.is_null() { return unasked("this Steam has no interface SteamClient021"); }
             let create_pipe: extern "C" fn(Obj) -> i32 = std::mem::transmute(method(client, 0));
-            let release_pipe: extern "C" fn(Obj, i32) -> bool = std::mem::transmute(method(client, 1));
+            let release_pipe: extern "C" fn(Obj, i32) -> u8 = std::mem::transmute(method(client, 1));
             let connect: extern "C" fn(Obj, i32) -> i32 = std::mem::transmute(method(client, 2));
             let release_user: extern "C" fn(Obj, i32, i32) = std::mem::transmute(method(client, 4));
             let utils_of: extern "C" fn(Obj, i32, *const c_char) -> Obj = std::mem::transmute(method(client, 9));
@@ -133,7 +142,7 @@ mod tests {
         assert!(Command::new("cc").args(["-shared", "-fPIC", "-o"]).arg(&lib).arg(c).status().unwrap().success());
         // what the client is like, the app, the answer (None: the process ended without one)
         let refused = format!("{:?}", Err::<(), _>(No::Refused));
-        for (mode, app, want) in [("signed-in", 1, Some("Ok(())")), ("signed-in", 2, Some(refused.as_str())), ("signed-out", 1, Some(refused.as_str())), ("not-running", 1, Some("Steam is not running")),
+        for (mode, app, want) in [("signed-in", 1, Some("Ok(())")), ("signed-in", 480, Some("every account has")), ("signed-in", 2, Some(refused.as_str())), ("signed-out", 1, Some(refused.as_str())), ("not-running", 1, Some("Steam is not running")),
             ("other-app", 1, Some("Steam took this for app 2")), ("no-utils", 1, Some("Steam took this for app 0")), ("old", 1, Some("no interface SteamClient021")), ("crash", 1, None), ("hang", 1, None)] {
             // (a game's start leaves its app's id: it must not be asked about instead)
             let o = Command::new(std::env::current_exe().unwrap()).args(["--ignored", "--exact", "tests::one_question", "--nocapture"])

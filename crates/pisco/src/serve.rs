@@ -265,7 +265,7 @@ impl Server {
                 match config.as_ref().map(|c| c["run"]["steam_app"].as_u64().and_then(|a| u32::try_from(a).ok())) {
                     None => error(w, 404, &format!("{name}: not installed"))?,
                     Some(None) => error(w, 404, &format!("{name}: it does not ask Steam (no run.steam_app in its config)"))?,
-                    Some(Some(app)) => { let r = crate::steam::accepted(app); send_json(w, 200, &json!({ "app": app, "accepted": r.is_ok(), "why": r.err() }))? }
+                    Some(Some(app)) => { let r = kit::only_own(&self.root).and_then(|()| crate::steam::accepted(app)); send_json(w, 200, &json!({ "app": app, "accepted": r.is_ok(), "why": r.err() }))? }
                 }
             }
             ("GET", ["space"]) => send_json(w, 200, &space(&self.root))?,
@@ -672,6 +672,8 @@ impl Server {
             ["images", app, iv, rest @ ..] => {
                 let Some(dir) = self.image_of(app).filter(|_| *iv == v) else { error(w, 404, &format!("no image of {app} for pisco {iv} here (pisco {v}; pisco list)"))?; return Ok(true) };
                 let img = match oci::open(&dir) { Ok(i) => i, Err(e) => { error(w, 500, &e)?; return Ok(true) } };
+                // (an app that asks Steam: not with another PISCO's page, which would tell it what Steam said)
+                if let Err(e) = if kit::asks_steam(&img.config) { kit::only_own(&self.root) } else { Ok(()) } { error(w, 403, &format!("{app}: {e}"))?; return Ok(true); }
                 if img.config["abi"] != oci::ABI { error(w, 404, &format!("{app}: built for the host interface {}, and this page is for {}", img.config["abi"], oci::ABI))?; return Ok(true); }
                 match rest {
                     ["index.json"] => match std::fs::read(dir.join("index.json")) { Ok(b) => self.document(req, w, "index.json", b)?, Err(e) => error(w, 500, &e.to_string())? },
