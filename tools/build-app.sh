@@ -99,8 +99,13 @@ fi
 if [ "$OS" = dos ]; then LAYOUT="-z,stack-size=8388608,--no-stack-first,--global-base=$(( (IMAGE_HIGH + 0xFFFFF) & ~0xFFFFF ))"; fi
 # the high heap: the runtime's data at 4 GiB, its heap after it; the images in the gap below, as a 32-bit app's
 if [ -n "${HIGH_HEAP:-}" ]; then LAYOUT="--stack-first,-z,stack-size=8388608,--global-base=4294967296"; INITIAL_MEMORY=4362076160; fi   # (4 GiB + 64 MiB)
-# lifted code: freestanding, no libc. Compiled again when the C or a header it reads (rt/cpu.h, rt/avx.h, rt/modules.h) is newer than its object
-for f in "$out"/app*.c; do [ "$f.o" -nt "$f" ] && [ "$f.o" -nt "$root/rt/cpu.h" ] && [ "$f.o" -nt "$root/rt/avx.h" ] && [ "$f.o" -nt "$root/rt/modules.h" ] || echo "$f"; done | xargs -r -P "$JOBS" -I{} sh -c '"$0"/clang $1 -ffreestanding -c "{}" -o "{}.o"' "$W" "$CF"
+# lifted code: freestanding, no libc. An object stays when what it was made from is the same: the C, the headers it reads
+# (rt/cpu.h, rt/avx.h, rt/modules.h), the compiler and its flags, whose sum is kept beside it (.key). By dates, other flags
+# made nothing anew, and the C (2 GB of a large app's) could not be deleted between two builds
+MADE=$({ cat "$root/rt/cpu.h" "$root/rt/avx.h" "$root/rt/modules.h"; "$W/clang" --version; echo "$CF"; } | shasum | cut -c1-40)
+ls "$out"/app*.c | xargs -r -P "$JOBS" -n 1 sh -c 'k="$2 $(shasum < "$3" | cut -c1-40)"
+  [ -f "$3.o" ] && [ "$(cat "$3.key" 2>/dev/null)" = "$k" ] && exit 0
+  rm -f "$3.key"; "$0"/clang $1 -ffreestanding -c "$3" -o "$3.o" && echo "$k" > "$3.key"' "$W" "$CF" "$MADE"
 # XMA2 / Opus decoding: FFmpeg's decoders when tools/build-ffmpeg-audio.sh has built them (else silent voices)
 FF="$root/out/ffmpeg"; AUDIO_LIBS=""
 if [ -f "$FF/lib/libavcodec.a" ]; then AUDIO_LIBS="$FF/lib/libavcodec.a $FF/lib/libswresample.a $FF/lib/libavutil.a -lm"; fi
