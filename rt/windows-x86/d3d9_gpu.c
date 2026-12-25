@@ -1112,4 +1112,4 @@ void d3d9_gpu_stats(void) {
     rt_log("Direct3D 9: %u of the record's %u pipelines made ahead, %u then drawn with; %u drawn with that it does not have", made, warm.pipe_count, hit, fresh);
   }
 }
-void d3d9_gpu_finish(void) { const char *e = getenv("SW_D3D9_PIPELINES"); if (e && *e == '1') record_print(); rt_gpu_drain(); }
+void d3d9_gpu_finish(void) { const char *e = getenv("SW_D3D9_PIPELINES"); if (e && *e == '1') record_print(); rt_gpu_finish(); }

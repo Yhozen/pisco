@@ -427,6 +427,10 @@ int main(int argc, char **argv) {
   ID3D11Texture2D *back; ID3D11RenderTargetView *back_rtv;
   check(IDXGISwapChain1_GetBuffer(swap, 0, &IID_ID3D11Texture2D, (void **)&back), "GetBuffer");
   check(ID3D11Device_CreateRenderTargetView(dev, (ID3D11Resource *)back, 0, &back_rtv), "CreateRenderTargetView (the back buffer)");
+  if (argc > 1 && !strcmp(argv[1], "--leave")) {   // two frames, and the process ends at once: both are shown where there is a GPU, and it ends where there is none
+    static const float red[4] = {1, 0, 0, 1}; for (int i = 0; i < 2; i++) { ID3D11DeviceContext_ClearRenderTargetView(ctx, back_rtv, red); check(IDXGISwapChain1_Present(swap, 0, 0), "Present"); }
+    printf("draws: left after 2 frames\n"); fflush(stdout); ExitProcess(0);
+  }
 
   // ---- what every part draws with ----
   ID3D11VertexShader *vs = make_vs(); ID3D11InputLayout *layout;

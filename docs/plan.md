@@ -1,7 +1,7 @@
 # The plan (2026-11-27)
 
 PISCO (PISCO Imitates Systems, Compiles Originals) runs x86 apps in WebAssembly. It is four kinds of parts (the
-other runtimes, Linux x64, PS5, DOS, the Ataris and React Native, do not fit the drawing):
+other runtimes, Linux x64, PS5, DOS, the Ataris, React Native and .NET Framework, do not fit the drawing):
 
 ```
 PISCO     recompiler (crates/lifter)  ·  packages (pisco: recipe FROM a base -> app image)  ·  hosts (browser, Node)
@@ -33,6 +33,7 @@ packages  Doom as a console app, XCL's   Stockfish, SimpleTriangleDesktop,      
 | PS5 | `base/ps5:1` | `rt/ps5/` | the raymarching tech demo v1.4 (CPU-drawn, AVX2 and FMA): its three scenes, pad and music ([ps5.md](ps5.md)) | more system functions, a GPU (AGC) app | PS5 homebrew |
 | DOS | `base/dos:1` | `rt/dos/` | Daggerfall into Privateer's Hold, with digital effects and FM music ([daggerfall.md](daggerfall.md)) | saving and loading in the page | 32-bit DOS extender apps |
 | React Native (experimental) | `base/react-native:1` | `rt/react-native/` | the Expo counter: an Android build's Hermes bytecode on Hermes for WebAssembly, with React Native's native side ours (Fabric's tree, Yoga, the touches), in Node and the page ([react-native.md](react-native.md)) | images, `ScrollView`, `TextInput`, more of Expo's modules | React Native apps without native code of their own |
+| .NET Framework (experimental) | `base/dotnet:1` | `rt/dotnet/` | Hammerwatch's menus and first floor: IL on Mono's interpreter (Microsoft's build for WASI) with .NET 8's libraries, its SDL2, OpenGL and FMOD 5 ours ([dotnet.md](dotnet.md)) | Mono's ahead-of-time compiler ([hammerwatch.md](hammerwatch.md#next)) | .NET Framework games of the early 2010s |
 
 A new runtime is a new folder and a new base; a new app of an existing runtime is a recipe.
 
@@ -94,6 +95,8 @@ A new runtime is a new folder and a new base; a new app of an existing runtime i
 | C3 | the catalogue's format written down (`index.json` schema 1 and a JSON Schema, [spec/catalogue.md](spec/catalogue.md)), and what a store needs added: a listing beside each recipe for a person (`listing.toml`, all 18; three apps with no recipe yet), `needs_gpu` and the level apart (derived), what a click fetches, the first picture's time, a poster and a recording (measured by `tools/publish.sh` per release); its home moved to `https://pisco.rccpr.tech/catalogue/`, GitHub Pages' frozen for 0.2.x | done, unpublished: the first measurements come with the next release |
 | V0, E0 | Montezuma's Revenge, the first apps that are not x86: censuses, oracles (Stella, atari800) and recipes for the Atari 2600's and the Atari 800XL's versions | under way: the 2600's done but for its sound against Stella's; the 800XL's census says the runtime can be its OS, its oracle is not settled ([montezumas-revenge.md](montezumas-revenge.md#milestones)) |
 | V1 | a 6502 in the lifter, shared by both: cycles counted, banks, indirect jumps, interrupts | under way ([montezumas-revenge.md](montezumas-revenge.md#milestones)) |
+| NF0 | .NET Framework apps: the runtime (`base/dotnet:1`), its own test program, and Hammerwatch through its first floor | done, unreleased ([dotnet.md](dotnet.md), [hammerwatch.md](hammerwatch.md)) |
+| NF1 | Hammerwatch played by hand on a real GPU; Mono's ahead-of-time compiler for its load and its frames | next ([hammerwatch.md](hammerwatch.md#next)) |
 | V2 to V6 | an eighth runtime, the Atari 2600 (`rt/atari-2600`, `base/atari-2600`): the RAM as Stella's, the TIA's pixels and sound, the joystick, an image, played by hand | under way: Montezuma plays in Node and Chrome, its RAM and picture Stella's at every frame, its session through `pisco run` (`tests/run.sh montezuma2600`; [montezumas-revenge.md](montezumas-revenge.md#progress)) |
 | E2 to E6 | a ninth runtime, the Atari 800XL (`rt/atari-800xl`, `base/atari-800xl`): the OS's work done by the runtime, ANTIC, GTIA, POKEY, an image, played by hand | under way: Montezuma starts and draws in Node and Chrome, not checked against an oracle yet ([montezumas-revenge.md](montezumas-revenge.md#milestones)) |
 | C0, C2 | the site on Cloudflare ([cloud/](../cloud/README.md), a pnpm workspace of its own): one Worker at pisco.rccpr.tech serving the pages and an R2 bucket's `/images/`, `/files/`, `/play/`, `/media/`, cross-origin isolated, with ranges and gzip copies (C0); apps that run from a link, the catalogue's page at `/` (C2) | done, deployed: the site moved from its placeholder to pisco.rccpr.tech on 2026-12-04, and a merge to `main` deploys it ([cloud/README.md](../cloud/README.md#deploying)); C2 was checked locally first (Doom and fastfetch from the Worker in miniflare, in headless Chrome: Doom's click 11.6 MB sent of 31.3 MB read) |

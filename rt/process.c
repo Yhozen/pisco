@@ -508,20 +508,18 @@ static void vc_thread_end(int self) {
 // ---- handles and waits ----
 pthread_mutex_t rt_wait_lock = PTHREAD_MUTEX_INITIALIZER;
 pthread_cond_t rt_wait_cond = PTHREAD_COND_INITIALIZER;
-static Object *handles[65536];
+static Object *handles[HANDLE_PLACES];
 Object *rt_object_new(int type) { Object *o = calloc(1, sizeof *o); o->type = type; o->refs = 0; o->fd = -1; return o; }
 u64 rt_handle_new(Object *o) {
   pthread_mutex_lock(&rt_wait_lock);
-  for (unsigned i = 1; i < 65536; i++) if (!handles[i]) { handles[i] = o; o->refs++; pthread_mutex_unlock(&rt_wait_lock); return 0x1000 + 4ull * i; }
+  for (unsigned i = 1; i < HANDLE_PLACES; i++) if (!handles[i]) { handles[i] = o; o->refs++; pthread_mutex_unlock(&rt_wait_lock); return 0x1000 + 4ull * i; }
   pthread_mutex_unlock(&rt_wait_lock);
   rt_fatal("out of handles");
 }
 Object *rt_handle_get(u64 h) {
-  if (h < 0x1000 || ((h - 0x1000) & 3)) return 0;
-  u64 i = (h - 0x1000) / 4;
-  return i < 65536 ? handles[i] : 0;
+  return rt_handle_never(h) ? 0 : handles[(h - 0x1000) / 4];
 }
-u32 rt_handle_count(void) { u32 n = 0; pthread_mutex_lock(&rt_wait_lock); for (unsigned i = 1; i < 65536; i++) n += handles[i] != 0; pthread_mutex_unlock(&rt_wait_lock); return n; }   // the open ones (GetProcessHandleCount)
+u32 rt_handle_count(void) { u32 n = 0; pthread_mutex_lock(&rt_wait_lock); for (unsigned i = 1; i < HANDLE_PLACES; i++) n += handles[i] != 0; pthread_mutex_unlock(&rt_wait_lock); return n; }   // the open ones (GetProcessHandleCount)
 // rt/windows/ioport.c, in the bases that have completion ports (rt_wait_lock held)
 __attribute__((weak)) void rt_port_closed(Object *port);
 __attribute__((weak)) void rt_port_file_closed(Object *file);
@@ -534,7 +532,7 @@ void rt_handle_close(u64 h) {
   if (h < 0x1000) return;
   pthread_mutex_lock(&rt_wait_lock);
   u64 i = (h - 0x1000) / 4;
-  if (i < 65536 && handles[i]) { Object *o = handles[i]; handles[i] = 0; object_drop(o); }
+  if (i < HANDLE_PLACES && handles[i]) { Object *o = handles[i]; handles[i] = 0; object_drop(o); }
   pthread_mutex_unlock(&rt_wait_lock);
 }
 // a handle's object, held for a call that may wait (a read): it lives until rt_object_release though another thread
@@ -633,6 +631,8 @@ u32 rt_wait(Cpu *c, u32 n, const u64 *hs, int all, u32 ms) {
   Thread *me = THREAD(c);
   Object *os[64];
   if (n == 0 || n > 64) return 0xFFFFFFFF;
+  // before the clock and the lock, which every signal and every other wait needs: Rise of the Tomb Raider polls on no handle
+  for (u32 i = 0; i < n; i++) if (hs[i] != PSEUDO_THREAD && rt_handle_never(hs[i])) { SET_LAST_ERROR(6); return 0xFFFFFFFF; }
   struct timespec until; int timed = ms != 0xFFFFFFFF, virt = rt_clock_virtual();
   u64 wake = CLOCK_NEVER; int clock_timed = timed && ms && rt_clock_threads();
   if (clock_timed) wake = rt_clock_virtual_us() + 1000ull * ms;

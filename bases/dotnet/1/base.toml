@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# base/dotnet:1, what a .NET Framework app is built FROM (docs/dotnet.md): no machine and nothing lifted. The app is its
+# assemblies, of IL alone; Mono's interpreter, as Microsoft builds it for WASI, runs them on .NET 8's libraries, which
+# are in this base's layer (C:\dotnet). What they P/Invoke is rt/dotnet: .NET's own native library on the runtime's
+# files and clock, SDL2, OpenGL on the GPU ring, FMOD 5 on the mixer. The module is the same for every app of the base.
+name = "base/dotnet"
+version = 1
+platform = "dotnet"
+stability = "experimental"
+architecture = "wasm"   # as OCI names it: the app's code is no machine's
+os = "dotnet"
+
+[files]
+dirs = ["dotnet"]
+
+[impl]
+sources = ["rt/builtins.c", "rt/core.c", "rt/clock.c", "rt/gpu_ring.c", "rt/vfs.c", "rt/input.c", "rt/mixer.c", "rt/dotnet/*.c", "rt/windows-x86/audio_decode.c"]
+opt = "-O2"

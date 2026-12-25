@@ -73,6 +73,8 @@ static void blits(void) {
   say("cpu: blit: keyed %04x %04x", get(back, 200, 120), get(back, 203, 123));
   RECT key_to = {240, 120, 248, 128}; IDirectDrawSurface4 *none = surface(DDSCAPS_OFFSCREENPLAIN | DDSCAPS_SYSTEMMEMORY, 8, 8, 0); say("cpu: blit: a key that was not set 0x%08lx", (unsigned long)IDirectDrawSurface4_Blt(back, &key_to, none, 0, DDBLT_WAIT | DDBLT_KEYSRC, 0)); IDirectDrawSurface4_Release(none);
   RECT to = {300, 100, 316, 116}; DO(IDirectDrawSurface4_Blt(back, &to, s, 0, DDBLT_WAIT, 0)); say("cpu: blit: stretched %04x %04x %04x", get(back, 303, 103), get(back, 304, 104), get(back, 312, 112));
+  DDPIXELFORMAT dxt; memset(&dxt, 0, sizeof dxt); dxt.dwSize = sizeof dxt; dxt.dwFlags = DDPF_FOURCC; dxt.dwFourCC = 0x31545844; dxt.dwRGBBitCount = 16; IDirectDrawSurface4 *small = surface(DDSCAPS_TEXTURE | DDSCAPS_SYSTEMMEMORY, 64, 64, &dxt);
+  DDBLTFX fx; memset(&fx, 0, sizeof fx); fx.dwSize = sizeof fx; fx.dwFillColor = 0x5A5A5A; say("cpu: blit: a colour fill of a compressed surface 0x%08lx", (unsigned long)IDirectDrawSurface4_Blt(small, 0, 0, 0, DDBLT_COLORFILL | DDBLT_WAIT, &fx)); IDirectDrawSurface4_Release(small);
   say("cpu: blit: past the edge 0x%08lx", (unsigned long)IDirectDrawSurface4_BltFast(back, 636, 100, s, 0, DDBLTFAST_WAIT));
   IDirectDrawSurface4_Release(s);
 }
@@ -129,6 +131,17 @@ static void scene(void) {
   say("gpu: fog: a vertex of factor 0 %04x, of factor 1 %04x", get(back, 405, 15), get(back, 425, 15));
   DO(IDirect3DDevice3_EndScene(dev)); DO(IDirectDrawSurface4_Flip(front, 0, DDFLIP_WAIT)); say("gpu: flip: the scene is on the front %04x, the back is what the front was %04x", get(front, 18, 12), get(back, 11, 11));
   DO(IDirect3DViewport3_Clear2(view, 1, &all, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xFFFF00FF, 1, 0)); say("gpu: flip: a clear goes to the new back buffer %04x, not the front %04x", get(back, 18, 12), get(front, 18, 12));
+  // all of a drawn surface written over with what it held before the draw, by a fill and by a copy: nothing drawn is left (the small
+  // quad after it makes the pixels come from the target)
+  IDirectDrawSurface4 *blue = surface(DDSCAPS_OFFSCREENPLAIN | DDSCAPS_SYSTEMMEMORY, 640, 480, 0); fill(blue, 0, 0x001F); WORD over[2];
+  for (int i = 0; i < 2; i++) {
+    for (int k = 0; k < 2; k++) {
+      if (i) DO(IDirectDrawSurface4_BltFast(back, 0, 0, blue, 0, DDBLTFAST_WAIT)); else fill(back, 0, 0x001F);
+      DO(IDirect3DDevice3_BeginScene(dev)); if (k) rect(50, 50, 5, 5, 0.5f, 0xFFFFFFFF); else rect(10, 10, 20, 20, 0.5f, 0xFFFF0000); fan(); DO(IDirect3DDevice3_EndScene(dev));
+    }
+    over[i] = get(back, 18, 12);
+  }
+  say("gpu: replaced: a fill over what was drawn %04x, a copy over it %04x, what was drawn after %04x", over[0], over[1], get(back, 52, 52)); IDirectDrawSurface4_Release(blue);
   // a part of the target, of the depth alone, and past the edge
   D3DRECT part = {{100}, {100}, {120}, {110}}, low = {{100}, {200}, {120}, {210}}, edge = {{630}, {470}, {700}, {500}}; DO(IDirect3DViewport3_Clear2(view, 1, &part, D3DCLEAR_TARGET, 0xFF00FF00, 1, 0)); DO(IDirect3DViewport3_Clear2(view, 1, &edge, D3DCLEAR_TARGET, 0xFF0000FF, 1, 0));
   DO(IDirect3DViewport3_Clear2(view, 1, &all, D3DCLEAR_ZBUFFER, 0, 0, 0)); DO(IDirect3DViewport3_Clear2(view, 1, &low, D3DCLEAR_ZBUFFER, 0, 1, 0));

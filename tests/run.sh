@@ -196,6 +196,7 @@
 #            which must end the app with the address it called
 #   memgrow  fixtures/memgrow (at 64 and 32 bits): eight threads take 4,000 blocks of the C heap; then four take 4,800
 #            blocks while four take 1,600 regions: no piece lies on another, every byte written is still there. Then
+#            regions of a few pages and larger ones over the same places, each zero to its last byte, and
 #            3,000 small regions, half of them let go and taken again: zero, side by side, in the places let go. Three
 #            runs each, and three at wasm64 where its C library is (docs/memory.md)
 #            Then fixtures/memgrow/note.c: a thread that is held while others add more memory than the reserve
@@ -291,8 +292,8 @@
 #   linux    fixtures/linux-hello, a Linux x86-64 program statically linked with musl (tools/setup-toolchain.sh musl;
 #            skipped without it): what it prints of its C library must be what it prints when run here, on Linux,
 #            and what it prints of the machine must be the machine rt/linux-x64/ describes (expected.txt). Then
-#            fixtures/linux-proc (fork, pipes, execve, a script, wait4, a longjmp across a fork; no process given more
-#            than 128 MiB) must print what it
+#            fixtures/linux-proc (fork, pipes, execve, a script, wait4, a longjmp across a fork, a fork with 40,000 blocks
+#            allocated; no process given more than the 64 MiB it starts with and its stack's 8) must print what it
 #            prints run here. Then fixtures/linux-files, as an image: two names that differ by case, links, a script
 #            without its executable bit, as on this machine
 #   neofetch neofetch (docs/neofetch.md), when tools/build-neofetch.sh has built its root into out/neofetch: its image
@@ -304,6 +305,17 @@
 #            built by `pisco build` (its config the spec's), run by `pisco run` in Node and its button tapped twice:
 #            three frames, the count 0, 1 and 2, each the picture recorded in recipes/expo-counter/traces/frames.txt
 #            (EXPO_RECORD=1 records them again); then in headless Chrome, clicked twice: its third frame, and its end
+#   dotnet   tests/dotnet.sh fixture: the .NET Framework runtime (docs/dotnet.md), when the .NET SDK's compiler is there
+#            (tools/setup-toolchain.sh dotnet): the generated table of natives is its sources', the
+#            shader translator alone gives WGSL that Chrome compiles, or refuses (tests/dotnet-glsl.c), then our own program,
+#            fixtures/dotnet-hello, compiled for .NET Framework 4, built by `pisco build` and run in Node and headless
+#            Chrome: its checks (files, XML, hashes, numbers, delegates, SDL2, OpenGL) are ok, what it wrote is
+#            what is kept, and its 30 frames in Chrome are the picture first recorded
+#   hammerwatch  tests/dotnet.sh game: Hammerwatch from its recipe (docs/hammerwatch.md), when the user's zip is there
+#            (HAMMERWATCH_ZIP, default ~/games/hammerwatch.zip): its session in Node, from the first start through the
+#            menus and the first floor of the castle to the pause menu, on the virtual clock: 1,046 frames, the draws
+#            at its 8 checkpoints those of recipes/hammerwatch/traces/first-floor.txt (HAMMERWATCH_RECORD=1 records
+#            them again). About a minute
 #   fastfetch  fastfetch as a Linux app (docs/fastfetch.md), when tools/build-fastfetch.sh has built it into
 #            out/fastfetch: lifted, run in Node in strict mode on the virtual clock with its logo left out and its
 #            output as for a pipe; what it prints must be recipes/fastfetch/traces/pipe.txt (FASTFETCH_RECORD=1
@@ -557,6 +569,7 @@
 #            SW_D3D11_STATS=1: expected-<program>.txt's lines, no write not reported, the buffers' guest memory and the
 #            GPU buffers the page would make at most 24 MiB each for cbs, offs and moves, 128 for dyn, 32 for stays,
 #            no wait for the GPU in a frame but for stays and clears
+#            (stays: at most 80 in its 4 frames, 279 when a buffer had two slots at most)
 #   d3d11cbsgfx  the same in headless Chrome (WebGPU): every cell of the frame read back right, its checksum; for offs
 #            the pipelines with a layout of their own, few bind groups, the draws left out. offs and moves again
 #            with --late: drawn while 16 lists' bytes are still to come home. Not a default step
@@ -898,7 +911,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard steps build layout gen pagebuild spec store steam bigapp bigfile servecache pagereads node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api desktop32 win32sdl win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput steer chromeends clockthreads threadsend waits slots regions ioport polls dos atari2600 atari800xl linux avx ffp glffp glarb opengl sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst oneprocessor vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx vulkan picture d3d9pixels ddraw belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard steps build layout gen pagebuild spec store steam bigapp bigfile servecache pagereads node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api desktop32 win32sdl win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput steer chromeends clockthreads threadsend waits slots regions ioport polls dos atari2600 atari800xl linux dotnet avx ffp glffp glarb opengl sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst oneprocessor vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx vulkan picture d3d9pixels ddraw belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -1270,10 +1283,11 @@ linux() {
   rm -f $p/memories.txt
   MEMORIES=$p/memories.txt SW_STRICT=1 SW_ROOT=$p/root SW_EXE=/bin/proc timeout 120 node --require ./tests/memories.cjs web/run-node.mjs $p/root/bin/proc.wasm $p/root/bin/proc /bin/script > $p/got.txt 2>&1
   cmp -s $p/got.txt $p/native.txt || { echo "linux-proc differs from its run on this machine (< ours, > native):"; diff $p/got.txt $p/native.txt | head -12; return 1; }
-  # a fork copies its process's memory whole, so what the runtime adds ahead of its use is paid for in each (docs/memory.md)
+  # a fork copies its process's memory whole, so what the runtime adds ahead of its use is paid for in each, and the page
+  # gives an ended process's memory only to one of just its size (docs/memory.md): all fit in 64 MiB and the stack's 8
   local copies most; copies=$(wc -l < $p/memories.txt); most=$(sort -n $p/memories.txt | tail -1)
-  [ "$copies" -ge 4 ] && [ "$most" -le 128 ] || { echo "linux-proc: $copies memories made, the largest of $most MiB; at least 4 expected, none above 128 MiB ($p/memories.txt)"; return 1; }
-  echo "linux-proc: $(wc -l < $p/native.txt) lines (fork, pipes, execve, a script, wait4, longjmp) equal its run on this machine; $copies memories, $most MiB at most"
+  [ "$copies" -ge 4 ] && [ "$most" = 72 ] || { echo "linux-proc: $copies memories made, the largest of $most MiB; at least 4 expected, the largest of 72 MiB ($p/memories.txt)"; return 1; }
+  echo "linux-proc: $(wc -l < $p/native.txt) lines (fork, pipes, execve, a script, wait4, longjmp, a fork with many blocks) equal its run on this machine; $copies memories, $most MiB at most"
   # a Linux drive (docs/spec/image.md#files): names by case, links, executable bits, in an image built by pisco
   local f=out/linux-files
   MUSL=$MUSL fixtures/linux-files/build.sh $f/root > /dev/null || { echo "linux-files: does not compile"; return 1; }
@@ -1602,6 +1616,8 @@ for s in ${*:-$default}; do case $s in
   expocounter) if [ ! -f out/expo-counter/root/assets/index.android.bundle ]; then echo "skip  expocounter: out/expo-counter/root is not built (tools/build-expo-counter.sh)"
           elif [ ! -f "${PISCO_HERMES:-${TOOLS:-$HOME/tools}/hermes-$(awk '$0 == "[hermes]" {on = 1} on && $1 == "version" {gsub(/"/, "", $3); print $3; exit}' packaging/toolchain.lock)}/lib/libhermesvmlean_a.a" ]; then echo "skip  expocounter: Hermes is not built (tools/setup-toolchain.sh hermes)"
           else LINES_SHOWN=4 step expocounter expocounter; fi ;;
+  dotnet) if can dotnet tests/dotnet.sh; then step dotnet tests/dotnet.sh fixture; fi ;;
+  hammerwatch) if [ -f "${HAMMERWATCH_ZIP:=$HOME/games/hammerwatch.zip}" ]; then export HAMMERWATCH_ZIP; step hammerwatch tests/dotnet.sh game; else echo "skip  hammerwatch: no zip of the game at HAMMERWATCH_ZIP=$HAMMERWATCH_ZIP"; fi ;;
   fastfetch) if [ -x out/fastfetch/fastfetch ]; then step fastfetch fastfetch; else echo "skip  fastfetch: out/fastfetch/fastfetch is not built (tools/build-fastfetch.sh)"; fi ;;
   saves)  if [ ! -f out/npm/node_modules/agentfs-sdk/dist/index_node.js ]; then echo "skip  saves: no AgentFS SDK in out/npm (tools/setup-agentfs.sh)"
           elif [ -d "${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}" ]; then LINES_SHOWN=2 step saves tests/saves.sh; else echo "skip  saves: no llvm-mingw for fixtures/saves (tools/setup-toolchain.sh mingw)"; fi ;;

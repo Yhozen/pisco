@@ -2053,9 +2053,12 @@ thread_local! {
     /// A DOS app's self-modifying code (dos.rs `patched`): the instruction being lifted has a displacement or an
     /// immediate the program writes over, (address, size) of each or 0; they are read from memory where it runs
     static PATCH: std::cell::Cell<[u64; 4]> = const { std::cell::Cell::new([0; 4]) };
+    /// the fields patched_field has given since the last instruction with one
+    static PATCH_READ: std::cell::RefCell<BTreeSet<u64>> = const { std::cell::RefCell::new(BTreeSet::new()) };
 }
 /// The value of a patched field (PATCH): `size` bytes at `a`, sign-extended to `bits`
 fn patched_field(a: u64, size: u64, bits: usize) -> String {
+    PATCH_READ.with(|p| p.borrow_mut().insert(a));
     // (+dos_code_delta: where a copy of the routine runs, the copy's own field: rt/dos/irq.c, code a program copies)
     // (an HMI driver's: +dos_blob_delta, where the program loaded it: rt/dos/blob.c)
     let d = if dos::BLOBS.lock().unwrap().iter().any(|(h, n, _)| a >= *h && a < h + n) { "dos_blob_delta" } else { "dos_code_delta" };
@@ -2224,7 +2227,10 @@ fn opsize(i: &Instruction, n: u32) -> usize {
     match i.op_kind(n) {
         OpKind::Register => i.op_register(n).size(),
         OpKind::Memory => i.memory_size().size(),
-        _ => opsize(i, 0),
+        _ if n > 0 => opsize(i, 0),
+        OpKind::Immediate16 => 2,   // (an immediate alone: `out`, `push`, whose slot may be larger)
+        OpKind::Immediate32 | OpKind::Immediate8to32 => 4,
+        _ => 1,
     }
 }
 fn rd(i: &Instruction, n: u32) -> String {
@@ -2810,7 +2816,8 @@ impl Emit<'_> {
             M::Endbr32 | M::Fnop => String::new(),
             // ---- the stack: 4-byte slots (2-byte ones with an operand-size prefix) ----
             M::Push if slot == 4 || slot == 2 => {
-                let v = if is_imm(i.op_kind(0)) && PATCH.with(|p| p.get())[2] == 0 { format!("(u{})0x{:x}ull", slot * 8, i.immediate(0)) } else { rd(i, 0) };
+                let [_, _, pi, pis] = PATCH.with(|p| p.get());
+                let v = if !is_imm(i.op_kind(0)) { rd(i, 0) } else if pi != 0 { patched_field(pi, pis, slot * 8) } else { format!("(u{})0x{:x}ull", slot * 8, i.immediate(0)) };
                 format!("{{u{b} t={v};PUSH{b}(t);}}", b = slot * 8)
             }
             M::Pop if slot == 4 || slot == 2 => format!("{{u{b} t=POP{b}();{}}}", wr(i, 0, "t"), b = slot * 8),
@@ -3113,6 +3120,10 @@ impl Emit<'_> {
             PATCH.with(|p| p.set(patch));
             let mut body = self.insn(i, f, entries, entry);
             PATCH.with(|p| p.set([0; 4]));
+            if patch != [0; 4] {   // (an instruction whose form does not ask for its field: a branch, `shld`, an MMX shift)
+                let read = PATCH_READ.with(|p| std::mem::take(&mut *p.borrow_mut()));
+                for a in [patch[0], patch[2]] { if a != 0 && !read.contains(&a) { eprintln!("self-modifying code: the field at 0x{a:x} is written over, and the code at 0x{ip:x} ({i}) keeps the one it was lifted with"); } }
+            }
             if i.rflags_modified() != 0 && self.lazy.is_none_or(|l| l.ip != ip) { self.lazy = None; }
             // (a return the program may have written over this instruction: dos.rs)
             if self.img.dos && self.img.patched.contains(&(ip | 1 << 63)) {
@@ -4061,7 +4072,7 @@ fn lift() {
     }
     if bits == 32 && !img.dos && !img.elf {
         let (fields, first) = written_fields(&img, &funcs);
-        if !fields.is_empty() || first > 0 { eprintln!("self-modifying code: {} fields written over, read from memory; {first} instructions' first bytes written, not followed", fields.len()); }
+        if !fields.is_empty() || first > 0 { eprintln!("self-modifying code: {} fields written over, read from memory where no line here says otherwise; {first} instructions' first bytes written, not followed", fields.len()); }
         img.patched = fields;
     }
     // a fallthrough into another function's entry is emitted as a call to it: make sure it exists
@@ -5169,6 +5180,14 @@ mod tests {
         let entries = BTreeSet::from([f, f + 0x20]);
         let funcs: BTreeMap<u64, Func> = entries.iter().map(|&e| (e, decode_func(&img, e, &entries).0)).collect();
         assert_eq!(written_fields(&img, &funcs), (BTreeSet::from([f + 5, f + 0xb, f + 0xe]), 1));
+    }
+    /// an immediate that is the only operand has its own size (it was asked of itself, for ever, once one was written over)
+    #[test]
+    fn the_size_of_a_lone_immediate() {
+        for (h, n) in [("6844332211", 4), ("6a11", 4), ("66683322", 2), ("e680", 1)] {
+            let b = hex(h); let i = iced_x86::Decoder::with_ip(32, &b, 0x401000, iced_x86::DecoderOptions::NONE).decode();
+            assert_eq!(opsize(&i, 0), n, "{i}");
+        }
     }
     fn hex(h: &str) -> Vec<u8> { (0..h.len()).step_by(2).map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap()).collect() }
     /// A 64-bit PE of one section, at RVA 0x1000: `text`, `n` bytes long, its code the first `text_end` of them

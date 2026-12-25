@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# fixtures/dotnet-hello (hello.cs, ours) as an app of base/dotnet: tests/dotnet.sh compiles it into
+# out/dotnet-hello/root and builds this.
+schema = 1
+name = "dotnet-hello"
+from = "base/dotnet:1"
+
+[about]
+display_name = "dotnet-hello"
+revision = 1
+
+[[input]]
+id = "root"
+kind = "folder"
+file = "../../out/dotnet-hello/root"
+built_by = "tests/dotnet.sh"
+
+[[extract]]
+kind = "folder"
+input = "root"
+app = 'C:\Hello'
+
+[run]
+exe = 'C:\Hello\hello.exe'
+args = ["from", "the recipe"]

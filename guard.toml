@@ -57,6 +57,17 @@ path = "docs/design/store/media/doom-loop.mp4"
 max = 1579294
 reason = "the store mock's recording of Doom (above); a new video goes in a release instead (changelog/README.md)"
 
+[[allow]]
+rule = "binary"
+path = "bases/dotnet/1/files/dotnet/standin/Steamworks.NET.dll"
+kinds = ["pe"]
+reason = "ours: an assembly of rt/dotnet/standin/Steamworks.NET.cs that says there is no Steam (docs/dotnet.md#steam), compiled by tools/build-dotnet-standins.sh, so that building an app needs no C# compiler"
+
+[[allow]]
+rule = "built"
+path = "bases/dotnet/1/files/dotnet/standin/Steamworks.NET.dll"
+reason = "the stand-in above: a file of the base, given to every app of it"
+
 # ---- home folders that are examples
 
 [[allow]]
