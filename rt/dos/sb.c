@@ -82,6 +82,7 @@ static int args_of(u8 c) {
 }
 u32 dos_sb_in(u16 port) {
   switch (port & 0xF) {
+  case 0x8: return dos_opl_in(0x388);                              // the FM chip at the card's own ports too
   case 0x5: return mixer_regs[mixer_index];
   case 0xA: return out_head != out_tail ? out_q[out_head++ & 15] : 0xFF;
   case 0xC: return 0x7F;                                           // ready for a command
@@ -90,6 +91,7 @@ u32 dos_sb_in(u16 port) {
   return 0xFF;
 }
 void dos_sb_out(u16 port, u8 v) {
+  if ((port & 0xE) == 8) { dos_opl_out((u16)(0x388 | (port & 1)), v); return; }
   pthread_mutex_lock(&mixer_lock);
   switch (port & 0xF) {
   case 0x4: mixer_index = v; break;
@@ -111,6 +113,7 @@ int dos_sb_irq(void) { return __atomic_load_n(&irq_pending, __ATOMIC_SEQ_CST); }
 static void mix(Cpu *c, float *out, u32 frames, void *ctx) {
   (void)c; (void)ctx;
   float step = (float)rate / MIXER_RATE;
+  static float held, last;   // the card's output capacitor: a level that stays (what a driver's test leaves) fades, at 16 Hz
   for (u32 i = 0; i < frames; i++) {
     if (playing) {
       phase += step;
@@ -123,7 +126,7 @@ static void mix(Cpu *c, float *out, u32 frames, void *ctx) {
         }
       }
     }
-    float v = speaker ? level * 0.8f : 0;
+    float in = speaker ? level * 0.8f : 0, v = held = in - last + held * 0.998f; last = in;
     out[2 * i] += v; out[2 * i + 1] += v;
   }
 }

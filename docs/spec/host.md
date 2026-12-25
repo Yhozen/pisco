@@ -293,9 +293,10 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_D3D9_STATS` | debug | Direct3D 9's calls between checkpoints |
 | `SW_DEBUG_READ` | debug | Node: every file read that finds nothing or less than asked |
 | `SW_DOS_DRIVER_LOG` | debug | a DOS app: each call into the HMI music driver (not volume changes), its arguments and what it returned (rt/dos/blob.c) |
+| `SW_DOS_ENV` | config | a DOS app: variables of its environment (`run.env`), `NAME=value`, one a line |
 | `SW_DUMP_RAW` | debug | Node: every presented frame as packed RGBA, to this file |
 | `SW_ENVIRON` | process | the environment of the program an execve starts, its values separated by 0x1e |
-| `SW_EXE` | config | a Linux app: the path of its program from the drive's root (`run.exe`), which says the root is the image's drive; then each execve's. A Windows app: its exe's path on C: (`run.exe`), whose folder is the title's folder by its own name, and its command line's and modules' paths |
+| `SW_EXE` | config | a Linux app: the path of its program from the drive's root (`run.exe`), which says the root is the image's drive; then each execve's. A Windows app: its exe's path on C: (`run.exe`), whose folder is the title's folder by its own name, and its command line's and modules' paths. A DOS app: its program's path on C: (`run.exe`), whose folder is the app's |
 | `SW_EXIT_FRAMES` | run | end the run after this many presents |
 | `SW_FDS` | process | the open descriptors an execve passes on |
 | `SW_FILES` | debug | every file the app opens |

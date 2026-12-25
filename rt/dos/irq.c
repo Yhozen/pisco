@@ -60,6 +60,24 @@ static u16 pit_count(int ch) {
   return (u16)(div - (u32)(fmod((double)now * 1.193182, (double)div)));
 }
 
+// ---- the real-time clock's periodic interrupt (IRQ 8, int 70h) ----
+// Miles' library (Arena's) runs its drivers from it, not from the PIT: register A's low four bits are the rate (6, as a
+// BIOS leaves it, is 1,024 Hz), register B's bit 6 turns it on, and reading register C acknowledges it.
+static u8 rtc_index, rtc_a = 0x26, rtc_b = 0x02, rtc_c; static u64 rtc_last_us;
+static double rtc_us(void) { u32 rs = rtc_a & 15; return rs ? 1000000.0 / (32768 >> ((rs < 3 ? rs + 7 : rs) - 1)) : 0; }
+static int rtc_on(void) { return (rtc_b & 0x40) && (rtc_a & 15) && !(pic2_mask & 1) && !(pic_mask & 4); }
+static u32 rtc_in(void) {
+  switch (rtc_index) {
+  case 0x0A: return rtc_a; case 0x0B: return rtc_b; case 0x0C: { u8 v = rtc_c; rtc_c = 0; return v; } case 0x0D: return 0x80;
+  }
+  static u8 told[128]; if (!told[rtc_index]) { told[rtc_index] = 1; rt_log("dos: the clock's register 0x%x (0xFF)", rtc_index); }
+  return 0xFF;
+}
+static void rtc_out(u8 v) {
+  if (rtc_index == 0x0A) rtc_a = v & 0x7F;
+  else if (rtc_index == 0x0B) { if ((v & 0x40) && !(rtc_b & 0x40)) { rtc_last_us = 0; rt_log("dos: the clock's periodic interrupt at %.0f Hz", 1000000.0 / (rtc_us() + 1e-9)); } rtc_b = v; }
+}
+
 // ---- handlers ----
 // A handler ends with its iretd, which may be deep in the functions it called (Daggerfall's timer handler chains to
 // the vector it replaced from a function of its dispatcher: it puts its stack back, then `retf`s to the old handler,
@@ -69,6 +87,7 @@ typedef struct VecFrame { jmp_buf jb; u32 sp; struct VecFrame *prev; } VecFrame;
 static VecFrame *vframe;
 void dos_iret(Cpu *c) { if (vframe && (u32)R[RSP] == vframe->sp) longjmp(vframe->jb, 1); }
 void dos_call_vector(Cpu *c, u32 v) {
+  if (dos_real) { in_irq++; d16_vector(c, v); in_irq--; return; }
   FarPtr p = dos_pm_vec[v & 0xFF];
   int was_if = dos_if; dos_if = 0; in_irq++;
   u32 sp = (u32)R[RSP];
@@ -83,19 +102,23 @@ void dos_call_vector(Cpu *c, u32 v) {
   if ((u32)R[RSP] != sp) { rt_log("dos: the handler of interrupt 0x%x left the stack 0x%x off", v, (u32)R[RSP] - sp); R[RSP] = sp; }
   in_irq--; dos_if = was_if;
 }
-// a vector nobody set: what the BIOS (and DOS) would do; entered with EFLAGS, CS and EIP on the stack
-void dos_stub(Cpu *c, u32 off) {
-  u32 v = (off - STUB_BASE) / 16;
+// a vector nobody set: what the BIOS (and DOS) would do
+static int user_tick(void) { return dos_real ? M32(4 * 0x1C) != dos_real_vec[0x1C] : !dos_is_stub(dos_pm_vec[0x1C].off); }
+void dos_irq_default(Cpu *c, u32 v) {
   switch (v) {
   case 0x08: {   // the BIOS's timer: the tick count, then the user's hook (int 1Ch)
     u32 t = M32(BDA(0x6C)) + 1; if (t >= 0x1800B0) { t = 0; M8(BDA(0x70)) = 1; } M32(BDA(0x6C)) = t;
-    if (!dos_is_stub(dos_pm_vec[0x1C].off)) dos_call_vector(c, 0x1C);
+    if (user_tick()) dos_call_vector(c, 0x1C);
     break;
   }
   case 0x09: bios_key(port60); break;
   case 0x1C: case 0x0A: case 0x0B: case 0x0C: case 0x0D: case 0x0E: case 0x0F: case 0x70: case 0x23: case 0x24: break;
   default: DOS_LOG("dos: the default handler of interrupt 0x%x", v); break;
   }
+}
+// the same entered as a handler, with EFLAGS, CS and EIP on the stack
+void dos_stub(Cpu *c, u32 off) {
+  dos_irq_default(c, (off - STUB_BASE) / 16);
   R[RSP] = (u32)(R[RSP] + 12);   // as iretd
   dos_iret(c);
 }
@@ -115,14 +138,14 @@ static void input(void) {
   }
   dos_mouse_poll();
 }
-extern u8 *dos_smc_copy;
+extern u8 *dos_smc_copy; extern u32 dos_smc_at, dos_smc_size;
 static void dos_smc_check(void) {
   static u32 polls; static int said;
   if (!dos_smc_copy || ++polls % 2000 || said > 200000) return;
-  const u8 *now = (const u8 *)GP(0x110000);
-  for (u32 i = 0; i < 0x160000; i++) if (now[i] != dos_smc_copy[i]) {
-    u32 j = i; while (j < 0x160000 && j - i < 4096 && now[j] != dos_smc_copy[j]) j++;
-    rt_log("dos: smc 0x%x..0x%x (%u bytes)", 0x110000 + i, 0x110000 + j, j - i);
+  const u32 at = dos_smc_at, size = dos_smc_size; const u8 *now = (const u8 *)GP(at);
+  for (u32 i = 0; i < size; i++) if (now[i] != dos_smc_copy[i]) {
+    u32 j = i; while (j < size && j - i < 4096 && now[j] != dos_smc_copy[j]) j++;
+    rt_log("dos: smc 0x%x..0x%x (%u bytes)", at + i, at + j, j - i);
     memcpy(dos_smc_copy + i, now + i, j - i); i = j; if (++said > 200000) return;
   }
 }
@@ -141,6 +164,14 @@ void dos_poll(Cpu *c) {
     last_tick_us += (u64)per; dos_ticks++;
     dos_call_vector(c, 8);
   }
+  if (rtc_on() && dos_if && !in_irq) {
+    double each = rtc_us();
+    if (!rtc_last_us || now - rtc_last_us > 200000) rtc_last_us = now - (u64)each;   // (just turned on, or far behind)
+    for (int n = 0; n < 8 && now >= rtc_last_us + (u64)each; n++) {                   // a poll may be some periods later
+      rtc_last_us += (u64)each; rtc_c = 0xC0;
+      dos_call_vector(c, 0x70);
+    }
+  }
   if (!(pic_mask & 2) && kq_head != kq_tail && dos_if && !in_irq) {
     port60 = kq[kq_head++ % sizeof kq];
     dos_call_vector(c, 9);
@@ -150,7 +181,7 @@ void dos_poll(Cpu *c) {
 }
 void rt_hlt(Cpu *c) {
   // waits for the next interrupt: the next tick
-  if (!rt_clock_virtual()) { u64 next = last_tick_us + (u64)tick_us(), now = rt_uptime_us(); if (next > now && next - now < 100000) { struct timespec t = {0, (long)(next - now) * 1000}; nanosleep(&t, 0); } }
+  if (!rt_clock_virtual()) { u64 next = last_tick_us + (u64)tick_us(), now = rt_uptime_us(); if (rtc_on() && rtc_last_us && rtc_last_us + (u64)rtc_us() < next) next = rtc_last_us + (u64)rtc_us(); if (next > now && next - now < 100000) { struct timespec t = {0, (long)(next - now) * 1000}; nanosleep(&t, 0); } }
   dos_poll(c);
 }
 
@@ -166,6 +197,7 @@ static u32 in8(Cpu *c, u16 port) {
   case 0x60: { u8 v = port60; return v; }
   case 0x61: { static u8 t; t ^= 0x30; return 0x0C | t; }   // refresh and channel 2's output toggling (delay loops wait on them)
   case 0x64: return 0x1C | (kq_head != kq_tail ? 1 : 0);
+  case 0x71: return rtc_in();
   case 0x201: return 0xFF;   // no joystick
   }
   if (port >= 0x3B0 && port <= 0x3DF) return dos_vga_in(port);
@@ -192,6 +224,7 @@ static void out8(Cpu *c, u16 port, u8 v) {
     return;
   }
   case 0x60: case 0x61: case 0x64: return;
+  case 0x70: rtc_index = v & 0x7F; return; case 0x71: rtc_out(v); return;
   }
   if (port >= 0x3B0 && port <= 0x3DF) { dos_vga_out(port, v); return; }
   if (port >= 0x220 && port <= 0x22F) { dos_sb_out(port, v); return; }
@@ -232,10 +265,10 @@ void rt_int(Cpu *c, u32 n, Flags *f) {
   switch (n) {
   case 0x21: dos_int21(c, f); return;
   case 0x31: dos_int31(c, f); return;
-  case 0x10: to_real(c, &r); dos_int10(c, &r, 1); from_real(c, &r, f); return;
+  case 0x10: to_real(c, &r); dos_int10(c, &r, !dos_real); from_real(c, &r, f); return;
   case 0x16: to_real(c, &r); dos_int16(c, &r); from_real(c, &r, f); return;
   case 0x1A: to_real(c, &r); dos_int1a(c, &r); from_real(c, &r, f); return;
-  case 0x33: to_real(c, &r); dos_int33(c, &r, 1); from_real(c, &r, f); return;
+  case 0x33: to_real(c, &r); dos_int33(c, &r, !dos_real); from_real(c, &r, f); return;
   case 0x2F: to_real(c, &r); dos_int2f(c, &r); from_real(c, &r, f); return;
   case 0x4B: f->cf = 1; return;   // virtual DMA services: none (memory is where it seems)
   case 0x03: return;

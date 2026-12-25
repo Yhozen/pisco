@@ -25,6 +25,7 @@ mod backend;
 use backend::{has_loop, local_regs, local_regs_fn, part_bytes, split_body, PIECE};
 mod avx;
 mod dos;
+mod dos16;
 mod eh32;
 mod ps5;
 
@@ -2085,7 +2086,7 @@ fn dos_seg(i: &Instruction) -> &'static str {
 }
 /// An instruction of 32-bit code (the decoder's mode is kept in each instruction).
 fn is32(i: &Instruction) -> bool {
-    i.code_size() == CodeSize::Code32
+    i.code_size() != CodeSize::Code64 // (and of 16-bit code, a real-mode DOS program's: dos16.rs has what differs there)
 }
 
 fn gpr(r: Register) -> usize {
@@ -2130,7 +2131,8 @@ fn ea32(i: &Instruction) -> String {
     let (b, x, d) = (i.memory_base(), i.memory_index(), i.memory_displacement64());
     let a16 = b.size() == 2 || x.size() == 2; // 16-bit addressing (prefix 67h): the sum wraps at 64 KiB
     // (a DOS app's LEA: an offset, no segment's base, whatever DS-based code adds to its memory operands)
-    let seg = if DOS.with(|d| d.get()) { if i.mnemonic() == Mnemonic::Lea { "" } else { dos_seg(i) } } else { match i.segment_prefix() {
+    let real = if i.code_size() == CodeSize::Code16 { dos16::segment(i) } else { String::new() };
+    let seg = if i.code_size() == CodeSize::Code16 { real.as_str() } else if DOS.with(|d| d.get()) { if i.mnemonic() == Mnemonic::Lea { "" } else { dos_seg(i) } } else { match i.segment_prefix() {
         Register::FS => "c->fs_base",
         Register::GS => "c->gs_base",
         _ => "",
@@ -2148,7 +2150,7 @@ fn ea32(i: &Instruction) -> String {
     let off = if a16 { i64::from(d as u16 as i16) } else { i64::from(d as u32 as i32) };
     let [pd, pds, ..] = PATCH.with(|p| p.get());
     if pd != 0 {
-        write!(s, "{}{}", if s.is_empty() { "" } else { "+" }, patched_field(pd, pds, 32)).unwrap();
+        write!(s, "{}{}", if s.is_empty() { "" } else { "+" }, if i.code_size() == CodeSize::Code16 { dos16::patched(pd, pds, 32) } else { patched_field(pd, pds, 32) }).unwrap();
     } else if off != 0 || s.is_empty() {
         write!(s, "{}0x{:x}", if off < 0 { "-" } else if s.is_empty() { "" } else { "+" }, off.unsigned_abs()).unwrap();
     }
@@ -2211,7 +2213,7 @@ fn rd(i: &Instruction, n: u32) -> String {
         OpKind::Memory => format!("M{}{}({})", if ORDERED.with(|o| o.get()) { "A" } else { "" }, opsize(i, n) * 8, ea(i)),
         _ => {
             let [_, _, pi, pis] = PATCH.with(|p| p.get());
-            if pi != 0 { let b = opsize(i, 0) * 8; format!("(u{b})({})", patched_field(pi, pis, b)) } else { format!("(u{})0x{:x}ull", opsize(i, 0) * 8, i.immediate(n)) }
+            if pi != 0 { let b = opsize(i, 0) * 8; format!("(u{b})({})", if i.code_size() == CodeSize::Code16 { dos16::patched(pi, pis, b) } else { patched_field(pi, pis, b) }) } else { format!("(u{})0x{:x}ull", opsize(i, 0) * 8, i.immediate(n)) }
         }
     }
 }
@@ -2741,7 +2743,7 @@ impl Emit<'_> {
         let m = i.mnemonic();
         let (ip, next) = (i.ip(), i.next_ip());
         if self.img.dos {
-            if let Some(s) = dos::insn(i) {
+            if let Some(s) = if i.code_size() == CodeSize::Code16 { dos16::insn(i) } else { dos::insn(i) } {
                 return Some(s);
             }
         }
@@ -3820,6 +3822,11 @@ fn lift() {
     // a riscv64 ELF: the RV64 front end (rv64.rs), which has its own translation and runtime (rt/linux-rv64)
     if std::fs::read(exe).map(|d| rv64::is_riscv64_elf(&d)).unwrap_or(false) {
         if let Err(e) = rv64::lift(exe, std::path::Path::new(&args[2])) { eprintln!("lifter: {e}"); std::process::exit(1); }
+        return;
+    }
+    // a 16-bit MZ program: real-mode DOS (dos16.rs), on the DOS runtime
+    if std::fs::read(exe).map(|d| dos16::is_mz16(&d)).unwrap_or(false) {
+        if let Err(e) = dos16::lift(exe, &args[2], &args) { eprintln!("lifter: {e}"); std::process::exit(1); }
         return;
     }
     // --platform atari-2600: a cartridge, which has no header to know it by (atari2600.rs)

@@ -549,6 +549,22 @@ programs passes naga had given it none without an alpha test, because a zero byt
 that names a file twice emptied the file in the user's own folder, through a link. And the draws read each array again
 for every use: a frame made like a level's took 5.9 ms of the app's thread, 1.2 after.
 
+### 3.44 Arena, a DOS game in real mode (2026-12-25)
+
+The Elder Scrolls: Arena (1994) is 16-bit code, packed by PKLITE. Real-mode code returns where it likes, so a lifted
+function ends by saying where the program goes on, and its caller looks whether that is its own next instruction.
+Three things stood between the lift and the game:
+
+- **The view was black.** Arena writes the code of each row of a wall into its data and calls it. That code is not in
+  the file. The runtime runs the few forms Arena writes, and stops at any other.
+- **A rat stood in a black box.** One of those forms is an `and` whose zero flag the next jump reads. All of them now
+  keep it.
+- **There was no music.** Miles' library runs its drivers from the clock's periodic interrupt, not from the timer.
+  The runtime had only the timer.
+
+A new game goes from the intro into the first dungeon in Node and headless Chrome, and a saved game loads after the page
+is opened again. [The Arena page](arena.md) has the numbers and what has not been played.
+
 ### What we took out: the lifted Linux and Android (2026-12-21)
 
 The machine of 3.30 grew to K17: a disk, a network, programs lifted when they first ran, snapshots, a demo image. ART

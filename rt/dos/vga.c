@@ -37,6 +37,15 @@ u32 dos_vga_in(u16 port) {
     // vertical retrace for 2 reads in 8, the display disabled (horizontal retrace) every other read: a program's
     // wait for the retrace ends quickly, and its wait for the end of one too
     attr_flip = 0; u32 r = status_reads++;
+    if (dos_real) {
+      // the program counts retraces to wait (Arena's title pages: 280 and more): one each 1/70 s, which stays for two
+      // reads, whenever the first of them comes (a read each time would miss the 64 us it lasts)
+      static u64 frame; static u32 left; u64 n = rt_uptime_us() / 14268;
+      if (n != frame) { frame = n; left = 2; }
+      if (left) { left--; return 0x08 | 1; }
+      dos_budget -= 16;   // (a read of a port takes a microsecond)
+      return r & 1;
+    }
     return ((r & 7) < 2 ? 0x08 : 0) | (r & 1);
   }
   case 0x3C7: return 3;

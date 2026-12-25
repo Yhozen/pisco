@@ -10,7 +10,7 @@ apps, its own next steps and its own goal:
 | [Windows x86](#windows-x86) | Narbacular Drop, playable; Tag: The Power of Paint, played through level 3; Prey (2006), played by hand from its first level into the Sphere; Grand Theft Auto: San Andreas, played by hand in its first streets | Tag's later levels; MOHAA played by hand on a real GPU; Prey's later levels against Wine's | 32-bit Direct3D 9 games of the 2000s |
 | [Linux x64](#linux-x64) | fastfetch 2.71.0; neofetch 7.1.0 (bash, busybox); cowsay 3.8.4 (perl) | threads, signals, writes | statically linked command-line programs |
 | [PS5](ps5.md) | the raymarching tech demo (CPU-drawn, AVX2): its three scenes, pad and music in the browser | more system functions, a GPU (AGC) app | PS5 homebrew |
-| [DOS](daggerfall.md) | Daggerfall through character creation and into Privateer's Hold in Node and headless Chrome, with digital effects and FM music | saving and loading in the page | 32-bit DOS extender apps |
+| [DOS](daggerfall.md) | Daggerfall through character creation and into Privateer's Hold in Node and headless Chrome, with digital effects and FM music; [Arena](arena.md), in real mode, from its intro into its first dungeon, saved and loaded again in the page | Daggerfall saved and loaded in the page; Arena against DOSBox, and past its first dungeon | DOS games, with a 32-bit extender or in real mode |
 | [Atari 2600](montezumas-revenge.md) (experimental) | Montezuma's Revenge, playable in the page: its RAM and picture Stella's at every frame through two games to their end | its sound against Stella's | 2600 cartridges of the bank-switching schemes |
 | [Atari 800XL](montezumas-revenge.md) (experimental) | Montezuma's Revenge's cartridge starts, draws and plays in the page, with no OS ROM; its recipe's session against atari800: 19 of 595 pictures equal | ANTIC's DMA, then pictures equal to atari800's | 8-bit cartridges |
 | [React Native](react-native.md) (experimental) | the Expo counter, in Node and headless Chrome: its frames recorded, a touch to a frame in about 9 ms | images, `ScrollView`, `TextInput` | React Native apps without native code of their own |
@@ -48,16 +48,17 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | cowsay | linux-x64 | starts | this Linux | `cowsay` |
 | ps5-raymarch | ps5 (experimental) | starts (its smoke test: 180 frames, 3 scenes) | the project's screenshots | `ps5raymarch` |
 | daggerfall | dos (experimental) | builds | DOSBox | `daggerfall` |
+| arena | dos (experimental) | builds (its session runs to its end in Node and Chrome, through a new game to the first dungeon's rat; nothing is compared with DOSBox's yet) | none yet | `arena` |
 | montezumas-revenge-2600 | atari-2600 (experimental) | plays (its session and two games, RAM and picture at every frame) | Stella (ale-py) | `montezuma2600` |
 | montezumas-revenge-800xl | atari-800xl (experimental) | starts (its session to its end; 19 of its 595 pictures atari800's) | atari800 (libatari800, AltirraOS) | `montezuma800xl` |
 | expo-counter | react-native (experimental) | plays (0, then 1 and 2 after two taps; the same frames in Node and Chrome) | none yet (its frames as first recorded, not against Android's) | `expocounter` |
 
 montezumas-revenge-2600, montezumas-revenge-800xl, narbacular-drop, prey, prey-demo, ps5-raymarch, stockfish and tag
 are locked (narbacular-drop and tag from DigiPen's own download, ps5-raymarch and stockfish from their projects'
-GitHub releases, which their recipes name as `url`; prey and prey-demo from a user's own copies). daggerfall's input,
-Steam's folder, is not pinned: the player's saves are written into it. The two others whose inputs are pinned (mohaa,
-desire's download) are locked with `pisco build --lock` from the user's own copies; desire's C++ runtime input is not
-pinned.
+GitHub releases, which their recipes name as `url`; prey and prey-demo from a user's own copies). The inputs of
+daggerfall and arena, Steam's folders, are not pinned: the player's saves are written into them. The two
+others whose inputs are pinned (mohaa, desire's download) are locked with `pisco build --lock` from the user's own
+copies; desire's C++ runtime input is not pinned.
 
 ## Shared: the recompiler, the core runtime, the packages
 

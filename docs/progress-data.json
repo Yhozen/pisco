@@ -2709,6 +2709,11 @@
    "ok": true
   },
   {
+   "label": "DOS in real mode in Node (our own program)",
+   "value": "7 / 7",
+   "ok": true
+  },
+  {
    "label": "Montezuma's Revenge (Atari 2600) against Stella",
    "value": "8 / 8 runs, RAM and picture at every frame",
    "ok": true

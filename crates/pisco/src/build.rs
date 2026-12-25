@@ -725,6 +725,7 @@ pub fn lift_headers(root: &Path, platform: &str) -> R<Vec<(String, PathBuf)>> {
         "atari-800xl" => &["atari-800xl/a8.h", "modules.h"],
         "linux-rv64" => &["linux-rv64/rv64.h"],
         "linux-a64" => &["linux-a64/a64.h"],
+        "dos" => &["cpu.h", "modules.h", "dos/real.h"],   // (a real-mode program's C reads the last: crates/lifter/src/dos16.rs)
         _ => &["cpu.h", "modules.h"],
     };
     let rt = std::path::absolute(root.join("rt")).map(|r| normal(&r)).map_err(|e| format!("{}: {e}", root.display()))?;
@@ -1219,6 +1220,7 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
         "build": { "lift": lifted.key, "lifter": t.lifter_hash, "clang": t.clang_version, "opt": r.opt, "runtime_opt": base.opt, "tools": tool_versions(&r, &ex),
         },
     });
+    if !r.env.is_empty() { config["run"]["env"] = json!(r.env); }   // (a DOS app's; said only when there are some)
     // (a 64-bit memory: said only for such an image, as above. The high heap is this builder's own)
     if t.wasm64.is_some() { config["guest"]["memory64"] = json!(true); config["build"]["width"] = json!("wasm64"); }
     if high_heap { config["build"]["high_heap"] = json!(true); }

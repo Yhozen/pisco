@@ -18,7 +18,8 @@ const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => e.
 //   none     not a variable: a Win32 constant, a C macro
 const SW = {
   SW_REGISTRY: ['config', 'the registry the app sees, from the config\'s `registry`: one value a line, `<key>\\t<name>\\tdword|sz\\t<value>`'],
-  SW_EXE: ['config', 'a Linux app: the path of its program from the drive\'s root (`run.exe`), which says the root is the image\'s drive; then each execve\'s. A Windows app: its exe\'s path on C: (`run.exe`), whose folder is the title\'s folder by its own name, and its command line\'s and modules\' paths'],
+  SW_EXE: ['config', 'a Linux app: the path of its program from the drive\'s root (`run.exe`), which says the root is the image\'s drive; then each execve\'s. A Windows app: its exe\'s path on C: (`run.exe`), whose folder is the title\'s folder by its own name, and its command line\'s and modules\' paths. A DOS app: its program\'s path on C: (`run.exe`), whose folder is the app\'s'],
+  SW_DOS_ENV: ['config', 'a DOS app: variables of its environment (`run.env`), `NAME=value`, one a line'],
   SW_ARGV0: ['process', 'the first argument of the program an execve starts'],
   SW_CWD: ['process', 'a Linux app: the working folder of the program an execve starts. A Windows app: its current folder at the start, a folder of C: (default `C:\\title`); a host sets it for a folder with `SW_ROOT`'],
   SW_ENVIRON: ['process', 'the environment of the program an execve starts, its values separated by 0x1e'],

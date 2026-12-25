@@ -2,7 +2,7 @@
 // The BIOS's services a DOS game asks for (video, int 10h; the keyboard's buffer, int 16h; the clock, int 1Ah), the
 // mouse driver's (int 33h: the page's mouse, relative motion under Pointer Lock, as a position in the driver's
 // range) and the multiplex interrupt's (int 2Fh: no Windows, no XMS; a CD-ROM drive D: as MSCDEX says, since the
-// game's folder is its CD's too). `pm`: called by the program's own `int` (pointers are selector:offset), else
+// game's folder is its CD's too; a real-mode game that asks whether the drive it runs from is one hears yes of C: too). `pm`: called by the program's own `int` (pointers are selector:offset), else
 // through DPMI 0300h (real-mode segment:offset).
 #include <time.h>
 #include "dos.h"
@@ -68,7 +68,7 @@ void dos_int1a(Cpu *c, RealRegs *r) {
 }
 
 // ---- the mouse ----
-static s32 mx = 320, my = 100, xmin = 0, xmax = 639, ymin = 0, ymax = 199, mick_x, mick_y; static s32 last_x, last_y; static int seen, mouse_shown;
+static s32 mx = 320, my = 100, xmin = 0, xmax = 639, ymin = 0, ymax = 199, mick_x, mick_y, read_x = -1, read_y; static s32 last_x, last_y; static int seen, mouse_shown;
 static u32 press_count[3], release_count[3]; static u8 last_buttons;
 void dos_mouse_poll(void) {
   s32 x, y, w; input_mouse_position(&x, &y, &w);
@@ -88,8 +88,11 @@ void dos_int33(Cpu *c, RealRegs *r, int pm) {
   case 0x00: case 0x21: LO16(r->eax, 0xFFFF); LO16(r->ebx, 2); mouse_shown = 0; return;
   case 0x01: mouse_shown = 1; return;
   case 0x02: mouse_shown = 0; return;
-  case 0x03: LO16(r->ebx, last_buttons); LO16(r->ecx, mx); LO16(r->edx, my); return;
-  case 0x04: mx = (s16)r->ecx; my = (s16)r->edx; DOS_LOG("dos: the mouse at %d,%d", mx, my); return;
+  case 0x03: LO16(r->ebx, last_buttons); LO16(r->ecx, mx); LO16(r->edx, my); read_x = mx; read_y = my; return;
+  // (Arena sets the place it has just read, its x halved and doubled, after drawing its pointer there: what the mouse
+  // moved meanwhile stays, or it would hardly move)
+  case 0x04: if (((s16)r->ecx | 1) == (read_x | 1) && (s16)r->edx == read_y) return;
+    mx = read_x = (s16)r->ecx; my = read_y = (s16)r->edx; DOS_LOG("dos: the mouse at %d,%d", mx, my); return;
   case 0x05: case 0x06: {
     u32 b = (u16)r->ebx; if (b > 2) b = 0;
     LO16(r->eax, last_buttons); LO16(r->ebx, (u16)r->eax == 5 ? press_count[b] : release_count[b]); LO16(r->ecx, mx); LO16(r->edx, my);
@@ -117,7 +120,7 @@ void dos_int2f(Cpu *c, RealRegs *r) {
   case 0x1687: LO16(r->eax, 0x1687); return;      // (a DPMI host for real mode: not this one)
   case 0x4300: LO8(r->eax, 0); return;            // no XMS driver
   case 0x1500: LO16(r->ebx, 1); LO16(r->ecx, 3); return;   // MSCDEX: one CD-ROM drive, D:
-  case 0x150B: LO16(r->eax, (u16)r->ecx == 3 ? 0x5AD8 : 0); LO16(r->ebx, 0xADAD); return;
+  case 0x150B: LO16(r->eax, (u16)r->ecx == 3 || (dos_real && (u16)r->ecx == 2) ? 0x5AD8 : 0); LO16(r->ebx, 0xADAD); return;
   case 0x150C: LO16(r->ebx, 0x0215); return;
   case 0x150D: return;
   }

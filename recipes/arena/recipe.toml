@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The Elder Scrolls: Arena (1994, Bethesda Softworks), the copy Steam gives away (app 1812290): the first real-mode DOS
+# game (docs/arena.md). Its program, ACD.EXE (16-bit code packed by PKLITE), is unpacked and lifted with Miles' sound
+# drivers it loads; DOSBox is used only as an oracle. Nothing of the game is in the repository.
+schema = 1
+name = "arena"
+from = "base/dos:1"
+
+[about]
+display_name = "The Elder Scrolls: Arena"
+version = "1.07"
+revision = 1
+notes = "Steam's copy, the CD-ROM version 1.07: its ACD.EXE has sha256 40dfed48a66154feeda2dc33b9549570b4392874750101f264e7de25ece98a7d"
+
+[[input]]
+# Steam's ARENA folder, as it is. Not pinned: Steam's DOSBox writes the player's saved games into the same folder, so
+# no two players' folders are the same
+id = "folder"
+kind = "folder"
+file = "ARENA"
+unpinned = "Steam's ARENA folder, which holds the player's saved games as well as the game"
+where = "Steam, app 1812290 (free): ARENA in the game's folder under steamapps/common. pisco finds it in Steam's libraries itself (pisco steam), or is told: --input folder=<that folder>"
+# Steam's app and its one depot (build 8808298, 2022-05; api.steamcmd.net, 2026-12-25)
+steam = { app = 1812290, depot = 1812291, manifest = "160812859324874607", path = "ARENA" }
+
+[[extract]]
+kind = "folder"
+input = "folder"
+app = 'C:\ARENA'
+
+[run]
+exe = 'C:\ARENA\ACD.EXE'
+# Miles' drivers, as the game's own INSTALL writes them into ARENA.BAT: a Sound Blaster's samples at 220h, IRQ 5, DMA 1,
+# and its FM chip for the music. (Steam's DOSBox plays the music on a General MIDI port, which this runtime has not)
+args = ["-Ssbdig.adv", "-IOS220", "-IRQS5", "-DMAS1", "-Msbfm.adv", "-IOM220", "-IRQM5", "-DMAM1"]
+# where the game looks for its data
+env = { ARENADATA = 'C:\ARENA' }
+
+[code]
+# the two drivers are code the program loads at run time
+load = ["SBDIG.ADV", "SBFM.ADV"]

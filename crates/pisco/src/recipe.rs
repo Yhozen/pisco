@@ -70,7 +70,7 @@ pub struct Recipe {
     pub dir: PathBuf, pub name: String, pub from: String, pub platform: String, pub libraries: Vec<String>, pub source: Source,
     pub display_name: Option<String>, pub version: Option<String>, pub revision: Option<i64>,
     pub inputs: Vec<Input>, pub primary: Input,
-    pub exe: String, pub display: Option<String>, pub args: Vec<String>,
+    pub exe: String, pub display: Option<String>, pub args: Vec<String>, pub env: BTreeMap<String, String>,
     pub cpu: Option<Vec<String>>, pub dll: BTreeMap<String, String>, pub registry: Vec<RegValue>,
     pub processors: Option<u32>, // cpu.processors: the processors Windows reports to the app (one when not said)
     pub split: usize, pub entries: Vec<u64>, pub base_address: Option<u64>, pub opt: String,
@@ -182,7 +182,7 @@ pub const KEYS: &[&str] = &["schema", "name", "from", "libraries",
     "about.display_name", "about.version", "about.revision", "about.notes",
     "input.id", "input.kind", "input.file", "input.files", "input.sha256", "input.built_by", "input.unpinned", "input.url", "input.size", "input.where", "input.steam", "input.beside",
     "extract.kind", "extract.input", "extract.app", "extract.map", "extract.language", "extract.root", "extract.groups", "extract.from", "extract.files", "extract.to",
-    "run.exe", "run.display", "run.args",
+    "run.exe", "run.display", "run.args", "run.env",
     "cpu.features", "cpu.processors", "dll", "registry", "files", "quirks",
     "code.entries", "code.base", "code.load", "warmup.frames", "warmup.session", "shaders.translate", "shaders.pipelines", "shaders.pipeline_wait", "permissions.network", "hints"];
 /// [hints.pisco] opt as clang's arguments: its level (-O0 to -O3, -Os, -Oz), then any of LLVM's own options, each as
@@ -406,7 +406,7 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
 
     // [run], by platform
     let run = table(&t, "run")?.ok_or(format!("{at}: no [run]"))?;
-    let run_keys: &[&str] = match platform.as_str() { "linux-x64" | "linux-a64" | "linux-rv64" | "ps5" | "dos" => &["exe", "args"], "atari-2600" | "atari-800xl" | "react-native" => &["exe"], _ => &["exe", "display", "args"] };
+    let run_keys: &[&str] = match platform.as_str() { "linux-x64" | "linux-a64" | "linux-rv64" | "ps5" => &["exe", "args"], "dos" => &["exe", "args", "env"], "atari-2600" | "atari-800xl" | "react-native" => &["exe"], _ => &["exe", "display", "args"] };
     if let Some(k) = run.keys().find(|k| !run_keys.contains(&k.as_str())) { return Err(format!("{at}: [run] {k}: not a key of {platform}'s [run] ({}; docs/spec/platforms/)", run_keys.join(", "))); }
     let exe = s(run, "exe").ok_or(format!("{at}: [run] exe"))?;
 
@@ -442,6 +442,10 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
             Some(d) => { display_mode(&d).map_err(|e| format!("{at}: run.display: {e}"))?; Some(d) }
         },
         args: strs(run, "args")?.unwrap_or_default(),
+        env: table(run, "env")?.into_iter().flatten().map(|(k, v)| match v.as_str() {
+            Some(v) if !k.is_empty() && k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') && v.bytes().all(|b| (0x20..0x7F).contains(&b)) => Ok((k.to_ascii_uppercase(), v.to_string())),
+            _ => Err(format!("{at}: run.env.{k}: NAME = \"a value\", printable ASCII")),
+        }).collect::<R<_>>()?,
         cpu, processors, dll, files,
         registry: registry(table(&t, "registry")?)?,
         split: ours.get("split").map(|v| v.as_integer().filter(|n| *n >= 1).ok_or(format!("{at}: hints.pisco.split: a number from 1"))).transpose()?.unwrap_or(8) as usize,

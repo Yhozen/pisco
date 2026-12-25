@@ -17,7 +17,7 @@
 
 // ---- memory below 1 MiB (start.c) ----
 #define PSP_LINEAR 0x1000          // the PSP (256 bytes), the environment after it
-#define ENV_LINEAR 0x1100
+#define ENV_LINEAR (dos_real ? 0x600 : 0x1100)   // (a real-mode program is loaded right after its PSP)
 #define DTA_DEFAULT (PSP_LINEAR + 0x80)
 #define DOS_HEAP_LO 0x10000        // conventional memory DPMI 0100h hands out, in paragraphs
 #define DOS_HEAP_HI 0x9F000
@@ -86,6 +86,18 @@ int dos_sb_irq(void);
 u32 dos_opl_in(u16 port); void dos_opl_out(u16 port, u8 v);   // the FM chip at 388h (opl.c)   // an IRQ the card raised that its handler has not acknowledged
 
 extern const char *dos_exe;                // the program's file in the app's folder
+const char *dos_folder(void);              // the app's folder as DOS names it, without a drive: "\\DAGGER", or "" for the root
+
+// ---- a 16-bit program in real mode (real.c; the lifted code's side is real.h) ----
+extern int dos_real;                       // segments are paragraphs, offsets 16 bits, and the interrupt table is at 0
+extern u32 d16_ip;                         // ... and where in CS it goes on
+int d16_present(void);                     // the lifted program is one
+void d16_start(Cpu *c, int argc, char **argv) __attribute__((noreturn));
+void d16_vector(Cpu *c, u32 n);            // the program's handler of an interrupt, run to its iret
+void dos_irq_default(Cpu *c, u32 n);       // what the BIOS does at a vector nobody set (irq.c)
+void dos_low_memory(int argc, char **argv);   // the BIOS's data area, the PSP, the environment (start.c)
+void dos_smc_init(void);
+#define OFF(r) (dos_real ? (u32)(u16)R[r] : (u32)R[r])   // an offset in a register
 void dos_exit(u32 code) __attribute__((noreturn));
 int dos_strict(void);                      // SW_STRICT=1: a service not answered stops the app
 #define DOS_LOG(...) do { if (rt_trace) rt_log(__VA_ARGS__); } while (0)
