@@ -10,6 +10,8 @@
 # chrome  in headless Chrome (WebGPU): all the lines of fixtures/d3d11-layers/expected.txt, no WebGPU error, draws
 #         that follow each other in shared passes; and a second start from the first one's record of pipelines, none failed,
 #         with several layers in one pass where draws add to them: 80 times the same draws, each time the same bits.
+#         Then `layers.exe bench` twice, one draw a frame into 8 layers: 8 rectangles go into several layers a pass, 600,
+#         which could cover the layers many times, into a layer a pass.
 # D3D11LAYERS_PARTS=node,chrome chooses the parts (default both). A run where no part ran is a FAIL.
 # Environment: MINGW (see build.sh), JOBS (compiles, default 2), CHROME, GPU.
 set -uo pipefail
@@ -60,6 +62,14 @@ if has chrome; then
         if [ "$k" = 0 ] || [ "$((made + before))" != "$k" ] || grep -q failed <<< "$w" || ! grep -q '|l"' $d/pipelines1.txt || ! grep -q '|l=' $d/pipelines1.txt; then result chrome "start 2" FAIL "$w, $k in the record: $o"
         else result chrome "start 2" PASS "the first's $k recorded pipelines made, none failed; the same slices"; fi
       fi
+    done
+    for each in 8 600; do
+      o=$d/bench$each.txt; CHROME="$chrome" CHROME_PROFILE=$d/profile PORT=${PORT:-8674} SW_STRICT=1 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $app $d/layers.exe bench 8 64 64 1 $each > $o 2>&1; rc=$?
+      bad=$(grep -e '^gpu: WebGPU error' -e 'no translation' -e '^gpu: pipeline ' -e '^page exception' $o | head -1 | cut -c1-200); l=$(sed -n 's/^gpu layers: //p' $o)
+      if [ $rc != 0 ] || [ -n "$bad" ] || ! grep -q '^layers: bench: ' $o; then result chrome "one draw" FAIL "exit $rc: $o${bad:+: $bad}"
+      elif [ $each = 8 ] && ! grep -q '([1-9][0-9]* of several layers each)' <<< "$l"; then result chrome "one draw" FAIL "of 8 rectangles, no pass of several layers: $l"
+      elif [ $each = 600 ] && ! grep -q 'in 960 passes$' <<< "$l"; then result chrome "one draw" FAIL "of 600 rectangles, not a layer a pass (120 frames of 8): $l"
+      else result chrome "one draw" PASS "of $each rectangles: $l"; fi
     done
     ran=1
   fi

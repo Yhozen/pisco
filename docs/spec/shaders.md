@@ -283,11 +283,15 @@ for each layer of the bound view, and the shader leaves out what belongs to anot
     `reverse-subtract`, the destination's factor `one`, `one-minus-src` or `one-minus-src-alpha`, the source's not of the
     destination. (Zeros added to -0 give 0: the one difference.) All draws of the pass must be so, else it has one layer.
   - *How much is drawn.* Each pixel is blended into every attachment, about 0.1 ns more on an M1. So a pass has one layer
-    when its draws could cover more than 524,288 pixels a layer: the layer's size, times the triangles, at most one a layer
-    for each draw.
+    when its draws could cover more than 524,288 pixels a layer, the mean of all layers. Every triangle counts as a whole
+    layer, in whichever draw it is, so many small ones have a layer a pass too. So has an indirect draw: how many
+    triangles it has only the GPU knows.
   - *Measured* on an M1, `layers.exe bench` (fixtures/d3d11-layers), two volumes of `R16G16B16A16_FLOAT`, the median of 60
     frames in three runs: 14 draws of 20 slices each into 320x180x200, 12.1 to 16.3 ms with a layer a pass, 2.9 to 4.3 ms
     so; 11 draws of 32 slices into 64x64x64, 4.5 to 4.9 ms and 1.2 ms. With 14 draws of all 200 slices it stays at a layer a pass.
+    The count of triangles is a bound: 9 draws of all 200 slices, rectangles of two triangles that do not overlap, stay so
+    as well, 11.3 to 11.6 ms where four layers a pass took 7.6. One draw of 6,200 rectangles, most of them in one slice,
+    takes 22.0 to 22.2 ms so, and 39.1 with four layers a pass.
   - *Not taken:* one pass into an atlas of the layers, copied in and out. It takes draws that do not add as well, but for
     320x180x200 it took 6.7 to 10.4 ms where a layer a pass took 12.5 to 15.8, and four layers a pass 4.1 to 9.3 (a page of
     WebGPU calls alone, not kept); its atlas has 176 MiB, or 44 MiB in four parts. With layers of 4 MiB the copies cost

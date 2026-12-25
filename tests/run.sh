@@ -664,7 +664,7 @@
 #            but the GPU's, its shaders translated
 #   d3d11layersgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): instanced triangles into the slices
 #            of volumes, arrays, a cube's level and a depth array: fixtures/d3d11-layers/expected.txt; and a second start
-#            from the first one's record of pipelines
+#            from the first one's record of pipelines; and one draw of few and of many rectangles (several layers a pass, or one)
 #   d3d11geometry  tests/gfx/d3d11-geometry.sh: geometry shaders that make triangles of triangles and lines
 #            (docs/spec/shaders.md), on fixtures/d3d11-geometry (a program of our own): strict in Node, its lines but the
 #            GPU's, 7 pairs of shaders translated and an eighth refused by name

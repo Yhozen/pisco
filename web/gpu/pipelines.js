@@ -111,6 +111,21 @@ export function layersAPass(desc, limits) {
   const layers = Math.min(Math.floor((limits.maxColorAttachments ?? 8) / targets), Math.floor((limits.maxColorAttachmentBytesPerSample ?? 32) / bytes));
   return layers > 1 ? { layers, targets } : null;
 }
+// Whether what a pass of n layers was given is drawn so: its last pipeline's `several` (layersAPass, with the pipeline's
+// topology), null: a pass for each layer. ops: [what, arguments] of the pass's calls; size: the pixels of a layer.
+// Each pixel is blended into the other layers' attachments too: on an M1 about 0.1 ns, and a pass saved is about 60 us. So
+// the draws may cover at most FEW_PIXELS a layer, the mean of the layers, if each triangle covers the whole of its one. How many
+// triangles an indirect draw has only the GPU knows
+export const FEW_PIXELS = 1 << 19;
+const trianglesOf = (topology, vertices) => (topology === 'triangle-list' ? Math.floor(vertices / 3) : topology === 'triangle-strip' ? Math.max(0, vertices - 2) : vertices);   // (a line or a point: as one)
+export function severalNow(ops, n, size) {
+  let how = null, triangles = 0;
+  for (const [what, a] of ops) {
+    if (what === 'setPipeline') { how = a[0].several; if (!how) return null; }
+    else if (what === 'draw' || what === 'drawIndexed') triangles += trianglesOf(how?.topology, a[0]) * a[1]; else if (what === 'drawIndirect' || what === 'drawIndexedIndirect') return null;
+  }
+  return how && n >= how.layers && triangles * size <= n * FEW_PIXELS ? how : null;
+}
 
 // The record of a run: key -> { frames, first }. use(key, frame): a pipeline drawn with in that frame
 export class PipelineRecord {

@@ -26,7 +26,7 @@ import { isSpirv, shaderDigest, psoTrailer, specValue } from './spirv.js';
 import { passProbe as makePassProbe } from './probe.js';
 import { floatScan as makeFloatScan } from './floatscan.js';
 import { groupCheck } from './group-check.js';
-import { pipelinePolicy, pipelineStats, keyOf, stageNames, parseName, PipelineRecord, FrameBudget, KeptModules, collection, warmUp, shaderFiles, shippedRecord, sayFirst, pixelIo, vertexFor, commonState, guessDescriptor, isPatches, layersAPass } from './pipelines.js';
+import { pipelinePolicy, pipelineStats, keyOf, stageNames, parseName, PipelineRecord, FrameBudget, KeptModules, collection, warmUp, shaderFiles, shippedRecord, sayFirst, pixelIo, vertexFor, commonState, guessDescriptor, isPatches, layersAPass, severalNow } from './pipelines.js';
 // (the name of the fragment stage that has no output: no shader's digest)
 const NO_OUTPUT = 'none';
 
@@ -149,29 +149,17 @@ export function titleLayout(r) {
 // drawn is kept, and played at its end into `first`, an open pass into the first layer, and into a pass of each of `descs`,
 // the other layers'. row: the vertex buffer that says which layer it is, 8 bytes each. Where every pipeline has one for
 // several layers a pass (several: made beside it, in the background) and the draws are small, it is played once for so
-// many layers. size: the pixels of a layer; again: the first layer's pass once more, as `first` left it; count: stats.layers;
+// many layers (severalNow, pipelines.js). size: the pixels of a layer; again: the first layer's pass once more, as `first` left it; count: stats.layers;
 // drawn: told each pipeline for several layers that is drawn with
-// (FEW_PIXELS: what the draws may cover of a layer at most. Each pixel is blended into the other layers' attachments too:
-// on an M1 about 0.1 ns, and a pass saved is about 60 us)
-const FEW_PIXELS = 1 << 19;
 class LayerPass {
   constructor(enc, first, descs, row, size, again, count, drawn) { Object.assign(this, { enc, first, descs, row, size, again, count, drawn, layers: descs.length + 1, ops: [] }); }
   setBindGroup(i, bg, off, start, n) { if (off) this.ops.push(['setBindGroup', [i, bg, off.slice(start, start + n), 0, n]]); else this.ops.push(['setBindGroup', [i, bg]]); }   // (the places are in an array that is written again)
-  // { layers, targets } a pass, null: a pass for each layer. (a draw covers a layer at most once a triangle of its)
-  together() {
-    let how = null, covered = 0; const n = this.layers;
-    for (const [what, a] of this.ops) {
-      if (what === 'setPipeline') { const s = a[0].several; if (!s) return null; how = s; }
-      else if (what === 'draw' || what === 'drawIndexed') covered += Math.min(n, Math.ceil(a[0] * a[1] / 3)); else if (what === 'drawIndirect' || what === 'drawIndexedIndirect') covered += n;
-    }
-    return how && n >= how.layers && covered * this.size <= n * FEW_PIXELS ? how : null;
-  }
   play(p, k, several) {
     for (const [what, a] of this.ops) if (what === 'setVertexBuffer' && a[1] === this.row) p.setVertexBuffer(a[0], this.row, 8 * k, 8); else if (several && what === 'setPipeline') { p.setPipeline(a[0].several.pl); this.drawn(a[0].several.pl); } else p[what](...a);
     p.end(); this.count.passes++;
   }
   end() {
-    const how = this.together(), n = this.layers, m = how?.layers, desc = (k) => (k ? this.descs[k - 1] : this.again());
+    const how = severalNow(this.ops, this.layers, this.size), n = this.layers, m = how?.layers, desc = (k) => (k ? this.descs[k - 1] : this.again());
     // (from the first layer on, or, where fewer are left over so, from the second: the first's pass is open already)
     let k = 0; if (how && 1 + Math.floor(n / m) + n % m <= 1 + Math.floor((n - 1) / m) + (n - 1) % m) { this.first.end(); this.count.passes++; } else this.play(this.first, k++, false);
     while (k < n) {
@@ -820,7 +808,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
     if (!e2) { for (let x; (x = stages.find((y) => y.ready && !y.ready()));) if (!(await x.wait())) return; e2 = byKey.get(keyFor(eleven, k)) ?? makeKeyed(k, desc, stages, false, eleven); }
     else if (e2.warm && !e2.hit) { e2.hit = true; pipeStats.warm.hit++; }
     const [pl, wide] = await Promise.all([e.promise, e2.promise]);
-    if (pl && wide && pl.own && pl.own === wide.own) { pl.several = { ...fit, pl: wide }; used.use(wide.key, presents); }
+    if (pl && wide && pl.own && pl.own === wide.own) { pl.several = { ...fit, topology: desc.primitive.topology, pl: wide }; used.use(wide.key, presents); }
   };
   // (its buffer: for each layer of a view of n layers a row (layer, n); of each n met, a buffer. Without a target, n is
   // 0, and its row (0, 0) leaves nothing out)
