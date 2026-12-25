@@ -714,11 +714,13 @@ static void create_mapping(Cpu *c, const char *name) {
 }
 IMP(kernel32, CreateFileMappingA) { create_mapping(c, ARG(5) ? GSTR(ARG(5)) : 0); }
 IMP(kernel32, CreateFileMappingW) { char *n = ARG(5) ? rt_narrow(GWSTR(ARG(5))) : 0; create_mapping(c, n); free(n); }
-IMP(kernel32, OpenFileMappingA) {
-  int ex; Object *o = named(OBJ_MAPPING, GSTR(ARG(2)), &ex);
+static void open_mapping(Cpu *c, const char *name) {
+  int ex; Object *o = named(OBJ_MAPPING, name, &ex);
   if (!ex) { SET_LAST_ERROR(2); RET(0); return; }
   RET(rt_handle_new(o));
 }
+IMP(kernel32, OpenFileMappingA) { open_mapping(c, GSTR(ARG(2))); }
+IMP(kernel32, OpenFileMappingW) { char *n = rt_narrow(GWSTR(ARG(2))); open_mapping(c, n); free(n); }
 // A mapping lives while a handle or a view holds it: a view stays valid after the mapping's handle is closed, until
 // UnmapViewOfFile. Then its bytes go too. (Tag maps every texture file it loads, dozens of times a second; when the
 // bytes were never freed, it grew by about 100 KB a frame and failed at 2 GiB after five minutes of play.)

@@ -561,6 +561,7 @@ IMP(msvcrt, strcat) { strcat(GSTR(ARG(0)), GSTR(ARG(1))); RET(ARG(0)); }
 static __thread char *strtok_at;
 IMP(msvcrt, strtok) { RET((uptr)strtok_r(ARG(0) ? GSTR(ARG(0)) : 0, GSTR(ARG(1)), &strtok_at)); }
 IMP(msvcrt, strncat) { strncat(GSTR(ARG(0)), GSTR(ARG(1)), ARG(2)); RET(ARG(0)); }   // (dst, src, at most count characters, then a 0)
+IMP(msvcrt, _strupr) { for (char *p = GSTR(ARG(0)); *p; p++) if (*p >= 'a' && *p <= 'z') *p -= 32; RET(ARG(0)); }   // ASCII only, as below
 IMP(msvcrt, _strlwr) { for (char *p = GSTR(ARG(0)); *p; p++) if (*p >= 'A' && *p <= 'Z') *p += 32; RET(ARG(0)); }   // the "C" locale's: ASCII only
 IMP(msvcrt, strstr) { RET((uptr)strstr(GSTR(ARG(0)), GSTR(ARG(1)))); }
 IMP(msvcrt, strcoll) { RET((s64)strcmp(GSTR(ARG(0)), GSTR(ARG(1)))); }
@@ -587,6 +588,7 @@ IMP(msvcrt, islower) { RET(islower((int)ARG(0)) ? 2 : 0); }
 IMP(msvcrt, isupper) { RET(isupper((int)ARG(0)) ? 1 : 0); }
 IMP(msvcrt, isspace) { RET(isspace((int)ARG(0)) ? 8 : 0); }
 IMP(msvcrt, isdigit) { RET(isdigit((int)ARG(0)) ? 4 : 0); }
+IMP(msvcrt, isprint) { s32 v = (s32)ARG(0); RET(v >= 32 && v < 127 ? 0x157 : 0); }   // (_BLANK | _PUNCT | _ALPHA | _DIGIT)
 IMP(msvcrt, isalpha) { RET(isalpha((int)ARG(0)) ? 0x103 : 0); }
 IMP(msvcrt, isalnum) { RET(isalnum((int)ARG(0)) ? 0x107 : 0); }
 IMP(msvcrt, isxdigit) { RET(isxdigit((int)ARG(0)) ? 0x80 : 0); }
@@ -656,6 +658,8 @@ static s64 fd_open(Cpu *c, const char *name, u32 fl) {
   return fd;
 }
 IMP(msvcrt, _open) { RET(fd_open(c, GSTR(ARG(0)), (u32)ARG(1))); }   // (name, flags, permission)
+// (int *descriptor, name, flags, sharing, permission): errno's value, 0 when it opened. Files are never shared out
+IMP(msvcrt, _sopen_s) { s64 fd = fd_open(c, GSTR(ARG(1)), (u32)ARG(2)); M32(ARG(0)) = (u32)fd; RET(fd < 0 ? M32(THREAD(c)->teb + TEB_ERRNO) : 0); }
 IMP(msvcrt, _wopen) { char *n = rt_narrow(GWSTR(ARG(0))); RET(fd_open(c, n, (u32)ARG(1))); free(n); }
 IMP(msvcrt, _creat) { RET(fd_open(c, GSTR(ARG(0)), 0x302)); }        // (name, permission): _O_CREAT | _O_TRUNC | _O_RDWR
 // (descriptor): another one for its file, with the same position. As for _dup2, a host's standard descriptor is not
@@ -765,6 +769,15 @@ IMP(msvcrt, _lseeki64) {
   if (base < 0 || base + off < 0) { set_errno(c, 22); RET64(-1); return; }
   *vfs_pos(f) = (u64)(base + off); RET64(base + off);
 }
+// the same with 32-bit offsets and sizes (long)
+IMP(msvcrt, _lseek) {
+  VFile *f = fd_file((s32)ARG(0)); s64 off = (s32)ARG(1); u32 how = (u32)ARG(2);
+  if (!f) { set_errno(c, 9); RET(-1); return; }
+  s64 base = how == 0 ? 0 : how == 1 ? (s64)*vfs_pos(f) : how == 2 ? (s64)vfs_size(f) : -1;
+  if (base < 0 || base + off < 0) { set_errno(c, 22); RET(-1); return; }
+  *vfs_pos(f) = (u64)(base + off); RET(base + off);
+}
+IMP(msvcrt, _filelength) { VFile *f = fd_file((s32)ARG(0)); if (!f) { set_errno(c, 9); RET(-1); return; } RET(vfs_size(f)); }
 IMP(msvcrt, _write) {
   s32 fd = (s32)ARG(0);
   if (!fd_file(fd) && (fd < 0 || fd > 2)) { set_errno(c, 9); RET(-1); return; }   // EBADF
@@ -810,6 +823,7 @@ IMP(msvcrt, fputwc) { RET(sputwc(c, FILEARG(1), (u16)ARG(0))); }
 IMP(msvcrt, fputs) { Stream *s = FILEARG(1); RET(s && swrite(s, GSTR(ARG(0)), (u32)strlen(GSTR(ARG(0)))) >= 0 ? 0 : -1); }
 IMP(msvcrt, puts) { const char *p = GSTR(ARG(0)); fd_write(1, p, (u32)strlen(p)); fd_write(1, "\n", 1); RET(0); }
 IMP(msvcrt, getc) { Stream *s = FILEARG(0); RET(s ? (s64)sgetc(s) : -1); }
+IMP(msvcrt, getchar) { Stream *s = stream(iob); RET(s ? (s64)sgetc(s) : -1); }   // stdin
 IMP(msvcrt, fgetc) { Stream *s = FILEARG(0); RET(s ? (s64)sgetc(s) : -1); }
 IMP(msvcrt, getwc) { RET(sgetwc(FILEARG(0))); }
 IMP(msvcrt, fgetwc) { RET(sgetwc(FILEARG(0))); }

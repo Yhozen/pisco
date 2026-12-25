@@ -260,6 +260,7 @@ IMP(kernel32, GetDriveTypeA) { // DRIVE_FIXED for C:, DRIVE_NO_ROOT_DIR for the 
 }
 // (characters, buffer): the drives' roots, each with its zero, and one more zero: there is C:. The length without the
 // last zero, or the size needed with it
+IMP(kernel32, GetLogicalDrives) { RET(4); }   // a bit a drive: C: alone
 IMP(kernel32, GetLogicalDriveStringsA) { static const char d[] = "C:\\\0"; if ((u32)ARG(0) < sizeof d) { RET(sizeof d); return; } memcpy(GSTR(ARG(1)), d, sizeof d); RET(sizeof d - 1); }
 // (root, name, its size, &serial number, &longest file name, &flags, file system, its size): C:, a volume with no
 // name, the serial number the wide form gives (rt/files.c), NTFS that keeps names' case. No other drive is there
@@ -286,6 +287,7 @@ IMP(kernel32, GetProfileStringA) { // win.ini has nothing: the default (app, key
 IMP(kernel32, CopyFileA) { u32 e = vfs_copy(GSTR(ARG(0)), GSTR(ARG(1)), ARG(2) != 0); if (e) SET_LAST_ERROR(e); RET(e == 0); }   // (from, to, fail if it exists)
 IMP(kernel32, SetErrorMode) { static u32 mode; u32 old = mode; mode = (u32)ARG(0); RET(old); }
 IMP(kernel32, SetConsoleCtrlHandler) { RET(1); }
+IMP(kernel32, lstrcatW) { u64 d = ARG(0), s = ARG(1); u16 ch; while (M16(d)) d += 2; do { ch = M16(s); M16(d) = ch; d += 2; s += 2; } while (ch); RET(ARG(0)); }
 IMP(kernel32, lstrcatA) { strcat(GSTR(ARG(0)), GSTR(ARG(1))); RET(ARG(0)); }
 IMP(kernel32, lstrcpyA) { char *to = GSTR(ARG(0)); const char *from = GSTR(ARG(1)); memmove(to, from, strlen(from) + 1); RET(ARG(0)); }
 IMP(kernel32, GetSystemDefaultLCID) { RET(0x0409); }   // as the language (GetSystemDefaultLangID)
@@ -304,5 +306,18 @@ IMP(kernel32, TerminateThread) {
 // Other programs are not started: an app that starts one (a settings program, a web page) is told it was not found
 IMP(kernel32, WinExec) { rt_log("kernel32: WinExec \"%s\": other programs are not started", GSTR(ARG(0))); RET(2); }
 IMP(kernel32, CreateProcessA) { rt_log("kernel32: CreateProcess \"%s\": other programs are not started", ARG(1) ? GSTR(ARG(1)) : ARG(0) ? GSTR(ARG(0)) : ""); SET_LAST_ERROR(2); RET(0); }
+IMP(kernel32, CreateProcessW) { char *n = ARG(1) ? rt_narrow(GWSTR(ARG(1))) : ARG(0) ? rt_narrow(GWSTR(ARG(0))) : strdup(""); rt_log("kernel32: CreateProcess \"%s\": other programs are not started", n); free(n); SET_LAST_ERROR(2); RET(0); }
+IMP(kernel32, GetExitCodeProcess) { // (process, &code): this one runs (STILL_ACTIVE); there is no other to have a handle of
+  Object *o = rt_handle_get(ARG(0));
+  if (ARG(0) != PSEUDO_PROCESS && (!o || o->type != OBJ_PROCESS)) { SET_LAST_ERROR(6); RET(0); return; }
+  M32(ARG(1)) = 259; RET(1);
+}
+IMP(kernel32, AttachConsole) { SET_LAST_ERROR(6); RET(0); }     // there is no parent console
+IMP(kernel32, SetConsoleMode) { SET_LAST_ERROR(6); RET(0); }    // and no console: what a program writes goes to the log
+// (SYSTEM_POWER_STATUS *): mains power, no battery, nothing known of how long one would last
+IMP(kernel32, GetSystemPowerStatus) {
+  u64 p = ARG(0); if (!p) { SET_LAST_ERROR(87); RET(0); return; }
+  M8(p) = 1; M8(p + 1) = 128; M8(p + 2) = 255; M8(p + 3) = 0; M32(p + 4) = M32(p + 8) = 0xFFFFFFFFu; RET(1);
+}
 IMP(shell32, ShellExecuteA) { rt_log("shell32: ShellExecute %s \"%s\": other programs are not started", ARG(1) ? GSTR(ARG(1)) : "open", ARG(2) ? GSTR(ARG(2)) : ""); RET(2); }
 IMP(kernel32, FatalAppExitA) { rt_fatal("FatalAppExit: %s", ARG(1) ? GSTR(ARG(1)) : ""); }
