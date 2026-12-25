@@ -12,9 +12,9 @@ The game's files, logs and pictures stay outside the repository: this page holds
 - **It builds** from the folder Steam installs, with Microsoft's two C++ runtimes.
 - **It starts**, strict, in Node: its crash reporter, both C++ runtimes and its log, up to its question to Steam.
   On a computer with no Steam it says that Steam did not start, and ends.
-- **Past the question it goes as far as its first film.** On its owner's computer, with Steam signed in, it was accepted,
-  read its data, set 1024x768 and stopped at an instruction the lifter did not have
-  ([below](#past-steams-question-2026-12-25)). No menu and no level was seen yet.
+- **Its menu and two levels run**, on its owner's computer with Steam signed in, in headless Chrome: the films play, the
+  menus answer the keys, and the first levels of both episodes are drawn ([below](#in-the-menu-and-in-a-level-2026-12-25)).
+- **Not played by hand yet**, and sound, saves and the mouse are not checked in the game.
 
 A run past the question is its owner's: no stand-in's yes is used with the game, not even to test. So what comes after is
 tried first with programs of ours that call what the game imports, listed [below](#checked-without-the-game).
@@ -62,15 +62,28 @@ installs them apart. The recipe takes them out of Microsoft's own installers, ea
 
 ## Past Steam's question (2026-12-25)
 
-Two rounds on Linux with a signed-in Steam, each in Node (strict) and in the page. Steam accepted the game each time.
+Three rounds on Linux with a signed-in Steam, each in Node (strict) and in the page. Steam accepted the game each time.
+The first two stopped:
 
 | It stopped at | Why | Now |
 |---|---|---|
 | `SteamUtils()`, a null pointer | the headers ask for that interface as no user's (user 0), and the runtime gave it to user 1 only | fixed (#586): the next start went on |
-| `0x413d4b`, `pmaddubsw` on MMX registers | the films are VP8, and libvpx takes SSSE3's instructions, which the lifter had on XMM registers only | lifted (#587); the game was not started with it yet |
-| nothing: no line at all, with an option such as `-level1` (seen without Steam) | `CommandLineToArgvW` gave a 32-bit program pointers of 8 bytes, and SDL's loop over them never ended | fixed: it gets to its question |
+| `0x413d4b`, `pmaddubsw` on MMX registers | the films are VP8, and libvpx takes SSSE3's instructions, which the lifter had on XMM registers only | lifted (#587): the film plays |
+| nothing: no line at all, with an option such as `-level1` (seen without Steam) | `CommandLineToArgvW` gave a 32-bit program pointers of 8 bytes, and SDL's loop over them never ended | fixed (#589): `-level1` starts in the first level |
 
-Before the film it had read `SW.GRP`, found its mouse and its OpenGL, and presented 12 frames. The one picture taken of them is black.
+## In the menu and in a level (2026-12-25)
+
+The third round: two runs of 120 s in Node, strict, and three of 175 s in the page, in headless Chrome, whose WebGPU draws on
+the processor (SwiftShader). All five were still running when their time was over. None met an import without an answer.
+
+| Run | What was seen |
+|---|---|
+| no keys | two films (139 and 276 frames), then the main menu, whose background moves, until the end |
+| keys: Escape, Enter, the arrows | the second film ends at Escape; New Game, the two episodes, the four difficulties, then the first level of Code of Honor, whose music track the game starts |
+| `-level1` | one film, then the first level of Enter the Wang. Nobody played: its enemies killed the player within 30 s, and the game asked for Space |
+
+The films' black is a dark grey (`#101010`). That is the game's own: it turns their colours to RGB by a formula that
+leaves video's black, 16, as it is.
 
 ## What it brought to the runtime
 
@@ -100,7 +113,7 @@ window and OpenGL context, went to full screen at 640x480 and back, and read key
 
 ## Not done
 
-- A run past the first film: menus, a level, sound, saves.
+- Played by hand; and in the game: sound, saves, the mouse, the video settings, leaving by its menu.
 - Imports without an answer: none of the game's exe's own from Windows. SDL has five: its software frame buffer
   (`BitBlt`, `CreateRectRgn`, `CombineRgn`), the size of a message box's text and the text of a sound error.
 - Game controllers. SDL looks for DirectInput 8 through COM, which the base does not have, and goes on without.

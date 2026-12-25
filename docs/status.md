@@ -31,7 +31,7 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | prey | windows-x86 | builds (locked; its key dialog and first levels run; the first level's view beside Wine's) | Wine | `prey` |
 | gta-san-andreas | windows-x86 | builds (played by hand on a real GPU, through its menu into the first streets; a session of scripted keys, `recipes/gta-san-andreas/sessions/start.json`, run by hand: no step runs it, and nothing is compared with Wine's yet) | none yet | none yet |
 | bioshock-remastered | windows-x86 | builds (its code, from an installed folder; its image not yet made by `pisco build`) | none yet | `bioshock` |
-| shadow-warrior-classic-redux | windows-x86 | builds (its image; and runs past its question to Steam on its owner's computer, to its first film; no menu seen yet) | none yet | `win32sdl`, `steam` (programs of our own) |
+| shadow-warrior-classic-redux | windows-x86 | builds (its image; its menu and the first levels of both episodes run in headless Chrome on its owner's computer, past its question to Steam; not played by hand, nothing compared with Windows) | none yet | `win32sdl`, `steam` (programs of our own) |
 | hello64 | windows-x64 | starts | Wine | `images` |
 | simple-triangle-desktop | windows-x64 | starts | Wine | `st` |
 | simple-pbr | windows-x64 | starts | Wine | `pbr` |
@@ -427,9 +427,9 @@ loads itself and Miles Sound System 6.1c beside it ([mohaa.md](mohaa.md)). What 
 The Build engine on OpenGL 1.1 and SDL 2, from the folder Steam installs ([shadow-warrior.md](shadow-warrior.md)). Its
 image builds, and it starts in Node, strict, through its crash reporter and both of Microsoft's C++ runtimes to its
 question to Steam ([research/steam.md](research/steam.md#a-game-that-asks-steam)). There it ends on a computer without
-Steam. With its owner's Steam signed in it was accepted and went on to its first film, where it stopped at an instruction
-that is lifted since. No stand-in's yes is used with the game. What it imports for later was checked with programs of our
-own (`tests/run.sh win32sdl`, `rawinput`, `opengl`). Still to do: its menus, a level, sound, saves; game controllers.
+Steam. With its owner's Steam signed in it was accepted, and in headless Chrome its films, its menu and the first levels
+of both episodes ran. No stand-in's yes is used with the game. What it imports was checked with programs of our own
+(`tests/run.sh win32sdl`, `rawinput`, `opengl`). Still to do: played by hand; its sound, saves and mouse; game controllers.
 
 ### BioShock Remastered (2016), the first Direct3D 11 game
 
