@@ -16,6 +16,13 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>32-bit games on SDL take options <span class="d">2026-12-25</span><span class="tag">PR #589</span></h3>
+<p>A 32-bit game built on SDL stopped before its first line when it was started with an option (<code>pisco run &lt;game&gt; -- -level1</code>).
+Windows' function that splits a command line gave it pointers of the wrong size. It gives the right ones now, and follows
+Windows' rules for quotes and backslashes.</p>
+<p>Shadow Warrior Classic Redux went past its question to Steam for the first time, on its owner's computer, to its first film.
+OpenGL programs that read a texture or the window back into rows of their own length (<code>GL_PACK_ROW_LENGTH</code>) get them.</p>
+
 <h3>SSSE3's instructions on MMX registers <span class="d">2026-12-25</span><span class="tag">PR #587</span></h3>
 <p>Sixteen instructions of SSSE3 also work on the old 64-bit MMX registers. The virtual CPU says it has SSSE3, but a program
 that used them there stopped. They are lifted now.</p>
