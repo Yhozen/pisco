@@ -195,6 +195,18 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // what is sent of buffers in guest memory, and the account of all that is sent (sent.js); copies: what was sent of
   // large buffers compared page by page
   const book = sentBook({ memory, wide, g, log, verify, write: (r, off, buf, from, n) => writeFrom(r.gpu, off, buf, from, n) }), copies = book.copies;
+  // The device is lost (GPU_H_LOST): the app is told before anything it waits for moves on. gone(): something failed, is
+  // that why? A promise that fails may do so a little before the device says that it is lost: 1 s is given it, once
+  let patience = 1000;
+  const lost = () => { ring.set(GPU.H_LOST, 1); return true; }, isLost = device.lost.then(lost);
+  const gone = async () => { const is = await Promise.race([isLost, new Promise((r) => setTimeout(r, patience, false))]); if (!is) patience = 50; return is; };
+  // A buffer of the GPU's mapped to be read: true, or false when its bytes do not come. And the work sent so far done, or
+  // never to be (a GPU process that ended). Neither is ever rejected: the app would wait for ever for what comes after
+  const mapped = (b) => b.mapAsync(GPUMapMode.READ).then(() => true, async (e) => { if (!await gone()) log(`gpu: bytes that were to be read back did not come: ${e.message}`); return false; });
+  const workDone = () => device.queue.onSubmittedWorkDone().catch(() => {});
+  // (what a record throws on a lost device is not the app's end: a buffer that cannot be made there, say. The first is said)
+  let threw = 0;
+  ring.failed = async (e) => { const is = await gone(); if (is && !threw++) log(`gpu: the device is lost, and a record failed: ${e?.message ?? e}`); return is; };
   const res = new Map(), rootsigs = new Map(), psos = new Map(), shaders = new Map(), queryHeaps = new Map();
   const clipDistances = device.features.has('clip-distances');   // (SV_ClipDistance; requested by the page)
   // the formats this device can have a storage texture of, and of those the ones a shader may read and write
@@ -233,7 +245,7 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
   // (a turn of the thread's loop: what waits to run, as a count read back, runs before it comes back)
   const PART_MS = 2, CUT_WORDS = 4096, bell = new MessageChannel(); let rung = null; bell.port1.onmessage = () => rung();
   const turn = () => new Promise((r) => { rung = r; bell.port2.postMessage(0); });
-  const counts = new Counts(ring, (id) => res.get(id), (r, offset, n) => book.stale(r, offset, n)), times = new Times(device);   // (occlusion queries; timestamps)
+  const counts = new Counts(ring, (id) => res.get(id), (r, offset, n) => book.stale(r, offset, n)), times = new Times(device, gone);   // (occlusion queries; timestamps)
   // settled(): when the frames read back for onFrame so far have been given to it (the page waits for it before it
   // says the app ended: an app that ends at a frame, SW_EXIT_FRAMES, would lose its last one)
   const inflight = new Set();
@@ -502,7 +514,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
   if (policy.unknown) log(`gpu: pipelines=${policy.unknown} is not a policy (wait, skip, or milliseconds): waiting`);
   else if (policy.name !== 'wait') log(`gpu: a draw whose pipeline is not made ${policy.budget ? `is waited for until ${policy.budget} ms after the last frame, then skipped` : 'is skipped'} until it is (pipelines=${policy.name})`);
 
-  const explicit = startExplicit({ device, g, res, view, writeBuf, log, stats, sent: book.count, renamed: () => resEpoch++, tables: { FORMATS, VERTEX_FORMATS, BLEND, BLEND_OP, COMPARE, STENCIL_OP, TOPOLOGY, ADDRESS }, texelBytes, aniso, before, ring, budget, pipes: pipeStats, wroteTexture: (r, mip, layer) => wroteTexture(r, mip, layer) });
+  const explicit = startExplicit({ device, mapped, workDone, g, res, view, writeBuf, log, stats, sent: book.count, renamed: () => resEpoch++, tables: { FORMATS, VERTEX_FORMATS, BLEND, BLEND_OP, COMPARE, STENCIL_OP, TOPOLOGY, ADDRESS }, texelBytes, aniso, before, ring, budget, pipes: pipeStats, wroteTexture: (r, mip, layer) => wroteTexture(r, mip, layer) });
 
   // ---- shaders and pipelines ----
   // A shader's module, made when a pipeline first needs it (a Direct3D 11 pixel shader's own never is: its pipelines
@@ -1674,10 +1686,11 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
         const staging = device.createBuffer({ size: total, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
         let to = 0; for (const [x, y] of parts) { ce.copyBufferToBuffer(r.gpu, x, staging, to, y - x); to += y - x; }
         device.queue.submit([ce.finish()]);
-        await staging.mapAsync(GPUMapMode.READ); stats.readbacks++;
-        const src = new Uint8Array(staging.getMappedRange()); g.refresh(); to = 0;
-        for (const [x, y] of parts) { new Uint8Array(g.buf, r.backing + x, y - x).set(src.subarray(to, to + y - x)); to += y - x; }
-        staging.unmap(); staging.destroy();
+        if (await mapped(staging)) {
+          stats.readbacks++; const src = new Uint8Array(staging.getMappedRange()); g.refresh(); to = 0;
+          for (const [x, y] of parts) { new Uint8Array(g.buf, r.backing + x, y - x).set(src.subarray(to, to + y - x)); to += y - x; }
+          staging.unmap(); staging.destroy();
+        }
       }
       r.held = rangesWithout(r.held, a, e);
     };
@@ -2951,8 +2964,8 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
         const ap = Math.ceil(f.rowBytes / 256) * 256, staging = device.createBuffer({ size: ap * f.rows * dep, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), ce = device.createCommandEncoder();
         ce.copyTextureToBuffer(src, { buffer: staging, bytesPerRow: ap, rowsPerImage: f.rows }, size);
         device.queue.submit([ce.finish()]);
-        await staging.mapAsync(GPUMapMode.READ); stats.readbacks++;
-        const got = new Uint8Array(staging.getMappedRange());
+        if (!await mapped(staging)) return;
+        stats.readbacks++; const got = new Uint8Array(staging.getMappedRange());
         // (the GPU's copy of these bytes is older now: work that reads them uploads them from the backing)
         for (let k = 0; k < dep; k++) for (let r = 0; r < f.rows; r++) guestBytes(d.backing + dl.offset + f.at(k, r), f.rowBytes).set(got.subarray((k * f.rows + r) * ap, (k * f.rows + r) * ap + f.rowBytes));
         stale(d, dl.offset, f.span);
@@ -3030,7 +3043,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
       stats.segments++;
       if (probe) await probe.flushed();
       if (scan) await scan.flushed();
-      const tmp = temps; if (tmp.length) device.queue.onSubmittedWorkDone().then(() => { for (const b of tmp) b.destroy(); });
+      const tmp = temps; if (tmp.length) workDone().then(() => { for (const b of tmp) b.destroy(); });
       const asked = counts.take(), n = qn, homes = back.filter(([r]) => r.backing), owes = end && homes.length > 0 && homes.every(([r]) => r.flags & READ_LATE);
       const fenced = !late && (homes.length || asked.length) && asked.every((o) => o[0] !== 2 || o[6]?.flags & READ_LATE);
       if ((late || fenced) && (owes || (!homes.length && asked.length && (staging || clocked || counts.due)))) {
@@ -3040,7 +3053,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
         // The bytes of buffers the same: a game that copied 24 bytes to read held the page up for 13.5 of a frame's 32 ms.
         // A buffer destroyed since is not written (its memory may be another's by now)
         let got = null;
-        const s = staging, bytes = s && s.mapAsync(GPUMapMode.READ).then(() => { stats.readbacks++; got = new Uint8Array(s.getMappedRange().slice(0)); s.unmap(); s.destroy(); return qAt < 0 ? null : new BigUint64Array(got.buffer.slice(qAt, qAt + 8 * n)); }), read = clocked ? Promise.all([bytes, clocked]).then(([seen]) => seen) : bytes;
+        const s = staging, bytes = s && mapped(s).then((there) => { if (!there) throw new Error('lost'); stats.readbacks++; got = new Uint8Array(s.getMappedRange().slice(0)); s.unmap(); s.destroy(); return qAt < 0 ? null : new BigUint64Array(got.buffer.slice(qAt, qAt + 8 * n)); }), read = clocked ? Promise.all([bytes, clocked]).then(([seen]) => seen) : bytes;
         const land = owes && [homes.map(([r]) => r), () => { g.refresh(); for (const [r, a, size, to] of homes) if (res.get(r.id) === r) { const b = got.subarray(to, to + size); new Uint8Array(g.buf, r.backing + a, size).set(b); if (r.shadow) copies.put(r.shadow, a, b); } }];
         begin();
         const full = counts.later(asked, read, land); if (fenced) pending = [counts.last];   // (the last of them: they land in order)
@@ -3050,7 +3063,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
       }
       if ((asked.length && counts.due) || (homes.length && counts.homes)) await counts.last;   // (what was asked first is written first)
       // (a device that is lost gives nothing back: guest memory stays as it is, and the ring is read on)
-      if (staging && await staging.mapAsync(GPUMapMode.READ).then(() => true, () => false)) {
+      if (staging && await mapped(staging)) {
         stats.readbacks++;
         const src = new Uint8Array(staging.getMappedRange()); g.refresh();
         for (const [r, a, s, to] of back) if (r.backing) { new Uint8Array(g.buf, r.backing + a, s).set(src.subarray(to, to + s)); if (r.shadow) copies.put(r.shadow, a, src.subarray(to, to + s)); }
@@ -3240,7 +3253,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
         case GPU.L_QUERY_RESOLVE: counts.resolve(a[0], a[1], a[2], a[3], a[4], u64(a[5], a[6])); break;
         // the pass ends: a time is the end of the passes before it. (The first one: from here on the passes are timed, and
         // what the GPU still has to do of those before it is waited for, once)
-        case GPU.L_TIMESTAMP: if (times.first()) { await times.start(); await flush(); await device.queue.onSubmittedWorkDone().catch(() => {}); } endPass(); counts.time(times.mark(), a[0], u64(a[1], a[2])); break;
+        case GPU.L_TIMESTAMP: if (times.first()) { await times.start(); await flush(); await workDone(); } endPass(); counts.time(times.mark(), a[0], u64(a[1], a[2])); break;
         case GPU.L_MEM_WRITE: await flushHome(); memWrite(g, a); await homeAt(u64(a[0], a[1]), a[4]); break;
         case GPU.L_MEM_FILL: { const f = findVA(u64(a[0], a[1])); if (f && fillsInOrder(f.r, f.offset, u64(a[2], a[3]))) { fillInOrder(f.r, f.offset, a); break; } } await flushHome(); memFill(g, a); await homeAt(u64(a[0], a[1]), u64(a[2], a[3])); break;
         case GPU.L_MEM_COPY: await flushHome(); memCopy(g, a); await homeAt(u64(a[0], a[1]), u64(a[4], a[5])); break;
@@ -3425,7 +3438,7 @@ ${body}  let sum = ${taps.join('\n    + ')};
           src = device.createTexture({ size: { width: W, height: H }, format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
           const p8 = enc.beginRenderPass({ colorAttachments: [{ view: src.createView(), loadOp: 'clear', clearValue: [0, 0, 0, 1], storeOp: 'store' }] });
           p8.setPipeline(blit8); p8.setBindGroup(0, device.createBindGroup({ layout: blit8.getBindGroupLayout(0), entries: [{ binding: 0, resource: view(r, { format: r.format, dim: '2d' }) }] })); p8.draw(3); p8.end();
-          rbFormat = 'rgba8unorm'; const t = src; device.queue.onSubmittedWorkDone().then(() => t.destroy());
+          rbFormat = 'rgba8unorm'; const t = src; workDone().then(() => t.destroy());
         }
         enc.copyTextureToBuffer({ texture: src }, { buffer: rb, bytesPerRow: pitch }, { width: W, height: H });
       }
@@ -3433,7 +3446,8 @@ ${body}  let sum = ${taps.join('\n    + ')};
       if (rb) {
         capturing++;
         const t = performance.now(), n = presents;
-        const read = rb.mapAsync(GPUMapMode.READ).then(() => {
+        const read = mapped(rb).then((there) => {
+          if (!there) { capturing--; return; }
           const src = new Uint8Array(rb.getMappedRange()), px = new Uint8Array(W * H * 4);
           for (let y = 0; y < H; y++) px.set(src.subarray(y * pitch, y * pitch + W * 4), y * W * 4);
           rb.unmap(); rb.destroy(); capturing--;
@@ -3451,8 +3465,9 @@ ${body}  let sum = ${taps.join('\n    + ')};
     if (onPresent && r && r.dim !== 0) onPresent({ index: presents - 1, width: r.width, height: r.height, scale: r.scale || 1 });   // (the page's first-frame and size: the app's own pixels)
     // (the count this frame had, not the page's when the GPU is done: the page is ahead by then, about 6 presents in
     // vkQuake, and rt/gpu_ring.c's three frames in flight were about 7 against the GPU)
-    const n = presents; device.queue.onSubmittedWorkDone().then(() => { ring.set(GPU.H_PRESENTS, n); ring.bump(); });
+    counted(presents);
   }
+  const counted = (n) => workDone().then(() => { ring.set(GPU.H_PRESENTS, n); ring.bump(); });
   // "shot <name>" (GPU_R_MARK): the frame presented last, read back and handed to onShot (the page saves it)
   async function mark(text) {
     const r = shown, name = text.startsWith('shot ') ? text.slice(5) : null;
@@ -3462,7 +3477,7 @@ ${body}  let sum = ${taps.join('\n    + ')};
     const pitch = Math.ceil(W * 4 / 256) * 256, rb = device.createBuffer({ size: pitch * H, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), enc = device.createCommandEncoder();
     enc.copyTextureToBuffer({ texture: r.gpu }, { buffer: rb, bytesPerRow: pitch }, { width: W, height: H });
     device.queue.submit([enc.finish()]);
-    await rb.mapAsync(GPUMapMode.READ);
+    if (!await mapped(rb)) return;
     const src = new Uint8Array(rb.getMappedRange()), px = new Uint8Array(W * H * 4);
     for (let y = 0; y < H; y++) px.set(src.subarray(y * pitch, y * pitch + W * 4), y * W * 4);
     rb.unmap(); rb.destroy();
@@ -3473,7 +3488,7 @@ ${body}  let sum = ${taps.join('\n    + ')};
   const record = async (op, at, n) => {
     switch (op) {
     case GPU.R_RESOURCE: createResource(words(g, at, Math.min(n >> 2, 15))); break;
-    case GPU.R_DESTROY: { const r = res.get(g.u32[at / 4]); if (r) { res.delete(r.id); r.gone = true; if (++dead >= DEAD_KEPT) { resEpoch++; dead = 0; } book.destroyed(r); if (r.dim === 0 && r.va) vas.remove(r.va, r); const gpu = r.gpu, uniforms = r.asUniform; if (uniforms) device.queue.onSubmittedWorkDone().then(() => { for (const c of uniforms.values()) { c.buffer?.destroy(); c.texels?.destroy(); } }); if (!explicit.retire(r)) device.queue.onSubmittedWorkDone().then(() => { gpu.destroy(); r.asFloat?.gpu.destroy(); r.asDepth?.gpu.destroy(); for (const t of r.texelBuffers?.values() ?? []) { t.words.buffer.destroy(); t.size.buffer.destroy(); } for (const c of r.copies?.values() ?? []) { c.gpu.destroy(); c.words?.destroy(); for (const w of c.copies?.values() ?? []) w.gpu.destroy(); } }); } break; }
+    case GPU.R_DESTROY: { const r = res.get(g.u32[at / 4]); if (r) { res.delete(r.id); r.gone = true; if (++dead >= DEAD_KEPT) { resEpoch++; dead = 0; } book.destroyed(r); if (r.dim === 0 && r.va) vas.remove(r.va, r); const gpu = r.gpu, uniforms = r.asUniform; if (uniforms) workDone().then(() => { for (const c of uniforms.values()) { c.buffer?.destroy(); c.texels?.destroy(); } }); if (!explicit.retire(r)) workDone().then(() => { gpu.destroy(); r.asFloat?.gpu.destroy(); r.asDepth?.gpu.destroy(); for (const t of r.texelBuffers?.values() ?? []) { t.words.buffer.destroy(); t.size.buffer.destroy(); } for (const c of r.copies?.values() ?? []) { c.gpu.destroy(); c.words?.destroy(); for (const w of c.copies?.values() ?? []) w.gpu.destroy(); } }); } break; }
     case GPU.R_ROOTSIG: { const id = g.u32[at / 4], len = g.u32[at / 4 + 1]; rootsigs.set(id, parseRootSignature(g.copy(at + 8, len))); break; }
     case GPU.R_PSO: createPSO(at, n); { const p = psos.get(g.u32[at / 4]); if (p && !rootsigs.get(p.rootId) && p.vsBytes && !p.spirv) { p.rootId = -p.id; rootsigs.set(p.rootId, parseRootSignature(p.vsBytes)); } if (p) delete p.vsBytes; } break;
     case GPU.R_EXECUTE: await execute(at + 4, n - 4); break;
@@ -3481,13 +3496,13 @@ ${body}  let sum = ${taps.join('\n    + ')};
     case GPU.R_SHADER_MADE: shaderMade(at); break;
     case GPU.R_SIGNAL: {
       const fence = g.addr(g.u32[at / 4], g.u32[at / 4 + 3]), v = BigInt(g.u32[at / 4 + 1]) | BigInt(g.u32[at / 4 + 2]) << 32n, wait = pending; pending = [];
-      const done = device.queue.onSubmittedWorkDone(), set = () => { g.refresh(); g.dv.setBigUint64(fence + GPU.FENCE_VALUE, v, true); ring.bump(); };
+      const done = workDone(), set = () => { g.refresh(); g.dv.setBigUint64(fence + GPU.FENCE_VALUE, v, true); ring.bump(); };
       if (!wait.length && !waiting && early.size < EARLY) { set(); const d = done.then(() => early.delete(d)); early.add(d); stats.earlySignals = (stats.earlySignals || 0) + 1; }
       else { waiting++; coming.set(fence, v); behind = Promise.all([behind, done, ...wait]).then(() => { set(); waiting--; if (coming.get(fence) === v) coming.delete(fence); }); }
       break;
     }
     case GPU.R_WAIT: { const fence = g.addr(g.u32[at / 4], g.u32[at / 4 + 3]), v = BigInt(g.u32[at / 4 + 1]) | BigInt(g.u32[at / 4 + 2]) << 32n; while (g.u64(fence + GPU.FENCE_VALUE) < v && !(coming.get(fence) >= v)) await ring.waitEpoch(); break; }
-    case GPU.R_PRESENT: explicit.flush(); nextGroups(); times.presented(); await present(words(g, at, 4)); break;
+    case GPU.R_PRESENT: explicit.flush(); nextGroups(); times.presented(); { const n = presents; try { await present(words(g, at, 4)); } catch (e) { if (presents === n && await gone()) counted(++presents); throw e; } } break;
     case GPU.R_MARK: explicit.flush(); await mark(new TextDecoder().decode(g.copy(at, n)).replace(/\0+$/, '')); break;
     default: break;
     }

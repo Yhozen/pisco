@@ -19,7 +19,7 @@
 import { GPU } from './cmd.gen.js';
 import { readShader, readSampler, readPipeline, readPass, readViewport, readDraw } from './records.js';
 
-export function startExplicit({ device, g, res, view, writeBuf, log, stats, sent = () => {}, tables, texelBytes, renamed = () => {}, aniso = 0, before = false, ring, budget, pipes, wroteTexture = () => {} }) {
+export function startExplicit({ device, mapped = (b) => b.mapAsync(GPUMapMode.READ).then(() => true), workDone = () => device.queue.onSubmittedWorkDone(), g, res, view, writeBuf, log, stats, sent = () => {}, tables, texelBytes, renamed = () => {}, aniso = 0, before = false, ring, budget, pipes, wroteTexture = () => {} }) {
   const { FORMATS, VERTEX_FORMATS, BLEND, BLEND_OP, COMPARE, STENCIL_OP, TOPOLOGY, ADDRESS } = tables;
   const shaders = new Map(), samplers = new Map(), pipelines = new Map(), layouts = new Map();
   const align = device.limits.minUniformBufferOffsetAlignment;
@@ -217,7 +217,7 @@ export function startExplicit({ device, g, res, view, writeBuf, log, stats, sent
     if (arena.used) { device.queue.writeBuffer(arena.gpu, 0, arena.cpu, 0, Math.ceil(arena.used / 4) * 4); sent('constants', Math.ceil(arena.used / 4) * 4); }
     device.queue.submit([enc.finish()]); n.submits++;
     enc = null; arena.used = 0; used.clear(); current = null; flushes++;
-    if (retired.length) { const list = retired; retired = []; device.queue.onSubmittedWorkDone().then(() => { for (const b of list) b.destroy(); }); }
+    if (retired.length) { const list = retired; retired = []; workDone().then(() => { for (const b of list) b.destroy(); }); }
   }
 
   // ---- writes ----
@@ -305,7 +305,9 @@ struct S { origin: vec2f, scale: f32, pad: f32 };
     }
     e.copyTextureToBuffer(from, { buffer: rb, bytesPerRow: pitch }, { width, height });
     device.queue.submit([e.finish()]); n.submits++;
-    await rb.mapAsync(GPUMapMode.READ); n.readbacks++; small?.destroy();
+    const there = await mapped(rb); small?.destroy();
+    if (!there) { rb.destroy(); return; }   // (a lost device: guest memory stays as it is)
+    n.readbacks++;
     const src = new Uint8Array(rb.getMappedRange()); g.refresh();
     const n8 = Math.min(row, dstPitch);
     for (let y = 0; y < height; y++) new Uint8Array(g.buf, dst + y * dstPitch, n8).set(src.subarray(y * pitch, y * pitch + n8));

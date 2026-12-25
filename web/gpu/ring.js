@@ -30,7 +30,7 @@ export class Ring {
   constructor(memory, addr, wide = false, features = GPU.FEATURE_BC) {
     this.g = new Guest(memory, wide); this.addr = addr; this.h = addr / 4;
     this.data = addr + 4 * GPU.H_WORDS; this.size = GPU.RING_BYTES;
-    this.at = this.word(GPU.H_TAIL); this.looked = this.at; this.owed = [];   // at: where the record being run begins; owed: [a place, a promise] for what is still to be written
+    this.at = this.word(GPU.H_TAIL); this.looked = this.at; this.owed = []; this.failed = null;   // failed(error): a promise of whether to read on after what a record threw (a lost device); at: where the record being run begins; owed: [a place, a promise] for what is still to be written
     this.sent = this.at;   // the place up to which the record being run is sent (mark): its beginning, in a record that is not sent in parts
     this.set(GPU.H_SETTLED, this.at); this.set(GPU.H_SETTLES, 1); this.set(GPU.H_FEATURES, features);
   }
@@ -89,8 +89,10 @@ export class Ring {
       this.here(tail);
       while (this.behind(tail, bytes)) await this.paid();
       if (op !== GPU.R_WRAP) {
-        const r = handle(op, at + 8, bytes - 8);
-        if (r) { if (quiet) { Atomics.notify(i32, tailAt); Atomics.notify(i32, settledAt); quiet = 0; } await r; }
+        try {
+          const r = handle(op, at + 8, bytes - 8);
+          if (r) { if (quiet) { Atomics.notify(i32, tailAt); Atomics.notify(i32, settledAt); quiet = 0; } await r; }
+        } catch (e) { if (!await this.failed?.(e)) throw e; }
       }
       tail = (tail + bytes) >>> 0; quiet += bytes;
       this.g.refresh(); Atomics.store(this.g.i32, tailAt, tail | 0);
@@ -107,7 +109,7 @@ export class Ring {
       this.g.refresh();
       const op = this.g.u32[at / 4], bytes = this.g.u32[at / 4 + 1];
       this.here(tail);
-      if (op !== GPU.R_WRAP) { await handle(op, at + 8, bytes - 8); while (this.owed.length) await this.paid(); }
+      if (op !== GPU.R_WRAP) { try { await handle(op, at + 8, bytes - 8); } catch (e) { if (!await this.failed?.(e)) throw e; } while (this.owed.length) await this.paid(); }
       tail = (tail + bytes) >>> 0;
       this.set(GPU.H_TAIL, tail); this.settle();
     }

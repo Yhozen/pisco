@@ -382,8 +382,8 @@ IMP(d3d9, IDirect3DDevice9_GetRenderTargetData) {
   if (!a || !b || a->o.kind != K_SURFACE || b->o.kind != K_SURFACE || !(a->desc.usage & USAGE_RENDERTARGET) || b->desc.pool != POOL_SYSTEMMEM
       || a->desc.width != b->desc.width || a->desc.height != b->desc.height || a->desc.format != b->desc.format || a->desc.multisample) { RET(D3DERR_INVALIDCALL); return; }
   memcpy(b->bits, a->bits, a->size < b->size ? a->size : b->size);   // what a back end without pixels leaves
-  d3d9_gpu_read(a, b->bits, b->pitch); b->dirty++;
-  RET(D3D_OK);
+  int asked = d3d9_gpu_read(a, b->bits, b->pitch); b->dirty++;
+  RET(asked && rt_gpu_lost() ? D3DERR_DEVICELOST : D3D_OK);
 }
 // StretchRect(source, RECT * or null, destination, RECT * or null, filter: none 0, point 1, linear 2): between surfaces
 // of the default pool, onto a render target, or from one off-screen plain surface to another without stretching.

@@ -108,10 +108,10 @@ if has chrome; then
       o=$d/chrome$n-lost.txt; env CHROME="$chrome" INIT_SCRIPT="$lose" TIMEOUT=60 timeout 90 node tools/run-chrome.mjs $d/app$n/app.wasm $d/queries$n.exe --frames > $o 2>&1; rc=$?
       if [ $rc != 0 ] || ! grep -q 'gpu: device lost' $o || ! grep -q '^queries: 60 frames, each answer asked for two frames later: 58 of 58 right' $o || ! grep -q '^queries: done' $o; then result chrome "queries$n, lost" FAIL "exit $rc: $o"
       else result chrome "queries$n, lost" PASS "the device lost, every answer given"; fi
-      # (its bytes stay what they were; the program must come to its end)
+      # (a Map whose bytes may not have come says that the device is lost; the program must come to its end)
       o=$d/chrome-reads$n-lost.txt; env CHROME="$chrome" INIT_SCRIPT="$lose" TIMEOUT=60 timeout 90 node tools/run-chrome.mjs $d/reads$n/app.wasm $d/reads$n.exe --frames > $o 2>&1; rc=$?
-      if [ $rc != 0 ] || ! grep -q 'gpu: device lost' $o || ! grep -q '^reads: done' $o; then result chrome "reads$n, lost" FAIL "exit $rc: $o"
-      else result chrome "reads$n, lost" PASS "the device lost, no Map waits for ever"; fi
+      if [ $rc != 0 ] || ! grep -q 'gpu: device lost' $o || ! grep -q '^reads: the device is lost, said [0-9]* Maps' $o || ! grep -q '^reads: done' $o; then result chrome "reads$n, lost" FAIL "exit $rc: $o"
+      else result chrome "reads$n, lost" PASS "the device lost: $(sed -n 's/^reads: the device is lost, said \([0-9]*\) Maps.*/\1/p' $o) Maps said so, none waited for ever"; fi
     done
     ran=1
   fi

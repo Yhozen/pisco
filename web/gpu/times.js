@@ -20,8 +20,9 @@ const now = () => performance.now() * 1e6;
 export const timeOf = (mark) => BigInt(Math.round(mark.time ?? now()));
 
 export class Times {
-  constructor(device) {
-    this.device = device; this.can = device.features.has('timestamp-query'); this.on = false; this.quiet = 0;
+  // gone(): after a read back that failed, a promise that is there once the app is told if the device is lost (backend.js)
+  constructor(device, gone = async () => {}) {
+    this.device = device; this.gone = gone; this.can = device.features.has('timestamp-query'); this.on = false; this.quiet = 0;
     // a window: the passes timed since the last read back, {set, resolved, staging, n: passes, from: the submission's first, marks}
     this.window = null; this.free = []; this.sent = []; this.from = 0;   // (sent: the promises of those being read)
     this.last = 0; this.shift = null;   // (the last time given; what is added to the GPU's)
@@ -67,7 +68,7 @@ export class Times {
   }
   // ... and it is sent: a promise that its timestamps' times are known, after those of the submissions before it. Never rejected
   read(w) {
-    const got = w.staging.mapAsync(GPUMapMode.READ, 0, 16 * w.n).then(() => { const t = new BigUint64Array(w.staging.getMappedRange(0, 16 * w.n).slice(0)); w.staging.unmap(); return t; }).catch(() => null);
+    const got = w.staging.mapAsync(GPUMapMode.READ, 0, 16 * w.n).then(() => { const t = new BigUint64Array(w.staging.getMappedRange(0, 16 * w.n).slice(0)); w.staging.unmap(); return t; }).catch(async () => { await this.gone(); return null; });
     const p = this.landed = Promise.all([got, this.landed]).then(([t]) => { this.land(w, t); w.n = 0; w.marks = []; this.free.push(w); this.sent.shift(); });
     this.sent.push(p); return p;
   }

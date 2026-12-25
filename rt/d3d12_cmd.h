@@ -47,6 +47,9 @@
 #define GPU_FEATURE_BC 1
 // GPU_L_TIMESTAMP writes the GPU's own time (WebGPU's timestamp-query)
 #define GPU_FEATURE_TIMESTAMP 2
+// 1 once the back end's device is lost (0 from a back end that does not say). It is set before the tail or SETTLED moves
+// past a record whose bytes did not come back for that reason, so a program that waited for them can be told
+#define GPU_H_LOST 11
 #define GPU_H_WORDS 16
 
 // The ids in the records (resources, root signatures, pipeline states) are the front end's that makes them, each front
