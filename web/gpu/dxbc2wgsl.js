@@ -1353,12 +1353,26 @@ export function earlyDepth(wgsl, test) {
 // The host gives a vertex input at `location`: the pass's layer, and how many the view has (Direct3D draws a layer out of
 // range into the first)
 const LAYER = '// (the layer: ';
-export function layered(wgsl, location) {
-  const input = `  @location(${location}) layer: vec2<u32>,`;
-  let code = wgsl.replace(/^  \/\/ \(the layer: (\S+)\)$/m, '  if ($1 != i.layer.x && ($1 < i.layer.y || i.layer.x != 0u)) { o.pos = vec4<f32>(2.0f, 2.0f, 2.0f, 1.0f); }');
+// several: { layers, slot }, a pass that has so many layers, from the one the input says, each with attachments of its own:
+// the output at location `slot` tells severalLayers' pixel shader which of them the triangle goes to
+export function layered(wgsl, location, several = null) {
+  const input = `  @location(${location}) layer: vec2<u32>,`, out = '{ o.pos = vec4<f32>(2.0f, 2.0f, 2.0f, 1.0f); }';
+  let code = wgsl.replace(/^  \/\/ \(the layer: (\S+)\)$/m, (x, l) => (several ? `  o.slot = select(0u, ${l}, ${l} < i.layer.y) - i.layer.x;\n  if (o.slot >= ${several.layers}u) ${out}` : `  if (${l} != i.layer.x && (${l} < i.layer.y || i.layer.x != 0u)) ${out}`));
   if (/^struct VsIn \{$/m.test(code)) code = code.replace(/^struct VsIn \{$/m, `struct VsIn {\n${input}`);
   else code = code.replace(/^struct VsOut \{$/m, `struct VsIn {\n${input}\n}\nstruct VsOut {`).replace(/^fn main\(\) -> VsOut/m, 'fn main(i: VsIn) -> VsOut');
-  return code;
+  return several ? code.replace(/^struct VsOut \{$/m, `struct VsOut {\n  @location(${several.slot}) @interpolate(flat) slot: u32,`) : code;
+}
+// A pixel shader for such a pass (docs/spec/shaders.md#a-layer-of-the-target): the outputs of the k-th layer are `targets`
+// locations after those of the one before it. The layer the triangle goes to gets what the shader gives, the others
+// zeros, which the pipeline's blending adds. null: a shader this cannot be done to
+export function severalLayers(wgsl, { layers, slot, targets }) {
+  const own = Array.from((/^struct PsOut \{\n([^}]*)\}/m.exec(wgsl)?.[1] ?? '').matchAll(/^  @location\((\d+)\) t\d+: (\S+),$/gm), (m) => [+m[1], m[2]]);
+  if (!own.length || own.some(([at, type]) => at >= targets || type !== 'vec4<f32>') || !/^  return o;$/m.test(wgsl)) return null;
+  const others = Array.from({ length: layers - 1 }, (_, k) => (k + 1) * targets), input = `  @location(${slot}) @interpolate(flat) slot: u32,\n`;
+  const code = wgsl.replace(/^struct PsOut \{\n/m, (x) => x + others.flatMap((d) => own.map(([at, type]) => `  @location(${at + d}) t${at + d}: ${type},\n`)).join(''))
+    .replace(/^  return o;$/m, (x) => [...others.flatMap((d, k) => own.map(([at]) => `  o.t${at + d} = select(vec4<f32>(), o.t${at}, i.slot == ${k + 1}u);`)), ...own.map(([at]) => `  o.t${at} = select(vec4<f32>(), o.t${at}, i.slot == 0u);`), x].join('\n'));
+  if (/^struct PsIn \{$/m.test(code)) return code.replace(/^struct PsIn \{\n/m, (x) => x + input);
+  return code.replace(/^@fragment$/m, () => `struct PsIn {\n${input}}\n@fragment`).replace(/^fn main\(\)/m, 'fn main(i: PsIn)');
 }
 
 // SV_PrimitiveID in a pixel shader (docs/spec/shaders.md#the-number-of-a-primitive): Direct3D takes it from the geometry

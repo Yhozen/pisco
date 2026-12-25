@@ -28,4 +28,10 @@ layers: gpu a geometry shader that passes the layer on: 1....... 22...... 333...
 layers: gpu another, of a strip, slices 1 to 3: ........ 1....... 22...... 333.....; each row the same, 48 of 48 pixels read their layer
 layers: gpu one that adds 1 to the layer: the last goes to the first: 4444.... 1....... 22...... 333.....; each row the same, 80 of 80 pixels read their layer
 layers: gpu one that turns the triangle round, front faces culled: 1....... 22...... 333..... 4444....; each row the same, 80 of 80 pixels read their layer
+layers: gpu draws that add to two volumes, the first volume's sums: 1216 704 784 992 1232 1536 1904 1664 2032 2304
+layers: gpu draws that add to two volumes, the second volume's sums: 1408 768 880 1184 1488 1856 2288 1920 2384 2688
+layers: gpu draws that add to two volumes, drawn 80 times: 0 otherwise than the first
+layers: gpu the same, the last one replacing, the first volume's sums: 800 704 784 992 1232 1536 1904 1664 1360 1344
+layers: gpu the same, the last one replacing, the second volume's sums: 960 768 880 1184 1488 1856 2288 1920 1616 1600
+layers: gpu the same, the last one replacing, drawn 80 times: 0 otherwise than the first
 layers: done

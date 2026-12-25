@@ -7,11 +7,15 @@
 // volume, an array or a cube. The program reads every slice back and prints its first row, a digit a pixel (the value; .:
 // nothing drawn), whether its other rows are the same, and how many pixels read the layer they were sent to. Lines with
 // " gpu " are of the pixels: Node's null back end draws nothing.
+//
+// `layers.exe bench [<layers> <width> <height> <draws> <slices a draw>]` (default 200 320 180 14 20) prints the time on
+// the GPU of draws that add to two volumes of that size instead, a frame, the median of 60 (tests/run.sh does not run it).
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <d3d11_3.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "layers.h"
 
@@ -102,7 +106,73 @@ static void constants(UINT layer, float value, float depth, float step, int stri
   ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)cb, 0, 0, &c, 0, 0);
 }
 
-int main(void) {
+// Draws that add to two volumes of n slices, as a game adds its lights to a fog: a host may draw several slices in one
+// pass, and once it has the pipelines for that. So they are drawn `rounds` times, and each time must give what the first
+// did, to the bit
+typedef struct { ID3D11Texture3D *t; ID3D11RenderTargetView *v; } Fog;
+static Fog fog(UINT w, UINT h, UINT n) {
+  Fog f; D3D11_TEXTURE3D_DESC d = {w, h, n, 1, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET, 0, 0};
+  check(ID3D11Device_CreateTexture3D(dev, &d, 0, &f.t), "CreateTexture3D"); check(ID3D11Device_CreateRenderTargetView(dev, (ID3D11Resource *)f.t, 0, &f.v), "CreateRenderTargetView"); return f;
+}
+static ID3D11BlendState *adding(void) {
+  D3D11_BLEND_DESC d; memset(&d, 0, sizeof d); ID3D11BlendState *b;
+  d.RenderTarget[0] = (D3D11_RENDER_TARGET_BLEND_DESC){TRUE, D3D11_BLEND_ONE, D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD, D3D11_BLEND_ONE, D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD, D3D11_COLOR_WRITE_ENABLE_ALL};
+  check(ID3D11Device_CreateBlendState(dev, &d, &b), "CreateBlendState"); return b;
+}
+static float half(unsigned short h) { const int e = h >> 10 & 31; float v = (float)(h & 1023) / 1024.0f + (e ? 1.0f : 0.0f); for (int k = e ? e : 1; k > 15; k--) v *= 2; for (int k = e ? e : 1; k < 15; k++) v /= 2; return h >> 15 ? -v : v; }
+enum { SLICES = 10, ROUNDS = 80 };
+static void added(const char *name, ID3D11GeometryShader *gs, int last_replaces) {   // (gs: adds 1 to the layer)
+  static const float base[4] = {1, 2, 3, 4}; static unsigned short got[2][2][SLICES][W][4 * W];
+  const Fog f[2] = {fog(W, W, SLICES), fog(W, W, SLICES)}; ID3D11RenderTargetView *v[2] = {f[0].v, f[1].v}; ID3D11BlendState *add = adding(); int other = 0;
+  const D3D11_TEXTURE2D_DESC bd = {W, W * SLICES, 1, 1, DXGI_FORMAT_R16G16B16A16_FLOAT, {1, 0}, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ, 0}; ID3D11Texture2D *all; check(ID3D11Device_CreateTexture2D(dev, &bd, 0, &all), "CreateTexture2D");   // (the slices one under the other)
+  for (int r = 0; r < ROUNDS; r++) {
+    ID3D11DeviceContext_ClearRenderTargetView(ctx, v[0], base); ID3D11DeviceContext_ClearRenderTargetView(ctx, v[1], base);
+    begin(2, v, 0, W); ID3D11DeviceContext_PSSetShader(ctx, ps_two, 0, 0); ID3D11DeviceContext_OMSetBlendState(ctx, add, 0, 0xFFFFFFFF);
+    constants(0, 1, 0.5f, 0, 0, W, 1); ID3D11DeviceContext_DrawInstanced(ctx, 6, SLICES, 0, 0);
+    ID3D11DeviceContext_VSSetShader(ctx, vs_gs, 0, 0); ID3D11DeviceContext_GSSetShader(ctx, gs, 0, 0); constants(2, 2, 0.5f, 0, 0, W, 2); ID3D11DeviceContext_DrawInstanced(ctx, 6, 4, 0, 0);
+    ID3D11DeviceContext_VSSetShader(ctx, vs, 0, 0); ID3D11DeviceContext_GSSetShader(ctx, 0, 0, 0);
+    if (last_replaces) ID3D11DeviceContext_OMSetBlendState(ctx, 0, 0, 0xFFFFFFFF);
+    constants(8, 1, 0.5f, 0, 0, W, 3); ID3D11DeviceContext_DrawInstanced(ctx, 6, 3, 0, 0);   // (its last is out of range: the first slice's)
+    for (int k = 0; k < 2; k++) {
+      D3D11_MAPPED_SUBRESOURCE m;
+      for (UINT z = 0; z < SLICES; z++) { const D3D11_BOX box = {0, 0, z, W, W, z + 1}; ID3D11DeviceContext_CopySubresourceRegion(ctx, (ID3D11Resource *)all, 0, 0, z * W, 0, (ID3D11Resource *)f[k].t, 0, &box); }
+      check(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)all, 0, D3D11_MAP_READ, 0, &m), "Map");
+      for (int z = 0; z < SLICES; z++) for (int y = 0; y < W; y++) memcpy(got[!!r][k][z][y], (const char *)m.pData + (size_t)(z * W + y) * m.RowPitch, sizeof got[0][0][0][0]);
+      ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)all, 0);
+    }
+    if (r) other += memcmp(got[0], got[1], sizeof got[0]) != 0;
+  }
+  for (int k = 0; k < 2; k++) {
+    printf("layers: gpu %s, the %s volume's sums:", name, k ? "second" : "first");
+    for (int z = 0; z < SLICES; z++) { float sum = 0; for (int y = 0; y < W; y++) for (int x = 0; x < 4 * W; x++) sum += half(got[0][k][z][y][x]); printf(" %g", (double)sum); }
+    printf("\n");
+  }
+  printf("layers: gpu %s, drawn %d times: %d otherwise than the first\n", name, ROUNDS, other);
+}
+
+static int by_size(const void *a, const void *b) { const double d = *(const double *)a - *(const double *)b; return (d > 0) - (d < 0); }
+static void bench(UINT n, UINT w, UINT h, UINT draws, UINT each) {
+  enum { FRAMES = 60 }; static double ms[FRAMES]; static const float zero[4]; const Fog f[2] = {fog(w, h, n), fog(w, h, n)}; ID3D11RenderTargetView *v[2] = {f[0].v, f[1].v}; ID3D11BlendState *add = adding();
+  const D3D11_QUERY_DESC td = {D3D11_QUERY_TIMESTAMP, 0}, dd = {D3D11_QUERY_TIMESTAMP_DISJOINT, 0}; ID3D11Query *t0, *t1, *dis;
+  check(ID3D11Device_CreateQuery(dev, &td, &t0), "CreateQuery"); check(ID3D11Device_CreateQuery(dev, &td, &t1), "CreateQuery"); check(ID3D11Device_CreateQuery(dev, &dd, &dis), "CreateQuery");
+  ID3D11DeviceContext_ClearRenderTargetView(ctx, v[0], zero); ID3D11DeviceContext_ClearRenderTargetView(ctx, v[1], zero);
+  for (int r = 0; r < 2 * FRAMES; r++) {   // (the first half: until the host has all its pipelines)
+    const D3D11_VIEWPORT vp = {0, 0, (float)w, (float)h, 0, 1};
+    ID3D11DeviceContext_Begin(ctx, (ID3D11Asynchronous *)dis); ID3D11DeviceContext_End(ctx, (ID3D11Asynchronous *)t0);
+    begin(2, v, 0, w); ID3D11DeviceContext_RSSetViewports(ctx, 1, &vp); ID3D11DeviceContext_PSSetShader(ctx, ps_two, 0, 0); ID3D11DeviceContext_OMSetBlendState(ctx, add, 0, 0xFFFFFFFF);
+    for (UINT k = 0; k < draws; k++) { constants(k * 13 % (n - each + 1), 1, 0.5f, 0, 0, w, (float)w / 4); ID3D11DeviceContext_DrawInstanced(ctx, 6, each, 0, 0); }
+    ID3D11DeviceContext_End(ctx, (ID3D11Asynchronous *)t1); ID3D11DeviceContext_End(ctx, (ID3D11Asynchronous *)dis);
+    UINT64 a = 0, b = 0; D3D11_QUERY_DATA_TIMESTAMP_DISJOINT j = {1, 0};
+    while (ID3D11DeviceContext_GetData(ctx, (ID3D11Asynchronous *)dis, &j, sizeof j, 0) == S_FALSE) Sleep(1);
+    while (ID3D11DeviceContext_GetData(ctx, (ID3D11Asynchronous *)t0, &a, sizeof a, 0) == S_FALSE) Sleep(1);
+    while (ID3D11DeviceContext_GetData(ctx, (ID3D11Asynchronous *)t1, &b, sizeof b, 0) == S_FALSE) Sleep(1);
+    ms[r % FRAMES] = (double)(b - a) * 1000 / (double)j.Frequency;
+  }
+  qsort(ms, FRAMES, sizeof *ms, by_size);
+  printf("layers: bench: %u draws of %u slices into two volumes of %ux%ux%u: %.2f ms a frame on the GPU (the median of %d; %.2f to %.2f)\n", draws, each, w, h, n, ms[FRAMES / 2], FRAMES, ms[0], ms[FRAMES - 1]);
+}
+
+int main(int argc, char **argv) {
   static const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0}; D3D_FEATURE_LEVEL level;
   check(D3D11CreateDevice(0, D3D_DRIVER_TYPE_HARDWARE, 0, 0, levels, 1, D3D11_SDK_VERSION, &dev, &level, &ctx), "D3D11CreateDevice");
   D3D11_FEATURE_DATA_D3D11_OPTIONS3 o = {FALSE}; check(ID3D11Device_CheckFeatureSupport(dev, D3D11_FEATURE_D3D11_OPTIONS3, &o, sizeof o), "CheckFeatureSupport");
@@ -126,6 +196,10 @@ int main(void) {
   static const Constants empty; cb = buffer(D3D11_BIND_CONSTANT_BUFFER, &empty, sizeof empty);
   D3D11_TEXTURE2D_DESC bd = {W, W, 1, 1, COLOUR, {1, 0}, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ, 0};
   check(ID3D11Device_CreateTexture2D(dev, &bd, 0, &back), "CreateTexture2D");
+  if (argc > 1 && !strcmp(argv[1], "bench")) {
+    UINT a[5] = {200, 320, 180, 14, 20}; for (int k = 0; k < 5 && k + 2 < argc; k++) a[k] = (UINT)atoi(argv[k + 2]);
+    bench(a[0], a[1], a[2], a[3], a[4]); fflush(stdout); return 0;
+  }
 
   // every slice of each target is cleared through the view made without a description
   Target volume = target(VOLUME, 4, 1), other = target(VOLUME, 4, 1), array = target(ARRAY, 5, 1), cube = target(CUBE, 6, 2);
@@ -232,6 +306,9 @@ int main(void) {
   static const D3D11_RASTERIZER_DESC round = {D3D11_FILL_SOLID, D3D11_CULL_FRONT, FALSE, 0, 0, 0, TRUE, FALSE, FALSE, FALSE}; ID3D11RasterizerState *faces; check(ID3D11Device_CreateRasterizerState(dev, &round, &faces), "CreateRasterizerState");
   CLEAR(v_volume); ID3D11DeviceContext_GSSetShader(ctx, gs[3], 0, 0); ID3D11DeviceContext_RSSetState(ctx, faces); ID3D11DeviceContext_DrawInstanced(ctx, 6, 4, 0, 0);
   show("one that turns the triangle round, front faces culled", &volume, 0, 0, 0);
+
+  added("draws that add to two volumes", gs[2], 0);
+  added("the same, the last one replacing", gs[2], 1);
 
   printf("layers: done\n"); fflush(stdout);
   return 0;
