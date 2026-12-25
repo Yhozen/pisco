@@ -192,6 +192,23 @@ An app made for several processors may not work on one. BioShock Remastered star
 it is told of more than one, hands a task to them all the same when its first level starts, and waits for that task
 for ever: its recipe says four.
 
+## Order between threads
+
+On an x86 processor every thread sees another's stores in their order, and no load takes effect before an earlier one.
+Compilers count on it: `flag.store(1, std::memory_order_release)` is a plain `mov`. The hosts' processors may be ARM ones,
+which keep no such order for plain loads and stores. What an app gets:
+
+- An instruction with a `lock` prefix and an `xchg` with memory are atomic and in order with all others. So is what the
+  system does for threads: events, critical sections, slim locks, `Interlocked` lists.
+- **A 64-bit program or DLL that lists its ordered instructions** has them in order: a load that is listed takes effect before
+  what follows it, a store after what comes before it. Visual C++ writes the list for `volatile` and `std::atomic`
+  accesses into x64 images by default since Visual Studio 2019 16.10 (`/volatileMetadata`): the load configuration's
+  `VolatileMetadataPointer`. The build says how many it found.
+- **Any other plain load or store** has no order to rely on: a 32-bit program's, one built earlier or by another compiler, and code of a
+  listed program that its list does not cover. Such a program may, rarely, see a flag before the data it stands for.
+
+`tests/run.sh order` checks a list of our own.
+
 ## Waits
 
 A signal satisfies the waits it can before its call returns, as on Windows. That holds for events, semaphores,
