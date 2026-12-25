@@ -497,7 +497,10 @@ The library `opengl32` of `base/windows-x86` draws with the page's WebGPU. What 
   `GL_FRAMEBUFFER_UNSUPPORTED_EXT` for a cube map's face, a 3D texture, a second colour buffer, and a depth buffer
   alone; a draw into one that is not complete is left out, with `GL_INVALID_FRAMEBUFFER_OPERATION_EXT`.
 - **A depth texture** is only drawn into. It has one level and starts without pixels; a draw that reads one is said in
-  the log and reads black.
+  the log: a shader reads black, and the fixed function draws as if the unit had no texture.
+- **`glBegin`** with a GLSL program: each vertex has its position, colour and the coordinates of units 0 and 1. What else
+  the program reads (`gl_Normal`, other units, its own attributes) is what it was at the first vertex, for every
+  vertex; one that changed since is said in the log.
 - An occlusion query's counter has 0 bits (`GL_QUERY_COUNTER_BITS_ARB`), OpenGL's way to say there is none.
 - **Not done** (each said once in the log; `SW_STRICT` stops there): 3D textures, fog coordinates and secondary colours from arrays,
   `glStencilFuncSeparate` and its kin, the attribute forms no app here has used (`glVertexAttrib4sv`...), and what `rt/windows-x86/opengl32.c`'s header lists.

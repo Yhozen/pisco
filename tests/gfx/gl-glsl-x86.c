@@ -47,6 +47,10 @@ static const struct { const char *vs, *fs; } programs[] = {
   // the fixed function's inputs beside an attribute of the program's own, in a function too; a varying no code reads
   {"attribute vec3 own; varying vec4 v; vec4 sum() { return gl_MultiTexCoord7 + gl_Color; } void main() { gl_Position = gl_Vertex; v = sum() + gl_MultiTexCoord0 + vec4(gl_Normal + own, gl_Vertex.w); }",
    "varying vec4 v; varying vec3 nowhere; void main() { gl_FragColor = v; }"},
+  // an argument is computed once wherever WGSL needs it more than once; a local variable that hides a parameter
+  {PLAIN_VS PLAIN_MAIN, FS "uniform mat2 turns[3]; uniform mat4 m4; uniform bool b; float n; vec4 next4() { n += 1.0; return vec4(n); } int next() { n += 1.0; return int(n); } float hide(float x, float) { float unnamed1 = x; float x = x + 1.0; { float x = x * 2.0; unnamed1 += x; } return x + unnamed1; }\n"
+   "void main() { vec3 v = vec3(next4()) + vec3(texture2D(tex, v_uv)); v += mod(next4().xyz, 2.0) + texture2DProj(tex, next4()).rgb; mat2 t = turns[next()] * mat2(mat4(mat3(mat4(mat3(mat4(mat3(mat4(mat3(m4 * n)))))))));\n"
+   "  mat4 k = b ? m4 * 2.0 : m4 * n; k = matrixCompMult(m4 * next4().x, k); gl_FragColor = k * vec4(v, hide(n, 1.0) + t[1].x) + mat2(next4()[1]) [0].xyxy + 2147483647 + 1; }"},
   // what no code names is not in the program: an attribute, a sampler, a uniform, one a local variable hides; `both` is
   {"attribute vec4 spare, a; uniform vec4 both, nowhere; void main() { gl_Position = a; }",
    "uniform vec4 nowhere, both, hidden; uniform sampler2D none; void main() { float hidden = 1.0; gl_FragColor = both * hidden; }"},
@@ -60,7 +64,9 @@ static const struct { const char *text; int line; } refused[] = {
   {"\n#error no\nvoid main() {}", 2}, {"/* no end", 1}, {"void main() {\n  if (1) discard;\n}", 2}, {"void main() {\n  break;\n}", 2}, {"float f() { return 1.0; }", 1}, {"void f();\nvoid main() { f(); }", 2},
   {"void f() {\n  f(); }\nvoid main() {}", 2}, {"attribute vec4 a;\nvoid main() {}", 1}, {"uniform sampler3D s;\nvoid main() {}", 1}, {"uniform sampler2D s[2];\nvoid main() {}", 1}, {"void main() {\n  float f[2]; f[2] = 1.0;\n}", 2},
   {"int n; float f() { n++; return 1.0; }\nvoid main() {\n  gl_FragColor = vec4(n > 0 ? f() : 0.0);\n}", 3}, {"void main() {\n  gl_FragColor = vec4(noise(1.0));\n}", 2}, {"void main() {\n  gl_FragColor = vec4(1 % 2);\n}", 2},
-  {"#define F(a) a\nvoid main() {\n  gl_FragColor = vec4(F(1, 2));\n}", 3}, {"#define F F G\n#define G F\nvoid main() {\n  F;\n}", 4}, {"void main() {\n  `\n}", 2}, {"void main() {\n  {\n", 3}, {"void main() {\n  texture2D(1.0, vec2(1));\n}", 2},
+  {"#define F(a) a\nvoid main() {\n  gl_FragColor = vec4(F(1, 2));\n}", 3}, {"#define F F G\n#define G F\nvoid main() {\n  F;\n}", 4}, {"void main() {\n  `\n}", 2}, {"void main() {}\ninvariant v_uv", 2}, {"int n; int f() { n++; return 0; }\nvoid main() {\n  float a[2]; a[f()] += 1.0;\n}", 3}, {"void f(out float a, out float b) { a = b = 1.0; }", 1},
+  {"void f(out float a, out float b) { a = 1.0; b = 1.0; }\nvoid main() {\n  float x; f(x, x);\n}", 3}, {"void main() {\n  gl_FragColor = vec4(1.0 / 0.0);\n}", 2}, {"void main() {\n  gl_FragColor = vec4(1e39);\n}", 2},
+  {"void main() {\n  vec3 v = refract(vec3(1), vec3(1), vec3(1));\n}", 2}, {"#if -2147483648 / -1 == 0 || 1\n#error reached\n#endif", 2}, {"void main() {\n  {\n", 3}, {"void main() {\n  texture2D(1.0, vec2(1));\n}", 2},
 };
 
 static char out[1 << 18]; static int written, failed;
@@ -95,7 +101,7 @@ int main(int argc, char **argv) {
       check(p.uniforms.count == 15 && p.rows == 50, "the rows of the block");
       for (int k = 0; k < 15 && k < p.uniforms.count; k++) check(!strcmp(p.uniforms.v[k].name, places[k].n) && p.uniforms.v[k].at == places[k].at, places[k].n);
     }
-    if (i == sizeof programs / sizeof *programs - 2) {   // `own` was bound nowhere: gl_Vertex has 0 all the same
+    if (i == sizeof programs / sizeof *programs - 3) {   // `own` was bound nowhere: gl_Vertex has 0 all the same
       int found = 0; for (int k = 0; k < p.attributes.count; k++) { const GlGlslVar *v = &p.attributes.v[k]; found |= 1 << v->fixed; if (v->fixed == GLSL_FIXED_VERTEX) check(!v->at, "gl_Vertex at 0"); }
       check(p.attributes.count == 6 && p.attribs == 0x3f && found == (0x1f | 1 << (GLSL_FIXED_TEXCOORD + 7)), "the fixed function's inputs");
     }
@@ -120,6 +126,17 @@ int main(int argc, char **argv) {
     if (ok || sscanf(s.log, "0:%d:", &line) != 1 || line != refused[i].line) { printf("refused-%zu FAILED: %s \"%s\", not at line %d\n", i, ok ? "translated" : "refused", s.log, refused[i].line); failed++; }
     else { printf("refused-%zu %s\n", i, s.log); refusals++; }
   }
+  // text that would take a program past its log, its stack or its memory: refused, each at its line
+  static char big[1 << 20]; static GlGlslShader bs; int line = 0;
+  size_t n = 0; memcpy(big, "#if 0\n", 6); n = 6; memset(big + n, '\n', 10000); n += 10000; n += (size_t)sprintf(big + n, "#error don't\n#endif\nvoid main() { gl_FragColor = vec4(1); }");
+  check(gl_glsl_read(GL_GLSL_FRAGMENT, big, n, &bs), "a directive that is skipped, far down");
+  n = (size_t)sprintf(big, "void main() {\n float f = "); memset(big + n, '(', 200000); n += 200000;
+  check(!gl_glsl_read(GL_GLSL_FRAGMENT, big, n, &bs) && sscanf(bs.log, "0:%d: more than", &line) == 1 && line == 2, "200,000 parentheses");
+  n = (size_t)sprintf(big, "#if "); memset(big + n, '(', 200000); n += 200000; check(!gl_glsl_read(GL_GLSL_FRAGMENT, big, n, &bs), "200,000 parentheses after #if");
+  n = 0; memcpy(big, "void main() ", 12); n = 12; memset(big + n, '{', 200000); n += 200000; check(!gl_glsl_read(GL_GLSL_FRAGMENT, big, n, &bs), "200,000 blocks");
+  n = (size_t)sprintf(big, "#define A0 1.0 +\n"); for (int i = 1; i < 31; i++) n += (size_t)sprintf(big + n, "#define A%d A%d A%d\n", i, i - 1, i - 1); n += (size_t)sprintf(big + n, "void main() { gl_FragColor = vec4(A30 1.0); }");
+  check(!gl_glsl_read(GL_GLSL_FRAGMENT, big, n, &bs) && strstr(bs.log, "words"), "macros that double");
+  n = (size_t)sprintf(big, "void main() { float f = 1.0"); for (int i = 0; i < 2000; i++) n += (size_t)sprintf(big + n, " + 1.0"); n += (size_t)sprintf(big + n, "; gl_FragColor = vec4(f); }"); check(gl_glsl_read(GL_GLSL_FRAGMENT, big, n, &bs), "a long sum");
   static GlGlslShader v, f; const char *vt = "varying vec2 a; void main() { gl_Position = vec4(a, 0, 1); }", *ft = "varying vec3 a; void main() { gl_FragColor = a.xyzz; }";
   gl_glsl_read(GL_GLSL_VERTEX, vt, strlen(vt), &v); gl_glsl_read(GL_GLSL_FRAGMENT, ft, strlen(ft), &f);
   check(!gl_glsl_link(&v, &f, 0, 0, &p) && strstr(p.log, "two types"), "a varying of two types"); check(!gl_glsl_link(&v, 0, 0, 0, &p), "a program without a fragment shader");

@@ -11,7 +11,7 @@ extern const int rt_opengl;   // recipe.gen.c, [quirks] opengl: the version the 
 // A program object. The uniforms' values lie as the stages read them (gl_glsl.h): row r of the block is values[r],
 // the first two are the draw's
 typedef struct GlProgram {
-  GlGlslProgram info;                      // info.ok: linked
+  GlGlslProgram info; int relink_failed;   // info.ok: linked; relink_failed: not at the last glLinkProgram, but in use as it was before
   float values[GL_GLSL_ROWS][4]; u32 unit[GL_GLSL_SAMPLERS];
   char *text[2]; u32 len[2];               // the vertex and the fragment shader's, as they were linked
   u32 stage[2][9];                         // the stages' ids; the fragment stage's for each alpha test

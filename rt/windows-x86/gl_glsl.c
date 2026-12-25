@@ -38,7 +38,7 @@ typedef struct {
   GlGlslShader *sh; GlGlslProgram *pr;   // sh: a first reading; pr: a linked program
   Sym *syms; int nsyms, depth; Fn *fns; int nfns, cur;   // cur: the function being written
   Text decl, body, init;
-  int uses_coord, uses_facing, version, loops; uint32_t inputs;   // inputs: the fixed function's that were declared, a bit each
+  int uses_coord, uses_facing, version, loops, deep, helpers, pushed; uint32_t inputs;   // deep: expressions and statements inside each other; inputs: the fixed function's that were declared, a bit each
 } C;
 
 static void *take(C *c, size_t n) {
@@ -64,6 +64,7 @@ static void fail_at(C *c, int line, const char *f, ...) __attribute__((format(pr
 static void fail_at(C *c, int line, const char *f, ...) {
   if (c->failed) return;
   c->failed = 1; int n = snprintf(c->log, c->log_cap, "0:%d: ", line);
+  if ((size_t)n >= c->log_cap) return;
   va_list ap; va_start(ap, f); vsnprintf(c->log + n, c->log_cap - (size_t)n, f, ap); va_end(ap);
 }
 #define fail(c, ...) fail_at(c, c->toks.t && c->at < c->toks.n ? c->toks.t[c->at].line : c->line, __VA_ARGS__)
@@ -71,7 +72,9 @@ static void fail_at(C *c, int line, const char *f, ...) {
 // ---- the preprocessor ----
 static int alpha(int ch) { return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_'; }
 static int digit(int ch) { return ch >= '0' && ch <= '9'; }
+enum { TOKENS = 1 << 20, DEEP = 200 };   // what one shader may take: tokens, macros' among them; one thing inside another
 static void push(C *c, Toks *l, Tok t) {
+  if (c->pushed++ > TOKENS) { fail_at(c, t.line, "a shader of more than %d words", TOKENS); return; }
   if (l->n == l->cap) { int cap = l->cap ? 2 * l->cap : 64; Tok *q = take(c, (size_t)cap * sizeof *q); if (l->n) memcpy(q, l->t, (size_t)l->n * sizeof *q); l->t = q; l->cap = cap; }
   l->t[l->n++] = t;
 }
@@ -134,21 +137,23 @@ static void expand(C *c, const Tok *in, int n, Toks *out, int deep) {
   }
 }
 // an #if's expression: numbers, defined(), and the operators of C
-typedef struct { const Tok *t; int n, at, bad; } If;
+typedef struct { const Tok *t; int n, at, bad, deep; } If;
 static int if_is(If *f, const char *s) { if (f->at < f->n && is(f->t[f->at], s)) { f->at++; return 1; } return 0; }
-static long if_value(If *f, int least) {
-  long v = 0;
-  if (if_is(f, "!")) v = !if_value(f, 9); else if (if_is(f, "-")) v = -if_value(f, 9); else if (if_is(f, "+")) v = if_value(f, 9);
+static int32_t if_value(If *f, int least) {   // (32 bits, wrapping: -INT_MIN and INT_MIN / -1 too)
+  int32_t v = 0; if (f->deep > DEEP) { f->bad = 1; return 0; }
+  f->deep++;
+  if (if_is(f, "!")) v = !if_value(f, 9); else if (if_is(f, "-")) v = (int32_t)(0 - (uint32_t)if_value(f, 9)); else if (if_is(f, "+")) v = if_value(f, 9);
   else if (if_is(f, "(")) { v = if_value(f, 0); if (!if_is(f, ")")) f->bad = 1; }
-  else if (f->at < f->n && f->t[f->at].kind == 'd') v = strtol(f->t[f->at++].s, 0, 0);
-  else { f->bad = 1; return 0; }
+  else if (f->at < f->n && f->t[f->at].kind == 'd') v = (int32_t)strtoll(f->t[f->at++].s, 0, 0);
+  else f->bad = 1;
+  f->deep--;
   static const struct { const char *s; int rank; } ops[] = {{"||", 1}, {"&&", 2}, {"==", 3}, {"!=", 3}, {"<=", 4}, {">=", 4}, {"<", 4}, {">", 4}, {"+", 5}, {"-", 5}, {"*", 6}, {"/", 6}, {"%", 6}};
   for (;;) {
     int k = -1; for (int i = 0; i < 13; i++) if (f->at < f->n && is(f->t[f->at], ops[i].s) && ops[i].rank > least) { k = i; break; }
     if (k < 0 || f->bad) return v;
-    f->at++; long r = if_value(f, ops[k].rank);
+    f->at++; int32_t r = if_value(f, ops[k].rank); uint32_t x = (uint32_t)v, y = (uint32_t)r;
     switch (k) { case 0: v = v || r; break; case 1: v = v && r; break; case 2: v = v == r; break; case 3: v = v != r; break; case 4: v = v <= r; break; case 5: v = v >= r; break;
-                 case 6: v = v < r; break; case 7: v = v > r; break; case 8: v += r; break; case 9: v -= r; break; case 10: v *= r; break; default: if (!r) { f->bad = 1; return 0; } v = k == 11 ? v / r : v % r; }
+                 case 6: v = v < r; break; case 7: v = v > r; break; case 8: v = (int32_t)(x + y); break; case 9: v = (int32_t)(x - y); break; case 10: v = (int32_t)(x * y); break; default: if (!r) { f->bad = 1; return 0; } v = r == -1 ? (k == 11 ? (int32_t)(0 - x) : 0) : k == 11 ? v / r : v % r; }
   }
 }
 static int condition(C *c, const Tok *t, int n, int line) {
@@ -160,7 +165,7 @@ static int condition(C *c, const Tok *t, int n, int line) {
     push(c, &a, (Tok){'d', macro(c, t[k].s) ? "1" : "0", line}); i = k + paren;
   }
   expand(c, a.t, a.n, &b, 0);
-  If f = {b.t, b.n, 0, 0}; long v = if_value(&f, 0);
+  If f = {b.t, b.n, 0, 0, 0}; int32_t v = if_value(&f, 0);
   if (!c->failed && (f.bad || f.at != f.n)) fail_at(c, line, "an #if expression that is not translated");
   return v != 0;
 }
@@ -292,8 +297,37 @@ static int note(C *c, GlGlslVars *l, const char *name, GlslType t, int count) {
 // ---- expressions ----
 static E expression(C *c);
 static E none(void) { E e; memset(&e, 0, sizeof e); e.t = T_FLOAT; e.s = "0.0"; return e; }
-static E made(C *c, GlslType t, const char *s) { (void)c; E e; memset(&e, 0, sizeof e); e.t = t; e.s = s; return e; }
-static E number(C *c, long v) { E e = made(c, T_INT, fmt(c, v < 0 ? "(%ld)" : "%ld", v)); e.constant = e.known = 1; e.value = (int)v; return e; }
+static E made(C *c, GlslType t, const char *s) {
+  if (strlen(s) > 65536) { fail(c, "an expression this long"); return none(); }   // (constants inside each other are written out)
+  E e; memset(&e, 0, sizeof e); e.t = t; e.s = s; return e;
+}
+static E number(C *c, long long v) { int n = (int)(uint32_t)v; E e = made(c, T_INT, fmt(c, n < 0 ? "(%d)" : "%d", n)); e.constant = e.known = 1; e.value = n; return e; }   // (32 bits, wrapping)
+// What WGSL has to be told with an argument written more than once (vec3(texture2D(...)) is three components of it)
+// becomes a function of its own, so that an argument is computed once, as GLSL says: `make` writes the expression of
+// its arguments, first of names for them
+typedef E (*Make)(C *c, const void *what, E *a, int n);
+static int plain(const char *s) {   // a variable, a component or an element of one
+  if (!strncmp(s, "(*p_", 4)) s += 2;
+  for (; *s; s++) if (!alpha(*s) && !digit(*s) && *s != '.' && *s != '[' && *s != ']' && *s != ')') return 0;
+  return 1;
+}
+static const char *helper(C *c, GlslType t, const char *params, const char *value, const char *args) {
+  int id = c->helpers++; put(&c->decl, "fn h_%d(%s) -> %s { return %s; }\n", id, params, type_name(c, t), value); return fmt(c, "h_%d(%s)", id, args);
+}
+static E once(C *c, Make make, const void *what, const E *a, int n) {
+  E q[16]; int again = 0, named = 0; memcpy(q, a, (size_t)n * sizeof *q);
+  for (int i = 0; i < n; i++) if (sampler(a[i].t) || a[i].count || a[i].t.kind == GLSL_VOID) goto as_is;
+  for (int i = 0; i < n; i++) if (!a[i].constant) q[i].s = fmt(c, "q%d_", i);
+  E e = make(c, what, q, n); if (c->failed) return e;
+  for (int i = 0; i < n; i++) if (!a[i].constant && !plain(a[i].s)) { const char *name = fmt(c, "q%d_", i), *at = strstr(e.s, name); again |= at && strstr(at + 1, name); }
+  if (again) {
+    const char *params = "", *args = "";
+    for (int i = 0; i < n; i++) if (!a[i].constant) { const char *comma = named++ ? ", " : ""; params = fmt(c, "%s%sq%d_: %s", params, comma, i, type_name(c, a[i].t)); args = fmt(c, "%s%s%s", args, comma, a[i].s); }
+    e.s = helper(c, e.t, params, e.s, args); return e;
+  }
+as_is:
+  memcpy(q, a, (size_t)n * sizeof *q); return make(c, what, q, n);
+}
 // an integer (or a vector of them) as floats
 static E to_float(C *c, E a) {
   if (a.t.kind != GLSL_INT) return a;
@@ -319,8 +353,9 @@ static E binary(C *c, const char *op, E a, E b) {
     e = made(c, T_BOOL, fmt(c, "(%s %s %s)", a.s, op[0] == '^' ? "!=" : op, b.s)); e.constant = both; e.impure = impure; return e;
   }
   if (a.known && b.known && strchr("+-*/", op[0]) && !op[1] && !(op[0] == '/' && !b.value)) {
-    long x = a.value, y = b.value; return number(c, op[0] == '+' ? x + y : op[0] == '-' ? x - y : op[0] == '*' ? x * y : x / y);
+    long long x = a.value, y = b.value; return number(c, op[0] == '+' ? x + y : op[0] == '-' ? x - y : op[0] == '*' ? x * y : x / y);
   }
+  if (op[0] == '/' && a.constant && b.constant) { char *end; if (strtod(b.s, &end) == 0 && end != b.s && !*end) { fail(c, "a constant divided by 0"); return none(); } }   // (no value in WGSL)
   int equal = !strcmp(op, "==") || !strcmp(op, "!="), order = !strcmp(op, "<") || !strcmp(op, ">") || !strcmp(op, "<=") || !strcmp(op, ">=");
   if (a.t.kind != b.t.kind) { a = to_float(c, a); b = to_float(c, b); }
   if (a.t.kind != b.t.kind || (a.t.kind == GLSL_BOOL && !equal)) { fail(c, "'%s' of a %s and a %s", op, glsl_name(c, a.t), glsl_name(c, b.t)); return none(); }
@@ -350,7 +385,8 @@ static const char *component(C *c, const E *a, int col, int row) {   // one numb
   return a->t.rows > 1 ? fmt(c, "%s.%c", a->s, "xyzw"[row]) : a->s;
 }
 static const char *cast(C *c, int from, int to, const char *s) { return from == to ? s : fmt(c, "%s(%s)", to == GLSL_FLOAT ? "f32" : to == GLSL_INT ? "i32" : "bool", s); }
-static E construct(C *c, GlslType t, E *a, int n) {
+static E construct(C *c, const void *what, E *a, int n) {
+  GlslType t = *(const GlslType *)what;
   E e = none(); int impure = 0, constant = 1;
   if (!n) { fail(c, "%s() of nothing", glsl_name(c, t)); return e; }
   for (int i = 0; i < n; i++) { impure |= a[i].impure; constant &= a[i].constant; if (a[i].count || sampler(a[i].t) || a[i].t.kind == GLSL_VOID) { fail(c, "%s() of what is no number", glsl_name(c, t)); return e; } }
@@ -388,7 +424,9 @@ static const struct { const char *name, *wgsl; int n, scalars; } generic[] = {
   {"clamp", "clamp", 3, 1}, {"mix", "mix", 3, 2}, {"step", "step", 2, 0}, {"smoothstep", "smoothstep", 3, 0}, {"dFdx", "dpdx", 1, 8}, {"fwidth", "fwidth", 1, 8},
   {"normalize", "normalize", 1, 8}, {"reflect", "reflect", 2, 8}, {"faceforward", "faceForward", 3, 8},
 };
-static E call_builtin(C *c, const char *name, E *a, int n, int *found) {
+typedef struct { const char *name; int *found; } Builtin;
+static E call_builtin(C *c, const void *what, E *a, int n) {
+  const char *name = ((const Builtin *)what)->name; int *found = ((const Builtin *)what)->found;
   E e = none(); *found = 1; int impure = 0, constant = 1;
   for (int i = 0; i < n; i++) { impure |= a[i].impure; constant &= a[i].constant; if (a[i].count) { fail(c, "%s: an array", name); return e; } }
 #define NEED(k) if (n != (k)) { fail(c, "%s: %d arguments", name, n); return e; }
@@ -403,7 +441,8 @@ static E call_builtin(C *c, const char *name, E *a, int n, int *found) {
     if (a[1].t.kind == GLSL_INT) a[1] = to_float(c, a[1]);
     if (a[1].t.kind != GLSL_FLOAT || matrix(a[1].t) || a[1].t.rows != dims || (proj && dims < 3)) { fail(c, "%s at a %s", name, glsl_name(c, a[1].t)); return e; }
     E more = n == 3 ? as_type(c, a[2], T_FLOAT, name) : none(); constant = 0;
-    const char *at = proj ? fmt(c, "(%s.xy / %s.%c)", a[1].s, a[1].s, dims == 3 ? 'z' : 'w') : a[1].s;
+    const char *at = !proj ? a[1].s : plain(a[1].s) ? fmt(c, "(%s.xy / %s.%c)", a[1].s, a[1].s, dims == 3 ? 'z' : 'w')
+      : helper(c, vec(GLSL_FLOAT, 2), fmt(c, "a: vec%df", dims), dims == 3 ? "(a.xy / a.z)" : "(a.xy / a.w)", a[1].s);
     GIVE(vec(GLSL_FLOAT, 4), "%s(t_%s, s_%s, %s%s%s)", lod ? "textureSampleLevel" : n == 3 ? "textureSampleBias" : "textureSample", a[0].s, a[0].s, at, n == 3 ? ", " : "", n == 3 ? more.s : "");
   }
   // comparisons of vectors, a component at a time
@@ -430,6 +469,7 @@ static E call_builtin(C *c, const char *name, E *a, int n, int *found) {
   for (int i = 0; i < (int)(sizeof generic / sizeof *generic); i++) if (!strcmp(name, generic[i].name)) { named = 1; if (generic[i].n == n) g = i; }
   if (own < 0 && !named) { *found = 0; return e; }
   if (own < 0 && g < 0) { fail(c, "%s: %d arguments", name, n); return e; }
+  if (own == 4 && n == 3 && !scalar(a[2].t)) { fail(c, "refract of a ratio that is a %s", glsl_name(c, a[2].t)); return e; }
   GlslType t = T_FLOAT; int from = own == 5 ? 1 : own == 4 ? 2 : own >= 0 ? 8 : generic[g].scalars;   // (mod's divisor and refract's ratio may be floats)
   for (int i = 0; i < n; i++) { a[i] = to_float(c, a[i]); if (a[i].t.kind != GLSL_FLOAT || matrix(a[i].t)) { fail(c, "%s of a %s", name, glsl_name(c, a[i].t)); return e; } if (a[i].t.rows > 1 && t.rows == 1) t = a[i].t; }
   for (int i = 0; i < n; i++) if (!same(a[i].t, t)) {
@@ -461,7 +501,7 @@ static E call(C *c, const char *name) {
     expect(c, ")");
   }
   if (c->failed) return none();
-  GlslType t; if (type_of(name, &t)) { if (t.kind == GLSL_VOID || sampler(t)) { fail(c, "%s() makes nothing", name); return none(); } return construct(c, t, a, n); }
+  GlslType t; if (type_of(name, &t)) { if (t.kind == GLSL_VOID || sampler(t)) { fail(c, "%s() makes nothing", name); return none(); } return once(c, construct, &t, a, n); }
   int fit = -1, any = 0;
   for (int pass = 0; pass < 2 && fit < 0; pass++) for (int i = 0; i < c->nfns && fit < 0; i++) {
     Fn *f = &c->fns[i]; if (strcmp(f->name, name)) continue;
@@ -471,7 +511,7 @@ static E call(C *c, const char *name) {
   }
   if (fit < 0) {
     if (any) { fail(c, "no %s takes these arguments", name); return none(); }
-    int found; E e = call_builtin(c, name, a, n, &found);
+    int found = 1; Builtin what = {name, &found}; E e = once(c, call_builtin, &what, a, n);
     if (!found) fail(c, "no function %s", name);
     return e;
   }
@@ -483,6 +523,7 @@ static E call(C *c, const char *name) {
     else if (f->out[k]) {
       Sym *y = a[k].sym ? sym(c, a[k].sym) : 0; impure = 1;
       if (!y || !a[k].writable || y->global || strcmp(y->s, a[k].s)) { fail(c, "%s: its out argument is not a whole variable of the function", name); return none(); }
+      for (int i = 0; i < k; i++) if (f->out[i] && !strcmp(a[i].s, a[k].s)) { fail(c, "%s: two out arguments that are one variable", name); return none(); }
       s = a[k].s[0] == '(' ? fmt(c, "%.*s", (int)strlen(a[k].s) - 3, a[k].s + 2) : fmt(c, "&%s", a[k].s);   // (a pointer already: "(*p_x)")
     } else s = as_type(c, a[k], f->param[k], name).s;
     l = fmt(c, "%s%s%s", l, k ? ", " : "", s);
@@ -522,8 +563,8 @@ static const char *from_rows(C *c, GlslType t, const char *s) {
 }
 static E primary(C *c) {
   Tok t = next(c);
-  if (t.kind == 'd') return number(c, strtol(t.s, 0, 0));
-  if (t.kind == 'f') { const char *s = t.s[0] == '.' ? fmt(c, "0%s", t.s) : t.s; E e = made(c, T_FLOAT, strpbrk(s, ".eE") ? s : fmt(c, "%s.0", s)); e.constant = 1; return e; }
+  if (t.kind == 'd') return number(c, strtoll(t.s, 0, 0));
+  if (t.kind == 'f') { const char *s = t.s[0] == '.' ? fmt(c, "0%s", t.s) : t.s; E e = made(c, T_FLOAT, strpbrk(s, ".eE") ? s : fmt(c, "%s.0", s)); e.constant = 1; if (strtod(s, 0) > 3.4028234e38) fail(c, "%s is more than a float holds", s); return e; }
   if (is(t, "(")) { E e = expression(c); expect(c, ")"); e.writable = 0; e.sym = 0; return e; }
   if (is(t, "true") || is(t, "false")) { E e = made(c, T_BOOL, t.s); e.constant = 1; return e; }
   if (t.kind != 'i') { c->at--; fail(c, "an expression expected, not '%s'", t.s); return none(); }
@@ -546,7 +587,7 @@ static E postfix(C *c) {
       int most = e.count ? e.count : matrix(e.t) ? e.t.cols : e.t.rows;
       if (i.known && (i.value < 0 || i.value >= most)) { fail(c, "[%d] of %d", i.value, most); break; }
       E r = e; r.known = 0; r.impure |= i.impure; r.constant &= i.constant;
-      if (e.count) { r.count = 0; r.uniform = 0; r.s = fmt(c, "%s[%s]", e.s, i.s); if (e.uniform) r.s = from_rows(c, e.t, r.s); }
+      if (e.count) { r.count = 0; r.uniform = 0; r.s = fmt(c, "%s[%s]", e.s, i.s); if (e.uniform) r.s = matrix(e.t) && !plain(i.s) ? helper(c, e.t, "i: i32", from_rows(c, e.t, fmt(c, "%s[i]", e.s)), i.s) : from_rows(c, e.t, r.s); }
       else { r.t = matrix(e.t) ? vec(GLSL_FLOAT, e.t.rows) : vec(e.t.kind, 1); r.s = fmt(c, "%s[%s]", e.s, i.s); }
       r.base = r.s; e = r;
     } else if (accept(c, ".")) {
@@ -564,12 +605,13 @@ static E postfix(C *c) {
   }
   return e;
 }
-static E unary(C *c) {
+static E unary(C *c);
+static E unary_of(C *c) {
   Tok t = peek(c);
   if (accept(c, "+")) { E e = unary(c); e.writable = 0; return e; }
   if (accept(c, "-")) {
     E a = unary(c); if (c->failed) return a;
-    if (a.known) return number(c, -(long)a.value);
+    if (a.known) return number(c, -(long long)a.value);
     if (a.count || (a.t.kind != GLSL_FLOAT && a.t.kind != GLSL_INT)) { fail(c, "- of a %s", glsl_name(c, a.t)); return a; }
     E e = made(c, a.t, matrix(a.t) ? fmt(c, "(%s * -1.0)", a.s) : fmt(c, "(-%s)", a.s)); e.constant = a.constant; e.impure = a.impure; return e;
   }
@@ -577,6 +619,8 @@ static E unary(C *c) {
   if (is(t, "++") || is(t, "--")) { fail(c, "%s inside an expression is not translated", t.s); return none(); }
   return postfix(c);
 }
+static int deeper(C *c) { if (c->deep < DEEP) { c->deep++; return 1; } fail(c, "more than %d things inside each other", DEEP); return 0; }
+static E unary(C *c) { if (!deeper(c)) return none(); E e = unary_of(c); c->deep--; return e; }
 static E ranked(C *c, int least) {
   static const struct { const char *s; int rank; } ops[] = {{"||", 1}, {"^^", 2}, {"&&", 3}, {"==", 4}, {"!=", 4}, {"<", 5}, {">", 5}, {"<=", 5}, {">=", 5}, {"+", 6}, {"-", 6}, {"*", 7}, {"/", 7}};
   E a = unary(c);
@@ -586,25 +630,29 @@ static E ranked(C *c, int least) {
     c->at++; E b = ranked(c, ops[k].rank); a = binary(c, ops[k].s, a, b);
   }
 }
-static E expression(C *c) {   // (without the comma and the assignments)
+static E chosen(C *c, const void *what, E *a, int n) {   // ?: of a condition and two matrices, a column at a time
+  (void)what; (void)n; const char *l = ""; for (int i = 0; i < a[1].t.cols; i++) l = fmt(c, "%s%sselect(%s[%d], %s[%d], %s)", l, i ? ", " : "", a[2].s, i, a[1].s, i, a[0].s);
+  return made(c, a[1].t, fmt(c, "%s(%s)", type_name(c, a[1].t), l));
+}
+static E choice(C *c) {
   E q = ranked(c, 0);
   if (!accept(c, "?")) return q;
   E a = expression(c); expect(c, ":"); E b = expression(c);
   if (c->failed) return none();
   if (a.t.kind != b.t.kind) { a = to_float(c, a); b = to_float(c, b); }
-  if (!same(q.t, T_BOOL) || !same(a.t, b.t) || a.count || b.count || sampler(a.t)) { fail(c, "?: of a %s, a %s and a %s", glsl_name(c, q.t), glsl_name(c, a.t), glsl_name(c, b.t)); return none(); }
+  if (!same(q.t, T_BOOL) || q.count || !same(a.t, b.t) || a.count || b.count || sampler(a.t) || a.t.kind == GLSL_VOID) { fail(c, "?: of a %s, a %s and a %s", glsl_name(c, q.t), glsl_name(c, a.t), glsl_name(c, b.t)); return none(); }
   if (a.impure || b.impure) { fail(c, "?: with a function that has an effect"); return none(); }
-  E e;
-  if (matrix(a.t)) { const char *l = ""; for (int i = 0; i < a.t.cols; i++) l = fmt(c, "%s%sselect(%s[%d], %s[%d], %s)", l, i ? ", " : "", b.s, i, a.s, i, q.s); e = made(c, a.t, fmt(c, "%s(%s)", type_name(c, a.t), l)); }
-  else e = made(c, a.t, fmt(c, "select(%s, %s, %s)", b.s, a.s, q.s));
+  E e = matrix(a.t) ? once(c, chosen, 0, (E[3]){q, a, b}, 3) : made(c, a.t, fmt(c, "select(%s, %s, %s)", b.s, a.s, q.s));
   e.impure = q.impure; e.constant = q.constant && a.constant && b.constant; return e;
 }
+static E expression(C *c) { if (!deeper(c)) return none(); E e = choice(c); c->deep--; return e; }   // (without the comma and the assignments)
 
 // ---- statements ----
 static void statement(C *c);
 static void assign(C *c, E l, const char *op, E r) {
   if (c->failed) return;
   if (!l.writable || l.count) { fail(c, "'%s=' to what cannot be written", op); return; }
+  if (l.impure && (*op || l.swz)) { fail(c, "'%s=' to an element whose index has an effect", op); return; }   // (it is written more than once)
   if (*op) { E now = l; r = binary(c, op, now, r); }
   r = as_type(c, r, l.t, "="); if (c->failed) return;
   if (c->cur >= 0) { Sym *y = l.sym ? sym(c, l.sym) : 0; if (!y || y->global || y->s[0] == '(') c->fns[c->cur].impure = 1; }
@@ -645,6 +693,7 @@ static void locals(C *c) {   // a declaration in a function
   do {
     Tok n = next(c); if (n.kind != 'i') { c->at--; fail(c, "a name expected, not '%s'", n.s); return; }
     int count = array_size(c); const char *s = fmt(c, "n_%s", n.s), *value = zero(c, t, count); E e = none();
+    for (int i = 0; i < c->nsyms; i++) if (c->syms[i].depth == 1 && !strcmp(c->syms[i].name, n.s)) s = fmt(c, "r_%s", n.s);   // (it hides a parameter, which is in the same scope in WGSL)
     if (accept(c, "=")) { if (count) { fail(c, "an array with a value"); return; } e = as_type(c, expression(c), t, "="); value = e.s; }
     else if (constant) { fail(c, "a constant without a value"); return; }
     if (c->failed) return;
@@ -655,7 +704,9 @@ static void locals(C *c) {   // a declaration in a function
 }
 static void block(C *c) { put(&c->body, "{\n"); enter(c); if (accept(c, "{")) { while (!c->failed && !accept(c, "}")) { if (!peek(c).kind) { fail(c, "'}' expected"); break; } statement(c); } } else statement(c); leave(c); put(&c->body, "}\n"); }
 static const char *test(C *c) { expect(c, "("); E e = expression(c); expect(c, ")"); if (!c->failed && !same(e.t, T_BOOL)) fail(c, "a condition that is a %s", glsl_name(c, e.t)); return e.s; }
-static void statement(C *c) {
+static void statement_of(C *c);
+static void statement(C *c) { if (!deeper(c)) return; statement_of(c); c->deep--; }
+static void statement_of(C *c) {
   if (c->failed || accept(c, ";")) return;
   if (is(peek(c), "{")) { block(c); return; }
   if (accept(c, "if")) { const char *s = test(c); put(&c->body, "if (%s) ", s); block(c); if (accept(c, "else")) { put(&c->body, "else "); block(c); } return; }
@@ -719,7 +770,7 @@ static void function(C *c, GlslType ret, const char *name) {   // after the name
   put(&c->body, "fn f_%s_%d(", name, g->id);
   enter(c); Text head = {0};
   for (int k = 0; k < f.n; k++) {
-    const char *n = names[k] ? names[k] : fmt(c, "-%d", k), *q = names[k] ? names[k] : fmt(c, "unnamed%d", k), *tn = type_name(c, f.param[k]);
+    const char *n = names[k] ? names[k] : fmt(c, "-%d", k), *q = names[k] ? names[k] : fmt(c, "%d_", k), *tn = type_name(c, f.param[k]);
     if (sampler(f.param[k])) { put(&c->body, "%st_a_%s: %s, s_a_%s: sampler", k ? ", " : "", q, tn, q); declare(c, n, f.param[k], 0, fmt(c, "a_%s", q)); }
     else if (f.out[k]) { put(&c->body, "%sp_%s: ptr<function, %s>", k ? ", " : "", q, tn); declare(c, n, f.param[k], 0, fmt(c, "(*p_%s)", q))->writable = 1; }
     else { put(&c->body, "%sa_%s: %s", k ? ", " : "", q, tn); put(&head, "var n_%s = a_%s;\n", q, q); declare(c, n, f.param[k], 0, fmt(c, "n_%s", q))->writable = 1; }
@@ -737,7 +788,7 @@ static void global(C *c) {
   if (accept(c, ";")) return;
   if (accept(c, "precision")) { a_type(c); expect(c, ";"); return; }
   int invariant = accept(c, "invariant"); if (accept(c, "centroid")) {}
-  if (invariant && !is(peek(c), "varying")) { while (!c->failed && !accept(c, ";")) c->at++; return; }   // (`invariant gl_Position;`: every position is)
+  if (invariant && !is(peek(c), "varying")) { while (!c->failed && !accept(c, ";")) { if (!peek(c).kind) { fail(c, "';' expected"); return; } c->at++; } return; }   // (`invariant gl_Position;`: every position is)
   int q = accept(c, "const") ? Q_CONST : accept(c, "uniform") ? Q_UNIFORM : accept(c, "attribute") ? Q_ATTRIBUTE : accept(c, "varying") ? Q_VARYING : Q_NONE;
   GlslType t = a_type(c); if (c->failed) return;
   if (q == Q_NONE && peek(c).kind == 'i' && is(peek2(c), "(")) { const char *name = next(c).s; function(c, t, name); return; }

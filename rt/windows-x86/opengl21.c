@@ -106,7 +106,7 @@ IMP(opengl32, glGetQueryObjectiv) { M32(ARG(2)) = (u32)ARG(1) == 0x8867; }   // 
 IMP(opengl32, glGetQueryObjectuiv) { M32(ARG(2)) = (u32)ARG(1) == 0x8867; }
 
 // ---- shader and program objects: one set of names for both ----
-typedef struct { u32 type; char *text; u32 len; GlGlslShader info; int deleted, attached; } Shader;   // type: GL_VERTEX_SHADER or GL_FRAGMENT_SHADER
+typedef struct { u32 type; char *text, *read; u32 len, read_len; GlGlslShader info; int deleted, attached; } Shader;   // type: GL_VERTEX_SHADER or GL_FRAGMENT_SHADER; read: the text as it was compiled last, which a link takes
 typedef struct { Shader *s; GlProgram *p; } GlObject;
 enum { VERTEX_SHADER = 0x8B31, FRAGMENT_SHADER = 0x8B30, INVALID_VALUE = 0x501, INVALID_OPERATION = 0x502 };
 static GlObject *objects; static u32 object_cap, object_next = 1, in_use;
@@ -117,6 +117,7 @@ static u32 new_object(Shader *s, GlProgram *p) {
 static GlObject *object(u32 name) { return name && name < object_next && (objects[name].s || objects[name].p) ? &objects[name] : 0; }
 // the object a call names, or 0 with the error OpenGL gives: no such name, or a name of the other kind
 static Shader *shader_of(u32 name) { GlObject *o = object(name); if (o && o->s) return o->s; gl_fail(o ? INVALID_OPERATION : INVALID_VALUE); return 0; }
+static int linked(const GlProgram *p) { return p->info.ok && !p->relink_failed; }   // GL_LINK_STATUS
 static GlProgram *program_of(u32 name) { GlObject *o = object(name); if (o && o->p) return o->p; gl_fail(o ? INVALID_OPERATION : INVALID_VALUE); return 0; }
 u32 gl_program_in_use(void) { return in_use; }
 GlProgram *gl_program_ready(void) { GlObject *o = object(in_use); return o && o->p && o->p->info.ok ? o->p : 0; }
@@ -128,7 +129,7 @@ IMP(opengl32, glCreateShader) {
 IMP(opengl32, glCreateProgram) { RET(new_object(0, calloc(1, sizeof(GlProgram)))); }
 IMP(opengl32, glIsShader) { GlObject *o = object((u32)ARG(0)); RET(o && o->s); }
 IMP(opengl32, glIsProgram) { GlObject *o = object((u32)ARG(0)); RET(o && o->p); }
-static void release_shader(u32 name) { Shader *s = objects[name].s; if (!s->deleted || s->attached) return; free(s->text); free(s); objects[name].s = 0; }
+static void release_shader(u32 name) { Shader *s = objects[name].s; if (!s->deleted || s->attached) return; free(s->text); free(s->read); free(s); objects[name].s = 0; }
 IMP(opengl32, glDeleteShader) { if (!ARG(0)) return; Shader *s = shader_of((u32)ARG(0)); if (s) { s->deleted = 1; release_shader((u32)ARG(0)); } }   // (one a program has goes when that lets go of it)
 static void detach(GlProgram *p, u32 i) { u32 name = p->attached[i]; p->attached[i] = p->attached[--p->attached_count]; objects[name].s->attached--; release_shader(name); }
 static void drop_stages(GlProgram *p) { for (int i = 0; i < 18; i++) if (p->stage[i / 9][i % 9]) { gl_drop(p->stage[i / 9][i % 9]); p->stage[i / 9][i % 9] = 0; } }
@@ -153,7 +154,8 @@ IMP(opengl32, glShaderSource) { // (shader, count, strings, lengths or 0; a leng
 }
 IMP(opengl32, glCompileShader) {
   Shader *s = shader_of((u32)ARG(0)); if (!s) return;
-  if (!gl_glsl_read(s->type == FRAGMENT_SHADER, s->text ? s->text : "", s->len, &s->info)) com_unsure("OpenGL: shader %u is not translated: %s", (u32)ARG(0), s->info.log);
+  s->read = realloc(s->read, s->len + 1); if (s->text) memcpy(s->read, s->text, s->len); s->read[s->len] = 0; s->read_len = s->len;
+  if (!gl_glsl_read(s->type == FRAGMENT_SHADER, s->read, s->read_len, &s->info)) com_unsure("OpenGL: shader %u is not translated: %s", (u32)ARG(0), s->info.log);
 }
 IMP(opengl32, glAttachShader) {
   GlProgram *p = program_of((u32)ARG(0)); Shader *s = p ? shader_of((u32)ARG(1)) : 0; if (!s) return;
@@ -184,19 +186,24 @@ IMP(opengl32, glLinkProgram) {
   GlProgram *p = program_of((u32)ARG(0)); if (!p) return;
   Shader *part[2] = {0, 0}; int twice = 0;
   for (u32 i = 0; i < p->attached_count; i++) { Shader *s = objects[p->attached[i]].s; int k = s->type == FRAGMENT_SHADER; twice |= part[k] != 0; part[k] = s; }
-  drop_stages(p); memset(p->values, 0, sizeof p->values); memset(p->unit, 0, sizeof p->unit);
-  if (!gl_glsl_link(part[0] ? &part[0]->info : 0, part[1] ? &part[1]->info : 0, p->bound, (int)p->bound_count, &p->info) || twice) {
-    if (twice) { p->info.ok = 0; snprintf(p->info.log, sizeof p->info.log, "two shaders of one stage are not translated"); }
-    com_unsure("OpenGL: program %u is not linked: %s", (u32)ARG(0), p->info.log); return;
+  static GlGlslProgram info; int ok = gl_glsl_link(part[0] ? &part[0]->info : 0, part[1] ? &part[1]->info : 0, p->bound, (int)p->bound_count, &info);
+  if (twice) { info.ok = ok = 0; snprintf(info.log, sizeof info.log, "two shaders of one stage are not translated"); }
+  p->relink_failed = !ok && p->info.ok && in_use == (u32)ARG(0);
+  if (!ok) {
+    com_unsure("OpenGL: program %u is not linked: %s", (u32)ARG(0), info.log);
+    if (p->relink_failed) { memcpy(p->info.log, info.log, sizeof info.log); return; }   // (the program in use goes on as it was linked before, until another is used)
   }
-  for (int k = 0; k < 2; k++) { free(p->text[k]); p->len[k] = part[k]->len; p->text[k] = malloc(p->len[k] + 1); memcpy(p->text[k], part[k]->text, p->len[k] + 1); }
+  drop_stages(p); memset(p->values, 0, sizeof p->values); memset(p->unit, 0, sizeof p->unit); p->info = info; if (!ok) return;
+  for (int k = 0; k < 2; k++) { free(p->text[k]); p->len[k] = part[k]->read_len; p->text[k] = malloc(p->len[k] + 1); memcpy(p->text[k], part[k]->read, p->len[k] + 1); }
   if (!gl_program_stage(p, 0, 0) || !gl_program_stage(p, 1, 0)) p->info.ok = 0;
   if (gl_logs()) rt_log("OpenGL: program %u is linked: %d uniforms in %u rows, %d samplers, attributes 0x%x", (u32)ARG(0), p->info.uniforms.count, p->info.rows, p->info.samplers.count, p->info.attribs);
 }
 IMP(opengl32, glValidateProgram) { program_of((u32)ARG(0)); }
 IMP(opengl32, glUseProgram) {
-  u32 name = (u32)ARG(0), was = in_use; if (name) { GlProgram *p = program_of(name); if (!p) return; if (!p->info.ok) { gl_fail(INVALID_OPERATION); return; } }
-  in_use = name; if (was && was != name && object(was)) release_program(was);
+  u32 name = (u32)ARG(0), was = in_use; if (name) { GlProgram *p = program_of(name); if (!p) return; if (!linked(p)) { gl_fail(INVALID_OPERATION); return; } }
+  in_use = name; if (!was || was == name || !object(was)) return;
+  if (objects[was].p->relink_failed) { objects[was].p->relink_failed = 0; objects[was].p->info.ok = 0; }
+  release_program(was);
 }
 static void text_out(Cpu *c, const char *s, int size, int len, int to) {   // (.., size, length *, text *): the arguments' places
   s32 cap = (s32)ARG(size); u32 n = (u32)strlen(s); if (cap <= 0) { if (ARG(len)) M32(ARG(len)) = 0; return; }
@@ -221,7 +228,7 @@ static u32 longest(const GlGlslVars *l) { u32 n = 0; for (int i = 0; i < l->coun
 IMP(opengl32, glGetProgramiv) {
   GlProgram *p = program_of((u32)ARG(0)); u32 v = 0, a, b; if (!p) return;
   switch ((u32)ARG(1)) {
-  case 0x8B80: v = (u32)p->deleted; break; case 0x8B82: case 0x8B83: v = (u32)p->info.ok; break;          // GL_DELETE_STATUS, GL_LINK_STATUS, GL_VALIDATE_STATUS
+  case 0x8B80: v = (u32)p->deleted; break; case 0x8B82: case 0x8B83: v = (u32)linked(p); break;           // GL_DELETE_STATUS, GL_LINK_STATUS, GL_VALIDATE_STATUS
   case 0x8B84: v = p->info.log[0] ? (u32)strlen(p->info.log) + 1 : 0; break; case 0x8B85: v = p->attached_count; break;   // GL_INFO_LOG_LENGTH, GL_ATTACHED_SHADERS
   case 0x8B86: v = (u32)(p->info.uniforms.count + p->info.samplers.count); break; case 0x8B89: v = (u32)p->info.attributes.count; break;   // GL_ACTIVE_UNIFORMS, GL_ACTIVE_ATTRIBUTES
   case 0x8B87: a = longest(&p->info.uniforms); b = longest(&p->info.samplers); v = a > b ? a : b; break; case 0x8B8A: v = longest(&p->info.attributes); break;   // the longest names
@@ -253,7 +260,7 @@ IMP(opengl32, glGetActiveUniform) {
   active(c, i < n ? &p->info.uniforms.v[i] : &p->info.samplers.v[i - n]);
 }
 IMP(opengl32, glGetAttribLocation) {
-  GlProgram *p = program_of((u32)ARG(0)); if (!p) { RET(-1); return; } if (!p->info.ok) { gl_fail(INVALID_OPERATION); RET(-1); return; }
+  GlProgram *p = program_of((u32)ARG(0)); if (!p) { RET(-1); return; } if (!linked(p)) { gl_fail(INVALID_OPERATION); RET(-1); return; }
   for (int i = 0; i < p->info.attributes.count; i++) if (!p->info.attributes.v[i].fixed && !strcmp(p->info.attributes.v[i].name, GSTR(ARG(1)))) { RET(p->info.attributes.v[i].at); return; }
   RET(-1);
 }
@@ -261,7 +268,7 @@ IMP(opengl32, glGetAttribLocation) {
 // SAMPLERS_AT on
 enum { SAMPLERS_AT = 0x10000 };
 IMP(opengl32, glGetUniformLocation) {
-  GlProgram *p = program_of((u32)ARG(0)); if (!p) { RET(-1); return; } if (!p->info.ok) { gl_fail(INVALID_OPERATION); RET(-1); return; }
+  GlProgram *p = program_of((u32)ARG(0)); if (!p) { RET(-1); return; } if (!linked(p)) { gl_fail(INVALID_OPERATION); RET(-1); return; }
   const char *name = GSTR(ARG(1)), *b = strchr(name, '['); size_t n = b ? (size_t)(b - name) : strlen(name); int element = b ? atoi(b + 1) : 0;
   for (int k = 0; k < 2; k++) {
     const GlGlslVars *l = k ? &p->info.samplers : &p->info.uniforms;
