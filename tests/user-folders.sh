@@ -14,6 +14,7 @@
 #         folders under @c/ and no temporary file
 #         then a fourth run with SW_TRACE=1: the only kept file copied into the app's memory is the one opened for
 #         writing (rt/vfs.c reads the others from the host as the app reads them)
+#         then a run started in the profile, whose files are kept for that too: still no temporary file
 # chrome  in headless Chrome, one browser profile and one port for the three runs (OPFS belongs to the origin): the
 #         three runs' lines; then tests/failed-store.mjs: a save that the browser has no room for is told to the player
 # USERFOLDERS_PARTS=node,chrome chooses the parts (default both). A run where no part ran is a FAIL.
@@ -62,6 +63,9 @@ if has node; then
         # a fourth run, traced: of the kept files only log.txt, opened for writing and not emptied, is copied into the
         # app's memory; the save of 300,000 bytes is read from the host and replaced, never copied
         copied=$(SW_TRACE=1 SW_SAVES=$s SW_STRICT=1 timeout 120 node web/run-node.mjs $d/app$b/app.wasm $d/$exe 2>&1 | grep -a 'is copied into memory' | sed 's/.*vfs: //' | tr '\n' ';')
+        up=$([ $b = 32 ] && echo 'C:\Documents and Settings\player' || echo 'C:\Users\player'); rm -rf $s-up
+        SW_CWD=$up SW_SAVES=$s-up timeout 120 node web/run-node.mjs $d/app$b/app.wasm $d/$exe > $d/up$b.txt 2>&1
+        [ -n "$(find $s-up -name slot.sav)" ] && [ -z "$(find $s-up -ipath '*temp*')" ] || { result node $b FAIL "started in $up, it keeps: $(cd $s-up && find . -type f | tr '\n' ' ')"; continue; }
         case "$copied" in
           *"log.txt is copied into memory (18 bytes);") [ "$(echo "$copied" | tr ';' '\n' | grep -c .)" = 1 ] && result node $b PASS "three runs: each found the run before's counts in five folders, its save of 300,000 bytes whole, its open file; a file's time as it was; the note deleted and no temporary file kept; 11 files in the folder; in a fourth run only log.txt was copied into the app's memory" || result node $b FAIL "more than log.txt was copied into the app's memory: $copied";;
           *) result node $b FAIL "log.txt was not the kept file copied into the app's memory: ${copied:-none}";;

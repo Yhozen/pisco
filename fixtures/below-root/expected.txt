@@ -20,4 +20,5 @@ SetCurrentDirectory: 1
 ../../../Below/Content/a.txt (<root>\Below\Content\a.txt): the content's file
 ..\..\Saved.log (<root>\Below\Saved.log): written below the root
 beside the exe: run 1
+the folder it started in: run 1
 the user's folder: run 1

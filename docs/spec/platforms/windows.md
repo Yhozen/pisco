@@ -43,6 +43,7 @@ for the next run, for an app of `base/windows-x86` or `base/windows-x64`:
 | Where | What is kept |
 |---|---|
 | the app's folder | the files the app made or changed there |
+| the folder the app is started in | the same, when the recipe names one (`run.cwd`; without an image, `SW_CWD`) and it is not a drive's root: a game whose exe lies in `bin\` may keep its saves beside it. The files of the image there that the app rewrites are kept as well, whole, large ones too, as in the app's folder. A folder the app moves to later (`SetCurrentDirectory`) is not kept for that |
 | the user's folders | the files the app made or changed below `C:\Documents and Settings\` (`base/windows-x86`: the profile `player`, and `All Users`), below `C:\Users\` and below `C:\ProgramData\` (`base/windows-x64`). The shell's folders (`SHGetFolderPath`, `SHGetKnownFolderPath`: application data, local application data, documents, the desktop, saved games, the common application data) and the profile the environment names (`USERPROFILE`) are all there, so a game's saves and settings are kept wherever among them it puts them |
 | `S:\` | every file |
 

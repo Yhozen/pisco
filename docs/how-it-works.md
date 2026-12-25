@@ -125,8 +125,8 @@ Imports of a Windows or console app that nothing implements become stubs that lo
   entry point and call targets, then from code addresses in data and immediates; `jmp [reg*4+table]`
   switches are recovered; x87 keeps its control word (rounding, 24-bit precision). The runtime is built for
   the guest's width (stdcall arguments on the stack, the TEB on `fs`). MMX has eight registers of its own,
-  SSE's and SSSE3's instructions on them too; 3DNow is not lifted. The recipe gives an app its virtual CPU's
-  features, so an old app can be kept on its x87 paths.
+  SSE's and SSSE3's instructions on them too, except `maskmovq`, `cvtpd2pi`, `cvttpd2pi` and `cvtpi2pd`; 3DNow is
+  not lifted. The recipe gives an app its virtual CPU's features, so an old app can be kept on its x87 paths.
 - **Guest memory** is linear memory: a guest address is a wasm address. Images are rebased below 4 GiB.
   wasm32 by default; see [memory.md](memory.md) for wasm64.
 - **Threads**: a guest thread is a pthread of the runtime, i.e. a worker. In the browser they come from a
