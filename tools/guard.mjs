@@ -37,6 +37,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseToml } from './toml.mjs';
+import { leave } from '../web/leave.mjs';
 
 const argv = process.argv.slice(2);
 const opt = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : undefined; };
@@ -437,4 +438,4 @@ const since = history ? 'in all of the history' : base ? `since ${base.slice(0, 
 const said = range ? ` and ${plural(commits.length, 'commit')} ${since}` : ' (no commits: no base, GUARD_BASE or origin/main)';
 const mine = privateRes.length ? `, with ${plural(privateRes.length, 'pattern')} of your own` : '';
 console.log(`guard: ${plural(tree.length, 'file')} (${mb(treeBytes)})${said}${mine}, guard.toml's ${plural(list.allow.length, 'entry').replace('entrys', 'entries')}: ${problems.length ? `${problems.length} refused` : 'nothing refused'} (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
-process.exit(problems.length ? 1 : 0);
+leave(problems.length ? 1 : 0);
