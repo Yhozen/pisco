@@ -2310,6 +2310,13 @@ fn mmx(i: &Instruction) -> Option<String> {
         M::Punpckhbw => high("punpcklbw"), M::Punpckhwd => high("punpcklwd"), M::Punpckhdq => high("punpckldq"),
         M::Packsswb | M::Packssdw | M::Packuswb => pack(&format!("{m:?}").to_lowercase()),
         M::Psllw | M::Pslld | M::Psllq | M::Psrlw | M::Psrld | M::Psrlq | M::Psraw | M::Psrad => shift(&format!("{m:?}").to_lowercase()),
+        // SSSE3's on MMX registers (libvpx's VP8 decoder). A sum across an operand takes both as one vector, as the packs do
+        M::Pmaddubsw | M::Pmulhrsw | M::Psignb | M::Psignw | M::Psignd => named(&format!("{m:?}").to_lowercase()),
+        M::Phaddw | M::Phaddd | M::Phaddsw | M::Phsubw | M::Phsubd | M::Phsubsw => pack(&format!("{m:?}").to_lowercase()),
+        M::Pabsb => vop("pabs_b(s)"), M::Pabsw => vop("pabs_w(s)"), M::Pabsd => vop("pabs_d(s)"),
+        // (three bits of an index count here, and bit 7, which makes a zero)
+        M::Pshufb => format!("{{V m=vfrom64({}&0x8787878787878787ull);V r=pshufb(vfrom64(c->mm[{d}]),m);c->mm[{d}]=r.q[0];}}", src(1)),
+        M::Palignr => format!("{{V r=palignr(vzero(),punpcklqdq(vfrom64({}),vfrom64(c->mm[{d}])),{});c->mm[{d}]=r.q[0];}}", src(1), i.immediate(2)),
         M::Pshufw => {
             let k = i.immediate(2);
             let parts: Vec<String> = (0..4).map(|j| format!("(((s>>{})&0xFFFFull)<<{})", 16 * ((k >> (2 * j)) & 3), 16 * j)).collect();
