@@ -1525,6 +1525,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
   // ranges it reads before it runs and reads back the ranges it writes before anything later runs. A segment
   // ends where a memory operation (Write/Fill/Copy/Wait...X) has to see the work before it.
   const formatLists = [];   // (formatsOf's)
+  const COLOURS = -1, DEPTHS = -2;   // (rtView's and dsView's lists among a texture's views, whose keys are its levels and layers)
   let targetSets = 0;   // (a number for each set of targets of any list: st.own)
   let segment = 0;   // (a number for each segment of any list: useBuffer)
   async function execute(at, n) {
@@ -1619,14 +1620,27 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
       useBuffer(r, off, bytes); return true;
     };
     const bufferAt = (va, size) => { const f = findVA(va); if (f) { useBuffer(f.r, f.offset, size); return f; } return isGuest(va) && va ? guestBuffer(va, size) : null; };
+    // A target, as rtView and dsView made it before: a level and a layer of a texture in a format, with its attachment for a
+    // pass that loads it (load; nothing writes to either). They are kept with the texture's views, and go with them
+    const targetKept = (r, which, d, f) => {
+      const l = r.views.get(which); if (!l) { r.views.set(which, []); return null; }
+      for (let k = 0; k < l.length; k++) { const t = l[k]; if (t.mip === d[4] && t.slice === d[6] && t.f === f) return t; } return null;
+    };
     // a target's view: its mip and array slice (a 3D texture's: its depth slice, an attachment's depthSlice)
     const rtView = (d) => {
       if (!d) return null;   // (an empty slot among the targets: Testing Chambers binds targets 0 and 2)
       const r = res.get(d[1]); if (!r || !r.gpu.createView) return null;
-      const f = viewFormat(r, d[2]), is3 = r.dim === 3;
-      return { r, key: `${d[1]}/${d[4]}/${d[6]}/${f}`, v: view(r, { format: f, dim: is3 ? '3d' : '2d', mip: d[4], slice: is3 ? 0 : d[6] }), f, mip: d[4], slice: d[6], depthSlice: is3 ? d[6] : undefined };
+      const f = viewFormat(r, d[2]), was = targetKept(r, COLOURS, d, f); if (was) return was;
+      const is3 = r.dim === 3, v = view(r, { format: f, dim: is3 ? '3d' : '2d', mip: d[4], slice: is3 ? 0 : d[6] }), depthSlice = is3 ? d[6] : undefined;
+      const t = { r, key: `${d[1]}/${d[4]}/${d[6]}/${f}`, v, f, mip: d[4], slice: d[6], depthSlice, load: { view: v, depthSlice, loadOp: 'load', storeOp: 'store' } };
+      r.views.get(COLOURS).push(t); return t;
     };
-    const dsView = (d) => { const r = res.get(d[1]); if (!r) return null; return { r, key: `d${d[1]}/${d[4]}/${d[6]}`, v: view(r, { format: r.format, dim: '2d', mip: d[4], slice: d[6] }), f: r.format, mip: d[4], slice: d[6] }; };
+    const dsView = (d) => {
+      const r = res.get(d[1]); if (!r) return null;
+      const was = targetKept(r, DEPTHS, d, r.format); if (was) return was;
+      const v = view(r, { format: r.format, dim: '2d', mip: d[4], slice: d[6] }), t = { r, key: `d${d[1]}/${d[4]}/${d[6]}`, v, f: r.format, mip: d[4], slice: d[6], load: depthAttachment(v, r.format, {}) };
+      r.views.get(DEPTHS).push(t); return t;
+    };
     // A clear is of every slice its view has (word 7; all ones: to the last one), and each is a target of its own here:
     // how many, and the view's words for the k-th
     const slicesOf = (a) => { const r = res.get(a[1]); return r ? Math.max(1, Math.min(a[7] || 1, (r.dim === 3 ? Math.max(1, r.depth >> a[4]) : r.depth) - a[6])) : 0; };
@@ -1691,9 +1705,9 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
     };
     // a pass into these targets, with the clears they wait for, which it makes
     const passOf = (colors, depth) => {
-      const desc = { colorAttachments: colors.map((c) => c && (clears.has(c.key) ? { view: c.v, depthSlice: c.depthSlice, loadOp: 'clear', clearValue: clears.get(c.key), storeOp: 'store' } : { view: c.v, depthSlice: c.depthSlice, loadOp: 'load', storeOp: 'store' })) };
+      const desc = { colorAttachments: colors.map((c) => c && (clears.has(c.key) ? { view: c.v, depthSlice: c.depthSlice, loadOp: 'clear', clearValue: clears.get(c.key), storeOp: 'store' } : c.load)) };
       if (depth) {
-        const at = desc.depthStencilAttachment = depthAttachment(depth.v, depth.f, clears.get(depth.key) || {});
+        const cl = clears.get(depth.key), at = desc.depthStencilAttachment = cl || passRead ? depthAttachment(depth.v, depth.f, cl || {}) : depth.load;
         if (passRead) { delete at.depthLoadOp; delete at.depthStoreOp; delete at.depthClearValue; at.depthReadOnly = true; }
       }
       if (qs) desc.occlusionQuerySet = qs;

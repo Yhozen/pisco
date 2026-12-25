@@ -7,3 +7,5 @@ The page's thread turns what a Direct3D game draws into WebGPU's calls. A progra
 
 - Which buffer an address is in is looked up in a table of numbers, and a buffer made or destroyed is found in it the same way.
   With 200 buffers made and released in a frame, among 3,000, the thread took 22.0 ms a frame and takes 16.4.
+- A target's view and its place in a pass are made once and kept with the texture, not made for each pass: 11.5 ms a frame,
+  now 10.8.
