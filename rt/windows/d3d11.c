@@ -417,9 +417,25 @@ IMP(d3d11, Device_CheckMultisampleQualityLevels1) { if (ARG(4)) M32(ARG(4)) = ms
 IMP(d3d11, Device_CheckFeatureSupport) {
   u32 f = (u32)ARG(1); u64 p = ARG(2), n = (u32)ARG(3);
   if (!p) { RET(E_INVALIDARG); return; }
+  // {format, &support}: the format is the app's question and stays. FORMAT_SUPPORT is CheckFormatSupport's answer.
+  // FORMAT_SUPPORT2: a colour format's typed stores; loads and atomics of the three 32-bit formats every WebGPU device
+  // has them for (backend.js STORAGE_RW), as D3D11_OPTIONS2 says no to typed loads of more
+  if (f == 2 || f == 3) {
+    if (n < 8) { RET(E_INVALIDARG); return; }
+    u32 fmt = M32(p), block, bytes = fmt_bytes(fmt, &block);
+    if (f == 2) M32(p + 4) = fmt ? 0x0FFFFFFFu : 0;
+    else {
+      int depth = fmt == 20 || fmt == 40 || fmt == 45 || fmt == 55;
+      u32 s = bytes && block == 1 && !depth ? 0x80 : 0;                 // UAV_TYPED_STORE
+      if (fmt == 41) s |= 0x48;                                         // R32_FLOAT: UAV_TYPED_LOAD, ATOMIC_EXCHANGE
+      if (fmt == 42 || fmt == 43) s |= 0x4F | (fmt == 42 ? 0x20 : 0x10);  // R32_UINT, R32_SINT: every atomic, min and max of its sign
+      M32(p + 4) = s;
+    }
+    RET(fmt ? S_OK : E_INVALIDARG); return;
+  }
   memset((void *)GP(p), 0, n);
   if (f == 0 && n >= 8) M32(p) = 1;                         // D3D11_FEATURE_THREADING: concurrent creates; no driver command lists
-  if (f == 2 && n >= 4) M32(p) = 1;                         // D3D10_X_HARDWARE_OPTIONS: compute shaders on 4.x
+  if (f == 4 && n >= 4) M32(p) = 1;                         // D3D10_X_HARDWARE_OPTIONS: compute shaders on 4.x
   if (f == 15 && n >= 4) M32(p) = 1;                        // D3D11_OPTIONS3: a vertex shader may choose the target's layer (docs/spec/shaders.md#a-layer-of-the-target)
   RET(S_OK);
 }
