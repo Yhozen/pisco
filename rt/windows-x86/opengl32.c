@@ -134,6 +134,7 @@ typedef struct { u32 func, ref, mask, fail, zfail, zpass, write; } Stencil;   //
 static struct {
   int current;                        // a context is current
   u32 hdc, hwnd, width, height;       // the window drawn into, its client area's size
+  int new_frame;                      // nothing was drawn since the last present
   u32 color_tex, depth_tex;           // the window's colour and depth textures
   int pass_open; u32 copy_dst, copy_mip;   // copy_dst: the pass begun last is on this texture (copy_into), or 0
   u32 frames;
@@ -215,7 +216,9 @@ static int inverse(double *inv, const float *m) {   // a 4x4 inverse by cofactor
 }
 
 // ---- the window's buffers and passes ----
-static void make_buffers(void) {
+static struct { int sent; s32 v[4], s[4]; double n, f; float fix[4]; } view;
+// (as large as the window's client area is now)
+static void size_buffers(void) {
   s32 w = 640, h = 480;
   if (!win32_client_size(gl.hwnd, &w, &h) || w <= 0 || h <= 0) { w = 640; h = 480; }
   if (gl.color_tex && (u32)w == gl.width && (u32)h == gl.height) return;
@@ -223,16 +226,23 @@ static void make_buffers(void) {
   gl.width = (u32)w; gl.height = (u32)h;
   gl.color_tex = resource(2, DXGI_BGRA8, gl.width, gl.height, 1, 1);
   gl.depth_tex = resource(2, DXGI_D24S8, gl.width, gl.height, 1, 2);
-  gl.pass_open = 0;
-  gl.vp[2] = w; gl.vp[3] = h; gl.sc[2] = w; gl.sc[3] = h;
+  gl.pass_open = 0; view.sent = 0;
   if (rt_trace) rt_log("OpenGL: the window's buffers are %ux%u", gl.width, gl.height);
 }
+// a context made current in a window: the viewport and the scissor rectangle are the whole of it
+static void make_buffers(void) {
+  u32 w = gl.width, h = gl.height; int had = gl.color_tex != 0;
+  size_buffers();
+  if (!had || w != gl.width || h != gl.height) { gl.vp[2] = gl.sc[2] = (s32)gl.width; gl.vp[3] = gl.sc[3] = (s32)gl.height; }
+}
+// before anything draws in a frame: the buffers follow a window that changed its size since the last one. The viewport
+// stays the app's to set, as on Windows
+static void frame_start(void) { if (gl.new_frame) { gl.new_frame = 0; size_buffers(); } }
 static void begin_pass(u32 flags) {
   u32 w[10] = {gl.color_tex, 0, gl.depth_tex, flags, bits_of(gl.clear_color[0]), bits_of(gl.clear_color[1]), bits_of(gl.clear_color[2]), bits_of(gl.clear_color[3]),
                bits_of((float)gl.clear_depth), gl.clear_stencil & 255};
   rec(GPU_R_PASS, w, 10); gl.pass_open = 1; gl.copy_dst = 0;
 }
-static struct { int sent; s32 v[4], s[4]; double n, f; float fix[4]; } view;
 static void clampi(s32 *v, s32 lo, s32 hi) { if (*v < lo) *v = lo; if (*v > hi) *v = hi; }
 // the viewport and the scissor rectangle, turned over (OpenGL's y counts from the bottom); `vp` and `sc` in OpenGL's
 // terms. A viewport that reaches past the window is cut to it (WebGPU wants it inside), and view.fix scales clip space
@@ -639,6 +649,7 @@ static u32 stencil_state(PipelineKey *k, int sided) {
 typedef struct { PipelineKey pk; GlUniforms u; u32 texture, samp; u8 base, ref; } Own;
 static void draw(u32 mode, const void *verts, u32 stride, u32 nv, const u32 *idx, u32 n, const Own *own, Prog *vp) {
   if (!gl.current || !nv || !n) return;
+  frame_start();
   if (gl.lighting) UNSURE_ONCE("OpenGL: lighting is not drawn (the vertex colours are used)");
   u32 nl; u8 topology; u32 *list = expand(mode, idx, n, &nl, &topology);
   if (!nl) { free(list); return; }
@@ -1252,6 +1263,7 @@ IMP(opengl32, glClearColor) { gl.clear_color[0] = argf(c, 0); gl.clear_color[1] 
 IMP(opengl32, glClearDepth) { gl.clear_depth = argd(c, 0); }
 // A rectangle drawn in window coordinates (OpenGL's: y from the bottom) with this file's own pipeline
 static void own_quad(Own *o, float x0, float y0, float x1, float y1, float z, const float *color) {
+  frame_start();
   GlVertex v[4]; float W = (float)gl.width, H = (float)gl.height;
   float xs[4] = {x0, x1, x1, x0}, ys[4] = {y0, y0, y1, y1}, ss[4] = {0, 1, 1, 0}, ts[4] = {0, 0, 1, 1};
   for (int i = 0; i < 4; i++) {
@@ -1268,6 +1280,7 @@ static void own_quad(Own *o, float x0, float y0, float x1, float y1, float z, co
 IMP(opengl32, glClear) {
   u32 mask = (u32)ARG(0);
   if (!gl.current) return;
+  frame_start();
   int whole = !gl.scissor || (gl.sc[0] <= 0 && gl.sc[1] <= 0 && gl.sc[0] + gl.sc[2] >= (s32)gl.width && gl.sc[1] + gl.sc[3] >= (s32)gl.height);
   u8 swrite = (u8)gl.stencil_face[0].write;   // (a clear writes with the front faces' mask)
   int masked = ((mask & GL_COLOR_BUFFER_BIT) && gl.color_mask != 15) || ((mask & GL_DEPTH_BUFFER_BIT) && !gl.depth_mask) || ((mask & GL_STENCIL_BUFFER_BIT) && swrite != 255);
@@ -1404,6 +1417,90 @@ IMP(opengl32, glReadPixels) { // (x, y, width, height, format, type, pixels)
   free(all);
 }
 
+// (target, level, format, type, pixels): a level of a texture, its rows in the order OpenGL was given them. What is not
+// kept as RGBA8 (S3TC's blocks) is drawn into a texture that is, and read from there
+IMP(opengl32, glGetTexImage) {
+  u32 target = (u32)ARG(0), level = (u32)ARG(1), format = (u32)ARG(2), face = target >= GL_CUBE_FACE0 && target < GL_CUBE_FACE0 + 6 ? target - GL_CUBE_FACE0 : 0; u64 out = ARG(4);
+  const Tex *t = target == GL_TEXTURE_CUBE_MAP ? 0 : target_texture(target, 0);
+  u32 n = format == GL_RGBA || format == GL_BGRA ? 4 : format == GL_RGB || format == GL_BGR ? 3 : format == GL_ALPHA || format == GL_LUMINANCE ? 1 : 0;
+  if (!t) { gl.error = 0x500; return; }
+  if (!n || (u32)ARG(3) != GL_UNSIGNED_BYTE) { UNSURE_ONCE("OpenGL: glGetTexImage of format 0x%x type 0x%x", format, (u32)ARG(3)); return; }
+  if (!gl.current || !t->gpu || level >= t->levels || !(t->defined[face] >> level & 1)) return;   // (no image: nothing is written)
+  if (t->blocks && t->cube) { UNSURE_ONCE("OpenGL: glGetTexImage of a cube map of S3TC's blocks"); return; }
+  u32 w = side_of(t->w, level), h = side_of(t->h, level), from = t->gpu, a = gl.pack_alignment ? gl.pack_alignment : 1, row = (w * n + a - 1) / a * a;
+  u8 *all = calloc((size_t)w * h, 4); if (!all) { gl.error = 0x505; return; }   // GL_OUT_OF_MEMORY
+  if (t->blocks) { from = resource(2, DXGI_BGRA8, w, h, 1, 1); copy_into(from, 0, 1, 0, 0, (s32)w, (s32)h, t->gpu, level, 0, 0, 1, 1, GL_BASE_RGBA); }
+  int bgra = t->drawn || t->blocks;
+  u32 wds[8] = {from, t->blocks ? 0 : level, t->blocks ? 0 : face, w, h, 4 * w, (u32)(uptr)all, 0};
+  rec(GPU_R_READ_TEXTURE, wds, 8); rt_gpu_drain();
+  if (t->blocks) destroy(from);
+  for (u32 j = 0; j < h; j++) for (u32 i = 0; i < w; i++) {
+    const u8 *q = all + 4 * ((size_t)j * w + i); u8 *d = (u8 *)GP(out + (u64)j * row + (u64)i * n);
+    // (OpenGL 1.1, table 6.1: a luminance or an intensity is the red, its green and blue are 0; what has no alpha has 1)
+    u8 px[4] = {bgra ? q[2] : q[0], t->lum ? 0 : q[1], t->lum ? 0 : bgra ? q[0] : q[2], t->base == GL_BASE_RGB || t->lum == LUM_LUMINANCE || t->lum == LUM_INTENSITY ? 255 : q[3]};
+    if (format == GL_ALPHA) { d[0] = px[3]; continue; }
+    if (format == GL_LUMINANCE) { u32 sum = (u32)px[0] + px[1] + px[2]; d[0] = (u8)(sum > 255 ? 255 : sum); continue; }
+    int turned = format == GL_BGR || format == GL_BGRA; d[0] = px[turned ? 2 : 0]; d[1] = px[1]; d[2] = px[turned ? 0 : 2];
+    if (n == 4) d[3] = px[3];
+  }
+  free(all);
+}
+
+// ---- glPushAttrib, glPopAttrib ----
+// The state each group of attributes has (OpenGL 1.1, tables 6.5 to 6.20), of what is kept here: the bits of the groups
+// a field is in, and the field. A push keeps every field; a pop puts back those of the groups the push named
+#define ATTRIB_FIELDS(KEEP) \
+  KEEP(0x1, color) KEEP(0x1, tex) KEEP(0x1, normal) KEEP(0x1, raster) KEEP(0x1, raster_valid)                            /* GL_CURRENT_BIT */ \
+  KEEP(0x2008, cull) KEEP(0x2008, offset_fill) KEEP(0x8, cull_face) KEEP(0x8, front_face) KEEP(0x8, offset_factor) KEEP(0x8, offset_units)   /* GL_POLYGON_BIT; 0x2000: GL_ENABLE_BIT */ \
+  KEEP(0x20, zoom_x) KEEP(0x20, zoom_y)                                                                         /* GL_PIXEL_MODE_BIT */ \
+  KEEP(0x2040, lighting)                                                                                     /* GL_LIGHTING_BIT */ \
+  KEEP(0x2080, fog) KEEP(0x80, fog_mode) KEEP(0x80, fog_start) KEEP(0x80, fog_end) KEEP(0x80, fog_density) KEEP(0x80, fog_color)             /* GL_FOG_BIT */ \
+  KEEP(0x2100, depth_test) KEEP(0x100, depth_func) KEEP(0x100, depth_mask) KEEP(0x100, clear_depth)                   /* GL_DEPTH_BUFFER_BIT */ \
+  KEEP(0x2400, stencil) KEEP(0x2400, stencil_two_side) KEEP(0x400, stencil_face) KEEP(0x400, stencil_active) KEEP(0x400, clear_stencil)   /* GL_STENCIL_BUFFER_BIT */ \
+  KEEP(0x800, vp) KEEP(0x800, depth_near) KEEP(0x800, depth_far)                                                   /* GL_VIEWPORT_BIT */ \
+  KEEP(0x3000, clip0) KEEP(0x1000, clip_plane) KEEP(0x1000, matrix_mode)                                           /* GL_TRANSFORM_BIT */ \
+  KEEP(0x6000, alpha_test) KEEP(0x6000, blend) KEEP(0x4000, alpha_func) KEEP(0x4000, alpha_ref) KEEP(0x4000, src) KEEP(0x4000, dst) KEEP(0x4000, color_mask) KEEP(0x4000, clear_color)   /* GL_COLOR_BUFFER_BIT */ \
+  KEEP(0x42000, tex2d) KEEP(0x42000, texcube) KEEP(0x40000, active) KEEP(0x40000, bound) KEEP(0x40000, bound_cube) KEEP(0x40000, env) KEEP(0x40000, env_color) KEEP(0x40000, combine)    /* GL_TEXTURE_BIT */ \
+  KEEP(0x2000, vp_on) KEEP(0x2000, fp_on) \
+  KEEP(0x82000, scissor) KEEP(0x80000, sc)                                                                      /* GL_SCISSOR_BIT */
+// (GL_TEXTURE_BIT has the parameters of the textures bound, too: of the units' 2D textures and cube maps)
+typedef struct { u32 name, min, mag, wrap_s, wrap_t, most; float aniso; } TexParams;
+#define KEEP(bits, f) __typeof__(gl.f) f;
+typedef struct { u32 mask; TexGen texgen[UNITS]; TexParams params[2][UNITS]; ATTRIB_FIELDS(KEEP) } Kept;
+#undef KEEP
+enum { KEPT = 16 };   // GL_MAX_ATTRIB_STACK_DEPTH
+static Kept *kept; static u32 kept_count;
+IMP(opengl32, glPushAttrib) { // (the groups)
+  if (kept_count == KEPT) { gl.error = 0x503; return; }
+  if (!kept && !(kept = calloc(KEPT, sizeof *kept))) { gl.error = 0x505; return; }   // GL_OUT_OF_MEMORY
+  Kept *k = &kept[kept_count++]; k->mask = (u32)ARG(0);
+#define KEEP(bits, f) memcpy(&k->f, &gl.f, sizeof k->f);
+  ATTRIB_FIELDS(KEEP)
+#undef KEEP
+  memcpy(k->texgen, gl.texgen, sizeof k->texgen);
+  if (k->mask & 0x40000) for (int cube = 0; cube < 2; cube++) for (u32 u = 0; u < UNITS; u++) {
+    u32 name = cube ? gl.bound_cube[u] : gl.bound[u]; const Tex *t = name ? tex_of(name, 0) : &unnamed[cube];
+    k->params[cube][u] = t ? (TexParams){name, t->min, t->mag, t->wrap_s, t->wrap_t, t->most, t->aniso} : (TexParams){0};
+  }
+}
+IMP(opengl32, glPopAttrib) {
+  if (!kept_count) { gl.error = 0x504; return; }
+  const Kept *k = &kept[--kept_count];
+#define KEEP(bits, f) if (k->mask & (bits)) memcpy(&gl.f, &k->f, sizeof gl.f);
+  ATTRIB_FIELDS(KEEP)
+#undef KEEP
+  if (k->mask & 0x40000) memcpy(gl.texgen, k->texgen, sizeof gl.texgen);
+  else if (k->mask & 0x2000) for (u32 u = 0; u < UNITS; u++) gl.texgen[u].on = k->texgen[u].on;
+  if (k->mask & 0x40000) for (int cube = 0; cube < 2; cube++) for (u32 u = 0; u < UNITS; u++) {
+    const TexParams *q = &k->params[cube][u];
+    Tex *t = q->name ? tex_of(q->name, 1) : &unnamed[cube];   // (one deleted since is made again by its name, as binding it does)
+    if (!t || !q->min) continue;
+    if (!t->gpu) t->cube = (u8)cube;
+    if (t->min == q->min && t->mag == q->mag && t->wrap_s == q->wrap_s && t->wrap_t == q->wrap_t && t->most == q->most && t->aniso == q->aniso) continue;
+    t->min = q->min; t->mag = q->mag; t->wrap_s = q->wrap_s; t->wrap_t = q->wrap_t; t->most = q->most; t->aniso = q->aniso; t->samp = 0;
+  }
+}
+
 // ---- queries ----
 IMP(opengl32, glGetError) { RET(gl.error); gl.error = 0; }
 static const char extensions[] = "GL_ARB_multitexture GL_EXT_compiled_vertex_array GL_EXT_texture_env_add GL_ARB_texture_env_add GL_EXT_bgra "
@@ -1437,6 +1534,7 @@ static int get_ints(u32 p, s32 *v) {   // the number of values, or 0 for one not
   case 0x0D36: v[0] = 32; return 1; case 0x0D38: v[0] = 4; return 1;        // modelview / projection stack depth
   case 0x0D32: v[0] = 1; return 1;                             // GL_MAX_CLIP_PLANES (one is drawn)
   case 0x0D31: v[0] = 0; return 1;                             // GL_MAX_LIGHTS: none are lit
+  case 0x0D35: v[0] = KEPT; return 1; case 0x0BB0: v[0] = (s32)kept_count; return 1;   // GL_MAX_ATTRIB_STACK_DEPTH, GL_ATTRIB_STACK_DEPTH
   case 0x84E1: v[0] = (s32)(GL_TEXTURE0 + gl.active); return 1; // GL_ACTIVE_TEXTURE_ARB
   case 0x0BA0: v[0] = (s32)gl.matrix_mode; return 1;
   default: return 0;
@@ -1582,10 +1680,11 @@ IMP(opengl32, wglGetProcAddress) { u64 f = rt_dynamic_import("opengl32", GSTR(AR
 void gl_swap_buffers(u32 hdc) {
   (void)hdc;
   if (!gl.current) return;
+  frame_start();   // (nothing was drawn: the buffers' size is still the window's)
   if (!gl.pass_open) begin_pass(0);
   gl.frames++; stat.frames++;
   rt_gpu_present(gl.color_tex, gl.frames, 1);
-  gl.pass_open = 0; view.sent = 0;
+  gl.pass_open = 0; view.sent = 0; gl.new_frame = 1;
   if (gl_stats && gl.frames % 100 == 0) rt_log("OpenGL frame %u: %llu draws (%llu left out), %llu vertices, %u pipelines, %u fragment stages, %llu texture bytes, %llu clears drawn, %llu copies of the window",
                                               gl.frames, stat.draws, stat.skipped, stat.vertices, pipeline_count, fragment_shader_count, stat.texture_bytes, stat.clears_drawn, stat.copies);
   if (gl_stats) {   // a frame that took long on the wall's clock: what it did (a hitch to look for)
@@ -1680,7 +1779,6 @@ IMP(opengl32, glGetTexEnviv) { static int t; if (!t++) stub("glGetTexEnviv"); RE
 IMP(opengl32, glGetTexGendv) { static int t; if (!t++) stub("glGetTexGendv"); RET(0); }
 IMP(opengl32, glGetTexGenfv) { static int t; if (!t++) stub("glGetTexGenfv"); RET(0); }
 IMP(opengl32, glGetTexGeniv) { static int t; if (!t++) stub("glGetTexGeniv"); RET(0); }
-IMP(opengl32, glGetTexImage) { static int t; if (!t++) stub("glGetTexImage"); RET(0); }
 IMP(opengl32, glGetTexParameterfv) { static int t; if (!t++) stub("glGetTexParameterfv"); RET(0); }
 IMP(opengl32, glGetTexParameteriv) { static int t; if (!t++) stub("glGetTexParameteriv"); RET(0); }
 IMP(opengl32, glIndexMask) { static int t; if (!t++) stub("glIndexMask"); RET(0); }
@@ -1736,10 +1834,8 @@ IMP(opengl32, glPixelMapfv) { static int t; if (!t++) stub("glPixelMapfv"); RET(
 IMP(opengl32, glPixelMapuiv) { static int t; if (!t++) stub("glPixelMapuiv"); RET(0); }
 IMP(opengl32, glPixelMapusv) { static int t; if (!t++) stub("glPixelMapusv"); RET(0); }
 IMP(opengl32, glPolygonStipple) { static int t; if (!t++) stub("glPolygonStipple"); RET(0); }
-IMP(opengl32, glPopAttrib) { static int t; if (!t++) stub("glPopAttrib"); RET(0); }
 IMP(opengl32, glPopClientAttrib) { static int t; if (!t++) stub("glPopClientAttrib"); RET(0); }
 IMP(opengl32, glPopName) { static int t; if (!t++) stub("glPopName"); RET(0); }
-IMP(opengl32, glPushAttrib) { static int t; if (!t++) stub("glPushAttrib"); RET(0); }
 IMP(opengl32, glPushClientAttrib) { static int t; if (!t++) stub("glPushClientAttrib"); RET(0); }
 IMP(opengl32, glPushName) { static int t; if (!t++) stub("glPushName"); RET(0); }
 IMP(opengl32, glRasterPos2dv) { static int t; if (!t++) stub("glRasterPos2dv"); RET(0); }
