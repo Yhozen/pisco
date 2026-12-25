@@ -59,6 +59,9 @@
 //    (0.5, 0.25, 0.125, 0.5) is added (ONE + ONE): (0.75, 0.75, 0.875, 1.5), as many channels as the format has.
 //    Blend factors (blend_factors, once, before the frames): green times the factor, of 0.2 and then of 0.6 in one pass that
 //    a draw without blending began, and of the same 0.6 in the next pass: 51, 153, 153.
+//    Constants one after another (constants_in_turn, once, before the frames): 4 times a constant buffer is made, a draw
+//    writes its red, it is let go and four frames are shown. One with memory of its own (it may be clamped, so it is in no
+//    slab) comes where the one before was, at the same address: 10, 20, 30, 40, each its own.
 // 4. Another thread. Direct3D 11's objects may be let go on any thread; the immediate context's words are the drawing
 //    thread's. While a second thread makes a buffer and lets go of it, over and over, 2,000 draws each add 1 to a
 //    1 x 1 R16_FLOAT target (ONE + ONE: every sum to 2,048 is exact in 16 bits), each with another pipeline state
@@ -300,6 +303,25 @@ static void blend_factors(void) {
   for (int i = 0; i < 2; i++) for (int side = 0; side < 2; side++) read_texel(t[i], side ? 3 : 0, 1, b[i][side], 4);
   printf("draws: gpu blend factors: 0.2 and 0.6 in one pass: %u, %u; 0.6 in the next: %u, %u\n", b[0][0][1], b[0][1][1], b[1][0][1], b[1][1][1]);
 }
+// b0's first four floats
+static ID3D11PixelShader *ps_constant(void) {
+  Sm4 s; sm4_begin(&s, 0); sm4_dcl_cb(&s, 0, 1); sm4_dcl_output(&s, 0, 15);
+  sm4_op(&s, OP_MOV); sm4_dst(&s, T_OUT, 0, 15); sm4_cb(&s, 0, 0, XYZW); sm4_op(&s, OP_RET); sm4_end(&s);
+  return pixel_shader(&s, 1);
+}
+static void constants_in_turn(ID3D11PixelShader *ps, IDXGISwapChain1 *swap) {
+  enum { TURNS = 4 }; unsigned char b[TURNS][4]; ID3D11Buffer *none = 0;
+  ID3D11Texture2D *t = texture(4, 4, DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_BIND_RENDER_TARGET); ID3D11RenderTargetView *rtv = rtv_of(t, DXGI_FORMAT_R8G8B8A8_UNORM);
+  for (int i = 0; i < TURNS; i++) {
+    float c[4] = {(float)(10 * (i + 1)) / 255, 0, 0, 1}; D3D11_SUBRESOURCE_DATA from = {c, 0, 0}; ID3D11Buffer *cb;
+    D3D11_BUFFER_DESC d = {16, D3D11_USAGE_IMMUTABLE, D3D11_BIND_CONSTANT_BUFFER, 0, D3D11_RESOURCE_MISC_RESOURCE_CLAMP, 0}; check(ID3D11Device_CreateBuffer(dev, &d, &from, &cb), "CreateBuffer (constants in turn)");
+    viewport_at(0, 0, 4, 4); ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &rtv, 0); ID3D11DeviceContext_PSSetShader(ctx, ps, 0, 0); ID3D11DeviceContext_PSSetConstantBuffers(ctx, 0, 1, &cb); draw(Q_ALL);
+    ID3D11DeviceContext_PSSetConstantBuffers(ctx, 0, 1, &none); ID3D11Buffer_Release(cb);
+    for (int f = 0; f < 4; f++) { read_texel(t, 0, 1, b[i], 4); check(IDXGISwapChain1_Present(swap, 1, 0), "Present"); }   // (its memory is free once the GPU has shown two more)
+  }
+  ID3D11DeviceContext_OMSetRenderTargets(ctx, 0, 0, 0);
+  printf("draws: gpu constants in turn:"); for (int i = 0; i < TURNS; i++) printf(" %u", b[i][0]); printf("\n");
+}
 static void five_targets(ID3D11PixelShader *ps) {
   ID3D11Texture2D *t[5]; ID3D11RenderTargetView *rtv[5]; static const float none[4] = {0};
   for (int i = 0; i < 5; i++) { t[i] = texture(4, 4, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D11_BIND_RENDER_TARGET); rtv[i] = rtv_of(t[i], DXGI_FORMAT_R16G16B16A16_FLOAT); ID3D11DeviceContext_ClearRenderTargetView(ctx, rtv[i], none); }
@@ -416,7 +438,7 @@ int main(int argc, char **argv) {
   enum { QUERIES = 6 };
   static const struct { unsigned op; float u; int linear; float want; } query[QUERIES] = {
     {OP_SAMPLE_C, 0.25f, 0, 0}, {OP_SAMPLE_C, 0.75f, 0, 1}, {OP_SAMPLE_C, 0.5f, 1, 0.5f}, {OP_SAMPLE_C, 0.375f, 1, 0.25f}, {OP_SAMPLE_C_LZ, 0.5f, 1, 0.5f}, {OP_SAMPLE, 0.75f, 0, 0.75f}};
-  ID3D11PixelShader *query_ps[QUERIES], *load_ps = ps_load();
+  ID3D11PixelShader *query_ps[QUERIES], *load_ps = ps_load(); ID3D11PixelShader *constant_ps = ps_constant();
   for (int q = 0; q < QUERIES; q++) query_ps[q] = ps_sample(query[q].op, query[q].u);
   // the answers: a query a texel, a map a row
   ID3D11Texture2D *answers = texture(QUERIES, MAPS, DXGI_FORMAT_R32_FLOAT, D3D11_BIND_RENDER_TARGET); ID3D11RenderTargetView *answers_rtv = rtv_of(answers, DXGI_FORMAT_R32_FLOAT);
@@ -483,7 +505,7 @@ int main(int argc, char **argv) {
   static const float black[4] = {0, 0, 0, 1}; UINT stride = 20, zero = 0; ID3D11ShaderResourceView *no_srv = 0;
   ID3D11DeviceContext_IASetInputLayout(ctx, layout); ID3D11DeviceContext_IASetPrimitiveTopology(ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
   ID3D11DeviceContext_IASetVertexBuffers(ctx, 0, 1, &vb, &stride, &zero); ID3D11DeviceContext_VSSetShader(ctx, vs, 0, 0);
-  half_clears(); blend_factors(); cleared_then_read(load_ps); five_targets(ps_five);
+  half_clears(); blend_factors(); constants_in_turn(constant_ps, swap); cleared_then_read(load_ps); five_targets(ps_five);
   for (int f = 0; f < frames; f++) {
     pump();
     int last = f + 1 == frames;   // (the frames before write the maps' two texels the other way round)
