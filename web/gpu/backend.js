@@ -1287,7 +1287,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
   }
   // (the fragment stage of a pipeline without a pixel shader, drawn with a target bound: no output, no binding)
   let noOutputStage = null;
-  const noOutput = () => (noOutputStage ??= { name: NO_OUTPUT, module: device.createShaderModule({ code: '@fragment fn main() {}' }), info: { resources: [] } });
+  const noOutput = () => (noOutputStage ??= { name: NO_OUTPUT, module: device.createShaderModule({ code: '@fragment fn main() {}' }), info: { resources: [] }, types: {} });
   // Pipelines by their key (pipelines.js): made once, for a draw, ahead of the draws of a list, or from the record at
   // the start. key -> { promise, warm (from the record), hit (a draw has used it) }
   const byKey = new Map(), making = new Map();   // (making: knownPipeline's key -> the promise of a pipeline being made)
