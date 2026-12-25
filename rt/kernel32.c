@@ -172,16 +172,50 @@ IMP(kernel32, GetCurrentProcessorNumber) { RET(0); }
 IMP(kernel32, FlushProcessWriteBuffers) { __atomic_thread_fence(__ATOMIC_SEQ_CST); }
 
 // ---- TLS ----
-static u32 tls_used[64];
+// As on Windows: 64 slots in the TEB (TlsSlots: a program's own code may read them there, through gs or fs) and 1,024
+// more in a block of the thread's, made when the thread first sets one of them (TlsExpansionSlots points at it). A slot
+// set free is 0 in every thread, so what is allocated there next starts at 0. rt_wait_lock guards the list of threads,
+// which slots are taken, and the blocks' coming and going; a slot's value is its thread's own.
+#define TLS_SLOTS (64 + 1024)
+static u8 tls_used[TLS_SLOTS];
+// where thread t keeps slot i of a table that starts in its TEB at `first` and goes on, after 64, in the block `more`
+// points at; `count` slots in all. No block yet: 0, or with `make` a new one (0 when there is no memory for it)
+static u64 slot_at(Thread *t, u32 i, u32 first, u32 more, u32 count, int make) {
+  if (i < 64) return t->teb + first + PTR_SIZE * i;
+  u64 block = MP(t->teb + more);
+  if (!block && make && (block = rt_valloc((u64)(count - 64) * PTR_SIZE, 4096))) {   // (zeroed; only the thread itself makes it)
+    pthread_mutex_lock(&rt_wait_lock); MP(t->teb + more) = block; pthread_mutex_unlock(&rt_wait_lock);
+  }
+  return block ? block + PTR_SIZE * (i - 64) : 0;
+}
+#define TLS_AT(t, i, make) slot_at(t, i, TEB_TLS_SLOTS, TEB_TLS_MORE, TLS_SLOTS, make)
 IMP(kernel32, TlsAlloc) {
   pthread_mutex_lock(&rt_wait_lock);
-  for (u32 i = 0; i < 64; i++) if (!tls_used[i]) { tls_used[i] = 1; pthread_mutex_unlock(&rt_wait_lock); RET(i); return; }
+  u32 i = 0; while (i < TLS_SLOTS && tls_used[i]) i++;
+  if (i < TLS_SLOTS) { tls_used[i] = 1; u64 at = TLS_AT(THREAD(c), i, 0); if (at) MP(at) = 0; }   // (set by this thread while it was free: Windows clears that too)
   pthread_mutex_unlock(&rt_wait_lock);
-  RET(0xFFFFFFFF);
+  if (i < TLS_SLOTS) { RET(i); return; }
+  static int told; if (!__atomic_exchange_n(&told, 1, __ATOMIC_RELAXED)) rt_log("TlsAlloc: refused, all %d slots are taken", TLS_SLOTS);
+  SET_LAST_ERROR(259); RET(0xFFFFFFFF);   // ERROR_NO_MORE_ITEMS
 }
-IMP(kernel32, TlsFree) { if (ARG(0) < 64) tls_used[ARG(0)] = 0; RET(1); }
-IMP(kernel32, TlsGetValue) { SET_LAST_ERROR(0); RET(ARG(0) < 64 ? M64(THREAD(c)->teb + TEB_TLS_SLOTS + 8 * ARG(0)) : 0); }
-IMP(kernel32, TlsSetValue) { if (ARG(0) < 64) M64(THREAD(c)->teb + TEB_TLS_SLOTS + 8 * ARG(0)) = ARG(1); RET(ARG(0) < 64); }
+IMP(kernel32, TlsFree) {
+  u32 i = (u32)ARG(0);
+  pthread_mutex_lock(&rt_wait_lock);
+  int ok = i < TLS_SLOTS && tls_used[i];
+  if (ok) { tls_used[i] = 0; Thread *t; for (unsigned k = 0; (t = rt_thread_next(&k));) { u64 at = TLS_AT(t, i, 0); if (at) MP(at) = 0; } }
+  pthread_mutex_unlock(&rt_wait_lock);
+  if (!ok) SET_LAST_ERROR(87);
+  RET(ok);
+}
+IMP(kernel32, TlsGetValue) {
+  u32 i = (u32)ARG(0); u64 at = i < TLS_SLOTS ? TLS_AT(THREAD(c), i, 0) : 0;
+  SET_LAST_ERROR(i < TLS_SLOTS ? 0 : 87); RET(at ? MP(at) : 0);
+}
+IMP(kernel32, TlsSetValue) {
+  u32 i = (u32)ARG(0); u64 at = i < TLS_SLOTS ? TLS_AT(THREAD(c), i, 1) : 0;
+  if (at) MP(at) = ARG(1); else SET_LAST_ERROR(i < TLS_SLOTS ? 8 : 87);
+  RET(at != 0);
+}
 
 // ---- handles and waits ----
 IMP(kernel32, CloseHandle) { rt_handle_close(ARG(0)); RET(1); }
@@ -1150,17 +1184,54 @@ IMP(kernel32, InitOnceBeginInitialize) {
 }
 IMP(kernel32, InitOnceComplete) { __atomic_store_n((u64 *)GP(ARG(0)), (ARG(1) & 4) ? 0 : 2, __ATOMIC_RELEASE); RET(1); } // INIT_ONCE_INIT_FAILED
 
-// fiber local storage: per thread, as TLS (no fibers)
-#define TEB_FLS_SLOTS 0x1A00
-static u32 fls_used[64];
+// Fiber local storage: per thread, as TLS (no fibers). 4,080 slots as Windows has had since version 1903 (128 before),
+// and as there slot 0 is given to nobody. 64 are in the TEB, in a place of ours, the others in a block of the thread's.
+// A slot may have a callback: FlsFree calls it with each value that is not 0, on the thread that frees. Windows calls it
+// too when a thread ends, with that thread's values: that is not done here.
+#define FLS_SLOTS 4080
+#define FLS_AT(t, i, make) slot_at(t, i, TEB_FLS_SLOTS, TEB_FLS_MORE, FLS_SLOTS, make)
+enum { FLS_NO_CALLBACK = 1, FLS_FREEING = 2 };
+static CsCell fls_used[FLS_SLOTS] = {FLS_NO_CALLBACK};   // 0: free; one of these two; or its callback
 IMP(kernel32, FlsAlloc) {
   pthread_mutex_lock(&rt_wait_lock);
-  for (u32 i = 0; i < 64; i++) if (!fls_used[i]) { fls_used[i] = 1; pthread_mutex_unlock(&rt_wait_lock); RET(i); return; }
-  pthread_mutex_unlock(&rt_wait_lock); RET(0xFFFFFFFF);
+  u32 i = 0; while (i < FLS_SLOTS && fls_used[i]) i++;
+  if (i < FLS_SLOTS) { fls_used[i] = ARG(0) ? (CsCell)ARG(0) : FLS_NO_CALLBACK; u64 at = FLS_AT(THREAD(c), i, 0); if (at) MP(at) = 0; }
+  pthread_mutex_unlock(&rt_wait_lock);
+  if (i < FLS_SLOTS) { RET(i); return; }
+  static int told; if (!__atomic_exchange_n(&told, 1, __ATOMIC_RELAXED)) rt_log("FlsAlloc: refused, all %d slots are taken", FLS_SLOTS - 1);
+  SET_LAST_ERROR(8); RET(0xFFFFFFFF);
 }
-IMP(kernel32, FlsFree) { if (ARG(0) < 64) fls_used[ARG(0)] = 0; RET(1); }
-IMP(kernel32, FlsGetValue) { RET(ARG(0) < 64 ? M64(THREAD(c)->teb + TEB_FLS_SLOTS + 8 * ARG(0)) : 0); }
-IMP(kernel32, FlsSetValue) { if (ARG(0) < 64) M64(THREAD(c)->teb + TEB_FLS_SLOTS + 8 * ARG(0)) = ARG(1); RET(ARG(0) < 64); }
+IMP(kernel32, FlsFree) {
+  u32 i = (u32)ARG(0), n = 0; u64 back = 0, *values = 0, at; Thread *t;
+  pthread_mutex_lock(&rt_wait_lock);
+  int ok = i && i < FLS_SLOTS && fls_used[i] && fls_used[i] != FLS_FREEING;
+  if (ok) {
+    back = fls_used[i]; fls_used[i] = FLS_FREEING;   // (nobody is given the slot before its callback has run)
+    if (back != FLS_NO_CALLBACK) {
+      for (unsigned k = 0; (t = rt_thread_next(&k));) if ((at = FLS_AT(t, i, 0)) && MP(at)) n++;
+      if (n && !(values = malloc(n * sizeof *values))) rt_fatal("FlsFree: no memory for %u values", n);
+      n = 0; for (unsigned k = 0; values && (t = rt_thread_next(&k));) if ((at = FLS_AT(t, i, 0)) && MP(at)) values[n++] = MP(at);
+    }
+  }
+  pthread_mutex_unlock(&rt_wait_lock);
+  if (!ok) { SET_LAST_ERROR(87); RET(0); return; }
+  for (u32 k = 0; k < n; k++) rt_guest_call(c, back, values[k], 0, 0, 0);   // (without the lock: the callback may signal or wait)
+  free(values);
+  pthread_mutex_lock(&rt_wait_lock);
+  for (unsigned k = 0; (t = rt_thread_next(&k));) if ((at = FLS_AT(t, i, 0))) MP(at) = 0;
+  fls_used[i] = 0;
+  pthread_mutex_unlock(&rt_wait_lock);
+  RET(1);
+}
+IMP(kernel32, FlsGetValue) {
+  u32 i = (u32)ARG(0); int ok = i && i < FLS_SLOTS; u64 at = ok ? FLS_AT(THREAD(c), i, 0) : 0;
+  SET_LAST_ERROR(ok ? 0 : 87); RET(at ? MP(at) : 0);
+}
+IMP(kernel32, FlsSetValue) {
+  u32 i = (u32)ARG(0); int ok = i && i < FLS_SLOTS; u64 at = ok ? FLS_AT(THREAD(c), i, 1) : 0;
+  if (at) MP(at) = ARG(1); else SET_LAST_ERROR(ok ? 8 : 87);
+  RET(at != 0);
+}
 IMP(kernel32, GetThreadId) { Object *o = ARG(0) == PSEUDO_THREAD ? THREAD(c)->handle : rt_handle_get(ARG(0)); RET(o && o->type == OBJ_THREAD ? o->thread->id : 0); }
 
 // ---- WaitOnAddress / WakeByAddress (Rust's and MSVC's STL locks): one wait list for all addresses ----
