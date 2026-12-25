@@ -16,8 +16,9 @@ int win32_cursor_shows(u32 cursor) {
 }
 // (instance, hot spot x, y, width, height, AND mask, XOR mask): a bit a pixel, the first the highest; a line takes whole 16 bits
 IMP(user32, CreateCursor) {
-  s32 w = (s32)ARG(3), h = (s32)ARG(4); u64 and = ARG(5), xor = ARG(6), line = w > 0 ? ((u64)w + 15) / 16 * 2 : 0;
-  int blank = and && xor;   // (with a mask missing, Windows makes one too; what it shows is not known)
+  s32 w = (s32)ARG(3), h = (s32)ARG(4); u64 and = ARG(5), xor = ARG(6), line = ((u64)(u32)w + 15) / 16 * 2;
+  if (w <= 0 || h <= 0 || !and || !xor) { SET_LAST_ERROR(87); RET(0); return; }   // (a null mask: Windows reads it, and the program ends)
+  int blank = 1;
   for (s32 y = 0; blank && y < h; y++) for (s32 x = 0; blank && x < w; x++) {
     u64 at = (u64)y * line + (u64)(x >> 3); int bit = 7 - (x & 7);
     if (!(M8(and + at) >> bit & 1) || (M8(xor + at) >> bit & 1)) blank = 0;
@@ -33,8 +34,9 @@ IMP(user32, CreateCursor) {
 }
 // A made one once; LoadCursor's are shared and stay. The pointer on the page stays as it is until the next SetCursor
 IMP(user32, DestroyCursor) {
-  u32 h = (u32)ARG(0), n = made_cursor(h); if (!n) { RET(h != 0); return; }
+  u32 h = (u32)ARG(0), n = made_cursor(h); if (!n) { if (!h) SET_LAST_ERROR(1402); RET(h != 0); return; }   // ERROR_INVALID_CURSOR_HANDLE
   pthread_mutex_lock(&cursor_lock); int was = cursors[n] != 0; cursors[n] = 0; pthread_mutex_unlock(&cursor_lock);
+  if (!was) SET_LAST_ERROR(1402);
   RET(was);
 }
 IMP(user32, DestroyIcon) { imp_user32_DestroyCursor(c); }   // (Windows takes either for both)
@@ -58,10 +60,10 @@ IMP(user32, SendInput) {
 
 // ---- wsprintfW: user32's own formatter, not the C runtime's. %d %i %u %x %X %p %c %C %s %S, the flags - 0 #, a width, a
 // precision, and h l w I I32 I64. No floating point, no '+', ' ', '*' or ll: what it does not know is written as its
-// letters. At most 1023 characters and a zero. ----
+// letters. At most 1024 characters, and a zero after them. ----
 typedef struct { u64 to; u32 len; } Wide;
-static void put(Wide *o, u32 ch) { if (o->len < 1023) M16(o->to + 2 * o->len++) = (u16)ch; }
-static void pad(Wide *o, s64 n, u32 ch) { for (; n > 0 && o->len < 1023; n--) put(o, ch); }
+static void put(Wide *o, u32 ch) { if (o->len < 1024) M16(o->to + 2 * o->len++) = (u16)ch; }
+static void pad(Wide *o, s64 n, u32 ch) { for (; n > 0 && o->len < 1024; n--) put(o, ch); }
 static u64 arg_at(Cpu *c, int *i, int bits) { // the next argument of the call: 64 bits take two places of a 32-bit call
   int k = *i; u64 v = ARG(k); *i = k + 1;
 #if GUEST_BITS == 32
@@ -103,22 +105,24 @@ IMP(user32, wsprintfW) { // (buffer, format, ...): the characters written, witho
       u32 v = (u32)arg_at(c, &next, 32); v = size == 'h' || (k == 'C' && size != 'l') ? (u8)v : (u16)v;
       if (!left) pad(&o, width - 1, ' '); put(&o, v); if (left) pad(&o, width - 1, ' ');
     } else if (k == 's' || k == 'S') {
-      u64 s = arg_at(c, &next, GUEST_BITS); int bytes = s && (size == 'h' || (k == 'S' && size != 'l')); static const char null[] = "(null)"; s64 n = 0;
-      u16 text[1023]; s64 most = precision < 0 || precision > 1023 ? 1023 : precision;   // (more is never written)
-      if (bytes) n = widen(text, s, most); else while (n < most && (s ? M16(s + 2 * n) : (u8)null[n])) n++;
+      u64 s = arg_at(c, &next, GUEST_BITS); int bytes = s && (size == 'h' || (k == 'S' && size != 'l')); s64 n = 0;   // (a null one is empty)
+      u16 text[1024]; s64 most = !s ? 0 : precision < 0 || precision > 1024 ? 1024 : precision;   // (more is never written)
+      if (bytes) n = widen(text, s, most); else while (n < most && M16(s + 2 * n)) n++;
       if (!left) pad(&o, width - n, ' ');
-      for (s64 i = 0; i < n; i++) put(&o, !s ? (u8)null[i] : bytes ? text[i] : M16(s + 2 * i));
+      for (s64 i = 0; i < n; i++) put(&o, bytes ? text[i] : M16(s + 2 * i));
       if (left) pad(&o, width - n, ' ');
     } else if (k == 'd' || k == 'i' || k == 'u' || k == 'x' || k == 'X' || k == 'p') {
       if (k == 'p') { bits = GUEST_BITS; precision = GUEST_BITS / 4; prefix = zero = 0; }
-      u64 v = arg_at(c, &next, bits); int minus = 0, hex = k != 'd' && k != 'i' && k != 'u'; prefix = prefix && hex;
+      u64 v = arg_at(c, &next, bits); if (size == 'h' && (k == 'd' || k == 'i')) v = (u32)(s32)(s16)v;   // (h cuts only these)
+      int minus = 0, hex = k != 'd' && k != 'i' && k != 'u'; prefix = prefix && hex;
       if ((k == 'd' || k == 'i') && (bits == 64 ? (s64)v < 0 : (s32)v < 0)) { minus = 1; v = bits == 64 ? 0 - v : (u32)(0 - (u32)v); }
       char d[24]; int n = 0; do { u32 q = (u32)(v % (hex ? 16 : 10)); d[n++] = (k == 'x' ? "0123456789abcdef" : "0123456789ABCDEF")[q]; v /= hex ? 16 : 10; } while (v);
-      s64 all = n + minus; if (precision < all) precision = all; if (width < precision) width = precision; if (zero && !left) precision = width;   // (the sign counts, "0x" does not)
-      if (!left) pad(&o, width - precision, ' ');
+      if (zero && !left && precision < 0) precision = width - minus;   // (the width counts the sign, the precision does not, and neither "0x")
+      if (precision < n) precision = n;
+      if (!left) pad(&o, width - minus - precision, ' ');
       if (minus) put(&o, '-'); if (prefix) { put(&o, '0'); put(&o, k); }
-      pad(&o, precision - all, '0'); while (n) put(&o, (u8)d[--n]);
-      if (left) pad(&o, width - precision, ' ');
+      pad(&o, precision - n, '0'); while (n) put(&o, (u8)d[--n]);
+      if (left) pad(&o, width - minus - precision, ' ');
     } else put(&o, k);
   }
   M16(o.to + 2 * o.len) = 0; RET(o.len);

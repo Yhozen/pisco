@@ -141,7 +141,8 @@ static void prints(void) {
   W("[%8s] [%-8hs] [%.3s]", (WCHAR *)NULL, (char *)NULL, (WCHAR *)NULL);
   W("100%% %");
   W("%k %d", 5);
-  W("%hhd|%wd|%ws|%I32u|%z", 0x12345, 0x12345, L"wide", -1);
+  W("%hhd", 0x12345); W("%wd|%ws|%I32u", 0x12345, L"wide", -1); W("%z|%d", 5);
+  W("[%08.0d] [%08.d] [%#8.0x] [%5%]", -42, -42, 0xBEEF);
   W("[%+d] [% d]", 5, 5);
   W("[%*d]", 5, 42);
   { WCHAR b[1100], big[1201]; for (int i = 0; i < 1200; i++) big[i] = L'a' + i % 26; big[1200] = 0;

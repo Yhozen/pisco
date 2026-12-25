@@ -20,7 +20,7 @@ one() { # base, "" or 32
   grep -v '^pisco: ' $d/got$2.log > $d/got$2.txt
   cmp -s $d/got$2.txt fixtures/smallcalls/expected$2.txt || { echo "smallcalls$2 differs from fixtures/smallcalls/expected$2.txt (< ours, > expected):"; diff $d/got$2.txt fixtures/smallcalls/expected$2.txt | head -12; exit 1; }
   local made; made=$(sed -n 's/^pisco: CreateCursor \([0-9x]*\): 0x[0-9a-f]*/\1/p' $d/got$2.log | tr '\n' ';')
-  [ "$made" = "32x32;32x32;32x32, blank;10x2, blank;10x2;32x32;0x32, blank;32x32;32x32;" ] || fail "smallcalls$2: the made cursors are: $made"
+  [ "$made" = "32x32;32x32;32x32, blank;10x2, blank;10x2;32x32;" ] || fail "smallcalls$2: the made cursors are: $made"
   for f in SendInput SetCaretPos; do [ "$(grep -c "^pisco: user32: $f: " $d/got$2.log)" = 1 ] || fail "smallcalls$2: $f is not said once ($d/got$2.log)"; done
 }
 one windows-x64 "" & a=$!; one windows-x86 32 & b=$!
