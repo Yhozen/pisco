@@ -111,6 +111,23 @@ void rt_gpu_wait_settled(u32 at) {
     __builtin_wasm_memory_atomic_wait32((int *)word, (int)now, 50000000);
   }
 }
+// A thread that asks 32 times within 100 us does nothing else: it sleeps until the back end has written more, 1 ms at
+// most (the back end stores the word without waking anyone while it has more to read: web/gpu/ring.js, run). Then the
+// count begins again: work of more than about 3 us between two asks is not slowed, and a lock that the program holds around
+// each ask is free 32 times between two sleeps (docs/ezengine.md, "Queries, without waiting", has both measured).
+int rt_gpu_asked_again(GpuAsks *a, u32 at) {
+  if (!ring) return 0;
+  if (!a->n++) { a->since = host_now_us(); return 0; }
+  if (a->n < 32) return 0;
+  double now = host_now_us(); a->n = 0;
+  if (now - a->since > 100) return 0;
+  u32 told, *word = settled_word(&told);
+  if (!past(at, told)) {
+    __builtin_wasm_memory_atomic_notify((int *)&ring[GPU_H_HEAD], 4);
+    __builtin_wasm_memory_atomic_wait32((int *)word, (int)told, 1000000);
+  }
+  return 1;
+}
 void rt_gpu_wait_read(u32 at) {
   if (!ring) return;
   for (;;) {
