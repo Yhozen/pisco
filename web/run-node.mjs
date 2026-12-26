@@ -19,6 +19,7 @@ import { Worker, isMainThread, workerData, parentPort } from 'node:worker_thread
 import module from 'node:module';
 import { captureFolder, fileSink } from './gpu/capture-node.mjs';
 import { zoneRule } from './zone.mjs';
+import { tick } from './clock-ticker.mjs';
 
 // an RGBA picture as a PNG file (SW_SHOT)
 function writePng(file, rgba, w, h) {
@@ -47,6 +48,8 @@ const STACK_MB = +(process.env.PISCO_STACK_MB || 64); // wasm frames of recursiv
 module.enableCompileCache?.();
 // The first process's worker starts first, and is given its data when the main thread has it: a worker takes about
 // 33 ms to start, which then overlaps the main thread's imports and compile (docs/speed.md, change 10; docs/folded.md#daisy-speed-196).
+// the clock's ticker (web/clock-ticker.mjs), a worker of this file: it writes the clock until the process ends
+if (workerData?.ticker) tick(workerData.ticker.memory, workerData.ticker.word, workerData.ticker.t0);
 const early = isMainThread ? new Worker(new URL(import.meta.url), { workerData: { early: true }, resourceLimits: { stackSizeMb: STACK_MB } }) : null;
 // (imported after that start, in both threads)
 const [{ sessionEnv, sessionSteps }, { isImageDir, openImageDir, driveName, blobPath, rootedApp, rootedName, isWindowsExe }, { createKernel, processImports }] =
@@ -113,6 +116,12 @@ if (isMainThread) {
   if (process.env.SW_SESSION) { const s = JSON.parse(fs.readFileSync(process.env.SW_SESSION, 'utf8')); env.SW_SESSION_STEPS = sessionSteps(s); for (const [k, v] of Object.entries(sessionEnv(s))) if (!(k in env)) env[k] = v; }
   // the zone of this computer, for an app on the host's clock (docs/spec/platforms/windows.md, Local time)
   if (env.SW_TZ === undefined && !env.SW_CLOCK) { const zone = zoneRule(); if (zone) env.SW_TZ = zone; }
+  // a thread that reads the clock millions of times a second: its process's clock in its memory (web/clock-ticker.mjs)
+  const CLOCK = new BroadcastChannel('pisco-clock'), tickers = new WeakSet(); CLOCK.unref?.();
+  CLOCK.onmessage = (e) => {
+    const { word, memory: mem } = e.data; if (tickers.has(mem)) return; tickers.add(mem);
+    new Worker(new URL(import.meta.url), { workerData: { ticker: { memory: mem, word, t0: performance.timeOrigin } } }).unref();
+  };
   GPU_OPEN.onmessage = async (e) => {
     const { startNull } = await import('./gpu/null.js');
     if (capDir && !cap) {
@@ -311,6 +320,7 @@ if (isMainThread) {
   const host = {
     fault: (kind, a) => { console.error(`pisco: ${kinds[kind]}${kind === 5 ? '' : ` at 0x${BigInt.asUintN(64, a).toString(16)}`}`); exit(120); },
     now_us: () => clock() * 1000,
+    clock_ticker: (word) => { const c = new BroadcastChannel('pisco-clock'); c.postMessage({ word: A(word), memory }); c.close(); },   // the supervisor starts web/clock-ticker.mjs on this memory
     read_file: (name, nlen, off, len, dst) => {
       const fd = open(text(name, nlen)); if (fd < 0) { if (process.env.SW_DEBUG_READ) console.error(`read_file ${text(name, nlen)}: not found`); return 0; }
       const got = fs.readSync(fd, new Uint8Array(memory.buffer, Number(dst), Number(len)), 0, Number(len), Number(off));

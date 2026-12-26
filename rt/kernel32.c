@@ -855,10 +855,10 @@ static u64 filetime_now(void) { return rt_now_us() * 10 + 116444736000000000ull;
 // recipe's [quirks] longest_frame (a held clock is one clock: every function reads the same)
 #define rt_clock_virtual() (rt_clock_virtual() || rt_clock_held())
 static u64 filetime_now(void) { if (rt_clock_virtual()) return rt_now_us() * 10 + 116444736000000000ull; struct timespec t; clock_gettime(CLOCK_REALTIME, &t); return (u64)t.tv_sec * 10000000 + (u64)t.tv_nsec / 100 + 116444736000000000ull; }
-IMP(kernel32, QueryPerformanceCounter) { if (rt_clock_virtual()) { rt_clock_polled(); M64(ARG(0)) = rt_uptime_us(); } else M64(ARG(0)) = (u64)host_now_us(); RET(1); }
+IMP(kernel32, QueryPerformanceCounter) { if (rt_clock_virtual()) { rt_clock_polled(); M64(ARG(0)) = rt_uptime_us(); } else M64(ARG(0)) = (u64)rt_host_us(); RET(1); }
 IMP(kernel32, QueryPerformanceFrequency) { M64(ARG(0)) = 1000000; RET(1); }
-IMP(kernel32, GetTickCount) { if (rt_clock_virtual()) { rt_clock_polled(); RET((u32)(rt_uptime_us() / 1000)); } else RET((u32)(host_now_us() / 1000)); }
-IMP(kernel32, GetTickCount64) { RET(rt_clock_virtual() ? rt_uptime_us() / 1000 : (u64)(host_now_us() / 1000)); }
+IMP(kernel32, GetTickCount) { if (rt_clock_virtual()) { rt_clock_polled(); RET((u32)(rt_uptime_us() / 1000)); } else RET((u32)(rt_host_us() / 1000)); }
+IMP(kernel32, GetTickCount64) { RET(rt_clock_virtual() ? rt_uptime_us() / 1000 : (u64)(rt_host_us() / 1000)); }
 #undef rt_clock_virtual
 #endif
 IMP(kernel32, CompareFileTime) { u64 a = M64(ARG(0)), b = M64(ARG(1)); RET(a < b ? (u64)-1 : a > b); }

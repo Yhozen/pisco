@@ -16,6 +16,12 @@ size_t malloc_usable_size(void *p);
 #define HOST(name) __attribute__((import_module("host"), import_name(name)))
 HOST("fault") __attribute__((noreturn)) void host_fault(u32 kind, u64 addr);
 HOST("now_us") double host_now_us(void);
+// The host's clock, as host_now_us, at a nanosecond a read for a program that reads it many times a second (clock.c):
+// after a thread's 4,096 reads in 20 ms the host is asked for a ticker, a thread of its own that writes its clock to
+// a word of the module's memory every 100 µs or so, and from then on every read is that word. In microseconds, never
+// less than a read before it on any thread, and up to a tick behind the host's.
+double rt_host_us(void);
+HOST("clock_ticker") void host_clock_ticker(uptr word);   // the host starts a thread that writes its clock (µs) to this u64 (clock.c)
 // The app's clock, in microseconds since 1970: the host's, or with SW_CLOCK=<microseconds a frame> a virtual one
 // that starts at a fixed date and moves by that step when a frame is presented and by the time asked for on Sleep
 // (clock.c; whose Sleep, with threads: process.c). The Win32 time functions of a 32-bit app read it; rt_uptime_us is the same clock since "boot".

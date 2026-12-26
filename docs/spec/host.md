@@ -67,13 +67,14 @@ what Steam said, so `pisco` runs and serves such an image with the hosts and pag
 
 ## `host` functions
 
-34 functions, by the runtime that imports them (a module imports only its base's).
+35 functions, by the runtime that imports them (a module imports only its base's).
 
 | Function | Signature (C) | Imported by | Means |
 |---|---|---|---|
 | `android_input_open` | `void host_android_input_open(u32 ring)` | react-native |  |
 | `audio_dump` | `void host_audio_dump(const float *frames, u32 n)` | core | the frames the mixer mixed, for SW_AUDIO_WAV |
 | `audio_open` | `void host_audio_open(uptr ring)` | core | the host starts playing the mixer's ring (rt/mixer.h) |
+| `clock_ticker` | `void host_clock_ticker(uptr word)` | core | the host starts a thread that writes its clock (µs) to this u64 (clock.c) |
 | `exec` | `s32 host_exec(const char *name, u32 len)` | linux-x64 | whether the file at a name is executable: 1, 0, or -1 when the host does not know (a Linux drive) |
 | `exit` | `void host_exit(u32 code)` | core | ---- the end of the process ---- |
 | `fault` | `void host_fault(u32 kind, u64 addr)` | core | the module stops: a fault of this kind (a table rt/rt.h has) at this address |
