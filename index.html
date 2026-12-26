@@ -102,6 +102,19 @@ then stopped when it called that function ("no lifted function").</p>
 20 more than before, and none is lost; of its 1,468 tables two have fewer cases, <code>printf</code>'s, which were another's.
 DOS and 64-bit programs are read as before.</p>
 
+<h3>A cube of shadows in one pass <span class="d">2026-12-25</span><span class="tag">PR #605</span></h3>
+<p>A Direct3D 11 game can draw the shadows around a lamp into the six faces of a cube with one draw: its vertex shader says
+which face a triangle goes to. WebGPU has no such thing, so the page drew everything six times and left out what belonged
+to another face. Where only depth is drawn, all faces now lie one under the other in one texture, are drawn once, and are
+copied into the cube.</p>
+<ul>
+<li>the first conversation of Gothic 1 Remake: Nyras Prologue, at 1280x720 and medium settings on an M1: 12.7 frames a second with a pass a face, 16.4 over a strip, and 70 and 53 ms of the GPU's time a frame (one run that switched between the two ways, twice each). A picture of each way showed no difference but the people's own movement</li>
+<li>30 draws of 1,000 triangles a face into each of five cubes of 512 pixels take 3.4 to 4.5 ms of an M1's GPU, and took 8.6 to 8.7. At 1024 pixels it is 4.8 to 4.9 ms, and was 8.7 to 8.8</li>
+<li>at 1024 pixels it gains nothing with small meshes: 30 draws of 300 triangles take the same time, or up to a fifth more. It loses where the same places are drawn over and over: with every face covered 30 times, 9 ms became 12</li>
+<li>it is done only for depths a shader has read, as a map of shadows is, and not where little is drawn or where the game compares other things with the same depths while drawing. A game that begins with that late, after two frames, sees pixels missing until it draws those depths again</li>
+<li>the depths are not the same to the last bit: they differ by up to 1/256 of a triangle's change from one row to the next, and a few pixels at edges are another triangle's</li>
+</ul>
+
 <h3>A game that asks for an answer in a loop sleeps between the asks <span class="d">2026-12-25</span><span class="tag">PR #603</span></h3>
 <p>A Direct3D 11 game can ask the graphics card how many pixels of its draws were seen. Gothic 1 Remake asks in a loop until the
 answers are there, and that loop took processor time for nothing. Now a thread that has asked 32 times within 100 us sleeps
