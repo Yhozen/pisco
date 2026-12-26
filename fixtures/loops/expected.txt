@@ -17,4 +17,5 @@ calls ef3769f7 3b3d249f
 cmp8 3f8c4a53 cmp16 9dc9a4a8 cmp32 99aa20a8 cmp64 8231ba7d
 x64: mulh 18a51a9f82d5178a
 sse 07b75e5c differ 0 copies 9f16fc17 03e7fc17 6789fc17 30ebfc17
+above zero 6526aee6 differ 0
 done

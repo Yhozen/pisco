@@ -8,9 +8,10 @@
 // listings merge the overlay with the folder. Nothing in the app's folder is ever changed.
 // What persists (the host keeps it between runs, below): S:\ for every app; for a Windows desktop app
 // (the desktop runtimes' glue.c set vfs_writable_game) also what it writes in its own folder, the top layer over its files
-// (Narbacular Drop's system.opt), and under its user's folders, where a game keeps its saves and settings
-// (user_folder below; not their Temp): the files it changed or made there, whole. A file it deletes there is gone from
-// what is kept; a file of the image it deletes is not recorded, and is there again in the next run.
+// (Narbacular Drop's system.opt), in the folder it is started in (start_folder below), and under its user's folders,
+// where a game keeps its saves and settings (user_folder below; not their Temp): the files it changed or made there,
+// whole. A file it deletes there is gone from what is kept; a file of the image it deletes is not recorded, and is
+// there again in the next run.
 #include <ctype.h>
 #include <stdint.h>
 #include <time.h>
@@ -49,17 +50,28 @@ __attribute__((weak)) const int vfs_writable_game = 0;   // rt/windows-x86/glue.
 // (player, All Users) on base/windows-x86 (rt/windows-x86/shell32.c, kernel32_desktop.c), C:\Users and C:\ProgramData
 // on base/windows-x64 (rt/windows-x64/desktop.c). A profile's Temp folder is not one: what is written there is for
 // one run. (p is vfs_path's: lower case.)
+static int temporary(const char *p) { return strstr(p, "/local settings/temp/") || strstr(p, "/appdata/local/temp/"); }
 static int user_folder(const char *p) {
   static const char *const roots[] = {"c/documents and settings/", "c/users/", "c/programdata/"};
   for (size_t i = 0; i < sizeof roots / sizeof roots[0]; i++)
-    if (!strncmp(p, roots[i], strlen(roots[i]))) return !strstr(p, "/local settings/temp/") && !strstr(p, "/appdata/local/temp/");
+    if (!strncmp(p, roots[i], strlen(roots[i]))) return !temporary(p);
   return 0;
 }
-static int persistent(const char *p) { return !strncmp(p, "pls/", 4) || (vfs_writable_game && (!strncmp(p, "game/", 5) || user_folder(p))); }
+// The folder a Windows app is started in, as the host names it (SW_CWD: a recipe's run.cwd), with '/' at its end: a game
+// whose exe lies in bin\ keeps its saves and settings there, beside bin\ (Shadow Warrior Classic Redux). "" without
+// one, for a drive's root, which would be the whole drive, and for another drive than C:. Not where the app moves to
+// later, and not a profile's Temp below it
+static char start_folder[1024];
+static int in_start_folder(const char *p) { return start_folder[0] && !strncmp(p, start_folder, strlen(start_folder)) && !temporary(p); }
+static int persistent(const char *p) {
+  return !strncmp(p, "pls/", 4) || (vfs_writable_game && (!strncmp(p, "game/", 5) || user_folder(p) || in_start_folder(p)));
+}
 static int store_loaded;
 static void store_load(void) {
   if (store_loaded) return;
   store_loaded = 1;
+  const char *cwd = getenv("SW_CWD");
+  if (cwd && cwd[0] && vfs_path(cwd, start_folder, sizeof start_folder - 1) && !strncmp(start_folder, "c/", 2)) strcat(start_folder, "/"); else start_folder[0] = 0;
   char name[1024];
   for (u32 i = 0;; i++) {
     s64 size = host_store_info(i, name, sizeof name);
@@ -260,11 +272,24 @@ static Node *writable(const char *p, int empty) {
 #define KEPT_AHEAD 65536u
 typedef struct { u64 at; u32 len; u8 bytes[KEPT_AHEAD]; } Ahead;
 #define WRITE_APPEND 2   // VFile.write: opened to append alone (1: for writing)
+// (name: the name in full it was opened by, for a 64-bit app that asks: vfs_app_path)
+#if GUEST_BITS == 64
+struct VFile { char path[1024]; int write; Ahead *ahead; u64 pos; VFile *next_open, *prev_open; char *name; };
+#else
 struct VFile { char path[1024]; int write; Ahead *ahead; u64 pos; VFile *next_open, *prev_open; };
-_Static_assert(sizeof(void *) != 4 || (sizeof(Node) == 48 && sizeof(VFile) == 1048), "a 32-bit app's blocks would move");
+#endif
+_Static_assert(sizeof(void *) != 4 || (sizeof(Node) == 48 && (GUEST_BITS == 64 || sizeof(VFile) == 1048)), "a 32-bit app's blocks would move");
 // the open files, for reading too: a folder is not renamed while a file below it is open (rename_folder), and the
 // process's end saves those open for writing as their closing would (Windows writes what was written)
 static VFile *open_files;
+// The reads under way, the last first, each on its thread's stack (read_from): vfs_lock is not held while the host
+// reads, so that a read that waits for the disk or a server keeps no other thread from the files. (No list in the VFile:
+// its size is fixed, above.) `placed`: at the file's own position, which it moves
+typedef struct Reading { VFile *f; int placed; struct Reading *next; } Reading;
+static Reading *readings;
+static pthread_cond_t read_over = PTHREAD_COND_INITIALIZER;
+// whether one of `r` and those before it reads f; of those that move its position alone, when asked
+static int being_read(Reading *r, VFile *f, int placed_only) { for (; r; r = r->next) if (r->f == f && (r->placed || !placed_only)) return 1; return 0; }
 VFile *vfs_open(const char *guest, u32 access, u32 disposition, u32 *err) {
   char p[1024]; if (!vfs_path(guest, p, sizeof p)) { *err = 3; return 0; }
   pthread_mutex_lock(&vfs_lock);
@@ -289,16 +314,23 @@ VFile *vfs_open(const char *guest, u32 access, u32 disposition, u32 *err) {
   // "write operations will not overwrite existing data if this flag is specified without FILE_WRITE_DATA"
   if ((access & 4) && !(access & 0x50000002u)) write = WRITE_APPEND;
   VFile *f = calloc(1, sizeof *f); snprintf(f->path, sizeof f->path, "%s", p); f->write = write;
+#if GUEST_BITS == 64
+  { char full[1100]; if (vfs_full(guest, full, sizeof full)) f->name = strdup(full); }
+#endif
   pthread_mutex_lock(&vfs_lock); f->next_open = open_files; if (open_files) open_files->prev_open = f; open_files = f; pthread_mutex_unlock(&vfs_lock);
   return f;
 }
 int vfs_is_dir(VFile *f) { pthread_mutex_lock(&vfs_lock); int k = kind(f->path, 0); pthread_mutex_unlock(&vfs_lock); return k == 2; }
 void vfs_close(VFile *f) {
   pthread_mutex_lock(&vfs_lock);
+  while (being_read(readings, f, 0)) pthread_cond_wait(&read_over, &vfs_lock);   // (a C library's file: a handle's lives until its read is over, files.c)
   if (f->prev_open) f->prev_open->next_open = f->next_open; else open_files = f->next_open;
   if (f->next_open) f->next_open->prev_open = f->prev_open;
   Node *n = f->write && persistent(f->path) ? node(f->path) : 0; if (n && !n->gone && !n->dir) host_store_save(f->path, (u32)strlen(f->path), n->data, (u32)n->size);
   pthread_mutex_unlock(&vfs_lock);
+#if GUEST_BITS == 64
+  free(f->name);
+#endif
   free(f->ahead); free(f);
 }
 // A file the runtime itself keeps with the app's, by the same calls (the registry: rt/windows/registry.c). Its name's
@@ -346,11 +378,17 @@ static u64 kept_read(VFile *f, Node *nd, u8 *dst, u64 want) {
   }
   return at;
 }
-// `at`: where it starts, whatever the file's position (null: at the position), in one step with the read itself
+// `at`: where it starts, whatever the file's position (null: at the position), in one step with the read itself: of
+// two threads that read one file at its position each has its own part, one after the other, as Windows does, while
+// reads at offsets of their own go on together. The host's read is outside the lock. It needs nothing of the file but
+// its name, copied here (a rename changes the VFile's), and a file of the host's never changes: one that is opened to
+// write, deleted or renamed meanwhile is so in the overlay, and the read has the bytes that were there as it began
 static s64 read_from(VFile *f, const u64 *at, void *dst, u64 n) {
   pthread_mutex_lock(&vfs_lock);
+  Reading r = {f, !at, readings}; readings = &r;
+  while (being_read(r.next, f, at != 0)) pthread_cond_wait(&read_over, &vfs_lock);   // (those that came before it)
   if (at) f->pos = *at;
-  Node *nd = node(f->path); s64 got = 0; u64 from = f->pos;
+  Node *nd = node(f->path); s64 got = 0; u64 from = f->pos; int overlay = nd != 0; char path[1024];
   if (nd && !nd->gone) {
     if (f->pos < nd->size) {
       got = (s64)((nd->size - f->pos) < n ? nd->size - f->pos : n);
@@ -358,10 +396,19 @@ static s64 read_from(VFile *f, const u64 *at, void *dst, u64 n) {
       else got = (s64)kept_read(f, nd, dst, (u64)got);
     }
   }
-  else { char gb[1100]; const char *g = game_rel(f->path, gb, sizeof gb); if (g) got = host_read_file(g, (u32)strlen(g), f->pos, n, (u64)(uptr)dst); }
-  f->pos += (u64)got;
+  else {
+    char gb[1100]; strcpy(path, f->path); const char *g = game_rel(path, gb, sizeof gb);
+    if (g) {
+      pthread_mutex_unlock(&vfs_lock);
+      got = host_read_file(g, (u32)strlen(g), from, n, (u64)(uptr)dst);
+      pthread_mutex_lock(&vfs_lock);
+    }
+  }
+  f->pos = from + (u64)got;
+  Reading **p = &readings; while (*p != &r) p = &(*p)->next;
+  *p = r.next; pthread_cond_broadcast(&read_over);
+  if ((u64)got < n && rt_trace) rt_log("vfs: read of %llu at %llu from %s gave %lld (%s)", n, from, f->path, got, overlay ? "overlay" : "host");
   pthread_mutex_unlock(&vfs_lock);
-  if ((u64)got < n && rt_trace) rt_log("vfs: read of %llu at %llu from %s gave %lld (%s)", n, from, f->path, got, nd ? "overlay" : "host");
   return got;
 }
 s64 vfs_read(VFile *f, void *dst, u64 n) { return read_from(f, 0, dst, n); }
@@ -393,6 +440,17 @@ s64 vfs_write_at(VFile *f, u64 at, const void *src, u64 n) { return write_from(f
 u64 vfs_size(VFile *f) { u64 s = 0; pthread_mutex_lock(&vfs_lock); kind(f->path, &s); pthread_mutex_unlock(&vfs_lock); return s; }
 u64 *vfs_pos(VFile *f) { return &f->pos; }
 const char *vfs_file_path(VFile *f) { return f->path; }
+int vfs_app_path(VFile *f, char *out, size_t cap) {
+  int ok = 0; *out = 0;
+#if GUEST_BITS == 64
+  pthread_mutex_lock(&vfs_lock);
+  if (f->name) { const char *n = f->name; if (!strncmp(n, "\\\\?\\", 4)) n += 4; size_t l = strlen(n); if (l < cap) { strcpy(out, n); if (l > 3 && out[l - 1] == '\\') out[l - 1] = 0; ok = 1; } }
+  pthread_mutex_unlock(&vfs_lock);
+#else
+  (void)f; (void)cap;
+#endif
+  return ok;
+}
 int vfs_truncate(VFile *f, u64 size) {
   pthread_mutex_lock(&vfs_lock);
   Node *nd = writable(f->path, 0); int done = nd && size <= nd->cap;
@@ -561,6 +619,9 @@ u32 vfs_rename_open(VFile *f, const char *to_g, int replace) {
   pthread_mutex_lock(&vfs_lock); snprintf(a, sizeof a, "%s", f->path); pthread_mutex_unlock(&vfs_lock);
   u32 e = rename_at(a, b, replace);
   if (!e) { pthread_mutex_lock(&vfs_lock); snprintf(f->path, sizeof f->path, "%s", b); pthread_mutex_unlock(&vfs_lock); }
+#if GUEST_BITS == 64
+  if (!e) { char full[1100]; char *n = vfs_full(to_g, full, sizeof full) ? strdup(full) : 0; pthread_mutex_lock(&vfs_lock); char *old = f->name; f->name = n; pthread_mutex_unlock(&vfs_lock); free(old); }
+#endif
   return e;
 }
 // A file closed that is deleted with its handle (FILE_FLAG_DELETE_ON_CLOSE, FileDispositionInfo): closed as any

@@ -76,7 +76,7 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 | `input.id` | string | yes | how steps and the command line name it: lower-case letters, digits and `-` |
 | `input.kind` | string | no | `file` (the default) or `folder` |
 | `input.file` | string | yes | where a builder looks for it unless told: a name or path, from the recipe's folder |
-| `input.files` | list of strings | no | a folder input: only these files of it, each a path below it (none twice), found without regard to case; what is hashed and placed has these names, not the folder's. Without it, all of the folder |
+| `input.files` | list of strings | no | a folder input: only these files of it, each a path below it (none twice, and none below a folder that is named too), found without regard to case; what is hashed and placed has these names, not the folder's. A name that ends in `/` is a folder: every file below it, by its own path from there; two of them whose names differ in case only are refused (for the first step's input; a `copy` step takes files only). Without `files`, all of the folder |
 | `input.sha256` | string, or list of strings | one of three | the input's sha256 (a folder's: its tree digest), or several accepted ones |
 | `input.built_by` | string | one of three | the input is made on the builder's machine by this script of the repository (its bytes depend on the compiler) |
 | `input.unpinned` | string | one of three | the input is not pinned, and why (any version of a redistributable) |
@@ -87,16 +87,17 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 | `input.steam` | table | no | the Steam app that ships the input, where a builder may find it on the person's computer ([below](#steam)) |
 | `input.beside` | list of tables | no | a file input pinned by `sha256`: the files it reads beside it (an installer's `.bin` files), each `{ file, size, sha256 }` ([below](#files-beside-an-input)) |
 | `extract.kind` | string | yes | what the step does: one of the [extract kinds](#extract-kinds) |
-| `extract.input` | string | some kinds | the input it reads, by `id` |
+| `extract.input` | string | some kinds | the input it reads, by `id`. A `cab` step's is a file input that is itself the cabinet, archive or bundle, in place of `from` (a redistributable its publisher has a `url` for): nothing of it is placed but the step's `files` |
 | `extract.app` | string | no | where the installer's `{app}` goes (default: the folder of `run.exe`) |
 | `extract.map` | table of strings | no | `innosetup`: where the installer's other folders go (`commonappdata = 'C:\...'`; `'-'`: not placed) |
 | `extract.language` | string | no | `innosetup`: which language's files a GOG Galaxy installer gives, as it names them (default `en-US`; [below](#gog-galaxy-installers)) |
 | `extract.root` | string | no | `zip`: only the files under this folder of the archive, without it |
 | `extract.groups` | table of strings | `installshield` | where each file group goes, below `{app}` (`''` the folder itself, `'-'` not installed) |
-| `extract.from` | string | `cab` | the cabinet, the zip archive, or a [WiX Burn bundle](#a-burn-bundles-files), a file an earlier step placed |
+| `extract.from` | string | `cab`, or `input` | the cabinet, the zip archive, a [WiX Burn bundle](#a-burn-bundles-files) or a [setup program of 2010](#a-setup-program-of-2010), a file an earlier step placed |
 | `extract.files` | list of strings | `cab`; no for `zip` | `cab`: the files taken out of it, found without regard to case (of a bundle: by the names its packages install them as); a folder is not taken. `zip`: only these files and folders of the archive (paths below `root`, `/` between names; a folder takes everything below it), each where the archive has it; one that is not in the archive is an error |
 | `extract.to` | string | `cab`, `copy` | the folder the files go to (`cab`: a file in a folder of the archive keeps that folder below it, and the archive's name) |
 | `run.exe` | string | windows, linux | the program the app starts with |
+| `run.cwd` | string | no | Windows: the current folder at the start, a folder of `C:` (default: `C:\title`, the folder of `run.exe`), for a game its shop starts in another folder than its program's. What it writes there is kept ([platforms/windows.md](platforms/windows.md#what-is-kept)) |
 | `run.display` | string | no | windows: the screen, `<width>x<height>` or `<width>x<height>@<hz>`: its size, and its refresh rate in Hz (1 to 1000; 60 when not said), which a Direct3D 9 present that waits for the display waits for ([Windows](platforms/windows.md#a-present-and-the-display)). Its size is the largest mode a DXGI output offers ([Windows](platforms/windows.md)) |
 | `run.args` | list of strings | no | its arguments (a host's own arguments replace them, as a container's command does) |
 | `cpu.features` | list of strings | no | the virtual CPU's features: [the list](#cpu-features). Default: the base's |
@@ -235,6 +236,27 @@ knows that Steam has there; the local server says the same (`GET /v1/steam`, [lo
 
 A builder that does not know Steam ignores `[input.steam]`: the person gives the input as any other.
 
+### A game that asks Steam
+
+A game that ends when Steam's API does not start names the library `steam` and has the runtime answer for the DLL:
+
+```toml
+libraries = ["steam"]
+[dll]
+"steam_api.dll" = "builtin"
+```
+
+The library asks the Steam client on the player's computer, through the host ([host.md](host.md#steam)), and passes on its
+answer ([windows.md](platforms/windows.md#steam)). The app it asks about is the `app` of the `[input.steam]` that stands
+beside a `sha256`: the recipe says of the files with that hash which game they are, and that is as good as the recipe. So
+an official recipe names the app Steam ships those files in, which its review checks. A builder refuses a recipe with this
+library when no pinned input names an app (an `unpinned` or `built_by` one does not count), or when the pinned inputs name
+two. The app goes into the image's config (`run.steam_app`). Nothing on the command line sets it.
+
+A game with an older SDK, whose program imports `SteamUser` and its like, must keep its own `steam_api.dll` beside the exe
+in the image. It is not run, but only that file says which versions of the interfaces the game was built for
+([windows.md](platforms/windows.md#steam)).
+
 ## Extract steps
 
 The `[[extract]]` steps run in order and place the app's files on its drive. Each reads an input or the files earlier
@@ -252,7 +274,7 @@ steps placed. What the steps place, with `[files]` after them, is the app's file
 | `installshield` | the InstallShield setup a `wise` or `installshield-setup` step just unpacked (`data1.hdr`, `data<N>.cab`; the header's version 5 to 9. Read so far: a 6, and InstallShield 11's, which says 9) | instead of those files, its file groups, each where `groups` says. Every group must be placed |
 | `file` | a file | the file, as `run.exe` |
 | `folder` | a folder | its files, as they are, at `app` (`app = "/"`: the drive's root). With the input's `files`, only those files and their parent folders are placed, under the recipe's names for them. Other files, including keys and saves, are left out |
-| `cab` | a cabinet placed by an earlier step, a zip archive placed by one (an id Tech pack, `.pk4`: read when it starts as a zip does, `PK\x03\x04`), or a [WiX Burn bundle](#a-burn-bundles-files) (a Visual C++ redistributable since 2012, `vcredist_x86.exe`) | `files` of it, in `to` |
+| `cab` | a file input (`input`), or in place of it a file by its path on the drive (`from`): a cabinet placed by an earlier step, a zip archive placed by one (an id Tech pack, `.pk4`: read when it starts as a zip does, `PK\x03\x04`), a [WiX Burn bundle](#a-burn-bundles-files) (a Visual C++ redistributable since 2012, `vcredist_x86.exe`), or a [setup program of 2010](#a-setup-program-of-2010) (that year's) | `files` of it, in `to` |
 | `copy` | a folder input | its `files`, in `to` |
 <!-- /extract-kinds -->
 
@@ -319,12 +341,50 @@ A builder reads it as Burn does (WiX's `burn/engine/section.cpp`):
   one), its size and its `Sequence`. Its `Media` table gives the cabinet that holds that sequence: the first row whose
   `LastSequence` is not less. The cabinet is a payload beside the `.msi`, or a stream of the `.msi` when its name
   starts with `#`. In that cabinet the file is named by its `File` key.
-- A file's size must be its `File` table's. A name two packages install with different bytes is an error. A name the
-  packages do not install is an error, as one a cabinet does not hold is.
+- A package the bundle does not install on the PC the base stands for is left out ([below](#a-packages-condition)).
+- A file's size must be its `File` table's. A name two of the packages left install with different bytes is an error. A
+  name they do not install is an error, as one a cabinet does not hold is.
+
+#### A package's condition
+
+A bundle may carry packages for several kinds of PC: the x64 Visual C++ redistributable 14.40 has an ARM64 package
+beside its x64 ones, with files of the same names. Burn installs a package when its `InstallCondition`, in the
+manifest's `<MsiPackage>`, is true (`(VersionNT64) AND NOT (Arm64_Check = "ARM64")`). A builder reads it as Burn does
+(WiX's `burn/engine/condition.cpp`), for the PC the base stands for, and leaves a package out only when its condition is
+certainly false. A package without a condition stays, and so does one whose condition is not known, or cannot be read.
+
+What is known of the PC:
+
+| Variable | `base/windows-x64`, `base/xbox-series` | `base/windows-x86` |
+|---|---|---|
+| `VersionNT` | `v10.0` | set; its number is the recipe's `[registry]`'s to say, so a comparison is not known |
+| `VersionNT64` | `v10.0` | not set |
+| `ProcessorArchitecture` | 9 | 0 |
+| `NativeMachine` | 34404 (`IMAGE_FILE_MACHINE_AMD64`) | not known |
+| one that a `<RegistrySearch>` sets to the text of `PROCESSOR_ARCHITECTURE`, in `HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment` | `AMD64` | `x86` |
+
+Any other variable is not known, and neither is any on a base that is not Windows. `AND`, `OR` and `NOT` of what is
+not known are not known unless the other side decides (`<not known> AND <false>` is false). A payload that two packages
+install is left out when both are.
 
 The `.msi` is read as Windows Installer writes it: a compound file ([MS-CFB](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-cfb/)); its tables are streams named as
 Windows Installer encodes them, written column by column (`_Columns` gives each column's type), their strings in
 `_StringPool` and `_StringData`.
+
+### A setup program of 2010
+
+The Visual C++ 2010 redistributable (`vcredist_x86.exe`, `vcredist_x64.exe`) is no Burn bundle but a program of
+Microsoft's own that carries one cabinet, and a `cab` step reads it too, `files` named as its package installs them:
+
+- The cabinet is in the file's bytes of the program's last section, past those the section has in memory: it starts at
+  the section's place in the file plus its virtual size, rounded up to the file's alignment.
+- It holds a Windows Installer package (`vc_red.msi`) and the cabinet that package's `Media` table names (`vc_red.cab`),
+  under names with `.` folders (`.\.\.\.\vc_red.msi`), which are left out. The package is read as a Burn bundle's are.
+- The PC of the app's platform is not asked, as a bundle's conditions ask it: `vcredist_x64.exe` gives its 64-bit files
+  to a 32-bit app too.
+- The patch beside them (`.msp`) is not applied: the files are the package's own. Those of the program Microsoft gives
+  today (version 10.0.40219.325) are of version 10.0.40219.1; on a PC the patch brings later ones.
+- The redistributable of 2008 SP1 is made the same way, and its files are read too. That of 2005 is refused.
 
 ## CPU features
 
@@ -358,6 +418,7 @@ Behaviour of the system that one app depends on and others must not get.
 | `vsync` | `"forced"` | every present waits for the display's next vertical blank (`run.display`'s refresh), whatever interval the app asked for: a driver's "vertical sync: force on". Without it a present waits as the app asked ([Windows](platforms/windows.md#a-present-and-the-display)). For an app that asks for no wait and whose timing breaks at a high frame rate (Narbacular Drop's timer counts a frame shorter than a millisecond as 9 ms), or that then runs as fast as the machine lets it (San Andreas with its frame limiter off). `base/windows-x86`'s Direct3D 9; refused on other bases. No wait on a virtual clock, where a frame is its time already |
 | `longest_frame` | milliseconds, 1 to 1000 | the most of the host's clock that passes for the app between two presented frames. What a frame takes beyond it did not pass: not on any clock the app reads, and not for its sound ([Windows](platforms/windows.md#the-time-between-two-frames)). For an app that counts no more than so much of its own time for a frame while another part of it follows the real clock, so that long frames set the two apart (BioShock Remastered's opening: the player drowns). The Windows bases; refused on other bases. Nothing on a virtual clock, where a frame is its time already |
 | `pool_work_first` | milliseconds, 1 to 1000 | a call that gives work to the thread pool (`SubmitThreadpoolWork`, `TrySubmitThreadpoolCallback`, `QueueUserWorkItem`) returns when the work's callback has returned, or after this much time, whichever comes first ([Windows](platforms/windows.md#work-given-to-the-thread-pool)). For an app that gives work and then looks at what it makes without waiting for it, so that the outcome is a race (Shadow of the Tomb Raider's list of installed languages, without which nobody speaks). The Windows bases; refused on other bases. The time is the host's, also where `longest_frame` holds the clock; on a virtual clock it is that clock's |
+| `one_processor` | `true` | the app's code runs in one of its threads at a time: a thread runs until it calls the system, and what it does between two calls is one step to the others ([Windows](platforms/windows.md#the-processors)). For an app whose threads are only safe on one processor (Thief Gold: the lock of its heap is a read and then a write, and with two processors it is sometimes held for ever). `base/windows-x86`; refused on other bases, and with `cpu.processors` above 1 |
 | `heap_fill` | a byte, 0 to 255 | what a heap block the app did not ask to be zeroed holds, below 0x7F000 bytes into it (Windows' heap leaves its fill pattern there; above, it gives fresh pages, which are zero). Default: whatever the base's allocator leaves |
 <!-- /quirks -->
 
@@ -414,7 +475,7 @@ file, an exe's constant arrays too), and translates each one to WGSL for the GPU
 the SHA-256 of its bytes, in hex), in `shaders/` in the folder of the app's exe. They are a layer of their own,
 `shaders`, with what the [warm-up](#warm-up) compiled, never part of the tree digest. A place that holds none of the
 app's files is an error; a container of a stage WebGPU does not have (a geometry, hull or domain shader) is left out, and a geometry shader that
-can be drawn is translated by the host ([shaders.md](shaders.md#a-geometry-shader-of-points)).
+can be drawn is translated by the host ([shaders.md](shaders.md#a-geometry-shader-of-points), [and](shaders.md#a-geometry-shader-that-passes-a-triangle-on), [and](shaders.md#a-geometry-shader-that-makes-triangles)).
 `pisco` translates with `tools/shader-prep.mjs` (docs/ezengine.md#the-shaders-sh), and keeps the result by the
 files' sha256 and the tools'. What a DXBC shader's translation is: [shaders.md](shaders.md).
 

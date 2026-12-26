@@ -5,13 +5,15 @@
 // so a frame lost, repeated or replaced by silence is seen in what the worklet gives out.
 import fs from 'node:fs';
 import vm from 'node:vm';
+import { leave } from '../../web/leave.mjs';
 
 const root = new URL('../../', import.meta.url), text = (f) => fs.readFileSync(new URL(f, root), 'utf8');
 const c = text('rt/mixer.c'), number = (n) => +c.match(new RegExp(`#define ${n} (\\d+)`))[1];
 const RATE = 48000, RING = number('RING_FRAMES'), LEAD = number('LEAD'), LATE = number('LATE'), BLOCK = number('BLOCK'), PASS = +c.match(/timespec ts = \{0, (\d+)\}/)[1] / 1e9;
 let failed = 0;
 const check = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'}  ${what}`); if (!ok) failed = 1; };
-check(/s64 target = .*\/ 1e6 \* MIXER_RATE\) \+ LEAD \+ \(s32\)__atomic_load_n\(&ring\[8\], \w+\) - skipped;/.test(c) && c.includes('if (target - mixed > LATE) { skipped += target - mixed - LEAD; target = mixed + LEAD; }'),
+check(/s64 target = .*\/ 1e6 \* MIXER_RATE\) \+ lead \+ \(s32\)__atomic_load_n\(&ring\[8\], \w+\) - skipped;/.test(c) && c.includes('if (target - mixed > LATE) { skipped += target - mixed - lead; target = mixed + lead; }')
+  && /static void mixer_main\([^]*?for \(;;\) \{ mix_ahead\(c, LEAD\);/.test(c),
   'rt/mixer.c mixes up to its clock, LEAD and header word 8, and leaves out a stop longer than a second, as the mixer here');
 
 function worklet() {
@@ -82,4 +84,4 @@ for (const batch of [128, 512, 2048]) for (const ppm of [200, -200]) {
 { const r = run({ seconds: 900, ppm: 200, again: 600 }), m = r.rows.filter((q) => q.t > 605).map((q) => q.sum / q.n);
   check(whole(r) && Math.min(...m) > LEAD - 240 && Math.max(...m) < LEAD + 240, `a new worklet on the same ring: none lost, repeated or silent after it; the ring holds ${ms(Math.min(...m))} to ${ms(Math.max(...m))}`); }
 { const r = run({ seconds: 60, ppm: 200, virtual: 1 }); check(r.more === 0, 'a virtual clock: nothing is asked of the mixer'); }
-process.exit(failed);
+leave(failed);

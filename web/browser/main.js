@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Starts a lifted title in this page: ?wasm=<title.wasm>&exe=<the title's .exe>&args=<space-separated>
+// (&root=<its game's folder>, when the exe lies below that: a Windows app whose drive then has the folder, as SW_ROOT in Node)
 // or an app image (web/image.mjs, docs/images.md): ?image=<the image's URL, served by tools/serve.mjs>&args=<more>
 // or, where the page was exported beside its images (tools/web-export.mjs: play/<version>/), ?app=<name>: the image
 // images/<name>/<the page's version>/ of the same tree; ?app=<name>&from=opfs: the same folder in this origin's OPFS
@@ -49,7 +50,7 @@ import { startBackend } from '../gpu/backend.js';
 import { startCapture } from '../gpu/capture.js';
 import { openDevice } from './gpu-device.js';
 import { statsLine } from '../gpu/pipelines.js';
-import { readImage, httpSource, opfsSource, fileUrl, Drive, driveName } from '../image.mjs';
+import { readImage, httpSource, opfsSource, fileUrl, Drive, driveName, rootedApp } from '../image.mjs';
 import { createKernel } from '../kernel.mjs';
 import { memoryImport, appMemory, checkMemory } from '../memory64.mjs';
 import { fetchAhead } from './ahead.js';
@@ -150,7 +151,8 @@ function render() {
 }
 const log = (s) => { console.log(s); print(s + '\n'); player.recent.push(s); };   // (the page's own lines: in a crash's report too)
 const readAhead = fetchAhead(counted);   // the pieces a worker is about to read
-const startPooled = (slot) => { const w = new Worker(new URL('worker.js', import.meta.url), { type: 'module' }), worker = ++pooledCount; pooled.set(worker, w); w.onmessage = (e) => heard(e.data.app); w.postMessage({ ...boot, pool: { ctl, slot, worker } }); };
+// (0: a worker is on its way to the slot. The starter of a thread reads it: worker.js, spawn)
+const startPooled = (slot) => { Atomics.store(ctl, 4 * slot, 0); const w = new Worker(new URL('worker.js', import.meta.url), { type: 'module' }), worker = ++pooledCount; pooled.set(worker, w); w.onmessage = (e) => heard(e.data.app); w.postMessage({ ...boot, pool: { ctl, slot, worker } }); };
 const capture = q.get('capture') === '1', hashFrames = q.get('hash') === '1', clockStep = +(q.get('SW_CLOCK') || 0), probe = q.get('probe');
 const post = (path, body, headers = {}) => fetch(path, { method: 'POST', body, headers }).catch(() => {});
 
@@ -336,6 +338,20 @@ function startWin32Input(addr) {
   addEventListener('mouseup', (e) => { press(button[e.button] ?? 0, false); });
   canvas.addEventListener('wheel', (e) => { if (locked()) { push(4, e.deltaY < 0 ? 120 : -120, 0); e.preventDefault(); } }, { passive: false });
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  // the system's pointer, which the runtime says in word 3 (0: none; else y and x in 16384ths of the picture): the
+  // browser hides its own under Pointer Lock, so an arrow is drawn here, over the picture as it is fitted in its box
+  const arrow = document.createElement('div'); arrow.id = 'pointer'; arrow.hidden = true; canvas.after(arrow);
+  arrow.innerHTML = '<svg width="19" height="28" viewBox="0 0 19 28"><path d="M1 1v22l5-5 4 9 4-2-4-8h7z" fill="#fff" stroke="#000" stroke-width="1.5"/></svg>';
+  const point = () => {
+    const p = locked() ? Atomics.load(i32, 3) >>> 0 : 0; arrow.hidden = !p;
+    if (p) {
+      const [fw, fh] = (canvas.dataset.frame || `${canvas.width}x${canvas.height}`).split('x').map(Number), scale = Math.min(canvas.clientWidth / fw, canvas.clientHeight / fh);
+      const x = canvas.offsetLeft + (canvas.clientWidth - fw * scale) / 2 + (p & 16383) / 16384 * fw * scale, y = canvas.offsetTop + (canvas.clientHeight - fh * scale) / 2 + (p >>> 14 & 16383) / 16384 * fh * scale;
+      arrow.style.transform = `translate(${x}px,${y}px)`;
+    }
+    requestAnimationFrame(point);
+  };
+  point();
   // scripted input (window.swKeys) for a title that reads only this ring (a DOS game, rt/dos/irq.c): the same list, as scan codes
   playWin32 = (list) => { for (const [ms, code, , down, label] of list) setTimeout(() => {
     key(code, !!down);
@@ -590,8 +606,12 @@ function heard(m) {
     // what was sent to the GPU, a frame (web/gpu/sent.js)
     if (window.swGpu?.sent?.frames) console.log(window.swGpu.sentLine());
     if (window.swGpu?.queriesLine?.()) console.log(window.swGpu.queriesLine());
+    if (window.swGpu?.timesLine?.()) console.log(window.swGpu.timesLine());
     if (window.swGpu?.copiesLine?.()) console.log(window.swGpu.copiesLine());
     if (window.swGpu?.computeLine?.()) console.log(window.swGpu.computeLine());
+    if (window.swGpu?.layersLine?.()) console.log(window.swGpu.layersLine());
+    if (window.swGpu?.geometryLine?.()) console.log(window.swGpu.geometryLine());
+    if (window.swGpu?.bareLine?.()) console.log(window.swGpu.bareLine());
     if (window.swGpu?.constantsLine?.()) console.log(window.swGpu.constantsLine());   // (a Direct3D 11 app's: web/gpu/layouts.js)
     // what the app stored last is written to OPFS first (an app that saves as it quits: Narbacular Drop's system.opt)
     // (and the frames still being read back are given to the page first: hash=1, capture=1)
@@ -701,6 +721,12 @@ async function run(image) {
     console.log(`image: ${image.settings.name} (manifest ${image.digest}${image.driveIndex ? `, drive.json: ${image.driveIndex.entries.length} entries` : ''}${fromOpfs && image.files ? `, from OPFS: ${image.files.size} blob URLs in ${Math.round(driveMs)} ms` : ''})`);
   }
   else dir = new URL(q.get('exe'), location.href).href.replace(/[^/]*$/, ''); // the app's folder
+  let rooted = null;   // (&root=: the exe is below its app's root, which is a folder of C:, as Node's SW_ROOT)
+  if (!image && q.get('root')) {
+    const url = new URL(q.get('root'), location.href).href.replace(/\/*$/, '/'), exe = new URL(q.get('exe'), location.href).href;
+    if (!exe.startsWith(url)) throw new Error(`exe=${q.get('exe')} is not below root=${q.get('root')}`);
+    rooted = { url, ...rootedApp(exe.slice(url.length).split('/').map(decodeURIComponent).join('/'), q.get('SW_EXE') ?? undefined) };
+  }
   const memInfo = image ? checkMemory(image.config, memoryImport(wasm)) : memoryImport(wasm);   // (an image's config says which)
   // (64 MiB at first, or what the module declares when that is more: an app whose images end high, tools/build-app.sh)
   memory = sharedMemory(Math.max(1024, Number(memInfo?.initial ?? 0n)), memInfo); wide = !!memInfo?.memory64;
@@ -708,8 +734,8 @@ async function run(image) {
   const argText = nextArgs ?? q.get('args') ?? '';
   const given = argText.split(' ').filter(Boolean), args = given.length || !image ? given : image.settings.args;   // (arguments given replace the image's)
   status.textContent = 'running';
-  ctl = new Int32Array(new SharedArrayBuffer(16 * POOL));
-  const env = { ...(image ? image.settings.env : {}) }; for (const [k, v] of q) if (k.startsWith('SW_')) env[k] = k === 'SW_REGISTRY' && env[k] ? `${env[k]}\n${v}` : v;
+  ctl = new Int32Array(new SharedArrayBuffer(16 * POOL + 4));   // (four words a worker; the last: 1 when none came, worker.js, spawn)
+  const env = { ...(image ? image.settings.env : rooted ? rooted.env : {}) }; for (const [k, v] of q) if (k.startsWith('SW_')) env[k] = k === 'SW_REGISTRY' && env[k] ? `${env[k]}\n${v}` : v;
   // the zone of this computer, for an app on the host's clock (docs/spec/platforms/windows.md, Local time)
   if (env.SW_TZ === undefined && !env.SW_CLOCK) { const zone = zoneRule(); if (zone) env.SW_TZ = zone; }
   if (q.get('trace')) env.SW_TRACE = q.get('trace');
@@ -727,7 +753,11 @@ async function run(image) {
   try { store = pageState ? await pageState.readSaves() : await openStore(image ? `image:${image.settings.name}` : new URL(q.get('exe'), location.href).pathname); if (store.length) console.log(`storage: ${store.length} file(s) from earlier sessions`); } catch (e) { log(`storage: ${e.message} (saves will not survive a reload)`); }
   // a Linux app: its processes (web/kernel.mjs), each a worker this page starts (the first, a fork's, an execve's)
   const kernel = WebAssembly.Module.exports(module).some((e) => e.name === 'rt_fork_resume') ? createKernel() : null, programs = image?.config.programs || null;
-  boot = { module, memory, dir: typeof dir === 'function' ? null : dir, drive, driveIndex: image?.driveIndex || null, files: image?.files || null, folder, tids, args, env, store,
+  // a game that asks Steam (docs/spec/host.md#steam): only a page of a PISCO on this computer can have it asked, by the
+  // name `pisco open` serves the image under. On any other site, and for an image from elsewhere, the answer is no
+  const here = ['127.0.0.1', 'localhost'].includes(location.hostname) && q.get('app') && !q.get('image');
+  const steam = here && image?.settings.steamApp ? { app: image.settings.steamApp, name: q.get('app') } : null;
+  boot = { module, memory, dir: typeof dir === 'function' ? null : dir, drive, driveIndex: image?.driveIndex || null, files: image?.files || null, folder, rooted, steam, tids, args, env, store,
     t0: performance.timeOrigin, kernel, programs, wide: !!memInfo?.memory64 };
   for (let i = 0; i < (image?.settings.pool ?? POOL); i++) startPooled(i);
   const compiled = new Map();

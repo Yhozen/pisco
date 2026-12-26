@@ -54,7 +54,7 @@ int rt_file_write(int fd, const void *p, u32 n) { u32 done = 0; while (done < n)
 int rt_file_read(int fd, void *p, u32 n) { ssize_t k = read(fd, p, n); return (int)k; }
 
 // FILE*: a 48-byte guest block whose address maps to one of these
-typedef struct { u64 g; int fd, eof, err, unget; VFile *vf; int append, binary; } Stream;   // binary: opened with 'b'
+typedef struct { u64 g; int fd, eof, err, unget; VFile *vf; int append, text; } Stream;
 static Stream streams[256];
 static u64 iob;
 #define FILE_BYTES (PTR_SIZE == 4 ? 32ull : 48ull)   // sizeof(FILE): what &_iob[n] steps by
@@ -68,17 +68,16 @@ static u64 stream_new(int fd) {
 }
 // ---- descriptors: 0 to 2 are the host's standard ones until _dup2 makes one a file; from 3 up, each a file of the
 // app's file system (_open, and each stream fopen opens). Descriptors that _dup2 made share their file and its
-// position, and the file is closed when no descriptor and no stream holds it. Every file is binary: _O_TEXT's line
-// ends are not translated ----
+// position, and the file is closed when no descriptor and no stream holds it ----
 enum { MAX_FDS = 256 };
-static VFile *fds[MAX_FDS]; static u8 fd_append[MAX_FDS];
+static VFile *fds[MAX_FDS]; static u8 fd_append[MAX_FDS], fd_text[MAX_FDS];
 static pthread_mutex_t fd_lock = PTHREAD_MUTEX_INITIALIZER;
 static VFile *fd_file(s64 fd) { return fd >= 0 && fd < MAX_FDS ? fds[fd] : 0; }
 // a new descriptor for f, or -1 when all are taken
-static int fd_new(VFile *f, int append) {
+static int fd_new(VFile *f, int append, int text) {
   pthread_mutex_lock(&fd_lock);
   int fd = 3; while (fd < MAX_FDS && fds[fd]) fd++;
-  if (fd < MAX_FDS) { fds[fd] = f; fd_append[fd] = (u8)append; } else fd = -1;
+  if (fd < MAX_FDS) { fds[fd] = f; fd_append[fd] = (u8)append; fd_text[fd] = (u8)text; } else fd = -1;
   pthread_mutex_unlock(&fd_lock);
   return fd;
 }
@@ -90,25 +89,68 @@ static void vf_release(VFile *f) {
   pthread_mutex_lock(&stream_lock); for (int i = 0; i < 256 && !held; i++) held = streams[i].g && streams[i].vf == f; pthread_mutex_unlock(&stream_lock);
   if (!held) vfs_close(f);
 }
+// A descriptor of a file is in text mode (_O_TEXT; fopen without "b") or binary; the host's standard ones are left alone.
+// In text mode a line feed is written as CR LF, CR LF is read as a line feed, and Ctrl-Z (26) read is the end, as
+// documented (Microsoft, of fopen and _open). A position is the file's. UTF-16 (ccs=, _O_U16TEXT, _O_WTEXT) is not
+// translated: its bytes are given as they are
+static int file_write(VFile *f, int append, int text, const void *p, u32 n) {
+  if (append) *vfs_pos(f) = vfs_size(f);
+  const u8 *b = p; u32 lines = 0;
+  if (text) for (const u8 *q = b; (q = memchr(q, '\n', n - (u32)(q - b))); q++) lines++;
+  if (!lines) return (int)vfs_write(f, p, n);
+  // (translated first and written in one piece: two threads' lines do not mix)
+  u8 few[512], *to = n + lines <= sizeof few ? few : malloc((size_t)n + lines), *o = to; if (!to) return -1;
+  for (u32 i = 0; i < n; i++) { if (b[i] == '\n') *o++ = '\r'; *o++ = b[i]; }
+  s64 put = vfs_write(f, to, (u64)(o - to)); if (to != few) free(to);
+  return put == o - to ? (int)n : -1;
+}
+// `n` bytes read from f to p, translated in place: how many are left, *raw how many of the file's they were (a Ctrl-Z
+// and what comes after it are not), from[k] where the k-th was
+static u32 text_in(VFile *f, u8 *p, u32 n, u32 *raw, u16 *from) {
+  u32 k = 0, i = 0;
+  for (; i < n && p[i] != 26; i++) {
+    if (p[i] == '\r') {
+      u8 next = 0; if (i + 1 < n) next = p[i + 1]; else if (vfs_read(f, &next, 1) == 1) --*vfs_pos(f);
+      if (next == '\n') continue;
+    }
+    if (from) from[k] = (u16)i;
+    p[k++] = p[i];
+  }
+  *raw = i; return k;
+}
+static int file_read(VFile *f, int text, void *p, u32 n) {
+  if (!text) return (int)vfs_read(f, p, n);
+  for (;;) { // (a CR alone at the end of what was read leaves nothing: once more)
+    s64 k = vfs_read(f, p, n); if (k <= 0) return (int)k;
+    u32 raw, got = text_in(f, p, (u32)k, &raw, 0);
+    if (raw < k) *vfs_pos(f) -= (u64)k - raw;
+    if (got || raw < k) return (int)got;
+  }
+}
 // a write to a descriptor: its file, or the host's standard descriptor
-static int fd_write(int fd, const void *p, u32 n) {
-  VFile *f = fd_file(fd); if (!f) return rt_file_write(fd, p, n);
-  if (fd_append[fd]) *vfs_pos(f) = vfs_size(f);
-  return (int)vfs_write(f, p, n);
-}
-static int fd_read(int fd, void *p, u32 n) { VFile *f = fd_file(fd); return f ? (int)vfs_read(f, p, n) : rt_file_read(fd, p, n); }
-// a stream is a file of the app's file system, or a descriptor (the standard ones)
-static int swrite(Stream *s, const void *p, u32 n) {
-  if (!s->vf) return fd_write(s->fd, p, n);
-  if (s->append) *vfs_pos(s->vf) = vfs_size(s->vf);
-  return (int)vfs_write(s->vf, p, n);
-}
-static int sread(Stream *s, void *p, u32 n) { return s->vf ? (int)vfs_read(s->vf, p, n) : fd_read(s->fd, p, n); }
+static int fd_write(int fd, const void *p, u32 n) { VFile *f = fd_file(fd); return f ? file_write(f, fd_append[fd], fd_text[fd], p, n) : rt_file_write(fd, p, n); }
+static int fd_read(int fd, void *p, u32 n) { VFile *f = fd_file(fd); return f ? file_read(f, fd_text[fd], p, n) : rt_file_read(fd, p, n); }
+// a stream is a file of the app's file system, or a descriptor (the standard ones). Its mode is its descriptor's, its own
+// when there was no descriptor left for it
+static int stream_text(Stream *s) { return s->vf && (fd_file(s->fd) == s->vf ? fd_text[s->fd] : s->text); }
+static int stream_binary(Stream *s) { return s->vf ? !stream_text(s) : fd_file(s->fd) && !fd_text[s->fd]; }   // (a standard one that _dup2 made a file too)
+static int swrite(Stream *s, const void *p, u32 n) { return s->vf ? file_write(s->vf, s->append, stream_text(s), p, n) : fd_write(s->fd, p, n); }
+static int sread(Stream *s, void *p, u32 n) { return s->vf ? file_read(s->vf, stream_text(s), p, n) : fd_read(s->fd, p, n); }
 static int sputc(Stream *s, int ch) { u8 b = (u8)ch; return swrite(s, &b, 1) == 1 ? (u8)ch : -1; }
 static int sgetc(Stream *s) {
   if (s->unget >= 0) { int v = s->unget; s->unget = -1; return v; }
   u8 b; if (sread(s, &b, 1) != 1) { s->eof = 1; return -1; }
   return b;
+}
+static u64 data_fmode;
+u32 rt_ucrt_fmode(void);   // rt/ucrt.c
+// text mode or not where neither is asked for: what _fmode says (_O_BINARY 0x8000; text when it was never set)
+static int text_default(void) { return !((rt_ucrt_fmode() | (data_fmode ? M32(data_fmode) : 0)) & 0x8000); }
+static int text_flags(u32 fl, int other) { return fl & (0x8000 | 0x10000 | 0x20000) ? 0 : fl & (0x4000 | 0x40000) ? 1 : other; }   // _O_BINARY, _O_WTEXT, _O_U16TEXT; _O_TEXT, _O_U8TEXT
+static int text_mode(const char *mode) { // "rt", "w+b", "r, ccs=UTF-8": what the letters before a comma say, then the encoding
+  const char *ccs = strchr(mode, ','); size_t n = ccs ? (size_t)(ccs - mode) : strlen(mode);
+  for (; ccs && *ccs; ccs++) if (!strncasecmp(ccs, "utf-16", 6) || !strncasecmp(ccs, "unicode", 7)) return 0; else if (!strncasecmp(ccs, "utf-8", 5)) return !memchr(mode, 'b', n);
+  return !memchr(mode, 'b', n) && (memchr(mode, 't', n) || text_default());
 }
 static u64 stream_open(Cpu *c, const char *name, const char *mode) {
   int plus = strchr(mode, '+') != 0; u32 access = 0x80000000u, disp = 3;
@@ -117,8 +159,8 @@ static u64 stream_open(Cpu *c, const char *name, const char *mode) {
   else if (plus) access |= 0x40000000u;
   u32 e; VFile *f = vfs_open(name, access, disp, &e);
   if (!f || vfs_is_dir(f)) { if (f) vfs_close(f); M32(THREAD(c)->teb + TEB_ERRNO) = e == 2 || e == 3 ? 2 : 13; return 0; }
-  u64 g = stream_new(-1); Stream *s = stream(g); s->vf = f; s->append = mode[0] == 'a'; s->binary = strchr(mode, 'b') != 0;
-  if (s) s->fd = fd_new(f, s->append);
+  u64 g = stream_new(-1); Stream *s = stream(g); if (!s) { vfs_close(f); M32(THREAD(c)->teb + TEB_ERRNO) = 24; return 0; }   // EMFILE
+  s->vf = f; s->append = mode[0] == 'a'; s->text = text_mode(mode); s->fd = fd_new(f, s->append, s->text);
   return g;
 }
 
@@ -298,7 +340,7 @@ static void run_atexit(Cpu *c) {
   while (atexit_n > 0) rt_guest_call(c, atexit_fns[--atexit_n], 0, 0, 0, 0);
 }
 
-static u64 data_initenv, data_commode, data_fmode, lconv_g, locale_c;
+static u64 data_initenv, data_commode, lconv_g, locale_c;
 // the 32-bit C runtime's tables (rt/windows-x86/msvcrt32.c: _iob, __pioinfo); other bases have none
 __attribute__((weak)) u64 rt_msvcrt32_data(const char *name) { (void)name; return 0; }
 u64 rt_data_import(const char *name) {
@@ -394,15 +436,17 @@ void rt_msvcrt_format_p(Cpu *c, u64 file, u64 buf, u64 cap, u64 fmt, u64 va, int
 int rt_vsscanf_n(Cpu *c, const char *in, const char *f, u64 va, int *consumed);   // rt/ucrt.c
 int rt_msvcrt_scan(Cpu *c, u64 file, u64 fmt, u64 va) {
   Stream *s = stream(file); if (!s || !s->vf) return -1;
-  char buf[4097]; int n = 0, had = s->unget >= 0;
+  char buf[4097]; u16 from[4096]; int n = 0, had = s->unget >= 0;
   if (had) buf[n++] = (char)s->unget;
   u64 *pos = vfs_pos(s->vf), at = *pos;
-  u32 want = (u32)(sizeof buf - 1) - (u32)n; s64 k = vfs_read(s->vf, buf + n, want); if (k > 0) n += (int)k;
-  buf[n] = 0;
-  if (!n) { s->eof = 1; return -1; }
+  u32 want = (u32)(sizeof buf - 1) - (u32)n; s64 k = vfs_read(s->vf, buf + n, want); u32 raw = k > 0 ? (u32)k : 0, got = raw;
+  if (raw && stream_text(s)) got = text_in(s->vf, (u8 *)buf + n, raw, &raw, from);
+  n += (int)got; buf[n] = 0;
+  if (!n) { *pos = at + raw; s->eof = 1; return -1; }   // (at a Ctrl-Z: it stays there)
   int used = 0, r = rt_vsscanf_n(c, buf, GSTR(fmt), va, &used);
   if (had && used) s->unget = -1;
-  *pos = at + (u64)(used - (had && used ? 1 : 0));
+  u32 taken = (u32)(used - (had && used ? 1 : 0));   // of the bytes read here; in text mode, where the next one was in the file
+  *pos = at + (!stream_text(s) ? taken : taken < got ? (u64)from[taken] : raw);
   if (used >= n && k < (s64)want) s->eof = 1;
   return r;
 }
@@ -417,7 +461,25 @@ IMP(msvcrt, _cexit) { run_atexit(c); }
 IMP(msvcrt, _amsg_exit) { rt_fatal("runtime error R60%02llu", ARG(0)); }
 IMP(msvcrt, abort) { rt_fatal("abort() called from 0x%llx", (u64)MP(R[RSP])); }
 IMP(msvcrt, _assert) { rt_fatal("assertion failed: %s (%s:%u)", GSTR(ARG(0)), GSTR(ARG(1)), (u32)ARG(2)); }
-IMP(msvcrt, signal) { RET(0); }
+// (signal, handler): the handler before, SIG_DFL (0) at first; -1 and EINVAL for a number that is no signal, and for SIG_SGE (3)
+// and SIG_ACK (4), which the UCRT does not take. SIG_GET (2) asks and changes nothing. Nothing here
+// raises one but raise(), as in the UCRT: the handler is set back and called; without one the process ends with 3
+static u64 signal_handlers[23];
+static int signal_known(s32 s) { return s == 2 || s == 4 || s == 6 || s == 8 || s == 11 || s == 15 || s == 21 || s == 22; }   // SIGINT, ILL, ABRT_COMPAT, FPE, SEGV, TERM, BREAK, ABRT
+IMP(msvcrt, signal) {
+  s32 s = (s32)ARG(0); u64 h = ARG(1);
+  if (!signal_known(s) || h == 3 || h == 4) { M32(THREAD(c)->teb + TEB_ERRNO) = 22; RET(-1); return; }
+  if (h == 2) { RET(__atomic_load_n(&signal_handlers[s == 6 ? 22 : s], __ATOMIC_ACQUIRE)); return; }
+  RET(__atomic_exchange_n(&signal_handlers[s == 6 ? 22 : s], h, __ATOMIC_ACQ_REL));
+}
+IMP(ucrtbase, raise) {
+  s32 s = (s32)ARG(0);
+  if (!signal_known(s)) { M32(THREAD(c)->teb + TEB_ERRNO) = 22; RET(-1); return; }
+  u64 *at = &signal_handlers[s == 6 ? 22 : s], h = __atomic_load_n(at, __ATOMIC_ACQUIRE);
+  if (h == 1) { RET(0); return; }   // SIG_IGN
+  if (!h) { rt_log("raise(%d) without a handler: the process ends with 3", s); rt_exit_process(3); }
+  __atomic_store_n(at, 0, __ATOMIC_RELEASE); rt_guest_call(c, h, (u64)s, 0, 0, 0); RET(0);
+}
 IMP(msvcrt, _errno) { RET(THREAD(c)->teb + TEB_ERRNO); }
 IMP(msvcrt, __iob_func) { RET(iob); }
 IMP(msvcrt, _beginthreadex) { u32 tid = 0; u64 h = rt_create_thread(c, ARG(1), ARG(2), ARG(3), (ARG(4) & 4) != 0, &tid); if (ARG(5)) M32(ARG(5)) = tid; RET(h); }
@@ -463,6 +525,7 @@ IMP(msvcrt, longjmp) {
   R[RBP] = M32(b); R[RBX] = M32(b + 4); R[RDI] = M32(b + 8); R[RSI] = M32(b + 12); R[RSP] = M32(b + 16); R[RAX] = v;
   c->landing = l; l->resume = M32(b + 20);
   if (rt_trace) rt_log("longjmp to 0x%x (%u)", M32(b + 20), v);
+  rt_turn_enter();   // (it does not come back to the call: [quirks] one_processor)
   longjmp(*(jmp_buf *)l->jb, 1);
 }
 #else
@@ -511,6 +574,20 @@ IMP(msvcrt, realloc) { RET((uptr)realloc((void *)GP(ARG(0)), ARG(1))); }
 IMP(msvcrt, free) { free((void *)GP(ARG(0))); }
 IMP(msvcrt, _aligned_malloc) { u64 al = ARG(1) < 16 ? 16 : ARG(1); RET((uptr)aligned_alloc(al, (ARG(0) + al - 1) & ~(al - 1))); }
 IMP(msvcrt, _aligned_free) { free((void *)GP(ARG(0))); }
+// (block or 0, size, alignment): another block with what fits of the old one's bytes, which is freed; size 0 frees it
+IMP(ucrtbase, _aligned_realloc) {
+  void *old = (void *)GP(ARG(0)); u64 n = ARG(1), al = ARG(2) < 16 ? 16 : ARG(2);
+  if (al & (al - 1)) { M32(THREAD(c)->teb + TEB_ERRNO) = 22; RET(0); return; }
+  if (ARG(0) && !n) { free(old); RET(0); return; }
+  void *p = aligned_alloc(al, ((n ? n : 1) + al - 1) & ~(al - 1));
+  if (!p) { M32(THREAD(c)->teb + TEB_ERRNO) = 12; RET(0); return; }
+  if (ARG(0)) { u64 had = malloc_usable_size(old); memcpy(p, old, had < n ? had : n); free(old); }
+  RET((uptr)p);
+}
+IMP(ucrtbase, _aligned_msize) { if (!ARG(0)) { M32(THREAD(c)->teb + TEB_ERRNO) = 22; RET(-1); return; } RET(malloc_usable_size((void *)GP(ARG(0)))); }   // (block, alignment, offset): the room it has, at least what was asked for
+IMP(ucrtbase, _heapchk) { RET(-2); }   // _HEAPOK: the allocator keeps nothing it could check
+void imp_kernel32_GetProcessHeap(Cpu *);
+IMP(ucrtbase, _get_heap_handle) { imp_kernel32_GetProcessHeap(c); }
 IMP(msvcrt, _strdup) { RET((uptr)strdup(GSTR(ARG(0)))); }
 IMP(msvcrt, memchr) { RET((uptr)memchr((void *)GP(ARG(0)), (int)ARG(1), ARG(2))); }
 IMP(msvcrt, memcmp) { RET((s64)memcmp((void *)GP(ARG(0)), (void *)GP(ARG(1)), ARG(2))); }
@@ -529,11 +606,18 @@ IMP(msvcrt, strcat) { strcat(GSTR(ARG(0)), GSTR(ARG(1))); RET(ARG(0)); }
 static __thread char *strtok_at;
 IMP(msvcrt, strtok) { RET((uptr)strtok_r(ARG(0) ? GSTR(ARG(0)) : 0, GSTR(ARG(1)), &strtok_at)); }
 IMP(msvcrt, strncat) { strncat(GSTR(ARG(0)), GSTR(ARG(1)), ARG(2)); RET(ARG(0)); }   // (dst, src, at most count characters, then a 0)
+IMP(msvcrt, _strupr) { for (char *p = GSTR(ARG(0)); *p; p++) if (*p >= 'a' && *p <= 'z') *p -= 32; RET(ARG(0)); }   // ASCII only, as below
 IMP(msvcrt, _strlwr) { for (char *p = GSTR(ARG(0)); *p; p++) if (*p >= 'A' && *p <= 'Z') *p += 32; RET(ARG(0)); }   // the "C" locale's: ASCII only
 IMP(msvcrt, strstr) { RET((uptr)strstr(GSTR(ARG(0)), GSTR(ARG(1)))); }
 IMP(msvcrt, strcoll) { RET((s64)strcmp(GSTR(ARG(0)), GSTR(ARG(1)))); }
 IMP(msvcrt, strxfrm) { size_t n = strlen(GSTR(ARG(1))); if (ARG(2) > n) strcpy(GSTR(ARG(0)), GSTR(ARG(1))); RET(n); }
-IMP(msvcrt, strerror) { RET((uptr)strerror((int)ARG(0))); }
+const char *rt_errno_text(s32 e);   // rt/ucrt.c
+IMP(msvcrt, strerror) { RET((uptr)rt_errno_text((s32)ARG(0))); }
+// (buffer, size, errno's number): 0, the text cut to the buffer; no buffer or no room: EINVAL
+IMP(msvcrt, strerror_s) {
+  if (!ARG(0) || !ARG(1)) { RET(22); return; }
+  snprintf(GSTR(ARG(0)), (size_t)ARG(1), "%s", rt_errno_text((s32)ARG(2))); RET(0);
+}
 IMP(msvcrt, getenv) { RET(0); }
 // Windows' long is 32 bits, as in wasm32
 static void set_end(Cpu *c, u64 endp, const char *start, char *end) { if (endp) MP(endp) = (uptr)end; (void)start; }
@@ -549,6 +633,7 @@ IMP(msvcrt, islower) { RET(islower((int)ARG(0)) ? 2 : 0); }
 IMP(msvcrt, isupper) { RET(isupper((int)ARG(0)) ? 1 : 0); }
 IMP(msvcrt, isspace) { RET(isspace((int)ARG(0)) ? 8 : 0); }
 IMP(msvcrt, isdigit) { RET(isdigit((int)ARG(0)) ? 4 : 0); }
+IMP(msvcrt, isprint) { s32 v = (s32)ARG(0); RET(v >= 32 && v < 127 ? 0x157 : 0); }   // (_BLANK | _PUNCT | _ALPHA | _DIGIT)
 IMP(msvcrt, isalpha) { RET(isalpha((int)ARG(0)) ? 0x103 : 0); }
 IMP(msvcrt, isalnum) { RET(isalnum((int)ARG(0)) ? 0x107 : 0); }
 IMP(msvcrt, isxdigit) { RET(isxdigit((int)ARG(0)) ? 0x80 : 0); }
@@ -577,6 +662,8 @@ IMP(msvcrt, iswctype) {
 // ---- locale: always "C" ----
 IMP(msvcrt, setlocale) { RET(locale_c); }
 IMP(msvcrt, localeconv) { RET(lconv_g); }
+// what a program built with /J (char is unsigned) runs at its start: "not given" in the locale's numbers is 255, not 127
+IMP(ucrtbase, __initialize_lconv_for_unsigned_char) { for (int i = 0; i < 8; i++) { u8 *p = (u8 *)GP(lconv_g + 10 * PTR_SIZE + (u64)i); if (*p == 127) *p = 255; } RET(0); }
 IMP(msvcrt, ___lc_codepage_func) { RET(0); }
 IMP(msvcrt, ___mb_cur_max_func) { RET(1); }
 static void tm_from_guest(struct tm *t, u64 g) { memset(t, 0, sizeof *t); int *f = (int *)GP(g); t->tm_sec = f[0]; t->tm_min = f[1]; t->tm_hour = f[2]; t->tm_mday = f[3]; t->tm_mon = f[4]; t->tm_year = f[5]; t->tm_wday = f[6]; t->tm_yday = f[7]; t->tm_isdst = f[8]; }
@@ -604,19 +691,31 @@ IMP(msvcrt, _ftelli64) { Stream *s = stream(ARG(0)); RET64(s && s->vf ? (s64)*vf
 IMP(msvcrt, rewind) { Stream *s = stream(ARG(0)); if (s && s->vf) { *vfs_pos(s->vf) = 0; s->eof = 0; s->unget = -1; } }
 // ---- descriptors (_open): from 3 up, each a file of the app's file system ----
 static void set_errno(Cpu *c, u32 e) { M32(THREAD(c)->teb + TEB_ERRNO) = e; }
-// (name, _O_ flags): RDONLY 0, WRONLY 1, RDWR 2, APPEND 8, CREAT 0x100, TRUNC 0x200, EXCL 0x400. -1 and errno:
+// (name, _O_ flags): RDONLY 0, WRONLY 1, RDWR 2, APPEND 8, CREAT 0x100, TRUNC 0x200, EXCL 0x400,
+// TEXT 0x4000, BINARY 0x8000. -1 and errno:
 // ENOENT 2, EEXIST 17, EACCES 13, EMFILE 24
 static s64 fd_open(Cpu *c, const char *name, u32 fl) {
   u32 access = (fl & 3) == 0 ? 0x80000000u : (fl & 3) == 1 ? 0x40000000u : 0xC0000000u;
   u32 disp = fl & 0x100 ? (fl & 0x400 ? 1 : fl & 0x200 ? 2 : 4) : fl & 0x200 ? 5 : 3;   // CREATE_NEW, CREATE_ALWAYS, OPEN_ALWAYS, TRUNCATE_EXISTING, OPEN_EXISTING
   u32 e = 0; VFile *f = vfs_open(name, access, disp, &e);
   if (!f || vfs_is_dir(f)) { if (f) vfs_close(f); set_errno(c, e == 2 || e == 3 ? 2 : e == 80 || e == 183 ? 17 : 13); return -1; }
-  int fd = fd_new(f, (fl & 8) != 0);
+  int fd = fd_new(f, (fl & 8) != 0, text_flags(fl, text_default()));
   if (fd < 0) { vfs_close(f); set_errno(c, 24); return -1; }
   return fd;
 }
 IMP(msvcrt, _open) { RET(fd_open(c, GSTR(ARG(0)), (u32)ARG(1))); }   // (name, flags, permission)
+// (int *descriptor, name, flags, sharing, permission): errno's value, 0 when it opened. Files are never shared out
+IMP(msvcrt, _sopen_s) { if (!ARG(0)) { set_errno(c, 22); RET(22); return; } s64 fd = fd_open(c, GSTR(ARG(1)), (u32)ARG(2)); M32(ARG(0)) = (u32)fd; RET(fd < 0 ? M32(THREAD(c)->teb + TEB_ERRNO) : 0); }
 IMP(msvcrt, _wopen) { char *n = rt_narrow(GWSTR(ARG(0))); RET(fd_open(c, n, (u32)ARG(1))); free(n); }
+IMP(msvcrt, _creat) { RET(fd_open(c, GSTR(ARG(0)), 0x302)); }        // (name, permission): _O_CREAT | _O_TRUNC | _O_RDWR
+// (descriptor): another one for its file, with the same position. As for _dup2, a host's standard descriptor is not
+// duplicated: -1 and EBADF
+IMP(msvcrt, _dup) {
+  s32 a = (s32)ARG(0); VFile *f = fd_file(a);
+  if (!f) { set_errno(c, 9); RET(-1); return; }
+  s64 fd = fd_new(f, fd_append[a], fd_text[a]); if (fd < 0) set_errno(c, 24);
+  RET(fd);
+}
 IMP(msvcrt, _close) {
   s64 fd = (s32)ARG(0);
   pthread_mutex_lock(&fd_lock); VFile *f = fd_file(fd); if (f) fds[fd] = 0; pthread_mutex_unlock(&fd_lock);
@@ -652,9 +751,9 @@ static u64 stream_reopen(Cpu *c, u64 name, const char *mode, u64 g) {
     s->vf = 0; vf_release(f);
   }
   if (!o) { if (s->fd < 0 || s->fd > 2) s->g = 0; return 0; }
-  s->vf = o->vf; s->append = o->append; s->eof = s->err = 0; s->unget = -1;
+  s->vf = o->vf; s->append = o->append; s->text = o->text; s->eof = s->err = 0; s->unget = -1;
   pthread_mutex_lock(&fd_lock);
-  if (s->fd >= 0 && s->fd <= 2) { if (o->fd >= 0) fds[o->fd] = 0; fds[s->fd] = s->vf; fd_append[s->fd] = (u8)s->append; }
+  if (s->fd >= 0 && s->fd <= 2) { if (o->fd >= 0) fds[o->fd] = 0; fds[s->fd] = s->vf; fd_append[s->fd] = (u8)s->append; fd_text[s->fd] = (u8)s->text; }
   else s->fd = o->fd;
   pthread_mutex_unlock(&fd_lock);
   free((void *)GP(o->g)); o->vf = 0; o->g = 0;
@@ -687,14 +786,24 @@ IMP(msvcrt, _dup2) {
   s32 a = (s32)ARG(0), b = (s32)ARG(1);
   pthread_mutex_lock(&fd_lock);
   VFile *f = fd_file(a), *old = 0;
-  if (f && b >= 0 && b < MAX_FDS) { old = fds[b]; fds[b] = f; fd_append[b] = fd_append[a]; }
+  if (f && b >= 0 && b < MAX_FDS) { old = fds[b]; fds[b] = f; fd_append[b] = fd_append[a]; fd_text[b] = fd_text[a]; }
   pthread_mutex_unlock(&fd_lock);
   if (!f || b < 0 || b >= MAX_FDS) { set_errno(c, 9); RET(-1); return; }
   if (old && old != f) vf_release(old);
   RET(0);
 }
-IMP(msvcrt, _setmode) { RET(0x4000); }
+// (descriptor, _O_TEXT 0x4000 or _O_BINARY 0x8000): what it was. The host's standard ones stay as they are
+IMP(msvcrt, _setmode) {
+  s32 fd = (s32)ARG(0); u32 mode = (u32)ARG(1); if (!fd_file(fd)) { RET(0x4000); return; }
+  u32 old = fd_text[fd] ? 0x4000 : 0x8000; fd_text[fd] = (u8)text_flags(mode, fd_text[fd]);
+  RET(old);
+}
 u64 rt_std_handle(int fd);
+// (handle, flags): a standard handle's descriptor. A file's handle gets none here: -1 and EBADF
+IMP(msvcrt, _open_osfhandle) {
+  for (int fd = 0; fd < 3; fd++) if (ARG(0) == rt_std_handle(fd)) { RET(fd); return; }
+  rt_log("_open_osfhandle: a descriptor for a file's handle is not made"); set_errno(c, 9); RET(-1);
+}
 IMP(msvcrt, _get_osfhandle) { s32 fd = (s32)ARG(0); RET(fd >= 0 && fd <= 2 ? rt_std_handle(fd) : 0xFFFFFFFFFFFFFFFFull); }
 // from 3 up, the descriptor's file (a regular file, 0x8000, of its size); 0 to 2, a character device
 IMP(msvcrt, _fstat64) {
@@ -711,6 +820,15 @@ IMP(msvcrt, _lseeki64) {
   if (base < 0 || base + off < 0) { set_errno(c, 22); RET64(-1); return; }
   *vfs_pos(f) = (u64)(base + off); RET64(base + off);
 }
+// the same with 32-bit offsets and sizes (long)
+IMP(msvcrt, _lseek) {
+  VFile *f = fd_file((s32)ARG(0)); s64 off = (s32)ARG(1); u32 how = (u32)ARG(2);
+  if (!f) { set_errno(c, 9); RET(-1); return; }
+  s64 base = how == 0 ? 0 : how == 1 ? (s64)*vfs_pos(f) : how == 2 ? (s64)vfs_size(f) : -1;
+  if (base < 0 || base + off < 0) { set_errno(c, 22); RET(-1); return; }
+  *vfs_pos(f) = (u64)(base + off); RET(base + off);
+}
+IMP(msvcrt, _filelength) { VFile *f = fd_file((s32)ARG(0)); if (!f) { set_errno(c, 9); RET(-1); return; } RET(vfs_size(f)); }
 IMP(msvcrt, _write) {
   s32 fd = (s32)ARG(0);
   if (!fd_file(fd) && (fd < 0 || fd > 2)) { set_errno(c, 9); RET(-1); return; }   // EBADF
@@ -741,21 +859,32 @@ IMP(msvcrt, putc) { Stream *s = FILEARG(1); RET(s ? (s64)sputc(s, (int)ARG(0)) :
 // 255 is EILSEQ). WEOF is 0xFFFF
 static u32 sputwc(Cpu *c, Stream *s, u16 ch) {
   if (!s) return 0xFFFF;
-  if (s->binary) { u8 b[2] = {(u8)ch, (u8)(ch >> 8)}; return swrite(s, b, 2) == 2 ? ch : 0xFFFF; }
+  if (stream_binary(s)) { u8 b[2] = {(u8)ch, (u8)(ch >> 8)}; return swrite(s, b, 2) == 2 ? ch : 0xFFFF; }
   if (ch > 255) { M32(THREAD(c)->teb + TEB_ERRNO) = 42; return 0xFFFF; }
   return sputc(s, ch) < 0 ? 0xFFFF : ch;
 }
 static u32 sgetwc(Stream *s) {
   if (!s) return 0xFFFF;
   int a = sgetc(s); if (a < 0) return 0xFFFF;
-  if (!s->binary) return (u32)a;
+  if (!stream_binary(s)) return (u32)a;
   int b = sgetc(s); return b < 0 ? 0xFFFF : (u32)(a | b << 8);
 }
 IMP(msvcrt, putwc) { RET(sputwc(c, FILEARG(1), (u16)ARG(0))); }
 IMP(msvcrt, fputwc) { RET(sputwc(c, FILEARG(1), (u16)ARG(0))); }
+IMP(msvcrt, fputws) { // (text, stream): as fputwc each, in one write
+  const u16 *p = GWSTR(ARG(0)); Stream *s = FILEARG(1); u32 n = 0, k = 0; if (!s) { RET(-1); return; }
+  while (p[n]) n++;
+  if (stream_binary(s)) { RET(swrite(s, p, 2 * n) == (int)(2 * n) ? 0 : -1); return; }
+  u8 *b = malloc((size_t)n + 1); if (!b) { RET(-1); return; }
+  while (k < n && p[k] < 256) { b[k] = (u8)p[k]; k++; }
+  int ok = swrite(s, b, k) == (int)k; free(b);
+  if (k < n) { M32(THREAD(c)->teb + TEB_ERRNO) = 42; ok = 0; }   // EILSEQ
+  RET(ok ? 0 : -1);
+}
 IMP(msvcrt, fputs) { Stream *s = FILEARG(1); RET(s && swrite(s, GSTR(ARG(0)), (u32)strlen(GSTR(ARG(0)))) >= 0 ? 0 : -1); }
 IMP(msvcrt, puts) { const char *p = GSTR(ARG(0)); fd_write(1, p, (u32)strlen(p)); fd_write(1, "\n", 1); RET(0); }
 IMP(msvcrt, getc) { Stream *s = FILEARG(0); RET(s ? (s64)sgetc(s) : -1); }
+IMP(msvcrt, getchar) { Stream *s = stream(iob); RET(s ? (s64)sgetc(s) : -1); }   // stdin
 IMP(msvcrt, fgetc) { Stream *s = FILEARG(0); RET(s ? (s64)sgetc(s) : -1); }
 IMP(msvcrt, getwc) { RET(sgetwc(FILEARG(0))); }
 IMP(msvcrt, fgetwc) { RET(sgetwc(FILEARG(0))); }
@@ -785,26 +914,34 @@ IMP(msvcrt, sprintf) { Sink o = {GSTR(ARG(0)), (size_t)-1, 0, 0}; Args a = {c, 2
 IMP(msvcrt, vsprintf) { Sink o = {GSTR(ARG(0)), (size_t)-1, 0, 0}; Args a = {c, 0, ARG(2), 1}; format(&o, GSTR(ARG(1)), &a); GSTR(ARG(0))[o.len] = 0; RET(o.len); }
 
 // ---- shell32 ----
+// (line, &count): a block with the pointers, a null one after them, and the words. The program's name ends at its closing quote
+// or at a blank, and backslashes in it are nothing special. After it, blanks end a word outside quotes; of 2n backslashes
+// before a quote n stay, and one more makes the quote a character; the third of quotes in a row is a character and closes them
+static int blank(u32 u) { return u == ' ' || u == '\t'; }
 IMP(shell32, CommandLineToArgvW) {
-  char *cl = rt_narrow(GWSTR(ARG(0)));
-  char *words[64]; int n = 0; char *p = cl;
-  while (*p && n < 64) {
-    while (*p == ' ') p++;
-    if (!*p) break;
-    char *s = p, *o = p; int q = 0;
-    while (*p && (q || *p != ' ')) { if (*p == '"') q = !q; else *o++ = *p; p++; }
-    if (*p) p++;
-    *o = 0; words[n++] = s;
+  if (!ARG(0) || !ARG(1)) { SET_LAST_ERROR(87); RET(0); return; }   // ERROR_INVALID_PARAMETER
+  const wchar16 *s = GWSTR(ARG(0)); wchar16 *own = 0;
+  if (!*s) s = own = rt_widen_guest(rt_command_line);   // (an empty line is this program's name)
+  size_t len = 0; while (s[len]) len++;
+  size_t most = len / 2 + 2; u32 n = 1;                 // (each word after the name has a character and a blank or two quotes)
+  u8 *blk = calloc(1, PTR_SIZE * (most + 1) + 2 * (len + 2)); if (!blk) { free(own); SET_LAST_ERROR(8); RET(0); return; }
+  wchar16 *w = (wchar16 *)(blk + PTR_SIZE * (most + 1)); MP((uptr)blk) = (uptr)w;
+  if (*s == '"') { for (s++; *s && *s != '"';) *w++ = *s++; if (*s) s++; } else while (*s && !blank(*s)) *w++ = *s++;
+  for (w++; !own; w++) {
+    while (blank(*s)) s++;
+    if (!*s) break;
+    MP((uptr)blk + PTR_SIZE * n++) = (uptr)w;
+    for (int quoted = 0; *s && (quoted || !blank(*s));) {
+      u32 back = 0, run = (u32)quoted; for (; *s == '\\'; s++) back++;
+      if (*s != '"') { while (back--) *w++ = '\\'; if (*s && (quoted || !blank(*s))) *w++ = *s++; continue; }
+      for (u32 k = back / 2; k; k--) *w++ = '\\';
+      if (back & 1) *w++ = *s++;
+      for (; *s == '"'; s++) if (++run == 3) { *w++ = '"'; run = 0; }
+      quoted = run == 1;
+    }
   }
-  size_t size = 8 * (size_t)(n + 1);
-  for (int i = 0; i < n; i++) size += 2 * (strlen(words[i]) + 1);
-  u8 *blk = calloc(1, size); u64 *v = (u64 *)blk; wchar16 *w = (wchar16 *)(blk + 8 * (n + 1));
-  for (int i = 0; i < n; i++) { v[i] = (uptr)w; for (char *q = words[i]; *q; q++) *w++ = (u8)*q; *w++ = 0; }
-  free(cl);
-  M32(ARG(1)) = (u32)n;
-  RET((uptr)blk);
+  free(own); M32(ARG(1)) = n; RET((uptr)blk);
 }
-
 
 // ---- the rest of the C math library (DA / FA / DRET / FRET in rt.h: the argument and result registers of each width) ----
 // (written out: tools/build-app.sh finds runtime functions by their IMP lines)
@@ -1046,6 +1183,12 @@ IMP(msvcrt, _wgetcwd) { // (buffer or 0, size)
   else if (ARG(1) <= l) { M32(THREAD(c)->teb + TEB_ERRNO) = 34; RET(0); return; }
   memcpy((void *)GP(b), w, 2 * (l + 1));
   RET(b);
+}
+IMP(msvcrt, _getcwd) { // (buffer or 0, size): the same in UTF-8, as the narrow file functions take names
+  char d[1024]; vfs_cwd(d, sizeof d); u64 l = strlen(d), b = ARG(0); s64 size = (s32)ARG(1);
+  if (!b) b = (uptr)malloc((s64)l + 1 > size ? l + 1 : (u64)size);
+  else if (size <= (s64)l) { M32(THREAD(c)->teb + TEB_ERRNO) = 34; RET(0); return; }
+  memcpy((void *)GP(b), d, l + 1); RET(b);
 }
 IMP(msvcrt, _wgetenv_s) { if (ARG(0)) M64(ARG(0)) = 0; if (ARG(1) && ARG(2)) M16(ARG(1)) = 0; RET(0); }   // (&length, buffer, size, name): no variables are set
 IMP(msvcrt, _wputenv_s) { RET(0); }

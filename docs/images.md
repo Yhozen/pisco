@@ -59,6 +59,14 @@ drive from `tools/serve.mjs`, which serves an image's drive below `<image>/c/`. 
 and the rest of `C:\` (`C:\WINDOWS\win.ini`). What the app writes stays where M5 put it, outside the image:
 `SW_SAVES` in Node, OPFS in the browser (keyed by the image's app, so saves survive a rebuild).
 
+Without an image, both hosts run a compiled app from a folder, `<app.wasm> <exe>`. For a program below its game's root,
+as Unreal Engine's are, `SW_ROOT` names the root ([spec](spec/platforms/windows.md#the-drive); `tests/run.sh belowroot`):
+
+```sh
+SW_ROOT=<game> node web/run-node.mjs out/x/app.wasm <game>/X/Binaries/Win64/X.exe
+SW_ROOT=<game> node tools/run-chrome.mjs out/x/app.wasm <game>/X/Binaries/Win64/X.exe
+```
+
 For a web server, an image is exported to plain files (`node tools/web-export.mjs <out> <image>...`,
 [spec/image.md](spec/image.md#an-image-over-http)): its documents and modules below `images/<app>/<version>/`, its
 drive as `drive.json`, each of its files once below `files/sha256/`, and the page below `play/<version>/`, which runs
@@ -128,9 +136,9 @@ an outside tool, on every machine a release is made for:
   demo of Prey, 471 MB, with 476 MB of memory at most.
 - `cab`: read with the [cab](https://crates.io/crates/cab) crate (stored, MSZIP and LZX), as `cabextract -F`
   gives the named files. Its `from` may be a zip archive (an id Tech pack, `.pk4`), read as the `zip` step reads one,
-  or a WiX Burn bundle (the Visual C++ redistributables since 2012): the files
+  a WiX Burn bundle (the Visual C++ redistributables since 2012) or the 2010 one's setup program: the files
   its Windows Installer packages install, by those names, read from its containers, packages and cabinets
-  ([spec/recipe.md](spec/recipe.md#a-burn-bundles-files); `crates/pisco/src/msi.rs` reads the `.msi`).
+  ([spec/recipe.md](spec/recipe.md#a-burn-bundles-files); `crates/pisco/src/msi.rs` reads the `.msi`, `condition.rs` which packages are for the PC).
 - `copy`: from a folder input (`--input <id>=<folder>`, or the environment variable `<ID>`), into the app's folder
   or below it, where the lifter finds the DLLs beside the exe.
 - `[warmup]`: the image is run in Node until `frames` presents (SW_EXIT_FRAMES), D3DCompile logging each source
@@ -235,6 +243,8 @@ Steam does not install a Windows game on a Mac. There, a game you own can still 
 put it. `pisco` only reads Steam's files: it never starts Steam, never reads your login, and fetches nothing from
 Steam. What it finds is checked as any input is, and the game is built on your computer; nothing of it is sent
 anywhere. `PISCO_STEAM` names Steam's folder when it is not in one of Steam's usual places.
+A game that itself asks Steam at its start needs Steam running and signed in: `pisco run` and `pisco open` then ask the
+Steam client on your computer whether it accepts the game, and pass on its answer. Without a yes the game does not start.
 ([research/steam.md](research/steam.md) has why it works this way, and what a publisher could add.)
 
 ### PISCO on this computer, for a page
@@ -320,7 +330,7 @@ The experimental release (the Bun host, [below](#the-experimental-bun-host)) is 
 
 What `pisco` reads besides its recipe and inputs (the bases, the runtimes' sources, the hosts, the scripts a build
 runs) is a checkout's, or a **kit**'s: the files `packaging/kit.toml` lists, copied from a checkout by
-`pisco kit <folder> [--bin <folder>]`, with `bin/pisco`, `bin/lifter`, `apis/i686` (the 32-bit import libraries'
+`pisco kit <folder> [--bin <folder>]`, with `bin/pisco`, `bin/lifter`, `bin/pisco-steam`, `apis/i686` (the 32-bit import libraries'
 functions, so that no llvm-mingw is needed) and `kit.json` (the version, and the lifter's hash, which every lift
 key holds). A release's archive is one kit. `pisco` uses, in order: `SW_ROOT`; the checkout it is in
 (`target/release/pisco`); the kit it is in (`<kit>/bin/pisco`); the checkout of the current folder;
@@ -581,6 +591,10 @@ files being held in memory, and a build needs the disk for one more copy of them
   pieces. An exported image's files of 1 to 64 MiB could be too if `drive.json` had their pieces' hashes: not done, and
   a game that reads a little out of many such files would gain from it
   ([BioShock's textures](bioshock.md#the-textures-arrive)).
+- **Threads.** A read that waits for the disk or the server holds no lock (`rt/vfs.c`): the app's other threads open,
+  read and write files meanwhile, and several read one file at once. A browser sends one request for a URL at a time,
+  for its cache: the page asks for a folder's files past the cache, so those reads go on together too. An exported
+  image's, which the cache keeps, still go one after another (`tests/run.sh filewaits`).
 - **What it does not change.** A file the app opens to write is copied whole into the app's memory (`rt/vfs.c`'s
   overlay), and so is a file it maps (`CreateFileMapping`): fine for saves and settings, not for a 400 MB pack.
   `tools/web-export.mjs` stores each file once more below `files/sha256/` (it reads them a MiB at a time): exporting
@@ -613,6 +627,8 @@ files being held in memory, and a build needs the disk for one more copy of them
 `tests/run.sh images` (tests/images.sh): hello32, hello64, Doom and Narbacular Drop (one app of each base) built twice
 each with empty caches (the same manifest digests), their shared base layer, a registry-only rebuild, then `pisco run` of the menu-to-level session in
 Node, with the checkpoints `tests/run.sh nd` checks, and the image's registry read by advapi32.
+
+`tests/run.sh bigfile` reads one file of 7.66 GB, around 2 GiB, 4 GiB and its end, in an app run from a folder.
 
 `tests/run.sh bigapp` (tests/bigapp.sh): an app of 3 GiB made on the fly outside the repository (`BIGAPP_MB`), built
 three times (its tree digest; built again with a file changed, the builder's peak memory and disk; unchanged, its

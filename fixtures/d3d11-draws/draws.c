@@ -57,6 +57,11 @@
 // 3. Blending. WebGPU blends into 32-bit float targets only with its feature float32-blendable; Direct3D 11 always.
 //    R32_FLOAT, R16_FLOAT, R32G32_FLOAT and R32G32B32A32_FLOAT targets are cleared to (0.25, 0.5, 0.75, 1) and
 //    (0.5, 0.25, 0.125, 0.5) is added (ONE + ONE): (0.75, 0.75, 0.875, 1.5), as many channels as the format has.
+//    Blend factors (blend_factors, once, before the frames): green times the factor, of 0.2 and then of 0.6 in one pass that
+//    a draw without blending began, and of the same 0.6 in the next pass: 51, 153, 153.
+//    Constants one after another (constants_in_turn, once, before the frames): 4 times a constant buffer is made, a draw
+//    writes its red, it is let go and four frames are shown. One with memory of its own (it may be clamped, so it is in no
+//    slab) comes where the one before was, at the same address: 10, 20, 30, 40, each its own.
 // 4. Another thread. Direct3D 11's objects may be let go on any thread; the immediate context's words are the drawing
 //    thread's. While a second thread makes a buffer and lets go of it, over and over, 2,000 draws each add 1 to a
 //    1 x 1 R16_FLOAT target (ONE + ONE: every sum to 2,048 is exact in 16 bits), each with another pipeline state
@@ -71,21 +76,36 @@
 //    mean, (1.25, 0.625, 1.25). Another is resolved from a target of 4 samples, and a third, which has an unordered
 //    access view only, is cleared through it. Every number is exact in the format.
 // 7. Eleven buffers. A vertex shader reads 11 structured buffers, one more than Chrome's adapters let a stage have: the
-//    one of 72-byte elements goes as a uniform buffer, a copy of its view. Its element e holds 100 + e in its third word
+//    one of 72-byte elements goes through a texture, a copy of its view. Its element e holds 100 + e in its third word
 //    and e in its last; the view is elements 32 to 35 of 40. A target each:
 //    - element 1 of the view: 133 and 33, and 10, the sum of the ten others' ones
 //    - element 4, past the view's end (the buffer has one there): zeros
 //    - element 2^31, whose byte offset is 0 in 32 bits: zeros
 //    - element 1 after UpdateSubresource: 233 and 133, then once more
 //    - element 1 after a copy on the GPU (CopySubresourceRegion): 333 and 233
-//    - a view of 1,000 elements, more than a uniform buffer's 65,536 bytes: skipped, and said with its size
-//    So 3 copies a frame, one for each time the bytes changed.
+//    - element 950 of a view of all 1,000, past its first 65,536 bytes: 1250 and 1150
+//    So 4 copies a frame, one for each time the bytes changed and one of the other view.
+//    - and with no pixel shader, a colour target and a depth buffer bound (a depth pass of meshes whose vertex shader
+//      reads buffers): a case as in 1, the left half K, its depth written. The pipeline's fragment stage is then the
+//      back end's own, with no binding; the vertex shader's buffers are asked of every stage
+//    Then views of another buffer of the same elements, one a target (`rows`): the texture has rows of 65,536 bytes, and
+//    the page copies whole ones straight from the buffer where the view begins at a multiple of 16 bytes.
+//    - 72,000 bytes at byte 0: a row and a part of one
+//    - 72,000 bytes at byte 2,304, a multiple of 16
+//    - 72,000 bytes at byte 72, which is not
+//    - 288 bytes at byte 2,304: less than a row
+//    - 589,824 bytes at byte 0: 9 rows, nothing over
+//    Each is read three times a frame: after UpdateSubresource, after another, after a copy on the GPU. Element e of the
+//    buffer then holds 10000, 20000 or 30000 more than e in its third word, and a half more than that in its last. Read
+//    are the view's first element, its 911th (its two words are in two rows; of the small view the second), its last and
+//    the one after (zeros; the buffer has one there). So 15 copies a frame more.
 // 8. Depth clipping (DepthClipEnable), which a sun's shadow map is drawn without. A red quad covers the left half of a
 //    target cleared to K, at depth -0.5 (before the near plane) or 1.5 (past the far one), over a depth buffer cleared
 //    to 1. Without clipping it is drawn, its depth clamped to 0 or 1. Before the near plane the probe of part 1 follows:
 //    it fails on the left half, whose depth is 0 (red), and with clipping draws all of it (green). Past the far plane,
 //    drawn with the depth test ALWAYS and no probe: red, and with clipping K.
-// --frames N (default 4).
+// --frames N (default 4). `draws.exe bench [<elements> <copies>]` (default 152917 12) prints only the time on the GPU of
+// a frame that so often writes an element of a buffer on the GPU and draws with a view of so many through a texture.
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -285,6 +305,38 @@ static void half_clears(void) {
   }
   ID3D11DeviceContext_OMSetDepthStencilState(ctx, 0, 0);
 }
+static void blend_factors(void) {
+  static const float black[4] = {0, 0, 0, 1}, f[2][4] = {{0.2f, 0.2f, 0.2f, 0.2f}, {0.6f, 0.6f, 0.6f, 0.6f}}; unsigned char b[2][2][4];
+  D3D11_BLEND_DESC d = {0}; d.RenderTarget[0].BlendEnable = TRUE; d.RenderTarget[0].SrcBlend = d.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_BLEND_FACTOR; d.RenderTarget[0].DestBlend = d.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ZERO;
+  d.RenderTarget[0].BlendOp = d.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD; d.RenderTarget[0].RenderTargetWriteMask = 15; ID3D11BlendState *factor; check(ID3D11Device_CreateBlendState(dev, &d, &factor), "CreateBlendState (a factor)");
+  ID3D11Texture2D *t[2]; ID3D11RenderTargetView *rtv[2]; for (int i = 0; i < 2; i++) { t[i] = texture(4, 4, DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_BIND_RENDER_TARGET); rtv[i] = rtv_of(t[i], DXGI_FORMAT_R8G8B8A8_UNORM); ID3D11DeviceContext_ClearRenderTargetView(ctx, rtv[i], black); }
+  viewport_at(0, 0, 4, 4); ID3D11DeviceContext_PSSetShader(ctx, green, 0, 0);
+  ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &rtv[0], 0); ID3D11DeviceContext_OMSetBlendState(ctx, 0, 0, ~0u); draw(Q_RIGHT_LO);   // (a draw that blends with nothing begins the pass)
+  ID3D11DeviceContext_OMSetBlendState(ctx, factor, f[0], ~0u); draw(Q_CASE); ID3D11DeviceContext_OMSetBlendState(ctx, factor, f[1], ~0u); draw(Q_RIGHT_LO);
+  ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &rtv[1], 0); draw(Q_CASE);   // (another pass, the factor as it was)
+  ID3D11DeviceContext_OMSetBlendState(ctx, 0, 0, ~0u);
+  for (int i = 0; i < 2; i++) for (int side = 0; side < 2; side++) read_texel(t[i], side ? 3 : 0, 1, b[i][side], 4);
+  printf("draws: gpu blend factors: 0.2 and 0.6 in one pass: %u, %u; 0.6 in the next: %u, %u\n", b[0][0][1], b[0][1][1], b[1][0][1], b[1][1][1]);
+}
+// b0's first four floats
+static ID3D11PixelShader *ps_constant(void) {
+  Sm4 s; sm4_begin(&s, 0); sm4_dcl_cb(&s, 0, 1); sm4_dcl_output(&s, 0, 15);
+  sm4_op(&s, OP_MOV); sm4_dst(&s, T_OUT, 0, 15); sm4_cb(&s, 0, 0, XYZW); sm4_op(&s, OP_RET); sm4_end(&s);
+  return pixel_shader(&s, 1);
+}
+static void constants_in_turn(ID3D11PixelShader *ps, IDXGISwapChain1 *swap) {
+  enum { TURNS = 4 }; unsigned char b[TURNS][4]; ID3D11Buffer *none = 0;
+  ID3D11Texture2D *t = texture(4, 4, DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_BIND_RENDER_TARGET); ID3D11RenderTargetView *rtv = rtv_of(t, DXGI_FORMAT_R8G8B8A8_UNORM);
+  for (int i = 0; i < TURNS; i++) {
+    float c[4] = {(float)(10 * (i + 1)) / 255, 0, 0, 1}; D3D11_SUBRESOURCE_DATA from = {c, 0, 0}; ID3D11Buffer *cb;
+    D3D11_BUFFER_DESC d = {16, D3D11_USAGE_IMMUTABLE, D3D11_BIND_CONSTANT_BUFFER, 0, D3D11_RESOURCE_MISC_RESOURCE_CLAMP, 0}; check(ID3D11Device_CreateBuffer(dev, &d, &from, &cb), "CreateBuffer (constants in turn)");
+    viewport_at(0, 0, 4, 4); ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &rtv, 0); ID3D11DeviceContext_PSSetShader(ctx, ps, 0, 0); ID3D11DeviceContext_PSSetConstantBuffers(ctx, 0, 1, &cb); draw(Q_ALL);
+    ID3D11DeviceContext_PSSetConstantBuffers(ctx, 0, 1, &none); ID3D11Buffer_Release(cb);
+    for (int f = 0; f < 4; f++) { read_texel(t, 0, 1, b[i], 4); check(IDXGISwapChain1_Present(swap, 1, 0), "Present"); }   // (its memory is free once the GPU has shown two more)
+  }
+  ID3D11DeviceContext_OMSetRenderTargets(ctx, 0, 0, 0);
+  printf("draws: gpu constants in turn:"); for (int i = 0; i < TURNS; i++) printf(" %u", b[i][0]); printf("\n");
+}
 static void five_targets(ID3D11PixelShader *ps) {
   ID3D11Texture2D *t[5]; ID3D11RenderTargetView *rtv[5]; static const float none[4] = {0};
   for (int i = 0; i < 5; i++) { t[i] = texture(4, 4, DXGI_FORMAT_R16G16B16A16_FLOAT, D3D11_BIND_RENDER_TARGET); rtv[i] = rtv_of(t[i], DXGI_FORMAT_R16G16B16A16_FLOAT); ID3D11DeviceContext_ClearRenderTargetView(ctx, rtv[i], none); }
@@ -315,6 +367,45 @@ static void cleared_then_read(ID3D11PixelShader *load) {
 #undef CLEAR_LAYER
 }
 
+// 7.'s vertex shader with element e of the view bound, into the target's texel x
+static ID3D11Buffer *pull_cb;
+static void pull(UINT x, UINT e) {
+  const UINT at[4] = {e, 0, 0, 0}; ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)pull_cb, 0, 0, at, 0, 0);
+  viewport_at((float)x, 0, 1, 1); draw(Q_ALL);
+}
+enum { WORDS = 18 };
+static ID3D11Buffer *elements_of(UINT n, const void *data) {
+  D3D11_BUFFER_DESC b = {4 * WORDS * n, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, 4 * WORDS}; D3D11_SUBRESOURCE_DATA from = {data, 0, 0};
+  ID3D11Buffer *made; check(ID3D11Device_CreateBuffer(dev, &b, data ? &from : 0, &made), "CreateBuffer (72-byte elements)"); return made;
+}
+static ID3D11ShaderResourceView *view_of(ID3D11Buffer *b, UINT first, UINT n) {
+  D3D11_SHADER_RESOURCE_VIEW_DESC d = {0}; d.ViewDimension = D3D11_SRV_DIMENSION_BUFFER; d.Buffer.FirstElement = first; d.Buffer.NumElements = n;
+  ID3D11ShaderResourceView *v; check(ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)b, &d, &v), "CreateShaderResourceView (72-byte elements)"); return v;
+}
+static int by_size(const void *a, const void *b) { const double d = *(const double *)a - *(const double *)b; return (d > 0) - (d < 0); }
+// (7.'s shaders and its ten other buffers are bound. What the page copies for the draws is between their passes, so
+// between the two timestamps: the first pass is before the first of them)
+static void bench(UINT n, UINT copies) {
+  enum { FRAMES = 60 }; static double ms[FRAMES]; static const float grey[4] = {0.5f, 0.5f, 0.5f, 0.5f}, one[WORDS];
+  ID3D11Buffer *all = elements_of(n, 0), *element = elements_of(1, one); ID3D11ShaderResourceView *v = view_of(all, 0, n);
+  ID3D11Texture2D *t = texture(64, 1, DXGI_FORMAT_R32G32B32A32_FLOAT, D3D11_BIND_RENDER_TARGET); ID3D11RenderTargetView *rtv = rtv_of(t, DXGI_FORMAT_R32G32B32A32_FLOAT);
+  const D3D11_QUERY_DESC td = {D3D11_QUERY_TIMESTAMP, 0}, dd = {D3D11_QUERY_TIMESTAMP_DISJOINT, 0}; ID3D11Query *t0, *t1, *dis;
+  check(ID3D11Device_CreateQuery(dev, &td, &t0), "CreateQuery"); check(ID3D11Device_CreateQuery(dev, &td, &t1), "CreateQuery"); check(ID3D11Device_CreateQuery(dev, &dd, &dis), "CreateQuery");
+  ID3D11DeviceContext_VSSetShaderResources(ctx, 0, 1, &v); ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &rtv, 0);
+  for (int r = 0; r < 2 * FRAMES; r++) {   // (the first half: until the host has its pipeline)
+    ID3D11DeviceContext_Begin(ctx, (ID3D11Asynchronous *)dis); ID3D11DeviceContext_ClearRenderTargetView(ctx, rtv, grey); pull(0, 0); ID3D11DeviceContext_End(ctx, (ID3D11Asynchronous *)t0);
+    for (UINT k = 0; k < copies; k++) { ID3D11DeviceContext_CopySubresourceRegion(ctx, (ID3D11Resource *)all, 0, 4 * WORDS * k, 0, 0, (ID3D11Resource *)element, 0, 0); pull(k % 64, k); }
+    ID3D11DeviceContext_End(ctx, (ID3D11Asynchronous *)t1); ID3D11DeviceContext_End(ctx, (ID3D11Asynchronous *)dis);
+    UINT64 a = 0, b = 0; D3D11_QUERY_DATA_TIMESTAMP_DISJOINT j = {1, 0};
+    while (ID3D11DeviceContext_GetData(ctx, (ID3D11Asynchronous *)dis, &j, sizeof j, 0) == S_FALSE) Sleep(1);
+    while (ID3D11DeviceContext_GetData(ctx, (ID3D11Asynchronous *)t0, &a, sizeof a, 0) == S_FALSE) Sleep(1);
+    while (ID3D11DeviceContext_GetData(ctx, (ID3D11Asynchronous *)t1, &b, sizeof b, 0) == S_FALSE) Sleep(1);
+    ms[r % FRAMES] = (double)(b - a) * 1000 / (double)j.Frequency;
+  }
+  qsort(ms, FRAMES, sizeof *ms, by_size);
+  printf("draws: bench: %u times a frame an element written and a view of %u bytes read through a texture: %.2f ms a frame on the GPU (the median of %d; %.2f to %.2f)\n", copies, 4 * WORDS * n, ms[FRAMES / 2], FRAMES, ms[0], ms[FRAMES - 1]);
+}
+
 int main(int argc, char **argv) {
   int frames = 4;
   for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "--frames") && i + 1 < argc) frames = atoi(argv[i + 1]);
@@ -336,6 +427,10 @@ int main(int argc, char **argv) {
   ID3D11Texture2D *back; ID3D11RenderTargetView *back_rtv;
   check(IDXGISwapChain1_GetBuffer(swap, 0, &IID_ID3D11Texture2D, (void **)&back), "GetBuffer");
   check(ID3D11Device_CreateRenderTargetView(dev, (ID3D11Resource *)back, 0, &back_rtv), "CreateRenderTargetView (the back buffer)");
+  if (argc > 1 && !strcmp(argv[1], "--leave")) {   // two frames, and the process ends at once: both are shown where there is a GPU, and it ends where there is none
+    static const float red[4] = {1, 0, 0, 1}; for (int i = 0; i < 2; i++) { ID3D11DeviceContext_ClearRenderTargetView(ctx, back_rtv, red); check(IDXGISwapChain1_Present(swap, 0, 0), "Present"); }
+    printf("draws: left after 2 frames\n"); fflush(stdout); ExitProcess(0);
+  }
 
   // ---- what every part draws with ----
   ID3D11VertexShader *vs = make_vs(); ID3D11InputLayout *layout;
@@ -401,7 +496,7 @@ int main(int argc, char **argv) {
   enum { QUERIES = 6 };
   static const struct { unsigned op; float u; int linear; float want; } query[QUERIES] = {
     {OP_SAMPLE_C, 0.25f, 0, 0}, {OP_SAMPLE_C, 0.75f, 0, 1}, {OP_SAMPLE_C, 0.5f, 1, 0.5f}, {OP_SAMPLE_C, 0.375f, 1, 0.25f}, {OP_SAMPLE_C_LZ, 0.5f, 1, 0.5f}, {OP_SAMPLE, 0.75f, 0, 0.75f}};
-  ID3D11PixelShader *query_ps[QUERIES], *load_ps = ps_load();
+  ID3D11PixelShader *query_ps[QUERIES], *load_ps = ps_load(); ID3D11PixelShader *constant_ps = ps_constant();
   for (int q = 0; q < QUERIES; q++) query_ps[q] = ps_sample(query[q].op, query[q].u);
   // the answers: a query a texel, a map a row
   ID3D11Texture2D *answers = texture(QUERIES, MAPS, DXGI_FORMAT_R32_FLOAT, D3D11_BIND_RENDER_TARGET); ID3D11RenderTargetView *answers_rtv = rtv_of(answers, DXGI_FORMAT_R32_FLOAT);
@@ -434,14 +529,14 @@ int main(int argc, char **argv) {
   ID3D11Texture2D *summed = texture(1, 1, DXGI_FORMAT_R16_FLOAT, D3D11_BIND_RENDER_TARGET); ID3D11RenderTargetView *summed_rtv = rtv_of(summed, DXGI_FORMAT_R16_FLOAT);
   ID3D11PixelShader *ones[2] = {ps_colour(1, 1, 1, 1), ps_colour(1, 1, 1, 1)};
   // ---- 6. eleven buffers: 1 x 1 targets ----
-  enum { PULLS = 7, ELEMENTS = 1000, WORDS = 18 };
-  static const char *const pull_name[PULLS] = {"element 1", "past the view's end", "an offset past 32 bits", "written by the CPU", "drawn once more", "written by the GPU", "a view too large"};
-  static const UINT pull_at[PULLS] = {1, 4, 0x80000000u, 1, 1, 1, 1};
+  enum { PULLS = 7, ELEMENTS = 1000 };
+  static const char *const pull_name[PULLS] = {"element 1", "past the view's end", "an offset past 32 bits", "written by the CPU", "drawn once more", "written by the GPU", "past 65,536 bytes"};
+  static const UINT pull_at[PULLS] = {1, 4, 0x80000000u, 1, 1, 1, 950};
   static float hair[3][ELEMENTS][WORDS];
   for (int v = 0; v < 3; v++) for (int e = 0; e < ELEMENTS; e++) for (int w = 0; w < WORDS; w++) hair[v][e][w] = w == 2 ? 100.0f * (v + 1) + e : w == 17 ? 100.0f * v + e : 7;
   ID3D11VertexShader *pull_vs; check(ID3D11Device_CreateVertexShader(dev, pull_vs_code, sizeof pull_vs_code, 0, &pull_vs), "CreateVertexShader (pull)");
   ID3D11PixelShader *pull_ps; check(ID3D11Device_CreatePixelShader(dev, pull_ps_code, sizeof pull_ps_code, 0, &pull_ps), "CreatePixelShader (pull)");
-  ID3D11Buffer *hair_buf, *hair_from, *ones_buf, *pull_cb; ID3D11ShaderResourceView *hair_srv, *hair_all, *ones_srv;
+  ID3D11Buffer *hair_buf, *hair_from, *ones_buf; ID3D11ShaderResourceView *hair_srv, *hair_all, *ones_srv;
   { static const float one = 1; D3D11_BUFFER_DESC b = {sizeof hair[0], D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0, D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, 4 * WORDS}; D3D11_SUBRESOURCE_DATA from = {hair[2], 0, 0};
     check(ID3D11Device_CreateBuffer(dev, &b, 0, &hair_buf), "CreateBuffer (72-byte elements)"); check(ID3D11Device_CreateBuffer(dev, &b, &from, &hair_from), "CreateBuffer (72-byte elements)");
     b.ByteWidth = b.StructureByteStride = 4; from.pSysMem = &one; check(ID3D11Device_CreateBuffer(dev, &b, &from, &ones_buf), "CreateBuffer (a one)");
@@ -450,8 +545,17 @@ int main(int argc, char **argv) {
     check(ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)hair_buf, &d, &hair_srv), "CreateShaderResourceView (4 elements)");
     d.Buffer.FirstElement = 0; d.Buffer.NumElements = ELEMENTS; check(ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)hair_buf, &d, &hair_all), "CreateShaderResourceView (all)");
     d.Buffer.NumElements = 1; check(ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)ones_buf, &d, &ones_srv), "CreateShaderResourceView (a one)"); }
+  ID3D11Texture2D *bare = texture(4, 4, DXGI_FORMAT_R8G8B8A8_UNORM, D3D11_BIND_RENDER_TARGET); ID3D11RenderTargetView *bare_rtv = rtv_of(bare, DXGI_FORMAT_R8G8B8A8_UNORM);   // (drawn into with no pixel shader)
   ID3D11Texture2D *pulled[PULLS]; ID3D11RenderTargetView *pulled_rtv[PULLS];
   for (int p = 0; p < PULLS; p++) { pulled[p] = texture(1, 1, DXGI_FORMAT_R32G32B32A32_FLOAT, D3D11_BIND_RENDER_TARGET); pulled_rtv[p] = rtv_of(pulled[p], DXGI_FORMAT_R32G32B32A32_FLOAT); }
+  // ... and views of whole rows and parts of them: targets of a texel for each of 4 elements after each of 3 writes
+  enum { ROWS = 5, READS = 4, WRITES = 3, MORE = 8200 };
+  static const struct { UINT first, n, at[READS]; } rows[ROWS] = {{0, 1000, {0, 910, 999, 1000}}, {32, 1000, {0, 910, 999, 1000}}, {1, 1000, {0, 910, 999, 1000}}, {32, 4, {0, 1, 3, 4}}, {0, 8192, {0, 910, 8191, 8192}}};
+  static float many[WRITES][MORE][WORDS];
+  for (int v = 0; v < WRITES; v++) for (int e = 0; e < MORE; e++) for (int w = 0; w < WORDS; w++) many[v][e][w] = w == 2 ? 10000.0f * (v + 1) + e : w == 17 ? 10000.0f * (v + 1) + e + 0.5f : 7;
+  ID3D11Buffer *rows_buf = elements_of(MORE, 0), *rows_from = elements_of(MORE, many[2]);
+  ID3D11ShaderResourceView *rows_srv[ROWS]; ID3D11Texture2D *rows_read[ROWS]; ID3D11RenderTargetView *rows_rtv[ROWS];
+  for (int i = 0; i < ROWS; i++) { rows_srv[i] = view_of(rows_buf, rows[i].first, rows[i].n); rows_read[i] = texture(READS * WRITES, 1, DXGI_FORMAT_R32G32B32A32_FLOAT, D3D11_BIND_RENDER_TARGET); rows_rtv[i] = rtv_of(rows_read[i], DXGI_FORMAT_R32G32B32A32_FLOAT); }
 
   // ---- depth clipping: 4 x 4 targets, clipping off or on, before the near plane or past the far one ----
   static const char *const plane_name[4] = {"before the near plane, clipping off", "before the near plane, clipping on", "past the far plane, clipping off", "past the far plane, clipping on"};
@@ -468,7 +572,12 @@ int main(int argc, char **argv) {
   static const float black[4] = {0, 0, 0, 1}; UINT stride = 20, zero = 0; ID3D11ShaderResourceView *no_srv = 0;
   ID3D11DeviceContext_IASetInputLayout(ctx, layout); ID3D11DeviceContext_IASetPrimitiveTopology(ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
   ID3D11DeviceContext_IASetVertexBuffers(ctx, 0, 1, &vb, &stride, &zero); ID3D11DeviceContext_VSSetShader(ctx, vs, 0, 0);
-  half_clears(); cleared_then_read(load_ps); five_targets(ps_five);
+  if (argc > 1 && !strcmp(argv[1], "bench")) {
+    ID3D11DeviceContext_VSSetShader(ctx, pull_vs, 0, 0); ID3D11DeviceContext_PSSetShader(ctx, pull_ps, 0, 0); ID3D11DeviceContext_VSSetConstantBuffers(ctx, 0, 1, &pull_cb);
+    for (UINT t = 1; t <= 10; t++) ID3D11DeviceContext_VSSetShaderResources(ctx, t, 1, &ones_srv);
+    bench(argc > 2 ? (UINT)atoi(argv[2]) : 152917, argc > 3 ? (UINT)atoi(argv[3]) : 12); fflush(stdout); return 0;
+  }
+  half_clears(); blend_factors(); constants_in_turn(constant_ps, swap); cleared_then_read(load_ps); five_targets(ps_five);
   for (int f = 0; f < frames; f++) {
     pump();
     int last = f + 1 == frames;   // (the frames before write the maps' two texels the other way round)
@@ -545,7 +654,24 @@ int main(int argc, char **argv) {
       ID3D11DeviceContext_VSSetShaderResources(ctx, 0, 1, p == 6 ? &hair_all : &hair_srv);
       ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &pulled_rtv[p], 0); ID3D11DeviceContext_ClearRenderTargetView(ctx, pulled_rtv[p], grey); draw(Q_ALL);
     }
+    for (int i = 0; i < ROWS; i++) ID3D11DeviceContext_ClearRenderTargetView(ctx, rows_rtv[i], k);
+    for (UINT v = 0; v < WRITES; v++) {
+      if (v < 2) ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)rows_buf, 0, 0, many[v], 0, 0);
+      else ID3D11DeviceContext_CopySubresourceRegion(ctx, (ID3D11Resource *)rows_buf, 0, 0, 0, 0, (ID3D11Resource *)rows_from, 0, 0);
+      for (int i = 0; i < ROWS; i++) {
+        ID3D11DeviceContext_VSSetShaderResources(ctx, 0, 1, &rows_srv[i]); ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &rows_rtv[i], 0);
+        for (UINT e = 0; e < READS; e++) pull(READS * v + e, rows[i].at[e]);
+      }
+    }
+    // ... and the same vertex shader, its buffers bound, with no pixel shader and a target bound (a game's depth pass
+    // of meshes whose vertices are read from buffers): the left half's depth is written, the target left as cleared
+    viewport_at(0, 0, 4, 4); ID3D11DeviceContext_VSSetShaderResources(ctx, 0, 1, &hair_srv);
+    ID3D11DeviceContext_ClearRenderTargetView(ctx, bare_rtv, k); ID3D11DeviceContext_ClearDepthStencilView(ctx, depth4, D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1, 0);
+    ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &bare_rtv, depth4); ID3D11DeviceContext_OMSetDepthStencilState(ctx, 0, 0);
+    ID3D11DeviceContext_PSSetShader(ctx, 0, 0, 0); draw(Q_CASE);
     for (UINT t = 0; t <= 10; t++) ID3D11DeviceContext_VSSetShaderResources(ctx, t, 1, &no_srv);
+    // (the probe, behind it: green where no depth was written)
+    ID3D11DeviceContext_VSSetShader(ctx, vs, 0, 0); ID3D11DeviceContext_PSSetShader(ctx, green, 0, 0); draw(Q_PROBE);
     // 8. depth clipping (part 7 left its own vertex shader)
     viewport_at(0, 0, 4, 4); ID3D11DeviceContext_VSSetShader(ctx, vs, 0, 0);
     for (int i = 0; i < 4; i++) {
@@ -594,6 +720,13 @@ int main(int argc, char **argv) {
   printf("draws: gpu R11G11B10_FLOAT: cleared through an unordered access view: %s\n", r11(r11_uav, 0, 3, 1));
   { unsigned short h = 0; read_texel(summed, 0, 0, &h, 2); printf("draws: gpu %d draws while another thread lets go of buffers: %.1f\n", THREAD_DRAWS, half(h)); }
   for (int p = 0; p < PULLS; p++) { float v[4]; read_texel(pulled[p], 0, 0, v, 16); printf("draws: gpu eleven buffers: %s: %.1f %.1f %.1f %.1f\n", pull_name[p], v[0], v[1], v[2], v[3]); }
+  for (int i = 0; i < ROWS; i++) {
+    printf("draws: gpu a view of %u bytes at byte %u:", 4 * WORDS * rows[i].n, 4 * WORDS * rows[i].first);
+    for (UINT x = 0; x < READS * WRITES; x++) { float v[4]; read_texel(rows_read[i], x, 0, v, 16); printf("%s %.1f %.1f", x == 0 ? "" : x % READS ? "," : ";", v[0], v[1]); }
+    printf("\n");
+  }
+  { unsigned char b[2][4]; for (int side = 0; side < 2; side++) read_texel(bare, side ? 3 : 0, 1, b[side], 4);
+    printf("draws: gpu eleven buffers: no pixel shader, a target bound: %u %u %u %u, %u %u %u %u\n", b[0][0], b[0][1], b[0][2], b[0][3], b[1][0], b[1][1], b[1][2], b[1][3]); }
   for (int i = 0; i < 4; i++) {
     unsigned char b[2][4]; for (int side = 0; side < 2; side++) read_texel(plane[i], side ? 3 : 0, 1, b[side], 4);
     printf("draws: gpu a quad %s: %u %u %u %u, %u %u %u %u\n", plane_name[i], b[0][0], b[0][1], b[0][2], b[0][3], b[1][0], b[1][1], b[1][2], b[1][3]);

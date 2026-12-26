@@ -24,6 +24,9 @@ void rt_gpu_present(u32 resource, u64 token, u32 interval);
 void rt_gpu_present_every(u32 resource, u64 token, u32 interval, u32 period);
 // returns once the back end has consumed every record and written what they ask of guest memory (nothing if the ring was never opened)
 void rt_gpu_drain(void);
+// the same for what is in the ring now, when the process ends: it gives up after 10 s where no back end has begun (a page
+// without WebGPU), and after 60 s in which one that has got no further (it may have stopped)
+void rt_gpu_finish(void);
 u32 rt_gpu_settled(void);                   // the position in the ring up to which it has (GPU_H_SETTLED)
 int rt_gpu_settled_past(u32 at);            // ... is at or past `at`, a position the head had
 void rt_gpu_wait_settled(u32 at);           // returns once it is

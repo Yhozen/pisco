@@ -24,6 +24,15 @@ GDK's console build, whose kernel is a Windows one).
 - An app is told its folder is `C:\title`, its current directory at the start, and `..` goes no higher from there: a
   relative name that climbs out of the folder is in it. A relative name and what `GetFullPathName` makes of it are the
   same file. A name that starts with a separator is not: it is opened in the app's folder, and its whole form is on C:.
+- **From a folder, without an image** (a host's own option, for a program under work): the folder of the exe is the
+  app's folder. When the exe lies below its game's root (`G1R\Binaries\Win64\x.exe`) and reads the folders beside its
+  own, a host is told the root (`SW_ROOT` in Node and `tools/run-chrome.mjs`, `&root=` for the page). The root is then
+  `C:\Game`, or what `SW_EXE` (the exe's path on `C:`) leaves of itself above the exe's place; `C:\WINDOWS` is the
+  root's `WINDOWS`, if it has one, and `C:` holds nothing else. The app's folder, its module's path and what is kept
+  are an image's whose `run.exe` is that path. One thing is not: the current directory at the start is the exe's
+  folder by its own name (`SW_CWD`), as Windows starts a program, so `..` climbs from there. An app of an image that
+  climbs before it calls `SetCurrentDirectory`, or that is started in another folder than its exe's, says it in its
+  recipe (`run.cwd`), and the host sets `SW_CWD` to it.
 - What the app writes is kept by the host, apart from the image, keyed by the app's `name`: [What is kept](#what-is-kept).
 
 ## What is kept
@@ -34,6 +43,7 @@ for the next run, for an app of `base/windows-x86` or `base/windows-x64`:
 | Where | What is kept |
 |---|---|
 | the app's folder | the files the app made or changed there |
+| the folder the app is started in | the same, when the recipe names one (`run.cwd`; without an image, `SW_CWD`) and it is not a drive's root: a game whose exe lies in `bin\` may keep its saves beside it. The files of the image there that the app rewrites are kept as well, whole, large ones too, as in the app's folder. A folder the app moves to later (`SetCurrentDirectory`) is not kept for that |
 | the user's folders | the files the app made or changed below `C:\Documents and Settings\` (`base/windows-x86`: the profile `player`, and `All Users`), below `C:\Users\` and below `C:\ProgramData\` (`base/windows-x64`). The shell's folders (`SHGetFolderPath`, `SHGetKnownFolderPath`: application data, local application data, documents, the desktop, saved games, the common application data) and the profile the environment names (`USERPROFILE`) are all there, so a game's saves and settings are kept wherever among them it puts them |
 | `S:\` | every file |
 
@@ -83,6 +93,19 @@ same registry.
 Latin-1, though Windows changes those. The C runtime's `_mbspbrk` goes byte by byte: the ANSI
 code page is 1252 in `base/windows-x86` and 65001 (UTF-8) in the 64-bit bases, and the C runtime takes no byte of
 either for the first of two.
+
+`base/windows-x64` has one locale, US English, for the user and the system (`GetUserPreferredUILanguages`,
+`LCIDToLocaleName`, `LocaleNameToLCID`), and the invariant one. Any other name or id is one it does not know
+(`ERROR_INVALID_PARAMETER`), though Windows knows it.
+
+A file the C runtime opens is in text mode unless its mode has `b` (`fopen`), its flags have `_O_BINARY` (`_open`), or
+`_fmode` says binary (`_set_fmode`, `__p__fmode`) and neither says text. In text mode a line feed is written as CR LF,
+CR LF is read as a line feed, and Ctrl-Z (0x1A) read is the end of the file; positions are the file's. The mode belongs
+to the descriptor: a stream, `_read` and `_write` on it share it, `_dup` and `_dup2` copy it, `_fdopen` keeps it, and
+`_setmode` changes it and returns the one before. The host's standard streams are never translated, whatever `_setmode`
+says. UTF-8 (`_O_U8TEXT`, `ccs=UTF-8`) is text mode like any other; UTF-16 (`_O_U16TEXT`, `_O_WTEXT`, `ccs=UTF-16LE`,
+`ccs=UNICODE`) is read and written as it is, without translation. A byte order mark is neither written nor looked for,
+and no encoding is converted. A Ctrl-Z at the end of a file opened to append (`a+`) is not taken away.
 
 ## The registry
 
@@ -135,7 +158,8 @@ modelled.
 ## The network
 
 There is none. In `base/windows-x64`: WinINet has no connection and resolves no name, WinHTTP has no proxy, no other
-computer's name is found, there is no network adapter (`GetAdaptersInfo`), and the Network List Manager (COM's class
+computer's name is found, there is no network adapter (`GetAdaptersInfo` and `GetAdaptersAddresses` say
+`ERROR_NO_DATA`), a ping reaches nothing (`IcmpSendEcho`: `ERROR_NETWORK_UNREACHABLE`), and the Network List Manager (COM's class
 `dcb00c01-570f-4a9b-8d69-199fdba5723b`, `INetworkListManager`) is there, as since Windows Vista, and says that the
 computer is connected to no network and not to the internet. Those answers are successes, as on Windows without a
 connection: an app may take one that fails for "connected".
@@ -143,17 +167,63 @@ connection: an app may take one that fails for "connected".
 - Not answered of the Network List Manager: its lists of networks and connections, the simulated profile's two methods
   and `IDispatch`'s four (a call by name). They are `E_NOTIMPL`. It has no connection points, so it tells of no
   change, and no `INetworkCostManager`: `E_NOINTERFACE`, which `SW_TRACE` shows with the interface's id.
-- A network call the base does not have (WinINet's `InternetAttemptConnect`, `GetAdaptersAddresses`) is a stub like any
+- A socket's event (`WSACreateEvent` and its kin) is an event object of the system, reset by hand:
+  `WaitForMultipleObjects` takes it too. `WSAEventSelect` makes the socket one that does not block. Of the network
+  events only `FD_WRITE` of a datagram socket ever happens, at once: what it sends goes nowhere.
+- crypt32's certificate stores open and are empty, the system's too: no certificate is found (`CRYPT_E_NOT_FOUND`).
+- A network call the base does not have (WinINet's `InternetAttemptConnect`) is a stub like any
   other: it is said in the log, `SW_STRICT` stops there, and else its 0 can read as a success.
 - `base/windows-x86` is Windows XP, which has no Network List Manager: the class is not registered.
 
 A COM class a base does not have is `REGDB_E_CLASSNOTREG`. `base/windows-x64` says it in the log once for each class,
 by its whole id; `SW_TRACE` shows each later time with the count.
 
+## GOG Galaxy
+
+The library `galaxy` of `base/windows-x64` answers for `galaxy64.dll` as GOG's SDK does on a PC without the Galaxy client:
+nobody is signed in, a sign-in fails, and what needs a user is refused. It says nothing about ownership.
+
+- An app finds the DLL by its import table or by `LoadLibrary`, with any path. Without the library, or for another name
+  (`galaxy64_x.dll`), `LoadLibrary` fails with error 126.
+- The methods' places in the SDK's interfaces changed between its versions. The library takes them from the file version of
+  the app's own `Galaxy64.dll`: the first one `LoadLibrary` was given a path to, else the one beside the exe. It reads
+  nothing else of that file. Versions 1.150 and 1.152.10 are known, and a later one is taken to be as 1.152.10; without a
+  file, or without a version in it, it is 1.152.10. Another version stops the run at `Init`, with its number.
+
+## Steam
+
+The library `steam` of `base/windows-x86` answers for `steam_api.dll`, for a game that will not start without it
+([recipe.md](../recipe.md#a-game-that-asks-steam)).
+
+- `SteamInternal_SteamAPI_Init` (what the headers' `SteamAPI_Init` calls) asks the host ([host.md](../host.md#steam)).
+  With the Steam client's yes it returns 0, and otherwise 1 with a text that says so. An older DLL's own `SteamAPI_Init`
+  asks the same question, and returns true or false. After a no the game does what it does where Steam did not accept
+  it. A `steam_appid.txt` beside the game is not read.
+- `SteamAPI_RestartAppIfNecessary` asks the host too, about the image's app and not the one the game gives. It returns
+  false (no need to) only with a yes, and starts nothing.
+- After a yes it is as offline. `ISteamUser::BLoggedOn` is false and the user's id is 0. Achievements and statistics,
+  Steam's cloud, the overlay and its screenshots do nothing, and each call says it failed. No Workshop item is asked for,
+  and no crash is reported. No packet comes or goes. A lobby or a leaderboard asked for is a call that failed.
+- An older DLL has a function for each interface (`SteamUser()` and its like), which gives NULL before a yes. Which version
+  it gives, only that DLL knows. So the game's own `steam_api.dll` must stay beside the exe in the image: its bytes are
+  read for the one name of a version (`SteamUser017`), and nothing else of it is used. No such file, no name in it, or two
+  names stops the run.
+- Each version of an interface has its own table, with the methods the games so far call. Another version, or another
+  method, stops the run with its name.
+
+| Game | SDK | Interfaces |
+|---|---|---|
+| Shadow Warrior Classic Redux | 1.62 | `SteamUser023`, `SteamFriends017`, `STEAMUSERSTATS_INTERFACE_VERSION013`, `STEAMREMOTESTORAGE_INTERFACE_VERSION016`, `STEAMUGC_INTERFACE_VERSION020`, `SteamUtils010` |
+| Duke Nukem 3D: Megaton Edition | of 2014 | `SteamUser017`, `SteamFriends014`, `STEAMUSERSTATS_INTERFACE_VERSION011`, `STEAMREMOTESTORAGE_INTERFACE_VERSION012`, `STEAMUGC_INTERFACE_VERSION002`, `SteamUtils007`, `SteamNetworking005`, `SteamMatchMaking009` |
+| Volgarr the Viking | of 2015 | `SteamUser018`, `SteamFriends015`, `STEAMUSERSTATS_INTERFACE_VERSION011`, `STEAMSCREENSHOTS_INTERFACE_VERSION002` |
+
+`base/windows-x64` has no such library.
+
 ## Random numbers
 
 An app's random numbers come from one generator of the base, never from the host: the C runtime's `rand_s`, and
-advapi32's `RtlGenRandom` (`SystemFunction036`) and `CryptGenRandom`, in both Windows bases. It answers `SW_RANDOM`'s
+advapi32's `RtlGenRandom` (`SystemFunction036`) and `CryptGenRandom`, in both Windows bases, and in
+`base/windows-x64` bcrypt's `BCryptGenRandom`. It answers `SW_RANDOM`'s
 values first (a session's `random`), then those of a generator seeded by `SW_SEED` (default 1). So a run can be
 repeated, and set against Wine's. They are repeatable by design and not for secrets: a key, a token or an id an app
 makes from them is the same in each run with the same seed. The functions answer as Windows does otherwise: `TRUE`,
@@ -168,9 +238,39 @@ number and the mask), `GetProcessAffinityMask`, `SetThreadAffinityMask` (the mas
 processors is refused) and `GetActiveProcessorCount` say it. The number changes what the app is told and nothing of
 how it runs: each thread of the app is a thread of the host, on whatever processor the host gives it.
 
+A recipe's `[quirks] one_processor = true` changes how a 32-bit app runs too: its threads take turns, as on one
+processor. A thread gives up its turn while it is in a call of the system, a wait or any other, and nowhere else. While
+others wait it takes the turn back until it has had it for a millisecond, and then the one that waited longest has it.
+So an app's own lock made of a plain read and a plain write holds, which on one processor fails about never and on
+several now and then. A thread that waits for another in a loop with no call in it would wait for ever.
+`tests/run.sh oneprocessor` checks it.
+
+`GetLogicalProcessorInformationEx` and `GetLogicalProcessorInformation` say what the processors are to each other: each
+is a core of its own, all are one package, one NUMA node and one group, and the caches are those of the processor
+`CPUID` names (32 KiB of data, 32 KiB of instructions and 256 KiB for each core, 12 MiB for all). A buffer too small, or
+none, fails with `ERROR_INSUFFICIENT_BUFFER` and the size it takes; a kind a later Windows added fails with
+`ERROR_INVALID_PARAMETER`. A program that counts its cores this way counts the recipe's.
+
 An app made for several processors may not work on one. BioShock Remastered starts its four task threads only when
 it is told of more than one, hands a task to them all the same when its first level starts, and waits for that task
 for ever: its recipe says four.
+
+## Order between threads
+
+On an x86 processor every thread sees another's stores in their order, and no load takes effect before an earlier one.
+Compilers count on it: `flag.store(1, std::memory_order_release)` is a plain `mov`. The hosts' processors may be ARM ones,
+which keep no such order for plain loads and stores. What an app gets:
+
+- An instruction with a `lock` prefix and an `xchg` with memory are atomic and in order with all others. So is what the
+  system does for threads: events, critical sections, slim locks, `Interlocked` lists.
+- **A 64-bit program or DLL that lists its ordered instructions** has them in order: a load that is listed takes effect before
+  what follows it, a store after what comes before it. Visual C++ writes the list for `volatile` and `std::atomic`
+  accesses into x64 images by default since Visual Studio 2019 16.10 (`/volatileMetadata`): the load configuration's
+  `VolatileMetadataPointer`. The build says how many it found.
+- **Any other plain load or store** has no order to rely on: a 32-bit program's, one built earlier or by another compiler, and code of a
+  listed program that its list does not cover. Such a program may, rarely, see a flag before the data it stands for.
+
+`tests/run.sh order` checks a list of our own.
 
 ## Waits
 
@@ -185,6 +285,8 @@ mutexes and threads' ends, for `WaitForSingleObject` and for `WaitForMultipleObj
 - A wait for all of several objects takes none of them until it can take them all. Here it ends too when the last
   one is set and reset at once; on Windows Server 2025 it did so 1 or 2 times of 10, so no program can count on it.
 - A wait whose time limit ends as the signal comes either has the signal or leaves it for the next wait.
+- A wait holds what it waits for: when another thread closes the handle meanwhile, the wait goes on. Only a completion
+  port's last handle ends the waits on it.
 - Of several threads that wait, the one that began first is taken first. Windows promises no order. A completion port is
   the exception ([below](#completion-ports)).
 
@@ -203,11 +305,17 @@ prints the same on Windows (`.github/workflows/waits-windows.yml`).
 `GetQueuedCompletionStatus` and `GetQueuedCompletionStatusEx`):
 
 - **Files.** Reads and writes end before their call returns, and the packet of one that succeeds is in the port by
-  then. A call that fails at once (a read at the end of the file, with an `OVERLAPPED`) posts none, nor does one whose event's
-  handle has its low bit set. After `SetFileCompletionNotificationModes` with `FILE_SKIP_COMPLETION_PORT_ON_SUCCESS`
-  a file posts none at all, since every call that succeeds has ended when it returns.
+  then. In the `OVERLAPPED` the status is written last, after the bytes, and nothing of it is read or written after
+  that: a thread that reads the status in a loop may free it as soon as the call has ended. The event is the one its
+  handle named when the call began, though the handle is closed meanwhile and given to another event. A call that
+  fails at once (a read at the end of the file, with an `OVERLAPPED`) posts none, nor does one whose event's handle
+  has its low bit set. After `SetFileCompletionNotificationModes` with `FILE_SKIP_COMPLETION_PORT_ON_SUCCESS` a file
+  posts none at all, since every call that succeeds has ended when it returns.
 - **What can be given to a port:** a file or a named pipe opened with `FILE_FLAG_OVERLAPPED`, once, and a socket. Pipes
   and sockets post nothing: no one is at the other end.
+- **Cancelling.** `CancelIoEx` finds nothing to cancel of a file (`ERROR_NOT_FOUND`): it has ended. A pipe's pending
+  `ConnectNamedPipe` ends when its `OVERLAPPED` is named: its event is set, and `GetOverlappedResult` says
+  `ERROR_OPERATION_ABORTED`.
 - **Order.** Packets are taken in the order they came. Of several threads that wait, the one that began last is
   released first, as Windows documents it for ports. The number of threads that may run at once is taken and not kept.
 - **Closing.** When the port's last handle is closed, the waits on it end with `ERROR_ABANDONED_WAIT_0`, also while a
@@ -216,6 +324,24 @@ prints the same on Windows (`.github/workflows/waits-windows.yml`).
 
 `fixtures/ioport` checks it at 32 and 64 bits, on the host's clock and on a virtual one (`tests/run.sh ioport`), and
 prints the same on Windows (`.github/workflows/ioport-windows.yml`).
+
+## Thread-local slots
+
+`windows-x86`, `windows-x64` and `xbox-series` give a program 1,088 slots with `TlsAlloc` and 4,079 with `FlsAlloc`, as
+Windows does (the FLS ones since version 1903; slot 0 of those is given to nobody). One more is refused, and the log says
+so once.
+
+- A slot that is freed is 0 in every thread: what is allocated there next starts at 0, also in a thread that lived
+  meanwhile.
+- The first 64 TLS slots are in the thread's block (TEB) where programs read them: `gs:[0x1480 + 8 * slot]` in 64-bit
+  code, `fs:[0xE10 + 4 * slot]` in 32-bit code. The others are in a block that a thread gets when it first sets one of
+  them; `TlsExpansionSlots` (`gs:[0x1780]`, `fs:[0xF94]`) points at it.
+- `FlsFree` calls the slot's callback on the thread that frees, with the value of each thread that lives and has one
+  that is not 0.
+- **Not as on Windows:** when a thread ends, the callbacks of its FLS slots are not called, and neither is a DLL's
+  `DllMain` with `DLL_THREAD_DETACH`. There are no fibers.
+
+`fixtures/slots` checks it at 32 and 64 bits (`tests/run.sh slots`).
 
 ## Work given to the thread pool
 
@@ -291,6 +417,8 @@ A present may wait for the display's vertical blank, as the app asks:
   is `ONE`: the next blank. `TWO`, `THREE`, `FOUR`: that many. A recipe's `[quirks] vsync = "forced"` makes it one
   whatever the app asked ([recipe.md](../recipe.md#quirks)).
 - **DXGI**: by `Present`'s sync interval, 0 to 4.
+- **DirectDraw**: `Flip` waits for the next blank, unless it is told not to (`DDFLIP_NOVSYNC`), as does
+  `WaitForVerticalBlank`.
 
 The blanks are those of a display at `run.display`'s refresh (60 Hz when the recipe names none; DXGI's are always
 60 Hz), counted on the host's clock from the first present that waits. A frame that comes later than its blank is
@@ -298,11 +426,67 @@ shown at once, and the blanks are counted again from it: an app slower than the 
 after every frame, as it would on a display, and one that holds itself to fewer frames a second than the display
 never waits. In a page that sees its own display's refreshes, the wait ends at one of them where a whole number of
 them is within 2 % of the frame asked for (one at 59.94 Hz, two at 120 Hz), so that each frame gets one of its own;
-on any other display, and with the page's `pace=clock`, it is by the clock. Nothing waits on a virtual clock (`SW_CLOCK`), where a frame is its time already, nor with
-`SW_PACE=off` (the page's `pace=off`).
+on any other display, and with the page's `pace=clock`, it is by the clock. Nothing waits on a virtual clock
+(`SW_CLOCK`), where a frame is its time already, nor with `SW_PACE=off` (the page's `pace=off`).
 
 `fixtures/d3d9`'s `interval.c` resets a device for each of Direct3D 9's intervals and counts the blanks a frame
 took, with the quirk and without (`tests/run.sh vsync9`).
+
+## DirectDraw and Direct3D 6
+
+The `ddraw` library of `base/windows-x86` is DirectDraw's interfaces 1 and 4 and Direct3D 6's (`IDirect3D3`,
+`IDirect3DDevice3`), on the runtime's Direct3D 9. A recipe that does not name it gets a DirectDraw object that answers
+only what a program asks about the graphics card.
+
+- **A surface's bytes are the app's to write.** What it changed between `Lock` and `Unlock` is sent to the GPU, pixel by
+  pixel, so what Direct3D drew beside it stays. A `Lock` of a surface Direct3D has drawn into since waits for the GPU
+  and reads it back.
+- **What is written on the front surface is shown** when the app next looks at its message queue, or after 50 ms of
+  writing without doing so. A program that draws its menus there never calls `Flip`.
+- **`Blt` and `BltFast`** run on the CPU, with colour keys, between surfaces of one format.
+- **256 colours**: a surface with no palette of its own has the primary's, and a new palette there recolours its back
+  buffers and what is shown.
+- **Modes**: five are listed, 640x480 to 1600x1200, each in 8, 16 and 32 bits; one of any size up to 4096x4096 can be
+  set. Direct3D draws in 32 bits whatever the mode is; a 16-bit surface is read back in 16.
+- **Video memory**: 240 MiB free at the start, less what the surfaces take. An app may make a texture to see what it
+  takes.
+- **A gamma ramp** is kept and given back. The picture is not changed by it.
+- **Not there**: `GetDC` of a surface, overlays, execute buffers, vertex buffers, and the interfaces 2 and 7. A call
+  of one is logged, and stops the app in strict mode.
+
+`fixtures/ddraw` prints the same lines as under Wine (`tests/run.sh ddraw`).
+
+## The window of a 64-bit app
+
+What `base/windows-x64` answers of user32, gdi32 and the DLLs beside them, besides the window itself:
+
+- **What GDI draws is shown nowhere.** The window shows the frames of Direct3D and Vulkan. Drawing on the screen or in a
+  window succeeds. A bitmap has pixels: `FillRect`, `Rectangle`, `LineTo` and `BitBlt` between bitmaps are done, and a
+  DIB section's are the app's to read. Regions are real.
+- **There is no font.** `TextOutW`, `DrawTextW` and `GetTextExtentPoint32W` fail, and the log says so once.
+- **No menus, dialogs, touch screen, input method or OpenGL**: what makes one fails with Windows' error for it.
+- A hook (`SetWindowsHookExW`) is accepted and never called; the log says so.
+- The clipboard is the app's own: no other program reads or fills it.
+- `ShellExecute` starts nothing and opens no page (`SE_ERR_FNF`). The log says what was asked for, up to a `?`.
+- The window manager composes (`DwmIsCompositionEnabled`), at 60 Hz: `DwmFlush` waits for the next refresh, on a virtual
+  clock too.
+
+### The pointer
+
+A program that sets a cursor (`SetCursor`) has it over its window while `ShowCursor`'s count is 0 or more, as on Windows.
+A browser hides its own pointer while a page has the mouse, so the page draws one: an arrow, whatever the cursor's shape, at
+the program's cursor. The runtime says where it is in the input ring ([host.md](../host.md), `win32_input_open`, word 3).
+
+- It is drawn in `base/windows-x64` only.
+- No `WM_SETCURSOR` is sent and a class's cursor is not looked at: a program that sets its cursor nowhere else has none.
+- `SetCursor` gives the cursor before. Cursors have no picture: `LoadCursor` gives one handle for all.
+- None is drawn while a DirectInput mouse is held exclusively, or where the cursor is outside the window in front.
+
+## DLLs and controllers
+
+`GetProcAddress` takes a function's number as well as its name, for the DLLs the base answers for whose numbers it
+knows. `xaudio2_9redist.dll` has `XAudio2Create` by the number 1 too. In `base/windows-x64`, `xinput1_4.dll` has XInput's functions by name and by number (2 is `XInputGetState`, 3
+`XInputSetState`); it and `xinput9_1_0.dll` both answer for the host's first gamepad, and `LoadLibrary` finds both.
 
 ## Local time
 
@@ -318,11 +502,40 @@ last Sunday of March, 2:00, to that of October, 3:00. Names in the rule are not 
   them. `SystemTimeToTzSpecificLocalTime` and the C runtime (`_localtime64`, `_mktime64`, `strftime`) use the offset of
   the date itself.
 - Limits: the rule is this year's, and holds for every year; a zone with more or fewer than two changes this year has
-  the offset of now all year. `GetTimeZoneInformation` leaves the zone's names empty. `_strdate` and `_strtime` tell
+  the offset of now all year. `GetTimeZoneInformation`, `GetDynamicTimeZoneInformation` and the C runtime's `__tzname`
+  leave the zone's names empty, but for UTC's. `_strdate` and `_strtime` tell
   UTC in a 32-bit app.
 
 `fixtures/zone` checks a northern and a southern zone, one without summer time, none, and a rule that cannot be read
 (`tests/run.sh ucrt`).
+
+## Regions
+
+`VirtualAlloc` gives a region at a multiple of 64 KiB, and refuses as Windows does (`fixtures/regions`, at 32 and 64 bits:
+`tests/run.sh regions`):
+
+| Call | Error |
+|---|---|
+| `MEM_RESERVE` at a place of which any part is in a region, with `MEM_COMMIT` or without | 487 (`ERROR_INVALID_ADDRESS`) |
+| `VirtualFree` with `MEM_RELEASE` and a size that is not 0 | 87 (`ERROR_INVALID_PARAMETER`) |
+| ... with `MEM_RELEASE` and an address outside a region's first page | 487 |
+| ... with `MEM_DECOMMIT` where no region is, or with size 0 and an address outside a region's first page | 487 |
+| ... with `MEM_DECOMMIT` past the region's end | 87 |
+
+What is refused changes nothing. Two answers are not Windows': an address that is in no region is a wish, and the region is
+given at another place (Windows gives that place or refuses, and refuses `MEM_COMMIT` alone there); and `MEM_RELEASE` and
+`MEM_DECOMMIT` in one call release (Windows refuses, 87). The console's graphics memory (`xbox-series`) is no region: a
+block is released by its start, whatever the size says, and `VirtualFree` with an address inside one answers `TRUE` and
+does nothing.
+
+## Code that writes over itself
+
+Lifted code does not follow what an app writes over its own instructions, with one exception. In a 32-bit app, a store
+to a fixed address that lies inside a lifted instruction marks that instruction's displacement or immediate: it is then
+read from memory each time the instruction runs. Thief Gold's software texture mappers set their strides and shifts
+this way. The lifter says how many fields there are (`self-modifying code: ...`), and how many instructions have their
+first byte written, which is not followed. A field it does not read is named in a line of its own: the target of a jump
+or a call, the count of an MMX shift, of `shld` and of `shrd`. A store through a register is not seen.
 
 ## The address space of a 32-bit app
 
@@ -343,6 +556,8 @@ by name finds it then. Both give the same Direct3D 11:
   area, at creation and in `ResizeBuffers`.
 - Shaders are DXBC (shader models 4 and 5). An image may carry their translation ([recipe.md](../recipe.md#shaders));
   a host translates the others when the app makes them.
+- A blend, depth, rasterizer or sampler state made again while one of the same description is there is that object, with a
+  reference more.
 - Deferred contexts are refused: `CreateDeferredContext` fails with `E_NOTIMPL` and gives no context.
 
 Direct3D 12 is `base/windows-x64`'s only: on `base/windows-x86` a swap chain is made for a Direct3D 11 device.

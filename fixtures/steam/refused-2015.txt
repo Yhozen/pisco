@@ -1,0 +1,3 @@
+to be started again by Steam: 1; SteamUser() NULL
+SteamAPI_Init: 0
+the four interfaces: 0

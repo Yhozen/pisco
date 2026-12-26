@@ -17,6 +17,9 @@ node tools/dxbc-wgsl/diffcheck.mjs --wgsl "$out/wgsl" --random "$n" fixtures/dxb
 # it for each pixel (docs/spec/shaders.md#a-table-of-constants)
 if grep -l '^var<private>.*=' "$out"/wgsl/*.wgsl; then echo "a private variable that starts with a value"; exit 1; fi
 grep -q '^const icb' "$out"/wgsl/*.wgsl || { echo "no shader with a table of constants was made"; exit 1; }
+# (an array filled with constants alone is one too; one that also takes other values is a variable)
+grep -q '^const x0' "$out"/wgsl/*.wgsl || { echo "no shader with an array of constants was made"; exit 1; }
+grep -q '^  var x0' "$out"/wgsl/*.wgsl || { echo "no shader with an array that is no constant was made"; exit 1; }
 if command -v naga > /dev/null; then
   bad=0; for f in "$out"/wgsl/*.wgsl; do naga "$f" > /dev/null 2> "$out/naga.err" || { echo "naga refuses $f:"; head -5 "$out/naga.err"; bad=1; }; done
   [ $bad = 0 ] || exit 1

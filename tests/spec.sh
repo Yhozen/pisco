@@ -84,6 +84,10 @@ s/^id = "installer"/ids = "installer"/|ids is not a key of \[input\]
 s/^where = /wher = /|wher is not a key of \[input\]
 s/^app = /ap = /|ap is not a key of \[extract\]
 s/^kind = "cab"/kind = "cabinet"/|kind = "cabinet"
+s/^kind = "cab"/&\ninput = "installer"/|say exactly one of from
+/^from = 'C:/d|say exactly one of from
+s/^display = "1024x768"/&\ncwd = "gameroot"/|run.cwd: a folder of C:
+s#^display = "1024x768"#&\ncwd = 'C:\\\\G/..'#|run.cwd: a folder of C:
 s/^to = 'C:.WINDOWS.system32'/too = 'C:\\WINDOWS'/|too is not a key of \[extract\]
 s/^display = /dispay = /|dispay is not a key of \[run\]
 s/^features = \["fpu"/feature = ["fpu"/|feature is not a key of \[cpu\]
@@ -109,6 +113,8 @@ s/^\[registry\]/[quirks]\nvsync = "on"\n[registry]/|quirks.vsync: "forced"
 s/^\[registry\]/[quirks]\nlongest_frame = 0\n[registry]/|quirks.longest_frame: milliseconds, 1 to 1000
 s/^\[registry\]/[quirks]\npool_work_first = 1001\n[registry]/|quirks.pool_work_first: milliseconds, 1 to 1000
 s/^\[registry\]/[quirks]\npool_work_first = 100\n[registry]/; s#"base/windows-x86:1"#"base/linux-x64:1"#; /^display = /d|pool_work_first: for the Windows bases
+s/^\[registry\]/[quirks]\none_processor = 1\n[registry]/|quirks.one_processor: true
+s/^\[registry\]/[quirks]\none_processor = true\n[registry]/; s#"base/windows-x86:1"#"base/linux-x64:1"#; /^display = /d|one_processor: for base/windows-x86
 s/^\[registry\]/[quirks]\nlongest_frame = 100\n[registry]/; s#"base/windows-x86:1"#"base/linux-x64:1"#; /^display = /d|longest_frame: for the Windows bases
 s/^display = "1024x768"/display = "1024x768@0"/|a refresh of 1 to 1000 Hz
 s/^display = "1024x768"/display = "1024x768 60Hz"/|<width>x<height>@<hz>
@@ -118,6 +124,9 @@ s/^where = .*/&\nsteam = { app = 1, manifest = "12" }/|manifest is a depot's
 s/^where = .*/&\nsteam = { app = 1, depot = 2, manifest = 12 }/|a string of digits
 s/^where = .*/&\nsteam = { app = 1, path = "..\/x" }/|below the app's folder
 s/^where = .*/&\nsteam = 1812390/|a table
+s/^libraries = .*/libraries = ["steam"]/|an input pinned by its sha256 must say which
+/^url = /d;/^size = /d;s/^sha256 = .*/unpinned = "any"/;s/^where = .*/&\nsteam = { app = 1 }/;s/^libraries = .*/libraries = ["steam"]/|an input pinned by its sha256 must say which
+s/^where = .*/&\nsteam = { app = 4294967296 }/;s/^libraries = .*/libraries = ["steam"]/|below 2^32
 s/^where = .*/&\nbeside = [{ file = "Tag_setup-1.bin", size = 1 }]/|sha256, one sha256
 s/^where = .*/&\nbeside = [{ file = "..\/x.bin", size = 1, sha256 = "bb69d916e788c6a658e4b75e945efd6960ce4ddef1f5cc0ce6db86efccbe8113" }]/|a name in the input's folder
 s/^where = .*/&\nbeside = [{ file = "x.bin", size = 1, sha = "x" }]/|sha is not a key of it

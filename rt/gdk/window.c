@@ -12,8 +12,8 @@
 // passes to the procedure. Nothing is sent at creation: the titles seen hand every message but WM_CLOSE to
 // DefWindowProc. Changing the window's place, size, visibility or style sends what Windows sends (below). ----
 // (normal: the rectangle a maximised window is restored to; born: created visible, so nothing need show it;
-// thread: the id of the one that created it, which reads its messages)
-typedef struct { u32 magic; u32 style, exstyle; u64 proc; s32 w, h; char *title; u64 user, id; s32 x, y; s32 normal[4]; int born; u32 thread; } Window;
+// thread: the id of the one that created it, which reads its messages; parent: of a child, or the owner of another)
+typedef struct { u32 magic; u32 style, exstyle; u64 proc; s32 w, h; char *title; u64 user, id; s32 x, y; s32 normal[4]; int born; u32 thread; u64 parent; } Window;
 typedef struct { u16 atom; char name[64]; u64 proc; } WinClass;
 static WinClass classes[32]; static int nclasses;
 static pthread_mutex_t win_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -36,6 +36,7 @@ static u64 class_proc(u64 name, int wide) { // a class by its atom (below 0x1000
 // WNDCLASS(EX)W: the procedure at +8 (+8 in both: cbSize and style, or style and padding), the name at +64 (EX) or +64
 IMP(user32, RegisterClassW) { u64 k = ARG(0); char *n = M64(k + 64) >= 0x10000 ? rt_narrow(GWSTR(M64(k + 64))) : strdup("#"); RET(class_add(n, M64(k + 8))); free(n); }
 IMP(user32, RegisterClassExW) { u64 k = ARG(0); char *n = M64(k + 64) >= 0x10000 ? rt_narrow(GWSTR(M64(k + 64))) : strdup("#"); RET(class_add(n, M64(k + 8))); free(n); }
+IMP(user32, RegisterClassExA) { u64 k = ARG(0); RET(class_add(M64(k + 64) >= 0x10000 ? GSTR(M64(k + 64)) : "#", M64(k + 8))); }
 IMP(user32, RegisterClassA) { u64 k = ARG(0); RET(class_add(M64(k + 64) >= 0x10000 ? GSTR(M64(k + 64)) : "#", M64(k + 8))); }
 IMP(user32, UnregisterClassW) { RET(1); }
 static u64 make_window(Cpu *c, int wide) { // (exstyle, class, title, style, x, y, w, h, parent, menu, instance, param)
@@ -45,7 +46,7 @@ static u64 make_window(Cpu *c, int wide) { // (exstyle, class, title, style, x, 
   w->w = cw > 0 && cw != (s32)0x80000000 ? cw : 1920; w->h = ch > 0 && cw != (s32)0x80000000 ? ch : 1080;
   if (ARG(2)) w->title = wide ? rt_narrow(GWSTR(ARG(2))) : strdup(GSTR(ARG(2)));
   if (ARG(3) || ARG(0)) { w->style = (u32)ARG(3); w->exstyle = (u32)ARG(0); }
-  w->thread = THREAD(c)->id;
+  w->thread = THREAD(c)->id; w->parent = ARG(8) == ~2ull ? 0 : ARG(8);   // (HWND_MESSAGE, -3)
   w->born = (w->style & 0x10000000u) != 0;
   if (!main_window) main_window = (uptr)w;
   return (uptr)w;
@@ -136,6 +137,7 @@ IMP(user32, PostThreadMessageW) { RET(post_thread(c)); }
 IMP(user32, PostThreadMessageA) { RET(post_thread(c)); }
 IMP(user32, PostMessageW) { if (ARG(0)) rt_window_post(ARG(0), (u32)ARG(1), ARG(2), ARG(3)); else post(THREAD(c)->id, 0, (u32)ARG(1), ARG(2), ARG(3), 0); RET(1); }
 IMP(user32, SendMessageW) { RET(send(c, ARG(0), (u32)ARG(1), ARG(2), ARG(3))); }
+IMP(user32, SendMessageA) { RET(send(c, ARG(0), (u32)ARG(1), ARG(2), ARG(3))); }
 IMP(user32, DestroyWindow) { u64 h = ARG(0); send(c, h, 0x2, 0, 0); if (h == active) active = 0; if (h == main_window) main_window = 0; RET(1); } // WM_DESTROY
 IMP(user32, UpdateWindow) { RET(1); }
 
@@ -318,6 +320,37 @@ IMP(user32, SetWindowPlacement) {
   show_window(c, h, M32(p + 8));
   RET(1);
 }
+// WINDOWPLACEMENT: the show command is maximised (3) or normal (1); the minimised and maximised places are not set (-1)
+IMP(user32, GetWindowPlacement) {
+  u64 p = ARG(1); Window *w = window(ARG(0));
+  if (!w) { SET_LAST_ERROR(1400); RET(0); return; }
+  if (!p || M32(p) != 44) { SET_LAST_ERROR(87); RET(0); return; }
+  int big = (w->style & WS_MAXIMIZE) != 0; s32 r[4] = {w->x, w->y, w->w, w->h}; if (big) memcpy(r, w->normal, sizeof r);
+  M32(p + 4) = 0; M32(p + 8) = big ? 3 : 1; for (int i = 0; i < 4; i++) M32(p + 12 + 4 * i) = 0xFFFFFFFFu;
+  M32(p + 28) = (u32)r[0]; M32(p + 32) = (u32)r[1]; M32(p + 36) = (u32)(r[0] + r[2]); M32(p + 40) = (u32)(r[1] + r[3]);
+  RET(1);
+}
+// WINDOWINFO (60 bytes): the window's rectangle (+4), its client area (+20), style (+36), extended style (+40), whether it is active
+// (+44), its borders (+48, +52: none), its class's atom (+56: not kept, 0), the Windows it was made for (+58: 0x0500 or later)
+IMP(user32, GetWindowInfo) {
+  u64 p = ARG(1); Window *w = window(ARG(0));
+  if (!w) { SET_LAST_ERROR(1400); RET(0); return; }
+  if (!p) { SET_LAST_ERROR(87); RET(0); return; }
+  memset((void *)GP(p), 0, 60); M32(p) = 60;
+  for (int k = 0; k < 2; k++) { u64 r = p + 4 + 16 * k; M32(r) = (u32)w->x; M32(r + 4) = (u32)w->y; M32(r + 8) = (u32)(w->x + w->w); M32(r + 12) = (u32)(w->y + w->h); }
+  M32(p + 36) = w->style; M32(p + 40) = w->exstyle; M32(p + 44) = active == ARG(0); M16(p + 58) = 0x0A00; RET(1);
+}
+// (window, enable): the window it was disabled in before. WS_DISABLED, told by WM_ENABLE
+IMP(user32, EnableWindow) {
+  u64 h = ARG(0); Window *w = window(h); if (!w) { SET_LAST_ERROR(1400); RET(0); return; }
+  int off = (w->style & 0x08000000u) != 0, on = (u32)ARG(1) != 0;
+  w->style = on ? w->style & ~0x08000000u : w->style | 0x08000000u; if (off == on) send(c, h, 0x0A, (u64)on, 0);
+  RET(off);
+}
+IMP(user32, IsWindowEnabled) { Window *w = window(ARG(0)); RET(w && !(w->style & 0x08000000u)); }
+// a child's parent, the owner of a window that is WS_POPUP, 0 for any other
+IMP(user32, GetParent) { Window *w = window(ARG(0)); if (!w) SET_LAST_ERROR(1400); RET(w && w->style & (WS_CHILD | WS_POPUP) ? w->parent : 0); }
+IMP(user32, IsChild) { Window *w = window(ARG(1)); int yes = 0; for (int i = 0; w && w->style & WS_CHILD && !yes && i < 64; i++) { yes = w->parent == ARG(0); w = window(w->parent); } RET(ARG(0) && yes); }   // (parent, window)
 
 IMP(user32, IsZoomed) { Window *w = window(ARG(0)); RET(w && (w->style & WS_MAXIMIZE)); }
 // DefWindowProc: what Windows does for the messages of a window's changes (above); 0 for any other message
@@ -364,6 +397,7 @@ IMP(user32, GetWindowLongW) { RET((u32)get_long(ARG(0), (s32)ARG(1))); }
 IMP(user32, SetWindowLongW) { RET((u32)set_long(c, ARG(0), (s32)ARG(1), (u32)ARG(2))); }
 IMP(user32, GetWindowLongPtrW) { RET(get_long(ARG(0), (s32)ARG(1))); }
 IMP(user32, SetWindowLongPtrW) { RET(set_long(c, ARG(0), (s32)ARG(1), ARG(2))); }
+IMP(user32, SetWindowLongPtrA) { RET(set_long(c, ARG(0), (s32)ARG(1), ARG(2))); }
 // Focus, activation and capture: the window in front has the first two; asking for them changes nothing (only showing
 // a window does). Each returns the window that had it
 IMP(user32, SetForegroundWindow) { RET(1); }
@@ -413,10 +447,27 @@ IMP(user32, GetActiveWindow) { RET(main_window); }
 IMP(user32, IsIconic) { RET(0); }
 IMP(user32, GetCursorPos) { if (rt_window_cursor) { s32 x, y; rt_window_cursor(&x, &y); M32(ARG(0)) = (u32)x; M32(ARG(0) + 4) = (u32)y; RET(1); return; } Window *w = window(main_window); M32(ARG(0)) = w ? (u32)(w->w / 2) : 960; M32(ARG(0) + 4) = w ? (u32)(w->h / 2) : 540; RET(1); }
 // The window's title: kept, and each new one logged ("window title: ..."), for a title that shows its state there
-IMP(user32, SetWindowTextW) {
-  Window *w = window(ARG(0)); char *t = ARG(1) ? rt_narrow(GWSTR(ARG(1))) : strdup("");
-  if (w && (!w->title || strcmp(w->title, t))) { rt_log("window title: %s", t); free(w->title); w->title = t; } else free(t);
-  RET(1);
+static void set_title(Window *w, char *t) { if (w && (!w->title || strcmp(w->title, t))) { rt_log("window title: %s", t); free(w->title); w->title = t; } else free(t); }
+IMP(user32, SetWindowTextW) { set_title(window(ARG(0)), ARG(1) ? rt_narrow(GWSTR(ARG(1))) : strdup("")); RET(1); }
+IMP(user32, SetWindowTextA) { set_title(window(ARG(0)), strdup(ARG(1) ? GSTR(ARG(1)) : "")); RET(1); }
+// (window, text, characters): the title, cut to the room there is; its length
+IMP(user32, GetWindowTextW) {
+  Window *w = window(ARG(0)); u64 out = ARG(1); s32 cap = (s32)ARG(2);
+  if (!w) { SET_LAST_ERROR(1400); RET(0); return; }
+  if (!out || cap <= 0) { RET(0); return; }
+  const char *t = w->title ? w->title : ""; size_t n = strlen(t); wchar16 *u = malloc(2 * (n + 1)); u32 k = (u32)rt_widen(t, u, n + 1);
+  if (k > (u32)cap - 1) k = (u32)cap - 1;
+  memcpy((void *)GP(out), u, 2ull * k); M16(out + 2ull * k) = 0; free(u); RET(k);
+}
+IMP(user32, GetWindowTextA) {
+  Window *w = window(ARG(0)); s32 cap = (s32)ARG(2);
+  if (!w) { SET_LAST_ERROR(1400); RET(0); return; }
+  if (!ARG(1) || cap <= 0) { RET(0); return; }
+  snprintf(GSTR(ARG(1)), (size_t)cap, "%s", w->title ? w->title : ""); RET(strlen(GSTR(ARG(1))));
+}
+IMP(user32, GetWindowTextLengthW) {
+  Window *w = window(ARG(0)); if (!w) { SET_LAST_ERROR(1400); RET(0); return; }
+  const char *t = w->title ? w->title : ""; size_t n = strlen(t); wchar16 *u = malloc(2 * (n + 1)); RET(rt_widen(t, u, n + 1)); free(u);
 }
 IMP(dwmapi, DwmGetWindowAttribute) { if ((u32)ARG(1) == 14 && ARG(3) >= 4) { M32(ARG(2)) = 1; RET(S_OK); return; } RET(E_INVALIDARG); } // DWMWA_CLOAKED
 // The keyboard: the desktop titles' one input state (rt/input.c: the page's keys, a session's), by virtual key.

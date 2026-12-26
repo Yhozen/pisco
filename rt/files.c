@@ -60,35 +60,52 @@ IMP(kernel32, CreateFile2) { // (name, access, share, disposition, CREATEFILE2_E
 // read or write starts, whatever the file's own position, and in one step with it: two threads read one handle at
 // offsets of their own. A write at an offset of all ones is at the end of the file, as Windows has it (VFS_END is that
 // value). It has ended when the call returns, so the status, the bytes and the event say so at once, and the file's
-// completion port has its packet: not for a call that failed, nor with bit 0 of the event's handle set
+// completion port has its packet: not for a call that failed, nor with bit 0 of the event's handle set.
+// Another thread may read the status in a loop and, once it says that the call has ended, free the OVERLAPPED or use it
+// again: so the bytes are there before the status, and after it nothing of the OVERLAPPED is touched. The event is held
+// from the call's start, as Windows holds it: its handle may be closed meanwhile, and be another event's by the end
 #define OV_OFFSET(ov) M64((ov) + 2 * PTR_SIZE)
 __attribute__((weak)) void rt_port_file_done(Object *file, u64 ov, u32 bytes);   // rt/windows/ioport.c, in the bases that have it
-static void overlapped_end(Object *o, u64 ov, u32 status, u64 bytes) {
+static Object *overlapped_event(u64 ov) { u64 h = ov ? MP(ov + 2 * PTR_SIZE + 8) & ~1ull : 0; return h ? rt_handle_hold(h) : 0; }
+static void overlapped_end(Object *o, u64 ov, Object *event, u32 status, u64 bytes) { // (lets go of the event)
   if (!ov) return;
-  MP(ov) = status; MP(ov + PTR_SIZE) = bytes;
-  u64 ev = MP(ov + 2 * PTR_SIZE + 8), h = ev & ~1ull; Object *e = h ? rt_handle_get(h) : 0;
-  if (e) { pthread_mutex_lock(&rt_wait_lock); e->signaled = 1; rt_signal(); pthread_mutex_unlock(&rt_wait_lock); }
-  if (!status && !(ev & 1) && rt_port_file_done) rt_port_file_done(o, ov, (u32)bytes);
+  int packet = !status && !(MP(ov + 2 * PTR_SIZE + 8) & 1);
+  MP(ov + PTR_SIZE) = bytes;
+  __atomic_thread_fence(__ATOMIC_RELEASE);   // (and a plain store: an atomic one would trap where a program's OVERLAPPED is not aligned)
+  MP(ov) = status;
+  if (event) {
+    pthread_mutex_lock(&rt_wait_lock); event->signaled = 1; rt_signal(); pthread_mutex_unlock(&rt_wait_lock);
+    rt_object_release(event);
+  }
+  if (packet && rt_port_file_done) rt_port_file_done(o, ov, (u32)bytes);
 }
-IMP(kernel32, ReadFile) {
-  Object *o = file_of(c, ARG(0)); if (!o) { RET(0); return; }
+static void read_file(Cpu *c, Object *o) {
   if (!o->vf && o->fd == -3) { if (ARG(3)) M32(ARG(3)) = 0; SET_LAST_ERROR(536); RET(0); return; }   // a pipe with no client (rt/windows-x64/desktop.c): ERROR_PIPE_LISTENING
+  Object *event = overlapped_event(ARG(4));
   s64 n = !o->vf ? rt_file_read(o->fd, (void *)GP(ARG(1)), (u32)ARG(2)) : ARG(4) ? vfs_read_at(o->vf, OV_OFFSET(ARG(4)), (void *)GP(ARG(1)), (u32)ARG(2)) : vfs_read(o->vf, (void *)GP(ARG(1)), (u32)ARG(2));
   if (ARG(3)) M32(ARG(3)) = n < 0 ? 0 : (u32)n;
   int eof = ARG(4) && o->vf && !n && (u32)ARG(2);   // with an OVERLAPPED the end of the file is an error
-  overlapped_end(o, ARG(4), eof ? 0xC0000011u : n < 0 ? 0xC0000185u : 0, n < 0 ? 0 : (u64)n);   // STATUS_END_OF_FILE, STATUS_IO_DEVICE_ERROR
+  overlapped_end(o, ARG(4), event, eof ? 0xC0000011u : n < 0 ? 0xC0000185u : 0, n < 0 ? 0 : (u64)n);   // STATUS_END_OF_FILE, STATUS_IO_DEVICE_ERROR
   if (eof) { SET_LAST_ERROR(38); RET(0); return; }   // ERROR_HANDLE_EOF
   RET(n >= 0);
 }
-IMP(kernel32, WriteFile) {
-  Object *o = file_of(c, ARG(0)); if (!o) { RET(0); return; }
+static void write_file(Cpu *c, Object *o) {
   if (!o->vf && o->fd == -3) { if (ARG(3)) M32(ARG(3)) = 0; SET_LAST_ERROR(536); RET(0); return; }   // a pipe with no client (rt/windows-x64/desktop.c): ERROR_PIPE_LISTENING
+  Object *event = overlapped_event(ARG(4));
   s64 n = !o->vf ? rt_file_write(o->fd, (void *)GP(ARG(1)), (u32)ARG(2)) : ARG(4) ? vfs_write_at(o->vf, OV_OFFSET(ARG(4)), (void *)GP(ARG(1)), (u32)ARG(2)) : vfs_write(o->vf, (void *)GP(ARG(1)), (u32)ARG(2));
   if (ARG(3)) M32(ARG(3)) = n < 0 ? 0 : (u32)n;
-  overlapped_end(o, ARG(4), n < 0 ? 0xC000007Fu : 0, n < 0 ? 0 : (u64)n);   // STATUS_DISK_FULL
+  overlapped_end(o, ARG(4), event, n < 0 ? 0xC000007Fu : 0, n < 0 ? 0 : (u64)n);   // STATUS_DISK_FULL
   if (n < 0 && o->vf) SET_LAST_ERROR(112);   // ERROR_DISK_FULL: no room for a file that long
   RET(n >= 0);
 }
+// (the file is held: another thread may close its handle while the host's read waits, or as soon as it sees the status)
+static void on_file(Cpu *c, void (*call)(Cpu *, Object *)) {
+  Object *o = rt_handle_hold(ARG(0));
+  if (o && o->type == OBJ_FILE) call(c, o); else { SET_LAST_ERROR(6); RET(0); }
+  if (o) rt_object_release(o);
+}
+IMP(kernel32, ReadFile) { on_file(c, read_file); }
+IMP(kernel32, WriteFile) { on_file(c, write_file); }
 IMP(kernel32, FlushFileBuffers) { RET(1); }
 IMP(kernel32, GetFileType) { Object *o = rt_handle_get(ARG(0)); RET(!o || o->type != OBJ_FILE ? 0 : o->vf ? 1 : 2); }
 static int seek(Object *o, s64 d, u32 how, u64 *out) {
@@ -199,6 +216,7 @@ IMP(kernel32, DeleteFileA) { result(c, vfs_remove(GSTR(ARG(0)), 0)); }
 IMP(kernel32, MoveFileExW) { char *a = name_w(ARG(0)), *b = name_w(ARG(1)); result(c, vfs_rename(a, b, (ARG(2) & 1) != 0)); free(a); free(b); }
 IMP(kernel32, MoveFileW) { char *a = name_w(ARG(0)), *b = name_w(ARG(1)); result(c, vfs_rename(a, b, 0)); free(a); free(b); }
 IMP(kernel32, CopyFileW) { char *a = name_w(ARG(0)), *b = name_w(ARG(1)); result(c, vfs_copy(a, b, ARG(2) != 0)); free(a); free(b); }
+IMP(kernel32, MoveFileExA) { result(c, vfs_rename(ARG(0) ? GSTR(ARG(0)) : "", ARG(1) ? GSTR(ARG(1)) : "", (ARG(2) & 1) != 0)); }
 // A name made whole as Windows does it (vfs_full), for the runtime's own use (kernel32.c: the path a DLL was loaded
 // by). 0 for a name that is empty or all spaces, or too long.
 int rt_full_path(const char *n, char *out, size_t cap) { return n[strspn(n, " ")] && vfs_full(n, out, cap); }
@@ -221,6 +239,31 @@ IMP(kernel32, GetFullPathNameW) {
   while (part && w[part - 1] != '\\') part--;
   if (ARG(3)) MP(ARG(3)) = part && part < len ? ARG(2) + 2ull * part : 0;
   RET(len);
+}
+// (name, long name, characters): there are no short names here, so a file or a folder that is there has the name it was
+// asked by; one that is not is an error. Its length, or the characters it needs with the terminator
+IMP(kernel32, GetLongPathNameW) {
+  char *n = name_w(ARG(0)); u32 kind = *n ? vfs_stat(n, 0) : 0; free(n);
+  if (!kind) { SET_LAST_ERROR(2); RET(0); return; }
+  u32 len = (u32)rt_wcslen(GWSTR(ARG(0))); if (!ARG(1) || (u32)ARG(2) < len + 1) { RET(len + 1); return; }
+  memmove(GWSTR(ARG(1)), GWSTR(ARG(0)), 2ull * (len + 1)); RET(len);
+}
+// (file, name, characters, flags): the name in full: after "\\?\" with VOLUME_NAME_DOS (0), without its drive with VOLUME_NAME_NONE (4). A
+// volume's GUID (1) or its device (2) is not known: ERROR_PATH_NOT_FOUND
+IMP(kernel32, GetFinalPathNameByHandleW) {
+  Object *o = file_of(c, ARG(0)); char full[1100]; wchar16 w[1110]; u32 fl = (u32)ARG(3) & 7;
+  if (!o) { RET(0); return; }
+  if (!o->vf || (fl && fl != 4)) { SET_LAST_ERROR(o->vf ? 3 : 6); RET(0); return; }
+  strcpy(full, "\\\\?\\"); if (!vfs_app_path(o->vf, full + 4, sizeof full - 4)) { SET_LAST_ERROR(206); RET(0); return; }
+  u32 n = (u32)rt_widen(fl ? full + 6 : full, w, 1110); if (!ARG(1) || (u32)ARG(2) < n + 1) { RET(n + 1); return; }
+  memcpy(GWSTR(ARG(1)), w, 2ull * (n + 1)); RET(n);
+}
+// (file, access, sharing, flags): another handle on the same file, with a position of its own
+IMP(kernel32, ReOpenFile) {
+  Object *o = file_of(c, ARG(0)); char full[1100];
+  if (!o) { RET(INVALID); return; }
+  if (!o->vf || !vfs_app_path(o->vf, full, sizeof full)) { SET_LAST_ERROR(6); RET(INVALID); return; }
+  RET(open_file(c, full, (u32)ARG(1), 3, (u32)ARG(3)));
 }
 IMP(kernel32, GetFullPathNameA) {
   char full[1100]; if (!full_name(c, ARG(0) ? GSTR(ARG(0)) : "", full, sizeof full)) { RET(0); return; }
@@ -279,6 +322,9 @@ static u64 find_first(Cpu *c, const char *spec, u64 out) {
     collect(f, ".", 1, 0); collect(f, "..", 1, 0);
   }
   vfs_list(dir[0] ? dir : ".", collect, f);
+  // the folder an app is in is a mount: no listing of the folder above holds it, and an app may look for its own
+  // (Thief Gold does for each folder of its resource path)
+  if (!f->n && f->pattern[0] && !strpbrk(f->pattern, "*?:") && vfs_stat(spec, 0) == 2) collect(f, f->pattern, 1, 0);
   if (!f->n) { free(f->e); free(f); SET_LAST_ERROR(2); return INVALID; }
   // each file's own time (ezEngine's shader cache compares its sources' times with those it was built with)
   for (int i = 0; i < f->n; i++) if (!f->e[i].dir) { char full[1400]; snprintf(full, sizeof full, "%s%s", dir, f->e[i].name); f->e[i].time = vfs_time(full); }
@@ -317,6 +363,31 @@ IMP(kernel32, FindNextFileA) {
 }
 IMP(kernel32, FindClose) { Object *o = rt_handle_get(ARG(0)); if (o && o->view) { Find *f = (Find *)GP(o->view); free(f->e); free(f); o->view = 0; } rt_handle_close(ARG(0)); RET(1); }
 
+// ---- the C runtime's: _findfirst64i32(spec, info), _findnext64i32(handle, info), _findclose(handle) ----
+// _finddata64i32_t: attrib (_A_NORMAL 0, _A_SUBDIR 0x10), the times of its making, last use and last write as time_t at
+// +8, +16 and +24, its size in 32 bits at +32, its name at +36 (260). -1 and ENOENT when there is none (left)
+static void fill_c(u64 b, const Entry *e) {
+  u64 t = ((e->time ? e->time : FT) - 116444736000000000ull) / 10000000;
+  memset((void *)GP(b), 0, 36 + 260);
+  M32(b) = e->dir ? ATTR_DIR : 0; M64(b + 8) = t; M64(b + 16) = t; M64(b + 24) = t; M32(b + 32) = (u32)e->size;
+  strncpy(GSTR(b + 36), e->name, 259);
+}
+IMP(msvcrt, _findfirst64i32) {
+  void *w = malloc(592); u64 h = find_first(c, GSTR(ARG(0)), (uptr)w); free(w);
+  if (h == INVALID) { M32(THREAD(c)->teb + TEB_ERRNO) = 2; RET(-1); return; }
+  Find *f = (Find *)GP(rt_handle_get(h)->view); fill_c(ARG(1), &f->e[0]); RET(h);
+}
+IMP(msvcrt, _findnext64i32) {
+  Object *o = rt_handle_get(ARG(0)); Find *f = o ? (Find *)GP(o->view) : 0;
+  if (!f || f->at >= f->n) { M32(THREAD(c)->teb + TEB_ERRNO) = f ? 2 : 22; RET(-1); return; }
+  fill_c(ARG(1), &f->e[f->at++]); RET(0);
+}
+IMP(msvcrt, _findclose) {
+  Object *o = rt_handle_get(ARG(0));
+  if (!o || !o->view) { M32(THREAD(c)->teb + TEB_ERRNO) = 22; RET(-1); return; }
+  Find *f = (Find *)GP(o->view); free(f->e); free(f); o->view = 0; rt_handle_close(ARG(0)); RET(0);
+}
+
 // ---- ntdll's file calls (Rust's standard library uses them for synchronous I/O) ----
 // (FileHandle, Event, ApcRoutine, ApcContext, IoStatusBlock*, Buffer, Length, ByteOffset*, Key)
 static void io_status(u64 iosb, u32 status, u64 n) { if (iosb) { M64(iosb) = status; M64(iosb + 8) = n; } }
@@ -334,11 +405,14 @@ IMP(ntdll, NtWriteFile) {
   if (n < 0 && o->vf) { io_status(iosb, 0xC000007Fu, 0); RET(0xC000007Fu); return; }   // STATUS_DISK_FULL: no room for a file that long
   io_status(iosb, 0, n < 0 ? 0 : (u64)n); RET(0);
 }
+// NtReadFile's ByteOffset likewise: the read starts there in one step with it, as another thread may read the same handle
+// meanwhile. The file is held, as ReadFile's is
 IMP(ntdll, NtReadFile) {
-  Object *o = rt_handle_get(ARG(0)); u64 buf = M64(R[RSP] + 0x30), len = (u32)M64(R[RSP] + 0x38), off = M64(R[RSP] + 0x40), iosb = ARG(4);
-  if (!o || o->type != OBJ_FILE) { RET(0xC0000008u); return; }
-  if (off && o->vf) *vfs_pos(o->vf) = M64(off);
-  s64 n = o->vf ? vfs_read(o->vf, (void *)GP(buf), len) : rt_file_read(o->fd, (void *)GP(buf), (u32)len);
+  Object *o = rt_handle_hold(ARG(0)); u64 buf = M64(R[RSP] + 0x30), len = (u32)M64(R[RSP] + 0x38), off = M64(R[RSP] + 0x40), iosb = ARG(4);
+  if (!o || o->type != OBJ_FILE) { if (o) rt_object_release(o); RET(0xC0000008u); return; }
+  u64 at = off ? M64(off) : NT_USE_POSITION;
+  s64 n = !o->vf ? rt_file_read(o->fd, (void *)GP(buf), (u32)len) : at == NT_USE_POSITION ? vfs_read(o->vf, (void *)GP(buf), len) : vfs_read_at(o->vf, at, (void *)GP(buf), len);
+  rt_object_release(o);
   if (n <= 0 && len) { io_status(iosb, 0xC0000011u, 0); RET(0xC0000011u); return; } // STATUS_END_OF_FILE
   io_status(iosb, 0, (u64)n); RET(0);
 }

@@ -16,6 +16,7 @@ export const GPU = {
   ANSWERS_DUE: 16,
   H_FEATURES: 10,
   FEATURE_BC: 1,
+  FEATURE_TIMESTAMP: 2,
   H_REFRESH_US: 11,
   H_REFRESH_AT: 12,
   H_MADE: 13,
@@ -113,6 +114,7 @@ export const GPU = {
   L_DISPATCH_INDIRECT: 38,
   L_BUFFER_HOME: 39,
   L_BLIT: 40,
+  L_TIMESTAMP: 41,
   DESC_BYTES: 32,
   D_NONE: 0,
   D_RTV: 1,
@@ -121,5 +123,6 @@ export const GPU = {
   D_UAV: 4,
   D_CBV: 5,
   D_SAMPLER: 6,
+  VIEW_REST_SHIFT: 8,
   FENCE_VALUE: 32,
 };

@@ -39,9 +39,9 @@ export function pipelinePolicy(v) {
 // asked for by a draw before the warm-up came to them (before), failed, without their shaders in the image (noShader),
 // made by it and then used by a draw (hit), and how long it took (ms)
 // foresight: the shaders the app made (GPU_R_SHADER_MADE: vertex, pixel), the pipelines guessed for the pixel ones
-// (asked, made, failed), those passed over (made again, drawn with or in a record before their turn, without a
-// translation, or with too many textures), those then drawn with (hit), and the milliseconds from the first asked to
-// the last made
+// (asked, made, failed), those passed over (made again, drawn with, in a record before their turn and not translated
+// in this run, without a translation, or with too many textures), those then drawn with (hit), and the milliseconds
+// from the first asked to the last made
 export const pipelineStats = (policy = 'wait') => ({ policy, made: 0, compute: 0, failed: 0, asked: 0, scouted: 0, waits: 0, waited: 0, longest: 0, skipped: 0, skippedSeen: 0, modules: 0, modulesAgain: 0, modulesCollected: 0, collections: 0, translated: 0, stored: 0,
   warm: { records: 0, asked: 0, made: 0, before: 0, failed: 0, noShader: 0, hit: 0, ms: 0 },
   foresight: { vertex: 0, pixel: 0, asked: 0, made: 0, failed: 0, passed: 0, hit: 0, ms: 0 } });
@@ -86,11 +86,55 @@ export function fromKey(key, modules) {
   for (const st of [d.vertex, d.fragment]) if (st) { const m = modules.get(st.module); if (!m) return null; st.module = m; }
   return d;
 }
-// a module's name: the digest and what was done to its translation, as [digest, {shift, alias, formats, early, kinds, lacks, stored, anywhere}] (all but the first two only where the name has them)
+// a module's name: the digest and what was done to its translation, as [digest, {shift, alias, formats, early, kinds, lacks, read, stored, anywhere, layered, fetch, primitiveId}] (all but the first two only where the name has them; layered: true, or for a pass of several layers what `l=` says)
 export function parseName(name) {
   const [digest, ...parts] = String(name).split('|'), out = { shift: false, alias: '' };
-  for (const p of parts) { if (p === 's') out.shift = true; else if (p === 'b') out.anywhere = true; else if (p.startsWith('a=')) out.alias = p.slice(2); else if (p.startsWith('f=')) out.formats = p.slice(2); else if (p.startsWith('e=')) out.early = p.slice(2); else if (p.startsWith('o=')) out.kinds = p.slice(2); else if (p.startsWith('i=')) out.lacks = p.slice(2); else if (p.startsWith('c=')) out.stored = p.slice(2); }
+  for (const p of parts) { if (p === 's') out.shift = true; else if (p === 'b') out.anywhere = true; else if (p === 'l') out.layered = true; else if (p.startsWith('l=')) out.layered = p.slice(2); else if (p.startsWith('a=')) out.alias = p.slice(2); else if (p.startsWith('f=')) out.formats = p.slice(2); else if (p.startsWith('e=')) out.early = p.slice(2); else if (p.startsWith('o=')) out.kinds = p.slice(2); else if (p.startsWith('i=')) out.lacks = p.slice(2); else if (p.startsWith('m=')) out.read = p.slice(2); else if (p.startsWith('p=')) out.primitiveId = p.slice(2); else if (p.startsWith('g=')) out.fetch = p.slice(2); else if (p.startsWith('c=')) out.stored = p.slice(2); }
   return [digest, out];
+}
+
+// A key from a record of before a typed view's place was a uniform's (dxbc2wgsl.js PLACES), as a draw asks for the
+// pipeline now: without the places in that stage's overrides (vertex or fragment; resources: its shader's)
+export function withoutPlaces(key, stage, resources) {
+  if (!key.includes('_view"')) return key;
+  const d = JSON.parse(key), c = d[stage]?.constants; let changed = false; if (!c) return key;
+  for (const b of resources) if (b.place !== undefined && c[b.texel] > 0xff) { changed = true; c[b.texel] &= 0xff; if (c[b.texel] === b.texelDefault) delete c[b.texel]; }
+  if (changed && !Object.keys(c).length) delete d[stage].constants;
+  return changed ? keyOf(d) : key;
+}
+
+// How many layers of its targets a pass may have at once, each layer's targets attachments of their own, for a pipeline
+// whose vertex shader chooses the layer (docs/spec/shaders.md#a-layer-of-the-target): { layers, targets }, targets the
+// attachments a layer. null: one. The pixel shader gives zeros to the layers a triangle does not go to, so each target
+// must be left as it is by them: blended by adding to (or taking from) what is there, that taken once, or not written.
+// limits: the device's
+const NO_CHANGE = new Set(['one', 'one-minus-src', 'one-minus-src-alpha']), OF_SOURCE = new Set(['zero', 'one', 'src', 'one-minus-src', 'src-alpha', 'one-minus-src-alpha', 'constant', 'one-minus-constant']);
+const targetBytes = (f) => (/^(rgba16|rg32)/.test(f) || /^(rgba8|bgra8|rgb10|rg11)/.test(f) ? 8 : f.startsWith('rgba32') ? 16 : 4);   // (at least what WebGPU counts for it)
+export function layersAPass(desc, limits) {
+  const all = desc.fragment?.targets ?? []; let targets = all.length, bytes = 0; while (targets && !all[targets - 1]) targets--;
+  if (!targets || desc.depthStencil || desc.multisample.count > 1) return null;
+  const leaves = (b) => (b.operation === 'add' || b.operation === 'reverse-subtract') && NO_CHANGE.has(b.dstFactor) && OF_SOURCE.has(b.srcFactor);
+  for (const t of all.slice(0, targets)) if (t) {
+    bytes += targetBytes(t.format);
+    if (t.writeMask && !(t.blend && (!(t.writeMask & 7) || leaves(t.blend.color)) && (!(t.writeMask & 8) || leaves(t.blend.alpha)))) return null;
+  }
+  const layers = Math.min(Math.floor((limits.maxColorAttachments ?? 8) / targets), Math.floor((limits.maxColorAttachmentBytesPerSample ?? 32) / bytes));
+  return layers > 1 ? { layers, targets } : null;
+}
+// Whether what a pass of n layers was given is drawn so: its last pipeline's `several` (layersAPass, with the pipeline's
+// topology), null: a pass for each layer. ops: [what, arguments] of the pass's calls; size: the pixels of a layer.
+// Each pixel is blended into the other layers' attachments too: on an M1 about 0.1 ns, and a pass saved is about 60 us. So
+// the draws may cover at most FEW_PIXELS a layer, the mean of the layers, if each triangle covers the whole of its one. How many
+// triangles an indirect draw has only the GPU knows
+export const FEW_PIXELS = 1 << 19;
+const trianglesOf = (topology, vertices) => (topology === 'triangle-list' ? Math.floor(vertices / 3) : topology === 'triangle-strip' ? Math.max(0, vertices - 2) : vertices);   // (a line or a point: as one)
+export function severalNow(ops, n, size) {
+  let how = null, triangles = 0;
+  for (const [what, a] of ops) {
+    if (what === 'setPipeline') { how = a[0].several; if (!how) return null; }
+    else if (what === 'draw' || what === 'drawIndexed') triangles += trianglesOf(how?.topology, a[0]) * a[1]; else if (what === 'drawIndirect' || what === 'drawIndexedIndirect') return null;
+  }
+  return how && n >= how.layers && triangles * size <= n * FEW_PIXELS ? how : null;
 }
 
 // The record of a run: key -> { frames, first }. use(key, frame): a pipeline drawn with in that frame
@@ -103,6 +147,8 @@ export class PipelineRecord {
     return e;
   }
   add(other) { for (const [k, v] of other.map) { const e = this.map.get(k); if (e) { e.frames += v.frames; e.first = Math.min(e.first, v.first); } else this.map.set(k, { frames: v.frames, first: v.first, last: -1 }); } return this; }
+  // a key goes by another name now: what it was drawn with counts for that one
+  rename(key, now) { const e = this.map.get(key); if (e) { this.map.delete(key); this.add({ map: new Map([[now, e]]) }); } }
   get size() { return this.map.size; }
   // most used first, then the first met first; at most `max` lines
   sorted(max = Infinity) { return [...this.map].sort((a, b) => b[1].frames - a[1].frames || a[1].first - b[1].first || (a[0] < b[0] ? -1 : 1)).slice(0, max); }

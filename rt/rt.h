@@ -175,6 +175,7 @@ void rt_memory_report(void);   // logs what fills the module's memory (kernel32.
 // the console's GPU-visible region (gdk.c): zeroed blocks whose addresses carry a tag above 4 GiB (window 0..3)
 u64 rt_gfx_alloc(u64 size, u64 align, u32 window);
 int rt_gfx_free(u64 addr);   // 1 when addr starts a block (or an address-space-only reservation)
+int rt_gfx_inside(u64 addr); // 1 when addr is in one
 u8 *rt_phys_page(u64 num);   // XMem physical page `num`: where its bytes are now
 // a vtable of `n` methods named "<prefix><names[i]>" in `dll`'s imports (named stubs for the missing ones)
 u64 rt_com_vtable(const char *dll, const char *prefix, const char *const *names, unsigned n);
@@ -194,6 +195,7 @@ typedef struct Thread {
 #define THREAD(c) ((Thread *)(c))
 extern Thread *rt_main_thread;
 Thread *rt_thread_new(u64 stack_size);
+Thread *rt_thread_next(unsigned *i);          // the threads that have not ended, from *i = 0 on, then 0 (rt_wait_lock held)
 void rt_thread_attach(Thread *t, int reason); // runs the image's TLS callbacks
 __attribute__((noreturn)) void rt_thread_exit(Cpu *c, u32 code);
 
@@ -208,7 +210,8 @@ __attribute__((noreturn)) void rt_thread_exit(Cpu *c, u32 code);
 #define TEB_TLS_POINTER 0x2C
 #define TEB_PEB 0x30
 #define TEB_LAST_ERROR 0x34
-#define TEB_TLS_SLOTS 0xE10
+#define TEB_TLS_SLOTS 0xE10    // TlsSlots: 64 pointers
+#define TEB_TLS_MORE 0xF94     // TlsExpansionSlots: 0, or the thread's block of 1,024 more
 #define PEB_IMAGE_BASE 0x08
 #else
 #define TEB_STACK_BASE 0x08
@@ -219,10 +222,13 @@ __attribute__((noreturn)) void rt_thread_exit(Cpu *c, u32 code);
 #define TEB_TLS_POINTER 0x58
 #define TEB_PEB 0x60
 #define TEB_LAST_ERROR 0x68
-#define TEB_TLS_SLOTS 0x1480
+#define TEB_TLS_SLOTS 0x1480   // (as above)
+#define TEB_TLS_MORE 0x1780
 #define PEB_IMAGE_BASE 0x10
 #endif
 #define TEB_ERRNO 0x1900 // ours: msvcrt's per-thread errno
+#define TEB_FLS_MORE 0x1910 // ours: the block with FlsAlloc's slots from the 64th on, or 0 (kernel32.c)
+#define TEB_FLS_SLOTS 0x1A00 // ours: the first 64 of them
 #define TEB_SIZE 0x2000
 #define SET_LAST_ERROR(e) (M32(THREAD(c)->teb + TEB_LAST_ERROR) = (e))
 extern u64 rt_peb;
@@ -250,8 +256,14 @@ typedef struct Object {
 _Static_assert(sizeof(void *) != 4 || sizeof(Object) == 144, "a 32-bit app's blocks would move");
 u64 rt_handle_new(Object *o);
 Object *rt_handle_get(u64 h);
+// 1 when the number can be no object's handle, whatever is open: 0 above all, and PSEUDO_THREAD. It reads nothing but the
+// number, so it needs no lock: a wait or a signal on such a handle fails without taking rt_wait_lock (process.c rt_wait)
+#define HANDLE_PLACES 65536u   // the table's places; the first is never used
+static inline int rt_handle_never(u64 h) { return h < 0x1004 || h >= 0x1000 + 4ull * HANDLE_PLACES || (h & 3); }
 Object *rt_object_new(int type);
 void rt_handle_close(u64 h);
+Object *rt_handle_hold(u64 h);        // the object, which a CloseHandle meanwhile leaves alone until
+void rt_object_release(Object *o);    // this
 void rt_mapping_free(Object *o);   // kernel32.c: a mapping no handle or view holds, and its bytes (rt_wait_lock held)
 #if GUEST_BITS == 32
 #define PSEUDO_PROCESS 0xFFFFFFFFull
@@ -310,6 +322,9 @@ enum { CPU_FPU = 1, CPU_TSC = 2, CPU_CX8 = 4, CPU_CMOV = 8, CPU_MMX = 0x10, CPU_
 extern const unsigned rt_cpu_features;
 extern const int rt_heap_fill;   // [quirks] heap_fill, or -1
 extern const int rt_pool_work_first;   // [quirks] pool_work_first: milliseconds, 0 without the quirk
+extern const int rt_one_processor;     // [quirks] one_processor: 1: the app's code runs in one thread at a time (process.c)
+int rt_turn_enter(void);               // for a caller of the app's code other than rt_guest_call: the turn is this thread's; whether it took it
+void rt_turn_leave(int took);          // and after the code returned
 extern const int rt_display_hz, rt_vsync_forced;   // run.display's refresh (60 when not said); [quirks] vsync = "forced": 1
 extern const int rt_processors;                      // cpu.processors: the processors the system reports (1 when not said)
 extern const int rt_display_w, rt_display_h;       // run.display's size: the display's largest mode (0 x 0 when not said)

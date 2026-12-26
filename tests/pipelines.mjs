@@ -24,11 +24,13 @@
 //     the state most drawn with in a record, and a guessed descriptor: the common state's targets where an output's
 //     kind fits, plain ones where not (and one sample), a depth buffer where the shader writes depth or has no target
 //   - what a device is asked for a compute shader's thread group, and which limit a shader is over
-//     (web/gpu/compute-limits.js)
+//     (web/gpu/compute-limits.js); and as large a texture as the adapter has (web/browser/gpu-device.js)
 //   - a Direct3D 11 pipeline's own layout (web/gpu/layouts.js): whose pipelines get one, by the pipeline state's id; the
 //     entry of each kind of binding, the constant buffers at dynamic offsets; the textures read through a sampler;
 //     what both stages read; and when WebGPU's own is taken (no constants, more than the device allows, a binding of
 //     another kind, constants in a group with something else)
+//   - geometry shaders joined to a vertex shader that make triangles (web/gpu/dxbc2wgsl.js): how many calls a primitive
+//     takes, and the vertex and index buffers they read
 //   - a vertex buffer's slot (web/gpu/backend.js, vertexSlot): one told what it has stays the same object, with the
 //     place found for it; another address, size or stride alone makes a new one
 //   - the null back end's count: a pipeline each different (state, topology, strides of the slots read, a strip's
@@ -209,7 +211,35 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
     && same(P.parseName('abc|a=17=8,20=8|s'), ['abc', { shift: true, alias: '17=8,20=8' }])
     && same(P.parseName('abc|f=5=rgb10a2unorm|s'), ['abc', { shift: true, alias: '', formats: '5=rgb10a2unorm' }])
     && same(P.parseName('abc|e=less|o=0:u,2:i|i=1,3|c=3,5|s'), ['abc', { shift: true, alias: '', early: 'less', kinds: '0:u,2:i', lacks: '1,3', stored: '3,5' }])
-    && same(P.parseName('abc|b|a=17=8|s'), ['abc', { shift: true, alias: '17=8', anywhere: true }]), 'a name\'s digest, shift, alias, storage formats, early test, outputs, inputs not given, stored constants and views that start anywhere');
+    && same(P.parseName('abc|m=1:l,2:pc,7:-|l'), ['abc', { shift: false, alias: '', read: '1:l,2:pc,7:-', layered: true }])
+    && same(P.parseName('d+e|g=4h,0:0:0:16:12:v,3:1:8:42:16:1|l'), ['d+e', { shift: false, alias: '', fetch: '4h,0:0:0:16:12:v,3:1:8:42:16:1', layered: true }])
+    && same(P.parseName('abc|p=2:x|e=less|s'), ['abc', { shift: true, alias: '', primitiveId: '2:x', early: 'less' }])
+    && same(P.parseName('abc|l|c=3'), ['abc', { shift: false, alias: '', layered: true, stored: '3' }])
+    && same(P.parseName('abc|m=1:l|l=4:2|c=3'), ['abc', { shift: false, alias: '', read: '1:l', layered: '4:2', stored: '3' }]) && same(P.parseName('abc|l=4:2:2|s'), ['abc', { shift: true, alias: '', layered: '4:2:2' }])
+    && same(P.parseName('abc|b|a=17=8|s'), ['abc', { shift: true, alias: '17=8', anywhere: true }]), 'a name\'s digest, shift, alias, storage formats, early test, outputs, inputs not given, the ways outputs are interpolated, stored constants, views that start anywhere, vertices read by the shader, the primitive\'s number, the layer, and the layers of a pass of several');
+}
+
+// ---- several layers of the targets in one pass (docs/spec/shaders.md#a-layer-of-the-target) ----
+{
+  const part = (srcFactor, dstFactor, operation = 'add') => ({ srcFactor, dstFactor, operation }), blend = (c, a = c) => ({ color: c, alpha: a }), add = blend(part('one', 'one'));
+  const t = (format, b = add, writeMask = 15) => ({ format, writeMask, ...(b ? { blend: b } : {}) }), of = (targets, limits = { maxColorAttachments: 8, maxColorAttachmentBytesPerSample: 128 }, more = {}) => P.layersAPass({ fragment: { targets }, multisample: { count: 1 }, ...more }, limits), F = 'rgba16float';
+  check(same(of([t(F), t(F)]), { layers: 4, targets: 2 }) && same(of([t(F), null, t(F), null]), { layers: 2, targets: 3 }) && same(of([t(F), t(F)], { maxColorAttachments: 8, maxColorAttachmentBytesPerSample: 32 }), { layers: 2, targets: 2 }) && of([t('rgba32float'), t('rgba32float')], {}) === null, 'as many layers a pass as the device has attachments and bytes a pixel for');
+  check(of([t(F, blend(part('src-alpha', 'one-minus-src-alpha')))])?.layers === 8 && of([t(F, blend(part('one', 'one', 'reverse-subtract')))])?.layers === 8 && of([t(F, null, 0), t(F)])?.layers === 4 && of([t(F, blend(part('one', 'one'), part('one', 'zero')), 7)])?.layers === 8, 'blending that zeros change nothing by, and targets that are not written');
+  check([[t(F, null)], [t(F), t(F, null)], [t(F, blend(part('one', 'one'), part('one', 'zero')))], [t(F, blend(part('one', 'one', 'subtract')))], [t(F, blend(part('one', 'one', 'max')))], [t(F, blend(part('dst', 'one')))], [t(F, blend(part('zero', 'src')))], []].every((x) => of(x) === null)
+    && of([t(F)], undefined, { depthStencil: {} }) === null && of([t(F)], undefined, { multisample: { count: 4 } }) === null, 'none for a target that zeros would change, a depth buffer or several samples');
+  {   // (what is drawn: 200 layers of 320 by 180 may have 1,820 triangles, however few draws they are in)
+    const list = { several: { layers: 4, targets: 2, topology: 'triangle-list' } }, strip = { several: { layers: 4, targets: 2, topology: 'triangle-strip' } }, now = (pl, ...ops) => P.severalNow([['setPipeline', [pl]], ...ops], 200, 320 * 180) === pl.several;
+    check(now(list, ...Array(14).fill(['draw', [6, 20, 0, 0]])) && now(list, ['draw', [6, 910, 0, 0]]) && now(strip, ['draw', [4, 910, 0, 0]]) && now(list, ['drawIndexed', [5460, 1, 0, 0, 0]]), 'several layers a pass for draws of few triangles');
+    check(!now(list, ['draw', [6, 911, 0, 0]]) && !now(strip, ['draw', [4, 911, 0, 0]]) && !now(list, ['drawIndexed', [5463, 1, 0, 0, 0]]) && !now(list, ['draw', [6, 6200, 0, 0]]) && !now(list, ['draw', [6, 500, 0, 0]], ['draw', [6, 500, 0, 0]]), 'a layer a pass where they could cover the layers many times, in one draw too');
+    check(!now(list, ['drawIndirect', [{}, 0]]) && !now(list, ['draw', [6, 1, 0, 0]], ['drawIndexedIndirect', [{}, 0]]), 'and for an indirect draw');
+    check(P.severalNow([['setPipeline', [list]], ['draw', [3, 1, 0, 0]]], 3, 64) === null && P.severalNow([['setPipeline', [list]], ['draw', [3, 1, 0, 0]], ['setPipeline', [{}]]], 200, 64) === null, 'and for fewer layers than a pass has, or a pipeline that has no other for it');
+  }
+  const { layered, severalLayers } = await import(new URL('../web/gpu/dxbc2wgsl.js', import.meta.url));
+  const vs = 'struct VsOut {\n  @builtin(position) pos: vec4<f32>,\n}\n@vertex\nfn main() -> VsOut {\n  var o: VsOut;\n  // (the layer: o1.x)\n  return o;\n}\n', v = layered(vs, 3, { layers: 4, slot: 5 });
+  check(v.includes('@location(3) layer: vec2<u32>,') && v.includes('@location(5) @interpolate(flat) slot: u32,') && v.includes('o.slot = select(0u, o1.x, o1.x < i.layer.y) - i.layer.x;') && v.includes('if (o.slot >= 4u)') && !layered(vs, 3).includes('slot'), 'a vertex shader that says which of the pass\'s layers it is');
+  const ps = (at, type = 'vec4<f32>') => `struct PsOut {\n  @location(0) t0: vec4<f32>,\n  @location(${at}) t${at}: ${type},\n}\n@fragment\nfn main() -> PsOut {\n  run();\n  var o: PsOut;\n  return o;\n}\n`, q = severalLayers(ps(1), { layers: 2, slot: 5, targets: 2 });
+  check(q.includes('@location(3) t3: vec4<f32>,') && q.includes('o.t3 = select(vec4<f32>(), o.t1, i.slot == 1u);') && q.indexOf('o.t2 = ') < q.indexOf('o.t0 = ') && q.includes('struct PsIn {\n  @location(5) @interpolate(flat) slot: u32,\n}') && q.includes('fn main(i: PsIn)'), 'a pixel shader that gives each layer its outputs or zeros');
+  check(severalLayers(ps(2), { layers: 2, slot: 5, targets: 2 }) === null && severalLayers(ps(1, 'vec4<u32>'), { layers: 2, slot: 5, targets: 2 }) === null, 'none of an output past the targets, or of whole numbers');
 }
 
 // ---- the warm-up ----
@@ -331,10 +361,46 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   check(same(C.computeLimits(least), least), 'computeLimits: never more than the adapter has');
   check(same(C.computeLimits({ ...C.COMPUTE_LIMITS, maxComputeInvocationsPerWorkgroup: 4096, maxComputeWorkgroupStorageSize: 65536 }), C.COMPUTE_LIMITS), "computeLimits: no more than Direct3D 11's");
   check(same(C.computeLimits({ maxComputeWorkgroupSizeX: 512 }), { maxComputeWorkgroupSizeX: 512 }), 'computeLimits: a limit the adapter does not name is not asked for');
+  // (what the page's device is asked for beside those: the adapter's own of Direct3D's larger numbers)
+  { const { openDevice } = await import('../web/browser/gpu-device.js'); let got = null;
+    await openDevice({ features: new Set(['clip-distances', 'shader-f16']), limits: { maxTextureDimension2D: 16384, maxTextureArrayLayers: 2048, maxComputeWorkgroupSizeX: 2048, maxBindGroups: 4 }, requestDevice: async (d) => { got = d; return {}; } });
+    check(same(got, { requiredFeatures: ['clip-distances'], requiredLimits: { maxComputeWorkgroupSizeX: 1024, maxTextureArrayLayers: 2048, maxTextureDimension2D: 16384 } }), `openDevice: the adapter's largest textures and layers, and no more than is used (${JSON.stringify(got)})`); }
   check(C.overComputeLimits(C.COMPUTE_LIMITS, [1024, 1, 1], 'var<workgroup> g0: array<u32, 8192>;\n') === '' && C.overComputeLimits(least, [16, 16, 1], '') === '' && C.overComputeLimits(least, undefined, null) === '', "overComputeLimits: Direct3D 11's largest group on a device with its limits; a small one on any");
   check(C.overComputeLimits(least, [1024, 1, 1], '') === 'maxComputeWorkgroupSizeX is 256 here, it needs 1024, maxComputeInvocationsPerWorkgroup is 256 here, it needs 1024', 'overComputeLimits: 1,024 threads in a row');
   check(C.overComputeLimits(least, [32, 32, 1], '') === 'maxComputeInvocationsPerWorkgroup is 256 here, it needs 1024', 'overComputeLimits: 1,024 threads in a square');
   check(C.overComputeLimits(least, [8, 8, 1], 'var<workgroup> g0: array<u32, 4096>;\nvar<workgroup> g1: array<atomic<u32>, 1>;\n') === 'maxComputeWorkgroupStorageSize is 16384 here, it needs 16400', "overComputeLimits: a group's memory, each variable in whole 16 bytes");
+}
+
+// ---- the GPU's time at timestamps (times.js), over a device of our own whose passes take the times it is given ----
+{
+  const { Times, timeOf } = await import(new URL('../web/gpu/times.js', import.meta.url));
+  globalThis.GPUBufferUsage ??= { QUERY_RESOLVE: 512, COPY_SRC: 4, COPY_DST: 8, MAP_READ: 1 }; globalThis.GPUMapMode ??= { READ: 1 }; globalThis.GPUTextureUsage ??= { RENDER_ATTACHMENT: 16 };
+  const device = (has = true, full = false) => ({ features: new Set(has ? ['timestamp-query'] : []), pushErrorScope() {}, popErrorScope: async () => full && { message: 'full' }, createQuerySet: () => ({ t: [] }), createTexture: () => ({ createView() {} }),
+    createBuffer: () => ({ mapAsync: async function () { if (this.lost) throw new Error('lost'); }, getMappedRange: function (o, n) { return new BigUint64Array(Array.from({ length: n / 8 }, (_, i) => this.t[i] ?? 0n)).buffer; }, unmap() {} }) });
+  // a submission: a pass is [begin, end] in milliseconds, null a timestamp; the times of its timestamps, in milliseconds
+  const send = async (times, list, lost = false) => {
+    const give = [...list.filter(Boolean)], begun = (d) => { const w = d?.timestampWrites, t = give.shift() ?? [0, 0]; if (w) { w.querySet.t[w.beginningOfPassWriteIndex] = BigInt(t[0] * 1e6); w.querySet.t[w.endOfPassWriteIndex] = BigInt(t[1] * 1e6); } return { end() {} }; };
+    const enc = times.encoder({ beginRenderPass: begun, beginComputePass: begun, resolveQuerySet: (set, f, n, b) => { b.t = set.t.slice(0, n); }, copyBufferToBuffer: (a, x, b) => { b.t = a.t; b.lost = lost; } }), marks = [];
+    for (const p of list) if (p) enc.beginRenderPass({}).end(); else marks.push(times.mark());
+    const w = times.take(enc); if (w) await times.read(w);
+    return marks.map((m) => Number(timeOf(m)) / 1e6);
+  };
+  const near = (a, b) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 0.01), from = (v) => v.map((x) => x - v[0]);
+  const T = new Times(device()); const first = T.first(); await T.start(); check(first && !T.first(), 'times: the first timestamp is said to be the first, once');
+  const a = await send(T, [null, [100, 110], null, [108, 130], null, null]);
+  check(near(from(a), [0, 10, 30, 30]), `times: a pass that begins before the last ends adds what it takes longer; nothing between two: 0 (${from(a)})`);
+  const b = await send(T, [null, [200, 220], [0, 0], null, [219, 210], null]);
+  check(near(b.map((x) => x - a[0]), [100, 120, 120]), `times: after a wait, the time the work began; a pass with no times, and one that ends before the last, change nothing (${b.map((x) => x - a[0])})`);
+  check((await send(T, [[220, 230]])).length === 0 && near((await send(T, [null, [225, 260], null])).map((x) => x - a[0]), [130, 160]), 'times: a submission with no timestamp is not read back, and the next knows when its passes ended');
+  const c = await send(T, [null, [5, 7], null]);   // (the GPU's clock from 0 again: less than a minute off, the line stands)
+  check(near(c.map((x) => x - a[0]), [160, 160]), `times: never back (${c.map((x) => x - a[0])})`);
+  const d = await send(T, [null, [1e6, 1e6 + 5], null]);
+  check(d[0] >= c[1] && near(from(d), [0, 5]) && d[1] - a[0] < 1e5, `times: a clock that jumps: the line goes on (${d.map((x) => x - a[0])})`);
+  const e = await send(T, [null, [1e6 + 9, 1e6 + 12], null], true);
+  check(e.length === 2 && e[0] >= d[1] && e[1] >= e[0], 'times: the device lost: the page\'s time, not before the last');
+  for (let i = 0; i < 65; i++) T.presented(); const plain = {}; check(!T.on && T.encoder(plain) === plain && !Object.keys(plain).length && T.first(), 'times: 65 presents without a timestamp: no pass is timed, and the next timestamp is a first one again');
+  const no = new Times(device(true, true)); await no.start(); check(!no.on && !no.first() && timeOf(no.mark()) > 0n, 'times: no room for a query set: the page\'s time');
+  const none = new Times(device(false)); check(!none.first() && none.encoder(plain) === plain && !Object.keys(plain).length && timeOf(none.mark()) > 0n, 'times: a device without timestamp-query: the page\'s time');
 }
 
 // ---- a layout of our own (layouts.js) ----
@@ -356,13 +422,50 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   check(same(loads('ld r1.x, r0.xyzw, t3.xyzw'), ['1/3']) && same(loads('ld r1.y, r0.xyzw, t3.yxzw', 'ld r1.zw, r0.xyzw, t3.xxxx', 'ld_aoffimmi(0,1,0) r2.z, r0.xyzw, t3.yzxw', 'ld r2.x, r0.xyzw, t5.xyzw'), ['1/3', '1/5']), 'firstOnly: textures loaded for their first component, wherever it goes');
   check(same(loads('ld r1.x, r0.xyzw, t3.xyzw', 'ld r2.xy, r0.xyzw, t3.xyzw'), []) && same(loads('ld r1.x, r0.xyzw, t3.wxyz'), []) && same(loads('ld r1.xyzw, r0.xyzw, t3.xyzw'), []) && same(loads('ld r1.x, r0.xyzw, t6.xyzw'), []), 'firstOnly: not one of whose loads takes another, nor one of integers');
   check(same([...L.firstOnly(wgsl)], []), 'firstOnly: not a form it does not know');
+  // (an array filled with constants, a table; and the forms that are none)
+  const array = (...lines) => translate(assembleAll(`ps_5_0\nin  v0.xyzw SV_Position 0\nout o0.xyzw SV_Target 0\ndcl_input_ps_siv linear noperspective v0.xyzw, position\ndcl_output o0.xyzw\ndcl_temps 1\ndcl_indexabletemp x0[3], 4\nftou r0.xyzw, v0.xyzw\n${lines.join('\n')}\nmov o0.xyzw, x0[r0.x + 1].xyzw\nret\n`)[0]).wgsl;
+  const table = array('mov x0[0].x, l(1.0)', 'mov x0[2].yz, l(1, 2, 3, 4)', 'mov x0[2].z, l(7)');
+  check(table.includes('const x0: array<vec4<u32>, 3> = array<vec4<u32>, 3>(vec4<u32>(0x3f800000u, 0x0u, 0x0u, 0x0u), vec4<u32>(0x0u, 0x0u, 0x0u, 0x0u), vec4<u32>(0x0u, 0x2u, 0x7u, 0x0u));') && !/var x0|x0\[\d+\]\./.test(table), 'an array filled with constants is a constant of the module, 0 where nothing is written');
+  const isVar = (...lines) => { const c = array(...lines); return c.includes('var x0: array') && !c.includes('const x0'); };
+  check(isVar('mov x0[0].x, r0.x') && isVar('mov x0[r0.x].x, l(1)') && isVar('if_nz r0.x', 'mov x0[0].x, l(1)', 'endif') && isVar('mov x0[0].x, l(1)', 'mov r0.y, x0[0].x', 'mov x0[0].x, l(2)') && isVar('mov_sat x0[0].x, l(2.0)'), 'an array written otherwise, in a branch or after a read is a variable');
+  // (where the views of typed buffers begin: a uniform, where the stage has room for one beside those that may still come)
+  const upTo = (n, f) => Array.from({ length: n }, (_, k) => `${f(k)}\n`).join('');
+  const views = (cbs, raws, typed) => translate(assembleAll(`cs_5_0\n${upTo(cbs, (k) => `dcl_constantbuffer cb${k}[1], immediateIndexed`)}${upTo(typed, (k) => `dcl_resource_buffer (float,float,float,float) t${k}`)}${upTo(raws, (k) => `dcl_uav_raw u${k}`)}dcl_input vThreadID.x\ndcl_temps 1\ndcl_thread_group 1, 1, 1\n`
+    + `${upTo(typed, (k) => `ld r0.xyzw, vThreadID.xxxx, t${k}.xyzw`)}${upTo(raws, (k) => `store_raw u${k}.x, l(${4 * k}), r0.x`)}ret\n`)[0]).info.resources;
+  const placed = (...n) => { const r = views(...n), u = r.filter((b) => b.kind === 'places'); return `${r.filter((b) => b.place !== undefined).length} ${u.length ? `${u[0].group}/${u[0].binding}` : 'none'}`; };
+  check(same([placed(1, 1, 1), placed(11, 0, 1), placed(3, 8, 1), placed(1, 1, 12)], ['1 1/480', '1 1/480', '1 1/480', '12 1/480']), 'where typed views begin: a uniform, up to the twelfth of the stage');
+  check(same([placed(12, 0, 1), placed(4, 8, 1), placed(3, 9, 1), placed(1, 1, 13), placed(1, 1, 0)], ['0 none', '0 none', '0 none', '0 none', '0 none']), 'where typed views begin: none without room beside the buffers written, for more than 12, or without typed buffers');
+  const old = (vs, ps) => P.keyOf({ vertex: { module: 'a', ...(vs && { constants: vs }) }, fragment: { module: 'b', ...(ps && { constants: ps }) }, z: 1 }), res = [{ texel: 't0_view', texelDefault: 2, place: 0 }, { texel: 't1_view', texelDefault: 2, place: 1 }, { texel: 't2_view', texelDefault: 2 }];
+  check(P.withoutPlaces(old({ t0_view: 0x40000 + 0x1002, t1_view: 0x8029, t2_view: 0x1029 }, { t0_view: 0x1029 }), 'vertex', res) === old({ t1_view: 0x29, t2_view: 0x1029 }, { t0_view: 0x1029 })
+    && P.withoutPlaces(old(null, { t0_view: 0x8002 }), 'fragment', res) === old() && P.withoutPlaces(old({ t0_view: 0x29 }), 'vertex', res) === old({ t0_view: 0x29 }), 'withoutPlaces: an old key of a record, as draws ask for it now');
+  const rec = P.PipelineRecord.parse('pisco pipelines 1\n5 9 {"a":1}\n2 4 {"a":2}\n'); rec.rename('{"a":1}', '{"a":2}'); rec.rename('{"a":3}', '{"a":4}');
+  check(rec.size === 1 && same(rec.sorted()[0], ['{"a":2}', { frames: 7, first: 4, last: -1 }]), 'a record: a key by another name counts for that one');
+  // (geometry shaders joined to a vertex shader: fixtures/d3d11-geometry's)
+  const { readFileSync } = await import('node:fs'), { readingVertices, primitiveIdFrom } = await import(new URL('../web/gpu/dxbc2wgsl.js', import.meta.url)), [ownVs, ...ownGs] = assembleAll(readFileSync(new URL('../fixtures/d3d11-geometry/geometry.asm', import.meta.url), 'utf8'));
+  const [psOwn, psShared] = ownGs.splice(8).slice(1).map((x) => translate(x));   // (after the geometry shaders, the pixel shaders)
+  const pairs = ownGs.map((geometry) => { try { return translate(ownVs, { geometry }); } catch (e) { return e.message; } });
+  check(same([...pairs.slice(0, 5), pairs[6]].map((x) => [x.info.primitives, !!x.info.layer]), [[{ vertices: 3, calls: 9 }, true], [{ vertices: 3, calls: 12 }, true], [{ vertices: 3, calls: 15 }, false], [{ vertices: 2, calls: 6 }, false], [{ vertices: 3, calls: 6 }, true], [{ vertices: 3, calls: 3 }, false]]) && pairs[7] === 'a geometry shader that makes points: only triangle strips are drawn', `geometry shaders that make triangles: the vertices of a primitive and the calls for it: ${JSON.stringify(pairs.map((x) => x.info?.primitives ?? x))}`);
+  const inputs = pairs[0].info.inputs, at = (name) => inputs.find((x) => x.semantic === name).location, how = (first, stride = 12) => `${first},${at('PLACE')}:2:0:16:${stride}:v,${at('VALUE')}:2:8:28:${stride}:v,${at('SHIFT')}:0:0:38:8:1,${at('MARK')}:0:6:57:8:2`;
+  const list = readingVertices(pairs[0].wgsl, inputs, how('4')), strip = readingVertices(pairs[0].wgsl, inputs, how('5h')), seventeen = readingVertices(pairs[0].wgsl, inputs, `4${Array.from({ length: 17 }, (_, k) => `,0:${k}:0:16:12:v`).join('')}`);
+  check(same(list.slots, [2, 0]) && list.code.includes('@group(1) @binding(460) var<storage, read> vb0: array<u32>;') && list.code.includes('@binding(461) var<storage, read> vb1') && !list.code.includes('@binding(476)') && strip.code.includes('@group(1) @binding(476) var<storage, read> ib: array<u32>;') && strip.code.includes('0xffffu') && !list.code.includes('cut'), 'its vertices read from the slots its inputs are in, its indices where there are any, a strip\'s cuts looked for');
+  check(seventeen === null, 'more than 16 vertex buffers: none');
+  const byte = readingVertices(pairs[0].wgsl, inputs, `4,${at('VALUE')}:2:0:61:1:v`).code, numbers = Array.from(byte.matchAll(/(\d+)u\b/g), (m) => +m[1]);
+  check(byte.includes('(vertex) * 1u') && numbers.every((x) => x < 2 ** 32), 'a vertex buffer of a byte an element: no number past 32 bits');
+  // (the number a geometry shader gives the primitive, and one of its own that is in the signature without a register)
+  check(!pairs[6].wgsl.includes('4294967295') && pairs[6].wgsl.includes('_zero = u32(saturate(f32(g_vin[0][0].x)) * 0.5f);'), 'SV_PrimitiveID in a geometry shader\'s signature is no register of its inputs');
+  check(same([pairs[5].info.primitiveId, pairs[5].info.primitives, pairs[6].info.primitiveId, pairs[0].info.primitiveId, psOwn.info.primitiveId], ['2:x', undefined, '1:w', undefined, true]) && pairs[5].wgsl.includes('@location(2) @interpolate(flat) l2: vec4<u32>'), 'where a geometry shader writes SV_PrimitiveID to, passed on or made');
+  const own = primitiveIdFrom(psOwn.wgsl, '2:x'), shared = primitiveIdFrom(psShared.wgsl, '1:w'), flat = (n) => `  @location(${n}) @interpolate(flat) l${n}: vec4<u32>,\n`;
+  check(psOwn.wgsl.includes('v2.x = 0u;') && !psOwn.wgsl.includes('@location(2)') && own.includes('v2.x = i.l2.x;') && own.includes(flat(2)) && shared.split('@location(1)').length === 2 && shared.includes(flat(1)) && shared.includes('  v1 = i.l1;\n  v1.w = i.l1.w;'), 'a pixel shader\'s SV_PrimitiveID: 0, or from the location it is given at, of its own or one with floats');
   const b = (kind, group, binding) => ({ kind, group, binding }), entry = (kind, type, sampled = false) => L.entryOf(b(kind, 0, 3), type, sampled);
   check(same(entry('cbv', 'array<vec4<u32>, 17>'), { binding: 3, buffer: { type: 'uniform', hasDynamicOffset: true, minBindingSize: 272 } }), 'entryOf: a constant buffer, as large as declared');
   check(entry('cbv', 'CB0') === null && entry('uav', 'ptr<storage>') === null && entry('srv', 'ptr<storage>') === null, 'entryOf: a struct, another type: none');
   check(same(entry('uav', 'array<atomic<u32>>').buffer, { type: 'storage' }) && same(entry('uav', 'texture_storage_2d_array<rgba16float, write>').storageTexture, { access: 'write-only', format: 'rgba16float', viewDimension: '2d-array' })
     && same(entry('uav', 'texture_storage_3d<r32uint, read_write>').storageTexture, { access: 'read-write', format: 'r32uint', viewDimension: '3d' }) && same(entry('uavsize', 'vec4<u32>').buffer, { type: 'uniform', minBindingSize: 16 }), 'entryOf: what a compute shader writes, and the size of a texture it has as words');
   check(same(L.entryOf(b('cbv', 0, 3), 'array<vec4<u32>, 9>', false, true).buffer, { type: 'read-only-storage', hasDynamicOffset: true, minBindingSize: 144 }), 'entryOf: a constant buffer read as a storage buffer');
+  check(['srvfirst', 'uavfirst'].every((k) => same(entry(k, 'vec4<u32>').buffer, { type: 'uniform', minBindingSize: 16 })), 'entryOf: where a view starts, at no dynamic offset');
+  check(same(entry('places', 'array<vec4<u32>, 2>'), { binding: 3, buffer: { type: 'uniform', minBindingSize: 32 } }), 'entryOf: where the views of typed buffers begin, at no dynamic offset');
   check(same(entry('sampler', 'sampler').sampler, { type: 'filtering' }) && same(entry('sampler', 'sampler_comparison').sampler, { type: 'comparison' }), 'entryOf: samplers');
+  check(['vertices', 'indices'].every((k) => same(entry(k, 'array<u32>'), { binding: 3, buffer: { type: 'read-only-storage' } })), 'entryOf: vertices and indices the shader reads itself');
   check(same(entry('srv', 'array<u32>').buffer, { type: 'read-only-storage' }), 'entryOf: a buffer read');
   check(same(entry('srv', 'array<vec4<u32>, 4096>').buffer, { type: 'uniform', minBindingSize: 65536 }), 'entryOf: a buffer read as a uniform one, at no dynamic offset');
   const texture = (t, s) => { const e = entry('srv', t, s).texture; return [e.sampleType, e.viewDimension, e.multisampled]; };
@@ -394,6 +497,7 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   check(same(L.storedOf([six, seven], false, 5, 8, 8), ['3', '3,6']) && L.storedOf([six, seven], true, 4, 8, 8) === null, 'storedOf: one that both stages read, for both; more than the device allows: none');
   const full = Array.from({ length: 7 }, (_, k) => [b('srv', 1, k), 'array<u32>']);
   check(same(L.storedOf([six, cb(7, [3], ...full)], true, 10, 8, 8), ['3,5', '3']) && L.storedOf([cb(6, [], ...full), cb(6, [], ...full)], true, 8, 8, 8) === null, "storedOf: a stage's own storage buffers count");
+  check(same(L.storedOf([six, cb(7, [3], ...full.slice(1), [b('places', 1, 480), 'array<vec4<u32>, 2>'])], true, 11, 8, 8), ['3', '3']), 'storedOf: the uniform of places is no storage buffer');
   const two = [{ ...six, stored: new Set([3]) }, { ...seven, stored: new Set([3]) }], tg = L.groupsOf(two, 6, 1);
   check(tg && same(tg[0].map((e) => e.buffer.type === 'uniform'), [true, true, true, false, true, true, true]) && tg[0][3].visibility === 3 && L.groupsOf(two, 6, 0) === null, 'groupsOf: with a constant buffer read as a storage buffer, and on a device that allows none');
   // the device's: each layout made once

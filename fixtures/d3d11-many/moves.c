@@ -16,10 +16,13 @@
 // stays (stays.c, with STAYS): what waits, or does not move. Rows:
 //   0  copies, 8 cells a group: three whole writes; CopyResource from the buffer, which is then written again;
 //      CopySubresourceRegion into its second square; the first written alone; the second drawn again
-//   1  16 cells each of a buffer that is a shader resource too, an unordered access view (every fourth cell's colours
+//   1  16 cells each of a buffer that is a shader resource too (every second cell drawn with the colour the pixel shader
+//      reads through a view made and bound once, before the first write), an unordered access view (every fourth cell's colours
 //      cleared to by the GPU; another fourth's cleared to and then the first half written: the clear must not be lost),
 //      a stream output target, and one with raw views
 //   2 to 17  a buffer of 64 KiB written 1,024 times in a batch
+//   18 one of 64 KiB that is a shader resource too, written 64 times in a batch, every second cell drawn through a view made
+//      and bound before the first write: it has 32 slots at most (2 MiB), and waits only when all of them are in use
 // clears (clears.c, with CLEARS): a buffer's view cleared to one word (ClearUnorderedAccessViewFloat), in the order of
 // the draws around it. A cell is one grey. Rows:
 //   0  cleared before each draw: each draw has the clear before it, not a later one
@@ -52,7 +55,7 @@
 #define FRAMES 4
 #elif defined STAYS
 #define NAME "stays"
-#define ROWS 18
+#define ROWS 19
 #define FRAMES 4
 #else
 #define NAME "moves"
@@ -99,6 +102,20 @@ static unsigned make_ps(unsigned char *out) {
   sm4_end(&s);
   return dxbc_build(out, in, 2, o, 1, &s);
 }
+#ifdef STAYS
+// the pixel shader that has its colour from a view of a buffer: the first of the elements of t0 (four floats each)
+static unsigned make_ps_view(unsigned char *out) {
+  static const Sig in[] = {{"SV_Position", 0, 1, 0, 15, 0}, {"COLOR", 0, 0, 1, 15, 0}};
+  static const Sig o[] = {{"SV_Target", 0, 0, 0, 15, 15}};
+  Sm4 s; sm4_begin(&s, 0);
+  sm4_op(&s, DCL_TEXTURE | 1 << 11); sm4_reg(&s, T_TEXTURE, 0); sm4_word(&s, 0x5555);   // a buffer of floats
+  sm4_dcl_output(&s, 0, 15);
+  sm4_op(&s, 45 /* ld */); sm4_dst(&s, T_OUT, 0, 15); sm4_imm4(&s, 0, 0, 0, 0); sm4_src(&s, T_TEXTURE, 0, XYZW);
+  sm4_op(&s, OP_RET);
+  sm4_end(&s);
+  return dxbc_build(out, in, 2, o, 1, &s);
+}
+#endif
 
 static ID3D11Device *dev; static ID3D11DeviceContext *ctx;
 static ID3D11VertexShader *vs; static ID3D11PixelShader *ps; static ID3D11InputLayout *layout; static ID3D11RasterizerState *rs;
@@ -261,7 +278,8 @@ static void frame(int f) {
 static void expect(void) { for (int c = 4 * COLS; c < 5 * COLS; c++) if (c % 16 >= 8) from[c] = c - 8; }
 static int frame_of(int cell, int last) { return cell / COLS == 2 ? 0 : last; }
 #else
-static ID3D11Buffer *a, *copy, *source, *others[4], *large; static ID3D11UnorderedAccessView *view; static float big[16384];
+static ID3D11Buffer *a, *copy, *source, *others[4], *large, *shown; static ID3D11UnorderedAccessView *view; static float big[16384];
+static ID3D11PixelShader *ps_view; static ID3D11ShaderResourceView *seen, *seen_shown;
 static void setup(void) {
   a = make(2 * COL, D3D11_BIND_VERTEX_BUFFER, 0, 0); copy = make(2 * COL, D3D11_BIND_VERTEX_BUFFER, 0, 0); source = make(COL, D3D11_BIND_VERTEX_BUFFER, 0, 0);
   others[0] = make(COL, D3D11_BIND_VERTEX_BUFFER | D3D11_BIND_SHADER_RESOURCE, 0, 0);
@@ -270,7 +288,11 @@ static void setup(void) {
   others[3] = make(COL, D3D11_BIND_VERTEX_BUFFER | D3D11_BIND_SHADER_RESOURCE, D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS, 0);
   D3D11_UNORDERED_ACCESS_VIEW_DESC d; memset(&d, 0, sizeof d); d.Format = DXGI_FORMAT_R32G32B32A32_FLOAT; d.ViewDimension = D3D11_UAV_DIMENSION_BUFFER; d.Buffer.NumElements = 4;
   check(ID3D11Device_CreateUnorderedAccessView(dev, (ID3D11Resource *)others[1], &d, &view), "CreateUnorderedAccessView");
-  large = make(sizeof big, D3D11_BIND_VERTEX_BUFFER, 0, 0);
+  large = make(sizeof big, D3D11_BIND_VERTEX_BUFFER, 0, 0); shown = make(sizeof big, D3D11_BIND_VERTEX_BUFFER | D3D11_BIND_SHADER_RESOURCE, 0, 0);
+  D3D11_SHADER_RESOURCE_VIEW_DESC sd; memset(&sd, 0, sizeof sd); sd.Format = DXGI_FORMAT_R32G32B32A32_FLOAT; sd.ViewDimension = D3D11_SRV_DIMENSION_BUFFER; sd.Buffer.NumElements = 4;
+  check(ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)others[0], &sd, &seen), "CreateShaderResourceView");
+  check(ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)shown, &sd, &seen_shown), "CreateShaderResourceView");
+  unsigned char code[1024]; unsigned size = make_ps_view(code); check(ID3D11Device_CreatePixelShader(dev, code, size, 0, &ps_view), "CreatePixelShader");
 }
 static void frame(int f) {
   float v[32]; int c = 0;
@@ -286,14 +308,23 @@ static void frame(int f) {
     at_cell(c); bind(1, b, second ? COL : 0); draw(0);
     if (k == 3) { colours(c, f, v); colours(c, f, v + 16); write(a, v); }   // (what was copied is not what is there now)
   }
+  ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &seen);
   for (; c < 2 * COLS; c++) {
     int k = c % COLS / 16; ID3D11Buffer *b = others[k]; colours(c, f, v);
     if (k == 1 && c % 2) ID3D11DeviceContext_ClearUnorderedAccessViewFloat(ctx, view, v);
     if (k == 1 && c % 4 == 1) write_part(b, 0, COL / 2, v); else if (k != 1 || c % 4 != 3) write(b, v);
+    // (through the view, the draw's own colours are another cell's)
+    if (k == 0 && c % 2) { ID3D11DeviceContext_PSSetShader(ctx, ps_view, 0, 0); at_cell(c); bind(1, others[2], 0); draw(0); ID3D11DeviceContext_PSSetShader(ctx, ps, 0, 0); continue; }
     at_cell(c); bind(1, b, 0); draw(0);
   }
   bind(1, large, 0);
-  for (; c < ROWS * COLS; c++) { colours(c, f, big); write(large, big); at_cell(c); draw(0); }
+  for (; c < (ROWS - 1) * COLS; c++) { colours(c, f, big); write(large, big); at_cell(c); draw(0); }
+  ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &seen_shown);
+  for (; c < ROWS * COLS; c++) {
+    colours(c, f, big); write(shown, big); at_cell(c); bind(1, c % 2 ? others[2] : shown, 0);
+    if (c % 2) ID3D11DeviceContext_PSSetShader(ctx, ps_view, 0, 0);
+    draw(0); ID3D11DeviceContext_PSSetShader(ctx, ps, 0, 0);
+  }
 }
 static void expect(void) { for (int c = 0; c < COLS; c++) if (c % 8 == 3) from[c] = c - 1; else if (c % 8 == 7) from[c] = c - 2; }
 static int frame_of(int cell, int last) { (void)cell; return last; }

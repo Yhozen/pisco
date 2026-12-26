@@ -11,8 +11,9 @@ import { GPU } from './cmd.gen.js';
 const DIM = { '1d': '1d', '2d': '2d', '2d_array': '2d-array', '3d': '3d', cube: 'cube', cube_array: 'cube-array' };
 const VERTEX = 1, FRAGMENT = 2, COMPUTE = 4;   // (GPUShaderStage)
 
-// Whose pipelines get one: those of Direct3D 11's front end, by the pipeline state's id (rt/d3d12_cmd.h). Direct3D 12's
-// and Vulkan's keep 'auto' whatever their shaders are
+// Whose pipelines get one: those with DXBC shaders, Direct3D 11's and 12's. A DXIL shader's constants are a structure,
+// which entryOf does not read, and Vulkan's pipelines are not asked: both keep 'auto'.
+// (Direct3D 11's front end, told by the pipeline state's id: rt/d3d12_cmd.h)
 export const ofDirect3D11 = (id) => id >= GPU.ID_D3D11 && id < GPU.ID_VULKAN;
 
 // the textures of a module's WGSL that it reads through a sampler, as `group/binding`, each with those of its samplers
@@ -58,6 +59,9 @@ export function entryOf(b, type, sampled, stored = false) {
   const binding = b.binding;
   if (b.kind === 'cbv') { const m = /^array<vec4<u32>, (\d+)>$/.exec(type); return m && { binding, buffer: { type: stored ? 'read-only-storage' : 'uniform', hasDynamicOffset: true, minBindingSize: 16 * m[1] } }; }
   if (b.kind === 'sampler') return type === 'sampler' ? { binding, sampler: { type: 'filtering' } } : type === 'sampler_comparison' ? { binding, sampler: { type: 'comparison' } } : null;
+  if (b.kind === 'vertices' || b.kind === 'indices') return { binding, buffer: { type: 'read-only-storage' } };   // (dxbc2wgsl.js readingVertices)
+  if (b.kind === 'srvfirst' || b.kind === 'uavfirst') return { binding, buffer: { type: 'uniform', minBindingSize: 16 } };   // (where a view starts: dxbc2wgsl.js viewsAnywhere)
+  if (b.kind === 'places') return { binding, buffer: { type: 'uniform', minBindingSize: 16 * /^array<vec4<u32>, (\d+)>$/.exec(type)[1] } };   // (where the views of typed buffers begin: dxbc2wgsl.js PLACES)
   if (b.kind === 'uav' || b.kind === 'uavsize') {
     if (type === 'vec4<u32>') return { binding, buffer: { type: 'uniform', minBindingSize: 16 } };   // (a texture's size: dxbc2wgsl.js texelWords)
     if (type.startsWith('array<')) return { binding, buffer: { type: 'storage' } };
@@ -78,7 +82,7 @@ export function entryOf(b, type, sampled, stored = false) {
 // those at the lowest binding. Of each stage at most `perStage` storage buffers, its own with them. null: it cannot be so.
 // apart: the pixel shader's bindings move up, and none is the vertex shader's
 export function storedOf(stages, apart, max, maxStored, perStage) {
-  const all = new Map(), room = stages.map((st) => perStage - st.info.resources.filter((b) => b.kind !== 'cbv' && /^array</.test(st.types?.[`${b.group}/${b.binding}`] ?? '')).length);
+  const all = new Map(), room = stages.map((st) => perStage - st.info.resources.filter((b) => b.kind !== 'cbv' && b.kind !== 'places' && /^array</.test(st.types?.[`${b.group}/${b.binding}`] ?? '')).length);
   stages.forEach((st, s) => { for (const b of st.info.resources) if (b.kind === 'cbv') {
     const key = apart ? `${s}/${b.binding}` : `${b.binding}`, n = +/^array<vec4<u32>, (\d+)>$/.exec(st.types?.[`${b.group}/${b.binding}`] ?? '')?.[1]; if (!n) return;
     const e = all.get(key); if (e) { e.n = Math.max(e.n, n); e.at.push(s); } else all.set(key, { n, at: [s], binding: b.binding, order: all.size });

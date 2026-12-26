@@ -1,0 +1,6 @@
+4 threads counted to 80000 of 80000, two in the lock at once 0 times, its owner at the end 0, held 0 times
+events: 1000 of 1000 answers in order
+a window's procedure that sleeps: 42
+a thread that ends itself: code 7
+after longjmp: counted to 10000 of 10000, two inside at once 0 times
+a thread that computes ran, and left this one its turn

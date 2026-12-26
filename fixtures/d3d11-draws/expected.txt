@@ -1,6 +1,8 @@
-draws: 21 pixel shaders made; targets of R11G11B10_FLOAT, R32_FLOAT, R16_FLOAT, R16G16_FLOAT, R32G32_FLOAT, R32G32B32A32_FLOAT, R16_UNORM; depth buffers of R24G8_TYPELESS, R32_TYPELESS, R16_TYPELESS
+draws: 22 pixel shaders made; targets of R11G11B10_FLOAT, R32_FLOAT, R16_FLOAT, R16G16_FLOAT, R32G32_FLOAT, R32G32B32A32_FLOAT, R16_UNORM; depth buffers of R24G8_TYPELESS, R32_TYPELESS, R16_TYPELESS
 draws: gpu cleared: the stencil alone: 51 102 153 255, 0 255 0 255
 draws: gpu cleared: the depth alone: 0 255 0 255, 51 102 153 255
+draws: gpu blend factors: 0.2 and 0.6 in one pass: 51, 153; 0.6 in the next: 153, 0
+draws: gpu constants in turn: 10 20 30 40
 draws: gpu cleared, then read: 51, 102; inside a pass: 102, 153; a depth buffer: 255, 204
 draws: gpu five targets of R16G16B16A16_FLOAT: 0.000 0.500 0.000 1.000, 1.000 0.500 0.125 1.000, 2.000 0.500 0.250 1.000, 3.000 0.500 0.375 1.000, 4.000 0.500 0.500 1.000
 draws: gpu targets: no pixel shader, an R11G11B10_FLOAT target bound: 0.250 0.500 0.750, 0.000 1.000 0.000
@@ -35,7 +37,13 @@ draws: gpu eleven buffers: an offset past 32 bits: 0.0 0.0 10.0 1.0
 draws: gpu eleven buffers: written by the CPU: 233.0 133.0 10.0 1.0
 draws: gpu eleven buffers: drawn once more: 233.0 133.0 10.0 1.0
 draws: gpu eleven buffers: written by the GPU: 333.0 233.0 10.0 1.0
-draws: gpu eleven buffers: a view too large: 0.5 0.5 0.5 0.5
+draws: gpu eleven buffers: past 65,536 bytes: 1250.0 1150.0 10.0 1.0
+draws: gpu a view of 72000 bytes at byte 0: 10000.0 10000.5, 10910.0 10910.5, 10999.0 10999.5, 0.0 0.0; 20000.0 20000.5, 20910.0 20910.5, 20999.0 20999.5, 0.0 0.0; 30000.0 30000.5, 30910.0 30910.5, 30999.0 30999.5, 0.0 0.0
+draws: gpu a view of 72000 bytes at byte 2304: 10032.0 10032.5, 10942.0 10942.5, 11031.0 11031.5, 0.0 0.0; 20032.0 20032.5, 20942.0 20942.5, 21031.0 21031.5, 0.0 0.0; 30032.0 30032.5, 30942.0 30942.5, 31031.0 31031.5, 0.0 0.0
+draws: gpu a view of 72000 bytes at byte 72: 10001.0 10001.5, 10911.0 10911.5, 11000.0 11000.5, 0.0 0.0; 20001.0 20001.5, 20911.0 20911.5, 21000.0 21000.5, 0.0 0.0; 30001.0 30001.5, 30911.0 30911.5, 31000.0 31000.5, 0.0 0.0
+draws: gpu a view of 288 bytes at byte 2304: 10032.0 10032.5, 10033.0 10033.5, 10035.0 10035.5, 0.0 0.0; 20032.0 20032.5, 20033.0 20033.5, 20035.0 20035.5, 0.0 0.0; 30032.0 30032.5, 30033.0 30033.5, 30035.0 30035.5, 0.0 0.0
+draws: gpu a view of 589824 bytes at byte 0: 10000.0 10000.5, 10910.0 10910.5, 18191.0 18191.5, 0.0 0.0; 20000.0 20000.5, 20910.0 20910.5, 28191.0 28191.5, 0.0 0.0; 30000.0 30000.5, 30910.0 30910.5, 38191.0 38191.5, 0.0 0.0
+draws: gpu eleven buffers: no pixel shader, a target bound: 51 102 153 255, 0 255 0 255
 draws: gpu a quad before the near plane, clipping off: 255 0 0 255, 0 255 0 255
 draws: gpu a quad before the near plane, clipping on: 0 255 0 255, 0 255 0 255
 draws: gpu a quad past the far plane, clipping off: 255 0 0 255, 51 102 153 255

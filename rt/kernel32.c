@@ -65,7 +65,50 @@ IMP(kernel32, SetThreadAffinityMask) {
 IMP(kernel32, GetProcessGroupAffinity) { u64 n = ARG(1); if (n && M16(n) >= 1) { M16(n) = 1; if (ARG(2)) M16(ARG(2)) = 0; RET(1); } else { if (n) M16(n) = 1; SET_LAST_ERROR(122); RET(0); } }
 IMP(kernel32, GetActiveProcessorCount) { RET(PROCESSORS); }
 IMP(kernel32, GetActiveProcessorGroupCount) { RET(1); }
-IMP(kernel32, GetLogicalProcessorInformationEx) { SET_LAST_ERROR(50); RET(0); }
+// What the processors are to each other: each is a core of its own (no two are threads of one), all of them one package,
+// one NUMA node and one group, with the caches of the processor CPUID names (core.c rt_cpuid: family 6, model 158): the
+// first level's and the second's are each core's, the third is shared. A program counts its cores by this (Unreal Engine
+// 5 does) and starts its threads by the count. `at` 0: only the size
+enum { REL_CORE, REL_NUMA, REL_CACHE, REL_PACKAGE, REL_GROUP, REL_ALL = 0xFFFF };
+typedef struct { u8 level, ways; u32 size, type; int shared; } ProcCache;   // type: 1 instructions, 2 data, 0 both
+static const ProcCache proc_caches[4] = {{1, 8, 32 << 10, 2, 0}, {1, 8, 32 << 10, 1, 0}, {2, 4, 256 << 10, 0, 0}, {3, 16, 12 << 20, 0, 1}};
+static u32 proc_record(u64 at, u32 rel, u64 mask, const ProcCache *k) {   // a SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX
+  u32 masks = rel == REL_CACHE ? 40 : 32, size = masks + (rel == REL_GROUP ? 40 + PTR_SIZE : PTR_SIZE + 8);
+  if (!at) return size;
+  memset((void *)GP(at), 0, size); M32(at) = rel; M32(at + 4) = size;
+  if (rel == REL_GROUP) { M16(at + 8) = M16(at + 10) = 1; M8(at + 32) = M8(at + 33) = (u8)PROCESSORS; MP(at + 72) = mask; return size; }   // (one group, with its PROCESSOR_GROUP_INFO)
+  if (rel == REL_CACHE) { M8(at + 8) = k->level; M8(at + 9) = k->ways; M16(at + 10) = 64; M32(at + 12) = k->size; M32(at + 16) = k->type; }
+  M16(at + masks - 2) = 1; MP(at + masks) = mask;   // GroupCount, and a GROUP_AFFINITY in group 0
+  return size;
+}
+static u32 proc_entry(u64 at, u32 rel, u64 mask, const ProcCache *k) {    // a SYSTEM_LOGICAL_PROCESSOR_INFORMATION
+  u32 size = 2 * PTR_SIZE + 16; u64 u = at + 2 * PTR_SIZE;
+  if (!at || rel == REL_GROUP) return rel == REL_GROUP ? 0 : size;        // (which knows no groups)
+  memset((void *)GP(at), 0, size); MP(at) = mask; M32(at + PTR_SIZE) = rel;
+  if (rel == REL_CACHE) { M8(u) = k->level; M8(u + 1) = k->ways; M16(u + 2) = 64; M32(u + 4) = k->size; M32(u + 8) = k->type; }
+  return size;
+}
+static void proc_relations(Cpu *c, u32 want, u64 buf, u64 len, u32 (*put)(u64, u32, u64, const ProcCache *)) {
+  u64 all = PROCESSORS >= 64 ? ~0ull : (1ull << PROCESSORS) - 1; u32 need = 0;
+  if (!len || (want > REL_GROUP && want != REL_ALL)) { SET_LAST_ERROR(87); RET(0); return; }   // (a die, a module: a later Windows' kinds)
+  for (int write = 0; write < 2; write++) {
+    u32 n = 0;
+    #define PUT(rel, mask, k) do { if (want == (rel) || want == REL_ALL) n += put(write ? buf + n : 0, rel, mask, k); } while (0)
+    for (u32 i = 0; i < PROCESSORS; i++) {
+      PUT(REL_CORE, 1ull << i, 0);
+      for (int k = 0; k < 4; k++) if (!proc_caches[k].shared) PUT(REL_CACHE, 1ull << i, &proc_caches[k]);
+    }
+    for (int k = 0; k < 4; k++) if (proc_caches[k].shared) PUT(REL_CACHE, all, &proc_caches[k]);
+    PUT(REL_PACKAGE, all, 0); PUT(REL_NUMA, all, 0); PUT(REL_GROUP, all, 0);
+    #undef PUT
+    if (write) break;
+    need = n;
+    if (!buf || M32(len) < need) { M32(len) = need; SET_LAST_ERROR(122); RET(0); return; }   // ERROR_INSUFFICIENT_BUFFER
+  }
+  M32(len) = need; RET(1);
+}
+IMP(kernel32, GetLogicalProcessorInformationEx) { proc_relations(c, (u32)ARG(0), ARG(1), ARG(2), proc_record); }   // (relationship, buffer, length)
+IMP(kernel32, GetLogicalProcessorInformation) { proc_relations(c, REL_ALL, ARG(0), ARG(1), proc_entry); }          // (buffer, length)
 IMP(kernel32, GetNumaProcessorNodeEx) { if (ARG(1)) M16(ARG(1)) = 0; RET(1); }
 IMP(kernel32, GetLargePageMinimum) { RET(0); }
 IMP(kernel32, SwitchToThread) { if (rt_clock_virtual()) rt_clock_spun(); else sched_yield(); RET(1); }
@@ -129,16 +172,50 @@ IMP(kernel32, GetCurrentProcessorNumber) { RET(0); }
 IMP(kernel32, FlushProcessWriteBuffers) { __atomic_thread_fence(__ATOMIC_SEQ_CST); }
 
 // ---- TLS ----
-static u32 tls_used[64];
+// As on Windows: 64 slots in the TEB (TlsSlots: a program's own code may read them there, through gs or fs) and 1,024
+// more in a block of the thread's, made when the thread first sets one of them (TlsExpansionSlots points at it). A slot
+// set free is 0 in every thread, so what is allocated there next starts at 0. rt_wait_lock guards the list of threads,
+// which slots are taken, and the blocks' coming and going; a slot's value is its thread's own.
+#define TLS_SLOTS (64 + 1024)
+static u8 tls_used[TLS_SLOTS];
+// where thread t keeps slot i of a table that starts in its TEB at `first` and goes on, after 64, in the block `more`
+// points at; `count` slots in all. No block yet: 0, or with `make` a new one (0 when there is no memory for it)
+static u64 slot_at(Thread *t, u32 i, u32 first, u32 more, u32 count, int make) {
+  if (i < 64) return t->teb + first + PTR_SIZE * i;
+  u64 block = MP(t->teb + more);
+  if (!block && make && (block = rt_valloc((u64)(count - 64) * PTR_SIZE, 4096))) {   // (zeroed; only the thread itself makes it)
+    pthread_mutex_lock(&rt_wait_lock); MP(t->teb + more) = block; pthread_mutex_unlock(&rt_wait_lock);
+  }
+  return block ? block + PTR_SIZE * (i - 64) : 0;
+}
+#define TLS_AT(t, i, make) slot_at(t, i, TEB_TLS_SLOTS, TEB_TLS_MORE, TLS_SLOTS, make)
 IMP(kernel32, TlsAlloc) {
   pthread_mutex_lock(&rt_wait_lock);
-  for (u32 i = 0; i < 64; i++) if (!tls_used[i]) { tls_used[i] = 1; pthread_mutex_unlock(&rt_wait_lock); RET(i); return; }
+  u32 i = 0; while (i < TLS_SLOTS && tls_used[i]) i++;
+  if (i < TLS_SLOTS) { tls_used[i] = 1; u64 at = TLS_AT(THREAD(c), i, 0); if (at) MP(at) = 0; }   // (set by this thread while it was free: Windows clears that too)
   pthread_mutex_unlock(&rt_wait_lock);
-  RET(0xFFFFFFFF);
+  if (i < TLS_SLOTS) { RET(i); return; }
+  static int told; if (!__atomic_exchange_n(&told, 1, __ATOMIC_RELAXED)) rt_log("TlsAlloc: refused, all %d slots are taken", TLS_SLOTS);
+  SET_LAST_ERROR(259); RET(0xFFFFFFFF);   // ERROR_NO_MORE_ITEMS
 }
-IMP(kernel32, TlsFree) { if (ARG(0) < 64) tls_used[ARG(0)] = 0; RET(1); }
-IMP(kernel32, TlsGetValue) { SET_LAST_ERROR(0); RET(ARG(0) < 64 ? M64(THREAD(c)->teb + TEB_TLS_SLOTS + 8 * ARG(0)) : 0); }
-IMP(kernel32, TlsSetValue) { if (ARG(0) < 64) M64(THREAD(c)->teb + TEB_TLS_SLOTS + 8 * ARG(0)) = ARG(1); RET(ARG(0) < 64); }
+IMP(kernel32, TlsFree) {
+  u32 i = (u32)ARG(0);
+  pthread_mutex_lock(&rt_wait_lock);
+  int ok = i < TLS_SLOTS && tls_used[i];
+  if (ok) { tls_used[i] = 0; Thread *t; for (unsigned k = 0; (t = rt_thread_next(&k));) { u64 at = TLS_AT(t, i, 0); if (at) MP(at) = 0; } }
+  pthread_mutex_unlock(&rt_wait_lock);
+  if (!ok) SET_LAST_ERROR(87);
+  RET(ok);
+}
+IMP(kernel32, TlsGetValue) {
+  u32 i = (u32)ARG(0); u64 at = i < TLS_SLOTS ? TLS_AT(THREAD(c), i, 0) : 0;
+  SET_LAST_ERROR(i < TLS_SLOTS ? 0 : 87); RET(at ? MP(at) : 0);
+}
+IMP(kernel32, TlsSetValue) {
+  u32 i = (u32)ARG(0); u64 at = i < TLS_SLOTS ? TLS_AT(THREAD(c), i, 1) : 0;
+  if (at) MP(at) = ARG(1); else SET_LAST_ERROR(i < TLS_SLOTS ? 8 : 87);
+  RET(at != 0);
+}
 
 // ---- handles and waits ----
 IMP(kernel32, CloseHandle) { rt_handle_close(ARG(0)); RET(1); }
@@ -150,14 +227,17 @@ IMP(kernel32, DuplicateHandle) {
   if (ARG(6) & 1) rt_handle_close(h); // DUPLICATE_CLOSE_SOURCE
   RET(1);
 }
+static Object *named_list[256]; static int named_count;
+static Object *named_at(int type, const char *name) { for (int i = 0; i < named_count; i++) if (named_list[i]->type == type && !strcmp(named_list[i]->name, name)) return named_list[i]; return 0; }   // (with rt_wait_lock)
+static Object *named_find(int type, const char *name) { pthread_mutex_lock(&rt_wait_lock); Object *o = named_at(type, name); pthread_mutex_unlock(&rt_wait_lock); return o; }
 static Object *named(int type, const char *name, int *existed) {
-  static Object *list[256]; static int n;
   *existed = 0;
   if (!name || !*name) return rt_object_new(type);
   pthread_mutex_lock(&rt_wait_lock);
-  for (int i = 0; i < n; i++) if (list[i]->type == type && !strcmp(list[i]->name, name)) { *existed = 1; pthread_mutex_unlock(&rt_wait_lock); return list[i]; }
-  Object *o = rt_object_new(type); strncpy(o->name, name, 63);
-  if (n < 256) { list[n++] = o; o->refs++; }
+  Object *o = named_at(type, name);
+  if (o) { *existed = 1; pthread_mutex_unlock(&rt_wait_lock); return o; }
+  o = rt_object_new(type); strncpy(o->name, name, 63);
+  if (named_count < 256) { named_list[named_count++] = o; o->refs++; }
   pthread_mutex_unlock(&rt_wait_lock);
   return o;
 }
@@ -187,17 +267,26 @@ IMP(kernel32, GetLocaleInfoEx) { // (locale name, type, buffer, size): the invar
   size_t k = strlen(v) + 1; if (!n) { RET(k); return; } if (n < k) { SET_LAST_ERROR(122); RET(0); return; }
   for (size_t i = 0; i < k; i++) M16(ARG(2) + 2 * i) = (u8)v[i]; RET(k);
 }
+// These take a handle's object with rt_wait_lock held and let go of it only when they are done with the object: another
+// thread's CloseHandle, which needs the lock too, frees it before or after, never between. A number that can be no handle
+// (rt_handle_never) has no object, and fails without the lock
 IMP(kernel32, SetEvent) {
-  Object *o = rt_handle_get(ARG(0)); if (!o) { RET(0); return; }
-  pthread_mutex_lock(&rt_wait_lock); o->signaled = 1; rt_signal(); pthread_mutex_unlock(&rt_wait_lock); RET(1);
+  if (rt_handle_never(ARG(0))) { RET(0); return; }
+  pthread_mutex_lock(&rt_wait_lock); Object *o = rt_handle_get(ARG(0));
+  if (o) { o->signaled = 1; rt_signal(); }
+  pthread_mutex_unlock(&rt_wait_lock); RET(o != 0);
 }
 IMP(kernel32, ResetEvent) {
-  Object *o = rt_handle_get(ARG(0)); if (!o) { RET(0); return; }
-  pthread_mutex_lock(&rt_wait_lock); o->signaled = 0; pthread_mutex_unlock(&rt_wait_lock); RET(1);
+  if (rt_handle_never(ARG(0))) { RET(0); return; }
+  pthread_mutex_lock(&rt_wait_lock); Object *o = rt_handle_get(ARG(0));
+  if (o) o->signaled = 0;
+  pthread_mutex_unlock(&rt_wait_lock); RET(o != 0);
 }
 IMP(kernel32, PulseEvent) {   // the threads that wait now, and nobody after them
-  Object *o = rt_handle_get(ARG(0)); if (!o) { RET(0); return; }
-  pthread_mutex_lock(&rt_wait_lock); o->signaled = 1; rt_signal(); o->signaled = 0; pthread_mutex_unlock(&rt_wait_lock); RET(1);
+  if (rt_handle_never(ARG(0))) { RET(0); return; }
+  pthread_mutex_lock(&rt_wait_lock); Object *o = rt_handle_get(ARG(0));
+  if (o) { o->signaled = 1; rt_signal(); o->signaled = 0; }
+  pthread_mutex_unlock(&rt_wait_lock); RET(o != 0);
 }
 // (a maximum below 1, or a first count below 0 or over the maximum: ERROR_INVALID_PARAMETER and no semaphore, as on
 // Windows. Rise of the Tomb Raider asks for a maximum of -1: its wait on no handle then fails at once, and it polls)
@@ -213,9 +302,10 @@ IMP(kernel32, CreateSemaphoreW) { char *n = ARG(3) ? rt_narrow(GWSTR(ARG(3))) : 
 IMP(kernel32, CreateSemaphoreExA) { create_semaphore(c, ARG(3) ? GSTR(ARG(3)) : 0); }
 IMP(kernel32, CreateSemaphoreExW) { char *n = ARG(3) ? rt_narrow(GWSTR(ARG(3))) : 0; create_semaphore(c, n); free(n); } // (attributes, count, max, name, flags, access)
 IMP(kernel32, ReleaseSemaphore) {
-  Object *o = rt_handle_get(ARG(0)); s32 n = (s32)ARG(1);
-  if (!o || o->type != OBJ_SEMAPHORE) { SET_LAST_ERROR(6); RET(0); return; }
-  pthread_mutex_lock(&rt_wait_lock);
+  s32 n = (s32)ARG(1);
+  if (rt_handle_never(ARG(0))) { SET_LAST_ERROR(6); RET(0); return; }
+  pthread_mutex_lock(&rt_wait_lock); Object *o = rt_handle_get(ARG(0));
+  if (!o || o->type != OBJ_SEMAPHORE) { pthread_mutex_unlock(&rt_wait_lock); SET_LAST_ERROR(6); RET(0); return; }
   if (o->count + n > o->max) { pthread_mutex_unlock(&rt_wait_lock); SET_LAST_ERROR(298); RET(0); return; }
   if (ARG(2)) M32(ARG(2)) = (u32)o->count;
   o->count += n; rt_signal(); pthread_mutex_unlock(&rt_wait_lock);
@@ -229,10 +319,18 @@ static void create_mutex(Cpu *c, int owned, const char *name) {
 }
 IMP(kernel32, CreateMutexA) { create_mutex(c, ARG(1) != 0, ARG(2) ? GSTR(ARG(2)) : 0); }
 IMP(kernel32, CreateMutexW) { char *n = ARG(2) ? rt_narrow(GWSTR(ARG(2))) : 0; create_mutex(c, ARG(1) != 0, n); free(n); }
+// (access, inherit, name): a mutex made here by that name; ERROR_FILE_NOT_FOUND for none, ERROR_INVALID_PARAMETER without a name
+static void open_mutex(Cpu *c, const char *name) {
+  if (!name) { SET_LAST_ERROR(87); RET(0); return; }
+  Object *o = named_find(OBJ_MUTEX, name); if (!o) { SET_LAST_ERROR(2); RET(0); return; }
+  RET(rt_handle_new(o));
+}
+IMP(kernel32, OpenMutexA) { open_mutex(c, ARG(2) ? GSTR(ARG(2)) : 0); }
+IMP(kernel32, OpenMutexW) { char *n = ARG(2) ? rt_narrow(GWSTR(ARG(2))) : 0; open_mutex(c, n); free(n); }
 IMP(kernel32, ReleaseMutex) {
-  Object *o = rt_handle_get(ARG(0));
-  if (!o || o->type != OBJ_MUTEX || o->owner != THREAD(c)) { SET_LAST_ERROR(288); RET(0); return; }
-  pthread_mutex_lock(&rt_wait_lock);
+  if (rt_handle_never(ARG(0))) { SET_LAST_ERROR(288); RET(0); return; }
+  pthread_mutex_lock(&rt_wait_lock); Object *o = rt_handle_get(ARG(0));
+  if (!o || o->type != OBJ_MUTEX || o->owner != THREAD(c)) { pthread_mutex_unlock(&rt_wait_lock); SET_LAST_ERROR(288); RET(0); return; }
   if (--o->recursion == 0) { o->owner = 0; rt_signal(); }
   pthread_mutex_unlock(&rt_wait_lock);
   RET(1);
@@ -306,8 +404,11 @@ static pthread_mutex_t *cs_mutex(u64 cs) {
   return m;
 }
 IMP(kernel32, InitializeCriticalSection) { memset((void *)GP(ARG(0)), 0, CS_BYTES); cs_mutex(ARG(0)); }
-IMP(kernel32, InitializeCriticalSectionAndSpinCount) { memset((void *)GP(ARG(0)), 0, CS_BYTES); cs_mutex(ARG(0)); RET(1); }
-IMP(kernel32, InitializeCriticalSectionEx) { memset((void *)GP(ARG(0)), 0, CS_BYTES); cs_mutex(ARG(0)); RET(1); }
+// The spin count is kept in the structure's last field and changes nothing: a thread that waits sleeps
+#define CS_SPIN(cs) (*(CsCell *)GP((cs) + CS_BYTES - sizeof(CsCell)))
+IMP(kernel32, InitializeCriticalSectionAndSpinCount) { memset((void *)GP(ARG(0)), 0, CS_BYTES); CS_SPIN(ARG(0)) = (u32)ARG(1) & 0xFFFFFF; cs_mutex(ARG(0)); RET(1); }
+IMP(kernel32, InitializeCriticalSectionEx) { memset((void *)GP(ARG(0)), 0, CS_BYTES); CS_SPIN(ARG(0)) = (u32)ARG(1) & 0xFFFFFF; cs_mutex(ARG(0)); RET(1); }
+IMP(kernel32, SetCriticalSectionSpinCount) { RET((u32)__atomic_exchange_n(&CS_SPIN(ARG(0)), (CsCell)((u32)ARG(1) & 0xFFFFFF), __ATOMIC_RELAXED)); }   // (section, count): the count before
 IMP(kernel32, DeleteCriticalSection) {
   pthread_mutex_t *m = (pthread_mutex_t *)GP(MP(ARG(0)));
   if (m) { pthread_mutex_destroy(m); free(m); MP(ARG(0)) = 0; }
@@ -367,8 +468,16 @@ IMP(kernel32, VirtualAlloc) {
   if (type & 0x20000000) { SET_LAST_ERROR(1314); RET(0); return; } // MEM_LARGE_PAGES
   if (!size) { SET_LAST_ERROR(87); RET(0); return; }
   if (addr) {
-    // inside a reservation of ours: commit there (MEM_COMMIT), or nothing to do (MEM_RESET, ...)
     pthread_mutex_lock(&region_lock);
+    if (type & 0x2000) {   // MEM_RESERVE: a place of which any part is reserved already is refused (from its 64 KiB on: no region starts between)
+      u64 at = addr & ~0xFFFFull; Region *r = regions; while (r && !(at < r->base + r->size && r->base < addr + size)) r = r->next;
+      if (r) {
+        pthread_mutex_unlock(&region_lock);
+        if (rt_trace) rt_log("VirtualAlloc: 0x%llx (+0x%llx) refused, it is reserved already", (unsigned long long)addr, (unsigned long long)size);
+        SET_LAST_ERROR(487); RET(0); return;   // ERROR_INVALID_ADDRESS
+      }
+    }
+    // inside a reservation of ours: commit there (MEM_COMMIT), or nothing to do (MEM_RESET, ...)
     Region *r = region_at(addr);
     if (r && addr + size <= r->base + r->size) {
       u64 at = addr & ~4095ull;
@@ -387,22 +496,39 @@ IMP(kernel32, VirtualAlloc) {
   pthread_mutex_lock(&region_lock); r->next = regions; regions = r; pthread_mutex_unlock(&region_lock);
   RET(p);
 }
+// (address, size, type). MEM_RELEASE takes a region's first page and size 0, and gives all of the region back.
+// MEM_DECOMMIT takes pages of one region, or its first page and size 0 for all of it. Anything else is refused as on
+// Windows: no region there, or not its start where that is asked for, 487 (ERROR_INVALID_ADDRESS); a size that must be 0,
+// or one that goes past the region's end, 87 (ERROR_INVALID_PARAMETER).
 IMP(kernel32, VirtualFree) {
-  u64 addr = ARG(0), size = ARG(1); u32 type = (u32)ARG(2);
-  if ((type & 0x8000) && rt_gfx_free(addr)) { RET(1); return; } // graphics memory (gdk.c)
+  u64 addr = ARG(0), size = ARG(1), at = addr & ~4095ull; u32 type = (u32)ARG(2), e = 0;
+  // the console's graphics memory (rt/xbox-series/xmem.c) is no region: a block is released by its start, whatever the
+  // size says. An address inside one releases and decommits nothing, and the answer is yes: XMemVirtualAlloc gives such
+  // an address as if it had been taken by itself
+  if ((type & 0x8000) && rt_gfx_free(addr)) { RET(1); return; }
+  if ((type & 0xC000) && rt_gfx_inside(addr)) { RET(1); return; }
   if (type & 0x8000) { // MEM_RELEASE
-    pthread_mutex_lock(&region_lock);
-    for (Region **pr = &regions; *pr; pr = &(*pr)->next) if ((*pr)->base == addr) {
-      Region *r = *pr; *pr = r->next; free(r->committed); free(r->dirty); free(r); rt_vfree(addr); break;
+    if (size) e = 87;
+    else {
+      pthread_mutex_lock(&region_lock);
+      Region **pr = &regions; while (*pr && (*pr)->base != at) pr = &(*pr)->next;
+      Region *r = *pr;
+      if (r) { *pr = r->next; free(r->committed); free(r->dirty); free(r); rt_vfree(at); } else e = 487;
+      pthread_mutex_unlock(&region_lock);
     }
-    pthread_mutex_unlock(&region_lock);
-  } else if (type & 0x4000) { // MEM_DECOMMIT: size 0, from the address to the region's end
+  } else if (type & 0x4000) { // MEM_DECOMMIT
     pthread_mutex_lock(&region_lock);
-    Region *r = region_at(addr);
-    if (r) { u64 at = addr & ~4095ull, end = size ? addr + size : r->base + r->size; region_decommit(r, at, (end > r->base + r->size ? r->base + r->size : end) - at); }
+    Region *r = region_at(at);
+    if (!r || (!size && at != r->base)) e = 487;
+    else if (size > r->base + r->size - addr) e = 87;
+    else region_decommit(r, at, size ? addr + size - at : r->size);
     pthread_mutex_unlock(&region_lock);
   }
-  RET(1);
+  if (e) {
+    if (rt_trace) rt_log("VirtualFree: 0x%llx (+0x%llx), type 0x%x: refused, error %u", (unsigned long long)addr, (unsigned long long)size, type, e);
+    SET_LAST_ERROR(e);
+  }
+  RET(!e);
 }
 IMP(kernel32, VirtualProtect) { if (ARG(3)) M32(ARG(3)) = 4; RET(1); }
 IMP(kernel32, VirtualLock) { RET(1); }     // (address, bytes): no page of an app's memory is ever paged out
@@ -586,29 +712,32 @@ IMP(kernel32, LocalFree) { free((void *)GP(ARG(0))); RET(0); }
 static u64 mapped_now, mappings_now;   // (rt_memory_census) the file mappings' bytes, the mappings
 static void create_mapping(Cpu *c, const char *name) {
   u64 fh = ARG(0), size = (ARG(3) << 32) | (u32)ARG(4);
-  VFile *vf = 0;
+  VFile *vf = 0; Object *file = 0;
   if (fh != PSEUDO_PROCESS) {   // INVALID_HANDLE_VALUE: the pagefile, at the guest's width
-    Object *f = rt_handle_get(fh);
-    if (!f || f->type != OBJ_FILE || !f->vf) { SET_LAST_ERROR(6); RET(0); return; }
-    vf = f->vf; if (!size) size = vfs_size(vf);
-    if (!size) { SET_LAST_ERROR(1006); RET(0); return; }   // ERROR_FILE_INVALID: an empty file cannot be mapped
+    file = rt_handle_hold(fh);   // (until its bytes are read)
+    if (!file || file->type != OBJ_FILE || !file->vf) { if (file) rt_object_release(file); SET_LAST_ERROR(6); RET(0); return; }
+    vf = file->vf; if (!size) size = vfs_size(vf);
+    if (!size) { rt_object_release(file); SET_LAST_ERROR(1006); RET(0); return; }   // ERROR_FILE_INVALID: an empty file cannot be mapped
   }
   int ex; Object *o = named(OBJ_MAPPING, name, &ex);
   if (!ex) {
     o->size = size; o->view = rt_valloc(o->size, 65536);
     if (o->view) { pthread_mutex_lock(&rt_wait_lock); mapped_now += size; mappings_now++; pthread_mutex_unlock(&rt_wait_lock); }
-    if (vf && o->view) { u64 *pos = vfs_pos(vf), keep = *pos; *pos = 0; u64 n = vfs_size(vf); vfs_read(vf, (void *)GP(o->view), n < size ? n : size); *pos = keep; }
+    if (vf && o->view) { u64 *pos = vfs_pos(vf), keep = *pos; u64 n = vfs_size(vf); vfs_read_at(vf, 0, (void *)GP(o->view), n < size ? n : size); *pos = keep; }
   }
+  if (file) rt_object_release(file);
   SET_LAST_ERROR(ex ? 183 : 0);
   RET(o->view ? rt_handle_new(o) : 0);
 }
 IMP(kernel32, CreateFileMappingA) { create_mapping(c, ARG(5) ? GSTR(ARG(5)) : 0); }
 IMP(kernel32, CreateFileMappingW) { char *n = ARG(5) ? rt_narrow(GWSTR(ARG(5))) : 0; create_mapping(c, n); free(n); }
-IMP(kernel32, OpenFileMappingA) {
-  int ex; Object *o = named(OBJ_MAPPING, GSTR(ARG(2)), &ex);
+static void open_mapping(Cpu *c, const char *name) {
+  int ex; Object *o = named(OBJ_MAPPING, name, &ex);
   if (!ex) { SET_LAST_ERROR(2); RET(0); return; }
   RET(rt_handle_new(o));
 }
+IMP(kernel32, OpenFileMappingA) { open_mapping(c, GSTR(ARG(2))); }
+IMP(kernel32, OpenFileMappingW) { char *n = rt_narrow(GWSTR(ARG(2))); open_mapping(c, n); free(n); }
 // A mapping lives while a handle or a view holds it: a view stays valid after the mapping's handle is closed, until
 // UnmapViewOfFile. Then its bytes go too. (Tag maps every texture file it loads, dozens of times a second; when the
 // bytes were never freed, it grew by about 100 KB a frame and failed at 2 GiB after five minutes of play.)
@@ -621,7 +750,9 @@ void rt_memory_census(RtMemCensus *m) {
   pthread_mutex_lock(&region_lock);
   for (Region *r = regions; r; r = r->next) {
     m->regions++; m->reserved += r->size;
-    for (u64 i = 0, n = r->size >> 12; i < n; i++) if (PAGE_BIT(r->committed, i)) m->committed += 4096;
+    u64 n = r->size >> 12, i = 0;   // (a bit a page: eight bytes at a time, a 64-bit app reserves gigabytes)
+    for (; i + 64 <= n; i += 64) { u64 bits; memcpy(&bits, r->committed + (i >> 3), 8); m->committed += 4096ull * (u64)__builtin_popcountll(bits); }
+    for (; i < n; i++) if (PAGE_BIT(r->committed, i)) m->committed += 4096;
   }
   pthread_mutex_unlock(&region_lock);
   pthread_mutex_lock(&rt_wait_lock); m->mappings = mappings_now; m->mapped = mapped_now; pthread_mutex_unlock(&rt_wait_lock);
@@ -759,6 +890,8 @@ IMP(kernel32, GetThreadTimes) { cpu_times(ARG(1), ARG(2), ARG(3), ARG(4)); RET(1
 // ---- modules ----
 // modules: lifted images are real modules (their base); system DLLs are pseudo handles whose functions
 // GetProcAddress finds in the runtime's import table
+#define GALAXY64 0x7FE30000ull
+__attribute__((weak)) void rt_galaxy64_loaded(const char *path);   // galaxy64.c: where the app has its Galaxy64.dll
 static const struct { const char *name; u64 h; } system_modules[] = {
   {"kernel32", 0x7FF00000ull}, {"kernelbase", 0x7FF10000ull}, {"ntdll", 0x7FF20000ull}, {"kernelx", 0x7FF30000ull},
   {"xgameruntime", 0x7FF40000ull}, {"ucrtbase", 0x7FF50000ull}, {"msvcrt", 0x7FF60000ull},
@@ -775,7 +908,8 @@ static const struct { const char *name; u64 h; } system_modules[] = {
   // the desktop's DLLs a 64-bit app looks functions up in (rt/windows/, rt/windows-x64/)
   {"gdi32", 0x7FD00000ull}, {"winmm", 0x7FD30000ull}, {"dsound", 0x7FD60000ull}, {"dbghelp", 0x7FD70000ull}, {"ws2_32", 0x7FD80000ull}, {"ole32", 0x7FD90000ull},
   {"shell32", 0x7FDA0000ull}, {"dwmapi", 0x7FDB0000ull}, {"d3d11", 0x7FDC0000ull}, {"vulkan-1", 0x7FDD0000ull}, {"version", 0x7FDE0000ull},
-  {"libxess", 0x7FDF0000ull},   // (a library: module_handle)
+  {"libxess", 0x7FDF0000ull}, {"galaxy64", GALAXY64},   // (libraries: module_handle)
+  {"xinput1_4", 0x7FCF0000ull}, {"xinput9_1_0", 0x7FCE0000ull},
 #endif
   // API sets and console variants: the DLL behind them
   {"ntuser", 0x7FF70000ull}, {"minuser", 0x7FF70000ull}, {"advapi32legacy", 0x7FF80000ull}, {"api-ms-win-core", 0x7FF00000ull},
@@ -789,9 +923,11 @@ static u64 module_handle(const char *n) {
   if (m) return rt_module_loaded(m) ? m->base : 0;   // an on-demand DLL has no handle until LoadLibrary loads it
 #if GUEST_BITS == 64
   // libxess.dll (rt/windows-x64/xess.c) is there for an app whose recipe names the library `xess`, and for no other; and
-  // Intel's "libxess_fg.dll" and "libxess_dx11.dll" are other DLLs
+  // Intel's "libxess_fg.dll" and "libxess_dx11.dll" are other DLLs. GOG Galaxy's galaxy64.dll (rt/windows-x64/galaxy64.c) the
+  // same way, with the library `galaxy`: a wrapper over several stores loads it by its path, or imports it at the first call
   const char *file = n; for (const char *s = n; *s; s++) if (*s == '\\' || *s == '/') file = s + 1;
   if (!strncasecmp(file, "libxess", 7)) return (!file[7] || !strcasecmp(file + 7, ".dll")) && rt_method_import("libxess", "xessGetVersion") ? 0x7FDF0000ull : 0;
+  if (!strncasecmp(file, "galaxy64", 8)) return (!file[8] || !strcasecmp(file + 8, ".dll")) && rt_method_import("galaxy64", "Init") ? GALAXY64 : 0;
 #endif
 #if GUEST_BITS == 32
   // a desktop app names a DLL exactly: "d3d9d.dll" (Direct3D's debug build, which D3DX looks for) is not "d3d9.dll"
@@ -805,6 +941,7 @@ static u64 module_handle(const char *n) {
   // a DLL's name begins with the one here ("xaudio2_9redist.dll"), an API set's holds it ("ext-ms-win-ntuser-window-l1-1-0").
   // "GFSDK_SSAO_D3D11.win64.dll" is no Direct3D
   const char *base = n; for (const char *s = n; *s; s++) if (*s == '\\' || *s == '/') base = s + 1;
+  if (!strncasecmp(base, "xinput", 6) && !rt_method_import("xinput1_4", "XInputGetState")) return 0;   // (rt/windows-x64/xinput.c: the console's base has none)
   int set = !strncasecmp(base, "api-ms-", 7) || !strncasecmp(base, "ext-ms-", 7);
   for (unsigned i = 0; i < sizeof system_modules / sizeof system_modules[0]; i++) if (set ? strcasestr(base, system_modules[i].name) != 0 : !strncasecmp(base, system_modules[i].name, strlen(system_modules[i].name))) return system_modules[i].h;
 #endif
@@ -877,6 +1014,21 @@ static void module_name_ex(Cpu *c, int base) {
 }
 IMP(kernel32, K32GetModuleFileNameExA) { module_name_ex(c, 0); }
 IMP(kernel32, K32GetModuleBaseNameA) { module_name_ex(c, 1); }
+IMP(kernel32, K32GetModuleFileNameExW) {   // the same in UTF-16
+  u32 n = (u32)ARG(3); const char *p = module_path_of(ARG(1)); wchar16 w[300];
+  if (!p) { SET_LAST_ERROR(126); RET(0); return; }
+  if (!n) { SET_LAST_ERROR(122); RET(0); return; }
+  u32 k = (u32)rt_widen(p, w, 300); if (k > n - 1) k = n - 1;
+  memcpy(GWSTR(ARG(2)), w, 2ull * k); GWSTR(ARG(2))[k] = 0; RET(k);
+}
+// (process, flags: 1 for the name in the kernel's form, name, &characters): the exe's full name, and its length
+IMP(kernel32, QueryFullProcessImageNameW) {
+  Object *o = ARG(0) == PSEUDO_PROCESS ? 0 : rt_handle_get(ARG(0)); wchar16 w[300]; u32 n;
+  if (ARG(0) != PSEUDO_PROCESS && (!o || o->type != OBJ_PROCESS)) { SET_LAST_ERROR(6); RET(0); return; }
+  if (!ARG(2) || !ARG(3)) { SET_LAST_ERROR(87); RET(0); return; }
+  n = (u32)rt_widen(module_path_of(0), w, 300); if (M32(ARG(3)) < n + 1) { SET_LAST_ERROR(122); RET(0); return; }
+  memcpy(GWSTR(ARG(2)), w, 2ull * (n + 1)); M32(ARG(3)) = n; RET(1);
+}
 IMP(kernel32, GetModuleFileNameW) {
   u32 n = (u32)ARG(2), i = 0; const char *p = module_path_of(ARG(0));
   if (!n || !p) { RET(0); return; }
@@ -899,6 +1051,9 @@ static void loaded(Cpu *c, const char *n) {
   if (m && !rt_module_loaded(m)) asked_with(m, n);   // before its DllMain runs, which may ask for its own file name
   u64 h = m ? rt_module_load(c, m) : module_handle(n);
   if (!h) SET_LAST_ERROR(126);
+#if GUEST_BITS == 64
+  if (h == GALAXY64 && rt_galaxy64_loaded) rt_galaxy64_loaded(n);
+#endif
   if (rt_trace) rt_log("LoadLibrary %s -> 0x%llx", n, h);
   RET(h);
 }
@@ -911,10 +1066,13 @@ IMP(kernel32, GetProcAddress) {
   u64 h = ARG(0), name = ARG(1);
   const ModuleDef *m = rt_module_of(h);
   if (m && m->base == h) { u64 a = rt_module_export(m, name < 0x10000 ? (const char *)(uptr)name : GSTR(name)); if (!a) SET_LAST_ERROR(127); RET(a); return; }
-  const char *sys = system_name(h);
-  if (!sys || name < 0x10000) { SET_LAST_ERROR(127); RET(0); return; }
-  u64 a = rt_dynamic_import(sys, GSTR(name));
-  if (!a && !strcmp(sys, "kernel32")) a = rt_dynamic_import("kernelbase", GSTR(name));
+  const char *sys = system_name(h); char ordinal[8];
+  if (!sys) { SET_LAST_ERROR(127); RET(0); return; }
+  // by ordinal: the name "#n", which the runtime's files give to the functions whose numbers they know (ALIAS, rt.h)
+  if (name < 0x10000) snprintf(ordinal, sizeof ordinal, "#%u", (u32)name);
+  const char *what = name < 0x10000 ? ordinal : GSTR(name);
+  u64 a = rt_dynamic_import(sys, what);
+  if (!a && !strcmp(sys, "kernel32")) a = rt_dynamic_import("kernelbase", what);
   if (!a) SET_LAST_ERROR(127);
   RET(a);
 }
@@ -1074,17 +1232,54 @@ IMP(kernel32, InitOnceBeginInitialize) {
 }
 IMP(kernel32, InitOnceComplete) { __atomic_store_n((u64 *)GP(ARG(0)), (ARG(1) & 4) ? 0 : 2, __ATOMIC_RELEASE); RET(1); } // INIT_ONCE_INIT_FAILED
 
-// fiber local storage: per thread, as TLS (no fibers)
-#define TEB_FLS_SLOTS 0x1A00
-static u32 fls_used[64];
+// Fiber local storage: per thread, as TLS (no fibers). 4,080 slots as Windows has had since version 1903 (128 before),
+// and as there slot 0 is given to nobody. 64 are in the TEB, in a place of ours, the others in a block of the thread's.
+// A slot may have a callback: FlsFree calls it with each value that is not 0, on the thread that frees. Windows calls it
+// too when a thread ends, with that thread's values: that is not done here.
+#define FLS_SLOTS 4080
+#define FLS_AT(t, i, make) slot_at(t, i, TEB_FLS_SLOTS, TEB_FLS_MORE, FLS_SLOTS, make)
+enum { FLS_NO_CALLBACK = 1, FLS_FREEING = 2 };
+static CsCell fls_used[FLS_SLOTS] = {FLS_NO_CALLBACK};   // 0: free; one of these two; or its callback
 IMP(kernel32, FlsAlloc) {
   pthread_mutex_lock(&rt_wait_lock);
-  for (u32 i = 0; i < 64; i++) if (!fls_used[i]) { fls_used[i] = 1; pthread_mutex_unlock(&rt_wait_lock); RET(i); return; }
-  pthread_mutex_unlock(&rt_wait_lock); RET(0xFFFFFFFF);
+  u32 i = 0; while (i < FLS_SLOTS && fls_used[i]) i++;
+  if (i < FLS_SLOTS) { fls_used[i] = ARG(0) ? (CsCell)ARG(0) : FLS_NO_CALLBACK; u64 at = FLS_AT(THREAD(c), i, 0); if (at) MP(at) = 0; }
+  pthread_mutex_unlock(&rt_wait_lock);
+  if (i < FLS_SLOTS) { RET(i); return; }
+  static int told; if (!__atomic_exchange_n(&told, 1, __ATOMIC_RELAXED)) rt_log("FlsAlloc: refused, all %d slots are taken", FLS_SLOTS - 1);
+  SET_LAST_ERROR(8); RET(0xFFFFFFFF);
 }
-IMP(kernel32, FlsFree) { if (ARG(0) < 64) fls_used[ARG(0)] = 0; RET(1); }
-IMP(kernel32, FlsGetValue) { RET(ARG(0) < 64 ? M64(THREAD(c)->teb + TEB_FLS_SLOTS + 8 * ARG(0)) : 0); }
-IMP(kernel32, FlsSetValue) { if (ARG(0) < 64) M64(THREAD(c)->teb + TEB_FLS_SLOTS + 8 * ARG(0)) = ARG(1); RET(ARG(0) < 64); }
+IMP(kernel32, FlsFree) {
+  u32 i = (u32)ARG(0), n = 0; u64 back = 0, *values = 0, at; Thread *t;
+  pthread_mutex_lock(&rt_wait_lock);
+  int ok = i && i < FLS_SLOTS && fls_used[i] && fls_used[i] != FLS_FREEING;
+  if (ok) {
+    back = fls_used[i]; fls_used[i] = FLS_FREEING;   // (nobody is given the slot before its callback has run)
+    if (back != FLS_NO_CALLBACK) {
+      for (unsigned k = 0; (t = rt_thread_next(&k));) if ((at = FLS_AT(t, i, 0)) && MP(at)) n++;
+      if (n && !(values = malloc(n * sizeof *values))) rt_fatal("FlsFree: no memory for %u values", n);
+      n = 0; for (unsigned k = 0; values && (t = rt_thread_next(&k));) if ((at = FLS_AT(t, i, 0)) && MP(at)) values[n++] = MP(at);
+    }
+  }
+  pthread_mutex_unlock(&rt_wait_lock);
+  if (!ok) { SET_LAST_ERROR(87); RET(0); return; }
+  for (u32 k = 0; k < n; k++) rt_guest_call(c, back, values[k], 0, 0, 0);   // (without the lock: the callback may signal or wait)
+  free(values);
+  pthread_mutex_lock(&rt_wait_lock);
+  for (unsigned k = 0; (t = rt_thread_next(&k));) if ((at = FLS_AT(t, i, 0))) MP(at) = 0;
+  fls_used[i] = 0;
+  pthread_mutex_unlock(&rt_wait_lock);
+  RET(1);
+}
+IMP(kernel32, FlsGetValue) {
+  u32 i = (u32)ARG(0); int ok = i && i < FLS_SLOTS; u64 at = ok ? FLS_AT(THREAD(c), i, 0) : 0;
+  SET_LAST_ERROR(ok ? 0 : 87); RET(at ? MP(at) : 0);
+}
+IMP(kernel32, FlsSetValue) {
+  u32 i = (u32)ARG(0); int ok = i && i < FLS_SLOTS; u64 at = ok ? FLS_AT(THREAD(c), i, 1) : 0;
+  if (at) MP(at) = ARG(1); else SET_LAST_ERROR(ok ? 8 : 87);
+  RET(at != 0);
+}
 IMP(kernel32, GetThreadId) { Object *o = ARG(0) == PSEUDO_THREAD ? THREAD(c)->handle : rt_handle_get(ARG(0)); RET(o && o->type == OBJ_THREAD ? o->thread->id : 0); }
 
 // ---- WaitOnAddress / WakeByAddress (Rust's and MSVC's STL locks): one wait list for all addresses ----

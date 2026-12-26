@@ -13,7 +13,10 @@
 # - fixtures/d3d11-many/moves.c writes default vertex and index buffers of up to 512 bytes 416 times a frame with a draw
 #   after each write: they move to the slabs, 6 of them and one of every 4 made in a frame, and nothing waits (MIB_MAX 24)
 # - fixtures/d3d11-many/stays.c, 4 frames: copies with a moved buffer, buffers with another use, which must not move, and
-#   one of 64 KiB written 1,024 times in a batch: 2 or 3 buffers moved, and the slabs stay under MIB_MAX (32). It waits
+#   one of 64 KiB written 1,024 times in a batch: 2 or 3 buffers moved, and the slabs stay under MIB_MAX (32). The
+#   buffers with another use are written 16 times a frame, one of 64 KiB 64 times: they get slots until they need not
+#   wait, and the large one stops at 32 (2 MiB). It waits 16 times a frame: 12 where a part is written after a copy or a
+#   clear, 3 for the slabs' limit, 1 for the large one (at most 20 allowed; with two slots a buffer 70)
 # - fixtures/d3d11-many/clears.c, 4 frames: buffers cleared through a view between draws, writes and copies, and three
 #   copies a frame into a buffer mapped a frame later (MIB_MAX 24). It waits where a part is written after a clear
 # fixtures/d3d11-many/build.sh builds them for both widths, tools/build-app.sh lifts the 64-bit ones on
@@ -21,7 +24,7 @@
 # node    each, strict, in Node (the null GPU back end, which counts what the page's would make and send:
 #         web/gpu/sent.js), 12 frames, with SW_GPU_VERIFY=1 and SW_D3D11_STATS=1: exit 0, the lines of
 #         fixtures/d3d11-many/expected-<program>.txt without those of the GPU (" gpu "), no write the front end did
-#         not report, and the cost: the buffers' guest memory (their own and the slabs) at most MIB_MAX MiB, all the
+#         not report, the buffers that moved, those that got a second slot, for stays the waits, and the cost: the buffers' guest memory (their own and the slabs) at most MIB_MAX MiB, all the
 #         program's (the module's memory) at most 512 MiB, the GPU buffers the page would make at most MIB_MAX MiB, no
 #         wait for the GPU to write a buffer and none in any frame. (Before, each constant buffer and each dynamic
 #         buffer had up to 1 MiB of slots of its own, and a constant buffer 64 KiB more on the GPU: the 32-bit cbs ran
@@ -63,17 +66,29 @@ lines() { grep "^$prog: " "$1" | tr -d '\r'; }
 same() { local out=$1; shift; local drop=(-e '^$'); for p in "$@"; do drop+=(-e "$p"); done; cmp -s <(lines "$out" | grep -v "${drop[@]}") <(grep -v "${drop[@]}" $want); }
 differ() { local out=$1; shift; local drop=(-e '^$'); for p in "$@"; do drop+=(-e "$p"); done; diff <(lines "$out" | grep -v "${drop[@]}") <(grep -v "${drop[@]}" $want) | head -4; }
 missed() { sed -n 's/.*SW_GPU_VERIFY compared .*, \([0-9]*\) writes not reported.*/\1/p' "$1" | head -1; }
-# the runtime's line (SW_D3D11_STATS): "d3d11: memory: <MiB> MiB; buffers: <MiB> MiB of guest memory of their own (<MiB> at most);
-# buffers in slabs: ... <MiB> MiB in <n> slabs; waits for the GPU: <n> (<n> to write a buffer) in <n> frames, <n> in the most"
+# the runtime's line (SW_D3D11_STATS): "d3d11: memory: <MiB> MiB; buffers: <MiB> MiB of guest memory of their own (<MiB> at most),
+# <n> got a second slot (more than two <n> times); buffers in slabs: ... <MiB> MiB in <n> slabs; waits for the GPU: <n> (<n> to write a buffer) in <n> frames, <n> in the most"
 stat() { grep 'd3d11: memory: ' "$1" | tail -1 | sed -n "s/.*$2.*/\\1/p"; }
 mem() { stat "$1" 'd3d11: memory: \([0-9.]*\) MiB'; }
 own() { stat "$1" '(\([0-9.]*\) at most)'; }
 slabs() { stat "$1" ': \([0-9.]*\) MiB in [0-9]* slabs'; }
 wwaits() { stat "$1" '(\([0-9]*\) to write a buffer)'; }
 moved() { stat "$1" ' \([0-9]*\) moved there'; }
+seconds() { stat "$1" ', \([0-9]*\) got a second slot'; }
+mores() { stat "$1" ' got a second slot (more than two \([0-9]*\) times)'; }
 # how many buffers moved ('': as many as should: moves' 6 that last and 16 a frame; of stays' the one copied and the
 # large one, and the copies' target when the GPU is behind)
 moves_wrong() { case $prog in moves) [ "$(moved $1)" = 198 ] || echo "$(moved $1) buffers moved to the slabs, not 198";; stays) [ "$(moved $1)" = 2 ] || [ "$(moved $1)" = 3 ] || echo "$(moved $1) buffers moved to the slabs, not 2 or 3";; clears) [ "$(moved $1)" = 1 ] || echo "$(moved $1) buffers moved to the slabs, not 1";; *) [ "$(moved $1)" = 0 ] || echo "$(moved $1) buffers moved to the slabs, not 0";; esac; }
+# how many default buffers got a second slot ('': as many as are written again while the GPU may read them, and have
+# another use, so that they do not move; the others keep one)
+seconds_wrong() { local n=0; case $prog in stays) n=5;; clears) n=2;; esac; [ "$(seconds $1)" = $n ] || echo "$(seconds $1) buffers got a second slot, not $n"; }
+# stays' buffers with another use ('': they have the slots their writes need, so that a write waits only at the limit, and
+# the one of 64 KiB is not past it: 2 MiB, all buffers' own memory 2.1)
+grows_wrong() {
+  [ $prog = stays ] || return
+  local m w; m=$(mores $1); w=$(wwaits $1); [ "${m:-0}" -ge 4 ] && [ "${w:-999}" -le 80 ] || { echo "${w:-?} waits to write a buffer in 4 frames, 80 allowed; more than two slots ${m:-0} times"; return; }
+  awk -v a="$(own $1)" 'BEGIN { exit !(a <= 3) }' || echo "the buffers' own memory is $(own $1) MiB, more than 3: the one of 64 KiB has more than 2"
+}
 fwaits() { stat "$1" ' frames, \([0-9]*\) in the most'; }
 # the page's line: "gpu constants: <own> pipelines with a layout of their own, at most <most> constant buffers each
 # (<moved> with up to <more> more, read as storage buffers), <auto> with WebGPU's; <made> bind groups of constants made
@@ -108,7 +123,9 @@ if has node; then
     elif [ "$m" != 0 ]; then result node $prog$n FAIL "SW_GPU_VERIFY found ${m:-no account of} writes not reported: $(grep -m1 'SW_GPU_VERIFY:' $o | cut -c1-200) ($o)"
     elif [ -z "$a" ] || [ -z "$s" ] || [ -z "$g" ] || [ -z "$mm" ] || ! awk -v a="$a" -v s="$s" -v g="$g" -v m="$mm" -v x=$MIB_MAX 'BEGIN { exit !(a + s <= x && g <= x && m <= 512) }'; then result node $prog$n FAIL "the buffers took ${a:-?} + ${s:-?} MiB of guest memory (all of it ${mm:-?} MiB) and ${g:-?} MiB on the GPU, more than $MIB_MAX (512) ($o)"
     elif [ -n "$(moves_wrong $o)" ]; then result node $prog$n FAIL "$(moves_wrong $o) ($o)"
-    elif { [ $prog = stays ] || [ $prog = clears ]; } && [ "$ww" -gt 0 ]; then result node $prog$n PASS "guest memory $a MiB of buffers' own and $s MiB of slabs; $(moved $o) buffers moved; $ww waits for the GPU"
+    elif [ -n "$(seconds_wrong $o)" ]; then result node $prog$n FAIL "$(seconds_wrong $o) ($o)"
+    elif [ -n "$(grows_wrong $o)" ]; then result node $prog$n FAIL "$(grows_wrong $o) ($o)"
+    elif { [ $prog = stays ] || [ $prog = clears ]; } && [ "$ww" -gt 0 ]; then result node $prog$n PASS "guest memory $a MiB of buffers' own and $s MiB of slabs; $(moved $o) buffers moved, $(seconds $o) got a second slot (more than two $(mores $o) times); $ww waits for the GPU"
     elif [ "$ww" != 0 ] || [ "$fw" != 0 ]; then result node $prog$n FAIL "the runtime waited for the GPU ${ww:-?} times to write a buffer, ${fw:-?} times in a frame ($o)"
     else result node $prog$n PASS "guest memory $a MiB of buffers' own and $s MiB of slabs ($mm MiB in all), $g MiB of GPU buffers; no wait for the GPU; no write not reported"; fi
   done; done

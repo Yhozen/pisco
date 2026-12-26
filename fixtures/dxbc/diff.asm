@@ -653,3 +653,19 @@ bufinfo r2.x, t4.xxxx
 iadd r1.x, r1.x, r2.x
 store_structured u0.xyzw, r0.w, l(0), r1.xyzw
 ret
+
+// two typed buffers, read inside of them and past their end (where their views begin is a uniform of the translation)
+ps_5_0
+in  v0.xyzw SV_Position 0
+out o0.xyzw SV_Target 0
+dcl_resource_buffer (float,float,float,float) t0
+dcl_resource_buffer (float,float,float,float) t1
+dcl_input_ps_siv linear noperspective v0.xyzw, position
+dcl_output o0.xyzw
+dcl_temps 3
+ftou r0.xy, v0.xyxx
+ld r1.xyzw, r0.xxxx, t0.xyzw
+ishl r0.y, r0.y, l(4)
+ld r2.xyzw, r0.yyyy, t1.wzyx
+add o0.xyzw, r1.xyzw, r2.xyzw
+ret

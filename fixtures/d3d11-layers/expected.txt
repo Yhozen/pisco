@@ -1,0 +1,37 @@
+layers: a vertex shader may choose the layer: yes
+layers: a volume's view without a description: dimension 8, level 0, 4 slices from 0
+layers: a volume's of all 4: dimension 8, level 0, 4 slices from 0
+layers: an array's without a description: dimension 5, level 0, 5 slices from 0
+layers: an array's of three: dimension 5, level 0, 3 slices from 1
+layers: a cube's of its second level: dimension 5, level 1, 6 slices from 0
+layers: gpu a volume, an instance a slice: 1....... 22...... 333..... 4444....; each row the same, 80 of 80 pixels read their layer
+layers: gpu two more draws, into its slices 0 and 2: 9....... 22...... 773..... 4444....; each row the same, 80 of 80 pixels read their layer
+layers: gpu an array, a view of its slices 1 to 3: ........ 1....... 22...... 333..... ........; each row the same, 48 of 48 pixels read their layer
+layers: gpu layers 2, 3 and 4 of the 3: the last two go to its first: ........ 333..... ........ 1....... ........; each row the same, 32 of 32 pixels read their layer
+layers: gpu layer -1: to its first: ........ 1....... ........ ........ ........; each row the same, 8 of 8 pixels read their layer
+layers: gpu the second level of a cube, indexed, faces 2 to 5: .... .... 1... 22.. 333. 4444; each row the same, 40 of 40 pixels read their layer
+layers: gpu two volumes at once, slices 1 to 3: the first: ........ 1....... 22...... 333.....; each row the same, 48 of 48 pixels read their layer
+layers: gpu the second: ........ 5....... 66...... 777.....; each row the same, 48 of 48 pixels read their layer
+layers: gpu an array and a depth array: 11111111 22222222 77773333 88888444 99999955; each row the same, 320 of 320 pixels read their layer
+layers: gpu the second draw's samples that passed: 120
+layers: a depth array's view: dimension 4, level 0, 5 slices from 0
+layers: a depth array's without a description: dimension 4, level 0, 5 slices from 0
+layers: gpu the depth array tested before the pixel shader: ........ ........ 7777.... 88888... 999999..; each row the same, 120 of 120 pixels read their layer
+layers: gpu the pixels it ran for: 120
+layers: gpu the layer from a vertex buffer, instances 1 to 3: 2222.... ........ 3333.... 1111....; each row the same, 96 of 96 pixels read their layer
+layers: gpu a view of slice 2 alone, layers 0 to 2: ........ ........ 333..... ........; each row the same, 24 of 24 pixels read their layer
+layers: gpu draws in a row, over each other: 2222.... 22...... 3333.... 1111....; each row the same, 112 of 112 pixels read their layer
+layers: gpu with one that names no layer, and a clear of slice 2: 1222.... 22...... ........ 1111....; each row the same, 80 of 80 pixels read their layer
+layers: gpu an indirect draw, and one into the right half: 1...5... 22..66.. 333.777. 44448888; each row the same, 160 of 160 pixels read their layer
+layers: gpu no layer named, and read: 1....... ........ ........ ........; each row the same, 8 of 8 pixels read their layer
+layers: gpu a geometry shader that passes the layer on: 1....... 22...... 333..... 4444....; each row the same, 80 of 80 pixels read their layer
+layers: gpu another, of a strip, slices 1 to 3: ........ 1....... 22...... 333.....; each row the same, 48 of 48 pixels read their layer
+layers: gpu one that adds 1 to the layer: the last goes to the first: 4444.... 1....... 22...... 333.....; each row the same, 80 of 80 pixels read their layer
+layers: gpu one that turns the triangle round, front faces culled: 1....... 22...... 333..... 4444....; each row the same, 80 of 80 pixels read their layer
+layers: gpu draws that add to two volumes, the first volume's sums: 1216 704 784 992 1232 1536 1904 1664 2032 2304
+layers: gpu draws that add to two volumes, the second volume's sums: 1408 768 880 1184 1488 1856 2288 1920 2384 2688
+layers: gpu draws that add to two volumes, drawn 80 times: 0 otherwise than the first
+layers: gpu the same, the last one replacing, the first volume's sums: 800 704 784 992 1232 1536 1904 1664 1360 1344
+layers: gpu the same, the last one replacing, the second volume's sums: 960 768 880 1184 1488 1856 2288 1920 1616 1600
+layers: gpu the same, the last one replacing, drawn 80 times: 0 otherwise than the first
+layers: done

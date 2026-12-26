@@ -188,6 +188,14 @@ line ends with the GPU buffers the page makes for buffers, now and at most: Dire
 vertex and index buffers share slabs of 4 MiB, one GPU buffer each
 ([ezengine.md](ezengine.md#what-direct3d-11s-dynamic-buffers-cost)).
 
+In the page the line then has the copies of buffer views that shaders read through a texture
+([spec/shaders.md](spec/shaders.md#the-module)), when there are any: how many, how many bytes went straight from the
+buffer into the texture, and how many through a padded buffer first, which is a second copy of them. Whole rows
+(65,536 bytes) of a view go straight when the view begins at a multiple of 16 bytes, a texel's size, which WebGPU asks of
+`copyBufferToTexture`. The part of a row at a view's end goes through the padded buffer, for the zeros after it, and so
+does all of a view that begins elsewhere. Views read as uniform buffers (images translated before 2026-12-24) are in the
+count too: their bytes are counted as through the padded buffer, and are copied once.
+
 ### The page's garbage
 
 At Rise of the Tomb Raider's ledge (1,231 draws a frame, 35 frames a second) the page's thread allocated 175 MB a second,
@@ -273,10 +281,10 @@ their constants in the same slabs then have one group, and the page keeps no oth
 where the slot is, whether the shader's declared size from there fits the buffer, and whether anything differs from what
 the pass has.
 
-- **Whose pipelines.** Direct3D 11's, by the id of the pipeline state ([spec/host.md](spec/host.md#rings)), compute
-  pipelines too. Those of Direct3D 12 stay as they were, whatever kind their shaders are: one with DXBC shaders could
-  have such a layout too, but no such program is here to test it with. Vulkan's and DXIL's shaders declare structs,
-  which this does not read. Direct3D 9 and OpenGL draws always had one group and an offset.
+- **Whose pipelines.** Those with DXBC shaders, compute pipelines too: Direct3D 11's, and since Shadow of the Tomb
+  Raider's second renderer Direct3D 12's. There the place comes from a table, from a root view's address, or is that of a
+  draw's root constants. Vulkan's and DXIL's shaders declare structs, which this does not read. Direct3D 9 and OpenGL
+  draws always had one group and an offset.
 - **The limit.** A device allows a number of such buffers in one pipeline: 8 uniform and 4 storage buffers at least, 10
   and 8 on an M1. The materials of Shadow of the Tomb Raider read up to 16 constant buffers in their two shaders. Those
   over the first number are read as storage buffers: the shader is made again with `var<storage, read>` for them, the
@@ -553,11 +561,25 @@ containers copied, the vertex shader's kept; nothing was ever let go.
 
 - **The rest of the list is asked for with the first.** When a draw meets a pipeline that is not made, the back end
   reads the rest of the list (the frame, for Direct3D 11) with a copy of the state a pipeline depends on (pipeline
-  state, topology, vertex buffers' strides, index format, targets, depth bias) and asks for every pipeline its draws
+  state, topology, vertex buffers' strides, index format, targets, depth bias, the views bound) and asks for every pipeline its draws
   will need that is not made or being made, all at once. Then it waits for the draw's. The draws after it find theirs
-  made or nearly. The picture is the same: every draw is drawn, in its order. A draw whose pipeline depends on the
-  views bound (a pixel shader with more textures than a stage takes, a SPIR-V one's texel buffers) is left to its
-  own time.
+  made or nearly. The picture is the same: every draw is drawn, in its order. A draw whose shaders are not translated
+  yet has its pipeline asked for when they are, if the list still runs.
+- **The views bound are read ahead too** (2026-12-25). A pipeline depends on them where a shader reads a typed buffer
+  (its format), where a pixel shader writes a texture or has more textures than a stage takes, and in a SPIR-V shader
+  with texel buffers. Before, a draw of the last three was left to its own time, and one of the first had a pipeline
+  made for a format it did not have. Where a typed buffer's view begins was a part of the pipeline too
+  ([spec](spec/shaders.md#typed-buffers)). Gothic 1 Remake's walk through its first camp, 55 s after a save is loaded, on
+  an M1 with a new browser profile and shaders the system had compiled before, one run each:
+
+  | | before | now |
+  |---|---|---|
+  | pipelines made | 1,522 | 838 |
+  | of them never drawn with | 541 | 0 |
+  | waits | 839 | 358 |
+  | waited in all | 29.8 s | 9.5 s |
+  | frames a second, turning round / walking | 4.4 / 7.5 | 8.0 / 11.3 |
+
 - **Holding only the draws that need a missing pipeline was not done.** The draws after one share its pass, its
   targets and its blending order; drawing them first changes the picture, and keeping them back until the pipeline
   comes is waiting with more code. A frame's time and skipping are the options below.
@@ -582,8 +604,10 @@ containers copied, the vertex shader's kept; nothing was ever let go.
   depth and primitive most drawn with in the records (a plain target of the output's kind where none fits). In the
   order the shaders were made, two at a time, none while draws have four or more pipelines being made; no draw waits
   for one. A shader made again, one already drawn with, or one a record has a pipeline of (the warm-up makes that
-  one) is passed over. Metal keeps what it compiled of the shader, so the first pipeline a draw then asks for costs
-  less (what carries over, and the game, below). `&foresight=0` turns it off.
+  one) is passed over. One this run translated is not, though a record names it: the warm-up had no translation of it
+  when it came to its pipelines, and goes over the record once (2026-12-25; below, the shaders kept). Metal keeps
+  what it compiled of the shader, so the first pipeline a draw then asks for costs less (what carries over, and the
+  game, below). `&foresight=0` turns it off.
 - **No guess for a vertex shader.** It was tried, with a plain buffer for its inputs and with the first input layout
   the app made for its signature. The first gained nothing in the game's runs; the second was right for 10 of the
   39 vertex shaders a run guessed for and then drew with. The game's vertex shaders all take the same 13 inputs, and
@@ -624,7 +648,14 @@ containers copied, the vertex shader's kept; nothing was ever let go.
 - **The shaders the page translates are kept.** A DXBC shader the image has no translation of is translated by the
   page; its translation now goes into the Cache API (`pisco-shaders-<the translator's digest>`, at most 32,768, the
   browser may drop them), so a later run neither fetches nor translates it again, and the warm-up can make its
-  pipelines. A shader the image has is fetched as before (two files; the browser's HTTP cache serves them again).
+  pipelines. After a change of the translator the store begins empty, and the record is still there: in that one run the
+  warm-up passes over most of the record, and foresight compiles the pixel shaders as in a first run. Before 2026-12-25
+  it passed over them too, as the record names them (`fixtures/d3d11-pipes`: 0 of 100 pixel shaders compiled ahead, now
+  40, as many as in a first run). In that fixture on SwiftShader no draw then used one of the 40: each was ready after
+  the draw had asked for its own pipeline, and the draws waited as long as before (about 13 s). What a game gains was
+  not measured. The same holds for the first run of an image that has a record of pipelines and no translations of its
+  shaders: foresight takes those pixel shaders too (2 of 100 in the fixture's run with a record from its recipe). A
+  shader the image has is fetched as before (two files; the browser's HTTP cache serves them again).
 - **Memory.** A shader's module is made when a pipeline first needs it, not when its pipeline state comes; a pixel
   shader whose root signature gives the stages parameters of their own always takes its bindings moved up (one
   module, whatever vertex shader it is drawn with, where it had two). Its WGSL is let go once its module is made and

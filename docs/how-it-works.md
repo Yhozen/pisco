@@ -91,6 +91,12 @@ Imports of a Windows or console app that nothing implements become stubs that lo
   operations of C. So for a plain access clang may assume that no other thread writes that memory: between two calls
   the compiler cannot see into, atomic operations, and stores that may be to the same address, it may read a value
   once and keep it. x86 code counts on more: each `mov` reads memory again.
+  - *Accesses other threads rely on the order of.* An x86 CPU's release store and acquire load are plain `mov`s. An ARM CPU
+    and clang move plain accesses past each other. Visual C++'s x64 images list the instructions this matters for
+    (volatile metadata; what an app gets: [the spec](spec/platforms/windows.md#order-between-threads)). The lifter writes
+    those as `MA` and `MR` (`rt/cpu.h`), an atomic load and an atomic store, and a vector's or a float's between two fences. `fixtures/order`
+    on an M1 (Node 24, 8,192,000 places a run, three runs each): a flag seen without its data 214, 105 and 585 times with plain
+    accesses, 0 times with a list. Gothic 1 Remake's program lists 145,296 instructions.
   - *Loops that wait by reading.* `L: mov rax,[rcx]; cmp rax,rsi; je L` became one load and `loop br 0`, a wait for
     ever. The lifter finds the loops that read memory at the same addresses each round, write none and call nothing
     (`poll_loops`; a `pause` changes nothing), and puts `REREAD()` at their start: an empty `asm` that says memory may
@@ -118,8 +124,9 @@ Imports of a Windows or console app that nothing implements become stubs that lo
 - **32-bit apps**: the same lifter in a 32-bit mode. Without an exception table, functions come from the
   entry point and call targets, then from code addresses in data and immediates; `jmp [reg*4+table]`
   switches are recovered; x87 keeps its control word (rounding, 24-bit precision). The runtime is built for
-  the guest's width (stdcall arguments on the stack, the TEB on `fs`). MMX and 3DNow are not lifted; the
-  recipe gives an app its virtual CPU's features, so a 32-bit app takes its x87 paths.
+  the guest's width (stdcall arguments on the stack, the TEB on `fs`). MMX has eight registers of its own,
+  SSE's and SSSE3's instructions on them too, except `maskmovq`, `cvtpd2pi`, `cvttpd2pi` and `cvtpi2pd`; 3DNow is
+  not lifted. The recipe gives an app its virtual CPU's features, so an old app can be kept on its x87 paths.
 - **Guest memory** is linear memory: a guest address is a wasm address. Images are rebased below 4 GiB.
   wasm32 by default; see [memory.md](memory.md) for wasm64.
 - **Threads**: a guest thread is a pthread of the runtime, i.e. a worker. In the browser they come from a

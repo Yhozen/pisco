@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Shadow Warrior Classic Redux (2013, Devolver Digital; the Build engine on OpenGL 1.1), the Windows version Steam ships
+# (build 16799383, 2024-12): `pisco install shadow-warrior-classic-redux`, with the game in the person's own Steam
+# library. The game asks Steam at its start whether it may run, and the runtime passes the question to the Steam client
+# on the same computer (docs/research/steam.md#a-game-that-asks-steam). What is known of it: docs/shadow-warrior.md
+schema = 1
+name = "shadow-warrior-classic-redux"
+from = "base/windows-x86:1"
+libraries = ["dsound", "opengl32", "steam"]
+
+[about]
+display_name = "Shadow Warrior Classic Redux"
+version = "1.1.9"
+revision = 1
+
+[[input]]
+id = "game"
+kind = "folder"
+file = "Shadow Warrior Classic"
+# The game writes its settings, its log and its saves into gameroot/ itself: the files there are named, so that they do
+# not change the input. The 1997 game (gameroot/classic, with a DOSBox) is left out but for its music, which this one
+# plays; the level editor and the debug symbols too
+files = [
+  "bin/sw.exe", "bin/SDL2.dll", "bin/libwinpthread-1.dll", "bin/RocketCore.dll", "bin/RocketControls.dll", "bin/RocketDebugger.dll",
+  "bin/libogg.dll", "bin/libvorbis.dll", "bin/libvorbisfile.dll", "bin/msvcp100.dll", "bin/msvcr100.dll",
+  "bin/CrashRpt1402.dll", "bin/crashrpt_lang.ini",
+  "gameroot/SW.GRP", "gameroot/stuff.dat", "gameroot/sw-redux.def", "gameroot/names.h", "gameroot/gamecontrollerdb.txt",
+  "gameroot/JG44014.VOC", "gameroot/SWRDSTR1.VOC", "gameroot/crashrpt_lang.ini",
+  "gameroot/$SEABASE.map", "gameroot/ascboard.map", "gameroot/boards.map", "gameroot/evilal.map", "gameroot/kensig.map", "gameroot/nsnoal.map", "gameroot/nukeland.map",
+  "gameroot/addons/", "gameroot/classic/MUSIC/", "gameroot/data/", "gameroot/hires/", "gameroot/maps/", "gameroot/tiles/", "gameroot/video/",
+]
+sha256 = "5812fe4d785cdfc380b12fd1ff6dff768ca5a10631d9286b767a93e8ded99e08"
+where = "Shadow Warrior Classic Redux on Steam: the folder Steam installs, with bin/ and gameroot/ in it"
+steam = { app = 225160 }
+
+# Microsoft's C and C++ runtimes, which Steam installs apart from the game: lifted with it
+[[input]]
+id = "vc2013"
+file = "vcredist_x86.exe"
+sha256 = "53b605d1100ab0a88b867447bbf9274b5938125024ba01f5105a9e178a3dcdbd"
+size = 6510136
+url = "https://download.visualstudio.microsoft.com/download/pr/10912113/5da66ddebb0ad32ebd4b922fd82e8e25/vcredist_x86.exe"
+where = "Microsoft's Visual C++ 2013 redistributable, x86 (12.0.40664)"
+
+[[input]]
+id = "vc2015"
+file = "VC_redist.x86.exe"
+sha256 = "0c09f2611660441084ce0df425c51c11e147e6447963c3690f97e0b25c55ed64"
+size = 13953392
+url = "https://download.visualstudio.microsoft.com/download/pr/ced55bd0-7b56-4221-832d-ba87f2f40e8c/0C09F2611660441084CE0DF425C51C11E147E6447963C3690F97E0B25C55ED64/VC_redist.x86.exe"
+where = "Microsoft's Visual C++ 2015 to 2022 redistributable, x86"
+
+[[extract]]
+kind = "folder"
+input = "game"
+app = 'C:\Shadow Warrior Classic'
+
+# CrashRpt's and libRocket's
+[[extract]]
+kind = "cab"
+input = "vc2013"
+files = ["msvcr120.dll", "msvcp120.dll"]
+to = 'C:\WINDOWS\system32'
+
+# the exe's
+[[extract]]
+kind = "cab"
+input = "vc2015"
+files = ["msvcp140.dll", "vcruntime140.dll"]
+to = 'C:\WINDOWS\system32'
+
+[run]
+exe = 'C:\Shadow Warrior Classic\bin\sw.exe'
+# as Steam starts it
+cwd = 'C:\Shadow Warrior Classic\gameroot'
+display = "1280x720"
+
+[dll]
+"steam_api.dll" = "builtin"
+
+[hints.pisco]
+split = 32

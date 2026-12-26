@@ -23,6 +23,11 @@ opengl: arb back 336699cc, own 336699cc, clamped 66666666, alpha ffffffff, fog 1
 opengl: arb exp2 278976cc, fogcoord 990000ff, fogcoord 99000000, fogcoord 14c23dcc, clip 204080ff, clip 204080ff
 opengl: arb clip 204080ff, clip 204080ff, clip 336699cc, clip 336699cc
 opengl: arb limits enough
+opengl: kept ff0000 00ff00 0a141e 204080, matrix mode 1700
+opengl: groups 0a141e 204080, 0a141e 14283c, 16 of 16 0000 0503, empty 0504
+opengl: read back 35343336, 333435 ee, 36 ee, rows of 5 eeeeeeee 1f202122 eeeeeeee ff0000ff 0501, level 09080706, none eeeeeeee
+opengl: read as luminance c80000ff c8, and alpha c8000019, intensity c80000ff, alpha 00000019, rgb c86432ff
+opengl: read blocks ff0000ff 0000ffff, the window's ff0000ff 204080ff, a face 01020304, refused 0500
 opengl: part c86432 0a141e, refused 0501 0a141e, in a copy c86432 204080, given again 010203
 opengl: dxt3 5500aa aa0055, alpha 555555 aaaaaa, dxt5 f0f0f0 d2d2d2 b4b4b4 3c3c3c, 141414 3c3c3c 000000 ffffff
 opengl: dxt1 420084 6300a5 000000, alpha ffffff 000000, without 000000 ffffff, 6x5 ff0000 00ff00 0000ff ffffff, short 0501, cube 00ff00

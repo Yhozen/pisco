@@ -34,14 +34,14 @@ for p in copy lists; do
     else
       # a dispatch: buffer, offset lo, hi; a clear: kind, resource, format, dimension, mip, mips, first slice, slices, ...
       at=$(awk '$1 == "DISPATCH_INDIRECT" {print $3}' $t | tr '\n' ' '); slices=$(awk '$1 == "CLEAR_DSV" || $1 == "CLEAR_RTV" || ($1 == "CLEAR_UAV" && $5 != 1) {print $8 "+" $9}' $t | tr '\n' ' ')
-      raw=$(awk '$1 == "CLEAR_UAV" && $5 == 1 && $4 == 39 {print $9}' $t | tr '\n' ' '); want_slices="0+1 1+1 2+1 0+3 0+3 1+1 2+1 0+3 1+2 1+2 1+2 1+2 0+3 0+3 0+1 "   # (three depth views, one of all, one without a description, parts of two; three of colour, the last of parts, and two for 20,000 rectangles; two clears of numbers; a texture of levels)
-      parts=$(awk '/^ *CLEAR_(DSV|RTV) .* …$/ {print $1}' $t | tr '\n' ' ')   # (the trace has a command's first 12 words, then … for more: the rectangles)
+      raw=$(awk '$1 == "CLEAR_UAV" && $5 == 1 && $4 == 39 {print $9}' $t | tr '\n' ' '); want_slices="0+1 1+1 2+1 0+3 0+3 1+1 2+1 0+3 1+2 1+2 1+2 1+2 0+3 0+3 0+1 0+1 "   # (three depth views, one of all, one without a description, parts of two; three of colour, the last of parts, and two for 20,000 rectangles; two clears of numbers; two textures of levels)
+      rects=$(awk '/^ *CLEAR_(DSV|RTV) .* …$/ {print $1}' $t | tr '\n' ' ')   # (the trace has a command's first 12 words, then … for more: the rectangles)
       if [ "$at" != "32 48 " ]; then result node $p FAIL "the dispatches' arguments are at $at, not 32 48: $t"
       elif [ "$slices" != "$want_slices" ]; then result node $p FAIL "the clears are of the slices $slices, not $want_slices: $t"
-      elif [ "$parts" != "CLEAR_DSV CLEAR_DSV CLEAR_RTV CLEAR_RTV CLEAR_RTV " ]; then result node $p FAIL "the clears with rectangles are $parts, not two of depth and three of colour: $t"
+      elif [ "$rects" != "CLEAR_DSV CLEAR_DSV CLEAR_RTV CLEAR_RTV CLEAR_RTV " ]; then result node $p FAIL "the clears with rectangles are $rects, not two of depth and three of colour: $t"
       elif [ "$raw" != "1 1 " ]; then result node $p FAIL "the raw views' flags are $raw, not 1 1: $t"
       elif grep -q 'no translation' $o; then result node $p FAIL "$(grep 'no translation' $o | head -1)"
-      else result node $p PASS "4 views of buffers cleared, 2 dispatches and 15 clears of slices named as asked, 5 of them of parts"; fi
+      else result node $p PASS "4 views of buffers cleared, 2 dispatches and 16 clears of slices named as asked, 5 of them of parts"; fi
     fi
     ran=1
   fi
@@ -53,6 +53,7 @@ for p in copy lists; do
       if [ $rc != 0 ]; then result chrome $p FAIL "exit $rc: $o"
       elif grep -q -e '^gpu: WebGPU error' -e 'no translation' -e '^gpu skipped' -e '^page exception' $o; then result chrome $p FAIL "$(grep -e '^gpu: WebGPU error' -e 'no translation' -e '^gpu skipped' -e '^page exception' $o | head -1 | cut -c1-200)"
       elif ! cmp -s <(lines $o) $want; then result chrome $p FAIL "prints otherwise than $want: $o"; diff <(lines $o) $want | head -6
+      elif [ $p = lists ] && ! grep -q '^gpu queries: .* with bytes of buffers' $o; then result chrome $p FAIL "the page waited in the list for what a read back heap gets, not at the fence: $o"
       else result chrome $p PASS "$(lines $o | grep -c ' gpu ') lines from the GPU as expected"; fi
       ran=1
     fi

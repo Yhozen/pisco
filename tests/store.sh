@@ -253,6 +253,7 @@ curl -s -D $T/s.h $S/ | grep -q "^PISCO .* on this computer" && grep -qi '^conte
 [ "$(curl -s -o /dev/null -w '%{http_code}' $S/library)" = 404 ] || bad "pisco serve: without the store's pages, /library is not a 404"
 [ "$(code $S/catalogue/index.json)" = 200 ] && grep -q '"name":"x"' $T/s.body && grep -qi '^cross-origin-embedder-policy: require-corp' $T/s.h || bad "pisco serve: /catalogue/index.json: $(cat $T/s.h $T/s.body)"
 [ "$(code $S/media/x/0.0.0/poster.png)" = 200 ] && grep -q picture $T/s.body && grep -qi '^content-type: image/png' $T/s.h || bad "pisco serve: /media/ did not fetch the store's picture: $(cat $T/s.h $T/s.body)"
+grep -qi '^content-security-policy: sandbox' $T/s.h || bad "pisco serve: a file of /media/ opened as a page is a page of this origin: $(cat $T/s.h)"
 rm $T/web/media/x/0.0.0/poster.png
 [ "$(code $S/media/x/0.0.0/poster.png)" = 200 ] && grep -q picture $T/s.body || bad "pisco serve: /media/ did not keep the picture it fetched"
 [ "$(code $S/media/x/0.0.0/none.png)" = 404 ] || bad "pisco serve: a picture the site has not is not a 404"

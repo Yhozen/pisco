@@ -14,6 +14,7 @@ CryptAcquireContextW (PROV_RSA_FULL, CRYPT_VERIFYCONTEXT): 1; CryptGenRandom of 
 ConvertStringSecurityDescriptorToSecurityDescriptorW: 1, revision 1, self-relative, a size given; revision 2: 0 (error 1305)
 BuildExplicitAccessWithNameW: access 0x10000000, mode 1, inheritance 0; trustee: form 1, type 0, the name given, multiple none (0)
 BuildSecurityDescriptorW: 0, self-relative, a size given; LocalFree of both: NULL
+GetFileSecurityW: no room: 0 (error 122), a size given; with it: 1, self-relative, a list present 1; a missing file: 0 (error 2)
 CreateNamedPipeW: a handle, a handle; ConnectNamedPipe, overlapped: 0 (error 997); with no client: ReadFile 0 (error 536, 0 read), WriteFile 0 (error 536, 0 written)
 HeapSetInformation, terminate on corruption: 1; the low-fragmentation heap: 1; SetHandleCount(100): 100
 GetUserGeoID(GEOCLASS_NATION): 244; GetGeoInfoW: GEO_ISO2 "US" (3), GEO_FRIENDLYNAME needs 14, "United States" (14), in 4 characters 0 (error 122); GetLocaleInfoEx LOCALE_IGEOID as a number: 244 (2)
@@ -62,6 +63,16 @@ VerQueryValueW \StringFileInfo\040904b0\CompanyName: 1, "PISCO", 6 characters
 VerQueryValueW \StringFileInfo\040904b0\Nothing: 0
 GetFileVersionInfoSizeW of a file that is not there: 0 (error 2)
 NtWriteFile of 2 bytes at a ByteOffset of 2, in a file of 8: status 0x0, 2 written, the file then stands at 4; of 1 with no ByteOffset: 0x0; of 1 at FILE_USE_FILE_POINTER_POSITION: 0x0; of 3 at FILE_WRITE_TO_END_OF_FILE: 0x0, 3 written; each where the page says: yes
+OpenMutex of a name no one made: NULL (error 2); of one made: A a handle, W a handle, waited for by one handle 0 and let go by another 1
+BCryptOpenAlgorithmProvider(RNG): 0x0, 32 bytes 0x0, not all zero, closed 0x0
+an access list for everyone: SID 1, list 0 (revision 2, 28 bytes, 1 entry), its entry of type 0 and 20 bytes, access 0x1f0003, to S-1-1-0; in a descriptor 1 1, control 0x4, the list in it: yes
+an event with that descriptor: a handle; FreeSid NULL, LocalFree of the list NULL
+EnumDisplaySettingsA: 1, W: 1, the same mode: yes, 32 bits; MapVirtualKeyA('A') 0x1e
+pisco: window title: second title
+a window by the ANSI functions: class yes, title "first" (5), then 1 "second" (6 in 7 characters); a message 42; its procedure replaced, the one before: ours, called through CallWindowProcA 43, the new one's 77
+a control it has not: text of 0 characters "" (error 1421), set 0 (error 1421); ValidateRect 1; a format no one put on the clipboard 0; SetRect 1: 1 -2 3 4; SetCursor's one before: none, the arrow, none
+the processors: 4 processors in 4 cores, 1 package, 1 node, 1 group; 13 caches: 32 and 32 KiB of data and instructions, 256 KiB, 12288 KiB
+the older form: 4 processors in 4 cores, 1 package, 1 node, 0 group; 13 caches: 32 and 32 KiB of data and instructions, 256 KiB, 12288 KiB
 MulDiv: 4 -4 -4 4 2147483647 3; by 0 -1; too large -1
 CharLowerW: "mixed case 123", where it was, an accented letter too: yes; of one character: 0x61 0x7a 0xe9 0x31
 CharUpperW: "MIXED CASE 123", where it was, an accented letter too: yes; of one character: 0x41 0x5a 0xc9 0x31
@@ -86,3 +97,4 @@ MoveFileExW of a file onto its own name, replacing: 1, the file as it was: yes; 
 a file of 11 bytes opened with FILE_APPEND_DATA alone, written, set back to its start and written again: 19 bytes, each write after the last: yes
 MoveFileW of a folder with a file in it: 1; the file under the new name: yes, under the old: not there; the old folder: gone; MoveFileExW of a file onto that folder, replacing: 0; the folder emptied and removed: 1
 in the user's Documents, a file opened with FILE_FLAG_DELETE_ON_CLOSE and closed: gone; SetFileInformationByHandle, FileDispositionInfo: 1, and closed: gone; FileRenameInfo: 1, the old name: gone, the new name has the file: yes; FileDispositionInfo for an empty folder: 1, and closed: gone
+GetLogicalProcessorInformationEx: with no buffer 0 (error 122), in a byte too few 0 (error 122), the size the same: yes, then 1; every record of its size, each processor in one core, one package and one node: yes; the cores alone: yes; GetLogicalProcessorInformation: with no buffer 0 (error 122), then the same: yes

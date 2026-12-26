@@ -19,16 +19,19 @@
 //   SW_GPU_TRACE=<file>   one line per record and command;  SW_GPU_TRACE_FRAME=<n>: only between presents n and n+1
 //   SW_GPU_VERIFY=1       what is counted as on the GPU of a buffer is compared with guest memory at each use (sent.js)
 //   SW_GPU_COUNTS=<ms>    an occlusion query is answered, with one sample a draw inside it, that long after its list ran
-//                         (every third list three times as long: they do not come in order); without it nothing is written (0)
+//                         (every third answer three times as long: they do not come in order); without it nothing is written (0).
+//                         A late list is sent in parts as the page's, where its targets change after PART_DRAWS draws: a
+//                         part's answers come that long after those of the part before, and the ring says how far (mark)
 import fs from 'node:fs'; import path from 'node:path';
 import { GPU } from './cmd.gen.js';
 import { Ring, words } from './ring.js';
 import { memWrite, memFill, memCopy, memWait } from './memops.js';
 import { isExplicit, readShader, readSampler, readPipeline, readPass, readDraw, shaderInterface } from './records.js';
 import { translate, isDxbc, elementBytes, bufferClear } from './dxbc2wgsl.js';
+import { viewFrom } from './view-shape.js';
 import { isSpirv, shaderDigest, psoTrailer } from './spirv.js';
 import { nullPipelines, isPatches } from './pipelines.js';
-import { Counts, EXECUTE_LATE } from './counts.js';
+import { Counts, EXECUTE_LATE, PART_DRAWS } from './counts.js';
 import { sentBook, rangesWith, rangesWithout, word4, fillsInOrder, WRITE_ONLY, READ_LATE } from './sent.js';
 import { parseRootSignature } from './backend.js';
 import { dxgiBlock } from './capture.js';
@@ -83,6 +86,7 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
     // memory with the counts. The page keeps such bytes on the GPU until then; here they are in guest memory only, so
     // work that reads the buffer waits for them (landed)
     const homes = [], late = w[0] >= EXECUTE_LATE && countsAfter >= 0;
+    let partAt = listDraws, before = null;   // (the draws at the last part; the read of the part before, in this list)
     const landed = async (r) => {
       const mine = homes.some(([d]) => d === r);
       if (r?.owed || mine) await counts.last;   // (what was asked first is there first)
@@ -129,14 +133,29 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
             const at = g.gp(arg.table + 32 * (rg.offset + row)); if (at + 32 > g.u8.length) break;
             const d = g.u32.subarray(at / 4, at / 4 + 8); if (d[0] !== kind) continue;
             if (kind === GPU.D_CBV) useVA(u64(d[2], d[3]), d[4] || 65536);
-            else if (d[3] === 1 || d[3] === 11) { const r = res.get(d[1]), e = elementBytes(d); if (r?.dim === 0) { use(r, d[4] * e, d[5] * e || undefined); if (kind === GPU.D_UAV) wrote(r, d[4] * e, d[5] * e || undefined); } }
+            else if (d[3] === 1 || d[3] === 11) { const r = res.get(d[1]), e = elementBytes(d); if (r?.dim === 0) { const from = viewFrom(d, e); use(r, from, d[5] * e || undefined); if (kind === GPU.D_UAV) wrote(r, from, d[5] * e || undefined); } }
           }
         } else if (arg.va) useVA(arg.va, p.type === 2 ? 65536 : undefined);
       });
       if (draw) { for (const v of vbs) if (v) useVA(v.va, v.size); if (draw === 2 && ib) useVA(ib.va, ib.size); }
     };
+    // What the list has asked so far, a part of it or all: the counts and the bytes of the buffers the app reads. A late
+    // list's are owed (counts.js later), any other's are written before the next record is read
+    const answer = async () => {
+      flush();
+      const asked = counts.take(), mine = homes.splice(0);
+      if (!asked.length && !mine.length) return;
+      const ms = countsAfter * (asks++ % 3 ? 1 : 3), seen = new BigUint64Array(counted).fill(1n), after = before; counted = 0;
+      const read = before = (after ?? Promise.resolve()).then(() => new Promise((r) => { setTimeout(r, ms, seen); }));
+      if (w[0] >= EXECUTE_LATE) {
+        // (a buffer destroyed since is not written: its memory may be another's by now)
+        const land = mine.length ? [mine.map(([r]) => r), () => { for (const [r, off, b] of mine) if (res.get(r.id) === r) g.bytes(r.backing + off, b.length).set(b); }] : undefined;
+        const full = counts.later(asked, read, land); if (full) await full;
+      }
+      else { if (counts.due) await counts.last; counts.write(asked, await read); }
+    };
     for (let i = 1; i < w.length;) {
-      const op = w[i] & 0xFFFF, len = w[i] >>> 16, a = w.subarray(i + 1, i + 1 + len), work = replay <= 0;
+      const op = w[i] & 0xFFFF, len = w[i] >>> 16, a = w.subarray(i + 1, i + 1 + len), work = replay <= 0, begun = i;
       pipes.word(op, a, work);
       if (tracing()) trace(`  ${L[op] || op} ${Array.from(a.subarray(0, Math.min(len, 12))).join(' ')}${len > 12 ? ' …' : ''}`);
       replay -= 1 + len; i += 1 + len;
@@ -161,6 +180,8 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
       if (isPatches(topology) && DRAWS.has(op) && op !== GPU.L_DISPATCH && op !== GPU.L_DISPATCH_INDIRECT) { patches++; continue; }
       if (!pso && DRAWS.has(op)) wrong(`a ${L[op]} with no pipeline state before it in its command list`);
       switch (op) {
+      // (a part, as the page sends one: what the words before asked is owed, and the ring told how far that is)
+      case GPU.L_SET_RTS: if (late && listDraws - partAt >= PART_DRAWS) { await answer(); ring.mark(8 + 4 * begun); partAt = listDraws; } break;
       case GPU.L_DRAW: listDraws++; reads(0, 1); break;
       case GPU.L_DRAW_INDEXED: listDraws++; reads(0, 2); break;
       case GPU.L_DRAW_INDEXED_X: { listDraws++; reads(0, 1); const n = a[3] * (a[2] === 57 ? 2 : 4); useVA(u64(a[0], a[1]), n); break; }
@@ -184,17 +205,7 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
       default: break;
       }
     }
-    flush();
-    const asked = counts.take();
-    if (asked.length || homes.length) {
-      const read = new Promise((r) => { setTimeout(r, countsAfter * (asks++ % 3 ? 1 : 3), new BigUint64Array(counted).fill(1n)); });
-      if (w[0] >= EXECUTE_LATE) {
-        // (a buffer destroyed since is not written: its memory may be another's by now)
-        const land = homes.length ? [homes.map(([r]) => r), () => { for (const [r, off, b] of homes) if (res.get(r.id) === r) g.bytes(r.backing + off, b.length).set(b); }] : undefined;
-        const full = counts.later(asked, read, land); if (full) await full;
-      }
-      else { if (counts.due) await counts.last; counts.write(asked, await read); }
-    }
+    await answer();   // (no mark at the list's end: the tail says that)
   }
   const writeFence = (fence, v) => { g.refresh(); g.dv.setBigUint64(fence + GPU.FENCE_VALUE, v, true); ring.bump(); };
   // ---- the explicit records ----
@@ -202,7 +213,7 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
   let target = null;
   const wrong = (s) => { if (count.errors++ < 10) log(`gpu: ${s}`); };
   const STENCIL = new Set([19, 20, 44, 45]);   // the DXGI formats the page draws with a stencil (backend.js FORMATS)
-  const sayOnce = (s) => { if (!said.has(s)) { said.add(s); log(`gpu: ${s}`); } };   // (what the page counts as skipped)
+  const sayOnce = (s, key = s) => { if (!said.has(key)) { said.add(key); log(`gpu: ${s}`); } };   // (what the page counts as skipped)
   const VERTEX_BYTES = { 2: 16, 6: 12, 10: 8, 11: 8, 13: 8, 14: 8, 16: 8, 28: 4, 30: 4, 34: 4, 35: 4, 37: 4, 38: 4, 41: 4 };   // DXGI formats of vertex attributes: their sizes
   function explicit(op, at, w) {
     count.records++;
@@ -319,7 +330,7 @@ export function startNull(memory, addr, { dir, log, wide = false, capture = null
         if (name === 'gs' && vertex) {   // (one module with its vertex shader, as backend.js makes it)
           const pair = `${vertex.d}+${d}`; if (atRunTime.has(pair)) continue;
           try { translate(vertex.bytes(), { geometry: g.copy(at + off, size) }); atRunTime.set(pair, true); log(`gpu: shader ${pair} translated at run time`); }
-          catch (e) { atRunTime.set(pair, false); missing++; log(`gpu: shader ${pair} has no translation, and translating it at run time failed: ${e.message}`); }
+          catch (e) { atRunTime.set(pair, false); missing++; sayOnce(`shader ${pair} has no translation, and translating it at run time failed: ${e.message}`, d + e.message); }   // (a reason once, whichever vertex shader it is with)
           continue;
         }
         if (isSpirv(g.bytes(at + off, 20))) {

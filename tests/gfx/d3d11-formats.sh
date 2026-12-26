@@ -16,6 +16,7 @@
 #         after the shot's are captured, and the null back end draws them again: 8 draws, no record inconsistent.
 #         And built with fixtures/d3d11-formats/display/recipe.toml, which names a display of 1300x760: the DXGI
 #         output offers the listed sizes that fit it and its own last, and nothing else it prints differs.
+#         And formats.exe --list: a folder's names, which the host writes into a block above 2 GiB.
 # chrome  in headless Chrome (WebGPU): all of expected.txt's lines (the 22 pixels read back), no WebGPU error, no
 #         exception in the page, and the large file read by pieces, not a request a read: fewer than 200 requests
 #         in all (NET=1; the program reads it 1,004 times).
@@ -51,6 +52,10 @@ if has node; then
   elif [ "$t" != 12 ] || grep -q 'no translation' $o; then result node formats FAIL "$t of its 12 shaders translated at run time: $o"
   elif ! grep -q '^pisco: gpu (null back end): .* 8 presents; 0 of the records were inconsistent$' $o; then result node formats FAIL "$(grep '^pisco: gpu (null' $o | head -1)"
   else result node formats PASS "$(lines $o | grep -vc ' gpu ') lines: memory above 2 GiB, a thread there, files read into it; 12 shaders translated, 8 presents, all records consistent"; fi
+  # a folder listed into memory above 2 GiB (formats.exe --list): the host is given the address of the block
+  o=$d/node-list.txt; SW_STRICT=1 timeout 60 node web/run-node.mjs $app $d/formats.exe --list > $o 2>&1; rc=$?
+  if [ $rc = 0 ] && grep -q "^formats: a folder listed: 5 names, 5 of them of 200 letters; blocks of the list's size above 2 GiB: 2 of 2" $o; then result node list PASS "a folder's names written above 2 GiB"
+  else result node list FAIL "exit $rc: $(grep -e 'Error' -e 'a folder listed' $o | head -1 | cut -c1-200) ($o)"; fi
   # a capture that a session's shot starts (SW_GPU_CAPTURE_AT), drawn again by the null back end
   c=$d/capture-at; o=$d/node-at.txt; rm -rf $c
   SW_STRICT=1 SW_CLOCK=16667 SW_SESSION=fixtures/d3d11-formats/shot.json SW_GPU_CAPTURE=$c SW_GPU_CAPTURE_AT=here SW_GPU_CAPTURE_FRAMES=2 timeout 300 node web/run-node.mjs $app $d/formats.exe > $o 2>&1; rc=$?

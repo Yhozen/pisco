@@ -29,9 +29,14 @@
 #define GPU_H_INFLIGHT 7
 // How far guest memory is written. The tail says which records were read (their room in the ring is free again); what
 // a GPU_EXECUTE_LATE list reads back may come after that. SETTLES: 1, set by a back end before it reads the first record:
-// it keeps SETTLED, a position like the tail and never past it, up to which everything the records ask of guest memory
-// is there. It stays at most GPU_RING_BYTES behind the tail, and at most GPU_ANSWERS_DUE segments of lists are owed at a
-// time: the back end waits before it reads on. A back end without it (SETTLES 0) has written it all when the tail moves.
+// it keeps SETTLED, a position like the tail, up to which everything the records ask of guest memory is there. It is
+// never past the record at the tail, and inside that record only in a GPU_EXECUTE_LATE list that the back end sends to
+// the GPU in parts: at the first word of one of the list's commands, once all that the commands before it ask is
+// there. So what a list asks early is there before its last part has run. It is at the record's end only when the tail
+// is, and it stays at such a place after the tail has left the record, until what the part from there asked is written:
+// behind the tail it need not be a record's beginning (compare it with a place; do not step records from it). It stays
+// at most GPU_RING_BYTES behind the tail, and at most GPU_ANSWERS_DUE segments of lists are owed at a time: the back end waits before it reads on. A back
+// end without it (SETTLES 0) has written it all when the tail moves.
 #define GPU_H_SETTLES 8
 #define GPU_H_SETTLED 9
 #define GPU_ANSWERS_DUE 16
@@ -40,6 +45,8 @@
 #define GPU_H_FEATURES 10
 // textures of the block-compressed formats, BC1 to BC7 (WebGPU's texture-compression-bc)
 #define GPU_FEATURE_BC 1
+// GPU_L_TIMESTAMP writes the GPU's own time (WebGPU's timestamp-query)
+#define GPU_FEATURE_TIMESTAMP 2
 // The display's refreshes, from a back end that shows the frames on one and sees them (a page: web/gpu/refresh.js):
 // what one takes, in microseconds (0: none are seen), and when the last one was, on the runtime's clock
 // (host_now_us, its low 32 bits). A present that waits for the display ends its wait at one (rt/clock.c)
@@ -92,7 +99,9 @@
 #define GPU_RESOURCE_REPORTED 0x10000000u
 // a buffer with backing whose bytes the front end reads or writes in guest memory only once GPU_H_SETTLED is past the
 // work that used it last: what a GPU_EXECUTE_LATE list writes to it may come home after the tail has moved, as a
-// query's count does. Direct3D 11's staging buffers that the CPU reads
+// query's count does. Direct3D 11's staging buffers that the CPU reads. What a list without GPU_EXECUTE_LATE writes to
+// it may come home after the tail has moved too, but before any fence is written that a GPU_R_SIGNAL after the list
+// names: Direct3D 12's buffers of a read back heap, which an app reads once a fence says so
 #define GPU_RESOURCE_READ_LATE 0x08000000u
 // id
 #define GPU_R_DESTROY 2
@@ -302,6 +311,10 @@
 // x0, y0, x1, y1, source id, subresource, x0, y0, x1, y1 (signed; x1 < x0 or y1 < y0 mirrors), filter (0 nearest, 1
 // linear). The destination's format can be drawn into; the source's is sampled as a float
 #define GPU_L_BLIT 40
+// the GPU's time once the work before this in the ring is done (Direct3D 11's timestamp query; only to a back end with
+// GPU_FEATURE_TIMESTAMP): destination buffer id, offset lo, hi. Nanoseconds (u64) on one line that never goes back,
+// written as a query's count is (GPU_H_SETTLED)
+#define GPU_L_TIMESTAMP 41
 
 // ---- descriptors: 32-byte records the front end writes into descriptor heaps in guest memory ----
 #define GPU_DESC_BYTES 32
@@ -312,7 +325,13 @@
 #define GPU_D_UAV 4
 #define GPU_D_CBV 5
 #define GPU_D_SAMPLER 6
+#define GPU_VIEW_REST_SHIFT 8
 // view words: kind, resource id, format, view dimension, first mip, mip count, first slice, slice count
+// a buffer's view (dimension 1): kind, resource id, format, 1, first element, element count, bytes an element (0: the
+// format's), then the API's flags in the low 8 bits (1: raw) and, from bit GPU_VIEW_REST_SHIFT on, the rest: bytes to add
+// to the first element's place, which is the first element times the bytes an element, plus the rest. Direct3D 11's
+// front end sets it: a buffer's copies (slots) are a multiple of 256 bytes apart, and elements of 12 bytes do not divide
+// that. It is 0 from the others, and in a view that GPU_L_CLEAR_UAV names
 // CBV: kind, 0, va lo, va hi, size
 // sampler: kind, filter, address u, address v, address w, max anisotropy, comparison, max lod (float bits)
 

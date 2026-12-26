@@ -16,7 +16,7 @@
 // It prints one line per check. expected.txt is what each function is documented to answer on Windows 10 22H2
 // (10.0.19045) for a program whose manifest names Windows 10, with the resource of win64api.rc; each line was checked
 // by hand against the documentation, and it was not run under Wine or Windows (there was neither on the machine it
-// was written on). The version block's size (twice the resource's and 4 bytes more) and the "FE2X" after it are not
+// was written on; engine_start's lines were: Wine 11.22 prints them too, but for the error 1421). The version block's size (twice the resource's and 4 bytes more) and the "FE2X" after it are not
 // documented: they are what Wine's version.dll does, after Windows. The registry's values are the base's, which the
 // test passes as an image of the base would (tests/run.sh win64api). No C runtime of its own (build.sh): msvcrt.dll's
 // sprintf.
@@ -40,6 +40,7 @@
 #include <mmsystem.h>
 #include <dxgi.h>
 #include <d3dcommon.h>
+#include <bcrypt.h>
 __declspec(dllimport) DWORD WINAPI K32GetModuleFileNameExA(HANDLE, HMODULE, LPSTR, DWORD);
 __declspec(dllimport) DWORD WINAPI K32GetModuleBaseNameA(HANDLE, HMODULE, LPSTR, DWORD);
 
@@ -161,6 +162,14 @@ static void pipes(void) {
   DWORD e = BuildSecurityDescriptorW(0, 0, 1, &ea, 0, 0, sd, &made_size, &made);
   sprintf(line, "BuildSecurityDescriptorW: %lu, %s, a size %s; LocalFree of both: %s\n", e, relative(made), made_size ? "given" : "not given",
     !LocalFree(made) && !LocalFree(sd) ? "NULL" : "not NULL");
+  out(line);
+  // a file's descriptor (the program's own): its size first, then with a list that keeps nobody out (or an owner's list, on Windows)
+  BYTE room[1024]; DWORD need = 0; WCHAR self[300]; GetModuleFileNameW(0, self, 300); SetLastError(0);
+  BOOL none = GetFileSecurityW(self, DACL_SECURITY_INFORMATION, 0, 0, &need); DWORD e1 = GetLastError();
+  BOOL got = GetFileSecurityW(self, DACL_SECURITY_INFORMATION, room, sizeof room, &need), present = (*(const WORD *)(room + 2) & SE_DACL_PRESENT) != 0;
+  SetLastError(0); BOOL missing = GetFileSecurityW(L"C:\\no such file", DACL_SECURITY_INFORMATION, room, sizeof room, &need);
+  sprintf(line, "GetFileSecurityW: no room: %d (error %lu), a size %s; with it: %d, %s, a list present %d; a missing file: %d (error %lu)\n",
+    none, e1, need ? "given" : "not given", got, relative(room), present, missing, GetLastError());
   out(line);
   SECURITY_ATTRIBUTES sa = {sizeof sa, 0, FALSE};
   HANDLE p = CreateNamedPipeW(L"\\\\.\\pipe\\win64api", PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED, PIPE_TYPE_BYTE | PIPE_WAIT, 1, 4096, 4096, 0, &sa);
@@ -704,11 +713,93 @@ static void nt_write(void) {
 }
 #endif
 
-// `win64api.exe answers`: these four alone, whose lines are the same on Windows (.github/workflows/answers-windows.yml)
+// What the processors are to each other, in both forms. The first line is the same on any Windows: every record as long as
+// its kind is, and the cores' masks together, the packages', the nodes' and the group's the same processors, none in two
+// cores. The second says how many there are, which is the recipe's cpu.processors
+typedef struct { DWORD n[5], logical, bad; ULONG_PTR cores, packages, nodes, group, twice; DWORD kib[4]; } Relations;
+static void relation(Relations *r, int kind, ULONG_PTR mask, const CACHE_DESCRIPTOR *k) {
+  r->n[kind]++;
+  if (kind == RelationProcessorCore) { r->twice |= r->cores & mask; r->cores |= mask; while (mask) { r->logical++; mask &= mask - 1; } }
+  else if (kind == RelationProcessorPackage) r->packages |= mask; else if (kind == RelationNumaNode) r->nodes |= mask; else if (kind == RelationGroup) r->group |= mask;
+  else if (k->Level > 3 || !k->LineSize || !k->Size) r->bad++; else r->kib[k->Level == 1 ? k->Type == CacheInstruction : k->Level] = k->Size >> 10;
+}
+static Relations told[2];
+static void processors(BOOL say) {
+  RtlSecureZeroMemory(told, sizeof told);
+  static BYTE buf[65536]; const char *w[2]; DWORD len = 0, need, e[3]; BOOL ok[4]; int i = 0;
+  SetLastError(0); ok[0] = GetLogicalProcessorInformationEx(RelationAll, 0, &len); e[0] = GetLastError(); need = len;
+  len = need - 1; SetLastError(0); ok[1] = GetLogicalProcessorInformationEx(RelationAll, (void *)buf, &len); e[1] = GetLastError(); i = len == need;
+  len = sizeof buf; ok[2] = need <= sizeof buf && GetLogicalProcessorInformationEx(RelationAll, (void *)buf, &len);
+  for (DWORD at = 0; ok[2] && at < len;) {
+    SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX *x = (void *)(buf + at); Relations *r = &told[0]; DWORD size = 0;
+    if (x->Relationship == RelationCache) { CACHE_DESCRIPTOR k = {x->Cache.Level, x->Cache.Associativity, x->Cache.LineSize, x->Cache.CacheSize, x->Cache.Type}; relation(r, RelationCache, x->Cache.GroupMask.Mask, &k); size = 8 + sizeof x->Cache; }
+    else if (x->Relationship == RelationGroup) { relation(r, RelationGroup, x->Group.GroupInfo[0].ActiveProcessorMask, 0); size = 8 + sizeof x->Group; }
+    else if (x->Relationship == RelationNumaNode) { relation(r, RelationNumaNode, x->NumaNode.GroupMask.Mask, 0); size = 8 + sizeof x->NumaNode; }
+    else if (x->Relationship == RelationProcessorCore || x->Relationship == RelationProcessorPackage) { relation(r, x->Relationship, x->Processor.GroupMask[0].Mask, 0); size = 8 + sizeof x->Processor; if (x->Processor.GroupCount != 1) r->bad++; }
+    else size = x->Size;   // (a kind of a later Windows)
+    if (x->Size != size) told[0].bad++;
+    if (!x->Size) break;
+    at += x->Size;
+  }
+  DWORD cores = 0; len = 0; GetLogicalProcessorInformationEx(RelationProcessorCore, 0, &cores);
+  SetLastError(0); ok[3] = GetLogicalProcessorInformation(0, &len); e[2] = GetLastError();
+  if (len <= sizeof buf && GetLogicalProcessorInformation((void *)buf, &len)) for (DWORD k = 0; k < len / sizeof(SYSTEM_LOGICAL_PROCESSOR_INFORMATION); k++) {
+    SYSTEM_LOGICAL_PROCESSOR_INFORMATION *x = (SYSTEM_LOGICAL_PROCESSOR_INFORMATION *)(void *)buf + k;
+    if (x->Relationship < RelationGroup) relation(&told[1], x->Relationship, x->ProcessorMask, &x->Cache);
+  }
+  told[1].group = told[0].group;   // (it knows no groups)
+  for (int k = 0; k < 2; k++) { Relations *r = &told[k]; w[k] = !r->bad && !r->twice && r->cores && r->cores == r->group && r->packages == r->group && r->nodes == r->group ? "yes" : "no"; }
+  sprintf(line, "GetLogicalProcessorInformationEx: with no buffer %d (error %u), in a byte too few %d (error %u), the size the same: %s, then %d; every record of its size, each processor in one core, one package and one node: %s; the cores alone: %s; GetLogicalProcessorInformation: with no buffer %d (error %u), then the same: %s\n",
+    ok[0], (unsigned)e[0], ok[1], (unsigned)e[1], i ? "yes" : "no", ok[2], w[0], cores == told[0].n[RelationProcessorCore] * (8 + sizeof(PROCESSOR_RELATIONSHIP)) ? "yes" : "no", ok[3], (unsigned)e[2], w[1]);
+  if (say) out(line);
+}
+static void processor_counts(void) {
+  for (int k = 0; k < 2; k++) { Relations *r = &told[k];
+    sprintf(line, "%s: %u processors in %u cores, %u package, %u node, %u group; %u caches: %u and %u KiB of data and instructions, %u KiB, %u KiB\n", k ? "the older form" : "the processors", (unsigned)r->logical, (unsigned)r->n[0], (unsigned)r->n[3],
+      (unsigned)r->n[1], (unsigned)r->n[4], (unsigned)r->n[2], (unsigned)r->kib[0], (unsigned)r->kib[1], (unsigned)r->kib[2], (unsigned)r->kib[3]); out(line); }
+}
+#ifdef _WIN64
+// What a small engine of 2014 and Steam's own library ask as they start (docs/crimsonland.md): a mutex by its name, random bytes from a
+// provider of its own, the access list of an object everyone may open, and a window by its ANSI functions
+static LRESULT CALLBACK plain_proc(HWND w, UINT m, WPARAM a, LPARAM b) { return m == WM_APP ? (LRESULT)(a + (WPARAM)b) : DefWindowProcA(w, m, a, b); }
+static LRESULT CALLBACK other_proc(HWND w, UINT m, WPARAM a, LPARAM b) { return m == WM_APP + 1 ? 77 : CallWindowProcA(plain_proc, w, m, a, b); }
+static void engine_start(void) {
+  SetLastError(0); HANDLE m0 = OpenMutexA(SYNCHRONIZE, FALSE, "win64api none"); DWORD e0 = GetLastError();
+  HANDLE m1 = CreateMutexA(0, FALSE, "win64api mutex"), m2 = OpenMutexA(SYNCHRONIZE, FALSE, "win64api mutex"), m3 = OpenMutexW(SYNCHRONIZE, FALSE, L"win64api mutex"); DWORD got = WaitForSingleObject(m2, 0); BOOL let = ReleaseMutex(m1);
+  sprintf(line, "OpenMutex of a name no one made: %s (error %lu); of one made: A %s, W %s, waited for by one handle %lu and let go by another %d\n", m0 ? "a handle" : "NULL", e0, m2 ? "a handle" : "NULL", m3 ? "a handle" : "NULL", got, let); out(line);
+  BCRYPT_ALG_HANDLE rng = 0; unsigned char r[32] = {0}; int some = 0; NTSTATUS b0 = BCryptOpenAlgorithmProvider(&rng, BCRYPT_RNG_ALGORITHM, 0, 0), b1 = BCryptGenRandom(rng, r, 32, 0), b2 = BCryptCloseAlgorithmProvider(rng, 0);
+  for (int i = 0; i < 32; i++) some |= r[i];
+  sprintf(line, "BCryptOpenAlgorithmProvider(RNG): 0x%lx, 32 bytes 0x%lx, %s, closed 0x%lx\n", b0, b1, some ? "not all zero" : "all zero", b2); out(line);
+  SID_IDENTIFIER_AUTHORITY world = SECURITY_WORLD_SID_AUTHORITY; PSID all = 0; ACL *acl = 0; SECURITY_DESCRIPTOR sd; EXPLICIT_ACCESSA x = {0};
+  BOOL a0 = AllocateAndInitializeSid(&world, 1, SECURITY_WORLD_RID, 0, 0, 0, 0, 0, 0, 0, &all);
+  x.grfAccessPermissions = 0x1F0003; x.grfAccessMode = SET_ACCESS; x.Trustee.TrusteeForm = TRUSTEE_IS_SID; x.Trustee.TrusteeType = TRUSTEE_IS_WELL_KNOWN_GROUP; x.Trustee.ptstrName = (LPSTR)all;
+  DWORD a1 = SetEntriesInAclA(1, &x, 0, &acl); BOOL a2 = InitializeSecurityDescriptor(&sd, SECURITY_DESCRIPTOR_REVISION), a3 = SetSecurityDescriptorDacl(&sd, TRUE, acl, FALSE);
+  ACCESS_ALLOWED_ACE *ace = (ACCESS_ALLOWED_ACE *)(acl + 1); unsigned char *sid = (unsigned char *)&ace->SidStart;
+  sprintf(line, "an access list for everyone: SID %d, list %lu (revision %u, %u bytes, %u entry), its entry of type %u and %u bytes, access 0x%lx, to S-%u-%u-%lu; in a descriptor %d %d, control 0x%x, the list in it: %s\n", a0, a1, acl->AclRevision, acl->AclSize, acl->AceCount,
+    ace->Header.AceType, ace->Header.AceSize, ace->Mask, sid[0], sid[7], *(DWORD *)(sid + 8), a2, a3, sd.Control, sd.Dacl == acl ? "yes" : "no"); out(line);
+  SECURITY_ATTRIBUTES sa = {sizeof sa, &sd, FALSE}; HANDLE e = CreateEventA(&sa, TRUE, FALSE, 0); void *gone = FreeSid(all); HLOCAL freed = LocalFree(acl);
+  sprintf(line, "an event with that descriptor: %s; FreeSid %s, LocalFree of the list %s\n", e ? "a handle" : "NULL", gone ? "failed" : "NULL", freed ? "failed" : "NULL"); out(line);
+  DEVMODEA da; DEVMODEW dw; memset(&da, 0, sizeof da); memset(&dw, 0, sizeof dw); da.dmSize = sizeof da; dw.dmSize = sizeof dw;
+  BOOL d0 = EnumDisplaySettingsA(0, ENUM_CURRENT_SETTINGS, &da), d1 = EnumDisplaySettingsW(0, ENUM_CURRENT_SETTINGS, &dw);
+  sprintf(line, "EnumDisplaySettingsA: %d, W: %d, the same mode: %s, %lu bits; MapVirtualKeyA('A') 0x%x\n", d0, d1, da.dmPelsWidth == dw.dmPelsWidth && da.dmPelsHeight == dw.dmPelsHeight && da.dmDisplayFrequency == dw.dmDisplayFrequency ? "yes" : "no", da.dmBitsPerPel, MapVirtualKeyA('A', MAPVK_VK_TO_VSC)); out(line);
+  WNDCLASSEXA c = {0}; c.cbSize = sizeof c; c.lpfnWndProc = plain_proc; c.hInstance = GetModuleHandleA(0); c.lpszClassName = "win64api plain";
+  ATOM atom = RegisterClassExA(&c); HWND w = CreateWindowExA(0, "win64api plain", "first", WS_OVERLAPPEDWINDOW, 0, 0, 320, 240, 0, 0, c.hInstance, 0);
+  char t[2][32] = {"", ""}; int n0 = GetWindowTextA(w, t[0], 32); BOOL set = SetWindowTextA(w, "second title"); int n1 = GetWindowTextA(w, t[1], 7);
+  LRESULT s0 = SendMessageA(w, WM_APP, 30, 12); LONG_PTR was = SetWindowLongPtrA(w, GWLP_WNDPROC, (LONG_PTR)other_proc); LRESULT s1 = SendMessageA(w, WM_APP, 30, 13), s2 = SendMessageA(w, WM_APP + 1, 0, 0);
+  sprintf(line, "a window by the ANSI functions: class %s, title \"%s\" (%d), then %d \"%s\" (%d in 7 characters); a message %d; its procedure replaced, the one before: %s, called through CallWindowProcA %d, the new one's %d\n", atom ? "yes" : "no", t[0], n0, set, t[1], n1, (int)s0,
+    was == (LONG_PTR)plain_proc ? "ours" : "another", (int)s1, (int)s2); out(line);
+  SetLastError(0); char item[8] = "x"; UINT i0 = GetDlgItemTextA(w, 5, item, 8); DWORD i1 = GetLastError(); SetLastError(0); BOOL i2 = SetDlgItemTextA(w, 5, "y"); DWORD i3 = GetLastError();
+  RECT q; BOOL q0 = SetRect(&q, 1, -2, 3, 4); HCURSOR arrow = LoadCursorA(0, (LPCSTR)IDC_ARROW); SetCursor(0); HCURSOR c0 = SetCursor(arrow), c1 = SetCursor(0), c2 = SetCursor(0);
+  sprintf(line, "a control it has not: text of %u characters \"%s\" (error %lu), set %d (error %lu); ValidateRect %d; a format no one put on the clipboard %d; SetRect %d: %ld %ld %ld %ld; SetCursor's one before: %s, %s, %s\n", i0, item, i1, i2, i3, ValidateRect(w, 0), IsClipboardFormatAvailable(0xC7FF),
+    q0, q.left, q.top, q.right, q.bottom, c0 ? "a cursor" : "none", c1 == arrow ? "the arrow" : "another", c2 ? "a cursor" : "none"); out(line);
+  DestroyWindow(w); CloseHandle(e); CloseHandle(m1); CloseHandle(m2); CloseHandle(m3);
+}
+#endif
+// `win64api.exe answers`: these alone, whose lines are the same on Windows (.github/workflows/answers-windows.yml)
 static int asked(const char *word) { const char *s = GetCommandLineA(); int n = lstrlenA(s), w = lstrlenA(word); while (n && s[n - 1] == ' ') n--; if (n <= w || s[n - w - 1] != ' ') return 0; for (int i = 0; i < w; i++) if (s[n - w + i] != word[i]) return 0; return 1; }
 void start(void) {
   if (asked("networks")) { networks(); ExitProcess(0); }
-  if (asked("answers")) { older_programs(); sockets(); proxy_and_signature(); files(); ExitProcess(0); }
+  if (asked("answers")) { older_programs(); sockets(); proxy_and_signature(); files(); processors(TRUE); ExitProcess(0); }
   versions();
   randomness();
   pipes();
@@ -725,10 +816,14 @@ void start(void) {
   resource();
 #ifdef _WIN64
   nt_write();
+  engine_start();
 #endif
+  processors(FALSE);
+  processor_counts();
   older_programs();
   sockets();
   proxy_and_signature();
   files();
+  processors(TRUE);
   ExitProcess(0);
 }

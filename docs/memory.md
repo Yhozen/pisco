@@ -33,9 +33,10 @@ The machine has 8 GB and no swap: Linux's overcommit check refuses Wine a 12 GiB
 
 A wasm64 build needs a C library for wasm64 (`tools/wasm64/build-sysroot.sh` after `tools/wasm64/port-wasi-libc.py`;
 `tools/setup-toolchain.sh wasm64` puts it in `~/tools/wasm64-sysroot-34.1`) and hosts that make a 64-bit memory and take
-BigInt pointers ([spec/host.md](spec/host.md), `web/memory64.mjs`). A 64-bit app's regions of 1 MiB or more come
-straight from `memory.grow` (`rt/core.c`, `RT_SPANS`) and are not written to zero them; a released one is reused and
-zeroed only where a page is not zero (`rt_zero_pages`). In wasm32 a request of 4 GiB or more fails. `lock cmpxchg16b`
+BigInt pointers ([spec/host.md](spec/host.md), `web/memory64.mjs`). A 64-bit app's regions of 64 KiB or more (until
+2026-12-24, of 1 MiB) come straight from `memory.grow` (`rt/core.c`, `RT_SPANS`) and are not written to zero them; a
+released one is reused and zeroed only where a page is not zero (`rt_zero_pages`): [below](#small-regions-2026-12-24). A
+Linux app's are still those of 1 MiB or more ([why](#who-may-grow-the-memory-2026-12-21)). In wasm32 a request of 4 GiB or more fails. `lock cmpxchg16b`
 runs under one of 64 spin locks (`rt/cpu.h` `X16_LOCK`). How it was built and the bugs it found:
 [folded](folded.md#memory-mem0-what-it-took).
 
@@ -57,7 +58,7 @@ Every thread of an app shares one memory. **One function hands out new memory, u
 | who asks it | for what | what it holds then |
 |---|---|---|
 | `sbrk`, called by `malloc` only (`rt/core.c` for 64-bit apps, `rt/process.c` for 32-bit ones) | the C heap and everything the runtime allocates | `malloc`'s lock |
-| `span_take`, 64-bit apps | regions of 1 MiB and more | `mem_lock` |
+| `span_take`, 64-bit apps | regions of 64 KiB and more, and all at multiples of that; a Linux app's of 1 MiB and more | `mem_lock` |
 | the loader, by `rt_memory_past` | the place of an image linked above the runtime | nothing: there is one thread yet |
 
 `end_lock` is the last one taken: nothing is locked under it. Two exceptions grow the memory without it, before the
@@ -73,6 +74,13 @@ as before. The size a browser or `memory.size` shows is up to 512 MiB more; thos
 note could be old. And a `fork` copies the memory whole, up to `memory.size`: the copy writes every page, so the untouched ones cost memory
 there. With the reserve of 512 MiB, neofetch (82 forks) took Node to 14.9 GB in seven seconds on CI's machine, which has 16, and
 was ended. `tests/run.sh linux` checks the size of each memory that `fixtures/linux-proc` is given.
+
+For the same reason its `mmap` of less than 1 MiB is a block of `malloc`'s. While there is room, that is inside the 64 MiB a
+process starts with, and not new memory at the end (for a day, from 2026-12-24 on, it was that from 64 KiB on). A process
+whose small mappings fit there forks at 72 MiB, its stack's 8 included; with more of them `malloc` makes the memory larger.
+The page gives an ended process's memory only to a process of just that size ([neofetch.md](neofetch.md)). A program of
+60,000 blocks of 16 to 255 bytes, which musl's `malloc` takes partly in pieces of 64 KiB, forked seven times at 72, 72.06,
+72.31, 72.56, 72.81, 73.06 and 73.25 MiB with the limit at 64 KiB, and seven times at 72 with it at 1 MiB (Node).
 
 **Why ahead.** V8 lets a thread use pages that another has just added in plain loads and stores only. Its atomics,
 `memory.copy` and `memory.fill` (`memcpy`, `memset`, `calloc`) check against the thread's own note of the memory's
@@ -170,8 +178,16 @@ runs trapped in `calloc`, in Node; with the reserve, none of 60, which was too f
   host's time", and the clock moves. Not seen in a run's first 320 threads, nor on a Mac (8 cores). Why: not known.
 
 - **The page keeps 32 workers ready for new threads** (`POOL`, `web/browser/main.js`), and starts the next one only when one
-  is taken. An app that starts more at once is refused some for about 20 ms: `CreateThread` returns 0. Windows would not
-  refuse them. An app that does not ask again goes without the thread. Node refused none of 1,500.
+  is taken. An app that starts more at once waits for the next worker, some 20 ms, inside `CreateThread` (`spawn`,
+  `web/browser/worker.js`). Until 2026-12-25 it was refused instead: `CreateThread` returned 0, which Windows does not do
+  for that, and an app that did not ask again went without the thread. Node refused none of 1,500.
+
+  32 is not the most an app can have: 256 threads that all stay were given (headless Chrome, 4 cores, 8 GB), for about
+  1 GB of the computer's memory. When the page has asked the browser for every worker and none is ready after some 10 s, it has no
+  more to give: that start is refused, and the next ones at once, until a worker is ready again. So an app is held 10 s for
+  each time the page runs out, not for each thread. `pthread_create` holds the C library's lock of the thread list
+  meanwhile, and a thread needs it to end. In a browser that queues new workers until old ones go, a start at that limit
+  waits its 10 s and is refused, though threads were about to end. Chrome was not seen to do that.
 
   A refused thread gives back what it had taken since 2026-12-22 (`thread_undo`, `rt/process.c`). Before, its stack stayed.
   Measured in headless Chrome on a Mac with 1,500 threads, eight at a time, on the runtime before that change:
@@ -184,7 +200,8 @@ runs trapped in `calloc`, in Node; with the reserve, none of 60, which was too f
   All 1,500 ended with the right code, and no round took longer than 63 ms: the stall of Node on Linux was not seen here.
   Without refusals 0.09 MB stays for a thread: some 24 KB of it is the app's (its thread object, TEB and TLS blocks), the
   rest is the browser's. What holds that is not known; a garbage collection did not free it. `tests/run.sh threadsend`
-  starts 64 at once.
+  starts 64 at once, then 40 while the starter holds a lock they take, and fails if one is refused: before the change
+  5,411 and more requests for the first 64 were (each asked again until it was given).
 
 **A proposal, not built:** use the worker of a thread that has ended for the next one. On a Mac, Node takes 34 ms from the
 request for a thread to its first instruction (median of 600), nearly all of it the start of the worker. The page has a
@@ -218,8 +235,11 @@ VirtualAlloc gave, a bit a page (4 KiB) for committed and one for decommitted si
   of it is committed. Either way the pages cost no memory until they are written.
 - `VirtualAlloc(a, n, MEM_COMMIT)` inside a region marks its pages committed and returns `a` rounded down to its
   page. A page decommitted before is zeroed then (Windows gives it back zero).
-- `VirtualFree(a, n, MEM_DECOMMIT)` marks the pages reserved (size 0: from `a` to the region's end). `MEM_RELEASE`
-  gives the whole region back.
+- `VirtualFree(a, n, MEM_DECOMMIT)` marks the pages reserved (size 0, with the region's start: all of them).
+  `MEM_RELEASE` gives the whole region back.
+- What Windows refuses is refused since 2026-12-25: a place reserved twice, a release with a size or by an address inside
+  a region, a decommit where no region is ([spec](spec/platforms/windows.md#regions)). Until then a second reservation
+  got the first one's memory, and a release with a size gave the region back while the program still used it.
 - `VirtualQuery` answers the run of pages in the same state from the address: `MEM_COMMIT` with the commit's
   protection, or `MEM_RESERVE` with none. Protection is one for the reservation and one for its commits;
   `VirtualProtect` is not kept.
@@ -245,10 +265,41 @@ Wine refuses a 12 GiB `MEM_COMMIT` on this machine (above) but takes a 12 GiB re
 is mostly Node itself.
 
 A wasm32 build could not reserve 2 GiB or more at once before. The C library's `sbrk` takes a signed 32-bit size,
-so it refused 2 GiB or more. A 64-bit app's regions of 1 MiB or more now come from `memory.grow` in wasm32 too, as in
+so it refused 2 GiB or more. A 64-bit app's regions of 1 MiB or more (of 64 KiB since 2026-12-24) now come from `memory.grow` in wasm32 too, as in
 wasm64 (`rt/core.c`, `RT_SPANS`). A region that malloc gave is no longer zeroed with `memset`: only pages that are
 not zero are written. The wasm32 apps run as before: `tests/run.sh node chrome doom` pass. Doom's 7,123 frames equal
 native's, and frame 1817 differs as it did before (journey.md §3).
+
+## Small regions (2026-12-24)
+
+`VirtualAlloc` places a region at a multiple of 64 KiB, and some allocators take all their memory in regions of just that
+size (Unreal Engine's: 13,580 in the first minute of Gothic 1 Remake's world, and 8,000 more of up to 1 MiB). Until now
+`malloc` gave those of less than 1 MiB. It writes a header before each block, so the next block of 64 KiB cannot start
+where the last one ends: up to 64 KiB were lost between two of them. And what a large region left when it was released, only
+other large ones took.
+
+All regions of a 64-bit app that are 64 KiB or more (a Linux app's: 1 MiB or more), or at a multiple of that, are now kept
+in units of 64 KiB: a bit for
+each unit that is free, and a tree over the bits' words that knows the longest free run in each half, quarter, ... of the
+memory. A region gets the lowest place that is long enough. Finding it, and giving one back, takes one way through the
+tree (12 steps for 16 GiB) and no `malloc`.
+
+A region that takes a released place is checked for bytes that are not zero in the pages it asks for, not in the rest of its
+last unit: nobody is given that rest while the region lives, and once it is released the whole unit is checked before the
+next one has it. Until 2026-12-25 whole units were checked. In Node on an M1, a region of 4 KiB taken, written once and
+released: 0.4 to 0.6 us, 2.6 to 4.1 before (`memgrow speed`, of `fixtures/memgrow`).
+
+Measured in Chrome on an M1 with 16 GB, two minutes after the start, in the same place of the game's world:
+
+| | before | after |
+|---|---|---|
+| the app's regions | 2,414 MiB | 2,431 MiB |
+| free between them, or after large ones | 958 MiB in ranges of 64 KiB and more, and what `malloc` lost | 87 MiB |
+| the module's memory (383 MiB of the difference are Direct3D 11's: its default buffers have one copy now) | 6,200 MiB | 4,080 MiB |
+| the page's process | 9.0 GB | 7.1 GB |
+
+`tests/run.sh memgrow` takes 3,000 small regions, lets every second one go and takes 1,500 more: each is zero when it is
+given, nothing lies on another, nine in ten lie beside each other, and nine in ten of the later ones are in places let go.
 
 ## wasm64 images and the high heap (MEM3, 2026-12-06)
 

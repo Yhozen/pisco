@@ -241,14 +241,20 @@ The game has a second renderer, on Direct3D 12. The setting is `EnableDX12` in i
 recipe's. Since 2026-12-24 the second one draws in headless Chrome on the same M1: the logos, the menu, whose display page
 says that DirectX 12 is on, and the whole of the game's benchmark. The runs were made on a branch.
 
-- **The benchmark** went through once, with the settings as found: 3,272 frames, 16 a second on average by its own
-  result screen. Direct3D 11 had 20 and 21 on an earlier build. By scene, in steps of 3 s: the night festival 8 to 28, the
-  jungle 11 to 30, the valley up to 41, the village and its market 4 to 17. That run of nine minutes had 21.4 million
-  draws, none left out, and no WebGPU error. The two processes together took 12.4 GB at the most.
+- **The benchmark**, with the settings as found, by its own result screen: 3,834 frames, 24 a second on average. Direct3D
+  11 had 3,556 and 23 with the same build right after it. One run each, so the two are level. Neither had a draw left out
+  or a WebGPU error.
 - **Its pictures.** One or more of each of the four scenes was compared by eye with Direct3D 11's from an earlier run of
   the benchmark, at nearly the same moment: no difference was seen but the moment's.
-- **Why it is slower** was not traced. A frame of the village has 5,100 to 6,500 draws in 56 to 67 command lists, and the
-  page makes about one bind group a draw, 5,700 to 7,300 a frame. On Direct3D 11 it makes about 1,100 for as many draws.
+- **The story**, tried once, in Peru, where the player's plane has crashed: Continue loaded a save made on Direct3D 11. A
+  rope was cut, the goal moved on, and the map and the camp's screen were drawn. The save the camp wrote was loaded by both
+  renderers after it, with the same view. Standing at the camp it had 25 frames a second, Direct3D 11 the same there on
+  an earlier build. That run of six minutes left no draw out and took 10.8 GB at the most.
+- **What made it slower.** The first whole run had 16 a second. In the village the page was idle 53 % of the time, at 15
+  frames a second where Direct3D 11 had 24. The game copies something to a read back heap once a frame, and the page
+  waited there until the GPU was done. Now the fence after the list waits instead ([host.md](spec/host.md#rings)). The page
+  also made about one bind group a draw, 2,300 a frame, as each draw's constants are at a new place. They are set by
+  offsets now, as Direct3D 11's ([rendering.md](rendering.md#constants)).
 - **What the first runs lacked** were rules of Direct3D 12's views: buffers' views that start anywhere, views of nothing,
   written views side by side, a level drawn from the one above ([host.md](spec/host.md),
   [shaders.md](spec/shaders.md#structured-and-raw-buffers-that-start-anywhere)). Before them 1.17 million draws were left
@@ -262,5 +268,5 @@ says that DirectX 12 is on, and the whole of the game's benchmark. The runs were
 
 `tests/run.sh d3d12gfx` checks these rules on a program of our own, in headless Chrome.
 
-Not known: the story on this renderer, its saves, and its pictures outside the menu and the benchmark. Its swap chain is made
+Not known: the rest of the story on this renderer, a new game from its start and the fights among it. Its swap chain is made
 with 1921x1081 pixels, where Direct3D 11's is 1920x1080: why was not looked into.

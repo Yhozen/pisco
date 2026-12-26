@@ -20,7 +20,7 @@ const SW = {
   SW_REGISTRY: ['config', 'the registry the app sees, from the config\'s `registry`: one value a line, `<key>\\t<name>\\tdword|sz\\t<value>`'],
   SW_EXE: ['config', 'a Linux app: the path of its program from the drive\'s root (`run.exe`), which says the root is the image\'s drive; then each execve\'s. A Windows app: its exe\'s path on C: (`run.exe`), whose folder is the title\'s folder by its own name, and its command line\'s and modules\' paths'],
   SW_ARGV0: ['process', 'the first argument of the program an execve starts'],
-  SW_CWD: ['process', 'the working folder of the program an execve starts'],
+  SW_CWD: ['process', 'a Linux app: the working folder of the program an execve starts. A Windows app: its current folder at the start, a folder of C: (default `C:\\title`); a host sets it for a folder with `SW_ROOT`'],
   SW_ENVIRON: ['process', 'the environment of the program an execve starts, its values separated by 0x1e'],
   SW_FDS: ['process', 'the open descriptors an execve passes on'],
   SW_CLOCK: ['run', 'the virtual clock: microseconds a presented frame (a run is then the same every time)'],
@@ -40,7 +40,7 @@ const SW = {
   SW_SCREEN: ['run', 'a React Native app: the screen\'s size and density, `<w>x<h>@<dpi>`'],
   SW_INPUT: ['test', 'a React Native app in Node: a file of input lines (`tap X Y`, `key CODE`, `text ...`) read as it grows'],
   SW_SHOT: ['test', 'a React Native app in Node: the last frame presented, as a PNG file'],
-  SW_ROOT: ['run', 'Node: a folder of this machine as a Linux app\'s root (without an image); for pisco, the repository'],
+  SW_ROOT: ['run', 'without an image: a folder of this machine as a Linux app\'s root (Node), or as the root folder of a Windows app whose exe lies below it (Node, `tools/run-chrome.mjs`; the page\'s `&root=`), which is then `C:\\Game`; for pisco, the repository'],
   SW_AUDIO_WAV: ['debug', 'write what the mixer mixes to this WAV file'],
   SW_BREAK: ['debug', 'with a lift traced by pc: the registers when the block at this address is entered'],
   SW_BREAK_SKIP: ['debug', 'with SW_BREAK: the first this many times the block is entered are not logged'],
@@ -57,10 +57,11 @@ const SW = {
   SW_D3D11_STATS: ['debug', '`1`: what Direct3D 11\'s buffers take of guest memory (their own, the slabs of slots) and where the rest of guest memory is, how often dynamic vertex and index buffers are written, how often the context waited for the GPU, and which frame\'s copy a buffer mapped to read holds, at the end and each 1,000 frames'],
   SW_DEBUG_READ: ['debug', 'Node: every file read that finds nothing or less than asked'],
   SW_DUMP_RAW: ['debug', 'Node: every presented frame as packed RGBA, to this file'],
+  SW_MONO_LOG: ['debug', 'a .NET app: the level of Mono\'s own log (`error`, `warning`, `info`, `debug`), which goes to the run\'s'],
   SW_FILES: ['debug', 'every file the app opens'],
   SW_FMOD_TRACE: ['debug', 'every FMOD call, to set against Wine\'s +snoop'],
   SW_GL_STATS: ['debug', 'OpenGL\'s calls between checkpoints, and each frame that took longer than 100 ms with what it did'],
-  SW_GPU_COUNTS: ['debug', 'the null GPU back end answers occlusion queries, with one sample a draw inside them, this many milliseconds after their list ran (every third list three times as many), and writes what a list copies into a `GPU_RESOURCE_READ_LATE` buffer then too; without it they answer 0'],
+  SW_GPU_COUNTS: ['debug', 'the null GPU back end answers occlusion queries, with one sample a draw inside them, this many milliseconds after their list ran (every third answer three times as many; a `GPU_EXECUTE_LATE` list is answered in parts, where its targets change after 200 draws, each part that long after the part before), and writes what a `GPU_EXECUTE_LATE` list copies into a `GPU_RESOURCE_READ_LATE` buffer then too (another list\'s, Direct3D 12\'s into a read back heap, at once); without it they answer 0'],
   SW_GPU_DRAWS: ['debug', '`before`: Direct3D 9\'s and OpenGL\'s draws and the GPU ring\'s reader as they were before their rework, in the page and in Node ([rendering.md](../rendering.md#the-switch))'],
   SW_GPU_CAPTURE: ['debug', 'a folder under `out/`: the GPU ring\'s records of some frames and the guest bytes they read are written there, for `tools/gpu-replay.mjs` (`web/gpu/capture.js`), in Node and in the page (`tools/run-chrome.mjs`). It holds the app\'s data: never committed'],
   SW_GPU_CAPTURE_AT: ['debug', 'with `SW_GPU_CAPTURE`: the frames after a session\'s `shot` of this name are captured, in place of `SW_GPU_CAPTURE_FROM`: a moment of a run whose count of presents is not the same twice (the host\'s clock)'],
@@ -87,11 +88,13 @@ const NOTES = {
   fault: 'the module stops: a fault of this kind (a table rt/rt.h has) at this address',
   frame_dump: 'a presented frame, for SW_DUMP_RAW',
   log: 'a line for the host\'s log',
+  steam_app: 'the image\'s Steam app when the Steam client on this computer accepts it, else 0 ([Steam](#steam))',
   now_us: 'the host\'s clock, in microseconds',
   proc_ppid: 'the number of the process that started this one',
   store_read: 'the bytes of stored file `index`',
   store_remove: 'what the app wrote at a path is gone',
   store_save: 'what the app wrote at a path: kept by the host, apart from the image',
+  win32_input_open: 'the ring the page writes its keyboard and mouse to: words [0] events written (by the page), [1] events read (by the app), [2] how many it holds, [3] the pointer the page draws over the picture while it has the mouse (written by the app: 0 for none, else bit 31, y in bits 14 to 27 and x in bits 0 to 13, each in 16384ths of the picture); from word 4, four words an event: kind, a, b, 0. Kinds: 1 key (a: DirectInput scan code, b: down), 2 motion (a: dx, b: dy, in pixels), 3 button (a: 0 left, 1 right, 2 middle, 3 / 4 the side buttons; b: down), 4 wheel (a: 120 a notch, positive away from the user). Node has no page: its ring stays empty',
 };
 
 // ---- the host functions: HOST("name") in rt/
@@ -107,7 +110,7 @@ for (const f of walk(path.join(root, 'rt')).filter((f) => /\.(c|h)$/.test(f)).so
     host.push({ name: m[1], sig: m[2].replace(/__attribute__\(\(noreturn\)\)\s*/, '').trim(), note, file: rel(f) });
   });
 }
-const byName = new Map(); for (const h of host) { if (!byName.has(h.name)) byName.set(h.name, { ...h, files: [] }); byName.get(h.name).files.push(h.file); }
+const byName = new Map(); for (const h of host) { if (!byName.has(h.name)) byName.set(h.name, { ...h, files: [] }); const b = byName.get(h.name); b.files.push(h.file); b.note ||= h.note; }
 const folder = (f) => { const p = f.split('/'); return p.length > 2 ? p[1] : 'core'; };
 
 // ---- the WASI functions the Node host answers
@@ -133,7 +136,10 @@ runs the same images as the browser and Node.
 
 A module is WebAssembly with threads: it imports \`env.memory\` (shared, up to 4 GiB), \`wasi.thread-spawn\`, the
 WASI functions below (\`wasi_snapshot_preview1\`) and the \`host\` functions below, and exports \`wasi_thread_start\`,
-\`rt_last_pc\` and \`__heap_base\`.
+\`rt_last_pc\` and \`__heap_base\`. A host with no thread ready when \`wasi.thread-spawn\` asks for one makes the caller
+wait for it, without needing the app's own code to go on meanwhile (the caller may hold a lock of the app's; the C
+library holds its lock of the thread list, so no thread ends until the answer), and answers a negative number only when
+none will come: an app may not ask twice.
 
 A module built for wasm64 (a recipe's \`[hints.pisco] width = "wasm64"\`, or \`tools/build-app.sh\` with
 \`WIDTH=wasm64\`: a 64-bit Windows app on \`windows-x64\` only; [docs/memory.md](../memory.md)) imports a 64-bit
@@ -153,10 +159,38 @@ functions and the \`host\` functions as unsigned.
 
 A file's name (\`read_file\`, \`stat\`, \`mtime\`, \`list\`) is a path in the app's folder, or \`c:/...\`: a path on the
 image's C: drive. An app run from a folder, with no image, has no drive: a host reads \`c:/...\` below that folder
-(\`c:/WINDOWS/system32/x.dll\` is \`WINDOWS/system32/x.dll\` there), the page as Node. A host that reads them
+(\`c:/WINDOWS/system32/x.dll\` is \`WINDOWS/system32/x.dll\` there), the page as Node. A Windows app whose exe lies
+below its root folder has a drive with that folder in it ([Windows](platforms/windows.md#the-drive)). A host that reads them
 from a web server asks for a file larger than 1 MiB by pieces of 1 MiB, with a Range, as the app reads them: not the
 whole file for a read of a part of it, and not a request for each read. (A file of a drive that has a \`drive.json\`
 has hashes by piece above 64 MiB only, [image.md](image.md#an-image-over-http): up to that size it is fetched whole.)
+A Windows app's threads read at the same time: \`read_file\` is called on several, for one file too, and one that waits
+keeps no other from its files.
+
+## Steam
+
+A game made for Steam asks Steam's API at its start whether it may run, and ends when it may not. An older one may first
+ask whether Steam has to start it again (\`SteamAPI_RestartAppIfNecessary\`): that is a question too. \`steam_app\` passes
+that question to the one who can answer it: the Steam client running on the same computer. A host:
+
+- asks about the app the image's config names (\`run.steam_app\`, [image.md](image.md#the-config)), never one the app or its
+  files name;
+- answers with that app only when the client accepted it for the account signed in to it. No Steam, nobody signed in, a
+  refusal, an error, an answer about another app and no reply in time are all 0;
+- keeps no answer: each call asks again;
+- has no option, variable or file that gives an answer or names another program to ask, and starts the one it asks with
+  an empty environment;
+- asks only on the player's own computer. A page of a web site has nobody to ask, and answers 0; so does a run from a
+  folder, which has no config;
+- says in its log what the answer was, and nothing of the account.
+
+A host that knows no Steam answers 0. \`pisco run\`'s hosts start \`pisco-steam\` ([web/steam-node.mjs](../../web/steam-node.mjs));
+\`pisco open\`'s page asks the local server, which starts it ([local.md](local.md#steams-answer)). A host tells the app
+what Steam said, so \`pisco\` runs and serves such an image with the hosts and pages it came with, and refuses when
+\`SW_ROOT\`, \`PISCO_HOST\`, \`PISCO_LAUNCHER\`, \`PISCO_STORE_PAGES\` or the current folder names others. The Node host gets the
+\`SW_*\` variables and the few any program needs (\`HOME\`, \`PATH\`, \`LANG\`, ...), and no others: many put code into a program
+(\`LD_PRELOAD\`, \`NODE_OPTIONS\`, \`PISCO_NPM\`). \`PATH\` still says which \`node\` runs. Why it is so, and what it cannot prevent:
+[research/steam.md](../research/steam.md#a-game-that-asks-steam).
 
 ## \`host\` functions
 
@@ -199,19 +233,45 @@ ring is free, and what they ask of guest memory is written, but for one case: an
 \`GPU_EXECUTE_LATE\` (Direct3D 11's front end sets it) lets the host read on while the counts its occlusion queries resolve
 are still on the GPU, and what the list writes to buffers whose record carries \`GPU_RESOURCE_READ_LATE\` (Direct3D 11's
 staging buffers that the CPU reads). \`GPU_H_SETTLED\` is how far those are written too. A host that does this sets \`GPU_H_SETTLES\` to 1
-before it reads the first record and then keeps \`GPU_H_SETTLED\`: never past the tail, at most \`GPU_RING_BYTES\` behind it,
+before it reads the first record and then keeps \`GPU_H_SETTLED\`: never past the record at the tail, at most \`GPU_RING_BYTES\` behind the tail,
 with at most \`GPU_ANSWERS_DUE\` (16) segments of lists owed at once; at either bound it waits before it reads on. Counts and
 bytes are written in the order they were asked for; the bytes of a buffer destroyed since are not, and a host whose
 device is lost moves the word on without them. The runtime answers every Direct3D 11 query, every Map of such a buffer,
-and every wait for the ring to be empty, by that word. These were added after version 0's words, and either side works with an older one: a host that does
+and every wait for the ring to be empty, by that word. So it does a Map that reads a texture: its texels are
+there when the tail has passed its \`GPU_R_READ_TEXTURE\`, the answers of the queries before it when this word has (until
+2026-12-25 it went by the tail, and those answers were there or not as the threads happened to run). A Map that writes a
+texture waits in the same way for a read of it that is still due.
+
+A host that sends such a list to the GPU in parts may move the word into the list's record while it reads it: to the
+first word of one of the list's commands, once everything the commands before it ask is written. What a list asks early
+is then there before its last part has run. The word is at the record's end only when the tail is. It stays at such a
+place after the tail has left the record, until what the part from there asked is written: behind the tail it need
+not be a record's beginning, so a reader compares it with a place and does not step records from it. The runtime asks
+for a query by the place after its \`End\`'s commands in its batch's record, and for a Map that only reads by the place
+after the last copy that used the buffer; an event query, any other use of the buffer since, and a Map that writes,
+wait for the whole record (since 2026-12-25; a host that keeps the word at the ends of records answers as before, and
+so does a module that asks only for those).
+
+These were added after version 0's words, and either side works with an older one: a host that does
 not know the bit has written the counts when the tail moves, and leaves \`GPU_H_SETTLES\` at 0, by which the runtime goes by
 the tail; a module built before never sets the bit, and its counts are written before the tail moves. \`GPU_RESOURCE_READ_LATE\`
 came later still, by the same rule: a host that does not know it has written the bytes when the tail moves, and a module
 built before does not set it.
 
-The host also says in the header what its device can do: \`GPU_H_FEATURES\`, set before it reads the first record. Its one bit,
-\`GPU_FEATURE_BC\`, says that textures of the block-compressed formats can be made; OpenGL's S3TC textures are sent as
+A list whose id does not have \`GPU_EXECUTE_LATE\` may write to such a buffer too: Direct3D 12's front end sets the flag on
+the buffers of a read back heap. An app reads those once a fence says so. So a host may read on, and let \`GPU_H_TAIL\`
+move, before the bytes and the counts the list writes there are in guest memory, but no fence that a \`GPU_R_SIGNAL\` after
+the list names is written until they are, nor one of a later signal. A \`GPU_R_WAIT\` for a value that a signal before it
+in the ring writes has nothing to wait for. A host that has written the bytes when the tail moves is right as well.
+
+The host also says in the header what its device can do: \`GPU_H_FEATURES\`, set before it reads the first record.
+\`GPU_FEATURE_BC\` says that textures of the block-compressed formats can be made; OpenGL's S3TC textures are sent as
 their blocks where it is set, and decoded by the runtime where it is not (as with a host that does not know the word).
+\`GPU_FEATURE_TIMESTAMP\` says that the host writes the GPU's own time for a \`GPU_L_TIMESTAMP\` in a list: where the work
+before it in the ring is done, in nanoseconds, on one line that never goes back, whose zero is the host's choice. It is
+written as a query's count is, by \`GPU_H_SETTLED\`. A timestamp with no work since the last one has the last one's time or a
+later one. Without the bit, and on a virtual clock (\`SW_CLOCK\`), the runtime sends none, and a Direct3D 11 timestamp is
+the CPU's time.
 
 A host that shows the frames on a display and sees its refreshes says so in \`GPU_H_REFRESH_US\` (what one takes) and
 \`GPU_H_REFRESH_AT\` (when the last one was, on the clock of \`host_now_us\`), and a present that waits for the display ends its
@@ -294,7 +354,10 @@ Four rules for Direct3D 12's views, which a host keeps where WebGPU's differ, an
   does not read that one: how an app makes each level from the one above. WebGPU refuses the pair by the view, so the
   page's view ends above the target's level. Not done: reading a level below the target's (it reads the last one above,
   said once). A draw whose view begins with its target's level is left out, and said. So is one that reads other slices
-  of that level through a view that has the target's too. The depth of a pass that only reads it can be read.
+  of that level through a view that has the target's too. The depth of a pass that only reads it can be read, so a
+  draw that does not write depth may read its own. The same is done where a draw or dispatch writes a level through an
+  unordered access view and has it in a view it reads: that view ends above the level. One that begins with it reads
+  zeros, said once.
 
 \`GPU_L_CLEAR_UAV\` also names a buffer's view (Direct3D 12's). Its bytes are the view's elements, each written with the
 values as its format has them: whole numbers give their low bits, floats are converted by Direct3D's rules, and a raw view
@@ -303,6 +366,30 @@ repeats the first value in every word (a structured one too, which Direct3D 12 d
 ends that share a word of 4 bytes with what is outside it, and a view whose format is not among the typed buffers' there
 (\`TYPED\`; 5- and 4-bit colours, alpha only). The clear runs in order with the list's other work, and a buffer with guest
 memory has the bytes there as after any other write of the GPU's.
+
+A copy between textures (\`GPU_L_COPY_TEXTURE\` of two subresources, \`GPU_L_COPY_RESOURCE\`) takes the bits as they are,
+whatever the two formats, as Direct3D 11 and 12 and Vulkan do between formats of the same size. What a host keeps:
+
+- The box, and so the size, is in the source's texels; the place it goes to is in the destination's. What is copied is
+  counted in blocks: a texel of \`R32G32B32A32_UINT\` is a block of BC2, BC3, BC5, BC6H and BC7, one of
+  \`R16G16B16A16_UINT\` or \`R32G32_UINT\` a block of BC1 and BC4. A box of 66 x 66 texels fills 264 x 264 of a BC3
+  texture. A level smaller than a block is one block.
+- WebGPU copies between equal formats only (\`-srgb\` aside). The page takes other pairs through a buffer that all of them
+  share, 16 MiB at the most, a larger copy in bands (\`copyThrough\`, \`web/gpu/backend.js\`). Copies within one level of
+  a texture go through the buffer too. Those and a level of depths cannot go in bands: the ones over 16 MiB share a
+  second buffer as large as the largest needs, which is given back after 64 presents without such a copy.
+- Floats into a depth buffer of 32 bits are drawn, as WebGPU has no copy into one. This is the one case that does not keep
+  all bits: a depth of 0 to 1 stays exact, a number outside of that becomes 0 or 1.
+- A depth buffer and a multisampled texture are copied by whole levels only.
+- An empty box copies nothing: one whose right, bottom or back is not past its left, top or front, also where the
+  source is not a volume (its box is 0 to 1 in depth). What a box has outside of either texture is left out, and said once.
+  Direct3D 11 leaves open what such a copy gives. WebGPU would refuse it, and with it every command of its encoder.
+- Not done, and counted: a copy to or from a texture whose bits the page does not have, as it made it in another format
+  (24-bit depths, a target of signed bytes made in floats, below), between the app's format and another one. This
+  holds also where the page's two formats are equal: such a target of \`R16G16B16A16_UNORM\` and a texture of
+  \`R16G16B16A16_FLOAT\`.
+
+\`tests/run.sh d3d11copies d3d11copiesgfx\` checks it. \`gpu copies:\` in the page's log counts the copies between two formats.
 
 Two DXGI formats WebGPU does not have as they are, and what a host does:
 

@@ -54,4 +54,5 @@ the other closed: the waits end yes
 a write to the file afterwards, taken yes
 a post to the closed port: ERROR_INVALID_HANDLE
 a wait on it: FALSE, ERROR_INVALID_HANDLE, OVERLAPPED 0, the bytes and the key left alone: yes
+a port waited for as an event is, and closed meanwhile, 9 times: the waits end, and events made then are whole yes
 done

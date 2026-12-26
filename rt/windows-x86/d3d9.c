@@ -94,7 +94,8 @@ static void frame_stats(u32 frame) {
   frame_flush();
   Text swap = frame_last; frame_last = frame_text; frame_text = swap; frame_first = frame_end = frame;
 }
-static void at_exit(void) { frame_flush(); if (d3d9_stats) { d3d9_stats_print("== Direct3D 9", 0); d3d9_gpu_stats(); } d3d9_gpu_finish(); }
+static void (*exit_next)(void);
+static void at_exit(void) { frame_flush(); if (d3d9_stats) { d3d9_stats_print("== Direct3D 9", 0); d3d9_gpu_stats(); } if (exit_next) exit_next(); d3d9_gpu_finish(); }
 
 // ---- references ----
 static void device_destroy(Device9 *d);
@@ -131,12 +132,15 @@ static u32 query(Cpu *c, Object9 *o, const char *iid_a, const char *iid_b, const
   if (com_is_iid(riid, IID_IUnknown_text) || (iid_a && com_is_iid(riid, iid_a)) || (iid_b && com_is_iid(riid, iid_b)) || (iid_c && com_is_iid(riid, iid_c))) { d3d9_addref(o); M32(out) = (u32)(uptr)o; return D3D_OK; }
   M32(out) = 0; return E_NOINTERFACE;
 }
-IMP(d3d9, Direct3DCreate9) {
-  if (rt_trace) rt_log("Direct3DCreate9(SDK version %u)", (u32)ARG(0));
-  if (!rt_exit_hook) { const char *e = getenv("SW_D3D9_STATS"); d3d9_stats = e && *e == '1'; e = getenv("SW_D3D9_FRAMES"); frame_log = e && *e == '1'; rt_exit_hook = at_exit; }
+Object9 *d3d9_direct3d(void) {
+  static int hooked; if (!hooked) { hooked = 1; const char *e = getenv("SW_D3D9_STATS"); d3d9_stats = e && *e == '1'; e = getenv("SW_D3D9_FRAMES"); frame_log = e && *e == '1'; exit_next = rt_exit_hook; rt_exit_hook = at_exit; }
   Object9 *o = (Object9 *)GP(com_new("d3d9", &IDirect3D9_interface, sizeof(Object9)));
   o->kind = K_DIRECT3D; o->refs = 1;
-  RET((uptr)o);
+  return o;
+}
+IMP(d3d9, Direct3DCreate9) {
+  if (rt_trace) rt_log("Direct3DCreate9(SDK version %u)", (u32)ARG(0));
+  RET((uptr)d3d9_direct3d());
 }
 // d3d9.dll!DebugSetMute: D3DX finds it with GetProcAddress and calls it around its own work; it silences the
 // debug runtime's messages, of which we have none
@@ -251,6 +255,22 @@ static void cover_display(Cpu *c, const Present9 *pp, u32 window) {
 static int present_known(const Present9 *pp) {
   return d3d9_format(pp->format ? pp->format : oracle_display.format) && (!pp->auto_depth || d3d9_format(pp->depth_format)) && pp->count <= 1 && !pp->multisample;
 }
+// A device with its swap chain, its back buffer and its depth buffer, and a new device's state. `pp` is filled in.
+Device9 *d3d9_device_new(Object9 *d3d, u32 type, u32 focus_window, u32 flags, const Present9 *pp) {
+  Device9 *d = (Device9 *)GP(com_new("d3d9", &IDirect3DDevice9_interface, sizeof(Device9)));
+  d->o.kind = K_DEVICE; d->o.refs = 1; d->d3d = d3d; d3d->refs++;
+  d->device_type = type; d->focus_window = focus_window; d->behavior = flags; d->pp = *pp;
+  d->swapchain = (SwapChain9 *)GP(com_new("d3d9", &IDirect3DSwapChain9_interface, sizeof(SwapChain9)));
+  d->swapchain->o.kind = K_SWAPCHAIN; d->swapchain->o.device = d; d->swapchain->o.held = 1;
+  // the back buffer and the depth buffer belong to the device: no reference of the app's until it asks for them
+  d->back_buffer = d3d9_surface_new(d, 0, 0, pp->width, pp->height, pp->format, USAGE_RENDERTARGET, POOL_DEFAULT, pp->multisample, pp->quality);
+  d3d9_hold(&d->back_buffer->o); d->back_buffer->lockable = pp->flags & 1;   // D3DPRESENTFLAG_LOCKABLE_BACKBUFFER
+  if (pp->auto_depth) { d->auto_depth = d3d9_surface_new(d, 0, 0, pp->width, pp->height, pp->depth_format, USAGE_DEPTHSTENCIL, POOL_DEFAULT, pp->multisample, pp->quality); d3d9_hold(&d->auto_depth->o); }
+  d->targets[0] = d->back_buffer; d3d9_hold(&d->back_buffer->o);
+  d->depth = d->auto_depth; d3d9_hold((Object9 *)d->auto_depth);
+  d3d9_state_init(d);
+  return d;
+}
 // CreateDevice(adapter, device type, focus window, behaviour flags, D3DPRESENT_PARAMETERS *, IDirect3DDevice9 **).
 // Flags: FPU_PRESERVE 2, MULTITHREADED 4, PUREDEVICE 0x10, SOFTWARE / HARDWARE / MIXED vertex processing 0x20 / 0x40 / 0x80.
 IMP(d3d9, IDirect3D9_CreateDevice) {
@@ -273,18 +293,8 @@ IMP(d3d9, IDirect3D9_CreateDevice) {
   if (pp->windowed) { win32_client_size(window, &cw, &ch); if (!pp->width) pp->width = (u32)cw; if (!pp->height) pp->height = (u32)ch; }
   if (!pp->format) pp->format = oracle_display.format;
   if (!pp->count) pp->count = 1;
-  Device9 *d = (Device9 *)GP(com_new("d3d9", &IDirect3DDevice9_interface, sizeof(Device9)));
-  d->o.kind = K_DEVICE; d->o.refs = 1; d->d3d = d3d; d3d->refs++;
-  d->adapter = (u32)ARG(1); d->device_type = (u32)ARG(2); d->focus_window = (u32)ARG(3); d->behavior = flags; d->pp = *pp; d->pp.window = window;
-  d->swapchain = (SwapChain9 *)GP(com_new("d3d9", &IDirect3DSwapChain9_interface, sizeof(SwapChain9)));
-  d->swapchain->o.kind = K_SWAPCHAIN; d->swapchain->o.device = d; d->swapchain->o.held = 1;
-  // the back buffer and the depth buffer belong to the device: no reference of the app's until it asks for them
-  d->back_buffer = d3d9_surface_new(d, 0, 0, pp->width, pp->height, pp->format, USAGE_RENDERTARGET, POOL_DEFAULT, pp->multisample, pp->quality);
-  d3d9_hold(&d->back_buffer->o); d->back_buffer->lockable = pp->flags & 1;   // D3DPRESENTFLAG_LOCKABLE_BACKBUFFER
-  if (pp->auto_depth) { d->auto_depth = d3d9_surface_new(d, 0, 0, pp->width, pp->height, pp->depth_format, USAGE_DEPTHSTENCIL, POOL_DEFAULT, pp->multisample, pp->quality); d3d9_hold(&d->auto_depth->o); }
-  d->targets[0] = d->back_buffer; d3d9_hold(&d->back_buffer->o);
-  d->depth = d->auto_depth; d3d9_hold((Object9 *)d->auto_depth);
-  d3d9_state_init(d);
+  Device9 *d = d3d9_device_new(d3d, (u32)ARG(2), (u32)ARG(3), flags, pp);
+  d->adapter = (u32)ARG(1); d->pp.window = window;
   // Direct3D runs the x87 in single precision unless it is told to leave it alone
   if (!(flags & 2)) c->fcw &= ~0x300;
   if (rt_trace) rt_log("Direct3D 9 device: %ux%u format %u, depth %u (%s), window 0x%x, flags 0x%x%s", pp->width, pp->height, pp->format, pp->depth_format, pp->auto_depth ? "automatic" : "none", window, flags, (flags & 2) ? "" : ", x87 to 24-bit precision");
@@ -355,18 +365,17 @@ static u32 present_blanks(const Device9 *d) {
   if (i & 0x80000000u) return 0;
   return i & 8 ? 4 : i & 4 ? 3 : i & 2 ? 2 : 1;
 }
-// Present(source rectangle, destination rectangle, window, dirty region): the end of a frame
-static u32 present(Device9 *d) {
+// The end of a frame: a target goes to the screen, `blanks` of the display's vertical blanks after the last
+void d3d9_present(Device9 *d, Surface9 *s, u32 blanks) {
   d->frames++;
-  static u64 last; u32 period = rt_clock_frame_period(1000000 * present_blanks(d) / (u32)rt_display_hz);
-  d3d9_gpu_present(d, period);
+  static u64 last; u32 period = rt_clock_frame_period(1000000 * blanks / (u32)rt_display_hz);
+  d3d9_gpu_present(d, s, period);
   rt_clock_frame_wait(&last, period);
   if (frame_log) frame_stats(d->frames);
   rt_clock_advance_frame();
   session_frame(d->frames);
-  return D3D_OK;
 }
-IMP(d3d9, IDirect3DDevice9_Present) { STAT(device_Present); RET(present(DEV)); }
+IMP(d3d9, IDirect3DDevice9_Present) { STAT(device_Present); Device9 *d = DEV; d3d9_present(d, d->back_buffer, present_blanks(d)); RET(D3D_OK); }   // (source rectangle, destination rectangle, window, dirty region)
 IMP(d3d9, IDirect3DDevice9_GetBackBuffer) { // (swap chain, back buffer, type, IDirect3DSurface9 **)
   STAT(device_GetBackBuffer); Device9 *d = DEV;
   if (ARG(1) || ARG(2) || !ARG(4)) { if (ARG(4)) M32(ARG(4)) = 0; RET(D3DERR_INVALIDCALL); return; }
@@ -426,7 +435,7 @@ IMP(d3d9, IDirect3DDevice9_CreateQuery) { STAT(device_CreateQuery); ARGV("device
 IMP(d3d9, IDirect3DSwapChain9_QueryInterface) { STAT(swapchain_QueryInterface); RET(query(c, SELF, IDirect3DSwapChain9_interface.iid, 0, 0)); }
 IMP(d3d9, IDirect3DSwapChain9_AddRef) { STAT(swapchain_AddRef); RET(d3d9_addref(SELF)); }
 IMP(d3d9, IDirect3DSwapChain9_Release) { STAT(swapchain_Release); RET(d3d9_release(SELF)); }
-IMP(d3d9, IDirect3DSwapChain9_Present) { STAT(swapchain_Present); RET(present(SELF->device)); }
+IMP(d3d9, IDirect3DSwapChain9_Present) { STAT(swapchain_Present); Device9 *d = SELF->device; d3d9_present(d, d->back_buffer, present_blanks(d)); RET(D3D_OK); }
 IMP(d3d9, IDirect3DSwapChain9_GetBackBuffer) {
   STAT(swapchain_GetBackBuffer); Device9 *d = SELF->device;
   if (ARG(1) || !ARG(3)) { if (ARG(3)) M32(ARG(3)) = 0; RET(D3DERR_INVALIDCALL); return; }

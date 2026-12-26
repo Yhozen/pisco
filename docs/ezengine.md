@@ -311,7 +311,10 @@ contexts; deferred contexts came on 2026-12-18, [below](#deferred-contexts).)
   buffer, from its first element: the view's words are first element, count, element bytes (the structure's, 4 for
   raw, else the format's), flags, as Direct3D 12's front end writes them. Before, only root views were bound.
 - **Slots.** A structured buffer's slots are a whole number of elements, so a view of a dynamic one written with
-  `DISCARD` points at the slot in use: its table is written again when the slot moves.
+  `DISCARD` points at the slot in use: its table is written again when the slot moves. The slots of any other buffer are a
+  multiple of 256 bytes apart, which elements of 12 bytes (`R32G32B32_FLOAT`, `_UINT`, `_SINT`) do not divide. A view of
+  those carries the bytes left beside its first element (`GPU_VIEW_REST_SHIFT` in `rt/d3d12_cmd.h`). Until 2026-12-25
+  they were cut off, and in two of three slots the view began 4 or 8 bytes early. `tests/run.sh d3d11typedgfx` checks it.
 
 Measured: in Chrome the compute fixture prints what it prints under Wine, its 64 items, their sum (49184) and its
 frame's checksum (`tests/run.sh d3d11`). Node runs it strict; the null back end runs no shaders, so its numbers
@@ -342,17 +345,20 @@ there are zeros and are not compared.
   source as its attachment and the destination as its resolve target, through a texture of its own when the
   destination cannot be rendered to. Direct3D 12's `ResolveSubresource` writes it too (it was a copy). A
   multisampled swap chain is not made.
-- **Queries, without waiting.** `GetData` answers `S_FALSE` until the batch with the query's `End` has run and the
-  counts asked for up to it are in guest memory (it flushes the batch unless `D3D11_ASYNC_GETDATA_DONOTFLUSH`), then the
-  data; so no query is answered before one that ended earlier. The back end reads on while counts are on their way
+- **Queries, without waiting.** `GetData` answers `S_FALSE` until the commands of its batch up to the query's `End`
+  have run and the counts asked for up to it are in guest memory (it flushes the batch unless
+  `D3D11_ASYNC_GETDATA_DONOTFLUSH`), then the data; so no query is answered before one that ended earlier. Until
+  2026-12-25 it was the whole batch that had to have run: a count asked early in a frame was answered with the frame's
+  last ([gothic.md](gothic.md#the-speed)). The back end reads on while counts are on their way
   ([spec/host.md](spec/host.md#rings), `GPU_H_SETTLED`; `web/gpu/counts.js`): until 2026-12-20 it waited for them before
   the next record, and the page and the GPU worked in turns
   ([bioshock.md](bioshock.md#the-frame-rate-at-the-dock)). At most `GPU_ANSWERS_DUE` (16) are owed at once: until
   2026-12-21 an answer stopped counting a step before the ring stopped owing it, and a reader that read on in between
   (the null back end, once it read Direct3D 9's records with no promise) owed 17. A long list is sent to the GPU in
-  parts, where its targets change (2026-12-20). An event is done then too. A timestamp is the CPU's
-  time at `End` in nanoseconds; the disjoint query's frequency is 10^9 and it is never disjoint: ezEngine's GPU timers get
-  times that grow, not the GPU's own (WebGPU's timestamps are an optional feature). An occlusion query or predicate
+  parts, where its targets change (2026-12-20), and the ring says how far the parts' answers are written (2026-12-25).
+  An event is done when its whole batch has run, as before: a program takes it as a fence and then writes the buffers
+  used before it without waiting, and a write goes by the batch. A timestamp is the
+  GPU's time since 2026-12-24 ([below](#timestamps)). An occlusion query or predicate
   counts for real: `Begin` and `End` are Direct3D 12's `L_QUERY_BEGIN` / `L_QUERY_END` around the draws, and `End`
   resolves the count into a 16-byte buffer of the query's in guest memory. The back end keeps the counts across
   submissions now (a fourth word on `L_QUERY_BEGIN` says "go on counting": a query still open when a batch is
@@ -360,6 +366,29 @@ there are zeros and are not compared.
   query used twice in one batch answered with the sum of both until 2026-12-20. When the device is lost, every draw in a
   query counts as one sample seen and the program goes on. `tests/run.sh d3d11queries d3d11queriesgfx`. Pipeline
   statistics answer zeros. `SetPredication` is still ignored.
+- <a id="timestamps"></a>**Timestamps.** Until 2026-12-24 a timestamp was the CPU's time at `End`. An engine that measures
+  the card with them saw almost nothing between two: Unreal Engine's benchmark at a game's first start gave 10,331 on an
+  M1, where a card has some 50 to 500, and chose the highest settings. `End` is now a record in the list
+  (`GPU_L_TIMESTAMP`), and the value is the GPU's, in nanoseconds; the disjoint query's frequency is 10^9 and it is never
+  disjoint. WebGPU writes times only where a pass begins and ends, so (`web/gpu/times.js`):
+  - From the first timestamp on every pass is timed, until 64 presents have come without one. At that first one the page
+    waits once for what the GPU still has to do. An app without timestamps has none of it.
+  - `End` ends the open pass. The time is the latest end of the passes before it: on an M1 a pass's vertices are worked
+    on while the last pass's pixels are, so a pass's begin says little.
+  - A timestamp with no pass before it in its submission is no earlier than the begin of the first pass after it: what
+    the GPU waited between two frames is then not in the second one's time. A submission without a pass gets one that
+    clears a texel (a pass with nothing in it has the time 0 on an M1).
+  - The values never go back. Two with nothing between them are the same.
+  - The time of copies, and of the page's own drawing of the frame, shows only as far as a pass waits for it.
+    Chrome rounds each time to about 0.1 ms, unless it was started for development.
+
+  It is the CPU's time as before where the device has no `timestamp-query`, on a virtual clock (`SW_CLOCK`: its runs send
+  the same records each time) and in Node. Direct3D 12's timestamps are not done: `ResolveQueryData` writes 0 for them.
+  `tests/run.sh d3d11times d3d11timesgfx`.
+
+  Measured on an M1 (`fixtures/d3d11-times`): 32 triangles over 1024 x 1024 pixels 19.8 ms, 64 of them 39.4 ms, nothing
+  0.0 ms. A frame of 20 passes of 50 small draws took 1.44 and 1.48 ms with no timestamp, 1.61 and 1.64 ms with 2, 2.00
+  and 2.06 ms with 20 (two runs of 1,500 frames each; `D3D11TIMES_PARTS=cost GPU=host tests/gfx/d3d11-times.sh`).
 - **The state read back.** The `Get` methods of the context (`IAGetInputLayout`, `IAGetVertexBuffers`,
   `OMGetRenderTargets`, `RSGetViewports`, `PSGetShaderResources` and the rest, for the vertex, pixel and compute
   stages) answer what is bound, each object with a reference; the geometry, hull and domain stages answer nothing
@@ -534,7 +563,8 @@ dynamic buffer mapped once; each draw's vertex shader constants by `Map` with `D
   the buffer's last report. `pools.c --late` writes a vertex of the buffer mapped once with no `Map`; it is said.
 - **`DO_NOT_WAIT` on a staging texture.** `Map` for reading waited for the GPU in every case. Now a read back is asked
   for (`GPU_R_READ_TEXTURE`) and the place in the ring after it kept; without waiting, `Map` answers
-  `DXGI_ERROR_WAS_STILL_DRAWING` until the back end has passed it. A texture mapped so once has its read back asked for
+  `DXGI_ERROR_WAS_STILL_DRAWING` until the back end has passed it and
+  the answers of the queries before it are written. A texture mapped so once has its read back asked for
   at each copy into it, so a game that copies a frame's measurement and maps it a frame later finds it there; one that
   maps it right after the copy waits, as on Windows.
 
@@ -574,9 +604,12 @@ waited for those bytes before it read the next record: 13.4 of a frame's 33 ms, 
 - **The page** reads on when a list's only bytes to read back are of staging buffers that the CPU reads. They are put
   into guest memory in the order they were asked for, together with the counts, at most 16 lists of them owed. A copy
   that takes such a buffer's bytes from guest memory waits for them. A buffer destroyed since is not written. A lost
-  device writes nothing and the ring goes on, so no `Map` waits for ever. Direct3D 12's and Vulkan's lists wait as before.
+  device writes nothing and the ring goes on, so no `Map` waits for ever. Vulkan's lists wait as before. For what a
+  Direct3D 12 list writes to a read back heap the next fence waits since 2026-12-24, and not the page.
 - **`Map`** waits until the last batch that used the buffer is settled, and for no later one. Before, it waited for
-  everything sent. With `DO_NOT_WAIT` it answers `DXGI_ERROR_WAS_STILL_DRAWING` until then, and never waits; before, it
+  everything sent. A `Map` that only reads waits, since 2026-12-25, for the batch's commands up to the last copy that
+  used the buffer, and not for the rest of a batch sent in parts; after any other use of the buffer, and to write, it
+  waits for the whole batch as before. With `DO_NOT_WAIT` it answers `DXGI_ERROR_WAS_STILL_DRAWING` until then, and never waits; before, it
   could still wait once the batch had been read. `SW_D3D11_STATS=1` says how many frames old the copies are that an app
   maps, and how long it waited.
 
@@ -679,9 +712,9 @@ was left on. 9,728 constant buffers were given a slot, all in one slab of 4 MiB;
 (its seven dynamic vertex buffers of 1 MiB, two slots each, and the rest); the module's memory 1,312 MiB; no wait for
 the GPU.
 
-Not done: a default buffer keeps a ring of its own (at least two slots), and a write that comes back to a slot the
-GPU may still read waits, as `pools.c`'s default pool does (a small vertex or index buffer no longer:
-[below](#small-default-buffers-written-many-times-a-frame)). Dynamic vertex and index buffers take their slots from the
+Not done: a default buffer keeps memory of its own ([one slot, or two](#one-copy-of-a-buffer-written-once)), and a write
+that comes back to a slot the GPU may still read waits, as `pools.c`'s default pool does (a small vertex or index buffer
+no longer: [below](#small-default-buffers-written-many-times-a-frame)). Dynamic vertex and index buffers take their slots from the
 slabs now ([below](#what-direct3d-11s-dynamic-buffers-cost)).
 
 ## What Direct3D 11's dynamic buffers cost
@@ -765,7 +798,7 @@ the surface, 1,481 in the frame with the most. What the 2,370 MiB are: the game'
 
 ### Small default buffers written many times a frame
 
-A default vertex or index buffer has two slots of its own, which is enough for the many that are written once. Rise of
+A default vertex or index buffer had two slots of its own, which was enough for the many that are written once. Rise of
 the Tomb Raider writes one of 64 bytes with `UpdateSubresource` three times or more in a batch, with draws in between.
 The third write found both slots in use by words not sent yet, so the runtime sent the batch and waited for all of it:
 twice a frame, 11.5 ms each on the first mountain. Since 2026-12-22 (`rt/windows/d3d11.c`, "default vertex and index
@@ -779,6 +812,15 @@ buffers that move to the slabs"):
 - **A wait that is left** (a buffer above 64 KiB, or with another use) is for the batch that used the slot last, not for
   everything sent.
 
+#### One copy of a buffer written once
+
+Since 2026-12-24 a default buffer has one slot, not two. The first write that finds the GPU still reading it moves a small
+vertex or index buffer to the slabs, as above; any other gets its second slot then (`more_slots`): new memory for two, a
+new resource for the back end, and the old one let go as a destroyed buffer's is. Gothic 1 Remake, an Unreal Engine 5 game,
+makes 13,602 default buffers in the first minutes of its world, 380 MiB by their sizes: they take 384 MiB of the module's
+memory instead of 766, and as much less on the GPU. The runtime's line (`SW_D3D11_STATS=1`) says how many got a second slot;
+`d3d11cbs` checks the number.
+
 `fixtures/d3d11-many/moves.c` and `stays.c` check it for both widths (`tests/run.sh d3d11cbs`, `d3d11cbsgfx`): 416 writes a
 frame with a draw after each, and no wait; a buffer of 64 KiB written 1,024 times in a batch, and the slabs stay at 20 MiB.
 At Rise's ledge the game ran at 34.7 to 35.4 frames a second in five runs where it ran at 33.8 to 34.0; in two more, with
@@ -788,6 +830,19 @@ The tab's footprint there was 3.5 to 4.1 GB in five runs of 150 s with this, aga
 JavaScript heap gave 0.7 GB of that back at once; for the 8 minutes after it the footprint stayed at 4.05 to 4.13 GB. The
 page allocates 175 MB a second in this scene, and its thread is almost never idle now (1 % of the time, 13 to 19 before).
 That V8 collects later for that reason is a guess.
+
+#### More than two slots
+
+Two slots are too few for a buffer that shaders read through a view and that is written many times a frame: every second
+write waited for the back end, and sent the batch for it. Since 2026-12-25 such a buffer gets twice as many each time a
+write finds all of them in use (`more_slots`), up to 2 MiB of them (`SLOTS_MOST`): 32 slots of 64 KiB. At the limit it
+waits for the slot used longest ago. A buffer of more than 512 KiB keeps its two. Dynamic buffers have the slots they
+had. What it gave Gothic 1 Remake is in [gothic.md](gothic.md#the-speed). The runtime's line says how many times a buffer
+got more than two. `stays.c` writes three buffers of 64 bytes with another use 16 times a frame each, and one of 64 KiB 64
+times: with two slots a buffer its four frames wait 279 times to write a buffer, with more 64 times. Of the 16 a
+frame that are left, one is the large buffer's, at its limit. What it costs: the GPU's buffer grows with the guest's
+memory (the page makes it the same size), a buffer keeps its slots until it is released, and the limit is each buffer's:
+nothing limits the sum over all of them.
 
 A frame of a game can be captured and drawn again without the game (`SW_GPU_CAPTURE`, `tools/gpu-replay.mjs`:
 [rendering.md](rendering.md#a-frame-captured-and-drawn-again)), in Node and in the page, to measure what it costs each
@@ -1541,8 +1596,9 @@ If a scene needed one: this kind of geometry shader (one triangle in, the same t
 its three vertices) can be answered without a geometry stage. A compute pass runs the vertex shader for every vertex
 of the draw into a buffer (the indices expanded), a second runs the geometry shader, translated as a function of
 three vertices, for each triangle, and the draw is then a non-indexed draw of the output with a vertex shader that
-reads it. (A geometry shader that makes one strip of each point needs no such pass, and is drawn since 2026-12-22:
-spec/shaders.md.) For the flat normal alone (not the barycentric coordinates), the pixel shader could instead take
+reads it. (A geometry shader that makes one strip of each point needs no such pass, and is drawn since 2026-12-22;
+any other of points, lines or triangles, since 2026-12-24, by a vertex shader that reads its vertices itself:
+spec/shaders.md. ezEngine has not been run since.) For the flat normal alone (not the barycentric coordinates), the pixel shader could instead take
 `cross(dpdx(WorldPos), dpdy(WorldPos))`. Neither is built.
 
 ### The fixture

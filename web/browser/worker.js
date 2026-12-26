@@ -4,7 +4,7 @@
 // served by tools/serve.mjs) where its folder is `folder` (web/image.mjs), or, for an image exported for a web server, its
 // drive.json (`driveIndex`): what is on the drive is answered here, and a file is read by its sha256 from `files`: the
 // server's folder of files, or for an image in OPFS a map from each hash to a blob URL (web/image.mjs fileUrl).
-import { driveName, Drive, fileUrl } from '../image.mjs';
+import { driveName, rootedName, Drive, fileUrl } from '../image.mjs';
 import { sha256 } from '../sha256.mjs';
 import { processImports } from '../kernel.mjs';
 import { aheadOfReads } from './ahead.js';
@@ -12,20 +12,22 @@ import { aheadOfReads } from './ahead.js';
 const bus = { postMessage: (m, transfer) => postMessage({ app: m }, transfer) };
 const gone = new Error('the process has ended');   // (thrown out of the app's code: kernel.mjs's end and exec, below)
 const kinds = ['trap', 'instruction not lifted', 'import not implemented', 'indirect call to unknown code', 'image does not fit', 'fatal'];
-// A pooled worker waits on its slot of `ctl` (state, tid, start argument): 1 = idle, 2 = claimed.
+// A pooled worker waits on its slot of `ctl` (state, tid, start argument): 1 = idle, 3 = claimed, 2 = to start;
+// the page makes it 0 when it starts the slot's next worker (main.js, startPooled).
 onmessage = (e) => {
   const { pool } = e.data;
   if (pool && pool.slot >= 0) {
     const { ctl, slot } = pool, at = slot * 4;
     Atomics.store(ctl, at, 1);
     while (Atomics.load(ctl, at) !== 2) Atomics.wait(ctl, at, 1);
-    bus.postMessage({ refill: slot }); // the page starts a new worker for this slot
     // (a wasm64 build's start argument is 64 bits: its two halves)
-    run({ ...e.data, tid: ctl[at + 1], start: e.data.wide ? BigInt(ctl[at + 2] >>> 0) | (BigInt(ctl[at + 3] >>> 0) << 32n) : ctl[at + 2] });
+    const tid = ctl[at + 1], start = e.data.wide ? BigInt(ctl[at + 2] >>> 0) | (BigInt(ctl[at + 3] >>> 0) << 32n) : ctl[at + 2];
+    bus.postMessage({ refill: slot }); // the page starts a new worker for this slot: from here on the slot is that one's
+    run({ ...e.data, tid, start });
   } else run(e.data);
 };
 function run(d) {
-  const { module, memory, dir, drive = null, driveIndex = null, files: filesAt = null, folder = null, tids, tid, args, env, start, pool, store = [], t0 = 0, kernel = null, programs = null, pid = 1, mode = 'start', wide = false } = d;
+  const { module, memory, dir, drive = null, driveIndex = null, files: filesAt = null, folder = null, rooted = null, steam = null, tids, tid, args, env, start, pool, store = [], t0 = 0, kernel = null, programs = null, pid = 1, mode = 'start', wide = false } = d;
   // one monotonic clock for every thread: each worker's performance.now() counts from its own start
   const clock = () => performance.timeOrigin + performance.now() - t0;
   const u8 = () => new Uint8Array(memory.buffer), dv = () => new DataView(memory.buffer);
@@ -85,8 +87,9 @@ function run(d) {
   const enc_ = (p) => p.split('/').map(encodeURIComponent).join('/');
   // a name the runtime asks for: in the app's folder, or "c:/..." on the drive. An app run from a folder has no
   // drive: the folder stands for it, as in Node (web/run-node.mjs), so a DLL lifted from WINDOWS/system32 below the
-  // folder is read from there
-  const urlOf = (name) => (drive ? drive + enc_(driveName(name, folder)) : dir + enc_(name.replace(/^c:(\/|$)/i, '')));
+  // folder is read from there. With a root (`rooted`, the page's &root=) that is a folder of the drive: null, nowhere
+  const below = (name) => { const w = rootedName(name, rooted); return w?.path === undefined ? null : rooted.url + enc_(w.path); };
+  const urlOf = (name) => (rooted ? below(name) : drive ? drive + enc_(driveName(name, folder)) : dir + enc_(name.replace(/^c:(\/|$)/i, '')));
   let index = null; const indexed = () => (index ??= Drive.fromIndex(driveIndex));   // (made when first asked: most pooled workers never are)
   // a request sent; false when it could not be made. A blob URL of an OPFS file (?from=opfs) stops working once the
   // file is changed or removed while the app runs: the request throws instead of answering 404, and the file is then
@@ -127,6 +130,10 @@ function run(d) {
     let n = 1; while (n < RUN && i + n <= last && !pieces.has(key(i + n)) && !ahead.coming(key(i + n))) n++;
     const a = i * PIECE, b = Math.min(size, a + n * PIECE) - 1, u = url();
     const x = new XMLHttpRequest(); x.open('GET', u, false); x.responseType = 'arraybuffer'; x.setRequestHeader('Range', `bytes=${a}-${b}`);
+    // (a browser sends one request for a URL at a time, for its cache: another thread's read of the same file would wait
+    // for this one. A folder's file is not kept there, so it is asked for past the cache; an image's is. Not of another
+    // origin, which would be asked first whether it takes the header)
+    if (!hashes && new URL(u, location.href).origin === location.origin) x.setRequestHeader('Cache-Control', 'no-cache');
     if (!sent(x, hashes?.[i] ?? name)) return null;
     // (a folder's file that has another size now: the app reads what is there, as it would of a disk)
     const now = hashes ? NaN : parseInt(x.getResponseHeader('Content-Range')?.split('/')[1]);
@@ -150,10 +157,14 @@ function run(d) {
   // writes stay in rt/vfs.c's overlay), and each request blocks the app's thread for a round trip (Tag reopens its
   // textures dozens of times a second: uncached, its thread spent most of its time waiting here)
   const answers = new Map();
+  const above = (name, what) => {   // (a folder of the drive above the app's root: C:\)
+    const w = rootedName(name, rooted); if (!w?.holds) return null;
+    return what === 'stat' ? '-2' : what === 'mtime' ? '0' : what === 'list' ? `${w.holds}/\n${w.top && ask('c:/windows', 'stat') === '-2' ? 'WINDOWS/\n' : ''}` : null;
+  };
   const ask = (name, what) => {
     if (driveIndex) { const d = indexed(), p = driveName(name, folder), r = what === 'stat' ? d.stat(p) : what === 'mtime' ? d.mtime(p) : what === 'list' ? d.list(p) : what === 'link' ? d.link(p) : d.exec(p); return what === 'stat' || what === 'mtime' ? (r === -1 ? null : String(r)) : r === null ? null : String(r); }
     const key = `${what}\0${name}`;
-    if (!answers.has(key)) { const u = urlOf(name); let r = null; if (u) { const x = new XMLHttpRequest(); x.open('GET', `${u}?${what}`, false); x.send(); if (x.status === 200) r = x.responseText; } answers.set(key, r); }
+    if (!answers.has(key)) { const u = urlOf(name); let r = null; if (!u) r = above(name, what); else { const x = new XMLHttpRequest(); x.open('GET', `${u}?${what}`, false); x.send(); if (x.status === 200) r = x.responseText; } answers.set(key, r); }
     return answers.get(key);
   };
   const host = {
@@ -204,6 +215,17 @@ function run(d) {
     input_open: (block) => bus.postMessage({ input: A(block) }), // and writes the keyboard and gamepad here
     win32_input_open: (ring) => bus.postMessage({ win32input: A(ring) }), // a desktop title's keyboard and mouse events (rt/windows-x86/input.c)
     android_input_open: (ring) => bus.postMessage({ androidInput: ring >>> 0 }), // a React Native app's touches, keys and text (rt/react-native/host.c)
+    // the image's Steam app, when the Steam client on this computer accepts it: asked through `pisco open`'s local server
+    // (docs/spec/local.md), which is why `steam` is set on a page of that server only (main.js). 0: no, whatever went wrong
+    steam_app: () => {
+      const say = (s) => bus.postMessage({ out: `pisco: Steam: ${s}\n` });
+      if (!steam) { say('not asked: this page is not of a PISCO on this computer, or the image names no app'); return 0; }
+      try {
+        const call = (method, at, token) => { const x = new XMLHttpRequest(); x.open(method, new URL(at, location.origin).href, false); if (token) x.setRequestHeader('Authorization', `Bearer ${token}`); x.send(); if (x.status !== 200) throw new Error(`${at}: ${x.status}`); return JSON.parse(x.responseText); };
+        const r = call('POST', `/v1/apps/${encodeURIComponent(steam.name)}/steam`, call('GET', '/v1/token').token), yes = r.accepted === true && r.app === steam.app;
+        say(`app ${steam.app}: ${yes ? 'accepted' : `no: ${r.why || 'another app answered for'}`}`); return yes ? steam.app : 0;
+      } catch (e) { say(`app ${steam.app}: no: ${e.message}`); return 0; }
+    },
     exit: (code) => exit(code),
   };
   // a Linux app's process (web/kernel.mjs): the page starts the workers of a fork and of an execve, and makes their
@@ -215,19 +237,34 @@ function run(d) {
     fork: (child) => asked({ fork: { pid: child, pages: memory.buffer.byteLength / 65536, module } }),
     exec: (what) => { if (asked({ exec: what })) throw gone; return false; },
     program: (name) => { const p = '/' + name.replace(/^c:\//i, ''); return programs && programs[p] ? { blob: programs[p] } : null; } }), pid === 1 ? { exit: host.exit } : {});
-  // a new guest thread: claim an idle pooled worker (the page cannot start one for us while we block)
+  // a new guest thread: claim an idle pooled worker (the page cannot start one for us while we block). With none idle, as
+  // when an app starts more at once than the pool holds, this waits for the next one the page has ready (some 20 ms):
+  // Windows refuses no thread for that, and an app may not ask twice. No lock of the app's can hold the next one up: the
+  // worker that took a slot asks the page for it before it runs the app's code. When the page has answered for every slot
+  // and none is ready for 10 s, it has no more to give: refused, and so are the next at once (ctl's last word) until one
+  // is taken again. (A slot at 2 or 3: the page is too busy to answer yet, which is not a no. One nap counts for 100 ms
+  // at most: the clock may go on while a computer sleeps.) The C library holds its lock of the thread list meanwhile, so
+  // no thread ends: where only an ended thread's worker would make room, this waits in vain, and is refused
+  const nap = new Int32Array(new SharedArrayBuffer(4));   // (never notified: a wait on it is a sleep)
   const spawn = (arg) => {
-    const { ctl } = pool;
-    for (let i = 0; i < ctl.length / 4; i++) {
-      if (Atomics.compareExchange(ctl, 4 * i, 1, 3) === 1) {
+    const { ctl } = pool, none = ctl.length - 1;
+    for (let waited = 0; ;) {
+      let asked = 0;
+      for (let i = 0; i < none / 4; i++) {
+        const state = Atomics.compareExchange(ctl, 4 * i, 1, 3);
+        if (state > 1) asked++;
+        if (state !== 1) continue;
         const t = Atomics.add(tids, 0, 1);
         ctl[4 * i + 1] = t;
         if (wide) { ctl[4 * i + 2] = Number(BigInt.asUintN(32, arg)); ctl[4 * i + 3] = Number(arg >> 32n); } else ctl[4 * i + 2] = arg;
-        Atomics.store(ctl, 4 * i, 2); Atomics.notify(ctl, 4 * i);
+        Atomics.store(ctl, none, 0); Atomics.store(ctl, 4 * i, 2); Atomics.notify(ctl, 4 * i);
         return t;
       }
+      if (Atomics.load(ctl, none)) return -6; // EAGAIN: no idle worker
+      if (waited > 10000) { Atomics.store(ctl, none, 1); continue; }   // (and looks once more)
+      const since = performance.now(); Atomics.wait(nap, 0, 0, 1);
+      if (!asked) waited += Math.min(performance.now() - since, 100);
     }
-    return -6; // EAGAIN: no idle worker
   };
   // a wasm64 build: its pointers and sizes come as BigInts, numbers here (fault's address is the guest's)
   if (wide) for (const o of [wasi, host]) for (const [k, f] of Object.entries(o)) if (k !== 'fault') o[k] = (...a) => f(...a.map((x) => (typeof x === 'bigint' ? Number(x) : x)));

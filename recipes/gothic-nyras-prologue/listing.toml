@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "game"
+title = "Gothic 1 Remake: Nyras Prologue"
+subtitle = "Demo"
+year = 2025
+maker = "Alkimia Interactive"
+publisher = "THQ Nordic"
+blurb = "The demo of the remake of Gothic, on Unreal Engine 5. Its beginning plays on a test build."
+about = """
+The demo of the remake of Gothic, the role-playing game of 2001, with a story of its own: a 64-bit Windows game on Unreal Engine 5.4.
+
+PISCO builds its code from your own installed copy. Its opening films, its menu, the first conversation and the first quest play on a test build, and it saves. How far it can be played is not known. It needs a fast graphics card: an M1 draws about 10 frames a second at medium settings.
+
+We may not give it to you. If you have it on GOG, PISCO reads your installed game on your computer and builds it
+there. The files never leave your computer, and PISCO never says you are signed in to GOG Galaxy: the game runs as
+it does on a PC without the Galaxy client.
+"""
+devices = ["keyboard", "mouse"]
+
+[get.game]
+how = "Your own copy from GOG, installed: the folder that holds G1R and Engine (build 1.1)."
+page = "https://www.gog.com/en/game/gothic_1_remake_demo_nyras_prologue"
+
+# How the launcher draws its title card (docs/spec/catalogue.md#card): a gradient, the title's ink and type, a motif.
+[card]
+colours = ["#2b2a26", "#0b0d0e"]
+ink = "#d9b98a"
+motif = "stripes"
+face = "wide"

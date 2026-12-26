@@ -4,11 +4,15 @@
 // compute shaders itself (../d3d11-many/sm4.h): no shader compiler, no game file.
 //   - each format read: a view of 10 elements, the first the 3rd, of a buffer of 4,096 bytes, read at 16 indices and
 //     asked for its length. Past the 10th a component the format has is 0; one it lacks is 0, the fourth 1
-//   - each format of 4 bytes and more written, at 16 indices of such a view: what is before and after it stays
-//   - a view of R16_FLOAT written: not done by the page (docs/spec/shaders.md); its line says what is there
+//   - each format written, at 16 indices of such a view: what is before and after it stays, also in the same word
+//   - an integer format read and written by a shader of the other integers (a view of R32_UINT for a Buffer<int>, as
+//     Unreal Engine binds one): the format says how an element is read, and the shader has its bits
 //   - a draw whose vertex shader and pixel shader each read a typed buffer at t0, through views of different formats:
 //     each stage has its own views in Direct3D 11
 //   - RWBuffer<uint> with an atomic addition at 16 indices of a view of 8, then read by the same shader's kind
+//   - R32G32B32_UINT, whose 12 bytes do not divide a buffer's 4,096, read after each of three writes in one batch: of a
+//     dynamic buffer (Map with DISCARD) and of a default one (UpdateSubresource). Each write goes to another copy of the
+//     buffer, and the view is of the one written last
 // The buffers are read back and compared with what this program works out by itself. A line a format (" gpu ": Node's
 // null back end runs no shader).
 #define COBJMACROS
@@ -170,14 +174,15 @@ static ID3D11VertexShader *vs_read(void) {
   check(ID3D11Device_CreateInputLayout(dev, &e, 1, code, n, &l), "CreateInputLayout"); ID3D11DeviceContext_IASetInputLayout(ctx, l);
   return v;
 }
-static ID3D11PixelShader *ps_read(void) {
+// (order: the element's components as the target gets them, a swizzle)
+static ID3D11PixelShader *ps_read(u32 order) {
   static const Sig in[] = {{"SV_Position", 0, 1, 0, 15, 1}}, out[] = {{"SV_Target", 0, 0, 0, 15, 15}}; static unsigned char code[2048];
   Sm4 s; memset(&s, 0, sizeof s); sm4_begin(&s, 0); ID3D11PixelShader *p;
   sm4_op(&s, DCL_TEXTURE | 1 << 11); sm4_reg(&s, T_TEXTURE, 0); sm4_word(&s, type_of('f'));
   sm4_op(&s, DCL_INPUT_PS_SIV | 4 << 11); sm4_dst(&s, T_IN, 0, 1); sm4_word(&s, 1);
   sm4_dcl_output(&s, 0, 15); sm4_dcl_temps(&s, 1);
   sm4_op(&s, OP_FTOI); sm4_dst(&s, T_TEMP, 0, 15); sm4_src(&s, T_IN, 0, 0);
-  sm4_op(&s, OP_LD); sm4_dst(&s, T_OUT, 0, 15); sm4_src(&s, T_TEMP, 0, XYZW); sm4_src(&s, T_TEXTURE, 0, XYZW);
+  sm4_op(&s, OP_LD); sm4_dst(&s, T_OUT, 0, 15); sm4_src(&s, T_TEMP, 0, XYZW); sm4_src(&s, T_TEXTURE, 0, order);
   sm4_op(&s, OP_RET); sm4_end(&s);
   unsigned n = dxbc_build(code, in, 1, out, 1, &s);
   check(ID3D11Device_CreatePixelShader(dev, code, n, 0, &p), "CreatePixelShader");
@@ -213,6 +218,35 @@ static ID3D11ShaderResourceView *srv_of(const void *init, DXGI_FORMAT format, UI
   D3D11_SHADER_RESOURCE_VIEW_DESC d = {0}; ID3D11ShaderResourceView *v; d.Format = format; d.ViewDimension = D3D11_SRV_DIMENSION_BUFFER; d.Buffer.FirstElement = first; d.Buffer.NumElements = count;
   check(ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)buffer(D3D11_BIND_SHADER_RESOURCE, 0, init), &d, &v), "CreateShaderResourceView"); return v;
 }
+// a view of twelve-byte elements, the first the 3rd, after each of three writes of the whole buffer with no wait between
+// them. Word w of write n is n * 10000 + w, so the first word read is n * 10000 + 9. rt/windows/d3d11.c has the dynamic
+// buffer's writes in its slots 1, 2 and 3, and the default one's third in slot 1 of 2: 4,096 bytes a slot, which are 341
+// elements and 4 bytes. read: cs_read('u'); each run writes a part of `out` of its own, 512 bytes
+static void rewritten(ID3D11ComputeShader *read, ID3D11Buffer *out) {
+  static const Format f = F(R32G32B32_UINT, 'u', 32, 32, 32); static u32 words[3][SIZE / 4]; static unsigned char got[SIZE];
+  for (int dynamic = 1; dynamic >= 0; dynamic--) {
+    D3D11_BUFFER_DESC bd = {SIZE, dynamic ? D3D11_USAGE_DYNAMIC : D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, dynamic ? D3D11_CPU_ACCESS_WRITE : 0, 0, 0}; ID3D11Buffer *b;
+    D3D11_SHADER_RESOURCE_VIEW_DESC vd = {0}; ID3D11ShaderResourceView *v; vd.Format = f.format; vd.ViewDimension = D3D11_SRV_DIMENSION_BUFFER; vd.Buffer.FirstElement = 3; vd.Buffer.NumElements = 10;
+    check(ID3D11Device_CreateBuffer(dev, &bd, 0, &b), "CreateBuffer (rewritten)"); check(ID3D11Device_CreateShaderResourceView(dev, (ID3D11Resource *)b, &vd, &v), "CreateShaderResourceView (rewritten)");
+    for (u32 n = 0; n < 3; n++) {
+      for (u32 w = 0; w < SIZE / 4; w++) words[n][w] = (n + 1) * 10000 + w;
+      if (dynamic) {
+        D3D11_MAPPED_SUBRESOURCE m; check(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)b, 0, D3D11_MAP_WRITE_DISCARD, 0, &m), "Map (DISCARD)");
+        memcpy(m.pData, words[n], SIZE); ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)b, 0);
+      } else ID3D11DeviceContext_UpdateSubresource(ctx, (ID3D11Resource *)b, 0, 0, words[n], 0, 0);
+      ID3D11UnorderedAccessView *part = uav(out, DXGI_FORMAT_R32_TYPELESS, 128 * n, 128, D3D11_BUFFER_UAV_FLAG_RAW);
+      run(read, v, part, 0); ID3D11UnorderedAccessView_Release(part);
+    }
+    read_back(out, got);
+    for (u32 n = 0; n < 3; n++) {
+      int right = 0; u32 a[4], w[4];
+      for (int j = 0; j < 16; j++) { memcpy(a, got + 512 * n + 16 * j, 16); decode(&f, j < 10 ? (unsigned char *)words[n] + (3 + j) * 12 : 0, w); right += !memcmp(a, w, 16); }
+      memcpy(a, got + 512 * n, 4);
+      printf("typed: gpu R32G32B32_UINT of a %s buffer, write %u: %d of 16 right, its first word %u\n", dynamic ? "dynamic" : "default", n + 1, right, a[0]);
+    }
+    ID3D11ShaderResourceView_Release(v); ID3D11Buffer_Release(b);
+  }
+}
 // a triangle over a target of 16 pixels: t0 is R32G32_FLOAT to the vertex shader and R8G8B8A8_UNORM to the pixel shader
 static void drawn(void) {
   static float places[SIZE / 4] = {0, 0, -1, -1, 3, -1, -1, 3}, numbers[SIZE / 4] = {0, 1, 2}; static unsigned char colours[SIZE];
@@ -223,7 +257,7 @@ static void drawn(void) {
   d.Usage = D3D11_USAGE_STAGING; d.BindFlags = 0; d.CPUAccessFlags = D3D11_CPU_ACCESS_READ; check(ID3D11Device_CreateTexture2D(dev, &d, 0, &back), "CreateTexture2D (staging)");
   ID3D11ShaderResourceView *place = srv_of(places, DXGI_FORMAT_R32G32_FLOAT, 1, 3), *colour = srv_of(colours, DXGI_FORMAT_R8G8B8A8_UNORM, 3, 10);
   ID3D11Buffer *vb = buffer(D3D11_BIND_VERTEX_BUFFER, 0, numbers); UINT stride = 4, zero = 0; D3D11_VIEWPORT vp = {0, 0, 16, 1, 0, 1}; const float clear[4] = {9, 9, 9, 9}; int right = 0;
-  ID3D11DeviceContext_VSSetShader(ctx, vs_read(), 0, 0); ID3D11DeviceContext_PSSetShader(ctx, ps_read(), 0, 0);
+  ID3D11DeviceContext_VSSetShader(ctx, vs_read(), 0, 0); ID3D11DeviceContext_PSSetShader(ctx, ps_read(XYZW), 0, 0);
   ID3D11DeviceContext_VSSetShaderResources(ctx, 0, 1, &place); ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &colour);
   ID3D11DeviceContext_IASetVertexBuffers(ctx, 0, 1, &vb, &stride, &zero); ID3D11DeviceContext_IASetPrimitiveTopology(ctx, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
   ID3D11RasterizerState *rs; D3D11_RASTERIZER_DESC rd = {0}; rd.FillMode = D3D11_FILL_SOLID; rd.CullMode = D3D11_CULL_NONE; rd.DepthClipEnable = TRUE;
@@ -238,6 +272,25 @@ static void drawn(void) {
   }
   ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)back, 0);
   printf("typed: gpu a draw, t0 of another format in each stage: %d of 16 pixels right\n", right);
+  // sixteen draws of a pixel each in one list, eight with each of two more shaders, whose views of the colours begin at
+  // 16 places: one pipeline a shader, the second asked for while the first draw waits for its own
+  // (tests/gfx/d3d11-typed.sh counts them)
+  static const u32 orders[2] = {0x1b, 0x39}; ID3D11PixelShader *ps[2] = {ps_read(orders[0]), ps_read(orders[1])};
+  ID3D11DeviceContext_ClearRenderTargetView(ctx, rtv, clear);
+  for (int j = 0; j < 16; j++) {
+    ID3D11ShaderResourceView *v = srv_of(colours, DXGI_FORMAT_R8G8B8A8_UNORM, 3 + 5 * j, 16); D3D11_VIEWPORT one = {(float)j, 0, 1, 1, 0, 1};
+    if (j % 8 == 0) ID3D11DeviceContext_PSSetShader(ctx, ps[j / 8], 0, 0);
+    ID3D11DeviceContext_PSSetShaderResources(ctx, 0, 1, &v); ID3D11DeviceContext_RSSetViewports(ctx, 1, &one); ID3D11DeviceContext_Draw(ctx, 3, 0);
+  }
+  ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)back, (ID3D11Resource *)t);
+  check(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)back, 0, D3D11_MAP_READ, 0, &m), "Map (texture)"); right = 0;
+  for (int j = 0; j < 16; j++) {
+    u32 a[4], w[4]; int all = 1; memcpy(a, (char *)m.pData + 16 * j, 16); decode(&unorm, colours + (3 + 5 * j + j) * 4, w);
+    for (int c = 0; c < 4; c++) all &= same(a[c], w[orders[j / 8] >> 2 * c & 3], 1);
+    right += all;
+  }
+  ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)back, 0);
+  printf("typed: gpu 16 draws whose views begin at 16 places: %d of 16 pixels right\n", right);
 }
 
 int main(void) {
@@ -250,9 +303,10 @@ int main(void) {
   const int n = sizeof formats / sizeof formats[0];
   printf("typed: %d formats\n", n);
 
-  // ---- read ----
-  for (int i = 0; i < n; i++) {
-    const Format *f = &formats[i]; const int e = bits_of(f) / 8, k = kind_of(f) == 'f' ? 0 : kind_of(f) == 'u' ? 1 : 2;
+  // ---- read (the second round: the integer formats, by the shader of the other integers) ----
+  for (int i = 0; i < 2 * n; i++) {
+    const Format *f = &formats[i % n]; const int e = bits_of(f) / 8, other = i >= n, k = kind_of(f) == 'f' ? 0 : (kind_of(f) == 'u') != other ? 1 : 2;
+    if (other && !k) continue;
     // bytes of no order, or numbers a float has: k / 4 in 32 bits; in 16 and fewer, exponents that are no infinity
     u32 seed = 12345;
     for (int b = 0; b < SIZE; b++) { seed = seed * 1103515245 + 12345; data[b] = (unsigned char)(seed >> 16); }
@@ -267,13 +321,14 @@ int main(void) {
       u32 a[4], w[4]; memcpy(a, got + 16 * j, 16); decode(f, j < 10 ? data + (3 + j) * e : 0, w);
       right += same(a[0], w[0], !k) && same(a[1], w[1], !k) && same(a[2], w[2], !k) && same(a[3], w[3], !k);
     }
-    printf("typed: gpu %s read: %d of 16 right, its length %u\n", f->name, right, len);
+    printf("typed: gpu %s read%s: %d of 16 right, its length %u\n", f->name, !other ? "" : k == 1 ? " as uint" : " as int", right, len);
     ID3D11ShaderResourceView_Release(srv); ID3D11Buffer_Release(b);
   }
-  // ---- written ----
-  for (int i = 0; i < n; i++) {
-    const Format *f = &formats[i]; const int e = bits_of(f) / 8, k = kind_of(f) == 'f' ? 0 : kind_of(f) == 'u' ? 1 : 2;
-    if ((e < 4 && f->format != DXGI_FORMAT_R16_FLOAT) || e == 12 || f->swap) continue;   // (three components and B8G8R8A8: no such UAV in Direct3D 11)
+  // ---- written (the same) ----
+  for (int i = 0; i < 2 * n; i++) {
+    const Format *f = &formats[i % n]; const int e = bits_of(f) / 8, other = i >= n, k = kind_of(f) == 'f' ? 0 : (kind_of(f) == 'u') != other ? 1 : 2;
+    if (other && !k) continue;
+    if (e == 12 || f->swap) continue;   // (three components and B8G8R8A8: no such UAV in Direct3D 11)
     memset(data, 0xA5, SIZE); memcpy(want, data, SIZE);
     for (int j = 0; j < 10; j++) { u32 w[4]; written(kind_of(f), (u32)j, w); encode(f, w, want + (3 + j) * e); }
     ID3D11Buffer *b = buffer(D3D11_BIND_UNORDERED_ACCESS, 0, data); ID3D11UnorderedAccessView *v = uav(b, f->format, 3, 10, 0);
@@ -281,7 +336,7 @@ int main(void) {
     int right = 0, outside = 0;
     for (int j = 0; j < 10; j++) right += !memcmp(got + (3 + j) * e, want + (3 + j) * e, (size_t)e);
     for (int j = 0; j < SIZE; j++) if (j < 3 * e || j >= 13 * e) outside += got[j] != 0xA5;
-    printf("typed: gpu %s written: %d of 10 right, %d bytes changed outside the view\n", f->name, right, outside);
+    printf("typed: gpu %s written%s: %d of 10 right, %d bytes changed outside the view\n", f->name, !other ? "" : k == 1 ? " as uint" : " as int", right, outside);
     ID3D11UnorderedAccessView_Release(v); ID3D11Buffer_Release(b);
   }
   // ---- added to, then read as a UAV ----
@@ -293,6 +348,7 @@ int main(void) {
   run(read_uav, 0, raw, v); read_back(out, got); right = 0;
   for (u32 j = 0; j < 16; j++) { u32 a[4]; memcpy(a, got + 16 * j, 16); right += a[0] == (j < 8 ? (j + 5) * 7 + 1000 + j : 0) && !a[1] && !a[2] && a[3] == 1; }
   printf("typed: gpu R32_UINT read as a UAV: %d of 16 right\n", right);
+  rewritten(reads[1], out);
   drawn();
   printf("typed: done\n"); fflush(stdout);
   return 0;

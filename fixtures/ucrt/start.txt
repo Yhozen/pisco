@@ -1,5 +1,5 @@
 _dup2 of a stream's descriptor (3 or more): 0; _write to the copy 3; fclose 0; _write again 3, _close 0; then _write -1 (errno 9); _dup2 of a descriptor not open: -1 (errno 9); the file: "abcdef"
-freopen of stderr: stderr, its descriptor 2; _write(2) 10; the file: "by fprintf|by _write|"
+freopen of stderr: stderr, its descriptor 2; _write(2) 10; the file: "by fprintf|by _write|"
 _sprintf_p: "two one 3" (9); "[    42] 1.50" (13)
 _strlwr: "mixed case 123"
 swscanf: 2, VID 0x046d PID 0xc52b; 2, "Lara" (wide) "Croft" (narrow); %3c 1, "abc"; a literal that differs: 0
@@ -40,6 +40,10 @@ _lseeki64: 2 from the start 2 'c', 3 before the end 5 'f', 4 back 2 'c', past 4 
 _fseeki64: 3 before the end 0, _ftelli64 5, 'f', to 1 0 'b', past 4 GiB 0 5000000000, before the start -1
 _time64: the same both ways; _mktime64, the year 2100: right to a day, 1940: -1; _difftime64 4999999999 -4999999999
 strncpy_s, what fits: 80 "abcd", no room: 34 "", all of it: 0 "abc"
+strerror: 0 "No error" 2 "No such file or directory" 11 "Resource temporarily unavailable" 13 "Permission denied" 15 "Unknown error" 17 "File exists" 22 "Invalid argument" 34 "Result too large" 36 "Resource deadlock avoided" 41 "Directory not empty" 42 "Illegal byte sequence" 99 "Unknown error"
+strerror_s: 0 "No such file or directory"; into 8: 0 "No such"
+fprintf_s: text 7
+which is 18 characters
 _beginthread: a handle; the thread ran with its argument: yes
 set_terminate: none before, then the one it was given
 terminate(): the handler ran

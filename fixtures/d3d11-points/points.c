@@ -44,8 +44,8 @@ static const Case cases[] = {
   {"shader model 5's streams", FIVE, 0, 4, 0, 1, 0},
   {"4 vertices, by a deferred context", QUAD, DEFERRED, 4, 0, 2, 0},
   {"no geometry shader after them", NONE, 0, 4, 0, 2, 0},
+  {"two strips of a point, from point 1", TWICE, 0, 3, 1, 2, 0},
   // what PISCO leaves out, and says
-  {"left out: two strips of a point", TWICE, 0, 4, 0, 2, 0},
   {"left out: indexed", QUAD, INDEXED, 4, 0, 2, 0},
   {"left out: a list of triangles", QUAD, TRIANGLES, 6, 0, 2, 0},
 };

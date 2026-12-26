@@ -1,0 +1,172 @@
+{
+ "schema": 1,
+ "app": "hammerwatch",
+ "about": "From the start, at the game's own 800x600: the first start's question for a name (pisco, typed), the main menu, Single, Castle Hammerwatch with the paladin and the medium difficulty as they stand, then the first floor: right over the bridge, which breaks behind the player, four swings of the sword, on to the right, and the pause menu.",
+ "steps": [
+  {
+   "wait": 500
+  },
+  {
+   "shot": "name"
+  },
+  {
+   "key": "p"
+  },
+  {
+   "wait": 60
+  },
+  {
+   "key": "i"
+  },
+  {
+   "wait": 60
+  },
+  {
+   "key": "s"
+  },
+  {
+   "wait": 60
+  },
+  {
+   "key": "c"
+  },
+  {
+   "wait": 60
+  },
+  {
+   "key": "o"
+  },
+  {
+   "wait": 60
+  },
+  {
+   "move": [
+    0,
+    73
+   ]
+  },
+  {
+   "wait": 100
+  },
+  {
+   "click": "left"
+  },
+  {
+   "wait": 800
+  },
+  {
+   "shot": "menu"
+  },
+  {
+   "move": [
+    0,
+    -146
+   ]
+  },
+  {
+   "wait": 100
+  },
+  {
+   "click": "left"
+  },
+  {
+   "wait": 800
+  },
+  {
+   "shot": "single"
+  },
+  {
+   "move": [
+    -55,
+    5
+   ]
+  },
+  {
+   "wait": 100
+  },
+  {
+   "click": "left"
+  },
+  {
+   "wait": 4000
+  },
+  {
+   "shot": "prison"
+  },
+  {
+   "key": "d",
+   "down": true
+  },
+  {
+   "wait": 6000
+  },
+  {
+   "key": "d",
+   "down": false
+  },
+  {
+   "shot": "bridge"
+  },
+  {
+   "key": "s",
+   "down": true
+  },
+  {
+   "wait": 300
+  },
+  {
+   "key": "s",
+   "down": false
+  },
+  {
+   "click": "left"
+  },
+  {
+   "wait": 400
+  },
+  {
+   "click": "left"
+  },
+  {
+   "wait": 400
+  },
+  {
+   "click": "left"
+  },
+  {
+   "wait": 400
+  },
+  {
+   "click": "left"
+  },
+  {
+   "wait": 400
+  },
+  {
+   "shot": "swing"
+  },
+  {
+   "key": "d",
+   "down": true
+  },
+  {
+   "wait": 5000
+  },
+  {
+   "key": "d",
+   "down": false
+  },
+  {
+   "shot": "walk"
+  },
+  {
+   "key": "Escape"
+  },
+  {
+   "wait": 600
+  },
+  {
+   "shot": "pause"
+  }
+ ]
+}

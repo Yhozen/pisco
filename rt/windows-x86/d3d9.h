@@ -154,6 +154,14 @@ void d3d9_destroy(Object9 *o);            // d3d9_resources.c and d3d9_statebloc
 void d3d9_stateblock_destroy(StateBlock9 *b);
 Declaration9 *d3d9_fvf_declaration(Device9 *d, u32 fvf);   // the vertex layout an FVF code stands for
 Surface9 *d3d9_surface_new(Device9 *d, Object9 *container, u32 level, u32 width, u32 height, u32 format, u32 usage, u32 pool, u32 multisample, u32 quality);
+Texture9 *d3d9_texture_new(Device9 *d, u32 width, u32 height, u32 levels, u32 usage, u32 format, u32 pool);
+// d3d9.c: what DirectDraw and Direct3D 6 (directdraw.c, direct3d6.c) make without the app's Direct3D 9 calls
+Object9 *d3d9_direct3d(void);
+Device9 *d3d9_device_new(Object9 *d3d, u32 type, u32 focus_window, u32 flags, const Present9 *pp);
+void d3d9_present(Device9 *d, Surface9 *s, u32 blanks);
+// draws from memory (d3d9_state.c)
+void d3d9_draw_up(Device9 *d, u32 type, u32 primitives, const void *vertices, u32 stride);
+void d3d9_draw_indexed_up(Device9 *d, u32 type, u32 count, u32 primitives, const void *indices, u32 format, const void *vertices, u32 stride);
 // state (d3d9_state.c, d3d9_stateblock.c)
 void d3d9_state_init(Device9 *d);         // a new device's state, from the oracle's
 void d3d9_state_free(State9 *s, int unhold);
@@ -171,7 +179,8 @@ void d3d9_gpu_clear(Device9 *d, u32 flags, u32 color, float z, u32 stencil);   /
 void d3d9_gpu_draw(Device9 *d, u32 type, s32 base, u32 first, u32 primitives, int indexed);
 int d3d9_gpu_stretch(Surface9 *src, const Rect9 *from, Surface9 *dst, const Rect9 *to, int linear);   // StretchRect; 0: not a pair it draws
 void d3d9_gpu_reset(void);                         // after Reset: the device's surfaces are new
-void d3d9_gpu_present(Device9 *d, u32 period);     // the back buffer goes to the screen; `period`: the microseconds a frame of a present that waits for the display takes (0: it does not wait)
+void d3d9_gpu_present(Device9 *d, Surface9 *s, u32 period);   // a target goes to the screen; `period`: the microseconds a frame of a present that waits for the display takes (0: it does not wait)
+void d3d9_gpu_write(Surface9 *s, const Rect9 *r);  // a rectangle of a target's `bits` goes to the GPU, after what was drawn
 void d3d9_gpu_buffer_locked(Buffer9 *b, u32 offset, u32 size, u32 flags);   // a lock for writing: what it may change
 void d3d9_gpu_release(Object9 *o);                 // the object is going: so is what it has on the GPU
 int d3d9_gpu_read(Surface9 *s, u8 *dst, u32 pitch);   // a render target's pixels from the GPU into `dst` (0: it has none there)

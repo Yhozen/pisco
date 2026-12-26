@@ -34,32 +34,75 @@ typed: gpu R32G32B32A32_SINT read: 16 of 16 right, its length 10
 typed: gpu R16G16_SINT read: 16 of 16 right, its length 10
 typed: gpu R8_SINT read: 16 of 16 right, its length 10
 typed: gpu R8G8B8A8_SINT read: 16 of 16 right, its length 10
+typed: gpu R32_UINT read as int: 16 of 16 right, its length 10
+typed: gpu R32G32_UINT read as int: 16 of 16 right, its length 10
+typed: gpu R32G32B32_UINT read as int: 16 of 16 right, its length 10
+typed: gpu R32G32B32A32_UINT read as int: 16 of 16 right, its length 10
+typed: gpu R16_UINT read as int: 16 of 16 right, its length 10
+typed: gpu R16G16_UINT read as int: 16 of 16 right, its length 10
+typed: gpu R16G16B16A16_UINT read as int: 16 of 16 right, its length 10
+typed: gpu R8_UINT read as int: 16 of 16 right, its length 10
+typed: gpu R8G8B8A8_UINT read as int: 16 of 16 right, its length 10
+typed: gpu R10G10B10A2_UINT read as int: 16 of 16 right, its length 10
+typed: gpu R32_SINT read as uint: 16 of 16 right, its length 10
+typed: gpu R32G32B32A32_SINT read as uint: 16 of 16 right, its length 10
+typed: gpu R16G16_SINT read as uint: 16 of 16 right, its length 10
+typed: gpu R8_SINT read as uint: 16 of 16 right, its length 10
+typed: gpu R8G8B8A8_SINT read as uint: 16 of 16 right, its length 10
 typed: gpu R32_FLOAT written: 10 of 10 right, 0 bytes changed outside the view
 typed: gpu R32G32_FLOAT written: 10 of 10 right, 0 bytes changed outside the view
 typed: gpu R32G32B32A32_FLOAT written: 10 of 10 right, 0 bytes changed outside the view
-typed: gpu R16_FLOAT written: 0 of 10 right, 0 bytes changed outside the view
+typed: gpu R16_FLOAT written: 10 of 10 right, 0 bytes changed outside the view
 typed: gpu R16G16_FLOAT written: 10 of 10 right, 0 bytes changed outside the view
 typed: gpu R16G16B16A16_FLOAT written: 10 of 10 right, 0 bytes changed outside the view
 typed: gpu R11G11B10_FLOAT written: 10 of 10 right, 0 bytes changed outside the view
+typed: gpu R8_UNORM written: 10 of 10 right, 0 bytes changed outside the view
+typed: gpu R8G8_UNORM written: 10 of 10 right, 0 bytes changed outside the view
 typed: gpu R8G8B8A8_UNORM written: 10 of 10 right, 0 bytes changed outside the view
+typed: gpu R16_UNORM written: 10 of 10 right, 0 bytes changed outside the view
 typed: gpu R16G16_UNORM written: 10 of 10 right, 0 bytes changed outside the view
 typed: gpu R16G16B16A16_UNORM written: 10 of 10 right, 0 bytes changed outside the view
 typed: gpu R10G10B10A2_UNORM written: 10 of 10 right, 0 bytes changed outside the view
+typed: gpu R8_SNORM written: 10 of 10 right, 0 bytes changed outside the view
 typed: gpu R8G8B8A8_SNORM written: 10 of 10 right, 0 bytes changed outside the view
 typed: gpu R16G16_SNORM written: 10 of 10 right, 0 bytes changed outside the view
 typed: gpu R16G16B16A16_SNORM written: 10 of 10 right, 0 bytes changed outside the view
 typed: gpu R32_UINT written: 10 of 10 right, 0 bytes changed outside the view
 typed: gpu R32G32_UINT written: 10 of 10 right, 0 bytes changed outside the view
 typed: gpu R32G32B32A32_UINT written: 10 of 10 right, 0 bytes changed outside the view
+typed: gpu R16_UINT written: 10 of 10 right, 0 bytes changed outside the view
 typed: gpu R16G16_UINT written: 10 of 10 right, 0 bytes changed outside the view
 typed: gpu R16G16B16A16_UINT written: 10 of 10 right, 0 bytes changed outside the view
+typed: gpu R8_UINT written: 10 of 10 right, 0 bytes changed outside the view
 typed: gpu R8G8B8A8_UINT written: 10 of 10 right, 0 bytes changed outside the view
 typed: gpu R10G10B10A2_UINT written: 10 of 10 right, 0 bytes changed outside the view
 typed: gpu R32_SINT written: 10 of 10 right, 0 bytes changed outside the view
 typed: gpu R32G32B32A32_SINT written: 10 of 10 right, 0 bytes changed outside the view
 typed: gpu R16G16_SINT written: 10 of 10 right, 0 bytes changed outside the view
+typed: gpu R8_SINT written: 10 of 10 right, 0 bytes changed outside the view
 typed: gpu R8G8B8A8_SINT written: 10 of 10 right, 0 bytes changed outside the view
+typed: gpu R32_UINT written as int: 10 of 10 right, 0 bytes changed outside the view
+typed: gpu R32G32_UINT written as int: 10 of 10 right, 0 bytes changed outside the view
+typed: gpu R32G32B32A32_UINT written as int: 10 of 10 right, 0 bytes changed outside the view
+typed: gpu R16_UINT written as int: 10 of 10 right, 0 bytes changed outside the view
+typed: gpu R16G16_UINT written as int: 10 of 10 right, 0 bytes changed outside the view
+typed: gpu R16G16B16A16_UINT written as int: 10 of 10 right, 0 bytes changed outside the view
+typed: gpu R8_UINT written as int: 10 of 10 right, 0 bytes changed outside the view
+typed: gpu R8G8B8A8_UINT written as int: 10 of 10 right, 0 bytes changed outside the view
+typed: gpu R10G10B10A2_UINT written as int: 10 of 10 right, 0 bytes changed outside the view
+typed: gpu R32_SINT written as uint: 10 of 10 right, 0 bytes changed outside the view
+typed: gpu R32G32B32A32_SINT written as uint: 10 of 10 right, 0 bytes changed outside the view
+typed: gpu R16G16_SINT written as uint: 10 of 10 right, 0 bytes changed outside the view
+typed: gpu R8_SINT written as uint: 10 of 10 right, 0 bytes changed outside the view
+typed: gpu R8G8B8A8_SINT written as uint: 10 of 10 right, 0 bytes changed outside the view
 typed: gpu R32_UINT added to: 1024 of 1024 words right
 typed: gpu R32_UINT read as a UAV: 16 of 16 right
+typed: gpu R32G32B32_UINT of a dynamic buffer, write 1: 16 of 16 right, its first word 10009
+typed: gpu R32G32B32_UINT of a dynamic buffer, write 2: 16 of 16 right, its first word 20009
+typed: gpu R32G32B32_UINT of a dynamic buffer, write 3: 16 of 16 right, its first word 30009
+typed: gpu R32G32B32_UINT of a default buffer, write 1: 16 of 16 right, its first word 10009
+typed: gpu R32G32B32_UINT of a default buffer, write 2: 16 of 16 right, its first word 20009
+typed: gpu R32G32B32_UINT of a default buffer, write 3: 16 of 16 right, its first word 30009
 typed: gpu a draw, t0 of another format in each stage: 16 of 16 pixels right
+typed: gpu 16 draws whose views begin at 16 places: 16 of 16 pixels right
 typed: done
