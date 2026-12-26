@@ -12,6 +12,10 @@
 #         with several layers in one pass where draws add to them: 80 times the same draws, each time the same bits.
 #         Then `layers.exe bench` twice, one draw a frame into 8 layers: 8 rectangles go into several layers a pass, 600,
 #         which could cover the layers many times, into a layer a pass.
+#         Then `layers.exe faces` (faces.c), depth alone into the layers of cubes and arrays, 40 frames: a pass a layer
+#         first, then over a strip of the layers in one pass. All the lines of expected-faces.txt: every later frame has
+#         the first one's depths; and the page's log says of each case what that file says: over a strip, or why not.
+#         Again from the first one's record; and without clip distances (the page's without=): the same, no strip.
 # D3D11LAYERS_PARTS=node,chrome chooses the parts (default both). A run where no part ran is a FAIL.
 # Environment: MINGW (see build.sh), JOBS (compiles, default 2), CHROME, GPU.
 set -uo pipefail
@@ -28,6 +32,9 @@ app=$d/app/app.wasm
 if [ ! -f $app ] || [ ! $app -nt $d/layers.exe ] || [ -n "$(find rt bases/windows-x64 tools/build-app.sh target/release/lifter -newer $app -print 2>/dev/null | head -1)" ]; then
   env JOBS=${JOBS:-2} BASE=windows-x64 tools/build-app.sh $d/layers.exe $d/app > $d/build.log 2>&1 || { tail -5 $d/build.log; echo "layers.exe did not lift or compile ($d/build.log)"; echo FAIL; exit 1; }
 fi
+# lines of a run of `faces`, its log against what expected-faces.txt says of each case: what is said otherwise, or nothing
+faces=fixtures/d3d11-layers/expected-faces.txt
+said() { diff <(sed -n 's/^gpu: \(depth alone into .*\)/\1/p' "$1" | tr -d '\r' | sort -u) <(sed -n -e '/nothing said$/d' -e 's/^layers: .*: \(depth alone into .*\)/\1/p' $faces | sort -u) | grep '^[<>]' | head -3; }
 lines() { grep '^layers: ' "$1" | tr -d '\r'; }
 # (WebGPU says of a query only whether samples passed, and Chrome on a GPU of Apple's gives no more: with GPU=host the count is not compared)
 counted() { if [ "${GPU:-}" = host ]; then sed 's/\(samples that passed: \)[1-9][0-9]*$/\1some/'; else cat; fi; }
@@ -70,6 +77,22 @@ if has chrome; then
       elif [ $each = 8 ] && ! grep -q '([1-9][0-9]* of several layers each)' <<< "$l"; then result chrome "one draw" FAIL "of 8 rectangles, no pass of several layers: $l"
       elif [ $each = 600 ] && ! grep -q 'in 960 passes$' <<< "$l"; then result chrome "one draw" FAIL "of 600 rectangles, not a layer a pass (120 frames of 8): $l"
       else result chrome "one draw" PASS "of $each rectangles: $l"; fi
+    done
+    rm -rf "$d/profile"
+    for n in 1 2 without; do
+      o=$d/faces-$n.txt; page=; [ $n = without ] && page=without=clip-distances
+      CHROME="$chrome" CHROME_PROFILE=$d/profile PORT=${PORT:-8674} PAGE=$page PIPELINES=$d/faces-pipelines-$n.txt SW_STRICT=1 SW_CLOCK=16667 TIMEOUT=240 timeout 300 node tools/run-chrome.mjs $app $d/layers.exe faces > $o 2>&1; rc=$?
+      bad=$(grep -e '^gpu: WebGPU error' -e 'no translation' -e '^gpu: pipeline ' -e '^gpu: over a strip' -e '^page exception' $o | head -1 | cut -c1-200); l=$(sed -n 's/^gpu layers: //p' $o)
+      [ $n = without ] || bad=$bad$(grep -m1 '[1-9][0-9]* failed' $o | cut -c1-200)   # (without: the record's pipelines for a strip are none of this device's)
+      if [ $rc != 0 ] || [ -n "$bad" ]; then result chrome "faces $n" FAIL "exit $rc: $o${bad:+: $bad}"
+      # (a shader's own clip distances do nothing there: more of those two cases' triangles is drawn)
+      elif own=$([ $n = without ] && echo 'gpu .* clip distances:' || echo '^$'); ! cmp -s <(lines $o | grep -v "$own") <(grep -v "$own" $faces); then result chrome "faces $n" FAIL "prints otherwise than $faces: $o"; diff <(lines $o | grep -v "$own") <(grep -v "$own" $faces) | head -6
+      elif [ $n = without ]; then
+        if grep -q 'over a strip' <<< "$l" || ! grep -q '^gpu: depth alone into .*: the device has no clip-distances' $o; then result chrome "faces $n" FAIL "without clip distances: $l: $o"
+        else result chrome "faces $n" PASS "without clip distances a pass a layer, the same depths: $l"; fi
+      elif [ -n "$(said $o)" ]; then result chrome "faces $n" FAIL "the log says otherwise than $faces: $o"; said $o
+      elif [ $n = 2 ] && { ! grep -q '|t"' $d/faces-pipelines-1.txt || ! grep -q '|t=' $d/faces-pipelines-1.txt || ! grep -q 'warm-up: [1-9][0-9]* of' $o; }; then result chrome "faces $n" FAIL "no pipelines for a strip in the record: $o"
+      else result chrome "faces $n" PASS "$l; every depth as in a pass a layer"; fi
     done
     ran=1
   fi
