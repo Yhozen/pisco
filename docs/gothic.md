@@ -174,6 +174,15 @@ build had other changes too, to the page as well; the game was not measured with
 the background, which fell on both ways alike. About 22 ms of each frame are slept. The frame
 rate is the same within the spread of the laps: the graphics card is the limit.
 
+A lamp or a fire throws its shadows into a cube of six faces, 512 pixels each, which the game draws with one draw a mesh. Since
+2026-12-25 they are drawn in one pass and not in six ([spec](spec/shaders.md#a-layer-of-the-target)). In the first
+conversation, at 1280x720 and medium settings on an M1, in one run that switched between the two ways, twice each:
+
+| | frames a second | the GPU's time a frame |
+|---|---|---|
+| a pass a face | 12.6 and 12.7 | 70 ms |
+| one pass over a strip | 16.1 and 16.6 | 53 ms |
+
 The game does its benchmark again at each start until its settings file says `IsInstallationInitialized=True`. Whether the
 game sets that by itself after a normal first start was not seen yet.
 
