@@ -19,6 +19,9 @@ void rt_gpu_kick(void);
 void rt_gpu_rec_words(u32 op, const u32 *w, u32 n);
 // GPU_R_PRESENT, then waits while more than two frames are in flight
 void rt_gpu_present(u32 resource, u64 token, u32 interval);
+// ... of an app that waits for the display: a frame every `period` microseconds (0: it does not). The caller then
+// waits, rt_clock_frame_wait
+void rt_gpu_present_every(u32 resource, u64 token, u32 interval, u32 period);
 // returns once the back end has consumed every record and written what they ask of guest memory (nothing if the ring was never opened)
 void rt_gpu_drain(void);
 // the same for what is in the ring now, when the process ends: it gives up after 10 s where no back end has begun (a page

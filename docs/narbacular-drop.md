@@ -512,7 +512,8 @@ virtual clock, at exactly 1/60 s a frame.
 
 **The fix** is the recipe's: `run.display = "640x480@60"` says the screen's refresh, and `[quirks] vsync = "forced"`
 makes every `Present` wait for it, as a driver's "vertical sync: force on" did (DXVK's game profiles do the same with
-`d3d9.presentInterval`). `rt_clock_vblank_wait` (`rt/clock.c`) waits on a 60 Hz grid of the host's clock; on the
+`d3d9.presentInterval`). `rt_clock_frame_wait` (`rt/clock.c`) waits on a 60 Hz grid of the host's clock, in a page for
+its display's refreshes; on the
 virtual clock it waits for nothing, so the sessions are as they were. `tests/run.sh ndplay` checks it on the host's
 clock: 10 s more must be about 600 frames more (604 here).
 With the fix, the same timer object read in Node on the host's clock: from frame 500 to frame 1,000, 8.44 s of

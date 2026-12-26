@@ -368,8 +368,9 @@ static u32 present_blanks(const Device9 *d) {
 // The end of a frame: a target goes to the screen, `blanks` of the display's vertical blanks after the last
 void d3d9_present(Device9 *d, Surface9 *s, u32 blanks) {
   d->frames++;
-  d3d9_gpu_present(d, s);
-  rt_clock_vblank_wait(rt_display_hz, blanks);
+  static u64 last; u32 period = rt_clock_frame_period(1000000 * blanks / (u32)rt_display_hz);
+  d3d9_gpu_present(d, s, period);
+  rt_clock_frame_wait(&last, period);
   if (frame_log) frame_stats(d->frames);
   rt_clock_advance_frame();
   session_frame(d->frames);

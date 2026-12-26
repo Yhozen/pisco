@@ -261,7 +261,7 @@ pub fn recipe_c(recipe: Option<&Value>, from: Option<&str>) -> R<String> {
     };
     c.push_str(&format!("const int rt_heap_fill = {fill};\n"));
     // run.display's refresh (`<width>x<height>@<hz>`, 60 when it is not said: pisco has checked the form) and [quirks]
-    // vsync = "forced": every present waits for the display's next vertical blank (rt/clock.c rt_clock_vblank_wait)
+    // vsync = "forced": every present waits for the display's next vertical blank (rt/clock.c rt_clock_frame_wait)
     let display = r["run"]["display"].as_str().unwrap_or("");
     let hz: i64 = match display.split('@').nth(1) { Some(h) => h.trim().parse().map_err(|_| format!("pisco gen recipe: run.display {display:?}: its refresh is not a number"))?, None => 60 };
     // run.display's size: the display's largest mode (0 x 0 when the recipe names no display)

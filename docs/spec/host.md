@@ -179,6 +179,11 @@ written as a query's count is, by `GPU_H_SETTLED`. A timestamp with no work sinc
 later one. Without the bit, and on a virtual clock (`SW_CLOCK`), the runtime sends none, and a Direct3D 11 timestamp is
 the CPU's time.
 
+A host that shows the frames on a display and sees its refreshes says so in `GPU_H_REFRESH_US` (what one takes) and
+`GPU_H_REFRESH_AT` (when the last one was, on the clock of `host_now_us`), and a present that waits for the display ends its
+wait at one. While the first is 0, as with a host that does not know the words, the wait is by the clock. A present's
+record has a fifth word, the microseconds its frame takes, 0 when it does not wait: a record of four words is read as 0.
+
 The ids in the GPU ring's records (resources, root signatures, pipeline states) are given by the front end that makes
 them, and say which one it is: Direct3D 12's and Direct3D 9's begin at 1, Direct3D 11's at `GPU_ID_D3D11` (0x40000000),
 Vulkan's at `GPU_ID_VULKAN` (0x60000000). A host may go by that, and the page does: a pipeline state in Direct3D 11's range,

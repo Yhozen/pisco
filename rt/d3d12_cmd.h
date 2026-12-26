@@ -47,6 +47,17 @@
 #define GPU_FEATURE_BC 1
 // GPU_L_TIMESTAMP writes the GPU's own time (WebGPU's timestamp-query)
 #define GPU_FEATURE_TIMESTAMP 2
+// The display's refreshes, from a back end that shows the frames on one and sees them (a page: web/gpu/refresh.js):
+// what one takes, in microseconds (0: none are seen), and when the last one was, on the runtime's clock
+// (host_now_us, its low 32 bits). A present that waits for the display ends its wait at one (rt/clock.c)
+#define GPU_H_REFRESH_US 11
+#define GPU_H_REFRESH_AT 12
+// how many presents the front end has written: a back end that holds one for the display draws it at once when
+// another is there already
+#define GPU_H_MADE 13
+// (The records begin after the header, at GPU_H_WORDS, on both sides: 14 and 15 are free, and a word more than that
+// moves the records for every module and page built before. Each word has a place of its own: tests/refresh.mjs reads
+// this list.)
 #define GPU_H_WORDS 16
 
 // The ids in the records (resources, root signatures, pipeline states) are the front end's that makes them, each front
@@ -130,7 +141,9 @@
 #define GPU_R_SIGNAL 6
 // fence guest address lo, value lo, value hi, fence address hi: later records wait for it
 #define GPU_R_WAIT 7
-// resource id, frame token lo, token hi, sync interval
+// resource id, frame token lo, token hi, sync interval, period: the microseconds a frame of a present that waits for
+// the display takes (0, or a record of 4 words: it does not wait). A back end that sees the display's refreshes gives
+// each such frame one of its own
 #define GPU_R_PRESENT 8
 // a mark for traces: bytes of text follow. "shot <name>": the page saves the frame presented last under that name
 #define GPU_R_MARK 9

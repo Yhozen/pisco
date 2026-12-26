@@ -9,7 +9,8 @@
 // (web/gpu/backend.js, on this thread), the speakers (an AudioWorklet playing the app's mixer ring), and the
 // gamepad and the keys held (written into the app's input block) and, for a Windows app (desktop or console), the
 // keyboard and the mouse under Pointer Lock (events into its input ring).
-// Options: &pace=off (no frame clock), &hash=1 (log a hash of every presented frame),
+// Options: &pace=off (no frame clock; &pace=clock: a present that waits for the display waits by the clock, not for
+//          this display's refreshes), &hash=1 (log a hash of every presented frame),
 //          &capture=1 (send presented frames and the audio to the server, which records them: tools/serve.mjs),
 //          &SW_<NAME>=<value>: the runtime's settings, as the Node host takes them from the environment. For
 //          Windows desktop apps: SW_CLOCK=16667 (a virtual clock: that many microseconds a presented frame) and
@@ -570,7 +571,7 @@ function heard(m) {
     drawn = true;
     if (q.get('SW_GPU_CAPTURE')) gpuCapture = startGpuCapture();
     startBackend({ memory, ring: m.gpu, wide, device, canvas, dir, log, capture: gpuCapture, passProbe: q.get('passprobe'), floatScan: q.get('floatscan'), onFrame: capture || hashFrames || probe !== null ? onFrame : null, keepAll: hashFrames || probe !== null, onShot,
-      scale: q.get('scale') || 1, aniso: q.get('aniso') || 0, displaySize: (q.get('present') || (+q.get('scale') > 1 ? 'display' : 'frame')) === 'display' ? displaySize : null, before: q.get('SW_GPU_DRAWS') === 'before',
+      scale: q.get('scale') || 1, aniso: q.get('aniso') || 0, paced: q.get('pace') !== 'clock', displaySize: (q.get('present') || (+q.get('scale') > 1 ? 'display' : 'frame')) === 'display' ? displaySize : null, before: q.get('SW_GPU_DRAWS') === 'before',
       pipelines: q.get('pipelines') || imagePipelines || 'wait', records: pipelinesText.then((t) => [t]), warm: q.get('warmup') !== '0', foresight: q.get('foresight') !== '0', savePipelines: q.get('warmup') === '0' ? null : savePipelines, shaderStore,
       verify: !!q.get('SW_GPU_VERIFY') && q.get('SW_GPU_VERIFY') !== '0', fetchFile, onPresent: (f) => { const size = `${f.width}x${f.height}`; if (canvas.dataset.frame !== size) canvas.dataset.frame = size; screenSize(f.width, f.height); firstFrame({}); } }).then((s) => {
       window.swGpu = s; window.swPipelines = s.pipelineRecord;
@@ -599,6 +600,9 @@ function heard(m) {
     if (window.swGpu?.pipes?.made || window.swGpu?.pipes?.warm.records) console.log(`gpu pipelines: ${statsLine(window.swGpu.pipes)}; frames: the longest gap ${Math.round(window.swGpu.frameGaps.longest)} ms, ${window.swGpu.frameGaps.over50} over 50 ms`);
     // an app drawn through the explicit records (Direct3D 9): what the back end made of them, in one line
     if (window.swGpu?.explicit?.draws) console.log(`gpu explicit records: ${JSON.stringify(window.swGpu.explicit)}, ${window.swGpu.presents} presents, ${window.swGpu.errors.count} WebGPU errors`);
+    // the display's refreshes, and how evenly the frames came to them: from one that showed a new frame to the next (web/gpu/backend.js)
+    { const rf = window.swGpu?.refreshes;
+      if (rf?.shown) console.log(`gpu refreshes: ${rf.seen}${rf.us ? `, one every ${(rf.us / 1000).toFixed(2)} ms` : ''}; ${rf.shown} frames shown after ${rf.gaps.map((n, i) => n ? `${i + 1}${i === rf.gaps.length - 1 ? '+' : ''}: ${n}` : '').filter(Boolean).join(', ')} refreshes; ${rf.unseen} never shown; ${rf.held} held for a later refresh`); }
     // what was sent to the GPU, a frame (web/gpu/sent.js)
     if (window.swGpu?.sent?.frames) console.log(window.swGpu.sentLine());
     if (window.swGpu?.queriesLine?.()) console.log(window.swGpu.queriesLine());

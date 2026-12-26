@@ -594,7 +594,7 @@ IMP(ddraw, IDirectDraw4_GetGDISurface) { STAT(ddraw_GetGDISurface); if (!ARG(1))
 IMP(ddraw, IDirectDraw4_GetMonitorFrequency) { if (!ARG(1)) { RET(DDERR_INVALIDPARAMS); return; } M32(ARG(1)) = 60; RET(DD_OK); }
 IMP(ddraw, IDirectDraw4_GetScanLine) { if (!ARG(1)) { RET(DDERR_INVALIDPARAMS); return; } M32(ARG(1)) = DD->height; RET(DD_OK); }   // (past the last line: in the blank)
 IMP(ddraw, IDirectDraw4_GetVerticalBlankStatus) { STAT(ddraw_GetVerticalBlankStatus); static u32 in; if (!ARG(1)) { RET(DDERR_INVALIDPARAMS); return; } M32(ARG(1)) = in ^= 1; RET(DD_OK); }   // in it, then not: a loop that waits for either ends
-IMP(ddraw, IDirectDraw4_WaitForVerticalBlank) { STAT(ddraw_WaitForVerticalBlank); dd_flush(); rt_clock_vblank_wait(rt_display_hz, 1); RET(DD_OK); }
+IMP(ddraw, IDirectDraw4_WaitForVerticalBlank) { STAT(ddraw_WaitForVerticalBlank); dd_flush(); static u64 last; rt_clock_frame_wait(&last, 1000000 / (u32)rt_display_hz); RET(DD_OK); }
 
 // ---- the display ----
 static void set_mode(Cpu *c, DirectDraw *d, u32 w, u32 h, u32 bits) {

@@ -18,7 +18,6 @@
 #define HAS_D3D12 (GUEST_BITS == 64)
 #if HAS_D3D12
 #include "../gdk/d3d12.h"
-#define pace_off d3d12_pace_off
 #else
 #include <time.h>
 #define S_OK 0
@@ -26,7 +25,6 @@
 #define E_NOTIMPL 0x80004001u
 #define E_INVALIDARG 0x80070057u
 #define rec_words rt_gpu_rec_words
-static int pace_off(void) { static int off = -1; if (off < 0) { const char *e = getenv("SW_PACE"); off = e && !strcmp(e, "off"); } return off; }   // SW_PACE=off, as rt/gdk/d3d12.c reads it
 #endif
 #define E_POINTER 0x80004003u
 #define DXGI_ERROR_NOT_FOUND 0x887A0002u
@@ -224,22 +222,20 @@ void rt_session_shot(const char *name, u32 frame) { session_shot(name, frame); }
 // the page's input, the session's steps, and the frame's time. DXGI's Present and Vulkan's vkQueuePresentKHR
 // (rt/windows-x64/vulkan_wsi.c) both end here.
 void rt_desktop_present(u32 resource, u64 frame, u32 interval) {
-  rt_gpu_present(resource, frame, interval);
+  // (what a present with an interval waits for: that many frames of 60 Hz. Nothing on a virtual clock, nor with SW_PACE=off)
+  u32 period = rt_clock_frame_period(16667 * (interval > 4 ? 4 : interval));
+  rt_gpu_present_every(resource, frame, interval, period);
   static s64 exit_after = -1; if (exit_after < 0) { const char *e = getenv("SW_EXIT_FRAMES"); exit_after = e ? atoll(e) : 0; }
-  if (exit_after && frame >= (u64)exit_after) { rt_log("exit after %llu frames (SW_EXIT_FRAMES)", (unsigned long long)frame); rt_exit_process(0); }
+  // (the back end has come to this present first: a page holds one that waits for the display until its refresh, and
+  // the frame's read-back, a hash or a capture, begins only then)
+  if (exit_after && frame >= (u64)exit_after) { rt_log("exit after %llu frames (SW_EXIT_FRAMES)", (unsigned long long)frame); rt_gpu_drain(); rt_exit_process(0); }
   // a desktop app's session plays on (rt/input.c); on a virtual clock (SW_CLOCK) a frame is its time, nothing waits
   input_poll();
   session_frame((u32)frame);
   if (rt_clock_virtual()) { rt_clock_advance_frame(); return; }
-  if (interval && !pace_off()) {
-    static u64 next; u64 now = (u64)host_now_us(), period = 16667ull * (interval > 4 ? 4 : interval);
-    // (a frame that comes later than its time is shown at once: the wait is only what is left of the period. An app
-    // slower than the display, Testing Chambers at 58 ms a frame, used to wait a whole period more after every frame)
-    if (!next) next = now;
-    next += period;
-    if (next > now) { struct timespec ts = {(time_t)((next - now) / 1000000), (long)((next - now) % 1000000) * 1000}; nanosleep(&ts, 0); }
-    else next = now;
-  }
+  // (only what is left of the period: an app slower than the display, Testing Chambers at 58 ms a frame, used to wait
+  // a whole period more after every frame)
+  static u64 last; rt_clock_frame_wait(&last, period);
   rt_clock_advance_frame();   // (a clock held by the recipe's [quirks] longest_frame: the frame ends here)
 }
 IMP(dxgi, SwapChain_Present) {
@@ -347,7 +343,7 @@ IMP(dxgi, Output_FindClosestMatchingMode) {
   for (u32 i = 0; i < MODES; i++) if (offered[i][0] == w && offered[i][1] == h) best = i;
   put_mode(out, best, format); RET(S_OK);
 }
-IMP(dxgi, Output_WaitForVBlank) { rt_clock_vblank_wait((u32)rt_display_hz, 1); RET(S_OK); }
+IMP(dxgi, Output_WaitForVBlank) { static u64 last; rt_clock_frame_wait(&last, 1000000 / (u32)rt_display_hz); RET(S_OK); }
 IMP(dxgi, Output_TakeOwnership) { RET(S_OK); }
 IMP(dxgi, Output_ReleaseOwnership) {}
 // gamma: the page shows the frame as it is. The capabilities say a ramp of 1025 points without scale and offset; a

@@ -7,6 +7,11 @@ u32 *rt_gpu_ring;  // header words, then the records
 static u8 *ring_data;
 static pthread_mutex_t ring_lock = PTHREAD_MUTEX_INITIALIZER;
 #define ring rt_gpu_ring
+// the display's refreshes, as the back end last wrote them (rt/clock.c rt_clock_frame_wait)
+static int display(u32 *refresh, u32 *at) {
+  *refresh = __atomic_load_n(&ring[GPU_H_REFRESH_US], __ATOMIC_ACQUIRE); *at = __atomic_load_n(&ring[GPU_H_REFRESH_AT], __ATOMIC_ACQUIRE);
+  return *refresh != 0;
+}
 void rt_gpu_open(void) {
   if (__atomic_load_n(&ring, __ATOMIC_ACQUIRE)) return;
   pthread_mutex_lock(&ring_lock);   // (two threads may each bring their first record at once: one ring)
@@ -16,7 +21,7 @@ void rt_gpu_open(void) {
     memset(r, 0, GPU_H_WORDS * 4);
     r[GPU_H_SIZE] = GPU_RING_BYTES;
     ring_data = (u8 *)(r + GPU_H_WORDS);
-    __atomic_store_n(&ring, r, __ATOMIC_RELEASE);
+    __atomic_store_n(&ring, r, __ATOMIC_RELEASE); rt_clock_display = display;
     host_gpu_open((uptr)r);
   }
   pthread_mutex_unlock(&ring_lock);
@@ -60,9 +65,10 @@ void rt_gpu_rec_end(void) {
 void rt_gpu_rec_words(u32 op, const u32 *w, u32 n) { u8 *p = rt_gpu_rec_begin(op, 4 * n); memcpy(p, w, 4 * n); rt_gpu_rec_end(); }
 
 static u32 presents;
-void rt_gpu_present(u32 resource, u64 token, u32 interval) { // D3D12's PresentX, DXGI's Present (rt/windows/dxgi_swapchain.c), Direct3D 9's Present
-  u32 w[4] = {resource, (u32)token, (u32)(token >> 32), interval}; rt_gpu_rec_words(GPU_R_PRESENT, w, 4);
-  presents++;
+void rt_gpu_present(u32 resource, u64 token, u32 interval) { rt_gpu_present_every(resource, token, interval, 0); }
+void rt_gpu_present_every(u32 resource, u64 token, u32 interval, u32 period) { // D3D12's PresentX, DXGI's Present (rt/windows/dxgi_swapchain.c), Direct3D 9's Present
+  u32 w[5] = {resource, (u32)token, (u32)(token >> 32), interval, period}; rt_gpu_rec_words(GPU_R_PRESENT, w, 5);
+  presents++; __atomic_store_n(&ring[GPU_H_MADE], presents, __ATOMIC_RELEASE);
   // three frames in flight at most (DXGI's default maximum frame latency): wait until the GPU has run the frame three
   // before this one. vkQuake: 2 frames, 653 frames a second; 3, with web/gpu/backend.js's EARLY 24, 746 (1 measured as
   // 2, and 3 with EARLY 8 slower: most of its fences then waited for the GPU)

@@ -47,7 +47,9 @@ export async function replay({ memory, ring: at, data, onWindow = async () => {}
       if (e.kind === KIND.BYTES) { bytes.push(e); continue; }
       if (e.op === GPU.R_WAIT) continue;
       if (bytes.length) { await drain(); g.refresh(); for (const b of bytes) g.u8.set(b.bytes, b.at); bytes = []; }
-      await put(e.op, e.body); written++;
+      // (a present that waited for the display: here it is shown at once, a replay takes the back end's own time)
+      let body = e.body; if (e.op === GPU.R_PRESENT && body.length >= 20) { body = new Uint8Array(body); body.fill(0, 16, 20); }   // (a copy: a Buffer's slice() is the same bytes)
+      await put(e.op, body); written++;
       if (e.op === GPU.R_PRESENT) { await drain(); presents++; await call('onPresent', () => onPresent(inWindow)); }
     }
     if (shot) await put(GPU.R_MARK, new TextEncoder().encode(`shot ${shot}\0`));
