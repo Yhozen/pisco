@@ -170,6 +170,7 @@ function run(d) {
   const host = {
     fault: (kind, a) => { const why = `${kinds[kind]}${kind === 5 ? '' : ` at 0x${BigInt.asUintN(64, a).toString(16)}`}`; bus.postMessage({ out: `pisco: ${why}\n` }); exit(120, why); },
     now_us: () => clock() * 1000,
+    clock_ticker: (word) => bus.postMessage({ ticker: { word: A(word), memory } }),   // the page starts web/clock-ticker.mjs on this memory
     read_file: (name, nlen, off, len, dst) => {
       const n = text(name, nlen), o = Number(off), l = Number(len), to = Number(dst);
       if (!files.has(n)) {

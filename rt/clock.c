@@ -76,6 +76,45 @@ u64 rt_clock_mono_us(void) { return rt_clock_held() ? held_us() : mono_us(); }
 // the microseconds that did not pass for the app so far
 u64 rt_clock_held_lost_us(void) { if (!rt_clock_held()) return 0; pthread_mutex_lock(&held_lock); u64 l = held_lost + held_over(mono_us()); pthread_mutex_unlock(&held_lock); return l; }
 
+// The host's clock, read cheaply (rt.h). Each read of host_now_us goes to the host's JavaScript, some 70 to 90 ns; an
+// engine reads it millions of times a second (Gothic 1 Remake's render thread: QueryPerformanceCounter, a fifth of its
+// time; its task threads: rdtsc in their wait loops). So after a thread's TICKER_READS reads within TICKER_SPAN µs the
+// host is asked, once, for a ticker (web/clock-ticker.mjs): a thread of its own that writes its clock to `tick` every
+// 100 µs or so, from then on read for a nanosecond. The word only goes forward (the ticker and the readers below raise
+// it, never lower it), so a read is never less than one made before on any thread, as Windows' clocks are; it is at
+// most a tick behind the host's. A thread that finds the word unchanged after TICK_STALE reads looks at the host's
+// clock itself, and moves the word on when it stood more than 2 ms: a ticker that stopped, or a host without one,
+// never stops the clock.
+#define TICKER_READS 4096
+#define TICKER_SPAN 20000
+#define TICK_STALE 65536
+static u64 tick __attribute__((aligned(8)));   // the host's clock in µs, written by its ticker; 0 while there is none
+static int ticker_asked;
+static __thread double burst_at; static __thread u32 burst_reads, same_reads; static __thread u64 same_word;
+static u64 tick_raise(u64 to) {   // the word to at least `to`; what it is now
+  u64 w = __atomic_load_n(&tick, __ATOMIC_RELAXED);
+  while (w < to && !__atomic_compare_exchange_n(&tick, &w, to, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+  return w < to ? to : w;
+}
+static __thread double host_last;   // what this thread read last: a read before the ticker's first word may be after it
+double rt_host_us(void) {
+  u64 w = __atomic_load_n(&tick, __ATOMIC_RELAXED);
+  if (w) {
+    if (w == same_word && ++same_reads >= TICK_STALE) {
+      same_reads = 0; double now = host_now_us();
+      if (now > (double)w + 2000) w = tick_raise((u64)now);
+    } else if (w != same_word) { same_word = w; same_reads = 0; }
+    double v = (double)w; if (v < host_last) v = host_last;
+    return host_last = v;
+  }
+  double now = host_now_us();
+  if (++burst_reads >= TICKER_READS) {
+    if (now - burst_at < TICKER_SPAN && !__atomic_exchange_n(&ticker_asked, 1, __ATOMIC_RELAXED)) host_clock_ticker((uptr)&tick);
+    burst_reads = 0; burst_at = now;
+  }
+  return host_last = now;
+}
+
 u64 rt_now_us(void) {
   if (rt_clock_virtual()) return 1104580800000000ull + __atomic_load_n(&clock_virtual, __ATOMIC_SEQ_CST);
   struct timespec t; clock_gettime(CLOCK_REALTIME, &t); u64 real = (u64)t.tv_sec * 1000000 + (u64)t.tv_nsec / 1000;
@@ -139,7 +178,7 @@ void rt_clock_advance_frame(void) {
 // What the system has been up for: it started a minute before the first time anyone asked. On the host's clock it is the
 // one that only goes forward, to the microsecond: the date, which it was read from before, moves by whole milliseconds
 // in a page and in Node, and a game that measures its frames by QueryPerformanceCounter saw them a millisecond off
-u64 rt_uptime_us(void) { static u64 boot; u64 now = rt_clock_virtual() || rt_clock_held() ? rt_now_us() : (u64)host_now_us(); if (!boot) boot = now - 60000000; return now - boot; }
+u64 rt_uptime_us(void) { static u64 boot; u64 now = rt_clock_virtual() || rt_clock_held() ? rt_now_us() : (u64)rt_host_us(); if (!boot) boot = now - 60000000; return now - boot; }
 // The date the system started at: the date less the time it has been up, taken once. The two are different clocks on
 // the host's (the date moves in whole milliseconds and can be set), so their difference moves: a file's time, which is
 // this date, was a second more or less from one call to the next

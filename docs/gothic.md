@@ -174,6 +174,14 @@ build had other changes too, to the page as well; the game was not measured with
 the background, which fell on both ways alike. About 22 ms of each frame are slept. The frame
 rate is the same within the spread of the laps: the graphics card is the limit.
 
+The engine reads its clock very often. In a Chrome trace of 24 seconds in the demo on an M1 (2026-12-25), the render thread
+was busy 96 % of the time and 4.6 s of it, 19 %, were in `QueryPerformanceCounter`; the task threads waited in loops of
+`rdtsc`, about 3 s each on two of them. Each read was a call out of WebAssembly into JavaScript (a sample profile of every
+thread, so its share of the time is the profile's, which adds to small calls). A thread that reads the clock that often
+now has the host write the clock into memory, and a read is a load there
+([changelog](../changelog/2026-12-26-1-the-clock-in-memory.md)): 15 ns in place of 90 in Node on x86. How that changes
+the frame rate on the M1 was not measured yet.
+
 The game does its benchmark again at each start until its settings file says `IsInstallationInitialized=True`. Whether the
 game sets that by itself after a normal first start was not seen yet.
 

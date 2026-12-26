@@ -553,6 +553,12 @@ addEventListener('message', (e) => {
 // What the app's workers say, each on its own port to this page: what one said first is read first, and nobody else gets
 // it. (It was a BroadcastChannel: every other worker got each message too, a stored file's bytes with it, and one that
 // waits or runs in the app's code never takes them: they stayed in memory until it ended)
+// a process's clock in its memory (web/clock-ticker.mjs), once a thread of it reads the clock millions of times a second
+const tickers = new WeakSet();
+function startTicker({ word, memory: mem }) {
+  if (tickers.has(mem)) return; tickers.add(mem);
+  new Worker(new URL('../clock-ticker.mjs', import.meta.url), { type: 'module' }).postMessage({ memory: mem, word, t0: performance.timeOrigin });
+}
 function heard(m) {
   if (m.ahead) { readAhead(m.ahead); return; }
   if (m.out !== undefined) {
@@ -562,6 +568,7 @@ function heard(m) {
   }
   if (m.fetched !== undefined) counted(m.fetched);
   if (m.refill !== undefined) startPooled(m.refill);
+  if (m.ticker) startTicker(m.ticker);
   // a guest thread has ended: its worker goes too, with its module's instance (some 15 MB; a game may start a thread
   // every few seconds). What it sent before, its last lines and the files it stored, came before this on the same port
   if (m.over !== undefined) { pooled.get(m.over)?.terminate(); pooled.delete(m.over); }
