@@ -293,6 +293,17 @@ static Window *focus_window(void) {
 static void client_origin(const Window *w, s32 *x, s32 *y) { *x = w->x + (w->has_frame ? FRAME : 0); *y = w->y + (w->has_frame ? FRAME + CAPTION : 0); }
 // the virtual key a message carries: the generic one for the shifts, controls and alts, as Windows sends
 static u32 message_vk(u32 scan) { u32 vk = input_vk_of_scan(scan); return vk == 0xA0 || vk == 0xA1 ? 0x10 : vk == 0xA2 || vk == 0xA3 ? 0x11 : vk == 0xA4 || vk == 0xA5 ? 0x12 : vk; }
+// The pointer the page draws (rt/input.c's input_pointer), as in rt/windows-x64/desktop.c: an arrow at the cursor over the
+// window in front, while SetCursor's last cursor is one, ShowCursor's count is 0 or more and no DirectInput mouse is
+// exclusive. No WM_SETCURSOR is sent, and a class's cursor is not looked at
+static u32 cursor_now; static s32 cursor_count;   // SetCursor's last; ShowCursor's count
+static void cursor_tell(void) {
+  Window *w = focus_window(); s32 ox = 0, oy = 0, cw = 0, ch = 0;
+  if (w) { client_origin(w, &ox, &oy); client_size(w, &cw, &ch); }
+  s32 x = cursor_x - ox, y = cursor_y - oy; int shown = cursor_now && cursor_count >= 0 && !input_mouse_exclusive;
+  if (rt_trace) { static int told; int drawn = shown && x >= 0 && y >= 0 && x < cw && y < ch; if (drawn != told) { told = drawn; rt_log("the pointer is %sdrawn", drawn ? "" : "not "); } }
+  input_pointer(shown, x, y, (u32)cw, (u32)ch);
+}
 static u32 input_seen;
 // The keys (by scan code) and buttons down once the event being looked at happened. rt/input.c says what is down now, after
 // every event it has taken: a key let go in the same look would count for what came before it
@@ -350,6 +361,7 @@ static void pump_input(void) {
       if (win32_raw_mouse(e->code < 5 ? 1u << (2 * e->code + (e->value ? 0 : 1)) : 0, 0, 0, 0, w->hwnd)) post(w->hwnd, msg, wp, (u32)((cursor_x - ox) & 0xFFFF) | (u32)((cursor_y - oy) & 0xFFFF) << 16);
     }
   }
+  cursor_tell();
 }
 // SetTimer: a window's timers post WM_TIMER (0x113) when due, or call their procedure
 typedef struct { u32 hwnd, id, ms, proc; u64 due; int used; } Timer;
@@ -853,8 +865,8 @@ IMP(user32, EnumDisplayDevicesA) {
   strcpy(GSTR(d + 168), "PCI\\VEN_0000&DEV_0000");
   RET(1);
 }
-// (cursor): the cursor before. Its shape is not drawn: the page shows its own pointer, or none under Pointer Lock
-IMP(user32, SetCursor) { static u32 cursor; u32 old = cursor; cursor = (u32)ARG(0); RET(old); }
+// (cursor, 0 for none): the cursor before. The page draws an arrow for any
+IMP(user32, SetCursor) { u32 old = cursor_now; cursor_now = (u32)ARG(0); cursor_tell(); RET(old); }
 IMP(user32, MessageBeep) { RET(1); }   // no sound is made for it
 // the same in UTF-16 (DISPLAY_DEVICEW: 840 bytes, the name at 4, the description at 68, the flags at 324, the id at 328)
 IMP(user32, EnumDisplayDevicesW) {
@@ -868,9 +880,8 @@ IMP(user32, EnumDisplayDevicesW) {
   for (u32 i = 0; id[i]; i++) M16(d + 328 + 2 * i) = (u8)id[i];
   RET(1);
 }
-IMP(user32, SetCursorPos) { if (rt_trace > 2) rt_log("SetCursorPos %d,%d", (s32)ARG(0), (s32)ARG(1)); cursor_x = (s32)ARG(0); cursor_y = (s32)ARG(1); RET(1); }   // ours to move: the page's pointer gives motion (Pointer Lock)
-static s32 cursor_count;
-IMP(user32, ShowCursor) { cursor_count += ARG(0) ? 1 : -1; RET((u32)cursor_count); }
+IMP(user32, SetCursorPos) { if (rt_trace > 2) rt_log("SetCursorPos %d,%d", (s32)ARG(0), (s32)ARG(1)); cursor_x = (s32)ARG(0); cursor_y = (s32)ARG(1); cursor_tell(); RET(1); }   // ours to move: the page's pointer gives motion (Pointer Lock)
+IMP(user32, ShowCursor) { cursor_count += ARG(0) ? 1 : -1; cursor_tell(); RET((u32)cursor_count); }
 IMP(user32, CharNextW) { u64 p = ARG(0); RET(M16(p) ? p + 2 : p); }   // (text): the character after, or the zero at the end
 IMP(user32, CharLowerBuffA) { char *s = GSTR(ARG(0)); u32 n = (u32)ARG(1); for (u32 i = 0; i < n; i++) if (s[i] >= 'A' && s[i] <= 'Z') s[i] = (char)(s[i] + 32); RET(n); }
 // ---- dialogs: not made. A dialog is its template (a resource), the system's control classes (STATIC, BUTTON,
