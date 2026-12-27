@@ -122,6 +122,16 @@ then stopped when it called that function ("no lifted function").</p>
 20 more than before, and none is lost; of its 1,468 tables two have fewer cases, <code>printf</code>'s, which were another's.
 DOS and 64-bit programs are read as before.</p>
 
+<h3>Duke Nukem 3D's Megaton Edition builds, and asks your Steam <span class="d">2026-12-25</span><span class="tag">PR #610</span></h3>
+<p>The 2013 engine of Duke Nukem 3D: Megaton Edition has a recipe. It asks Steam before anything else, so the
+Steam client on your computer is asked about the game, and without its yes the game says that it could not start Steam and
+ends, as the original does.</p>
+<p>What comes after a yes has not been run yet: that needs a computer with Steam signed in to an account that has the game.</p>
+<ul>
+<li>32-bit Windows programs can ask DirectInput for devices with force feedback, as SDL 2 does: there are none</li>
+<li><code>SHGetSpecialFolderPathA</code></li>
+</ul>
+
 <h3>A cube of shadows in one pass <span class="d">2026-12-25</span><span class="tag">PR #605</span></h3>
 <p>A Direct3D 11 game can draw the shadows around a lamp into the six faces of a cube with one draw: its vertex shader says
 which face a triangle goes to. WebGPU has no such thing, so the page drew everything six times and left out what belonged
