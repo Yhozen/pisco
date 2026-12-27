@@ -363,20 +363,28 @@ void rt_crt_init(void) {
   memset((void *)GP(lconv_g + 80), 127, 8);
 }
 
+// the next argument of a command line, as the C runtime splits one: spaces and tabs end it but between
+// quotes; of the backslashes before a quote each two are one, and an odd one makes the quote a character of the
+// argument. Written over the line itself; 0 at its end
+static char *next_argument(char **line) {
+  char *p = *line; while (*p == ' ' || *p == '\t') p++;
+  if (!*p) return 0;
+  char *start = p, *o = p; int q = 0;
+  while (*p && (q || (*p != ' ' && *p != '\t'))) {
+    size_t back = strspn(p, "\\");
+    if (back && p[back] == '"') { p += back; for (size_t k = 0; k < back / 2; k++) *o++ = '\\'; if (back & 1) *o++ = *p++; continue; }
+    if (*p == '"') q = !q; else *o++ = *p;
+    p++;
+  }
+  if (*p) p++;
+  *o = 0; *line = p; return start;
+}
 static u64 argv_g; static int argc_n;
 u64 rt_msvcrt_argv(int *out_argc) {
-  // argv from the command line, split on spaces (quotes keep spaces)
   int argc = 0;
   if (!argv_g) {
     char *cl = strdup(rt_command_line), *p = cl; u64 v = (uptr)calloc(64, 8);   // (an array of the guest's pointers: 4 bytes each for a 32-bit one)
-    while (*p && argc < 63) {
-      while (*p == ' ') p++;
-      if (!*p) break;
-      char *start = p, *o = p; int q = 0;
-      while (*p && (q || *p != ' ')) { if (*p == '"') q = !q; else *o++ = *p; p++; }
-      if (*p) p++;
-      *o = 0; MP(v + (u64)PTR_SIZE * (u64)argc++) = (uptr)strdup(start);
-    }
+    for (char *w; argc < 63 && (w = next_argument(&p));) MP(v + (u64)PTR_SIZE * (u64)argc++) = (uptr)strdup(w);
     argv_g = v; free(cl); argc_n = argc;
   }
   *out_argc = argc_n;

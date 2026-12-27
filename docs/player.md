@@ -26,7 +26,7 @@ event on its own window (for a page that opens it in a window of its own); it ta
 | `poster=<url>` | a picture shown until the app's first frame |
 | `autostart=1` | start at once. Without it the player waits for a click on its start button or a `start` message, and fetches nothing of the image before. `?image=` and `?wasm=` (the developer's page, as in 0.2.0) start at once unless `autostart=0` |
 | `needs=webgpu` | the app draws (the catalogue knows it): if the browser has no WebGPU, the player says `unsupported` at once, before a click and before it fetches anything |
-| `args=<words>` | the app's arguments, replacing the image's |
+| `args=<words>` | the app's arguments, replacing the image's: words between spaces. `"two words"` are one, and `\"` is a quote itself |
 | `mute=1`, `volume=<0..1>` | the sound at the start |
 | `state=<name>` | keep the app's state in a file in this browser ([below](#the-apps-state-version-2)); the player then speaks version 2 |
 | `touch=<controls>` | experimental ([below](#touch)): the gamepad's controls to draw over the picture on a touchscreen, as the catalogue's `play` link gives them from the app's listing |
