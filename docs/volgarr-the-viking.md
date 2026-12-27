@@ -18,6 +18,11 @@ status 1 before it makes a window. It has not been run beside a Steam that says 
 | `steam_api.dll` (Valve's, 2015) | 191,168 | `3648e216ecf0c6a474b07e79d39394911bfb9b5c85a52c20886aec1e9709f82d` |
 | `main.pak` | 172,870,382 | `586b961a5a33b3d17a974002d77387827baf088fd5b49dd5da3d44632ddc6d92` |
 
+Steam has a build each for Windows, Linux and the Mac; these are the Windows one's files (depot 247241, whose size is
+exactly their sum). On Linux and a Mac Steam installs the other two, so the recipe names that depot for Steam's console.
+While one of those is installed, `pisco` finds its folder before the downloaded depot, and it has no `Volgarr.exe`: give the
+depot's folder with `--input game=<path>` there.
+
 The exe has four ordinary sections and no wrapper around its code. `main.pak` is a PopCap framework's archive: 1,079
 files (568 PNG, 388 WAV, 94 maps, 20 Ogg Vorbis, 8 text, 1 XML), each byte XORed with 0xF7.
 
@@ -93,6 +98,6 @@ A 32-bit app has no controller yet: XInput says none is connected, and DirectInp
 ## Running it
 
 ```sh
-target/release/pisco build recipes/volgarr-the-viking --input game="<...>/steamapps/common/<the game's folder>"
+target/release/pisco build recipes/volgarr-the-viking --input game="<...>/steamapps/common/Volgarr"
 SW_STRICT=1 SW_CLOCK=16667 target/release/pisco run out/images/volgarr-the-viking   # without Steam: the lines above, and status 1
 ```
