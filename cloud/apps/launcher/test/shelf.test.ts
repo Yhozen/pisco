@@ -3,8 +3,22 @@
 import { assert, describe, it } from "@effect/vitest";
 import type { PadSnapshot } from "../src/pad/pad.ts";
 import { padActions, released } from "../src/pad/pad.ts";
-import { grouped, inOrder, rows, shelve } from "../src/shelf/shelf.ts";
-import { castle, kernel, maze, paint, pyramid, shelf } from "./fixture.ts";
+import { grouped, inOrder, missing, rows, shelve } from "../src/shelf/shelf.ts";
+import { castle, inSteam, kernel, maze, paint, pyramid, shelf, temple } from "./fixture.ts";
+
+// The group of the game of two parts, with each part in Steam here or not.
+const groupWith = (data: "found" | "none", engine: "found" | "none") =>
+  grouped(
+    shelve([temple], [], {
+      libraries: [],
+      apps: [
+        inSteam("temple", "data", data),
+        inSteam("temple", "engine", engine),
+        // Another game's input of the same name does not count.
+        inSteam("castle", "engine", "found"),
+      ],
+    }),
+  ).map(({ id }) => id);
 
 describe("the shelf", () => {
   it("games only; installed first, then by what a click takes; what no click can get is left out", () => {
@@ -24,7 +38,7 @@ describe("the shelf", () => {
     const yours = [1, 2, 3, 4].map((n) => ({
       app: { ...pyramid, name: `pyramid${n}`, title: `Pyramid ${n}` },
       installed: null,
-      inSteam: false,
+      steam: [],
     }));
 
     assert.deepStrictEqual(
@@ -48,22 +62,41 @@ describe("the shelf", () => {
       [{ name: "maze", play: "/play/0.3.0/?app=maze" }, { name: "cow" }],
       {
         libraries: [],
-        apps: [
-          { app: "castle", input: "rom", found: { path: "/steam/castle" } },
-          { app: "pyramid", input: "rom", found: null },
-        ],
+        apps: [inSteam("castle", "rom", "found"), inSteam("pyramid", "rom", "none")],
       },
     );
 
     assert.deepStrictEqual(
-      made.map(({ app, inSteam, installed }) => [app.name, installed?.play ?? null, inSteam]),
+      made.map(({ app, installed, steam }) => [
+        app.name,
+        installed?.play ?? null,
+        steam.map(({ found, input }) => [input, found?.path ?? null]),
+      ]),
       [
-        ["maze", "/play/0.3.0/?app=maze", false],
-        ["paint", null, false],
-        ["pyramid", null, false],
-        ["castle", null, true],
-        ["kernel", null, false],
+        ["maze", "/play/0.3.0/?app=maze", []],
+        ["paint", null, []],
+        ["pyramid", null, [["rom", null]]],
+        ["castle", null, [["rom", "/steam/castle"]]],
+        ["kernel", null, []],
       ],
+    );
+  });
+
+  it("a game of two parts in Steam is there when both are; with one of them it still needs the other", () => {
+    assert.deepStrictEqual(groupWith("found", "found"), ["steam"]);
+    assert.deepStrictEqual(groupWith("found", "none"), ["yours"]);
+    assert.deepStrictEqual(groupWith("none", "found"), ["yours"]);
+    assert.deepStrictEqual(groupWith("none", "none"), ["yours"]);
+  });
+
+  it("a part in Steam next to a file that is not Steam's: the file is still to get", () => {
+    const disc = { id: "disc", kind: "file", file: "disc.iso", how: "yours", sha256: null, size: null } as const;
+    const game = { ...temple, inputs: [...temple.inputs, disc] };
+    const steam = [inSteam("temple", "data", "found"), inSteam("temple", "engine", "found")];
+
+    assert.deepStrictEqual(
+      missing({ app: game, installed: null, steam }).map(({ id }) => id),
+      ["disc"],
     );
   });
 });

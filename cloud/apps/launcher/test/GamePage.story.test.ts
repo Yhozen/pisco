@@ -6,11 +6,12 @@ import { readFileSync } from "node:fs";
 import { Component, Router } from "effect/ui";
 import { Story } from "effect/ui/testing";
 import type { InstallEvent } from "@pisco-cloud/local/events";
+import type { CatalogueApp } from "@pisco-cloud/store/catalogue/app";
 import { readEvents } from "@pisco-cloud/local/events";
 import { MoveFocus } from "../src/pad/Pads.ts";
-import { CancelJob, FindPlay, GamePageMessage, GamePageNoDeps, InstallGame } from "../src/pages/GamePage.ts";
+import { CancelJob, FindPlay, GamePageMessage, GamePageNoDeps, InstallGame, LookAgain } from "../src/pages/GamePage.ts";
 import { Play } from "../src/play/chain.ts";
-import { shelf } from "./fixture.ts";
+import { inSteam, abbey, shelf, temple } from "./fixture.ts";
 
 // hello32's real install (packages/local/test/fixtures), as the server sends it.
 const recorded = readEvents(
@@ -28,6 +29,16 @@ const heard = (event: InstallEvent) => GamePageMessage.ReceivedInstallEvent({ ev
 
 const open = (name: string, then?: "play") =>
   Effect.map(Story.make(GamePageNoDeps, { name, then }), (s) => s.loaded("shelf", shelf));
+
+// A game of two parts, its data in Steam here, and its program there or not.
+const inParts = (app: CatalogueApp, engine: "found" | "without") => [
+  { app, installed: null, steam: [inSteam(app.name, "data", "found"), inSteam(app.name, "engine", engine)] },
+];
+
+const playInParts = (app: CatalogueApp, engine: "found" | "without") =>
+  Effect.map(Story.make(GamePageNoDeps, { name: app.name }), (s) =>
+    s.loaded("shelf", inParts(app, engine)).send(GamePageMessage.ClickedPlay()),
+  );
 
 const tag = (play: Play) =>
   Play.match(play, {
@@ -121,6 +132,49 @@ describe("the chain", () => {
       yours.send(GamePageMessage.ClickedPlay());
       assert.strictEqual(tag(yours.model.play), "NeedsFile");
       assert.deepStrictEqual(yours.pending, []);
+    }),
+  );
+
+  it.effect("two parts in Steam: both there, it installs; one of them missing, nothing is started", () =>
+    Effect.gen(function* () {
+      const both = yield* playInParts(temple, "found");
+      both.expectExact(InstallGame.make({ app: "temple", fetch: false })).end(InstallGame);
+
+      const half = yield* playInParts(temple, "without");
+      assert.strictEqual(tag(half.model.play), "NeedsFile");
+      assert.deepStrictEqual(half.pending, []);
+    }),
+  );
+
+  it.effect("the missing part arrives in Steam: Back looks again, and the page has nothing more to ask", () =>
+    Effect.gen(function* () {
+      const back = yield* playInParts(temple, "without");
+      back.send(GamePageMessage.ClickedDone()).expectExact(LookAgain).resolve(LookAgain, Component.noop);
+      assert.strictEqual(tag(back.model.play), "Idle");
+
+      // Read again while the page still says what is missing: the same, then all of it.
+      const open = yield* playInParts(temple, "without");
+      open.loaded("shelf", inParts(temple, "without"));
+      assert.strictEqual(tag(open.model.play), "NeedsFile");
+      open.loaded("shelf", inParts(temple, "found"));
+      assert.strictEqual(tag(open.model.play), "Idle");
+      assert.deepStrictEqual(open.pending, []);
+    }),
+  );
+
+  it.effect("in Steam, with a file from its maker to download: it asks first, and Yes goes with the install", () =>
+    Effect.gen(function* () {
+      const s = yield* playInParts(abbey, "found");
+      assert.strictEqual(tag(s.model.play), "Consent");
+      assert.deepStrictEqual(s.pending, []);
+
+      s.send(GamePageMessage.ClickedYes())
+        .expectExact(InstallGame.make({ app: "abbey", fetch: true }))
+        .end(InstallGame);
+
+      // What is missing in Steam comes before the question.
+      const half = yield* playInParts(abbey, "without");
+      assert.strictEqual(tag(half.model.play), "NeedsFile");
     }),
   );
 
