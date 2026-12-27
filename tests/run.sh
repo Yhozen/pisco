@@ -882,12 +882,13 @@
 #            steered from outside with tools/steer.mjs: a key, relative mouse motion, a click, a screenshot, an
 #            expression; tools/where.mjs samples its threads
 #   chromeends  tests/chrome-ends.sh: tools/run-chrome.mjs leaves no Chrome and no temporary profile behind when it ends by
-#            itself, when its output is closed (`| head`), at SIGTERM and SIGHUP, and when its Chrome is ended first; another
-#            Chrome lives on. Skipped without Chrome
+#            itself, when its output is closed (`| head`), at SIGTERM and SIGHUP, when its Chrome is ended first, and when there
+#            is none to start; another Chrome lives on. Skipped without Chrome
 #   clockthreads  tests/clockthreads.sh: fixtures/clockthreads (a thread that calls Sleep(10) in a loop, one that
 #            sleeps and signals the main thread, one that spins on Sleep(0), while the main thread presents 120
 #            frames) in Node, strict, on the virtual clock: the times it prints are the frames times 16.667 ms plus
-#            what the main thread waited and slept (fixtures/clockthreads/expected.txt), twice
+#            what the main thread waited and slept (fixtures/clockthreads/expected.txt), twice; also beside a thread that
+#            waits 24 days, to which the clock must not jump while another computes, reads the clock or sleeps 0
 #   threadsend  tests/threads-end.sh: what a guest thread held goes with it and what it did last is kept, on
 #            fixtures/threads-end (320 threads started and ended, up to eight at once, then 64 at once, then 40, none of them refused): in Node its numbers, lines and
 #            files; in headless Chrome (skipped without) the same, the files stored by the page, and Chrome's count
@@ -1726,7 +1727,7 @@ for s in ${*:-$default}; do case $s in
   ndplay) if [ -f "$ND/Narbacular Drop.exe" ]; then LINES_SHOWN=16 ND=$ND step ndplay tests/gfx/ndplay.sh; else echo "skip  ndplay: the game is not installed (ND=$ND)"; fi ;;
   steam64) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then MINGW=$MINGW step steam64 tests/steam64.sh; else echo "skip  steam64: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   steam)  if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then LINES_SHOWN=3 MINGW=$MINGW step steam tests/steam.sh; else echo "skip  steam: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
-  vc2010) if [ -f "${VC2010:-$HOME/Downloads/vcredist_x86.exe}" ]; then step vc2010 tests/vc2010.sh; else echo "skip  vc2010: no vcredist_x86.exe of 2010 at VC2010=${VC2010:-$HOME/Downloads/vcredist_x86.exe}"; fi ;;
+  vc2010) if can vc2010 tests/vc2010.sh; then step vc2010 tests/vc2010.sh; fi ;;
   galaxy) if can galaxy tests/galaxy.sh; then LINES_SHOWN=5 step galaxy tests/galaxy.sh; fi ;;
   tag)    if [ -f "${TAG_SETUP:-$HOME/games/Tag_setup.exe}" ]; then LINES_SHOWN=10 step tag tests/gfx/tag.sh; else echo "skip  tag: no installer at TAG_SETUP=${TAG_SETUP:-$HOME/games/Tag_setup.exe}"; fi ;;
   tagplay) if [ -f out/img-tag/index.json ]; then LINES_SHOWN=4 step tagplay tests/gfx/tagplay.sh; else echo "skip  tagplay: out/img-tag is not built (the tag step builds it)"; fi ;;

@@ -159,15 +159,19 @@ pub fn libraries() -> Vec<PathBuf> {
 pub struct Installed { pub dir: PathBuf, pub build: Option<String>,
     /// StateFlags has 4: Steam has every file of it (not while it installs or updates)
     pub complete: bool,
+    /// StateFlags has a bit of an update that waits, runs or is paused (2, 256, 512, 1024), beside 4 or without it: other
+    /// depots may still come (a game switched to its Windows build)
+    pub updating: bool,
     /// each installed depot and its manifest
     pub depots: Vec<(u64, String)> }
 pub fn installed(library: &Path, app: u64) -> Option<Installed> {
     let kv = read(&library.join(format!("steamapps/appmanifest_{app}.acf")))?;
     let st = kv.get("AppState")?;
     let dir = library.join("steamapps/common").join(st.str("installdir")?);
-    let complete = st.str("StateFlags").and_then(|f| f.parse::<u64>().ok()).is_some_and(|f| f & 4 != 0);
+    let flags = st.str("StateFlags").and_then(|f| f.parse::<u64>().ok()).unwrap_or(0);
+    let (complete, updating) = (flags & 4 != 0, flags & (2 | 256 | 512 | 1024) != 0);
     let depots = st.get("InstalledDepots").map(|d| d.entries().iter().filter_map(|(k, v)| Some((k.parse().ok()?, v.str("manifest")?.to_string()))).collect()).unwrap_or_default();
-    Some(Installed { dir, build: st.str("buildid").map(String::from), complete, depots })
+    Some(Installed { dir, build: st.str("buildid").map(String::from), complete, updating, depots })
 }
 /// `path` below `dir`, each name found without regard to case (a Windows game's names, on a Mac's or Linux's disk)
 pub fn below(dir: &Path, path: &str) -> Option<PathBuf> {
@@ -197,18 +201,19 @@ pub struct Found { pub path: PathBuf,
 pub const CONTENT: &[&str] = &["steamapps/content", "ubuntu12_32/steamapps/content", "Steam.AppBundle/Steam/Contents/MacOS/steamapps/content"];
 /// Every place in Steam's libraries that has the input: an app Steam installed, then a depot downloaded with its
 /// console (download_depot <app> <depot> [<manifest>] puts it in <one of CONTENT>/app_<app>/depot_<depot>/)
-pub fn find(s: &SteamRef) -> Vec<Found> {
+/// An install that has not the depot the recipe names is not one of them (others(), below)
+pub fn find(s: &SteamRef) -> Vec<Found> { find_in(&libraries(), &roots(), s) }
+fn find_in(libs: &[PathBuf], roots: &[PathBuf], s: &SteamRef) -> Vec<Found> {
     let mut out = Vec::new();
-    let libs = libraries();
-    for l in &libs {
-        let Some(i) = installed(l, s.app) else { continue };
+    for l in libs {
+        let Some(i) = installed(l, s.app).filter(|i| !lacks(i, s)) else { continue };
         let Some(p) = below(&i.dir, &s.path) else { continue };
         let manifest = s.depot.and_then(|d| i.depots.iter().find(|(n, _)| *n == d).map(|x| x.1.clone()));
-        out.push(Found { path: p, how: "installed", library: l.clone(), build: i.build, manifest, complete: i.complete });
+        out.push(Found { path: p, how: "installed", library: l.clone(), build: i.build.clone(), manifest, complete: i.complete && !foreign(&i, s) });
     }
     if let Some(d) = s.depot {
         // the console writes below the Steam client's own program, which is in another folder on each system
-        for r in roots() {
+        for r in roots {
             for c in CONTENT {
                 let Some(p) = below(&r.join(c).join(format!("app_{}/depot_{d}", s.app)), &s.path) else { continue };
                 out.push(Found { path: p, how: "depot", library: r.clone(), build: None, manifest: None, complete: true });
@@ -218,19 +223,51 @@ pub fn find(s: &SteamRef) -> Vec<Found> {
     out.sort_by_key(|f| (!(f.how == "installed" && f.complete), f.how == "installed"));
     out
 }
+/// Whether an install lists its depots and the one the recipe names is not among them: the files are another platform's
+/// (Steam installs a game's Linux or Mac build there) or another edition's. Where it lists none that is not known
+fn foreign(i: &Installed, s: &SteamRef) -> bool { s.depot.is_some_and(|d| !i.depots.is_empty() && i.depots.iter().all(|(n, _)| *n != d)) }
+/// The same, and Steam is done with it: while it installs or updates, the depot may still come, and the install counts as one
+/// that is not finished
+fn lacks(i: &Installed, s: &SteamRef) -> bool { i.complete && !i.updating && foreign(i, s) }
+/// The installs of the app that have not the depot the recipe names, their folder still there: each one's folder, and the depots it has
+pub fn others(s: &SteamRef) -> Vec<(PathBuf, Vec<u64>)> { others_in(&libraries(), s) }
+fn others_in(libs: &[PathBuf], s: &SteamRef) -> Vec<(PathBuf, Vec<u64>)> {
+    libs.iter().filter_map(|l| installed(l, s.app)).filter(|i| lacks(i, s) && i.dir.is_dir()).map(|i| (i.dir, i.depots.iter().map(|x| x.0).collect())).collect()
+}
+/// others() for a message: "the one installed in <folder> has depot 247242, not 247241: ..."
+pub fn others_text(s: &SteamRef) -> Option<String> {
+    let (dir, depots) = others(s).into_iter().next()?;
+    Some(format!("the one installed in {} has depot {}, not {}: another platform's or another edition's files", dir.display(),
+        depots.iter().map(|d| d.to_string()).collect::<Vec<_>>().join(", "), s.depot?))
+}
+/// Why the place best() gives was taken, for a message
+pub fn why(s: &SteamRef, f: &Found) -> String {
+    if f.how != "depot" { return if f.complete { "Steam has all of it installed".into() } else { "Steam has not finished installing it, and there is no downloaded depot".into() }; }
+    others_text(s).unwrap_or_else(|| no_install(&libraries(), s))
+}
+/// Why no install of the app was taken, where none is another platform's
+fn no_install(libs: &[PathBuf], s: &SteamRef) -> String {
+    match libs.iter().filter_map(|l| installed(l, s.app)).find(|i| i.dir.is_dir()) {
+        None => "Steam has not installed the app".into(),
+        Some(i) if !i.complete || foreign(&i, s) => format!("Steam has not finished installing the app in {}", i.dir.display()),
+        Some(i) => format!("the app installed in {} has no {}", i.dir.display(), s.path),
+    }
+}
 /// The best place: a complete install, else a downloaded depot, else an install Steam has not finished
 pub fn best(s: &SteamRef) -> Option<Found> { find(s).into_iter().next() }
 
 /// How a person gets the input into Steam's files, for a message: the line to install it, and on a computer where
 /// Steam does not install the app (a Windows game on a Mac) the console's line that downloads its depot
 pub fn how_to_get(s: &SteamRef) -> String {
+    // (to install it again would give the same files)
+    if let (Some(line), false) = (depot_line(s), others(s).is_empty()) { return format!("with Steam's console (steam://open/console): {line}. pisco then finds it in Steam's files"); }
     let mut t = format!("in Steam: steam://install/{} (its page: https://store.steampowered.com/app/{}/)", s.app, s.app);
-    if let Some(d) = s.depot {
-        t += &format!("; where Steam does not install it (a Windows game on a Mac, or on Linux without Steam Play), Steam's console (steam://open/console) downloads it: download_depot {} {d}{}",
-            s.app, s.manifest.as_ref().map(|m| format!(" {m}")).unwrap_or_default());
+    if let Some(line) = depot_line(s) {
+        t += &format!("; where Steam does not install it (a Windows game on a Mac, or on Linux without Steam Play), Steam's console (steam://open/console) downloads it: {line}");
     }
     t + ". pisco then finds it in Steam's files"
 }
+fn depot_line(s: &SteamRef) -> Option<String> { s.depot.map(|d| format!("download_depot {} {d}{}", s.app, s.manifest.as_ref().map(|m| format!(" {m}")).unwrap_or_default())) }
 
 /// What `pisco steam` and the local server's GET /v1/steam say: Steam's libraries, and for each app of `apps` (its
 /// name, its input's id and its [input.steam]) where Steam has it
@@ -245,7 +282,8 @@ pub fn report(apps: &[(String, String, SteamRef)]) -> Value {
                 "found": f.as_ref().map(|f| json!({ "path": f.path.display().to_string(), "library": f.library.display().to_string(), "how": f.how, "build": f.build, "manifest": f.manifest, "complete": f.complete,
                     "same_manifest": match (&s.manifest, &f.manifest) { (Some(a), Some(b)) => Value::Bool(a == b), _ => Value::Null } })),
                 "install": format!("steam://install/{}", s.app),
-                "depot_line": s.depot.map(|d| format!("download_depot {} {d}{}", s.app, s.manifest.as_ref().map(|m| format!(" {m}")).unwrap_or_default())),
+                "depot_line": depot_line(s),
+                "other": others(s).first().map(|(dir, depots)| json!({ "path": dir.display().to_string(), "depots": depots })),
             })
         }).collect::<Vec<_>>(),
     })
@@ -305,6 +343,54 @@ mod tests {
         assert!(parse("\"a\" { \"b\" \"c\"").is_err());
         assert!(parse("\"a\" }").is_err());
         assert!(parse("\"a\"").is_err());
+    }
+    #[test]
+    fn takes_the_depot_the_recipe_names() {
+        let d = std::env::temp_dir().join(format!("pisco-steam-depots-{}", std::process::id()));
+        let (lib, content) = (d.join("lib"), d.join("lib/steamapps/content/app_7/depot_71"));
+        std::fs::create_dir_all(lib.join("steamapps/common/Game")).unwrap();
+        let manifest = |flags: u32, depots: &str| std::fs::write(lib.join("steamapps/appmanifest_7.acf"), format!("\"AppState\" {{ \"installdir\" \"Game\" \"StateFlags\" \"{flags}\" {depots} }}")).unwrap();
+        let s = SteamRef { app: 7, depot: Some(71), manifest: None, path: String::new() };
+        let libs = [lib.clone()];
+        let how = |s: &SteamRef| find_in(&libs, &libs, s).iter().map(|f| f.how).collect::<Vec<_>>();
+        let (own, alien) = ("\"InstalledDepots\" { \"71\" { \"manifest\" \"1\" } }", "\"InstalledDepots\" { \"72\" { \"manifest\" \"2\" } }");
+        let both = "\"InstalledDepots\" { \"72\" { \"manifest\" \"2\" } \"71\" { \"manifest\" \"1\" } }";
+        // what Steam lists; what is found without a downloaded depot, and with one; whether the install is named as another's
+        for (flags, depots, alone, beside, other) in [
+            (4, own, vec!["installed"], vec!["installed", "depot"], false),
+            (4, alien, vec![], vec!["depot"], true),
+            (4, both, vec!["installed"], vec!["installed", "depot"], false),
+            (4, "", vec!["installed"], vec!["installed", "depot"], false),
+            (4, "\"InstalledDepots\" { }", vec!["installed"], vec!["installed", "depot"], false),
+            // still installing, and an update that waits or runs beside what is there: the depot may come yet
+            (1026, alien, vec!["installed"], vec!["depot", "installed"], false),
+            (6, alien, vec!["installed"], vec!["depot", "installed"], false),
+            (1030, alien, vec!["installed"], vec!["depot", "installed"], false),
+            (6, own, vec!["installed"], vec!["installed", "depot"], false),   // (an update of the right one: as before)
+            (68, alien, vec![], vec!["depot"], true),   // (4, and 64: the game runs)
+        ] {
+            manifest(flags, depots);
+            let _ = std::fs::remove_dir_all(&content);
+            assert_eq!(how(&s), alone, "{flags} {depots}");
+            std::fs::create_dir_all(&content).unwrap();
+            assert_eq!(how(&s), beside, "{flags} {depots}, with the depot downloaded");
+            assert_eq!(others_in(&libs, &s), if other { vec![(lib.join("steamapps/common/Game"), vec![72])] } else { vec![] }, "{flags} {depots}");
+        }
+        // why an install was not taken; a manifest whose folder is gone is no install
+        assert_eq!(no_install(&libs, &s), format!("Steam has not finished installing the app in {}", lib.join("steamapps/common/Game").display()));
+        manifest(4, own);
+        assert_eq!(no_install(&libs, &SteamRef { path: "DF".into(), ..s.clone() }), format!("the app installed in {} has no DF", lib.join("steamapps/common/Game").display()));
+        manifest(4, alien);
+        std::fs::remove_dir(lib.join("steamapps/common/Game")).unwrap();
+        assert!(others_in(&libs, &s).is_empty());
+        assert_eq!(no_install(&libs, &s), "Steam has not installed the app");
+        std::fs::create_dir(lib.join("steamapps/common/Game")).unwrap();
+        // a recipe that names no depot takes the install, whatever it has
+        manifest(4, alien);
+        let any = SteamRef { depot: None, ..s };
+        assert_eq!(how(&any), ["installed"]);
+        assert!(others_in(&libs, &any).is_empty());
+        std::fs::remove_dir_all(&d).unwrap();
     }
     #[test]
     fn finds_a_path_without_regard_to_case() {
