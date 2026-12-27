@@ -3994,7 +3994,9 @@ ${body}  let sum = ${taps.join('\n    + ')};
     // vkQuake, and rt/gpu_ring.c's three frames in flight were about 7 against the GPU)
     counted(presents);
   }
-  const counted = (n) => workDone().then(() => { ring.set(GPU.H_PRESENTS, n); ring.bump(); });
+  // (told: the last present whose end the app hears of, each once: one that failed on a lost device too, or it waits for ever)
+  let told = 0;
+  const counted = (n) => { told = n; return workDone().then(() => { ring.set(GPU.H_PRESENTS, n); ring.bump(); }); };
   // "shot <name>" (GPU_R_MARK): the frame presented last, read back and handed to onShot (the page saves it)
   async function mark(text) {
     const r = shown, name = text.startsWith('shot ') ? text.slice(5) : null;
@@ -4032,7 +4034,7 @@ ${body}  let sum = ${taps.join('\n    + ')};
       break;
     }
     case GPU.R_WAIT: { const fence = g.addr(g.u32[at / 4], g.u32[at / 4 + 3]), v = BigInt(g.u32[at / 4 + 1]) | BigInt(g.u32[at / 4 + 2]) << 32n; if (!(signalled.get(fence) >= v)) book.waited(); while (g.u64(fence + GPU.FENCE_VALUE) < v && !(coming.get(fence) >= v)) await answered(ring.waitEpoch()); break; }
-    case GPU.R_PRESENT: explicit.flush(); nextGroups(); times.presented(); { const n = presents; try { await present(words(g, at, 4)); } catch (e) { if (presents === n && await gone()) counted(++presents); throw e; } } break;
+    case GPU.R_PRESENT: { const n = presents + 1; try { explicit.flush(); nextGroups(); times.presented(); await present(words(g, at, 4)); } catch (e) { if (told < n && await gone()) counted(presents = n); throw e; } break; }
     case GPU.R_MARK: explicit.flush(); await mark(new TextDecoder().decode(g.copy(at, n)).replace(/\0+$/, '')); break;
     default: break;
     }
