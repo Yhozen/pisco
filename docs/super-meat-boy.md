@@ -50,7 +50,8 @@ redistributable of June 2010, which the recipe pins. They are lifted with the ga
 A fault of ours that was not the game's: on a virtual clock, 3 runs of 27 stopped answering. When the frame thread waits
 and another thread computes for a second, the clock goes to the earliest time a thread waits for. With all the others
 waiting for ever, that was 24 days away. A wait of an hour or more no longer counts
-([sessions.md](spec/sessions.md#time); a pull request of its own, #607). 30 runs of 30 ended after that.
+([sessions.md](spec/sessions.md#time); a pull request of its own, #607). 30 runs of 30 ended
+with its first version; what was merged was not run so many times.
 
 A second one stopped it in Chrome only, just after the title: 3 runs of 3 of one session, where an earlier one had got to
 level 1-2. The game starts some 45 loaders at once. The page keeps 32 workers ready and refused 6 of the game's
@@ -79,8 +80,8 @@ The session is keys and waits. The game loads on threads of its own while its fr
 loading takes depends on the machine: 1,000 to over 2,000 were seen. The first wait (120 s of its time) is long for
 that. What says it got there is the log, which has the game's own debug lines (`Loading SMB Level: 1-1`, then `1-2`),
 and the save, `UserData/savegame.dat`, which it writes when a level is finished. (Its threads write those lines
-through one buffer, so now and then a line is lost for another's: in 1 run of 3 the first of the two was. The level
-was played and saved all the same.) No step of `tests/run.sh` runs it: the game's level is "builds"
+through one buffer, so now and then one line overwrites another: in 1 run of 3 the first of the two was lost. The level
+was played and saved all the same: the save is the surer sign.) No step of `tests/run.sh` runs it: the game's level is "builds"
 ([status.md](status.md#levels)).
 
 | Measured on 4 cores, with no GPU | |
