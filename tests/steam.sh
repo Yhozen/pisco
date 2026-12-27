@@ -143,9 +143,11 @@ if [ -z "$chrome" ] || [ ! -x "$chrome" ]; then echo "steam: the page not run: n
 export CHROME=$chrome TIMEOUT=60
 unset SW_STRICT; page() { node tools/run-chrome.mjs "$@"; }
 URL=$(cat $T/no.url) page > $T/page-no.txt 2>&1 & a=$!; URL=$(cat $T/yes.url) page > $T/page-yes.txt 2>&1 & b=$!; page $T/image > $T/page-image.txt 2>&1 & c=$!
-wait $a $b $c
-grep -q '^SteamAPI_Init: 1 ' $T/page-no.txt && grep -q 'Steam: app 1: no: ' $T/page-no.txt || no "pisco open's page: $(grep -i steam $T/page-no.txt | head -3)"
-grep -q '^SteamAPI_Init: 0 ' $T/page-yes.txt && grep -q '^after: user 0' $T/page-yes.txt || no "pisco open's page with the stand-in: $(grep -i steam $T/page-yes.txt | head -3)"
-grep -q '^SteamAPI_Init: 1 ' $T/page-image.txt && grep -q 'Steam: not asked' $T/page-image.txt || no "a page of an image's address: $(grep -i steam $T/page-image.txt | head -3)"
+wait $a; a=$?; wait $b; b=$?; wait $c; c=$?
+# (the status last: tests/run.sh shows a failed step's last six lines, and the rest is in its log)
+end() { printf 'its last ten lines:\n%s\nsteam: that run of the page ended with status %s' "$(tail -10 "$1" | cut -c1-300)" "$2"; }
+grep -q '^SteamAPI_Init: 1 ' $T/page-no.txt && grep -q 'Steam: app 1: no: ' $T/page-no.txt || no "pisco open's page: $(end $T/page-no.txt $a)"
+grep -q '^SteamAPI_Init: 0 ' $T/page-yes.txt && grep -q '^after: user 0' $T/page-yes.txt || no "pisco open's page with the stand-in: $(end $T/page-yes.txt $b)"
+grep -q '^SteamAPI_Init: 1 ' $T/page-image.txt && grep -q 'Steam: not asked' $T/page-image.txt || no "a page of an image's address: $(end $T/page-image.txt $c)"
 [ $bad = 0 ] && echo "steam: pisco open's page passes on the no and the stand-in's yes; a page of an image's address does not ask"
 exit $bad
