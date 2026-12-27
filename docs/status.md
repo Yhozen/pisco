@@ -36,6 +36,7 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | postal | windows-x86 | starts (its menus, its first level and a saved game, each checkpoint at its frame; the pictures beside Wine's by eye) | Wine | `postal` |
 | bioshock-remastered | windows-x86 | builds (its code, from an installed folder; its image not yet made by `pisco build`) | none yet | `bioshock` |
 | shadow-warrior-classic-redux | windows-x86 | builds (its image; its menu and the first levels of both episodes run in headless Chrome on its owner's computer, past its question to Steam; not played by hand, nothing compared with Windows) | none yet | `win32sdl`, `steam` (programs of our own) |
+| duke-nukem-3d-megaton | windows-x86 | builds (locked; from the owner's Steam copy; without Steam it says so and ends, as the original; after Steam's yes not run) | none yet | none yet |
 | hello64 | windows-x64 | starts | Wine | `images` |
 | simple-triangle-desktop | windows-x64 | starts | Wine | `st` |
 | simple-pbr | windows-x64 | starts | Wine | `pbr` |
@@ -59,12 +60,12 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | expo-counter | react-native (experimental) | plays (0, then 1 and 2 after two taps; the same frames in Node and Chrome) | none yet (its frames as first recorded, not against Android's) | `expocounter` |
 | hammerwatch | dotnet (experimental) | builds (locked; a session through its menus and the first floor, the draws at its checkpoints as first recorded; seen in Chrome by eye) | none yet | `hammerwatch`; the runtime alone, `dotnet` |
 
-hammerwatch, montezumas-revenge-2600, montezumas-revenge-800xl, narbacular-drop, prey, prey-demo, ps5-raymarch, stockfish,
-tag and vvvvvv are locked (narbacular-drop and tag from DigiPen's own download, ps5-raymarch and stockfish from their projects'
-GitHub releases, which their recipes name as `url`; hammerwatch, prey, prey-demo and vvvvvv from a user's own copies). daggerfall's and
-postal's inputs, Steam's folders, are not pinned: the player's saves are written into them. The two others whose inputs are pinned (mohaa,
-desire's download) are locked with `pisco build --lock` from the user's own copies; desire's C++ runtime input is not
-pinned.
+duke-nukem-3d-megaton, hammerwatch, montezumas-revenge-2600, montezumas-revenge-800xl, narbacular-drop, prey, prey-demo,
+ps5-raymarch, stockfish, tag and vvvvvv are locked (narbacular-drop and tag from DigiPen's own download, ps5-raymarch
+and stockfish from their projects' GitHub releases, which their recipes name as `url`; duke-nukem-3d-megaton,
+hammerwatch, prey, prey-demo and vvvvvv from a user's own copies). daggerfall's and postal's inputs, Steam's folders, are
+not pinned: the player's saves are written into them. The two others whose inputs are pinned (mohaa, desire's download)
+are locked with `pisco build --lock` from the user's own copies; desire's C++ runtime input is not pinned.
 
 ## Shared: the recompiler, the core runtime, the packages
 
