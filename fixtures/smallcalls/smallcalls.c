@@ -220,6 +220,9 @@ static void prints_a(void) {
   { char b[1100], m[32]; int n = wsprintfA(b, "%S|%ls", L"caf\xe9 \x20ac", L"\xe9t\xe9"), k = WideCharToMultiByte(CP_ACP, 0, L"caf\xe9 \x20ac|\xe9t\xe9", -1, m, 32, 0, 0);
     printf("wsprintfA %%S and %%ls of other letters: as WideCharToMultiByte %d\n", n == k - 1 && !memcmp(b, m, k)); }
 #endif
+  A("[%C] [%3lc]", 0xE9, 0xE9);
+  { char b[1100]; WCHAR e[701]; for (int i = 0; i < 700; i++) e[i] = 0xE9; e[700] = 0;
+    int n = wsprintfA(b, "%S", e); printf("wsprintfA of 700 letters with an accent: some %d, a zero after them %d\n", n >= 700, b[n] == 0); }
   { char b[1100]; HANDLE h = CreateFileW(L"small caf\xe9.tmp", GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0); CloseHandle(h);
     wsprintfA(b, "small %S.tmp", L"caf\xe9"); h = CreateFileA(b, GENERIC_READ, 0, 0, OPEN_EXISTING, FILE_FLAG_DELETE_ON_CLOSE, 0);
     printf("wsprintfA of a file's name with an accent: opened %d\n", h != INVALID_HANDLE_VALUE); if (h != INVALID_HANDLE_VALUE) CloseHandle(h); }

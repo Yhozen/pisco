@@ -26,17 +26,16 @@ static s64 widen(u16 *to, const u8 *s, s64 most) {
   }
   return n;
 }
-// The other way, for wsprintfA: wide text of n units as UTF-8, -1 when `most` bytes are too few. In a 32-bit app too, where
-// WideCharToMultiByte (rt/kernel32.c) gives a byte a letter: a name with an accent made that way is not found by CreateFileA
+// The other way, for wsprintfA: wide text of n units as UTF-8, as much of it as `most` bytes hold in whole letters. In a 32-bit
+// app too, where WideCharToMultiByte (rt/kernel32.c) gives a byte a letter, and each half of a pair by itself, as rt_narrow
+// does: CreateFileA finds a file by such a name alone
 static s64 narrow(u8 *to, u64 s, s64 n, s64 most) {
   s64 len = 0;
   for (s64 i = 0; i < n; i++) {
-    u32 ch = M16(s + 2 * i); u8 b[4]; int k = 0;
-    if ((ch & 0xFC00) == 0xD800 && i + 1 < n && (M16(s + 2 * i + 2) & 0xFC00) == 0xDC00) ch = 0x10000 + ((ch & 0x3FF) << 10 | (M16(s + 2 * ++i) & 0x3FF));
-    if (ch < 0x80) b[k++] = (u8)ch;
-    else { int more = ch < 0x800 ? 1 : ch < 0x10000 ? 2 : 3; b[k++] = (u8)(0xFF80 >> more | ch >> 6 * more); while (more--) b[k++] = 0x80 | (ch >> 6 * more & 0x3F); }
-    if (len + k > most) return -1;
-    memcpy(to + len, b, k); len += k;
+    u32 ch = M16(s + 2 * i); int more = ch < 0x80 ? 0 : ch < 0x800 ? 1 : 2;
+    if (len + more >= most) break;
+    to[len++] = (u8)(more ? 0xFF80 >> more | ch >> 6 * more : ch);
+    while (more--) to[len++] = 0x80 | (ch >> 6 * more & 0x3F);
   }
   return len;
 }
@@ -60,7 +59,7 @@ static void format(Cpu *c, int wide) { // (buffer, format, ...): the characters 
     u32 k = CH(f); if (!k) break; f += step;
     int other = k == 'C' || k == 'S', units = size == 'h' ? 0 : size == 'l' ? 1 : wide != other;   // %c and %s: of the function's kind, %C and %S: of the other; h and l say which
     if (k == 'c' || k == 'C') {
-      u16 one = units ? (u16)arg_at(c, &next, 32) : (u8)arg_at(c, &next, 32); u8 b[4] = {(u8)one}; s64 n = !wide && units ? narrow(b, (uptr)&one, 1, 4) : 1;
+      u16 one = units ? (u16)arg_at(c, &next, 32) : (u8)arg_at(c, &next, 32); u8 b[4] = {(u8)one}; s64 n = !wide && one > 0xFF ? narrow(b, (uptr)&one, 1, 4) : 1;   // (one below U+0100 is a byte)
       if (!left) pad(&o, width - n, ' ');
       for (s64 i = 0; i < n; i++) put(&o, wide ? one : b[i]);
       if (left) pad(&o, width - n, ' ');
@@ -68,8 +67,8 @@ static void format(Cpu *c, int wide) { // (buffer, format, ...): the characters 
       u64 s = arg_at(c, &next, GUEST_BITS); s64 n = 0;   // (a null one is empty)
       union { u16 w[1025]; u8 b[1024]; } text; s64 most = !s ? 0 : precision < 0 || precision > 1025 ? 1025 : precision, room = 1023 - (s64)o.len;
       if (wide && !units) n = s ? widen(text.w, (const u8 *)GP(s), most) : 0; else while (n < most && (units ? M16(s + 2 * n) : M8(s + n))) n++;
+      if (wide != units && n > room) break;   // (converted text that does not fit, with a zero, is left out, and ends all of it: Windows counts a letter as one)
       if (!wide && units) n = narrow(text.b, s, n, room);
-      if (wide != units && (n < 0 || n > room)) break;   // (converted text that does not fit, with a zero, is left out, and ends all of it)
       if (!left) pad(&o, width - n, ' ');
       for (s64 i = 0; i < n; i++) put(&o, wide == units ? CH(s + step * i) : wide ? text.w[i] : text.b[i]);
       if (left) pad(&o, width - n, ' ');

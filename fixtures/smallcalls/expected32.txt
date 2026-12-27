@@ -65,6 +65,8 @@ wsprintfA [%s] [%S] [%5s] [%.3s]: 16 "[] [] [     ] []"
 wsprintfA %f %e %g|%d: 7 "f e g|5"
 wsprintfA [%+d] [% d] [%*d]: 14 "[+d] [ d] [*d]"
 wsprintfA %k %z %hhd %d%: 8 "k z hd 5"
+wsprintfA [%C] [%3lc]: 9 "[\xe9] [  \xe9]"
+wsprintfA of 700 letters with an accent: some 1, a zero after them 1
 wsprintfA of a file's name with an accent: opened 1
 wsprintfA of 1200 characters: 1024, 1024 written, a zero after them 1
 wsprintfA of 1200 wide characters: 0, 0 written, a zero after them 1
