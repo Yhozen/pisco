@@ -8,7 +8,7 @@ for a 32-bit game that calls SetCursor, over the game's window, until the game h
 every shape of cursor.
 
 - A game that draws its own pointer may hide Windows' when Windows asks for the cursor (`WM_SETCURSOR`). It is now
-  asked, so there are not two.
+  asked, so that it can.
 - A game that keeps the mouse inside a rectangle (`ClipCursor`) has it kept there.
 
 Found with Strife. A game that gives a cursor only to its window class, or only to Direct3D 9, still has none.

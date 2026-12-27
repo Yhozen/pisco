@@ -1,2 +1,2 @@
-{"schema": 1, "app": "pointer", "about": "three motions of the mouse, each in one piece: a small one, one far to the top left, a small one",
- "steps": [{"wait": 300}, {"move": [30, 10], "ms": 1}, {"wait": 300}, {"move": [-900, -900], "ms": 1}, {"wait": 300}, {"move": [5, 5], "ms": 1}, {"wait": 1000}]}
+{"schema": 1, "app": "pointer", "about": "four motions of the mouse, each in one piece: a small one, one far to the top left, two small ones",
+ "steps": [{"wait": 300}, {"move": [30, 10], "ms": 1}, {"wait": 300}, {"move": [-900, -900], "ms": 1}, {"wait": 300}, {"move": [5, 5], "ms": 1}, {"wait": 300}, {"move": [1, 2], "ms": 1}, {"wait": 1000}]}
