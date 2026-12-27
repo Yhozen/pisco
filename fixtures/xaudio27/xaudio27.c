@@ -72,6 +72,10 @@ static HRESULT engine_new(void **e, void **m) {
   return FAILED(hr) || !m ? hr : CALL(HRESULT, *e, E_MASTER, (void *, void **, UINT32, UINT32, UINT32, UINT32, const void *), m, 0, 0, 0, 0, NULL);
 }
 static DWORD WINAPI ticks(void *p) { (void)p; for (int i = 0; i < 400; i++) Sleep(1); return 0; }   // (as many each time: where the clock stands after it is the same)
+static HANDLE held, over; static volatile double sum;
+static void computes(int millions) { for (int i = 0; i < millions * 1000000; i++) sum += i; }
+static DWORD WINAPI waits_long(void *go) { WaitForSingleObject(go, 0x7FFFFFFF); return 0; }
+static DWORD WINAPI owns(void *p) { (void)p; EnterCriticalSection(&app); SetEvent(held); Sleep(10); computes(400); LeaveCriticalSection(&app); SetEvent(over); return 0; }
 // plays to the end of the stream, says what the callbacks counted, and leaves a tenth of a second of silence
 static void play_on(const char *what, void *v, const BUFFER *b) {
   starts = ends = loops = streams = 0; ResetEvent(done);
@@ -152,6 +156,14 @@ int main(void) {
   v = source(&mono, 0); shortly.pAudioData = (const BYTE *)tone; CALL(HRESULT, v, S_SUBMIT, (void *, const BUFFER *, void *), &shortly, NULL); CALL(HRESULT, v, S_START, (void *, UINT32, UINT32), 0, 0);
   DWORD in_it = WaitForSingleObject(inside, 10000); CALL(void, v, V_DESTROY, (void *)); printf("DestroyVoice while its callback sleeps: %lu, the callback over %ld\n", in_it, woke); fflush(stdout);
   naps = 0; WaitForSingleObject(other_thread, INFINITE); Sleep(100);
+
+  // beside a wait of 24 days, a callback waits for a lock whose owner computes: the clock stays where it is. (The main thread is
+  // the last to wait, so on a virtual clock it moves the clock, mixes, and has the callback)
+  HANDLE go = CreateEventA(0, TRUE, FALSE, 0), far_one = CreateThread(0, 0, waits_long, go, 0, 0); held = CreateEventA(0, FALSE, FALSE, 0); over = CreateEventA(0, FALSE, FALSE, 0);
+  v = source(&mono, 0); BUFFER brief = {0x40, 200, (const BYTE *)tone}; knocking = 0; guarded = 1; DWORD then = GetTickCount(); HANDLE owner = CreateThread(0, 0, owns, 0, 0, 0); WaitForSingleObject(held, INFINITE);
+  CALL(HRESULT, v, S_SUBMIT, (void *, const BUFFER *, void *), &brief, NULL); CALL(HRESULT, v, S_START, (void *, UINT32, UINT32), 0, 0); computes(40);
+  WaitForSingleObject(over, INFINITE); then = GetTickCount() - then; printf("a callback waits for a lock whose owner computes, beside a wait of 24 days: called %ld, under a minute %d\n", knocking, then < 60000); fflush(stdout);
+  WaitForSingleObject(owner, INFINITE); SetEvent(go); WaitForSingleObject(far_one, INFINITE); guarded = 0; CALL(void, v, V_DESTROY, (void *)); Sleep(100);
 
   // a second engine beside the first: its Release leaves the first one's voices alone, and a later one starts with no mastering voice
   void *kept = engine, *other = 0, *its = 0; check("a second engine", engine_new(&other, &its)); engine = other;

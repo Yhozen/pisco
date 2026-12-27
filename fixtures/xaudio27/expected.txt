@@ -21,6 +21,7 @@ the next sound of the same voice, 1210 Hz: 0x00000000, buffers 1 started, 1 ende
 a callback that waits for the app's lock: called 1, the owner asks the voice: 0 queued, stream ends 1
 a callback that sleeps, 1540 Hz: 0x00000000, buffers 2 started, 2 ended, 0 loops, 1 stream ends, 0 queued
 DestroyVoice while its callback sleeps: 0, the callback over 1
+a callback waits for a lock whose owner computes, beside a wait of 24 days: called 1, under a minute 1
 a second engine: 0x00000000
 StopEngine of the second while a callback of the first waits: called 1, stream ends 1; started again 0x00000000
 a tone of the second engine, 1320 Hz: 0x00000000, buffers 1 started, 1 ended, 0 loops, 1 stream ends, 0 queued
