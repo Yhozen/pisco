@@ -863,7 +863,7 @@
 #            steered from outside with tools/steer.mjs: a key, relative mouse motion, a click, a screenshot, an
 #            expression; tools/where.mjs samples its threads
 #   chromeends  tests/chrome-ends.sh: tools/run-chrome.mjs leaves no Chrome and no temporary profile behind when it ends by
-#            itself or by its time limit, when its output is closed (`| head`), at SIGTERM, SIGHUP and SIGINT, when its
+#            itself or by its time limit, when its output is closed (`| head`), at SIGTERM (at once too), SIGHUP and SIGINT, when its
 #            Chrome is ended first, and when there is none to start; a run beside it and another Chrome live on.
 #            Skipped without Chrome
 #   clockthreads  tests/clockthreads.sh: fixtures/clockthreads (a thread that calls Sleep(10) in a loop, one that
