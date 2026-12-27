@@ -126,7 +126,6 @@ IMP(user32, SetWindowsHookExW) { // (kind, procedure, module, thread)
 }
 IMP(user32, UnhookWindowsHookEx) { RET((ARG(0) & 0xFFFF0003u) == 0x00050000 && (u32)ARG(0) != 0x00050000 ? 1 : fail(c, 1404)); }   // ERROR_INVALID_HOOK_HANDLE
 IMP(user32, CallNextHookEx) { RET(0); }
-IMP(user32, SendInput) { static int told; if (!told++) rt_log("user32: SendInput: input is not made by the program here"); RET(fail(c, 5)); }   // (count, INPUTs, size): none was inserted
 IMP(user32, TrackMouseEvent) { // (TRACKMOUSEEVENT *, 24 bytes: size, TME_* flags, window, time): the cursor never leaves the page's canvas for the program
   u64 t = ARG(0); if (!t || M32(t) != 24) { RET(fail(c, 87)); return; }
   if (M32(t + 4) & 0x40000000u) { M32(t + 4) = 0; M64(t + 8) = 0; M32(t + 16) = 0; RET(1); return; }   // TME_QUERY: nothing is tracked
