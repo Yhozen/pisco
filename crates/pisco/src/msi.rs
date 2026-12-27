@@ -129,8 +129,11 @@ impl Table {
 /// The longest name of a table, a column, a file's key or a cabinet that is taken, in bytes. The format's own are of 64
 /// to 255 characters
 pub const LONGEST_NAME: usize = 255 * 4;
-/// The largest table that is taken, in bytes: a File table of 800,000 rows. Its cells take up to 12 times that in memory
+/// The largest table that is taken, in bytes: a File table of about 730,000 rows. Its cells take up to 12 times that in
+/// memory. Also the largest _StringPool: 4 million strings
 pub const LARGEST_TABLE: usize = 16 << 20;
+/// The largest _StringData that is taken, in bytes
+pub const LARGEST_STRINGS: usize = 64 << 20;
 
 /// A Windows Installer database: its streams, its strings, and each table's columns (name, type) from _Columns
 pub struct Msi { pub cfb: Cfb, strings: Vec<std::rc::Rc<str>>, wide: bool, columns: BTreeMap<std::rc::Rc<str>, Vec<(u16, std::rc::Rc<str>, u16)>> }
@@ -198,6 +201,7 @@ impl Msi {
 fn string_pool(pool: &[u8], data: &[u8]) -> R<(Vec<std::rc::Rc<str>>, bool)> {
     let w = |k: usize| u16_at(pool, 2 * k);
     if pool.len() < 4 { return Ok((vec!["".into()], false)); }
+    if pool.len() > LARGEST_TABLE || data.len() > LARGEST_STRINGS { return Err(format!("strings of {} bytes, their pool of {}, more than one is taken to have", data.len(), pool.len())); }
     let (cp, wide) = ((w(0)? as u32 | ((w(1)? as u32 & 0x7FFF) << 16)) as u16, w(1)? & 0x8000 != 0);
     let enc = if cp == 0 { encoding_rs::WINDOWS_1252 } else { codepage::to_encoding(cp).unwrap_or(encoding_rs::WINDOWS_1252) };
     let none: std::rc::Rc<str> = "".into();
@@ -440,5 +444,8 @@ pub mod tests {
         assert_eq!((s.len(), wide), (5, false));
         assert_eq!((&*s[1], s[2].len(), &*s[3], &*s[4]), ("ab", 70_000, "", "c"));
         assert!(string_pool(&pool, b"ab").is_err());
+        // as large as it may be, and larger: a pool whose numbers no string has, and data
+        assert_eq!(string_pool(&vec![0; LARGEST_TABLE], b"").unwrap().0.len(), LARGEST_TABLE / 4);
+        for (pool, data) in [(LARGEST_TABLE + 4, 0), (4, LARGEST_STRINGS + 1)] { assert!(string_pool(&vec![0; pool], &vec![0; data]).unwrap_err().contains("more than one is taken to have")); }
     }
 }
