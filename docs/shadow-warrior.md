@@ -29,9 +29,18 @@ pisco install shadow-warrior-classic-redux    # finds the game in your Steam lib
 pisco open shadow-warrior-classic-redux       # with Steam running and signed in
 ```
 
-A folder elsewhere: `--input game=<the folder with bin/ and gameroot/>`. Steam does not install the Windows version on a
-Mac, nor on Linux without Steam Play; its console can download it
-([spec/recipe.md](spec/recipe.md#steam): app 225160, depots 225161 and 225162).
+Steam has the game in two depots of app 225160, and the recipe takes each as an input of its own:
+
+| Input | Depot | What it is |
+|---|---|---|
+| `data` | 225161, 555,475,331 bytes | `gameroot/`, the same for every system |
+| `engine` | 225162, 21,468,978 bytes | `bin/`, the Windows program. A Mac's is 225163, Linux's 225164 |
+
+On Linux and on a Mac Steam installs the data with that system's own program. `pisco install` then takes the data from
+there, and says how to get the Windows program from Steam's console: `download_depot 225160 225162 1469159180937875544`
+([spec/recipe.md](spec/recipe.md#steam)). With Steam Play on Linux, Steam installs the Windows program itself.
+
+A folder elsewhere: `--input data=<the folder with gameroot/> --input engine=<the folder bin/>`.
 
 ## The files
 
