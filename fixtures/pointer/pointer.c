@@ -47,7 +47,15 @@ int main(void) {
   SetCursor(made(1, 0)); step("a blank cursor made of a mask and colours");
   SetCursor(made(1, 1)); step("one with a pixel in it");
   SetCursor(made(0, 0)); step("a blank cursor made of a mask alone");
-  HCURSOR dot = made(0, 1); SetCursor(dot); step("one with a pixel in it, of a mask alone");
+  SetCursor(made(0, 1)); step("one with a pixel in it, of a mask alone");
+  BYTE ones[128], zeros[128] = {0}; memset(ones, 0xFF, sizeof ones);
+  HCURSOR blank = CreateCursor(0, 0, 0, 32, 32, ones, zeros); SetCursor(blank); step("a blank one of CreateCursor's");
+  int gone = DestroyCursor(blank); step("destroyed while it is set");
+  SetCursor(cross); step("SetCursor of the cross again");
+  SetLastError(0); HCURSOR refused = SetCursor(blank); DWORD why = GetLastError(); HCURSOR kept = SetCursor(cross); step("SetCursor of the destroyed one");
+  HCURSOR two = made(1, 0); SetCursor(two); step("a blank one of a mask and colours again");
+  gone += DestroyIcon(two); SetCursor(cross); refused = refused ? refused : SetCursor(two); step("destroyed, the cross set, and the destroyed one");
+  printf("destroyed %d; a destroyed one is refused %d, error %lu, and the cross stays %d\n", gone, refused == 0, why, kept == cross);
   DestroyWindow(w); say("the window destroyed, before any message is read");
   printf("before the first cursor: none %d; ShowCursor %d, then %d; the cursor at %ld,%ld; before none: the arrow %d; before the cross: none %d\n",
          first == 0, hidden, shown, p.x, p.y, was == arrow, none == 0);

@@ -468,6 +468,8 @@ What `base/windows-x64` answers of user32, gdi32 and the DLLs beside them, besid
 - **There is no font.** `TextOutW`, `DrawTextW` and `GetTextExtentPoint32W` fail, and the log says so once.
 - **No menus, dialogs, touch screen, input method or OpenGL**: what makes one fails with Windows' error for it.
 - A hook (`SetWindowsHookExW`) is accepted and never called; the log says so.
+- **A program makes no input** (in a 32-bit app too): `SendInput` inserts none and fails with `ERROR_ACCESS_DENIED`; the log
+  says so once. There is no caret: `SetCaretPos` fails the same way.
 - The clipboard is the app's own: no other program reads or fills it.
 - `ShellExecute` starts nothing and opens no page (`SE_ERR_FNF`). The log says what was asked for, up to a `?`.
 - The window manager composes (`DwmIsCompositionEnabled`), at 60 Hz: `DwmFlush` waits for the next refresh, on a virtual
@@ -485,9 +487,12 @@ the program's cursor. The runtime says where it is in the input ring ([host.md](
 - In `base/windows-x86` a window is sent `WM_SETCURSOR` before each message of the mouse's that its thread reads, unless the mouse
   is captured: a program can set or hide its cursor there. In `base/windows-x64` it is not sent.
 - `SetCursor` gives the cursor before. Cursors have no picture: `LoadCursor`'s handle is a number.
-- In `base/windows-x86` a cursor that `CreateIconIndirect` makes blank (the mask all ones, the colours all zero) hides the
-  pointer, as SDL 2 does it. A blank one from a resource, a file or `CreateIconFromResource` is not told from another, nor is
-  any in `base/windows-x64`.
+- `CreateCursor` gives each its own handle. One made blank (every AND bit 1, every XOR bit 0), as a program makes to hide
+  the pointer, has no arrow drawn for it. `DestroyCursor` leaves the pointer as it is until the next `SetCursor`.
+- In `base/windows-x86` a cursor that `CreateIconIndirect` makes blank (the mask all ones, the colours all zero), as SDL 2
+  does to hide the pointer, is one of those too. In `base/windows-x64` it is not told from another, nor is a blank one from a
+  resource, a file or `CreateIconFromResource` in either.
+- `SetCursor` of a made cursor that was destroyed fails (`ERROR_INVALID_CURSOR_HANDLE`), and the one that is set stays.
 - `ClipCursor`'s rectangle holds the cursor, until the display's mode changes; with none the screen does.
 - Direct3D 9's own cursor (the device's `SetCursorProperties`, `SetCursorPosition` and `ShowCursor`) is not drawn.
 - None is drawn while a DirectInput mouse is held exclusively, or where the cursor is outside the window in front.

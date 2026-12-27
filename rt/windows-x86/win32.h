@@ -8,7 +8,11 @@ int win32_client_size(u32 hwnd, s32 *width, s32 *height);
 // user32.c: the screen's size in the display mode it is in
 void win32_screen_size(s32 *width, s32 *height);
 void win32_clip_rect(s32 r[4]);                // what the cursor is kept in: ClipCursor's rectangle, or the screen
-int win32_cursor_shows(u32 cursor);              // whether a cursor shows anything: not 0, and not one made blank
+// rt/windows/user32_more.c: whether a cursor shows anything: 0 for no cursor (0) and for one made blank
+int win32_cursor_shows(u32 cursor);
+int win32_cursor_gone(u32 cursor);   // whether it is a made one (CreateCursor's, or win32_cursor_blank's) that was destroyed
+u32 win32_cursor_copy(u32 cursor);   // CopyImage's: its copy; 0 of one that is gone
+u32 win32_cursor_blank(void);        // a new one that shows nothing; 0 when there is no place for one more
 // rawinput.c: an input event for the window in front (0: none) as raw input, if the app asked for it; whether the
 // legacy message goes to the window too. A key: its scan code (bit 7: E0), virtual key, legacy message and whether it
 // went down; the mouse: RAWMOUSE's button flags and data, and the motion
