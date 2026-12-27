@@ -120,6 +120,23 @@ static Gdi *bitmap(Cpu *c, s32 w, s32 h, u32 bpp) {
   else if (bpp >= 24) { b->masks[0] = 0xFF0000; b->masks[1] = 0xFF00; b->masks[2] = 0xFF; }
   return b;
 }
+// Whether rows [from, to) of a bitmap hold `with` (0 or 0xFF) in every pixel, whichever way its rows lie: a cursor's mask or colours
+static int all_pixels(const Gdi *b, s32 from, s32 to, u8 with) {
+  u32 bits = (u32)b->width * b->bits_per_pixel, last = bits & 7;
+  for (s32 y = from; y < to; y++) {
+    const u8 *row = b->bits + (size_t)b->pitch * (size_t)(b->top_down ? y : b->height - 1 - y);
+    for (u32 i = 0; i < bits / 8; i++) if (row[i] != with) return 0;
+    if (last && ((row[bits / 8] ^ with) >> (8 - last))) return 0;
+  }
+  return 1;
+}
+// Whether a cursor of this mask and these colours (0: the mask's lower half) changes no pixel of the screen, as a program makes
+// one to hide the pointer (SDL 2): its mask keeps every pixel (ones), its colours turn none over (zero, their alpha too)
+int gdi_cursor_blank(u32 mask, u32 colors) {
+  const Gdi *m = get(mask, T_BITMAP), *k = get(colors, T_BITMAP); if (!m || m->bits_per_pixel != 1 || (colors && !k)) return 0;
+  s32 h = !k ? m->height / 2 : m->height < k->height ? m->height : k->height;   // (of a mask with a lower half beside colours, the upper)
+  return all_pixels(m, 0, h, 0xFF) && (k ? all_pixels(k, 0, k->height, 0) : all_pixels(m, h, m->height, 0));
+}
 static int bitmap_size(s32 *w, s32 *h) { if (*w < 0) *w = -*w; if (*h < 0) *h = -*h; return *w && *h && *w <= 16384 && *h <= 16384; }
 // (dc, width, height): the screen's format, or that of the bitmap a memory DC holds (a new one's is of one bit, as documented)
 IMP(gdi32, CreateCompatibleBitmap) {

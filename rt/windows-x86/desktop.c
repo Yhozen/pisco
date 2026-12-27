@@ -47,7 +47,7 @@ IMP(user32, ToUnicode) {
   M16(to) = (u16)ch; if (n > 1) M16(to + 2) = 0;
   RET(1);
 }
-IMP(user32, GetClipCursor) { if (!ARG(0)) { RET(fail(c, 998)); return; } screen_rect(ARG(0)); RET(1); }   // (ClipCursor confines nothing)
+IMP(user32, GetClipCursor) { if (!ARG(0)) { RET(fail(c, 998)); return; } s32 r[4]; win32_clip_rect(r); for (int i = 0; i < 4; i++) M32(ARG(0) + 4 * i) = (u32)r[i]; RET(1); }
 // (hook, procedure, module, thread): kept, never called, as SetWindowsHookExA's
 void imp_user32_SetWindowsHookExA(Cpu *c);
 IMP(user32, SetWindowsHookExW) { imp_user32_SetWindowsHookExA(c); }
@@ -102,9 +102,17 @@ void win32_look_at_devices(void) {   // user32.c, whenever it looks for messages
 }
 
 // ---- icons and cursors: handles nothing draws (user32.c's LoadIcon and CreateIconIndirect) ----
-// (handle, IMAGE_BITMAP 0, ICON 1 or CURSOR 2, width, height, LR_*): an icon's or a cursor's copy is itself. A bitmap's is not made
+// (handle, IMAGE_BITMAP 0, ICON 1 or CURSOR 2, width, height, LR_*): an icon's copy is itself, and so is a
+// cursor's but for one CreateCursor made, which may be destroyed beside its copy. A bitmap's is not made
+void imp_user32_DestroyCursor(Cpu *c);
 IMP(user32, CopyImage) {
-  if ((u32)ARG(1) == 1 || (u32)ARG(1) == 2) { RET(ARG(0)); return; }
+  if ((u32)ARG(1) == 1 || (u32)ARG(1) == 2) {
+    u32 was = (u32)ARG(0), flags = (u32)ARG(4);
+    if (flags & 4 && !win32_cursor_gone(was)) { RET(was); return; }   // LR_COPYRETURNORG
+    u32 copy = win32_cursor_copy(was); if (!copy) { RET(fail(c, 1402)); return; }   // ERROR_INVALID_CURSOR_HANDLE
+    if (flags & 8 && copy != was) imp_user32_DestroyCursor(c);   // LR_COPYDELETEORG
+    RET(copy); return;
+  }
   rt_log("user32: CopyImage of a bitmap is not here"); RET(fail(c, 120));   // ERROR_CALL_NOT_IMPLEMENTED
 }
 IMP(user32, FlashWindowEx) { RET(1); }   // (FLASHWINFO *): there is no caption to flash; the window is the active one
