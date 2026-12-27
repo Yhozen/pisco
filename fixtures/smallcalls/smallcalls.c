@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Nine small Windows functions, with what each says of a wrong argument (tests/run.sh smallcalls): DirectInputCreateEx
-// (32 bits only), lstrcpynA, CreateCursor, DestroyCursor, GetWindowInfo, OffsetRect, SendInput, SetCaretPos, wsprintfW.
+// (32 bits only), lstrcpynA, CreateCursor, DestroyCursor, GetWindowInfo, OffsetRect, SendInput, SetCaretPos, wsprintfW, wsprintfA.
 // One line each; an error is the last error, set to 7777 before the call.
 #define DIRECTINPUT_VERSION 0x0700
 #define _WIN32_WINNT 0x0600
@@ -186,6 +186,41 @@ static void prints(void) {
 #endif
 }
 
+// ---- wsprintfA: the same formatter, writing bytes ----
+static void put_a(const char *what, const char *b, int n) {
+  printf("wsprintfA %s: %d \"", what, n);
+  for (; *b; b++) if (*b < 0x7F && *b >= ' ') putchar(*b); else printf("\\x%02x", (BYTE)*b);
+  printf("\"\n");
+}
+#define A(fmt, ...) do { char b[1100]; int n = wsprintfA(b, fmt, ##__VA_ARGS__); put_a(fmt, b, n); } while (0)
+static void prints_a(void) {
+  A("%s %d%%, %08X", "score", -42, 0xBEEF);
+  A("[%5d] [%-5d] [%05d] [%.3d] [%5.3d] [%-5.3d]", 42, 42, 42, 42, 42, 42);
+  A("[%05d] [%5d] [%.3d] [%.0d]", -42, -42, -42, 0);
+  A("%x %X %#x %#X %08x %#08x", 0xBEEF, 0xBEEF, 0xBEEF, 0xBEEF, 0xBEEF, 0xBEEF);
+  A("%ld %lu %lx %hd %hu %hx", -7L, 7UL, 0xABCDL, 0x12345, 0x1FFFF, 0x12345);
+  A("[%8.5d] [%08.5d] [%-8.5d] [%.5I64d]", -42, -42, -42, -42LL);
+  A("%I64d %I64u %I64x %I32d", -5000000000LL, 10000000000ULL, 0x123456789ABCLL, -3);
+  A("%lld", -5000000000LL);
+  A("%s|%ls|%hs|%S|%ws|%hS", "narrow", L"long", "short", L"other", L"wide", "bytes");
+  A("[%8s] [%-8s] [%.2s] [%8.2s]", "abc", "abc", "abc", "abc");
+  A("[%8S] [%-8S] [%.2S] [%8.2S]", L"abc", L"abc", L"abc", L"abc");
+  A("%s|\xC3\xA9|%c", "caf\xC3\xA9 \xE9", 0xE9);
+  A("%c%c %C %hc %lc", 'a', 0x162, L'b', 'c', L'd');
+  A("[%3c] [%-3c] [%3C]", 'a', 'b', L'c');
+  A("[%s] [%S] [%5s] [%.3s]", (char *)NULL, (WCHAR *)NULL, (char *)NULL, (char *)NULL);
+  A("%f %e %g|%d", 5, 6);
+  A("[%+d] [% d] [%*d]", 5, 5, 5, 42);
+  A("%k %z %hhd %d%", 5);
+  { char b[1100], m[32]; int n = wsprintfA(b, "%S|%ls", L"caf\xe9 \x20ac", L"\xe9t\xe9"), k = WideCharToMultiByte(CP_ACP, 0, L"caf\xe9 \x20ac|\xe9t\xe9", -1, m, 32, 0, 0);
+    printf("wsprintfA %%S and %%ls of other letters: as WideCharToMultiByte %d\n", n == k - 1 && !memcmp(b, m, k)); }
+  { char b[1100], big[1201]; WCHAR wide[1201]; for (int i = 0; i < 1200; i++) wide[i] = big[i] = 'a' + i % 26; wide[1200] = big[1200] = 0;
+    for (int w = 0; w < 3; w++) {
+      memset(b, '#', sizeof b); int n = w == 2 ? wsprintfA(b, "%1100d", 5) : w ? wsprintfA(b, "%S", wide) : wsprintfA(b, "%s", big), k = 0; while (k < 1100 && b[k] && b[k] != '#') k++;
+      printf("wsprintfA of 1200 %s: %d, %d written, a zero after them %d\n", w == 2 ? "spaces, or so" : w ? "wide characters" : "characters", n, k, k < 1100 && b[k] == 0); } }
+  A("%p", (void *)(INT_PTR)0x1234ABCD);
+}
+
 #ifndef _WIN64
 // ---- DirectInputCreateEx ----
 static void dinput(void) {
@@ -211,7 +246,7 @@ static void dinput(void) {
 
 int main(int argc, char **argv) {
   setvbuf(stdout, 0, _IONBF, 0);
-  copies(); rects(); prints(); cursors(); windows_(); inputs();
+  copies(); rects(); prints(); prints_a(); cursors(); windows_(); inputs();
 #ifndef _WIN64
   dinput();
 #endif
