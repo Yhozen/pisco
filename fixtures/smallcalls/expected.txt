@@ -57,6 +57,8 @@ UTF-8 f0 8f bf bf 41: 5 5, fffd fffd fffd 0041
 UTF-8 f5 80 41: 4 4, fffd fffd 0041
 UTF-8 ff 41: 3 3, fffd 0041
 UTF-8 f0 9f 98 80 e2 82 ac c3 a9: 5 5, d83d de00 20ac 00e9
+code page 1252: 10 00a9 0020 0063 0061 0066 00e9 0020 00c3 00a9; back 10, the same 1; 4 bytes 4 00e9; a letter it lacks 4 a?b
+code page 28591: 10 00a9 0020 0063 0061 0066 00e9 0020 00c3 00a9; back 10, the same 1; 4 bytes 4 00e9; a letter it lacks 4 a?b
 CreateCursor: 1 1, one with nothing drawn 1; each its own 1
 CreateCursor 10 wide: 1, with its last pixel drawn 1
 SetCursor: the first after none 1, the second after the first 1, the blank one 1, none 1
