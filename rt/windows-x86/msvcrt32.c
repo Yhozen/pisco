@@ -112,20 +112,28 @@ IMP(msvcrt, gmtime) { // (&time): the thread's struct tm, or 0 before 1970
   const int f[9] = {t.tm_sec, t.tm_min, t.tm_hour, t.tm_mday, t.tm_mon, t.tm_year, t.tm_wday, t.tm_yday, 0};
   memcpy((void *)GP(b), f, 36); RET(b);
 }
-// struct _stat, 36 bytes: the mode at +6, links +8, size +20, the three times from +24, all of 32 bits. The values are _stat64i32's
+// struct _stat, 36 bytes: the mode at +6, links +8, size +20, the three times from +24, all of 32 bits. The values are
+// _stat64i32's, but that a program may be run (its name's end says so) and that a name of nothing is an error, as in Wine
 VFile *rt_msvcrt_file(int fd);
-IMP(msvcrt, _stat) {
-  u64 size = 0, st = ARG(1); const char *path = GSTR(ARG(0)); u32 k = vfs_stat(path, &size);
-  if (!k) { M32(THREAD(c)->teb + TEB_ERRNO) = 2; RET(-1); return; }   // ENOENT
-  u64 mt = vfs_time(path); if (!mt) mt = 132000000000000000ull;   // the file's own time, or the fixed one of a folder
+static void stat32(u64 st, u32 mode, u32 drive, u64 size, u64 filetime) {
   memset((void *)GP(st), 0, 36);
-  M32(st) = M32(st + 16) = 2; M16(st + 6) = k == 2 ? 0x41FF : 0x81B6; M16(st + 8) = 1; M32(st + 20) = (u32)size;   // drive C:
-  M32(st + 24) = M32(st + 28) = M32(st + 32) = (u32)((mt - 116444736000000000ull) / 10000000); RET(0);
+  M32(st) = M32(st + 16) = drive; M16(st + 6) = (u16)mode; M16(st + 8) = 1; M32(st + 20) = (u32)size;
+  M32(st + 24) = M32(st + 28) = M32(st + 32) = (u32)((filetime - 116444736000000000ull) / 10000000);
 }
-IMP(msvcrt, _fstat) { // (descriptor, _stat *)
-  VFile *f = rt_msvcrt_file((s32)ARG(0)); u64 st = ARG(1); memset((void *)GP(st), 0, 36);
-  M16(st + 6) = f ? 0x81B6 : 0x2000; if (f) { M16(st + 8) = 1; M32(st + 20) = (u32)vfs_size(f); }
+IMP(msvcrt, _stat) {
+  u64 size = 0; const char *path = GSTR(ARG(0)); size_t n = strlen(path); u32 k = n ? vfs_stat(path, &size) : 0;
+  if (!k || (k == 1 && (path[n - 1] == '\\' || path[n - 1] == '/'))) { M32(THREAD(c)->teb + TEB_ERRNO) = 2; RET(-1); return; }   // ENOENT
+  const char *e = n > 4 ? path + n - 4 : "";
+  u32 run = !strcasecmp(e, ".exe") || !strcasecmp(e, ".com") || !strcasecmp(e, ".bat") || !strcasecmp(e, ".cmd") ? 0111 : 0;
+  u64 t = vfs_time(path);
+  stat32(ARG(1), k == 2 ? 0x41FF : 0x81B6 | run, 2, size, t ? t : 132000000000000000ull);   // drive C:; a folder has a fixed time
   RET(0);
+}
+IMP(msvcrt, _fstat) { // (descriptor, _stat *). 0 to 2 are the console, or a file the program put there
+  s32 fd = (s32)ARG(0); VFile *f = rt_msvcrt_file(fd);
+  if (f) { stat32(ARG(1), 0x81B6, 0, vfs_size(f), vfs_mtime(f)); RET(0); return; }
+  if (fd < 0 || fd > 2) { M32(THREAD(c)->teb + TEB_ERRNO) = 9; RET(-1); return; }   // EBADF
+  memset((void *)GP(ARG(1)), 0, 36); M16(ARG(1) + 6) = 0x2000; M16(ARG(1) + 8) = 1; RET(0);
 }
 
 // ---- conversions ----

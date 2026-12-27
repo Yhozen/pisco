@@ -6,6 +6,7 @@ type = "game"
 title = "LUFTRAUSERS"
 year = 2014
 maker = "Vlambeer"
+publisher = "Devolver Digital"
 blurb = "One plane, one gun, and everything else in the sky or on the sea wants it down."
 about = """
 Vlambeer's dogfight in four colours: take off, turn, fall, fire, and see how long you last. Better parts for the plane
@@ -22,6 +23,7 @@ controls = [
   ["X", "fire, and confirm in the menus"],
   ["Down", "from the title: your results; the hangar, once you have won a new part"],
   ["O", "options, and back"],
+  ["P", "pause"],
 ]
 saves = "Your scores, parts and settings, in this browser; with pisco, on your computer."
 

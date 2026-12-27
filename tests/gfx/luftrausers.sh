@@ -1,44 +1,43 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# tests/gfx/luftrausers.sh: LUFTRAUSERS (Windows x86, OpenGL 2.1; docs/luftrausers.md) from the person's installed game:
-# its code lifted and built with its recipe's choices, and the recipe's session played in Node, strict, on the virtual
-# clock: the notices of a first start, the opening scene, the title, and a flight with a few shots fired.
+# tests/gfx/luftrausers.sh [can]: LUFTRAUSERS (Windows x86, OpenGL 2.1; docs/luftrausers.md) from the person's installed
+# game: the recipe's own steps (its digest of the game's files, Microsoft's runtime out of its setup program), its code
+# lifted and built with the recipe's choices, and the recipe's session played in Node, strict, on the virtual clock: the
+# notices of a first start, the opening scene, the title, and a flight with a few shots fired.
 #   LUFTRAUSERS_DIR  the installed game (default ~/games/Luftrausers): bin/ and data/, read in place and never changed
 #   VC2010           Microsoft's vcredist_x86.exe of 2010 (default ~/Downloads/vcredist_x86.exe; the recipe names its
 #                    address and digest)
-#   CABEXTRACT       cabextract (default: the one on PATH, else ~/tools/cabextract/bin/cabextract)
-#   JOBS             compilers at once (default 4); the first build takes 6 minutes on 4 cores
+#   JOBS             compilers at once (default 4); the first build took 6 to 13 minutes on 4 cores
+# `can`: why it cannot run (no game, no setup program of 2010), else nothing.
 # Passes when the seven images the recipe lifts are lifted and compiled, and the session gets to its end: strict, so
 # that the first function nothing answers and the first thing OpenGL is unsure of end the run and fail the test, with
-# every GPU record consistent, Steam's library finding no Steam, and the player's save written.
+# every GPU record consistent, Steam's library finding no Steam, and the keys having done what they are for: the title
+# and the flight draw with more pipelines than the notices, and the player's save is there, which the game writes after
+# the opening scene. How much is drawn differs from run to run (clouds and enemies are placed at random).
+# The run is not from an image: Microsoft's two DLLs lie beside the exe, and the host starts the game in its folder.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd); cd "$root"
-game=${LUFTRAUSERS_DIR:-$HOME/games/Luftrausers}; out=out/luftrausers-test; mkdir -p $out
-VC2010=$(realpath -m "${VC2010:-$HOME/Downloads/vcredist_x86.exe}")
-cab=${CABEXTRACT:-$(command -v cabextract || echo "$HOME/tools/cabextract/bin/cabextract")}
+game=${LUFTRAUSERS_DIR:-$HOME/games/Luftrausers}; setup=${VC2010:-$HOME/Downloads/vcredist_x86.exe}
 sha() { if command -v sha256sum > /dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
-# the images lifted, as Steam ships them
-while read -r want name; do
-  [ -f "$game/bin/$name" ] || { echo "$name is not in $game/bin"; exit 1; }
-  [ "$(sha "$game/bin/$name")" = "$want" ] || { echo "$name is not the one the recipe is for (its sha256 differs)"; exit 1; }
-done <<'LIST'
-6dce1767f158e04cea2f3e86d3d2ab2e3801fc4b4894df38ad099d8d43a91298 Luftrausers.exe
-10cf5b6b7823da1d8bb4811d728407110f26bbd60095e2ff8e2821e6120881fa SDL2.dll
-d5885a6c8579de0f013f7b2a1fd173acee3d38fcab8c1fb74e8fe11684fbf714 libsndfile-1.dll
-c3ea94f043657b700cc7d59dd8695d6818c9b83dc514755d261864e17203d89a openal32.dll
-6756b377865f55e1c8c8a21526f87559741f204036ce33e5be594d3e13b53bce steam_api.dll
-LIST
+why() {
+  [ -f "$game/bin/Luftrausers.exe" ] || { echo "no installed game at LUFTRAUSERS_DIR=$game"; return; }
+  [ -f "$setup" ] || { echo "no vcredist_x86.exe at VC2010=$setup"; return; }
+  [ "$(sha "$setup")" = 99dce3c841cc6028560830f7866c9ce2928c98cf3256892ef8e6cf755147b0d8 ] || echo "VC2010=$setup is not that of 2010 (10.0.40219.325)"
+}
+w=$(why)
+if [ "${1:-}" = can ]; then [ -z "$w" ] || { echo "$w"; exit 1; }; exit 0; fi
+[ -z "$w" ] || { echo "$w"; exit 1; }
+game=$(cd "$game" && pwd); setup=$(cd "$(dirname "$setup")" && pwd)/$(basename "$setup")
+out=out/luftrausers-test; app=$out/app; mkdir -p $app/bin $app/data
 
-# the game's files with Microsoft's C++ runtime beside the exe, in a folder of the test's own
-app=$out/app; mkdir -p $app/bin $app/data $out/vc
-for f in Luftrausers.exe SDL2.dll libsndfile-1.dll openal32.dll steam_api.dll; do cp -f "$game/bin/$f" $app/bin/; done
-for d in CREDITS bgm gfx licenses res sfx; do ln -sfn "$(cd "$game" && pwd)/data/$d" $app/data/$d; done
-if [ ! -f $app/bin/msvcr100.dll ] || [ ! -f $app/bin/msvcp100.dll ]; then
-  [ -x "$cab" ] || { echo "no cabextract (CABEXTRACT)"; exit 1; }
-  [ "$(sha "$VC2010" 2> /dev/null)" = 99dce3c841cc6028560830f7866c9ce2928c98cf3256892ef8e6cf755147b0d8 ] || { echo "$VC2010 is not the redistributable the recipe names"; exit 1; }
-  (cd $out/vc && "$cab" -q "$VC2010" && "$cab" -q -F 'F_CENTRAL_msvc?100_x86' vc_red.cab) > /dev/null 2>&1 || { echo "msvcr100.dll and msvcp100.dll are not in $VC2010"; exit 1; }
-  for n in r p; do cp $out/vc/F_CENTRAL_msvc${n}100_x86 $app/bin/msvc${n}100.dll || exit 1; done
-fi
+target/release/pisco build recipes/luftrausers --files-only --input "game=$game" --input "vc2010=$setup" > $out/files.log 2>&1 ||
+  { echo "the recipe's steps failed ($out/files.log):"; tail -3 $out/files.log | cut -c1-300; exit 1; }
+grep -q 'luftrausers: its files, 130, ' $out/files.log || { echo "the recipe's steps did not place 130 files ($out/files.log)"; exit 1; }
+for f in Luftrausers.exe SDL2.dll libsndfile-1.dll openal32.dll steam_api.dll; do cp -f "$game/bin/$f" $app/bin/ || exit 1; done
+for d in CREDITS bgm gfx licenses res sfx; do ln -sfn "$game/data/$d" $app/data/$d || exit 1; done
+PISCO_BURN_PC=windows-x86 PISCO_BURN=$setup PISCO_BURN_FILES=msvcr100.dll,msvcp100.dll PISCO_BURN_OUT=$root/$app/bin \
+  cargo test --release -p pisco --bin pisco -- --ignored --exact installers::burn_tests::burn_bundle > $out/vc2010.log 2>&1 ||
+  { echo "msvcr100.dll and msvcp100.dll did not come out of $setup ($out/vc2010.log)"; exit 1; }
 
 start=$(date +%s)
 RECIPE=recipes/luftrausers/recipe.toml JOBS=${JOBS:-4} tools/build-app.sh $app/bin/Luftrausers.exe $out/wasm > $out/build.log 2>&1 ||
@@ -56,5 +55,9 @@ grep -q 'unable to locate a running instance of Steam' $out/start.log || { echo 
 bad=$(sed -n 's/.* presents; \([0-9]*\) of the records were inconsistent.*/\1/p' $out/start.log | tail -1)
 [ "$bad" = 0 ] || { echo "${bad:-no count} of the GPU records were inconsistent ($out/start.log)"; exit 1; }
 draws=$(sed -n 's/.*checkpoint fire frame [0-9]*: \([0-9]*\) draws.*/\1/p' $out/start.log)
-[ -n "$(find $out/saves -ipath '*.luftrausers*' -type f 2> /dev/null)" ] || { echo "the player's save was not written ($out/saves)"; exit 1; }
-echo "played in $(( $(date +%s) - start )) s, strict: the notices, the opening scene, the title and a flight; no Steam found, ${draws:-no} draws, the save written, no GPU record inconsistent"
+# (3 pipelines while the notices are shown, and to the end if no key gets to the game)
+pipes() { sed -n "s/.*checkpoint $1 frame [0-9]*: .*draws, \([0-9]*\) pipelines.*/\1/p" $out/start.log; }
+for shot in title fire; do n=$(pipes $shot); [ "${n:-0}" -ge 8 ] || { echo "at $shot ${n:-no} pipelines, not 8 or more: the keys did not get the game there ($out/start.log)"; exit 1; }; done
+[ -n "$draws" ] || { echo "no count of draws ($out/start.log)"; exit 1; }
+[ -n "$(find $out/saves -ipath '*/.luftrausers/save.*' -type f -size +0 2> /dev/null)" ] || { echo "the player's save was not written ($out/saves)"; exit 1; }
+echo "played in $(( $(date +%s) - start )) s, strict: the notices, the opening scene, the title and a flight; no Steam found, $draws draws, the save written, no GPU record inconsistent"

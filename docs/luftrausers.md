@@ -64,11 +64,11 @@ anything PISCO does not know:
 
 - The first start: the notices, the opening scene, the title, the tutorial, its prompts to the end.
 - Flights and fights: planes, boats, hits, combos, the score, a new best score, a lost plane.
-- The results, the stats, the options, and the hangar. The game keeps the hangar shut
-  until missions have won the first new part.
+- The results, the stats, the options, and the hangar. The game keeps the hangar shut until missions have won the first
+  new part.
 - Seven games in a row by a scripted pilot (7,800 frames in Node), three times with other keys: missions done, a level
-  gained, new parts with their scene. Then three new parts fitted in the hangar in Chrome (the laser, the armour, the superboost)
-  and flown.
+  gained, new parts with their scene. Then three new parts fitted in the hangar in Chrome (the laser, the armour, the
+  superboost) and flown.
 - The save: a second start in the same browser skips the notices and has the score and the parts. Wine's game reads a
   save made on PISCO and shows the same hangar.
 
@@ -97,9 +97,11 @@ frames a second: there the picture is drawn by the processor. On a graphics card
 
 ## The test
 
-`tests/run.sh luftrausers` lifts and compiles the seven images with the recipe's choices and plays
+`tests/run.sh luftrausers` runs the recipe's own steps, lifts and compiles the seven images with its choices, and plays
 `recipes/luftrausers/sessions/start.json` in Node, strict, on the virtual clock. It needs the installed game
-(`LUFTRAUSERS_DIR`) and Microsoft's setup program (`VC2010`).
+(`LUFTRAUSERS_DIR`) and Microsoft's setup program (`VC2010`), and is skipped without them. It asks that the keys have done
+their work: the title and the flight draw with more pipelines than the notices, and the save is there. The number of draws
+is another in each run (10,894 to 11,612 at `fire`), as clouds and enemies are placed at random.
 
 ## Not known
 

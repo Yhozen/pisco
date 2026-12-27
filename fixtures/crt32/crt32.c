@@ -34,7 +34,7 @@ typedef struct { u32 dev; u16 ino, mode; short nlink, uid, gid; u32 rdev; int si
 __declspec(dllimport) int time(int *); __declspec(dllimport) Tm *gmtime(const int *);
 __declspec(dllimport) int _stat(const char *, Stat *); __declspec(dllimport) int _fstat(int, Stat *);
 __declspec(dllimport) int _open(const char *, int, ...); __declspec(dllimport) int _write(int, const void *, u32);
-__declspec(dllimport) int _close(int); __declspec(dllimport) int _unlink(const char *);
+__declspec(dllimport) int *_errno(void); __declspec(dllimport) int _close(int); __declspec(dllimport) int _unlink(const char *);
 __declspec(dllimport) extern u32 _winmajor; __declspec(dllimport) extern int __mb_cur_max; __declspec(dllimport) extern u32 __lc_codepage;
 // the "_CI" functions' import slots, by their symbols (they have no C prototype: their arguments are on the x87 stack)
 extern void *imp_CIsin __asm__("__imp___CIsin"), *imp_CIpow __asm__("__imp___CIpow"), *imp_CIatan2 __asm__("__imp___CIatan2"),
@@ -89,10 +89,19 @@ void start(void) {
     sprintf(buf, "_stat of no file %d\n", _stat("C:\\no such file", &a.s)); out(buf);
     int fd = _open(name, 0x8302, 0x180); _write(fd, "seven..", 7);   // _O_RDWR | _O_CREAT | _O_TRUNC | _O_BINARY; read and write
     int rf = _fstat(fd, &b.s); _close(fd); int rs = _stat(name, &a.s), now = time(0);
-    sprintf(buf, "_fstat %d: mode %o, %d links, %d bytes, after it %x\n", rf, b.s.mode, b.s.nlink, b.s.size, b.after); out(buf);
+    sprintf(buf, "_fstat %d: mode %o, %d links, %d bytes, written just now %d, after it %x\n", rf, b.s.mode, b.s.nlink, b.s.size, now - b.s.mtime >= 0 && now - b.s.mtime < 60, b.after); out(buf);
+    // descriptors that are none: never opened, past the table's end, closed. (Its errno is not printed: Microsoft's page
+    // says EBADF, Wine leaves it alone)
+    { const int none[] = {-1, 77, 1000000, fd};
+      for (int i = 0; i < 4; i++) { sprintf(buf, "_fstat of no descriptor (%d) %d\n", i, _fstat(none[i], &b.s)); out(buf); } }
     sprintf(buf, "_stat %d: drive %u %u, mode %o, %d links, %d bytes, written just now %d, after it %x\n", rs, a.s.dev, a.s.rdev, a.s.mode, a.s.nlink, a.s.size, now - a.s.mtime >= 0 && now - a.s.mtime < 60, a.after); out(buf);
     rs = _stat("C:\\", &a.s); sprintf(buf, "_stat of a folder %d: mode %o, %d bytes\n", rs, a.s.mode, a.s.size); out(buf);
-    _unlink(name); }
+    _unlink(name);
+    // names that are none, and a program's, which may be run
+    { static const char *const names[] = {"", "C:\\crt32-a.exe\\", "C:\\crt32-a.exe", "C:\\crt32-a.bat", "C:\\crt32-a.dll"};
+      for (int i = 2; i < 5; i++) _close(_open(names[i], 0x8302, 0x180));
+      for (int i = 0; i < 5; i++) { *_errno() = 0; a.s.mode = 0; int k = _stat(names[i], &a.s), e = k ? *_errno() : 0; sprintf(buf, "_stat of \"%s\" %d, errno %d, mode %o\n", names[i], k, e, k ? 0 : a.s.mode); out(buf); }
+      for (int i = 2; i < 5; i++) _unlink(names[i]); } }
   sprintf(buf, "a character is at most %d byte, code page %u, _winmajor is set %d\n", __mb_cur_max, __lc_codepage, _winmajor >= 5); out(buf);
   // the x87 "_CI" functions: arguments and result on the x87 stack
   { double r1, r2, r3, r4, r5, x = 0.5 * one, y = 3.0 * one;
