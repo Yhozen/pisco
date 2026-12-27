@@ -21,7 +21,7 @@ of() { ps -axww -o pid=,command= | grep -F -- "--user-data-dir=$1" | grep -v -e 
 clean() { for p in $(of "$d/"); do kill -9 $p 2>/dev/null; done; wait 2>/dev/null; rm -rf "$d"; }; trap clean EXIT
 wrong=0; said=
 mkdir "$d/other"; "$chrome" --headless=new --no-sandbox --no-first-run --user-data-dir="$d/other" about:blank > /dev/null 2>&1 & other=$!
-lines() { for i in $(seq 1 300); do [ "$(grep -c '^line ' "$1" 2>/dev/null)" -ge 3 ] && return; sleep 0.1; done; echo "$2: the page printed nothing in 30 s"; wrong=1; }
+lines() { for i in $(seq 1 300); do [ "$(grep -s '^line ' "$1" | wc -l)" -ge 3 ] && return; sleep 0.1; done; echo "$2: the page printed nothing in 30 s"; wrong=1; }
 check() { # check <way>: what is left a moment after run-chrome has ended (Chrome's helpers end just after it)
   local left files; for i in 1 2 3 4 5 6 7 8 9 10; do left=$(of "$d/$1/" | wc -l | tr -d ' '); [ "$left" = 0 ] && break; sleep 0.2; done
   files=$(ls -A "$d/$1" | wc -l | tr -d ' ')
