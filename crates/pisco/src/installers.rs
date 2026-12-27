@@ -732,9 +732,10 @@ fn cab_name<F: std::io::Read + std::io::Seek>(c: &cab::Cabinet<F>, name: &str) -
     c.folder_entries().flat_map(|f| f.file_entries()).find(|e| e.name().eq_ignore_ascii_case(name)).map(|e| e.name().to_string())
 }
 
-/// A file of a cabinet, by its name (without regard to case), read whole
-fn cab_file<F: std::io::Read + std::io::Seek>(c: &mut cab::Cabinet<F>, name: &str) -> R<Option<Vec<u8>>> {
+/// A file of a cabinet, by its name (without regard to case), read whole: one of more than `most` bytes is an error
+fn cab_file<F: std::io::Read + std::io::Seek>(c: &mut cab::Cabinet<F>, name: &str, most: u32) -> R<Option<Vec<u8>>> {
     let Some(n) = &cab_name(c, name) else { return Ok(None) };
+    if let Some(e) = c.get_file_entry(n).filter(|e| e.uncompressed_size() > most) { return Err(format!("{n}: {} bytes, more than {most}", e.uncompressed_size())); }
     let mut data = Vec::new();
     std::io::Read::read_to_end(&mut c.read_file(n).map_err(|e| format!("{n}: {e}"))?, &mut data).map_err(|e| format!("{n}: {e}"))?;
     Ok(Some(data))
@@ -758,7 +759,7 @@ fn burn(src: &std::path::Path, files: &[String], to: &std::path::Path, pc: Optio
         let f = std::fs::File::try_clone(&f).map_err(|e| io(e, src))?;
         cab::Cabinet::new(Counted { b: std::io::BufReader::new(Window { f, start, len, pos: 0 }), blocks: blocks.clone() }).map_err(|e| format!("container {k} of the bundle is not a cabinet that can be read: {e}"))
     };
-    let manifest = cab_file(&mut open(0)?, "0")?.ok_or("its UX container has no manifest (0)")?;
+    let manifest = cab_file(&mut open(0)?, "0", LARGEST_MANIFEST)?.ok_or("its UX container has no manifest (0)")?;
     let manifest = String::from_utf8_lossy(&manifest);
     let index: BTreeMap<String, usize> = xml_elements(&manifest, "Container").into_iter()
         .filter_map(|c| Some((c.get("Id")?.clone(), c.get("AttachedIndex")?.parse().ok()?))).collect();
@@ -776,7 +777,7 @@ fn burn(src: &std::path::Path, files: &[String], to: &std::path::Path, pc: Optio
         let (p, k, name) = payloads.iter().find(|(p, ..)| p.eq_ignore_ascii_case(path)).ok_or(format!("{path}: not among the bundle's payloads"))?;
         if *k >= containers.len() { return Err(format!("{p}: in container {k}, which the bundle does not have")); }
         if let std::collections::btree_map::Entry::Vacant(e) = cabs.entry(*k) { e.insert(open(*k)?); }
-        cab_file(cabs.get_mut(k).unwrap(), name)?.ok_or(format!("{p}: {name} is not in container {k}"))
+        cab_file(cabs.get_mut(k).unwrap(), name, LARGEST_PACKAGE)?.ok_or(format!("{p}: {name} is not in container {k}"))
     };
     packages(files, to, payloads.iter().map(|(p, ..)| p.clone()).collect(), &out_of, &mut payload).map(Some)
 }
@@ -792,6 +793,12 @@ const MOST_AGAIN: u64 = (4 << 30) >> 15;
 const MOST_OF_THE_PROGRAM: u64 = (16 << 30) >> 15;
 /// The most packages of a setup program
 const MOST_PACKAGES: usize = 1000;
+/// The most bytes of tables, strings and directories read in all the packages of a setup program together
+const MOST_TABLES: u64 = 256 << 20;
+/// The largest package, or cabinet beside one, in a setup program: it is held in memory
+const LARGEST_PACKAGE: u32 = 1 << 30;
+/// The largest manifest of a bundle. In memory its elements take up to 40 times its text
+const LARGEST_MANIFEST: u32 = 8 << 20;
 
 /// A count of the blocks a cabinet's reader unpacks, while `on`: the `cab` library seeks twice for each (its header, its
 /// data), those it goes past to get to a file among them. `left`: the seeks left, then it is an error, `more`. (A block
@@ -834,9 +841,12 @@ fn packages(files: &[String], to: &std::path::Path, names: Vec<String>, out_of: 
     let (mut places, mut elsewhere) = (BTreeMap::<String, (usize, String)>::new(), BTreeMap::new());
     let names: Vec<String> = names.into_iter().filter(|p| p.to_ascii_lowercase().ends_with(".msi")).collect();
     if names.len() > MOST_PACKAGES { return Err(format!("{} packages in the setup program, more than {MOST_PACKAGES}", names.len())); }
+    let mut tables = 0;
     for m in names {
         let db = crate::msi::Msi::read(payload(&m)?).map_err(|e| format!("{m}: {e}"))?;
         let (ft, mt) = (db.table("File").map_err(|e| format!("{m}: {e}"))?, db.table("Media").map_err(|e| format!("{m}: {e}"))?);
+        tables += db.taken();
+        if tables > MOST_TABLES { return Err(format!("{m}: more than {} MiB of tables in the setup program's packages", MOST_TABLES >> 20)); }
         let mut media: Vec<(i32, &str)> = mt.rows().filter_map(|r| Some((mt.int(r, "LastSequence")?, mt.str(r, "Cabinet")?))).collect();
         media.sort_by_key(|x| x.0);
         // what to take from each of its cabinets: the name asked for, the one it installs as, its key and its size
@@ -859,7 +869,7 @@ fn packages(files: &[String], to: &std::path::Path, names: Vec<String>, out_of: 
         }
         for (cabinet, rows) in from {
             let bytes = if let Some(stream) = cabinet.strip_prefix('#') {
-                db.cfb.stream(stream).ok_or(format!("{m}: its cabinet {stream} is not a stream in it"))??
+                db.cfb.stream(stream, usize::MAX).ok_or(format!("{m}: its cabinet {stream} is not a stream in it"))??
             } else {
                 payload(&format!("{}{cabinet}", m.rfind('\\').map(|i| &m[..=i]).unwrap_or("")))?
             };
@@ -936,7 +946,7 @@ fn setup_2010(src: &std::path::Path, files: &[String], to: &std::path::Path) -> 
     if !held.iter().any(|(p, _)| p.to_ascii_lowercase().ends_with(".msi")) { return Ok(None); }
     let mut payload = |path: &str| -> R<Vec<u8>> {
         let (p, name) = held.iter().find(|(p, _)| p.eq_ignore_ascii_case(path)).ok_or(format!("{path}: not in the setup program's cabinet"))?;
-        cab_file(&mut c, name)?.ok_or(format!("{p}: not in the setup program's cabinet"))
+        cab_file(&mut c, name, LARGEST_PACKAGE)?.ok_or(format!("{p}: not in the setup program's cabinet"))
     };
     packages(files, to, held.iter().map(|(p, _)| p.clone()).collect(), &BTreeMap::new(), &mut payload).map(Some)
 }
@@ -1106,12 +1116,13 @@ mod burn_tests {
         let bytes = cabinet(&[("long", vec![1; 7 * 0x8000]), ("end", b"x".to_vec())]);
         let blocks = Blocks::new(20, false, "more than there may be");
         let mut c = cab::Cabinet::new(Counted { b: std::io::Cursor::new(bytes), blocks: blocks.clone() }).unwrap();
-        assert_eq!(cab_file(&mut c, "END").unwrap().unwrap(), b"x");
+        assert_eq!(cab_file(&mut c, "END", 1).unwrap().unwrap(), b"x");
         assert_eq!(blocks.left.get(), 40);
         blocks.on.set(true);
-        cab_file(&mut c, "end").unwrap();
+        cab_file(&mut c, "end", 1).unwrap();
+        assert!(cab_file(&mut c, "end", 0).unwrap_err().contains("more than 0"));
         assert!((16..=20).contains(&(40 - blocks.left.get())), "{} seeks", 40 - blocks.left.get());
-        assert!((0..2).map(|_| cab_file(&mut c, "end")).any(|x| x.is_err_and(|e| e.contains("more than there may be"))));
+        assert!((0..2).map(|_| cab_file(&mut c, "end", 1)).any(|x| x.is_err_and(|e| e.contains("more than there may be"))));
     }
     #[test]
     fn a_name_in_many_rows() {

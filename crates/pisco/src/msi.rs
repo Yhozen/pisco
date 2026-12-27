@@ -22,7 +22,7 @@ const LARGEST_DIRECTORY: usize = 16 << 20;
 const LARGEST_MINI_STREAM: usize = 64 << 20;
 
 /// A compound file: its streams by their names, each read whole
-pub struct Cfb { b: Vec<u8>, shift: u32, fat: Vec<u32>, minifat: Vec<u32>, ministream: Vec<u8>, cutoff: u64, streams: BTreeMap<String, (u32, u64)> }
+pub struct Cfb { b: Vec<u8>, shift: u32, fat: Vec<u32>, minifat: Vec<u32>, ministream: Vec<u8>, cutoff: u64, streams: BTreeMap<String, (u32, u64)>, parts: u64 }
 impl Cfb {
     pub fn read(b: Vec<u8>) -> R<Cfb> {
         if b.len() < 512 || b[..8] != SIGNATURE { return Err("not a compound file".into()); }
@@ -49,7 +49,7 @@ impl Cfb {
         let mut fat = Vec::with_capacity(fat_sectors.len() * per);
         for s in fat_sectors { let s = sector(s)?; for k in 0..per { fat.push(u32_at(s, 4 * k)?); } }
         let cutoff = u32_at(&b, 0x38)? as u64;
-        let mut c = Cfb { b, shift, fat, minifat: Vec::new(), ministream: Vec::new(), cutoff, streams: BTreeMap::new() };
+        let mut c = Cfb { b, shift, fat, minifat: Vec::new(), ministream: Vec::new(), cutoff, streams: BTreeMap::new(), parts: 0 };
         let dir = c.chain(u32_at(&c.b, 0x30)?, None, LARGEST_DIRECTORY)?;
         let entry = |i: u32| -> R<&[u8]> { dir.get(i as usize * 128..i as usize * 128 + 128).ok_or(format!("directory entry {i} is past the end")) };
         let (root, mut minifat) = (entry(0)?, Vec::new());
@@ -59,6 +59,7 @@ impl Cfb {
         let mf = c.chain(u32_at(&c.b, 0x3C)?, None, LARGEST_MINI_STREAM / 16)?;   // (4 bytes for each 64 of the mini stream)
         for k in 0..mf.len() / 4 { minifat.push(u32_at(&mf, 4 * k)?); }
         c.minifat = minifat;
+        c.parts = (dir.len() + c.ministream.len() + mf.len()) as u64;
         // the streams the root holds: its child, and that one's siblings (a tree by name), not those of storages in it
         let (mut todo, mut seen) = (vec![u32_at(root, 0x4C)?], std::collections::BTreeSet::new());
         while let Some(i) = todo.pop() {
@@ -88,9 +89,11 @@ impl Cfb {
         if let Some(l) = len { if (out.len() as u64) < l { return Err("a stream cut short".into()); } out.truncate(l as usize); }
         Ok(out)
     }
-    /// A stream by its name (decoded), read whole: from the mini stream when it is smaller than the cutoff
-    pub fn stream(&self, name: &str) -> Option<R<Vec<u8>>> {
+    /// A stream by its name (decoded), read whole: from the mini stream when it is smaller than the cutoff. One of more
+    /// than `most` bytes is an error, and is not read
+    pub fn stream(&self, name: &str, most: usize) -> Option<R<Vec<u8>>> {
         let &(start, len) = self.streams.get(name)?;
+        if len > most as u64 { return Some(Err(format!("{name}: {len} bytes, more than one is taken to have"))); }
         if len >= self.cutoff { return Some(self.chain(start, Some(len), usize::MAX)); }
         let (mut s, mut out) = (start, Vec::new());
         for _ in 0..=self.ministream.len() / 64 {   // (as in chain: no more than there are)
@@ -145,19 +148,20 @@ pub const LARGEST_TABLE: usize = 16 << 20;
 pub const LARGEST_STRINGS: usize = 64 << 20;
 
 /// A Windows Installer database: its streams, its strings, and each table's columns (name, type) from _Columns
-pub struct Msi { pub cfb: Cfb, strings: Vec<std::rc::Rc<str>>, wide: bool, columns: BTreeMap<std::rc::Rc<str>, Vec<(u16, std::rc::Rc<str>, u16)>> }
+pub struct Msi { pub cfb: Cfb, strings: Vec<std::rc::Rc<str>>, wide: bool, columns: BTreeMap<std::rc::Rc<str>, Vec<(u16, std::rc::Rc<str>, u16)>>, tables: std::cell::Cell<u64> }
 // a column's type (msi.h's MSITYPE_*): its low byte its width; a string, or a stream (binary), is a string's number
 const MSITYPE_STRING: u16 = 0x0800;
 const MSITYPE_VALID: u16 = 0x0100;
 const MSITYPE_NULLABLE: u16 = 0x1000;
 impl Msi {
-    pub fn read(b: Vec<u8>) -> R<Msi> {
-        let cfb = Cfb::read(b)?;
-        let get = |n: &str| cfb.stream(n).unwrap_or(Ok(Vec::new()));
-        let (strings, wide) = string_pool(&get("!_StringPool")?, &get("!_StringData")?)?;
-        let mut m = Msi { cfb, strings, wide, columns: BTreeMap::new() };
+    pub fn read(b: Vec<u8>) -> R<Msi> { Msi::of(Cfb::read(b)?) }
+    fn of(cfb: Cfb) -> R<Msi> {
+        let get = |n: &str, most: usize| cfb.stream(n, most).unwrap_or(Ok(Vec::new()));
+        let (pool, data) = (get("!_StringPool", LARGEST_TABLE)?, get("!_StringData", LARGEST_STRINGS)?);
+        let (strings, wide) = string_pool(&pool, &data)?;
+        let mut m = Msi { cfb, strings, wide, columns: BTreeMap::new(), tables: ((pool.len() + data.len()) as u64).into() };
         // _Columns: Table (a string), Number (2 bytes), Name (a string), Type (2 bytes)
-        let raw = m.cfb.stream("!_Columns").ok_or("a database without its _Columns table")??;
+        let raw = m.cfb.stream("!_Columns", LARGEST_TABLE).ok_or("a database without its _Columns table")??;
         let t = m.cells(&raw, &[MSITYPE_STRING | MSITYPE_VALID | 64, MSITYPE_VALID | 2, MSITYPE_STRING | MSITYPE_VALID | 64, MSITYPE_VALID | 2])?;
         for r in t.chunks(4) {
             let (Cell::Str(table), Cell::Int(n), Cell::Str(name), Cell::Int(ty)) = (&r[0], &r[1], &r[2], &r[3]) else { return Err("a _Columns row that cannot be read".into()) };
@@ -168,6 +172,8 @@ impl Msi {
         for c in m.columns.values_mut() { c.sort(); }
         Ok(m)
     }
+    /// The bytes read of it so far, but for its cabinets: the tables, their strings, the compound file's own parts
+    pub fn taken(&self) -> u64 { self.cfb.parts + self.tables.get() }
     fn width(&self, ty: u16) -> usize {
         if ty & !MSITYPE_NULLABLE == MSITYPE_STRING | MSITYPE_VALID { 2 } // a stream: its name's string
         else if ty & MSITYPE_STRING != 0 { if self.wide { 3 } else { 2 } }
@@ -178,7 +184,7 @@ impl Msi {
         let widths: Vec<usize> = types.iter().map(|&t| self.width(t)).collect();
         let row: usize = widths.iter().sum();
         if row == 0 || !raw.len().is_multiple_of(row) { return Err(format!("a table of {} bytes, its rows {row} bytes each", raw.len())); }
-        if raw.len() > LARGEST_TABLE { return Err(format!("a table of {} bytes, more than one is taken to have", raw.len())); }
+        self.tables.set(self.tables.get() + raw.len() as u64);
         let n = raw.len() / row;
         let mut cells = vec![Cell::Null; n * types.len()];
         let mut at = 0;
@@ -198,7 +204,7 @@ impl Msi {
     /// A table by its name: its columns as _Columns gives them, and its rows (none when it has no stream)
     pub fn table(&self, name: &str) -> R<Table> {
         let cols = self.columns.get(name).ok_or(format!("the database has no {name} table"))?;
-        let raw = self.cfb.stream(&format!("!{name}")).unwrap_or(Ok(Vec::new()))?;
+        let raw = self.cfb.stream(&format!("!{name}"), LARGEST_TABLE).unwrap_or(Ok(Vec::new()))?;
         let cells = self.cells(&raw, &cols.iter().map(|c| c.2).collect::<Vec<_>>()).map_err(|e| format!("{name}: {e}"))?;
         Ok(Table { columns: cols.iter().map(|c| c.1.clone()).collect(), cells })
     }
@@ -210,7 +216,6 @@ impl Msi {
 fn string_pool(pool: &[u8], data: &[u8]) -> R<(Vec<std::rc::Rc<str>>, bool)> {
     let w = |k: usize| u16_at(pool, 2 * k);
     if pool.len() < 4 { return Ok((vec!["".into()], false)); }
-    if pool.len() > LARGEST_TABLE || data.len() > LARGEST_STRINGS { return Err(format!("strings of {} bytes, their pool of {}, more than one is taken to have", data.len(), pool.len())); }
     let (cp, wide) = ((w(0)? as u32 | ((w(1)? as u32 & 0x7FFF) << 16)) as u16, w(1)? & 0x8000 != 0);
     let enc = if cp == 0 { encoding_rs::WINDOWS_1252 } else { codepage::to_encoding(cp).unwrap_or(encoding_rs::WINDOWS_1252) };
     let none: std::rc::Rc<str> = "".into();
@@ -361,10 +366,10 @@ pub mod tests {
         let big: Vec<u8> = (0..5000u32).map(|i| (i * 7) as u8).collect();
         let small: Vec<u8> = (0..100u8).collect();
         let c = Cfb::read(cfb(&[("one", small.clone()), ("!two", big.clone()), ("empty", vec![])])).unwrap();
-        assert_eq!(c.stream("one").unwrap().unwrap(), small);
-        assert_eq!(c.stream("!two").unwrap().unwrap(), big);
-        assert_eq!(c.stream("empty").unwrap().unwrap(), Vec::<u8>::new());
-        assert!(c.stream("three").is_none());
+        assert_eq!(c.stream("one", usize::MAX).unwrap().unwrap(), small);
+        assert_eq!(c.stream("!two", usize::MAX).unwrap().unwrap(), big);
+        assert_eq!(c.stream("empty", usize::MAX).unwrap().unwrap(), Vec::<u8>::new());
+        assert!(c.stream("three", usize::MAX).is_none());
         assert!(Cfb::read(vec![0u8; 1024]).is_err());
     }
     #[test]
@@ -382,7 +387,7 @@ pub mod tests {
         b[0x2C..0x30].copy_from_slice(&u32::MAX.to_le_bytes());
         let with = |entry: u32| -> Vec<u8> { b.iter().copied().chain((0..size / 4).flat_map(|k| if k + 1 < size / 4 { entry } else { me }.to_le_bytes())).collect() };
         assert!(Cfb::read(with(u32::MAX)).err().unwrap().contains("goes round"));
-        assert_eq!(Cfb::read(with(fat)).unwrap().stream("one").unwrap().unwrap(), vec![1; 100]);
+        assert_eq!(Cfb::read(with(fat)).unwrap().stream("one", usize::MAX).unwrap().unwrap(), vec![1; 100]);
         // a FAT whose every place names one sector, and each entry there itself: the directory's chain never ends
         let mut b = cfb(&[("one", vec![1; 100])]);
         let size = 1usize << u16_at(&b, 0x1E).unwrap();
@@ -404,7 +409,7 @@ pub mod tests {
         let first = u32_at(&b, dir + 128 + 0x74).unwrap();
         b[dir + 128 + 0x78..dir + 128 + 0x7C].copy_from_slice(&4000u32.to_le_bytes());
         b[mini + 4 * first as usize..mini + 4 * first as usize + 4].copy_from_slice(&first.to_le_bytes());
-        assert!(Cfb::read(b).unwrap().stream("one").unwrap().unwrap_err().contains("cut short"));
+        assert!(Cfb::read(b).unwrap().stream("one", usize::MAX).unwrap().unwrap_err().contains("cut short"));
     }
     #[test]
     fn a_chain_that_is_too_long() {
@@ -415,9 +420,23 @@ pub mod tests {
     }
     #[test]
     fn a_table_that_is_too_large() {
+        // (its size is its directory entry's: more is an error before a byte of it is read)
+        let c = Cfb::read(cfb(&[("one", vec![1; 100]), ("two", vec![2; 5000])])).unwrap();
+        for (name, n) in [("one", 100), ("two", 5000)] {
+            assert_eq!(c.stream(name, n).unwrap().unwrap().len(), n);
+            assert!(c.stream(name, n - 1).unwrap().unwrap_err().contains("more than one is taken to have"));
+        }
+        // a table, the strings and their pool, each a byte or two too large
+        for (name, most) in [("!File", LARGEST_TABLE), ("!_Columns", LARGEST_TABLE), ("!_StringPool", LARGEST_TABLE), ("!_StringData", LARGEST_STRINGS)] {
+            let mut c = Cfb::read(msi(&[("File", vec![("File", S)], vec![vec![Cell::Str("a".into())]])], false, &[])).unwrap();
+            c.streams.get_mut(name).unwrap().1 = most as u64 + 1;
+            assert!(Msi::of(c).and_then(|m| m.table("File").map(|_| ())).unwrap_err().contains("more than one is taken to have"), "{name}");
+        }
+        // what is read of a package is counted
         let m = Msi::read(msi(&[("File", vec![("File", S)], vec![])], false, &[])).unwrap();
-        assert!(m.cells(&vec![0; LARGEST_TABLE], &[S]).is_ok());
-        assert!(m.cells(&vec![0; LARGEST_TABLE + 2], &[S]).unwrap_err().contains("more than one is taken to have"));
+        let was = m.taken();
+        m.cells(&[0; 200], &[S]).unwrap();
+        assert_eq!(m.taken(), was + 200);
     }
     #[test]
     fn a_column_with_a_long_name() {
@@ -464,8 +483,5 @@ pub mod tests {
         assert_eq!((s.len(), wide), (5, false));
         assert_eq!((&*s[1], s[2].len(), &*s[3], &*s[4]), ("ab", 70_000, "", "c"));
         assert!(string_pool(&pool, b"ab").is_err());
-        // as large as it may be, and larger: a pool whose numbers no string has, and data
-        assert_eq!(string_pool(&vec![0; LARGEST_TABLE], b"").unwrap().0.len(), LARGEST_TABLE / 4);
-        for (pool, data) in [(LARGEST_TABLE + 4, 0), (4, LARGEST_STRINGS + 1)] { assert!(string_pool(&vec![0; pool], &vec![0; data]).unwrap_err().contains("more than one is taken to have")); }
     }
 }

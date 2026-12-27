@@ -347,7 +347,9 @@ A builder reads it as Burn does (WiX's `burn/engine/section.cpp`):
 - What a sound package does not have is an error too, in what is read of it: a chain of sectors that goes round; a
   table's or a column's name, or the `File` key or the cabinet's name of one of the `files`, of more than 1,020 bytes; a
   table, a `_StringPool` or the compound file's directory of more than 16 MiB, a `_StringData` or a mini stream of more
-  than 64 MiB; more than 1,000 packages in one setup program.
+  than 64 MiB, a mini FAT of more than 4 MiB. In one setup program: a manifest of more than 8 MiB; a package, or a
+  cabinet beside one, of more than 1 GiB; more than 1,000 packages, or 256 MiB of tables, strings and directories in all
+  of them together.
 - Each package, and each cabinet beside it, is taken out of the setup program's own cabinets by itself, and what lies
   before it there is unpacked to get to it. More than 16 GiB unpacked in this way, in all, are an error.
 - One of the `files` that several rows install is unpacked for each row that differs, and compared. More than 100 rows
