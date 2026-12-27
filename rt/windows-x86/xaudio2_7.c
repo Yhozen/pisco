@@ -76,7 +76,7 @@ static Engine *engines;   // (one that was released stays in the list, some hund
 #define unlock() pthread_mutex_unlock(&mixer_lock)
 Cpu *rt_this_cpu(void);   // process.c
 // a mix under way (one at a time: mixer.c), the voices destroyed during it, and whom a callback is running for
-static int mixing; static Voice *dead; static const void *calling; static pthread_t caller; static pthread_cond_t called = PTHREAD_COND_INITIALIZER;
+static int mixing; static Voice *dead; static const void *calling; static const Engine *calling_for; static pthread_t caller; static pthread_cond_t called = PTHREAD_COND_INITIALIZER;
 
 static Engine *engine(u64 p) { Engine *e = (Engine *)GP(p); return p && e->magic == EMAGIC && e->refs ? e : 0; }
 static Voice *voice(u64 p) { Voice *v = (Voice *)GP(p); return p && v->magic == VMAGIC ? v : 0; }
@@ -87,16 +87,24 @@ static void once(const char *what) {
   com_unsure("xaudio2_7: %s", what);
 }
 // (lock held, once: let go while the app's function runs, so a voice may be stopped, flushed or destroyed when this returns)
-static void app_call(Cpu *c, const void *whose, u32 object, int slot, u32 arg) {
+static void app_call(Cpu *c, const Engine *e, const void *whose, u32 object, int slot, u32 arg) {
   u32 fn = M32(M32(object) + 4 * slot); if (!fn) return;
-  calling = whose; caller = pthread_self(); unlock();
+  calling = whose; calling_for = e; caller = pthread_self(); unlock();
   rt_guest_call(c, fn, object, arg, 0, 0);
-  lock(); calling = 0; pthread_cond_broadcast(&called);
+  lock(); calling = 0; if (rt_clock_virtual()) rt_clock_release(&called); pthread_cond_broadcast(&called);
 }
-static void voice_call(Cpu *c, Voice *v, int slot, u32 arg) { if (v->callback && v->engine && v->engine->on) app_call(c, v, v->callback, slot, arg); }
-static void engine_call(Cpu *c, Engine *e, int slot) { for (u32 i = 0; e->on && i < e->calls_n; i++) app_call(c, e, e->calls[i], slot, 0); }
-// lock held: until no callback of `whose` (0: of anyone) runs on another thread
-static void called_out(const void *whose) { while (calling && (!whose || calling == whose) && !pthread_equal(caller, pthread_self())) pthread_cond_wait(&called, &mixer_lock); }
+static void voice_call(Cpu *c, Voice *v, int slot, u32 arg) { if (v->callback && v->engine && v->engine->on) app_call(c, v->engine, v, v->callback, slot, arg); }
+static void engine_call(Cpu *c, Engine *e, int slot) {
+  u32 all[COUNT(e->calls)], n = e->calls_n; memcpy(all, e->calls, sizeof all);   // (one may take itself or another out while it is called)
+  for (u32 i = 0; e->on && i < n; i++) for (u32 k = 0; k < e->calls_n; k++) if (e->calls[k] == all[i]) { app_call(c, e, e, all[i], slot, 0); break; }
+}
+// lock held: until no callback of `whose` (0: of any voice of the engine's, or of the engine) runs on another thread. One that ends
+// its thread is waited for ever
+static void called_out(const Engine *e, const void *whose) {
+  ClockWait w = {0}; int virt = rt_clock_virtual();
+  while (calling && calling_for == e && (!whose || calling == whose) && !pthread_equal(caller, pthread_self())) { if (virt) rt_clock_wait(&w, &mixer_lock, &called, &called, CLOCK_NEVER); else pthread_cond_wait(&called, &mixer_lock); }
+  rt_clock_wait_end(&w);
+}
 static void voice_free(Voice *v) { if (mixing) { v->next_dead = dead; dead = v; } else { free(v->pcm); free(v->part); free(v); } }   // (lock held; the mix still holds it)
 
 // ---- Microsoft's ADPCM: a block has, for each channel, its predictor, its step and its first two samples, then a nibble a
@@ -196,6 +204,7 @@ static void mix_engine(Cpu *c, Engine *e, float *out, u32 n) {
     if (!e->pass_left) {
       engine_call(c, e, 0);
       for (Voice *v = e->voices; v; v = v->next) if ((v->in_pass = v->kind == SOURCE && v->started)) voice_call(c, v, 0, lacks(v));
+      if (!e->on) return;
       e->pass_left = PASS;
     }
     u32 k = n < e->pass_left ? n : e->pass_left;
@@ -233,7 +242,7 @@ IMP(xaudio2_7, IXAudio2_Release) {   // the last one: nothing plays and nobody i
   Engine *e = engine(ARG(0)); if (!e) { RET(0); return; }
   lock(); u32 n = --e->refs;
   if (!n) {
-    e->on = 0; e->calls_n = 0; called_out(0);
+    e->on = 0; e->calls_n = 0; called_out(e, 0);
     for (Voice *v = e->voices; v; v = v->next) { v->started = v->in_pass = 0; v->qn = 0; v->callback = 0; v->send_count = 0; v->engine = 0; }
     e->voices = e->master = 0;
   }
@@ -259,12 +268,12 @@ IMP(xaudio2_7, IXAudio2_RegisterForCallbacks) {
 }
 IMP(xaudio2_7, IXAudio2_UnregisterForCallbacks) {
   Engine *e = engine(ARG(0)); if (!e) return;
-  lock(); called_out(e);
+  lock(); called_out(e, e);
   for (u32 i = 0; i < e->calls_n; i++) if (e->calls[i] == (u32)ARG(1)) { e->calls_n--; memmove(e->calls + i, e->calls + i + 1, (e->calls_n - i) * sizeof *e->calls); break; }
   unlock();
 }
 IMP(xaudio2_7, IXAudio2_StartEngine) { ENGINE lock(); e->on = 1; unlock(); RET(S_OK); }
-IMP(xaudio2_7, IXAudio2_StopEngine) { Engine *e = engine(ARG(0)); if (!e) return; lock(); e->on = 0; called_out(0); unlock(); }
+IMP(xaudio2_7, IXAudio2_StopEngine) { Engine *e = engine(ARG(0)); if (!e) return; lock(); e->on = 0; called_out(e, 0); unlock(); }
 IMP(xaudio2_7, IXAudio2_CommitChanges) { RET(S_OK); }
 IMP(xaudio2_7, IXAudio2_GetPerformanceData) {   // the voices are counted; no time and no memory is
   Engine *e = engine(ARG(0)); u32 d = (u32)ARG(1); if (!e || !d) return; memset((void *)GP(d), 0, 64); u32 on = 0, all = 0, sub = 0;
@@ -369,7 +378,7 @@ IMP(xaudio2_7, Voice_DestroyVoice) {   // a voice others are sent to stays, as X
   for (Voice *o = e ? e->voices : 0; o; o = o->next) for (u32 i = 0; i < o->send_count; i++) if (o->sends[i].to == v) { unlock(); rt_log("xaudio2_7: DestroyVoice of a voice another is sent to: it stays"); return; }
   for (Voice **p = e ? &e->voices : &v; e && *p; p = &(*p)->next) if (*p == v) { *p = v->next; break; }
   if (e && e->master == v) e->master = 0;
-  v->started = v->in_pass = 0; v->qn = 0; v->callback = 0; called_out(v);   // (nobody is called for it any more when this returns)
+  v->started = v->in_pass = 0; v->qn = 0; v->callback = 0; called_out(v->engine, v);   // (nobody is called for it any more when this returns)
   v->magic = 0; voice_free(v);
   unlock();
 }

@@ -633,7 +633,7 @@ size_t sm_length(const uint32_t *tk, size_t max) {
   for (size_t i = 1; i < max;) {
     if (tk[i] == 0x0000FFFF) return i + 1;
     if ((tk[i] & 0xFFFF) == OP_COMMENT) { i += 1 + ((tk[i] >> 16) & 0x7FFF); continue; }
-    i += 1 + (sized ? (tk[i] >> 24) & 15 : (tk[i] & 0xFFFF) == OP_DEF ? 5 : 0);
+    i += 1 + (sized ? (tk[i] >> 24) & 15 : !(tk[i] >> 31) && (tk[i] & 0xFFFF) == OP_DEF ? 5 : 0);   // (model 1 word by word: an operand has its highest bit set)
   }
   return 0;
 }
