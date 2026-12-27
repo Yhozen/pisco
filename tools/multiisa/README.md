@@ -65,7 +65,7 @@ What the page does:
 - **Cross-ISA pipes and files**: `seq 3 | isa-x86_64 filter | isa-i386 filter | isa-aarch64 filter | isa-riscv64 filter`,
   a file written by a riscv64 program read by an x86-64 one, `file` (itself a riscv64 binary) naming
   every ISA and the wasm module, `uname -m` and `/proc/cpuinfo` as each ISA's task sees them.
-- **A real program in every ISA**: Alpine's busybox-static 1.37.0-r32 for x86_64, aarch64 (the shell
+- **A real program in every ISA**: Alpine's busybox-static 1.37.0-r35 for x86_64, aarch64 (the shell
   itself) and riscv64 as `bb-x86_64`, `bb-aarch64`, `bb-riscv64`.
 - **The same benchmarks on every ISA** (CoreMark, Doom timedemo), beside the same binaries natively,
   under qemu-user, compiled straight to wasm (to tell wasm's cost from pisco's), and pisco's AOT build.
@@ -76,7 +76,7 @@ What the page does:
 unkernel (patches in `unkernel-patches/`, against Yhozen/unkernel `main` 4cffbba, which has PR #2's x86
 work; `git am` checked on a clean 4cffbba; they applied unchanged from the earlier 74c2ebd base):
 
-1. `guest/base`: busybox-static re-pinned to 1.37.0-r32 (r31 left Alpine's CDN).
+1. `guest/base`: busybox-static re-pinned to 1.37.0-r32 (r31 left Alpine's CDN), and with patch `0018` to r35 (r32 left too).
 2. A riscv64 user front end: the RV64GC interpreter unkernel started with (removed in a1acf31)
    restored as `src/rv64` on today's ISA-neutral kwemu core (shared MMU, TLBs, parking, snapshots);
    kernel patch `wasm-run-riscv64-user-space-beside-arm64-and-x86-64.patch`: exec accepts EM_RISCV,
@@ -604,7 +604,7 @@ pisco code here, rv2c and a2c included: GPL-2.0-or-later. unkernel patches: the 
 changes and the riscv64 JIT GPL-2.0-or-later (the restored riscv64 code is unkernel's own,
 GPL-2.0-or-later); the WASI shim (js/) follows unkernel's js licence (MIT). Guest software,
 all open source and built from source or taken from Alpine packages: busybox (GPL-2.0, Alpine
-busybox-static 1.37.0-r32 for aarch64 from unkernel's base, and for x86_64 and riscv64 from Alpine's
+busybox-static 1.37.0-r35 for aarch64 from unkernel's base, and for x86_64 and riscv64 from Alpine's
 apks), CoreMark (Apache-2.0 with EEMBC's trademark terms: these runs are
 labelled "not reportable"), file 5.46 (BSD-2-Clause), musl (MIT, linked by zig cc), doomgeneric
 (GPL-2.0, github.com/ozkl/doomgeneric e257a09, Chocolate Doom based; the kwfb backend and w_file_kw.c here

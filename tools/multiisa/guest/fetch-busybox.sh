@@ -1,17 +1,17 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 Gabriel Perez <gabriel@garox.org>
-# Alpine's busybox-static 1.37.0-r32 (the version unkernel's base uses for
+# Alpine's busybox-static 1.37.0-r35 (the version unkernel's base uses for
 # aarch64) for x86_64 and riscv64: the same real-world program in every ISA
 # of the guest. Pinned by sha256; extracted to $OUT/<isa>/busybox.
 #   OUT=dir tools/multiisa/guest/fetch-busybox.sh
 set -eu
 OUT=${OUT:?}
-ver=1.37.0-r32
+ver=1.37.0-r35
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-for pin in "x86_64 97273277973f6290d6fa1aaf1480d21bef04f5c6ed176517e83ba8ad7129881a" \
-	"riscv64 809941a9a00a8156bdc548d279f2e1d72c727446517e07e5d5b63c0531a216d2"; do
+for pin in "x86_64 c20eb385b7b283b15141ffbe78c9bbe8684a6fda9c4a28f0c0a9052e1c46d8da" \
+	"riscv64 70a8a7a927976879ee5cafed5c87c3b8b70aa9e6f229be16a304e81d7f24d79d"; do
 	set -- $pin
 	[ -f "$OUT/$1/busybox" ] && continue
 	curl -fsSLo "$tmp/$1.apk" "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/$1/busybox-static-$ver.apk"
