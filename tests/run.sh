@@ -499,6 +499,10 @@
 #   mohaa    tests/gfx/mohaa.sh: Medal of Honor: Allied Assault's demo (Windows x86, OpenGL) from the user's download
 #            (MOHAA_ZIP), in Node, strict, on the virtual clock: the logos to the menu, then into the level; its console
 #            log and its sound against Wine's
+#   strife   tests/gfx/strife.sh: Strife (Windows x86, Direct3D 11) from the user's installed game (STRIFE_DIR, and
+#            Microsoft's three DLLs in REDIST_X86): its image built by `pisco build`, then the practice match against bots
+#            that the image starts run in Node, strict, until the player is in it (40 minutes the first time; 5.7 GB of
+#            memory as the match begins)
 #   bioshock tests/gfx/bioshock.sh: BioShock Remastered (Windows x86, Direct3D 11) from the user's installed game
 #            (BIOSHOCK_DIR) and its redistributables, built from a folder and started in Node, strict: Galaxy's
 #            sign-in fails as without a client, its windows are made, and it stops at D3D11CreateDevice (15 minutes)
@@ -629,11 +633,11 @@
 #            same on a virtual clock; without SW_SAVES every run is as the first
 #   registrykeptgfx  the same three runs in headless Chrome, with one browser profile and one port (OPFS)
 #   longestframe  tests/longest-frame.sh: a recipe's [quirks] longest_frame, on fixtures/longest-frame: a 32-bit
-#            program of our own that presents frames with Direct3D 11 and reads four clocks around five long ones,
+#            program of our own that presents frames with Direct3D 11 and reads four clocks around six long ones,
 #            strict in Node on the host's clock. Built without a recipe every clock moves by all of each. Built with
 #            a recipe that says 50 ms, the frame in which the frame thread waits (no time-out) for a thread that
-#            sleeps 300 ms is 50 ms on the four clocks and for that thread; what the frame thread sleeps, waits out
-#            or reads the clock through passes in full; no clock goes back. The same as a 64-bit program. On a
+#            sleeps 300 ms, or waits them in a select, is 50 ms on the four clocks and for that thread; what the
+#            frame thread sleeps, waits out or reads the clock through passes in full; no clock goes back. The same as a 64-bit program. On a
 #            virtual clock the quirk does nothing
 #   poolfirst  tests/pool-first.sh: a recipe's [quirks] pool_work_first, on fixtures/pool-first: a program of our own, at 32
 #            and 64 bits, that gives work to the thread pool by each of the three calls and says, right after the call,
@@ -906,6 +910,11 @@
 #            Node: 1,088 of TlsAlloc and 4,079 of FlsAlloc, then a refusal, said once in the log; a slot allocated again is 0
 #            in this thread and in one that lived meanwhile; a program reads its slots in the thread's block; FlsFree
 #            calls the callback with each thread's value
+#   loopback tests/widths.sh loopback: datagrams between a program's own sockets on 127.0.0.1, and its arguments with quotes
+#            and backslashes in them, on fixtures/loopback (a program of our own, at 32 and 64 bits), strict in Node: ports
+#            of the system's choice, one taken, one shared, select and WSAPoll with a datagram that comes meanwhile, one looked at,
+#            an empty one, one too large, WSASendTo and WSARecvFrom with several buffers, FD_READ, an OVERLAPPED's event.
+#            .github/workflows/answers-windows.yml compares the sockets' lines with Windows itself
 #   pointer  tests/pointer.sh: when and where the page draws the mouse pointer for a 32-bit Windows program, on fixtures/pointer (a
 #            program of our own), strict in Node: SetCursor, ShowCursor, SetCursorPos, ClipCursor, blank and destroyed cursors, a window with a frame,
 #            four motions of the mouse, a cursor hidden as WM_SETCURSOR asks; each place as the runtime tells it the page
@@ -942,7 +951,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard steps build layout gen pagebuild spec store steam steam64 bigapp bigfile servecache pagereads node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api desktop32 pointer win32sdl win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput smallcalls steer chromeends clockthreads threadsend waits slots regions ioport polls dos atari2600 atari800xl linux dotnet avx ffp glffp glarb opengl fna3d sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst oneprocessor vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx vulkan picture d3d9pixels ddraw belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard steps build layout gen pagebuild spec store steam steam64 bigapp bigfile servecache pagereads node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api desktop32 pointer win32sdl win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput smallcalls steer chromeends clockthreads threadsend waits slots loopback regions ioport polls dos atari2600 atari800xl linux dotnet avx ffp glffp glarb opengl fna3d sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst oneprocessor vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx vulkan picture d3d9pixels ddraw belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -1745,6 +1754,7 @@ for s in ${*:-$default}; do case $s in
   images) LINES_SHOWN=9 step images tests/images.sh ;;
   bioshock) if [ -f "${BIOSHOCK_DIR:-$HOME/games/bioshock-remastered}/Build/Final/BioshockHD.exe" ]; then LINES_SHOWN=3 step bioshock tests/gfx/bioshock.sh; else echo "skip  bioshock: no installed game at BIOSHOCK_DIR=${BIOSHOCK_DIR:-$HOME/games/bioshock-remastered}"; fi ;;
   crimsonland) if [ -f "${CRIMSONLAND_DIR:-$HOME/games/crimsonland}/Crimsonland.exe" ]; then step crimsonland tests/gfx/crimsonland.sh; else echo "skip  crimsonland: no installed game at CRIMSONLAND_DIR=${CRIMSONLAND_DIR:-$HOME/games/crimsonland}"; fi ;;
+  strife) if [ -f "${STRIFE_DIR:-$HOME/games/strife}/bin/strife.exe" ]; then step strife tests/gfx/strife.sh; else echo "skip  strife: no installed game at STRIFE_DIR=${STRIFE_DIR:-$HOME/games/strife}"; fi ;;
   rottr) if [ -f "${ROTTR_DIR:-$HOME/games/rise-of-the-tomb-raider}/ROTTR.exe" ]; then step rottr tests/gfx/rottr.sh; else echo "skip  rottr: no installed game at ROTTR_DIR=${ROTTR_DIR:-$HOME/games/rise-of-the-tomb-raider}"; fi ;;
   sottr) if [ -f "${SOTTR_DIR:-$HOME/games/shadow-of-the-tomb-raider}/SOTTR.exe" ]; then step sottr tests/gfx/sottr.sh; else echo "skip  sottr: no installed game at SOTTR_DIR=${SOTTR_DIR:-$HOME/games/shadow-of-the-tomb-raider}"; fi ;;
   mohaa)  if [ -f "${MOHAA_ZIP:-$HOME/games/mohaaspdemo.zip}" ]; then LINES_SHOWN=4 step mohaa tests/gfx/mohaa.sh; else echo "skip  mohaa: no download at MOHAA_ZIP=${MOHAA_ZIP:-$HOME/games/mohaaspdemo.zip}"; fi ;;
@@ -1891,6 +1901,8 @@ for s in ${*:-$default}; do case $s in
           else MINGW=$MINGW step waits tests/waits.sh; fi ;;
   slots)  if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  slots: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW step slots tests/widths.sh slots "TLS and FLS slots: how many, 0 when allocated again, where the thread's block has them, FlsFree's callback"; fi ;;
+  loopback) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  loopback: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW step loopback tests/widths.sh loopback "datagrams between a program's own sockets, and arguments with quotes, as Windows answers"; fi ;;
   pointer) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  pointer: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW step pointer tests/pointer.sh; fi ;;
   regions) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  regions: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"

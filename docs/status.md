@@ -36,6 +36,7 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 | super-hexagon | windows-x86 | builds (from an installed folder; it asks the person's Steam client at its start, and has not run past that yet: [super-hexagon.md](super-hexagon.md#steam)) | Wine | `fna3d` (its libraries, in a program of our own) |
 | postal | windows-x86 | starts (its menus, its first level and a saved game, each checkpoint at its frame; the pictures beside Wine's by eye) | Wine | `postal` |
 | bioshock-remastered | windows-x86 | builds (its code, from an installed folder; its image not yet made by `pisco build`) | none yet | `bioshock` |
+| strife | windows-x86 | starts (its practice match against bots; the first view beside Wine's, the hero walked by scripted mouse in headless Chrome, by eye only) | Wine | `strife` |
 | shadow-warrior-classic-redux | windows-x86 | builds (its image; its menu and the first levels of both episodes run in headless Chrome on its owner's computer, past its question to Steam; not played by hand, nothing compared with Windows) | none yet | `win32sdl`, `steam` (programs of our own) |
 | duke-nukem-3d-megaton | windows-x86 | builds (locked; from the owner's Steam copy; without Steam it says so and ends, as the original; after Steam's yes not run) | none yet | none yet |
 | hello64 | windows-x64 | starts | Wine | `images` |
@@ -300,6 +301,10 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
   headless Chrome with no graphics card its first quest was played to its end, and the profile is kept; Steam's library
   runs as shipped and finds no Steam. `tests/run.sh crimsonland` plays its session in Node. It was not run on a graphics
   card, and nothing past the first quest was seen.
+- **Strife** ([strife.md](strife.md)), Steam's version 1.1.3.0: its 31 images build (9.0 million instructions) into a module of
+  168 MB, and `pisco build` makes its image from an installed copy. Its practice match against bots starts in Node and in
+  headless Chrome with no graphics card, where the first view is Wine's to the eye, the hero walks and learns an ability.
+  `tests/run.sh strife` builds it and starts the match in Node. It was not run on a graphics card; no fight was seen.
 - **Files' times**: a zip step's files keep their times in the image (the `app` layer's tar mtimes, not in the tree
   digest), and the runtime reports them (`host_mtime`; GetFileAttributesExW, FindFirstFile,
   GetFileInformationByHandle, `_stat64`, `_fstat64`). MeshRenderSample's shader cache stores its sources' times: with every

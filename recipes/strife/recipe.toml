@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The recipe for Strife (2015, S2 Games; the K2 engine, 32-bit, Direct3D 9, 11 and OpenGL), version 1.1.3.0 as Steam
+# ships it, from the person's own installed copy. What is known of the game on PISCO: docs/strife.md.
+schema = 1
+name = "strife"
+from = "base/windows-x86:1"
+libraries = ["d3d11", "dsound", "opengl32"]   # (OpenGL: what the engine imports beside its Direct3D driver; the match does not draw with it)
+
+[about]
+display_name = "Strife"
+version = "1.1.3.0"
+revision = 1
+notes = "The practice match against bots, with a hero of the recipe's choice. Its servers are not asked for anything, and neither is Steam."
+
+[[input]]
+# the person's own installed game: never stored in the repository, nor in any image that leaves the machine
+id = "game"
+kind = "folder"
+file = "Strife"
+unpinned = "not measured yet: the folder's tree digest, on a second copy of the same build"
+where = "Steam: the installed game's folder, steamapps/common/Strife (Windows, version 1.1.3.0)"
+steam = { app = 339280 }
+
+[[input]]
+# Microsoft's, which the game leaves to the system and Steam installs beside it: the C++ runtime of Visual C++ 2013
+# (vcredist_x86.exe) and D3DX 10 (the DirectX redistributable of June 2010, Jun2010_d3dx10_43_x86.cab). The person's
+# own copies, 32-bit, lifted with the game
+id = "redist"
+kind = "folder"
+file = "REDIST_X86"
+files = ["msvcp120.dll", "msvcr120.dll", "d3dx10_43.dll"]
+unpinned = "Microsoft's x86 redistributables of Visual C++ 2013 and DirectX (June 2010): any version of them"
+where = "the user's copy: pisco build --input redist=<folder> (or the environment variable REDIST_X86)"
+
+[[extract]]
+kind = "folder"
+input = "game"
+app = 'C:\Program Files\Strife'
+
+[[extract]]
+kind = "copy"
+input = "redist"
+to = 'C:\Program Files\Strife\bin'
+
+[run]
+exe = 'C:\Program Files\Strife\bin\strife.exe'
+display = "1280x720"
+# Direct3D 11 (the engine's default is 9), no main menu, and the practice match: the map, bots for the free places, and
+# the player as JSON, with a team and a hero. The match starts with no more than this, and the choice in it is ours
+args = [
+  '-vid_d11',
+  '-parted',
+  '-practice',
+  'practice',
+  'map:strife botfill:true',
+  '[{"team":1,"hero":"Hero_Ace"}]',
+]
+
+[files]
+# The size it draws at, in the settings the engine keeps for the player and writes again as it ends. It takes the saved
+# size only with the other two beside it, and else the desktop's mode; it reads plain text as well as its own UTF-16.
+'C:\Documents and Settings\player\My Documents\Strife\game\startup.cfg' = """
+SetSave "vid_resolution" "1280,720"
+SetSave "vid_bpp" "32"
+SetSave "vid_refreshRate" "60"
+"""
+
+[code]
+# what the engine loads by name: the video driver, the game's client and server, and its physics (which it does not
+# start without; the APEX modules PhysX can load are for effects that are off)
+load = ["vid_d11.dll", "cgame.dll", "game.dll", "physx.dll"]
+
+[hints.pisco]
+split = 32
+opt = "-O2 -mllvm -enable-gvn-memdep=false"
+
+[registry]
+# Direct3D 11 needs a later Windows than the base's XP SP3: Windows 7 SP1, as for BioShock Remastered
+'HKLM\Software\Microsoft\Windows NT\CurrentVersion' = { ProductName = "Windows 7 Professional", CurrentVersion = "6.1", CurrentBuildNumber = "7601", CSDVersion = "Service Pack 1" }
