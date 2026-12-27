@@ -1102,15 +1102,33 @@ u32 rt_utf8_next(const u8 *s, s64 n, s64 *at) {
   }
   *at = i; return cp;
 }
-// A code page of one byte a character: any but UTF-8. CP_ACP 0, CP_OEMCP 1, CP_MACCP 2 and CP_THREAD_ACP 3 are the
-// process's own (GetACP), which is UTF-8 in a 64-bit app
-static int single_byte(u32 page) { return page != 65001 && (GUEST_BITS == 32 || page > 3); }
+// How a code page is read. In a 32-bit app every one but UTF-8 is Latin-1, as its A functions read text (GetACP says 1252). In
+// a 64-bit app 1252 and 28591 are themselves when they are named, and any other is UTF-8: that is the process's own page
+// (CP_ACP 0 to CP_THREAD_ACP 3), and a page there is no table of loses no letter on its way there and back
+enum { PAGE_UTF8, PAGE_LATIN1, PAGE_1252 };
+static int page_kind(u32 page) {
+  if (page == 65001) return PAGE_UTF8;
+  if (GUEST_BITS == 32) return PAGE_LATIN1;
+  if (page == 1252 || page == 28591) return page == 1252 ? PAGE_1252 : PAGE_LATIN1;
+  static u8 said; if (page > 3 && !__atomic_exchange_n(&said, 1, __ATOMIC_RELAXED)) rt_log("kernel32: text in code page %u is read and written as UTF-8: there is no table of it here", page);
+  return PAGE_UTF8;
+}
+static const u16 high1252[32] = {   // 0x80 to 0x9F, where 1252 is not Latin-1; the five it leaves open are themselves
+  0x20AC, 0x81, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x8D, 0x017D, 0x8F,
+  0x90, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x9D, 0x017E, 0x0178};
+static int page_byte(int kind, u32 ch) {   // the byte a character is there, -1 for one it lacks
+  if (ch < 0x80 || (ch < 0x100 && (kind == PAGE_LATIN1 || ch >= 0xA0))) return (int)ch;
+  if (kind == PAGE_1252) for (int i = 0; i < 32; i++) if (high1252[i] == ch) return 0x80 + i;
+  return -1;
+}
 // UTF-8 or ASCII <-> UTF-16
 IMP(kernel32, MultiByteToWideChar) {
   const u8 *s = (const u8 *)GP(ARG(2)); s32 n = (s32)ARG(3); wchar16 *out = GWSTR(ARG(4)); s32 cap = (s32)ARG(5);
   if (n < 0) n = (s32)strlen((const char *)s) + 1;
-  if (single_byte((u32)ARG(0))) { // a single-byte code page (1252, read as Latin-1): one character a byte
-    if (cap) { if (n > cap) { SET_LAST_ERROR(122); RET(0); return; } for (s32 i = 0; i < n; i++) out[i] = s[i]; }
+  int kind = page_kind((u32)ARG(0));
+  if (kind != PAGE_UTF8) { // one character a byte; a buffer that is too short is filled first
+    if (cap) for (s32 i = 0; i < n && i < cap; i++) out[i] = kind == PAGE_1252 && s[i] >= 0x80 && s[i] < 0xA0 ? high1252[s[i] - 0x80] : s[i];
+    if (cap && n > cap) { SET_LAST_ERROR(122); RET(0); return; }
     RET(n); return;
   }
   s32 o = 0;
@@ -1124,14 +1142,19 @@ IMP(kernel32, MultiByteToWideChar) {
 IMP(kernel32, WideCharToMultiByte) {
   const wchar16 *s = GWSTR(ARG(2)); s32 n = (s32)ARG(3); u8 *out = (u8 *)GP(ARG(4)); s32 cap = (s32)ARG(5);
   if (n < 0) n = (s32)rt_wcslen(s) + 1;
-  if (single_byte((u32)ARG(0))) { // a single-byte code page: one byte a character, '?' for what it lacks
-    if (cap) { if (n > cap) { SET_LAST_ERROR(122); RET(0); return; } for (s32 i = 0; i < n; i++) out[i] = s[i] < 0x100 ? (u8)s[i] : '?'; }
+  int kind = page_kind((u32)ARG(0));
+  if (kind != PAGE_UTF8) { // one byte a character; for one the page lacks the caller's own or '?', and the caller is told
+    u8 lacks = ARG(6) ? M8(ARG(6)) : '?'; u32 lost = 0;
+    for (s32 i = 0; i < n && (!cap || i < cap); i++) { int b = page_byte(kind, s[i]); if (b < 0) lost = 1; if (cap) out[i] = b < 0 ? lacks : (u8)b; }
+    if (ARG(7)) M32(ARG(7)) = lost;
+    if (cap && n > cap) { SET_LAST_ERROR(122); RET(0); return; }
     RET(n); return;
   }
   s32 o = 0;
   for (s32 i = 0; i < n; i++) {
     u32 cp = s[i];
-    if (cp >= 0xD800 && cp < 0xDC00 && i + 1 < n) cp = 0x10000 + ((cp - 0xD800) << 10) + (s[++i] - 0xDC00);
+    if (cp >= 0xD800 && cp < 0xDC00 && i + 1 < n && (s[i + 1] & 0xFC00) == 0xDC00) cp = 0x10000 + ((cp - 0xD800) << 10) + (s[++i] - 0xDC00);
+    else if (cp >= 0xD800 && cp < 0xE000) cp = 0xFFFD;   // (half of a pair alone; the letter after it stays)
     u8 b[4]; int k = 0;
     if (cp < 0x80) b[k++] = cp;
     else if (cp < 0x800) { b[k++] = 0xC0 | cp >> 6; b[k++] = 0x80 | (cp & 0x3F); }

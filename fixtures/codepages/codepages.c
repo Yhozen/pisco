@@ -21,7 +21,24 @@ int main(void) {
     printf("code page %u: %d,", pages[i], n); for (int k = 0; k < n; k++) printf(" %04x", w[k]); printf("; back %d, the same %d\n", m, !strcmp(b, s));
     n = MultiByteToWideChar(pages[i], 0, "caf\xE9 au lait", 4, w, 32); m = WideCharToMultiByte(pages[i], 0, L"a\x65e5" L"b", -1, b, 32, 0, 0);
     printf("  the first 4 bytes: %d, the last %04x; a letter it lacks: %d, %s\n", n, w[3], m, b);
-    SetLastError(7777); n = MultiByteToWideChar(pages[i], 0, s, -1, w, 3); printf("  into 3 characters: %d, error %lu\n", n, GetLastError());
+    memset(w, 0, sizeof w); SetLastError(7777); n = MultiByteToWideChar(pages[i], 0, s, -1, w, 3); printf("  into 3 characters: %d, error %lu, there %04x %04x %04x %04x\n", n, GetLastError(), w[0], w[1], w[2], w[3]);
+    memset(b, 0, sizeof b); SetLastError(7777); n = WideCharToMultiByte(pages[i], 0, L"viking", -1, b, 3, 0, 0); printf("  into 3 bytes: %d, error %lu, there %s\n", n, GetLastError(), b);
+    BOOL lost = 7; m = WideCharToMultiByte(pages[i], 0, L"a\x65e5" L"b", -1, b, 32, "_", &lost); printf("  with a letter of the caller's: %d, %s, lost %d", m, b, lost);
+    lost = 7; m = WideCharToMultiByte(pages[i], 0, L"a\x65e5" L"b", -1, 0, 0, "_", &lost); printf("; the size alone %d, lost %d", m, lost);
+    lost = 7; m = WideCharToMultiByte(pages[i], 0, L"caf\xe9", -1, b, 32, "_", &lost); printf("; none lacking %d, lost %d\n", m, lost);
   }
+  static const WCHAR *const half[] = {L"\xd83d" L"A", L"\xde00" L"A", L"A\xd83d", L"\xd83d\xd83d\xde00"};
+  for (int i = 0; i < 4; i++) {
+    char b[32]; int n = WideCharToMultiByte(CP_UTF8, 0, half[i], -1, b, 32, 0, 0);
+    printf("half of a pair, to UTF-8: %d,", n); for (int k = 0; k < n; k++) printf(" %02x", (BYTE)b[k]); printf("\n");
+  }
+#ifdef _WIN64   // (a 32-bit program's 1252 is Latin-1 here, as its A functions read text)
+  {
+    char h[33], b[40]; WCHAR w[40]; BOOL lost = 7; for (int k = 0; k < 32; k++) h[k] = (char)(0x80 + k); h[32] = 0;
+    int n = MultiByteToWideChar(1252, 0, h, -1, w, 40), m = WideCharToMultiByte(1252, 0, w, -1, b, 40, 0, &lost);
+    printf("1252 from 80 to 9f: %d,", n); for (int k = 0; k < n; k++) printf(" %04x", w[k]); printf("; back %d, the same %d, lost %d\n", m, !strcmp(b, h), lost);
+    n = WideCharToMultiByte(1252, 0, L"\x80\x92\x9f", -1, b, 40, "_", &lost); printf("  no letters of it: %d, %s, lost %d\n", n, b, lost);
+  }
+#endif
   return 0;
 }

@@ -19,7 +19,17 @@ UTF-8 e2 82 ac: 1 1, 20ac
 UTF-8 e0 80: 1 1, fffd
 code page 1252: 10, 00a9 0020 0063 0061 0066 00e9 0020 00c3 00a9 0000; back 10, the same 1
   the first 4 bytes: 4, the last 00e9; a letter it lacks: 4, a?b
-  into 3 characters: 0, error 122
+  into 3 characters: 0, error 122, there 00a9 0020 0063 0000
+  into 3 bytes: 0, error 122, there vik
+  with a letter of the caller's: 4, a_b, lost 1; the size alone 4, lost 1; none lacking 5, lost 0
 code page 28591: 10, 00a9 0020 0063 0061 0066 00e9 0020 00c3 00a9 0000; back 10, the same 1
   the first 4 bytes: 4, the last 00e9; a letter it lacks: 4, a?b
-  into 3 characters: 0, error 122
+  into 3 characters: 0, error 122, there 00a9 0020 0063 0000
+  into 3 bytes: 0, error 122, there vik
+  with a letter of the caller's: 4, a_b, lost 1; the size alone 4, lost 1; none lacking 5, lost 0
+half of a pair, to UTF-8: 5, ef bf bd 41 00
+half of a pair, to UTF-8: 5, ef bf bd 41 00
+half of a pair, to UTF-8: 5, 41 ef bf bd 00
+half of a pair, to UTF-8: 8, ef bf bd f0 9f 98 80 00
+1252 from 80 to 9f: 33, 20ac 0081 201a 0192 201e 2026 2020 2021 02c6 2030 0160 2039 0152 008d 017d 008f 0090 2018 2019 201c 201d 2022 2013 2014 02dc 2122 0161 203a 0153 009d 017e 0178 0000; back 33, the same 1, lost 0
+  no letters of it: 4, ___, lost 1
