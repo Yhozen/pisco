@@ -216,8 +216,13 @@ static void prints_a(void) {
   A("%f %e %g|%d", 5, 6);
   A("[%+d] [% d] [%*d]", 5, 5, 5, 42);
   A("%k %z %hhd %d%", 5);
+#ifdef _WIN64
   { char b[1100], m[32]; int n = wsprintfA(b, "%S|%ls", L"caf\xe9 \x20ac", L"\xe9t\xe9"), k = WideCharToMultiByte(CP_ACP, 0, L"caf\xe9 \x20ac|\xe9t\xe9", -1, m, 32, 0, 0);
     printf("wsprintfA %%S and %%ls of other letters: as WideCharToMultiByte %d\n", n == k - 1 && !memcmp(b, m, k)); }
+#endif
+  { char b[1100]; HANDLE h = CreateFileW(L"small caf\xe9.tmp", GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0); CloseHandle(h);
+    wsprintfA(b, "small %S.tmp", L"caf\xe9"); h = CreateFileA(b, GENERIC_READ, 0, 0, OPEN_EXISTING, FILE_FLAG_DELETE_ON_CLOSE, 0);
+    printf("wsprintfA of a file's name with an accent: opened %d\n", h != INVALID_HANDLE_VALUE); if (h != INVALID_HANDLE_VALUE) CloseHandle(h); }
   { char b[1100], big[1201]; WCHAR wide[1201]; for (int i = 0; i < 1200; i++) wide[i] = big[i] = 'a' + i % 26; wide[1200] = big[1200] = 0;
     for (int w = 0; w < 3; w++) {
       memset(b, '#', sizeof b); int n = w == 2 ? wsprintfA(b, "%1100d", 5) : w ? wsprintfA(b, "%S", wide) : wsprintfA(b, "%s", big), k = 0; while (k < 1100 && b[k] && b[k] != '#') k++;

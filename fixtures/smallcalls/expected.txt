@@ -66,6 +66,7 @@ wsprintfA %f %e %g|%d: 7 "f e g|5"
 wsprintfA [%+d] [% d] [%*d]: 14 "[+d] [ d] [*d]"
 wsprintfA %k %z %hhd %d%: 8 "k z hd 5"
 wsprintfA %S and %ls of other letters: as WideCharToMultiByte 1
+wsprintfA of a file's name with an accent: opened 1
 wsprintfA of 1200 characters: 1024, 1024 written, a zero after them 1
 wsprintfA of 1200 wide characters: 0, 0 written, a zero after them 1
 wsprintfA of 1200 spaces, or so: 1024, 1024 written, a zero after them 1

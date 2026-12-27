@@ -26,17 +26,15 @@ static s64 widen(u16 *to, const u8 *s, s64 most) {
   }
   return n;
 }
-// The other way, for wsprintfA: wide text of n units as the bytes WideCharToMultiByte gives (rt/kernel32.c). -1 when `most` are too few
+// The other way, for wsprintfA: wide text of n units as UTF-8, -1 when `most` bytes are too few. In a 32-bit app too, where
+// WideCharToMultiByte (rt/kernel32.c) gives a byte a letter: a name with an accent made that way is not found by CreateFileA
 static s64 narrow(u8 *to, u64 s, s64 n, s64 most) {
   s64 len = 0;
   for (s64 i = 0; i < n; i++) {
     u32 ch = M16(s + 2 * i); u8 b[4]; int k = 0;
-    if (GUEST_BITS == 32) b[k++] = ch < 0x100 ? (u8)ch : '?';
-    else {
-      if ((ch & 0xFC00) == 0xD800 && i + 1 < n && (M16(s + 2 * i + 2) & 0xFC00) == 0xDC00) ch = 0x10000 + ((ch & 0x3FF) << 10 | (M16(s + 2 * ++i) & 0x3FF));
-      if (ch < 0x80) b[k++] = (u8)ch;
-      else { int more = ch < 0x800 ? 1 : ch < 0x10000 ? 2 : 3; b[k++] = (u8)(0xFF80 >> more | ch >> 6 * more); while (more--) b[k++] = 0x80 | (ch >> 6 * more & 0x3F); }
-    }
+    if ((ch & 0xFC00) == 0xD800 && i + 1 < n && (M16(s + 2 * i + 2) & 0xFC00) == 0xDC00) ch = 0x10000 + ((ch & 0x3FF) << 10 | (M16(s + 2 * ++i) & 0x3FF));
+    if (ch < 0x80) b[k++] = (u8)ch;
+    else { int more = ch < 0x800 ? 1 : ch < 0x10000 ? 2 : 3; b[k++] = (u8)(0xFF80 >> more | ch >> 6 * more); while (more--) b[k++] = 0x80 | (ch >> 6 * more & 0x3F); }
     if (len + k > most) return -1;
     memcpy(to + len, b, k); len += k;
   }
