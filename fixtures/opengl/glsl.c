@@ -16,6 +16,7 @@
 //   lod        a smaller level of a texture, and the first where GL_TEXTURE_MAX_LOD is 0; levels and a depth texture
 //   packed     a texel as one 32-bit number, its first component in the highest byte or the lowest
 //   once       an argument is computed once; glBegin with a program; a link takes the shader as it was compiled
+//   kept       a depth buffer beside a texture that gets more levels
 //   deleted    a texture and a depth buffer deleted while the framebuffer object they are in is bound
 #include "scene.h"
 static GLuint (APIENTRY *create_shader)(GLenum), (APIENTRY *create_program)(void);
@@ -229,6 +230,14 @@ void glsl(int mistake) {
   GLuint again = create_program(), part = shader(0x8B30, red); GLint linked[2] = {0};
   attach_shader(again, shader(0x8B31, vertex)); attach_shader(again, part); bind_attribute(again, 3, "place"); shader_source(part, 1, &green, 0); link_program(again); get_program(again, 0x8B82, &linked[0]);
   use_program(again); uniform_matrix(uniform_location(again, "where"), 1, 0, same); square(0, 0, 1, 1, 0); sprintf(line, ", compiled %06x, errors %04x\n", px(8, 8), glGetError()); out(line);
+  // kept: the depth of what was drawn into a texture of one level is there when it has more: the farther square, green,
+  // is seen beside the nearer one (a host that draws larger has a depth buffer of each size: it is red there)
+  GLuint grown; glGenTextures(1, &grown); glBindTexture(GL_TEXTURE_2D, grown); glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 64, 64, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0); nearest();
+  bind_framebuffer(FRAMEBUFFER, framebuffer[0]); framebuffer_texture(FRAMEBUFFER, COLOR, GL_TEXTURE_2D, grown, 0); framebuffer_texture(FRAMEBUFFER, DEPTH, GL_TEXTURE_2D, 0, 0); framebuffer_renderbuffer(FRAMEBUFFER, DEPTH, RENDERBUFFER, depth);
+  glViewport(0, 0, 64, 64); glClearColor(1, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT); glEnable(GL_DEPTH_TEST); use_program(flat); square(0, 0, 0.5f, 1, -0.5f);
+  generate_mipmap(GL_TEXTURE_2D); use_program(sides); square(0, 0, 1, 1, 0.5f); glDisable(GL_DEPTH_TEST);
+  sprintf(line, "opengl: kept with levels %06x %06x, errors %04x\n", px(8, 8), px(56, 8), glGetError()); out(line);
+  use_program(again); bind_framebuffer(FRAMEBUFFER, 0); glViewport(0, 0, N, N);
   if (mistake) {
     // the program in use goes on when a link of it fails, and cannot be taken again; the other attachment point keeps
     // what is not done when the first is given a texture

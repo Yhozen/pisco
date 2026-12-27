@@ -542,8 +542,10 @@ The library `opengl32` of `base/windows-x86` draws with the page's WebGPU. What 
 
 - **GLSL** 1.10 and 1.20: a vertex and a fragment shader. A shader with a mistake, or with what is not done, does not
   compile, and `glGetShaderInfoLog` says the line. Of the fixed function's variables a vertex shader has its inputs
-  (`gl_Vertex`, `gl_Normal`, `gl_Color`, `gl_MultiTexCoord0` to `7`); the matrices and `gl_TexCoord` are not there. A sampler is read by the fragment shader only; 8 textures, 16
-  attributes, 15 rows of varyings, 1,022 rows of uniforms.
+  (`gl_Vertex`, `gl_Normal`, `gl_Color`, `gl_MultiTexCoord0` to `7`); the matrices and `gl_TexCoord` are not there. A
+  sampler is read by the fragment shader only; 8 textures, 16 attributes, 15 rows of varyings, 1,022 rows of uniforms.
+  What a browser would refuse does not compile either: 40 blocks or 64 parentheses inside each other, 250 terms in a
+  row, 120 `else if`s in a row. `gl_PointSize` can be written and does nothing: a point is a pixel.
 - **A framebuffer object** has one colour buffer (a level of a 2D texture, or a renderbuffer) and one depth and stencil
   buffer (a renderbuffer or a depth texture, whatever its format: 24 and 8 bits). `glCheckFramebufferStatusEXT` answers
   `GL_FRAMEBUFFER_UNSUPPORTED_EXT` for a cube map's face, a 3D texture, a second colour buffer, and a depth buffer
