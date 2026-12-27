@@ -71,7 +71,7 @@ static HRESULT engine_new(void **e, void **m) {
   hr = CALL(HRESULT, *e, E_INIT, (void *, UINT32, UINT32), 0, 0xFFFFFFFF);
   return FAILED(hr) || !m ? hr : CALL(HRESULT, *e, E_MASTER, (void *, void **, UINT32, UINT32, UINT32, UINT32, const void *), m, 0, 0, 0, 0, NULL);
 }
-static DWORD WINAPI ticks(void *stop) { while (WaitForSingleObject(stop, 0) == WAIT_TIMEOUT) Sleep(1); return 0; }
+static DWORD WINAPI ticks(void *p) { (void)p; for (int i = 0; i < 400; i++) Sleep(1); return 0; }   // (as many each time: where the clock stands after it is the same)
 // plays to the end of the stream, says what the callbacks counted, and leaves a tenth of a second of silence
 static void play_on(const char *what, void *v, const BUFFER *b) {
   starts = ends = loops = streams = 0; ResetEvent(done);
@@ -148,10 +148,10 @@ int main(void) {
   naps = 30; sine(1540, 1); v = source(&mono, 0); BUFFER half[2] = {{0, HALF, (const BYTE *)tone}, {0x40, HALF, (const BYTE *)(tone + HALF / 2)}};
   CALL(HRESULT, v, S_SUBMIT, (void *, const BUFFER *, void *), &half[0], NULL); play("a callback that sleeps, 1540 Hz", v, &half[1]);
   // DestroyVoice while its callback sleeps, on whichever thread that is: it is over when DestroyVoice returns
-  inside = CreateEventA(0, TRUE, FALSE, 0); HANDLE stop = CreateEventA(0, TRUE, FALSE, 0), other_thread = CreateThread(0, 0, ticks, stop, 0, 0); woke = 0;
+  inside = CreateEventA(0, TRUE, FALSE, 0); HANDLE other_thread = CreateThread(0, 0, ticks, 0, 0, 0); woke = 0;
   v = source(&mono, 0); shortly.pAudioData = (const BYTE *)tone; CALL(HRESULT, v, S_SUBMIT, (void *, const BUFFER *, void *), &shortly, NULL); CALL(HRESULT, v, S_START, (void *, UINT32, UINT32), 0, 0);
   DWORD in_it = WaitForSingleObject(inside, 10000); CALL(void, v, V_DESTROY, (void *)); printf("DestroyVoice while its callback sleeps: %lu, the callback over %ld\n", in_it, woke); fflush(stdout);
-  naps = 0; SetEvent(stop); WaitForSingleObject(other_thread, INFINITE); Sleep(100);
+  naps = 0; WaitForSingleObject(other_thread, INFINITE); Sleep(100);
 
   // a second engine beside the first: its Release leaves the first one's voices alone, and a later one starts with no mastering voice
   void *kept = engine, *other = 0, *its = 0; check("a second engine", engine_new(&other, &its)); engine = other;

@@ -67,7 +67,7 @@ static void translate(const char *dir, const char *name, const uint32_t *t, size
 }
 static void run(const char *dir, const char *name, Asm *a, const SmLinkKey *link) {
   memset(a->t + a->n, 0, sizeof a->t - (size_t)a->n * 4); size_t len = sm_length(a->t, 1024);   // (an app gives no length: it is read from the words)
-  if (len != (size_t)a->n) { printf("%s: %zu words long, not %d\n", name, len, a->n); failures++; }
+  if (len != (size_t)a->n) { printf("%s FAILED: %zu words long, not %d\n", name, len, a->n); failures++; }
   translate(dir, name, a->t, (size_t)a->n, link, 0);
 }
 static void must_refuse(const char *dir, const char *name, Asm *a) { translate(dir, name, a->t, (size_t)a->n, 0, 1); }
