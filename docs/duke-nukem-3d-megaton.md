@@ -9,15 +9,15 @@ OpenGL, SDL 2.0.3, libRocket for its menus, Vorbis and DirectSound. This page is
 ## Build
 
 ```sh
-target/release/pisco build recipes/duke-nukem-3d-megaton --input engine=<game>/bin --input data=<game>/gameroot \
+target/release/pisco build recipes/duke-nukem-3d-megaton --input game=<the game's folder> \
   --out out/images/duke-nukem-3d-megaton
 target/release/pisco run out/images/duke-nukem-3d-megaton
 ```
 
-- `engine` is the program and ten DLLs it ships, pinned. The recipe says there that they are Steam's app 225140, and that
-  is the app the Steam client is asked about ([spec/recipe.md](spec/recipe.md#a-game-that-asks-steam)).
-- `data` is 1,481 files of `gameroot`, 371 MB, pinned, each by its name: the engine writes saves and settings into the same
-  folder, and those stay out.
+- The input is the game's folder as Steam installs it. 1,492 files of it are taken, each by its name, and pinned: the program
+  and ten DLLs of `bin`, and 1,481 files of `gameroot`, 371 MB. The engine writes saves and settings into `gameroot`, and
+  those stay out. The recipe says there that the files are Steam's app 225140, and that is the app the Steam client is asked
+  about ([spec/recipe.md](spec/recipe.md#a-game-that-asks-steam)).
 - `steam_api.dll` is in the image and is not run: the library `steam` answers for it, and reads in it which versions of
   Steam's interfaces the game was built for ([spec/platforms/windows.md](spec/platforms/windows.md#steam)).
 - Left out: `steam_appid.txt`, the crash reporter's sender, the level editor, DOSBox and `gameroot/classic`, which is

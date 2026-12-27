@@ -19,11 +19,8 @@ devices = ["keyboard", "mouse"]
 controls = [["W A S D", "Move"], ["Mouse", "Look"], ["Left click", "Fire"], ["Escape", "Menu"]]
 saves = "Your saves and settings are kept on your computer with pisco."
 
-[get.engine]
-how = "Your own Steam copy (app 225140): the folder bin in the game's folder."
-
-[get.data]
-how = "Your own Steam copy (app 225140): the folder gameroot in the game's folder."
+[get.game]
+how = "Your own Steam copy (app 225140): the game's folder, with bin and gameroot in it."
 
 [card]
 colours = ["#5a1a10", "#0b0504"]
