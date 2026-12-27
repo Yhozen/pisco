@@ -135,7 +135,7 @@ int main(int argc, char **argv) {
   n = (size_t)sprintf(big, "#if "); memset(big + n, '(', 200000); n += 200000; check(!gl_glsl_read(GL_GLSL_FRAGMENT, big, n, &bs), "200,000 parentheses after #if");
   n = 0; memcpy(big, "void main() ", 12); n = 12; memset(big + n, '{', 200000); n += 200000; check(!gl_glsl_read(GL_GLSL_FRAGMENT, big, n, &bs), "200,000 blocks");
   n = (size_t)sprintf(big, "#define A0 1.0 +\n"); for (int i = 1; i < 31; i++) n += (size_t)sprintf(big + n, "#define A%d A%d A%d\n", i, i - 1, i - 1); n += (size_t)sprintf(big + n, "void main() { gl_FragColor = vec4(A30 1.0); }");
-  check(!gl_glsl_read(GL_GLSL_FRAGMENT, big, n, &bs) && strstr(bs.log, "words"), "macros that double");
+  check(!gl_glsl_read(GL_GLSL_FRAGMENT, big, n, &bs) && (strstr(bs.log, "words") || strstr(bs.log, "MB")), "macros that double");
   n = (size_t)sprintf(big, "void main() { float f = 1.0"); for (int i = 0; i < 2000; i++) n += (size_t)sprintf(big + n, " + 1.0"); n += (size_t)sprintf(big + n, "; gl_FragColor = vec4(f); }"); check(gl_glsl_read(GL_GLSL_FRAGMENT, big, n, &bs), "a long sum");
   static GlGlslShader v, f; const char *vt = "varying vec2 a; void main() { gl_Position = vec4(a, 0, 1); }", *ft = "varying vec3 a; void main() { gl_FragColor = a.xyzz; }";
   gl_glsl_read(GL_GLSL_VERTEX, vt, strlen(vt), &v); gl_glsl_read(GL_GLSL_FRAGMENT, ft, strlen(ft), &f);

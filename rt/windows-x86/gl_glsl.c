@@ -24,7 +24,7 @@
 // ---- memory and text ----
 typedef struct Chunk { struct Chunk *next; size_t used, cap; char d[]; } Chunk;
 typedef struct { char *p; size_t n, cap; } Text;
-typedef struct { char kind; const char *s; int line; } Tok;   // 'i' a name, 'd' an integer, 'f' a float, 'p' a mark, 0 the end
+typedef struct { char kind; const char *s; int line; char painted; } Tok;   // 'i' a name, 'd' an integer, 'f' a float, 'p' a mark, 0 the end; painted: a macro's name met in that macro, no macro any more
 typedef struct Macro { const char *name; int params; char **param; Tok *body; int n; struct Macro *next; int busy; } Macro;   // params: -1, no list
 typedef struct { Tok *t; int n, cap; } Toks;
 typedef struct { GlslType t; int count, uniform, writable, constant, known, value, impure; const char *s, *base, *swz, *sym; } E;
@@ -33,18 +33,24 @@ typedef struct { const char *name, *s; GlslType t; int count, uniform, writable,
 typedef struct { const char *name; GlslType ret, param[16]; int out[16], n, id, impure, defined; } Fn;
 enum { SYMS = 512, FNS = 96 };
 typedef struct {
-  Chunk *mem; Macro *macros; Toks toks; int at, line, failed;
+  Chunk *mem; size_t taken; Macro *macros[1024]; Toks toks; int at, line, failed;
   int stage; char *log; size_t log_cap;
   GlGlslShader *sh; GlGlslProgram *pr;   // sh: a first reading; pr: a linked program
   Sym *syms; int nsyms, depth; Fn *fns; int nfns, cur;   // cur: the function being written
   Text decl, body, init;
-  int uses_coord, uses_facing, version, loops, deep, helpers, pushed; uint32_t inputs;   // deep: expressions and statements inside each other; inputs: the fixed function's that were declared, a bit each
+  int uses_coord, uses_facing, version, loops, deep, nest, helpers, pushed; uint32_t inputs;   // deep: expressions and statements inside each other; nest: blocks of what is written; inputs: the fixed function's that were declared, a bit each
 } C;
 
+static void fail_at(C *c, int line, const char *f, ...) __attribute__((format(printf, 3, 4)));
+#define fail(c, ...) fail_at(c, c->toks.t && c->at < c->toks.n ? c->toks.t[c->at].line : c->line, __VA_ARGS__)
+// What one shader may take: bytes; tokens, macros' among them; one thing inside another. And what a browser takes of
+// what is written: Chrome's WGSL reader stops at 128 things inside each other, blocks and parentheses together
+enum { MEMORY = 128 << 20, TOKENS = 1 << 20, DEEP = 200, BLOCKS = 40, PARENS = 64 };
 static void *take(C *c, size_t n) {
   n = (n + 15) & ~(size_t)15;
   if (!c->mem || c->mem->used + n > c->mem->cap) {
-    size_t cap = n > 65536 ? n : 65536; Chunk *k = malloc(sizeof *k + 16 + cap); if (!k) abort();
+    size_t cap = n > 65536 ? n : 65536; c->taken += cap; if (c->taken > MEMORY) fail(c, "a shader that takes more than %d MB to translate", MEMORY >> 20);
+    Chunk *k = malloc(sizeof *k + 16 + cap); if (!k) abort();
     k->next = c->mem; k->used = 0; k->cap = cap; c->mem = k;
   }
   void *p = c->mem->d + ((16 - (uintptr_t)c->mem->d % 16) % 16) + c->mem->used; c->mem->used += n; return p;
@@ -60,19 +66,16 @@ static void put(Text *t, const char *f, ...) {
   if (t->n + (size_t)n + 1 > t->cap) { t->cap = 2 * (t->cap + (size_t)n) + 1024; t->p = realloc(t->p, t->cap); if (!t->p) abort(); }
   va_start(ap, f); vsnprintf(t->p + t->n, (size_t)n + 1, f, ap); va_end(ap); t->n += (size_t)n;
 }
-static void fail_at(C *c, int line, const char *f, ...) __attribute__((format(printf, 3, 4)));
 static void fail_at(C *c, int line, const char *f, ...) {
   if (c->failed) return;
   c->failed = 1; int n = snprintf(c->log, c->log_cap, "0:%d: ", line);
   if ((size_t)n >= c->log_cap) return;
   va_list ap; va_start(ap, f); vsnprintf(c->log + n, c->log_cap - (size_t)n, f, ap); va_end(ap);
 }
-#define fail(c, ...) fail_at(c, c->toks.t && c->at < c->toks.n ? c->toks.t[c->at].line : c->line, __VA_ARGS__)
 
 // ---- the preprocessor ----
 static int alpha(int ch) { return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_'; }
 static int digit(int ch) { return ch >= '0' && ch <= '9'; }
-enum { TOKENS = 1 << 20, DEEP = 200 };   // what one shader may take: tokens, macros' among them; one thing inside another
 static void push(C *c, Toks *l, Tok t) {
   if (c->pushed++ > TOKENS) { fail_at(c, t.line, "a shader of more than %d words", TOKENS); return; }
   if (l->n == l->cap) { int cap = l->cap ? 2 * l->cap : 64; Tok *q = take(c, (size_t)cap * sizeof *q); if (l->n) memcpy(q, l->t, (size_t)l->n * sizeof *q); l->t = q; l->cap = cap; }
@@ -93,7 +96,7 @@ static void scan(C *c, const char *s, const char *end, int line, Toks *out) {
         if (s < end && (*s | 32) == 'e') { const char *q = s + 1; if (q < end && (*q == '+' || *q == '-')) q++; if (q < end && digit(*q)) { kind = 'f'; while (q < end && digit(*q)) q++; s = q; } }
       }
       const char *e = s; if (s < end && (*s | 32) == 'f' && kind == 'f') s++;
-      push(c, out, (Tok){kind, fmt(c, "%.*s", (int)(e - b), b), line}); continue;
+      push(c, out, (Tok){kind, fmt(c, "%.*s", (int)(e - b), b), line, 0}); continue;
     } else {
       static const char *const marks[] = {"<<=", ">>=", "==", "!=", "<=", ">=", "&&", "||", "^^", "++", "--", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<", ">>", "##"};
       size_t n = 1; kind = 'p';
@@ -101,18 +104,19 @@ static void scan(C *c, const char *s, const char *end, int line, Toks *out) {
       if (n == 1 && !strchr("(){}[];,.+-*/%<>=!?:&|^~#", *s)) { fail_at(c, line, "a character that is not GLSL's (0x%02x)", (unsigned char)*s); return; }
       s += n;
     }
-    push(c, out, (Tok){kind, fmt(c, "%.*s", (int)(s - b), b), line});
+    push(c, out, (Tok){kind, fmt(c, "%.*s", (int)(s - b), b), line, 0});
   }
 }
 static int is(Tok t, const char *s) { return t.kind && !strcmp(t.s, s); }
-static Macro *macro(C *c, const char *name) { for (Macro *m = c->macros; m; m = m->next) if (!strcmp(m->name, name)) return m; return 0; }
+static Macro **bucket(C *c, const char *name) { uint32_t h = 5381; for (; *name; name++) h = h * 33 + (unsigned char)*name; return &c->macros[h % 1024]; }
+static Macro *macro(C *c, const char *name) { for (Macro *m = *bucket(c, name); m; m = m->next) if (!strcmp(m->name, name)) return m; return 0; }
 // `in` with its macros expanded, onto `out`
 static void expand(C *c, const Tok *in, int n, Toks *out, int deep) {
   if (deep > 64) { fail_at(c, n ? in[0].line : 0, "macros too deep"); return; }
   for (int i = 0; i < n && !c->failed; i++) {
-    Macro *m = in[i].kind == 'i' ? macro(c, in[i].s) : 0;
+    Macro *m = in[i].kind == 'i' && !in[i].painted ? macro(c, in[i].s) : 0;
     if (!m || m->busy || (m->params >= 0 && !(i + 1 < n && is(in[i + 1], "(")))) {
-      if (is(in[i], "__LINE__")) push(c, out, (Tok){'d', fmt(c, "%d", in[i].line), in[i].line}); else push(c, out, in[i]);
+      if (is(in[i], "__LINE__")) push(c, out, (Tok){'d', fmt(c, "%d", in[i].line), in[i].line, 0}); else { Tok t = in[i]; t.painted |= m && m->busy; push(c, out, t); }
       continue;
     }
     Toks sub = {0}; int line = in[i].line;
@@ -126,7 +130,8 @@ static void expand(C *c, const Tok *in, int n, Toks *out, int deep) {
       }
       int given = closed ? (k || arg[0].n || m->params ? k + 1 : 0) : -1;
       if (given != m->params) { fail_at(c, line, "%s: %d arguments, not %d", m->name, given, m->params); return; }
-      for (int b = 0; b < m->n; b++) {
+      for (int b = 0; b < m->n && !c->failed; b++) {
+        if (c->pushed++ > TOKENS) { fail_at(c, line, "a shader of more than %d words", TOKENS); return; }   // (an argument may be of no words)
         int p = -1; if (m->body[b].kind == 'i') for (int q = 0; q < m->params; q++) if (!strcmp(m->param[q], m->body[b].s)) p = q;
         if (p < 0) push(c, &sub, m->body[b]); else expand(c, arg[p].t, arg[p].n, &sub, deep + 1);
       }
@@ -162,13 +167,14 @@ static int condition(C *c, const Tok *t, int n, int line) {
     if (!is(t[i], "defined")) { push(c, &a, t[i]); continue; }
     int paren = i + 1 < n && is(t[i + 1], "("), k = i + 1 + paren;
     if (k >= n || t[k].kind != 'i' || (paren && !(k + 1 < n && is(t[k + 1], ")")))) { fail_at(c, line, "defined without a name"); return 0; }
-    push(c, &a, (Tok){'d', macro(c, t[k].s) ? "1" : "0", line}); i = k + paren;
+    push(c, &a, (Tok){'d', macro(c, t[k].s) ? "1" : "0", line, 0}); i = k + paren;
   }
   expand(c, a.t, a.n, &b, 0);
   If f = {b.t, b.n, 0, 0, 0}; int32_t v = if_value(&f, 0);
   if (!c->failed && (f.bad || f.at != f.n)) fail_at(c, line, "an #if expression that is not translated");
   return v != 0;
 }
+static void undefine(C *c, const char *name) { for (Macro **m = bucket(c, name); *m; m = &(*m)->next) if (!strcmp((*m)->name, name)) { *m = (*m)->next; return; } }
 static void define(C *c, const char *s, const char *end, const Tok *t, int n, int line) {
   if (n < 1 || t[0].kind != 'i') { fail_at(c, line, "#define without a name"); return; }
   Macro *m = take(c, sizeof *m); memset(m, 0, sizeof *m); m->name = t[0].s; m->params = -1;
@@ -182,17 +188,16 @@ static void define(C *c, const char *s, const char *end, const Tok *t, int n, in
   }
   for (int k = i; k < n; k++) if (is(t[k], "##")) { fail_at(c, line, "## is not GLSL 1.20's"); return; }
   m->body = take(c, (size_t)(n - i + 1) * sizeof *m->body); m->n = n - i; for (int k = i; k < n; k++) m->body[k - i] = t[k];
-  m->next = c->macros; c->macros = m;
+  undefine(c, m->name); Macro **at = bucket(c, m->name); m->next = *at; *at = m;
 }
-static void undefine(C *c, const char *name) { for (Macro **m = &c->macros; *m; m = &(*m)->next) if (!strcmp((*m)->name, name)) { *m = (*m)->next; return; } }
 static void preprocess(C *c, const char *src, size_t len) {
   // lines joined at a backslash, and comments as spaces
   char *s = take(c, len + 2); int *lines = take(c, (len + 2) * sizeof *lines); size_t n = 0; int line = 1;
   for (size_t i = 0; i < len && src[i];) {
     if (src[i] == '\\' && i + 1 < len && (src[i + 1] == '\n' || (src[i + 1] == '\r' && i + 2 < len && src[i + 2] == '\n'))) { i += src[i + 1] == '\r' ? 3 : 2; line++; continue; }
-    if (src[i] == '/' && i + 1 < len && src[i + 1] == '/') { while (i < len && src[i] != '\n') i++; continue; }
+    if (src[i] == '/' && i + 1 < len && src[i + 1] == '/') { while (i < len && src[i] != '\n' && src[i] != '\r') i++; continue; }
     if (src[i] == '/' && i + 1 < len && src[i + 1] == '*') {
-      size_t k = i + 2; while (k + 1 < len && !(src[k] == '*' && src[k + 1] == '/')) { if (src[k] == '\n') line++; k++; }
+      size_t k = i + 2; while (k + 1 < len && !(src[k] == '*' && src[k + 1] == '/')) { if (src[k] == '\n' || (src[k] == '\r' && src[k + 1] != '\n')) line++; k++; }
       if (k + 1 >= len) { fail_at(c, line, "a comment that does not end"); return; }
       lines[n] = line; s[n++] = ' '; i = k + 2; continue;
     }
@@ -229,7 +234,7 @@ static void preprocess(C *c, const char *src, size_t len) {
       else if (!strcmp(d, "version")) {
         c->version = t.n > 1 ? atoi(t.t[1].s) : 0;
         if (c->version != 110 && c->version != 120) fail_at(c, l, "#version %d: GLSL 1.10 and 1.20 are translated", c->version);
-        undefine(c, "__VERSION__"); define(c, fmt(c, "__VERSION__ %d", c->version), 0, (Tok[2]){{'i', "__VERSION__", l}, {'d', fmt(c, "%d", c->version), l}}, 2, l);
+        undefine(c, "__VERSION__"); define(c, fmt(c, "__VERSION__ %d", c->version), 0, (Tok[2]){{'i', "__VERSION__", l, 0}, {'d', fmt(c, "%d", c->version), l, 0}}, 2, l);
       }
       else if (!strcmp(d, "error")) fail_at(c, l, "#error%.*s", (int)(s + e - rest), rest);
       else if (!strcmp(d, "extension")) { if (t.n > 3 && is(t.t[t.n - 1], "require")) fail_at(c, l, "#extension %s is not here", t.t[1].s); }
@@ -272,8 +277,8 @@ static int type_of(const char *s, GlslType *t) {
 }
 
 // ---- tokens of the pass ----
-static Tok peek(C *c) { return c->at < c->toks.n && !c->failed ? c->toks.t[c->at] : (Tok){0, "the end", c->line}; }
-static Tok peek2(C *c) { return c->at + 1 < c->toks.n && !c->failed ? c->toks.t[c->at + 1] : (Tok){0, "", c->line}; }
+static Tok peek(C *c) { return c->at < c->toks.n && !c->failed ? c->toks.t[c->at] : (Tok){0, "the end", c->line, 0}; }
+static Tok peek2(C *c) { return c->at + 1 < c->toks.n && !c->failed ? c->toks.t[c->at + 1] : (Tok){0, "", c->line, 0}; }
 static Tok next(C *c) { Tok t = peek(c); c->at++; return t; }
 static int accept(C *c, const char *s) { if (is(peek(c), s)) { c->at++; return 1; } return 0; }
 static void expect(C *c, const char *s) { if (!accept(c, s)) fail(c, "'%s' expected, not '%s'", s, peek(c).s); }
@@ -298,7 +303,9 @@ static int note(C *c, GlGlslVars *l, const char *name, GlslType t, int count) {
 static E expression(C *c);
 static E none(void) { E e; memset(&e, 0, sizeof e); e.t = T_FLOAT; e.s = "0.0"; return e; }
 static E made(C *c, GlslType t, const char *s) {
-  if (strlen(s) > 65536) { fail(c, "an expression this long"); return none(); }   // (constants inside each other are written out)
+  int deep = 0, most = 0; const char *q = s; for (; *q; q++) if (*q == '(' || *q == '[') { if (++deep > most) most = deep; } else if (*q == ')' || *q == ']') deep--;
+  if (q - s > 65536) { fail(c, "an expression this long"); return none(); }   // (constants inside each other are written out)
+  if (most > PARENS) { fail(c, "more than %d parentheses inside each other", PARENS); return none(); }
   E e; memset(&e, 0, sizeof e); e.t = t; e.s = s; return e;
 }
 static E number(C *c, long long v) { int n = (int)(uint32_t)v; E e = made(c, T_INT, fmt(c, n < 0 ? "(%d)" : "%d", n)); e.constant = e.known = 1; e.value = n; return e; }   // (32 bits, wrapping)
@@ -314,15 +321,24 @@ static int plain(const char *s) {   // a variable, a component or an element of 
 static const char *helper(C *c, GlslType t, const char *params, const char *value, const char *args) {
   int id = c->helpers++; put(&c->decl, "fn h_%d(%s) -> %s { return %s; }\n", id, params, type_name(c, t), value); return fmt(c, "h_%d(%s)", id, args);
 }
+static int own(C *c, const E *a) {   // a constant that a function of its own can name: not one declared in this function
+  if (!a->constant) return 0;
+  for (const char *s = a->s; *s;) {
+    if (!alpha(*s)) { s++; continue; }
+    const char *b = s; while (alpha(*s) || digit(*s)) s++;
+    for (int i = c->nsyms; i-- > 0 && !c->syms[i].global;) if (strlen(c->syms[i].s) == (size_t)(s - b) && !memcmp(c->syms[i].s, b, (size_t)(s - b))) return 0;
+  }
+  return 1;
+}
 static E once(C *c, Make make, const void *what, const E *a, int n) {
-  E q[16]; int again = 0, named = 0; memcpy(q, a, (size_t)n * sizeof *q);
+  E q[16]; int again = 0, named = 0, given[16]; memcpy(q, a, (size_t)n * sizeof *q);
   for (int i = 0; i < n; i++) if (sampler(a[i].t) || a[i].count || a[i].t.kind == GLSL_VOID) goto as_is;
-  for (int i = 0; i < n; i++) if (!a[i].constant) q[i].s = fmt(c, "q%d_", i);
+  for (int i = 0; i < n; i++) if ((given[i] = !own(c, &a[i]))) q[i].s = fmt(c, "q%d_", i);
   E e = make(c, what, q, n); if (c->failed) return e;
-  for (int i = 0; i < n; i++) if (!a[i].constant && !plain(a[i].s)) { const char *name = fmt(c, "q%d_", i), *at = strstr(e.s, name); again |= at && strstr(at + 1, name); }
+  for (int i = 0; i < n; i++) if (given[i] && !plain(a[i].s)) { const char *name = fmt(c, "q%d_", i), *at = strstr(e.s, name); again |= at && strstr(at + 1, name); }
   if (again) {
     const char *params = "", *args = "";
-    for (int i = 0; i < n; i++) if (!a[i].constant) { const char *comma = named++ ? ", " : ""; params = fmt(c, "%s%sq%d_: %s", params, comma, i, type_name(c, a[i].t)); args = fmt(c, "%s%s%s", args, comma, a[i].s); }
+    for (int i = 0; i < n; i++) if (given[i]) { const char *comma = named++ ? ", " : ""; params = fmt(c, "%s%sq%d_: %s", params, comma, i, type_name(c, a[i].t)); args = fmt(c, "%s%s%s", args, comma, a[i].s); }
     e.s = helper(c, e.t, params, e.s, args); return e;
   }
 as_is:
@@ -344,18 +360,34 @@ static E splat(C *c, E a, GlslType t) {   // a scalar as every component of a ve
   if (!scalar(a.t) || scalar(t)) return a;
   E e = made(c, vec(a.t.kind, t.rows), fmt(c, "%s(%s)", type_name(c, vec(a.t.kind, t.rows)), a.s)); e.constant = a.constant; e.impure = a.impure; return e;
 }
+// What is in the parentheses, when it is a sum (or a product, an &&, an ||) that goes on: ((a + b) + c) is written
+// (a + b + c), which is the same, or a sum of 130 terms would be too deep for a browser
+static const char *longer(C *c, const char *op, const char *s) {
+  if (*s != '(' || !strchr("+-*/&|", *op)) return s;
+  int deep = 0, k = 0; const char *q = s;
+  for (; *q; q++) {
+    if (*q == '(' || *q == '[') deep++; else if (*q == ')' || *q == ']') { if (!--deep && q[1]) return s; }
+    else if (deep == 1 && *q == ' ') {
+      size_t n = strcspn(q + 1, " "); if (n > 2 || !q[n + 1]) return s;
+      if (n != strlen(op) || !(n == 1 ? strchr(*op == '+' || *op == '-' ? "+-" : "*/", q[1]) != 0 : !strncmp(q + 1, op, 2))) return s;
+      k = 1; q += n + 1;
+    }
+  }
+  return k ? fmt(c, "%.*s", (int)(q - s) - 2, s + 1) : s;
+}
 static E binary(C *c, const char *op, E a, E b) {
   if (c->failed) return none();
   if (a.count || b.count || sampler(a.t) || sampler(b.t) || a.t.kind == GLSL_VOID || b.t.kind == GLSL_VOID) { fail(c, "'%s' of what is no number", op); return none(); }
   int both = a.constant && b.constant, impure = a.impure | b.impure; E e;
   if (!strcmp(op, "&&") || !strcmp(op, "||") || !strcmp(op, "^^")) {
     if (!same(a.t, T_BOOL) || !same(b.t, T_BOOL)) { fail(c, "'%s' of a %s and a %s", op, glsl_name(c, a.t), glsl_name(c, b.t)); return none(); }
-    e = made(c, T_BOOL, fmt(c, "(%s %s %s)", a.s, op[0] == '^' ? "!=" : op, b.s)); e.constant = both; e.impure = impure; return e;
+    e = made(c, T_BOOL, fmt(c, "(%s %s %s)", longer(c, op, a.s), op[0] == '^' ? "!=" : op, b.s)); e.constant = both; e.impure = impure; return e;
   }
   if (a.known && b.known && strchr("+-*/", op[0]) && !op[1] && !(op[0] == '/' && !b.value)) {
     long long x = a.value, y = b.value; return number(c, op[0] == '+' ? x + y : op[0] == '-' ? x - y : op[0] == '*' ? x * y : x / y);
   }
   if (op[0] == '/' && a.constant && b.constant) { char *end; if (strtod(b.s, &end) == 0 && end != b.s && !*end) { fail(c, "a constant divided by 0"); return none(); } }   // (no value in WGSL)
+  if (op[0] == '/' && a.t.kind == GLSL_INT && b.known && !b.value) { fail(c, "divided by 0"); return none(); }
   int equal = !strcmp(op, "==") || !strcmp(op, "!="), order = !strcmp(op, "<") || !strcmp(op, ">") || !strcmp(op, "<=") || !strcmp(op, ">=");
   if (a.t.kind != b.t.kind) { a = to_float(c, a); b = to_float(c, b); }
   if (a.t.kind != b.t.kind || (a.t.kind == GLSL_BOOL && !equal)) { fail(c, "'%s' of a %s and a %s", op, glsl_name(c, a.t), glsl_name(c, b.t)); return none(); }
@@ -376,7 +408,7 @@ static E binary(C *c, const char *op, E a, E b) {
   } else if (!same(a.t, b.t)) {
     if (scalar(a.t)) { t = b.t; if (op[0] != '*') a = splat(c, a, b.t); } else if (scalar(b.t)) { if (op[0] != '*') b = splat(c, b, a.t); } else goto sizes;
   }
-  e = made(c, t, s ? s : fmt(c, "(%s %s %s)", a.s, op, b.s)); e.constant = both; e.impure = impure; return e;
+  e = made(c, t, s ? s : fmt(c, "(%s %s %s)", longer(c, op, a.s), op, b.s)); e.constant = both; e.impure = impure; return e;
 sizes:
   fail(c, "'%s' of a %s and a %s", op, glsl_name(c, a.t), glsl_name(c, b.t)); return none();
 }
@@ -583,7 +615,7 @@ static E postfix(C *c) {
     if (accept(c, "[")) {
       E i = expression(c); expect(c, "]");
       if (c->failed) break;
-      if (!same(i.t, T_INT) || (!e.count && scalar(e.t)) || sampler(e.t) || e.swz) { fail(c, "[] of a %s with a %s", glsl_name(c, e.t), glsl_name(c, i.t)); break; }
+      if (!same(i.t, T_INT) || (!e.count && scalar(e.t)) || sampler(e.t) || e.swz || e.t.kind == GLSL_VOID) { fail(c, "[] of a %s with a %s", glsl_name(c, e.t), glsl_name(c, i.t)); break; }
       int most = e.count ? e.count : matrix(e.t) ? e.t.cols : e.t.rows;
       if (i.known && (i.value < 0 || i.value >= most)) { fail(c, "[%d] of %d", i.value, most); break; }
       E r = e; r.known = 0; r.impure |= i.impure; r.constant &= i.constant;
@@ -593,7 +625,7 @@ static E postfix(C *c) {
     } else if (accept(c, ".")) {
       Tok f = next(c); static const char *const sets[] = {"xyzw", "rgba", "stpq"}; char to[5] = ""; size_t n = strlen(f.s); int set = -1, twice = 0;
       if (e.count && is(f, "length")) { expect(c, "("); expect(c, ")"); e = number(c, e.count); continue; }
-      if (f.kind != 'i' || e.count || matrix(e.t) || scalar(e.t) || sampler(e.t) || n > 4) { fail(c, ".%s of a %s", f.s, glsl_name(c, e.t)); break; }
+      if (f.kind != 'i' || e.count || matrix(e.t) || scalar(e.t) || sampler(e.t) || e.t.kind == GLSL_VOID || n > 4) { fail(c, ".%s of a %s", f.s, glsl_name(c, e.t)); break; }
       for (int s = 0; s < 3; s++) if (strchr(sets[s], f.s[0])) set = s;
       for (size_t k = 0; k < n && set >= 0; k++) { const char *q = strchr(sets[set], f.s[k]); if (!q || q - sets[set] >= e.t.rows) { set = -1; break; } to[k] = "xyzw"[q - sets[set]]; if (memchr(to, to[k], k)) twice = 1; }
       if (set < 0) { fail(c, ".%s of a %s", f.s, glsl_name(c, e.t)); break; }
@@ -669,6 +701,7 @@ static void simple(C *c) {   // an expression as a statement: an assignment, ++,
     c->at++; E r = expression(c); if (is(peek(c), "=")) { fail(c, "an assignment inside an expression is not translated"); return; }
     assign(c, l, n == 2 ? fmt(c, "%c", o.s[0]) : "", r); return;
   }
+  if (sampler(l.t)) { fail(c, "a statement that is a %s", glsl_name(c, l.t)); return; }
   put(&c->body, l.t.kind == GLSL_VOID ? "%s;\n" : "_ = %s;\n", l.s);
 }
 static int precision(Tok t) { return is(t, "highp") || is(t, "mediump") || is(t, "lowp"); }
@@ -702,17 +735,21 @@ static void locals(C *c) {   // a declaration in a function
     put(&c->body, "%s %s: %s = %s;\n", constant ? "let" : "var", s, array_type(c, t, count), value);
   } while (accept(c, ","));
 }
-static void block(C *c) { put(&c->body, "{\n"); enter(c); if (accept(c, "{")) { while (!c->failed && !accept(c, "}")) { if (!peek(c).kind) { fail(c, "'}' expected"); break; } statement(c); } } else statement(c); leave(c); put(&c->body, "}\n"); }
+static int nested(C *c, int n) { c->nest += n; if (n > 0 && c->nest > BLOCKS) fail(c, "more than %d blocks inside each other (a loop is up to 3)", BLOCKS); return 1; }
+static void block(C *c) { nested(c, 1); put(&c->body, "{\n"); enter(c); if (accept(c, "{")) { while (!c->failed && !accept(c, "}")) { if (!peek(c).kind) { fail(c, "'}' expected"); break; } statement(c); } } else statement(c); leave(c); put(&c->body, "}\n"); nested(c, -1); }
 static const char *test(C *c) { expect(c, "("); E e = expression(c); expect(c, ")"); if (!c->failed && !same(e.t, T_BOOL)) fail(c, "a condition that is a %s", glsl_name(c, e.t)); return e.s; }
 static void statement_of(C *c);
 static void statement(C *c) { if (!deeper(c)) return; statement_of(c); c->deep--; }
 static void statement_of(C *c) {
   if (c->failed || accept(c, ";")) return;
   if (is(peek(c), "{")) { block(c); return; }
-  if (accept(c, "if")) { const char *s = test(c); put(&c->body, "if (%s) ", s); block(c); if (accept(c, "else")) { put(&c->body, "else "); block(c); } return; }
-  if (accept(c, "while")) { const char *s = test(c); put(&c->body, "loop { if (!%s) { break; }\n", s); c->loops++; block(c); c->loops--; put(&c->body, "}\n"); return; }
+  if (accept(c, "if")) {   // (else if is written as it is, however many there are)
+    do { const char *s = test(c); put(&c->body, "if (%s) ", s); block(c); if (!accept(c, "else")) return; put(&c->body, "else "); } while (accept(c, "if"));
+    block(c); return;
+  }
+  if (accept(c, "while")) { const char *s = test(c); put(&c->body, "loop { if (!%s) { break; }\n", s); c->loops++; nested(c, 1); block(c); nested(c, -1); c->loops--; put(&c->body, "}\n"); return; }
   if (accept(c, "do")) {
-    put(&c->body, "loop {\n"); c->loops++; block(c); c->loops--;
+    put(&c->body, "loop {\n"); c->loops++; nested(c, 1); block(c); nested(c, -1); c->loops--;
     if (!accept(c, "while")) { fail(c, "'while' expected, not '%s'", peek(c).s); return; }
     const char *s = test(c); expect(c, ";"); put(&c->body, "continuing { break if !%s; }\n}\n", s); return;
   }
@@ -725,7 +762,7 @@ static void statement_of(C *c) {
     Text body = c->body; c->body = (Text){0};
     if (!is(peek(c), ")")) do simple(c); while (accept(c, ","));
     expect(c, ")"); Text step = c->body; c->body = body;
-    c->loops++; block(c); c->loops--;
+    c->loops++; nested(c, 2); block(c); nested(c, -2); c->loops--;
     put(&c->body, "continuing {\n%s}\n}\n}\n", step.p ? step.p : ""); free(step.p); leave(c); return;
   }
   if (is(peek(c), "break") || is(peek(c), "continue")) { Tok t = next(c); if (!c->loops) { fail(c, "%s outside a loop", t.s); return; } expect(c, ";"); put(&c->body, "%s;\n", t.s); return; }
@@ -831,7 +868,7 @@ static void begin(C *c, int stage, char *log, size_t cap) { memset(c, 0, sizeof 
 static void end(C *c) { while (c->mem) { Chunk *n = c->mem->next; free(c->mem); c->mem = n; } free(c->decl.p); free(c->body.p); free(c->init.p); }
 static int pass(C *c, const char *text, size_t len) {
   c->syms = take(c, SYMS * sizeof *c->syms); c->fns = take(c, FNS * sizeof *c->fns);
-  define(c, "__VERSION__", 0, (Tok[2]){{'i', "__VERSION__", 0}, {'d', "110", 0}}, 2, 0);
+  define(c, "__VERSION__", 0, (Tok[2]){{'i', "__VERSION__", 0, 0}, {'d', "110", 0, 0}}, 2, 0);
   preprocess(c, text, len);
   while (!c->failed && c->at < c->toks.n) global(c);
   if (c->failed) return 0;
