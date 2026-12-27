@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+schema = 1
+type = "game"
+title = "Duke Nukem 3D: Megaton Edition"
+subtitle = "needs Steam"
+year = 2013
+maker = "General Arcade"
+publisher = "Devolver Digital"
+blurb = "The 1996 shooter on its 2013 engine, from your own Steam copy."
+about = """
+Megaton's own program, with OpenGL and its add-ons. It asks Steam whether it may start, so the Steam client has to run
+on the same computer, signed in to an account that has the game. On a web site there is no Steam to ask, and it does
+not start.
+
+It builds, and without Steam it says so and ends, as the original does. What comes after Steam's yes has not been tried
+yet. Multiplayer, the Workshop and achievements are off.
+"""
+devices = ["keyboard", "mouse"]
+controls = [["W A S D", "Move"], ["Mouse", "Look"], ["Left click", "Fire"], ["Escape", "Menu"]]
+saves = "Your saves and settings are kept on your computer with pisco."
+
+[get.game]
+how = "Your own Steam copy (app 225140): the game's folder, with bin and gameroot in it."
+
+[card]
+colours = ["#5a1a10", "#0b0504"]
+ink = "#ffd9a0"
+motif = "moon"
+face = "wide"

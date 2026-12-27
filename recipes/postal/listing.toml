@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What a person reads about this app in the catalogue and the store (docs/spec/catalogue.md#listings). A builder
+# ignores this file.
+schema = 1
+type = "game"
+title = "POSTAL"
+year = 1997
+maker = "Running With Scissors"
+blurb = "The 1997 shooter seen from above, for adults: violent. From your own Steam copy, free there."
+about = """
+A shooter of 1997, seen from above. It is for adults: the game itself warns of graphic violence.
+
+Its publisher gives it away on Steam and released its source under the GPL. PISCO takes the game's files from your
+copy, on your computer, and a program built from that source: without Steam's achievements and cloud saves. The files
+never leave your computer.
+"""
+devices = ["keyboard", "mouse"]
+controls = [
+  ["W A S D", "move"],
+  ["Left button, Ctrl", "fire"],
+  ["Shift", "run"],
+  ["F", "duck"],
+  ["1 to 0", "pick a weapon"],
+  ["X", "execute"],
+  ["Esc", "the menu"],
+]
+saves = "Its settings and saves are kept in this browser; with pisco, on your computer."
+
+[get.game]
+how = "The game's folder from Steam (app 232770), free. Build its program first: tools/build-postal.sh"
+page = "https://store.steampowered.com/app/232770/"
+
+# How the launcher draws its title card (docs/spec/catalogue.md#card): a gradient, the title's ink and type, a motif.
+[card]
+colours = ["#4a1410", "#120505"]
+ink = "#e8d8c0"
+motif = "stripes"
+face = "wide"
