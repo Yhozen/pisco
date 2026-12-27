@@ -213,6 +213,7 @@
 #            SP1 its version lines must say 6.1.7601.
 #            And high.exe, linked at 0x10900000 as BioShock Remastered's exe is: its regions and heap blocks must lie
 #            in the 257 MiB below the image as well as above it, none on it (fixtures/win32api/expected-high.txt)
+#            And sdl.exe, what SDL 2 and POSTAL call: it must print what it prints under Wine (expected-sdl.txt)
 #   win32sdl fixtures/win32sdl, a 32-bit program (llvm-mingw) that calls what SDL 2 asks of Windows before the first
 #            frame (docs/shadow-warrior.md): display modes, cursors and icons from bits, a window's class and title,
 #            .ini files, a UUID as text, the C runtime's descriptors and searches, the maths Visual C++ calls with SSE2
@@ -414,6 +415,10 @@
 #   daggerfall  Daggerfall from its recipe (recipes/daggerfall), when Steam's DAGGER folder is there (DAGGER, default
 #            ~/games/daggerfall/DAGGER) and its FALL.EXE is Steam's 1.07.213: built by pisco build, its config the
 #            spec's, and 900 frames (its logos and intro) run by pisco run on the virtual clock without a fault
+#   postal   POSTAL from its recipe (recipes/postal), when Steam's folder of the game is there (POSTAL, default
+#            ~/games/postal): its program built by tools/build-postal.sh, the image by pisco build, its config the
+#            spec's, and its three sessions run by pisco run, strict, in Node: each checkpoint at its frame
+#            (recipes/postal/traces/), a game saved, the settings written and the program ended (minutes the first time)
 #   nd       Narbacular Drop, when the installed game is there (ND: its folder; default: the oracle's prefix):
 #            built with its recipe and run in strict mode. Its calls until it asks for Direct3D 9 must be the
 #            ones it makes under Wine (recipes/narbacular-drop/traces/start.txt). Then the menu-to-level session
@@ -456,6 +461,9 @@
 #            Steam's app 1, which is no game: no in Node and in pisco open's page (Chrome); its lines after a yes, from a
 #            stand-in in a copy of the hosts; what only looks like a yes is a no; the local server's question. Skipped
 #            without llvm-mingw
+#   steam64  tests/steam64.sh: the same for the 64-bit library (fixtures/steam64, steam_api64.dll), in Node: its lines after a no
+#            and after a stand-in's yes; a method or an interface nothing answers stops the run with its name,
+#            without SW_STRICT too. Skipped without llvm-mingw
 #   vc2010   tests/vc2010.sh: Microsoft's Visual C++ 2010 redistributable (VC2010) read by a cab step: its two DLLs, by
 #            their sha256
 #   galaxy   tests/galaxy.sh: a GOG Galaxy installer (BIOSHOCK_SETUP: BioShock Remastered's, its .bin files beside it)
@@ -864,12 +872,13 @@
 #            steered from outside with tools/steer.mjs: a key, relative mouse motion, a click, a screenshot, an
 #            expression; tools/where.mjs samples its threads
 #   chromeends  tests/chrome-ends.sh: tools/run-chrome.mjs leaves no Chrome and no temporary profile behind when it ends by
-#            itself, when its output is closed (`| head`), at SIGTERM and SIGHUP, and when its Chrome is ended first; another
-#            Chrome lives on. Skipped without Chrome
+#            itself, when its output is closed (`| head`), at SIGTERM and SIGHUP, when its Chrome is ended first, and when there
+#            is none to start; another Chrome lives on. Skipped without Chrome
 #   clockthreads  tests/clockthreads.sh: fixtures/clockthreads (a thread that calls Sleep(10) in a loop, one that
 #            sleeps and signals the main thread, one that spins on Sleep(0), while the main thread presents 120
 #            frames) in Node, strict, on the virtual clock: the times it prints are the frames times 16.667 ms plus
-#            what the main thread waited and slept (fixtures/clockthreads/expected.txt), twice
+#            what the main thread waited and slept (fixtures/clockthreads/expected.txt), twice; also beside a thread that
+#            waits 24 days, to which the clock must not jump while another computes, reads the clock or sleeps 0
 #   threadsend  tests/threads-end.sh: what a guest thread held goes with it and what it did last is kept, on
 #            fixtures/threads-end (320 threads started and ended, up to eight at once, then 64 at once, then 40, none of them refused): in Node its numbers, lines and
 #            files; in headless Chrome (skipped without) the same, the files stored by the page, and Chrome's count
@@ -918,7 +927,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard steps build layout gen pagebuild spec store steam bigapp bigfile servecache pagereads node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api desktop32 win32sdl win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput steer chromeends clockthreads threadsend waits slots regions ioport polls dos atari2600 atari800xl linux dotnet avx ffp glffp glarb opengl sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst oneprocessor vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx vulkan picture d3d9pixels ddraw belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard steps build layout gen pagebuild spec store steam steam64 bigapp bigfile servecache pagereads node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api desktop32 win32sdl win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput steer chromeends clockthreads threadsend waits slots regions ioport polls dos atari2600 atari800xl linux dotnet avx ffp glffp glarb opengl sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst oneprocessor vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx vulkan picture d3d9pixels ddraw belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -1102,6 +1111,11 @@ win32api() {
   SW_STRICT=1 timeout 120 node web/run-node.mjs $d/wasm-laa/app.wasm $d/win32api-laa.exe > $d/got-laa.txt 2>&1
   if grep -qx 'VirtualAlloc, 512 MiB reserved at a time: four or more 1, one of them above 2 GiB 1' $d/got-laa.txt && [ "$(diff $d/got.txt $d/got-laa.txt | grep -c '^[<>]')" = 2 ]; then echo "win32api: marked large-address-aware, it is given regions above 2 GiB, and nothing else differs"
   else echo "win32api: marked large-address-aware (< as it is, > marked):"; diff $d/got.txt $d/got-laa.txt | head -12; return 1; fi
+  # what SDL 2's start calls, against Wine
+  BASE=windows-x86 tools/build-app.sh $d/sdl.exe $d/sdl > out/win32api-sdl.build.log 2>&1 || { echo "win32api: build failed (out/win32api-sdl.build.log)"; return 1; }
+  SW_STRICT=1 timeout 120 node web/run-node.mjs $d/sdl/app.wasm $d/sdl.exe > $d/got-sdl.txt 2>&1
+  if cmp -s $d/got-sdl.txt fixtures/win32api/expected-sdl.txt; then echo "win32api: $(wc -l < fixtures/win32api/expected-sdl.txt) lines of what SDL 2 calls (display modes, keys as characters, bitmaps, a text measured, Winsock 1's hook) equal what it prints under Wine"
+  else echo "win32api: sdl.exe differs from what it prints under Wine (< ours, > Wine):"; diff $d/got-sdl.txt fixtures/win32api/expected-sdl.txt | head -12; return 1; fi
   # a program linked high (0x10900000): the addresses below its image are malloc's too (rt/process.c, sbrk)
   BASE=windows-x86 tools/build-app.sh $d/high.exe $d/high > out/win32api-high.build.log 2>&1 || { echo "win32api: build failed (out/win32api-high.build.log)"; return 1; }
   SW_STRICT=1 timeout 120 node web/run-node.mjs $d/high/app.wasm $d/high.exe > $d/got-high.txt 2>&1
@@ -1501,6 +1515,28 @@ daggerfall() {
   grep -q 'dos: 900 frames presented' $d/run.log || { echo "it stopped before 900 frames ($d/run.log)"; tail -3 $d/run.log; return 1; }
   echo "900 frames presented"
 }
+postal() {
+  local d=out/postal-image s want got rc run=()
+  tools/build-postal.sh > out/postal.build.log 2>&1 || { echo "its program does not build (out/postal.build.log)"; return 1; }
+  image_of postal $d --input game="$POSTAL" || return 1
+  # a level played and a game saved, the menu, and the way out, side by side: strict, each checkpoint at its frame
+  for s in menu level exit; do rm -rf $d/saves-$s; done
+  for s in menu level exit; do
+    SW_STRICT=1 SW_CLOCK=16667 timeout 300 target/release/pisco run $d/image --saves $d/saves-$s --session recipes/postal/sessions/$s.json > $d/$s.log 2>&1 &
+    run+=($!)
+  done
+  for s in menu level exit; do
+    wait "${run[0]}"; rc=$?; run=("${run[@]:1}")
+    [ $rc = 0 ] || { echo "$s: ended with status $rc ($d/$s.log)"; tail -n 2 $d/$s.log; wait; return 1; }
+    [ $s = exit ] || grep -q '^pisco: session done' $d/$s.log || { echo "$s: the session did not come to its end ($d/$s.log)"; tail -n 2 $d/$s.log; wait; return 1; }
+    got=$(sed -n 's/^pisco: checkpoint \([^ ]*\) frame \([0-9]*\):.*/\1 \2/p' $d/$s.log); want=$(cat recipes/postal/traces/$s.txt)
+    [ "$got" = "$want" ] || { echo "$s: its checkpoints differ from recipes/postal/traces/$s.txt (< ours, > expected; $d/$s.log)"; diff <(echo "$got") <(echo "$want"); tail -n 2 $d/$s.log; wait; return 1; }
+  done
+  [ -n "$(find $d/saves-level -iname 0.gme -size +0)" ] || { echo "level: no game was saved in $d/saves-level"; return 1; }
+  grep -q 'session done' $d/exit.log && { echo "exit: the game did not end ($d/exit.log)"; return 1; }
+  [ -n "$(find $d/saves-exit -iname postal.ini -size +0)" ] || { echo "exit: the settings were not written ($d/saves-exit)"; return 1; }
+  echo "strict, in Node: the menu, the first level played and a game saved, and the way out: $(cat recipes/postal/traces/*.txt | wc -l) checkpoints at their frames"
+}
 nd() {
   RECIPE=recipes/narbacular-drop/recipe.toml SPLIT=16 OPT=-O1 tools/build-app.sh "$ND/Narbacular Drop.exe" out/nd > out/nd.build.log 2>&1 || { echo "build failed (out/nd.build.log)"; return 1; }
   # start-up, every call traced: a session of one empty step ends the run when the first frame has been presented
@@ -1565,6 +1601,7 @@ REDIST=${REDIST:-$HOME/untrusted/vcredist/x/Contents/VC/Redist/MSVC/14.44.35112/
 WINSDK=${WINSDK:-$HOME/winsdk}
 SF_ZIP=${SF_ZIP:-$HOME/untrusted/stockfish19/stockfish-windows-x86-64-universal.zip}
 PS5_ZIP=${PS5_ZIP:-out/ps5-raymarch/raymarch-techdemo-1.4.zip}
+POSTAL=${POSTAL:-$HOME/games/postal}
 DAGGER=${DAGGER:-$HOME/games/daggerfall/DAGGER}
 VC110=${VC110:-$HOME/games/vc110}
 for s in ${*:-$default}; do case $s in
@@ -1611,7 +1648,7 @@ for s in ${*:-$default}; do case $s in
   win32)  LINES_SHOWN=6 step win32 win32 ;;
   win32sdl) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then step win32sdl win32sdl; else echo "skip  win32sdl: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   desktop32) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then LINES_SHOWN=2 step desktop32 desktop32; else echo "skip  desktop32: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
-  win32api) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then LINES_SHOWN=3 step win32api win32api; else echo "skip  win32api: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
+  win32api) if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then LINES_SHOWN=5 step win32api win32api; else echo "skip  win32api: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   win64)  step win64 win64 ;;
   seh32)  if [ -x "$MINGW/bin/clang" ] && [ -x "$MINGW/bin/lld-link" ]; then LINES_SHOWN=3 step seh32 seh32; else echo "skip  seh32: no llvm-mingw in MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   seh32dll) if [ -f "$VC110/msvcr110.dll" ] && [ -f "$VC110/msvcp110.dll" ]; then LINES_SHOWN=4 step seh32dll seh32dll; else echo "skip  seh32dll: no msvcr110.dll and msvcp110.dll in VC110=$VC110 (the x86 files of Microsoft's Visual C++ 2012 redistributable: not ours to ship)"; fi ;;
@@ -1645,6 +1682,9 @@ for s in ${*:-$default}; do case $s in
           else LINES_SHOWN=8 step montezuma2600 montezuma2600; fi ;;
   stockfish) if [ -f "$SF_ZIP" ]; then step stockfish stockfish; else echo "skip  stockfish: no release zip at SF_ZIP=$SF_ZIP"; fi ;;
   ps5raymarch) if [ -f "$PS5_ZIP" ]; then step ps5raymarch ps5raymarch; else echo "skip  ps5raymarch: no v1.4 zip at PS5_ZIP=$PS5_ZIP (tools/build-ps5-raymarch.sh downloads it)"; fi ;;
+  postal) if [ ! -f "$POSTAL/POSTAL.INI" ]; then echo "skip  postal: no POSTAL.INI in POSTAL=$POSTAL (Steam's folder of the game, app 232770)"
+          elif [ ! -x "$MINGW/bin/i686-w64-mingw32-clang++" ]; then echo "skip  postal: no llvm-mingw (tools/setup-toolchain.sh mingw)"
+          else step postal postal; fi ;;
   daggerfall) if [ -f "$DAGGER/FALL.EXE" ]; then step daggerfall daggerfall; else echo "skip  daggerfall: no FALL.EXE in DAGGER=$DAGGER (Steam's DAGGER folder)"; fi ;;
   nd)     if [ -f "$ND/Narbacular Drop.exe" ]; then LINES_SHOWN=3 step nd nd; else echo "skip  nd: the game is not installed (ND=$ND)"; fi ;;
   ffp)    if command -v naga > /dev/null; then step ffp tests/gfx/d3d9-ffp.sh; else echo "skip  ffp: naga is not installed (tools/setup-toolchain.sh naga)"; fi ;;
@@ -1672,8 +1712,9 @@ for s in ${*:-$default}; do case $s in
   d3dx)   if [ -f "$D3DX_DLL" ]; then step d3dx d3dx; else echo "skip  d3dx: no d3dx9_35.dll in D3DX_DLL=$D3DX_DLL (Tag's installer has one)"; fi ;;
   ndgfx)  if [ -f "$ND/Narbacular Drop.exe" ]; then LINES_SHOWN=16 ND=$ND step ndgfx tests/gfx/nd.sh; else echo "skip  ndgfx: the game is not installed (ND=$ND)"; fi ;;
   ndplay) if [ -f "$ND/Narbacular Drop.exe" ]; then LINES_SHOWN=16 ND=$ND step ndplay tests/gfx/ndplay.sh; else echo "skip  ndplay: the game is not installed (ND=$ND)"; fi ;;
+  steam64) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then MINGW=$MINGW step steam64 tests/steam64.sh; else echo "skip  steam64: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   steam)  if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then LINES_SHOWN=3 MINGW=$MINGW step steam tests/steam.sh; else echo "skip  steam: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
-  vc2010) if [ -f "${VC2010:-$HOME/Downloads/vcredist_x86.exe}" ]; then step vc2010 tests/vc2010.sh; else echo "skip  vc2010: no vcredist_x86.exe of 2010 at VC2010=${VC2010:-$HOME/Downloads/vcredist_x86.exe}"; fi ;;
+  vc2010) if can vc2010 tests/vc2010.sh; then step vc2010 tests/vc2010.sh; fi ;;
   galaxy) if can galaxy tests/galaxy.sh; then LINES_SHOWN=5 step galaxy tests/galaxy.sh; fi ;;
   tag)    if [ -f "${TAG_SETUP:-$HOME/games/Tag_setup.exe}" ]; then LINES_SHOWN=10 step tag tests/gfx/tag.sh; else echo "skip  tag: no installer at TAG_SETUP=${TAG_SETUP:-$HOME/games/Tag_setup.exe}"; fi ;;
   tagplay) if [ -f out/img-tag/index.json ]; then LINES_SHOWN=4 step tagplay tests/gfx/tagplay.sh; else echo "skip  tagplay: out/img-tag is not built (the tag step builds it)"; fi ;;

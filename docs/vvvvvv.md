@@ -45,9 +45,9 @@ Gold's brought about 40 of the same at the same time, and one copy of each is ke
 `fixtures/desktop32` asks the same things in 27 lines, and the runtime answers as Wine 11.22 does, but for two answers
 that are Microsoft's documented ones. In Chrome it is also given a gamepad that comes and goes (`tests/run.sh desktop32`).
 
-Five imports have no answer: `CombineRgn`, `CreateRectRgn`, `SetLayeredWindowAttributes`, `DrawTextW`,
-`GetTextExtentPoint32A`. SDL uses them for drawing without a GPU, shaped windows and its message box. No
-run has reached one: the `play` session passes with `SW_STRICT=1`, which stops at the first.
+Three imports have no answer: `CombineRgn`, `CreateRectRgn` and `SetLayeredWindowAttributes`. SDL uses them for
+drawing without a GPU and for shaped windows. No run has reached one: the `play` session passes with `SW_STRICT=1`,
+which stops at the first.
 
 ## Against Wine
 

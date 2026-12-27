@@ -129,8 +129,8 @@ fn locate(r: &Recipe, i: &recipe::Input, yes: bool, run: &dyn Runner) -> R<PathB
     // a folder the recipe names that is not there yet: its own message, from the build (a built_by input)
     if i.folder && matches!(i.pin, Pin::BuiltBy(_)) { return Ok(beside); }
     let pin = match &i.pin { Pin::Sha256(l) => format!("sha256 {}", l.join(" or ")), Pin::BuiltBy(b) => format!("made by {b}"), Pin::Unpinned(w) => format!("any version: {w}") };
-    let steam = i.steam.as_ref().map(|s| format!("\n  it is Steam's app {}, and none of Steam's libraries on this computer has it{}: get it {}",
-        s.app, match crate::steam::libraries().len() { 0 => " (no Steam found: PISCO_STEAM names its folder)".to_string(), n => format!(" ({n} looked in: pisco steam lists them)") }, crate::steam::how_to_get(s))).unwrap_or_default();
+    let steam = i.steam.as_ref().map(|s| if let Some(o) = crate::steam::others_text(s) { format!("\n  it is Steam's app {}, but {o}. Get the recipe's {}", s.app, crate::steam::how_to_get(s)) } else { format!("\n  it is Steam's app {}, and none of Steam's libraries on this computer has it{}: get it {}",
+        s.app, match crate::steam::libraries().len() { 0 => " (no Steam found: PISCO_STEAM names its folder)".to_string(), n => format!(" ({n} looked in: pisco steam lists them)") }, crate::steam::how_to_get(s)) }).unwrap_or_default();
     Err(format!("input {id}: {file} is not beside the recipe{store}. Give it: --input {id}=<path to {file}> ({pin}{wh}){steam}",
         id = i.id, file = i.file, store = if i.folder { "" } else { ", nor in the store's inputs" }, wh = i.where_.as_ref().map(|w| format!("; where: {w}")).unwrap_or_default()))
 }
@@ -141,7 +141,7 @@ fn from_steam(i: &recipe::Input, s: &recipe::SteamRef) -> R<Option<PathBuf>> {
     if i.folder != f.path.is_dir() { return Err(format!("input {}: Steam's app {} has {} at {}: a {}, the recipe wants a {}", i.id, s.app, s.path, f.path.display(), if f.path.is_dir() { "folder" } else { "file" }, if i.folder { "folder" } else { "file" })); }
     if f.how == "installed" && !f.complete { say(&format!("warning: Steam has not finished installing or updating app {} (its StateFlags): its files may not all be there", s.app)); }
     let build = f.build.as_ref().map(|b| format!(", Steam's build {b}")).unwrap_or_default();
-    say(&format!("input: {} from Steam ({} app {}{build}): {}", i.id, if f.how == "depot" { "the downloaded depot of" } else { "installed" }, s.app, f.path.display()));
+    say(&format!("input: {} from Steam ({} app {}{build}): {} ({})", i.id, if f.how == "depot" { "the downloaded depot of" } else { "installed" }, s.app, f.path.display(), crate::steam::why(s, &f)));
     if let (Some(want), Some(has)) = (&s.manifest, &f.manifest) { if want != has { say(&format!("input: {}: Steam has manifest {has} of depot {}, the recipe was checked with {want}: another version of the game, checked as any input is", i.id, s.depot.unwrap_or(0))); } }
     Ok(Some(f.path))
 }
@@ -270,7 +270,8 @@ pub fn partial_name(p: &Path) -> PathBuf { let mut s = p.as_os_str().to_owned();
 // ---- 1. the source ----
 /// `times`: a zip step's files' modification times (seconds since 1970), by their path here; any other file has none.
 /// `dir`: the extraction's folder in the cache; `cabinets`: a cab step read a cabinet (not a zip)
-pub struct Extracted { pub cabinets: bool, pub files: BTreeMap<String, PathBuf>, pub dirs: Vec<String>, pub app_guest: String, pub added: Vec<String>, pub times: BTreeMap<PathBuf, u64>, pub dir: PathBuf }
+/// (`read`: the inputs `cab` steps read, their sha256 by their ids)
+pub struct Extracted { pub cabinets: bool, pub files: BTreeMap<String, PathBuf>, pub dirs: Vec<String>, pub app_guest: String, pub added: Vec<String>, pub times: BTreeMap<PathBuf, u64>, pub dir: PathBuf, pub read: BTreeMap<String, String> }
 fn walk(dir: &Path, rel: &str, files: &mut Vec<(String, PathBuf)>, dirs: &mut Vec<String>) -> R<()> { walk_as(dir, rel, files, dirs, false) }
 /// With `links`, a symbolic link is an entry of its own (a Linux drive's), not what it points to
 fn walk_as(dir: &Path, rel: &str, files: &mut Vec<(String, PathBuf)>, dirs: &mut Vec<String>, links: bool) -> R<()> {
@@ -461,10 +462,12 @@ fn added(r: &Recipe, with: &[(String, PathBuf)]) -> R<(Vec<(String, PathBuf)>, S
     for a in &r.source.adds {
         let var = a.from.to_ascii_uppercase().replace('-', "_");
         let file = r.inputs.iter().find(|i| i.id == a.from).map(|i| r.dir.join(&i.file)).filter(|p| p.is_dir());
-        let steam = || r.inputs.iter().find(|i| i.id == a.from).and_then(|i| i.steam.as_ref()).and_then(crate::steam::best).filter(|f| f.path.is_dir())
-            .map(|f| { say(&format!("input: {} from Steam: {}", a.from, f.path.display())); f.path });
+        let its = r.inputs.iter().find(|i| i.id == a.from).and_then(|i| i.steam.as_ref());
+        let steam = || its.and_then(|s| crate::steam::best(s).filter(|f| f.path.is_dir())
+            .map(|f| { say(&format!("input: {} from Steam: {} ({})", a.from, f.path.display(), crate::steam::why(s, &f))); f.path }));
         let dir = bound(with, &a.from).cloned().or_else(|| std::env::var_os(&var).map(PathBuf::from)).or(file).or_else(steam)
-            .ok_or(format!("input {0}: say where its folder is: pisco build --input {0}=<folder> (or the environment variable {var})", a.from))?;
+            .ok_or_else(|| format!("input {0}: say where its folder is: pisco build --input {0}=<folder> (or the environment variable {var}){1}", a.from,
+                its.and_then(|s| Some(format!("\n  it is Steam's app {}, but {}. Get the recipe's {}", s.app, crate::steam::others_text(s)?, crate::steam::how_to_get(s)))).unwrap_or_default()))?;
         check_pin(&a.pin, &folder_sha(&dir, Some(&a.files), modes(r), &a.pin)?, &format!("{} ({})", dir.display(), a.from))?;
         let to = recipe::drive_path(&a.to)?;
         let list: Vec<_> = io(std::fs::read_dir(&dir), &dir)?.filter_map(|e| e.ok()).collect();
@@ -578,9 +581,12 @@ fn extract(r: &Recipe, src: &Path, beside: &[(String, PathBuf)], sha: &str, cach
         dirs.push(join("")); for d in ds { dirs.push(join(&d)); }
         for (rel, host) in fs { files.insert(join(&rel), host); }
     }
-    let mut cabinets = false;
-    for c in &r.source.cabs { cabinets |= uncab(c, with, &mut files, &mut dirs, &dir, crate::condition::Pc::of(&r.platform))?; }
-    Ok(Extracted { cabinets, files, dirs, app_guest, added: add_key.lines().map(String::from).collect(), times, dir })
+    let (mut cabinets, mut read) = (false, BTreeMap::new());
+    for c in &r.source.cabs {
+        cabinets |= uncab(c, with, &mut files, &mut dirs, &dir, crate::condition::Pc::of(&r.platform))?;
+        if let Some(id) = &c.input { if let Some(p) = bound(with, id) { read.insert(id.clone(), crate::toolchain::sha256_file(p)?); } }
+    }
+    Ok(Extracted { cabinets, files, dirs, app_guest, added: add_key.lines().map(String::from).collect(), times, dir, read })
 }
 /// The file beside a zip's extraction that keeps its files' times
 const TIMES: &str = ".times";
@@ -1040,9 +1046,6 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
     check.done();
     if o.keep_inputs && !r.primary.folder && matches!(r.primary.pin, Pin::Sha256(_)) { keep_input(&src, &sha)?; }
     let with = cab_inputs(&r, o, run)?;
-    // the inputs `cab` steps read, by their ids: the image says which bytes they were (config's source.inputs)
-    let mut second = BTreeMap::new();
-    for id in r.source.cabs.iter().filter_map(|c| c.input.as_ref()) { if let Some(p) = bound(&with, id) { second.insert(id.clone(), crate::toolchain::sha256_file(p)?); } }
     let mut ex = extract(&r, &src, &beside, &sha, &cache, &with)?;
     if let Some(c) = &o.compare { compare(&ex, c)?; }
     // [files]: settings a setup step would write, put in the app's files (a file the installer has is replaced)
@@ -1251,7 +1254,7 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
         "imports": lifted.imports,
         "permissions": if r.network { json!({ "network": true }) } else { serde_json::Value::Null },
         "programs": if program_map.is_empty() { serde_json::Value::Null } else { json!(program_map) },
-        "source": { "sha256": sha, "extract": r.source.extract, "added": ex.added },
+        "source": made_from(&r, &sha, &ex),
         "build": { "lift": lifted.key, "lifter": t.lifter_hash, "clang": t.clang_version, "opt": r.opt, "runtime_opt": base.opt, "tools": tool_versions(&r, &ex),
         },
     });
@@ -1260,7 +1263,6 @@ pub fn build_with(root: &Path, o: &Opts, run: &dyn Runner, tools_given: Option<T
     if high_heap { config["build"]["high_heap"] = json!(true); }
     // (the library `steam`: the app the host asks the local Steam client about; said only for such an image)
     if let Some(d) = &r.cwd { config["run"]["cwd"] = json!(d); }
-    if !second.is_empty() { config["source"]["inputs"] = json!(second); }
     if let Some(a) = r.steam_app { config["run"]["steam_app"] = json!(a); }
     let cfg = lay.put_json(oci::CONFIG, &config, &[])?;
     let mut descs: Vec<_> = layers.iter().map(|b| b.descriptor()).collect();
@@ -1418,6 +1420,12 @@ fn react_native(root: &Path, r: &Recipe, base: &Base, t: &Tools, cache: &Path, o
         json!({ "hermes": hermes_id.trim_start_matches("hermes "), "clang": t.clang_version, "runtime_opt": base.opt }), start)
 }
 
+/// An image's `source`, whether its app is lifted or not: which bytes it was made from (docs/spec/image.md#the-config)
+fn made_from(r: &Recipe, sha: &str, ex: &Extracted) -> serde_json::Value {
+    let mut source = json!({ "sha256": sha, "extract": r.source.extract, "added": ex.added });
+    if !ex.read.is_empty() { source["inputs"] = json!(ex.read); }
+    source
+}
 /// The image of an app none of which is lifted (React Native's, .NET's): the base's layer, the app's files, the module
 #[allow(clippy::too_many_arguments)]
 fn unlifted_image(r: &Recipe, base: &Base, base_tree: &Tree, cache: &Path, out: &Path, game: &Tree, tree: &str, tree_files: usize, sha: &str, ex: &Extracted,
@@ -1440,7 +1448,7 @@ fn unlifted_image(r: &Recipe, base: &Base, base_tree: &Tree, cache: &Path, out: 
         "run": run,
         "guest": null, "cpu": { "features": [] }, "dll": {}, "libraries": [], "registry": [], "imports": [],
         "permissions": if r.network { json!({ "network": true }) } else { serde_json::Value::Null },
-        "source": { "sha256": sha, "extract": r.source.extract, "added": ex.added },
+        "source": made_from(r, sha, ex),
         "build": build,
     });
     let cfg = lay.put_json(oci::CONFIG, &config, &[])?;

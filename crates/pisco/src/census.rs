@@ -55,7 +55,9 @@ impl Census {
                     // a DLL a library answers for, without this function: the library still has to be chosen
                     let owner = self.provider.keys().find(|f| f.split('!').next() == Some(dll.as_str())).map(|f| self.provider[f][0].clone());
                     if let Some(o) = &owner { if o != "base" { if self.selected.contains(o) { used.insert(o.clone()); } else { needs.insert(o.clone()); } } }
-                    lines.push(format!("missing  {imp} ({}: a stub that returns 0, and SW_STRICT=1 stops if it is called)", owner.map(|o| format!("{o} answers for {dll}, not for this function")).unwrap_or(format!("nothing answers for {dll}"))));
+                    // of Steam's API a 0 can be a yes, so such a call always stops (rt/process.c)
+                    let then = if dll.starts_with("steam_api") || ["SteamAPI_", "SteamInternal_", "SteamGameServer_"].iter().any(|f| name.starts_with(f)) { "a call to it stops the run" } else { "a stub that returns 0, and SW_STRICT=1 stops if it is called" };
+                    lines.push(format!("missing  {imp} ({}: {then})", owner.map(|o| format!("{o} answers for {dll}, not for this function")).unwrap_or(format!("nothing answers for {dll}"))));
                 }
             }
         }

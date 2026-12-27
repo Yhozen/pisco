@@ -229,7 +229,11 @@ Where a builder looks, as Steam lays its files out:
   `Steam.AppBundle/Steam/Contents/MacOS/steamapps/content/` on a Mac). With `manifest` that is the version the recipe
   was checked with, which an installed app need not be.
 
-`pisco` takes an app Steam has all of, then a downloaded depot, then an app Steam is still installing (and says so).
+`pisco` takes an app Steam has all of, then a downloaded depot, then an app Steam is still installing, and says which
+folder it took and why. **An install without the recipe's depot is not taken**: when the recipe names a `depot` and the
+app's `InstalledDepots` lists others but not that one, its files are another platform's (Steam installs a game's own Linux
+or Mac build there) or another edition's. With no downloaded depot beside it, `pisco` says so and gives the console's line.
+An app that Steam still installs or updates counts as unfinished then, and one that lists no depot is taken as before.
 It says when the installed depot's manifest is not the recipe's. `PISCO_STEAM` (folders, `:` between them) names
 Steam's folders in place of those places. `pisco steam` lists the libraries it found and the apps of the recipes it
 knows that Steam has there; the local server says the same (`GET /v1/steam`, [local.md](local.md)).
@@ -243,7 +247,7 @@ A game that ends when Steam's API does not start names the library `steam` and h
 ```toml
 libraries = ["steam"]
 [dll]
-"steam_api.dll" = "builtin"
+"steam_api.dll" = "builtin"      # a 64-bit game's is "steam_api64.dll"
 ```
 
 The library asks the Steam client on the player's computer, through the host ([host.md](host.md#steam)), and passes on its
@@ -344,6 +348,16 @@ A builder reads it as Burn does (WiX's `burn/engine/section.cpp`):
 - A package the bundle does not install on the PC the base stands for is left out ([below](#a-packages-condition)).
 - A file's size must be its `File` table's. A name two of the packages left install with different bytes is an error. A
   name they do not install is an error, as one a cabinet does not hold is.
+- What a sound package does not have is an error too, in what is read of it: a chain of sectors that goes round; a
+  table's or a column's name, or the `File` key or the cabinet's name of one of the `files`, of more than 1,020 bytes; a
+  table, a `_StringPool` or the compound file's directory of more than 16 MiB, a `_StringData` or a mini stream of more
+  than 64 MiB, a mini FAT of more than 4 MiB. In one setup program: a manifest of more than 8 MiB; a package, or a
+  cabinet beside one, of more than 1 GiB; more than 1,000 packages, or 256 MiB of tables, strings and directories in all
+  of them together.
+- Each package, and each cabinet beside it, is taken out of the setup program's own cabinets by itself, and what lies
+  before it there is unpacked to get to it. More than 16 GiB unpacked in this way, in all, are an error.
+- One of the `files` that several rows install is unpacked for each row that differs, and compared. More than 100 rows
+  that install it, in all the packages together, are an error, and so are more than 4 GiB unpacked to compare.
 
 #### A package's condition
 
