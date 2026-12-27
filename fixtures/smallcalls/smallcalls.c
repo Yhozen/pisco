@@ -95,7 +95,7 @@ static void windows_(void) {
   printf("  the child's place on the screen: %ld %ld from its parent's client area, %ld x %ld\n", i2.rcWindow.left - i1.rcClient.left, i2.rcWindow.top - i1.rcClient.top, i2.rcWindow.right - i2.rcWindow.left, i2.rcWindow.bottom - i2.rcWindow.top); DestroyWindow(k1);
   int v0, v1; GetWindowInfo(p, &i2); v0 = (i2.dwStyle & WS_VISIBLE) != 0; ShowWindow(p, SW_SHOW); GetWindowInfo(p, &i2); v1 = (i2.dwStyle & WS_VISIBLE) != 0; ShowWindow(p, SW_HIDE); GetWindowInfo(p, &i2);
   printf("GetWindowInfo's WS_VISIBLE: made hidden %d, shown %d, hidden again %d; GetWindowLong's %d", v0, v1, (i2.dwStyle & WS_VISIBLE) != 0, (GetWindowLongA(p, GWL_STYLE) & WS_VISIBLE) != 0);
-  SetWindowLongA(p, GWL_STYLE, WS_POPUP | WS_VISIBLE); GetWindowInfo(p, &i2); v0 = (i2.dwStyle & WS_VISIBLE) != 0; SetWindowLongA(p, GWL_STYLE, WS_POPUP); GetWindowInfo(p, &i2);
+  SetWindowLongW(p, GWL_STYLE, WS_POPUP | WS_VISIBLE); GetWindowInfo(p, &i2); v0 = (i2.dwStyle & WS_VISIBLE) != 0; SetWindowLongW(p, GWL_STYLE, WS_POPUP); GetWindowInfo(p, &i2);
   printf("; set with SetWindowLong %d, taken away %d\n", v0, (i2.dwStyle & WS_VISIBLE) != 0);
   WINDOWINFO d = {sizeof d}; BOOL dr = GetWindowInfo(GetDesktopWindow(), &d);
   printf("GetWindowInfo of the desktop: %d, the screen's size %d, no borders %d\n", dr, d.rcWindow.left == 0 && d.rcWindow.top == 0 && d.rcWindow.right == GetSystemMetrics(SM_CXSCREEN) && d.rcWindow.bottom == GetSystemMetrics(SM_CYSCREEN) && same(&d.rcWindow, &d.rcClient), !d.cxWindowBorders && !d.cyWindowBorders);
