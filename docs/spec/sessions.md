@@ -85,6 +85,10 @@ with a movie of Rise of the Tomb Raider: about a second was missing, at other pl
 presented frames as a game does. On the host's clock nothing was missing. The cause is not known. So a recorded run's
 sound cannot be compared where such a movie plays.
 
+A step longer than a program's own piece of sound loses sound. SDL 2 on DirectSound writes 10 ms at a time, only the
+piece after the one that plays: with a step of 16.667 ms its recording is not the tune, with 8.333 ms it is
+([vvvvvv.md](../vvvvvv.md#sound)). Loudness alone does not show it.
+
 On the other platforms every sleep moves the clock at once, whichever thread sleeps, and the rule for reads holds
 for every thread.
 

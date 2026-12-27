@@ -575,6 +575,23 @@ The port has a limit no other had: the game cannot be run past the question on a
 filled from the other side. What the game and its SDL import was read off, and called by programs of ours whose
 expected lines come from Windows' and OpenGL's own documents ([shadow-warrior.md](shadow-warrior.md)).
 
+### 3.45 VVVVVV, and a tune that was only as loud as the tune (2026-12-25)
+
+An SDL 2 game ([vvvvvv.md](vvvvvv.md)) asked for 74 functions that were not there, nearly all of them SDL's,
+and then played as under Wine. Its sound was compared by loudness, as each game's before it: 0.94 correlation. A gap of
+2.4 dB made us look again, with the game's own music file beside the recording, and what we had recorded was not the
+music. On the host's clock it was, to a tenth of a dB. The virtual clock's step was longer than SDL's piece of sound.
+Loudness over a second says that something plays, not that it is right.
+
+### 3.46 LUFTRAUSERS, and a test that no key had to pass (2026-12-27)
+
+A game with GLSL shaders of its own ([luftrausers.md](luftrausers.md)) stopped at "no lifted function" when its first
+flight began: a function that ends in a `throw` has its jump table right after it, and the lifter read the table as code.
+Its hangar looked broken as well, as no key opened it. It was locked: the game opens it with the first new part, and a
+pilot of random keys won one. The test of the port passed at once, and a reviewer showed why that said little: with every
+key taken out of its session it passed too. The shots are taken by the clock, and two of the game's three files are
+written before any key. It now asks for what only the keys bring about.
+
 ## 4. Roadblocks
 
 ### Resolved

@@ -7,6 +7,7 @@
 // The line with " order " says what was there before what: it holds when the answers take their time (SW_GPU_COUNTS=40).
 // --leave: the program ends with answers still due. --frames: its 60 frames only (a test loses the device meanwhile);
 // --frames <n> <draws>: n of them, with that many draws more in each, and how long they took (a measurement).
+// --polls: asks as programs do that must not be put to sleep for it (polls(), below).
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -69,7 +70,8 @@ static void begin(ID3D11Query *q) { ID3D11DeviceContext_Begin(ctx, (ID3D11Asynch
 static void end(ID3D11Query *q) { ID3D11DeviceContext_End(ctx, (ID3D11Asynchronous *)q); }
 static void counted(ID3D11Query *q, int n) { begin(q); draw(n); end(q); }
 static HRESULT ask(ID3D11Query *q, void *v, UINT n, UINT flags) { memset(v, 0xEE, n); return ID3D11DeviceContext_GetData(ctx, (ID3D11Asynchronous *)q, v, n, flags); }
-static UINT64 wait_count(ID3D11Query *q) { UINT64 v; HRESULT hr; while ((hr = ask(q, &v, 8, 0)) == S_FALSE) Sleep(0); check(hr, "GetData"); return v; }
+static unsigned asks;   // (wait_count's)
+static UINT64 wait_count(ID3D11Query *q) { UINT64 v; HRESULT hr; while (asks++, (hr = ask(q, &v, 8, 0)) == S_FALSE) Sleep(0); check(hr, "GetData"); return v; }
 static void flush(void) { ID3D11DeviceContext_Flush(ctx); }
 // buffers of 24 bytes the program reads: copied into, there without waiting (D3D11_MAP_FLAG_DO_NOT_WAIT), their bytes
 static void copy_buffer(ID3D11Buffer *to, ID3D11Buffer *from) { ID3D11DeviceContext_CopyResource(ctx, (ID3D11Resource *)to, (ID3D11Resource *)from); }
@@ -90,6 +92,33 @@ static int holds(ID3D11Buffer *b, const float *want) {
   int r = !memcmp(m.pData, want, 24); ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)b, 0); return r;
 }
 static void present(void) { check(IDXGISwapChain_Present(swap, 0, 0), "Present"); state(); }
+
+// Asks that are no loop that only asks: the runtime puts none of them to sleep (SW_D3D11_STATS=1 says how often it
+// slept). One query used 300 times, asked once before its answer and once after a Map has waited for it; 300 queries of
+// one batch, asked once each; one ended 300 times on end, asked once each time; one asked until it is there, with 10 us of work
+// between two asks.
+static void now_and_then(ID3D11Query *q, LONGLONG gap) {
+  UINT64 v; HRESULT hr; LARGE_INTEGER a, b;
+  while ((hr = ask(q, &v, 8, 0)) == S_FALSE) { QueryPerformanceCounter(&a); do QueryPerformanceCounter(&b); while (b.QuadPart - a.QuadPart < gap); }
+  check(hr, "GetData (now and then)");
+}
+static void polls(void) {
+  static ID3D11Query *each[300]; ID3D11Query *q = make(D3D11_QUERY_OCCLUSION); ID3D11Buffer *copy; D3D11_MAPPED_SUBRESOURCE m; UINT64 v; LARGE_INTEGER hz;
+  int once = 0, there = 0, apart = 0, anew = 0; QueryPerformanceFrequency(&hz); LONGLONG gap = hz.QuadPart / 100000;
+  D3D11_BUFFER_DESC sb = {0}; sb.ByteWidth = 24; sb.Usage = D3D11_USAGE_STAGING; sb.CPUAccessFlags = D3D11_CPU_ACCESS_READ; check(ID3D11Device_CreateBuffer(dev, &sb, 0, &copy), "CreateBuffer");
+  for (int i = 0; i < 300; i++) {
+    counted(q, 1); copy_buffer(copy, vb); flush(); once += ask(q, &v, 8, 0) == S_FALSE;
+    check(ID3D11DeviceContext_Map(ctx, (ID3D11Resource *)copy, 0, D3D11_MAP_READ, 0, &m), "Map"); ID3D11DeviceContext_Unmap(ctx, (ID3D11Resource *)copy, 0);
+    there += ask(q, &v, 8, 0) == S_OK && v == 1;
+  }
+  for (int i = 0; i < 300; i++) { each[i] = make(D3D11_QUERY_OCCLUSION); counted(each[i], 1); }
+  flush(); for (int i = 0; i < 300; i++) apart += ask(each[i], &v, 8, 0) == S_FALSE;
+  now_and_then(each[299], gap);
+  for (int i = 0; i < 300; i++) { counted(q, 1); flush(); anew += ask(q, &v, 8, 0) == S_FALSE; }
+  now_and_then(q, gap);
+  for (int i = 0; i < 10; i++) { counted(q, 1); flush(); now_and_then(q, gap); }
+  printf("queries: polls: 300 answers there after a Map: %d; asked before the answer: %d, %d and %d\n", there, once, apart, anew);
+}
 
 #define MANY 40
 int main(int argc, char **argv) {
@@ -114,6 +143,7 @@ int main(int argc, char **argv) {
 
   ID3D11Query *q = make(D3D11_QUERY_OCCLUSION), *other = make(D3D11_QUERY_OCCLUSION), *event = make(D3D11_QUERY_EVENT), *time = make(D3D11_QUERY_TIMESTAMP), *disjoint = make(D3D11_QUERY_TIMESTAMP_DISJOINT);
   UINT64 v, t[2]; HRESULT hr; int right = 0, late = 0; static ID3D11Query *over[8];
+  if (argc > 1 && !strcmp(argv[1], "--polls")) { polls(); printf("queries: done\n"); fflush(stdout); return 0; }
   if (frames_only) { for (int i = 0; i < 2; i++) over[i] = make(D3D11_QUERY_OCCLUSION); goto frames; }
 
   begin(q); draw(2); flush(); draw(3); flush(); flush(); draw(1); end(q);
@@ -161,6 +191,15 @@ int main(int argc, char **argv) {
   flush(); while (ask(q, &v, 8, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_FALSE) Sleep(0);
   printf("queries: not sent, asked a million times with DONOTFLUSH: answered %d times; once sent: %llu", answered, v);
   counted(q, 7); printf("; asked without it: %llu\n", wait_count(q));
+
+  // a loop that asks for an answer until it is there, and one that asks for two in turn: the runtime puts the thread to
+  // sleep between the asks, else there are over a million of them in the 40 ms and more an answer takes in Node (some 2,600 with the sleep)
+  unsigned most = 0, turns = 0; int a = 0, b2 = 0;
+  for (int i = 0; i < 6; i++) { counted(q, 1); flush(); asks = 0; wait_count(q); if (asks > most) most = asks; }
+  printf("queries: 6 waits for one answer: %s\n", most <= 20000 ? "20000 asks each at most" : "more than 20000 asks");
+  counted(q, 1); counted(other, 2); flush();
+  while (!a || !b2) { if (!a) a = ask(q, &v, 8, 0) == S_OK; if (!b2) b2 = ask(other, &v, 8, 0) == S_OK; turns++; Sleep(0); }
+  printf("queries: two answers asked for in turn: %s\n", turns <= 20000 ? "20000 turns at most" : "more than 20000 turns");
 
   D3D11_QUERY_DESC pd = {D3D11_QUERY_OCCLUSION_PREDICATE, 0}; ID3D11Predicate *seen, *unseen; BOOL b[2];
   check(ID3D11Device_CreatePredicate(dev, &pd, &seen), "CreatePredicate"); check(ID3D11Device_CreatePredicate(dev, &pd, &unseen), "CreatePredicate");

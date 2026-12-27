@@ -46,3 +46,5 @@ _stat of "C:\crt32-a.bat" 0, errno 0, mode 100777
 _stat of "C:\crt32-a.dll" 0, errno 0, mode 100666
 a character is at most 1 byte, code page 0, _winmajor is set 1
 _CI sin 0.479425538604203 pow 1.73205080756888 atan2 0.165148677414627 fmod 0 sqrt 1.73205080756888
+behind a table: pick 10 20 -1 -1, then 7
+behind the table of one that is called: pick 10 20 -1 -1, then 9
