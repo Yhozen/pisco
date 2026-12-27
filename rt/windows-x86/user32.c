@@ -317,7 +317,7 @@ static void cursor_clamp(void) {
 // exclusive. A class's cursor is not looked at. What it is told is what the log says: whether it is drawn, and where in the
 // window (each place with SW_TRACE=2)
 static u32 cursor_now; static s32 cursor_count;   // SetCursor's last; ShowCursor's count
-static pthread_mutex_t cursor_lock = PTHREAD_MUTEX_INITIALIZER;   // those two, and what the page is told of them
+static pthread_mutex_t cursor_lock = PTHREAD_MUTEX_INITIALIZER;   // those two, ClipCursor's rectangle, and what the page is told of them
 static void cursor_tell(void) {
   pthread_mutex_lock(&cursor_lock); cursor_clamp();
   Window *w = focus_window(); s32 ox = 0, oy = 0, cw = 0, ch = 0;
@@ -364,7 +364,7 @@ static void pump_input(void) {
       static s32 motion[2];   // what one motion's raw input says: the x and the y events' together
       if (e->code == 0) cursor_x += e->value; else cursor_y += e->value;
       motion[e->code] = e->value;
-      cursor_clamp();
+      pthread_mutex_lock(&cursor_lock); cursor_clamp(); pthread_mutex_unlock(&cursor_lock);
       s32 ox, oy; client_origin(w, &ox, &oy);
       // one WM_MOUSEMOVE for the x and y of one motion: the y event's
       const InputEvent *next = input_event(input_seen + 1);
@@ -395,7 +395,7 @@ static void put_msg(u64 m, const Msg *q) { last_message_time = q->time; M32(m) =
 // Before a message of the mouse is given to the program, the window it is for is asked for its cursor (WM_SETCURSOR 0x20,
 // HTCLIENT and the message), unless the mouse is captured: a game that draws its own pointer may hide Windows' there. What
 // DefWindowProc does on Windows, set the class's cursor, is not done. (Another thread that reads the queue, which all
-// threads here share, does not ask: a window's procedure runs on the thread that made it)
+// threads here share, does not ask: on Windows a window's procedure runs on the thread that made it)
 static void ask_cursor(Cpu *c, const Msg *q) {
   Window *w = q->input && !window_of(capture_hwnd) ? window_of(q->hwnd) : 0; if (w && w->made_by == c) send(c, w, 0x20, w->hwnd, 1 | q->msg << 16);
 }
@@ -583,7 +583,7 @@ IMP(user32, BringWindowToTop) { RET(window_of(ARG(0)) != 0); }   // the page sho
 IMP(user32, AttachThreadInput) { RET(1); }
 IMP(user32, SetCapture) { u32 old = capture_hwnd; capture_hwnd = (u32)ARG(0); RET(old); }
 IMP(user32, ReleaseCapture) { capture_hwnd = 0; RET(1); }
-IMP(user32, ClipCursor) { clipped = 0; if (ARG(0)) { for (int i = 0; i < 4; i++) clip[i] = (s32)M32(ARG(0) + 4 * i); clip_mode[0] = SCREEN_W; clip_mode[1] = SCREEN_H; clipped = 1; } cursor_tell(); RET(1); }   // (RECT * or 0)
+IMP(user32, ClipCursor) { pthread_mutex_lock(&cursor_lock); clipped = 0; if (ARG(0)) { for (int i = 0; i < 4; i++) clip[i] = (s32)M32(ARG(0) + 4 * i); clip_mode[0] = SCREEN_W; clip_mode[1] = SCREEN_H; clipped = 1; } pthread_mutex_unlock(&cursor_lock); cursor_tell(); RET(1); }   // (RECT * or 0)
 IMP(user32, IsIconic) { RET(0); }
 IMP(user32, CloseWindow) { RET(window_of(ARG(0)) != 0); }   // minimizes: the page has nothing to minimize to
 IMP(user32, GetCursorPos) { pump_input(); if (rt_trace > 2) rt_log("GetCursorPos %d,%d", cursor_x, cursor_y); M32(ARG(0)) = (u32)cursor_x; M32(ARG(0) + 4) = (u32)cursor_y; RET(1); }

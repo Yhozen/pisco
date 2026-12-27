@@ -3,7 +3,7 @@
 // (tests/pointer.sh). First each call that shows, hides or places the cursor, over a window without a frame. Then a
 // window with a frame and four motions of the mouse (sessions/motion.json): one free, one into ClipCursor's corner, one with
 // which the program hides the cursor as Windows asks for it (WM_SETCURSOR), as games do that draw their own, and one with
-// the mouse captured, when Windows does not ask.
+// the mouse captured, when Windows does not ask. Last, a motion the program posts itself, and another display mode.
 // Prints what the calls answer; the runtime's log, with SW_TRACE=2, says where the pointer is drawn and when not.
 #define WIN32_LEAN_AND_MEAN
 #define COBJMACROS
@@ -62,5 +62,12 @@ int main(void) {
   }
   printf("asked for the cursor %d times, %d wrong, %d with the mouse captured; the rectangle that held it %d; then the screen's %d\n", asked, wrong, captured,
          r.left == corner.x && r.top == corner.y && r.right == corner.x + 200 && r.bottom == corner.y + 100, GetClipCursor(&r) && r.left == 0 && r.top == 0 && r.right == GetSystemMetrics(SM_CXSCREEN));
+  // a message of the mouse's that the program posts itself: not asked for either
+  ReleaseCapture(); asked = 0; PostMessageA(framed, WM_MOUSEMOVE, 0, 0); step("a motion the program posts itself");
+  // another display mode ends ClipCursor's rectangle
+  RECT hold = {corner.x, corner.y, corner.x + 200, corner.y + 100}; ClipCursor(&hold);
+  DEVMODEA mode = {0}; mode.dmSize = sizeof mode; mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT; mode.dmPelsWidth = 640; mode.dmPelsHeight = 480;
+  LONG set = ChangeDisplaySettingsA(&mode, CDS_FULLSCREEN); GetClipCursor(&r); step("another display mode");
+  printf("asked for its own motion %d times; the mode set %d; then the cursor's rectangle %ld,%ld %ldx%ld\n", asked, set == DISP_CHANGE_SUCCESSFUL, r.left, r.top, r.right - r.left, r.bottom - r.top);
   return 0;
 }

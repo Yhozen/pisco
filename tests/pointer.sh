@@ -13,7 +13,8 @@ MINGW=${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}; d=out/
 JOBS=${JOBS:-2} BASE=windows-x86 tools/build-app.sh $d/pointer.exe $d/app > $d/lift.log 2>&1 || { tail -5 $d/lift.log; echo "FAIL: pointer.exe did not build ($d/lift.log)"; exit 1; }
 SW_STRICT=1 SW_TRACE=2 SW_CLOCK=16667 SW_SESSION=fixtures/pointer/sessions/motion.json timeout 60 node web/run-node.mjs $d/app/app.wasm $d/pointer.exe > $d/out.txt 2> $d/log.txt; rc=$?
 want='before the first cursor: none 1; ShowCursor -1, then 0; the cursor at 20,30; before none: the arrow 1; before the cross: none 1
-asked for the cursor 3 times, 0 wrong, 0 with the mouse captured; the rectangle that held it 1; then the screen'\''s 1'
+asked for the cursor 3 times, 0 wrong, 0 with the mouse captured; the rectangle that held it 1; then the screen'\''s 1
+asked for its own motion 0 times; the mode set 1; then the cursor'\''s rectangle 0,0 640x480'
 [ $rc = 0 ] && [ "$(tr -d '\r' < $d/out.txt | grep -v '^pisco: ')" = "$want" ] || { echo "FAIL: exit $rc: $(grep -v '^pisco: ' $d/out.txt | tail -2 | cut -c1-300) ($d/log.txt)"; exit 1; }
 # a change is said as it is made, so before the line of the step that made it
 tr -d '\r' < $d/log.txt | grep -oE 'the pointer is (not drawn|drawn at [0-9]+,[0-9]+)|step: .*' > $d/said.txt
@@ -48,5 +49,7 @@ the pointer is drawn at 45,55
 step: the arrow again, the mouse captured
 the pointer is drawn at 46,57
 step: moved with the mouse captured, and not asked
+step: a motion the program posts itself
+step: another display mode
 LIST
-echo "the pointer is drawn where it should be, and at no other time (16 steps): SetCursor, ShowCursor, SetCursorPos, ClipCursor, a window with a frame, four motions, WM_SETCURSOR, a captured mouse"
+echo "the pointer is drawn where it should be, and at no other time ($(grep -c '^step:' $d/said.txt) steps): SetCursor, ShowCursor, SetCursorPos, ClipCursor, a window with a frame, four motions, WM_SETCURSOR, a captured mouse, a motion of the program's own, another display mode"
