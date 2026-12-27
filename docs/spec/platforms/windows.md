@@ -579,7 +579,7 @@ The library `opengl32` of `base/windows-x86` draws with the page's WebGPU. What 
 - **A depth texture** is only drawn into. It has one level and starts without pixels; a draw that reads one is said in
   the log: a shader reads black, and the fixed function draws as if the unit had no texture.
 - **Texture levels** are made by `glGenerateMipmapEXT`, and by `GL_GENERATE_MIPMAP` each time level 0 is given or changed
-  (not of a cube map).
+  (not of a cube map). Every level is made anew then, which is slow for an app that changes a large texture often.
 - **`glBegin`** with a GLSL program: each vertex has its position, colour and the coordinates of units 0 and 1. What else
   the program reads (`gl_Normal`, other units, its own attributes) is what it was at the first vertex, for every
   vertex; one that changed since is said in the log.
