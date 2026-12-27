@@ -169,14 +169,15 @@ static void list(Ctx *c, Buf *o, int from, int to) {   // a call's arguments
 static void expr(Ctx *c, Buf *o, int from, int to) {
   if (comma(c, from, to) != to) { bad(c, "the comma operator"); return; }
   // (GLSL ranks < above ==, == above &&, && above ^^, ^^ above ||. WGSL wants brackets where they meet: every side that
-  // has one gets them. It has no ^^, which is != of two bools)
+  // has one gets them. WGSL has no ^^: a ^^ b is !(a) != !(b), which it takes of bools only)
   static const char *const either[] = {"||", 0}, *const one[] = {"^^", 0}, *const and[] = {"&&", 0}, *const equal[] = {"==", "!=", 0}, *const any[] = {"||", "^^", "&&", "==", "!=", "<", ">", "<=", ">=", 0};
   int at = last_of(c, from, to, either); if (at < 0) at = last_of(c, from, to, one); if (at < 0) at = last_of(c, from, to, and);
   if (at < 0 && (at = last_of(c, from, to, equal)) >= 0 && (shape(c, from, at) != 1 || shape(c, at + 1, to) != 1)) { bad(c, "'%.*s' of other than two numbers", c->t[at].n, c->t[at].s); return; }
   if (at >= 0) {
     for (int k = 0; k < 2 && !c->bad; k++) {
       int a = k ? at + 1 : from, b = k ? to : at, wrap = last_of(c, a, b, any) >= 0; if (a >= b) { bad(c, "nothing beside '%.*s'", c->t[at].n, c->t[at].s); return; }
-      if (k && tok_is(&c->t[at], "^^")) put(o, " != "); else if (k) put(o, " %.*s ", c->t[at].n, c->t[at].s); if (wrap) put(o, "("); expr(c, o, a, b); if (wrap) put(o, ")");
+      int not = tok_is(&c->t[at], "^^"); if (k) put(o, " %.*s ", not ? 2 : c->t[at].n, not ? "!=" : c->t[at].s); if (not) put(o, "!");
+      if (wrap || not) put(o, "("); expr(c, o, a, b); if (wrap || not) put(o, ")");
     }
     return;
   }
