@@ -19,6 +19,20 @@ const ROLE = 'org.pisco.layer.role';
 export const CASE_SENSITIVE = new Set(['linux', 'ps5']);
 const utf8 = new TextDecoder();
 
+// an app's arguments written as one text (the page's ?args=): words between spaces; "two words" are one, and \" is a quote itself
+export function words(text) {
+  const out = []; let w = null, quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '\\' && text[i + 1] === '"') { w = (w ?? '') + '"'; i++; }
+    else if (c === '"') { quoted = !quoted; w ??= ''; }
+    else if (c === ' ' && !quoted) { if (w !== null) out.push(w); w = null; }
+    else w = (w ?? '') + c;
+  }
+  if (w !== null) out.push(w);
+  return out;
+}
+
 // ---- the documents ----
 // index.json -> the manifest's descriptor (the first, or the one named `ref`)
 export function manifestOf(index, ref) {
