@@ -164,7 +164,8 @@ impl Image {
         if let Some(table) = pe.import_table().map_err(|e| e.to_string())? {
             let mut descs = table.descriptors().map_err(|e| e.to_string())?;
             while let Some(d) = descs.next().map_err(|e| e.to_string())? {
-                let dll = String::from_utf8_lossy(table.name(d.name.get(LE)).map_err(|e| e.to_string())?).to_lowercase();
+                let mut dll = String::from_utf8_lossy(table.name(d.name.get(LE)).map_err(|e| e.to_string())?).to_lowercase();
+                if !dll.contains('.') { dll.push_str(".dll"); }   // as Windows' loader does
                 let first = if d.original_first_thunk.get(LE) != 0 { d.original_first_thunk.get(LE) } else { d.first_thunk.get(LE) };
                 let mut thunks = table.thunks(first).map_err(|e| e.to_string())?;
                 let mut slot = base + u64::from(d.first_thunk.get(LE));
