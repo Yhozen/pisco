@@ -107,7 +107,7 @@ static s64 narrow(u8 *to, u64 s, s64 n, s64 most) {
     else {
       if ((ch & 0xFC00) == 0xD800 && i + 1 < n && (M16(s + 2 * i + 2) & 0xFC00) == 0xDC00) ch = 0x10000 + ((ch & 0x3FF) << 10 | (M16(s + 2 * ++i) & 0x3FF));
       if (ch < 0x80) b[k++] = (u8)ch;
-      else { int more = ch < 0x800 ? 1 : ch < 0x10000 ? 2 : 3; b[k++] = (u8)(0xF00 >> more | ch >> 6 * more); while (more--) b[k++] = 0x80 | (ch >> 6 * more & 0x3F); }
+      else { int more = ch < 0x800 ? 1 : ch < 0x10000 ? 2 : 3; b[k++] = (u8)(0xFF80 >> more | ch >> 6 * more); while (more--) b[k++] = 0x80 | (ch >> 6 * more & 0x3F); }
     }
     if (len + k > most) return -1;
     memcpy(to + len, b, k); len += k;
@@ -140,9 +140,10 @@ static void format(Cpu *c, int wide) { // (buffer, format, ...): the characters 
       if (left) pad(&o, width - n, ' ');
     } else if (k == 's' || k == 'S') {
       u64 s = arg_at(c, &next, GUEST_BITS); s64 n = 0;   // (a null one is empty)
-      union { u16 w[1024]; u8 b[1024]; } text; s64 most = !s ? 0 : precision < 0 || precision > 1024 ? 1024 : precision;
+      union { u16 w[1025]; u8 b[1024]; } text; s64 most = !s ? 0 : precision < 0 || precision > 1025 ? 1025 : precision, room = 1023 - (s64)o.len;
       if (wide && !units) n = s ? widen(text.w, (const u8 *)GP(s), most) : 0; else while (n < most && (units ? M16(s + 2 * n) : M8(s + n))) n++;
-      if (!wide && units && (n = narrow(text.b, s, n, 1023 - (s64)o.len)) < 0) break;   // (what does not fit, with a zero, ends the text)
+      if (!wide && units) n = narrow(text.b, s, n, room);
+      if (wide != units && (n < 0 || n > room)) break;   // (converted text that does not fit, with a zero, is left out, and ends all of it)
       if (!left) pad(&o, width - n, ' ');
       for (s64 i = 0; i < n; i++) put(&o, wide == units ? CH(s + step * i) : wide ? text.w[i] : text.b[i]);
       if (left) pad(&o, width - n, ' ');

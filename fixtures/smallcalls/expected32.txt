@@ -42,7 +42,38 @@ wsprintfW [%08.0d] [%08.d] [%#8.0x] [%5%]: 38 "[     -42] [     -42] [    0xbeef
 wsprintfW [%+d] [% d]: 9 "[+d] [ d]"
 wsprintfW [%*d]: 4 "[*d]"
 wsprintfW of 1200 characters: 1024, 1024 written, a zero after them 1
+wsprintfW of 1200 bytes between others: 1, x
+wsprintfW of 1024 bytes: 0
+wsprintfW of 1023: 1023
+wsprintfW of 100 bytes after 1000: 1000, ends   5
 wsprintfW %p: 8 "1234ABCD"
+wsprintfA %s %d%%, %08X: 20 "score -42%, 0000BEEF"
+wsprintfA [%5d] [%-5d] [%05d] [%.3d] [%5.3d] [%-5.3d]: 45 "[   42] [42   ] [00042] [042] [  042] [042  ]"
+wsprintfA [%05d] [%5d] [%.3d] [%.0d]: 26 "[-0042] [  -42] [-042] [0]"
+wsprintfA %x %X %#x %#X %08x %#08x: 43 "beef BEEF 0xbeef 0XBEEF 0000beef 0x0000beef"
+wsprintfA %ld %lu %lx %hd %hu %hx: 27 "-7 7 abcd 9029 131071 12345"
+wsprintfA [%8.5d] [%08.5d] [%-8.5d] [%.5I64d]: 41 "[  -00042] [  -00042] [-00042  ] [-00042]"
+wsprintfA %I64d %I64u %I64x %I32d: 39 "-5000000000 10000000000 123456789abc -3"
+wsprintfA %lld: 2 "ld"
+wsprintfA %s|%ls|%hs|%S|%ws|%hS: 34 "narrow|long|short|other|wide|bytes"
+wsprintfA [%8s] [%-8s] [%.2s] [%8.2s]: 37 "[     abc] [abc     ] [ab] [      ab]"
+wsprintfA [%8S] [%-8S] [%.2S] [%8.2S]: 37 "[     abc] [abc     ] [ab] [      ab]"
+wsprintfA %s|é|%c: 12 "caf\xc3\xa9 \xe9|\xc3\xa9|\xe9"
+wsprintfA %c%c %C %hc %lc: 8 "ab b c d"
+wsprintfA [%3c] [%-3c] [%3C]: 17 "[  a] [b  ] [  c]"
+wsprintfA [%s] [%S] [%5s] [%.3s]: 16 "[] [] [     ] []"
+wsprintfA %f %e %g|%d: 7 "f e g|5"
+wsprintfA [%+d] [% d] [%*d]: 14 "[+d] [ d] [*d]"
+wsprintfA %k %z %hhd %d%: 8 "k z hd 5"
+wsprintfA %S and %ls of other letters: as WideCharToMultiByte 1
+wsprintfA of 1200 characters: 1024, 1024 written, a zero after them 1
+wsprintfA of 1200 wide characters: 0, 0 written, a zero after them 1
+wsprintfA of 1200 spaces, or so: 1024, 1024 written, a zero after them 1
+wsprintfA of 1200 wide characters between others: 1, x
+wsprintfA of 100 after 1000: 1000, ends   5
+wsprintfA of 1024 wide characters: 0
+wsprintfA of 1023: 1023
+wsprintfA %p: 8 "1234ABCD"
 CreateCursor: 1 1, one with nothing drawn 1; each its own 1
 CreateCursor 10 wide: 1, with its last pixel drawn 1
 SetCursor: the first after none 1, the second after the first 1, the blank one 1, none 1
