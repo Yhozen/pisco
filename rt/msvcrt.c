@@ -805,12 +805,21 @@ IMP(msvcrt, _open_osfhandle) {
   rt_log("_open_osfhandle: a descriptor for a file's handle is not made"); set_errno(c, 9); RET(-1);
 }
 IMP(msvcrt, _get_osfhandle) { s32 fd = (s32)ARG(0); RET(fd >= 0 && fd <= 2 ? rt_std_handle(fd) : 0xFFFFFFFFFFFFFFFFull); }
-// from 3 up, the descriptor's file (a regular file, 0x8000, of its size); 0 to 2, a character device
-IMP(msvcrt, _fstat64) {
-  VFile *f = fd_file((s32)ARG(0)); memset((void *)GP(ARG(1)), 0, 56);
-  M16(ARG(1) + 6) = f ? 0x8000 : 0x2000; if (f) { M16(ARG(1) + 8) = 1; M64(ARG(1) + 24) = vfs_size(f); }
-  RET(0);
+// _fstat64 and _fstat64i32 (descriptor, buffer): a file's descriptor, a regular file (0x8000) of its size and its time,
+// the one _stat64 gives for its name; 0 to 2 that are no file, a character device; any other, -1 and EBADF. The two
+// buffers are _stat64's and _stat64i32's (below)
+static int fstat_into(Cpu *c, s32 fd, u64 st, int i32) {
+  VFile *f = fd_file(fd);
+  if (!f && (fd < 0 || fd > 2)) { set_errno(c, 9); return -1; }   // EBADF
+  memset((void *)GP(st), 0, i32 ? 48 : 56); M16(st + 6) = f ? 0x8000 : 0x2000;
+  if (!f) return 0;
+  u64 t = (vfs_mtime(f) - 116444736000000000ull) / 10000000; M16(st + 8) = 1;
+  if (i32) { M32(st + 20) = (u32)vfs_size(f); M64(st + 24) = M64(st + 32) = M64(st + 40) = t; }
+  else { M64(st + 24) = vfs_size(f); M64(st + 32) = M64(st + 40) = M64(st + 48) = t; }
+  return 0;
 }
+IMP(msvcrt, _fstat64) { RET((s64)fstat_into(c, (s32)ARG(0), ARG(1), 0)); }
+IMP(msvcrt, _fstat64i32) { RET((s64)fstat_into(c, (s32)ARG(0), ARG(1), 1)); }
 IMP(msvcrt, _filelengthi64) { VFile *f = fd_file((s32)ARG(0)); if (!f) { set_errno(c, 9); RET64(-1); return; } RET64(vfs_size(f)); }
 // (descriptor, offset, SEEK_SET 0 / SEEK_CUR 1 / SEEK_END 2): the new position, or -1 and EBADF or EINVAL
 IMP(msvcrt, _lseeki64) {
@@ -1162,11 +1171,6 @@ IMP(msvcrt, _stat64) { RET((s64)stat_into(c, GSTR(ARG(0)), ARG(1), 0)); }
 IMP(msvcrt, _stat64i32) { RET((s64)stat_into(c, GSTR(ARG(0)), ARG(1), 1)); }
 IMP(msvcrt, _wstat64) { char *p = rt_narrow(GWSTR(ARG(0))); RET((s64)stat_into(c, p, ARG(1), 0)); free(p); }
 IMP(msvcrt, _wstat64i32) { char *p = rt_narrow(GWSTR(ARG(0))); RET((s64)stat_into(c, p, ARG(1), 1)); free(p); }
-IMP(msvcrt, _fstat64i32) { // as _fstat64, the size in 32 bits at +20
-  VFile *f = fd_file((s32)ARG(0)); memset((void *)GP(ARG(1)), 0, 48);
-  M16(ARG(1) + 6) = f ? 0x8000 : 0x2000; if (f) { M16(ARG(1) + 8) = 1; M32(ARG(1) + 20) = (u32)vfs_size(f); }
-  RET(0);
-}
 // ---- streams ----
 IMP(msvcrt, fgets) { // (buffer, size, stream): a line with its '\n', or what is left; 0 at the end
   Stream *s = FILEARG(2); s32 n = (s32)ARG(1); u64 b = ARG(0); s32 k = 0;

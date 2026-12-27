@@ -265,7 +265,8 @@
 #            renamed with its files; a folder with a file open below it, and a drive's root, stay as they are.
 #            Must print tests/vfs/expected.txt
 #   win64    the 64-bit crt64 app in Node against what it printed under Wine (fixtures/crt64/expected.txt): msvcrt.dll's
-#            printf family with its arguments in the call, more than four and doubles among them, and its qsort
+#            printf family with its arguments in the call, more than four and doubles among them, its qsort, and
+#            _fstat64 and _fstat64i32 of a file and of descriptors that are not open
 #   win64libs fixtures/win64libs, 64-bit programs (llvm-mingw) that call a library of base/windows-x64 their recipe
 #            asks for: galaxy.exe, GOG Galaxy's SDK (Galaxy64.dll) as GOG's Steam API wrapper calls it, with no client:
 #            nobody signed in, a sign-in that fails to each listener once, the unauthorized error on its thread. What
@@ -964,7 +965,7 @@ guard() { # the check's own cases, then the check on this checkout (and the comm
 win64() {
   tools/build-app.sh out/crt64/crt64.exe out/crt64/wasm > out/crt64.build.log 2>&1 || { echo "crt64: build failed (out/crt64.build.log)"; return 1; }
   SW_STRICT=1 node web/run-node.mjs out/crt64/wasm/app.wasm out/crt64/crt64.exe > out/crt64/got.txt 2>&1
-  if cmp -s out/crt64/got.txt fixtures/crt64/expected.txt; then echo "crt64: $(wc -l < fixtures/crt64/expected.txt) lines (msvcrt.dll's printf family and qsort) equal what it prints under Wine"
+  if cmp -s out/crt64/got.txt fixtures/crt64/expected.txt; then echo "crt64: $(wc -l < fixtures/crt64/expected.txt) lines (msvcrt.dll's printf family, qsort and _fstat64) equal what it prints under Wine, errno but Microsoft's"
   else echo "crt64: differs from what it prints under Wine (< ours, > Wine):"; diff -a out/crt64/got.txt fixtures/crt64/expected.txt | head -12; return 1; fi
 }
 d3dreflect() { # rt/windows-x64/dxbc_reflect.h built natively (tests/d3dreflect.c); ezEngine's cached shaders when the zip is there

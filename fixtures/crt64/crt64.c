@@ -6,6 +6,9 @@
 //   tools/oracle-wine/oracle.sh run fixtures out/crt64/crt64.exe | tr -d '\r' > fixtures/crt64/expected.txt
 // No C runtime of its own: the entry point is ours and every C function comes from msvcrt.dll (build.sh). MinGW's own
 // printf goes through vfprintf with a va_list, so an app built against its C runtime does not reach these paths.
+// Last, what _fstat64 and _fstat64i32 say of an open file, beside _stat64 and _stat64i32 of its name, and of descriptors
+// that are not open. The last line, errno after those, is not Wine's, which leaves it 0: expected.txt has EBADF (9) by
+// hand, as Microsoft's page of _fstat64 says.
 typedef unsigned long long u64; typedef long long s64; typedef unsigned int u32;
 __declspec(dllimport) int printf(const char *, ...);
 __declspec(dllimport) int sprintf(char *, const char *, ...);
@@ -15,6 +18,22 @@ __declspec(dllimport) char *__iob_func(void);   // msvcrt.dll's FILE array: stdi
 __declspec(dllimport) void qsort(void *, u64, u64, int (*)(const void *, const void *));
 __declspec(dllimport) int strcmp(const char *, const char *);
 __declspec(dllimport) __attribute__((noreturn)) void exit(int);
+typedef struct { u32 dev; unsigned short ino, mode; short nlink, uid, gid; u32 rdev; s64 size, atime, mtime, ctime; } Stat64;        // 56 bytes
+typedef struct { u32 dev; unsigned short ino, mode; short nlink, uid, gid; u32 rdev; int size; s64 atime, mtime, ctime; } Stat64i32;   // 48 bytes
+__declspec(dllimport) int *_errno(void); __declspec(dllimport) s64 _time64(s64 *);
+__declspec(dllimport) int _open(const char *, int, ...); __declspec(dllimport) int _write(int, const void *, u32);
+__declspec(dllimport) int _close(int); __declspec(dllimport) int _unlink(const char *);
+__declspec(dllimport) int _stat64(const char *, Stat64 *); __declspec(dllimport) int _fstat64(int, Stat64 *);
+__declspec(dllimport) void *GetModuleHandleA(const char *); __declspec(dllimport) void *GetProcAddress(void *, const char *);
+// _stat64i32 and _fstat64i32 are looked for: Wine's msvcrt.dll has no _fstat64i32. Where one is not there, the 48 bytes
+// are made of what the one of 56 says, which is what they are on Windows
+static int (*stat_i32)(const char *, Stat64i32 *), (*fstat_i32)(int, Stat64i32 *);
+static int shorter(int r, const Stat64 *s, Stat64i32 *d) {
+  if (!r) { d->dev = s->dev; d->mode = s->mode; d->nlink = s->nlink; d->rdev = s->rdev; d->size = (int)s->size; d->atime = s->atime; d->mtime = s->mtime; d->ctime = s->ctime; }
+  return r;
+}
+static int stat64i32(const char *name, Stat64i32 *d) { Stat64 s; return stat_i32 ? stat_i32(name, d) : shorter(_stat64(name, &s), &s, d); }
+static int fstat64i32(int fd, Stat64i32 *d) { Stat64 s; return fstat_i32 ? fstat_i32(fd, d) : shorter(_fstat64(fd, &s), &s, d); }
 
 int _fltused;   // MSVC's compilers ask for it where floating point is used; its C runtime would define it
 static volatile double one = 1.0, half = 0.5; // not folded by the compiler
@@ -69,5 +88,19 @@ void start(void) {
   { int one_item = 5, none = 9; calls = 0;
     qsort(&one_item, 1, sizeof one_item, counted); qsort(&none, 0, sizeof none, counted);
     printf("qsort of 1 and 0 items: %d %d, %u comparisons\n", one_item, none, calls); }
+  // a file of 5 bytes while it is open, and its name's answer; the bytes after each buffer stay
+  { static struct { Stat64 s; u32 after; } a, an; static struct { Stat64i32 s; u32 after; } b, bn; const char *name = "crt64.tmp";
+    a.after = an.after = b.after = bn.after = 0xA5A5A5A5;
+    void *crt = GetModuleHandleA("msvcrt.dll"); stat_i32 = (int (*)(const char *, Stat64i32 *))GetProcAddress(crt, "_stat64i32"); fstat_i32 = (int (*)(int, Stat64i32 *))GetProcAddress(crt, "_fstat64i32");
+    int fd = _open(name, 0x8302, 0600); _write(fd, "hello", 5);   // _O_RDWR | _O_CREAT | _O_TRUNC | _O_BINARY
+    int r = _fstat64(fd, &a.s), r32 = fstat64i32(fd, &b.s), n = _stat64(name, &an.s), n32 = stat64i32(name, &bn.s); s64 now = _time64(0);
+    printf("_fstat64 %d: type %x, %d links, %d bytes, written just now %d, after it %x\n", r, a.s.mode & 0xF000, a.s.nlink, (int)a.s.size, now - a.s.mtime >= 0 && now - a.s.mtime < 60, a.after);
+    printf("_fstat64i32 %d: type %x, %d links, %d bytes, written just now %d, after it %x\n", r32, b.s.mode & 0xF000, b.s.nlink, b.s.size, now - b.s.mtime >= 0 && now - b.s.mtime < 60, b.after);
+    printf("the name's times are the descriptor's: %d %d (%d %d)\n", an.s.mtime == a.s.mtime && an.s.ctime == a.s.ctime, bn.s.mtime == b.s.mtime && bn.s.ctime == b.s.ctime, n, n32);
+    _close(fd); _unlink(name);
+    int none[] = {fd, -1, 77, 100000}, e[8];
+    for (int i = 0; i < 4; i++) { *_errno() = 0; int k = _fstat64(none[i], &a.s); e[i] = *_errno(); *_errno() = 0; int k32 = fstat64i32(none[i], &b.s); e[4 + i] = *_errno();
+      printf("_fstat64 of %s: %d; _fstat64i32: %d\n", i ? i == 1 ? "-1" : i == 2 ? "77" : "100000" : "a closed one", k, k32); }
+    printf("errno after each:"); for (int i = 0; i < 8; i++) printf(" %d", e[i]); printf("\n"); }
   exit(0);   // msvcrt's exit flushes stdout
 }
