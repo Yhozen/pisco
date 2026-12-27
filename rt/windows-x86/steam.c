@@ -9,8 +9,9 @@
 //   game is told so, as Steam's DLL tells it.
 // - Everything else is as offline: ISteamUser::BLoggedOn is false and the user has no id, so a game asks for no
 //   Workshop item; achievements and statistics are not kept, and Steam's cloud holds no file: each says it failed.
-// The functions are those three games import: Shadow Warrior Classic Redux (SDK 1.62), Duke Nukem 3D: Megaton Edition (an
-// SDK of 2014) and Volgarr the Viking (one of 2015), and of the interfaces the methods they call without a network. An
+// The functions are those four games import: Shadow Warrior Classic Redux (SDK 1.62), Duke Nukem 3D: Megaton Edition (an
+// SDK of 2014), Super Hexagon (one of 2013) and Volgarr the Viking (one of 2015), and of the interfaces the methods they
+// call without a network. An
 // older DLL has a function for each interface (SteamUser()), and only that DLL knows of which version: its bytes name
 // them, so the game's own steam_api.dll, beside the exe, is read for them. It says nothing else here. Every other method
 // is a named slot that stops the run when it is called, since nothing here knows its arguments, and so does an interface

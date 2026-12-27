@@ -27,6 +27,14 @@ IMP(ws2_32, WSAStartup) { // (version, WSADATA*): 2.2
   RET(0);
 }
 IMP(ws2_32, WSACleanup) { RET(0); }
+// Winsock 1's blocking hook, called while a call waits: none waits here, so it is kept and never called. The one there
+// was at first is the DLL's own, which finds no message to give (FALSE)
+static __thread u64 blocking_hook;
+static u64 default_hook(void) { return rt_dynamic_import("ws2_32", "WSA_DefaultBlockingHook"); }
+IMP(ws2_32, WSA_DefaultBlockingHook) { RET(0); }
+IMP(ws2_32, WSASetBlockingHook) { u64 old = blocking_hook ? blocking_hook : default_hook(); blocking_hook = ARG(0); RET(old); }   // (hook): the one before
+IMP(ws2_32, WSAUnhookBlockingHook) { blocking_hook = 0; RET(0); }
+IMP(ws2_32, WSACancelBlockingCall) { wsa_error(c, 10022); RET(0xFFFFFFFFu); }   // WSAEINVAL: no call is waiting
 // iphlpapi.dll on that machine: ERROR_NO_DATA (232), as Windows says on one with no network adapter and no route; the
 // size pointer is checked first, as documented (ERROR_INVALID_PARAMETER)
 IMP(iphlpapi, GetAdaptersInfo) { RET(ARG(1) ? 232 : 87); }     // (list, &size): Prey's start asks for the adapters' addresses
@@ -296,3 +304,6 @@ ALIAS(ws2_32, "#55", getservbyname, 8);
 ALIAS(ws2_32, "#56", getservbyport, 8);
 ALIAS(ws2_32, "#115", WSAStartup, 8);
 ALIAS(ws2_32, "#116", WSACleanup, 0);
+ALIAS(ws2_32, "#109", WSASetBlockingHook, 4);
+ALIAS(ws2_32, "#110", WSAUnhookBlockingHook, 0);
+ALIAS(ws2_32, "#113", WSACancelBlockingCall, 0);

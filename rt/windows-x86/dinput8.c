@@ -104,10 +104,11 @@ static void create_device(Cpu *c, u64 guid, u64 out) {
 }
 IMP(dinput8, IDirectInput8A_CreateDevice) { create_device(c, ARG(1), ARG(2)); }
 // EnumDevices(type, callback, context, flags): there are no game controllers (DI8DEVCLASS_GAMECTRL 4, or the
-// joystick types 0x14..0x1C), so nothing is reported for them. Listing the mouse and the keyboard is not implemented.
+// joystick types 0x14..0x1C), and no device with force feedback (DIEDFL_FORCEFEEDBACK 0x100, of any type: SDL 2 asks for
+// those), so nothing is reported for them. Listing the mouse and the keyboard is not implemented.
 IMP(dinput8, IDirectInput8A_EnumDevices) {
   u32 type = (u32)ARG(1);
-  if (type == 4 || (type >= 0x14 && type <= 0x1C)) { RET(DI_OK); return; }
+  if (type == 4 || (type >= 0x14 && type <= 0x1C) || ARG(4) & 0x100) { RET(DI_OK); return; }
   com_unsure("DirectInput: EnumDevices of device type %u is not implemented: reporting no device", type); RET(DI_OK);
 }
 IMP(dinput8, IDirectInput8A_GetDeviceStatus) { RET(com_is_iid(ARG(1), GUID_SysMouse_text) || com_is_iid(ARG(1), GUID_SysKeyboard_text) ? DI_OK : S_FALSE); } // attached, or DI_NOTATTACHED

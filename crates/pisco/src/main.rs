@@ -381,7 +381,10 @@ fn steam_cmd(root: &Path, a: &Args) -> R<()> {
     for x in rep["apps"].as_array().into_iter().flatten() {
         let (name, input, app) = (x["app"].as_str().unwrap_or(""), x["input"].as_str().unwrap_or(""), x["steam"].as_u64().unwrap_or(0));
         let f = &x["found"];
-        if f.is_null() {
+        if let (true, Some(o)) = (f.is_null(), x["other"].as_object()) {
+            println!("{name:20} Steam app {app}: installed in {}, but not the depot the recipe wants (it has {}). Type `{}` in Steam's console: steam://open/console", o["path"].as_str().unwrap_or(""),
+                o["depots"].as_array().into_iter().flatten().map(|d| d.to_string()).collect::<Vec<_>>().join(", "), x["depot_line"].as_str().unwrap_or(""));
+        } else if f.is_null() {
             println!("{name:20} Steam app {app}: not in Steam's libraries here. Install it: {}{}", x["install"].as_str().unwrap_or(""),
                 x["depot_line"].as_str().map(|d| format!(" (or, where Steam does not install it, type `{d}` in Steam's console: steam://open/console)")).unwrap_or_default());
         } else {

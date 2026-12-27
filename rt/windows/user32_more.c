@@ -5,11 +5,11 @@
 
 // ---- cursors a program makes. No picture is kept: the page draws one arrow for any cursor. What is kept is whether the
 // cursor is blank (every AND bit 1, every XOR bit 0), as programs make one to hide the pointer. ----
-#define CURSORS 0x00080002u   // CreateCursor's handles: CURSORS + 4 n, n from 1. No icon has one: theirs (rt/windows-x86/user32.c) are multiples of 4
+#define CURSORS 0x00080002u   // CreateCursor's handles, and a blank one's of CreateIconIndirect's: CURSORS + 4 n, n from 1. No icon has one: theirs (rt/windows-x86/user32.c) are multiples of 4
 enum { MADE = 1, BLANK = 2, CURSOR_MOST = 0x3FFF };
 static u8 cursors[CURSOR_MOST + 1]; static pthread_mutex_t cursor_lock = PTHREAD_MUTEX_INITIALIZER;
 static u32 made_cursor(u32 h) { u32 n = (h - CURSORS) / 4; return h > CURSORS && (h & 3) == 2 && n <= CURSOR_MOST ? n : 0; }   // its place, 0 for another's handle
-// A cursor of CreateCursor's that was destroyed: a handle of nothing
+// A cursor of this table's that was destroyed: a handle of nothing
 int win32_cursor_gone(u32 cursor) {
   u32 n = made_cursor(cursor); if (!n) return 0;
   pthread_mutex_lock(&cursor_lock); int gone = !cursors[n]; pthread_mutex_unlock(&cursor_lock);
@@ -28,6 +28,7 @@ static u32 new_cursor(u8 as) { // its handle, 0 when there is no place. The plac
   pthread_mutex_unlock(&cursor_lock);
   return n ? CURSORS + 4 * n : 0;
 }
+u32 win32_cursor_blank(void) { return new_cursor(MADE | BLANK); }   // CreateIconIndirect's of a blank picture (rt/windows-x86/user32.c)
 // CopyImage's work for a cursor or an icon: a made one has a copy with a life of its own; any other is itself, as it has none
 u32 win32_cursor_copy(u32 cursor) {
   u32 n = made_cursor(cursor); if (!n) return cursor;

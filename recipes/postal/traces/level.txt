@@ -1,0 +1,7 @@
+campaign 1793
+title 2088
+home 2381
+fence 2465
+fire 2663
+paused 2802
+save 2990
