@@ -218,6 +218,10 @@ static void prints_a(void) {
     for (int w = 0; w < 3; w++) {
       memset(b, '#', sizeof b); int n = w == 2 ? wsprintfA(b, "%1100d", 5) : w ? wsprintfA(b, "%S", wide) : wsprintfA(b, "%s", big), k = 0; while (k < 1100 && b[k] && b[k] != '#') k++;
       printf("wsprintfA of 1200 %s: %d, %d written, a zero after them %d\n", w == 2 ? "spaces, or so" : w ? "wide characters" : "characters", n, k, k < 1100 && b[k] == 0); } }
+  { char b[1100]; WCHAR wide[1201]; for (int i = 0; i < 1200; i++) wide[i] = L'a'; wide[1200] = 0;
+    int n = wsprintfA(b, "x%S|y", wide); printf("wsprintfA of 1200 wide characters between others: %d, %.8s\n", n, b);
+    wide[100] = 0; n = wsprintfA(b, "%1000d%S|y", 5, wide); printf("wsprintfA of 100 after 1000: %d, ends %s\n", n, b + n - 3);
+    wide[100] = L'a'; n = wsprintfA(b, "%.1024S", wide); printf("wsprintfA of 1024 wide characters: %d\n", n); n = wsprintfA(b, "%.1023S", wide); printf("wsprintfA of 1023: %d\n", n); }
   A("%p", (void *)(INT_PTR)0x1234ABCD);
 }
 
