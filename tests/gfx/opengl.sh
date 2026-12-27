@@ -47,7 +47,7 @@ if want node; then
   else result node scene PASS "$(sed -n 's/^pisco: gpu (null back end): \(.*\); 0 of the records were inconsistent$/\1/p' $d/node.txt), all consistent"; ok=$((ok + 1)); fi
   # (DXGI's BC1, BC2 and BC3, one of them state.c's; textures.c's texture of 16x16: its image and the three copies into it)
   blocks=$(grep -c '^resource [0-9]* dim 2 format \(71\|74\|77\) ' $d/node-trace.txt)
-  copies=$(awk '$1 == "destroy" && $2 == id {id = 0} /^resource .* format 87 16x16x1 /{id = $2} /^pass /{into = id && $3 == id; p += into} /^draw /{n += into} END {print p + 0, n + 0}' $d/node-trace.txt)
+  copies=$(awk '!id && /^resource .* format 87 16x16x1 /{id = $2} /^pass /{into = id && $3 == id; p += into} /^draw /{n += into} END {print p + 0, n + 0}' $d/node-trace.txt)
   if [ "$blocks" != 9 ] || [ "$copies" != "1 4" ]; then result node trace FAIL "$blocks textures of blocks, not 9; passes and draws into the texture copied into: $copies, not 1 4: $d/node-trace.txt"
   else result node trace PASS "$blocks textures of blocks; an image and three copies in one pass"; ok=$((ok + 1)); fi
   SW_CLOCK=16667 timeout 300 node web/run-node.mjs $w $exe --mistake > $d/node-mistake.txt 2>&1; rc=$?
