@@ -486,6 +486,15 @@ void rt_clock_release(const void *key) {
   for (ClockWait *w = vc_waiters; w; w = w->next) if (w->key == key && !w->released) vc_uncount(w);
   pthread_mutex_unlock(&vc_lock);
 }
+// The thread that moves the clock may still be counted as waiting, and the move may call the app back on it (XAudio2 2.7's
+// callbacks, inside the mix): it is at work then. Its wait, released, looks again after that and counts anew. Counted on, a
+// lock the callback waits for would count it twice, and hide a thread that computes
+void rt_clock_at_work(void) {
+  if (!__atomic_load_n(&vc_armed, __ATOMIC_ACQUIRE)) return;
+  pthread_mutex_lock(&vc_lock);
+  for (ClockWait *w = vc_waiters; w; w = w->next) if (!w->released && pthread_equal(w->self, pthread_self())) vc_uncount(w);
+  pthread_mutex_unlock(&vc_lock);
+}
 void rt_clock_host_pending(int d) {
   if (!rt_clock_virtual()) return;
   pthread_mutex_lock(&vc_lock); vc_pending += d; vc_epoch++; pthread_mutex_unlock(&vc_lock);

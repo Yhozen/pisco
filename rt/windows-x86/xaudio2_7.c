@@ -74,7 +74,7 @@ struct Engine { u32 vtbl, magic, refs; int on; u32 pass_left, calls[8], calls_n;
 static Engine *engines;   // (one that was released stays in the list, some hundred bytes)
 #define lock() pthread_mutex_lock(&mixer_lock)
 #define unlock() pthread_mutex_unlock(&mixer_lock)
-Cpu *rt_this_cpu(void);   // process.c
+Cpu *rt_this_cpu(void); void rt_clock_at_work(void);   // process.c
 // a mix under way (one at a time: mixer.c), the voices destroyed during it, and whom a callback is running for
 static int mixing; static Voice *dead; static const void *calling; static const Engine *calling_for; static pthread_t caller; static pthread_cond_t called = PTHREAD_COND_INITIALIZER;
 
@@ -89,7 +89,7 @@ static void once(const char *what) {
 // (lock held, once: let go while the app's function runs, so a voice may be stopped, flushed or destroyed when this returns)
 static void app_call(Cpu *c, const Engine *e, const void *whose, u32 object, int slot, u32 arg) {
   u32 fn = M32(M32(object) + 4 * slot); if (!fn) return;
-  calling = whose; calling_for = e; caller = pthread_self(); unlock();
+  calling = whose; calling_for = e; caller = pthread_self(); unlock(); rt_clock_at_work();
   rt_guest_call(c, fn, object, arg, 0, 0);
   lock(); calling = 0; if (rt_clock_virtual()) rt_clock_release(&called); pthread_cond_broadcast(&called);
 }
