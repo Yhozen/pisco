@@ -100,8 +100,9 @@ frames a second: there the picture is drawn by the processor. On a graphics card
 `tests/run.sh luftrausers` runs the recipe's own steps, lifts and compiles the seven images with its choices, and plays
 `recipes/luftrausers/sessions/start.json` in Node, strict, on the virtual clock. It needs the installed game
 (`LUFTRAUSERS_DIR`) and Microsoft's setup program (`VC2010`), and is skipped without them. It asks that the keys have done
-their work: the title and the flight draw with more pipelines than the notices, and the save is there. The number of draws
-is another in each run (10,894 to 11,612 at `fire`), as clouds and enemies are placed at random.
+their work: the title draws with more pipelines than the notices, the save is there, and the game's log has the letters
+of its combo counter, which it loads when the plane first hits something. A session without the keys of the flight fails.
+The number of draws is another in each run (10,894 to 11,612 at `fire`), as clouds and enemies are placed at random.
 
 ## Not known
 

@@ -590,7 +590,8 @@ flight began: a function that ends in a `throw` has its jump table right after i
 Its hangar looked broken as well, as no key opened it. It was locked: the game opens it with the first new part, and a
 pilot of random keys won one. The test of the port passed at once, and a reviewer showed why that said little: with every
 key taken out of its session it passed too. The shots are taken by the clock, and two of the game's three files are
-written before any key. It now asks for what only the keys bring about.
+written before any key. The next version passed with a plane that never took off. The game's own log settled it: it says
+when the plane first hits something.
 
 ## 4. Roadblocks
 
