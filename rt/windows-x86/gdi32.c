@@ -7,7 +7,6 @@
 // (GetCharacterPlacement, then ExtTextOutW with glyph indices): docs/narbacular-drop.md says why.
 #include "win32.h"
 #include "font.h"
-#include "../windows/com.h"
 
 enum { T_DC = 1, T_BITMAP, T_FONT, T_BRUSH, T_PEN, T_PALETTE };
 typedef struct {
@@ -365,35 +364,61 @@ static u32 text_call(Cpu *c, int wide, int ext) {   // TextOutA(dc, x, y, text, 
   n = str ? glyphs_of(f, str, n, wide, wide && (options & 0x10), glyphs) : 0;
   return (u32)text_out(c, ARG(0), (s32)ARG(1), (s32)ARG(2), options, ext ? ARG(4) : 0, glyphs, n, ext ? ARG(7) : 0);
 }
-static void text_extent(Cpu *c, int wide) { // (dc, text, characters, SIZE *)
-  Gdi *f = font_of(ARG(0)); u32 glyphs[TEXT_MAX]; s32 w = 0; if (!f || !ARG(3) || (s32)ARG(2) < 0 || (!ARG(1) && ARG(2))) { RET(0); return; }
-  u32 k = glyphs_of(f, ARG(1), (u32)ARG(2), wide, 0, glyphs); for (u32 i = 0; i < k; i++) w += font_advance(&f->fs, glyphs[i]);
-  M32(ARG(3)) = (u32)w; M32(ARG(3) + 4) = (u32)f->fs.height; RET(1);
-}
-IMP(gdi32, GetTextExtentPoint32A) { text_extent(c, 0); }
-IMP(gdi32, GetTextExtentPoint32W) { text_extent(c, 1); }
-// DrawTextW(dc, text, characters or -1, RECT *, DT_*): with DT_CALCRECT (0x400) alone, the one way it was seen asked
-// (SDL 2's message box): the rectangle is made the text's size, a line ending at each line feed, and the answer is its
-// height. A line is not broken at a word (DT_WORDBREAK), an "&" is measured as a letter. Nothing is drawn: 0
-IMP(user32, DrawTextW) {
-  Gdi *f = font_of(ARG(0)); u64 str = ARG(1), r = ARG(3); s32 n = (s32)ARG(2), wide = 0, lines = 0; u32 flags = (u32)ARG(4), glyphs[TEXT_MAX];
-  static int told_measure, told_draw;   // (each told once; a strict run stops where a text would be drawn)
-  if (!(flags & 0x400)) { if (!told_draw++) com_unsure("user32: DrawTextW with flags 0x%x: a text is measured (DT_CALCRECT, 0x400), not drawn", flags); }
-  else if (flags != 0x400 && !told_measure++) rt_log("user32: DrawTextW with flags 0x%x: only DT_CALCRECT (0x400) is done", flags);
-  if (!f || !str || !r || !(flags & 0x400)) { RET(0); return; }
-  if (n < 0) for (n = 0; M16(str + 2 * n); n++) {}
-  for (s32 at = 0; at < n; lines++) {
-    s32 end = at; while (end < n && M16(str + 2 * end) != '\n') end++;
-    s32 len = end - at, w = 0; if (len && M16(str + 2 * (end - 1)) == '\r') len--;
-    u32 k = glyphs_of(f, str + 2 * at, (u32)len, 1, 0, glyphs); for (u32 i = 0; i < k; i++) w += font_advance(&f->fs, glyphs[i]);
-    if (w > wide) wide = w;
-    at = end + 1;
-  }
-  M32(r + 8) = M32(r) + (u32)wide; M32(r + 12) = M32(r + 4) + (u32)(lines * f->fs.height); RET(lines * f->fs.height);
-}
 IMP(gdi32, TextOutA) { RET(text_call(c, 0, 0)); }
 IMP(gdi32, ExtTextOutA) { RET(text_call(c, 0, 1)); }
 IMP(gdi32, ExtTextOutW) { RET(text_call(c, 1, 1)); }
+// GetTextExtentPoint32(dc, text, count, SIZE *): the text's width as its advances add up, with no kerning (as Windows'
+// and Wine's), and the font's height
+static int text_extent(Gdi *f, u64 str, u32 n, int wide, s32 *w) {
+  static u32 glyphs[TEXT_MAX]; static s32 dx[TEXT_MAX];
+  if (n > TEXT_MAX || (n && !str)) return 0;
+  n = glyphs_of(f, str, n, wide, 0, glyphs); *w = n ? font_place(&f->fs, glyphs, n, 0, dx) : 0;
+  return 1;
+}
+static u32 text_extent_call(Cpu *c, int wide) {
+  Gdi *f = font_of(ARG(0)); s32 w;
+  if (!f || !ARG(3) || !text_extent(f, ARG(1), (u32)ARG(2), wide, &w)) return 0;
+  M32(ARG(3)) = (u32)w; M32(ARG(3) + 4) = (u32)f->fs.height;
+  return 1;
+}
+IMP(gdi32, GetTextExtentPoint32A) { RET(text_extent_call(c, 0)); }
+IMP(gdi32, GetTextExtentPoint32W) { RET(text_extent_call(c, 1)); }
+// user32's DrawText(dc, text, count or -1, RECT *, flags): the lines of a text, broken where it breaks them (not at the
+// words: DT_WORDBREAK is not done), drawn from the rectangle's top (DT_CENTER 1, DT_RIGHT 2; DT_VCENTER and DT_BOTTOM
+// are not done, and a text wider than the rectangle is not cut) or, with DT_CALCRECT (0x400), only measured: the
+// rectangle's right and bottom become the text's. An & is a character (as with DT_NOPREFIX). Returns the lines'
+// height. A break at the end begins no line, and nothing to draw answers one line's height, as Wine has it
+// (fixtures/desktop32)
+IMP(user32, DrawTextW) {
+  u64 hdc = ARG(0), str = ARG(1), rect = ARG(3); u32 flags = (u32)ARG(4), n = (u32)ARG(2); Gdi *f = font_of(hdc);
+  if (!f || !str || !rect) { RET(0); return; }
+  if (!n && GWSTR(str)[0]) { RET((u32)f->fs.height); return; }
+  if (n == 0xFFFFFFFFu) {
+    for (n = 0; GWSTR(str)[n]; n++) {}
+    if (!n) {
+      if (flags & 0x400) { M32(rect + 8) = M32(rect); M32(rect + 12) = M32(rect + 4) + (flags & 0x20 ? (u32)f->fs.height : 0); }
+      RET((u32)f->fs.height); return;
+    }
+  }
+  s32 left = (s32)M32(rect), top = (s32)M32(rect + 4), right = (s32)M32(rect + 8), y = top, widest = 0;
+  for (u32 at = 0;; ) {
+    u32 end = at, next; s32 w;
+    while (end < n && ((flags & 0x20) || (GWSTR(str)[end] != '\n' && GWSTR(str)[end] != '\r'))) end++;   // DT_SINGLELINE 0x20
+    if (!text_extent(f, str + 2 * at, end - at, 1, &w)) { RET(0); return; }
+    if (w > widest) widest = w;
+    if (!(flags & 0x400) && end > at) {
+      static u32 glyphs[TEXT_MAX]; u32 k = glyphs_of(f, str + 2 * at, end - at, 1, 0, glyphs);
+      text_out(c, hdc, flags & 2 ? right - w : flags & 1 ? left + (right - left - w) / 2 : left, y, 0, 0, glyphs, k, 0);
+    }
+    y += f->fs.height;
+    if (end >= n) break;
+    next = end + 1; if (GWSTR(str)[end] == '\r' && next < n && GWSTR(str)[next] == '\n') next++;
+    if (next >= n) break;
+    at = next;
+  }
+  if (flags & 0x400) { M32(rect + 8) = (u32)(left + widest); M32(rect + 12) = (u32)y; }
+  RET((u32)(y - top));
+}
 // GetCharacterPlacement(dc, text, count, widest extent, GCP_RESULTS *, flags), as Wine does it without
 // GCP_REORDER: the text in order, the face's glyphs, each glyph's advance (adjusted by the kerning pair it starts
 // with GCP_USEKERNING, 8), the caret positions. GCP_RESULTS: size, output string, order, advances, caret

@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Super Hexagon (2012, Terry Cavanagh; SDL2, and FNA3D on Direct3D 11), the 32-bit Windows version of 2022 that Steam
+# ships, with the game in the person's own Steam library. The game asks Steam at its start whether it may run, and the
+# runtime passes the question to the Steam client on the same computer (docs/research/steam.md#a-game-that-asks-steam).
+# What is known of it: docs/super-hexagon.md
+schema = 1
+name = "super-hexagon"
+from = "base/windows-x86:1"
+libraries = ["d3d11", "dsound", "steam"]
+
+[about]
+display_name = "Super Hexagon"
+version = "2022-05-30"
+revision = 1
+
+[[input]]
+id = "game"
+kind = "folder"
+file = "Super Hexagon"
+# (its steam_api.dll is not run: the runtime reads from it which versions of Steam's interfaces the game was built for)
+files = ["SuperHexagon.exe", "SDL2.dll", "steam_api.dll", "data/"]
+sha256 = "099777368be6af926d429111b490f87cc158cf286682d3466d7c6b2df78a0aa5"
+where = "Super Hexagon on Steam: the folder Steam installs, steamapps/common/Super Hexagon (Windows)"
+# Steam's app and its Windows depot (221642 is the Mac's, 221643 Linux's), with the public manifest on 2026-12-27:
+# api.steamcmd.net. That our copy is this manifest's is told from its size: the whole folder, 40 files, has the
+# 22,708,311 bytes that list gives for the depot
+steam = { app = 221640, depot = 221641, manifest = "3466647956312300491" }
+
+# Microsoft's C and C++ runtimes, which Steam installs apart from the game: lifted with it
+[[input]]
+id = "vc2015"
+file = "VC_redist.x86.exe"
+sha256 = "0c09f2611660441084ce0df425c51c11e147e6447963c3690f97e0b25c55ed64"
+size = 13953392
+url = "https://download.visualstudio.microsoft.com/download/pr/ced55bd0-7b56-4221-832d-ba87f2f40e8c/0C09F2611660441084CE0DF425C51C11E147E6447963C3690F97E0B25C55ED64/VC_redist.x86.exe"
+where = "Microsoft's Visual C++ 2015 to 2022 redistributable, x86"
+
+# Microsoft's HLSL compiler, a part of Windows: FNA3D compiles the game's shaders with it at run time. Lifted with the
+# game. Microsoft has no download of its own for it that a builder can take apart, so it has no url
+[[input]]
+id = "hlsl"
+kind = "folder"
+file = "hlsl"
+files = ["d3dcompiler_47.dll"]
+unpinned = "any 32-bit version of a DLL of Windows"
+where = "a folder with the 32-bit d3dcompiler_47.dll of a Windows PC, from C:\\Windows\\SysWOW64"
+
+[[extract]]
+kind = "folder"
+input = "game"
+app = 'C:\Program Files\Super Hexagon'
+
+[[extract]]
+kind = "copy"
+input = "hlsl"
+to = 'C:\Program Files\Super Hexagon'
+
+[[extract]]
+kind = "cab"
+input = "vc2015"
+files = ["msvcp140.dll", "vcruntime140.dll"]
+to = 'C:\WINDOWS\system32'
+
+[run]
+exe = 'C:\Program Files\Super Hexagon\SuperHexagon.exe'
+display = "1280x720"
+
+[dll]
+"steam_api.dll" = "builtin"
+
+[code]
+load = ["d3dcompiler_47.dll"]
+
+[hints.pisco]
+split = 16
