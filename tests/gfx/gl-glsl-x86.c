@@ -80,7 +80,7 @@ static const struct { const char *text; int line; } refused[] = {
   {"void f() {}\nvoid main() {\n  f().x;\n}", 3}, {"float f(float);\nfloat g(float x) { return f(x); }\nfloat f(float x) { return g(x); }\nvoid main() { g(1.0); }", 4}, {"float f();\nfloat g = f();\nvoid main() {}", 3},
   {"// a line that ends in a return alone\rvoid main() {\r  nothing;\r}", 3}, {"void main() {\n  {\n", 3}, {"void main() {\n  texture2D(1.0, vec2(1));\n}", 2},
   {"/* lines that end in\ra return alone */ void main() {\r  nothing;\r}", 3}, {"void f() {}\nvoid main() {\n  f()[0];\n}", 3}, {"void main() {\n  gl_FragColor = vec4(3.4028236e38);\n}", 2},
-  {"varying vec2 uv;\nvoid main() {\n  ivec2 i = ivec2(uv) / ivec2(1, 0);\n}", 3}, {"void main() {\n  vec2 v = vec2(1.0) / vec2(0.0);\n}", 2}, {"void main() {\n  for (;;) { for (;;) break; }\n}", 2},
+  {"varying vec2 uv;\nvoid main() {\n  ivec2 i = ivec2(uv) / ivec2(1, 0);\n}", 3}, {"void main() {\n  vec2 v = vec2(1.0) / vec2(0.0);\n}", 2}, {"uniform mat3 m;\nvoid main() {\n  mat3 n = m / 0;\n}", 3}, {"void main() {\n  for (;;) { for (;;) break; }\n}", 2},
   {"varying vec2 uv;\nvoid main() {\n  float s = uv.x; for (;;) { while (s < 2.0) { s += 1.0; break; } }\n}", 3}, {"varying vec2 uv;\nvoid main() {\n  for (;;) { if (uv.x > 0.5) break; for (;;) {} }\n}", 3},
   {"float g(float x);\nint g(float x) { return 1; }\nvoid main() {}", 2}, {"void g(float x);\nvoid g(out float x) { x = 1.0; }\nvoid main() {}", 2},
 };

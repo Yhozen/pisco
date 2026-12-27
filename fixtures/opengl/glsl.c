@@ -165,12 +165,12 @@ void glsl(int mistake) {
   sprintf(line, "opengl: levels made %06x, the first %06x %06x\n", px(8, 8), px(20, 4), px(20, 12)); out(line);
 
   // made: GL_GENERATE_MIPMAP does the same when level 0 is given, 60; when it is changed, 30; and when the window is
-  // copied into it, 40 (a corner of the square above)
+  // copied into it, 60 (where the square above goes from 40 to 80)
   static const unsigned char darker[12] = {0x20, 0x20, 0x20, 0x20, 0x20, 0x20, 0x40, 0x40, 0x40, 0x40, 0x40, 0x40}; GLuint makes; GLint made = 0;
   glGenTextures(1, &makes); glBindTexture(GL_TEXTURE_2D, makes); glTexParameteri(GL_TEXTURE_2D, 0x8191, 1); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_NEAREST); glGetTexParameteriv(GL_TEXTURE_2D, 0x8191, &made);
   glPixelStorei(GL_UNPACK_ALIGNMENT, 1); glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 2, 2, 0, GL_RGB, GL_UNSIGNED_BYTE, gray); quad(40, 8, 41, 9);
   glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 2, 2, GL_RGB, GL_UNSIGNED_BYTE, darker); glPixelStorei(GL_UNPACK_ALIGNMENT, 4); quad(48, 8, 49, 9);
-  glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 18, 2, 2, 2, 0); quad(56, 8, 57, 9);
+  glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 18, 7, 2, 2, 0); quad(56, 8, 57, 9);
   sprintf(line, "opengl: made by the parameter %06x %06x %06x, asked %d, errors %04x\n", px(40, 8), px(48, 8), px(56, 8), (int)made, glGetError()); out(line);
 
   // fixed: 0.2 of unit 0, 0.4 of unit 4 and the colour's blue 99; then 0.2 and the attribute's 0.2, and the current 0.8

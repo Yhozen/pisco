@@ -401,7 +401,7 @@ static E binary(C *c, const char *op, E a, E b) {
   if (op[0] == '/' && a.t.kind == GLSL_INT && b.known && !b.value) { fail(c, "divided by 0"); return none(); }
   int equal = !strcmp(op, "==") || !strcmp(op, "!="), order = !strcmp(op, "<") || !strcmp(op, ">") || !strcmp(op, "<=") || !strcmp(op, ">=");
   if (a.t.kind != b.t.kind) { a = to_float(c, a); b = to_float(c, b); }
-  if (op[0] == '/' && b.constant && (a.constant || b.t.kind == GLSL_INT) && has_zero(b.s)) { fail(c, "%s divided by 0", a.constant ? "a constant" : "an int"); return none(); }   // (no value in WGSL)
+  if (op[0] == '/' && b.constant && (a.constant || b.t.kind == GLSL_INT || matrix(a.t)) && has_zero(b.s)) { fail(c, "%s divided by 0", a.constant ? "a constant" : matrix(a.t) ? "a matrix" : "an int"); return none(); }   // (no value in WGSL)
   if (a.t.kind != b.t.kind || (a.t.kind == GLSL_BOOL && !equal)) { fail(c, "'%s' of a %s and a %s", op, glsl_name(c, a.t), glsl_name(c, b.t)); return none(); }
   if (equal || order) {
     if (!same(a.t, b.t) || matrix(a.t) || (order && !scalar(a.t))) { fail(c, "'%s' of a %s and a %s", op, glsl_name(c, a.t), glsl_name(c, b.t)); return none(); }
