@@ -71,6 +71,14 @@ IMP(dinput8, DirectInput8Create) {
   DirectInput *d = (DirectInput *)GP(com_new("dinput8", &IDirectInput8A_interface, sizeof(DirectInput)));
   d->refs = 1; d->as = wide ? WIDE : 0; M32(out) = (u32)(uptr)d; RET(DI_OK);
 }
+// CLSID_DirectInput8 or not, for CoCreateInstance (ole32.c): the same object, which the app then initialises (SDL 2)
+u32 rt_dinput8_class(u64 clsid, u64 iid, u64 out) {
+  if (!com_is_iid(clsid, "25e609e4-b259-11cf-bfc7-444553540000")) return 0x80040154u;   // REGDB_E_CLASSNOTREG
+  int wide = com_is_iid(iid, IID_IDirectInput8W_text);
+  if (!wide && !com_is_iid(iid, IID_IDirectInput8A_text) && !com_is_iid(iid, IID_IUnknown_text)) return E_NOINTERFACE;
+  DirectInput *d = (DirectInput *)GP(com_new("dinput8", &IDirectInput8A_interface, sizeof(DirectInput)));
+  d->refs = 1; d->as = wide ? WIDE : 0; M32(out) = (u32)(uptr)d; return DI_OK;
+}
 #define DI ((DirectInput *)GP(ARG(0)))
 IMP(dinput8, IDirectInput8A_QueryInterface) {
   if (!ARG(2)) { RET(E_POINTER); return; }
@@ -92,10 +100,11 @@ static void create_device(Cpu *c, u64 guid, u64 out) {
 }
 IMP(dinput8, IDirectInput8A_CreateDevice) { create_device(c, ARG(1), ARG(2)); }
 // EnumDevices(type, callback, context, flags): there are no game controllers (DI8DEVCLASS_GAMECTRL 4, or the
-// joystick types 0x14..0x1C), so nothing is reported for them. Listing the mouse and the keyboard is not implemented.
+// joystick types 0x14..0x1C), and no device with force feedback (DIEDFL_FORCEFEEDBACK 0x100, of any type: SDL 2 asks for
+// those), so nothing is reported for them. Listing the mouse and the keyboard is not implemented.
 IMP(dinput8, IDirectInput8A_EnumDevices) {
   u32 type = (u32)ARG(1);
-  if (type == 4 || (type >= 0x14 && type <= 0x1C)) { RET(DI_OK); return; }
+  if (type == 4 || (type >= 0x14 && type <= 0x1C) || ARG(4) & 0x100) { RET(DI_OK); return; }
   com_unsure("DirectInput: EnumDevices of device type %u is not implemented: reporting no device", type); RET(DI_OK);
 }
 IMP(dinput8, IDirectInput8A_GetDeviceStatus) { RET(com_is_iid(ARG(1), GUID_SysMouse_text) || com_is_iid(ARG(1), GUID_SysKeyboard_text) ? DI_OK : S_FALSE); } // attached, or DI_NOTATTACHED

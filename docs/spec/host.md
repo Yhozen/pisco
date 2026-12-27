@@ -42,8 +42,8 @@ keeps no other from its files.
 
 ## Steam
 
-A game made for Steam asks Steam's API at its start whether it may run, and ends when it may not. An older one may first
-ask whether Steam has to start it again (`SteamAPI_RestartAppIfNecessary`): that is a question too. `steam_app` passes
+A game made for Steam asks Steam's API at its start whether it may run, and ends when it may not. Some first ask
+whether Steam has to start them again (`SteamAPI_RestartAppIfNecessary`): that is a question too. `steam_app` passes
 that question to the one who can answer it: the Steam client running on the same computer. A host:
 
 - asks about the app the image's config names (`run.steam_app`, [image.md](image.md#the-config)), never one the app or its
@@ -56,6 +56,9 @@ that question to the one who can answer it: the Steam client running on the same
 - asks only on the player's own computer. A page of a web site has nobody to ask, and answers 0; so does a run from a
   folder, which has no config;
 - says in its log what the answer was, and nothing of the account.
+
+On the Windows bases a function of Steam's API that the runtime does not answer stops the run, with or without `SW_STRICT`: a stub's 0 can be a yes
+(`SteamAPI_InitFlat`: Steam started; `BeginAuthSession`: the ticket is valid).
 
 A host that knows no Steam answers 0. `pisco run`'s hosts start `pisco-steam` ([web/steam-node.mjs](../../web/steam-node.mjs));
 `pisco open`'s page asks the local server, which starts it ([local.md](local.md#steams-answer)). A host tells the app
@@ -80,7 +83,7 @@ what Steam said, so `pisco` runs and serves such an image with the hosts and pag
 | `fault` | `void host_fault(u32 kind, u64 addr)` | core | the module stops: a fault of this kind (a table rt/rt.h has) at this address |
 | `frame_dump` | `void host_frame_dump(u32 pixels, u32 width, u32 height, u32 frame)` | atari-2600, atari-800xl, dos, ps5, react-native | a presented frame, for SW_DUMP_RAW |
 | `gpu_open` | `void host_gpu_open(uptr ring)` | core | the GPU back end starts reading this ring (rt/d3d12_cmd.h) |
-| `input_open` | `void host_input_open(uptr block)` | dotnet, gdk, ps5 | the host writes the first gamepad and the keys held into this block of 32 words: 0 a sequence, odd while the host writes, 1 the number of keys, 2..17 the keys (virtual key \| scan code << 8), 18 gamepad connected, 19 its buttons (GameInputGamepadButtons), 20..25 floats (left trigger, right trigger, left x, left y, right x, right y) |
+| `input_open` | `void host_input_open(uptr block)` | dotnet, core, ps5 | the host writes the first gamepad and the keys held into this block of 32 words: 0 a sequence, odd while the host writes, 1 the number of keys, 2..17 the keys (virtual key \| scan code << 8), 18 gamepad connected, 19 its buttons (GameInputGamepadButtons), 20..25 floats (left trigger, right trigger, left x, left y, right x, right y) |
 | `link` | `s32 host_link(const char *name, u32 len, char *buf, u32 cap)` | linux-x64 | A Linux drive has symbolic links and executable bits (docs/spec/image.md#files): the target of the link at a name (its length; -1: not a link), and whether the file at a name is executable (1, 0; -1: the host does not know) |
 | `list` | `u32 host_list(const char *name, u32 len, char *buf, u32 cap)` | linux-x64, core | "name\n" lines, directories end in '/' |
 | `log` | `void host_log(const char *text, u32 len)` | core | a line for the host's log |
@@ -98,7 +101,7 @@ what Steam said, so `pisco` runs and serves such an image with the hosts and pag
 | `proc_wait` | `s32 host_proc_wait(s32 pid, u32 nohang, u32 *code)` | linux-x64 | the child that ended (0: none yet with nohang; -ECHILD) |
 | `read_file` | `u32 host_read_file(const char *name, u32 name_len, u64 offset, u64 len, u64 dst)` | core | from the app's folder |
 | `stat` | `s64 host_stat(const char *name, u32 len)` | linux-x64, react-native, core | size, -1 missing, -2 directory |
-| `steam_app` | `u32 host_steam_app(void)` | windows-x86 | the image's Steam app when the Steam client on this computer accepts it, else 0 ([Steam](#steam)) |
+| `steam_app` | `u32 host_steam_app(void)` | windows-x64, windows-x86 | the image's Steam app when the Steam client on this computer accepts it, else 0 ([Steam](#steam)) |
 | `store_info` | `s64 host_store_info(u32 index, char *name, u32 cap)` | core | size of stored file `index` and its path, -1 after the last |
 | `store_read` | `void host_store_read(u32 index, void *dst)` | core | the bytes of stored file `index` |
 | `store_read_at` | `u32 host_store_read_at(u32 index, u64 offset, u32 len, void *dst)` | core | `len` bytes of stored file `index` from `offset`; how many there were |
@@ -364,7 +367,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_SMC` | debug | a DOS app: the code objects compared with what was loaded, to find code the program writes over (rt/dos) |
 | `SW_SPIRV_CAPTURE` | debug | vkCreateShaderModule logs each SPIR-V module once (pisco's warm-up uses it) |
 | `SW_STATE` | run | Node: the app's state file, an AgentFS database (web/state-node.mjs): what the app writes is kept there, in `/saves/<app>/` |
-| `SW_STRICT` | run | stop at the first call the runtime does not answer, instead of going on |
+| `SW_STRICT` | run | stop at the first call the runtime does not answer, instead of going on (one to Steam's API always stops) |
 | `SW_TRACE` | debug | trace system calls |
 | `SW_TRACE_DLL` | debug | trace the calls into these DLLs |
 | `SW_TTY` | run | a Linux app: the standard streams are a terminal (`1`, or `<columns>x<rows>`) |

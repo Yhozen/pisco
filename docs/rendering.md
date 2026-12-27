@@ -48,6 +48,12 @@ between the app's and removes none:
 | a write of the app's pixels into a target drawn larger | the host | only with `scale`, only when the app writes one (`UpdateSurface`, `ColorFill`) |
 | a target drawn larger averaged down | the host | only with `scale`, only when the app reads one back (`GetRenderTargetData`, `glReadPixels`) |
 
+Direct3D 10 to 12 have a back end of their own (`web/gpu/backend.js`). It opens a pass when the targets change, and here it does
+add passes: a draw whose vertex shader chooses the target's layer takes a pass a layer, or, for depth alone (a cube of
+shadows), one pass over a strip of all layers and a copy into each. When it does which, and what each costs, is in
+[the spec](spec/shaders.md#a-layer-of-the-target). The pipelines for the strip are made in the background and no draw waits
+for them.
+
 ## Render scale
 
 A front end marks a resource `GPU_RESOURCE_SCALABLE` when the host may make it larger than it is told

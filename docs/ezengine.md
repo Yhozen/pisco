@@ -1074,7 +1074,7 @@ answered. They are answered now, without building either image (each takes the m
   app reads the base's and the recipe's `[registry]` too; an `HKEY` is pointer-sized there. A key's subkeys are
   the keys of the values below it.
 - **XInput** (`ezGameEngine.dll`), `rt/windows-x64/xinput.c`: `XInputGetState` reads controller 0 from the host's
-  first gamepad, the block GameInput reads (`rt/gdk/gameinput.c` opens it once for both), as XInput's buttons,
+  first gamepad, the block GameInput reads (`rt/pad.c` opens it once for all), as XInput's buttons,
   triggers and sticks; without a gamepad, or for controllers 1 to 3, `ERROR_DEVICE_NOT_CONNECTED`.
   `XInputSetState` accepts a vibration and plays nothing. Nothing loads XInput by name, so it has no module handle.
 - **The CRT**: `_open`, `_wopen` and `_close` (zlib's `gzopen`), with descriptors from 3 up that `_read`, `_write`,
@@ -1442,7 +1442,8 @@ Waits with a time-out end on the clock's time, on any thread; WASAPI's event is 
 Every thread that waits or blocks is counted; when all of them are, the clock moves to the earliest wake time, so a
 frame thread that waits for a sleeping thread (a join at exit, an event another thread sets after a sleep) goes on.
 A thread that only spins (64 `Sleep(0)` or reads since the clock last moved) counts as waiting. If the frame thread
-waits and nothing changes for a second of the host's time, the clock moves on anyway, and the log says so.
+waits and nothing changes for a second of the host's time, the clock moves on anyway, and the log says so
+(not to the end of a wait of an hour or more: [sessions.md](spec/sessions.md#time)).
 
 `fixtures/clockthreads` (`tests/run.sh clockthreads`) has the three kinds of thread: one calls `Sleep(10)` in a loop,
 one waits 500 ms on an event nobody sets, sleeps 250 ms and signals the main thread, one spins on `Sleep(0)`, while

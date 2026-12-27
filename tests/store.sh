@@ -439,7 +439,17 @@ export PISCO_STEAM=$S/root
 out=$($P build recipes/daggerfall --files-only --out $K/df 2>&1) || bad "daggerfall from Steam's library: $out"
 echo "$out" | grep -q "input: folder from Steam (installed app 1812390, Steam's build 8808522): $dag" || bad "daggerfall: not found in Steam's second library, or not said: $out"
 echo "$out" | grep -q "Steam has manifest 1 of depot 1812391, the recipe was checked with" || bad "daggerfall: another manifest than the recipe's, not said: $out"
-mv $S/lib2/steamapps/appmanifest_1812390.acf $S/
+echo "$out" | grep -q "$dag (Steam has all of it installed)" || bad "daggerfall: why the installed folder was taken is not said: $out"
+# an install without the recipe's depot (a game's Linux build): the downloaded depot is taken, and with none its line is given
+cp $S/lib2/steamapps/appmanifest_1812390.acf $S/
+sed -i.bak 's/"1812391" {/"1812399" {/' $S/lib2/steamapps/appmanifest_1812390.acf; rm $S/lib2/steamapps/appmanifest_1812390.acf.bak
+out=$($P build recipes/daggerfall --files-only --out $K/df 2>&1) || bad "daggerfall, another platform's installed, the depot downloaded: $out"
+echo "$out" | grep -q "the downloaded depot of app 1812390): .*depot_1812391/DF/DAGGER (the one installed in .* has depot 1812399, not 1812391" || bad "daggerfall: not the downloaded depot beside another platform's install, or not said why: $out"
+mv $S/root/ubuntu12_32 $S/
+out=$($P build recipes/daggerfall --files-only --out $K/df 2>&1) && bad "daggerfall built from another platform's install"
+echo "$out" | grep -q "has depot 1812399, not 1812391" && echo "$out" | grep -q "console.*download_depot 1812390 1812391" && ! echo "$out" | grep -q "steam://install" || bad "only another platform's install: not said, or not how to get the right one: $out"
+$P steam > $K/steam.txt 2>&1; grep -q "^daggerfall .*but not the depot the recipe wants (it has 1812399). Type .download_depot 1812390 1812391" $K/steam.txt || bad "pisco steam does not say that only another platform's is there: $(cat $K/steam.txt)"
+mv $S/ubuntu12_32 $S/root/; rm $S/lib2/steamapps/appmanifest_1812390.acf
 out=$($P build recipes/daggerfall --files-only --out $K/df 2>&1) || bad "daggerfall from a downloaded depot: $out"
 echo "$out" | grep -q "the downloaded depot of app 1812390" || bad "daggerfall: the depot download_depot made not found: $out"
 rm -rf $S/root/ubuntu12_32
@@ -449,7 +459,7 @@ mv $S/appmanifest_1812390.acf $S/lib2/steamapps/
 ( export PISCO_HOME=$K/steam-home PISCO_CATALOGUE=$K/cat/index.json; cd $K
   $kitpisco steam --json > $K/steam.json 2> $K/steam.err || echo "FAIL: pisco steam with no checkout: $(cat $K/steam.err)"
   node -e 'const j = JSON.parse(require("fs").readFileSync(process.argv[1])), a = j.apps.find((x) => x.app === "daggerfall");
-    if (j.libraries.length !== 2 || !a || a.found?.how !== "installed" || a.found.same_manifest !== false) { console.log("FAIL: pisco steam from the catalogue: " + JSON.stringify(j)); }' $K/steam.json
+    if (j.libraries.length !== 2 || !a || a.found?.how !== "installed" || a.found.same_manifest !== false || a.other !== null) { console.log("FAIL: pisco steam from the catalogue: " + JSON.stringify(j)); }' $K/steam.json
 ) > $K/fails.txt 2>&1; [ -s $K/fails.txt ] && { cat $K/fails.txt; fail=1; }
 unset PISCO_STEAM
 [ $fail = 0 ] && rm -rf $K
