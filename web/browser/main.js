@@ -49,7 +49,7 @@ import { startBackend } from '../gpu/backend.js';
 import { startCapture } from '../gpu/capture.js';
 import { openDevice } from './gpu-device.js';
 import { statsLine } from '../gpu/pipelines.js';
-import { readImage, httpSource, opfsSource, fileUrl, Drive, driveName, rootedApp, words } from '../image.mjs';
+import { readImage, httpSource, opfsSource, fileUrl, Drive, driveName, rootedApp, words, asText } from '../image.mjs';
 import { createKernel } from '../kernel.mjs';
 import { memoryImport, appMemory, checkMemory } from '../memory64.mjs';
 import { fetchAhead } from './ahead.js';
@@ -536,7 +536,7 @@ addEventListener('message', (e) => {
   const m = e.data;
   if (e.source !== window.parent || e.origin !== location.origin || !m || m.player === undefined) return;
   if (!(m.player >= 1 && m.player <= PLAYER)) { console.log(`player: a message of version ${m.player}; this player speaks ${PLAYER}`); return; }
-  const args = m.args === undefined ? undefined : Array.isArray(m.args) ? m.args.join(' ') : String(m.args);
+  const args = m.args === undefined ? undefined : Array.isArray(m.args) ? asText(m.args) : String(m.args);
   if (m.type === 'args') nextArgs = args;
   else if (m.type === 'start') { if (args !== undefined) nextArgs = args; start(); }
   else if (m.type === 'stop') again(false, nextArgs ?? undefined);

@@ -19,19 +19,22 @@ const ROLE = 'org.pisco.layer.role';
 export const CASE_SENSITIVE = new Set(['linux', 'ps5']);
 const utf8 = new TextDecoder();
 
-// an app's arguments written as one text (the page's ?args=): words between spaces; "two words" are one, and \" is a quote itself
+// an app's arguments written as one text (the page's ?args=): words between spaces; "two words" are one, and \" is a quote itself.
+// Backslashes before a quote count as Windows programs count them: two are one, and the quote is a quote's end or start
 export function words(text) {
   const out = []; let w = null, quoted = false;
   for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (c === '\\' && text[i + 1] === '"') { w = (w ?? '') + '"'; i++; }
-    else if (c === '"') { quoted = !quoted; w ??= ''; }
-    else if (c === ' ' && !quoted) { if (w !== null) out.push(w); w = null; }
-    else w = (w ?? '') + c;
+    let n = 0; while (text[i + n] === '\\') n++;
+    if (n && text[i + n] === '"') { w = (w ?? '') + '\\'.repeat(n >> 1) + (n & 1 ? '"' : ''); i += n - 1 + (n & 1); }
+    else if (text[i] === '"') { quoted = !quoted; w ??= ''; }
+    else if (text[i] === ' ' && !quoted) { if (w !== null) out.push(w); w = null; }
+    else w = (w ?? '') + text[i];
   }
   if (w !== null) out.push(w);
   return out;
 }
+// ... and a list of them as that text
+export const asText = (list) => list.map((a) => { const t = String(a).replace(/(\\*)"/g, '$1$1\\"'); return t === '' || t.includes(' ') ? `"${t.replace(/\\+$/, '$&$&')}"` : t; }).join(' ');
 
 // ---- the documents ----
 // index.json -> the manifest's descriptor (the first, or the one named `ref`)

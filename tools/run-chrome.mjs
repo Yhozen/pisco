@@ -49,7 +49,7 @@
 //   the workers' synchronous requests, which then fail with a NetworkError); CHROME_LOG=1 Chrome's own log on stderr
 import { spawn } from 'node:child_process'; import path from 'node:path'; import fs from 'node:fs'; import os from 'node:os';
 import { sessionEnv, sessionSteps } from '../web/session.mjs';
-import { isImageDir, isWindowsExe, rootedApp } from '../web/image.mjs';
+import { isImageDir, isWindowsExe, rootedApp, asText } from '../web/image.mjs';
 import { captureFolder } from '../web/gpu/capture-node.mjs';
 import { leave } from '../web/leave.mjs';
 const given = process.env.URL, argv = process.argv.slice(2), image = !given && (await isImageDir(argv[0])) ? path.resolve(argv[0]) : null;
@@ -260,7 +260,7 @@ ws.onopen = async () => {
     setTimeout(() => { for (const sid of workers) ws.send(JSON.stringify({ id: ++id, sessionId: sid, method: 'Profiler.start' })); console.log(`profiling ${workers.length} workers`); }, from * 1000);
     setTimeout(() => { workers.forEach((sid, n) => { profiled.set(++id, n); ws.send(JSON.stringify({ id, sessionId: sid, method: 'Profiler.stop' })); }); }, to * 1000);
   }
-  url = given || replayDir && `http://127.0.0.1:${port}/browser/replay.html?cap=/files/0/${settings.map(([k, v]) => `&${k}=${encodeURIComponent(v)}`).join('')}${process.env.PAGE ? '&' + process.env.PAGE : ''}` || `http://127.0.0.1:${port}/${tree ? `play/${version}/` : 'browser/index.html'}?${tree ? `app=${encodeURIComponent(app)}&autostart=1` : image ? 'image=/files/0/' : `wasm=/files/0/${path.basename(wasm)}&exe=/files/1/${below ? `${encodeURIComponent(below.split('/').map(encodeURIComponent).join('/'))}&root=/files/1/` : path.basename(exe)}`}&args=${encodeURIComponent(args.join(' '))}${process.env.SW_TRACE ? `&trace=${process.env.SW_TRACE}` : ''}${capture ? '&capture=1' : ''}${settings.map(([k, v]) => `&${k}=${encodeURIComponent(v)}`).join('')}${process.env.PAGE ? '&' + process.env.PAGE : ''}`;
+  url = given || replayDir && `http://127.0.0.1:${port}/browser/replay.html?cap=/files/0/${settings.map(([k, v]) => `&${k}=${encodeURIComponent(v)}`).join('')}${process.env.PAGE ? '&' + process.env.PAGE : ''}` || `http://127.0.0.1:${port}/${tree ? `play/${version}/` : 'browser/index.html'}?${tree ? `app=${encodeURIComponent(app)}&autostart=1` : image ? 'image=/files/0/' : `wasm=/files/0/${path.basename(wasm)}&exe=/files/1/${below ? `${encodeURIComponent(below.split('/').map(encodeURIComponent).join('/'))}&root=/files/1/` : path.basename(exe)}`}&args=${encodeURIComponent(asText(args))}${process.env.SW_TRACE ? `&trace=${process.env.SW_TRACE}` : ''}${capture ? '&capture=1' : ''}${settings.map(([k, v]) => `&${k}=${encodeURIComponent(v)}`).join('')}${process.env.PAGE ? '&' + process.env.PAGE : ''}`;
   navigate();
   if (process.env.TRACE) {
     const [at, len] = (process.env.TRACE_AT || '30,10').split(',').map(Number);
