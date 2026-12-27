@@ -49,10 +49,16 @@ static void cursors(void) {
   SetLastError(7777); r = DestroyCursor(LoadCursorA(0, (LPCSTR)IDC_ARROW)); e = GetLastError(); printf("DestroyCursor of the system's arrow: %lld, error %lu\n", r, e);
   { HCURSOR k = CreateCursor(me, 0, 0, 32, 32, and, xor); int d = DestroyIcon(k) != 0, again = DestroyCursor(k) != 0; printf("DestroyIcon of a made cursor: %d, DestroyCursor after it: %d\n", d, again); }
   // the pointer stays as it is while the cursor that is set is destroyed (seen in the runtime's log: tests/smallcalls.sh)
-  SetCursor(b); SetCursor(blank); DestroyCursor(blank); SetCursorPos(100, 100); SetCursor(0);
+  SetCursor(b); SetCursor(blank); DestroyCursor(blank); SetCursorPos(100, 100);
+  SetLastError(7777); r = SetCursor(blank) != 0; e = GetLastError(); SetCursorPos(101, 100); printf("SetCursor of a destroyed one: %lld, error %lu\n", r, e);
+  SetCursor(0); SetCursor(b); SetLastError(7777); r = SetCursor(blank) != 0; e = GetLastError(); printf("  while another is set: %lld, error %lu, and that one stays %d\n", r, e, SetCursor(0) == b);
 #ifndef _WIN64
   { HCURSOR k = CreateCursor(me, 0, 0, 32, 32, and, xor); HBITMAP mask = CreateBitmap(32, 64, 1, 1, NULL); ICONINFO icon = {TRUE, 0, 0, mask, NULL}; int bad = 0;
     for (int i = 0; i < 33000; i++) { HICON o = CreateIconIndirect(&icon); if (!o || !DestroyIcon(o)) bad++; }
+    HCURSOR o = CreateCursor(me, 0, 0, 32, 32, and, none), p = CopyImage(o, IMAGE_CURSOR, 0, 0, 0), q = CopyImage(o, IMAGE_CURSOR, 0, 0, LR_COPYRETURNORG), d = CopyImage(p, IMAGE_CURSOR, 0, 0, LR_COPYDELETEORG);
+    printf("CopyImage of a made cursor: another handle %d, itself when that will do %d, in its place %d\n", p && p != o, q == o, d && d != p);
+    printf("  destroyed: the copy that was replaced %d, its copy %d, the first %d\n", DestroyCursor(p) != 0, DestroyCursor(d) != 0, DestroyCursor(o) != 0);
+    SetLastError(7777); r = CopyImage(o, IMAGE_CURSOR, 0, 0, 0) != 0; e = GetLastError(); printf("CopyImage of a destroyed cursor: %lld, error %lu\n", r, e);
     printf("33000 icons, made and destroyed in turn: %d failed; a cursor made before them is there still %d\n", bad, DestroyCursor(k) != 0); DeleteObject(mask); }
 #endif
   DestroyCursor(b);

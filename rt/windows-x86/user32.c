@@ -871,7 +871,7 @@ IMP(user32, EnumDisplayDevicesA) {
   RET(1);
 }
 // (cursor): the cursor before. Its shape is not drawn: the page shows its own pointer, or none under Pointer Lock
-IMP(user32, SetCursor) { static u32 cursor; u32 old = cursor; cursor = (u32)ARG(0); RET(old); }
+IMP(user32, SetCursor) { static u32 cursor; u32 old = cursor; if (win32_cursor_gone((u32)ARG(0))) { SET_LAST_ERROR(1402); RET(0); return; } cursor = (u32)ARG(0); RET(old); }   // (one that was destroyed is refused)
 IMP(user32, MessageBeep) { RET(1); }   // no sound is made for it
 // the same in UTF-16 (DISPLAY_DEVICEW: 840 bytes, the name at 4, the description at 68, the flags at 324, the id at 328)
 IMP(user32, EnumDisplayDevicesW) {

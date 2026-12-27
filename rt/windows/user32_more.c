@@ -9,10 +9,30 @@
 enum { MADE = 1, BLANK = 2, CURSOR_MOST = 0x3FFF };
 static u8 cursors[CURSOR_MOST + 1]; static pthread_mutex_t cursor_lock = PTHREAD_MUTEX_INITIALIZER;
 static u32 made_cursor(u32 h) { u32 n = (h - CURSORS) / 4; return h > CURSORS && (h & 3) == 2 && n <= CURSOR_MOST ? n : 0; }   // its place, 0 for another's handle
+// A cursor of CreateCursor's that was destroyed: a handle of nothing
+int win32_cursor_gone(u32 cursor) {
+  u32 n = made_cursor(cursor); if (!n) return 0;
+  pthread_mutex_lock(&cursor_lock); int gone = !cursors[n]; pthread_mutex_unlock(&cursor_lock);
+  return gone;
+}
 int win32_cursor_shows(u32 cursor) {
   u32 n = made_cursor(cursor); if (!n) return cursor != 0;
   pthread_mutex_lock(&cursor_lock); int blank = cursors[n] == (MADE | BLANK); pthread_mutex_unlock(&cursor_lock);
   return !blank;
+}
+static u32 new_cursor(u8 as) { // its handle, 0 when there is no place. The places are taken in turn, so that a destroyed handle is not at once another's
+  static u32 last; u32 n = 0;
+  pthread_mutex_lock(&cursor_lock);
+  for (u32 i = 0; i < CURSOR_MOST && !n; i++) { last = last % CURSOR_MOST + 1; if (!cursors[last]) n = last; }
+  if (n) cursors[n] = as;
+  pthread_mutex_unlock(&cursor_lock);
+  return n ? CURSORS + 4 * n : 0;
+}
+// CopyImage's work for a cursor or an icon: a made one has a copy with a life of its own; any other is itself, as it has none
+u32 win32_cursor_copy(u32 cursor) {
+  u32 n = made_cursor(cursor); if (!n) return cursor;
+  pthread_mutex_lock(&cursor_lock); u8 as = cursors[n]; pthread_mutex_unlock(&cursor_lock);
+  return as ? new_cursor(as) : 0;
 }
 // (instance, hot spot x, y, width, height, AND mask, XOR mask): a bit a pixel, the first the highest; a line takes whole 16 bits
 IMP(user32, CreateCursor) {
@@ -23,14 +43,10 @@ IMP(user32, CreateCursor) {
     u64 at = (u64)y * line + (u64)(x >> 3); int bit = 7 - (x & 7);
     if (!(M8(and + at) >> bit & 1) || (M8(xor + at) >> bit & 1)) blank = 0;
   }
-  static u32 last; u32 n = 0;   // the places are taken in turn, so that a destroyed handle is not at once another's
-  pthread_mutex_lock(&cursor_lock);
-  for (u32 i = 0; i < CURSOR_MOST && !n; i++) { last = last % CURSOR_MOST + 1; if (!cursors[last]) n = last; }
-  if (n) cursors[n] = blank ? MADE | BLANK : MADE;
-  pthread_mutex_unlock(&cursor_lock);
-  if (!n) { SET_LAST_ERROR(1158); RET(0); return; }   // ERROR_NO_MORE_USER_HANDLES
-  if (rt_trace) rt_log("CreateCursor %dx%d: 0x%x%s", w, h, CURSORS + 4 * n, blank ? ", blank" : "");
-  RET(CURSORS + 4 * n);
+  u32 made = new_cursor(blank ? MADE | BLANK : MADE);
+  if (!made) { SET_LAST_ERROR(1158); RET(0); return; }   // ERROR_NO_MORE_USER_HANDLES
+  if (rt_trace) rt_log("CreateCursor %dx%d: 0x%x%s", w, h, made, blank ? ", blank" : "");
+  RET(made);
 }
 // A made one once; LoadCursor's are shared and stay. The pointer on the page stays as it is until the next SetCursor
 IMP(user32, DestroyCursor) {
