@@ -23,6 +23,7 @@ typedef struct Window {
   int visible, alive, has_frame, disabled;
   int needs_paint;         // its client area has not been painted since it was shown: WM_PAINT is due until someone validates it
   int wide;                // made by CreateWindowExW (IsWindowUnicode)
+  Cpu *made_by;            // the thread that made it, which its procedure runs on
   int full, back_frame; s32 back_x, back_y, back_w, back_h;   // full screen (rt_window_fullscreen): what to put back
   int holds_mode; s32 back_sw, back_sh;   // the display's mode is the one set for this window (only while `full`): the mode to put back
   char title[128]; WndClass *cls;
@@ -47,7 +48,10 @@ static WndClass *class_named(u64 name, int wide) {
 }
 static WndClass *class_of(u64 name) { return class_named(name, 0); }
 static void show(Cpu *c, Window *w, int visible);
+static void cursor_tell(void);
 static u64 send(Cpu *c, Window *w, u32 msg, u64 wp, u64 lp) { return w->proc ? rt_guest_call(c, w->proc, w->hwnd, msg, wp, lp) : 0; }
+static Window *focus_window(void);
+static void client_origin(const Window *w, s32 *x, s32 *y);
 static void client_size(const Window *w, s32 *cw, s32 *ch) {
   *cw = w->w - (w->has_frame ? 2 * FRAME : 0); *ch = w->h - (w->has_frame ? 2 * FRAME + CAPTION : 0);
   if (*cw < 0) *cw = 0; if (*ch < 0) *ch = 0;
@@ -103,8 +107,8 @@ static void create_window(Cpu *c, int wide) {
   WndClass *k = class_named(ARG(1), wide);
   if (!k || window_count == 16) { if (rt_trace && !k) { char b[64]; const char *n = text_arg(ARG(1), wide, b, sizeof b); rt_log("CreateWindowEx: no class \"%s\" (0x%x)", n ? n : "", (u32)ARG(1)); } SET_LAST_ERROR(1407); RET(0); return; } // ERROR_CANNOT_FIND_WND_CLASS
   Window *w = &windows[window_count]; memset(w, 0, sizeof *w);
-  w->hwnd = 0x00010060u + 4 * window_count++; w->alive = 1; w->cls = k; w->proc = k->proc; w->instance = (u32)ARG(10); w->wide = wide;
-  w->exstyle = (u32)ARG(0); w->style = (u32)ARG(3); w->parent = (u32)ARG(8);
+  w->hwnd = 0x00010060u + 4 * window_count++; w->alive = 1; w->cls = k; w->proc = k->proc; w->instance = (u32)ARG(10); w->wide = wide; w->made_by = c;
+  w->exstyle = (u32)ARG(0); w->style = (u32)ARG(3) & ~0x10000000u; w->parent = (u32)ARG(8);   // (WS_VISIBLE comes when it is shown, below)
   if (w->style & 0x40000000) w->id = (u32)ARG(9);       // WS_CHILD: the menu argument is the child's id
   w->has_frame = (w->style & 0x00C00000) == 0x00C00000; // WS_CAPTION
   { char b[128]; const char *t = text_arg(ARG(2), wide, b, sizeof b); if (t) strncpy(w->title, t, sizeof w->title - 1); }
@@ -117,15 +121,15 @@ static void create_window(Cpu *c, int wide) {
   M32(mm + 8) = SCREEN_W; M32(mm + 12) = SCREEN_H; M32(mm + 24) = 112; M32(mm + 28) = 27; M32(mm + 32) = SCREEN_W; M32(mm + 36) = SCREEN_H;
   // CREATESTRUCTA: lpCreateParams, hInstance, hMenu, hwndParent, cy, cx, y, x, style, lpszName, lpszClass, dwExStyle
   M32(cs) = (u32)ARG(11); M32(cs + 4) = w->instance; M32(cs + 8) = (u32)ARG(9); M32(cs + 12) = w->parent; M32(cs + 16) = (u32)cy; M32(cs + 20) = (u32)cx;
-  M32(cs + 24) = (u32)y; M32(cs + 28) = (u32)x; M32(cs + 32) = w->style; M32(cs + 36) = (u32)ARG(2); M32(cs + 40) = (u32)ARG(1); M32(cs + 44) = w->exstyle;
+  M32(cs + 24) = (u32)y; M32(cs + 28) = (u32)x; M32(cs + 32) = (u32)ARG(3); M32(cs + 36) = (u32)ARG(2); M32(cs + 40) = (u32)ARG(1); M32(cs + 44) = w->exstyle;
   put_rect(rc, x, y, x + cx, y + cy);
   send(c, w, WM_GETMINMAXINFO, 0, mm);
   if (!send(c, w, WM_NCCREATE, 0, cs)) { w->alive = 0; free((void *)GP(mm)); RET(0); return; }
   send(c, w, WM_NCCALCSIZE, 0, rc);
   if ((s32)send(c, w, WM_CREATE, 0, cs) == -1) { w->alive = 0; free((void *)GP(mm)); RET(0); return; }
   free((void *)GP(mm));
-  if (rt_trace) rt_log("window 0x%x \"%s\" class %s %dx%d style 0x%x", w->hwnd, w->title, k->name, cx, cy, w->style);
-  if (w->style & 0x10000000) show(c, w, 1); // WS_VISIBLE: shown as ShowWindow shows it, activated, with the focus
+  if (rt_trace) rt_log("window 0x%x \"%s\" class %s %dx%d style 0x%x", w->hwnd, w->title, k->name, cx, cy, (u32)ARG(3));
+  if ((u32)ARG(3) & 0x10000000) show(c, w, 1); // WS_VISIBLE: shown as ShowWindow shows it, activated, with the focus
   RET(w->hwnd);
 }
 IMP(user32, CreateWindowExA) { create_window(c, 0); }
@@ -139,7 +143,7 @@ static void destroy(Cpu *c, Window *w) {
   if (!w->alive) return;
   send(c, w, WM_DESTROY, 0, 0); send(c, w, WM_NCDESTROY, 0, 0);
   if (w->holds_mode) { SCREEN_W = w->back_sw; SCREEN_H = w->back_sh; if (rt_trace) rt_log("display mode %dx%d (window 0x%x destroyed in full screen)", SCREEN_W, SCREEN_H, w->hwnd); }
-  w->full = w->holds_mode = 0; w->alive = 0;
+  w->full = w->holds_mode = 0; w->alive = 0; cursor_tell();
 }
 // What a window procedure passes on. WM_NCCREATE must answer TRUE for the window to be created; WM_CLOSE destroys.
 IMP(user32, DefWindowProcA) {
@@ -159,6 +163,24 @@ IMP(user32, GetClientRect) {
   if (!w && (u32)ARG(0) != DESKTOP_HWND) { SET_LAST_ERROR(1400); RET(0); return; } // ERROR_INVALID_WINDOW_HANDLE
   if (w) client_size(w, &cw, &ch);
   put_rect(ARG(1), 0, 0, cw, ch); RET(1);
+}
+// WINDOWINFO (60 bytes; its size, +0, is the caller's and stays): the window's rectangle (+4), its client area on the
+// screen (+20), style (+36), extended style (+40), whether it is active (+44), the frame's width and height (+48, +52), its
+// class's atom (+56), the Windows it was made for (+58)
+IMP(user32, GetWindowInfo) {
+  u64 p = ARG(1); Window *w = window_of(ARG(0)), *front = focus_window(); s32 x, y, cw, ch;
+  if (!w && (u32)ARG(0) != DESKTOP_HWND) { SET_LAST_ERROR(1400); RET(0); return; }
+  if (!p) { SET_LAST_ERROR(87); RET(0); return; }
+  if (M32(p) != 60) SET_LAST_ERROR(87);   // (and it is filled all the same)
+  memset((void *)GP(p + 4), 0, 56); M16(p + 58) = 0x0501;
+  if (!w) { put_rect(p + 4, 0, 0, SCREEN_W, SCREEN_H); put_rect(p + 20, 0, 0, SCREEN_W, SCREEN_H); M32(p + 36) = 0x96000000u; RET(1); return; }   // the desktop: WS_POPUP, WS_VISIBLE, WS_CLIPSIBLINGS, WS_CLIPCHILDREN
+  for (int i = 0; front && front->style & 0x40000000 && i < 16; i++) front = window_of(front->parent);   // the active window is the one above a child (WS_CHILD) with the focus
+  client_origin(w, &x, &y); client_size(w, &cw, &ch);
+  s32 px = 0, py = 0;   // a child's place is kept within its parent's client area
+  Window *up = w; for (int i = 0; i < 16 && up->style & 0x40000000 && (up = window_of(up->parent)); i++) { s32 ux, uy; client_origin(up, &ux, &uy); px += ux; py += uy; }
+  put_rect(p + 4, px + w->x, py + w->y, px + w->x + w->w, py + w->y + w->h); put_rect(p + 20, px + x, py + y, px + x + cw, py + y + ch);
+  M32(p + 36) = w->style; M32(p + 40) = w->exstyle; M32(p + 44) = front == w;
+  M32(p + 48) = M32(p + 52) = w->has_frame ? FRAME : 0; M16(p + 56) = (u16)w->cls->atom; RET(1);
 }
 IMP(user32, GetWindowRect) {
   Window *w = window_of(ARG(0));
@@ -182,7 +204,7 @@ static void moved_or_sized(Cpu *c, Window *w, s32 x, s32 y, s32 cx, s32 cy, u32 
   s32 cw, ch; client_size(w, &cw, &ch);
   if (sized) send(c, w, WM_SIZE, 0, (u32)(cw & 0xFFFF) | (u32)(ch & 0xFFFF) << 16);
   if (moved) send(c, w, WM_MOVE, 0, (u32)((w->x + (w->has_frame ? FRAME : 0)) & 0xFFFF) | (u32)((w->y + (w->has_frame ? FRAME + CAPTION : 0)) & 0xFFFF) << 16);
-  free((void *)GP(wp));
+  free((void *)GP(wp)); cursor_tell();
 }
 // ---- for DXGI's swap chains (rt/windows/dxgi_swapchain.c): a window's client area, the display's mode, full screen ----
 void rt_window_size(u64 hwnd, u32 *w, u32 *h) { s32 cw = SCREEN_W, ch = SCREEN_H; Window *x = window_of(hwnd); if (x) client_size(x, &cw, &ch); *w = (u32)cw; *h = (u32)ch; }
@@ -231,15 +253,17 @@ void rt_window_fullscreen_mode(u64 hwnd, int on, u32 w, u32 h) {
   if (rt_trace) rt_log("display mode %dx%d (%s, window 0x%x still in full screen)", SCREEN_W, SCREEN_H, on ? "a full-screen device again" : "its full-screen device released", x->hwnd);
 }
 static void show(Cpu *c, Window *w, int visible) {
-  if (w->visible == visible) return;
+  u32 bit = visible ? 0x10000000u : 0;   // WS_VISIBLE: SetWindowLong may have set the style without it, or with it
+  if (w->visible == visible) { w->style = (w->style & ~0x10000000u) | bit; return; }
   send(c, w, WM_SHOWWINDOW, (u64)visible, 0);
-  w->visible = visible; w->needs_paint = visible;
+  w->visible = visible; w->style = (w->style & ~0x10000000u) | bit; w->needs_paint = visible;
   if (visible) { // it becomes the active window with the keyboard focus
     focus_hwnd = w->hwnd;
     send(c, w, WM_ACTIVATEAPP, 1, 0); send(c, w, WM_NCACTIVATE, 1, 0); send(c, w, WM_ACTIVATE, 1, 0); send(c, w, WM_SETFOCUS, 0, 0);
     s32 cw, ch; client_size(w, &cw, &ch);
     send(c, w, WM_SIZE, 0, (u32)(cw & 0xFFFF) | (u32)(ch & 0xFFFF) << 16);
   }
+  cursor_tell();
 }
 IMP(user32, SetWindowPos) {
   Window *w = window_of(ARG(0)); u32 flags = (u32)ARG(6);
@@ -269,19 +293,21 @@ IMP(user32, PostQuitMessage) { quit_posted = 1; quit_code = (u32)ARG(0); }
 static int wanted(Cpu *c, u32 msg) { u32 lo = (u32)ARG(2), hi = (u32)ARG(3); return (!lo && !hi) || (msg >= lo && msg <= hi); }
 
 // Posted messages: input, WM_CHAR from TranslateMessage, timers. MSG: hwnd, message, wParam, lParam, time, pt.x, pt.y
-typedef struct { u32 hwnd, msg, wp, lp, time; s32 x, y; } Msg;
+typedef struct { u32 hwnd, msg, wp, lp, time; s32 x, y; int input; } Msg;   // input: the mouse's, not a program's own
 enum { QUEUE = 256 };
 static Msg queue[QUEUE]; static unsigned q_head, q_tail;   // q_head: the next to take
 static pthread_mutex_t q_lock = PTHREAD_MUTEX_INITIALIZER;
 static s32 cursor_x = 512, cursor_y = 384;                 // the cursor, in screen coordinates
-static int post(u32 hwnd, u32 msg, u32 wp, u32 lp) {   // whether the queue had room
+static int queue_message(u32 hwnd, u32 msg, u32 wp, u32 lp, int input) {   // whether the queue had room
   if (rt_trace > 2) rt_log("post 0x%x to 0x%x: 0x%x 0x%x", msg, hwnd, wp, lp);
   pthread_mutex_lock(&q_lock);
   int room = q_tail - q_head < QUEUE;
-  if (room) queue[q_tail++ % QUEUE] = (Msg){hwnd, msg, wp, lp, (u32)(rt_uptime_us() / 1000), cursor_x, cursor_y};   // full: Windows drops input too when a queue is not read
+  if (room) queue[q_tail++ % QUEUE] = (Msg){hwnd, msg, wp, lp, (u32)(rt_uptime_us() / 1000), cursor_x, cursor_y, input};   // full: Windows drops input too when a queue is not read
   pthread_mutex_unlock(&q_lock);
   return room;
 }
+static int post(u32 hwnd, u32 msg, u32 wp, u32 lp) { return queue_message(hwnd, msg, wp, lp, 0); }
+static void post_mouse(u32 hwnd, u32 msg, u32 wp, u32 lp) { queue_message(hwnd, msg, wp, lp, 1); }
 // a message posted from elsewhere in the runtime (winmm's MM_WOM_DONE); a window of 0 is the thread's queue, which is this one
 void rt_window_post(u64 hwnd, u32 msg, u64 wp, u64 lp) { post((u32)hwnd, msg, (u32)wp, (u32)lp); }
 int win32_post(u32 hwnd, u32 msg, u32 wp, u32 lp) { return post(hwnd, msg, wp, lp); }   // whether there was room for it
@@ -293,6 +319,36 @@ static Window *focus_window(void) {
 static void client_origin(const Window *w, s32 *x, s32 *y) { *x = w->x + (w->has_frame ? FRAME : 0); *y = w->y + (w->has_frame ? FRAME + CAPTION : 0); }
 // the virtual key a message carries: the generic one for the shifts, controls and alts, as Windows sends
 static u32 message_vk(u32 scan) { u32 vk = input_vk_of_scan(scan); return vk == 0xA0 || vk == 0xA1 ? 0x10 : vk == 0xA2 || vk == 0xA3 ? 0x11 : vk == 0xA4 || vk == 0xA5 ? 0x12 : vk; }
+// ClipCursor's rectangle, in screen coordinates, which the cursor does not leave; else the screen's
+// (ClipCursor's ends when the display's mode changes, as on Windows)
+static s32 clip[4], clip_mode[2]; static int clipped;
+void win32_clip_rect(s32 r[4]) {
+  s32 all[4] = {0, 0, SCREEN_W, SCREEN_H}; memcpy(r, all, sizeof all); if (!clipped || clip_mode[0] != SCREEN_W || clip_mode[1] != SCREEN_H) return;
+  for (int i = 0; i < 4; i++) { s32 most = i & 1 ? SCREEN_H : SCREEN_W; r[i] = clip[i] < 0 ? 0 : clip[i] > most ? most : clip[i]; }
+  for (int i = 0; i < 2; i++) if (r[i + 2] <= r[i]) { if (r[i] >= all[i + 2]) r[i] = all[i + 2] - 1; r[i + 2] = r[i] + 1; }   // (an empty one holds it in one place)
+}
+static void cursor_clamp(void) {
+  if (clip_mode[0] != SCREEN_W || clip_mode[1] != SCREEN_H) clipped = 0;
+  s32 r[4]; win32_clip_rect(r);
+  if (cursor_x < r[0]) cursor_x = r[0]; if (cursor_x >= r[2]) cursor_x = r[2] - 1;
+  if (cursor_y < r[1]) cursor_y = r[1]; if (cursor_y >= r[3]) cursor_y = r[3] - 1;
+}
+// The pointer the page draws (rt/input.c's input_pointer), as in rt/windows-x64/desktop.c: an arrow at the cursor over the
+// window in front, while SetCursor's last cursor is one, ShowCursor's count is 0 or more and no DirectInput mouse is
+// exclusive. A class's cursor is not looked at. What it is told is what the log says: whether it is drawn, and where in the
+// window (each place with SW_TRACE=2)
+static u32 cursor_now; static int cursor_drawn; static s32 cursor_count;   // SetCursor's last, and whether it shows anything; ShowCursor's count
+static pthread_mutex_t cursor_lock = PTHREAD_MUTEX_INITIALIZER;   // those, ClipCursor's rectangle, and what the page is told of them
+static void cursor_tell(void) {
+  pthread_mutex_lock(&cursor_lock); cursor_clamp();
+  Window *w = focus_window(); s32 ox = 0, oy = 0, cw = 0, ch = 0;
+  if (w) { client_origin(w, &ox, &oy); client_size(w, &cw, &ch); }
+  static u32 told; u32 p = input_pointer(cursor_drawn && cursor_count >= 0 && !input_mouse_exclusive, cursor_x - ox, cursor_y - oy, (u32)cw, (u32)ch), was = told;
+  told = p; pthread_mutex_unlock(&cursor_lock);
+  if (!rt_trace || p == was) return;
+  if (!p) rt_log("the pointer is not drawn");   // (the word's two parts of 14 bits: x and y of 16384 of the window's size)
+  else if (!was || rt_trace > 1) rt_log("the pointer is drawn at %u,%u", ((p & 0x3FFF) * (u32)cw + 0x3FFF) >> 14, ((p >> 14 & 0x3FFF) * (u32)ch + 0x3FFF) >> 14);
+}
 static u32 input_seen;
 // The keys (by scan code) and buttons down once the event being looked at happened. rt/input.c says what is down now, after
 // every event it has taken: a key let go in the same look would count for what came before it
@@ -329,27 +385,27 @@ static void pump_input(void) {
       static s32 motion[2];   // what one motion's raw input says: the x and the y events' together
       if (e->code == 0) cursor_x += e->value; else cursor_y += e->value;
       motion[e->code] = e->value;
-      if (cursor_x < 0) cursor_x = 0; if (cursor_x >= SCREEN_W) cursor_x = SCREEN_W - 1;
-      if (cursor_y < 0) cursor_y = 0; if (cursor_y >= SCREEN_H) cursor_y = SCREEN_H - 1;
+      pthread_mutex_lock(&cursor_lock); cursor_clamp(); pthread_mutex_unlock(&cursor_lock);
       s32 ox, oy; client_origin(w, &ox, &oy);
       // one WM_MOUSEMOVE for the x and y of one motion: the y event's
       const InputEvent *next = input_event(input_seen + 1);
       if (e->code == 0 && next && next->kind == INPUT_AXIS && next->code == 1 && next->sequence == e->sequence) continue;
       u32 wp = mouse_keys();
       int legacy = win32_raw_mouse(0, 0, motion[0], motion[1], w->hwnd); motion[0] = motion[1] = 0;
-      if (legacy) post(w->hwnd, 0x200, wp, (u32)((cursor_x - ox) & 0xFFFF) | (u32)((cursor_y - oy) & 0xFFFF) << 16);
+      if (legacy) post_mouse(w->hwnd, 0x200, wp, (u32)((cursor_x - ox) & 0xFFFF) | (u32)((cursor_y - oy) & 0xFFFF) << 16);
     } else if (e->kind == INPUT_AXIS && e->code == 2) {
       // WM_MOUSEWHEEL: screen coordinates; raw: RI_MOUSE_WHEEL, the notches (120 each) as the data
-      if (win32_raw_mouse(0x400, (u32)e->value, 0, 0, w->hwnd)) post(w->hwnd, 0x20A, mouse_keys() | (u32)(e->value & 0xFFFF) << 16, (u32)(cursor_x & 0xFFFF) | (u32)(cursor_y & 0xFFFF) << 16);
+      if (win32_raw_mouse(0x400, (u32)e->value, 0, 0, w->hwnd)) post_mouse(w->hwnd, 0x20A, mouse_keys() | (u32)(e->value & 0xFFFF) << 16, (u32)(cursor_x & 0xFFFF) | (u32)(cursor_y & 0xFFFF) << 16);
     } else if (e->kind == INPUT_BUTTON) {
       static const u32 down[5] = {0x201, 0x204, 0x207, 0x20B, 0x20B};
       s32 ox, oy; client_origin(w, &ox, &oy);
       // wParam: the buttons and keys down once this happened (MK_*), as for WM_MOUSEMOVE; an X button's number in the high word
       u32 msg = down[e->code < 5 ? e->code : 0] + (e->value ? 0 : 1), wp = mouse_keys() | (e->code >= 3 ? (e->code - 2) << 16 : 0);
       // (raw: RI_MOUSE_BUTTON_1_DOWN 1, _1_UP 2; then 2, 3 (middle), 4, 5)
-      if (win32_raw_mouse(e->code < 5 ? 1u << (2 * e->code + (e->value ? 0 : 1)) : 0, 0, 0, 0, w->hwnd)) post(w->hwnd, msg, wp, (u32)((cursor_x - ox) & 0xFFFF) | (u32)((cursor_y - oy) & 0xFFFF) << 16);
+      if (win32_raw_mouse(e->code < 5 ? 1u << (2 * e->code + (e->value ? 0 : 1)) : 0, 0, 0, 0, w->hwnd)) post_mouse(w->hwnd, msg, wp, (u32)((cursor_x - ox) & 0xFFFF) | (u32)((cursor_y - oy) & 0xFFFF) << 16);
     }
   }
+  cursor_tell();
 }
 // SetTimer: a window's timers post WM_TIMER (0x113) when due, or call their procedure
 typedef struct { u32 hwnd, id, ms, proc; u64 due; int used; } Timer;
@@ -357,6 +413,13 @@ static Timer timers[16];
 static u32 last_message_time;
 IMP(user32, GetMessageTime) { RET(last_message_time); }   // of the message last taken from the queue
 static void put_msg(u64 m, const Msg *q) { last_message_time = q->time; M32(m) = q->hwnd; M32(m + 4) = q->msg; M32(m + 8) = q->wp; M32(m + 12) = q->lp; M32(m + 16) = q->time; M32(m + 20) = (u32)q->x; M32(m + 24) = (u32)q->y; }
+// Before a message of the mouse is given to the program, the window it is for is asked for its cursor (WM_SETCURSOR 0x20,
+// HTCLIENT and the message), unless the mouse is captured: a game that draws its own pointer may hide Windows' there. What
+// DefWindowProc does on Windows, set the class's cursor, is not done. (Another thread that reads the queue, which all
+// threads here share, does not ask: on Windows a window's procedure runs on the thread that made it)
+static void ask_cursor(Cpu *c, const Msg *q) {
+  Window *w = q->input && !window_of(capture_hwnd) ? window_of(q->hwnd) : 0; if (w && w->made_by == c) send(c, w, 0x20, w->hwnd, 1 | q->msg << 16);
+}
 // The next message for PeekMessageA / GetMessageA (MSG *, window, first, last, flags): posted ones first, then
 // WM_PAINT, then timers; WM_QUIT when nothing else is there
 static int next_message(Cpu *c, u64 m, int remove) {
@@ -368,6 +431,7 @@ static int next_message(Cpu *c, u64 m, int remove) {
     Msg got = *q;
     if (remove) { for (unsigned j = k; j != q_head; j--) queue[j % QUEUE] = queue[(j - 1) % QUEUE]; q_head++; }
     pthread_mutex_unlock(&q_lock);
+    if (remove) ask_cursor(c, &got);
     put_msg(m, &got); return 1;
   }
   pthread_mutex_unlock(&q_lock);
@@ -540,7 +604,7 @@ IMP(user32, BringWindowToTop) { RET(window_of(ARG(0)) != 0); }   // the page sho
 IMP(user32, AttachThreadInput) { RET(1); }
 IMP(user32, SetCapture) { u32 old = capture_hwnd; capture_hwnd = (u32)ARG(0); RET(old); }
 IMP(user32, ReleaseCapture) { capture_hwnd = 0; RET(1); }
-IMP(user32, ClipCursor) { RET(1); }
+IMP(user32, ClipCursor) { pthread_mutex_lock(&cursor_lock); clipped = 0; if (ARG(0)) { for (int i = 0; i < 4; i++) clip[i] = (s32)M32(ARG(0) + 4 * i); clip_mode[0] = SCREEN_W; clip_mode[1] = SCREEN_H; clipped = 1; } pthread_mutex_unlock(&cursor_lock); cursor_tell(); RET(1); }   // (RECT * or 0)
 IMP(user32, IsIconic) { RET(0); }
 IMP(user32, CloseWindow) { RET(window_of(ARG(0)) != 0); }   // minimizes: the page has nothing to minimize to
 IMP(user32, GetCursorPos) { pump_input(); if (rt_trace > 2) rt_log("GetCursorPos %d,%d", cursor_x, cursor_y); M32(ARG(0)) = (u32)cursor_x; M32(ARG(0) + 4) = (u32)cursor_y; RET(1); }
@@ -771,9 +835,13 @@ IMP(user32, SystemParametersInfoA) { // (action, uint, pointer, flags): what is 
 IMP(user32, SystemParametersInfoW) { imp_user32_SystemParametersInfoA(c); }   // (none of these answers is text)
 // ---- icons and cursors made by the app: handles, as LoadIcon's and LoadCursor's, that nothing draws ----
 static u32 made_icon(void) { static u32 next = 0x00060000; return next += 4; }
-IMP(user32, CreateIconIndirect) { u64 i = ARG(0); if (!i || !M32(i + 12)) { SET_LAST_ERROR(87); RET(0); return; } RET(made_icon()); }   // (ICONINFO *: icon or cursor, the hot spot, the mask (+12), the colours (+16))
+// (ICONINFO *: icon or cursor, the hot spot, the mask (+12), the colours (+16)). A blank one, as SDL 2 makes to hide the pointer, is
+// kept beside CreateCursor's, which are known as blank
+IMP(user32, CreateIconIndirect) {
+  u64 i = ARG(0); if (!i || !M32(i + 12)) { SET_LAST_ERROR(87); RET(0); return; }
+  u32 blank = gdi_cursor_blank(M32(i + 12), M32(i + 16)) ? win32_cursor_blank() : 0; RET(blank ? blank : made_icon());
+}
 IMP(user32, CreateIconFromResource) { if (!ARG(0) || !(u32)ARG(1)) { SET_LAST_ERROR(87); RET(0); return; } RET(made_icon()); }   // (bits, size, icon, version)
-IMP(user32, DestroyIcon) { RET(ARG(0) != 0); }
 // (module, name, IMAGE_BITMAP 0, _ICON 1 or _CURSOR 2, width, height, LR_* flags): as LoadBitmap, LoadIcon and LoadCursor;
 // none from a file (LR_LOADFROMFILE 0x10)
 IMP(user32, LoadImageW) {
@@ -837,6 +905,7 @@ IMP(user32, GetSystemMetrics) {
   case 17: RET(SCREEN_H - CAPTION); return;           // SM_CYFULLSCREEN
   case 4: RET(CAPTION); return;                       // SM_CYCAPTION
   case 5: case 6: case 32: case 33: RET(FRAME); return; // borders and frames
+  case 13: case 14: RET(32); return;                  // SM_CXCURSOR, SM_CYCURSOR: what CreateCursor is to be given
   case 19: RET(1); return;                            // SM_MOUSEPRESENT
   case 43: RET(3); return;                            // SM_CMOUSEBUTTONS
   case 80: RET(1); return;                            // SM_CMONITORS
@@ -853,8 +922,14 @@ IMP(user32, EnumDisplayDevicesA) {
   strcpy(GSTR(d + 168), "PCI\\VEN_0000&DEV_0000");
   RET(1);
 }
-// (cursor): the cursor before. Its shape is not drawn: the page shows its own pointer, or none under Pointer Lock
-IMP(user32, SetCursor) { static u32 cursor; u32 old = cursor; cursor = (u32)ARG(0); RET(old); }
+// (cursor, 0 for none): the cursor before; one that was destroyed is refused, and the one that is set stays. The page draws an
+// arrow for any that shows something: asked here, as the program may destroy it while it is set
+IMP(user32, SetCursor) {
+  u32 cursor = (u32)ARG(0); if (win32_cursor_gone(cursor)) { SET_LAST_ERROR(1402); RET(0); return; }   // ERROR_INVALID_CURSOR_HANDLE
+  int shows = win32_cursor_shows(cursor);
+  pthread_mutex_lock(&cursor_lock); u32 old = cursor_now; cursor_now = cursor; cursor_drawn = shows; pthread_mutex_unlock(&cursor_lock);
+  cursor_tell(); RET(old);
+}
 IMP(user32, MessageBeep) { RET(1); }   // no sound is made for it
 // the same in UTF-16 (DISPLAY_DEVICEW: 840 bytes, the name at 4, the description at 68, the flags at 324, the id at 328)
 IMP(user32, EnumDisplayDevicesW) {
@@ -868,9 +943,8 @@ IMP(user32, EnumDisplayDevicesW) {
   for (u32 i = 0; id[i]; i++) M16(d + 328 + 2 * i) = (u8)id[i];
   RET(1);
 }
-IMP(user32, SetCursorPos) { if (rt_trace > 2) rt_log("SetCursorPos %d,%d", (s32)ARG(0), (s32)ARG(1)); cursor_x = (s32)ARG(0); cursor_y = (s32)ARG(1); RET(1); }   // ours to move: the page's pointer gives motion (Pointer Lock)
-static s32 cursor_count;
-IMP(user32, ShowCursor) { cursor_count += ARG(0) ? 1 : -1; RET((u32)cursor_count); }
+IMP(user32, SetCursorPos) { if (rt_trace > 2) rt_log("SetCursorPos %d,%d", (s32)ARG(0), (s32)ARG(1)); cursor_x = (s32)ARG(0); cursor_y = (s32)ARG(1); cursor_tell(); RET(1); }   // ours to move: the page's pointer gives motion (Pointer Lock)
+IMP(user32, ShowCursor) { pthread_mutex_lock(&cursor_lock); s32 n = cursor_count += ARG(0) ? 1 : -1; pthread_mutex_unlock(&cursor_lock); cursor_tell(); RET((u32)n); }
 IMP(user32, CharNextW) { u64 p = ARG(0); RET(M16(p) ? p + 2 : p); }   // (text): the character after, or the zero at the end
 IMP(user32, CharLowerBuffA) { char *s = GSTR(ARG(0)); u32 n = (u32)ARG(1); for (u32 i = 0; i < n; i++) if (s[i] >= 'A' && s[i] <= 'Z') s[i] = (char)(s[i] + 32); RET(n); }
 // ---- dialogs: not made. A dialog is its template (a resource), the system's control classes (STATIC, BUTTON,

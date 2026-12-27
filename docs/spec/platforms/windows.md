@@ -192,7 +192,7 @@ nobody is signed in, a sign-in fails, and what needs a user is refused. It says 
 
 ## Steam
 
-The library `steam` of `base/windows-x86` answers for `steam_api.dll`, for a game that will not start without it
+The library `steam` answers for `steam_api.dll` (`base/windows-x86`) and `steam_api64.dll` (`base/windows-x64`), for a game that will not start without it
 ([recipe.md](../recipe.md#a-game-that-asks-steam)).
 
 - `SteamInternal_SteamAPI_Init` (what the headers' `SteamAPI_Init` calls) asks the host ([host.md](../host.md#steam)).
@@ -209,7 +209,10 @@ The library `steam` of `base/windows-x86` answers for `steam_api.dll`, for a gam
   read for the one name of a version (`SteamUser017`), and nothing else of it is used. No such file, no name in it, or two
   names stops the run.
 - Each version of an interface has its own table, with the methods the games so far call. Another version, or another
-  method, stops the run with its name.
+  method, stops the run with its name. So does a function of the DLL the library does not have, and any function of
+  Steam's in an app without the library ([host.md](../host.md#steam)).
+- Only a program that imports the DLL gets the library. One that loads it itself (`LoadLibrary`) is told there is no such
+  DLL, and nothing is asked: what it does then is what it does on Windows without the DLL.
 
 | Game | SDK | Interfaces |
 |---|---|---|
@@ -217,8 +220,11 @@ The library `steam` of `base/windows-x86` answers for `steam_api.dll`, for a gam
 | Duke Nukem 3D: Megaton Edition | of 2014 | `SteamUser017`, `SteamFriends014`, `STEAMUSERSTATS_INTERFACE_VERSION011`, `STEAMREMOTESTORAGE_INTERFACE_VERSION012`, `STEAMUGC_INTERFACE_VERSION002`, `SteamUtils007`, `SteamNetworking005`, `SteamMatchMaking009` |
 | Super Hexagon | of 2013 | `SteamUser017`, `SteamFriends014`, `STEAMUSERSTATS_INTERFACE_VERSION011`, `STEAMREMOTESTORAGE_INTERFACE_VERSION012` |
 | Volgarr the Viking | of 2015 | `SteamUser018`, `SteamFriends015`, `STEAMUSERSTATS_INTERFACE_VERSION011`, `STEAMSCREENSHOTS_INTERFACE_VERSION002` |
+| World of Goo (`base/windows-x64`) | 1.62 | `SteamUser023`, `SteamUtils010`, `STEAMUSERSTATS_INTERFACE_VERSION013`, `STEAMAPPS_INTERFACE_VERSION008` |
 
-`base/windows-x64` has no such library.
+`base/windows-x64` answers for `steam_api64.dll` in the same way, for recent SDKs only: the functions of an older DLL are not
+there. The game's language is English: Steam is not asked for it. A callback can be registered, and none comes.
+`SteamAPI_RestartAppIfNecessary` may be a game's only check there; after its no the game ends, and nothing starts it again.
 
 ## Random numbers
 
@@ -463,20 +469,34 @@ What `base/windows-x64` answers of user32, gdi32 and the DLLs beside them, besid
 - **There is no font.** `TextOutW`, `DrawTextW` and `GetTextExtentPoint32W` fail, and the log says so once.
 - **No menus, dialogs, touch screen, input method or OpenGL**: what makes one fails with Windows' error for it.
 - A hook (`SetWindowsHookExW`) is accepted and never called; the log says so.
+- **A program makes no input** (in a 32-bit app too): `SendInput` inserts none and fails with `ERROR_ACCESS_DENIED`; the log
+  says so once. There is no caret: `SetCaretPos` fails the same way.
 - The clipboard is the app's own: no other program reads or fills it.
 - `ShellExecute` starts nothing and opens no page (`SE_ERR_FNF`). The log says what was asked for, up to a `?`.
 - The window manager composes (`DwmIsCompositionEnabled`), at 60 Hz: `DwmFlush` waits for the next refresh, on a virtual
   clock too.
 
-### The pointer
+## The pointer
 
 A program that sets a cursor (`SetCursor`) has it over its window while `ShowCursor`'s count is 0 or more, as on Windows.
 A browser hides its own pointer while a page has the mouse, so the page draws one: an arrow, whatever the cursor's shape, at
 the program's cursor. The runtime says where it is in the input ring ([host.md](../host.md), `win32_input_open`, word 3).
 
-- It is drawn in `base/windows-x64` only.
-- No `WM_SETCURSOR` is sent and a class's cursor is not looked at: a program that sets its cursor nowhere else has none.
-- `SetCursor` gives the cursor before. Cursors have no picture: `LoadCursor` gives one handle for all.
+- It is drawn in `base/windows-x64` and `base/windows-x86`.
+- A window class's cursor is not looked at: a program that calls `SetCursor` nowhere has no pointer, and one that hides its
+  cursor and leaves it to `DefWindowProc` to bring the class's back has none either.
+- In `base/windows-x86` a window is sent `WM_SETCURSOR` before each message of the mouse's that its thread reads, unless the mouse
+  is captured: a program can set or hide its cursor there. In `base/windows-x64` it is not sent.
+- `SetCursor` gives the cursor before. Cursors have no picture: `LoadCursor`'s handle is a number.
+- `CreateCursor` gives each its own handle. One made blank (every AND bit 1, every XOR bit 0), as a program makes to hide
+  the pointer, has no arrow drawn for it. `DestroyCursor` leaves the pointer as it is until the next `SetCursor`.
+- In `base/windows-x86` a cursor that `CreateIconIndirect` makes blank (the mask all ones, the colours all zero), as SDL 2
+  does to hide the pointer, is one of those too. In `base/windows-x64` it is not told from another, nor is a blank one from a
+  resource, a file or `CreateIconFromResource` in either.
+- `SetCursor` of a cursor of `CreateCursor`'s, or of such a blank one, that was destroyed fails (`ERROR_INVALID_CURSOR_HANDLE`),
+  and the one that is set stays.
+- `ClipCursor`'s rectangle holds the cursor, until the display's mode changes; with none the screen does.
+- Direct3D 9's own cursor (the device's `SetCursorProperties`, `SetCursorPosition` and `ShowCursor`) is not drawn.
 - None is drawn while a DirectInput mouse is held exclusively, or where the cursor is outside the window in front.
 
 ## DLLs and controllers

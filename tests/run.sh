@@ -461,6 +461,9 @@
 #            Steam's app 1, which is no game: no in Node and in pisco open's page (Chrome); its lines after a yes, from a
 #            stand-in in a copy of the hosts; what only looks like a yes is a no; the local server's question. Skipped
 #            without llvm-mingw
+#   steam64  tests/steam64.sh: the same for the 64-bit library (fixtures/steam64, steam_api64.dll), in Node: its lines after a no
+#            and after a stand-in's yes; a method or an interface nothing answers stops the run with its name,
+#            without SW_STRICT too. Skipped without llvm-mingw
 #   vc2010   tests/vc2010.sh: Microsoft's Visual C++ 2010 redistributable (VC2010) read by a cab step: its two DLLs, by
 #            their sha256
 #   galaxy   tests/galaxy.sh: a GOG Galaxy installer (BIOSHOCK_SETUP: BioShock Remastered's, its .bin files beside it)
@@ -871,6 +874,10 @@
 #            session: each key and mouse event as WM_INPUT and as the legacy message (and TranslateMessage's
 #            WM_CHAR), then with RIDEV_NOLEGACY and
 #            the mouse removed; what it prints fixtures/rawinput/expected.txt, twice. Then once as a 32-bit program
+#   smallcalls tests/smallcalls.sh: fixtures/smallcalls, nine small Windows functions (DirectInputCreateEx, lstrcpynA, CreateCursor,
+#            DestroyCursor, GetWindowInfo, OffsetRect, SendInput, SetCaretPos, wsprintfW) and what each says of a wrong
+#            argument, as a 64-bit and a 32-bit program in Node, strict; which cursors are blank; what is refused is logged once.
+#            The lines are Windows' own but for SendInput's (.github/workflows/answers-windows.yml compares them there)
 #   steer    tests/steer.sh: the same program kept open in headless Chrome (tools/run-chrome.mjs with STEER=1) and
 #            steered from outside with tools/steer.mjs: a key, relative mouse motion, a click, a screenshot, an
 #            expression; tools/where.mjs samples its threads
@@ -896,6 +903,9 @@
 #            Node: 1,088 of TlsAlloc and 4,079 of FlsAlloc, then a refusal, said once in the log; a slot allocated again is 0
 #            in this thread and in one that lived meanwhile; a program reads its slots in the thread's block; FlsFree
 #            calls the callback with each thread's value
+#   pointer  tests/pointer.sh: when and where the page draws the mouse pointer for a 32-bit Windows program, on fixtures/pointer (a
+#            program of our own), strict in Node: SetCursor, ShowCursor, SetCursorPos, ClipCursor, blank and destroyed cursors, a window with a frame,
+#            four motions of the mouse, a cursor hidden as WM_SETCURSOR asks; each place as the runtime tells it the page
 #   regions  tests/widths.sh regions: what VirtualAlloc and VirtualFree refuse, on fixtures/regions (a program of our own, at 32
 #            and 64 bits), strict in Node: a place reserved twice, a release with a size or by an address inside, a decommit
 #            past a region's end or where none is; what is refused leaves the bytes as they were
@@ -929,7 +939,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard steps build layout gen pagebuild spec store steam bigapp bigfile servecache pagereads node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api desktop32 win32sdl win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput steer chromeends clockthreads threadsend waits slots regions ioport polls dos atari2600 atari800xl linux dotnet avx ffp glffp glarb opengl fna3d sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst oneprocessor vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx vulkan picture d3d9pixels ddraw belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard steps build layout gen pagebuild spec store steam steam64 bigapp bigfile servecache pagereads node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api desktop32 pointer win32sdl win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput smallcalls steer chromeends clockthreads threadsend waits slots regions ioport polls dos atari2600 atari800xl linux dotnet avx ffp glffp glarb opengl fna3d sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst oneprocessor vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx vulkan picture d3d9pixels ddraw belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -1714,6 +1724,7 @@ for s in ${*:-$default}; do case $s in
   d3dx)   if [ -f "$D3DX_DLL" ]; then step d3dx d3dx; else echo "skip  d3dx: no d3dx9_35.dll in D3DX_DLL=$D3DX_DLL (Tag's installer has one)"; fi ;;
   ndgfx)  if [ -f "$ND/Narbacular Drop.exe" ]; then LINES_SHOWN=16 ND=$ND step ndgfx tests/gfx/nd.sh; else echo "skip  ndgfx: the game is not installed (ND=$ND)"; fi ;;
   ndplay) if [ -f "$ND/Narbacular Drop.exe" ]; then LINES_SHOWN=16 ND=$ND step ndplay tests/gfx/ndplay.sh; else echo "skip  ndplay: the game is not installed (ND=$ND)"; fi ;;
+  steam64) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then MINGW=$MINGW step steam64 tests/steam64.sh; else echo "skip  steam64: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   steam)  if [ -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then LINES_SHOWN=3 MINGW=$MINGW step steam tests/steam.sh; else echo "skip  steam: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
   vc2010) if [ -f "${VC2010:-$HOME/Downloads/vcredist_x86.exe}" ]; then step vc2010 tests/vc2010.sh; else echo "skip  vc2010: no vcredist_x86.exe of 2010 at VC2010=${VC2010:-$HOME/Downloads/vcredist_x86.exe}"; fi ;;
   galaxy) if can galaxy tests/galaxy.sh; then LINES_SHOWN=5 step galaxy tests/galaxy.sh; fi ;;
@@ -1868,6 +1879,7 @@ for s in ${*:-$default}; do case $s in
           elif [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  fmodex: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else LINES_SHOWN=4 MINGW=$MINGW FMODEX_DLL=$FMODEX_DLL step fmodex tests/audio/fmodex.sh; fi ;;
   rawinput) step rawinput tests/rawinput.sh ;;
+  smallcalls) step smallcalls tests/smallcalls.sh ;;
   steer)  LINES_SHOWN=2 step steer tests/steer.sh ;;
   chromeends)  LINES_SHOWN=6 step chromeends tests/chrome-ends.sh ;;
   clockthreads) step clockthreads tests/clockthreads.sh ;;
@@ -1876,6 +1888,8 @@ for s in ${*:-$default}; do case $s in
           else MINGW=$MINGW step waits tests/waits.sh; fi ;;
   slots)  if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  slots: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW step slots tests/widths.sh slots "TLS and FLS slots: how many, 0 when allocated again, where the thread's block has them, FlsFree's callback"; fi ;;
+  pointer) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  pointer: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW step pointer tests/pointer.sh; fi ;;
   regions) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  regions: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW step regions tests/widths.sh regions "what VirtualAlloc and VirtualFree refuse, and that it changes nothing"; fi ;;
   ioport) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  ioport: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
