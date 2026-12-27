@@ -22,12 +22,12 @@ import { pipelineLayouts, sampledIn, firstOnly, nearestIn, ofDirect3D11 } from '
 import { startExplicit } from './explicit.js';
 import { viewShape, viewFrom, wrongNumbers } from './view-shape.js';
 import { isExplicit } from './records.js';
-import { translate, isDxbc, withoutClipDistances, typedView, typedFault, smallWritten, smallStores, typedBytes, elementBytes, bufferClear, texelWords, texelSize, earlyDepth, layered, severalLayers, primitiveIdFrom, primitiveOf, viewsAnywhere, rangeFrom, readingVertices, FETCH, FIRST_SHIFT, EARLY_DEPTH, ROW_TEXELS } from './dxbc2wgsl.js';
+import { translate, isDxbc, withoutClipDistances, typedView, typedFault, smallWritten, smallStores, typedBytes, elementBytes, bufferClear, texelWords, texelSize, earlyDepth, layered, severalLayers, overStrip as stripShader, inItsRow, pitchOf, ROOM, primitiveIdFrom, primitiveOf, viewsAnywhere, rangeFrom, readingVertices, FETCH, FIRST_SHIFT, EARLY_DEPTH, ROW_TEXELS } from './dxbc2wgsl.js';
 import { isSpirv, shaderDigest, psoTrailer, specValue } from './spirv.js';
 import { passProbe as makePassProbe } from './probe.js';
 import { floatScan as makeFloatScan } from './floatscan.js';
 import { groupCheck } from './group-check.js';
-import { pipelinePolicy, pipelineStats, keyOf, stageNames, parseName, withoutPlaces, PipelineRecord, FrameBudget, KeptModules, collection, warmUp, shaderFiles, shippedRecord, sayFirst, pixelIo, vertexFor, commonState, guessDescriptor, isPatches, layersAPass, severalNow } from './pipelines.js';
+import { pipelinePolicy, pipelineStats, keyOf, stageNames, parseName, withoutPlaces, PipelineRecord, FrameBudget, KeptModules, collection, warmUp, shaderFiles, shippedRecord, sayFirst, pixelIo, vertexFor, commonState, guessDescriptor, isPatches, layersAPass, severalNow, depthAlone, stripNow } from './pipelines.js';
 // (the name of the fragment stage that has no output: no shader's digest)
 const NO_OUTPUT = 'none';
 
@@ -151,15 +151,17 @@ export function titleLayout(r) {
 // the other layers'. row: the vertex buffer that says which layer it is, 8 bytes each. Where every pipeline has one for
 // several layers a pass (several: made beside it, in the background) and the draws are small, it is played once for so
 // many layers (severalNow, pipelines.js). size: the pixels of a layer; again: the first layer's pass once more, as `first` left it; count: stats.layers;
-// drawn: told each pipeline for several layers that is drawn with
+// drawn: told each pipeline for several layers that is drawn with; strip: of depth alone, draws all of it in another way and
+// gives true, or does nothing and gives false (overStrip); null: there is a colour target
 class LayerPass {
-  constructor(enc, first, descs, row, size, again, count, drawn) { Object.assign(this, { enc, first, descs, row, size, again, count, drawn, layers: descs.length + 1, ops: [] }); }
+  constructor(enc, first, descs, row, size, again, count, drawn, strip) { Object.assign(this, { enc, first, descs, row, size, again, count, drawn, strip, layers: descs.length + 1, ops: [] }); }
   setBindGroup(i, bg, off, start, n) { if (off) this.ops.push(['setBindGroup', [i, bg, off.slice(start, start + n), 0, n]]); else this.ops.push(['setBindGroup', [i, bg]]); }   // (the places are in an array that is written again)
   play(p, k, several) {
     for (const [what, a] of this.ops) if (what === 'setVertexBuffer' && a[1] === this.row) p.setVertexBuffer(a[0], this.row, 8 * k, 8); else if (several && what === 'setPipeline') { p.setPipeline(a[0].several.pl); this.drawn(a[0].several.pl); } else p[what](...a);
     p.end(); this.count.passes++;
   }
   end() {
+    if (this.strip?.(this)) return;
     const how = severalNow(this.ops, this.layers, this.size), n = this.layers, m = how?.layers, desc = (k) => (k ? this.descs[k - 1] : this.again());
     // (from the first layer on, or, where fewer are left over so, from the second: the first's pass is open already)
     let k = 0; if (how && 1 + Math.floor(n / m) + n % m <= 1 + Math.floor((n - 1) / m) + (n - 1) % m) { this.first.end(); this.count.passes++; } else this.play(this.first, k++, false);
@@ -247,9 +249,9 @@ export async function startBackend({ memory, ring: ringAddr, wide = false, devic
       const n = Math.max(1, stats.presents), of = ([k, what]) => { const c = stats.copies[k]; return c.copies ? [`${what} ${c.copies} (${(c.copies / n).toFixed(2)} a frame, ${(c.bytes / n / 1048576).toFixed(2)} MiB)`] : []; };
       const parts = Object.entries({ texels: 'texels as words for shaders', bits: "bits read in a view's format", numbers: 'numbers in a format with a filter, or a stencil', floats: 'levels of depth buffers read as floats', depths: 'levels of float textures compared as depths', formats: 'copies between textures of two formats' }).flatMap(of); return parts.length ? `gpu copies: ${parts.join('; ')}` : '';
     },
-    layers: { draws: 0, passes: 0, several: 0 },   // (draws whose vertex shader chooses the target's layer, of targets of several, and the passes they took, several of those of more than one layer: drawLayers, LayerPass)
+    layers: { draws: 0, passes: 0, several: 0, strips: 0 },   // (draws whose vertex shader chooses the target's layer, of targets of several, and the passes they took, several of those of more than one layer: drawLayers, LayerPass; and how often their depths were drawn over a strip of the layers: overStrip)
     geometryLine: () => (stats.primitives ? `gpu geometry: ${stats.primitives.draws} draws whose geometry shader makes triangles, ${stats.primitives.calls} calls of it${stats.primitives.indirect ? `, and those of ${stats.primitives.indirect} indirect ones` : ''}` : ''),
-    layersLine: () => (stats.layers.draws ? `gpu layers: ${stats.layers.draws} draws whose shaders choose the target's layer, in ${stats.layers.passes} passes${stats.layers.several ? ` (${stats.layers.several} of several layers each)` : ''}` : ''),
+    layersLine: () => (stats.layers.draws ? `gpu layers: ${stats.layers.draws} draws whose shaders choose the target's layer, in ${stats.layers.passes} passes${stats.layers.several || stats.layers.strips ? ` (${[stats.layers.several && `${stats.layers.several} of several layers each`, stats.layers.strips && `${stats.layers.strips} times over a strip of the layers`].filter(Boolean).join(', ')})` : ''}` : ''),
     bare: { draws: 0, passes: 0 },   // (draws with neither a colour target nor a depth buffer, and their passes: beginBare)
     bareLine: () => (stats.bare.draws ? `gpu no target: ${stats.bare.draws} draws without a render target, in ${stats.bare.passes} passes` : ''),
     viewBytes: { straight: 0, padded: 0 },   // (of the views copied for shaders, uniformCopy)
@@ -809,13 +811,138 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
     const how = `${fit.layers}:${slot}`, howPs = `${how}:${fit.targets}`;
     while ((vs.code == null && !vs.severalForms?.has(how)) || (ps.code == null && !ps.severalForms?.has(howPs))) for (const sh of [vs, ps]) if (!(await reload(sh))) return;
     const v = severalForm(vs, how), q = severalForm(ps, howPs); if (!v || !q) return;
-    const stages = last(v, q); desc.vertex.module = stages[0].name; desc.fragment.module = stages[1].name;
     desc.fragment.targets = Array.from({ length: fit.layers }, () => desc.fragment.targets.slice(0, fit.targets)).flat();
+    const wide = await twinOf(e, desc, last(v, q), eleven); if (wide) (await e.promise).several = { ...fit, topology: desc.primitive.topology, pl: wide };
+  };
+  // (the pipeline of this descriptor and these shaders, to be drawn with in the place of e's; null: it cannot be)
+  const twinOf = async (e, desc, stages, eleven) => {
+    desc.vertex.module = stages[0].name; if (desc.fragment) desc.fragment.module = stages[1].name;
     const k = keyOf(desc); let e2 = byKey.get(keyFor(eleven, k));
-    if (!e2) { for (let x; (x = stages.find((y) => y.ready && !y.ready()));) if (!(await x.wait())) return; e2 = byKey.get(keyFor(eleven, k)) ?? makeKeyed(k, desc, stages, false, eleven); }
+    if (!e2) { for (let x; (x = stages.find((y) => y.ready && !y.ready()));) if (!(await x.wait())) return null; e2 = byKey.get(keyFor(eleven, k)) ?? makeKeyed(k, desc, stages, false, eleven); }
     else if (e2.warm && !e2.hit) { e2.hit = true; pipeStats.warm.hit++; }
-    const [pl, wide] = await Promise.all([e.promise, e2.promise]);
-    if (pl && wide && pl.own && pl.own === wide.own) { pl.several = { ...fit, topology: desc.primitive.topology, pl: wide }; used.use(wide.key, presents); }
+    const [pl, twin] = await Promise.all([e.promise, e2.promise]);
+    if (!pl?.own || pl.own !== twin?.own) return null;
+    used.use(twin.key, presents); return twin;
+  };
+  // ---- depth alone into several layers, over a strip of them in one pass (docs/spec/shaders.md#a-layer-of-the-target) ----
+  // The strip's format for a depth buffer's: one that has the same depths, there and back. Depths of 24 bits are floats on
+  // an Apple GPU and in SwiftShader (measured: none of 65,536 differs); on another GPU they may be whole numbers
+  const floats24 = /^(apple|google)$/.test(device.adapterInfo?.vendor ?? '');
+  const stripFormat = (f) => (f === 'depth16unorm' ? f : f.startsWith('depth32float') || (f.startsWith('depth24plus') && floats24) ? 'depth32float' : null);
+  // The shaders of such a pipeline (dxbc2wgsl.js overStrip, inItsRow). slot: the location that gives the pixel shader the
+  // layer's first row, null: it reads no position. Null: it cannot be so
+  const stripForm = (sh, slot) => {
+    const m = (sh.stripForms ??= new Map()); let v = m.get(slot);
+    if (v === undefined) {
+      let code = null, at = 0;
+      if (!sh.takes) code = inItsRow(sh.code, slot);
+      else {
+        while (sh.takes.has(at)) at++;
+        // (clip distances take the last of the outputs' locations, four each)
+        const outputs = Math.max(-1, slot ?? -1, ...sh.feeds) + 1 + Math.ceil(((sh.info.clipDistances ?? 0) + 2) / 4);
+        if (at < device.limits.maxVertexAttributes && outputs <= (device.limits.maxInterStageShaderVariables ?? 16)) code = stripShader(sh.code, at, slot);
+      }
+      m.set(slot, v = code && formOf(sh, slot === null ? 't' : `t=${slot}`, () => code, sh.takes ? { code, layerAt: at } : { code }));
+    }
+    return v;
+  };
+  // ... and the pipeline (as besideIt's; ps: null without a pixel shader), made when a pass asks for it (askStrip)
+  const stripIt = async (e, key, eleven, vs, ps, last) => {
+    const desc = JSON.parse(key), format = stripFormat(desc.depthStencil.format); if (!format || !vs.feeds) return null;
+    while (vs.code == null || (ps && ps.code == null)) for (const sh of [vs, ps]) if (sh && !(await reload(sh))) return null;
+    let slot = null;
+    if (ps && /\bi\.pos\b/.test(ps.code)) {
+      if (ps.reads.size + 4 > (device.limits.maxInterStageShaderVariables ?? 16)) return null;   // (built-in inputs may count too)
+      slot = 0; while (vs.feeds.has(slot) || ps.reads.has(slot)) slot++;
+    }
+    const v = stripForm(vs, slot), q = slot === null ? ps : stripForm(ps, slot); if (!v || (ps && !q)) return null;
+    desc.depthStencil.format = format; if (desc.fragment) desc.fragment.targets = [];
+    return twinOf(e, desc, last(v, q), eleven);
+  };
+  // Those asked for, one at a time and none while a draw's own is being made: nothing waits for them
+  const stripsAsked = new Set(); let stripBusy = false;
+  const askStrip = (pl) => { if (pl.entry.strip) stripsAsked.add(pl); else pl.strip = null; nextStrip(); };
+  const nextStrip = () => {
+    if (stripBusy || making.size || !stripsAsked.size) return;
+    const [pl] = stripsAsked; stripBusy = true;
+    pl.entry.strip().catch((err) => { log(`gpu: over a strip (shaders ${pl.stages.map((x) => x.name).join(' ')}): ${err.message}`); return null; })
+      .then((twin) => { pl.strip = twin; stripsAsked.delete(pl); stripBusy = false; nextStrip(); });
+  };
+  // Depths drawn from a texture's into another's: a layer into its rows of the strip, and back. The first instance less
+  // 65,536 is how many rows further down they are read. (WebGPU copies depths by whole levels only.) A pipeline a format,
+  // made in the background: undefined until it is there
+  let depthsModule = null, depthsLayout = null; const depthsPipes = new Map();
+  const depthsPipe = (format) => {
+    if (!depthsPipes.has(format)) {
+      depthsPipes.set(format, undefined);
+      depthsModule ??= device.createShaderModule({ code: `
+struct Out { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) by: i32 }
+@group(0) @binding(0) var t: texture_depth_2d;
+@vertex fn vs(@builtin(vertex_index) i: u32, @builtin(instance_index) k: u32) -> Out { let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)); return Out(vec4f(p * vec2f(2, -2) + vec2f(-1, 1), 0, 1), i32(k) - 65536); }
+@fragment fn fs(o: Out) -> @builtin(frag_depth) f32 { return textureLoad(t, vec2i(o.pos.xy) + vec2i(0, o.by), 0); }` });
+      depthsLayout ??= device.createBindGroupLayout({ entries: [{ binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'depth' } }] });
+      device.createRenderPipelineAsync({ layout: device.createPipelineLayout({ bindGroupLayouts: [depthsLayout] }), vertex: { module: depthsModule, entryPoint: 'vs' }, fragment: { module: depthsModule, entryPoint: 'fs', targets: [] }, depthStencil: { format, depthWriteEnabled: true, depthCompare: 'always' }, primitive: { topology: 'triangle-list' } })
+        .then((pl) => depthsPipes.set(format, pl), (err) => log(`gpu: over a strip (depths of ${format}): ${err.message}`));
+    }
+    return depthsPipes.get(format);
+  };
+  const depthsOf = (v) => device.createBindGroup({ layout: depthsLayout, entries: [{ binding: 0, resource: v }] });
+  // The strips, by format and size, kept while they are used: STRIPS bytes in all, and none longer than 64 presents after its
+  // last use (present). One that goes is for the caller to end once the GPU is done (old: the segment's temps). row: the
+  // vertex buffer with a layer's height and how many there are
+  const strips = new Map(), STRIPS = 1 << 26, STRIP_TEXELS = 1 << 23;
+  const stripOf = (format, w, h, n, old) => {
+    const key = `${format}|${w}|${h}|${n}`; let s = strips.get(key);
+    if (s) strips.delete(key);
+    else {
+      const height = n * pitchOf(h), bytes = w * height * texelBytes(format);
+      for (const [k, x] of strips) { let all = bytes; for (const y of strips.values()) all += y.bytes; if (all <= STRIPS) break; strips.delete(k); old.push(x.texture, x.row); }
+      const texture = device.createTexture({ label: 'a strip of layers', size: { width: w, height }, format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING }), v = texture.createView();
+      const row = device.createBuffer({ size: 8, usage: GPUBufferUsage.VERTEX, mappedAtCreation: true }); new Uint32Array(row.getMappedRange()).set([h, n]); row.unmap();
+      s = { texture, row, view: v, group: depthsOf(v), bytes, height, at: 0 };
+    }
+    strips.set(key, s); s.at = presents; return s;
+  };
+  // What was kept of a pass of depth alone (p: the LayerPass; d: its first layer, dsView's; at: the layers' attachments; drawn:
+  // whether the first had something drawn before), drawn into a strip of the layers in one pass, then each layer's rows into
+  // the layer. False: nothing is done, and it goes on as a pass a layer: why is said once, but for pipelines that are not
+  // made yet. The two ways give depths that differ a little. So a depth buffer that draws are tested against while
+  // they show something else is never drawn so (r.tested), and one that is new to this has a pass a layer in its first two
+  // frames, in which such draws are met. Nor is one that no shader has read (r.sampled): its depths are there for such draws,
+  // which may come later, and what a strip wrote is not mended then. globalThis.__layersInPasses (a test's switch): a pass a layer from the next pass on
+  const overStrip = (enc, old, p, d, at, w, h, drawn) => {
+    if (globalThis.__layersInPasses) return false;
+    const { r } = d, n = p.layers, format = stripFormat(r.format), pitch = pitchOf(h), max = device.limits.maxTextureDimension2D, cleared = at.map((x) => (x.depthLoadOp === 'clear' ? x.depthClearValue : null)), values = new Set(cleared.slice(1).filter((x) => x !== null));
+    if (r.stripAt !== presents) { r.stripAt = presents; r.stripFrames = (r.stripFrames ?? 0) + 1; }
+    const how = !clipDistances ? { why: 'the device has no clip-distances' } : !format ? { why: `depths of ${r.format} on this GPU` } : r.tested ? { why: 'draws of more than depth are tested against it' }
+      : values.size > 1 ? { why: 'its layers are cleared to different depths' } : w > max || n * pitch > max || w * n * pitch > STRIP_TEXELS ? { why: 'a strip of them is too large' } : !r.sampled && r.stripFrames > 2 ? { why: 'no shader has read them' } : stripNow(p.ops, n, w, h);
+    const say = (text) => once(`depth alone|${n}|${w}x${h}|${text}`, `gpu: depth alone into ${n} layers of ${w}x${h}: ${text}`);
+    if (how.why) { say(`a pass a layer: ${how.why}`); return false; }
+    if (!r.sampled) return false;
+    const into = depthsPipe(format), back = depthsPipe(r.format); for (const pl of how.lacks) askStrip(pl);
+    if (how.lacks.length || !into || !back || r.stripFrames <= 2) return false;
+    say('one pass over a strip');
+    const s = stripOf(format, w, h, n, old), clear = [...values][0] ?? cleared[0] ?? 1, row = (k) => k * pitch + ROOM;
+    p.first.end();   // (its clears are made: of the stencil too)
+    const q = enc.beginRenderPass({ label: 'a strip of layers', colorAttachments: [], depthStencilAttachment: { view: s.view, depthLoadOp: 'clear', depthClearValue: clear, depthStoreOp: 'store' } });
+    // (the layers that have something else than that first)
+    for (let k = 0; k < n; k++) if (cleared[k] !== clear || (k === 0 && drawn)) {
+      q.setPipeline(into); q.setBindGroup(0, depthsOf(view(r, { format: r.format, dim: '2d', mip: d.mip, slice: d.slice + k, aspect: 'depth-only' })));
+      q.setViewport(0, row(k), w, h, 0, 1); q.setScissorRect(0, row(k), w, h); q.draw(3, 1, 0, 65536 - row(k));
+    }
+    q.setViewport(0, 0, w, s.height, 0, 1); q.setScissorRect(0, 0, w, s.height);
+    for (const [what, a] of p.ops) {
+      if (what === 'setPipeline') { q.setPipeline(a[0].strip); p.drawn(a[0].strip); }
+      else if (what === 'setVertexBuffer' && a[1] === p.row) q.setVertexBuffer(a[0], s.row);
+      else if (what === 'setViewport') q.setViewport(0, 0, w, s.height, a[4], a[5]);
+      else if (what !== 'setScissorRect') q[what](...a);
+    }
+    q.end();
+    for (let k = 0; k < n; k++) {
+      const b = enc.beginRenderPass({ label: 'a layer of a strip', colorAttachments: [], depthStencilAttachment: { ...(k ? at[k] : d.load), depthLoadOp: 'clear', depthClearValue: 0 } });
+      b.setPipeline(back); b.setBindGroup(0, s.group); b.draw(3, 1, 0, 65536 + row(k)); b.end();
+    }
+    p.count.passes += n + 2; p.count.strips++; return true;
   };
   // (its buffer: for each layer of a view of n layers a row (layer, n); of each n met, a buffer. Without a target, n is
   // 0, and its row (0, 0) leaves nothing out)
@@ -1318,7 +1445,9 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
     const own = stages[0].info.spirv ? null : ownLayouts.of(stages); if (own) desc.layout = own.pipeline;
     kept.hold(stages);
     e.promise = device.createRenderPipelineAsync(desc).finally(() => kept.release(stages)).then((pl) => {
-      pl.own = own; pl.eleven = eleven; pl.depthWrites = !!desc.depthStencil?.depthWriteEnabled;
+      pl.own = own; pl.eleven = eleven; pl.depthWrites = !!desc.depthStencil?.depthWriteEnabled; pl.entry = e;
+      // (whether it is tested against a depth, and shows more than that by it: colours, a stencil, what its shaders write)
+      pl.tests = !!desc.depthStencil && desc.depthStencil.depthCompare !== 'always' && (!!desc.depthStencil.stencilFront || !!desc.fragment?.targets?.some((t) => t?.writeMask) || stages.some((x) => x.info.resources.some((b) => b.kind === 'uav' && !b.readonly)));
       // (whether it reads the pass's blend constant and its stencil reference: a draw sets those it reads, drawInPass)
       pl.blendsConstant = !!desc.fragment?.targets?.some((t) => t?.blend && [t.blend.color, t.blend.alpha].some((c) => /constant/.test(`${c.srcFactor} ${c.dstFactor}`))); pl.stencils = !!desc.depthStencil?.stencilFront;
       pl.stages = stages; pl.visibility = stages.length > 1 ? [1, 5] : [1]; pl.vertexBuffers = desc.vertex.buffers.length; pl.numbers = stages[0].numbers; pl.points = stages[0].info.points ?? 0;   // (D3D12_SHADER_VISIBILITY: vertex, pixel)
@@ -1446,9 +1575,10 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
       if (gone.length) return again(gone.map((x) => x.wait()));   // (only for a pipeline not made yet: one that is there needs no module)
       e = makeKeyed(pk, desc, stages, false, eleven); if (ahead) pipeStats.scouted++; else pipeStats.asked++;
     }
-    if (ps && vs.layerAt !== undefined && !e.beside) {
-      e.beside = true; besideIt(e, pk, eleven, givenVs, givenPs, (v, q) => { if (stored?.[0]) v = storedConstants(v, stored[0]); if (stored?.[1]) q = storedConstants(q, stored[1]); return [v, shift ? shifted(q) : q]; })
-        .catch((err) => log(`gpu: several layers a pass (shaders ${vs.name} ${ps.name}): ${err.message}`));
+    if (vs.layerAt !== undefined) {
+      const last = (v, q) => { if (stored?.[0]) v = storedConstants(v, stored[0]); if (q && stored?.[1]) q = storedConstants(q, stored[1]); return q ? [v, shift ? shifted(q) : q] : [v]; };
+      if (ps && !e.beside) { e.beside = true; besideIt(e, pk, eleven, givenVs, givenPs, last).catch((err) => log(`gpu: several layers a pass (shaders ${vs.name} ${ps.name}): ${err.message}`)); }
+      if (clipDistances && depthAlone(desc)) e.strip ??= () => stripIt(e, pk, eleven, givenVs, givenPs, last);
     }
     return e;
   }
@@ -1484,7 +1614,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
         sh = placed(sh);
       }
       // (until it is there: another form of it made meanwhile lets its WGSL go again)
-      while ((v.fetch || v.primitiveId || v.formats || v.early || v.kinds || v.lacks || v.read || v.stored || v.layered) && sh.code == null) if (!(await reload(sh))) return null;
+      while ((v.fetch || v.primitiveId || v.formats || v.early || v.kinds || v.lacks || v.read || v.stored || v.layered || v.strip !== undefined) && sh.code == null) if (!(await reload(sh))) return null;
       if (v.fetch) { if (!sh.info.primitives || !(sh = fetched(sh, v.fetch))) return undefined; }
       if (v.primitiveId) sh = primitiveIdForm(sh, v.primitiveId);
       if (v.alias) sh = aliased(sh, v.alias);
@@ -1497,6 +1627,10 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
         const [layers, , targets] = v.layered.split(':').map(Number); if (targets && !(layersAPass({ ...JSON.parse(key), fragment: { targets: JSON.parse(key).fragment.targets.slice(0, targets) } }, device.limits)?.layers >= layers)) { given.map.delete(key); return undefined; }
         if ((!targets && !sh.info.layer) || !(sh = severalForm(sh, v.layered))) return undefined;
       } else if (v.layered) { if (!sh.info.layer || !(sh = layerForm(sh))) return undefined; }
+      if (v.strip !== undefined) {
+        if (sh.takes && !clipDistances) { given.map.delete(key); return undefined; }
+        if ((sh.takes && !sh.info.layer) || !(sh = stripForm(sh, v.strip === '' ? null : +v.strip))) return undefined;
+      }
       if (v.stored) sh = storedConstants(sh, v.stored);
       if (v.shift) sh = shifted(sh);
       if (sh.name !== n) return undefined;   // (a name this back end would not make)
@@ -1725,6 +1859,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
     // (st.rts and st.dsv are new arrays at each change of targets, and resources do not change inside a segment: the
     // same arrays as the open pass's are its targets)
     let passRts = null, passDsv = null, passLayer = 0;   // (passLayer: which of its targets' layers the open pass draws into)
+    let passDesc = null, passDs = null;   // (what the open pass was begun with, and its depth buffer: dsView's)
     const passUse = new Map();   // (useBuffers: what the open pass does with a buffer some draw writes: 1 reads, 2 writes, 3 both)
     const passTex = new Map(); let passTexels = [];   // (the same of the textures some draw writes, their views: cutTextures; and those whose texels it has as words: texelsIn)
     // a depth-stencil target's attachment: ClearDepthStencilView may clear the depth, the stencil or both, and the half
@@ -1749,7 +1884,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
       if (pass && key === passKey) { passRts = st.rts; passDsv = st.dsv; passLayer = layer; return true; }
       endPass(); passRead = !!read && !!depth; if (passRead && clears.has(depth.key)) flushClears();   // (a depth only read cannot be cleared by the pass)
       const any = colors.find(Boolean) || depth; if (!any) return false;
-      pass = enc.beginRenderPass(passOf(colors, depth)); passKey = key; passRts = st.rts; passDsv = st.dsv; passLayer = layer;
+      pass = enc.beginRenderPass(passDesc = passOf(colors, depth)); passDs = depth; passKey = key; passRts = st.rts; passDsv = st.dsv; passLayer = layer;
       const sz = any.r; passSize = [Math.max(1, sz.width >> any.mip), Math.max(1, sz.height >> any.mip)];
       passFormats = formatsOf(colors); passDepth = depth?.f ?? null; passSamples = any.r.samples || 1;
       return true;
@@ -1796,7 +1931,8 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
     const openLayers = (n) => {
       const descs = []; for (let k = 1; k < n; k++) descs.push(passOf(st.rts.map((d) => rtView(d && sliceOf(d, k))), st.dsv && st.dsv[0] ? dsView(sliceOf(st.dsv, k)) : null));
       const rts = st.rts, again = () => ({ colorAttachments: rts.map(rtView).map((c) => c && { view: c.v, depthSlice: c.depthSlice, loadOp: 'load', storeOp: 'store' }) });
-      pass = new LayerPass(enc, pass, descs, layerRow(n), passSize[0] * passSize[1], again, stats.layers, drawnWith);
+      const [w, h] = passSize, d = passDs, drawn = bound.pass === pass && !!bound.pl, at = [passDesc, ...descs].map((x) => x.depthStencilAttachment);
+      pass = new LayerPass(enc, pass, descs, layerRow(n), w * h, again, stats.layers, drawnWith, d && !passFormats.some(Boolean) ? (p) => overStrip(p.enc, temps, p, d, at, w, h, drawn) : null);
       pass.setBlendConstant(st.blend); pass.setStencilReference(st.stencil);
     };
     const flushClears = () => {
@@ -2181,7 +2317,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
         } else if (rr?.desc && rr.desc[0] && !isBuffer && !b.inTexture) {
           const r = res.get(rr.desc[1]);
           if (r && r.dim !== 0) {
-            syncTitleTexture(r);
+            syncTitleTexture(r); if (kind === 'srv') r.sampled = true;   // (by a shader: overStrip)
             const d = rr.desc, f = isDepth(r.format) ? r.format : viewFormat(r, d[2]);
             // (a view that does not fit what the shader declares: WebGPU would refuse the bind group, and with it every
             // command of the list. One it reads is an empty slot, which reads zeros; a draw that writes one is left out)
@@ -2709,6 +2845,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
         bd.scFrom = st.sc;
       }
       stats.draws++;
+      if (passDepth && (pl.tests || pl.early || st.active.size)) passDs.r.tested = true;
       if (passDepth) { const byDepth = !!(p.depth.enable && p.depth.write); if (byDepth || (p.depth.stencil && p.depth.writeMask)) for (let k = layer; k < (pass.layers ? n : layer + 1); k++) wroteTexture(res.get(st.dsv[1]), st.dsv[4], st.dsv[6] + k, byDepth); }
       // occlusion queries: each draw inside any gets its own WebGPU query (D3D12 nests them, WebGPU does not)
       const q = st.active.size && qs && qn < 4096 ? qn++ : -1;
@@ -2784,6 +2921,7 @@ struct Say { pad: vec4<u32>, rem: vec4<u32>, at: u32, indexed: u32, per: u32, le
       const whole = isDepth(s.format) || isDepth(d.format) || (s.samples || 1) > 1;
       if (whole && (x || y || tx || ty || cols !== sw || cols !== dw || rows !== sh || rows !== dh)) return skip('a copy of a part of a depth buffer or a multisampled texture');
       if (s === d && sm === dm && x === tx && y === ty && sz === dz) return;
+      if (d.tested) s.tested = true;   // (its depths are tested against there: overStrip)
       // (within one level WebGPU copies between different layers only: the same one, or a volume, goes through the buffer)
       // (equal formats here may hold the bits of two of the app's: a target of R16G16B16A16_UNORM that is made in floats,
       // and a texture of floats)
@@ -3444,10 +3582,11 @@ ${body}  let sum = ${taps.join('\n    + ')};
     }
     presents++; stats.presents = presents; probe?.present(presents); scan?.present(presents); book.present();
     if (large && presents - largeAt > 64) { large.destroy(); large = null; }
+    for (const [k, s] of strips) if (presents - s.at > 64) { strips.delete(k); s.texture.destroy(); s.row.destroy(); }
     // (the time between presents, as the page sees it: how long a frame stalled while its pipelines were made)
     { const t = performance.now(), gap = lastPresent ? t - lastPresent : 0; lastPresent = t; const fg = stats.frameGaps;
       if (gap > fg.longest) fg.longest = gap; if (gap > 50) fg.over50++; if (gap > 250) fg.over250++; }
-    budget.present(); saveRecord(); foresee();
+    budget.present(); saveRecord(); foresee(); nextStrip();
     if (onPresent && r && r.dim !== 0) onPresent({ index: presents - 1, width: r.width, height: r.height, scale: r.scale || 1 });   // (the page's first-frame and size: the app's own pixels)
     // (the count this frame had, not the page's when the GPU is done: the page is ahead by then, about 6 presents in
     // vkQuake, and rt/gpu_ring.c's three frames in flight were about 7 against the GPU)

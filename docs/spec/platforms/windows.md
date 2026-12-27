@@ -43,6 +43,7 @@ for the next run, for an app of `base/windows-x86` or `base/windows-x64`:
 | Where | What is kept |
 |---|---|
 | the app's folder | the files the app made or changed there |
+| the folder the app is started in | the same, when the recipe names one (`run.cwd`; without an image, `SW_CWD`) and it is not a drive's root: a game whose exe lies in `bin\` may keep its saves beside it. The files of the image there that the app rewrites are kept as well, whole, large ones too, as in the app's folder. A folder the app moves to later (`SetCurrentDirectory`) is not kept for that |
 | the user's folders | the files the app made or changed below `C:\Documents and Settings\` (`base/windows-x86`: the profile `player`, and `All Users`), below `C:\Users\` and below `C:\ProgramData\` (`base/windows-x64`). The shell's folders (`SHGetFolderPath`, `SHGetKnownFolderPath`: application data, local application data, documents, the desktop, saved games, the common application data) and the profile the environment names (`USERPROFILE`) are all there, so a game's saves and settings are kept wherever among them it puts them |
 | `S:\` | every file |
 
@@ -96,6 +97,15 @@ either for the first of two.
 `base/windows-x64` has one locale, US English, for the user and the system (`GetUserPreferredUILanguages`,
 `LCIDToLocaleName`, `LocaleNameToLCID`), and the invariant one. Any other name or id is one it does not know
 (`ERROR_INVALID_PARAMETER`), though Windows knows it.
+
+A file the C runtime opens is in text mode unless its mode has `b` (`fopen`), its flags have `_O_BINARY` (`_open`), or
+`_fmode` says binary (`_set_fmode`, `__p__fmode`) and neither says text. In text mode a line feed is written as CR LF,
+CR LF is read as a line feed, and Ctrl-Z (0x1A) read is the end of the file; positions are the file's. The mode belongs
+to the descriptor: a stream, `_read` and `_write` on it share it, `_dup` and `_dup2` copy it, `_fdopen` keeps it, and
+`_setmode` changes it and returns the one before. The host's standard streams are never translated, whatever `_setmode`
+says. UTF-8 (`_O_U8TEXT`, `ccs=UTF-8`) is text mode like any other; UTF-16 (`_O_U16TEXT`, `_O_WTEXT`, `ccs=UTF-16LE`,
+`ccs=UNICODE`) is read and written as it is, without translation. A byte order mark is neither written nor looked for,
+and no encoding is converted. A Ctrl-Z at the end of a file opened to append (`a+`) is not taken away.
 
 ## The registry
 
@@ -472,7 +482,17 @@ the program's cursor. The runtime says where it is in the input ring ([host.md](
 
 `GetProcAddress` takes a function's number as well as its name, for the DLLs the base answers for whose numbers it
 knows. `xaudio2_9redist.dll` has `XAudio2Create` by the number 1 too. In `base/windows-x64`, `xinput1_4.dll` has XInput's functions by name and by number (2 is `XInputGetState`, 3
-`XInputSetState`); it and `xinput9_1_0.dll` both answer for the host's first gamepad, and `LoadLibrary` finds both.
+`XInputSetState`); it and `xinput9_1_0.dll` both answer for the host's first gamepad, and `LoadLibrary` finds both. In
+`base/windows-x86`, `xinput1_3.dll` answers for it too, by name and by number (2 `XInputGetState`, 3 `XInputSetState`,
+4 `XInputGetCapabilities`, 5 `XInputEnable`, 6 `XInputGetDSoundAudioDeviceGuids`, 7 `XInputGetBatteryInformation`,
+8 `XInputGetKeystroke`, which has none to give). Every other controller is not connected.
+
+In `base/windows-x86`, a window that asked for notices of every class of device, or of HID's or
+XInput's (`RegisterDeviceNotificationW`), is sent `WM_DEVICECHANGE` when the host's first gamepad comes
+(`DBT_DEVICEARRIVAL`) or goes (`DBT_DEVICEREMOVECOMPLETE`), the next time its program looks for messages; the notice names
+no device. When the message queue is full, the notice waits until there is room; a change that is over by then is not told.
+
+`hid.dll` and `setupapi.dll` are in both bases: there are no HID devices, and every list of devices is empty.
 
 ## Local time
 
