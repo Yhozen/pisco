@@ -223,10 +223,10 @@ fn find_in(libs: &[PathBuf], roots: &[PathBuf], s: &SteamRef) -> Vec<Found> {
 /// another platform's (Steam installs a game's Linux or Mac build there) or another edition's. While Steam still installs
 /// it, and where it lists none, that is not known
 fn lacks(i: &Installed, s: &SteamRef) -> bool { s.depot.is_some_and(|d| i.complete && !i.depots.is_empty() && i.depots.iter().all(|(n, _)| *n != d)) }
-/// The installs of the app that have not the depot the recipe names: each one's folder, and the depots it has
+/// The installs of the app that have not the depot the recipe names, their folder still there: each one's folder, and the depots it has
 pub fn others(s: &SteamRef) -> Vec<(PathBuf, Vec<u64>)> { others_in(&libraries(), s) }
 fn others_in(libs: &[PathBuf], s: &SteamRef) -> Vec<(PathBuf, Vec<u64>)> {
-    libs.iter().filter_map(|l| installed(l, s.app)).filter(|i| lacks(i, s)).map(|i| (i.dir, i.depots.iter().map(|x| x.0).collect())).collect()
+    libs.iter().filter_map(|l| installed(l, s.app)).filter(|i| lacks(i, s) && i.dir.is_dir()).map(|i| (i.dir, i.depots.iter().map(|x| x.0).collect())).collect()
 }
 /// others() for a message: "the one installed in <folder> has depot 247242, not 247241: ..."
 pub fn others_text(s: &SteamRef) -> Option<String> {
@@ -237,7 +237,15 @@ pub fn others_text(s: &SteamRef) -> Option<String> {
 /// Why the place best() gives was taken, for a message
 pub fn why(s: &SteamRef, f: &Found) -> String {
     if f.how != "depot" { return if f.complete { "Steam has all of it installed".into() } else { "Steam has not finished installing it, and there is no downloaded depot".into() }; }
-    others_text(s).unwrap_or_else(|| if find(s).iter().any(|x| x.how == "installed") { "Steam has not finished installing the app".into() } else { "Steam has not installed the app".into() })
+    others_text(s).unwrap_or_else(|| no_install(&libraries(), s))
+}
+/// Why no install of the app was taken, where none is another platform's
+fn no_install(libs: &[PathBuf], s: &SteamRef) -> String {
+    match libs.iter().filter_map(|l| installed(l, s.app)).find(|i| i.dir.is_dir()) {
+        None => "Steam has not installed the app".into(),
+        Some(i) if !i.complete => format!("Steam has not finished installing the app in {}", i.dir.display()),
+        Some(i) => format!("the app installed in {} has no {}", i.dir.display(), s.path),
+    }
 }
 /// The best place: a complete install, else a downloaded depot, else an install Steam has not finished
 pub fn best(s: &SteamRef) -> Option<Found> { find(s).into_iter().next() }
@@ -357,6 +365,15 @@ mod tests {
             assert_eq!(how(&s), beside, "{flags} {depots}, with the depot downloaded");
             assert_eq!(others_in(&libs, &s), if other { vec![(lib.join("steamapps/common/Game"), vec![72])] } else { vec![] }, "{flags} {depots}");
         }
+        // why an install was not taken; a manifest whose folder is gone is no install
+        assert_eq!(no_install(&libs, &s), format!("Steam has not finished installing the app in {}", lib.join("steamapps/common/Game").display()));
+        manifest(4, own);
+        assert_eq!(no_install(&libs, &SteamRef { path: "DF".into(), ..s.clone() }), format!("the app installed in {} has no DF", lib.join("steamapps/common/Game").display()));
+        manifest(4, foreign);
+        std::fs::remove_dir(lib.join("steamapps/common/Game")).unwrap();
+        assert!(others_in(&libs, &s).is_empty());
+        assert_eq!(no_install(&libs, &s), "Steam has not installed the app");
+        std::fs::create_dir(lib.join("steamapps/common/Game")).unwrap();
         // a recipe that names no depot takes the install, whatever it has
         manifest(4, foreign);
         let any = SteamRef { depot: None, ..s };
