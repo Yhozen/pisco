@@ -179,6 +179,10 @@ static void prints(void) {
     for (int i = 0; i < 1100; i++) b[i] = 0x7777;
     int n = wsprintfW(b, L"%s", big), k = 0; while (k < 1100 && b[k] && b[k] != 0x7777) k++;
     printf("wsprintfW of 1200 characters: %d, %d written, a zero after them %d\n", n, k, k < 1100 && b[k] == 0); }
+  { WCHAR b[1100]; char big[1201]; memset(big, 'a', 1200); big[1200] = 0;
+    int n = wsprintfW(b, L"x%S|y", big); printf("wsprintfW of 1200 bytes between others: %d, %.3ls\n", n, b);
+    n = wsprintfW(b, L"%.1024S", big); printf("wsprintfW of 1024 bytes: %d\n", n); n = wsprintfW(b, L"%.1023S", big); printf("wsprintfW of 1023: %d\n", n);
+    big[100] = 0; n = wsprintfW(b, L"%1000d%S|y", 5, big); printf("wsprintfW of 100 bytes after 1000: %d, ends %ls\n", n, b + n - 3); }
 #ifdef _WIN64
   W("%p", (void *)0x1234ABCD5678);
 #else

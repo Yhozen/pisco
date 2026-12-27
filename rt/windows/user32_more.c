@@ -140,9 +140,9 @@ static void format(Cpu *c, int wide) { // (buffer, format, ...): the characters 
       if (left) pad(&o, width - n, ' ');
     } else if (k == 's' || k == 'S') {
       u64 s = arg_at(c, &next, GUEST_BITS); s64 n = 0;   // (a null one is empty)
-      union { u16 w[1024]; u8 b[1024]; } text; s64 most = !s ? 0 : precision < 0 || precision > 1024 ? 1024 : precision;   // (more is never written)
+      union { u16 w[1024]; u8 b[1024]; } text; s64 most = !s ? 0 : precision < 0 || precision > 1024 ? 1024 : precision;
       if (wide && !units) n = s ? widen(text.w, (const u8 *)GP(s), most) : 0; else while (n < most && (units ? M16(s + 2 * n) : M8(s + n))) n++;
-      if (!wide && units && (n = narrow(text.b, s, n, 1024)) < 0) n = 0;
+      if (!wide && units && (n = narrow(text.b, s, n, 1023 - (s64)o.len)) < 0) break;   // (what does not fit, with a zero, ends the text)
       if (!left) pad(&o, width - n, ' ');
       for (s64 i = 0; i < n; i++) put(&o, wide == units ? CH(s + step * i) : wide ? text.w[i] : text.b[i]);
       if (left) pad(&o, width - n, ' ');
