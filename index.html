@@ -128,6 +128,15 @@ then stopped when it called that function ("no lifted function").</p>
 20 more than before, and none is lost; of its 1,468 tables two have fewer cases, <code>printf</code>'s, which were another's.
 DOS and 64-bit programs are read as before.</p>
 
+<h3>POSTAL, from your own copy, its program from its source <span class="d">2026-12-25</span><span class="tag">PR #612</span></h3>
+<p>POSTAL (1997) runs from its first screen into its first level, in Node and Chrome. The game is free on Steam. Its data
+comes from your copy; its program is built from the source its publisher released under the GPL, because the one Steam
+ships ends when Steam is not running. So there are no achievements and no cloud saves. Not yet played by hand, nor past
+its first level.</p>
+<p>For it, the 32-bit runtime measures a wide text (<code>DrawTextW</code>), tells a time as text (<code>_ctime64</code>), and takes Winsock 1's
+blocking hook, which the game's multiplayer menu sets. What <code>GetDIBits</code> and <code>GetObject</code> tell of a bitmap is now what
+Wine tells.</p>
+
 <h3>Duke Nukem 3D's Megaton Edition builds, and asks your Steam <span class="d">2026-12-25</span><span class="tag">PR #610</span></h3>
 <p>The 2013 engine of Duke Nukem 3D: Megaton Edition has a recipe. It asks Steam before anything else, so the
 Steam client on your computer is asked about the game, and without its yes the game says that it could not start Steam and
