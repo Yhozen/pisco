@@ -514,6 +514,7 @@ static void vertex_shaders(void) {
   group = "vs_1_1";
   VS("mov", 1, 1, OP(D3DSIO_MOV, oD(0), VC(A)));                                               // a
   VS("def", 1, 1, def(10, 0.6f, 0.4f, 0.2f, 1); OP(D3DSIO_MOV, oD(0), VC(A)));   // the shader's own c10: 0.6 0.4 0.2 1
+  VS("c81, a def's number", 1, 1, DO(SetVertexShaderConstantF(dev, 81, constants[C_F], 1)); OP(D3DSIO_MOV, oD(0), c_(81)));   // C_F, the shader ending five words on: 0.4 0.8 0.2 0.6
   VS("add", 1, 1, OP(D3DSIO_ADD, oD(0), VC(A), VC(B)));                                        // 0.8 0.6 1 1
   VS("sub", 1, 1, OP(D3DSIO_SUB, oD(0), VC(B), VC(A)));                                        // 0.4 0 0 0.2
   VS("mad", 1, 1, OP(D3DSIO_MAD, oD(0), VC(A), VC(B), VC(A)));                                 // 0.32 0.48 0.84 1

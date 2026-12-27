@@ -17,7 +17,7 @@ typedef struct { WORD tag, channels; DWORD rate, bytes; WORD block, bits, extra,
 #pragma pack(pop)
 // a method of an object by its slot in the vtable, stdcall
 #define CALL(ret, o, slot, types, ...) ((ret(__stdcall *) types)(*(void ***)(o))[slot])(o, ##__VA_ARGS__)
-enum { E_RELEASE = 2, E_COUNT = 3, E_DEVICE = 4, E_INIT = 5, E_SOURCE = 8, E_SUBMIX = 9, E_MASTER = 10, V_DETAILS = 0, V_SETVOLUME = 12, V_GETVOLUME = 13, V_MATRIX = 16, V_DESTROY = 18,
+enum { E_RELEASE = 2, E_COUNT = 3, E_DEVICE = 4, E_INIT = 5, E_SOURCE = 8, E_SUBMIX = 9, E_MASTER = 10, E_START = 11, E_STOP = 12, V_DETAILS = 0, V_SETVOLUME = 12, V_GETVOLUME = 13, V_MATRIX = 16, V_DESTROY = 18,
   S_START = 19, S_STOP = 20, S_SUBMIT = 21, S_FLUSH = 22, S_EXITLOOP = 24, S_STATE = 25, S_RATIO = 26 };
 static const GUID CLSID_27 = {0x5a508685, 0xa254, 0x4fba, {0x9b, 0x82, 0x9a, 0x24, 0xb0, 0x03, 0x06, 0xaf}}, IID_27 = {0x8bcf1f58, 0x9fe7, 0x4583, {0x8a, 0xc6, 0xe2, 0xad, 0xc4, 0x65, 0xc8, 0xbb}};
 
@@ -25,7 +25,7 @@ enum { RATE = 44100, HALF = RATE / 2 };
 static short tone[RATE * 2]; static BYTE coded[RATE * 2];
 static void *engine, *master; static HANDLE done;
 static volatile LONG starts, ends, loops, streams, fed, knocking; static void *feeding;
-static CRITICAL_SECTION app; static int guarded;   // a lock of the app's, which a callback wants too when `guarded`
+static CRITICAL_SECTION app; static int guarded, naps; static HANDLE inside; static volatile LONG woke;   // a lock of the app's, which a callback wants too when `guarded`
 static int check(const char *what, HRESULT hr) { printf("%s: 0x%08lx\n", what, (unsigned long)hr); fflush(stdout); return SUCCEEDED(hr); }
 
 static BUFFER part(int i) { BUFFER b = {i == 4 ? 0x40 : 0, HALF / 5 * 2, (const BYTE *)(tone + i * (HALF / 5)), 0, 0, 0, 0, 0, (void *)(INT_PTR)(i + 1)}; return b; }
@@ -36,6 +36,7 @@ static void __stdcall buffer_start(void *t, void *c) { (void)t; (void)c; Interlo
 static void __stdcall buffer_end(void *t, void *c) {   // a stream is fed from here, as Super Meat Boy's music is
   (void)t; (void)c; InterlockedIncrement(&ends);
   if (guarded) { InterlockedIncrement(&knocking); EnterCriticalSection(&app); LeaveCriticalSection(&app); }
+  if (naps) { if (inside) SetEvent(inside); Sleep(naps); InterlockedIncrement(&woke); }
   if (feeding && fed < 5) { BUFFER b = part(fed++); CALL(HRESULT, feeding, S_SUBMIT, (void *, const BUFFER *, void *), &b, NULL); }
 }
 static void __stdcall loop_end(void *t, void *c) { (void)t; (void)c; InterlockedIncrement(&loops); }
@@ -70,6 +71,7 @@ static HRESULT engine_new(void **e, void **m) {
   hr = CALL(HRESULT, *e, E_INIT, (void *, UINT32, UINT32), 0, 0xFFFFFFFF);
   return FAILED(hr) || !m ? hr : CALL(HRESULT, *e, E_MASTER, (void *, void **, UINT32, UINT32, UINT32, UINT32, const void *), m, 0, 0, 0, 0, NULL);
 }
+static DWORD WINAPI ticks(void *stop) { while (WaitForSingleObject(stop, 0) == WAIT_TIMEOUT) Sleep(1); return 0; }
 // plays to the end of the stream, says what the callbacks counted, and leaves a tenth of a second of silence
 static void play_on(const char *what, void *v, const BUFFER *b) {
   starts = ends = loops = streams = 0; ResetEvent(done);
@@ -142,8 +144,24 @@ int main(void) {
   printf("a callback that waits for the app's lock: called %ld, the owner asks the voice: %u queued, stream ends %ld\n", knocking, st.BuffersQueued, streams); fflush(stdout);
   guarded = 0; CALL(void, v, V_DESTROY, (void *)); Sleep(100);
 
+  // a callback that sleeps for three passes: the clock moves inside the mix. The tone is whole
+  naps = 30; sine(1540, 1); v = source(&mono, 0); BUFFER half[2] = {{0, HALF, (const BYTE *)tone}, {0x40, HALF, (const BYTE *)(tone + HALF / 2)}};
+  CALL(HRESULT, v, S_SUBMIT, (void *, const BUFFER *, void *), &half[0], NULL); play("a callback that sleeps, 1540 Hz", v, &half[1]);
+  // DestroyVoice while its callback sleeps, on whichever thread that is: it is over when DestroyVoice returns
+  inside = CreateEventA(0, TRUE, FALSE, 0); HANDLE stop = CreateEventA(0, TRUE, FALSE, 0), other_thread = CreateThread(0, 0, ticks, stop, 0, 0); woke = 0;
+  v = source(&mono, 0); shortly.pAudioData = (const BYTE *)tone; CALL(HRESULT, v, S_SUBMIT, (void *, const BUFFER *, void *), &shortly, NULL); CALL(HRESULT, v, S_START, (void *, UINT32, UINT32), 0, 0);
+  DWORD in_it = WaitForSingleObject(inside, 10000); CALL(void, v, V_DESTROY, (void *)); printf("DestroyVoice while its callback sleeps: %lu, the callback over %ld\n", in_it, woke); fflush(stdout);
+  naps = 0; SetEvent(stop); WaitForSingleObject(other_thread, INFINITE); Sleep(100);
+
   // a second engine beside the first: its Release leaves the first one's voices alone, and a later one starts with no mastering voice
   void *kept = engine, *other = 0, *its = 0; check("a second engine", engine_new(&other, &its)); engine = other;
+  // the first engine's callback waits for the app's lock, whose owner stops the second: that has no callback to wait for
+  engine = kept; sine(440, 1); v = source(&mono, 0); knocking = streams = 0; guarded = 1; EnterCriticalSection(&app);
+  CALL(HRESULT, v, S_SUBMIT, (void *, const BUFFER *, void *), &shortly, NULL); CALL(HRESULT, v, S_START, (void *, UINT32, UINT32), 0, 0);
+  for (int i = 0; i < 500 && !knocking; i++) Sleep(10);
+  CALL(void, other, E_STOP, (void *)); LeaveCriticalSection(&app); for (int i = 0; i < 500 && !streams; i++) Sleep(10);
+  printf("StopEngine of the second while a callback of the first waits: called %ld, stream ends %ld; started again 0x%08lx\n", knocking, streams, (unsigned long)CALL(HRESULT, other, E_START, (void *))); fflush(stdout);
+  guarded = 0; CALL(void, v, V_DESTROY, (void *)); Sleep(100); engine = other;
   sine(1320, 1); play("a tone of the second engine, 1320 Hz", source(&mono, 0), &b); printf("its Release: %lu\n", CALL(ULONG, other, E_RELEASE, (void *))); engine = kept;
   sine(1430, 1); play("the first engine after that, 1430 Hz", source(&mono, 0), &b);
   check("a third engine", engine_new(&other, 0));

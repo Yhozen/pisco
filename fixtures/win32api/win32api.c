@@ -473,8 +473,9 @@ static void registered(void) {
   // timers
   void *q = CreateTimerQueue(), *tm = 0; t.calls = t.timeouts = 0;
   ok = CreateTimerQueueTimer(&tm, q, told, &t, 10, 10, 0); for (int i = 0; i < 3; i++) WaitForSingleObject(t.done, 10000);
-  P("a timer each 10 ms: %d, three calls or more %d, each for a time %d\n", ok, t.calls >= 3, t.calls == t.timeouts);
-  ok = ChangeTimerQueueTimer(q, tm, 0xFFFFFFF0, 0); int gone = DeleteTimerQueueTimer(q, tm, all); WaitForSingleObject(t.done, 0); s32 had = t.calls; quiet = WaitForSingleObject(t.done, 40);
+  int made = ok, three = t.calls >= 3; ok = ChangeTimerQueueTimer(q, tm, 0xFFFFFFF0, 0); int gone = DeleteTimerQueueTimer(q, tm, all);
+  P("a timer each 10 ms: %d, three calls or more %d, each for a time %d\n", made, three, t.calls == t.timeouts);   // (counted when none runs)
+  WaitForSingleObject(t.done, 0); s32 had = t.calls; quiet = WaitForSingleObject(t.done, 40);
   P("changed %d, deleted %d; then no call: %u, %d\n", ok, gone, quiet, t.calls == had);
   Own own = {0, 0, CreateEventA(0, 0, 0, 0), CreateEventA(0, 0, 0, 0)}; void *go = CreateEventA(0, 0, 0, 0);
   RegisterWaitForSingleObject(&own.watch, go, ends_itself, &own, 0xFFFFFFFF, 0); SetEvent(go); r1 = WaitForSingleObject(own.done, 10000); r2 = WaitForSingleObject(own.ended, 10000);

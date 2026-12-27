@@ -851,7 +851,8 @@
 #            thread fills while it plays, recorded whole: 3 seconds of counted frames, none missing, none twice
 #   xaudio27 tests/audio/xaudio27.sh: fixtures/xaudio27 (XAudio2 2.7, made with CoCreateInstance: PCM, Microsoft's ADPCM,
 #            a loop inside a buffer, a stream fed from OnBufferEnd, a submix voice, an output matrix, a ratio, a voice
-#            used again, a callback that wants a lock of the app's, two engines) as a
+#            used again, a callback that wants a lock of the app's, one that sleeps (the clock moves inside
+#            a mix: rt/mixer.c), two engines) as a
 #            32-bit program in Node, strict: its lines on the virtual clock and on the host's, its tones, and the same
 #            samples on two runs
 #   dsound3d tests/audio/dsound3d.sh: fixtures/dsound3d (DirectSound's 3D sound: a 3D primary buffer and its listener,
