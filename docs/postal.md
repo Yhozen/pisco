@@ -103,7 +103,7 @@ starts the saved level again. Under Wine the game needs a sound device: with non
 ## Not there
 
 - **Achievements and cloud saves**, as above.
-- **SDL's message box.** Dialogs are not made, so an error the game would tell in one is not shown.
+- **SDL's message box.** Dialogs are not made: an error the game would tell in one is printed in the log, not shown.
 - **Multiplayer**: its menus open; there is no network behind them.
 - **Not tried:** the other campaigns, the levels after the first, the demo to its end, a gamepad.
 - **Another screen shape.** The desktop is 1024x768, so the game is 4:3. It can be wider, up to the desktop's shape.

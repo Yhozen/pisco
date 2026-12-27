@@ -321,7 +321,7 @@ Wine at run time). Wine is the oracle it is compared with. What the game needs, 
   cached. An app's own layers are built locally and never published.
 - **A game that asks Steam** (the library `steam`, `rt/windows-x86/steam.c`, `rt/windows-x64/steam.c`): the Steam client on the player's computer is
   asked and its answer passed on, in Node and in `pisco open`'s page ([research/steam.md](research/steam.md#a-game-that-asks-steam);
-  `tests/run.sh steam steam64`). It answers a recent SDK (1.62), and for 32 bits the DLLs of 2014 and 2015, whose functions
+  `tests/run.sh steam steam64`). It answers a recent SDK (1.62), and for 32 bits the DLLs of 2013 to 2015, whose functions
   give the interfaces; no game with those has run after a yes yet. `pisco-steam` itself was run on a signed-in Steam on Linux
   (one yes, one no, both right). Next: on a Mac.
 

@@ -59,10 +59,11 @@ three calls for files. After a yes all of these answer as offline: no name, no l
 
 ## What it asked for
 
-The game, SDL2 and the HLSL compiler import things no 32-bit app had asked for:
+The game, SDL2 and the HLSL compiler import things few 32-bit apps had asked for, or none:
 
 - **SDL2's start**: what Shadow Warrior Classic Redux ([shadow-warrior.md](shadow-warrior.md)) and VVVVVV
-  ([vvvvvv.md](vvvvvv.md)) asked for too, and a text's extent and `DrawText`.
+  ([vvvvvv.md](vvvvvv.md)) asked for too, and what its message box does: a text's extent and `DrawText`, as in POSTAL
+  ([postal.md](postal.md)). `fixtures/desktop32` has them, as Wine answers.
 - **A message box of a dialog's template** (`DialogBoxIndirectParam`), which is how SDL shows one. Its texts are printed, as
   `MessageBox`'s are, and the app is told that no dialog was made.
 - **`d3d11.dll` by `LoadLibrary`** in a 32-bit app whose recipe has the library
