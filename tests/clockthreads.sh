@@ -3,7 +3,7 @@
 # tests/run.sh clockthreads: fixtures/clockthreads (threads that sleep while the main thread presents frames, a 64-bit
 # Windows program) built with llvm-mingw, lifted and run in Node in strict mode on the virtual clock (SW_CLOCK=16667).
 # What it prints must be fixtures/clockthreads/expected.txt, twice: each time it prints is the frames presented times
-# 16.667 ms plus what the main thread waited and slept (docs/spec/sessions.md, Time). expected.txt was worked out
+# 16.667 ms plus what the main thread waited and slept (docs/spec/sessions.md, Time), also beside a wait of 24 days. expected.txt was worked out
 # from that rule, not made by Wine: Wine runs on the host's clock.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
@@ -18,4 +18,4 @@ run() {
   cmp -s $d/$1.txt fixtures/clockthreads/expected.txt || { echo "$1: differs from expected.txt (< ours, > expected):"; diff $d/$1.txt fixtures/clockthreads/expected.txt | head -12; exit 1; }
 }
 run got; run got2
-echo "$(grep -c ' ms$' fixtures/clockthreads/expected.txt) times as expected, twice: $(tail -2 fixtures/clockthreads/expected.txt | head -1)"
+echo "$(grep -c ' ms$' fixtures/clockthreads/expected.txt) times as expected, twice: $(grep '^frame 120' fixtures/clockthreads/expected.txt); none moved to a wait 24 days away"

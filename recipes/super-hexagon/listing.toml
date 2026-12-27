@@ -21,7 +21,7 @@ We may not give it to you. Your files never leave your computer.
 devices = ["keyboard"]
 
 [get.game]
-how = "Your own copy, installed by Steam: the folder steamapps/common/Super Hexagon."
+how = "Your own copy, Steam's Windows version: the folder steamapps/common/Super Hexagon."
 page = "https://store.steampowered.com/app/221640/"
 
 [get.vc2015]

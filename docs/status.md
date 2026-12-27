@@ -386,6 +386,11 @@ loads itself and Miles Sound System 6.1c beside it ([mohaa.md](mohaa.md)). What 
   textures read back (`glGetTexImage`), a window that changes its size. `tests/gfx/opengl.sh` draws with each in a program of our own and
   reads the pixels back in Chrome: the ones OpenGL's rules give. Not yet: lighting, display lists; vertices kept on
   the GPU ([prey-demo.md](prey-demo.md#not-done)).
+- **OpenGL 2.1**, for an app whose recipe asks for it (`[quirks] opengl = "2.1"`):
+  GLSL 1.10 and 1.20 as WGSL (`gl_glsl.c`, every stage validated by naga in `tests/gfx/gl-glsl-x86.sh`), programs with
+  their uniforms and attributes (`opengl21.c`), framebuffer objects, blend equations, generated levels, texels packed
+  in 16 and 32 bits. `tests/gfx/opengl.sh` reads their pixels too. What is not done is on
+  [the platform's page](spec/platforms/windows.md#opengl).
 - **DirectSound** (`[libraries.dsound]`): software buffers on the runtime's mixer (no hardware buffers). For a 32-bit
   program its 3D sound is mixed too (`DSBCAPS_CTRL3D`, `IDirectSound3DBuffer`, the primary buffer's
   `IDirectSound3DListener`): distance, the cone, the side as stereo panning, the Doppler shift, deferred settings.
@@ -593,6 +598,9 @@ What it brought to the runtime so far:
   what Chrome answered to `Page.navigate` and which address the page is at: the next hang's log has both.
 - A movie Bink 2 plays through DirectSound loses about a second of its sound on a virtual clock, at other places in
   each run; on the host's clock it is whole. Cause not known ([spec/sessions.md](spec/sessions.md), Time).
+- A malformed cabinet can stop `pisco` with a panic of the `cab` library (0.6.0) where an error should be said: a file
+  whose place is past its folder's data. Seen with cabinets made for it, in a recipe's `cab` step. An input's sha256 is
+  checked first, so it takes a recipe that names such a file, or an `unpinned` input that is one.
 - 64-bit exceptions resume at the landing pads the lifter finds: GCC / LLVM LSDA, C scope tables, MSVC FH3 catch
   and cleanup funclets and catch continuations, and FH4's compressed tables (handlers named by a local
   `__GSHandlerCheck_EH4` too).
