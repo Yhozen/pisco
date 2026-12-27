@@ -16,6 +16,12 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>An image that is not lifted names every archive it was made from <span class="d">2026-12-27</span><span class="tag">PR #606</span></h3>
+<p>An image's config says which files the app was made from. When a <code>cab</code> step reads an archive of its own (Microsoft's
+runtimes are the usual case), its sha256 belongs there too, as <code>source.inputs</code>. That was written for lifted apps only.
+It is there for .NET and React Native apps now. No recipe here has such a step for one of them yet, so no image of theirs
+changes.</p>
+
 <h3>Shadow Warrior in its levels; saves beside the program's folder are kept <span class="d">2026-12-25</span><span class="tag">PR #597</span></h3>
 <p>Shadow Warrior Classic Redux runs past its films into its menu and the first levels of both episodes, on its owner's
 computer with Steam signed in. Scripted keys and the mouse walked, threw, picked things up, saved and loaded. Nobody played it by hand yet.</p>
