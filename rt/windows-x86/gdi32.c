@@ -33,7 +33,12 @@ static Gdi *get(u64 h, int type) {
   return o && (!type || o->type == type) ? o : 0;
 }
 static Gdi *make(int type) {
-  for (unsigned i = 1; i < OBJECTS; i++) if (!objects[i]) { Gdi *o = objects[i] = calloc(1, sizeof *o); o->type = (u8)type; o->handle = FIRST + 4 * i; return o; }
+  // the handles in turn, not the first free one: an app that deletes an object twice, or a region its window took, must not hit a new one
+  static unsigned last;
+  for (unsigned n = 1; n < OBJECTS; n++) {
+    unsigned i = 1 + (last + n - 1) % (OBJECTS - 1); if (objects[i]) continue;
+    Gdi *o = objects[i] = calloc(1, sizeof *o); o->type = (u8)type; o->handle = FIRST + 4 * i; last = i; return o;
+  }
   rt_fatal("gdi32: out of object handles");
 }
 // The face and size a LOGFONT gets: its height (the cell's if positive, the characters' if negative, the default

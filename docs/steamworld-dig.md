@@ -67,7 +67,8 @@ game goes on by itself. Nobody is signed in; there are no achievements and no le
 - **What SDL 2 asks of Windows**: nearly all of it came with [Shadow Warrior Classic Redux](shadow-warrior.md) and
   [VVVVVV](vvvvvv.md). New are regions (`CreateRectRgn`, `CombineRgn`), `GetClassInfoA`, `PostThreadMessageA` and
   `CreateNamedPipeA`, which makes no pipe. `SetWindowRgn` takes the region it is given, as Windows does: before, each
-  one stayed. `tests/run.sh win32sdl` calls each; Wine prints the same lines.
+  one stayed. `tests/run.sh win32sdl` calls each; Wine prints the same, but that it
+  makes the pipe.
 - **The picture's shape**: the game takes the desktop's size, and the base's desktop is 4:3. The recipe writes the
   game's own setting (`Screen.FullscreenSize`, 1280x720) into its settings file. A size chosen in the game stays.
 
