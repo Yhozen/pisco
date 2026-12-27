@@ -83,11 +83,12 @@ u64 rt_clock_held_lost_us(void) { if (!rt_clock_held()) return 0; pthread_mutex_
 // 100 µs or so, from then on read for a nanosecond. The word only goes forward (the ticker and the readers below raise
 // it, never lower it), so a read is never less than one made before on any thread, as Windows' clocks are; it is at
 // most a tick behind the host's. A thread that finds the word unchanged after TICK_STALE reads looks at the host's
-// clock itself, and moves the word on when it stood more than 2 ms: a ticker that stopped, or a host without one,
-// never stops the clock.
+// clock itself and moves the word on: a wait shorter than a tick (Unreal's 53 cycles of rdtsc, 40 times over) ends as
+// it does on the host's clock and not at the next tick, and a ticker held up by busy threads, or stopped, holds
+// nobody. The fence: a guest's load of what another thread read is a plain one, which ARM may do after the word's.
 #define TICKER_READS 4096
 #define TICKER_SPAN 20000
-#define TICK_STALE 65536
+#define TICK_STALE 64
 static u64 tick __attribute__((aligned(8)));   // the host's clock in µs, written by its ticker; 0 while there is none
 static int ticker_asked;
 static __thread double burst_at; static __thread u32 burst_reads, same_reads; static __thread u64 same_word;
@@ -98,11 +99,12 @@ static u64 tick_raise(u64 to) {   // the word to at least `to`; what it is now
 }
 static __thread double host_last;   // what this thread read last: a read before the ticker's first word may be after it
 double rt_host_us(void) {
+  __atomic_thread_fence(__ATOMIC_SEQ_CST);
   u64 w = __atomic_load_n(&tick, __ATOMIC_RELAXED);
   if (w) {
     if (w == same_word && ++same_reads >= TICK_STALE) {
       same_reads = 0; double now = host_now_us();
-      if (now > (double)w + 2000) w = tick_raise((u64)now);
+      if (now > (double)w) w = tick_raise((u64)now);
     } else if (w != same_word) { same_word = w; same_reads = 0; }
     double v = (double)w; if (v < host_last) v = host_last;
     return host_last = v;
@@ -114,6 +116,10 @@ double rt_host_us(void) {
   }
   return host_last = now;
 }
+
+// a fork's child: a copy of the parent's memory, the word with it, and no ticker writes into it. It reads the host
+// until it reads that often itself (rt/linux-x64/process.c)
+void rt_clock_forked(void) { __atomic_store_n(&tick, 0, __ATOMIC_RELAXED); ticker_asked = 0; burst_reads = 0; }
 
 u64 rt_now_us(void) {
   if (rt_clock_virtual()) return 1104580800000000ull + __atomic_load_n(&clock_virtual, __ATOMIC_SEQ_CST);

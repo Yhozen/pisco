@@ -553,11 +553,20 @@ addEventListener('message', (e) => {
 // What the app's workers say, each on its own port to this page: what one said first is read first, and nobody else gets
 // it. (It was a BroadcastChannel: every other worker got each message too, a stored file's bytes with it, and one that
 // waits or runs in the app's code never takes them: they stayed in memory until it ended)
-// a process's clock in its memory (web/clock-ticker.mjs), once a thread of it reads the clock millions of times a second
-const tickers = new WeakSet();
+// a process's clock in its memory (web/clock-ticker.mjs, in a worker of clock-ticker.js), once a thread of it reads the clock millions of times a second
+const tickers = new Map();   // (a memory's: its worker and its stop words)
 function startTicker({ word, memory: mem }) {
-  if (tickers.has(mem)) return; tickers.add(mem);
-  new Worker(new URL('../clock-ticker.mjs', import.meta.url), { type: 'module' }).postMessage({ memory: mem, word, t0: performance.timeOrigin });
+  if (tickers.has(mem)) return;
+  const w = new Worker(new URL('clock-ticker.js', import.meta.url), { type: 'module' }), stop = new Int32Array(new SharedArrayBuffer(8));
+  tickers.set(mem, { w, stop }); w.postMessage({ memory: mem, word, t0: performance.timeOrigin, stop });
+}
+// the ticker of a memory that goes to another process (an execve's program, a spare): it writes into it no more once
+// this has come back (or after 100 ms, a worker that never began)
+async function stopTicker(mem) {
+  const t = tickers.get(mem); if (!t) return;
+  tickers.delete(mem); Atomics.store(t.stop, 0, 1);
+  const r = Atomics.waitAsync(t.stop, 1, 0, 100); if (r.async) await r.value;
+  t.w.terminate();
 }
 function heard(m) {
   if (m.ahead) { readAhead(m.ahead); return; }
@@ -784,7 +793,8 @@ async function run(image) {
       // a process that has ended, or whose execve was taken, and has left the app's code: its memory is for the next
       if (m.ended !== undefined) {
         w.terminate(); left();
-        if (!taken && reusable(data) && spare.length < SPARE) spare.push(data.memory);
+        if (!taken && reusable(data) && spare.length < SPARE) { const mem = data.memory; stopTicker(mem).then(() => { if (spare.length < SPARE) spare.push(mem); }); }
+        else if (!taken) stopTicker(data.memory);
       }
       // an execve: the program gets the process's own memory, zeroed once the process has left, when it is the size a
       // program starts with (64 MiB); another otherwise
@@ -792,7 +802,8 @@ async function run(image) {
         taken = reusable(data) && data.memory.buffer.byteLength === 1024 * 65536;
         const mem = made('execve', () => (taken ? data.memory : processMemory(1024, true))); if (!mem) return;
         const mod = await moduleOf(m.exec.program.blob);
-        if (taken) { await leaving; new Uint8Array(mem.buffer).fill(0); }
+        if (taken) { await leaving; await stopTicker(mem); new Uint8Array(mem.buffer).fill(0); }
+        else stopTicker(data.memory);
         startProcess({ ...boot, module: mod, memory: mem, pid: m.exec.pid, mode: 'exec', tids: one(),
           args: m.exec.args, env: { ...env, ...m.exec.settings }, tid: 0, pool: { ctl, slot: -1 } });
         w.terminate();

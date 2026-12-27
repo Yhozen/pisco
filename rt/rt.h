@@ -21,6 +21,7 @@ HOST("now_us") double host_now_us(void);
 // a word of the module's memory every 100 µs or so, and from then on every read is that word. In microseconds, never
 // less than a read before it on any thread, and up to a tick behind the host's.
 double rt_host_us(void);
+void rt_clock_forked(void);   // a fork's child: no ticker writes its word (clock.c)
 HOST("clock_ticker") void host_clock_ticker(uptr word);   // the host starts a thread that writes its clock (µs) to this u64 (clock.c)
 // The app's clock, in microseconds since 1970: the host's, or with SW_CLOCK=<microseconds a frame> a virtual one
 // that starts at a fixed date and moves by that step when a frame is presented and by the time asked for on Sleep

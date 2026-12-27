@@ -3,8 +3,9 @@
 # Run from the repository root (tests/run.sh clockreads). fixtures/clockreads (a mingw x86-64 program that reads the
 # clock as an engine does: QueryPerformanceCounter millions of times a second, rdtsc in a wait loop, on one thread and
 # on four) built as wasm32, and as wasm64 where this Node compiles a 64-bit module (24 or later), and run in Node.
-# A read must take under MAX_NS (default 30) nanoseconds once the program reads that often (each one went to the host's
-# JavaScript clock: 87 ns here, a fifth of Gothic 1 Remake's render thread in Chrome); the reads only go forward, on
+# A read must take under MAX_NS (default 60) nanoseconds once the program reads that often (each one went to the host's
+# JavaScript clock: 87 ns here, a fifth of Gothic 1 Remake's render thread in Chrome; now a load of a word after a fence,
+# which is an mfence on x86: 46 ns here, 21 in Chrome on an M1); the reads only go forward, on
 # one thread and across threads; a wait of 53 cycles of rdtsc (Unreal's, before a thread sleeps) lasts under WAIT_US
 # (default 20) microseconds, alone and with six threads spinning beside it (with a clock that moves by a ticker's 0.1 ms
 # it lasted until the next tick, and Gothic's frames took 58 ms in place of 35 on an M1); Sleep(50) is 48 to 90 ms by
@@ -13,7 +14,7 @@ set -euo pipefail
 out=out/clockreads
 MINGW=${MINGW:-$HOME/tools/llvm-mingw-20261117-ucrt-ubuntu-22.04-x86_64}
 if [ ! -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then echo "skip  clockreads: no llvm-mingw in MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; exit 0; fi
-max=${MAX_NS:-30} wait=${WAIT_US:-20}
+max=${MAX_NS:-60} wait=${WAIT_US:-20}
 cargo build -q --release -p pisco-lifter -p pisco
 fixtures/clockreads/build.sh "$out" > /dev/null
 widths=(wasm32)

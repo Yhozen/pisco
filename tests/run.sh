@@ -269,8 +269,9 @@
 #            printf family with its arguments in the call, more than four and doubles among them, and its qsort
 #   clockreads tests/clockreads/run.sh: fixtures/clockreads (a 64-bit program that reads QueryPerformanceCounter and
 #            rdtsc millions of times a second, on one thread and on four) in Node, as wasm32 and, with Node 24, wasm64:
-#            a read under 30 ns once it reads that often, the reads only forward (across threads too), Sleep(50) and
-#            1.2 s against the date kept. About 30 s. Skipped without llvm-mingw
+#            a read under 60 ns once it reads that often, the reads only forward (across threads too), a wait of 53
+#            cycles of rdtsc under 20 us, alone and beside six spinning threads, Sleep(50) and 1.2 s against the date
+#            kept. About 30 s. Skipped without llvm-mingw
 #   win64libs fixtures/win64libs, 64-bit programs (llvm-mingw) that call a library of base/windows-x64 their recipe
 #            asks for: galaxy.exe, GOG Galaxy's SDK (Galaxy64.dll) as GOG's Steam API wrapper calls it, with no client:
 #            nobody signed in, a sign-in that fails to each listener once, the unauthorized error on its thread. What

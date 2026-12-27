@@ -27,6 +27,7 @@ s64 sys_fork(Cpu *c, u64 next) {
 }
 __attribute__((export_name("rt_fork_resume"))) void rt_fork_resume(void) {
   __wasm_init_tls(child_tls); memcpy(child_tls, fork_tls, fork_tls_size);
+  rt_clock_forked();
   Cpu *c = fork_cpu;
   R[RAX] = 0;   // fork's result in the child
   if (rt_trace) rt_log("fork: the child goes on at 0x%llx", fork_pc);
