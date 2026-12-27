@@ -16,6 +16,12 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>.NET games: three shader forms that Chrome refused <span class="d">2026-12-27</span><span class="tag">PR #608</span></h3>
+<p>The shader translator of .NET Framework games wrote three rare forms of GLSL in a way Chrome does not take. <code>a ^^ b</code> and a
+call with two comparisons, <code>g(a &lt; b, c &gt; d)</code>, are written correctly now. The comma operator, <code>(a, b)</code>, is refused with a
+message. Hammerwatch's shaders use none of them.</p>
+<p>When there is no Chrome, <code>tools/run-chrome.mjs</code> says so in one line and removes the profile it had made.</p>
+
 <h3>An image that is not lifted names every archive it was made from <span class="d">2026-12-27</span><span class="tag">PR #606</span></h3>
 <p>An image's config says which files the app was made from. When a <code>cab</code> step reads an archive of its own (Microsoft's
 runtimes are the usual case), its sha256 belongs there too, as <code>source.inputs</code>. That was written for lifted apps only.
