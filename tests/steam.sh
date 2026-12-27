@@ -109,6 +109,7 @@ fi
 # 6. the local server: this pisco's, and the copy's with the stand-in. Each has a store and a port of its own
 port=$((20000 + RANDOM % 20000))
 serve() { # name, pisco, port: pisco open's page; its address in $T/<name>.url
+  : > $T/$1.out   # (else the loop can read an earlier run's address before this server's shell has emptied the file)
   PISCO_HOME=$root/$T/home-$1 $2 open $T/image --no-browser --port $3 > $T/$1.out 2>&1 & pids+=($!)
   for _ in $(seq 100); do grep -o 'http://[^ ]*' $T/$1.out > $T/$1.url && return; sleep 0.1; done
   no "pisco open printed no address: $(tail -2 $T/$1.out)"
