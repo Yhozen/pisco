@@ -37,8 +37,8 @@ typedef struct {
   int stage; char *log; size_t log_cap;
   GlGlslShader *sh; GlGlslProgram *pr;   // sh: a first reading; pr: a linked program
   Sym *syms; int nsyms, depth; Fn *fns; int nfns, cur;   // cur: the function being written
-  Text decl, body, init;
-  int uses_coord, uses_facing, version, loops, deep, nest, helpers, pushed; uint32_t inputs;   // deep: expressions and statements inside each other; nest: blocks of what is written; inputs: the fixed function's that were declared, a bit each
+  Text decl, body, init, in;   // in: a fragment stage's varyings, from what the vertex stage gave
+  int uses_coord, uses_facing, version, loops, left, deep, nest, helpers, pushed; uint32_t inputs;   // deep: expressions and statements inside each other; nest: blocks of what is written; left: ways out of the loop being written; inputs: the fixed function's that were declared, a bit each
 } C;
 
 static void fail_at(C *c, int line, const char *f, ...) __attribute__((format(printf, 3, 4)));
@@ -250,6 +250,16 @@ static void preprocess(C *c, const char *src, size_t len) {
 // ---- types ----
 static const GlslType T_FLOAT = {GLSL_FLOAT, 1, 1}, T_INT = {GLSL_INT, 1, 1}, T_BOOL = {GLSL_BOOL, 1, 1};
 static GlslType vec(int kind, int n) { return (GlslType){(uint8_t)kind, (uint8_t)n, 1}; }
+// a constant that is written out, one number or a vector of them: is one a 0?
+static int has_zero(const char *s) {
+  for (;;) {
+    while (*s && strchr("(-, )", *s)) s++;
+    if (!strncmp(s, "vec", 3) && digit(s[3])) { while (*s && *s != '(') s++; continue; }
+    char *end; double v = strtod(s, &end); if (end == s || !*end || !strchr(",)", *end)) return end != s && !*end && v == 0;
+    if (v == 0) return 1;
+    s = end;
+  }
+}
 static int same(GlslType a, GlslType b) { return a.kind == b.kind && a.rows == b.rows && a.cols == b.cols; }
 static int scalar(GlslType t) { return t.rows == 1 && t.cols == 1 && t.kind >= GLSL_FLOAT && t.kind <= GLSL_BOOL; }
 static int matrix(GlslType t) { return t.cols > 1; }
@@ -388,7 +398,7 @@ static E binary(C *c, const char *op, E a, E b) {
   if (a.known && b.known && strchr("+-*/", op[0]) && !op[1] && !(op[0] == '/' && !b.value)) {
     long long x = a.value, y = b.value; return number(c, op[0] == '+' ? x + y : op[0] == '-' ? x - y : op[0] == '*' ? x * y : x / y);
   }
-  if (op[0] == '/' && a.constant && b.constant) { char *end; const char *n = b.s + strspn(b.s, "(-"); if (strtod(n, &end) == 0 && end != n && !end[strspn(end, ")")]) { fail(c, "a constant divided by 0"); return none(); } }   // (no value in WGSL)
+  if (op[0] == '/' && b.constant && (a.constant || b.t.kind == GLSL_INT) && has_zero(b.s)) { fail(c, "%s divided by 0", a.constant ? "a constant" : "an int"); return none(); }   // (no value in WGSL)
   if (op[0] == '/' && a.t.kind == GLSL_INT && b.known && !b.value) { fail(c, "divided by 0"); return none(); }
   int equal = !strcmp(op, "==") || !strcmp(op, "!="), order = !strcmp(op, "<") || !strcmp(op, ">") || !strcmp(op, "<=") || !strcmp(op, ">=");
   if (a.t.kind != b.t.kind) { a = to_float(c, a); b = to_float(c, b); }
@@ -599,7 +609,11 @@ static const char *from_rows(C *c, GlslType t, const char *s) {
 static E primary(C *c) {
   Tok t = next(c);
   if (t.kind == 'd') return number(c, strtoll(t.s, 0, 0));
-  if (t.kind == 'f') { const char *s = t.s[0] == '.' ? fmt(c, "0%s", t.s) : t.s; E e = made(c, T_FLOAT, strpbrk(s, ".eE") ? s : fmt(c, "%s.0", s)); e.constant = 1; if (strtod(s, 0) > 3.4028234e38) fail(c, "%s is more than a float holds", s); return e; }
+  if (t.kind == 'f') { const char *s = t.s[0] == '.' ? fmt(c, "0%s", t.s) : t.s; E e = made(c, T_FLOAT, strpbrk(s, ".eE") ? s : fmt(c, "%s.0", s)); e.constant = 1;
+    double v = strtod(s, 0); if (v >= 3.4028235677973366e38) fail(c, "%s is more than a float holds", s);
+    if (v > 3.4028234e38) e.s = "3.4028234663852885e+38";   // (the greatest float, FLT_MAX: a browser refuses a text a little above it)
+    return e;
+  }
   if (is(t, "(")) { E e = expression(c); expect(c, ")"); e.writable = 0; e.sym = 0; return e; }
   if (is(t, "true") || is(t, "false")) { E e = made(c, T_BOOL, t.s); e.constant = 1; return e; }
   if (t.kind != 'i') { c->at--; fail(c, "an expression expected, not '%s'", t.s); return none(); }
@@ -607,6 +621,7 @@ static E primary(C *c) {
   Sym *y = sym(c, t.s);
   if (y && y->global && c->sh) { GlGlslVar *v = (GlGlslVar *)var_of(&c->sh->uniforms, t.s); if (!v) v = (GlGlslVar *)var_of(&c->sh->attributes, t.s); if (!v) v = (GlGlslVar *)var_of(&c->sh->varyings, t.s); if (v) v->used = 1; }
   if (!y) { c->at--; if (!strncmp(t.s, "gl_", 3)) { c->at++; return builtin_variable(c, t.s); } fail(c, "%s is not declared", t.s); return none(); }
+  if (sampler(y->t) && y->global && c->stage != GL_GLSL_FRAGMENT) { fail(c, "%s: a texture is not read in a vertex shader", t.s); return none(); }
   E e = made(c, y->t, y->s); e.count = y->count; e.uniform = y->uniform && y->count; e.writable = y->writable; e.constant = y->constant; e.known = y->known; e.value = y->value; e.base = y->s; e.sym = y->name;
   if (y->uniform && !y->count) e.s = from_rows(c, y->t, y->s);
   if (y->known) e.s = fmt(c, y->value < 0 ? "(%d)" : "%d", y->value);
@@ -751,28 +766,36 @@ static void statement_of(C *c) {
     do { if (more++ > ELSES) { fail(c, "more than %d else ifs in a row", ELSES); return; } const char *s = test(c); put(&c->body, "if (%s) ", s); block(c); if (!accept(c, "else")) return; put(&c->body, "else "); } while (accept(c, "if"));
     block(c); return;
   }
-  if (accept(c, "while")) { const char *s = test(c); put(&c->body, "loop { if (!%s) { break; }\n", s); c->loops++; nested(c, 1); block(c); nested(c, -1); c->loops--; put(&c->body, "}\n"); return; }
+  if (accept(c, "while")) { const char *s = test(c); put(&c->body, "loop { if (!%s) { break; }\n", s); c->loops++; int left = c->left; nested(c, 1); block(c); nested(c, -1); c->loops--; c->left = left | (c->left & 2); put(&c->body, "}\n"); return; }
   if (accept(c, "do")) {
-    put(&c->body, "loop {\n"); c->loops++; nested(c, 1); block(c); nested(c, -1); c->loops--;
+    put(&c->body, "loop {\n"); c->loops++; int left = c->left; nested(c, 1); block(c); nested(c, -1); c->loops--; c->left = left | (c->left & 2);
     if (!accept(c, "while")) { fail(c, "'while' expected, not '%s'", peek(c).s); return; }
     const char *s = test(c); expect(c, ";"); put(&c->body, "continuing { break if !%s; }\n}\n", s); return;
   }
   if (accept(c, "for")) {
     expect(c, "("); put(&c->body, "{\n"); enter(c);
     if (!accept(c, ";")) { if (starts_type(c)) locals(c); else simple(c); expect(c, ";"); }
-    put(&c->body, "loop {\n");
-    if (!accept(c, ";")) { E e = expression(c); expect(c, ";"); if (!c->failed && !same(e.t, T_BOOL)) fail(c, "a condition that is a %s", glsl_name(c, e.t)); put(&c->body, "if (!%s) { break; }\n", e.s); }
+    put(&c->body, "loop {\n"); int left = c->left, ends = 1, line = c->toks.t[c->at - 1].line;
+    if (accept(c, ";")) ends = 0; else { E e = expression(c); expect(c, ";"); if (!c->failed && !same(e.t, T_BOOL)) fail(c, "a condition that is a %s", glsl_name(c, e.t)); put(&c->body, "if (!%s) { break; }\n", e.s); }
     // the step is written after the body, and read before it
     Text body = c->body; c->body = (Text){0};
     if (!is(peek(c), ")")) do simple(c); while (accept(c, ","));
     expect(c, ")"); Text step = c->body; c->body = body;
-    c->loops++; nested(c, 2); block(c); nested(c, -2); c->loops--;
+    c->loops++; c->left = 0; nested(c, 2); block(c); nested(c, -2); c->loops--;
+    if (!ends && !c->left) fail_at(c, line, "a loop without an end");   // (WGSL has none)
+    c->left = left | (c->left & 2);
     put(&c->body, "continuing {\n%s}\n}\n}\n", step.p ? step.p : ""); free(step.p); leave(c); return;
   }
-  if (is(peek(c), "break") || is(peek(c), "continue")) { Tok t = next(c); if (!c->loops) { fail(c, "%s outside a loop", t.s); return; } expect(c, ";"); put(&c->body, "%s;\n", t.s); return; }
-  if (accept(c, "discard")) { if (c->stage != GL_GLSL_FRAGMENT) { fail(c, "discard in a vertex shader"); return; } expect(c, ";"); c->fns[c->cur].impure = 1; put(&c->body, "discard;\n"); return; }
+  if (is(peek(c), "break") || is(peek(c), "continue")) { Tok t = next(c); if (!c->loops) { fail(c, "%s outside a loop", t.s); return; } expect(c, ";"); if (t.s[0] == 'b') c->left |= 1; put(&c->body, "%s;\n", t.s); return; }
+  if (accept(c, "discard")) {
+    if (c->stage != GL_GLSL_FRAGMENT) { fail(c, "discard in a vertex shader"); return; }
+    expect(c, ";"); c->fns[c->cur].impure = 1; put(&c->body, "discard;\n");
+    // (WGSL's discard goes on, without effects: a loop could then be one without an end)
+    if (c->loops) { GlslType r = c->fns[c->cur].ret; c->left |= 2; if (r.kind == GLSL_VOID) put(&c->body, "return;\n"); else put(&c->body, "return %s;\n", zero(c, r, 0)); }
+    return;
+  }
   if (accept(c, "return")) {
-    GlslType r = c->fns[c->cur].ret;
+    GlslType r = c->fns[c->cur].ret; c->left |= 2;
     if (accept(c, ";")) { if (r.kind != GLSL_VOID) fail(c, "return without a value"); put(&c->body, "return;\n"); return; }
     if (r.kind == GLSL_VOID) { fail(c, "return with a value"); return; }
     E e = as_type(c, expression(c), r, "return"); expect(c, ";"); put(&c->body, "return %s;\n", e.s); return;
@@ -803,6 +826,7 @@ static void function(C *c, GlslType ret, const char *name) {   // after the name
   int at = -1; for (int i = 0; i < c->nfns; i++) { if (strcmp(c->fns[i].name, name) || c->fns[i].n != f.n) continue; int ok = 1; for (int k = 0; k < f.n; k++) ok &= same(c->fns[i].param[k], f.param[k]); if (ok) at = i; }
   if (at < 0) { if (c->nfns == FNS) { fail(c, "more than %d functions", FNS); return; } at = c->nfns++; f.id = at; f.impure = 0; c->fns[at] = f; }
   Fn *g = &c->fns[at];
+  if (!same(g->ret, ret) || memcmp(g->out, f.out, sizeof f.out)) { fail(c, "%s was announced otherwise", name); return; }
   // (what a function that is only announced does is not known yet: it counts as one with an effect)
   if (accept(c, ";")) { if (!g->defined) g->impure = 1; return; }
   if (!is(peek(c), "{")) { fail(c, "'{' expected, not '%s'", peek(c).s); return; }
@@ -856,6 +880,7 @@ static void global(C *c) {
       if (t.kind != GLSL_FLOAT || matrix(t) || count) { fail(c, "a varying of type %s%s is not translated", glsl_name(c, t), count ? "[]" : ""); return; }
       if (c->sh) note(c, &c->sh->varyings, n.s, t, 0);
       declare(c, n.s, t, 0, s)->writable = c->stage == GL_GLSL_VERTEX; put(&c->decl, "var<private> %s: %s;\n", s, tn);
+      if (c->pr && c->stage == GL_GLSL_FRAGMENT && var_of(&c->pr->varyings, n.s)) put(&c->in, "%s = v.v_%s;\n", s, n.s);
     } else {
       E e = none(); int given = accept(c, "=");
       if (given) { if (count) { fail(c, "an array with a value"); return; } e = as_type(c, expression(c), t, "="); if (c->failed) return; }
@@ -869,7 +894,7 @@ static void global(C *c) {
 }
 
 static void begin(C *c, int stage, char *log, size_t cap) { memset(c, 0, sizeof *c); c->stage = stage; c->log = log; c->log_cap = cap; c->cur = -1; c->version = 110; log[0] = 0; }
-static void end(C *c) { while (c->mem) { Chunk *n = c->mem->next; free(c->mem); c->mem = n; } free(c->decl.p); free(c->body.p); free(c->init.p); }
+static void end(C *c) { while (c->mem) { Chunk *n = c->mem->next; free(c->mem); c->mem = n; } free(c->decl.p); free(c->body.p); free(c->init.p); free(c->in.p); }
 static int pass(C *c, const char *text, size_t len) {
   c->syms = take(c, SYMS * sizeof *c->syms); c->fns = take(c, FNS * sizeof *c->fns);
   define(c, "__VERSION__", 0, (Tok[2]){{'i', "__VERSION__", 0, 0}, {'d', "110", 0, 0}}, 2, 0);
@@ -961,8 +986,7 @@ size_t gl_glsl_wgsl(int stage, const char *text, size_t len, int alpha_test, GlG
       put(&t, "var<private> g_color: vec4f;\n%s%s@fragment fn main(v: V%s) -> @location(0) vec4f {\n", c.decl.p ? c.decl.p : "", c.body.p, c.uses_facing ? ", @builtin(front_facing) facing: bool" : "");
       if (c.uses_coord) put(&t, "g_coord = vec4f(v.position.x / pisco_scale, u.misc.z + u.misc.w * v.position.y / pisco_scale, v.position.zw);\n");
       if (c.uses_facing) put(&t, "g_facing = facing;\n");
-      for (int i = 0; i < p->varyings.count; i++) if (strstr(c.decl.p ? c.decl.p : "", fmt(&c, " n_%s:", p->varyings.v[i].name))) put(&t, "n_%s = v.v_%s;\n", p->varyings.v[i].name, p->varyings.v[i].name);
-      put(&t, "%sf_main_%d();\nlet o = clamp(g_color, vec4f(0.0), vec4f(1.0));\n", c.init.p ? c.init.p : "", m);
+      put(&t, "%s%sf_main_%d();\nlet o = clamp(g_color, vec4f(0.0), vec4f(1.0));\n", c.in.p ? c.in.p : "", c.init.p ? c.init.p : "", m);
       if (alpha_test > 0 && alpha_test < 8) put(&t, "{ let a = round(o.w * 255.0) / 255.0; let r = u.misc.x; if (!(%s)) { discard; } }\n", tests[alpha_test]);
       put(&t, "return o;\n}\n");
     }
