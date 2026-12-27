@@ -3,9 +3,12 @@ title: "The mouse pointer of a 32-bit Windows game is drawn"
 ---
 
 A browser hides its own pointer while a page has the mouse. For 64-bit Windows games the page draws one in its place.
-A 32-bit game that leaves the pointer to Windows had none, and you could not see where you point. The page now draws
-an arrow for these games too: while the game has a cursor set, has not hidden it, and it is over the game's window. A
-game that draws its own pointer and hides Windows' keeps just its own. The arrow is the same for every shape of
-cursor.
+A 32-bit game that shows Windows' pointer had none, and you could not see where you point. The page now draws an arrow
+for a 32-bit game that calls SetCursor, over the game's window, until the game hides it. The arrow is the same for
+every shape of cursor.
 
-Found with Strife.
+- A game that draws its own pointer may hide Windows' when Windows asks for the cursor (`WM_SETCURSOR`). It is now
+  asked, so there are not two.
+- A game that keeps the mouse inside a rectangle (`ClipCursor`) has it kept there.
+
+Found with Strife. A game that gives a cursor only to its window class, or only to Direct3D 9, still has none.

@@ -47,7 +47,7 @@ IMP(user32, ToUnicode) {
   M16(to) = (u16)ch; if (n > 1) M16(to + 2) = 0;
   RET(1);
 }
-IMP(user32, GetClipCursor) { if (!ARG(0)) { RET(fail(c, 998)); return; } screen_rect(ARG(0)); RET(1); }   // (ClipCursor confines nothing)
+IMP(user32, GetClipCursor) { if (!ARG(0)) { RET(fail(c, 998)); return; } s32 r[4]; win32_clip_rect(r); for (int i = 0; i < 4; i++) M32(ARG(0) + 4 * i) = (u32)r[i]; RET(1); }
 // (hook, procedure, module, thread): kept, never called, as SetWindowsHookExA's
 void imp_user32_SetWindowsHookExA(Cpu *c);
 IMP(user32, SetWindowsHookExW) { imp_user32_SetWindowsHookExA(c); }

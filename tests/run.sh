@@ -884,9 +884,9 @@
 #            Node: 1,088 of TlsAlloc and 4,079 of FlsAlloc, then a refusal, said once in the log; a slot allocated again is 0
 #            in this thread and in one that lived meanwhile; a program reads its slots in the thread's block; FlsFree
 #            calls the callback with each thread's value
-#   pointer  tests/pointer.sh: when the page draws the mouse pointer for a 32-bit Windows program, on fixtures/pointer (a program
-#            of our own), strict in Node: with a cursor set, ShowCursor's count not below 0 and the cursor over the window in
-#            front, and only then; each change as the runtime's log says it
+#   pointer  tests/pointer.sh: when and where the page draws the mouse pointer for a 32-bit Windows program, on fixtures/pointer (a
+#            program of our own), strict in Node: SetCursor, ShowCursor, SetCursorPos, ClipCursor, a window with a frame,
+#            three motions of the mouse, a cursor hidden as WM_SETCURSOR asks; each place as the runtime tells it the page
 #   regions  tests/widths.sh regions: what VirtualAlloc and VirtualFree refuse, on fixtures/regions (a program of our own, at 32
 #            and 64 bits), strict in Node: a place reserved twice, a release with a size or by an address inside, a decommit
 #            past a region's end or where none is; what is refused leaves the bytes as they were

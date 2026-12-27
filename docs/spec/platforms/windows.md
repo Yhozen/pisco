@@ -467,15 +467,19 @@ What `base/windows-x64` answers of user32, gdi32 and the DLLs beside them, besid
 - The window manager composes (`DwmIsCompositionEnabled`), at 60 Hz: `DwmFlush` waits for the next refresh, on a virtual
   clock too.
 
-### The pointer
+## The pointer
 
 A program that sets a cursor (`SetCursor`) has it over its window while `ShowCursor`'s count is 0 or more, as on Windows.
 A browser hides its own pointer while a page has the mouse, so the page draws one: an arrow, whatever the cursor's shape, at
 the program's cursor. The runtime says where it is in the input ring ([host.md](../host.md), `win32_input_open`, word 3).
 
 - It is drawn in `base/windows-x64` and `base/windows-x86`.
-- No `WM_SETCURSOR` is sent and a class's cursor is not looked at: a program that sets its cursor nowhere else has none.
-- `SetCursor` gives the cursor before. Cursors have no picture: `LoadCursor` gives one handle for all.
+- A window class's cursor is not looked at: a program that calls `SetCursor` nowhere has no pointer.
+- In `base/windows-x86` a window is sent `WM_SETCURSOR` before each mouse message it reads, unless the mouse is captured: a
+  program can set or hide its cursor there. In `base/windows-x64` it is not sent.
+- `SetCursor` gives the cursor before. Cursors have no picture: `LoadCursor`'s handle is a number.
+- `ClipCursor`'s rectangle holds the cursor, and with none the screen does.
+- Direct3D 9's own cursor (the device's `SetCursorProperties`, `SetCursorPosition` and `ShowCursor`) is not drawn.
 - None is drawn while a DirectInput mouse is held exclusively, or where the cursor is outside the window in front.
 
 ## DLLs and controllers
