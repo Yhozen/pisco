@@ -41,7 +41,7 @@ typedef struct {
   Sym syms[SYMS]; int nsyms;
   char *arena; size_t used;
   Text globals, init, body;   // init: the values of the variables outside main, set when it starts
-  int failed, depth, scope;   // scope: the first name of the block being read
+  int failed, depth, scope; unsigned read;   // scope: the first name of the block being read; read: a bit for each attribute the text reads
 } Ctx;
 
 static void fail(Ctx *c, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
@@ -224,7 +224,7 @@ static int side(int t) { return t >= GLSL_MAT2 && t <= GLSL_MAT4 ? t - GLSL_MAT2
 static int is_float(int t) { return t >= GLSL_FLOAT && t <= GLSL_VEC4; }
 static Expr made(const char *s, int type) { return (Expr){.s = s, .type = (uint8_t)type}; }
 static Expr lit(Expr e, int is) { e.lit = (uint8_t)(is != 0); return e; }   // a constant when what it was made of is
-static Expr later(Ctx *c, Expr e) { return made(e.type == GLSL_INT ? str(c, "(%s + i32(zero_))", e.s) : str(c, "(%s + zero_)", e.s), e.type); }   // the same, worked out when the stage runs
+static Expr later(Ctx *c, Expr e) { return made(side(e.type) ? str(c, "(%s * (1.0 + zero_))", e.s) : e.type == GLSL_INT ? str(c, "(%s + i32(zero_))", e.s) : str(c, "(%s + zero_)", e.s), e.type); }   // the same, worked out when the stage runs
 static Expr to_float(Ctx *c, Expr e) { if (e.type != GLSL_INT) return e; Expr f = made(str(c, "f32(%s)", e.s), GLSL_FLOAT); f.lit = e.lit; f.value = e.value; return f; }   // (the one conversion GLSL 1.20 makes by itself)
 static Expr as(Ctx *c, Expr e, int type) {
   if (type == GLSL_FLOAT) e = to_float(c, e);
@@ -298,6 +298,8 @@ static Expr construct(Ctx *c, int t, Expr *a, int n) {
     for (int i = 0; i < w; i++) s = str(c, "%s%s%s[%d]%s", s, i ? ", " : "", a[0].s, i, part);
     return lit(made(str(c, "%s(%s)", wgsl_types[t], s), t), lits);
   }
+  // (WGSL makes a matrix of columns or of numbers, not of both, nor of other vectors: then each is written as its numbers)
+  int split = 0; if (w) for (int i = 0; i < n; i++) if ((width(a[i].type) > 1) != (width(a[0].type) > 1) || (width(a[i].type) > 1 && width(a[i].type) != w)) split = 1;
   const char *s = "";
   for (int i = 0; i < n; i++) {
     if (a[i].type == GLSL_BOOL) a[i] = made(str(c, "f32(%s)", a[i].s), GLSL_FLOAT);
@@ -305,9 +307,8 @@ static Expr construct(Ctx *c, int t, Expr *a, int n) {
     if (!is_float(a[i].type)) { fail(c, "%s of a %s among others", type_names[t], type_names[a[i].type]); return a[0]; }
     if (have >= want) { fail(c, "%s: too many arguments", type_names[t]); return a[0]; }
     int k = width(a[i].type), over = have + k - want;
-    if (over > 0) { if (w) { fail(c, "%s: too many components", type_names[t]); return a[0]; } a[i].s = str(c, "%s.%.*s", a[i].s, k - over, "xyzw"); k -= over; }   // (the last one's components past the vector's are not used)
-    // (WGSL makes a matrix of columns or of numbers, not of both)
-    if (w && a[i].type != GLSL_FLOAT + w - 1 && (a[i].type != GLSL_FLOAT || a[0].type != GLSL_FLOAT)) { fail(c, "%s of these arguments is not translated", type_names[t]); return a[0]; }
+    if (over > 0) { if (!split) a[i].s = str(c, "%s.%.*s", a[i].s, k - over, "xyzw"); k -= over; }   // (the last one's components past the vector's are not used)
+    if (split && k > 1) { for (int j = 0; j < k; j++) s = str(c, "%s%s%s.%c", s, i || j ? ", " : "", a[i].s, "xyzw"[j]); have += k; continue; }
     have += k; s = str(c, "%s%s%s", s, i ? ", " : "", a[i].s);
   }
   if (have == 1) {   // one scalar: every component of a vector, a matrix's diagonal
@@ -324,6 +325,7 @@ static Expr variable(Ctx *c, const char *n) {
   if (!s) { fail(c, !strncmp(n, "gl_", 3) ? "%s is not translated" : "'%s' is not declared", n); return made("0.0", GLSL_FLOAT); }
   if (s->kind == S_BUILTIN) { Expr e = made(str(c, "%s", n), s->type); e.lvalue = 1; return e; }
   if (s->kind == S_VARYING && s->at < 0) { fail(c, "the varying '%s' is not in the vertex shader", n); return made("0.0", GLSL_FLOAT); }
+  if (s->kind == S_ATTRIBUTE) c->read |= 1u << s->at;
   if (s->kind != S_UNIFORM) { Expr e = made(str(c, "g_%s", n), s->type); e.lvalue = s->kind == S_LOCAL || (s->kind == S_VARYING && c->stage == GL_GLSL_VERTEX); e.lit = s->lit; e.value = s->value; return e; }
   if (s->type == GLSL_SAMPLER2D) return made(str(c, "%d", s->at), s->type);
   int at = c->p->uniforms[s->at].place, w = side(s->type);
@@ -343,7 +345,8 @@ static Expr primary(Ctx *c) {
   int t = type_word(c);
   if (c->tok.kind == 'n' || c->tok.kind == 'f') {
     char num[64]; int real = c->tok.kind == 'f', n = c->tok.n; if (n > 60) { fail(c, "a number longer than 60 characters"); c->depth--; return e; }
-    memcpy(num, c->tok.s, (size_t)n); num[n] = 0; double v = strtod(num, 0); if (real ? v > FLT_MAX : v > 2147483647.0) fail(c, "the number %s is too large", num);
+    memcpy(num, c->tok.s, (size_t)n); num[n] = 0; double v = strtod(num, 0); if (real && v > FLT_MAX && v < 0x1.ffffffp127) { v = FLT_MAX; strcpy(num, "3.4028234663852886e38"); }   // (3.4028235e38: the nearest float is the largest)
+    if (real ? v > FLT_MAX : v > 2147483647.0) fail(c, "the number %s is too large", num);
     e = made(str(c, "%s%s", num, real && !strpbrk(num, ".eE") ? ".0" : ""), real ? GLSL_FLOAT : GLSL_INT); e.lit = 2; e.value = v; next(c);
   }
   else if (accept_word(c, "true")) e = lit(made("true", GLSL_BOOL), 1);
@@ -400,7 +403,7 @@ static Expr numbers(Expr e, int op, Expr a, Expr b) {
 static Expr arithmetic(Ctx *c, int op, Expr a, Expr b) {
   // (a divisor that is zero, or a constant whose value is not known here; numbers whose result is past the largest)
   if (op == '/' && b.lit && !(b.lit == 2 && b.value != 0) && !side(b.type) && b.type != GLSL_BOOL && b.type != GLSL_SAMPLER2D) b = later(c, b);
-  if (a.lit && b.lit && !side(a.type) && a.type != GLSL_BOOL && a.type != GLSL_SAMPLER2D && !(a.lit == 2 && b.lit == 2 && fits(numbers(made("", a.type == GLSL_INT ? b.type : a.type), op, a, b)))) a = later(c, a);
+  if (a.lit && b.lit && a.type != GLSL_BOOL && a.type != GLSL_SAMPLER2D && !(a.lit == 2 && b.lit == 2 && fits(numbers(made("", a.type == GLSL_INT ? b.type : a.type), op, a, b)))) a = later(c, a);
   if (a.type == GLSL_INT && b.type == GLSL_INT) return numbers(made(str(c, "(%s %c %s)", a.s, op, b.s), GLSL_INT), op, a, b);
   a = to_float(c, a); b = to_float(c, b);
   int ma = side(a.type), mb = side(b.type), t = -1;
@@ -410,7 +413,7 @@ static Expr arithmetic(Ctx *c, int op, Expr a, Expr b) {
     if (ma && mb) { if (ma == mb) t = a.type; }
     else if (ma ? b.type == GLSL_FLOAT || width(b.type) == ma : a.type == GLSL_FLOAT || width(a.type) == mb) t = ma ? (b.type == GLSL_FLOAT ? a.type : b.type) : a.type == GLSL_FLOAT ? b.type : a.type;
   }
-  else if (op == '/' && ma && b.type == GLSL_FLOAT) return made(str(c, "(%s * (1.0 / %s))", a.lit ? str(c, "(%s * (1.0 + zero_))", a.s) : a.s, b.s), a.type);
+  else if (op == '/' && ma && b.type == GLSL_FLOAT) return made(str(c, "(%s * (1.0 / %s))", a.s, b.s), a.type);
   else if (op != '/' && a.type == b.type) t = a.type;
   if (t < 0) { fail(c, "%s %c %s is not translated", type_names[a.type], op, type_names[b.type]); return a; }
   return numbers(made(str(c, "(%s %c %s)", a.s, op, b.s), t), op, a, b);
@@ -426,11 +429,12 @@ static Expr binary(Ctx *c, int least) {
   for (int k, l; !c->failed && (l = level_of(k = c->tok.kind)) >= least && l; ) {
     next(c); Expr b = binary(c, l + 1);
     if (l >= 6) { a = arithmetic(c, k, a, b); continue; }
-    if (l <= 3) { a = made(str(c, "(%s %s %s)", as(c, a, GLSL_BOOL).s, l == 1 ? "||" : l == 2 ? "!=" : "&&", as(c, b, GLSL_BOOL).s), GLSL_BOOL); a.lit = 0; continue; }
+    int lits = a.lit && b.lit;   // (WGSL works these out too)
+    if (l <= 3) { a = made(str(c, "(%s %s %s)", as(c, a, GLSL_BOOL).s, l == 1 ? "||" : l == 2 ? "!=" : "&&", as(c, b, GLSL_BOOL).s), GLSL_BOOL); a.lit = lits; continue; }
     if (a.type != b.type) { a = to_float(c, a); b = to_float(c, b); }
     if (a.type != b.type || !width(a.type) || (l == 5 && (width(a.type) > 1 || a.type == GLSL_BOOL))) { fail(c, "a comparison of a %s and a %s", type_names[a.type], type_names[b.type]); break; }
     char op[3] = {(char)(k > 255 ? k >> 8 : k), (char)(k > 255 ? k & 255 : 0), 0};
-    a = made(width(a.type) > 1 ? str(c, "%s(%s %s %s)", k == TWO('=', '=') ? "all" : "any", a.s, op, b.s) : str(c, "(%s %s %s)", a.s, op, b.s), GLSL_BOOL);
+    a = made(width(a.type) > 1 ? str(c, "%s(%s %s %s)", k == TWO('=', '=') ? "all" : "any", a.s, op, b.s) : str(c, "(%s %s %s)", a.s, op, b.s), GLSL_BOOL); a.lit = (uint8_t)lits;
   }
   return a;
 }
@@ -441,7 +445,7 @@ static Expr expression(Ctx *c) {   // (an assignment is a statement here, and th
     Expr x = expression(c); expect(c, ':'); Expr y = expression(c); a = as(c, a, GLSL_BOOL);
     if (x.type != y.type) { x = to_float(c, x); y = to_float(c, y); }
     if (x.type != y.type || !width(x.type)) fail(c, "a ? between a %s and a %s", type_names[x.type], type_names[y.type]);
-    a = made(str(c, "select(%s, %s, %s)", y.s, x.s, a.s), x.type);
+    a = lit(made(str(c, "select(%s, %s, %s)", y.s, x.s, a.s), x.type), a.lit && x.lit && y.lit);
   }
   a.lvalue = c->failed ? 0 : a.lvalue;
   c->depth--; return a;
@@ -546,7 +550,7 @@ static void interface(Ctx *c, int kind) {   // after `uniform`, `attribute` or `
       }
     } else if (kind == S_ATTRIBUTE) {   // its place is found once all are known (locations)
       if (p->attrib_count == GL_GLSL_ATTRIBS) { fail(c, "more than %d attributes", GL_GLSL_ATTRIBS); return; }
-      v = &p->attribs[p->attrib_count++]; memcpy(v->name, n, sizeof n); v->type = (uint8_t)t; v->place = -1;
+      at = p->attrib_count; v = &p->attribs[p->attrib_count++]; memcpy(v->name, n, sizeof n); v->type = (uint8_t)t; v->place = -1;
     } else {
       v = var_of(p->varyings, p->varying_count, n);
       if (c->stage == GL_GLSL_FRAGMENT && !p->alone && !v) at = -1;   // (a mistake only where it is read: variable)
@@ -609,7 +613,8 @@ size_t gl_glsl_wgsl(const char *text, size_t len, int stage, GlslProgram *p, cha
     put(&o, stage == GL_GLSL_VERTEX ? "var<private> gl_Position: vec4f;\nvar<private> gl_PointSize: f32;\n" : "var<private> gl_FragColor: vec4f;\n");
     put(&o, "%sfn g_main() {\n%s%s}\n", c->globals.p, c->init.p, c->body.p);
     if (stage == GL_GLSL_VERTEX) {
-      locations(p);
+      int k = 0; for (int i = 0; i < p->attrib_count; i++) if (c->read >> i & 1) p->attribs[k++] = p->attribs[i];
+      p->attrib_count = k; locations(p);   // (one that nothing reads is none of the program's: OpenGL 2.1, 2.15.3)
       if (p->attrib_count) {
         put(&o, "struct VIn {\n");
         for (int i = 0; i < p->attrib_count; i++) put(&o, "  @location(%d) a%d: vec4f,\n", p->attribs[i].place, i);

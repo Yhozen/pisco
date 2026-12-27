@@ -74,7 +74,8 @@ u64 gdi_window_dc(Cpu *c, u64 window) {
   pthread_mutex_unlock(&gdi_lock);
   return i < WINDOW_DCS ? HDC_WINDOW + i : HDC_SCREEN + 1;
 }
-void gdi_window_gone(u64 window) { pthread_mutex_lock(&gdi_lock); for (u32 i = 0; i < WINDOW_DCS; i++) if (dc_windows[i] == window) { dc_windows[i] = 0; dc_formats[i] = 0; } pthread_mutex_unlock(&gdi_lock); }   // DestroyWindow's
+__attribute__((weak)) void gl_window_gone(u64 window);   // opengl32.c, where the recipe names it
+void gdi_window_gone(u64 window) { if (gl_window_gone) gl_window_gone(window); pthread_mutex_lock(&gdi_lock); for (u32 i = 0; i < WINDOW_DCS; i++) if (dc_windows[i] == window) { dc_windows[i] = 0; dc_formats[i] = 0; } pthread_mutex_unlock(&gdi_lock); }   // DestroyWindow's
 u64 gdi_dc_window(u64 dc) { return dc >= HDC_WINDOW && dc < HDC_WINDOW + WINDOW_DCS ? dc_windows[dc - HDC_WINDOW] : 0; }   // 0: no window's
 static void window_dc(Cpu *c) { if (!ARG(0)) { RET(HDC_SCREEN + 1); return; } if (!is_window(c, ARG(0))) { SET_LAST_ERROR(1400); RET(0); return; } RET(gdi_window_dc(c, ARG(0))); }
 IMP(user32, GetDC) { window_dc(c); }

@@ -5,9 +5,11 @@ opengl64: the other: 00ff00 000000 000000
 opengl64: after a swap: ff0000 ffffff ffff00
 opengl64: the other's: 00ff00 0000ff 000000
 opengl64: on two threads: wrong 0 and 0
+opengl64: one window: ff0000 00ff00, two: 0000ff 00ff00; from a thread that ended 1, deleted 1
 opengl64: depth turned: 00ff00 00ff00 0000ff
 opengl64: no alpha: ff ff0000ff 00ff00ff 0000ffff
 opengl64: no alpha, blended: 00ff00 0000ff
+opengl64: edges: 000000 ffffff, a name given again 1 8cd7, unread -1 ff00ff
 opengl64: luminance: 0a0a0a, into it 8cdd
 opengl64: a texture read: ff0000ff 00ff00ff 0000ffff ffffff33, drawn into 808080ff ffffff33
 opengl64: levels: 000000 00ff00 00ff00 ff0000 00ff00 0000ff ff0000
@@ -19,6 +21,6 @@ opengl64: linked again: 0 ff00ff, 1 ffff00, gone 0501
 opengl64: a program's: longest 7, uTurn 5 1 8b5c, uImage 6 1 8b5e, uTint 5 1 8b52; aPl 3 8b51
 opengl64: mapped: 1 ff00ff
 opengl64: windows: 0 without a DC; samples 0, lines 1 to 1 wide
-opengl64: shaders: 32 of 32 right
+opengl64: shaders: 33 of 33 right
 opengl64: error 0000
 opengl64: done

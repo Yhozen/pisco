@@ -471,10 +471,12 @@ What `base/windows-x64` answers of user32, gdi32 and the DLLs beside them, besid
   format to choose. With it there are two (32 bits of colour, 24 of depth, with 8 of stencil and without), double-buffered, and
   OpenGL 2.1 as a program with GLSL shaders uses it: programs of one vertex and one fragment shader in GLSL 1.10 or 1.20, vertices from
   memory or buffer objects, 2D textures of 8-bit formats with mipmaps, framebuffer objects with a texture's first level and a depth
-  buffer. The one extension it names is `GL_ARB_framebuffer_object`. The first use of something that is not done is said in the log, and stops a strict run:
+  buffer. The one extension it names is `GL_ARB_framebuffer_object`. A window's picture is the window's, whichever context draws there. The first use of something here that is not
+  done is said in the log, and stops a strict run; a function that is not there at all has no address (`wglGetProcAddress` gives 0; `SW_GL_STATS` logs each):
   - **OpenGL's**: a draw without a program (the fixed-function pipeline), the stencil test, `glBlitFramebuffer`, renderbuffers with
-    samples, textures that are not 2D or whose first level is not 0. A framebuffer whose texture is of a luminance or an alpha format is
-    not supported (`GL_FRAMEBUFFER_UNSUPPORTED`). Lines and points are a pixel wide: the only width `glGet` names.
+    samples, textures that are not 2D or whose first level is not 0, `GL_CLAMP_TO_BORDER` (`GL_CLAMP` repeats the edge), buffers that pixels are read from
+    or written to. Not there: copies from the screen into a texture, `glGetTexImage`, a constant blend colour, `glDrawBuffers`, `glUniform2i` to `4i`. A framebuffer whose texture is of a luminance or an alpha format is
+    not supported (`GL_FRAMEBUFFER_UNSUPPORTED`). Lines and points are a pixel wide, whatever is asked: the only width `glGet` names.
   - **One draw** brings at most 256 MiB of vertices (16 bytes for each attribute of each) and as much of indices. A larger one is left out, with `GL_OUT_OF_MEMORY`.
   - **GLSL's**: functions other than `main`, arrays, structures, `ivec` and `bvec` types, samplers but `sampler2D`, `do` loops, `++`, `--` and `=` within
     an expression, a uniform's own value, `texture2D` in a vertex shader, the fixed-function pipeline's variables, `gl_FragCoord`,

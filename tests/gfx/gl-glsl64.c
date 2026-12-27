@@ -66,6 +66,11 @@ static const struct { const char *vertex, *fragment; } programs[] = {
     "#version 120\nvarying vec4 a, never; varying vec2 lost;\nconst float none = 0.0, big = 1.0 / none; const vec3 up = vec3(0, 1, 0) / 0.0; const int i = 7 / 2;\n"
     "void main() {\n  float x = 1.0 / 0.0 + log(0.0) + smoothstep(1.0, 0.0, a.x) + clamp(a.x, 1.0, 0.0) + pow(0.0, -1.0) + sqrt(-1.0) + big + mod(1.0, 0.0) + mod(a.x, 0.0) + 1e38 * 1e38 + acos(2.0) + float(i / 0) + mod(5.0, 3.0);\n"
     "  mat2 m = mat2(1.0) / 0.0; vec2 y = normalize(vec2(0.0)) + m[1] + a.xy / 0.0 + vec2(1.0) / vec2(0.0, 1.0); gl_FragColor = vec4(x, y, up.y) + clamp(a, 0.0, 1.0) / 255.0 + step(0.5, 0.25) + mix(1.0, 2.0, 0.5);\n}\n" },
+  // matrices of numbers and vectors mixed, of other vectors than columns; constants chosen and compared; the largest float
+  { "attribute vec4 p; attribute vec3 never; varying vec4 t; void main() { t = p; gl_Position = p; }",
+    "varying vec4 t; void main() { mat2 a = mat2(1.0, t.xy, 1), b = mat2(t.xyz, true), i = mat2(t); mat3 d = mat3(1.0, 0.0, 0.0, t.xyz, t.zyx), e = mat3(t, t, t.x); mat4 f = mat4(1, 0, 0, 0, t, t, t);\n"
+    "  float x = 1.0 / (true ? 0.0 : 1.0) + 1.0 / float(1.0 < 0.5) + clamp(t.x, false ? 0.0 : 2.0, 1.0) + log(true && !false ? 0.0 : 1.0) + pow(1.0 == 1.0 ? 0.0 : 2.0, -1.0) + 3.4028235e38; mat2 g = mat2(1e30) * 1e30, h = 1e30 * mat2(1e30), j = mat2(1.0) + mat2(2.0);\n"
+    "  gl_FragColor = vec4(a[0] + b[0] + i[1] + g[0] + h[0] + j[1], d[1].x + e[2].y, x) + f[3]; }" },
   // nothing between the stages, no attribute, no uniform
   { "void main() { gl_Position = vec4(0.0); }", "void main() { gl_FragColor = vec4(1, 0, 0, 1); }" },
 };
