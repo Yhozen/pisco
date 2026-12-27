@@ -128,6 +128,11 @@ that used them there stopped. They are lifted now.</p>
 question and the rule are the same: the Steam client on your computer is asked, only its yes is one, and nothing is kept.</p>
 <p>After a yes such a game is offline: no achievements, no leaderboards, no cloud, no Workshop, and no other players.</p>
 
+<h3>A broken installer package is refused before it uses up the memory <span class="d">2026-12-25</span><span class="tag">PR #600</span></h3>
+<p>PISCO takes some files, such as Microsoft's C++ runtime, out of installer packages. A small package whose table of
+contents led back to itself, or which named one long text again and again, could use up all the memory of the computer.
+It no longer does: such a package is refused with an error, or read without a copy of the text for each time.</p>
+
 <h3>64-bit games ask your Steam too <span class="d">2026-12-25</span><span class="tag">PR #601</span></h3>
 <p>A 64-bit Windows game that asks Steam at its start now gets the answer of the Steam client on your computer, as 32-bit ones
 do. The rule is the same: only Steam's yes is a yes, and nothing in PISCO answers in its place. That holds for both
