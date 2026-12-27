@@ -29,13 +29,15 @@ impl Cfb {
         let mut fat_sectors = Vec::new();
         for k in 0..109 { let s = u32_at(&b, 0x4C + 4 * k)?; if s < MAX_SECTOR { fat_sectors.push(s); } }
         let (mut d, per) = (u32_at(&b, 0x44)?, size / 4);
-        for _ in 0..u32_at(&b, 0x48)? {
+        let held = b.len() >> shift;   // (no chain is longer than the file has sectors: one that is goes round)
+        for n in 0..u32_at(&b, 0x48)? {
             if d >= MAX_SECTOR { break; }
+            if n as usize >= held { return Err("its DIFAT's chain goes round".into()); }
             let s = sector(d)?;
             for k in 0..per - 1 { let x = u32_at(s, 4 * k)?; if x < MAX_SECTOR { fat_sectors.push(x); } }
             d = u32_at(s, 4 * (per - 1))?;
         }
-        fat_sectors.truncate(u32_at(&b, 0x2C)? as usize);
+        fat_sectors.truncate(held.min(u32_at(&b, 0x2C)? as usize));
         let mut fat = Vec::with_capacity(fat_sectors.len() * per);
         for s in fat_sectors { let s = sector(s)?; for k in 0..per { fat.push(u32_at(s, 4 * k)?); } }
         let cutoff = u32_at(&b, 0x38)? as u64;
@@ -339,6 +341,19 @@ pub mod tests {
         assert_eq!(c.stream("empty").unwrap().unwrap(), Vec::<u8>::new());
         assert!(c.stream("three").is_none());
         assert!(Cfb::read(vec![0u8; 1024]).is_err());
+    }
+    #[test]
+    fn a_chain_that_goes_round() {
+        // a DIFAT sector at the end that names itself as the next one, with four billion of them said to be there: an
+        // error, and not memory until there is none
+        let mut b = cfb(&[("one", vec![1; 100])]);
+        let size = 1usize << u16_at(&b, 0x1E).unwrap();
+        b.resize(b.len().next_multiple_of(size), 0);
+        let me = (b.len() / size - 1) as u32;
+        b.extend(std::iter::repeat_n(me.to_le_bytes(), size / 4).flatten());
+        b[0x44..0x48].copy_from_slice(&me.to_le_bytes());
+        b[0x48..0x4C].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(Cfb::read(b).err().unwrap().contains("goes round"));
     }
     #[test]
     fn a_databases_tables() {

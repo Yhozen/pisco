@@ -99,6 +99,8 @@ pub struct Recipe {
     /// [quirks] opengl = "2.1": the app is told of OpenGL 2.1, GLSL 1.20 and framebuffer objects, not of 1.1
     /// (base/windows-x86's opengl32)
     pub opengl_21: bool,
+    /// [quirks] one_processor = true: the app's code runs in one of its threads at a time (base/windows-x86; rt/process.c)
+    pub one_processor: bool,
     pub shaders: Option<Shaders>,
     /// [shaders] translate: the app's own shader bytecode (an engine's shader cache), by its place on the drive: each
     /// file, or every file below each folder, translated to WGSL when the image is built (docs/spec/recipe.md#shaders)
@@ -225,11 +227,11 @@ pub const STEAM_KEYS: &[&str] = &["app", "depot", "manifest", "path"];
 pub const BESIDE_KEYS: &[&str] = &["file", "size", "sha256"];
 pub const EXTRACT_KINDS: &[&str] = &["innosetup", "zip", "wise", "installshield-setup", "installshield", "file", "folder", "cab", "copy"];
 pub const DLL_CHOICES: &[&str] = &["native", "builtin"];
-pub const QUIRKS: &[&str] = &["heap_fill", "longest_frame", "opengl", "pool_work_first", "vsync"];
+pub const QUIRKS: &[&str] = &["heap_fill", "longest_frame", "one_processor", "opengl", "pool_work_first", "vsync"];
 impl Recipe {
     /// [quirks] as gen.rs's recipe_c reads it: the one place, for `pisco recipe --json` and for `pisco build`
     pub fn quirks_json(&self) -> serde_json::Value {
-        serde_json::json!({ "heap_fill": self.heap_fill, "longest_frame": self.longest_frame, "opengl": self.opengl_21.then_some("2.1"), "pool_work_first": self.pool_work_first, "vsync": self.vsync_forced.then_some("forced") })
+        serde_json::json!({ "heap_fill": self.heap_fill, "longest_frame": self.longest_frame, "one_processor": self.one_processor.then_some(true), "opengl": self.opengl_21.then_some("2.1"), "pool_work_first": self.pool_work_first, "vsync": self.vsync_forced.then_some("forced") })
     }
 }
 /// The CPU features a recipe may name (crates/pisco/src/gen.rs has their bits)
@@ -437,7 +439,7 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
 
     // [run], by platform
     let run = table(&t, "run")?.ok_or(format!("{at}: no [run]"))?;
-    let run_keys: &[&str] = match platform.as_str() { "linux-x64" | "linux-a64" | "linux-rv64" | "ps5" | "dos" => &["exe", "args"], "atari-2600" | "atari-800xl" | "react-native" => &["exe"], "windows-x86" | "windows-x64" => &["exe", "cwd", "display", "args"], _ => &["exe", "display", "args"] };
+    let run_keys: &[&str] = match platform.as_str() { "linux-x64" | "linux-a64" | "linux-rv64" | "ps5" | "dos" | "dotnet" => &["exe", "args"], "atari-2600" | "atari-800xl" | "react-native" => &["exe"], "windows-x86" | "windows-x64" => &["exe", "cwd", "display", "args"], _ => &["exe", "display", "args"] };
     if let Some(k) = run.keys().find(|k| !run_keys.contains(&k.as_str())) { return Err(format!("{at}: [run] {k}: not a key of {platform}'s [run] ({}; docs/spec/platforms/)", run_keys.join(", "))); }
     let exe = s(run, "exe").ok_or(format!("{at}: [run] exe"))?;
 
@@ -524,6 +526,15 @@ pub fn load_recipe(dir: &Path) -> R<Recipe> {
                 true
             }
             Some(_) => return Err(format!("{at}: quirks.opengl: \"2.1\" (the version the app is told; without it, 1.1)")),
+        },
+        one_processor: match quirks.get("one_processor") {
+            None => false,
+            Some(v) if v.as_bool() == Some(true) => {
+                if platform != "windows-x86" { return Err(format!("{at}: [quirks] one_processor: for base/windows-x86")); }
+                if t.get("cpu").and_then(|c| c.get("processors")).and_then(|n| n.as_integer()).is_some_and(|n| n != 1) { return Err(format!("{at}: [quirks] one_processor: cpu.processors says there are more")); }
+                true
+            }
+            Some(_) => return Err(format!("{at}: quirks.one_processor: true (the app's threads take turns)")),
         },
         heap_fill: match quirks.get("heap_fill") {
             None => None,

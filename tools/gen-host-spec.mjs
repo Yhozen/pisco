@@ -57,6 +57,7 @@ const SW = {
   SW_D3D11_STATS: ['debug', '`1`: what Direct3D 11\'s buffers take of guest memory (their own, the slabs of slots) and where the rest of guest memory is, how often dynamic vertex and index buffers are written, how often the context waited for the GPU, and which frame\'s copy a buffer mapped to read holds, at the end and each 1,000 frames'],
   SW_DEBUG_READ: ['debug', 'Node: every file read that finds nothing or less than asked'],
   SW_DUMP_RAW: ['debug', 'Node: every presented frame as packed RGBA, to this file'],
+  SW_MONO_LOG: ['debug', 'a .NET app: the level of Mono\'s own log (`error`, `warning`, `info`, `debug`), which goes to the run\'s'],
   SW_FILES: ['debug', 'every file the app opens'],
   SW_FMOD_TRACE: ['debug', 'every FMOD call, to set against Wine\'s +snoop'],
   SW_GL_STATS: ['debug', 'OpenGL\'s calls between checkpoints, and each frame that took longer than 100 ms with what it did'],
@@ -109,7 +110,7 @@ for (const f of walk(path.join(root, 'rt')).filter((f) => /\.(c|h)$/.test(f)).so
     host.push({ name: m[1], sig: m[2].replace(/__attribute__\(\(noreturn\)\)\s*/, '').trim(), note, file: rel(f) });
   });
 }
-const byName = new Map(); for (const h of host) { if (!byName.has(h.name)) byName.set(h.name, { ...h, files: [] }); byName.get(h.name).files.push(h.file); }
+const byName = new Map(); for (const h of host) { if (!byName.has(h.name)) byName.set(h.name, { ...h, files: [] }); const b = byName.get(h.name); b.files.push(h.file); b.note ||= h.note; }
 const folder = (f) => { const p = f.split('/'); return p.length > 2 ? p[1] : 'core'; };
 
 // ---- the WASI functions the Node host answers
@@ -165,7 +166,8 @@ keeps no other from its files.
 
 ## Steam
 
-A game made for Steam asks Steam's API at its start whether it may run, and ends when it may not. \`steam_app\` passes
+A game made for Steam asks Steam's API at its start whether it may run, and ends when it may not. An older one may first
+ask whether Steam has to start it again (\`SteamAPI_RestartAppIfNecessary\`): that is a question too. \`steam_app\` passes
 that question to the one who can answer it: the Steam client running on the same computer. A host:
 
 - asks about the app the image's config names (\`run.steam_app\`, [image.md](image.md#the-config)), never one the app or its
@@ -232,7 +234,10 @@ before it reads the first record and then keeps \`GPU_H_SETTLED\`: never past th
 with at most \`GPU_ANSWERS_DUE\` (16) segments of lists owed at once; at either bound it waits before it reads on. Counts and
 bytes are written in the order they were asked for; the bytes of a buffer destroyed since are not, and a host whose
 device is lost moves the word on without them. The runtime answers every Direct3D 11 query, every Map of such a buffer,
-and every wait for the ring to be empty, by that word.
+and every wait for the ring to be empty, by that word. So it does a Map that reads a texture: its texels are
+there when the tail has passed its \`GPU_R_READ_TEXTURE\`, the answers of the queries before it when this word has (until
+2026-12-25 it went by the tail, and those answers were there or not as the threads happened to run). A Map that writes a
+texture waits in the same way for a read of it that is still due.
 
 A host that sends such a list to the GPU in parts may move the word into the list's record while it reads it: to the
 first word of one of the list's commands, once everything the commands before it ask is written. What a list asks early

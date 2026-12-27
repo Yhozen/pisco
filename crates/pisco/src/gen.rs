@@ -217,7 +217,7 @@ const BITS: &[(&str, u32)] = &[("fpu", 1), ("tsc", 2), ("cx8", 4), ("cmov", 8), 
     ("sse4.1", 0x400), ("sse4.2", 0x800), ("popcnt", 0x1000), ("cx16", 0x2000), ("pclmul", 0x4000)];
 /// recipe.gen.c: what an app's recipe says, for the runtime (rt/rt.h has the types): cpu.features (the virtual CPU;
 /// without it, every feature the lifter supports), the registry (key, name, type, value), quirks.heap_fill,
-/// run.display's size and refresh, quirks.vsync, quirks.longest_frame, quirks.pool_work_first and quirks.opengl. `from` names the recipe's file in the first line; without a recipe, the
+/// run.display's size and refresh, quirks.vsync, quirks.longest_frame, quirks.pool_work_first, quirks.one_processor and quirks.opengl. `from` names the recipe's file in the first line; without a recipe, the
 /// defaults
 pub fn recipe_c(recipe: Option<&Value>, from: Option<&str>) -> R<String> {
     let null = Value::Null;
@@ -290,6 +290,9 @@ pub fn recipe_c(recipe: Option<&Value>, from: Option<&str>) -> R<String> {
         v => return Err(format!("pisco gen recipe: quirks.opengl is \"2.1\", not {v}")),
     };
     c.push_str(&format!("const int rt_opengl = {opengl};\n"));
+    // [quirks] one_processor = true: the app's code runs in one of its threads at a time (rt/process.c)
+    let one = match &r["quirks"]["one_processor"] { Value::Null => false, Value::Bool(true) => true, v => return Err(format!("pisco gen recipe: quirks.one_processor is true, not {v}")) };
+    c.push_str(&format!("const int rt_one_processor = {};\n", one as i32));
     Ok(c)
 }
 fn py_list(v: &[&str]) -> String { format!("[{}]", v.iter().map(|s| format!("'{s}'")).collect::<Vec<_>>().join(", ")) }
@@ -368,6 +371,12 @@ mod tests {
         assert!(recipe_c(None, None).unwrap().contains("rt_longest_frame = 0;"));
         assert!(recipe_c(Some(&serde_json::json!({ "quirks": { "longest_frame": 0 } })), None).is_err());
         assert!(recipe_c(Some(&serde_json::json!({ "quirks": { "longest_frame": 1001 } })), None).is_err());
+    }
+    #[test]
+    fn recipe_one_processor() {
+        assert!(recipe_c(Some(&serde_json::json!({ "quirks": { "one_processor": true } })), None).unwrap().contains("rt_one_processor = 1;"));
+        assert!(recipe_c(None, None).unwrap().contains("rt_one_processor = 0;"));
+        assert!(recipe_c(Some(&serde_json::json!({ "quirks": { "one_processor": 1 } })), None).is_err());
     }
     #[test]
     fn recipe_pool_work_first() {
