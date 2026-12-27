@@ -38,6 +38,16 @@ runtimes are the usual case), its sha256 belongs there too, as <code>source.inpu
 It is there for .NET and React Native apps now. No recipe here has such a step for one of them yet, so no image of theirs
 changes.</p>
 
+<h3>The virtual clock no longer jumps 24 days <span class="d">2026-12-26</span><span class="tag">PR #607</span></h3>
+<p>On the virtual clock (<code>SW_CLOCK</code>, for scripted runs), a wait of 2^31 - 1 ms, which stands for ever, was taken for the
+next thing to happen while another thread computed for more than a second. The clock then went 24 days on. Super Meat Boy
+stopped answering so in 3 runs of 27.</p>
+<p>A wait of an hour or more no longer counts there. A thread that computes is waited for, and one that reads
+the clock gets its millisecond, as when nobody waits. A thread that calls <code>Sleep(0)</code> in a loop had the same jump, with no
+second to wait for it: beside such a wait the clock now moves a millisecond at a time. A run on the host's clock is as it
+was.</p>
+<p><code>tests/run.sh clockthreads</code> has six cases beside such a wait, and two with a timer that is set again.</p>
+
 <h3>Shadow Warrior in its levels; saves beside the program's folder are kept <span class="d">2026-12-25</span><span class="tag">PR #597</span></h3>
 <p>Shadow Warrior Classic Redux runs past its films into its menu and the first levels of both episodes, on its owner's
 computer with Steam signed in. Scripted keys and the mouse walked, threw, picked things up, saved and loaded. Nobody played it by hand yet.</p>
