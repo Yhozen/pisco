@@ -57,6 +57,7 @@ CopyImage of a made cursor: another handle 1, itself when that will do 1, in its
   destroyed: the copy that was replaced 0, its copy 1, the first 1
 CopyImage of a destroyed cursor: 0, error 1402
 33000 icons, made and destroyed in turn: 0 failed; a cursor made before them is there still 1
+a cursor of the size GetSystemMetrics gives: 32 x 32, 1
 CreateCursor 0 wide: 0, error 87
 CreateCursor 0 high: 0, error 87
 CreateCursor -32 wide: 0, error 7777
@@ -64,6 +65,8 @@ DestroyIcon of 0: 0, error 1402
 GetWindowInfo of a window with a caption: 1, error 7777; size 60; its rectangle GetWindowRect's 1, its client area GetClientRect's 1; styles GetWindowLong's 1 1; active 1; borders those of its client area 1; its class's atom 1; made for Windows 5 or later 1; nothing written after it 1
 GetWindowInfo of a plain one: 1, error 7777; size 60; its rectangle GetWindowRect's 1, its client area GetClientRect's 1; styles GetWindowLong's 1 1; active 0; borders those of its client area 1; its class's atom 1; made for Windows 5 or later 1; nothing written after it 1
 GetWindowInfo with the keyboard at a child: the window active 1, the child 0
+  the child's place on the screen: 7 9 from its parent's client area, 60 x 45
+GetWindowInfo's WS_VISIBLE: made hidden 0, shown 1, hidden again 0
 GetWindowInfo of the desktop: 1, the screen's size 1, no borders 1
 GetWindowInfo with cbSize 0: 1, error 87, cbSize then 0
 GetWindowInfo of no window: 0, error 1400
