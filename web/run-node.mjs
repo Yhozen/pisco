@@ -88,7 +88,8 @@ if (isMainThread) {
   const tids = new Int32Array(new SharedArrayBuffer(4)); tids[0] = 1;
   // SW_SAVES=<folder>: what the app keeps between runs (rt/vfs.c) lives there: its persistent storage (S:\) at the
   // top, a Windows desktop app's writes in its own folder (the top layer over it) in <folder>/@game, and what it
-  // writes under its user's folders (C:\Users\player, C:\Documents and Settings\player) in <folder>/@c
+  // writes under its user's folders (C:\Users\player, C:\Documents and Settings\player) and in the folder it is started
+  // in, when that is another (SW_CWD), in <folder>/@c
   const saves = process.env.SW_SAVES ? path.resolve(process.env.SW_SAVES) : null, store = [];
   const walk = (d, rel, mount) => { let es = []; try { es = fs.readdirSync(d, { withFileTypes: true }); } catch {} for (const e of es) {
     const p = path.join(d, e.name), r = rel ? `${rel}/${e.name}` : e.name;
@@ -304,7 +305,7 @@ if (isMainThread) {
     const list = [...held.values()].slice(0, 16);
     view.setUint32(4, list.length, true);
     for (let i = 0; i < 16; i++) view.setUint32(8 + i * 4, i < list.length ? list[i] : 0, true);
-    view.setUint32(0, view.getUint32(0, true) + 2, true);   // even: whole (odd is a write going on, rt/gdk/gameinput.c)
+    view.setUint32(0, view.getUint32(0, true) + 2, true);   // even: whole (odd is a write going on, rt/pad.c)
   };
 
   const host = {

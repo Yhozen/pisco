@@ -340,7 +340,9 @@ IMP(user32, GetWindowInfo) {
   if (M32(p) != 60) SET_LAST_ERROR(87);   // (and it is filled all the same)
   memset((void *)GP(p + 4), 0, 56); M16(p + 58) = 0x0A00;
   if (desk) { M32(p + 12) = M32(p + 28) = 1920; M32(p + 16) = M32(p + 32) = 1080; M32(p + 36) = 0x96000000u; RET(1); return; }
-  for (int k = 0; k < 2; k++) { u64 r = p + 4 + 16 * k; M32(r) = (u32)w->x; M32(r + 4) = (u32)w->y; M32(r + 8) = (u32)(w->x + w->w); M32(r + 12) = (u32)(w->y + w->h); }
+  s32 x = w->x, y = w->y;   // (a child's place is kept within its parent)
+  Window *up = w; for (int i = 0; i < 16 && up->style & WS_CHILD && (up = window(up->parent)); i++) { x += up->x; y += up->y; }
+  for (int k = 0; k < 2; k++) { u64 r = p + 4 + 16 * k; M32(r) = (u32)x; M32(r + 4) = (u32)y; M32(r + 8) = (u32)(x + w->w); M32(r + 12) = (u32)(y + w->h); }
   M32(p + 36) = w->style; M32(p + 40) = w->exstyle; M32(p + 44) = active == ARG(0); M16(p + 56) = w->atom; RET(1);
 }
 // (window, enable): the window it was disabled in before. WS_DISABLED, told by WM_ENABLE

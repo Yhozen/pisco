@@ -49,13 +49,20 @@ static void cursors(void) {
   SetLastError(7777); r = DestroyCursor(LoadCursorA(0, (LPCSTR)IDC_ARROW)); e = GetLastError(); printf("DestroyCursor of the system's arrow: %lld, error %lu\n", r, e);
   { HCURSOR k = CreateCursor(me, 0, 0, 32, 32, and, xor); int d = DestroyIcon(k) != 0, again = DestroyCursor(k) != 0; printf("DestroyIcon of a made cursor: %d, DestroyCursor after it: %d\n", d, again); }
   // the pointer stays as it is while the cursor that is set is destroyed (seen in the runtime's log: tests/smallcalls.sh)
-  SetCursor(b); SetCursor(blank); DestroyCursor(blank); SetCursorPos(100, 100); SetCursor(0);
+  SetCursor(b); SetCursor(blank); DestroyCursor(blank); SetCursorPos(100, 100);
+  SetLastError(7777); r = SetCursor(blank) != 0; e = GetLastError(); SetCursorPos(101, 100); printf("SetCursor of a destroyed one: %lld, error %lu\n", r, e);
+  SetCursor(0); SetCursor(b); SetLastError(7777); r = SetCursor(blank) != 0; e = GetLastError(); printf("  while another is set: %lld, error %lu, and that one stays %d\n", r, e, SetCursor(0) == b);
 #ifndef _WIN64
   { HCURSOR k = CreateCursor(me, 0, 0, 32, 32, and, xor); HBITMAP mask = CreateBitmap(32, 64, 1, 1, NULL); ICONINFO icon = {TRUE, 0, 0, mask, NULL}; int bad = 0;
     for (int i = 0; i < 33000; i++) { HICON o = CreateIconIndirect(&icon); if (!o || !DestroyIcon(o)) bad++; }
+    HCURSOR o = CreateCursor(me, 0, 0, 32, 32, and, none), p = CopyImage(o, IMAGE_CURSOR, 0, 0, 0), q = CopyImage(o, IMAGE_CURSOR, 0, 0, LR_COPYRETURNORG), d = CopyImage(p, IMAGE_CURSOR, 0, 0, LR_COPYDELETEORG);
+    printf("CopyImage of a made cursor: another handle %d, itself when that will do %d, in its place %d\n", p && p != o, q == o, d && d != p);
+    printf("  destroyed: the copy that was replaced %d, its copy %d, the first %d\n", DestroyCursor(p) != 0, DestroyCursor(d) != 0, DestroyCursor(o) != 0);
+    SetLastError(7777); r = CopyImage(o, IMAGE_CURSOR, 0, 0, 0) != 0; e = GetLastError(); printf("CopyImage of a destroyed cursor: %lld, error %lu\n", r, e);
     printf("33000 icons, made and destroyed in turn: %d failed; a cursor made before them is there still %d\n", bad, DestroyCursor(k) != 0); DeleteObject(mask); }
 #endif
   DestroyCursor(b);
+  { int w = GetSystemMetrics(SM_CXCURSOR), h = GetSystemMetrics(SM_CYCURSOR); HCURSOR k = CreateCursor(me, 0, 0, w, h, and, xor); printf("a cursor of the size GetSystemMetrics gives: %d x %d, %d\n", w, h, k != 0); DestroyCursor(k); }
   SetLastError(7777); r = CreateCursor(me, 0, 0, 0, 32, and, xor) != 0; e = GetLastError(); printf("CreateCursor 0 wide: %lld, error %lu\n", r, e);
   SetLastError(7777); r = CreateCursor(me, 0, 0, 32, 0, and, xor) != 0; e = GetLastError(); printf("CreateCursor 0 high: %lld, error %lu\n", r, e);
   SetLastError(7777); r = CreateCursor(me, 0, 0, -32, 32, and, xor) != 0; e = GetLastError(); printf("CreateCursor -32 wide: %lld, error %lu\n", r, e);
@@ -74,8 +81,13 @@ static void window_info(const char *name, HWND h, ATOM atom) {
     name, r, e, u.w.cbSize, same(&u.w.rcWindow, &rw), same(&u.w.rcClient, &rc), u.w.dwStyle == (DWORD)GetWindowLongA(h, GWL_STYLE), !((u.w.dwExStyle ^ (DWORD)GetWindowLongA(h, GWL_EXSTYLE)) & ~0x20000800u),
     u.w.dwWindowStatus, (LONG)u.w.cxWindowBorders == rc.left - rw.left && (LONG)u.w.cyWindowBorders == rw.bottom - rc.bottom, u.w.atomWindowType == atom, u.w.wCreatorVersion >= 0x0400, u.b[60] == 0xCD && u.b[71] == 0xCD);
 }
+static int while_made, asked;
+static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM w, LPARAM l) {
+  if (m == WM_CREATE) { WINDOWINFO i = {sizeof i}; GetWindowInfo(h, &i); while_made = (i.dwStyle & WS_VISIBLE) != 0; asked = (((CREATESTRUCTA *)l)->style & WS_VISIBLE) != 0; }
+  return DefWindowProcA(h, m, w, l);
+}
 static void windows_(void) {
-  WNDCLASSA k = {0}; k.lpfnWndProc = DefWindowProcA; k.hInstance = GetModuleHandleA(0); k.lpszClassName = "smallcalls"; ATOM atom = RegisterClassA(&k);
+  WNDCLASSA k = {0}; k.lpfnWndProc = proc; k.hInstance = GetModuleHandleA(0); k.lpszClassName = "smallcalls"; ATOM atom = RegisterClassA(&k);
   HWND h = CreateWindowExA(0, "smallcalls", "small calls", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 40, 30, 400, 300, 0, 0, k.hInstance, 0);
   HWND p = CreateWindowExA(0, "smallcalls", "plain", WS_POPUP, 10, 20, 200, 100, 0, 0, k.hInstance, 0);
   SetForegroundWindow(h); SetActiveWindow(h);
@@ -83,8 +95,18 @@ static void windows_(void) {
   window_info("a window with a caption", h, atom);
   window_info("a plain one", p, atom);
   HWND k1 = CreateWindowExA(0, "smallcalls", "child", WS_CHILD | WS_VISIBLE, 5, 5, 50, 40, h, (HMENU)7, k.hInstance, 0);
-  SetFocus(k1); WINDOWINFO i1 = {sizeof i1}, i2 = {sizeof i2}; GetWindowInfo(h, &i1); GetWindowInfo(k1, &i2);
-  printf("GetWindowInfo with the keyboard at a child: the window active %lu, the child %lu\n", i1.dwWindowStatus, i2.dwWindowStatus); DestroyWindow(k1);
+  MoveWindow(k1, 7, 9, 60, 45, FALSE); SetFocus(k1); WINDOWINFO i1 = {sizeof i1}, i2 = {sizeof i2}; GetWindowInfo(h, &i1); GetWindowInfo(k1, &i2);
+  printf("GetWindowInfo with the keyboard at a child: the window active %lu, the child %lu\n", i1.dwWindowStatus, i2.dwWindowStatus);
+  printf("  the child's place on the screen: %ld %ld from its parent's client area, %ld x %ld\n", i2.rcWindow.left - i1.rcClient.left, i2.rcWindow.top - i1.rcClient.top, i2.rcWindow.right - i2.rcWindow.left, i2.rcWindow.bottom - i2.rcWindow.top); DestroyWindow(k1);
+  int v[10], n = 0; DWORD style = GetWindowLongW(p, GWL_STYLE);
+#define SEEN (GetWindowInfo(p, &i2), v[n++] = (i2.dwStyle & WS_VISIBLE) != 0)
+  SEEN; ShowWindow(p, SW_SHOW); SEEN; ShowWindow(p, SW_HIDE); SEEN; SetWindowLongW(p, GWL_STYLE, style | WS_VISIBLE); SEEN; SetWindowLongW(p, GWL_STYLE, style); SEEN;
+  ShowWindow(p, SW_SHOW); SetWindowLongW(p, GWL_STYLE, style); SEEN; ShowWindow(p, SW_SHOW); SEEN; ShowWindow(p, SW_HIDE); SetWindowLongW(p, GWL_STYLE, style | WS_VISIBLE); ShowWindow(p, SW_HIDE); SEEN;
+  printf("GetWindowInfo's WS_VISIBLE: made hidden %d, shown %d, hidden %d; the style set with it %d, without it %d; shown and the style set without it %d, shown again %d; hidden and set with it, hidden again %d\n", v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]);
+#ifndef _WIN64
+  while_made = asked = -1; DestroyWindow(CreateWindowExA(0, "smallcalls", "seen while made", WS_POPUP | WS_VISIBLE, 0, 0, 90, 80, 0, 0, k.hInstance, 0));
+  printf("  in WM_CREATE of a window made visible %d, in its CREATESTRUCT %d\n", while_made, asked);
+#endif
   WINDOWINFO d = {sizeof d}; BOOL dr = GetWindowInfo(GetDesktopWindow(), &d);
   printf("GetWindowInfo of the desktop: %d, the screen's size %d, no borders %d\n", dr, d.rcWindow.left == 0 && d.rcWindow.top == 0 && d.rcWindow.right == GetSystemMetrics(SM_CXSCREEN) && d.rcWindow.bottom == GetSystemMetrics(SM_CYSCREEN) && same(&d.rcWindow, &d.rcClient), !d.cxWindowBorders && !d.cyWindowBorders);
   WINDOWINFO w; memset(&w, 0, sizeof w); w.cbSize = 0;

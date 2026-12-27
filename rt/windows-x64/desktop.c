@@ -21,6 +21,7 @@ IMP(user32, GetSystemMetrics) {
   switch ((s32)ARG(0)) {
   case 0: case 16: case 78: RET(SCREEN_W); return;   // SM_CXSCREEN, SM_CXFULLSCREEN, SM_CXVIRTUALSCREEN
   case 1: case 17: case 79: RET(SCREEN_H); return;   // SM_CYSCREEN, SM_CYFULLSCREEN, SM_CYVIRTUALSCREEN
+  case 13: case 14: RET(32); return;                  // SM_CXCURSOR, SM_CYCURSOR: what CreateCursor is to be given
   case 19: RET(1); return;                            // SM_MOUSEPRESENT
   case 43: RET(3); return;                            // SM_CMOUSEBUTTONS
   case 75: RET(1); return;                            // SM_MOUSEWHEELPRESENT
@@ -152,7 +153,7 @@ static void cursor_clamp(void) {
 // The pointer the page draws (rt/input.c's input_pointer): the cursor of SetCursor, over the window in front, while
 // the display count is 0 or more and no DirectInput mouse is exclusive. None until the program has set one: no
 // WM_SETCURSOR is sent, and a class's cursor is not looked at; and none for a cursor made blank. (input_lock held)
-int win32_cursor_shows(u32 cursor);   // rt/windows/user32_more.c
+int win32_cursor_shows(u32 cursor), win32_cursor_gone(u32 cursor);   // rt/windows/user32_more.c
 void rt_window_origin(u64 h, s32 *x, s32 *y);   // rt/gdk/window.c
 void rt_window_size(u64 h, u32 *w, u32 *ht);
 static u64 cursor_now, cursor_front;   // SetCursor's last; the window in front when the input was last delivered
@@ -191,6 +192,7 @@ IMP(user32, mouse_event) {
   if (flags & 1) { pthread_mutex_lock(&input_lock); cursor_x += (s32)ARG(1); cursor_y += (s32)ARG(2); cursor_clamp(); pthread_mutex_unlock(&input_lock); }
 }
 IMP(user32, SetCursor) { // (cursor, 0 for none): the one before. The page draws an arrow for any
+  if (win32_cursor_gone((u32)ARG(0))) { SET_LAST_ERROR(1402); RET(0); return; }   // one that was destroyed is refused, and the one that is set stays
   pthread_mutex_lock(&input_lock);
   u64 was = cursor_now; cursor_now = ARG(0); cursor_drawn = win32_cursor_shows((u32)cursor_now);
   if (rt_trace && was != cursor_now) rt_log("SetCursor 0x%llx", (unsigned long long)cursor_now);
