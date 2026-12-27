@@ -183,6 +183,17 @@ questions a game can ask, whether Steam has to start it again and whether Steam'
 <p>It has the parts of Steam's API that World of Goo calls. It was tested without Steam and against a stand-in, with a program of
 our own. It was not run with a signed-in Steam yet.</p>
 
+<h3>Functions a number hid in a 32-bit DLL that was moved <span class="d">2026-12-25</span><span class="tag">PR #615</span></h3>
+<p>PISCO finds much of a 32-bit program by its pointers: a word in its data that holds the address of code may name a
+function. DLLs are moved to low addresses beside the program, and there many words that are no pointers look like one:
+two letters of UTF-16 text, or two numbers of a table. Such a false function can begin one byte before a real one and
+read over it, and the real one was left out.</p>
+<p>Windows gets a list of every address in a DLL that can be moved. For a DLL that was moved, a word in data, or a number
+in a <code>push</code> or <code>mov</code>, now counts as a pointer into it only if that list names it.</p>
+<p>Found with Super Hexagon. With its DLLs it has 142 functions fewer: 147 are gone, and five of SDL2 are there that were
+missing. Tag has 146 fewer. The list names none of the functions that are gone. Programs and DLLs that stay where they
+were linked are read as before.</p>
+
 <h3>Functions that hid behind a table or a text in 32-bit programs <span class="d">2026-12-25</span><span class="tag">PR #598</span></h3>
 <p>A 32-bit Windows program keeps the tables of its <code>switch</code>es, and short texts, between its functions. Three cases made
 PISCO read such bytes as code, or as more of a table than there is, and leave out the function behind them. The program
@@ -195,6 +206,19 @@ then stopped when it called that function ("no lifted function").</p>
 <p>Found with Strife, LUFTRAUSERS and SteamWorld Dig. Strife's <code>cgame.dll</code> with the DLLs it loads has 159,235 functions,
 20 more than before, and none is lost; of its 1,468 tables two have fewer cases, <code>printf</code>'s, which were another's.
 DOS and 64-bit programs are read as before.</p>
+
+<h3>Super Hexagon builds, as far as Steam's question <span class="d">2026-12-25</span><span class="tag">PR #615</span></h3>
+<p>Super Hexagon has a recipe: <code>pisco build</code> makes its image from the folder Steam installed. The game asks Steam at its
+start whether it may run, and the runtime passes the question to the Steam client on the same computer. Without a yes it
+ends. Past that question it has not run yet.</p>
+<p>What the game stands on works. A program of our own on the game's own SDL 2.0.22 and on FNA3D 22.06, 32-bit, opens its window
+and its sound device, compiles its shaders with Microsoft's HLSL compiler, lifted with it, and draws through Direct3D 11
+in Chrome what it draws under Wine. So do both shaders of the game.</p>
+<ul>
+<li><b>A message box SDL shows</b> is printed, as <code>MessageBox</code>'s is</li>
+<li><b><code>d3d11.dll</code> by <code>LoadLibrary</code></b> is found in a 32-bit app when its recipe has the library</li>
+<li><b><code>msvcrt.dll</code></b> has what Microsoft's 32-bit HLSL compiler asks of it</li>
+</ul>
 
 <h3>POSTAL, from your own copy, its program from its source <span class="d">2026-12-25</span><span class="tag">PR #612</span></h3>
 <p>POSTAL (1997) runs from its first screen into its first level, in Node and Chrome. The game is free on Steam. Its data
