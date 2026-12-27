@@ -7,7 +7,11 @@
 #
 # The caches: a pull request's own caches are read by no other pull request, and main's are read by all. So only main
 # saves (the toolchains, and cargo's target/ and registry after `tests/run.sh build`); pull requests only restore.
-# On main the job only builds, to fill the caches: the pull request's run tested the merge already.
+# On main one job only builds, to fill the caches: the pull request's run tested the merge already.
+#
+# The steps run in four parts side by side (`part`), each on a runner of its own, one step after another; tests/run.sh
+# says where they are cut, and its step `steps` that the parts here are all of them. `tests` is green when every part is:
+# it is the name to look for.
 #
 # The checkout is the whole history: tests/run.sh guard reads the pull request's commits, from the merge's first
 # parent (GUARD_BASE) to the merge, so a file added and removed again within them is still found.
@@ -22,11 +26,17 @@ permissions:
 # (main's runs are never cancelled: a cancelled run saves nothing)
 concurrency: { group: "tests-${{ github.ref }}", cancel-in-progress: "${{ github.event_name == 'pull_request' }}" }
 jobs:
-  tests:
+  part:
+    name: ${{ github.event_name == 'push' && 'build (caches)' || format('tests, part {0}', matrix.part) }}
+    strategy:
+      fail-fast: false   # (a part that fails does not end the others: all that is wrong is said in one run)
+      matrix:
+        part: ${{ fromJSON(github.event_name == 'push' && '["build"]' || '[1, 2, 3, 4]') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 60   # (about twice the slowest part)
     env:
-      SAVE: ${{ github.ref == 'refs/heads/main' }}
+      # (one job saves)
+      SAVE: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || matrix.part == 1) }}
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }   # the pull request's commits, for tests/run.sh guard
@@ -68,21 +78,21 @@ jobs:
           key: cargo-${{ hashFiles('**/Cargo.lock') }}-${{ hashFiles('crates/**', 'fixtures/**') }}
           restore-keys: cargo-${{ hashFiles('**/Cargo.lock') }}-
       - name: licences
-        if: github.event_name != 'push'
+        if: matrix.part == 1
         run: ~/tools/reuse-venv/bin/reuse lint
       - name: caches saved on main only
-        if: github.event_name != 'push'
+        if: matrix.part == 1
         # actions/cache saves from any ref; a pull request's or a tag's cache is read by nothing else (caches.yml)
         run: |
           if grep -nE '^ *(- )?uses: actions/cache@' .github/workflows/*.yml; then
             echo "use actions/cache/restore, and actions/cache/save only on main (see caches.yml)"; exit 1
           fi
-      - name: tests/run.sh (the default steps)
+      - name: tests/run.sh part (of the default steps)
         if: github.event_name != 'push'
         env:
           # guard's base: the merge's first parent, main as the pull request found it (run by hand: origin/main)
           GUARD_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
-        run: tests/run.sh
+        run: tests/run.sh part ${{ matrix.part }}
       - name: tests/run.sh build (main, for the caches)
         if: github.event_name == 'push'
         run: tests/run.sh build
@@ -96,6 +106,16 @@ jobs:
             fixtures/*/target
           key: ${{ steps.cargo.outputs.cache-primary-key }}
       - name: logs
-        if: failure()
+        if: failure() || cancelled()   # (a part that reached its time limit is cancelled)
         uses: actions/upload-artifact@v4
-        with: { name: test-logs, path: "out/*.log", if-no-files-found: ignore }
+        with: { name: "test-logs-${{ matrix.part }}", path: "out/*.log", if-no-files-found: ignore }
+  tests:
+    needs: part
+    if: always()   # (else a part that failed would leave this one skipped, which counts as passed)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: every part passed
+        env:
+          RESULT: ${{ needs.part.result }}   # success only when each part's is: not failure, cancelled or skipped
+        run: echo "the parts, $RESULT"; [ "$RESULT" = success ]
