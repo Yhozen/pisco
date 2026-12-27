@@ -38,6 +38,11 @@ int main(void) {
   int second = GetDIBits(dc, bm, 0, 1, 0, (BITMAPINFO *)&bi, DIB_RGB_COLORS); printf("; again: %d, masks %lx %lx %lx\n", second, bi.masks[0], bi.masks[1], bi.masks[2]);
   HBITMAP mask = CreateBitmap(16, 16, 1, 1, 0), one = CreateBitmap(5, 2, 1, 1, "\x80\x00\x08\x00"); n = GetObjectA(one, sizeof b, &b); printf("CreateBitmap: %d, %ldx%ld, %d bit, %ld bytes a row\n", mask != 0, b.bmWidth, b.bmHeight, b.bmBitsPixel, b.bmWidthBytes);
   DIBSECTION ds; int whole = GetObjectA(one, sizeof ds, &ds); printf("GetObject, a DIB section's size asked of it: %d, its bits told %d\n", whole, ds.dsBm.bmBits != 0);
+  // a bitmap like the DIB section a DC holds is one too, of the same format; and the one a new DC holds
+  struct { BITMAPINFOHEADER h; DWORD masks[3]; } b565 = {{sizeof b565.h, 4, 2, 1, 16, BI_BITFIELDS}, {0xF800, 0x7E0, 0x1F}}; void *px = 0;
+  HDC dib = CreateCompatibleDC(dc); HGDIOBJ held = SelectObject(dib, CreateDIBSection(dc, (BITMAPINFO *)&b565, DIB_RGB_COLORS, &px, 0, 0)); int size = GetObjectA(CreateCompatibleBitmap(dib, 3, 2), sizeof ds, &ds);
+  printf("CreateCompatibleBitmap, like a DIB section: %d, %d bits, compression %lu, masks %lx %lx %lx, its bits told %d\n", size, ds.dsBm.bmBitsPixel, ds.dsBmih.biCompression, ds.dsBitfields[0], ds.dsBitfields[1], ds.dsBitfields[2], ds.dsBm.bmBits != 0);
+  size = GetObjectA(held, sizeof ds, &ds); printf("a new DC's bitmap: %d, %ldx%ld, %d bit, %ld bytes a row, its bits told %d\n", size, ds.dsBm.bmWidth, ds.dsBm.bmHeight, ds.dsBm.bmBitsPixel, ds.dsBm.bmWidthBytes, ds.dsBm.bmBits != 0);
   ICONINFO ii = {TRUE, 0, 0, mask, mask}; HICON icon = CreateIconIndirect(&ii); int destroyed = DestroyIcon(icon); printf("CreateIconIndirect: %d, DestroyIcon %d; LoadImageW, the arrow: %d\n", icon != 0, destroyed, LoadImageW(0, MAKEINTRESOURCEW(32512), IMAGE_CURSOR, 0, 0, LR_SHARED) != 0);
   // a text's rectangle against its measured lines
   RECT rt = {10, 20, 0, 0}; SIZE s1, s2; TEXTMETRICA tm; GetTextMetricsA(mem, &tm); GetTextExtentPoint32A(mem, "a longer line", 13, &s1); GetTextExtentPoint32A(mem, "short", 5, &s2);

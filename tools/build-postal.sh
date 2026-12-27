@@ -37,13 +37,13 @@ CXX=$MINGW/bin/i686-w64-mingw32-clang++
 obj=$out/obj-$({ echo "${flags[*]}"; "$CXX" --version; } | sha256sum | cut -c1-12); mkdir -p "$obj"
 cd "$src"
 # the list of sources is the makefile's
-mapfile -t files < <(sed -n '/^SRCS := /,/^    # wtf/p' makefile | grep -o '[A-Za-z0-9_/]\+\.cpp')
+files=(); while read -r f; do files+=("$f"); done < <(sed -n '/^SRCS := /,/^    # wtf/p' makefile | grep -o '[A-Za-z0-9_/]\+\.cpp')
 [ "${#files[@]}" -gt 100 ] || { echo "build-postal.sh: the makefile's list of sources was not read" >&2; exit 1; }
 # (ScaleFlat.cpp marks two functions other files call `inline` when WIN32 is defined, and `extern` when it is not: only
 # Visual C++ links the first)
 one() { local o x=; [ "${1##*/}" != ScaleFlat.cpp ] || x=-UWIN32; o=$obj/$(echo "${1%.*}" | tr / _).o; [ -f "$o" ] && return; "$CXX" -c "${@:2}" $x -o "$o" "$1" 2> "$o.log" || { echo "$1:" >&2; grep -m4 error: "$o.log" >&2; exit 1; }; }
 export -f one; export obj CXX
-printf '%s\n' "${files[@]}" | xargs -P "${JOBS:-$(nproc)}" -I{} bash -c 'one "$@"' _ {} "${flags[@]}"
+printf '%s\n' "${files[@]}" | xargs -P "${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu)}" -I{} bash -c 'one "$@"' _ {} "${flags[@]}"
 "$CXX" -s -static -mwindows -Wl,--no-insert-timestamp -o "$out/exe/Postal.exe" "$obj"/*.o \
   SDL2/libs/win32/SDL2main.lib SDL2/libs/win32/SDL2.lib -lwsock32 -lwinmm
 echo "$out/exe/Postal.exe"

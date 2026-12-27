@@ -7,6 +7,7 @@
 // (GetCharacterPlacement, then ExtTextOutW with glyph indices): docs/narbacular-drop.md says why.
 #include "win32.h"
 #include "font.h"
+#include "../windows/com.h"
 
 enum { T_DC = 1, T_BITMAP, T_FONT, T_BRUSH, T_PEN, T_PALETTE };
 typedef struct {
@@ -43,7 +44,7 @@ static void init_stock(void) { // GetStockObject's: brushes 0..5, pens 6..8, fon
   for (unsigned i = 0; i < 6; i++) { stock[i].type = T_BRUSH; stock[i].color = i < 5 ? gray[i] : 0; stock[i].style = i == 5; }   // BS_SOLID 0, BS_NULL 1
   for (unsigned i = 6; i < 9; i++) { stock[i].type = T_PEN; stock[i].color = i == 6 ? 0xFFFFFF : 0; stock[i].style = i == 8 ? 5 : 0; } // PS_NULL 5
   for (unsigned i = 10; i < 18; i++) if (i != 15) { stock[i].type = T_FONT; s32 h = i == 17 ? -11 : 16; memcpy(stock[i].logfont, &h, 4); strcpy((char *)stock[i].logfont + 28, i == 17 ? "Tahoma" : "System"); measure(&stock[i]); } // 17: DEFAULT_GUI_FONT
-  stock[20].type = T_BITMAP; stock[20].width = stock[20].height = 1; stock[20].bits_per_pixel = 1; stock[20].pitch = 4; stock[20].bits = calloc(1, 4);
+  stock[20].type = T_BITMAP; stock[20].width = stock[20].height = 1; stock[20].bits_per_pixel = 1; stock[20].pitch = 4; stock[20].words = 2; stock[20].bits = calloc(1, 4);
   for (unsigned i = 0; i < 32; i++) { stock[i].stock = 1; stock[i].handle = STOCK + i; }
 }
 IMP(gdi32, GetStockObject) { init_stock(); u32 n = (u32)ARG(0); RET(n < 20 && stock[n].type ? STOCK + n : 0); }
@@ -125,7 +126,7 @@ IMP(gdi32, CreateCompatibleBitmap) {
   s32 w = (s32)ARG(1), h = (s32)ARG(2); Gdi *d = get(ARG(0), T_DC), *held = d ? get(d->bitmap, T_BITMAP) : 0;
   if (!bitmap_size(&w, &h)) { RET(w && h ? 0 : STOCK + 20); return; }
   Gdi *b = bitmap(c, w, h, held ? held->bits_per_pixel : 32);
-  if (b && held && !held->words && !held->stock) b->words = 0;   // like the DIB section the DC holds, one
+  if (b && held && !held->words) { b->words = 0; b->compression = held->compression; memcpy(b->masks, held->masks, sizeof b->masks); }   // a DIB section, like the one the DC holds
   RET(b ? b->handle : 0);
 }
 // (width, height, planes, bits a pixel, bits or 0): rows from the top, each a whole number of 16-bit words
@@ -359,7 +360,12 @@ IMP(gdi32, GetTextExtentPoint32W) { text_extent(c, 1); }
 // height. A line is not broken at a word (DT_WORDBREAK), an "&" is measured as a letter. Nothing is drawn: 0
 IMP(user32, DrawTextW) {
   Gdi *f = font_of(ARG(0)); u64 str = ARG(1), r = ARG(3); s32 n = (s32)ARG(2), wide = 0, lines = 0; u32 flags = (u32)ARG(4), glyphs[TEXT_MAX];
-  if (flags != 0x400) rt_log("user32: DrawTextW with flags 0x%x: only DT_CALCRECT (0x400) is done%s", flags, flags & 0x400 ? "" : ", nothing is drawn");
+  static u32 told;   // (told once for the same flags; a strict run stops where a text would be drawn)
+  if (flags != 0x400 && told != flags) {
+    told = flags;
+    if (flags & 0x400) rt_log("user32: DrawTextW with flags 0x%x: only DT_CALCRECT (0x400) is done", flags);
+    else com_unsure("user32: DrawTextW with flags 0x%x: a text is measured (DT_CALCRECT, 0x400), not drawn", flags);
+  }
   if (!f || !str || !r || !(flags & 0x400)) { RET(0); return; }
   if (n < 0) for (n = 0; M16(str + 2 * n); n++) {}
   for (s32 at = 0; at < n; lines++) {

@@ -22,6 +22,8 @@ CreateCompatibleBitmap: 24, 5x3, 1 planes, 32 bits, 20 bytes a row
 GetDIBits, the format: 3, 5x3, 32 bits, compression 3; again: 1, masks ff0000 ff00 ff
 CreateBitmap: 1, 5x2, 1 bit, 2 bytes a row
 GetObject, a DIB section's size asked of it: 24, its bits told 0
+CreateCompatibleBitmap, like a DIB section: 84, 16 bits, compression 3, masks f800 7e0 1f, its bits told 1
+a new DC's bitmap: 24, 1x1, 1 bit, 2 bytes a row, its bits told 0
 CreateIconIndirect: 1, DestroyIcon 1; LoadImageW, the arrow: 1
 GetTextExtentPoint32W: 1, as the other form measures it 1, a line high 1
 GetTextExtentPoint32A, -1 characters: 0
