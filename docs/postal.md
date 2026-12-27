@@ -27,7 +27,8 @@ takes everything else from the person's copy: the data and `SDL2.dll`.
   `savegame` folder.
 - **Where the source comes from:** the publisher's repository (`bitbucket.org/gopostal/postal-1-open-source`) no longer
   answers. The script fetches a copy on GitHub at its last commit, `1b5d7b9f` (2017-11-27, the day the shipped program was
-  linked), and checks its sha256.
+  linked), and checks its sha256. That says the copy did not change, not that it is the publisher's: there is no original
+  left to compare with. One file of it that Steam ships too, `hoodcraft.py`, is the same.
 - **The compiler is another one:** clang (llvm-mingw) where the publisher used Visual C++ 2013. The bytes of the program
   depend on it, so the recipe does not pin them.
 
@@ -38,8 +39,8 @@ takes everything else from the person's copy: the data and `SDL2.dll`.
 | Steam | app 232770, free; 567 files, 494 MB |
 | `Postal Plus.exe` | 1,324,544 bytes, sha256 `1e084c5734aca49694b898b78106aa07c28fa9b0837a2408ac53f6e130ca880c`; not used |
 | `SDL2.dll` | 2.0.4, 776,192 bytes, sha256 `5b72201d72d876972a1e4a6710258d193dbc655af31a61ca23322ca9e9fbf8e8` |
-| Lifted | `Postal.exe` and `SDL2.dll`: 16,162 functions, 646,248 distinct instructions, 60 not lifted (data read as code) |
-| Imports | 475; 34 of them were new to the runtime, and 34 are not implemented and were not called |
+| Lifted | `Postal.exe` and `SDL2.dll`: 16,185 functions, 646,228 distinct instructions, 8 not lifted (data read as code) |
+| Imports | 475; 6 of them came with this port, and 23 are not implemented and were not called |
 | `app.wasm` | 13.5 MB; a first build takes 5 to 9 minutes on 4 cores |
 | Libraries | `d3d9` and `dsound`, which SDL loads itself |
 
@@ -56,10 +57,10 @@ and SDL gives it to Direct3D 9 as one texture: 1.2 MB and one draw a frame.
   only a table of pointers names. A table that any function's `switch` uses is now data to all of them.
   `fixtures/crt32` has the case.
 - **SDL 2's start.** What it calls came with [Shadow Warrior Classic Redux](shadow-warrior.md) and [VVVVVV](vvvvvv.md).
-  SDL's message box also measures a wide text (`DrawTextW`), and the game tells a time as text (`_ctime64`).
-  `fixtures/win32api/sdl.c` calls what the game does of all this, and prints what it prints under Wine. Two answers about
-  bitmaps were not Wine's and are now: how many rows `GetDIBits` says there are, and the bytes of a row of a bitmap that
-  is no DIB.
+  SDL's message box also measures a wide text (`DrawTextW`: measured, not drawn), and the game tells a time as text
+  (`_ctime64`). `fixtures/win32api/sdl.c` calls these, and prints what it prints under Wine. Some answers about bitmaps
+  were not Wine's and are now: how many rows `GetDIBits` says there are, and what `GetObject` tells of a bitmap that is
+  no DIB section (the bytes of a row, no address of its bits).
 - **Winsock 1's blocking hook**, which the MULTIPLAYER menu sets. There is no network, so nobody is found there.
 
 ## Play it

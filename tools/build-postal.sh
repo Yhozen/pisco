@@ -8,7 +8,7 @@
 # Environment: MINGW (llvm-mingw's folder), TOOLS (default ~/tools), JOBS (default: every processor).
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); out=$(mkdir -p "${1:-$root/out/postal}" && cd "${1:-$root/out/postal}" && pwd)
-T=${TOOLS:-$HOME/tools}; MINGW=${MINGW:-$(ls -d "$T"/llvm-mingw-20261117-ucrt-* 2>/dev/null | head -1)}
+T=${TOOLS:-$HOME/tools}; MINGW=${MINGW:-$(ls -d "$T"/llvm-mingw-20261117-ucrt-* 2>/dev/null | head -1 || true)}
 # (the publisher's repository, bitbucket.org/gopostal/postal-1-open-source, no longer answers: a copy of it, at its last
 # commit, 2017-11-27, the day the program Steam ships was linked)
 COMMIT=1b5d7b9ffe0af4b20ca6825a7471a810ab6a6ef9

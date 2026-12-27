@@ -13,7 +13,7 @@ typedef struct {
   u8 type, stock; u32 handle;
   // a bitmap: a DIB section's pixels, or the 1x1 one a new memory DC holds
   s32 width, height; u32 bits_per_pixel, pitch, compression, masks[3]; u8 *bits; int top_down;
-  u32 words;      // what GetObject says a row has, when that is not `pitch`: a bitmap that is no DIB counts in 16-bit words
+  u32 words;      // a bitmap that is no DIB: the bytes of a row as GetObject tells them, in whole 16-bit words. A DIB section: 0
   // a font: LOGFONTA, and the face and size it gets
   u8 logfont[60]; FontSize fs;
   // a brush or a pen
@@ -124,7 +124,9 @@ static int bitmap_size(s32 *w, s32 *h) { if (*w < 0) *w = -*w; if (*h < 0) *h = 
 IMP(gdi32, CreateCompatibleBitmap) {
   s32 w = (s32)ARG(1), h = (s32)ARG(2); Gdi *d = get(ARG(0), T_DC), *held = d ? get(d->bitmap, T_BITMAP) : 0;
   if (!bitmap_size(&w, &h)) { RET(w && h ? 0 : STOCK + 20); return; }
-  Gdi *b = bitmap(c, w, h, held ? held->bits_per_pixel : 32); RET(b ? b->handle : 0);
+  Gdi *b = bitmap(c, w, h, held ? held->bits_per_pixel : 32);
+  if (b && held && !held->words && !held->stock) b->words = 0;   // like the DIB section the DC holds, one
+  RET(b ? b->handle : 0);
 }
 // (width, height, planes, bits a pixel, bits or 0): rows from the top, each a whole number of 16-bit words
 IMP(gdi32, CreateBitmap) {
@@ -177,7 +179,7 @@ IMP(gdi32, CreateDIBitmap) {
     spitch = (((u32)sw * sbpp + 31) / 32) * 4;
   }
   Gdi *b = make(T_BITMAP);
-  b->width = w; b->height = h; b->bits_per_pixel = 32; b->pitch = 4 * (u32)w; b->bits = calloc(b->pitch, (size_t)h);
+  b->width = w; b->height = h; b->bits_per_pixel = 32; b->pitch = b->words = 4 * (u32)w; b->bits = calloc(b->pitch, (size_t)h);
   b->masks[0] = 0xFF0000; b->masks[1] = 0xFF00; b->masks[2] = 0xFF;
   if (init) {
     u64 pal = bi + M32(bi);   // RGBQUAD: blue, green, red, reserved
@@ -226,11 +228,11 @@ static u32 get_object(Cpu *c, int wide) {
     if (!out) return 24;
     u8 ds[84] = {0}; u32 v;   // BITMAP: type, width, height, row bytes, planes (16 bit), bits a pixel (16 bit), bits; then BITMAPINFOHEADER, the masks, section, offset
     #define PUT(off, val) (v = (u32)(val), memcpy(ds + (off), &v, 4))
-    PUT(4, o->width); PUT(8, o->height); PUT(12, o->words ? o->words : o->pitch); ds[16] = 1; ds[18] = (u8)o->bits_per_pixel; PUT(20, (uptr)o->bits);
+    PUT(4, o->width); PUT(8, o->height); PUT(12, o->words ? o->words : o->pitch); ds[16] = 1; ds[18] = (u8)o->bits_per_pixel; PUT(20, o->words ? 0 : (uptr)o->bits);   // (a bitmap that is no DIB tells no address)
     PUT(24, 40); PUT(28, o->width); PUT(32, o->top_down ? -o->height : o->height); ds[36] = 1; ds[38] = (u8)o->bits_per_pixel; PUT(40, o->compression); PUT(44, o->pitch * (u32)o->height);
     memcpy(ds + 64, o->masks, 12);
     #undef PUT
-    u32 n = size >= 84 && !o->stock ? 84 : size >= 24 ? 24 : 0;
+    u32 n = size >= 84 && !o->stock && !o->words ? 84 : size >= 24 ? 24 : 0;
     memcpy((void *)GP(out), ds, n); return n;
   }
   if (o->type == T_FONT) {
@@ -346,31 +348,28 @@ static u32 text_call(Cpu *c, int wide, int ext) {   // TextOutA(dc, x, y, text, 
   return (u32)text_out(c, ARG(0), (s32)ARG(1), (s32)ARG(2), options, ext ? ARG(4) : 0, glyphs, n, ext ? ARG(7) : 0);
 }
 static void text_extent(Cpu *c, int wide) { // (dc, text, characters, SIZE *)
-  Gdi *f = font_of(ARG(0)); u32 glyphs[TEXT_MAX]; s32 w = 0; if (!f || !ARG(3)) { RET(0); return; }
+  Gdi *f = font_of(ARG(0)); u32 glyphs[TEXT_MAX]; s32 w = 0; if (!f || !ARG(3) || (s32)ARG(2) < 0 || (!ARG(1) && ARG(2))) { RET(0); return; }
   u32 k = glyphs_of(f, ARG(1), (u32)ARG(2), wide, 0, glyphs); for (u32 i = 0; i < k; i++) w += font_advance(&f->fs, glyphs[i]);
   M32(ARG(3)) = (u32)w; M32(ARG(3) + 4) = (u32)f->fs.height; RET(1);
 }
 IMP(gdi32, GetTextExtentPoint32A) { text_extent(c, 0); }
 IMP(gdi32, GetTextExtentPoint32W) { text_extent(c, 1); }
-// DrawTextW(dc, text, characters or -1, RECT *, DT_*): lines split at each line feed, from the rectangle's left and
-// top (DT_CENTER, DT_WORDBREAK and the others that place or break lines are not done). DT_CALCRECT (0x400): the
-// rectangle is made the text's size and nothing is drawn. The height of the text
+// DrawTextW(dc, text, characters or -1, RECT *, DT_*): with DT_CALCRECT (0x400) alone, the one way it was seen asked
+// (SDL 2's message box): the rectangle is made the text's size, a line ending at each line feed, and the answer is its
+// height. A line is not broken at a word (DT_WORDBREAK), an "&" is measured as a letter. Nothing is drawn: 0
 IMP(user32, DrawTextW) {
   Gdi *f = font_of(ARG(0)); u64 str = ARG(1), r = ARG(3); s32 n = (s32)ARG(2), wide = 0, lines = 0; u32 flags = (u32)ARG(4), glyphs[TEXT_MAX];
-  if (!f || !str || !r) { RET(0); return; }
+  if (flags != 0x400) rt_log("user32: DrawTextW with flags 0x%x: only DT_CALCRECT (0x400) is done%s", flags, flags & 0x400 ? "" : ", nothing is drawn");
+  if (!f || !str || !r || !(flags & 0x400)) { RET(0); return; }
   if (n < 0) for (n = 0; M16(str + 2 * n); n++) {}
-  s32 x = (s32)M32(r), y = (s32)M32(r + 4), high = f->fs.height;
   for (s32 at = 0; at < n; lines++) {
     s32 end = at; while (end < n && M16(str + 2 * end) != '\n') end++;
-    s32 len = end - at; if (len && M16(str + 2 * (end - 1)) == '\r') len--;
-    u32 k = glyphs_of(f, str + 2 * at, (u32)len, 1, 0, glyphs); s32 w = 0;
-    for (u32 i = 0; i < k; i++) w += font_advance(&f->fs, glyphs[i]);
+    s32 len = end - at, w = 0; if (len && M16(str + 2 * (end - 1)) == '\r') len--;
+    u32 k = glyphs_of(f, str + 2 * at, (u32)len, 1, 0, glyphs); for (u32 i = 0; i < k; i++) w += font_advance(&f->fs, glyphs[i]);
     if (w > wide) wide = w;
-    if (!(flags & 0x400) && k) text_out(c, ARG(0), x, y + lines * high, 0, 0, glyphs, k, 0);
     at = end + 1;
   }
-  if (flags & 0x400) { M32(r + 8) = (u32)(x + wide); M32(r + 12) = (u32)(y + lines * high); }
-  RET(lines * high);
+  M32(r + 8) = M32(r) + (u32)wide; M32(r + 12) = M32(r + 4) + (u32)(lines * f->fs.height); RET(lines * f->fs.height);
 }
 IMP(gdi32, TextOutA) { RET(text_call(c, 0, 0)); }
 IMP(gdi32, ExtTextOutA) { RET(text_call(c, 0, 1)); }

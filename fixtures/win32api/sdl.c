@@ -6,6 +6,8 @@
 #include <winsock.h>
 #include <windows.h>
 #include <stdio.h>
+#include <string.h>
+#include <time.h>
 static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM a, LPARAM b) { return DefWindowProcA(w, m, a, b); }
 static void key(const char *what, UINT vk, int shift, int ctrl, int caps, UINT scan) {
   BYTE ks[256] = {0}; WCHAR to[8] = {0}; if (shift) ks[VK_SHIFT] = 0x80; if (ctrl) ks[VK_CONTROL] = 0x80; if (caps) ks[VK_CAPITAL] = 1;
@@ -35,11 +37,17 @@ int main(void) {
   printf("GetDIBits, the format: %d, %ldx%ld, %d bits, compression %lu", first, bi.h.biWidth, bi.h.biHeight, bi.h.biBitCount, bi.h.biCompression);
   int second = GetDIBits(dc, bm, 0, 1, 0, (BITMAPINFO *)&bi, DIB_RGB_COLORS); printf("; again: %d, masks %lx %lx %lx\n", second, bi.masks[0], bi.masks[1], bi.masks[2]);
   HBITMAP mask = CreateBitmap(16, 16, 1, 1, 0), one = CreateBitmap(5, 2, 1, 1, "\x80\x00\x08\x00"); n = GetObjectA(one, sizeof b, &b); printf("CreateBitmap: %d, %ldx%ld, %d bit, %ld bytes a row\n", mask != 0, b.bmWidth, b.bmHeight, b.bmBitsPixel, b.bmWidthBytes);
+  DIBSECTION ds; int whole = GetObjectA(one, sizeof ds, &ds); printf("GetObject, a DIB section's size asked of it: %d, its bits told %d\n", whole, ds.dsBm.bmBits != 0);
   ICONINFO ii = {TRUE, 0, 0, mask, mask}; HICON icon = CreateIconIndirect(&ii); int destroyed = DestroyIcon(icon); printf("CreateIconIndirect: %d, DestroyIcon %d; LoadImageW, the arrow: %d\n", icon != 0, destroyed, LoadImageW(0, MAKEINTRESOURCEW(32512), IMAGE_CURSOR, 0, 0, LR_SHARED) != 0);
   // a text's rectangle against its measured lines
   RECT rt = {10, 20, 0, 0}; SIZE s1, s2; TEXTMETRICA tm; GetTextMetricsA(mem, &tm); GetTextExtentPoint32A(mem, "a longer line", 13, &s1); GetTextExtentPoint32A(mem, "short", 5, &s2);
   SIZE s3 = {0}; int wide = GetTextExtentPoint32W(mem, L"a longer line", 13, &s3); printf("GetTextExtentPoint32W: %d, as the other form measures it %d, a line high %d\n", wide, s3.cx == s1.cx && s3.cy == s1.cy, s3.cy == tm.tmHeight);
+  printf("GetTextExtentPoint32A, -1 characters: %d\n", GetTextExtentPoint32A(mem, "short", -1, &s3));
   int high = DrawTextW(mem, L"a longer line\r\nshort", -1, &rt, DT_CALCRECT); printf("DrawTextW, DT_CALCRECT: two lines high %d, as wide as the longer %d, from %ld,%ld to its foot %d\n", high == 2 * tm.tmHeight, rt.right - rt.left == s1.cx && s1.cx > s2.cx, rt.left, rt.top, rt.bottom == rt.top + high);
+
+  // (against asctime, so that the computer's zone does not matter)
+  __time64_t when = 1000000000, before = -1; char made[32]; strcpy(made, asctime(_localtime64(&when))); const char *told = _ctime64(&when); int alike = told && !strcmp(told, made);
+  printf("_ctime64: asctime of the local time %d; of a time before 1970 %d\n", alike, _ctime64(&before) != 0);
 
   WSADATA wsa; int up = WSAStartup(MAKEWORD(1, 1), &wsa); FARPROC was = WSASetBlockingHook((FARPROC)proc), mine = WSASetBlockingHook((FARPROC)DefWindowProcA);
   printf("WSASetBlockingHook: %d, version %x, one was there %d, then ours %d; WSAUnhookBlockingHook %d\n", up, wsa.wVersion, was != 0, mine == (FARPROC)proc, WSAUnhookBlockingHook());

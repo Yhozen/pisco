@@ -21,7 +21,10 @@ lstrcatW: 1, 5 characters
 CreateCompatibleBitmap: 24, 5x3, 1 planes, 32 bits, 20 bytes a row
 GetDIBits, the format: 3, 5x3, 32 bits, compression 3; again: 1, masks ff0000 ff00 ff
 CreateBitmap: 1, 5x2, 1 bit, 2 bytes a row
+GetObject, a DIB section's size asked of it: 24, its bits told 0
 CreateIconIndirect: 1, DestroyIcon 1; LoadImageW, the arrow: 1
 GetTextExtentPoint32W: 1, as the other form measures it 1, a line high 1
+GetTextExtentPoint32A, -1 characters: 0
 DrawTextW, DT_CALCRECT: two lines high 1, as wide as the longer 1, from 10,20 to its foot 1
+_ctime64: asctime of the local time 1; of a time before 1970 0
 WSASetBlockingHook: 0, version 101, one was there 1, then ours 1; WSAUnhookBlockingHook 0

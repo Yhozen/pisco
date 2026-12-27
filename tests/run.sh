@@ -213,6 +213,7 @@
 #            SP1 its version lines must say 6.1.7601.
 #            And high.exe, linked at 0x10900000 as BioShock Remastered's exe is: its regions and heap blocks must lie
 #            in the 257 MiB below the image as well as above it, none on it (fixtures/win32api/expected-high.txt)
+#            And sdl.exe, what SDL 2 and POSTAL call: it must print what it prints under Wine (expected-sdl.txt)
 #   win32sdl fixtures/win32sdl, a 32-bit program (llvm-mingw) that calls what SDL 2 asks of Windows before the first
 #            frame (docs/shadow-warrior.md): display modes, cursors and icons from bits, a window's class and title,
 #            .ini files, a UUID as text, the C runtime's descriptors and searches, the maths Visual C++ calls with SSE2
@@ -1510,17 +1511,21 @@ daggerfall() {
   echo "900 frames presented"
 }
 postal() {
-  local d=out/postal-image s want got
+  local d=out/postal-image s want got rc run=()
   tools/build-postal.sh > out/postal.build.log 2>&1 || { echo "its program does not build (out/postal.build.log)"; return 1; }
   image_of postal $d --input game="$POSTAL" || return 1
   # a level played and a game saved, the menu, and the way out, side by side: strict, each checkpoint at its frame
   for s in menu level exit; do rm -rf $d/saves-$s; done
   for s in menu level exit; do
     SW_STRICT=1 SW_CLOCK=16667 timeout 300 target/release/pisco run $d/image --saves $d/saves-$s --session recipes/postal/sessions/$s.json > $d/$s.log 2>&1 &
-  done; wait
+    run+=($!)
+  done
   for s in menu level exit; do
+    wait "${run[0]}"; rc=$?; run=("${run[@]:1}")
+    [ $rc = 0 ] || { echo "$s: ended with status $rc ($d/$s.log)"; tail -n 2 $d/$s.log; wait; return 1; }
+    [ $s = exit ] || grep -q '^pisco: session done' $d/$s.log || { echo "$s: the session did not come to its end ($d/$s.log)"; tail -n 2 $d/$s.log; wait; return 1; }
     got=$(sed -n 's/^pisco: checkpoint \([^ ]*\) frame \([0-9]*\):.*/\1 \2/p' $d/$s.log); want=$(cat recipes/postal/traces/$s.txt)
-    [ "$got" = "$want" ] || { echo "$s: its checkpoints differ from recipes/postal/traces/$s.txt (< ours, > expected; $d/$s.log)"; diff <(echo "$got") <(echo "$want"); tail -2 $d/$s.log; return 1; }
+    [ "$got" = "$want" ] || { echo "$s: its checkpoints differ from recipes/postal/traces/$s.txt (< ours, > expected; $d/$s.log)"; diff <(echo "$got") <(echo "$want"); tail -n 2 $d/$s.log; wait; return 1; }
   done
   [ -n "$(find $d/saves-level -iname 0.gme -size +0)" ] || { echo "level: no game was saved in $d/saves-level"; return 1; }
   grep -q 'session done' $d/exit.log && { echo "exit: the game did not end ($d/exit.log)"; return 1; }

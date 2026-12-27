@@ -61,8 +61,8 @@ frame, or what it prints, as on the oracle), **plays** (its sessions' checkpoint
 
 hammerwatch, montezumas-revenge-2600, montezumas-revenge-800xl, narbacular-drop, prey, prey-demo, ps5-raymarch, stockfish,
 tag and vvvvvv are locked (narbacular-drop and tag from DigiPen's own download, ps5-raymarch and stockfish from their projects'
-GitHub releases, which their recipes name as `url`; hammerwatch, prey, prey-demo and vvvvvv from a user's own copies). daggerfall's input,
-Steam's folder, is not pinned: the player's saves are written into it. The two others whose inputs are pinned (mohaa,
+GitHub releases, which their recipes name as `url`; hammerwatch, prey, prey-demo and vvvvvv from a user's own copies). daggerfall's and
+postal's inputs, Steam's folders, are not pinned: the player's saves are written into them. The two others whose inputs are pinned (mohaa,
 desire's download) are locked with `pisco build --lock` from the user's own copies; desire's C++ runtime input is not
 pinned.
 
