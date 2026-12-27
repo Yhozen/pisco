@@ -103,3 +103,9 @@ path = "tools/clang-wasm/llvm-wasi.patch"
 precedence = "override"
 SPDX-FileCopyrightText = ["LLVM contributors", "Catherine (whitequark), YoWASP (https://github.com/YoWASP/llvm-project)"]
 SPDX-License-Identifier = "Apache-2.0 WITH LLVM-exception"
+
+[[annotations]]
+path = "tools/multiisa/desktop/wland-patches/**"
+precedence = "override"
+SPDX-FileCopyrightText = ["2026 Pooya Parsa and the wland contributors (https://github.com/pithings/wland)", "2026 PISCO contributors"]
+SPDX-License-Identifier = "MPL-2.0"

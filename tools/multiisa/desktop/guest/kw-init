@@ -1,0 +1,32 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 Gabriel Perez <gabriel@garox.org>
+# PID 1 of the multi-ISA desktop's image: unkernel's rc (mounts, devices, wland's relay with kw.wayland=1), the shared
+# folders bound into each other ISA's root, then the SDK's terminal server.
+export PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+/usr/lib/kw/rc
+mkdir -p -m 700 /run/user/1000; chown 1000:1000 /run/user/1000
+chown -R 1000:1000 /home/player
+for r in /isa/*; do
+	for d in proc sys dev run tmp home usr/local opt wad; do mount --rbind "/$d" "$r/$d"; done
+	# (wasm programs: binfmt_misc looks for their interpreter in the program's own root)
+	mkdir -p "$r/usr/lib/kw"; mount --bind /usr/lib/kw "$r/usr/lib/kw"
+	: > "$r/usr/bin/kwbox"; mount --bind /usr/bin/kwbox "$r/usr/bin/kwbox"
+done
+# wland's relays, two. Of wayland-0 the compositor runs in the relay (--profile session), so a saved machine is resumed
+# with its windows: the page that resumes it is sent the scene, and what is drawn from then on. Of wayland-1 the compositor
+# is the page, which reads the pixels where the program drew them: for a program that draws all the time (Doom: 37 to 41
+# frames a second, not 7 to 22), whose window ends with the page.
+relay() {
+	log=$1; shift
+	su player -s /bin/sh -c "XDG_RUNTIME_DIR=/run/user/1000 exec /usr/lib/kw/wlandr $*" </dev/null >/run/user/1000/$log 2>&1 &
+}
+relay wlandr.log --link vsock:2:1023 --buffers copy --profile session --display wayland-0
+relay wlandr-direct.log --link vsock:2:1024 --buffers kwshm --link-on-demand --display wayland-1
+echo "multiisa: ready" > /dev/console
+trap 'kill -TERM -1; sync; poweroff -f' TERM USR1 USR2
+while :; do
+	/usr/bin/kwbox tty serve &
+	wait $!
+	sleep 1
+done

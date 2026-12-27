@@ -19,6 +19,9 @@ folder for the demo, rv2c and a2c (see below).
 > and a2c.py stay in the tree as the references the Rust output is diffed against; the demo's AOT builds
 > all come from the lifter.
 
+**With windows**: [desktop/](desktop/README.md) is a desktop on the same kernel, where graphical programs of the three
+64-bit instruction sets are windows of the page.
+
 What the page does:
 
 - **Instant start**: restores a booted guest from a snapshot (20.6 MiB, 256 MiB guest; the machine is built

@@ -1,0 +1,38 @@
+From 714b034108a1e641c2d2bff2c1540e311e66126e Mon Sep 17 00:00:00 2001
+From: multiisa <multiisa@localhost>
+Date: Fri, 25 Dec 2026 16:04:53 +0000
+Subject: [PATCH 3/3] relay: pixels as they are, without LZ4: the link is this
+ machine's memory
+
+---
+ server/src/copy_backend.zig | 3 ++-
+ server/src/session.zig      | 2 +-
+ 2 files changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/server/src/copy_backend.zig b/server/src/copy_backend.zig
+index 499ab3c..1c871c6 100644
+--- a/server/src/copy_backend.zig
++++ b/server/src/copy_backend.zig
+@@ -19,7 +19,8 @@ const buffers = @import("buffers.zig");
+ 
+ /// Compress a BUFFER frame above this size; smaller payloads (cursor blinks,
+ /// tiny edits) skip the codec — the header/setup would dwarf any saving.
+-const lz_threshold: usize = 4096;
++// (here: never. The link is this machine's memory, and the relay runs emulated: LZ4 there cost more than it saved)
++pub const lz_threshold: usize = std.math.maxInt(usize);
+ 
+ pub const Conn = struct {
+     gpa: std.mem.Allocator,
+diff --git a/server/src/session.zig b/server/src/session.zig
+index 13a66f4..d0581f3 100644
+--- a/server/src/session.zig
++++ b/server/src/session.zig
+@@ -1042,7 +1042,7 @@ pub const Session = struct {
+         const gpa = self.gpa;
+         const prefix = stream.buffer_header_len + 16;
+         compressed: {
+-            if (s.px.len < 4096) break :compressed;
++            if (s.px.len < @import("copy_backend.zig").lz_threshold) break :compressed;
+             self.lz.resize(gpa, core.lz4.compressBound(s.px.len)) catch break :compressed;
+             const n = core.lz4.compress(s.px, self.lz.items) orelse break :compressed;
+             if (n >= s.px.len) break :compressed;

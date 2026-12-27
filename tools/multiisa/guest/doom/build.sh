@@ -4,7 +4,7 @@
 # doomgeneric (GPL-2.0, github.com/ozkl/doomgeneric, pinned) with the kwfb
 # backend, static for x86_64, aarch64 and riscv64 (zig cc, musl):
 # $OUT/<isa>/doom. And Freedoom 0.13.0 (BSD-3-Clause) phase 1: $OUT/freedoom1.wad.
-#   OUT=dir SRC=dir sh build.sh
+#   OUT=dir SRC=dir [BACKEND=file.c] sh build.sh      (BACKEND: another doomgeneric backend, ../../desktop/guest/)
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 OUT=${OUT:?} SRC=${SRC:?}
@@ -21,7 +21,7 @@ for a in x86_64 aarch64 riscv64; do
 	mkdir -p "$OUT/$a"
 	# shellcheck disable=SC2086
 	zig cc -target $a-linux-musl $cpu -O2 -static -w -DNORMALUNIX -DLINUX -D_DEFAULT_SOURCE \
-		-DDOOMGENERIC_RESX=320 -DDOOMGENERIC_RESY=200 -I"$d" $srcs "$here/doomgeneric_kwfb.c" "$here/w_file_kw.c" -lm -o "$OUT/$a/doom"
+		-DDOOMGENERIC_RESX=320 -DDOOMGENERIC_RESY=200 -I"$d" $srcs "${BACKEND:-$here/doomgeneric_kwfb.c}" "$here/w_file_kw.c" -lm -o "$OUT/$a/doom"
 	cp "$OUT/$a/doom" "$OUT/$a/doom.sym" # symbols kept for rv2c (same code)
 	llvm-strip "$OUT/$a/doom" 2>/dev/null || true
 done
