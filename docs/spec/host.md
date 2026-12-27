@@ -9,7 +9,10 @@ runs the same images as the browser and Node.
 
 A module is WebAssembly with threads: it imports `env.memory` (shared, up to 4 GiB), `wasi.thread-spawn`, the
 WASI functions below (`wasi_snapshot_preview1`) and the `host` functions below, and exports `wasi_thread_start`,
-`rt_last_pc` and `__heap_base`.
+`rt_last_pc` and `__heap_base`. A host with no thread ready when `wasi.thread-spawn` asks for one makes the caller
+wait for it, without needing the app's own code to go on meanwhile (the caller may hold a lock of the app's; the C
+library holds its lock of the thread list, so no thread ends until the answer), and answers a negative number only when
+none will come: an app may not ask twice.
 
 A module built for wasm64 (a recipe's `[hints.pisco] width = "wasm64"`, or `tools/build-app.sh` with
 `WIDTH=wasm64`: a 64-bit Windows app on `windows-x64` only; [docs/memory.md](../memory.md)) imports a 64-bit
@@ -79,7 +82,7 @@ what Steam said, so `pisco` runs and serves such an image with the hosts and pag
 | `fault` | `void host_fault(u32 kind, u64 addr)` | core | the module stops: a fault of this kind (a table rt/rt.h has) at this address |
 | `frame_dump` | `void host_frame_dump(u32 pixels, u32 width, u32 height, u32 frame)` | atari-2600, atari-800xl, dos, ps5, react-native | a presented frame, for SW_DUMP_RAW |
 | `gpu_open` | `void host_gpu_open(uptr ring)` | core | the GPU back end starts reading this ring (rt/d3d12_cmd.h) |
-| `input_open` | `void host_input_open(uptr block)` | dotnet, gdk, ps5 | the host writes the first gamepad and the keys held into this block of 32 words: 0 a sequence, odd while the host writes, 1 the number of keys, 2..17 the keys (virtual key \| scan code << 8), 18 gamepad connected, 19 its buttons (GameInputGamepadButtons), 20..25 floats (left trigger, right trigger, left x, left y, right x, right y) |
+| `input_open` | `void host_input_open(uptr block)` | dotnet, core, ps5 | the host writes the first gamepad and the keys held into this block of 32 words: 0 a sequence, odd while the host writes, 1 the number of keys, 2..17 the keys (virtual key \| scan code << 8), 18 gamepad connected, 19 its buttons (GameInputGamepadButtons), 20..25 floats (left trigger, right trigger, left x, left y, right x, right y) |
 | `link` | `s32 host_link(const char *name, u32 len, char *buf, u32 cap)` | linux-x64 | A Linux drive has symbolic links and executable bits (docs/spec/image.md#files): the target of the link at a name (its length; -1: not a link), and whether the file at a name is executable (1, 0; -1: the host does not know) |
 | `list` | `u32 host_list(const char *name, u32 len, char *buf, u32 cap)` | linux-x64, core | "name\n" lines, directories end in '/' |
 | `log` | `void host_log(const char *text, u32 len)` | core | a line for the host's log |
@@ -143,7 +146,10 @@ before it reads the first record and then keeps `GPU_H_SETTLED`: never past the 
 with at most `GPU_ANSWERS_DUE` (16) segments of lists owed at once; at either bound it waits before it reads on. Counts and
 bytes are written in the order they were asked for; the bytes of a buffer destroyed since are not, and a host whose
 device is lost moves the word on without them. The runtime answers every Direct3D 11 query, every Map of such a buffer,
-and every wait for the ring to be empty, by that word.
+and every wait for the ring to be empty, by that word. So it does a Map that reads a texture: its texels are
+there when the tail has passed its `GPU_R_READ_TEXTURE`, the answers of the queries before it when this word has (until
+2026-12-25 it went by the tail, and those answers were there or not as the threads happened to run). A Map that writes a
+texture waits in the same way for a read of it that is still due.
 
 A host that sends such a list to the GPU in parts may move the word into the list's record while it reads it: to the
 first word of one of the list's commands, once everything the commands before it ask is written. What a list asks early
@@ -315,7 +321,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_CALL_STATS` | debug | count every import's calls |
 | `SW_CLOCK` | run | the virtual clock: microseconds a presented frame (a run is then the same every time) |
 | `SW_CWD` | process | a Linux app: the working folder of the program an execve starts. A Windows app: its current folder at the start, a folder of C: (default `C:\title`); a host sets it for a folder with `SW_ROOT` |
-| `SW_D3D11_STATS` | debug | `1`: what Direct3D 11's buffers take of guest memory (their own, the slabs of slots) and where the rest of guest memory is, how often dynamic vertex and index buffers are written, how often the context waited for the GPU, and which frame's copy a buffer mapped to read holds, at the end and each 1,000 frames |
+| `SW_D3D11_STATS` | debug | `1`: what Direct3D 11's buffers take of guest memory (their own, the slabs of slots) and where the rest of guest memory is, how often dynamic vertex and index buffers are written, how often the context waited for the GPU, how often `GetData` was asked before the answer was there and slept for it, and which frame's copy a buffer mapped to read holds, at the end and each 1,000 frames |
 | `SW_D3D9_FRAMES` | debug | Direct3D 9's calls of every frame |
 | `SW_D3D9_PIPELINES` | debug | `1`: a run logs the [record](shaders.md#direct3d-9s-record) of the Direct3D 9 pipelines it drew with, as it ends |
 | `SW_D3D9_SHADERS` | debug | each Direct3D 9 shader bytecode's length and hash |
