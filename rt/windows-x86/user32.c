@@ -274,14 +274,17 @@ enum { QUEUE = 256 };
 static Msg queue[QUEUE]; static unsigned q_head, q_tail;   // q_head: the next to take
 static pthread_mutex_t q_lock = PTHREAD_MUTEX_INITIALIZER;
 static s32 cursor_x = 512, cursor_y = 384;                 // the cursor, in screen coordinates
-static void post(u32 hwnd, u32 msg, u32 wp, u32 lp) {
+static int post(u32 hwnd, u32 msg, u32 wp, u32 lp) {   // whether the queue had room
   if (rt_trace > 2) rt_log("post 0x%x to 0x%x: 0x%x 0x%x", msg, hwnd, wp, lp);
   pthread_mutex_lock(&q_lock);
-  if (q_tail - q_head < QUEUE) queue[q_tail++ % QUEUE] = (Msg){hwnd, msg, wp, lp, (u32)(rt_uptime_us() / 1000), cursor_x, cursor_y};   // full: Windows drops input too when a queue is not read
+  int room = q_tail - q_head < QUEUE;
+  if (room) queue[q_tail++ % QUEUE] = (Msg){hwnd, msg, wp, lp, (u32)(rt_uptime_us() / 1000), cursor_x, cursor_y};   // full: Windows drops input too when a queue is not read
   pthread_mutex_unlock(&q_lock);
+  return room;
 }
 // a message posted from elsewhere in the runtime (winmm's MM_WOM_DONE); a window of 0 is the thread's queue, which is this one
 void rt_window_post(u64 hwnd, u32 msg, u64 wp, u64 lp) { post((u32)hwnd, msg, (u32)wp, (u32)lp); }
+int win32_post(u32 hwnd, u32 msg, u32 wp, u32 lp) { return post(hwnd, msg, wp, lp); }   // whether there was room for it
 static Window *focus_window(void) {
   Window *w = window_of(focus_hwnd);
   if (!w) for (unsigned i = 0; i < window_count; i++) if (windows[i].alive && windows[i].visible) { w = &windows[i]; break; }
@@ -301,7 +304,7 @@ static u32 mouse_keys(void) { // MK_*
 }
 // rt/input.c's events since the last look, as the messages Windows would post for them
 static void pump_input(void) {
-  input_poll();
+  input_poll(); win32_look_at_devices();
   u32 n = input_event_count();
   if (n - input_seen > 1024) {   // (events were lost: what is down is what it is now)
     input_seen = n - 1024; memcpy(held_keys, input_keys(), sizeof held_keys); memcpy(held_buttons, input_mouse_buttons(), sizeof held_buttons);
@@ -424,13 +427,22 @@ IMP(user32, MsgWaitForMultipleObjects) {
 static void post_message(Cpu *c) {
   u32 hwnd = (u32)ARG(0);
   if (hwnd && hwnd != 0xFFFF && !window_of(hwnd)) { SET_LAST_ERROR(1400); RET(0); return; }
-  pthread_mutex_lock(&q_lock); int full = q_tail - q_head == QUEUE; pthread_mutex_unlock(&q_lock);
-  if (!full) post(hwnd, (u32)ARG(1), (u32)ARG(2), (u32)ARG(3));   // (post takes the lock itself)
-  if (full) SET_LAST_ERROR(1816);   // ERROR_NOT_ENOUGH_QUOTA
-  RET(!full);
+  if (!post(hwnd, (u32)ARG(1), (u32)ARG(2), (u32)ARG(3))) { SET_LAST_ERROR(1816); RET(0); return; }   // ERROR_NOT_ENOUGH_QUOTA
+  RET(1);
 }
 IMP(user32, PostMessageA) { post_message(c); }
 IMP(user32, PostMessageW) { post_message(c); }
+// (thread, message, wParam, lParam): the one queue is the first thread's, whose windows these are; another has none here
+IMP(user32, PostThreadMessageW) {
+  if ((u32)ARG(0) != rt_main_thread->id) {
+    extern Object *rt_thread_object(u32 id);   // process.c
+    Object *o = rt_thread_object((u32)ARG(0)); static int told;
+    if (o && !o->signaled && !told++) rt_log("user32: PostThreadMessage to thread %u: only the first thread has a message queue here, so message 0x%x is refused", (u32)ARG(0), (u32)ARG(1));
+    SET_LAST_ERROR(1444); RET(0); return;   // ERROR_INVALID_THREAD_ID
+  }
+  if (!post(0, (u32)ARG(1), (u32)ARG(2), (u32)ARG(3))) { SET_LAST_ERROR(1816); RET(0); return; }   // ERROR_NOT_ENOUGH_QUOTA
+  RET(1);
+}
 IMP(user32, SetTimer) { // (window, id, ms, procedure): the id (a new one for a window of 0)
   u32 hwnd = (u32)ARG(0), id = (u32)ARG(1);
   int k = -1; for (int i = 0; i < 16; i++) if (timers[i].used && timers[i].hwnd == hwnd && timers[i].id == id && hwnd) k = i;
@@ -538,13 +550,21 @@ IMP(user32, GetKeyState) { // the key's state as of the messages read; bit 0 tog
   RET(s >= 0 && input_keys()[s] ? 0xFF80u : 0);
 }
 IMP(user32, GetKeyboardLayout) { RET(0x04090409); }   // US English
-// (code, type): MAPVK_VK_TO_VSC 0, MAPVK_VSC_TO_VK 1, MAPVK_VK_TO_CHAR 2, MAPVK_VSC_TO_VK_EX 3; as the 64-bit
-// runtime's MapVirtualKeyW (rt/windows-x64/desktop.c). 0 for a key the layout does not have
+// (code, type): MAPVK_VK_TO_VSC 0, MAPVK_VSC_TO_VK 1, MAPVK_VK_TO_CHAR 2, MAPVK_VSC_TO_VK_EX 3, MAPVK_VK_TO_VSC_EX 4,
+// whose scan code has 0xE0 above it for an extended key, as type 3 takes them. 0 for a key the layout does not have
 static void map_key(Cpu *c) {
   u32 code = (u32)ARG(0), type = (u32)ARG(1);
-  if (type == 0) { int s = input_scan_of_vk(code == 0x10 ? 0xA0 : code == 0x11 ? 0xA2 : code == 0x12 ? 0xA4 : code); RET(s < 0 ? 0 : (u32)s & 0x7F); return; }
-  if (type == 1) { RET(code < 0x80 ? message_vk(code) : 0); return; }
-  if (type == 3) { RET(code < 0x80 ? input_vk_of_scan(code) : 0); return; }
+  if (type == 0 || type == 4) {
+    int s = input_scan_of_vk(code == 0x10 ? 0xA0 : code == 0x11 ? 0xA2 : code == 0x12 ? 0xA4 : code);
+    RET(s < 0 ? 0 : ((u32)s & 0x7F) | (type == 4 && (s & 0x80) ? 0xE000u : 0)); return;
+  }
+  if (type == 1 || type == 3) {
+    // the keypad's keys are the arrows and their neighbours to the layout (Num Lock is what makes digits of them)
+    static const u8 keypad[13] = {0x24, 0x26, 0x21, 0, 0x25, 0x0C, 0x27, 0, 0x23, 0x28, 0x22, 0x2D, 0x2E};   // 0x47 to 0x53: HOME UP PRIOR - LEFT CLEAR RIGHT + END DOWN NEXT INSERT DELETE
+    u32 s = (code & 0xFF00) == 0xE000 ? (code & 0x7F) | 0x80 : code < 0x80 ? code : 0;
+    if (s >= 0x47 && s <= 0x53 && keypad[s - 0x47]) { RET(keypad[s - 0x47]); return; }
+    RET(!s ? 0 : type == 1 ? message_vk(s) : input_vk_of_scan(s)); return;
+  }
   if (type == 2) { int s = input_scan_of_vk(code); u32 ch = s < 0 ? 0 : input_char_of((u32)s, 0, 0); RET(ch >= 'a' && ch <= 'z' ? ch - 32 : ch); return; }
   RET(0);
 }
@@ -579,9 +599,6 @@ IMP(user32, TrackMouseEvent) {
   RET(1);
 }
 IMP(user32, SetWindowRgn) { RET(window_of(ARG(0)) != 0); }   // (window, region, redraw): the page shows the whole client area whatever its shape
-// (window or service, filter, flags): a handle; no device comes or goes, so nothing is told
-IMP(user32, RegisterDeviceNotificationW) { static u32 next = 0x00070000; RET(next += 4); }
-IMP(user32, UnregisterDeviceNotification) { RET(1); }
 IMP(user32, GetTopWindow) { Window *w = focus_window(); RET(!ARG(0) && w ? w->hwnd : 0); }
 IMP(user32, GetWindow) { RET(0); }   // no window has another next to it, above it or inside it
 IMP(user32, GetParent) { Window *w = window_of(ARG(0)); RET(w ? w->parent : 0); }   // the parent or the owner the window was made with
