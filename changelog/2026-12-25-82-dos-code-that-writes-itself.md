@@ -24,4 +24,4 @@ A store the lifter does not find still runs the old code: one whose address is w
 is a string instruction's. `SW_SMC=1` shows the bytes that changed. Where a selector's limit reaches past its own base,
 an ESP can be an offset or a saved address; it is taken as an offset, and the log says so.
 
-Only DOS programs change: Windows programs give the same C as before.
+For Windows programs one thing changes: a written count of a `shld` or `shrd` is read too.

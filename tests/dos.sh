@@ -107,6 +107,18 @@ source = '''
   b805020000 b308 8cc9 ba<beat> cd31 8ccb b80a000000 cd31 0f82>fail 66a3<fp+4> c705<fp><far> 31c0 85c0 0f84>k e8>far
   k: c705<save>00000000 ff1d<fp> e9>back2 align: far: 53 5b 8cc8 89c6 b900008000 lp: 49 0f85>lp 833d<save>00 0f84>fail
   8cc8 39f0 0f85>fail cb align: beat: ff05<save> 50 b020 e620 58 cf fp: 0000000000000000 back2:
+  bd1c000000                          ; 28: a routine copied in two parts, right after another one
+  c705<ph+1>03000000 be<pa> bf<stack+700> b910000000 f3a4 be<pb> bf<stack+710> b910000000 f3a4 b910000000 f3a4
+  c705<ph+1>04000000 b8<stack+710> ffd0 83f803 0f85>fail e9>after2 align: pa: 53 90909090 b803000000 5b c3 90909090
+  pb: 53 90909090 e8>ph 5b c3 90909090 ph: b801000000 c3 90909090909090909090 after2:
+  bd1d000000                          ; 29: a field that, linked, looks like a call into an instruction of a routine that is called
+  b8<cz> ffd0 83f82b 0f85>fail e8>ct 3d90909068 0f85>fail c705<ch+1>07000000 31c9 b8<cx> ffd0 83f807 0f85>fail
+  b8<ch+1> bb08000000 e8>patch 31c9 b8<cx> ffd0 83f808 0f85>fail e9>con align: cx: e8>cy c3 align:
+  cy: 53 51 31c9 ch: b8e80f0000 00c9 bb909090b8 59 5b c3 align: ct: b890909068 c3 cz: 909090 b82b000000 c3 align: con:
+  bd1e000000                          ; 30: the same, the routine reached by its address
+  b8<sz> ffd0 83f82b 0f85>fail b8<st> ffd0 3d90909068 0f85>fail c705<sh+1>07000000 31c9 b8<sx> ffd0 83f807 0f85>fail
+  b8<sh+1> bb08000000 e8>patch 31c9 b8<sx> ffd0 83f808 0f85>fail e9>son align: sx: e8>sy c3 align:
+  sy: 53 51 31c9 sh: b8e80f0000 00c9 bb909090b8 59 5b c3 align: st: b890909068 c3 sz: 909090 b82b000000 c3 align: son:
 '''.replace("SELECTOR", selector) + end
 stops = {   # what each writes is no field and no instruction lifted beside the linked one
     "stop-jump": "bd01000000 66c705<L>0f85 31c0 L: 0f84>fail",                                    # je made jne

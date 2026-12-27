@@ -3690,9 +3690,14 @@ fn discover32(img: &Image, roots: &BTreeSet<u64>, forced: &BTreeSet<u64>) -> Fou
                 soft.remove(&s);
                 funcs.remove(&s);
             }
+            if (hard.len(), soft.len(), cand.len(), rejected.len()) != before {
+                continue;
+            }
+            // (all the others are settled, so a doubtful entry that is still one is accepted: an entry its calls make
+            // is never taken back)
             for (s, (calls, refs)) in later {
                 if !soft.contains(&s) { continue; }
-                hard.extend(calls.into_iter().filter(|&t| img.is_code(t)));
+                hard.extend(calls.into_iter().filter(|&t| img.is_code(t) && known.get(t) != 2));
                 cand.extend(refs);
             }
             if (hard.len(), soft.len(), cand.len(), rejected.len()) == before {
