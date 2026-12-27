@@ -102,7 +102,7 @@ static void engine_call(Cpu *c, Engine *e, int slot) {
 // its thread is waited for ever
 static void called_out(const Engine *e, const void *whose) {
   ClockWait w = {0}; int virt = rt_clock_virtual();
-  while (calling && calling_for == e && (!whose || calling == whose) && !pthread_equal(caller, pthread_self())) { if (virt) rt_clock_wait(&w, &mixer_lock, &called, &called, CLOCK_NEVER); else pthread_cond_wait(&called, &mixer_lock); }
+  while (calling && (whose ? calling == whose : calling_for == e) && !pthread_equal(caller, pthread_self())) { if (virt) rt_clock_wait(&w, &mixer_lock, &called, &called, CLOCK_NEVER); else pthread_cond_wait(&called, &mixer_lock); }
   rt_clock_wait_end(&w);
 }
 static void voice_free(Voice *v) { if (mixing) { v->next_dead = dead; dead = v; } else { free(v->pcm); free(v->part); free(v); } }   // (lock held; the mix still holds it)
