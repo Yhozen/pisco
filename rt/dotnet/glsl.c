@@ -6,8 +6,9 @@
 // A shader is read into tokens and written out again declaration by declaration, statement by statement; WGSL's
 // expressions are GLSL's but for the names of types and functions, swizzles as the target of an assignment, mod, and
 // the ?: operator. What it does not read is an error, given as GLSL compilers give theirs, never a wrong shader:
-// structures, loops, ?:, two functions of one name, vectors compared with ==, a matrix made of a number, preprocessor lines but #version and a #define of a name without arguments, attributes and
-// matrices of the shader's own.
+// structures, loops, ?:, the comma operator, two functions of one name, vectors compared with ==, a matrix made of a
+// number, preprocessor lines but #version and a #define of a name without arguments, attributes and matrices of the
+// shader's own.
 //
 // The uniform block: mvp, modelview, projection (64 bytes each), `misc` (x: +1, or -1 for a target that is a texture,
 // whose rows OpenGL counts from the bottom; y: the target's height), `border` for each of 4 samplers (width, height, on),
@@ -61,7 +62,7 @@ static int read_tokens(Ctx *c, const char *src) {
     Tok *t = &c->t[c->n++]; t->s = p;
     if (isalpha((unsigned char)*p) || *p == '_') { while (isalnum((unsigned char)*p) || *p == '_') p++; t->kind = 'i'; }
     else if (isdigit((unsigned char)*p) || (*p == '.' && isdigit((unsigned char)p[1]))) { while (isalnum((unsigned char)*p) || *p == '.' || ((*p == '+' || *p == '-') && (p[-1] == 'e' || p[-1] == 'E'))) p++; t->kind = 'n'; }
-    else { static const char *two[] = {"+=", "-=", "*=", "/=", "==", "!=", "<=", ">=", "&&", "||", "++", "--"}; int l = 1; for (int i = 0; i < 12; i++) if (!strncmp(p, two[i], 2)) l = 2; p += l; t->kind = 'p'; }
+    else { static const char *two[] = {"+=", "-=", "*=", "/=", "==", "!=", "<=", ">=", "&&", "||", "^^", "++", "--"}; int l = 1; for (int i = 0; i < 13; i++) if (!strncmp(p, two[i], 2)) l = 2; p += l; t->kind = 'p'; }
     t->n = (int)(p - t->s);
     for (int i = 0; t->kind == 'i' && i < macros; i++) if (macro[i].name.n == t->n && !strncmp(macro[i].name.s, t->s, (size_t)t->n)) {
       c->n--; if (c->n + macro[i].n >= MOST - 1) { bad(c, "too long"); return 0; }
@@ -108,7 +109,7 @@ static int shape(Ctx *c, int from, int to) {
     const Tok *t = &c->t[i]; int s = 0;
     if (t->kind == 'p' && t->s[0] != '(') {
       if (t->s[0] == ',' || (t->s[0] == '=' && t->n == 1)) return 0;
-      if (strchr("<>&|=", t->s[0]) || (t->s[0] == '!' && t->n == 2)) compared = 1;
+      if (strchr("<>&|=", t->s[0]) || tok_is(t, "^^") || (t->s[0] == '!' && t->n == 2)) compared = 1;
       i++; continue;
     }
     if (t->kind == 'n') { s = 1; i++; }
@@ -160,18 +161,23 @@ static int shaped_call(Ctx *c, Buf *o, int i, int to) {
   for (int a = 0; a < n; a++) { if (a) put(o, ", "); if (size != 1 && s[a] == 1) put(o, number ? "f32(" : "i32("); else if (size != 1) put(o, number ? "vec%df(" : "vec%di(", s[a]); expr(c, o, at[a], at[a + 1] - 1); if (size != 1) put(o, ")"); }
   put(o, ")"); return e;
 }
-static void list(Ctx *c, Buf *o, int from, int to) {   // what is in a bracket: expressions with commas between them
-  for (int a = from; a < to && !c->bad; ) { int k = comma(c, a, to); if (a > from) put(o, ", "); expr(c, o, a, k); a = k + 1; }
+static void list(Ctx *c, Buf *o, int from, int to) {   // a call's arguments
+  // (a comparison gets brackets: WGSL reads g(a < b, c > d) as a<b, c>(d), a name with a template's list)
+  static const char *const compared[] = {"<", ">", "<=", ">=", 0};
+  for (int a = from; a < to && !c->bad; ) { int k = comma(c, a, to), wrap = last_of(c, a, k, compared) >= 0; if (a > from) put(o, ", "); if (wrap) put(o, "("); expr(c, o, a, k); if (wrap) put(o, ")"); a = k + 1; }
 }
 static void expr(Ctx *c, Buf *o, int from, int to) {
-  // (GLSL ranks == above &&, && above ||, and < above ==. WGSL wants brackets where they meet: every side that has one gets them)
-  static const char *const either[] = {"||", 0}, *const and[] = {"&&", 0}, *const equal[] = {"==", "!=", 0}, *const any[] = {"||", "&&", "==", "!=", "<", ">", "<=", ">=", 0};
-  int at = last_of(c, from, to, either); if (at < 0) at = last_of(c, from, to, and);
+  if (comma(c, from, to) != to) { bad(c, "the comma operator"); return; }
+  // (GLSL ranks < above ==, == above &&, && above ^^, ^^ above ||. WGSL wants brackets where they meet: every side that
+  // has one gets them. WGSL has no ^^: a ^^ b is !(a) != !(b), which it takes of bools only)
+  static const char *const either[] = {"||", 0}, *const one[] = {"^^", 0}, *const and[] = {"&&", 0}, *const equal[] = {"==", "!=", 0}, *const any[] = {"||", "^^", "&&", "==", "!=", "<", ">", "<=", ">=", 0};
+  int at = last_of(c, from, to, either); if (at < 0) at = last_of(c, from, to, one); if (at < 0) at = last_of(c, from, to, and);
   if (at < 0 && (at = last_of(c, from, to, equal)) >= 0 && (shape(c, from, at) != 1 || shape(c, at + 1, to) != 1)) { bad(c, "'%.*s' of other than two numbers", c->t[at].n, c->t[at].s); return; }
   if (at >= 0) {
     for (int k = 0; k < 2 && !c->bad; k++) {
       int a = k ? at + 1 : from, b = k ? to : at, wrap = last_of(c, a, b, any) >= 0; if (a >= b) { bad(c, "nothing beside '%.*s'", c->t[at].n, c->t[at].s); return; }
-      if (k) put(o, " %.*s ", c->t[at].n, c->t[at].s); if (wrap) put(o, "("); expr(c, o, a, b); if (wrap) put(o, ")");
+      int not = tok_is(&c->t[at], "^^"); if (k) put(o, " %.*s ", not ? 2 : c->t[at].n, not ? "!=" : c->t[at].s); if (not) put(o, "!");
+      if (wrap || not) put(o, "("); expr(c, o, a, b); if (wrap || not) put(o, ")");
     }
     return;
   }
@@ -181,7 +187,7 @@ static void expr(Ctx *c, Buf *o, int from, int to) {
     if (t->kind == 'p') {
       if (t->s[0] == '.' && c->t[i + 1].kind == 'i') { swizzle(o, &c->t[++i]); continue; }
       if (t->s[0] == '?' || t->s[0] == '{' || tok_is(t, "++") || tok_is(t, "--") || (t->s[0] == '=' && t->n == 1)) { bad(c, "'%.*s' in an expression", t->n, t->s); return; }
-      if (t->s[0] == '(' || t->s[0] == '[') { int e = close_of(c, i, to); put(o, "%c", t->s[0]); list(c, o, i + 1, e); put(o, "%c", t->s[0] == '(' ? ')' : ']'); i = e; continue; }
+      if (t->s[0] == '(' || t->s[0] == '[') { int e = close_of(c, i, to); put(o, "%c", t->s[0]); if (t->s[0] == '(' && i > from && t[-1].kind == 'i') list(c, o, i + 1, e); else expr(c, o, i + 1, e); put(o, "%c", t->s[0] == '(' ? ')' : ']'); i = e; continue; }
       put(o, t->n == 2 ? " %.*s " : strchr("+-*/<>", t->s[0]) ? " %.*s " : t->s[0] == ',' ? "%.*s " : "%.*s", t->n, t->s); continue;
     }
     int call = i + 1 < to && tok_is(&c->t[i + 1], "(");

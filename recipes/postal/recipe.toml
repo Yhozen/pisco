@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# The recipe for POSTAL (1997, Running With Scissors; Direct3D 9 through SDL 2, 32-bit), as Steam ships it today
+# ("POSTAL: Classic and Uncut"): the game's files from the person's own installed copy, and its program built from the
+# source its publisher released under the GPL. What is known of the game on PISCO: docs/postal.md.
+schema = 1
+name = "postal"
+from = "base/windows-x86:1"
+libraries = ["d3d9", "dsound"]   # SDL2.dll loads both itself (LoadLibrary): the census does not see them
+
+[about]
+display_name = "POSTAL"
+revision = 1
+notes = "The program is not the one Steam ships, which stops when Steam is not running: tools/build-postal.sh builds it from its publisher's source without Steam's library. So no achievements and no saves in Steam's cloud (docs/postal.md)."
+
+[[input]]
+# the person's own installed game: never stored in the repository, nor in any image that leaves the machine
+id = "game"
+kind = "folder"
+file = "POSTAL"
+unpinned = "the game keeps its settings (POSTAL.INI) and its saves in its own folder, which holds them with the game"
+where = "Steam: the installed game's folder, for Windows (app 232770)"
+steam = { app = 232770 }
+
+[[input]]
+# built on this machine from a checked source: its bytes depend on the compiler's, so no sha256 here
+id = "program"
+kind = "folder"
+file = "../../out/postal/exe"
+files = ["Postal.exe"]
+built_by = "tools/build-postal.sh"
+
+[[extract]]
+kind = "folder"
+input = "game"
+app = 'C:\Program Files\POSTAL'
+
+[[extract]]
+kind = "copy"
+input = "program"
+to = 'C:\Program Files\POSTAL'
+
+[run]
+exe = 'C:\Program Files\POSTAL\Postal.exe'
+display = "1024x768"   # as the oracle runs it. The game takes the desktop's shape: 640x480 here, scaled up
+
+[hints.pisco]
+split = 16
