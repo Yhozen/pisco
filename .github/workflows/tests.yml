@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-# The tests that need no game files and no SDK (tests/run.sh with no step named: its default steps, listed once, in
-# `default` right after its header; a step whose inputs are missing says so and is skipped) and `reuse lint`, on
-# every pull request. pagebuild drives the runner's google-chrome (the builder in a page) with clang-wasm
+# The tests that need no game files and no SDK of a console or a store (tests/run.sh with no step named: its default
+# steps, listed once, in `default` right after its header; a step whose inputs are missing says so and is skipped) and
+# `reuse lint`, on every pull request. pagebuild drives the runner's google-chrome (the builder in a page) with clang-wasm
 # (packaging/toolchain.lock; COMPILER=yowasp, which fetches into out/npm-cache, is not run here). The steps with a
 # game, the oracle or Chrome's GPU run on a developer's machine (docs/plan.md, rule 3); here they are not asked for.
 #
@@ -56,6 +56,12 @@ jobs:
             ~/tools
             ~/.cargo/bin/naga
           key: ${{ steps.toolchain.outputs.cache-primary-key }}
+      # tests/run.sh dotnet's C# compiler: 217 MB, its version and sha256 in packaging/toolchain.lock. Fetched by every
+      # run that tests, in seconds, and in no cache: after the save above, and not on main, so ~/tools as it is cached
+      # (proofs.yml restores it too) stays without its 575 MB
+      - name: the .NET SDK
+        if: github.event_name != 'push'
+        run: tools/setup-toolchain.sh dotnet
       - name: cargo cache
         id: cargo
         uses: actions/cache/restore@v4
@@ -98,4 +104,10 @@ jobs:
       - name: logs
         if: failure()
         uses: actions/upload-artifact@v4
-        with: { name: test-logs, path: "out/*.log", if-no-files-found: ignore }
+        with:
+          name: test-logs
+          # (tests/dotnet.sh keeps its own in a folder)
+          path: |
+            out/*.log
+            out/dotnet-hello/**/*.log
+          if-no-files-found: ignore
