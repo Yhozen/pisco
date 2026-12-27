@@ -104,11 +104,12 @@ SW_STRICT=1 target/release/pisco run out/images/super-hexagon   # draws nothing:
 target/release/pisco open out/images/super-hexagon              # in the browser, to see and play it
 ```
 
-Steam has to run, signed in, on the same computer (Linux or a Mac). One from Flatpak or Snap is not found, and the
-answer is then no. `pisco run` is the Node host: it draws nothing. `pisco open` needs a browser with WebGPU; a click on
-the page gives it the keyboard.
+Steam has to run, signed in, on the same computer: Linux, or a Mac, where asking it has not been tried yet. One from
+Flatpak or Snap is not found, and the answer is then no. `pisco run` is the Node host: it draws nothing. `pisco open`
+needs a browser with WebGPU; a click on the page gives it the keyboard.
 
 Steam has the game in three versions: Windows (depot 221641), Mac (221642) and Linux (221643). The recipe takes the
-Windows one. On Linux, Steam installs the Linux version. The Windows files come with `download_depot 221640 221641` in
-Steam's console, or with a Proton version chosen for the game (Properties, Compatibility). We have tried neither. The
-numbers are from a public list of Steam's apps (api.steamcmd.net, 2026-12-27).
+Windows one. On Linux, Steam installs the Linux version. The Windows files come with `download_depot 221640 221641
+3466647956312300491` in Steam's console, or with a Proton version chosen for the game (Properties, Compatibility). We
+have tried neither. The numbers are from a public list of Steam's apps (api.steamcmd.net, 2026-12-27); that our copy is
+this manifest's is told from its size only.
