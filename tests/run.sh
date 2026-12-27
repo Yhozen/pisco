@@ -222,7 +222,8 @@
 #   desktop32  fixtures/desktop32, a 32-bit program (llvm-mingw) that asks what SDL 2 asks of the desktop before its
 #            first frame (docs/vvvvvv.md): the monitor, the keyboard's layout, the screen's pixel format, a wait for
 #            messages, notices of devices, HID and SetupAPI with no device, XInput 1.3 with no pad, DirectInput through
-#            COM. What it prints in Node, strict, must be fixtures/desktop32/expected.txt: Wine's lines but for two
+#            COM; and what SDL's message box and Microsoft's HLSL compiler ask (docs/super-hexagon.md): a text's extent,
+#            DrawText, a layered window, msvcrt.dll's _s functions and _ftol2. What it prints in Node, strict, must be fixtures/desktop32/expected.txt: Wine's lines but for two
 #            answers Microsoft documents (the program's header names them). Then tests/gfx/desktop32-pad.sh, with Chrome:
 #            a gamepad that comes and goes while the program runs, told with WM_DEVICECHANGE and read through XInput 1.3
 #   win64api fixtures/win64api, a 64-bit program (llvm-mingw) that calls the Windows functions Rise of the Tomb
