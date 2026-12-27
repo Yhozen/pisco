@@ -1037,7 +1037,7 @@ A scripted session (`SW_SESSION`) replays keys and mouse by the clock from NEW G
 differs from run to run it drifts. The lighthouse's door was reached in three of five such runs. So one game was
 kept open in headless Chrome and steered step by step, each step followed by a picture:
 
-- `tools/run-chrome.mjs` starts Chrome with a DevTools port, the page's port plus 1000. A second program sends
+- `tools/run-chrome.mjs` starts Chrome with a DevTools port, which it prints with `STEER=1`. A second program sends
   `Input.dispatchKeyEvent` for keys; the page takes them as a person's.
 - The page passes the mouse on only while it holds the pointer, and headless Chrome grants no pointer lock. The
   page's `document.pointerLockElement` is made to answer the canvas, and motion is sent as the page's own
