@@ -33,14 +33,23 @@ Steam has the game in two depots of app 225160, and the recipe takes each as an 
 
 | Input | Depot | What it is |
 |---|---|---|
-| `data` | 225161, 555,475,331 bytes | `gameroot/`, the same for every system |
+| `data` | 225161, 555,475,331 bytes | `gameroot/`; Steam's list names no system for it |
 | `engine` | 225162, 21,468,978 bytes | `bin/`, the Windows program. A Mac's is 225163, Linux's 225164 |
 
-On Linux and on a Mac Steam installs the data with that system's own program. `pisco install` then takes the data from
-there, and says how to get the Windows program from Steam's console: `download_depot 225160 225162 1469159180937875544`
-([spec/recipe.md](spec/recipe.md#steam)). With Steam Play on Linux, Steam installs the Windows program itself.
+On Linux and on a Mac Steam installs the data with that system's own program. `pisco install` takes the data from there.
+The Windows program comes from Steam's console (`steam://open/console`), with this line:
 
-A folder elsewhere: `--input data=<the folder with gameroot/> --input engine=<the folder bin/>`.
+```
+download_depot 225160 225162 1469159180937875544
+```
+
+Then `pisco install` finds it in Steam's folders (`.../steamapps/content/app_225160/depot_225162/bin`). `pisco` prints
+the line itself only when Steam has finished installing the game. With no install, or while an update waits, it stops at
+the input `engine` without it. This was tried with folders laid out as Steam's, not yet with a Steam on Linux or a Mac.
+With Steam Play on Linux, Steam installs the Windows program itself.
+
+Folders elsewhere: `--input data=<folder> --input engine=<folder>`. `data` is the folder with `gameroot/` in it, `engine`
+is `bin/` itself, with `sw.exe` in it.
 
 ## The files
 

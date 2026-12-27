@@ -12,7 +12,7 @@ blurb = "A 1997 shooter in its 2013 edition, from your Steam copy. It builds and
 about = """
 A first-person shooter of 1997 in its edition of 2013, a 32-bit Windows game on OpenGL.
 
-We may not give it to you. If you own it on Steam, PISCO builds it from the folder Steam installed, on your computer.
+We may not give it to you. If you own it on Steam, PISCO builds it on your computer, from the files Steam gives you.
 The game asks Steam at its start whether it may run: Steam must be open there, signed in to your account. PISCO passes
 the question on, and never answers for Steam.
 """
@@ -24,7 +24,7 @@ how = "Your own copy, installed by Steam: the folder steamapps/common/Shadow War
 page = "https://store.steampowered.com/app/225160/"
 
 [get.engine]
-how = "The Windows program of the same copy: the folder bin in it. On a Mac or Linux, Steam's console downloads it."
+how = "Its Windows program, the folder bin with sw.exe. On a Mac or Linux, Steam's console downloads that one."
 page = "https://store.steampowered.com/app/225160/"
 
 [get.vc2013]

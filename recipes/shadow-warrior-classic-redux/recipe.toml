@@ -13,14 +13,15 @@ display_name = "Shadow Warrior Classic Redux"
 version = "1.1.9"
 revision = 1
 
-# Steam has the game in two depots: its data, the same for every system, and a program for each system. On Linux and a Mac
-# it installs the data with that system's own program, and only the Windows program is missing there: an input of its own
+# Steam has the game in two depots: its data, for every system, and a program for each system. On Linux and a Mac it
+# installs the data with that system's own program, and only the Windows program is missing there: an input of its own
 [[input]]
 id = "data"
 kind = "folder"
 file = "Shadow Warrior Classic"
 # The game writes its settings, its log and its saves into gameroot/ itself: the files there are named, so that they do
-# not change the input. The 1997 game (gameroot/classic, with a DOSBox) is left out but for its music, which this one plays
+# not change the input. The 1997 game (gameroot/classic, with a DOSBox) is left out but for its music, which this one
+# plays
 files = [
   "gameroot/SW.GRP", "gameroot/stuff.dat", "gameroot/sw-redux.def", "gameroot/names.h", "gameroot/gamecontrollerdb.txt",
   "gameroot/JG44014.VOC", "gameroot/SWRDSTR1.VOC", "gameroot/crashrpt_lang.ini",
@@ -41,7 +42,7 @@ files = [
   "libogg.dll", "libvorbis.dll", "libvorbisfile.dll", "msvcp100.dll", "msvcr100.dll", "CrashRpt1402.dll", "crashrpt_lang.ini",
 ]
 sha256 = "bcbecf35e66b6541b46dc0b1cfecc7aeb394734bd0c3db19a713054da0b9b3e6"
-where = "its Windows program on Steam: the folder bin/ beside gameroot/, with sw.exe in it"
+where = "Shadow Warrior Classic Redux for Windows on Steam: the folder bin/, with sw.exe in it"
 steam = { app = 225160, depot = 225162, manifest = "1469159180937875544", path = "bin" }
 
 # Microsoft's C and C++ runtimes, which Steam installs apart from the game: lifted with it
