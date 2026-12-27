@@ -16,6 +16,13 @@ Videos: <a href="https://github.com/Yhozen/pisco/releases">releases</a></p>
 <h2>Changelog</h2>
 <!-- changelog:start -->
 
+<h3>A test's Chrome ends with all its processes <span class="d">2026-12-27</span><span class="tag">PR #617</span></h3>
+<p><code>tools/run-chrome.mjs</code> starts Chrome as a process group of its own and ends the whole group. Before, a helper process that
+was still starting could make the temporary profile's folder again after it was removed, and the test <code>chromeends</code> failed
+for it: with other work on the machine 26 of 40 runs failed, nearly all for this, and none of 40 do now. A signal in the
+script's first moments no longer leaves a Chrome behind. When Chrome itself dies, the run ends at once and says so. It
+used to wait for its time limit.</p>
+
 <h3>The Windows files, where Steam has a game's Linux build <span class="d">2026-12-27</span><span class="tag">PR #614</span></h3>
 <p>Some games have a build each for Windows, Linux and the Mac, and Steam installs the one for your computer. <code>pisco</code> took that
 folder and stopped at a missing <code>.exe</code>, even with the Windows files downloaded beside it.</p>
