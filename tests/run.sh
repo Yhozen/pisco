@@ -219,8 +219,9 @@
 #            .ini files, a UUID as text, the C runtime's descriptors and searches, the maths Visual C++ calls with SSE2
 #            registers, a window with OpenGL that changes its size; and what SteamWorld Dig's libraries ask: regions, a class
 #            in the narrow form, a message posted to a thread, a named pipe. What it prints in Node, strict, must be
-#            fixtures/win32sdl/expected.txt (Windows' documented answers, checked by hand; the lines that do not depend on
-#            the PC are compared with Windows' own: .github/workflows/answers-windows.yml)
+#            fixtures/win32sdl/expected.txt (Windows' documented answers, checked by hand, but for the named pipe, which
+#            the runtime does not make; the lines that do not depend on the PC are compared with Windows' own:
+#            .github/workflows/answers-windows.yml)
 #   desktop32  fixtures/desktop32, a 32-bit program (llvm-mingw) that asks what SDL 2 asks of the desktop before its
 #            first frame (docs/vvvvvv.md): the monitor, the keyboard's layout, the screen's pixel format, a wait for
 #            messages, notices of devices, HID and SetupAPI with no device, XInput 1.3 with no pad, DirectInput through

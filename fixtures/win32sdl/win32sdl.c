@@ -8,8 +8,9 @@
 // command line's words, which SDL's WinMain gives the program as its arguments.
 // It prints one line per check. expected.txt is what each function is documented to answer, for the machine the
 // runtime describes (a screen of 1024 x 768 at 60 Hz with 32 bits a pixel, one mouse, no IME, no MIDI device).
-// Wine 11.22 answers one line otherwise: it empties the path of CSIDL 0x7F, a number no folder has, which Windows leaves as
-// it was (.github/workflows/answers-windows.yml). Of a real folder that is missing Windows was not asked.
+// Wine 11.22 empties the path of CSIDL 0x7F, a number no folder has, which Windows leaves as it was
+// (.github/workflows/answers-windows.yml). Of a real folder that is missing Windows was not asked. The line of the named
+// pipe itself is the runtime's own: Windows and Wine make the pipe. What a window answers to a deleted region is Wine's.
 #define WIN32_LEAN_AND_MEAN
 #define _WIN32_WINNT 0x0600
 #include <windows.h>
@@ -78,8 +79,8 @@ static HWND window(void) {
   SetLastError(0); HANDLE pipe = CreateNamedPipeA("\\\\.\\pipe\\five5", PIPE_ACCESS_DUPLEX, 0, 1, 64, 64, 0, 0); DWORD why = GetLastError(); printf("CreateNamedPipeA: a handle, or INVALID_HANDLE_VALUE %d\n", pipe != 0); printf("the named pipe itself: made %d, error %lu\n", pipe != INVALID_HANDLE_VALUE, why); if (pipe != INVALID_HANDLE_VALUE) CloseHandle(pipe);
   HWND w = CreateWindowExW(0, L"SDL_app", L"five5", WS_POPUP | WS_VISIBLE, 0, 0, 320, 240, 0, 0, wc.hInstance, 0);
   // the window takes the region: more of them than there are handles (Windows gives a program 10,000)
-  int taken = 0; for (int i = 0; i < 12000; i++) taken += SetWindowRgn(w, CreateRectRgn(0, 0, 320, 240), FALSE) != 0; printf("SetWindowRgn: %d taken, none %d", taken, SetWindowRgn(w, 0, FALSE)); HRGN gone = CreateRectRgn(0, 0, 1, 1); DeleteObject(gone); printf(", one deleted %d", SetWindowRgn(w, gone, FALSE));
-  HRGN given = CreateRectRgn(0, 0, 320, 240); SetWindowRgn(w, given, FALSE); HBRUSH after = CreateSolidBrush(255); DeleteObject(given); LOGBRUSH lb; printf("; a brush made after one was taken, and that one deleted: %d\n", GetObjectA(after, sizeof lb, &lb) != 0); DeleteObject(after);
+  int taken = 0; for (int i = 0; i < 12000; i++) taken += SetWindowRgn(w, CreateRectRgn(0, 0, 320, 240), FALSE) != 0; printf("SetWindowRgn: %d taken, none %d", taken, SetWindowRgn(w, 0, FALSE)); HRGN gone = CreateRectRgn(0, 0, 1, 1); DeleteObject(gone); int late = SetWindowRgn(w, gone, FALSE);
+  HRGN given = CreateRectRgn(0, 0, 320, 240); SetWindowRgn(w, given, FALSE); HBRUSH after = CreateSolidBrush(255); DeleteObject(given); LOGBRUSH lb; printf("; a brush made after one was taken, and that one deleted: %d\n", GetObjectA(after, sizeof lb, &lb) != 0); printf("a window given a deleted region: %d\n", late); DeleteObject(after);
   int all = 0, one = 0; BOOL a = EnumWindows(counted, (LPARAM)&all), b = EnumWindows(first, (LPARAM)&one); printf("GetWindowTextLengthW %d; EnumWindows %d (%d), stopped at the first %d (%d)\n", GetWindowTextLengthW(w), a, all, b, one);
   TRACKMOUSEEVENT t = {sizeof t, TME_LEAVE, w, 0}, bad = {sizeof bad, TME_LEAVE, (HWND)0x77, 0}; printf("TrackMouseEvent %d, of no window %d\n", TrackMouseEvent(&t), TrackMouseEvent(&bad));
   RECT e = {5, 5, 5, 9}, f = {0, 0, 1, 1}; printf("IsRectEmpty %d %d; the clipboard has text %d, its number the same twice %d; double click %u ms; extra information %ld\n", IsRectEmpty(&e), IsRectEmpty(&f), IsClipboardFormatAvailable(CF_UNICODETEXT), GetClipboardSequenceNumber() == GetClipboardSequenceNumber(), GetDoubleClickTime(), (long)GetMessageExtraInfo());
