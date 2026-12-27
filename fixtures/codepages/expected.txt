@@ -1,0 +1,25 @@
+UTF-8 63 61 66 e9 20 61 75 20 6c 61 69 74 and a zero: 13 13, 0063 0061 0066 fffd 0020 0061 0075 0020 006c 0061 0069 0074 0000
+UTF-8 63 61 66 e9 and a zero: 5 5, 0063 0061 0066 fffd 0000
+UTF-8 e2 82 41 and a zero: 3 3, fffd 0041 0000
+UTF-8 e2 82 and a zero: 2 2, fffd 0000
+UTF-8 f0 9f 98 41 and a zero: 3 3, fffd 0041 0000
+UTF-8 f0 9f c3 a9 and a zero: 3 3, fffd 00e9 0000
+UTF-8 82 82 41 and a zero: 4 4, fffd fffd 0041 0000
+UTF-8 c0 80 41 and a zero: 4 4, fffd fffd 0041 0000
+UTF-8 e0 80 80 41 and a zero: 4 4, fffd fffd 0041 0000
+UTF-8 ed a0 80 41 and a zero: 4 4, fffd fffd 0041 0000
+UTF-8 f0 8f bf bf 41 and a zero: 5 5, fffd fffd fffd 0041 0000
+UTF-8 f4 90 80 80 41 and a zero: 5 5, fffd fffd fffd 0041 0000
+UTF-8 f5 80 41 and a zero: 4 4, fffd fffd 0041 0000
+UTF-8 ff 41 and a zero: 3 3, fffd 0041 0000
+UTF-8 f0 9f 98 80 e2 82 ac c3 a9 and a zero: 5 5, d83d de00 20ac 00e9 0000
+UTF-8 63 61 66 e9: 4 4, 0063 0061 0066 fffd
+UTF-8 e2 82: 1 1, fffd
+UTF-8 e2 82 ac: 1 1, 20ac
+UTF-8 e0 80: 1 1, fffd
+code page 1252: 10, 00a9 0020 0063 0061 0066 00e9 0020 00c3 00a9 0000; back 10, the same 1
+  the first 4 bytes: 4, the last 00e9; a letter it lacks: 4, a?b
+  into 3 characters: 0, error 122
+code page 28591: 10, 00a9 0020 0063 0061 0066 00e9 0020 00c3 00a9 0000; back 10, the same 1
+  the first 4 bytes: 4, the last 00e9; a letter it lacks: 4, a?b
+  into 3 characters: 0, error 122
