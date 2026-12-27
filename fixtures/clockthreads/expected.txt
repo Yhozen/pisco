@@ -18,3 +18,7 @@ frame 100: 3606.700 ms
 frame 110: 3773.370 ms
 frame 120: 3940.040 ms
 the threads ended (0)
+beside a wait of 24 days, waited for a thread that computes (0): 0.000 ms
+beside a wait of 24 days, waited for a thread that reads the clock for 2 ms (0): 2.000 ms
+beside a wait of 24 days, waited for a thread that looks at a flag set after 500 ms (0): 500.000 ms
+it ended too (0)

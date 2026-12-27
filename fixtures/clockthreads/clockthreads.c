@@ -11,6 +11,10 @@
 // On a virtual clock (SW_CLOCK=16667) the times it prints are the frames times 16.667 ms, plus what the main thread
 // waited and slept: fixtures/clockthreads/expected.txt. The job, the reads and the first thread's sleeps before
 // the first frame add nothing.
+// Then, with a thread that waits for 2^31 - 1 ms on an event (a wait that stands for ever, as a program's registered
+// waits do), the main thread waits for three others, one after the other: one that computes for more than a second of
+// the host's time, which adds nothing; one that reads the clock until it has moved 2 ms; and one that looks at a flag
+// in memory, which a thread that sleeps 500 ms sets.
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -48,6 +52,23 @@ static DWORD WINAPI worker(void *p) {
   return 0;
 }
 static DWORD WINAPI late(void *p) { (void)p; Sleep(300); late_flag = 1; return 0; }
+
+static volatile unsigned long long sink; static volatile LONG flag;
+static DWORD WINAPI far_wait(void *p) { (void)p; WaitForSingleObject(never, 0x7fffffff); return 0; }
+// (each step needs the one before it: 1.5 thousand million of them take over a second on any CPU of today)
+static DWORD WINAPI computes(void *p) {
+  unsigned long long x = (unsigned long long)(ULONG_PTR)p + 88172645463325252ull;
+  for (unsigned i = 0; i < 1500000000u; i++) { x ^= x << 13; x ^= x >> 7; x ^= x << 17; }
+  sink = x; SetEvent(done); return 0;
+}
+static DWORD WINAPI reads(void *p) { (void)p; double s = ms(); while (ms() < s + 2) {} SetEvent(done); return 0; }
+static DWORD WINAPI sleeps(void *p) { (void)p; Sleep(500); flag = 1; return 0; }
+static DWORD WINAPI looks(void *p) { (void)p; CloseHandle(CreateThread(0, 0, sleeps, 0, 0, 0)); while (!flag) {} SetEvent(done); return 0; }
+static void beside_a_far_wait(const char *what, LPTHREAD_START_ROUTINE f) {
+  double s = ms(); CloseHandle(CreateThread(0, 0, f, 0, 0, 0));
+  DWORD r = WaitForSingleObject(done, INFINITE);
+  out("beside a wait of 24 days, waited for a thread that %s (%lu): %.3f ms\n", what, r, ms() - s);
+}
 
 static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) { return DefWindowProcW(w, m, wp, lp); }
 
@@ -102,5 +123,11 @@ int main(void) {
   stop = 1; SetEvent(go);
   DWORD r = WaitForMultipleObjects(4, th, TRUE, INFINITE);
   out("the threads ended (%lu)\n", r);
+  HANDLE h = CreateThread(0, 0, far_wait, 0, 0, 0);
+  beside_a_far_wait("computes", computes);
+  beside_a_far_wait("reads the clock for 2 ms", reads);
+  beside_a_far_wait("looks at a flag set after 500 ms", looks);
+  SetEvent(never); r = WaitForSingleObject(h, INFINITE);
+  out("it ended too (%lu)\n", r);
   return 0;
 }
