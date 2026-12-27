@@ -809,9 +809,9 @@ IMP(msvcrt, _get_osfhandle) { s32 fd = (s32)ARG(0); RET(fd >= 0 && fd <= 2 ? rt_
 // the one _stat64 gives for its name; 0 to 2 that are no file, a character device; any other, -1 and EBADF. The two
 // buffers are _stat64's and _stat64i32's (below)
 static int fstat_into(Cpu *c, s32 fd, u64 st, int i32) {
-  VFile *f = fd_file(fd);
+  VFile *f = fd_file(fd); memset((void *)GP(st), 0, i32 ? 48 : 56);   // (all 0 with an error too)
   if (!f && (fd < 0 || fd > 2)) { set_errno(c, 9); return -1; }   // EBADF
-  memset((void *)GP(st), 0, i32 ? 48 : 56); M16(st + 6) = f ? 0x8000 : 0x2000;
+  M16(st + 6) = f ? 0x8000 : 0x2000;
   if (!f) return 0;
   u64 t = (vfs_mtime(f) - 116444736000000000ull) / 10000000; M16(st + 8) = 1;
   if (i32) { M32(st + 20) = (u32)vfs_size(f); M64(st + 24) = M64(st + 32) = M64(st + 40) = t; }

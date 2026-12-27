@@ -7,8 +7,8 @@
 // No C runtime of its own: the entry point is ours and every C function comes from msvcrt.dll (build.sh). MinGW's own
 // printf goes through vfprintf with a va_list, so an app built against its C runtime does not reach these paths.
 // Last, what _fstat64 and _fstat64i32 say of an open file, beside _stat64 and _stat64i32 of its name, and of descriptors
-// that are not open. The last line, errno after those, is not Wine's, which leaves it 0: expected.txt has EBADF (9) by
-// hand, as Microsoft's page of _fstat64 says.
+// that are not open. The last two lines are not Wine's: expected.txt has them by hand. errno after those is EBADF (9), as
+// Microsoft's page of _fstat64 says (Wine leaves it 0), and msvcrt.dll has both functions of 48 bytes.
 typedef unsigned long long u64; typedef long long s64; typedef unsigned int u32;
 __declspec(dllimport) int printf(const char *, ...);
 __declspec(dllimport) int sprintf(char *, const char *, ...);
@@ -25,7 +25,7 @@ __declspec(dllimport) int _open(const char *, int, ...); __declspec(dllimport) i
 __declspec(dllimport) int _close(int); __declspec(dllimport) int _unlink(const char *);
 __declspec(dllimport) int _stat64(const char *, Stat64 *); __declspec(dllimport) int _fstat64(int, Stat64 *);
 __declspec(dllimport) void *GetModuleHandleA(const char *); __declspec(dllimport) void *GetProcAddress(void *, const char *);
-// _stat64i32 and _fstat64i32 are looked for: Wine's msvcrt.dll has no _fstat64i32. Where one is not there, the 48 bytes
+// _stat64i32 and _fstat64i32 are looked for: Wine's msvcrt.dll has neither. Where one is not there, the 48 bytes
 // are made of what the one of 56 says, which is what they are on Windows
 static int (*stat_i32)(const char *, Stat64i32 *), (*fstat_i32)(int, Stat64i32 *);
 static int shorter(int r, const Stat64 *s, Stat64i32 *d) {
@@ -101,6 +101,7 @@ void start(void) {
     int none[] = {fd, -1, 77, 100000}, e[8];
     for (int i = 0; i < 4; i++) { *_errno() = 0; int k = _fstat64(none[i], &a.s); e[i] = *_errno(); *_errno() = 0; int k32 = fstat64i32(none[i], &b.s); e[4 + i] = *_errno();
       printf("_fstat64 of %s: %d; _fstat64i32: %d\n", i ? i == 1 ? "-1" : i == 2 ? "77" : "100000" : "a closed one", k, k32); }
-    printf("errno after each:"); for (int i = 0; i < 8; i++) printf(" %d", e[i]); printf("\n"); }
+    printf("errno after each:"); for (int i = 0; i < 8; i++) printf(" %d", e[i]);
+    printf("\nmsvcrt.dll has _stat64i32 %d, _fstat64i32 %d\n", stat_i32 != 0, fstat_i32 != 0); }
   exit(0);   // msvcrt's exit flushes stdout
 }

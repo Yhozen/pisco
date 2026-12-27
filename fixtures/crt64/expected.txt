@@ -22,3 +22,4 @@ _fstat64 of -1: -1; _fstat64i32: -1
 _fstat64 of 77: -1; _fstat64i32: -1
 _fstat64 of 100000: -1; _fstat64i32: -1
 errno after each: 9 9 9 9 9 9 9 9
+msvcrt.dll has _stat64i32 1, _fstat64i32 1
