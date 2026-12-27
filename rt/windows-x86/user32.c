@@ -106,7 +106,7 @@ static void create_window(Cpu *c, int wide) {
   if (!k || window_count == 16) { if (rt_trace && !k) { char b[64]; const char *n = text_arg(ARG(1), wide, b, sizeof b); rt_log("CreateWindowEx: no class \"%s\" (0x%x)", n ? n : "", (u32)ARG(1)); } SET_LAST_ERROR(1407); RET(0); return; } // ERROR_CANNOT_FIND_WND_CLASS
   Window *w = &windows[window_count]; memset(w, 0, sizeof *w);
   w->hwnd = 0x00010060u + 4 * window_count++; w->alive = 1; w->cls = k; w->proc = k->proc; w->instance = (u32)ARG(10); w->wide = wide;
-  w->exstyle = (u32)ARG(0); w->style = (u32)ARG(3); w->parent = (u32)ARG(8);
+  w->exstyle = (u32)ARG(0); w->style = (u32)ARG(3) & ~0x10000000u; w->parent = (u32)ARG(8);   // (WS_VISIBLE comes when it is shown, below)
   if (w->style & 0x40000000) w->id = (u32)ARG(9);       // WS_CHILD: the menu argument is the child's id
   w->has_frame = (w->style & 0x00C00000) == 0x00C00000; // WS_CAPTION
   { char b[128]; const char *t = text_arg(ARG(2), wide, b, sizeof b); if (t) strncpy(w->title, t, sizeof w->title - 1); }
@@ -119,15 +119,15 @@ static void create_window(Cpu *c, int wide) {
   M32(mm + 8) = SCREEN_W; M32(mm + 12) = SCREEN_H; M32(mm + 24) = 112; M32(mm + 28) = 27; M32(mm + 32) = SCREEN_W; M32(mm + 36) = SCREEN_H;
   // CREATESTRUCTA: lpCreateParams, hInstance, hMenu, hwndParent, cy, cx, y, x, style, lpszName, lpszClass, dwExStyle
   M32(cs) = (u32)ARG(11); M32(cs + 4) = w->instance; M32(cs + 8) = (u32)ARG(9); M32(cs + 12) = w->parent; M32(cs + 16) = (u32)cy; M32(cs + 20) = (u32)cx;
-  M32(cs + 24) = (u32)y; M32(cs + 28) = (u32)x; M32(cs + 32) = w->style; M32(cs + 36) = (u32)ARG(2); M32(cs + 40) = (u32)ARG(1); M32(cs + 44) = w->exstyle;
+  M32(cs + 24) = (u32)y; M32(cs + 28) = (u32)x; M32(cs + 32) = (u32)ARG(3); M32(cs + 36) = (u32)ARG(2); M32(cs + 40) = (u32)ARG(1); M32(cs + 44) = w->exstyle;
   put_rect(rc, x, y, x + cx, y + cy);
   send(c, w, WM_GETMINMAXINFO, 0, mm);
   if (!send(c, w, WM_NCCREATE, 0, cs)) { w->alive = 0; free((void *)GP(mm)); RET(0); return; }
   send(c, w, WM_NCCALCSIZE, 0, rc);
   if ((s32)send(c, w, WM_CREATE, 0, cs) == -1) { w->alive = 0; free((void *)GP(mm)); RET(0); return; }
   free((void *)GP(mm));
-  if (rt_trace) rt_log("window 0x%x \"%s\" class %s %dx%d style 0x%x", w->hwnd, w->title, k->name, cx, cy, w->style);
-  if (w->style & 0x10000000) show(c, w, 1); // WS_VISIBLE: shown as ShowWindow shows it, activated, with the focus
+  if (rt_trace) rt_log("window 0x%x \"%s\" class %s %dx%d style 0x%x", w->hwnd, w->title, k->name, cx, cy, (u32)ARG(3));
+  if ((u32)ARG(3) & 0x10000000) show(c, w, 1); // WS_VISIBLE: shown as ShowWindow shows it, activated, with the focus
   RET(w->hwnd);
 }
 IMP(user32, CreateWindowExA) { create_window(c, 0); }
@@ -251,10 +251,10 @@ void rt_window_fullscreen_mode(u64 hwnd, int on, u32 w, u32 h) {
   if (rt_trace) rt_log("display mode %dx%d (%s, window 0x%x still in full screen)", SCREEN_W, SCREEN_H, on ? "a full-screen device again" : "its full-screen device released", x->hwnd);
 }
 static void show(Cpu *c, Window *w, int visible) {
-  if (w->visible == visible) return;
+  u32 bit = visible ? 0x10000000u : 0;   // WS_VISIBLE: SetWindowLong may have set the style without it, or with it
+  if (w->visible == visible) { w->style = (w->style & ~0x10000000u) | bit; return; }
   send(c, w, WM_SHOWWINDOW, (u64)visible, 0);
-  w->visible = visible; w->style = (w->style & ~0x10000000u) | (visible ? 0x10000000u : 0);   // (WS_VISIBLE)
-  w->needs_paint = visible;
+  w->visible = visible; w->style = (w->style & ~0x10000000u) | bit; w->needs_paint = visible;
   if (visible) { // it becomes the active window with the keyboard focus
     focus_hwnd = w->hwnd;
     send(c, w, WM_ACTIVATEAPP, 1, 0); send(c, w, WM_NCACTIVATE, 1, 0); send(c, w, WM_ACTIVATE, 1, 0); send(c, w, WM_SETFOCUS, 0, 0);
