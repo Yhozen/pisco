@@ -21,6 +21,7 @@ IMP(user32, GetSystemMetrics) {
   switch ((s32)ARG(0)) {
   case 0: case 16: case 78: RET(SCREEN_W); return;   // SM_CXSCREEN, SM_CXFULLSCREEN, SM_CXVIRTUALSCREEN
   case 1: case 17: case 79: RET(SCREEN_H); return;   // SM_CYSCREEN, SM_CYFULLSCREEN, SM_CYVIRTUALSCREEN
+  case 13: case 14: RET(32); return;                  // SM_CXCURSOR, SM_CYCURSOR: what CreateCursor is to be given
   case 19: RET(1); return;                            // SM_MOUSEPRESENT
   case 43: RET(3); return;                            // SM_CMOUSEBUTTONS
   case 75: RET(1); return;                            // SM_MOUSEWHEELPRESENT

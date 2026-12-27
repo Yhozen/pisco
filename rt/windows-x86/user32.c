@@ -174,8 +174,10 @@ IMP(user32, GetWindowInfo) {
   if (!w) { put_rect(p + 4, 0, 0, SCREEN_W, SCREEN_H); put_rect(p + 20, 0, 0, SCREEN_W, SCREEN_H); M32(p + 36) = 0x96000000u; RET(1); return; }   // the desktop: WS_POPUP, WS_VISIBLE, WS_CLIPSIBLINGS, WS_CLIPCHILDREN
   for (int i = 0; front && front->style & 0x40000000 && i < 16; i++) front = window_of(front->parent);   // the active window is the one above a child (WS_CHILD) with the focus
   client_origin(w, &x, &y); client_size(w, &cw, &ch);
-  put_rect(p + 4, w->x, w->y, w->x + w->w, w->y + w->h); put_rect(p + 20, x, y, x + cw, y + ch);
-  M32(p + 36) = w->style; M32(p + 40) = w->exstyle; M32(p + 44) = front == w;
+  s32 px = 0, py = 0;   // a child's place is kept within its parent's client area
+  Window *up = w; for (int i = 0; i < 16 && up->style & 0x40000000 && (up = window_of(up->parent)); i++) { s32 ux, uy; client_origin(up, &ux, &uy); px += ux; py += uy; }
+  put_rect(p + 4, px + w->x, py + w->y, px + w->x + w->w, py + w->y + w->h); put_rect(p + 20, px + x, py + y, px + x + cw, py + y + ch);
+  M32(p + 36) = (w->style & ~0x10000000u) | (w->visible ? 0x10000000u : 0);   // WS_VISIBLE as it is now M32(p + 40) = w->exstyle; M32(p + 44) = front == w;
   M32(p + 48) = M32(p + 52) = w->has_frame ? FRAME : 0; M16(p + 56) = (u16)w->cls->atom; RET(1);
 }
 IMP(user32, GetWindowRect) {
@@ -854,6 +856,7 @@ IMP(user32, GetSystemMetrics) {
   case 17: RET(SCREEN_H - CAPTION); return;           // SM_CYFULLSCREEN
   case 4: RET(CAPTION); return;                       // SM_CYCAPTION
   case 5: case 6: case 32: case 33: RET(FRAME); return; // borders and frames
+  case 13: case 14: RET(32); return;                  // SM_CXCURSOR, SM_CYCURSOR: what CreateCursor is to be given
   case 19: RET(1); return;                            // SM_MOUSEPRESENT
   case 43: RET(3); return;                            // SM_CMOUSEBUTTONS
   case 80: RET(1); return;                            // SM_CMONITORS

@@ -62,6 +62,7 @@ static void cursors(void) {
     printf("33000 icons, made and destroyed in turn: %d failed; a cursor made before them is there still %d\n", bad, DestroyCursor(k) != 0); DeleteObject(mask); }
 #endif
   DestroyCursor(b);
+  { int w = GetSystemMetrics(SM_CXCURSOR), h = GetSystemMetrics(SM_CYCURSOR); HCURSOR k = CreateCursor(me, 0, 0, w, h, and, xor); printf("a cursor of the size GetSystemMetrics gives: %d x %d, %d\n", w, h, k != 0); DestroyCursor(k); }
   SetLastError(7777); r = CreateCursor(me, 0, 0, 0, 32, and, xor) != 0; e = GetLastError(); printf("CreateCursor 0 wide: %lld, error %lu\n", r, e);
   SetLastError(7777); r = CreateCursor(me, 0, 0, 32, 0, and, xor) != 0; e = GetLastError(); printf("CreateCursor 0 high: %lld, error %lu\n", r, e);
   SetLastError(7777); r = CreateCursor(me, 0, 0, -32, 32, and, xor) != 0; e = GetLastError(); printf("CreateCursor -32 wide: %lld, error %lu\n", r, e);
@@ -90,7 +91,10 @@ static void windows_(void) {
   window_info("a plain one", p, atom);
   HWND k1 = CreateWindowExA(0, "smallcalls", "child", WS_CHILD | WS_VISIBLE, 5, 5, 50, 40, h, (HMENU)7, k.hInstance, 0);
   SetFocus(k1); WINDOWINFO i1 = {sizeof i1}, i2 = {sizeof i2}; GetWindowInfo(h, &i1); GetWindowInfo(k1, &i2);
-  printf("GetWindowInfo with the keyboard at a child: the window active %lu, the child %lu\n", i1.dwWindowStatus, i2.dwWindowStatus); DestroyWindow(k1);
+  printf("GetWindowInfo with the keyboard at a child: the window active %lu, the child %lu\n", i1.dwWindowStatus, i2.dwWindowStatus);
+  printf("  the child's place on the screen: %ld %ld from its parent's client area, %ld x %ld\n", i2.rcWindow.left - i1.rcClient.left, i2.rcWindow.top - i1.rcClient.top, i2.rcWindow.right - i2.rcWindow.left, i2.rcWindow.bottom - i2.rcWindow.top); DestroyWindow(k1);
+  int v0, v1; GetWindowInfo(p, &i2); v0 = (i2.dwStyle & WS_VISIBLE) != 0; ShowWindow(p, SW_SHOW); GetWindowInfo(p, &i2); v1 = (i2.dwStyle & WS_VISIBLE) != 0; ShowWindow(p, SW_HIDE); GetWindowInfo(p, &i2);
+  printf("GetWindowInfo's WS_VISIBLE: made hidden %d, shown %d, hidden again %d\n", v0, v1, (i2.dwStyle & WS_VISIBLE) != 0);
   WINDOWINFO d = {sizeof d}; BOOL dr = GetWindowInfo(GetDesktopWindow(), &d);
   printf("GetWindowInfo of the desktop: %d, the screen's size %d, no borders %d\n", dr, d.rcWindow.left == 0 && d.rcWindow.top == 0 && d.rcWindow.right == GetSystemMetrics(SM_CXSCREEN) && d.rcWindow.bottom == GetSystemMetrics(SM_CYSCREEN) && same(&d.rcWindow, &d.rcClient), !d.cxWindowBorders && !d.cyWindowBorders);
   WINDOWINFO w; memset(&w, 0, sizeof w); w.cbSize = 0;
