@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # tests/run.sh chromeends: tools/run-chrome.mjs leaves no Chrome and no temporary profile behind, however it ends. A page
 # that prints a line every 20 ms (a data: address, so nothing is built and no server runs) is ended in nine ways,
-# one run has no Chrome to start, and two run side by side:
+# one run has no Chrome to start, and two run side by side. And each run shows its own page, whatever ports others have:
 #   duration  by itself, after DURATION
 #   head      its output is closed after three lines (`| head -3`): a line written after that is an error, EPIPE
 #   limit     by its time limit, TIMEOUT: status 124
@@ -14,6 +14,9 @@
 #   missing   CHROME names no program: said in a line, status 1
 #   beside    each has its Chrome's processes in a group of its own; one is ended by SIGTERM, the other's browser lives
 #             and its page prints on, until it is ended too
+#   same      two at once with one PORT, as two that drew the same port had: each prints its own page's lines, no other's
+#   kept      a kept profile that holds an older DevToolsActivePort, which names another run's Chrome: its own page still
+#   taken     PORT is another program's: said, status 1, without waiting for the time limit; that program gets no request
 # Each run has a TMPDIR of its own: after it no process may have that folder in its command line, and the folder must be
 # empty (hidden files and the folders Chrome makes there itself on Linux count too). Another Chrome, started here with a
 # profile outside that folder, must be alive at the end: run-chrome ends its own only. Skipped without Chrome. Environment: CHROME.
@@ -70,6 +73,20 @@ kill -TERM $pid; wait $pid 2>/dev/null; check beside; n=$(grep -c '^line ' "$d/s
 for i in $(seq 1 100); do [ "$(grep -c '^line ' "$d/stays.txt")" -gt $((n + 5)) ] && break; sleep 0.1; done
 { [ -n "$main" ] && kill -0 $main 2>/dev/null && [ "$i" -lt 100 ]; } || { echo "beside: the other run's Chrome ended too, or its page stopped at line $n"; wrong=1; }
 kill -TERM $stays; wait $stays 2>/dev/null; check stays
+# each run's own page: these print a word of theirs
+page() { echo "data:text/html,<script>setInterval(() => console.log(\"line $1\"), 20)</script>"; }
+own() { [ "$(grep '^line ' "$d/$1.txt" | sort -u)" = "line $1" ] || { echo "$1: not its own page's lines alone: $(grep '^line ' "$d/$1.txt" | sort | uniq -c | tr -s ' ' | tr '\n' ';')"; wrong=1; }; }
+mkdir "$d/one" "$d/two" "$d/kept" "$d/taken" "$d/profile"; port=$((8000 + RANDOM % 1000))
+TMPDIR=$d/one PORT=$port STEER=1 URL=$(page one) node tools/run-chrome.mjs > "$d/one.txt" 2>&1 & one=$!
+TMPDIR=$d/two PORT=$port DURATION=3 URL=$(page two) node tools/run-chrome.mjs > "$d/two.txt" 2>&1 & two=$!
+lines "$d/one.txt" one; lines "$d/two.txt" two; within $two two; own two
+printf '%s\n/devtools/browser/0' "$(sed -n 's/^steer: DevTools port //p' "$d/one.txt")" > "$d/profile/DevToolsActivePort"
+TMPDIR=$d/kept CHROME_PROFILE=$d/profile DURATION=3 URL=$(page kept) node tools/run-chrome.mjs > "$d/kept.txt" 2>&1; own kept
+kill -TERM $one; wait $one 2>/dev/null; own one; check one; check two
+node -e 'let n = 0; const s = require("http").createServer((q, r) => { console.log(q.url); r.end(); }); s.listen(0, "127.0.0.1", () => console.log(s.address().port))' > "$d/server.txt" & server=$!
+for i in $(seq 1 100); do [ -s "$d/server.txt" ] && break; sleep 0.1; done
+TMPDIR=$d/taken PORT=$(head -1 "$d/server.txt") TIMEOUT=20 URL= node tools/run-chrome.mjs "$d/none.wasm" "$d/none.exe" > "$d/taken.txt" 2>&1; code=$?; kill $server; wait $server 2>/dev/null
+{ [ $code = 1 ] && grep -q "^run-chrome: .*port $(head -1 "$d/server.txt")" "$d/taken.txt" && [ "$(wc -l < "$d/server.txt")" = 1 ]; } || { echo "taken: status $code, not 1, or not said, or the other program was asked: $(head -3 "$d/taken.txt" | cut -c1-200 | tr '\n' ' '); $(sed 1d "$d/server.txt" | head -3 | tr '\n' ' ')"; wrong=1; }; check taken
 kill -0 $other 2>/dev/null || { echo "another Chrome, not run-chrome's, was ended"; wrong=1; }
 [ $wrong = 0 ] || exit 1
-echo "no Chrome and no profile left after: $said; another Chrome lives on"
+echo "no Chrome and no profile left after: $said; another Chrome lives on; each run shows its own page"
