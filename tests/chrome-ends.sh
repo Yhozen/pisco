@@ -18,7 +18,8 @@
 #   kept      two at once on one kept profile, which one Chrome alone can have: neither prints the other's lines, and one
 #             of them ends by itself, status 133
 #   taken     PORT is another program's: said, status 1, without waiting for the time limit; that program gets no request
-# Each run has a TMPDIR of its own: after it no process may have that folder in its command line, and the folder must be
+# Each run has a TMPDIR of its own (but for `kept`: the two share one, not looked into, as Chrome leaves folders there with
+# a kept profile): after it no process may have that folder in its command line, and the folder must be
 # empty (hidden files and the folders Chrome makes there itself on Linux count too). Another Chrome, started here with a
 # profile outside that folder, must be alive at the end: run-chrome ends its own only. Skipped without Chrome. Environment: CHROME.
 set -uo pipefail

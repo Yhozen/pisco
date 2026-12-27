@@ -11,7 +11,7 @@
 // web/run-node.mjs does (SW_EXE='C:\...\x.exe': another place on the drive).
 // Starts tools/serve.mjs and Chrome, follows the page console through the DevTools protocol. WebGPU runs on
 // SwiftShader (Chrome's CPU Vulkan), as in Horizon's WEB.md, so no GPU is needed.
-// Environment: CHROME (its binary; by default google-chrome, or Chrome's app on macOS), TIMEOUT (s, default 600), PAGE ('pace=off&hash=1': more page options), and the runtime's own SW_*
+// Environment: CHROME (its binary, or a script that starts it and leaves its error output alone, where Chrome says its port; by default google-chrome, or Chrome's app on macOS), TIMEOUT (s, default 600), PAGE ('pace=off&hash=1': more page options), and the runtime's own SW_*
 //   settings as the Node host takes them (SW_TRACE, SW_STRICT, SW_CLOCK=<microseconds a frame>: a virtual clock, ...);
 //   SW_SESSION=<session.json> plays a scripted session (Windows desktop apps), and the frame presented at each of
 //   its `shot` steps is saved as <the wasm's folder>/shots/<name>.png;
