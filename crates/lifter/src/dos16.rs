@@ -448,6 +448,15 @@ pub fn insn(i: &Instruction) -> Option<String> {
         M::Popad => "R[7]=POP32S();R[6]=POP32S();R[5]=POP32S();(void)POP32S();R[3]=POP32S();R[2]=POP32S();R[1]=POP32S();R[0]=POP32S();".into(),
         M::Leave if i.code() == iced_x86::Code::Leaved => "R16_SET(4,R[RBP]);R[5]=POP32S();".into(),
         M::Leave => "R16_SET(4,R[RBP]);R16_SET(5,POP16S());".into(),
+        // (with an operand-size prefix the frame's links are 4 bytes each, as `leave` pops them)
+        M::Enter if i.code() == iced_x86::Code::Enterd_imm16_imm8 => {
+            let (size, level) = (i.immediate(0) & 0xFFFF, i.immediate(1) & 31);
+            let mut s = String::from("{PUSH32S(R[RBP]);u32 fp=(u32)R[RSP];");
+            for _ in 1..level { s.push_str("R16_SET(5,R[RBP]-4);PUSH32S(M32(c->sb[2]+(u16)R[RBP]));"); }
+            if level > 0 { s.push_str("PUSH32S(fp);"); }
+            write!(s, "R16_SET(5,fp);R16_SET(4,R[RSP]-0x{size:x});}}").unwrap();
+            s
+        }
         M::Enter if i.immediate(1) & 31 == 0 => format!("PUSH16S(R[RBP]);R16_SET(5,R[RSP]);R16_SET(4,R[RSP]-0x{:x});", i.immediate(0) & 0xFFFF),
         M::Enter => {
             let (size, level) = (i.immediate(0) & 0xFFFF, i.immediate(1) & 31);
@@ -522,6 +531,8 @@ impl Unit16<'_> {
         let mut code: BTreeMap<u32, Instruction> = BTreeMap::new();
         let (mut leaders, mut resumes) = (BTreeSet::from([entry]), BTreeSet::new());
         let mut todo = vec![entry];
+        // int 0 may come of it: its handler returns to the instruction, or past it
+        let divides = |i: &Instruction| matches!(i.mnemonic(), Mnemonic::Div | Mnemonic::Idiv) || i.mnemonic() == Mnemonic::Aam && i.immediate(0) == 0;
         let inside = |ip: u32| ip == entry || !self.k.entries.contains(&(cs, ip));
         while let Some(mut ip) = todo.pop() {
             let mut before: Option<Instruction> = None;
@@ -531,8 +542,8 @@ impl Unit16<'_> {
                 let next = i.next_ip() as u32;
                 let far = i.op0_kind() == OpKind::FarBranch16;
                 if let Some((_, t)) = target(&i, cs).filter(|_| i.op_count() > 0 && !far && i.flow_control() != FlowControl::Call) { leaders.insert(t); todo.push(t); }
-                if matches!(i.flow_control(), FlowControl::Call | FlowControl::IndirectCall | FlowControl::Interrupt) || matches!(i.mnemonic(), Mnemonic::Div | Mnemonic::Idiv) { resumes.insert(next); leaders.insert(next); }
-                if matches!(i.mnemonic(), Mnemonic::Div | Mnemonic::Idiv) { resumes.insert(ip); leaders.insert(ip); }
+                if matches!(i.flow_control(), FlowControl::Call | FlowControl::IndirectCall | FlowControl::Interrupt) || divides(&i) { resumes.insert(next); leaders.insert(next); }
+                if divides(&i) { resumes.insert(ip); leaders.insert(ip); }
                 if !goes_on(&i) || ends(&i, before.as_ref()) { break; }
                 before = Some(i);
                 ip = next;

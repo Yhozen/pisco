@@ -85,10 +85,9 @@ them.
 - `tests/run.sh arena` (`ARENA`: the folder, default `~/games/arena/ARENA`) checks the program's sum, builds the
   recipe, and runs the session twice in Node: every checkpoint, the rat's sound, music, the same log.
 - `tests/run.sh dos16` needs no game: a small real-mode program of our own, its bytes with their source in
-  `tests/dos16.sh`. Its 13 checks: `run.env`, dropped return addresses, operands, a far jump and an interrupt's number
-  written over, a row of written code, a loop over two functions, a jump's table, calls with 32-bit
-  returns, the clock's interrupt, the VGA's
-  retrace bit and expanded memory.
+  `tests/dos16.sh`. Its 15 checks: `run.env`, dropped return addresses, operands, a far jump and an interrupt's number
+  written over, a row of written code, a loop over two functions, a jump's table, calls and frames of 32
+  bits, a handler of int 0, the clock's interrupt on and off, the VGA's retrace bit and expanded memory.
 
 ## Licensing
 
