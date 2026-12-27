@@ -8,7 +8,8 @@
 // printf goes through vfprintf with a va_list, so an app built against its C runtime does not reach these paths.
 // Last, what _fstat64 and _fstat64i32 say of an open file, beside _stat64 and _stat64i32 of its name, and of descriptors
 // that are not open. The last two lines are not Wine's: expected.txt has them by hand. errno after those is EBADF (9), as
-// Microsoft's page of _fstat64 says (Wine leaves it 0), and msvcrt.dll has both functions of 48 bytes.
+// Microsoft's page of _fstat64 says (Wine leaves it 0), the buffer is cleared (Wine leaves it as it was), and msvcrt.dll
+// has both functions of 48 bytes.
 typedef unsigned long long u64; typedef long long s64; typedef unsigned int u32;
 __declspec(dllimport) int printf(const char *, ...);
 __declspec(dllimport) int sprintf(char *, const char *, ...);
@@ -98,10 +99,11 @@ void start(void) {
     printf("_fstat64i32 %d: type %x, %d links, %d bytes, written just now %d, after it %x\n", r32, b.s.mode & 0xF000, b.s.nlink, b.s.size, now - b.s.mtime >= 0 && now - b.s.mtime < 60, b.after);
     printf("the name's times are the descriptor's: %d %d (%d %d)\n", an.s.mtime == a.s.mtime && an.s.ctime == a.s.ctime, bn.s.mtime == b.s.mtime && bn.s.ctime == b.s.ctime, n, n32);
     _close(fd); _unlink(name);
-    int none[] = {fd, -1, 77, 100000}, e[8];
-    for (int i = 0; i < 4; i++) { *_errno() = 0; int k = _fstat64(none[i], &a.s); e[i] = *_errno(); *_errno() = 0; int k32 = fstat64i32(none[i], &b.s); e[4 + i] = *_errno();
+    int none[] = {fd, -1, 77, 100000}, e[8], left = 0;
+    for (int i = 0; i < 4; i++) { a.s.size = b.s.size = 1; *_errno() = 0; int k = _fstat64(none[i], &a.s); e[i] = *_errno(); *_errno() = 0; int k32 = fstat64i32(none[i], &b.s); e[4 + i] = *_errno(); left += (int)a.s.size + b.s.size;
       printf("_fstat64 of %s: %d; _fstat64i32: %d\n", i ? i == 1 ? "-1" : i == 2 ? "77" : "100000" : "a closed one", k, k32); }
     printf("errno after each:"); for (int i = 0; i < 8; i++) printf(" %d", e[i]);
+    printf("; sizes left in the buffers %d", left);
     printf("\nmsvcrt.dll has _stat64i32 %d, _fstat64i32 %d\n", stat_i32 != 0, fstat_i32 != 0); }
   exit(0);   // msvcrt's exit flushes stdout
 }
