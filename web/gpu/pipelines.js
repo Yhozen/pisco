@@ -86,10 +86,10 @@ export function fromKey(key, modules) {
   for (const st of [d.vertex, d.fragment]) if (st) { const m = modules.get(st.module); if (!m) return null; st.module = m; }
   return d;
 }
-// a module's name: the digest and what was done to its translation, as [digest, {shift, alias, formats, early, kinds, lacks, read, stored, anywhere, layered, fetch, primitiveId}] (all but the first two only where the name has them; layered: true, or for a pass of several layers what `l=` says)
+// a module's name: the digest and what was done to its translation, as [digest, {shift, alias, formats, early, kinds, lacks, read, stored, anywhere, layered, strip, fetch, primitiveId}] (all but the first two only where the name has them; layered: true, or for a pass of several layers what `l=` says; strip: what `t=` says, '' for `t`)
 export function parseName(name) {
   const [digest, ...parts] = String(name).split('|'), out = { shift: false, alias: '' };
-  for (const p of parts) { if (p === 's') out.shift = true; else if (p === 'b') out.anywhere = true; else if (p === 'l') out.layered = true; else if (p.startsWith('l=')) out.layered = p.slice(2); else if (p.startsWith('a=')) out.alias = p.slice(2); else if (p.startsWith('f=')) out.formats = p.slice(2); else if (p.startsWith('e=')) out.early = p.slice(2); else if (p.startsWith('o=')) out.kinds = p.slice(2); else if (p.startsWith('i=')) out.lacks = p.slice(2); else if (p.startsWith('m=')) out.read = p.slice(2); else if (p.startsWith('p=')) out.primitiveId = p.slice(2); else if (p.startsWith('g=')) out.fetch = p.slice(2); else if (p.startsWith('c=')) out.stored = p.slice(2); }
+  for (const p of parts) { if (p === 's') out.shift = true; else if (p === 'b') out.anywhere = true; else if (p === 'l') out.layered = true; else if (p.startsWith('l=')) out.layered = p.slice(2); else if (p === 't') out.strip = ''; else if (p.startsWith('t=')) out.strip = p.slice(2); else if (p.startsWith('a=')) out.alias = p.slice(2); else if (p.startsWith('f=')) out.formats = p.slice(2); else if (p.startsWith('e=')) out.early = p.slice(2); else if (p.startsWith('o=')) out.kinds = p.slice(2); else if (p.startsWith('i=')) out.lacks = p.slice(2); else if (p.startsWith('m=')) out.read = p.slice(2); else if (p.startsWith('p=')) out.primitiveId = p.slice(2); else if (p.startsWith('g=')) out.fetch = p.slice(2); else if (p.startsWith('c=')) out.stored = p.slice(2); }
   return [digest, out];
 }
 
@@ -135,6 +135,26 @@ export function severalNow(ops, n, size) {
     else if (what === 'draw' || what === 'drawIndexed') triangles += trianglesOf(how?.topology, a[0]) * a[1]; else if (what === 'drawIndirect' || what === 'drawIndexedIndirect') return null;
   }
   return how && n >= how.layers && triangles * size <= n * FEW_PIXELS ? how : null;
+}
+
+// Depth alone into several layers, over a strip of them in one pass (docs/spec/shaders.md#a-layer-of-the-target; the
+// back end's overStrip). Whether a pipeline (its descriptor) may be drawn so: no target, no stencil, one sample, triangles,
+// and no test for equal depth, as the strip's depths differ a little from a layer's own
+export const depthAlone = (desc) => !!desc.depthStencil && !desc.depthStencil.stencilFront && !['equal', 'not-equal'].includes(desc.depthStencil.depthCompare) && desc.multisample.count === 1
+  && !desc.fragment?.targets.some(Boolean) && desc.primitive.topology.startsWith('triangle');
+// ... and whether what a pass of n layers of w x h was given is: { lacks }, its pipelines that do not have their other form
+// yet (strip: undefined), or { why } not. A pass a layer has the GPU work each vertex out n times, a strip once. For that each
+// of its texels is cleared, stored and copied: about what a vertex costs an M1. How many vertices an indirect draw has only
+// the GPU knows: it counts as OF_INDIRECT, a guess. Under LEAST_SAVED the passes more than eat it up
+export const LEAST_SAVED = 1 << 20, OF_INDIRECT = 1 << 18;
+export function stripNow(ops, n, w, h) {
+  const lacks = new Set(); let vertices = 0;
+  for (const [what, a] of ops) {
+    if (what === 'setPipeline') { if (a[0].strip === null) return { why: 'a pipeline that cannot be drawn so' }; if (!a[0].strip) lacks.add(a[0]); }
+    else if ((what === 'setViewport' || what === 'setScissorRect') && !(a[0] === 0 && a[1] === 0 && a[2] === w && a[3] === h)) return { why: 'a viewport or scissor other than the whole layer' };
+    else if (what === 'draw' || what === 'drawIndexed') vertices += a[0] * a[1]; else if (what === 'drawIndirect' || what === 'drawIndexedIndirect') vertices += OF_INDIRECT;
+  }
+  return (n - 1) * vertices >= Math.max(LEAST_SAVED, n * w * h) ? { lacks: [...lacks] } : { why: 'too little is drawn' };
 }
 
 // The record of a run: key -> { frames, first }. use(key, frame): a pipeline drawn with in that frame

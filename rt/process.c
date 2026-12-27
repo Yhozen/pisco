@@ -166,8 +166,11 @@ static ImportFn find_import(const char *full) {
 }
 // An import nothing implements: a stub that logs its first call and returns what the DLL's functions
 // usually return (E_NOTIMPL for the console's HRESULT APIs, an error for Vulkan's, 0 otherwise), as XCL does.
-// SW_STRICT=1 stops instead.
+// SW_STRICT=1 stops instead. A function of Steam's API always stops: for several of them 0 is a yes (SteamAPI_InitFlat:
+// Steam started; UserHasLicenseForApp: the app is owned), and only the player's own Steam gives one (docs/spec/host.md#steam). By the functions' names too:
+// the DLL may have another name
 static int strict = -1;
+static int steams(const char *full) { return !strncmp(full, "steam_api", 9) || strstr(full, "!SteamAPI_") || strstr(full, "!SteamInternal_") || strstr(full, "!SteamGameServer_"); }
 static u32 stub_value(const char *full) {
   if (strstr(full, "X::#")) return 0; // a D3D12.X extension slot no one models: 0, as XCL answers them
   if (!strncmp(full, "vulkan-1.dll!", 13)) // VK_ERROR_INITIALIZATION_FAILED: a Vulkan command not implemented never says VK_SUCCESS;
@@ -289,7 +292,7 @@ static __attribute__((noinline)) void call_other(Cpu *c, u64 t) {   // an import
 #endif
     if (!import_fn[i]) {
       if (strict < 0) { const char *e = getenv("SW_STRICT"); strict = e && *e == '1'; }
-      if (strict) rt_fatal("import not implemented: %s (called from 0x%llx)", import_name_of[i], (u64)MP(R[RSP]));
+      if (strict || steams(import_name_of[i])) rt_fatal("import not implemented: %s (called from 0x%llx)", import_name_of[i], (u64)MP(R[RSP]));
       static u8 told[IMPORT_MAX];
       if (!told[i]) { told[i] = 1; rt_log("stub: %s (called from 0x%llx) returns 0x%x", import_name_of[i], (u64)MP(R[RSP]), stub_value(import_name_of[i])); }
       R[RAX] = stub_value(import_name_of[i]);

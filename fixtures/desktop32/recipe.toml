@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# What fixtures/desktop32 needs said for it: it loads XInput 1.3 itself and takes DirectInput 8.
+schema = 1
+name = "desktop32"
+from = "base/windows-x86:1"
+libraries = ["dinput8"]
+
+[about]
+display_name = "desktop32"
+revision = 1
+
+[[input]]
+# built from source in this repository, so no sha256
+id = "program"
+file = "../../out/desktop32/desktop32.exe"
+built_by = "fixtures/desktop32/build.sh"
+
+[[extract]]
+kind = "file"
+input = "program"
+
+[run]
+exe = 'C:\Program Files\desktop32\desktop32.exe'
