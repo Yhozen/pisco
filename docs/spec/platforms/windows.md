@@ -161,8 +161,8 @@ There is none beyond the app itself. What it sends from one of its own sockets t
 Windows base: a game whose client and server are one process plays over it.
 
 - **Datagrams (UDP) to `127.0.0.0/8`** go into the queue of the app's socket bound to that port, whole and in order: the one
-  bound to that address, else the one bound to any. `getsockname` says `127.0.0.1`, and so does `gethostbyname` of every name
-  (`getaddrinfo` finds none). `SO_RCVBUF` bounds the queue (64 KiB when not set): what does not fit
+  bound to that address, else the one bound to any. `getsockname` says the address it is bound to (`0.0.0.0`: any), and `WSAEINVAL`
+  before it is; `gethostbyname` says `127.0.0.1` for every name (`getaddrinfo` finds none). `SO_RCVBUF` bounds the queue (64 KiB when not set): what does not fit
   is lost, as on Windows. `select`, `WSAPoll`, `FIONREAD` and `FD_READ` tell of what waits; `MSG_PEEK` leaves it there;
   a buffer too small takes the start and says `WSAEMSGSIZE`, as does one of more than 65,507 bytes sent.
 - `select` and `WSAPoll` wait for their time-out, and a datagram that arrives ends the wait. On a virtual clock it is told when the
