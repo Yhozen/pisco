@@ -11,6 +11,20 @@ The runtime maps the folder of `run.exe` to the app's folder (`C:\DAGGER` when n
 loads the executable and app files from that folder. [The Daggerfall guide](../../daggerfall.md) shows how to build
 such a module with `tools/build-app.sh` and run it in Node or in the browser.
 
+## Code that writes over itself
+
+A program may write over its own instructions, in its code or in its data. A displacement, an immediate or a shift
+count that it writes is read from memory each time the instruction runs. Where it writes another byte, with a constant,
+and that makes an instruction of the same kind that touches no flag, both are lifted and the byte in memory says which
+one runs. Any other written byte is compared with the one that was lifted, and the app stops when they differ. A
+routine the program copies elsewhere with `rep movs` runs there with the fields of the copy.
+
+The stores are found when the program is lifted: at an address in the instruction, or through a register loaded with
+one within the eight instructions before. A store with an index, by a string instruction, or whose address is worked
+out further away is not found: the linked instruction runs. `SW_SMC=1` shows the bytes that changed.
+
+`popf` and `popfd` set the interrupt flag, as at ring 0. A stack may lie in a selector with a base.
+
 ## The recipe
 
 A recipe's `[run]` has `exe` (the program, a `C:\` path) and `args` (its command line). Its drive is a Windows
