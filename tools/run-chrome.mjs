@@ -88,6 +88,9 @@ if (process.env.SW_SESSION) {
   for (const [k, v] of Object.entries(sessionEnv(s))) if (!process.env[k]) settings.push([k, v]);
 }
 const keepProfile = !!process.env.CHROME_PROFILE;
+// ended from outside (a test that has seen enough, Ctrl-C, a closed terminal): Chrome and the server end with it, not after
+// it. Said before there is a profile or a Chrome to leave behind (`done` is below, and there before a signal is heard)
+for (const [signal, code] of [['SIGTERM', 143], ['SIGINT', 130], ['SIGHUP', 129], ['SIGQUIT', 131]]) process.on(signal, () => done(code));
 const profile = keepProfile ? path.resolve(process.env.CHROME_PROFILE) : fs.mkdtempSync(path.join(os.tmpdir(), 'pisco-chrome-'));
 fs.mkdirSync(profile, { recursive: true });
 // GPU=host: the machine's own GPU (Metal on a Mac, as a person's browser has it), not SwiftShader: for frames a second
@@ -104,8 +107,19 @@ if (chromeTmp) fs.mkdirSync(chromeTmp);
 // worker's loop at a third of its speed, a game at 8 frames a second where it had 38, with no line about it anywhere).
 // The first flag keeps the page visible, the second keeps the priority if something else hides it.
 const foreground = ['--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding'];
-const chrome = spawn(chromeBin, ['--headless=new', `--remote-debugging-port=${dbg}`, `--user-data-dir=${profile}`, '--no-first-run', '--no-sandbox', '--window-size=1100,720', ...foreground, ...gpuFlags, ...(process.env.CHROME_LOG ? ['--enable-logging=stderr', '--v=0'] : []), ...(process.env.CHROME_ARGS ? process.env.CHROME_ARGS.split(' ') : []), 'about:blank'], { env: chromeTmp ? { ...process.env, TMPDIR: chromeTmp } : process.env, stdio: process.env.CHROME_LOG ? ['ignore', 'ignore', 'inherit'] : 'ignore' });
-const chromeEnded = new Promise((r) => chrome.once('exit', r));
+const chrome = spawn(chromeBin, ['--headless=new', `--remote-debugging-port=${dbg}`, `--user-data-dir=${profile}`, '--no-first-run', '--no-sandbox', '--window-size=1100,720', ...foreground, ...gpuFlags, ...(process.env.CHROME_LOG ? ['--enable-logging=stderr', '--v=0'] : []), ...(process.env.CHROME_ARGS ? process.env.CHROME_ARGS.split(' ') : []), 'about:blank'], { detached: true, env: chromeTmp ? { ...process.env, TMPDIR: chromeTmp } : process.env, stdio: process.env.CHROME_LOG ? ['ignore', 'ignore', 'inherit'] : 'ignore' });
+// Chrome is a process group of its own (detached), its zygotes, GPU process, services and pages in it: what this program
+// started, and nothing else's. (Its crash handler leaves the group, and ends by itself with Chrome.) A helper still
+// starting when the browser ends made the profile's folder again after it was removed, so the group is ended with the
+// browser, however that ended. A kept profile's helpers have 2 s to write what they hold. (Ctrl-C in a terminal reaches
+// this program only, which ends Chrome: `done` below)
+let groupEnded = false;   // (its number may be another's after that)
+const group = (signal) => { try { process.kill(-chrome.pid, signal); return true; } catch { return false; } };   // false: nobody is in it
+const chromeEnded = new Promise((r) => chrome.once('exit', async (status, signal) => {
+  for (let i = 0; keepProfile && i < 100 && group(0); i++) await new Promise((r) => setTimeout(r, 20));
+  group('SIGKILL'); groupEnded = true; r();
+  if (!ending) { console.error(`Chrome ended by itself (${signal ?? `status ${status}`})`); done(133); }   // (as for a page that crashed)
+}));
 // (no such program: it never started, so nothing ends but the server)
 chrome.on('error', (e) => { if (chrome.pid) return; console.error(`run-chrome: Chrome did not start: ${e.message}`); server?.kill(); removeProfile(); process.exit(1); });
 const OPENED = 'the page was opened';
@@ -124,7 +138,7 @@ const done = async (code) => {
   await chromeEnded; clearTimeout(slow); removeProfile();
   leave(code);
 };
-// Its helpers end a moment after it, and may still write: tried again until the folder is gone, 2 s at most. (Not with
+// A helper being ended may still write: tried again until the folder is gone, 2 s at most. (Not with
 // rmSync's own maxRetries: it gave up at times while another process made and took away files there)
 const removeProfile = () => {
   for (const end = Date.now() + 2000; !keepProfile;) {
@@ -134,8 +148,8 @@ const removeProfile = () => {
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
   }
 };
-// However this program ends (an error nobody caught, say), its Chrome does not outlive it: this one, by its handle, no other
-process.on('exit', () => { if (chrome.exitCode === null && chrome.signalCode === null) { chrome.kill('SIGKILL'); removeProfile(); } });
+// However this program ends (an error nobody caught, say), its Chrome does not outlive it: this one, by its group, no other
+process.on('exit', () => { if (!groupEnded) group('SIGKILL'); removeProfile(); });
 // Nobody reads the output any more (`| head`): the next line is an error, and the run ends as at a signal
 for (const out of [process.stdout, process.stderr]) out.on('error', () => done(141));
 // how far the run got, for one that TIMEOUT ends: a page that hangs otherwise leaves nothing to look at
@@ -145,8 +159,6 @@ setTimeout(async () => {
   const at = stage !== OPENED ? '' : await fetch(`http://127.0.0.1:${dbg}/json`, { signal: AbortSignal.timeout(5000) }).then((r) => r.json()).then((t) => `the page is at ${t.find((x) => x.id === page.id)?.url ?? 'no address: it is gone'}`, (e) => `Chrome does not say where the page is (${e.name})`);
   console.error(`timed out: ${stage}${stage === OPENED ? `${lastLine === null ? ', and printed nothing' : `; its last line: ${lastLine}`}; Page.navigate: ${navigated ?? 'no answer'}; ${at}` : ''}`); done(124);
 }, +(process.env.TIMEOUT || 600) * 1000);
-// ended from outside (a test that has seen enough, Ctrl-C, a closed terminal): Chrome and the server end with it, not after it
-for (const [signal, code] of [['SIGTERM', 143], ['SIGINT', 130], ['SIGHUP', 129]]) process.on(signal, () => done(code));
 if (process.env.DURATION) setTimeout(() => { console.log(`stopping after ${process.env.DURATION} s`); done(0); }, +process.env.DURATION * 1000);
 // Chrome's DevTools answer before it has a page: asked until one of its targets is a page, 60 s at most (a page that is
 // there at once is found at the first answer, as before)
