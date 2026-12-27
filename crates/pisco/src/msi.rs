@@ -15,6 +15,12 @@ const END_OF_CHAIN: u32 = 0xFFFF_FFFE;
 fn u16_at(b: &[u8], o: usize) -> R<u16> { b.get(o..o + 2).map(|x| u16::from_le_bytes([x[0], x[1]])).ok_or("cut short".to_string()) }
 fn u32_at(b: &[u8], o: usize) -> R<u32> { b.get(o..o + 4).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]])).ok_or("cut short".to_string()) }
 
+/// The largest directory of a compound file that is taken, in bytes: 131,072 streams. (Each of these could name every
+/// sector of the file, and each is held beside it)
+const LARGEST_DIRECTORY: usize = 16 << 20;
+/// The largest mini stream, which holds the streams of less than 4 KiB
+const LARGEST_MINI_STREAM: usize = 64 << 20;
+
 /// A compound file: its streams by their names, each read whole
 pub struct Cfb { b: Vec<u8>, shift: u32, fat: Vec<u32>, minifat: Vec<u32>, ministream: Vec<u8>, cutoff: u64, streams: BTreeMap<String, (u32, u64)> }
 impl Cfb {
@@ -30,25 +36,27 @@ impl Cfb {
         for k in 0..109 { let s = u32_at(&b, 0x4C + 4 * k)?; if s < MAX_SECTOR { fat_sectors.push(s); } }
         let (mut d, per) = (u32_at(&b, 0x44)?, size / 4);
         let held = b.len() >> shift;   // (no chain is longer than the file has sectors: one that is goes round)
+        // (a FAT's sector names `per` sectors: what a FAT has past the file's own is of no use, and is not read)
+        let needed = held.div_ceil(per);
         for n in 0..u32_at(&b, 0x48)? {
-            if d >= MAX_SECTOR { break; }
+            if d >= MAX_SECTOR || fat_sectors.len() >= needed { break; }
             if n as usize >= held { return Err("its DIFAT's chain goes round".into()); }
             let s = sector(d)?;
             for k in 0..per - 1 { let x = u32_at(s, 4 * k)?; if x < MAX_SECTOR { fat_sectors.push(x); } }
             d = u32_at(s, 4 * (per - 1))?;
         }
-        fat_sectors.truncate(held.min(u32_at(&b, 0x2C)? as usize));
+        fat_sectors.truncate(needed.min(u32_at(&b, 0x2C)? as usize));
         let mut fat = Vec::with_capacity(fat_sectors.len() * per);
         for s in fat_sectors { let s = sector(s)?; for k in 0..per { fat.push(u32_at(s, 4 * k)?); } }
         let cutoff = u32_at(&b, 0x38)? as u64;
         let mut c = Cfb { b, shift, fat, minifat: Vec::new(), ministream: Vec::new(), cutoff, streams: BTreeMap::new() };
-        let dir = c.chain(u32_at(&c.b, 0x30)?, None)?;
+        let dir = c.chain(u32_at(&c.b, 0x30)?, None, LARGEST_DIRECTORY)?;
         let entry = |i: u32| -> R<&[u8]> { dir.get(i as usize * 128..i as usize * 128 + 128).ok_or(format!("directory entry {i} is past the end")) };
         let (root, mut minifat) = (entry(0)?, Vec::new());
         if root[0x42] != 5 { return Err("a compound file without its root".into()); }
         let size_of = |e: &[u8]| -> R<u64> { let s = u32_at(e, 0x78)? as u64 | (u32_at(e, 0x7C)? as u64) << 32; Ok(if major == 3 { s & 0xFFFF_FFFF } else { s }) };
-        c.ministream = c.chain(u32_at(root, 0x74)?, Some(size_of(root)?))?;
-        let mf = c.chain(u32_at(&c.b, 0x3C)?, None)?;
+        c.ministream = c.chain(u32_at(root, 0x74)?, Some(size_of(root)?), LARGEST_MINI_STREAM)?;
+        let mf = c.chain(u32_at(&c.b, 0x3C)?, None, LARGEST_MINI_STREAM / 16)?;   // (4 bytes for each 64 of the mini stream)
         for k in 0..mf.len() / 4 { minifat.push(u32_at(&mf, 4 * k)?); }
         c.minifat = minifat;
         // the streams the root holds: its child, and that one's siblings (a tree by name), not those of storages in it
@@ -64,14 +72,15 @@ impl Cfb {
         }
         Ok(c)
     }
-    /// The sectors of a chain, joined (cut to `len` when given)
-    fn chain(&self, mut s: u32, len: Option<u64>) -> R<Vec<u8>> {
+    /// The sectors of a chain, joined (cut to `len` when given): more than `most` bytes are an error
+    fn chain(&self, mut s: u32, len: Option<u64>, most: usize) -> R<Vec<u8>> {
         let size = 1usize << self.shift;
         let mut out = Vec::new();
         // (by the file's size and not the FAT's: a FAT may name one of its sectors many times)
         for n in 0.. {
             if s == END_OF_CHAIN || s >= MAX_SECTOR || len.is_some_and(|l| out.len() as u64 >= l) { break; }
             if n >= self.b.len() >> self.shift { return Err("a chain of sectors goes round".into()); }
+            if out.len() + size > most { return Err(format!("a chain of sectors of more than {most} bytes, more than one is taken to have")); }
             let o = (s as usize + 1) << self.shift;
             out.extend_from_slice(self.b.get(o..o + size).ok_or(format!("sector {s} is past the end"))?);
             s = *self.fat.get(s as usize).ok_or(format!("sector {s} is not in the FAT"))?;
@@ -82,7 +91,7 @@ impl Cfb {
     /// A stream by its name (decoded), read whole: from the mini stream when it is smaller than the cutoff
     pub fn stream(&self, name: &str) -> Option<R<Vec<u8>>> {
         let &(start, len) = self.streams.get(name)?;
-        if len >= self.cutoff { return Some(self.chain(start, Some(len))); }
+        if len >= self.cutoff { return Some(self.chain(start, Some(len), usize::MAX)); }
         let (mut s, mut out) = (start, Vec::new());
         for _ in 0..=self.ministream.len() / 64 {   // (as in chain: no more than there are)
             if out.len() as u64 >= len || s >= MAX_SECTOR { break; }
@@ -360,16 +369,20 @@ pub mod tests {
     }
     #[test]
     fn a_chain_that_goes_round() {
-        // a DIFAT sector at the end that names itself as the next one, with four billion of them said to be there: an
-        // error, and not memory until there is none
+        // a header that names no sector of the FAT, and a DIFAT sector at the end that names itself as the next one, with
+        // four billion of them said to be there: an error when it names none either, else read until the FAT is whole
         let mut b = cfb(&[("one", vec![1; 100])]);
         let size = 1usize << u16_at(&b, 0x1E).unwrap();
         b.resize(b.len().next_multiple_of(size), 0);
         let me = (b.len() / size - 1) as u32;
-        b.extend(std::iter::repeat_n(me.to_le_bytes(), size / 4).flatten());
         b[0x44..0x48].copy_from_slice(&me.to_le_bytes());
         b[0x48..0x4C].copy_from_slice(&u32::MAX.to_le_bytes());
-        assert!(Cfb::read(b).err().unwrap().contains("goes round"));
+        let fat = u32_at(&b, 0x4C).unwrap();
+        b[0x4C..0x50].copy_from_slice(&u32::MAX.to_le_bytes());
+        b[0x2C..0x30].copy_from_slice(&u32::MAX.to_le_bytes());
+        let with = |entry: u32| -> Vec<u8> { b.iter().copied().chain((0..size / 4).flat_map(|k| if k + 1 < size / 4 { entry } else { me }.to_le_bytes())).collect() };
+        assert!(Cfb::read(with(u32::MAX)).err().unwrap().contains("goes round"));
+        assert_eq!(Cfb::read(with(fat)).unwrap().stream("one").unwrap().unwrap(), vec![1; 100]);
         // a FAT whose every place names one sector, and each entry there itself: the directory's chain never ends
         let mut b = cfb(&[("one", vec![1; 100])]);
         let size = 1usize << u16_at(&b, 0x1E).unwrap();
@@ -392,6 +405,13 @@ pub mod tests {
         b[dir + 128 + 0x78..dir + 128 + 0x7C].copy_from_slice(&4000u32.to_le_bytes());
         b[mini + 4 * first as usize..mini + 4 * first as usize + 4].copy_from_slice(&first.to_le_bytes());
         assert!(Cfb::read(b).unwrap().stream("one").unwrap().unwrap_err().contains("cut short"));
+    }
+    #[test]
+    fn a_chain_that_is_too_long() {
+        let c = Cfb::read(cfb(&[("one", vec![1; 5000])])).unwrap();
+        let (start, len) = c.streams["one"];
+        assert_eq!(c.chain(start, Some(len), 5120).unwrap(), vec![1; 5000]);
+        assert!(c.chain(start, Some(len), 5119).unwrap_err().contains("more than one is taken to have"));
     }
     #[test]
     fn a_table_that_is_too_large() {

@@ -346,7 +346,10 @@ A builder reads it as Burn does (WiX's `burn/engine/section.cpp`):
   name they do not install is an error, as one a cabinet does not hold is.
 - What a sound package does not have is an error too, in what is read of it: a chain of sectors that goes round; a
   table's or a column's name, or the `File` key or the cabinet's name of one of the `files`, of more than 1,020 bytes; a
-  table or a `_StringPool` of more than 16 MiB, a `_StringData` of more than 64 MiB.
+  table, a `_StringPool` or the compound file's directory of more than 16 MiB, a `_StringData` or a mini stream of more
+  than 64 MiB; more than 1,000 packages in one setup program.
+- Each package, and each cabinet beside it, is taken out of the setup program's own cabinets by itself, and what lies
+  before it there is unpacked to get to it. More than 16 GiB unpacked in this way, in all, are an error.
 - One of the `files` that several rows install is unpacked for each row that differs, and compared. More than 100 rows
   that install it, in all the packages together, are an error, and so are more than 4 GiB unpacked to compare.
 
