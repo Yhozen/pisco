@@ -1623,7 +1623,7 @@ POSTAL=${POSTAL:-$HOME/games/postal}
 DAGGER=${DAGGER:-$HOME/games/daggerfall/DAGGER}
 VC110=${VC110:-$HOME/games/vc110}
 case " $p " in "  "|*" build "*) ;; *)   # a part whose steps need what `build` makes
-  BUILD_ONLY=1 step made build; [ $fail = 0 ] || exit 1 ;; esac
+  BUILD_ONLY=1 step made build ;; esac
 for s in ${*:-$default}; do case $s in
   guard)  LINES_SHOWN=2 step guard guard ;;
   steps)  step steps tests/steps.sh ;;
