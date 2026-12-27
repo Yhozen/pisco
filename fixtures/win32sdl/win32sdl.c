@@ -64,11 +64,18 @@ static void pictures(void) {
   HICON cur = CreateIconIndirect(&ii); ii.hbmMask = 0; HICON none = CreateIconIndirect(&ii); printf("CreateIconIndirect: %d, without a mask %d; DestroyIcon %d; pixels %d\n", cur != 0, none != 0, DestroyIcon(cur), px != 0);
   printf("LoadImageW: an icon %d, a cursor %d, a kind that is none %d\n", LoadImageW(0, (LPCWSTR)IDI_APPLICATION, IMAGE_ICON, 0, 0, LR_SHARED) != 0, LoadImageW(0, (LPCWSTR)IDC_ARROW, IMAGE_CURSOR, 0, 0, LR_SHARED) != 0, LoadImageW(0, (LPCWSTR)IDC_ARROW, 9, 0, 0, 0) != 0);
   DeleteDC(dc);
+  // a window's shape, as SDL makes one of rectangles: what combining two leaves is none (1), a rectangle (2) or more (3)
+  HRGN r = CreateRectRgn(0, 0, 0, 0), whole = CreateRectRgn(10, 10, 0, 0), hole = CreateRectRgn(4, 4, 6, 6), left = CreateRectRgn(0, 0, 4, 10), right = CreateRectRgn(4, 0, 10, 10), beyond = CreateRectRgn(20, 0, 30, 10);
+  int k[9] = {CombineRgn(r, whole, hole, RGN_DIFF), CombineRgn(r, r, hole, RGN_OR), CombineRgn(r, whole, left, RGN_AND), CombineRgn(r, left, right, RGN_OR), CombineRgn(r, left, beyond, RGN_AND), CombineRgn(r, left, beyond, RGN_OR), CombineRgn(r, whole, left, RGN_XOR), CombineRgn(r, r, right, RGN_XOR), CombineRgn(r, beyond, 0, RGN_COPY)};
+  printf("regions: a hole %d, filled %d, both %d, side by side %d, apart %d and %d, one of two %d, the same twice %d, a copy %d, of no region %d; DeleteObject %d\n", k[0], k[1], k[2], k[3], k[4], k[5], k[6], k[7], k[8], CombineRgn(r, 0, beyond, RGN_OR), DeleteObject(r) + DeleteObject(whole) + DeleteObject(hole) + DeleteObject(left) + DeleteObject(right) + DeleteObject(beyond));
 }
 static HWND window(void) {
   WNDCLASSW wc; memset(&wc, 0, sizeof wc); wc.style = CS_OWNDC; wc.lpfnWndProc = proc; wc.hInstance = GetModuleHandleW(0); wc.lpszClassName = L"SDL_app"; wc.cbWndExtra = 4;
   ATOM atom = RegisterClassW(&wc); memset(&wc, 0, sizeof wc);
   int ok = GetClassInfoW(GetModuleHandleW(0), L"SDL_app", &wc), no = GetClassInfoW(GetModuleHandleW(0), L"no such class", &wc); printf("GetClassInfoW: the atom %d, style 0x%x, extra %d, procedure %d; of none %d\n", ok != 0 && ok == atom, wc.style, wc.cbWndExtra, wc.lpfnWndProc == proc, no);
+  WNDCLASSA wa; memset(&wa, 0, sizeof wa); ok = GetClassInfoA(GetModuleHandleW(0), "SDL_app", &wa); no = GetClassInfoA(GetModuleHandleW(0), "no such class", &wa); printf("GetClassInfoA: the atom %d, style 0x%x, extra %d; of none %d\n", ok != 0 && ok == atom, wa.style, wa.cbWndExtra, no);
+  MSG g; BOOL sent = PostThreadMessageA(GetCurrentThreadId(), WM_APP + 1, 2, 3), there = PeekMessageA(&g, 0, WM_APP + 1, WM_APP + 1, PM_REMOVE), other = PostThreadMessageA(1, WM_APP, 0, 0); printf("PostThreadMessageA: %d, read %d (0x%x %u %ld, a window %d), to no thread %d\n", sent, there, g.message, (unsigned)g.wParam, (long)g.lParam, g.hwnd != 0, other);
+  HANDLE pipe = CreateNamedPipeA("\\\\.\\pipe\\five5", PIPE_ACCESS_DUPLEX, 0, 1, 64, 64, 0, 0); printf("CreateNamedPipeA: a handle, or INVALID_HANDLE_VALUE %d\n", pipe != 0); if (pipe != INVALID_HANDLE_VALUE) CloseHandle(pipe);
   HWND w = CreateWindowExW(0, L"SDL_app", L"five5", WS_POPUP | WS_VISIBLE, 0, 0, 320, 240, 0, 0, wc.hInstance, 0);
   int all = 0, one = 0; BOOL a = EnumWindows(counted, (LPARAM)&all), b = EnumWindows(first, (LPARAM)&one); printf("GetWindowTextLengthW %d; EnumWindows %d (%d), stopped at the first %d (%d)\n", GetWindowTextLengthW(w), a, all, b, one);
   TRACKMOUSEEVENT t = {sizeof t, TME_LEAVE, w, 0}, bad = {sizeof bad, TME_LEAVE, (HWND)0x77, 0}; printf("TrackMouseEvent %d, of no window %d\n", TrackMouseEvent(&t), TrackMouseEvent(&bad));

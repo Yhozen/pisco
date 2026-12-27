@@ -553,7 +553,10 @@ IMP(gdi32, CombineRgn) { // (result, a, b, RGN_AND 1 / OR 2 / XOR 3 / DIFF 4 / C
                      for (u32 i = 0; i < a->box_count; i++) region_less(&rest, a->boxes[i]);
                      for (u32 i = 0; i < rest.box_count; i++) region_box(&out, rest.boxes[i][0], rest.boxes[i][1], rest.boxes[i][2], rest.boxes[i][3]); free(rest.boxes); }
   }
-  free(to->boxes); to->boxes = out.boxes; to->box_count = out.box_count; RET(out.box_count > 1 ? 3 : out.box_count + 1);
+  free(to->boxes); to->boxes = out.boxes; to->box_count = out.box_count;
+  // (several that fill one rectangle are one: Windows says SIMPLEREGION)
+  s32 all[4] = {0}; s64 filled = 0; for (u32 i = 0; i < out.box_count; i++) { const s32 *p = out.boxes[i]; filled += (s64)(p[2] - p[0]) * (p[3] - p[1]); for (int k = 0; k < 4; k++) if (!i || (k < 2 ? p[k] < all[k] : p[k] > all[k])) all[k] = p[k]; }
+  RET(!out.box_count ? 1 : filled == (s64)(all[2] - all[0]) * (all[3] - all[1]) ? 2 : 3);
 }
 IMP(gdi32, StretchBlt) { RET(1); }            // a DC that is not a memory DC's bitmap: nothing kept to stretch
 IMP(gdi32, Rectangle) { RET(1); }

@@ -15,10 +15,32 @@ target/release/pisco open out/images/steamworld-dig
 ```
 
 - **The game** is the installed folder, all of it, pinned by the digest of its files. Another version is refused: the
-  recipe names places in this one's code. A game Steam has installed here is found without `--input game=`.
+  recipe was checked with this one only. A game Steam has installed here is found without `--input game=`.
 - **Microsoft's `msvcp100.dll` and `msvcr100.dll`** (Visual C++ 2010, 32-bit) are lifted with it. Steam installs them
   apart from the game, so the recipe takes them from Microsoft's redistributable, which `pisco` asks to fetch (9 MB).
 - The image is 104 MB: 81 MB are the game's files, 26 MB the module.
+
+### From Steam, and on a computer that has it
+
+Steam has the game in three versions: Windows (depot 252411), Mac (252412) and Linux (252413). The recipe takes the
+Windows one. On Windows, Steam's folder is `steamapps/common/SteamWorld Dig`. On Linux and a Mac, Steam installs its own
+version there, which the recipe refuses. The Windows files come with this line in Steam's console (`steam://open/console`):
+
+```
+download_depot 252410 252411 826112832252820148
+```
+
+`pisco steam` says which folder it found. We have not tried the console. The numbers are from a public list of Steam's
+apps (api.steamcmd.net, 2026-12-27); that our copy is this manifest's is told from its size only, 79,779,834 bytes.
+
+```sh
+target/release/pisco steam                                       # the folder it takes the game from, and why
+target/release/pisco build recipes/steamworld-dig
+SW_STRICT=1 target/release/pisco run out/images/steamworld-dig   # draws nothing: the first function without an answer names itself
+target/release/pisco open out/images/steamworld-dig              # in the browser, to see and play it
+```
+
+Steam is needed for the files only. It does not have to run when the game does.
 
 ## The program
 
@@ -42,9 +64,9 @@ game goes on by itself. Nobody is signed in; there are no achievements and no le
   uniforms and attributes, framebuffer objects, blend equations, generated levels, and texels packed in 16 and 32
   bits. The game links 7 programs. A frame of its first mine is 43 draws in 9 passes, 8 of them into textures or back
   from one: its light and its bloom.
-- **What SDL 2 asks of Windows**: most of it was there since [Shadow Warrior Classic Redux](shadow-warrior.md). New are
-  9 functions of user32, gdi32, shell32 and kernel32 (the keyboard's state, a character for a key, regions), and
-  DirectInput 8 as a COM class.
+- **What SDL 2 asks of Windows**: nearly all of it came with [Shadow Warrior Classic Redux](shadow-warrior.md) and
+  [VVVVVV](vvvvvv.md). New are regions (`CreateRectRgn`, `CombineRgn`), `GetClassInfoA`, `PostThreadMessageA` and
+  `CreateNamedPipeA`, which makes no pipe. `tests/run.sh win32sdl` calls each; Wine prints the same lines.
 - **The picture's shape**: the game takes the desktop's size, and the base's desktop is 4:3. The recipe writes the
   game's own setting (`Screen.FullscreenSize`, 1280x720) into its settings file. A size chosen in the game stays.
 
@@ -88,5 +110,5 @@ the one to use there.
 - Played by hand: on a real graphics card, past the first mine, with the town's shops and the bosses.
 - A saved game continued. The game writes none in its first mine (under Wine too), and no session gets further yet. The
   profile and the settings it does write are kept.
-- **A gamepad.** The game knows many, but the 32-bit base answers that none is connected.
+- **A gamepad.** The base has one since [VVVVVV](vvvvvv.md), and the game knows many. The two were not tried together.
 - Sound in Chrome was not recorded; in Node only the menu's music was compared.
