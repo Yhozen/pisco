@@ -215,6 +215,7 @@ The library `steam` of `base/windows-x86` answers for `steam_api.dll`, for a gam
 |---|---|---|
 | Shadow Warrior Classic Redux | 1.62 | `SteamUser023`, `SteamFriends017`, `STEAMUSERSTATS_INTERFACE_VERSION013`, `STEAMREMOTESTORAGE_INTERFACE_VERSION016`, `STEAMUGC_INTERFACE_VERSION020`, `SteamUtils010` |
 | Duke Nukem 3D: Megaton Edition | of 2014 | `SteamUser017`, `SteamFriends014`, `STEAMUSERSTATS_INTERFACE_VERSION011`, `STEAMREMOTESTORAGE_INTERFACE_VERSION012`, `STEAMUGC_INTERFACE_VERSION002`, `SteamUtils007`, `SteamNetworking005`, `SteamMatchMaking009` |
+| Super Hexagon | of 2013 | `SteamUser017`, `SteamFriends014`, `STEAMUSERSTATS_INTERFACE_VERSION011`, `STEAMREMOTESTORAGE_INTERFACE_VERSION012` |
 | Volgarr the Viking | of 2015 | `SteamUser018`, `SteamFriends015`, `STEAMUSERSTATS_INTERFACE_VERSION011`, `STEAMSCREENSHOTS_INTERFACE_VERSION002` |
 
 `base/windows-x64` has no such library.
@@ -552,8 +553,8 @@ DLL's.
 ## Direct3D 11 and DXGI
 
 `base/windows-x64` answers for `d3d11.dll` and `dxgi.dll` itself. `base/windows-x86` has them as the library
-`d3d11`: a recipe of a 32-bit Direct3D 11 app names it (`libraries = ["d3d11"]`), and an app that loads `dxgi.dll`
-by name finds it then. Both give the same Direct3D 11:
+`d3d11`: a recipe of a 32-bit Direct3D 11 app names it (`libraries = ["d3d11"]`), and an app that loads `d3d11.dll`
+or `dxgi.dll` by name finds it then. Both give the same Direct3D 11:
 
 - One adapter, a hardware one. `D3D11CreateDevice` takes the first of the app's feature levels from 9_1 to 11_1
   (11_0 when it names none).

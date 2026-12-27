@@ -524,6 +524,12 @@
 #            a texture. Strict in Node, every record consistent; in Chrome, plain, with scale=2 and without
 #            texture-compression-bc, every pixel it reads back is the one OpenGL's rules give
 #            (fixtures/opengl/expected.txt). About a minute once built. Skipped without llvm-mingw
+#   fna3d    tests/gfx/fna3d.sh: a program of our own on SDL2 and FNA3D (fixtures/fna3d), the libraries Super Hexagon
+#            stands on: a 32-bit window, sound and events from SDL's Windows code, FNA3D's Direct3D 11 device looked up
+#            by name, its shaders compiled at run time by Microsoft's HLSL compiler, lifted. Strict in Node, every
+#            record consistent; in Chrome the pixels it reads back are Wine's (fixtures/fna3d/expected.txt). Skipped
+#            without llvm-mingw or D3DCOMPILER32 (Microsoft's 32-bit d3dcompiler_47.dll); fetches SDL2 and FNA3D once;
+#            minutes the first time
 #   desire   tests/gfx/desire.sh: Desire's sessions in headless Chrome, strict: a PNG at every checkpoint, the still
 #            screens close to the oracle's screenshots (needs out/img-desire: the desireplay step; half an hour)
 #   xcl      tests/gfx/xcl.sh: XCL's console test title in Chrome, when it has been built into out/xcltitle-game
@@ -917,7 +923,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard steps build layout gen pagebuild spec store steam bigapp bigfile servecache pagereads node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api desktop32 win32sdl win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput steer chromeends clockthreads threadsend waits slots regions ioport polls dos atari2600 atari800xl linux dotnet avx ffp glffp glarb opengl sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst oneprocessor vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx vulkan picture d3d9pixels ddraw belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard steps build layout gen pagebuild spec store steam bigapp bigfile servecache pagereads node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api desktop32 win32sdl win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput steer chromeends clockthreads threadsend waits slots regions ioport polls dos atari2600 atari800xl linux dotnet avx ffp glffp glarb opengl fna3d sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst oneprocessor vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx vulkan picture d3d9pixels ddraw belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -1805,6 +1811,9 @@ for s in ${*:-$default}; do case $s in
           else LINES_SHOWN=4 step rtshaders tests/gfx/runtime-shaders.sh; fi ;;
   opengl) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  opengl: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW LINES_SHOWN=5 step opengl tests/gfx/opengl.sh; fi ;;
+  fna3d)  if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  fna3d: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          elif [ ! -f "${D3DCOMPILER32:-}" ]; then echo "skip  fna3d: no 32-bit d3dcompiler_47.dll at D3DCOMPILER32=${D3DCOMPILER32:-}"
+          else MINGW=$MINGW LINES_SHOWN=3 step fna3d tests/gfx/fna3d.sh; fi ;;
   picture) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  picture: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW LINES_SHOWN=2 step picture tests/gfx/picture.sh; fi ;;
   d3d9pixels) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d9pixels: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"

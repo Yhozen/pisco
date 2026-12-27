@@ -883,7 +883,33 @@ IMP(user32, CreateDialogParamW) { no_dialog(c, 0); }
 IMP(user32, CreateDialogIndirectParamA) { no_dialog(c, 0); }
 IMP(user32, DialogBoxParamA) { no_dialog(c, 0xFFFFFFFFu); }
 IMP(user32, DialogBoxParamW) { no_dialog(c, 0xFFFFFFFFu); }
-IMP(user32, DialogBoxIndirectParamW) { no_dialog(c, 0xFFFFFFFFu); }
+// A dialog whose template the app made in memory (DLGTEMPLATE, or DLGTEMPLATEEX: version 1, 0xFFFF) is most often a
+// message box of its own (SDL's, before it closes with an error): its title and its controls' texts are said, as
+// MessageBox's text is, and then it is not made
+static u64 dialog_text(u64 p, char *out, u32 room) {   // a string, or 0xFFFF and a number; the place after it
+  u32 n = 0, len = (u32)strlen(out);
+  if (M16(p) == 0xFFFF) return p + 4;
+  for (; M16(p); p += 2) if (len + n + 1 < room) out[len + n++] = M16(p) < 0x80 ? (char)M16(p) : '?';
+  out[len + n] = 0;
+  return p + 2;
+}
+static void dialog_said(u64 t) {
+  char text[1024] = "", none[4] = ""; int ex = M16(t) == 1 && M16(t + 2) == 0xFFFF;
+  u32 style = M32(ex ? t + 12 : t), items = M16(ex ? t + 16 : t + 8); u64 p = t + (ex ? 26 : 18);
+  p = dialog_text(p, none, 1); p = dialog_text(p, none, 1); p = dialog_text(p, text, sizeof text);   // its menu, class, title
+  if (style & 0x40) p = dialog_text(p + (ex ? 6 : 2), none, 1);                                     // DS_SETFONT: size (weight, italic, character set), face
+  for (u32 i = 0; i < items && i < 64; i++) {
+    u32 len = (u32)strlen(text); p = ((p + 3) & ~3ull) + (ex ? 24 : 18);
+    p = dialog_text(p, none, 1);
+    if (len + 3 < sizeof text) strcpy(text + len, i ? " | " : ": ");
+    u32 before = (u32)strlen(text); p = dialog_text(p, text, sizeof text);
+    if (strlen(text) == before) text[len] = 0;   // no text (an icon)
+    p += 2 + M16(p);
+  }
+  rt_log("message box: %s", text);
+}
+IMP(user32, DialogBoxIndirectParamA) { if (ARG(1)) dialog_said(ARG(1)); no_dialog(c, 0xFFFFFFFFu); }
+IMP(user32, DialogBoxIndirectParamW) { if (ARG(1)) dialog_said(ARG(1)); no_dialog(c, 0xFFFFFFFFu); }
 // (there is no dialog, so its functions are given a window that is none: ERROR_INVALID_WINDOW_HANDLE)
 IMP(user32, EndDialog) { SET_LAST_ERROR(1400); RET(0); }
 IMP(user32, IsDlgButtonChecked) { SET_LAST_ERROR(1400); RET(0); }
@@ -914,3 +940,8 @@ IMP(user32, GetPropA) { get_prop(c, 0, 0); }
 IMP(user32, GetPropW) { get_prop(c, 1, 0); }
 IMP(user32, RemovePropA) { get_prop(c, 0, 1); }
 IMP(user32, RemovePropW) { get_prop(c, 1, 1); }
+IMP(user32, SetLayeredWindowAttributes) {   // of a layered window: taken, and the page shows the whole window
+  Window *w = window_of(ARG(0)); if (!w) { SET_LAST_ERROR(1400); RET(0); return; }
+  if (!(w->exstyle & 0x80000)) { SET_LAST_ERROR(87); RET(0); return; }   // WS_EX_LAYERED
+  RET(1);
+}
