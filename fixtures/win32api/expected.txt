@@ -182,12 +182,16 @@ a thread's end: 0, 1 calls
 a wait for no object: 0 error 6
 a timer each 10 ms: 1, three calls or more 1, each for a time 1
 changed 1, deleted 1; then no call: 258, 1
+UnregisterWaitEx from its own function: 0, 0 error 997, its event in the call 258, after it 0
+DeleteTimerQueueTimer from its own function: 0, 0 error 997, its event in the call 258, after it 0
+DeleteTimerQueueEx with two timers: a call before it 0, 1; then none: 258, 1; no queue: 0 error 6; an empty one: 1
+20 waits registered and unregistered: their handles are given back 1
 SignalObjectAndWait: an event 0, a semaphore 0, a mutex and an event nobody set 258; a mutex that is not held -1 error 288
 GetNumaHighestNodeNumber: 1, 0
 RegisterTraceGuidsW: 0, a handle 1; with no callback 87; UnregisterTraceGuids 0
 InitSecurityInterfaceA: a table of version 1 or later 1, the same one again 1; a package there is not: 80090305
 CreateWindowStationA: 1, closed 1; a handle that is none: 0 error 6
-msvcrt's _vsnwprintf: 5 "42-ab", too long for 4: -1, starts '123'; _mbstrlen 4
+msvcrt's _vsnwprintf: 5 "42-ab", too long for 4: -1, starts '123', into just 5: 5, '4b', no zero 1; _mbstrlen 4
 _initterm_e: 0, called "ac"
 _initterm_e with a failure: 7, called "ab"
 _initterm: called "xy"

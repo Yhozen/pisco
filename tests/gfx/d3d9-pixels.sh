@@ -1,13 +1,14 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 # tests/gfx/d3d9-pixels.sh: what Direct3D 9's state looks like once it is drawn, on fixtures/d3d9's pixels.c: a program
-# of our own (no game files) that draws 290 squares, each with one piece of state (fog of every kind with the fixed
+# of our own (no game files) that draws 296 squares, each with one piece of state (fog of every kind with the fixed
 # function and with shaders, texture stages, lights, transforms, blending, the alpha, depth and stencil tests, shader
 # instructions from vs_1_1 to ps_3_0, fans, strips, points and lines), and prints a pixel of each. The lines must be
 # fixtures/d3d9/expected-pixels.txt, whose colours were worked out from Direct3D 9's documentation (the comments in
 # pixels.c), not recorded. Lifted (tools/build-app.sh), then, each said as PASS or FAIL:
-# node    strict in Node (the null GPU back end, which draws nothing): exit 0, 290 squares, every record consistent
-# chrome  in headless Chrome (WebGPU on SwiftShader): exit 0, no WebGPU error, no draw left out, and those lines
+# node    strict in Node (the null GPU back end, which draws nothing): exit 0, 296 squares, every record consistent
+# chrome  in headless Chrome (WebGPU on SwiftShader), plain and with scale=2: exit 0, no WebGPU error, no draw left out,
+#         and those lines
 # PIXELS_PARTS=node,chrome chooses the parts (default both). A run without Chrome says so; where no part ran is a FAIL.
 # Environment: MINGW (see build.sh), JOBS (compiles, default 2), CHROME.
 set -uo pipefail
@@ -36,14 +37,20 @@ if want chrome; then
   chrome=${CHROME:-}; [ -n "$chrome" ] || { [ "$(uname)" = Darwin ] && chrome="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" || chrome=google-chrome; }
   if [ ! -x "$chrome" ] && ! command -v "$chrome" > /dev/null; then echo "chrome not run (no $chrome)"
   else
-    o=$d/pixels.chrome.txt; CHROME="$chrome" SW_STRICT=1 SW_CLOCK=16667 TIMEOUT=100 timeout 120 node tools/run-chrome.mjs $w $exe > $o 2>&1; rc=$?
-    refused=$(grep -m1 -e '^gpu: WebGPU error' -e '^gpu: shader ' -e '^gpu: pipeline ' -e '^page exception' $o | cut -c1-200)
-    if [ $rc != 0 ]; then result chrome FAIL "exit $rc: $o"
-    elif [ -n "$refused" ]; then result chrome FAIL "WebGPU refused something: $refused: $o"
-    elif ! grep -q '^gpu explicit records: .*"skipped":{}}, 1 presents, 0 WebGPU errors$' $o; then result chrome FAIL "draws left out, or errors: $(grep '^gpu explicit records' $o | cut -c1-300): $o"
-    elif ! cmp -s <(lines $o) $expected; then
-      result chrome FAIL "$(diff <(lines $o | squares) <(squares < $expected) | grep -c '^<') squares have another colour (< here, > as worked out): $o"; diff <(lines $o | squares) <(squares < $expected) | grep '^[<>]' | head -12
-    else result chrome PASS "$(tail -1 $expected | sed 's/^d3d9pixels: //'), each the colour worked out for it"; fi
+    # plain, and with each target drawn twice as large (docs/rendering.md), where a line is thinner: the two rows of lines are left out
+    for scale in 1 2; do
+      o=$d/pixels.chrome$scale.txt; without=; page=; [ $scale = 1 ] || { page=scale=2; without='line (list|strip) '; }
+      PAGE=$page CHROME="$chrome" SW_STRICT=1 SW_CLOCK=16667 TIMEOUT=100 timeout 120 node tools/run-chrome.mjs $w $exe > $o 2>&1; rc=$?
+      these() { squares | grep -vE "${without:-^$}"; }
+      refused=$(grep -m1 -e '^gpu: WebGPU error' -e '^gpu: shader ' -e '^gpu: pipeline ' -e '^page exception' $o | cut -c1-200)
+      if [ $rc != 0 ]; then result chrome FAIL "$page exit $rc: $o"
+      elif [ -n "$refused" ]; then result chrome FAIL "$page WebGPU refused something: $refused: $o"
+      elif ! grep -q '^gpu explicit records: .*"skipped":{}}, 1 presents, 0 WebGPU errors$' $o; then result chrome FAIL "$page draws left out, or errors: $(grep '^gpu explicit records' $o | cut -c1-300): $o"
+      elif [ $scale = 2 ] && ! grep -q '^gpu picture: scale 2 ' $o; then result chrome FAIL "the back end did not draw larger: $o"
+      elif ! cmp -s <(lines $o | these) <(these < $expected); then
+        result chrome FAIL "$page $(diff <(lines $o | these) <(these < $expected) | grep -c '^<') squares have another colour (< here, > as worked out): $o"; diff <(lines $o | these) <(these < $expected) | grep '^[<>]' | head -12
+      else result chrome PASS "${page:+$page: }$(tail -1 $expected | sed 's/^d3d9pixels: //'), each the colour worked out for it${without:+, but for the 2 of lines}"; fi
+    done
   fi
 fi
 [ $ran = 1 ] || { echo "no part ran"; fail=1; }

@@ -24,7 +24,8 @@ static const GUID CLSID_27 = {0x5a508685, 0xa254, 0x4fba, {0x9b, 0x82, 0x9a, 0x2
 enum { RATE = 44100, HALF = RATE / 2 };
 static short tone[RATE * 2]; static BYTE coded[RATE * 2];
 static void *engine, *master; static HANDLE done;
-static volatile LONG starts, ends, loops, streams, fed; static void *feeding;
+static volatile LONG starts, ends, loops, streams, fed, knocking; static void *feeding;
+static CRITICAL_SECTION app; static int guarded;   // a lock of the app's, which a callback wants too when `guarded`
 static int check(const char *what, HRESULT hr) { printf("%s: 0x%08lx\n", what, (unsigned long)hr); fflush(stdout); return SUCCEEDED(hr); }
 
 static BUFFER part(int i) { BUFFER b = {i == 4 ? 0x40 : 0, HALF / 5 * 2, (const BYTE *)(tone + i * (HALF / 5)), 0, 0, 0, 0, 0, (void *)(INT_PTR)(i + 1)}; return b; }
@@ -34,6 +35,7 @@ static void __stdcall stream_end(void *t) { (void)t; InterlockedIncrement(&strea
 static void __stdcall buffer_start(void *t, void *c) { (void)t; (void)c; InterlockedIncrement(&starts); }
 static void __stdcall buffer_end(void *t, void *c) {   // a stream is fed from here, as Super Meat Boy's music is
   (void)t; (void)c; InterlockedIncrement(&ends);
+  if (guarded) { InterlockedIncrement(&knocking); EnterCriticalSection(&app); LeaveCriticalSection(&app); }
   if (feeding && fed < 5) { BUFFER b = part(fed++); CALL(HRESULT, feeding, S_SUBMIT, (void *, const BUFFER *, void *), &b, NULL); }
 }
 static void __stdcall loop_end(void *t, void *c) { (void)t; (void)c; InterlockedIncrement(&loops); }
@@ -62,16 +64,22 @@ static void *source(const void *format, const SENDS *sends) {
   if (FAILED(hr)) check("CreateSourceVoice", hr);
   return v;
 }
+// an engine of its own, with its mastering voice
+static HRESULT engine_new(void **e, void **m) {
+  HRESULT hr = CoCreateInstance(&CLSID_27, 0, CLSCTX_INPROC_SERVER, &IID_27, e); if (FAILED(hr)) return hr;
+  hr = CALL(HRESULT, *e, E_INIT, (void *, UINT32, UINT32), 0, 0xFFFFFFFF);
+  return FAILED(hr) || !m ? hr : CALL(HRESULT, *e, E_MASTER, (void *, void **, UINT32, UINT32, UINT32, UINT32, const void *), m, 0, 0, 0, 0, NULL);
+}
 // plays to the end of the stream, says what the callbacks counted, and leaves a tenth of a second of silence
-static void play(const char *what, void *v, const BUFFER *b) {
+static void play_on(const char *what, void *v, const BUFFER *b) {
   starts = ends = loops = streams = 0; ResetEvent(done);
   HRESULT hr = b ? CALL(HRESULT, v, S_SUBMIT, (void *, const BUFFER *, void *), b, NULL) : S_OK;
   if (SUCCEEDED(hr)) hr = CALL(HRESULT, v, S_START, (void *, UINT32, UINT32), 0, 0);
   for (int i = 0; i < 500 && WaitForSingleObject(done, 0) != WAIT_OBJECT_0; i++) Sleep(10);
   STATE s; memset(&s, 0xCC, sizeof s); CALL(void, v, S_STATE, (void *, STATE *), &s);
   printf("%s: 0x%08lx, buffers %ld started, %ld ended, %ld loops, %ld stream ends, %u queued\n", what, (unsigned long)hr, starts, ends, loops, streams, s.BuffersQueued); fflush(stdout);
-  CALL(void, v, V_DESTROY, (void *)); Sleep(100);
 }
+static void play(const char *what, void *v, const BUFFER *b) { play_on(what, v, b); CALL(void, v, V_DESTROY, (void *)); Sleep(100); }
 
 int main(void) {
   done = CreateEventA(0, TRUE, FALSE, 0); CoInitializeEx(0, 0);
@@ -119,6 +127,28 @@ int main(void) {
   sine(495, 1); v = source(&mono, 0); CALL(HRESULT, v, S_RATIO, (void *, float, UINT32), 2.0f, 0); CALL(HRESULT, v, V_SETVOLUME, (void *, float, UINT32), 0.25f, 0);
   float volume = 0; CALL(void, v, V_GETVOLUME, (void *, float *), &volume); printf("the volume: %.2f\n", volume);
   BUFFER r = {0x40, RATE * 2, (const BYTE *)tone}; play("twice the rate, 990 Hz", v, &r);
+
+  // one voice for two sounds: the first ends inside a block, and nothing of that block is in the second
+  sine(605, 1); encode(tone, HALF, 256, coded); v = source(&f, 0); BUFFER one = {0x40, 256 * 20 + 100, coded}; play_on("a sound that ends inside a block, 605 Hz", v, &one);
+  STATE st; CALL(void, v, S_STATE, (void *, STATE *), &st); printf("samples played, from the stream's end: %u\n", (unsigned)st.SamplesPlayed); Sleep(100);
+  sine(1210, 1); BUFFER two = {0x40, encode(tone, HALF, 256, coded), coded}; play("the next sound of the same voice, 1210 Hz", v, &two);
+
+  // a callback that waits for a lock of the app's, whose owner calls the voice meanwhile
+  InitializeCriticalSection(&app); sine(440, 1); v = source(&mono, 0); BUFFER shortly = {0x40, HALF / 5 * 2, (const BYTE *)tone};
+  guarded = 1; streams = 0; EnterCriticalSection(&app); CALL(HRESULT, v, S_SUBMIT, (void *, const BUFFER *, void *), &shortly, NULL); CALL(HRESULT, v, S_START, (void *, UINT32, UINT32), 0, 0);
+  for (int i = 0; i < 500 && !knocking; i++) Sleep(10);
+  CALL(void, v, S_STATE, (void *, STATE *), &st); LeaveCriticalSection(&app);
+  for (int i = 0; i < 500 && !streams; i++) Sleep(10);
+  printf("a callback that waits for the app's lock: called %ld, the owner asks the voice: %u queued, stream ends %ld\n", knocking, st.BuffersQueued, streams); fflush(stdout);
+  guarded = 0; CALL(void, v, V_DESTROY, (void *)); Sleep(100);
+
+  // a second engine beside the first: its Release leaves the first one's voices alone, and a later one starts with no mastering voice
+  void *kept = engine, *other = 0, *its = 0; check("a second engine", engine_new(&other, &its)); engine = other;
+  sine(1320, 1); play("a tone of the second engine, 1320 Hz", source(&mono, 0), &b); printf("its Release: %lu\n", CALL(ULONG, other, E_RELEASE, (void *))); engine = kept;
+  sine(1430, 1); play("the first engine after that, 1430 Hz", source(&mono, 0), &b);
+  check("a third engine", engine_new(&other, 0));
+  printf("a source voice before its mastering voice: 0x%08lx", (unsigned long)CALL(HRESULT, other, E_SOURCE, (void *, void **, const void *, UINT32, float, const void *, const SENDS *, const void *), &early, &mono, 0, 2.0f, NULL, NULL, NULL));
+  printf("; its Release: %lu\n", CALL(ULONG, other, E_RELEASE, (void *)));
 
   BUFFER bad = {0, HALF * 2, (const BYTE *)tone, HALF, 0}; v = source(&mono, 0);
   printf("a buffer that begins past its end: 0x%08lx\n", (unsigned long)CALL(HRESULT, v, S_SUBMIT, (void *, const BUFFER *, void *), &bad, NULL));

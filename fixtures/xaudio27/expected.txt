@@ -15,5 +15,15 @@ SetOutputMatrix: 0x00000000
 a submix voice, 880 Hz: 0x00000000, buffers 1 started, 1 ended, 0 loops, 1 stream ends, 0 queued
 the volume: 0.25
 twice the rate, 990 Hz: 0x00000000, buffers 1 started, 1 ended, 0 loops, 1 stream ends, 0 queued
+a sound that ends inside a block, 605 Hz: 0x00000000, buffers 1 started, 1 ended, 0 loops, 1 stream ends, 0 queued
+samples played, from the stream's end: 0
+the next sound of the same voice, 1210 Hz: 0x00000000, buffers 1 started, 1 ended, 0 loops, 1 stream ends, 0 queued
+a callback that waits for the app's lock: called 1, the owner asks the voice: 0 queued, stream ends 1
+a second engine: 0x00000000
+a tone of the second engine, 1320 Hz: 0x00000000, buffers 1 started, 1 ended, 0 loops, 1 stream ends, 0 queued
+its Release: 0
+the first engine after that, 1430 Hz: 0x00000000, buffers 1 started, 1 ended, 0 loops, 1 stream ends, 0 queued
+a third engine: 0x00000000
+a source voice before its mastering voice: 0x88960001; its Release: 0
 a buffer that begins past its end: 0x88960001
 Release: 0

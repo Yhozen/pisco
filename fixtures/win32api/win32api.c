@@ -85,7 +85,7 @@ W32(void *) GlobalAlloc(u32, u32); W32(void *) GlobalReAlloc(void *, u32, u32); 
 W32(int) GlobalMemoryStatusEx(void *);
 W32(void *) VirtualAlloc(void *, u32, u32, u32); W32(int) VirtualFree(void *, u32, u32);
 W32(void *) CreateThread(void *, u32, u32 (__stdcall *)(void *), void *, u32, u32 *); W32(u32) WaitForSingleObject(void *, u32);
-W32(void *) OpenThread(u32, int, u32); W32(u32) GetCurrentThreadId(void); W32(u32) GetThreadId(void *); W32(int) CloseHandle(void *);
+W32(void *) OpenThread(u32, int, u32); W32(u32) GetCurrentThreadId(void); W32(u32) GetThreadId(void *); W32(int) CloseHandle(void *); W32(void) Sleep(u32);
 // files (a 64-bit offset is two places among a 32-bit program's arguments)
 W32(void *) CreateFileA(const char *, u32, u32, void *, u32, u32, void *); W32(int) ReadFile(void *, void *, u32, u32 *, void *); W32(int) DeleteFileA(const char *);
 W32(int) SetFilePointerEx(void *, long long, long long *, u32); W32(int) GetFileSizeEx(void *, long long *);
@@ -95,7 +95,7 @@ W32(u32) waveOutGetNumDevs(void); W32(u32) waveInGetNumDevs(void);
 // concurrency runtime and libcurl ask for at a program's start: docs/super-meat-boy.md)
 typedef void (__stdcall *WaitFn)(void *, u8);
 W32(int) RegisterWaitForSingleObject(void **, void *, WaitFn, void *, u32, u32); W32(int) UnregisterWait(void *); W32(int) UnregisterWaitEx(void *, void *);
-W32(void *) CreateTimerQueue(void); W32(int) CreateTimerQueueTimer(void **, void *, WaitFn, void *, u32, u32, u32); W32(int) ChangeTimerQueueTimer(void *, void *, u32, u32); W32(int) DeleteTimerQueueTimer(void *, void *, void *);
+W32(void *) CreateTimerQueue(void); W32(int) CreateTimerQueueTimer(void **, void *, WaitFn, void *, u32, u32, u32); W32(int) ChangeTimerQueueTimer(void *, void *, u32, u32); W32(int) DeleteTimerQueue(void *); W32(int) DeleteTimerQueueEx(void *, void *); W32(int) DeleteTimerQueueTimer(void *, void *, void *);
 W32(void *) CreateEventA(void *, int, int, const char *); W32(int) SetEvent(void *); W32(u32) SignalObjectAndWait(void *, void *, u32, int); W32(int) GetNumaHighestNodeNumber(u32 *);
 W32(void *) CreateSemaphoreA(void *, s32, s32, const char *); W32(void *) CreateMutexA(void *, int, const char *);
 W32(u32) RegisterTraceGuidsW(void *, void *, const void *, u32, void *, const u16 *, const u16 *, u64 *); W32(u32) UnregisterTraceGuids(u64); W32(u32) TraceEvent(u64, void *);
@@ -449,6 +449,13 @@ static void threads(void) {
 // ---- functions called on another thread when an object is signalled or a time comes ----
 typedef struct { void *done; volatile s32 calls, timeouts, other_thread; u32 maker; } Told;
 static void __stdcall told(void *p, u8 timeout) { Told *t = p; t->calls++; t->timeouts += timeout != 0; t->other_thread = GetCurrentThreadId() != t->maker; SetEvent(t->done); }
+// one that ends its own watch, with an event for its end: the call is under way still, so the event comes after it
+typedef struct { void *watch, *queue, *ended, *done; int result; u32 error, early; } Own;
+static void __stdcall ends_itself(void *p, u8 timeout) {
+  Own *o = p; (void)timeout; SetLastError(0);
+  o->result = o->queue ? DeleteTimerQueueTimer(o->queue, o->watch, o->ended) : UnregisterWaitEx(o->watch, o->ended);
+  o->error = GetLastError(); o->early = WaitForSingleObject(o->ended, 20); SetEvent(o->done);
+}
 static void registered(void) {
   void *w = 0, *e = CreateEventA(0, 0, 0, 0), *all = (void *)-1;
   Told t = {CreateEventA(0, 0, 0, 0), 0, 0, 0, GetCurrentThreadId()};
@@ -469,6 +476,19 @@ static void registered(void) {
   P("a timer each 10 ms: %d, three calls or more %d, each for a time %d\n", ok, t.calls >= 3, t.calls == t.timeouts);
   ok = ChangeTimerQueueTimer(q, tm, 0xFFFFFFF0, 0); int gone = DeleteTimerQueueTimer(q, tm, all); WaitForSingleObject(t.done, 0); s32 had = t.calls; quiet = WaitForSingleObject(t.done, 40);
   P("changed %d, deleted %d; then no call: %u, %d\n", ok, gone, quiet, t.calls == had);
+  Own own = {0, 0, CreateEventA(0, 0, 0, 0), CreateEventA(0, 0, 0, 0)}; void *go = CreateEventA(0, 0, 0, 0);
+  RegisterWaitForSingleObject(&own.watch, go, ends_itself, &own, 0xFFFFFFFF, 0); SetEvent(go); r1 = WaitForSingleObject(own.done, 10000); r2 = WaitForSingleObject(own.ended, 10000);
+  P("UnregisterWaitEx from its own function: %u, %d error %u, its event in the call %u, after it %u\n", r1, own.result, own.error, own.early, r2);
+  own.queue = CreateTimerQueue(); CreateTimerQueueTimer(&own.watch, own.queue, ends_itself, &own, 20, 20, 0); r1 = WaitForSingleObject(own.done, 10000); r2 = WaitForSingleObject(own.ended, 10000);
+  P("DeleteTimerQueueTimer from its own function: %u, %d error %u, its event in the call %u, after it %u\n", r1, own.result, own.error, own.early, r2);
+  void *tm2 = 0; CreateTimerQueueTimer(&tm, own.queue, told, &t, 10, 10, 0); CreateTimerQueueTimer(&tm2, own.queue, told, &t, 15, 15, 0); r1 = WaitForSingleObject(t.done, 10000);
+  ok = DeleteTimerQueueEx(own.queue, all); WaitForSingleObject(t.done, 0); had = t.calls; quiet = WaitForSingleObject(t.done, 60);
+  P("DeleteTimerQueueEx with two timers: a call before it %u, %d; then none: %u, %d", r1, ok, quiet, t.calls == had);
+  SetLastError(0); ok = DeleteTimerQueueEx(0, 0); r1 = GetLastError(); gone = DeleteTimerQueue(CreateTimerQueue()); P("; no queue: %d error %u; an empty one: %d\n", ok, r1, gone);
+  void *place = CreateEventA(0, 0, 0, 0), *next; CloseHandle(place);   // (a new handle takes the first free place: the same one when all are given back)
+  for (int i = 0; i < 20; i++) { RegisterWaitForSingleObject(&w, go, told, &t, 0xFFFFFFFF, 0); UnregisterWaitEx(w, all); }
+  for (int i = 0; i < 500; i++) { next = CreateEventA(0, 0, 0, 0); CloseHandle(next); if (next == place) break; Sleep(10); }
+  P("20 waits registered and unregistered: their handles are given back %d\n", next == place);
   // one object signalled and another waited for
   void *sem = CreateSemaphoreA(0, 0, 1, 0), *mine = CreateMutexA(0, 1, 0);
   r1 = SignalObjectAndWait(e, e, 0, 0); r2 = SignalObjectAndWait(sem, sem, 0, 0); quiet = SignalObjectAndWait(mine, e, 0, 0);
@@ -493,6 +513,7 @@ static void providers(void) {
   P("CreateWindowStationA: %d, closed %d; a handle that is none: %d error %u\n", station != 0, ok, again, GetLastError());
   void *crt = LoadLibraryA("msvcrt.dll"); vsnw = (void *)GetProcAddress(crt, "_vsnwprintf"); mblen_ = (void *)GetProcAddress(crt, "_mbstrlen");
   u16 w[8]; ok = wide_format(w, 8, L"%d-%s", 42, L"ab"); P("msvcrt's _vsnwprintf: %d \"%s\"", ok, narrow(w)); ok = wide_format(w, 4, L"%d", 1234567); P(", too long for 4: %d, starts '%c%c%c'", ok, w[0], w[1], w[2]);
+  w[5] = '!'; ok = wide_format(w, 5, L"%d-%s", 42, L"ab"); P(", into just 5: %d, '%c%c', no zero %d", ok, w[0], w[4], w[5] == '!');
   P("; _mbstrlen %u\n", mblen_("meat"));
 }
 

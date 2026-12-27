@@ -163,7 +163,7 @@ static const float constants[CONSTANTS][4] = {
 #define VC(k) c_(10 + (k))
 
 // ---- textures ----
-static IDirect3DTexture9 *plain_texture, *opaque, *grid; static IDirect3DVolumeTexture9 *volume; static IDirect3DCubeTexture9 *cube;
+static IDirect3DTexture9 *plain_texture, *opaque, *grid, *levels; static IDirect3DVolumeTexture9 *volume; static IDirect3DCubeTexture9 *cube;
 // The grid: 4x4 texels, (i, j) being 20 + 40 i, 20 + 40 j, 200, opaque: 14, 3c, 64 or 8c, twice, c8, ff. Point filtered,
 // a coordinate of 0.125, 0.375, 0.625 or 0.875 is the middle of texel 0, 1, 2 or 3
 static IDirect3DTexture9 *texels(UINT side, D3DFORMAT format, DWORD first, DWORD across, DWORD down) {
@@ -174,6 +174,12 @@ static IDirect3DTexture9 *texels(UINT side, D3DFORMAT format, DWORD first, DWORD
 }
 static void textures(void) {
   plain_texture = texels(1, D3DFMT_A8R8G8B8, T, 0, 0); opaque = texels(1, D3DFMT_X8R8G8B8, T, 0, 0); grid = texels(4, D3DFMT_A8R8G8B8, 0xFF1414C8, 0x280000, 0x2800);
+  DO(CreateTexture(dev, 4, 4, 3, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &levels, 0));
+  for (UINT l = 0; l < 3; l++) {
+    D3DLOCKED_RECT lr; check(IDirect3DTexture9_LockRect(levels, l, &lr, 0, 0), "LockRect"); UINT side = 4u >> l;
+    for (UINT y = 0; y < side; y++) for (UINT x = 0; x < side; x++) *(DWORD *)((BYTE *)lr.pBits + y * lr.Pitch + 4 * x) = l == 0 ? 0xCC336699 : l == 1 ? 0x9966CC33 : 0xFF993366;
+    IDirect3DTexture9_UnlockRect(levels, l);
+  }
   D3DLOCKED_BOX box; DO(CreateVolumeTexture(dev, 1, 1, 4, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &volume, 0));
   check(IDirect3DVolumeTexture9_LockBox(volume, 0, &box, 0, 0), "LockBox");   // slice k: 20 + 40 k, 100, 200
   for (int k = 0; k < 4; k++) *(DWORD *)((BYTE *)box.pBits + k * box.SlicePitch) = 0xFF1464C8 + k * 0x280000;
@@ -544,6 +550,9 @@ static void vertex_shaders(void) {
   VS("rep i0", 2, 0, OP(D3DSIO_MOV, r_(0), ALL(VC(HALF), 3)); OP(D3DSIO_REP, i_(0)); OP(D3DSIO_ADD, r_(0), r(0), VC(SMALL)); OP0(D3DSIO_ENDREP); OP(D3DSIO_MOV, oD(0), r(0)));   // four times 0.2 0.1 0.15 0.05
   VS("loop i1", 2, 0, OP(D3DSIO_MOV, r_(0), ALL(VC(HALF), 3)); OP(D3DSIO_LOOP, aL, i_(1)); OP(D3DSIO_ADD, r_(0), r(0), AT(VC(L0)), aL); OP0(D3DSIO_ENDLOOP); OP(D3DSIO_MOV, oD(0), r(0)));
                                                                                                // aL from 1, twice, by 1: 0 0.4 0 0.2 and 0.2 0 0.6 0.2: 0.2 0.4 0.6 0.4
+  VS("a rep in a loop", 2, 0, OP(D3DSIO_MOV, r_(0), ALL(VC(HALF), 3)); OP(D3DSIO_LOOP, aL, i_(1)); OP(D3DSIO_REP, i_(1)); OP(D3DSIO_ADD, r_(0), r(0), AT(VC(L0)), aL); OP0(D3DSIO_ENDREP); OP0(D3DSIO_ENDLOOP);
+     OP(D3DSIO_MUL, oD(0), r(0), ALL(VC(HALF), 1)));   // aL is the loop's in the rep too: each of the two twice, by a half: the same 0.2 0.4 0.6 0.4
+  VS("a number like a comment", 2, 0, def(30, 0.4f, 0.6f, 0, 1); code[length - 2] = 0x3E4CFFFE; OP(D3DSIO_MOV, oD(0), c_(30)));   // 0.2002, whose low half is a comment's opcode: 0.4 0.6 0.2 1
   VS("if b0", 2, 0, OP(D3DSIO_IF, b_(0)); OP(D3DSIO_MOV, r_(0), VC(A)); OP0(D3DSIO_ELSE); OP(D3DSIO_MOV, r_(0), VC(B)); OP0(D3DSIO_ENDIF); OP(D3DSIO_MOV, oD(0), r(0)));         // true: a
   VS("if b1", 2, 0, OP(D3DSIO_IF, b_(1)); OP(D3DSIO_MOV, r_(0), VC(A)); OP0(D3DSIO_ELSE); OP(D3DSIO_MOV, r_(0), VC(B)); OP0(D3DSIO_ENDIF); OP(D3DSIO_MOV, oD(0), r(0)));         // false: b
 }
@@ -619,6 +628,12 @@ static void model3(void) {
   PS3("vFace, front", dcl(0, 0, TO(D3DSPR_MISCTYPE, 1)); OP(D3DSIO_CMP, r_(0), vFace, c_(A), c_(B)); OP(D3DSIO_MOV, oC0, r(0)));      // clockwise is the front, above 0: a
   PS3("vFace, back", order(1, 0, 3, 2); dcl(0, 0, TO(D3DSPR_MISCTYPE, 1)); OP(D3DSIO_CMP, r_(0), vFace, c_(A), c_(B)); OP(D3DSIO_MOV, oC0, r(0)));   // b
   PS3("texldl", texture(1, grid); coordinates(1, 0.375f, 0.625f, 0, 0); READS(TEXCOORD, 1, 0); SAMPLED(1, D3DSTT_2D); OP(D3DSIO_TEXLDL, r_(0), v(0), s(1)); OP(D3DSIO_MOV, oC0, r(0)));   // (1, 2)
+  // levels of 4x4, 2x2 and 1x1 texels, each one colour: w 1 and a filter between them that takes the nearest
+  PS3("texldl, level 1", texture(1, levels); DO(SetSamplerState(dev, 1, D3DSAMP_MIPFILTER, D3DTEXF_POINT)); coordinates(1, 0.375f, 0.625f, 0, 1); READS(TEXCOORD, 1, 0); SAMPLED(1, D3DSTT_2D); OP(D3DSIO_TEXLDL, r_(0), v(0), s(1)); OP(D3DSIO_MOV, oC0, r(0)));   // 66cc3399
+  PS3("texldl, level 2", texture(1, levels); DO(SetSamplerState(dev, 1, D3DSAMP_MIPFILTER, D3DTEXF_POINT)); coordinates(1, 0.375f, 0.625f, 0, 2); READS(TEXCOORD, 1, 0); SAMPLED(1, D3DSTT_2D); OP(D3DSIO_TEXLDL, r_(0), v(0), s(1)); OP(D3DSIO_MOV, oC0, r(0)));   // 993366ff
+  // a predicate of x < 0.5 of a (true) and of b (false), on n, whose x is below 0
+  PS3("texkill, predicated", READS(COLOR, 0, 0); OP(D3DSIO_MOV, r_(1), c_(N)); OP(D3DSIO_SETP | D3DSPC_LT << 16, TO(D3DSPR_PREDICATE, 0), ALL(c_(A), 0), ALL(c_(HALF), 1)); OP(D3DSIO_TEXKILL | 1u << 28, r_(1), FROM(D3DSPR_PREDICATE, 0)); OP(D3DSIO_MOV, oC0, v(0)));   // K
+  PS3("the same, false", READS(COLOR, 0, 0); OP(D3DSIO_MOV, r_(1), c_(N)); OP(D3DSIO_SETP | D3DSPC_LT << 16, TO(D3DSPR_PREDICATE, 0), ALL(c_(B), 0), ALL(c_(HALF), 1)); OP(D3DSIO_TEXKILL | 1u << 28, r_(1), FROM(D3DSPR_PREDICATE, 0)); OP(D3DSIO_MOV, oC0, v(0)));   // D
   PS3("sampler's swizzle", texture(1, grid); coordinates(1, 0.375f, 0.625f, 0, 0); READS(TEXCOORD, 1, 0); SAMPLED(1, D3DSTT_2D); OP(D3DSIO_TEX, r_(0), v(0), (s(1) & ~0xFF0000u) | 0x1B0000u); OP(D3DSIO_MOV, oC0, r(0)));   // (1, 2) as w z y x: ff c8 64 3c
   PS3("c200", DO(SetPixelShaderConstantF(dev, 200, far_one, 1)); OP(D3DSIO_MOV, oC0, c_(200)));                                                   // 33 99 66 cc
   // a sampler with no texture reads black (Wine's unbound_samplers_test, measured on Windows, for the colour; alpha 1 its drivers')
@@ -691,6 +706,25 @@ static void draws(void) {
   three("before", "before, indexed", "before, indexed fan"); fill(); three("after", "after, indexed", "after, indexed fan");
 }
 
+// A depth buffer smaller than its target (Super Meat Boy's first frames): what is drawn then has no depth test, and the
+// buffer's clear is done when it is first used with a target it covers. Not a square: targets of their own, a pixel of each
+static DWORD drawn_at(float z, IDirect3DSurface9 *target, UINT side) {
+  IDirect3DSurface9 *copy; D3DLOCKED_RECT lr; for (int i = 0; i < 4; i++) { Corner c = {i & 1 ? 2 : -2, i & 2 ? -1 : 1, z, 1, {0, 0, -1}, 1, D, S, {{0}}}; corner[i] = c; }
+  draw(COLORED); DO(CreateOffscreenPlainSurface(dev, side, side, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &copy, 0)); DO(GetRenderTargetData(dev, target, copy));
+  check(IDirect3DSurface9_LockRect(copy, &lr, 0, D3DLOCK_READONLY), "LockRect"); DWORD c = *(const DWORD *)((const BYTE *)lr.pBits + side / 2 * lr.Pitch + side / 2 * 4); IDirect3DSurface9_UnlockRect(copy); IDirect3DSurface9_Release(copy);
+  return c << 8 | c >> 24;
+}
+static void small_depth(void) {
+  IDirect3DSurface9 *wide, *same, *depth; check(IDirect3DStateBlock9_Apply(plain), "Apply");
+  DO(CreateRenderTarget(dev, 16, 16, D3DFMT_A8R8G8B8, D3DMULTISAMPLE_NONE, 0, FALSE, &wide, 0)); DO(CreateRenderTarget(dev, 8, 8, D3DFMT_A8R8G8B8, D3DMULTISAMPLE_NONE, 0, FALSE, &same, 0));
+  DO(CreateDepthStencilSurface(dev, 8, 8, D3DFMT_D24S8, D3DMULTISAMPLE_NONE, 0, TRUE, &depth, 0));
+  DO(SetRenderTarget(dev, 0, wide)); DO(SetDepthStencilSurface(dev, depth)); DO(Clear(dev, 0, 0, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, K, 0.5f, 0)); rs(D3DRS_ZENABLE, TRUE); rs(D3DRS_ZWRITEENABLE, FALSE); rs(D3DRS_ZFUNC, D3DCMP_LESS);
+  DWORD a = drawn_at(2, wide, 16);   // at 0.6, behind the 0.5: D all the same
+  DO(SetRenderTarget(dev, 0, same)); DO(Clear(dev, 0, 0, D3DCLEAR_TARGET, K, 1, 0));
+  DWORD b = drawn_at(2, same, 8), c = drawn_at(1, same, 8);   // the buffer holds 0.5: at 0.6 K, at 0.3 D
+  sprintf(line, "d3d9pixels: a depth buffer smaller than its target: behind its depth %08lx; with a target of its size, behind %08lx, before %08lx\n", (unsigned long)a, (unsigned long)b, (unsigned long)c); out(line);
+}
+
 static LRESULT CALLBACK window_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) { return DefWindowProcA(w, m, wp, lp); }
 void start(void) {   // (the entry point: build.sh)
   WNDCLASSA wc = {0}; wc.lpfnWndProc = window_proc; wc.hInstance = GetModuleHandleA(0); wc.lpszClassName = "d3d9pixels"; RegisterClassA(&wc);
@@ -721,5 +755,5 @@ void start(void) {   // (the entry point: build.sh)
     if (!on) { sprintf(line, "d3d9pixels: %s: ", rows[i].group); out(line); }
     sprintf(line, "%s %06lx%02lx%s", rows[i].name, (unsigned long)(c & 0xFFFFFF), (unsigned long)(c >> 24), last ? "\n" : "; "); out(line); on = last ? 0 : on + 1;
   }
-  DO(Present(dev, 0, 0, 0, 0)); sprintf(line, "d3d9pixels: %d squares\n", count); out(line); ExitProcess(0);
+  small_depth(); DO(Present(dev, 0, 0, 0, 0)); sprintf(line, "d3d9pixels: %d squares\n", count); out(line); ExitProcess(0);
 }
