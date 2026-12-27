@@ -134,6 +134,7 @@ IMP(user32, SystemParametersInfoW) {
   else if (p && (a == 0x10 || a == 0x2A || a == 0x3A || a == 0x34 || a == 0x32)) M32(p) = 0;
   RET(1);
 }
+IMP(user32, SystemParametersInfoA) { imp_user32_SystemParametersInfoW(c); }   // (none of these answers is text)
 IMP(user32, GetDoubleClickTime) { RET(500); }
 IMP(user32, MessageBeep) { RET(1); }
 IMP(user32, SetProcessDPIAware) { RET(1); }

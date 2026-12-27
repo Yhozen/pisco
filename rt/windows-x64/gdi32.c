@@ -7,7 +7,7 @@
 
 enum { SCREEN_W = 1920, SCREEN_H = 1080 };   // desktop.c's
 enum { T_DC = 1, T_BITMAP, T_FONT, T_BRUSH, T_PEN, T_REGION };
-enum { STOCK = 0x80000000u, FIRST = 0x05050000, OBJECTS = 4096, HDC_SCREEN = 0x01010000 };
+enum { STOCK = 0x80000000u, FIRST = 0x05050000, OBJECTS = 4096, HDC_SCREEN = 0x01010000, HDC_WINDOW = HDC_SCREEN + 0x100, WINDOW_DCS = 64 };
 typedef struct { s32 l, t, r, b; } Box;
 typedef struct {
   u8 type, screen, top_down, dib;   // a DC: the screen's or a window's; a bitmap: its first row is the top one, it is a DIB section
@@ -18,7 +18,8 @@ typedef struct {
   u32 bitmap, font, brush, pen, text_color, bk_color, bk_mode, align; s32 x, y;      // a DC
   Box *boxes; u32 n;                                                                 // a region: rows of rectangles, none over another
 } Gdi;
-static Gdi *objects[OBJECTS], stock[21], screen_dcs[3];
+static Gdi *objects[OBJECTS], stock[21], screen_dcs[3], window_dcs[WINDOW_DCS];
+static u64 dc_windows[WINDOW_DCS]; static u8 dc_formats[WINDOW_DCS];   // the window a DC is of, and its pixel format
 static pthread_mutex_t gdi_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_once_t stock_once = PTHREAD_ONCE_INIT;
 static void dc_reset(Gdi *d) { d->type = T_DC; d->bitmap = STOCK + 20; d->font = STOCK + 13; d->brush = STOCK; d->pen = STOCK + 7; d->bk_color = 0xFFFFFF; d->bk_mode = 2; }   // what a new DC has: a bitmap of one point, SYSTEM_FONT, WHITE_BRUSH, BLACK_PEN; OPAQUE
@@ -34,11 +35,13 @@ static void stock_make(void) { // GetStockObject's: brushes 0 to 5 and 18, pens 
     } else if (i == 20) { o->type = T_BITMAP; o->w = o->h = 1; o->bpp = 1; o->pitch = 4; o->bits = calloc(1, 4); }
   }
   for (u32 i = 1; i < 3; i++) { dc_reset(&screen_dcs[i]); screen_dcs[i].screen = 1; screen_dcs[i].handle = HDC_SCREEN + i; }
+  for (u32 i = 0; i < WINDOW_DCS; i++) { dc_reset(&window_dcs[i]); window_dcs[i].screen = 1; window_dcs[i].handle = HDC_WINDOW + i; }
 }
 static Gdi *get(u64 h, int type) {
   pthread_once(&stock_once, stock_make); Gdi *o = 0;
   if (h >= STOCK && h < STOCK + 21) o = &stock[h - STOCK];
   else if (h > HDC_SCREEN && h < HDC_SCREEN + 3) o = &screen_dcs[h - HDC_SCREEN];
+  else if (h >= HDC_WINDOW && h < HDC_WINDOW + WINDOW_DCS) o = &window_dcs[h - HDC_WINDOW];
   else if (h > FIRST && h < FIRST + OBJECTS) o = __atomic_load_n(&objects[h - FIRST], __ATOMIC_ACQUIRE);
   return o && (!type || o->type == type) ? o : 0;
 }
@@ -59,9 +62,21 @@ IMP(gdi32, DeleteObject) {   // a stock object stays
 IMP(gdi32, GetICMProfileW) { SET_LAST_ERROR(2); RET(0); }   // (dc, &size, file name): the display has no colour profile
 
 // ---- device contexts ----
-// (window or 0): the screen's and every window's are one, whose state they share
+// (window or 0): the screen has one, and a window one of its own, the same at every call (OpenGL draws into the window its DC is
+// of). DestroyWindow gives it back (gdi_window_gone). While 64 windows have one, another gets the screen's
 void imp_user32_IsWindow(Cpu *c);
-static void window_dc(Cpu *c) { if (ARG(0)) { imp_user32_IsWindow(c); if (!R[RAX]) { SET_LAST_ERROR(1400); return; } } RET(HDC_SCREEN + 1); }
+static int is_window(Cpu *c, u64 h) { u64 a = R[RCX], r = R[RAX]; R[RCX] = h; imp_user32_IsWindow(c); int v = R[RAX] != 0; R[RCX] = a; R[RAX] = r; return v; }
+u64 gdi_window_dc(Cpu *c, u64 window) {
+  u32 i = 0; pthread_once(&stock_once, stock_make); pthread_mutex_lock(&gdi_lock);
+  while (i < WINDOW_DCS && dc_windows[i] != window) i++;
+  if (i == WINDOW_DCS) for (i = 0; i < WINDOW_DCS && dc_windows[i];) i++;
+  if (i < WINDOW_DCS && dc_windows[i] != window) { dc_windows[i] = window; dc_formats[i] = 0; dc_reset(&window_dcs[i]); }
+  pthread_mutex_unlock(&gdi_lock);
+  return i < WINDOW_DCS ? HDC_WINDOW + i : HDC_SCREEN + 1;
+}
+void gdi_window_gone(u64 window) { pthread_mutex_lock(&gdi_lock); for (u32 i = 0; i < WINDOW_DCS; i++) if (dc_windows[i] == window) { dc_windows[i] = 0; dc_formats[i] = 0; } pthread_mutex_unlock(&gdi_lock); }   // DestroyWindow's
+u64 gdi_dc_window(u64 dc) { return dc >= HDC_WINDOW && dc < HDC_WINDOW + WINDOW_DCS ? dc_windows[dc - HDC_WINDOW] : 0; }   // 0: no window's
+static void window_dc(Cpu *c) { if (!ARG(0)) { RET(HDC_SCREEN + 1); return; } if (!is_window(c, ARG(0))) { SET_LAST_ERROR(1400); RET(0); return; } RET(gdi_window_dc(c, ARG(0))); }
 IMP(user32, GetDC) { window_dc(c); }
 IMP(user32, GetDCEx) { window_dc(c); }   // (window, region, flags)
 IMP(user32, ReleaseDC) { Gdi *d = get(ARG(1), T_DC); RET(d && d->screen); }
@@ -290,14 +305,42 @@ IMP(gdi32, BitBlt) {
 IMP(gdi32, TextOutW) { RET(no_text(c)); }
 IMP(gdi32, ExtTextOutW) { RET(no_text(c)); }
 IMP(gdi32, GetTextExtentPoint32W) { if (ARG(3)) M64(ARG(3)) = 0; RET(no_text(c)); }   // (dc, text, characters, SIZE *)
+IMP(gdi32, GetTextExtentPoint32A) { if (ARG(3)) M64(ARG(3)) = 0; RET(no_text(c)); }
+IMP(gdi32, GetTextMetricsW) { RET(no_text(c)); }   // (dc, TEXTMETRICW *)
+// (dc, 3 x 256 words): the display's gamma cannot be read or set
+IMP(gdi32, GetDeviceGammaRamp) { SET_LAST_ERROR(50); RET(0); }
+IMP(gdi32, SetDeviceGammaRamp) { SET_LAST_ERROR(50); RET(0); }
 IMP(user32, DrawTextW) { RET(no_text(c)); }
 // icons, cursors and states are handles nothing draws
 IMP(user32, DrawIconEx) { RET(not_drawn(c, "DrawIconEx", 3)); }
 IMP(user32, DrawStateW) { RET(not_drawn(c, "DrawState", 4)); }
-// OpenGL is not here: no pixel format to choose, none to set (ERROR_INVALID_PIXEL_FORMAT)
-IMP(gdi32, ChoosePixelFormat) { SET_LAST_ERROR(2000); RET(0); }
-IMP(gdi32, SetPixelFormat) { SET_LAST_ERROR(2000); RET(0); }
-IMP(gdi32, SwapBuffers) { SET_LAST_ERROR(2000); RET(0); }
+// ---- a window as OpenGL draws into it: pixel formats and SwapBuffers. Without the library opengl32 (opengl32.c) there is no
+// pixel format to choose and none to set (ERROR_INVALID_PIXEL_FORMAT) ----
+__attribute__((weak)) int gl_swap_buffers(u64 dc);
+// As DescribePixelFormat numbers them from 1: 32 bits of colour with 24 of depth and 8 of stencil, then without stencil. Double-buffered,
+// and not GDI's own (no PFD_GENERIC_FORMAT). Which one a window has is kept; every one draws into the same buffers
+enum { FORMATS = 2 };
+static int no_format(Cpu *c) { SET_LAST_ERROR(2000); return 0; }
+IMP(gdi32, DescribePixelFormat) {   // (dc, number, size, PIXELFORMATDESCRIPTOR * of 40 bytes or 0): how many there are
+  u32 i = (u32)ARG(1); u64 p = ARG(3); if (!gl_swap_buffers || !get(ARG(0), T_DC) || (p && (i < 1 || i > FORMATS || (u32)ARG(2) < 40))) { RET(no_format(c)); return; }
+  if (p) {
+    static const u8 rgba[9] = {32, 8, 16, 8, 8, 8, 0, 8, 24};   // colour bits, then the bits and the shift of red, green, blue, alpha
+    memset((void *)GP(p), 0, 40); M16(p) = 40; M16(p + 2) = 1; M32(p + 4) = 4 | 0x20 | 1;   // PFD_DRAW_TO_WINDOW, PFD_SUPPORT_OPENGL, PFD_DOUBLEBUFFER
+    memcpy((void *)GP(p + 9), rgba, 9); M8(p + 23) = 24; M8(p + 24) = i == 1 ? 8 : 0;
+  }
+  RET(FORMATS);
+}
+IMP(gdi32, ChoosePixelFormat) {   // (dc, what is asked for): without stencil when none is asked for
+  if (!gl_swap_buffers || !get(ARG(0), T_DC) || !ARG(1)) { RET(no_format(c)); return; }
+  RET(M8(ARG(1) + 24) ? 1 : 2);
+}
+IMP(gdi32, SetPixelFormat) {   // (dc, number, description): once for a window, as documented
+  u32 i = (u32)ARG(1); u8 *f = gdi_dc_window(ARG(0)) ? &dc_formats[ARG(0) - HDC_WINDOW] : 0;
+  if (!gl_swap_buffers || !f || i < 1 || i > FORMATS || (*f && *f != i)) { RET(no_format(c)); return; }
+  *f = (u8)i; RET(1);
+}
+IMP(gdi32, GetPixelFormat) { u32 i = gdi_dc_window(ARG(0)) ? dc_formats[ARG(0) - HDC_WINDOW] : 0; if (!i) { RET(no_format(c)); return; } RET(i); }
+IMP(gdi32, SwapBuffers) { if (!gl_swap_buffers) { RET(no_format(c)); return; } if (!gl_swap_buffers(ARG(0))) { SET_LAST_ERROR(6); RET(0); return; } RET(1); }
 
 // ---- regions ----
 static int region_kind(const Gdi *g) { return g->n > 1 ? 3 : (int)g->n + 1; }   // NULLREGION 1, SIMPLEREGION 2, COMPLEXREGION 3

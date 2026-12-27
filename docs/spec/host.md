@@ -335,7 +335,7 @@ of one run; **debug** is for finding a fault and may change at any time; **tool*
 | `SW_FDS` | process | the open descriptors an execve passes on |
 | `SW_FILES` | debug | every file the app opens |
 | `SW_FMOD_TRACE` | debug | every FMOD call, to set against Wine's +snoop |
-| `SW_GL_STATS` | debug | OpenGL's calls between checkpoints, and each frame that took longer than 100 ms with what it did |
+| `SW_GL_STATS` | debug | OpenGL's calls between checkpoints, and each frame that took longer than 100 ms with what it did (a 64-bit app: its draws, vertices and pipelines every 100 frames, and the functions it looked up that are not there) |
 | `SW_GPU_CAPTURE` | debug | a folder under `out/`: the GPU ring's records of some frames and the guest bytes they read are written there, for `tools/gpu-replay.mjs` (`web/gpu/capture.js`), in Node and in the page (`tools/run-chrome.mjs`). It holds the app's data: never committed |
 | `SW_GPU_CAPTURE_AT` | debug | with `SW_GPU_CAPTURE`: the frames after a session's `shot` of this name are captured, in place of `SW_GPU_CAPTURE_FROM`: a moment of a run whose count of presents is not the same twice (the host's clock) |
 | `SW_GPU_CAPTURE_FRAMES` | debug | with `SW_GPU_CAPTURE`: the frames captured (default 1) |

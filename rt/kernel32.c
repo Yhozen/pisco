@@ -891,6 +891,8 @@ IMP(kernel32, GetThreadTimes) { cpu_times(ARG(1), ARG(2), ARG(3), ARG(4)); RET(1
 // modules: lifted images are real modules (their base); system DLLs are pseudo handles whose functions
 // GetProcAddress finds in the runtime's import table
 #define GALAXY64 0x7FE30000ull
+#define OPENGL32 0x7FD50000ull
+#define HID 0x7FCD0000ull
 __attribute__((weak)) void rt_galaxy64_loaded(const char *path);   // galaxy64.c: where the app has its Galaxy64.dll
 static const struct { const char *name; u64 h; } system_modules[] = {
   {"kernel32", 0x7FF00000ull}, {"kernelbase", 0x7FF10000ull}, {"ntdll", 0x7FF20000ull}, {"kernelx", 0x7FF30000ull},
@@ -911,7 +913,7 @@ static const struct { const char *name; u64 h; } system_modules[] = {
   {"gdi32", 0x7FD00000ull}, {"winmm", 0x7FD30000ull}, {"dsound", 0x7FD60000ull}, {"dbghelp", 0x7FD70000ull}, {"ws2_32", 0x7FD80000ull}, {"ole32", 0x7FD90000ull},
   {"shell32", 0x7FDA0000ull}, {"dwmapi", 0x7FDB0000ull}, {"d3d11", 0x7FDC0000ull}, {"vulkan-1", 0x7FDD0000ull}, {"version", 0x7FDE0000ull},
   {"libxess", 0x7FDF0000ull}, {"galaxy64", GALAXY64},   // (libraries: module_handle)
-  {"xinput1_4", 0x7FCF0000ull}, {"xinput9_1_0", 0x7FCE0000ull},
+  {"xinput1_4", 0x7FCF0000ull}, {"xinput9_1_0", 0x7FCE0000ull}, {"opengl32", OPENGL32}, {"hid", HID},   // (module_handle)
 #endif
   // API sets and console variants: the DLL behind them
   {"ntuser", 0x7FF70000ull}, {"minuser", 0x7FF70000ull}, {"advapi32legacy", 0x7FF80000ull}, {"api-ms-win-core", 0x7FF00000ull},
@@ -929,6 +931,9 @@ static u64 module_handle(const char *n) {
   // same way, with the library `galaxy`: a wrapper over several stores loads it by its path, or imports it at the first call
   const char *file = n; for (const char *s = n; *s; s++) if (*s == '\\' || *s == '/') file = s + 1;
   if (!strncasecmp(file, "libxess", 7)) return (!file[7] || !strcasecmp(file + 7, ".dll")) && rt_method_import("libxess", "xessGetVersion") ? 0x7FDF0000ull : 0;
+  // OpenGL (rt/windows-x64/opengl32.c) the same way, with the library `opengl32`; and "hidapi.dll" is no hid.dll (rt/windows/hid.c)
+  if (!strncasecmp(file, "opengl32", 8)) return (!file[8] || !strcasecmp(file + 8, ".dll")) && rt_method_import("opengl32", "wglCreateContext") ? OPENGL32 : 0;
+  if (!strncasecmp(file, "hid", 3)) return (!file[3] || !strcasecmp(file + 3, ".dll")) && rt_method_import("hid", "HidD_GetHidGuid") ? HID : 0;
   if (!strncasecmp(file, "galaxy64", 8)) return (!file[8] || !strcasecmp(file + 8, ".dll")) && rt_method_import("galaxy64", "Init") ? GALAXY64 : 0;
 #endif
 #if GUEST_BITS == 32

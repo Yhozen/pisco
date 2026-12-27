@@ -39,6 +39,11 @@ IMP(user32, RegisterClassExW) { u64 k = ARG(0); char *n = M64(k + 64) >= 0x10000
 IMP(user32, RegisterClassExA) { u64 k = ARG(0); RET(class_add(M64(k + 64) >= 0x10000 ? GSTR(M64(k + 64)) : "#", M64(k + 8))); }
 IMP(user32, RegisterClassA) { u64 k = ARG(0); RET(class_add(M64(k + 64) >= 0x10000 ? GSTR(M64(k + 64)) : "#", M64(k + 8))); }
 IMP(user32, UnregisterClassW) { RET(1); }
+IMP(user32, UnregisterClassA) { RET(1); }
+IMP(user32, GetClassInfoExW) { // (instance, class, WNDCLASSEXW *, 80 bytes): the procedure and the name are what is kept. ERROR_CLASS_DOES_NOT_EXIST for none
+  u64 proc = ARG(1) ? class_proc(ARG(1), 1) : 0, k = ARG(2); if (!proc || !k) { SET_LAST_ERROR(1411); RET(0); return; }
+  memset((void *)GP(k + 4), 0, 76); M64(k + 8) = proc; M64(k + 24) = ARG(0); M64(k + 64) = ARG(1); RET(1);
+}
 static u64 make_window(Cpu *c, int wide) { // (exstyle, class, title, style, x, y, w, h, parent, menu, instance, param)
   Window *w = calloc(1, sizeof *w); w->magic = 0x57494E44u; w->style = 0x90000000u; w->exstyle = 0x80;
   w->proc = class_proc(ARG(1), wide);
@@ -138,7 +143,8 @@ IMP(user32, PostThreadMessageA) { RET(post_thread(c)); }
 IMP(user32, PostMessageW) { if (ARG(0)) rt_window_post(ARG(0), (u32)ARG(1), ARG(2), ARG(3)); else post(THREAD(c)->id, 0, (u32)ARG(1), ARG(2), ARG(3), 0); RET(1); }
 IMP(user32, SendMessageW) { RET(send(c, ARG(0), (u32)ARG(1), ARG(2), ARG(3))); }
 IMP(user32, SendMessageA) { RET(send(c, ARG(0), (u32)ARG(1), ARG(2), ARG(3))); }
-IMP(user32, DestroyWindow) { u64 h = ARG(0); send(c, h, 0x2, 0, 0); if (h == active) active = 0; if (h == main_window) main_window = 0; RET(1); } // WM_DESTROY
+__attribute__((weak)) void gdi_window_gone(u64 window);   // rt/windows-x64/gdi32.c, in the bases that have it: the window's DC is free
+IMP(user32, DestroyWindow) { u64 h = ARG(0); send(c, h, 0x2, 0, 0); if (h == active) active = 0; if (h == main_window) main_window = 0; if (gdi_window_gone) gdi_window_gone(h); RET(1); } // WM_DESTROY
 IMP(user32, UpdateWindow) { RET(1); }
 
 // ---- the window's place, size, visibility and style, changed as Windows changes them (Wine's dlls/win32u/window.c

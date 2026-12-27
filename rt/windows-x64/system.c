@@ -42,6 +42,10 @@ IMP(kernel32, K32EnumProcessModulesEx) {
 // the snapshot of the processes is never made (CreateToolhelp32Snapshot): no list to walk
 IMP(kernel32, Process32FirstW) { RET(bad(c, 6)); }
 IMP(kernel32, Process32NextW) { RET(bad(c, 6)); }
+IMP(kernel32, Process32First) { RET(bad(c, 6)); }
+IMP(kernel32, Process32Next) { RET(bad(c, 6)); }
+IMP(kernel32, lstrcatW) { u64 d = ARG(0), s = ARG(1); if (!d || !s) { RET(0); return; } while (M16(d)) d += 2; while ((M16(d) = M16(s))) d += 2, s += 2; RET(ARG(0)); }
+IMP(kernel32, IsDBCSLeadByteEx) { RET(0); }   // (code page, byte): no code page here has characters of two bytes
 IMP(kernel32, CreateProcessA) { rt_log("kernel32: CreateProcess \"%s\": other programs are not started", ARG(1) ? GSTR(ARG(1)) : ARG(0) ? GSTR(ARG(0)) : ""); SET_LAST_ERROR(2); RET(0); }
 IMP(kernel32, DebugBreak) { rt_fatal("DebugBreak() called from 0x%llx: no debugger is here to take it", (unsigned long long)MP(R[RSP])); }
 // (mode, &old or 0): the thread's error mode: no critical-error box is shown here in any mode
