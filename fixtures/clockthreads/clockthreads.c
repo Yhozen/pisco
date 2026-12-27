@@ -11,10 +11,11 @@
 // On a virtual clock (SW_CLOCK=16667) the times it prints are the frames times 16.667 ms, plus what the main thread
 // waited and slept: fixtures/clockthreads/expected.txt. The job, the reads and the first thread's sleeps before
 // the first frame add nothing.
-// Then, with a thread that waits for 2^31 - 1 ms on an event (a wait that stands for ever, as a program's registered
-// waits do), the main thread waits for three others, one after the other: one that computes for more than a second of
-// the host's time, which adds nothing; one that reads the clock until it has moved 2 ms; and one that looks at a flag
-// in memory, which a thread that sleeps 500 ms sets.
+// Then, each time beside a thread that waits for 2^31 - 1 ms on an event (a wait that stands for ever), the main thread
+// waits for another: one that computes for more than a second of the host's time, which adds nothing; one that reads the
+// clock until it has moved 2 ms; one that does so and calls Sleep(0) between two reads; and one that looks at a flag in
+// memory, which a thread that sleeps 500 ms sets. Last it calls Sleep(0) itself until the clock has moved 2 ms (as a
+// program that holds its frames to a rate does).
 #define COBJMACROS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -62,12 +63,17 @@ static DWORD WINAPI computes(void *p) {
   sink = x; SetEvent(done); return 0;
 }
 static DWORD WINAPI reads(void *p) { (void)p; double s = ms(); while (ms() < s + 2) {} SetEvent(done); return 0; }
+static DWORD WINAPI yields(void *p) { (void)p; double s = ms(); while (ms() < s + 2) Sleep(0); SetEvent(done); return 0; }
 static DWORD WINAPI sleeps(void *p) { (void)p; Sleep(500); flag = 1; return 0; }
 static DWORD WINAPI looks(void *p) { (void)p; CloseHandle(CreateThread(0, 0, sleeps, 0, 0, 0)); while (!flag) {} SetEvent(done); return 0; }
-static void beside_a_far_wait(const char *what, LPTHREAD_START_ROUTINE f) {
-  double s = ms(); CloseHandle(CreateThread(0, 0, f, 0, 0, 0));
-  DWORD r = WaitForSingleObject(done, INFINITE);
-  out("beside a wait of 24 days, waited for a thread that %s (%lu): %.3f ms\n", what, r, ms() - s);
+static void beside_a_far_wait(const char *what, LPTHREAD_START_ROUTINE f) {   // (f 0: the main thread's own loop)
+  HANDLE far_one = CreateThread(0, 0, far_wait, 0, 0, 0);
+  Sleep(1);   // (the clock moves: what another thread read of it before counts no more)
+  double s = ms(); DWORD r = 0;
+  if (f) { CloseHandle(CreateThread(0, 0, f, 0, 0, 0)); r = WaitForSingleObject(done, INFINITE); }
+  else while (ms() < s + 2) Sleep(0);
+  out("beside a wait of 24 days, %s (%lu): %.3f ms\n", what, r, ms() - s);
+  SetEvent(never); WaitForSingleObject(far_one, INFINITE); CloseHandle(far_one); ResetEvent(never);
 }
 
 static LRESULT CALLBACK proc(HWND w, UINT m, WPARAM wp, LPARAM lp) { return DefWindowProcW(w, m, wp, lp); }
@@ -123,11 +129,10 @@ int main(void) {
   stop = 1; SetEvent(go);
   DWORD r = WaitForMultipleObjects(4, th, TRUE, INFINITE);
   out("the threads ended (%lu)\n", r);
-  HANDLE h = CreateThread(0, 0, far_wait, 0, 0, 0);
-  beside_a_far_wait("computes", computes);
-  beside_a_far_wait("reads the clock for 2 ms", reads);
-  beside_a_far_wait("looks at a flag set after 500 ms", looks);
-  SetEvent(never); r = WaitForSingleObject(h, INFINITE);
-  out("it ended too (%lu)\n", r);
+  beside_a_far_wait("waited for a thread that computes", computes);
+  beside_a_far_wait("waited for a thread that reads the clock for 2 ms", reads);
+  beside_a_far_wait("waited for a thread that reads it and sleeps 0", yields);
+  beside_a_far_wait("waited for a thread that looks at a flag set after 500 ms", looks);
+  beside_a_far_wait("slept 0 until the clock had moved 2 ms", 0);
   return 0;
 }

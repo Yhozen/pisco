@@ -367,14 +367,20 @@ static void vc_arm_node(ClockWait *w, pthread_mutex_t *m, pthread_cond_t *cv, co
   else if (w->released) vc_count(w);
 }
 static void vc_arm(ClockWait *w, pthread_mutex_t *m, pthread_cond_t *cv, const void *key, u64 wake) { vc_unlink(&vc_spin); vc_arm_node(w, m, cv, key, wake); }
-// every thread waits: the earliest time one wakes at, or 0 (vc_lock held)
+// a wait that ends an hour or more from now, as one of 2^31 - 1 ms: it stands for ever, and is not what a thread that
+// computes or watches the clock is waiting for
+static int vc_far(u64 t) { return t != CLOCK_NEVER && t >= rt_clock_virtual_us() + 3600000000ull; }
+// every thread waits: the earliest time one wakes at, or 0 (vc_lock held). One that sleeps 0 in a loop may be watching the
+// clock: beside a far wait it gets a millisecond at a time
 static u64 vc_next(void) {
   if (vc_waiting < vc_live || vc_pending) return 0;
-  u64 t = CLOCK_NEVER;
+  u64 t = CLOCK_NEVER; int spins = 0;
   for (ClockWait *w = vc_waiters; w; w = w->next) if (!w->released) {
+    spins |= w->spin;
     if (w->spin && !(w->seen == vc_epoch && w->twice)) return 0;   // not twice since the last change: it may be at work
     if (w->wake < t) t = w->wake;
   }
+  if (spins && vc_far(t)) return rt_clock_virtual_us() + 1000;
   return t == CLOCK_NEVER ? 0 : t;
 }
 // the one decision by the host's time (vc_lock held): the frame thread waits (or there is none), someone sleeps
@@ -389,9 +395,7 @@ static u64 vc_fallback(void) {
     if (w->wake < t) t = w->wake;
     if (vc_has_frame && !w->spin && pthread_equal(w->self, vc_frame)) frame_waits = 1;
   }
-  // (a wait of an hour or more, as one of 2^31 - 1 ms, stands for ever and is nobody's next step: as if there were none, the
-  // thread that computes is waited for, and one that reads the clock gets its millisecond)
-  if (t != CLOCK_NEVER && t > rt_clock_virtual_us() + 3600000000ull) t = CLOCK_NEVER;
+  if (vc_far(t)) t = CLOCK_NEVER;   // (as if there were none: a thread that computes is waited for, one that reads the clock gets its millisecond)
   if (t == CLOCK_NEVER && __atomic_load_n(&vc_readers, __ATOMIC_ACQUIRE)) t = rt_clock_virtual_us() + 1000;
   if (!frame_waits || t == CLOCK_NEVER) return 0;
   since = now;
