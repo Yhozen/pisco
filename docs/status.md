@@ -304,7 +304,7 @@ gamepad, from the page), saves kept in OPFS in the browser and in a folder in No
 - **Strife** ([strife.md](strife.md)), Steam's version 1.1.3.0: its 31 images build (9.0 million instructions) into a module of
   168 MB, and `pisco build` makes its image from an installed copy. Its practice match against bots starts in Node and in
   headless Chrome with no graphics card, where the first view is Wine's to the eye, the hero walks and learns an ability.
-  `tests/run.sh strife` builds it and starts the match in Node. It was not run on a graphics card; no fight was seen.
+  `tests/run.sh strife` builds it and starts the match in Node. It was not run on a graphics card, and nobody has played it by hand; no fight was seen.
 - **Files' times**: a zip step's files keep their times in the image (the `app` layer's tar mtimes, not in the tree
   digest), and the runtime reports them (`host_mtime`; GetFileAttributesExW, FindFirstFile,
   GetFileInformationByHandle, `_stat64`, `_fstat64`). MeshRenderSample's shader cache stores its sources' times: with every

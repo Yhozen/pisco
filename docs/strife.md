@@ -76,9 +76,10 @@ compiler takes up to 1.7 GB of memory.
 ## What runs
 
 In headless Chrome, from the image `pisco build` made: the loading screen, then the match at 1280x720. The camera stands on the
-player's hero in the base; the bots buy items and walk out.
+player's hero in the base; the bots buy items and walk out. All of it was done by scripts: nobody has played it by hand.
 
-- **Beside Wine** (11.22): the first view has the same scene, lighting, interface and numbers to the eye. The game's log has
+- **Beside Wine** (11.22): the first view has the same scene, lighting, interface and numbers to the eye, on
+  another of the base's five places. The game's log has
   the same steps in the same order, from the start to "New: 7-game". The files it says are missing are missing under Wine too.
 - **The pointer:** while the page holds the mouse it draws its arrow over the match, where the game has the pointer. The game's own
   drawn cursor is not shown.
@@ -89,8 +90,8 @@ player's hero in the base; the bots buy items and walk out.
   not lined up: the two play them at other times.
 - **The shop** did not open with its key, B. Under Wine it did not either.
 - **Memory:** the page took 5.2 GB and Chrome's GPU process 1.4 GB, on a machine whose GPU is its processor. In Node the
-  process took 5.7 GB at most, as the match began, and 4.0 GB after it.
-- **Loading** took 9 to 10 minutes in Chrome and 6 in Node, on two cores; 2 to 4 under Wine.
+  process took 5.7 GB at most, as the match began, and 4.0 GB after it (measured with a player who had a pet and items).
+- **Loading** took 9 to 10 minutes in Chrome and 5 in Node, on two cores; 2 to 4 under Wine.
 
 `STRIFE_DIR=<the installed game> REDIST_X86=<the three DLLs> tests/run.sh strife` builds the code and starts the match in Node,
 strict, until the player is in it.
