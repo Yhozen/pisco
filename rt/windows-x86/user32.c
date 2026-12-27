@@ -177,7 +177,8 @@ IMP(user32, GetWindowInfo) {
   s32 px = 0, py = 0;   // a child's place is kept within its parent's client area
   Window *up = w; for (int i = 0; i < 16 && up->style & 0x40000000 && (up = window_of(up->parent)); i++) { s32 ux, uy; client_origin(up, &ux, &uy); px += ux; py += uy; }
   put_rect(p + 4, px + w->x, py + w->y, px + w->x + w->w, py + w->y + w->h); put_rect(p + 20, px + x, py + y, px + x + cw, py + y + ch);
-  M32(p + 36) = (w->style & ~0x10000000u) | (w->visible ? 0x10000000u : 0);   // WS_VISIBLE as it is now M32(p + 40) = w->exstyle; M32(p + 44) = front == w;
+  M32(p + 36) = (w->style & ~0x10000000u) | (w->visible ? 0x10000000u : 0);   // WS_VISIBLE as it is now
+  M32(p + 40) = w->exstyle; M32(p + 44) = front == w;
   M32(p + 48) = M32(p + 52) = w->has_frame ? FRAME : 0; M16(p + 56) = (u16)w->cls->atom; RET(1);
 }
 IMP(user32, GetWindowRect) {

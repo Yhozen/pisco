@@ -90,7 +90,7 @@ static void windows_(void) {
   window_info("a window with a caption", h, atom);
   window_info("a plain one", p, atom);
   HWND k1 = CreateWindowExA(0, "smallcalls", "child", WS_CHILD | WS_VISIBLE, 5, 5, 50, 40, h, (HMENU)7, k.hInstance, 0);
-  SetFocus(k1); WINDOWINFO i1 = {sizeof i1}, i2 = {sizeof i2}; GetWindowInfo(h, &i1); GetWindowInfo(k1, &i2);
+  MoveWindow(k1, 7, 9, 60, 45, FALSE); SetFocus(k1); WINDOWINFO i1 = {sizeof i1}, i2 = {sizeof i2}; GetWindowInfo(h, &i1); GetWindowInfo(k1, &i2);
   printf("GetWindowInfo with the keyboard at a child: the window active %lu, the child %lu\n", i1.dwWindowStatus, i2.dwWindowStatus);
   printf("  the child's place on the screen: %ld %ld from its parent's client area, %ld x %ld\n", i2.rcWindow.left - i1.rcClient.left, i2.rcWindow.top - i1.rcClient.top, i2.rcWindow.right - i2.rcWindow.left, i2.rcWindow.bottom - i2.rcWindow.top); DestroyWindow(k1);
   int v0, v1; GetWindowInfo(p, &i2); v0 = (i2.dwStyle & WS_VISIBLE) != 0; ShowWindow(p, SW_SHOW); GetWindowInfo(p, &i2); v1 = (i2.dwStyle & WS_VISIBLE) != 0; ShowWindow(p, SW_HIDE); GetWindowInfo(p, &i2);
