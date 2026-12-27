@@ -30,7 +30,7 @@ fixture() {
   hashes=$(cd $d/saves && find . -type f | sort | paste -sd' ')
   [ "$hashes" = "./@game/kept/c.txt ./@game/kept/deep/a.txt ./@game/kept/open.txt" ] || { echo "kept: ${hashes:-nothing}"; return 1; }
   # with a file out of an archive that is an input of its own: the image says which bytes that was (source.inputs)
-  rm -rf $d/second; mkdir -p $d/second; echo "a note" > $d/second/note.txt; (cd $d/second && python3 -I -m zipfile -c more.zip note.txt) || return 1
+  rm -rf $d/second; mkdir -p $d/second; echo "a note" > $d/second/note.txt; touch -t 202601020304 $d/second/note.txt; (cd $d/second && python3 -I -m zipfile -c more.zip note.txt) || return 1
   { sed 's|^file = .*|file = "../root"|' fixtures/dotnet-hello/recipe.toml; cat <<'EOF'; } > $d/second/recipe.toml
 [[input]]
 id = "more"
@@ -72,7 +72,8 @@ game() {
 }
 case ${1:-} in
   can) [ -x "$dotnet" ] || { echo "no .NET SDK at $dotnet (tools/setup-toolchain.sh dotnet)"; exit 1; }
-       command -v "${CC:-cc}" > /dev/null || { echo "no C compiler for this machine (cc, or CC)"; exit 1; } ;;
+       command -v "${CC:-cc}" > /dev/null || { echo "no C compiler for this machine (cc, or CC)"; exit 1; }
+       command -v python3 > /dev/null || { echo "no python3, which writes an archive"; exit 1; } ;;
   fixture | game) "$1" ;;
   *) echo "usage: tests/dotnet.sh fixture | game"; exit 2 ;;
 esac
