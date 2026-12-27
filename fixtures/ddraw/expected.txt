@@ -1,0 +1,38 @@
+ddraw: cpu: display: 1 driver without a GUID
+ddraw: cpu: display: the first interface again: the same
+ddraw: cpu: display: 2 of 640x480 and 800x600 in 16 bits
+ddraw: cpu: display: mode 640x480, 16 bits, masks f800 7e0 1f, the window 640x480
+ddraw: cpu: chain: the back buffer 640x480, 16 bits, caps 201c
+ddraw: cpu: chain: front 1111, back 2222
+ddraw: cpu: chain: after a flip front 2222, back 1111
+ddraw: cpu: chain: after another front 3333 and 1111, back 2222
+ddraw: cpu: chain: a rectangle locked begins with 1111
+ddraw: cpu: chain: Unlock of what is not locked 0x88760248, IsLost 0x0
+ddraw: cpu: blit: filled 001f, a rectangle of it f800 001f
+ddraw: cpu: blit: fast f81f 07e0
+ddraw: cpu: blit: fast with a key that was not set 0x00000000
+ddraw: cpu: blit: keyed 001f 07e0
+ddraw: cpu: blit: a key that was not set 0x80070057
+ddraw: cpu: blit: stretched f81f 07e0 f81f
+ddraw: cpu: blit: a colour fill of a compressed surface 0x80070057
+ddraw: cpu: blit: past the edge 0x88760096
+ddraw: cpu: device: HAL 1, RGB 1, a 16-bit depth format 1
+ddraw: cpu: device: 16-bit textures with alpha 2; it starts with depth 1, the stages' operations 4 and 1
+ddraw: gpu: clear: the background's 001f
+ddraw: gpu: depth: red f800, behind it red f800, beside it green 07e0, before it white ffff, outside 001f
+ddraw: gpu: edges: the first pixel f800, the last f800, the next 001f
+ddraw: gpu: indexed: ffe0 ffe0
+ddraw: gpu: over pixels written: 07e0, added to them ffe0, beside them f81f
+ddraw: gpu: texture: 1555 f800 07e0
+ddraw: gpu: texture: with the alpha test f800 001f
+ddraw: gpu: texture: two stages f800 0000
+ddraw: gpu: fog: a vertex of factor 0 001f, of factor 1 f800
+ddraw: gpu: flip: the scene is on the front f800, the back is what the front was 3333
+ddraw: gpu: flip: a clear goes to the new back buffer f81f, not the front f800
+ddraw: gpu: replaced: a fill over what was drawn 001f, a copy over it 001f, what was drawn after ffff
+ddraw: gpu: clear: a part 07e0 07e0, beside it 001f 001f, at the edge 001f
+ddraw: gpu: clear: the depth of a part: drawn there ffff ffff, not beside it 001f 001f
+ddraw: cpu: device: references left 0
+ddraw: cpu: memory: a texture takes its 128 KiB or more 1, all back after it 1
+ddraw: cpu: end: the chain's references left 0
+ddraw: done

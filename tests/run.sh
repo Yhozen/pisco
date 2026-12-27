@@ -13,7 +13,7 @@
 #            A few seconds
 #   steps    tests/steps.sh: tests/step.sh, which runs each step here: a script that breaks fails its step, also when
 #            its exit status is 0 (macOS's bash 3.2 does that) or when it goes on after the error
-#   build    pisco's unit tests; hello, threads, bench (cargo) and cxx, dll, switch (llvm-mingw), where tests/regress.sh looks for them;
+#   build    pisco's and the lifter's unit tests; hello, threads, bench (cargo) and cxx, dll, switch (llvm-mingw), where tests/regress.sh looks for them;
 #            the 32-bit apps: hello again for i686, and fixtures/x87; fixtures/crt64 (64-bit, its C from msvcrt.dll alone)
 #   layout   tests/layout.sh: the runtime's files are listed only by the bases, and every one is in some base
 #   gen      tests/gen.sh: `pisco gen` writes the bytes the three scripts it replaced wrote (taken from git): every
@@ -276,7 +276,8 @@
 #            Node, strict, must be what it prints under Wine (fixtures/ucrt/expected.txt). And start.c, what Rise of
 #            the Tomb Raider's start needed: descriptors that share a file (_dup2), stderr reopened (freopen),
 #            _sprintf_p, _strlwr, swscanf, _beginthread, _access, _rmdir of a folder that holds a file, wcstok_s, _mbspbrk, _wcsnicmp, _wcsupr, _fdtest, _fdsign, strtold, set_terminate and terminate; its lines must be
-#            fixtures/ucrt/start.txt (the documentation's answers, checked by hand; not run under Wine)
+#            fixtures/ucrt/start.txt (the documentation's answers, checked by hand; not run under Wine). And
+#            text.c, text-mode streams in both widths, against Wine (fixtures/ucrt/expected-text.txt)
 #   dos      two small LE programs in Node: a jump and fall-through into a separate lifted entry preserve the flags
 #   atari2600  tests/atari2600.sh: an Atari 2600 cartridge of our own (8 KB, E0 bank switching), made by the test,
 #            lifted and run in Node: its RAM holds the values its code works out (decimal arithmetic, a table of
@@ -615,6 +616,10 @@
 #            that says 1000 ms a callback of 100 ms has, also one that closes its own work and one that gives work itself;
 #            one that needs what its giver does afterwards, or holds, has not, and the call took its 1000 ms; 100 pieces
 #            of work from four threads all have. On a virtual clock the same, and the times to the millisecond, twice
+#   oneprocessor  tests/one-processor.sh: a recipe's [quirks] one_processor, on fixtures/one-processor: a 32-bit program of
+#            our own whose lock is a plain read and a plain write. Four threads that take it 20,000 times each are never in
+#            it together, events and callbacks go on, and a thread that computes leaves the others their turn: ten runs,
+#            strict in Node, five on the host's clock and five on a virtual one
 #   vsync9   tests/gfx/d3d9-interval.sh: Direct3D 9's Present waits for the display as the app asked when its
 #            device was made or reset (PresentationInterval), on fixtures/d3d9's interval.c: a 32-bit program of our
 #            own that resets its device for each interval, presents empty frames for half a second and says how
@@ -653,7 +658,8 @@
 #            back and a ResizeBuffers while answers are due, a count and a copy in the first part of a batch sent in
 #            parts (there before the last part's; an event there done only with the whole batch). Strict in Node, the
 #            null back end answering 0, 5 and 40 ms late (SW_GPU_COUNTS): the lines of
-#            fixtures/d3d11-queries/expected.txt, at most 16 answers owed at once.
+#            fixtures/d3d11-queries/expected.txt, at most 16 answers owed at once. A loop that asks until the answer is
+#            there asks 20,000 times at most (the thread sleeps between the asks), and asks made once each or 10 us apart never sleep.
 #            And buffers read back (reads.c, expected-reads.txt), whose bytes come so late too: mapped at once, frames
 #            later, copied into twice, without waiting, written by the CPU or let go meanwhile
 #   d3d11queriesgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host), with its read backs held so that
@@ -678,7 +684,8 @@
 #            on fixtures/d3d11-typed (a program of our own that writes its compute shaders): strict in Node, its lines but
 #            the GPU's, its shaders translated, no record inconsistent
 #   d3d11typedgfx  the same in headless Chrome (WebGPU; SwiftShader without GPU=host): 35 formats read through a view
-#            whose first element is the 3rd, 32 written so, one added to: fixtures/d3d11-typed/expected.txt
+#            whose first element is the 3rd, 32 written so, one added to, one of 12 bytes an element after each of three
+#            writes of its buffer: fixtures/d3d11-typed/expected.txt
 #   floatscangfx  tests/gfx/floatscan.sh: the back end's debug aid ?floatscan= (web/gpu/floatscan.js) in headless Chrome:
 #            the NaN, infinities, values below 0 and over the limit it finds in textures of 7 float formats
 #   d3d11numbers  tests/gfx/d3d11-numbers.sh: SV_VertexID and SV_InstanceID in Direct3D 11's draws (docs/spec/shaders.md),
@@ -797,6 +804,10 @@
 #            out from Direct3D 9's documentation, not recorded. Strict in Node, every record consistent; then in
 #            Chrome, where every square must have its colour (PIXELS_PARTS=node,chrome chooses). Skipped without
 #            llvm-mingw
+#   ddraw    tests/gfx/ddraw.sh: DirectDraw 4 and Direct3D 6 on a program of our own (fixtures/ddraw/ddraw.c): a flipping
+#            chain, surfaces locked and copied, a scene drawn, read back and written over. What it prints must be what it
+#            printed under Wine (fixtures/ddraw/expected.txt): strict in Node the lines that need no GPU, then in Chrome
+#            every line (DDRAW_PARTS=node,chrome chooses). Skipped without llvm-mingw
 #   audio    tests/audio/run.sh: the XMA2 / Opus decoders (builds FFmpeg's the first time)
 #   wasapi   tests/audio/wasapi.sh: fixtures/wasapi (WASAPI's shared mode, polled and event-driven) in Node, strict:
 #            what it prints Wine's (fixtures/wasapi/expected.txt) on the virtual and the host's clock, its two tones
@@ -850,9 +861,10 @@
 #            frames) in Node, strict, on the virtual clock: the times it prints are the frames times 16.667 ms plus
 #            what the main thread waited and slept (fixtures/clockthreads/expected.txt), twice
 #   threadsend  tests/threads-end.sh: what a guest thread held goes with it and what it did last is kept, on
-#            fixtures/threads-end (320 threads started and ended, up to eight at once, then 64 at once): in Node its numbers, lines and
+#            fixtures/threads-end (320 threads started and ended, up to eight at once, then 64 at once, then 40, none of them refused): in Node its numbers, lines and
 #            files; in headless Chrome (skipped without) the same, the files stored by the page, and Chrome's count
-#            of the page's workers, which must be back at the pool's and the main thread's at the end
+#            of the page's workers, which must be back at the pool's and the main thread's at the end; and in a page
+#            that gives no more workers, one refusal after some 10 s and the next at once; and none by a page that is busy for 12 s
 #   waits    tests/waits.sh: what a signal does to the threads that wait, on fixtures/waits (a program of our own, at 32
 #            and 64 bits), strict in Node on the host's clock and a virtual one: a thread that waits goes on when
 #            SetEvent is followed at once by ResetEvent, one of four for an auto-reset event and all four for a
@@ -896,7 +908,7 @@
 # Default (no step named): the steps in `default` below, the one list of them. Needs tools/setup-toolchain.sh to have run.
 # Exit status 1 if a step fails.
 set -uo pipefail
-default="guard steps build layout gen pagebuild spec store steam bigapp bigfile servecache pagereads node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win32sdl win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput steer chromeends clockthreads threadsend waits slots regions ioport polls dos atari2600 atari800xl linux dotnet avx ffp glffp glarb opengl sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx vulkan picture d3d9pixels belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
+default="guard steps build layout gen pagebuild spec store steam bigapp bigfile servecache pagereads node bench loops order insn insn32 insnseq insnseq32 cost rv64insn a64insn a64svc a64bench a64calls a64a2w a64hyb a64live a64hle a64flags a64fma a64xregs a64ic calls memgrow win32 win32api win32sdl win64 win64api unreal64 win64libs vfs seh32 seh32dll ucrt wasapi xaudio2 winaudio dsound3d ring soundreturn rawinput steer chromeends clockthreads threadsend waits slots regions ioport polls dos atari2600 atari800xl linux dotnet avx ffp glffp glarb opengl sm dxbcdiff gdi d3dreflect changelog spirv shadow sent explicit folded d3d11many d3d11pools gpureplay d3d11cbs d3d11formats longestframe poolfirst oneprocessor vsync9 window9 d3d11draws d3d11drawsgfx pipelines explicitdraws badgroup d3d11pipes d3d11pipesgfx d3d11queries d3d11queriesgfx d3d11times d3d11timesgfx d3d11typed d3d11numbers d3d11points d3d11layers d3d11geometry d3d11writes d3d11targetless d3d11alike d3d11copies d3d12 uavclear viewplaces d3d11early d3d11views d3d11typedgfx d3d11numbersgfx d3d11pointsgfx d3d11layersgfx d3d11geometrygfx d3d11writesgfx d3d11targetlessgfx d3d11alikegfx d3d11copiesgfx d3d12gfx d3d11earlygfx d3d11viewsgfx floatscangfx vulkan picture d3d9pixels ddraw belowroot filewaits userfolders userfoldersgfx registrykept registrykeptgfx"
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"; mkdir -p out
 # macOS has no timeout (GNU coreutils'): the same with perl's alarm, for the steps and the scripts they start
 if ! command -v timeout > /dev/null; then timeout() { local s=${1%s}; shift; perl -e 'alarm shift; exec @ARGV or exit 127' "$s" "$@"; }; export -f timeout; fi
@@ -915,7 +927,7 @@ dllfixture() { # compiler, folder: fixtures/dll's exe, the DLL it ships, a plugi
 }
 build() {
   cargo build -q --release -p pisco-lifter -p pisco-shaders -p pisco || return 1
-  cargo test -q --release -p pisco > out/test-pisco-unit.log 2>&1 || { tail -20 out/test-pisco-unit.log; return 1; }   # pisco's own (the zip reader)
+  cargo test -q --release -p pisco -p pisco-lifter > out/test-pisco-unit.log 2>&1 || { tail -20 out/test-pisco-unit.log; return 1; }   # their own (the zip reader; what the lifter reads as code)
   for t in hello threads bench bench-native; do (cd "fixtures/$t" && cargo build -q --release) || return 1; done
   # one C++ runtime inside each image (-static): nothing but the app's own DLL is shipped beside it
   "$CXX" -O2 -static fixtures/cxx/eh.cpp -o fixtures/cxx/eh.exe || return 1
@@ -1220,6 +1232,14 @@ ucrt() {
   SW_STRICT=1 timeout 120 node web/run-node.mjs $d/start32-wasm/app.wasm $d/start32.exe > $d/start32-got.txt 2>&1
   if diff <(grep -v '^_isatty' $d/start32-got.txt) <(grep -v '^_isatty' fixtures/ucrt/start.txt) > $d/32.diff; then echo "ucrt start, 32 bits: the same lines"
   else echo "ucrt start, 32 bits: differs (< ours, > expected):"; head -12 $d/32.diff; return 1; fi
+  # text-mode streams, both widths, against Wine
+  for a in 64 32; do
+    exe=$d/text.exe; [ $a = 32 ] && exe=$d/text32.exe
+    BASE=windows-x$([ $a = 64 ] && echo 64 || echo 86) tools/build-app.sh $exe $d/text-$a > out/ucrt-text$a.build.log 2>&1 || { echo "ucrt text, $a bits: build failed (out/ucrt-text$a.build.log)"; return 1; }
+    SW_STRICT=1 timeout 120 node web/run-node.mjs $d/text-$a/app.wasm $exe > $d/text-$a.txt 2>&1
+    cmp -s $d/text-$a.txt fixtures/ucrt/expected-text.txt || { echo "ucrt text, $a bits: differs from what it prints under Wine (< ours, > Wine):"; diff $d/text-$a.txt fixtures/ucrt/expected-text.txt | head -12; return 1; }
+  done
+  echo "ucrt text: $(wc -l < fixtures/ucrt/expected-text.txt) lines (text-mode streams, _set_fmode, _setmode) equal what it prints under Wine, 64 and 32 bits"
   # local time (rt/zone.c): the rule a host makes of its computer's zone, for 2026, then every function that tells local
   # time, for both widths: in a northern zone, a southern one, one without summer time, none, and by a rule that is not one
   local z a
@@ -1578,7 +1598,7 @@ for s in ${*:-$default}; do case $s in
   win64api) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then LINES_SHOWN=2 step win64api win64api; else echo "skip  win64api: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   vfs)    if can vfs tests/vfs/run.sh; then step vfs tests/vfs/run.sh; fi ;;
   win64libs) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then step win64libs win64libs; else echo "skip  win64libs: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
-  ucrt)   if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then LINES_SHOWN=4 step ucrt ucrt; else echo "skip  ucrt: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
+  ucrt)   if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then LINES_SHOWN=5 step ucrt ucrt; else echo "skip  ucrt: no llvm-mingw (tools/setup-toolchain.sh mingw)"; fi ;;
   dos)    step dos bash tests/dos.sh ;;
   atari2600) step atari2600 bash tests/atari2600.sh ;;
   atari800xl) step atari800xl bash tests/atari800xl.sh ;;
@@ -1768,6 +1788,8 @@ for s in ${*:-$default}; do case $s in
           else MINGW=$MINGW LINES_SHOWN=2 step picture tests/gfx/picture.sh; fi ;;
   d3d9pixels) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  d3d9pixels: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW LINES_SHOWN=3 step d3d9pixels tests/gfx/d3d9-pixels.sh; fi ;;
+  ddraw) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  ddraw: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW LINES_SHOWN=3 step ddraw tests/gfx/ddraw.sh; fi ;;
   audio)  step audio tests/audio/run.sh ;;
   wasapi) LINES_SHOWN=3 step wasapi tests/audio/wasapi.sh ;;
   xaudio2) if [ -x "$MINGW/bin/x86_64-w64-mingw32-clang" ]; then MINGW=$MINGW step xaudio2 tests/audio/xaudio2.sh; else echo "skip  xaudio2: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"; fi ;;
@@ -1807,6 +1829,8 @@ for s in ${*:-$default}; do case $s in
           else MINGW=$MINGW LINES_SHOWN=4 step longestframe tests/longest-frame.sh; fi ;;
   poolfirst) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  poolfirst: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW LINES_SHOWN=5 step poolfirst tests/pool-first.sh; fi ;;
+  oneprocessor) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  oneprocessor: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
+          else MINGW=$MINGW LINES_SHOWN=4 step oneprocessor tests/one-processor.sh; fi ;;
   vsync9) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  vsync9: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"
           else MINGW=$MINGW LINES_SHOWN=5 step vsync9 tests/gfx/d3d9-interval.sh; fi ;;
   window9) if [ ! -x "$MINGW/bin/i686-w64-mingw32-clang" ]; then echo "skip  window9: no llvm-mingw at MINGW=$MINGW (tools/setup-toolchain.sh mingw)"

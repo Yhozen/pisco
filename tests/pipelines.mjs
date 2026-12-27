@@ -216,7 +216,8 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
     && same(P.parseName('abc|p=2:x|e=less|s'), ['abc', { shift: true, alias: '', primitiveId: '2:x', early: 'less' }])
     && same(P.parseName('abc|l|c=3'), ['abc', { shift: false, alias: '', layered: true, stored: '3' }])
     && same(P.parseName('abc|m=1:l|l=4:2|c=3'), ['abc', { shift: false, alias: '', read: '1:l', layered: '4:2', stored: '3' }]) && same(P.parseName('abc|l=4:2:2|s'), ['abc', { shift: true, alias: '', layered: '4:2:2' }])
-    && same(P.parseName('abc|b|a=17=8|s'), ['abc', { shift: true, alias: '17=8', anywhere: true }]), 'a name\'s digest, shift, alias, storage formats, early test, outputs, inputs not given, the ways outputs are interpolated, stored constants, views that start anywhere, vertices read by the shader, the primitive\'s number, the layer, and the layers of a pass of several');
+    && same(P.parseName('abc|m=1:l|t=3|c=3'), ['abc', { shift: false, alias: '', read: '1:l', strip: '3', stored: '3' }]) && same(P.parseName('abc|t'), ['abc', { shift: false, alias: '', strip: '' }])
+    && same(P.parseName('abc|b|a=17=8|s'), ['abc', { shift: true, alias: '17=8', anywhere: true }]), 'a name\'s digest, shift, alias, storage formats, early test, outputs, inputs not given, the ways outputs are interpolated, stored constants, views that start anywhere, vertices read by the shader, the primitive\'s number, the layer, the layers of a pass of several, and the strip');
 }
 
 // ---- several layers of the targets in one pass (docs/spec/shaders.md#a-layer-of-the-target) ----
@@ -240,6 +241,29 @@ check(P.pipelinePolicy('-3').name === 'wait', 'a negative budget: wait');
   const ps = (at, type = 'vec4<f32>') => `struct PsOut {\n  @location(0) t0: vec4<f32>,\n  @location(${at}) t${at}: ${type},\n}\n@fragment\nfn main() -> PsOut {\n  run();\n  var o: PsOut;\n  return o;\n}\n`, q = severalLayers(ps(1), { layers: 2, slot: 5, targets: 2 });
   check(q.includes('@location(3) t3: vec4<f32>,') && q.includes('o.t3 = select(vec4<f32>(), o.t1, i.slot == 1u);') && q.indexOf('o.t2 = ') < q.indexOf('o.t0 = ') && q.includes('struct PsIn {\n  @location(5) @interpolate(flat) slot: u32,\n}') && q.includes('fn main(i: PsIn)'), 'a pixel shader that gives each layer its outputs or zeros');
   check(severalLayers(ps(2), { layers: 2, slot: 5, targets: 2 }) === null && severalLayers(ps(1, 'vec4<u32>'), { layers: 2, slot: 5, targets: 2 }) === null, 'none of an output past the targets, or of whole numbers');
+}
+
+// ---- depth alone into several layers, over a strip (the same place) ----
+{
+  const desc = (depthStencil = {}, more = {}) => ({ depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'less-equal', ...depthStencil }, multisample: { count: 1 }, primitive: { topology: 'triangle-list' }, ...more });
+  check(P.depthAlone(desc()) && P.depthAlone(desc({ depthCompare: 'greater-equal' }, { fragment: { targets: [] } })) && P.depthAlone(desc({ depthCompare: 'always' }, { fragment: { targets: [null, null] }, primitive: { topology: 'triangle-strip' } })), 'depth alone, with and without a pixel shader');
+  check([desc({ depthCompare: 'equal' }), desc({ depthCompare: 'not-equal' }), desc({ stencilFront: {} }), desc({}, { multisample: { count: 4 } }), desc({}, { primitive: { topology: 'line-list' } }), desc({}, { fragment: { targets: [null, { format: 'r8unorm', writeMask: 0 }] } }), desc({}, { depthStencil: undefined })].every((d) => !P.depthAlone(d)), 'not with a test for equal depth, a stencil, several samples, lines, a target or no depth');
+  const has = { strip: {} }, ind = ['drawIndirect', [{}, 0]], whole = (n) => [['setPipeline', [has]], ['setViewport', [0, 0, n, n, 0.25, 0.5]], ['setScissorRect', [0, 0, n, n]]], now = (n, ...ops) => P.stripNow([...whole(n), ...ops], 6, n, n), few = { why: 'too little is drawn' }, yes = { lacks: [] };
+  check(same(now(256, ind), yes) && same(now(512, ind), few) && same(now(512, ind, ind), yes) && same(now(1024, ind, ind, ind, ind), few) && same(now(1024, ind, ind, ind, ind, ind), yes), 'a strip for indirect draws: one at 256, two at 512, five at 1024');
+  check(same(now(256, ['draw', [209716, 1, 0, 0]]), yes) && same(now(256, ['draw', [209715, 1, 0, 0]]), few) && same(now(64, ['drawIndexed', [36, 5826, 0, 0, 0]]), yes) && same(now(64, ['drawIndexed', [36, 5825, 0, 0, 0]]), few) && same(P.stripNow([...whole(64), ind], 4, 64, 64), few), 'and for as many vertices as it saves');
+  const other = { why: 'a viewport or scissor other than the whole layer' };
+  check(same(now(256, ['setViewport', [0, 0, 128, 256, 0, 1]], ind), other) && same(now(256, ['setScissorRect', [0, 1, 256, 255]], ind), other) && same(P.stripNow([['setPipeline', [has]], ind], 6, 256, 256), yes), 'none for a part of the layer');
+  const not = { strip: null }, asks = {};
+  check(same(now(256, ['setPipeline', [not]], ind), { why: 'a pipeline that cannot be drawn so' }) && P.stripNow([['setPipeline', [asks]], ind, ['setPipeline', [has]], ind, ['setPipeline', [asks]], ind], 6, 256, 256).lacks[0] === asks, 'the pipelines it lacks yet, and one that has no such form');
+  const { overStrip, inItsRow, pitchOf, ROOM } = await import(new URL('../web/gpu/dxbc2wgsl.js', import.meta.url));
+  check(ROOM === 8 && pitchOf(256) === 272 && pitchOf(255) === 272 && pitchOf(1) === 18, "a layer's rows and the room beside them, an even number");
+  const vs = (k = 0) => `// a shader\n${k ? 'enable clip_distances;\n' : ''}struct VsOut {\n  @builtin(position) @invariant pos: vec4<f32>,\n${k ? `  @builtin(clip_distances) clip: array<f32, ${k}>,\n` : ''}}\n@vertex\nfn main() -> VsOut {\n  var o: VsOut;\n${k ? `  o.clip = array<f32, ${k}>(${Array(k).fill('bitcast<f32>(o2.x)').join(', ')});\n` : ''}  // (the layer: o1.x)\n  return o;\n}\n`;
+  const plain = overStrip(vs(), 3), own = overStrip(vs(2), 3, 5), count = (s, x) => s.split(x).length - 1;
+  check(count(plain, 'enable clip_distances;') === 1 && plain.startsWith('enable') && plain.includes('clip: array<f32, 2>') && plain.includes('@location(3) layer: vec2<u32>,') && plain.includes('let row = select(0u, o1.x, o1.x < i.layer.y);') && !plain.includes('down'), 'a vertex shader over a strip');
+  check(count(own, 'enable clip_distances;') === 1 && count(own, 'clip_distances) clip') === 1 && count(own, 'o.clip = ') === 1 && own.includes('o.clip = array<f32, 4>(bitcast<f32>(o2.x), bitcast<f32>(o2.x), edge - o.pos.y, edge + o.pos.y);') && own.includes('@location(5) @interpolate(flat) down: f32,') && own.includes('o.down = top;'), 'with clip distances of its own, and a pixel shader that reads its position');
+  check(overStrip(vs(6), 3)?.includes('array<f32, 8>') && overStrip(vs(7), 3) === null && overStrip(vs().replace('// (the layer', '// (no'), 3) === null, 'none past eight clip distances, or without a layer');
+  const ps = (...lines) => `struct PsIn {\n  @builtin(position) pos: vec4<f32>,\n}\n@fragment\nfn main(i: PsIn) {\n${lines.map((x) => `  ${x}\n`).join('')}}\n`, q = inItsRow(ps('v0 = i.pos;', 'v1 = i.pos.xyz;'), 5);
+  check(q.includes('struct PsIn {\n  @location(5) @interpolate(flat) down: f32,\n') && q.includes('fn main(given: PsIn) {\n  var i = given; i.pos.y -= i.down;\n  v0 = i.pos;\n  v1 = i.pos.xyz;') && inItsRow(ps('run();'), 5) === null, 'a pixel shader whose position is its layer\'s, and one that reads none');
 }
 
 // ---- the warm-up ----

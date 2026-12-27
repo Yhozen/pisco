@@ -97,7 +97,7 @@ table and what `pisco` accepts are the same list (the rows between the two marke
 | `extract.files` | list of strings | `cab`; no for `zip` | `cab`: the files taken out of it, found without regard to case (of a bundle: by the names its packages install them as); a folder is not taken. `zip`: only these files and folders of the archive (paths below `root`, `/` between names; a folder takes everything below it), each where the archive has it; one that is not in the archive is an error |
 | `extract.to` | string | `cab`, `copy` | the folder the files go to (`cab`: a file in a folder of the archive keeps that folder below it, and the archive's name) |
 | `run.exe` | string | windows, linux | the program the app starts with |
-| `run.cwd` | string | no | Windows: the current folder at the start, a folder of `C:` (default: `C:\title`, the folder of `run.exe`), for a game its shop starts in another folder than its program's |
+| `run.cwd` | string | no | Windows: the current folder at the start, a folder of `C:` (default: `C:\title`, the folder of `run.exe`), for a game its shop starts in another folder than its program's. What it writes there is kept ([platforms/windows.md](platforms/windows.md#what-is-kept)) |
 | `run.display` | string | no | windows: the screen, `<width>x<height>` or `<width>x<height>@<hz>`: its size, and its refresh rate in Hz (1 to 1000; 60 when not said), which a Direct3D 9 present that waits for the display waits for ([Windows](platforms/windows.md#a-present-and-the-display)). Its size is the largest mode a DXGI output offers ([Windows](platforms/windows.md)) |
 | `run.args` | list of strings | no | its arguments (a host's own arguments replace them, as a container's command does) |
 | `cpu.features` | list of strings | no | the virtual CPU's features: [the list](#cpu-features). Default: the base's |
@@ -252,6 +252,10 @@ beside a `sha256`: the recipe says of the files with that hash which game they a
 an official recipe names the app Steam ships those files in, which its review checks. A builder refuses a recipe with this
 library when no pinned input names an app (an `unpinned` or `built_by` one does not count), or when the pinned inputs name
 two. The app goes into the image's config (`run.steam_app`). Nothing on the command line sets it.
+
+A game with an older SDK, whose program imports `SteamUser` and its like, must keep its own `steam_api.dll` beside the exe
+in the image. It is not run, but only that file says which versions of the interfaces the game was built for
+([windows.md](platforms/windows.md#steam)).
 
 ## Extract steps
 
@@ -419,6 +423,7 @@ Behaviour of the system that one app depends on and others must not get.
 | `vsync` | `"forced"` | every present waits for the display's next vertical blank (`run.display`'s refresh), whatever interval the app asked for: a driver's "vertical sync: force on". Without it a present waits as the app asked ([Windows](platforms/windows.md#a-present-and-the-display)). For an app that asks for no wait and whose timing breaks at a high frame rate (Narbacular Drop's timer counts a frame shorter than a millisecond as 9 ms), or that then runs as fast as the machine lets it (San Andreas with its frame limiter off). `base/windows-x86`'s Direct3D 9; refused on other bases. No wait on a virtual clock, where a frame is its time already |
 | `longest_frame` | milliseconds, 1 to 1000 | the most of the host's clock that passes for the app between two presented frames. What a frame takes beyond it did not pass: not on any clock the app reads, and not for its sound ([Windows](platforms/windows.md#the-time-between-two-frames)). For an app that counts no more than so much of its own time for a frame while another part of it follows the real clock, so that long frames set the two apart (BioShock Remastered's opening: the player drowns). The Windows bases; refused on other bases. Nothing on a virtual clock, where a frame is its time already |
 | `pool_work_first` | milliseconds, 1 to 1000 | a call that gives work to the thread pool (`SubmitThreadpoolWork`, `TrySubmitThreadpoolCallback`, `QueueUserWorkItem`) returns when the work's callback has returned, or after this much time, whichever comes first ([Windows](platforms/windows.md#work-given-to-the-thread-pool)). For an app that gives work and then looks at what it makes without waiting for it, so that the outcome is a race (Shadow of the Tomb Raider's list of installed languages, without which nobody speaks). The Windows bases; refused on other bases. The time is the host's, also where `longest_frame` holds the clock; on a virtual clock it is that clock's |
+| `one_processor` | `true` | the app's code runs in one of its threads at a time: a thread runs until it calls the system, and what it does between two calls is one step to the others ([Windows](platforms/windows.md#the-processors)). For an app whose threads are only safe on one processor (Thief Gold: the lock of its heap is a read and then a write, and with two processors it is sometimes held for ever). `base/windows-x86`; refused on other bases, and with `cpu.processors` above 1 |
 | `heap_fill` | a byte, 0 to 255 | what a heap block the app did not ask to be zeroed holds, below 0x7F000 bytes into it (Windows' heap leaves its fill pattern there; above, it gives fresh pages, which are zero). Default: whatever the base's allocator leaves |
 <!-- /quirks -->
 
